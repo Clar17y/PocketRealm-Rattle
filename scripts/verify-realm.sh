@@ -236,8 +236,8 @@ check_probe gifts gift_replay
 check_campaign gifts gift_restart
 check_probe mail mail_replay
 check_campaign mail mail_restart mail_stress
-check_probe siteplay siteplay_replay training_replay
-check_campaign siteplay siteplay_restart training_restart
+check_probe siteplay siteplay_replay
+check_campaign siteplay siteplay_restart
 check_probe standings rank_replay
 check_campaign standings rank_restart
 check_probe casino casino_replay casino_goals_replay

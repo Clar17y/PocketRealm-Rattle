@@ -58,13 +58,14 @@ pub fn opponents(out: &mut String, g: &Game, v: &View) -> bool {
     }
     let _ = write!(out, r#"<p>Fight any creature you have beaten, with your own equipment, talents and <a href="/templates">active template</a>. You start with {} / {} HP, {} / {} stamina and {} / {} mana, and without potions. It costs nothing and earns nothing.</p>"#,
         v.hp, v.max_hp, v.stamina, v.max_stamina, v.mana, v.max_mana);
-    let last = g.training.as_ref().and_then(|t| roster::mob(t.mob)).map(|m| m.zone);
+    // The zone of the last opponent is open, at first the nearest one.
+    let last = g.training.as_ref().and_then(|t| roster::mob(t.mob)).unwrap_or(known[0].0).zone;
     let mut rest = &known[..];
     while let Some((first, _)) = rest.first() {
         let zone = first.zone;
         let size = rest.iter().take_while(|(m, _)| m.zone == zone).count();
         let (here, more) = rest.split_at(size);
-        let open = if last == Some(zone) || size == known.len() { " open" } else { "" };
+        let open = if zone == last { " open" } else { "" };
         let _ = write!(out, r#"<details class="hunt-loadout"{}><summary>{} · {} creature{}</summary><div class="bestiary">"#,
             open, atlas::name(zone), size, plural(size));
         for (m, seen) in here { opponent(out, g, m, *seen); }
@@ -127,14 +128,16 @@ mod tests {
             assert!(card.contains(&escape_html(m.name)) && card.contains(&format!("Level {}", m.level)));
             assert_eq!(card.contains("<select"), met.len() > 1);
         }
-        // A complete bestiary, one block for each of the nine zones and one for the practice fighter.
+        // A complete bestiary. One of the nine zones is open, and the practice fighter stays closed below them.
         let mut all = g.clone();
         for e in all.hunt.as_mut().unwrap().entries.iter_mut().chain(&mut all.world.as_mut().unwrap().entries) {
             (e.seen, e.kills) = (0x7ff, [1; 11]);
         }
         let html = page(&all, "/training", at);
+        let html = html.split("<summary>Practice with").next().unwrap();
         let count = |part: &str| html.matches(part).count() as u32;
-        assert_eq!([count(r#"<option value="10">"#), count(r#"<details class="hunt-loadout">"#)], [roster::MOB_COUNT, 10]);
+        assert_eq!([count(r#"<option value="10">"#), count(r#"<details class="hunt-loadout" open>"#), count(r#"<details class="hunt-loadout">"#)],
+            [roster::MOB_COUNT, 1, 9]);
         // A creature that was only met stays off the list, but a form can still name it.
         let mut lost = g.clone();
         let mob = beaten[0].0.id;

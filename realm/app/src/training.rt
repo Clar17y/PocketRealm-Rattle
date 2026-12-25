@@ -209,9 +209,9 @@ pub mod tests {
         at += 3_600_000;
         assert!(g.origin.is_none() && g.practice.is_none());
         let g = act(&g, Action::TrainOn(0, 0), at);
-        assert!(g.practice.is_some() && g.encode().starts_with(b"PR55 "));
-        // The older record that the training needs cannot be left out.
         let text = String::from_utf8(g.encode()).unwrap();
+        assert!(g.practice.is_some() && text.contains("PR55 "));
+        // The older record that the training needs cannot be left out.
         let from = text.find("PR13 ").unwrap();
         let to = from + 5 + text[from + 5..].find("PR").unwrap();
         assert_eq!(Game::decode(format!("{}{}", &text[..from], &text[to..]).as_bytes(), at).err(), Some(BAD_SAVE));
@@ -227,12 +227,13 @@ pub mod tests {
         let text = String::from_utf8(g.encode()).unwrap();
         let mut record = String::new();
         g.training.as_ref().unwrap().encode(&mut record);
-        let rest = text.strip_prefix(record.as_str()).unwrap();
+        // Later versions may keep other records in front of this one.
+        let (outer, rest) = text.split_once(record.as_str()).unwrap();
         let words: Vec<&str> = record.split(' ').collect();
         let read = |i: usize, new: &str| {
             let mut w = words.clone();
             w[i] = new;
-            Game::decode(format!("{}{}", w.join(" "), rest).as_bytes(), at).err()
+            Game::decode(format!("{}{}{}", outer, w.join(" "), rest).as_bytes(), at).err()
         };
         assert_eq!(read(1, words[1]), None);
         let (early, late) = ((NOW - 1).to_string(), (at + 1).to_string());

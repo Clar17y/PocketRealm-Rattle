@@ -16,7 +16,7 @@ from siteplay_restart import NAME, Player, create, enter, lost
 TRAIN = "/play/train-creature"
 STAND_IN = dict(mob=0, odd=1, even=1)
 MINUTE = 60_000
-COUNTS = Counter()
+COUNTS, ENDS = Counter(), Counter()
 TITLE = r'<div class="opponent">.*?<h1>([^<]*)</h1>'
 # A name for each number of the record before its template, in the order of training.rt.
 NAMES = ["tag", "at", "mob", "prefix", *["stat"]*6, *["worn"]*12, *["form"]*3, "mask", "level", "hp", "stamina", "mana",
@@ -26,19 +26,22 @@ POSSIBLE = {"at", "mask", "hp", "stamina", "mana", "seed", "talents", "action"}
 
 
 def split(raw):
-    """The words of the training record and those of the older save behind it."""
+    """The words before the training record, those of the record and those behind it."""
     words = raw.decode().split(" ")
-    check("newest record", words[0], "PR55")
-    size = len(NAMES) + 6*int(words[len(NAMES) - 1])
-    return words[:size], words[size:]
+    if "PR55" not in words:
+        return [], [], words
+    start = words.index("PR55")
+    end = start + len(NAMES) + 6*int(words[start + len(NAMES) - 1])
+    return words[:start], words[start:end], words[end:]
 
 
 def only_the_report(before, after):
     """Nothing but the report, the revision and the random stream may change."""
-    record, rest = split(after)
-    old = split(before)[1] if before.startswith(b"PR55 ") else before.decode().split(" ")
-    check("same length", len(rest), len(old))
-    changed = [(a, b) for a, b in zip(old, rest) if a != b]
+    outer, record, rest = split(after)
+    older, _, old = split(before)
+    old, new = older + old, outer + rest
+    check("same length", len(new), len(old))
+    changed = [(a, b) for a, b in zip(old, new) if a != b]
     check("two other words", len(changed), 2)
     check("one change", int(changed[0][1]), int(changed[0][0]) + 1)
     check("the stream moved on from here", changed[1][0], record[NAMES.index("seed")])
@@ -59,11 +62,11 @@ def opponents(player):
     return found
 
 
-def forest(player, epoch, enough):
-    """Real hunts at the forest edge, one an hour. Returns the time at home, rested."""
-    beaten = tired = 0
-    while True:
+def forest(player, epoch):
+    """Real hunts at the forest edge, one an hour, until there is enough to train against. Returns the time at home."""
+    for _ in range(200):
         epoch += HOUR
+        last = []
         with player.serve(epoch):
             page = player.get("/rest")
             if any(path == player.home + "/play/recover" for path, _ in page.forms):
@@ -71,24 +74,25 @@ def forest(player, epoch, enough):
                 check("no health", "You have no health left." in player.get("/training").html, True)
                 check("nobody to choose", opponents(player), {})
                 rev = player.form(page, "/play/recover")
-                if beaten:
-                    player.refuse(TRAIN, rev | dict(mob=0, prefix=0), 400, "NO_HP")
-                    tired += 1
+                player.refuse(TRAIN, rev | dict(mob=0, prefix=0), 400, "NO_HP")
                 ok(player.post("/play/recover", rev))
-                continue
-            at_home = any(path == player.home + "/play/train" for path, _ in player.get("/training").forms)
-            if at_home and beaten >= enough and tired:
-                return epoch
-            page = player.get("/map")
-            if at_home or beaten >= enough and tired:
-                ok(player.post("/play/travel", player.form(page, "/play/travel", destination=int(at_home))))
-                continue
-            page = player.get("/hunt")
-            # Every creature once, then the strongest until it wins.
-            mob = min(beaten, 10)
-            report = ok(player.post("/play/fight", player.form(page, "/play/fight", mob=mob)))
-            beaten += "<h1>Victory</h1>" in report or mob == 10
-            COUNTS["hunts"] += 1
+                COUNTS["knockouts"] += 1
+                last = [*opponents(player)][-1:]
+            elif any(path == player.home + "/play/train" for path, _ in player.get("/training").forms):
+                foes = opponents(player)
+                if COUNTS["knockouts"] and sum(map(len, foes.values())) > 12:
+                    return epoch
+                ok(player.post("/play/travel", player.form(player.get("/map"), "/play/travel", destination=1)))
+            else:
+                # The creatures of the forest in turn, whether they win or not.
+                form = player.form(player.get("/hunt"), "/play/fight", mob=COUNTS["hunts"] % 11)
+                ok(player.post("/play/fight", form))
+                COUNTS["hunts"] += 1
+        # On its feet again with little health, against the last creature of the list.
+        for mob in last:
+            epoch += MINUTE
+            fight(player, epoch, mob, 0)
+    raise AssertionError("still a stranger in the forest")
 
 
 def fight(player, epoch, mob, prefix):
@@ -115,12 +119,12 @@ def fight(player, epoch, mob, prefix):
             fields = {k: v for k, v in fields.items() if action == TRAIN or k != "prefix"}
             player.refuse(action, fields, 409, "TRAINING_COOLDOWN")
     COUNTS["training"] += 1
-    return re.search(TITLE, report, re.S)[1], int(re.search(r"<p>(\d+) round", report)[1])
+    COUNTS["rounds"] += int(re.search(r"<p>(\d+) round", report)[1])
+    ENDS[re.search(TITLE, report, re.S)[1]] += 1
 
 
 def known(binary, assets):
     """A new character meets the forest, trains against all of it and hunts on."""
-    ends = Counter()
     with fixture(ROOT) as save:
         player = Player(binary, assets, save, NAME)
         with player.serve():
@@ -134,10 +138,9 @@ def known(binary, assets):
             rev["rev"] = int(rev["rev"]) + 1
             check("nobody yet", "You have not beaten a creature yet." in player.get("/training").html, True)
             player.refuse(TRAIN, rev | dict(mob=0, prefix=0), 400, "MOB_NOT_IN_BESTIARY")
-        epoch = forest(player, NOW, 12)
+        epoch = forest(player, NOW)
         with player.serve(epoch):
             foes = opponents(player)
-            check("a forest to train against", (len(foes) > 5, any(len(v) > 1 for v in foes.values())), (True, True))
             rev = player.form(player.get("/training"), TRAIN)
             mob = next(iter(foes))
             stranger = next(m for m in range(11, 107) if m not in foes)
@@ -151,9 +154,7 @@ def known(binary, assets):
         for mob, prefixes in foes.items():
             for prefix in prefixes:
                 epoch += MINUTE
-                title, rounds = fight(player, epoch, mob, prefix)
-                ends[title] += 1
-                COUNTS["rounds"] += rounds
+                fight(player, epoch, mob, prefix)
         # The practice fighter shares the minute, and the newer report is shown.
         epoch += MINUTE
         with player.serve(epoch):
@@ -170,9 +171,10 @@ def known(binary, assets):
             report = player.get("/log").html.split("<aside")[0]
             page = player.get("/map")
             ok(player.post("/play/travel", player.form(page, "/play/travel", destination=1)))
+            ok(player.post("/play/fight", player.form(player.get("/hunt"), "/play/fight", mob=0)))
             check("report on the road", player.get("/log").html.split("<aside")[0], report)
-    check("different ends", len(ends) > 1, True)
-    return dict(sorted(ends.items())), sum(map(len, foes.values())), len(foes)
+    check("different ends", len(ENDS) > 1, True)
+    return dict(creatures=len(foes), variants=sum(map(len, foes.values())))
 
 
 def locked(binary, assets):
@@ -194,7 +196,7 @@ def home(binary, assets, raw):
                 player.get(path)
             check("opens unchanged", save.read_bytes(), raw)
             ok(player.post("/play/travel", player.form(player.get("/map"), "/play/travel", destination=0)))
-            check("no new record", save.read_bytes()[:4], raw[:4])
+            check("no new record", split(save.read_bytes())[1], [])
             check("known from its journeys", opponents(player), {0: [0], 4: [0]})
         return save.read_bytes()
 
@@ -208,7 +210,7 @@ def older(binary, assets, raw):
             report = player.get("/log").html
         words = save.read_bytes().split()
         # The character had no weapon levels yet, so their record joins.
-        check("records", (words[0], b"PR13" in words, b"PR6" in words), (b"PR55", True, True))
+        check("records", [name in words for name in (b"PR55", b"PR13", b"PR6")], [True]*3)
         with player.serve(NOW + HOUR):
             check("report", player.get("/log").html, report)
         return save.read_bytes()
@@ -217,7 +219,7 @@ def older(binary, assets, raw):
 def damaged(binary, assets, raw):
     """One number of the record changes at a time."""
     counts = Counter()
-    record, rest = split(raw)
+    outer, record, rest = split(raw)
     names = NAMES + ["action", "condition", "resource", "threshold", "effect", "then"]*int(record[len(NAMES) - 1])
     check("every number has a name", len(names), len(record))
     at = NOW + HOUR
@@ -225,7 +227,7 @@ def damaged(binary, assets, raw):
         player = Player(binary, assets, save, "")
 
         def opens(words):
-            save.write_bytes(" ".join(words + rest).encode())
+            save.write_bytes(" ".join(outer + words + rest).encode())
             try:
                 with player.serve(at):
                     for path in ("/", "/training", "/log"):
@@ -282,13 +284,13 @@ def killed(binary, assets, raw):
 
 
 def run(binary, assets):
-    ends, variants, creatures = known(binary, assets)
+    foes = known(binary, assets)
     locked(binary, assets)
     trained = older(binary, assets, home(binary, assets, rooms(binary, assets)))
     numbers = damaged(binary, assets, trained)
     # How often the fight was already saved depends on the machine.
     print("killed with the fight saved:", killed(binary, assets, trained), file=sys.stderr)
-    return dict(ends=ends, creatures=creatures, variants=variants, damaged=numbers, **COUNTS, passed=[
+    return dict(ends=dict(sorted(ENDS.items())), **foes, damaged=numbers, **COUNTS, passed=[
         "restarts", "lost_responses", "stale_forms", "shared_minute", "refusals", "no_health", "site_fight", "nothing_else",
         "older_save", "damage", "kill"])
 

@@ -2717,7 +2717,7 @@ fn action(code: u32) -> &'static str {
 
 fn training(out: &mut String, g: &Game, v: &View, time: u64) {
     let _ = write!(out, r#"<section class="panel content"><div class="arena"><small>{}</small><h1>Training grounds</h1></div>
-<p>Practice against foes you know. Your health, turns and inventory stay untouched.</p>"#, here(g));
+<p>Practice against foes you know, once a minute. Your health, turns and inventory stay untouched.</p>"#, here(g));
     if !in_town(g) {
         out.push_str(r#"<p>Return to town to train.</p><a class="primary" href="/map">World map</a></section>"#);
         return;
@@ -2753,7 +2753,7 @@ fn training(out: &mut String, g: &Game, v: &View, time: u64) {
         }
         out.push_str("</select></label>");
     }
-    out.push_str(r#"</div><button>Start training</button></form></details><p class="hint">60s cooldown</p></section>"#);
+    out.push_str(r#"</div><button>Start training</button></form></details></section>"#);
 }
 
 fn battle_log(out: &mut String, g: &Game) -> Outcome<()> {
@@ -4501,7 +4501,7 @@ mod tests {
         assert!(page.contains(r#"href="/c/Rowan_01/templates/1">Flame &lt;&amp;&gt;"#));
         assert!(page.contains("Spark&lt;&amp;") && page.contains("Fire Bolt · 15 mana</strong>"));
         assert!(page.contains(r#"action="/c/Rowan_01/play/fight""#) && page.contains(r#"name="player" value="Rowan_01""#));
-        assert!(page.contains("applies to Hunt, site rooms and ambushes") && !page.contains("You’ll use Light Attack"));
+        assert!(page.contains("applies to Hunt, training, site rooms and ambushes") && !page.contains("You’ll use Light Attack"));
         assert!(matches!(ready.change(2, Action::Fight(0), NOW), Err("STALE_FORM")));
         assert!(report(&ready).contains("No encounters yet"));
         let (won, _) = ready.change(ready.version, Action::Fight(0), NOW).unwrap();
