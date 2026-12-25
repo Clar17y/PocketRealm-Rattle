@@ -1,5 +1,7 @@
 """Site rooms by hand and with a template, over HTTP, with a restart after every round."""
+from collections import Counter
 from contextlib import contextmanager
+from itertools import product
 import json
 from pathlib import Path
 import re
@@ -17,6 +19,9 @@ from world_restart import veteran
 
 NAME = "Ash"
 KEEP = 302_400_000
+# Two occupants of each site have left by then, and the character has rested.
+LATER = NOW + 28_800_000
+COUNTS = Counter()
 ROUND = "/play/site-round"
 START = "/play/site-start"
 LOCKED = [("/play/travel", dict(destination=0)), ("/play/explore", dict(turns=100, tier=1)), ("/play/fight", dict(mob=0)),
@@ -35,6 +40,7 @@ class Player:
     @contextmanager
     def serve(self, epoch=NOW):
         raw = self.file.read_bytes() if self.file.exists() else None
+        COUNTS["starts"] += 1
         with server(*self.game, self.save.parent, epoch) as port:
             if raw is not None:
                 check("reopened", self.file.read_bytes(), raw)
@@ -128,6 +134,7 @@ def fight(player, target=0, epoch=NOW):
         check("rounds", f"Fought by hand · {rounds} round" in report, True)
         check("cost", f"Spent {spent} turns" in report and spent % 50 == 0 and spent > 0, True)
         check("listed rounds", report.count('<details class="hunt-round"'), rounds)
+        COUNTS["rounds"] += rounds
         return report
 
 
@@ -167,13 +174,20 @@ def by_hand(binary, assets):
     return results
 
 
-def abroad(binary, assets):
-    """Deep Forest, reached and searched by a character of an older version."""
+@contextmanager
+def camp(binary, assets):
+    """A character of an older version in Deep Forest, where its search finds four sites."""
     with fixture(legacy(veteran())) as save:
         player = Player(binary, assets, save, "")
         with player.serve():
             ok(player.post("/play/travel", dict(rev=37, destination=2)))
             ok(player.post("/play/explore", dict(rev=38, tier=1, turns=2500)))
+        yield player
+
+
+def abroad(binary, assets):
+    with camp(binary, assets) as player:
+        with player.serve():
             enter(player, 3)
         report = fight(player)
         # The same words and targets as the automatic fight in vault_restart.py.
@@ -186,6 +200,147 @@ def abroad(binary, assets):
             ok(player.post("/play/abandon-world", player.form(player.get("/site-fight"), "/play/abandon-world")))
             check("no fight abroad", "No fight in progress" in player.get("/site-fight").html, True)
             check("first report stays", player.get("/room-log").html.count("Site cleared"), 1)
+
+
+def card(player, site):
+    """Living and defeated occupants and automatic rooms, or nothing if the site is gone."""
+    found = re.search(rf'id="site-{site}".*?</article>', player.get("/sites").html, re.S)
+    return found and tuple(map(int, re.search(
+        r"(\d+) active of \d+ · (\d+) defeated · \d+ expired · Rooms cleared automatically · (\d+) of 2<", found[0]).groups()))
+
+
+def several_rooms(binary, assets):
+    """Both rooms of a site by hand or automatically, in every mixture.
+
+    Without a template and a fight by hand, automatic rooms stay in the older record.
+    """
+    for site, *order in product((8, 9), (True, False), (True, False)):
+        with camp(binary, assets) as player:
+            automatic = 0
+            for room, manual in enumerate(order, 1):
+                with player.serve(LATER):
+                    living, down, _ = card(player, site)
+                    if manual:
+                        enter(player, site)
+                    else:
+                        form = player.form(player.get("/sites"), "/play/world-room", site)
+                        ok(player.post("/play/world-room", form))
+                        player.refuse("/play/world-room", form, 409, "STALE_FORM")
+                        report = player.get("/room-log").html
+                        automatic += 1
+                if manual:
+                    report = fight(player, epoch=LATER)
+                foes = int(re.search(r"Spent (\d+) turns", report)[1]) // 50
+                with player.serve(LATER):
+                    check("report between the rooms", player.get("/room-log").html, report)
+                    left = card(player, site)
+                title = re.search(r"<h1>([^<]*)</h1>", report)[1]
+                if room == 1:
+                    wanted = "Room 1 cleared" if manual else "Room cleared", (living - foes, down + foes, automatic)
+                else:
+                    wanted = "Site cleared", None
+                check(f"site {site} room {room}", (title, left), wanted)
+            record = player.file.read_bytes().split(b" PR")[0].split()
+            check("new record", record[0] == b"PR35", any(order))
+            if any(order):
+                # The record ends with the report: its time, short, enemies, complete, automatic rooms.
+                check("only automatic rooms improve the chest", record[-11:-9], [b"1", str(automatic).encode()])
+
+
+def layout(fields):
+    """A name for each number of the record, in the order of site_log.rt."""
+    names = ["tag", "recipes", "sites"]
+
+    def newest():
+        return int(fields[len(names) - 1])
+
+    def add(part, words):
+        names.extend(f"{part} {word}" for word in words.split())
+
+    def entry(part):
+        add(part, "at id zone family room total " + "stat "*6 + "worn "*12 + "form "*3
+            + "mask level hp stamina mana seed " + "potion "*14 + "enemies")
+        for _ in range(newest()):
+            add(part, "position mob role prefix")
+        add(part, "manual")
+        rounds = 0
+        if newest():
+            add(part, "rounds")
+            rounds = newest()
+        add(part, "steps")
+        for _ in range(newest()):
+            add(part, "action condition resource threshold effect then")
+        add(part, "step target "*rounds)
+
+    for _ in range(newest()):
+        add("site", "map id killed decayed cleared manual")
+    names.append("parts")
+    check("a fight and a report", newest(), 3)
+    add("open", "touched")
+    entry("open")
+    entry("last")
+    add("end", "at short enemies complete bonus elites minis known paid paid paid gold evasion limit")
+    return names
+
+
+# Nothing else in the save contradicts these. A change describes another fight that was possible.
+POSSIBLE = {f"open {n}" for n in ("mask", "hp", "stamina", "mana", "seed", "potion", "action", "target")} \
+    | {f"last {n}" for n in ("at", "mask", "hp", "stamina", "mana", "potion", "target")} \
+    | {"end paid", "end gold", "end limit"}
+
+
+def damaged(binary, assets):
+    """The second room of a site is being fought. One number of the record changes at a time."""
+    counts = Counter()
+    with camp(binary, assets) as player:
+        with player.serve(LATER):
+            enter(player, 9)
+        fight(player, epoch=LATER)
+        with player.serve(LATER):
+            enter(player, 9)
+            for _ in range(2):
+                ok(player.post(ROUND, player.form(player.get("/site-fight"), ROUND, target=3)))
+        record, older = player.file.read_bytes().split(b" PR", 1)
+        fields = record.decode().split(" ")
+        names = layout(fields)
+        check("every number has a name", len(names), len(fields))
+
+        def write(words):
+            player.file.write_bytes(" ".join(words).encode() + b" PR" + older)
+
+        def refused(reason="INVALID_SAVE"):
+            refused_start(binary, assets, player.file, LATER, reason)
+            counts["refused"] += 1
+
+        for i, (name, old) in enumerate(zip(names, fields)):
+            write(fields[:i])
+            refused()
+            for new in ("", "0" + old, "-1", "4294967296"):
+                write([*fields[:i], new, *fields[i + 1:]])
+                refused()
+            if not old.isdigit():
+                continue
+            for new in {int(old) + 1, max(int(old) - 1, 0)} - {int(old)}:
+                write([*fields[:i], str(new), *fields[i + 1:]])
+                if name.split()[-1] in ("at", "touched") and new > LATER:
+                    refused("CLOCK_RANGE")
+                    continue
+                try:
+                    with player.serve(LATER):
+                        for path in ("/", "/sites", "/room-log"):
+                            player.get(path)
+                        page = player.get("/site-fight")
+                        ok(player.post(ROUND, player.form(page, ROUND)))
+                    with player.serve(LATER):
+                        pass
+                except AssertionError as problem:
+                    if "game exited" not in str(problem):
+                        raise
+                    refused()
+                else:
+                    check(f"{name} {old} to {new}", name in POSSIBLE, True)
+                    counts["possible"] += 1
+    return counts
 
 
 def templates(binary, assets):
@@ -323,13 +478,16 @@ def older(binary, assets):
 def run(binary, assets):
     results = by_hand(binary, assets)
     abroad(binary, assets)
+    several_rooms(binary, assets)
     templates(binary, assets)
     leaving(binary, assets)
     # How often the round was already saved depends on the machine.
     print("killed with the round saved:", killed(binary, assets), file=sys.stderr)
     older(binary, assets)
-    return dict(ends=results, passed=["round_restarts", "lost_responses", "stale_forms", "locks", "wider_map",
-                                                  "templates", "automatic", "expiry", "abandon", "older_save", "damage"])
+    numbers = damaged(binary, assets)
+    return dict(ends=results, damaged=numbers, **COUNTS, passed=[
+        "round_restarts", "lost_responses", "stale_forms", "locks", "wider_map", "several_rooms", "templates",
+        "automatic", "expiry", "abandon", "older_save", "damage"])
 
 
 if __name__ == "__main__":
