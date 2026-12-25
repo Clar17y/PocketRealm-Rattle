@@ -24,7 +24,7 @@ from lifecycle import HERO, encode, instance, request
 
 HALL = "guilds.save"
 GROUP = "realm.save"
-ALDER, BRIAR, CEDAR = MEMBERS = tuple(f"member-P{i:02}.save" for i in (1, 2, 3))
+ALDER, BRIAR, CEDAR = (f"member-P{i:02}.save" for i in (1, 2, 3))
 MONDAY = 1_699_833_600_000  # Of the week with this clock.
 ENTRIES = 32
 MATERIALS = ("ore", "ingot", "log", "plank", "herb", "leather", "cloth")
@@ -105,15 +105,15 @@ def encode_hall(h):
     return out + pack("<H", len(h["requests"])) + rows("IBBQ", h["requests"])
 
 
-def hall(level=1, treasury=0, path=0, tax=10, **more):
-    """Alder leads Briar and Cedar in one guild that members may simply join."""
+def hall(level=1, treasury=0, path=0, tax=10, names=NAMES, **more):
+    """The first leads the others in one guild that members may simply join."""
     g = dict(id=1, name="Iron Oath", tag="IO", text="", leader=1, mode=0, minimum=0, tax=tax, path=path, level=level,
              founded=NOW, xp=0, renown=0, treasury=treasury, finished=0, week=0, upgrades=[[0, 0]]*5, contracts=[],
              project=None, built=[], log=[[NOW, 1, 1, 0, 0, 0, 0]])
     g.update(more)
-    seats = [[1, role, NOW, NOW, 0, level, 0, 0, 3] for role in (3, 1, 1)]
-    return dict(created=NOW, names=list(NAMES), revision=1, through=0, marks=[0]*3, last=1, seed=7, seats=seats,
-                guilds=[g], requests=[])
+    seats = [[1, 1 if i else 3, NOW, NOW, 0, level, 0, 0, len(names)] for i in range(len(names))]
+    return dict(created=NOW, names=list(names), revision=1, through=0, marks=[0]*len(names), last=1, seed=7,
+                seats=seats, guilds=[g], requests=[])
 
 
 # -------------------------------------------------------------- fixtures
@@ -124,9 +124,9 @@ def hero(name, level=20, turns=64_800):
     return outer + patch(base, {0: 2, 1: turns, 22: min(100, 10*level)*level*level, 23: level+4})
 
 
-def group(state=None, levels=(20, 20, 20)):
-    records = {GROUP: world()}
-    records.update((key, hero(name, level)) for key, name, level in zip(MEMBERS, NAMES, levels))
+def group(state=None, levels=None, names=NAMES):
+    records = {GROUP: world(names=names)}
+    records.update((f"member-P{i+1:02}.save", hero(name, levels[i] if levels else 20)) for i, name in enumerate(names))
     if state:
         records[HALL] = encode_hall(state)
         require(decode_hall(records[HALL]) == state, "own fixture")
@@ -608,8 +608,7 @@ def compatibility(app):
         require(b"PR33" not in contents(save)[BRIAR] and HALL not in contents(save), "old form")
 
 
-def run(binary, assets):
-    app = binary.resolve(), assets.resolve()
+def run(app):
     compatibility(app)
     founding(app)
     money(app)
@@ -633,19 +632,24 @@ def run(binary, assets):
                 damaged_sha256=digest.hexdigest(), http=True)
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
+def main(run, description):
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument("binary", type=Path)
     parser.add_argument("assets", type=Path)
     args = parser.parse_args()
     try:
-        print(canonical(run(args.binary, args.assets)))
+        print(canonical(run((args.binary.resolve(), args.assets.resolve()))))
     except Exception as exc:
         # Even parser and helper exception messages may contain private bytes.
         tb = exc.__traceback__
         lines = []
         while tb:
-            if tb.tb_frame.f_code.co_filename == __file__:
-                lines.append(str(tb.tb_lineno))
+            file = Path(tb.tb_frame.f_code.co_filename).stem
+            if file.startswith("guild_"):
+                lines.append(f"{file}:{tb.tb_lineno}")
             tb = tb.tb_next
-        sys.exit("guild_restart failed at lines " + ", ".join(lines))
+        sys.exit("failed at " + ", ".join(lines))
+
+
+if __name__ == "__main__":
+    main(run, __doc__)
