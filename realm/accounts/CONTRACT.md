@@ -6,7 +6,7 @@ Port the account pages and the player settings of the original to the private gr
 
 The original uses bcrypt with cost 10. The pinned Rattle library supplies secure random numbers, but no password hash and no SHA-2 that a program can call. This feature therefore adds one crate, `realm/digest`, with three published functions: SHA-256 (FIPS 180-4), HMAC-SHA-256 (RFC 2104) and PBKDF2-HMAC-SHA-256 (RFC 8018). Its formal rules reuse the SHA-256 round and schedule definitions that the pinned logic already contains. The crate must agree with the published test vectors and with Node's `crypto` for many lengths around every block limit before the game uses it.
 
-Every password gets its own random 16-byte salt from the operating system. The account file holds the salt, the number of rounds and the 32-byte result, never the password itself. The number of rounds is measured, so that one sign-in takes about 0.3 to 0.5 seconds on the PC that hosts the game. It is stored with each password, so a later change leaves older passwords valid.
+Every password gets its own random 16-byte salt from the operating system. The account file holds the salt, the number of rounds and the 32-byte result, never the password itself. A new password uses 1,000,000 rounds. In the finished application one sign-in then took 0.76 to 1.03 seconds of processor time on the development PC, measured while many other programs were running. The number is stored with each password, so a later change leaves older passwords valid. A stored number outside 1 to 20,000,000 refuses the file, so a changed file can't stall the game.
 
 PBKDF2 replaces bcrypt, and the two results are unrelated. Password hashes of the original game cannot be imported. Unlike bcrypt, which ignores everything after 72 bytes, PBKDF2 uses the whole password. The game answers one request at a time, so everybody waits while a password is checked. The limits below keep a guesser from using up that time.
 
@@ -39,7 +39,7 @@ No name, number or field that a browser sends takes part in the first step. With
 
 A feature for the host needs its own secret from the terminal, its own session and its own check on every request. It must never derive the host from a member's session, name, number or password, and a member's cookie must not open its pages.
 
-The original stores `player` or `admin` with each account. Its source contains nothing that grants `admin`, so somebody has to set it in the database. Administrator routes and the chat read the role again from the database for every request. The view of a boss fight trusts the role inside the access token, which stays valid for up to 15 minutes after a change.
+The original stores `player` or `admin` with each account. Its source contains nothing that grants `admin`, so somebody has to set it in the database. Administrator routes read the role again from the database for every request, and the chat does so before it pins a message. The view of a boss fight trusts the role inside the access token, which stays valid for up to 15 minutes after a change.
 
 ## Exact rules
 
