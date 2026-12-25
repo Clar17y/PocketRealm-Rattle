@@ -33,6 +33,8 @@ NAMES = A, B, C = ("Alder", "Briar", "Cedar")
 PARTY = ("party", *NAMES)
 FRIEND = "/play/friend-"
 HEX = r"[0-9a-f]{64}"
+# The group keeps its creation time, also where a test moves the clock.
+ACCOUNTS = b"PRA1" + pack("<Q", NOW)
 
 
 def require(condition, label):
@@ -99,9 +101,9 @@ def accounts(data):
     """The password record of every member with an account, from the exact file."""
     if data is None:
         return {}
-    head = b"PRA1" + pack("<Q", NOW)
-    require(data.startswith(head) and len(data) > len(head), "account file header")
-    count, rest, found = data[len(head)], data[len(head)+1:], {}
+    head = len(ACCOUNTS)
+    require(data.startswith(ACCOUNTS) and len(data) > head, "account file header")
+    count, rest, found = data[head], data[head+1:], {}
     for _ in range(count):
         size = rest[0] + 1
         name, flag = rest[1:size].decode("ascii"), rest[size]
