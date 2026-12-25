@@ -92,8 +92,8 @@ const {calculateExplorationPercent, settle, rate, simulate} = bind(
   section(start, 'const spentTurns =', 'const explorationAfter =') +
   '}\nfunction rate(zone, undiscoveredNeighbors, explorationProgress) {\n' +
   section(start, 'const rawExitChance =', '// Pre-fetch connection thresholds') +
-  'return effectiveExitChance;\n}\nfunction simulate(effectiveExitChance, effectiveTurns, hasChampion) {\n' +
-  'const spawnRateMultiplier = 1, prospectingResourceNodeId = null, isTutorialExplore = false;\n' +
+  'return effectiveExitChance;\n}\nfunction simulate(effectiveExitChance, effectiveTurns, hasChampion, spawnRateMultiplier) {\n' +
+  'const prospectingResourceNodeId = null, isTutorialExplore = false;\n' +
   section(start, 'const hiddenCacheChance =', '// --- Process all outcome events ---') +
   'return outcomes;\n}',
   {EXPLORATION_CONSTANTS, PREMIUM_CONSTANTS, getScaledZoneExitChance, simulateExploration,
@@ -124,13 +124,13 @@ export function exitRate(zone, progress, mask) {
   return rate(z, hidden, state(zone, progress).explorationProgress);
 }
 const bits = {ambush:1, encounter_site:2, resource_node:4, hidden_cache:8, zone_exit:16, event_discovery:32};
-export function roll(zone, progress, mask, champion, turns, seed) {
+export function roll(zone, progress, mask, champion, turns, seed, encounters = 1) {
   if (!validateExplorationTurns(turns).valid) return 'INVALID_TURNS';
   const chance = exitRate(zone, progress, mask);
   reset(seed);
   const masks = Array(turns).fill(0);
   let last = 0;
-  for (const {turnOccurred:t, type} of simulate(chance, turns, !!champion)) {
+  for (const {turnOccurred:t, type} of simulate(chance, turns, !!champion, encounters)) {
     assert.ok(t >= 1 && t >= last && t <= turns && bits[type] > masks[t-1]);
     masks[t-1] |= bits[type];
     last = t;
@@ -165,7 +165,8 @@ export async function node(zone, seed) {
   return [id, spot.capacity, word];
 }
 
-// Use the original route bodies with no family tracking or active events.
+// Use the original route bodies with no family tracking. Zone events are
+// optional.
 // Keep even the expedition rows in the oracle's per-zone query.
 const routes = service('zoneRoutesService');
 const {explorePick, travelPick} = bind(
@@ -177,7 +178,8 @@ const {explorePick, travelPick} = bind(
   section(service('explorationTrackingService'), 'export function applyTrackedFamilyWeightBias',
     'export async function buildTrackableMobFamiliesByZone') +
   '\nfunction explorePick(ctx, pickWeighted) {\n' +
-  'const {mobTemplates, selectedTier, explorationProgress, zoneTiers, spawnMods} = ctx;\n' +
+  'const {mobTemplates, selectedTier, explorationProgress, zoneTiers, spawnMods, zoneFamilies, computeZoneModifiers,\n' +
+  'cachedZoneEvents, cachedWorldEvents} = ctx;\n' +
   'const isTutorialExplore = false, trackingFamilyId = null;\n' +
   section(service('explorationOutcome/ambush'), 'let baseMob: MobTemplate;', 'const roleModifiedMob =') +
   'return [prefixedMob, mobRole];\n}\nfunction travelPick({mobTemplates, zoneTiers, explorationProgress}, pickWeighted) {\n' +
@@ -187,12 +189,16 @@ const {explorePick, travelPick} = bind(
   {...defs, ENCOUNTER_SITE_ROLE_CONSTANTS, filterAndWeightMobsByTier, selectTierWithBleedthrough,
     toMobTemplate:m => m}, 'explorePick, travelPick');
 
-export function encounter(zone, progress, tier, seed) {
+export function encounter(zone, progress, tier, seed, events) {
+  return meeting(zone, progress, tier, seed, events).row;
+}
+// With the health and damage before the role changes them.
+export function meeting(zone, progress, tier, seed, events) {
   const s = state(zone, progress), highest = unlocked(zone, progress);
-  if (tier !== null && (tier < 1 || tier > highest)) return 'TIER_LOCKED';
+  if (tier !== null && (tier < 1 || tier > highest)) return {row:'TIER_LOCKED'};
   const ctx = {...s, selectedTier:tier, mobTemplates:all.filter(m => m.zoneId === s.zoneId),
     mobToFamilyMap:new Map(), spawnMods:{global:1, byFamily:new Map()},
-    zoneModifiers:{mobDamageMultiplier:1, mobHpMultiplier:1}};
+    zoneModifiers:{mobDamageMultiplier:1, mobHpMultiplier:1}, ...events};
   reset(seed);
   const [mob, role] = tier === null ? travelPick(ctx, generic) : explorePick(ctx, helpers.pickWeighted);
   assert.equal(used, tier === null ? 3 : 4);
@@ -200,7 +206,7 @@ export function encounter(zone, progress, tier, seed) {
   const elite = ['trash','elite'].indexOf(role);
   assert.ok(id >= 0 && prefix >= 0 && elite >= 0);
   assert.ok(mobs[id].zoneId === s.zoneId && mobs[id].explorationTier <= highest);
-  return [id, prefix, elite, word];
+  return {row:[id, prefix, elite, word], stats:[mob.hp, mob.damageMin, mob.damageMax]};
 }
 
 export function travel(turns, seed) {

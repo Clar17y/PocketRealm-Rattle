@@ -6,8 +6,8 @@ import {parseArgs} from 'node:util';
 import {revision} from '../../inventory/pinned.mjs';
 import {fixture, source_sha256} from './event-reference.mjs';
 
-const hash = bytes => createHash('sha256').update(bytes).digest('hex');
-const encode = lines => Buffer.from(lines.join('\n')+'\n');
+export const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+export const encode = lines => Buffer.from(lines.join('\n')+'\n');
 const minute = 60_000, hour = 60*minute, day = 24*hour;
 
 // Cases come from their own stream, so that they never disturb the events.
@@ -148,7 +148,7 @@ export async function corpus(game) {
 }
 
 // Compare the bytes and name the first line that differs.
-function compare(inputs, expected, actual) {
+export function compare(inputs, expected, actual) {
   if (expected.equals(actual)) return;
   const [a, b] = [expected, actual].map(bytes => bytes.toString().split('\n'));
   const line = a.findIndex((text, i) => text !== b[i]);

@@ -78,7 +78,8 @@ const files = {
 
 const url = name => JSON.stringify(new URL(files[name][0], game).href);
 const exportsFrom = (...names) => names.map(name => 'export * from ' + url(name) + ';').join('\n');
-// Only the template query and neutral zone modifiers are needed for room setup.
+// Only the template query and zone modifiers are needed for room setup. The
+// modifiers are neutral except in warriors.
 const offline = stub(`
   import {getAllMobTemplates} from ${url('mobs')};
   export const roster = getAllMobTemplates().filter(m => !m.isExpeditionMob);
@@ -88,7 +89,9 @@ const offline = stub(`
   }};
   export const getActiveEventsForZone = () => [];
   export const getActiveWorldWideEvents = () => [];
-  export const computeZoneModifiers = () => ({mobDamageMultiplier:1, mobHpMultiplier:1});
+  export const neutral = {mobDamageMultiplier:1, mobHpMultiplier:1};
+  export const zone = {modifiers:neutral};
+  export const computeZoneModifiers = () => zone.modifiers;
   const excluded = () => { throw Error('Unexpected room service dependency'); };
   export {excluded as preparePlayerForCombat, excluded as applyGuildCombatModifiers,
     excluded as handleCombatDefeat, excluded as getInventoryState, excluded as templateHasPotionActions,
@@ -139,7 +142,7 @@ if (new URL(import.meta.url).searchParams.has('styles')) {
   }
 }
 const source = pinned(fileURLToPath(game), files, aliases);
-const {roster} = await import(offline);
+const {neutral, roster, zone} = await import(offline);
 const {getAllMobFamilies, getAllMobFamilyMembers} = await import(source.urls.families);
 const {getAllMobPrefixes} = await import(source.urls.prefixDefs);
 const {SKILL_POINT_CONSTANTS, ENCOUNTER_SITE_CONSTANTS} = await import(source.urls.shared);
@@ -186,6 +189,16 @@ for (const [code, mob] of roster.entries()) {
       variants.set([code,key,rank].join(','), loaded);
     }
   }
+}
+
+// Health, damage and XP of one creature for each prefix and role.
+export async function warriors(code, modifiers) {
+  const mob = roster[code], {mobFamilyId} = members.find(m => m.mobTemplateId === mob.id);
+  const slots = prefixes.flatMap((prefix, key) => roles.map((role, rank) =>
+    ({slot:key*roles.length+rank, mobTemplateId:mob.id, prefix, role})));
+  zone.modifiers = modifiers;
+  const loaded = await loadRoomMobsAsRaidState(slots, mob.zoneId, mobFamilyId, null).finally(() => { zone.modifiers = neutral; });
+  return loaded.mobs.map(m => [m.maxHp, m.damageMin, m.damageMax, loaded.mobXpByEncounterMobId[m.id]]);
 }
 
 // Default participant from buildParticipantForEncounterSite, without guild,

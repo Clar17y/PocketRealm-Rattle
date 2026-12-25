@@ -29,6 +29,8 @@ const files = {
     'e887fa28e21d53e7148fe87bffad68c4aa3222513265939f54a0b03b70c5f7aa'],
   families:['packages/database/prisma/seed-data/families.ts',
     '226e98d8342f623fa260d0a1d37978028f4dc69ea392e4a858fadbd85728d1fa'],
+  mobs:['packages/database/prisma/seed-data/mobs.ts',
+    '5c800fef63476e705435d5012854772c19678e46d9ff5b326c9444c6b3cf8cea'],
   resources:['packages/database/prisma/seed-data/resources.ts',
     'c453772aa965fab6da8a86f4b34f2db45458c7e49c24ab29205fa3dc9c537f36'],
 };
@@ -154,12 +156,16 @@ export async function fixture(game = fileURLToPath(new URL('../../game/', import
   state.links = load.families.getAllZoneMobFamilies().map(row =>
     ({...row, mobFamily:{...families.find(f => f.id === row.mobFamilyId), members:[]}}));
   state.resources = load.resources.getAllResourceNodes();
+  const members = load.families.getAllMobFamilyMembers();
+  const kin = load.mobs.getAllMobTemplates().filter(m => !m.isExpeditionMob).map(({id}) =>
+    families.findIndex(f => f.id === members.find(m => m.mobTemplateId === id).mobFamilyId));
   const wild = zones.flatMap((z, i) => z.zoneType === 'wild' ? [i] : []);
   const near = wild.map(i => [i, {
     families:state.links.filter(l => l.zoneId === zones[i].id).map(l => families.findIndex(f => f.id === l.mobFamilyId)),
     items:state.resources.filter(r => r.zoneId === zones[i].id).map(r => items.get(r.resourceType)),
   }]);
-  assert.deepEqual([templates.length, families.length, state.links.length, state.resources.length], [68, 19, 27, 25]);
+  assert.deepEqual([templates.length, families.length, state.links.length, state.resources.length, kin.length],
+    [68, 19, 27, 25, 107]);
 
   const {randomIntInclusive} = bind(section(text.helpers, 'export function randomIntInclusive',
     'export function getNodeSizeName'), {}, 'randomIntInclusive');
@@ -226,8 +232,29 @@ export async function fixture(game = fileURLToPath(new URL('../../game/', import
       targetResource:t.targeting === 'resource' ? name : null};
   }
 
+  // What the event service makes of these events.
+  function under(marks) {
+    const all = marks.map(data);
+    const local = all.filter(e => e.scope === 'zone'), wide = all.filter(e => e.scope === 'world');
+    const spawns = service.computeSpawnRateModifiers(local, wide);
+    const enemy = family => ({mobFamilyId:families[family].id}), resource = item => ({resourceType:names.resource(item)});
+    return {
+      rate:zone => rate(state.links.filter(l => l.zoneId === zones[zone].id), spawns),
+      general:spawns.global, own:family => spawns.byFamily.get(families[family].id) ?? 1,
+      enemy:family => service.computeZoneModifiers(local, wide, enemy(family)),
+      node:item => service.computeZoneModifiers(local, wide, resource(item)).resourceYieldMultiplier,
+      shown(family, item) {
+        const shown = [enemy(family), resource(item)].map(subject =>
+          all.map(e => service.filterEventModifiers([e], [], subject).length));
+        assert.deepEqual([enemy(family), resource(item)].map(subject => service.filterEventModifiers(local, wide, subject).length),
+          shown.map(flags => flags.reduce((a, b) => a+b, 0)));
+        return shown.flat();
+      },
+    };
+  }
+
   return {
-    templates, wild, near, names, facts, world,
+    templates, wild, near, kin, names, facts, world, under,
     // Every life starts later than the one before, as the scheduler remembers
     // the time of its last run.
     async open(seed, places, time) {
@@ -280,19 +307,9 @@ export async function fixture(game = fileURLToPath(new URL('../../game/', import
       return rows.filter(row => row.type !== 'boss').flatMap(({id}) => identify(state.events.find(e => e.id === id)));
     },
     effects(marks, zone, family, item) {
-      const all = marks.map(data);
-      const local = all.filter(e => e.scope === 'zone'), wide = all.filter(e => e.scope === 'world');
-      const enemy = {mobFamilyId:families[family].id};
-      const resource = {resourceType:names.resource(item)};
-      const spawns = service.computeSpawnRateModifiers(local, wide);
-      const mob = service.computeZoneModifiers(local, wide, enemy);
-      const node = service.computeZoneModifiers(local, wide, resource);
-      const shown = [enemy, resource].map(subject => all.map(e => service.filterEventModifiers([e], [], subject).length));
-      assert.deepEqual([enemy, resource].map(subject => service.filterEventModifiers(local, wide, subject).length),
-        shown.map(flags => flags.reduce((a, b) => a+b, 0)));
-      return [...[rate(state.links.filter(l => l.zoneId === zones[zone].id), spawns),
-        spawns.byFamily.get(enemy.mobFamilyId) ?? 1, spawns.global,
-        mob.mobHpMultiplier, mob.mobDamageMultiplier, node.resourceYieldMultiplier].map(bits), ...shown.flat()];
+      const now = under(marks), mob = now.enemy(family);
+      return [...[now.rate(zone), now.own(family), now.general, mob.mobHpMultiplier, mob.mobDamageMultiplier,
+        now.node(item)].map(bits), ...now.shown(family, item)];
     },
     // Whether the event is over, then the hours and minutes on its card.
     async left(template, start, time) {
