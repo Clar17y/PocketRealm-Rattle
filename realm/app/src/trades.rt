@@ -158,7 +158,7 @@ pub fn targets(g: &Game, offer: u32) -> Outcome<Vec<Item>> {
         let p = choice.piece;
         if choice.stored || !vex::fits(offer, p.kind) { continue; }
         let same = |q: &Item| !rack::numbered(q.id) && !p.worn && !q.worn && !g.trades.marked(p.id) && !g.trades.marked(q.id)
-            && (q.kind, q.rarity, q.maximum, q.current) == (p.kind, p.rarity, p.maximum, p.current);
+            && (q.kind, q.rarity, q.code, q.maximum, q.current) == (p.kind, p.rarity, p.code, p.maximum, p.current);
         if rack::numbered(p.id) || !list.iter().any(same) { list.push(p); }
     }
     Ok(list)
@@ -471,6 +471,31 @@ pub mod tests {
         let g = walk(&act(&g, Action::Remove(102), at), 0, &mut at);
         let [lost, _] = upgraded(&g, ids[2], ids[0], at);
         assert_eq!((lost.deliveries.retired(1), used(&lost)), (4, used(&g)));
+    }
+
+    #[test]
+    fn kit_pieces_forged_differently_are_two_choices() {
+        let (mut g, at) = trader([1, 0]);
+        g.journey.as_mut().unwrap().gear[15] = 4;
+        let listed = |g: &Game| targets(g, 2).unwrap().iter().filter(|p| p.kind == 4).count();
+        assert_eq!(listed(&g), 1);
+        let forged = |g: &Game, id: u32, other: u32| -> Vec<Game> {
+            seeds().map(|seed| {
+                let mut g = g.clone();
+                g.field.seed = seed;
+                act(&g, Action::Forge(false, id, other), at)
+            }).filter(|g| gear::lookup(g, id).is_ok()).collect()
+        };
+        let one = forged(&g, 16, 56).remove(0);
+        assert_eq!(listed(&one), 2);
+        let mut differ = false;
+        for next in forged(&one, 36, 76) {
+            let code = |id| gear::lookup(&next, id).unwrap().code;
+            let same = code(16) == code(36);
+            differ |= !same;
+            assert_eq!(listed(&next), 2 - same as usize);
+        }
+        assert!(differ);
     }
 
     #[test]
