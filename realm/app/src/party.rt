@@ -263,7 +263,9 @@ impl Party {
             if save.read_mail().map_err(|_| "SAVE_CONFLICT")? != self.mailbox.stable(&self.group) {
                 return Err("SAVE_CONFLICT");
             }
-            return crate::rankings::page(save, &self.group, actor, &self.admitted, &self.standings, &self.bosses.state.members, path);
+            self.guilds.intact(save)?;
+            return crate::rankings::page(save, &self.group, actor, &self.admitted, &self.standings, &self.bosses.state.members,
+                &self.guilds.present.hall, path);
         }
         if path == "/friends" || path.starts_with("/play/friend-") {
             return self.friends(save, actor, path, fields, time, now);

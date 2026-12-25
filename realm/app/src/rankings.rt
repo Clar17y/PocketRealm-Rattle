@@ -4,6 +4,7 @@ use crate::boss_store::Standing;
 use crate::circle::{Circle, member_key};
 use crate::state::{Game, Outcome};
 use crate::{characters, rank_page, study};
+use guildhall::Hall;
 use localsave::Store;
 
 pub struct Summary {
@@ -39,7 +40,7 @@ impl Summary {
 /// Boss damage is in the party's record of its fights. A round can add to it
 /// without a change to anyone's campaign.
 pub fn page(store: &Store, group: &Circle, actor: u32, admitted: &[Vec<u8>],
-    all: &[Summary], bosses: &[Standing], path: &str) -> Outcome<String> {
+    all: &[Summary], bosses: &[Standing], hall: &Hall, path: &str) -> Outcome<String> {
     let name = group.name(actor)?;
     if admitted.len() != group.members.len() || all.len() != admitted.len()
         || store.read().map_err(|_| "SAVE_CONFLICT")?.as_deref() != Some(group.encode(false).as_slice()) {
@@ -51,7 +52,7 @@ pub fn page(store: &Store, group: &Circle, actor: u32, admitted: &[Vec<u8>],
         if raw.as_ref() != Some(expected) { return Err("SAVE_CONFLICT"); }
     }
     let damage: Vec<u64> = bosses.iter().map(|member| member.damage).collect();
-    let html = rank_page::render(group, actor, all, &damage, path)?;
+    let html = rank_page::render(group, actor, all, &damage, hall, path)?;
     Ok(characters::scoped(html, Some(name)))
 }
 

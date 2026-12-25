@@ -20,6 +20,7 @@ EXTRAS = {
         "rat_hide_gloves", "spider_silk_belt", "boar_hide_boots", "boar_tusk_mace")},
     "training": "screens/screen_training",
     "workshop": "screens/screen_refining",
+    "guild": "screens/screen_guild",
     "alchemy": "skills/skill_alchemy-pixelated-128",
     "refining": "skills/skill_refining-pixelated-128",
     **{name: f"resources/resource_{name}-pixelated-128" for name in (

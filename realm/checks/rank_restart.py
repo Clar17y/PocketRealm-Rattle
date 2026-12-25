@@ -34,6 +34,8 @@ LABELS = ["Character Level", "Total XP", "Total Skill Level",
 # World bosses added a category later. Their own checks cover its scores.
 LINKS = dict(zip(SLUGS, LABELS)) | {"boss_damage": "Boss Damage", "casino_profit": "Casino Profit",
                                     "casino_wagered": "Total Wagered"}
+# The lists of guilds have neither friends nor an own place.
+GUILDS = {"guild_level": "Guild Level", "guild_renown": "Renown", "guild_members": "Member Count"}
 LEVEL, XP, SUM, KILLS = 0, 1, 2, 17
 A, B, C = 1, 2, 3
 LARGE = tuple(f"Ember_{i:02}" for i in range(26, 0, -1))
@@ -227,6 +229,11 @@ class RankingPage(party.named.Page):
                 self.anchors.append((attrs["href"], text))
 
 
+def categories(base, view):
+    return ({f"{base}/{slug}/{view.scope}/{view.window}": label for slug, label in LINKS.items()} |
+            {f"{base}/{slug}/party/top": label for slug, label in GUILDS.items()})
+
+
 def check_page(client, view, html, unread=0):
     page = RankingPage(html)
     letters = f"Mail ({unread})" if unread else "Mail"
@@ -248,7 +255,7 @@ def check_page(client, view, html, unread=0):
     require(not re.search(r"\bP(?:0[1-9]|[1-5]\d|6[0-4])\b", decoded), "member identifier")
     base = client.base + ROOT
     require((base, "Rankings") in page.anchors, "ranking navigation")
-    controls = {f"{base}/{slug}/{view.scope}/{view.window}": label for slug, label in LINKS.items()}
+    controls = categories(base, view)
     metric = base + "/" + SLUGS[view.metric]
     controls.update({f"{metric}/party/{view.window}": "Party",
                      f"{metric}/friends/{view.window}": "Friends",
@@ -625,7 +632,7 @@ def self_test(phases, members):
     view = View(1, XP, "friends", "me", 2, 2, 3,
                 (Row(1, "Fern", HONOR, 10, 10_005), Row(2, "Birch", "", 1, 3)), ("Larch",))
     base = client.base + ROOT
-    links = "".join(f'<a href="{base}/{slug}/friends/me">{label}</a>' for slug, label in LINKS.items())
+    links = "".join(f'<a href="{path}">{label}</a>' for path, label in categories(base, view).items())
     html = (f'<h1>Rankings</h1><a href="{base}">Rankings</a><a href="{client.base}/mail">Mail (1)</a>{links}'
             f'<a href="{base}/character_xp/party/me">Party</a> Friends '
             f'<a href="{base}/character_xp/friends/top">Top 25</a> View my rank '

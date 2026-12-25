@@ -6,6 +6,7 @@ rattle_library(
         "//realm/guilds:guilds",
         "//realm/guildworks:guildworks",
         "//realm/quests:quests",
+        "//realm/standings:standings",
         "@rattle//library/std",
     ],
 )

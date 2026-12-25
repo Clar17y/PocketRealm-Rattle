@@ -1,6 +1,7 @@
 // Node 24. node realm/checks/guildhall_replay.mjs (PROBE | --reference-only) [--game PATH]
 // Whole histories of a group: the same acts through the pinned services and the
-// native state, with every guild, seat, request and new log line after each act.
+// native state, with every guild, seat, request and new log line after each act
+// and now and then the three lists of guilds in the rankings.
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
@@ -8,7 +9,7 @@ import {fileURLToPath} from 'node:url';
 import {revision} from '../../inventory/pinned.mjs';
 import {replay} from './guild-reference.mjs';
 
-const HISTORIES = 40, ACTS = 400, DAY = 86400000;
+const HISTORIES = 40, ACTS = 400, LISTED = 8, CROWD = 64, DAY = 86400000;
 const roles = [null, 'member', 'officer', 'leader'];
 const modes = ['open', 'request_to_join', 'closed'];
 const states = ['pending', 'accepted', 'rejected'];
@@ -43,7 +44,7 @@ function dice(seed) {
 const totals = {};
 
 async function corpus(f, record) {
-  const {db, clock, chance, outcome, guilds, members, tax, upgrades, contracts, projects, paths, constants} = f;
+  const {db, clock, chance, outcome, guilds, members, tax, upgrades, contracts, projects, paths, ranks, constants} = f;
   const kinds = constants.GUILD_CONTRACT_DEFINITIONS.map(d => d.key);
   const upgradeKeys = constants.GUILD_UPGRADE_DEFINITIONS.map(d => d.key);
   const projectKeys = constants.GUILD_PROJECT_DEFINITIONS.map(d => d.key);
@@ -100,6 +101,25 @@ async function corpus(f, record) {
       ].join(';');
     });
     return [seats.join(','), requests.join(','), halls.join('#'), chance.seed];
+  }
+
+  /// The lists that this player sees after a refresh. The original finds nobody's own place in them.
+  async function lists(i, aroundMe) {
+    await ranks.refreshAllLeaderboards();
+    const seen = [];
+    for (const {slug} of ranks.getCategories().groups.find(g => g.name === 'Guilds').categories) {
+      const {totalPlayers, myRank, entries} = await ranks.getLeaderboard(slug, player(i), aroundMe);
+      assert.equal(myRank, null);
+      seen.push(totalPlayers + ';' + entries.map(e =>
+        [e.rank, number(e.playerId), e.score, e.characterLevel, e.username].join(' ')).join(','));
+      const ties = new Set(entries.map(e => e.score)).size < entries.length;
+      for (const [name, met] of [['empty', !totalPlayers], ['tied', ties], ['cut', totalPlayers > entries.length]]) {
+        if (met) totals[name + ' lists'] = (totals[name + ' lists'] ?? 0) + 1;
+      }
+    }
+    assert.equal(seen.length, 3);
+    record('RANKS', [], ...seen);
+    totals.lists = (totals.lists ?? 0) + 3;
   }
 
   // What an ordinary action of this member calls, in the original's order.
@@ -209,47 +229,85 @@ async function corpus(f, record) {
     return ['CHANGE', [upTo(4)]];
   }
 
-  for (let h = 0; h < HISTORIES; h++) {
-    const d = dice(h + 1);
+  let levels;
+  /// A new group with these character levels.
+  function gather(h, ...given) {
     db.reset();
-    count = d.pick([2, 3, 6, 15]);
+    count = given.length;
+    levels = given;
     numbers = [];
-    peaks = Array.from({length:count}, () => [0, 0, 0, 0]);
+    peaks = levels.map(() => [0, 0, 0, 0]);
     chance.seed = Math.imul(h + 1, 2654435761) >>> 0;
     record('NEW', [count, chance.seed], 'NEW');
-    const levels = peaks.map((_, i) => i ? d.pick([9, 15, 25, 60, 60, 60]) : 60);
     levels.forEach((level, i) => db.player.create({data:{id:player(i + 1), username:player(i + 1), characterLevel:level, turns:0}}));
     for (const id of goods) db.itemTemplate.create({data:{id, name:constants.GUILD_MATERIAL_CATEGORIES[id][0]}});
+  }
+
+  /// One act of this player through the original.
+  async function act(i, turns, verb, fields) {
+    db.player.update({where:{id:player(i)}, data:{turns}});
+    const [level, now] = [levels[i - 1], clock.now], before = db.rows('guild').length;
+    const code = await call(i, verb, fields);
+    // The original checks achievements without waiting for them.
+    await new Promise(done => setImmediate(done));
+    if (verb === 'FOUND' && !code) numbers.push(db.rows('guild')[before].id);
+    for (const [who, keys] of f.achieved.splice(0)) {
+      const m = db.rows('guildMember').find(row => row.playerId === who), g = row(m.guildId);
+      const values = {guildLevel:[0, g.level], guildTurnsContributed:[2, m.totalTurnsContributed],
+        guildContractsCompleted:[1, db.rows('guildContract').filter(c => c.guildId === g.id && c.status === 'completed').length],
+        guildMemberCount:[3, db.rows('guildMember').filter(x => x.guildId === g.id).length]};
+      for (const key of keys) {
+        const [k, value] = values[key], own = peaks[byNumber(who) - 1];
+        own[k] = Math.max(own[k], value);
+      }
+    }
+    record(i, [level, turns, now, verb, ...fields], code, ...shown(now));
+    const name = verb + (code ? ' refused' : '');
+    totals[name] = (totals[name] ?? 0) + 1;
+    // Experience of an expedition that waits for the next other award.
+    if (db.rows('guild').some(g => g.xp >= guilds.calculateXpForLevel(g.level))) totals.waiting = (totals.waiting ?? 0) + 1;
+    return code;
+  }
+
+  /// Everybody leads an own guild. Some then rise, and the last ones join others.
+  async function crowd() {
+    gather(HISTORIES, ...Array(CROWD).fill(60));
+    clock.now = Date.UTC(2026, 0, 6);
+    const done = async (i, verb, fields) => assert.equal(await act(i, 1e9, verb, fields), 0);
+    await lists(1, false);
+    for (let i = 1; i <= CROWD; i++) {
+      await done(i, 'FOUND', ['Guild ' + i, 'G' + i, '']);
+      if ([1, 2, 24, 25, 26, CROWD].includes(i)) await lists(i, true);
+    }
+    // Renown comes with finished contracts, levels with crafts.
+    for (let i = 1; i <= CROWD; i += 3) {
+      await done(i, 'DRAW', []);
+      await done(i, 'WORK', [0, 0, 9000 * (i % 2), i % 7 * 100, 500, 9000 * (i % 4), 90000, 0, 0, 0]);
+    }
+    await lists(2, true);
+    for (let i = 1; i <= 4; i++) await done(i, 'SETTLE', [i, 0, 0, 5, '']);
+    for (let i = CROWD, room = [0, 9, 3, 9, 6]; i > 30; i--) {
+      const to = room.findIndex(n => n > 0);
+      await done(i, 'CLOSE', [i]);
+      if (to > 0) { room[to]--; await done(i, 'JOIN', [to]); }
+      if ([40, 39, 38, 31].includes(i)) await lists(i, false);
+    }
+  }
+
+  for (let h = 0; h < HISTORIES; h++) {
+    const d = dice(h + 1), size = d.pick([2, 3, 6, 15]);
+    gather(h, ...Array.from({length:size}, (_, i) => i ? d.pick([9, 15, 25, 60, 60, 60]) : 60));
     clock.now = Date.UTC(2026, 0, 1) + d.upTo(9 * DAY);
     for (let n = h % 2 ? -count - 1 : 0; n < ACTS; n++) {
       clock.now += d.often(0.03) ? d.pick([DAY, 2 * DAY, 3 * DAY, 7 * DAY]) : d.upTo(2 * 3600000);
       const i = n < 0 ? Math.max(1, n + count + 1) : 1 + d.upTo(count - 1), [verb, fields] = choose(d, i, n);
-      const turns = verb === 'FOUND' && d.often(0.2) ? 49999 : 1e9;
-      db.player.update({where:{id:player(i)}, data:{turns}});
-      const [level, now] = [levels[i - 1], clock.now], before = db.rows('guild').length;
-      const code = await call(i, verb, fields);
-      // The original checks achievements without waiting for them.
-      await new Promise(done => setImmediate(done));
-      if (verb === 'FOUND' && !code) numbers.push(db.rows('guild')[before].id);
-      for (const [who, keys] of f.achieved.splice(0)) {
-        const m = db.rows('guildMember').find(row => row.playerId === who), g = row(m.guildId);
-        const values = {guildLevel:[0, g.level], guildTurnsContributed:[2, m.totalTurnsContributed],
-          guildContractsCompleted:[1, db.rows('guildContract').filter(c => c.guildId === g.id && c.status === 'completed').length],
-          guildMemberCount:[3, db.rows('guildMember').filter(x => x.guildId === g.id).length]};
-        for (const key of keys) {
-          const [k, value] = values[key], own = peaks[byNumber(who) - 1];
-          own[k] = Math.max(own[k], value);
-        }
-      }
-      record(i, [level, turns, now, verb, ...fields], code, ...shown(now));
-      const name = verb + (code ? ' refused' : '');
-      totals[name] = (totals[name] ?? 0) + 1;
-      // Experience of an expedition that waits for the next other award.
-      if (db.rows('guild').some(g => g.xp >= guilds.calculateXpForLevel(g.level))) totals.waiting = (totals.waiting ?? 0) + 1;
+      await act(i, verb === 'FOUND' && d.often(0.2) ? 49999 : 1e9, verb, fields);
+      if (n % LISTED === 0) await lists(i, n % (2 * LISTED) === 0);
     }
     for (const [name, rows] of [['levels', db.rows('guild').map(g => g.level)], ['projects', db.rows('guildProject')
       .filter(p => p.status === 'completed').map(() => 1)]]) totals[name] = Math.max(totals[name] ?? 0, name === 'levels' ? Math.max(0, ...rows) : rows.length);
   }
+  await crowd();
   const all = Object.values(constants.GUILD_MATERIAL_CATEGORIES).flat(), known = items();
   assert.ok(all.every(name => known.includes(name)) && known.length > 200, 'items ' + known.length);
   for (const name of new Set([...known, ...all.flatMap(x => [x.toLowerCase(), x + ' ', x.slice(1)]), 'ore', ''])) {
@@ -262,19 +320,23 @@ async function corpus(f, record) {
 
 await replay({
   corpus,
-  // One altered fact in the last act that shows a single guild with a new member.
+  // One altered fact in the last act that shows a single guild with a new member,
+  // and two equal guilds in the other order.
   wrong:({inputs, outputs}) => {
     const line = outputs.findLastIndex(text => text.includes('joined the guild') && !text.includes('#'));
+    const TIE = /1 (\d+) (\d+) ([^,]*),2 (\d+) \2 ([^,\t]*)/;
+    const tie = outputs.findLastIndex((text, i) => inputs[i].startsWith('RANKS') && TIE.test(text));
     const alter = (name, from, to) => { assert.match(outputs[line], from, name); return [name, line, outputs[line].replace(from, to)]; };
     return [
       alter('otherRefusal', /^OK\t\d+/, 'OK\t99'),
       alter('lostSeat', /([\t,])[1-9]\d* [123] /, '$10 0 '),
       alter('richerTreasury', /(;\d+ \d+ \d+ )(\d+)/, (_, a, b) => a + (Number(b) + 1)),
       alter('otherSentence', /joined the guild/, 'left the guild'),
+      ['otherTie', tie, outputs[tie].replace(TIE, '1 $4 $2 $5,2 $1 $2 $3')],
     ];
   },
-  frozen:['73f12536527619117a92bdd85736f45ea9b7ec0c74af2458d48d69495be9d3e7',
-    '016017fffd909b3a04c22782fba4d5978015371b9b96cb755bb9f8fd12a5fba6'],
-  observed:'Pinned guild services, one act after another, with every table after each act.',
-  supplied:'In-memory tables with the original defaults, the clock, draws of the native generator, the turn bank, materials and the caches.',
+  frozen:['2559e579ad9e7ce12d589af85d5d265d36ee9528c7bd3db500f9a83da02e76cb',
+    'a66b93aed9198c526b5964b8e20924930f5ebd83d8a7fe7017d5ed532902c8ce'],
+  observed:'Pinned guild services, one act after another, with every table after each act, and the pinned rankings of guilds.',
+  supplied:'In-memory tables with the original defaults, the sorted sets, the clock, draws of the native generator, the turn bank, materials and the caches.',
 });

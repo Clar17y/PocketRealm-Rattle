@@ -4,6 +4,7 @@
 
 use guilds::{CLOSED, LEADER, MEMBER, OFFICER};
 use guildworks::{F, Offer};
+use standings::Score;
 
 pub mod ledger;
 #[cfg(test)]
@@ -12,6 +13,10 @@ pub mod words;
 
 /// Log lines kept for each guild.
 pub const LINES: usize = 500;
+/// Lists of guilds: by level, by renown and by members.
+pub const LISTS: u32 = 3;
+/// A group has no more players, and every guild has its leader.
+const PLACES: u32 = 64;
 /// How long an upgrade runs.
 pub const UPGRADE: u64 = 7_200_000;
 
@@ -159,6 +164,14 @@ pub struct Hall {
     pub last: u32,
     /// The last random word drawn.
     pub seed: u32,
+}
+
+/// A row in a list of guilds.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Placed<'a> {
+    pub rank: u32,
+    pub score: u64,
+    pub guild: &'a Guild,
 }
 
 /// What one finished action brings the guild, applied in this order.
@@ -339,6 +352,29 @@ impl Hall {
 
     fn pending(&self, guild: u32, player: u32) -> bool {
         self.requests.iter().any(|r| r.guild == guild && r.player == player && r.state == PENDING)
+    }
+
+    /// The number of guilds and the first rows of a list. Of equal guilds the
+    /// one founded later stands first.
+    pub fn ranking(&self, list: u32) -> Option<(u32, Vec<Placed<'_>>)> {
+        if list >= LISTS || self.guilds.len() > PLACES as usize { return None; }
+        let scores: Vec<Score> = (0..PLACES).map(|i| {
+            let guild = self.guilds.get(i as usize);
+            let score = guild.map_or(0, |g| match list {
+                0 => g.level as u64,
+                1 => g.renown,
+                _ => self.members(g.id) as u64,
+            });
+            Score { id: i.wrapping_add(1), score, friend: false, blocked: false, recorded: guild.is_some() }
+        }).collect();
+        // The own place belongs to a player and means nothing here.
+        let board = standings::rank(PLACES, 1, false, false, &scores).ok()?;
+        let mut rows = Vec::new();
+        for row in &board.rows {
+            let guild = self.guilds.get(row.id.wrapping_sub(1) as usize)?;
+            rows.push(Placed { rank: row.rank, score: row.score, guild });
+        }
+        Some((board.count, rows))
     }
 
     /// The rate that a player's turns are taxed at.

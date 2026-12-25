@@ -421,14 +421,19 @@ fn screen(v: &View, g: &Game, tab: Tab, query: &str, notice: Option<&str>) -> Ou
     Ok(out)
 }
 
+/// The guild hall with the title of the page, which is already safe to show.
+fn banner(out: &mut String, title: &str) {
+    let _ = write!(out, r#"<div class="scene guild"><div><small>Gavrik Stoneshoulder · The Guild Hall</small><h1>{}</h1></div></div>"#, title);
+}
+
 impl Screen<'_> {
     fn name(&self, player: u32) -> Outcome<String> { Ok(escape_html(self.v.group.name(player)?)) }
 
     // ------------------------------------------------ without a guild
 
     fn finder(&self, out: &mut String, query: &str, page: usize) -> Outcome<()> {
-        out.push_str(r#"<section class="panel content"><small>Gavrik Stoneshoulder · The Guild Hall</small><h1>Guild</h1>
-<p>You are not in a guild. Join an existing guild or create your own.</p>
+        banner(out, "Guild");
+        out.push_str(r#"<section class="panel content"><p>You are not in a guild. Join an existing guild or create your own.</p>
 <details><summary>How guilds work</summary>
 <p>Guilds are player-run groups. Join one to access shared upgrades, weekly contracts, and collaborative projects.</p>
 <p><b>Roles:</b> Leaders manage settings and promotions. Officers can accept join requests and kick members. Members contribute to projects and contracts.</p>
@@ -495,8 +500,8 @@ impl Screen<'_> {
 
     fn member(&self, out: &mut String, own: &Guild, tab: Tab) -> Outcome<()> {
         let staff = self.seat.role != MEMBER;
-        let _ = write!(out, r#"<section class="panel content"><small>Gavrik Stoneshoulder · The Guild Hall</small><h1>[{}] {}</h1>
-<nav class="row tools" aria-label="Guild">"#, escape_html(&own.tag), escape_html(&own.name));
+        banner(out, &format!("[{}] {}", escape_html(&own.tag), escape_html(&own.name)));
+        out.push_str(r#"<section class="panel content"><nav class="row tools" aria-label="Guild">"#);
         for (path, label, current) in [
             ("/guild", "Overview", tab == Tab::Overview), ("/guild/members", "Members", tab == Tab::Members),
             ("/guild/upgrades", "Upgrades", tab == Tab::Upgrades), ("/guild/contracts", "Contracts", tab == Tab::Contracts),

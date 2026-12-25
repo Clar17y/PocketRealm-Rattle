@@ -10,10 +10,12 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import {parseArgs} from 'node:util';
 import {compileFunction} from 'node:vm';
 import {database, errors, pinned, revision, shared, stub} from '../../inventory/pinned.mjs';
+import {files as rankings, memory as sorted} from './rank-reference.mjs';
 
 const service = name => 'apps/api/src/services/' + name + '.ts';
 const files = {
   shared,
+  ranks:rankings.service, keys:rankings.keys, meta:rankings.meta, pages:rankings.pages,
   guilds:[service('guildService'), '0cfdf0f9043573dc98032dc531e20e4c9e16d25e5494c1aa463d86e51d622b1b'],
   members:[service('guildMembershipService'), '3720f40597f974be3185740b23e9feb8d0af7fde79f4fc0facf98f56b3cabc4a'],
   tax:[service('guildTaxService'), '75b4b431c2d71cd8431ededa0bd0ce7e027c92ded454f71ec983a35330c59b21'],
@@ -77,7 +79,7 @@ export function refusal(error) {
 }
 
 const defaults = {
-  player:() => ({}),
+  player:() => ({seasonId:null, isBot:false, characterXp:0n, activeTitle:null, account:{role:'player'}}),
   guild:now => ({seasonId:null, description:null, level:1, xp:0n, recruitmentMode:'request_to_join',
     minLevelRequirement:0, taxRate:5, specialization:null, renown:0, seasonalRenown:0, treasuryTurns:0,
     createdAt:now}),
@@ -265,6 +267,7 @@ export async function fixture(game = fileURLToPath(new URL('../../game/', import
   const achievements = stub(`export const calls = [], emitAchievementNotifications = () => {};
     export const checkAchievements = (player, {statKeys}) => { calls.push([player, statKeys]); return []; };`);
   const scrolls = stub('export const scroll = {value:0}, consumeBuffIfActive = () => scroll.value;');
+  const cache = stub('export const redis = {};');
   const source = pinned(game, files, {
     '@pocketrealm/database':database,
     // guildService imports four names of types without saying so.
@@ -295,14 +298,20 @@ export async function fixture(game = fileURLToPath(new URL('../../game/', import
     '../utils/jsonColumnSchemas':stub('export const materialsProgressSchema = {catch:() => ({parse:value => value})};'),
     '../utils/dateHelpers':'dates', '../utils/random':'random',
     './guildService':'guilds', './guildUpgradeService':'upgrades',
+    // The rankings, with a sorted set in memory.
+    '../redis':cache, './leaderboardKeys':'keys', './leaderboardMeta':'meta', './paginatedFindMany':'pages',
+    './crownService':stub('export const getCrownCountsForCategory = () => new Map();'),
+    '@pocketrealm/shared/utils/titleDisplay':stub('export const resolveAchievementTitleDisplay = () => ({});'),
   });
   try {
-    const names = ['guilds', 'members', 'tax', 'upgrades', 'contracts', 'projects', 'paths', 'xp', 'dates', 'random'];
-    const [guilds, members, tax, upgrades, contracts, projects, paths, xp, dates, random] =
+    const names = ['guilds', 'members', 'tax', 'upgrades', 'contracts', 'projects', 'paths', 'xp', 'dates', 'random', 'ranks'];
+    const [guilds, members, tax, upgrades, contracts, projects, paths, xp, dates, random, ranks] =
       await Promise.all(names.map(name => import(source.urls[name])));
     const {prisma} = await import(database);
     const db = memory();
-    Object.assign(prisma, db);
+    const empty = {findMany:() => []};
+    Object.assign(prisma, db, {season:empty, pvpRating:empty, playerBestiary:empty, bossParticipant:empty});
+    Object.assign((await import(cache)).redis, sorted(/^(P\d\d|guild-\d{8})$/));
     const clock = {now:0};
     const Real = Date;
     globalThis.Date = class extends Real {
@@ -325,7 +334,7 @@ export async function fixture(game = fileURLToPath(new URL('../../game/', import
       'getLevelBracket', 'randomIntInclusive'], 'async function applyContractReroll(', '\n}', 'applyContractReroll')(
       AppError, values.GUILD_CONTRACT_DEFINITIONS, values.GUILD_CONTRACT_CONSTANTS, dates.getLevelBracket,
       random.randomIntInclusive);
-    return {db, clock, chance, outcome, guilds, members, tax, upgrades, contracts, projects, paths, xp, reroll,
+    return {db, clock, chance, outcome, guilds, members, tax, upgrades, contracts, projects, paths, xp, ranks, reroll,
       applied:applied(game, values), expedition:expedition(game, values, AppError, db), scroll:(await import(scrolls)).scroll, constants:values,
       achieved:(await import(achievements)).calls,
       close:() => { globalThis.Date = Real; Math.random = random01; }};

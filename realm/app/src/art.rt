@@ -30,7 +30,7 @@ pub fn allowed(path: &str) -> bool {
     };
     if matches!(key, "mining" | "woodcutting" | "foraging" | "rat_hide_gloves" |
         "spider_silk_belt" | "boar_hide_boots" | "boar_tusk_mace" | "training" |
-        "workshop" | "alchemy" | "refining" | "copper_ingot" | "oak_plank" |
+        "workshop" | "guild" | "alchemy" | "refining" | "copper_ingot" | "oak_plank" |
         "cut_ruby" | "cut_resin" | "cut_amber" | "minor_stamina_potion" |
         "sword" | "rest" | "turn" | "hp" | "attack" | "scroll" | "inventory" |
         "explore" | "gold" | "xp" | "stamina" | "mana") {
@@ -103,7 +103,7 @@ mod tests {
         for i in 0..9 {
             assert!(allowed(&format!("/{}.webp", artisan::skill(i))));
         }
-        assert!(allowed("/sword.webp"));
+        assert!(allowed("/sword.webp") && allowed("/guild.webp"));
     }
 
     #[test]

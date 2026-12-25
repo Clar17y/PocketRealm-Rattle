@@ -213,6 +213,22 @@ def turns(client):
     return client.api("turns")["currentTurns"]
 
 
+def ranked(client):
+    """The rankings by guild level, renown and members, each row as name, score and level."""
+    boards = []
+    for slug in ("guild_level", "guild_renown", "guild_members"):
+        html = expect(client.request(f"/leaderboard/{slug}/party/top"), 200).decode()
+        rows = re.findall(r'<article data-place="(\d+)" data-value="(\d+)">.*?<bdi>([^<]*)</bdi></h3>Level (\d+)</div>'
+                          r'.*?<strong>([\d,]+)</strong></div></article>', html, re.S)
+        require([int(row[0]) for row in rows] == list(range(1, len(rows)+1)) and
+                all(row[4].replace(",", "") == row[1] for row in rows), "places and scores")
+        plural = "" if len(rows) == 1 else "s"
+        require(f'<section data-total="{len(rows)}"' in html and f"{len(rows)} guild{plural} ranked" in html, "number of guilds")
+        require(("No rankings available yet." in html) == (not rows) and "<oath>" not in html, "empty list, escaped names")
+        boards.append([(unescape(name), int(score), int(level)) for _, score, name, level, _ in rows])
+    return boards
+
+
 def play(client, path, **values):
     """An ordinary action. It costs these turns."""
     before = turns(client)
@@ -233,6 +249,9 @@ def founding(app):
                 require("No guilds found" in view.html and offered(client, view, "create"), "founding offered")
             view = look(c)
             require("you are level 9" in view.html and not offered(c, view, "create"), "level for a founder")
+            require(ranked(c) == [[], [], []], "no guild to rank")
+            for path in ("friends/top", "party/me", "guild/top"):
+                expect(c.request("/leaderboard/guild_level/"+path), 404, "NOT_FOUND")
             for path, status, code in (("/guild/members", 400, "NOT_IN_GUILD"), ("/guild/find/2", 404, "NOT_FOUND"),
                                        ("/guild/find/0", 404, "NOT_FOUND"), ("/guild/nothing", 404, "NOT_FOUND")):
                 expect(a.request(path), status, code)
@@ -252,6 +271,8 @@ def founding(app):
             view = press(a, "/guild", "create", "Guild created · Spent 50,000 turns", **{k: good[k] for k in ("name", "tag", "text")})
         require("[IO] Iron <oath>" in unescape(view.html) and "For & all" in unescape(view.html), "own guild")
         require(turns(a) == 14_800 and facts(a) == dict(level=1, treasury=0, vault=215_000, members="1/10", tax="5%"), "new guild")
+        with guard(save):
+            require(all(ranked(client) == [[("[IO] Iron <oath>", n, 1)] for n in (1, 0, 1)] for client in (a, b, c)), "ranked at once")
         with guard(save):
             taken = dict(fields(b, look(b), "create", name="IRON <OATH>", tag="XY", text=""))
             deny(b, "create", taken, 400, "GUILD_NAME_TAKEN")
@@ -299,7 +320,31 @@ def founding(app):
             require(turns(a) == 14_800 and turns(b) == 64_800, "turns kept")
         last = contents(save)
     with root(last) as save, guard(save), party.server(app, save, ("party",)) as live:
-        require("No guilds found" in look(live.login(A, a.rev)).html, "after a restart")
+        a = live.login(A, a.rev)
+        require("No guilds found" in look(a).html and ranked(a) == [[], [], []], "after a restart")
+
+
+def ranking(app):
+    """Three guilds change places, and the one founded later stands first of two equal ones."""
+    with root(group()) as save:
+        with party.server(app, save) as live:
+            a, b, c = clients = [live.login(name, 2) for name in NAMES]
+            one, two, three = "[AA] First", "[BB] Second", "[CC] Third"
+            for client, name in zip(clients, (one, two, three)):
+                press(client, "/guild", "create", "Guild created · Spent 50,000 turns", name=name[5:], tag=name[1:3], text="")
+            same = lambda score: [(three, score, 1), (two, score, 1), (one, score, 1)]
+            require(all(ranked(client) == [same(1), same(0), same(1)] for client in clients), "later guilds first")
+            press(a, "/guild/settings", "settings", "Settings saved", mode=0, tax=5, minimum=0, text="")
+            press(b, "/guild/settings", "disband", "Guild disbanded", guild=2)
+            press(b, "/guild", "join", "Joined the guild", guild=1)
+            require(ranked(c) == [[(three, 1, 1), (one, 1, 1)], [(three, 0, 1), (one, 0, 1)], [(one, 2, 1), (three, 1, 1)]], "members")
+            press(c, "/guild/settings", "disband", "Guild disbanded", guild=3)
+            press(c, "/guild", "join", "Joined the guild", guild=1)
+            # Its second new member brings the second level.
+            last = [[(one, n, 2)] for n in (2, 0, 3)]
+            require(ranked(b) == last, "level")
+        with guard(save), party.server(app, save, ("party",)) as live:
+            require(ranked(live.login(C, c.rev)) == last, "after a restart")
 
 
 def money(app):
@@ -516,9 +561,9 @@ def races(app):
 
 
 def conflicts(app):
-    # Somebody else replaces a file. The next change of any kind stops the game.
+    # Somebody else replaces a file. The next change of any kind stops the game, and so do the rankings.
     other = encode_hall(hall(treasury=1))
-    for act in ("guild", "ordinary"):
+    for act in ("guild", "ordinary", "ranking"):
         with root(group(hall())) as save, party.server(app, save) as live:
             a = live.login(A, 2)
             form = fields(a, look(a, "/guild/members"), "promote", target=2)
@@ -527,7 +572,8 @@ def conflicts(app):
             new.replace(save.with_name(HALL))
             with guard(save):
                 reply = a.request("/play/guild-promote", form) if act == "guild" else \
-                    a.request("/play/gather", a.fields(2, node=0, turns=30))
+                    a.request("/play/gather", a.fields(2, node=0, turns=30)) if act == "ordinary" else \
+                    a.request("/leaderboard/guild_level/party/top")
                 expect(reply, 503, "SAVE_CONFLICT")
                 require(live.proc.wait(timeout=5) == 1, "conflict fail-stop")
 
@@ -612,6 +658,7 @@ def compatibility(app):
 def run(app):
     compatibility(app)
     founding(app)
+    ranking(app)
     money(app)
     spending(app)
     rerolls(app)
@@ -629,7 +676,7 @@ def run(app):
                 party.refused(app, save, ("party",))
         except Exception:
             raise SystemExit(f"guild_restart damaged root {index+1}") from None
-    return dict(campaigns=6, damaged=len(bad), parted=pairs, conflicts=2, races=1, lostReplies=1,
+    return dict(campaigns=7, damaged=len(bad), parted=pairs, conflicts=3, races=1, lostReplies=1,
                 damaged_sha256=digest.hexdigest(), http=True)
 
 
