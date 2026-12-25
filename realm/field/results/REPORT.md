@@ -44,9 +44,9 @@ Six deliberate mistakes in the route and capacity calculation failed at the spec
 
 ## What happens after a year away
 
-We found a permanent lockout in the first integration. The original calculations reject intervals longer than one year. An unused skill or a first discovery would inevitably grow older, even if the player logged in every day. Rejecting those timestamps at startup would prevent every future action.
+We found a permanent lockout in the first integration. Our own libraries reject intervals longer than one year. The original has no such limit. An unused skill or a first discovery would inevitably grow older, even if the player logged in every day. Rejecting those timestamps at startup would prevent every future action.
 
-The [campaign adapter](../LONG_SAVES.md) now translates older intervals into equivalent bounded inputs without changing the original library checks. It preserves the last ten seconds of each turn interval because the Champion carry repeats every ten whole ticks. It leaves stored timestamps unchanged for every resource that was not written. Replay included a five-year-old unused skill, its reset on first gathering, an expired forest reopened two years later, and all ten Champion carry phases after three years. The earlier one-year boundary, future clocks and malformed dates have separate checks.
+The [campaign adapter](../LONG_SAVES.md) now translates older intervals into equivalent bounded inputs without changing the checks of those libraries. It preserves the last ten seconds of each turn interval because the Champion carry repeats every ten whole ticks. It leaves stored timestamps unchanged for every resource that was not written. Replay included a five-year-old unused skill, its reset on first gathering, an expired forest reopened two years later, and all ten Champion carry phases after three years. The earlier one-year boundary, future clocks and malformed dates have separate checks.
 
 ## Timing a real round trip
 

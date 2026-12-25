@@ -3,7 +3,9 @@ load("@rattle//bazel:rules.bzl", "rattle_binary")
 rattle_binary(
     name = "probe",
     deps = [
+        "//realm/badges:badges",
         "//realm/casino:casino",
+        "//realm/standings:standings",
         "@rattle//library/std",
     ],
 )

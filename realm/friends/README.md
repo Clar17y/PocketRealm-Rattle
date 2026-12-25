@@ -36,7 +36,7 @@ Stop the game before copying or backing up the whole directory. Keep the roster 
 ./play --party "$HOME/.local/share/pocketrealm-friends"
 ```
 
-Everyone signs in again after a restart. The game prints new invitations only for members without an account. The original [solo launch](../README.md#build-and-launch) continues to work separately. The shared actions are requests, friendships, blocks and [letters](../mail/README.md). [Rankings](../standings/README.md) compare the players in the group, and [world bosses](../encounters/README.md) are fought together. All other battles, items and resources remain personal.
+Everyone signs in again after a restart. The game prints new invitations only for members without an account. The original [solo launch](../README.md#build-and-launch) continues to work separately. The shared actions are requests, friendships, blocks and [letters](../mail/README.md). [Rankings](../standings/README.md) compare the players in the group, and [world bosses](../encounters/README.md) are fought together. The group also has the same [world events](../worldevents/README.md) and one [roulette table](../casino/README.md). All other battles, items and resources remain personal.
 
 ## Reproduce the study
 
