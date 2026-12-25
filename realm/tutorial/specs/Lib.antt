@@ -55,11 +55,13 @@ foe zone first = cond (eqb zone 1) 1 first
 abbrev pub least : ℕ → ℕ
 least step = cond (eqb step 14) 11 (step + 4)
 
+-- Flag 0 marks no report, 1 the Forest Edge report and 2 the report of
+-- another region. The guided walk itself leaves step six.
 abbrev pub stored : ℕ → ℕ → ℕ → ℕ → Bool
 stored first step flag version =
     cond (eqb first 5)
     (cond (ltb step 6) false
     (cond (ltb 14 step) false
     (cond (ltb version (least step)) false
-    (cond (eqb flag 0) true (cond (eqb flag 1) (ltb 6 step) false)))))
+    (cond (eqb flag 0) true (cond (ltb 2 flag) false (ltb 6 step))))))
     false
