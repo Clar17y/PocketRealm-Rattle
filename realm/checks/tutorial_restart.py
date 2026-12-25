@@ -368,33 +368,96 @@ DEEDS = [
 ]
 
 
+class Pair:
+    """A pupil and its twin without the guide take the same action at the same time."""
+
+    def __init__(self, port, save, counts):
+        self.pupil, self.other = (Player(port, save, name, counts) for name in (FIRST, SECOND))
+
+    @staticmethod
+    def write(save, raw):
+        sibling(save, FIRST).write_bytes(raw)
+        sibling(save, SECOND).write_bytes(twin(raw))
+
+    def do(self, path, step, report, **fields):
+        form = self.pupil.form(**fields)
+        page = self.pupil.do(path, **fields)
+        self.other.do(path, **fields)
+        compare_bytes(twin(self.pupil.raw), self.other.raw)
+        check(path, told(self.pupil.raw), (step, report))
+        self.pupil.counts["twins"] += 1
+        self.last = path, form
+        return page
+
+    def stale(self):
+        path, form = self.last
+        with untouched(self.pupil.save):
+            error(request(self.pupil.port, self.pupil.path(path), form), 409, "STALE_FORM")
+        self.pupil.counts["STALE_FORM"] += 1
+
+
 def deeds(binary, assets, start, texts, counts):
-    """The remaining steps next to a twin without the guide, with a restart after every deed."""
+    """The remaining steps, with a restart after every deed."""
     kept, report = {}, told(start)[1]
-    with fixture(ROOT_SAVE) as save, preserved(save), ExitStack() as servers:
-        sibling(save, FIRST).write_bytes(start)
-        sibling(save, SECOND).write_bytes(twin(start))
-        port = servers.enter_context(resume(binary, assets, save, NOW))
-        for page, path, fields, after in DEEDS:
-            who, other = (Player(port, save, name, counts) for name in (FIRST, SECOND))
-            step, _ = told(who.raw)
-            kept.setdefault(step, who.raw)
-            guided(who, texts, step, False)
-            quiet(other, "/", page)
-            requests(who, step, False)
-            form = who.form(**fields)
-            who.do(path, **fields)
-            other.do(path, **fields)
-            compare_bytes(twin(who.raw), other.raw)
-            check(path, told(who.raw), (after, report))
-            servers.close()
-            port = servers.enter_context(resume(binary, assets, save, NOW))
-            with untouched(save):
-                error(request(port, who.path(path), form), 409, "STALE_FORM")
-            counts["STALE_FORM"] += 1
-            counts["restarted"] += 1
-        kept[DONE] = who.raw
+    with fixture(ROOT_SAVE) as save, preserved(save):
+        Pair.write(save, start)
+        pair = None
+        for page, path, fields, after in [*DEEDS, (None,)*4]:
+            with resume(binary, assets, save, NOW) as port:
+                last, pair = pair, Pair(port, save, counts)
+                if last:
+                    pair.last = last.last
+                    pair.stale()
+                    counts["restarted"] += 1
+                who = pair.pupil
+                step, _ = told(who.raw)
+                kept.setdefault(step, who.raw)
+                guided(who, texts, step, False)
+                requests(who, step, step == DONE)
+                if path:
+                    quiet(pair.other, "/", page)
+                    pair.do(path, after, report, **fields)
     return kept
+
+
+def advised(who, *parts):
+    """The guide always names a way on."""
+    home = who.look()
+    for part in parts:
+        check("advice", part in home.html, True)
+    check("skip", who.offers(home), [SKIPPED])
+
+
+def setbacks(binary, assets, kept, counts):
+    """Bad luck leaves the step as it is, and the guide still says how to go on."""
+    seven, nine = kept[EXPLORING+1], kept[9]
+    weak = lambda raw: player(raw)[0] + patch(player(raw)[1], {5: 1})
+    with fixture(ROOT_SAVE) as save, preserved(save):
+        # The site is given up. Another journey finds the next one.
+        Pair.write(save, seven)
+        with resume(binary, assets, save, NOW) as port:
+            pair = Pair(port, save, counts)
+            pair.do(ABANDON, 7, 1, site=3)
+            advised(pair.pupil, "No site is left here.")
+            pair.do(EXPLORE, 7, 0, tier=1, turns=2500)
+        # The mouse wins in the site and later in a hunt.
+        Pair.write(save, weak(seven))
+        with resume(binary, assets, save, NOW) as port:
+            pair = Pair(port, save, counts)
+            pair.do(ROOM, 7, 1, site=3)
+            advised(pair.pupil, "You were knocked out.")
+            pair.do(RECOVER, 7, 1)
+            advised(pair.pupil, "Leave town first.")
+        Pair.write(save, weak(nine))
+        with resume(binary, assets, save, NOW) as port:
+            pair = Pair(port, save, counts)
+            pair.do(FIGHT, 9, 1, mob=1)
+            advised(pair.pupil, "You were knocked out.")
+            pair.do(RECOVER, 9, 1)
+            advised(pair.pupil, "You are already in Millbrook.")
+            pair.do(TRAVEL, 9, 1, destination=1)
+            pair.do(TRAVEL, 10, 1, destination=0)
+    counts["setbacks"] += 3
 
 
 def advanced(raw, step):
@@ -487,3 +550,236 @@ def finish(binary, assets, start, texts, counts):
             late = Player(port, save, FIRST, counts)
             late.do(TRACK)
             late.refuse("NOT_UNLOCKED", TITLE, achievement=GRADUATE)
+
+
+def replay(binary, assets, start, steps, name, counts):
+    """The guided exploration of a character with any level, region and luck."""
+    with fixture(ROOT_SAVE) as save, preserved(save):
+        target = sibling(save, name)
+        target.write_bytes(start)
+        with resume(binary, assets, save, NOW) as port:
+            for post in steps:
+                who, form = Player(port, save, name, counts), post.form
+                if post.trip:
+                    page = who.look("/explore")
+                    check("one fixed offer", [[(f["name"], f["value"], f["type"]) for f in fields]
+                          for action, fields in page.forms if action == post.path],
+                          [[(key, str(value), "hidden") for key, value in form.items()]])
+                    # An old page can still ask for another amount.
+                    form = form | dict(turns=2500)
+                with untouched(save, name):
+                    scoped(request(port, post.path, form), name, form["rev"]+1)
+                compare_bytes(target.read_bytes(), post.raw)
+                counts["accepted"] += 1
+        with resume(binary, assets, save, NOW) as port:
+            who = Player(port, save, name, counts)
+            who.port = port
+            t = post.trip
+            page = who.look("/journey")
+            check("receipt", f'{t["spent"]} turns spent of 100 offered' in page.html, True)
+            check("refund", "50 turns refunded" in page.html, t["spent"] == 50)
+            with untouched(save):
+                error(request(port, post.path, post.form), 409, "STALE_FORM")
+            counts["STALE_FORM"] += 1
+            counts["guided"] += 1
+            counts[("wins", "defeats", "wounded", "escapes")[t["fights"][0]["result"]-1]] += 1
+
+
+def undisturbed(binary, assets, games, sword, counts):
+    """Characters that already play. Nobody has to follow the guide."""
+    quiet_game = next(g for g in games if g["name"] == "named")
+    # Exploring at the fifth step stays an ordinary journey.
+    game = Late(quiet_game, sword, guided=False)
+    patrol.replay(binary, assets, game, Counter())
+    counts["ordinary"] += sum(bool(step.trip) for step in game.steps)
+    with fixture(ROOT_SAVE) as save, preserved(save):
+        for step in range(6):
+            name = f"Step_{step:02}"
+            raw = renamed(game.before, name)
+            sibling(save, name).write_bytes(raw.replace(origin(name, 5), origin(name, step)))
+        with resume(binary, assets, save, NOW) as port:
+            for step in range(6):
+                who = Player(port, save, f"Step_{step:02}", counts)
+                quiet(who, "/explore", "/map", "/equipment", "/sites")
+                home = who.look()
+                check("no banner", bars(home), "")
+                check("quiet offer on Location", SKIPPED in who.offers(home), True)
+            # The first campaign without a name has no guide.
+            page = Page(ok(request(port, "/")))
+            check("unnamed", (bars(page), page.values(GUIDE, "step")), ("", []))
+            for step in (0, 1, 6, SKIPPED):
+                reject(port, save, GUIDE, dict(rev=1, step=step), 404, "NOT_FOUND")
+    counts["undisturbed"] += 7
+
+
+def shared(client, texts, step, *paths):
+    """A page of the whole group names the step and links to the player's own guide."""
+    for path in paths:
+        html = unescape(party.expect(client.request(path), 200).decode())
+        check("one banner", html.count(BAR), 1)
+        shown = html.split(BAR, 1)[1].split("</section>", 1)[0]
+        check("step", texts[step].banner in shown, True)
+        check("link home", re.findall(r'<a href="([^"]*)"', shown), [client.base+"/"])
+        check("no form of the guide", client.base+GUIDE in html, False)
+
+
+def together(binary, assets, pupil, twelve, texts, counts):
+    """Three members of one group stand at different steps. Nobody moves another one."""
+    app = binary, assets
+    starts = {party.A: renamed(birth(), party.A), party.B: renamed(pupil.ready, party.B),
+              party.C: renamed(twelve, party.C)}
+    pages = ("/friends", "/rankings", "/mail")
+    with fixture(party.world()) as save:
+        files = {name: party.member(save, name) for name in starts}
+        for name, raw in starts.items():
+            files[name].write_bytes(raw)
+
+        def act(client, path, expected, **fields):
+            form = client.fields(client.rev, **fields)
+            with party.guard(save, files[client.name], expected):
+                reply = client.request(path, form)
+                client.rev += 1
+                client.page(reply)
+            with party.guard(save):
+                party.expect(client.request(path, form), 409, "STALE_FORM")
+            counts["accepted"] += 1
+            counts["STALE_FORM"] += 1
+            return reply, form
+
+        with party.server(app, save) as server:
+            a, b, c = (server.login(name, base_fields(raw)[0]) for name, raw in starts.items())
+            with party.guard(save):
+                for client, step in ((a, 0), (b, EXPLORING), (c, DONE)):
+                    page = client.page(client.request("/"))
+                    check("own step", texts[step].banner in unescape(page.html), True)
+                    shared(client, texts, step, *pages)
+                own = a.fields(1, step=1)
+                party.expect(a.request(GUIDE, dict(own, player=party.B)), 400, "WRONG_CHARACTER")
+                party.expect(a.request(GUIDE, dict(own, csrf=b.csrf)), 403)
+                party.expect(party.frame(server.port, b.base+GUIDE, b.fields(b.rev, step=SKIPPED), cookie=a.cookie), 403)
+                party.expect(a.request(GUIDE, a.fields(1, step=2)), 400, "INVALID_STEP")
+                party.expect(b.request(GUIDE, b.fields(b.rev, step=7)), 400, "INVALID_STEP")
+            reply, first = act(a, GUIDE, advanced(starts[party.A], 1), step=1)
+            check("old news of a new player", cookie(reply), SEEN)
+            reply, last = act(b, EXPLORE, renamed(pupil.steps[-1].raw, party.B), tier=1, turns=100)
+            check("no other mark", cookie(reply), None)
+            # A member starts without achievements and can begin before the end.
+            form = c.fields(c.rev)
+            c.page(c.request("/"))
+            party.expect(c.request(TRACK, form), 200)
+            c.rev += 1
+            raw = files[party.C].read_bytes()
+            check("tracked", raw.count(b"PR24 "), 1)
+            act(c, GUIDE, graduated(advanced(raw, FINISHED)), step=FINISHED)
+            act(a, GUIDE, advanced(files[party.A].read_bytes(), SKIPPED), step=SKIPPED)
+            with party.guard(save):
+                shared(b, texts, 7, *pages)
+                for client in (a, c):
+                    for path in pages:
+                        html = party.expect(client.request(path), 200).decode()
+                        check("no banner", BAR in html, False)
+        with party.server(app, save) as server:
+            a, b = server.login(party.A, a.rev), server.login(party.B, b.rev)
+            with party.guard(save):
+                party.expect(a.request(GUIDE, dict(first, csrf=a.csrf)), 409, "STALE_FORM")
+                party.expect(b.request(EXPLORE, dict(last, csrf=b.csrf)), 409, "STALE_FORM")
+                shared(b, texts, 7, *pages)
+    counts["members"] += 3
+
+
+# The newest entry has its own number above the hints, the news count starts at bit 24.
+NEWS, SEEN = 24, 14 << 24
+MARKS = {"/storage": (1, "Town Stash"), "/talents": (3, "Skill Tree"), "/templates": (4, "Combat Templates"),
+         "/achievements": (6, "Achievements"), "/hunt": (7, "Bestiary"), "/equipment": (8, "Equipment"),
+         "/quests": (9, "Quests & Shop"), "/training": (10, "Training Grounds"), "/map": (11, "Zone Map"),
+         "/sites": (12, "Encounter Sites"), "/forge": (0, "The Forge"), "/casino": (13, "Casino")}
+
+
+def cookie(reply):
+    """The number that this reply gives the browser."""
+    lines = [line for line in reply[1].get_all("Set-Cookie", []) if line.startswith("pr_hints=")]
+    if not lines:
+        return None
+    check("one mark", len(lines), 1)
+    value, rest = lines[0].split(";", 1)
+    check("cookie attributes", rest, " Path=/; HttpOnly; SameSite=Strict; Max-Age=34560000")
+    return int(value.split("=")[1])
+
+
+class Browser:
+    """A browser that keeps the number of the explained features."""
+
+    def __init__(self, port, save, name, seen=None):
+        self.port, self.save, self.name, self.seen = port, save, name, seen
+        self.rev = base_fields(sibling(save, name).read_bytes())[0]
+
+    def send(self, path, form=None):
+        kept = None if self.seen is None else f"pr_hints={self.seen}"
+        reply = party.frame(self.port, f"/c/{self.name}{path}", form, cookie=kept)
+        value = cookie(reply)
+        check("a refusal keeps the browser's number", reply[0] == 200 or value is None, True)
+        if value is not None:
+            self.seen = value
+        return reply
+
+    def titles(self, path):
+        html = unescape(party.expect(self.send(path), 200).decode())
+        page = scoped((200, html.encode()), self.name, self.rev)
+        prefix = f"/c/{self.name}{HINT}{path}"
+        forms = [int(fields[2]["value"]) for action, fields in page.forms if action == prefix]
+        found = [part.split("</h2>")[0].split("<h2>")[1] for part in html.split('<section class="panel guide feature">')[1:]]
+        check("a button for each explanation", len(forms), len(found))
+        return dict(zip(forms, found))
+
+    def confirm(self, path, number):
+        form = dict(player=self.name, rev=self.rev, hint=number)
+        return self.send(HINT+path, form)
+
+
+def explained(binary, assets, town, field, texts, counts):
+    """Each page explains itself until this browser has confirmed it. The save never changes."""
+    with fixture(ROOT_SAVE) as save, preserved(save):
+        fresh = renamed(birth(), "Hazel")
+        for name, raw in ((FIRST, town), (SECOND, field), ("Hazel", fresh)):
+            sibling(save, name).write_bytes(renamed(raw, name) if name != "Hazel" else raw)
+        with resume(binary, assets, save, NOW) as port:
+            with untouched(save):
+                mine = Browser(port, save, FIRST)
+                check("news first", list(mine.titles("/")), [NEWS])
+                for path, (number, title) in MARKS.items():
+                    check("explanation of " + path, mine.titles(path), {number: title})
+                    before = mine.seen or 0
+                    reply = mine.confirm(path, number)
+                    party.expect(reply, 200)
+                    check("one more mark", mine.seen, before | 1 << number)
+                    check("explained once", mine.titles(path), {})
+                    # A second press changes nothing, so no cookie is sent.
+                    check("no news", cookie(mine.confirm(path, number)), None)
+                    counts["hints"] += 1
+                party.expect(mine.confirm("/", NEWS), 200)
+                check("news seen", (mine.seen >> 24, mine.titles("/")), (SEEN >> 24, {}))
+                # Another browser starts again, and an unreadable number confirms nothing.
+                for bad in ("x", "-1", "4294967296", "1x"):
+                    other = Browser(port, save, FIRST, bad)
+                    check("unreadable", other.titles("/storage"), {1: "Town Stash"})
+                for number in (14, 23, 25, 4294967295):
+                    party.expect(mine.confirm("/storage", number), 400, "INVALID_FORM")
+                for form in (dict(player=FIRST, rev=1), dict(player=FIRST, hint=1),
+                             dict(player=FIRST, rev=1, hint="01"), dict(player=FIRST, rev=1, hint=1, step=2)):
+                    party.expect(mine.send(HINT+"/storage", form), 400, "INVALID_FORM")
+                party.expect(mine.send(HINT+"/storage", dict(player=SECOND, rev=1, hint=1)), 400, "WRONG_CHARACTER")
+                for path in ("/nowhere", "/play/rest", "storage", ""):
+                    party.expect(mine.confirm(path, 1), 404)
+                party.expect(mine.send(HINT+"/storage"), (404, 405))
+                # Outside a town the casino has nothing to explain.
+                other = Browser(port, save, SECOND)
+                check("casino in the wild", other.titles("/casino"), {})
+                # The guide comes before every hint.
+                for path in MARKS:
+                    check("quiet during the guide", Browser(port, save, "Hazel").titles(path), {})
+            hazel = Browser(port, save, "Hazel")
+            with untouched(save, "Hazel"):
+                party.expect(hazel.send(GUIDE, dict(player="Hazel", rev=1, step=SKIPPED)), 200)
+            hazel.rev += 1
+            with untouched(save):
+                check("no old news", (hazel.seen, hazel.titles("/")), (SEEN, {}))
