@@ -354,8 +354,8 @@ class Client:
         if social is None:
             require(re.findall(r"<span>Save (\d+)</span>", page.html) == [str(self.rev)], "game revision")
         else:
-            require(re.findall(r"Social revision (\d+)", page.html) == [str(social)], "social revision")
-            require(any(action == self.base+FRIEND+"search" for action, _ in page.forms), "search form")
+            require(page.values(self.base+FRIEND+"search", "rev") == [str(social)], "search form")
+            require("revision" not in page.html, "no word of the program")
         if saved:
             require('role="status"' in page.html, "action notice")
         for action, controls in page.forms:

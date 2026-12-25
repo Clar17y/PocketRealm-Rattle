@@ -3395,6 +3395,15 @@ pub fn error(code: &str, path: &str) -> String {
         "NO_ALTERNATIVES" => r#"No other quest is available for that slot. <a href="/quests">View your quests</a>."#,
         "NO_REROLLS" => r#"You used today’s free replacement. <a href="/quests">Check the board</a> again at 00:00 UTC."#,
         "SHOP_ITEM_NOT_FOUND" => r#"That scroll is unavailable. Choose a scroll in the <a href="/quest-shop">token shop</a>."#,
+        "SELF_REQUEST" => "You can’t send yourself a friend request.",
+        "SELF_BLOCK" => "You can’t block yourself.",
+        // Whoever was blocked gets the same words as the one who did it.
+        "BLOCKED" => "You can’t send this player a friend request. If you blocked them, unblock them first.",
+        "ALREADY_FRIENDS" => "You are already friends.",
+        "ALREADY_PENDING" => "There is already a request between you. Look under Incoming and Outgoing.",
+        "MAX_PENDING" => "You have 20 outgoing requests. Cancel one to send another.",
+        "MAX_FRIENDS" => "Your friends list is full. Remove a friend to make room.",
+        "TARGET_MAX_FRIENDS" => "The other player’s friends list is full.",
         "INVALID_SEARCH" => "Search for part of a player name: up to 32 letters, numbers or underscores.",
         "INVALID_LETTER" => r#"Write a subject of up to 100 characters and a message of up to 1,000. <a href="/mail/compose">Return to Compose</a>."#,
         "SELF_MAIL" => r#"You cannot send mail to yourself. <a href="/mail/compose">Choose a friend</a>."#,
@@ -3528,6 +3537,11 @@ mod tests {
             assert!(!super::error(code, "/play/create").contains("Check your current state"));
         }
         assert!(super::error("<bad>", "/").contains("&lt;bad&gt;"));
+        for code in ["SELF_REQUEST", "SELF_BLOCK", "BLOCKED", "ALREADY_FRIENDS", "ALREADY_PENDING", "MAX_PENDING", "MAX_FRIENDS",
+            "TARGET_MAX_FRIENDS", "INVALID_SEARCH"] {
+            let html = super::error(code, "/play/friend-send");
+            assert!(!html.contains("Check your current state") && html.contains(r#"href="/friends">Back to Friends<"#), "{code}");
+        }
     }
 
     #[test]
