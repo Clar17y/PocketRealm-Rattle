@@ -135,3 +135,22 @@ The season file holds at most 64 seasons. Each has at most 64 seats, final score
 
 14. A search for a player also finds characters that are not active, and a request to one of them reaches the account. Kept: the search looks at every name of a member and shows the active one.
 15. An account may still have an unmerged character of an ended season and join the next one. Kept.
+
+## Second change of 25 December 2026: visitors
+
+The text above stays as it was. Where this section says something else, this section applies.
+
+**Front page.** A browser without a session sees the front page of the original at the address of the group: the title with its picture, the sign-in form, the rankings of the group, the four features, five places, six creatures, what Champion time does and a last way in. `/rankings` shows the rankings alone, and below that address lie every board of the permanent realm and of the running season, the weekly gains, the Crown Collectors and the hall of fame. Total XP of the permanent realm comes first, as in the original. This replaces "no public pages for visitors without a seat in the group" above. It also completes the sentence of the [accounts contract](../accounts/CONTRACT.md) that says what works without a session. A solo game still starts at once and has no front page. The link to the wiki comes with the wiki.
+
+**What visitors see.** Names, levels, titles, scores, weekly gains, crowns and past winners. They see no gold, items, letters, friends, blocks or who is online, and they have no friends filter, no place of their own and no window around it. Every other address answers as before. These pages only read the state of the game and write no file.
+
+**What this gives away.** The name of a permanent character is also the sign-in name. In the original the public name is not enough to sign in, which takes the email address. Here a visitor reads what a guesser needs and can keep a member from signing in for a while, as the accounts contract describes. Open sessions and the codes from the host keep working. This matters once a group can be reached from outside this computer.
+
+**Champion.** The original sells 30 days of Champion on this page. Nothing is for sale here. Champion time is a gift from the host, and the area with the host desk adds the way to give it. The page lists what Champion time does in this game. The original also promises a badge on the leaderboards, which its web pages never show, and more loot from chests, which its code gives for hidden caches only. Both are left out.
+
+**Corrections.**
+
+- Finding 14: the search shows the character whose name was found, with its own name and level, as the original does. It does not show the active one.
+- End of a season: a boss fight that has begun goes on only until the first seasonal character of that season is merged. From then on nothing happens in that realm any more. In the original the merge deletes the character, so a later reward has nobody to go to.
+- Crowns after a merge: the original stores the realm of each crown, but no page and no route reads it. A board counts all crowns of a character in its category. So merged crowns count for the permanent character there, and here the counts hold no realm.
+- Weekly crowns: a group that has no season file yet takes its first weekly values after the game has run for five minutes. A short look into an older campaign leaves its folder as it was.
