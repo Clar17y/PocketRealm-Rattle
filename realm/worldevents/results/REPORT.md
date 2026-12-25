@@ -10,7 +10,7 @@ In the original no timer starts events. The events page, a login, a session refr
 
 The native game behaves as if such a request came at every full minute. What is going on therefore follows from the saved record, the time, the record's own random stream and where the characters stand. Reading a page works out the missed minutes and writes nothing. The next stored action works out the same minutes, however the time was cut into visits. We replayed 691,200 minutes this way against the original scheduler, including three months in one step.
 
-A player can notice one difference. In the original an event that was over kept working until somebody ran the scheduler. Here it stops at its last millisecond.
+A player can notice three differences. In the original an event that was over kept working until somebody ran the scheduler. Here it stops at its last millisecond. Each character or party starts the events once, so that older saves stay as they are. The original also announces every start and end in its chat, and this game has no chat yet.
 
 ## What else we found in the original
 
