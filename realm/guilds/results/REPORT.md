@@ -1,0 +1,83 @@
+# A guild without tax loses every bonus after two days
+
+This is a draft. It describes a local build that has not been released or measured.
+
+In the original, upgrades, projects and a specialization help only members who were [active in the last 48 hours](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/guildUpgradeService.ts#L257-L265). Playing alone does not count. It takes joining the guild or [tax that reaches the treasury](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/guildTaxService.ts#L134-L151). With a tax of 0% or a full treasury nothing comes in, and two days later the whole guild plays without its bonuses. Members of a guild with a full treasury still pay the whole tax. The native game keeps both rules, and the [guide](../README.md) explains them.
+
+[Player guide](../README.md) · [Frozen rules](../CONTRACT.md) · Libraries for [members](../src/lib.rt), [money and bonuses](../../guildworks/src/lib.rt) and the [whole state](../../guildhall/src/lib.rt) · [Page](../../app/src/guild_page.rt)
+
+## A hunt still writes one file
+
+A gathering trip of a member pays tax, trains the character with a bonus and moves a contract forward. The original changes the character and the guild in its database. Here the trip replaces only the file of that member. It carries a short entry with what the guild received, numbered across the whole group. The guild that everybody sees is `guilds.save` plus all later entries in the order of their numbers.
+
+A member's file keeps up to 32 such entries. The next act after that first writes the guild file with everything known so far and then the member's file. We compared four pages before and between these two writes and found no difference. What a member decides about the guild itself, such as a new role or an upgrade, writes only `guilds.save`.
+
+The files know about each other. A member's file remembers the newest guild file that took over its entries, and the guild file remembers the last entry it took from each member. The game does not start with 5 combinations of files from different moments, and it starts with each of the four complete sets they were taken from.
+
+We also let eight members press buttons at the same time and stopped the game by force in the middle, 24 times at a random moment and at least 6 times exactly between the two files. Every answered action was still there, nothing counted twice, and the treasury held exactly the tax of the turns that the members' own files had spent. These tests stop the game, not the computer. We did not test a power failure.
+
+## What works differently
+
+- The weekly contracts appear when somebody chooses **Open this week’s board**. In the original, opening the tab draws them. A page that is only read never changes a save here.
+- Replacing a contract is a button on the contracts page. The token shop only links to it.
+- The original confirms expensive choices in a dialog. Here the page asks again.
+- A description becomes one line.
+- An achievement for something that another member did, or for a decision about the guild, is recorded with the character's next own action.
+- Bonuses follow the clock exactly. The original can keep them for 90 seconds after they have ended.
+- The rankings of guilds are worked out when somebody looks. The original renews them once they are 15 minutes old. Of two equal guilds the one founded later stands first, where the original goes by random identifiers.
+- Two members who press at the same moment are served one after the other. The second form is out of date and changes nothing.
+
+We kept surprising rules where a player could rely on them. Changing the specialization costs 500,000 turns, which tax alone can only collect from guild level 20, because the treasury holds no more before. Any member may spend the treasury on the War Room. A replaced contract brings no renown. The [contract](../CONTRACT.md) lists all of them.
+
+## What else we found in the original
+
+- A leader who sends a hand-made request to hand the leadership to himself becomes an officer. The guild then has nobody with the rights of a leader, and he cannot leave it.
+- The dialog for a new project names its turns as a cost. Starting one is free, and the members give the turns later.
+- A character in the game says that changing the specialization costs two million turns.
+- Weekly contracts exist only once somebody opens the tab. What the guild did before that in the same week does not count.
+- Fights on an exploration use the guild's damage bonus and ignore its defence bonus. Travel ambushes and direct fights use both.
+- Experience from a guild expedition raises the level only with the guild's next other gain.
+- Tax on a fixed price can cost one turn too much through rounding. For the prices we tried, that happens only at 6% and 7%.
+- Two members who act at the same instant can overwrite each other's gain of guild experience or contract progress. We only read this in the code.
+- The turns that a member gave this week are never reset, and the renown of a season never changes.
+
+## How we tested this
+
+| Recorded check | Coverage |
+|---|---|
+| [Members and rights](guild_replay.json) | 2,594 calls for 12 kinds of acts, 1,152 of them to found a guild |
+| [Tax and prices](guildworks_replay.json) | 16,962 results of the three formulas at every rate |
+| [Levels, upgrades, contracts and projects](guildworks_replay.json) | 1,001 levels, 8,640 orders of an upgrade, 3,311 bonuses, 3,000 weekly draws and 2,912 steps of projects |
+| [Whole groups](guildhall_replay.json) | 5,461 acts and 10,866 refusals. After each one we compare all guilds, members, requests and new lines of the history |
+| [Rankings](guildhall_replay.json) | 6,060 lists for groups with up to 64 guilds, 965 of them with equal guilds and 21 with more than 25 |
+| [Fights with bonuses](guild_fight_replay.json) | 2,464 fights against 107 enemies with 51 pairs of bonus damage and defence |
+| [Gathering with tax and bonuses](guild_gather_replay.json) | 16,419 orders at 25 kinds of places with 11 tax rates and 8 zone events |
+| [Private games](guild_restart.json) | 10 campaigns with restarts, 1 race of two decisions, 1 lost reply and 3 files replaced by somebody else |
+| [Refusals](guild_restart.json) | 60 different ones, among them every reason of the guild pages |
+| [Damaged files](guild_restart.json) | 33 altered guild files, all refused |
+| [Many at once](guild_stress.json) | 26 storms of requests from 8 members and at least 6 forced stops between two files |
+
+The [reference script](../../checks/guild-reference.mjs) runs the pinned original services on tables held in memory. We supplied the clock, the random words and the turn bank. No database server ran, so rules that depend on one, such as upper and lower case in names, come from our reading. The original code for resting, travelling and exploring was not run with a tax. There we compared only the two formulas that raise a price and lower the turns. The three comparisons of the guild rules noticed all 36 answers that we changed on purpose.
+
+The [comparison of whole groups](../../checks/guildhall_replay.mjs) lets the original and the native state play the same random histories, including 678 awards of a guild expedition. The expeditions themselves are not part of this version. No guild in these histories saves the 500,000 turns for another specialization, so only the comparison of the single rules and the private games cover that step.
+
+In the [private games](../../checks/guild_restart.py) two or three players use the buttons of the real pages. They found a guild with exactly 50,000 turns, and one turn less is refused. A single victory completes a contract although the treasury is full. The last three herbs complete a project, which makes a journey cheaper for as long as its member is active. An upgrade helps until the last millisecond of its two hours. Each reason that the guild pages have for a refusal is seen at least once, and no refusal changes a file, except that accepting somebody who has joined another guild closes the request. Most of the guilds, contracts and stocks in these games are supplied.
+
+The tests found four mistakes in our own code before anybody could play it:
+
+- A replaced contract was paid, but the game could not read its save again, because the price was missing from the sum of all purchases. The action was refused and nothing was lost. A test with real tokens found it.
+- The search for guilds named no player, so a private game refused it. The first run over HTTP found it.
+- A request that was refused anyway could write the guild file when a member's file was full. Nobody would have seen a difference.
+- A game for one person answered the unknown product 15 of the token shop with another status than before. The earlier shop driver found it.
+
+## Proof coverage
+
+The proofs cover each single decision about members: which refusal comes first and exactly when an act is allowed. They cover the tax, both price formulas, what fits into the treasury, the experience curve, the 48 hours, all prices and strengths, the draws of a contract and the order of refusals when buying, building and choosing a specialization. The [formal rules](../../guildworks/specs/Lib.antt) state the arithmetic with the same rounding of binary64 numbers as the original.
+
+[`Hall`](../../guildhall/src/lib.rt), which applies an act to the state of all guilds, has no such clauses. That no member gets lost, that every line of the history is right and that the entries of several files add up to one guild rests on the unit tests, the comparison with the original and the private games. Nothing here proves the pages or the files.
+
+All 83 new deliberate faults were refused, 58 of them with a printed counterexample. For the other 25 the checker names the broken rule. The fault harness changes only free functions of a library, so it cannot put faults into `Hall`.
+
+## Limits
+
+A contract for arena wins can be drawn, as in the original, but this version has no arena yet. A leader or officer can replace it. The game keeps the newest 500 lines of a guild's history, and levels stop at 1,000. A game for one person has no guilds. The [benchmark](../../checks/guild_bench.py) for guilds of 2, 16 and 64 members is ready, but its timings have not been recorded.

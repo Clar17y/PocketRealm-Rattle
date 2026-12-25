@@ -150,8 +150,11 @@ check_probe casino casino_replay
 # the ones that the quests and the token shop were released with.
 check_campaign casino casino_restart quest_restart token_restart
 check_probe guilds guild_replay
-check_probe guildworks guildworks_replay
-check_probe guildhall guildhall_replay
+compare_probe guilds guildworks guildworks_replay
+compare_probe guilds guildhall guildhall_replay
+compare_probe guilds tactics guild_fight_replay
+compare_probe guilds harvest guild_gather_replay
+check_campaign guilds guild_restart guild_stress
 check_probe encounters encounter_replay
 compare_probe encounters bossloot bossloot_replay
 check_campaign encounters boss_restart boss_stress

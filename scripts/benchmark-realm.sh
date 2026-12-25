@@ -52,3 +52,4 @@ measure_campaign standings standings_bench
 measure_campaign encounters boss_bench
 measure_campaign casino casino_bench
 measure_campaign accounts account_bench
+measure_campaign guilds guild_bench
