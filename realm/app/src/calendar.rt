@@ -119,8 +119,7 @@ impl Calendar {
 
     /// Whether nothing else has replaced the record.
     pub fn intact(&self, store: &Store) -> Outcome<()> {
-        if store.read_shared(Shared::Events).map_err(|_| "SAVE_CONFLICT")? != self.raw { return Err("SAVE_CONFLICT"); }
-        Ok(())
+        characters::unchanged(store, Shared::Events, self.raw.as_deref())
     }
 
     fn publish(&mut self, files: &Files, bosses: &Ledger, bytes: Vec<u8>) -> Outcome<()> {

@@ -1,6 +1,6 @@
 # Campaign timestamps beyond one year
 
-The original [rest](../CONTRACT.md) and [field](CONTRACT.md) libraries accept elapsed intervals through 31,536,000,999 ms. Keep their input checks and proofs unchanged. A stored timestamp can be much older, including the first visit to Forest Edge and a skill that was never used. Opening an intact campaign must not depend on periodically playing it.
+Our own [rest](../CONTRACT.md) and [field](CONTRACT.md) libraries accept elapsed intervals through 31,536,000,999 ms. Keep their input checks and proofs unchanged. A stored timestamp can be much older, including the first visit to Forest Edge and a skill that was never used. Opening an intact campaign must not depend on periodically playing it.
 
 The application accepts real timestamps from 2000 through 2099 UTC. Reject a timestamp before the supported calendar range or later than the current instant. Entitlement expiry is an absolute future deadline and is checked separately. Keep the original timestamp on disk for every clock an action does not update. Read-only requests must never rewrite the save.
 
