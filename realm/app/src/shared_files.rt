@@ -1,0 +1,103 @@
+//! Every file that a group shares, as this game last read or wrote it. Each
+//! write names all the others, so a file that was replaced in the meantime
+//! stops the game before anything is written over. A new kind of file needs
+//! only its variant of `Shared`.
+use crate::characters;
+use crate::circle::{Circle, member_key};
+use crate::state::Outcome;
+use localsave::{Shared, Store};
+
+pub struct SharedFiles {
+    seen: Vec<(Shared, Option<Vec<u8>>)>,
+}
+
+/// The campaigns of a whole party, for a write that depends on all of them.
+pub fn everyone(members: &[Vec<u8>]) -> Vec<(u32, &[u8])> {
+    (1..).zip(members.iter().map(|bytes| bytes.as_slice())).collect()
+}
+
+impl SharedFiles {
+    pub fn open(store: &Store) -> Outcome<Self> {
+        let mut seen = Vec::with_capacity(Shared::ALL.len());
+        for kind in Shared::ALL { seen.push((kind, store.read_shared(kind)?)); }
+        Ok(Self { seen })
+    }
+
+    /// None until somebody first needs this file.
+    pub fn get(&self, kind: Shared) -> Option<&[u8]> {
+        self.seen.iter().find(|(k, _)| *k == kind)?.1.as_deref()
+    }
+
+    /// Whether nothing else has replaced this file.
+    pub fn intact(&self, store: &Store, kind: Shared) -> Outcome<()> {
+        if store.read_shared(kind).map_err(|_| "SAVE_CONFLICT")?.as_deref() != self.get(kind) { return Err("SAVE_CONFLICT"); }
+        Ok(())
+    }
+
+    /// Replaces one file. The group, all other shared files and the campaigns
+    /// of these members must still be as this game last saw them.
+    pub fn publish(&mut self, store: &Store, group: &Circle, kind: Shared, next: Vec<u8>, members: &[(u32, &[u8])]) -> Outcome<()> {
+        let keys: Vec<String> = members.iter().map(|m| member_key(m.0)).collect();
+        let members: Vec<(&str, &[u8])> = keys.iter().zip(members).map(|(key, m)| (key.as_str(), m.1)).collect();
+        let others: Vec<(Shared, Option<&[u8]>)> = self.seen.iter().filter(|(k, _)| *k != kind)
+            .map(|(k, bytes)| (*k, bytes.as_deref())).collect();
+        characters::published(store.commit_shared(kind, self.get(kind), &next, &group.encode(false), &others, &members))?;
+        let file = self.seen.iter_mut().find(|(k, _)| *k == kind).ok_or("INVALID_STATE")?;
+        file.1 = Some(next);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use std::fs;
+    use std::os::unix::fs::DirBuilderExt;
+
+    /// The files of this folder, as a game that starts now sees them.
+    pub fn seen(store: &Store) -> SharedFiles { SharedFiles::open(store).unwrap() }
+
+    // Whichever file is written, each of the others can stop it.
+    #[test]
+    fn a_write_depends_on_every_other_file() {
+        let group = Circle::fixture(&["Alder", "Briar"], 0, Vec::new());
+        let dir = format!("/tmp/pocketrealm-shared-{}", std::process::id());
+        fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        let store = Store::open_party(&dir).unwrap();
+        let root = group.encode(false);
+        assert_eq!(store.commit(None, &root), Ok(true));
+        let members = [b"first".to_vec(), b"second".to_vec()];
+        for (key, bytes) in ["P01", "P02"].into_iter().zip(&members) { assert_eq!(store.commit_character(key, None, bytes), Ok(true)); }
+        let disk = || Shared::ALL.map(|kind| store.read_shared(kind).unwrap());
+        let mut strange = 0u32;
+        // First the other files are new, then they are replaced.
+        for round in 0..2u32 {
+            for kind in Shared::ALL {
+                for other in Shared::ALL.into_iter().filter(|&other| other != kind) {
+                    let mut files = seen(&store);
+                    strange += 1;
+                    let old = store.read_shared(other).unwrap();
+                    assert_eq!(store.commit_shared(other, old.as_deref(), &strange.to_le_bytes(), &root, &[], &[]), Ok(true));
+                    let before = disk();
+                    assert_eq!(files.publish(&store, &group, kind, b"next".to_vec(), &everyone(&members)), Err("SAVE_CONFLICT"));
+                    assert_eq!((files.intact(&store, other), files.intact(&store, kind)), (Err("SAVE_CONFLICT"), Ok(())));
+                    assert!(disk() == before);
+                }
+                // So can the group and each campaign that the write names.
+                let mut files = seen(&store);
+                let strangers = Circle::fixture(&["Alder", "Cedar"], 0, Vec::new());
+                assert_eq!(files.publish(&store, &strangers, kind, b"next".to_vec(), &everyone(&members)), Err("SAVE_CONFLICT"));
+                assert_eq!(files.publish(&store, &group, kind, b"next".to_vec(), &[(2, &members[0])]), Err("SAVE_CONFLICT"));
+                // The game goes on from what it wrote.
+                for step in 0..2u32 {
+                    let next = (round * 2 + step).to_le_bytes().to_vec();
+                    files.publish(&store, &group, kind, next.clone(), &everyone(&members)).unwrap();
+                    assert_eq!((files.get(kind), files.intact(&store, kind)), (Some(next.as_slice()), Ok(())));
+                    assert_eq!(store.read_shared(kind).unwrap(), Some(next));
+                }
+            }
+        }
+        drop(store);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}

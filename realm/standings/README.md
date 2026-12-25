@@ -9,6 +9,7 @@ Open **Rankings** after signing in. Select **Category** to choose a score. Switc
 - **Total Kills** uses recorded bestiary results across areas. A character without an entry is unranked. Even a lost direct encounter can create an entry with zero kills. Training opponents do not count.
 - **Boss Damage** adds up all damage you dealt to world bosses, also in lost fights. You are ranked as soon as you pay for a place in a fight.
 - **Casino Profit** and **Total Wagered** add up your finished bets at the [casino](../casino/README.md#goals-quests-and-rankings). A profit can be negative. You are ranked once your first round has been paid.
+- **PvP Rating**, **PvP Wins**, **Best Rating** and **Win Streak** come from the [Arena](../pvp/README.md). You are ranked from character level 10.
 
 Every rank belongs to one player. Between equal scores, the player listed later when the game was created ranks higher. Changing a displayed name would not decide the tie. The Friends view includes you and accepted friends only. A pending request is insufficient. A block in either direction hides both players from one another's rankings.
 

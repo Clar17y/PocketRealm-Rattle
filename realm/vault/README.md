@@ -15,7 +15,7 @@ If the last enemy leaves on its own there is no chest. **Abandon site** removes 
 
 Keep a backup before upgrading. Earlier campaigns open without a conversion step. The first accepted room fight outside Forest Edge adds a `PR10` record around the existing world save. It retains the last wider-zone room, learned recipes and progress for changed sites. Older executables cannot read that format. The most recent Forest Edge or wider-zone room appears in the log, even if both happened at the same timestamp.
 
-This version uses a single local adventurer and [three automatic combat styles](../styles/README.md). It records advanced recipes. Crafting the full set, equipping every template, manual combat and co-op are still open. The campaign file is limited to 64 KiB.
+You fight alone, with [a sword, bow or staff](../styles/README.md) or with [your own combat template](../tactics/README.md), automatically or [round by round](../siteplay/README.md). Rooms for several players are still open. The campaign file is limited to 64 KiB.
 
 ## Reproduce
 

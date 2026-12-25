@@ -389,7 +389,7 @@ pub fn render(out: &mut String, g: &Game, v: &View, path: &str, time: u64) -> Ou
     } else {
         out.push_str("<small>Battle planning</small><h1>Combat templates</h1>");
     }
-    out.push_str(r#"<p>Save and preview for free. <a href="/hunt">Hunt</a> and ambushes during <a href="/explore">exploration</a> and <a href="/map">travel</a> use your active template. Site rooms keep the automatic rotation. Training has its own choices.</p>
+    out.push_str(r#"<p>Save and preview for free. <a href="/hunt">Hunt</a>, <a href="/sites">site rooms</a> and ambushes during <a href="/explore">exploration</a> and <a href="/map">travel</a> use your active template. Training has its own choices.</p>
 <div class="rotation-pools">"#);
     for (icon, label, value, max) in [("hp", "HP", v.hp, v.max_hp), ("stamina", "Stamina", v.stamina, v.max_stamina),
                                      ("mana", "Mana", v.mana, v.max_mana)] {
@@ -531,7 +531,7 @@ mod tests {
         assert_eq!(html.matches("Defend · Free</strong>").count(), 2);
         assert!(html.contains("Not enough stamina for Heavy Attack"));
         assert!(html.contains("Not enough mana for Ward"));
-        assert!(html.contains("use your active template. Site rooms keep the automatic rotation"));
+        assert!(html.contains(r#"<a href="/sites">site rooms</a> and ambushes"#) && html.contains("use your active template. Training"));
     }
 
     #[test]
