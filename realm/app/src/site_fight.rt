@@ -254,7 +254,7 @@ mod tests {
     fn without_a_template_both_kinds_of_record_agree() {
         let mut counted = 0;
         for seed in 0..60 {
-            let g = act(&edge(seed), Action::QuestOpen, NOW);
+            let g = act(&act(&edge(seed), Action::QuestOpen, NOW), Action::Track, NOW);
             let mut new = g.clone();
             new.sites = Some(Log::new());
             new.practice.get_or_insert_with(|| discipline::Practice::new(NOW));
@@ -267,7 +267,8 @@ mod tests {
             };
             assert_eq!(all(&old), all(&new));
             assert_eq!((status(&old, true, 3), ruins::learned(&old)), (status(&new, true, 3), ruins::learned(&new)));
-            assert!(old.quests == new.quests && old.badges.as_ref().unwrap().counters == new.badges.as_ref().unwrap().counters);
+            let counters = |g: &Game| g.badges.as_ref().unwrap().counters.clone();
+            assert!(old.quests == new.quests && counters(&old) == counters(&new));
             counted += (old.quests != g.quests) as u32;
         }
         assert!(counted > 0);
