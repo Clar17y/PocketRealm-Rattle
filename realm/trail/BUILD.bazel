@@ -5,6 +5,7 @@ rattle_library(
     deps = [
         "//exploration:exploration",
         "//prefixes:prefixes",
+        "//realm/guildworks:guildworks",
         "//realm/wilds:wilds",
         "//roles:roles",
         "//spawns:spawns",

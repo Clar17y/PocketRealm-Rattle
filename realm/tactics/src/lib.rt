@@ -52,6 +52,17 @@ pub struct Battle {
     pub consumed: [u32; 14],
 }
 
+/// What a guild adds to the player: a part of each strike's damage and a part
+/// of both defences.
+#[derive(Clone, Copy)]
+pub struct Might {
+    pub damage: MaybeNan<f64>,
+    pub defence: MaybeNan<f64>,
+}
+
+/// Without a guild.
+pub fn alone() -> Might { Might { damage: fp(0), defence: fp(0) } }
+
 /// Power, pierce, leech and heal are percentages. Magic is the action's own
 /// damage type. Weapon attacks take theirs from the main hand.
 #[derive(Clone, Copy)]
@@ -109,6 +120,8 @@ struct Stats {
     evasion: u32,
     crit_chance: F,
     crit_damage: F,
+    // A guild's part of every strike.
+    extra: F,
 }
 
 #[derive(Clone, Copy)]
@@ -449,7 +462,7 @@ fn cast(p: Pattern, turn: u32, pinned: bool) -> Cast {
 
 fn player_stats(
     skill: u32, s: &attributes::Stats, g: outfit::Stats, melee: u32,
-    form: styles::Form, hero: &damage::Player,
+    form: styles::Form, hero: &damage::Player, might: Might,
 ) -> Result<Stats, &'static str> {
     // Make the cross-library bounds explicit at the scaling call.
     if skill > 2 || melee > 100 || form.ranged > 100 || form.magic > 100
@@ -464,9 +477,10 @@ fn player_stats(
         hero.dodge, hero.evasion, hero.crit_chance, hero.crit_damage);
     Ok(Stats {
         low: base.low, high: base.high, accuracy: base.accuracy,
-        defence: hero.defence, magic_defence: hero.magic_defence,
+        defence: guildworks::boosted(hero.defence, might.defence),
+        magic_defence: guildworks::boosted(hero.magic_defence, might.defence),
         dodge: hero.dodge, evasion: hero.evasion,
-        crit_chance: hero.crit_chance, crit_damage: hero.crit_damage,
+        crit_chance: hero.crit_chance, crit_damage: hero.crit_damage, extra: might.damage,
     })
 }
 
@@ -494,12 +508,14 @@ fn effective(base: Stats, active: &[Active], enemy: bool, accuracy: u32) -> Stat
         if e.stat == "magicDefence" { magic = magic.saturating_add(n); }
         if e.stat == "evasion" { evasion = evasion.saturating_add(n); }
     }
-    let low = stat(attack.saturating_add(base.low as i64)).max(1);
+    // The guild's part counts after flat changes, but before percentages.
+    let low = guildworks::boosted(stat(attack.saturating_add(base.low as i64)), base.extra).max(1);
+    let high = guildworks::boosted(stat(attack.saturating_add(base.high as i64)), base.extra);
     Stats {
-        low, high: stat(attack.saturating_add(base.high as i64)).max(low),
+        low, high: high.max(low),
         accuracy: stat(aim), defence: stat(defence),
         magic_defence: stat(magic), dodge: base.dodge, evasion: stat(evasion),
-        crit_chance: base.crit_chance, crit_damage: base.crit_damage,
+        crit_chance: base.crit_chance, crit_damage: base.crit_damage, extra: base.extra,
     }
 }
 
@@ -763,10 +779,10 @@ fn outcome(hp: u32, enemy: u32) -> u32
 pub fn hunt(
     s: &attributes::Stats, hp: u32, stamina: u32, mana: u32, melee: u32,
     mask: u32, worn: &[u32; 12], form: styles::Form, mob: u32, prefix: u32,
-    enemy: u32, seed: u32, slots: &[Slot], book: &talents::Book, stock: &[u32; 14],
+    enemy: u32, seed: u32, slots: &[Slot], book: &talents::Book, stock: &[u32; 14], might: Might,
 ) -> Result<Battle, &'static str> {
     let (battle, _, _) = simulate(s, hp, fp(stamina), fp(mana), melee, mask, worn, form,
-        mob, prefix, 0, enemy, seed, slots, book, stock)?;
+        mob, prefix, 0, enemy, seed, slots, book, stock, might)?;
     Ok(battle)
 }
 
@@ -775,16 +791,16 @@ pub fn hunt(
 pub fn ambush(
     s: &attributes::Stats, hp: u32, stamina: MaybeNan<f64>, mana: MaybeNan<f64>, melee: u32,
     mask: u32, worn: &[u32; 12], form: styles::Form, mob: u32, prefix: u32,
-    elite: u32, seed: u32, slots: &[Slot], book: &talents::Book, stock: &[u32; 14],
+    elite: u32, seed: u32, slots: &[Slot], book: &talents::Book, stock: &[u32; 14], might: Might,
 ) -> Result<(Battle, MaybeNan<f64>, MaybeNan<f64>), &'static str> {
     simulate(s, hp, stamina, mana, melee, mask, worn, form,
-        mob, prefix, elite, 0, seed, slots, book, stock)
+        mob, prefix, elite, 0, seed, slots, book, stock, might)
 }
 
 fn simulate(
     s: &attributes::Stats, hp: u32, stamina: F, mana: F, melee: u32,
     mask: u32, worn: &[u32; 12], form: styles::Form, mob: u32, prefix: u32,
-    elite: u32, enemy: u32, seed: u32, slots: &[Slot], book: &talents::Book, stock: &[u32; 14],
+    elite: u32, enemy: u32, seed: u32, slots: &[Slot], book: &talents::Book, stock: &[u32; 14], might: Might,
 ) -> Result<(Battle, F, F), &'static str> {
     if prefix > 10 || elite > 1 { return Err("invalid encounter"); }
     let m = roster::mob(mob).ok_or("invalid encounter")?;
@@ -801,15 +817,15 @@ fn simulate(
     }
     let plain = rotations::plain(0);
     let players = [
-        player_stats(0, s, gear, melee, form, &hero)?,
-        player_stats(1, s, gear, melee, form, &hero)?,
-        player_stats(2, s, gear, melee, form, &hero)?,
+        player_stats(0, s, gear, melee, form, &hero, might)?,
+        player_stats(1, s, gear, melee, form, &hero, might)?,
+        player_stats(2, s, gear, melee, form, &hero, might)?,
     ];
     let f = frontier::stats(m, prefix, elite);
     let foe = Stats {
         low: f.low, high: f.high, accuracy: f.accuracy, defence: f.defence,
         magic_defence: f.magic_defence, dodge: f.evasion, evasion: 0,
-        crit_chance: fp(0), crit_damage: fp(0),
+        crit_chance: fp(0), crit_damage: fp(0), extra: fp(0),
     };
     let limits = Limits {
         hp: hero.cap, enemy: f.hp, stamina: energy.maximum, mana: magic.maximum,

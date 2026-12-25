@@ -11,6 +11,8 @@ mod tests;
 pub const TALENT: u32 = 1;
 pub const LUCK: u32 = 3;
 pub const PROTECTION: u32 = 4;
+/// Replaces one contract of the buyer's guild.
+pub const REROLL: u32 = 15;
 
 const FIRST: u64 = 946_684_800_000;
 const END: u64 = 4_102_444_800_000;
@@ -49,7 +51,7 @@ pub fn available(id: u32) -> bool
     ensures subset { result ≡ specs.localItem id }
     ensures index { result ≡ true → id < 18 }
 {
-    id == TALENT || id == LUCK || id == PROTECTION
+    id == TALENT || id == LUCK || id == PROTECTION || id == REROLL
 }
 
 #[total]

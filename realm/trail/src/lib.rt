@@ -63,9 +63,17 @@ fn fp(n: u32) -> MaybeNan<f64> {
 pub fn roll(
     progress: u32, exits: u32, champion: bool, turns: u32, seed: u32,
 ) -> Result<Tape, &'static str> {
-    if exploration::validate(turns, 1) != 0 {
+    roll_taxed(progress, exits, champion, turns, 0, seed)
+}
+
+/// The player chooses the offer. A guild's tax in percent shortens the trip.
+pub fn roll_taxed(
+    progress: u32, exits: u32, champion: bool, offer: u32, rate: u32, seed: u32,
+) -> Result<Tape, &'static str> {
+    if exploration::validate(offer, 1) != 0 {
         return Err("INVALID_TURNS");
     }
+    let turns = offer - guildworks::tax(offer, rate);
     if progress > FULL || exits > 3 {
         return Err("INVALID_STATE");
     }

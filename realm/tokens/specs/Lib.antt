@@ -4,7 +4,7 @@ from std.Bool use Bool, cond, true, false
 use Rattle.quests.specs as Q
 
 abbrev pub localItem : ℕ → Bool
-localItem id = cond (eqb id 1) true (cond (eqb id 3) true (eqb id 4))
+localItem id = cond (eqb id 1) true (cond (eqb id 3) true (cond (eqb id 4) true (eqb id 15)))
 
 -- A null limit is encoded as zero. No enabled item at the pin is free.
 abbrev pub room : ℕ → ℕ → Bool

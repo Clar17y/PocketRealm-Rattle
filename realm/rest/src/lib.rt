@@ -393,6 +393,13 @@ pub fn view(player: &Player, now: u64) -> Result<View, &'static str> {
 /// - `3`: recover from knockout (`amount` must be `0`; spends `player.recovery`)
 #[total]
 pub fn act(player: &Player, now: u64, kind: u32, amount: u32) -> Result<Change, &'static str> {
+    act_taxed(player, now, kind, amount, 0)
+}
+
+/// The same with a guild's tax in percent. Only the turns that it leaves can
+/// heal, and it comes on top of the turns that did. Recovery is never taxed.
+#[total]
+pub fn act_taxed(player: &Player, now: u64, kind: u32, amount: u32, rate: u32) -> Result<Change, &'static str> {
     let v = validate(player, now)?;
     if kind > ACT_RECOVER { return Err("INVALID_ACTION"); }
     if kind != ACT_RECOVER && (amount == 0 || amount > MAX_REQUEST_TURNS) {
@@ -401,6 +408,7 @@ pub fn act(player: &Player, now: u64, kind: u32, amount: u32) -> Result<Change, 
 
     // Work on a copy. Only the chosen pool timestamps and the paid bank change.
     let mut next = *player;
+    let turns = guildworks::lowered(amount, rate);
     let cost = if kind == ACT_REST {
         if v.recovery > 0 { return Err("IS_RECOVERING"); }
         let hp = read_hp(&v);
@@ -409,16 +417,17 @@ pub fn act(player: &Player, now: u64, kind: u32, amount: u32) -> Result<Change, 
         if hp.current >= hp.maximum && stamina.current >= stamina.maximum && mana.current >= mana.maximum {
             return Err("FULLY_RESTED");
         }
-        let (a, h) = heal_if_missing(0, &hp, amount)?;
-        let (b, s) = heal_if_missing(1, &stamina, amount)?;
-        let (c, m) = heal_if_missing(2, &mana, amount)?;
+        if turns == 0 { return Err("INVALID_TURNS"); }
+        let (a, h) = heal_if_missing(0, &hp, turns)?;
+        let (b, s) = heal_if_missing(1, &stamina, turns)?;
+        let (c, m) = heal_if_missing(2, &mana, turns)?;
         next.hp = h;
         next.stamina = s;
         next.mana = m;
         next.hp_at = now;
         next.stamina_at = now;
         next.mana_at = now;
-        max3(a, b, c)
+        guildworks::raised(max3(a, b, c), rate)
     } else if kind == ACT_RECOVER {
         if amount != 0 { return Err("INVALID_TURNS"); }
         if v.recovery == 0 { return Err("NOT_RECOVERING"); }
@@ -430,7 +439,8 @@ pub fn act(player: &Player, now: u64, kind: u32, amount: u32) -> Result<Change, 
     } else {
         let pool = if kind == ACT_STAMINA { read_stamina(&v) } else { read_mana(&v) };
         if pool.current >= pool.maximum { return Err("RESOURCE_FULL"); }
-        let (used, value) = rest_pool(kind, &pool, amount)?;
+        if turns == 0 { return Err("INVALID_TURNS"); }
+        let (used, value) = rest_pool(kind, &pool, turns)?;
         if kind == ACT_STAMINA {
             next.stamina = value;
             next.stamina_at = now;
@@ -438,7 +448,7 @@ pub fn act(player: &Player, now: u64, kind: u32, amount: u32) -> Result<Change, 
             next.mana = value;
             next.mana_at = now;
         }
-        used
+        guildworks::raised(used, rate)
     };
     debit(&v, next, now, cost)
 }

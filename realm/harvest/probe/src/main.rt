@@ -22,7 +22,7 @@ fn request(line: &str) -> Result<String, &'static str> {
     match (op, n) {
         (1, 6) => Ok(format!("OK\t{}", harvest::available(id, node, at, now)?)),
         (2, 11) | (5, 12) if champion <= 1 => {
-            let y = harvest::gather_with_luck(id, zone, node, at, now, offer, level, champion == 1, seed, luck)?;
+            let y = harvest::gather_with_luck(id, zone, node, at, now, offer, level, champion == 1, seed, luck, field::untaxed())?;
             Ok(format!("OK\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", y.node.remaining, y.node.decayed,
                 y.actions, y.spent, y.quantity, y.gems, y.raw_xp, y.seed))
         }

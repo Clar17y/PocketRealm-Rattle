@@ -4,7 +4,7 @@
 //!
 //! Stores opaque snapshots (`1..=65536` bytes) in `realm.save` and independent
 //! character or party member files. Parties may also have larger snapshots in
-//! `mail.save` and `encounters.save`.
+//! `mail.save`, `encounters.save` and `guilds.save`.
 //! A Linux exclusive `flock` protects the existing private directory for the
 //! lifetime of [`Store`].
 
@@ -25,19 +25,23 @@ pub const MAX_PAYLOAD_LEN: usize = 65_536;
 pub const MAX_MAIL_LEN: usize = 34_000_000;
 // Bounded history plus before and after snapshots for up to 64 members.
 pub const MAX_ENCOUNTER_LEN: usize = 16_777_216;
+// 64 guilds × (500 log lines of 26 bytes + 6,000 for everything else), plus
+// 64 seats and one request of each member to each guild.
+pub const MAX_GUILD_LEN: usize = 1_500_000;
 
 /// The optional files that all members of a private group share. A new kind
 /// needs a variant, its name and limit, and a place in `ALL`.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Shared { Mail, Encounters }
+pub enum Shared { Mail, Encounters, Guilds }
 
 impl Shared {
-    pub const ALL: [Shared; 2] = [Shared::Mail, Shared::Encounters];
+    pub const ALL: [Shared; 3] = [Shared::Mail, Shared::Encounters, Shared::Guilds];
 
     fn file(self) -> (&'static str, usize) {
         match self {
             Shared::Mail => ("mail.save", MAX_MAIL_LEN),
             Shared::Encounters => ("encounters.save", MAX_ENCOUNTER_LEN),
+            Shared::Guilds => ("guilds.save", MAX_GUILD_LEN),
         }
     }
 }

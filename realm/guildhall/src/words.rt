@@ -37,6 +37,20 @@ pub fn material(kind: u32) -> &'static str {
     }
 }
 
+/// The kind of an item as a building material, by its name.
+pub fn category(item: &str) -> Option<u32> {
+    const KINDS: [&[&str]; 7] = [
+        &["Copper Ore", "Tin Ore", "Iron Ore", "Sandstone", "Dark Iron Ore", "Mithril Ore", "Ancient Ore"],
+        &["Copper Ingot", "Tin Ingot", "Iron Ingot", "Cut Stone", "Dark Iron Ingot", "Mithril Ingot", "Ancient Ingot"],
+        &["Oak Log", "Maple Log", "Fungal Wood", "Elderwood Log", "Willow Log", "Bogwood Log", "Crystal Wood", "Petrified Wood"],
+        &["Oak Plank", "Maple Plank", "Fungal Plank", "Elderwood Plank", "Willow Plank", "Bogwood Plank", "Crystal Plank", "Petrified Plank"],
+        &["Forest Sage", "Moonpetal", "Cave Moss", "Starbloom", "Glowcap Mushroom", "Windbloom", "Gravemoss", "Shimmer Fern", "Abyssal Kelp"],
+        &["Rat Leather", "Boar Leather", "Wolf Leather", "Bat Leather", "Warg Leather", "Croc Leather", "Naga Leather"],
+        &["Silk Cloth", "Woven Cloth", "Fae Fabric", "Cursed Fabric", "Ethereal Cloth", "Spectral Fabric"],
+    ];
+    (0u32..).zip(KINDS).find(|(_, names)| names.contains(&item)).map(|(kind, _)| kind)
+}
+
 pub fn path(path: u32) -> &'static str {
     match path { 1 => "Warfare", 2 => "Industry", 3 => "Discovery", _ => "None" }
 }

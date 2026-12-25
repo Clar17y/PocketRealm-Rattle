@@ -4,6 +4,7 @@ rattle_library(
     name = "camp",
     deps = [
         "//bank:bank",
+        "//realm/guildworks:guildworks",
         "//regen:regen",
         "//resources:resources",
         "@rattle//library/std",

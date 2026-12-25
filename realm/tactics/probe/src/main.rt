@@ -95,11 +95,11 @@ fn request(line: &str) -> Result<String, &'static str> {
             return Err("pool floor mismatch");
         }
         let (battle, end_s, end_m) = tactics::ambush(&stats, hp, MaybeNan::new(s), MaybeNan::new(m),
-            melee, mask, &worn, form, mob, prefix, elite, seed, &slots, &book, &stock)?;
+            melee, mask, &worn, form, mob, prefix, elite, seed, &slots, &book, &stock, tactics::alone())?;
         (battle, format!("OKA14\t{}\t{}", end_s.to_bits(), end_m.to_bits()))
     } else {
         let battle = tactics::hunt(&stats, hp, stamina, mana, melee, mask, &worn, form,
-            mob, prefix, enemy, seed, &slots, &book, &stock)?;
+            mob, prefix, enemy, seed, &slots, &book, &stock, tactics::alone())?;
         (battle, String::from(if width == 14 { "OK14" } else { "OK" }))
     };
     let f = &battle.fight;
