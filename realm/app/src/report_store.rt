@@ -210,8 +210,8 @@ impl Reports {
             }
             let known = serial > last && serial <= written && (1..=members as u32).contains(&r.reporter) && r.state < 8 && r.privacy < 3
                 && r.category < operations::CATEGORIES && r.area < operations::AREAS && r.flags < 1 << operations::FLAGS;
-            let times = r.at >= since && r.updated >= r.at && r.updated <= to
-                && if operations::closed(r.state) { r.closed >= r.at && r.closed <= r.updated } else { r.closed == 0 };
+            let ended = if operations::closed(r.state) { r.closed >= r.at && r.closed <= r.updated } else { r.closed == 0 };
+            let times = r.at >= since && r.updated >= r.at && r.updated <= to && ended;
             let links = r.duplicates.len() <= DUPLICATES && r.duplicates.iter().all(|&n| n > 0 && n <= written);
             if !known || !times || !links || !r.fits() || r.texts.iter().any(|text| tidy(text) != *text) { return Err(BAD_SAVE); }
             (last, since) = (serial, r.at);
@@ -272,8 +272,8 @@ pub fn decisions(text: &str) -> Decisions {
         all
     } else {
         let mut all = Vec::new();
-        for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
-            all.push(json::read(line).ok_or((all.len() + 1, "This line is not JSON."))?);
+        for (i, line) in text.lines().map(str::trim).filter(|line| !line.is_empty()).enumerate() {
+            all.push(json::read(line).ok_or((i + 1, "This line is not JSON."))?);
         }
         all
     };
