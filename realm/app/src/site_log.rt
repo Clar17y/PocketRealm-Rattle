@@ -142,6 +142,13 @@ fn flag(fields: &mut Split<'_, char>) -> Outcome<bool> {
 impl Entry {
     pub fn forest(&self) -> bool { self.zone == 1 }
 
+    /// A room never has more than five enemies.
+    pub fn price(&self) -> Outcome<u32> {
+        let living = self.foes.len() as u32;
+        if living > 5 { return Err("INVALID_STATE"); }
+        Ok(siteplay::price(living))
+    }
+
     pub fn fight(&self) -> Outcome<Fight> {
         let hero = siteplay::hero(&self.stats, self.hp, self.level, self.mask, &self.worn, self.form)?;
         let party: Vec<dens::Slot> = self.foes.iter().map(|f| f.1).collect();
@@ -158,7 +165,9 @@ impl Entry {
         if f.outcome == 2 { return Ok([0; 3]); }
         let rewards: Vec<u32> = f.foes.iter().map(|m| m.xp).collect();
         let new: Vec<u32> = (0..rewards.len()).map(|i| fresh >> i & 1).collect();
-        let xp = u32::try_from(siteplay::earned(&rewards, &new)).map_err(|_| "PROGRESS_LIMIT")?;
+        let rewards: &[u32] = &rewards;
+        if rewards.len() > 5 { return Err("INVALID_STATE"); }
+        let xp = u32::try_from(siteplay::earned(rewards, &new)).map_err(|_| "PROGRESS_LIMIT")?;
         let skill = styles::chosen(self.level, self.form, self.mask, &self.worn, true)?;
         shares::split(xp, skill, &f.damage, &f.cost)
     }

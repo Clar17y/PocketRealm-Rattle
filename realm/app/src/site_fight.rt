@@ -98,7 +98,7 @@ pub fn automatic(g: &mut Game, forest: bool, id: u32, now: u64) -> Outcome<()> {
 
 fn settle(g: &mut Game, room: Entry, f: &Fight, now: u64) -> Outcome<()> {
     let (forest, id, by_hand) = (room.forest(), room.id, room.by_hand);
-    let price = siteplay::price(room.foes.len() as u32);
+    let price = room.price()?;
     let mut r = Report { end:End { at:now, short:false, fresh:0, complete:false, bonus:0, elites:0, minis:0,
         known:ruins::learned(g), paid:[0; 3], gold:g.field.gold, evasion:room.stats.evasion,
         limit:outfit::rewarded_maximum(&room.stats, room.mask, &room.worn) }, room };
