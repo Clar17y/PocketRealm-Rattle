@@ -34,10 +34,10 @@ The number comes from the original formula. The original draws from JavaScript's
 | [Real clock](casino_restart.json) | 1 round that is paid without a request |
 | [Earlier character path](arrival_compare.json) | 2 games, 4 restarts and 16 saved snapshots |
 
-The proofs cover the exchange, the clock, admission, silence before the wheel stops, payment and both histories. They do not cover request handling, pages or files. All 29 new deliberate faults were refused, 15 of them with a printed counterexample. For the other 14 the checker names the broken rule. Each fault failed in its own function. The [fault checks](../../checks/controls.py) also alter each failure log in four ways, and all 116 altered copies were refused.
+The proofs cover the exchange, the clock, admission, silence before the wheel stops, payment and both histories. They do not cover request handling, pages or files. All 29 new deliberate faults were refused, 15 of them with a printed counterexample. For the other 14 the checker names the broken rule. Each was refused in the function that it changes. The [fault checks](../../checks/controls.py) also alter each failure log in four ways, and all 116 altered copies were refused.
 
 Rounds and saves are synthetic. The [benchmark](../../checks/casino_bench.py) for groups of 2, 8 and 32 players is ready, but its timings have not been recorded.
 
 ## What a player would notice
 
-The first accepted bet starts a round. In the original any look at the table does. The page reloads itself when the round reaches its next step instead of every three seconds. The board also offers the 60 pairs, which the original accepts but does not show. A payment that would exceed the gold limit waits. Achievements, quests and rankings do not use the casino yet.
+The first accepted bet starts a round. In the original any look at the table does. The page reloads itself when the round reaches its next step instead of every three seconds. The board also offers the 60 pairs, which the original accepts but does not show. A payment waits if it would exceed the gold limit or does not fit into a full save file. Achievements, quests and rankings do not use the casino yet.

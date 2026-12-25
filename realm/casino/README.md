@@ -21,7 +21,7 @@ You can close the page or stop the game after a bet. A finished round is always 
 
 If the browser loses a reply, open the casino again and look at **My Bets** before you repeat the bet. An old page cannot place the same bet twice. The game says that the page is out of date.
 
-You can hold at most 2,147,483,647 gold. If your winnings do not fit, they wait until you spend enough, and you cannot bet before that.
+You can hold at most 2,147,483,647 gold. If your winnings do not fit, they wait until you spend enough, and you cannot bet before that. A full save file can also delay them. The casino page then says so, and abandoning old sites makes room.
 
 Betting, the exchange and the wheel do not count toward achievements, quests or rankings yet.
 
@@ -39,4 +39,6 @@ For the comparison with the original game and the played rounds, follow the [Lin
 node realm/checks/casino_replay.mjs --reference-only
 python3 -B -m unittest discover -s realm/casino/results
 bash scripts/verify-realm.sh
+bash scripts/benchmark-realm.sh
+python3 -B realm/casino/results/check.py --timings ordered/realm/casino
 ```

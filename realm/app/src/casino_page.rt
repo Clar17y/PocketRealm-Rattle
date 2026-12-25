@@ -1,6 +1,6 @@
 //! The casino screen. It works without scripts. Every place is a choice in
 //! one form, and the page loads again when the round reaches its next step.
-use crate::cargo;
+use crate::{cargo, casino_log};
 use crate::casino_store::Hall;
 use crate::page::{self, amount, escape_html};
 use crate::state::{Game, Outcome, Receipt};
@@ -139,6 +139,8 @@ fn exchange(out: &mut String, g: &Game, turns: u64) {
         g.version, turns, turns.min(100), if turns == 0 { " disabled" } else { "" }, amount(turns));
 }
 
+const LIMIT: &str = "<p>Your winnings wait until they fit below 2,147,483,647 gold. Spend some gold to receive them. You cannot bet before that.</p>";
+const FULL: &str = r#"<p>Your last round waits because your save file is full. Abandon some <a href="/sites">sites</a> to make room. You cannot bet before that.</p>"#;
 const RULES: &str = r#"<details class="panel"><summary>How it works</summary>
 <p>The first bet starts a round for everybody at the table. Pick a number, colour, or group and place your bet within 50 seconds. The wheel stops after 60, and the next round can start five seconds later.</p>
 <p>A win returns 36 times the stake for a number, 18 times for two neighbours, 9 times for a corner, 3 times for a column or dozen and twice the stake for red, black, odd or even. This includes the stake. Zero wins only for bets that name it.</p>
@@ -184,9 +186,9 @@ pub fn render(g: &Game, hall: &Hall, now: u64, receipt: Option<&Receipt>) -> Out
             else { let _ = write!(out, "<p>You staked {} gold and won nothing.</p>", amount(staked)); }
         }
     }
-    // Only a payment above the gold limit is still open once the wheel stopped.
+    // A finished round is paid before the page is made, unless there is no room for it.
     let waiting = !g.casino.bets.is_empty() && (!playing || result.is_some());
-    if waiting { out.push_str("<p>Your winnings wait until they fit below 2,147,483,647 gold. Spend some gold to receive them. You cannot bet before that.</p>"); }
+    if waiting { out.push_str(if casino_log::paid(g, now).is_some() { FULL } else { LIMIT }); }
     let open = if playing && !waiting { g.casino.bets.len() } else { 0 };
     let closed = if waiting { Some("Payment waits") } else if phase > 1 { Some("Waiting for betting phase...") }
         else if open >= BETS { Some("Max bets reached (12)") } else if g.field.gold == 0 { Some("Not enough gold") } else { None };
@@ -250,6 +252,10 @@ mod tests {
         for text in [r#"data-number="36""#, "Big win! You staked 100 and get 3,600 gold.", "+3,500 g", "-7 g", "Spin #1: 36 Red", "1 red · 0 black"] {
             assert!(html.contains(text), "{}", text);
         }
-        assert!(see(&g, 70_000).contains("Your winnings wait"));
+        // A payment that is still open lacks room, either for the gold or in the file.
+        let mut rich = g.clone();
+        rich.field.gold = 2_147_483_647;
+        assert!(see(&rich, 70_000).contains("until they fit below 2,147,483,647 gold"));
+        assert!(see(&g, 70_000).contains("your save file is full"));
     }
 }
