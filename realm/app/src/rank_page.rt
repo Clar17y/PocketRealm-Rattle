@@ -24,13 +24,6 @@ const METRICS: [(&str, &str); 25] = [
     ("casino_profit", "Casino Profit"), ("casino_wagered", "Total Wagered"),
     ("pvp_rating", "PvP Rating"), ("pvp_wins", "PvP Wins"), ("pvp_best_rating", "Best Rating"), ("pvp_win_streak", "Win Streak"),
 ];
-const GROUPS: [(&str, usize, usize); 5] = [
-    ("PvP", RATING, METRICS.len()),
-    ("Progression", 0, 3),
-    ("Skills", 3, KILLS),
-    ("Combat", KILLS, PROFIT),
-    ("Casino", PROFIT, RATING),
-];
 
 fn route(path: &str) -> Outcome<(usize, &str, &str)> {
     if path == "/leaderboard" { return Ok((0, "party", "top")); }
@@ -87,7 +80,14 @@ fn controls(out: &mut String, metric: usize, scope: &str, window: &str) {
     let (slug, label) = METRICS[metric];
     let _ = write!(out, r#"<details><summary>Category · <strong>{}</strong></summary>
 <nav aria-label="Ranking category">"#, label);
-    for (group, start, end) in GROUPS {
+    let groups = [
+        ("PvP", RATING, METRICS.len()),
+        ("Progression", 0, 3),
+        ("Skills", 3, KILLS),
+        ("Combat", KILLS, PROFIT),
+        ("Casino", PROFIT, RATING),
+    ];
+    for (group, start, end) in groups {
         let _ = write!(out, "<div><small>{}</small>", group);
         for i in start..end {
             let (key, name) = METRICS[i];

@@ -232,6 +232,7 @@ legend {padding:0; margin-bottom:10px; color:var(--muted)}
 .hunt-round .rotation-alert {color:#ffb598}
 .foes {display:grid; gap:8px; margin:14px 0}
 .foe {display:flex; align-items:center; gap:10px; padding:8px 10px; background:var(--panel); border:1px solid var(--edge); border-radius:8px}
+.foe input {flex:none; width:1.2rem; height:1.2rem; margin:0; accent-color:var(--accent); cursor:pointer}
 .foe img {flex:none; width:36px; height:36px; object-fit:contain; image-rendering:pixelated}
 .foe progress {display:block; width:100%; height:8px; margin-top:4px; accent-color:var(--accent)}
 .foe:has(:checked) {border-color:var(--accent)}
@@ -900,6 +901,8 @@ footer span {color:var(--accent); margin:0 7px}
 .arena-log li {display:flex; flex-wrap:wrap; gap:2px 8px}
 .arena-log span:first-of-type {color:var(--ink)}
 .arena-hp {margin-left:auto; white-space:nowrap}
+.arena-page time {white-space:nowrap}
+.arena-page .scene {margin-bottom:16px}
 
 /* Casino */
 .casino-page {max-width:52rem; margin-inline:auto; overflow-wrap:anywhere; font-variant-numeric:tabular-nums}
