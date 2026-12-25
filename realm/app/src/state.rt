@@ -76,6 +76,7 @@ pub struct Game {
     pub trades: crate::trades::Ledger,
     pub casino: crate::casino_log::Log,
     pub settings: crate::settings::Settings,
+    pub past: crate::past::Past,
     pub quest_actions: u32,
     pub quest_prefix: bool,
     pub templates: crate::playbook::Library,
@@ -128,7 +129,7 @@ impl Game {
             "empty" => { hero.turns = 0; }
             _ => return Err("UNKNOWN_PROFILE"),
         }
-        Ok(Game { version: 0, hero, stats:attributes::starter(), last: None, field:field::new_field(now), legacy:false, shop:None, production:crate::production::Ledger::empty(), hunt:None, journey:None, room:None, gear:None, rack:rack::empty(), practice:None, origin:None, talents:talents::EMPTY, templates:crate::playbook::Library::new(), direct:crate::direct::History::new(), patrol:crate::patrol::History::new(), forge:crate::forge_store::Ledger::new(), quests:None, purchases:tokens::EMPTY, badges:None, paid:crate::attribute_awards::Paid::new(), deliveries:crate::deliveries::Ledger::new(), posted:0, bosses:crate::boss_log::Log::new(), trades:crate::trades::Ledger::new(), events:crate::event_log::Diary::new(), casino:crate::casino_log::Log::new(), settings:crate::settings::Settings::new(), quest_actions:0, quest_prefix:false, bag:cargo::Bag::empty(), world:None, ruins:None })
+        Ok(Game { version: 0, hero, stats:attributes::starter(), last: None, field:field::new_field(now), legacy:false, shop:None, production:crate::production::Ledger::empty(), hunt:None, journey:None, room:None, gear:None, rack:rack::empty(), practice:None, origin:None, talents:talents::EMPTY, templates:crate::playbook::Library::new(), direct:crate::direct::History::new(), patrol:crate::patrol::History::new(), forge:crate::forge_store::Ledger::new(), quests:None, purchases:tokens::EMPTY, badges:None, paid:crate::attribute_awards::Paid::new(), deliveries:crate::deliveries::Ledger::new(), posted:0, bosses:crate::boss_log::Log::new(), trades:crate::trades::Ledger::new(), events:crate::event_log::Diary::new(), casino:crate::casino_log::Log::new(), settings:crate::settings::Settings::new(), past:crate::past::Past::new(), quest_actions:0, quest_prefix:false, bag:cargo::Bag::empty(), world:None, ruins:None })
     }
 
     pub fn create(now: u64, name: &str) -> Outcome<Game> {
@@ -168,6 +169,7 @@ impl Game {
             else if self.hunt.is_some() { "PR4" }
             else if self.shop.is_some() { "PR3" } else { "PR2" };
         let mut text = String::new();
+        self.past.encode(&mut text);
         self.settings.encode(&mut text);
         self.casino.encode(&mut text);
         self.trades.encode(&self.deliveries.shields, &mut text);
@@ -238,6 +240,11 @@ impl Game {
         let text = std::str::from_utf8(raw).map_err(|_| BAD_SAVE)?;
         let mut fields = text.trim_end().split(' ');
         let mut tag = fields.next();
+        let past = if tag == Some("PR51") {
+            let record = crate::past::Past::decode(&mut fields)?;
+            tag = fields.next();
+            record
+        } else { crate::past::Past::new() };
         let settings = if tag == Some("PR36") {
             let choices = crate::settings::Settings::decode(&mut fields)?;
             tag = fields.next();
@@ -410,7 +417,7 @@ impl Game {
             _ => return Err(BAD_SAVE),
         };
         let legacy = size == 17;
-        if legacy && (badges.is_some() || quests.is_some() || practice.is_some() || talents != talents::EMPTY || !templates.items.is_empty()) {
+        if legacy && (past.any() || badges.is_some() || quests.is_some() || practice.is_some() || talents != talents::EMPTY || !templates.items.is_empty()) {
             return Err(BAD_SAVE);
         }
         let mut x = [0u64; hunt::WORDS];
@@ -541,11 +548,11 @@ impl Game {
         if (created_count as u64) + (named as u64) + direct.count() + crafted + trips
             + crate::scrolls::changes(&purchases, forge.changed)? + quest_actions as u64
             + badges.as_ref().map_or(0, |r| r.changes(named)) + bosses.changes() + trades.changes()
-            + events.own().is_some() as u64 + casino.changes() + settings.changes() > x[0]
+            + events.own().is_some() as u64 + casino.changes() + settings.changes() + past.orders as u64 > x[0]
             || templates.items.iter().any(|t| t.created < created) { return Err(BAD_SAVE); }
         if production.is_some() && (shop.is_none() || x[0] == 0) { return Err(BAD_SAVE); }
         let production = production.unwrap_or_else(crate::production::Ledger::empty);
-        let mut game = Game {production, patrol, forge, quests, purchases, badges, paid, deliveries, posted, bosses, events, trades, casino, settings, quest_prefix, quest_actions, version:as_u32(x[0])?, hero, stats, last, legacy, field, shop, hunt,
+        let mut game = Game {production, patrol, forge, quests, purchases, badges, paid, deliveries, posted, bosses, events, trades, casino, settings, past, quest_prefix, quest_actions, version:as_u32(x[0])?, hero, stats, last, legacy, field, shop, hunt,
             journey, room, gear, rack, practice, origin, talents, templates, direct, bag, world, ruins};
         if crate::study::record(&game) && (game.version == 0 || !talents::validate(&game.talents, &crate::study::levels(&game))) {
             return Err(BAD_SAVE);
@@ -561,6 +568,7 @@ impl Game {
         game.production.validate(&game, time)?;
         world_store::validate(&game, time)?;
         ruins::validate(&game)?;
+        crate::past::validate(&game)?;
         crate::quest_store::validate(&game, time)?;
         crate::honors::validate(&game, time)?;
         crate::scrolls::validate(&game)?;
@@ -606,7 +614,7 @@ impl Game {
                 || w.journey.as_ref().is_some_and(|b| b.at > time)
                 || w.hunt.as_ref().is_some_and(|b| b.input.at > time) { return Err("CLOCK_RANGE"); }
         }
-        if self.casino.begun > time { return Err("CLOCK_RANGE"); }
+        if self.casino.begun > time || self.past.fights.first().is_some_and(|f| f.at > time) { return Err("CLOCK_RANGE"); }
         crate::honors::check_clock(self, time)?;
         let mut copy = self.clone();
         crate::quest_store::project(&mut copy, time)?;
@@ -722,8 +730,7 @@ impl Game {
         crate::quest_store::settle(self, &mut next, &receipt, time)?;
         if next.version == self.version { next.purchases = self.purchases; }
         crate::honors::settle(self, &mut next, &receipt, time)?;
-        // Whoever saves the result refuses it if it is still too long.
-        if next.encode().len() > localsave::MAX_PAYLOAD_LEN { world::clear(&mut next, time); }
+        crate::past::fit(&mut next, time);
         Ok((next, receipt))
     }
 
@@ -853,6 +860,19 @@ impl Game {
             Action::Repair(id) => {
                 let receipt = gear::repair(&mut next, id, time)?;
                 if matches!(receipt, Receipt::Repaired(_, 0, _)) { next.version -= 1; }
+                return Ok((next, receipt));
+            }
+            Action::RepairAll => {
+                let receipt = gear::repair_all(&mut next, time)?;
+                if matches!(receipt, Receipt::RepairedAll(_, 0)) { next.version -= 1; }
+                return Ok((next, receipt));
+            }
+            Action::Salvage(item) => {
+                let receipt = crate::scrap::single(&mut next, time, item)?;
+                return Ok((next, receipt));
+            }
+            Action::SalvageBatch(items) => {
+                let receipt = crate::scrap::batch(&mut next, time, &items)?;
                 return Ok((next, receipt));
             }
             Action::SellGear(id) => {
@@ -1021,6 +1041,9 @@ pub enum Action {
     Equip(u32),
     Remove(u32),
     Repair(u32),
+    RepairAll,
+    Salvage(u32),
+    SalvageBatch(Vec<u32>),
     SellGear(u32),
     Room(u32),
     Abandon(u32),
@@ -1071,6 +1094,10 @@ pub enum Receipt {
     Equipped(u32),
     Removed(u32),
     Repaired(u32, u32, u32),
+    /// The pieces as they were with their new maxima, and the turns.
+    RepairedAll(Vec<(gear::Item, u32)>, u32),
+    /// The pieces, the turns and the materials.
+    Salvaged(Vec<gear::Item>, u32, Vec<(u32, u32)>),
     GearSold(u32, u32),
     Room,
     Abandoned(u32),

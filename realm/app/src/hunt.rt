@@ -2,6 +2,7 @@
 //! caller installs it only after validation, rendering and compare-and-save.
 use crate::state::{Game, Outcome, Receipt, BAD_SAVE, as_u32, decode_skill, encode_skill};
 use crate::event_log::{CALM, Marks};
+use crate::past::{self, Fight};
 use std::fmt::Write;
 
 pub const WORDS: usize = 249;
@@ -223,13 +224,15 @@ pub fn encounter(g: &mut Game, mob: u32, now: u64) -> Outcome<Receipt> {
     let (stored, enemy, seed) = spoils::encounter(row.injury, now, word)?;
     row.seen |= 1 << prefix;
     row.injury = stored;
-    let (last, f) = crate::direct::resolve(g, &v, now, mob, prefix, enemy, seed)?;
+    let (last, f, loot) = crate::direct::resolve(g, &v, now, mob, prefix, enemy, seed)?;
     let h = g.hunt.as_mut().ok_or("INVALID_STATE")?;
     let row = &mut h.entries[mob as usize];
     if f.outcome == 1 && enemy != 0 { row.injury = empty().injury; }
+    let mut lost = 0;
     if f.outcome == 2 {
-        defeat(&mut g.field, &mut g.hero, row, mob, &f, now, &last.stats, last.mask, &last.worn);
+        lost = defeat(&mut g.field, &mut g.hero, row, mob, &f, now, &last.stats, last.mask, &last.worn).lost;
     }
     h.last = last;
+    g.past.add(Fight::one(now, past::CHOSEN, (mob, prefix, 0), &f, lost, loot));
     Ok(Receipt::Encounter)
 }

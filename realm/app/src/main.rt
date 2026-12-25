@@ -33,6 +33,7 @@ mod session;
 mod settings;
 mod sign_in;
 mod origin;
+mod past;
 mod study;
 mod trades;
 mod vex_page;
@@ -64,6 +65,7 @@ mod cargo;
 mod hunt;
 mod gear;
 mod rack;
+mod scrap;
 mod attire;
 mod journey;
 mod site;
@@ -148,7 +150,8 @@ impl Server {
             Action::Allocate(..) => "/character",
             Action::Starter(_) => "/equipment",
             Action::Move(..) | Action::Batch(..) | Action::Claim(..) | Action::Discard(..) | Action::DrinkStored => "/storage",
-            Action::Equip(_) | Action::Remove(_) | Action::Repair(_) | Action::SellGear(_) => "/equipment",
+            Action::Equip(_) | Action::Remove(_) | Action::Repair(_) | Action::RepairAll | Action::Salvage(_) | Action::SellGear(_) => "/equipment",
+            Action::SalvageBatch(_) => "/salvage",
             Action::Travel(id) if game.world.is_some() || *id > 1 => "/travel-log",
             Action::WorldAbandon(_) => "/sites",
             Action::WorldSell(..) => "/inventory",
@@ -191,10 +194,10 @@ impl Server {
         // across zones. Never publish a file the restart reader will refuse.
         if next.world.is_some() || next.practice.is_some() || next.stats != attributes::starter()
             || next.talents != talents::EMPTY || game.talents != talents::EMPTY || !next.templates.items.is_empty()
-            || next.rack.first_craft != 0 || next.forge.changed != 0 || next.quests.is_some() || next.badges.is_some() || next.casino.changes() != 0 || next.settings.changes() != 0 || bytes.starts_with(b"PR18 ") {
+            || next.rack.first_craft != 0 || next.forge.changed != 0 || next.quests.is_some() || next.badges.is_some() || next.casino.changes() != 0 || next.settings.changes() != 0 || next.past.any() || bytes.starts_with(b"PR18 ") {
             Game::decode(&bytes, time).map_err(|_| "INVALID_STATE")?;
         }
-        let unchanged = matches!(receipt, state::Receipt::Repaired(_, 0, _));
+        let unchanged = matches!(receipt, state::Receipt::Repaired(_, 0, _) | state::Receipt::RepairedAll(_, 0));
         let mut opened = None;
         let view = if target == "/casino" {
             if next.casino.round > hall.table.number { opened = Some(hall.table.next(next.casino.word, time)?); }
@@ -263,7 +266,7 @@ impl Server {
             "INVALID_BET" | "BETTING_CLOSED" | "NOT_ENOUGH_GOLD" | "BET_LIMIT" | "PAYMENT_WAITING" |
             "GOLD_LIMIT" | "INVALID_ITEM" | "INVALID_NODE" | "NODE_DEPLETED" |
             "NO_CRAFTING_FACILITY" | "INSUFFICIENT_ITEMS" |
-            "INVALID_ITEM_TYPE" | "COMBAT_ONLY" | "FULL_HP" |
+            "INVALID_ITEM_TYPE" | "COMBAT_ONLY" | "FULL_HP" | "NOT_SALVAGEABLE" | "NO_SALVAGEABLE_ITEMS" |
             "INVALID_QUANTITY" | "PROGRESS_LIMIT" | "STOCK_LIMIT" => 400,
             "NAME_TAKEN" | "STALE_FORM" | "REVISION_LIMIT" | "SAVE_CONFLICT" | "TRAINING_COOLDOWN" => 409,
             "INVALID_FORM" | "INVALID_TURNS" | "UNKNOWN_TRAINING_CHOICE" |

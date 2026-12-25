@@ -7,7 +7,7 @@ use crate::state::{Game, Outcome, Receipt, BAD_SAVE, number, as_u32};
 use crate::{gear, goods, hunt, production};
 use std::fmt::Write;
 
-const STACKS: u32 = 18;
+pub const STACKS: u32 = 18;
 const HEALTH: usize = 8;
 const ALL_STACKS: usize = 18 + 76 + 12;
 
@@ -17,7 +17,7 @@ fn stack_index(code: u32) -> Option<usize> {
     Some(index as usize)
 }
 
-fn valid_drop(code: u32, quantity: u32) -> bool {
+pub fn valid_drop(code: u32, quantity: u32) -> bool {
     quantity > 0 && quantity <= field::MAX_STOCK
         && ((code > 0 && code <= 38) || goods::world_key(code))
         && (quantity == 1 || goods::stackable(code))
@@ -307,7 +307,7 @@ pub fn settle(before: &Game, after: &mut Game, claim: bool, now: u64) {
     after.bag.pending.retain(|s| pack::active(s.at, now));
 }
 
-fn quantity(g: &Game, item: u32, stash: bool) -> Outcome<u32> {
+pub fn quantity(g: &Game, item: u32, stash: bool) -> Outcome<u32> {
     if item == 0 { return Err("NOT_FOUND"); }
     if goods::extra(item) { return Ok(goods::count(g, item, stash)); }
     if item <= STACKS {
@@ -431,6 +431,8 @@ pub struct Awards {
     free: u32,
     seen: [bool; ALL_STACKS],
     overflow: Vec<Drop>,
+    // Accepted since the last fight.
+    given: Vec<(u32, u32)>,
 }
 
 impl Awards {
@@ -444,7 +446,7 @@ impl Awards {
                 *flag = w.goods.carried[i] != 0;
             }
         }
-        Awards { free:capacity(g, time).available, seen, overflow:Vec::new() }
+        Awards { free:capacity(g, time).available, seen, overflow:Vec::new(), given:Vec::new() }
     }
 
     fn offer(&mut self, code: u32, amount: u32) -> Outcome<bool> {
@@ -454,6 +456,10 @@ impl Awards {
         self.free = left;
         if give {
             if let Some(i) = stack { self.seen[i] = true; }
+            match self.given.iter_mut().find(|item| item.0 == code) {
+                Some(item) => hunt::deposit(&mut item.1, amount)?,
+                None => self.given.push((code, amount)),
+            }
         } else {
             if stack.is_some() {
                 if let Some(item) = self.overflow.iter_mut().find(|d| d.code == code) {
@@ -517,6 +523,9 @@ impl Awards {
     pub fn flush(&mut self, bag: &mut Bag, now: u64) -> Outcome<()> {
         bag.defer(now, std::mem::take(&mut self.overflow))
     }
+
+    /// What one fight put into the backpack.
+    pub fn finds(&mut self) -> Vec<(u32, u32)> { std::mem::take(&mut self.given) }
 }
 
 #[cfg(test)]

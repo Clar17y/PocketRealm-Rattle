@@ -510,7 +510,7 @@ fn gear_info(code: u32) -> Option<(&'static str, &'static str, &'static str, u32
     })
 }
 
-fn learned_recipe(out: &mut String, code: u32) {
+pub fn learned_recipe(out: &mut String, code: u32) {
     if let Some(piece) = relics::piece(code) {
         let _ = write!(out, r#"<div class="drop"><img alt="" src="/scroll.webp"><span>Recipe learned · <b>{}</b>"#,
             escape_html(piece.name));
@@ -906,14 +906,39 @@ fn gear_card(out: &mut String, g: &Game, v: &View, piece: Item, previous: u32) {
             equip_option(out, g, p, piece.id, previous);
         }
         repair_option(out, g, v, piece);
-        if vex::soulbound(piece.kind) { out.push_str("<p>Soulbound · Cannot be sold.</p>"); }
-        else if !stored { sale_option(out, g, piece.id, price, piece.worn, Some(piece.rarity)); }
+        if vex::soulbound(piece.kind) { out.push_str("<p>Soulbound · Cannot be sold or salvaged.</p>"); }
+        else {
+            if !stored { sale_option(out, g, piece.id, price, piece.worn, Some(piece.rarity)); }
+            if !piece.worn { salvage_option(out, g, v, piece.id); }
+        }
     }
     out.push_str("</article>");
 }
 
+fn salvage_option(out: &mut String, g: &Game, v: &View, key: u32) {
+    if let Ok(offer) = smithy::lookup(g, key).and_then(|choice| scrap::offer(g, choice)) { scrap_page::option(out, g, v, &offer); }
+}
+
+// Every worn piece that needs it, with its price, before the one question.
+fn repair_all(out: &mut String, g: &Game, v: &View) {
+    let (worn, cost) = crate::gear::damaged(g);
+    if cost == 0 || g.version == u32::MAX { return; }
+    if v.turns < cost as u64 {
+        let _ = write!(out, "<p>Repair all costs {} turns. Need {} more.</p>", amount(cost as u64), amount(cost as u64 - v.turns));
+        return;
+    }
+    let _ = write!(out, r#"<details class="abandon"><summary>Repair all · {} turns</summary><ul>"#, amount(cost as u64));
+    for piece in worn {
+        let _ = write!(out, "<li>{}{} · {} turns</li>", piece_label(piece),
+            if piece.current == 0 { r#" · <b class="wear-alert">Broken</b>"# } else { "" }, upkeep::cost(piece.kind, piece.current == 0));
+    }
+    let _ = write!(out, r#"</ul><p>Every repair permanently lowers the maximum durability of its item. Items with a very low maximum may be destroyed.</p>
+<form method="post" action="/play/repair-all"><input type="hidden" name="rev" value="{}"><button>Confirm all repairs · {} turns</button></form></details>"#,
+        g.version, amount(cost as u64));
+}
+
 // These counters have no instance ID or condition until the first equip.
-fn pristine_cards(out: &mut String, g: &Game, worn: &[u32; 12], stored: bool) -> bool {
+fn pristine_cards(out: &mut String, g: &Game, v: &View, worn: &[u32; 12], stored: bool) -> bool {
     if g.world.is_none() { return false; }
     let mut shown = false;
     for kind in 5..=relics::PIECE_COUNT {
@@ -924,7 +949,7 @@ fn pristine_cards(out: &mut String, g: &Game, worn: &[u32; 12], stored: bool) ->
             let Some(p) = wardrobe::piece(kind) else { continue };
             if stored {
                 if !shown {
-                    out.push_str(r#"<h2>Pristine gear in stash</h2><p><a href="/storage#stash">Withdraw one copy</a> to equip or sell it.</p>"#);
+                    out.push_str(r#"<h2>Pristine gear in stash</h2><p><a href="/storage#stash">Withdraw one copy</a> to equip or sell it. You can also <a href="/salvage">salvage</a> it here.</p>"#);
                 }
                 let _ = write!(out, r#"<div class="drop"><img alt="" src="/{}.webp">{} × {}</div>"#,
                     escape_html(p.icon), amount(count as u64), item_label(key));
@@ -939,6 +964,7 @@ fn pristine_cards(out: &mut String, g: &Game, worn: &[u32; 12], stored: bool) ->
                     }
                     let price = upkeep::price(kind, rarity, p.durability * 100, p.durability);
                     sale_option(out, g, key, price, false, None);
+                    salvage_option(out, g, v, key);
                 }
                 out.push_str("</article>");
             }
@@ -1026,7 +1052,7 @@ fn combat_stats(out: &mut String, g: &Game, v: &View) -> Outcome<()> {
 
 fn equipment(out: &mut String, g: &Game, v: &View, used: u32, slots: u32) -> Outcome<()> {
     let _ = write!(out, r##"<section class="equipment"><small>{} · Melee {} · Ranged {} · Magic {}</small><h1>Equipment</h1>
-<div class="row tools"><a href="/inventory">‹ Inventory</a><a href="#backpack">Backpack ↓</a><a href="/storage">Storage</a><a href="/catalog">Gear catalog</a><a href="/forge">Forge</a><a href="/character">Character</a><a href="/skills">Skills ›</a></div>
+<div class="row tools"><a href="/inventory">‹ Inventory</a><a href="#backpack">Backpack ↓</a><a href="/storage">Storage</a><a href="/catalog">Gear catalog</a><a href="/forge">Forge</a><a href="/salvage">Salvage</a><a href="/character">Character</a><a href="/skills">Skills ›</a></div>
 <div class="panel loadout"><h2>Combat stats</h2>
 <p><b>{} / {} HP</b> · {} / {} stamina · {} / {} mana · {} turns · {} gold</p>"##,
         here(g), g.hero.melee, g.hero.ranged, g.hero.magic, v.hp, v.max_hp, v.stamina, v.max_stamina, v.mana, v.max_mana, amount(v.turns),
@@ -1042,7 +1068,9 @@ fn equipment(out: &mut String, g: &Game, v: &View, used: u32, slots: u32) -> Out
     let items = crate::gear::list(g);
     // Broken gear retains its place even though it is absent from combat stats.
     let mut worn = [0; 12];
-    out.push_str(r#"<h2>Equipped</h2><div class="pieces">"#);
+    out.push_str("<h2>Equipped</h2>");
+    repair_all(out, g, v);
+    out.push_str(r#"<div class="pieces">"#);
     for &piece in &items {
         if piece.worn {
             worn[(wardrobe::slot(piece.kind) - 1) as usize] = piece.id;
@@ -1061,7 +1089,7 @@ fn equipment(out: &mut String, g: &Game, v: &View, used: u32, slots: u32) -> Out
     for &piece in &items {
         if !piece.worn { gear_card(out, g, v, piece, worn[(wardrobe::slot(piece.kind) - 1) as usize]); }
     }
-    let carried = pristine_cards(out, g, &worn, false);
+    let carried = pristine_cards(out, g, v, &worn, false);
     out.push_str("</div>");
     let stored = crate::gear::stored(g);
     let spare = stored.iter().any(|p| !p.worn);
@@ -1072,7 +1100,7 @@ fn equipment(out: &mut String, g: &Game, v: &View, used: u32, slots: u32) -> Out
         }
         out.push_str("</div>");
     }
-    let stashed = pristine_cards(out, g, &worn, true);
+    let stashed = pristine_cards(out, g, v, &worn, true);
     if !spare && !carried && !stashed && items.iter().all(|p| p.worn) {
         out.push_str(r#"<p>No spare equipment to wear. Find more in caches and site chests across the <a href="/map">wilderness</a>. Check <a href="/inventory">Inventory</a> for other finds.</p>"#);
     }
@@ -1381,7 +1409,7 @@ fn stack_info(key: u32) -> (&'static str, &'static str) {
     }
 }
 
-fn item_label(key: u32) -> String {
+pub fn item_label(key: u32) -> String {
     if cargo_goods::extra(key) { return escape_html(&cargo_goods::label(key)); }
     stack_info(key).1.to_string()
 }
@@ -1922,7 +1950,7 @@ fn rest(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {
     Ok(())
 }
 
-fn creature(code: u32) -> (&'static str, &'static str, u32) {
+pub fn creature(code: u32) -> (&'static str, &'static str, u32) {
     roster::mob(code).map(|m| (m.icon, m.name, m.hp)).unwrap_or(("sword", "Unknown foe", 0))
 }
 
@@ -2465,7 +2493,7 @@ fn rolled_drops(out: &mut String, g: &Game, at: u64, items: &[(u32, u32)]) {
     overflow_hint(out, g, at);
 }
 
-fn rolled_items(out: &mut String, items: &[(u32, u32)]) {
+pub fn rolled_items(out: &mut String, items: &[(u32, u32)]) {
     for &(key, count) in items {
         let (icon, name) = rolled_item(key);
         let _ = write!(out, r#"<div class="drop"><img alt="" src="/{}.webp">{} × {}</div>"#,
@@ -2749,7 +2777,7 @@ fn training(out: &mut String, g: &Game, time: u64) {
 
 fn battle_log(out: &mut String, g: &Game) -> Outcome<()> {
     out.push_str(r#"<section class="panel content"><small>Training · Last battle</small>
-<div class="row tools"><a href="/encounter">Last hunt</a><a href="/room-log">Room log</a><a href="/journey">Last journey</a><a href="/travel-log">Travel log</a></div>"#);
+<div class="row tools"><a href="/fights">Combat history</a><a href="/encounter">Last hunt</a><a href="/room-log">Room log</a><a href="/journey">Last journey</a><a href="/travel-log">Travel log</a></div>"#);
     let bout = match g.last {
         Some(b) => b,
         None => {
@@ -3163,6 +3191,27 @@ fn notice(out: &mut String, receipt: Receipt, g: &Game, v: &View) {
             let _ = write!(out, r#"<div class="notice" role="status">{} already at full durability · No turns spent</div>"#, gear_label(g, id));
             return;
         }
+        Receipt::RepairedAll(_, 0) => {
+            out.push_str(r#"<div class="notice" role="status">Nothing you wear is damaged · No turns spent</div>"#);
+            return;
+        }
+        Receipt::RepairedAll(pieces, spent) => {
+            let mut message = format!("Repaired {} item{} · Spent {} turns", pieces.len(), if pieces.len() == 1 { "" } else { "s" }, amount(spent as u64));
+            for (piece, maximum) in pieces {
+                let _ = write!(message, "<br>{} · ", piece_label(piece));
+                if maximum == 0 { message.push_str("Too worn to survive the repair. The item is gone."); }
+                else { let _ = write!(message, "New maximum durability {}", maximum); }
+            }
+            message
+        }
+        Receipt::Salvaged(pieces, spent, back) => {
+            let what = match &pieces[..] {
+                [piece] => scrap_page::piece_name(piece),
+                _ => format!("{} items", pieces.len()),
+            };
+            format!("Salvaged {} · Recovered {} · {}", what, scrap_page::materials(&back),
+                if spent == 0 { "No turns spent".to_string() } else { format!("Spent {} turns", amount(spent as u64)) })
+        }
         Receipt::Repaired(id, spent, 0) => format!("{} destroyed during repair · Spent {} turns", gear_label(g, id), spent),
         Receipt::Repaired(id, spent, max) => format!("Repaired {} · New maximum durability {} · Spent {} turns",
             gear_label(g, id), max, spent),
@@ -3249,6 +3298,8 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         "/settings" => "Settings",
         "/quest-shop" => "Token shop",
         "/events" => "World Events",
+        _ if scrap_page::path(path) => "Salvage",
+        _ if fight_page::path(path) => "Combat history",
         "/character" => "Character",
         "/map" => "World map", "/travel-log" => "Travel log",
         "/equipment" => "Equipment", "/catalog" => "Gear catalog", "/storage" => "Storage",
@@ -3265,6 +3316,8 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         "/travel-log" => "/map",
         "/equipment" | "/weapons" | "/catalog" | "/storage" => "/inventory", "/room-log" => "/sites", "/encounter" => "/hunt",
         "/explore" | "/journey" => "/",
+        _ if scrap_page::path(path) => "/inventory",
+        _ if fight_page::path(path) => "/log",
         _ if crate::vex_page::path(path) => "/", _ => path,
     };
     let mut out = start(title, tab);
@@ -3322,6 +3375,8 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         "/rest" => rest(&mut out, g, &v, time)?,
         "/training" => training(&mut out, g, time),
         "/log" => battle_log(&mut out, g)?,
+        _ if scrap_page::path(path) => scrap_page::render(&mut out, g, &v, path)?,
+        _ if fight_page::path(path) => fight_page::render(&mut out, g, path, time)?,
         "/hunt" => hunt(&mut out, g, &v, blocked)?,
         "/explore" => explore(&mut out, g, &v, time, blocked)?,
         "/sites" => sites_page(&mut out, g, &v, time, blocked)?,
@@ -3344,6 +3399,7 @@ fn offered_on(path: &str) -> (&'static str, &'static str) {
         "deposit" | "withdraw" | "discard" | "claim" => ("/storage", "Storage"),
         "use" | "sell" => ("/inventory", "Inventory"),
         "equip" | "unequip" | "repair" => ("/equipment", "Equipment"),
+        "salvage" => ("/salvage", "Salvage"),
         "starter" => ("/weapons", "Starter weapons"),
         "fight" => ("/hunt", "Hunt"),
         "explore" => ("/explore", "Explore"),
@@ -3446,11 +3502,11 @@ pub fn error(code: &str, path: &str) -> String {
         "NODE_DEPLETED" => "That resource has run out. Try another gathering spot.",
         "INVALID_ITEM" => "Choose an item in your inventory.",
         "INVALID_SLOT" => r#"Check your <a href="/equipment">equipment slot</a> or the condition and actions in your <a href="/templates">template</a>."#,
-        "ITEM_EQUIPPED" => r#"<a href="/equipment">Remove this item</a> before forging, selling, depositing or discarding it."#,
+        "ITEM_EQUIPPED" => r#"<a href="/equipment">Remove this item</a> before forging, selling, salvaging, depositing or discarding it."#,
         "NOT_SELLABLE" => "This item cannot be sold.",
         "INSUFFICIENT_LEVEL" => "Check the character or skill level required for this item or resource.",
         "INVALID_QUANTITY" => "Choose a whole quantity within the displayed range.",
-        "NO_CRAFTING_FACILITY" => r#"Return to <a href="/map">town</a> to craft or use the Forge."#,
+        "NO_CRAFTING_FACILITY" => r#"Return to <a href="/map">town</a> to craft, salvage or use the Forge."#,
         "MAX_RARITY" => r#"Legendary gear cannot be upgraded. Choose another item or reroll its bonuses at the <a href="/forge">Forge</a>."#,
         "MIN_RARITY_REQUIRED" => r#"Common gear cannot be rerolled. Upgrade it first at the <a href="/forge">Forge</a>."#,
         "FORGE_INVALID_SACRIFICE" => r#"Choose a different unequipped item of the same rarity at the <a href="/forge">Forge</a>. Match weapon or armor for upgrades and the exact template for rerolls."#,
@@ -3462,8 +3518,10 @@ pub fn error(code: &str, path: &str) -> String {
         "ITEM_STASHED" => r#"<a href="/storage#stash">Withdraw this item</a> before Vex can work on it."#,
         "INVALID_TARGET" => r#"This trade does not work on that item. <a href="/vex">Choose another one</a>."#,
         "AUGMENT_ALREADY_APPLIED" => r#"Vex tempers an item once and sets one boss stone in it. <a href="/vex">Choose another item</a>."#,
-        "ITEM_SOULBOUND" => "Soulbound items cannot be sold.",
-        "INVALID_ITEM_TYPE" => "Only health potions can be used from your pack. The Forge accepts weapons and armor.",
+        "ITEM_SOULBOUND" => "Soulbound items cannot be sold or salvaged.",
+        "NOT_SALVAGEABLE" => r#"No recipe makes this item, so it cannot be salvaged. <a href="/salvage">See what can be</a>."#,
+        "NO_SALVAGEABLE_ITEMS" => r#"None of these items can be salvaged. <a href="/salvage">Choose others</a>."#,
+        "INVALID_ITEM_TYPE" => "Only health potions can be used from your pack. The Forge and salvage accept weapons and armor.",
         "COMBAT_ONLY" => "Stamina potions can only be used in combat.",
         "FULL_HP" => "Your health is already full.",
         "STOCK_LIMIT" => "Your pack cannot hold that many items. Sell some in town first.",

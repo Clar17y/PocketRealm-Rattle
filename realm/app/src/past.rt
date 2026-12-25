@@ -1,0 +1,212 @@
+//! PR51 keeps what a character has done: its last hundred fights, and how
+//! much gear it took apart. The list of fights gives way in a full save.
+use crate::state::{BAD_SAVE, Game, Outcome, as_u32, number};
+use crate::{badge_events, cargo, goods, ruins, world, world_store};
+use std::fmt::Write;
+
+const FIRST: u64 = 946_684_800_000;
+
+pub const CHOSEN: u32 = 1;
+pub const EXPLORING: u32 = 2;
+pub const ROAD: u32 = 3;
+pub const ROOM: u32 = 4;
+
+/// Instead of an item, a chest can teach the recipe with this number.
+pub const RECIPE: u32 = 0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Foe {
+    /// Creature, prefix and rank. An elite has rank one.
+    One(u32, u32, u32),
+    /// Kind of site, room and how many rooms the site has.
+    Room(u32, u32, u32),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fight {
+    pub at: u64,
+    pub source: u32,
+    pub outcome: u32,
+    pub rounds: u32,
+    /// What a victory was worth. Repeated fights pay a character less.
+    pub xp: u32,
+    pub lost: u32,
+    pub foe: Foe,
+    /// What went into the backpack, with the numbers of the storage.
+    pub loot: Vec<(u32, u32)>,
+}
+
+impl Fight {
+    pub fn one(at: u64, source: u32, foe: (u32, u32, u32), f: &wilds::Fight, lost: u32, loot: Vec<(u32, u32)>) -> Self {
+        Fight { at, source, outcome:f.outcome, rounds:f.rounds, xp:if f.outcome == 1 { f.xp } else { 0 }, lost,
+            foe:Foe::One(foe.0, foe.1, foe.2), loot }
+    }
+
+    /// `kind` is the zone and the family of the site.
+    pub fn room(at: u64, kind: (u32, u32), room: (u32, u32), f: &chamber::Battle, lost: u32, loot: Vec<(u32, u32)>) -> Outcome<Self> {
+        let site = world_store::link(kind.0, kind.1).ok_or("INVALID_STATE")?;
+        let won = f.cleared == 1;
+        Ok(Fight { at, source:ROOM, outcome:if won { 1 } else { 2 }, rounds:f.rounds, xp:if won { f.xp } else { 0 }, lost,
+            foe:Foe::Room(site.id, room.0, room.1), loot })
+    }
+
+    pub fn zone(&self) -> Outcome<u32> {
+        match self.foe {
+            Foe::One(mob, _, _) => roster::mob(mob).map(|m| m.zone),
+            Foe::Room(site, _, _) => roster::site(site).map(|s| s.zone),
+        }.ok_or("INVALID_STATE")
+    }
+
+    /// What the filters look at. Zones and creatures start at one, and a room has no creature.
+    pub fn facts(&self) -> Outcome<salvage::Facts> {
+        let foe = match self.foe { Foe::One(mob, _, _) => mob + 1, Foe::Room(..) => 0 };
+        Ok((self.outcome, self.source, self.zone()? + 1, foe))
+    }
+
+    // The newest record has its time, every other one the distance to the next newer.
+    fn encode(&self, text: &mut String, newer: u64) {
+        let _ = write!(text, " {} {} {} {} {} {}", if newer == 0 { self.at } else { newer - self.at },
+            self.source, self.outcome, self.rounds, self.xp, self.lost);
+        let _ = match self.foe {
+            Foe::One(mob, prefix, rank) => write!(text, " {} {} {}", mob, prefix, rank),
+            // Zero says that the game fought the room for the player.
+            Foe::Room(site, room, rooms) => write!(text, " {} {} {} 0", site, room, rooms),
+        };
+        let _ = write!(text, " {}", self.loot.len());
+        for (key, amount) in &self.loot { let _ = write!(text, " {} {}", key, amount); }
+    }
+}
+
+#[derive(Clone)]
+pub struct Past {
+    pub orders: u32,
+    pub pieces: u32,
+    /// The newest first.
+    pub fights: Vec<Fight>,
+}
+
+impl Past {
+    pub fn new() -> Self { Past { orders:0, pieces:0, fights:Vec::new() } }
+
+    pub fn any(&self) -> bool { self.orders != 0 || !self.fights.is_empty() }
+
+    pub fn add(&mut self, fight: Fight) {
+        self.fights.insert(0, fight);
+        self.fights.truncate(salvage::FIGHTS);
+    }
+
+    pub fn salvaged(&mut self, pieces: u32) -> Outcome<()> {
+        self.orders += 1;
+        self.pieces = self.pieces.checked_add(pieces).ok_or("PROGRESS_LIMIT")?;
+        Ok(())
+    }
+
+    fn head(&self, fights: usize) -> String {
+        format!("PR51 {} {} {}", self.orders, self.pieces, fights)
+    }
+
+    pub fn encode(&self, text: &mut String) {
+        if !self.any() { return; }
+        text.push_str(&self.head(self.fights.len()));
+        let mut newer = 0;
+        for f in &self.fights {
+            f.encode(text, newer);
+            newer = f.at;
+        }
+        text.push(' ');
+    }
+
+    pub fn decode(fields: &mut std::str::Split<'_, char>) -> Outcome<Self> {
+        let mut long = || number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE);
+        let mut p = Past { orders:as_u32(long()?)?, pieces:as_u32(long()?)?, fights:Vec::new() };
+        let count = long()?;
+        if count > salvage::FIGHTS as u64 { return Err(BAD_SAVE); }
+        let mut newer = 0;
+        for _ in 0..count {
+            let time = long()?;
+            let at = if newer == 0 { time } else { newer.checked_sub(time).ok_or(BAD_SAVE)? };
+            if at < FIRST { return Err(BAD_SAVE); }
+            newer = at;
+            let mut short = || as_u32(long()?);
+            let (source, outcome, rounds, xp, lost) = (short()?, short()?, short()?, short()?, short()?);
+            let (id, a, b) = (short()?, short()?, short()?);
+            let foe = if source == ROOM {
+                if short()? != 0 { return Err(BAD_SAVE); }
+                Foe::Room(id, a, b)
+            } else { Foe::One(id, a, b) };
+            let mut loot = Vec::new();
+            for _ in 0..short()? { loot.push((short()?, short()?)); }
+            p.fights.push(Fight { at, source, outcome, rounds, xp, lost, foe, loot });
+        }
+        if !p.any() { return Err(BAD_SAVE); }
+        Ok(p)
+    }
+}
+
+// Creatures leave stacks. The last room of a site also has at most one piece
+// of equipment and at the end one recipe that was new.
+fn found(g: &Game, f: &Fight) -> bool {
+    let (mut pieces, last) = (0, matches!(f.foe, Foe::Room(_, room, rooms) if room == rooms));
+    for (i, &(key, amount)) in f.loot.iter().enumerate() {
+        if key == RECIPE {
+            if !last || i + 1 != f.loot.len() || !(1..=36).contains(&amount) || ruins::learned(g) & (1 << (amount - 1)) == 0 { return false; }
+            continue;
+        }
+        if !cargo::valid_drop(key, amount) || f.loot[..i].iter().any(|l| l.0 == key) { return false; }
+        if !goods::stackable(key) { pieces += 1; }
+    }
+    if matches!(f.foe, Foe::Room(..)) { f.loot.is_empty() || (last && pieces <= 1) } else { pieces == 0 }
+}
+
+pub fn validate(g: &Game) -> Outcome<()> {
+    let p = &g.past;
+    if (p.orders == 0) != (p.pieces == 0) || p.orders > p.pieces
+        || p.pieces as u64 > p.orders as u64 * salvage::BATCH as u64 { return Err(BAD_SAVE); }
+    if p.fights.is_empty() { return Ok(()); }
+    if g.hunt.is_none() || p.fights.iter().any(|f| f.at < g.origin.as_ref().map_or(FIRST, |o| o.created)) { return Err(BAD_SAVE); }
+    let mut wins = vec![[0u32; 11]; roster::MOB_COUNT as usize];
+    for f in &p.fights {
+        if !salvage::sound(f.source, f.outcome, f.rounds, f.xp, f.lost, f.loot.len() as u32) || f.lost > i32::MAX as u32
+            || !found(g, f) { return Err(BAD_SAVE); }
+        match f.foe {
+            Foe::One(mob, prefix, rank) => {
+                if mob >= roster::MOB_COUNT || prefix > 10 || rank > 1 || (rank == 1 && f.source == CHOSEN) { return Err(BAD_SAVE); }
+                let row = badge_events::entry(g, mob as usize).ok_or(BAD_SAVE)?;
+                let won = &mut wins[mob as usize][prefix as usize];
+                if f.outcome == 1 { *won += 1; }
+                if row.seen & (1 << prefix) == 0 || *won > row.kills[prefix as usize] { return Err(BAD_SAVE); }
+            }
+            Foe::Room(site, room, rooms) => {
+                let site = roster::site(site).ok_or(BAD_SAVE)?;
+                if room == 0 || room > rooms || rooms > 4 || !(site.min_size..=site.max_size).contains(&(rooms - 1).min(2)) {
+                    return Err(BAD_SAVE);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Shortens a save that has become too long and returns it. Without its fights
+/// it is treated as before. The newest of them stay as far as there is room.
+/// Whoever saves the result refuses it if it is still too long.
+pub fn fit(g: &mut Game, now: u64) -> Vec<u8> {
+    let bytes = g.encode();
+    if bytes.len() <= localsave::MAX_PAYLOAD_LEN { return bytes; }
+    let mut fights = std::mem::take(&mut g.past.fights);
+    if g.encode().len() > localsave::MAX_PAYLOAD_LEN { world::clear(g, now); }
+    let mut own = String::new();
+    g.past.encode(&mut own);
+    let used = g.encode().len() - own.len() + g.past.head(fights.len()).len() + 1;
+    let mut sizes = Vec::new();
+    let mut newer = 0;
+    for f in &fights {
+        let mut text = String::new();
+        f.encode(&mut text, newer);
+        newer = f.at;
+        sizes.push(text.len() as u32);
+    }
+    fights.truncate(salvage::kept(localsave::MAX_PAYLOAD_LEN.saturating_sub(used) as u32, &sizes) as usize);
+    g.past.fights = fights;
+    g.encode()
+}

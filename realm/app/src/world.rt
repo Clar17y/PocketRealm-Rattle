@@ -2,6 +2,7 @@
 //! two-location field projection used for harvesting, camp and workshop.
 use crate::goods::Goods;
 use crate::event_log::{CALM, Diary, Marks, NOTED};
+use crate::past::{self, Fight};
 use crate::patrol::{self, Party};
 use crate::state::{Action, Game, Outcome, Receipt};
 use crate::{cargo, gear, goods, hunt};
@@ -308,9 +309,11 @@ pub fn fight(g: &mut Game, mob: u32, now: u64) -> Outcome<()> {
         if check.used == 1 { seed = word; }
         enemy = check.returned;
     }
-    let (input, f) = crate::direct::resolve(g, &v, now, mob, prefix, enemy, seed)?;
+    let (input, f, loot) = crate::direct::resolve(g, &v, now, mob, prefix, enemy, seed)?;
     if f.outcome == 1 && enemy != 0 { entry(g, mob)?.injury = spoils::saved(0, 0, now); }
-    if f.outcome == 2 { lose(g, mob, &f, input.mask, &input.worn, now, true)?; }
+    let mut lost = 0;
+    if f.outcome == 2 { lost = lose(g, mob, &f, input.mask, &input.worn, now, true)?.lost; }
+    g.past.add(Fight::one(now, past::CHOSEN, (mob, prefix, 0), &f, lost, loot));
     let w = map(g)?;
     w.hunt = Some(HuntLog { input });
     w.recent |= 2;
@@ -348,6 +351,8 @@ impl Party {
             2 + loss.outcome
         };
         r.end_hp = self.hp;
+        let source = if travel { past::ROAD } else { past::EXPLORING };
+        g.past.add(Fight::one(r.at, source, (mob, prefix, elite), &f, r.lost, self.awards.finds()));
         r.events.push(Event::Combat(turn, mob, prefix, elite, result, f.rounds, self.hp));
         Ok(result == 1)
     }

@@ -2,6 +2,7 @@
 //! request before rolling. Settle caches only after resolving the events.
 use crate::event_log::{Diary, Marks, NOTED};
 use crate::hunt::{self, Hunt};
+use crate::past::{self, Fight};
 use crate::patrol::{self, Party};
 use crate::state::{Game, Outcome, Receipt};
 
@@ -177,6 +178,7 @@ impl Party {
             trip.last.spent = turn;
             2 + loss.outcome
         };
+        g.past.add(Fight::one(trip.last.at, past::EXPLORING, (mob, prefix, elite), &f, trip.last.lost, self.awards.finds()));
         trip.record(turn, 1, [mob, prefix, elite, result, f.rounds, self.hp]);
         Ok(result == 1)
     }

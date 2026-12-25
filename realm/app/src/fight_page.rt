@@ -1,0 +1,168 @@
+//! The list of earlier fights. Its filters are links, so nothing private gets into an address.
+use crate::page::{self, amount, escape_html};
+use crate::past::{self, Fight, Foe};
+use crate::post_page;
+use crate::state::{Game, Outcome, as_u32, number};
+use std::fmt::Write;
+
+const OUTCOMES: [(&str, &str); 4] = [("all", "All"), ("victory", "Victory"), ("defeat", "Defeat"), ("fled", "Fled")];
+// The original offers no choice for the fights that a player started.
+const SOURCES: [(&str, &str, u32); 5] = [("all", "All", 0), ("rooms", "Encounter Room", past::ROOM),
+    ("exploring", "Ambush (Exploring)", past::EXPLORING), ("travel", "Ambush (Travel)", past::ROAD), ("chosen", "Zone Combat", past::CHOSEN)];
+const OFFERED: usize = 4;
+
+pub fn path(path: &str) -> bool { path == "/fights" || path.starts_with("/fights/") }
+
+/// Outcome and source as places in their lists, zone and creature from one on, the order and the page.
+#[derive(Clone, Copy)]
+struct View { outcome: usize, source: usize, zone: u32, mob: u32, best: bool, page: usize }
+
+fn some(text: &str) -> Outcome<u32> {
+    if text == "all" { return Ok(0); }
+    let n = number(text).filter(|&n| n != 0).ok_or("NOT_FOUND")?;
+    as_u32(n).map_err(|_| "NOT_FOUND")
+}
+
+fn view(path: &str) -> Outcome<View> {
+    if path == "/fights" { return Ok(View { outcome:0, source:0, zone:0, mob:0, best:false, page:1 }); }
+    let parts: Vec<&str> = path.strip_prefix("/fights/").ok_or("NOT_FOUND")?.split('/').collect();
+    let &[outcome, source, zone, mob, order, page] = &parts[..] else { return Err("NOT_FOUND") };
+    let view = View {
+        outcome:OUTCOMES.iter().position(|o| o.0 == outcome).ok_or("NOT_FOUND")?,
+        source:SOURCES.iter().position(|s| s.0 == source).ok_or("NOT_FOUND")?,
+        zone:some(zone)?, mob:some(mob)?, best:order == "xp", page:some(page)? as usize,
+    };
+    if view.page == 0 || !matches!(order, "recent" | "xp") || view.zone > atlas::ZONE_COUNT || view.mob > roster::MOB_COUNT { return Err("NOT_FOUND"); }
+    Ok(view)
+}
+
+impl View {
+    /// The address without the page.
+    fn base(&self) -> String {
+        let all = |n: u32| if n == 0 { "all".to_string() } else { n.to_string() };
+        format!("/fights/{}/{}/{}/{}/{}", OUTCOMES[self.outcome].0, SOURCES[self.source].0, all(self.zone), all(self.mob),
+            if self.best { "xp" } else { "recent" })
+    }
+
+    fn filter(&self) -> salvage::Facts { (self.outcome as u32, SOURCES[self.source].2, self.zone, self.mob) }
+}
+
+fn link(out: &mut String, to: View, chosen: bool, label: &str) {
+    let _ = write!(out, r#"<a href="{}/1"{}>{}</a>"#, to.base(), if chosen { r#" aria-current="page""# } else { "" }, label);
+}
+
+fn zone_name(zone: u32) -> &'static str { atlas::name(zone) }
+
+fn mob_name(mob: u32) -> String { roster::mob(mob).map_or(String::new(), |m| escape_html(m.name)) }
+
+fn controls(out: &mut String, g: &Game, now: View) -> Outcome<()> {
+    out.push_str(r#"<div class="rank-filters"><nav aria-label="Outcome"><small>Outcome</small>"#);
+    for (i, (_, label)) in OUTCOMES.iter().enumerate() { link(out, View { outcome:i, ..now }, i == now.outcome, label); }
+    out.push_str(r#"</nav><nav aria-label="Order"><small>Order</small>"#);
+    link(out, View { best:false, ..now }, !now.best, "Most Recent");
+    link(out, View { best:true, ..now }, now.best, "Most XP");
+    out.push_str(r#"</nav><nav aria-label="Source"><small>Source</small>"#);
+    for (i, (_, label, _)) in SOURCES.iter().take(OFFERED).enumerate() { link(out, View { source:i, ..now }, i == now.source, label); }
+    out.push_str("</nav></div>");
+    let (mut zones, mut mobs) = (Vec::new(), Vec::new());
+    for f in &g.past.fights {
+        let (_, _, zone, mob) = f.facts()?;
+        if !zones.iter().any(|z: &(String, u32)| z.1 == zone) { zones.push((zone_name(zone - 1).to_string(), zone)); }
+        if mob != 0 && !mobs.iter().any(|m: &(String, u32)| m.1 == mob) { mobs.push((mob_name(mob - 1), mob)); }
+    }
+    zones.sort();
+    mobs.sort();
+    for (title, rows, chosen, zone) in [("Zone", zones, now.zone, true), ("Opponent", mobs, now.mob, false)] {
+        let to = |n: u32| if zone { View { zone:n, ..now } } else { View { mob:n, ..now } };
+        let name = if chosen == 0 { "All".to_string() } else if zone { zone_name(chosen - 1).to_string() } else { mob_name(chosen - 1) };
+        let _ = write!(out, r#"<details><summary>{} · <strong>{}</strong></summary><nav aria-label="{}"><div>"#, title, name, title);
+        link(out, to(0), chosen == 0, "All");
+        for (label, n) in &rows { link(out, to(*n), *n == chosen, label); }
+        out.push_str("</div></nav></details>");
+    }
+    Ok(())
+}
+
+fn age(now: u64, at: u64) -> String {
+    let days = now.saturating_sub(at) / 86_400_000;
+    if days < 7 { post_page::age(now, at) } else { format!("{}w ago", days / 7) }
+}
+
+fn source(f: &Fight) -> &'static str { SOURCES.iter().find(|s| s.2 == f.source).map_or("Combat", |s| s.1) }
+
+fn result(f: &Fight) -> &'static str { match f.outcome { 1 => "Victory", 2 => "Defeat", _ => "Unknown" } }
+
+/// The picture, the name and what kind of opponent or room it was.
+fn title(f: &Fight) -> Outcome<(&'static str, String, String)> {
+    Ok(match f.foe {
+        Foe::One(mob, prefix, rank) => {
+            let (icon, name, _) = page::creature(mob);
+            let name = escape_html(name);
+            (icon, if prefix == 0 { name } else { format!("{} {}", page::variant(prefix), name) },
+                if rank == 1 { "Elite".to_string() } else { String::new() })
+        }
+        Foe::Room(site, room, rooms) => {
+            let site = roster::site(site).ok_or("INVALID_STATE")?;
+            let family = roster::family(site.family).ok_or("INVALID_STATE")?;
+            let name = match rooms {
+                1 => format!("Small {} {}", family.name, family.small),
+                2 => format!("{} {}", family.name, family.medium),
+                _ => format!("Large {} {}", family.name, family.large),
+            };
+            (family.icon, escape_html(&name), format!("Room {} of {}", room, rooms))
+        }
+    })
+}
+
+fn record(out: &mut String, f: &Fight, now: u64) -> Outcome<()> {
+    let (icon, name, kind) = title(f)?;
+    let zone = zone_name(f.zone()?);
+    let _ = write!(out, r#"<details class="fight"><summary><span class="drop"><img loading="lazy" alt="" src="/{}.webp">
+<span><b>{}</b> · {}{}<small>{} · {}</small>
+<small>{} · {} round{} · {} XP</small></span></span></summary>
+<p>{} · {} · {}</p>"#, icon, result(f), name, if kind.is_empty() { String::new() } else { format!(" · {}", kind) },
+        zone, age(now, f.at), source(f), f.rounds, if f.rounds == 1 { "" } else { "s" }, amount(f.xp as u64),
+        post_page::timestamp(f.at), zone, source(f));
+    if let Foe::Room(site, _, _) = f.foe {
+        let family = roster::site(site).and_then(|s| roster::family(s.family)).ok_or("INVALID_STATE")?;
+        let _ = write!(out, "<p>{} · Fought automatically</p>", escape_html(family.name));
+    }
+    if f.xp > 0 { let _ = write!(out, "<p>+{} XP</p>", amount(f.xp as u64)); }
+    if f.lost > 0 { let _ = write!(out, "<p>Lost {} gold</p>", amount(f.lost as u64)); }
+    if let (Foe::Room(_, _, rooms), false) = (f.foe, f.loot.is_empty()) { let _ = write!(out, "<h3>{} chest</h3>", page::grade(rooms)); }
+    for &(key, n) in &f.loot {
+        if key == past::RECIPE { page::learned_recipe(out, n); } else { page::rolled_items(out, &[(key, n)]); }
+    }
+    if f.outcome == 1 && f.loot.is_empty() { out.push_str("<p>Nothing went into the backpack.</p>"); }
+    out.push_str("</details>");
+    Ok(())
+}
+
+pub fn render(out: &mut String, g: &Game, path: &str, now: u64) -> Outcome<()> {
+    let view = view(path)?;
+    out.push_str(r#"<section class="rank-page fights"><small>Battle log</small><h1>Combat history</h1>
+<div class="row tools"><a href="/encounter">Last hunt</a><a href="/room-log">Room log</a><a href="/journey">Last journey</a><a href="/travel-log">Travel log</a></div>"#);
+    let _ = write!(out, "<p>Your last {} hunts, ambushes and room fights. The newest fight of each kind also has a full log.</p>", salvage::FIGHTS);
+    if g.past.fights.is_empty() {
+        out.push_str(r#"<p>No fights yet. <a href="/hunt">Choose an opponent</a> or explore the wilderness.</p></section>"#);
+        return Ok(());
+    }
+    controls(out, g, view)?;
+    let mut found: Vec<(&Fight, salvage::Row)> = Vec::new();
+    for (i, f) in g.past.fights.iter().enumerate() {
+        if salvage::shows(view.filter(), f.facts()?) { found.push((f, (i as u32, f.xp))); }
+    }
+    let rows: Vec<salvage::Row> = found.iter().map(|row| row.1).collect();
+    let mut shown: Vec<(usize, &Fight)> = found.iter().map(|&(f, row)| (salvage::ahead(view.best, &rows, row), f))
+        .filter(|&(place, _)| salvage::page(place) == view.page).collect();
+    shown.sort_by_key(|row| row.0);
+    if shown.is_empty() { out.push_str("<p>No fights match these filters.</p>"); }
+    else {
+        out.push_str(r#"<div class="panel log">"#);
+        for (_, f) in shown { record(out, f, now)?; }
+        out.push_str("</div>");
+    }
+    page::pager(out, &view.base(), view.page as u32, salvage::pages(rows.len()) as u32);
+    out.push_str("</section>");
+    Ok(())
+}

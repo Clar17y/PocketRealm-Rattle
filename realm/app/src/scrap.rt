@@ -1,0 +1,119 @@
+//! Taking spare gear apart. An order runs on the same private copy of the
+//! game as a craft, so a refused one changes nothing.
+use crate::smithy::{self, Choice};
+use crate::state::{Game, Outcome, Receipt};
+use crate::{cargo, gear, goods, hunt, world};
+
+/// What an order would bring for one piece. `why` is zero if it can be taken apart.
+#[derive(Clone, Copy)]
+pub struct Offer {
+    pub choice: Choice,
+    pub why: u32,
+    pub turns: u32,
+    pub back: [(u32, u32); 3],
+}
+
+impl Offer {
+    /// Its number in the storage. A piece that nobody has worn yet has another one in the stash.
+    pub fn number(&self) -> u32 { if self.choice.counted { self.choice.key } else { cargo::STACKS + self.choice.key } }
+}
+
+pub fn facility(g: &Game) -> bool { artisan::station(world::zone(g)) != 0 }
+
+pub fn offer(g: &Game, choice: Choice) -> Outcome<Offer> {
+    let kind = choice.piece.kind;
+    let p = smithy::inputs(g, kind)?;
+    let (parts, level) = p.recipe.map_or(([(0, 0); 3], 0), |r| (r.inputs, r.required));
+    let n = salvage::returns((parts[0].1, parts[1].1, parts[2].1));
+    Ok(Offer { choice, why:salvage::reason(true, choice.piece.worn, vex::soulbound(kind), n),
+        turns:salvage::cost(p.known, p.skill, level), back:[(parts[0].0, n.0), (parts[1].0, n.1), (parts[2].0, n.2)] })
+}
+
+/// The spare pieces in the backpack and then in the stash, with how many of each are alike.
+pub fn spare(g: &Game) -> Outcome<Vec<(Offer, u32)>> {
+    let mut all = Vec::new();
+    for stored in [false, true] {
+        for piece in if stored { gear::stored(g) } else { gear::list(g) } {
+            if !piece.worn { all.push((offer(g, smithy::lookup(g, piece.id)?)?, piece.copies)); }
+        }
+        for stock in goods::piece(5, 1)..=goods::piece(relics::PIECE_COUNT, 5) {
+            let count = goods::count(g, stock, stored);
+            if count != 0 { all.push((offer(g, smithy::lookup(g, smithy::pristine(stock, stored))?)?, count)); }
+        }
+    }
+    Ok(all)
+}
+
+// Repeating a number means one more piece that is alike in everything.
+fn look(g: &Game, item: u32, earlier: u32) -> Outcome<Offer> {
+    if goods::stackable(item) {
+        let held = cargo::quantity(g, item, false)? != 0 || cargo::quantity(g, item, true)? != 0;
+        return Err(if held { "INVALID_ITEM_TYPE" } else { "NOT_FOUND" });
+    }
+    let key = match smithy::counted(item) {
+        Some((stock, stored, 1)) if goods::count(g, stock, stored) > earlier => item,
+        Some(_) => return Err("NOT_FOUND"),
+        None => gear::copy(g, item.checked_sub(cargo::STACKS).ok_or("NOT_FOUND")?, earlier)?,
+    };
+    offer(g, smithy::lookup(g, key)?)
+}
+
+pub fn single(g: &mut Game, now: u64, item: u32) -> Outcome<Receipt> {
+    let found = look(g, item, 0);
+    let why = match &found {
+        Ok(o) => o.why,
+        Err("INVALID_ITEM_TYPE") => salvage::reason(false, false, false, (0, 0, 0)),
+        Err(_) => 0,
+    };
+    salvage::single(facility(g), !matches!(found, Err("NOT_FOUND")), why)?;
+    let o = found?;
+    take(g, now, vec![o], o.turns)
+}
+
+pub fn batch(g: &mut Game, now: u64, items: &[u32]) -> Outcome<Receipt> {
+    let mut found: Vec<Offer> = Vec::new();
+    let mut offers = Vec::new();
+    for (i, &item) in items.iter().enumerate() {
+        let earlier = items[..i].iter().filter(|&&n| n == item).count() as u32;
+        match look(g, item, earlier) {
+            // The next copy of a piece can also be named by its own number.
+            Ok(o) if o.choice.counted || !found.iter().any(|f| f.choice.key == o.choice.key) => {
+                offers.push((o.why, o.turns));
+                found.push(o);
+            }
+            Ok(_) | Err("NOT_FOUND" | "INVALID_ITEM_TYPE") => offers.push((salvage::reason(false, false, false, (0, 0, 0)), 0)),
+            Err(code) => return Err(code),
+        }
+    }
+    let (_, turns) = salvage::batch(facility(g), &offers)?;
+    found.retain(|o| o.why == 0);
+    take(g, now, found, turns as u32)
+}
+
+fn take(g: &mut Game, now: u64, pieces: Vec<Offer>, turns: u32) -> Outcome<Receipt> {
+    // A free order leaves the bank and its clock alone.
+    if turns != 0 { g.hero = camp::charge(&g.hero, now, turns)?.player; }
+    let mut back: Vec<(u32, u32)> = Vec::new();
+    for o in &pieces {
+        smithy::remove(g, o.choice)?;
+        for (key, n) in o.back {
+            if n != 0 && !back.iter().any(|b| b.0 == key) { back.push((key, 0)); }
+        }
+    }
+    // Each material goes to where its piece was.
+    for (key, total) in &mut back {
+        for stored in [false, true] {
+            let rows: Vec<(u32, u32)> = pieces.iter().filter(|o| o.choice.stored == stored).flat_map(|o| o.back).collect();
+            let n = salvage::gathered(*key, &rows) as u32;
+            if n == 0 { continue; }
+            // An older campaign gets its workshop and hunting stacks with the first of them.
+            if *key > 6 { g.shop.get_or_insert_with(|| workshop::new_shop(now)); }
+            if (14..=cargo::STACKS).contains(key) { g.hunt.get_or_insert_with(|| hunt::Hunt::new(now)); }
+            let (held, kept) = cargo::balances(g, *key)?;
+            hunt::deposit(if stored { kept } else { held }, n)?;
+            *total += n;
+        }
+    }
+    g.past.salvaged(pieces.len() as u32)?;
+    Ok(Receipt::Salvaged(pieces.iter().map(|o| o.choice.piece).collect(), turns, back))
+}

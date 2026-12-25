@@ -1,0 +1,157 @@
+//! Spare gear that can be taken apart, up to fifty pieces with one order.
+use crate::page::{self, amount, escape_html, grade};
+use crate::scrap::{self, Offer};
+use crate::gear::Item;
+use crate::{goods, settings};
+use crate::state::{Game, Outcome};
+use camp::View;
+use std::fmt::Write;
+
+const BATCH: u32 = salvage::BATCH as u32;
+
+pub fn path(path: &str) -> bool { matches!(path, "/salvage" | "/salvage/all") }
+
+fn price(turns: u32) -> String {
+    if turns == 0 { "Free".to_string() } else { format!("{} turns", amount(turns as u64)) }
+}
+
+pub fn materials(rows: &[(u32, u32)]) -> String {
+    let names: Vec<String> = rows.iter().filter(|row| row.1 != 0)
+        .map(|&(key, n)| format!("{} × {}", amount(n as u64), page::item_label(key))).collect();
+    names.join(" · ")
+}
+
+/// Alike pieces that nobody has worn yet have no number.
+pub fn piece_name(piece: &Item) -> String {
+    if !goods::extra(piece.id) { return page::piece_label(*piece); }
+    let name = wardrobe::piece(piece.kind).map(|p| p.name).unwrap_or("Gear");
+    format!("{} {}", grade(piece.rarity), escape_html(name))
+}
+
+fn name(offer: &Offer) -> String { piece_name(&offer.choice.piece) }
+
+fn picture(offer: &Offer) -> String {
+    escape_html(wardrobe::piece(offer.choice.piece.kind).map(|p| p.icon).unwrap_or("sword"))
+}
+
+/// The order for one piece on its own card.
+pub fn option(out: &mut String, g: &Game, v: &View, offer: &Offer) {
+    if offer.why == 6 { out.push_str("<p>No recipe · Cannot be salvaged.</p>"); }
+    if offer.why != 0 || !scrap::facility(g) { return; }
+    if v.turns < offer.turns as u64 {
+        let _ = write!(out, "<p>Salvage costs {} turns. Need {} more.</p>", offer.turns, offer.turns as u64 - v.turns);
+        return;
+    }
+    if !settings::asks(g, Some(offer.choice.piece.rarity)) {
+        page::gear_form(out, g.version, "/play/salvage", "item", offer.number(), &format!("Salvage · {}", price(offer.turns)));
+        return;
+    }
+    let _ = write!(out, r#"<details class="abandon"><summary>Salvage · {}</summary>
+<p>Salvage {}? You get {}. This takes the item apart for good.</p>"#, price(offer.turns), name(offer), materials(&offer.back));
+    page::gear_form(out, g.version, "/play/salvage", "item", offer.number(), &format!("Confirm salvage · {}", price(offer.turns)));
+    out.push_str("</details>");
+}
+
+// A set of alike pieces has one row and one box for each of them.
+fn row(out: &mut String, offer: &Offer, first: u32, boxes: u32, copies: u32, form: Option<(usize, bool)>) {
+    let piece = offer.choice.piece;
+    let label = name(offer);
+    let tick = |out: &mut String, copy: u32| {
+        let Some((group, checked)) = form else { return };
+        let _ = write!(out, r#"<input type="checkbox" form="salvage-{}" name="item" value="{}" aria-label="Select {}"#,
+            group, offer.number(), label);
+        if copies > 1 { let _ = write!(out, ", copy {}", copy); }
+        out.push_str(if checked { "\" checked>" } else { "\">" });
+    };
+    out.push_str(r#"<div class="cargo"><div class="drop">"#);
+    tick(out, first);
+    let _ = write!(out, r#"<img loading="lazy" alt="" src="/{}.webp"><div><h3>{}"#, picture(offer), label);
+    if copies > 1 { let _ = write!(out, " × {}", amount(copies as u64)); }
+    let _ = write!(out, "</h3><p>{} · Durability {}.{:02} / {} · {}{}</p><p>Returns {}</p>",
+        if offer.choice.stored { "Stash" } else { "Backpack" }, piece.current / 100, piece.current % 100, piece.maximum,
+        price(offer.turns), if copies > 1 { " each" } else { "" }, materials(&offer.back));
+    page::roll_stats(out, piece);
+    if form.is_some() && boxes > 1 {
+        out.push_str(r#"<p class="copies">"#);
+        for copy in first + 1..first + boxes {
+            out.push_str("<label>");
+            tick(out, copy);
+            let _ = write!(out, " Copy {}</label> ", copy);
+        }
+        out.push_str("</p>");
+    }
+    if copies > BATCH && first + boxes > BATCH {
+        let _ = write!(out, "<p>The first {} of {} are listed.</p>", BATCH, amount(copies as u64));
+    }
+    out.push_str("</div></div></div>");
+}
+
+fn group_end(out: &mut String, g: &Game, group: usize, pieces: u32, turns: u64) {
+    let _ = write!(out, r#"<form id="salvage-{}" method="post" action="/play/salvage-batch">
+<input type="hidden" name="rev" value="{}"><p>All {} together · {}</p><button>Salvage selected</button></form></div>"#,
+        group, g.version, pieces, if turns == 0 { "Free".to_string() } else { format!("{} turns", amount(turns)) });
+}
+
+pub fn render(out: &mut String, g: &Game, v: &View, path: &str) -> Outcome<()> {
+    let _ = write!(out, r##"<section class="storage salvage"><small>{}</small><h1>Salvage</h1>
+<div class="row tools"><a href="/equipment">‹ Equipment</a><a href="/storage">Storage</a><a href="/forge">Forge ›</a></div>
+<p>Take spare weapons and armor apart to get part of their materials back. You receive 60% of each material in the recipe, rounded down, and at least one unit. Rarity, bonus stats and wear make no difference. The materials go to where the item was.</p>
+<p>One item costs 50 turns. Each level above the recipe saves 10, once you know the recipe. <b>{} turns available</b></p>"##,
+        page::here(g), amount(v.turns));
+    let open = scrap::facility(g) && g.version < u32::MAX;
+    if g.version == u32::MAX {
+        out.push_str(r#"<p class="notice">This save has reached its limit for changes.</p>"#);
+    } else if !open {
+        out.push_str(r#"<p class="notice">There are no crafting facilities here. Travel to a <a href="/map">town</a> to salvage.</p>"#);
+    }
+    let all = scrap::spare(g)?;
+    let total: u64 = all.iter().filter(|(o, _)| o.why == 0).map(|(_, copies)| *copies as u64).sum();
+    if total == 0 {
+        out.push_str(r#"<p>You have no spare item that can be salvaged. Worn gear is not listed. Find more in caches and site chests across the <a href="/map">wilderness</a> or make some at the <a href="/recipes">Workshop</a>.</p>"#);
+    } else {
+        let _ = write!(out, r#"<section class="panel"><div class="row tools"><h2>Spare equipment</h2>"#);
+        if open {
+            if path == "/salvage/all" { out.push_str(r#"<a href="/salvage">Deselect all</a>"#); }
+            else if total > BATCH as u64 { let _ = write!(out, r#"<a href="/salvage/all">Select the first {}</a>"#, BATCH); }
+            else { out.push_str(r#"<a href="/salvage/all">Select all</a>"#); }
+        }
+        out.push_str("</div>");
+        if !open {
+            for (offer, copies) in all.iter().filter(|(o, _)| o.why == 0) { row(out, offer, 1, 1, *copies, None); }
+        } else {
+            // One order takes at most fifty pieces, so each group has its own button.
+            let (mut group, mut pieces, mut turns) = (0, 0, 0u64);
+            for (offer, copies) in all.iter().filter(|(o, _)| o.why == 0) {
+                let listed = (*copies).min(BATCH);
+                let mut first = 1;
+                while first <= listed {
+                    if pieces == BATCH {
+                        group_end(out, g, group, pieces, turns);
+                        group += 1;
+                        pieces = 0;
+                        turns = 0;
+                    }
+                    if pieces == 0 { out.push_str(r#"<div class="batch">"#); }
+                    let boxes = (listed + 1 - first).min(BATCH - pieces);
+                    row(out, offer, first, boxes, *copies, Some((group, path == "/salvage/all" && group == 0)));
+                    first += boxes;
+                    pieces += boxes;
+                    turns += boxes as u64 * offer.turns as u64;
+                }
+            }
+            group_end(out, g, group, pieces, turns);
+        }
+        out.push_str("</section>");
+    }
+    if all.iter().any(|(o, _)| o.why != 0) {
+        out.push_str(r#"<section class="panel"><h2>Cannot be salvaged</h2>"#);
+        for (offer, copies) in all.iter().filter(|(o, _)| o.why != 0) {
+            let _ = write!(out, r#"<div class="cargo"><div class="drop"><img loading="lazy" alt="" src="/{}.webp"><div><h3>{}{}</h3><p>{}</p></div></div></div>"#,
+                picture(offer), name(offer), if *copies > 1 { format!(" × {}", amount(*copies as u64)) } else { String::new() },
+                if offer.why == 5 { "Soulbound" } else { "No recipe" });
+        }
+        out.push_str("</section>");
+    }
+    out.push_str("</section>");
+    Ok(())
+}

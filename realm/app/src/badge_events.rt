@@ -19,6 +19,7 @@ const BESTIARY: usize = 11;
 const TURNS: usize = 12;
 const DEATHS: usize = 13;
 const RECIPES: usize = 14;
+const SALVAGED: usize = 16;
 const BOSSES: usize = 17;
 const GOLD: usize = 24;
 const BETS: usize = 25;
@@ -47,7 +48,7 @@ impl Counters {
 fn bit(key: usize) -> u64 { 1u64 << key }
 
 // Travel out of Forest Edge writes to the original eleven rows too.
-fn entry(g: &Game, id: usize) -> Option<&hunt::Entry> {
+pub fn entry(g: &Game, id: usize) -> Option<&hunt::Entry> {
     if id < FOREST_MOBS { g.hunt.as_ref()?.entries.get(id) }
     else { g.world.as_ref()?.entries.get(id) }
 }
@@ -147,6 +148,7 @@ pub fn project(g: &Game, c: &Counters) -> badges::Values {
     v[SKILL] = study::levels(g).iter().copied().max().unwrap_or(1) as u64;
     v[RECIPES] = ruins::learned(g).count_ones() as u64;
     v[BOSSES] = g.bosses.wins[0] as u64 + g.bosses.wins[1] as u64;
+    v[SALVAGED] = g.past.pieces as u64;
     v[GOLD] = g.casino.peak as u64;
     v[BETS] = g.casino.placed as u64;
     v[WAGERED] = g.casino.wagered;
@@ -382,6 +384,7 @@ pub fn record(c: &mut Counters, before: &Game, after: &Game, receipt: &Receipt) 
             let species = roster::mob(*mob).ok_or("INVALID_STATE")?;
             bit(BOSSES) | bit(FAMILY + species.family as usize) | if *recipe != 0 { bit(RECIPES) } else { 0 }
         }
+        Receipt::Salvaged(..) => bit(SALVAGED),
         Receipt::Exchanged(_) => casino_checks(casino::EXCHANGE, 0),
         Receipt::Bet(_) => casino_checks(casino::BET, 0),
         _ => return Ok(0),

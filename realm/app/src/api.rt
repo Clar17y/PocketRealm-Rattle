@@ -109,6 +109,8 @@ fn selection(path: &str, text: &str) -> Outcome<(u32, Action)> {
         Ok((submitted, Action::Claim(session.ok_or("INVALID_FORM")?, ids)))
     } else if ids.is_empty() {
         Err("INVALID_FORM")
+    } else if path == "/play/salvage-batch" {
+        Ok((submitted, Action::SalvageBatch(ids)))
     } else {
         Ok((submitted, Action::Batch(path == "/play/deposit-batch", ids)))
     }
@@ -119,7 +121,15 @@ pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
         return crate::template_form::parse(op, text);
     }
     match path {
-        "/play/claim" | "/play/deposit-batch" | "/play/withdraw-batch" => selection(path, text),
+        "/play/claim" | "/play/deposit-batch" | "/play/withdraw-batch" | "/play/salvage-batch" => selection(path, text),
+        "/play/salvage" => {
+            let a = fields(text, &["rev", "item"])?;
+            Ok((a[0], Action::Salvage(a[1])))
+        }
+        "/play/repair-all" => {
+            let a = fields(text, &["rev"])?;
+            Ok((a[0], Action::RepairAll))
+        }
         "/play/deposit" | "/play/withdraw" => {
             let a = fields(text, &["rev", "item", "quantity"])?;
             Ok((a[0], Action::Move(path == "/play/deposit", a[1], a[2])))

@@ -269,15 +269,11 @@ pub fn paid(g: &Game, now: u64) -> Option<Game> {
 }
 
 /// The paid character and its save file, for a payment without an action of the
-/// player. A full file first gives up what time has emptied. If the payment
-/// still does not fit, it waits.
+/// player. A full file first gives up old fights and what time has emptied. If
+/// the payment still does not fit, it waits.
 pub fn settled(g: &Game, now: u64) -> Option<(Game, Vec<u8>)> {
     let mut next = paid(g, now)?;
-    let mut bytes = next.encode();
-    if bytes.len() > localsave::MAX_PAYLOAD_LEN {
-        crate::world::clear(&mut next, now);
-        bytes = next.encode();
-    }
+    let bytes = crate::past::fit(&mut next, now);
     if bytes.len() > localsave::MAX_PAYLOAD_LEN { None } else { Some((next, bytes)) }
 }
 

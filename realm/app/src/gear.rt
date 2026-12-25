@@ -159,23 +159,28 @@ fn grouped(q: &Equipment, stored: &[u32], forge: &Ledger, id: u32) -> bool {
         && forge.get(id).is_none()
 }
 
-// Each skipped ID accounts for an explicit exception, or the first selection.
+// Each skipped ID accounts for an explicit exception, or an earlier selection.
 fn representative(q: &Equipment, stock: &[u32;20], stored: &[u32], forge: &Ledger,
-    index: usize, except: u32) -> Option<u32> {
+    index: usize, except: &[u32]) -> Option<u32> {
     let mut id = index as u32 + 1;
     while granted(stock, id) {
-        if id != except && grouped(q, stored, forge, id) { return Some(id); }
+        if !except.contains(&id) && grouped(q, stored, forge, id) { return Some(id); }
         id += 20;
     }
     None
 }
 
-pub fn second_copy(g: &Game, id: u32) -> Outcome<u32> {
-    let stock = &g.journey.as_ref().ok_or("NOT_FOUND")?.gear;
-    let default = empty();
-    let q = g.gear.as_ref().unwrap_or(&default);
-    if !granted(stock, id) || !grouped(q, &g.bag.gear, &g.forge, id) { return Err("NOT_FOUND"); }
-    representative(q, stock, &g.bag.gear, &g.forge, bucket(id), id).ok_or("NOT_FOUND")
+/// The piece itself, or the nth other one that is alike in everything.
+pub fn copy(g: &Game, id: u32, n: u32) -> Outcome<u32> {
+    let mut found = vec![id];
+    for _ in 0..n {
+        let stock = &g.journey.as_ref().ok_or("NOT_FOUND")?.gear;
+        let default = empty();
+        let q = g.gear.as_ref().unwrap_or(&default);
+        if !granted(stock, id) || !grouped(q, &g.bag.gear, &g.forge, id) { return Err("NOT_FOUND"); }
+        found.push(representative(q, stock, &g.bag.gear, &g.forge, bucket(id), &found).ok_or("NOT_FOUND")?);
+    }
+    found.pop().ok_or("NOT_FOUND")
 }
 
 fn rows(q: &Equipment, stock: &[u32; 20], stored: &[u32], forge: &Ledger) -> Vec<Item> {
@@ -207,7 +212,7 @@ fn rows(q: &Equipment, stock: &[u32; 20], stored: &[u32], forge: &Ledger) -> Vec
     }
     for (i, &count) in copies.iter().enumerate() {
         if count == 0 { continue; }
-        if let Some(id) = representative(q, stock, stored, forge, i, 0) {
+        if let Some(id) = representative(q, stock, stored, forge, i, &[]) {
             out.push(pristine(id).row(false, count));
         }
     }
@@ -302,12 +307,31 @@ pub fn restore(g: &mut Game, id: u32, maximum: u32) -> Outcome<()> {
     Ok(())
 }
 
+fn repairable(item: &Item) -> Outcome<()> {
+    let limit = if raised(item) { 290 } else { 200 };
+    if item.maximum > limit || item.current > 100 * item.maximum { return Err("INVALID_STATE"); }
+    Ok(())
+}
+
+// A piece without any durability left is gone.
+fn repaired(g: &mut Game, item: &Item, maximum: u32) -> Outcome<()> {
+    if maximum != 0 { return restore(g, item.id, maximum); }
+    if item.id > LEGACY_MAX {
+        let i = g.rack.position(item.id)?;
+        g.rack.items.remove(i);
+    } else {
+        let q = g.gear.get_or_insert_with(empty);
+        q.record(Condition { id: item.id, current: 0, maximum: 0 });
+        if item.worn { q.slots[slot(item.id)] = 0; }
+    }
+    g.bag.unstore(item.id);
+    g.forge.remove(item.id);
+    Ok(())
+}
+
 pub fn repair(g: &mut Game, id: u32, now: u64) -> Outcome<Receipt> {
     let item = lookup(g, id)?;
-    let limit = if raised(&item) { 290 } else { 200 };
-    if item.maximum > limit || item.current > 100 * item.maximum {
-        return Err("INVALID_STATE");
-    }
+    repairable(&item)?;
     // A backpack is always full at zero. It never consumes a turn or draw.
     if item.current == 100 * item.maximum {
         return Ok(Receipt::Repaired(id, 0, item.maximum));
@@ -317,23 +341,42 @@ pub fn repair(g: &mut Game, id: u32, now: u64) -> Outcome<Receipt> {
     let seed = wilds::next(g.field.seed);
     let maximum = if raised(&item) { upkeep::crafted_repair(item.maximum, item.rarity, seed) }
         else { upkeep::repair(item.maximum, item.rarity, seed) };
-    if maximum != 0 {
-        restore(g, id, maximum)?;
-    } else {
-        if id > LEGACY_MAX {
-            let i = g.rack.position(id)?;
-            g.rack.items.remove(i);
-        } else {
-            let q = g.gear.get_or_insert_with(empty);
-            q.record(Condition { id, current: 0, maximum: 0 });
-            if item.worn { q.slots[slot(id)] = 0; }
-        }
-        g.bag.unstore(id);
-        g.forge.remove(id);
-    }
+    repaired(g, &item, maximum)?;
     g.hero = paid.player;
     g.field.seed = seed;
     Ok(Receipt::Repaired(id, paid.spent, maximum))
+}
+
+// Head, neck, chest, gloves, belt, legs, boots, both hands, ring, charm and backpack.
+const ORDER: [u32; 12] = [3, 10, 4, 7, 8, 5, 6, 1, 2, 9, 11, 12];
+
+fn condition(item: &Item) -> salvage::Worn {
+    (upkeep::cost(item.kind, item.current == 0), item.rarity, item.current, item.maximum)
+}
+
+/// Worn pieces with less than full durability, in the order of their repairs, and the price of all.
+pub fn damaged(g: &Game) -> (Vec<Item>, u32) {
+    let mut worn: Vec<Item> = list(g).into_iter().filter(|p| p.worn && salvage::damaged(condition(p))).collect();
+    worn.sort_by_key(|p| ORDER.iter().position(|&slot| slot == wardrobe::slot(p.kind)));
+    let bill: Vec<salvage::Worn> = worn.iter().map(condition).collect();
+    (worn, salvage::repairs(&bill) as u32)
+}
+
+/// The whole price comes first. Then each piece takes one draw.
+pub fn repair_all(g: &mut Game, now: u64) -> Outcome<Receipt> {
+    let (worn, cost) = damaged(g);
+    if cost == 0 { return Ok(Receipt::RepairedAll(Vec::new(), 0)); }
+    for item in &worn { repairable(item)?; }
+    g.hero = camp::charge(&g.hero, now, cost)?.player;
+    let bill: Vec<salvage::Worn> = worn.iter().map(condition).collect();
+    let (maxima, seed) = salvage::mend(g.field.seed, &bill);
+    g.field.seed = seed;
+    let mut done = Vec::new();
+    for (item, maximum) in worn.into_iter().zip(maxima) {
+        repaired(g, &item, maximum)?;
+        done.push((item, maximum));
+    }
+    Ok(Receipt::RepairedAll(done, cost))
 }
 
 pub fn discard(g: &mut Game, id: u32) -> Outcome<()> {

@@ -133,9 +133,10 @@ fn raw(b: &Log, battle: &tactics::Battle) -> Outcome<[u32;3]> {
 
 // Both callers have admitted and charged a private proposal and resolved
 // the prefix and injury rolls. They retain their own flee and journal rules.
+// The last part of the result is the accepted loot.
 pub fn resolve(
     g: &mut Game, v: &camp::View, now: u64, mob: u32, prefix: u32, enemy: u32, seed: u32,
-) -> Outcome<(Log, wilds::Fight)> {
+) -> Outcome<(Log, wilds::Fight, Vec<(u32, u32)>)> {
     let custom = !g.templates.items.is_empty();
     if custom && g.practice.is_none() {
         // Capture broken hands even for players who never claimed a weapon.
@@ -172,6 +173,7 @@ pub fn resolve(
     attire::wear(&mut g.gear, &mut g.rack, f.player_hits, f.mob_hits, prefix != 0)?;
     g.field.seed = f.seed;
     if f.outcome != 3 { world::pools(&mut g.hero, now, f.hp, f.stamina, f.mana); }
+    let mut loot = Vec::new();
     if f.outcome == 1 {
         let mut awards = cargo::Awards::new(g, now);
         if mob < 11 {
@@ -188,9 +190,10 @@ pub fn resolve(
         b.character_xp = character;
         g.hero.melee = field::level(h.melee.xp);
         awards.flush(&mut g.bag, now)?;
+        loot = awards.finds();
     }
     if mob < 11 { g.direct.forest = record; } else { g.direct.world = record; }
-    Ok((b, f))
+    Ok((b, f, loot))
 }
 
 #[cfg(test)]
