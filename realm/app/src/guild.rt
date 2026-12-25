@@ -380,6 +380,11 @@ pub mod tests {
         let shop = crate::page::render(&camp.game(1), "/quest-shop", camp.now, None).unwrap();
         assert!(shop.contains("Quest tokens · 45 available") && shop.contains(r#"<a href="/guild/contracts">"#));
         let (file, others) = (camp.guilds.raw().unwrap().to_vec(), camp.members[1..].to_vec());
+        // The shop itself names no contract. Alone there is no such product.
+        let scroll = |g: &Game| g.change(g.version, Action::BuyScroll(tokens::REROLL), camp.now).err();
+        let mut alone = camp.game(1);
+        alone.guild.tie = None;
+        assert_eq!((scroll(&camp.game(1)), scroll(&alone)), (Some("MISSING_TARGET_CONTRACT"), Some("SHOP_ITEM_NOT_FOUND")));
         let old = camp.guilds.present.hall.guilds[0].contracts.clone();
         assert!(matches!(camp.act(1, Action::Guild(Act::Reroll { contract:1 }, 0)), Ok(Receipt::Guild(_, 20))));
         assert_eq!(crate::scrolls::balance(&camp.game(1)), 25);

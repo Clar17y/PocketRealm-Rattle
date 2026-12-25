@@ -46,8 +46,9 @@ pub fn pay(g: &mut Game, now: u64, id: u32) -> Outcome<u32> {
 
 pub fn apply(g: &mut Game, now: u64, id: u32) -> Outcome<Receipt> {
     if crate::honors::PRESTIGE.contains(&id) { return crate::honors::buy(g, id, now); }
-    // A reroll names its contract, so only the guild page sells it.
-    if id == REROLL { return Err("MISSING_TARGET_CONTRACT"); }
+    // A reroll names its contract, so only the guild page sells it. A game for
+    // one person has no guilds and no such product.
+    if id == REROLL && g.guild.tie.is_some() { return Err("MISSING_TARGET_CONTRACT"); }
     if !tokens::available(id) { return Err("SHOP_ITEM_NOT_FOUND"); }
     let before = g.purchases.spent;
     let left = pay(g, now, id)?;
