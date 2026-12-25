@@ -153,7 +153,7 @@ No push service and no Discord here. A notification becomes a **notice**: a line
 3. Teleport moves a character without ending a journey or a fight in progress.
 4. The audit entry follows the change and is not in its transaction, except for Champion days. Set level, skill and attribute actions pass the player as "administrator", which is the same person there.
 5. A lowered level keeps the attribute points of the higher one.
-6. The percentile rank uses binary64 arithmetic: `ceil(p / 100 × n)` can be one higher than the exact fraction, for example for p = 7 and n = 100. The port does the same arithmetic.
+6. The percentile rank uses binary64 arithmetic: `ceil(p / 100 × n)` can be one higher than the exact fraction, for example for p = 7 and n = 100. For the five percentiles the original asks for, the exact fraction gives the same rank, so the port computes it in whole numbers and offers no other percentile.
 
 ## Saved data
 

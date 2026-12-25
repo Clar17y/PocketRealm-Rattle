@@ -62,14 +62,11 @@ class status = cond (ltb status 400) 0 (cond (ltb status 500) 1 2)
 
 -- The first of ten doubling limits from 25 ms that a duration does not
 -- exceed, otherwise the open bucket 10.
-abbrev pub bucket : ℕ → ℕ → ℕ → ℕ
-bucket 0 _ index = index
-bucket (fuel + 1) duration index =
-    cond (ltb (limit index) duration) (bucket fuel duration (index + 1)) index
-
-abbrev pub limit : ℕ → ℕ
-limit 0 = 25
-limit (index + 1) = 2 * limit index
+abbrev pub bucket : ℕ → ℕ
+bucket d =
+    cond (ltb 25 d) (cond (ltb 50 d) (cond (ltb 100 d) (cond (ltb 200 d)
+    (cond (ltb 400 d) (cond (ltb 800 d) (cond (ltb 1600 d) (cond (ltb 3200 d)
+    (cond (ltb 6400 d) (cond (ltb 12800 d) 10 9) 8) 7) 6) 5) 4) 3) 2) 1) 0
 
 abbrev pub slot : ℕ → ℕ → ℕ
 slot rank count = min (max rank 1) count - 1
