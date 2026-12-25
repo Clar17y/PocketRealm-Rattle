@@ -6,6 +6,7 @@
 //! A14, stamina bits, mana bits and elite replace P14 for a fresh ambush.
 //! OKA14 adds the two final binary64 words before the usual payload.
 //! Each mode uses its stock count as the no-potion sentinel.
+//! G14 and the bits of a guild's part of damage and defence replace P14.
 #![dialect(Rust)]
 
 use core::num::MaybeNan;
@@ -25,12 +26,16 @@ fn pool(fields: &mut std::str::Split<'_, char>) -> Result<f64, &'static str> {
 }
 
 fn request(line: &str) -> Result<String, &'static str> {
-    let (body, width, exact) = match line.split_once('\t') {
-        Some(("A14", body)) => (body, 14, true),
-        Some(("P14", body)) => (body, 14, false),
-        _ => (line, 9, false),
+    let (body, width, exact, guild) = match line.split_once('\t') {
+        Some(("A14", body)) => (body, 14, true, false),
+        Some(("P14", body)) => (body, 14, false, false),
+        Some(("G14", body)) => (body, 14, false, true),
+        _ => (line, 9, false, false),
     };
     let mut fields = body.split('\t');
+    let might = if guild {
+        tactics::Might { damage: MaybeNan::new(pool(&mut fields)?), defence: MaybeNan::new(pool(&mut fields)?) }
+    } else { tactics::alone() };
     let ambush = if exact {
         let stamina = pool(&mut fields)?;
         let mana = pool(&mut fields)?;
@@ -99,7 +104,7 @@ fn request(line: &str) -> Result<String, &'static str> {
         (battle, format!("OKA14\t{}\t{}", end_s.to_bits(), end_m.to_bits()))
     } else {
         let battle = tactics::hunt(&stats, hp, stamina, mana, melee, mask, &worn, form,
-            mob, prefix, enemy, seed, &slots, &book, &stock, tactics::alone())?;
+            mob, prefix, enemy, seed, &slots, &book, &stock, might)?;
         (battle, String::from(if width == 14 { "OK14" } else { "OK" }))
     };
     let f = &battle.fight;
