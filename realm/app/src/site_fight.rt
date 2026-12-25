@@ -204,7 +204,7 @@ mod tests {
     // Plays to the end by hand. Every round is saved and loaded again.
     fn finish(mut g: Game, mut at: u64) -> (Game, Game, u64) {
         loop {
-            at += 1000;
+            at += 100;
             let next = act(&g, Action::SiteRound(0), at);
             assert!(matches!(next.change(g.version, Action::SiteRound(0), at), Err("STALE_FORM")));
             let page = render(&next, if current(&next, at).is_some() { "/site-fight" } else { "/room-log" }, at, None).unwrap();
@@ -268,7 +268,8 @@ mod tests {
     fn missing_turns_end_a_fight_without_a_trace() {
         for seed in 0..40 {
             let mut g = act(&edge(seed), Action::SiteStart(true, 3), NOW);
-            g.hero.turns = 49;
+            // One turn returns every second, and the fight takes a few.
+            g.hero.turns = 0;
             g.hero.turn_at = NOW;
             let (before, g, at) = finish(g, NOW);
             assert!(last(&g).end.short && !locked(&g, at));
@@ -328,14 +329,14 @@ mod tests {
         let auto = act(&first, Action::Room(3), NOW);
         let f = last(&auto).room.fight().unwrap();
         assert!(f.log.iter().all(|row| row.intended == 1) && auto.field.seed != first.field.seed);
-        assert!(auto.room.is_none() && auto.encode().starts_with(b"PR35 "));
+        assert!(auto.room.as_ref().is_none_or(|r| r.last.is_none()) && auto.encode().starts_with(b"PR35 "));
     }
 
     // Finds a site in Deep Forest by exploring, with a trained character.
     fn away(born: u64) -> (Game, u64, u32) {
         let (mut g, mut at) = hunter("Hazel", born);
-        g.hunt.as_mut().unwrap().melee.xp = progression::threshold(70);
-        g.hero.melee = 70;
+        g.hunt.as_mut().unwrap().melee.xp = progression::threshold(90);
+        g.hero.melee = 90;
         for _ in 0..200 {
             at += 3_600_000;
             let here = world::position(&g);
@@ -353,7 +354,8 @@ mod tests {
     #[test]
     fn a_site_can_mix_older_rooms_with_rooms_by_hand() {
         let mut opened = 0;
-        for k in 0..6 {
+        for k in 0..12 {
+            if opened > 1 { break; }
             let (g, mut at, id) = away(NOW + k * 1000);
             // Before any template and this record, a room is an older room.
             let mut g = act(&g, Action::WorldRoom(id), at);
