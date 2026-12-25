@@ -5,12 +5,13 @@ output, request headers, forms, response bodies and process details stay private
 """
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from hashlib import sha256
+from hashlib import pbkdf2_hmac, sha256
 from http.client import HTTPResponse
 import json
 import os
 from pathlib import Path
 import re
+from secrets import token_bytes, token_hex
 import select
 import socket
 from struct import pack
@@ -94,12 +95,56 @@ def member(save, name, names=NAMES):
     return save.with_name(f"member-P{names.index(name)+1:02}.save")
 
 
+def accounts(data, group):
+    """The password record of every member with an account, from the exact file of this group."""
+    # Both files hold the time at which the group began.
+    start = b"PRA1" + group[5:13]
+    head = len(start)
+    require(data.startswith(start) and len(data) > head, "account file header")
+    count, rest, found = data[head], data[head+1:], {}
+    for _ in range(count):
+        size = rest[0] + 1
+        name, flag = rest[1:size].decode("ascii"), rest[size]
+        end = size + 1 + 52*flag
+        require(flag in (0, 1) and len(rest) >= end, "account record")
+        if flag:
+            found[name] = rest[size+1:end]
+        rest = rest[end:]
+    require(found and not rest, "complete account file")
+    return found
+
+
+def enrolled(group):
+    """An account file of this group with the usual password for everybody. Its single round makes each
+    sign-in quick, for drivers that measure something else or have to be on time."""
+    raw, rest = b"PRA1" + group[5:13] + group[25:26], group[26:]
+    for _ in range(group[25]):
+        size, salt = rest[0] + 1, token_bytes(16)
+        raw += rest[:size] + b"\1" + pack("<I", 1) + salt + pbkdf2_hmac("sha256", PASSWORD.encode(), salt, 1)
+        rest = rest[size:]
+    return raw
+
+
+def passwords(files, save):
+    entry = files.pop(save.with_name("accounts.save"), None)
+    return accounts(entry[2], files[save][2]) if entry else {}
+
+
+def saves(save):
+    """Every other file. Passwords have random salts and their own check."""
+    files = snapshot(save)
+    passwords(files, save)
+    return files
+
+
 def records(save, group, strengths=None, names=NAMES):
     strengths = strengths or {}
     expected = {save: group}
     for name in names:
         expected[member(save, name, names)] = campaign(name, strengths.get(name, 0))
-    require({p: entry[2] for p, entry in snapshot(save).items()} == expected, "complete save set")
+    files = snapshot(save)
+    require(set(passwords(files, save)) <= set(names), "account owners")
+    require({p: entry[2] for p, entry in files.items()} == expected, "complete save set")
 
 
 @contextmanager
@@ -107,6 +152,8 @@ def guard(save, change=None, expected=None):
     before = snapshot(save)
     yield
     after = snapshot(save)
+    # A first sign-in adds an account. It never touches an older one.
+    require(passwords(before, save).items() <= passwords(after, save).items(), "changed account")
     if change is not None:
         old = before.pop(change)
         new = after.pop(change)
@@ -115,12 +162,16 @@ def guard(save, change=None, expected=None):
     require(before == after, "unrelated or refused write")
 
 
+# A driver that reads the error output puts an open file here.
+ERRORS = subprocess.DEVNULL
+
+
 @contextmanager
 def process(app, save, args):
     binary, assets = app
     proc = subprocess.Popen(
         [binary, save.parent, assets, "0", str(NOW), *args], cwd=save.parent, env={},
-        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=ERRORS,
     )
     try:
         yield proc
@@ -136,8 +187,10 @@ def process(app, save, args):
 
 
 def refused(app, save, args=PARTY):
-    with guard(save), process(app, save, args) as proc:
+    before = snapshot(save)
+    with process(app, save, args) as proc:
         require(proc.wait(timeout=5) == 1 and not proc.stdout.read(1), "refusal before serving")
+    require(snapshot(save) == before, "refused start without a write")
 
 
 def line(pipe):
@@ -154,8 +207,14 @@ def line(pipe):
     raise AssertionError("missing operator line")
 
 
+# A sign-in takes its time on purpose, and more of it on a busy machine.
+SLOW = 60
+PASSWORD = "T-" + token_hex(8)
+LOGIN = [("/login", ["name", "password"])]
+
+
 class Server:
-    def __init__(self, proc, names):
+    def __init__(self, proc, names, registered=()):
         self.proc = proc
         url = re.fullmatch(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})/", line(proc.stdout))
         require(url and int(url[1]) <= 65535, "loopback announcement")
@@ -163,38 +222,63 @@ class Server:
         self.codes = {}
         self.seen = set()
         self.scope = None
+        self.registered = set(registered)
         for name in names:
-            self.rotate(name)
+            if name in self.registered:
+                continue
+            invite = re.fullmatch(f"Invite {name} ({HEX})", line(self.proc.stdout))
+            require(invite and invite[1] not in self.seen, "fresh ordered invitation")
+            self.codes[name] = invite[1]
+            self.seen.add(invite[1])
 
-    def rotate(self, name):
-        invite = re.fullmatch(f"Invite {name} ({HEX})", line(self.proc.stdout))
-        require(invite and invite[1] not in self.seen, "fresh ordered invitation")
-        self.codes[name] = invite[1]
-        self.seen.add(invite[1])
+    def submit(self, path, **fields):
+        return frame(self.port, path, fields, timeout=SLOW)
 
-    def login(self, name, rev=1):
-        reply = frame(self.port, "/join", dict(code=self.codes[name]))
-        expect(reply, 200)
-        self.rotate(name)
-        scope, cookie = session(reply[1])
+    def register(self, name, code, password=PASSWORD):
+        return self.submit("/register", name=name, code=code, password=password, confirm=password)
+
+    def enter(self, name, rev=1):
+        """Register once or sign in, then open the game that the reply leads to."""
+        if name in self.registered:
+            moved = self.submit("/login", name=name, password=PASSWORD)
+        else:
+            moved = self.register(name, self.codes[name])
+        require(moved[0] == 303 and not moved[2], "empty redirect after the form")
+        self.registered.add(name)
+        scope, cookie = session(moved[1])
         require(self.scope in (None, scope), "one world per server")
         self.scope = scope
         client = Client(self.port, name, scope, cookie, rev)
+        require(moved[1]["Location"] == client.base+"/", "own game")
+        reply = client.request("/")
         page = client.page(reply)
         require(client.base+"/friends" in page.links and
                 any(path == client.base+"/logout" for path, _ in page.forms), "account navigation")
-        require(cookie.split("=")[1] not in page.html and
-                all(code not in page.html for code in self.seen), "private credentials")
-        return client
+        require(all(secret not in page.html for secret in (cookie.split("=")[1], PASSWORD, *self.seen)),
+                "private credentials")
+        return client, reply, page
+
+    def login(self, name, rev=1):
+        return self.enter(name, rev)[0]
 
 
 @contextmanager
-def server(app, save, args=PARTY, names=NAMES):
+def server(app, save, args=PARTY, names=NAMES, known=None):
+    # A benchmark tells who has an account, so that no file is read in its time.
+    if known is None:
+        known = passwords(snapshot(save), save)
     with process(app, save, args) as proc:
-        yield Server(proc, names)
+        yield Server(proc, names, known)
 
 
-def frame(port, path, form=None, *, cookie=None, extra=(), origin="same", abandon=False):
+def front(port):
+    """The sign-in page. The printed address leads to it."""
+    moved = frame(port, "/")
+    require(moved[0] == 303 and "Set-Cookie" not in moved[1], "start redirect")
+    return frame(port, moved[1]["Location"])
+
+
+def frame(port, path, form=None, *, cookie=None, extra=(), origin="same", abandon=False, timeout=5):
     # lifecycle.frame with response headers retained and explicit cookie handling.
     host = f"127.0.0.1:{port}"
     method = "GET" if form is None else "POST"
@@ -207,7 +291,7 @@ def frame(port, path, form=None, *, cookie=None, extra=(), origin="same", abando
         headers.extend([f"Content-Type: {FORM}", f"Content-Length: {len(body)}"])
         if origin is not None:
             headers.append("Origin: " + ("http://" + host if origin == "same" else origin))
-    with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
+    with socket.create_connection(("127.0.0.1", port), timeout=timeout) as sock:
         sock.sendall(("\r\n".join(headers) + "\r\n\r\n" + body).encode("ascii"))
         if abandon:
             sock.shutdown(socket.SHUT_WR)
@@ -226,7 +310,7 @@ def session(headers, clear=False):
     match = re.fullmatch(r"pr_session_([a-f0-9]{32})=(.*)", pair)
     require(match and (not match[2] if clear else re.fullmatch(HEX, match[2])), "session syntax")
     scope = f"/w/{match[1]}/"
-    age = 0 if clear else 3600
+    age = 0 if clear else 30*24*3600
     require(sorted(attrs) == sorted(["HttpOnly", "SameSite=Strict", f"Path={scope}", f"Max-Age={age}"]),
             "cookie scope and lifetime")
     return scope, pair
@@ -347,20 +431,20 @@ def access(server, a, b):
 
 def clients(server):
     port = server.port
-    page = named.Page(expect(frame(port, "/"), 200).decode())
-    require([(path, [c["name"] for c in fields]) for path, fields in page.forms] ==
-            [("/join", ["code"])], "public login")
+    page = named.Page(expect(front(port), 200).decode())
+    require([(path, [c["name"] for c in fields]) for path, fields in page.forms] == LOGIN, "public login")
     require(expect(frame(port, "/style.css"), 200), "public stylesheet")
     code = server.codes[A]
-    expect(frame(port, "/join", dict(code=code, player=B)), 403)
+    expect(server.register(B, code), 400)
     first = server.login(A)
-    expect(frame(port, "/join", dict(code=code)), 403)
+    expect(server.register(A, code), 400)
     b = server.login(B)
     a = server.login(A)
     require(len({a.csrf, b.csrf, first.csrf}) == len({a.cookie, b.cookie, first.cookie}) == 3,
-            "separate rotated sessions")
-    expect(first.request("/"), 403)
+            "separate sessions")
     expect(a.request("/logout", first.fields()), 403)
+    expect(first.request("/logout", first.fields()), 200)
+    expect(first.request("/"), 403)
     access(server, a, b)
     out = b.request("/logout", b.fields())
     expect(out, 200)
@@ -513,14 +597,14 @@ def failed_replacement(app):
         original = file.read_bytes()
         file.write_bytes(b"invalid")
         with guard(save):
-            expect(frame(live.port, "/join", dict(code=live.codes[A])), 503)
+            expect(live.submit("/login", name=A, password=PASSWORD), 503)
             other.page(other.request("/"))
         file.write_bytes(original)
         with guard(save):
             client.page(client.request("/"))
             again = live.login(A)
-            expect(client.request("/"), 403)
             again.page(again.request("/"))
+            client.page(client.request("/"))
             other.page(other.request("/"))
 
 
@@ -541,7 +625,7 @@ def restart(app):
             require(live.seen.isdisjoint(resumed.seen), "fresh startup invitations")
             for old in (a, b, c):
                 expect(frame(resumed.port, old.base+"/", cookie=old.cookie), 403)
-                expect(frame(resumed.port, "/join", dict(code=live.codes[old.name])), 403)
+                expect(resumed.register(old.name, live.codes[old.name]), 400)
             new = resumed.login(A, 2)
             require(live.scope != resumed.scope, "fresh world URL")
             expect(frame(resumed.port, a.base+"/", cookie=new.cookie), 403)

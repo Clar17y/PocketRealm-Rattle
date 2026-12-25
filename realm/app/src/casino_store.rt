@@ -1,0 +1,195 @@
+//! The table that a private group shares. Its file holds the round and the
+//! last two hundred numbers. Bets and gold stay in each player's own file, so
+//! a round is paid without it.
+use crate::characters;
+use crate::circle::Circle;
+use crate::reader::Reader;
+use crate::state::{BAD_SAVE, Game, Outcome};
+use casino::Bet;
+use localsave::{Shared, Store};
+
+const MAGIC: &[u8; 4] = b"PRC1";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Table {
+    /// Zero until the first bet.
+    pub number: u32,
+    pub started: u64,
+    /// Decides the round. Show neither this nor anything that follows from it
+    /// before the wheel stops.
+    pub word: u32,
+    /// The numbers of the earlier rounds, newest first.
+    pub results: Vec<u32>,
+}
+
+impl Table {
+    pub fn new() -> Self { Self { number:0, started:0, word:0, results:Vec::new() } }
+
+    pub fn elapsed(&self, now: u64) -> Outcome<u32> { casino::elapsed(self.started, now).ok_or("CLOCK_RANGE") }
+
+    /// The number of this round, once the wheel has stopped.
+    pub fn result(&self, now: u64) -> Outcome<Option<u32>> {
+        let elapsed = self.elapsed(now)?;
+        Ok(if self.number == 0 { None } else { casino::reveal(elapsed, self.word) })
+    }
+
+    /// The round that a bet opens at this moment.
+    pub fn next(&self, word: u32, now: u64) -> Outcome<Self> {
+        let results = match self.result(now)? {
+            Some(n) => casino::remember(n, &self.results),
+            None if self.number == 0 => Vec::new(),
+            None => return Err("INVALID_STATE"),
+        };
+        Ok(Self { number:self.number.checked_add(1).ok_or("REVISION_LIMIT")?, started:now, word, results })
+    }
+
+    fn encode(&self, group: &Circle) -> Vec<u8> {
+        let mut out = MAGIC.to_vec();
+        out.extend_from_slice(&group.created.to_le_bytes());
+        out.extend_from_slice(&self.number.to_le_bytes());
+        out.extend_from_slice(&self.started.to_le_bytes());
+        out.extend_from_slice(&self.word.to_le_bytes());
+        out.extend(self.results.iter().map(|&n| n as u8));
+        out
+    }
+
+    fn decode(group: &Circle, bytes: &[u8], now: u64) -> Outcome<Self> {
+        let mut r = Reader { rest:bytes };
+        if r.take(MAGIC.len())? != MAGIC || r.long()? != group.created { return Err(BAD_SAVE); }
+        let t = Self { number:r.word()?, started:r.long()?, word:r.word()?,
+            results:r.rest.iter().map(|&n| n as u32).collect() };
+        if t.number == 0 || t.started < group.created || !casino::history(t.number, &t.results) { return Err(BAD_SAVE); }
+        if t.started > now { return Err("CLOCK_RANGE"); }
+        Ok(t)
+    }
+}
+
+/// The table in memory and on disk.
+pub struct Ledger {
+    pub table: Table,
+    // None until the first bet.
+    raw: Option<Vec<u8>>,
+}
+
+impl Ledger {
+    /// Every character's copy of its last round must be one of this table.
+    pub fn open(store: &Store, group: &Circle, games: &[Game], now: u64) -> Outcome<Self> {
+        let raw = store.read_shared(Shared::Casino)?;
+        let table = match &raw {
+            Some(bytes) => Table::decode(group, bytes, now)?,
+            None => Table::new(),
+        };
+        if games.iter().any(|g| !g.casino.fits(&table)) { return Err("SAVE_CONFLICT"); }
+        Ok(Self { table, raw })
+    }
+
+    /// Whether nothing else has replaced the table.
+    pub fn intact(&self, store: &Store) -> Outcome<()> {
+        if store.read_shared(Shared::Casino).map_err(|_| "SAVE_CONFLICT")? != self.raw { return Err("SAVE_CONFLICT"); }
+        Ok(())
+    }
+
+    /// Save the round before the bet that opens it. If the bet never follows,
+    /// the round stays without bets and costs nobody anything.
+    pub fn publish(&mut self, store: &Store, group: &Circle, others: &[(Shared, Option<&[u8]>)],
+        member: (&str, &[u8]), next: Table) -> Outcome<()> {
+        let bytes = next.encode(group);
+        if Table::decode(group, &bytes, next.started)? != next { return Err("INVALID_STATE"); }
+        characters::published(store.commit_shared(Shared::Casino, self.raw.as_deref(), &bytes,
+            &group.encode(false), others, &[member]))?;
+        self.raw = Some(bytes);
+        self.table = next;
+        Ok(())
+    }
+}
+
+/// What one player sees at the table.
+#[derive(Clone)]
+pub struct Hall {
+    pub table: Table,
+    /// The other members' bets in this round.
+    pub crowd: Vec<(String, Vec<Bet>)>,
+}
+
+impl Hall {
+    pub fn alone(g: &Game) -> Self { Self { table:g.casino.table(), crowd:Vec::new() } }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::os::unix::fs::DirBuilderExt;
+
+    const NOW: u64 = 1_700_000_000_000;
+
+    fn group() -> Circle { Circle::fixture(&["Hazel", "Briar"], 0, Vec::new()) }
+
+    // Two hundred and three rounds of 65 seconds each.
+    fn played() -> (Table, u64) {
+        let (mut t, mut at) = (Table::new(), NOW);
+        for i in 0..203u32 {
+            t = t.next(i.wrapping_mul(2_654_435_761), at).unwrap();
+            at += 65_000;
+        }
+        (t, at)
+    }
+
+    #[test]
+    fn a_table_returns_exactly_and_damage_is_refused() {
+        let (group, (t, at)) = (group(), played());
+        assert_eq!((t.number, t.results.len()), (203, 200));
+        let bytes = t.encode(&group);
+        assert_eq!(Table::decode(&group, &bytes, at).unwrap(), t);
+        assert_eq!(Table::decode(&group, &bytes, t.started - 1), Err("CLOCK_RANGE"));
+        for cut in 0..bytes.len() { assert!(Table::decode(&group, &bytes[..cut], at).is_err()); }
+        let mut long = bytes.clone();
+        long.push(5);
+        assert!(Table::decode(&group, &long, at).is_err());
+        // The magic, the group, a round without a number and a number off the wheel.
+        for (i, value) in [(0, b'Q'), (4, 1), (bytes.len() - 1, 37)] {
+            let mut bad = bytes.clone();
+            bad[i] = value;
+            assert_eq!(Table::decode(&group, &bad, at), Err(BAD_SAVE));
+        }
+        let mut other = group;
+        other.created += 1;
+        assert_eq!(Table::decode(&other, &bytes, at), Err(BAD_SAVE));
+    }
+
+    #[test]
+    fn no_round_begins_before_the_last_number_is_known() {
+        let first = Table::new().next(0xffff_ffff, NOW).unwrap();
+        for wait in [0, 59_999] {
+            assert_eq!(first.result(NOW + wait), Ok(None));
+            assert_eq!(first.next(1, NOW + wait), Err("INVALID_STATE"));
+        }
+        assert_eq!(first.result(NOW + 60_000), Ok(Some(36)));
+        assert_eq!(first.next(1, NOW + 65_000).unwrap().results, [36]);
+        assert_eq!(first.result(NOW - 1), Err("CLOCK_RANGE"));
+        assert_eq!(Table::new().result(NOW), Ok(None));
+    }
+
+    #[test]
+    fn a_new_round_needs_the_files_this_process_wrote() {
+        let dir = format!("/tmp/pocketrealm-casino-{}", std::process::id());
+        fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        let store = Store::open_party(&dir).unwrap();
+        let group = group();
+        let raw = Game::create(NOW, "Hazel").unwrap().encode();
+        assert!(store.commit(None, &group.encode(false)).unwrap());
+        assert!(store.commit_character("P01", None, &raw).unwrap());
+        let mut a = Ledger::open(&store, &group, &[], NOW).unwrap();
+        let mut b = Ledger::open(&store, &group, &[], NOW).unwrap();
+        let none = [(Shared::Mail, None), (Shared::Encounters, None)];
+        let first = Table::new().next(7, NOW).unwrap();
+        assert_eq!(a.publish(&store, &group, &none, ("P01", b"else"), first.clone()), Err("SAVE_CONFLICT"));
+        assert_eq!(a.publish(&store, &group, &[(Shared::Mail, Some(b"letter"))], ("P01", &raw), first.clone()), Err("SAVE_CONFLICT"));
+        a.publish(&store, &group, &none, ("P01", &raw), first.clone()).unwrap();
+        assert_eq!(b.publish(&store, &group, &none, ("P01", &raw), first.clone()), Err("SAVE_CONFLICT"));
+        assert_eq!((a.intact(&store), b.intact(&store)), (Ok(()), Err("SAVE_CONFLICT")));
+        assert_eq!(Ledger::open(&store, &group, &[], NOW).unwrap().table, first);
+        drop(store);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}

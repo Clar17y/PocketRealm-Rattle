@@ -207,15 +207,15 @@ def root(records):
 
 
 def verify(save, expected):
-    require({path.name: info[2] for path, info in party.snapshot(save).items()} == expected,
+    require({path.name: info[2] for path, info in party.saves(save).items()} == expected,
             "exact directory")
 
 
 @contextmanager
 def commit(save, expected):
-    before = party.snapshot(save)
+    before = party.saves(save)
     yield
-    after = party.snapshot(save)
+    after = party.saves(save)
     verify(save, expected)
     for path, old in before.items():
         if old[2] == expected[path.name]:

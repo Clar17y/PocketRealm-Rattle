@@ -22,4 +22,5 @@ abbrev pub replace : ℕ → ℕ → Bool
 replace best next = cond (eqb best 2) true (ltb next best)
 
 abbrev pub localMetric : ℕ → Bool
-localMetric metric = cond (ltb metric 14) true (cond (ltb metric 36) false (ltb metric 55))
+localMetric metric = cond (ltb metric 15) true
+  (cond (eqb metric 17) true (cond (ltb metric 36) false (ltb metric 55)))

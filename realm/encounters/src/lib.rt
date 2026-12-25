@@ -1,0 +1,110 @@
+//! The caller checks clock order, form freshness and roster identity, and
+//! persists each accepted signup and its turn balance together.
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+
+ghost { use Rattle.rolls.specs as R };
+
+#[cfg(test)]
+mod tests;
+
+#[total]
+pub fn deadline(now: u64, first: bool) -> u64
+    requires fits { specs.deadline now first ≤ 18446744073709551615 }
+    ensures exact { result ≡ specs.deadline now first }
+{
+    if first { now + 900_000 } else { now + 300_000 }
+}
+
+/// The caller checks for signed-up players before resolving a due round.
+#[total]
+pub fn due(active: bool, at: u64, now: u64) -> bool
+    ensures exact { result ≡ specs.due active at now }
+{
+    active && now >= at
+}
+
+#[total]
+pub fn scheduled(occupied: bool, attempt_age: u64, has_start: bool, start_age: u64) -> bool
+    ensures exact { result ≡ specs.scheduled occupied attempt_age has_start start_age }
+{
+    !occupied && attempt_age >= 43_200_000 && (!has_start || start_age > 43_200_000)
+}
+
+/// Only code 0 creates a row. Code 1 updates its auto-signup preference.
+#[total]
+pub fn registration(same_zone: bool, recovering: bool, ended: bool, existing: bool, turns: u32) -> u32
+    ensures exact { result ≡ specs.registration same_zone recovering ended existing turns }
+    ensures payable { result ≡ 0 → 200 ≤ turns }
+{
+    if !same_zone { return 2; }
+    if recovering { return 3; }
+    if ended { return 4; }
+    if existing { return 1; }
+    if turns < 200 { 5 } else { 0 }
+}
+
+#[total]
+pub fn remaining(code: u32, turns: u32) -> u32
+    ensures exact { result ≡ specs.remaining code turns }
+    ensures charged { (code ≡ 0) × (200 ≤ turns) → result + 200 ≡ turns }
+{
+    if code == 0 { turns.saturating_sub(200) } else { turns }
+}
+
+#[total]
+pub fn renew(continuing: bool, alive: bool, opted: bool, turns: u32) -> bool
+    ensures exact { result ≡ specs.renew continuing alive opted turns }
+    ensures payable { result ≡ true → 200 ≤ turns }
+{
+    continuing && alive && opted && turns >= 200
+}
+
+#[total]
+pub fn outcome(count: u32, defeated: bool, wiped: bool) -> u32
+    requires size { count ≤ 64 }
+    ensures exact { result ≡ specs.outcome count defeated wiped }
+{
+    if count == 0 { return 0; }
+    if wiped { return 2; }
+    if defeated { 3 } else { 1 }
+}
+
+/// The maximum for this many fighters. The boss's current health follows by [`rescaled`].
+#[total]
+pub fn health(tier: u32, count: u32) -> u32
+    requires size { (1 ≤ count) × (count ≤ 64) }
+    ensures exact { result ≡ specs.health tier count }
+    ensures bound { (150 ≤ result) × (result ≤ 96000) }
+{
+    if tier < 2 { return 150 * count; }
+    if tier == 2 { return 300 * count; }
+    if tier == 3 { return 600 * count; }
+    if tier == 4 { return 1000 * count; }
+    1500 * count
+}
+
+#[total]
+fn fp(n: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ R.fp n }
+{
+    FloatCast::cast(n)
+}
+
+/// Health after a change of maximum from `cap` to `scaled`. A boss with a sliver
+/// of health left can round down to zero. It then falls in the round that follows.
+#[total]
+pub fn rescaled(hp: u32, cap: u32, scaled: u32) -> u32
+    ensures exact { result ≡ specs.rescaled hp cap scaled }
+{
+    if cap == 0 { return scaled; }
+    FloatCast::cast((fp(scaled) * (fp(hp) / fp(cap))).round())
+}
+
+#[total]
+pub fn trophies(won: bool, contributed: bool, draw: u32) -> u32
+    requires range { draw ≤ 2 }
+    ensures exact { result ≡ specs.trophies won contributed draw }
+{
+    if won && contributed { 2 + draw } else { 0 }
+}

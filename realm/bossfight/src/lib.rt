@@ -1,0 +1,382 @@
+//! One world-boss round for up to 64 real characters. The caller schedules it,
+//! charges turns, reads each character's current levels, gear and template, and
+//! stores the result. No effect outlives a round here, and potions, mob
+//! prefixes and talent locks do not apply.
+//! The moves, both kinds of blow and resource recovery have exact
+//! specifications. Who acts, heals and is targeted, and in what order, needs
+//! the comparison with the original resolver.
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+use rotations::{COUNT, Slot};
+use tactics::{Pick, rule, scale};
+use wilds::{draw, next, roll};
+
+ghost { use Rattle.wilds.specs as W };
+
+#[cfg(test)]
+mod tests;
+
+type F = MaybeNan<f64>;
+
+/// Everyone in a full local group can join the same fight.
+pub const ROSTER: usize = 64;
+pub const ALPHA_WOLF: u32 = 14;
+pub const ANCIENT_SPIRIT: u32 = 26;
+
+/// What the boss tried in a round, including one that ended with its defeat.
+pub const ENRAGE: u32 = 2;
+pub const HEAL_SELF: u32 = 5;
+
+// Template action indices.
+const DEFEND: u32 = 3;
+const COUNTER: u32 = 4;
+const WARD: u32 = 5;
+const MINOR_HEAL: u32 = 36;
+const FORTITUDE: u32 = 39;
+const HEAL_ALLY: u32 = 42;
+const REGENERATION: u32 = 45;
+const TAUNT: u32 = 47;
+const FORTIFY: u32 = 48;
+const RALLY: u32 = 49;
+
+// Every list has one entry for each member, so this is never returned.
+const LOST: &str = "INVALID_STATE";
+// An edited template can still name an action whose talent was reset.
+const UNLOCKED: talents::Book = [u32::MAX; 4];
+const TAUNT_THREAT: i64 = 1000;
+// Threat is signed. threat::priority takes a natural number below 2^34.
+const LEVEL_GROUND: i64 = 8_589_934_592;
+const THREAT_LIMIT: i64 = 4_294_967_296;
+
+/// Read again before every round, because gear, levels and the active template
+/// can change while a fight waits.
+#[derive(Drop)]
+pub struct Fighter {
+    pub stats: damage::Player,
+    pub stamina: u32,
+    pub mana: u32,
+    energy: F,
+    magic: F,
+    slots: Vec<Slot>,
+}
+
+/// Kept from round to round. Threat counts half points and can be negative.
+/// HP can exceed a cap that changed gear has lowered.
+#[derive(Clone, Copy)]
+pub struct Carried {
+    pub hp: u32,
+    pub stamina: MaybeNan<f64>,
+    pub mana: MaybeNan<f64>,
+    pub threat: i64,
+    pub turn: u32,
+}
+
+#[derive(Drop)]
+pub struct Member {
+    pub fighter: Fighter,
+    pub now: Carried,
+}
+
+#[derive(Clone, Copy)]
+pub struct Boss {
+    pub mob: u32,
+    pub hp: u32,
+    pub cap: u32,
+    pub round: u32,
+}
+
+/// Every landed attack deals at least one damage, so zero damage is a miss or
+/// another action. Healing is negative when it removes excess HP. Absorbed
+/// damage is the part taken by the member holding the boss's attention.
+#[derive(Clone, Copy)]
+pub struct Turn {
+    pub action: u32,
+    pub exhausted: bool,
+    pub critical: bool,
+    pub targeted: bool,
+    pub damage: u32,
+    pub healing: i64,
+    pub taken: u32,
+    pub absorbed: u32,
+    pub after: Carried,
+}
+
+#[derive(Drop)]
+pub struct Round {
+    pub hp: u32,
+    pub kind: u32,
+    pub seed: u32,
+    pub turns: Vec<Turn>,
+}
+
+#[total]
+fn fp(n: u32) -> F
+    ensures exact { result ≡ W.fp n }
+{
+    FloatCast::cast(n)
+}
+
+#[total]
+fn flag(value: bool) -> u32
+    ensures yes { value ≡ true → result ≡ 1 }
+    ensures no { value ≡ false → result ≡ 0 }
+{
+    if value { 1 } else { 0 }
+}
+
+#[total]
+fn pattern(boss: u32, round: u32) -> (u32, u32, u32, u32)
+    ensures exact { result ≡ specs.move boss round }
+    ensures kinds { result.0 ≤ 5 }
+{
+    let step = round.saturating_sub(1) % 4;
+    if boss == ALPHA_WOLF {
+        if step == 2 { (2, 0, 0, 0) } else if step == 3 { (0, 100, 0, 1) } else { (0, 100, 0, 0) }
+    } else if step == 0 {
+        (1, 100, 1, 0)
+    } else if step == 1 {
+        (3, 0, 1, 1)
+    } else if step == 2 {
+        (4, 200, 1, 1)
+    } else {
+        (5, 0, 0, 0)
+    }
+}
+
+/// Accuracy, dodge with evasion, damage range, power, armour and both critical bonuses.
+type Attack = (u32, u32, u32, u32, u32, u32, F, F);
+
+#[total]
+fn land(a: Attack, word: u32) -> (u32, u32, u32)
+    ensures exact { result ≡ specs.land a word }
+    ensures damage { 1 ≤ result.0 }
+{
+    let blow = next(word);
+    let last = next(blow);
+    let sample = draw(last);
+    let raw = scale(roll(a.2, a.3, blow), a.4, fp(1));
+    let hit = damage::mitigate_scaled_with_bonuses(raw, a.5, sample, a.6, a.7);
+    (hit, damage::compute_critical(a.6, sample), last)
+}
+
+#[total]
+fn strike(a: Attack, seed: u32) -> (u32, u32, u32)
+    ensures exact { result ≡ specs.strike a seed }
+    ensures miss { result.0 ≡ 0 → result.1 ≡ 0 }
+{
+    let die = next(seed);
+    let face = roll(1, 20, die);
+    if face == 1 { return (0, 0, die); }
+    if face == 20 { return land(a, die); }
+    let check = next(die);
+    // Mode 3 is the original's boss hit curve.
+    let chance = curves::chance(3, power::key_bits(fp(a.0)), power::key_bits(fp(a.1))).value;
+    if draw(check) < chance { land(a, check) } else { (0, 0, check) }
+}
+
+#[total]
+fn blow(low: u32, high: u32, power: u32, armour: u32, defending: u32, seed: u32) -> (u32, u32)
+    ensures exact { result ≡ specs.blow low high power armour defending seed }
+    ensures damage { 1 ≤ result.0 }
+{
+    let word = next(seed);
+    // A draw of one never lands a critical hit.
+    let hit = damage::mitigate_scaled(scale(roll(low, high, word), power, fp(1)), armour, fp(1));
+    (if 0 < defending { wilds::guarded(hit) } else { hit }, word)
+}
+
+#[total]
+fn refill(pool: F, cost: u32, regen: F, cap: u32) -> F
+    ensures exact { result ≡ specs.refill pool cost regen cap }
+{
+    ((pool - fp(cost)) + regen).min(fp(cap))
+}
+
+// Taunt outranks any threat, and the first of equals wins.
+#[total]
+fn rank(threat: i64, taunting: bool, alive: bool) -> u64
+    ensures dead { alive ≡ false → result ≡ 0 }
+    ensures living { alive ≡ true → 0 < result }
+{
+    let level = threat.saturating_add(LEVEL_GROUND);
+    let half: u64 = if level <= 0 { 0 } else if level >= 17_179_869_183 { 17_179_869_183 } else { level as u64 };
+    threat::priority(half, flag(taunting), flag(alive))
+}
+
+/// Shared fights feed the Evasion attribute into stamina. Hunts use a skill
+/// that never rises above one.
+pub fn fighter(
+    s: &attributes::Stats, melee: u32, mask: u32, worn: &[u32; 12], form: styles::Form, slots: Vec<Slot>,
+) -> Result<Fighter, &'static str> {
+    let cap = outfit::rewarded_maximum(s, mask, worn);
+    let stats = styles::rewarded(s, cap, melee, mask, worn, form, true)?;
+    if melee > 100 || form.ranged > 100 || form.magic > 100 || s.evasion > 160 {
+        return Err("invalid combat stats");
+    }
+    for slot in &slots {
+        if !rotations::valid(slot) { return Err("INVALID_SLOT"); }
+    }
+    let energy = resources::read_pool(1, melee, form.ranged, s.evasion, 0, 0, 0, 0);
+    let magic = resources::read_pool(2, form.magic, 0, 0, 0, 0, 0, 0);
+    Ok(Fighter {
+        stats, stamina: energy.maximum, mana: magic.maximum,
+        energy: energy.combat, magic: magic.combat, slots,
+    })
+}
+
+/// The positions that a round accepts. A pool can start above a lowered
+/// maximum. Recovery brings it back down.
+pub fn admitted(now: &Carried) -> bool {
+    let limit = fp(1000);
+    now.hp <= 1028 && now.turn > 0 && now.turn < u32::MAX
+        && fp(0) <= now.stamina && now.stamina <= limit
+        && fp(0) <= now.mana && now.mana <= limit
+        && -THREAT_LIMIT <= now.threat && now.threat <= THREAT_LIMIT
+}
+
+fn choose(f: &Fighter, now: &Carried) -> Pick {
+    let plain = rotations::plain(0);
+    let mut slot = &plain;
+    if f.slots.len() != 0 {
+        let at = now.turn.saturating_sub(1) as usize % f.slots.len();
+        if let Some(s) = f.slots.get(at) { slot = s; }
+    }
+    let met = if slot.condition == 1 || slot.condition == 2 {
+        let (current, cap) = match slot.resource {
+            0 => (fp(now.hp), f.stats.cap),
+            1 => (now.stamina, f.stamina),
+            _ => (now.mana, f.mana),
+        };
+        tactics::threshold(slot.condition, current, cap, slot.threshold)
+    } else {
+        // Nobody starts a round with an effect.
+        actions::condition(slot.condition, 0, 0, 0, 0, 0, 0, 0)
+    };
+    tactics::pick(slot, &UNLOCKED, met, false, now.stamina, now.mana)
+}
+
+// A member who is already down takes a free Defend and still recovers.
+fn open(m: &Member) -> Turn {
+    let mut turn = Turn {
+        action: DEFEND, exhausted: false, critical: false, targeted: false,
+        damage: 0, healing: 0, taken: 0, absorbed: 0, after: m.now,
+    };
+    if m.now.hp > 0 {
+        let pick = choose(&m.fighter, &m.now);
+        turn.action = pick.action;
+        turn.exhausted = pick.reason != 0;
+        if pick.action == TAUNT { turn.after.threat = m.now.threat.saturating_add(TAUNT_THREAT); }
+    }
+    turn
+}
+
+// Attack and accuracy buffs would arrive after this round's attacks.
+fn fortified(action: u32) -> u32 {
+    if action != FORTITUDE && action != FORTIFY && action != RALLY { return 0; }
+    match tactics::effect(action) {
+        Some(e) if e.modifier > 0 => e.modifier as u32,
+        _ => 0,
+    }
+}
+
+/// Resolve in sign-up order from the word before the round's first draw.
+pub fn resolve(boss: &Boss, party: &[Member], seed: u32) -> Result<Round, &'static str> {
+    if boss.mob != ALPHA_WOLF && boss.mob != ANCIENT_SPIRIT { return Err("unknown boss"); }
+    let foe = roster::mob(boss.mob).ok_or("unknown boss")?;
+    // Rescaling can leave no health. The party still acts, and the boss falls without a move.
+    if boss.cap == 0 || boss.hp > boss.cap || boss.round == 0 { return Err("invalid boss"); }
+    if party.len() == 0 || party.len() > ROSTER { return Err("invalid party size"); }
+    let mut turns: Vec<Turn> = Vec::new();
+    let mut hps: Vec<u32> = Vec::new();
+    for m in party {
+        if !admitted(&m.now) { return Err("invalid round position"); }
+        turns.push(open(m));
+        hps.push(m.now.hp);
+    }
+
+    // Everyone's attack counts in full, even after the boss has fallen.
+    let mut hp = boss.hp;
+    let mut seed = seed;
+    for (m, t) in party.iter().zip(turns.iter_mut()) {
+        let action = rotations::action(t.action).ok_or("UNKNOWN_ACTION")?;
+        if action.category != "offensive" { continue; }
+        // The main hand supplies every stat, whatever the action scales from.
+        let hero = &m.fighter.stats;
+        let rule = rule(t.action);
+        let armour = if rule.magic || hero.magical == 1 { foe.magic_defence } else { foe.defence };
+        let (hit, critical, end) = strike((
+            hero.accuracy.saturating_add(rule.accuracy), foe.evasion, hero.low, hero.high,
+            rule.power, armour, hero.crit_chance, hero.crit_damage,
+        ), seed);
+        seed = end;
+        hp = hp.saturating_sub(hit);
+        t.damage = hit;
+        t.critical = critical == 1;
+        t.after.threat = t.after.threat.saturating_add(2 * (hit as i64));
+    }
+
+    // Each heal sees the ones before it. The caster's cap sets the amount.
+    for (i, (m, t)) in party.iter().zip(turns.iter_mut()).enumerate() {
+        let mut target = i;
+        if t.action == HEAL_ALLY {
+            let ally = support::lowest(i.saturating_add(1), &hps);
+            if ally != 0 { target = ally - 1; }
+        } else if t.action != MINOR_HEAL && t.action != REGENERATION {
+            continue;
+        }
+        let cap = party.get(target).ok_or(LOST)?.fighter.stats.cap;
+        let hp = hps.get_mut(target).ok_or(LOST)?;
+        let amount = fp(rule(t.action).heal) / fp(100);
+        let healed = support::heal(m.fighter.stats.cap, 0, amount, *hp, cap, 0, 0);
+        *hp = healed.after;
+        t.healing = (healed.gain as i64) - (healed.debit as i64);
+        t.after.threat = t.after.threat.saturating_add(t.healing);
+    }
+
+    let (kind, power, magic, everyone) = pattern(boss.mob, boss.round);
+    if hp > 0 && kind == HEAL_SELF {
+        hp = support::heal(boss.cap, 0, fp(5) / fp(100), hp, boss.cap, 0, 0).after;
+    } else if hp > 0 && kind != ENRAGE {
+        let mut rallied = 0u32;
+        let mut scores: Vec<u64> = Vec::new();
+        for (t, &hp) in turns.iter().zip(hps.iter()) {
+            if t.action == RALLY { rallied = rallied.saturating_add(fortified(RALLY)); }
+            scores.push(rank(t.after.threat, t.action == TAUNT, hp > 0));
+        }
+        // Chosen once, so a death during the attack does not move the credit.
+        let holder = threat::winner(&scores);
+        let block = if magic == 1 { WARD } else { COUNTER };
+        for (i, ((m, t), hp)) in party.iter().zip(turns.iter_mut()).zip(hps.iter_mut()).enumerate() {
+            let held = holder == i.saturating_add(1);
+            if *hp == 0 || (everyone == 0 && !held) { continue; }
+            t.targeted = true;
+            if t.action == block { continue; }
+            let stats = &m.fighter.stats;
+            let armour = if magic == 1 {
+                stats.magic_defence
+            } else {
+                let own = if t.action == RALLY { 0 } else { fortified(t.action) };
+                stats.defence.saturating_add(rallied).saturating_add(own)
+            };
+            let (hit, end) = blow(foe.low, foe.high, power, armour, flag(t.action == DEFEND), seed);
+            seed = end;
+            *hp = hp.saturating_sub(hit);
+            t.taken = hit;
+            if held { t.absorbed = hit; }
+        }
+    }
+
+    for ((m, t), &hp) in party.iter().zip(turns.iter_mut()).zip(hps.iter()) {
+        let f = &m.fighter;
+        // Recovery always exceeds the largest unpaid cost, a stamina potion's five.
+        let (_, stamina, mana) = rotations::costs(t.action, &UNLOCKED);
+        t.after = Carried {
+            hp,
+            stamina: refill(m.now.stamina, stamina, f.energy, f.stamina),
+            mana: refill(m.now.mana, mana, f.magic, f.mana),
+            threat: t.after.threat,
+            turn: m.now.turn.saturating_add(1),
+        };
+    }
+    Ok(Round { hp, kind, seed, turns })
+}
