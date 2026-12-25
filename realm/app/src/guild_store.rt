@@ -260,3 +260,35 @@ fn constructed(g: &Guild, players: u32, created: u64, now: u64) -> bool {
                 && (s.turns != 0 || s.goods != [0; 7])
         })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{decode, encode};
+    use crate::circle::Circle;
+    use guildhall::ledger::{Place, Stored};
+    use guildhall::{Act, Hall, LINES, Request};
+
+    #[test]
+    fn the_largest_file_fits() {
+        // Everybody leads a guild with the longest words and a full history and has asked all others.
+        let names: Vec<String> = (1..=64).map(|i| format!("LongestPlayerName{i:03}")).collect();
+        let group = Circle::fixture(&names.iter().map(String::as_str).collect::<Vec<_>>(), 0, Vec::new());
+        let now = group.created;
+        let mut hall = Hall::new(64, 7);
+        for actor in 1..=64 {
+            let name = format!("{actor:02}{}", "\u{754c}".repeat(30));
+            let tag = format!("{actor:02}{}", "\u{754c}".repeat(2));
+            hall.apply(actor, now, &Act::Found { name, tag, text:"\u{754c}".repeat(200) });
+        }
+        for g in &mut hall.guilds { g.log = vec![g.log[0].clone(); LINES]; }
+        for (guild, player) in (1..=64).flat_map(|guild| (1..=64).map(move |player| (guild, player))) {
+            if guild != player { hall.requests.push(Request { guild, player, created:now, state:0 }); }
+        }
+        let s = Stored { place:Place { revision:1, through:0 }, marks:vec![0; 64], hall };
+        let bytes = encode(&group, &s);
+        assert!((900_000..localsave::MAX_GUILD_LEN).contains(&bytes.len()));
+        let again = decode(&group, &bytes, now).unwrap();
+        assert!(again.hall == s.hall && encode(&group, &again) == bytes);
+        for cut in [4, 1000, bytes.len() - 1] { assert!(decode(&group, &bytes[..cut], now).is_err()); }
+    }
+}
