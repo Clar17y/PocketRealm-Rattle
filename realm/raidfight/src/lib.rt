@@ -159,7 +159,7 @@ pub struct Member {
 
 /// The last octal digit of an identity is the room generator's code, the next
 /// one tells equal enemies apart, and the rest is the round that summoned it.
-#[derive(Drop)]
+#[derive(Clone, Drop)]
 pub struct Foe {
     pub id: u32,
     pub hp: u32,
@@ -600,7 +600,7 @@ fn assault(
 ) -> Result<(), &'static str> {
     let hero = &m.fighter.stats;
     let swing = rule(action);
-    let score = shift(hero.accuracy, &[&m.active], "accuracy").saturating_add(swing.accuracy);
+    let score = shift(hero.accuracy, &[&m.active], "accuracy").saturating_add(swing.accuracy).max(1);
     let magic = swing.magic || hero.magical == 1;
     let everyone = sweeping(action);
     let aimed = if everyone { 0 } else { aim(foes, m.target) };
@@ -950,7 +950,7 @@ fn close(who: u32, m: &mut Member, t: &Turn, log: &mut Vec<Line>) {
     m.hp = hp;
 }
 
-// Taunts run out for the fallen too. Only the end of one lifts a negative threat to zero.
+// Taunts run out for those who fell in this room too. Only the end of one lifts a negative threat to zero.
 fn calm(m: &mut Member) {
     if m.taunt == 0 { return; }
     let half: u32 = if m.threat <= 0 { 0 } else if m.threat >= 4_294_967_295 { u32::MAX } else { m.threat as u32 };
@@ -1043,15 +1043,19 @@ pub fn admitted(m: &Member) -> bool {
         && -THREAT_LIMIT <= m.threat && m.threat <= THREAT_LIMIT
 }
 
-fn check(room: &Room, round: u32, foes: &[Foe], party: &[Member]) -> Result<(), &'static str> {
+fn admit(room: &Room, round: u32, foes: &[Foe], party: &mut [Member]) -> Result<(), &'static str> {
     if party.len() == 0 || party.len() > ROSTER || !standing(party) { return Err("invalid party"); }
     if foes.len() == 0 || foes.len() > 13 || round == 0 || round >= ROUNDS { return Err("invalid room"); }
-    for m in party {
+    for m in party.iter() {
         if !admitted(m) { return Err("invalid round position"); }
     }
     for foe in foes {
         let cap = known(room.theme, foe.id)?.cap;
         if foe.hp == 0 || foe.hp > cap || foe.phase < 1 || foe.phase > 3 { return Err("invalid enemy"); }
+    }
+    // Whoever is down before the first round has no threat that could change.
+    for m in party.iter_mut() {
+        if m.hp == 0 { m.taunt = 0; }
     }
     Ok(())
 }
@@ -1071,7 +1075,7 @@ fn store(foes: &mut [Foe], party: &mut [Member]) {
 pub fn advance(
     room: &Room, round: u32, foes: &mut Vec<Foe>, party: &mut [Member], seed: u32,
 ) -> Result<Report, &'static str> {
-    check(room, round, foes, party)?;
+    admit(room, round, foes, party)?;
     let mut report = Report { rounds: 1, seed, log: Vec::new() };
     resolve(room, round, foes, party, &mut report)?;
     store(foes, party);
@@ -1081,7 +1085,7 @@ pub fn advance(
 /// Resolve a room from its first round until one side is down, at most a
 /// hundred rounds. Fractions of pools and taunts last between these rounds.
 pub fn sweep(room: &Room, foes: &mut Vec<Foe>, party: &mut [Member], seed: u32) -> Result<Report, &'static str> {
-    check(room, 1, foes, party)?;
+    admit(room, 1, foes, party)?;
     let mut report = Report { rounds: 0, seed, log: Vec::new() };
     while report.rounds < PATIENCE && foes.len() > 0 && standing(party) {
         report.rounds += 1;
