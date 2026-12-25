@@ -735,7 +735,10 @@ def check_world():
                           "mini-reward", "mini-health", "wrong-scale", "wrong-weight", "lost-quantity-word",
                           "forget-level", "wrong-channel", "ignore-curse", "underpay-cache", "exclude-top-grade",
                           "one-byte-is-enough", "astral-counts-once", "refuse-one-hundred", "free-wrong-password",
-                          "share-of-mana", "rest-rounds-down"}
+                          "share-of-mana", "rest-rounds-down",
+                          "rotate-for-shift", "wrong-choice", "forget-oldest-word", "repeat-schedule-word",
+                          "wrong-round-constant", "forget-earlier-blocks", "low-byte-first", "skip-outer-hash",
+                          "sum-for-xor"}
             return goals, [] if name in no_example else goals
 
         verify("realm/" + target, target, faults, alternate, expected)
