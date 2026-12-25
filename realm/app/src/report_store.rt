@@ -173,6 +173,8 @@ impl Reports {
         if !r.fits() || r.duplicates.len() > DUPLICATES || r.duplicates.iter().any(|&n| n == 0 || n > written) { return Err("INVALID_FORM"); }
         let after = r.state;
         self.trim()?;
+        // A longer note never pushes its own report out.
+        if self.find(serial).is_none() { return Err("REPORTS_FULL"); }
         Ok((before, after))
     }
 

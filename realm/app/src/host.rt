@@ -722,7 +722,7 @@ mod tests {
             assert_eq!(calm.bosses.zone(), if boss { 3 } else { 0 });
             calm.camp.close();
             for stop in 1..=3 {
-                let mut cut = prepared("stop");
+                let mut cut = prepared("land-cut");
                 let land = cut.calendar.land.unwrap();
                 let before = if boss { cut.bosses.state.revision.to_le_bytes().to_vec() } else { cut.calendar.stable().unwrap().to_vec() };
                 let d = Decision { entry:entry(0, deed, at + 5), before };
