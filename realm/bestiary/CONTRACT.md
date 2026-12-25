@@ -16,6 +16,8 @@ Offer this knowledge in one function. Pages and rules that ask which creatures a
 
 Read all creatures [by zone and name](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/routes/bestiary.ts#L32-L44). The original's zones have [random identifiers](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/database/prisma/seed-data/ids.ts#L1-L20), so its order of zones differs with each installation. Use the order of the world map. Then put the [beaten creatures first](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/components/screens/Bestiary.tsx#L429-L435) and keep the order otherwise. The heading counts the beaten creatures and all of them.
 
+The original also counts the 32 creatures of the guild expeditions, which its seed [files under Forest Edge](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/database/prisma/seed-data/mobs.ts#L193-L231). Their weight of zero keeps them out of the [draws](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/utils/pickWeighted.ts#L5-L18), and no screen offers a fight with them. Count them all the same. The heading therefore ends at 139, and nobody completes it.
+
 A beaten creature shows its picture, name and victories and opens its page. An unbeaten one shows only "???", or "Locked" with the name of its tier while that tier is [closed](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/routes/bestiary.ts#L89-L98). A tier opens at 0, 25, 50 and 75 percent of the [explored turns](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/zoneExplorationService.ts#L3-L6) of its zone. The four tiers are called [Outskirts, Interior, Depths and Apex](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/shared/src/constants/gameConstants.ts#L845-L856).
 
 An unbeaten creature has no page. Its address answers like one that does not exist. The original hides its name and values only in the browser as soon as the tier is open. Here the server does not send them.
@@ -49,6 +51,8 @@ Each creature has a page of its own instead of a window above the list. The worl
 
 Pages always show the present numbers. The original lets the browser [keep an answer for five minutes](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/routes/bestiary.ts#L83).
 
+One sentence below the list stands for the 32 expedition creatures. The original shows 32 more tiles with "???" among those of Forest Edge.
+
 The Hunt page still lists the creatures of the present zone with level and base health before the first victory. There the player chooses an opponent, which no screen of the original offers.
 
 The descriptions of the creatures belong to a separate increment for all descriptions. This one decides when each part appears and shows the sentence that the original has for a creature without a description.
@@ -59,6 +63,6 @@ The tab for expeditions. The original [stores](https://github.com/Clar17y/Pocket
 
 ## Evidence
 
-Run the pinned route on the pinned creatures, items and drops with supplied victories, marks and exploration, and the pinned screen on its answer. Compare every creature on both sides of every limit, every tier around its opening, every variant and its texts, and the order of the list. Compare the served pages with the same screen.
+Run the pinned route on the pinned creatures, items and drops with supplied victories, marks and exploration, and the pinned screen on its answer. Compare every creature on both sides of every limit, every tier around its opening, every variant and its texts, the order of the list and the number in its heading. Compare the served pages with the same screen.
 
 Win real hunts over HTTP and see the entry grow. Check all zones, a group and a single campaign, restarts, phones, and that reading leaves every file as it was. Check that no page names an unbeaten creature or a hidden value. Prove the limits, sums and counts, and refuse one deliberate fault per rule. Say which behaviour only tests establish.
