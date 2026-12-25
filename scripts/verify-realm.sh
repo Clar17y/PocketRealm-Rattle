@@ -142,10 +142,10 @@ check_probe gifts gift_replay
 check_campaign gifts gift_restart
 check_probe mail mail_replay
 check_campaign mail mail_restart mail_stress
-check_probe standings rank_replay
-check_campaign standings arrival_compare rank_restart
 check_probe siteplay siteplay_replay
 check_campaign siteplay siteplay_restart
+check_probe standings rank_replay
+check_campaign standings arrival_compare rank_restart
 check_probe encounters encounter_replay
 for area in bossfight bossloot; do
     compare_probe encounters "$area" "${area}_replay"
