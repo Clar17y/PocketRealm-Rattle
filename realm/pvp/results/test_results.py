@@ -44,6 +44,19 @@ class Results(unittest.TestCase):
         self.assertEqual(report["stops"], 3 * report["decisions"] - report["scouts"])
         self.assertEqual(report["refusedStarts"], 5 * report["decisions"])
 
+    def test_the_report_gives_these_numbers(self):
+        text = (HERE / "REPORT.md").read_text(encoding="utf-8")
+        a, b = self.report("pvp_replay"), self.report("pvp_restart")
+        for words in (
+            f"{a['rows']:,} replies with {a['fights']:,} fights and {a['rounds']:,} rounds, and {len(a['negativeControls'])} altered",
+            f"{a['traded']} of these fights",
+            f"{a['challenges']:,} challenges, {a['scouts']} scoutings and {a['spars']} friendly fights, {a['ladders']} ladders",
+            f"{b['decisions']} decisions, {b['fights']} of them", f"{b['stops']} states between two files",
+            f"All {b['stops']} ended", f"{b['refusedStarts']} starts", f"{b['damaged']} altered folders", f"{b['conflicts']} cases, each of which",
+            f"{b['roomRounds']} rounds by hand",
+        ):
+            self.assertIn(words, text)
+
 
 if __name__ == "__main__":
     unittest.main()
