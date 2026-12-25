@@ -155,9 +155,9 @@ fn impossible_positions_are_refused() {
         let mut foes = vec![foe(0, 0).unwrap()];
         advance(&room, round, &mut foes, &mut [m], 1).is_ok()
     };
-    assert!(fine(member(125), 1) && fine(member(1028), super::ROUNDS - 1));
+    assert!(fine(member(125), 1) && fine(member(1037), super::ROUNDS - 1));
     assert!(!fine(member(125), 0) && !fine(member(125), super::ROUNDS));
-    assert!(!fine(member(0), 1) && !fine(member(1029), 1));
+    assert!(!fine(member(0), 1) && !fine(member(1038), 1));
     for broken in 0..9 {
         let mut m = member(125);
         match broken {

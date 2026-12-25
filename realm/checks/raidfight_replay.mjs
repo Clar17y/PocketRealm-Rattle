@@ -180,7 +180,7 @@ function company(size,foes,whole = false) {
   const members = Array.from({length:size},() => {
     const gear = one(kits), stamina = one([undefined,pick(40),pick(200),400]), mana = one([undefined,pick(40),pick(200),400]);
     return {gear,profile:one(profiles),levels:one(able(gear)),rotation:rotation(),stamina,mana,
-      hp:one([undefined,undefined,1+pick(60),1+pick(400),1028,often(40) ? 0 : 5]),turn:1+pick(60),
+      hp:one([undefined,undefined,1+pick(60),1+pick(400),1037,often(40) ? 0 : 5]),turn:1+pick(60),
       might:one([0,0,0.05,0.1,0.05+0.1]),guard:one([0,0,0.05,0.1,0.05+0.1]),
       threat:whole ? 0 : one([0,0,pick(4000)/2,pick(400)/2-150]),taunt:whole ? 0 : one([0,0,0,0,1,2]),
       target:one([NOBODY,one(foes).id,one(foes).id,9999]),ally:one([NOBODY,pick(size),pick(size)]),

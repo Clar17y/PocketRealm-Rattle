@@ -271,7 +271,7 @@ impl Mate {
     // Better equipment can lift somebody above the maxima of the sign-up, but
     // never above what a round accepts.
     fn valid(&self, members: u32) -> bool {
-        self.caps[0] > 0 && [self.caps, self.pools].iter().all(|p| p[0] <= 1_028 && p[1] <= 1_000 && p[2] <= 1_000)
+        self.caps[0] > 0 && [self.caps, self.pools].iter().all(|p| p[0] <= 900 + outfit::MAX_HEALTH && p[1] <= 1_000 && p[2] <= 1_000)
             && self.turn > 0 && self.turn < u32::MAX && self.ally <= members && self.threat.unsigned_abs() <= 1 << 32
             && self.room.0 <= self.total.0 && self.total.0 <= TOTAL && self.room.1.unsigned_abs() <= TOTAL
             && self.total.1.unsigned_abs() <= TOTAL && lasting(&self.active) && self.kit.as_ref().is_none_or(|k| k.valid())
@@ -767,7 +767,8 @@ mod tests {
             s.runs[1].foes.push(foe);
         });
         refuse("one person twice", |s| s.runs[1].party[1].actor = 4);
-        refuse("health", |s| s.runs[1].party[0].pools[0] = 1_029);
+        assert!(accepted(|s| s.runs[1].party[0].pools[0] = 1_037));
+        refuse("health", |s| s.runs[1].party[0].pools[0] = 1_038);
         refuse("ally of nobody", |s| s.runs[1].party[0].ally = 7);
         refuse("turn", |s| s.runs[1].party[0].turn = 0);
         refuse("room above total", |s| s.runs[1].party[0].room.0 = s.runs[1].party[0].total.0 + 1);

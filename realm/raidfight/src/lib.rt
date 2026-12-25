@@ -1036,9 +1036,10 @@ fn within(pool: F) -> bool {
     fp(0) <= pool && pool <= fp(1000)
 }
 
-/// Positions that a round accepts. A pool can start above a lowered maximum.
+/// Positions that a round accepts. A pool can start above a lowered maximum,
+/// but nobody has more health than 160 Vitality and the healthiest equipment give.
 pub fn admitted(m: &Member) -> bool {
-    m.hp <= 1028 && within(m.stamina) && within(m.mana)
+    m.hp <= 900 + outfit::MAX_HEALTH && within(m.stamina) && within(m.mana)
         && m.turn > 0 && m.turn < u32::MAX && m.taunt <= TAUNT_ROUNDS
         && -THREAT_LIMIT <= m.threat && m.threat <= THREAT_LIMIT
 }

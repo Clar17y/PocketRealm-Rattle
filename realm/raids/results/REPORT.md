@@ -21,8 +21,8 @@ The comparisons run the pinned TypeScript with its database, clock and random dr
 | Recorded check | Coverage |
 |---|---|
 | [Decisions and rooms](raid_replay.json) | 15,404 rows: launch, sign-up, commands, clocks, wipes, tokens, prices and layouts |
-| [Rounds](raidfight_replay.json) | 13,292 cases with 20,428 rounds, 49,249 members and 171,705 log lines |
-| [Changed answers](raidfight_replay.json) | 1,050 single changed words, all noticed |
+| [Rounds](raidfight_replay.json) | 13,160 cases with 20,294 rounds, 48,934 members and 170,304 log lines |
+| [Changed answers](raidfight_replay.json) | 1,149 single changed words, all noticed |
 | [Running game](raid_restart.json) | Pages, refusals and the shop over HTTP, 4 launches finished after an interruption, and 25 sets of damaged or foreign files, all refused |
 
 The rounds use all fifty actions, every kind of potion, every enemy pattern, summoned enemies, stacked effects, event rooms and rooms resolved at once, with characters of all levels.
