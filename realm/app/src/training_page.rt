@@ -127,6 +127,14 @@ mod tests {
             assert!(card.contains(&escape_html(m.name)) && card.contains(&format!("Level {}", m.level)));
             assert_eq!(card.contains("<select"), met.len() > 1);
         }
+        // A complete bestiary, one block for each of the nine zones and one for the practice fighter.
+        let mut all = g.clone();
+        for e in all.hunt.as_mut().unwrap().entries.iter_mut().chain(&mut all.world.as_mut().unwrap().entries) {
+            (e.seen, e.kills) = (0x7ff, [1; 11]);
+        }
+        let html = page(&all, "/training", at);
+        let count = |part: &str| html.matches(part).count() as u32;
+        assert_eq!([count(r#"<option value="10">"#), count(r#"<details class="hunt-loadout">"#)], [roster::MOB_COUNT, 10]);
         // A creature that was only met stays off the list, but a form can still name it.
         let mut lost = g.clone();
         let mob = beaten[0].0.id;

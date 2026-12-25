@@ -195,7 +195,7 @@ def home(binary, assets, raw):
             check("opens unchanged", save.read_bytes(), raw)
             ok(player.post("/play/travel", player.form(player.get("/map"), "/play/travel", destination=0)))
             check("no new record", save.read_bytes()[:4], raw[:4])
-            check("known from its journeys", len(opponents(player)) > 3, True)
+            check("known from its journeys", opponents(player), {0: [0], 4: [0]})
         return save.read_bytes()
 
 
@@ -208,7 +208,7 @@ def older(binary, assets, raw):
             report = player.get("/log").html
         words = save.read_bytes().split()
         # The character had no weapon levels yet, so their record joins.
-        check("records", (words[0], b"PR12" in words, b"PR6" in words), (b"PR55", True, True))
+        check("records", (words[0], b"PR13" in words, b"PR6" in words), (b"PR55", True, True))
         with player.serve(NOW + HOUR):
             check("report", player.get("/log").html, report)
         return save.read_bytes()

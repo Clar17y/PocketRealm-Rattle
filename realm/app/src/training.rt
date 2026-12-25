@@ -20,6 +20,8 @@ pub struct Training {
 }
 
 /// Whether the bestiary has this creature, and whether it has this variant.
+/// A saved fight is checked against the same marks. They only grow, so a
+/// stricter list for new fights has to leave that check alone.
 fn met(g: &Game, mob: u32, prefix: u32) -> (bool, bool) {
     let seen = badge_events::entry(g, mob as usize).map_or(0, |row| row.seen);
     (seen != 0, prefix == 0 || (prefix <= 10 && seen >> prefix & 1 != 0))

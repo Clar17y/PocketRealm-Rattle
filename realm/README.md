@@ -34,7 +34,7 @@ Take the trophies of a boss to [Vex](vex/README.md). He makes a shield from them
 
 **Existing adventurer** keeps the original campaign. On a new installation this is a synthetic adventurer in Millbrook who needs recovery. The original free-account grant of 86,400 displays as 64,800. Recovery costs 125 turns and restores 31 HP. Resting applies the same turn offer to all three pools and charges the largest actual cost. Refresh to see passive regeneration.
 
-The training roster contains a Forest Rat, a Forest Wolf and a Forest Spider. Choose an odd-round action and an even-round action. Expand individual rounds on the battle log page to see each side’s damage, healing and remaining resources. A simulation changes the last battle and cooldown. It leaves the adventurer’s own pools and turns untouched. The same opponent and recorded tape replay identically across a restart.
+At the **Training grounds** in a town you can [fight any creature you have beaten](siteplay/README.md#try-your-build-for-free) for free, with your own equipment and template. The practice fighter further down the page meets a Forest Rat, a Forest Wolf or a Forest Spider. Choose an odd-round action and an even-round action. Expand individual rounds on the battle log page to see each side’s damage, healing and remaining resources. A simulation changes the last battle and cooldown. It leaves the adventurer’s own pools and turns untouched. The same opponent and recorded tape replay identically across a restart.
 
 [Choose a free starter weapon](styles/README.md) on the Equipment page and equip it to train Melee, Ranged or Magic. [See why the same unarmed adventurer can earn different skill XP](styles/results/REPORT.md).
 
