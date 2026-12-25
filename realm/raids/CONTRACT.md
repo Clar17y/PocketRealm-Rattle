@@ -123,3 +123,12 @@ Two gaps in the pages are closed:
 - A running expedition shows the original's picture of its theme, and another one in the room of the final boss. Every enemy shows its picture. The original has none for Spiderling, Frenzied Wolf, Bandit Grunt and Thorn Vine, so these four have only a name.
 
 Check both page rules one unit on either side of each limit, for members who can sign up, have signed up and cannot, after a form, for ended fights and for older pages. Compare the names of the pictures with the original's own function for all 32 enemies and the eight places, and serve each of them.
+
+**25 December 2026, with the Arena and site fights**
+
+The [Arena](../pvp/CONTRACT.md) and the [fights in sites](../siteplay/CONTRACT.md) are part of the game now. This corrects what a running expedition refuses:
+
+- Somebody with an open fight in a site of the same zone meets the lock of that fight first, as in the original. The rooms of that site stay open, also during an expedition.
+- Without such a fight, a running expedition refuses every room of a site, at once and by hand. The original's server does not ask. Its page does, and for the whole guild as soon as an expedition recruits. Here the game refuses rooms to those who are on the running expedition and to nobody else.
+- A challenge or a scouting is refused before any other reason except the site fight. A friendly spar is not refused.
+- Of the token shop, only the Teleport Scroll and the Hearthstone are refused, as in the original. This replaces "a quest shop purchase" above. This version sells neither, so nothing in that shop is refused yet.
