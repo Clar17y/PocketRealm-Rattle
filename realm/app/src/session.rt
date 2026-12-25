@@ -46,13 +46,12 @@ struct Session {
 #[derive(Default)]
 struct Guard {
     sign_in: Window,
-    code: Window,
     recovery: Window,
     failures: Window,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Try { SignIn, Code, Recovery }
+pub enum Try { SignIn, Recovery }
 
 struct Member {
     invite: Option<String>,
@@ -132,7 +131,6 @@ impl Sessions {
         };
         let (window, limit): (&mut Window, Limit) = match kind {
             Try::SignIn => (&mut guard.sign_in, accounts::SIGN_IN),
-            Try::Code => (&mut guard.code, accounts::CODE),
             Try::Recovery => (&mut guard.recovery, accounts::RECOVERY),
         };
         let (next, allowed) = accounts::admit(*window, now, limit);
@@ -387,8 +385,6 @@ mod tests {
         assert_eq!(s.attempt(Some(1), Try::SignIn, 10), Ok(false));
         assert_eq!(s.attempt(Some(2), Try::SignIn, 10), Ok(true));
         assert_eq!(s.attempt(None, Try::SignIn, 10), Ok(true));
-        for _ in 0..5 { assert_eq!(s.attempt(Some(1), Try::Code, 10), Ok(true)); }
-        assert_eq!(s.attempt(Some(1), Try::Code, 10), Ok(false));
         for _ in 0..3 { assert_eq!(s.attempt(None, Try::Recovery, 10), Ok(true)); }
         assert_eq!(s.attempt(None, Try::Recovery, 10), Ok(false));
         assert_eq!(s.attempt(Some(1), Try::SignIn, 900_000), Ok(true));

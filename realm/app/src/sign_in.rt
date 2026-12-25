@@ -76,13 +76,16 @@ impl Desk {
         };
         let actor = find(group, &f.name);
         let refuse = |status: u16, message: &str| Ok(Answer::Page(status, account_page::door(kind, message, true, &f.name)));
-        let (attempt, busy) = match kind {
-            Door::SignIn => (Try::SignIn, "Too many login attempts, please try again later"),
-            Door::Register => (Try::Code, "Too many registration attempts, please try again later"),
-            Door::Forgot => (Try::Recovery, "Too many password reset requests, please try again later"),
-            Door::Reset => (Try::Code, "Too many password reset requests, please try again later"),
+        let limit = match kind {
+            Door::SignIn => Some((Try::SignIn, "Too many login attempts, please try again later")),
+            Door::Forgot => Some((Try::Recovery, "Too many password reset requests, please try again later")),
+            // Nobody can guess 256 random bits. A limit would only let a stranger
+            // keep the right code out. A wrong one costs a short comparison.
+            Door::Register | Door::Reset => None,
         };
-        if !self.sessions.attempt(actor, attempt, now)? { return refuse(429, busy); }
+        if let Some((attempt, busy)) = limit {
+            if !self.sessions.attempt(actor, attempt, now)? { return refuse(429, busy); }
+        }
         match kind {
             Door::SignIn => {
                 // A locked name gets its answer before the password is looked at.

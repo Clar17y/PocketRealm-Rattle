@@ -99,6 +99,18 @@ def account(client, path="/settings/account", status=200, **fields):
     return page, page.values(client.base+"/play/end-session", "session"), reply
 
 
+def wrong_codes(live, guess, message):
+    """Twenty guesses. None may cost a slow calculation or keep the right code out later."""
+    def work():
+        times = Path(f"/proc/{live.proc.pid}/stat").read_text().rsplit(")", 1)[1].split()[11:13]
+        return sum(map(int, times)) / os.sysconf("SC_CLK_TCK")
+
+    start = work()
+    for _ in range(20):
+        told(guess(token_hex(32)), 400, message)
+    require(work() < start + 1, "processor time of wrong codes")
+
+
 def registration(app):
     with fixture() as save:
         with server(app, save) as live:
@@ -114,12 +126,11 @@ def registration(app):
                 answers = {told(live.register(name, key), 400, NO_INVITE).replace(f'value="{name}"', "")
                            for name, key in ((A, "0"*64), (B, code), ("Nobody", code))}
                 require(len(answers) == 1, "one answer")
+                wrong_codes(live, lambda key: live.register(B, key), NO_INVITE)
                 for password, message in (("short", SHORT), ("a"*101, LONG), ("PASSWORD123", COMMON)):
                     told(live.register(A, code, password), 400, message)
                 told(live.submit("/register", name=A, code=code, password=party.PASSWORD, confirm="x"*12), 400, MISMATCH)
                 require(not stored(save), "no account yet")
-            # Five requests are used up now, so A has to wait. B was asked once.
-            told(live.register(A, code), 429, "Too many registration attempts, please try again later")
             file = member(save, B)
             good = file.read_bytes()
             file.write_bytes(b"invalid")
@@ -303,6 +314,7 @@ def recovery(app):
                 forgot(live, A)
                 second = issued(live)
                 told(reset(first, new), 400, NO_CODE)
+                wrong_codes(live, lambda key: reset(key, new), NO_CODE)
                 told(reset(second, "short"), 400, SHORT)
                 told(reset(second, new, new+"x"), 400, MISMATCH)
                 a.page(a.request("/"))
@@ -312,7 +324,6 @@ def recovery(app):
             b.page(b.request("/"))
             with party.guard(save):
                 told(reset(second, fresh()), 400, NO_CODE)
-                told(reset(second, fresh()), 429, "Too many password reset requests, please try again later")
                 told(live.submit("/login", name=A, password=party.PASSWORD), 401, WRONG)
                 play(live, A, new)
                 forgot(live, A)

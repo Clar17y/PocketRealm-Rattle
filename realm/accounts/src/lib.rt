@@ -78,7 +78,6 @@ pub struct Limit {
 }
 
 pub const SIGN_IN: Limit = Limit { most: 10, span: 900_000 };
-pub const CODE: Limit = Limit { most: 5, span: 900_000 };
 pub const RECOVERY: Limit = Limit { most: 3, span: 3_600_000 };
 const LOCK_SPAN: u64 = 900_000;
 

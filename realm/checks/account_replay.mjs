@@ -56,6 +56,8 @@ export async function corpus(options) {
     }
     marks.short = inputs.findIndex(r => r === 'PASSWORD\t'+hex('a'.repeat(8)+'x'));
 
+    // The game has no limit on codes. The original limits registrations by address.
+    assert.deepEqual([f.registrations.windowMs,f.registrations.max],[15*minute,5]);
     // The original supplies the options of its limiter. This is the plain
     // fixed window that they describe: it starts with its first request.
     const next = draws(36);
