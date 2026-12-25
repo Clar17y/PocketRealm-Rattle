@@ -85,14 +85,15 @@ pub fn settle(state: &State, group: &Circle, land: Option<World>, d: &Decision) 
     let mut s = Settling { mark, at:d.at, games:Vec::with_capacity(d.before.len()), next:state.clone(), changes:Vec::new() };
     s.next.revision = mark;
     s.next.updated = d.at;
-    // After a restart the record can lag behind by checks that drew nothing.
+    // Only a journey asks the land. After a restart its record can lag behind
+    // by checks that drew nothing.
     let land = match land {
-        Some(w) => {
+        Some(w) if matches!(d.what, Command::Find(..)) => {
             let settled = worldevents::settle(w, facts(state), d.at);
             if w.checked > d.at || settled.seed != w.seed { return Err("INVALID_STATE"); }
             Some(settled)
         }
-        None => None,
+        _ => None,
     };
     for (actor, bytes) in &d.before {
         let mut g = Game::decode(bytes, d.at)?;
@@ -427,7 +428,11 @@ impl Ledger {
                 self.delay = code;
                 Ok(Vec::new())
             }
-            other => other,
+            other => {
+                // Nothing waits any more, even if the clock is set back.
+                self.held = 0;
+                other
+            }
         }
     }
 
@@ -807,6 +812,33 @@ pub mod tests {
         }
         ledger.run(&mut camp.files(), Job::Round, later + MINUTE).unwrap();
         assert_eq!(ledger.state.open().unwrap().round, 1);
+        // The old notice does not come back with the old time.
+        assert!(!ledger.waits(due + 1));
+        camp.check(&ledger);
+        camp.close();
+    }
+
+    // The land has a check at the very moment of a round.
+    #[test]
+    fn a_round_does_not_ask_the_land() {
+        let (group, members, at) = hunters();
+        let mut camp = Camp::new("moment", &group, &members);
+        let mut ledger = camp.start(at).unwrap();
+        ledger.run(&mut camp.files(), Job::Spawn(WOLF, 2, 7), at).unwrap();
+        let (d, s) = ledger.prepare(&camp.files(), Command::Join(1, false), at).unwrap();
+        ledger.commit(&mut camp.files(), &d, s).unwrap();
+        // The boss no longer holds back the next event.
+        let now = ledger.state.open().unwrap().deadline() + 30 * MINUTE;
+        let w = World { checked:now - MINUTE, seed:1, events:[worldevents::NONE; 4] };
+        assert!(worldevents::settle(w, facts(&ledger.state), now).seed != w.seed);
+        let (_, alone) = ledger.prepare(&camp.files(), Command::Round, now).unwrap();
+        let mut files = camp.files();
+        files.land = Some(w);
+        let (_, same) = ledger.prepare(&files, Command::Round, now).unwrap();
+        assert!(same.next.encode(&group, None) == alone.next.encode(&group, None) && same.changes.len() == alone.changes.len());
+        for (a, b) in same.changes.iter().zip(&alone.changes) { assert!(a.actor == b.actor && a.bytes == b.bytes); }
+        ledger.run(&mut files, Job::Round, now).unwrap();
+        assert_eq!((ledger.state.open().unwrap().round, ledger.held), (1, 0));
         camp.check(&ledger);
         camp.close();
     }
