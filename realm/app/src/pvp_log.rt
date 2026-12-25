@@ -163,11 +163,11 @@ pub mod tests {
         let (sparred, receipt) = g.change(g.version, Action::Arena(1, Effect::Spar), NOW).unwrap();
         assert!(matches!(receipt, Receipt::Arena(None)));
         assert_eq!(sparred.pvp, Log::new());
-        assert_eq!(g.hero.turns - sparred.hero.turns, 200);
+        assert_eq!(g.view(NOW).unwrap().turns - sparred.view(NOW).unwrap().turns, 200);
         // Apart from revision and turns a spar leaves the campaign as it was.
         let mut same = sparred.clone();
         same.version = g.version;
-        same.hero.turns = g.hero.turns;
+        (same.hero.turns, same.hero.turn_at, same.hero.carry) = (g.hero.turns, g.hero.turn_at, g.hero.carry);
         assert_eq!(same.encode(), g.encode());
         let scouted = saved(g.change(g.version, Action::Arena(5, Effect::Scout), NOW).unwrap().0, NOW);
         assert!(text(&scouted).starts_with("PR31 5 1 0 0 PR14 "));
@@ -212,10 +212,13 @@ pub mod tests {
             (g.hero.turns, g.hero.turn_at, g.hero.hp, g.hero.hp_at, g.hero.stamina_at, g.hero.mana_at));
         assert_eq!(rack::worn(&next), rack::worn(&g));
         // A credited defence reaches the goals, also with earlier wins.
-        let won = saved(defend(&next, 6, share(true, 5, 5, true), at + 1).unwrap(), at + 1);
+        let mut past = next.clone();
+        past.pvp = Log { mark:5, count:5, wins:4, streak:4 };
+        past.version += 4;
+        let won = saved(defend(&past, 6, share(true, 5, 5, true), at + 1).unwrap(), at + 1);
         let at_of = |i: usize| won.badges.as_ref().unwrap().book.at[i];
         assert_eq!((at_of(8), at_of(9), at_of(11), at_of(12)), (at + 1, 0, at + 1, 0));
-        let skipped = saved(defend(&next, 6, share(true, 5, 5, false), at + 1).unwrap(), at + 1);
+        let skipped = saved(defend(&past, 6, share(true, 5, 5, false), at + 1).unwrap(), at + 1);
         assert!(skipped.badges.as_ref().unwrap().book.at.iter().all(|&t| t == 0));
     }
 
