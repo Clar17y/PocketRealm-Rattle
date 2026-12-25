@@ -50,10 +50,12 @@ shown filter kind old =
         (cond (eqb filter 0) true
             (cond (eqb filter 4) true (cond (eqb filter 3) false (eqb filter (kind + 1)))))
 
--- `newer` counts later messages of the same channel and kind.
-abbrev pub keep : ℕ → ℕ → Bool → Bool
-keep kind newer old =
-    cond (eqb kind 2) (cond old false (ltb newer 50)) (ltb newer 50)
+-- `newer` counts later messages of the same channel and kind, `deeds` later
+-- activity in every channel, because the townspeople look through 200.
+abbrev pub keep : ℕ → ℕ → ℕ → Bool → Bool
+keep kind newer deeds old =
+    cond (eqb kind 2) (cond old false (cond (ltb newer 50) true (ltb deeds 200)))
+        (ltb newer 50)
 
 -- World activity stands in the shelf and is never unread.
 abbrev pub unread : ℕ → ℕ → ℕ → ℕ → Bool
@@ -88,3 +90,27 @@ tell actor last now = cond (eqb actor 0) true (free last 60000 now)
 abbrev pub present : Bool → ℕ → ℕ → ℕ → Bool
 present online kind scope zone =
     cond online (cond (eqb kind 0) true (cond (eqb kind 1) (eqb scope zone) false)) false
+
+-- Crafts: 0 refining, 1 alchemy, 2 tanning, 3 weaving, 4 weaponsmithing,
+-- 5 armorsmithing, 6 leatherworking, 7 tailoring, 8 jewelcrafting.
+-- Roles: 1 smith, 2 artisan, 3 jeweller, 4 herbalist, 5 storekeeper,
+-- 6 captain of the guard, 7 quest board, 0 everybody who never reacts.
+abbrev pub craftsman : ℕ → ℕ
+craftsman craft =
+    cond (eqb craft 0) 1 (cond (eqb craft 1) 4 (cond (ltb craft 4) 2
+    (cond (ltb craft 6) 1 (cond (ltb craft 8) 2 (cond (eqb craft 8) 3 0)))))
+
+-- Events: 0 rare loot, 1 fine craft, 2 zone discovery, 3 achievement,
+-- 4 boss defeat. `own` says that the listener did it.
+abbrev pub concerns : ℕ → ℕ → ℕ → Bool → Bool
+concerns role event craft own =
+    cond (eqb event 0) (cond (eqb role 5) own false)
+    (cond (eqb event 1) (cond (eqb role 0) false (cond (eqb role (craftsman craft)) own false))
+    (cond (eqb event 2) (eqb role 6)
+    (cond (eqb event 3) (eqb role 7)
+    (cond (eqb event 4) (eqb role 6) false))))
+
+-- 0 look at the next activity, 1 mention this one, 2 give up. `looked`
+-- counts all that were passed, also those `said` before.
+abbrev pub mention : ℕ → Bool → Bool → ℕ
+mention looked said concerned = cond (ltb looked 200) (cond said 0 (cond concerned 1 0)) 2
