@@ -41,6 +41,7 @@ At step 6 the next accepted exploration is special, whatever its form asked for.
 * It costs 100 turns. A bank with fewer refuses it.
 * Nothing is drawn for the route. Exactly one ambush happens, at turn 50. There is no site, deposit, cache, regional event or random exit.
 * The enemy is a Field Mouse without a prefix in its normal role. None of this uses a random draw, so the fight starts with the character's current random state. In a wild region without a Field Mouse it is the first enemy of that region's list.
+* [World events](../worldevents/CONTRACT.md) change neither the route nor the enemy. The original [strengthens or weakens](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/exploration/explorationOutcome/ambush.ts) only the enemies of an ordinary exploration. It still lists the active events next to the guided fight. The native report names none, because none applied. The clock of the events runs on as with any other action.
 * Fight, wear, potions, loot, experience, records and quest progress follow the rules of any other ambush.
 * A win uses all 100 turns. A loss stops at turn 50, returns 50 turns and applies the ordinary flight or knockout.
 * The turns used count as exploration when the highest open tier was chosen. Reaching full exploration opens the remaining exits as usual.
@@ -80,7 +81,7 @@ Keep that. A hint appears on its page until the player presses "Got it". This st
 
 Loot that waits for a choice hides the hints in the original. The hint about loot overflow is part of that choice, so [its own switch](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/app/game/page.tsx#L320-L364) hides it too and no player ever sees it. The native game shows this one hint next to the pending loot in Storage, where the original meant it to be. The others wait until the loot is claimed, discarded or expired.
 
-Offer every hint whose page exists natively, with the original's text. A sentence about something the native page does not have is left out or names the native way. Areas that arrive later, such as guilds or the casino, add theirs to the same list.
+Offer every hint whose page exists natively, with the original's text. A sentence about something the native page does not have is left out or names the native way. The casino's hint appears in a town, where the original shows its table. The World Events page always shows the text of its hint, so it needs none. Areas that arrive later, such as guilds, add theirs to the end of the same list.
 
 ## What stays out
 
