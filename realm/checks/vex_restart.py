@@ -2,9 +2,9 @@
 
 Use BINARY ASSETS [--game PATH]. All games are synthetic, in private
 directories and on fixed clocks. Every price, effect, refusal and fight comes
-from the pinned original, through vex-world.mjs. The victories, trophies, gold
-and crafted pieces of the first story are supplied. The trophies of the second
-one are earned in a boss fight. Never print responses, sessions or save bytes.
+from the pinned original, through vex-world.mjs. Only the last story earns its
+trophies, in a boss fight. The others are supplied with victories, trophies,
+gold and crafted pieces. Never print responses, sessions or save bytes.
 """
 import argparse
 from collections import Counter
@@ -45,12 +45,14 @@ SHIELDS = BUCKLER, WAYFARER, SPIRITBOUND = 136, 137, 138
 BLADE, ROBES, GAUNTLETS = 33, 36, 16
 # The toughest monster at Forest Edge.
 BOAR = 10
+# Enough practice in the two crafts for every boss recipe.
+CRAFTS = [(4, 202500, 0, NOW, 44), (7, 202500, 0, NOW, 44)]
 TABS = {"": "", "/gear": "item", "/upgrades": "upgrade", "/tempering": "service", "/stones": "boss_stone"}
 STONE = {4: "Fangstone · +2 attack · +2 accuracy · +1 armor · +3 health",
          5: "Spiritstone · +3 magic power · +2 accuracy · +2 magic defense · +4 health"}
 # Where the oldest save version keeps what these stories supply or follow, by word.
 WORDS = dict(rev=0, turns=1, hp=5, stamina=7, mana=9, seed=20, gold=21, xp=22, points=23)
-MELEE = slice(63, 67)
+MELEE, MAGIC = slice(63, 67), slice(4, 8)
 # Forest Edge is fully explored after this many turns. The last quiet journey there showed the ways out.
 EXPLORED, LEG = 30_000, 2500
 LAST_LEG = [NOW, LEG, LEG, 4, EXPLORED-LEG, 0, 0, 0, 0, 100, 100, *[0]*12, 1, LEG, 5, 3, 1, 0, 0, 0, 0]
@@ -100,7 +102,7 @@ def threshold(level):
 
 class Member:
     """One character as this script expects it. Words that no trade touches stay as they are."""
-    def __init__(self, name, *, zone=1, level=1, melee=1, stats=(0,)*6, gold=0, seed=1, turns=1000, wins=(0, 0),
+    def __init__(self, name, *, zone=1, level=1, melee=1, magic=1, stats=(0,)*6, gold=0, seed=1, turns=1000, wins=(0, 0),
                  recipes=(), stock=((0, 0, 0),)*2, pieces=(), skills=()):
         self.parts = split(party.campaign(name))
         self.name = name
@@ -112,6 +114,9 @@ class Member:
             self.parts["PR11"] = [*stats, 0]
         if melee > 1:
             self.base[MELEE] = [threshold(melee), 0, NOW, melee-1]
+        if magic > 1:
+            self.parts["PR13"][MAGIC] = [threshold(magic), 0, NOW, magic-1]
+        self.levels = [melee, 1, magic]
         # The first save version knows only a town and the wild.
         self.base[17:19] = (1, 0) if zone else (0, 2)
         self.base[249:251] = EXPLORED, 3
@@ -414,31 +419,40 @@ def crafted(source, number, recipe, skill, rarity=1):
                          roll["bonusStats"], roll["code"])
 
 
-def fighting(source, m, mob):
-    """A seed with which this monster notices the stone and the shield."""
-    armed = [p for p in m.pieces if p.worn]
-    bare = [replace(p, bonus=None) for p in armed]
-    plain = [p for p in armed if p.kind != SPIRITBOUND]
-    ask = dict(profile=[0]*6, levels=[12, 1, 1], mob=mob, pools=[100, 100, 50])
+def hunt(source, m, mob, seed, pools, pieces):
+    """The original's hunt with these pieces and this character's levels."""
+    pieces = [vars(p) for p in pieces]
+    health = min(pools[0], 100 + source.ask("stats", pieces=pieces)["health"])
+    return source.ask("hunt", pieces=pieces, profile=[0]*6, levels=m.levels, mob=mob, seed=seed, pools=[health, *pools[1:]])
 
-    def fight(pieces, seed):
-        return source.ask("hunt", pieces=[vars(p) for p in pieces], seed=seed, **ask)
 
-    for seed in count(1):
-        if (seed * 1664525 + 1013904223) % 2**32 / 2**32 >= 100/156:
-            continue
-        result = fight(armed, seed)
-        if result["outcome"] == 1 and len(result["rounds"]) > 3 and all(fight(p, seed)["rounds"] != result["rounds"] for p in (bare, plain)):
-            return seed
+def decided(source, m, mob, seed, pools):
+    """The fight, if this character wins it and each of Vex's goods in it changes some blow."""
+    def blows(fight):
+        return [row[:2] for row in fight["rounds"]]
+
+    worn = [p for p in m.pieces if p.worn]
+    fight = hunt(source, m, mob, seed, pools, worn)
+    without = [[replace(q, bonus=None) if q is p else q for q in worn] for p in worn if p.stone == 1]
+    without += [[q for q in worn if q is not p] for p in worn if p.kind in (WAYFARER, SPIRITBOUND)]
+    if fight["outcome"] == 1 and len(fight["rounds"]) > 3 and all(
+            blows(hunt(source, m, mob, seed, pools, pieces)) != blows(fight) for pieces in without):
+        return fight
+    return None
+
+
+def fighting(source, m, mob, pools):
+    """The first seed of such a fight against an ordinary monster."""
+    return next(seed for seed in range(1, 10_000)
+                if (seed * 1664525 + 1013904223) % 2**32 / 2**32 < 100/156 and decided(source, m, mob, seed, pools))
 
 
 def counter(app, source, report):
     """Three members visit Vex. One of them takes every offer."""
     blade, robes, spare = crafted(source, 2, 187, 45), crafted(source, 3, 190, 45, 2), crafted(source, 4, 190, 45, 2)
     drops = Piece(key(GAUNTLETS, 3), GAUNTLETS, 100, 10_000, 3, copies=2)
-    trades = [(4, 202500, 0, NOW, 44), (7, 202500, 0, NOW, 44)]
     members = [
-        Member("Alder", level=12, melee=12, gold=20_000, wins=(4, 3), recipes=(33, 34, 35, 36), skills=trades,
+        Member("Alder", level=12, melee=12, gold=20_000, wins=(4, 3), recipes=(33, 34, 35, 36), skills=CRAFTS,
                stock=((9, 4, 3), (1, 11, 0)), pieces=(blade, robes, spare, drops)),
         Member("Briar", gold=5000, wins=(1, 0), stock=((4, 0, 0), (0, 0, 0)), pieces=(replace(drops, copies=23),)),
         Member("Cedar", gold=749, wins=(5, 0), stock=((0, 20, 0), (0, 0, 0))),
@@ -477,9 +491,10 @@ def counter(app, source, report):
             t.wear(0, gloves)
             t.trade(0, 0, refused="INSUFFICIENT_ITEMS")
             pages(t, damage)
+            pools = energy(t, 0)
         rich = alder.encode()
         # The game has written everything but this seed.
-        alder.base[WORDS["seed"]] = fighting(source, alder, BOAR)
+        alder.base[WORDS["seed"]] = fighting(source, alder, BOAR, pools)
         t.path(0).write_bytes(alder.encode())
         with t.at(NOW + 2*MINUTE):
             battle(t, 0, BOAR)
@@ -490,6 +505,27 @@ def counter(app, source, report):
             with clock(NOW + 3*MINUTE):
                 party.refused(app, t.save, ("party",))
             report["damaged"] += 1
+        return t.files()
+
+
+def spirits(app, source, report):
+    """A mage has a Spiritstone set in a staff and another one in robes, and hunts with both."""
+    staff, robes = crafted(source, 2, 189, 45), crafted(source, 3, 190, 45)
+    mage = Member("Alder", level=16, magic=16, gold=7000, wins=(0, 2), recipes=(35, 36), skills=CRAFTS,
+                  stock=((0, 0, 0), (3, 4, 1)), pieces=(staff, robes))
+    members = [mage, *map(Member, NAMES[1:])]
+    t = Table(app, source, members, {GROUP: party.world(names=NAMES), SHARED: shared(members, (800, 0, 0))}, report)
+    with root(t.files()) as t.save:
+        with t.at(NOW):
+            for piece in (staff, robes):
+                t.trade(0, 5, piece.id)
+                t.wear(0, piece)
+            t.trade(0, 5, staff.id, refused="AUGMENT_ALREADY_APPLIED")
+            pools = energy(t, 0)
+        mage.base[WORDS["seed"]] = fighting(source, mage, BOAR, pools)
+        t.path(0).write_bytes(mage.encode())
+        with t.at(NOW):
+            battle(t, 0, BOAR)
         return t.files()
 
 
@@ -581,13 +617,18 @@ def pages(t, damage):
             require(all(t.names[actor-1] in body for (_, actor, _), (_, _, body) in zip(board["rows"], shown)), "ranked names")
 
 
+def energy(t, i):
+    """Health, stamina and mana of a character at this moment."""
+    client = t.client(i)
+    return [client.api("hp")["currentHp"], *(client.api("resources")[k]["current"] for k in ("stamina", "mana"))]
+
+
 def battle(t, i, mob):
     """Hunt with everything that is on. The original fights the same fight."""
     m, client = t.members[i], t.client(i)
     worn = [p for p in m.pieces if p.worn]
-    pools = [client.api("hp")["currentHp"], *(client.api("resources")[k]["current"] for k in ("stamina", "mana"))]
-    fight = t.source.ask("hunt", pieces=[vars(p) for p in worn], profile=[0]*6, levels=[12, 1, 1], mob=mob,
-                         seed=m.base[WORDS["seed"]], pools=pools)
+    fight = decided(t.source, m, mob, m.base[WORDS["seed"]], energy(t, i))
+    require(fight, "Vex's goods matter")
     worth = t.source.ask("stats", pieces=[vars(p) for p in worn])
     check("largest health", client.api("hp")["maxHp"], 100 + worth["health"])
     for p, current in zip(worn, fight["wear"]):
@@ -794,7 +835,7 @@ def run(app, game):
     report = Counter()
     report["refused"] = Counter()
     digest = sha256()
-    for story in (alone, counter, evening):
+    for story in (alone, counter, spirits, evening):
         for name, raw in sorted(story(app, source, report).items()):
             digest.update(name.encode() + pack("<I", len(raw)) + raw)
     return dict(report, revision=PIN, source_sha256=source.source, saves_sha256=digest.hexdigest(), http=True)
