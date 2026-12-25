@@ -1,6 +1,8 @@
 # PocketRealm in Rattle
 
-**[Play the native game](realm/README.md)** · [What runs in Rattle today](realm/PROGRESS.md) · [Measurements and limitations](realm/results/REPORT.md) · [Application source](realm/app/src/main.rt)
+**[What the whole port has shown so far](findings/README.md).** One report across all releases: what is proved, what is only tested, what was found in the original, what it cost and what is still missing.
+
+**[Play the native game](realm/README.md)** · [What runs in Rattle today](realm/PROGRESS.md) · [The first playable release](realm/results/REPORT.md) · [Application source](realm/app/src/main.rt)
 
 **[Play with a friend on one computer](realm/friends/README.md).** Join separate campaigns with private invitations. Find another player, send a request, and see the shared friendship after restarting. [What the isolation tests found](realm/friends/results/REPORT.md). Then [send a friend a letter](realm/mail/README.md) for 25 gold. You can also [compare your ranks](realm/standings/README.md).
 

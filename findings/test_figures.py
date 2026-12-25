@@ -58,6 +58,30 @@ class Report(unittest.TestCase):
         tests = [row["native_tests"] for row in self.data["rows"]]
         self.assertEqual(len(set(tests)), len(tests), "two releases share a test count, so their order is unknown")
 
+    def test_figures_taken_from_other_pages_are_still_there(self):
+        # These pages have their own checks. The report repeats only these phrases from them.
+        cited = {
+            "evidence/README.md": ["Rattle had a lower median than numeric Node in 56", "lower median than Rattle in 39"],
+            "synthesis/RESULTS.md": [
+                "| Warm computation | Numeric Node | 14 | 14 | 0 |",
+                "| Warm computation | Rust | 2 | 26 | 0 |",
+            ],
+            "turnbridge/results/REPORT.md": ["0.449 ms with the original calculator and 29.910 ms"],
+            "proofbatch/README.md": ["from 368 to 133 seconds"],
+            "realm/PROGRESS.md": ["20 of the 27 areas"],
+            "README.md": ["all 278 method and path pairs", "recorded bootstrap took 3 h 24 min"],
+            "boss/results/REPORT.md": ["183"],
+        }
+        for name, phrases in cited.items():
+            text = (figures.ROOT / name).read_text(encoding="utf-8")
+            for phrase in phrases:
+                self.assertIn(phrase, text, name)
+
+    def test_the_stated_number_of_findings_is_the_number_listed(self):
+        rows = re.findall(r"^\| \d+ \|", (HERE / "ORIGINAL.md").read_text(encoding="utf-8"), re.M)
+        report = (HERE / "README.md").read_text(encoding="utf-8")
+        self.assertIn(f"lists {len(rows)} findings", report)
+
     def test_links_lead_somewhere(self):
         for page in PAGES:
             for target, _ in LINK.findall(page.read_text(encoding="utf-8")):
@@ -68,7 +92,7 @@ class Report(unittest.TestCase):
     def test_nothing_private_is_published(self):
         for page in PAGES + [HERE / "figures.py", HERE / "figures.json"]:
             text = page.read_bytes().decode("utf-8")
-            self.assertNotRegex(text, r"[A-Za-z]:[\\/]|/home/|/Users/|\r", page.name)
+            self.assertNotRegex(text, r"\b[A-Za-z]:[\\/](?!/)|/home/|/Users/|\r", page.name)
 
 
 if __name__ == "__main__":
