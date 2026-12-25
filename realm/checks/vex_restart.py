@@ -2,9 +2,9 @@
 
 Use BINARY ASSETS [--game PATH]. All games are synthetic, in private
 directories and on fixed clocks. Every price, effect, refusal and fight comes
-from the pinned original, through vex-world.mjs. Only the last story earns its
-trophies, in a boss fight. The others are supplied with victories, trophies,
-gold and crafted pieces. Never print responses, sessions or save bytes.
+from the pinned original, through vex-world.mjs. The last two stories earn
+their trophies, each from its own boss. The others are supplied with victories,
+trophies, gold and crafted pieces. Never print responses, sessions or save bytes.
 """
 import argparse
 from collections import Counter
@@ -16,6 +16,7 @@ from html import unescape
 from itertools import count
 import json
 from pathlib import Path
+from random import Random
 import re
 from struct import pack, unpack_from
 import subprocess
@@ -27,6 +28,8 @@ from artisan_restart import PIN, ledger
 from compare import ROOT, canonical, check, request
 import arrival_restart as named
 from boss_restart import clock, root
+from boss_saves import EXPLORED, LAST_LEG, MINUTE, TROPHIES, WALKS, threshold
+from boss_stress import Aim, attempt, dying
 import friend_restart as party
 from friend_restart import NOW, expect, guard, require
 from mail_restart import verify
@@ -39,8 +42,6 @@ TRADE, EQUIP, REMOVE = "/play/trade", "/play/equip", "/play/unequip"
 SELL, DISCARD = "/play/sell-gear", "/play/discard"
 GROUP, SHARED = "realm.save", "encounters.save"
 NAMES = ("Alder", "Briar", "Cedar")
-TROPHIES = (BASE + 281, BASE + 282)
-MINUTE = 60_000
 SHIELDS = BUCKLER, WAYFARER, SPIRITBOUND = 136, 137, 138
 BLADE, ROBES, GAUNTLETS = 33, 36, 16
 # The toughest monster at Forest Edge.
@@ -53,9 +54,6 @@ STONE = {4: "Fangstone · +2 attack · +2 accuracy · +1 armor · +3 health",
 # Where the oldest save version keeps what these stories supply or follow, by word.
 WORDS = dict(rev=0, turns=1, hp=5, stamina=7, mana=9, seed=20, gold=21, xp=22, points=23)
 MELEE, MAGIC = slice(63, 67), slice(4, 8)
-# Forest Edge is fully explored after this many turns. The last quiet journey there showed the ways out.
-EXPLORED, LEG = 30_000, 2500
-LAST_LEG = [NOW, LEG, LEG, 4, EXPLORED-LEG, 0, 0, 0, 0, 100, 100, *[0]*12, 1, LEG, 5, 3, 1, 0, 0, 0, 0]
 
 
 class Original:
@@ -96,10 +94,6 @@ class Piece:
         return (*head, 2 + self.worn, self.code) if self.code else (*head, int(self.worn))
 
 
-def threshold(level):
-    return min(10*level, 100) * level**2
-
-
 class Member:
     """One character as this script expects it. Words that no trade touches stay as they are."""
     def __init__(self, name, *, zone=1, level=1, melee=1, magic=1, stats=(0,)*6, gold=0, seed=1, turns=1000, wins=(0, 0),
@@ -121,9 +115,7 @@ class Member:
         self.base[17:19] = (1, 0) if zone else (0, 2)
         self.base[249:251] = EXPLORED, 3
         self.base[-1:] = LAST_LEG
-        # The zone, the way back (11 is none), home and the known zones.
-        way = {0: (0, 11, 0, 15), 1: (1, 0, 0, 15), 2: (2, 1, 0, 15)}[zone]
-        self.parts["PR9"] = words(prefix(*way))
+        self.parts["PR9"] = words(prefix(*WALKS[zone]))
         if skills:
             self.parts["PR18"] = words(ledger(skills))
         self.stock = [list(row) for row in stock]
@@ -749,25 +741,77 @@ def damaged(rich, shield):
         yield edit("PR12", pieces.index(shield) + 2, maximum)
 
 
-def evening(app, source, report):
-    """A boss comes by itself. Three hunters bring it down, and Vex takes the first trophies."""
-    def hunters():
-        people = []
-        for name in NAMES:
-            m = Member(name, zone=2, level=45, melee=45, stats=(15, 15, 15, 0, 0, 4), gold=3000, turns=9000)
-            sword, full, top, _ = starter(0, 2, 1)
-            m.pieces.append(Piece(sword, 41, top, full, worn=True))
-            m.next = 3
-            m.project()
-            people.append(m)
-        return people
+def killed(app, source, report):
+    """Kill the game at any moment of one trade. It happened or it did not, and an answer is a promise."""
+    drops = Piece(key(GAUNTLETS, 3), GAUNTLETS, 100, 10_000, 3, copies=2)
+    members = [Member(NAMES[0], gold=1000, wins=(1, 0), stock=((2, 0, 0), (0, 0, 0)), pieces=(drops,)), *map(Member, NAMES[1:])]
+    t = Table(app, source, members, {GROUP: party.world(names=NAMES), SHARED: shared(members, (800, 0, 0))}, report)
+    trader, before = members[0], t.files()
+    form = dict(offer=2, item=drops.id)
+    trader.trade(source.ask("buy", **form, **trader.world()), 2, drops.id, NOW)
+    trader.project()
+    after, aim = t.files(), Aim(Random(1))
+    form["rev"] = trader.rev - 1
+    while aim.missing():
+        with root(before) as t.save, clock(NOW):
+            with party.server(app, t.save, ("party",), t.names) as live:
+                client = live.login(trader.name, form["rev"])
+                with dying(live.proc, aim.delay()):
+                    reply = attempt(client, form, path=TRADE)
+            unfinished = list(t.save.parent.glob(".realm.save.tmp.*"))
+            done = t.path(0).read_bytes() == trader.encode()
+            require(done or not reply, "an answer is a promise")
+            require(len(unfinished) <= (not done), "one unfinished file beside the old one")
+            aim.saw("after" if done else "between" if unfinished else "before")
+            # The same form pays now, unless it has paid already.
+            with party.server(app, t.save, ("party",), t.names) as live:
+                client = live.login(trader.name, form["rev"] + done)
+                expect(client.request(TRADE, client.fields(**form)), *((409, "STALE_FORM") if done else (200,)))
+            for path in unfinished:
+                path.unlink()
+            verify(t.save, after)
+    report["kills"] = aim.hits
+    return after
 
-    for minute in count(1):
-        members = hunters()
-        t = Table(app, source, members, {GROUP: party.world(names=NAMES)}, report)
-        with root(t.files()) as t.save:
-            if arrives(t, NOW + minute*MINUTE):
-                return hunted(t)
+
+def evening(app, source, report):
+    """Vex takes the first fangs of three hunters."""
+    def hunter(name):
+        sword, full, top, _ = starter(0, 2, 1)
+        return Member(name, zone=2, level=45, melee=45, stats=(15, 15, 15, 0, 0, 4), gold=3000, turns=9000,
+                      pieces=(Piece(sword, 41, top, full, worn=True),))
+
+    with hunted(app, source, report, 0, hunter) as t:
+        # One hunter found enough for a shield. Another makes the first shield stronger.
+        with t.at(t.now + MINUTE):
+            t.wear(0, t.trade(0, 0))
+            buckler = t.members[1].pieces[0]
+            t.trade(1, 2, buckler.id)
+            require((buckler.current, buckler.maximum, buckler.worn) == (4800, 48, True), "a stronger buckler")
+        with t.at(t.now + MINUTE):
+            for i in range(3):
+                t.look(i)
+        return t.files()
+
+
+def grove(app, source, report):
+    """Vex takes the first essences of three hunters. This boss heals, so they need more strength and forged swords."""
+    sword = replace(crafted(source, 2, 119, 45), worn=True)
+
+    def hunter(name):
+        return Member(name, zone=4, level=99, melee=99, stats=(20, 60, 20, 0, 0, 3), gold=3000, turns=9000, skills=CRAFTS,
+                      pieces=(replace(sword),))
+
+    with hunted(app, source, report, 1, hunter) as t:
+        with t.at(t.now + MINUTE):
+            blade = t.members[0].pieces[1]
+            require((blade.current, blade.maximum) == (15_400, 154), "the sword of that fight")
+            t.trade(0, 3, blade.id)
+            require((blade.current, blade.maximum, blade.worn) == (16_800, 168, True), "a stronger sword")
+        with t.at(t.now + MINUTE):
+            for i in range(3):
+                t.look(i)
+        return t.files()
 
 
 def follow(t):
@@ -798,7 +842,19 @@ def arrives(t, now):
         return SHARED in t.other and "/play/boss-join" in t.board(0, "/bosses")
 
 
-def hunted(t):
+@contextmanager
+def hunted(app, source, report, boss, hunter):
+    """A boss comes by itself, and three hunters bring it down. Their party can then go to Vex."""
+    for minute in count(1):
+        t = Table(app, source, [*map(hunter, NAMES)], {GROUP: party.world(names=NAMES)}, report)
+        with root(t.files()) as t.save:
+            if arrives(t, NOW + minute*MINUTE):
+                fought(t, boss)
+                yield t
+                return
+
+
+def fought(t, boss):
     with later(t, t.now):
         for i in range(3):
             client = t.client(i)
@@ -806,32 +862,21 @@ def hunted(t):
             fields = dict(re.findall(r'name="(rev|fight|row)" value="(\d+)"', form))
             expect(client.request("/play/boss-join", dict(client.fields(), **fields, auto=1)), 200)
             follow(t)
-    t.report["rounds"] = 0
-    now = t.now + 15*MINUTE
-    while not any(m.wins[0] for m in t.members):
-        require(t.report["rounds"] < 60, "a boss that three hunters can beat")
+    rounds, now = 0, t.now + 15*MINUTE
+    while not any(m.wins[boss] for m in t.members):
+        require(rounds < 60, "a boss that three hunters can beat")
         with later(t, now):
-            t.report["rounds"] += 1
+            rounds += 1
         now += 5*MINUTE
     with later(t, now):
-        won = [m.stock[0][0] for m in t.members]
+        won = [m.stock[boss][0] for m in t.members]
         require(all(2 <= n <= 4 for n in won), "trophies of one victory")
-        t.report["earned"] = won
+        t.report["bosses"].append(dict(rounds=rounds, trophies=won))
         size = 13 + sum(1 + len(name) for name in NAMES) + 17
         damage = [unpack_from("<Q", t.other[SHARED], size + 20*i + 12)[0] for i in range(3)]
         pages(t, damage)
         for i in range(3):
             t.look(i)
-    # One hunter found enough for a shield. Another makes the first shield stronger.
-    with t.at(now + MINUTE):
-        t.wear(0, t.trade(0, 0))
-        buckler = t.members[1].pieces[0]
-        t.trade(1, 2, buckler.id)
-        require((buckler.current, buckler.maximum, buckler.worn) == (4800, 48, True), "a stronger buckler")
-    with t.at(now + 2*MINUTE):
-        for i in range(3):
-            t.look(i)
-    return t.files()
 
 
 def alone(app, source, report):
@@ -853,9 +898,9 @@ def alone(app, source, report):
 def run(app, game):
     source = Original(game)
     report = Counter()
-    report["refused"] = Counter()
+    report["refused"], report["bosses"] = Counter(), []
     digest = sha256()
-    for story in (alone, counter, spirits, gambled, evening):
+    for story in (alone, counter, spirits, gambled, killed, evening, grove):
         for name, raw in sorted(story(app, source, report).items()):
             digest.update(name.encode() + pack("<I", len(raw)) + raw)
     return dict(report, revision=PIN, source_sha256=source.source, saves_sha256=digest.hexdigest(), http=True)

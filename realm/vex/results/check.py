@@ -1,34 +1,102 @@
-"""Check the recorded trades with Vex, the boss pages and the damage ranking."""
+"""Check recorded trades with Vex, boss pages, private games and timings."""
 from hashlib import sha256
 import json
 from pathlib import Path
 import sys
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parents[2]))
-from realm.field.results.check import read, require
-from realm.results.recorded import check_table
+REALM = HERE.parents[1]
+sys.path[:0] = [str(REALM / "checks"), str(REALM.parent)]
+import vex_bench as bench
+# The accounts and the casino were joined first. All of them are measured as one game.
+from realm.accounts.results.check import SOURCES as PRIOR, figures
+from realm.arrival.results.check import LIBRARY
+from realm.field.results.check import digest, positive, read, require
+from realm.results import recorded
+from realm.wilds.results.check import exact
 
-# Fingerprints of whole results.
+PROBES = ("vex_replay", "vex_forge", "reward_replay", "bossfight_replay")
+# The equipment comparison asks the same probe as the trades.
+SECOND = "vex_outfit"
+GAMES = ("vex_restart",)
+CONTRACT = "7502c5b456b02f200d21f1dfb7631640d0d16615"
+ADDED = (
+    *(f"realm/vex/{path}" for path in
+      (*LIBRARY, "src/bosses.rt", "src/offers.rt", "probe/BUILD.bazel", "probe/src/main.rt")),
+    *(f"realm/{area}/src/vex_tests.rt" for area in ("outfit", "styles")),
+    *(f"realm/app/src/{name}.rt" for name in ("boss_guide", "trades", "vex_page")),
+    *(f"realm/checks/{name}" for name in ("vex-reference.mjs", "vex-world.mjs", "vex_forge.mjs", "vex_outfit.mjs",
+                                         "vex_replay.mjs", "vex_bench.py", "vex_restart.py")),
+)
+SOURCES = (*PRIOR, *ADDED)
+MODES = {"page": "Vex's six offers", "guide": "Boss pages", "ranking": "Boss Damage ranking", "trade": "Trade",
+         "start": "Start after the trades"}
+
+
+def validate(run):
+    require(isinstance(run, dict) and set(run) == {"binary_sha256", "repeats", "blades", "sizes"}
+            and digest(run["binary_sha256"]), "run shape or binary")
+    exact([run["repeats"], run["blades"]], [bench.REPEATS, bench.BLADES], "workload")
+    require(isinstance(run["sizes"], list) and len(run["sizes"]) == len(bench.SIZES), "group sizes")
+    for size, n in zip(run["sizes"], bench.SIZES):
+        require(isinstance(size, dict) and set(size) == {"members", "saves_sha256", "counts", "samples_ns"}
+                and digest(size["saves_sha256"]), "size shape")
+        # In each repeat every member opens the three pages and trades once. The game starts again once.
+        counts = dict.fromkeys(MODES, bench.REPEATS * n) | dict(start=bench.REPEATS)
+        exact([size["members"], size["counts"]], [n, counts], "sample counts")
+        require(isinstance(size["samples_ns"], dict) and set(size["samples_ns"]) == set(MODES), "samples")
+        for mode, times in size["samples_ns"].items():
+            require(isinstance(times, list) and len(times) == counts[mode]
+                    and all(positive(time) and time < 2**63 for time in times), mode)
+    return run["binary_sha256"], [size["saves_sha256"] for size in run["sizes"]]
+
+
+def table(first, repeat):
+    require(validate(first) == validate(repeat), "different binary or saves on repeat")
+    require(all(a["samples_ns"][mode] != b["samples_ns"][mode]
+                for a, b in zip(first["sizes"], repeat["sizes"]) for mode in MODES), "duplicate timings")
+    return [*recorded.HEADING, *(
+        recorded.row(f"{label}, {a['members']} members", a["samples_ns"][mode], b["samples_ns"][mode])
+        for mode, label in MODES.items() for a, b in zip(first["sizes"], repeat["sizes"]))]
+
+
+def verify_build(build, verify_sources=False):
+    require(isinstance(build, dict) and isinstance(build.get("observations"), dict), "build record")
+    # The shared check wants a probe of its own for each comparison.
+    rest = dict(build["observations"])
+    second = rest.pop(SECOND, None)
+    # The areas released together add their files to the same record, so it may hold more than these.
+    recorded.verify_build(dict(build, observations=rest), verify_sources, None, SOURCES, PROBES, GAMES, separate=True)
+    require(isinstance(second, dict) and set(second) == {"binary_sha256", "result_sha256"}
+            and second["binary_sha256"] == build["probe_sha256"]["vex_replay"] and digest(second["result_sha256"]), SECOND)
+    if "contract_commit" in build:
+        exact(build["contract_commit"], CONTRACT, "trade contract")
+
+
+# Fingerprints of whole results, independent of the capture hashes in the build record.
 EXPECTED = {
     "vex_replay": "7a3aba5d2dd363449f5952907dcd37f84088e71c3280b222ab773261797830a5",
     "vex_outfit": "3495256dd995fcb8ad39d5b776142f78381814d0f66201ba29a2c22fbeabaf75",
     "vex_forge": "ac2a4aea19f6e299ac5b9e6e2a9451b8898b7ea4a09b0c580a68fa89fc10f65d",
     "reward_replay": "c78ccec63e9ad86e4da5d788fd9b2e3c71fb2c4b9023b78845daeaeb661049ac",
     "bossfight_replay": "43e419498472dfe15101ccf622b7beeef035336288bcf78ca46b7edbba17bd85",
-    "vex_restart": "1c8747f5cd68bee40e77e58180ce4adf57ec1301ca3e87a2ed446bf52d47c672",
-    "arrival_compare": "a4a75c421edf947c31fdb3e3df27d455d1a704f55a6f86083c4aea9a51b9674a",
+    "vex_restart": "0a744378de3ad1312892dcff45c60145abc6a19af48c0efb1911c7b0444c8bd4",
 }
+
+
+def fingerprint(data):
+    return sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
 
 def evidence(name, data):
     require(name in EXPECTED, "unknown observation")
-    require(sha256(json.dumps(data, sort_keys=True).encode()).hexdigest() == EXPECTED[name], name)
+    require(fingerprint(data) == EXPECTED[name], name)
 
 
 def coverage_table():
-    rules, worn, forge, health, rounds, play, start = (read(name, HERE) for name in EXPECTED)
+    rules, worn, forge, health, rounds, played = (read(name, HERE) for name in EXPECTED)
     kinds, effects, pieces, attempts = rules["counts"], rules["effects"], worn["counts"], forge["counts"]
+    wolf, spirit = played["bosses"]
     return [
         "| Recorded check | Coverage |",
         "|---|---|",
@@ -47,24 +115,35 @@ def coverage_table():
         "health from equipment |",
         f"| [Boss rounds](bossfight_replay.json) | {rounds['rows']} rounds with {rounds['members']:,} turns of members, "
         "who have up to 1,037 health |",
-        f"| [Private games](vex_restart.json) | {play['trades']} trades, {sum(play['refused'].values())} refusals for "
-        f"{len(play['refused'])} reasons, {play['lost_pairs']} failed upgrade that takes two shields, {play['fights']} hunts, "
-        f"{play['starts']} starts and {play['pages']} pages |",
-        f"| [Earned trophies](vex_restart.json) | One boss that fell after {play['rounds']} rounds and left "
-        f"{sum(play['earned'])} trophies with {len(play['earned'])} hunters |",
-        f"| [Damaged records](vex_restart.json) | {play['damaged']} altered saves, all refused at the start |",
-        f"| [Earlier character path](arrival_compare.json) | {start['games']} games, {start['restarts']} restarts "
-        f"and {start['snapshots']} saved snapshots |",
+        f"| [Private games](vex_restart.json) | {played['trades']} trades, {sum(played['refused'].values())} refusals for "
+        f"{len(played['refused'])} reasons, {played['lost_pairs']} failed upgrade that takes two shields, "
+        f"{played['fights']} hunts, {played['starts']} starts and {played['pages']} pages |",
+        f"| [Earned trophies](vex_restart.json) | {sum(wolf['trophies'])} fangs after {wolf['rounds']} rounds and "
+        f"{sum(spirit['trophies'])} essences after {spirit['rounds']} rounds, each for {len(wolf['trophies'])} hunters |",
+        f"| [Interrupted trade](vex_restart.json) | At least {played['kills']} kills beside an unfinished save file, "
+        "with others before and after the trade |",
+        f"| [Damaged records](vex_restart.json) | {played['damaged']} altered saves, all refused at the start |",
     ]
 
 
-def main():
-    for name in EXPECTED:
-        evidence(name, read(name, HERE))
-    report = (HERE / "REPORT.md").read_text(encoding="utf8").splitlines()
-    check_table(report, coverage_table(), "coverage")
+def statements():
+    """Recorded results that the report states in a sentence."""
+    worn, played = read("vex_outfit", HERE), read("vex_restart", HERE)
+    wolf, spirit = ("{} rounds and left {}, {} and {}".format(b["rounds"], *b["trophies"]) for b in played["bosses"])
+    return [f"The Alpha Wolf came by itself, fell after {wolf} fangs.", f"The Ancient Spirit fell after {spirit} essences.",
+            f"at **{worn['largest']['health']}**", f"until at least {played['kills']} kills"]
+
+
+def check_report(text, sentences):
+    recorded.check_table(text.splitlines(), coverage_table(), "coverage")
+    for sentence in sentences:
+        require(text.count(sentence) == 1, f"stale figure: {sentence}")
+
+
+def observations(build):
+    recorded.observations(build, HERE, evidence)
+    check_report((HERE / "REPORT.md").read_text(encoding="utf8"), statements() + figures(build))
 
 
 if __name__ == "__main__":
-    main()
-    print(*coverage_table(), sep="\n")
+    recorded.report(HERE, __doc__, table, verify_build, observations)
