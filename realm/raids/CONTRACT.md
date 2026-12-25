@@ -103,3 +103,23 @@ Push notifications, invitations by link, bots, administrator commands and the pu
 Run the original services with their database, clock and draws replaced, and compare every decision, refusal and transition, including equal clocks, one unit on either side of each limit, one to 64 members, all kinds of rooms and three wipes. Compare every generated layout for the same draws. Compare whole rounds of the original resolver with real equipment, attributes, talents, all 50 actions, all potions, all enemy patterns, all phases, summons, area attacks, stacked effects, falling health, event rooms and instant rooms, in state, contribution, potion use and the order of what happened. Expected values come only from the original.
 
 Prove every formula and decision against its rule. Prove that a stopped clock pays nothing twice at the level of decisions. Change important rules on purpose and show that the named clause refuses each change. Keep what is proved, what was compared and what is assumed apart. The database's handling of fractions is an assumption until it is observed.
+
+## Additions
+
+**25 December 2026**
+
+The guilds of the [guild contract](../guilds/CONTRACT.md) are part of the game now. These rules join the two areas:
+
+- An expedition belongs to the guild that its launcher leads or serves as an officer at that moment. The treasury pays, and the guild's history shows launches, starts, wipes and ends.
+- What a step gives to or takes from the guild is saved in the campaign of one member. This is the launcher, or later the first of the party who is still in the guild, or else the first member of the guild. If that save has no room for another entry, the guild's own file is written first, which changes nothing anybody sees.
+- The bonus of a member at the start of a room is that of the guild this member is in at that moment. It is nothing for somebody without a guild.
+- The 300 turns of a sign-up pay no guild tax, as in the original. An expedition makes nobody active for the 48 hours that a guild bonus asks for.
+- Whoever left the guild fights on and is paid, but sees the expedition no longer and gives no orders. A disbanded guild takes its expeditions with it, without tokens or lockouts.
+- Both areas share their refusals. A launch without a guild is refused with status 400 as in the original, and every other order by somebody outside the guild with 403. The original answers a sign-up for another guild's expedition with 400.
+
+Two gaps in the pages are closed:
+
+- The page of the current expedition loads itself again while a next step has a set time: 30 seconds later as in the original, or one second after that step if this comes first. The page of a world boss does the same after 60 seconds, while somebody is signed up for the next round. Neither reloads for a member who can still sign up, because that would interrupt the choice. Ended fights, older rounds, histories and the shop stand still. The page needs no script and starts nothing by itself. An officer still presses for each fast round, because the original's switch for a round every ten seconds works only in a page that runs a script. An open page counts as a visit.
+- A running expedition shows the original's picture of its theme, and another one in the room of the final boss. Every enemy shows its picture. The original has none for Spiderling, Frenzied Wolf, Bandit Grunt and Thorn Vine, so these four have only a name.
+
+Check both page rules one unit on either side of each limit, for members who can sign up, have signed up and cannot, after a form, for ended fights and for older pages. Compare the names of the pictures with the original's own function for all 32 enemies and the eight places, and serve each of them.
