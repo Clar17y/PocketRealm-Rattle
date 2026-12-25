@@ -1,4 +1,4 @@
-from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
+from Prim.Native.Nat use ℕ, ◌+◌
 from native.Bool use eqb, ltb
 from std.Bool use Bool, cond, true, false
 use Rattle.arrival.specs as Arrival
@@ -41,6 +41,14 @@ guided step = eqb step 6
 
 abbrev pub cost : Bool → ℕ → ℕ
 cost special offer = cond special 100 offer
+
+-- The single ambush waits at turn 50. A loss ends the walk there.
+abbrev pub used : Bool → ℕ
+used won = cond won 100 50
+
+-- Only Forest Edge has a Field Mouse. Its list position is one.
+abbrev pub foe : ℕ → ℕ → ℕ
+foe zone first = cond (eqb zone 1) 1 first
 
 -- The oldest record that can hold a step beyond five has ten changes:
 -- birth, six confirmed steps, a talent, a template and an allocation.
