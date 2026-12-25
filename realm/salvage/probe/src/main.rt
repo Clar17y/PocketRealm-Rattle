@@ -83,8 +83,9 @@ fn request(line: &str) -> Result<String, &'static str> {
     let (verb, text) = line.split_once('\t').ok_or(INVALID)?;
     let fields: Vec<u32> = text.split('\t').map(|f| f.parse().map_err(|_| INVALID)).collect::<Result<_, _>>()?;
     match (verb, fields.as_slice()) {
-        ("SINGLE", &[facility, found, ref piece @ ..]) if piece.len() == 5 => single(facility == 1, found == 1, piece),
-        ("BATCH", &[facility, ref rest @ ..]) if rest.len() % 6 == 0 => batch(facility == 1, rest),
+        ("SINGLE", &[zone, found, ref piece @ ..]) if piece.len() == 5 =>
+            single(artisan::station(zone) != 0, found == 1, piece),
+        ("BATCH", &[zone, ref rest @ ..]) if rest.len() % 6 == 0 => batch(artisan::station(zone) != 0, rest),
         ("REPAIR", &[word, ref rest @ ..]) if rest.len() % 4 == 0 => Ok(repair(word, rest)),
         ("LIST", &[best, wanted, outcome, source, zone, opponent, ref rest @ ..]) if rest.len() % 5 == 0 =>
             Ok(list(best == 1, wanted as usize, (outcome, source, zone, opponent), rest)),
