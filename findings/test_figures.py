@@ -68,7 +68,7 @@ class Report(unittest.TestCase):
             ],
             "turnbridge/results/REPORT.md": ["0.449 ms with the original calculator and 29.910 ms"],
             "proofbatch/README.md": ["from 368 to 133 seconds"],
-            "realm/PROGRESS.md": ["21 of the 27 areas"],
+            "realm/PROGRESS.md": ["22 of the 27 areas"],
             "README.md": [
                 "all 278 method and path pairs",
                 "recorded bootstrap took 3 h 24 min",

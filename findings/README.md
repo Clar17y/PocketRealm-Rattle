@@ -1,8 +1,8 @@
 # What the port of PocketRealm to Rattle has shown so far
 
-**A large part of the game now runs as one native program whose game rules are machine-checked, and the proofs were not what found most of the mistakes.** After 30<!--=releases--> releases the program has playable features in 21 of the original's 27 screen areas for one player or a small invited group on one computer. Its rule packages carry 1,290<!--=game_clauses--> proved statements. The 26,374<!--=app_code_lines--> lines that read requests, write files, build pages and decide which rule to call carry 0<!--=app_clauses-->. Releases were also compared with the original TypeScript, attacked with deliberate faults, played over HTTP and, later, reviewed by a reader who had not written the code. Each of those methods caught errors the others had passed. There is no fair speed comparison of the whole game with the original, and no measurement of the effort the port took.
+**A large part of the game now runs as one native program whose game rules are machine-checked, and the proofs were not what found most of the mistakes.** After 30<!--=releases--> releases the program has playable features in 22 of the original's 27 screen areas for one player or a small invited group on one computer. Its rule packages carry 1,569<!--=game_clauses--> proved statements. The 31,891<!--=app_code_lines--> lines that read requests, write files, build pages and decide which rule to call carry 0<!--=app_clauses-->. Releases were also compared with the original TypeScript, attacked with deliberate faults, played over HTTP and, later, reviewed by a reader who had not written the code. Each of those methods caught errors the others had passed. There is no fair speed comparison of the whole game with the original, and no measurement of the effort the port took.
 
-This report covers the repository as of the World bosses release. Rattle is a programming language whose compiler refuses to build a function unless it can prove the statements written next to it. The original game is a TypeScript web service with a database, pinned at [one revision](https://github.com/Clar17y/PocketRealm/tree/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31).
+This report covers the repository as of the World bosses release. The sources already contain the next one, with accounts, a casino, a trophy exchange and zone events. Its builds, timings and full check are not recorded yet, so it counts in the figures for sources and in none for releases. Rattle is a programming language whose compiler refuses to build a function unless it can prove the statements written next to it. The original game is a TypeScript web service with a database, pinned at [one revision](https://github.com/Clar17y/PocketRealm/tree/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31).
 
 [Every release and package, from the records](AREAS.md) · [What was found in the original game](ORIGINAL.md) · [Which method found what, and where reports and records differ](METHODS.md) · [Play the game](../realm/README.md) · [Progress by screen](../realm/PROGRESS.md)
 
@@ -19,8 +19,8 @@ A **clause** is a named statement after a function, such as "a refused spend lea
 
 | Part of the repository | Packages | Clauses | Code lines | Rule lines | Proof lines |
 |---|---:|---:|---:|---:|---:|
-| Rule packages of the game (`realm/`) | 51<!--=game_crates--> | 1,290<!--=game_clauses--> | 18,021<!--=game_code_lines--> | 1,186<!--=game_spec_lines--> | 214<!--=game_proof_lines--> |
-| The application (`realm/app`) | 1 | 0<!--=app_clauses--> | 26,374<!--=app_code_lines--> | 0 | 1<!--=app_proof_lines--> |
+| Rule packages of the game (`realm/`) | 56<!--=game_crates--> | 1,569<!--=game_clauses--> | 21,114<!--=game_code_lines--> | 1,861<!--=game_spec_lines--> | 715<!--=game_proof_lines--> |
+| The application (`realm/app`) | 1 | 0<!--=app_clauses--> | 31,891<!--=app_code_lines--> | 0 | 12<!--=app_proof_lines--> |
 | Earlier studies of single engine rules | 48<!--=engine_crates--> | 1,893<!--=engine_clauses--> | 14,050<!--=engine_code_lines--> | 4,254<!--=engine_spec_lines--> | 915<!--=engine_proof_lines--> |
 
 [Appendix A](AREAS.md#game-packages-under-realm) gives the count for each package. Two of the game packages have no clause at all: the [HTTP reader](../realm/http/src/lib.rt) and the [file storage](../realm/save/src/lib.rt).
@@ -34,7 +34,7 @@ A clause says that a function matches a mathematical rule that the authors wrote
 - Sockets, HTTP parsing, sessions, cookies and form tokens.
 - Files: the save format, its reader, the lock, the write and recovery after an interruption.
 - The clock. Time is an argument to every rule.
-- All page text and layout. The largest file, the page renderer, has 5,262<!--=largest_app_file_lines--> lines.
+- All page text and layout. The largest file, the page renderer, has 5,430<!--=largest_app_file_lines--> lines.
 - Orchestration: which rules run, in which order, and what is saved afterwards.
 - Choice of actions: which button leads to which rule, and whether an event reaches quests and achievements.
 
@@ -91,7 +91,7 @@ All figures are for one build machine and builds that reuse earlier results.
 
 The program grew 7.3<!--=binary_growth--> times. The application is compiled as one whole program, and build memory grew with it. The longest build on record took 1,221<!--=build_s_longest--> seconds. The first report gives under two minutes for the full check of everything, in its text only. The check took 21<!--=check_minutes_first--> minutes when first recorded and 121<!--=check_minutes_longest--> minutes by the Quests release. It was later split into parts that run side by side: 61<!--=check_minutes_last--> minutes of waiting for 182<!--=check_summed_minutes_last--> minutes of summed work. [Running faults in parallel](../proofbatch/README.md) had earlier cut one set from 368 to 133 seconds.
 
-The rule packages have 11,332<!--=game_test_lines--> lines of unit tests. The drivers that compare with the original and play campaigns have 54,192<!--=driver_lines--> lines of Python and JavaScript, more than the native game itself. Rule text is small: 1,186<!--=game_spec_lines--> lines. Proof text is smaller still: most clauses are proved by the default tactic without a hand-written step.
+The rule packages have 12,510<!--=game_test_lines--> lines of unit tests. The drivers that compare with the original and play campaigns have 60,606<!--=driver_lines--> lines of Python and JavaScript, more than the native game itself. Rule text is small: 1,861<!--=game_spec_lines--> lines. Proof text is smaller still: most clauses are proved by the default tactic without a hand-written step.
 
 **Not measured.** Human effort. The effort and cost of the automated workers that wrote most of the code; reports give some overlapping elapsed times and say they are not a productivity figure. Clean builds from nothing. Building the compiler itself took 3 h 24 min once. The cost of keeping the port in step with a changing original, since the original was pinned throughout.
 
@@ -125,7 +125,7 @@ The timings say nothing about many players at once, a network, a database, a bro
 
 ## 7. What remains unproved, untested or outside
 
-- **Outside the port:** 6 of 27 screen areas (the Vex exchange, arena, casino, guilds and expeditions, settings, administration), world events other than two bosses, accounts, chat, seasons and operations. The [handler index](../appmap/HANDLERS.md) lists all 278 original routes. The original's own routes, database and service are unchanged.
+- **Outside the port:** 5 of 27 screen areas: arena, guilds with expeditions and administration, and until the next release the casino and the trophy exchange. Chat, seasons, public accounts and operations are missing too. The [handler index](../appmap/HANDLERS.md) lists all 278 original routes. The original's own routes, database and service are unchanged.
 - **Unproved:** everything in section 1 without a clause. Agreement with the original is tested on chosen inputs, never proved.
 - **Untested:** power loss and failing disks. Several machines on one save directory. Concurrent players. Real browsers beyond short sessions, several of which [left no record](METHODS.md#where-reports-and-records-differ). Long campaigns from a new character: many cases start from supplied characters.
 - **Uncertain:** whether the listed surprises exist in the deployed game, and how much of this result depends on the people and tools that did the work.

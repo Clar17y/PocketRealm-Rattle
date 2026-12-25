@@ -45,57 +45,62 @@ A clause is one `ensures` statement in non-test source. Lines are physical lines
 
 | Package | Clauses | Total functions | Code lines | Rule lines | Proof lines | Test lines |
 |---|---:|---:|---:|---:|---:|---:|
-| `realm/arena` | 106 | 24 | 737 | 13 | 21 | 433 |
+| `realm/accounts` | 36 | 21 | 406 | 99 | 11 | 164 |
+| `realm/arena` | 106 | 25 | 753 | 13 | 21 | 464 |
 | `realm/arrival` | 17 | 4 | 74 | 9 | 1 | 40 |
-| `realm/artisan` | 21 | 16 | 757 | 32 | 1 | 176 |
+| `realm/artisan` | 22 | 16 | 761 | 32 | 1 | 176 |
 | `realm/atlas` | 34 | 31 | 380 | 7 | 1 | 127 |
 | `realm/attributes` | 33 | 14 | 217 | 9 | 1 | 218 |
-| `realm/badges` | 33 | 23 | 551 | 26 | 1 | 205 |
-| `realm/bossfight` | 14 | 8 | 382 | 70 | 1 | 78 |
+| `realm/badges` | 34 | 23 | 552 | 27 | 1 | 205 |
+| `realm/bossfight` | 14 | 8 | 383 | 70 | 1 | 80 |
 | `realm/bossloot` | 9 | 7 | 153 | 45 | 1 | 71 |
+| `realm/casino` | 83 | 33 | 471 | 170 | 83 | 249 |
 | `realm/coffer` | 38 | 12 | 257 | 40 | 16 | 168 |
 | `realm/dens` | 21 | 8 | 170 | 7 | 12 | 106 |
+| `realm/digest` | 28 | 24 | 355 | 100 | 346 | 51 |
 | `realm/encounters` | 15 | 11 | 110 | 56 | 1 | 126 |
-| `realm/field` | 14 | 27 | 420 | 8 | 12 | 478 |
+| `realm/field` | 14 | 29 | 441 | 8 | 12 | 495 |
 | `realm/finds` | 21 | 10 | 178 | 8 | 14 | 123 |
-| `realm/forge` | 58 | 22 | 383 | 74 | 1 | 211 |
+| `realm/forge` | 58 | 22 | 383 | 73 | 1 | 213 |
 | `realm/fortune` | 13 | 5 | 77 | 30 | 1 | 78 |
 | `realm/friends` | 25 | 13 | 400 | 27 | 1 | 305 |
-| `realm/frontier` | 49 | 20 | 634 | 23 | 21 | 439 |
+| `realm/frontier` | 49 | 20 | 649 | 23 | 21 | 479 |
 | `realm/gate` | 5 | 1 | 49 | 13 | 1 | 0 |
 | `realm/gifts` | 14 | 5 | 62 | 15 | 1 | 72 |
-| `realm/harvest` | 11 | 10 | 178 | 5 | 12 | 116 |
-| `realm/http` | 0 | 0 | 766 | 0 | 0 | 862 |
+| `realm/harvest` | 11 | 11 | 187 | 5 | 12 | 135 |
+| `realm/http` | 0 | 0 | 812 | 0 | 0 | 896 |
 | `realm/kit` | 48 | 18 | 271 | 67 | 1 | 139 |
-| `realm/land` | 11 | 6 | 173 | 6 | 1 | 108 |
+| `realm/land` | 11 | 6 | 189 | 6 | 1 | 151 |
 | `realm/mail` | 26 | 10 | 404 | 37 | 1 | 342 |
-| `realm/outfit` | 32 | 25 | 513 | 21 | 1 | 336 |
+| `realm/outfit` | 39 | 27 | 693 | 21 | 1 | 336 |
 | `realm/pack` | 23 | 8 | 119 | 20 | 1 | 112 |
-| `realm/places` | 15 | 5 | 224 | 7 | 1 | 132 |
+| `realm/places` | 15 | 5 | 233 | 7 | 1 | 144 |
 | `realm/quests` | 51 | 40 | 638 | 26 | 1 | 295 |
 | `realm/relics` | 28 | 14 | 349 | 8 | 1 | 128 |
-| `realm/rest` | 22 | 21 | 482 | 0 | 1 | 1,380 |
+| `realm/rest` | 23 | 21 | 488 | 0 | 1 | 1,396 |
 | `realm/rewards` | 11 | 4 | 46 | 13 | 1 | 27 |
 | `realm/rooms` | 56 | 15 | 465 | 48 | 21 | 269 |
 | `realm/roster` | 18 | 11 | 999 | 0 | 1 | 123 |
 | `realm/rotations` | 24 | 22 | 334 | 39 | 1 | 215 |
-| `realm/save` | 0 | 0 | 785 | 0 | 0 | 0 |
+| `realm/save` | 0 | 0 | 863 | 0 | 0 | 0 |
 | `realm/shares` | 12 | 5 | 86 | 14 | 1 | 65 |
 | `realm/sitegate` | 17 | 15 | 310 | 8 | 27 | 186 |
 | `realm/smith` | 51 | 22 | 334 | 101 | 1 | 168 |
-| `realm/spoils` | 9 | 9 | 142 | 10 | 1 | 144 |
+| `realm/spoils` | 9 | 9 | 143 | 10 | 1 | 144 |
 | `realm/standings` | 29 | 9 | 190 | 33 | 11 | 145 |
-| `realm/styles` | 10 | 15 | 265 | 8 | 1 | 219 |
-| `realm/tactics` | 26 | 15 | 947 | 34 | 1 | 442 |
+| `realm/styles` | 10 | 15 | 349 | 8 | 1 | 219 |
+| `realm/tactics` | 26 | 15 | 967 | 34 | 1 | 448 |
 | `realm/talents` | 15 | 14 | 291 | 18 | 1 | 193 |
 | `realm/tokens` | 27 | 17 | 281 | 31 | 1 | 215 |
 | `realm/trail` | 14 | 9 | 187 | 15 | 1 | 135 |
 | `realm/training` | 4 | 0 | 166 | 0 | 1 | 238 |
 | `realm/upkeep` | 45 | 11 | 170 | 19 | 1 | 162 |
 | `realm/vault` | 23 | 10 | 806 | 18 | 1 | 180 |
+| `realm/vex` | 52 | 30 | 448 | 129 | 1 | 199 |
 | `realm/wardrobe` | 11 | 4 | 394 | 0 | 1 | 86 |
 | `realm/wilds` | 66 | 24 | 518 | 54 | 9 | 361 |
 | `realm/workshop` | 15 | 13 | 197 | 14 | 1 | 355 |
+| `realm/worldevents` | 70 | 55 | 906 | 177 | 60 | 293 |
 
 ## The application
 
@@ -103,7 +108,7 @@ A clause is one `ensures` statement in non-test source. Lines are physical lines
 
 | Package | Clauses | Total functions | Code lines | Rule lines | Proof lines | Test lines |
 |---|---:|---:|---:|---:|---:|---:|
-| `realm/app` | 0 | 0 | 26,374 | 0 | 1 | 0 |
+| `realm/app` | 0 | 0 | 31,891 | 0 | 12 | 0 |
 
 ## Engine studies at the repository root
 
