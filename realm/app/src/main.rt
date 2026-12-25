@@ -210,10 +210,9 @@ impl Server {
         let view = if target == "/casino" {
             if next.casino.round > hall.table.number { opened = Some(hall.table.next(next.casino.word, time)?); }
             let fresh = opened.clone().map(Hall::new);
-            casino_page::render(&next, fresh.as_ref().unwrap_or(hall), time, Some(&receipt))?
+            casino_page::render(&next, fresh.as_ref().unwrap_or(hall), time, Some((game, &receipt)))?
         } else { page::render(&next, target, time, Some(receipt))? };
-        let fresh = honors::fresh(&honors::unlocked(game), &honors::unlocked(&next));
-        let page = characters::scoped(honors::notify(&fresh, view), name);
+        let page = characters::scoped(honors::notify(game, &next, view), name);
         Ok(Plan { next, bytes, page, unchanged, scouted, opened, feat })
     }
 
@@ -252,7 +251,7 @@ impl Server {
     fn status(code: &str) -> u16 {
         match code {
             "NOT_FOUND" | "NODE_NOT_FOUND" | "SHOP_ITEM_NOT_FOUND" => 404,
-            "SIGN_IN_REQUIRED" | "FORBIDDEN" | "NOT_IN_CHANNEL" => 403,
+            "SIGN_IN_REQUIRED" | "CHANNEL_CLOSED" | "NOT_IN_CHANNEL" => 403,
             "EMPTY_MESSAGE" | "MESSAGE_TOO_LONG" => 400,
             "RATE_LIMITED" => 429,
             "SELF_MAIL" | "NOT_FRIENDS" | "INSUFFICIENT_GOLD" | "INVALID_LETTER" => 400,

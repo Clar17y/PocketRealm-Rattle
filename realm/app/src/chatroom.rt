@@ -78,7 +78,7 @@ impl Chatroom {
     pub fn follow(&mut self, actor: u32, before: &Summary, after: &Summary) {
         let scope = chat_news::scope(after.zone);
         if after.zone != before.zone { self.marks[actor as usize - 1][ZONE as usize] = self.ledger.room.revision; }
-        for subject in honors::fresh(&before.unlocked, &after.unlocked) {
+        for subject in honors::gained(&before.unlocked, &after.unlocked) {
             self.news.push(News::Deed(ZONE, scope, Deed { event:ACHIEVEMENT, actor, subject, rarity:0, craft:0, place:0 }));
         }
     }
@@ -146,7 +146,7 @@ impl Chatroom {
         let slot = actor as usize - 1;
         let own = scopes(all[slot].zone);
         let open = |kind: u32| chat::access(kind, own[kind as usize], own[ZONE as usize], NO_GUILD);
-        if !open(kind) { return Err("FORBIDDEN"); }
+        if !open(kind) { return Err("CHANNEL_CLOSED"); }
         let room = &self.ledger.room;
         self.marks[slot][kind as usize] = room.revision;
         let zones: Vec<u32> = all.iter().map(|player| chat_news::scope(player.zone)).collect();

@@ -10,7 +10,7 @@ use std::fmt::Write;
 pub const NAMES: [&str; 4] = ["World", "Zone", "Guild", "Casino"];
 const PATHS: [&str; 4] = ["world", "zone", "guild", "casino"];
 /// Longer than both waits between two messages.
-const RELOAD: u32 = 5;
+const RELOAD: u64 = 5;
 
 /// The kind of channel, and whether the page only watches it.
 pub fn route(path: &str) -> Option<(u32, bool)> {
@@ -146,9 +146,7 @@ impl Page<'_> {
         }
         out.push_str("<p>Times are in UTC. Messages stay on this computer.</p></section>");
         page::finish(&mut out);
-        if draft.is_none() {
-            out = out.replacen("</head>", &format!(r#"<meta http-equiv="refresh" content="{}"></head>"#, RELOAD), 1);
-        }
+        if draft.is_none() { page::again(&mut out, RELOAD, "", false); }
         out
     }
 }

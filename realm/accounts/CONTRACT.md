@@ -8,7 +8,7 @@ The original uses bcrypt with cost 10. The pinned Rattle library supplies secure
 
 Every password gets its own random 16-byte salt from the operating system. The account file holds the salt, the number of rounds and the 32-byte result, never the password itself. A new password uses 1,000,000 rounds. In the finished application one sign-in then took 0.76 to 1.03 seconds of processor time on the development PC, measured while many other programs were running. The number is stored with each password, so a later change leaves older passwords valid. A stored number outside 1 to 1,000,000 refuses the file, so a changed file can't make a sign-in slower than a new password does.
 
-PBKDF2 replaces bcrypt, and the two results are unrelated. Password hashes of the original game cannot be imported. Unlike bcrypt, which ignores everything after 72 bytes, PBKDF2 uses the whole password. The game answers one request at a time, so everybody waits while a password is checked. The limits below bound this time. In each window of 15 minutes, strangers can cause five calculations for each name of the group and ten for all other names together.
+PBKDF2 replaces bcrypt, and the two results are unrelated. Password hashes of the original game cannot be imported. Unlike bcrypt, which ignores everything after 72 bytes, PBKDF2 uses the whole password. The game answers one request at a time, so everybody waits while a password is checked. The limits below bound this time. In each window of 15 minutes, strangers can cause five calculations for each name of the group and ten for all other names together. If the member signs in between their guesses, that clears the count of wrong passwords, and strangers can cause up to nine for this name. After a new password the counting starts again.
 
 ## What a member can do
 
@@ -78,7 +78,7 @@ Invitations and recovery codes have no such limit. Each is a random number of 25
 | Quick-Rest Heal Target | 25, 50, 75 or 100% | 100% | Sizes the rest button |
 | Default to Max Quantity | on or off | off | Fills in the largest batch for stackable recipes |
 | Low HP Warning | on or off | on | Asks before a fight or journey below 25% health |
-| Confirm Before Drop / Salvage / Sell | Off, or Common to Legendary | Uncommon | Asks before gear of this rarity or better is discarded or sold. Goods without a rarity always ask, because their form also takes a quantity |
+| Confirm Before Drop / Salvage / Sell | Off, or Common to Legendary | Uncommon | Asks before gear of this rarity or better is discarded or sold, also before anybody has worn it. Other goods have no rarity. Discarding them always asks, and selling them takes a quantity instead |
 | Forge Destruction Confirmation | Off, or Common to Legendary | Rare | Asks before the Forge risks gear of this rarity or better |
 | Combat Log Speed, Exploration Playback Speed | 100 to 1,000 ms in steps of 100 | 800 ms | None, results appear at once |
 | Auto-Skip Known Combat | on or off | off | None, there is no playback to skip |
@@ -132,6 +132,8 @@ A security review and a play test of the finished feature showed that some of th
 - *Without a terminal the running game goes on.* That held only for a closed output. A terminal paused with Ctrl+S stopped the game for everybody. Closing the window has always ended it.
 - *A stored number of up to 20,000,000 rounds can't stall the game.* By the measurement above, one sign-in would then have taken 15 to 21 seconds.
 - The limits of a session were given without saying that their clock stops while the computer sleeps.
+- *In each window of 15 minutes, strangers can cause five calculations for each name of the group.* A later review on the same day found that this left out the member's own sign-in, which allows up to nine. The rules for attempts and the lock were right and stay as they are.
+- *Goods without a rarity always ask.* That is true only when they are discarded. They have always been sold with a quantity and one click. The rule for gear was right, but the game did not follow it for gear that nobody had worn yet, and asked at every setting. The game is repaired.
 
 ## Addition of 25 December 2026
 

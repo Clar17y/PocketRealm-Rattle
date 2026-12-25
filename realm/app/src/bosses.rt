@@ -300,8 +300,7 @@ impl Ledger {
 
     /// Whether nothing else has replaced the record.
     pub fn intact(&self, store: &Store) -> Outcome<()> {
-        if store.read_encounter().map_err(|_| "SAVE_CONFLICT")? != self.raw { return Err("SAVE_CONFLICT"); }
-        Ok(())
+        characters::unchanged(store, Shared::Encounters, self.raw.as_deref())
     }
 
     pub fn prepare(&self, files: &Files, what: Command, at: u64) -> Outcome<(Decision, Settled)> {

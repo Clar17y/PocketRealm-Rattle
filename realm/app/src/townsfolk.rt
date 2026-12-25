@@ -98,10 +98,10 @@ impl Solo {
     /// What this character has just achieved. The rules drop what is too much.
     pub fn witness(&mut self, name: &str, before: &Unlocked, g: &Game, feat: Option<(u32, Deed)>, now: u64) {
         let here = chat_news::scope(world::zone(g));
-        let fresh = honors::fresh(before, &honors::unlocked(g)).into_iter()
+        let gained = honors::gained(before, &honors::unlocked(g)).into_iter()
             .map(|subject| (here, Deed { event:ACHIEVEMENT, actor:0, subject, rarity:0, craft:0, place:0 }));
         let room = &mut self.of(name, now).room;
-        for (scope, deed) in feat.into_iter().chain(fresh) {
+        for (scope, deed) in feat.into_iter().chain(gained) {
             let _ = room.activity(Deed { actor:1, ..deed }, ZONE, scope, now);
         }
     }

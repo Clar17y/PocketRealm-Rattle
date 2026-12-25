@@ -168,10 +168,13 @@ pub fn pay(g: &mut Game, payout: u32) {
     g.badges = Some(r);
 }
 
-/// The goals that the payment of the last round unlocked.
-pub fn paid(g: &Game) -> Vec<&'static str> {
+/// The goals for gold that were unlocked since the wheel stopped in the last
+/// paid round. Its own payment does that later if it had to wait for room, and
+/// an exchange can do it after any round.
+pub fn fresh(g: &Game) -> Vec<&'static str> {
     let Some(r) = &g.badges else { return Vec::new() };
-    (0..COUNT).filter(|&id| badge_events::by_payment(id) && r.book.at[id as usize] == g.casino.stopped())
+    if g.casino.round == 0 || !g.casino.bets.is_empty() { return Vec::new(); }
+    (0..COUNT).filter(|&id| badge_events::by_payment(id) && r.book.at[id as usize] >= g.casino.stopped())
         .filter_map(badges::definition).map(|d| d.title).collect()
 }
 
@@ -204,9 +207,11 @@ pub fn validate(g: &Game, now: u64) -> Outcome<()> {
     if g.version == r.first {
         let mut expected = badges::EMPTY;
         let mut updated = r.started;
-        for id in (0..COUNT).filter(|&id| r.book.at[id as usize] != 0 && badge_events::by_payment(id) && g.casino.won()) {
-            updated = g.casino.stopped().max(r.started);
-            expected.at[id as usize] = updated;
+        if g.casino.won() {
+            for id in (0..COUNT).filter(|&id| r.book.at[id as usize] != 0 && badge_events::by_payment(id)) {
+                updated = g.casino.stopped().max(r.started);
+                expected.at[id as usize] = updated;
+            }
         }
         if r.updated != updated || r.book != expected || r.counters != badge_events::initial(g) { return Err(BAD_SAVE); }
     }
@@ -221,12 +226,12 @@ pub fn unlocked(g: &Game) -> Unlocked {
 }
 
 // Compare ownership, not timestamps. Several actions can share a tick.
-pub fn fresh(before: &Unlocked, after: &Unlocked) -> Vec<u32> {
+pub fn gained(before: &Unlocked, after: &Unlocked) -> Vec<u32> {
     (0..COUNT).filter(|&id| after[id as usize] && !before[id as usize]).collect()
 }
 
-pub fn notify(fresh: &[u32], html: String) -> String {
-    let names: Vec<String> = fresh.iter().filter_map(|&id| badges::definition(id))
+pub fn notify(before: &Game, after: &Game, html: String) -> String {
+    let names: Vec<String> = gained(&unlocked(before), &unlocked(after)).into_iter().filter_map(badges::definition)
         .map(|d| crate::page::escape_html(d.title)).collect();
     if names.is_empty() { return html; }
     let main = r#"<main class="wrap">"#;
