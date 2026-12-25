@@ -1,6 +1,7 @@
 // Node 24. The pinned expedition services and routes over tables in memory,
-// with a supplied clock and supplied draws. The outcome of a combat round is
-// supplied as well. raidfight-reference.mjs runs the original resolver.
+// with a supplied clock and supplied draws. What a player brings to a fight and
+// how a round ends are supplied as well. raid-world.mjs takes both from the
+// original.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
@@ -79,14 +80,13 @@ const aliases = {
     schedule:(kind,id,at) => calls.push(['schedule',kind,id,at.getTime()]), cancel:(kind,id) => calls.push(['cancel',kind,id]) };`),
   './premiumEntitlement':stub('export const getHasActivePremiumEntitlement = async () => false;'),
   './hpService':outside('export const getHpState = async id => ({isRecovering:state.recovering.has(id)});'),
-  './equipmentService':outside('export const getEquipmentStats = async () => ({health:state.health});'),
-  './attributesService':outside('export const getPlayerProgressionState = async () => ({attributes:state.attributes});'),
-  './combatStatsService':outside('export const getSkillLevel = async (_,skill) => state.skills[skill];'),
-  './combatOrchestrationService':outside(`export const applyGuildCombatModifiers = () => {};
-    export const fetchFreshTemplateData = async () => ({playerTemplate:[],actionDefinitions:{},potionPool:[]});
-    export const preparePlayerForCombat = async () => ({equipmentStats:{},attackSkill:'melee',attackLevel:1,
-      progression:{attributes:state.attributes},guildMods:{},perActionScaling:{},resources:{}});`),
-  './potionService':outside(said('deductConsumedPotions')),
+  './equipmentService':outside('export const getEquipmentStats = async id => state.brings.equipment(id);'),
+  './attributesService':outside('export const getPlayerProgressionState = async id => ({attributes:state.brings.attributes(id)});'),
+  './combatStatsService':outside('export const getSkillLevel = async (id,skill) => state.brings.skills(id)[skill];'),
+  './combatOrchestrationService':outside(`export const applyGuildCombatModifiers = (...a) => state.brings.modify(...a);
+    export const fetchFreshTemplateData = async (...a) => state.brings.fresh(...a);
+    export const preparePlayerForCombat = async (...a) => state.brings.prepare(...a);`),
+  './potionService':outside('export const deductConsumedPotions = async (...a) => state.brings.drink(...a);'),
   './staticDataCacheService':outside('export const getCachedExpeditionMobTemplates = async () => state.enemies;'),
   './inventoryService':outside('export const getInventoryState = async () => state.inventory;'),
   './lootService':outside(`export const rollAndGrantLoot = async (...a) => { calls.push(['rollAndGrantLoot',...a]); return []; };
@@ -171,6 +171,14 @@ function connect(prisma, rows, now) {
   prisma.$transaction = async work => typeof work === 'function' ? work(prisma) : Promise.all(work);
 }
 
+// Everybody the same, for decisions that do not depend on it.
+const alike = {
+  equipment:() => ({health:0}), attributes:() => ({vitality:1,evasion:1}), skills:() => ({melee:1,ranged:1,magic:1}),
+  prepare:() => ({equipmentStats:{},attackSkill:'melee',attackLevel:1,progression:{attributes:{}},guildMods:{},
+    perActionScaling:{},resources:{}}),
+  fresh:() => ({playerTemplate:[],actionDefinitions:{},potionPool:[]}), modify() {}, drink() {},
+};
+
 // The words of realm/wilds. Every draw of the original takes the next one.
 export const next = seed => (Math.imul(seed,1664525)+1013904223)>>>0;
 
@@ -202,8 +210,8 @@ export async function fixture(game = fileURLToPath(new URL('../../game/',import.
     function reset() {
       for (const list of Object.values(rows)) list.length = 0;
       calls.length = 0;
-      Object.assign(state,{redis:new Map(),recovering:new Set(),health:0,attributes:{vitality:1,evasion:1},
-        skills:{melee:1,ranged:1,magic:1},inventory:{usedSlots:0,capacity:10},round:() => assert.fail('No round')});
+      Object.assign(state,{redis:new Map(),recovering:new Set(),brings:alike,inventory:{usedSlots:0,capacity:10},
+        round:() => assert.fail('No round')});
     }
 
     // Run one request. Refusals come back as their code.

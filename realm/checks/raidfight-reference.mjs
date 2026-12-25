@@ -390,5 +390,5 @@ export async function reference(game = fileURLToPath(new URL('../../game/',impor
     return result;
   }
 
-  return {kit,actions,themes,rows,patterns,deeds,origins,pack,play,read};
+  return {kit,actions,themes,rows,patterns,deeds,origins,pack,play,read,effect,slot,phases,drinks,src};
 }
