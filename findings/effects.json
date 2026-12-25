@@ -176,6 +176,10 @@
    "packages/shared/src/types/worldEvent.types.ts"
   ]
  },
- "observed": "Pinned single fight engine, group round and boss round with their own action definitions. Pinned tables of talents and events.",
+ "turns": {
+  "new_account": 86400,
+  "free_limit": 64800
+ },
+ "observed": "Pinned single fight engine, group round and boss round with their own action definitions. Pinned tables of talents, events and turns.",
  "supplied": "One player with 1,000 stamina and mana, equal opponents, tactics and random numbers. No site, expedition or database."
 }

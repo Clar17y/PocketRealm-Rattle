@@ -5,8 +5,12 @@
     python3 -B findings/figures.py --write    # rebuild them after new records
 
 A release is any folder `realm/<area>/results` (or `realm/results`) holding a
-`build.json`. A kernel is any folder with `src/lib.rt`. Nothing is listed by
-hand, so a new area only needs its own records.
+`build.json`. A kernel is any folder with `src/lib.rt`. Releases and kernels are
+not listed by hand, so a new area only needs its own records.
+
+In the pages an invisible comment names the figure behind a number, for example
+`690<!--=native_tests_last-->`. To quote a new one, type `?<!--=name-->` and run
+with `--write`. A number without such a comment fails the tests, see `unmarked`.
 """
 from __future__ import annotations
 
@@ -23,6 +27,47 @@ FIGURES = HERE / "figures.json"
 AREAS = HERE / "AREAS.md"
 MARKED = re.compile(r"(?:[0-9][0-9,.]*[0-9]|[0-9]|\?)<!--=(\w+)-->")
 CLAUSE = re.compile(r"^\s*ensures\b", re.M)
+PINNED = "https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/"
+
+# Numbers that belong to another checked-in page: figure -> page and the words around the number.
+CITED = {
+    "areas_playable": ("realm/PROGRESS.md", r"\*\*(\d+) of the \d+ areas"),
+    "areas": ("realm/PROGRESS.md", r"\*\*\d+ of the (\d+) areas"),
+    "routes": ("README.md", r"all (\d+) method and path pairs"),
+    "compiler_hours": ("README.md", r"recorded bootstrap took (\d+) h \d+ min"),
+    "compiler_minutes": ("README.md", r"recorded bootstrap took \d+ h (\d+) min"),
+    "hit_chances": ("README.md", r"changed (\d+) hit chances"),
+    "potion_rounds": ("boss/results/REPORT.md", r"failed (\d+) rounds"),
+    "regen_tests": ("regen/README.md", r"Failures in (\d+) original tests"),
+    "fault_set_s_before": ("proofbatch/README.md", r"from (\d+) to \d+ seconds"),
+    "fault_set_s_after": ("proofbatch/README.md", r"from \d+ to (\d+) seconds"),
+    "workloads": ("evidence/README.md", r"covers (\d+) workloads"),
+    "workload_comparisons": ("evidence/README.md", r"Result across (\d+) comparisons"),
+    "rattle_beats_node": ("evidence/README.md", r"lower median than numeric Node in (\d+)"),
+    "rust_beats_rattle": ("evidence/README.md", r"lower median than Rattle in (\d+)"),
+    "later_rattle_beats_node": ("synthesis/RESULTS.md", r"Warm computation \| Numeric Node \| (\d+) \|"),
+    "later_node_beats_rattle": ("synthesis/RESULTS.md", r"Warm computation \| Numeric Node \| \d+ \| (\d+) \|"),
+    "later_rust_beats_rattle": ("synthesis/RESULTS.md", r"Warm computation \| Rust \| \d+ \| (\d+) \|"),
+    "bridge_original_ms": ("turnbridge/results/REPORT.md", r"median of ([\d.]+) ms with the original calculator"),
+    "bridge_rattle_ms": ("turnbridge/results/REPORT.md", r"original calculator and ([\d.]+) ms"),
+    "early_check_s_low": ("realm/results/REPORT.md", r"([\d.]+) seconds after the clock correction"),
+    "early_check_s_high": ("realm/atlas/results/REPORT.md", r"full script ran for ([\d,.]+) seconds"),
+    "room_fights": ("realm/rooms/results/REPORT.md", r"exposed (\d+) differences"),
+    "room_order": ("realm/rooms/results/REPORT.md", r"(\d+) comparisons against the earlier program differed"),
+    "room_save_bytes": ("realm/rooms/results/REPORT.md", r"small sites used ([\d,]+) bytes"),
+    "save_kib": ("realm/vault/results/REPORT.md", r"(\d+) KiB campaign limit"),
+    "letter_characters": ("realm/mail/results/REPORT.md", r"refused a message of ([\d,]+) characters"),
+    "gear_start": ("realm/kit/results/REPORT.md", r"started items at just ([\d.]+) durability"),
+    "old_point_limit": ("realm/rewards/results/REPORT.md", r"allowed only (\d+) total points"),
+    "altered_diagnostics": ("realm/badges/results/REPORT.md", r"refused (\d+) altered copies"),
+    "friend_pages": ("realm/friends/results/REPORT.md", r"On (\d+) character pages"),
+    "friend_forms": ("realm/friends/results/REPORT.md", r"pages with (\d+) forms"),
+    "test_limit_s_before": ("realm/encounters/results/REPORT.md", r"took longer than its (\d+) seconds"),
+    "test_limit_s": ("realm/encounters/results/REPORT.md", r"each test now has (\d+)"),
+    "full_save_level": ("realm/encounters/results/REPORT.md", r"played alone up to level (\d+)"),
+    "full_save_bytes": ("realm/encounters/results/REPORT.md", r"went from ([\d,]+) to [\d,]+ bytes"),
+    "cleared_save_bytes": ("realm/encounters/results/REPORT.md", r"went from [\d,]+ to ([\d,]+) bytes"),
+}
 TOTAL = re.compile(r"^\s*#\[total\]", re.M)
 
 
@@ -163,6 +208,50 @@ def report_disagreements() -> list[str]:
     return bad
 
 
+def number(text: str) -> int | float:
+    value = float(text.replace(",", ""))
+    return int(value) if value.is_integer() else value
+
+
+def cited() -> dict:
+    """The numbers of CITED, read again from their pages."""
+    found = {}
+    for name, (page, pattern) in CITED.items():
+        values = {number(n) for n in re.findall(pattern, (ROOT / page).read_text(encoding="utf-8"))}
+        if len(values) != 1:
+            raise ValueError(f"{page} no longer gives one number for {name}: {sorted(values)}")
+        found[name] = values.pop()
+    return {**found, "areas_outside": found["areas"] - found["areas_playable"],
+            "early_check_s_low": round(found["early_check_s_low"]),
+            "early_check_s_high": round(found["early_check_s_high"]),
+            "later_comparisons": found["later_rattle_beats_node"] + found["later_node_beats_rattle"]}
+
+
+def bosses() -> dict:
+    """What the world boss tests recorded about stops, damaged files and starts."""
+    folder = ROOT / "realm" / "encounters" / "results"
+    games = json.loads((folder / "boss_restart.json").read_text(encoding="utf-8"))
+    stress = json.loads((folder / "boss_stress.json").read_text(encoding="utf-8"))
+    times = json.loads((folder / "timing.json").read_text(encoding="utf-8"))
+    starts = {size["fighters"]: statistics.median(size["samples_ns"]["round"]) / 1e6 for size in times["sizes"]}
+    return {
+        "boss_start_ms_one": round(starts[1], 1),
+        "boss_start_ms_most": round(starts[max(starts)], 1),
+        "boss_most_fighters": max(starts),
+        "boss_stops": games["interruptions"],
+        "boss_damaged_sets": sum(games["refused"].values()),
+        "boss_kills": stress["kills_between_files"],
+        "boss_players_at_once": stress["fighters"],
+    }
+
+
+def findings() -> dict:
+    """How many findings each part of ORIGINAL.md lists."""
+    parts = re.split(r"^## \d\. ", (HERE / "ORIGINAL.md").read_text(encoding="utf-8"), flags=re.M)[1:]
+    counts = [len(re.findall(r"^\| \d+ \|", part, re.M)) for part in parts]
+    return {"findings": sum(counts), **dict(zip(("mistakes", "surprises", "text_differences"), counts, strict=True))}
+
+
 def original() -> dict:
     """What findings/effects.mjs measured and counted in the original game."""
     record = json.loads((HERE / "effects.json").read_text(encoding="utf-8"))
@@ -184,6 +273,8 @@ def original() -> dict:
         "passive_talents": bonuses["passive_talents"],
         "event_templates": bonuses["event_templates"],
         "drop_rate_events": bonuses["drop_rate_templates"],
+        "new_account_turns": record["turns"]["new_account"],
+        "free_turn_limit": record["turns"]["free_limit"],
     }
 
 
@@ -235,7 +326,9 @@ def compute() -> dict:
         "game_spec_lines": total(game, "spec_lines"),
         "game_proof_lines": total(game, "proof_lines"),
         "game_test_lines": total(game, "test_lines"),
+        "app_crates": len(app),
         "app_files": total(app, "files"),
+        "app_spec_lines": total(app, "spec_lines"),
         "app_code_lines": total(app, "code_lines"),
         "app_clauses": total(app, "clauses"),
         "app_proof_lines": total(app, "proof_lines"),
@@ -248,6 +341,9 @@ def compute() -> dict:
         "all_clauses": total(game + app + engine, "clauses"),
         "driver_lines": tree_lines(ROOT / "realm" / "checks", "*.py")
         + tree_lines(ROOT / "realm" / "checks", "*.mjs"),
+        **cited(),
+        **bosses(),
+        **findings(),
         **original(),
         "crates": groups,
         "rows": rows,
@@ -315,6 +411,24 @@ def areas_page(data: dict) -> str:
 def fill(text: str, data: dict) -> str:
     """Put the computed figure in front of every marker such as <!--=releases-->."""
     return MARKED.sub(lambda m: f"{data[m[1]]:,}<!--={m[1]}-->", text)
+
+
+def unmarked(text: str) -> list[str]:
+    """Numbers in a page that name no record.
+
+    Headings, code, link targets and the numbers of steps do not count. A line with
+    a link into the pinned original takes its numbers from the code behind that link.
+    Numbers written as words are not found.
+    """
+    found, fenced = [], False
+    for line in text.splitlines():
+        if line.startswith("```"):
+            fenced = not fenced
+        elif not (fenced or line.startswith("#") or PINNED in line):
+            for skip in (MARKED, re.compile(r"`[^`]*`"), re.compile(r"\]\([^)]*\)"), re.compile(r"^\d+\. ")):
+                line = skip.sub(" ", line)
+            found += re.findall(r"\d[\d,.]*", line)
+    return found
 
 
 def main() -> int:

@@ -13,7 +13,7 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { pinned, revision } from '../inventory/pinned.mjs';
+import { pinned, revision, shared } from '../inventory/pinned.mjs';
 import { BASE_ACTION_DEFINITIONS, BOSS_ACTION_DEFINITIONS, resolveBossRound, runTemplateCombat } from '../measure/combat.mjs';
 import { resolveRaidRound } from '../measure/party.mjs';
 
@@ -133,10 +133,11 @@ const lost = action => {
 
 // The game shows these bonuses. The search covers the whole pinned source except its tests.
 const game = fileURLToPath(new URL('../game/', import.meta.url)), constants = 'packages/shared/src/constants/';
-const {urls, close} = pinned(game, {
+const {urls, close} = pinned(game, {numbers: shared,
   talents: [constants + 'talentTreeDefinitions.ts', '6f83f88bf1db051815c67b6d58ef241da1b0c0f5af9edb61a2f58745241acf01'],
   events: [constants + 'worldEventTemplates.ts', '3c755e696355608aa4e096811b19d5dff8ae4fc8b5e75960ffcb819759dac433']}, {});
 const {getAllTalentNodes} = await import(urls.talents), {WORLD_EVENT_TEMPLATES} = await import(urls.events);
+const {TURN_CONSTANTS} = await import(urls.numbers);
 close();
 const files = word => execFileSync('git', ['-C', game, 'grep', '-lw', word, revision, '--', 'apps', 'packages'], {encoding: 'utf8'})
   .trim().split('\n').map(line => line.slice(revision.length + 1)).filter(path => !path.includes('.test.'));
@@ -153,8 +154,8 @@ const result = {revision, fights: FIGHTS, rounds: ROUNDS, effects,
   missing_potion: {
     single_fights_unlike_defend: changed(s => single([fallback], BASE_ACTION_DEFINITIONS, s), s => single(['defend'], BASE_ACTION_DEFINITIONS, s)),
     health_lost_in_one_group_round: {defend: lost('defend'), defend_after_missing_potion: lost(fallback), no_defence: lost('eagle_eye')}},
-  bonuses,
-  observed: 'Pinned single fight engine, group round and boss round with their own action definitions. Pinned tables of talents and events.',
+  bonuses, turns: {new_account: TURN_CONSTANTS.STARTING_TURNS, free_limit: TURN_CONSTANTS.BANK_CAP},
+  observed: 'Pinned single fight engine, group round and boss round with their own action definitions. Pinned tables of talents, events and turns.',
   supplied: 'One player with 1,000 stamina and mana, equal opponents, tactics and random numbers. No site, expedition or database.'};
 const text = JSON.stringify(result, null, 1) + '\n';
 if (process.argv.includes('--write')) writeFileSync(record, text);

@@ -9,6 +9,7 @@ import json
 import re
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import figures
 
@@ -58,37 +59,52 @@ class Report(unittest.TestCase):
         tests = [row["native_tests"] for row in self.data["rows"]]
         self.assertEqual(len(set(tests)), len(tests), "two releases share a test count, so their order is unknown")
 
-    def test_figures_taken_from_other_pages_are_still_there(self):
-        # These pages have their own checks. The report repeats only these phrases from them.
-        cited = {
-            "evidence/README.md": ["Rattle had a lower median than numeric Node in 56", "lower median than Rattle in 39"],
-            "synthesis/RESULTS.md": [
-                "| Warm computation | Numeric Node | 14 | 14 | 0 |",
-                "| Warm computation | Rust | 2 | 26 | 0 |",
-            ],
-            "turnbridge/results/REPORT.md": ["0.449 ms with the original calculator and 29.910 ms"],
-            "proofbatch/README.md": ["from 368 to 133 seconds"],
-            "realm/PROGRESS.md": ["22 of the 27 areas"],
-            "README.md": [
-                "all 278 method and path pairs",
-                "recorded bootstrap took 3 h 24 min",
-                "changed 24 hit chances",
-            ],
-            "boss/results/REPORT.md": ["183"],
-            "realm/rooms/results/REPORT.md": ["exposed 207 differences"],
-            "realm/vault/results/REPORT.md": ["64 KiB"],
-        }
-        for name, phrases in cited.items():
-            text = (figures.ROOT / name).read_text(encoding="utf-8")
-            for phrase in phrases:
-                self.assertIn(phrase, text, name)
+    def test_every_number_in_the_pages_names_its_record(self):
+        for page in PAGES:
+            if page != figures.AREAS:  # That page is generated from the records as a whole.
+                self.assertEqual(figures.unmarked(page.read_text(encoding="utf-8")), [], page.name)
 
-    def test_the_stated_number_of_findings_is_the_number_listed(self):
-        parts = re.split(r"^## \d\. ", (HERE / "ORIGINAL.md").read_text(encoding="utf-8"), flags=re.M)[1:]
-        mistakes, surprises, texts = [len(re.findall(r"^\| \d+ \|", part, re.M)) for part in parts]
-        report = (HERE / "README.md").read_text(encoding="utf-8")
-        self.assertIn(f"lists {mistakes + surprises + texts} findings", report)
-        self.assertIn(f"{mistakes} mistakes, {surprises} surprises that may be intended, and {texts} places", report)
+    def test_a_number_without_a_record_is_noticed(self):
+        for text in ("It took 12 minutes.", "The [first 28 workloads](a.md)", "| 1,024 | 7<!--=areas--> |", "1. All 3 parts"):
+            self.assertEqual(len(figures.unmarked(text)), 1, text)
+        source = f"[code]({figures.PINNED}a.ts#L5)"
+        for text in ("## 1. Heading", "2. A step", "`cap 104`", "[a](b2.md#L7)", "1,024<!--=areas-->", f"Pays 5 gold. {source}",
+                     "```sh\npython3 a.py\n```"):
+            self.assertEqual(figures.unmarked(text), [], text)
+
+    def test_numbers_of_other_pages_are_read_again(self):
+        used = {name for page in PAGES for _, name in QUOTED.findall(page.read_text(encoding="utf-8"))}
+        only_for_sums = {"later_comparisons": {"later_rattle_beats_node", "later_node_beats_rattle"}}
+        for name in figures.CITED:
+            self.assertTrue(name in used or any(name in parts and total in used for total, parts in only_for_sums.items()), name)
+        for pattern in (r"no page says (\d+) of this", r"(\d+)"):  # A lost phrase, and one that no longer names a single number.
+            with mock.patch.dict(figures.CITED, areas=("realm/PROGRESS.md", pattern)), self.assertRaises(ValueError):
+                figures.cited()
+
+    def test_missing_numbers_are_filled_in(self):
+        text = figures.fill("?<!--=releases--> releases, 1<!--=game_clauses--> clauses, 5 more", {"releases": 30, "game_clauses": 1569})
+        self.assertEqual(text, "30<!--=releases--> releases, 1,569<!--=game_clauses--> clauses, 5 more")
+        with self.assertRaises(KeyError):
+            figures.fill("?<!--=no_such_figure-->", {})
+
+    def test_starts_of_the_program_do_not_count_as_requests(self):
+        requests, starts = figures.samples({
+            "processes": [{"samples_ns": [{"cycle": 1, "read": 2000, "node": 7}, {"cycle": 2, "read": 4000, "node": 9}]}],
+            "sizes": [{"fighters": 8, "samples_ns": {"page": [3000], "round": [9000], "idle_start": [5000]}}],
+        })
+        self.assertEqual(requests, {"read": [2000, 4000], "page, 8 fighters": [3000]})
+        self.assertEqual(starts, {"round, 8 fighters": [9000], "idle_start, 8 fighters": [5000]})
+
+    def test_the_packages_without_clauses_are_named(self):
+        text = (HERE / "README.md").read_text(encoding="utf-8")
+        named = re.findall(r"\]\(\.\./(realm/\w+)/src/lib\.rt\)", text)
+        self.assertEqual(sorted(named), self.data["game_crates_without_clauses"])
+        self.assertIn("Two of the game packages have no clause at all", text)
+        self.assertEqual(len(named), 2)
+
+    def test_the_findings_are_numbered_without_a_gap(self):
+        rows = re.findall(r"^\| (\d+) \|", (HERE / "ORIGINAL.md").read_text(encoding="utf-8"), re.M)
+        self.assertEqual([int(n) for n in rows], list(range(1, self.data["findings"] + 1)))
 
     def test_the_effects_named_in_the_page_are_the_ones_in_the_record(self):
         effects = json.loads((HERE / "effects.json").read_text(encoding="utf-8"))["effects"]
@@ -112,9 +128,9 @@ class Report(unittest.TestCase):
     def test_every_finding_links_to_the_pinned_original(self):
         text = (HERE / "ORIGINAL.md").read_text(encoding="utf-8")
         revision = json.loads((HERE / "effects.json").read_text(encoding="utf-8"))["revision"]
-        source = f"https://github.com/Clar17y/PocketRealm/blob/{revision}/"
+        self.assertIn(revision, figures.PINNED)
         for row in re.findall(r"^\| \d+ \|.*$", text, re.M):
-            self.assertRegex(row, re.escape(source) + r"\S+#L\d+", row[:80])
+            self.assertRegex(row, re.escape(figures.PINNED) + r"\S+#L\d+", row[:80])
         for link in re.findall(r"https://github\.com/Clar17y/PocketRealm/\S+?(?=[)\s])", text):
             self.assertIn(revision, link)
 
