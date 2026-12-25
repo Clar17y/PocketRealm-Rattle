@@ -12,7 +12,7 @@ The local game answered one connection after the other. A connection that sent n
 
 ## Limits
 
-At most 128 connections are open. A head has at most 16,384 bytes, a form 4,096 and a private letter 12,288, as before. All requests and unsent answers that the program holds together have at most 16 MiB.
+At most 128 connections are open. A head has at most 16,384 bytes. The reader of requests decides with the head how long a form may be at its address, so far 4,096 bytes and 12,288 for a private letter. All requests and unsent answers that the program holds together have at most 16 MiB.
 
 Above these limits the connection leaves that has kept the program waiting for its client the longest. First the program takes what has arrived for it, so a complete request never leaves. Whoever leaves with half a request gets the refusal that three seconds would have brought. Whoever does not take an answer is cut off. If all 128 connections have complete requests, others wait outside until the game has handled one.
 
@@ -31,8 +31,10 @@ The kernel decides with numbers and bytes only. Its contracts state
 - which connection leaves: one that waits for its client, and none of those has waited longer,
 - which request is next: a complete one, and none became complete earlier,
 - when the limits are exceeded,
+- when nobody else can come in: every place has a complete request,
 - how many bytes to read: never more than belong to the request, and none exactly when it is complete,
-- where a head ends: at its first blank line, also if that arrives in pieces.
+- where a head ends: at its first blank line, also if that arrives in pieces,
+- that Linux gets a well-formed list of the connections to watch.
 
 The sockets, the clock, the list of connections and the calls to Linux are ordinary tested code around these decisions.
 
@@ -43,3 +45,8 @@ The game still does one thing at a time. While it checks a password for about a 
 ## Evidence
 
 Unit tests cover the limits, ties and unusual orders of the decisions, and deliberate faults show that the contracts refuse wrong ones. Tests over real loopback sockets cover silent, dripping, half-closed, never reading and broken connections, a full list, answers larger than Linux takes at once, order and sleep. A driver measures the page time of an ordinary player with the proved program, before and after the change, beside 1, 10, 60 and more such clients, checks that boss rounds stay on time and stops the program in the middle of it. All older campaigns have to give the same records as before.
+
+## Corrections of 25 December 2026
+
+- *A form has at most 4,096 bytes and a private letter 12,288.* These two numbers belong to the reader of requests, which other areas extend for their own addresses. Waiting works the same way for every length. The limit of 16 MiB for all of them together stays.
+- The list of proved rules left out when nobody else can come in, and the list that Linux gets.
