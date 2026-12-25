@@ -15,8 +15,10 @@ pub const ARCHIVED: u32 = 3;
 pub const WEEK: u64 = 604_800_000;
 const WINDOW: u64 = 120_000;
 const SNAPSHOT_LIFE: u64 = 1_209_600_000;
-/// Scores are exact in the original's numbers up to here.
-pub const EXACT: u64 = 9_007_199_254_740_992;
+/// The original keeps gold and kills in 32-bit columns.
+pub const COLUMN: u64 = 2_147_483_647;
+/// No character of this game holds more experience.
+pub const EXPERIENCE: u64 = 1_000_000_000;
 
 #[total]
 pub fn prepare(status: u32, prepared: bool) -> u32
@@ -231,32 +233,42 @@ pub fn points(level: u32, reached: u32) -> u32
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sum {
+    pub fits: bool,
+    pub total: u64,
+}
+
+/// Gold, experience and kills are plain sums. One above its limit fails the
+/// merge of this character.
+#[total]
+pub fn add(permanent: u64, seasonal: u64, limit: u64) -> Sum
+    ensures decision { result.fits ≡ true ↔ permanent + seasonal ≤ limit }
+    ensures sum { result.fits ≡ true → result.total ≡ permanent + seasonal }
+    ensures kept { result.fits ≡ false → result.total ≡ permanent }
+{
+    if permanent <= limit && seasonal <= limit - permanent {
+        Sum { fits: true, total: permanent + seasonal }
+    } else {
+        Sum { fits: false, total: permanent }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Growth {
-    pub xp: u64,
     pub level: u32,
     pub points: u32,
 }
 
-/// Character experience of a merge. `reached` is the level of the sum.
+/// Level and attribute points after a merge. `reached` is the level of the
+/// new experience.
 #[total]
-pub fn grow(xp: u64, level: u32, spare: u32, earned: u64, reached: u32) -> Growth
-    requires exact_numbers { (xp ≤ 9007199254740992) × (earned ≤ 9007199254740992) }
+pub fn grow(level: u32, spare: u32, earned: u64, reached: u32) -> Growth
     requires levels { (level ≤ 100) × (reached ≤ 100) × (spare ≤ 4294967195) }
-    ensures none { earned ≡ 0 → (result.xp ≡ xp) × (result.level ≡ level) × (result.points ≡ spare) }
-    ensures sum { 0 < earned → (result.xp ≡ xp + earned) × (result.level ≡ reached) }
-    ensures gained { 0 < earned → result.points ≡ spare + specs.points level reached }
+    ensures none { earned ≡ 0 → (result.level ≡ level) × (result.points ≡ spare) }
+    ensures gained { 0 < earned → (result.level ≡ reached) × (result.points ≡ spare + specs.points level reached) }
 {
-    if earned == 0 { return Growth { xp, level, points: spare }; }
-    Growth { xp: xp + earned, level: reached, points: spare + points(level, reached) }
-}
-
-/// Gold, skill experience and kills are plain sums.
-#[total]
-pub fn add(permanent: u64, seasonal: u64) -> u64
-    requires exact_numbers { (permanent ≤ 9007199254740992) × (seasonal ≤ 9007199254740992) }
-    ensures sum { result ≡ permanent + seasonal }
-{
-    permanent + seasonal
+    if earned == 0 { return Growth { level, points: spare }; }
+    Growth { level: reached, points: spare + points(level, reached) }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -282,14 +294,6 @@ pub fn badge(permanent: Badge, seasonal: Badge) -> Badge
     } else {
         permanent
     }
-}
-
-/// First meeting of a bestiary entry both characters have.
-#[total]
-pub fn first(permanent: u64, seasonal: u64) -> u64
-    ensures exact { result ≡ min permanent seasonal }
-{
-    if seasonal < permanent { seasonal } else { permanent }
 }
 
 /// 0 replace the permanent file, 1 already replaced, 2 conflict.

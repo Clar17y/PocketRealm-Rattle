@@ -1,8 +1,9 @@
 // Node 24. Run the pinned season, crown and weekly job code on stubs.
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
-import {database, errors, pinned, shared, stub} from '../../inventory/pinned.mjs';
+import {database, errors, pinned, revision, shared, stub} from '../../inventory/pinned.mjs';
 
 const api = 'apps/api/src/';
 const files = {
@@ -21,6 +22,7 @@ const files = {
   keys:[api+'services/leaderboardKeys.ts','121abfc2297b4c37223d4a80bdae40d2eda644fe94a04c1d9a87748ebf1a4169'],
   meta:[api+'services/leaderboardMeta.ts','b7874f6890061e4fdf1ceba1797d860d8f67b8f0944f3a6ae4fe6aeee0070082'],
   pages:[api+'services/paginatedFindMany.ts','ec0d3ca44a63aca7379e3e3d6e9e292e94c9e125f2a24485ca269925da59c3dd'],
+  schema:['packages/database/prisma/schema.prisma','aec080f26a3761471e8ba7dd9cc4d651c109236c935410bf7e59c33bda5345f5'],
 };
 export const source_sha256 = createHash('sha256').update(JSON.stringify(files)).digest('hex');
 export const member = id => 'P' + String(id).padStart(2,'0');
@@ -51,6 +53,20 @@ function memory() {
   };
 }
 
+// The column types decide which sums the original can store.
+function columns(game) {
+  const text = execFileSync('git',['-C',game,'show',revision+':'+files.schema[0]],{encoding:'utf8',maxBuffer:1 << 26});
+  const type = (model,field) => text.split('model '+model+' {\n')[1].split('\n}')[0]
+    .match(new RegExp('^  '+field+'\\s+(\\w+)\\s','m'))[1];
+  assert.deepEqual([['Player','gold'],['Player','characterXp'],['PlayerSkill','xp'],['PlayerBestiary','kills'],
+    ['PlayerBestiaryPrefix','kills']].map(([model,field]) => type(model,field)),['Int','BigInt','BigInt','Int','Int']);
+}
+// A statement whose result does not fit an Int column fails.
+function int4(value) {
+  if (!Number.isInteger(value) || Math.abs(value) > 2147483647) throw Error('Unable to fit integer value into an INT4');
+  return value;
+}
+
 const nothing = {findFirst:() => null, findMany:() => [], createMany:() => ({count:0})};
 
 export async function fixture(game = fileURLToPath(new URL('../../game/',import.meta.url))) {
@@ -59,6 +75,7 @@ export async function fixture(game = fileURLToPath(new URL('../../game/',import.
   const cache = stub('export const redis = {};');
   const quiet = stub('export const logger = {info(){}, debug(){}, warn({err}){throw err}, error({err}){throw err}};');
   const levels = stub('export const levelFromXp = xp => globalThis.seasonLevel(xp), characterLevelFromXp = levelFromXp;');
+  columns(game);
   const source = pinned(game,files,{
     '@pocketrealm/database':database, '@pocketrealm/shared':'shared', '@pocketrealm/game-engine':levels,
     '@pocketrealm/shared/utils/titleDisplay':stub('export const resolveAchievementTitleDisplay = () => ({});'),
@@ -210,10 +227,10 @@ export async function fixture(game = fileURLToPath(new URL('../../game/',import.
         return entries;
       },
       // One seasonal character folded into a permanent one.
-      async merge({xp,level,spare,earned,reached,gold,purse,skill,trained,badge,other,met,again}) {
+      async merge({xp,level,spare,earned,reached,gold,purse,skill,trained,badge,other,killed,slain}) {
         globalThis.seasonLevel = () => reached;
         const change = {gold:purse,characterXp:BigInt(xp),characterLevel:level,attributePoints:spare};
-        let skillXp = skill, held = badge && {...badge}, entry = {kills:7,firstEncounteredAt:new Date(met)};
+        let skillXp = BigInt(skill), held = badge && {...badge}, kills = killed;
         const tx = {
           player:{
             findUniqueOrThrow:({where}) => where.id === 'S'
@@ -222,14 +239,14 @@ export async function fixture(game = fileURLToPath(new URL('../../game/',import.
             update({data}) {
               for (const [key,value] of Object.entries(data)) {
                 if (value === undefined) continue;
-                change[key] = value?.increment === undefined ? value : change[key] + value.increment;
+                change[key] = value?.increment === undefined ? value : int4(change[key] + value.increment);
               }
             },
           },
           item:{findMany:() => [], updateMany:() => {}, deleteMany:() => ({count:0})},
           playerSkill:{
             findMany:({where}) => [{skillType:'melee',xp:BigInt(where.playerId === 'S' ? trained : skill)}],
-            upsert({update}) { skillXp = Number(update.xp); },
+            upsert({update}) { skillXp = update.xp; },
           },
           playerAchievement:{
             findMany:() => other ? [{achievementId:'a',unlockedAt:new Date(other.at),rewardClaimed:other.claimed}] : [],
@@ -239,11 +256,9 @@ export async function fixture(game = fileURLToPath(new URL('../../game/',import.
           },
           playerCrown:nothing,
           playerBestiary:{
-            findMany:() => [{mobTemplateId:'m',kills:5,firstEncounteredAt:new Date(again)}],
-            findUnique:() => entry,
-            update({data}) {
-              entry = {kills:entry.kills + data.kills.increment,firstEncounteredAt:data.firstEncounteredAt};
-            },
+            findMany:() => [{mobTemplateId:'m',kills:slain,firstEncounteredAt:new Date(0)}],
+            findUnique:() => ({kills,firstEncounteredAt:new Date(0)}),
+            update({data}) { kills = int4(kills + data.kills.increment); },
           },
           playerBestiaryPrefix:nothing, playerRecipe:nothing, playerZoneDiscovery:nothing,
         };
@@ -251,8 +266,42 @@ export async function fixture(game = fileURLToPath(new URL('../../game/',import.
         const log = await merge.mergeSeasonalPlayer('S','P','s');
         assert.equal(log.gold.amount,gold);
         assert.equal(log.characterXp.amount,earned);
-        return {xp:Number(change.characterXp),level:change.characterLevel,points:change.attributePoints,
-          gold:change.gold,skill:skillXp,badge:held,kills:entry.kills,first:entry.firstEncounteredAt.getTime()};
+        return {xp:change.characterXp,level:change.characterLevel,points:change.attributePoints,
+          gold:change.gold,skill:skillXp,badge:held,kills};
+      },
+      // The whole run. A purse of null means no permanent character. A failed
+      // member keeps both characters because its transaction is undone.
+      async settleAll(status,rows) {
+        const season = world(status,true,false);
+        globalThis.seasonLevel = () => 1;
+        let players = new Map();
+        rows.forEach(({gold,purse},i) => {
+          const base = {accountId:'a'+i,isBot:false,characterXp:0n,characterLevel:1,attributePoints:0};
+          players.set('S'+i,{...base,id:'S'+i,seasonId:'s',gold,username:'n'+i,attributes:{},skills:[],stats:null});
+          if (purse !== null) players.set('P'+i,{...base,id:'P'+i,seasonId:null,gold:purse});
+        });
+        const matches = where => Array.from(players.values()).filter(p => Object.entries(where).every(([k,v]) => p[k] === v));
+        const archived = new Set(), empty = {findMany:() => []};
+        const tx = {
+          player:{
+            findMany:({where}) => matches(where), findFirst:({where}) => matches(where)[0] ?? null,
+            findUniqueOrThrow:({where}) => matches(where)[0],
+            update({where,data}) { const p = matches(where)[0]; p.gold = int4(p.gold + data.gold.increment); },
+            delete:({where}) => players.delete(where.id),
+          },
+          season:{findUniqueOrThrow:() => season, update:({data}) => Object.assign(season,data)},
+          seasonArchive:{upsert:({where}) => archived.add(where.accountId_seasonId.accountId), update:() => {}},
+          account:{updateMany:() => {}}, guild:{deleteMany:() => {}}, combatTemplate:empty,
+          item:{findMany:() => [], deleteMany:() => ({count:0})}, playerSkill:empty, playerAchievement:empty,
+          playerCrown:nothing, playerBestiary:empty, playerBestiaryPrefix:empty, playerRecipe:empty, playerZoneDiscovery:empty,
+        };
+        Object.assign(prisma,tx,{async $transaction(run) {
+          const before = structuredClone(players);
+          try { return await run(tx); } catch (error) { players = before; throw error; }
+        }});
+        const {merged,errors} = await merge.runSeasonMerge('s');
+        return {merged,failed:errors.length,status:states.indexOf(season.status),
+          gold:rows.map((_,i) => players.get('P'+i)?.gold ?? null),left:rows.map((_,i) => players.has('S'+i))};
       },
     };
   } finally {

@@ -106,24 +106,28 @@ fn command(line: &str) -> Result<String, &'static str> {
         }
         ["TIER", count, lo, hi] => taken(word(count)?, word(lo)?, word(hi)?).to_string(),
         ["GROW", xp, level, spare, earned, reached] => {
-            let (xp, earned) = (num(xp)?, num(earned)?);
+            let sum = add(num(xp)?, num(earned)?, EXPERIENCE);
             let (level, spare, reached) = (word(level)?, word(spare)?, word(reached)?);
-            if xp > EXACT || earned > EXACT || level > 100 || reached > 100 || spare > 4_294_967_195 {
-                return Err("INVALID_STATE");
-            }
-            let g = grow(xp, level, spare, earned, reached);
-            format!("{}\t{}\t{}", g.xp, g.level, g.points)
+            if level > 100 || reached > 100 || spare > 4_294_967_195 { return Err("INVALID_STATE"); }
+            if !sum.fits { return Err("PROGRESS_LIMIT"); }
+            let g = grow(level, spare, num(earned)?, reached);
+            format!("{}\t{}\t{}", sum.total, g.level, g.points)
         }
-        ["ADD", a, b] => {
-            let (a, b) = (num(a)?, num(b)?);
-            if a > EXACT || b > EXACT { return Err("INVALID_STATE"); }
-            add(a, b).to_string()
+        ["ADD", kind, a, b] => {
+            let (limit, code) = match *kind {
+                "gold" => (COLUMN, "GOLD_LIMIT"),
+                "kills" => (COLUMN, "PROGRESS_LIMIT"),
+                "skill" => (EXPERIENCE, "PROGRESS_LIMIT"),
+                _ => return Err("INVALID_FORM"),
+            };
+            let sum = add(num(a)?, num(b)?, limit);
+            if !sum.fits { return Err(code); }
+            sum.total.to_string()
         }
         ["BADGE", at, claimed, other, other_claimed] => {
             let b = badge(Badge { at: num(at)?, claimed: flag(claimed)? }, Badge { at: num(other)?, claimed: flag(other_claimed)? });
             format!("{}\t{}", b.at, b.claimed as u8)
         }
-        ["FIRST", a, b] => first(num(a)?, num(b)?).to_string(),
         ["RESUME", b, a] => resume(flag(b)?, flag(a)?).to_string(),
         _ => return Err("INVALID_FORM"),
     })

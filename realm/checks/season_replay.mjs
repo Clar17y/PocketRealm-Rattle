@@ -7,8 +7,8 @@ import {revision} from '../../inventory/pinned.mjs';
 import {fixture,source_sha256} from './season-reference.mjs';
 
 const FROZEN = {
-  input_sha256:'eb5502a2922c6c525d395804e52e253233f1aaace73631b6a5d21ce23b06c12e',
-  output_sha256:'8513ea4019e73c06fb70da9ca2d2e4a946b15cc4d3eb1285da2cbdb4800ea3fb',
+  input_sha256:'7ccea9eedb2fd837e3719c66f5bdbe742fac2579fd5382a0334cda7d3f467621',
+  output_sha256:'ff1d9b51dd5ea619a5421d9b970b650e93c75fe9ccd3eb07574f9c966dca632f',
 };
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const encode = lines => Buffer.from(lines.join('\n')+'\n');
@@ -32,7 +32,7 @@ export async function corpus(game) {
   const f = await fixture(game);
   const inputs = [], outputs = [], marks = {};
   const coverage = {categories:0,lifeCycle:0,guards:0,winnerSets:0,cutTies:0,weeks:0,windows:0,
-    nameOrders:0,collectorPages:0,tiers:0,merges:0,modelled:0};
+    nameOrders:0,collectorPages:0,tiers:0,merges:0,columnLimits:0,nativeLimits:0,rounded:0,mergeRuns:0,modelled:0};
   const add = (line,reply) => { inputs.push(line.join('\t')); outputs.push(Array.isArray(reply) ? reply.join('\t') : String(reply)); };
 
   for (let c = 0; c < 27; c++) { add(['CATEGORY',c],f.category(c)); coverage.categories++; }
@@ -127,22 +127,61 @@ export async function corpus(game) {
   }
 
   marks.merge = inputs.length;
+  const LIMIT = 1000000000, COLUMN = 2147483647;
+  // The native game holds no more than a billion experience. The original has
+  // no such bound, so its own answer is checked before the refusal is written.
+  function experience(line,held,earned,total,reply) {
+    const exact = BigInt(held) + BigInt(earned);
+    if (total !== exact) { assert.ok(exact > 2n ** 53n); coverage.rounded++; }
+    if (exact > BigInt(LIMIT)) coverage.nativeLimits++;
+    add(line,exact > BigInt(LIMIT) ? 'ERR\tPROGRESS_LIMIT' : reply);
+  }
   for (let round = 0; round < 200; round++) {
-    const level = 1 + draw(100), big = round % 9 === 0;
-    const m = {xp:big ? 9007199254740992 / 2 : draw(1e9),level,spare:draw(50),earned:round % 4 ? draw(big ? 2 ** 31 : 1e6) : 0,
+    const level = 1 + draw(100), near = round % 9 === 0;
+    const m = {xp:near ? LIMIT - draw(1000) : draw(9e8),level,spare:draw(50),earned:round % 4 ? draw(near ? 2000 : 1e8) : 0,
       reached:round % 7 ? Math.min(100,level + draw(5)) : draw(101),gold:round % 3 ? draw(1e9) : 0,purse:draw(1e9),
-      skill:draw(1e9),trained:round % 5 ? draw(1e9) : 0,
-      badge:{at:FIRST + draw(1e6),claimed:draw(2) === 1},other:{at:FIRST + draw(1e6),claimed:draw(2) === 1},
-      met:FIRST + draw(1e6),again:FIRST + draw(1e6)};
+      skill:draw(5e8),trained:round % 5 ? draw(5e8) : 0,killed:draw(1e6),slain:draw(1e5),
+      badge:{at:FIRST + draw(1e6),claimed:draw(2) === 1},other:{at:FIRST + draw(1e6),claimed:draw(2) === 1}};
     if (round % 11 === 0) m.other.at = m.badge.at;
     const r = await f.merge(m);
-    add(['GROW',m.xp,m.level,m.spare,m.earned,m.reached],[r.xp,r.level,r.points]);
-    add(['ADD',m.purse,m.gold],r.gold);
-    add(['ADD',m.skill,m.trained],r.skill);
+    experience(['GROW',m.xp,m.level,m.spare,m.earned,m.reached],m.xp,m.earned,r.xp,[r.xp,r.level,r.points]);
+    add(['ADD','gold',m.purse,m.gold],r.gold);
+    experience(['ADD','skill',m.skill,m.trained],m.skill,m.trained,r.skill,r.skill);
     add(['BADGE',m.badge.at,+m.badge.claimed,m.other.at,+m.other.claimed],[r.badge.at,+r.badge.claimed]);
-    add(['ADD',7,5],r.kills);
-    add(['FIRST',m.met,m.again],r.first);
+    add(['ADD','kills',m.killed,m.slain],r.kills);
     coverage.merges++;
+  }
+
+  const plain = {xp:0,level:1,spare:0,earned:0,reached:1,gold:0,purse:0,skill:0,trained:0,badge:null,other:null,killed:0,slain:0};
+  marks.limits = inputs.length;
+  for (const [held,gained] of [[COLUMN-5,5],[COLUMN-5,6],[COLUMN,0],[COLUMN,1],[0,COLUMN],[1,COLUMN],[COLUMN,COLUMN]]) {
+    for (const [kind,mine,theirs,code] of [['gold','purse','gold','GOLD_LIMIT'],['kills','killed','slain','PROGRESS_LIMIT']]) {
+      const r = await f.merge({...plain,[mine]:held,[theirs]:gained}).catch(error => error);
+      const full = r instanceof Error;
+      assert.equal(full,held + gained > COLUMN);
+      if (full) assert.match(r.message,/INT4/);
+      add(['ADD',kind,held,gained],full ? 'ERR\t'+code : r[kind]);
+      coverage.columnLimits++;
+    }
+  }
+  for (const [held,earned] of [[LIMIT-5,5],[LIMIT-5,6],[LIMIT,0],[LIMIT,1],[2**52,2**31],[2**53-1,1],[2**53,1],[2**53,2**53]]) {
+    const r = await f.merge({...plain,xp:held,earned,skill:held,trained:earned});
+    experience(['GROW',held,1,0,earned,1],held,earned,r.xp,[r.xp,r.level,r.points]);
+    experience(['ADD','skill',held,earned],held,earned,r.skill,r.skill);
+  }
+  // Only 2^53 + 1 is not a number of the original. It loses the point.
+  assert.equal(coverage.rounded,2);
+
+  // One member that fails keeps the season ended. The next run finishes it.
+  const run = async (status,rows,expected) => { assert.deepEqual(await f.settleAll(status,rows),expected); coverage.mergeRuns++; };
+  await run(2,[{gold:5,purse:7},{gold:1,purse:COLUMN},{gold:3,purse:null},{gold:0,purse:2}],
+    {merged:2,failed:2,status:2,gold:[12,COLUMN,null,2],left:[false,true,true,false]});
+  await run(2,[{gold:1,purse:COLUMN-1},{gold:0,purse:0}],{merged:2,failed:0,status:3,gold:[COLUMN,0],left:[false,false]});
+  await run(2,[],{merged:0,failed:0,status:3,gold:[],left:[]});
+  // This refusal has no code in the original, unlike the one of the evaluation.
+  for (const status of [0,1,3]) {
+    await assert.rejects(f.settleAll(status,[]),error => error.code === undefined && /must be in "ended" state/.test(error.message));
+    coverage.mergeRuns++;
   }
 
   // No pinned function isolates these. The expected values restate the contract.
@@ -163,9 +202,11 @@ export async function corpus(game) {
     model(['SWITCH',seasonal,status],seasonal && status !== 1 ? 'ERR\tSEASON_CHARACTER_UNPLAYABLE' : 'OK');
   }
   for (const [before,after] of [[1,0],[1,1],[0,1],[0,0]]) model(['RESUME',before,after],before ? 0 : after ? 1 : 2);
-  for (const bad of [['WEEK',FIRST-1],['WEEK',END],['WIN',1],['NOPE'],['GROW',1,101,0,1,1],['ADD',9007199254740993,0]]) {
-    model(bad,'ERR\t'+(bad[0] === 'WEEK' ? 'CLOCK_RANGE' : bad[0] === 'GROW' || bad[0] === 'ADD' ? 'INVALID_STATE' : 'INVALID_FORM'));
+  for (const bad of [['WEEK',FIRST-1],['WEEK',END],['WIN',1],['NOPE'],['ADD','xp',1,1],['GROW',1,101,0,1,1]]) {
+    model(bad,'ERR\t'+(bad[0] === 'WEEK' ? 'CLOCK_RANGE' : bad[0] === 'GROW' ? 'INVALID_STATE' : 'INVALID_FORM'));
   }
+  // Written as text, because JavaScript cannot hold this number.
+  model(['ADD','skill','9007199254740993','0'],'ERR\tPROGRESS_LIMIT');
   return {inputs,outputs,marks,coverage};
 }
 
@@ -198,6 +239,7 @@ function controls(inputs,outputs,expected,marks) {
   change('unrankedViewer',marks.collect,outputs[marks.collect].split('\t').with(1,0).join('\t'));
   change('topPage',marks.collect,outputs[marks.collect+1]);
   change('lostExperience',marks.merge,outputs[marks.merge].split('\t').with(0,0).join('\t'));
+  change('acceptedColumnOverflow',marks.limits+2,'2147483648');
   change('acceptedRefusal',marks.model+6+6,'OK');
   change('crlf',0,outputs[0]+'\r');
   return labels;
