@@ -1,0 +1,76 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub from Rattle.core.specs.Lemmas.Auto use with_elements as default_tactic
+use Rattle.connections.crate.needs as needs
+use Rattle.connections.specs as S
+from RattleGenerated.Prelude use inl, inr, Some, ◌⊎◌
+from RattleSpecs.SystemCalls use AreUnanswered, no_entries, next_entry
+from Prim.Native.Nat use ℕ, suc, ◌+◌, ◌<◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_front, has_some
+from native.List use get_elem?, length
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- Everybody else waits as well, one place further on.
+pub pause-returns-clause-sleeps {𝓁} : needs.pause-returns-clause-sleeps-goal {𝓁}
+pause-returns-clause-sleeps known early all = elim known.if-len-ge1.branch [
+    inl way ↦
+      let own = all 0 way.element-seats.value way.element-seats.is in
+      let later = way.pause.ensures.sleeps early (λ i s is. all (suc i) s
+          (ap (λ l. get_elem? l (suc i)) way.element-seats.starts
+            ∙ ap (λ l. get_elem? l i) way.middle-rest.ensures.rest ∙ is)) in
+      grind_qf (own, later)
+  | inr way ↦ grind_qf (early) ]
+
+-- What arrives later changes nothing before it.
+pub blank_before : (bytes more : List ℕ) (i : ℕ) → i + 3 < length bytes
+    → S.Blank (bytes ++ more) i → S.Blank bytes i
+blank_before bytes more i short (a, b, c, d) =
+    (sym (at_front bytes more i (omega only short)) ∙ a,
+     sym (at_front bytes more (i + 1) (omega only short)) ∙ b,
+     sym (at_front bytes more (i + 2) (omega only short)) ∙ c,
+     sym (at_front bytes more (i + 3) (omega only short)) ∙ d)
+
+pub head_end-returns-clause-resumes {𝓁} : needs.head_end-returns-clause-resumes-goal {𝓁}
+head_end-returns-clause-resumes known n is =
+    let same : known.loop-i.i ≡ n = grind_qf only (is) in
+    (grind_qf (same, known.loop-i.invariant.0), λ more i above below blank.
+      let held = known.loop-i.invariant.1 i above (grind_qf (same, below)) in
+      held.1 (blank_before known.args.bytes.now more i held.0 blank))
+
+pub shut-returns-clause-opens {𝓁} : needs.shut-returns-clause-opens-goal {𝓁}
+shut-returns-clause-opens known free full = elim known.match-longest.branch [
+    inl way ↦ grind_qf (free)
+  | inr way ↦
+      let i = way.in-Some.field-0 in
+      let is = way.in-Some.is in
+      let own = has_some known.args.seats.now i (known.longest.ensures.place i is) in
+      (i, own.0, own.1, known.longest.ensures.waiting i own.0 is own.1) ]
+
+-- Eight bytes that follow one another are one more entry of Linux's list.
+eight : (set : List ℕ) (a b c d e f g h : ℕ)
+    → (((((((set ++ [ a ]) ++ [ b ]) ++ [ c ]) ++ [ d ]) ++ [ e ]) ++ [ f ]) ++ [ g ]) ++ [ h ]
+        ≡ set ++ (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ h ∷ [])
+eight [] _ _ _ _ _ _ _ _ = refl
+eight (x ∷ set) a b c d e f g h = ap (x ∷◌) (eight set a b c d e f g h)
+
+next_watched : {set : List ℕ} {a b c d e f : ℕ} → AreUnanswered set
+    → AreUnanswered (set ++ (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ 0 ∷ 0 ∷ []))
+next_watched no_entries = next_entry no_entries
+next_watched (next_entry rest) = next_entry (next_watched rest)
+
+onward : {long short : List ℕ} (x : ℕ) → long ≡ short → long ++ [ x ] ≡ short ++ [ x ]
+onward x same = ap (λ l. l ++ [ x ]) same
+
+pub watch-returns-clause-form {𝓁} : needs.watch-returns-clause-form-goal {𝓁}
+watch-returns-clause-form known held =
+    let joined = known.push-8.ensures.value ∙ onward _ (known.push-7.ensures.value ∙ onward _ (known.push-6.ensures.value
+        ∙ onward _ (known.push-5.ensures.value ∙ onward _ (known.push-4.ensures.value ∙ onward _ (known.push-3.ensures.value
+        ∙ onward _ (known.push-2.ensures.value ∙ onward _ known.push.ensures.value)))))) in
+    subst AreUnanswered (sym (joined ∙ eight known.args.set.old _ _ _ _ _ _ _ _)) (next_watched held)
+
+pub poll_set-loop-who-init {𝓁} : needs.poll_set-loop-who-init-goal {𝓁}
+poll_set-loop-who-init known =
+    (grind_qf, grind_qf, grind_qf,
+     known.watch.ensures.form (subst AreUnanswered (sym known.new-set.ensures.value) no_entries))

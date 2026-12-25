@@ -71,6 +71,7 @@ tests=(
     //realm/accounts:accounts_test
     //realm/vex:vex_test
     //realm/worldevents:worldevents_test
+    //realm/connections:connections_test
     //realm/siteplay:siteplay_test
 )
 probes=(
