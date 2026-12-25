@@ -534,9 +534,12 @@ mod tests {
 
     fn circle() -> Circle { Circle::fixture(&["Hazel", "Briar", "Cedar"], 0, Vec::new()) }
 
+    // Strong enough to win before the last round.
     fn loadout(melee: u32) -> Loadout {
-        Loadout { stats:attributes::starter(), melee, form:styles::Form { ranged:1, magic:1, broken:0 }, mask:3,
-            worn:[0; 12], slots:Vec::new(), book:talents::EMPTY }
+        let mut stats = attributes::starter();
+        stats.strength = 60;
+        Loadout { stats, melee, form:styles::Form { ranged:1, magic:1, broken:0 }, mask:3, worn:[0; 12], slots:Vec::new(),
+            book:talents::EMPTY }
     }
 
     // One more finished fight, entered as the coordinator does.
@@ -545,7 +548,11 @@ mod tests {
     fn bout_with(state: &mut State, a: u32, b: u32, at: u64, slots: &[Slot]) {
         let id = state.revision + 1;
         let mut loadouts = [loadout(a * 3), loadout(b * 3)];
-        for l in loadouts.iter_mut() { l.slots = slots.to_vec(); }
+        for l in loadouts.iter_mut() {
+            l.slots = slots.to_vec();
+            // Every tenth fight is between beginners and ends undecided.
+            if id % 10 == 0 { l.stats.strength = 0; }
+        }
         let f = pvp::fighter(&loadouts[ATTACKER]).unwrap();
         let ratings = [state.standing(a).unwrap().rating, state.standing(b).unwrap().rating];
         let mut m = Match { id, at, actors:[a, b], loadouts, start:[f.hp, f.stamina, f.mana], seed:state.seed, outcome:0,
@@ -593,6 +600,7 @@ mod tests {
         assert_eq!(state.matches[0].actors, [3, 1]);
         let s = |actor: u32| *state.standing(actor).unwrap();
         assert_eq!(s(1).wins + s(2).wins + s(3).wins, s(1).losses + s(2).losses + s(3).losses);
+        assert!(s(1).wins > 20 && s(1).losses > 20 && s(1).draws > 10);
         assert!(state.owed(1, 3, state.updated) || state.attacked(3, 1) + 7 * 24 * HOUR < state.updated);
     }
 
@@ -632,7 +640,11 @@ mod tests {
             ("a kept fight that was forgotten", |s| s.lost = s.matches[0].id),
             ("a fight forgotten in the future", |s| s.lost = s.revision + 1),
             ("missing fights", |s| s.lost = 0),
-            ("a gap", |s| { s.matches.remove(20); }),
+            // A draw between equals changes no rating, so its absence could not show.
+            ("a gap", |s| {
+                let i = (20..s.matches.len()).find(|&i| s.matches[i].after() != s.matches[i].ratings).unwrap();
+                s.matches.remove(i);
+            }),
             ("the oldest rating", |s| s.matches[0].ratings[0] += 40),
             ("a loss", |s| s.members[2].standing.losses += 1),
         ];
