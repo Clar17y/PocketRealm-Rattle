@@ -60,9 +60,6 @@ def frame(*args, **options):
     return reply
 
 
-party.frame = frame
-
-
 def told(reply, status, message, role="alert"):
     body = expect(reply, status).decode()
     require(re.findall(r'role="(alert|status)">([^<]*)<', body) == [(role, escape(message))], "message")
@@ -521,7 +518,7 @@ def run(binary, assets):
         files.extend(entry[2] for entry in found.values())
         return found
 
-    party.snapshot = snapshot
+    party.frame, party.snapshot = frame, snapshot
     with TemporaryFile() as party.ERRORS:
         registration(app)
         guessing(app)

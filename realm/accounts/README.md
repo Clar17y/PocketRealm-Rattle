@@ -1,6 +1,6 @@
 # Your account in a private group
 
-[Start a private group](../friends/README.md) · [Rules](CONTRACT.md)
+[Start a private group](../friends/README.md) · [Rules](CONTRACT.md) · [Findings and limits](results/REPORT.md)
 
 Your invitation creates your account. After that you sign in with your name and your password, also after the game has restarted. The host can't read your password, but the host owns the save directory and can always let you back in.
 
@@ -12,7 +12,7 @@ Your invitation creates your account. After that you sign in with your name and 
 
 Choose a password that you use nowhere else. The game runs without encryption on the local computer.
 
-You can sign in with several browsers at once. When you open the start address in a browser that is still signed in, you go straight to your character. **Sign out** ends only the session of that browser. A session also ends after 24 hours without use, after 30 days at the latest and whenever the game restarts. The page then says why.
+You can sign in with up to eight browsers at once. One more ends the session that has been unused for the longest time. When you open the start address in a browser that is still signed in, you go straight to your character. **Sign out** ends only the session of that browser. A session also ends after 24 hours without use, after 30 days at the latest and whenever the game restarts. The page then says why.
 
 Signing in takes a moment, because checking a password is slow on purpose. After five wrong passwords the account is locked until 15 minutes after the first of them. Browsers that are already signed in keep working.
 
@@ -61,5 +61,8 @@ For fresh comparisons, follow the [Linux setup](../../README.md#reproduce-from-s
 ```sh
 node realm/checks/account_replay.mjs --reference-only
 node realm/checks/digest_replay.mjs --reference-only
+python3 -B -m unittest discover -s realm/accounts/results
 bash scripts/verify-realm.sh
+bash scripts/benchmark-realm.sh
+python3 -B realm/accounts/results/check.py --timings ordered/realm/accounts
 ```

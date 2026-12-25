@@ -153,7 +153,7 @@ for area in bossfight bossloot; do
     compare_probe encounters "$area" "${area}_replay"
 done
 check_campaign encounters boss_restart boss_stress
-check_probe digest digest_replay
+compare_probe accounts digest digest_replay
 check_probe accounts account_replay
 check_campaign accounts arrival_compare account_restart
 python3 -B -m unittest discover -s measure -p test_mutations.py
