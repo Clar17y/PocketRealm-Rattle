@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Recompute every figure the overall report quotes, from the checked-in records.
 
-    python3 -B findings/figures.py            # verify figures.json and AREAS.md
-    python3 -B findings/figures.py --write    # rebuild both after new records
+    python3 -B findings/figures.py            # verify figures.json and every page
+    python3 -B findings/figures.py --write    # rebuild them after new records
 
 A release is any folder `realm/<area>/results` (or `realm/results`) holding a
 `build.json`. A kernel is any folder with `src/lib.rt`. Nothing is listed by
@@ -21,6 +21,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 FIGURES = HERE / "figures.json"
 AREAS = HERE / "AREAS.md"
+MARKED = re.compile(r"(?:[0-9][0-9,.]*[0-9]|[0-9]|\?)<!--=(\w+)-->")
 CLAUSE = re.compile(r"^\s*ensures\b", re.M)
 TOTAL = re.compile(r"^\s*#\[total\]", re.M)
 
@@ -72,25 +73,40 @@ def count(value) -> int | None:
     return value
 
 
+STARTS = {"idle_start", "round"}  # launches of the program, not requests to a running one
+
+
+def samples(record: dict) -> tuple[dict[str, list[int]], dict[str, list[int]]]:
+    """Durations of every kind of request, and of every kind of program start."""
+    requests: dict[str, list[int]] = {}
+    starts: dict[str, list[int]] = {}
+    for process in record.get("processes", []):
+        for sample in process["samples_ns"]:
+            for name, value in sample.items():
+                if name != "cycle" and isinstance(value, (int, float)):
+                    requests.setdefault(name, []).append(value)
+    for size in record.get("sizes", []):
+        for name, values in size["samples_ns"].items():
+            group = starts if name in STARTS else requests
+            group[f"{name}, {size['fighters']} fighters"] = values
+    # A field that never reaches a microsecond is a label such as a node number, not a duration.
+    return {name: values for name, values in requests.items() if max(values) >= 1000}, starts
+
+
 def timing(path: Path) -> dict:
     """Median over all measured requests of each operation, in milliseconds."""
     if not path.exists():
         return {}
-    processes = json.loads(path.read_text(encoding="utf-8"))["processes"]
-    by_name: dict[str, list[int]] = {}
-    for process in processes:
-        for sample in process["samples_ns"]:
-            for name, value in sample.items():
-                if name != "cycle" and isinstance(value, (int, float)):
-                    by_name.setdefault(name, []).append(value)
-    # A field that never reaches a microsecond is a label such as a node number, not a duration.
-    by_name = {name: values for name, values in by_name.items() if max(values) >= 1000}
-    medians = {name: statistics.median(values) / 1e6 for name, values in by_name.items()}
+    record = json.loads(path.read_text(encoding="utf-8"))
+    requests, starts = samples(record)
+    medians = {name: statistics.median(values) / 1e6 for name, values in requests.items()}
+    peaks = [p["peak_kib"] for p in record.get("processes", [])]
     return {
-        "requests": sum(len(v) for v in by_name.values()),
+        "requests": sum(len(v) for v in requests.values()),
         "fastest_ms": round(min(medians.values()), 3),
         "slowest_ms": round(max(medians.values()), 3),
-        "server_peak_kib": statistics.median(p["peak_kib"] for p in processes),
+        "server_peak_kib": round(statistics.median(peaks)) if peaks else None,
+        "starts_ms": {name: round(statistics.median(v) / 1e6, 2) for name, v in starts.items()},
     }
 
 
@@ -157,6 +173,7 @@ def compute() -> dict:
     unsplit = max((r for r in checked if not r["check_summed_s"]), key=lambda r: r["check_wall_s"])
     slow = [r["slowest_ms"] for r in rows if "slowest_ms" in r]
     fast = [r["fastest_ms"] for r in rows if "fastest_ms" in r]
+    measured_peaks = [r for r in rows if r.get("server_peak_kib")]
     return {
         "releases": len(rows),
         "native_tests_first": first["native_tests"],
@@ -184,7 +201,8 @@ def compute() -> dict:
         "slowest_request_ms_median": round(statistics.median(slow), 1),
         "fastest_request_ms_low": round(min(fast), 2),
         "server_peak_kib_first": first.get("server_peak_kib"),
-        "server_peak_kib_last": last.get("server_peak_kib"),
+        "server_peak_kib_last": measured_peaks[-1]["server_peak_kib"],
+        "server_peak_last_release": measured_peaks[-1]["area"],
         "game_crates": len(game),
         "game_crates_without_clauses": sorted(c["path"] for c in bare),
         "game_clauses": total(game, "clauses"),
@@ -269,15 +287,23 @@ def areas_page(data: dict) -> str:
     return "\n".join(out) + "\n"
 
 
+def fill(text: str, data: dict) -> str:
+    """Put the computed figure in front of every marker such as <!--=releases-->."""
+    return MARKED.sub(lambda m: f"{data[m[1]]:,}<!--={m[1]}-->", text)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--write", action="store_true", help="rebuild figures.json and AREAS.md")
+    parser.add_argument("--write", action="store_true", help="rebuild figures.json, AREAS.md and the numbers in the pages")
     args = parser.parse_args()
     data = compute()
     outputs = {
         FIGURES: json.dumps({k: v for k, v in data.items() if k not in ("crates", "rows")}, indent=2) + "\n",
         AREAS: areas_page(data),
     }
+    for page in sorted(HERE.glob("*.md")):
+        if page != AREAS:
+            outputs[page] = fill(page.read_text(encoding="utf-8"), data)
     stale = []
     for path, text in outputs.items():
         if args.write:
