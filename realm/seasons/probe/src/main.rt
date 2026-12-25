@@ -1,0 +1,141 @@
+//! One independent TSV request and response per line.
+#![dialect(Rust)]
+
+use seasons::*;
+use std::cmp::Ordering;
+use std::io::{self, BufWriter, Write};
+
+fn num(raw: &str) -> Result<u64, &'static str> {
+    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) { return Err("INVALID_FORM"); }
+    raw.parse().map_err(|_| "INVALID_FORM")
+}
+
+fn word(raw: &str) -> Result<u32, &'static str> {
+    u32::try_from(num(raw)?).map_err(|_| "INVALID_FORM")
+}
+
+fn flag(raw: &str) -> Result<bool, &'static str> {
+    match raw {
+        "0" => Ok(false),
+        "1" => Ok(true),
+        _ => Err("INVALID_FORM"),
+    }
+}
+
+fn clock(raw: &str) -> Result<u64, &'static str> {
+    let now = num(raw)?;
+    if !(946_684_800_000..4_102_444_800_000).contains(&now) { return Err("CLOCK_RANGE"); }
+    Ok(now)
+}
+
+fn name(raw: &str) -> Result<&str, &'static str> {
+    let fine = (3..=32).contains(&raw.len()) && raw.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    if fine { Ok(raw) } else { Err("INVALID_FORM") }
+}
+
+fn code(decision: usize, position: u32) -> String {
+    match refusal(decision, position) {
+        Ok(()) => "OK".to_string(),
+        Err(code) => format!("ERR\t{}", code),
+    }
+}
+
+fn join_rows<T: ToString>(items: impl Iterator<Item = T>) -> String {
+    items.map(|x| x.to_string()).collect::<Vec<_>>().join("\t")
+}
+
+fn command(line: &str) -> Result<String, &'static str> {
+    let f: Vec<&str> = line.split('\t').collect();
+    Ok(match f.as_slice() {
+        ["PREPARE", s, p] => code(0, prepare(word(s)?, flag(p)?)),
+        ["ACTIVATE", s, p, o] => code(1, activate(word(s)?, flag(p)?, flag(o)?)),
+        ["END", s] => code(2, finish(word(s)?)),
+        ["SETTLE", s] => code(3, settle(word(s)?)),
+        ["JOIN", n, a, h, t] => {
+            name(n)?;
+            code(4, join(flag(a)?, flag(h)?, flag(t)?))
+        }
+        ["GUARD", m, s] => code(5, guard(flag(m)?, word(s)?)),
+        ["SWITCH", m, s] => code(6, switch(flag(m)?, word(s)?)),
+        ["CATEGORY", c] => format!("{}\t{}", group(word(c)?), by_xp(word(c)?) as u8),
+        ["GAIN", r, s, c, b] => gain(flag(r)?, flag(s)?, num(c)?, num(b)?).to_string(),
+        ["WIN", rest @ ..] if rest.len() % 2 == 0 && rest.len() <= 128 => {
+            let mut rows = Vec::new();
+            for pair in rest.chunks_exact(2) { rows.push((word(pair[0])?, num(pair[1])?)); }
+            let won = winners(&rows);
+            format!("{}\t{}", won.len(), join_rows(won.iter().flat_map(|w| [w.0, w.1]))).trim_end().to_string()
+        }
+        ["WEEK", now] => {
+            let now = clock(now)?;
+            let week = monday(now);
+            format!("{}\t{}\t{}\t{}\t{}", week, previous(week), window(now, week) as u8, wait(now, true), wait(now, false))
+        }
+        ["JOB", now, done, taken] => {
+            let now = clock(now)?;
+            let taken = num(taken)?;
+            if taken >= 4_102_444_800_000 { return Err("CLOCK_RANGE"); }
+            format!("{}\t{}", due(num(done)?, monday(now)) as u8, fresh(now, taken) as u8)
+        }
+        ["ORDER", a, b] => match dictionary(name(a)?, name(b)?) {
+            Ordering::Less => "-1",
+            Ordering::Equal => "0",
+            Ordering::Greater => "1",
+        }.to_string(),
+        ["COLLECT", viewer, limit, around, rest @ ..] if rest.len() % 11 == 0 && rest.len() <= 64 * 11 => {
+            let mut rows = Vec::new();
+            for r in rest.chunks_exact(11) {
+                let (gold, silver, bronze) = (num(r[1])?, num(r[2])?, num(r[3])?);
+                if gold > 1 << 40 || silver > 1 << 40 || bronze > 1 << 40 { return Err("INVALID_FORM"); }
+                let mut groups = [0; 7];
+                for (slot, raw) in groups.iter_mut().zip(&r[4..]) { *slot = num(raw)?; }
+                rows.push(Medals { id: rows.len() as u32 + 1, name: name(r[0])?.to_string(),
+                    count: Count { total: gold + silver + bronze, gold, silver, bronze }, groups });
+            }
+            let board = collectors(&rows);
+            let viewer = word(viewer)?;
+            let index = board.iter().position(|c| c.id == viewer).map(|i| i as u32);
+            let limit = if *limit == "-" { None } else { Some(word(limit)?) };
+            let (start, end) = page(board.len() as u32, index, limit, flag(around)?);
+            let mut out = format!("{}\t{}", board.len(), index.map_or(0, |i| i + 1));
+            for c in &board[start as usize..end as usize] {
+                out.push_str(&format!("\t{}:{}:{}", c.rank, c.id,
+                    c.top.iter().map(|t| format!("{}={}", t.0, t.1)).collect::<Vec<_>>().join(",")));
+            }
+            out
+        }
+        ["TIER", count, lo, hi] => taken(word(count)?, word(lo)?, word(hi)?).to_string(),
+        ["GROW", xp, level, spare, earned, reached] => {
+            let (xp, earned) = (num(xp)?, num(earned)?);
+            let (level, spare, reached) = (word(level)?, word(spare)?, word(reached)?);
+            if xp > EXACT || earned > EXACT || level > 100 || reached > 100 || spare > 4_294_967_195 {
+                return Err("INVALID_STATE");
+            }
+            let g = grow(xp, level, spare, earned, reached);
+            format!("{}\t{}\t{}", g.xp, g.level, g.points)
+        }
+        ["ADD", a, b] => {
+            let (a, b) = (num(a)?, num(b)?);
+            if a > EXACT || b > EXACT { return Err("INVALID_STATE"); }
+            add(a, b).to_string()
+        }
+        ["BADGE", at, claimed, other, other_claimed] => {
+            let b = badge(Badge { at: num(at)?, claimed: flag(claimed)? }, Badge { at: num(other)?, claimed: flag(other_claimed)? });
+            format!("{}\t{}", b.at, b.claimed as u8)
+        }
+        ["FIRST", a, b] => first(num(a)?, num(b)?).to_string(),
+        ["RESUME", b, a] => resume(flag(b)?, flag(a)?).to_string(),
+        _ => return Err("INVALID_FORM"),
+    })
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match command(&line?) {
+            Ok(text) => writeln!(out, "{}", text)?,
+            Err(code) => writeln!(out, "ERR\t{}", code)?,
+        }
+        out.flush()?;
+    }
+    Ok(())
+}

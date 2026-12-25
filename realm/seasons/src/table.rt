@@ -1,0 +1,125 @@
+#![dialect(Rust)]
+
+//! Orders and pages built from the proven decisions.
+
+use super::{Count, WEEK, alpha, medals, skip, step, window};
+use std::cmp::Ordering;
+
+const REFUSALS: [&[&str]; 7] = [
+    &["SEASON_NOT_UPCOMING", "SEASON_ALREADY_BOOTSTRAPPED"],
+    &["SEASON_NOT_UPCOMING", "SEASON_NOT_BOOTSTRAPPED", "ACTIVE_SEASON_EXISTS"],
+    &["SEASON_NOT_ACTIVE"],
+    &["SEASON_NOT_ENDED"],
+    &["NO_ACTIVE_SEASON", "SEASON_CHARACTER_EXISTS", "USERNAME_TAKEN"],
+    &["SEASON_STATE_UNAVAILABLE", "SEASON_ENDED"],
+    &["SEASON_CHARACTER_UNPLAYABLE"],
+];
+
+pub const PREPARE: usize = 0;
+pub const ACTIVATE: usize = 1;
+pub const FINISH: usize = 2;
+pub const SETTLE: usize = 3;
+pub const JOIN: usize = 4;
+pub const GUARD: usize = 5;
+pub const SWITCH: usize = 6;
+
+/// The code of a decision that returned `position`.
+pub fn refusal(decision: usize, position: u32) -> Result<(), &'static str> {
+    if position == 0 { return Ok(()); }
+    let codes = REFUSALS.get(decision).ok_or("INVALID_STATE")?;
+    Err(codes.get(position as usize - 1).copied().unwrap_or("INVALID_STATE"))
+}
+
+pub fn monday(now: u64) -> u64 {
+    quests::week(now)
+}
+
+/// Milliseconds until the original would try the weekly job.
+pub fn wait(now: u64, include: bool) -> u64 {
+    let week = monday(now);
+    if include && window(now, week) { 0 } else { (week + WEEK).saturating_sub(now) }
+}
+
+/// Places for `(member, gain)` rows of one category. Larger members come
+/// first among equal gains.
+pub fn winners(rows: &[(u32, u64)]) -> Vec<(u32, u32)> {
+    let mut eligible: Vec<(u32, u64)> = rows.iter().copied().filter(|row| row.1 >= 1).collect();
+    eligible.sort_by(|a, b| b.1.cmp(&a.1).then(b.0.cmp(&a.0)));
+    let mut out: Vec<(u32, u32)> = Vec::new();
+    let mut place = 0;
+    let mut last = 0;
+    for (member, gain) in eligible {
+        place = step(out.len() as u32, place, !out.is_empty() && gain == last);
+        if place == 0 { break; }
+        out.push((member, place));
+        last = gain;
+    }
+    out
+}
+
+fn primary(b: u8) -> u8 {
+    match b {
+        b'0'..=b'9' => b - b'0' + 1,
+        b'a'..=b'z' => b - b'a' + 11,
+        b'A'..=b'Z' => b - b'A' + 11,
+        _ => 0,
+    }
+}
+
+/// The original compares names of letters, digits and underscores in
+/// dictionary order: underscore, digits, letters, lower case before upper
+/// only when nothing else differs.
+pub fn dictionary(a: &str, b: &str) -> Ordering {
+    let first = a.bytes().map(primary).cmp(b.bytes().map(primary));
+    first.then_with(|| {
+        a.bytes().map(|c| c.is_ascii_uppercase()).cmp(b.bytes().map(|c| c.is_ascii_uppercase()))
+    })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Medals {
+    pub id: u32,
+    pub name: String,
+    pub count: Count,
+    pub groups: [u64; 7],
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Collector {
+    pub rank: u32,
+    pub id: u32,
+    pub count: Count,
+    pub top: Vec<(u32, u64)>,
+}
+
+fn top(groups: &[u64; 7]) -> Vec<(u32, u64)> {
+    let mut held: Vec<(u32, u64)> =
+        (0..7u32).map(|g| (g, groups[g as usize])).filter(|row| row.1 > 0).collect();
+    held.sort_by(|a, b| b.1.cmp(&a.1).then(alpha(a.0).cmp(&alpha(b.0))));
+    held.truncate(3);
+    held
+}
+
+/// Characters with at least one crown, best first, ranks from one.
+pub fn collectors(rows: &[Medals]) -> Vec<Collector> {
+    let mut held: Vec<&Medals> = rows.iter().filter(|row| row.count.total > 0).collect();
+    held.sort_by(|a, b| match medals(a.count, b.count) {
+        0 => Ordering::Less,
+        1 => Ordering::Greater,
+        _ => dictionary(&a.name, &b.name),
+    });
+    held.iter().enumerate().map(|(i, row)| Collector {
+        rank: i as u32 + 1, id: row.id, count: row.count, top: top(&row.groups),
+    }).collect()
+}
+
+/// Half-open row range of a collectors page. `index` is the viewer's
+/// zero-based position when ranked.
+pub fn page(count: u32, index: Option<u32>, limit: Option<u32>, around: bool) -> (u32, u32) {
+    let size = limit.unwrap_or(25).clamp(1, 25);
+    let start = match index {
+        Some(i) if around => skip(count, i, size, true),
+        _ => 0,
+    };
+    (start, (start + size).min(count))
+}
