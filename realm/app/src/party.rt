@@ -771,19 +771,24 @@ mod casino_tests {
 
     #[test]
     fn a_payment_that_had_to_wait_names_its_goal() {
+        let line = r#"<p>Achievement unlocked since your last finished round · <a href="/c/Alder/achievements/casino">"#;
         let mut f = Folder::new("waits");
         f.play(1, "/play/achievement-start", "", NOW).unwrap();
         for place in [37, 38, 0] { f.bet(1, place, NOW).unwrap(); }
         f.supply(1, NOW, |g| g.field.gold = 2_147_483_647);
         let html = f.see(1, NOW + 70_000);
         assert!(html.contains("until they fit below") && !html.contains("Achievement unlocked"));
-        // This action is later than the wheel's stop, and the payment only fits after it.
+        // Somebody else opens the next round. This action is later than both, and the payment only fits after it.
+        f.bet(2, 1, NOW + 70_000).unwrap();
         f.play(1, "/play/quest-open", "", NOW + 180_000).unwrap();
         f.supply(1, NOW + 180_000, |g| g.field.gold = 99_000);
         assert_eq!(f.game(1).badges.unwrap().book.at[129], NOW + 180_000);
         let html = f.see(1, NOW + 180_000);
-        assert!(html.contains(r#"<p>Achievement unlocked · <a href="/c/Alder/achievements/casino">"#));
+        assert!(html.contains(r#"data-round="2""#) && html.contains(line) && html.matches("Achievement unlocked").count() == 1);
         assert!(!f.see(2, NOW + 180_000).contains("Achievement unlocked"));
+        // The reply to the next bet is the last page with it.
+        assert!(f.bet(1, 5, NOW + 180_000).unwrap().contains(line));
+        assert!(!f.see(1, NOW + 180_000).contains("Achievement unlocked"));
     }
 
     #[test]

@@ -297,6 +297,7 @@ pub mod tests {
     use std::os::unix::fs::DirBuilderExt;
 
     const NOW: u64 = 1_700_000_000_000;
+    const SINCE: &str = "Achievement unlocked since your last finished round";
 
     // The original formula, without the kernel.
     fn lands(word: u32) -> u32 { (word as u64 * 37 >> 32) as u32 }
@@ -539,7 +540,7 @@ pub mod tests {
         let titles = crate::honors::fresh(&done);
         assert!(titles.len() == 2 && crate::honors::fresh(&tracked).is_empty());
         let html = casino_page::render(&done, &Hall::alone(&done, stop), stop, None).unwrap();
-        assert!(html.contains(&format!("Achievement unlocked · <a href=\"/achievements/casino\">{}</a>", titles.join(" · "))));
+        assert!(html.contains(&format!("{} · <a href=\"/achievements/casino\">{}</a>", SINCE, titles.join(" · "))));
         // The very next action can claim it, once.
         let claimed = act(&done, Action::Reward(130), stop);
         assert_eq!(claimed.hero.earned, done.hero.earned + 3);
@@ -552,6 +553,17 @@ pub mod tests {
         assert_eq!(unlocked(&lost), [last, 0, 0]);
         let later = act(&lost, Action::Exchange(1), stop + 1);
         assert_eq!((unlocked(&later), crate::honors::fresh(&later).len()), ([last, stop + 1, 0], 1));
+        // The reply names it once in its notice, and every later page once next to the bets.
+        let form = format!("player=Hazel&rev={}&turns=1", lost.version);
+        let reply = crate::Server::plan(&lost, "/play/casino-exchange", &form, stop + 1, &Hall::alone(&lost, stop), None).unwrap().page;
+        for (html, since) in [(reply, false), (page(&later, stop + 2), true), (page(&later, stop + 86_400_000), true)] {
+            assert!(html.matches("Achievement unlocked").count() == 1 && html.contains(SINCE) == since);
+        }
+        // Without a finished round there is nothing to name.
+        let mut idle = act(&arrived("Hazel"), Action::Track, NOW);
+        idle.field.gold = 200_000;
+        let idle = act(&idle, Action::Exchange(1), NOW);
+        assert!(unlocked(&idle) == [0, NOW, 0] && !page(&idle, NOW).contains("Achievement unlocked"));
         // The next round has nothing to do with it.
         assert!(crate::honors::fresh(&act(&later, alone(&later, (1, 10), 7), stop + 5_000)).is_empty());
     }
