@@ -20,6 +20,8 @@ PBKDF2 replaces bcrypt, and the two results are unrelated. Password hashes of th
 - **Get back in** after forgetting it. The page gives the same answer for every name. If the name has an account, a recovery code appears on the host's private terminal, and the host decides whether to pass it on.
 - **Change settings** that have an effect in this edition.
 
+These rules replace the sign-in part of the [friends contract](../friends/CONTRACT.md), where an invitation opens the session and a new sign-in ends the previous one. Its rules for the random source, the cookie, the form tokens and the checks of every request still apply.
+
 ## Roles
 
 This edition stores no role. Two kinds of people exist.
