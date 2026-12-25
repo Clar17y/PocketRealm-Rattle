@@ -22,6 +22,7 @@ from unittest.mock import patch as replaced
 import friend_restart as party
 from friend_restart import A, B, C, NAMES, NOW, canonical, expect, fixture, frame, require, world
 from build_restart import player
+from event_restart import events_file
 from hunt_restart import patch
 from lifecycle import HERO, encode, instance, request
 from world_compare import prefix
@@ -518,12 +519,15 @@ def two_decisions(app):
 def replaced_files(app, state, older, at):
     """An older file put back while the game runs stops it. Nothing is written over it."""
     keys = ARENA, *MEMBERS[:2], MAIL, BOSSES, EVENTS
+    # Events begin after five minutes of a running clock, so this land is supplied. The boss comes by itself.
+    land = {EVENTS: events_file([NOW, 7, 0])}
+    older = older | land
     for key in keys:
-        with root(state) as save, server(app, save, at) as live:
+        with root(state | land) as save, server(app, save, at) as live:
             a = Seat(live, save, A)
             form, path = a.form(2), save.with_name(key)
-            # The world is older than its first boss and its first event, and the mail than its first letter.
-            require(path.exists(), "file to replace")
+            require(path.exists() and path.read_bytes() != older.get(key), "file to replace")
+            # The world is older than its first boss, and the group than its first letter.
             if key in older:
                 path.write_bytes(older[key])
             else:
@@ -538,14 +542,14 @@ def acquainted(app, town):
     """The profile of a friend, the age of a request, a title on the ladder and the picture of the Arena."""
     plain = lambda html: re.sub(r"[0-9a-f]{32,64}", "", html)
     social = lambda seat: int(re.search(r"Social revision (\d+)", seat.get("/friends"))[1])
-    # Cedar has the experience of level 25, which earns a title.
-    outer, base = player(town[MEMBERS[2]])
-    with root(town | {MEMBERS[2]: outer + patch(base, {22: 62_500, 23: 29})}) as save:
+    # Cedar is one point below level 25. A hunt brings it, and the level a title.
+    outer, base = player(START[MEMBERS[2]])
+    with root(town | {MEMBERS[2]: outer + patch(base, {22: 62_499, 23: 28})}) as save:
         with server(app, save, NOW) as live:
             a, b, c = (Seat(live, save, name) for name in NAMES)
             require("<bdi>" not in a.get() + a.get("/arena/rankings"), "nobody has a title")
-            for op, more in (("start", {}), ("title", dict(achievement=32))):
-                expect(c.client.request(f"/play/achievement-{op}", c.client.fields(c.rev, **more)), 200)
+            for op, more in (("achievement-start", {}), ("fight", dict(mob=0)), ("achievement-title", dict(achievement=32))):
+                expect(c.client.request("/play/" + op, c.client.fields(c.rev, **more)), 200)
             with guard(save):
                 for path, line in (("/arena", "Rating: 1000 | Lv.25"), ("/arena/rankings", "Level 25")):
                     page = a.get(path)
@@ -646,7 +650,7 @@ def run(binary, assets):
     done = story + bouts
     totals = [recovered(app, *entry) for entry in done]
     broken = damaged(app, last, NOW + 6 * HOUR)
-    conflicts = replaced_files(app, last, story[1][1], NOW + 12 * HOUR)
+    conflicts = replaced_files(app, last, story[1][1], NOW + 13 * HOUR)
     two_decisions(app)
     social = acquainted(app, town)
     digest = sha256()
