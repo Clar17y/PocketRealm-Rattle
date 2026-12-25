@@ -363,3 +363,57 @@ impl Party {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bosses::tests::{Camp, hunters};
+    use crate::circle::member_key;
+    use crate::event_log::tests::land;
+
+    const HOUR: u64 = 3_600_000;
+
+    // A member's form as the page sends it.
+    fn send(p: &mut Party, camp: &Camp, actor: u32, path: &str, more: &str, at: u64) -> Outcome<String> {
+        let rev = state::Game::decode(&p.admitted[actor as usize - 1], at)?.version;
+        let form = format!("player={}&rev={}{}", p.group.name(actor)?, rev, more);
+        p.member(&camp.store, actor, path, Some(&form), at, 0)
+    }
+
+    #[test]
+    fn a_party_lives_in_one_land() {
+        let (group, mut members, mut at) = hunters();
+        let search = Camp::new("search", &group, &members);
+        while Ledger::open(&search.store, &group, at).unwrap().0.due(at).is_some() { at += 60_000; }
+        search.close();
+        let quiet = land(&[], 2, at);
+        let (_, after, _) = calendar::tests::find("party", &group, &mut members, &quiet, at);
+
+        // Any member starts the events for all, and only their file changes.
+        let camp = Camp::new("land", &group, &members);
+        let mut p = Party::new(&camp.store, &camp.dir, &[], at).unwrap();
+        assert!(p.member(&camp.store, 1, "/events", None, at, 0).unwrap().contains("land is still quiet"));
+        assert!(send(&mut p, &camp, 2, "/play/events-start", "", at).unwrap().contains("World events started"));
+        assert!(matches!(send(&mut p, &camp, 1, "/play/events-start", "", at), Err("EVENTS_ALREADY_STARTED")));
+        for (i, bytes) in members.iter().enumerate() {
+            assert_eq!(camp.store.read_character(&member_key(i as u32 + 1)).unwrap().as_ref(), Some(bytes));
+        }
+        assert_eq!(p.calendar.land, Party::new(&camp.store, &camp.dir, &[], at).unwrap().calendar.land);
+
+        // One member finds an event in an empty land, and the others see it.
+        let shared = files(&camp.store, &p.group, &p.mailbox, &p.calendar, &mut p.admitted);
+        p.calendar.keep(&shared, &p.bosses, quiet).unwrap();
+        let html = send(&mut p, &camp, 1, "/play/explore", "&turns=2500&tier=1", at).unwrap();
+        assert!(html.contains("You triggered a world event") && p.calendar.land == Some(after));
+        assert!(p.member(&camp.store, 3, "/events", None, at, 0).unwrap().contains("Active in Deep Forest"));
+        assert_eq!(camp.store.read_character("P01").unwrap().as_ref(), Some(&p.admitted[0]));
+
+        // A restart reads the same land and works out what it missed.
+        assert_eq!(Party::new(&camp.store, &camp.dir, &[], at).unwrap().calendar.land, Some(after));
+        let later = Party::new(&camp.store, &camp.dir, &[], at + 5 * HOUR + 1).unwrap().calendar;
+        assert_eq!(later.land.unwrap().checked, at + 5 * HOUR);
+        assert!(later.raw() == camp.store.read_shared(localsave::Shared::Events).unwrap());
+        assert!(Party::new(&camp.store, &camp.dir, &[], at + 4 * HOUR).is_err());
+        camp.close();
+    }
+}

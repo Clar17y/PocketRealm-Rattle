@@ -181,7 +181,7 @@ impl Calendar {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::boss_store::Command;
     use crate::bosses::{self, tests::{Camp, hunters}};
@@ -204,8 +204,8 @@ mod tests {
         camp
     }
 
-    // A journey in Deep Forest on which the first hunter finds an event.
-    fn find(label: &str, group: &Circle, members: &mut [Vec<u8>], w: &World, at: u64) -> (Decision, World, Vec<u8>) {
+    /// A journey in Deep Forest on which the first hunter finds an event.
+    pub fn find(label: &str, group: &Circle, members: &mut [Vec<u8>], w: &World, at: u64) -> (Decision, World, Vec<u8>) {
         let none = Camp::new(label, group, members);
         let ledger = Ledger::open(&none.store, group, at).unwrap().0;
         none.close();

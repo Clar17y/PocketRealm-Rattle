@@ -432,7 +432,7 @@ pub mod tests {
 
     /// A real party directory.
     pub struct Camp {
-        dir: String,
+        pub dir: String,
         pub store: Store,
         pub group: Circle,
         pub members: Vec<Vec<u8>>,
