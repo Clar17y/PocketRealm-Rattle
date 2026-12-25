@@ -63,7 +63,7 @@ def response(name, mode):
                      '<details><summary>Review upgrade · Sacrifice #1000000676 · 100 turns</summary>'
                      f'<p>Target · <b>{helm}</b><br>Permanent sacrifice · <b>{buckler}</b></p>'
                      f'<p>{odds} The sacrifice is always consumed. This cannot be undone.</p>')
-            html += form("forge-upgrade", "Confirm upgrade · 100 turns<br>Target #1000001271 · Sacrifice #1000000676",
+            html += form("forge-upgrade", "Start upgrade · 100 turns<br>Target #1000001271 · Sacrifice #1000000676",
                          item=1000001271, sacrifice=1000000676)
             html += '</details></article><p>Common gear cannot be rerolled.</p>'
         html += '<h2 id="targets">Choose equipment</h2>'

@@ -7,7 +7,7 @@ import {fixture as forge} from './forge-reference.mjs';
 import {stats} from './smith-reference.mjs';
 import {fixture} from './gift-reference.mjs';
 
-async function engine(game) {
+export async function engine(game) {
   const {urls,close} = pinned(game,{
     shared,
     hp:['packages/game-engine/src/hp/hpCalculator.ts',
@@ -26,7 +26,7 @@ async function engine(game) {
   }
 }
 
-const scale = key => key.startsWith('crit') ? 100 : 1;
+export const scale = key => key.startsWith('crit') ? 100 : 1;
 function units(key,value) {
   const n = Math.round(value * scale(key));
   assert.ok(n >= 0 && Math.abs(value - n / scale(key)) < 1e-12,key);
@@ -36,7 +36,7 @@ function units(key,value) {
 // The original single-pick magnitude is monotone in the percentage draw.
 // Its generated-word upper endpoint is in Forge's alphabet. Force the same
 // stat four times through the original rarity loop and check the sum too.
-function bonuses(engine, template, piece) {
+export function bonuses(engine, template, piece) {
   const {itemType,baseStats,slot} = template;
   const pool = engine.getEligibleBonusStats(itemType,baseStats,slot);
   if (piece) {
@@ -58,7 +58,7 @@ function bonuses(engine, template, piece) {
   }));
 }
 
-async function maximum(f, candidates, key) {
+export async function maximum(f, candidates, key) {
   const best = new Map();
   for (const {kind,template,bonuses} of candidates) {
     // Zero-durability backpacks affect capacity separately. Empty, broken

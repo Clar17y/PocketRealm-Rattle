@@ -1,5 +1,6 @@
 //! Public fields computed from the campaigns already admitted for this
 //! private party. Never trust a request to supply a player, score or rank.
+use crate::boss_store::Standing;
 use crate::circle::{Circle, member_key};
 use crate::state::{Game, Outcome};
 use crate::{characters, rank_page, study};
@@ -9,7 +10,14 @@ pub struct Summary {
     pub level: u32,
     pub scores: [u64;18],
     pub recorded: bool,
+    /// Paid for a place in a boss fight at least once.
+    pub fought: bool,
+    /// Profit and stakes of the finished casino bets.
+    pub casino: Option<(u64, u64)>,
     pub title: &'static str,
+    pub chips: crate::casino_log::Chips,
+    /// Where the character stands. Only the land's events ask for it.
+    pub zone: u32,
 }
 
 impl Summary {
@@ -23,12 +31,15 @@ impl Summary {
         }
         let title = game.badges.as_ref().and_then(|r| badges::definition(r.book.active))
             .map(|d| d.honor).unwrap_or("");
-        Self { level, scores, recorded:bestiary.is_some(), title }
+        Self { level, scores, recorded:bestiary.is_some(), fought:game.bosses.joined != 0,
+            casino:game.casino.standing(), title, chips:game.casino.chips(), zone:crate::world::zone(game) }
     }
 }
 
+/// Boss damage is in the party's record of its fights. A round can add to it
+/// without a change to anyone's campaign.
 pub fn page(store: &Store, group: &Circle, actor: u32, admitted: &[Vec<u8>],
-    all: &[Summary], path: &str) -> Outcome<String> {
+    all: &[Summary], bosses: &[Standing], path: &str) -> Outcome<String> {
     let name = group.name(actor)?;
     if admitted.len() != group.members.len() || all.len() != admitted.len()
         || store.read().map_err(|_| "SAVE_CONFLICT")?.as_deref() != Some(group.encode(false).as_slice()) {
@@ -39,7 +50,8 @@ pub fn page(store: &Store, group: &Circle, actor: u32, admitted: &[Vec<u8>],
         let raw = store.read_character(&member_key(i as u32 + 1)).map_err(|_| "SAVE_CONFLICT")?;
         if raw.as_ref() != Some(expected) { return Err("SAVE_CONFLICT"); }
     }
-    let html = rank_page::render(group, actor, all, path)?;
+    let damage: Vec<u64> = bosses.iter().map(|member| member.damage).collect();
+    let html = rank_page::render(group, actor, all, &damage, path)?;
     Ok(characters::scoped(html, Some(name)))
 }
 

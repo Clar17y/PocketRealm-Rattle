@@ -17,6 +17,7 @@ with patch("subprocess.Popen", side_effect=AssertionError("offline import")):
     from realm.standings.results import check
     import rank_restart as restart
     import standings_bench as bench
+from entrance import Entrance
 from friend_restart import Client, require
 from standings_bench import group as run_group
 
@@ -56,8 +57,10 @@ def page(client, step):
             f'<section data-total="{count}" data-rank="{rank}" data-score="{score}">{cards}</section>')
 
 
-class Offline:
+class Offline(Entrance):
     """Keep the real harness clients, invitation parser, save guards and page checks."""
+    save, names = SAVE, NAMES
+
     def __init__(self, plan, fault=None):
         self.plan, self.fault = plan, fault
         self.clock = self.reads = self.launches = self.gathers = 0
@@ -87,24 +90,19 @@ class Offline:
         if self.launches == 1 or self.fault != "old scope":
             self.scope = f"/w/{token_hex(16)}/"
         self.clients = {}
-        self.codes = {name: token_hex(32) for name in NAMES}
         self.port = 12000 + self.launches
-        lines = [f"http://127.0.0.1:{self.port}/"]
-        lines.extend(f"Invite {n} {code}" for n, code in self.codes.items())
-        rotated = {name: token_hex(32) for name in NAMES[26:28]}
-        lines.extend(f"Invite {n} {code}" for n, code in rotated.items())
-        self.private.update(rotated.values())
-        self.private.add(self.scope[3:-1])
+        lines = [f"http://127.0.0.1:{self.port}/", *self.invite()]
+        self.private.update((self.scope[3:-1], party.PASSWORD))
         self.clock += 10
         yield SimpleNamespace(pid=1, stdout=iter(lines))
         self.private.update(self.codes.values())
         self.private.update(bench.credentials(self.clients))
         require(not self.denials, "all refusals exercised")
 
-    def join(self, fields):
+    def admit(self, name):
         actor = 27 + len(self.clients)
         client = owner(actor, self.scope, self.launches if actor == 27 else 2)
-        require(fields == dict(code=self.codes[client.name]), "owner invitation")
+        require(name == client.name, "login order")
         if actor == 28 and self.fault == "shared token":
             client.csrf = self.clients[27].csrf
         if self.launches == 2 and actor == 27 and self.fault == "old token":
@@ -112,10 +110,7 @@ class Offline:
         self.clients[actor] = client
         if actor == 28:
             self.denials = [None, client.cookie] if self.launches == 1 else [self.old.cookie]
-        response = reply(navigation(client) + f"<span>Save {client.rev}</span>")
-        response[1]["Set-Cookie"] = f"{client.cookie}; Path={self.scope}; SameSite=Strict; Max-Age=3600; HttpOnly"
-        self.clock += 1
-        return response
+        return client, navigation(client) + f"<span>Save {client.rev}</span>"
 
     def gather(self, miner, fields):
         require(self.reads == 120 and fields == miner.fields(1, node=0, turns=60), "exact gather retry")
@@ -131,14 +126,10 @@ class Offline:
             self.write(target, self.files[target][2])
         return reply(navigation(miner) + "STALE_FORM", 200 if self.fault == "stale status" else 409)
 
-    def frame(self, port, path, fields=None, *, cookie=None):
+    def frame(self, port, path, fields=None, *, cookie=None, timeout=None):
         require(port == self.port, "current process")
-        if path == "/":
-            self.clock += 5
-            return reply('<form method="post" action="/join"><input name="code"></form>')
-        if path == "/join":
-            require(cookie is None, "fresh login")
-            return self.join(fields)
+        if opened := self.door(path, fields, cookie):
+            return opened
         miner = self.clients[27]
         if self.denials:
             require(path == miner.base+"/leaderboard" and cookie == self.denials.pop(0), "foreign session")

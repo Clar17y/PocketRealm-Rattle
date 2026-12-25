@@ -6,6 +6,7 @@ use core::num::MaybeNan;
 use core::num::casts::FloatCast;
 use outfit::Levels;
 use wilds::{draw, next, promoted, roll};
+use worldevents::Mark;
 
 ghost { use Rattle.wilds.specs as W };
 ghost { use Rattle.damage.specs as D };
@@ -150,14 +151,22 @@ fn rotation(id: u32, family: u32, prefix: u32, role: u32, magic: u32) -> (u32, u
 /// The room preview and the resolver must use the same rounding order.
 #[total]
 pub fn opponent(m: &roster::Mob, prefix: u32, role: u32) -> prefixes::Stats {
+    opponent_under(&[], m, prefix, role)
+}
+
+/// In a room zone events come between the prefix and the role.
+#[total]
+pub fn opponent_under(marks: &[Mark], m: &roster::Mob, prefix: u32, role: u32) -> prefixes::Stats {
     let base = prefixes::apply(prefix, m.hp, m.accuracy, m.defence, m.magic_defence,
         m.evasion, m.low, m.high, m.xp, if m.magic { 1 } else { 0 });
-    promote(base, role)
+    let (health, damage) = worldevents::strength(marks, m.family);
+    let e = events::mob(base.hp, base.low, base.high, health, damage);
+    promote(prefixes::Stats { hp: e.hp, low: e.low, high: e.high, ..base }, role)
 }
 
 #[total]
 fn prepare(
-    party: &[dens::Slot], zone: u32, family: u32, avoid: u32,
+    marks: &[Mark], party: &[dens::Slot], zone: u32, family: u32, avoid: u32,
     foes: &mut [Foe], enemies: &mut [u32], rewards: &mut [u32],
 ) -> bool
     requires capacity { length party.now ≤ length foes.old }
@@ -175,7 +184,7 @@ fn prepare(
                 None => return false,
             };
             if m.zone != zone || m.family != family { return false; }
-            let stats = opponent(&m, slot.prefix, slot.role);
+            let stats = opponent_under(marks, &m, slot.prefix, slot.role);
             let (setup, special) = rotation(slot.mob, family, slot.prefix, slot.role, stats.magic);
             *hp = stats.hp;
             *xp = stats.xp;
@@ -185,7 +194,7 @@ fn prepare(
                 evasion: stats.evasion, magic: stats.magic,
                 low: stats.low, high: stats.high, mob_chance: wilds::chance(stats.accuracy, avoid),
             };
-            prepare(slots, zone, family, avoid, tail, rest, remaining)
+            prepare(marks, slots, zone, family, avoid, tail, rest, remaining)
         }
         _ => true,
     }
@@ -640,32 +649,39 @@ pub fn armed(
     p: damage::Player, stamina: u32, mana: u32, level: u32, seed: u32, party: &[dens::Slot],
 ) -> Result<chamber::Battle, &'static str> {
     let levels = Levels { character: 1, melee: level, ranged: 1, magic: 1 };
-    resolve(p, stamina, mana, levels, seed, party, None, 99)
+    resolve(&[], p, stamina, mana, levels, seed, party, None, 99)
 }
 
 /// Raid Light Attack uses the prepared style, including when a miss cascades.
 pub fn styled(
     p: damage::Player, stamina: u32, mana: u32, levels: Levels, seed: u32, party: &[dens::Slot],
 ) -> Result<chamber::Battle, &'static str> {
-    resolve(p, stamina, mana, levels, seed, party, Some(652), 99)
+    resolve(&[], p, stamina, mana, levels, seed, party, Some(652), 99)
 }
 
 /// Prepared style from a validated working set that permits crafted bonuses.
 pub fn crafted(
     p: damage::Player, stamina: u32, mana: u32, levels: Levels, seed: u32, party: &[dens::Slot],
 ) -> Result<chamber::Battle, &'static str> {
-    resolve(p, stamina, mana, levels, seed, party, Some(748), 99)
+    resolve(&[], p, stamina, mana, levels, seed, party, Some(757), 99)
 }
 
 /// Room participant prepared from a validated achievement-funded snapshot.
 pub fn rewarded(
     p: damage::Player, stamina: u32, mana: u32, levels: Levels, seed: u32, party: &[dens::Slot],
 ) -> Result<chamber::Battle, &'static str> {
-    resolve(p, stamina, mana, levels, seed, party, Some(1028), 160)
+    rewarded_under(&[], p, stamina, mana, levels, seed, party)
+}
+
+/// The same fight under the zone events of its moment.
+pub fn rewarded_under(
+    marks: &[Mark], p: damage::Player, stamina: u32, mana: u32, levels: Levels, seed: u32, party: &[dens::Slot],
+) -> Result<chamber::Battle, &'static str> {
+    resolve(marks, p, stamina, mana, levels, seed, party, Some(1037), 160)
 }
 
 fn resolve(
-    p: damage::Player, stamina: u32, mana: u32, levels: Levels, seed: u32, party: &[dens::Slot],
+    marks: &[Mark], p: damage::Player, stamina: u32, mana: u32, levels: Levels, seed: u32, party: &[dens::Slot],
     cap_limit: Option<u32>, evasion_limit: u32,
 ) -> Result<chamber::Battle, &'static str>
     requires profile { evasion_limit ≤ 160 }
@@ -712,7 +728,7 @@ fn resolve(
     };
     if p.evasion > evasion_limit || p.dodge > u32::MAX - p.evasion { return Err("invalid combat stats"); }
     let avoid = avoidance(p.dodge, p.evasion);
-    if !prepare(party, first.zone, first.family, avoid, &mut foes, &mut enemies, &mut rewards) {
+    if !prepare(marks, party, first.zone, first.family, avoid, &mut foes, &mut enemies, &mut rewards) {
         return Err("invalid room occupant");
     }
     let none = Effects { root: 0, blind: 0, wither: 0, venom: 0 };

@@ -40,10 +40,11 @@ export async function fixture(game = fileURLToPath(new URL('../../game/', import
   const factors = ['trash','elite'].map(role => resolveExplorationDurabilityMultiplier(null, role));
   assert.deepEqual(factors, [1,1.5]);
 
-  function instance(kind, current, maximum, rarity = 1) {
+  // A workshop or Vex can make a piece stronger than its template.
+  function instance(kind, current, maximum, rarity = 1, percent = 100) {
     const template = templates[kind-1];
     assert.ok(template && rarities[rarity-1]);
-    assert.ok(maximum <= template.maxDurability && current <= maximum * 100);
+    assert.ok(maximum * 100 <= template.maxDurability * percent && current <= maximum * 100);
     assert.equal(maximum === 0, template.maxDurability === 0);
     return {id, ownerId:playerId, template, quantity:1, rarity:rarities[rarity-1],
       currentDurability:current / 100, maxDurability:maximum};
@@ -72,8 +73,8 @@ export async function fixture(game = fileURLToPath(new URL('../../game/', import
     return [maxDurability, repairTurnCost(tier, false), repairTurnCost(tier, true)];
   }
 
-  async function repair(kind, current, maximum, rarity, word, unpaid = false) {
-    const item = instance(kind, current, maximum, rarity);
+  async function repair(kind, current, maximum, rarity, word, unpaid = false, percent = 100) {
+    const item = instance(kind, current, maximum, rarity, percent);
     const events = [];
     const denied = Error('Turn debit refused');
     const tx = {
@@ -128,7 +129,7 @@ export async function fixture(game = fileURLToPath(new URL('../../game/', import
   }
 
   async function wear(kind, current, maximum, playerHits, mobHits, enhanced) {
-    const item = instance(kind, current, maximum);
+    const item = instance(kind, current, maximum, 1, 145);
     const writes = [];
     const client = {playerEquipment:equipped(item), $transaction:run => run({item:{
       update({where, data}) {

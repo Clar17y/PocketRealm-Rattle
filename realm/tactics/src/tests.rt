@@ -1,6 +1,6 @@
 #![dialect(Rust)]
 
-use super::{Battle, ambush, cast, hunt, pattern, threshold, F};
+use super::{Battle, ambush, cast, hunt, hunt_changed, pattern, threshold, F};
 use rotations::{Slot, plain};
 
 // Unit tests supply all definitions independently of the simulated levels.
@@ -376,6 +376,12 @@ fn reject_corrupt_pools_encounters_slots_and_old_injuries() {
     let old = direct(160).unwrap();
     assert_eq!((old.fight.maximum, old.fight.enemy), (12, 160));
     assert!(direct(161).is_err());
+    // An event can leave a stronger one.
+    let after = |enemy| hunt_changed(&s, 1, 103, 53, 1, 0, &[0; 12], styles::PLAIN,
+        roster::mob(0).unwrap(), 0, enemy, 1, &[plain(0)], &talents::EMPTY, &NONE);
+    assert_eq!(after(160).unwrap(), old);
+    assert_eq!(after(787).unwrap().fight.enemy, 787);
+    assert!(after(788).is_err());
 }
 
 #[test]

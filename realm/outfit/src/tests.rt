@@ -294,7 +294,7 @@ fn slot_bonuses_and_backpack_do_not_confuse_capacity_with_combat() {
     assert_eq!(equipped(0, &worn).unwrap().inventory_slots, 3);
     assert!(equipped(2, &worn).is_err());
     assert_eq!(expanded_maximum(&attributes::starter(), 4, &worn), 0);
-    assert_eq!(super::expanded_health(104, 128), 748);
+    assert_eq!(super::expanded_health(104, 137), 757);
 }
 
 #[test]
@@ -322,7 +322,7 @@ fn rewarded_health_preserves_legacy_limits_and_checks_the_whole_build() {
         assert_eq!(maximum(&s, 0, &[0;12]), if vitality == 104 { 620 } else { 0 });
         assert_eq!(expanded_maximum(&s, 0, &worn), if vitality == 104 { 684 } else { 0 });
     }
-    assert_eq!(super::expanded_health(160, 128), 1028);
+    assert_eq!(super::expanded_health(160, 137), 1037);
     let s = attributes::Stats { vitality:160, ..attributes::starter() };
     assert_eq!(rewarded_maximum(&attributes::Stats { luck:1, ..s }, 0, &worn), 0);
     assert_eq!(rewarded_maximum(&attributes::Stats { vitality:161, ..s }, 0, &worn), 0);

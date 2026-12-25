@@ -1,0 +1,164 @@
+#![dialect(Rust)]
+use super::*;
+
+const HOUR: u64 = 3_600_000;
+const DAY: u64 = 24 * HOUR;
+
+#[test]
+fn password_lengths_count_utf16_units_and_precede_the_word_list() {
+    for (text, code) in [
+        ("", SHORT), ("password", SHORT), ("123456789", SHORT), ("0000000000", COMMON),
+        ("PassWord123", COMMON), ("password123 ", 0), ("r3almH0und", 0), ("          ", 0),
+        // Five or fifty characters outside the basic plane make 10 or 100 units.
+        ("🗝🗝🗝🗝🗝", 0), ("🗝🗝🗝🗝x", SHORT), ("ééééééééé", SHORT), ("éééééééééé", 0),
+    ] {
+        assert_eq!(password(text), code, "{}", text);
+    }
+    for (piece, most) in [("a", 100), ("é", 100), ("€", 100), ("🗝", 50)] {
+        assert_eq!(password(&piece.repeat(most)), 0);
+        assert_eq!(password(&piece.repeat(most + 1)), LONG);
+        assert_eq!(password(&piece.repeat(4_096)), LONG);
+    }
+}
+
+#[test]
+fn every_common_password_is_refused_in_any_ascii_case() {
+    assert_eq!(common::WORDS.len(), 838);
+    assert!(common::WORDS.windows(2).all(|pair| pair[0] < pair[1]));
+    for word in common::WORDS {
+        assert!(word.is_ascii() && word.len() >= 10);
+        assert_eq!(password(word), COMMON);
+        assert_eq!(password(&word.to_ascii_uppercase()), COMMON);
+        assert_eq!(password(&format!("{} ", word)), 0);
+    }
+    // Lower-casing the Kelvin sign gives a plain k, and nothing else outside ASCII does.
+    assert_eq!(password("bac\u{212a}space1"), password("backspace1"));
+}
+
+#[test]
+fn a_window_belongs_to_its_first_attempt() {
+    let mut w = Window::default();
+    for n in 1..=12 {
+        let (next, open) = admit(w, 5 + n, SIGN_IN);
+        assert_eq!((next.count, next.since, open), (n as u32, 6, n <= 10));
+        w = next;
+    }
+    // Refused attempts count but do not prolong the window.
+    let last = 6 + SIGN_IN.span - 1;
+    assert_eq!(admit(w, last, SIGN_IN), (Window { count: 13, since: 6 }, false));
+    assert_eq!(admit(w, last + 1, SIGN_IN), (Window { count: 1, since: last + 1 }, true));
+    for (limit, most) in [(SIGN_IN, 10), (RECOVERY, 3)] {
+        let full = Window { count: most - 1, since: 0 };
+        assert!(admit(full, 0, limit).1 && !admit(Window { count: most, since: 0 }, 0, limit).1);
+    }
+    // A clock that ran backwards must not open a fresh window.
+    let ahead = Window { count: 10, since: 500 };
+    assert_eq!(admit(ahead, 499, SIGN_IN), (Window { count: 11, since: 500 }, false));
+    let full = Window { count: u32::MAX, since: 0 };
+    assert_eq!(admit(full, 1, SIGN_IN), (full, false));
+    assert_eq!(admit(full, u64::MAX, SIGN_IN), (Window { count: 1, since: u64::MAX }, true));
+}
+
+#[test]
+fn five_failures_lock_until_the_first_is_fifteen_minutes_old() {
+    let mut w = Window::default();
+    for n in 0..5 {
+        assert!(!locked(w, 1_000 * n));
+        w = fail(w, 1_000 * n);
+    }
+    assert!(locked(w, 4_000) && locked(w, 899_999));
+    assert!(!locked(w, 900_000));
+    assert_eq!(fail(w, 900_000), Window { count: 1, since: 900_000 });
+    // Four slow failures expire together, so a fifth starts again.
+    let four = Window { count: 4, since: 0 };
+    assert!(locked(fail(four, 899_999), 899_999) && !locked(fail(four, 900_000), 900_000));
+}
+
+#[test]
+fn a_lock_answers_before_the_password() {
+    for matching in [false, true] {
+        assert_eq!(entry(false, false, matching), REFUSED);
+        assert_eq!(entry(false, true, matching), REFUSED);
+        assert_eq!(entry(true, true, matching), LOCKED);
+    }
+    assert_eq!((entry(true, false, true), entry(true, false, false)), (OPENED, COUNTED));
+}
+
+#[test]
+fn secrets_match_only_when_every_byte_does() {
+    let secret = [7u8; 32];
+    assert!(same(&secret, &secret) && same(&[], &[]));
+    for i in 0..32 {
+        let mut other = secret;
+        other[i] ^= 1;
+        assert!(!same(&secret, &other) && !same(&other, &secret));
+    }
+    assert!(!same(&secret, &secret[..31]) && !same(&secret[1..], &secret) && !same(&[], &secret));
+}
+
+#[test]
+fn a_recovery_code_works_once_within_its_hour() {
+    let fresh = Ticket { unused: true, issued: 9 };
+    assert_eq!(redeem(fresh, false, 9), (fresh, false));
+    let (spent, accepted) = redeem(fresh, true, 9 + HOUR);
+    assert!(accepted && !spent.unused);
+    assert_eq!(redeem(spent, true, 10), (spent, false));
+    for now in [8, 10 + HOUR, u64::MAX] {
+        assert_eq!(redeem(fresh, true, now), (fresh, false));
+    }
+}
+
+#[test]
+fn a_session_ends_after_a_day_unused_or_thirty_days() {
+    assert!(active(5, 5, 5) && active(5, 5, 4 + DAY) && !active(5, 5, 5 + DAY));
+    let last = 5 + 30 * DAY;
+    assert!(active(5, last - 1, last - 1) && !active(5, last - 1, last) && !active(5, last, last));
+    assert!(!active(6, 5, 7) && !active(5, 7, 6));
+    assert!(active(u64::MAX, u64::MAX, u64::MAX) && !active(0, u64::MAX, u64::MAX));
+}
+
+#[test]
+fn settings_accept_only_the_original_values() {
+    for (ids, good, bad) in [
+        (vec![1, 2], vec![100, 200, 1000], vec![0, 99, 101, 150, 1001, 1100]),
+        (vec![4], vec![100, 110, 2490, 2500], vec![0, 10, 90, 99, 105, 2501, 2510]),
+        (vec![5], vec![25, 50, 75, 100], vec![0, 1, 24, 26, 125]),
+        (vec![8, 9, 10], vec![0, 1, 5], vec![6, 100]),
+        (vec![3, 6, 7, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20], vec![0, 1], vec![2, 100]),
+    ] {
+        for id in ids {
+            assert!(good.iter().all(|&v| allowed(id, v)), "{}", id);
+            assert!(!bad.iter().any(|&v| allowed(id, v)) && !allowed(id, u32::MAX), "{}", id);
+            assert!(allowed(id, initial(id)));
+        }
+    }
+    for id in [0, 21, u32::MAX] { assert!(!(0..=2500).any(|v| allowed(id, v))); }
+    let defaults: Vec<u32> = (1..=SETTINGS).map(initial).collect();
+    assert_eq!(defaults, [800, 800, 0, 100, 100, 0, 1, 2, 2, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]);
+}
+
+#[test]
+fn confirmations_ask_at_the_threshold_and_below_a_quarter_of_health() {
+    for threshold in 0..=5 {
+        for rarity in 1..=5 {
+            assert_eq!(asks(threshold, rarity), threshold != 0 && rarity >= threshold);
+        }
+    }
+    assert!(hurt(0, 1) && !hurt(0, 0) && hurt(24, 100) && !hurt(25, 100) && hurt(25, 101));
+    assert!(!hurt(u32::MAX, u32::MAX) && hurt(u32::MAX / 4, u32::MAX));
+}
+
+#[test]
+fn quick_rest_covers_the_slowest_pool_in_tens() {
+    let need = |missing, rate: f64| Need { missing, rate: rate.into() };
+    let full = need(0, 2.0);
+    // 100 missing health at two a turn, for each share.
+    for (percent, turns) in [(25, 20), (50, 30), (75, 40), (100, 50)] {
+        assert_eq!(quick_rest(percent, need(100, 2.0), full, full, 9_999), turns);
+    }
+    assert_eq!(quick_rest(25, need(100, 2.0), need(51, 5.0), full, 9_999), 20);
+    assert_eq!(quick_rest(25, need(100, 2.0), full, need(93, 3.0), 9_999), 40);
+    assert_eq!(quick_rest(25, need(1, 2.0), full, full, 9_999), 10);
+    assert_eq!(quick_rest(100, need(100, 2.0), full, full, 34), 34);
+    assert_eq!(quick_rest(100, need(100, 2.0), full, full, 0), 0);
+}

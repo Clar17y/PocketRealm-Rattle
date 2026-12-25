@@ -1,5 +1,6 @@
 //! PR20 augments the three existing journals. Replay uses the departure
 //! profile and the archived rotation even after a reset, edit or sale.
+use crate::event_log::{CALM, Marks};
 use crate::patrol::{self, FOREST, WORLD, TRAVEL, History, Leg, Record};
 use crate::state::{Game, Outcome, BAD_SAVE};
 use crate::world::Event;
@@ -149,6 +150,7 @@ struct Departure {
     mask: u32,
     worn: crate::attire::Worn,
     hp: u32,
+    marks: Marks,
 }
 
 struct Replay<'a> {
@@ -226,13 +228,12 @@ impl<'a> Replay<'a> {
         if self.stopped || turn <= self.last_turn || turn > d.spent
             || (self.lane == TRAVEL && self.turns.get(index) != Some(&turn)) { return Err(BAD_SAVE); }
         let picked = match self.lane {
-            FOREST => trail::ambush(d.before, d.tier, self.cursor)?,
-            WORLD => land::ambush(d.from, d.before, d.tier, self.cursor)?,
-            _ => land::travel_mob(d.from, d.before, self.cursor)?,
+            TRAVEL => land::travel_mob(d.from, d.before, self.cursor)?,
+            _ => land::ambush_under(d.marks.all(), d.from, d.before, d.tier, self.cursor)?,
         };
         if picked != (mob,prefix,elite,leg.seed) { return Err(BAD_SAVE); }
-        let (battle, stamina, mana) = tactics::ambush(&d.stats, self.hp, self.stamina, self.mana,
-            d.level, d.mask, &d.worn, d.form, mob, prefix, elite, leg.seed, &r.slots, &r.book, &self.stock)?;
+        let (battle, stamina, mana) = tactics::ambush_changed(&d.stats, self.hp, self.stamina, self.mana,
+            d.level, d.mask, &d.worn, d.form, d.marks.creature(mob)?, prefix, elite, leg.seed, &r.slots, &r.book, &self.stock)?;
         self.stamina = stamina;
         self.mana = mana;
         patrol::deplete(&mut self.stock, battle.consumed).ok_or(BAD_SAVE)?;
@@ -314,13 +315,13 @@ fn checked(g: &Game, lane: usize, details: bool) -> Outcome<Playback> {
         let t = &g.journey.as_ref().ok_or(BAD_SAVE)?.last;
         let mut a = Replay::new(g, lane, r, details, Departure {
             at:t.at, offered:t.offered, spent:t.spent, from:1, before:t.before, tier:t.tier,
-            stats:t.stats, level:t.level, form:t.form, mask:t.mask, worn:t.worn, hp:t.start_hp,
+            stats:t.stats, level:t.level, form:t.form, mask:t.mask, worn:t.worn, hp:t.start_hp, marks:t.marks,
         })?;
         for e in &t.events {
             if e.kind == 1 { a.combat(e.turn, e.data)?; }
             else if a.between() {
                 a.cursor = match e.kind {
-                    2 => dens::discover(t.tier, a.cursor)?.seed,
+                    2 => places::discover_under(t.marks.all(), 1, t.tier, a.cursor)?.seed,
                     3 => trail::node(a.cursor).2,
                     4 => dens::cache_family(a.cursor).1,
                     5 => wilds::next(a.cursor),
@@ -337,6 +338,7 @@ fn checked(g: &Game, lane: usize, details: bool) -> Outcome<Playback> {
     let mut a = Replay::new(g, lane, r, details, Departure {
         at:t.at, offered:t.offered, spent:t.spent, from:t.from, before:t.before, tier:t.tier,
         stats:t.stats, level:t.level, form:t.form, mask:t.mask, worn:t.worn, hp:t.start_hp,
+        marks:if lane == TRAVEL { CALM } else { t.marks },
     })?;
     for &event in &t.events {
         if let Event::Combat(turn,mob,prefix,elite,result,rounds,hp) = event {
@@ -344,7 +346,7 @@ fn checked(g: &Game, lane: usize, details: bool) -> Outcome<Playback> {
         } else if lane == TRAVEL { return Err(BAD_SAVE); }
         else if a.between() {
             a.cursor = match event {
-                Event::Site(..) => places::discover(t.from, t.tier, a.cursor)?.seed,
+                Event::Site(..) => places::discover_under(t.marks.all(), t.from, t.tier, a.cursor)?.seed,
                 Event::Resource(..) => land::node(t.from, a.cursor)?.2,
                 Event::Cache(..) => relics::family(t.from, a.cursor)?.1,
                 Event::Exit(..) => wilds::next(a.cursor),

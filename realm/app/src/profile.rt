@@ -2,6 +2,7 @@
 //! Never recalculate a saved result with the player's later allocation.
 use crate::state::{as_u32, number, Game, Outcome, BAD_SAVE};
 use crate::attire::{self, Worn, EMPTY};
+use crate::event_log::{CALM, Marks, NOTED};
 use attributes::Stats;
 use std::fmt::Write;
 
@@ -18,6 +19,8 @@ pub struct Profiles {
     pub past: [Stats;7],
     pub worn: [Worn;7],
     pub forms: [styles::Form;7],
+    pub marks: [Marks;7],
+    pub found: [u32;2],
 }
 
 fn values(s: Stats) -> [u32;6] {
@@ -175,7 +178,8 @@ pub fn read_equipment(fields: &mut std::str::Split<'_, char>) -> Outcome<[Worn;7
 impl Profiles {
     pub fn starter(named: bool) -> Self {
         let first = crate::origin::initial_stats(named);
-        Profiles { current:first, past:[first;7], worn:[EMPTY;7], forms:[styles::PLAIN;7] }
+        Profiles { current:first, past:[first;7], worn:[EMPTY;7], forms:[styles::PLAIN;7],
+            marks:[CALM;7], found:[NOTED;2] }
     }
 
     pub fn decode(fields: &mut std::str::Split<'_, char>, named: bool) -> Outcome<Self> {
@@ -258,7 +262,8 @@ fn departure(g: &Game, history: &[Option<Input>;7], index: usize, b: &Input, rol
     }
     for (i, &code) in b.worn.iter().enumerate() {
         if crafts & (1 << i) == 0 { continue; }
-        // attire::validate already checked every packed roll.
+        // attire::validate already checked every packed roll and stone.
+        let (code, _) = vex::split(code);
         let kind = smith::kind(code);
         if kind <= relics::PIECE_COUNT && known & (1u64 << (kind - 1)) == 0 { return Err(BAD_SAVE); }
         if forge::forged(code) {
@@ -336,8 +341,11 @@ fn opening_levels(g: &Game, history: &[Option<Input>;7], awards: &[[u32;3];7], t
         let Some(b) = row else { continue };
         let direct = (index == HUNT && g.direct.forest.is_some())
             || (index == WORLD_HUNT && g.direct.world.is_some());
-        let geared = b.form.broken == 148 || b.worn.iter().any(|&code| forge::forged(code) || crate::rack::gift(code))
-            || (g.rack.first_craft != 0 && (b.form.broken != 0 || b.worn.iter().any(|&code| code > wardrobe::COUNT)));
+        let crafts = g.rack.first_craft != 0;
+        let geared = b.form.broken == 148 || (crafts && b.form.broken != 0) || b.worn.iter().any(|&code| {
+            let (code, stone) = vex::split(code);
+            stone || forge::forged(code) || crate::rack::delivered(code) || (crafts && code > wardrobe::COUNT)
+        });
         if !direct && trips[index].is_none() && !geared { continue; }
         let mut before = totals;
         for (j, other) in history.iter().enumerate() {
@@ -392,6 +400,7 @@ pub fn validate(g: &Game) -> Outcome<()> {
         }
         let skill = departure(g, &history, index, b, &mut rolls)?;
         for &code in &b.worn {
+            let (code, _) = vex::split(code);
             if forge::forged(code) && !forged.contains(&code) { forged.push(code); }
         }
         let record = match index {
