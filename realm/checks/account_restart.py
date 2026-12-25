@@ -84,12 +84,12 @@ def opens(record, password):
     return rounds == ROUNDS and pbkdf2_hmac("sha256", password.encode(), salt, rounds) == digest
 
 
-def play(live, name, password=party.PASSWORD):
+def play(live, name, password=party.PASSWORD, rev=1):
     """Sign in with any password and return the client."""
     moved = live.submit("/login", name=name, password=password)
     require(moved[0] == 303, "sign-in")
     scope, cookie = session(moved[1])
-    client = party.Client(live.port, name, scope, cookie, 1)
+    client = party.Client(live.port, name, scope, cookie, rev)
     client.page(client.request("/"))
     return client
 
@@ -369,7 +369,7 @@ def absent(app):
             sleep(.2)
         require(time()*1000 >= stop, "not before the wheel stopped")
         live.login(A, a.rev)
-        play(live, B, new)
+        play(live, B, new, b.rev)
 
 
 def storage(app):
