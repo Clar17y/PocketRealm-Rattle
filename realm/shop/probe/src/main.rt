@@ -1,0 +1,131 @@
+//! Stateless decimal TSV around the scroll kernel.
+#![dialect(Rust)]
+
+use atlas::Position;
+use attributes::Stats;
+use shop::{COUNT, EMPTY, ITEMS, Stock};
+use std::io::{self, BufWriter, Write};
+
+fn number(text: &str) -> Result<u32, &'static str> {
+    text.parse().map_err(|_| "INVALID_STATE")
+}
+
+fn time(text: &str) -> Result<u64, &'static str> {
+    text.parse().map_err(|_| "CLOCK_RANGE")
+}
+
+fn flag(text: &str) -> Result<bool, &'static str> {
+    match text { "0" => Ok(false), "1" => Ok(true), _ => Err("INVALID_STATE") }
+}
+
+fn list<const N: usize>(fields: &[&str]) -> Result<[u32; N], &'static str> {
+    let mut out = [0; N];
+    if fields.len() != N { return Err("INVALID_STATE"); }
+    for (slot, text) in out.iter_mut().zip(fields) { *slot = number(text)?; }
+    Ok(out)
+}
+
+fn row(values: impl IntoIterator<Item = u64>) -> String {
+    let mut out = String::from("OK");
+    for n in values { out.push('\t'); out.push_str(&n.to_string()); }
+    out
+}
+
+// id, earned, start, time of the last action, now, then purchases, purchases
+// of that week and remaining uses in catalogue order.
+fn buy(fields: &[&str]) -> Result<String, &'static str> {
+    let [id, earned, start, before, now, counts @ ..] = fields else { return Err("INVALID_STATE") };
+    if counts.len() != 3 * COUNT { return Err("INVALID_STATE"); }
+    let (earned, start, before, now) = (number(earned)?, time(start)?, time(before)?, time(now)?);
+    let mut s: Stock = EMPTY;
+    s.bought = list(&counts[..COUNT])?;
+    s.current = list(&counts[COUNT..2 * COUNT])?;
+    s.uses = list(&counts[2 * COUNT..])?;
+    let mut spent = 0u64;
+    for (i, &n) in s.bought.iter().enumerate() {
+        spent += n as u64 * tokens::product(ITEMS[i]).ok_or("INVALID_STATE")?.cost as u64;
+    }
+    s.spent = u32::try_from(spent).map_err(|_| "INVALID_STATE")?;
+    if spent > 0 { s.week = quests::week(before); }
+    if !shop::valid(&s, earned, start, before) { return Err("INVALID_STATE"); }
+    if now < before { return Err("CLOCK_RANGE"); }
+    shop::refresh(&mut s, now)?;
+    let left = shop::buy(&mut s, earned, start, now, number(id)?)?;
+    if !shop::valid(&s, earned, start, now) || left.checked_add(s.spent) != Some(earned) { return Err("INVALID_STATE"); }
+    let counts = s.bought.iter().chain(&s.current).chain(&s.uses).map(|&n| n as u64);
+    Ok(row([left as u64, s.spent as u64, s.week, shop::older(&s)].into_iter().chain(counts)))
+}
+
+// Every whole grant up to the limit survives the way through a saved report.
+fn sweep(limit: u32) -> Result<String, &'static str> {
+    let mut last = None;
+    for xp in 0..=limit {
+        let paid = shop::raised(xp);
+        if paid != xp + xp / 10 || shop::unraised(paid) != Some(xp) || last.is_some_and(|n| n >= paid) {
+            return Err("NOT_INVERSE");
+        }
+        last = Some(paid);
+    }
+    Ok(row([limit as u64 + 1]))
+}
+
+fn request(line: &str) -> Result<String, &'static str> {
+    let fields: Vec<_> = line.split('\t').collect();
+    let (op, rest) = fields.split_first().ok_or("INVALID_STATE")?;
+    match (*op, rest) {
+        ("BUY", rest) => buy(rest),
+        ("CHARGE", [left]) => {
+            let (acts, left) = shop::charge(number(left)?);
+            Ok(row([acts as u64, left as u64]))
+        }
+        ("XP", [xp]) => {
+            let xp = number(xp)?;
+            let paid = shop::raised(xp);
+            Ok(row([paid as u64, shop::unraised(paid).ok_or("NOT_INVERSE")? as u64]))
+        }
+        ("SWEEP", [limit]) => sweep(number(limit)?),
+        ("SKIN", [defence]) => Ok(row([shop::guarded(number(defence)?) as u64])),
+        ("FACTOR", [percent]) => Ok(format!("OK\t{:016x}", shop::factor(number(percent)?).to_bits())),
+        ("LUCK", []) => Ok(row([shop::LUCK as u64])),
+        ("MOVE", [target, recovering, overfull, zone, previous, home, known]) => {
+            let p = Position { zone: number(zone)?, previous: number(previous)?, home: number(home)?, known: number(known)? };
+            let p = shop::teleport(p, number(target)?, flag(recovering)?, flag(overfull)?)?;
+            Ok(row([p.zone, p.previous, p.home, p.known].map(u64::from)))
+        }
+        ("TOME", kills) => {
+            let kills: [u32; 11] = list(kills)?;
+            let mut least = 1;
+            Ok(row(kills.map(|n| {
+                let more = shop::missing(n, least);
+                least = 10;
+                n as u64 + more as u64
+            })))
+        }
+        ("RESET", [free, stats @ ..]) => {
+            let [vitality, strength, dexterity, intelligence, luck, evasion] = list(stats)?;
+            let s = Stats { vitality, strength, dexterity, intelligence, luck, evasion };
+            let (s, free) = shop::refund(&s, number(free)?)?;
+            Ok(row([free, s.vitality, s.strength, s.dexterity, s.intelligence, s.luck, s.evasion].map(u64::from)))
+        }
+        ("RECIPE", [word, learned, levels @ ..]) => {
+            Ok(row([shop::lesson(&list(levels)?, time(learned)?, number(word)?)? as u64]))
+        }
+        ("ORDER", [active, order @ ..]) => {
+            let order = order.iter().map(|n| number(n)).collect::<Result<Vec<_>, _>>()?;
+            Ok(row([shop::ordered(&order, number(active)?) as u64]))
+        }
+        _ => Err("INVALID_STATE"),
+    }
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match request(&line?) {
+            Ok(row) => writeln!(out, "{}", row)?,
+            Err(code) => writeln!(out, "ERR\t{}", code)?,
+        }
+        out.flush()?;
+    }
+    Ok(())
+}

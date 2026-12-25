@@ -81,7 +81,7 @@ fn payment(earned: u32, spent: u32, price: u32) -> (u32, u32)
 // Every buff at the pin has a positive grant. An active flag for a
 // non-buff product cannot block that purchase.
 #[total]
-fn admit(item: Option<Product>, earned: u32, spent: u32, weekly: u32, lifetime: u32, active: bool)
+pub fn admit(item: Option<Product>, earned: u32, spent: u32, weekly: u32, lifetime: u32, active: bool)
     -> Result<(u32, u32, u32), &'static str> {
     if spent > earned { return Err("INVALID_STATE"); }
     let (cost, cap, limit, uses) = match item {
@@ -109,7 +109,7 @@ pub fn check(id: u32, balance: u32, weekly: u32, lifetime: u32, active: bool) ->
 
 // Even u64::MAX milliseconds span at most 30,500,568,904 whole weeks.
 #[total]
-fn previous(start: u64, now: u64) -> u64
+pub fn previous(start: u64, now: u64) -> u64
     ensures exact { result ≡ specs.previous start now }
     ensures bound { result ≤ 30500568904 }
 {
@@ -117,7 +117,7 @@ fn previous(start: u64, now: u64) -> u64
 }
 
 #[total]
-fn history(all: u32, current: u32, cap: u32, prior: u64) -> bool
+pub fn history(all: u32, current: u32, cap: u32, prior: u64) -> bool
     ensures possible {
         result ≡ true ↔ ((current ≤ cap) × (current ≤ all) × (all - current ≤ prior))
     }
@@ -128,7 +128,7 @@ fn history(all: u32, current: u32, cap: u32, prior: u64) -> bool
 }
 
 #[total]
-fn entitled(all: u32, left: u32, grant: u32) -> bool
+pub fn entitled(all: u32, left: u32, grant: u32) -> bool
     ensures bounded { result ≡ true → left ≤ grant }
     ensures owned { (result ≡ true) × (0 < left) → 0 < all }
     ensures empty { left ≡ 0 → result ≡ true }
@@ -195,7 +195,7 @@ pub fn refresh(s: &mut Stock, now: u64) -> Result<(), &'static str> {
 }
 
 #[total]
-fn increment(all: u32, current: u32) -> (u32, u32)
+pub fn increment(all: u32, current: u32) -> (u32, u32)
     requires room { (all < 4294967295) × (current < 4294967295) }
     ensures counts { (result.0 ≡ all + 1) × (result.1 ≡ current + 1) }
     ensures earlier { result.0 - result.1 ≡ all - current }
