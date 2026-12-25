@@ -387,6 +387,7 @@ pub fn render(v: &View, g: &Game, path: &str, notice: Option<&str>) -> Outcome<S
     if let Some(text) = notice {
         let _ = write!(out, r#"<p class="notice" role="status">{}</p>"#, escape_html(text));
     }
+    out.push_str(r#"<div class="guild-page">"#);
     match hall.own(v.actor) {
         Some(own) => s.member(&mut out, own, tab)?,
         None => match tab {
@@ -395,6 +396,7 @@ pub fn render(v: &View, g: &Game, path: &str, notice: Option<&str>) -> Outcome<S
             _ => return Err("NOT_IN_GUILD"),
         },
     }
+    out.push_str("</div>");
     page::finish(&mut out);
     Ok(out)
 }
