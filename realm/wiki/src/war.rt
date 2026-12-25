@@ -178,6 +178,7 @@ The final boss always comes last. The other rooms are in random order.
 - There is no die. The [hit curve](combat/hit-chance) decides alone.
 - Your attack hits the opponent with the least HP. Attacks on all opponents hit everyone.
 - The opponents attack whoever has the most [threat](bosses/threat). A Taunt draws them to you in its own round.
+- Mini-bosses and the final boss call {} helpers at a time, as long as fewer than {} of them are in the room.
 - You can use one potion, then none for {} rounds.
 - Effects add up, even two of the same kind.
 - At {}% and at {}% of its HP the final boss changes its moves. If the whole room is played at once, it goes back and forth between its last two sets of moves below {}%. Its strongest moves are announced one round before.
@@ -194,6 +195,7 @@ There are no items and no XP for your character, and your equipment does not wea
           minutes(raids::wiped(0, 0, 0).next), whole(raids::TURNS as u64),
           whole(least(|n| raids::window(n, 0, 0, 0).status == raids::RUNNING) as u64), kinds,
           percent(fp(raids::bonus(100)) / fp(100), 0), whole(raidfight::PATIENCE as u64),
+          whole(raidfight::arrivals(0) as u64), whole(least(|n| raidfight::arrivals(n) == 0) as u64),
           whole(raidfight::SICK_ROUNDS.saturating_sub(1) as u64), whole(phase(1) as u64), whole(phase(2) as u64), whole(phase(2) as u64),
           minutes(raids::cleared(0, 5, 0, 0).next), whole(raidfight::REST.0 as u64), whole(raidfight::REST.1 as u64),
           whole(tries as u64), whole(raids::ROOM_EXPERIENCE as u64), whole(raids::VICTORY_EXPERIENCE as u64), whole(raids::PIECES as u64)])

@@ -140,6 +140,24 @@ async function raids(o, items) {
   }
   const pause = only(drunk.slice(1).map((v, i) => v - drunk[i])) - 1;
 
+  // An opponent that does nothing but call helpers, whatever the dice say.
+  const pool = await part(services + 'expeditionRoundService.ts', 'buildSummonPool', {EXPEDITION_THEMES_BY_ID:new Map(themes.map(t => [t.id, t])),
+    async getCachedExpeditionMobTemplates() { return []; }})(themes[0].id);
+  const calls = what => JSON.stringify(what).includes('boss_summon_adds');
+  for (const {miniBoss, finalBoss, ...others} of themes) assert.deepEqual([miniBoss, finalBoss, others].map(calls), [true, true, false]);
+  const [caller] = rooms(3).find(r => r.roomType === 'mini_boss').mobs;
+  const called = [(low, high) => low, (low, high) => high].map(rollDamage => {
+    let mobs = [stored({...caller, actionTemplate:[{actionId:'boss_summon_adds', targetMode:'single_target'}]})];
+    return [1, 2, 3, 4, 5, 6].map(roundNumber => {
+      const before = mobs.length;
+      mobs = e.resolveRaidRound({mobs, participants:[hero(o, 'defend')], threatTable:e.initThreatTable(['a']), roundNumber, summonPool:pool}, {...calm, rollDamage}).mobsAfter;
+      return mobs.length - before;
+    });
+  });
+  assert.deepEqual(called[0], called[1]);
+  const most = called[0].reduce((a, b) => a + b);
+  assert.equal(most, X.MAX_TOTAL_SUMMONS);
+
   // None of the pieces is an item of the game.
   assert.ok(shop.every(s => !items.some(i => i.id === s.id || i.name === s.name)));
   assert.equal(X.REST_STAMINA_REGEN, X.REST_MANA_REGEN);
@@ -153,6 +171,7 @@ async function raids(o, items) {
     line('If fewer than', only(X.MIN_PARTICIPANTS_BY_TIER)),
     table(['Room', 'Tier 1', 'Tier 2', 'Tier 3', 'Opponents', 'Time for a round', 'Tokens by tier'], kinds),
     line('An officer can play the next round at once.', pct(X.AUTO_RESOLVE_TOKEN_BONUS_PERCENT), X.AUTO_RESOLVE_MAX_ROUNDS),
+    line('Mini-bosses and the final boss call', called[0][0], most),
     line('You can use one potion', pause),
     line('Effects add up', word(2)),
     line('At', ...turns.map(t => t + '%'), word(2), turns[1] + '%'),

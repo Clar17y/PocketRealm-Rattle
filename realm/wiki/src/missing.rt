@@ -113,9 +113,11 @@ pub mod raids {
 pub mod raidfight {
     pub const PATIENCE: u32 = 100;
     pub const SICK_ROUNDS: u32 = 4;
-    pub const SUMMONED: u32 = 8;
     /// Percent of HP, stamina and mana that a rest brings back.
     pub const REST: (u32, u32) = (20, 30);
+
+    /// Helpers that come when so many are there already.
+    pub fn arrivals(present: u32) -> u32 { 8u32.saturating_sub(present).min(2) }
 
     pub fn theme(index: u32) -> &'static str {
         match index { 0 => "Spider Nest", 1 => "Wolf Pack", 2 => "Bandit Camp", 3 => "Corrupted Grove", _ => "" }

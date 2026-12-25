@@ -14,7 +14,9 @@ const expected = 'd630fe92b400c0800caf93a03cb927d583afcb76732ce6b5582d44fd28ba03
 const mark = 'pinned:/';
 
 export function original(game) {
-  const git = (args, input) => execFileSync('git', ['-C', game, ...args], {input, maxBuffer:1 << 28});
+  // The files come from this copy of the game or not at all.
+  const env = {...process.env, GIT_NO_LAZY_FETCH:'1', GIT_ALLOW_PROTOCOL:'none'};
+  const git = (args, input) => execFileSync('git', ['-C', game, ...args], {input, env, maxBuffer:1 << 28});
   const tree = git(['ls-tree', '-r', revision, ...folders]).toString().trim().split('\n')
     .filter(l => /\.tsx?$/.test(l) && !/\.test\.tsx?$/.test(l));
   const digest = createHash('sha256').update(tree.join('\n')).digest('hex');
