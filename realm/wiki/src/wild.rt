@@ -409,7 +409,7 @@ The factors come after the [prefix](combat/mob-prefixes) and after world events:
 = Their moves in a site
 Outside of sites an elite only attacks. In a site it repeats four rounds and a mini-boss five:
 | Round | Elite | Mini-boss{}
-A mini-boss shows its finishing blow one round before. Only its attacks can miss, everything else always hits. The family decides which preparation and which special blow an opponent uses.
+A mini-boss shows its finishing blow one round before. Only its attacks can miss, everything else always hits. The family decides which preparation and which special blow an opponent uses. The rounds of an effect include the round of the move.
 : Preparations
 | Changes | Elite | Mini-boss{}
 Those that change something of yours also take 1 HP. {} and {} do no more than that, because a room does not look at a changed attack of yours.
