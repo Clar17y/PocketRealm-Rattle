@@ -64,6 +64,18 @@ A challenge changes the shared Arena record and two campaigns, one of them offli
 
 Campaigns of members who never took part keep their old bytes. Keep each campaign at or below 65,536 bytes. Refuse damaged, incomplete, foreign or contradictory records before use. Do not expose the opponent's inventory, balances, saved rotation or the seed beyond what a scouting report or a replay shows.
 
+## Additions of 25 December 2026
+
+An audit of the original screens found four small gaps beside the Arena. They belong to this feature.
+
+- **Titles.** The [ladder](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/app/game/screens/ArenaScreen.tsx#L403-L412) and the Arena's rankings show the active title of each member, as [Rankings](../standings/CONTRACT.md) already does. Whoever has none shows none. The original colours a title by its tier. Here it is plain text, as in Rankings.
+- **Administrator mark.** The original puts a shield beside an opponent who is an administrator. Leave it out. The [host](../accounts/CONTRACT.md#roles) has no character, and the game must never derive the host from a member, so no opponent can carry the mark.
+- **Picture.** The Arena begins with the picture that the original shows behind this screen. The page of a friendly spar is reached from the friends list and has none.
+- **Profile of a friend.** The friends list opens the [profile](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/components/friends/FriendProfileModal.tsx) of an accepted friend with the name, whether the friend is online, the level, and what is worn. List head, neck, chest, gloves, belt, legs, boots, main hand, off hand, ring and charm, in this order, each with rarity and name or as empty. A broken piece still counts as worn. The [service](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/friendService.ts#L299-L355) leaves out the backpack, so leave it out here. Offer a spar, a letter, removal and a block, with the same questions as in the list.
+- **Age of a request.** Incoming and outgoing requests show when they were sent, in the [original words](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/lib/format.ts#L56-L76): just now, then minutes, hours, days and, from the seventh day, weeks. Letters and sessions use the same words.
+
+Only an accepted friend can open a profile. A member who does not exist, is no friend, has only asked, was only asked or is blocked gives the same refusal. Show nothing else about the friend: no condition, bonuses, stones, belongings, balances, place or number of a piece. Opening a profile changes no file.
+
 ## Outside this increment
 
 Administrator accounts, computer opponents, push messages, request limits, seasons, weekly crowns, guild contracts and guild bonuses stay out. Discord duels are not part of the game. They use the same fighters and engine with two ghosts and change no rating. A solo game has no Arena. Encounter sites and expeditions supply their two refusals when those areas exist.
@@ -72,4 +84,4 @@ Administrator accounts, computer opponents, push messages, request limits, seaso
 
 Run the original services and engine in isolation with the same players and draws. Compare bracket and ladder at rating zero, around 100-point and 25-percent limits and at each widening step, every reachable rating difference with all three results, all refusals alone and in combination, both ends of cooldown and revenge, escape on both sides of its limit, and complete fights with every action, condition, style, pin, buff limit, resource shortage, potion slot, double knockout and round limit. Reproduce the failing statistic with the original code and the original schema. Do not take an expected value from the native program.
 
-Check the proofs, faults that each named rule must refuse and one preserving edit. Play challenge, revenge, defeat, defence, scouting and spar in a real private group over HTTP, with an offline defender, stale and repeated forms, a lost reply, an interruption at every file, damaged files and a restart. Show that a spar and a refused action leave all other files unchanged. Check narrow screens. State what is proved, what is only compared, and what was not tested.
+Check the proofs, faults that each named rule must refuse and one preserving edit. Play challenge, revenge, defeat, defence, scouting and spar in a real private group over HTTP, with an offline defender, stale and repeated forms, a lost reply, an interruption at every file, damaged files and a restart. Show that a spar and a refused action leave all other files unchanged. Open a profile as a friend, after wearing something else, and as everybody who may not. Check narrow screens. State what is proved, what is only compared, and what was not tested.
