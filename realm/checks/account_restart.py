@@ -1,0 +1,430 @@
+"""Accounts, sessions, recovery and settings of a private game over loopback HTTP.
+
+Run with python3 -B account_restart.py BINARY ASSETS. All names are synthetic. Every
+password and code is random and dies with its folder. The report holds only counts,
+and a failure names lines of this file instead of a reply.
+"""
+from hashlib import pbkdf2_hmac
+from html import escape
+from pathlib import Path
+import re
+from secrets import token_hex
+from struct import unpack
+import sys
+from time import monotonic, sleep
+
+import friend_restart as party
+from arrival_restart import Page
+from compare import canonical
+from friend_restart import A, B, C, HEX, NAMES, expect, front, line, member, require, server, session
+from lifecycle import fixture
+
+DOORS = {
+    "/login": ["name", "password"],
+    "/register": ["name", "code", "password", "confirm"],
+    "/forgot-password": ["name"],
+    "/reset-password": ["name", "code", "password", "confirm"],
+}
+ROUNDS = 1_000_000
+NO_INVITE = "This invitation does not open an account for that name."
+NO_CODE = "Invalid or expired recovery code"
+SHORT = "Password must be at least 10 characters"
+LONG = "Password must be at most 100 characters"
+COMMON = "That password is too common — please choose something less guessable"
+MISMATCH = "Passwords do not match."
+WRONG = "Invalid credentials"
+LOCK = "Account temporarily locked, try again later"
+ENDED = "You ended this session from another one."
+REPLACED = "You signed in somewhere else, which ended this session."
+CHANGED = "Your password changed. Sign in again."
+DEFAULTS = dict(explore=100, rest=100, batch=0, health=1, confirm=2, forge=3)
+
+# Everything that must never appear in a reply or a file, and every reply.
+secrets, replies = {party.PASSWORD}, []
+plain = party.frame
+
+
+def frame(*args, **options):
+    reply = plain(*args, **options)
+    if options.get("abandon"):
+        return None
+    replies.append(reply)
+    secrets.update(re.findall(r"=(" + HEX + ")", reply[1].get("Set-Cookie", "")))
+    return reply
+
+
+party.frame = frame
+
+
+def told(reply, status, message, role="alert"):
+    body = expect(reply, status).decode()
+    require(re.findall(r'role="(alert|status)">([^<]*)<', body) == [(role, escape(message))], "message")
+    return body
+
+
+def fresh():
+    secrets.add(value := "T-" + token_hex(8))
+    return value
+
+
+def stored(save):
+    file = save.with_name("accounts.save")
+    return party.accounts(file.read_bytes() if file.exists() else None)
+
+
+def opens(record, password):
+    rounds, salt, digest = unpack("<I16s32s", record)
+    return rounds == ROUNDS and pbkdf2_hmac("sha256", password.encode(), salt, rounds) == digest
+
+
+def play(live, name, password=party.PASSWORD):
+    """Sign in with any password and return the client."""
+    moved = live.submit("/login", name=name, password=password)
+    require(moved[0] == 303, "sign-in")
+    scope, cookie = session(moved[1])
+    client = party.Client(live.port, name, scope, cookie, 1)
+    client.page(client.request("/"))
+    return client
+
+
+def account(client, path="/settings/account", status=200, **fields):
+    """One request to the account page. Return its page, the End buttons and the reply."""
+    form = dict(csrf=client.csrf, **fields) if fields else None
+    reply = client.request(path, form, timeout=party.SLOW)
+    page = Page(expect(reply, status).decode())
+    return page, page.values(client.base+"/play/end-session", "session"), reply
+
+
+def registration(app):
+    with fixture() as save, server(app, save) as live:
+        secrets.update(live.seen)
+        for path, names in DOORS.items():
+            page = Page(expect(party.frame(live.port, path), 200).decode())
+            require([(p, [c["name"] for c in f]) for p, f in page.forms] == [(path, names)], "door form")
+        require([(p, [c["name"] for c in f]) for p, f in Page(expect(front(live.port), 200).decode()).forms]
+                == party.LOGIN, "start page")
+        code = live.codes[A]
+        with party.guard(save):
+            # An unknown name, a foreign code and a wrong code get one answer.
+            answers = {told(live.register(name, key), 400, NO_INVITE).replace(f'value="{name}"', "")
+                       for name, key in ((A, "0"*64), (B, code), ("Nobody", code))}
+            require(len(answers) == 1, "one answer")
+            for password, message in (("short", SHORT), ("a"*101, LONG), ("PASSWORD123", COMMON)):
+                told(live.register(A, code, password), 400, message)
+            told(live.submit("/register", name=A, code=code, password=party.PASSWORD, confirm="x"*12), 400, MISMATCH)
+            require(not stored(save), "no account yet")
+        # Five requests are used up now, so A has to wait. B was asked once.
+        told(live.register(A, code), 429, "Too many registration attempts, please try again later")
+        file = member(save, B)
+        good = file.read_bytes()
+        file.write_bytes(b"invalid")
+        with party.guard(save):
+            told(live.register(B, live.codes[B]), 503, "This game could not be opened. Nothing has changed.")
+            require(not stored(save), "refused account")
+        file.write_bytes(good)
+        b = live.login(B)
+        require(set(stored(save)) == {B} and opens(stored(save)[B], party.PASSWORD), "stored hash")
+        told(live.register(B, live.codes[B]), 400, NO_INVITE)
+        # The printed address brings a signed-in browser back to its game.
+        moved = party.frame(live.port, "/")
+        home = party.frame(live.port, moved[1]["Location"], cookie=b.cookie)
+        require(home[0] == 303 and home[1]["Location"] == b.base+"/", "return to the game")
+        first = live.scope
+    with server(app, save, ("party",)) as live:
+        secrets.update(live.seen)
+        require(set(live.codes) == {A, C} and live.registered == {B}, "invitations after a restart")
+        told(party.frame(live.port, b.base+"/", cookie=b.cookie), 403, "The game has restarted. Sign in again.")
+        again = live.login(B)
+        require(live.scope != first and set(stored(save)) == {B}, "account after a restart")
+        told(again.request("/logout", again.fields()), 200, "Signed out.", "status")
+        told(again.request("/"), 403, "Sign in to continue.")
+        live.login(A)
+        # The browser vanishes before the answer. The account is there all the same.
+        form = dict(name=C, code=live.codes[C], password=party.PASSWORD, confirm=party.PASSWORD)
+        party.frame(live.port, "/register", form, abandon=True)
+        end = monotonic() + party.SLOW
+        while C not in stored(save):
+            require(monotonic() < end, "stored account")
+            sleep(.05)
+        told(live.register(C, live.codes[C]), 400, NO_INVITE)
+        play(live, C)
+        require(set(stored(save)) == {A, B, C}, "all accounts")
+
+
+def guessing(app):
+    with fixture() as save:
+        with server(app, save) as live:
+            secrets.update(live.seen)
+            a, b = live.login(A), live.login(B)
+            with party.guard(save):
+                unknown = told(live.submit("/login", name="Nobody", password=fresh()), 401, WRONG)
+                missing = told(live.submit("/login", name=C, password=fresh()), 401, WRONG)
+                wrong = told(live.submit("/login", name=A, password=fresh()), 401, WRONG)
+                require(unknown.replace("Nobody", A) == missing.replace(C, A) == wrong, "one answer")
+                for _ in range(4):
+                    told(live.submit("/login", name=A, password=fresh()), 401, WRONG)
+                # The right password gets no other answer than a wrong one.
+                locked = {told(live.submit("/login", name=A, password=p), 423, LOCK)
+                          for p in (fresh(), party.PASSWORD)}
+                require(len(locked) == 1, "locked answer")
+                told(live.submit("/login", name=B, password=fresh()), 401, WRONG)
+                play(live, B)
+                a.page(a.request("/"))
+                new = fresh()
+                _, _, reply = account(a, "/play/password", 423, current=party.PASSWORD, password=new, confirm=new)
+                told(reply, 423, LOCK)
+                for _ in range(2):
+                    told(live.submit("/login", name=A, password=party.PASSWORD), 423, LOCK)
+                told(live.submit("/login", name=A, password=party.PASSWORD), 429,
+                     "Too many login attempts, please try again later")
+                b.page(b.request("/"))
+        # Attempts and locks live in memory, like sessions.
+        with party.guard(save), server(app, save, ("party",)) as live:
+            live.login(A)
+
+
+def sessions(app):
+    with fixture() as save, server(app, save) as live:
+        secrets.update(live.seen)
+        a = live.login(A)
+        browsers = [live.login(B) for _ in range(9)]
+        with party.guard(save):
+            told(browsers[0].request("/"), 403, REPLACED)
+            last = browsers[-1]
+            page, others, _ = account(last)
+            require(len(others) == len(set(others)) == 7 and "This browser" in page.html, "session list")
+            # The list is ordered by last use, so this ends the browser before.
+            page, left, reply = account(last, "/play/end-session", session=others[0])
+            told(reply, 200, "Session ended.", "status")
+            require(left == others[1:], "ended session")
+            told(browsers[-2].request("/"), 403, ENDED)
+            _, _, reply = account(last, "/play/end-session", 400, session=others[0])
+            told(reply, 400, "That session has already ended.")
+            # No number ends the own session or one of another member.
+            for number in set(range(1, 13)) - set(map(int, left)):
+                account(last, "/play/end-session", 400, session=number)
+            a.page(a.request("/"))
+            _, left, reply = account(last, "/play/end-sessions", others=1)
+            told(reply, 200, "6 other sessions ended.", "status")
+            require(not left, "only session")
+            for browser in browsers[1:-2]:
+                told(browser.request("/"), 403, ENDED)
+            for path, fields, status in (("/play/end-session", {}, 403), ("/play/end-session", dict(session="x"), 400),
+                                         ("/play/end-sessions", dict(others=2), 404),
+                                         ("/play/password", dict(current="x"), 400)):
+                expect(last.request(path, dict(csrf=last.csrf, **fields)), status)
+            expect(last.request("/play/end-sessions", dict(csrf=a.csrf, others=1)), 403)
+            expect(last.request("/play/password"), 404)
+            last.page(last.request("/"))
+            a.page(a.request("/"))
+
+
+def change(app):
+    with fixture() as save:
+        with server(app, save) as live:
+            secrets.update(live.seen)
+            other, a, b = live.login(A), live.login(A), live.login(B)
+            new, before = fresh(), stored(save)
+
+            def submit(status, message, current, password, confirm):
+                _, _, reply = account(a, "/play/password", status, current=current, password=password, confirm=confirm)
+                told(reply, status, message)
+
+            with party.guard(save):
+                submit(400, "New password confirmation does not match.", party.PASSWORD, new, new+"x")
+                submit(400, SHORT, party.PASSWORD, "short", "short")
+                submit(401, "Current password is incorrect", fresh(), new, new)
+                other.page(other.request("/"))
+            reply = a.request("/play/password", dict(csrf=a.csrf, current=party.PASSWORD, password=new, confirm=new),
+                              timeout=party.SLOW)
+            told(reply, 200, "Password updated. Please log in again.", "status")
+            require(session(reply[1], clear=True)[0] == live.scope, "cleared cookie")
+            after = stored(save)
+            require(opens(after[A], new) and after[B] == before[B] and after[A][4:20] != before[A][4:20], "new hash")
+            told(a.request("/"), 403, CHANGED)
+            told(other.request("/"), 403, CHANGED)
+            b.page(b.request("/"))
+            told(live.submit("/login", name=A, password=party.PASSWORD), 401, WRONG)
+            # Everything that a browser can type arrives unchanged.
+            a, odd = play(live, A, new), " +&=%ü€\U0001f511\\\"<" + token_hex(4)
+            secrets.add(odd)
+            told(a.request("/play/password", dict(csrf=a.csrf, current=new, password=odd, confirm=odd), timeout=party.SLOW),
+                 200, "Password updated. Please log in again.", "status")
+            require(opens(stored(save)[A], odd), "exact characters")
+            play(live, A, odd)
+        with server(app, save, ("party",)) as live:
+            play(live, A, odd)
+
+
+def recovery(app):
+    with fixture() as save:
+        with server(app, save) as live:
+            secrets.update(live.seen)
+            live.login(A)
+            live.login(B)
+        with server(app, save, ("party",)) as live:
+            secrets.update(live.seen)
+            a, b = live.login(A), live.login(B)
+
+            def forgot(name, status=200):
+                return expect(live.submit("/forgot-password", name=name), status).decode()
+
+            def issued():
+                code = re.fullmatch(f"Recovery {A} ({HEX})", line(live.proc.stdout))
+                require(code and code[1] not in secrets, "code on the host's terminal")
+                secrets.add(code[1])
+                return code[1]
+
+            def reset(code, password, confirm=None):
+                return live.submit("/reset-password", name=A, code=code, password=password, confirm=confirm or password)
+
+            new = fresh()
+            with party.guard(save):
+                # The next line on the terminal belongs to A, so nothing else was issued.
+                pages = {forgot(name).replace(f'value="{name}"', "") for name in ("Nobody", C, A)}
+                require(len(pages) == 1, "one answer")
+                first = issued()
+                forgot(A)
+                second = issued()
+                told(reset(first, new), 400, NO_CODE)
+                told(reset(second, "short"), 400, SHORT)
+                told(reset(second, new, new+"x"), 400, MISMATCH)
+                a.page(a.request("/"))
+            told(reset(second, new), 200, "Password reset successfully. Please log in with your new password.", "status")
+            require(opens(stored(save)[A], new), "reset hash")
+            told(a.request("/"), 403, CHANGED)
+            b.page(b.request("/"))
+            with party.guard(save):
+                told(reset(second, fresh()), 400, NO_CODE)
+                told(reset(second, fresh()), 429, "Too many password reset requests, please try again later")
+                told(live.submit("/login", name=A, password=party.PASSWORD), 401, WRONG)
+                play(live, A, new)
+                forgot(A)
+                issued()
+                told(live.submit("/forgot-password", name=A), 429, "Too many password reset requests, please try again later")
+
+
+def storage(app):
+    with fixture() as save:
+        with server(app, save) as live:
+            secrets.update(live.seen)
+            a = live.login(A)
+            file = save.with_name("accounts.save")
+            one = file.read_bytes()
+            live.login(C)
+        good = file.read_bytes()
+        require(file.stat().st_mode & 0o777 == 0o600, "private file")
+        damage = [good[:-1], good+b"\0", b"", good[:12]]
+        # Magic, creation time, count, name, flag, rounds of zero and of too many.
+        for at, raw in ((3, b"2"), (4, bytes([good[4] ^ 1])), (12, b"\2"), (14, b"a"), (19, b"\2"), (19, b"\0"),
+                        (20, b"\0"*4), (23, b"\xff")):
+            damage.append(good[:at] + raw + good[at+len(raw):])
+        for raw in damage:
+            require(raw != good, "different file")
+            file.write_bytes(raw)
+            party.refused(app, save, ("party",))
+        file.write_bytes(good)
+        with server(app, save, ("party",)) as live:
+            secrets.update(live.seen)
+            b, a = live.login(B), live.login(A)
+            # An older valid copy appears while the game runs. It must win, and the game stops.
+            file.write_bytes(one)
+            new = fresh()
+            expect(a.request("/play/password", dict(csrf=a.csrf, current=party.PASSWORD, password=new, confirm=new),
+                             timeout=party.SLOW), 503)
+            require(live.proc.wait(timeout=5) == 1 and file.read_bytes() == one, "stopped without a write")
+        with server(app, save, ("party",)) as live:
+            require(live.registered == {A}, "accounts of the restored file")
+    with fixture() as save:
+        # Passwords without their group cannot start a new one.
+        save.with_name("accounts.save").write_bytes(good)
+        party.refused(app, save)
+    return len(damage)
+
+
+def settings(app):
+    chosen = dict(explore=250, rest=50, batch=1, health=0, confirm=5, forge=0)
+
+    def shown(client):
+        page = client.page(client.request("/settings"))
+        picks = re.findall(r'<select name="(\w+)".*?<option value="(\d+)" selected>', page.html, re.S)
+        require(client.base+"/settings/account" in page.links, "settings tabs")
+        return {"explore": int(page.values(client.base+"/play/settings", "explore")[0]), **{k: int(v) for k, v in picks}}
+
+    with fixture() as save:
+        with server(app, save) as live:
+            secrets.update(live.seen)
+            a, b = live.login(A), live.login(B)
+            file = member(save, A)
+            birth = file.read_bytes()
+            require(shown(a) == DEFAULTS, "original defaults")
+            with party.guard(save):
+                for bad in (dict(explore=255), dict(explore=90), dict(explore=2510), dict(rest=0), dict(rest=60),
+                            dict(batch=2), dict(health=2), dict(confirm=6), dict(forge=6), dict(explore="x")):
+                    expect(a.request("/play/settings", a.fields(1, **{**DEFAULTS, **bad})), 400, "INVALID_FORM")
+                expect(a.request("/play/settings", a.fields(1, explore=100)), 400, "INVALID_FORM")
+            reply = a.request("/play/settings", a.fields(1, **chosen))
+            a.rev = 2
+            a.page(reply, saved=True)
+            raw = file.read_bytes()
+            require(raw.startswith(b"PR36 6 4 250 5 50 6 1 7 0 8 5 10 0 ") and shown(a) == chosen, "saved settings")
+            with party.guard(save):
+                expect(a.request("/play/settings", a.fields(1, **DEFAULTS)), 409, "STALE_FORM")
+            require(shown(b) == DEFAULTS, "personal settings")
+        with server(app, save, ("party",)) as live:
+            a = live.login(A, 2)
+            require(shown(a) == chosen and file.read_bytes() == raw, "settings after a restart")
+            reply = a.request("/play/settings", a.fields(2, **DEFAULTS))
+            a.rev = 3
+            a.page(reply, saved=True)
+            require(shown(a) == DEFAULTS and not file.read_bytes().startswith(b"PR36"), "no record for defaults")
+            require(len(birth) == len(file.read_bytes()), "only the revision differs")
+
+
+def silent(saves):
+    """No reply and no file holds a password, a code or a cookie."""
+    needles = [s.encode() for s in secrets if len(s) >= 12]
+    for status, headers, body in replies:
+        head = "\n".join(f"{k}: {v}" for k, v in headers.items() if k != "Set-Cookie").encode()
+        require(not any(n in body or n in head for n in needles), "private reply")
+    for raw in saves:
+        require(not any(n in raw for n in needles), "private save")
+    return len(needles)
+
+
+def run(binary, assets):
+    app = binary.resolve(), assets.resolve()
+    files = []
+    keep = party.snapshot
+
+    def snapshot(save):
+        found = keep(save)
+        files.extend(entry[2] for entry in found.values())
+        return found
+
+    party.snapshot = snapshot
+    registration(app)
+    guessing(app)
+    sessions(app)
+    change(app)
+    recovery(app)
+    damaged = storage(app)
+    settings(app)
+    return dict(players=len(NAMES), damagedFiles=damaged, replies=len(replies), saves=len(files),
+                secretsSearched=silent(files) > 60)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3:
+        sys.exit("usage: account_restart.py BINARY ASSETS")
+    try:
+        print(canonical(run(Path(sys.argv[1]), Path(sys.argv[2]))))
+    except Exception as exc:
+        # An exception may quote a request. Report only where it happened.
+        tb = exc.__traceback__
+        lines = []
+        while tb:
+            if tb.tb_frame.f_code.co_filename == __file__:
+                lines.append(str(tb.tb_lineno))
+            tb = tb.tb_next
+        sys.exit("account_restart failed at lines " + ", ".join(lines))

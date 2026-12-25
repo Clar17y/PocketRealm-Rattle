@@ -194,7 +194,7 @@ class Live(Forecast):
         self.verify(*self.files())
 
     def verify(self, *changed):
-        current = {p.name: entry for p, entry in party.snapshot(self.save).items()}
+        current = {p.name: entry for p, entry in party.saves(self.save).items()}
         if changed:
             check_files(self, {name: entry[2] for name, entry in current.items()})
         require({k for k in current.keys() | self.previous.keys()

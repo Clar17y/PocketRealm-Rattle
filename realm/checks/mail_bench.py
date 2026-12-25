@@ -231,7 +231,7 @@ def verify(step, client, reply, responses):
 
 
 def persisted(save, state, previous=None):
-    files = party.snapshot(save)
+    files = party.saves(save)
     require({path: data[2] for path, data in files.items()} == state.files(save), "complete save set")
     if previous is not None:
         # A send replaces the mailbox twice (pending, stable), so the final
@@ -281,11 +281,11 @@ def group(binary, assets, number, recovery, cycles, result):
         before = perf_counter_ns()
         with party.server(app, save, ("party",)) as live:
             ready = perf_counter_ns() - before
-            first = party.frame(live.port, "/")
+            first = party.front(live.port)
             opened = perf_counter_ns() - before
             require(0 < ready < opened, "startup order")
             public = party.named.Page(party.expect(first, 200).decode())
-            require([(p, [c["name"] for c in fields]) for p, fields in public.forms] == [("/join", ["code"])],
+            require([(p, [c["name"] for c in fields]) for p, fields in public.forms] == party.LOGIN,
                     "public login")
             record(responses, first[1], public)
             clients = login(live, state.version(1), responses)

@@ -77,11 +77,11 @@ def schedule():
                                  members_sha256=sha256(members).hexdigest())
 
 
-def record(responses, headers, page, client=None, *, joining=False, peer=None):
+def record(responses, headers, page, client=None, *, peer=None):
     """Mask only the current owner's path attributes and hidden form controls."""
     html = page.html
     require(headers.get_content_type() == "text/html", "HTML response")
-    require(joining or "Set-Cookie" not in headers, "unexpected session change")
+    require("Set-Cookie" not in headers, "unexpected session change")
     owner = client.name if client else None
     require(all(n not in html for n in NAMES if n not in (owner, peer)), "unexpected player")
     if client:
@@ -100,8 +100,7 @@ def record(responses, headers, page, client=None, *, joining=False, peer=None):
             require(found == count, "owner paths")
     # Also catch an unknown token, old namespace or a leak outside a form.
     for name, value in headers.items():
-        if name.lower() != "set-cookie":
-            require(not sensitive(name + " " + value), "private response header")
+        require(not sensitive(name + " " + value), "private response header")
     require(not sensitive(html), "private response body")
     data = html.encode()
     responses.update(len(data).to_bytes(8, "big"))
@@ -117,19 +116,12 @@ def credentials(clients):
 
 
 def login(live, rev, responses):
-    # Keep the join response for the same scoped digest and leak checks as
-    # subsequent pages. Server.login normally discards it after validation.
+    # Keep the first page for the same scoped digest and leak checks as
+    # subsequent pages.
     clients = {}
     for name in NAMES[:2]:
-        reply = party.frame(live.port, "/join", dict(code=live.codes[name]))
-        party.expect(reply, 200)
-        live.rotate(name)
-        scope, cookie = party.session(reply[1])
-        require(live.scope in (None, scope), "one namespace")
-        live.scope = scope
-        client = party.Client(live.port, name, scope, cookie, rev)
-        page = client.page(reply)
-        record(responses, reply[1], page, client, joining=True)
+        client, reply, page = live.enter(name, rev)
+        record(responses, reply[1], page, client)
         clients[name] = client
     secrets = credentials(clients)
     require(len(secrets) == 4 and live.seen.isdisjoint(secrets), "separate sessions")
@@ -211,11 +203,11 @@ def group(binary, assets, number, recovery, cycles, result):
         before = perf_counter_ns()
         with party.server(app, save) as live:
             ready = perf_counter_ns() - before
-            first = party.frame(live.port, "/")
+            first = party.front(live.port)
             opened = perf_counter_ns() - before
             require(0 < ready < opened, "startup order")
             public = party.named.Page(party.expect(first, 200).decode())
-            require([(p, [c["name"] for c in f]) for p, f in public.forms] == [("/join", ["code"])],
+            require([(p, [c["name"] for c in f]) for p, f in public.forms] == party.LOGIN,
                     "public login")
             record(responses, first[1], public)
             party.records(save, world())
