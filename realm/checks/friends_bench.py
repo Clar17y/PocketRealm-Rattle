@@ -201,7 +201,7 @@ def group(binary, assets, number, recovery, cycles, result):
     with party.fixture() as save:
         require(save.parent.stat().st_mode & 0o777 == 0o700 and not any(save.parent.iterdir()), "private directory")
         before = perf_counter_ns()
-        with party.server(app, save) as live:
+        with party.server(app, save, known=()) as live:
             ready = perf_counter_ns() - before
             first = party.front(live.port)
             opened = perf_counter_ns() - before

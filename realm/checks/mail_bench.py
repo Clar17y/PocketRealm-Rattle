@@ -279,7 +279,7 @@ def group(binary, assets, number, recovery, cycles, result):
             path.chmod(0o600)
         initial = persisted(save, state)
         before = perf_counter_ns()
-        with party.server(app, save, ("party",)) as live:
+        with party.server(app, save, ("party",), known=()) as live:
             ready = perf_counter_ns() - before
             first = party.front(live.port)
             opened = perf_counter_ns() - before

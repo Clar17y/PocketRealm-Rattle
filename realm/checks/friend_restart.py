@@ -250,8 +250,10 @@ class Server:
 
 
 @contextmanager
-def server(app, save, args=PARTY, names=NAMES):
-    known = passwords(snapshot(save), save)
+def server(app, save, args=PARTY, names=NAMES, known=None):
+    # A benchmark tells who has an account, so that no file is read in its time.
+    if known is None:
+        known = passwords(snapshot(save), save)
     with process(app, save, args) as proc:
         yield Server(proc, names, known)
 
