@@ -73,34 +73,32 @@ pub struct Person {
     pub role: u32,
 }
 
-const fn person(key: &'static str, name: &'static str, role: u32) -> Person { Person { key, name, role } }
-
 /// Those of the nine crafts in the game's order, first in Millbrook, then in
 /// Thornwall. After them the forges, the store, the guard and the quest board.
 pub const PEOPLE: [Person; 23] = [
-    person("kessa-refining", "Kessa Ironweld", chat::SMITH),
-    person("millbrook-herbalist", "Vesper Tain", chat::HERBALIST),
-    person("millbrook-artisan-tanning", "Nella Sable", chat::ARTISAN),
-    person("millbrook-artisan-weaving", "Nella Sable", chat::ARTISAN),
-    person("kessa-weaponsmithing", "Kessa Ironweld", chat::SMITH),
-    person("kessa-armorsmithing", "Kessa Ironweld", chat::SMITH),
-    person("millbrook-artisan-leatherworking", "Nella Sable", chat::ARTISAN),
-    person("millbrook-artisan-tailoring", "Nella Sable", chat::ARTISAN),
-    person("millbrook-jeweller", "Orin Facet", chat::JEWELLER),
-    person("thornwall-refining", "Dorren Ashforge", chat::SMITH),
-    person("thornwall-herbalist", "Callum Dross", chat::HERBALIST),
-    person("thornwall-artisan-tanning", "Sera Voss", chat::ARTISAN),
-    person("thornwall-artisan-weaving", "Sera Voss", chat::ARTISAN),
-    person("thornwall-weaponsmithing", "Dorren Ashforge", chat::SMITH),
-    person("thornwall-armorsmithing", "Dorren Ashforge", chat::SMITH),
-    person("thornwall-artisan-leatherworking", "Sera Voss", chat::ARTISAN),
-    person("thornwall-artisan-tailoring", "Sera Voss", chat::ARTISAN),
-    person("thornwall-jeweller", "Maren Glint", chat::JEWELLER),
-    person("millbrook-blacksmith", "Kessa Ironweld", chat::SMITH),
-    person("thornwall-blacksmith", "Dorren Ashforge", chat::SMITH),
-    person("millbrook-general-store", "Bram Holloway", chat::STOREKEEPER),
-    person("town-guard", "Captain Fen Darrow", chat::CAPTAIN),
-    person("millbrook-quest-board", "Aldric Voss", chat::BOARD),
+    Person { key: "kessa-refining", name: "Kessa Ironweld", role: chat::SMITH },
+    Person { key: "millbrook-herbalist", name: "Vesper Tain", role: chat::HERBALIST },
+    Person { key: "millbrook-artisan-tanning", name: "Nella Sable", role: chat::ARTISAN },
+    Person { key: "millbrook-artisan-weaving", name: "Nella Sable", role: chat::ARTISAN },
+    Person { key: "kessa-weaponsmithing", name: "Kessa Ironweld", role: chat::SMITH },
+    Person { key: "kessa-armorsmithing", name: "Kessa Ironweld", role: chat::SMITH },
+    Person { key: "millbrook-artisan-leatherworking", name: "Nella Sable", role: chat::ARTISAN },
+    Person { key: "millbrook-artisan-tailoring", name: "Nella Sable", role: chat::ARTISAN },
+    Person { key: "millbrook-jeweller", name: "Orin Facet", role: chat::JEWELLER },
+    Person { key: "thornwall-refining", name: "Dorren Ashforge", role: chat::SMITH },
+    Person { key: "thornwall-herbalist", name: "Callum Dross", role: chat::HERBALIST },
+    Person { key: "thornwall-artisan-tanning", name: "Sera Voss", role: chat::ARTISAN },
+    Person { key: "thornwall-artisan-weaving", name: "Sera Voss", role: chat::ARTISAN },
+    Person { key: "thornwall-weaponsmithing", name: "Dorren Ashforge", role: chat::SMITH },
+    Person { key: "thornwall-armorsmithing", name: "Dorren Ashforge", role: chat::SMITH },
+    Person { key: "thornwall-artisan-leatherworking", name: "Sera Voss", role: chat::ARTISAN },
+    Person { key: "thornwall-artisan-tailoring", name: "Sera Voss", role: chat::ARTISAN },
+    Person { key: "thornwall-jeweller", name: "Maren Glint", role: chat::JEWELLER },
+    Person { key: "millbrook-blacksmith", name: "Kessa Ironweld", role: chat::SMITH },
+    Person { key: "thornwall-blacksmith", name: "Dorren Ashforge", role: chat::SMITH },
+    Person { key: "millbrook-general-store", name: "Bram Holloway", role: chat::STOREKEEPER },
+    Person { key: "town-guard", name: "Captain Fen Darrow", role: chat::CAPTAIN },
+    Person { key: "millbrook-quest-board", name: "Aldric Voss", role: chat::BOARD },
 ];
 
 /// Where a player meets one of them.
