@@ -36,7 +36,7 @@ function seed(name) {
 // ones, come through claimQuestReward or claimDailyBonus. Restart the service
 // with OPEN for each history. No two histories run concurrently.
 async function campaign(key, days, level, name = '') {
-  const access = [level, 2, 0, 0, 0];
+  const access = [level, 2, 0, 0, 1];
   const events = [];
   const plan = plans[key] = {name, level, events};
   let at = start, board, actions = 0, supplied = 0;
@@ -64,11 +64,11 @@ async function campaign(key, days, level, name = '') {
       continue;
     }
     for (const [slot, row] of board.rows.entries()) {
-      if (!row.claimed && !(key === 'Rowan_01' && i === days && slot > 0)) {
+      if (!row.claimed && !(key === 'Rowan_219' && i === days && slot > 0)) {
         await send('CLAIM', at, row.id);
       }
     }
-    if (i !== days || (key !== 'reset' && key !== 'Rowan_01')) await send('BONUS', at, level);
+    if (i !== days || (key !== 'reset' && key !== 'Rowan_219')) await send('BONUS', at, level);
   }
   plan.supplied = supplied;
   let prior = at, counts = Array(8).fill(0), allocations = key === 'reset' ? {fire_bolt:1} : {};
@@ -128,13 +128,13 @@ async function campaign(key, days, level, name = '') {
 }
 
 {
-  const {plan,play} = await campaign('exact', 1, 26);
-  assert.equal(plan.initial.balance, 30);
-  assert.equal((await play('claim', 2)).balance, 35);
+  const {plan,play} = await campaign('exact', 5, 26);
+  assert.equal(plan.initial.balance, 25);
+  assert.equal((await play('claim', 1)).balance, 35);
   assert.equal((await play('buy', 3)).balance, 0);
 }
-for (const name of ['Rowan_01','rowan_01']) {
-  const first = name === 'Rowan_01';
+for (const name of ['Rowan_219','rowan_219']) {
+  const first = name === 'Rowan_219';
   const {plan,play} = await campaign(name, +first, 1, name);
   if (first) {
     assert.equal(plan.initial.balance, 34);
