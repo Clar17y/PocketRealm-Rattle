@@ -279,6 +279,9 @@ pub mod tests {
         assert_eq!(g.change(g.version, Action::Trade(offer, key), at).err(), Some(code), "offer {offer} on {key}");
     }
 
+    // Neighbouring seeds would all start with nearly the same draw.
+    fn seeds() -> impl Iterator<Item = u32> { (0..60u32).map(|n| n.wrapping_mul(2_654_435_761)) }
+
     fn condition(p: &Item) -> (u32, u32, u32, u32, u32, bool) {
         (p.kind, p.rarity, p.code, p.current, p.maximum, p.worn)
     }
@@ -396,7 +399,7 @@ pub mod tests {
         assert!(Game::decode(text.replacen(&marks, " 0 ", 1).as_bytes(), at).is_err());
         // An upgrade keeps the stone. A reroll wipes it, and the slot stays used.
         let mut seen = [false; 2];
-        for seed in 0..60 {
+        for seed in seeds() {
             let mut g = g.clone();
             g.field.seed = seed;
             let next = act(&g, Action::Forge(false, id, key), at);
@@ -431,7 +434,7 @@ pub mod tests {
         assert!((103..108).contains(&p.maximum) && p.current == p.maximum * 100 && next.trades.marked(16));
         // Repairs can bring it back to a new piece's 90, or far below that.
         let mut seen = Vec::new();
-        for seed in 0..60 {
+        for seed in seeds() {
             let mut g = g.clone();
             g.field.seed = seed;
             let row = g.gear.as_mut().unwrap().edits.iter_mut().find(|e| e.id == 16).unwrap();
