@@ -2,6 +2,7 @@
 //! Never recalculate a saved result with the player's later allocation.
 use crate::state::{as_u32, number, Game, Outcome, BAD_SAVE};
 use crate::attire::{self, Worn, EMPTY};
+use crate::event_log::{CALM, Marks, NOTED};
 use attributes::Stats;
 use std::fmt::Write;
 
@@ -18,6 +19,8 @@ pub struct Profiles {
     pub past: [Stats;7],
     pub worn: [Worn;7],
     pub forms: [styles::Form;7],
+    pub marks: [Marks;7],
+    pub found: [u32;2],
 }
 
 fn values(s: Stats) -> [u32;6] {
@@ -175,7 +178,8 @@ pub fn read_equipment(fields: &mut std::str::Split<'_, char>) -> Outcome<[Worn;7
 impl Profiles {
     pub fn starter(named: bool) -> Self {
         let first = crate::origin::initial_stats(named);
-        Profiles { current:first, past:[first;7], worn:[EMPTY;7], forms:[styles::PLAIN;7] }
+        Profiles { current:first, past:[first;7], worn:[EMPTY;7], forms:[styles::PLAIN;7],
+            marks:[CALM;7], found:[NOTED;2] }
     }
 
     pub fn decode(fields: &mut std::str::Split<'_, char>, named: bool) -> Outcome<Self> {

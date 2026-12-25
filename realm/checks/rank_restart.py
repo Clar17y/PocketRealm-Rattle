@@ -32,7 +32,8 @@ SLUGS = ["character_level", "character_xp", "total_skill_level",
 LABELS = ["Character Level", "Total XP", "Total Skill Level",
           *(s.capitalize() for s in SKILLS), "Total Kills"]
 # World bosses added a category later. Their own checks cover its scores.
-LINKS = dict(zip(SLUGS, LABELS)) | {"boss_damage": "Boss Damage"}
+LINKS = dict(zip(SLUGS, LABELS)) | {"boss_damage": "Boss Damage", "casino_profit": "Casino Profit",
+                                    "casino_wagered": "Total Wagered"}
 LEVEL, XP, SUM, KILLS = 0, 1, 2, 17
 A, B, C = 1, 2, 3
 LARGE = tuple(f"Ember_{i:02}" for i in range(26, 0, -1))

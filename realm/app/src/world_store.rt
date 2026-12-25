@@ -1,15 +1,11 @@
 //! PR9 wraps the unchanged backpack and campaign. Leave the next tag for state.
 use crate::state::{Game, Outcome, BAD_SAVE, as_u32, number};
+use crate::event_log::{self, Marks};
 use crate::world::{Event, Found, HuntLog, Spot, Trip, World};
 use crate::{goods, hunt, patrol, profile};
 use std::fmt::Write;
 
 const TRACKS: [usize; 8] = [2, 3, 4, 5, 6, 8, 9, 10];
-
-// Strongest prefix doubles HP, then elite promotion rounds 160%.
-fn max_enemy(m: roster::Mob) -> u32 {
-    (m.hp * 16 + 2) / 5
-}
 
 fn write_trip(text: &mut String, log: &Option<Trip>) {
     let Some(t) = log else { text.push_str(" 0"); return; };
@@ -126,7 +122,7 @@ impl Reader<'_, '_> {
             let maximum = self.n()?;
             let at = self.stamp()?;
             if (hp, maximum, at) != (0, 0, 0) {
-                if hp == 0 || hp >= maximum || maximum > max_enemy(mob) || at == 0 {
+                if hp == 0 || hp >= maximum || !event_log::possible(id, maximum) || at == 0 {
                     return Err(BAD_SAVE);
                 }
                 e.injury = spoils::Injury { hp, maximum, at };
@@ -173,16 +169,15 @@ impl Reader<'_, '_> {
         Ok(Found { id, zone, at, family, size, slots, status:sitegate::fresh() })
     }
 
-    fn hunt(&mut self, stats: attributes::Stats, worn: crate::attire::Worn, form: styles::Form) -> Outcome<Option<HuntLog>> {
+    fn hunt(&mut self, stats: attributes::Stats, worn: crate::attire::Worn, form: styles::Form, marks: Marks) -> Outcome<Option<HuntLog>> {
         let at = self.stamp()?;
         if at == 0 { return Ok(None); }
         let input = hunt::Log {
             stats, worn, form, at, mob:self.n()?, prefix:self.n()?, hp:self.n()?, stamina:self.n()?, mana:self.n()?,
             level:self.n()?, enemy:self.n()?, seed:self.n()?, gold:self.n()?, skill_xp:self.n()?,
-            character_xp:self.n()?, mask:self.n()?,
+            character_xp:self.n()?, mask:self.n()?, marks,
         };
-        let m = roster::mob(input.mob).ok_or(BAD_SAVE)?;
-        if input.mob < 11 || input.enemy > max_enemy(m) || input.prefix > 10
+        if roster::mob(input.mob).is_none() || input.mob < 11 || !event_log::possible(input.mob, input.enemy) || input.prefix > 10
             || input.mask > 15 || input.gold > 2_147_483_647 { return Err(BAD_SAVE); }
         Ok(Some(HuntLog { input }))
     }
@@ -202,14 +197,14 @@ impl Reader<'_, '_> {
         })
     }
 
-    fn trip(&mut self, stats: attributes::Stats, worn: crate::attire::Worn, form: styles::Form) -> Outcome<Option<Trip>> {
+    fn trip(&mut self, stats: attributes::Stats, worn: crate::attire::Worn, form: styles::Form, marks: Marks, found: u32) -> Outcome<Option<Trip>> {
         let at = self.stamp()?;
         if at == 0 { return Ok(None); }
         let mut t = Trip {
             stats, worn, form, at, from:self.n()?, to:self.n()?, end:self.n()?, offered:self.n()?, spent:self.n()?,
             level:self.n()?, tier:self.n()?, before:self.n()?, after:self.n()?, revealed:self.n()?,
             skill_xp:self.n()?, character_xp:self.n()?, lost:self.n()?, start_hp:self.n()?,
-            end_hp:self.n()?, mask:self.n()?, drops:Vec::new(), events:Vec::new(),
+            end_hp:self.n()?, mask:self.n()?, drops:Vec::new(), events:Vec::new(), marks, found,
         };
         let count = self.n()?;
         if count > 38 + goods::COUNT as u32 { return Err(BAD_SAVE); }
@@ -281,9 +276,12 @@ pub fn decode(fields: &mut std::str::Split<'_, char>, time: u64, profiles: &prof
     }
     let mut sites = Vec::new();
     for _ in 0..r.n()? { sites.push(r.site(pos.known, &progress)?); }
-    let hunt = r.hunt(profiles.past[profile::WORLD_HUNT], profiles.worn[profile::WORLD_HUNT], profiles.forms[profile::WORLD_HUNT])?;
-    let trip = r.trip(profiles.past[profile::TRAVEL], profiles.worn[profile::TRAVEL], profiles.forms[profile::TRAVEL])?;
-    let journey = r.trip(profiles.past[profile::WORLD_JOURNEY], profiles.worn[profile::WORLD_JOURNEY], profiles.forms[profile::WORLD_JOURNEY])?;
+    let hunt = r.hunt(profiles.past[profile::WORLD_HUNT], profiles.worn[profile::WORLD_HUNT], profiles.forms[profile::WORLD_HUNT],
+        profiles.marks[profile::WORLD_HUNT])?;
+    let trip = r.trip(profiles.past[profile::TRAVEL], profiles.worn[profile::TRAVEL], profiles.forms[profile::TRAVEL],
+        profiles.marks[profile::TRAVEL], event_log::NOTED)?;
+    let journey = r.trip(profiles.past[profile::WORLD_JOURNEY], profiles.worn[profile::WORLD_JOURNEY], profiles.forms[profile::WORLD_JOURNEY],
+        profiles.marks[profile::WORLD_JOURNEY], profiles.found[1])?;
     if (recent & 1 != 0 && journey.is_none()) || (recent & 2 != 0 && hunt.is_none()) {
         return Err(BAD_SAVE);
     }
@@ -764,7 +762,7 @@ mod tests {
             at:NOW, from:2, to:2, end:2, offered:100, spent:100, level:1, tier:1,
             before:0, after:100, revealed:0, skill_xp:0, character_xp:0,
             lost:0, start_hp:125, end_hp:125, drops:Vec::new(),
-            events:vec![Event::Site(1, 3, 3, 0, 2)],
+            events:vec![Event::Site(1, 3, 3, 0, 2)], marks:event_log::CALM, found:event_log::NOTED,
         });
         w.sites.push(Found { id:3, zone:2, at:NOW, family:3, size:0, status:sitegate::fresh(),
             slots:vec![dens::Slot { mob:11, role:0, prefix:0, room:1 }; 2] });
@@ -1048,6 +1046,7 @@ mod tests {
                     at:NOW, from:1, to:2, end:2, offered:50, spent:50, level:1, tier:0,
                     before:12100, after:12100, revealed:0, skill_xp:0, character_xp:0,
                     lost:0, start_hp:35, end_hp:35, mask:0, drops:Vec::new(), events:Vec::new(),
+                    marks:event_log::CALM, found:event_log::NOTED,
                 });
                 let mut text = String::new();
                 encode(&w, &mut text);
@@ -1092,7 +1091,7 @@ mod tests {
         w.hunt = Some(HuntLog { input:hunt::Log {
             stats:attributes::starter(), worn:[0;12], form:styles::PLAIN,
             at:NOW, mob:11, prefix:0, hp:35, stamina:18, mana:5, level:1, enemy:0,
-            seed:u32::MAX, gold:0, skill_xp:0, character_xp:0, mask:0,
+            seed:u32::MAX, gold:0, skill_xp:0, character_xp:0, mask:0, marks:event_log::CALM,
         } });
         w.journey = Some(Trip {
             stats:attributes::starter(), worn:[0;12], form:styles::PLAIN,
@@ -1102,6 +1101,7 @@ mod tests {
             drops:vec![(goods::item(33), 1), (goods::gem(3), 2), (goods::piece(5, 1), 1)],
             events:vec![Event::Combat(1, 11, 0, 0, 1, 5, 30), Event::Site(2, 3, 3, 0, 2),
                 Event::Resource(2, 4, 3, 20), Event::Cache(3, 3), Event::Exit(4, 16), Event::Local(5, 24)],
+            marks:event_log::CALM, found:event_log::NOTED,
         });
         let mut copy = roundtrip(&w);
         assert_eq!(copy.entries[106].injury.maximum, 448);
@@ -1139,7 +1139,7 @@ mod tests {
         let mut t = Trip {
             stats:attributes::starter(), worn:[0;12], form:styles::PLAIN, at:NOW, from:2, to:1, end:2, offered:150, spent:150, level:1, tier:0, before:0, after:0,
             revealed:0, skill_xp:0, character_xp:0, lost:15, start_hp:35, end_hp:1, mask:0,
-            drops:Vec::new(), events:vec![Event::Combat(150, 11, 0, 0, 3, 5, 1)],
+            drops:Vec::new(), events:vec![Event::Combat(150, 11, 0, 0, 3, 5, 1)], marks:event_log::CALM, found:event_log::NOTED,
         };
         w.trip = Some(t.clone());
         roundtrip(&w);

@@ -172,6 +172,9 @@ a.pin:hover {border-color:#fff0b6; color:#fff0b6; box-shadow:0 0 0 2px var(--acc
 .production input[type=number] {max-width:100%; font-size:1rem}
 .production button {flex:auto; margin-right:0}
 .production .back {display:inline-block; padding:14px 0}
+.event {display:inline-block; padding:3px 8px; font:700 .72rem system-ui,sans-serif; border:1px solid; border-radius:1rem; vertical-align:middle; white-space:nowrap}
+.event.good {color:#a9d57f; background:#4caf5026}
+.event.bad {color:#ff9d8a; background:#f4433626}
 .balance {color:#ffe3a1; font-size:1.2rem; font-weight:700; gap:8px}
 .balance img {width:36px}
 .stats {font-variant-numeric:tabular-nums; background:linear-gradient(#27231d,#1d1a16)}
@@ -879,12 +882,14 @@ footer span {color:var(--accent); margin:0 7px}
 .casino-page button:disabled {opacity:.45; cursor:not-allowed}
 .casino-page fieldset {border:0; margin:0; padding:8px 0}
 .casino-page legend {padding:0 0 6px}
+.casino-page fieldset:disabled {opacity:.45}
 .casino-page .board {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px}
 .casino-page .even {grid-template-columns:repeat(4,minmax(0,1fr))}
 .casino-page .spots {grid-template-columns:repeat(auto-fill,minmax(6.5rem,1fr))}
 .casino-page .board .wide {grid-column:1/-1}
 .casino-page .board label {position:relative; display:block; margin:0; cursor:pointer}
 .casino-page .board input {position:absolute; inset:0; width:100%; height:100%; margin:0; opacity:0; cursor:pointer}
+.casino-page .board:disabled input {cursor:not-allowed}
 .casino-page .board span {display:grid; place-items:center; min-height:40px; border:1px solid var(--edge); border-radius:6px; background:#2b2620; color:var(--ink); font-weight:600}
 .casino-page .red span,.casino-page li.red,.casino-page b.red {background:#9d2b25; color:#fff}
 .casino-page .black span,.casino-page li.black,.casino-page b.black {background:#16130f; color:#fff}

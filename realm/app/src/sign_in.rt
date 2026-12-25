@@ -5,7 +5,7 @@ use crate::account_page::{self, Door};
 use crate::account_store::Accounts;
 use crate::circle::Circle;
 use crate::reader::{Form, decoded};
-use crate::session::{Caller, Sessions, Try};
+use crate::session::{Caller, Place, Sessions, Try};
 use crate::state::Outcome;
 use localsave::Store;
 
@@ -76,27 +76,30 @@ impl Desk {
         };
         let actor = find(group, &f.name);
         let refuse = |status: u16, message: &str| Ok(Answer::Page(status, account_page::door(kind, message, true, &f.name)));
-        let (attempt, busy) = match kind {
-            Door::SignIn => (Try::SignIn, "Too many login attempts, please try again later"),
-            Door::Register => (Try::Code, "Too many registration attempts, please try again later"),
-            Door::Forgot => (Try::Recovery, "Too many password reset requests, please try again later"),
-            Door::Reset => (Try::Code, "Too many password reset requests, please try again later"),
+        let limit = match kind {
+            Door::SignIn => Some((Try::SignIn, "Too many login attempts, please try again later")),
+            Door::Forgot => Some((Try::Recovery, "Too many password reset requests, please try again later")),
+            // Nobody can guess 256 random bits. A limit would only let a stranger
+            // keep the right code out. A wrong one costs a short comparison.
+            Door::Register | Door::Reset => None,
         };
-        if !self.sessions.attempt(actor, attempt, now)? { return refuse(429, busy); }
+        if let Some((attempt, busy)) = limit {
+            if !self.sessions.attempt(actor, attempt, now)? { return refuse(429, busy); }
+        }
         match kind {
             Door::SignIn => {
-                // A locked name gets its answer before the password is looked at.
-                let locked = self.sessions.locked(actor, now);
-                let account = actor.is_some_and(|actor| self.accounts.exists(actor));
+                // A locked name gets its answer before the password is looked at. Names
+                // without an account lock too, because a guess costs as much there.
+                let locked = self.sessions.locked(actor, Place::Door, now);
                 let right = !locked && self.accounts.matches(actor, &f.password);
-                match (accounts::entry(account, locked, right), actor) {
+                match (accounts::entry(actor.is_some(), locked, right), actor) {
                     (accounts::OPENED, Some(actor)) => {
                         self.sessions.proved(actor)?;
                         Ok(Answer::Admit(actor, None))
                     }
                     (accounts::LOCKED, _) => refuse(423, LOCK),
                     (accounts::COUNTED, Some(actor)) => {
-                        self.sessions.failed(actor, now)?;
+                        self.sessions.failed(actor, Place::Door, now)?;
                         refuse(401, "Invalid credentials")
                     }
                     _ => refuse(401, "Invalid credentials"),
@@ -122,8 +125,7 @@ impl Desk {
                 Some(actor) => {
                     if let Some(message) = refused(&f.password, &f.confirm) { return refuse(400, message); }
                     if !self.sessions.redeem(actor, &f.code, now)? { return Err("INVALID_STATE"); }
-                    self.accounts.set(store, group, actor, &f.password)?;
-                    self.sessions.end_all(actor)?;
+                    self.renew(store, group, actor, &f.password)?;
                     let message = "Password reset successfully. Please log in with your new password.";
                     Ok(Answer::Page(200, account_page::door(Door::SignIn, message, false, &f.name)))
                 }
@@ -131,12 +133,15 @@ impl Desk {
         }
     }
 
+    /// Every new password comes this way, whoever asked for it.
+    fn renew(&mut self, store: &Store, group: &Circle, actor: u32, password: &str) -> Outcome<()> {
+        self.accounts.set(store, group, actor, password)?;
+        self.sessions.renewed(actor)
+    }
+
     /// The campaign has opened, so the invitation can turn into an account.
     pub fn enter(&mut self, store: &Store, group: &Circle, actor: u32, password: Option<&str>, now: u64) -> Outcome<Caller> {
-        if let Some(password) = password {
-            self.accounts.set(store, group, actor, password)?;
-            self.sessions.joined(actor)?;
-        }
+        if let Some(password) = password { self.renew(store, group, actor, password)?; }
         self.sessions.open(actor, now)
     }
 
@@ -182,17 +187,13 @@ impl Desk {
         if let Some(message) = refused(&password, &confirm) {
             return Ok(Some((400, if message == MISMATCH { "New password confirmation does not match." } else { message })));
         }
-        if !self.sessions.attempt(Some(actor), Try::SignIn, now)? {
-            return Ok(Some((429, "Too many login attempts, please try again later")));
-        }
-        if self.sessions.locked(Some(actor), now) { return Ok(Some((423, LOCK))); }
+        // Every right password ends the session, so only wrong ones need a limit.
+        if self.sessions.locked(Some(actor), Place::Inside, now) { return Ok(Some((423, LOCK))); }
         if !self.accounts.matches(Some(actor), &current) {
-            self.sessions.failed(actor, now)?;
+            self.sessions.failed(actor, Place::Inside, now)?;
             return Ok(Some((401, "Current password is incorrect")));
         }
-        self.sessions.proved(actor)?;
-        self.accounts.set(store, group, actor, &password)?;
-        self.sessions.end_all(actor)?;
+        self.renew(store, group, actor, &password)?;
         Ok(None)
     }
 }

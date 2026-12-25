@@ -200,6 +200,7 @@ pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
             let a = fields(text, &["rev", "item"])?;
             Ok((a[0], Action::BuyScroll(a[1])))
         }
+        "/play/events-start" => Ok((fields(text, &["rev"])?[0], Action::EventsStart)),
         "/play/quest-open" => Ok((fields(text, &["rev"])?[0], Action::QuestOpen)),
         "/play/quest-claim" | "/play/quest-reroll" | "/play/quest-bonus" => {
             let a = fields(text, &["rev", "quest"])?;

@@ -7,6 +7,7 @@ rattle_binary(
     fallback = False,
     deps = [
         "//escape:escape",
+        "//events:events",
         "//realm/digest:digest",
         "//progression:progression",
         "//realm/accounts:accounts",
@@ -65,6 +66,7 @@ rattle_binary(
         "//realm/spoils:spoils",
         "//realm/training:spar",
         "//realm/wilds:wilds",
+        "//realm/worldevents:worldevents",
         "//realm/workshop:workshop",
         "@rattle//library/std",
     ],
