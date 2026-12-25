@@ -109,14 +109,17 @@ pub fn validate(g: &Game, time: u64) -> Outcome<()> {
     let born = g.origin.as_ref().ok_or(BAD_SAVE)?.created;
     g.deliveries.shields.validate(g, born, time)?;
     // Low tier, high tier, Fangstone and Spiritstone. An upgraded shield can
-    // still carry the cheaper tempering of the old one.
+    // still carry the cheaper tempering of the old one, but that never took
+    // it above the maximum of a new shield.
+    let plain = wardrobe::piece(vex::SPIRITBOUND).ok_or(BAD_SAVE)?.durability;
     let mut worked = [0u32; 4];
     for m in &list.marks {
-        let kind = gear::lookup(g, m.id).map_err(|_| BAD_SAVE)?.kind;
+        let piece = gear::lookup(g, m.id).map_err(|_| BAD_SAVE)?;
+        let kind = piece.kind;
         if m.tempered {
             if vex::fits(2, kind) { worked[0] += 1; }
             else if !vex::fits(3, kind) { return Err(BAD_SAVE); }
-            else if kind != vex::SPIRITBOUND { worked[1] += 1; }
+            else if kind != vex::SPIRITBOUND || piece.maximum > plain { worked[1] += 1; }
         }
         if m.stone != 0 {
             let i = if vex::fits(4, kind) { 2 } else if vex::fits(5, kind) { 3 } else { return Err(BAD_SAVE) };
@@ -496,6 +499,26 @@ pub mod tests {
             assert_eq!(listed(&next), 2 - same as usize);
         }
         assert!(differ);
+    }
+
+    #[test]
+    fn a_higher_maximum_needs_the_dearer_tempering() {
+        let (g, at) = trader([2, 2]);
+        let (g, t) = trade(&g, 0, 0, at);
+        let (cheap, t) = trade(&trade(&g, 2, t.after.id, at).0, 1, t.after.id, at);
+        let id = t.after.id;
+        let (raised, _) = trade(&g, 1, g.rack.items.last().unwrap().id, at);
+        let (dear, _) = trade(&raised, 3, id, at);
+        assert_eq!((cheap.trades.bought, dear.trades.bought), ([1, 1, 1, 0, 0, 0], [1, 1, 0, 1, 0, 0]));
+        for (g, most) in [(&raised, 140), (&cheap, 140), (&dear, 168)] {
+            for maximum in [139, 140, 141, 167, 168, 169] {
+                let mut g = g.clone();
+                let row = g.rack.items.iter_mut().find(|p| p.id == id).unwrap();
+                row.maximum = maximum;
+                row.current = row.current.min(maximum * 100);
+                assert_eq!(Game::decode(&g.encode(), at).is_ok(), maximum <= most, "{maximum} of {most}");
+            }
+        }
     }
 
     #[test]

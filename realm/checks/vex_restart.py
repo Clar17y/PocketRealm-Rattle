@@ -744,8 +744,9 @@ def damaged(rich, shield):
     yield file(PR28=log)
     yield edit("PR18", stock.index(TROPHIES[0]) + 1, 60)
     yield edit("PR18", stock.index(TROPHIES[1]) + 2, 60)
-    # A maximum above what Vex can give this shield.
-    yield edit("PR12", pieces.index(shield) + 2, 169)
+    # Its cheaper tempering came before the upgrade, so it has no more than a new shield. Nothing gives more than 168.
+    for maximum in (141, 168, 169):
+        yield edit("PR12", pieces.index(shield) + 2, maximum)
 
 
 def evening(app, source, report):
