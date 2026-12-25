@@ -50,6 +50,7 @@ A find also happens between two full minutes. If the computer's clock then goes 
 | [Enemies in rooms](event_effects.json) | 17,655, with every prefix and role |
 | [Gathering](event_effects.json) | 3,000 deposits. 150 handed out more than they held |
 | [Private games](event_restart.json) | 180 journeys with room for an event, without room and without any events. 4 of the 60 with room find one |
+| [Gathering in a party](event_restart.json) | 8 gatherings at 30, 40, 43 and 58 turns per action, half of them by a member who tracks achievements |
 | [Interrupted finds](event_restart.json) | 9 kills, just before a file is replaced or right after it |
 | [Damaged files](event_restart.json) | 15 folders of a party, all refused |
 | [Earlier character path](arrival_compare.json) | 2 games, 4 restarts and 16 saved snapshots |
@@ -58,7 +59,9 @@ The [reference script](../../checks/event-reference.mjs) runs the pinned schedul
 
 The second comparison was wrong three times before it passed, always on our side. It numbered the first enemy family zero, which the original takes for no family. It asked for a set of known zones that no character can have. It read the damage of a room enemy from the wrong place.
 
-The [HTTP driver](../../checks/event_restart.py) plays the real pages. The original scheduler first forecasts five hours for one character and for a party of three. After a restart the pages show its events with the same names, effects and remaining minutes, and the saved record is the same too. Sixty characters then make the same journey in three lands. A find starts an event where there is room, stays unmentioned where there is none and is only noted before world events have begun. The rewards are the same each time. For the party the driver moves the clock of the running game. Its events begin after exactly five minutes and not a millisecond earlier. The random words and most of the starting files in these games are ours.
+The [HTTP driver](../../checks/event_restart.py) plays the real pages. The original scheduler first forecasts five hours for one character and for a party of three. After a restart the pages show its events with the same names, effects and remaining minutes, and the saved record is the same too. Sixty characters then make the same journey in three lands. A find starts an event where there is room, stays unmentioned where there is none and is only noted before world events have begun. The rewards are the same each time. For the party the driver moves the clock of the running game. Its events begin after exactly five minutes and not a millisecond earlier. Two members then gather while events lower the yield, and only one of them tracks achievements. Both pay the same turns for the same pieces, and the achievements count what was paid. The random words and most of the starting files in these games are ours.
+
+Agents who played an earlier build found that a character who tracks achievements got an error page instead of gathering while an event lowered the yield, because the counter expected 30 turns per action. It now counts the turns that were paid.
 
 ## Proof coverage
 

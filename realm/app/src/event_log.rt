@@ -4,6 +4,7 @@ use crate::playbook::field;
 use crate::state::{BAD_SAVE, Game, Outcome, Receipt, number};
 use crate::world;
 use core::num::MaybeNan;
+use core::num::casts::FloatCast;
 use std::fmt::Write;
 use std::str::Split;
 use worldevents::{Event, Facts, Mark, NONE, World};
@@ -34,6 +35,9 @@ impl Marks {
     }
 
     pub fn harvest(&self, item: u32) -> MaybeNan<f64> { worldevents::harvest(self.all(), item) }
+
+    /// The turns of one gathering action, by the rule that charges them.
+    pub fn price(&self, item: u32) -> u32 { FloatCast::cast(events::cost(self.harvest(item))) }
 }
 
 /// What became of the ordinary event on a journey. Without a record of events
@@ -227,11 +231,12 @@ pub mod tests {
     const NOW: u64 = 1_700_000_000_000;
     const HOUR: u64 = 3_600_000;
 
-    /// A land in which these events started an hour ago.
+    /// A land in which these events started an hour apart, the last one an hour ago.
     pub fn land(events: &[Mark], zone: u32, at: u64) -> World {
         let mut w = World { checked:at, seed:1, events:[NONE; 4] };
-        for (slot, &(template, target)) in w.events.iter_mut().zip(events) {
-            *slot = Event { template, zone:if template < 15 { zone } else { 0 }, target, start:at - HOUR };
+        for (i, &(template, target)) in events.iter().enumerate() {
+            let start = at - (events.len() - i) as u64 * HOUR;
+            w.events[i] = Event { template, zone:if template < 15 { zone } else { 0 }, target, start };
         }
         w
     }
@@ -396,6 +401,58 @@ pub mod tests {
             if seen == [true; 2] { return; }
         }
         panic!("saw {seen:?}");
+    }
+
+    // Goals and quests read the report of every action. Whatever an event does, they refuse none and change none.
+    #[test]
+    fn goals_and_quests_change_no_action_under_any_event() {
+        // Everything except the goals, the quests and the number of changes.
+        let bare = |g: &Game| {
+            let mut g = g.clone();
+            g.badges = None;
+            g.quests = None;
+            g.quest_actions = 0;
+            g.quest_prefix = false;
+            g.version = 99;
+            g.encode()
+        };
+        let (mut far, at) = hunter("Hazel", NOW);
+        for skill in &mut far.field.skills {
+            *skill = field::Skill { xp:progression::threshold(5), window:0, reset_at:at, points:4 };
+        }
+        let w = far.world.as_mut().unwrap();
+        w.spots.push(world::Spot { id:3, resource:3, at, node:field::Node { remaining:100, decayed:0 } });
+        w.next_id = 4;
+        // A journey that nobody has to break off and that finds a site.
+        let far = (1..2000).find_map(|seed| {
+            let mut g = far.clone();
+            g.field.seed = seed;
+            let next = act(&g, Action::Explore(2500, 1), at);
+            if next.hero.recovery == 0 && !next.world.as_ref().unwrap().sites.is_empty() { Some(next) } else { None }
+        }).unwrap();
+        let near = act(&far, Action::Travel(1), at);
+        let left = |s: &&crate::journey::Spot| field::available_one(s.node, s.at, at).unwrap();
+        let spot = near.journey.as_ref().unwrap().nodes.iter().max_by_key(left).unwrap().id;
+        let site = far.world.as_ref().unwrap().sites[0].id;
+        let mut played = 0;
+        for (g, zone, own) in [
+            (&near, 1, vec![Action::Gather(spot, 900), Action::Travel(2)]),
+            (&far, 2, vec![Action::WorldGather(3, 900), Action::WorldRoom(site), Action::Travel(1)]),
+        ] {
+            let actions = [vec![Action::Fight(roster::mob_range(zone).0), Action::Explore(2500, 1)], own].concat();
+            for mark in (0..68).flat_map(|template| (0..33).map(move |target| (template, target))) {
+                if !worldevents::coherent(&[mark], zone) { continue; }
+                let mut plain = under(g, &[mark], at);
+                plain.field.seed = mark.0 * 33 + mark.1 + 1;
+                let tracked = act(&act(&plain, Action::Track, at), Action::QuestOpen, at);
+                for action in &actions {
+                    let (a, b) = (act(&plain, action.clone(), at), act(&tracked, action.clone(), at));
+                    assert!(bare(&a) == bare(&b), "{zone} {mark:?}");
+                    played += 1;
+                }
+            }
+        }
+        assert_eq!(played, 278 * (4 + 5));
     }
 
     #[test]

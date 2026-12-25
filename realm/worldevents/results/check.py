@@ -76,7 +76,7 @@ EXPECTED = {
     "event_replay": "41e0eb4cdf0e6f2549222329350fd69db01515031b02761d62543a6bfa5eb037",
     "event_effects": "e3e47e246038eef6e7c52ea986dcdb21bd31df0f82d51ba7340924b5572024ea",
     "arrival_compare": "1c8850f72461271690c470c5ef239f711217bcdb63c43fd1a5f6d9f904511554",
-    "event_restart": "2ea365b686d2de2c21cee24ebb8f0190529e348ba3d3f08b28ed6cede144c86b",
+    "event_restart": "c60a736b44fdb5146b766c3ced48496807256227d2228e0c8bb0a33e6eaf5d58",
 }
 
 
@@ -111,6 +111,8 @@ def coverage_table():
         "they held |",
         f"| [Private games](event_restart.json) | {played['journeys']} journeys with room for an event, without room and "
         f"without any events. {played['finds']} of the {played['journeys'] // 3} with room find one |",
+        f"| [Gathering in a party](event_restart.json) | {played['gathered']} gatherings at 30, 40, 43 and 58 turns per action, "
+        "half of them by a member who tracks achievements |",
         f"| [Interrupted finds](event_restart.json) | {played['kills']} kills, just before a file is replaced or right after it |",
         f"| [Damaged files](event_restart.json) | {played['damaged']} folders of a party, all refused |",
         f"| [Earlier character path](arrival_compare.json) | {arrival['games']} games, {arrival['restarts']} restarts "

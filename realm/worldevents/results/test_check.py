@@ -113,8 +113,9 @@ class Events(unittest.TestCase):
                          3 * 120)
         played = read("event_restart", check.HERE)
         self.assertTrue(all(type(value) is int and value > 0 for value in played.values()))
+        # Two members gather two resources in two lands.
         # Four kills on the way and five in the starts that finish a journey.
-        self.assertEqual((played["journeys"], played["kills"]), (3 * 60, 4 + 5))
+        self.assertEqual((played["journeys"], played["gathered"], played["kills"]), (3 * 60, 2 * 2 * 2, 4 + 5))
 
     def test_report_table_and_figures(self):
         # The draft already states what does not depend on the build.
