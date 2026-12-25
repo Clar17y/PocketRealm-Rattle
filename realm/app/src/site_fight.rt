@@ -161,7 +161,14 @@ fn settle(g: &mut Game, room: Entry, f: &Fight, now: u64) -> Outcome<()> {
         let used = used.min(cargo::carried(g, key));
         if used != 0 { cargo::consume(g, key, used)?; }
     }
-    attire::wear(&mut g.gear, &mut g.rack, f.player_hits, f.mob_hits, false)?;
+    // The wear rules take 500 hits at once. A long fight by hand can have more,
+    // and every hit costs the same.
+    let (mut dealt, mut taken) = (f.player_hits, f.mob_hits);
+    while dealt != 0 || taken != 0 {
+        let (weapon, armour) = (dealt.min(500), taken.min(500));
+        attire::wear(&mut g.gear, &mut g.rack, weapon, armour, false)?;
+        (dealt, taken) = (dealt - weapon, taken - armour);
+    }
     let zero: MaybeNan<f64> = FloatCast::cast(0u32);
     world::pools(&mut g.hero, now, f.hp, FloatCast::cast(f.stamina.max(zero)), FloatCast::cast(f.mana.max(zero)));
     g.hero.cleared_at_zero = f.outcome == 1 && f.hp == 0;
@@ -343,6 +350,40 @@ mod tests {
     }
 
     // The first solo games have no name, no weapon levels and no achievements.
+    #[test]
+    fn the_longest_fight_ends_with_other_equipment_and_fewer_potions() {
+        // A supplied veteran only defends and drinks.
+        let (mut g, at, ids) = camped();
+        let s = &g.stats;
+        let points = 104 - (s.vitality + s.strength + s.dexterity + s.intelligence + s.luck + s.evasion);
+        (g.field.character_xp, g.field.attributes) = (1_000_000, points);
+        let mut g = act(&g, Action::Allocate(0, points), at);
+        let (armour, potion) = (goods::piece(7, 1), direct::potion_key(3));
+        cargo::credit(&mut g, armour, 1).unwrap();
+        cargo::credit(&mut g, potion, 60).unwrap();
+        // Four of five enemies have left by then. The last one lands more than 500 hits.
+        let at = at + 4 * 14_400_000;
+        let five = |id: &&u32| place(&mut g.clone(), false, **id).unwrap().slots.iter().filter(|s| s.room == 1).count() == 5;
+        let id = *ids.iter().find(five).unwrap();
+        let brought = rack::worn(&g);
+        let wait = rotations::Slot { condition:1, threshold:50, then:6, ..plain(3) };
+        let g = act(&act(&g, Action::Template(Edit::New("Wait".to_string(), wait)), at), Action::SiteStart(false, id), at);
+        let g = act(&act(&g, Action::Equip(armour), at), Action::Discard(potion, 59, false), at);
+        let mut g = act(&g, Action::SiteRound(0), at);
+        assert!(rack::worn(&g) != brought);
+        // Most rounds are supplied. Each of them was a change of its own.
+        g.sites.as_mut().unwrap().open.as_mut().unwrap().room.rounds.resize(998, (0, 0));
+        g.version += 997;
+        let (before, g, _) = finish(g, at);
+        let f = last(&g).room.fight().unwrap();
+        assert_eq!((f.rounds, f.outcome, last(&g).room.worn), (1_000, 2, brought));
+        assert!(f.foes.len() == 1 && f.mob_hits > 500 && f.consumed[3] > 1 && cargo::carried(&g, potion) == 0);
+        for (old, new) in before.rack.items.iter().zip(&g.rack.items) {
+            assert_eq!(old.current - new.current, if old.worn { 3 * f.mob_hits } else { 0 });
+        }
+        assert_eq!(g.rack.items.iter().filter(|item| item.worn).count(), 2);
+    }
+
     #[test]
     fn a_character_from_the_first_versions_can_fight_by_hand() {
         let mut won = 0;
