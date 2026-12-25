@@ -158,7 +158,8 @@ impl View<'_> {
         if page == 1 {
             self.status(out, now, delay);
             if self.f.beaten() { self.victory(out)?; } else {
-                if self.inside { self.threat(out)?; }
+                // After a defeat everybody starts again without threat.
+                if self.inside && !self.f.waiting() { self.threat(out)?; }
                 self.signup(out, g, now)?;
             }
         }
@@ -170,9 +171,7 @@ impl View<'_> {
         out.push_str(r#"<section class="panel">"#);
         health(out, f, "Boss HP");
         let _ = write!(out, "<p>Round {} — {}</p>", f.round, phase(f));
-        if let Some(p) = f.past.last() {
-            if p.alive == 0 { self.defeat(out, f.round, p); }
-        }
+        if let Some(p) = f.past.last().filter(|_| f.waiting()) { self.defeat(out, f.round, p); }
         if !f.beaten() {
             if f.hp() == 0 {
                 out.push_str("<p>The boss has no health left. It falls when somebody is still standing after a round.</p>");
@@ -319,12 +318,30 @@ impl View<'_> {
         Ok(())
     }
 
-    fn round(&self, out: &mut String, round: u32, p: &Past) -> Outcome<()> {
-        let newest = round == self.f.round;
+    // What the boss got back in a round. Nobody can tell once the round before
+    // is forgotten, or when the boss has no health left.
+    fn recovered(&self, at: usize) -> u32 {
+        let f = self.f;
+        let p = &f.past[at];
+        let cap = f.health(p.count());
+        let before = match at.checked_sub(1).map(|i| &f.past[i]) {
+            Some(last) => encounters::rescaled(last.hp, f.health(last.count()), cap),
+            None if f.round as usize == f.past.len() => cap,
+            None => return 0,
+        };
+        if p.hp == 0 { 0 } else { (p.hp + p.dealt).saturating_sub(before) }
+    }
+
+    fn round(&self, out: &mut String, at: usize) -> Outcome<()> {
+        let p = &self.f.past[at];
+        let newest = at + 1 == self.f.past.len();
+        let round = self.f.round - (self.f.past.len() - 1 - at) as u32;
         let _ = write!(out, "<h3>Round {}</h3><p>Boss dealt {} dmg | Players dealt {} dmg<br>HP: {}% | Alive: {} Dead: {}</p>",
             round, amount(p.taken as u64), amount(p.dealt as u64), percent(p.hp, self.f.health(p.count())), p.alive, p.dead);
-        // The top of the page already tells the newest defeat.
-        if p.alive == 0 && !newest { self.defeat(out, round, p); }
+        let healed = self.recovered(at);
+        if healed > 0 { let _ = write!(out, "<p>The boss recovered {} health.</p>", amount(healed as u64)); }
+        // The top of the page tells the newest defeat until somebody comes back.
+        if p.alive == 0 && !(newest && self.f.waiting()) { self.defeat(out, round, p); }
         if p.rows.is_empty() {
             out.push_str("<p>The turns of this round are no longer kept.</p>");
             return Ok(());
@@ -351,7 +368,7 @@ impl View<'_> {
             for q in &f.queue { self.person(out, q.actor, q.auto, &q.now, None)?; }
             out.push_str("</ul>");
         }
-        for k in from..to { self.round(out, f.round - k as u32, &f.past[f.past.len() - 1 - k])?; }
+        for k in from..to { self.round(out, f.past.len() - 1 - k)?; }
         let forgotten = f.round - f.past.len() as u32;
         if page == pages && forgotten > 0 {
             let _ = write!(out, "<p>Rounds before round {} are no longer kept. The totals still include them.</p>", forgotten + 1);
@@ -641,13 +658,38 @@ mod tests {
             assert!(html.contains("Round 1 — Waiting") && html.contains("The boss has no health left."));
             assert!(html.contains(&format!("Nobody was left standing in round 1.{}</p>", own[i as usize])));
             assert_eq!((html.matches(" gold").count(), html.matches("[KO]").count()), (1, 3));
+            assert!(html.find(own[i as usize]).unwrap() < html.find("<h3>Round 1</h3>").unwrap());
+            assert!(!html.contains("Threat") && !html.contains("aggro"));
         }
-        // Later it is told beside its round.
+        // Once somebody has paid again, it is told beside its round.
+        pay(&mut s, 2, false, 0);
+        let html = show(&s, 1, "/bosses", NOW).unwrap();
+        assert!(html.contains("Round 1 — In Progress") && html.contains("<h2>Threat</h2>"));
+        assert_eq!(html.matches(own[0]).count(), 1);
+        assert!(html.find("<h3>Round 1</h3>").unwrap() < html.find(own[0]).unwrap());
         play(&mut s, 300, vec![row(1, 10, 20)]);
         let html = show(&s, 1, "/bosses", NOW).unwrap();
         assert!(html.contains("Round 2 — In Progress") && !html.contains("no health left"));
         assert_eq!(html.matches(own[0]).count(), 1);
         assert!(html.find("<h3>Round 1</h3>").unwrap() < html.find(own[0]).unwrap());
+    }
+
+    #[test]
+    fn a_round_tells_what_the_boss_recovered() {
+        // Alone it has 300 health, and 600 against two.
+        let mut s = wolf();
+        play(&mut s, 250, vec![row(1, 60, 30)]);
+        play(&mut s, 430, vec![row(1, 50, 30), row(2, 50, 30)]);
+        play(&mut s, 200, vec![row(1, 15, 30)]);
+        play(&mut s, 0, vec![row(1, 90, 0)]);
+        let lines = |s: &State| -> Vec<String> {
+            let html = show(s, 1, "/bosses", NOW).unwrap();
+            html.split("<p>The boss recovered ").skip(1).map(|t| t.split_once(" health.</p>").unwrap().0.to_string()).collect()
+        };
+        assert_eq!(lines(&s), ["30", "10"]);
+        // Without the first round nobody can tell what the second began with.
+        s.fights[0].past.remove(0);
+        assert!(lines(&s).is_empty());
     }
 
     #[test]
