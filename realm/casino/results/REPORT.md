@@ -86,9 +86,9 @@ Rounds and saves in the recorded checks are synthetic. The times for groups of 2
 
 Four areas were released together. They share one program, one build and one full check. The other three areas are the accounts, the trophy exchange and the zone events.
 
-Building the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/80ed18d1f6fd7140243eabeca406b9b73e2331a8) and its tests took 729.98 seconds with the existing compiler and cache and reached 10,742,664 KiB. Other builds were running on the same computer. A second build of the same revision took 22.57 seconds, mostly from the cache, and gave the same binary. All 916 tests across 59 targets passed, including 355 application tests. The [build script](../../../scripts/build-realm.sh) confirmed that the 3,147,248-byte binary is the verified one and that the compiler listed no outstanding axioms. The [manifest](build.json) binds 966 inputs and the records of all five comparisons and game runs above.
+Building the [game](https://github.com/Clar17y/PocketRealm-Rattle/tree/078a20c834fbecd4ee990aec7f3e1f1d50b0c900) and its tests took 296.51 seconds with the existing compiler and cache and reached 11,089,692 KiB. No other build ran at that time. Building the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/5532619652eabd4b50cf123b57d611c8b01245af) took 7.78 seconds, mostly from the cache, and gave the same binary. All 916 tests across 59 targets passed, including 355 application tests. The [build script](../../../scripts/build-realm.sh) confirmed that the 3,147,248-byte binary is the verified one and that the compiler listed no outstanding axioms. The [manifest](build.json) binds 966 inputs and the records of all five comparisons and game runs above.
 
-We split the commands of the [full verification script](../../../scripts/verify-realm.sh) into 51 parts and ran up to 3 at once. They finished in 2,792.84 seconds. Added together, the parts ran for 8,346.27 seconds. The largest process reached 2,505,732 KiB. Together they rejected all 559 deliberate faults across the native game and repeated the checks of all earlier releases with the same executable. The comparison of the two binaries, the use of the cache, the limit of 3 and the cost of each part come from logs that we do not publish.
+We split the commands of the [full verification script](../../../scripts/verify-realm.sh) into 51 parts and ran up to 4 at once. They finished in 2,634.65 seconds. Added together, the parts ran for 10,470.69 seconds. The largest process reached 2,558,284 KiB. Together they rejected all 559 deliberate faults across the native game and repeated the checks of all earlier releases with the same executable. The comparison of the two binaries, the use of the cache, the limit of 4 and the cost of each part come from logs that we do not publish.
 
 These figures leave out the time spent on investigation, test fixtures, review and repairs.
 
@@ -96,20 +96,20 @@ These figures leave out the time spent on investigation, test fixtures, review a
 
 | Measurement | n per run | timing median | timing p95 | repeat median | repeat p95 |
 |---|---:|---:|---:|---:|---:|
-| Page of a full table, 2 players (ms) | 40 | 0.5718 | 0.6879 | 0.6158 | 0.7357 |
-| Page of a full table, 8 players (ms) | 160 | 0.4963 | 0.7074 | 0.4900 | 0.6900 |
-| Page of a full table, 32 players (ms) | 640 | 0.5504 | 0.7867 | 0.5290 | 0.8033 |
-| Bet in a running round, 2 players (ms) | 40 | 3.2923 | 3.7668 | 3.4571 | 3.7489 |
-| Bet in a running round, 8 players (ms) | 160 | 3.1872 | 3.6428 | 3.4074 | 3.8771 |
-| Bet in a running round, 32 players (ms) | 640 | 3.2899 | 3.9115 | 3.4618 | 4.0305 |
-| Bet that opens a round, 2 players (ms) | 20 | 6.1151 | 6.4928 | 6.4644 | 7.9670 |
-| Bet that opens a round, 8 players (ms) | 20 | 6.0698 | 6.2076 | 6.4814 | 6.7784 |
-| Bet that opens a round, 32 players (ms) | 20 | 6.5508 | 6.9204 | 6.9536 | 9.1649 |
-| Start that pays everybody, 2 players (ms) | 20 | 6.5698 | 6.9544 | 6.7919 | 7.0939 |
-| Start that pays everybody, 8 players (ms) | 20 | 23.0046 | 23.7049 | 24.7765 | 27.9407 |
-| Start that pays everybody, 32 players (ms) | 20 | 90.7635 | 100.1077 | 96.7487 | 101.4047 |
-| Start with nothing due, 2 players (ms) | 20 | 0.9877 | 1.0904 | 0.9798 | 1.1541 |
-| Start with nothing due, 8 players (ms) | 20 | 1.4779 | 1.6144 | 1.5039 | 1.6994 |
-| Start with nothing due, 32 players (ms) | 20 | 3.4689 | 4.3218 | 3.5377 | 4.9451 |
+| Page of a full table, 2 players (ms) | 40 | 0.5717 | 0.7122 | 0.5796 | 0.7709 |
+| Page of a full table, 8 players (ms) | 160 | 0.4653 | 0.6469 | 0.4841 | 0.6996 |
+| Page of a full table, 32 players (ms) | 640 | 0.5207 | 0.6462 | 0.5160 | 0.6810 |
+| Bet in a running round, 2 players (ms) | 40 | 3.0938 | 3.3496 | 3.4906 | 3.7147 |
+| Bet in a running round, 8 players (ms) | 160 | 3.0985 | 3.7747 | 3.3551 | 4.1460 |
+| Bet in a running round, 32 players (ms) | 640 | 3.1919 | 3.6523 | 3.2198 | 3.6166 |
+| Bet that opens a round, 2 players (ms) | 20 | 5.7645 | 6.2035 | 6.4857 | 7.3094 |
+| Bet that opens a round, 8 players (ms) | 20 | 5.8853 | 6.3715 | 6.4578 | 6.8073 |
+| Bet that opens a round, 32 players (ms) | 20 | 6.4456 | 7.1551 | 6.6523 | 7.2279 |
+| Start that pays everybody, 2 players (ms) | 20 | 6.1018 | 6.3593 | 6.8599 | 7.1727 |
+| Start that pays everybody, 8 players (ms) | 20 | 22.3058 | 24.6257 | 24.2048 | 26.3748 |
+| Start that pays everybody, 32 players (ms) | 20 | 87.8464 | 97.8290 | 88.8775 | 94.8461 |
+| Start with nothing due, 2 players (ms) | 20 | 0.9194 | 1.0198 | 0.9156 | 1.0797 |
+| Start with nothing due, 8 players (ms) | 20 | 1.4306 | 1.6911 | 1.4056 | 1.5702 |
+| Start with nothing due, 32 players (ms) | 20 | 3.3423 | 3.6316 | 3.2980 | 3.4824 |
 
 In each run, each group size starts 20 times with a full table and a long history. Every player opens the page and places the last bet that is allowed. Then the game starts after the wheel has stopped and pays everybody, and once more with nothing due. Both starts are measured from launching the program until it has printed its address and been stopped again. At last one player opens the next round. These are local requests, one after another. They say nothing about a public server.
