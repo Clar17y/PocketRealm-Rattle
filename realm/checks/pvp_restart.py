@@ -559,7 +559,8 @@ def replaced_files(app, state, older, at):
 
 def in_a_room(app, town):
     """Birch is attacked in the middle of a fight by hand in the forest and goes on with it afterwards."""
-    room = lambda seat: re.sub(r'name="rev" value="\d+"|Save \d+', "", seat.get("/site-fight"))
+    # Without the menu, which counts new alerts, and without the number in the forms.
+    room = lambda seat: re.sub(r'name="rev" value="\d+"', "", re.search("<section.*</section>", seat.get("/site-fight"), re.S)[0])
     with root(town | {MEMBERS[1]: START[MEMBERS[1]]}) as save:
         with server(app, save, NOW) as live:
             a, b = Seat(live, save, A), Seat(live, save, B)
