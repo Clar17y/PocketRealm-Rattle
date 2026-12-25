@@ -1,5 +1,7 @@
 # A room fight that can stop after any round
 
+This is a draft. It describes a local build that has not been released or measured.
+
 [Player guide](../README.md) · [Contract](../CONTRACT.md) · [Rules](../src/lib.rt) · [One round](../src/round.rt) · [Saved record](../../app/src/site_log.rt) · [Actions](../../app/src/site_fight.rt)
 
 ## The save holds decisions, not results
@@ -17,6 +19,8 @@ Everything behind the new record is a complete save in the older format, with th
 ## Long fights
 
 An automatic room stops after 100 rounds, a fight by hand after 1,000. The shared wear rules are proved for up to 500 hits at once, which five enemies land in about 120 rounds. An early version of this area refused the last round of such a fight, every time. Wear is now charged in portions of at most 500 hits. Each hit costs 0.03 durability, so the sum is the same as the original's single charge. A test plays a fight to round 1,000 while the player throws away the equipment and the potions it started with.
+
+Every page of an open fight plays it again from its first round, so a page takes longer the longer the fight is. The [benchmark](../../checks/siteplay_bench.py) for fights of up to 1,000 rounds is ready, but its timings have not been recorded.
 
 ## What "by hand" means in the original
 
@@ -37,16 +41,19 @@ The [comparison](../../checks/siteplay_replay.mjs) runs the pinned round resolve
 | Altered copies | 21, all noticed by the comparison itself |
 | [Played over HTTP](siteplay_restart.json) | 16 fights by hand with 121 rounds, each round in a new process, and 558 starts of the game in all |
 | Damaged saves | 1,131 cut or changed saves refused, 59 changes that describe another possible fight opened and played on |
+| [Earlier character path](arrival_compare.json) | 2 games, 4 restarts and 16 saved snapshots |
 
 Automatic rooms without a template also agree with the older native room rules.
 
 The exact clauses cover the refusal order, price, lock, expiry, slot choice, target choice, hit chance, damage steps, defence, life leech, costs, refill, wear, the enemy pattern, the end of a room and the reserved words. How these steps are put together into a round, the potion table and the names of effects are established by the comparison and tests, not by proof.
 
-All 30 deliberate faults in the rules were refused, each for the rule named beforehand, and 16 of them with a counterexample from the solver. A rewrite with the same meaning passed.
+All 30 new deliberate faults were refused, 16 of them with a printed counterexample. For the other 14 the checker names the broken rule. Each was refused for the rule named beforehand, and a rewrite with the same meaning passed.
 
 ## Played over HTTP
 
 The [campaign](../../checks/siteplay_restart.py) uses the forms a browser would send. Every round by hand runs in a new process, and page, file and turns have to agree before and after. Every third answer is lost on the way, and each round's old form is sent a second time. In 24 trials the process is killed during a round, and the file holds either the old or the new state.
+
+The random words are fixed, so every run plays the same fights. In the first 5 fights the character cleared 4 sites and was knocked out in 1.
 
 Sites with two rooms are played by hand, automatically and in both mixtures. Only the automatic rooms count for the chest. A save from before this version with one of two rooms cleared opens unchanged and goes on with its second room.
 

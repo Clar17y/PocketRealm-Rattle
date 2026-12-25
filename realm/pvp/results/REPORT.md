@@ -1,5 +1,7 @@
 # A won attack that the game reports as an error
 
+This is a draft. It describes a local build that has not been released or measured.
+
 In the original, a player who wins their own attack in the Arena gets an error. The fight, both ratings, the turns and the wear are already saved at that moment. Everything after it is lost. The win is checked against no achievement and counts for no assignment, nobody's damage counts, and the opponent gets no push message. The [challenge service](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/pvp/challenge.ts#L257-L261) adds one to a column that the [database schema](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/database/prisma/schema.prisma#L1052) does not have. We ran the unchanged service with a stand-in that refuses unknown columns. We did not run the original with a real database.
 
 The native game shows the result instead of the error and otherwise keeps that outcome. A fight that you win as the defender counts as intended.
@@ -41,7 +43,7 @@ The [comparison](../../checks/pvp_replay.mjs) runs the pinned services and the p
 
 The proofs cover the range of opponents, how far the ladder looks, the order of the refusals, prices, waiting time and revenge, ratings, records, the escape and the single steps of a round. The order of these steps in a whole fight, the pages, the forms and the files are tested, not proved. All 47 new deliberate faults were refused, 31 of them with a printed counterexample. For the other 16 the checker names the broken rule. The [fault checks](../../checks/controls.py) also alter each failure log in four ways, and every altered copy was refused.
 
-The [benchmark](../../checks/pvp_bench.py) for groups of 2, 8 and 32 members is ready. Its timings have not been recorded yet. We looked at every page in a browser window as narrow as a phone, not on a real phone.
+The [benchmark](../../checks/pvp_bench.py) for groups of 2, 8 and 32 members is ready, but its timings have not been recorded. We looked at every page in a browser window as narrow as a phone, not on a real phone.
 
 ## What a player would notice
 
