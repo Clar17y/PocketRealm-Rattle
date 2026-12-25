@@ -136,9 +136,9 @@ def figures(build):
     tree = "https://github.com/Clar17y/PocketRealm-Rattle/tree/"
     return [
         f"All {build['added_faults']} new deliberate faults were refused, {build['added_witnesses']} of them with",
-        f"Building the [game]({tree}{trial['revision']}) and its tests took {trial['wall_s']:,.2f} seconds with the "
+        f"Building the [measured revision]({tree}{trial['revision']}) and its tests took {trial['wall_s']:,.2f} seconds with the "
         f"existing compiler and cache and reached {trial['peak_kib']:,} KiB.",
-        f"Building the [measured revision]({tree}{final['revision']}) took {final['wall_s']:,.2f} seconds",
+        f"A second build of the same revision took {final['wall_s']:,.2f} seconds",
         f"All {build['native_tests']} tests across {build['native_targets']} targets passed, "
         f"including {build['app_tests']} application tests.",
         f"the {build['binary_bytes']:,}-byte binary",
