@@ -268,9 +268,11 @@ pub mod tests {
     fn a_full_save_gives_up_half_cleared_sites() {
         let (g, at) = hunter("Hazel", NOW);
         let later = at + 100 * 3_600_000;
-        // The supplied sites count as found before the last exploration of Deep Forest.
-        let there = act(&crowd(&g, 1300, 0, at, at), Action::Explore(100, 1), at);
-        let here = act(&there, Action::Travel(1), at);
+        // These steps are too long to be saved, so nothing decodes them.
+        let step = |g: &Game, action: Action| g.change(g.version, action, at).unwrap().0;
+        // The supplied sites are dated no later than this exploration of Deep Forest.
+        let there = step(&crowd(&g, 1300, 0, at, at), Action::Explore(100, 1));
+        let here = step(&there, Action::Travel(1));
         assert!(here.encode().len() > localsave::MAX_PAYLOAD_LEN);
         let far = there.world.as_ref().unwrap().sites.iter().find_map(|s| {
             let (next, _) = there.change(there.version, Action::WorldRoom(s.id), at).ok()?;

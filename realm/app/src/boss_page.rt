@@ -164,7 +164,7 @@ impl View<'_> {
             if let Some(code) = delay {
                 out.push_str(r#"<p class="wear-alert">The next round is delayed. The game tries again every minute."#);
                 out.push_str(if code == "CAMPAIGN_LIMIT" {
-                    r#" A fighter’s save file is full. Abandoning old <a href="/sites">sites</a> makes room.</p>"#
+                    r#" A fighter’s save file is full. That fighter can make room by abandoning old <a href="/sites">sites</a>.</p>"#
                 } else { " Whoever runs the game can see the reason in its terminal.</p>" });
             } else if now < next {
                 let at = api::iso(next);

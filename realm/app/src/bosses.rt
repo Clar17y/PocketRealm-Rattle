@@ -322,7 +322,7 @@ impl Ledger {
 
     fn view(&self, state: &State, group: &Circle, actor: u32, g: &Game, path: &str, now: u64,
         notice: Option<&str>) -> Outcome<String> {
-        let delay = if now < self.held { Some(self.delay) } else { None };
+        let delay = if self.waits(now) { Some(self.delay) } else { None };
         let html = boss_page::render(group, state, actor, g, path, now, notice, delay)?;
         Ok(characters::scoped(html, Some(group.name(actor)?)))
     }
@@ -351,10 +351,14 @@ impl Ledger {
         if self.state.open().is_some() { 0 } else { self.state.revision.checked_add(1).unwrap_or(0) }
     }
 
+    /// Whether a result was held back within the last minute. After the
+    /// clock was set back, the game doesn't wait for the old time.
+    fn waits(&self, now: u64) -> bool { now < self.held && self.held - now <= MINUTE }
+
     /// A round starts as soon as it is due. At most once a minute the game
     /// looks for a new boss, and at most every twelve hours it draws a zone.
     pub fn next_job(&mut self, now: u64) -> Option<Job> {
-        if now < self.state.updated || now < self.held { return None; }
+        if now < self.state.updated || self.waits(now) { return None; }
         let open = self.state.open();
         if open.is_some_and(|f| encounters::due(!f.queue.is_empty(), f.deadline(), now)) { return Some(Job::Round); }
         if now.saturating_sub(self.looked) < MINUTE { return None; }
@@ -767,7 +771,8 @@ mod tests {
         let later = due + 10 * MINUTE;
         camp.wound(1, later);
         let before = (ledger.raw.clone(), camp.members.clone());
-        for now in [due, later - 1] {
+        // The last try is made after the clock went back once more.
+        for now in [due + MINUTE, later - 1, due] {
             assert_eq!(ledger.next_job(now), Some(Job::Round));
             assert!(ledger.run(&mut camp.files(), Job::Round, now).unwrap().is_empty());
             assert!(ledger.raw == before.0 && camp.members == before.1 && ledger.delay == "CLOCK_RANGE");
