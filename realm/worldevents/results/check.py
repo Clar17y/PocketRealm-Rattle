@@ -65,8 +65,9 @@ def table(first, repeat):
 
 
 def verify_build(build, verify_sources=False):
-    # The areas released together add their files to the same record, so it may hold more than these.
-    recorded.verify_build(build, verify_sources, None, SOURCES, PROBES, GAMES, separate=True)
+    # One probe answers both comparisons. The areas released together add their files to the same record,
+    # so it may hold more than these.
+    recorded.verify_build(build, verify_sources, None, SOURCES, PROBES, GAMES)
     if "contract_commit" in build:
         exact(build["contract_commit"], CONTRACT, "world event contract")
 

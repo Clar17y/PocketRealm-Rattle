@@ -1,7 +1,5 @@
 # A reroll wipes a boss stone, and the piece never gets another one
 
-This is a draft. It describes a local build that has not been released or measured.
-
 In a [private game](vex_restart.json), a character set a **Spiritstone** in Ethereal Robes and later rerolled them at the Forge. The roll replaced every bonus, also the four bonuses of the stone. Vex still listed the robes, but as **already applied**, and refused a second stone. The original [clears the bonuses](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/routes/crafting/forge.ts) in one place and remembers the [stone](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/vexExchangeService.ts) in another. We kept that result, and the Forge now warns before such a reroll. An upgrade keeps the stone.
 
 We supplied the victories, trophies, gold and crafted pieces of this character. In two other games, three hunters earned their first trophies. The Alpha Wolf came by itself, fell after 31 rounds and left 4, 4 and 3 fangs. One hunter bought a **Wayfarer Aegis** and put it on. Another had the shield that every character starts with tempered. The Ancient Spirit fell after 32 rounds and left 2, 4 and 3 essences. These hunters were stronger, and one of them had the sword of that fight tempered.
@@ -63,14 +61,46 @@ The [HTTP driver](../../checks/vex_restart.py) asks the original what each trade
 
 The driver also kills the game at random moments of one trade, until at least 6 kills have come while the new save file was being written and others before and after the trade. Each time, the next start found either the old character or the finished trade. The same form then paid once, or was refused because it had already paid. No answered trade was lost. A trade replaces one character file in one step, so it needs no recovery of its own. These tests stop the game, not the computer. We did not test a power failure.
 
-Earned trophies paid for a new shield and for both temperings. The hunters began with supplied levels, gold and weapons. For the stronger shield and both stones, the trophies, the earlier victories, the boss recipes and the crafts were supplied. The stand-in for the original's database cannot roll back, so a trade that fails halfway there was not compared. Later an agent played an earlier build of this release as a group of three, partly in a real browser that was 390 or 1,280 pixels wide. All three members earned both shields, and one set a Fangstone by hand. Nobody earned a Spiritstone. That play test is not among the recorded checks.
+Earned trophies paid for a new shield and for both temperings. The hunters began with supplied levels, gold and weapons. For the stronger shield and both stones, the trophies, the earlier victories, the boss recipes and the crafts were supplied. The stand-in for the original's database cannot roll back, so a trade that fails halfway there was not compared. Later an agent played an earlier build of this release as a group of three, partly in a real browser that was 390 or 1,280 pixels wide. All three members earned both shields. One set a Fangstone, and one made a Spirit Staff from trophies and set a Spiritstone in it. That play test is not among the recorded checks.
 
 Agents also reviewed the code of an earlier build. That is not among the recorded checks. They found that a failed upgrade at the Forge that takes two shields from Vex could not be saved, so the game refused it. One of the private games now covers this case.
 
-The [benchmark](../../checks/vex_bench.py) for groups of 2, 8 and 32 members is ready, but its timings have not been recorded.
+The times for groups of 2, 8 and 32 members are [below](#measured-cost).
 
 ## Proof coverage
 
 The compiler checks the [named rules](../specs/Lib.antt) for every input. They cover the offers and prices, the order of the refusals, tempering, the state of a stone and the boss pages. An accepted purchase takes exactly its price in gold and in trophies. The new health limits are proved in the [recovery library](../../rest/src/lib.rt). The list of suitable pieces, the saved record and the pages rest on the [application tests](../../app/src/trades.rt) and the comparisons above. Nothing here proves that a whole campaign is saved correctly.
 
-All 40 new deliberate faults were refused, 35 of them with a printed counterexample. For the other five the checker names the broken rule. Of the 40, 33 break a rule of Vex, four one of the equipment, two one of the Forge and one the use of materials. The [fault runs](../../checks/controls.py) also refused the 52 older faults in the Forge, the equipment, the workshop and the boss rounds.
+All 40 new deliberate faults were refused, 35 of them with a printed counterexample. For the other five the checker names the broken rule. Of the 40, 33 break a rule of Vex, four one of the equipment, two one of the Forge and one the use of materials. The two for the Forge take the place of two older ones, because the Forge now accepts both shields. The [fault runs](../../checks/controls.py) also refused the 52 older faults in the Forge, the equipment, the workshop and the boss rounds.
+
+## Measured cost
+
+Four areas were released together. They share one program, one build and one full check. The other three areas are the accounts, the casino and the zone events.
+
+Building the [game](https://github.com/Clar17y/PocketRealm-Rattle/tree/80ed18d1f6fd7140243eabeca406b9b73e2331a8) and its tests took 729.98 seconds with the existing compiler and cache and reached 10,742,664 KiB. Other builds were running on the same computer. Building the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/80ed18d1f6fd7140243eabeca406b9b73e2331a8) took 22.57 seconds, mostly from the cache, and gave the same binary. All 916 tests across 59 targets passed, including 355 application tests. The [build script](../../../scripts/build-realm.sh) confirmed that the 3,147,248-byte binary is the verified one and that the compiler listed no outstanding axioms. The [manifest](build.json) binds 966 inputs and the records of all six comparisons and game runs above.
+
+We split the commands of the [full verification script](../../../scripts/verify-realm.sh) into 51 parts and ran up to 3 at once. They finished in 2,792.84 seconds. Added together, the parts ran for 8,346.27 seconds. The largest process reached 2,505,732 KiB. Together they rejected all 559 deliberate faults across the native game and repeated the checks of all earlier releases with the same executable. The comparison of the two binaries, the use of the cache, the limit of 3 and the cost of each part come from logs that we do not publish.
+
+These figures leave out the time spent on investigation, test fixtures, review and repairs.
+
+[First run](timing.json) · [Repeat](repeat.json) · [Workload](../../checks/vex_bench.py) · [Recompute the tables](check.py)
+
+| Measurement | n per run | timing median | timing p95 | repeat median | repeat p95 |
+|---|---:|---:|---:|---:|---:|
+| Vex's six offers, 2 members (ms) | 40 | 0.4604 | 0.5417 | 0.4830 | 0.5659 |
+| Vex's six offers, 8 members (ms) | 160 | 0.4011 | 0.5517 | 0.3958 | 0.5410 |
+| Vex's six offers, 32 members (ms) | 640 | 0.3888 | 0.4982 | 0.3896 | 0.4947 |
+| Boss pages, 2 members (ms) | 40 | 0.3575 | 0.4398 | 0.3547 | 0.4600 |
+| Boss pages, 8 members (ms) | 160 | 0.3486 | 0.4110 | 0.3553 | 0.4282 |
+| Boss pages, 32 members (ms) | 640 | 0.3444 | 0.4177 | 0.3464 | 0.4231 |
+| Boss Damage ranking, 2 members (ms) | 40 | 0.3423 | 0.4038 | 0.3524 | 0.4197 |
+| Boss Damage ranking, 8 members (ms) | 160 | 0.3890 | 0.4742 | 0.3962 | 0.4840 |
+| Boss Damage ranking, 32 members (ms) | 640 | 0.6153 | 0.7361 | 0.6144 | 0.7194 |
+| Trade, 2 members (ms) | 40 | 3.4350 | 4.1420 | 3.4710 | 3.9956 |
+| Trade, 8 members (ms) | 160 | 3.3445 | 3.8421 | 3.2850 | 4.0663 |
+| Trade, 32 members (ms) | 640 | 3.2733 | 3.8062 | 3.2242 | 3.8621 |
+| Start after the trades, 2 members (ms) | 20 | 2.2276 | 2.4186 | 2.2274 | 2.4052 |
+| Start after the trades, 8 members (ms) | 20 | 2.9387 | 3.1085 | 2.9621 | 3.2735 |
+| Start after the trades, 32 members (ms) | 20 | 5.7236 | 6.1928 | 5.6864 | 6.3198 |
+
+In each run, each group size starts 20 times. Every member knows both bosses and carries twenty blades that could hold a Fangstone. Each of them opens the three pages and has a stone set in one blade. Then the game starts once more. This is measured from launching the program until it has printed its address and been stopped again. These are local requests, one after another. They say nothing about a public server.
