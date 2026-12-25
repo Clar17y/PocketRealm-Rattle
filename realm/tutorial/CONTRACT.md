@@ -1,0 +1,94 @@
+# Lead a new character through the whole tutorial
+
+Finish the guided first steps of the original game in the private native game. A new character learns the core loop in the original's order, can skip at any step, never gets stuck, and gets the same reward. Follow the [step list](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/shared/src/constants/tutorialConstants.ts), the [texts and highlighted tabs](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/lib/tutorial.ts), the [route that changes the step](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/routes/player.ts#L239-L282) and the [special exploration](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/exploration/startRouteService.ts#L93-L275).
+
+The native game already guides a named character through the welcome, the weapon, equipping it, the first talent and the first combat template. It stops at the attribute points and offers nothing but a skip there. The [first day](../arrival/CONTRACT.md) and the talent and template areas own those five steps. This area keeps them unchanged and adds the rest.
+
+## Steps and what proves them
+
+The original keeps one number per player, zero at birth. Steps 0 to 12 are active, 13 means completed and -1 means skipped. The native record writes 14 for skipped. Any step can be skipped. Otherwise the number only ever grows by one.
+
+The original's server does not check that a step was done. The browser reports each step after it saw the matching answer. The native game has no scripts, so the server decides from the saved character or from the action itself:
+
+| Step | The original advances when | The native game advances when |
+|---|---|---|
+| 0 Welcome | the player closes the dialog | the player starts the guide |
+| 1 Starter weapon | Kessa's weapon was claimed | the player continues with a weapon |
+| 2 Equip | any item was equipped | the player continues with the weapon worn |
+| 3 Skill points | a purchase leaves no point | the player continues after learning a talent |
+| 4 Template | a template was saved | the player continues with a saved template |
+| 5 Attribute points | an allocation leaves no point | the player continues with no point left |
+| 6 Explore | an exploration ended, won or lost | the guided exploration is saved, won or lost |
+| 7 Combat | an encounter site was cleared | a room fight clears the last enemy of a site |
+| 8 Gather | any deposit was worked | any deposit is worked |
+| 9 Travel | a journey reached a town | a journey ends in a town |
+| 10 Refine | anything was crafted | anything is crafted |
+| 11 Craft | anything was crafted after that | anything is crafted after that |
+| 12 Done | the player closes the last dialog | the player finishes the guide |
+
+Steps 6 to 11 advance inside the same saved change as the action, so an interruption can never separate the two. One action advances at most one step. The original does not look at the recipe in steps 10 and 11. Crafting gear first, or refining twice, also counts. Keep that.
+
+An action that fails, is refused or belongs to another step changes nothing in the guide. A lost guided exploration does advance. A lost room fight, an abandoned site and a journey that ends in the wild or in a knockout do not.
+
+## Refusals
+
+A step request is checked in the original's order. A request other than a skip or the next number is `INVALID_STEP`, also after the end. Then a completed or skipped guide answers `TUTORIAL_COMPLETE`. After a skip, a request for step 0 passes the first check and fails the second, as in the original. The native game adds one more reason for `INVALID_STEP`: the next step is not proven yet. Steps 7 to 12 are never accepted from a form, because only the action itself proves them.
+
+## The guided exploration
+
+At step 6 the next accepted exploration is special, whatever its form asked for. Every ordinary refusal still comes first and in its usual order: recovering, a full backpack, no health, the wrong place, turns outside the allowed range and a locked tier. The turns of the form are checked and then replaced.
+
+* It costs 100 turns. A bank with fewer refuses it.
+* Nothing is drawn for the route. Exactly one ambush happens, at turn 50. There is no site, deposit, cache, regional event or random exit.
+* The enemy is a Field Mouse without a prefix in its normal role. None of this uses a random draw, so the fight starts with the character's current random state. In a wild region without a Field Mouse it is the first enemy of that region's list.
+* Fight, wear, potions, loot, experience, records and quest progress follow the rules of any other ambush.
+* A win uses all 100 turns. A loss stops at turn 50, returns 50 turns and applies the ordinary flight or knockout.
+* The turns used count as exploration when the highest open tier was chosen. Reaching full exploration opens the remaining exits as usual.
+* The guide moves to step 7 after a win and after a loss.
+
+Any later exploration is ordinary again.
+
+## Rewards
+
+Completing the guide unlocks the achievement `tutorial_complete`, "The Graduate", with its title. It pays no turns, points or items, in the original either. Skipping unlocks nothing and cannot be undone. Kessa's weapon and the starting buckler, deposits and mouse site keep their own rules.
+
+## Never stuck
+
+Every step can be skipped while the guide is active, also while recovering, without turns or with a full backpack. The guide names what is missing and links to the page that solves it: recovering at camp, returning to Forest Edge, exploring for another site or deposit, gathering more logs.
+
+The original can get stuck where the browser's event cannot happen again. One example is a player who spent all attribute points before step 5. There the native game looks at the character and offers to continue.
+
+## Older campaigns
+
+A character's bytes do not change until an action needs the new record. Creation, steps 0 to 5 and a skip from those steps keep the exact bytes of earlier releases. The record `PR50` first appears with the confirmed change from step 5 to step 6. The older record then stays at 5 and `PR50` holds the current step and whether the last Forest Edge journey was the guided one. A skip from step 6 or later is stored there as 14.
+
+No record tells a new character that wandered off from an older campaign that played on. So the campaign's own state decides. A campaign has played on when it has any character experience or any journey, hunt or room report, but no `PR50`. The guide then stays as quiet as in earlier releases: its section on the page of the current location, no banner elsewhere and no highlighted tab. It never changes an exploration, because that needs step 6, and only the player's own confirmation leads there. The original did something similar when it introduced the tutorial. It [marked every existing player as done](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/database/prisma/migrations/20260220180951_add_tutorial_step/migration.sql) without the achievement.
+
+The unnamed first campaign has no guide, as before.
+
+## Pages
+
+While the guide is active, every page of the character shows the original's banner for the step and a skip. The page of the current location also shows the original's dialog as an ordinary section. The tab that the original highlights gets a visible and spoken mark. The banner links to the page where the step is done. The original opens that page by itself.
+
+On the Explore page, step 6 offers only the fixed 100 turns, without a choice of turns or tier.
+
+## Hints that appear once
+
+The original explains some features once: the Forge, the town stash, loot overflow, the skill tree, combat templates and the XP rate. Ten more pages use the same component. The [seen mark is kept by the browser](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/components/common/FeatureTutorial.tsx), not by the player: all characters used in one browser share it and the server never learns it.
+
+Keep that. A hint appears on its page until the player presses "Got it". This stores a mark in a cookie of this browser. No campaign or shared file changes. Reading a page never sets the mark. No hint appears while the guide is active or a loot choice is open. The XP rate hint also needs a skill whose current rate is rounded below 100%.
+
+Offer every hint whose page exists natively. Areas that arrive later, such as guilds or the casino, add theirs to the same list.
+
+## What stays out
+
+Usage analytics, the changelog window, animated dialogs and automatic page changes. Guild tax on explored turns belongs to the guild area. The original takes it from the character without shortening the guided exploration.
+
+## Evidence required
+
+* Compare every pair of current and requested step with the original route, including the achievement call, and every step with the original hook that advances it.
+* Run the original exploration service at step 6 and compare cost, events, enemy, draws, refund and progress with the native result for wins, flights and knockouts, in Forest Edge and in a region without a Field Mouse.
+* Prove the step rules, the guided cost and refund and the validity of the new record. Deliberate faults must be refused for the stated reason.
+* Play the whole guide over loopback HTTP as a solo character and as a party member, with a restart after each step, a skip, refusals, a stale form, a repeated form and an interrupted save.
+* Open campaigns of earlier releases at every old step. Their bytes stay the same until the player confirms step 6, and exploring stays ordinary.
+* The recorded results of existing drivers do not change.
