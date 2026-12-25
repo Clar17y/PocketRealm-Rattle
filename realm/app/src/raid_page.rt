@@ -178,7 +178,8 @@ fn round(out: &mut String, theme: u32, names: &[String], b: &Bout, open: bool) {
     let _ = write!(out, "<p>Mobs: {} alive, {} killed | Players: {} alive, {} KO</p></details>", left, fallen, alive, down);
 }
 
-// Hidden fields first, then a box where the original asks in a dialog.
+// Hidden fields first, with the revision in front, then a box where the
+// original asks in a dialog.
 fn button(out: &mut String, verb: &str, fields: &[(&str, u32)], confirm: &str, label: &str) {
     let _ = write!(out, r#"<form method="post" action="/play/expedition-{}">"#, verb);
     for (name, value) in fields { let _ = write!(out, r#"<input type="hidden" name="{}" value="{}">"#, name, value); }
@@ -235,7 +236,7 @@ impl Scene<'_> {
                 raids::least_level(tier), amount(raids::cost(tier) as u64), LEAST, expedition::layout(tier - 1).size);
             match self.obstacle(tier, ended) {
                 Some(text) => { let _ = write!(out, "<p>{}</p>", text); }
-                None => button(out, "launch", &[("last", self.state.latest(seat.guild)), ("tier", tier)],
+                None => button(out, "launch", &[("rev", self.state.latest(seat.guild)), ("tier", tier)],
                     "Launch this expedition? Treasury will be deducted immediately.", "Launch"),
             }
             out.push_str("</section>");
@@ -244,11 +245,11 @@ impl Scene<'_> {
 
     // Everything that names an expedition also names the round it was made for.
     fn order(&self, out: &mut String, run: &Run, verb: &str, confirm: &str, label: &str) {
-        button(out, verb, &[("run", run.id), ("place", position(run))], confirm, label);
+        button(out, verb, &[("rev", position(run)), ("run", run.id)], confirm, label);
     }
 
     fn choice(&self, out: &mut String, run: &Run, verb: &str, choice: u32, label: &str) {
-        button(out, verb, &[("run", run.id), ("place", position(run)), ("choice", choice)], "", label);
+        button(out, verb, &[("rev", position(run)), ("run", run.id), ("choice", choice)], "", label);
     }
 
     fn recall(&self, out: &mut String, run: &Run) {

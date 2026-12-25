@@ -96,17 +96,17 @@ def outsiders(app):
         for path in ("/expeditions/1/1", "/expeditions/history/0", "/expeditions/0", "/expeditions/shop/1"):
             deny(client.request(path))
         for path, form, status, code in (
-            (LAUNCH, dict(last=0, tier=1, confirm=1), 403, "NOT_IN_GUILD"),
-            (LAUNCH, dict(last=0, tier=1), 400, "CONFIRMATION_REQUIRED"),
-            (LAUNCH, dict(tier=1, last=0, confirm=1), 400, "INVALID_FORM"),
-            (JOIN, dict(run=1, place=0), 404, "NOT_FOUND"),
+            (LAUNCH, dict(rev=0, tier=1, confirm=1), 403, "NOT_IN_GUILD"),
+            (LAUNCH, dict(rev=0, tier=1), 400, "CONFIRMATION_REQUIRED"),
+            (LAUNCH, dict(tier=1, confirm=1), 400, "INVALID_FORM"),
+            (JOIN, dict(rev=0, run=1), 404, "NOT_FOUND"),
             (BUY, dict(rev=2, item=0), 400, "INSUFFICIENT_TOKENS"),
             (BUY, dict(rev=2, item=15), 400, "INVALID_ITEM"),
         ):
             deny(client.request(path, client.fields(**form)), status, code)
         # The server still answers, and still knows who asks.
         look(client, "/expeditions")
-        expect(client.request(LAUNCH, dict(client.fields(last=0, tier=1, confirm=1), csrf="0"*64)), 403)
+        expect(client.request(LAUNCH, dict(client.fields(0, tier=1, confirm=1), csrf="0"*64)), 403)
         verify(save, before)
 
 
