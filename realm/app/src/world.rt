@@ -220,7 +220,7 @@ pub fn clear(g: &mut Game, now: u64) {
         let known = j.sites.len();
         j.sites.retain(|d| !sitegate::plan(&d.site, d.status, d.at, now).is_ok_and(|p| p.live == 0));
         j.nodes.retain(|s| field::available_one(s.node, s.at, now) != Ok(0));
-        if j.sites.len() < known && g.room.is_none() { g.room = Some(crate::site::Rooms { recipes:0, last:None }); }
+        if j.sites.len() < known { crate::site::open_rooms(g); }
     }
 }
 

@@ -213,16 +213,30 @@ pub mod tests {
     fn a_full_save_gives_up_only_what_time_has_emptied() {
         let (g, at) = hunter("Hazel", NOW);
         let later = at + 100 * 3_600_000;
+        let spot = |w: &mut world::World, time: u64| {
+            w.spots.push(world::Spot { id:w.next_id, resource:3, at:time, node:field::Node { remaining:20, decayed:0 } });
+            w.next_id += 1;
+        };
         let found = |old: u32, fresh: u32| {
             let mut g = g.clone();
             let w = g.world.as_mut().unwrap();
+            spot(w, at);
             for i in 0..old + fresh {
                 let site = places::discover(2, 1, i).unwrap();
                 w.sites.push(world::Found { id:w.next_id, zone:2, at:if i < old { at } else { later },
                     family:site.family, size:site.size, slots:site.slots, status:sitegate::fresh() });
                 w.next_id += 1;
             }
+            spot(w, later);
             g
+        };
+        // Empty spots in Forest Edge and elsewhere, and whether the new one is still there.
+        let spots = |g: &Game| {
+            let near = &g.journey.as_ref().unwrap().nodes;
+            let far = &g.world.as_ref().unwrap().spots;
+            (near.iter().filter(|s| field::available_one(s.node, s.at, later) == Ok(0)).count(),
+                far.iter().filter(|s| field::available_one(s.node, s.at, later) == Ok(0)).count(),
+                far.iter().any(|s| s.at == later && s.node.remaining == 20))
         };
         let count = |g: &Game| {
             let old = g.world.as_ref().unwrap().sites.iter().filter(|s| s.at == at).count();
@@ -233,12 +247,13 @@ pub mod tests {
         // With room to spare, an empty site stays until somebody gives it up.
         let small = act(&found(100, 0), Action::Explore(100, 1), later);
         assert_eq!((count(&small).0, count(&small).2), (100, near));
+        assert!(spots(&small).0 > 0 && spots(&small).1 == 1 && spots(&small).2);
         let full = found(1000, 300);
         assert!(full.encode().len() > localsave::MAX_PAYLOAD_LEN);
         let next = act(&full, Action::Explore(100, 1), later);
         let (old, fresh, here) = count(&next);
         assert!(old == 0 && fresh >= 300 && here == 0, "{old} {fresh} {here}");
-        assert!(next.journey.as_ref().unwrap().nodes.iter().all(|s| field::available_one(s.node, s.at, later) != Ok(0)));
+        assert_eq!(spots(&next), (0, 0, true));
         // Opponents who are still there are never lost. The save is refused.
         let (next, _) = found(0, 1300).change(g.version, Action::Explore(100, 1), later).unwrap();
         assert!(next.encode().len() > localsave::MAX_PAYLOAD_LEN && count(&next).1 >= 1300);

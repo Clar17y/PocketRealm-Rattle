@@ -669,9 +669,7 @@ impl Game {
             next.hero.magic = field::level(after.magic.xp);
         }
         if next.hero.hp != 0 || next.hero.recovery != 0 { next.hero.cleared_at_zero = false; }
-        if next.gear.is_some() && next.room.is_none() {
-            next.room = Some(site::Rooms { recipes:0, last:None });
-        }
+        if next.gear.is_some() { site::open_rooms(&mut next); }
         world::sync(&mut next);
         attire::update(&mut next)?;
         crate::quest_store::settle(self, &mut next, &receipt, time)?;

@@ -154,8 +154,13 @@ pub fn abandon(g: &mut Game, id: u32) -> Outcome<()> {
     let j = g.journey.as_mut().ok_or("NOT_FOUND")?;
     let pos = locate(j, id)?;
     j.sites.remove(pos);
-    if g.room.is_none() { g.room = Some(Rooms { recipes:0, last:None }); }
+    open_rooms(g);
     Ok(())
+}
+
+/// A save whose sites or equipment changed keeps a record of its rooms.
+pub fn open_rooms(g: &mut Game) {
+    if g.room.is_none() { g.room = Some(Rooms { recipes:0, last:None }); }
 }
 
 pub fn flight(stats: &attributes::Stats, mask: u32, worn: &crate::attire::Worn, gold: u32, seed: u32) -> escape::Defeat {
