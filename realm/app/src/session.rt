@@ -80,6 +80,17 @@ struct Member {
     guard: Guard,
 }
 
+// Take out the sessions that match and return their cookies. Both lists keep
+// their order, because it says which one has to go next.
+fn take(sessions: &mut Vec<Session>, matching: impl Fn(&Session) -> bool) -> Vec<String> {
+    let mut cookies = Vec::new();
+    let mut i = 0;
+    while i < sessions.len() {
+        if matching(&sessions[i]) { cookies.push(sessions.remove(i).cookie); } else { i += 1; }
+    }
+    cookies
+}
+
 /// One signed-in browser.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Caller {
@@ -211,11 +222,7 @@ impl Sessions {
     fn sweep(&mut self, now: u64) {
         let mut old = Vec::new();
         for member in &mut self.members {
-            let mut i = 0;
-            while i < member.sessions.len() {
-                let s = &member.sessions[i];
-                if accounts::active(s.issued, s.used, now) { i += 1; } else { old.push(member.sessions.remove(i).cookie); }
-            }
+            old.extend(take(&mut member.sessions, |s| !accounts::active(s.issued, s.used, now)));
         }
         self.remember(old, EXPIRED);
     }
@@ -276,12 +283,7 @@ impl Sessions {
 
     /// End the member's sessions that match, and tell their browsers why.
     fn end(&mut self, actor: u32, why: &'static str, matching: impl Fn(&Session) -> bool) -> Outcome<u32> {
-        let member = self.member_mut(actor)?;
-        let mut old = Vec::new();
-        let mut i = 0;
-        while i < member.sessions.len() {
-            if matching(&member.sessions[i]) { old.push(member.sessions.remove(i).cookie); } else { i += 1; }
-        }
+        let old = take(&mut self.member_mut(actor)?.sessions, matching);
         let count = old.len() as u32;
         self.remember(old, why);
         Ok(count)

@@ -54,7 +54,7 @@ pub fn gathering(marks: &Marks, item: u32) -> (u32, String) {
     let one: MaybeNan<f64> = MaybeNan::new(1.0);
     let factor = marks.harvest(item);
     let percent = |x: MaybeNan<f64>| -> u32 { FloatCast::cast((x - one) * MaybeNan::new(100.0) + MaybeNan::new(0.5)) };
-    let cost: u32 = FloatCast::cast(events::cost(factor));
+    let cost = marks.price(item);
     let hint = if factor > one { format!(" · Yield (+{}% event)", percent(factor)) }
         else if factor < one { format!(" · {} turns per action (+{}% turn cost)", cost, percent(one / factor)) }
         else { String::new() };
