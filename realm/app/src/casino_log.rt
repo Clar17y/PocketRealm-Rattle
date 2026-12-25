@@ -198,8 +198,7 @@ fn refusal(reason: u32) -> &'static str {
         1..=10 => "INVALID_BET",
         11 => "BETTING_CLOSED",
         12 => "NOT_ENOUGH_GOLD",
-        13 => "BET_LIMIT",
-        _ => "PAYMENT_WAITING",
+        _ => "BET_LIMIT",
     }
 }
 
@@ -231,8 +230,10 @@ pub fn bet(g: &mut Game, bet: Bet, seat: &Seat, now: u64) -> Outcome<()> {
     let c = &g.casino;
     let held = if c.bets.is_empty() { 0 } else { c.round };
     let a = casino::admit(t.number, seat.hall.elapsed(now)?, held, c.bets.len() as u32, g.field.gold, bet);
-    // A payment that only waits for a clock that was set back needs no room.
-    if a.reason == 14 && c.stopped() > now { return Err("BETTING_CLOSED"); }
+    if a.reason == 14 {
+        // The page names the same three reasons. The clock was set back, the save is full, or the purse is.
+        return Err(if c.stopped() > now { "BETTING_CLOSED" } else if paid(g, now).is_some() { "CAMPAIGN_LIMIT" } else { "PAYMENT_WAITING" });
+    }
     if a.reason != 0 { return Err(refusal(a.reason)); }
     let next = if a.fresh { t.next(seat.word, now)? } else { t.clone() };
     if next.number != a.round { return Err("INVALID_STATE"); }
@@ -489,8 +490,9 @@ pub mod tests {
             assert!(casino_page::render(&g, &Hall::alone(&g, at), at, None).unwrap().contains("your save file is full"));
             assert_eq!(page(&g, at).contains("your save file is full"), !fits);
             let Some((next, bytes)) = settled(&g, at) else {
-                // Whatever fits without the payment can still be done.
+                // Whatever fits without the payment can still be done, except another bet.
                 assert!(!fits);
+                assert_eq!(g.change(g.version, alone(&g, (0, 1), 7), at + 5_000).err(), Some("CAMPAIGN_LIMIT"));
                 let (next, _) = g.change(g.version, Action::Template(Edit::Rename(1, "L".to_string())), at).unwrap();
                 assert!(next.encode().len() < raw.len() && next.casino.bets.len() == BETS);
                 continue;
