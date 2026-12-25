@@ -3,7 +3,7 @@
 use crate::page::{abandon, amount, escape_html, hunt_rewards, overflow_hint, potion_label, potion_list, variant, world_chest};
 use crate::site_log::{self, Entry, Report};
 use crate::state::{Game, Outcome};
-use crate::templates_page::action_label;
+use crate::templates_page::{self, action_label};
 use crate::{site_fight, world};
 use core::num::casts::FloatCast;
 use core::num::MaybeNan;
@@ -137,9 +137,8 @@ pub fn fight(out: &mut String, g: &Game, now: u64) -> Outcome<()> {
 
 fn reason(code: u32) -> &'static str {
     match code {
-        1 => "Not enough stamina", 2 => "Not enough mana", 3 => "Not enough stamina and mana",
-        siteplay::ROOTED => "Forced to defend", siteplay::REPLACED => "Potion replaced by the other step",
-        siteplay::REFUSED => "Potion unavailable", _ => "Unavailable",
+        siteplay::REPLACED => "Potion replaced by the other step", siteplay::REFUSED => "Potion unavailable",
+        _ => templates_page::reason(code),
     }
 }
 
