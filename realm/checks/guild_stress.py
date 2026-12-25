@@ -18,11 +18,9 @@ from friend_restart import expect, guard, require
 from boss_stress import dying
 from build_restart import player
 from hunt_restart import patch
-from guild_restart import (BRIAR, ENTRIES, HALL, contents, decode_hall, facts, fields, group, hall, look, main, play,
-                           root)
+from guild_restart import (BRIAR, CROWD as NAMES, ENTRIES, FILES, HALL, contents, decode_hall, facts, fields, group,
+                           hall, look, main, play, root)
 
-NAMES = (*party.NAMES, "Dogwood", "Elder", "Fern", "Gorse", "Hazel")
-FILES = [f"member-P{i+1:02}.save" for i in range(len(NAMES))]
 LEADER, OFFICER = 0, 1  # The leader promotes and demotes the second member. Everybody else crafts.
 # Six ingots take 12 ores and 30 turns. With a tax of 10% they cost 34, and 3 of them reach the treasury.
 BATCH, PRICE, TAX = dict(recipe=0, quantity=6), 34, 3

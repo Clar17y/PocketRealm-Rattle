@@ -18,16 +18,21 @@ from unittest.mock import patch as replaced
 
 import friend_restart as party
 from friend_restart import A, B, C, NAMES, NOW, canonical, expect, fixture, guard, require, world
+from boss_saves import hunter
 from build_restart import player
 from hunt_restart import patch
 from lifecycle import HERO, encode, instance, request
 
 HALL = "guilds.save"
 GROUP = "realm.save"
-ALDER, BRIAR, CEDAR = (f"member-P{i:02}.save" for i in (1, 2, 3))
+CROWD = (*NAMES, "Dogwood", "Elder", "Fern", "Gorse", "Hazel")
+FILES = [f"member-P{i+1:02}.save" for i in range(len(CROWD))]
+ALDER, BRIAR, CEDAR, DOGWOOD, *_ = FILES
 MONDAY = 1_699_833_600_000  # Of the week with this clock.
 ENTRIES = 32
-MATERIALS = ("ore", "ingot", "log", "plank", "herb", "leather", "cloth")
+HOUR = 3_600_000
+FORBIDDEN = ("NOT_LEADER", "INSUFFICIENT_ROLE", "CANNOT_KICK_LEADER", "OFFICER_CANNOT_KICK", "WRONG_GUILD", "NOT_IN_THIS_GUILD")
+ABSENT = ("GUILD_NOT_FOUND", "REQUEST_NOT_FOUND", "TARGET_NOT_IN_GUILD", "PROJECT_NOT_ACTIVE")
 
 
 # ------------------------------------------------------------- the file
@@ -161,6 +166,9 @@ def writes(save, *names):
 
 # ------------------------------------------------------------ a browser
 
+denied = set()  # The codes of all refused forms.
+
+
 def look(client, path="/guild", reply=None, notice=None):
     html = expect(reply or client.request(path), 200).decode()
     view = party.named.Page(html)
@@ -200,6 +208,7 @@ def press(client, path, action, notice, /, **chosen):
 
 def deny(client, action, form, status, code):
     expect(client.request("/play/guild-"+action, form), status, code)
+    denied.add(code)
 
 
 def facts(client):
@@ -281,7 +290,7 @@ def founding(app):
             for query, found in (("", True), ("iron <", True), ("O", True), ("Iron %", False), ("steel", False)):
                 reply = b.request("/play/guild-search", fields(b, look(b), "search", query=query))
                 require(("[IO]" in look(b, reply=reply).html) == found, "search")
-            expect(b.request("/play/guild-join", fields(b, look(b), "request", guild=1)), 400, "RECRUITMENT_CLOSED")
+            deny(b, "join", fields(b, look(b), "request", guild=1), 400, "RECRUITMENT_CLOSED")
         with writes(save, HALL):
             press(b, "/guild", "request", "Request Sent", guild=1)
         with guard(save):
@@ -487,6 +496,148 @@ def rerolls(app):
                 require(look(live.login(A, last), "/guild/contracts").html.count("+0 Renown") == 1, "after a restart")
 
 
+def edges(app):
+    """What is exactly enough, and what one action completes."""
+    with root(group() | {ALDER: hero(A, turns=49_999), BRIAR: hero(B, turns=50_000)}) as save, party.server(app, save) as live:
+        a, b = live.login(A, 2), live.login(B, 2)
+        new = dict(name="Exact", tag="EX", text="")
+        with guard(save):
+            deny(a, "create", fields(a, look(a), "create", **new), 400, "INSUFFICIENT_TURNS")
+        with writes(save, BRIAR):
+            press(b, "/guild", "create", "Guild created · Spent 50,000 turns", **new)
+        require(turns(b) == 0 and facts(b)["level"] == 1, "the whole bank")
+    # The treasury has room for one turn, and a contract needs one more victory.
+    goals = [[0, 2000, 500, 5000, 50, 1999, 0], [5, 10_000, 500, 5000, 50, 0, 0], [6, 500_000, 500, 5000, 50, 0, 0]]
+    with root(group(hall(treasury=214_999, week=MONDAY, contracts=goals))) as save:
+        with party.server(app, save) as live:
+            a, b, c = (live.login(name, 2) for name in NAMES)
+            for _ in range(2):
+                with writes(save, BRIAR):
+                    require(play(b, "gather", node=0, turns=60) == 34, "the whole tax")
+                require(facts(a)["treasury"] == 215_000 and "Contributed 1 turns" in look(a, "/guild/members").html, "one turn fits")
+            with writes(save, CEDAR):
+                require(play(c, "fight", mob=1) == 50, "a fight without tax")
+            require(look(a, "/guild/contracts").html.count("<span>Complete</span>") == 1, "a contract by one victory")
+            last = facts(a), ranked(a)
+            require(last[0]["treasury"] == 220_000 and last[1] == [[("[IO] Iron Oath", n, 3)] for n in (3, 50, 3)],
+                    "rewards above the limit of the treasury")
+        with guard(save), party.server(app, save, ("party",)) as live:
+            a = live.login(A, 2)
+            require((facts(a), ranked(a)) == last, "after a restart")
+
+
+def bonuses(app):
+    """What a guild buys and builds helps its active members, and not a moment longer."""
+    given = ((50_000, 200, 200), (50_000, 200, 200), (50_000, 200, 97), (0, 150, 0))
+    project = dict(key=2, started=NOW, turns=150_000, goods=[0, 0, 0, 750, 497, 0, 0],
+                   shares=[[i+1, spent, 0, 0, 0, planks, herbs, 0, 0] for i, (spent, planks, herbs) in enumerate(given)])
+    first = group(hall(level=25, treasury=575_000, tax=0, names=CROWD, project=project), names=CROWD)
+    outer, base = player(first[DOGWOOD])
+    first[DOGWOOD] = outer + patch(base, {44: 3})
+    # Somebody in town who has to pay for the way out, with ore for sixty ingots.
+    traveller = hunter(B, 0, turns=64_800, character_xp=40_000, points=24)
+    traveller.base[42] = 120
+    first[BRIAR] = traveller.encode()
+    with root(first) as save, party.server(app, save, ("party",), CROWD) as live:
+        a, d = live.login(A, 2), live.login("Dogwood", 2)
+        with writes(save, HALL):
+            press(a, "/guild/upgrades", "upgrade", "XP Boost (Tier 25) activated for 2h", kind=0, tier=25)
+        with writes(save, DOGWOOD):
+            view = press(d, "/guild/projects", "materials", "Contributed 3 herb", item=3, amount=3)
+        require("Completed Projects" in view.html and "Scout Network · Done" in look(a, "/guild/projects").html, "the last herb")
+        last = contents(save)
+
+    def trial(records, late=0):
+        """What the traveller learns from these ingots and pays for the way."""
+        with (root(records) as save, replaced.object(party, "NOW", NOW+late),
+              party.server(app, save, ("party",), CROWD) as live):
+            b = live.login(B, 100)
+            play(b, "craft", recipe=0, quantity=60)
+            learned = int(player(contents(save)[BRIAR])[1].split()[23]) - 40_000
+            return learned, play(b, "travel", destination=1)
+
+    # Eight active members learn 12% more, and the scouts shorten a way by a tenth.
+    require(trial(first) == (144, 50) and [trial(last, late) for late in (0, 2*HOUR-1, 2*HOUR, 48*HOUR-1, 48*HOUR)] ==
+            [(161, 45), (161, 45), (144, 45), (144, 45), (144, 50)], "two hours and two days")
+
+
+REFUSED = """
+Alder create name=Another tag=AN text= ALREADY_IN_GUILD
+Fern join guild=9 GUILD_NOT_FOUND
+Fern join guild=4 GUILD_FULL
+Fern request guild=1 NOT_INVITE_ONLY
+Fern request guild=2 LEVEL_TOO_LOW
+Fern request guild=3 REQUEST_ALREADY_SENT
+Fern leave guild=0 NOT_IN_GUILD
+Fern turns project=0 amount=1 NOT_IN_THIS_GUILD
+Gorse join guild=1 GUILD_MEMBER_LEVEL
+Alder accept target=6 REQUEST_NOT_FOUND
+Alder kick target=1 SELF_KICK
+Alder kick target=5 TARGET_NOT_IN_GUILD
+Briar kick target=1 CANNOT_KICK_LEADER
+Briar kick target=3 OFFICER_CANNOT_KICK
+Alder promote target=2 ALREADY_OFFICER
+Briar promote target=4 NOT_LEADER
+Alder demote target=4 NOT_OFFICER
+Alder transfer target=5 TARGET_NOT_IN_GUILD
+Dogwood reject target=6 INSUFFICIENT_ROLE
+Alder settings guild=2 mode=0 tax=5 minimum=0 text= WRONG_GUILD
+Alder settings guild=1 mode=0 tax=21 minimum=0 text= INVALID_TAX_RATE
+Alder disband guild=2 WRONG_GUILD
+Alder upgrade kind=5 tier=1 INVALID_UPGRADE
+Alder upgrade kind=0 tier=25 GUILD_LEVEL_TOO_LOW
+Alder start project=10 INVALID_PROJECT
+Alder start project=1 PROJECT_ALREADY_ACTIVE
+Elder start project=3 PREREQUISITES_NOT_MET
+Hazel start project=0 PROJECT_ALREADY_COMPLETED
+Alder turns project=1 amount=1 PROJECT_NOT_ACTIVE
+Alder turns project=0 amount=1 TURN_GOAL_COMPLETE
+Alder materials project=0 item=1 amount=1 CATEGORY_COMPLETE
+Alder materials project=0 item=2 amount=1 INVALID_MATERIAL
+Alder materials project=0 item=7 amount=1 MATERIAL_CAP_EXCEEDED
+Alder choose path=4 INVALID_SPECIALIZATION
+Alder respec path=1 NO_SPECIALIZATION
+Elder choose path=1 SPECIALIZATION_LOCKED
+Hazel choose path=2 SPECIALIZATION_EXISTS
+Hazel respec path=1 SAME_SPECIALIZATION
+"""
+
+
+def refusals(app):
+    """Forms that no page offers, for four guilds and two players without one."""
+    names = (*CROWD, *(f"Rowan{letter}" for letter in "abcdefghij"))
+    project = dict(key=0, started=NOW, turns=150_000, goods=[1000, 399, 0, 0, 0, 0, 0],
+                   shares=[[i+1, 30_000, 200, ingots, 0, 0, 0, 0, 0] for i, ingots in enumerate((200, 199, 0, 0, 0))])
+    state = hall(level=10, names=names, project=project)
+    one = state["guilds"][0]
+    state["guilds"] += [one | dict(id=2, name="Second", tag="SE", leader=5, mode=1, minimum=50, level=1, project=None),
+                        one | dict(id=3, name="Third", tag="TH", leader=8, mode=1, path=1, project=None, built=[[0, NOW, NOW]]),
+                        one | dict(id=4, name="Fourth", tag="FO", leader=9, level=1, project=None)]
+    roles = [(1, 3), (1, 2), (1, 2), (1, 1), (2, 3), (0, 0), (0, 0), (3, 3), (4, 3), *[(4, 1)]*9]
+    state["seats"] = [[guild, role, *([NOW, NOW] if guild else [0, 0]), 0, 0, 0, 0, 0] for guild, role in roles]
+    # Fern still waits for an answer, and Dogwood has joined another guild since.
+    state.update(last=4, requests=[[3, 6, 0, NOW], [3, 4, 0, NOW]])
+    levels = [9 if name == "Gorse" else 20 for name in names]
+    with root(group(state, levels, names)) as save, party.server(app, save, ("party",), names) as live:
+        clients = {name: live.login(name, 2) for name in (*CROWD[:2], *CROWD[3:])}
+
+        def refuse(name, action, code, /, rev=1, **values):
+            client = clients[name]
+            paid = action in ("create", "turns", "materials")
+            form = [("csrf", client.csrf), ("player", name), ("rev", client.rev if paid else rev), *values.items()]
+            deny(client, action, form, 403 if code in FORBIDDEN else 404 if code in ABSENT else 400, code)
+
+        with guard(save):
+            for line in REFUSED.strip().splitlines():
+                name, action, *values, code = line.split()
+                refuse(name, action, code, **dict(value.split("=") for value in values))
+        # The only refusal with an effect. It closes the request.
+        with writes(save, HALL):
+            refuse("Hazel", "accept", "APPLICANT_IN_GUILD", target=4)
+        with guard(save):
+            refuse("Hazel", "reject", "REQUEST_NOT_FOUND", rev=2, target=4)
+
+
 def full_campaign(app):
     """A campaign that can hold no more acts first writes the guild file. A stop
     between both writes changes nothing that anybody sees."""
@@ -662,10 +813,15 @@ def run(app):
     money(app)
     spending(app)
     rerolls(app)
+    edges(app)
+    bonuses(app)
+    refusals(app)
     full_campaign(app)
     races(app)
     conflicts(app)
     pairs = parted(app)
+    texts = (Path(__file__).parents[1] / "app/src/guild_page.rt").read_text(encoding="utf-8")
+    require(set(re.findall(r'^    \("([A-Z_]+)", \d{3}, "', texts, re.M)) <= denied, "every refusal of a guild")
     bad = list(damaged())
     digest = sha256()
     for index, records in enumerate(bad):
@@ -676,7 +832,7 @@ def run(app):
                 party.refused(app, save, ("party",))
         except Exception:
             raise SystemExit(f"guild_restart damaged root {index+1}") from None
-    return dict(campaigns=7, damaged=len(bad), parted=pairs, conflicts=3, races=1, lostReplies=1,
+    return dict(campaigns=10, refusals=len(denied), damaged=len(bad), parted=pairs, conflicts=3, races=1, lostReplies=1,
                 damaged_sha256=digest.hexdigest(), http=True)
 
 
