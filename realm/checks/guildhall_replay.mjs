@@ -2,6 +2,10 @@
 // Whole histories of a group: the same acts through the pinned services and the
 // native state, with every guild, seat, request and new log line after each act.
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {fileURLToPath} from 'node:url';
+import {revision} from '../../inventory/pinned.mjs';
 import {replay} from './guild-reference.mjs';
 
 const HISTORIES = 40, ACTS = 400, DAY = 86400000;
@@ -12,6 +16,16 @@ const goods = ['ore', 'ingot', 'log', 'plank', 'herb', 'leather', 'cloth'];
 const names = ['Iron Oath', 'iron oath', 'Dawn', 'DAWN', 'Moon Guard', 'Ab', 'Long'.repeat(8), 'Long'.repeat(8) + '!'];
 const tags = ['IO', 'DAWN', 'MG', 'X', 'ABCDE', 'LONG'];
 const texts = ['', 'We march at dawn.', 'x'.repeat(200), 'x'.repeat(201)];
+
+/// The names of all materials, consumables, weapons and named pieces of the original.
+function items() {
+  const at = process.argv.indexOf('--game');
+  const game = at > 0 ? process.argv[at + 1] : fileURLToPath(new URL('../../game/', import.meta.url));
+  const source = execFileSync('git', ['-C', game, 'show', revision + ':packages/database/prisma/seed-data/items.ts'],
+    {timeout:10000, maxBuffer:1 << 24});
+  assert.equal(createHash('sha256').update(source).digest('hex'), '1acabc968c8c4ca7fdad80b22a12c32fe106dcc286a0dfce9755b5d20bdf5444');
+  return [...source.toString().matchAll(/\b(?:IDS\.[\w.]+, |name: )(['"])(.*?)\1/g)].map(found => found[2]);
+}
 
 // Which act comes next. Independent of the draws of the game.
 function dice(seed) {
@@ -230,6 +244,13 @@ async function corpus(f, record) {
     for (const [name, rows] of [['levels', db.rows('guild').map(g => g.level)], ['projects', db.rows('guildProject')
       .filter(p => p.status === 'completed').map(() => 1)]]) totals[name] = Math.max(totals[name] ?? 0, name === 'levels' ? Math.max(0, ...rows) : rows.length);
   }
+  const all = Object.values(constants.GUILD_MATERIAL_CATEGORIES).flat(), known = items();
+  assert.ok(all.every(name => known.includes(name)) && known.length > 200, 'items ' + known.length);
+  for (const name of new Set([...known, ...all.flatMap(x => [x.toLowerCase(), x + ' ', x.slice(1)]), 'ore', ''])) {
+    const kind = goods.indexOf(constants.getCategoryForTemplate(name));
+    record('KIND', [name], kind < 0 ? 'none' : kind);
+    totals[kind < 0 ? 'other items' : 'materials'] = (totals[kind < 0 ? 'other items' : 'materials'] ?? 0) + 1;
+  }
   return totals;
 }
 
@@ -246,8 +267,8 @@ await replay({
       alter('otherSentence', /joined the guild/, 'left the guild'),
     ];
   },
-  frozen:['185435113d2bffd997eafee0d8d25235afc9092131f475d1afcc65a0a544f3e5',
-    'd0a07ed872bf8aedac209d58494a2b48ccaa69d1cbbd04c481b638e0ac4e9093'],
+  frozen:['fd6c1ba8669abeaf595ab12e56344a9c758790dd6d0aacf9036205f518f874dd',
+    'bf48b5a64116665ef6b0d347f2d7842c296e7dd71568278c7d0e9647ac12442d'],
   observed:'Pinned guild services, one act after another, with every table after each act.',
   supplied:'In-memory tables with the original defaults, the clock, draws of the native generator, the turn bank, materials and the caches.',
 });

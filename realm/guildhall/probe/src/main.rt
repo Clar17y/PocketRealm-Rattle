@@ -1,6 +1,7 @@
 //! Replays the history of a group. NEW starts one, and every other line is one
 //! act. The answer is the refusal code and the whole state. After every act
-//! the state is also rebuilt from a guild file and the members' saves.
+//! the state is also rebuilt from a guild file and the members' saves. KIND
+//! asks which kind of project material an item is.
 #![dialect(Rust)]
 
 use guildhall::ledger::{Entry, Journal, Stored};
@@ -143,6 +144,7 @@ fn command(group: &mut Group, line: &str) -> Answer<String> {
             *group = Group::new(word(players)?, word(seed)?);
             Ok("NEW".to_string())
         }
+        ["KIND", item] => Ok(words::category(item).map_or("none".to_string(), |kind| kind.to_string())),
         [player, level, turns, at, verb, rest @ ..] => {
             let (player, at, act) = (word(player)?, wide(at)?, act(verb, rest)?);
             if player == 0 || player as usize > group.journals.len() { return Err(BAD); }
