@@ -81,7 +81,7 @@ class Encounters(unittest.TestCase):
         self.assertEqual(rules["rows"], sum(rules["validByVerb"].values()) + rules["refused"])
         self.assertEqual(rules["rows"], sum(rules["provenance"].values()))
         rounds = read("bossfight_replay", check.HERE)
-        self.assertEqual((rounds["actionsExecuted"], len(rounds["counts"])), (50, 53))
+        self.assertEqual((rounds["actionsExecuted"], len(rounds["counts"])), (50, 67))
         self.assertTrue(all(rounds["counts"].values()))
         fights = read("boss_restart", check.HERE)
         # Eight party sizes share one story.
@@ -138,8 +138,10 @@ class Encounters(unittest.TestCase):
         changed = [{key: self.build[key]+1} for key in (
             "added_faults", "added_witnesses", "binary_bytes", "native_targets", "native_tests", "app_tests", "source_count")]
         changed += [dict(verification=dict(full, **{key: full[key]+1})) for key in full]
+        changed += [dict(successful_builds=[dict(builds[0], **change), builds[1]])
+                    for change in (dict(revision="3"*40), dict(wall_s=1.6), dict(peak_kib=1))]
         changed += [dict(successful_builds=[builds[0], dict(builds[1], **change)])
-                    for change in (dict(revision="3"*40), dict(wall_s=1234.6), dict(peak_kib=1))]
+                    for change in (dict(revision="3"*40), dict(wall_s=1234.6))]
         for change in changed:
             with self.subTest(keys=list(change)), self.assertRaisesRegex(ValueError, "stale figure"):
                 observe(lines + figures, self.build | change)

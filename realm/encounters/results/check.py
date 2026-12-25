@@ -70,9 +70,9 @@ EXPECTED = {
     "encounter_replay": "87c7ea86a4c5cf0ab7dfd7129d2352d97008b3e5567c1a45893e737e2404afb9",
     "bossfight_replay": "ebe8c5792a4a0192af2327815cccce8390b167f47007e14d5e5830eb7d0951cf",
     "bossloot_replay": "0d48d9f6e4305ca996a03d83fd4a7b8f1657dba7df110691cae40da8496a102e",
-    "arrival_compare": "ff168579e591c7541ff2ab266de6a4502e0365299438b7780fae6667f4e0e65c",
-    "boss_restart": None,
-    "boss_stress": None,
+    "arrival_compare": "ecb46eef67e3745b20f3d124697dc605b37d1a958ed6d120cc4449c3e1a38d2f",
+    "boss_restart": "956f6fb55321d22554e9c481adbca7d94239783e9c0133e2fa96e514dded3c05",
+    "boss_stress": "989dccd7aa0c020141c9f8f228833790d6c35b1fb2f17c0f918aa71395396314",
 }
 
 
@@ -97,7 +97,7 @@ def coverage_table():
         f"{rounds['actionsExecuted']} template actions, {rounds['refusals']} refusals, {rounds['controls']} negative "
         "controls |",
         f"| [Rewards](bossloot_replay.json) | {loot['rows']:,} fights with {loot['members']:,} members, "
-        f"{loot['lessons']} recipes learned, {loot['refusals']} refusals, {len(loot['negativeControls'])} negative "
+        f"{loot['lessons']} recipes learned, {loot['refusals']} refusals, {len(loot['controls'])} negative "
         "controls |",
         f"| [Private parties](boss_restart.json) | {fights['parties']} parties, {fights['decisions']} saved decisions "
         f"with {fights['rounds']} rounds and {fights['wins']} victories |",
@@ -106,19 +106,29 @@ def coverage_table():
         f"| [Damaged files](boss_restart.json) | {sum(fights['refused'].values()):,} sets of files in "
         f"{len(fights['refused'])} groups, all refused |",
         f"| [Many at once](boss_stress.json) | {stress['storms']} storms of requests from {stress['fighters']} players "
-        f"and {stress['kills_between_files']} forced stops between two files |",
+        f"and at least {stress['kills_between_files']} forced stops between two files |",
         f"| [Earlier character path](arrival_compare.json) | {arrival['games']} games, {arrival['restarts']} restarts "
         f"and {arrival['snapshots']} saved snapshots |",
     ]
 
 
 def figures(build):
-    """Every number from the build record that the report states in a sentence."""
-    final, full = build["successful_builds"][-1], build["verification"]
+    """The recorded numbers that the report states in a sentence instead of a table."""
+    trial, final, full = *build["successful_builds"][-2:], build["verification"]
+    fights, stress = (read(name, HERE) for name in ("boss_restart", "boss_stress"))
+    first, tree = fights["first_fight"], "https://github.com/Clar17y/PocketRealm-Rattle/tree/"
     return [
+        f"Together they needed {first['rounds']} rounds to bring down the Alpha Wolf, and {first['minutes']} minutes "
+        "passed between its arrival and the last blow.",
+        f"fought in every round and paid {first['turns']:,} turns",
+        f"{fights['interruptions']} times in all",
+        f"at least {stress['kills_between_files']} kills",
+        f"{sum(fights['refused'].values()):,} sets of damaged or mismatched files",
+        f"{('No', 'One', 'Two', 'Three', 'Four', 'Five')[fights['private']]} pairs of games differ only in",
         f"All {build['added_faults']} new deliberate faults were refused, {build['added_witnesses']} of them with",
-        f"Building the [game](https://github.com/Clar17y/PocketRealm-Rattle/tree/{final['revision']}) took "
-        f"{final['wall_s']:,.2f} seconds with the existing compiler and cache and reached {final['peak_kib']:,} KiB.",
+        f"Building the [game]({tree}{trial['revision']}) and its tests took {trial['wall_s']:,.2f} seconds with the "
+        f"existing compiler and cache and reached {trial['peak_kib']:,} KiB.",
+        f"Building the [measured revision]({tree}{final['revision']}) took {final['wall_s']:,.2f} seconds",
         f"All {build['native_tests']} tests across {build['native_targets']} targets passed, "
         f"including {build['app_tests']} application tests.",
         f"the {build['binary_bytes']:,}-byte binary",
