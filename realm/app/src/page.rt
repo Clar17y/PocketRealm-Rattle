@@ -34,6 +34,8 @@ pub fn finish(out: &mut String) {
     out.push_str(r#"</main><footer class="wrap">PocketRealm <span>✦</span> Rattle edition · Local game</footer></body></html>"#);
 }
 
+pub const COMBAT: [&str; 3] = ["Melee", "Ranged", "Magic"];
+
 /// Links to the neighbours of one page of a longer list.
 pub fn pager(out: &mut String, base: &str, page: u32, pages: u32) {
     if pages < 2 { return; }
@@ -2837,7 +2839,7 @@ Your HP {} → {} · Stamina {} → {} · Mana {} → {}</p>
 
 fn hunt_rewards(out: &mut String, paid: &[u32; 3], character: u32) {
     out.push_str(r#"<div class="notice">"#);
-    for (i, skill) in ["Melee", "Ranged", "Magic"].iter().enumerate() {
+    for (i, skill) in COMBAT.iter().enumerate() {
         if paid[i] > 0 {
             let _ = write!(out, "+{} {} XP · ", amount(paid[i] as u64), skill);
         }
@@ -3346,7 +3348,7 @@ pub fn error(code: &str, path: &str) -> String {
         "ENCOUNTER_ENDED" => "This fight is already over.",
         "SITE_DECAYED" => "This site has expired. No opponents remain. Visit Sites to choose another.",
         "INVALID_TIER" => "Choose a tier unlocked in this area.",
-        "CAMPAIGN_LIMIT" => "This action would exceed the campaign’s save limit.",
+        "CAMPAIGN_LIMIT" => r#"Your save file is full. Abandon some <a href="/sites">sites</a> to make room, then try again. Sites where every opponent has left make room by themselves."#,
         "INVALID_MOB" => "Choose a creature from the local bestiary.",
         "INVALID_ZONE" => "Choose a destination from your current location.",
         "ZONE_NOT_DISCOVERED" | "NO_CONNECTION" => r#"Choose a known path on the <a href="/map">world map</a>."#,

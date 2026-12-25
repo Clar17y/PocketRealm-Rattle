@@ -376,6 +376,15 @@ impl Ledger {
         };
         match result {
             Err(code) if !matches!(code, "SAVE_CONFLICT" | "SAVE_UNCONFIRMED") => {
+                // Whoever runs the game can see the reason, once for each delay.
+                if now.saturating_sub(self.held) >= MINUTE {
+                    eprintln!("A world boss waits. {}", code);
+                    for (i, bytes) in files.members.iter().enumerate() {
+                        if bytes.len() > localsave::MAX_PAYLOAD_LEN / 10 * 9 {
+                            eprintln!("The save of {} is almost full.", files.group.name(i as u32 + 1).unwrap_or_default());
+                        }
+                    }
+                }
                 self.held = now.saturating_add(MINUTE);
                 Ok(Vec::new())
             }

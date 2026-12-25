@@ -209,6 +209,21 @@ pub fn abandon(g: &mut Game, id: u32) -> Outcome<()> {
     Ok(())
 }
 
+/// Give up sites that every opponent has left and spots with nothing to
+/// gather. The original deletes them as soon as somebody looks at them.
+pub fn clear(g: &mut Game, now: u64) {
+    if let Some(w) = &mut g.world {
+        w.sites.retain(|s| !sitegate::world_plan(&s.slots, s.status, s.at, now).is_ok_and(|p| p.live == 0));
+        w.spots.retain(|s| field::available_one(s.node, s.at, now) != Ok(0));
+    }
+    if let Some(j) = &mut g.journey {
+        let known = j.sites.len();
+        j.sites.retain(|d| !sitegate::plan(&d.site, d.status, d.at, now).is_ok_and(|p| p.live == 0));
+        j.nodes.retain(|s| field::available_one(s.node, s.at, now) != Ok(0));
+        if j.sites.len() < known && g.room.is_none() { g.room = Some(crate::site::Rooms { recipes:0, last:None }); }
+    }
+}
+
 // A paid trip from Forest Edge can meet the same creatures as a local hunt.
 // Keep their counters together, including when the player later returns.
 fn entry(g: &mut Game, id: u32) -> Outcome<&mut hunt::Entry> {

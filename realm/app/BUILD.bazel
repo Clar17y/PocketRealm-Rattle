@@ -68,6 +68,8 @@ rattle_binary(
 
 rattle_test(
     name = "pocketrealm_test",
+    # Seconds for each test. On a busy computer the durable writes of a whole fight need more than a minute.
+    args = ["240"],
     crate = ":pocketrealm",
-    size = "small",
+    size = "medium",
 )

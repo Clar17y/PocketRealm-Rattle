@@ -677,6 +677,8 @@ impl Game {
         crate::quest_store::settle(self, &mut next, &receipt, time)?;
         if next.version == self.version { next.purchases = self.purchases; }
         crate::honors::settle(self, &mut next, &receipt, time)?;
+        // Whoever saves the result refuses it if it is still too long.
+        if next.encode().len() > localsave::MAX_PAYLOAD_LEN { world::clear(&mut next, time); }
         Ok((next, receipt))
     }
 

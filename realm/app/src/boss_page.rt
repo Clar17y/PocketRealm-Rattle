@@ -109,7 +109,7 @@ fn rewards(out: &mut String, mob: u32, s: &Spoils) {
         let key = boss_log::TROPHIES[i];
         prize(out, goods::icon(key), &goods::label(key), s.trophies);
     }
-    let _ = write!(out, "</ul><p>+{} {} XP", amount(s.xp as u64), ["Melee", "Ranged", "Magic"][s.skill as usize]);
+    let _ = write!(out, "</ul><p>+{} {} XP", amount(s.xp as u64), page::COMBAT[s.skill as usize]);
     if s.level != 0 { let _ = write!(out, " (Level up! Lv.{})", s.level); }
     out.push_str("</p>");
     if let Some(piece) = relics::piece(s.recipe) {
@@ -162,7 +162,7 @@ impl View<'_> {
             }
             let next = f.deadline();
             if held {
-                out.push_str(r#"<p class="wear-alert">The next round is delayed. The game will try again soon.</p>"#);
+                out.push_str(r#"<p class="wear-alert">The next round is delayed, usually because a fighter’s save file is full. The game tries again every minute. Abandoning old <a href="/sites">sites</a> makes room.</p>"#);
             } else if now < next {
                 let at = api::iso(next);
                 let minutes = (next - now).div_ceil(60_000);
@@ -524,7 +524,7 @@ mod tests {
         let due = show(&s, 1, "/bosses", NOW + 15 * MINUTE).unwrap();
         assert!(due.contains("Round 0 — In Progress") && due.contains("is due now"));
         let held = render(&group(), &s, 1, &game("Hazel"), "/bosses", NOW + 15 * MINUTE, None, true).unwrap();
-        assert!(held.contains("The next round is delayed. The game will try again soon.") && !held.contains("is due now"));
+        assert!(held.contains("The next round is delayed, usually because a fighter’s save file is full.") && !held.contains("is due now"));
     }
 
     #[test]
