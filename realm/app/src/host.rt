@@ -455,10 +455,11 @@ impl Party {
             }
             0 => self.jobs(save, time).and_then(|_| {
                 if matches!(path, "/do/report" | "/do/decisions") { return self.triage(save, path == "/do/report", &mut form, time, now); }
-                if decides { self.decide(save, path, &mut form, time, now) }
-                else if req.post { self.search(&mut form, time, now) }
-                else { self.look(save, path, time, now) }
-            }.map(|html| (200, html))),
+                let html = if decides { self.decide(save, path, &mut form, time, now) }
+                    else if req.post { self.search(&mut form, time, now) }
+                    else { self.look(save, path, time, now) };
+                html.map(|html| (200, html))
+            }),
             2 => Err("STALE_FORM"),
             _ => Err("HOST_REQUIRED"),
         };
@@ -643,7 +644,8 @@ mod tests {
             }
             let g = t.change(entry(1, Deed::Undo(1), at + 5)).unwrap();
             assert_eq!(g.version, changed.version + 1);
-            let same = Game { version:old.version, ..g.clone() };
+            let mut same = g.clone();
+            same.version = old.version;
             assert_eq!(same.encode(), members[0], "{:?}", deed);
             assert_eq!(t.office.state.seats[0].champion, 0);
             assert_eq!(t.change(entry(1, Deed::Undo(2), at + 5)).err(), Some("NOTHING_TO_TAKE_BACK"));

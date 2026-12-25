@@ -22,13 +22,13 @@ impl Copies {
     /// the game goes on, says so in its terminal and tries again in an hour.
     pub fn run(&mut self, store: &Store, now: u64) {
         if now < self.next { return; }
-        let date = &timestamp(now)[..10];
-        let made = store.copy(date, KEPT);
+        let date = timestamp(now)[..10].to_string();
+        let made = store.copy(&date, KEPT);
         self.next = match made { Ok(_) => (now / DAY + 1) * DAY, Err(_) => now + HOUR };
         if let Err(why) = made {
             let _ = terminal::tell(&mut io::stderr(), format!("The copy of the save folder was not made. {}", why));
         }
-        self.last = Some(made.map(|_| date.to_string()));
+        self.last = Some(made.map(|_| date));
     }
 }
 

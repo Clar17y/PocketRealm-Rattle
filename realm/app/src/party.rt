@@ -286,7 +286,7 @@ impl Party {
         Ok(characters::scoped(report_page::mine(&self.office.state.reports, actor, time, &notice), Some(name)))
     }
 
-    fn member(&mut self, save: &Store, actor: u32, path: &str, fields: Option<&str>,
+    pub fn member(&mut self, save: &Store, actor: u32, path: &str, fields: Option<&str>,
         time: u64, now: u64) -> Outcome<String> {
         self.jobs(save, time)?;
         if path == "/leaderboard" || path.starts_with("/leaderboard/") {
