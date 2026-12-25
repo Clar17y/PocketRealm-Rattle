@@ -368,6 +368,11 @@ fn a_dissolved_guild_leaves_no_messages() {
     assert!(room.valid(2, T, T + 1));
     // The lost message can no longer vouch for its form.
     assert_eq!(room.send(1, 0, GUILD, 4, 1, 4, T + 1, String::from("a")), Err("STALE_FORM"));
+    // This change drops expired activity like every other one.
+    assert_eq!(room.activity(deed(ACHIEVEMENT, 2), ZONE, 1, T + 2), Ok(true));
+    let late = T + 2 + DAYS;
+    assert_eq!((room.dissolve(4, late), room.messages.len(), room.valid(2, T, late)), (Ok(()), 2, true));
+    assert_eq!((room.dissolve(4, late + 1), room.messages.len(), room.valid(2, T, late + 1)), (Ok(()), 1, true));
 }
 
 #[test]

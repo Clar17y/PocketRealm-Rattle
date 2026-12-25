@@ -470,12 +470,17 @@ impl Room {
         let id = advance(self.revision);
         if id == 0 { return Err("REVISION_LIMIT"); }
         self.messages.push(Message { id, channel, scope, at, body });
+        self.settle(id, at);
+        Ok(id)
+    }
+
+    // Every change drops what nobody can see any more.
+    fn settle(&mut self, revision: u32, at: u64) {
         if retire(self.messages.as_mut_slice(), at) {
             self.messages.retain(|r| r.id != 0);
         }
-        self.revision = id;
+        self.revision = revision;
         self.updated = at;
-        Ok(id)
     }
 
     /// A member's message. `zone` and `guild` are where the member is now,
@@ -575,8 +580,7 @@ impl Room {
         let next = advance(self.revision);
         if next == 0 { return Err("REVISION_LIMIT"); }
         self.messages.retain(|r| r.channel != GUILD || r.scope != guild);
-        self.revision = next;
-        self.updated = at;
+        self.settle(next, at);
         Ok(())
     }
 
