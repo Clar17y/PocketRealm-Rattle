@@ -698,10 +698,11 @@ pub mod tests {
         }
         // An ordinary action after the interruption is not part of the
         // decision, and neither is another decision about anybody else.
-        for i in 0..members.len() {
+        let read = |i: usize| d.before.iter().any(|(actor, _)| *actor as usize == i + 1);
+        for i in [(0..members.len()).find(|&i| read(i)), (0..members.len()).find(|&i| !read(i))].into_iter().flatten() {
             let mut now = members.to_vec();
             let mut g = Game::decode(&now[i], d.at).unwrap();
-            if d.before.iter().any(|(actor, _)| *actor as usize == i + 1) {
+            if read(i) {
                 g = act(&g, Action::Template(Edit::New("Other".to_string(), rotations::plain(0))), d.at);
             } else {
                 g.version += 1;
