@@ -168,10 +168,11 @@ pub fn pay(g: &mut Game, payout: u32) {
     g.badges = Some(r);
 }
 
-/// The goals that the payment of the last round unlocked.
-pub fn paid(g: &Game) -> Vec<&'static str> {
+/// The goals for gold that were unlocked since the wheel stopped in the last
+/// round. A payment that had to wait for room unlocks them later than that.
+pub fn fresh(g: &Game) -> Vec<&'static str> {
     let Some(r) = &g.badges else { return Vec::new() };
-    (0..COUNT).filter(|&id| badge_events::by_payment(id) && r.book.at[id as usize] == g.casino.stopped())
+    (0..COUNT).filter(|&id| badge_events::by_payment(id) && r.book.at[id as usize] >= g.casino.stopped())
         .filter_map(badges::definition).map(|d| d.title).collect()
 }
 

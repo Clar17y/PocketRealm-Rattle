@@ -536,8 +536,8 @@ pub mod tests {
             bad.badges.as_mut().unwrap().book.at[id] = at;
             assert!(Game::decode(&bad.encode(), stop).is_err(), "{}", id);
         }
-        let titles = crate::honors::paid(&done);
-        assert!(titles.len() == 2 && crate::honors::paid(&tracked).is_empty());
+        let titles = crate::honors::fresh(&done);
+        assert!(titles.len() == 2 && crate::honors::fresh(&tracked).is_empty());
         let html = casino_page::render(&done, &Hall::alone(&done, stop), stop, None).unwrap();
         assert!(html.contains(&format!("Achievement unlocked · <a href=\"/achievements/casino\">{}</a>", titles.join(" · "))));
         // The very next action can claim it, once.
@@ -548,9 +548,12 @@ pub mod tests {
         // A loss checks nothing, whatever the purse holds. The next exchange does.
         let quiet = act(&g, Action::Track, last);
         let lost = paid(&act(&quiet, alone(&quiet, (1, 10), 7), last), stop).unwrap();
-        assert!(lost.field.gold > 100_000 && crate::honors::paid(&lost).is_empty());
+        assert!(lost.field.gold > 100_000 && crate::honors::fresh(&lost).is_empty());
         assert_eq!(unlocked(&lost), [last, 0, 0]);
-        assert_eq!(unlocked(&act(&lost, Action::Exchange(1), stop + 1)), [last, stop + 1, 0]);
+        let later = act(&lost, Action::Exchange(1), stop + 1);
+        assert_eq!((unlocked(&later), crate::honors::fresh(&later).len()), ([last, stop + 1, 0], 1));
+        // The next round has nothing to do with it.
+        assert!(crate::honors::fresh(&act(&later, alone(&later, (1, 10), 7), stop + 5_000)).is_empty());
     }
 
     #[test]

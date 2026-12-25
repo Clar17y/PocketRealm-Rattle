@@ -194,7 +194,7 @@ pub fn render(g: &Game, hall: &Hall, now: u64, receipt: Option<&Receipt>) -> Out
             let staked = casino_log::stakes(&mine.bets);
             if won != 0 { let _ = write!(out, "<p><strong>{}You staked {} and get {} gold.</strong></p>", if won >= BIG { "Big win! " } else { "" }, amount(staked), amount(won)); }
             else { let _ = write!(out, "<p>You staked {} gold and won nothing.</p>", amount(staked)); }
-            let goals = crate::honors::paid(g);
+            let goals = crate::honors::fresh(g);
             if !goals.is_empty() { let _ = write!(out, r#"<p>Achievement unlocked · <a href="/achievements/casino">{}</a></p>"#, goals.join(" · ")); }
         }
     }
