@@ -120,7 +120,9 @@ impl Circle {
         // Only a pending birth can resume, and any existing member must
         // still be byte-identical to that character's expected birth.
         if preparing {
-            for kind in Shared::ALL { if store.read_shared(kind)?.is_some() { return Err(BAD_SAVE); } }
+            for kind in Shared::ALL {
+                if store.read_shared(kind)?.is_some() { return Err(BAD_SAVE); }
+            }
         }
         let present = store.characters()?;
         let keys: Vec<String> = (1..=circle.members.len() as u32).map(member_key).collect();

@@ -1,0 +1,30 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌/◌
+use Rattle.digest.crate.given as given
+from Rattle.digest.specs use chain, to_bytes
+use Rattle.digest.specs as specs
+from native.List use length
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub absorb {𝓁} : given.absorb-given {𝓁, _}
+absorb = record {
+  loop-rest = λ now. specs.absorb (length now.rest.now / 64) now.state now.rest.now
+    ≡ specs.absorb (length now.args.message.now / 64) now.args.state now.args.message.now;
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub masked {𝓁} : given.masked-given {𝓁, _}
+masked = record {
+  loop-byte = λ now. now.out ++ specs.masked now.mask now.byte-iterator
+    ≡ specs.masked now.mask now.block.now;
+}
+
+abbrev pub pbkdf2 {𝓁} : given.pbkdf2-given {𝓁, _}
+pbkdf2 = record {
+  loop-more = λ now. chain now.more now.args.password.now (to_bytes now.last) (to_bytes now.sum)
+    ≡ specs.pbkdf2 now.args.password.now now.args.salt.now now.args.count;
+  loop-more-measure = λ now. now.more;
+}

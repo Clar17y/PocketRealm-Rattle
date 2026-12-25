@@ -337,6 +337,112 @@ WORLD_CONTROLS = {
         "shift-window-back": ("window", "mine - 13", "mine - 14", "start"),
         "off-by-one-viewer": ("window", "mine <= 13", "mine <= 14", "returns-then-mine-le14-clause-start"),
     }),
+    "digest": (("pbkdf2", "while more > 0", "while 0 < more"), {
+        "wrong-rotation": ("big_sigma0", "rotr(x, 13)", "rotr(x, 12)", "exact"),
+        "rotate-for-shift": ("small_sigma0", "(x >> 3)", "rotr(x, 3)", "exact"),
+        "wrong-choice": ("round", "(!e & g)", "(e & g)", "exact"),
+        "forget-oldest-word": ("next", ".wrapping_add(w16)", "", "exact"),
+        "repeat-schedule-word": ("slide", "next(w[15], w[10], w[2], w[1])", "next(w[14], w[10], w[2], w[1])", "exact"),
+        "wrong-round-constant": ("compress", "0x428a2f98", "0x428a2f99", "exact"),
+        "forget-earlier-blocks": ("compress", "add(state, v)", "v", "exact"),
+        "low-byte-first": ("bytes", "a.to_be_bytes()", "a.to_le_bytes()", "exact"),
+        "skip-outer-hash": ("mac", "resume_digest(key.outer, resume(key.inner, 64, message))",
+                            "resume(key.inner, 64, message)", "exact"),
+        "sum-for-xor": ("mix", "a ^ i", "a.wrapping_add(i)", "exact"),
+    }),
+    "accounts": (("asks", "rarity >= threshold", "threshold <= rarity"), {
+        "nine-units": ("judge", "length < 10", "length < 9", "exact accepted"),
+        "refuse-one-hundred": ("judge", "length > 100", "length >= 100", "exact accepted"),
+        "skip-common-list": ("judge", "{ COMMON }", "{ 0 }", "exact accepted"),
+        "astral-counts-once": ("weight", "else { 2 }", "else { 1 }", "exact"),
+        "every-try-restarts": ("attempt", "if before > 0 { window.since } else { now }", "now", "start"),
+        "forget-earlier-tries": ("attempt", "before.saturating_add(1)", "1", "count"),
+        "one-try-less": ("admit", "next.count <= limit.most", "next.count < limit.most", "verdict"),
+        "window-too-long": ("recent", "< span", "<= span", "exact over"),
+        "lock-at-six": ("locked", ">= 5", ">= 6", "exact"),
+        "right-guess-opens-lock": ("entry", "else if locked { LOCKED }", "else if locked && !matching { LOCKED }", "exact opened"),
+        "free-wrong-password": ("entry", "{ COUNTED }", "{ REFUSED }", "exact"),
+        "one-byte-is-enough": ("same", "rest & (", "rest | (", "exact"),
+        "reuse-code": ("redeem", "ticket.unused && !accepted", "ticket.unused", "spent"),
+        "wrong-try-spends-code": ("redeem", "ticket.unused && !accepted", "false", "kept"),
+        "late-code": ("redeem", "<= 3_600_000", "<= 3_600_001", "exact"),
+        "ignore-idle-time": ("active", "now - used < 86_400_000 && ", "", "exact"),
+        "session-without-end": ("active", " && now - issued < 2_592_000_000", "", "exact"),
+        "any-step": ("within", " && value % step == 0", "", "exact"),
+        "explore-past-limit": ("allowed", "100, 2500, 10", "100, 2510, 10", "exact"),
+        "wrong-forge-default": ("initial", "10 => 3", "10 => 2", "exact"),
+        "off-still-asks": ("asks", "threshold > 0 && ", "", "exact"),
+        "quarter-is-hurt": ("hurt", "< maximum", "<= maximum", "exact"),
+        "rest-rounds-down": ("needed", "turns.ceil()", "turns.floor()", "exact"),
+        "rest-past-the-bank": ("offer", ".min(available)", "", "exact affordable"),
+        "share-of-mana": ("quick_rest", "needed(mana.missing, 100,", "needed(mana.missing, percent,", "exact"),
+    }),
+    "casino": (("waits", "held != number", "number != held"), {
+        "refuse-last-turn": ("price", "turns < amount as u64", "turns <= amount as u64", "exact"),
+        "pass-gold-limit": ("price", "> LIMIT as u64", "> LIMIT as u64 + 1", "exact fits"),
+        "keep-bought-gold": ("exchange", "gold + amount", "gold", "bought"),
+        "forget-bought-peak": ("exchange", "peak: peak.max(gold)", "peak", "highest"),
+        "bet-while-spinning": ("phase", "elapsed < 50_000", "elapsed <= 50_000", "exact"),
+        "stake-above-limit": ("reason", "1001", "1000", "exact accepted"),
+        "reuse-round-number": ("opens", " && number < u32::MAX", "", "exact numbered"),
+        "skip-result-display": ("opens", "65_000", "60_000", "exact"),
+        "bet-before-payment": ("waits", "60_000", "65_000", "exact"),
+        "free-bet": ("admit", "gold: gate.balance", "gold", "debit"),
+        "thirteenth-bet": ("admit", "if held == 0 { 0 } else { count }", "0", "reason"),
+        "keep-old-clock": ("admit", "if fresh { 0 } else { elapsed }", "elapsed", "returns-then-reason-ne0-clause-reason"),
+        "join-finished-round": ("admit", "if fresh { number + 1 } else { number }", "number", "next"),
+        "early-result": ("reveal", "60_000", "50_000", "silent"),
+        "skip-one-payment": ("winnings", "pays(*first, n) + winnings(rest, n)", "winnings(rest, n)", "exact"),
+        "early-payment": ("settle", "60_000", "50_000",
+                          "returns-then-gold-clause-silent returns-then-gold-clause-state silent state"),
+        "ignore-twelfth-bet": ("settle", "min(BETS)", "min(BETS - 1)", "returns-then-gold-clause-payout payout"),
+        "cut-payment": ("settle", "payout, gold, peak };\n    }\n", "payout, gold: LIMIT, peak };\n    }\n", "returns-then-gold-clause-waiting"),
+        "lose-payment": ("settle", "gold + payout;", "gold;", "paid"),
+        "peak-after-loss": ("settle", "if payout == 0 { peak } else { peak.max(gold) }", "peak.max(gold)", "unchanged"),
+        "keep-201-numbers": ("remember", "RESULTS - 1", "RESULTS", "loop-r-init"),
+        "oldest-bet-first": ("newest", "            newest(round, n, rest, out);\n            out.push((round, n, first.0, first.1));", "            out.push((round, n, first.0, first.1));\n            newest(round, n, rest, out);", "exact"),
+        "keep-62-bets": ("archive", "PAST - mine.len()", "PAST", "loop-p-init"),
+        "accept-short-history": ("history", "results.len() == ", "results.len() <= ", "exact"),
+        "accept-foreign-word": ("agrees", " && word == current", "", "returns-then-held-number-2-clause-exact"),
+        "check-wrong-round": ("agrees", "back - 1", "back", "exact"),
+        "larger-number-first": ("before", "a.0 < b.0", "a.0 > b.0", "exact ties"),
+        "list-zero": ("ahead", "m != 0 && ", "", "exact"),
+        "half-bar": ("bar", "925", "462", "exact"),
+    }),
+    "vex": (("suits", "kind == WAYFARER", "WAYFARER == kind"), {
+        "overcharge-fangstone": ("gold", "4 => 1500", "4 => 3500", "price"),
+        "discount-upgrade": ("trophies", "1 => 6", "1 => 5", "count"),
+        "wrong-trophy": ("trophy", "offer % 2", "offer % 3", "alternate"),
+        "temper-tier-three-twice": ("suits", "tier >= 4", "tier >= 3", "rule"),
+        "temper-backpack": ("suits", "2 => durability > 0 && ", "2 => ", "rule durable"),
+        "fangstone-on-robes": ("suits", "kind <= 34", "kind <= 36", "rule"),
+        "temper-again": ("taken", "2 | 3 => tempered", "2 | 3 => false", "rule"),
+        "replace-spent-stone": ("taken", "stone > 0", "stone == 1", "rule"),
+        "offer-done-piece": ("blocked", "else if fresh == 0 { 4 }", "else if fresh == 0 { 0 }", "order open"),
+        "refuse-exact-gold": ("blocked", "purse < gold(offer)", "purse <= gold(offer)", "order"),
+        "use-stashed-piece": ("target", "choice == STOWED { 5 }", "choice == STOWED { 0 }", "order usable"),
+        "accept-any-piece": ("target", "!suitable { 6 }", "!suitable { 0 }", "order usable"),
+        "ignore-full-backpack": ("refusal", "offer == 0 && free == 0", "offer == 1 && free == 0",
+                                 "returns-then-free-eq0-clause-order order room"),
+        "trophies-on-credit": ("refusal", "held < trophies(offer)", "held < trophies(offer) - 1", "order payable"),
+        "free-trade": ("debit", "purse - price", "purse", "exact"),
+        "weaker-temper": ("reinforced", "fp(1) / fp(5)", "fp(1) / fp(6)", "exact"),
+        "temper-lowers": ("tempered", "maximum.max(reinforced(durability))", "reinforced(durability)", "exact kept"),
+        "sell-upgraded-shield": ("soulbound", " || kind == SPIRITBOUND", "", "shields"),
+        "demand-upgrade-level": ("worn_as", "{ WAYFARER }", "{ kind }", "upgraded"),
+        "stronger-spiritstone": ("stone", "health: 4 }", "health: 5 }", "stats bound"),
+        "mark-next-template": ("set", "kind <= 36", "kind <= 37", "untouched"),
+        "stone-hides-template": ("split", "(code - MARK, true)", "(code, true)", "code template"),
+        "keep-rerolled-stone": ("reworked", "{ 2 }", "{ 1 }", "rule"),
+        "free-stone-slot": ("reworked", "{ 2 }", "{ 0 }", "rule counted"),
+        "undercount-gold": ("prices", "2500 * b", "2400 * b", "gold"),
+        "undercount-fangs": ("fangs", "2 * c", "1 * c", "exact"),
+        "undercount-essences": ("essences", "6 * b", "5 * b", "exact"),
+        "five-trophies-each": ("earned", "4 * wins", "5 * wins", "rule"),
+        "early-boss-stats": ("page", "stats: wins >= 3", "stats: wins >= 2", "stats"),
+        "late-rotation": ("page", "rotation: wins >= 5", "rotation: wins > 5", "rotation"),
+        "show-next-round": ("shown", "round <= survived", "round <= survived.saturating_add(1)", "rule"),
+    }),
     "encounters": (("renew", "turns >= 200", "200 <= turns"), {
         "first-round-too-soon": ("deadline", "now + 900_000", "now + 300_000", "exact"),
         "shorter-gap": ("deadline", "now + 300_000", "now + 299_999", "exact"),
@@ -464,9 +570,9 @@ WORLD_CONTROLS = {
         "award-incomplete": ("bonus_status", "!complete", "complete", "priority payable"),
         "reuse-replacement": ("reroll_status", "else if used", "else if !used", "priority permitted"),
     }),
-    "forge": (("eligible", "kind <= 136", "136 >= kind"), {
-        "omit-buckler": ("eligible", "kind <= 136", "kind < 136", "catalogue"),
-        "accept-unreleased": ("eligible", "kind >= 139", "kind >= 137", "catalogue"),
+    "forge": (("eligible", "kind <= 143", "143 >= kind"), {
+        "omit-largest-pack": ("eligible", "kind <= 143", "kind < 143", "catalogue"),
+        "forge-awards": ("eligible", "kind <= 143", "kind <= 144", "catalogue byte"),
         "different-grade": ("matches", "|| rarity != other_rarity", "", "equal_rank"),
         "upgrade-armor-only": ("same", "(position == 1)", "(position != 1)", "rule"),
         "reroll-any-copy": ("same", "{ kind == other }", "{ true }", "rule identical"),
@@ -603,6 +709,11 @@ WORLD_CONTROLS = {
         "exclude-instance": ("sum", ".saturating_add(bonus)", "", "applied"),
         "percent-as-tenths": ("critical", "fp(bonus) / fp(100)", "fp(bonus) / fp(10)", "exact"),
         "drop-crafted-hp": ("expanded_health", " + bonus", "", "exact"),
+        "shield-in-old-fight": ("later", "vex::soulbound(code % 256) || ", "", "shields"),
+        "stone-in-old-fight": ("later", " || vex::split(code).1", "", "stones"),
+        "stone-without-health": ("with_stone", "b.health.saturating_add(s.health)", "b.health", "protection"),
+        "stone-doubles-accuracy": ("with_stone", "b.accuracy.saturating_add(s.accuracy)",
+                                   "b.accuracy.saturating_add(s.accuracy).saturating_add(s.accuracy)", "weapon"),
         "forget-gear-hp": ("health", " + bonus", "", "exact"),
     }),
     "upkeep": (("turns", "tier == 0", "0 == tier"), {
@@ -688,7 +799,7 @@ def check_world():
         faults = {name: rule[:3] for name, rule in changes.items()}
 
         def expected(name):
-            goals = [field if field.startswith("returns-") else "returns-clause-" + field
+            goals = [field if field.startswith(("returns-", "loop-")) else "returns-clause-" + field
                      for field in changes[name][3].split()]
             if name == "prioritize-collected":
                 return goals, ["returns-clause-pending"]
@@ -710,6 +821,8 @@ def check_world():
                 return goals, ["returns-clause-allowed"]
             if name == "underprice-epic":
                 return goals, ["returns-clause-intact"]
+            if name == "nine-units":
+                return goals, ["returns-clause-accepted"]
             if name == "local-event-everywhere":
                 return goals, goals[:2]
             no_example = {"boss-takes-no-place", "event-beside-boss", "third-in-zone", "boss-in-full-zone", "find-without-limits",
@@ -736,7 +849,16 @@ def check_world():
                           "percent-as-tenths", "light-prefixed", "unmitigated-venom", "venom-physical",
                           "discard-top-durability", "missing-evasion", "missing-common-floor", "include-cutoff", "wrong-total",
                           "mini-reward", "mini-health", "wrong-scale", "wrong-weight", "lost-quantity-word",
-                          "forget-level", "wrong-channel", "ignore-curse", "underpay-cache", "exclude-top-grade"}
+                          "shield-in-old-fight", "weaker-temper",
+                          "forget-level", "wrong-channel", "ignore-curse", "underpay-cache", "exclude-top-grade",
+                          "one-byte-is-enough", "astral-counts-once", "refuse-one-hundred", "free-wrong-password",
+                          "share-of-mana", "rest-rounds-down",
+                          "rotate-for-shift", "wrong-choice", "forget-oldest-word", "repeat-schedule-word",
+                          "wrong-round-constant", "forget-earlier-blocks", "low-byte-first", "skip-outer-hash",
+                          "sum-for-xor",
+                          "refuse-last-turn", "skip-one-payment", "early-payment", "ignore-twelfth-bet",
+                          "cut-payment", "lose-payment", "peak-after-loss", "keep-201-numbers", "oldest-bet-first",
+                          "keep-62-bets", "accept-short-history", "accept-foreign-word", "check-wrong-round", "list-zero"}
             return goals, [] if name in no_example else goals
 
         verify("realm/" + target, target, faults, alternate, expected)

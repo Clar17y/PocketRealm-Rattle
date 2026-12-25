@@ -489,7 +489,7 @@ const refusalRequests = [
   [ALPHA, 300, 300, 1, 1, 65, ...Array(65).fill(memberTail).flat()].join('\t'),
   withField(0, 0), withField(0, 107),
   [ALPHA, 0, 0, 1, 1, 1, ...memberTail].join('\t'), withField(1, 301),
-  withField(3, 0), withField(33, 0), withField(29, 1029),
+  withField(3, 0), withField(33, 0), withField(29, 1038),
   withField(30, poolBits(NaN)), withField(31, poolBits(NaN)),
   withField(30, poolBits(Infinity)), withField(31, poolBits(-Infinity)),
   withField(30, poolBits(-1)), withField(31, poolBits(-0.5)),

@@ -622,11 +622,14 @@ mod tests {
         let deferred = &full.bag.pending[0].items;
         assert_eq!((deferred.len(),deferred[0].code,deferred[1].code), (2,15,9));
         assert!(Game::decode(&full.encode(), NOW).is_ok());
+        let report = |g: &Game| crate::page::render(g, "/encounter", NOW, None).unwrap();
+        assert!(report(&full).contains("didn’t fit"));
 
         g.journey.as_mut().unwrap().gear[0] = 0;
         let (room, _) = g.change(9, Action::Fight(2), NOW).unwrap();
         assert_eq!((carried(&room, 9),room.bag.stored[8],room.bag.older[8]), (1,3,0));
         assert!(room.bag.pending.is_empty());
+        assert!(report(&room).contains("Loot rolled") && !report(&room).contains("didn’t fit"));
         assert!(Game::decode(&room.encode(), NOW).is_ok());
         g.hunt.as_mut().unwrap().stock[0] = field::MAX_STOCK;
         let before = g.encode();

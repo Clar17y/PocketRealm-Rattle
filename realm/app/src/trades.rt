@@ -1,0 +1,535 @@
+//! PR30 keeps what a character bought from Vex: how often it took each offer,
+//! and which of its pieces carry his work. The shields he made have their own
+//! serials from the start, so their history is with the other deliveries.
+use crate::boss_log::TROPHIES;
+use crate::deliveries::Shields;
+use crate::gear::Item;
+use crate::state::{BAD_SAVE, Game, Outcome, as_u32, number};
+use crate::{cargo, gear, production, rack, smithy};
+use std::fmt::Write;
+
+/// One piece that Vex tempered or set a stone in. An upgraded shield keeps it.
+#[derive(Clone, Copy)]
+struct Mark {
+    id: u32,
+    tempered: bool,
+    stone: u32,
+}
+
+#[derive(Clone)]
+pub struct Ledger {
+    pub bought: [u32; 6],
+    marks: Vec<Mark>,
+}
+
+/// The offer, the chosen piece as it was, and what the character has now.
+#[derive(Clone, Copy)]
+pub struct Trade {
+    pub offer: u32,
+    pub before: Option<Item>,
+    pub after: Item,
+}
+
+impl Ledger {
+    pub fn new() -> Self { Self { bought:[0; 6], marks:Vec::new() } }
+    pub fn any(&self) -> bool { self.bought != [0; 6] }
+
+    /// Every trade had its own revision.
+    pub fn changes(&self) -> u64 { self.bought.iter().map(|&n| n as u64).sum() }
+
+    fn position(&self, id: u32) -> Result<usize, usize> {
+        self.marks.binary_search_by_key(&id, |m| m.id)
+    }
+
+    fn find(&self, id: u32) -> Mark {
+        self.position(id).map_or(Mark { id, tempered:false, stone:0 }, |i| self.marks[i])
+    }
+
+    fn keep(&mut self, mark: Mark) {
+        match self.position(mark.id) {
+            Ok(i) => self.marks[i] = mark,
+            Err(i) => self.marks.insert(i, mark),
+        }
+    }
+
+    pub fn marked(&self, id: u32) -> bool { self.position(id).is_ok() }
+
+    pub fn taken(&self, offer: u32, id: u32) -> bool {
+        let m = self.find(id);
+        vex::taken(offer, m.tempered, m.stone)
+    }
+
+    /// The stone's stats still work. A reroll wipes them for good.
+    pub fn stoned(&self, id: u32) -> bool { self.find(id).stone == vex::ACTIVE }
+
+    /// The highest maximum durability this piece can have, given its limit
+    /// without Vex.
+    pub fn limit(&self, id: u32, kind: u32, ordinary: u32) -> u32 {
+        if self.find(id).tempered { vex::temper(kind, ordinary).unwrap_or(ordinary) } else { ordinary }
+    }
+
+    pub fn rerolled(&mut self, id: u32) {
+        if let Ok(i) = self.position(id) { self.marks[i].stone = vex::reworked(true, self.marks[i].stone); }
+    }
+
+    /// Reports only know the kind of a piece with a working stone.
+    pub fn sold_stone(&self, kind: u32) -> bool {
+        (4..6).any(|offer| vex::fits(offer, kind) && self.bought[offer as usize] != 0)
+    }
+
+    pub fn encode(&self, shields: &Shields, text: &mut String) {
+        if !self.any() { return; }
+        text.push_str("PR30");
+        for n in self.bought { let _ = write!(text, " {}", n); }
+        shields.encode(text);
+        let _ = write!(text, " {}", self.marks.len());
+        for m in &self.marks { let _ = write!(text, " {} {}", m.id, m.tempered as u32 + 2 * m.stone); }
+        text.push(' ');
+    }
+
+    pub fn decode(fields: &mut std::str::Split<'_, char>) -> Outcome<(Self, Shields)> {
+        let mut word = || number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE);
+        let mut out = Self::new();
+        for n in &mut out.bought { *n = as_u32(word()?)?; }
+        if !out.any() { return Err(BAD_SAVE); }
+        let shields = Shields::decode(&mut word, out.bought[0], out.bought[1])?;
+        for _ in 0..word()? {
+            let mark = Mark { id:as_u32(word()?)?, tempered:false, stone:0 };
+            let flags = as_u32(word()?)?;
+            if out.marks.last().is_some_and(|m| m.id >= mark.id) || !(1..=5).contains(&flags) { return Err(BAD_SAVE); }
+            out.marks.push(Mark { tempered:flags % 2 == 1, stone:flags / 2, ..mark });
+        }
+        Ok((out, shields))
+    }
+}
+
+pub fn validate(g: &Game, time: u64) -> Outcome<()> {
+    let list = &g.trades;
+    if !list.any() { return Ok(()); }
+    let born = g.origin.as_ref().ok_or(BAD_SAVE)?.created;
+    g.deliveries.shields.validate(g, born, time)?;
+    // Low tier, high tier, Fangstone and Spiritstone. An upgraded shield can
+    // still carry the cheaper tempering of the old one.
+    let mut worked = [0u32; 4];
+    for m in &list.marks {
+        let kind = gear::lookup(g, m.id).map_err(|_| BAD_SAVE)?.kind;
+        if m.tempered {
+            if vex::fits(2, kind) { worked[0] += 1; }
+            else if !vex::fits(3, kind) { return Err(BAD_SAVE); }
+            else if kind != vex::SPIRITBOUND { worked[1] += 1; }
+        }
+        if m.stone != 0 {
+            let i = if vex::fits(4, kind) { 2 } else if vex::fits(5, kind) { 3 } else { return Err(BAD_SAVE) };
+            worked[i] += 1;
+            // Only a reroll wipes a stone, and it leaves the piece forged.
+            if m.stone != vex::ACTIVE && g.forge.get(m.id).is_none() { return Err(BAD_SAVE); }
+        }
+    }
+    let tempered = list.marks.iter().filter(|m| m.tempered).count() as u64;
+    if worked.iter().zip(&list.bought[2..]).any(|(n, bought)| n > bought)
+        || tempered > list.bought[2] as u64 + list.bought[3] as u64 { return Err(BAD_SAVE); }
+    Ok(())
+}
+
+/// A piece takes Vex's work with it when it goes.
+pub fn settle(g: &mut Game, time: u64) {
+    if !g.trades.any() { return; }
+    g.deliveries.shields.settle(&g.rack, g.version, time);
+    let mut marks = std::mem::take(&mut g.trades.marks);
+    marks.retain(|m| gear::lookup(g, m.id).is_ok());
+    g.trades.marks = marks;
+}
+
+pub fn trophy(offer: u32) -> u32 { TROPHIES[vex::trophy(offer) as usize] }
+
+/// All trophies of this kind, also those in the stash.
+pub fn owned(g: &Game, key: u32) -> u32 {
+    production::index(key).map_or(0, |i| {
+        let row = &g.production.stock[i];
+        row.carried.saturating_add(row.stored)
+    })
+}
+
+/// The pieces this offer works on, also those it has already worked on. Kit
+/// pieces and world drops are only counted, so equal copies are listed once.
+pub fn targets(g: &Game, offer: u32) -> Outcome<Vec<Item>> {
+    let mut list: Vec<Item> = Vec::new();
+    for choice in smithy::choices(g)? {
+        let p = choice.piece;
+        if choice.stored || !vex::fits(offer, p.kind) { continue; }
+        let same = |q: &Item| !rack::numbered(q.id) && !p.worn && !q.worn && !g.trades.marked(p.id) && !g.trades.marked(q.id)
+            && (q.kind, q.rarity, q.maximum, q.current) == (p.kind, p.rarity, p.maximum, p.current);
+        if rack::numbered(p.id) || !list.iter().any(same) { list.push(p); }
+    }
+    Ok(list)
+}
+
+/// The key is zero without a chosen piece. Everything here happens on a copy
+/// of the game, so a refusal leaves no trace.
+pub fn apply(g: &mut Game, offer: u32, key: u32, now: u64) -> Outcome<Trade> {
+    if offer >= vex::COUNT { return Err("INVALID_EXCHANGE"); }
+    let target = smithy::lookup(g, key).ok();
+    let choice = match &target {
+        _ if key == 0 => vex::ABSENT,
+        None => vex::UNKNOWN,
+        Some(c) if c.stored => vex::STOWED,
+        Some(_) => vex::CARRIED,
+    };
+    let suitable = target.is_some_and(|c| vex::fits(offer, c.piece.kind));
+    let free = cargo::capacity(g, now).available;
+    let i = production::index(trophy(offer)).ok_or("INVALID_STATE")?;
+    let (gold, stock) = vex::buy(offer, free, choice, suitable, g.trades.taken(offer, key), g.field.gold, g.production.stock[i])?;
+    g.field.gold = gold;
+    g.production.stock[i] = stock;
+    let bought = &mut g.trades.bought[offer as usize];
+    *bought = bought.checked_add(1).ok_or("CAMPAIGN_LIMIT")?;
+    if offer == 0 {
+        let id = rack::shield(&mut g.rack)?;
+        g.deliveries.shields.issue(id, g.version, now);
+        return Ok(Trade { offer, before:None, after:gear::lookup(g, id)? });
+    }
+    let before = target.ok_or("INVALID_STATE")?;
+    // A counted drop needs a number of its own before it can differ.
+    let id = smithy::numbered(g, &before)?;
+    let mut mark = Mark { id, ..g.trades.find(id) };
+    let id = match offer {
+        1 => {
+            let new = rack::raise(&mut g.rack, id, before.piece.rarity)?;
+            g.forge.remove(id);
+            g.deliveries.shields.raise(new, g.version, now);
+            g.trades.marks.retain(|m| m.id != id);
+            mark.id = new;
+            new
+        }
+        2 | 3 => {
+            let maximum = vex::temper(before.piece.kind, before.piece.maximum).ok_or("INVALID_STATE")?;
+            gear::restore(g, id, maximum)?;
+            mark.tempered = true;
+            id
+        }
+        _ => {
+            mark.stone = vex::ACTIVE;
+            id
+        }
+    };
+    if mark.tempered || mark.stone != 0 { g.trades.keep(mark); }
+    Ok(Trade { offer, before:Some(before.piece), after:gear::lookup(g, id)? })
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use crate::boss_log::tests::{act, hunter};
+    use crate::boss_log::{BOSSES, Effect, Prize};
+    use crate::state::{Action, Receipt};
+    use crate::{goods, world};
+
+    const NOW: u64 = 1_700_000_000_000;
+    const ROBES: u32 = 36;
+
+    // Gold, levels and the party's decisions to pay a prize are supplied. The
+    // walks, the places in the fights and every trade are ordinary actions.
+    pub fn trader(wins: [u32; 2]) -> (Game, u64) {
+        let (mut g, mut at) = hunter("Hazel", NOW);
+        let mut mark = 1000;
+        for (i, &count) in wins.iter().enumerate() {
+            for n in 0..count as usize {
+                at += 3_600_000;
+                g = act(&g, Action::Boss(mark, Effect::Join), at);
+                let recipe = [[33, 34], [35, 36]][i].get(n).copied().unwrap_or(0);
+                let prize = Prize { items:Vec::new(), trophies:4, xp:250, recipe };
+                g = act(&g, Action::Boss(mark + 1, Effect::Win(BOSSES[i], prize)), at);
+                mark += 2;
+            }
+        }
+        g = walk(&g, 0, &mut at);
+        g.field.gold = 100_000;
+        // Every level comes with an attribute point.
+        let level = field::level(g.field.character_xp);
+        if level < 8 {
+            g.field.character_xp = progression::threshold(8);
+            g.field.attributes += 8 - level;
+        }
+        (g, at)
+    }
+
+    fn walk(g: &Game, zone: u32, at: &mut u64) -> Game {
+        let mut g = g.clone();
+        for _ in 0..200 {
+            *at += 3_600_000;
+            let here = world::zone(&g);
+            if g.hero.recovery != 0 { g = act(&g, Action::Rest(3, 0), *at); }
+            else if here == zone { return g; }
+            else { g = act(&g, Action::Travel(if here > zone { here - 1 } else { here + 1 }), *at); }
+        }
+        panic!("lost on the way to zone {zone}");
+    }
+
+    fn trade(g: &Game, offer: u32, key: u32, at: u64) -> (Game, Trade) {
+        let next = act(g, Action::Trade(offer, key), at);
+        assert_eq!((next.version, next.field.gold), (g.version + 1, g.field.gold - vex::gold(offer)));
+        assert_eq!(owned(&next, trophy(offer)) + vex::trophies(offer), owned(g, trophy(offer)));
+        match g.change(g.version, Action::Trade(offer, key), at) {
+            Ok((_, Receipt::Traded(t))) => (next, t),
+            _ => panic!("no trade"),
+        }
+    }
+
+    fn refused(g: &Game, offer: u32, key: u32, at: u64, code: &str) {
+        assert_eq!(g.change(g.version, Action::Trade(offer, key), at).err(), Some(code), "offer {offer} on {key}");
+    }
+
+    // Neighbouring seeds would all start with nearly the same draw.
+    fn seeds() -> impl Iterator<Item = u32> { (0..60u32).map(|n| n.wrapping_mul(2_654_435_761)) }
+
+    fn condition(p: &Item) -> (u32, u32, u32, u32, u32, bool) {
+        (p.kind, p.rarity, p.code, p.current, p.maximum, p.worn)
+    }
+
+    #[test]
+    fn a_shield_keeps_its_serial_its_place_and_its_one_tempering() {
+        let (g, at) = trader([2, 2]);
+        assert!(!String::from_utf8(g.encode()).unwrap().contains("PR30"));
+        let (own, t) = trade(&g, 0, 0, at);
+        let id = t.after.id;
+        assert!(t.before.is_none() && own.encode().starts_with(b"PR30 1 0 0 0 0 0 2 "));
+        assert_eq!(condition(&t.after), (vex::WAYFARER, 1, 0, 10_000, 100, false));
+        assert_eq!(cargo::capacity(&own, at).available + 1, cargo::capacity(&g, at).available);
+        let (own, t) = trade(&own, 2, id, at);
+        assert_eq!(condition(&t.after), (vex::WAYFARER, 1, 0, 12_000, 120, false));
+        // Only the mark explains a maximum above the template's.
+        let text = String::from_utf8(own.encode()).unwrap();
+        let marks = format!(" 1 {} 1 PR28 ", id);
+        assert!(text.contains(&marks) && Game::decode(text.replacen(&marks, " 0 PR28 ", 1).as_bytes(), at).is_err());
+        let own = act(&own, Action::Equip(id), at);
+        assert_eq!(own.hero.health_bonus, 8);
+        let (own, t) = trade(&own, 1, id, at);
+        let new = t.after.id;
+        assert_eq!(condition(&t.after), (vex::SPIRITBOUND, 1, 0, 14_000, 140, true));
+        assert_eq!((new, rack::serial(new), own.hero.health_bonus), (id + 5, rack::serial(id), 12));
+        // The old tempering still counts, although the new tier never had one.
+        refused(&own, 3, new, at, "AUGMENT_ALREADY_APPLIED");
+        refused(&own, 1, new, at, "INVALID_TARGET");
+        refused(&own, 1, id, at, "NOT_FOUND");
+        // Nothing takes it off below level 16, but it then needs that level.
+        let bare = act(&own, Action::Remove(102), at);
+        assert_eq!(bare.change(bare.version, Action::Equip(new), at).err(), Some("INSUFFICIENT_LEVEL"));
+        assert_eq!(bare.change(bare.version, Action::SellGear(new), at).err(), Some("ITEM_SOULBOUND"));
+        let gone = act(&bare, Action::Discard(new + 18, 1, false), at);
+        assert!(gone.trades.marks.is_empty() && gone.deliveries.retired(1) == 1 && gone.deliveries.any());
+        // Another shield is another serial.
+        let (g, at) = trader([1, 0]);
+        let (_, t) = trade(&g, 0, 0, at);
+        assert_eq!(rack::serial(t.after.id), 2);
+    }
+
+    #[test]
+    fn a_refused_trade_names_its_first_problem() {
+        let (g, at) = trader([2, 2]);
+        for offer in [6, u32::MAX] { refused(&g, offer, 0, at, "INVALID_EXCHANGE"); }
+        let buckler = g.rack.items[0].id;
+        for offer in 1..6 {
+            refused(&g, offer, 0, at, "TARGET_REQUIRED");
+            for key in [77, 1_000_000_077, goods::piece(ROBES, 3), u32::MAX] { refused(&g, offer, key, at, "NOT_FOUND"); }
+        }
+        for offer in [1, 3, 4, 5] { refused(&g, offer, buckler, at, "INVALID_TARGET"); }
+        let mut poor = g.clone();
+        for (gold, enough) in [(749, false), (750, true)] {
+            poor.field.gold = gold;
+            assert_eq!(poor.change(poor.version, Action::Trade(0, 0), at).is_ok(), enough);
+        }
+        refused(&poor, 2, buckler, at, "INSUFFICIENT_GOLD");
+        // Trophies in the stash count too, and the first problem is the gold.
+        let i = production::index(TROPHIES[0]).unwrap();
+        for (carried, stored, enough) in [(3, 0, false), (0, 3, false), (0, 4, true), (1, 3, true)] {
+            let mut some = g.clone();
+            some.production.stock[i].carried = carried;
+            some.production.stock[i].stored = stored;
+            let reply = some.change(some.version, Action::Trade(0, 0), at);
+            assert_eq!(reply.is_ok(), enough);
+            if !enough { assert_eq!(reply.err(), Some("INSUFFICIENT_ITEMS")); }
+            some.field.gold = 0;
+            refused(&some, 0, 0, at, "INSUFFICIENT_GOLD");
+        }
+        // Paying the last trophy would free a slot, but the check comes first.
+        let mut full = g.clone();
+        let free = cargo::capacity(&full, at).available as usize;
+        for row in full.production.stock.iter_mut().filter(|row| row.carried == 0).take(free) { row.carried = 1; }
+        full.field.gold = 0;
+        assert_eq!(cargo::capacity(&full, at).available, 0);
+        refused(&full, 0, 0, at, "BACKPACK_FULL");
+        full.field.gold = 100_000;
+        full.production.stock[i].carried = 4;
+        refused(&full, 0, 0, at, "BACKPACK_FULL");
+        assert!(full.change(full.version, Action::Trade(2, buckler), at).is_ok());
+        let (own, t) = trade(&g, 0, 0, at);
+        assert_eq!(own.change(g.version, Action::Trade(0, 0), at).err(), Some("STALE_FORM"));
+        // Vex asks nobody to recover first.
+        let mut down = g.clone();
+        down.hero.hp = 0;
+        down.hero.recovery = 125;
+        assert!(down.change(down.version, Action::Trade(2, buckler), at).is_ok_and(|(next, _)| next.hero.recovery == 125));
+        let stowed = act(&own, Action::Move(true, t.after.id + 18, 1), at);
+        refused(&stowed, 1, t.after.id, at, "ITEM_STASHED");
+        assert!(targets(&stowed, 1).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_counted_drop_gets_a_number_and_a_stone_only_once() {
+        let (mut g, at) = trader([0, 3]);
+        let key = goods::piece(ROBES, 3);
+        for _ in 0..3 { cargo::credit(&mut g, key, 1).unwrap(); }
+        // The copies are one choice, and wearing them needs level 16.
+        assert_eq!(targets(&g, 3).unwrap().len(), 1);
+        // Two equal crafts have numbers, so they are two choices.
+        let mut twins = g.clone();
+        for _ in 0..2 { rack::crafted(&mut twins.rack, smith::roll(ROBES, 45, 16, 0, false, 7).unwrap()).unwrap(); }
+        assert_eq!(targets(&twins, 3).unwrap().len(), 3);
+        let (g, t) = trade(&g, 3, key, at);
+        let id = t.after.id;
+        assert_eq!(condition(&t.after), (ROBES, 3, 0, 16_800, 168, false));
+        assert_eq!(cargo::carried(&g, key), 2);
+        let (g, t) = trade(&g, 5, id, at);
+        assert_eq!((t.after.id, t.after.maximum), (id, 168));
+        assert!(g.trades.stoned(id) && g.trades.taken(3, id) && g.trades.taken(5, id));
+        for offer in [3, 5] {
+            refused(&g, offer, id, at, "AUGMENT_ALREADY_APPLIED");
+            let list = targets(&g, offer).unwrap();
+            assert_eq!(list.iter().map(|p| g.trades.taken(offer, p.id)).collect::<Vec<bool>>(), [true, false]);
+        }
+        // Without the mark the same piece would be a drop nobody could wear.
+        let text = String::from_utf8(g.encode()).unwrap();
+        let marks = format!(" 1 {} 3 ", id);
+        assert!(text.starts_with("PR30 0 0 0 1 0 1") && text.contains(&marks));
+        assert!(Game::decode(text.replacen(&marks, " 0 ", 1).as_bytes(), at).is_err());
+        // An upgrade keeps the stone. A reroll wipes it, and the slot stays used.
+        let mut seen = [false; 2];
+        for seed in seeds() {
+            let mut g = g.clone();
+            g.field.seed = seed;
+            let next = act(&g, Action::Forge(false, id, key), at);
+            let kept = gear::lookup(&next, id).is_ok_and(|p| p.rarity == 4);
+            seen[kept as usize] = true;
+            assert_eq!((next.trades.stoned(id), next.trades.marked(id)), (kept, kept));
+        }
+        assert_eq!(seen, [true; 2]);
+        let next = act(&g, Action::Forge(true, id, key), at);
+        assert!(!next.trades.stoned(id) && next.trades.taken(5, id) && next.trades.taken(3, id));
+        refused(&next, 5, id, at, "AUGMENT_ALREADY_APPLIED");
+        let last = act(&next, Action::Discard(id + 18, 1, false), at);
+        assert!(last.trades.marks.is_empty() && last.trades.bought == [0, 0, 0, 1, 0, 1]);
+    }
+
+    #[test]
+    fn a_tempered_kit_piece_wears_and_is_repaired_above_its_old_maximum() {
+        let (mut g, mut at) = trader([1, 0]);
+        g.journey.as_mut().unwrap().gear[15] = 2;
+        let (g, t) = trade(&g, 2, 16, at);
+        assert_eq!(condition(&t.after), (4, 1, 0, 10_800, 108, false));
+        assert_eq!(targets(&g, 2).unwrap().iter().filter(|p| p.kind == 4).count(), 2);
+        let mut g = walk(&act(&g, Action::Equip(16), at), 1, &mut at);
+        for _ in 0..40 {
+            at += 3_600_000;
+            if gear::lookup(&g, 16).unwrap().current < 10_800 { break; }
+            g = act(&g, if g.hero.recovery != 0 { Action::Rest(3, 0) } else { Action::Fight(1) }, at);
+        }
+        assert!(gear::lookup(&g, 16).unwrap().current < 10_800);
+        let next = act(&g, Action::Repair(16), at);
+        let p = gear::lookup(&next, 16).unwrap();
+        assert!((103..108).contains(&p.maximum) && p.current == p.maximum * 100 && next.trades.marked(16));
+        // Repairs can bring it back to a new piece's 90, or far below that.
+        let mut seen = Vec::new();
+        for seed in seeds() {
+            let mut g = g.clone();
+            g.field.seed = seed;
+            let row = g.gear.as_mut().unwrap().edits.iter_mut().find(|e| e.id == 16).unwrap();
+            row.maximum = 91;
+            row.current = 100;
+            seen.push(gear::lookup(&act(&g, Action::Repair(16), at), 16).unwrap().maximum);
+        }
+        for maximum in 86..=90 { assert!(seen.contains(&maximum), "no repair to {maximum}"); }
+        // Only the piece Vex worked on can have the higher maximum.
+        let text = String::from_utf8(g.encode()).unwrap();
+        for (old, new) in [(" 1 16 1 PR28 ", " 1 36 1 PR28 "), (" 1 16 1 PR28 ", " 0 PR28 ")] {
+            assert!(text.contains(old));
+            assert!(Game::decode(text.replacen(old, new, 1).as_bytes(), at).is_err());
+        }
+    }
+
+    // The boss teaches the recipe. The training and the other materials are supplied.
+    fn smith(wins: u32) -> (Game, Item, u64) {
+        let (mut g, at) = trader([wins, 0]);
+        for key in [100_000_248, 100_000_264] { g.production.stock[production::index(key).unwrap()].carried = 20; }
+        g.production.skills[2] = Some(field::Skill { xp:progression::threshold(20), points:19, window:0, reset_at:NOW });
+        let g = act(&g, Action::Craft(187, 1), at);
+        let blade = g.rack.items[1];
+        (g, blade, at)
+    }
+
+    #[test]
+    fn a_finished_fight_keeps_equipment_that_is_gone() {
+        // Two victories pay for this blade or for the trades, never for both.
+        let (poor, blade, at) = smith(2);
+        assert_eq!(owned(&poor, TROPHIES[0]), 2);
+        refused(&poor, 4, blade.id, at, "INSUFFICIENT_ITEMS");
+        let (g, blade, mut at) = smith(5);
+        let (g, _) = trade(&g, 4, blade.id, at);
+        let (g, t) = trade(&g, 0, 0, at);
+        let g = act(&act(&g, Action::Equip(blade.id), at), Action::Equip(t.after.id), at);
+        // A world boss meets the same equipment as an ordinary monster.
+        let fighter = bossfight::fighter(&g.stats, g.hero.melee, gear::mask(&g), &rack::worn(&g),
+            crate::discipline::form(&g), Vec::new()).unwrap();
+        assert_eq!(fighter.stats.cap, 100 + 5 * g.stats.vitality + g.hero.health_bonus);
+        assert!(g.hero.health_bonus >= vex::stone(blade.kind).health + 8);
+        let mut g = walk(&g, 1, &mut at);
+        at += 3_600_000;
+        g = act(&g, Action::Fight(1), at);
+        let worn = g.hunt.as_ref().unwrap().last.worn;
+        assert_eq!((worn[0], worn[1]), (vex::set(blade.code), vex::WAYFARER));
+        let plain = |code| outfit::awarded(0, &[code, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]).unwrap();
+        assert_eq!((plain(worn[0]).attack, plain(worn[0]).health), (plain(blade.code).attack + 2, plain(blade.code).health + 3));
+        // Everything goes, one after the other. The report of the fight stays.
+        for id in [blade.id, t.after.id] {
+            if g.hero.recovery != 0 { at += 3_600_000; g = act(&g, Action::Rest(3, 0), at); }
+            g = act(&g, Action::Remove(if id == blade.id { 101 } else { 102 }), at);
+            g = act(&g, Action::Discard(id + 18, 1, false), at);
+        }
+        assert!(g.trades.marks.is_empty() && g.hunt.as_ref().unwrap().last.worn == worn);
+        // Neither piece can come from anywhere but these two trades.
+        let text = String::from_utf8(g.encode()).unwrap();
+        assert!(text.starts_with("PR30 1 0 0 0 1 0 "));
+        for false_start in ["PR30 1 0 0 0 0 1 ", "PR30 1 0 0 1 0 0 ", "PR30 1 0 0 0 0 0 "] {
+            assert!(Game::decode(text.replacen("PR30 1 0 0 0 1 0 ", false_start, 1).as_bytes(), at).is_err());
+        }
+    }
+
+    #[test]
+    fn a_damaged_record_is_refused() {
+        let (g, at) = trader([3, 3]);
+        let (g, t) = trade(&g, 0, 0, at);
+        let (g, _) = trade(&g, 2, t.after.id, at);
+        let (g, t) = trade(&g, 1, t.after.id, at);
+        let text = String::from_utf8(g.encode()).unwrap();
+        let words: Vec<&str> = text.split(' ').collect();
+        let id = t.after.id.to_string();
+        assert_eq!(words[..8], ["PR30", "1", "1", "1", "0", "0", "0", "2"]);
+        assert_eq!((words[12], words[13], words[14], words[15], words[16], words[17]), ("0", "0", "1", id.as_str(), "1", "PR28"));
+        let refuse = |i: usize, value: &str| {
+            let mut copy = words.clone();
+            copy[i] = value;
+            assert!(Game::decode(copy.join(" ").as_bytes(), at).is_err(), "word {i} as {value}");
+        };
+        // Purchases without their shield, trophies, revision or victory.
+        for (i, value) in [(1, "0"), (1, "2"), (2, "0"), (2, "2"), (3, "0"), (3, "4"), (4, "3"), (5, "2"), (6, "4"),
+            (1, "4294967296"), (3, "01"), (7, "1"), (7, "3"), (8, "0"), (9, "0"), (10, "0"), (11, "0"), (12, "9"), (13, "9"),
+            (14, "0"), (14, "2"), (15, "1000000001"), (16, "0"), (16, "2"), (16, "3"), (16, "6"), (17, "PR29")] { refuse(i, value); }
+        let future = (at + 1).to_string();
+        for i in [9, 11] { refuse(i, &future); }
+        let version = (g.version + 1).to_string();
+        for i in [8, 10] { refuse(i, &version); }
+        // The raise came after the purchase, and each had its own revision.
+        let (first, second) = (words[8].to_string(), words[10].to_string());
+        refuse(8, &second);
+        refuse(10, &first);
+    }
+}

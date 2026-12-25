@@ -363,23 +363,23 @@ fn crafted_hunts_and_ambushes_preserve_pools_and_draws_at_the_higher_cap() {
     let mp = F::new(0.875);
     assert!(styled(staff_at(652, 653), 1, 0, 301, 350, levels, 0, 0).is_err());
     assert!(styled_ambush(staff_at(652, 653), 1, 0, 0, st, mp, levels, 0).is_err());
-    let hunt = crafted(staff_at(748, 748), 1, 0, 301, 350, levels, 1, 0).unwrap();
-    assert_eq!((hunt.hp, hunt.enemy, hunt.stamina, hunt.mana), (748, 0, 291, 350));
-    let (first, a, b) = crafted_ambush(staff_at(748, 748), 1, 0, 0, st, mp, levels, 0).unwrap();
-    assert_eq!((first.rounds, first.hp, first.seed), (1, 748, 2_670_642_822));
+    let hunt = crafted(staff_at(757, 757), 1, 0, 301, 350, levels, 1, 0).unwrap();
+    assert_eq!((hunt.hp, hunt.enemy, hunt.stamina, hunt.mana), (757, 0, 291, 350));
+    let (first, a, b) = crafted_ambush(staff_at(757, 757), 1, 0, 0, st, mp, levels, 0).unwrap();
+    assert_eq!((first.rounds, first.hp, first.seed), (1, 757, 2_670_642_822));
     assert!(a == F::new(0.25) && b == mp);
-    let (next, a, b) = crafted_ambush(staff_at(first.hp, 748), 1, 0, 0, a, b, levels, first.seed).unwrap();
+    let (next, a, b) = crafted_ambush(staff_at(first.hp, 757), 1, 0, 0, a, b, levels, first.seed).unwrap();
     assert_eq!((next.rounds, next.seed), (2, 2_210_837_584));
     assert_eq!(a.to_bits(), 0x402b_4ccc_cccc_cccc);
     assert!(b == F::new(20.875));
-    for (hp, cap) in [(748, 749), (748, 747), (0, 748)] {
+    for (hp, cap) in [(757, 758), (757, 756), (0, 757)] {
         assert!(crafted(staff_at(hp, cap), 1, 0, 301, 350, levels, 0, 0).is_err());
         assert!(crafted_ambush(staff_at(hp, cap), 1, 0, 0, st, mp, levels, 0).is_err());
     }
-    assert!(crafted(staff_at(748, 748), 1, 0, 302, 350, levels, 0, 0).is_err());
-    assert!(crafted(staff_at(748, 748), 1, 0, 301, 351, levels, 0, 0).is_err());
-    assert!(crafted_ambush(staff_at(748, 748), 1, 0, 0, F::new(301.125), mp, levels, 0).is_err());
-    assert!(crafted_ambush(staff_at(748, 748), 1, 0, 0, st, F::new(350.125), levels, 0).is_err());
+    assert!(crafted(staff_at(757, 757), 1, 0, 302, 350, levels, 0, 0).is_err());
+    assert!(crafted(staff_at(757, 757), 1, 0, 301, 351, levels, 0, 0).is_err());
+    assert!(crafted_ambush(staff_at(757, 757), 1, 0, 0, F::new(301.125), mp, levels, 0).is_err());
+    assert!(crafted_ambush(staff_at(757, 757), 1, 0, 0, st, F::new(350.125), levels, 0).is_err());
 }
 
 fn evasive_staff(evasion: u32, dodge: u32) -> damage::Player {
@@ -420,17 +420,17 @@ fn rewarded_encounters_preserve_fractional_pools_and_reject_over_cap_inputs() {
     let levels = Levels { character:100, melee:100, ranged:100, magic:100 };
     let st = F::new(10.25);
     let mp = F::new(0.875);
-    let hunt = rewarded(staff_at(1028, 1028), 1, 0, 301, 350, levels, 1, 0).unwrap();
-    assert_eq!((hunt.hp, hunt.enemy, hunt.stamina, hunt.mana), (1028, 0, 291, 350));
-    let (first, s, m) = rewarded_ambush(staff_at(1028, 1028), 1, 0, 0, st, mp, levels, 0).unwrap();
-    assert_eq!((first.hp, first.seed), (1028, 2_670_642_822));
+    let hunt = rewarded(staff_at(1037, 1037), 1, 0, 301, 350, levels, 1, 0).unwrap();
+    assert_eq!((hunt.hp, hunt.enemy, hunt.stamina, hunt.mana), (1037, 0, 291, 350));
+    let (first, s, m) = rewarded_ambush(staff_at(1037, 1037), 1, 0, 0, st, mp, levels, 0).unwrap();
+    assert_eq!((first.hp, first.seed), (1037, 2_670_642_822));
     assert!(s == F::new(0.25) && m == mp);
-    let (second, s, m) = rewarded_ambush(staff_at(first.hp, 1028), 1, 0, 0, s, m, levels, first.seed).unwrap();
+    let (second, s, m) = rewarded_ambush(staff_at(first.hp, 1037), 1, 0, 0, s, m, levels, first.seed).unwrap();
     assert_eq!(second.log.len(), 2);
     assert_eq!((second.log[0].defend, second.rounds, second.seed), (1, 2, 2_210_837_584));
     assert_eq!(s.to_bits(), 0x402b_4ccc_cccc_cccc);
     assert!(m == F::new(20.875));
-    for (hp, cap) in [(0, 1028), (1028, 1027), (1, 1029)] {
+    for (hp, cap) in [(0, 1037), (1037, 1036), (1, 1038)] {
         assert!(rewarded(staff_at(hp, cap), 1, 0, 10, 0, levels, 0, 0).is_err());
         assert!(rewarded_ambush(staff_at(hp, cap), 1, 0, 0, st, mp, levels, 0).is_err());
     }
@@ -444,19 +444,24 @@ fn a_changed_creature_uses_the_same_fight() {
     let (st, mp) = (F::new(10.25), F::new(0.875));
     for (id, prefix, elite, seed) in [(1, 0, 0, 0), (7, 8, 1, 44), (106, 10, 1, 9)] {
         let m = roster::mob(id).unwrap();
-        let usual = rewarded_ambush(staff_at(1028, 1028), id, prefix, elite, st, mp, levels, seed).unwrap();
-        assert_eq!(changed(staff_at(1028, 1028), m, prefix, elite, st, mp, levels, 0, seed).unwrap().0, usual.0);
+        let usual = rewarded_ambush(staff_at(1037, 1037), id, prefix, elite, st, mp, levels, seed).unwrap();
+        assert_eq!(changed(staff_at(1037, 1037), m, prefix, elite, st, mp, levels, 0, seed).unwrap().0, usual.0);
         let tough = roster::Mob { hp: m.hp.saturating_mul(2), ..m };
-        let (f, _, _) = changed(staff_at(1028, 1028), tough, prefix, elite, st, mp, levels, 0, seed).unwrap();
+        let (f, _, _) = changed(staff_at(1037, 1037), tough, prefix, elite, st, mp, levels, 0, seed).unwrap();
         assert!(f.maximum > usual.0.maximum);
         // Such a creature can return when the events are over.
-        assert!(changed(staff_at(1028, 1028), m, prefix, 0, st, mp, levels, TOUGHEST, seed).is_ok());
-        assert!(changed(staff_at(1028, 1028), m, prefix, 0, st, mp, levels, TOUGHEST + 1, seed).is_err());
+        assert!(changed(staff_at(1037, 1037), m, prefix, 0, st, mp, levels, TOUGHEST, seed).is_ok());
+        assert!(changed(staff_at(1037, 1037), m, prefix, 0, st, mp, levels, TOUGHEST + 1, seed).is_err());
     }
     let m = roster::mob(1).unwrap();
-    assert!(changed(staff_at(1, 1029), m, 0, 0, st, mp, levels, 0, 0).is_err());
-    assert!(changed(staff_at(1, 1028), m, 11, 0, st, mp, levels, 0, 0).is_err());
-    assert!(changed(staff_at(1, 1028), m, 0, 2, st, mp, levels, 0, 0).is_err());
+    assert!(changed(staff_at(1, 1038), m, 0, 0, st, mp, levels, 0, 0).is_err());
+    assert!(changed(staff_at(1, 1037), m, 11, 0, st, mp, levels, 0, 0).is_err());
+    assert!(changed(staff_at(1, 1037), m, 0, 2, st, mp, levels, 0, 0).is_err());
+    // Events never change who may fight.
+    for cap in 1000..1100 {
+        let usual = rewarded_ambush(staff_at(1, cap), 1, 0, 0, st, mp, levels, 0);
+        assert_eq!(changed(staff_at(1, cap), m, 0, 0, st, mp, levels, 0, 0).is_ok(), usual.is_ok());
+    }
 }
 
 #[test]

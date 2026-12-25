@@ -283,7 +283,7 @@ impl Fight {
     }
 
     /// When the next round is due, once somebody has paid for it.
-    pub fn next(&self) -> u64 {
+    pub fn deadline(&self) -> u64 {
         match self.past.last() {
             Some(p) => after(p.at, false),
             None => after(self.start, true),
@@ -636,14 +636,14 @@ mod tests {
         check(&g, &s);
         let wolf = &s.fights[0];
         assert_eq!((wolf.hp(), wolf.cap(), wolf.beaten(), wolf.waiting()), (0, 600, true, false));
-        assert_eq!((wolf.killer(), wolf.next()), (Some(2), g.created + 4 * DAY + 300_000));
+        assert_eq!((wolf.killer(), wolf.deadline()), (Some(2), g.created + 4 * DAY + 300_000));
         let alder = wolf.side(1).unwrap();
         assert_eq!(alder.totals(), [3, 2, 110, 14, 4, 36, 2, 2, 0]);
         assert_eq!(wolf.side(2).unwrap().totals(), [2, 0, 186, 14, 0, 0, 2, 2, 2]);
         assert_eq!(wolf.sides.iter().map(|s| s.actor).collect::<Vec<_>>(), [2, 1]);
         let spirit = s.open().unwrap();
         assert_eq!((spirit.id, spirit.hp(), spirit.cap(), spirit.killer(), spirit.waiting()), (2, 1400, 1400, None, false));
-        assert_eq!(spirit.next(), spirit.start + 900_000);
+        assert_eq!(spirit.deadline(), spirit.start + 900_000);
         assert_eq!((s.fight(1).unwrap().id, s.fight(3).is_none()), (1, true));
         assert_eq!(s.involved(Command::Round), [3]);
         let mut tied = wolf.clone();

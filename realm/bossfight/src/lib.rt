@@ -225,10 +225,11 @@ pub fn fighter(
 }
 
 /// The positions that a round accepts. A pool can start above a lowered
-/// maximum. Recovery brings it back down.
+/// maximum. Recovery brings it back down. Nobody has more health than 160
+/// Vitality and the healthiest equipment give.
 pub fn admitted(now: &Carried) -> bool {
     let limit = fp(1000);
-    now.hp <= 1028 && now.turn > 0 && now.turn < u32::MAX
+    now.hp <= 900 + outfit::MAX_HEALTH && now.turn > 0 && now.turn < u32::MAX
         && fp(0) <= now.stamina && now.stamina <= limit
         && fp(0) <= now.mana && now.mana <= limit
         && -THREAT_LIMIT <= now.threat && now.threat <= THREAT_LIMIT

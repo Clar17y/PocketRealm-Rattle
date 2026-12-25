@@ -1,0 +1,278 @@
+//! Decisions behind the account pages and the player settings. The caller
+//! supplies the time, the stored counts and whether two secrets match.
+//! Nothing here stores or hashes a password.
+
+mod common;
+
+#[cfg(test)]
+mod tests;
+
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+
+pub const SHORT: u32 = 1;
+pub const LONG: u32 = 2;
+pub const COMMON: u32 = 3;
+
+pub const OPENED: u32 = 0;
+pub const REFUSED: u32 = 1;
+pub const COUNTED: u32 = 2;
+pub const LOCKED: u32 = 3;
+
+// Setting numbers follow the field order of the original route.
+pub const EXPLORE_TURNS: u32 = 4;
+pub const REST_PERCENT: u32 = 5;
+pub const FULL_BATCH: u32 = 6;
+pub const LOW_HP_WARNING: u32 = 7;
+pub const CONFIRM_RARITY: u32 = 8;
+pub const FORGE_RARITY: u32 = 10;
+pub const SETTINGS: u32 = 20;
+
+#[total]
+fn weight(byte: u8) -> u32
+    ensures exact { result ≡ specs.weight byte }
+    ensures bound { result ≤ 2 }
+{
+    if byte < 128 { 1 } else if byte < 192 { 0 } else if byte < 240 { 1 } else { 2 }
+}
+
+/// The length JavaScript reports for this UTF-8 text.
+#[total]
+fn units(bytes: &[u8]) -> u32
+    requires size { length bytes.now ≤ 300 }
+    ensures exact { result ≡ specs.units bytes.now }
+    ensures bound { result ≤ 2 * length bytes.now }
+{
+    match bytes {
+        [] => 0,
+        [byte, rest @ ..] => weight(*byte) + units(rest),
+    }
+}
+
+#[total]
+fn judge(length: u32, common: bool) -> u32
+    ensures exact { result ≡ specs.password length common }
+    ensures accepted { result ≡ 0 ↔ ((10 ≤ length) × (length ≤ 100) × (common ≡ false)) }
+{
+    if length < 10 { SHORT } else if length > 100 { LONG } else if common { COMMON } else { 0 }
+}
+
+/// Zero accepts the password. Spaces count and nothing is trimmed.
+pub fn password(text: &str) -> u32 {
+    // No UTF-16 unit needs more than three bytes of UTF-8.
+    if text.len() > 300 { return LONG; }
+    judge(units(text.as_bytes()), common::WORDS.contains(&text.to_lowercase().as_str()))
+}
+
+/// Attempts since the first one of the current window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Window {
+    pub count: u32,
+    pub since: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limit {
+    pub most: u32,
+    pub span: u64,
+}
+
+pub const SIGN_IN: Limit = Limit { most: 10, span: 900_000 };
+pub const CODE: Limit = Limit { most: 5, span: 900_000 };
+pub const RECOVERY: Limit = Limit { most: 3, span: 3_600_000 };
+const LOCK_SPAN: u64 = 900_000;
+
+#[total]
+fn recent(window: Window, now: u64, span: u64) -> u32
+    ensures exact { result ≡ specs.recent window.count window.since now span }
+    ensures over { window.since + span ≤ now → result ≡ 0 }
+{
+    if now.saturating_sub(window.since) < span { window.count } else { 0 }
+}
+
+/// Later attempts count without moving the start of the window.
+#[total]
+fn attempt(window: Window, now: u64, span: u64) -> Window
+    ensures count { result.count ≡ specs.counted window.count window.since now span }
+    ensures start { result.since ≡ specs.opened window.count window.since now span }
+{
+    let before = recent(window, now, span);
+    Window { count: before.saturating_add(1), since: if before > 0 { window.since } else { now } }
+}
+
+/// Count this attempt first, then say whether it may continue.
+#[total]
+pub fn admit(window: Window, now: u64, limit: Limit) -> (Window, bool)
+    ensures count { result.0.count ≡ specs.counted window.count window.since now limit.span }
+    ensures start { result.0.since ≡ specs.opened window.count window.since now limit.span }
+    ensures verdict { result.1 ≡ true ↔ result.0.count ≤ limit.most }
+{
+    let next = attempt(window, now, limit.span);
+    (next, next.count <= limit.most)
+}
+
+/// The window that `locked` reads, after one more wrong password.
+#[total]
+pub fn fail(failures: Window, now: u64) -> Window
+    ensures count { result.count ≡ specs.counted failures.count failures.since now 900000 }
+    ensures start { result.since ≡ specs.opened failures.count failures.since now 900000 }
+{
+    attempt(failures, now, LOCK_SPAN)
+}
+
+#[total]
+pub fn locked(failures: Window, now: u64) -> bool
+    ensures exact { result ≡ true ↔ 5 ≤ specs.recent failures.count failures.since now 900000 }
+{
+    recent(failures, now, LOCK_SPAN) >= 5
+}
+
+/// A lock decides before the password, so it never confirms a guess.
+#[total]
+pub fn entry(account: bool, locked: bool, matching: bool) -> u32
+    ensures exact { result ≡ specs.entry account locked matching }
+    ensures opened { result ≡ 0 ↔ ((account ≡ true) × (locked ≡ false) × (matching ≡ true)) }
+{
+    if !account { REFUSED } else if locked { LOCKED } else if matching { OPENED } else { COUNTED }
+}
+
+/// Every pair of bytes is compared, whatever the earlier ones gave.
+#[total]
+pub fn same(a: &[u8], b: &[u8]) -> bool
+    ensures exact { result ≡ specs.same a.now b.now }
+{
+    match (a, b) {
+        ([], []) => true,
+        ([x, xs @ ..], [y, ys @ ..]) => {
+            let rest = same(xs, ys);
+            rest & (*x == *y)
+        }
+        _ => false,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ticket {
+    pub unused: bool,
+    pub issued: u64,
+}
+
+/// Keep the returned ticket only once the new password is stored.
+#[total]
+pub fn redeem(ticket: Ticket, matching: bool, now: u64) -> (Ticket, bool)
+    ensures exact { result.1 ≡ specs.redeems ticket.unused matching ticket.issued now }
+    ensures spent { result.1 ≡ true → result.0.unused ≡ false }
+    ensures kept { result.1 ≡ false → result.0.unused ≡ ticket.unused }
+    ensures issue { result.0.issued ≡ ticket.issued }
+{
+    let accepted = ticket.unused && matching && ticket.issued <= now && now - ticket.issued <= 3_600_000;
+    (Ticket { unused: ticket.unused && !accepted, issued: ticket.issued }, accepted)
+}
+
+#[total]
+pub fn active(issued: u64, used: u64, now: u64) -> bool
+    ensures exact { result ≡ specs.active issued used now }
+{
+    issued <= used && used <= now && now - used < 86_400_000 && now - issued < 2_592_000_000
+}
+
+#[total]
+fn within(value: u32, first: u32, last: u32, step: u32) -> bool
+    requires step { 0 < step }
+    ensures exact { result ≡ specs.within value first last step }
+{
+    first <= value && value <= last && value % step == 0
+}
+
+#[total]
+pub fn allowed(id: u32, value: u32) -> bool
+    ensures exact { result ≡ specs.allowed id value }
+    ensures listed { result ≡ true → (0 < id) × (id ≤ 20) }
+{
+    match id {
+        1 | 2 => within(value, 100, 1000, 100),
+        4 => within(value, 100, 2500, 10),
+        5 => within(value, 25, 100, 25),
+        8 | 9 | 10 => value <= 5,
+        3 | 6 | 7 | 11..=20 => value <= 1,
+        _ => false,
+    }
+}
+
+#[total]
+pub fn initial(id: u32) -> u32
+    ensures exact { result ≡ specs.initial id }
+    ensures valid { (0 < id) × (id ≤ 20) → specs.allowed id result ≡ true }
+{
+    match id {
+        1 | 2 => 800,
+        4 | 5 => 100,
+        8 | 9 => 2,
+        10 => 3,
+        3 | 6 => 0,
+        _ => 1,
+    }
+}
+
+/// Rarity 1 to 5 from Common to Legendary. Threshold zero never asks.
+#[total]
+pub fn asks(threshold: u32, rarity: u32) -> bool
+    ensures exact { result ≡ specs.asks threshold rarity }
+{
+    threshold > 0 && rarity >= threshold
+}
+
+/// Below a quarter of the maximum.
+#[total]
+pub fn hurt(hp: u32, maximum: u32) -> bool
+    ensures exact { result ≡ specs.hurt hp maximum }
+{
+    4 * (hp as u64) < maximum as u64
+}
+
+#[total]
+fn fp(n: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.fp n }
+{
+    FloatCast::cast(n)
+}
+
+#[total]
+fn needed(missing: u32, percent: u32, rate: MaybeNan<f64>) -> u32
+    ensures exact { result ≡ specs.needed missing percent rate }
+{
+    if missing == 0 { return 0; }
+    let amount: MaybeNan<f64> = fp(missing) * (fp(percent) / fp(100));
+    let turns: MaybeNan<f64> = amount / rate;
+    FloatCast::cast(turns.ceil())
+}
+
+#[total]
+fn offer(turns: u32, available: u64) -> u64
+    ensures exact { result ≡ specs.offer turns available }
+    ensures affordable { result ≤ available }
+{
+    let tens = 10 * ((turns as u64 + 9) / 10);
+    tens.max(10).min(available)
+}
+
+/// Missing points of one pool and what one turn of rest restores.
+#[derive(Clone, Copy)]
+pub struct Need {
+    pub missing: u32,
+    pub rate: MaybeNan<f64>,
+}
+
+/// The chosen share applies to health. Stamina and mana refill completely.
+#[total]
+pub fn quick_rest(percent: u32, hp: Need, stamina: Need, mana: Need, available: u64) -> u64
+    ensures exact {
+        result ≡ specs.offer (max (max (specs.needed hp.missing percent hp.rate)
+            (specs.needed stamina.missing 100 stamina.rate)) (specs.needed mana.missing 100 mana.rate)) available
+    }
+{
+    let body = needed(hp.missing, percent, hp.rate);
+    let pools = needed(stamina.missing, 100, stamina.rate);
+    let spell = needed(mana.missing, 100, mana.rate);
+    offer(body.max(pools).max(spell), available)
+}

@@ -126,6 +126,14 @@ impl Inputs {
     }
 }
 
+/// A counted copy needs a number of its own before it can change.
+pub fn numbered(g: &mut Game, choice: &Choice) -> Outcome<u32> {
+    match counted(choice.key) {
+        Some((stock, stored, _)) => rack::materialize(g, stock, stored),
+        None => Ok(choice.key),
+    }
+}
+
 fn remove(g: &mut Game, selected: Choice) -> Outcome<()> {
     if let Some((stock, stored, _)) = counted(selected.key) {
         cargo::discard(g, stock, 1, stored)?;
@@ -160,10 +168,9 @@ pub fn apply(g: &mut Game, now: u64, reroll: bool, target: u32, other: u32) -> O
     remove(g, sacrifice)?;
     let after = match result.status {
         1 | 4 => {
-            let id = if let Some((stock, stored, _)) = counted(target) {
-                rack::materialize(g, stock, stored)?
-            } else { target };
+            let id = numbered(g, &before)?;
             g.forge.set(id, result.code)?;
+            if reroll { g.trades.rerolled(id); }
             Some(gear::lookup(g, id)?)
         }
         // A protected miss is still a completed purchase of an attempt.

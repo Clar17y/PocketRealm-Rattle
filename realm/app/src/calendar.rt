@@ -114,7 +114,8 @@ impl Calendar {
         Ok((Self { land, saved:land, raw, since:now }, decision))
     }
 
-    pub fn raw(&self) -> Option<Vec<u8>> { self.raw.clone() }
+    /// The record that another shared decision may rely on.
+    pub fn stable(&self) -> Option<&[u8]> { self.raw.as_deref() }
 
     /// Whether nothing else has replaced the record.
     pub fn intact(&self, store: &Store) -> Outcome<()> {
@@ -124,7 +125,7 @@ impl Calendar {
 
     fn publish(&mut self, files: &Files, bosses: &Ledger, bytes: Vec<u8>) -> Outcome<()> {
         characters::published(files.store.commit_party(Shared::Events, self.raw.as_deref(), &bytes, &files.group.encode(false),
-            &[(Shared::Mail, files.mail.as_deref()), (Shared::Encounters, bosses.raw())], files.members.as_slice()))?;
+            &[(Shared::Mail, files.mail.as_deref()), (Shared::Encounters, bosses.stable())], files.members.as_slice()))?;
         self.raw = Some(bytes);
         Ok(())
     }

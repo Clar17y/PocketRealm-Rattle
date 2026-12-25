@@ -663,7 +663,7 @@ pub fn styled(
 pub fn crafted(
     p: damage::Player, stamina: u32, mana: u32, levels: Levels, seed: u32, party: &[dens::Slot],
 ) -> Result<chamber::Battle, &'static str> {
-    resolve(&[], p, stamina, mana, levels, seed, party, Some(748), 99)
+    resolve(&[], p, stamina, mana, levels, seed, party, Some(757), 99)
 }
 
 /// Room participant prepared from a validated achievement-funded snapshot.
@@ -677,7 +677,7 @@ pub fn rewarded(
 pub fn rewarded_under(
     marks: &[Mark], p: damage::Player, stamina: u32, mana: u32, levels: Levels, seed: u32, party: &[dens::Slot],
 ) -> Result<chamber::Battle, &'static str> {
-    resolve(marks, p, stamina, mana, levels, seed, party, Some(1028), 160)
+    resolve(marks, p, stamina, mana, levels, seed, party, Some(1037), 160)
 }
 
 fn resolve(

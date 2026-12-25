@@ -525,7 +525,7 @@ pub fn crafted(
     p: damage::Player, mob: u32, prefix: u32, stamina: u32, mana: u32, levels: Levels,
     enemy: u32, seed: u32,
 ) -> Result<Fight, &'static str> {
-    let (fight, _, _) = prepared(p, mob, prefix, 0, fp(stamina), fp(mana), levels, enemy, seed, 748, 99)?;
+    let (fight, _, _) = prepared(p, mob, prefix, 0, fp(stamina), fp(mana), levels, enemy, seed, 757, 99)?;
     Ok(fight)
 }
 
@@ -534,7 +534,7 @@ pub fn rewarded(
     p: damage::Player, mob: u32, prefix: u32, stamina: u32, mana: u32, levels: Levels,
     enemy: u32, seed: u32,
 ) -> Result<Fight, &'static str> {
-    let (fight, _, _) = prepared(p, mob, prefix, 0, fp(stamina), fp(mana), levels, enemy, seed, 1028, 160)?;
+    let (fight, _, _) = prepared(p, mob, prefix, 0, fp(stamina), fp(mana), levels, enemy, seed, 1037, 160)?;
     Ok(fight)
 }
 
@@ -551,7 +551,7 @@ pub fn crafted_ambush(
     p: damage::Player, mob: u32, prefix: u32, elite: u32, stamina: MaybeNan<f64>, mana: MaybeNan<f64>,
     levels: Levels, seed: u32,
 ) -> Result<(Fight, MaybeNan<f64>, MaybeNan<f64>), &'static str> {
-    prepared(p, mob, prefix, elite, stamina, mana, levels, 0, seed, 748, 99)
+    prepared(p, mob, prefix, elite, stamina, mana, levels, 0, seed, 757, 99)
 }
 
 /// Carry exact pools to a fresh encounter with the wider prepared profile.
@@ -559,7 +559,7 @@ pub fn rewarded_ambush(
     p: damage::Player, mob: u32, prefix: u32, elite: u32, stamina: MaybeNan<f64>, mana: MaybeNan<f64>,
     levels: Levels, seed: u32,
 ) -> Result<(Fight, MaybeNan<f64>, MaybeNan<f64>), &'static str> {
-    prepared(p, mob, prefix, elite, stamina, mana, levels, 0, seed, 1028, 160)
+    prepared(p, mob, prefix, elite, stamina, mana, levels, 0, seed, 1037, 160)
 }
 
 /// Hunt or ambush of a creature that zone events have changed, for every
@@ -568,7 +568,7 @@ pub fn changed(
     p: damage::Player, m: roster::Mob, prefix: u32, elite: u32, stamina: MaybeNan<f64>, mana: MaybeNan<f64>,
     levels: Levels, enemy: u32, seed: u32,
 ) -> Result<(Fight, MaybeNan<f64>, MaybeNan<f64>), &'static str> {
-    if p.cap > 1028 || prefix > 10 || elite > 1 { return Err("invalid combat stats"); }
+    if p.cap > 1037 || prefix > 10 || elite > 1 { return Err("invalid combat stats"); }
     resolve(p, m, prefix, elite, stamina, mana, levels, enemy, TOUGHEST, seed, 160)
 }
 

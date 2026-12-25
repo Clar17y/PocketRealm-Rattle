@@ -12,7 +12,7 @@ pub const EMPTY: Worn = [0;12];
 fn bonuses(g: &Game) -> Outcome<outfit::Stats> {
     let mask = gear::mask(g);
     let worn = rack::worn(g);
-    let stats = if g.deliveries.any() { outfit::awarded(mask, &worn) }
+    let stats = if g.deliveries.any() || g.trades.any() { outfit::awarded(mask, &worn) }
         else { outfit::equipped(mask, &worn) };
     stats.map_err(|_| BAD_SAVE)
 }
@@ -20,7 +20,8 @@ fn bonuses(g: &Game) -> Outcome<outfit::Stats> {
 pub fn update(g: &mut Game) -> Outcome<()> {
     // The wider HP allowance survives loss of the last roll or gift.
     g.hero.expanded_gear = g.rack.next > 1 || g.forge.changed != 0;
-    g.hero.crafted_gear = g.rack.first_craft != 0 || g.forge.changed != 0 || g.deliveries.any();
+    g.hero.crafted_gear = g.rack.first_craft != 0 || g.forge.changed != 0 || g.deliveries.any()
+        || g.trades.any();
     g.hero.health_bonus = if g.hero.expanded_gear {
         bonuses(g)?.health
     } else { kit::stats(gear::mask(g)).health };
@@ -70,10 +71,14 @@ pub fn validate(
     let mut made = 0;
     for (i, &code) in worn.iter().enumerate() {
         if code == 0 { continue; }
+        let (code, stone) = vex::split(code);
         let kind = smith::kind(code);
-        outfit::eligible(kind, i as u32 + 1, levels, true, 1).map_err(|_| BAD_SAVE)?;
-        if rack::gift(code) {
-            if !g.deliveries.active(code, at) { return Err(BAD_SAVE); }
+        if stone && !g.trades.sold_stone(kind) { return Err(BAD_SAVE); }
+        outfit::eligible(vex::worn_as(kind), i as u32 + 1, levels, true, 1).map_err(|_| BAD_SAVE)?;
+        // chosen has refused a forged award. A forged shield needs a Forge
+        // change like any other piece, which profile::validate counts.
+        if rack::delivered(kind) {
+            if !g.deliveries.active(kind, at) { return Err(BAD_SAVE); }
             continue;
         }
         let source = if forge::forged(code) {

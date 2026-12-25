@@ -17,11 +17,13 @@ pub const TRADES: [(&str, &str); 9] = [
     ("/recipes/8", "Jewelcrafting"),
 ];
 
-pub fn craft_form(out: &mut String, rev: u32, recipe: u32, name: &str, max: u32) {
+/// A stackable result can start with the largest batch.
+pub fn craft_form(out: &mut String, g: &Game, recipe: u32, name: &str, max: u32, stackable: bool) {
+    let batch = if stackable && g.settings.get(accounts::FULL_BATCH) == 1 { max } else { 1 };
     let _ = write!(out, r#"<form method="post" action="/play/craft">
 <input type="hidden" name="rev" value="{}"><input type="hidden" name="recipe" value="{}">
-<label>Batch · Max {}<input type="number" name="quantity" aria-label="Batch size for {}" min="1" max="{}" value="1" required></label>
-<button aria-label="Craft {}">Craft</button></form>"#, rev, recipe, amount(max as u64), name, max, name);
+<label>Batch · Max {}<input type="number" name="quantity" aria-label="Batch size for {}" min="1" max="{}" value="{}" required></label>
+<button aria-label="Craft {}">Craft</button></form>"#, g.version, recipe, amount(max as u64), name, max, batch, name);
 }
 
 fn reason(code: &str) -> Option<&'static str> {
@@ -117,7 +119,7 @@ fn card(out: &mut String, g: &Game, limit: production::Budget, r: artisan::Recip
     }
     out.push_str("</ul>");
     match offer(g, limit, r.id, high) {
-        Ok(max) => craft_form(out, g.version, r.id, &name, max),
+        Ok(max) => craft_form(out, g, r.id, &name, max, r.equipment == 0),
         Err(code) => {
             let message = reason(code).ok_or(code)?;
             let _ = write!(out, r#"<p class="refusal">{}</p>"#, message);
