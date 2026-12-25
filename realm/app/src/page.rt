@@ -3299,6 +3299,9 @@ fn offered_on(path: &str) -> (&'static str, &'static str) {
         "friend" => ("/friends", "Friends"),
         "mail" => ("/mail", "Mail"),
         "boss" => ("/bosses", "Bosses"),
+        "casino" => ("/casino", "Casino"),
+        "settings" => ("/settings", "Settings"),
+        "password" | "end" => ("/settings/account", "Account"),
         "create" => ("/characters", "Characters"),
         _ => ("/", "location"),
     }
@@ -3460,6 +3463,9 @@ mod tests {
     fn a_refusal_leads_back_to_the_page_of_the_action() {
         for (path, back) in [
             ("/play/fight", r#"href="/hunt">Back to Hunt<"#), ("/play/world-room", r#"href="/sites">Back to Sites<"#),
+            ("/play/casino-bet", r#"href="/casino">Back to Casino<"#), ("/play/settings", r#"href="/settings">Back to Settings<"#),
+            ("/play/password", r#"href="/settings/account">Back to Account<"#),
+            ("/play/end-sessions", r#"href="/settings/account">Back to Account<"#),
             ("/play/abandon-world", r#"href="/sites">Back to Sites<"#), ("/play/use", r#"href="/inventory">Back to Inventory<"#),
             ("/play/use-stored", r#"href="/storage">Back to Storage<"#), ("/play/forge-reroll", r#"href="/forge">Back to Forge<"#),
             ("/play/friend-accept", r#"href="/friends">Back to Friends<"#), ("/play/mail-send", r#"href="/mail">Back to Mail<"#),
