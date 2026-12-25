@@ -126,7 +126,7 @@ def supplied(record, word=12345, marks=None):
 
 def journeys(app, texts):
     """The same journeys with room for an event, without room and without events."""
-    names = [f"Walker_{i:02}" for i in range(1, 25)]
+    names = [f"Walker_{i:02}" for i in range(1, 61)]
     full = [NOW, 7, 2, 0, 1, 0, NOW - HOUR, 1, 1, 0, NOW - HOUR]
     seen = []
     for record in (QUIET, full, None):
@@ -159,7 +159,7 @@ def journeys(app, texts):
     for x, y, z in zip(started, refused, none):
         check("the same journey", (x[0], y[0]), (2, 1) if z[1] else (0, 0))
         check("the same rewards", x[2] == y[2] == z[2], True)
-    return finds
+    return len(seen), finds
 
 
 def influence(app):
@@ -187,7 +187,8 @@ def influence(app):
             with preserved(target):
                 error(request(port, f"/c/{name}/play/gather", dict(player=name, rev=3, node=0, turns=39)), 400, "INSUFFICIENT_TURNS")
             named.view(port, name, 3, "/play/gather", node=0, turns=79)
-            check("one action", player(target.read_bytes())[1].split()[1:3], [b"4", b"86360"])
+            # One action. A free character can use 64,800 turns at most.
+            check("paid price", player(target.read_bytes())[1].split()[1:3], [b"4", b"64760"])
 
 
 def together(app, game):
@@ -224,15 +225,15 @@ def together(app, game):
 def finds_together(app, members):
     """Stop between the files of a journey that found an event."""
     quiet = events_file(QUIET)
+    head, base = player(revised(members["member-P01.save"], 3))
     for word in range(1, 60):
-        head, base = player(members["member-P01.save"])
         before = head + patch(base, {20: 7919 * word})
         folder = {"realm.save": circle()} | members | {"member-P01.save": before, EVENTS: quiet}
         with root(folder) as save:
             with party.server(app, save, ("party",)) as live:
-                a, b = live.login(A), live.login(B)
-                reply = a.request("/play/explore", a.fields(1, tier=1, turns=2500))
-                a.rev = 2
+                a, b = live.login(A, 3), live.login(B)
+                reply = a.request("/play/explore", a.fields(3, tier=1, turns=2500))
+                a.rev = 4
                 html = a.page(reply).html
                 if "You triggered a world event" not in html:
                     continue
@@ -243,14 +244,15 @@ def finds_together(app, members):
         checked, drawn, count, template, zone, target, start = unpack_from("<QIBBBBQ", after[EVENTS], len(quiet) - 13)
         check("the find", (checked, drawn, count, zone, target, start), (NOW, 7, 1, 1, 0, NOW))
         pending = events_file(QUIET, (1, 2500, 1, NOW, before))
-        for member in (before, after["member-P01.save"]):
+        stopped = before, after["member-P01.save"]
+        for member in stopped:
             with root(folder | {EVENTS: pending, "member-P01.save": member}) as save:
                 for _ in range(2):
                     with party.server(app, save, ("party",)):
                         verify(save, after)
         broken = [
             folder | {EVENTS: pending, "member-P01.save": party.campaign(A, 1)},
-            folder | {EVENTS: pending, "realm.save": circle(names=(B, A, "Cedar"))},
+            folder | {EVENTS: events_file(QUIET, names=(B, A, NAMES[2]))},
             folder | {EVENTS: events_file(QUIET, (2, 2500, 1, NOW, before))},
             folder | {EVENTS: events_file(QUIET, (1, 2500, 2, NOW, before))},
             folder | {EVENTS: events_file(QUIET, (1, 2500, 1, NOW - 1, before))},
@@ -271,19 +273,18 @@ def finds_together(app, members):
                     party.refused(app, save, ("party",))
                 except Exception:
                     raise SystemExit(f"event_restart damaged folder {index+1}") from None
-        with root(mail_files(1) | {EVENTS: quiet}) as save, party.server(app, save, ("party",)):
+        with root(letter | {EVENTS: quiet}) as save, party.server(app, save, ("party",)):
             verify(save, mail_files(1) | {EVENTS: quiet})
-        return len(broken)
+        return dict(recoveries=len(stopped) + 1, damaged=len(broken))
     raise AssertionError("no event in 59 journeys")
 
 
 def run(game, binary, assets):
     app = binary.resolve(), assets.resolve()
     plan = alone(app, game)
-    finds = journeys(app, plan["found"])
+    trips, finds = journeys(app, plan["found"])
     influence(app)
-    damaged = together(app, game)
-    return dict(cards=len(plan["cards"]), journeys=72, finds=finds, recoveries=2, damaged=damaged)
+    return dict(cards=len(plan["cards"]), journeys=trips, finds=finds) | together(app, game)
 
 
 if __name__ == "__main__":
