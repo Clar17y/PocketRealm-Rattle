@@ -48,9 +48,9 @@ The original has a second list of a boss's moves, on the page of the ordinary mo
 | [Forge](vex_forge.json) | 8 upgrades, 26 rerolls and 4 refusals with both shields |
 | [Health and recovery](reward_replay.json) | 1,267 states of a character, with up to 137 health from equipment |
 | [Boss rounds](bossfight_replay.json) | 189 rounds with 4,042 turns of members, who have up to 1,037 health |
-| [Private games](vex_restart.json) | 12 trades, 17 refusals for 12 reasons, 2 hunts, 88 starts and 160 pages |
+| [Private games](vex_restart.json) | 15 trades, 17 refusals for 12 reasons, 1 failed upgrade that takes two shields, 2 hunts, 90 starts and 183 pages |
 | [Earned trophies](vex_restart.json) | One boss that fell after 31 rounds and left 11 trophies with 3 hunters |
-| [Damaged records](vex_restart.json) | 42 altered saves, all refused at the start |
+| [Damaged records](vex_restart.json) | 44 altered saves, all refused at the start |
 | [Earlier character path](arrival_compare.json) | 2 games, 4 restarts and 16 saved snapshots |
 
 The [reference](../../checks/vex-reference.mjs) runs the pinned original services on data held in memory. The [trade comparison](../../checks/vex_replay.mjs) covers every offer with amounts just below, at and above the price, trophies split between backpack and storage, all orders of two failures, and every weapon and armor template as the target. The [equipment comparison](../../checks/vex_outfit.mjs) adds stones and shields to the original's own totals, and the [Forge comparison](../../checks/vex_forge.mjs) puts both shields on either side.
