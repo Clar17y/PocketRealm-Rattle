@@ -6,6 +6,7 @@ and a failure names lines of this file instead of a reply.
 """
 from hashlib import pbkdf2_hmac
 from html import escape
+from os import listdir
 from pathlib import Path
 import re
 from secrets import token_hex
@@ -352,6 +353,52 @@ def storage(app):
     return len(damage)
 
 
+def interrupted(live, save, early):
+    """Kill the game while it replaces the account file, at the temporary file or right after the exchange."""
+    file = save.with_name("accounts.save")
+    old = file.read_bytes()
+    end = monotonic() + party.SLOW
+    while monotonic() < end:
+        if early and any(n.startswith(".realm.save.tmp.") for n in listdir(save.parent)) or file.read_bytes() != old:
+            live.proc.kill()
+            live.proc.wait(timeout=5)
+            return
+    raise AssertionError("no write to interrupt")
+
+
+def crashes(app):
+    """After a crash the account opens with the old or the new password, never with both or none."""
+    with fixture() as save:
+        with server(app, save) as live:
+            secrets.update(live.seen)
+            live.login(A)
+            form = dict(name=B, code=live.codes[B], password=party.PASSWORD, confirm=party.PASSWORD)
+            party.frame(live.port, "/register", form, abandon=True)
+            interrupted(live, save, True)
+        with server(app, save, ("party",)) as live:
+            secrets.update(live.seen)
+            # The account exists, or there is a new invitation for it.
+            live.login(B)
+        file, current, seen = save.with_name("accounts.save"), party.PASSWORD, set()
+        for early in (True, False)*6:
+            with server(app, save, ("party",)) as live:
+                secrets.update(live.seen)
+                a, before, new = play(live, A, current), file.read_bytes(), fresh()
+                a.request("/play/password", dict(csrf=a.csrf, current=current, password=new, confirm=new), abandon=True)
+                interrupted(live, save, early)
+            changed = opens(stored(save)[A], new)
+            require(changed or file.read_bytes() == before, "old file or new password")
+            seen.add(changed)
+            current = new if changed else current
+            if len(seen) == 2:
+                break
+        require(len(seen) == 2, "a crash before and after the exchange")
+        with server(app, save, ("party",)) as live:
+            secrets.update(live.seen)
+            play(live, A, current)
+            live.login(B)
+
+
 def settings(app):
     chosen = dict(explore=250, rest=50, batch=1, health=0, confirm=5, forge=0)
 
@@ -420,7 +467,10 @@ def run(binary, assets):
     recovery(app)
     damaged = storage(app)
     settings(app)
-    return dict(players=len(NAMES), damagedFiles=damaged, replies=len(replies), saves=len(files),
+    counts = dict(replies=len(replies), saves=len(files))
+    # How many tries a crash at both moments takes is up to chance, so it is not counted.
+    crashes(app)
+    return dict(players=len(NAMES), damagedFiles=damaged, crashes=["before", "after"], **counts,
                 secretsSearched=silent(files) > 60)
 
 
