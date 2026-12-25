@@ -233,6 +233,24 @@ pub mod tests {
         assert!(defend(&full, 1, share(false, 0, 0, false), later).unwrap().encode().len() > localsave::MAX_PAYLOAD_LEN);
     }
 
+    // All opponents have left the site since the last round, but those of the open room still fight.
+    #[test]
+    fn a_full_defender_keeps_the_room_in_progress() {
+        let (g, at) = hunter("Hazel", NOW);
+        let later = at + 5 * DAY;
+        let g = crowd(&act(&g, Action::Explore(100, 1), at), 1, 0, at, at);
+        let id = g.world.as_ref().unwrap().sites.last().unwrap().id;
+        let g = act(&act(&g, Action::SiteStart(false, id), at), Action::SiteRound(0), later - 2 * DAY);
+        let open = |g: &Game| g.sites.as_ref().unwrap().open.as_ref().map_or(0, |o| o.room.rounds.len());
+        let full = crowd(&g, 1300, 0, at, at);
+        assert!(open(&full) == 1 && full.encode().len() > localsave::MAX_PAYLOAD_LEN);
+        let after = saved(defend(&full, 1, share(false, 0, 0, false), later).unwrap(), later);
+        let left: Vec<u32> = after.world.as_ref().unwrap().sites.iter().map(|s| s.id).collect();
+        assert_eq!((left, open(&after)), (vec![id], 1));
+        let next = act(&after, Action::SiteRound(0), later);
+        assert!(open(&next) == 2 || next.sites.as_ref().unwrap().last.is_some());
+    }
+
     #[test]
     fn many_hits_wear_as_much_as_the_same_hits_apart() {
         let g = fighter("Cedar", NOW);
