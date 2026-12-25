@@ -173,7 +173,7 @@ maxlength="32" pattern="[A-Za-z0-9_]+" autocomplete="off" aria-describedby="sear
 
 #[cfg(test)]
 mod tests {
-    use super::{Circle, login, render, ACCEPTED, BLOCKED, PENDING};
+    use super::{Circle, render, ACCEPTED, BLOCKED, PENDING};
     use friends::Edge;
 
     const NOW: u64 = 1_700_000_000_000;
