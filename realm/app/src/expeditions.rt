@@ -192,6 +192,8 @@ impl Settling {
         let mut report = if whole { raidfight::sweep(&room, &mut run.foes, &mut party, self.next.seed)? }
             else { raidfight::advance(&room, run.round + 1, &mut run.foes, &mut party, self.next.seed)? };
         self.next.seed = report.seed;
+        // An instant room leaves only its own rounds in the log, as in the original.
+        if whole { run.bouts.clear(); }
         let mut log = Vec::new();
         for line in std::mem::take(&mut report.log) {
             log.push(line);
@@ -855,6 +857,10 @@ pub mod tests {
             // The second room at once, the others round by round.
             let whole = run.step.room == 1 && run.round == 0;
             let errands = if whole { t.take(Command::Sweep(id)) } else { t.wait(id) };
+            if whole {
+                let bouts = &t.run(id).bouts;
+                assert!(!bouts.is_empty() && bouts.iter().all(|b| b.room == 1));
+            }
             if errands.contains(&Errand::Teach(25)) {
                 let pay = raids::tokens(kind, 1);
                 owed += pay + if whole { raids::bonus(pay) } else { 0 };
