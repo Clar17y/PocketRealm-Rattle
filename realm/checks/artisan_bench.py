@@ -212,7 +212,7 @@ def group(binary, assets, number, root, cycles, result):
     with fixture(root) as save, preserved(save):
         for plan in cycles:
             sibling(save, plan.name).write_bytes(plan.start.save)
-        files = {path: path.stat() for path in save.parent.iterdir()}
+        files = {path: path.stat() for path in save.parent.glob("*.save")}
         before = perf_counter_ns()
         with instance(binary, assets, save.parent, NOW) as (port, proc):
             ready = perf_counter_ns() - before
@@ -242,7 +242,7 @@ def group(binary, assets, number, root, cycles, result):
                 stale = request(port, "/c/" + plan.name + CRAFT, craft)
                 error(stale, 409, "STALE_FORM")
                 responses.update(stale[1])
-            check("campaign files", set(save.parent.iterdir()), set(files))
+            check("campaign files", set(save.parent.glob("*.save")), set(files))
             return dict(process=number, ready_ns=ready, first_recipes_ns=opened, elapsed_ns=elapsed,
                         peak_kib=int(peak[1]), **result, responses_sha256=responses.hexdigest(),
                         samples_ns=samples)

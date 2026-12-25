@@ -7,11 +7,12 @@
 //! `mail.save`, `encounters.save`, `events.save` and `operations.save`, and small ones in
 //! `casino.save` and `accounts.save`.
 //! A Linux exclusive `flock` protects the existing private directory for the
-//! lifetime of [`Store`].
+//! lifetime of [`Store`]. Copies of all its files stand in a folder inside, see
+//! [`Store::copy`].
 
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{ErrorKind, Read, Write};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::Mutex;
@@ -20,6 +21,10 @@ const STATE_FILE_NAME: &str = "realm.save";
 const CHARACTER_PREFIX: &str = "character-";
 const MEMBER_PREFIX: &str = "member-";
 const CHARACTER_SUFFIX: &str = ".save";
+const COPIES: &str = "copies";
+const UNFINISHED: &str = ".unfinished";
+// A folder with the files of a party of its own.
+const SEASON_PREFIX: &str = "season-";
 pub const MAX_PAYLOAD_LEN: usize = 65_536;
 // 64 members × (100 inbox + 50 sent) × (3 × 1,100 text bytes + 32 metadata)
 // plus room for the roster, header, prior campaign and pending draft.
@@ -333,6 +338,51 @@ impl Store {
         self.replace_locked(&path, next, &mut *seq_guard)
     }
 
+    /// Copies every save file of this folder and of its seasons to
+    /// `copies/DATE`, which appears only when it is complete. A copy with that
+    /// date stays as it is. Of all copies, the newest `keep` and this one
+    /// remain. Returns whether this call made one.
+    pub fn copy(&self, date: &str, keep: usize) -> Result<bool, &'static str> {
+        if !valid_date(date) {
+            return Err("invalid date of a copy");
+        }
+        let _guard = self.op_lock.lock().map_err(|_| "store lock failed")?;
+        let copies = self.dir_path.join(COPIES);
+        match fs::DirBuilder::new().mode(0o700).create(&copies) {
+            Ok(()) => {}
+            Err(err) if err.kind() == ErrorKind::AlreadyExists => {}
+            Err(_) => return Err("failed to create the folder for copies"),
+        }
+        let meta = fs::symlink_metadata(&copies).map_err(|_| "failed to inspect the folder for copies")?;
+        if !meta.is_dir() || meta.mode() & 0o077 != 0 {
+            return Err("the folder for copies is not a private directory");
+        }
+        let made = copies.join(date);
+        if fs::symlink_metadata(&made).is_ok() {
+            return Ok(false);
+        }
+        let part = copies.join(UNFINISHED);
+        remove_copy(&part)?;
+        copy_saves(&self.dir_path, &part, true)?;
+        fs::rename(&part, &made).map_err(|_| "failed to finish a copy")?;
+        sync_directory(&copies)?;
+        self.dir_lock.sync_all().map_err(|_| "failed to sync a copy")?;
+
+        let mut dates = Vec::new();
+        for entry in fs::read_dir(&copies).map_err(|_| "failed to list the copies")? {
+            let name = entry.map_err(|_| "failed to list the copies")?.file_name();
+            if let Some(name) = name.to_str() {
+                if valid_date(name) && name != date { dates.push(String::from(name)); }
+            }
+        }
+        dates.sort_unstable();
+        let old = (dates.len() + 1).saturating_sub(keep).min(dates.len());
+        for name in &dates[..old] {
+            remove_copy(&copies.join(name))?;
+        }
+        Ok(true)
+    }
+
     fn matches_locked(path: &Path, unique: bool, limit: usize, expected: Option<&[u8]>)
         -> Result<bool, &'static str> {
         Ok(snapshots_match(&Self::read_locked(path, unique, limit)?, expected))
@@ -424,6 +474,42 @@ impl Store {
 
         Ok(Some(data))
     }
+}
+
+fn valid_date(name: &str) -> bool {
+    name.len() == 10 && name.bytes().enumerate().all(|(i, c)| if i == 4 || i == 7 { c == b'-' } else { c.is_ascii_digit() })
+}
+
+fn sync_directory(path: &Path) -> Result<(), &'static str> {
+    let dir = OpenOptions::new().read(true).custom_flags(O_DIRECTORY | O_NONBLOCK).open(path);
+    dir.and_then(|dir| dir.sync_all()).map_err(|_| "failed to sync a copy")
+}
+
+fn remove_copy(path: &Path) -> Result<(), &'static str> {
+    match fs::symlink_metadata(path) {
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(()),
+        Ok(meta) if meta.is_dir() => fs::remove_dir_all(path).map_err(|_| "failed to delete an old copy"),
+        _ => Err("an old copy is not a directory"),
+    }
+}
+
+fn copy_saves(from: &Path, to: &Path, seasons: bool) -> Result<(), &'static str> {
+    fs::DirBuilder::new().mode(0o700).create(to).map_err(|_| "failed to create a copy")?;
+    for entry in fs::read_dir(from).map_err(|_| "failed to list save directory")? {
+        let name = entry.map_err(|_| "failed to read save directory entry")?.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let path = from.join(name);
+        if name.ends_with(CHARACTER_SUFFIX) {
+            let Some(bytes) = Store::read_locked(&path, false, MAX_MAIL_LEN)? else { continue };
+            let file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(to.join(name))
+                .map_err(|_| "failed to create a file of a copy")?;
+            write_and_sync_temp(file, &bytes)?;
+        } else if seasons && name.starts_with(SEASON_PREFIX) {
+            let meta = fs::symlink_metadata(&path).map_err(|_| "failed to inspect a season")?;
+            if meta.is_dir() { copy_saves(&path, &to.join(name), false)?; }
+        }
+    }
+    sync_directory(to)
 }
 
 fn validate_payload(bytes: &[u8], limit: usize) -> Result<(), &'static str> {
@@ -826,6 +912,69 @@ mod tests {
         for name in ["realm.save", "operations.save"] { fs::remove_file(format!("{}/{}", dir, name)).unwrap(); }
         assert!(Store::open(&dir).is_ok());
         fs::remove_dir(&dir).unwrap();
+    }
+
+    fn names(path: &str) -> Vec<String> {
+        let mut all: Vec<String> = fs::read_dir(path).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        all.sort_unstable();
+        all
+    }
+
+    #[test]
+    fn a_copy_holds_every_save_file_and_only_the_newest_stay() {
+        let dir = encounter_dir("copies");
+        let party = Store::open_party(&dir).unwrap();
+        assert_eq!(party.commit(None, b"g"), Ok(true));
+        assert_eq!(party.commit_character("P01", None, b"a"), Ok(true));
+        assert_eq!(party.commit_mail(None, b"m", b"g", None), Ok(true));
+        let season = format!("{}/season-2", dir);
+        fs::DirBuilder::new().mode(0o700).create(&season).unwrap();
+        fs::write(format!("{}/realm.save", season), b"s").unwrap();
+        fs::DirBuilder::new().mode(0o700).create(format!("{}/season-1", season)).unwrap();
+        fs::write(format!("{}/notes.txt", dir), b"mine").unwrap();
+        for name in ["", "2026-12-1", "2026-12-011", "../../../aa", "2026/12/01", "2026-12-0a"] {
+            assert!(party.copy(name, 3).is_err(), "{}", name);
+        }
+
+        // What an interrupted copy left behind is not part of the next one.
+        let copies = format!("{}/copies", dir);
+        fs::DirBuilder::new().mode(0o700).recursive(true).create(format!("{}/.unfinished", copies)).unwrap();
+        fs::write(format!("{}/.unfinished/old.save", copies), b"x").unwrap();
+        assert_eq!(party.copy("2026-12-01", 3), Ok(true));
+        assert_eq!(names(&copies), ["2026-12-01"]);
+        let first = format!("{}/2026-12-01", copies);
+        assert_eq!(names(&first), ["mail.save", "member-P01.save", "realm.save", "season-2"]);
+        assert_eq!(names(&format!("{}/season-2", first)), ["realm.save"]);
+        for (name, bytes) in [("mail.save", &b"m"[..]), ("member-P01.save", b"a"), ("realm.save", b"g"), ("season-2/realm.save", b"s")] {
+            let path = format!("{}/{}", first, name);
+            assert_eq!(fs::read(&path).unwrap(), bytes);
+            assert_eq!(fs::metadata(&path).unwrap().mode() & 0o077, 0);
+        }
+        // A copy is a folder with which the game starts.
+        {
+            let copy = Store::open_party(&first).unwrap();
+            assert_eq!((copy.read().unwrap(), copy.read_character("P01").unwrap()), (Some(b"g".to_vec()), Some(b"a".to_vec())));
+        }
+
+        // The same day stays as it is.
+        assert_eq!(party.commit(Some(b"g"), b"h"), Ok(true));
+        assert_eq!(party.copy("2026-12-01", 3), Ok(false));
+        assert_eq!(fs::read(format!("{}/realm.save", first)).unwrap(), b"g");
+        // Only dates are copies. Everything else in that folder stays.
+        fs::write(format!("{}/readme", copies), b"mine").unwrap();
+        for date in ["2026-12-02", "2026-12-03", "2026-12-04"] { assert_eq!(party.copy(date, 3), Ok(true)); }
+        assert_eq!(names(&copies), ["2026-12-02", "2026-12-03", "2026-12-04", "readme"]);
+        // A clock that was set back does not lose the copy it makes.
+        assert_eq!(party.copy("2026-11-30", 3), Ok(true));
+        assert_eq!(names(&copies), ["2026-11-30", "2026-12-03", "2026-12-04", "readme"]);
+        assert_eq!(fs::read(format!("{}/2026-11-30/realm.save", copies)).unwrap(), b"h");
+
+        // A file that is not what it seems makes no copy.
+        symlink("realm.save", format!("{}/other.save", dir)).unwrap();
+        assert!(party.copy("2026-12-05", 3).is_err());
+        assert_eq!(names(&copies), [".unfinished", "2026-11-30", "2026-12-03", "2026-12-04", "readme"]);
+        drop(party);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

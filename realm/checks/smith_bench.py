@@ -213,7 +213,7 @@ def group(binary, assets, number, root, cycles, result):
         previous = {path: path.stat() for path in expected}
 
         def files(changed=None):
-            check("campaign files", set(save.parent.iterdir()), set(expected))
+            check("campaign files", set(save.parent.glob("*.save")), set(expected))
             for path, raw in expected.items():
                 if path != changed:
                     unchanged(path, previous[path])

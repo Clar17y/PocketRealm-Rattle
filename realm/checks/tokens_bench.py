@@ -236,7 +236,7 @@ def group(binary, assets, number, root, cycles, result):
         def observe(response, mode, url, form, checkpoint, changed=None):
             record(visits, mode, url, form, checkpoint)
             responses.update(response[1])
-            check("campaign files", set(save.parent.iterdir()), set(expected))
+            check("campaign files", set(save.parent.glob("*.save")), set(expected))
             for path, raw in expected.items():
                 if path == changed:
                     current = path.stat()

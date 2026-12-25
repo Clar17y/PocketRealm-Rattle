@@ -291,3 +291,66 @@ fn a_changed_enemy_keeps_its_other_numbers() {
     let e = changed(m, &[(12, m.family + 1), (0, 0)]);
     assert_eq!((e.hp, e.low, e.high), (m.hp, m.low, m.high));
 }
+
+// What stands against an event, counted without the kernel's own functions.
+fn against(w: &World, e: Event, boss: u32) -> u32 {
+    let active: Vec<Event> = w.events.iter().copied().filter(|&e| e != NONE).collect();
+    let here: Vec<u32> = active.iter().filter(|a| a.zone == e.zone).map(|a| effect(a.template).0).collect();
+    let kind = effect(e.template).0;
+    let guest = e.zone != 0 && e.zone == boss;
+    let most = if e.zone == 0 { 1 } else if guest { 1 } else { 2 };
+    if here.len() >= most || active.len() == 4 || here.contains(&kind) || (guest && kind == 1) { return 3; }
+    let aimed = e.zone == 0 || numbers(e.template).3 != 0;
+    if aimed && active.iter().any(|a| a.start + 1_800_000 >= w.checked) { 4 } else { 0 }
+}
+
+#[test]
+fn the_host_starts_and_ends_what_the_clock_and_journeys_can_leave() {
+    let mut codes = [0; 5];
+    for word in 0..60u32 {
+        let boss = [0, 0, 3][word as usize % 3];
+        let now = START + (word as u64 % 5) * 20 * MINUTE + 17;
+        let mut w = settle(open(word, Facts { boss, ..ALONE }, START), Facts { boss, ..ALONE }, now);
+        if word % 4 == 0 { w = discover(w, 5, word % 10, boss, now).unwrap_or(w); }
+        for template in 0..70 {
+            for zone in 0..12 {
+                for target in 0..34 {
+                    let e = event(template, zone, target, 0);
+                    let code = refusal(w, e, boss, now);
+                    codes[code as usize] += 1;
+                    if code == 1 {
+                        assert!(start(w, e, boss, now).is_none());
+                        continue;
+                    }
+                    assert_eq!(code, against(&w, e, boss), "{:?} {:?}", w, e);
+                    assert_eq!(refusal(w, e, boss, w.checked - 1), 2);
+                    let next = start(w, e, boss, now);
+                    assert_eq!(next.is_some(), code == 0);
+                    let Some(next) = next else { continue };
+                    assert!(valid(&next, now) && count(&next) == count(&w) + 1, "{:?}", next);
+                    limited(&next);
+                    assert_eq!(without(next, template, zone), w);
+                }
+            }
+        }
+    }
+    assert!(codes[0] > 1000 && codes[1] > 1000 && codes[2] == 0 && codes[3] > 1000 && codes[4] > 1000, "{:?}", codes);
+}
+
+#[test]
+fn any_event_can_end_before_the_others() {
+    let all = [event(0, 1, 0, START - 3 * HOUR), event(17, 0, 8, START - 2 * HOUR), event(6, 1, 0, START - HOUR), event(8, 2, 0, START - 5)];
+    let w = world(&all);
+    assert!(valid(&w, START));
+    for i in 0..4 {
+        let next = without(w, all[i].template, all[i].zone);
+        let rest: Vec<Event> = all.iter().copied().enumerate().filter(|&(n, _)| n != i).map(|(_, e)| e).collect();
+        assert_eq!(next, world(&rest));
+        assert!(valid(&next, START));
+        assert_eq!(without(next, all[i].template, all[i].zone), next);
+    }
+    // Every template exists somewhere with a target of its own.
+    for template in 0..COUNT {
+        assert!((0..11).any(|zone| (0..34).any(|target| start(world(&[]), event(template, zone, target, 0), 0, START).is_some())), "{}", template);
+    }
+}

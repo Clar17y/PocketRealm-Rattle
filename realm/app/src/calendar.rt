@@ -35,7 +35,7 @@ pub struct Calendar {
     since: u64,
 }
 
-fn encode(group: &Circle, w: &World, d: Option<&Decision>) -> Vec<u8> {
+pub fn encode(group: &Circle, w: &World, d: Option<&Decision>) -> Vec<u8> {
     let mut out = b"PRE1".to_vec();
     out.push(d.is_some() as u8);
     out.extend_from_slice(&group.created.to_le_bytes());
@@ -63,7 +63,7 @@ fn encode(group: &Circle, w: &World, d: Option<&Decision>) -> Vec<u8> {
     out
 }
 
-fn decode(group: &Circle, bytes: &[u8], now: u64) -> Outcome<(World, Option<Decision>)> {
+pub fn decode(group: &Circle, bytes: &[u8], now: u64) -> Outcome<(World, Option<Decision>)> {
     let mut input = Reader { rest:bytes };
     if input.take(4)? != b"PRE1" { return Err(BAD_SAVE); }
     let pending = input.byte()?;
@@ -119,8 +119,7 @@ impl Calendar {
 
     /// Whether nothing else has replaced the record.
     pub fn intact(&self, store: &Store) -> Outcome<()> {
-        if store.read_shared(Shared::Events).map_err(|_| "SAVE_CONFLICT")? != self.raw { return Err("SAVE_CONFLICT"); }
-        Ok(())
+        characters::unchanged(store, Shared::Events, self.raw.as_deref())
     }
 
     fn publish(&mut self, files: &Files, bosses: &Ledger, bytes: Vec<u8>) -> Outcome<()> {
@@ -134,6 +133,20 @@ impl Calendar {
         self.publish(files, bosses, encode(files.group, &w, None))?;
         self.land = Some(w);
         self.saved = self.land;
+        Ok(())
+    }
+
+    /// Bring the file up to this moment, so that a decision can build on it.
+    pub fn settle(&mut self, files: &mut Files, bosses: &Ledger) -> Outcome<()> {
+        if self.saved == self.land { return Ok(()); }
+        self.change(files, bosses, self.land.ok_or("EVENTS_NOT_STARTED")?)
+    }
+
+    /// Write this land. The next decision builds on it.
+    pub fn change(&mut self, files: &mut Files, bosses: &Ledger, w: World) -> Outcome<()> {
+        self.keep(files, bosses, w)?;
+        files.events = self.raw.clone();
+        files.land = self.land;
         Ok(())
     }
 

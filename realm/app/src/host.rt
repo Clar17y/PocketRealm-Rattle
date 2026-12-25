@@ -1,7 +1,8 @@
-//! The desk of the host. A decision about a character is stored before that
+//! The desk of the host. A decision about another file is stored before that
 //! file changes and moves into the log afterwards, so an interruption can only
 //! finish it. Bans and pauses live in the desk's own file.
 use crate::bosses::{Files, Ledger};
+use crate::calendar::{self, Calendar};
 use crate::characters::published;
 use crate::circle::{Circle, member_key};
 use crate::host_act::Deed;
@@ -10,14 +11,18 @@ use crate::host_store::{self, Decision, Entry, State};
 use crate::party::{self, Party};
 use crate::rankings::Summary;
 use crate::reader::{Form, decoded};
+use crate::report_store::{self, Report, Update};
 use crate::state::{Action, Game, Outcome, Receipt};
-use crate::{HTML, Server, host_items};
+use crate::{HTML, Server, host_items, quest_store, report_page};
 use localhttp::{Request, redirect_host, reply};
 use localsave::{Shared, Store};
 use std::net::TcpStream;
+use worldevents::{Event, World};
 
 /// The browser sends the host's session only to this address and below it.
 pub const DESK: &str = "/host";
+const EXPORT: &str = "/export/";
+const LINES: &str = "application/x-ndjson; charset=utf-8";
 
 pub fn owns(target: &str) -> bool { target.strip_prefix(DESK).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')) }
 
@@ -29,6 +34,30 @@ pub struct Office {
 
 // A character after a decision, the same as bytes, and what came of it.
 struct Made { game: Game, bytes: Vec<u8>, effect: u32 }
+
+// The land after a decision about one event.
+fn turned(land: World, e: &Entry, boss: u32) -> Outcome<World> {
+    let next = match e.deed {
+        Deed::Event(template, zone, target) => {
+            let event = Event { template, zone, target, start:0 };
+            match worldevents::refusal(land, event, boss, e.at) {
+                1 => return Err("NOT_FOUND"),
+                2 => return Err("CLOCK_RANGE"),
+                3 => return Err("SLOT_CONFLICT"),
+                4 => return Err("EVENT_PAUSE"),
+                _ => worldevents::start(land, event, boss, e.at).ok_or("INVALID_STATE")?,
+            }
+        }
+        Deed::End(template, zone, target) => {
+            let runs = worldevents::active(land, e.at).events.iter().any(|e| (e.template, e.zone, e.target) == (template, zone, target));
+            if !runs { return Err("NOT_FOUND"); }
+            worldevents::without(land, template, zone)
+        }
+        _ => return Err("INVALID_STATE"),
+    };
+    // The next start reads this record again.
+    if worldevents::valid(&next, e.at) { Ok(next) } else { Err("CHANGE_REFUSED") }
+}
 
 impl Office {
     pub fn open(store: &Store, group: &Circle, now: u64) -> Outcome<Self> {
@@ -52,9 +81,11 @@ impl Office {
         self.state.seats.get(actor as usize - 1).is_some_and(|seat| seat.banned.is_some())
     }
 
-    /// Champion time comes from this desk alone.
+    /// Champion time comes from this desk alone, and so does every quest token
+    /// that no quest paid.
     pub fn check(&self, games: &[Game]) -> Outcome<()> {
-        let same = self.state.seats.iter().zip(games).all(|(seat, g)| seat.champion == g.hero.champion_until);
+        let same = self.state.seats.iter().zip(games)
+            .all(|(seat, g)| seat.champion == g.hero.champion_until && quest_store::explained(g, seat.tokens));
         if same { Ok(()) } else { Err("SAVE_CONFLICT") }
     }
 
@@ -104,11 +135,15 @@ impl Office {
         let made = self.made(files.group, &entry, &before)?;
         entry.effect = made.effect;
         let d = Decision { entry, before };
+        self.promise(files, bosses, &d)?;
+        self.finish(files, bosses, d, made)
+    }
+
+    fn promise(&mut self, files: &Files, bosses: &Ledger, d: &Decision) -> Outcome<()> {
         let mut next = self.state.clone();
         next.updated = d.entry.at;
         next.pending = Some(d.clone());
-        self.publish(files, bosses, next)?;
-        self.finish(files, bosses, d, made)
+        self.publish(files, bosses, next)
     }
 
     fn finish(&mut self, files: &mut Files, bosses: &Ledger, d: Decision, made: Made) -> Outcome<Game> {
@@ -119,17 +154,70 @@ impl Office {
         }
         let mut next = self.state.clone();
         next.pending = None;
-        next.seats[i].champion = made.game.hero.champion_until;
+        let seat = &mut next.seats[i];
+        seat.champion = made.game.hero.champion_until;
+        match (d.entry.deed, &self.state.last) {
+            (Deed::Tokens(n), _) => seat.tokens = seat.tokens.checked_add(n).ok_or("INVALID_STATE")?,
+            (Deed::Undo(_), Some((_, Decision { entry:Entry { deed:Deed::Tokens(n), .. }, .. }))) => seat.tokens = seat.tokens.checked_sub(*n).ok_or("INVALID_STATE")?,
+            _ => {}
+        }
         next.record(d.entry.clone());
         next.last = if matches!(d.entry.deed, Deed::Undo(_)) { None } else { Some((next.written, d)) };
         self.publish(files, bosses, next)?;
         Ok(made.game)
     }
 
-    /// Finish what was interrupted. The character must be exactly as before or
+    /// Start or end an event of the land, or call a boss.
+    pub fn shape(&mut self, files: &mut Files, bosses: &mut Ledger, calendar: &mut Calendar, entry: Entry) -> Outcome<()> {
+        if entry.at < self.state.updated { return Err("CLOCK_RANGE"); }
+        if self.paused() { return Err("GAME_PAUSED"); }
+        let before = if let Deed::Boss(zone) = entry.deed {
+            if !calendar.hosts(zone, entry.at) { return Err("SLOT_CONFLICT"); }
+            bosses.callable(files.group, places::boss(zone).ok_or("NOT_FOUND")?, zone, entry.at)?;
+            bosses.state.revision.to_le_bytes().to_vec()
+        } else {
+            turned(calendar.land.ok_or("EVENTS_NOT_STARTED")?, &entry, bosses.zone())?;
+            calendar.settle(files, bosses)?;
+            files.events.clone().ok_or("INVALID_STATE")?
+        };
+        let d = Decision { entry, before };
+        self.promise(files, bosses, &d)?;
+        self.perform(files, bosses, calendar, d)
+    }
+
+    // The other file must be exactly as before or after the decision.
+    fn perform(&mut self, files: &mut Files, bosses: &mut Ledger, calendar: &mut Calendar, d: Decision) -> Outcome<()> {
+        let e = &d.entry;
+        if let Deed::Boss(zone) = e.deed {
+            let mob = places::boss(zone).ok_or("INVALID_STATE")?;
+            let revision = u32::from_le_bytes(d.before[..].try_into().map_err(|_| "INVALID_STATE")?);
+            let now = bosses.state.revision;
+            let here = bosses.state.open().is_some_and(|f| (f.mob, f.zone, f.finder, f.start, f.round, f.queue.len()) == (mob, zone, 0, e.at, 0, 0));
+            match operations::resume(now == revision, now.checked_sub(1) == Some(revision) && here) {
+                0 => bosses.call(files, mob, zone, e.at)?,
+                1 => {}
+                _ => return Err("SAVE_CONFLICT"),
+            }
+        } else {
+            let next = turned(calendar::decode(files.group, &d.before, e.at)?.0, e, bosses.zone())?;
+            let now = files.events.as_deref();
+            match operations::resume(now == Some(&d.before[..]), now == Some(&calendar::encode(files.group, &next, None)[..])) {
+                0 => calendar.change(files, bosses, next)?,
+                1 => {}
+                _ => return Err("SAVE_CONFLICT"),
+            }
+        }
+        let mut next = self.state.clone();
+        next.pending = None;
+        next.record(d.entry);
+        self.publish(files, bosses, next)
+    }
+
+    /// Finish what was interrupted. The other file must be exactly as before or
     /// after the decision.
-    pub fn resume(&mut self, files: &mut Files, bosses: &Ledger) -> Outcome<Option<(u32, Game)>> {
+    pub fn resume(&mut self, files: &mut Files, bosses: &mut Ledger, calendar: &mut Calendar) -> Outcome<Option<(u32, Game)>> {
         let Some(d) = self.state.pending.clone() else { return Ok(None) };
+        if d.entry.deed.worldly() { return self.perform(files, bosses, calendar, d).map(|_| None); }
         let made = self.made(files.group, &d.entry, &d.before)?;
         let now = &files.members[d.entry.target as usize - 1];
         if made.effect != d.entry.effect || operations::resume(*now == d.before, *now == made.bytes) == 2 { return Err("SAVE_CONFLICT"); }
@@ -152,6 +240,31 @@ impl Office {
         if !changed { return Err("NOTHING_TO_CHANGE"); }
         next.record(entry);
         self.publish(files, bosses, next)
+    }
+
+    /// Keep the report of a member and return its number.
+    pub fn hear(&mut self, files: &Files, bosses: &Ledger, report: Report) -> Outcome<u32> {
+        if report.at < self.state.updated { return Err("CLOCK_RANGE"); }
+        let mut next = self.state.clone();
+        next.updated = report.at;
+        let (serial, new) = next.reports.add(report)?;
+        if new { self.publish(files, bosses, next)?; }
+        Ok(serial)
+    }
+
+    /// Decide about reports together in one write, or about none of them. The
+    /// number says which decision is wrong.
+    pub fn sort(&mut self, files: &Files, bosses: &Ledger, all: Vec<(u32, Update)>, at: u64) -> Outcome<Result<(), (usize, &'static str)>> {
+        if at < self.state.updated { return Err("CLOCK_RANGE"); }
+        let mut next = self.state.clone();
+        for (i, (serial, update)) in all.into_iter().enumerate() {
+            let target = next.reports.find(serial).map_or(0, |r| r.reporter);
+            match next.reports.change(serial, update, at) {
+                Ok((from, to)) => next.record(Entry { at, target, deed:Deed::Report(serial, from, to), effect:0, reason:String::new() }),
+                Err(code) => return Ok(Err((i + 1, code))),
+            }
+        }
+        self.publish(files, bosses, next).map(Ok)
     }
 }
 
@@ -177,6 +290,7 @@ fn deed(action: &str, form: &mut Form) -> Outcome<Deed> {
             Deed::Item(host_items::key(row, rarity).ok_or("NOT_FOUND")?, form.word("quantity=")?)
         }
         "champion" => Deed::Champion(form.word("days=")?),
+        "tokens" => Deed::Tokens(form.word("amount=")?),
         "zones" => Deed::Zones,
         "teleport" => Deed::Teleport(form.word("zone=")?),
         "undo" => Deed::Undo(form.word("entry=")? as u64),
@@ -184,6 +298,12 @@ fn deed(action: &str, form: &mut Form) -> Outcome<Deed> {
         "unban" => Deed::Unban,
         "pause" => Deed::Pause,
         "continue" => Deed::Resume,
+        "event" | "end" => {
+            let n = form.word("event=")?;
+            let (template, zone, target) = (n / 10_000, n / 100 % 100, n % 100);
+            if action == "event" { Deed::Event(template, zone, target) } else { Deed::End(template, zone, target) }
+        }
+        "boss" => Deed::Boss(form.word("zone=")?),
         _ => return Err("NOT_FOUND"),
     })
 }
@@ -192,7 +312,7 @@ impl Party {
     fn view(&self, time: u64, now: u64) -> Outcome<View<'_>> {
         Ok(View {
             group:&self.group, state:&self.office.state, players:&self.standings, online:self.desk.sessions.online(now),
-            csrf:self.desk.sessions.host_token()?, now:time,
+            csrf:self.desk.sessions.host_token()?, now:time, land:self.calendar.land, boss:self.bosses.state.open(), copy:self.copies.last.as_ref(),
         })
     }
 
@@ -208,10 +328,53 @@ impl Party {
 
     fn look(&self, save: &Store, path: &str, time: u64, now: u64) -> Outcome<String> {
         self.office.intact(save)?;
+        if let Some(name) = path.strip_prefix(EXPORT) {
+            return self.office.state.reports.list(name).map(|rows| rows.iter().map(|r| r.line()).collect()).ok_or("NOT_FOUND");
+        }
+        if let Some(list) = path.strip_prefix("/reports") { return report_page::list(&self.view(time, now)?, list, ""); }
+        if let Some(serial) = path.strip_prefix("/report/") {
+            let serial = serial.parse::<u32>().ok().filter(|n| n.to_string() == serial).ok_or("NOT_FOUND")?;
+            return report_page::one(&self.view(time, now)?, serial, "");
+        }
+        if path == "/decisions" { return Ok(report_page::decisions(&self.view(time, now)?, "", "")); }
         if path.is_empty() { return Ok(host_page::overview(&self.view(time, now)?, "")); }
         if let Some(name) = path.strip_prefix("/member/") { return self.about(self.enrolled(name)?, None, "", time, now); }
+        if let Some(zone) = path.strip_prefix("/events/") { return host_page::events(&self.view(time, now)?, zone); }
         let page = path.strip_prefix("/log").ok_or("NOT_FOUND")?;
         host_page::log(&self.view(time, now)?, page)
+    }
+
+    // One decision from its own page, or a list of them.
+    fn triage(&mut self, save: &Store, single: bool, form: &mut Form, time: u64, now: u64) -> Outcome<(u16, String)> {
+        let (mut text, mut serial) = (String::new(), 0);
+        let all = if single {
+            let one = report_store::decided(form)?;
+            serial = one.0;
+            Ok(vec![one])
+        } else {
+            text = decoded(form.value("list=")?)?;
+            form.end()?;
+            report_store::decisions(&text)
+        };
+        let result = match all {
+            Err(wrong) => Err(wrong),
+            Ok(all) => {
+                let (files, count) = (party::files(save, &self.group, &self.mailbox, &self.calendar, &mut self.admitted), all.len());
+                self.office.sort(&files, &self.bosses, all, time)?.map(|_| count).map_err(|(i, code)| {
+                    (i, if single { code } else if code == "NOT_FOUND" { "There is no report with this id." } else { "One of its values is outside its limits." })
+                })
+            }
+        };
+        let view = self.view(time, now)?;
+        match result {
+            Err((_, code)) if single => Err(code),
+            Err((i, why)) => {
+                let place = if i == 0 { String::new() } else { format!("Decision {}: ", i) };
+                Ok((400, report_page::decisions(&view, &text, &format!("{}{}", place, why))))
+            }
+            Ok(_) if single => Ok((200, report_page::one(&view, serial, "Your decision is saved")?)),
+            Ok(count) => Ok((200, report_page::list(&view, "", &format!("Applied {} decision{}", count, if count == 1 { "" } else { "s" }))?)),
+        }
     }
 
     fn decide(&mut self, save: &Store, path: &str, form: &mut Form, time: u64, now: u64) -> Outcome<String> {
@@ -228,7 +391,9 @@ impl Party {
         }
         let entry = Entry { at:time, target, deed, effect:0, reason };
         let mut files = party::files(save, &self.group, &self.mailbox, &self.calendar, &mut self.admitted);
-        if deed.personal() {
+        if deed.worldly() {
+            self.office.shape(&mut files, &mut self.bosses, &mut self.calendar, entry)?;
+        } else if deed.personal() {
             let g = self.office.change(&mut files, &self.bosses, entry)?;
             self.standings[target as usize - 1] = Summary::from_game(&g);
         } else {
@@ -280,23 +445,22 @@ impl Party {
                 return Ok(());
             }
             0 => self.jobs(save, time).and_then(|_| {
+                if matches!(path, "/do/report" | "/do/decisions") { return self.triage(save, path == "/do/report", &mut form, time, now); }
                 if decides { self.decide(save, path, &mut form, time, now) }
                 else if req.post { self.search(&mut form, time, now) }
                 else { self.look(save, path, time, now) }
-            }),
+            }.map(|html| (200, html))),
             2 => Err("STALE_FORM"),
             _ => Err("HOST_REQUIRED"),
         };
+        let media = if result.is_ok() && path.starts_with(EXPORT) { LINES } else { HTML };
         let (status, html) = match result {
-            Ok(html) => (200, html),
+            Ok(answer) => answer,
             Err("HOST_REQUIRED") => (403, host_page::refusal()),
-            Err(code) => {
-                let status = Server::status(code);
-                if status == 500 || matches!(code, "SAVE_CONFLICT" | "SAVE_UNCONFIRMED") { return party::stop(stream, code); }
-                (status, host_page::error(code))
-            }
+            Err(code) if party::fatal(code) => return party::stop(stream, code),
+            Err(code) => (Server::status(code), host_page::error(code)),
         };
-        let _ = reply(stream, status, HTML, html.as_bytes());
+        let _ = reply(stream, status, media, html.as_bytes());
         Ok(())
     }
 }
@@ -308,14 +472,29 @@ mod tests {
     use crate::bosses::tests::{Camp, hunters};
 
     // One group in a real directory with its desk.
-    struct Table { camp: Camp, office: Office, bosses: Ledger }
+    struct Table { camp: Camp, office: Office, bosses: Ledger, calendar: Calendar }
 
     impl Table {
         fn new(label: &str, group: &Circle, members: &[Vec<u8>], now: u64) -> Self {
             let camp = Camp::new(label, group, members);
             let bosses = Ledger::open(&camp.store, group, now).unwrap().0;
             let office = Office::open(&camp.store, group, now).unwrap();
-            Self { camp, office, bosses }
+            let calendar = Calendar::open(&camp.store, group, now).unwrap().0;
+            Self { camp, office, bosses, calendar }
+        }
+
+        // The land begins without an event.
+        fn settle(&mut self, at: u64) {
+            let land = World { checked:at, seed:7, events:[worldevents::NONE; 4] };
+            self.calendar.keep(&self.camp.files(), &self.bosses, land).unwrap();
+        }
+
+        fn shape(&mut self, e: Entry) -> Outcome<()> {
+            self.office.shape(&mut landed(&mut self.camp, &self.calendar), &mut self.bosses, &mut self.calendar, e)
+        }
+
+        fn shared(&self) -> [Option<Vec<u8>>; 3] {
+            [Shared::Operations, Shared::Events, Shared::Encounters].map(|kind| self.camp.store.read_shared(kind).unwrap())
         }
 
         fn change(&mut self, e: Entry) -> Outcome<Game> { self.office.change(&mut self.camp.files(), &self.bosses, e) }
@@ -337,8 +516,14 @@ mod tests {
         // Start again from what is on the disk.
         fn restart(&mut self, now: u64) -> Outcome<Option<(u32, Game)>> {
             self.office = Office::open(&self.camp.store, &self.camp.group, now)?;
-            self.office.resume(&mut self.camp.files(), &self.bosses)
+            self.bosses = Ledger::open(&self.camp.store, &self.camp.group, now)?.0;
+            self.calendar = Calendar::open(&self.camp.store, &self.camp.group, now)?.0;
+            self.office.resume(&mut landed(&mut self.camp, &self.calendar), &mut self.bosses, &mut self.calendar)
         }
+    }
+
+    fn landed<'a>(camp: &'a mut Camp, calendar: &Calendar) -> Files<'a> {
+        Files { events:calendar.stable().map(<[u8]>::to_vec), ..camp.files() }
     }
 
     fn entry(target: u32, deed: Deed, at: u64) -> Entry { Entry { at, target, deed, effect:0, reason:"Lost to a bug".to_string() } }
@@ -485,6 +670,82 @@ mod tests {
         t.camp.close();
     }
 
+    #[test]
+    fn quest_tokens_from_the_host_are_counted() {
+        let (group, members, at) = hunters();
+        let members: Vec<Vec<u8>> = members.iter().map(|bytes| act(&Game::decode(bytes, at).unwrap(), Action::QuestOpen, at).encode()).collect();
+        let mut t = Table::new("tokens", &group, &members, at);
+        let games = |t: &Table, at| t.camp.members.iter().map(|bytes| Game::decode(bytes, at).unwrap()).collect::<Vec<_>>();
+        assert!(t.office.check(&games(&t, at)).is_ok());
+        let g = t.change(entry(2, Deed::Tokens(25), at)).unwrap();
+        assert_eq!((g.quests.as_ref().unwrap().tokens, t.office.state.seats[1].tokens), (25, 25));
+        assert!(!crate::characters::alone(&g) && crate::characters::alone(&Game::decode(&members[1], at).unwrap()));
+        assert!(t.restart(at).unwrap().is_none() && t.office.check(&games(&t, at)).is_ok());
+        // Any other number of tokens stops the game, also after some days.
+        let later = at + 3 * 86_400_000;
+        assert!(t.office.check(&games(&t, later)).is_ok());
+        for n in [0, 24, 26] {
+            t.office.state.seats[1].tokens = n;
+            assert_eq!((t.office.check(&games(&t, at)), t.office.check(&games(&t, later))), (Err("SAVE_CONFLICT"), Err("SAVE_CONFLICT")), "{}", n);
+        }
+        t.office.state.seats[1].tokens = 25;
+        t.change(entry(2, Deed::Tokens(100_000), at)).unwrap();
+        t.change(entry(2, Deed::Undo(2), at)).unwrap();
+        assert_eq!(t.office.state.seats[1].tokens, 25);
+        assert!(t.office.check(&games(&t, at)).is_ok());
+        // Nobody has tokens before the first look at the quests.
+        let (_, closed, at) = hunters();
+        t.write(1, closed[0].clone());
+        assert_eq!(t.change(entry(1, Deed::Tokens(1), at)).err(), Some("QUEST_NOT_STARTED"));
+        t.camp.close();
+    }
+
+    #[test]
+    fn events_and_bosses_survive_a_stop_after_any_file() {
+        let (group, members, at) = hunters();
+        let start = Deed::Event(0, 3, 0);
+        for (deed, earlier) in [(start, None), (Deed::End(0, 3, 0), Some(start)), (Deed::Boss(3), None)] {
+            let boss = matches!(deed, Deed::Boss(_));
+            let prepared = |label: &str| {
+                let mut t = Table::new(label, &group, &members, at);
+                t.settle(at);
+                if let Some(deed) = earlier { t.shape(entry(0, deed, at)).unwrap(); }
+                t
+            };
+            let mut calm = prepared("land");
+            let before = calm.shared();
+            calm.shape(entry(0, deed, at + 5)).unwrap();
+            let end = calm.shared();
+            assert!(end[0] != before[0] && (end[1] == before[1]) == boss && (end[2] != before[2]) == boss, "{:?}", deed);
+            assert!(calm.restart(at + 5).unwrap().is_none());
+            assert_eq!((calm.shared() == end, calm.office.state.log.back().unwrap().deed), (true, deed));
+            assert_eq!(calm.bosses.zone(), if boss { 3 } else { 0 });
+            calm.camp.close();
+            for stop in 1..=3 {
+                let mut cut = prepared("stop");
+                let land = cut.calendar.land.unwrap();
+                let before = if boss { cut.bosses.state.revision.to_le_bytes().to_vec() } else { cut.calendar.stable().unwrap().to_vec() };
+                let d = Decision { entry:entry(0, deed, at + 5), before };
+                let mut files = landed(&mut cut.camp, &cut.calendar);
+                cut.office.promise(&files, &cut.bosses, &d).unwrap();
+                match (stop, boss) {
+                    (1, _) => {}
+                    (_, true) => cut.bosses.call(&mut files, places::boss(3).unwrap(), 3, at + 3 + stop).unwrap(),
+                    (2, _) => cut.calendar.change(&mut files, &cut.bosses, turned(land, &d.entry, 0).unwrap()).unwrap(),
+                    _ => cut.calendar.change(&mut files, &cut.bosses, World { seed:8, ..land }).unwrap(),
+                }
+                let files = cut.shared();
+                let result = cut.restart(at + 9);
+                if stop == 3 {
+                    assert!(matches!(result, Err("SAVE_CONFLICT")) && cut.shared() == files, "{:?}", deed);
+                } else {
+                    assert!(result.unwrap().is_none() && cut.shared() == end, "{:?} {}", deed, stop);
+                }
+                cut.camp.close();
+            }
+        }
+    }
+
     // The code of the host opened this desk.
     fn opened(camp: &Camp, at: u64) -> Party {
         let mut p = Party::new(&camp.store, &camp.dir, &[], at).unwrap();
@@ -550,6 +811,112 @@ mod tests {
         assert!(html.contains("Item (2)") && html.contains("Copper Ingot · Resource · T1") && html.contains("<details open>"));
         assert!(search("player=Hazel&name=zzz&kind=").unwrap().contains("No item has that in its name."));
         for body in ["player=Hazel&name=&kind=Shield", "player=Hazel&name=a", "player=Rowan&name=&kind="] { assert!(search(body).is_err(), "{}", body); }
+        camp.close();
+    }
+
+    #[test]
+    fn the_host_starts_and_ends_events_and_calls_a_boss() {
+        let (group, members, at) = hunters();
+        let camp = Camp::new("events", &group, &members);
+        let mut p = opened(&camp, at);
+        assert_eq!(p.look(&camp.store, "/events/3", at, 0).err(), Some("EVENTS_NOT_STARTED"));
+        assert_eq!(post(&mut p, &camp, "event", "event=300&reason=", at).err(), Some("EVENTS_NOT_STARTED"));
+        let at = at + 300_000;
+        p.jobs(&camp.store, at).unwrap();
+        let active = |p: &Party| worldevents::active(p.calendar.land.unwrap(), at).events.iter().filter(|&&e| e != worldevents::NONE).count();
+        for zone in [3, 3, 3, 0, 4, 5, 6, 0] {
+            let before = active(&p);
+            let html = p.look(&camp.store, &format!("/events/{}", zone), at, 0).unwrap();
+            let Some((_, rest)) = html.split_once("<option value=\"") else {
+                assert!(html.contains("No event can start here now"));
+                continue;
+            };
+            let html = post(&mut p, &camp, "event", &format!("event={}&reason=", rest.split('"').next().unwrap()), at).unwrap();
+            assert!(html.contains("World event started: ") && active(&p) == before + 1);
+        }
+        assert_eq!(active(&p), 4);
+        let again = opened(&camp, at);
+        assert!(again.calendar.land == p.calendar.land && again.office.state == p.office.state);
+        for (body, code) in [("event=300&reason=", "SLOT_CONFLICT"), ("event=170108&reason=", "NOT_FOUND"), ("event=690000&reason=", "NOT_FOUND"),
+            ("event=&reason=", "INVALID_FORM"), ("event=300&player=Briar&reason=", "INVALID_FORM")] {
+            assert_eq!(post(&mut p, &camp, "event", body, at).err(), Some(code), "{}", body);
+        }
+        for left in (0..4).rev() {
+            let html = p.look(&camp.store, "", at, 0).unwrap();
+            let (_, rest) = html.split_once(r#"name="event" value=""#).unwrap();
+            let body = format!("event={}&reason=", rest.split('"').next().unwrap());
+            assert!(post(&mut p, &camp, "end", &body, at).unwrap().contains("World event ended early: "));
+            assert_eq!((active(&p), post(&mut p, &camp, "end", &body, at).err()), (left, Some("NOT_FOUND")));
+        }
+        assert!(p.look(&camp.store, "", at, 0).unwrap().contains("No active events."));
+        if p.bosses.state.open().is_none() { assert!(post(&mut p, &camp, "boss", "zone=3&reason=", at).unwrap().contains(" called to ")); }
+        assert!(p.bosses.state.open().is_some());
+        assert_eq!(post(&mut p, &camp, "boss", "zone=4&reason=", at).err(), Some("SLOT_CONFLICT"));
+        assert_eq!(post(&mut p, &camp, "boss", "zone=0&reason=", at).err(), Some("NOT_FOUND"));
+        // Nothing in the land changes while the game is paused.
+        post(&mut p, &camp, "pause", "reason=", at).unwrap();
+        for (action, body) in [("event", "event=300&reason="), ("boss", "zone=4&reason=")] {
+            assert_eq!(post(&mut p, &camp, action, body, at).err(), Some("GAME_PAUSED"));
+        }
+        let again = opened(&camp, at);
+        assert!(again.bosses.stable() == p.bosses.stable() && again.office.state == p.office.state);
+        camp.close();
+    }
+
+    fn encoded(text: &str) -> String { text.bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{:02X}", b) }).collect() }
+
+    #[test]
+    fn reports_reach_the_host_and_nobody_else() {
+        let (group, members, at) = hunters();
+        let camp = Camp::new("reports", &group, &members);
+        let mut p = opened(&camp, at);
+        let send = |p: &mut Party, actor: u32, name: &str, title: &str| {
+            let form = format!("player={}&privacy=0&category=0&area=1&title={}&description=It+was+gone+%3Cb%3E&expected=&actual=&steps=&screen=", name, title);
+            p.member(&camp.store, actor, "/play/report-send", Some(&form), at, 0)
+        };
+        for _ in 0..2 {
+            let html = send(&mut p, 2, "Briar", "Lost+sword").unwrap();
+            assert!(html.contains("Report SUP-00000001 is with your host now.") && html.contains("Lost sword"));
+        }
+        assert_eq!((p.office.state.reports.written, p.office.state.written), (1, 0));
+        assert_eq!(send(&mut p, 2, "Hazel", "Another+one").err(), Some("WRONG_CHARACTER"));
+        assert_eq!(send(&mut p, 2, "Briar", "Bad").err(), Some("INVALID_FORM"));
+        assert!(send(&mut p, 1, "Hazel", "No+boss").is_ok());
+        let other = p.member(&camp.store, 1, "/reports", None, at, 0).unwrap();
+        assert!(other.contains("SUP-00000002") && !other.contains("SUP-00000001") && !other.contains("Lost sword"));
+
+        assert!(p.look(&camp.store, "", at, 0).unwrap().contains("2 new, 0 waiting"));
+        assert!(p.look(&camp.store, "/reports", at, 0).unwrap().contains(r#"<a href="/host/report/1">SUP-00000001</a>"#));
+        assert!(p.look(&camp.store, "/report/1", at, 0).unwrap().contains("It was gone &lt;b&gt;"));
+        let decide = |p: &mut Party, single: bool, body: &str| p.triage(&camp.store, single, &mut Form::new(body), at, 0);
+        let (status, html) = decide(&mut p, true, "report=1&state=1&note=Which+one%3F&duplicates=SUP-2&flags=account").unwrap();
+        assert!(status == 200 && html.contains("Your decision is saved") && html.contains("Which one?") && html.contains("SUP-00000002"));
+        assert_eq!(decide(&mut p, true, "report=3&state=1&note=&duplicates=&flags=").err(), Some("NOT_FOUND"));
+        assert!(p.look(&camp.store, "/log", at, 0).unwrap().contains("Report SUP-00000001 changed from new to needs_info"));
+        let mine = p.member(&camp.store, 2, "/reports", None, at, 0).unwrap();
+        assert!(mine.contains("Needs information") && !mine.contains("Which one") && !mine.contains("account"));
+
+        // One wrong line, and nothing of the list happens.
+        let before = p.office.state.clone();
+        let lines = |second: &str| format!("list={}", encoded(&format!("{{\"id\":\"SUP-00000002\",\"status\":\"closed\"}}\n{}", second)));
+        for (second, words) in [("{\"id\":\"SUP-3\",\"status\":\"new\"}", "Decision 2: There is no report with this id."), ("<i>", "Decision 2: This line is not JSON."),
+            ("{\"id\":\"SUP-1\",\"duplicateTicketIds\":[\"SUP-9\"]}", "Decision 2: One of its values is outside its limits.")] {
+            let (status, html) = decide(&mut p, false, &lines(second)).unwrap();
+            assert!(status == 400 && html.contains(words) && !html.contains("<i>") && html.contains("SUP-00000002"), "{}", second);
+        }
+        assert!(p.office.state == before);
+        let (status, html) = decide(&mut p, false, &lines("{\"id\":\"SUP-1\",\"note\":\"Found\"}")).unwrap();
+        assert!(status == 200 && html.contains("Applied 2 decisions"));
+        assert_eq!((p.office.state.written, p.office.state.reports.find(2).unwrap().closed), (3, at));
+
+        let lines = p.look(&camp.store, "/export/all", at, 0).unwrap();
+        assert!(lines.lines().count() == 2 && lines.lines().all(|line| crate::json::read(line).is_some()));
+        assert!(!lines.contains("Briar") && !lines.contains("Hazel") && !lines.contains("Found") && lines.contains("It was gone <b>"));
+        assert_eq!(p.look(&camp.store, "/export/open", at, 0).unwrap().lines().count(), 1);
+        for path in ["/report/0", "/report/3", "/report/01", "/report/", "/reports/x", "/reports/new/2", "/reports/open/01", "/export/", "/export/x", "/export"] {
+            assert_eq!(p.look(&camp.store, path, at, 0).err(), Some("NOT_FOUND"), "{}", path);
+        }
+        assert!(opened(&camp, at).office.state == p.office.state);
         camp.close();
     }
 

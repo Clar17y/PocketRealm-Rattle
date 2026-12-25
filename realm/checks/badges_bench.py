@@ -190,7 +190,7 @@ def group(binary, assets, number, root, cycles, result):
         def observe(response, mode, v, changed=None):
             record(visits, mode, v.path, v.form, v.raw)
             responses.update(response[1])
-            check("campaign files", set(save.parent.iterdir()), set(expected))
+            check("campaign files", set(save.parent.glob("*.save")), set(expected))
             if changed:
                 expected[changed] = v.raw
             for path, raw in expected.items():

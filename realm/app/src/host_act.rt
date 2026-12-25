@@ -1,8 +1,9 @@
 //! What the host of a private group can do. A deed on one character follows
 //! from the save, the moment and the deed alone, so a decision that was
 //! interrupted always ends the same way.
+use crate::report_store::STATES;
 use crate::state::{Game, Outcome};
-use crate::{boss_log, cargo, goods, honors, hunt, patrol, world};
+use crate::{boss_log, cargo, goods, honors, hunt, patrol, quest_store, world};
 use field::Skill;
 
 /// Everything the desk writes into its log. A new area of the game adds its
@@ -18,6 +19,8 @@ pub enum Deed {
     Item(u32, u32),
     /// Days of Champion time.
     Champion(u32),
+    /// Quest tokens.
+    Tokens(u32),
     Zones,
     Teleport(u32),
     /// The number of the entry that is taken back.
@@ -26,14 +29,25 @@ pub enum Deed {
     Unban,
     Pause,
     Resume,
+    /// A world event begins: its template, its zone or zero, and its target.
+    Event(u32, u32, u32),
+    /// The same event ends early.
+    End(u32, u32, u32),
+    /// A world boss appears in this zone.
+    Boss(u32),
+    /// A decision about a report: its number, and its state before and after.
+    Report(u32, u32, u32),
 }
 
 impl Deed {
     /// Whether it changes the save of a character.
-    pub fn personal(self) -> bool { !matches!(self, Deed::Ban | Deed::Unban) && !self.shared() }
+    pub fn personal(self) -> bool { !matches!(self, Deed::Ban | Deed::Unban | Deed::Report(..)) && !self.shared() }
 
     /// Whether it is about the whole group and not about one member.
-    pub fn shared(self) -> bool { matches!(self, Deed::Pause | Deed::Resume) }
+    pub fn shared(self) -> bool { self.worldly() || matches!(self, Deed::Pause | Deed::Resume) }
+
+    /// Whether it changes the events or the bosses of the land.
+    pub fn worldly(self) -> bool { matches!(self, Deed::Event(..) | Deed::End(..) | Deed::Boss(_)) }
 
     /// Whether every number is inside the limits of the original.
     pub fn valid(self) -> bool {
@@ -41,6 +55,7 @@ impl Deed {
             Deed::Turns(n) => (operations::TURNS, n),
             Deed::Level(n) => (operations::LEVEL, n),
             Deed::Champion(n) => (operations::DAYS, n),
+            Deed::Tokens(n) => (operations::TOKENS, n),
             Deed::Item(_, n) => (operations::QUANTITY, n),
             Deed::Experience(n) => return n > 0,
             Deed::Skills(levels) => return levels != [0; 15] && levels.iter().all(|&n| n <= 100),
@@ -55,9 +70,20 @@ impl Deed {
             Deed::Item(key, _) => grantable(key),
             Deed::Teleport(zone) => zone < atlas::ZONE_COUNT,
             Deed::Undo(serial) => serial > 0,
+            Deed::Report(serial, from, to) => serial > 0 && from.max(to) < STATES.len() as u32,
+            Deed::Event(template, zone, target) | Deed::End(template, zone, target) => possible(template, zone, target),
+            Deed::Boss(zone) => places::boss(zone).is_some(),
             _ => true,
         }
     }
+}
+
+/// Whether this event is everywhere and not in one zone.
+pub fn everywhere(template: u32) -> bool { worldevents::lifetime(template) == 14_400_000 }
+
+/// Whether the event exists in this zone with this target.
+pub fn possible(template: u32, zone: u32, target: u32) -> bool {
+    everywhere(template) == (zone == 0) && worldevents::coherent(&[(template, target)], zone)
 }
 
 const PROGRESS: u32 = 1_000_000_000;
@@ -212,10 +238,12 @@ pub fn apply(g: &mut Game, deed: Deed, now: u64) -> Outcome<u32> {
             honors::support(g, now);
             Ok(days)
         }
+        Deed::Tokens(amount) => quest_store::give(g, amount).map(|_| amount),
         Deed::Zones => discover(g),
         Deed::Teleport(zone) => teleport(g, zone),
-        // These change more than one character, or none.
-        Deed::Undo(_) | Deed::Ban | Deed::Unban | Deed::Pause | Deed::Resume => Err("INVALID_STATE"),
+        // These change something else than one character.
+        Deed::Undo(_) | Deed::Ban | Deed::Unban | Deed::Pause | Deed::Resume
+            | Deed::Event(..) | Deed::End(..) | Deed::Boss(_) | Deed::Report(..) => Err("INVALID_STATE"),
     }
 }
 

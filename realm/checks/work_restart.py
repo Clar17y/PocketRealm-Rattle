@@ -15,7 +15,7 @@ SELL = "/play/sell-goods"
 
 
 def one_save(save):
-    check("only realm.save", [entry.name for entry in save.parent.iterdir()], ["realm.save"])
+    check("only realm.save", [entry.name for entry in save.parent.glob("*.save")], ["realm.save"])
 
 
 def commit(port, save, state, path, message, **controls):

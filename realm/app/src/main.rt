@@ -8,6 +8,10 @@ mod circle;
 mod badge_events;
 mod badge_page;
 mod honors;
+mod copies;
+mod json;
+mod report_page;
+mod report_store;
 mod health;
 mod host;
 mod host_act;
@@ -79,6 +83,7 @@ mod page;
 mod state;
 
 use casino_store::{Hall, Table, Watch};
+use copies::Copies;
 use localhttp::{receive, reply};
 use localsave::Store;
 use state::{Action, Game, Outcome};
@@ -206,7 +211,7 @@ impl Server {
         let view = if target == "/casino" {
             if next.casino.round > hall.table.number { opened = Some(hall.table.next(next.casino.word, time)?); }
             let fresh = opened.clone().map(Hall::new);
-            casino_page::render(&next, fresh.as_ref().unwrap_or(hall), time, Some(&receipt))?
+            casino_page::render(&next, fresh.as_ref().unwrap_or(hall), time, Some((game, &receipt)))?
         } else { page::render(&next, target, time, Some(receipt))? };
         let page = characters::scoped(honors::notify(game, &next, view), name);
         Ok(Plan { next, bytes, page, unchanged, scouted, opened })
@@ -388,10 +393,17 @@ fn run() -> Outcome<()> {
         listener.try_clone().and_then(|copy| TcpStream::from(OwnedFd::from(copy)).set_read_timeout(Some(Duration::from_secs(1))))
             .map_err(|_| "ACCEPT_FAILED")?;
     }
+    let mut copies = Copies::default();
     loop {
         let accepted = listener.accept();
         // Shared work waits for nobody's request, and no request can hold it up.
-        if let Mode::Shared(party) = &mut server.mode { party.jobs(&server.save, state::now(fixed)?)?; }
+        if let Mode::Shared(party) = &mut server.mode {
+            let now = state::now(fixed)?;
+            party.jobs(&server.save, now)?;
+            party.copies.run(&server.save, now);
+        } else if let Ok(now) = state::now(fixed) {
+            copies.run(&server.save, now);
+        }
         match accepted {
             Ok((mut stream, _)) => server.serve(&mut stream, bound)?,
             Err(e) if shared && e.kind() == ErrorKind::WouldBlock => {}

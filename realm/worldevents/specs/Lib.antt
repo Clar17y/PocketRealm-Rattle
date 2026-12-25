@@ -115,6 +115,20 @@ placed zone template start last checked = cond (timed zone template)
         (cond (eqb ((checked - start) % 60000) 0) (cond (resting last start) false true) false))
     (cond (ltb start last) false (ltb (start - checked) 60000))
 
+-- An event that the host starts needs room like any other, and a free place.
+abbrev pub free : ℕ → ℕ → ℕ → List Place → Bool
+free zone template boss events = cond (eqb zone 0)
+    (cond (eqb (crowd 0 events) 0) (ltb 0 (crowd nowhere events)) false)
+    (eqb (admission zone (effect template) boss events) 0)
+
+-- 2 the clock is behind the record, 3 there is no room, 4 what otherwise only
+-- the clock brings needs the same rest before it.
+abbrev pub refusal : ℕ → ℕ → ℕ → ℕ → ℕ → List Place → List ℕ → ℕ
+refusal zone template boss checked now events starts =
+    cond (reached (latest checked starts) now)
+        (cond (free zone template boss events)
+            (cond (cond (timed zone template) (resting (latest 0 starts) checked) false) 4 0) 3) 2
+
 -- The ten zone templates without a target, in the order a journey counts them.
 abbrev pub found : ℕ → ℕ
 found code = cond (ltb code 4) code (cond (ltb code 10) (code + 2) 68)

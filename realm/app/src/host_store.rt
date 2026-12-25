@@ -3,8 +3,10 @@
 use crate::circle::Circle;
 use crate::host_act::Deed;
 use crate::reader::Reader;
+use crate::report_store::Reports;
 use crate::state::{BAD_SAVE, Outcome};
 use std::collections::VecDeque;
+use std::ops::RangeInclusive;
 
 /// Entries that the log keeps.
 pub const KEPT: usize = 1_000;
@@ -21,11 +23,22 @@ pub struct Entry {
     pub reason: String,
 }
 
-/// An entry about another file, and that file as it was.
+/// An entry about another file, and that file as it was. The file of the
+/// bosses holds a hundred fights, so its revision stands for it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Decision {
     pub entry: Entry,
     pub before: Vec<u8>,
+}
+
+fn held(deed: Deed) -> RangeInclusive<usize> {
+    match deed {
+        Deed::Event(..) | Deed::End(..) => 1..=localsave::MAX_EVENTS_LEN,
+        Deed::Boss(_) => 4..=4,
+        _ if deed.personal() => 1..=localsave::MAX_PAYLOAD_LEN,
+        // One write of this file is enough.
+        _ => 1..=0,
+    }
 }
 
 /// What the desk remembers about a member.
@@ -33,6 +46,8 @@ pub struct Decision {
 pub struct Seat {
     /// The end of the Champion time that the host gave. Zero without any.
     pub champion: u64,
+    /// All quest tokens from the host.
+    pub tokens: u32,
     /// Since when the account is closed, and why.
     pub banned: Option<(u64, String)>,
 }
@@ -49,6 +64,7 @@ pub struct State {
     /// taken back.
     pub last: Option<(u64, Decision)>,
     pub pending: Option<Decision>,
+    pub reports: Reports,
 }
 
 /// A private reason has at most 500 characters, counted like the original.
@@ -78,6 +94,11 @@ fn put_deed(out: &mut Vec<u8>, deed: Deed) {
         Deed::Unban => put(11, &[]),
         Deed::Pause => put(12, &[]),
         Deed::Resume => put(13, &[]),
+        Deed::Tokens(n) => put(14, &[n]),
+        Deed::Event(template, zone, target) => put(15, &[template, zone, target]),
+        Deed::End(template, zone, target) => put(16, &[template, zone, target]),
+        Deed::Boss(zone) => put(17, &[zone]),
+        Deed::Report(serial, from, to) => put(18, &[serial, from, to]),
     }
 }
 
@@ -117,6 +138,11 @@ fn read_deed(input: &mut Reader) -> Outcome<Deed> {
         11 => Deed::Unban,
         12 => Deed::Pause,
         13 => Deed::Resume,
+        14 => Deed::Tokens(input.word()?),
+        15 => Deed::Event(input.word()?, input.word()?, input.word()?),
+        16 => Deed::End(input.word()?, input.word()?, input.word()?),
+        17 => Deed::Boss(input.word()?),
+        18 => Deed::Report(input.word()?, input.word()?, input.word()?),
         _ => return Err(BAD_SAVE),
     })
 }
@@ -142,7 +168,7 @@ impl Span {
     fn decision(&mut self, input: &mut Reader) -> Outcome<Decision> {
         let entry = self.entry(input)?;
         let size = input.word()? as usize;
-        if !entry.deed.personal() || size == 0 || size > localsave::MAX_PAYLOAD_LEN { return Err(BAD_SAVE); }
+        if !held(entry.deed).contains(&size) { return Err(BAD_SAVE); }
         Ok(Decision { entry, before:input.take(size)?.to_vec() })
     }
 }
@@ -156,7 +182,7 @@ impl State {
     pub fn new(group: &Circle) -> Self {
         Self {
             updated:group.created, written:0, paused:None, seats:vec![Seat::default(); group.members.len()],
-            log:VecDeque::new(), last:None, pending:None,
+            log:VecDeque::new(), last:None, pending:None, reports:Reports::default(),
         }
     }
 
@@ -184,6 +210,7 @@ impl State {
         out.extend_from_slice(&self.paused.unwrap_or(0).to_le_bytes());
         for seat in &self.seats {
             out.extend_from_slice(&seat.champion.to_le_bytes());
+            out.extend_from_slice(&seat.tokens.to_le_bytes());
             let (since, why) = seat.banned.as_ref().map_or((0, ""), |(since, why)| (*since, why.as_str()));
             out.extend_from_slice(&since.to_le_bytes());
             put_text(&mut out, why);
@@ -197,6 +224,7 @@ impl State {
         }
         out.push(self.pending.is_some() as u8);
         if let Some(d) = &self.pending { put_decision(&mut out, d); }
+        self.reports.encode(&mut out);
         out
     }
 
@@ -220,23 +248,23 @@ impl State {
         let paused = since(&mut input)?;
         let mut seats = Vec::with_capacity(members);
         for _ in 0..members {
-            let champion = input.long()?;
+            let (champion, tokens) = (input.long()?, input.word()?);
             if (champion != 0 && champion <= group.created) || champion > operations::TIME_END { return Err(BAD_SAVE); }
             let (at, why) = (since(&mut input)?, read_text(&mut input)?);
             if at.is_none() && !why.is_empty() { return Err(BAD_SAVE); }
-            seats.push(Seat { champion, banned:at.map(|at| (at, why)) });
+            seats.push(Seat { champion, tokens, banned:at.map(|at| (at, why)) });
         }
         let count = input.short()? as usize;
         if count as u64 != written.min(KEPT as u64) { return Err(BAD_SAVE); }
         let mut log = VecDeque::with_capacity(count);
         for _ in 0..count { log.push_back(span.entry(&mut input)?); }
-        let mut state = Self { updated, written, paused, seats, log, last:None, pending:None };
+        let mut state = Self { updated, written, paused, seats, log, last:None, pending:None, reports:Reports::default() };
         if flag(&mut input)? {
             let serial = input.long()?;
             let d = Span { from:group.created, to:updated, members }.decision(&mut input)?;
             // The log may have dropped its entry, but never says anything else.
             let same = serial < state.first() || state.log.get((serial - state.first()) as usize) == Some(&d.entry);
-            if serial == 0 || serial > written || !same || matches!(d.entry.deed, Deed::Undo(_)) { return Err(BAD_SAVE); }
+            if serial == 0 || serial > written || !same || !d.entry.deed.personal() || matches!(d.entry.deed, Deed::Undo(_)) { return Err(BAD_SAVE); }
             state.last = Some((serial, d));
         }
         if flag(&mut input)? {
@@ -245,6 +273,7 @@ impl State {
             if let Deed::Undo(serial) = d.entry.deed { if change != Some((serial, d.entry.target)) { return Err(BAD_SAVE); } }
             state.pending = Some(d);
         }
+        state.reports = Reports::decode(&mut input, members, group.created, updated)?;
         if !input.rest.is_empty() { return Err(BAD_SAVE); }
         Ok(state)
     }
@@ -271,6 +300,9 @@ mod tests {
         s.record(Entry { reason:String::new(), ..entry(21, 3, Deed::Ban) });
         s.record(entry(22, 1, Deed::Level(5)));
         s.last = Some((15, Decision { entry:s.log[14].clone(), before:vec![1; localsave::MAX_PAYLOAD_LEN] }));
+        for deed in [Deed::Event(17, 0, 8), Deed::End(0, 3, 0), Deed::Boss(2)] { s.record(entry(22, 0, deed)); }
+        s.record(entry(22, 3, Deed::Tokens(100_000)));
+        s.seats[2].tokens = u32::MAX;
         s.seats[0].champion = CREATED + 1;
         s.seats[2].banned = Some((CREATED + 21, "Why \u{1F525}".to_string()));
         s.paused = Some(CREATED + 20);
@@ -278,6 +310,8 @@ mod tests {
         s.pending = Some(Decision { entry:entry(30, 1, Deed::Undo(15)), before:vec![2] });
         s
     }
+
+    fn good_state(bytes: &[u8], group: &Circle, now: u64) -> State { State::decode(group, bytes, now).unwrap() }
 
     #[test]
     fn the_file_reads_back_and_a_damaged_one_is_refused() {
@@ -293,7 +327,7 @@ mod tests {
         for cut in (0..bytes.len()).filter(|n| *n < 700 || n % 997 == 0 || bytes.len() - n < 60) {
             assert!(State::decode(&group, &bytes[..cut], now).is_err(), "{}", cut);
         }
-        let wrong: [(&str, fn(&mut State)); 22] = [
+        let wrong: [(&str, fn(&mut State)); 26] = [
             ("early", |s| s.updated = CREATED - 1),
             ("entry after the last write", |s| s.log[14].at = CREATED + 31),
             ("order", |s| s.log[3].at = CREATED + 25),
@@ -306,13 +340,17 @@ mod tests {
             ("zone", |s| s.log[7].deed = Deed::Teleport(11)),
             ("long reason", |s| s.log[0].reason = "a".repeat(501)),
             ("open reason", |s| s.log[0].reason = " a".to_string()),
-            ("missing entries", |s| s.written = 16),
+            ("event nowhere", |s| s.log[15].deed = Deed::Event(17, 1, 8)),
+            ("event with another target", |s| s.log[15].deed = Deed::Event(17, 0, 7)),
+            ("boss in a town", |s| s.log[17].deed = Deed::Boss(0)),
+            ("missing entries", |s| s.written = 20),
             ("champion before the group", |s| s.seats[1].champion = CREATED),
             ("champion after all time", |s| s.seats[1].champion = operations::TIME_END + 1),
             ("ban later", |s| s.seats[2].banned = Some((CREATED + 31, String::new()))),
             ("pause later", |s| s.paused = Some(CREATED + 31)),
             ("another last change", |s| s.last.as_mut().unwrap().1.entry.effect = 8),
             ("last number", |s| s.last.as_mut().unwrap().0 = 16),
+            ("last about the land", |s| { let e = s.log[17].clone(); s.last = Some((18, Decision { entry:e, before:vec![0; 4] })); }),
             ("last without a save", |s| s.last.as_mut().unwrap().1.before.clear()),
             ("long save", |s| s.pending.as_mut().unwrap().before = vec![2; localsave::MAX_PAYLOAD_LEN + 1]),
             ("pending ban", |s| s.pending.as_mut().unwrap().entry.deed = Deed::Ban),
@@ -321,6 +359,14 @@ mod tests {
             let mut bad = good.clone();
             change(&mut bad);
             assert!(State::decode(&group, &bad.encode(&group), now).is_err(), "{}", what);
+        }
+        // Each kind of file has its own length.
+        for (deed, good) in [(Deed::Event(17, 0, 8), localsave::MAX_EVENTS_LEN), (Deed::End(0, 3, 0), 60), (Deed::Boss(2), 4)] {
+            for (size, fits) in [(good, true), (good + 1, good == 60), (0, false)] {
+                let mut s = good_state(&bytes, &group, now);
+                s.pending = Some(Decision { entry:entry(30, 0, deed), before:vec![7; size] });
+                assert_eq!(State::decode(&group, &s.encode(&group), now).is_ok(), fits, "{:?} {}", deed, size);
+            }
         }
         // A reason needs its ban, and a decision to take back its change.
         let mut bad = good.clone();

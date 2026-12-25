@@ -2,6 +2,7 @@
 //! their own and marks the enemies and resources they concern with a short
 //! badge. Reading any of these pages writes nothing.
 use crate::event_log::{CALM, Marks};
+use crate::host_act::everywhere;
 use crate::page::escape_html;
 use crate::state::{Game, Outcome};
 use crate::world;
@@ -10,21 +11,23 @@ use core::num::casts::FloatCast;
 use std::fmt::Write;
 use worldevents::{Event, Mark, NONE};
 
-fn of_resources(template: u32) -> bool { worldevents::effect(template).0 > 6 }
-
-// Only an event everywhere is over after four hours.
-fn everywhere(template: u32) -> bool { worldevents::lifetime(template) == 14_400_000 }
+pub fn of_resources(template: u32) -> bool { worldevents::effect(template).0 > 6 }
 
 // Its title or description, with the name of its target.
-fn told(text: &str, (template, target): Mark) -> String {
+fn plain(text: &str, (template, target): Mark) -> String {
     let name = if of_resources(template) { roster::item(target).map(|t| t.name) }
         else { roster::family(target).map(|f| f.name) };
-    escape_html(&text.replace("{target}", name.unwrap_or("")))
+    text.replace("{target}", name.unwrap_or(""))
 }
+
+fn told(text: &str, m: Mark) -> String { escape_html(&plain(text, m)) }
+
+/// Its title for a place that escapes it.
+pub fn named(m: Mark) -> String { plain(worldevents::text(m.0).0, m) }
 
 fn title(m: Mark) -> String { told(worldevents::text(m.0).0, m) }
 
-fn share(template: u32) -> String {
+pub fn share(template: u32) -> String {
     let (effect, percent) = worldevents::effect(template);
     format!("{}{}%", if effect % 2 == 1 { "+" } else { "-" }, percent)
 }
@@ -54,7 +57,7 @@ pub fn gathering(marks: &Marks, item: u32) -> (u32, String) {
     let one: MaybeNan<f64> = MaybeNan::new(1.0);
     let factor = marks.harvest(item);
     let percent = |x: MaybeNan<f64>| -> u32 { FloatCast::cast((x - one) * MaybeNan::new(100.0) + MaybeNan::new(0.5)) };
-    let cost: u32 = FloatCast::cast(events::cost(factor));
+    let cost = marks.price(item);
     let hint = if factor > one { format!(" · Yield (+{}% event)", percent(factor)) }
         else if factor < one { format!(" · {} turns per action (+{}% turn cost)", cost, percent(one / factor)) }
         else { String::new() };

@@ -58,7 +58,7 @@ def forecast(n):
 
 def verify(save, files):
     # A start may bring a world boss, which changes no other file.
-    found = {path.name: path.read_bytes() for path in save.parent.iterdir()
+    found = {path.name: path.read_bytes() for path in save.parent.glob("*.save")
              if path.name.endswith(".save") and path.name not in ("accounts.save", "encounters.save")}
     require(found == files, "forecast")
 
