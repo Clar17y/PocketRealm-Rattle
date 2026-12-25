@@ -310,7 +310,7 @@ impl Party {
             return Ok(());
         }
         let home = format!("/w/{}/", self.desk.sessions.world);
-        if !req.post && req.target == "/" {
+        if !req.post && (req.target == "/" || home.strip_suffix('/') == Some(req.target.as_str())) {
             // The browser sends the session only below this address.
             let _ = redirect_party(stream, &home, &self.desk.sessions.world, None);
             return Ok(());
@@ -335,7 +335,7 @@ impl Party {
         let actor = caller.actor;
         let owner = self.group.name(actor)?;
         let base = format!("{}c/{}", home, owner);
-        if !req.post && req.target == home {
+        if !req.post && (req.target == home || req.target == base) {
             let _ = redirect_party(stream, &format!("{}/", base), &self.desk.sessions.world, None);
             return Ok(());
         }

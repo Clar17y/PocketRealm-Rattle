@@ -151,6 +151,9 @@ def registration(app):
             moved = party.frame(live.port, "/")
             home = party.frame(live.port, moved[1]["Location"], cookie=b.cookie)
             require(home[0] == 303 and home[1]["Location"] == b.base+"/", "return to the game")
+            for path in (moved[1]["Location"], b.base+"/"):
+                reply = party.frame(live.port, path[:-1], cookie=b.cookie)
+                require(reply[0] == 303 and reply[1]["Location"] == path, "address without its last slash")
             first = live.scope
         with server(app, save, ("party",)) as live:
             secrets.update(live.seen)
