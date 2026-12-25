@@ -103,12 +103,12 @@ Physical attacks meet Defence, magic attacks meet Magic Defence. Every point hel
 > reduction = defence ÷ (defence + {})
 | Defence | Reduction
 {}
-The same rule holds in hunts, ambushes, encounter sites and boss fights.
+The same rule holds in every kind of fight.
 = Final damage
 > damage = scaled damage × (1 − reduction), rounded down, at least {}
 A [critical hit](combat/critical-hits) raises the scaled damage before the defence lowers it.
 = Who strikes first
-Both sides roll a twenty-sided die once before the first round. You add 1 for every {} points of Evasion and win a tie. The order stays the same for the whole fight.",
+In hunts, ambushes and the Arena both sides roll a twenty-sided die once before the first round. You add 1 for every {} points of Evasion and win a tie. In the Arena the challenger wins it. The order stays the same for the whole fight. In all other fights the players go first in every round.",
         &[styles.trim_end().to_string(),
           whole(base.low as u64), whole(step(|n| hero(0, n, 0, 0, 0, 0).low) as u64),
           whole(base.high as u64), whole(step(|n| hero(0, n, 0, 0, 0, 0).high) as u64),
@@ -127,7 +127,15 @@ pub fn curve(mode: u32, hit: u32, avoid: u32) -> F { curves::chance(mode, bits(h
 /// the other eighteen.
 pub fn overall(chance: F) -> F { fp(1) / fp(20) + chance * fp(18) / fp(20) }
 
-const MODES: [(u32, &str); 4] = [(1, "Hunts, ambushes and sites"), (3, "World bosses"), (0, "PvP"), (2, "Expeditions")];
+/// Curve and name of each kind of fight, and whether a die comes first.
+const FIGHTS: [(u32, &str, bool); 5] = [(1, "Hunts and ambushes", true), (1, "Encounter sites", false),
+    (3, "World bosses", true), (0, "Arena", true), (2, "Expeditions", false)];
+
+/// Lowest and highest real chance in a kind of fight.
+fn reach(mode: u32, die: bool) -> (F, F) {
+    let (low, high) = (curve(mode, 1, 1_000_000), curve(mode, 1_000_000, 0));
+    if die { (overall(low), overall(high)) } else { (low, high) }
+}
 
 pub fn hit_page() -> String {
     let mut styles = String::new();
@@ -137,11 +145,11 @@ pub fn hit_page() -> String {
         styles.push_str(&format!("| {} | {} | {}\n", style, attribute, gain));
     }
     let mut modes = String::new();
-    for (mode, name) in MODES {
-        let (low, high) = (curve(mode, 1, 1_000_000), curve(mode, 1_000_000, 0));
+    for (mode, name, die) in FIGHTS {
+        let ((low, high), real) = (reach(mode, false), reach(mode, die));
         let p = accuracy::prepare(mode, fp(1), fp(0));
-        modes.push_str(&format!("| {} | {} | {} | {} | {} | {}–{}\n", name, percent(low, 0), percent(high, 0),
-            decimal(p.ratio), decimal(p.exponent), percent(overall(low), 1), percent(overall(high), 1)));
+        modes.push_str(&format!("| {} | {} | {} | {} | {} | {} | {}–{}\n", name, percent(low, 0), percent(high, 0),
+            decimal(p.ratio), decimal(p.exponent), if die { "Yes" } else { "No" }, percent(real.0, 1), percent(real.1, 1)));
     }
     let mut table = String::new();
     for avoid in [0u32, 10, 25, 50, 100] {
@@ -149,10 +157,11 @@ pub fn hit_page() -> String {
         for hit in [10u32, 25, 50, 100] { table.push_str(&format!(" | {}", percent(overall(curve(1, hit, avoid)), 0))); }
         table.push('\n');
     }
-    fill("= The roll
-An attack first rolls a twenty-sided die. A 1 always misses and a 20 always hits. For every other face the curve below decides.
+    fill("= The curve
 > curve = 1 ÷ (1 + ((avoid score + bias) ÷ hit score) ^ exponent)
 > chance = the curve, kept between the lowest and the highest chance of the fight
+= The die
+In most fights an attack first rolls a twenty-sided die. A 1 always misses and a 20 always hits. For every other face the curve decides. In encounter sites and expeditions there is no die, and the curve decides alone.
 = Hit score
 > hit score = skill level ÷ {}, rounded down + accuracy of your equipment + attribute + accuracy of the action
 | Style | Attribute | Accuracy per point
@@ -161,12 +170,12 @@ The hit score counts as at least 1.
 = Avoid score
 > avoid score = dodge of your equipment + Evasion
 An opponent uses its own evasion. The avoid score counts as at least 0.
-= Curves
-| Fight | Lowest | Highest | Bias | Exponent | With the die
+= Kinds of fights
+| Fight | Lowest | Highest | Bias | Exponent | Die | Real chance
 {}
-The last column is your real chance: the die decides one attack in ten on its own.
+Your opponents follow the same rules. Only the moves of a world boss and the special moves of [elites](exploration/mob-roles) and expedition bosses never miss.
 = Hunting in numbers
-Your real chance against an avoid score, for four hit scores:
+Your real chance with the die, for four hit scores:
 | Avoid score | Hit 10 | Hit 25 | Hit 50 | Hit 100
 {}",
         &[whole(step(|n| hero(0, n, 0, 0, 0, 0).accuracy) as u64), styles.trim_end().to_string(),
@@ -190,7 +199,7 @@ pub fn crit_page() -> String {
     let sample = |critical: u32| damage::strike(100, 100, 0, 0, 0, fp(100), fp(0), fp(0), fp(0), fp(0), fp(0), fp(1 - critical.min(1))).damage;
     fill("= Chance
 > chance = {} + critical chance of your equipment, between 0% and 100%
-Every attack that hits rolls once. Monsters roll too, without any bonus. World bosses never land a critical hit, and neither does damage over time.
+Every attack that hits rolls once. In hunts and ambushes your opponent rolls too, without any bonus. In encounter sites, expeditions and against a world boss only the players can land a critical hit. Damage over time never does.
 = Multiplier
 > multiplier = {} + critical damage of your equipment
 > critical damage = scaled damage × multiplier, rounded down
@@ -249,7 +258,7 @@ fn special(id: u32, a: &Action) -> String {
         "counter" => parts.push("Avoids a physical attack".to_string()),
         "ward" => parts.push("Resists a magic attack".to_string()),
         "taunt" => parts.push("Draws a boss".to_string()),
-        "heal_ally" => parts.push("On an ally in a boss fight".to_string()),
+        "heal_ally" => parts.push("Can help an ally".to_string()),
         "snipers_mark" => parts.push("Never misses".to_string()),
         _ => {}
     }
@@ -289,7 +298,9 @@ fn actions_of(tree: Option<u32>) -> String {
 }
 
 pub fn actions_page() -> String {
-    fill("= Always available
+    fill("= Combat templates
+Your active template decides what you do. It is a list of steps. Every round plays the next step, and after the last one the list begins again. A step can have a condition that chooses between two actions, for example when your HP is below a part of its maximum. When you cannot pay for an action, you defend instead.
+= Always available
 {}
 These actions use the weapon you hold: its style decides the skill, the attribute and whether the damage is physical or magic.
 = Melee talents
@@ -300,12 +311,15 @@ These actions use the weapon you hold: its style decides the skill, the attribut
 {}
 = Survival talents
 {}
-Survival talents use the weapon you hold. The talents of the other trees use their own skill and attribute with any weapon.
+Survival talents use the weapon you hold. The talents of the other trees use their own skill and attribute with any weapon. In [encounter sites](exploration/encounter-sites), [expeditions](bosses/expeditions) and against a [world boss](bosses/encounters) every action uses the weapon you hold.
 = Good to know
 - Potions leave you with [Potion Sickness](combat/buffs-debuffs) for {}.
 - Who hits a channeling opponent deals {} the damage.
 - Execute promises more damage against wounded targets. The original game has no such rule, so it always deals {} here too.
-- Actions that hit all enemies have one target in a hunt. Taunt, Heal Ally and Rally help others only in [boss fights](bosses/encounters).",
+- Actions that hit all enemies have one target in a hunt.
+- Taunt, Heal Ally and Rally help others only against a [world boss](bosses/encounters) and in [expeditions](bosses/expeditions).
+- Life leech and armour piercing work only in hunts, ambushes and the Arena.
+- Sniper's Mark can miss a world boss.",
         &[actions_of(None), actions_of(Some(0)), actions_of(Some(1)), actions_of(Some(2)), actions_of(Some(3)),
           rounds(tactics::SICKNESS), format!("{}×", decimal(channeled())), times(tactics::rule(20).power)])
 }
@@ -326,11 +340,13 @@ fn effects(debuff: bool) -> String {
 
 pub fn effects_page() -> String {
     fill("= How effects work
-- A buff works on you, a debuff on your opponent.
-- The round of the action counts as the first. An effect of 3 rounds ends after two more.
-- The same effect never stacks. Using it again starts its duration anew.
-- You can have {} buffs. While you do, a further buff has no effect. It does not replace an older one.
-- Debuffs have no limit.
+A buff works on you, a debuff on your opponent. The round of the action counts as the first: an effect of 3 rounds ends after two more.
+: One against one
+In hunts, ambushes and the Arena the same effect never stacks. Using it again starts its duration anew. You can have {} buffs. While you do, a further buff has no effect, and it does not replace an older one. Debuffs have no limit.
+: In a group
+In [encounter sites](exploration/encounter-sites) and [expeditions](bosses/expeditions) every use counts for itself and ends for itself, on both sides and without a limit. Some effects do nothing there, because these fights look neither at a changed attack nor at a changed accuracy or evasion of the opponents: {}. Life leech and armour piercing do nothing there either.
+: Against a world boss
+A buff for your defence helps in its own round, and nothing else has an [effect](bosses/encounters).
 = Damage over time
 The amount is fixed when the action hits:
 > each round = base + damage of the hit × share, rounded down
@@ -338,15 +354,24 @@ It strikes at the end of every round, the first time in the round of the hit, af
 = Healing over time
 It works the same way and no defence lowers it.
 = Potion Sickness
-A potion of any kind leaves you sick for {}, counting the round in which you drink. You cannot drink another until it ends. It does not count as a buff.
+A potion of any kind leaves you sick for {}, counting the round in which you drink. You cannot drink another until it ends. It does not count as a buff. Potions do nothing in the Arena and against a world boss.
 = Pinned
 A pinned opponent can only defend in the next round. Afterwards it is immune for {}.
 = Buffs
 {}
 = Debuffs
-{}
-In [boss fights](bosses/encounters) every effect ends with its round.",
-        &[whole(tactics::BUFF_LIMIT as u64), rounds(tactics::SICKNESS), rounds(tactics::IMMUNITY), effects(false), effects(true)])
+{}",
+        &[whole(tactics::BUFF_LIMIT as u64), idle(), rounds(tactics::SICKNESS), rounds(tactics::IMMUNITY), effects(false), effects(true)])
+}
+
+/// Effects of your actions that a fight in a group never reads.
+fn idle() -> String {
+    let mut names: Vec<&str> = vec!["Elixir of Power"];
+    for e in (0..COUNT).filter_map(tactics::effect) {
+        let read = if e.debuff { !matches!(e.stat, "accuracy" | "evasion") } else { !matches!(e.stat, "attack" | "attackPercent" | "hp") };
+        if !read && !names.contains(&e.name) { names.push(e.name); }
+    }
+    names.join(", ")
 }
 
 pub fn defence_page() -> String {

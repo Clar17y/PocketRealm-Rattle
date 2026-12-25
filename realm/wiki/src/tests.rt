@@ -1,18 +1,139 @@
 #![dialect(Rust)]
 use super::{PAGES, SECTIONS, address, read};
+use crate::paper::fp;
+use crate::war::BOSS_HEAL;
+use bossfight::{ALPHA_WOLF, ANCIENT_SPIRIT, Boss, Carried, Member, resolve};
 
 #[test]
-fn every_page_opens() {
-    assert!(read("/wiki").is_some());
+fn every_page_opens_and_every_link_leads_somewhere() {
+    let mut texts = vec![read("/wiki").unwrap().body];
     for i in 0..PAGES.len() {
         let path = format!("/wiki/{}", address(i).unwrap());
         let page = read(&path).unwrap();
         assert_eq!(page.title, PAGES[i].2);
         assert!(!page.body.contains('?'), "{} has a value too many or too few", path);
-        println!("{}", page.body);
+        assert!(!page.body.contains("]("), "{} has a broken link", path);
+        assert_eq!(PAGES[i].4.split(' ').count(), page.body.split("<h2>Related pages</h2>").nth(1).unwrap().matches("<li>").count());
+        texts.push(page.body);
+    }
+    for text in &texts {
+        for link in text.split("href=\"").skip(1) {
+            let target = link.split('"').next().unwrap();
+            assert!(read(target).is_some(), "{} leads nowhere", target);
+        }
     }
     for path in ["/wiki/", "/wiki/combat", "/wiki/combat/", "/wiki/combat/none", "/wiki//combat/damage", "/Wiki", "/wiki/combat/damage/"] {
         assert!(read(path).is_none(), "{}", path);
     }
-    assert_eq!(SECTIONS.len(), 8);
+    assert_eq!((SECTIONS.len(), PAGES.len()), (8, 34));
+}
+
+fn text(path: &str) -> String { read(&format!("/wiki/{}", path)).unwrap().body }
+
+// The page about world bosses describes a round in words. Ask the round itself.
+
+fn member(action: u32, hp: u32, threat: i64) -> Member {
+    let stats = attributes::Stats { vitality: 5, strength: 0, dexterity: 0, intelligence: 0, luck: 0, evasion: 0 };
+    let fighter = bossfight::fighter(&stats, 60, 0, &[0; 12], styles::PLAIN, vec![rotations::plain(action)]).unwrap();
+    let now = Carried { hp, stamina: fp(fighter.stamina), mana: fp(fighter.mana), threat, turn: 1 };
+    Member { fighter, now }
+}
+
+fn round(mob: u32, round: u32, party: &[Member]) -> bossfight::Round {
+    resolve(&Boss { mob, hp: 500, cap: 1000, round }, party, 7).unwrap()
+}
+
+const LIGHT: u32 = 0;
+const DEFEND: u32 = 3;
+const BATTLE_CRY: u32 = 16;
+const TAUNT: u32 = 47;
+
+#[test]
+fn the_moves_of_a_boss_are_as_described() {
+    for (boss, mob, block) in [(0, ALPHA_WOLF, 4), (1, ANCIENT_SPIRIT, 5)] {
+        for r in 1..vex::ROUNDS + 1 {
+            let (kind, power, magic, everyone) = bossfight::pattern(mob, r);
+            let action = vex::action(boss, r).unwrap();
+            assert_eq!(action.area, everyone == 1);
+            let party = [member(DEFEND, 100, 0), member(BATTLE_CRY, 100, 0), member(block, 100, 0)];
+            let end = round(mob, r, &party);
+            let taken: Vec<u32> = end.turns.iter().map(|t| t.taken).collect();
+            match action.name {
+                "Enrage" => assert_eq!((end.hp, taken), (500, vec![0, 0, 0])),
+                "Heal" => assert_eq!((end.hp, taken), (500 + 10 * BOSS_HEAL, vec![0, 0, 0])),
+                "Weaken" => assert_eq!((power, taken), (0, vec![1, 1, 0])),
+                _ => {
+                    assert_eq!(magic == 1, mob == ANCIENT_SPIRIT);
+                    assert!(taken[0] > 0 && (taken[1] > taken[0]) == action.area && taken[2] == 0, "{:?}", taken);
+                }
+            }
+            assert!(kind <= 5);
+        }
+    }
+}
+
+#[test]
+fn potions_do_nothing_and_only_protection_helps_against_a_boss() {
+    for potion in 6..12 {
+        let end = round(ALPHA_WOLF, 3, &[member(potion, 40, 0)]);
+        assert_eq!((end.turns[0].after.hp, end.turns[0].healing, end.turns[0].damage), (40, 0, 0));
+    }
+    let hit = |mob: u32, r: u32, one: u32, two: u32| {
+        let end = round(mob, r, &[member(one, 100, 0), member(two, 100, 0)]);
+        (end.turns[0].taken, end.turns[1].taken)
+    };
+    let plain = hit(ALPHA_WOLF, 4, BATTLE_CRY, BATTLE_CRY);
+    for i in 0..rotations::COUNT {
+        let a = rotations::action(i).unwrap();
+        if a.category == "offensive" || i == DEFEND || i == 4 || i == 5 { continue; }
+        let taken = hit(ALPHA_WOLF, 4, i, BATTLE_CRY);
+        match a.name {
+            "Enhanced Fortitude" | "Fortify" => assert!(taken.0 < plain.0 && taken.1 == plain.1, "{}", a.name),
+            "Rally" => assert!(taken.0 < plain.0 && taken.1 < plain.1),
+            _ => assert_eq!(taken, plain, "{}", a.name),
+        }
+        assert_eq!(hit(ANCIENT_SPIRIT, 3, i, BATTLE_CRY), hit(ANCIENT_SPIRIT, 3, BATTLE_CRY, BATTLE_CRY), "{}", a.name);
+    }
+}
+
+#[test]
+fn threat_grows_and_is_followed_as_described() {
+    let points = |action: u32, amount: u32| threat::transition(0, 0, 1, action, amount).updated as i64;
+    let end = round(ALPHA_WOLF, 3, &[member(LIGHT, 100, 0), member(LIGHT, 100, 0), member(LIGHT, 100, 0)]);
+    assert!(end.turns.iter().any(|t| t.damage > 0));
+    for t in &end.turns { assert_eq!(t.after.threat, points(1, t.damage)); }
+    let end = round(ALPHA_WOLF, 3, &[member(36, 40, 0), member(36, 125, 0), member(TAUNT, 100, 8)]);
+    assert!(end.turns[0].healing > 0 && end.turns[1].healing == 0);
+    assert_eq!(end.turns[0].after.threat, points(2, end.turns[0].healing as u32));
+    assert_eq!((end.turns[1].after.threat, end.turns[2].after.threat), (0, 8 + points(3, 2)));
+    let struck = |party: &[Member]| {
+        let end = round(ALPHA_WOLF, 1, party);
+        let hit: Vec<usize> = (0..party.len()).filter(|&i| end.turns[i].taken > 0).collect();
+        assert_eq!(hit.len(), 1);
+        hit[0]
+    };
+    assert_eq!(struck(&[member(DEFEND, 100, 10), member(DEFEND, 100, 11)]), 1);
+    assert_eq!(struck(&[member(DEFEND, 100, 11), member(DEFEND, 100, 11)]), 0);
+    assert_eq!(struck(&[member(DEFEND, 100, 90_000), member(TAUNT, 100, 0)]), 1);
+    assert_eq!(struck(&[member(TAUNT, 100, 0), member(TAUNT, 100, 1)]), 1);
+}
+
+#[test]
+fn some_families_hide_only_their_special_material() {
+    let (mut alone, mut mixed) = (0, 0);
+    for zone in 0..atlas::ZONE_COUNT {
+        let (start, end) = roster::site_range(zone);
+        for id in start..end {
+            let site = roster::site(id).unwrap();
+            if site.min_size > 0 { continue; }
+            let mut found: Vec<u32> = Vec::new();
+            for seed in 0..200u32 {
+                let chest = vault::open(zone, site.family, 1, 0, 0, 0, u64::MAX, seed * 7919).unwrap();
+                for (item, _) in chest.stacks { if !found.contains(&item) { found.push(item); } }
+            }
+            if found.len() == 1 { alone += 1; } else { mixed += 1; }
+        }
+    }
+    assert!(alone > 0 && mixed > 0, "{} {}", alone, mixed);
+    assert!(text("exploration/encounter-sites").contains("Some families have nothing else in a common chest."));
 }

@@ -10,6 +10,7 @@ mod goods;
 mod growth;
 mod missing;
 mod paper;
+mod war;
 mod wild;
 
 /// Address part, name and what the section is about.
@@ -25,7 +26,7 @@ const SECTIONS: [(&str, &str, &str); 8] = [
 ];
 
 /// Section, address part, name in lists, summary, related pages.
-const PAGES: [(usize, &str, &str, &str, &str); 29] = [
+const PAGES: [(usize, &str, &str, &str, &str); 34] = [
     (0, "damage", "Damage Calculation", "Every attack goes through the same steps. Your total attack sets a damage range, the action scales the roll, and the defence of the target lowers the result.",
      "combat/hit-chance combat/critical-hits combat/actions combat/defensive-mechanics combat/buffs-debuffs combat/mob-prefixes"),
     (0, "hit-chance", "Hit Chance", "A curve compares the hit score of the attacker with the avoid score of the target. Each kind of fight has its own curve.",
@@ -84,6 +85,16 @@ const PAGES: [(usize, &str, &str, &str, &str); 29] = [
      "exploration/zones exploration/probability combat/mob-prefixes"),
     (7, "zones", "Zone Progression", "Exploring a zone opens its tiers and shows the paths to the next zones.",
      "exploration/probability exploration/mob-tiers exploration/rooms"),
+    (1, "encounters", "Boss Encounters", "A strong monster waits in a zone. Your private group fights it in timed rounds until it falls.",
+     "bosses/threat bosses/expeditions combat/damage combat/buffs-debuffs"),
+    (1, "threat", "Threat & Contribution", "Threat decides whom the boss attacks. Contribution decides how many XP you get.",
+     "bosses/encounters bosses/expeditions combat/damage"),
+    (1, "expeditions", "Expeditions", "A guild fights its way through several rooms to a final boss.",
+     "bosses/encounters bosses/threat combat/actions combat/hit-chance"),
+    (2, "combat", "PvP Combat", "Fights between two players follow the rules of a hunt with a few differences.",
+     "pvp/elo combat/hit-chance combat/damage combat/actions"),
+    (2, "elo", "ELO & Matchmaking", "A win against a stronger player is worth more. The rating also decides who can fight whom.",
+     "pvp/combat combat/hit-chance"),
 ];
 
 fn article(index: usize) -> String {
@@ -117,6 +128,11 @@ fn article(index: usize) -> String {
         26 => wild::rooms_page(),
         27 => wild::tiers_page(),
         28 => wild::zones_page(),
+        29 => war::bosses_page(),
+        30 => war::threat_page(),
+        31 => war::expeditions_page(),
+        32 => war::duel_page(),
+        33 => war::rating_page(),
         _ => String::new(),
     }
 }

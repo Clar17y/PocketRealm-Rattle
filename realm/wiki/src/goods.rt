@@ -3,6 +3,7 @@
 use crate::combat::{bonus_range, step};
 use crate::missing::salvage;
 use crate::paper::{F, decimal, fill, fp, percent, whole};
+use crate::wild::extreme;
 
 pub const RANKS: [&str; 5] = ["Common", "Uncommon", "Rare", "Epic", "Legendary"];
 const SLOTS: [&str; 12] = ["Main hand", "Off hand", "Head", "Chest", "Legs", "Boots",
@@ -99,7 +100,7 @@ pub fn drops_page() -> String {
     fill("= Opponents
 Every kind of opponent has its own list of materials, potions and gems. After a victory each entry of the list is rolled for itself, so you can find several things or nothing. The list of a {}:
 | Item | Chance | Amount{}
-Opponents never drop equipment. Neither your Luck nor a [prefix](combat/mob-prefixes) nor the level of the opponent changes these chances.
+Opponents never drop equipment. Neither your Luck nor a [prefix](combat/mob-prefixes) nor the level of the opponent nor a world event changes these chances.
 = Hidden caches
 A cache that you find while exploring holds gems and sometimes a piece of equipment. The rarity of this piece depends on your attribute Luck. Luck on equipment does not count here.
 | Luck | Common | Uncommon | Rare | Epic | Legendary{}
@@ -146,7 +147,7 @@ An upgrade raises the rarity by one step and adds one [bonus value](items/rarity
 Here the Luck of your attributes and of your equipment counts together.
 | From | To | Base | With the most Luck | Turns{}
 = Reroll
-A reroll replaces all bonus values with new ones and keeps the rarity. It always works. It takes a second copy of the same item with the same rarity.
+A reroll replaces all bonus values with new ones and keeps the rarity. It always works. It takes a second copy of the same item with the same rarity. A common item has nothing to reroll.
 | Rarity | Turns{}
 = Discount
 If you know the recipe of the item and your crafting skill is higher than the recipe asks for, an upgrade costs fewer turns. A reroll always costs the full price.
@@ -154,11 +155,20 @@ If you know the recipe of the item and your crafting skill is higher than the re
 = Scrolls
 The quest shop sells two scrolls for the forge:
 - {} for {} tokens: the chance of your next {} upgrades is {} times as high, at most 100%.
-- {} for {} tokens: your item survives the next failed upgrade. The second item is still lost.",
+- {} for {} tokens: your item survives the next failed upgrade. The second item is still lost.
+= Vex
+In a private group you can trade [boss trophies](bosses/encounters) with Vex. Once for each piece he raises its maximum [durability](items/durability) by {} and repairs it. He can also put a stone into a piece that a boss taught you to make. An upgrade keeps the values of the stone, a reroll removes them for good.",
         &[percent(point, 1), percent(most, 0), upgrades, rerolls, discounts,
           lucky.map_or("", |p| p.name).to_string(), price(&lucky), whole(lucky.map_or(0, |p| p.uses) as u64),
           whole(lucky.map_or(0, |p| p.amount) as u64 / 100),
-          safe.map_or("", |p| p.name).to_string(), price(&safe)])
+          safe.map_or("", |p| p.name).to_string(), price(&safe), percent(tempered(), 0)])
+}
+
+/// How much Vex adds to the durability of a piece.
+fn tempered() -> F {
+    let kind = of_tier(1);
+    let full = wardrobe::piece(kind).map_or(1, |p| p.durability).max(1);
+    fp(vex::temper(kind, full).unwrap_or(full)) / fp(full) - fp(1)
 }
 
 /// The first catalogue piece of a tier that can wear.
@@ -190,7 +200,7 @@ pub fn durability_page() -> String {
     // The share of its durability below which a piece loses value.
     let sound = (1..101u32).find(|&p| upkeep::price(kind, 5, full * p, full) == upkeep::price(kind, 5, full * 100, full)).unwrap_or(0);
     fill("= Wear
-Your weapon wears with every hit you land, everything else with every hit you take. One hit costs {} points of durability. Against opponents with a [prefix](combat/mob-prefixes) and against [elites](exploration/mob-roles) outside encounter sites it is {} times as much. Boss fights cost nothing.
+Your weapon wears with every hit you land, everything else with every hit you take. One hit costs {} points of durability. Against opponents with a [prefix](combat/mob-prefixes) and against [elites](exploration/mob-roles) outside encounter sites it is {} times as much. In the [Arena](pvp/combat) every damage counts, also damage over time, for both sides. [World bosses](bosses/encounters) and [expeditions](bosses/expeditions) cost nothing.
 A warning appears when a piece falls to {}% of its maximum. At 0 it is broken and gives you nothing until it is repaired. During a fight, or one room of an encounter site, its values stay as they were at the start.
 = Repair
 A repair restores a piece completely, but its maximum shrinks a little every time. When the maximum reaches 0, the piece is gone.
@@ -263,7 +273,7 @@ pub fn crafts_page() -> String {
     let lasting = |level: u32| smith::roll(1, level.max(1).min(100), 1, 0, false, 1).map_or(sample, |r| r.maximum);
     let above = step(|n| lasting(1 + n));
     let bonus = fp(craft_scaled()) / fp(1000);
-    fill("Weapons and other equipment can turn out better than their recipe says. Materials and potions never do.
+    fill("Materials and potions never turn out better.
 = Chances
 Levels above are your skill level minus the level of the recipe. Luck is the Luck of your equipment. The Luck of your attributes does not count here.
 > critical = {}
@@ -292,6 +302,13 @@ fn craft_scaled() -> u32 {
 /// Ten actions at a fresh node of level one, without luck.
 fn harvested(above: u32, champion: bool) -> Option<harvest::Yield> {
     harvest::gather_with_luck(0, 1, field::Node { remaining: 80, decayed: 0 }, NOW, NOW, 300, 1 + above.min(99), champion, 1, 0).ok()
+}
+
+/// Turns of an action while the worst event lasts.
+fn poorest() -> u32 {
+    let event = fp(100 - extreme(10).min(99)) / fp(100);
+    harvest::gather_under(0, 1, field::Node { remaining: 80, decayed: 0 }, NOW, NOW, 300, 1, false, 1, 0, event)
+        .map_or(0, |y| y.spent / y.actions.max(1))
 }
 
 pub fn gathering_page() -> String {
@@ -324,22 +341,26 @@ Levels above are your skill level minus the level of the node. Luck is the Luck 
 A node gives experience for each action, more on higher levels. [Efficiency](progression/efficiency) lowers it afterwards.
 | Level of the node | Experience{}
 = Champion
-A Champion gathers {} times the amount and has {} times the chance of a gem, with the same limit.",
+A Champion gathers {} times the amount and has {} times the chance of a gem, with the same limit.
+= World events
+A [world event](exploration/probability) can make a resource richer or poorer. When it is richer, you get more for the same turns. When it is poorer, the amount stays and each action costs more turns, {} at the most.",
         &[whole(cost as u64), decimal(fp(unit(10).saturating_sub(unit(0))) / fp(unit(0).max(1)) / fp(10)),
           percent(gem(0, 0), 1), percent((gem(10, 0) - gem(0, 0)) / fp(10), 1), percent((gem(0, 10) - gem(0, 0)) / fp(10), 1),
           percent(gem(100, 1000), 0), rows, experience,
           decimal(fp(harvested(0, true).map_or(0, |y| y.quantity)) / fp(unit(0).max(1))),
-          decimal(rolls::gem(0, 0, 0, 1) / gem(0, 0))])
+          decimal(rolls::gem(0, 0, 0, 1) / gem(0, 0)), whole(poorest() as u64)])
 }
 
 pub fn salvage_page() -> String {
-    let free = step(|n| if rarity::discounted(salvage::TURNS, n, 0) == 0 { 1 } else { 0 });
+    let price = |above: u32| salvage::cost(true, above, 0);
+    let free = step(|n| if price(n) == 0 { 1 } else { 0 });
     fill("= What you get back{}
 In a town you can break a weapon or another piece of equipment into materials, if there is a recipe for it. Pieces that you wear and soulbound pieces are safe. Each material of the recipe comes back:
 > amount = amount in the recipe × {}%, rounded down
-If nothing would come back, you get 1 of the material that the recipe needs most.
+If nothing would come back, you get {} of the first material.
 = Price
-Each piece costs {} turns. If you know its recipe, levels above the recipe make it cheaper as in the [forge](items/forge), and free from {} levels on. Up to {} pieces go in one batch.",
-        &[salvage::NOTICE.to_string(), whole(salvage::RETURNED as u64), whole(salvage::TURNS as u64), whole(free as u64),
+Each piece costs {} turns. If you know its recipe, each level of your crafting skill above the recipe saves {} of them. From {} levels on it is free. Up to {} pieces go in one batch.",
+        &[salvage::NOTICE.to_string(), whole(salvage::returns((100, 0, 0)).0 as u64), whole(salvage::returns((1, 1, 1)).0 as u64),
+          whole(salvage::cost(false, 0, 0) as u64), whole(price(0).saturating_sub(price(1)) as u64), whole(free as u64),
           whole(salvage::BATCH as u64)])
 }

@@ -54,7 +54,7 @@ fn fp(n: u32) -> F
 }
 
 #[total]
-fn score(points: u32, lost: u32, absorbed: u32, rounds: u32) -> F
+pub fn score(points: u32, lost: u32, absorbed: u32, rounds: u32) -> F
     ensures exact { result ≡ specs.score points lost absorbed rounds }
 {
     ((fp(points) - fp(lost)) + fp(absorbed) * (fp(9) / fp(10))) + fp(rounds) * fp(10)
@@ -68,7 +68,7 @@ fn portion(score: F, total: F, count: u32) -> F
 }
 
 #[total]
-fn multiplier(portion: F, count: u32, champion: bool) -> F
+pub fn multiplier(portion: F, count: u32, champion: bool) -> F
     ensures exact { result ≡ specs.multiplier portion count champion }
 {
     (fp(1) / fp(4)).max(fp(2).min(portion * fp(count)))
@@ -76,7 +76,7 @@ fn multiplier(portion: F, count: u32, champion: bool) -> F
 }
 
 #[total]
-fn base(tier: u32) -> u32
+pub fn base(tier: u32) -> u32
     ensures exact { result ≡ specs.base tier }
     ensures bound { (100 ≤ result) × (result ≤ 2000) }
 {
@@ -94,7 +94,7 @@ fn experience(tier: u32, multiplier: F) -> u32
 }
 
 #[total]
-fn lesson(word: u32) -> u32
+pub fn lesson(word: u32) -> u32
     ensures exact { result ≡ specs.lesson (W.draw word) }
     ensures bound { result ≤ 1 }
 {

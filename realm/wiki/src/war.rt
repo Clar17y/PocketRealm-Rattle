@@ -1,0 +1,274 @@
+//! World bosses, guild expeditions and the Arena. What the game already does
+//! is asked from its kernels. The rest comes from the stand-ins of missing.rt.
+use crate::missing::{pvp, raidfight, raids};
+use crate::paper::{F, decimal, fill, fp, percent, whole};
+use crate::wild::{portion, range};
+
+const MINUTE: u64 = 60_000;
+const HOUR: u64 = 3_600_000;
+const DAY: u64 = 24 * HOUR;
+/// Part of its HP that the heal of a boss gives back, in percent.
+pub const BOSS_HEAL: u32 = 5;
+
+fn minutes(time: u64) -> String { whole(time / MINUTE) }
+
+/// The first number that a rule accepts.
+fn least(rule: impl Fn(u32) -> bool) -> u32 { (0..1001).find(|&n| rule(n)).unwrap_or(0) }
+
+/// Zone, name of its boss and difficulty.
+fn homes() -> Vec<(u32, &'static str, u32)> {
+    let mut rows = Vec::new();
+    for z in 0..atlas::ZONE_COUNT {
+        if let Some(mob) = places::boss(z).and_then(roster::mob) { rows.push((z, mob.name, atlas::difficulty(z))); }
+    }
+    rows
+}
+
+pub fn bosses_page() -> String {
+    let mut bosses = String::new();
+    for (z, name, tier) in homes() {
+        bosses.push_str(&format!("\n| {} | {} | {}", atlas::name(z), name, whole(encounters::health(tier, 1) as u64)));
+    }
+    let mut moves = String::new();
+    for round in 1..vex::ROUNDS + 1 {
+        moves.push_str(&format!("\n| {}", round));
+        for (boss, mob) in [(0, bossfight::ALPHA_WOLF), (1, bossfight::ANCIENT_SPIRIT)] {
+            let Some(a) = vex::action(boss, round) else { continue };
+            let power = bossfight::pattern(mob, round).1;
+            moves.push_str(&format!(" | {}{}{}", a.name,
+                if power > 100 { format!(" with {}% damage", power) } else { String::new() },
+                if a.area { " on everybody" } else { "" }));
+        }
+    }
+    let wait = (1..1001u64).find(|h| encounters::scheduled(false, h * HOUR, false, 0)).unwrap_or(0);
+    let wild = (0..atlas::ZONE_COUNT).filter(|&z| !atlas::town(z)).count();
+    fill("World bosses live in the wild zones of a private group. Everybody in a round fights the same boss together. A solo game has none.
+= The bosses
+| Zone | Boss | HP for each player{}
+The boss gets this HP for every player in the round. When their number changes, it keeps its share of HP.
+= When they appear
+- Every {} hours the game picks one of the {} wild zones. A boss appears if the zone has one.
+- An exploration can find one too. In these zones {} of the [world events](exploration/probability) are a boss.
+There is never more than one boss. It stays until it is defeated.
+= Signing up
+Go to its zone and sign up on the page Bosses. One round costs {} turns. You enter with your current HP, with full stamina and mana and without threat.
+If you choose automatic renewal, you pay again after every round that you survive, as long as you have the turns. Then your HP, stamina, mana and [threat](bosses/threat) carry over. If you fall, you can sign up again by hand.
+= The clock
+The first round starts {} minutes after the boss appeared, the next ones follow {} minutes apart. If nobody has signed up by then, the round starts as soon as somebody does.
+Nobody has to be online. Your active [combat template](combat/actions) decides what you do. With automatic renewal it goes on with its next step in the next round.
+= One round
++ Taunts count first.
++ Everybody attacks, in the order of signing up.
++ Healing follows.
++ The boss makes its move, if it still stands.
++ Everybody pays for their action and gets some stamina and mana back.
+Your equipment, skills and template are read again before every round.
+= What is different from a hunt
+- Potions do nothing.
+- No effect lasts longer than its round. Enhanced Fortitude and Fortify protect only you and Rally protects everybody, each only against a physical attack in the same round. No other effect does anything.
+- The moves of a boss never miss and are never critical.
+- Your equipment does not wear, and your HP outside the fight stays as it is.
+= Its moves
+After {} rounds its moves start again. The page of the fight does not announce them.
+| Round | Alpha Wolf | Ancient Spirit{}
+The Alpha Wolf strikes physically, so Counter stops it. The Ancient Spirit uses magic, so Ward stops it. Enrage changes nothing, and Weaken only costs 1 HP. The heal gives back {}% of its HP.
+= The end
+When the boss falls, everybody who fought in any of its rounds gets
+- {} trophies. Vex [trades](items/forge) them.
+- its other [drops](items/drops).
+- XP, depending on your [contribution](bosses/threat).
+- with a chance of {} a recipe of its family that you do not know yet.
+Everything goes straight to your inventory, even if it is full.
+When nobody is left standing, everybody in the round has to [flee](resources/flee). The boss keeps its wounds, and the next round is due {} minutes later.",
+        &[bosses, whole(wait), whole(wild as u64), percent(portion(|w| places::boss_roll(true, w)), 1),
+          whole(least(|n| encounters::registration(true, false, false, false, n) == 0) as u64),
+          minutes(encounters::deadline(0, true)), minutes(encounters::deadline(0, false)),
+          whole(vex::ROUNDS as u64), moves, whole(BOSS_HEAL as u64),
+          range(encounters::trophies(true, true, 0), encounters::trophies(true, true, 2)),
+          percent(portion(|w| bossloot::lesson(w) == 1), 1), minutes(encounters::deadline(0, false))])
+}
+
+/// Points of threat for an action. The kernel counts half points.
+fn threat_of(action: u32, amount: u32) -> F { fp(threat::transition(0, 0, 1, action, amount).updated as u32) / fp(2) }
+
+pub fn threat_page() -> String {
+    let taunt = threat_of(3, 2);
+    let least = bossloot::multiplier(fp(0), 1, false);
+    let most = bossloot::multiplier(fp(1), 64, false);
+    let mut rows = String::new();
+    for (z, name, tier) in homes() {
+        let base = fp(bossloot::base(tier));
+        rows.push_str(&format!("\n| {} | {} | {} | {} | {}", atlas::name(z), name, decimal(base), decimal(base * least), decimal(base * most)));
+    }
+    fill("= Threat
+An attack on one player goes to the living player with the most threat. If two are equal, it goes to the one who signed up first.
+> threat = damage + healing ÷ {} + {} for every Taunt
+- Taunt draws the attack of the same round to you, however much threat the others have. If several taunt, the one with the most threat among them is struck.
+- The points of a Taunt stay with you for later rounds.
+- Only healing that restores HP counts.
+- Attacks on everybody do not look at threat.
+- With automatic renewal you keep your threat. If you sign up by hand, you start at 0.
+[Expeditions](bosses/expeditions) use the same points, with one list for all opponents of a room.
+= Contribution
+> contribution = damage + healing + {} × damage taken as the target of the boss + {} for every round that you survive
+It decides how many XP you get and nothing else. Trophies, drops and recipes are the same for everybody who fought.
+= XP
+> XP = base XP × your part of all contribution × number of players
+The number of players counts everybody who fought in any round. The factor is at least {} and at most {}. A Champion gets {} times the result.
+| Zone | Boss | Base XP | Least | Most{}
+The XP go to the skill of the weapon that you hold when the boss falls. [Efficiency](progression/efficiency) lowers them as after any other fight.",
+        &[decimal(fp(1) / threat_of(2, 1)), decimal(taunt / threat_of(1, 1)),
+          decimal(bossloot::score(0, 0, 100, 0) / fp(100)), decimal(bossloot::score(0, 0, 0, 1)),
+          decimal(least), decimal(most), decimal(bossloot::multiplier(fp(1), 1, true)), rows])
+}
+
+const ROOMS: [&str; 5] = ["Normal", "Elite", "Mini-boss", "Event", "Final boss"];
+
+/// Kind and number of opponents of every room of a tier.
+fn rooms(tier: u32) -> Vec<(u32, u32)> {
+    let mut list = Vec::new();
+    let tier = tier.saturating_sub(1).min(2);
+    for i in 0..expedition::layout(tier).size.min(8) {
+        let r = expedition::room(tier, i, 0, 0, 0, 0, 0, 0);
+        list.push((r.kind, r.count));
+    }
+    list
+}
+
+/// The first share of HP, counted down in percent, at which the final boss changes.
+fn phase(after: u32) -> u32 {
+    (0..101u32).rev().find(|&hp| expedition::phase(hp, 100, after.min(3).max(1), 0) > after).unwrap_or(0)
+}
+
+pub fn expeditions_page() -> String {
+    let mut tiers = String::new();
+    for t in 1..4u32 {
+        let paid: u32 = raids::completion(&rooms(t).iter().map(|r| r.0).collect::<Vec<u32>>(), t);
+        tiers.push_str(&format!("\n| {} | {} turns | {} | {} | {}", t, whole(raids::cost(t) as u64), raids::least_level(t), rooms(t).len(), whole(2 * paid as u64)));
+    }
+    let mut kinds = String::new();
+    for (k, name) in ROOMS.iter().enumerate() {
+        let k = k as u32;
+        kinds.push_str(&format!("\n| {}", name));
+        for t in 1..4u32 { kinds.push_str(&format!(" | {}", rooms(t).iter().filter(|r| r.0 == k).count())); }
+        let of = |t: u32| rooms(t).iter().find(|r| r.0 == k).map(|r| r.1);
+        let (low, high) = (of(1).or(of(2)).or(of(3)).unwrap_or(0), of(3).unwrap_or(0));
+        kinds.push_str(&format!(" | {} | {} minutes | {} / {} / {}", range(low, high), minutes(raids::interval(k)),
+            raids::tokens(k, 1), raids::tokens(k, 2), raids::tokens(k, 3)));
+    }
+    let themes: Vec<&str> = (0..raids::themes(1)).map(raidfight::theme).collect();
+    let tries = (0..100u32).find(|&w| raids::wiped(0, w, 0).status == raids::FAILED).unwrap_or(0) + 1;
+    fill("An expedition leads the members of a guild through several rooms. They fight in timed rounds and nobody has to be online.{}
+= Launching
+An officer or the leader pays with the turns in the treasury of the guild.
+| Tier | Price | Level to sign up | Rooms | Tokens in all{}
+! Only tier 1 can be launched. It leads to one of {} places at random: {}. The original game has no places for tiers 2 and 3.
+- A guild can have one expedition at a time. The next one can start {} hours after the last one ended.
+- Everybody who took part has to wait {} days before they can launch the same tier again. They can still sign up when another officer launches it.
+= Signing up
+You have {} minutes to sign up. It costs {} turns, which you never get back. You join with full HP, stamina and mana. There is no upper limit, and nobody can leave again. You cannot sign up while you recover from a knockout.
+If fewer than {} members have signed up at the end of this time, the expedition fails. An officer can start earlier and then needs only one member.
+While it runs, its members cannot fight, explore, gather, craft, forge, salvage, train or travel.
+= Rooms
+| Room | Tier 1 | Tier 2 | Tier 3 | Opponents | Time for a round | Tokens by tier{}
+The final boss always comes last. The other rooms are in random order.
+= Rounds
+- Your active [combat template](combat/actions) decides. Equipment and attributes are read once for each room.
+- An officer can play the next round at once. They can also play the whole room at once, which pays {} of its tokens in addition. It counts as lost if it is not won after {} rounds.
+- There is no die. The [hit curve](combat/hit-chance) decides alone.
+- Your attack hits the opponent with the least HP. Attacks on all opponents hit everyone.
+- The opponents attack whoever has the most [threat](bosses/threat). A Taunt draws them to you in its own round.
+- You can use one potion, then none for {} rounds.
+- Effects add up, even two of the same kind.
+- At {}% and at {}% of its HP the final boss changes its moves. Its strongest moves are announced one round before.
+= Between two rooms
+The party rests for {} minutes. Everybody stands up again and gets back {}% of the maximum HP and {}% of stamina and mana.
+= When everybody falls
+The expedition starts again with new rooms, and everybody has to sign up and pay again. After {} defeats it is over.
+= Rewards
+Every room pays its tokens to all members, even to those who have fallen. The last room pays the sum of all rooms once more. The guild gets {} XP for each room and {} at the end.
+There are no items and no XP for your character, and your equipment does not wear.
+! The shop shows {} epic pieces for tokens but cannot hand over any of them. In the original game they do not exist either.",
+        &[raids::NOTICE.to_string(), tiers, whole(themes.len() as u64), themes.join(", "),
+          whole(raids::PAUSE / HOUR), whole(raids::LOCKOUT / DAY),
+          minutes(raids::wiped(0, 0, 0).next), whole(raids::TURNS as u64),
+          whole(least(|n| raids::window(n, 0, 0, 0).status == raids::RUNNING) as u64), kinds,
+          percent(fp(raids::bonus(100)) / fp(100), 0), whole(raidfight::PATIENCE as u64),
+          whole(raidfight::SICK_ROUNDS.saturating_sub(1) as u64), whole(phase(1) as u64), whole(phase(2) as u64),
+          minutes(raids::cleared(0, 5, 0, 0).next), whole(raidfight::REST.0 as u64), whole(raidfight::REST.1 as u64),
+          whole(tries as u64), whole(raids::ROOM_EXPERIENCE as u64), whole(raids::VICTORY_EXPERIENCE as u64), whole(raids::PIECES as u64)])
+}
+
+/// The last number of a rule's full units of time, plus one.
+fn span(rule: impl Fn(u64, u64) -> bool, unit: u64) -> u64 { (1..1001u64).find(|&n| !rule(1, 2 + n * unit)).unwrap_or(0) }
+
+pub fn duel_page() -> String {
+    let clean = pvp::escape(0, 0, 1000, wilds::draw(u32::MAX)).1;
+    let hours = span(pvp::waiting, HOUR);
+    fill("In the Arena you fight against the other members of your private group. A solo game has none.{}
+= The other side
+Your opponent does not have to be online. The game fights for them with their active [combat template](combat/actions), their equipment and their skills as they are at that moment, and with full HP, stamina and mana. They can even be knocked out or be busy elsewhere, and they lose nothing but rating and some wear.
+You fight with the HP, stamina and mana that you have. You keep what is left. If you have no HP left, you always get away, either with {} of your maximum HP or with 1 HP.
+= What is different from a hunt
+- The [hit curve](combat/hit-chance) is steeper, so accuracy and dodge count for more.
+- Potions never work.
+- You go first if both sides are equally fast.
+- After {} rounds nobody wins. The same happens if both fall together.
+- The equipment of both sides [wears](items/durability).
+- You win no gold, no XP and no items. Only your [rating](pvp/elo) changes.
+Counter also stops the normal attacks of a magic weapon here.
+= Challenges
+- You have to be in a town and both sides need character level {}.
+- A challenge costs {} turns. It costs {} if the other one has attacked you within the last {} days, whoever won.
+- After an attack you have to wait {} hours before you can attack the same player again. Revenge does not shorten this. The other side can strike back at once.
+- The rating of your opponent has to be near yours, see [ELO & Matchmaking](pvp/elo).
+= Scouting
+For {} turns you see the level of an opponent, the style of the weapon, the class of the chest armour, both power ratings, how many steps of the template attack, defend and support, and the largest stamina and mana. The other side is told about it.
+= Friendly fights
+You can fight a friend for {} turns from the list of friends, at any place and any level. It changes nothing but your turns.",
+        &[pvp::NOTICE.to_string(), percent(fp(clean) / fp(1000), 0), whole(pvp::PATIENCE as u64), whole(pvp::LEVEL as u64),
+          whole(pvp::price(false) as u64), whole(pvp::price(true) as u64), whole(span(pvp::owed, DAY)), whole(hours),
+          whole(pvp::SCOUT as u64), whole(pvp::SPAR as u64)])
+}
+
+fn change(own: u32, other: u32, outcome: u32) -> String {
+    let (up, down) = pvp::points(outcome, own, other);
+    if up > 0 { format!("+{}", up) } else if down > 0 { format!("−{}", down) } else { "0".to_string() }
+}
+
+pub fn rating_page() -> String {
+    // The start rating is never close to zero.
+    let middle = pvp::NEW.rating;
+    let mut rows = String::new();
+    for (ahead, behind) in [(400u32, 0u32), (200, 0), (100, 0), (0, 0), (0, 100), (0, 200), (0, 400)] {
+        let (own, other) = (middle + ahead, middle + behind);
+        let name = if ahead > 0 { format!("{} higher", ahead) } else if behind > 0 { format!("{} lower", behind) } else { "The same".to_string() };
+        rows.push_str(&format!("\n| {} | {} | {} | {}", name, change(own, other, pvp::WIN), change(own, other, pvp::DRAW), change(own, other, pvp::LOSS)));
+    }
+    let mut brackets = String::new();
+    for own in [200u32, 400, middle, 2000] {
+        brackets.push_str(&format!("\n| {} | {} | {}", whole(own as u64), whole(pvp::lower(own) as u64), whole(pvp::upper(own))));
+    }
+    let factor = pvp::points(pvp::WIN, middle, middle).0 * 2;
+    // Nobody is close, so the list widens as far as it can.
+    let steps = pvp::widening(middle, &[]);
+    let wider = (0..1001u32).find(|&n| !pvp::close(middle, 1, pvp::upper(middle) as u32 + n + 1)).unwrap_or(0);
+    let enough = (0..101usize).find(|&n| pvp::widening(middle, &vec![middle; n]) == 0).unwrap_or(0);
+    fill("Every member starts in the Arena with a rating of {}. It rises when you win and falls when you lose, but never below 0.{}
+= Expected result
+> expected = 1 ÷ (1 + 10 ^ ((rating of the opponent − your rating) ÷ 400))
+> change = {} × (result − expected), rounded
+The result is 1 for a win, ½ for a draw and 0 for a loss. Your opponent gets the same change with the opposite sign.
+| Your rating is | Win | Draw | Loss{}
+= Who you can fight
+The ladder shows members of your group whose rating is near yours:
+| Your rating | From | To{}
+> lowest = the smaller one of 75% and your rating − 100
+> highest = the larger one of 125% and your rating + 100
+If fewer than {} members are in this range, it grows by {} points at both ends, up to {} times. This only changes the list. A challenge still needs a rating inside the first range, so the list can show somebody whom you cannot fight.
+Whoever you attacked within the last {} hours is not in the list.
+= Your record
+Wins, losses and draws are counted. A win makes your streak longer, a loss ends it and a draw keeps it. Your best streak and best rating are kept too.",
+        &[whole(middle as u64), pvp::NOTICE.to_string(), whole(factor as u64), rows, brackets,
+          whole(enough as u64), whole(wider as u64), whole(steps as u64), whole(span(pvp::waiting, HOUR))])
+}

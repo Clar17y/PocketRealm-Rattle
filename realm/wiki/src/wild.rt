@@ -11,18 +11,20 @@ const SIZES: [&str; 3] = ["Small", "Medium", "Large"];
 /// A draw below every other draw above it, and the highest one.
 fn ends() -> (F, F) { (wilds::draw(0), wilds::draw(u32::MAX)) }
 
-/// How many of all possible draws a chance accepts. It accepts the low ones.
-fn share(hit: impl Fn(F) -> u32) -> F {
+/// How many of all possible words a chance accepts. It accepts the low ones.
+pub fn portion(hit: impl Fn(u32) -> bool) -> F {
     let (mut low, mut high) = (0u64, 1u64 << 32);
     while low < high {
         let middle = (low + high) / 2;
-        if hit(wilds::draw(middle as u32)) == 1 { low = middle + 1; } else { high = middle; }
+        if hit(middle as u32) { low = middle + 1; } else { high = middle; }
     }
     let accepted: F = core::num::casts::FloatCast::cast(low);
     accepted / fp(65_536) / fp(65_536)
 }
 
-fn range(low: u32, high: u32) -> String {
+fn share(hit: impl Fn(F) -> u32) -> F { portion(|word| hit(wilds::draw(word)) == 1) }
+
+pub fn range(low: u32, high: u32) -> String {
     if low == high { whole(low as u64) } else { format!("{}–{}", whole(low as u64), whole(high as u64)) }
 }
 
@@ -59,6 +61,11 @@ pub fn probability_page() -> String {
         table.push_str(&format!("\n| {}", whole(turns as u64)));
         for (_, chance) in found { table.push_str(&format!(" | {}", percent(within(turns, chance), 1))); }
     }
+    let mut changes = String::new();
+    for (name, more) in [("Damage of opponents", 1), ("HP of opponents", 3), ("Ambushes and encounter sites", 5),
+        ("What a [resource](crafting/gathering) gives", 9)] {
+        changes.push_str(&format!("\n| {} | −{}% | +{}%", name, extreme(more + 1), extreme(more)));
+    }
     let travel = share(exploration::travel);
     let mut roads = String::new();
     for turns in [50u32, 150, 300, 600] {
@@ -76,12 +83,28 @@ p is the chance for each turn and n the number of turns.
 An ambush that you lose ends the exploration. You keep what you found before, and the turns that were left come back.
 = What changes the chances
 - For a Champion hidden caches are {} times as likely. Nothing else changes.
-- Some world events bring more or fewer ambushes and encounter sites to their zone.
+- World events can bring more or fewer ambushes and encounter sites.
+= World events
+An event lasts {} hours in one zone or {} hours everywhere. Up to {} run at the same time. Alone you start them once and for all on the page World Events. In a private group they begin by themselves. This is what the strongest ones change:
+| What | Less | More{}
+Many events concern only one family or one resource. Opponents on the road stay as they are.
+! Some events promise better or worse finds. The original game never uses them, so they change nothing here either.
 = On the road
 A trip through the wilderness has a chance of its own. Every turn that you pay for it can bring an ambush, with a chance of {}. A free way back and a trip that starts in a town are safe.
 | Turns of the trip | At least one ambush{}",
         &[whole(shortest() as u64), whole(longest() as u64), rates, table,
-          decimal(land::champion_cache() / c.cache), percent(travel, 2), roads])
+          decimal(land::champion_cache() / c.cache), whole(worldevents::lifetime(0) / HOUR),
+          whole(worldevents::lifetime(worldevents::COUNT) / HOUR), whole(running() as u64), changes, percent(travel, 2), roads])
+}
+
+/// The strongest change of one kind among all world events, in percent.
+pub fn extreme(kind: u32) -> u32 {
+    (0..worldevents::COUNT).map(worldevents::effect).filter(|e| e.0 == kind).map(|e| e.1).max().unwrap_or(0)
+}
+
+/// Places in the record of the world events.
+fn running() -> usize {
+    worldevents::open(1, worldevents::Facts { zones: 0, boss: 0, seen: 0 }, NOW).events.len()
 }
 
 /// Lowest and highest value of the zones of every difficulty.
@@ -123,7 +146,7 @@ pub fn zones_page() -> String {
     }
     let towns = (0..atlas::ZONE_COUNT).filter(|&z| atlas::town(z)).count();
     fill("= The world
-There are {} zones, {} of them towns. At the start you know {}. Towns are safe and have nothing to explore.
+There are {} zones, {} of them towns. At the start you know {} of them. Towns are safe and have nothing to explore.
 = Progress
 Every turn of an exploration on your highest [tier](exploration/mob-tiers) counts for the zone. The harder a zone, the longer it takes:
 | Difficulty | Travel price in turns | Turns to explore it completely{}
@@ -266,9 +289,8 @@ pub fn sites_page() -> String {
     }
     let (plain, quick) = (reward(0, 0, 0), reward(1, 0, 0));
     let (elite, boss) = (bonus(1, 0), bonus(0, 1));
-    let half = shares::split(300, 0, &[1, 0, 0], &[0, 1, 0]).map_or(fp(0), |xp| fp(xp[1]) / fp(xp[0].max(1)));
     fill("= Finding one
-Every turn of an [exploration](exploration/probability) can find a site. It belongs to you alone and stays in its zone until you clear it, abandon it or nobody is left in it. One family lives there, in one or more [rooms](exploration/rooms). You fight one room after the other.
+Every turn of an [exploration](exploration/probability) can find a site. It belongs to you alone and stays in its zone until you clear it or nobody is left in it. You can also abandon it at any time. One family lives there, in one or more [rooms](exploration/rooms). You fight one room after the other.
 = Price
 > price = living opponents in the room × {} turns
 = Opponents leave
@@ -278,25 +300,25 @@ Every {} hours one living opponent leaves, from the first room to the last. A si
 Your template plays the room to its end, for at most {} rounds. You pay first. Opponents that fell stay down, even when you lose. Only this way makes the chest better.
 : By hand{}
 Every click plays the next action of your template. Before each round you can choose another opponent and another template. You pay at the end, so keep enough turns for it. When you lose, all opponents of the room stand up again.
-While such a fight is open in your zone, you can rest and change your equipment, but you cannot explore, hunt, travel, gather, craft, forge, train or fight elsewhere. A fight without a new round for {} hours is gone. You can abandon a site at any time.
+While such a fight is open in your zone, you can rest and change your equipment, but you cannot explore, hunt, travel, gather, craft, forge, train or fight elsewhere. A fight without a new round for {} hours is gone.
 = Fighting a group
 - An attack that misses jumps to the next living opponent, until it hits one or nobody is left.
 - [Effects](combat/buffs-debuffs) add up without a limit, on both sides.
 - The opponents never land a [critical hit](combat/critical-hits).
 - Your HP, stamina and mana stay as they are when a room ends.
 = Experience
-It comes when a room is cleared, for the opponents that fell in this fight. The skills that you used share it. For each skill its damage counts, and {} of the stamina and mana that its actions cost.
+It comes when a room is cleared, for the opponents that fell in this fight. The skills that you used [share](progression/efficiency) it.
 = The chest
 The last room opens the chest. More rooms make a better one:
 | Rooms | Chest | Rolls for materials | Recipe | Equipment{}
-Each roll brings one find from the list of the family, mostly materials and sometimes a potion. {} more roll always brings the special material of the family. Some families have nothing else in a common chest. The recipe is one that you do not know yet. The equipment is common, and it only comes when the chest had no new recipe.
+Each roll brings one find from the list of the family, mostly materials and sometimes a potion. The special material of the family always gets {} more. Some families have nothing else in a common chest. The recipe is one that you do not know yet. The equipment is common, and it only comes when the chest had no new recipe.
 | What you did | Rolls for materials | Rolls for the special material | Recipe and equipment
 | Fought every room at once | +{} | – | +{}
 | Defeated an elite | +{} | +{} | –
 | Defeated a mini-boss | +{} | +{} | –
-If you fought only some rooms at once, you get the same part of the first bonus. The number of rolls is rounded up. The rolls for elites and mini-bosses never bring potions.",
+If you fought only some of the rooms at once, the first bonus shrinks in the same proportion. The number of rolls is rounded up. The rolls for elites and mini-bosses never bring potions.",
         &[whole(price as u64), whole(weathering() as u64), whole(siteplay::AUTOMATIC_ROUNDS as u64),
-          siteplay::NOTICE.to_string(), whole(kept as u64), percent(half, 0), chests, whole(plain.signature as u64),
+          siteplay::NOTICE.to_string(), whole(kept as u64), chests, whole(plain.signature as u64),
           percent(quick.factor - plain.factor, 0), percent(quick.recipe / plain.recipe - fp(1), 0),
           percent(elite.0, 0), whole(elite.1 as u64), percent(boss.0, 0), whole(boss.1 as u64)])
 }
@@ -339,13 +361,15 @@ pub fn roles_page() -> String {
         (data::SMOKE, "Your accuracy"), (data::WITHER, "Your Defence"), (data::WEAKEN, "Your attack")];
     let mut before = String::new();
     for (kind, what) in about {
-        before.push_str(&format!("\n| {} | {} | {} | {}", data::name(kind, false, false), what, effect(kind, false), effect(kind, true)));
+        before.push_str(&format!("\n| {} | {}: {} | {}: {}", what, data::name(kind, false, false), effect(kind, false),
+            data::name(kind, true, false), effect(kind, true)));
     }
     let mut blows = String::new();
-    for kind in [data::VENOM, data::MAUL, data::CRUSH, data::LANCE, data::DRAIN] {
-        blows.push_str(&format!("\n| {} | {} | {} | {}", data::name(kind, false, false),
-            if siteplay::casts(kind) { "Magic" } else { "Physical" }, blow(kind, 1), blow(kind, 2)));
+    for kind in [data::VENOM, data::MAUL, data::BACKSTAB, data::CRUSH, data::LANCE, data::DRAIN] {
+        blows.push_str(&format!("\n| {} | {}: {} | {}: {}", if siteplay::casts(kind) { "Magic" } else { "Physical" },
+            data::name(kind, false, false), blow(kind, 1), data::name(kind, true, false), blow(kind, 2)));
     }
+    let last = format!("{} or {}: {}", data::name(data::FINISH, true, false), data::name(data::FINISH, true, true), blow(data::FINISH, 2));
     let (first, second) = (bonus(1, 0), bonus(0, 1));
     fill("= Where they appear
 - An opponent that ambushes you is an elite with a chance of {}, in the wilderness and on the road.
@@ -358,23 +382,24 @@ The factors come after the [prefix](combat/mob-prefixes) and after world events:
 = Their moves in a site
 Outside of sites an elite only attacks. In a site it repeats four rounds and a mini-boss five:
 | Round | Elite | Mini-boss{}
-A mini-boss shows its finishing blow one round before. Special and finishing blows always hit.
+A mini-boss shows its finishing blow one round before. Only its attacks can miss, everything else always hits. The family decides which preparation and which special blow an opponent uses.
 : Preparations
-The family decides which one an opponent uses.
-| Name | Changes | Elite | Mini-boss{}
-Root, Smoke Bomb, Wither and Weaken also take 1 HP.
+| Changes | Elite | Mini-boss{}
+Those that change something of yours also take 1 HP. {} and {} do no more than that, because a room does not look at a changed attack of yours.
 : Blows
-| Name | Kind | Elite | Mini-boss{}
-| Finishing blow | Like its attack | – | {}
-Venom Strike poisons you: {} from an elite, {} from a mini-boss. Draining Strike heals the opponent by {} of the damage. [Counter and Ward](combat/defensive-mechanics) stop all of these moves as well.
+The number is the part of its usual damage.
+| Kind | Elite | Mini-boss{}
+| Like its attack | – | {}
+Venom Strike and Venomous Rupture poison you: {} from an elite, {} from a mini-boss. Draining Strike and Devouring Strike heal the opponent by {} of the damage. [Counter and Ward](combat/defensive-mechanics) stop all of these moves as well.
 = What they bring
 - More experience, as the first table says.
-- A better chest: an elite adds {} rolls for materials and {} for the special material, a mini-boss {} and {}.
+- A better [chest](exploration/encounter-sites): an elite adds {} more rolls for materials and {} for the special material, a mini-boss {} and {}.
 - More [wear](items/durability) outside of sites.
 The Bestiary counts them with the rest of their kind.",
         &[percent(share(|d| roles::elite(0, d)), 1), percent(share(|d| roles::elite(1, d)), 1), whole(promoted_from() as u64),
-          whole(guaranteed as u64), percent(share(|d| roles::plan(3, 4, 4, 0, 0, 0, d).mini), 1), values, rounds, before, blows,
-          blow(data::FINISH, 2), effect(data::VENOM, false), effect(data::VENOM, true),
+          whole(guaranteed as u64), percent(share(|d| roles::plan(3, 4, 4, 0, 0, 0, d).mini), 1), values, rounds, before,
+          data::name(data::WEAKEN, false, false).to_string(), data::name(data::WEAKEN, true, false).to_string(), blows,
+          last, effect(data::VENOM, false), effect(data::VENOM, true),
           percent(fp(siteplay::leech(0, 1000, 1000)) / fp(1000), 0),
           percent(first.0, 0), whole(first.1 as u64), percent(second.0, 0), whole(second.1 as u64)])
 }

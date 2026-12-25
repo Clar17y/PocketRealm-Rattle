@@ -5,13 +5,135 @@
 //! The comparison with the original covers every number here. It also fails
 //! when the tree holds both a kernel and its stand-in.
 
-/// CRAFTING_CONSTANTS in gameConstants.ts.
+/// CRAFTING_CONSTANTS in gameConstants.ts and the helpers of the crafting
+/// services.
 pub mod salvage {
     pub const NOTICE: &str = "\n! You cannot salvage in this version yet.";
-    /// Percent of each material that comes back.
-    pub const RETURNED: u32 = 60;
-    pub const TURNS: u32 = 50;
-    pub const BATCH: u32 = 50;
+    pub const BATCH: usize = 50;
+
+    pub fn returns(a: (u32, u32, u32)) -> (u32, u32, u32) {
+        let kept = (a.0 * 3 / 5, a.1 * 3 / 5, a.2 * 3 / 5);
+        if kept.0 > 0 || kept.1 > 0 || kept.2 > 0 { return kept; }
+        if a.0 > 0 { (1, 0, 0) } else if a.1 > 0 { (0, 1, 0) } else if a.2 > 0 { (0, 0, 1) } else { (0, 0, 0) }
+    }
+
+    pub fn cost(known: bool, skill: u32, need: u32) -> u32 {
+        if !known { return 50; }
+        50 - 10 * skill.saturating_sub(need).min(5)
+    }
+}
+
+/// EXPEDITION_CONSTANTS in gameConstants.ts and the services behind it.
+pub mod raids {
+    pub const NOTICE: &str = "\n! There are no guilds and no expeditions in this version yet.";
+    pub const RECRUITING: u32 = 1;
+    pub const RUNNING: u32 = 2;
+    pub const COMPLETED: u32 = 3;
+    pub const FAILED: u32 = 4;
+    pub const TURNS: u32 = 300;
+    pub const PAUSE: u64 = 64_800_000;
+    pub const LOCKOUT: u64 = 604_800_000;
+    pub const ROOM_EXPERIENCE: u32 = 25;
+    pub const VICTORY_EXPERIENCE: u32 = 100;
+    pub const PIECES: u32 = 15;
+
+    #[derive(Clone, Copy)]
+    pub struct Step {
+        pub status: u32,
+        pub next: u64,
+    }
+
+    pub fn cost(tier: u32) -> u32 { match tier { 1 => 50_000, 2 => 125_000, 3 => 250_000, _ => 0 } }
+    pub fn least_level(tier: u32) -> u32 { match tier { 1 => 10, 2 => 16, _ => 23 } }
+    pub fn themes(tier: u32) -> u32 { if tier == 1 { 4 } else { 0 } }
+    pub fn interval(kind: u32) -> u64 { if kind == 2 || kind == 4 { 180_000 } else { 120_000 } }
+
+    pub fn window(count: u32, kind: u32, _wipes: u32, now: u64) -> Step {
+        if count < 5 { Step { status: FAILED, next: 0 } } else { Step { status: RUNNING, next: now + interval(kind) } }
+    }
+
+    pub fn cleared(room: u32, rooms: u32, _wipes: u32, now: u64) -> Step {
+        if room + 1 < rooms { Step { status: RUNNING, next: now + 300_000 } } else { Step { status: COMPLETED, next: 0 } }
+    }
+
+    pub fn wiped(_room: u32, wipes: u32, now: u64) -> Step {
+        if wipes + 1 < 3 { Step { status: RECRUITING, next: now + 600_000 } } else { Step { status: FAILED, next: 0 } }
+    }
+
+    pub fn rest(pool: u32, cap: u32, percent: u32) -> u32 { (pool + cap * percent / 100).min(cap) }
+
+    pub fn tokens(kind: u32, tier: u32) -> u32 {
+        let base = match kind { 0 => 5, 2 => 12, 4 => 20, _ => 8 };
+        base * match tier { 3 => 4, 2 => 2, _ => 1 }
+    }
+
+    pub fn completion(kinds: &[u32], tier: u32) -> u32 { kinds.iter().map(|&k| tokens(k, tier)).sum() }
+    pub fn bonus(tokens: u32) -> u32 { tokens / 4 }
+}
+
+/// Rounds of an expedition, in raidRoundResolver.ts and its services.
+pub mod raidfight {
+    pub const PATIENCE: u32 = 100;
+    pub const SICK_ROUNDS: u32 = 4;
+    pub const SUMMONED: u32 = 8;
+    /// Percent of HP, stamina and mana that a rest brings back.
+    pub const REST: (u32, u32) = (20, 30);
+
+    pub fn theme(index: u32) -> &'static str {
+        match index { 0 => "Spider Nest", 1 => "Wolf Pack", 2 => "Bandit Camp", 3 => "Corrupted Grove", _ => "" }
+    }
+}
+
+/// PVP_CONSTANTS in gameConstants.ts, eloService.ts and the Arena services.
+pub mod pvp {
+    use core::num::casts::FloatCast;
+    use crate::paper::{F, fp};
+
+    pub const NOTICE: &str = "\n! The Arena is not open in this version yet.";
+    pub const DRAW: u32 = 0;
+    pub const WIN: u32 = 1;
+    pub const LOSS: u32 = 2;
+    pub const LEVEL: u32 = 10;
+    pub const SCOUT: u32 = 100;
+    pub const SPAR: u32 = 200;
+    /// Rounds until a draw.
+    pub const PATIENCE: u32 = 100;
+
+    pub struct Standing { pub rating: u32 }
+    pub const NEW: Standing = Standing { rating: 1000 };
+
+    pub fn lower(own: u32) -> u32 { (own * 3 / 4).min(own.saturating_sub(100)) }
+    pub fn upper(own: u32) -> u64 { ((own as u64 * 5 + 3) / 4).max(own as u64 + 100) }
+
+    pub fn close(own: u32, steps: u32, rating: u32) -> bool {
+        let span = 50 * steps as u64;
+        (lower(own) as u64).saturating_sub(span) <= rating as u64 && rating as u64 <= upper(own) + span
+    }
+
+    pub fn widening(own: u32, ratings: &[u32]) -> u32 {
+        (0..10u32).find(|&s| ratings.iter().filter(|&&r| close(own, s, r)).count() >= 10).unwrap_or(10)
+    }
+
+    pub fn waiting(last: u64, now: u64) -> bool { last != 0 && now < last + 21_600_000 }
+    pub fn owed(last: u64, now: u64) -> bool { last != 0 && now <= last + 604_800_000 }
+    pub fn price(revenge: bool) -> u32 { if revenge { 250 } else { 500 } }
+
+    /// Points for and against the one who attacked.
+    pub fn points(outcome: u32, own: u32, other: u32) -> (u32, u32) {
+        let score = match outcome { WIN => fp(1), DRAW => fp(1) / fp(2), _ => fp(0) };
+        let odds = power::evaluate(power::key_bits(fp(10)), power::key_bits((fp(other) - fp(own)) / fp(400)));
+        let chance: F = fp(1) / (fp(1) + odds);
+        let up: u32 = FloatCast::cast((fp(32) * (score - chance)).round());
+        let down: u32 = FloatCast::cast((fp(32) * (chance - score) - fp(1) / fp(2)).ceil());
+        (up.min(32), down.min(32))
+    }
+
+    pub fn escape(evasion: u32, level: u32, cap: u32, draw: F) -> (bool, u32) {
+        let chance = escape::defeat(evasion, level, cap, 0, draw).chance;
+        if draw < fp(4) / fp(5) * (fp(1) - chance) { return (false, 1); }
+        let hp: u32 = FloatCast::cast(fp(cap) * (fp(3) / fp(20)));
+        (true, hp.max(1))
+    }
 }
 
 /// Rooms of an encounter site. The strength of the moves is in
@@ -39,21 +161,33 @@ pub mod siteplay {
             0 => (100, 100),
             data::VENOM | data::DRAIN => (150, share),
             data::MAUL => (160, share),
-            data::CRUSH => (170, share),
+            data::CRUSH | data::BACKSTAB => (170, share),
             data::LANCE => (165, share),
             data::FINISH => (210, 190),
             _ => (0, share),
         }
     }
 
-    /// Ward stops these moves, Counter the others.
-    pub fn casts(kind: u32) -> bool { !matches!(kind, data::SMOKE | data::MAUL | data::CRUSH) }
+    /// Ward stops these moves, Counter the others. Attacks and finishing blows
+    /// follow the opponent.
+    pub fn casts(kind: u32) -> bool { !matches!(kind, data::SMOKE | data::MAUL | data::CRUSH | data::BACKSTAB) }
 
     pub fn leech(health: u32, cap: u32, damage: u32) -> u32 {
         health + cap.saturating_sub(health).min(damage / 4)
     }
 
+    /// What a move leaves behind.
+    #[derive(Clone, Copy)]
+    pub struct Active {
+        pub gain: u32,
+        pub loss: u32,
+        pub left: u32,
+        pub damage: u32,
+    }
+
     pub mod data {
+        use super::Active;
+
         pub const ENRAGE: u32 = 1;
         pub const FRENZY: u32 = 2;
         pub const ROOT: u32 = 3;
@@ -66,30 +200,24 @@ pub mod siteplay {
         pub const LANCE: u32 = 10;
         pub const DRAIN: u32 = 11;
         pub const FINISH: u32 = 12;
+        pub const BACKSTAB: u32 = 13;
 
-        /// What a move leaves behind.
-        #[derive(Clone, Copy)]
-        pub struct Active {
-            pub gain: u32,
-            pub loss: u32,
-            pub left: u32,
-            pub damage: u32,
-        }
-
-        pub fn name(kind: u32, _mini: bool, _magic: bool) -> &'static str {
+        pub fn name(kind: u32, mini: bool, magic: bool) -> &'static str {
             match kind {
                 ENRAGE => "Enrage",
                 FRENZY => "Frenzy",
-                ROOT => "Root",
-                SMOKE => "Smoke Bomb",
-                WITHER => "Wither",
-                WEAKEN => "Weaken",
-                VENOM => "Venom Strike",
-                MAUL => "Maul",
-                CRUSH => "Crushing Blow",
-                LANCE => "Arcane Lance",
-                DRAIN => "Draining Strike",
-                _ => "Execution Strike",
+                ROOT => if mini { "Crushing Root" } else { "Root" },
+                SMOKE => if mini { "Blinding Smoke Bomb" } else { "Smoke Bomb" },
+                WITHER => if mini { "Crippling Wither" } else { "Wither" },
+                WEAKEN => if mini { "Crushing Weaken" } else { "Weaken" },
+                VENOM => if mini { "Venomous Rupture" } else { "Venom Strike" },
+                MAUL => if mini { "Rending Maul" } else { "Maul" },
+                CRUSH => if mini { "Shattering Blow" } else { "Crushing Blow" },
+                LANCE => if mini { "Arcane Lance Barrage" } else { "Arcane Lance" },
+                DRAIN => if mini { "Devouring Strike" } else { "Draining Strike" },
+                FINISH => if magic { "Arcane Spike" } else { "Execution Strike" },
+                BACKSTAB => if mini { "Execution Backstab" } else { "Backstab" },
+                _ => "Attack",
             }
         }
 

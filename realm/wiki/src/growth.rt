@@ -49,9 +49,14 @@ The more experience a skill gained in its current window, the less the next gain
 Each skill has its own window of {} hours. The first gain after its end starts the next one with full efficiency. The time of day does not matter.
 = Limits
 | Skills | Limit of a window | Two windows a day{}
-Only the experience after efficiency counts towards the limit.",
-        &[rows, whole((24 / windows::per_day()) as u64), caps])
+Only the experience after efficiency counts towards the limit.
+= After a fight
+The skills that you used in a fight share its experience. For each skill its damage counts, and {} of the stamina and mana that its actions cost. A talent counts for the skill of its tree, everything else for the skill of your weapon.",
+        &[rows, whole((24 / windows::per_day()) as u64), caps, percent(half(), 0)])
 }
+
+/// How much a point of cost counts against a point of damage.
+pub fn half() -> F { shares::split(300, 0, &[1, 0, 0], &[0, 1, 0]).map_or(fp(0), |xp| fp(xp[1]) / fp(xp[0].max(1))) }
 
 fn talents_of(tree: u32) -> String {
     let mut rows = String::from("| Tier | Talent | Points | Gives | Description");
@@ -159,13 +164,16 @@ pub fn health_page() -> String {
 {}
 {}
 = Knocked out
-At 0 HP you wake up in your home town and need to recover first. Until then HP does not come back by itself and you cannot fight.
+At 0 HP you wake up in the town that you visited last and need to recover first. Until then HP does not come back by itself and you cannot fight.
 > price = 1 turn for each point of maximum HP
 > HP afterwards = {} of your maximum, rounded down
-A [lost fight](resources/flee) does not always end that way.",
+A [lost fight](resources/flee) does not always end that way.
+= Warning at low health
+Below {} of your maximum HP the game warns you before you start a fight or an exploration. You can go on anyway. The page Settings turns this warning off.",
         &[rule(0, "Vitality", |p| fp(p.maximum)), rule(0, "Vitality", |p| p.passive), rule(0, "Vitality", |p| p.per_turn),
           table(0, "Vitality", &[0, 5, 10, 25, 50, 100]), REST.to_string(),
-          percent(fp(p.exit_hp) / fp(p.recovery_cost.max(1)), 0)])
+          percent(fp(p.exit_hp) / fp(p.recovery_cost.max(1)), 0),
+          percent(fp((0..1001).find(|&hp| !accounts::hurt(hp, 1000)).unwrap_or(0)) / fp(1000), 1)])
 }
 
 pub fn stamina_page() -> String {
@@ -176,7 +184,7 @@ pub fn stamina_page() -> String {
 > each round of a fight = {}
 > each second = {}
 > each turn of rest = {}
-In a fight it comes back from the second round on. In [boss fights](bosses/encounters) your Evasion takes the place of the 1.
+In a fight it comes back between two rounds. In encounter sites, expeditions and against a world boss it also comes back after the last one. Against a [world boss](bosses/encounters) your Evasion takes the place of the 1.
 {}
 {}
 No equipment adds stamina.",
@@ -191,7 +199,7 @@ pub fn mana_page() -> String {
 > each round of a fight = {}
 > each second = {}
 > each turn of rest = {}
-In a fight it comes back from the second round on.
+In a fight it comes back between two rounds. In encounter sites, expeditions and against a world boss it also comes back after the last one.
 {}
 {}
 No equipment adds mana.",
@@ -222,9 +230,13 @@ pub fn flee_page() -> String {
 | Your Evasion against its level | Chance to get away{}
 = What happens
 | Result | HP left | Gold lost | Recovery{}
-Of all escapes {} are clean. Lost gold is rounded down. Knocked out, you wake up in your [home town](resources/health).
+Of all escapes {} are clean. Lost gold is rounded down. Knocked out, you wake up in the town that you visited last and need to [recover](resources/health).
 = Opponents remember
-An opponent that survived a fight in the wild keeps its wounds. When you meet its kind again in that zone, there is a chance of {} that it is the same one. It heals {} of its HP every minute.",
+An opponent that survived a fight in the wild keeps its wounds. When you meet its kind again in that zone, there is a chance of {} that it is the same one. It heals {} of its HP every minute.
+= Other fights
+- In an [encounter site](exploration/encounter-sites) every opponent counts as level 1 for this roll.
+- Against a [world boss](bosses/encounters) you only roll when nobody is left standing. Its level counts, and you stay in the zone even when you are knocked out.
+- The [Arena](pvp/combat) never knocks you out. An [expedition](bosses/expeditions) leaves your HP outside as it is.",
         &[percent(chance(0, 0), 0), percent(step, 0), percent(chance(0, 1000), 0), percent(chance(1000, 0), 0), table, rows,
           percent(fp(clean) / fp(1000), 0), percent(fp(again) / fp(1000), 0),
           percent(fp(escape::encounter(1, 0, 1000, 0, 60_000, fp(0)).current) / fp(1000), 0)])
