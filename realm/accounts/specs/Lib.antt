@@ -41,7 +41,7 @@ opened count since now span = cond (ltb 0 (recent count since now span)) since n
 
 -- 0 signed in, 1 refused, 2 refused and counted, 3 locked.
 abbrev pub entry : Bool → Bool → Bool → ℕ
-entry account locked matching = cond account (cond locked 3 (cond matching 0 2)) 1
+entry member locked matching = cond member (cond locked 3 (cond matching 0 2)) 1
 
 abbrev pub redeems : Bool → Bool → ℕ → ℕ → Bool
 redeems unused matching issued now =

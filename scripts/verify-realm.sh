@@ -150,7 +150,7 @@ check_campaign casino casino_restart
 check_probe encounters encounter_replay
 compare_probe encounters bossloot bossloot_replay
 check_campaign encounters boss_restart boss_stress
-check_probe digest digest_replay
+compare_probe accounts digest digest_replay
 check_probe accounts account_replay
 check_campaign accounts account_restart
 check_probe vex vex_replay vex_outfit

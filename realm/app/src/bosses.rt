@@ -6,12 +6,12 @@ use crate::boss_store::{Command, Decision, Fight, Past, Place, Row, Spoils, Stat
 use crate::circle::{Circle, member_key};
 use crate::reader::Form;
 use crate::state::{Action, BAD_SAVE, Game, Outcome, Receipt, as_u32};
-use crate::{boss_page, characters, discipline, gear, rack, ruins, world};
+use crate::{boss_page, characters, discipline, gear, rack, ruins, terminal, world};
 use bossfight::{Boss, Carried, Fighter, Member};
 use bossloot::Effort;
 use core::num::MaybeNan;
 use localsave::{Shared, Store};
-use std::io::{self, Write};
+use std::io;
 use worldevents::{Facts, World};
 
 // Where the original looks for a new boss, in its order. Most have none.
@@ -411,16 +411,16 @@ impl Ledger {
         match result {
             Err(code) if !matches!(code, "SAVE_CONFLICT" | "SAVE_UNCONFIRMED") => {
                 // Whoever runs the game can see the reason, once for each delay.
-                // A closed terminal must not stop the game.
+                // A closed or paused terminal must not stop the game.
                 if code != self.delay || now.saturating_sub(self.held) >= MINUTE {
-                    let mut terminal = io::stderr();
-                    let _ = writeln!(terminal, "A world boss waits. {}", code);
+                    let mut out = io::stderr();
+                    let _ = terminal::tell(&mut out, format!("A world boss waits. {}", code));
                     for (i, bytes) in files.members.iter().enumerate() {
                         let name = files.group.name(i as u32 + 1).unwrap_or_default();
                         if let Err(code) = Game::decode(bytes, now) {
-                            let _ = writeln!(terminal, "The save of {} cannot be read now. {}", name, code);
+                            let _ = terminal::tell(&mut out, format!("The save of {} cannot be read now. {}", name, code));
                         } else if bytes.len() > localsave::MAX_PAYLOAD_LEN / 10 * 9 {
-                            let _ = writeln!(terminal, "The save of {} is almost full.", name);
+                            let _ = terminal::tell(&mut out, format!("The save of {} is almost full.", name));
                         }
                     }
                 }
