@@ -48,3 +48,33 @@ fn a_shield_reaches_both_combat_paths_but_no_earlier_history() {
         }
     }
 }
+
+// More health than any equipment gave before Vex came.
+#[test]
+fn the_healthiest_equipment_reaches_both_combat_paths() {
+    let mut worn = [0;12];
+    for kind in [35, 138, 28, 36, 155, 158, 134, 9] {
+        let slot = (wardrobe::slot(kind) - 1) as usize;
+        let mut codes = vec![kind];
+        for n in 1..=50 { codes.extend(forge::encode(forge::Details { kind, rarity:5, picks:[(5, n);4] })); }
+        let mut most = 0;
+        for code in codes {
+            let mut alone = [0;12];
+            alone[slot] = vex::set(code);
+            let Ok(stats) = outfit::awarded(0, &alone) else { continue };
+            if stats.health > most {
+                most = stats.health;
+                worn[slot] = alone[slot];
+            }
+        }
+    }
+    let kit = 1 << 2;
+    let hero = attributes::Stats { vitality:160, ..attributes::starter() };
+    assert_eq!(outfit::rewarded_maximum(&hero, kit, &worn), 1037);
+    let form = award_snapshot(kit, &worn, 1, 100, 35).unwrap();
+    for room in [false, true] {
+        let p = rewarded(&hero, 1037, 1, kit, &worn, form, room).unwrap();
+        assert_eq!((p.hp, p.cap, p.skill), (1037, 1037, 2));
+        assert!(rewarded(&hero, 1038, 1, kit, &worn, form, room).is_err());
+    }
+}
