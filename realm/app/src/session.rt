@@ -3,9 +3,10 @@
 //! independent of the campaign clock.
 use crate::account_store::random;
 use crate::state::Outcome;
+use crate::terminal;
 use accounts::{Limit, Ticket, Window};
 use std::fmt::Write as _;
-use std::io::{self, Write};
+use std::io;
 use std::time::Instant;
 
 const DENIED: &str = "SIGN_IN_REQUIRED";
@@ -131,8 +132,7 @@ impl Sessions {
     // This is the private local operator's channel. Never use it for a
     // session cookie, a form token or a value sent by a client.
     fn tell(kind: &str, name: &str, code: &str) -> Outcome<()> {
-        let mut out = io::stdout();
-        writeln!(out, "{} {} {}", kind, name, code).and_then(|_| out.flush()).map_err(|_| "OPERATOR_UNAVAILABLE")
+        terminal::tell(&mut io::stdout(), format!("{} {} {}", kind, name, code))
     }
 
     pub fn announce(&self, actor: u32, name: &str) -> Outcome<()> {
@@ -177,8 +177,8 @@ impl Sessions {
     }
 
     /// A new code on the operator's terminal. The older one stops working.
-    /// Anybody can ask for this, so a closed terminal must not end the game.
-    /// Then nothing changes, because nobody has seen the new code.
+    /// Anybody can ask for this, so a closed or paused terminal must not stop
+    /// the game. Then nothing changes, because nobody has seen the new code.
     pub fn recover(&mut self, actor: u32, name: &str, now: u64) -> Outcome<()> {
         let code = code()?;
         if Self::tell("Recovery", name, &code).is_ok() {

@@ -4,16 +4,21 @@ Run with python3 -B account_restart.py BINARY ASSETS. All names are synthetic. E
 password and code is random and dies with its folder. The report holds only counts,
 and a failure names lines of this file instead of a reply.
 """
+from contextlib import contextmanager
+import fcntl
 from hashlib import pbkdf2_hmac
 from html import escape
 import os
 from pathlib import Path
 import re
 from secrets import token_hex
+import select
+import signal
 from struct import unpack
 import subprocess
 import sys
 from tempfile import TemporaryFile
+import termios
 from time import monotonic, sleep, time
 
 import casino_restart as casino
@@ -375,6 +380,69 @@ def unseen(app):
         require((ended.returncode, ended.stderr) == (1, b"PocketRealm stopped. CANNOT_PRINT_ADDRESS\n"), "reason to stop")
 
 
+@contextmanager
+def window(app, save):
+    """The game in a terminal of its own. Yield the process and the terminal's inner end."""
+    outside, inside = os.openpty()
+    mode = termios.tcgetattr(inside)
+    mode[1] &= ~termios.OPOST  # Lines end as they do in a pipe.
+    termios.tcsetattr(inside, termios.TCSANOW, mode)
+
+    def own():
+        signal.signal(signal.SIGHUP, signal.SIG_DFL)
+        fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+
+    proc = subprocess.Popen([app[0], save.parent, app[1], "0", str(party.NOW), "party"], cwd=save.parent, env={}, stdin=inside,
+                            stdout=inside, stderr=party.ERRORS, start_new_session=True, preexec_fn=own)
+    proc.stdout = os.fdopen(outside, "rb", 0)
+    try:
+        yield proc, inside
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait(timeout=5)
+        proc.stdout.close()
+        os.close(inside)
+
+
+def paused(app):
+    """Ctrl+S in the terminal holds up nobody. Closing its window ends the game like any other program."""
+    with fixture() as save:
+        with server(app, save) as live:
+            secrets.update(live.seen)
+            live.login(A)
+            live.login(B)
+        with window(app, save) as (proc, inside):
+            def key(value, writable):
+                os.write(proc.stdout.fileno(), value)
+                end = monotonic() + 5
+                while bool(select.select([], [inside], [], .05)[1]) != writable:
+                    require(monotonic() < end, "terminal key")
+
+            live = party.Server(proc, NAMES, {A, B})
+            secrets.update(live.seen)
+            live.login(A)
+            b = live.login(B)
+            page, code = forgot(live, A), issued(live)
+            key(b"\x13", False)
+            with party.guard(save):
+                require(forgot(live, A) == page == forgot(live, "Nobody"), "one answer")
+                b.page(b.request("/"))
+                # The host never saw a newer code, so this one still counts.
+                told(live.submit("/reset-password", name=A, code=code, password="short", confirm="short"), 400, SHORT)
+            key(b"\x11", True)
+            # Nothing was kept for later. The next line belongs to the next request.
+            forgot(live, A)
+            code, new = issued(live), fresh()
+            told(live.submit("/reset-password", name=A, code=code, password=new, confirm=new), 200, RESET, "status")
+            proc.stdout.close()
+            require(proc.wait(timeout=5) == -signal.SIGHUP, "closed window")
+        with server(app, save, ("party",)) as live:
+            secrets.update(live.seen)
+            require(live.registered == {A, B}, "accounts after the window closed")
+            play(live, A, new)
+
+
 def absent(app):
     """Nobody has to be signed in when the wheel stops. Two players win or lose after every session has ended."""
     with fixture() as save, casino.clock("live"), server(app, save) as live:
@@ -558,6 +626,7 @@ def run(binary, assets):
         change(app)
         recovery(app)
         unseen(app)
+        paused(app)
         damaged = storage(app)
         settings(app)
         counts = dict(replies=len(replies), saves=len(files))
