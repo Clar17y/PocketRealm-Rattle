@@ -12,6 +12,8 @@ Join the same private game in separate browser profiles. The recipient must alre
 
 The count beside Mail is the number of unread incoming messages. The tabs show total visible messages. Each page holds twenty letters. Former friends can still read earlier mail. A new send or reply requires a current friendship. If you go back to an old copy of a folder and open the same letter again, the game says that the page is out of date. Choose **Mail** to load the folder again.
 
+A friendly [Arena](../pvp/README.md) fight sends your friend a free letter with the result. It is marked **System**, takes one of the hundred places in their Inbox and has no reply button. You get no copy in Sent.
+
 A refused letter costs nothing, but the game doesn't keep its text. Copy a long one before you send it. The game refuses a letter that is blank or too long. It also refuses one if you have too little gold, if the friendship has ended or if you sent another letter after opening the page.
 
 ## Backups and privacy
