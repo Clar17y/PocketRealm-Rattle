@@ -187,7 +187,7 @@ impl Party {
             .filter(|(i, (_, player))| *i as u32 + 1 != actor && table.number != 0 && player.chips.round == table.number)
             .map(|(_, (name, player))| (name.clone(), player.chips.bets.clone())).collect();
         let paid = self.standings.iter().any(|player| player.chips.round == table.number && player.chips.paid());
-        Hall { table, crowd, seen:self.casino.seen, paid }
+        Hall { table, crowd, seen:self.casino.seen, paid, group:true }
     }
 
     pub fn announce(&self) -> Outcome<()> { self.desk.announce(&self.group) }
@@ -265,10 +265,11 @@ impl Party {
             let html = crate::boss_guide::render(&g, self.bosses.state.members[slot].seen);
             return Ok(characters::scoped(html, Some(name)));
         }
-        if path == "/casino" {
+        if path == "/casino" || path == casino_page::WAIT {
             if fields.is_some() { return Err("NOT_FOUND"); }
             self.casino.intact(save)?;
-            return Ok(characters::scoped(casino_page::render(&g, &self.hall(actor), time, None)?, Some(name)));
+            let view = if path == casino_page::WAIT { casino_page::View::Wait } else { casino_page::View::Table };
+            return Ok(characters::scoped(casino_page::render(&g, &self.hall(actor), time, view)?, Some(name)));
         }
         let before = g.version;
         let submit = path.starts_with("/play/mail-");

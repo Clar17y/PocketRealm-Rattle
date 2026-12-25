@@ -17,7 +17,7 @@ from realm.wilds.results.check import exact
 PROBES = ("casino_replay", "casino_goals_replay")
 # The casino added two kinds of quests, so the quests and the token shop are played again.
 GAMES = ("casino_restart", "quest_restart", "token_restart")
-CONTRACT = "ad362be11957555de27cb14c5d50175365c7161f"
+CONTRACT = "f2933408157edbe2c76dcebe5ccc41b5d4e92e4e"
 ADDED = (
     *(f"realm/casino/{path}" for path in
       (*LIBRARY, "proofs/Invariants.antt", "probe/BUILD.bazel", "probe/src/main.rt")),

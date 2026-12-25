@@ -932,10 +932,26 @@ form:not(:has(.outside>:hover)):has(.outside>[value="46"]:checked) .inside :nth-
 .casino-page .chips i+i+i {translate:0 -6px}
 .casino-page .chips u {position:absolute; left:14px; top:-12px; padding:2px 4px; border-radius:8px; background:#000c; color:#fff; font:700 .7rem/1 system-ui,sans-serif; text-decoration:none}
 .casino-page summary {width:fit-content; padding:10px 0; cursor:pointer; color:var(--accent)}
-.casino-page .landed {width:fit-content; padding:8px 18px; border-radius:8px; font-size:1.5rem; font-weight:700; color:#fff}
-.casino-page .landed.red {background:#9d2b25}
-.casino-page .landed.black {background:#16130f; outline:1px solid var(--edge)}
-.casino-page .landed.green {background:#1d6b3c}
+.casino-page #news,.casino-page #exchange {scroll-margin-top:12px}
+.casino-page .disc {position:relative; display:inline-grid; place-items:center; width:64px; height:64px; margin-right:8px; border:4px solid #4d8a5c; border-radius:50%; color:#fff; font-size:1.5rem}
+.casino-page .disc:is(.red,.black,.green) {border-color:var(--accent)}
+.casino-page .disc.spin {border-color:var(--edge)}
+.casino-page .spin::after {content:""; position:absolute; inset:-4px; border:4px solid transparent; border-top-color:var(--accent); border-radius:50%; animation:spin 1s linear infinite}
+.casino-page .clock i {display:none}
+.casino-page .clock::before {counter-reset:second var(--second); content:counter(second); animation:second 65s steps(65) calc(var(--left) - 65s) both}
+.casino-page .turn,.casino-page .pay {display:grid}
+.casino-page .turn>*,.casino-page .pay>* {grid-area:1/1; min-width:0}
+.casino-page .pay {position:sticky; bottom:0; z-index:2; padding:10px 0; background:var(--surface)}
+.casino-page .till {animation:leave 1ms var(--left) forwards}
+.casino-page .after {visibility:hidden; animation:come 1ms var(--left) forwards}
+.casino-page [style] .board :is(legend,span) {animation:shut 1ms var(--left) forwards}
+@property --second {syntax:"<integer>"; inherits:false; initial-value:0}
+@keyframes second {from {--second:65} to {--second:0}}
+@keyframes leave {to {visibility:hidden}}
+@keyframes come {to {visibility:visible}}
+@keyframes shut {to {opacity:.45}}
+@keyframes spin {to {rotate:1turn}}
+@media (prefers-reduced-motion:reduce) {.casino-page .spin::after {animation:none}}
 .casino-page ul,.casino-page ol {margin:0; padding:0; list-style:none}
 .casino-page ul li {padding:7px 0; font-size:.94rem; color:var(--muted)}
 .casino-page ul li+li {border-top:1px solid var(--edge)}

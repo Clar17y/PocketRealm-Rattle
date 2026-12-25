@@ -79,7 +79,7 @@ check_probe pack pack_replay
 check_campaign pack pack_compare pack_restart
 node realm/checks/roster.mjs
 node realm/checks/relics.mjs
-python3 -B -m unittest discover -s realm/checks -p test_art.py
+python3 -B -m unittest discover -s realm/checks -p "test_*.py"
 for area in atlas land frontier harvest places relics; do
     compare_probe atlas "$area" "${area}_replay"
 done

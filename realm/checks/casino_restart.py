@@ -181,8 +181,35 @@ def denied(client, status, code, path, rev=None, **values):
     expect(client.request(path, client.fields(client.rev if rev is None else rev, **values)), status, code)
 
 
-def see(client):
-    return expect(client.request("/casino"), 200).decode()
+def see(client, page="/casino"):
+    return expect(client.request(page), 200).decode()
+
+
+def news(html):
+    """The messages at the table, without what follows them."""
+    return html.split('<div id="news">')[1].split("<section", 1)[0]
+
+
+def chips(html):
+    """Where chips lie on each button, the player's own, those of others and the written number."""
+    found = {}
+    for place, rest in re.findall(r'name="place" value="(\d+)" required><span>[^<]*</span>(.*?)</label>', html):
+        for side, pile, count in re.findall(r'<b class="chips([^"]*)" aria-hidden="true">((?:<i[^>]*></i>)*)(?:<u>x(\d+)</u>)?</b>', rest):
+            found.setdefault(int(place), []).append((side, pile.count("<i>"), pile.count('<i class="other">'), int(count or 0)))
+    return found
+
+
+def piled(own, others, numbers):
+    """The same from the saved bets and the numbers that each place names."""
+    found = {}
+    for place in sorted({place for place, _ in own+others}):
+        mine, every = (sum(p == place for p, _ in bets) for bets in (own, own+others))
+        n, button, side = sorted(numbers[place]), place, ""
+        if place >= CORNER:
+            button = n[0] or n[1]
+            side = " corner" if len(n) == 4 else " above" if not n[0] else " beside" if n[1] == n[0]+1 else " below"
+        found.setdefault(button, []).append((side, min(mine, 3), min(every, 3)-min(mine, 3), every if every > 3 else 0))
+    return found
 
 
 def begin(live, turns=2_000):
@@ -262,7 +289,7 @@ def pages(app, state, moment):
         for name, rev in zip(NAMES, (5, 6, 3)):
             client = live.login(name, rev)
             for path in ("/", "/casino", "/character", "/achievements", "/quests", "/leaderboard", "/friends", "/mail",
-                         "/bosses", "/log", "/api/v1/turns", "/api/v1/hp", "/casino/", "/casino?word=1", "/casino.save"):
+                         "/bosses", "/log", "/api/v1/turns", "/api/v1/hp", "/casino/wait", "/casino/", "/casino?word=1", "/casino.save"):
                 seen.append(client.request(path))
             for form in (dict(place=1), dict(place=129, amount=1), dict(place=1, amount=5_000)):
                 seen.append(client.request(BET, client.fields(rev, **form)))
@@ -361,6 +388,66 @@ def everywhere(app):
                         require(f"<strong>{purse(after[member]):,} gold</strong>" in html, "balance")
                         won += sum(pays(bet, n) != 0 for bet in bets)
     return won
+
+
+def shared(app):
+    """What lies on the table, the buttons with an amount and the page that waits."""
+    def stakes(html):
+        rows = [re.findall(r'<button name="stake" value="(\d+)"( disabled)?>Bet (\d+)</button>', form) for form in html.split("#news")[1:4]]
+        require(rows[0] == rows[1] == rows[2] and all(value == text for value, _, text in rows[0]), "the same buttons in each form")
+        return [int(value) for value, off, _ in rows[0] if not off]
+
+    def plain(html):
+        return re.sub(r"[0-9a-f]{32,64}", "", html)
+
+    def look(clients, seconds):
+        """Both pages of every player, with the time until they load again."""
+        with writes(save):
+            state = files(save)
+            bets = {name: record(state[name])[0]["bets"] or [row[2:] for row in reversed(record(state[name])[0]["past"])] for name in MEMBERS}
+            for client, name in zip(clients, MEMBERS):
+                html, waits = see(client), see(client, "/casino/wait")
+                tags = [re.findall(r'<meta http-equiv="refresh" content="([^"]*)">', page) for page in (html, waits)]
+                others = [bet for other in MEMBERS if other != name for bet in bets[other]]
+                require(chips(html) == chips(waits) == (piled(bets[name], others, numbers) if seconds else {}), "chips")
+                require((f'href="{client.base}/casino/wait"' in html) == (not seconds), "a page for waiting")
+                if seconds:
+                    require(tags == [[f"{seconds};url=casino"], [f"{seconds};url=wait"]], "reload at the next step")
+                    require(plain(html) == plain(waits).replace("url=wait", "url=casino"), "the ordinary table")
+                    continue
+                require(tags == [[], ["5;url=wait"]], "a choice is not lost")
+                active = [tag for tag in re.findall(r"<(?:button|input|select|textarea)[^>]*>", waits.split('class="casino-page"')[1])
+                          if "disabled" not in tag and 'type="hidden"' not in tag and 'type="radio"' not in tag]
+                require(not active and '<fieldset class="board">' not in waits and 'id="exchange"' not in waits, "nothing to lose while it waits")
+
+    with fixture() as save:
+        with party.server(app, save) as live:
+            clients = a, b, c = begin(live, 160)
+            html = see(a)
+            numbers = {int(place): promised(text) for place, text in re.findall(r'name="place" value="(\d+)" required><span>([^<]*)</span>', html)}
+            spots = {tuple(sorted(n)): place for place, n in numbers.items() if place >= CORNER}
+            look(clients, 0)
+            require(stakes(html) == [10, 50, 100], "the original amounts")
+            with writes(save, TABLE, CEDAR):
+                html = accepted(c, BET, place=RED, amount=7, stake=100)
+            require("Saved · Bet 100 gold on Red</div>" in news(html) and stakes(html) == [10, 50, 60], "the button counts")
+            with writes(save):
+                for stake, code in ((100, "NOT_ENOUGH_GOLD"), (0, "INVALID_BET"), (1_001, "INVALID_BET"), ("", "INVALID_FORM"), ("1.5", "INVALID_FORM")):
+                    denied(c, 400, code, BET, place=RED, amount=7, stake=stake)
+            require('href="#exchange"' not in html, "still some gold")
+            html = accepted(c, BET, place=17, amount=1_000, stake=60)
+            require(stakes(html) == [] and html.count("<button disabled>Not enough gold</button>") == 3 and 'href="#exchange"' in html
+                    and record(files(save)[CEDAR])[0]["bets"] == [(RED, 100), (17, 60)], "everything is on the table")
+            # One, two, three and more chips, of one player and of several.
+            for client, places in ((a, (0, 17, 17, RED, 20, 20, 20, 20, spots[17, 18], spots[0, 2], spots[1, 2, 4, 5], spots[17, 20])),
+                                   (b, (0, 0, RED, RED, DOZEN, COLUMN, 40, spots[17, 18], spots[1, 2, 4, 5], spots[2, 5], spots[2, 5]))):
+                for place in places:
+                    bet(client, place, 1)
+            look(clients, 60)
+        # Everything stays until the next round can start.
+        for moment, seconds in ((49_999, 11), (50_000, 10), (59_999, 1), (60_000, 5), (64_999, 1), (65_000, 0)):
+            with clock(NOW+moment), party.server(app, save, ("party",)) as live:
+                look([live.login(name, rev) for name, rev in zip(NAMES, (15, 14, 5))], seconds)
 
 
 def interrupted(app):
@@ -633,6 +720,8 @@ def alone(app):
             act(port, BET, 4, place=BLACK, amount=100)
             act(port, BET, 4, 409, place=BLACK, amount=100)
             require('data-phase="0"' in request(port, f"/c/{B}/casino")[1].decode(), "separate tables")
+            # Nobody else can start a round here, so there is no page for waiting.
+            require("casino/wait" not in request(port, f"/c/{B}/casino")[1].decode() and request(port, home+"/casino/wait")[0] == 404, "alone")
         raw = path.read_bytes()
         r, _ = record(raw)
         require(r["results"] == [] and r["round"] == 1, "own table")
@@ -713,8 +802,11 @@ def ambitions(app):
             for i in range(5):
                 act(port, name, "/play/quest-claim", 400, quest=row[0])
                 act(port, name, BET, 400, place=129, amount=1)
-                act(port, name, BET, place=i, amount=1)
+                html = act(port, name, BET, place=i, amount=1)
                 require(next(r for r in quests(path(name).read_bytes())[1] if r[1] == 10)[4] == i+1, "each accepted bet counts")
+                line = f'<a href="/c/{name}/quests">Gambler</a>'
+                require((f"Quest complete · {line}" if i == 4 else f"Quest progress · {line} {i+1} / 5") in news(html), "named in the reply")
+                require("Gambler" not in request(port, f"/c/{name}/casino")[1].decode(), "and only there")
             tokens = quests(path(name).read_bytes())[0]
             act(port, name, "/play/quest-claim", quest=row[0])
             act(port, name, "/play/quest-claim", 400, quest=row[0])
@@ -779,6 +871,7 @@ def run(app):
     compared = silence(app, state)
     second = payment(app, state)
     won = everywhere(app)
+    shared(app)
     interrupted(app)
     retries(app)
     count = damaged(app, second)
