@@ -253,20 +253,16 @@ if (compared) {
     }
   });
   // One changed word anywhere in a reply must show.
-  const damaged = [0,900,1500,3000,cases.length-1].flatMap(i => {
+  const changed = [0,900,1500,3000,cases.length-1].flatMap(i => {
     const words = replies[i].split('\t');
-    return words.map((w,at) => ({i,reply:words.toSpliced(at,1,String(BigInt(at ? w : 0)+1n)).join('\t')})).slice(1);
-  }).filter(({i,reply}) => {
-    try {
-      return isDeepStrictEqual(read(reply,cases[i]),wanted(expected[i]));
-    } catch {
-      return false;
-    }
+    return words.slice(1).map((w,at) => [i,words.toSpliced(at+1,1,String(BigInt(w)+1n)).join('\t')]);
   });
-  summary.unnoticed = damaged.map(({i,reply}) => {
-    const words = reply.split('\t'), at = words.findIndex((w,j) => w !== replies[i].split('\t')[j]);
-    return [i,at,words.length];
-  });
-  summary.requests = createHash('sha256').update(input).digest('hex');
+  for (const [i,reply] of changed) {
+    let found;
+    try { found = read(reply,cases[i]); } catch { continue; }
+    assert.notDeepEqual(found,wanted(expected[i]),`case ${i}\n${reply}`);
+  }
+  summary.changed_words = changed.length;
+  summary.requests_sha256 = createHash('sha256').update(input).digest('hex');
 }
-console.log(JSON.stringify(summary,null,1));
+console.log(JSON.stringify(summary));

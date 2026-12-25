@@ -319,7 +319,7 @@ export async function reference(game = fileURLToPath(new URL('../../game/',impor
     const fresh = round => ({round,roomIndex:0,phases:{playerAttacks:[],defences:[],mobActions:[],healing:[],effectTicks:[],
       outcome:null},telegraphs:[]});
     result.logs = [];
-    let log = fresh(round), cures = [];
+    let log = fresh(round), cures = [], flask, move;
     const readers = {
       1:l => log.phases.playerAttacks.push({entryType:'exhausted',...player(l.who),...act(l.what,'intendedAction'),
         ...act(3,'fallbackAction'),reason:reasons[l.amount]}),
@@ -333,19 +333,24 @@ export async function reference(game = fileURLToPath(new URL('../../game/',impor
         const {type,value,duration} = drink(l.what);
         const gains = {buff_attack:['attackPercent'],buff_defence:['defence','magicDefence']}[type];
         const more = gains ? ` (${gains.map(stat => `${stat} +${value} (${duration} rds)`).join(', ')})` : '';
+        flask = l;
         cures = [];
         log.phases.healing.push(heal(l.who,l.who,potions[l.what]+more,l.amount));
       },
       6:l => {
+        assert.deepEqual([l.who,9],[flask.who,flask.what]);
         const entry = log.phases.healing.at(-1);
         cures.push(`${l.amount}x ${nature(l.what).name}`);
         entry.actionLabel = `${potions[9]} (cleanse ${cures.join(', ')})`;
       },
-      7:l => log.phases.mobActions.push({...foe(l.who),...(l.what === 28 ? {actionId:'pinned',actionLabel:'Pinned'} :
-        deed(l.what)),targetMode:l.mark & 1 ? 'aoe' : 'single_target',wasTelegraphed:l.mark >= 2,targets:[]}),
+      7:l => {
+        move = l;
+        log.phases.mobActions.push({...foe(l.who),...(l.what === 28 ? {actionId:'pinned',actionLabel:'Pinned'} :
+          deed(l.what)),targetMode:l.mark & 1 ? 'aoe' : 'single_target',wasTelegraphed:l.mark >= 2,targets:[]});
+      },
       8:l => {
         const blocked = l.mark === 1, dodged = l.mark === 2, drawn = !blocked && !registry[deeds[l.what]].alwaysHits;
-        assert.equal(log.phases.mobActions.at(-1).mobId,original(l.who));
+        assert.deepEqual([l.who,l.what],[move.who,move.what]);
         log.phases.mobActions.at(-1).targets.push({...player(l.whom),damageTaken:l.amount,blocked,dodged,
           knockedOut:l.mark === 3,...(drawn ? {hitChance:l.chance,hitRollValue:l.word/2**32} : {}),mobHitScore:l.score,
           playerAvoidScore:l.avoid,...(blocked || dodged ? {} : {damageRoll:l.rolled})});
