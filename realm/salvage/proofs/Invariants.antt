@@ -1,0 +1,25 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.salvage.crate.given as given
+from native.List use length
+
+abbrev pub taken-size {𝓁} : given.taken-size-type {𝓁}
+taken-size offers = length offers.now
+
+abbrev pub bill-size {𝓁} : given.bill-size-type {𝓁}
+bill-size offers = length offers.now
+
+abbrev pub gathered-size {𝓁} : given.gathered-size-type {𝓁}
+gathered-size _ materials = length materials.now
+
+abbrev pub repairs-size {𝓁} : given.repairs-size-type {𝓁}
+repairs-size worn = length worn.now
+
+abbrev pub renew-size {𝓁} : given.renew-size-type {𝓁}
+renew-size _ worn _ = length worn.now
+
+abbrev pub fitting-size {𝓁} : given.fitting-size-type {𝓁}
+fitting-size _ _ sizes = length sizes.now
+
+abbrev pub ahead-size {𝓁} : given.ahead-size-type {𝓁}
+ahead-size _ rows _ = length rows.now

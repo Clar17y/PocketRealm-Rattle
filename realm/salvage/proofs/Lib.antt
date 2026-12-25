@@ -1,0 +1,13 @@
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Path use ap, refl, ◌≡◌
+
+pub append_assoc : {A : Type 0} (a b c : List A) → (a ++ b) ++ c ≡ a ++ (b ++ c)
+append_assoc [] _ _ = refl
+append_assoc (x ∷ a) b c = ap (x ∷◌) (append_assoc a b c)
+
+pub append_nothing : {A : Type 0} (a : List A) → a ++ [] ≡ a
+append_nothing [] = refl
+append_nothing (x ∷ a) = ap (x ∷◌) (append_nothing a)
+
+pub ruleset default_tactic = (with_elements, append_assoc, append_nothing)

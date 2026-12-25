@@ -1,0 +1,306 @@
+//! Rules for salvage, for the repair of everything worn and for the list of
+//! earlier fights. The caller supplies items, levels and records, and stores
+//! what these return in one step.
+
+#[cfg(test)]
+mod tests;
+
+pub const BATCH: usize = 50;
+pub const SLOTS: usize = 12;
+pub const FIGHTS: usize = 100;
+
+/// Amounts of up to three materials in the order of the recipe.
+pub type Three = (u32, u32, u32);
+/// Reason against one piece, and its turns.
+pub type Offer = (u32, u32);
+/// Repair turns, rarity, durability in hundredths and maximum.
+pub type Worn = (u32, u32, u32, u32);
+/// Outcome, source, zone and opponent. Zero stands for none, or for all.
+pub type Facts = (u32, u32, u32, u32);
+/// Age and experience. The newest record has the age zero.
+pub type Row = (u32, u32);
+
+#[total]
+fn share(amount: u32) -> u32
+    ensures exact { result ≡ specs.share amount }
+    ensures less { result ≤ amount }
+    ensures rounded { 2 ≤ amount → 0 < result }
+{
+    (amount as u64 * 3 / 5) as u32
+}
+
+/// What comes back of the materials of a recipe.
+#[total]
+pub fn returns(a: Three) -> Three
+    ensures exact { result ≡ specs.returns a }
+    ensures less { (result.0 ≤ a.0) × (result.1 ≤ a.1) × (result.2 ≤ a.2) }
+    ensures something { 0 < a.0 + a.1 + a.2 → 0 < result.0 + result.1 + result.2 }
+{
+    let kept = (share(a.0), share(a.1), share(a.2));
+    if kept.0 > 0 || kept.1 > 0 || kept.2 > 0 { return kept; }
+    if a.0 > 0 { (1, 0, 0) } else if a.1 > 0 { (0, 1, 0) } else if a.2 > 0 { (0, 0, 1) } else { (0, 0, 0) }
+}
+
+/// Turns for one piece. An unknown recipe never makes it cheaper.
+#[total]
+pub fn cost(known: bool, skill: u32, need: u32) -> u32
+    ensures exact { result ≡ specs.cost known skill need }
+    ensures bound { result ≤ 50 }
+    ensures free { (known ≡ true) × (need + 5 ≤ skill) → result ≡ 0 }
+    ensures full { (known ≡ false) ⊎ (skill ≤ need) → result ≡ 50 }
+{
+    if !known { return 50; }
+    50 - 10 * skill.saturating_sub(need).min(5)
+}
+
+/// Zero, or the reason against salvaging this piece.
+#[total]
+pub fn reason(equipment: bool, worn: bool, bound: bool, pieces: Three) -> u32
+    ensures order { result ≡ specs.reason equipment worn bound pieces }
+    ensures admitted {
+        result ≡ 0 ↔ ((equipment ≡ true) × (worn ≡ false) × (bound ≡ false)
+            × (0 < pieces.0 + pieces.1 + pieces.2))
+    }
+{
+    if !equipment { 3 } else if worn { 4 } else if bound { 5 }
+    else if pieces.0 == 0 && pieces.1 == 0 && pieces.2 == 0 { 6 } else { 0 }
+}
+
+#[total]
+fn first(facility: bool, found: bool, why: u32) -> u32
+    ensures order { result ≡ specs.single facility found why }
+{
+    if !facility { 1 } else if !found { 2 } else { why }
+}
+
+#[total]
+fn left(chosen: usize, facility: bool, taken: u32) -> u32
+    ensures order { result ≡ specs.batch chosen facility taken }
+    ensures admitted { result ≡ 0 → (1 ≤ chosen) × (chosen ≤ 50) × (facility ≡ true) × (0 < taken) }
+{
+    if chosen == 0 || chosen > BATCH { 7 } else if !facility { 1 } else if taken == 0 { 8 } else { 0 }
+}
+
+#[total]
+fn refused(code: u32) -> Result<(), &'static str> {
+    Err(match code {
+        0 => return Ok(()),
+        1 => "NO_CRAFTING_FACILITY",
+        2 => "NOT_FOUND",
+        3 => "INVALID_ITEM_TYPE",
+        4 => "ITEM_EQUIPPED",
+        5 => "ITEM_SOULBOUND",
+        6 => "NOT_SALVAGEABLE",
+        7 => "INVALID_FORM",
+        8 => "NO_SALVAGEABLE_ITEMS",
+        _ => "INVALID_STATE",
+    })
+}
+
+/// Admission of one piece. The reason is ignored if there is no such item.
+#[total]
+pub fn single(facility: bool, found: bool, why: u32) -> Result<(), &'static str> {
+    refused(first(facility, found, why))
+}
+
+#[total]
+fn taken(offers: &[Offer]) -> u32
+    requires size { length offers.now ≤ 50 }
+    ensures exact { result ≡ specs.taken offers.now }
+    ensures bound { result ≤ length offers.now }
+{
+    match offers {
+        [] => 0,
+        [o, rest @ ..] => (if o.0 == 0 { 1 } else { 0 }) + taken(rest),
+    }
+}
+
+#[total]
+fn bill(offers: &[Offer]) -> u64
+    requires size { length offers.now ≤ 50 }
+    ensures exact { result ≡ specs.bill offers.now }
+    ensures bound { result ≤ 4294967295 * length offers.now }
+{
+    match offers {
+        [] => 0,
+        [o, rest @ ..] => (if o.0 == 0 { o.1 as u64 } else { 0 }) + bill(rest),
+    }
+}
+
+/// Number of pieces that a batch takes and their turns. It leaves out the others.
+#[total]
+pub fn batch(facility: bool, offers: &[Offer]) -> Result<(u32, u64), &'static str> {
+    if offers.len() > BATCH { return Err("INVALID_FORM"); }
+    let count = taken(offers);
+    refused(left(offers.len(), facility, count))?;
+    Ok((count, bill(offers)))
+}
+
+/// All pieces of one material among the materials of a batch.
+#[total]
+pub fn gathered(key: u32, materials: &[(u32, u32)]) -> u64
+    requires size { length materials.now ≤ 150 }
+    ensures exact { result ≡ specs.gathered key materials.now }
+    ensures bound { result ≤ 4294967295 * length materials.now }
+{
+    match materials {
+        [] => 0,
+        [m, rest @ ..] => (if m.0 == key { m.1 as u64 } else { 0 }) + gathered(key, rest),
+    }
+}
+
+#[total]
+pub fn damaged(w: Worn) -> bool
+    ensures exact { result ≡ specs.damaged w }
+{
+    (w.2 as u64) < w.3 as u64 * 100
+}
+
+/// Turns for everything damaged.
+#[total]
+pub fn repairs(worn: &[Worn]) -> u64
+    requires size { length worn.now ≤ 12 }
+    ensures exact { result ≡ specs.repairs worn.now }
+    ensures bound { result ≤ 4294967295 * length worn.now }
+{
+    match worn {
+        [] => 0,
+        [w, rest @ ..] => (if damaged(*w) { w.0 as u64 } else { 0 }) + repairs(rest),
+    }
+}
+
+#[total]
+fn wear(rarity: u32) -> u32
+    ensures exact { result ≡ specs.wear rarity }
+    ensures bounds { (1 ≤ result) × (result ≤ 5) }
+{
+    if rarity == 0 || rarity > 5 { 5 } else { 6 - rarity }
+}
+
+#[total]
+fn repaired(w: Worn, word: u32) -> u32
+    ensures exact { result ≡ specs.repaired w word }
+    ensures worse { 0 < w.3 → result < w.3 }
+    ensures limit { w.3 ≤ result + 5 }
+{
+    w.3.saturating_sub(kit::decay(wear(w.1), word))
+}
+
+#[total]
+fn renew(word: u32, worn: &[Worn], out: &mut Vec<u32>) -> u32
+    ensures maxima { out.new ≡ out.old ++ specs.mended word worn.now }
+    ensures last { result ≡ specs.drawn word worn.now }
+{
+    match worn {
+        [] => word,
+        [w, rest @ ..] => {
+            if !damaged(*w) {
+                out.push(w.3);
+                return renew(word, rest, out);
+            }
+            let word = wilds::next(word);
+            out.push(repaired(*w, word));
+            renew(word, rest, out)
+        }
+    }
+}
+
+/// New maxima in the given order, and the last word that a repair used.
+#[total]
+pub fn mend(word: u32, worn: &[Worn]) -> (Vec<u32>, u32)
+    ensures maxima { result.0 ≡ specs.mended word worn.now }
+    ensures last { result.1 ≡ specs.drawn word worn.now }
+{
+    let mut out = Vec::new();
+    let word = renew(word, worn, &mut out);
+    (out, word)
+}
+
+/// Whether a fight could have ended with this record.
+#[total]
+pub fn sound(source: u32, outcome: u32, rounds: u32, xp: u32, lost: u32, loot: u32) -> bool
+    ensures exact { result ≡ specs.sound source outcome rounds xp lost loot }
+    ensures won { (result ≡ true) × (outcome ≡ 1) → lost ≡ 0 }
+    ensures unpaid { (result ≡ true) × (2 ≤ outcome) → (xp ≡ 0) × (loot ≡ 0) }
+    ensures known { result ≡ true → (1 ≤ source) × (source ≤ 4) × (1 ≤ outcome) × (outcome ≤ 3) }
+{
+    if source == 0 || source > 4 || rounds == 0 || rounds > 100 { return false; }
+    if outcome == 1 { return lost == 0; }
+    if xp != 0 || loot != 0 { return false; }
+    outcome == 2 || (outcome == 3 && source != 4 && (source != 1 || lost == 0))
+}
+
+#[total]
+fn fitting(places: u32, room: u32, sizes: &[u32]) -> u32
+    ensures exact { result ≡ specs.kept places room sizes.now }
+    ensures bound { (result ≤ places) × (result ≤ length sizes.now) }
+{
+    match sizes {
+        [] => 0,
+        [size, rest @ ..] => {
+            if places == 0 || *size > room { 0 } else { 1 + fitting(places - 1, room - *size, rest) }
+        }
+    }
+}
+
+/// How many of the records stay, the newest first.
+#[total]
+pub fn kept(room: u32, sizes: &[u32]) -> u32
+    ensures exact { result ≡ specs.kept 100 room sizes.now }
+    ensures bound { (result ≤ 100) × (result ≤ length sizes.now) }
+{
+    fitting(100, room, sizes)
+}
+
+#[total]
+fn admits(wanted: u32, actual: u32) -> bool
+    ensures exact { result ≡ specs.admits wanted actual }
+{
+    wanted == 0 || wanted == actual
+}
+
+/// Whether the list shows a record under these filters.
+#[total]
+pub fn shows(filter: Facts, fight: Facts) -> bool
+    ensures exact { result ≡ specs.shows filter fight }
+{
+    admits(filter.0, fight.0) && admits(filter.1, fight.1)
+        && admits(filter.2, fight.2) && admits(filter.3, fight.3)
+}
+
+#[total]
+fn before(best: bool, a: Row, b: Row) -> bool
+    ensures exact { result ≡ specs.before best a b }
+{
+    if best && a.1 != b.1 { a.1 > b.1 } else { a.0 < b.0 }
+}
+
+/// How many rows stand before this one, by experience or by time.
+#[total]
+pub fn ahead(best: bool, rows: &[Row], row: Row) -> u32
+    requires size { length rows.now ≤ 100 }
+    ensures exact { result ≡ specs.ahead best rows.now row }
+    ensures bound { result ≤ length rows.now }
+{
+    match rows {
+        [] => 0,
+        [a, rest @ ..] => (if before(best, *a, row) { 1 } else { 0 }) + ahead(best, rest, row),
+    }
+}
+
+/// The page of a row with this many rows before it.
+#[total]
+pub fn page(place: u32) -> u32
+    ensures exact { result ≡ specs.page place }
+{
+    1 + place / 8
+}
+
+#[total]
+pub fn pages(count: u32) -> u32
+    requires size { count ≤ 100 }
+    ensures exact { result ≡ specs.pages count }
+    ensures last { 0 < count → result ≡ specs.page (count - 1) }
+{
+    ((count + 7) / 8).max(1)
+}
