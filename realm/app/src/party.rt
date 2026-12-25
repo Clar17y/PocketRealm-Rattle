@@ -325,6 +325,11 @@ impl Party {
         }
     }
 
+    fn unsent(&self, save: &Store, actor: u32, form: &str, code: &str, time: u64) -> Outcome<String> {
+        let (g, _) = characters::open_as(save, &member_key(actor), self.group.name(actor)?, time)?;
+        self.mailbox.unsent(&self.group, actor, &g, form, code, time)
+    }
+
     // The journey page itself only knows about signs of a boss. Here they lead
     // to it, unless it came before this party shared its bosses.
     fn sighting(&self, actor: u32, g: &state::Game, html: String) -> String {
@@ -456,7 +461,8 @@ impl Party {
             Err(code) => {
                 let status = Server::status(code);
                 if status == 500 || matches!(code, "SAVE_CONFLICT" | "SAVE_UNCONFIRMED") { return stop(stream, code); }
-                (status, characters::scoped(page::error(code, path), Some(name)))
+                let letter = fields.filter(|_| path == "/play/mail-send").and_then(|form| self.unsent(save, actor, form, code, time).ok());
+                (status, letter.unwrap_or_else(|| characters::scoped(page::error(code, path), Some(name))))
             }
         };
         let body = member_page(&html, &self.desk.sessions.world, name, self.desk.sessions.csrf(caller)?,
@@ -544,6 +550,45 @@ mod tests {
         // The finder's report shows that there were events.
         std::fs::remove_file(format!("{}/events.save", camp.dir)).unwrap();
         assert!(matches!(Party::new(&camp.store, &camp.dir, &[], at + 5 * HOUR + 1), Err("SAVE_CONFLICT")));
+        camp.close();
+    }
+
+    #[test]
+    fn a_refused_letter_keeps_its_text() {
+        let (mut group, mut members, at) = hunters();
+        let mut rich = state::Game::decode(&members[0], at).unwrap();
+        rich.field.gold = 50;
+        members[0] = rich.encode();
+        group.revision = 2;
+        group.rows.push(friends::Edge { id:1, from:1, to:2, kind:friends::ACCEPTED, created:at, accepted:at });
+        group.updated = at;
+        let camp = Camp::new("letter", &group, &members);
+        let mut p = Party::new(&camp.store, &camp.dir, &[], at).unwrap();
+        let name = group.name(1).unwrap().to_string();
+        let mut post = |to: u32, rev: u32, subject: &str, body: &str| {
+            let form = format!("player={name}&rev={rev}&to={to}&subject={subject}&body={body}");
+            match p.member(&camp.store, 1, "/play/mail-send", Some(&form), at, 0) {
+                Ok(html) => Ok(html),
+                Err(code) => Err((code, p.unsent(&camp.store, 1, &form, code, at))),
+            }
+        };
+        let kept = |answer: Result<String, (&'static str, Outcome<String>)>, code: &str, parts: &[&str]| {
+            let (reason, html) = answer.unwrap_err();
+            assert_eq!(reason, code);
+            let html = html.unwrap();
+            assert!(html.contains("This letter was not sent.") && html.contains(&format!("<small>{code}</small>")));
+            for part in parts { assert!(html.contains(part), "{code}: {part}"); }
+        };
+        let long = "x".repeat(1001);
+        kept(post(2, 0, "A+%3Cb%3E+%26", &long), "INVALID_LETTER", &[r#"value="A &lt;b&gt; &amp;""#, &format!(">{long}</textarea>"),
+            r#"<option value="2" selected>"#, r#"name="rev" value="0""#, "a message of up to 1,000."]);
+        kept(post(2, 0, "+", "One%0D%0A%3C%2Ftextarea%3E"), "INVALID_LETTER", &[">One\n&lt;/textarea&gt;</textarea>"]);
+        kept(post(3, 0, "Hi", "For+nobody"), "NOT_FRIENDS", &[">For nobody</textarea>", r#"<option value="2">"#]);
+        assert!(post(2, 0, "Hi", "Once").unwrap().contains("Mail sent"));
+        // A second press must not invite anybody to pay twice.
+        assert!(matches!(post(2, 0, "Hi+", "Once"), Err(("STALE_FORM", Err("STALE_FORM")))));
+        kept(post(2, 0, "Hi", "Another"), "STALE_FORM", &[">Another</textarea>", r#"name="rev" value="1""#, "another letter"]);
+        assert!(matches!(post(2, 1, "Hi", "%"), Err(("INVALID_FORM", Err("INVALID_FORM")))));
         camp.close();
     }
 
