@@ -1,10 +1,13 @@
 #![dialect(Rust)]
 
-use std::io::{self, ErrorKind, Read};
+use std::io::{self, ErrorKind, Read, Write};
+use std::lang::rust::native::thread;
+use std::net::{TcpListener, TcpStream};
+use std::time::{Duration, Instant};
 
 use super::{
-    CSP_HEADER, MAX_BODY_BYTES, MAX_HEADER_BYTES, MAX_HEADERS, PartyRequest, Request, read_request,
-    receive_from, reply_party_to, reply_to,
+    CSP_HEADER, MAX_BODY_BYTES, MAX_HEADER_BYTES, MAX_HEADERS, PartyRequest, Request, Timed, read_request,
+    receive_from, redirect_party_to, reply_party_to, reply_to,
 };
 
 struct ChunkedReader<'a> {
@@ -807,7 +810,7 @@ fn party_replies_preserve_protections_and_scope_cookie_changes() {
         reply_to(&mut ordinary, status, "text/html; charset=utf-8", b"1").unwrap();
         assert_eq!(out, ordinary);
     }
-    for (value, age) in [(SESSION, 3600), ("", 0)] {
+    for (value, age) in [(SESSION, 2_592_000), ("", 0)] {
         let mut out = Vec::new();
         reply_party_to(&mut out, 200, b"1", WORLD, Some(value)).unwrap();
         let expected = format!(
@@ -822,5 +825,72 @@ fn party_replies_preserve_protections_and_scope_cookie_changes() {
             std::str::from_utf8(CSP_HEADER).unwrap(), WORLD, value, WORLD, age
         );
         assert_eq!(out, expected.as_bytes());
+    }
+}
+
+#[test]
+fn party_redirects_stay_inside_this_game_and_can_set_the_session() {
+    let page = format!("/w/{}/c/Briar/", WORLD);
+    for (session, cookie) in [
+        (None, String::new()),
+        (Some(SESSION), format!("Set-Cookie: pr_session_{}={}; ", WORLD, SESSION)),
+        (Some(""), format!("Set-Cookie: pr_session_{}=; ", WORLD)),
+    ] {
+        let mut out = Vec::new();
+        redirect_party_to(&mut out, &page, WORLD, session).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.starts_with("HTTP/1.1 303 See Other\r\n") && text.ends_with("\r\n\r\n"));
+        assert!(text.contains(&format!("\r\nLocation: {}\r\n", page)));
+        assert_eq!(text.contains("Set-Cookie"), session.is_some());
+        assert!(text.contains(&cookie));
+    }
+    for target in [
+        String::from("/"),
+        String::from("//example.test/"),
+        format!("http://example.test/w/{}/", WORLD),
+        format!("/w/{}", WORLD),
+        page.replace(WORLD, &"0".repeat(32)),
+        format!("{}\r\nSet-Cookie: a=b", page),
+        format!("{} x", page),
+    ] {
+        let mut out = Vec::new();
+        assert!(redirect_party_to(&mut out, &target, WORLD, Some(SESSION)).is_err(), "{:?}", target);
+        assert!(out.is_empty());
+    }
+    let mut out = Vec::new();
+    assert!(redirect_party_to(&mut out, &page, WORLD, Some("short")).is_err());
+    assert!(out.is_empty());
+}
+
+// A connection with a client on another thread, and the time it was held.
+fn held(client: fn(TcpStream), serve: fn(&mut Timed)) -> Duration {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let to = listener.local_addr().unwrap();
+    let other = thread::spawn(move || client(TcpStream::connect(to).unwrap()));
+    let (mut stream, _) = listener.accept().unwrap();
+    let start = Instant::now();
+    serve(&mut Timed { stream:&mut stream, end:start + Duration::from_millis(400) });
+    let time = start.elapsed();
+    drop(stream);
+    other.join();
+    time
+}
+
+#[test]
+fn one_deadline_covers_every_piece_of_a_request_and_a_reply() {
+    // Each byte comes long before a new timeout of its own would end.
+    let slow = held(|mut to| {
+        while to.write_all(b"x").is_ok() { std::thread::sleep(Duration::from_millis(20)); }
+    }, |from| assert_eq!(receive_from(from, 80).err(), Some(400)));
+    // This client reads a little at a time and never enough.
+    let deaf = held(|mut from| {
+        let mut some = [0; 512];
+        for _ in 0..40 {
+            from.read_exact(&mut some).unwrap();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }, |to| assert!(reply_to(to, 200, "text/html; charset=utf-8", &vec![b'x'; 32 << 20]).is_err()));
+    for time in [slow, deaf] {
+        assert!(time >= Duration::from_millis(390) && time < Duration::from_secs(2), "{time:?}");
     }
 }

@@ -1,0 +1,145 @@
+//! What a character has learned about the two world bosses. The victories are in
+//! its own record and the rounds it survived in the party's shared one, so
+//! nothing here is counted a second time.
+use crate::boss_log::BOSSES;
+use crate::page::{self, escape_html};
+use crate::state::Game;
+use std::fmt::Write;
+use vex::{action, ROUNDS};
+
+pub const PATH: &str = "/bestiary/bosses";
+
+fn moves(out: &mut String, boss: u32, survived: u32) {
+    for round in 1..=ROUNDS {
+        let _ = write!(out, "<br>R{} ", round);
+        match action(boss, round) {
+            Some(a) if vex::shown(round, survived) => {
+                let class = if a.telegraphed { r#" class="wear-alert""# } else { "" };
+                let _ = write!(out, "<span{}>{}</span> ({})", class, a.name, if a.area { "AoE" } else { "Single" });
+            }
+            _ => out.push_str("???"),
+        }
+    }
+}
+
+fn entry(out: &mut String, boss: u32, mob: &roster::Mob, wins: u32) {
+    let name = escape_html(mob.name);
+    let known = vex::page(wins);
+    if !known.health {
+        let _ = write!(out, r#"<article class="panel unknown"><strong>???</strong><h3>{}</h3>"#, name);
+        return;
+    }
+    let _ = write!(out, r#"<article class="panel"><img alt="" src="/{}.webp">
+<div><h3>{}</h3><p>x{} defeated<br>{} HP / participant</p></div>
+<div class="growth">{}/5<div class="track"><i style="width:{}%"></i></div></div>"#,
+        mob.icon, name, wins, mob.boss_hp, known.progress, known.progress * 20);
+    if !known.stats {
+        let _ = write!(out, "<p>Defeat {} more to reveal stats.</p>", known.before_stats);
+        return;
+    }
+    let _ = write!(out, "<p><b>Stats</b><br>ACC {} · DEF {}</p>", mob.accuracy, mob.defence);
+    if known.rotation {
+        out.push_str("<p><b>Rotation</b>");
+        moves(out, boss, ROUNDS);
+        out.push_str("</p>");
+    } else {
+        let _ = write!(out, "<p>Defeat {} more to reveal rotation.</p>", known.before_rotation);
+    }
+}
+
+// The original shows this on the monster's own page. Only an ordinary kill
+// opens that page, and a victory over the boss is not one.
+fn hunted(g: &Game, mob: u32) -> bool {
+    g.world.as_ref().and_then(|w| w.entries.get(mob as usize)).is_some_and(|e| e.kills.iter().any(|&n| n != 0))
+}
+
+/// The second argument is the latest round survived against each boss.
+pub fn render(g: &Game, survived: [u32; 2]) -> String {
+    let mut out = page::start("World Bosses", "/hunt");
+    out.push_str(r#"<section><div class="row tools"><a href="/hunt">‹ Hunt</a></div>
+<h1>World Bosses</h1><div class="bestiary">"#);
+    for beaten in [true, false] {
+        for (i, &id) in BOSSES.iter().enumerate() {
+            let wins = g.bosses.wins[i];
+            let Some(mob) = roster::mob(id) else { continue };
+            if (wins != 0) != beaten { continue; }
+            entry(&mut out, i as u32, &mob, wins);
+            if hunted(g, id) {
+                let _ = write!(out, "<p><b>Boss Rotation ({}/{} revealed)</b>", survived[i], ROUNDS);
+                moves(&mut out, i as u32, survived[i]);
+                out.push_str("</p>");
+            }
+            out.push_str("</article>");
+        }
+    }
+    out.push_str("</div></section>");
+    page::finish(&mut out);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::render;
+    use crate::boss_log::tests::hunter;
+    use crate::state::Game;
+
+    const NOW: u64 = 1_700_000_000_000;
+    const WOLF: &str = "<br>R1 <span>Attack</span> (Single)<br>R2 <span>Attack</span> (Single)<br>R3 <span>Enrage</span> (Single)<br>R4 <span>Attack</span> (AoE)</p>";
+
+    fn hazel(wins: [u32; 2]) -> Game {
+        let mut g = Game::create(NOW, "Hazel").unwrap();
+        g.bosses.wins = wins;
+        g
+    }
+
+    #[test]
+    fn each_victory_reveals_what_the_original_reveals() {
+        let page = |wins| render(&hazel([wins, 0]), [0; 2]);
+        let none = page(0);
+        assert!(none.contains("<strong>???</strong><h3>Alpha Wolf</h3>") && !none.contains("defeated"));
+        assert!(!none.contains("650") && !none.contains("more to reveal"));
+        for (wins, text) in [(1, "Defeat 2 more to reveal stats."), (2, "Defeat 1 more to reveal stats."),
+            (3, "Defeat 2 more to reveal rotation."), (4, "Defeat 1 more to reveal rotation.")] {
+            let html = page(wins);
+            for part in [text, "650 HP / participant", &format!("x{} defeated", wins), &format!("{}/5", wins)] {
+                assert!(html.contains(part), "{wins} {part}");
+            }
+            assert_eq!(html.contains("ACC 16 · DEF 16"), wins >= 3);
+            assert!(html.matches("more to reveal").count() == 1 && !html.contains("Enrage"));
+        }
+        for wins in [5, 6, 4000] {
+            let html = page(wins);
+            assert!(html.contains(WOLF) && html.contains("5/5") && html.contains("width:100%"));
+            assert!(html.contains(&format!("x{} defeated", wins)) && !html.contains("more to reveal"));
+        }
+    }
+
+    #[test]
+    fn beaten_bosses_come_first_and_only_a_telegraphed_move_stands_out() {
+        let html = render(&hazel([0, 5]), [0; 2]);
+        assert!(html.find("Ancient Spirit").unwrap() < html.find("Alpha Wolf").unwrap());
+        assert!(html.contains("1400 HP / participant") && html.contains("ACC 17 · DEF 18"));
+        assert_eq!(html.matches("wear-alert").count(), 1);
+        assert!(html.contains(r#"R3 <span class="wear-alert">Arcane Storm</span> (AoE)"#));
+        let both = render(&hazel([1, 1]), [0; 2]);
+        assert!(both.find("Alpha Wolf").unwrap() < both.find("Ancient Spirit").unwrap());
+    }
+
+    #[test]
+    fn survived_rounds_need_an_ordinary_kill_and_can_exceed_the_four_moves() {
+        assert!(!render(&hazel([5, 0]), [2, 2]).contains("Boss Rotation"));
+        let (mut g, _) = hunter("Hazel", NOW);
+        g.bosses.wins = [5, 0];
+        g.world.as_mut().unwrap().entries[14].seen = 1;
+        assert!(!render(&g, [2, 2]).contains("Boss Rotation"));
+        g.world.as_mut().unwrap().entries[14].kills[3] = 1;
+        for (survived, hidden) in [(0, 4), (2, 2), (4, 0), (7, 0)] {
+            let html = render(&g, [survived, 0]);
+            assert!(html.contains(&format!("Boss Rotation ({}/4 revealed)", survived)));
+            assert_eq!(html.matches(" ???").count(), hidden);
+        }
+        // An unbeaten boss still has its monster page after an ordinary kill.
+        g.bosses.wins = [0; 2];
+        assert!(render(&g, [1, 0]).contains("R1 <span>Attack</span> (Single)<br>R2 ???"));
+    }
+}

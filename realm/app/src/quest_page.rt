@@ -31,6 +31,7 @@ fn destination(g: &Game, kind: u32) -> &'static str {
         5 | 12 if in_town(g) => r#"<a href="/map">Travel to gather</a>"#,
         5 | 12 => r#"<a href="/#gather">Gather resources</a>"#,
         6 => r#"<a href="/recipes">Browse recipes</a>"#,
+        9 | 10 => r#"<a href="/casino">Visit the casino</a>"#,
         14 => r#"<a href="/recipes/4">Craft weapons</a>"#,
         _ => "",
     }
@@ -108,7 +109,7 @@ pub fn render(out: &mut String, g: &Game, now: u64) {
         return;
     };
 
-    // Even the smallest local pool has five daily and four weekly templates.
+    // Even the smallest local pool has seven daily and four weekly templates.
     // There is always an alternative for each of the three daily and one weekly slots.
     let replace = writable && board.rerolled == 0 && board.rows.iter().any(|row| row.completed == 0);
     if replace {
@@ -286,7 +287,7 @@ mod tests {
         }
         for code in ["QUEST_ALREADY_OPEN", "QUEST_NOT_STARTED", "QUEST_NOT_ACTIVE",
             "QUEST_NOT_CLAIMABLE", "ALREADY_CLAIMED", "INCOMPLETE_DAILIES", "NO_ALTERNATIVES", "NO_REROLLS"] {
-            assert!(page::error(code).contains(r#"href="/quests""#));
+            assert!(page::error(code, "/").contains(r#"href="/quests""#));
         }
     }
 }

@@ -1,0 +1,54 @@
+//! Names and descriptions in Vex's order. The rules are in lib.rt.
+pub const COUNT: u32 = 6;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Offer {
+    pub key: &'static str,
+    pub name: &'static str,
+    pub category: &'static str,
+    pub description: &'static str,
+    pub summary: &'static str,
+    /// The last one can be empty.
+    pub details: [&'static str; 4],
+}
+
+const SUMMARY: &str = "Permanently restores and raises max durability by 20%.";
+const ONCE: &str = "Can only be applied once per item.";
+const REPAIRS: &str = "Repairs the item to its new maximum durability.";
+const ONE_STONE: &str = "Each item can hold one boss stone.";
+
+#[total]
+pub fn offer(index: u32) -> Option<Offer>
+    ensures outside { 6 ≤ index → result ≡ None }
+{
+    let (key, name, category, description, summary, details) = match index {
+        0 => ("wayfarer_aegis", "Wayfarer Aegis", "item",
+            "Trade Alpha Wolf trophies for an accuracy off-hand inspired by the old Wayfinder Buckler.",
+            "Creates a soulbound tier 2 off-hand shield.",
+            ["Accuracy +10, Armor +4, Health +8", "Required level 8", "Max durability 100",
+                "Does not require the original Wayfinder Buckler."]),
+        1 => ("spiritbound_aegis", "Spiritbound Aegis", "upgrade",
+            "Upgrade a Wayfarer Aegis with Spirit Essence. The old shield becomes the new one.",
+            "Transforms a Wayfarer Aegis into a stronger tier 4 off-hand.",
+            ["Accuracy +14, Armor +5, Magic Defence +8, Health +12", "Required level 16", "Max durability 140",
+                "Consumes the selected Wayfarer Aegis."]),
+        2 => ("vex_temper_tier_1_3", "Vex Temper", "service",
+            "Restore and reinforce a tier 1-3 weapon or armor item. Each item can be tempered once.",
+            SUMMARY, ["Works on tier 1-3 weapons and armor.", ONCE, REPAIRS, ""]),
+        3 => ("vex_temper_tier_4_5", "Vex Temper", "service",
+            "Restore and reinforce a tier 4-5 weapon or armor item. Each item can be tempered once.",
+            SUMMARY, ["Works on tier 4-5 weapons and armor.", ONCE, REPAIRS, ""]),
+        4 => ("fangstone", "Fangstone", "boss_stone",
+            "Set Alpha Wolf pressure into a boss-crafted item. Each item can hold one boss stone.",
+            "Adds a one-time Alpha Wolf boss stone to eligible boss-crafted gear.",
+            ["Attack +2, Accuracy +2, Armor +1, Health +3", "Works on Wolfsbane Blade and Alpha Pelt Chest.",
+                ONE_STONE, ""]),
+        5 => ("spiritstone", "Spiritstone", "boss_stone",
+            "Bind Spirit Essence into a boss-crafted item. Each item can hold one boss stone.",
+            "Adds a one-time Spirit boss stone to eligible boss-crafted gear.",
+            ["Magic Power +3, Accuracy +2, Magic Defence +2, Health +4", "Works on Spirit Staff and Ethereal Robes.",
+                ONE_STONE, ""]),
+        _ => return None,
+    };
+    Some(Offer { key, name, category, description, summary, details })
+}

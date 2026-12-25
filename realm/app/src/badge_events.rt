@@ -1,5 +1,6 @@
 //! Achievement subscriptions from 49b2bb4. A counter payment and a check
 //! of that counter are separate operations in routeHelpers.trackAchievements.
+use crate::boss_log::Note;
 use crate::state::{Action, Game, Outcome, Receipt};
 use crate::{direct, hunt, patrol, ruins, study, world};
 
@@ -18,6 +19,11 @@ const BESTIARY: usize = 11;
 const TURNS: usize = 12;
 const DEATHS: usize = 13;
 const RECIPES: usize = 14;
+const BOSSES: usize = 17;
+const GOLD: usize = 24;
+const BETS: usize = 25;
+const WAGERED: usize = 26;
+const EXCHANGED: usize = 27;
 const FAMILY: usize = 36;
 pub const STORED: [usize; 7] = [CRAFTS, RARES, EPICS, UPGRADES, GATHERS, TURNS, DEATHS];
 
@@ -140,6 +146,11 @@ pub fn project(g: &Game, c: &Counters) -> badges::Values {
     v[CHARACTER] = field::level(g.field.character_xp) as u64;
     v[SKILL] = study::levels(g).iter().copied().max().unwrap_or(1) as u64;
     v[RECIPES] = ruins::learned(g).count_ones() as u64;
+    v[BOSSES] = g.bosses.wins[0] as u64 + g.bosses.wins[1] as u64;
+    v[GOLD] = g.casino.peak as u64;
+    v[BETS] = g.casino.placed as u64;
+    v[WAGERED] = g.casino.wagered;
+    v[EXCHANGED] = g.casino.exchanged;
     v[ZONES] = world::position(g).known.count_ones() as u64;
     for zone in 0..atlas::ZONE_COUNT {
         let full = atlas::turns_to_explore(zone);
@@ -156,6 +167,16 @@ pub fn project(g: &Game, c: &Counters) -> badges::Values {
         if let Some(mob) = roster::mob(id as u32) { v[FAMILY + mob.family as usize] += kills; }
     }
     v
+}
+
+/// The checks after an exchange, a bet or the payment of a round.
+pub fn casino_checks(event: u32, payout: u32) -> u64 {
+    (GOLD..=EXCHANGED).filter(|&key| casino::checks(event, payout, key as u32)).map(bit).sum()
+}
+
+/// Only the payment of a round can unlock a goal without a revision.
+pub fn by_payment(id: u32) -> bool {
+    badges::definition(id).is_some_and(|d| casino::checks(casino::PAYMENT, 1, d.metric))
 }
 
 fn add(c: &mut Counters, key: usize, amount: u32) -> Outcome<()> {
@@ -350,6 +371,19 @@ pub fn record(c: &mut Counters, before: &Game, after: &Game, receipt: &Receipt) 
             add(&mut next, UPGRADES, 1)?;
             bit(UPGRADES)
         }
+        // Every knockout in a wipe counts, also for someone still recovering.
+        Receipt::Boss(Note::Fled(0, _, _)) => {
+            add(&mut next, DEATHS, 1)?;
+            bit(DEATHS)
+        }
+        // Nothing else ever checks the recipe goals. A boss is no kill, but
+        // its family's goals are checked, and level goals are not.
+        Receipt::Boss(Note::Won(mob, _, _, _, recipe)) => {
+            let species = roster::mob(*mob).ok_or("INVALID_STATE")?;
+            bit(BOSSES) | bit(FAMILY + species.family as usize) | if *recipe != 0 { bit(RECIPES) } else { 0 }
+        }
+        Receipt::Exchanged(_) => casino_checks(casino::EXCHANGE, 0),
+        Receipt::Bet(_) => casino_checks(casino::BET, 0),
         _ => return Ok(0),
     };
     // Gathering and crafting test xpGrant.newLevel (always positive),

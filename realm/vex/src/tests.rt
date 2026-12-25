@@ -1,0 +1,199 @@
+#![dialect(Rust)]
+
+use artisan::Stack;
+use super::*;
+
+const NONE: Stack = Stack { carried: 0, stored: 0, older: 0 };
+
+fn stock(carried: u32, stored: u32, older: u32) -> Stack {
+    Stack { carried, stored, older }
+}
+
+#[test]
+fn offers_keep_the_original_prices_and_order() {
+    let rows = [
+        ("wayfarer_aegis", 750, 4, 0), ("spiritbound_aegis", 2500, 6, 1),
+        ("vex_temper_tier_1_3", 1000, 2, 0), ("vex_temper_tier_4_5", 3000, 2, 1),
+        ("fangstone", 1500, 3, 0), ("spiritstone", 3500, 3, 1),
+    ];
+    for (i, (key, coins, count, kind)) in rows.into_iter().enumerate() {
+        let i = i as u32;
+        let o = offer(i).unwrap();
+        assert_eq!((o.key, gold(i), trophies(i), trophy(i)), (key, coins, count, kind));
+        assert!(!o.name.is_empty() && !o.description.is_empty() && !o.summary.is_empty());
+        assert!(o.details[..3].iter().all(|d| !d.is_empty()));
+    }
+    for i in [6, 7, u32::MAX] {
+        assert!(offer(i).is_none());
+        assert_eq!((gold(i), trophies(i)), (0, 0));
+    }
+}
+
+#[test]
+fn each_lasting_piece_suits_exactly_one_tempering() {
+    for kind in 0..400 {
+        let lasting = wardrobe::piece(kind).is_some_and(|p| p.durability > 0);
+        assert_eq!(fits(2, kind) != fits(3, kind), lasting, "{kind}");
+        assert!(!(fits(2, kind) && fits(3, kind)));
+        assert_eq!(temper(kind, 0).is_some(), lasting);
+        assert_eq!(fits(1, kind), kind == 137);
+        assert_eq!(fits(4, kind), kind == 33 || kind == 34);
+        assert_eq!(fits(5, kind), kind == 35 || kind == 36);
+        assert!(!fits(0, kind) && !fits(6, kind));
+    }
+    assert!(fits(2, 137) && fits(3, 138));
+}
+
+#[test]
+fn limits_of_both_tempering_ranges() {
+    for (offer, tier, wanted) in [(2, 0, false), (2, 1, true), (2, 3, true), (2, 4, false),
+        (3, 3, false), (3, 4, true), (3, 5, true), (3, 6, false)] {
+        assert_eq!(suits(offer, 1, tier, 40), wanted);
+        assert!(!suits(offer, 1, tier, 0));
+    }
+}
+
+#[test]
+fn the_list_names_the_first_missing_thing() {
+    assert_eq!(blocked(0, 749, 0, 0, 0), 1);
+    assert_eq!(blocked(0, 750, 3, 0, 0), 2);
+    assert_eq!(blocked(0, 750, 4, 0, 0), 0);
+    assert_eq!(blocked(1, 2499, 5, 0, 0), 1);
+    assert_eq!(blocked(1, 2500, 5, 0, 0), 2);
+    assert_eq!(blocked(1, 2500, 6, 0, 0), 3);
+    assert_eq!(blocked(4, 1500, 3, 2, 0), 4);
+    assert_eq!(blocked(4, 1500, 3, 2, 1), 0);
+}
+
+#[test]
+fn the_first_failure_of_the_original_wins() {
+    for (offer, free, choice, suitable, applied, purse, stock, error) in [
+        (6, 0, ABSENT, false, true, 0, NONE, "INVALID_EXCHANGE"),
+        (u32::MAX, 0, ABSENT, false, true, 0, NONE, "INVALID_EXCHANGE"),
+        (0, 0, ABSENT, false, true, 0, NONE, "BACKPACK_FULL"),
+        (0, 1, ABSENT, false, true, 749, NONE, "INSUFFICIENT_GOLD"),
+        (0, 1, ABSENT, false, true, 750, stock(2, 1, 0), "INSUFFICIENT_ITEMS"),
+        (4, 0, ABSENT, false, true, 0, NONE, "TARGET_REQUIRED"),
+        (4, 0, UNKNOWN, false, true, 0, NONE, "NOT_FOUND"),
+        (4, 0, STOWED, false, true, 0, NONE, "ITEM_STASHED"),
+        (4, 0, CARRIED, false, true, 0, NONE, "INVALID_TARGET"),
+        (4, 0, CARRIED, true, true, 0, NONE, "AUGMENT_ALREADY_APPLIED"),
+        (4, 0, CARRIED, true, false, 1499, NONE, "INSUFFICIENT_GOLD"),
+        (4, 0, CARRIED, true, false, 1500, stock(1, 1, 1), "INSUFFICIENT_ITEMS"),
+    ] {
+        assert_eq!(buy(offer, free, choice, suitable, applied, purse, stock), Err(error));
+    }
+}
+
+#[test]
+fn a_purchase_takes_the_oldest_trophies_first() {
+    assert_eq!(buy(0, 1, ABSENT, false, false, 750, stock(4, 0, 0)), Ok((0, NONE)));
+    assert_eq!(buy(0, 1, ABSENT, false, false, 751, stock(3, 4, 2)), Ok((1, stock(1, 2, 0))));
+    assert_eq!(buy(1, 0, CARRIED, true, false, u32::MAX, stock(0, 9, 0)),
+        Ok((u32::MAX - 2500, stock(0, 3, 0))));
+    assert_eq!(buy(5, 0, CARRIED, true, false, 3500, stock(9, 2, 5)), Ok((0, stock(6, 2, 2))));
+}
+
+#[test]
+fn an_impossible_stock_changes_nothing() {
+    for bad in [stock(6, 0, 1), stock(3, 3, 4), stock(1_000_001, 0, 0), stock(u32::MAX, u32::MAX, 0)] {
+        assert_eq!(buy(0, 1, ABSENT, false, false, 5000, bad), Err("INVALID_STATE"));
+    }
+}
+
+#[test]
+fn tempering_rounds_a_fifth_up_and_never_lowers() {
+    for (from, to) in [(40, 48), (60, 72), (70, 84), (80, 96), (90, 108), (100, 120), (110, 132),
+        (120, 144), (130, 156), (140, 168), (150, 180), (200, 240), (1, 2), (4, 5), (0, 0)] {
+        assert_eq!(reinforced(from), to);
+        assert_eq!(tempered(from, 0), to);
+        assert_eq!(tempered(from, to), to);
+        assert_eq!(tempered(from, to + 1), to + 1);
+    }
+}
+
+#[test]
+fn awards_can_be_tempered_and_backpacks_cannot() {
+    for (kind, from, to) in [(41, 70, 84), (137, 100, 120), (138, 97, 168), (138, 200, 200),
+        (144, 200, 240), (162, 9, 240)] {
+        assert_eq!(temper(kind, from), Some(to), "{kind}");
+    }
+    for kind in [0, 139, 143, 163, u32::MAX] {
+        assert_eq!(temper(kind, 9), None, "{kind}");
+    }
+}
+
+#[test]
+fn a_stone_marks_only_its_four_templates() {
+    for high in [0, 1, 208, 0xff_ffff] {
+        for low in 0..256u32 {
+            let code = high * 256 + low;
+            let fits = low >= 33 && low <= 36;
+            let marked = set(code);
+            assert_eq!(marked, if fits { code + 130 } else { code });
+            if fits { assert_eq!(split(marked), (code, true)); }
+            let stoned = low >= 163 && low <= 166;
+            assert_eq!(split(code), if stoned { (code - 130, true) } else { (code, false) });
+        }
+    }
+}
+
+#[test]
+fn stones_add_their_listed_stats() {
+    let fang = Stone { attack: 2, magic_power: 0, accuracy: 2, armour: 1, magic_defence: 0, health: 3 };
+    let spirit = Stone { attack: 0, magic_power: 3, accuracy: 2, armour: 0, magic_defence: 2, health: 4 };
+    let none = Stone { attack: 0, magic_power: 0, accuracy: 0, armour: 0, magic_defence: 0, health: 0 };
+    assert_eq!([32, 33, 34, 35, 36, 37].map(stone), [none, fang, fang, spirit, spirit, none]);
+}
+
+#[test]
+fn a_reroll_spends_a_stone_for_good() {
+    assert_eq!([0, 1, 2].map(|s| reworked(false, s)), [0, 1, 2]);
+    assert_eq!([0, 1, 2].map(|s| reworked(true, s)), [0, 2, 2]);
+    assert!(taken(4, false, reworked(true, ACTIVE)) && taken(5, false, 2));
+    assert!(!taken(4, true, 0) && taken(2, true, 0) && taken(3, true, 0) && !taken(3, false, 2));
+    assert!(!taken(0, true, 1) && !taken(1, true, 1));
+}
+
+#[test]
+fn both_shields_are_soulbound_and_an_upgraded_one_can_be_worn_early() {
+    assert_eq!([136, 137, 138, 139].map(soulbound), [false, true, true, false]);
+    assert_eq!([136, 137, 138, 139].map(worn_as), [136, 137, 137, 139]);
+}
+
+#[test]
+fn trophies_must_come_from_victories() {
+    assert_eq!(paid(&[0; 6]), (0, 0, 0));
+    assert_eq!(paid(&[1; 6]), (12_250, 9, 11));
+    assert_eq!(paid(&[1, 2, 3, 4, 5, 6]), (750 + 5000 + 3000 + 12_000 + 7500 + 21_000, 25, 38));
+    let all = u32::MAX as u64;
+    assert_eq!(paid(&[u32::MAX; 6]), (12_250 * all, 9 * all, 11 * all));
+    assert!(earned(0, 0) && !earned(1, 0) && earned(8, 2) && !earned(9, 2));
+    assert!(earned(4 * all, u32::MAX) && !earned(4 * all + 1, u32::MAX));
+}
+
+#[test]
+fn victories_open_a_boss_page_in_three_steps() {
+    let steps = [0, 1, 2, 3, 4, 5, 6, u32::MAX].map(|wins| {
+        let p = page(wins);
+        (p.health, p.stats, p.rotation, p.progress, p.before_stats, p.before_rotation)
+    });
+    assert_eq!(steps, [
+        (false, false, false, 0, 3, 5), (true, false, false, 1, 2, 4), (true, false, false, 2, 1, 3),
+        (true, true, false, 3, 0, 2), (true, true, false, 4, 0, 1), (true, true, true, 5, 0, 0),
+        (true, true, true, 5, 0, 0), (true, true, true, 5, 0, 0),
+    ]);
+}
+
+#[test]
+fn rounds_count_from_one() {
+    assert!(!shown(0, 9) && !shown(1, 0) && shown(1, 1) && shown(4, 9) && !shown(5, 4));
+    let names = |boss| [1, 2, 3, 4].map(|r| action(boss, r).unwrap().name);
+    assert_eq!(names(0), ["Attack", "Attack", "Enrage", "Attack"]);
+    assert_eq!(names(1), ["Magic Attack", "Weaken", "Arcane Storm", "Heal"]);
+    let warned = |boss| [1, 2, 3, 4].map(|r| action(boss, r).unwrap().telegraphed);
+    assert_eq!((warned(0), warned(1)), ([false; 4], [false, false, true, false]));
+    for (boss, round) in [(0, 0), (0, ROUNDS + 1), (1, 0), (1, ROUNDS + 1), (2, 1)] {
+        assert_eq!(action(boss, round), None);
+    }
+}

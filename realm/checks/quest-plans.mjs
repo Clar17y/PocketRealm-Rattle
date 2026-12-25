@@ -23,7 +23,7 @@ async function campaign(key, name = '', level = 1, zones = 2) {
   const events = [];
   plans[key] = {name, level, events};
   let board = null, prefixed = 0, actions = 0;
-  const access = () => [level,zones,prefixed,0,0];
+  const access = () => [level,zones,prefixed,0,1];
 
   async function send(verb, args, denial) {
     const result = await step(verb, ...args);
@@ -34,7 +34,7 @@ async function campaign(key, name = '', level = 1, zones = 2) {
     }
     assert.ok(result.reply.startsWith('OK\t'), result.reply);
     board = result.board;
-    assert.ok(board.rows.every(r => r.kind < 7 || r.kind >= 11));
+    assert.ok(board.rows.every(r => r.kind < 7 || r.kind >= 9));
   }
 
   // Group rejected proposals with the next successful action at the same
@@ -87,9 +87,9 @@ const expired = id => [['claim',id,unpaid],['reroll',id,inactive],['bonus',id,in
 
 // Identical starter resources, distinct names and streams. Only the second
 // miner opens before gathering. Both travel twice to earn a real claim.
-for (const name of ['Rowan_01','rowan_01']) {
+for (const name of ['Rowan_0378370','rowan_0378370']) {
   const play = await campaign(name, name);
-  const first = name === 'Rowan_01';
+  const first = name === 'Rowan_0378370';
   if (first) await play('gather', null, [[5,6]], start, missing);
   const opened = await play('open', null, [], start, missing);
   assert.deepEqual(opened.rows.map(r => r.kind), first ? [4,6,0,12] : [4,5,3,12]);
@@ -138,7 +138,7 @@ for (const level of [10,11,26]) {
   await play('open');
   const changed = await play('reroll', 1, [], start+1);
   assert.deepEqual(changed.rows.map(r => r.id), [5,2,3,4]);
-  assert.deepEqual(changed.rows.map(r => r.kind), [4,3,5,13]);
+  assert.deepEqual(changed.rows.map(r => r.kind), [0,5,10,14]);
   const signals = changed.rows.map(r => [r.kind === 13 ? 2 : r.kind,r.target+1]);
   const ready = await play('supply', null, signals, start+2);
   assert.ok(ready.rows.every(r => r.completed && !r.claimed));

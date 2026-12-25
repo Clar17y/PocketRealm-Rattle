@@ -4,6 +4,7 @@ rattle_library(
     name = "arena",
     deps = [
         "//damage:damage",
+        "//events:events",
         "//prefixes:prefixes",
         "//realm/attributes:attributes",
         "//realm/dens:dens",
@@ -11,6 +12,7 @@ rattle_library(
         "//realm/rooms:chamber",
         "//realm/roster:roster",
         "//realm/wilds:wilds",
+        "//realm/worldevents:worldevents",
         "//resources:resources",
         "//support:support",
         "@rattle//library/std",

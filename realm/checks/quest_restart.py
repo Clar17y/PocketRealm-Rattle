@@ -32,6 +32,8 @@ from upgrade import resume
 
 
 QUEST = "/play/quest-"
+# Their first quests suit the forms below. quest-plans.mjs has the same names.
+FIRST, SECOND = "Rowan_0378370", "rowan_0378370"
 VERBS = ("open", "claim", "reroll", "bonus")
 HEADER = "next seed tokens past started updated day week rerolled bonus bonus_at".split()
 ROW = "id kind level target progress reward prefix assigned completed claimed".split()
@@ -212,7 +214,7 @@ def corruptions(games):
         ("updated", NOW-1), ("day", NOW), ("week", NOW), ("rerolled", NOW),
         ("tokens", 1), ("bonus", 18), ("bonus_at", NOW),
         ((0, "id"), 2), ((0, "id"), "01"), ((1, "kind"), 13), ((3, "kind"), 3),
-        ((0, "level"), 27), ((0, "target"), 0), ((0, "reward"), 7), ((0, "reward"), 99),
+        ((0, "level"), 27), ((0, "target"), 0), ((0, "reward"), 8), ((0, "reward"), 99),
         ((0, "assigned"), NOW+1), ((0, "prefix"), 1), ((0, "progress"), 9999),
         ((0, "completed"), NOW), ((1, "claimed"), NOW),
     ]:
@@ -231,9 +233,9 @@ def corruptions(games):
     yield "wrong bonus", change(paid, {"bonus": 19, "tokens": supplied[3].event["board"]["tokens"]+1})
     yield "stale daily", change(held, {(0, "assigned"): NOW})
     yield "paid weekly twice", change(held, {"past": supplied[5].event["board"]["tokens"]})
-    # Valid high-band terms in isolation, but unsupported locally.
+    # Valid high-band terms in isolation. There is no arena yet, and the casino's were not drawn.
     for kind, target, reward in [(7, 5, 8), (8, 2000, 6), (9, 2000, 6), (10, 25, 5)]:
-        yield f"excluded {kind}", change(opened.raw, {(0, "kind"): kind, (0, "target"): target,
+        yield f"{'excluded' if kind < 9 else 'undrawn'} {kind}", change(opened.raw, {(0, "kind"): kind, (0, "target"): target,
                                                       (0, "reward"): reward})
     first = opened.event["board"]["rows"][0]
     yield "repeated template", change(opened.raw, {(1, k): first[k] for k in ("kind", "target", "reward")})
@@ -301,7 +303,7 @@ def replay(binary, assets, save, steps, name=""):
                     error(request(port, path, form), status, code)
                 if name and e["op"] in VERBS:
                     path, form = step.post
-                    other = named.SECOND if name == named.FIRST else named.FIRST
+                    other = SECOND if name == FIRST else FIRST
                     suffix = path.removeprefix(prefix)
                     error(request(port, scope(other)+suffix, form), 400, "WRONG_CHARACTER")
                     error(request(port, suffix, form), 400, "INVALID_FORM")
@@ -335,11 +337,11 @@ def replay(binary, assets, save, steps, name=""):
 def characters(binary, assets, games):
     with fixture(named.ROOT) as save, preserved(save):
         with resume(binary, assets, save, NOW) as port:
-            for name in (named.FIRST, named.SECOND):
+            for name in (FIRST, SECOND):
                 with named.untouched(save, name):
                     named.scoped(request(port, named.CREATE, dict(name=name)), name, 1)
                     compare_bytes(named.sibling(save, name).read_bytes(), games[name][0].initial)
-        for name in (named.FIRST, named.SECOND):
+        for name in (FIRST, SECOND):
             replay(binary, assets, save, games[name], name)
 
 
@@ -415,16 +417,16 @@ def run(game, binary=None, assets=None):
                    barriers=len(blocked), malformed=len(bad), races=len(retries), lostReplies=len(retries),
                    conflicts=1, rollback=1)
     summary = dict(referenceOnly=binary is None, revision=PIN, campaigns=list(games), planned=planned,
-                   playerReachable=[named.FIRST, named.SECOND], limitBytes=LIMIT,
+                   playerReachable=[FIRST, SECOND], limitBytes=LIMIT,
                    synthetic="Other starts supply legacy saves, levels, patrol histories or completed objectives.",
-                   limits="Fixed clocks and draws. No arena or casino producers, browser or physical disk faults.",
+                   limits="Fixed clocks and draws. No arena, bets in the casino, browser or physical disk faults.",
                    reference_sha256=sha256(canonical(plans).encode()).hexdigest(),
                    saves_sha256=sha256(b"".join(saves)).hexdigest(),
                    corrupt_sha256=sha256(b"".join(bad.values())).hexdigest())
     if binary is not None:
         characters(binary, assets, games)
         for key, group in games.items():
-            if key in (named.FIRST, named.SECOND):
+            if key in (FIRST, SECOND):
                 continue
             with fixture(group[0].initial) as save:
                 try:

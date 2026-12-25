@@ -49,7 +49,7 @@ fn awards_cannot_overwrite_kit_or_repeat_in_a_second_slot() {
         assert!(working(0, &worn).is_err());
         worn = [0;12];
     }
-    for bad in [143, 163, u32::MAX] {
+    for bad in [143, 167, u32::MAX] {
         worn[0] = bad;
         assert!(working(0, &worn).is_err());
     }
