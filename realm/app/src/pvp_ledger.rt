@@ -433,9 +433,9 @@ mod tests {
     use crate::boss_log::tests::act;
     use crate::bosses::tests::contracted;
     use crate::circle::member_key;
-    use crate::guild_log;
     use crate::pvp_log::tests::fighter;
     use crate::shared_files::tests::{folder, seen};
+    use crate::{guild_log, quest_events};
     use friends::Edge;
     use std::fs;
 
@@ -647,6 +647,28 @@ mod tests {
             camp.act(&mut ledger, 2, "fight", 1, at).unwrap();
             camp.act(&mut ledger, 2, "spar", 1, at).unwrap();
         }
+        camp.close();
+    }
+
+    // Briar opened the board on the first day. Every attack comes in the last
+    // moment of a day, so the start after a stop is already on the next one.
+    #[test]
+    fn a_stop_over_midnight_leaves_the_assignments_of_the_attack() {
+        let group = circle();
+        let (mut members, first) = fighters(&group);
+        members[1] = act(&Game::decode(&members[1], first).unwrap(), Action::QuestOpen, first).encode();
+        let mut camp = Camp::new("dawn", &group, &members, &Mailbox::new(&group), None);
+        let mut ledger = camp.start(first).unwrap();
+        let mut counted = 0;
+        for day in 2..14 {
+            let at = quests::day(first) + day * 24 * HOUR - 1;
+            interrupt(&camp, &ledger.state, Command::Fight(1, 2), at);
+            camp.act(&mut ledger, 1, "fight", 2, at).unwrap();
+            let board = camp.game(2, at).quests.unwrap();
+            assert_eq!(board.day, quests::day(at));
+            counted += board.rows.iter().filter(|r| r.kind == quest_events::ARENA_WIN && r.progress == 1).count();
+        }
+        assert!(counted > 0);
         camp.close();
     }
 

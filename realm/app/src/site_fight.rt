@@ -333,8 +333,13 @@ mod tests {
 
     #[test]
     fn missing_turns_end_a_fight_without_a_trace() {
+        let (potion, mut drunk) = (direct::potion_key(0), 0);
+        let drink = rotations::Slot { condition:1, threshold:90, then:6, ..plain(1) };
         for seed in 0..40 {
-            let mut g = act(&edge(seed), Action::SiteStart(true, 3), NOW);
+            let mut g = edge(seed);
+            cargo::credit(&mut g, potion, 2).unwrap();
+            let g = act(&g, Action::Template(Edit::New("Drink".to_string(), drink.clone())), NOW);
+            let mut g = act(&g, Action::SiteStart(true, 3), NOW);
             // One turn returns every second, and the fight takes a few.
             g.hero.turns = 0;
             g.hero.turn_at = NOW;
@@ -342,13 +347,18 @@ mod tests {
             assert!(last(&g).end.short && !locked(&g, at));
             assert_eq!((g.hero.turns, g.hero.hp, g.field.gold), (before.hero.turns, before.hero.hp, before.field.gold));
             assert_eq!(status(&g, true, 3), Some(sitegate::fresh()));
-            assert!(render(&g, "/room-log", at, None).unwrap().contains("Out of turns"));
+            // The bag still holds what the fight drank.
+            let page = render(&g, "/room-log", at, None).unwrap();
+            assert!(page.contains("Out of turns") && !page.contains("Potions consumed"));
+            assert_eq!(cargo::carried(&g, potion), 2);
+            drunk += last(&g).room.fight().unwrap().consumed[0];
             let mut hurt = before.clone();
             (hurt.hero.hp, hurt.hero.hp_at, hurt.hero.cleared_at_zero) = (0, at - 3_600_000, true);
             let healed = hurt.change(hurt.version, Action::SiteRound(0), at).unwrap().0;
             assert!(healed.hero.hp > 0 && healed.hero.hp_at == at && Game::decode(&healed.encode(), at).is_ok());
             assert!(matches!(g.change(g.version, Action::Room(3), at), Err("INSUFFICIENT_TURNS")));
         }
+        assert!(drunk > 0);
     }
 
     #[test]

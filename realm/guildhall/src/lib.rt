@@ -517,8 +517,9 @@ impl Hall {
                 self.log(id, line(DEMOTED, *target, [0; 4]));
             }
             Act::Hand { player: target } => {
-                self.appoint(*target, LEADER);
-                self.appoint(player, OFFICER);
+                let (former, successor) = guilds::handover(player == *target);
+                self.appoint(player, former);
+                self.appoint(*target, successor);
                 if let Some(g) = self.change(id) { g.leader = *target; }
                 self.log(id, line(HANDED, *target, [0; 4]));
             }

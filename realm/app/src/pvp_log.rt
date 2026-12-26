@@ -1,7 +1,7 @@
 //! PR31 counts what the Arena did to one character. The fights themselves are
 //! in the group's shared record, so a solo game never has one.
 use crate::state::{BAD_SAVE, Game, Outcome, Receipt, as_u32, number};
-use crate::{attire, guild_log, honors, quest_events, world};
+use crate::{attire, guild_log, honors, quest_store, world};
 use std::fmt::Write;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,23 +90,20 @@ pub fn apply(g: &mut Game, mark: u32, effect: Effect, now: u64) -> Outcome<Optio
 }
 
 /// The member who is attacked, perhaps while away. Only wear, the record,
-/// today's assignments and the guild's contract change. No clock moves,
-/// nothing expires and no new assignments are dealt.
+/// the assignments of the day and the guild's contract change. No clock
+/// moves, and nothing else expires.
 pub fn defend(g: &Game, mark: u32, share: Share, now: u64) -> Outcome<Game> {
     let (code, version) = revision::advance(g.version, g.version, 1);
     if code != 0 { return Err("REVISION_LIMIT"); }
     let mut next = g.clone();
     next.version = version;
+    // As in an own action, the board that the page shows comes first.
+    quest_store::project(&mut next, now)?;
     wear(&mut next, &share)?;
     next.pvp.enter(mark, Some(&share))?;
     attire::update(&mut next)?;
     let receipt = Receipt::Arena(Some(share));
-    let events = quest_events::collect(g, &next, &receipt)?;
-    let access = quest_events::access(&next);
-    if let Some(b) = next.quests.as_mut().filter(|b| b.day == quests::day(now)) {
-        quests::refresh(b, now, access)?;
-        for e in events { quests::progress(b, now, e.signal, e.amount, e.prefix)?; }
-    }
+    quest_store::settle(g, &mut next, &receipt, now)?;
     guild_log::settle(g, &mut next, &receipt, now)?;
     honors::settle(g, &mut next, &receipt, now)?;
     // Whoever saves the result refuses it if it is still too long.
@@ -119,7 +116,7 @@ pub mod tests {
     use super::*;
     use crate::boss_log::tests::{act, crowd, hunter};
     use crate::state::Action;
-    use crate::{discipline, gear, rack};
+    use crate::{discipline, gear, quest_events, rack};
 
     const NOW: u64 = 1_700_000_000_000;
     const DAY: u64 = 86_400_000;
@@ -266,20 +263,41 @@ pub mod tests {
         assert_ne!(state(&all), state(&g));
     }
 
+    // The page of a new day shows its board before anything saves it. An
+    // attack counts on exactly this board, also for a member who is away.
     #[test]
-    fn absence_deals_no_new_assignments() {
+    fn a_defence_counts_on_the_board_that_the_page_shows() {
+        let later = quests::day(NOW) + DAY;
+        let mut counted = 0;
+        for name in ["Rowan", "Hazel", "Cedar", "Briar", "Alder", "Aspen"] {
+            let g = fighter(name, NOW);
+            let mut g = saved(g.change(g.version, Action::QuestOpen, NOW).unwrap().0, NOW);
+            for (n, at) in [(1, NOW + 1), (2, later), (3, later + DAY)] {
+                let mut page = g.clone();
+                quest_store::project(&mut page, at).unwrap();
+                let mut board = page.quests.unwrap();
+                assert_eq!(board.day, quests::day(at));
+                for (signal, amount) in [(quest_events::ARENA_WIN, 1), (quest_events::ARENA_DAMAGE, 60)] {
+                    quests::progress(&mut board, at, signal, amount, 0).unwrap();
+                }
+                g = saved(defend(&g, n + 1, share(true, n, n, true), at).unwrap(), at);
+                assert_eq!(g.quests, Some(board));
+                counted += board.rows.iter().filter(|r| r.kind == quest_events::ARENA_WIN && r.progress == 1).count();
+            }
+        }
+        assert!(counted > 0);
+    }
+
+    // The first defence opens the assignments of the Arena. Somebody may then
+    // replace one on the same day and still open the save.
+    #[test]
+    fn a_replacement_after_the_first_defence_stays_valid() {
         let g = fighter("Rowan", NOW);
         let open = saved(g.change(g.version, Action::QuestOpen, NOW).unwrap().0, NOW);
-        let board = open.quests.unwrap();
-        let later = quests::day(NOW) + DAY;
-        let away = saved(defend(&open, 2, share(true, 1, 1, true), later).unwrap(), later);
-        assert_eq!(away.quests, Some(board));
-        // On the same day the board stays and may gain progress.
         let near = saved(defend(&open, 2, share(true, 1, 1, true), NOW + 1).unwrap(), NOW + 1);
-        assert_eq!(near.quests.unwrap().rows.map(|r| r.id), board.rows.map(|r| r.id));
         assert!(quest_events::access(&near).pvp && !quest_events::access(&open).pvp);
-        // Somebody may then replace an assignment and still open the save.
         let again = saved(near.change(near.version, Action::QuestReroll(1), NOW + 2).unwrap().0, NOW + 2);
+        let later = quests::day(NOW) + DAY;
         saved(again.change(again.version, Action::Gather(0, 30), later).unwrap().0, later);
     }
 }

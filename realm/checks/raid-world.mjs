@@ -8,8 +8,8 @@ import assert from 'node:assert/strict';
 import {createInterface} from 'node:readline';
 import {fileURLToPath} from 'node:url';
 import {errors, pinned, shared, stub} from '../../inventory/pinned.mjs';
-import {database, fixture} from './raid-reference.mjs';
-import {NOBODY, poolBits, reference} from './raidfight-reference.mjs';
+import {database, fixture, next} from './raid-reference.mjs';
+import {NOBODY, original, poolBits, reference} from './raidfight-reference.mjs';
 import {services} from './styles-gear.mjs';
 
 const {kit,actions,themes,rows:enemies,read,effect,slot,phases,drinks,src} = await reference();
@@ -117,7 +117,6 @@ function number(theme,mobId,mobName) {
   assert.ok(code >= 0,mobName);
   return (Number(round ?? 0)*8+Number(place))*8+code;
 }
-const named = n => n < 64 ? `mob-0-${n}` : `mob-summon-${n >> 6}-${n >> 3 & 7}`;
 
 // The original looks for the name of every action in what the first fighter
 // knows, and falls back to its key. The native game always has the name.
@@ -133,7 +132,7 @@ function localised(value,theme,party) {
     assert.ok(place >= 0,key);
     Object.assign(next,{[key]:String(place),[name]:`P${place}`});
   };
-  const mob = (key,name) => { next[key] = named(number(theme,next[key],next[name])); };
+  const mob = (key,name) => { next[key] = original(number(theme,next[key],next[name])); };
   for (const key of ['actionLabel','intendedActionLabel','fallbackActionLabel']) if (spelled.has(next[key])) {
     next[key] = spelled.get(next[key]);
     counted.keys++;
@@ -387,7 +386,7 @@ function agree({record,created,names,characters,guilds}) {
     assert.equal(key,e.native.id);
     // The kept word draws the same rooms and ends where the original ended.
     let cursor = seed;
-    const again = f.generate(e.tier-1,theme,() => (cursor = Math.imul(cursor,1664525)+1013904223 >>> 0)/2**32,new Map());
+    const again = f.generate(e.tier-1,theme,() => (cursor = next(cursor))/2**32,new Map());
     const layout = all => all.map(r => [KINDS.indexOf(r.roomType),r.environmentalDotPercent ?? 0,
       r.mobs.filter(m => !m.id.startsWith('mob-summon')).map(m => m.name)]);
     assert.deepEqual([layout(again),cursor],[layout(e.roomDefinitions),e.after]);

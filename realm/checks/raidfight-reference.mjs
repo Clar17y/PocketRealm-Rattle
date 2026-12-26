@@ -62,6 +62,8 @@ const conditions = [null,'resource_below','resource_above','has_buff','has_debuf
   'no_debuff','any_debuff','any_magic_dot'];
 const reasons = [null,'stamina','mana','stamina_and_mana','invalid_action'];
 export const NOBODY = 2 ** 32 - 1;
+// Identities of enemies: code, then eight times the place, then sixty-four times the summoning round.
+export const original = id => id < 64 ? `mob-0-${id}` : `mob-summon-${id >> 6}-${id >> 3 & 7}`;
 const natural = n => Number.isSafeInteger(n) && n >= 0 && n < 2 ** 32;
 // What the database gives back. Absent fields and shared objects are gone.
 const stored = value => JSON.parse(JSON.stringify(value));
@@ -106,8 +108,6 @@ export async function reference(game = fileURLToPath(new URL('../../game/',impor
   prisma.item = {findMany:() => state.rows};
   const phases = theme => [theme.finalBoss.phase1,theme.finalBoss.phase2,theme.finalBoss.phase3];
 
-  // Identities: code, then eight times the place, then sixty-four times the summoning round.
-  const original = id => id < 64 ? `mob-0-${id}` : `mob-summon-${id >> 6}-${id >> 3 & 7}`;
   function native(theme,mob) {
     const plain = /^mob-0-(\d+)$/.exec(mob.id);
     if (plain) return Number(plain[1]);

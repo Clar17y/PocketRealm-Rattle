@@ -44,6 +44,18 @@ fn two_members_bring_the_second_level() {
     assert_eq!(kinds, [CREATED, SETTLED, JOINED, JOINED, LEVEL]);
 }
 
+/// As in the original, a leader who names himself ends as an officer of a
+/// guild that still names him as its leader.
+#[test]
+fn a_former_leader_becomes_an_officer() {
+    let mut h = group();
+    let roles = |h: &Hall| [1, 2, 3].map(|player| h.seat(player).role);
+    assert_eq!(act(&mut h, 1, MONDAY, Act::Hand { player: 2 }), 0);
+    assert_eq!((roles(&h), h.guild(1).unwrap().leader), ([OFFICER, LEADER, MEMBER], 2));
+    assert_eq!(act(&mut h, 2, MONDAY, Act::Hand { player: 2 }), 0);
+    assert_eq!((roles(&h), h.guild(1).unwrap().leader), ([OFFICER, OFFICER, MEMBER], 2));
+}
+
 #[test]
 fn a_closed_guild_leaves_nothing_but_peaks() {
     let mut h = group();

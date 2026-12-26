@@ -37,7 +37,8 @@ GROUP, MAIL, ARENA, BOSSES, EVENTS = "realm.save", "mail.save", "arena.save", "e
 CASINO, ACCOUNTS = "casino.save", "accounts.save"
 MEMBERS = tuple(f"member-P{i:02}.save" for i in (1, 2, 3))
 HOUR = 3_600_000
-WEEK = 7 * 24 * HOUR
+DAY = 24 * HOUR
+WEEK = 7 * DAY
 # A letter costs so much gold. Nothing in the Arena takes or gives any.
 LEVEL, XP, GOLD = 12, 14_400, 25
 # Words of a campaign that a fight may change. The attacker pays turns and keeps
@@ -640,6 +641,33 @@ def in_a_room(app, town):
     return rounds
 
 
+def across_midnight(app, town):
+    """A defense counts on the board of its day. Brook opened one on the first day and has done nothing since."""
+    def assignments(seat):
+        rows = re.findall(r'<h3 id="quest-\d+">([^<]+)</h3>.*?<span>([\d,]+) / ([\d,]+)</span>', seat.get("/quests"), re.S)
+        require(len(rows) == 4, "four assignments")
+        return [(name, int(have.replace(",", "")), goal) for name, have, goal in rows]
+
+    with root(town) as save:
+        with server(app, save, NOW) as live:
+            b = Seat(live, save, B)
+            expect(b.client.request("/play/quest-open", b.client.fields(b.rev)), 200)
+        for day in range(1, 21):
+            # The last moment of a day. The game starts again an hour later, on the next one.
+            at, before = NOW - NOW % DAY + (day + 1) * DAY - 1, files(save)
+            with server(app, save, at) as live:
+                a, b = Seat(live, save, A), Seat(live, save, B)
+                shown = assignments(b)
+                lost = "<h2>Defeat!</h2>" in a.act("fight", 2)
+                now = assignments(b)
+            require([row[::2] for row in shown] == [row[::2] for row in now], "the board that the page showed")
+            if lost and ("Arena Victor", 0) in (row[:2] for row in shown):
+                require("Arena Victor" in (row[0] for row in now if row[1] == 1), "a counted defense")
+                recovered(app, before, files(save), pending(before, 0, 1, 2, at), MEMBERS[:2], at)
+                return
+    require(False, "no assignment for the Arena in three weeks")
+
+
 def acquainted(app, town):
     """The profile of a friend, the age of a request, a title on the ladder and the picture of the Arena."""
     plain = lambda html: re.sub(r"[0-9a-f]{32,64}", "", html)
@@ -771,6 +799,7 @@ def run(app):
     two_decisions(app, wild, at)
     hours = knocked_out(app, wild, at)
     room = in_a_room(app, town)
+    across_midnight(app, town)
     social = acquainted(app, town)
     digest = sha256()
     for name, raw in [*sorted(last.items()), *sorted(final.items())]:
