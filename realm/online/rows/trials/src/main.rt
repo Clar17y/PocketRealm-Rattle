@@ -20,13 +20,15 @@ impl Session for Trial {
     }
 }
 
-fn rewrite<R: Record>(db: &mut dyn Session) -> Work<usize> {
+fn rewrite<R: Record>(db: &mut Trial) -> Work<usize> {
     let table = R::table();
     let mask = table.writable();
     let all = db.ask(&table.select(), &[])?;
     for row in &all {
         let image = R::read(row)?;
+        let n = db.writes;
         image.patch(db, &image, &mask, false)?;
+        assert!(db.writes == n);
         if mask.is_empty() {
             image.delete(db)?;
             image.insert(db)?;
@@ -80,11 +82,39 @@ fn defaults(db: &mut Trial) -> Work<()> {
     let reloaded = db.ask(&q, &[&rating.id])?;
     let last = pvp_ratings::PvpRating::read(reloaded.get(0).ok_or(Fault::BadRow)?)?;
     assert!(last.updated_at == -1 && last.wins == i32::MIN && last.losses == 0);
+    let n = db.writes;
+    let mut changed = last.clone();
+    changed.id.clear();
+    assert!(matches!(last.patch(db, &changed, &[pvp_ratings::WINS], true), Err(Fault::BadRow)));
     assert!(last.patch(db, &last, &["bad"], true).is_err());
     assert!(last.patch(db, &last, &[pvp_ratings::ID], true).is_err());
+    assert!(db.writes == n);
     last.delete(db)?;
     assert!(db.ask(&q, &[&rating.id])?.is_empty());
     Ok(())
+}
+
+fn stale_item(db: &mut Trial, item: &rows::items::Item) -> Work<()> {
+    use rows::items;
+    let query = format!("{} WHERE id=$1::text", items::TABLE.select());
+    let mut next = item.clone();
+    next.current_durability = Some(0.0);
+    item.patch(db, &next, &[items::CURRENT_DURABILITY], false)?;
+    assert!(matches!(item.delete(db), Err(Fault::Replan)));
+    let found = db.ask(&query, &[&item.id])?;
+    let current = items::Item::read(found.get(0).ok_or(Fault::BadRow)?)?;
+    assert!(current.current_durability.map(f64::to_bits) == Some(0));
+    next.bonus_stats = Some("1.0".to_string());
+    current.patch(db, &next, &[items::BONUS_STATS], false)?;
+    db.ask("UPDATE items SET bonus_stats='1.00'::jsonb WHERE id=$1::text", &[&item.id])?;
+    assert!(matches!(next.delete(db), Err(Fault::Replan)));
+    let found = db.ask(&query, &[&item.id])?;
+    let current = items::Item::read(found.get(0).ok_or(Fault::BadRow)?)?;
+    assert!(current.bonus_stats.as_deref() == Some("1.00"));
+    next.bonus_stats = None;
+    current.patch(db, &next, &[items::BONUS_STATS], false)?;
+    assert!(matches!(current.delete(db), Err(Fault::Replan)));
+    next.delete(db)
 }
 
 fn extremes(db: &mut Trial) -> Work<()> {
@@ -111,6 +141,7 @@ fn extremes(db: &mut Trial) -> Work<()> {
                           &[&value, &item.id])?;
         assert!(test.get(0).and_then(|r| r.get_bool(0).ok().flatten()) == Some(true));
         item.patch(db, &item, &[items::CURRENT_DURABILITY], true)?;
+        if value == 0.0 { stale_item(db, &item)?; }
     }
     let template = combat_templates::CombatTemplate { player_id, ..Default::default() }.create(db, &[])?;
     let slot = combat_template_slots::CombatTemplateSlot {
@@ -147,6 +178,24 @@ fn malformed(db: &mut Trial) -> Work<()> {
     Ok(())
 }
 
+fn drift(base: &mut Base) -> Work<()> {
+    base.ask(BEGIN, &[])?;
+    base.ask("ALTER TABLE roulette_rounds ALTER COLUMN started_at DROP DEFAULT, ADD COLUMN surplus text,
+              DROP COLUMN resolved_at, ALTER COLUMN result TYPE bigint, ADD UNIQUE (result)", &[])?;
+    base.ask("ALTER TABLE api_latency_snapshots RENAME TO hidden_snapshots", &[])?;
+    base.ask("ALTER TYPE public.\"ResourceType\" ADD VALUE 'other'", &[])?;
+    let errors = rows::check(base)?;
+    let expected = ["roulette_rounds.started_at default", "unexpected column roulette_rounds.surplus",
+                    "missing column roulette_rounds.resolved_at", "roulette_rounds.result has bigint",
+                    "unexpected unique key roulette_rounds(result)", "missing table api_latency_snapshots",
+                    "enum ResourceType (hp,stamina,mana,other)"];
+    assert!(errors.len() == expected.len());
+    for prefix in expected { assert!(errors.iter().any(|s| s.starts_with(prefix))); }
+    base.ask(ROLLBACK, &[])?;
+    assert!(rows::check(base)?.is_empty());
+    Ok(())
+}
+
 fn run(address: &Address, expected: usize) -> Work<()> {
     let source = Source::new(address, Limits::default()).ok_or(Fault::BadRow)?;
     let mut db = Trial { base: source.connect()?, now: 1_781_697_600_000, writes: 0 };
@@ -166,13 +215,8 @@ fn run(address: &Address, expected: usize) -> Work<()> {
     malformed(&mut db)?;
     db.base.ask(ROLLBACK, &[])?;
     println!("Defaults, patches, stale writes, extremes and bad rows passed");
-    db.base.ask(BEGIN, &[])?;
-    db.base.ask("ALTER TABLE roulette_rounds ALTER COLUMN started_at DROP DEFAULT, ADD COLUMN surplus text", &[])?;
-    let errors = rows::check(&mut db.base)?;
-    assert!(errors.len() == 2 && errors.iter().any(|s| s.contains("roulette_rounds.started_at")));
-    assert!(errors.iter().any(|s| s.contains("roulette_rounds.surplus")));
-    db.base.ask(ROLLBACK, &[])?;
-    println!("Catalog drift detected");
+    drift(&mut db.base)?;
+    println!("Seven catalog differences detected and rolled back");
     Ok(())
 }
 

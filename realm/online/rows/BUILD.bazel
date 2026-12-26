@@ -5,7 +5,6 @@ rattle_library(
     const_eval = True,
     deps = [
         "//realm/foreign/openrattle/crypto",
-        "//realm/jwt:jwt",
         "//realm/online/base:onlinebase",
         "//realm/online/works:onlineworks",
         "@rattle//library/std",

@@ -1,4 +1,4 @@
-//! Bounds shared by the database reader and writer.
+//! Bounds shared by the database reader and writer, and spelling of generated IDs.
 
 #[total]
 pub fn in_range(magnitude: u64) -> bool
@@ -7,17 +7,42 @@ pub fn in_range(magnitude: u64) -> bool
     magnitude <= 8_640_000_000_000_000
 }
 
+#[total]
 pub fn valid_decimal(value: &str) -> bool {
-    let digits = value.strip_prefix('-').unwrap_or(value);
-    let Some((whole, fraction)) = digits.split_once('.') else { return false };
-    whole.len() == 1 && fraction.len() == 4 && whole.bytes().chain(fraction.bytes()).all(|b| b.is_ascii_digit())
+    match value.as_bytes() {
+        [n, b'.', a, b, c, d] | [b'-', n, b'.', a, b, c, d] =>
+            n.is_ascii_digit() && a.is_ascii_digit() && b.is_ascii_digit() && c.is_ascii_digit() && d.is_ascii_digit(),
+        _ => false,
+    }
 }
+
+#[total]
+fn digit(n: u64) -> char {
+    let d = (n % 36) as u8;
+    (if d < 10 { b'0' + d } else { b'a' - 10 + d }) as char
+}
+
 pub fn digits(mut n: u64, width: usize) -> String {
     let mut chars = Vec::new();
     for _ in 0..width {
-        let digit = (n % 36) as u8;
-        chars.push((if digit < 10 { b'0' + digit } else { b'a' + (digit - 10) }) as char);
+        chars.push(digit(n));
         n /= 36;
     }
     chars.into_iter().rev().collect()
+}
+
+// UUIDv4, isolated from token signing so database rows can be verified on their own.
+pub fn uuid(bytes: [u8; 16]) -> String {
+    let mut out = String::new();
+    for (i, byte) in bytes.into_iter().enumerate() {
+        if matches!(i, 4 | 6 | 8 | 10) { out.push('-'); }
+        let bits = match i {
+            6 => (byte & 15) | 64,
+            8 => (byte & 63) | 128,
+            _ => byte,
+        };
+        out.push(digit(u64::from(bits / 16)));
+        out.push(digit(u64::from(bits % 16)));
+    }
+    out
 }

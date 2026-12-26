@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub fn all(db: &mut dyn Session) -> Work<usize> {
+pub fn all(db: &mut Trial) -> Work<usize> {
     let mut count = 0usize;
     count = count.saturating_add(rewrite::<rows::accounts::Account>(db)?);
     count = count.saturating_add(rewrite::<rows::players::Player>(db)?);

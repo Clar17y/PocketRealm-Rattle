@@ -50,7 +50,8 @@ before.patch(tx, &after, &[players::GOLD], false)?;
   even equal values. Empty changes issue no SQL. A real update sets `@updatedAt` to
   the transaction clock unless the mask specifies the value explicitly. Unknown names,
   key masks and key changes fail. `delete(tx)` addresses the row by its full key.
-  Both guard all original values. A stale image returns `Replan`.
+  Both guard all original values, including the sign of zero and the scale of numbers
+  in PostgreSQL's JSONB text. A stale image returns `Replan`.
 - SQL NULL is `None`. JSON stays in PostgreSQL text form, including `Some("null")`.
   JSON syntax is checked by PostgreSQL. Support ticket arrays preserve SQL NULL, empty
   arrays and null elements separately. The caller checks which are valid for the domain.

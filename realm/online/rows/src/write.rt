@@ -68,7 +68,7 @@ pub fn insert(t: &mut dyn Session, table: &Table, values: Vec<Arg>, overrides: O
                 Fill::Uuid | Fill::Cuid => {
                     conflict = format!(" ON CONFLICT ({}) DO NOTHING", col.name);
                     Some(if fill == Fill::Uuid {
-                        jwt::uuid(crypto::random::array::<16>().map_err(|_| Fault::BadRow)?)
+                        super::pure::uuid(crypto::random::array::<16>().map_err(|_| Fault::BadRow)?)
                     } else {
                         cuid(t.now())?
                     })
@@ -94,6 +94,9 @@ fn guarded(t: &mut dyn Session, table: &Table, sql: String, old: Vec<Arg>, mut a
         let name = col.name;
         tests.push(if col.cast == "double precision" {
             format!("float8send({name}) IS NOT DISTINCT FROM float8send({param})")
+        } else if col.cast == "jsonb" {
+            // JSONB equality ignores numeric scale, which is visible in the row text.
+            format!("{name}::text IS NOT DISTINCT FROM ({param})::text")
         } else if col.key != 0 {
             format!("{name}={param}")
         } else {
