@@ -25,7 +25,8 @@ from artisan_restart import PIN
 from compare import ROOT, canonical, check, request
 import arrival_restart as named
 from boss_restart import clock, root
-from boss_saves import EXPLORED, LAST_LEG, LEG, blank, encode, hunter, member_file, section
+from boss_saves import (COOLDOWN, EXPLORED, LAST_LEG, LEG, Save, blank, encode, fought as boss_fight, hunter,
+                        member_file, remembered, section)
 import friend_restart as party
 import season_restart as season
 from friend_restart import NOW, expect, guard, require
@@ -49,8 +50,9 @@ SEED, FOREST, ROW, PROGRESS = 20, 72, 15, 249
 # Strong enough for every creature of the Deep Forest.
 VETERAN = dict(level=99, stats=(20, 60, 20, 0, 0, 0), turns=50_000)
 GRADES = ("Common", "Uncommon", "Rare", "Epic", "Legendary")
-# Pictures that the port names differently.
-PICTURES = {"forest_rat": "rat", "forest_spider": "spider", "forest_wolf": "wolf", "goblin_chieftain": "goblin_chieftan"}
+# The roster uses the Mana Potion picture for the missing Focused Mana Potion sprite.
+PICTURES = {"forest_rat": "rat", "forest_spider": "spider", "forest_wolf": "wolf",
+            "goblin_chieftain": "goblin_chieftan", "focused_mana_potion": "mana_potion"}
 
 
 class Original:
@@ -247,7 +249,10 @@ class Player:
         return reply[0], reply[1].decode()
 
     def act(self, path, **form):
-        html = named.view(self.port, self.name, self.rev, path, **form or dict(confirm=1)).html
+        # Starting achievement tracking has only the two hidden fields.
+        body = dict(player=self.name, rev=self.rev, **form)
+        reply = request(self.port, f"/c/{self.name}{path}", body)
+        html = named.scoped(reply, self.name, self.rev + 1).html
         self.rev += 1
         return html
 
@@ -255,7 +260,11 @@ class Player:
         """Reading shows what was learned and leaves every file as it is."""
         with guard(self.save):
             compare(self.read, self.knowledge, self.source, self.report, mobs or range(CREATURES))
-            here = [mob for mob, (_, zone) in enumerate(self.source.creatures) if zone == 2 and self.knowledge.kills(mob)]
+            # A knockout takes the hunter back to town, where there are no opponents.
+            saved = Save(self.save.with_name(f"character-{self.name}.save").read_bytes())
+            location = saved.parts["PR9"][0]
+            require(location in (0, 2), "home or the Deep Forest")
+            here = [mob for mob, (_, zone) in enumerate(self.source.creatures) if zone == location and self.knowledge.kills(mob)]
             links = re.findall(r'/bestiary/(\d+)">Bestiary entry', self.read(HUNT)[1])
             require(list(map(int, links)) == here, "ways from the Hunt page")
 
@@ -353,8 +362,7 @@ def ambushed(app, source, report):
                         knowledge.add(mob, form, won)
                     report["ambushes"] += 1
                 surprise = [(mob, form) for mob, form, won in events if form and not won and not knowledge.rows[mob][1][form]]
-                if surprise:
-                    player.look()
+                player.look()
             if surprise:
                 with player.playing():
                     player.look()
@@ -392,15 +400,22 @@ def library(random, full):
 def group(names, knowledge, **build):
     """The characters of a group whose members know this, and all its files."""
     saves = [scholar(name, k, **build) for name, k in zip(names, knowledge)]
-    record = blank(names) | dict(revision=1)
-    for i, (save, k) in enumerate(zip(saves, knowledge)):
-        if any(k.survived):
-            joined = max(k.survived)
-            save.parts["PR28"] = [joined + 1, joined, 0, 0, 0, 0, 0]
-            record["standings"][i] = [joined + 1, *k.survived, 0]
-            record["revision"] = max(record["revision"], joined + 1)
+    # A shared file without a fight can have no surviving rounds. Build both
+    # histories from the participants so PR28 and the standings agree.
+    fights = []
+    for boss, zone in enumerate((2, 4)):
+        counts = [k.survived[boss] for k in knowledge]
+        rounds = []
+        for turn in range(1, max(counts) + 1):
+            hits = {i: 1 for i, n in enumerate(counts, 1) if n >= turn}
+            rounds.append((max(counts) - turn, hits))
+        if rounds:
+            fights.append(boss_fight(len(fights) + 1, zone, NOW + boss * COOLDOWN, rounds))
+    record = remembered(saves, fights) if fights else blank(names)
+    require([row[1:3] for row in record["standings"]] == [list(k.survived) for k in knowledge], "survived rounds")
     files = {GROUP: party.world(names=names), SHARED: encode(record)}
-    return saves, files | {member_file(i): save.encode() for i, save in enumerate(saves, 1)}
+    files.update({member_file(i): save.encode() for i, save in enumerate(saves, 1)})
+    return saves, files, record["updated"]
 
 
 def shelves(app, source, report):
@@ -408,7 +423,7 @@ def shelves(app, source, report):
     random = Random(49)
     knowledge = [library(random, source.full) for _ in NAMES]
     knowledge[-1].lore = False
-    saves, files = group(NAMES, knowledge, **VETERAN)
+    saves, files, at = group(NAMES, knowledge, **VETERAN)
 
     def visit(live, i, mobs=range(CREATURES)):
         client = live.login(NAMES[i], saves[i].base[0])
@@ -423,7 +438,7 @@ def shelves(app, source, report):
             expect(client.request(path, client.fields(client.rev)), 404, "NOT_FOUND")
         return client, read
 
-    with root(files) as save, clock(NOW):
+    with root(files) as save, clock(at):
         with guard(save), party.server(app, save, ("party",), NAMES) as live:
             for i in range(len(NAMES)):
                 visit(live, i)
@@ -482,7 +497,7 @@ def interrupted(app, source, report):
     """Race a repeated order with another member. Kill between two committed hunts."""
     names = NAMES[:2]
     books = [Knowledge({1: source.full[1], 2: source.full[2]}) for _ in names]
-    saves, files = group(names, books, **VETERAN)
+    saves, files, at = group(names, books, **VETERAN)
     rev, prey = saves[0].base[0], 11
 
     def commit(i, reply):
@@ -498,7 +513,7 @@ def interrupted(app, source, report):
             return status, body.decode()
         compare(read, books[i], source, report, (prey, WOLF))
 
-    with root(files) as save, clock(NOW):
+    with root(files) as save, clock(at):
         with party.server(app, save, ("party",), names) as live:
             clients = [live.login(name, rev) for name in names]
             barrier = Barrier(3, timeout=10)

@@ -14,7 +14,7 @@ from boss_bench import timed
 from boss_restart import RESUME, clock, root
 from compare import ROOT, canonical
 import friend_restart as party
-from friend_restart import NOW, expect, guard, require
+from friend_restart import expect, guard, require
 from journey_bench import checked_binary
 
 SIZES = (2, 8, 32)
@@ -37,10 +37,10 @@ def everything(full):
 
 def measure(app, known, n):
     names = [f"Scholar_{i:02}" for i in range(1, n+1)]
-    saves, files = group(names, [known]*n)
+    saves, files, at = group(names, [known]*n)
     counts = dict.fromkeys(PAGES, REPEATS*n)
     samples = {mode: [] for mode in PAGES}
-    with root(files) as save, guard(save), clock(NOW), party.server(app, save, RESUME, names) as live:
+    with root(files) as save, guard(save), clock(at), party.server(app, save, RESUME, names) as live:
         clients = [live.login(name, saves[0].base[0]) for name in names]
         for _ in range(REPEATS):
             for mode, (path, text, times) in PAGES.items():

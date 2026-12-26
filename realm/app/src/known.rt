@@ -66,6 +66,8 @@ mod tests {
     #[test]
     fn both_maps_keep_victories_and_meetings_apart() {
         let (mut g, _) = hunter("Hazel", NOW);
+        // The journey to Deep Forest can include fights with Forest Rats.
+        g.hunt.as_mut().unwrap().entries[0] = crate::hunt::empty();
         for (mob, form, kills) in [(0, 0, 2), (0, 10, 3), (106, 4, u32::MAX)] {
             let row = if mob < 11 { &mut g.hunt.as_mut().unwrap().entries[mob] } else { &mut g.world.as_mut().unwrap().entries[mob] };
             row.kills[form] = kills;
