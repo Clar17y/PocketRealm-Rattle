@@ -1,0 +1,15 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "health_service",
+    deps = [
+        "//online/policy:online_policy",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "health_service_test",
+    size = "small",
+    crate = ":health_service",
+)

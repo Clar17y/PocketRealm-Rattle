@@ -1,5 +1,7 @@
 # PocketRealm in Rattle
 
+**[Test the online backend](online/README.md)** with the original PostgreSQL schema, Redis login counters, concurrent turn updates and native HTTP health checks. These tests use disposable services and leave local campaigns unchanged.
+
 **[Play the native game](realm/README.md)** · [What runs in Rattle today](realm/PROGRESS.md) · [Measurements and limitations](realm/results/REPORT.md) · [Application source](realm/app/src/main.rt)
 
 **[Play with a friend on one computer](realm/friends/README.md).** Turn a private invitation into [an account with a password](realm/accounts/README.md) and play your own campaign. Find another player, send a request, and see the shared friendship after restarting. [What the isolation tests found](realm/friends/results/REPORT.md). Then [send a friend a letter](realm/mail/README.md) for 25 gold. You can also [compare your ranks](realm/standings/README.md), [fight a world boss together](realm/encounters/README.md), [trade its trophies with Vex](realm/vex/README.md) and [bet at one roulette table](realm/casino/README.md).

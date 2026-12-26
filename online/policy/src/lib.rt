@@ -1,0 +1,92 @@
+//! Pure health and conditional-write decisions for the online adapter.
+
+pub const LIVE: u32 = 0;
+pub const READY: u32 = 1;
+pub const SNAPSHOT: u32 = 2;
+
+pub const OK: u32 = 0;
+pub const SHUTTING_DOWN: u32 = 1;
+pub const ERROR: u32 = 2;
+pub const DEGRADED: u32 = 3;
+
+/// Decide before contacting either dependency.
+#[total]
+pub fn check(route: u32, draining: bool) -> bool
+    requires { route ≤ 2 }
+    ensures live { route ≡ 0 → result ≡ false }
+    ensures ready { route ≡ 1 → (result ≡ true ↔ draining ≡ false) }
+    ensures snapshot { route ≡ 2 → result ≡ true }
+{
+    route == SNAPSHOT || (route == READY && !draining)
+}
+
+/// HTTP status and body code. When checks were skipped, both flags are immaterial.
+#[total]
+pub fn health(route: u32, draining: bool, pg: bool, redis: bool) -> (u32, u32)
+    requires { route ≤ 2 }
+    ensures live { route ≡ 0 → (result.0 ≡ 200) × (result.1 ≡ 0) }
+    ensures shutdown {
+        (route ≡ 1) × (draining ≡ true) → (result.0 ≡ 503) × (result.1 ≡ 1)
+    }
+    ensures ready_ok {
+        (route ≡ 1) × (draining ≡ false) × (pg ≡ true) × (redis ≡ true) →
+        (result.0 ≡ 200) × (result.1 ≡ 0)
+    }
+    ensures ready_pg_down {
+        (route ≡ 1) × (draining ≡ false) × (pg ≡ false) → (result.0 ≡ 503) × (result.1 ≡ 2)
+    }
+    ensures ready_redis_down {
+        (route ≡ 1) × (draining ≡ false) × (redis ≡ false) → (result.0 ≡ 503) × (result.1 ≡ 2)
+    }
+    ensures snapshot { route ≡ 2 → result.0 ≡ 200 }
+    ensures snapshot_ok {
+        (route ≡ 2) × (pg ≡ true) × (redis ≡ true) → result.1 ≡ 0
+    }
+    ensures snapshot_pg_down { (route ≡ 2) × (pg ≡ false) → result.1 ≡ 3 }
+    ensures snapshot_redis_down { (route ≡ 2) × (redis ≡ false) → result.1 ≡ 3 }
+{
+    if route == LIVE {
+        (200, OK)
+    } else if route == READY && draining {
+        (503, SHUTTING_DOWN)
+    } else if pg && redis {
+        (200, OK)
+    } else if route == READY {
+        (503, ERROR)
+    } else {
+        (200, DEGRADED)
+    }
+}
+
+pub const COMMITTED: u32 = 0;
+pub const CONFLICT: u32 = 1;
+pub const UNKNOWN: u32 = 2;
+pub const FAILED: u32 = 3;
+
+pub const SAVED: u32 = 0;
+pub const RETRY: u32 = 1;
+pub const EXHAUSTED: u32 = 2;
+pub const RECONCILE: u32 = 3;
+pub const WRITE_FAILED: u32 = 4;
+
+/// Classify a single observed write result within the three-attempt budget.
+#[total]
+pub fn write_action(attempt: u32, outcome: u32) -> u32
+    requires { 1 ≤ attempt }
+    requires { attempt ≤ 3 }
+    requires { outcome ≤ 3 }
+    ensures exact { result ≡ specs.action attempt outcome }
+    ensures saved { result ≡ 0 ↔ outcome ≡ 0 }
+    ensures retry { result ≡ 1 ↔ (outcome ≡ 1) × (attempt < 3) }
+    ensures reconcile { result ≡ 3 ↔ outcome ≡ 2 }
+{
+    match outcome {
+        COMMITTED => SAVED,
+        CONFLICT => if attempt < 3 { RETRY } else { EXHAUSTED },
+        UNKNOWN => RECONCILE,
+        _ => WRITE_FAILED,
+    }
+}
+
+#[cfg(test)]
+mod tests;

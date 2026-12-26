@@ -1,0 +1,16 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "turn_service",
+    deps = [
+        "//bank:bank",
+        "//online/policy:online_policy",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "turn_service_test",
+    size = "small",
+    crate = ":turn_service",
+)

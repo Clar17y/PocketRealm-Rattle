@@ -1,0 +1,175 @@
+//! Conditional turn-bank transaction coordinator over an injected single-player store.
+#![dialect(Rust)]
+
+pub const TIER_FREE: u32 = 0;
+pub const TIER_CHAMPION: u32 = 1;
+
+pub const OP_SPEND: u32 = 0;
+pub const OP_REFUND: u32 = 1;
+
+pub const MIN_AMOUNT: u32 = 1;
+pub const MAX_AMOUNT: u32 = 95_042;
+pub const MAX_STORED_BALANCE: u64 = 95_041;
+pub const MAX_CARRY: u64 = 99;
+pub const MAX_ELAPSED_MS: u64 = 31_536_000_999;
+pub const MAX_ATTEMPTS: u32 = 3;
+
+/// Fixed per-operation inputs captured once before any storage I/O.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Request {
+    pub tier: u32,
+    pub refund: u32,
+    pub amount: u32,
+    pub now_ms: u64,
+}
+
+/// Stored turn-bank version read from the caller's single-player store.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Snapshot {
+    pub balance: u64,
+    pub carry: u64,
+    pub seen_ms: u64,
+}
+
+/// Projected replacement values for the conditional update.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NextState {
+    pub balance: u64,
+    pub progress: u64,
+    pub now_ms: u64,
+}
+
+/// Storage read outcome for one attempt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadResult {
+    Row(Snapshot),
+    Missing,
+    Failed,
+    Invalid,
+}
+
+/// Storage conditional-write outcome for one attempt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WriteOutcome {
+    Committed,
+    Conflict,
+    Unknown,
+    Failed,
+    Unrecognized,
+}
+
+/// Receipt returned only after the store has confirmed the commit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Receipt {
+    pub previous: u64,
+    pub balance: u64,
+    pub progress: u64,
+    pub reported: u32,
+    pub wait_ms: Option<u64>,
+}
+
+/// Terminal outcome of one turn-bank spend or refund operation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Saved(Receipt),
+    Insufficient,
+    Invalid,
+    Missing,
+    Exhausted,
+    Failed,
+    Reconcile,
+}
+
+/// Caller-injected storage boundary scoped to a single account/player.
+pub trait Store {
+    fn read(&mut self) -> ReadResult;
+    fn compare_and_swap(&mut self, expected: Snapshot, next: NextState) -> WriteOutcome;
+}
+
+/// Execute one spend or refund against an injected single-player store with up to
+/// three conditional-write attempts.
+pub fn execute<S: Store>(req: Request, store: &mut S) -> Outcome {
+    if req.tier > TIER_CHAMPION
+        || req.refund > OP_REFUND
+        || req.amount < MIN_AMOUNT
+        || req.amount > MAX_AMOUNT
+    {
+        return Outcome::Invalid;
+    }
+
+    let Request { tier, refund, amount, now_ms } = req;
+    let mut attempt: u32 = 1;
+    while attempt >= 1 && attempt <= MAX_ATTEMPTS {
+        let snapshot = match store.read() {
+            ReadResult::Row(row) => row,
+            ReadResult::Missing => return Outcome::Missing,
+            ReadResult::Failed => return Outcome::Failed,
+            ReadResult::Invalid => return Outcome::Invalid,
+        };
+
+        if snapshot.balance > MAX_STORED_BALANCE
+            || snapshot.carry > MAX_CARRY
+            || snapshot.seen_ms > now_ms
+        {
+            return Outcome::Invalid;
+        }
+        let elapsed = now_ms - snapshot.seen_ms;
+        if elapsed > MAX_ELAPSED_MS {
+            return Outcome::Invalid;
+        }
+
+        let step = bank::project(
+            tier,
+            refund,
+            amount,
+            1,
+            snapshot.balance,
+            snapshot.carry,
+            elapsed,
+            1,
+        );
+
+        match step.code {
+            0 => {}
+            1 => return Outcome::Invalid,
+            2 => return Outcome::Missing,
+            3 => return Outcome::Insufficient,
+            _ => return Outcome::Failed,
+        }
+
+        let next = NextState {
+            balance: step.balance,
+            progress: step.progress,
+            now_ms,
+        };
+
+        let policy_outcome = match store.compare_and_swap(snapshot, next) {
+            WriteOutcome::Committed => online_policy::COMMITTED,
+            WriteOutcome::Conflict => online_policy::CONFLICT,
+            WriteOutcome::Failed => online_policy::FAILED,
+            WriteOutcome::Unknown | WriteOutcome::Unrecognized => online_policy::UNKNOWN,
+        };
+        let action = online_policy::write_action(attempt, policy_outcome);
+
+        match action {
+            online_policy::SAVED => {
+                return Outcome::Saved(Receipt {
+                    previous: step.previous,
+                    balance: step.balance,
+                    progress: step.progress,
+                    reported: step.reported,
+                    wait_ms: step.wait,
+                });
+            }
+            online_policy::RETRY => attempt += 1,
+            online_policy::EXHAUSTED => return Outcome::Exhausted,
+            online_policy::WRITE_FAILED => return Outcome::Failed,
+            _ => return Outcome::Reconcile,
+        }
+    }
+
+    Outcome::Exhausted
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,145 @@
+//! Test-only interactive TSV adapter for `turn_service::execute`.
+//! Runs one operation per process over stdin/stdout with single-tab delimiters.
+#![dialect(Rust)]
+
+use std::io::{self, BufRead, BufReader, Write};
+use std::process;
+use turn_service::{NextState, Outcome, ReadResult, Request, Snapshot, Store, WriteOutcome};
+
+fn parse_u64(raw: &str) -> Option<u64> {
+    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    raw.parse().ok()
+}
+
+fn parse_u32(raw: &str) -> Option<u32> {
+    u32::try_from(parse_u64(raw)?).ok()
+}
+
+fn read_one_line<R: BufRead>(reader: &mut R) -> Option<String> {
+    let mut buf = String::new();
+    reader.read_line(&mut buf).ok()?;
+    // A partial final line is never a confirmed outcome or permission to retry.
+    if buf.pop()? != '\n' { return None; }
+    Some(buf)
+}
+
+fn parse_run(line: &str) -> Option<Request> {
+    let fields: Vec<&str> = line.split('\t').collect();
+    match fields.as_slice() {
+        ["RUN", tier, refund, amount, now_ms] => Some(Request {
+            tier: parse_u32(tier)?,
+            refund: parse_u32(refund)?,
+            amount: parse_u32(amount)?,
+            now_ms: parse_u64(now_ms)?,
+        }),
+        _ => None,
+    }
+}
+
+fn parse_read_reply(line: &str) -> ReadResult {
+    let fields: Vec<&str> = line.split('\t').collect();
+    match fields.as_slice() {
+        ["MISSING"] => ReadResult::Missing,
+        ["FAILED"] => ReadResult::Failed,
+        ["ROW", balance, carry, seen_ms] => {
+            match (parse_u64(balance), parse_u64(carry), parse_u64(seen_ms)) {
+                (Some(balance), Some(carry), Some(seen_ms)) => {
+                    ReadResult::Row(Snapshot { balance, carry, seen_ms })
+                }
+                _ => ReadResult::Invalid,
+            }
+        }
+        _ => ReadResult::Invalid,
+    }
+}
+
+fn parse_cas_reply(line: &str) -> WriteOutcome {
+    match line {
+        "COMMITTED" => WriteOutcome::Committed,
+        "CONFLICT" => WriteOutcome::Conflict,
+        "FAILED" => WriteOutcome::Failed,
+        "UNKNOWN" => WriteOutcome::Unknown,
+        _ => WriteOutcome::Unrecognized,
+    }
+}
+
+struct StdioStore<R: BufRead, W: Write> {
+    reader: R,
+    writer: W,
+}
+
+impl<R: BufRead, W: Write> Store for StdioStore<R, W> {
+    fn read(&mut self) -> ReadResult {
+        if writeln!(self.writer, "READ").is_err() || self.writer.flush().is_err() {
+            return ReadResult::Failed;
+        }
+        match read_one_line(&mut self.reader) {
+            Some(line) => parse_read_reply(&line),
+            None => ReadResult::Failed,
+        }
+    }
+
+    fn compare_and_swap(&mut self, expected: Snapshot, next: NextState) -> WriteOutcome {
+        if writeln!(
+            self.writer,
+            "CAS\t{}\t{}\t{}\t{}\t{}\t{}",
+            expected.balance,
+            expected.carry,
+            expected.seen_ms,
+            next.balance,
+            next.progress,
+            next.now_ms
+        )
+        .is_err()
+            || self.writer.flush().is_err()
+        {
+            return WriteOutcome::Unrecognized;
+        }
+        match read_one_line(&mut self.reader) {
+            Some(line) => parse_cas_reply(&line),
+            None => WriteOutcome::Unrecognized,
+        }
+    }
+}
+
+fn write_done<W: Write>(writer: &mut W, outcome: Outcome) -> io::Result<()> {
+    match outcome {
+        Outcome::Saved(receipt) => match receipt.wait_ms {
+            Some(ms) => writeln!(
+                writer,
+                "DONE\tsaved\t{}\t{}\t{}\t{}\t{}",
+                receipt.previous, receipt.balance, receipt.progress, receipt.reported, ms
+            )?,
+            None => writeln!(
+                writer,
+                "DONE\tsaved\t{}\t{}\t{}\t{}\tnull",
+                receipt.previous, receipt.balance, receipt.progress, receipt.reported
+            )?,
+        },
+        Outcome::Insufficient => writeln!(writer, "DONE\tinsufficient")?,
+        Outcome::Invalid => writeln!(writer, "DONE\tinvalid")?,
+        Outcome::Missing => writeln!(writer, "DONE\tmissing")?,
+        Outcome::Exhausted => writeln!(writer, "DONE\texhausted")?,
+        Outcome::Failed => writeln!(writer, "DONE\tfailed")?,
+        Outcome::Reconcile => writeln!(writer, "DONE\treconcile")?,
+    }
+    writer.flush()
+}
+
+fn main() {
+    let mut store = StdioStore {
+        reader: BufReader::new(io::stdin()),
+        writer: io::stdout(),
+    };
+
+    let outcome = match read_one_line(&mut store.reader).and_then(|line| parse_run(&line)) {
+        Some(req) => turn_service::execute(req, &mut store),
+        None => Outcome::Invalid,
+    };
+
+    if write_done(&mut store.writer, outcome).is_err() {
+        process::exit(1);
+    }
+}
