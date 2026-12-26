@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { gzipSync, gunzipSync } from 'node:zlib'
 import { PrismaClient } from '@prisma/client'
+import { isLocalLab } from './target.mjs'
 
 export const root = new URL('./recordings/', import.meta.url)
 export const save = (name, data) => {
@@ -12,7 +13,7 @@ export const save = (name, data) => {
 }
 export const load = name => {
   const buffer = readFileSync(new URL(name, root))
-  return parse(name.endsWith('.gz') ? gunzipSync(buffer) : buffer)
+  return parse((name.endsWith('.gz') ? gunzipSync(buffer) : buffer).toString('utf8'))
 }
 // JSON number handling must not silently round bigint columns.
 export function parse(text) {
@@ -35,7 +36,10 @@ WHERE n.nspname='public' AND c.relkind='r' AND c.relname <> '_prisma_migrations'
 GROUP BY c.relname ORDER BY c.relname`
 
 export async function database(url, external = false) {
-  const db = new PrismaClient({ datasourceUrl: url })
+  // Allow for the lock holder, four bank writers and a separate activity query.
+  const observer = new URL(url)
+  observer.searchParams.set('connection_limit', '10')
+  const db = new PrismaClient({ datasourceUrl: observer.href })
   if (external) {
     const [row] = await db.$queryRawUnsafe('SELECT current_database()::text AS name')
     assert.equal(row.name, 'pocketrealm_parity', 'refusing a different database')
@@ -137,7 +141,7 @@ export async function database(url, external = false) {
     }
   }
   async function reset(world) {
-    if (process.env.CLOCK_BASE64 && url === 'postgresql://postgres@127.0.0.1:5432/pocketrealm_parity') {
+    if (isLocalLab(url)) {
       // Private lab only. Recreate the same physical scan order per suite so
       // unrelated earlier scenarios or autovacuum cannot reorder tied rows.
       const names = tables.map(t => 'public.' + quoted(t.name)).join(',')
@@ -152,6 +156,11 @@ export async function database(url, external = false) {
     }
   }
   return { db, snapshot, apply, reset, tables, fixture }
+}
+
+export function rowKey(tables, { table, before, after }) {
+  const { keys } = tables.find(t => t.name === table)
+  return Object.fromEntries(keys.map(k => [k, (before ?? after)[k]]))
 }
 
 export function applyRows(state, tables, rows = []) {

@@ -79,7 +79,11 @@ export async function headerChecks() {
     ['Date', 'ignored'], ['Set-Cookie', 'a=1'], ['Set-Cookie', 'b=2']])
   const headers = selectedHeaders(wire)
   assert.deepEqual(headers, { 'access-control-allow-origin': '*', 'x-ratelimit-remaining': '1',
-    'set-cookie': ['a=1', 'b=2'] })
+    'set-cookie': ['a=1', 'b=2'], etag: 'absent' })
+  const security = new Headers({ 'X-Frame-Options': 'SAMEORIGIN', ETag: 'W/"123"' })
+  assert.deepEqual(selectedHeaders(security), { 'x-frame-options': 'SAMEORIGIN', etag: 'weak' })
+  security.set('etag', '"456"')
+  assert.equal(selectedHeaders(security).etag, 'strong')
   const step = { name: 'cors', requests: [{}], responses: [{ status: 200, headers }], rows: [], messages: {} }
   wire.delete('access-control-allow-origin')
   const actual = { responses: [{ status: 200, headers: selectedHeaders(wire) }], rows: [], messages: {} }

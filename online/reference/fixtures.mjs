@@ -34,6 +34,9 @@ export async function seedWorld(store) {
   save('world.json.gz', await store.snapshot())
 }
 
+// Match the early-level scale and the level-one exception in xpForLevel.
+export const levelXp = level => BigInt(level <= 1 ? 0 : Math.min(100, 10 * level) * level ** 2)
+
 export async function registerFixtures(store) {
   const before = load('world.json.gz')
   await store.apply(delta(await store.snapshot(), before))
@@ -51,9 +54,9 @@ export async function registerFixtures(store) {
       const player = await store.db.player.update({
         where: { id },
         data: {
-          characterLevel: 20, gold: 20000, tutorialStep: -1,
+          characterLevel: 20, characterXp: levelXp(20), gold: 20000, tutorialStep: -1,
           turnBank: { update: { currentTurns: 10000 } },
-          skills: { updateMany: { where: {}, data: { level: 20 } } },
+          skills: { updateMany: { where: {}, data: { level: 20, xp: levelXp(20) } } },
           account: { update: { role, emailVerified: true } },
         },
         select: { id: true, username: true, accountId: true, currentZoneId: true, homeTownId: true },
@@ -112,4 +115,91 @@ export async function prepare(store, suite) {
   }
   await store.apply(setup)
   return users
+}
+
+export async function createSyntheticAccounts(db, prefix, count) {
+  const accounts = []
+  for (let i = 0; i < count; i++) {
+    accounts.push(await db.account.create({
+      data: { email: `${prefix}-${i}@parity.local`, passwordHash: 'synthetic-parity-hash', emailVerified: true },
+      select: { id: true },
+    }))
+  }
+  return accounts
+}
+
+export async function cleanupSyntheticAccounts(db, accounts) {
+  if (accounts.length) await db.account.deleteMany({ where: { id: { in: accounts.map(a => a.id) } } })
+}
+
+export function stateFixtures(db) {
+  const player = ({ id }, data) => db.player.update({ where: { id }, data })
+  const guild = (id, data) => db.guild.update({ where: { id }, data })
+  return {
+    setTurns: ({ id }, currentTurns, extra = {}) =>
+      db.turnBank.update({ where: { playerId: id }, data: { currentTurns, ...extra } }),
+    setLevel: (user, characterLevel) => player(user, { characterLevel, characterXp: levelXp(characterLevel) }),
+    setZone: (user, currentZoneId) => player(user, { currentZoneId }),
+    setRecovering: (user, isRecovering) => player(user, { isRecovering }),
+    setGold: (user, gold) => player(user, { gold }),
+    setGuildTreasury: (id, treasuryTurns) => guild(id, { treasuryTurns }),
+    setGuildLevel: (id, level) => guild(id, { level }),
+  }
+}
+
+export function itemFixtures(db, filter = {}) {
+  const findTemplate = name => db.itemTemplate.findFirstOrThrow({ where: { name, ...filter } })
+  async function findRecipeByResult(name) {
+    const template = await findTemplate(name)
+    return db.craftingRecipe.findFirstOrThrow({ where: { resultTemplateId: template.id } })
+  }
+  const giveItem = (ownerId, templateId, data = {}) =>
+    db.item.create({ data: { ownerId, templateId, rarity: 'common', quantity: 1, ...data } })
+  return { findTemplate, findRecipeByResult, giveItem }
+}
+
+export function findShopItem(list, key) {
+  const item = list.items.find(i => i.key === key)
+  if (!item) throw Error('Missing shop item ' + key)
+  return item
+}
+
+export function contractWeek(now) {
+  const weekStartedAt = new Date(now)
+  weekStartedAt.setUTCHours(0, 0, 0, 0)
+  weekStartedAt.setUTCDate(weekStartedAt.getUTCDate() - (weekStartedAt.getUTCDay() + 6) % 7)
+  return { weekStartedAt, expiresAt: new Date(weekStartedAt.getTime() + 7 * 86400000) }
+}
+
+// Use the original generator only while recording. Replay loads the resulting rooms.
+export async function tierOneRooms(db) {
+  const { default: engine } = await import('@pocketrealm/game-engine')
+  const { default: shared } = await import('@pocketrealm/shared/constants/expeditionDefinitions')
+  const theme = shared.EXPEDITION_THEMES.find(t => t.tier === 1)
+  const templates = await db.mobTemplate.findMany({ where: { isExpeditionMob: true, seasonId: null } })
+  const mobs = [...theme.trash, ...theme.elites, theme.miniBoss, ...theme.miniBossAdds,
+    theme.casterAdd, theme.finalBoss.mob, theme.regularAdd]
+  const ids = new Map(mobs.map(m => [m.key, templates.find(t => t.name === m.name)?.id]))
+  const roomDefinitions = engine.generateExpeditionRooms(0, theme, () => 0.5, ids)
+  assert.ok(roomDefinitions.length && roomDefinitions.every(room => room.mobs.every(mob => mob.mobTemplateId)))
+  return { tier: 1, themeId: theme.id, currentRoom: 0, totalRooms: roomDefinitions.length, roomDefinitions }
+}
+
+export async function lockInExpedition(db, playerId, name, tag) {
+  const guild = await db.guild.create({ data: {
+    name, tag, leaderId: playerId, members: { create: { playerId, role: 'leader' } },
+  } })
+  await db.guildExpedition.create({ data: {
+    guildId: guild.id, launchedBy: playerId, status: 'in_progress', ...await tierOneRooms(db),
+    members: { create: {
+      playerId, currentHp: 100, currentStamina: 100, currentMana: 50,
+      maxHp: 100, maxStamina: 100, maxMana: 50,
+    } },
+  } })
+  return guild
+}
+
+export async function createCopperNode(db, zoneId, playerId, remainingCapacity) {
+  const copper = await db.resourceNode.findFirstOrThrow({ where: { zoneId, resourceType: 'Copper Ore' } })
+  return db.playerResourceNode.create({ data: { playerId, resourceNodeId: copper.id, remainingCapacity } })
 }

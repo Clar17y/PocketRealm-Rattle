@@ -2,6 +2,10 @@ import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { setTimeout as wait } from 'node:timers/promises'
 
+export function isLocalLab(url) {
+  return url === 'postgresql://postgres@127.0.0.1:5432/pocketrealm_parity' && !!process.env.CLOCK_BASE64
+}
+
 export function checkDatabase(url) {
   const parsed = new URL(url)
   if (!/^postgres(ql)?:$/.test(parsed.protocol) || !parsed.hostname ||

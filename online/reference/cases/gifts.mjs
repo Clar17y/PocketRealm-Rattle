@@ -1,28 +1,7 @@
+import { cleanupSyntheticAccounts, createSyntheticAccounts } from '../fixtures.mjs'
+
 export default async function ({ db, users, call, race, now }) {
   const { a, b, c } = users;
-
-  async function createSyntheticAccounts(prefix, count) {
-    const accounts = [];
-    for (let i = 0; i < count; i += 1) {
-      const account = await db.account.create({
-        data: {
-          email: `${prefix}-${i}@parity.local`,
-          passwordHash: 'synthetic-parity-hash',
-          emailVerified: true,
-        },
-        select: { id: true },
-      });
-      accounts.push(account);
-    }
-    return accounts;
-  }
-
-  async function cleanupSyntheticAccounts(accounts) {
-    if (accounts.length === 0) return;
-    await db.account.deleteMany({
-      where: { id: { in: accounts.map((acc) => acc.id) } },
-    });
-  }
 
   // Extra gift fields probe the original text-only endpoint. Check the sender,
   // recipient and inventories as well as the postage and the actual mail rows.
@@ -82,7 +61,7 @@ export default async function ({ db, users, call, race, now }) {
     throw new Error('Expected friendshipId from POST /friends/request');
   }
 
-  const capAccounts = await createSyntheticAccounts('gifts-cap', 50);
+  const capAccounts = await createSyntheticAccounts(db, 'gifts-cap', 50);
   try {
     // Receiver (b) at MAX_FRIENDS (50)
     await db.friendship.createMany({
@@ -110,7 +89,7 @@ export default async function ({ db, users, call, race, now }) {
     });
     await call('gifts-accept-target-max-friends-refusal', 'b', `POST /friends/requests/${friendshipId}/accept`);
   } finally {
-    await cleanupSyntheticAccounts(capAccounts);
+    await cleanupSyntheticAccounts(db, capAccounts);
     await db.friendship.deleteMany({ where: { id: friendshipId } });
   }
 }

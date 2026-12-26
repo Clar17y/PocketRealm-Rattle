@@ -32,6 +32,7 @@ export default async function ({ db, call, users, cache, now, missing, emit }) {
   await call('bet-during-result', 'a', endpoint, bet)
   await call('results', 'a', 'GET /casino/roulette/history')
 
+  // Malformed loot entry to exercise rollback and restoration.
   const sessionId = '80000000-0000-4000-8000-000000000001'
   cache('pending_loot:' + a.id + ':' + sessionId, [{}])
   await call('bad-loot', 'a', 'POST /inventory/loot/claim', { sessionId, selectedIndices: [0] })

@@ -8,23 +8,22 @@ season and 503 for an unavailable one. The ten rate-limit windows include the la
 allowed request and the first 429. Counts overlap. Run `python -m online.reference.report --check`
 to verify route coverage and each guard against the recordings.
 
-## Keeping the previous observations
+## Competing writes
 
-All 1,806 distinct combinations of suite, route template, status and error code from
-the previous 46 suites are still present. The comparison groups generated ticket
-numbers under the same support route, just as it groups UUIDs. The extra four
-successful exploration requests under bank contention add one combination.
+The [simultaneous requests](COVERAGE.md#simultaneous-requests) include two
+successful guild upgrades against the same treasury. In a separate race, Crafting
+Fortune returned `INSUFFICIENT_TREASURY` and the admin grant succeeded.
+The duplicate activation in `membership` returned `UPGRADE_ALREADY_ACTIVE`.
+See [concurrency findings](FINDINGS.md#concurrency)
+for the resulting balances and the cost of resolving a room twice.
 
-| Recording | Attempts that missed a required refusal | Retained result |
-| --- | --- | --- |
-| `guild` | 1 of 2 runs. The first upgrade raced ahead of the admin grant and saw insufficient funds. | The second run reached `UPGRADE_ALREADY_ACTIVE`. |
-| `recovery` | 1 of 2 runs. The first pair of room resolutions both succeeded. | One 200 and one 500 `INTERNAL_ERROR`. |
-| `versions` | The first two runs missed 10 and 7 of the 26 conflicts. | With retries recorded, 25 operations hit the conflict immediately. Exploration succeeded four times before returning 409 `TURN_STATE_CHANGED`. |
-| Other races, including `rooms`, `spar` and the missing-bank control | No missing refusals on the first run. | In `rooms` the missing site's 409 came on the second round instead of the first. |
-
-These counts describe recording attempts. A replay can still complete an operation
-that the recorded server refused. The comparator reports that difference together
-with its effects on later steps.
+The [turn-bank probes](README.md#concurrent-state-changes) reached 409
+`TURN_STATE_CHANGED` for all 26 operations in `versions`. Five operations succeeded once
+before the conflict. These were melee combat, batch salvage, expedition recovery,
+a project contribution and an item repair. The same 26 operations
+returned 404 `NOT_FOUND` in `versions-missing`. The conflict also appears in
+`spar/contended-spar` and `rooms/concurrent-round-3`. Check the
+[full replay](verification/README.md) for other outcomes.
 
 ## Source checklist
 
@@ -46,18 +45,19 @@ cannot resolve every dynamic call or computed error. For example, the real 503
 | Background catch-up | 10 | Boss and world-event catch-up is reachable through boss reads, the event list, login and refresh. A turn conflict or insufficient balance deep in that path was not observed as a refusal of those five requests. Check the awaited, caught and fire-and-forget paths individually. |
 | Static definitions, internal failures and payments | 7 | Two forge item checks depend on validated types and constrained rarities. The bonus roll checks an empty pool before rolling. A manual session serialization exception is distinct from Redis read failure on two routes. The allowed launch tiers have themes. The purchase-owner mismatch belongs to the excluded Stripe flow. |
 
-For a route-by-route list, run the two commands below after building the reference image.
-The JSON includes source files and line numbers. These checks are advisory. They do not create
-synthetic HTTP responses or turn an unobserved branch into a passing test.
+After building the reference image, run these commands from the repository root.
+The first regenerates the checklist with source files and line numbers. The second
+lists unobserved candidates by route.
 
 ```sh
-python -B -m online.reference.lab audit > refusal-candidates.json
-python -B -m online.reference.report --gaps refusal-candidates.json
+python -B -m online.reference.lab audit > online/reference/refusal-candidates.json
+python -B -m online.reference.report --gaps online/reference/refusal-candidates.json
 ```
+
+## Route boundaries
 
 The two specialization routes that fail after committing are documented in [findings](FINDINGS.md).
 Named routes here refer to mounted Express handlers. Implicit HEAD and CORS preflight handling
 are outside the JSON route count. There are also explicit malformed JSON, size and origin probes.
 An unknown origin gets 500 without CORS headers. The website's own origin is named in
-`access-control-allow-origin`, with credentials allowed. The comparison stops at the
-final suite check and skips Redis contents and key lifetimes.
+`access-control-allow-origin`, with credentials allowed. See the [observation limits](README.md#observation-limits).

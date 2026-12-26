@@ -1,3 +1,5 @@
+import { lockInExpedition, stateFixtures } from '../fixtures.mjs'
+
 export default async function ({ db, users, missing, now, call }) {
   const { a, b, c } = users
   const zoneId = a.currentZoneId
@@ -42,23 +44,16 @@ export default async function ({ db, users, missing, now, call }) {
   await travel('heavy', town, 'b')
   await explore('heavy-explore', {}, 'b')
 
-  const guild = await db.guild.create({ data: { name: 'Voyagers', tag: 'VOY', leaderId: c.id } })
-  const expedition = await db.guildExpedition.create({ data: {
-    guildId: guild.id, tier: 1, status: 'in_progress', totalRooms: 1, roomDefinitions: [], launchedBy: c.id,
-  } })
-  await db.guildExpeditionMember.create({ data: {
-    expeditionId: expedition.id, playerId: c.id, currentHp: 100, currentStamina: 100, currentMana: 50,
-    maxHp: 100, maxStamina: 100, maxMana: 50,
-  } })
+  await lockInExpedition(db, c.id, 'Voyagers', 'VOY')
   await travel('away', town, 'c')
   await explore('away-explore', {}, 'c')
 
-  const bank = currentTurns => db.turnBank.update({ where: { playerId: a.id }, data: { currentTurns } })
+  const { setTurns } = stateFixtures(db)
   await update({ lastTravelledFromZoneId: null })
-  await bank(0)
+  await setTurns(a, 0)
   await travel('no-turns')
   await explore('no-turns-explore')
-  await bank(10000)
+  await setTurns(a, 10000)
   await travel('wild-travel')
   await update({ lastTravelledFromZoneId: null })
   await travel('town-departure', zoneId)

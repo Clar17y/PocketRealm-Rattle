@@ -22,7 +22,7 @@ const sources = {
 
 export default context => withTurnBank(context, 'competing')
 
-export async function withTurnBank({ store, users, call }, mode) {
+export async function withTurnBank({ store, users, call, refuse }, mode) {
   const base = await store.snapshot()
   for (const [suite, cases] of Object.entries(sources)) {
     const { steps } = load(suite + '.json.gz')
@@ -46,7 +46,9 @@ export async function withTurnBank({ store, users, call }, mode) {
           await store.apply(delta(await store.snapshot(), target))
           if (mode === 'missing') await store.db.turnBank.delete({ where: { playerId: actor } })
           const name = attempt === 1 ? label : label + '-retry-' + attempt
-          const result = await call(name, who, route, body, { contend: mode === 'competing' })
+          const result = mode === 'missing'
+            ? await refuse(404, 'NOT_FOUND', name, who, route, body)
+            : await call(name, who, route, body, { contend: true })
           if (mode === 'missing' || result?.error?.code === 'TURN_STATE_CHANGED') break
           if (result?.error || attempt === 12) throw Error('Missing turn conflict for ' + name)
         }

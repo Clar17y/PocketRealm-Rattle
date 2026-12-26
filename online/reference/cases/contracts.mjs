@@ -1,18 +1,17 @@
+import { contractWeek, itemFixtures, levelXp } from '../fixtures.mjs'
+
 export default async function ({ db, users, call, now }) {
   const { a, b, c } = users
   const zoneId = a.currentZoneId
-  // Keep the defender's level through mining and exploration XP grants.
-  await db.player.update({ where: { id: a.id }, data: { characterXp: 40000n } })
-  const weekStartedAt = new Date(now)
-  weekStartedAt.setUTCHours(0, 0, 0, 0)
-  weekStartedAt.setUTCDate(weekStartedAt.getUTCDate() - (weekStartedAt.getUTCDay() + 6) % 7)
+  const week = contractWeek(now)
+  // Synthetic targets and rewards let two short actions complete one contract.
   const keys = ['kill_count', 'kill_family', 'boss_rounds', 'craft_items', 'craft_rare',
     'gather_actions', 'exploration_turns', 'pvp_wins']
   const { id: guildId } = await db.guild.create({ data: {
     name: 'Wayfarers', tag: 'WAYS', leaderId: a.id, taxRate: 0,
     members: { create: [{ playerId: a.id, role: 'leader' }, { playerId: b.id }] },
     contracts: { create: keys.map(contractKey => ({
-      contractKey, weekStartedAt, expiresAt: new Date(weekStartedAt.getTime() + 7 * 86400000),
+      contractKey, ...week,
       targetValue: contractKey === 'gather_actions' ? 2 : 1000,
       rewardGuildXp: 50, rewardTreasuryTurns: 125, rewardRenown: 7,
     })) },
@@ -58,10 +57,9 @@ export default async function ({ db, users, call, now }) {
   await call('defend-arena', 'c', 'POST /pvp/challenge', { targetId: a.id })
 
   await db.player.update({ where: { id: a.id }, data: { currentZoneId: a.homeTownId } })
-  const sword = await db.itemTemplate.findFirstOrThrow({ where: { name: 'Wooden Sword' } })
-  const recipe = await db.craftingRecipe.findFirstOrThrow({ where: { resultTemplateId: sword.id } })
+  const recipe = await itemFixtures(db).findRecipeByResult('Wooden Sword')
   await db.playerSkill.update({ where: { playerId_skillType: { playerId: a.id, skillType: recipe.skillType } },
-    data: { level: 50, xp: 250000n } })
+    data: { level: 50, xp: levelXp(50) } })
   await db.item.create({ data: { ownerId: a.id, templateId: recipe.materials[0].templateId, quantity: 1440 } })
   for (let i = 1; i <= 40; i++) {
     const result = await call('craft-for-rarity-' + i, 'a', 'POST /crafting/craft', { recipeId: recipe.id, quantity: 12 })

@@ -1,21 +1,9 @@
+import { stateFixtures } from '../fixtures.mjs'
+
 export default async function ({ db, users, call, race, now, missing }) {
   const { a, b, c, d } = users;
 
-  async function setTurns(player, currentTurns) {
-    await db.turnBank.update({ where: { playerId: player.id }, data: { currentTurns } });
-  }
-
-  async function setLevel(player, characterLevel) {
-    await db.player.update({ where: { id: player.id }, data: { characterLevel } });
-  }
-
-  async function setGuildTreasury(guildId, treasuryTurns) {
-    await db.guild.update({ where: { id: guildId }, data: { treasuryTurns } });
-  }
-
-  async function setGuildLevel(guildId, level) {
-    await db.guild.update({ where: { id: guildId }, data: { level } });
-  }
+  const { setTurns, setLevel, setGuildTreasury, setGuildLevel } = stateFixtures(db)
 
   // ── 1. Guild creation, search, get ───────────────────────────────────────
 
@@ -205,12 +193,19 @@ export default async function ({ db, users, call, race, now, missing }) {
     tier: 1,
   });
 
-  // Race admin treasury grant (5000) vs upgrade activation (cost 5000, starting from 3000)
+  // The grant brings the treasury to the exact cost of Crafting Fortune.
   await setGuildTreasury(guildId, 3000);
-  await race('guild-admin-treasury-vs-upgrade-race', [
+  const [grant, upgrade] = await race('guild-admin-treasury-vs-upgrade-race', [
     ['d', 'POST /admin/guild/treasury', { amount: 5000 }],
-    ['a', `POST /guild/${guildId}/upgrades/activate`, { upgradeKey: 'gathering_yield', tier: 1 }],
+    ['a', `POST /guild/${guildId}/upgrades/activate`, { upgradeKey: 'crafting_fortune', tier: 1 }],
   ]);
+  const activated = upgrade?.upgradeKey === 'crafting_fortune'
+  if (!grant?.success || grant.treasuryTurns !== 8000 ||
+      (!activated && upgrade?.error?.code !== 'INSUFFICIENT_TREASURY'))
+    throw Error('Unexpected replies to the treasury grant and upgrade')
+  const saved = await db.guild.findUniqueOrThrow({ where: { id: guildId } })
+  if (saved.treasuryTurns !== (activated ? 0 : 8000))
+    throw Error('Treasury does not match the grant and upgrade replies')
 
   // ── 6. Contracts ─────────────────────────────────────────────────────────
 

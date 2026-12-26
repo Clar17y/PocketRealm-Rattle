@@ -8,6 +8,7 @@ export default async function ({ db, users, call, now, missing }) {
     where: { id: a.accountId },
     data: { isPremium: true, premiumExpiresAt: new Date(now.getTime() + 30 * 86400_000) },
   })
+  await db.playerAchievement.create({ data: { playerId: a.id, achievementId: 'combat_kills_500', unlockedAt: now } })
   await db.player.update({
     where: { id: a.id },
     data: { activeTitle: 'combat_kills_500' },
@@ -120,25 +121,10 @@ export default async function ({ db, users, call, now, missing }) {
 
   // --- Buffs ---
   await call('buffs-empty', 'a', 'GET /player/buffs')
-  let buffShopItem = await db.shopItem.findFirst({
+  const buffShopItem = await db.shopItem.findFirstOrThrow({
     where: { buffType: { not: null } },
     select: { id: true, buffType: true, buffValue: true, buffUses: true },
   })
-  if (!buffShopItem) {
-    buffShopItem = await db.shopItem.create({
-      data: {
-        key: 'test_combat_power_scroll',
-        name: 'Combat Power Scroll',
-        description: 'Boosts combat damage for testing.',
-        cost: 100,
-        category: 'buff',
-        buffType: 'combat_damage',
-        buffValue: 0.15,
-        buffUses: 5,
-      },
-      select: { id: true, buffType: true, buffValue: true, buffUses: true },
-    })
-  }
   await db.playerBuff.upsert({
     where: { playerId_buffType: { playerId: a.id, buffType: buffShopItem.buffType } },
     update: { remainingUses: buffShopItem.buffUses ?? 3, bonusValue: buffShopItem.buffValue ?? 0.15 },
@@ -164,7 +150,7 @@ export default async function ({ db, users, call, now, missing }) {
   await call('skillpoints-allocate-t2', 'a', 'POST /skillpoints/allocate', { nodeId: 'melee_cleave' })
   await call('skillpoints-skill-gate-not-met', 'a', 'POST /skillpoints/allocate', { nodeId: 'melee_devastating_blow' })
 
-  await db.playerSkill.updateMany({ where: { playerId: c.id }, data: { level: 1 } })
+  await db.playerSkill.updateMany({ where: { playerId: c.id }, data: { level: 1, xp: 0n } })
   await call('skillpoints-spend-all-c', 'c', 'POST /skillpoints/allocate', { nodeId: 'melee_power_strike' })
   await call('skillpoints-insufficient-c', 'c', 'POST /skillpoints/allocate', { nodeId: 'melee_rending_slash' })
 

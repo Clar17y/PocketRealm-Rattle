@@ -9,9 +9,6 @@ The game clock was frozen at 2026-06-17 12:00 UTC. These timings used the earlie
 xorshift32 stream per request. The functional recordings now use the Rattle generator
 in [`determinism.cjs`](../determinism.cjs). The timing samples have not been rerun.
 
-The author observed PostgreSQL 16.16 and Redis 7.4.12 and found compiler jobs idle
-at level boundaries and at five-second checks. The files contain no record of these observations.
-
 ## Workload
 
 Every actor has a separate registered-account fixture, signed JWT, IP and turn bank.
@@ -94,14 +91,14 @@ The columns show p95 in milliseconds at each player count, including failed requ
 | `POST /api/v1/combat/start` | 141.46 | 496.78 | 3,802.16 | 36,923.13 |
 
 One exploration request at 100 players and one at 1,000 players returned 500.
-The author saw a write conflict or deadlock in both server logs. Those logs were not saved.
+The server logs were not saved, so the samples cannot establish the cause.
 No requests hit the 180-second deadline.
 The profiles were run separately. Differences between them also include run-to-run variation.
 
 ## Earlier 20-second deadline
 
 The [initial run](20s) used an earlier version of `bench.mjs` with the same HTTP sequence.
-The author reports a 20-second client deadline. Those files lack the `timeoutMs` field.
+Those files lack the `timeoutMs` field, so the configured deadline cannot be verified from them.
 At 1,000 players the client timed out 5,915 times. There were also nine HTTP 500 responses,
 five fetch errors, two `ALREADY_IN_ZONE` and four `WRONG_ZONE` replies. A timed-out action
 may still complete on the server. The following request may therefore observe a different
@@ -130,7 +127,7 @@ python -B -m online.reference.timings online/reference/measurements/20s
 
 Run the same client against a fresh test deployment. For a like-for-like comparison, use the
 same hardware, CPU allocation, locality, clock, random stream, worker configuration and
-fixture settings. The candidate needs its own empty migrated database and dedicated Redis.
+fixture settings. Follow the [external deployment requirements](../README.md#use-an-external-deployment).
 The original starts from its compiled entry point for each trial. An external process remains
 running. Restarting it and testing one level at a time reduces carry-over between levels.
 
