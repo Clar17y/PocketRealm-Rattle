@@ -1,5 +1,7 @@
 # PocketRealm in Rattle
 
+**[The original's online behaviour, recorded](online/README.md).** Compare answers, live messages and changed rows across 238 routes on the original PostgreSQL tables, and speed on a play sequence of 12 requests across 10 routes.
+
 **[Play the native game](realm/README.md)** · [What runs in Rattle today](realm/PROGRESS.md) · [Measurements and limitations](realm/results/REPORT.md) · [Application source](realm/app/src/main.rt)
 
 **[Play with a friend on one computer](realm/friends/README.md).** Turn a private invitation into [an account with a password](realm/accounts/README.md) and play your own campaign. Find another player, send a request, and see the shared friendship after restarting. [What the isolation tests found](realm/friends/results/REPORT.md). Then [send a friend a letter](realm/mail/README.md) for 25 gold. You can also [compare your ranks](realm/standings/README.md), [fight a world boss together](realm/encounters/README.md), [trade its trophies with Vex](realm/vex/README.md) and [bet at one roulette table](realm/casino/README.md). From level 10 you can [attack each other in the Arena](realm/pvp/README.md), even while your opponent is away.

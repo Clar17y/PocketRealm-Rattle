@@ -1,0 +1,1047 @@
+{
+  "included": [
+    "DELETE /api/v1/friends/:id",
+    "DELETE /api/v1/friends/block/:id",
+    "DELETE /api/v1/friends/mail/:id",
+    "DELETE /api/v1/guild/:id",
+    "DELETE /api/v1/inventory/:id",
+    "DELETE /api/v1/templates/:id",
+    "GET /api/v1/achievements",
+    "GET /api/v1/achievements/title",
+    "GET /api/v1/achievements/unclaimed-count",
+    "GET /api/v1/admin/analytics/balance",
+    "GET /api/v1/admin/analytics/latency",
+    "GET /api/v1/admin/analytics/latency/actions",
+    "GET /api/v1/admin/events/active",
+    "GET /api/v1/admin/events/templates",
+    "GET /api/v1/admin/items/templates",
+    "GET /api/v1/admin/mob-families",
+    "GET /api/v1/admin/mobs",
+    "GET /api/v1/admin/resource-nodes",
+    "GET /api/v1/admin/scheduler-status",
+    "GET /api/v1/admin/seasons",
+    "GET /api/v1/admin/zones",
+    "GET /api/v1/auth/characters",
+    "GET /api/v1/auth/season-archives",
+    "GET /api/v1/bestiary",
+    "GET /api/v1/bestiary/bosses",
+    "GET /api/v1/bestiary/expeditions",
+    "GET /api/v1/boss/:id",
+    "GET /api/v1/boss/:id/round/:num",
+    "GET /api/v1/boss/active",
+    "GET /api/v1/boss/history",
+    "GET /api/v1/casino/roulette/history",
+    "GET /api/v1/casino/roulette/round",
+    "GET /api/v1/casino/roulette/stats",
+    "GET /api/v1/chat/activity/npc-reaction",
+    "GET /api/v1/chat/history",
+    "GET /api/v1/combat/logs",
+    "GET /api/v1/combat/logs/:id",
+    "GET /api/v1/combat/logs/:id/fights",
+    "GET /api/v1/combat/sites",
+    "GET /api/v1/crafting/recipes",
+    "GET /api/v1/events",
+    "GET /api/v1/events/:id",
+    "GET /api/v1/events/zone/:zoneId",
+    "GET /api/v1/expedition/:id",
+    "GET /api/v1/expedition/active",
+    "GET /api/v1/expedition/cooldowns",
+    "GET /api/v1/expedition/history",
+    "GET /api/v1/expedition/shop",
+    "GET /api/v1/exploration/estimate",
+    "GET /api/v1/friends",
+    "GET /api/v1/friends/:id/profile",
+    "GET /api/v1/friends/block",
+    "GET /api/v1/friends/mail/:id",
+    "GET /api/v1/friends/mail/inbox",
+    "GET /api/v1/friends/mail/sent",
+    "GET /api/v1/friends/mail/unread-count",
+    "GET /api/v1/friends/requests/incoming",
+    "GET /api/v1/friends/requests/outgoing",
+    "GET /api/v1/game/bootstrap",
+    "GET /api/v1/gathering/nodes",
+    "GET /api/v1/guild",
+    "GET /api/v1/guild/:id",
+    "GET /api/v1/guild/:id/contracts",
+    "GET /api/v1/guild/:id/log",
+    "GET /api/v1/guild/:id/projects",
+    "GET /api/v1/guild/:id/requests",
+    "GET /api/v1/guild/:id/specialization",
+    "GET /api/v1/guild/:id/upgrades",
+    "GET /api/v1/guild/search",
+    "GET /api/v1/hp",
+    "GET /api/v1/hp/rest/estimate",
+    "GET /api/v1/inventory",
+    "GET /api/v1/inventory/loot/:sessionId",
+    "GET /api/v1/inventory/stash",
+    "GET /api/v1/leaderboard/:category",
+    "GET /api/v1/leaderboard/categories",
+    "GET /api/v1/leaderboard/crowns",
+    "GET /api/v1/leaderboard/public-summary",
+    "GET /api/v1/player",
+    "GET /api/v1/player/attributes",
+    "GET /api/v1/player/buffs",
+    "GET /api/v1/player/equipment",
+    "GET /api/v1/player/skills",
+    "GET /api/v1/premium/status",
+    "GET /api/v1/pvp/history",
+    "GET /api/v1/pvp/history/:matchId",
+    "GET /api/v1/pvp/ladder",
+    "GET /api/v1/pvp/notifications",
+    "GET /api/v1/pvp/notifications/count",
+    "GET /api/v1/pvp/notifications/scouts",
+    "GET /api/v1/pvp/notifications/scouts/count",
+    "GET /api/v1/pvp/rating",
+    "GET /api/v1/quests",
+    "GET /api/v1/resources",
+    "GET /api/v1/resources/estimate",
+    "GET /api/v1/seasons/:id/hall-of-fame",
+    "GET /api/v1/seasons/active",
+    "GET /api/v1/seasons/archives",
+    "GET /api/v1/shop",
+    "GET /api/v1/skillpoints",
+    "GET /api/v1/support/tickets",
+    "GET /api/v1/support/tickets/export",
+    "GET /api/v1/templates",
+    "GET /api/v1/templates/active",
+    "GET /api/v1/training/cooldown",
+    "GET /api/v1/turns",
+    "GET /api/v1/vex/exchanges",
+    "GET /api/v1/zones",
+    "GET /health",
+    "GET /health/live",
+    "GET /health/ready",
+    "PATCH /api/v1/expedition/:id/heal-target",
+    "PATCH /api/v1/expedition/:id/target",
+    "PATCH /api/v1/guild/:id",
+    "PATCH /api/v1/player/settings",
+    "PATCH /api/v1/player/tutorial",
+    "PATCH /api/v1/support/tickets/:publicId",
+    "PATCH /api/v1/templates/:id",
+    "POST /api/v1/achievements/:id/claim",
+    "POST /api/v1/admin/boss/spawn",
+    "POST /api/v1/admin/encounter/spawn",
+    "POST /api/v1/admin/events/:id/cancel",
+    "POST /api/v1/admin/events/spawn",
+    "POST /api/v1/admin/expedition/fill",
+    "POST /api/v1/admin/expedition/reset-cooldowns",
+    "POST /api/v1/admin/guild/treasury",
+    "POST /api/v1/admin/items/grant",
+    "POST /api/v1/admin/player/attributes",
+    "POST /api/v1/admin/player/level",
+    "POST /api/v1/admin/player/xp",
+    "POST /api/v1/admin/premium/grant",
+    "POST /api/v1/admin/resource-nodes/spawn",
+    "POST /api/v1/admin/seasons",
+    "POST /api/v1/admin/seasons/:id/activate",
+    "POST /api/v1/admin/seasons/:id/bootstrap",
+    "POST /api/v1/admin/seasons/:id/end",
+    "POST /api/v1/admin/seasons/:id/evaluate-rewards",
+    "POST /api/v1/admin/seasons/:id/merge",
+    "POST /api/v1/admin/set-skill-level",
+    "POST /api/v1/admin/set-skill-levels",
+    "POST /api/v1/admin/tokens/grant",
+    "POST /api/v1/admin/turns/grant",
+    "POST /api/v1/admin/zones/discover-all",
+    "POST /api/v1/admin/zones/teleport",
+    "POST /api/v1/auth/change-email",
+    "POST /api/v1/auth/change-password",
+    "POST /api/v1/auth/forgot-password",
+    "POST /api/v1/auth/join-season",
+    "POST /api/v1/auth/login",
+    "POST /api/v1/auth/logout",
+    "POST /api/v1/auth/refresh",
+    "POST /api/v1/auth/register",
+    "POST /api/v1/auth/resend-verification",
+    "POST /api/v1/auth/reset-password",
+    "POST /api/v1/auth/switch-player",
+    "POST /api/v1/auth/verify-email",
+    "POST /api/v1/boss/:id/signup",
+    "POST /api/v1/casino/exchange",
+    "POST /api/v1/casino/roulette/bet",
+    "POST /api/v1/combat/sites/:id/abandon",
+    "POST /api/v1/combat/sites/:id/auto-resolve",
+    "POST /api/v1/combat/sites/:id/round",
+    "POST /api/v1/combat/sites/:id/start-room",
+    "POST /api/v1/combat/sites/abandon",
+    "POST /api/v1/combat/start",
+    "POST /api/v1/crafting/craft",
+    "POST /api/v1/crafting/forge/reroll",
+    "POST /api/v1/crafting/forge/upgrade",
+    "POST /api/v1/crafting/salvage",
+    "POST /api/v1/crafting/salvage/batch",
+    "POST /api/v1/equipment/equip",
+    "POST /api/v1/equipment/init",
+    "POST /api/v1/equipment/unequip",
+    "POST /api/v1/expedition/:id/abandon",
+    "POST /api/v1/expedition/:id/auto-resolve",
+    "POST /api/v1/expedition/:id/force-round",
+    "POST /api/v1/expedition/:id/force-start",
+    "POST /api/v1/expedition/:id/recover",
+    "POST /api/v1/expedition/:id/signup",
+    "POST /api/v1/expedition/launch",
+    "POST /api/v1/expedition/shop/purchase",
+    "POST /api/v1/exploration/start",
+    "POST /api/v1/friends/:id/spar",
+    "POST /api/v1/friends/block",
+    "POST /api/v1/friends/mail",
+    "POST /api/v1/friends/request",
+    "POST /api/v1/friends/request/search",
+    "POST /api/v1/friends/requests/:id/accept",
+    "POST /api/v1/friends/requests/:id/decline",
+    "POST /api/v1/gathering/mine",
+    "POST /api/v1/guild",
+    "POST /api/v1/guild/:id/demote",
+    "POST /api/v1/guild/:id/join",
+    "POST /api/v1/guild/:id/kick",
+    "POST /api/v1/guild/:id/leave",
+    "POST /api/v1/guild/:id/projects/:projectId/contribute/materials",
+    "POST /api/v1/guild/:id/projects/:projectId/contribute/turns",
+    "POST /api/v1/guild/:id/projects/start",
+    "POST /api/v1/guild/:id/promote",
+    "POST /api/v1/guild/:id/request",
+    "POST /api/v1/guild/:id/requests/:requestId/accept",
+    "POST /api/v1/guild/:id/requests/:requestId/reject",
+    "POST /api/v1/guild/:id/specialization/respec",
+    "POST /api/v1/guild/:id/specialization/select",
+    "POST /api/v1/guild/:id/transfer",
+    "POST /api/v1/guild/:id/upgrades/activate",
+    "POST /api/v1/hp/recover",
+    "POST /api/v1/hp/rest",
+    "POST /api/v1/inventory/loot/claim",
+    "POST /api/v1/inventory/repair",
+    "POST /api/v1/inventory/repair-equipped",
+    "POST /api/v1/inventory/sell",
+    "POST /api/v1/inventory/sell/bulk",
+    "POST /api/v1/inventory/stash/deposit",
+    "POST /api/v1/inventory/stash/deposit/batch",
+    "POST /api/v1/inventory/stash/withdraw",
+    "POST /api/v1/inventory/stash/withdraw/batch",
+    "POST /api/v1/inventory/use",
+    "POST /api/v1/player/attributes",
+    "POST /api/v1/player/starter-weapon",
+    "POST /api/v1/pvp/challenge",
+    "POST /api/v1/pvp/notifications/read",
+    "POST /api/v1/pvp/notifications/scouts/read",
+    "POST /api/v1/pvp/scout",
+    "POST /api/v1/quests/:id/claim",
+    "POST /api/v1/quests/:id/reroll",
+    "POST /api/v1/quests/bonus",
+    "POST /api/v1/resources/rest",
+    "POST /api/v1/shop/purchase/:itemId",
+    "POST /api/v1/skillpoints/allocate",
+    "POST /api/v1/skillpoints/respec",
+    "POST /api/v1/support/tickets",
+    "POST /api/v1/templates",
+    "POST /api/v1/templates/:id/activate",
+    "POST /api/v1/training/fight",
+    "POST /api/v1/vex/exchanges/:exchangeKey/purchase",
+    "POST /api/v1/zones/travel",
+    "PUT /api/v1/achievements/title"
+  ],
+  "excluded": {
+    "DELETE /api/v1/discord/link": "Discord",
+    "DELETE /api/v1/notifications/unsubscribe": "push",
+    "GET /api/v1/admin/premium/purchases/:playerId": "payments",
+    "GET /api/v1/discord/duels/:duelId/replay": "Discord",
+    "GET /api/v1/discord/items/lookup": "Discord",
+    "GET /api/v1/discord/link": "Discord",
+    "GET /api/v1/discord/links/unsynced": "Discord",
+    "GET /api/v1/discord/mobs/lookup": "Discord",
+    "GET /api/v1/discord/notifications/pending": "Discord",
+    "GET /api/v1/discord/notifications/preferences": "Discord",
+    "GET /api/v1/discord/resources/lookup": "Discord",
+    "GET /api/v1/discord/support/tickets/:publicId/action-context": "Discord",
+    "GET /api/v1/discord/support/tickets/unposted": "Discord",
+    "GET /api/v1/discord/users/:discordUserId/profile": "Discord",
+    "GET /api/v1/discord/users/:discordUserId/rank/:category": "Discord",
+    "GET /api/v1/discord/users/:discordUserId/skills": "Discord",
+    "GET /api/v1/discord/users/:discordUserId/turns": "Discord",
+    "GET /api/v1/discord/wiki/search": "Discord",
+    "GET /api/v1/notifications/status": "push",
+    "GET /api/v1/premium/purchases": "payments",
+    "POST /api/v1/discord/duels": "Discord",
+    "POST /api/v1/discord/duels/:duelId/message": "Discord",
+    "POST /api/v1/discord/duels/:duelId/resolve": "Discord",
+    "POST /api/v1/discord/link": "Discord",
+    "POST /api/v1/discord/link-codes": "Discord",
+    "POST /api/v1/discord/links/:id/synced": "Discord",
+    "POST /api/v1/discord/notifications/ack": "Discord",
+    "POST /api/v1/discord/notifications/preferences": "Discord",
+    "POST /api/v1/discord/reports": "Discord",
+    "POST /api/v1/discord/support/tickets/:publicId/archive-thread": "Discord",
+    "POST /api/v1/discord/support/tickets/:publicId/status": "Discord",
+    "POST /api/v1/discord/support/tickets/:publicId/thread": "Discord",
+    "POST /api/v1/discord/support/tickets/:publicId/triage-message": "Discord",
+    "POST /api/v1/discord/xp/adjustments": "Discord",
+    "POST /api/v1/discord/xp/messages": "Discord",
+    "POST /api/v1/discord/xp/role-sync": "Discord",
+    "POST /api/v1/notifications/subscribe": "push",
+    "POST /api/v1/premium/checkout": "payments",
+    "POST /api/v1/premium/confirm": "payments",
+    "POST /api/v1/premium/webhook/stripe": "payments"
+  },
+  "guards": {
+    "DELETE /api/v1/friends/:id": [
+      "authenticate"
+    ],
+    "DELETE /api/v1/friends/block/:id": [
+      "authenticate"
+    ],
+    "DELETE /api/v1/friends/mail/:id": [
+      "authenticate"
+    ],
+    "DELETE /api/v1/guild/:id": [
+      "authenticate"
+    ],
+    "DELETE /api/v1/inventory/:id": [
+      "authenticate"
+    ],
+    "DELETE /api/v1/templates/:id": [
+      "authenticate"
+    ],
+    "GET /api/v1/achievements": [
+      "authenticate"
+    ],
+    "GET /api/v1/achievements/title": [
+      "authenticate"
+    ],
+    "GET /api/v1/achievements/unclaimed-count": [
+      "authenticate"
+    ],
+    "GET /api/v1/admin/analytics/balance": [
+      "authenticate",
+      "requireAdmin"
+    ],
+    "GET /api/v1/admin/analytics/latency": [
+      "authenticate",
+      "requireAdmin"
+    ],
+    "GET /api/v1/admin/analytics/latency/actions": [
+      "authenticate",
+      "requireAdmin"
+    ],
+    "GET /api/v1/admin/events/active": [
+      "authenticate",
+      "requireAdmin"
+    ],
+    "GET /api/v1/admin/events/templates": [
+      "authenticate",
+      "requireAdmin"
+    ],
+    "GET /api/v1/admin/items/templates": [
+      "authenticate",
+      "requireAdmin"
+    ],
+    "GET /api/v1/admin/mob-families": [
+      "authenticate",
+      "requireAdmin"
+    ],
+    "GET /api/v1/admin/mobs": [
+      "authenticate",
+      "requireAdmin"
+    ],
+    "GET /api/v1/admin/resource-nodes": [
+      "authenticate",
+      "requireAdmin"
+    ],
+    "GET /api/v1/admin/scheduler-status": [
+      "authenticate",
+      "requireAdmin"
+    ],
+    "GET /api/v1/admin/seasons": [
+      "authenticate",
+      "requireAdmin"
+    ],
+    "GET /api/v1/admin/zones": [
+      "authenticate",
+      "requireAdmin"
+    ],
+    "GET /api/v1/auth/characters": [
+      "authenticate"
+    ],
+    "GET /api/v1/auth/season-archives": [
+      "authenticate"
+    ],
+    "GET /api/v1/bestiary": [
+      "authenticate"
+    ],
+    "GET /api/v1/bestiary/bosses": [
+      "authenticate"
+    ],
+    "GET /api/v1/bestiary/expeditions": [
+      "authenticate"
+    ],
+    "GET /api/v1/boss/:id": [
+      "authenticate"
+    ],
+    "GET /api/v1/boss/:id/round/:num": [
+      "authenticate"
+    ],
+    "GET /api/v1/boss/active": [
+      "authenticate"
+    ],
+    "GET /api/v1/boss/history": [
+      "authenticate"
+    ],
+    "GET /api/v1/casino/roulette/history": [
+      "authenticate"
+    ],
+    "GET /api/v1/casino/roulette/round": [
+      "authenticate"
+    ],
+    "GET /api/v1/casino/roulette/stats": [
+      "authenticate"
+    ],
+    "GET /api/v1/chat/activity/npc-reaction": [
+      "authenticate"
+    ],
+    "GET /api/v1/chat/history": [
+      "authenticate"
+    ],
+    "GET /api/v1/combat/logs": [
+      "authenticate",
+      "requireActiveSeason"
+    ],
+    "GET /api/v1/combat/logs/:id": [
+      "authenticate",
+      "requireActiveSeason"
+    ],
+    "GET /api/v1/combat/logs/:id/fights": [
+      "authenticate",
+      "requireActiveSeason"
+    ],
+    "GET /api/v1/combat/sites": [
+      "authenticate"
+    ],
+    "GET /api/v1/crafting/recipes": [
+      "authenticate"
+    ],
+    "GET /api/v1/events": [
+      "authenticate"
+    ],
+    "GET /api/v1/events/:id": [
+      "authenticate"
+    ],
+    "GET /api/v1/events/zone/:zoneId": [
+      "authenticate"
+    ],
+    "GET /api/v1/expedition/:id": [
+      "authenticate"
+    ],
+    "GET /api/v1/expedition/active": [
+      "authenticate"
+    ],
+    "GET /api/v1/expedition/cooldowns": [
+      "authenticate"
+    ],
+    "GET /api/v1/expedition/history": [
+      "authenticate"
+    ],
+    "GET /api/v1/expedition/shop": [
+      "authenticate"
+    ],
+    "GET /api/v1/exploration/estimate": [
+      "authenticate"
+    ],
+    "GET /api/v1/friends": [
+      "authenticate"
+    ],
+    "GET /api/v1/friends/:id/profile": [
+      "authenticate"
+    ],
+    "GET /api/v1/friends/block": [
+      "authenticate"
+    ],
+    "GET /api/v1/friends/mail/:id": [
+      "authenticate"
+    ],
+    "GET /api/v1/friends/mail/inbox": [
+      "authenticate"
+    ],
+    "GET /api/v1/friends/mail/sent": [
+      "authenticate"
+    ],
+    "GET /api/v1/friends/mail/unread-count": [
+      "authenticate"
+    ],
+    "GET /api/v1/friends/requests/incoming": [
+      "authenticate"
+    ],
+    "GET /api/v1/friends/requests/outgoing": [
+      "authenticate"
+    ],
+    "GET /api/v1/game/bootstrap": [
+      "authenticate"
+    ],
+    "GET /api/v1/gathering/nodes": [
+      "authenticate"
+    ],
+    "GET /api/v1/guild": [
+      "authenticate"
+    ],
+    "GET /api/v1/guild/:id": [
+      "authenticate"
+    ],
+    "GET /api/v1/guild/:id/contracts": [
+      "authenticate"
+    ],
+    "GET /api/v1/guild/:id/log": [
+      "authenticate"
+    ],
+    "GET /api/v1/guild/:id/projects": [
+      "authenticate"
+    ],
+    "GET /api/v1/guild/:id/requests": [
+      "authenticate"
+    ],
+    "GET /api/v1/guild/:id/specialization": [
+      "authenticate"
+    ],
+    "GET /api/v1/guild/:id/upgrades": [
+      "authenticate"
+    ],
+    "GET /api/v1/guild/search": [
+      "authenticate"
+    ],
+    "GET /api/v1/hp": [
+      "authenticate"
+    ],
+    "GET /api/v1/hp/rest/estimate": [
+      "authenticate"
+    ],
+    "GET /api/v1/inventory": [
+      "authenticate"
+    ],
+    "GET /api/v1/inventory/loot/:sessionId": [
+      "authenticate"
+    ],
+    "GET /api/v1/inventory/stash": [
+      "authenticate"
+    ],
+    "GET /api/v1/leaderboard/:category": [],
+    "GET /api/v1/leaderboard/categories": [],
+    "GET /api/v1/leaderboard/crowns": [],
+    "GET /api/v1/leaderboard/public-summary": [],
+    "GET /api/v1/player": [
+      "authenticate"
+    ],
+    "GET /api/v1/player/attributes": [
+      "authenticate"
+    ],
+    "GET /api/v1/player/buffs": [
+      "authenticate"
+    ],
+    "GET /api/v1/player/equipment": [
+      "authenticate"
+    ],
+    "GET /api/v1/player/skills": [
+      "authenticate"
+    ],
+    "GET /api/v1/premium/status": [
+      "authenticate"
+    ],
+    "GET /api/v1/pvp/history": [
+      "authenticate"
+    ],
+    "GET /api/v1/pvp/history/:matchId": [
+      "authenticate"
+    ],
+    "GET /api/v1/pvp/ladder": [
+      "authenticate"
+    ],
+    "GET /api/v1/pvp/notifications": [
+      "authenticate"
+    ],
+    "GET /api/v1/pvp/notifications/count": [
+      "authenticate"
+    ],
+    "GET /api/v1/pvp/notifications/scouts": [
+      "authenticate"
+    ],
+    "GET /api/v1/pvp/notifications/scouts/count": [
+      "authenticate"
+    ],
+    "GET /api/v1/pvp/rating": [
+      "authenticate"
+    ],
+    "GET /api/v1/quests": [
+      "authenticate"
+    ],
+    "GET /api/v1/resources": [
+      "authenticate"
+    ],
+    "GET /api/v1/resources/estimate": [
+      "authenticate"
+    ],
+    "GET /api/v1/seasons/:id/hall-of-fame": [],
+    "GET /api/v1/seasons/active": [],
+    "GET /api/v1/seasons/archives": [],
+    "GET /api/v1/shop": [
+      "authenticate"
+    ],
+    "GET /api/v1/skillpoints": [
+      "authenticate"
+    ],
+    "GET /api/v1/support/tickets": [
+      "authenticate",
+      "requireAdmin"
+    ],
+    "GET /api/v1/support/tickets/export": [
+      "authenticate",
+      "requireAdmin"
+    ],
+    "GET /api/v1/templates": [
+      "authenticate"
+    ],
+    "GET /api/v1/templates/active": [
+      "authenticate"
+    ],
+    "GET /api/v1/training/cooldown": [
+      "authenticate"
+    ],
+    "GET /api/v1/turns": [
+      "authenticate"
+    ],
+    "GET /api/v1/vex/exchanges": [
+      "authenticate"
+    ],
+    "GET /api/v1/zones": [
+      "authenticate"
+    ],
+    "GET /health": [],
+    "GET /health/live": [],
+    "GET /health/ready": [],
+    "PATCH /api/v1/expedition/:id/heal-target": [
+      "authenticate",
+      "requireActiveSeason"
+    ],
+    "PATCH /api/v1/expedition/:id/target": [
+      "authenticate",
+      "requireActiveSeason"
+    ],
+    "PATCH /api/v1/guild/:id": [
+      "authenticate"
+    ],
+    "PATCH /api/v1/player/settings": [
+      "authenticate"
+    ],
+    "PATCH /api/v1/player/tutorial": [
+      "authenticate"
+    ],
+    "PATCH /api/v1/support/tickets/:publicId": [
+      "authenticate",
+      "requireAdmin"
+    ],
+    "PATCH /api/v1/templates/:id": [
+      "authenticate"
+    ],
+    "POST /api/v1/achievements/:id/claim": [
+      "authenticate"
+    ],
+    "POST /api/v1/admin/boss/spawn": [
+      "authenticate",
+      "requireAdmin"
+    ],
+    "POST /api/v1/admin/encounter/spawn": [
+      "authenticate",
+      "requireAdmin"
+    ],
+    "POST /api/v1/admin/events/:id/cancel": [
+      "authenticate",
+      "requireAdmin"
+    ],
+    "POST /api/v1/admin/events/spawn": [
+      "authenticate",
+      "requireAdmin"
+    ],
+    "POST /api/v1/admin/expedition/fill": [
+      "authenticate",
+      "requireAdmin"
+    ],
+    "POST /api/v1/admin/expedition/reset-cooldowns": [
+      "authenticate",
+      "requireAdmin"
+    ],
+    "POST /api/v1/admin/guild/treasury": [
+      "authenticate",
+      "requireAdmin"
+    ],
+    "POST /api/v1/admin/items/grant": [
+      "authenticate",
+      "requireAdmin"
+    ],
+    "POST /api/v1/admin/player/attributes": [
+      "authenticate",
+      "requireAdmin"
+    ],
+    "POST /api/v1/admin/player/level": [
+      "authenticate",
+      "requireAdmin"
+    ],
+    "POST /api/v1/admin/player/xp": [
+      "authenticate",
+      "requireAdmin"
+    ],
+    "POST /api/v1/admin/premium/grant": [
+      "authenticate",
+      "requireAdmin"
+    ],
+    "POST /api/v1/admin/resource-nodes/spawn": [
+      "authenticate",
+      "requireAdmin"
+    ],
+    "POST /api/v1/admin/seasons": [
+      "authenticate",
+      "requireAdmin"
+    ],
+    "POST /api/v1/admin/seasons/:id/activate": [
+      "authenticate",
+      "requireAdmin"
+    ],
+    "POST /api/v1/admin/seasons/:id/bootstrap": [
+      "authenticate",
+      "requireAdmin"
+    ],
+    "POST /api/v1/admin/seasons/:id/end": [
+      "authenticate",
+      "requireAdmin"
+    ],
+    "POST /api/v1/admin/seasons/:id/evaluate-rewards": [
+      "authenticate",
+      "requireAdmin"
+    ],
+    "POST /api/v1/admin/seasons/:id/merge": [
+      "authenticate",
+      "requireAdmin"
+    ],
+    "POST /api/v1/admin/set-skill-level": [
+      "authenticate",
+      "requireAdmin"
+    ],
+    "POST /api/v1/admin/set-skill-levels": [
+      "authenticate",
+      "requireAdmin"
+    ],
+    "POST /api/v1/admin/tokens/grant": [
+      "authenticate",
+      "requireAdmin"
+    ],
+    "POST /api/v1/admin/turns/grant": [
+      "authenticate",
+      "requireAdmin"
+    ],
+    "POST /api/v1/admin/zones/discover-all": [
+      "authenticate",
+      "requireAdmin"
+    ],
+    "POST /api/v1/admin/zones/teleport": [
+      "authenticate",
+      "requireAdmin"
+    ],
+    "POST /api/v1/auth/change-email": [
+      "authenticate"
+    ],
+    "POST /api/v1/auth/change-password": [
+      "authenticate"
+    ],
+    "POST /api/v1/auth/forgot-password": [],
+    "POST /api/v1/auth/join-season": [
+      "authenticate"
+    ],
+    "POST /api/v1/auth/login": [],
+    "POST /api/v1/auth/logout": [],
+    "POST /api/v1/auth/refresh": [],
+    "POST /api/v1/auth/register": [],
+    "POST /api/v1/auth/resend-verification": [
+      "authenticate"
+    ],
+    "POST /api/v1/auth/reset-password": [],
+    "POST /api/v1/auth/switch-player": [
+      "authenticate"
+    ],
+    "POST /api/v1/auth/verify-email": [],
+    "POST /api/v1/boss/:id/signup": [
+      "authenticate",
+      "requireActiveSeason"
+    ],
+    "POST /api/v1/casino/exchange": [
+      "authenticate",
+      "requireActiveSeason"
+    ],
+    "POST /api/v1/casino/roulette/bet": [
+      "authenticate",
+      "requireActiveSeason"
+    ],
+    "POST /api/v1/combat/sites/:id/abandon": [
+      "authenticate",
+      "requireActiveSeason"
+    ],
+    "POST /api/v1/combat/sites/:id/auto-resolve": [
+      "authenticate",
+      "requireActiveSeason"
+    ],
+    "POST /api/v1/combat/sites/:id/round": [
+      "authenticate",
+      "requireActiveSeason"
+    ],
+    "POST /api/v1/combat/sites/:id/start-room": [
+      "authenticate",
+      "requireActiveSeason"
+    ],
+    "POST /api/v1/combat/sites/abandon": [
+      "authenticate",
+      "requireActiveSeason"
+    ],
+    "POST /api/v1/combat/start": [
+      "authenticate",
+      "requireActiveSeason"
+    ],
+    "POST /api/v1/crafting/craft": [
+      "authenticate",
+      "requireActiveSeason"
+    ],
+    "POST /api/v1/crafting/forge/reroll": [
+      "authenticate",
+      "requireActiveSeason"
+    ],
+    "POST /api/v1/crafting/forge/upgrade": [
+      "authenticate",
+      "requireActiveSeason"
+    ],
+    "POST /api/v1/crafting/salvage": [
+      "authenticate",
+      "requireActiveSeason"
+    ],
+    "POST /api/v1/crafting/salvage/batch": [
+      "authenticate",
+      "requireActiveSeason"
+    ],
+    "POST /api/v1/equipment/equip": [
+      "authenticate"
+    ],
+    "POST /api/v1/equipment/init": [
+      "authenticate"
+    ],
+    "POST /api/v1/equipment/unequip": [
+      "authenticate"
+    ],
+    "POST /api/v1/expedition/:id/abandon": [
+      "authenticate",
+      "requireActiveSeason"
+    ],
+    "POST /api/v1/expedition/:id/auto-resolve": [
+      "authenticate",
+      "requireActiveSeason"
+    ],
+    "POST /api/v1/expedition/:id/force-round": [
+      "authenticate",
+      "requireActiveSeason"
+    ],
+    "POST /api/v1/expedition/:id/force-start": [
+      "authenticate",
+      "requireActiveSeason"
+    ],
+    "POST /api/v1/expedition/:id/recover": [
+      "authenticate",
+      "requireActiveSeason"
+    ],
+    "POST /api/v1/expedition/:id/signup": [
+      "authenticate",
+      "requireActiveSeason"
+    ],
+    "POST /api/v1/expedition/launch": [
+      "authenticate",
+      "requireActiveSeason"
+    ],
+    "POST /api/v1/expedition/shop/purchase": [
+      "authenticate",
+      "requireActiveSeason"
+    ],
+    "POST /api/v1/exploration/start": [
+      "authenticate",
+      "requireActiveSeason"
+    ],
+    "POST /api/v1/friends/:id/spar": [
+      "authenticate"
+    ],
+    "POST /api/v1/friends/block": [
+      "authenticate"
+    ],
+    "POST /api/v1/friends/mail": [
+      "authenticate"
+    ],
+    "POST /api/v1/friends/request": [
+      "authenticate"
+    ],
+    "POST /api/v1/friends/request/search": [
+      "authenticate"
+    ],
+    "POST /api/v1/friends/requests/:id/accept": [
+      "authenticate"
+    ],
+    "POST /api/v1/friends/requests/:id/decline": [
+      "authenticate"
+    ],
+    "POST /api/v1/gathering/mine": [
+      "authenticate",
+      "requireActiveSeason"
+    ],
+    "POST /api/v1/guild": [
+      "authenticate"
+    ],
+    "POST /api/v1/guild/:id/demote": [
+      "authenticate"
+    ],
+    "POST /api/v1/guild/:id/join": [
+      "authenticate"
+    ],
+    "POST /api/v1/guild/:id/kick": [
+      "authenticate"
+    ],
+    "POST /api/v1/guild/:id/leave": [
+      "authenticate"
+    ],
+    "POST /api/v1/guild/:id/projects/:projectId/contribute/materials": [
+      "authenticate"
+    ],
+    "POST /api/v1/guild/:id/projects/:projectId/contribute/turns": [
+      "authenticate"
+    ],
+    "POST /api/v1/guild/:id/projects/start": [
+      "authenticate"
+    ],
+    "POST /api/v1/guild/:id/promote": [
+      "authenticate"
+    ],
+    "POST /api/v1/guild/:id/request": [
+      "authenticate"
+    ],
+    "POST /api/v1/guild/:id/requests/:requestId/accept": [
+      "authenticate"
+    ],
+    "POST /api/v1/guild/:id/requests/:requestId/reject": [
+      "authenticate"
+    ],
+    "POST /api/v1/guild/:id/specialization/respec": [
+      "authenticate"
+    ],
+    "POST /api/v1/guild/:id/specialization/select": [
+      "authenticate"
+    ],
+    "POST /api/v1/guild/:id/transfer": [
+      "authenticate"
+    ],
+    "POST /api/v1/guild/:id/upgrades/activate": [
+      "authenticate"
+    ],
+    "POST /api/v1/hp/recover": [
+      "authenticate",
+      "requireActiveSeason"
+    ],
+    "POST /api/v1/hp/rest": [
+      "authenticate",
+      "requireActiveSeason"
+    ],
+    "POST /api/v1/inventory/loot/claim": [
+      "authenticate"
+    ],
+    "POST /api/v1/inventory/repair": [
+      "authenticate"
+    ],
+    "POST /api/v1/inventory/repair-equipped": [
+      "authenticate"
+    ],
+    "POST /api/v1/inventory/sell": [
+      "authenticate"
+    ],
+    "POST /api/v1/inventory/sell/bulk": [
+      "authenticate"
+    ],
+    "POST /api/v1/inventory/stash/deposit": [
+      "authenticate"
+    ],
+    "POST /api/v1/inventory/stash/deposit/batch": [
+      "authenticate"
+    ],
+    "POST /api/v1/inventory/stash/withdraw": [
+      "authenticate"
+    ],
+    "POST /api/v1/inventory/stash/withdraw/batch": [
+      "authenticate"
+    ],
+    "POST /api/v1/inventory/use": [
+      "authenticate"
+    ],
+    "POST /api/v1/player/attributes": [
+      "authenticate"
+    ],
+    "POST /api/v1/player/starter-weapon": [
+      "authenticate"
+    ],
+    "POST /api/v1/pvp/challenge": [
+      "authenticate",
+      "requireActiveSeason"
+    ],
+    "POST /api/v1/pvp/notifications/read": [
+      "authenticate"
+    ],
+    "POST /api/v1/pvp/notifications/scouts/read": [
+      "authenticate"
+    ],
+    "POST /api/v1/pvp/scout": [
+      "authenticate",
+      "requireActiveSeason"
+    ],
+    "POST /api/v1/quests/:id/claim": [
+      "authenticate",
+      "requireActiveSeason"
+    ],
+    "POST /api/v1/quests/:id/reroll": [
+      "authenticate",
+      "requireActiveSeason"
+    ],
+    "POST /api/v1/quests/bonus": [
+      "authenticate",
+      "requireActiveSeason"
+    ],
+    "POST /api/v1/resources/rest": [
+      "authenticate",
+      "requireActiveSeason"
+    ],
+    "POST /api/v1/shop/purchase/:itemId": [
+      "authenticate",
+      "requireActiveSeason"
+    ],
+    "POST /api/v1/skillpoints/allocate": [
+      "authenticate"
+    ],
+    "POST /api/v1/skillpoints/respec": [
+      "authenticate"
+    ],
+    "POST /api/v1/support/tickets": [
+      "authenticate"
+    ],
+    "POST /api/v1/templates": [
+      "authenticate"
+    ],
+    "POST /api/v1/templates/:id/activate": [
+      "authenticate"
+    ],
+    "POST /api/v1/training/fight": [
+      "authenticate",
+      "requireActiveSeason"
+    ],
+    "POST /api/v1/vex/exchanges/:exchangeKey/purchase": [
+      "authenticate",
+      "requireActiveSeason"
+    ],
+    "POST /api/v1/zones/travel": [
+      "authenticate",
+      "requireActiveSeason"
+    ],
+    "PUT /api/v1/achievements/title": [
+      "authenticate"
+    ]
+  }
+}
