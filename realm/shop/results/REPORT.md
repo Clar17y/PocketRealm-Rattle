@@ -16,7 +16,7 @@ The world map keeps the real way back. A scroll to the present zone, or to a pla
 
 Every native character begins with a home town, so the Hearthstone always has a destination. The catalogue ships with the game and the server renders the whole page at once. There is no separate wait for the list of products or for the list of active effects. The guild page handles contract selection and rerolls.
 
-After the last shield charge, the original can still name the shield on a later ambush that caused no wear. The native journey report counts only fights that spent a charge.
+After the last shield charge, the [original ambush report](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/explorationOutcome/ambush.ts#L261-L268) can still name the shield on a later ambush that caused no wear. The native journey report counts only fights that spent a charge.
 
 ## Saving and replay
 
@@ -38,6 +38,8 @@ The [HTTP campaign](../../checks/shop_restart.py) uses private save folders and 
 
 Combat Power alone left every fight unchanged. Adding Iron Skin changed some fight records. The shop proofs refused the deliberate faults. The application and its tests passed with proofs. Repeating the HTTP campaign with the proved program gave the same record byte for byte.
 
+All earlier campaigns matched their stored records with the same proved program. The [earlier token campaign](../../checks/token_restart.py) now checks the original offers within the larger catalogue. For products that were previously unavailable it checks short balances and missing or unexpected targets. The [new campaign](../../checks/shop_restart.py) exercises successful purchases as well.
+
 ## Evidence still open
 
-Earlier campaigns, release build and timing figures remain open.
+The release build and timing figures remain open.
