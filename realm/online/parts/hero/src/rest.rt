@@ -95,13 +95,12 @@ impl Hero {
 
     fn estimate(&self, tx: &mut Tx<'_>, kind: Kind, requested: f64) -> Work<Done> {
         let (current, max, rate) = if kind == Kind::All {
-            let Some(h) = pools::hp(tx, &self.player)? else { return Ok(self.missing()) };
+            let Some((h, rate, exit)) = pools::hp_for_rest(tx, &self.player)? else { return Ok(self.missing()) };
             if h.recovering {
                 return Ok(json(200, &object! { "isRecovering": true, "recoveryCost": h.recovery_cost.map(f64::from),
-                    "recoveryExitHp": h.max / 4 }));
+                    "recoveryExitHp": exit }));
             }
-            let stats = growth::progression(tx, &self.player)?.ok_or(Fault::BadRow)?.attributes;
-            (h.current, h.max, 2.0 + f64::from(stats.vitality) * 0.2)
+            (h.current, h.max, rate)
         } else {
             let Some(r) = pools::resources(tx, &self.player, None)? else { return Ok(self.missing()) };
             let pool = if kind == Kind::Mana { r.mana } else { r.stamina };
