@@ -3,6 +3,8 @@
 //! The server: one thread for all clients, several workers for the database.
 
 mod entry;
+mod messages;
+mod chat;
 #[cfg(test)]
 mod tests;
 
@@ -36,13 +38,11 @@ fn schema(source: &Source, fixture: bool) -> Result<(), &'static str> {
     }
     base.ask("EXPLAIN INSERT INTO rattle.receipts(action) VALUES (gen_random_uuid()) \
         ON CONFLICT(action) DO NOTHING RETURNING action, made", &[]).map_err(|_| receipts)?;
-    base.ask("SELECT p.id, p.account_id, p.last_active_at, a.id, a.is_premium, a.premium_expires_at, \
-        t.player_id, t.current_turns, t.regen_progress, t.last_regen_at FROM players p, accounts a, turn_banks t LIMIT 0", &[])
-        .map_err(|_| "Missing columns in players, accounts or turn_banks. Apply the original migrations.")?;
-    base.ask("SELECT s.id, s.status, b.id, e.id, r.id, g.id FROM seasons s, boss_encounters b, guild_expeditions e, \
-        roulette_rounds r, guilds g LIMIT 0", &[]).map_err(|_| "Missing season, boss, expedition, roulette or guild columns.")?;
-    base.ask("SELECT id, player_id, activity_type, turns_spent, result, created_at FROM activity_logs LIMIT 0", &[])
-        .map_err(|_| "Missing activity_logs columns. Apply the original migrations.")?;
+    let differences = rows::check(&mut base).map_err(|_| "Cannot check the game tables.")?;
+    if let Some(problem) = differences.first() {
+        eprintln!("{problem}");
+        return Err("Game tables differ. Apply the original migrations.");
+    }
     Ok(())
 }
 
@@ -66,6 +66,10 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
     let host = env::var("HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
     let Ok(listener) = u16::try_from(port).map_err(|_| ()).and_then(|port| TcpListener::bind((host.as_str(), port)).map_err(|_| ())) else { return complain("The port isn't free.") };
     let Ok(mut door) = Door::open(listener, onlinedoor::Limits::default()) else { return complain("The door doesn't open.") };
+    if only.is_some() { door.set_clock(clock.clone()); }
+    let mut live = livebridge::Bridge::new(onlinedoor::Limits::default().clients, secret.as_bytes().to_vec());
+    let (publish, events) = mpsc::channel::<Vec<onlineworks::Live>>();
+    let mut messages = messages::Messages::new(events);
     if let Some(address) = door.address() { println!("Listening on {address}."); }
 
     let (board, workers) = start(&source, Settings { workers: workers.clamp(1, 256), places, ..Settings::default() }, clock.clone());
@@ -77,7 +81,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
     let mut game = Game {
         board: board.clone(), secret: secret.into_bytes(), seed, trial,
         stopping: only.is_some() && env::var("REFERENCE_DRAINING").as_deref() == Ok("1"),
-        visits: Default::default(), limits: Default::default(),
+        visits: Default::default(),
     };
     let _timer = if only.is_none() { Some(board.periodic(clock.clone(), |_board, _now| {})) } else { None };
     let (resume, ready) = mpsc::channel::<(Ticket, Instant, Admission, u16)>();
@@ -85,26 +89,34 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
     let mut end: Option<Instant> = None;
     loop {
         let mut requests = VecDeque::from(door.look(200));
+        live.pump(&mut door, &mut requests, clock());
         loop {
+            messages.drain(&mut live, &mut door, &mut requests, &board, &publish, &clock);
             // A season read resumes at the next guard on this thread. Workers never wait for workers.
             let (ticket, since, id, route) = if let Ok((ticket, since, admission, status)) = ready.try_recv() {
-                (ticket, since, admission.id.clone(), game.resume(admission, status, clock()))
+                (ticket, since, admission.id.clone(), game.resume(admission, status, clock(), &mut door, ticket))
             } else if let Some((ticket, request)) = requests.pop_front() {
+                if request.path == "/socket.io/" {
+                    live.request(&mut door, &mut requests, clock(), ticket, request);
+                    continue;
+                }
                 let since = Instant::now();
                 let id = request.id.clone().or_else(|| crypto::random::array::<16>().ok().map(jwt::uuid));
                 let Some(id) = id else {
                     requests.extend(door.reply(ticket, busy(String::new())));
                     continue;
                 };
-                let route = game.route(&request, &id, clock());
+                let route = game.route(&request, &id, clock(), &mut door, ticket);
                 (ticket, since, id, route)
             } else { break };
             let route = route.unwrap_or_else(|error| Dispatch::Say(onlineparts::refused(&error, &id)));
             let (bell, own) = (bell.clone(), id.clone());
             let answer = match route {
+                Dispatch::Limited(answer) => answer,
                 Dispatch::Say(done) => answer(done, id, None),
                 Dispatch::Do(act) => {
-                    if board.put_since(since, act, move |result| tell(&bell, ticket, result, own)).is_ok() { continue; }
+                    let publish = publish.clone();
+                    if board.put_since(since, act, move |result| tell(&bell, ticket, result, own, &publish)).is_ok() { continue; }
                     busy(id)
                 }
                 Dispatch::Season(season, admission) => {
@@ -134,9 +146,13 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
     if workers.finished() { ExitCode::SUCCESS } else { ExitCode::from(1) }
 }
 
-fn tell(bell: &Bell, ticket: Ticket, result: Result<Done, Failure>, id: String) {
+fn tell(bell: &Bell, ticket: Ticket, result: Result<Done, Failure>, id: String, publish: &mpsc::Sender<Vec<onlineworks::Live>>) {
     match result {
-        Ok(done) => done.deliver(|answer_| bell.answer(ticket, answer(answer_, id, None)), |_| {}),
+        Ok(done) => {
+            let mut batch = Vec::new();
+            done.deliver(|response| bell.answer(ticket, answer(response, id, None)), |event| batch.push(event));
+            messages::send(publish, bell, batch);
+        }
         Err(Failure::Busy) => bell.answer(ticket, busy(id)),
         Err(error) => {
             let why = match error {

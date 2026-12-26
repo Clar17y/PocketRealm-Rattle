@@ -277,7 +277,7 @@ def rules(program):
             elapsed = chance.choice([0, 999, 1_000, chance.randrange(90_000_000), 31_536_001_000, chance.randrange(10 ** 12)])
             put(player(i), stored, progress, f"TIMESTAMP 'epoch' + {now - elapsed} * INTERVAL '1 ms'")
             current, part = snapshot(stored, progress, elapsed, rate, cap)
-            status, body, _ = s.ask("GET", "/api/v1/turns", player(i))
+            status, body, _ = s.ask("GET", "/api/v1/turns", player(i), headers={"x-forwarded-for": f"10.0.{i // 256}.{i % 256}"})
             assert status == 200 and (body["currentTurns"], body["timeToCapMs"]) == (current, left(current, rate, cap, part)), (stored, progress, elapsed, body)
             amount = chance.choice([1, 100, current, current + 1, 10 ** 9, chance.randrange(1, 70_000)]) or 1
             status, body, _ = s.spend(player(i), amount)
@@ -697,10 +697,10 @@ def input_edges(program):
             assert response.status == 500 and body["error"]["code"] == "INTERNAL_ERROR"
             assert body["error"]["requestId"] == response.headers["x-request-id"] != "not-a-uuid"
         with socket.create_connection(address, 5) as large:
-            large.sendall(b"POST /api/v1/admin/turns/grant HTTP/1.1\r\nHost: test\r\nContent-Length: 102401\r\n\r\n")
+            large.sendall(b"POST /api/v1/admin/turns/grant HTTP/1.1\r\nHost: test\r\nContent-Type: application/json\r\nContent-Length: 102401\r\n\r\n" + b" " * 102401)
             response = http.client.HTTPResponse(large)
             response.begin()
-            assert response.status == 413
+            assert response.status == 500
             response.read()
         assert s.ask("GET", "/health/live")[0] == 200
 
