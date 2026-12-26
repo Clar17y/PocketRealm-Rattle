@@ -1,7 +1,7 @@
 //! A named campaign is independent of the preexisting local adventurer.
 //! The identifier is part of the canonical snapshot, not a login credential.
 use crate::journey::{Den, Journey, Report};
-use crate::state::{as_u32, number, Game, Outcome, Receipt, BAD_SAVE};
+use crate::state::{as_u32, number, Game, Outcome, BAD_SAVE};
 use std::fmt::Write;
 
 #[derive(Clone)]
@@ -37,7 +37,7 @@ impl Origin {
 /// never participates in chronology, combat or previously earned rewards.
 pub fn no_journey() -> Report {
     Report {
-        stats:initial_stats(true), worn:[0;12], form:styles::PLAIN, mask:0, level:0,
+        stats:initial_stats(true), worn:[0;12], form:styles::PLAIN, boon:crate::guild_log::Boon::NONE, mask:0, level:0,
         at:0, offered:0, spent:0, tier:0, before:0, prior_exits:0,
         skill_xp:0, character_xp:0, lost:0, start_hp:0, end_hp:0,
         drops:[0;12], events:Vec::new(), marks:crate::event_log::CALM, found:crate::event_log::NOTED,
@@ -54,19 +54,6 @@ pub fn discoveries(at: u64) -> Journey {
             status:sitegate::fresh(),
         }],
         last:no_journey(),
-    }
-}
-
-pub fn guide(g: &mut Game, requested: u32) -> Outcome<Receipt> {
-    let o = g.origin.as_mut().ok_or("NOT_FOUND")?;
-    if (requested > 5 && requested != arrival::SKIPPED)
-        || (requested == 5 && g.templates.items.is_empty())
-        || (requested == 4 && g.talents == talents::EMPTY) { return Err("INVALID_STEP"); }
-    if o.tutorial > arrival::SKIPPED { return Err("INVALID_STATE"); }
-    match arrival::tutorial(o.tutorial, requested) {
-        0 => { o.tutorial = requested; Ok(Receipt::Tutorial(requested)) }
-        1 => Err("INVALID_STEP"),
-        _ => Err("TUTORIAL_COMPLETE"),
     }
 }
 

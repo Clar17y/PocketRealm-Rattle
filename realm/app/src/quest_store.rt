@@ -116,10 +116,13 @@ pub fn validate(g: &Game, time: u64) -> Outcome<()> {
     Ok(())
 }
 
+/// Move the board to the day of `time`, and with it what the shop counts for
+/// each week. A save with a purchase needs both from the same week.
 pub fn project(g: &mut Game, time: u64) -> Outcome<()> {
-    if g.quests.is_none() { return Ok(()); }
     let access = quest_events::access(g);
-    if let Some(b) = &mut g.quests { quests::refresh(b, time, access)?; }
+    let Some(b) = &mut g.quests else { return Ok(()) };
+    quests::refresh(b, time, access)?;
+    if g.purchases.spent != 0 { tokens::refresh(&mut g.purchases, time)?; }
     Ok(())
 }
 

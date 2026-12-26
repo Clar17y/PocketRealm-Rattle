@@ -1,5 +1,7 @@
-"""Stage original PocketRealm artwork and license for the native game."""
+"""Stage original PocketRealm artwork, descriptions and license for the native game."""
 import argparse
+from hashlib import sha256
+import json
 from pathlib import Path
 import re
 import sys
@@ -112,17 +114,97 @@ def _with_materials(images, data):
 
 
 ALL_IMAGES = _with_materials(GEAR_IMAGES, (ROOT / "realm/artisan/src/data.rt").read_text(encoding="utf-8"))
-ALL_IMAGES["arena"] = "screens/screen_arena"
+ALL_IMAGES.update({key: f"screens/screen_{key}" for key in ("arena", "guild", "casino")})
+
+# The original has no picture of these enemies of an expedition.
+UNSEEN = {"spiderling", "frenzied_wolf", "bandit_grunt", "thorn_vine"}
+
+
+def _with_expeditions(images, data):
+    if not data.startswith(f"// Generated from {REVISION} "):
+        raise ValueError("Expeditions and artwork revisions differ")
+    result = images.copy()
+    names = {}
+    for kind, row in (("theme", r'"([A-Za-z ]+)",$'), ("enemy", r'\("([A-Za-z, ]+)", [0-9]+,')):
+        table = data.split(f"pub fn {kind}(", 1)[1].split("_ =>", 1)[0]
+        rows = re.findall(r"^ +([0-9]+) => " + row, table, re.MULTILINE)
+        if [int(i) for i, _ in rows] != list(range(4 if kind == "theme" else 32)):
+            raise ValueError(f"Incomplete or invalid expedition {kind} names")
+        names[kind] = [re.sub("[^a-z]+", "_", name.lower()) for _, name in rows]
+    if not UNSEEN < set(names["enemy"]):
+        raise ValueError("Unknown enemy without a picture")
+    for key in names["theme"]:
+        for room in ("", "_boss"):
+            result[f"expedition_{key}{room}"] = f"screens/screen_expedition_{key}{room}"
+    for key in names["enemy"]:
+        source = f"monsters/monster_{key}-pixelated-128"
+        if key not in UNSEEN and result.setdefault(key, source) != source:
+            raise ValueError(f"Conflicting expedition artwork for {key}")
+    return result
+
+
+ALL_IMAGES = _with_expeditions(ALL_IMAGES, (ROOT / "realm/raidfight/src/data.rt").read_text(encoding="utf-8"))
+
+
+# The descriptions that a screen of the original shows. Others have no reader.
+TEXTS = tuple(f"packages/database/prisma/seed-data/{name}.ts" for name in ("flavorText", "mobFlavorText", "zoneFlavorText"))
+TEXTS_SHA256 = "a878d9cdd2df475dfe668e69c8aa292d458abb9978e189d64bd05ca5de14ea4f"
+ESCAPE = r"\\(?:['\"]|u[0-9a-f]{4})"
+TOKEN = re.compile(rf"""\s*(?://.*|('(?:[^'\\\n]|{ESCAPE})*'|"(?:[^"\\\n]|{ESCAPE})*")|([A-Za-z_]+)|([{{}}:,]))\s*""")
+
+
+def _plain(escape):
+    return escape[0][1] if len(escape[0]) == 2 else chr(int(escape[0][2:], 16))
+
+
+def _table(source, name):
+    """Read one table of plain strings from the pinned TypeScript."""
+    source = source.split(f"export const {name}: ", 1)[1]
+    source = source[source.index(" = {") + 3:source.index("\n};") + 2]
+    parts, at = [], 0
+    while at < len(source):
+        found = TOKEN.match(source, at)
+        if not found:
+            raise ValueError(f"Unexpected text in {name}")
+        at = found.end()
+        text, key, mark = found.groups()
+        if text or key:
+            parts.append(json.dumps(key or re.sub(ESCAPE, _plain, text[1:-1])))
+        elif mark:
+            if mark == "}" and parts[-1] == ",":
+                parts.pop()
+            parts.append(mark)
+    return json.loads("".join(parts))
+
+
+def _texts(items, creatures, places):
+    """One line for each description: its kind, whom it describes, and the text."""
+    lines = [("item", name, text) for name, text in _table(items, "ITEM_FLAVOR_TEXT").items()]
+    for name, row in _table(creatures, "MOB_FLAVOR_TEXT").items():
+        lines += [(part, name, row[part]) for part in ("appearance", "behavior", "lore")]
+    for name, row in _table(places, "ZONE_FLAVOR_TEXT").items():
+        lines += [("arrival", name, row["arrivalText"]), *(("mood", name, text) for text in row["ambientTexts"].values())]
+    data = "".join("\t".join(line) + "\n" for line in lines).encode()
+    if sha256(data).hexdigest() != TEXTS_SHA256:
+        raise ValueError("Unexpected descriptions")
+    return data
+
+
+# The two sizes that a browser asks for before it installs the game as an app.
+ICONS = {f"icon-{size}.png": f"apps/web/public/icons/icon-{size}.png" for size in (192, 512)}
 
 
 def stage(game, destination):
     paths = {name + ".webp": "apps/web/public/assets/" + path + ".webp"
              for name, path in ALL_IMAGES.items()}
+    paths.update(ICONS)
     paths["LICENSE"] = "LICENSE"
-    specs = [f"{REVISION}:{path}" for path in paths.values()]
-    blobs = _blobs(game, specs, {REVISION: _regular_files(game, REVISION)})
-    data = dict(zip(paths, blobs, strict=True))
-    data["style.css"] = (ROOT / "realm/style.css").read_bytes()
+    specs = [f"{REVISION}:{path}" for path in (*paths.values(), *TEXTS)]
+    blobs = list(_blobs(game, specs, {REVISION: _regular_files(game, REVISION)}))
+    data = dict(zip(paths, blobs[:len(paths)], strict=True))
+    data["texts.tsv"] = _texts(*(blob.decode() for blob in blobs[len(paths):]))
+    for name in ("style.css", "manifest.json"):
+        data[name] = (ROOT / "realm" / name).read_bytes()
     destination.mkdir(parents=True, exist_ok=True)
     for name, content in data.items():
         path = destination / name
@@ -130,7 +212,7 @@ def stage(game, destination):
             continue
         with path.open("xb") as handle:
             handle.write(content)
-    print(f"Prepared {len(ALL_IMAGES)} game images, style sheet and original license")
+    print(f"Prepared {len(ALL_IMAGES) + len(ICONS)} game images, descriptions, style sheet, app manifest and original license")
 
 
 if __name__ == "__main__":

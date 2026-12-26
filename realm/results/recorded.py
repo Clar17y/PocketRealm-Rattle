@@ -96,6 +96,14 @@ def verify_build(build, verify_sources, source_count, sources_required, probes, 
                 and record["binary_sha256"] == identities[name] and digest(record["result_sha256"]), name)
 
 
+def fingerprints(expected):
+    """Check whole results against fingerprints that do not depend on the capture hashes in the build record."""
+    def evidence(name, data):
+        require(name in expected, "unknown observation")
+        require(sha256(json.dumps(data, sort_keys=True).encode()).hexdigest() == expected[name], name)
+    return evidence
+
+
 def observations(build, directory, evidence):
     for name, record in build["observations"].items():
         raw = (directory / f"{name}.json").read_bytes()
@@ -107,6 +115,13 @@ def check_table(report, lines, label):
     require(report.count(lines[0]) == 1, f"missing or duplicate {label} table")
     start = report.index(lines[0])
     require(report[start:start + len(lines)] == lines, f"stale {label}")
+
+
+def check_report(text, table, sentences):
+    """The report has the table of its checks and says each recorded figure once."""
+    check_table(text.splitlines(), table, "coverage")
+    for sentence in sentences:
+        require(text.count(sentence) == 1, f"stale figure: {sentence}")
 
 
 def report(directory, description, table, verify_build, observations):

@@ -25,6 +25,9 @@ ROOT = Path(__file__).resolve().parents[2]
 FIELDS = ("turns", "carry", "turn_at", "champion_until", "hp", "hp_at",
           "stamina", "stamina_at", "mana", "mana_at", "recovery")
 POOLS = {"rest": 0, "stamina": 1, "mana": 2}
+# A browser that has confirmed every explanation, so its pages hold nothing but the game.
+# tutorial_restart.py starts without this mark.
+BROWSER = {"Cookie": "pr_hints=4294967295"}
 # The service inputs and observations are unchanged from realm/results/compare.json.
 ORACLE_SHA256 = "310b7808f96cb7e2a9e1c615fb3302d2244d70344b1e35ef9268a603753bb72a"
 
@@ -95,7 +98,7 @@ def server(binary, assets, directory, epoch):
 
 def request(port, path, form=None):
     host = f"127.0.0.1:{port}"
-    headers = {"Host": host}
+    headers = {"Host": host, **BROWSER}
     body = None
     if form is not None:
         headers["Origin"] = f"http://{host}"

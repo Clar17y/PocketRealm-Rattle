@@ -2,6 +2,8 @@
 //! two-location field projection used for harvesting, camp and workshop.
 use crate::goods::Goods;
 use crate::event_log::{CALM, Diary, Marks, NOTED};
+use crate::guild_log::{self, Boon};
+use crate::guide_store;
 use crate::patrol::{self, Party};
 use crate::state::{Action, Game, Outcome, Receipt};
 use crate::{cargo, gear, goods, hunt};
@@ -45,10 +47,12 @@ pub struct Trip {
     pub stats: attributes::Stats,
     pub worn: crate::attire::Worn,
     pub form: styles::Form,
+    pub boon: Boon,
     pub at: u64,
     pub from: u32,
     pub to: u32,
     pub end: u32,
+    /// The turns that the player chose, or the fare, before the guild's tax.
     pub offered: u32,
     pub spent: u32,
     pub level: u32,
@@ -190,13 +194,15 @@ pub fn gather(g: &mut Game, time: u64, id: u32, offer: u32) -> Outcome<Receipt> 
     let index = resource.skill as usize;
     let skill = g.field.skills[index];
     let level = field::level(skill.xp);
+    let boon = g.guild.boon();
     let event = g.events.here(here)?.harvest(resource.item);
-    let result = harvest::gather_under(spot.resource, here, spot.node, spot.at, time, offer,
-        level, g.hero.champion_until > time, g.field.seed, crate::attire::luck(g)?, event)?;
-    g.hero = camp::charge(&g.hero, time, result.spent)?.player;
+    let result = harvest::gather_taxed(spot.resource, here, spot.node, spot.at, time, offer,
+        level, g.hero.champion_until > time, g.field.seed, crate::attire::luck(g)?, event, boon.terms())?;
+    guild_log::pay(g, time, result.spent)?;
     // harvest::batch_xp bounds this before constructing the result.
     if result.raw_xp > 6_000 { return Err("INVALID_STATE"); }
-    let (mut f, updated, xp, character) = field::award(g.field, time, skill, level, 1, result.raw_xp)?;
+    let (mut f, updated, xp, character) = field::award_with(g.field, time, skill, level, 1, result.raw_xp,
+        boon.value(guild_log::XP))?;
     f.seed = result.seed;
     f.skills[index] = updated;
     g.field = f;
@@ -324,6 +330,8 @@ impl Party {
         let travel = r.tier == 0;
         let (mob, prefix, elite, word) = if travel {
             land::travel_mob(r.from, r.before, g.field.seed)?
+        } else if guide_store::special(g) {
+            guide_store::enemy(r.from, g.field.seed)
         } else {
             land::ambush_under(self.marks.all(), r.from, r.before, r.tier, g.field.seed)?
         };
@@ -356,11 +364,19 @@ impl Party {
 }
 
 impl Trip {
-    fn start(g: &Game, v: &camp::View, time: u64, to: u32, offered: u32, tier: u32) -> Self {
+    /// The length of a trip without an interruption. The tax shortens an
+    /// exploration, but comes on top of a fare.
+    pub fn turns(&self) -> u32 { if self.tier == 0 { self.offered } else { self.boon.left(self.offered) } }
+
+    /// What the trip cost before a refund, with the tax.
+    pub fn paid(&self) -> u32 { if self.tier == 0 { self.boon.price(self.offered) } else { self.offered } }
+
+    fn start(g: &Game, v: &camp::View, time: u64, to: u32, offered: u32, tier: u32, boon: Boon) -> Self {
         let from = zone(g);
         let before = progress(g, from);
+        let spent = if tier == 0 { offered } else { boon.left(offered) };
         Trip {
-            stats:g.stats, worn:crate::rack::worn(g), form:crate::discipline::form(g), at:time, from, to, end:to, offered, spent:offered, level:g.hero.melee, tier, before,
+            stats:g.stats, worn:crate::rack::worn(g), form:crate::discipline::form(g), boon, at:time, from, to, end:to, offered, spent, level:g.hero.melee, tier, before,
             after:before, revealed:0, skill_xp:0, character_xp:0, lost:0, start_hp:v.hp,
             end_hp:v.hp, events:Vec::new(), drops:Vec::new(), mask:gear::mask(g), marks:CALM, found:NOTED,
         }
@@ -441,15 +457,19 @@ impl Trip {
 pub fn travel(g: &mut Game, destination: u32, now: u64) -> Outcome<()> {
     let v = ready(g, now)?;
     let origin = position(g);
-    let plan = atlas::plan(origin, destination, true, v.turns as u32)?;
+    let mut plan = atlas::plan(origin, destination, true, u32::MAX)?;
+    let boon = g.guild.boon().only(true, &[guild_log::XP, guild_log::DAMAGE, guild_log::DEFENCE, guild_log::TRAVEL]);
+    plan.fare = boon.fare(plan.fare);
+    plan.ambush_turns = boon.fare(plan.ambush_turns);
+    if v.turns < boon.price(plan.fare) as u64 { return Err("INSUFFICIENT_TURNS"); }
     // A legacy campaign without a journey cannot know an exit from the forest.
     if g.journey.is_none() || g.hunt.is_none() { return Err("ZONE_NOT_DISCOVERED"); }
     if g.world.is_none() { g.world = Some(World::new(origin)); }
-    if plan.fare != 0 { g.hero = camp::charge(&g.hero, now, plan.fare)?.player; }
+    if plan.fare != 0 { guild_log::pay(g, now, boon.price(plan.fare))?; }
     let (turns, end) = land::travel(plan.ambush_turns, g.field.seed)?;
     g.field.seed = end;
-    let mut party = Party::depart(g, &v, now)?;
-    let mut r = Trip::start(g, &v, now, destination, plan.fare, 0);
+    let mut party = Party::depart(g, &v, now, boon)?;
+    let mut r = Trip::start(g, &v, now, destination, plan.fare, 0, boon);
     let mut arrival = plan.arrival;
     for turn in turns {
         if !party.resolve(g, &mut r, turn)? {
@@ -477,14 +497,22 @@ pub fn explore(g: &mut Game, now: u64, offer: u32, tier: u32, lurking: bool) -> 
     if atlas::town(origin.zone) { return Err("WRONG_ZONE"); }
     if offer < 100 || offer > 2_500 { return Err("INVALID_TURNS"); }
     if tier == 0 || tier > land::unlocked(origin.zone, progress(g, origin.zone)) { return Err("INVALID_TIER"); }
-    g.hero = camp::charge(&g.hero, now, offer)?.player;
-    let mut party = Party::depart(g, &v, now)?;
-    party.marks = g.events.here(origin.zone)?;
-    let mut r = Trip::start(g, &v, now, origin.zone, offer, tier);
+    let special = guide_store::special(g);
+    let offer = tutorial::cost(special, offer);
+    // The guild receives its share, but the guided route keeps all 100 turns.
+    let boon = g.guild.boon().only(!special, &[guild_log::XP, guild_log::DAMAGE]);
+    guild_log::pay(g, now, offer)?;
+    let mut party = Party::depart(g, &v, now, boon)?;
+    if !special { party.marks = g.events.here(origin.zone)?; }
+    let mut r = Trip::start(g, &v, now, origin.zone, offer, tier, boon);
     r.marks = party.marks;
-    let tape = land::roll_under(r.marks.all(), r.from, r.before, origin.known, g.hero.champion_until > now, offer, g.field.seed)?;
-    g.field.seed = tape.seed;
-    for (i, &flags) in tape.masks.iter().enumerate() {
+    let turns = r.turns();
+    let masks = if special { guide_store::route() } else {
+        let tape = land::roll_taxed(r.marks.all(), r.from, r.before, origin.known, g.hero.champion_until > now, offer, boon.tax, g.field.seed)?;
+        g.field.seed = tape.seed;
+        tape.masks
+    };
+    for (i, &flags) in masks.iter().enumerate() {
         if flags == 0 { continue; }
         let turn = i as u32+1;
         if flags & 1 != 0 && !party.resolve(g, &mut r, turn)? { break; }
@@ -494,12 +522,12 @@ pub fn explore(g: &mut Game, now: u64, offer: u32, tier: u32, lurking: bool) -> 
     let w = map(g)?;
     w.progress[r.from as usize] = r.after;
     let known = atlas::finish_exits(r.from, r.before, r.after, w.pos.known);
-    r.discover(w, offer, known);
+    r.discover(w, turns, known);
     let mut awards = party.finish(g, now, patrol::WORLD, true)?;
     r.caches(g, &mut awards)?;
     awards.flush(&mut g.bag, now)?;
-    if g.hero.turns > 95_040 || r.spent == 0 || r.spent > offer { return Err("INVALID_STATE"); }
-    g.hero.turns = trail::refund(g.hero.turns, offer, r.spent);
+    if g.hero.turns > 95_040 || r.spent == 0 || r.spent > turns { return Err("INVALID_STATE"); }
+    g.hero.turns = trail::refund(g.hero.turns, turns, r.spent);
     let w = map(g)?;
     w.journey = Some(r);
     w.recent |= 1;

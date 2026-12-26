@@ -42,7 +42,10 @@ small,legend {text-transform:uppercase; letter-spacing:.14em}
 .landscape h1 {text-wrap:balance}
 .scene.hunt {height:clamp(140px,17vw,208px); padding:clamp(17px,3vw,32px)}
 .scene.hunt small {font-size:.74rem}
-.scene.workshop {height:clamp(164px,21vw,252px); background-image:linear-gradient(10deg,#150f08fa,transparent 78%),url(/workshop.webp)}
+.scene.workshop,.scene.casino {height:clamp(164px,21vw,252px)}
+.scene.workshop {background-image:linear-gradient(10deg,#150f08fa,transparent 78%),url(/workshop.webp)}
+.scene.casino {justify-content:space-between; margin-bottom:16px; background-image:linear-gradient(10deg,#150f08fa,transparent 78%),url(/casino.webp); background-position:50% 60%}
+.scene.guild {height:clamp(190px,27vw,300px); margin-bottom:16px; background-image:linear-gradient(10deg,#150f08f5 6%,#150f0880 38%,transparent 70%),url(/guild.webp); background-position:50% 74%}
 .scene h1 {font-size:clamp(3.1rem,6vw,4.8rem); margin:0; letter-spacing:-.04em}
 .scene small,.arena small {color:#ffda89; font-size:.82rem}
 .scene small::before,.arena small::before {content:"◆"; font-size:.75em; margin-right:9px}
@@ -137,6 +140,10 @@ a.pin:hover {border-color:#fff0b6; color:#fff0b6; box-shadow:0 0 0 2px var(--acc
 .detail p img {width:26px; vertical-align:middle; margin-right:5px}
 .detail button {flex:none; margin-top:10px}
 .recipes .entry strong {font-size:.85rem; font-weight:500}
+.skill>div {flex:1 1 14rem; min-width:0; --bar:#d9a957; font-variant-numeric:tabular-nums}
+.good {color:#a9d57f}
+.fair {color:#f0c873}
+.poor {color:#ff9d8a}
 .ledger .trade {display:block; text-decoration:none}
 .ledger .trade .entry {padding:14px 0}
 .ledger .trade h2 {color:var(--accent)}
@@ -230,7 +237,7 @@ legend {padding:0; margin-bottom:10px; color:var(--muted)}
 .hunt-round p {margin-bottom:6px}
 .hunt-round p:last-child {margin:12px 0 16px 18px; color:var(--ink); font-variant-numeric:tabular-nums}
 .hunt-round .rotation-alert {color:#ffb598}
-.foes {display:grid; gap:8px; margin:14px 0}
+.foes {display:grid; gap:8px; margin:14px 0; scroll-margin-top:14px}
 .foe {display:flex; align-items:center; gap:10px; padding:8px 10px; background:var(--panel); border:1px solid var(--edge); border-radius:8px}
 .foe input {flex:none; width:1.2rem; height:1.2rem; margin:0; accent-color:var(--accent); cursor:pointer}
 .foe img {flex:none; width:36px; height:36px; object-fit:contain; image-rendering:pixelated}
@@ -314,19 +321,21 @@ details>.bestiary {margin-bottom:16px}
 .directory button {width:100%; margin-right:0}
 .directory ul {list-style:none; padding:0; margin:0}
 .directory li+li {margin-top:8px}
-.directory a {
+.directory li a {
   display:grid; grid-template-columns:36px minmax(0,1fr) auto; align-items:center;
   gap:12px; border:1px solid var(--edge); border-radius:8px; padding:10px 14px;
   text-decoration:none; font-weight:600; color:var(--ink); background:var(--panel);
 }
-.directory a::after {content:"›"; color:var(--accent); font:1.8rem Georgia,serif}
-.directory a:hover {border-color:var(--accent); background:#31291d}
+.directory li a::after {content:"›"; color:var(--accent); font:1.8rem Georgia,serif}
+.directory li a:hover {border-color:var(--accent); background:#31291d}
 .directory img,.buckler img {width:36px; height:36px; image-rendering:pixelated}
 .player {
   flex-wrap:wrap; gap:0 18px; margin-bottom:12px; color:var(--muted);
   overflow-wrap:anywhere; font-size:.95rem;
 }
 .player a {display:inline-block; padding:10px 0; font-weight:600; max-width:100%}
+main>.player {justify-content:flex-start}
+main>.player form {margin-left:auto}
 .buckler {display:flex; align-items:center; gap:10px; margin:8px 0; color:var(--muted); font-size:.88rem}
 .guide {
   margin:16px 0; padding:clamp(16px,2vw,24px); border-color:#917140;
@@ -339,6 +348,22 @@ details>.bestiary {margin-bottom:16px}
   background:var(--panel); color:var(--accent); box-shadow:none; border-color:#886b41;
 }
 .guide-actions form:last-child button:hover {color:#ffeab5; border-color:var(--accent)}
+.guide-bar {
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 18px;
+  margin-bottom:14px; padding:10px 16px; border:1px solid #917140; border-radius:10px; background:#392c19;
+}
+.guide-bar p {flex:1 1 18rem; margin:4px 0; color:var(--ink); font-size:.95rem}
+.guide-bar p a {white-space:nowrap}
+.guide-bar .guide-actions,.guide-bar .guide-finish {margin:0}
+.guide-bar button {margin:0; padding:8px 14px}
+.guide-finish {margin-top:12px}
+.feature {margin-top:0}
+.news h2 {margin:22px 0 4px; font-size:1.15rem; color:#ffe3a1}
+.news p {margin:0; max-width:44rem}
+.feature ul {margin:8px 0; padding-left:1.2rem; color:var(--muted); font-size:.95rem}
+nav a.guide-next {position:relative; color:#ffe3a1; border-color:#ffe3a1}
+nav a.guide-next::before {content:"✦"; position:absolute; bottom:calc(50% + .6rem); width:100%; font-size:.7rem; line-height:1; text-align:center}
+.spoken {position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap}
 .equipment {font-variant-numeric:tabular-nums}
 .equipment>h2 {margin:24px 0 14px; color:#ffe3a1; scroll-margin-top:16px}
 .loadout {padding:18px; background:linear-gradient(115deg,#30291c,var(--surface))}
@@ -514,6 +539,10 @@ details>.bestiary {margin-bottom:16px}
 .quests article,.quest-bonus {padding:16px; font-size:.93rem}
 .quests article {display:flex; flex-direction:column; min-width:0}
 .quests article:has(progress[value="0"]) strong {color:var(--muted)}
+.quests .lair {display:block; padding:16px; color:inherit; font-size:.93rem; text-decoration:none}
+.quests .lair:hover {border-color:var(--accent)}
+.quests .lair h3 {margin:0; color:#ffb598}
+.quests .lair .pool {margin:10px 0}
 .quests h3 {margin-top:8px}
 .quests article>p {margin-bottom:14px}
 .quests progress {width:100%; height:12px; margin:6px 0 4px; accent-color:var(--accent)}
@@ -597,9 +626,10 @@ details>.bestiary {margin-bottom:16px}
 .cargo form {align-items:end; gap:8px; max-width:100%}
 .cargo label {font-size:.82rem; min-width:0; flex:1 1 7.6rem; margin:0 0 5px}
 .cargo input[type=number] {margin:3px 0 0; font-size:1rem; width:8rem; max-width:100%; padding:10px}
-.batch>form {border-top:1px solid var(--edge); padding:10px 0; text-align:right}
-.batch:not(:has(input:checked))>form button {display:none}
-.batch:not(:has(input:checked))>form::before {content:"Select items to move together"; font-size:.86rem; color:var(--muted)}
+.batch>:is(form,p) {margin:0; padding:10px 0; text-align:right}
+.batch>p {border-top:1px solid var(--edge)}
+.batch:not(:has(input:checked))>:is(form,p) button {display:none}
+.batch:not(:has(input:checked))>:is(form,p)::before {content:"Select items to move together"; font-size:.86rem; color:var(--muted)}
 .opponents {padding-left:2rem; margin:0 0 18px; font-variant-numeric:tabular-nums}
 .opponents b {color:var(--ink)}
 .discoveries {list-style:none; padding:0; margin-bottom:0}
@@ -644,12 +674,15 @@ details>.bestiary {margin-bottom:16px}
   color:var(--accent); border:1px solid #846635; border-radius:50%; background:var(--panel);
 }
 .rotation-pick {display:block; padding-top:3px; color:#ffe3a1; font-size:1.05rem}
+.rotation-cost {margin-top:15px; padding-top:12px; border-top:1px solid var(--edge); font-size:.93rem; font-variant-numeric:tabular-nums}
+.rotation-cost h3,.rotation-cost p {margin:0 0 6px}
+.rotation-cost b {color:#cceda4}
 .rotations .rotation-alert,.rotations .abandon summary,.ambush-plan .rotation-alert {color:#ffb598}
 .rotation-tools {margin-top:6px; gap:4px 10px; font-size:.9rem}
 .rotation-tools a {padding:10px 0}
 .rotation-tools .abandon {margin:0; border:0}
-.rotation-tools button {margin:0; padding:9px 12px; background:var(--panel); box-shadow:none; color:var(--accent); border-color:#826438; font-size:inherit}
-.rotation-tools button:hover {background:#392d1f; border-color:var(--accent)}
+.rotation-tools button,.stakes button {margin:0; padding:9px 12px; background:var(--panel); box-shadow:none; color:var(--accent); border-color:#826438; font-size:inherit}
+.rotation-tools button:hover,.stakes button:hover {background:#392d1f; border-color:var(--accent)}
 .rotation-editor {scroll-margin-top:14px}
 .rotation-editor form,.rotation-manage>form {margin-top:16px}
 .rotations label {margin-bottom:14px; min-width:0}
@@ -680,7 +713,7 @@ footer span {color:var(--accent); margin:0 7px}
   .layout {grid-template-columns:minmax(0,1fr)}
   .directory {grid-template-columns:minmax(0,1fr); gap:14px; margin-top:14px}
   .directory .panel {padding:18px}
-  .directory a {padding:10px; gap:8px}
+  .directory li a {padding:10px; gap:8px}
   .guide-actions button {margin-right:0; padding-inline:16px}
   .scene {height:clamp(240px,55vw,365px)}
   .choices {margin-top:13px; gap:12px}
@@ -746,6 +779,7 @@ footer span {color:var(--accent); margin:0 7px}
 .party-join,.friends-page {margin-inline:auto; overflow-wrap:anywhere}
 .party-join {max-width:29rem; background:linear-gradient(145deg,#312819,var(--surface) 55%)}
 .party-join label,.friends-page label {margin:0}
+.party-join label+label,.party-join label+button {margin-top:14px}
 .party-join input,.friends-page input {font-size:1rem; border-color:#93764a}
 .party-join label+p,.settings label+p {font-size:.9rem; margin:6px 0 14px}
 .party-join .doors {display:flex; flex-wrap:wrap; gap:4px 20px; margin:14px 0 0}
@@ -754,7 +788,7 @@ footer span {color:var(--accent); margin:0 7px}
 .settings {max-width:42rem; margin-inline:auto; overflow-wrap:anywhere}
 .settings form {margin-bottom:14px}
 .settings .badge-filters {grid-template-columns:1fr 1fr; margin-bottom:18px}
-.settings .badge-filters a:first-child {grid-column:auto}
+.settings .badge-filters a {grid-column:auto}
 .sessions {list-style:none; padding:0}
 .sessions li {display:flex; flex-wrap:wrap; align-items:center; gap:4px 14px; padding:12px 0; border-top:1px solid var(--edge)}
 .sessions li span {flex:1 1 14rem; color:var(--muted); font-size:.94rem}
@@ -858,12 +892,27 @@ footer span {color:var(--accent); margin:0 7px}
 .rank-page h3 {line-height:1.35; margin-bottom:2px}
 .rank-page .rank-score {text-align:right}
 .rank-page .rank-score strong {display:block; font-size:1rem; color:#ffe3a1}
+.rank-page .crowns {display:flex; flex-wrap:wrap; justify-content:end; gap:4px 6px; margin-top:4px; font-size:.8rem}
+.rank-page .crowns b {padding:1px 8px; border:1px solid var(--edge); border-radius:999px; font-weight:600; color:var(--ink)}
 @media(max-width:560px) {
   .rank-page .rank-filters nav {width:100%; gap:4px}
   .rank-page .rank-filters a {flex:1; min-width:0; padding-inline:3px}
   .rank-page article {grid-template-columns:2.25rem minmax(0,1fr); column-gap:8px; padding:12px 6px}
   .rank-page .rank-score {grid-column:1/-1; display:flex; flex-wrap:wrap; justify-content:end; gap:0 8px; align-items:baseline}
 }
+
+/* Front page of a private group */
+.front {overflow-wrap:anywhere}
+.front>* {margin-bottom:clamp(24px,4vw,44px)}
+.front h2 {margin-bottom:16px; color:#ffe3a1}
+.front .scene p {color:var(--ink); margin:.5rem 0}
+.front .scene a,#start a {display:inline-block; padding:10px 0; margin-right:22px; font-weight:600}
+.front .tiles {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr)); gap:16px}
+.front .tiles .scene {min-height:10rem; padding:16px}
+.front .tiles .panel,#creatures .tiles>div {text-align:center}
+.front .tiles img {width:96px; height:96px; object-fit:contain; image-rendering:pixelated}
+.front .tiles p {margin-bottom:0}
+#champion ul {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr)); gap:8px 24px; margin:0; padding-left:1.2rem}
 
 /* World bosses */
 .boss-page {max-width:46rem; margin-inline:auto; overflow-wrap:anywhere; font-variant-numeric:tabular-nums}
@@ -881,8 +930,8 @@ footer span {color:var(--accent); margin:0 7px}
 .boss-page .panel li+li {border-top:1px solid var(--edge)}
 .boss-page li strong {color:var(--ink)}
 .boss-page .pool {margin:0}
-.boss-page .low {--bar:#e8b755}
-.boss-page .last {--bar:#ff4444}
+.boss-page .low,.lair .low {--bar:#e8b755}
+.boss-page .last,.lair .last {--bar:#ff4444}
 .boss-page .pools {display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-top:6px; font-size:.87rem}
 .boss-page .pools .track {height:8px; margin-top:3px}
 .boss-page .drop b {color:#d6d6e2}
@@ -911,12 +960,13 @@ footer span {color:var(--accent); margin:0 7px}
 .casino-page {max-width:52rem; margin-inline:auto; overflow-wrap:anywhere; font-variant-numeric:tabular-nums}
 .casino-page .panel {padding:clamp(14px,3vw,24px); margin-bottom:16px}
 .casino-page .row {gap:8px 14px; align-items:end}
-.casino-page>.row {align-items:baseline; margin-bottom:12px}
+.casino-page .row>* {margin-bottom:0}
+.casino-page .stakes {display:flex; flex-wrap:wrap; gap:8px}
 .casino-page small {font-size:.84rem; letter-spacing:0; text-transform:none; color:var(--muted)}
 .casino-page button:disabled {opacity:.45; cursor:not-allowed}
 .casino-page fieldset {border:0; margin:0; padding:8px 0}
 .casino-page legend {padding:0 0 6px}
-.casino-page fieldset:disabled {opacity:.45}
+.casino-page fieldset:disabled :is(legend,span) {opacity:.45}
 .casino-page .board {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px}
 .casino-page .even {grid-template-columns:repeat(4,minmax(0,1fr))}
 .casino-page .spots {grid-template-columns:repeat(auto-fill,minmax(6.5rem,1fr))}
@@ -928,13 +978,66 @@ footer span {color:var(--accent); margin:0 7px}
 .casino-page .red span,.casino-page li.red,.casino-page b.red {background:#9d2b25; color:#fff}
 .casino-page .black span,.casino-page li.black,.casino-page b.black {background:#16130f; color:#fff}
 .casino-page .green span,.casino-page li.green,.casino-page b.green {background:#1d6b3c; color:#fff}
-.casino-page .board input:checked+span {outline:3px solid var(--accent); outline-offset:-1px}
+.casino-page .board input:checked+span,.casino-page .board .won span {opacity:1; outline:3px solid var(--accent); outline-offset:-1px}
+.casino-page .board .won span {animation:glow .8s ease-in-out infinite alternate}
 .casino-page .board input:focus-visible+span {outline:3px solid #fff; outline-offset:1px}
+.casino-page .inside {display:contents}
+/* The numbers of a color, half, dozen or column light up under the pointer, or else when it is chosen. */
+form:has(.outside>[value="37"]:hover) .inside .red span,
+form:not(:has(.outside>:hover)):has(.outside>[value="37"]:checked) .inside .red span,
+form:has(.outside>[value="38"]:hover) .inside .black span,
+form:not(:has(.outside>:hover)):has(.outside>[value="38"]:checked) .inside .black span,
+form:has(.outside>[value="39"]:hover) .inside :nth-child(odd) span,
+form:not(:has(.outside>:hover)):has(.outside>[value="39"]:checked) .inside :nth-child(odd) span,
+form:has(.outside>[value="40"]:hover) .inside :nth-child(even) span,
+form:not(:has(.outside>:hover)):has(.outside>[value="40"]:checked) .inside :nth-child(even) span,
+form:has(.outside>[value="41"]:hover) .inside :nth-child(-n+12) span,
+form:not(:has(.outside>:hover)):has(.outside>[value="41"]:checked) .inside :nth-child(-n+12) span,
+form:has(.outside>[value="42"]:hover) .inside :nth-child(n+13):nth-child(-n+24) span,
+form:not(:has(.outside>:hover)):has(.outside>[value="42"]:checked) .inside :nth-child(n+13):nth-child(-n+24) span,
+form:has(.outside>[value="43"]:hover) .inside :nth-child(n+25) span,
+form:not(:has(.outside>:hover)):has(.outside>[value="43"]:checked) .inside :nth-child(n+25) span,
+form:has(.outside>[value="44"]:hover) .inside :nth-child(3n+1) span,
+form:not(:has(.outside>:hover)):has(.outside>[value="44"]:checked) .inside :nth-child(3n+1) span,
+form:has(.outside>[value="45"]:hover) .inside :nth-child(3n+2) span,
+form:not(:has(.outside>:hover)):has(.outside>[value="45"]:checked) .inside :nth-child(3n+2) span,
+form:has(.outside>[value="46"]:hover) .inside :nth-child(3n) span,
+form:not(:has(.outside>:hover)):has(.outside>[value="46"]:checked) .inside :nth-child(3n) span {filter:brightness(1.45); box-shadow:inset 0 0 0 2px #e8b755b3}
+.casino-page .chips {position:absolute; z-index:1; left:80%; top:50%; translate:-50% -50%; display:grid; pointer-events:none}
+.casino-page .even .chips {left:86%}
+.casino-page .chips.above {left:50%; top:-2px}
+.casino-page .chips.beside {left:calc(100% + 2px)}
+.casino-page .chips.below {left:50%; top:calc(100% + 2px)}
+.casino-page .chips.corner {left:calc(100% + 2px); top:calc(100% + 2px)}
+.casino-page .chips i {grid-area:1/1; width:20px; height:20px; border:2px solid #b8960c; border-radius:50%; background:radial-gradient(#e8c84a 34%,#b8960c 38% 42%,#d4af37 46%); box-shadow:0 1px 2px #0009}
+.casino-page .chips .other {border-color:#6b7280; background:radial-gradient(#b0b8c4 34%,#6b7280 38% 42%,#9ca3af 46%)}
+.casino-page .chips i+i {translate:0 -3px}
+.casino-page .chips i+i+i {translate:0 -6px}
+.casino-page .chips u {position:absolute; left:14px; top:-12px; padding:2px 4px; border-radius:8px; background:#000c; color:#fff; font:700 .7rem/1 system-ui,sans-serif; text-decoration:none}
 .casino-page summary {width:fit-content; padding:10px 0; cursor:pointer; color:var(--accent)}
-.casino-page .landed {width:fit-content; padding:8px 18px; border-radius:8px; font-size:1.5rem; font-weight:700; color:#fff}
-.casino-page .landed.red {background:#9d2b25}
-.casino-page .landed.black {background:#16130f; outline:1px solid var(--edge)}
-.casino-page .landed.green {background:#1d6b3c}
+.casino-page #news,.casino-page #exchange {scroll-margin-top:12px}
+.casino-page .disc {position:relative; display:inline-grid; place-items:center; width:64px; height:64px; margin-right:8px; border:4px solid #4d8a5c; border-radius:50%; color:#fff; font-size:1.5rem}
+.casino-page .disc:is(.red,.black,.green) {border-color:var(--accent)}
+.casino-page .disc.spin {border-color:var(--edge)}
+.casino-page .spin::after {content:""; position:absolute; inset:-4px; border:4px solid transparent; border-top-color:var(--accent); border-radius:50%; animation:spin 1s linear infinite}
+.casino-page .clock i {display:none}
+.casino-page .clock::before {counter-reset:second var(--second); content:counter(second); animation:second 65s steps(65) calc(var(--left) - 65s) both}
+.casino-page .turn,.casino-page .pay {display:grid}
+.casino-page .turn>*,.casino-page .pay>* {grid-area:1/1; min-width:0}
+.casino-page .pay {margin-inline:-4px; padding:10px 4px; background:var(--surface)}
+.casino-page .pay>div {display:flex; flex-wrap:wrap; align-items:end; gap:12px 20px}
+.casino-page .board:enabled~.pay {position:sticky; bottom:0; z-index:2}
+.casino-page .till {animation:leave 1ms var(--left) forwards}
+.casino-page .after {visibility:hidden; align-self:center; animation:come 1ms var(--left) forwards}
+.casino-page [style] .board :is(legend,span) {animation:shut 1ms var(--left) forwards}
+@property --second {syntax:"<integer>"; inherits:false; initial-value:0}
+@keyframes second {from {--second:65} to {--second:0}}
+@keyframes leave {to {visibility:hidden}}
+@keyframes come {to {visibility:visible}}
+@keyframes shut {to {opacity:.45}}
+@keyframes spin {to {rotate:1turn}}
+@keyframes glow {to {outline-color:#e8b75559}}
+@media (prefers-reduced-motion:reduce) {.casino-page .spin::after,.casino-page .board .won span {animation:none}}
 .casino-page ul,.casino-page ol {margin:0; padding:0; list-style:none}
 .casino-page ul li {padding:7px 0; font-size:.94rem; color:var(--muted)}
 .casino-page ul li+li {border-top:1px solid var(--edge)}
@@ -944,3 +1047,78 @@ footer span {color:var(--accent); margin:0 7px}
 .casino-page .heat {display:grid; grid-template-columns:repeat(auto-fit,minmax(13rem,1fr)); gap:8px 24px}
 .casino-page .heat li {display:flex; align-items:center; gap:10px; padding:3px 0}
 .casino-page progress {flex:1; min-width:0; height:8px; accent-color:var(--accent)}
+
+/* Guilds */
+.guild-page {max-width:46rem; margin-inline:auto; overflow-wrap:anywhere; font-variant-numeric:tabular-nums}
+.guild-page nav {display:flex; flex-wrap:wrap; justify-content:start; gap:0 1.25rem; margin:0}
+.guild-page nav a {height:auto; padding:10px 0; font-size:.96rem}
+.guild-page .panel {padding:clamp(14px,3vw,24px); margin-bottom:16px}
+.guild-page .panel p {margin:10px 0}
+.guild-page .row {flex-wrap:wrap; gap:4px 14px}
+.guild-page h1,.guild-page h2 {margin:0 0 8px; line-height:1.3}
+.guild-page .scene h1 {font-size:clamp(1.8rem,4.6vw,3rem); line-height:1.15; text-wrap:balance}
+.guild-page h2 {color:#ffe3a1}
+.guild-page h3 {margin:20px 0 8px}
+.guild-page form {margin:12px 0}
+.guild-page summary {width:fit-content; padding:10px 0; cursor:pointer; color:var(--accent)}
+.guild-page progress {width:100%; height:12px; accent-color:var(--accent)}
+.guild-page .friend-row {border-top:1px solid var(--edge); padding:12px 0}
+.guild-page .friend-row h3 {margin:0 0 4px}
+.guild-page .friend-row h3 span {color:var(--muted); font-size:.87rem; font-weight:400}
+.guild-page .friend-row>form {display:inline-block; margin:4px 0}
+.guild-page textarea {display:block; width:100%; margin-top:7px; padding:.8rem; font:inherit; background:#14120f; color:var(--ink); border:1px solid #5d503b; border-radius:6px}
+.guild-facts {display:grid; grid-template-columns:repeat(auto-fit,minmax(9rem,1fr)); gap:12px 20px; margin:0 0 14px}
+.guild-facts dt {color:var(--muted); font-size:.87rem}
+.guild-facts dd {margin:0; font-weight:600}
+
+/* Guild expeditions, on top of the world bosses */
+.raid-page h4 {margin:14px 0 4px}
+.raid-page .boon {color:#c4e997}
+.raid-page li form {display:inline-block; margin:8px 8px 0 0}
+.raid-page li button {padding:9px 14px; min-height:44px; margin:0}
+.raid-page li img {width:36px; height:36px; margin-right:9px; vertical-align:middle; object-fit:contain; image-rendering:pixelated}
+
+/* Descriptions of items, creatures and places. */
+.lore summary {width:fit-content; padding:6px 0; cursor:pointer; color:var(--accent); font-size:.9rem}
+.lore p {font-style:italic}
+
+/* The rule wiki. Wide tables scroll inside their own frame. An edge glows while it hides columns:
+   two covers scroll with the table, the glow below them stays. */
+.wiki {display:grid; gap:18px; margin-top:12px}
+.wiki nav {display:block}
+.wiki nav h2 {font-size:1.02rem; margin:16px 0 4px}
+.wiki nav ul,.wiki-index ul {list-style:none; margin:0; padding:0}
+.wiki nav a,.wiki-index li a {display:block; height:auto; padding:7px 0; border:0; font-size:.95rem; font-weight:500}
+.wiki nav a[aria-current] {font-weight:700}
+.wiki summary {cursor:pointer; color:var(--accent); font-weight:600}
+.wiki article {min-width:0; overflow-wrap:anywhere}
+.wiki article h2 {margin:30px 0 10px}
+.wiki article h3 {margin:22px 0 6px}
+.wiki article li {color:var(--muted); line-height:1.6; margin:5px 0}
+.wiki pre {white-space:pre-wrap; font-size:.92rem; margin:0 0 18px; padding:12px 14px; border:1px solid var(--edge); border-radius:8px; background:var(--panel)}
+.wiki .table {
+  overflow-x:auto; margin:0 0 20px;
+  background:
+    linear-gradient(90deg,var(--surface) 22px,transparent 44px) local,
+    linear-gradient(270deg,var(--surface) 22px,transparent 44px) local,
+    linear-gradient(90deg,#e8b75550,transparent 22px),
+    linear-gradient(270deg,#e8b75550,transparent 22px);
+}
+.wiki table {border-collapse:collapse; width:100%; font-size:.92rem}
+.wiki th,.wiki td {padding:8px 12px 8px 0; border-bottom:1px solid var(--edge); text-align:left; vertical-align:top; overflow-wrap:normal}
+.wiki th[scope=col] {color:var(--accent)}
+.wiki th[scope=row] {font-weight:600}
+.wiki td {color:var(--muted)}
+.wiki-index {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr)); gap:16px}
+.wiki-index p {font-size:.91rem; margin-bottom:8px}
+@media(min-width:900px) {
+  .wiki {grid-template-columns:236px minmax(0,1fr); align-items:start}
+  /* The list of pages stays open here. */
+  @supports selector(::details-content) {
+    .wiki details::details-content {content-visibility:visible; display:block}
+    .wiki summary {pointer-events:none; list-style:none}
+  }
+}
+@media(max-width:560px) {
+  .wiki .panel,.wiki-index .panel {padding:16px}
+}

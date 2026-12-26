@@ -1,0 +1,171 @@
+//! A few line marks turn plain text into a page. All text is escaped here, so
+//! no name and no number of the game can change the markup.
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+use std::fmt::Write;
+
+pub type F = MaybeNan<f64>;
+
+pub fn fp(n: u32) -> F { FloatCast::cast(n) }
+
+/// Every pair of braces takes the next value.
+pub fn fill(text: &str, values: &[String]) -> String {
+    let mut out = String::with_capacity(text.len() + 64);
+    let mut next = values.iter();
+    let mut parts = text.split("{}");
+    out.push_str(parts.next().unwrap_or(""));
+    for part in parts {
+        out.push_str(next.next().map_or("?", |v| v.as_str()));
+        out.push_str(part);
+    }
+    if next.next().is_some() { out.push('?'); }
+    out
+}
+
+/// Thousands are separated as in the rest of the game.
+pub fn whole(n: u64) -> String {
+    if n < 1000 { n.to_string() } else { format!("{},{:03}", whole(n / 1000), n % 1000) }
+}
+
+/// Up to five decimals, because nobody can calculate with a rounded factor.
+pub fn decimal(value: F) -> String {
+    let scaled: u32 = FloatCast::cast((value * fp(100_000)).round());
+    let (left, right) = (scaled / 100_000, scaled % 100_000);
+    if right == 0 { return whole(left as u64); }
+    let digits = format!("{:05}", right);
+    format!("{}.{}", whole(left as u64), digits.trim_end_matches('0'))
+}
+
+/// A share shown with at most the given number of decimals, five at the most.
+pub fn percent(share: F, places: u32) -> String {
+    let unit = 10u32.pow(places.min(5));
+    let value: F = (share * fp(100) * fp(unit)).round() / fp(unit);
+    format!("{}%", decimal(value))
+}
+
+fn escape(out: &mut String, text: &str) {
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(c),
+        }
+    }
+}
+
+/// Text with links in the form [label](address below /wiki/).
+fn line(out: &mut String, text: &str) {
+    let mut rest = text;
+    while let Some((before, link)) = rest.split_once('[') {
+        escape(out, before);
+        let Some((label, target)) = link.split_once("](") else { rest = link; break; };
+        let Some((path, after)) = target.split_once(')') else { rest = link; break; };
+        out.push_str("<a href=\"/wiki/");
+        escape(out, path);
+        out.push_str("\">");
+        escape(out, label);
+        out.push_str("</a>");
+        rest = after;
+    }
+    escape(out, rest);
+}
+
+fn row(out: &mut String, text: &str, head: bool) {
+    out.push_str("<tr>");
+    let mut first = true;
+    for cell in text.split(" | ") {
+        let name = head || first;
+        out.push_str(if head { "<th scope=\"col\">" } else if first { "<th scope=\"row\">" } else { "<td>" });
+        line(out, cell);
+        out.push_str(if name { "</th>" } else { "</td>" });
+        first = false;
+    }
+    out.push_str("</tr>");
+}
+
+fn close(out: &mut String, kind: char) {
+    out.push_str(match kind {
+        '|' => "</table></div>",
+        '-' => "</ul>",
+        '+' => "</ol>",
+        '>' => "</pre>",
+        _ => "",
+    });
+}
+
+/// `=` heading, `:` smaller heading, `>` rule, `|` table with a head row,
+/// `-` list, `+` numbered steps, `!` notice. Every other line is a paragraph.
+pub fn render(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() * 2);
+    let mut open = ' ';
+    for l in text.split('\n') {
+        let mark = l.chars().next().unwrap_or(' ');
+        let rest = l.get(2..).unwrap_or("");
+        let run = matches!(mark, '|' | '-' | '+' | '>') && l.get(1..2) == Some(" ");
+        if !run || mark != open {
+            close(&mut out, open);
+            open = ' ';
+        }
+        if run {
+            let begins = mark != open;
+            if begins {
+                out.push_str(match mark {
+                    '|' => "<div class=\"table\"><table>",
+                    '-' => "<ul>",
+                    '+' => "<ol>",
+                    _ => "<pre>",
+                });
+            } else if mark == '>' { out.push('\n'); }
+            match mark {
+                '|' => row(&mut out, rest, begins),
+                '>' => line(&mut out, rest),
+                _ => { out.push_str("<li>"); line(&mut out, rest); out.push_str("</li>"); }
+            }
+            open = mark;
+            continue;
+        }
+        if l.is_empty() { continue; }
+        let (tag, body) = if l.starts_with("= ") { ("h2", rest) }
+            else if l.starts_with(": ") { ("h3", rest) }
+            else if l.starts_with("! ") { ("p class=\"notice\"", rest) }
+            else { ("p", l) };
+        let _ = write!(out, "<{}>", tag);
+        line(&mut out, body);
+        let _ = write!(out, "</{}>", tag.get(..2).unwrap_or(tag).trim_end());
+    }
+    close(&mut out, open);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{decimal, fill, fp, percent, render, whole};
+
+    #[test]
+    fn marks_become_markup() {
+        assert_eq!(render("= A & B\n\ntext [Go](combat/damage) <b>\n- one\n- two\n> a = 1\n> b = 2\n| x | y\n| 1 | 2\n! no\n: c"),
+            "<h2>A &amp; B</h2><p>text <a href=\"/wiki/combat/damage\">Go</a> &lt;b&gt;</p><ul><li>one</li><li>two</li></ul>\
+<pre>a = 1\nb = 2</pre><div class=\"table\"><table><tr><th scope=\"col\">x</th><th scope=\"col\">y</th></tr>\
+<tr><th scope=\"row\">1</th><td>2</td></tr></table></div><p class=\"notice\">no</p><h3>c</h3>");
+    }
+
+    #[test]
+    fn values_fill_in_order() {
+        assert_eq!(fill("{} of {}.", &[whole(12_345), "x".to_string()]), "12,345 of x.");
+        assert_eq!(fill("{} {}", &[whole(1)]), "1 ?");
+        assert_eq!(fill("{}", &[whole(1), whole(2)]), "1?");
+    }
+
+    #[test]
+    fn no_digit_is_lost() {
+        for (n, d, text) in [(3u32, 200u32, "0.015"), (1, 20_000, "0.00005"), (5, 2, "2.5"), (0, 1, "0"), (2400, 1, "2,400"), (1, 3, "0.33333")] {
+            assert_eq!(decimal(fp(n) / fp(d)), text);
+        }
+        assert_eq!(percent(fp(2) / fp(3), 0), "67%");
+        assert_eq!(percent(fp(2) / fp(3), 1), "66.7%");
+        assert_eq!(percent(fp(3) / fp(2000), 2), "0.15%");
+    }
+}

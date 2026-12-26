@@ -1,0 +1,86 @@
+//! One independent decimal TSV request and response per line.
+#![dialect(Rust)]
+
+use raids::Step;
+use std::io::{self, BufWriter, Write};
+
+const LAST: u64 = 4_102_444_800_000;
+
+fn text(step: Step) -> String {
+    format!("{}\t{}\t{}\t{}", step.status, step.room, step.wipes, step.next)
+}
+
+fn told(code: u32) -> String { if code == 0 { "OK".into() } else { raids::reason(code).into() } }
+
+fn rooms(tier: u32, seed: u32) -> String
+    requires tier_bounds { (1 ≤ tier) × (tier ≤ 3) }
+{
+    let mut out = [(8, 0, 0, (8, 0, 0), (8, 0, 0), (8, 0, 0), (8, 0, 0), (8, 0, 0)); 8];
+    let (count, last) = raids::generate(tier, seed, &mut out);
+    let rooms: Vec<String> = out[..count as usize].iter().map(|r| {
+        let codes = [r.3.0, r.4.0, r.5.0, r.6.0, r.7.0];
+        let codes: Vec<String> = codes[..r.1 as usize].iter().map(u32::to_string).collect();
+        format!("{}:{}:{}", r.0, r.2, codes.join(","))
+    }).collect();
+    format!("{last}\t{}", rooms.join("\t"))
+}
+
+fn command(line: &str) -> Option<String> {
+    let mut fields = line.split('\t');
+    let verb = fields.next()?;
+    let n: Vec<u64> = fields.map(|f| f.parse().ok()).collect::<Option<_>>()?;
+    let w = |i: usize| u32::try_from(n[i]).ok();
+    let b = |i: usize| n[i] != 0;
+    Some(match (verb, n.len()) {
+        ("LAUNCH", 8) => told(raids::launch(w(0)?, b(1), b(2), b(3), n[4], n[5], n[6], n[7])),
+        ("SIGNUP", 8) => told(raids::signup(b(0), w(1)?, b(2), w(3)?, w(4)?, b(5), b(6), n[7])),
+        ("START", 4) => told(raids::start(w(0)?, b(1), b(2), w(3)?)),
+        ("COMMAND", 6) => told(raids::command(w(0)?, b(1), b(2), b(3), w(4)?, w(5)?)),
+        ("TARGET", 6) => told(raids::target(raids::fighting(b(0), w(1)?, b(2), b(3)), b(4), b(5))),
+        ("PATIENT", 7) => {
+            told(raids::patient(raids::fighting(b(0), w(1)?, b(2), b(3)), b(4), b(5), b(6)))
+        }
+        ("DUE", 3) => u32::from(raids::due(w(0)?, n[1], n[2])).to_string(),
+        ("ENGAGED", 2) => u32::from(raids::engaged(w(0)?, b(1))).to_string(),
+        ("WINDOW", 4) if n[3] <= LAST => text(raids::window(w(0)?, w(1)?, w(2)?, n[3])),
+        ("CLEARED", 4) if n[3] <= LAST => {
+            let (room, rooms) = (w(0)?, w(1)?);
+            if room >= rooms { return None; }
+            text(raids::cleared(room, rooms, w(2)?, n[3]))
+        },
+        ("WIPED", 3) if n[2] <= LAST => {
+            let wipes = w(1)?;
+            if wipes > 2 { return None; }
+            text(raids::wiped(w(0)?, wipes, n[2]))
+        },
+        ("REST", 3) => raids::rest(w(0)?, w(1)?, w(2)?).to_string(),
+        ("TOKENS", 2) => {
+            let paid = raids::tokens(w(0)?, w(1)?);
+            format!("{paid}\t{}", raids::bonus(paid))
+        }
+        ("COMPLETION", 2..) => {
+            let kinds: Vec<u32> = (1..n.len()).map(&w).collect::<Option<_>>()?;
+            if kinds.len() > 8 { return None; }
+            raids::completion(&kinds, w(0)?).to_string()
+        }
+        ("PURCHASE", 6) => {
+            told(raids::purchase(w(0)?, w(1)?, b(2), w(3)?, w(4)?, b(5)))
+        }
+        ("PRICE", 1) => raids::price(w(0)?).to_string(),
+        ("THEME", 1) => raids::theme(w(0)?).to_string(),
+        ("ROOMS", 2) => {
+            let tier = w(0)?;
+            if tier < 1 || tier > 3 { return None; }
+            rooms(tier, w(1)?)
+        },
+        _ => return None,
+    })
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        writeln!(out, "{}", command(&line?).unwrap_or_else(|| "ERR".into()))?;
+    }
+    out.flush()
+}

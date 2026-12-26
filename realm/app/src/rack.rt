@@ -33,9 +33,9 @@ pub fn serial(id: u32) -> u32 { id.saturating_sub(BASE) / STRIDE + 1 }
 
 fn number_of(serial: u32, kind: u32, rarity: u32) -> u32 { BASE + (serial - 1) * STRIDE + (kind - 1) * 5 + rarity }
 
-fn plain(id: u32, kind: u32, rarity: u32) -> bool {
+fn plain(kind: u32, rarity: u32) -> bool {
     (5..=relics::PIECE_COUNT).contains(&kind) || (styles::starter(kind) && rarity == 1)
-        || (kind == arrival::BUCKLER && rarity == 1 && id == BASE + 676)
+        || (kind == arrival::BUCKLER && rarity == 1)
         || (gift(kind) && rarity == 5) || (kind == vex::WAYFARER && rarity == 1) || kind == vex::SPIRITBOUND
 }
 
@@ -47,7 +47,7 @@ pub fn identity(id: u32) -> Option<(u32, u32)> {
     if suffix == 0 { return None; }
     let kind = (suffix - 1) / 5 + 1;
     let rarity = (suffix - 1) % 5 + 1;
-    if !plain(id, kind, rarity)
+    if !plain(kind, rarity)
         && !(rarity <= 4 && production::recipe_for(kind).is_some()) { return None; }
     Some((kind, rarity))
 }
@@ -65,7 +65,7 @@ fn checked_serial(item: &Item, next: u32, first: u32) -> Outcome<u32> {
     { return Err(BAD_SAVE); }
     if item.code == 0 {
         if serial == first || item.maximum == 0 || item.maximum > highest
-            || !plain(item.id, item.kind, item.rarity)
+            || !plain(item.kind, item.rarity)
         { return Err(BAD_SAVE); }
     } else {
         let d = smith::decode(item.code).ok_or(BAD_SAVE)?;
@@ -138,8 +138,9 @@ impl Rack {
     // for a lost roll, and the first craft and buckler have fixed sources.
     pub fn retired(&self, named: bool, kind: u32, craft: bool, deliveries: &Ledger) -> bool {
         if kind == arrival::BUCKLER {
+            // The first day gave one, and every season can bring one home.
             return named && self.next > 1 && !deliveries.reserved(1)
-                && !self.items.iter().any(|item| item.kind == kind);
+                && self.items.iter().filter(|item| item.kind == kind).count() <= deliveries.spares.count();
         }
         let first = if craft { self.first_craft } else { 1 + named as u32 };
         if first == 0 || first >= self.next || self.first_craft >= self.next { return false; }
@@ -275,7 +276,7 @@ pub fn validate(g: &Game) -> Outcome<()> {
         if item.maximum > g.trades.limit(item.id, item.kind, ordinary) { return Err(BAD_SAVE); }
         // Wear or a reduced maximum proves that its owner could once use it.
         let fresh = !item.worn && item.current == item.maximum * 100 && item.maximum >= full;
-        if delivered(item.kind) {
+        if delivered(item.kind) || (item.kind == arrival::BUCKLER && serial != 1) {
             if !g.deliveries.owns(item.kind, serial) { return Err(BAD_SAVE); }
             // A fresh delivery can precede training.
             if fresh { continue; }
@@ -382,6 +383,14 @@ pub fn buckler(g: &mut Game) -> Outcome<()> {
     Ok(())
 }
 
+/// The off-hand of a seasonal character, as worn as it is.
+pub fn spare(q: &mut Rack, current: u32, maximum: u32) -> Outcome<u32> {
+    let full = wardrobe::piece(arrival::BUCKLER).ok_or("INVALID_STATE")?.durability;
+    let id = create(q, arrival::BUCKLER, 1, maximum.min(full), 0)?;
+    if let Some(item) = q.items.last_mut() { item.current = item.current.min(current); }
+    Ok(id)
+}
+
 pub fn shield(q: &mut Rack) -> Outcome<u32> {
     create(q, vex::WAYFARER, 1, wardrobe::piece(vex::WAYFARER).ok_or("INVALID_STATE")?.durability, 0)
 }
@@ -459,7 +468,7 @@ mod tests {
         g.journey = Some(Journey {
             progress:100, exits:0, next_id:3, gear, nodes:Vec::new(), sites:Vec::new(),
             last:Report {
-                stats:attributes::starter(), mask:0, worn:[0;12], form:styles::PLAIN, level:0, at:NOW, offered:100, spent:100, tier:1,
+                stats:attributes::starter(), mask:0, worn:[0;12], form:styles::PLAIN, boon:crate::guild_log::Boon::NONE, level:0, at:NOW, offered:100, spent:100, tier:1,
                 before:0, prior_exits:0, skill_xp:0, character_xp:0, lost:0, start_hp:125,
                 end_hp:125, drops:[0; 12], events:Vec::new(), marks:crate::event_log::CALM, found:crate::event_log::NOTED,
             },

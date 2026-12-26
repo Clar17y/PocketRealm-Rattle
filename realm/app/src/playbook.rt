@@ -42,7 +42,7 @@ fn valid_name(name: &str) -> bool {
     !name.is_empty() && name.encode_utf16().count() <= 64 && !name.chars().any(|c| c.is_control())
 }
 
-fn hex(text: &mut String, value: &str) {
+pub fn hex(text: &mut String, value: &str) {
     if value.is_empty() { text.push('-'); return; }
     let digits = b"0123456789abcdef";
     for byte in value.bytes() {
@@ -59,7 +59,7 @@ fn digit(b: u8) -> Outcome<u8> {
     }
 }
 
-fn unhex(fields: &mut Split<'_, char>) -> Outcome<String> {
+pub fn unhex(fields: &mut Split<'_, char>) -> Outcome<String> {
     let word = fields.next().ok_or(BAD_SAVE)?;
     if word == "-" { return Ok(String::new()); }
     if word.is_empty() || word.len() % 2 != 0 { return Err(BAD_SAVE); }

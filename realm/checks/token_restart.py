@@ -218,7 +218,8 @@ def inspect_shop(response, name, rev, state):
         if not state["offers"][str(item)]:
             path, form = purchase(name, rev, item)
             expected.append((path, [(k, str(v)) for k, v in form.items()]))
-    actual = [(path, [(a["name"], a["value"]) for a in fields]) for path, fields in page.forms]
+    offered = named.Page(named.unguided(page.html)).forms
+    actual = [(path, [(a["name"], a["value"]) for a in fields]) for path, fields in offered]
     check("offered scroll controls", actual, expected)
     return page.html
 

@@ -1,15 +1,25 @@
 //! Public fields computed from the campaigns already admitted for this
 //! private party. Never trust a request to supply a player, score or rank.
-use crate::boss_store::Standing;
 use crate::circle::{Circle, member_key};
-use crate::pvp_store::State;
+use crate::rank_page::{DAMAGE, KILLS, PROFIT, RATING, WAGERED};
+use crate::season_store::CATEGORIES;
 use crate::state::{Game, Outcome};
-use crate::{characters, rank_page, study};
+use crate::guide_page::{self, Bar};
+use crate::study;
 use localsave::Store;
+
+/// The board of each crown category.
+pub const BOARDS: [usize; CATEGORIES] = [RATING, RATING + 1, RATING + 2, RATING + 3, KILLS, DAMAGE, 3, 4, 5,
+    6, 9, 10, 11, 12, 13, 14, 15, 16, 7, 8, 0, 1, 2, PROFIT, WAGERED];
+
+/// The crown category of a board.
+pub fn category(metric: usize) -> Option<usize> { BOARDS.iter().position(|&board| board == metric) }
 
 pub struct Summary {
     pub level: u32,
     pub scores: [u64;18],
+    /// The experience of every skill, in the order of `study::levels`.
+    pub skills: [u64;15],
     pub recorded: bool,
     /// Paid for a place in a boss fight at least once.
     pub fought: bool,
@@ -19,6 +29,11 @@ pub struct Summary {
     pub chips: crate::casino_log::Chips,
     /// Where the character stands. Only the land's events ask for it.
     pub zone: u32,
+    pub guide: Option<Bar>,
+    /// The weekly crowns that the character knows of, by group.
+    pub crowns: [u32; 7],
+    /// The seasons whose character has come home, one bit for each number.
+    pub merged: u64,
 }
 
 impl Summary {
@@ -32,8 +47,31 @@ impl Summary {
         }
         let title = game.badges.as_ref().and_then(|r| badges::definition(r.book.active))
             .map(|d| d.honor).unwrap_or("");
-        Self { level, scores, recorded:bestiary.is_some(), fought:game.bosses.joined != 0,
-            casino:game.casino.standing(), title, chips:game.casino.chips(), zone:crate::world::zone(game) }
+        Self { level, scores, skills:study::experience(game), recorded:bestiary.is_some(), fought:game.bosses.joined != 0,
+            casino:game.casino.standing(), title, chips:game.casino.chips(), zone:crate::world::zone(game),
+            guide:guide_page::bar(game), crowns:game.seasons.crowns, merged:game.seasons.merged() }
+    }
+
+    /// The score on one board, if the character is on it.
+    pub fn score(&self, metric: usize, feats: &Feats) -> Option<u64> {
+        match metric {
+            DAMAGE => self.fought.then_some(feats.damage),
+            PROFIT => self.casino.map(|c| c.0),
+            WAGERED => self.casino.map(|c| c.1),
+            KILLS => self.recorded.then_some(self.scores[KILLS]),
+            _ if metric >= RATING => feats.arena?.get(metric - RATING).map(|&n| n as u64),
+            _ => self.scores.get(metric).copied(),
+        }
+    }
+
+    /// What a week's gain is counted from. For a level it is the experience.
+    pub fn progress(&self, metric: usize, feats: &Feats) -> Option<u64> {
+        match metric {
+            0 => Some(self.scores[1]),
+            2 => Some(self.skills.iter().sum()),
+            3..=16 => Some(self.skills[metric - 3]),
+            _ => self.score(metric, feats),
+        }
     }
 }
 
@@ -46,23 +84,17 @@ pub struct Feats {
     pub arena: Option<[u32; 4]>,
 }
 
-pub fn page(store: &Store, group: &Circle, actor: u32, admitted: &[Vec<u8>],
-    all: &[Summary], bosses: &[Standing], arena: &State, path: &str) -> Outcome<String> {
-    let name = group.name(actor)?;
-    if admitted.len() != group.members.len() || all.len() != admitted.len()
+/// A changed or absent file must not leave an old score in the table.
+pub fn intact(store: &Store, group: &Circle, admitted: &[Vec<u8>]) -> Outcome<()> {
+    if admitted.len() != group.members.len()
         || store.read().map_err(|_| "SAVE_CONFLICT")?.as_deref() != Some(group.encode(false).as_slice()) {
         return Err("SAVE_CONFLICT");
     }
-    // A changed or absent file must not leave an old score in the table.
     for (i, expected) in admitted.iter().enumerate() {
         let raw = store.read_character(&member_key(i as u32 + 1)).map_err(|_| "SAVE_CONFLICT")?;
         if raw.as_ref() != Some(expected) { return Err("SAVE_CONFLICT"); }
     }
-    let feats = (1..).zip(bosses.iter().zip(all))
-        .map(|(id, (boss, player))| Ok(Feats { damage:boss.damage, arena:arena.scores(id, player.level)? }))
-        .collect::<Outcome<Vec<Feats>>>()?;
-    let html = rank_page::render(group, actor, all, &feats, path)?;
-    Ok(characters::scoped(html, Some(name)))
+    Ok(())
 }
 
 #[cfg(test)]

@@ -45,7 +45,7 @@ The native game differs from the original on purpose in these points:
 - The original's database columns for stamina, mana and threat hold whole numbers, but its round code produces fractions such as 5.15 mana. We keep the fractions. We did not test what the original's database does with them.
 - Each game draws from its own saved seed, in the original's order. The original can choose between two recipes of the same level by their random IDs. We use the order of the original's seed data.
 - Players who took no part are told that they can't see health and threat. The original sends them zeros.
-- A round waits while a fighter's save has no room for its result. The page says so, and the game tries again every minute. If only the automatic sign-up does not fit, the round goes ahead and that player is left out of the next one. The original stores its characters in a database without such a limit.
+- A save file has a limit, and the original's database has none. A full save refuses its owner's next sign-up, also the automatic one. It never stops a round, and its owner still gets what a defeat or a victory brings.
 - Rounds and sign-ups also wait while the computer's clock is behind the last saved change to the fight or to one of its players. The original does not check this.
 - The game keeps the last 100 fights, 1,000 rounds of each and the details of the latest rounds. The original keeps everything.
 

@@ -1,0 +1,167 @@
+// Generated from 49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31 by node realm/checks/raidfight_data.mjs --write
+use super::{Deed, Enemy};
+use tactics::Effect;
+
+/// A mark for death triples this deed.
+pub const EXECUTION: u32 = 17;
+
+#[total]
+pub fn theme(index: u32) -> &'static str {
+    match index {
+        0 => "Spider Nest",
+        1 => "Wolf Pack",
+        2 => "Bandit Camp",
+        3 => "Corrupted Grove",
+        _ => "",
+    }
+}
+
+// Eight rows for each theme, in the order of the room generator's codes.
+#[total]
+pub fn enemy(row: u32) -> Option<Enemy> {
+    let (name, cap, accuracy, defence, magic_defence, dodge, low, high) = match row {
+        0 => ("Cavern Spider", 150, 16, 12, 8, 6, 8, 14),
+        1 => ("Webweaver", 120, 14, 10, 6, 8, 6, 12),
+        2 => ("Broodguard", 350, 20, 16, 12, 6, 12, 20),
+        3 => ("Silk Stalker", 280, 22, 14, 10, 10, 14, 22),
+        4 => ("Spider Matriarch", 650, 22, 18, 14, 8, 16, 26),
+        5 => ("Spiderling", 100, 14, 8, 4, 4, 6, 10),
+        6 => ("Venomous Spitter", 70, 12, 6, 10, 6, 4, 8),
+        7 => ("The Broodqueen", 1300, 28, 22, 16, 8, 20, 35),
+        8 => ("Timber Wolf", 160, 18, 14, 6, 8, 10, 16),
+        9 => ("Snarler", 130, 16, 12, 8, 6, 8, 14),
+        10 => ("Dire Wolf", 380, 22, 18, 8, 8, 14, 24),
+        11 => ("Shadow Wolf", 300, 20, 14, 16, 12, 12, 20),
+        12 => ("Pack Alpha", 680, 24, 20, 10, 8, 18, 28),
+        13 => ("Frenzied Wolf", 100, 16, 10, 4, 6, 8, 14),
+        14 => ("Howling Spirit", 65, 14, 6, 12, 8, 4, 8),
+        15 => ("Fenris, the Ancient", 1400, 30, 24, 12, 8, 22, 38),
+        16 => ("Bandit Thug", 170, 18, 14, 8, 6, 10, 16),
+        17 => ("Bandit Archer", 130, 20, 10, 6, 8, 12, 18),
+        18 => ("Bandit Assassin", 320, 24, 16, 10, 12, 16, 26),
+        19 => ("Bandit Shaman", 280, 18, 12, 18, 8, 10, 18),
+        20 => ("War Chief", 640, 24, 20, 12, 6, 18, 30),
+        21 => ("Bandit Grunt", 90, 14, 10, 6, 4, 8, 12),
+        22 => ("Knife Thrower", 70, 18, 8, 6, 8, 6, 10),
+        23 => ("The Bandit King", 1300, 28, 22, 14, 8, 20, 36),
+        24 => ("Blighted Sapling", 140, 16, 14, 10, 4, 8, 14),
+        25 => ("Fungal Spore", 100, 14, 8, 14, 6, 6, 12),
+        26 => ("Corrupted Treant", 400, 20, 24, 16, 2, 14, 22),
+        27 => ("Blighted Dryad", 300, 18, 14, 20, 8, 12, 20),
+        28 => ("Grove Warden", 700, 22, 22, 16, 4, 18, 28),
+        29 => ("Thorn Vine", 80, 14, 10, 6, 2, 6, 10),
+        30 => ("Blighted Spore", 60, 12, 6, 12, 4, 4, 8),
+        31 => ("The Rot Heart", 1400, 26, 20, 22, 4, 18, 32),
+        _ => return None,
+    };
+    Some(Enemy { name, cap, accuracy, defence, magic_defence, dodge, low, high })
+}
+
+// Ten patterns for each theme: one for each code below the final boss, then its three.
+// A step is a deed, plus 32 when it is meant for everyone and 64 when it is announced.
+#[total]
+pub fn pattern(row: u32) -> (u32, [u32; 6]) {
+    match row {
+        0 => (3, [0, 0, 33, 0, 0, 0]),
+        1 => (3, [0, 2, 0, 0, 0, 0]),
+        2 => (4, [0, 33, 0, 2, 0, 0]),
+        3 => (4, [0, 3, 0, 36, 0, 0]),
+        4 => (6, [0, 33, 5, 0, 6, 0]),
+        5 => (2, [0, 0, 0, 0, 0, 0]),
+        6 => (3, [7, 40, 7, 0, 0, 0]),
+        7 => (6, [33, 0, 41, 0, 5, 0]),
+        8 => (6, [0, 10, 3, 33, 5, 107]),
+        9 => (6, [6, 3, 33, 108, 3, 5]),
+        10 => (3, [0, 0, 0, 0, 0, 0]),
+        11 => (3, [0, 45, 0, 0, 0, 0]),
+        12 => (5, [0, 0, 14, 0, 111, 0]),
+        13 => (4, [7, 36, 7, 0, 0, 0]),
+        14 => (6, [0, 14, 0, 3, 5, 0]),
+        15 => (2, [0, 0, 0, 0, 0, 0]),
+        16 => (3, [7, 48, 7, 0, 0, 0]),
+        17 => (6, [14, 0, 0, 0, 5, 0]),
+        18 => (6, [10, 0, 17, 36, 5, 0]),
+        19 => (6, [6, 17, 36, 114, 17, 0]),
+        20 => (3, [0, 0, 2, 0, 0, 0]),
+        21 => (3, [0, 0, 0, 0, 0, 0]),
+        22 => (4, [0, 3, 45, 0, 0, 0]),
+        23 => (4, [7, 51, 7, 20, 0, 0]),
+        24 => (6, [0, 14, 0, 3, 5, 21]),
+        25 => (2, [0, 0, 0, 0, 0, 0]),
+        26 => (3, [0, 54, 0, 0, 0, 0]),
+        27 => (6, [14, 0, 45, 0, 5, 0]),
+        28 => (6, [10, 0, 17, 5, 21, 111]),
+        29 => (6, [6, 17, 5, 119, 17, 0]),
+        30 => (3, [0, 0, 0, 0, 0, 0]),
+        31 => (3, [7, 33, 7, 0, 0, 0]),
+        32 => (4, [0, 111, 24, 20, 0, 0]),
+        33 => (4, [7, 41, 25, 20, 0, 0]),
+        34 => (6, [111, 0, 2, 20, 5, 0]),
+        35 => (2, [0, 2, 0, 0, 0, 0]),
+        36 => (3, [7, 58, 7, 0, 0, 0]),
+        37 => (6, [41, 7, 25, 7, 5, 20]),
+        38 => (6, [123, 25, 7, 7, 5, 20]),
+        39 => (6, [6, 7, 123, 108, 20, 25]),
+        _ => (0, [0, 0, 0, 0, 0, 0]),
+    }
+}
+
+#[total]
+pub fn deed(id: u32) -> Option<Deed> {
+    let (name, kind, power, magic, sure, heal) = match id {
+        0 => ("Attack", 0, 100, false, false, 0), // boss_physical_attack
+        1 => ("Poison Spray", 0, 100, true, true, 0), // boss_poison_spray
+        2 => ("Root", 0, 0, true, true, 0), // boss_root
+        3 => ("Impale", 0, 400, false, true, 0), // boss_impale
+        4 => ("Fear Howl", 0, 0, true, true, 0), // boss_fear_howl
+        5 => ("Summon Adds", 1, 0, false, false, 0), // boss_summon_adds
+        6 => ("Frenzy", 2, 0, false, false, 0), // boss_frenzy
+        7 => ("Magic Attack", 0, 100, true, false, 0), // boss_magic_attack
+        8 => ("Venom Cloud", 0, 0, true, true, 0), // boss_venom_cloud
+        9 => ("Wither", 0, 0, true, true, 0), // boss_wither
+        10 => ("Mark for Death", 0, 0, true, true, 0), // boss_mark_for_death
+        11 => ("Cocoon Burst", 0, 200, false, true, 0), // boss_cocoon_burst
+        12 => ("Death Bloom", 0, 300, true, true, 0), // boss_death_bloom
+        13 => ("Smoke Bomb", 0, 0, false, true, 0), // boss_smoke_bomb
+        14 => ("Rally", 3, 0, false, false, 0), // boss_rally
+        15 => ("Earthquake", 0, 200, false, true, 0), // boss_earthquake
+        16 => ("Shadow Bleed", 0, 0, true, true, 0), // boss_shadow_bleed
+        17 => ("Execution Strike", 0, 500, false, true, 0), // boss_execution_strike
+        18 => ("Terrifying Howl", 0, 250, false, true, 0), // boss_terrifying_howl
+        19 => ("Weaken", 0, 0, true, true, 0), // boss_weaken
+        20 => ("Regenerate", 4, 0, false, false, 8), // boss_regenerate
+        21 => ("Shield Wall", 2, 0, false, false, 0), // boss_shield_wall
+        22 => ("Throwing Knives", 0, 0, false, true, 0), // boss_throwing_knives
+        23 => ("Desperate Fury", 0, 300, false, true, 0), // boss_desperate_fury
+        24 => ("Bark Shield", 2, 0, false, false, 0), // boss_bark_shield
+        25 => ("Nature's Curse", 0, 0, true, true, 0), // boss_nature_curse
+        26 => ("Blight Cloud", 0, 0, true, true, 0), // boss_blight_cloud
+        27 => ("Blight Wave", 0, 200, true, true, 0), // boss_blight_wave
+        _ => return None,
+    };
+    Some(Deed { name, kind, power, magic, sure, heal })
+}
+
+#[total]
+pub fn mark(id: u32) -> Option<Effect> {
+    let (name, stat, modifier, duration, debuff, flat, physical) = match id {
+        1 => ("Poisoned", "poison", 0, 5, true, 5, false),
+        2 => ("Rooted", "rooted", 0, 2, true, 0, false),
+        4 => ("Feared", "rooted", 0, 2, true, 0, false),
+        6 => ("Frenzied", "attack", 20, 3, false, 0, false),
+        8 => ("Venom", "stacking_dot", 0, 999, true, 5, false),
+        9 => ("Withered", "defence", -8, 3, true, 0, false),
+        10 => ("Marked for Death", "marked_for_death", 0, 2, true, 0, false),
+        13 => ("Blinded", "accuracy", -8, 2, true, 0, false),
+        14 => ("Rallied", "attack", 8, 3, false, 0, false),
+        16 => ("Shadow Bleed", "stacking_dot", 0, 999, true, 5, false),
+        19 => ("Weakened", "attack", -5, 3, true, 0, false),
+        21 => ("Shield Wall", "defence", 16, 2, false, 0, false),
+        22 => ("Bleeding", "stacking_dot", 0, 999, true, 5, true),
+        24 => ("Bark Shield", "defence", 12, 3, false, 0, false),
+        25 => ("Nature's Curse", "nature_cursed", 0, 2, true, 0, false),
+        26 => ("Blight", "stacking_dot", 0, 999, true, 5, false),
+        _ => return None,
+    };
+    Some(Effect { name, stat, modifier, duration, debuff, always: false, flat, percent: 0, physical, heal: 0 })
+}

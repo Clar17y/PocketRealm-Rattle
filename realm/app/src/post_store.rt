@@ -134,7 +134,7 @@ impl Mailbox {
             let size = input.word()? as usize;
             if social != group.revision || actor == target || group.name(actor).is_err()
                 || group.name(target).is_err() || at < group.updated || at < value.post.updated || at > now
-                || size == 0 || size > localsave::MAX_PAYLOAD_LEN { return Err(BAD_SAVE); }
+                || size == 0 || size > localsave::MAX_MEMBER_LEN { return Err(BAD_SAVE); }
             Some(Draft { social, actor, target, at, subject, body, before:input.take(size)?.to_vec() })
         } else {
             if value.post.revision == 0 { return Err(BAD_SAVE); }

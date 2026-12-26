@@ -62,16 +62,25 @@ tests=(
     //realm/mail:mail_test
     //realm/standings:standings_test
     //realm/casino:casino_test
+    //realm/guilds:guilds_test
+    //realm/guildworks:guildworks_test
+    //realm/guildhall:guildhall_test
     //damage:damage_test
     //realm/encounters:encounters_test
     //realm/bossfight:bossfight_test
     //realm/bossloot:bossloot_test
     //realm/pvp:pvp_test
+    //realm/raids:raids_test
+    //realm/raidfight:raidfight_test
     //realm/digest:digest_test
     //realm/accounts:accounts_test
     //realm/vex:vex_test
     //realm/worldevents:worldevents_test
+    //realm/connections:connections_test
     //realm/siteplay:siteplay_test
+    //realm/wiki:wiki_test
+    //realm/tutorial:tutorial_test
+    //realm/seasons:seasons_test
 )
 probes=(
     //realm/save/probe:probe
@@ -113,15 +122,23 @@ probes=(
     //realm/mail/probe:probe
     //realm/standings/probe:probe
     //realm/casino/probe:probe
+    //realm/guilds/probe:probe
+    //realm/guildworks/probe:probe
+    //realm/guildhall/probe:probe
     //realm/encounters/probe:probe
     //realm/bossfight/probe:probe
     //realm/bossloot/probe:probe
     //realm/pvp/probe:probe
+    //realm/raids/probe:probe
+    //realm/raidfight/probe:probe
     //realm/digest/probe:probe
     //realm/accounts/probe:probe
     //realm/vex/probe:probe
     //realm/worldevents/probe:probe
     //realm/siteplay/probe:probe
+    //realm/wiki/probe:probe
+    //realm/tutorial/probe:probe
+    //realm/seasons/probe:probe
 )
 "${bazel_cmd[@]}" test --test_output=errors "${tests[@]}"
 "${bazel_cmd[@]}" build --remote_download_regex='.*[.]verdict([.]axioms)?$' "${probes[@]}"
@@ -172,7 +189,7 @@ check_probe pack pack_replay
 check_campaign pack pack_compare pack_restart
 node realm/checks/roster.mjs
 node realm/checks/relics.mjs
-python3 -B -m unittest discover -s realm/checks -p test_art.py
+python3 -B -m unittest discover -s realm/checks -p "test_*.py"
 for area in atlas land frontier harvest places relics; do
     compare_probe atlas "$area" "${area}_replay"
 done
@@ -237,13 +254,19 @@ check_campaign gifts gift_restart
 check_probe mail mail_replay
 check_campaign mail mail_restart mail_stress
 check_probe siteplay siteplay_replay
-check_campaign siteplay arrival_compare siteplay_restart
+check_campaign siteplay siteplay_restart
 check_probe standings rank_replay
 check_campaign standings rank_restart
 check_probe casino casino_replay casino_goals_replay
 # The casino added two kinds of quests to the daily pool, so later boards differ from
 # the ones that the quests and the token shop were released with.
 check_campaign casino casino_restart quest_restart token_restart
+check_probe guilds guild_replay
+compare_probe guilds guildworks guildworks_replay
+compare_probe guilds guildhall guildhall_replay
+compare_probe guilds tactics guild_fight_replay
+compare_probe guilds harvest guild_gather_replay
+check_campaign guilds guild_restart guild_stress
 check_probe encounters encounter_replay
 compare_probe encounters bossloot bossloot_replay
 check_campaign encounters boss_restart boss_stress
@@ -259,9 +282,22 @@ check_campaign vex vex_restart
 node realm/checks/event_data.mjs
 check_probe worldevents event_replay event_effects
 check_campaign worldevents event_restart
+check_campaign connections connection_stress
 check_probe pvp pvp_replay
 check_campaign pvp pvp_restart
 compare_probe rematches siteplay training_replay
 check_campaign rematches training_restart
+check_probe raids raid_replay
+node realm/checks/raidfight_data.mjs
+node realm/checks/raid_art.mjs
+compare_probe raids raidfight raidfight_replay
+check_campaign raids raid_restart raid_campaign
+check_probe wiki wiki_replay
+# The wiki records the first character path with the guide and the shared page header.
+check_campaign wiki arrival_compare wiki_read lore_read
+check_probe tutorial tutorial_replay
+check_campaign tutorial tutorial_restart
+check_probe seasons season_replay
+check_campaign seasons season_restart
 python3 -B -m unittest discover -s measure -p test_mutations.py
 printf 'PASS real application, saves, service outcomes and battle replays\n'

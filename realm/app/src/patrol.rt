@@ -1,5 +1,6 @@
 //! A template belongs to a whole trip. Only the pools and remaining supply
 //! carry over between battles. The journal owns the rest of the departure.
+use crate::guild_log::Boon;
 use crate::{attire, cargo, direct, discipline, hunt, world};
 use crate::state::{Game, Outcome};
 use crate::event_log::{CALM, Marks};
@@ -71,11 +72,12 @@ pub struct Party {
     level: u32,
     record: Option<Record>,
     remaining: [u32;14],
+    boon: Boon,
     pub awards: cargo::Awards,
 }
 
 impl Party {
-    pub fn depart(g: &mut Game, v: &camp::View, now: u64) -> Outcome<Self> {
+    pub fn depart(g: &mut Game, v: &camp::View, now: u64, boon: Boon) -> Outcome<Self> {
         let mut remaining = [0;14];
         let mut record = None;
         if !g.templates.items.is_empty() {
@@ -91,7 +93,7 @@ impl Party {
             });
         }
         Ok(Self { hp:v.hp, marks:CALM, stamina:FloatCast::cast(v.stamina), mana:FloatCast::cast(v.mana),
-            level:g.hero.melee, record, remaining, awards:cargo::Awards::new(g, now) })
+            level:g.hero.melee, record, remaining, boon, awards:cargo::Awards::new(g, now) })
     }
 
     pub fn fight(
@@ -100,14 +102,15 @@ impl Party {
     ) -> Outcome<(wilds::Fight, [u32;3])> {
         let (fight, stamina, mana, grants) = if let Some(r) = &mut self.record {
             let (b, energy, magic) = tactics::ambush_changed(stats, self.hp, self.stamina, self.mana,
-                self.level, mask, worn, form, self.marks.creature(mob)?, prefix, elite, seed, &r.slots, &r.book, &self.remaining)?;
+                self.level, mask, worn, form, self.marks.creature(mob)?, prefix, elite, seed, &r.slots, &r.book, &self.remaining,
+                self.boon.might())?;
             let raw = shares(self.level, form, mask, worn, &b)?;
             deplete(&mut self.remaining, b.consumed).ok_or("INVALID_STATE")?;
             r.fights.push(Leg { seed, paid:[0;3] });
             (b.fight, energy, magic, raw)
         } else {
             let (f, energy, magic) = attire::ambush(stats, self.marks, mob, prefix, elite, self.hp,
-                self.stamina, self.mana, self.level, seed, mask, worn, form)?;
+                self.stamina, self.mana, self.level, seed, mask, worn, form, &self.boon)?;
             let mut raw = [0;3];
             if f.outcome == 1 {
                 let skill = styles::chosen(self.level, form, mask, worn, false)?;
@@ -125,7 +128,7 @@ impl Party {
         &mut self, field: &mut field::Field, h: &mut hunt::Hunt,
         practice: &mut Option<discipline::Practice>, now: u64, grants: [u32;3],
     ) -> Outcome<(u32,u32)> {
-        let (paid, total, character) = discipline::grants(field, h, practice, now, grants)?;
+        let (paid, total, character) = discipline::grants(field, h, practice, now, grants, &self.boon)?;
         if let Some(r) = &mut self.record {
             r.fights.last_mut().ok_or("INVALID_STATE")?.paid = paid;
         }
@@ -225,7 +228,7 @@ mod tests {
         // Synthetic Field Mouse with the same pre-initiative cursor as
         // the pinned three-skill direct hunt. No returning injury.
         let mut trial = g.clone();
-        let mut party = Party::depart(&mut trial, &g.view(NOW).unwrap(), NOW).unwrap();
+        let mut party = Party::depart(&mut trial, &g.view(NOW).unwrap(), NOW, Boon::NONE).unwrap();
         let (f, raw) = party.fight(&g.stats, 0, &[0;12], styles::PLAIN, 0, 0, 0, 44).unwrap();
         assert_eq!((f.outcome, f.seed, raw), (1, 2_349_403_270, [1,4,1]));
         // Expired, half-used and exhausted windows on the same victory.
@@ -297,7 +300,7 @@ mod tests {
             let (mob,prefix,elite,seed) = trail::ambush(log.before, 1, cursor).unwrap();
             assert_eq!(r.fights[i].seed, seed);
             let (b,s,m) = tactics::ambush(&log.stats, hp, energy, magic, log.level, log.mask,
-                &log.worn, log.form, mob, prefix, elite, seed, &r.slots, &r.book, &stock).unwrap();
+                &log.worn, log.form, mob, prefix, elite, seed, &r.slots, &r.book, &stock, tactics::alone()).unwrap();
             assert_eq!(b.steps[0].intended, 7);
             assert_eq!(b.consumed[1], if i == 0 { 1 } else { 0 });
             stock[1] -= b.consumed[1];
@@ -325,7 +328,7 @@ mod tests {
         // No healing or HP conditions. Supply exactly enough health to
         // survive the first Field Mouse with one hit point remaining.
         let first = tactics::hunt(&g.stats, 125, 100, 50, 1, 0, &[0;12], styles::PLAIN,
-            0, 0, 0, 3_007_341_010, &slots, &g.talents, &direct::stock(&g)).unwrap();
+            0, 0, 0, 3_007_341_010, &slots, &g.talents, &direct::stock(&g), tactics::alone()).unwrap();
         assert_eq!((first.fight.outcome,first.consumed[1]), (1,1));
         g.hero.hp = 126-first.fight.hp;
         let end = change(&g, Action::Explore(100,1));
@@ -354,7 +357,7 @@ mod tests {
             let log = &next.journey.as_ref().unwrap().last;
             assert_eq!((r.gold,r.fights.len(),r.fights[0].seed), (123,1,3_007_341_010));
             let b = tactics::hunt(&g.stats, hp, 0, 0, 1, 0, &[0;12], styles::PLAIN, 0, 0, 0,
-                r.fights[0].seed, &[plain(7)], &talents::EMPTY, &r.stock).unwrap();
+                r.fights[0].seed, &[plain(7)], &talents::EMPTY, &r.stock, tactics::alone()).unwrap();
             let f = b.fight;
             assert_ne!(f.outcome, 1);
             let cursor = wilds::next(f.seed);
@@ -368,7 +371,7 @@ mod tests {
         // Pinned lethal-first strike. The stamina debit is negative until
         // the service writes the final integer pool.
         let v = g.view(NOW).unwrap();
-        let mut party = Party::depart(&mut g, &v, NOW).unwrap();
+        let mut party = Party::depart(&mut g, &v, NOW, Boon::NONE).unwrap();
         let (f, _) = party.fight(&g.stats, 0, &[0;12], styles::PLAIN, 0, 0, 0, 1).unwrap();
         assert_eq!((f.outcome,f.seed), (2,1_587_069_247));
         party.finish(&mut g, NOW, FOREST, true).unwrap();
@@ -427,7 +430,7 @@ mod tests {
         let free = cargo::capacity(&g, NOW).available;
         g.journey.as_mut().unwrap().gear[0] = free;
         let v = g.view(NOW).unwrap();
-        let mut party = Party::depart(&mut g, &v, NOW).unwrap();
+        let mut party = Party::depart(&mut g, &v, NOW, Boon::NONE).unwrap();
         let (first, _) = party.fight(&g.stats, 0, &[0;12], styles::PLAIN, 0, 0, 0, 44).unwrap();
         assert_eq!((first.outcome,party.remaining[0]), (1,0));
         // Synthetic victory drops. The old stack still merges until the

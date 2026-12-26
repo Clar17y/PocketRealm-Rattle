@@ -22,7 +22,7 @@ const member = id => 'P' + String(id).padStart(2,'0');
 
 // Only the sorted set, hash and freshness operations used by this fixture.
 // Redis orders tied ASCII members by bytes, descending for reverse queries.
-function memory() {
+export function memory(ids = /^P\d\d$/) {
   const data = new Map();
   const lookup = (key,id) => data.get(key)?.get(id) ?? null;
   function put(key,pairs,scores) {
@@ -30,7 +30,7 @@ function memory() {
     const map = data.get(key);
     for (let i = 0; i < pairs.length; i += 2) {
       const [id,value] = scores ? [pairs[i+1],pairs[i]] : [pairs[i],pairs[i+1]];
-      assert.match(id,/^P\d\d$/);
+      assert.match(id,ids);
       if (scores) assert.ok(Number.isSafeInteger(value));
       map.set(id,String(value));
     }
