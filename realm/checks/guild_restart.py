@@ -581,14 +581,16 @@ def arena(app):
                 require(pvp.changed(before, after) == {pvp.ARENA, FILES[a-1], FILES[b-1]}, "files of a fight")
                 wins = [sum(line[2] for line in pvp.standings(state[pvp.ARENA])[i-1:i]) if pvp.ARENA in state else 0
                         for i in (a, b) for state in (before, after)]
-                won.update(attacker=wins[1]-wins[0], defender=wins[3]-wins[2])
-                count += wins[3]-wins[2]
+                defended = wins[3]-wins[2]
+                won.update(attacker=wins[1]-wins[0], defender=defended)
+                # A completed contract counts no further.
+                last, count = count+defended == 1000 > count, min(count+defended, 1000)
                 view, own = look(seat.client, "/guild/contracts"), facts(seat.client)
                 require(f"{count:,} / 1,000" in view.html, "only a won defence counts")
                 done = count >= 1000
                 require((view.html.count("<span>Complete</span>"), own["treasury"], own["level"]) ==
                         ((1, 5000, 3) if done else (0, 0, 1)), "the reward comes once")
-            if count == 1000 and wins[3] > wins[2]:
+            if last:
                 # A stop after any file of the fight that completes the contract.
                 record = pvp.pending(before, 0, a, b, at)
                 pvp.recovered(app, before, after, record, (FILES[a-1], FILES[b-1]), at)
