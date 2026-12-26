@@ -5,6 +5,7 @@ rattle_library(
     deps = [
         "//realm/api:api",
         "//realm/json:json",
+        "//realm/online/rows/common:rowbase",
         "//realm/online/rows:rows",
         "//realm/online/works:onlineworks",
         "@rattle//library/std",
