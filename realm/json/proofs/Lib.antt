@@ -17,7 +17,8 @@ from Rattle.json.crate.invariants use nodes, list_nodes, pair_nodes
 from Rattle.json.types use tree-Json as Json, tree-Json-list-back as items_back, tree-Json-Object-pair-list-back as members_back
 from native.List use get_elem?, length, replicate, take_of_length-le
 from std.List use List, [], ◌∷◌, append-nil, append_assoc, ◌++◌
-from std.Option use some
+from RattleOwnership.References use RefValue
+from std.Option use Option, none, some
 from std.Path use refl, ap, ap₂, sym, ◌∙◌, ◌≡◌
 
 pub ruleset default_tactic = (with_elements, append-nil, append_assoc)
@@ -149,4 +150,42 @@ reader-after_some_digits-returns-clause-ascii known =
           (grind only (step, way.element-text.starts, way.middle-rest.ensures.rest)) way.after_digits.ensures.ascii in
         grind only (way.value-is, passed)
     | inr way ↦ grind only way.value-is
+    ]
+
+-- Keep the prefix through the sign, whole and fractional parts, then any exponent.
+passes_result : (xs ys : List ℕ) (result : Option (RefValue (List ℕ)))
+    → Reading.Passes xs ys
+    → elim result [ some rest ↦ Reading.Passes ys rest.now | none ↦ Unit {0} ]
+    → elim result [ some rest ↦ Reading.Passes xs rest.now | none ↦ Unit {0} ]
+passes_result xs ys (some rest) first last = passes_both xs ys rest.now first last
+passes_result _ _ none _ _ = grind only
+
+pub reader-after_number-returns-clause-ascii {𝓁} : needs.reader-after_number-returns-clause-ascii-goal {𝓁}
+reader-after_number-returns-clause-ascii known =
+    let xs = known.args.text.now in
+    let a = known.after-if-len-ge1.text.now in
+    let b = known.after-if-len-ge1-2.text.now in
+    let c = known.after-if-len-ge1-3.text.now in
+    let sign : Reading.Passes xs a = grind only (known.after-if-len-ge1.branch, passes_one 45 a (omega only)) in
+    let whole : Reading.Passes a b = grind only (known.after-if-len-ge1-2.branch, passes_one 48 b (omega only)) in
+    let fraction : Reading.Passes b c = elim known.after-if-len-ge1-3.branch [
+      inl way ↦
+        let rest = way.middle-rest-then-text-eq46.result.now in
+        passes_both b rest c (grind (passes_one 46 rest (omega only))) (grind only way)
+    | inr way ↦ ([], grind only, sym (ap (λ it. it.now) way.text-is))
+    ] in
+    let prefix = passes_both xs b c (passes_both xs a b sign whole) fraction in
+    elim known.after-if-len-ge2.branch [
+      inl way ↦
+        let rest = way.middle-rest-then-text-eq45.result.now in
+        let mark : Reading.Passes c rest =
+          ([ way.element-text.value, way.element-text-2.value ], grind only way, grind only way) in
+        rw way.value-is (passes_result xs rest way.after_some_digits.result (passes_both xs c rest prefix mark)
+          way.after_some_digits.ensures.ascii)
+    | inr (inl way) ↦
+        let rest = way.middle-rest-then-text-eq69.result.now in
+        let mark : Reading.Passes c rest = ([ way.element-text.value ], grind only way, grind only way) in
+        rw way.value-is (passes_result xs rest way.after_some_digits-then-text-eq69.result (passes_both xs c rest prefix mark)
+          way.after_some_digits-then-text-eq69.ensures.ascii)
+    | inr (inr way) ↦ rw way.value-is prefix
     ]
