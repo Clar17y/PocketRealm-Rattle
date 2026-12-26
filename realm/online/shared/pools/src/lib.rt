@@ -109,7 +109,7 @@ pub fn rest(tx: &mut Tx<'_>, player: &str, kind: Kind, turns: u32) -> Work<Resul
     let (stamina, mana) = energy(tx, &p, None)?;
     let hp = if kind == Kind::All { Some(health(tx, &p)?) } else { None };
     let percent = tax_rate(tx, player)?;
-    let effective = guildworks::lowered(turns, percent).min(95_042);
+    let effective = onlinetax::effective_turns(turns, percent)?.min(95_042);
     let (chosen, used, all) = match kind {
         Kind::All => {
             let hp = hp.ok_or(Fault::BadRow)?;
@@ -129,13 +129,9 @@ pub fn rest(tx: &mut Tx<'_>, player: &str, kind: Kind, turns: u32) -> Work<Resul
             (one, one.used, None)
         }
     };
-    let gross = guildworks::raised(used, percent);
+    let gross = onlinetax::inflated_cost(used, percent)?;
     if let Err(e) = debit(tx, player, gross)? { return Ok(Err(e)); }
-    let tax = if percent == 0 {
-        onlinetax::Tax { pre_tax_amount: gross, tax_amount: 0, post_tax_amount: gross, rate: onlinetax::Rate { percent, guild_id: None } }
-    } else {
-        onlinetax::apply(tx, player, gross)?
-    };
+    let tax = onlinetax::apply(tx, player, gross)?;
     if let Some((s, m)) = all {
         set_all(tx, player, f64::from(chosen.value), f64::from(s), f64::from(m))?;
     } else {
@@ -229,13 +225,7 @@ fn heal(kind: u32, pool: &resources::Pool, turns: u32) -> Work<Heal> {
 
 /// guildTaxService.ts:21. Read under the player lock. Only a positive rate needs the late treasury credit.
 pub fn tax_rate(tx: &mut Tx<'_>, player: &str) -> Work<u32> {
-    let rows = tx.ask("SELECT g.tax_rate FROM guild_members m JOIN guilds g ON g.id=m.guild_id
-        WHERE m.player_id=$1::text", &[&player])?;
-    let Some(row) = rows.get(0) else { return Ok(0) };
-    match rowbase::int(row, 0)? {
-        Some(rate @ 0..=20) => Ok(rate as u32),
-        _ => Err(Fault::BadRow),
-    }
+    Ok(onlinetax::rate(tx, player)?.percent)
 }
 
 pub fn debit(tx: &mut Tx<'_>, player: &str, amount: u32) -> Work<Result<(), api::Refusal>> {

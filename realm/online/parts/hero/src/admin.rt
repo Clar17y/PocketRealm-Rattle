@@ -25,8 +25,7 @@ impl Hero {
                 };
                 let mut details = object! { "action": action, "level": *level };
                 append(&mut details, key, value.clone());
-                let mut updates = rest::updates(tx, player, false)?;
-                append(&mut updates, "skills", skill::skills(tx, player, false)?);
+                let updates = updates(tx, player, &[Field::Skills, Field::Resources])?;
                 let mut response = object! { "level": *level, "stateUpdates": updates };
                 append(&mut response, key, value);
                 (details, response)
@@ -51,7 +50,7 @@ impl Hero {
                 let data = attributes.as_ref().map(|_| encode(&merged));
                 tx.ask("UPDATE players SET attributes=COALESCE($2::jsonb,attributes),attribute_points=$3::integer
                     WHERE id=$1::text", &[player, &data, &p.attribute_points])?;
-                let mut updates = rest::updates(tx, player, true)?;
+                let mut updates = updates(tx, player, &[Field::Hp, Field::Resources])?;
                 append(&mut updates, "characterProgression", profile::progression(&p, false));
                 (audit, object! { "attributes": merged, "attributePoints": p.attribute_points as f64, "stateUpdates": updates })
             }

@@ -1,0 +1,47 @@
+//! worldEventTemplates order. Text, percentages and lifetimes come from worldevents.
+use core::num::casts::FloatCast;
+
+const TARGETS: [&str; 43] = [
+    "Abominations", "Bandits", "Bats", "Boars", "Crawlers",
+    "Elementals", "Fae", "Goblins", "Golems", "Harpies",
+    "Serpents", "Spiders", "Spirits", "Swamp Beasts", "Treants",
+    "Undead", "Vermin", "Witches", "Wolves", "Abyssal Kelp",
+    "Ancient Ore", "Bogwood Log", "Cave Moss", "Copper Ore", "Crystal Wood",
+    "Dark Iron Ore", "Elderwood Log", "Forest Sage", "Fungal Wood", "Glowcap Mushroom",
+    "Gravemoss", "Iron Ore", "Maple Log", "Mithril Ore", "Moonpetal",
+    "Oak Log", "Petrified Wood", "Sandstone", "Shimmer Fern", "Starbloom",
+    "Tin Ore", "Willow Log", "Windbloom",
+];
+
+pub fn fixed(i: u32) -> Option<&'static str> { TARGETS.get(i.checked_sub(15)? as usize).copied() }
+
+pub fn family(i: u32) -> bool { matches!(i, 12..=33 | 58..=63) }
+
+pub fn effect(i: u32) -> &'static str {
+    match worldevents::effect(i).0 {
+        1 => "damage_up", 2 => "damage_down", 3 => "hp_up", 4 => "hp_down", 5 => "spawn_rate_up",
+        6 => "spawn_rate_down", 7 => "drop_rate_up", 8 => "drop_rate_down", 9 => "yield_up", _ => "yield_down",
+    }
+}
+
+pub fn select(eligible: &[u32], word: u32) -> Option<u32> {
+    let weights: Vec<spawns::F> = eligible.iter().map(|&i| {
+        let weight = match i {
+            0 | 2 | 6 | 8 | 12 | 14 => 15u32, 4 => 20, 15..=57 => 8, 58.. => 6, _ => 10,
+        };
+        FloatCast::cast(weight)
+    }).collect();
+    // The rules count from one. Zero means no positive weight.
+    let index = spawns::pick(&weights, wilds::draw(word)).index.checked_sub(1)?;
+    eligible.get(index).copied()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn endpoints_of_weighted_pool() {
+        assert_eq!(super::select(&[], 0), None);
+        assert_eq!(super::select(&[15, 38, 67], 0), Some(15));
+        assert_eq!(super::select(&[15, 38, 67], u32::MAX), Some(67));
+    }
+}

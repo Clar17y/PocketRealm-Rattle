@@ -1,0 +1,414 @@
+#![dialect(Rust)]
+
+//! Exploration spends the gross offer. Tax changes the length of the simulation, not the debit.
+use super::*;
+use crate::site::{Family, Site, pick};
+use crate::cache::Cache;
+use core::num::MaybeNan as F;
+use onlineworks::Draw;
+use onlineevents::Event;
+use rows::resource_nodes::ResourceNode;
+
+pub(super) struct Request {
+    pub zone: String,
+    pub turns: f64,
+    pub tier: Option<f64>,
+    pub tracking: Option<String>,
+    pub prospect: Option<String>,
+}
+
+struct Exit { id: String, name: String, threshold: f64 }
+
+struct Find {
+    turn: u32,
+    template: String,
+    kind: String,
+    capacity: i32,
+    size: &'static str,
+}
+
+#[derive(Default)]
+struct Discoveries {
+    events: Vec<Json>,
+    nodes: Vec<Find>,
+    sites: Vec<Site>,
+    caches: Vec<Cache>,
+    found_exit: bool,
+}
+
+struct Area {
+    zone: Zone,
+    progress: onlineground::Exploration,
+    tiers: Vec<(u32, f64)>,
+    max: u32,
+    tier: u32,
+    tracking: Option<String>,
+    paused: Option<Json>,
+    families: Vec<Family>,
+    nodes: Vec<(ResourceNode, f64)>,
+    exits: Vec<Exit>,
+    here: Vec<Event>,
+    global: Vec<Event>,
+}
+
+pub(super) fn bias(family: &str, tracking: Option<&str>) -> f64 {
+    match tracking { None => 1.0, Some(id) if id == family => 4.0, Some(_) => 0.35 }
+}
+
+fn apply_spawns(families: &mut [Family], here: &[Event], global: &[Event]) -> f64 {
+    let mut original = 0.0;
+    let mut adjusted = 0.0;
+    for family in families {
+        let mut targeted = 1.0;
+        let mut general = 1.0;
+        for e in here.iter().chain(global) {
+            let factor = match e.row.effect_type.as_str() {
+                "spawn_rate_up" => 1.0 + e.row.effect_value,
+                "spawn_rate_down" => (1.0 - e.row.effect_value).max(0.1),
+                _ => continue,
+            };
+            match e.row.target_family.as_deref() {
+                None | Some("") => general *= factor,
+                Some(id) if id == family.id => targeted *= factor,
+                _ => {}
+            }
+        }
+        family.adjusted = family.weight * targeted * general;
+        original += family.weight;
+        adjusted += family.adjusted;
+    }
+    if original > 0.0 { adjusted / original } else { 1.0 }
+}
+
+fn prospect(nodes: &mut [(ResourceNode, f64)], id: &str, level: i32, required: i32) {
+    let n = nodes.len();
+    let (base, limit) = if n == 2 { (0.65, 0.85) } else { (0.5, 0.8) };
+    let progress = f64::from(level.saturating_sub(required).clamp(0, 10)) / 10.0;
+    let fraction = if n <= 1 { 1.0 } else { base + (limit - base) * progress };
+    let others = if n <= 1 { 0.0 } else { (1.0 - fraction) / n.saturating_sub(1) as f64 };
+    for (node, weight) in nodes { *weight = if node.id == id { fraction } else { others }; }
+}
+
+fn tape(rng: &mut Draw, turns: u32, guided: bool, spawn: f64, prospect: bool, champion: bool,
+    exit: f64, percent: f64) -> Work<Vec<u32>> {
+    if turns > 2500 || !spawn.is_finite() { return Err(Fault::BadRow); }
+    let mut masks = vec![0; turns as usize];
+    if guided {
+        *masks.get_mut(49).ok_or(Fault::BadRow)? = 1;
+        return Ok(masks);
+    }
+    let mut cursor = rng.x;
+    let draws: Vec<_> = (0..turns.saturating_mul(6)).map(|_| {
+        cursor = wilds::next(cursor);
+        wilds::draw(cursor)
+    }).collect();
+    let (site, node) = if prospect { (1.0 / 3.0, 3.0) } else { (1.0, 1.0) };
+    let end = traversal::simulate(F::new(spawn), F::new(site), F::new(node), u32::from(champion), land::champion_cache(),
+        F::new(exit), F::new(percent), &draws, &mut masks);
+    for _ in 0..end.used { rng.unit(); }
+    Ok(masks)
+}
+
+impl Area {
+    fn track(&mut self, id: &str) {
+        let Some(f) = self.families.iter().find(|f| f.id == id) else { return };
+        let Some(tier) = f.members.iter().filter(|m| m.tier <= self.tier &&
+            matches!(m.role.as_str(), "trash" | "elite" | "mini_boss" | "boss")).map(|m| m.tier).max() else { return };
+        self.tracking = Some(id.into());
+        if tier < self.tier {
+            let label = match tier {
+                1 => "Outskirts".into(), 2 => "Interior".into(), 3 => "Depths".into(), 4 => "Apex".into(), _ => format!("Tier {tier}"),
+            };
+            let reason = format!("Tracking {} uses {label} enemies here, so zone exploration progress is paused.", f.name);
+            self.paused = Some(object! { "requestedTier": self.tier, "effectiveTier": tier, "reason": reason });
+            self.tier = tier;
+        }
+    }
+
+    fn site(&self, rng: &mut Draw, turn: u32, found: &mut Discoveries) -> Work<()> {
+        let mut pool: Vec<_> = self.families.iter().filter(|f| f.members.iter().any(|m| m.tier <= self.tier)).collect();
+        let tracking = self.tracking.as_deref().filter(|id| pool.iter().any(|f| f.id == *id));
+        let Some(i) = pick(rng, &pool, |f| f.adjusted * bias(&f.id, tracking)) else { return Ok(()) };
+        let mut family = *pool.get(i).ok_or(Fault::BadRow)?;
+        let mut result = family.build(rng, self.tier, &self.tiers, turn)?;
+        if result.is_none() && tracking == Some(family.id.as_str()) {
+            pool.retain(|f| f.id != family.id);
+            let Some(i) = pick(rng, &pool, |f| f.adjusted) else { return Ok(()) };
+            family = *pool.get(i).ok_or(Fault::BadRow)?;
+            result = family.build(rng, self.tier, &self.tiers, turn)?;
+        }
+        let Some(site) = result else { return Ok(()) };
+        let badges = onlineevents::effects(&self.here, &self.global, Some(&family.id), None)?.badges;
+        let message = format!("You stumbled into a {} ({} mobs inside).", site.name, site.mobs.len());
+        let details = object! { "mobFamilyId": family.id.as_str(), "mobFamilyName": family.name.as_str(),
+            "siteName": site.name.as_str(), "size": site.size, "totalMobs": site.mobs.len() as u64, "eventModifiers": badges };
+        found.events.push(object! { "turn": turn, "type": "encounter_site", "description": message, "details": details });
+        found.sites.push(site);
+        Ok(())
+    }
+
+    fn node(&self, rng: &mut Draw, turn: u32, found: &mut Discoveries) -> Work<()> {
+        let Some(i) = pick(rng, &self.nodes, |pair| pair.1) else { return Ok(()) };
+        let (node, _) = self.nodes.get(i).ok_or(Fault::BadRow)?;
+        let width = f64::from(node.max_capacity) - f64::from(node.min_capacity) + 1.0;
+        let capacity = ((rng.unit() * width).floor() + f64::from(node.min_capacity)) as i32;
+        let size = gathering::size(capacity, node.max_capacity);
+        let kind = node.resource_type.replace('_', " ");
+        let message = format!("You discovered a {size} {kind} node ({capacity} capacity).");
+        let details = object! { "resourceNodeId": node.id.as_str(), "resourceType": node.resource_type.as_str(),
+            "sizeName": size, "capacity": f64::from(capacity) };
+        found.events.push(object! { "turn": turn, "type": "resource_node", "description": message, "details": details });
+        found.nodes.push(Find { turn, template: node.id.clone(), kind: node.resource_type.clone(), capacity, size });
+        Ok(())
+    }
+}
+
+impl Discoveries {
+    fn persist(&self, tx: &mut Tx<'_>, player: &str, zone: &str) -> Work<(Vec<Json>, Vec<Json>)> {
+        let mut nodes = Vec::new();
+        for n in &self.nodes {
+            let row = rows::player_resource_nodes::PlayerResourceNode { player_id: player.into(),
+                resource_node_id: n.template.clone(), remaining_capacity: n.capacity, ..Default::default() }.create(tx, &[])?;
+            nodes.push(object! { "turnOccurred": n.turn, "playerNodeId": row.id, "resourceNodeId": n.template.as_str(),
+                "resourceType": n.kind.as_str(), "capacity": f64::from(n.capacity), "sizeName": n.size });
+        }
+        let mut sites = Vec::new();
+        for s in &self.sites {
+            let rooms = s.mobs.iter().map(|m| m.room).max().unwrap_or(1);
+            let row = rows::encounter_sites::EncounterSite { player_id: player.into(), zone_id: zone.into(),
+                mob_family_id: s.family.clone(), name: s.name.clone(), size: s.size.into(), total_rooms: rooms,
+                mobs: onlineparts::encode(&onlineground::serialize(&s.mobs)), ..Default::default() }.create(tx, &["total_rooms"])?;
+            sites.push(object! { "turnOccurred": s.turn, "encounterSiteId": row.id, "mobFamilyId": s.family.as_str(),
+                "siteName": s.name.as_str(), "size": s.size, "totalMobs": s.mobs.len() as u64, "discoveredAt": onlineturns::iso(tx.now) });
+        }
+        Ok((nodes, sites))
+    }
+}
+
+impl World {
+    pub(super) fn explore(&self, tx: &mut Tx<'_>, req: &Request) -> Work<Done> {
+        self.available(tx, |tx| self.start(tx, req))
+    }
+
+    fn start(&self, tx: &mut Tx<'_>, req: &Request) -> Work<Done> {
+        let player = &self.player;
+        let hp = onlinepools::hp(tx, player)?.ok_or(Fault::BadRow)?;
+        if hp.recovering { return Ok(self.error(400, "IS_RECOVERING", "Cannot perform action while recovering")); }
+        if let Err(error) = onlinebag::assert_not_over_encumbered(tx, player)? {
+            return Ok(refused(&error, &self.request));
+        }
+        if hp.current == 0 { return Ok(self.error(400, "NO_HP", "Cannot explore with 0 HP. Rest before exploring.")); }
+        let data = tx.ask("SELECT current_zone_id,tutorial_step FROM players WHERE id=$1::text", &[player])?;
+        let row = data.get(0).ok_or(Fault::BadRow)?;
+        if rowbase::text(row, 0)?.as_ref() != Some(&req.zone) {
+            return Ok(self.error(403, "WRONG_ZONE", "You must be in this zone to perform this action"));
+        }
+        if req.turns < 100.0 { return Ok(self.error(400, "INVALID_TURNS", "Minimum exploration is 100 turns")); }
+        if req.turns > 2500.0 { return Ok(self.error(400, "INVALID_TURNS", "Maximum exploration is 2500 turns")); }
+        let guided = integer(row, 1)? == 6;
+        let Some(zone) = zone(tx, ZoneKey::Id(&req.zone))? else { return Ok(self.error(404, "NOT_FOUND", "Zone not found")) };
+        if zone.zone_type == "town" {
+            return Ok(self.error(400, "TOWN_ZONE", "Cannot explore in towns. Travel to a wild zone first."));
+        }
+        let families = site::load(tx, &req.zone)?;
+        let sql = rows::resource_nodes::TABLE.select() + " WHERE zone_id=$1::text";
+        let mut nodes = Vec::new();
+        for row in &tx.ask(&sql, &[&req.zone])? {
+            let node = ResourceNode::read(row)?;
+            let weight = f64::from(node.discovery_weight);
+            nodes.push((node, weight));
+        }
+        let prepared = onlinefighters::prepare(tx, player, None, hp.max)?;
+        let buffs = onlinegrowth::combat_buffs(tx, player)?;
+        let progress = onlineground::exploration(tx, player, &req.zone)?;
+        let tiers = site::tiers(&zone)?;
+        let unlocked: Vec<_> = tiers.iter().filter(|p| progress.percent >= p.1).map(|p| p.0).collect();
+        let max = unlocked.last().copied().unwrap_or_default();
+        let tier = req.tier.unwrap_or(f64::from(max));
+        if req.tier.is_some() && !unlocked.iter().any(|&n| f64::from(n) == tier) {
+            let label = onlineparts::encode(&Json::Number(tier));
+            return Ok(self.error(400, "INVALID_TIER", &format!("Tier {label} is not unlocked. Max unlocked: {max}")));
+        }
+        let mut area = Area { zone, progress, tiers, max, tier: tier as u32, tracking: None, paused: None,
+            families, nodes, exits: Vec::new(), here: Vec::new(), global: Vec::new() };
+        if let Some(id) = req.tracking.as_deref().filter(|_| !guided) {
+            let kills = tx.ask("SELECT 1 FROM player_bestiary b JOIN mob_family_members f ON f.mob_template_id=b.mob_template_id
+                JOIN mob_templates m ON m.id=b.mob_template_id WHERE b.player_id=$1::text AND b.kills>0 AND m.zone_id=$2::text
+                AND f.mob_family_id=$3::text LIMIT 1", &[player, &req.zone, &id])?;
+            if kills.is_empty() {
+                return Ok(self.error(400, "INVALID_TRACKING_FAMILY", "That mob family is not unlocked for tracking in this zone."));
+            }
+            area.track(id);
+        }
+        let target = req.prospect.as_deref().filter(|_| !guided);
+        if let Some(id) = target {
+            let Some((node, _)) = area.nodes.iter().find(|p| p.0.id == id) else {
+                return Ok(self.error(400, "INVALID_PROSPECTING_RESOURCE", "That resource cannot be prospected in this zone."));
+            };
+            let level = onlinegrowth::skill_level(tx, player, zones::gathering_skill(&node.skill_required))?;
+            let required = node.level_required;
+            prospect(&mut area.nodes, id, level, required);
+        }
+        let exits = tx.ask("SELECT z.id,z.name,c.exploration_threshold FROM zone_connections c JOIN zones z ON z.id=c.to_zone_id
+            WHERE c.from_zone_id=$2::text AND NOT EXISTS
+            (SELECT 1 FROM player_zone_discoveries d WHERE d.zone_id=c.to_zone_id AND d.player_id=$1::text)", &[player, &req.zone])?;
+        for r in &exits {
+            area.exits.push(Exit { id: string(r, 0)?, name: string(r, 1)?, threshold: rowbase::real(r, 2)?.unwrap_or_default() });
+        }
+        let mut done = scheduler::catch_up(tx)?;
+        area.here = onlineevents::active(tx, Some(&req.zone))?;
+        area.global = onlineevents::active(tx, None)?;
+        let gross = if guided { 100 } else { req.turns as u32 };
+        let spend = match self.spend(tx, gross)? {
+            Ok(value) => value,
+            Err(mut refusal) => {
+                if !done.live.is_empty() { refusal.live = done.live; refusal.save_refusal = true; }
+                return Ok(refusal);
+            }
+        };
+        let tax = onlinetax::apply(tx, player, gross)?;
+        let turns = if guided { gross } else { tax.post_tax_amount };
+        let mut spawn = apply_spawns(&mut area.families, &area.here, &area.global);
+        if area.tracking.is_some() { spawn *= 0.75; }
+        let premium = onlinegrowth::premium(tx, player)?;
+        let exit = if area.exits.is_empty() { 0.0 } else { area.zone.zone_exit_chance.unwrap_or_default() };
+        let masks = tape(&mut tx.rng, turns, guided, spawn, target.is_some(), premium, exit, area.progress.percent)?;
+        let mut found = Discoveries::default();
+        let mut battle = ambush::Party::new(prepared, hp, Some(buffs));
+        for (index, mask) in masks.into_iter().enumerate() {
+            let turn = (index as u32).saturating_add(1);
+            if mask & 1 != 0 {
+                let encounter = ambush::Context { zone: &area.zone, progress: area.progress.percent, tiers: &area.tiers,
+                    selected: area.tier, tracking: area.tracking.as_deref(), here: &area.here, global: &area.global,
+                    guided, road: false };
+                battle.fight(tx, self, &encounter, turn, &mut found.events, &mut done.live)?;
+                if battle.stopped.is_some() { break; }
+            }
+            if mask & 2 != 0 { area.site(&mut tx.rng, turn, &mut found)?; }
+            if mask & 4 != 0 { area.node(&mut tx.rng, turn, &mut found)?; }
+            if mask & 8 != 0 {
+                let family = pick(&mut tx.rng, &area.families, |f| f.weight)
+                    .and_then(|i| area.families.get(i)).map(|f| f.id.clone());
+                found.caches.push(Cache { turn, family, index: found.events.len() });
+                found.events.push(object! { "turn": turn, "type": "hidden_cache",
+                    "description": "You found a hidden cache!", "details": object! {} });
+            }
+            if mask & 16 != 0 {
+                let choices: Vec<_> = area.exits.iter().enumerate().filter(|(_, e)| area.progress.percent >= e.threshold)
+                    .map(|(i, _)| i).collect();
+                if !choices.is_empty() {
+                    let i = *choices.get((tx.rng.unit() * choices.len() as f64) as usize).ok_or(Fault::BadRow)?;
+                    let neighbor = area.exits.remove(i);
+                    self.exit(tx, &req.zone, neighbor, turn, false, &mut done, &mut found)?;
+                }
+            }
+            if mask & 32 != 0 {
+                if let Some(event) = scheduler::discover(tx, &mut done, &req.zone, &area.zone.name, turn)? {
+                    found.events.push(event);
+                }
+            }
+        }
+        battle.save(tx, player)?;
+        let used = battle.stopped.unwrap_or(turns);
+        let add = if area.tier == area.max { used as i32 } else { 0 };
+        let before = area.progress.turns_explored;
+        let goal = area.progress.turns_to_explore;
+        let applied = match goal { Some(n) if n > 0 => n.saturating_sub(before).max(0).min(add), _ => add };
+        if applied > 0 {
+            if tx.ask("UPDATE player_zone_explorations SET turns_explored=turns_explored+$3::integer
+                WHERE player_id=$1::text AND zone_id=$2::text RETURNING id", &[player, &req.zone, &applied])?.is_empty() {
+                rows::player_zone_explorations::PlayerZoneExploration { player_id: player.clone(), zone_id: req.zone.clone(),
+                    turns_explored: applied, ..Default::default() }.create(tx, &["turns_explored"])?;
+            }
+        }
+        let after = onlineground::percent(before.saturating_add(applied), goal);
+        let full = area.progress.percent < 100.0 && after >= 100.0;
+        if full {
+            for neighbor in area.exits.into_iter().filter(|e| after >= e.threshold) {
+                self.exit(tx, &req.zone, neighbor, turns, true, &mut done, &mut found)?;
+            }
+        }
+        let refund = rules::unused(turns, used);
+        let balance = if refund == 0 { spend } else { self.refund(tx, refund)? };
+        let (nodes, sites) = found.persist(tx, player, &req.zone)?;
+        let logs = battle.logs(tx, player)?;
+        let caches = cache::open(tx, player, &req.zone, battle.luck(), premium, &found.caches, &mut found.events,
+            &mut battle.granted, &mut battle.sessions)?;
+        let aborted = battle.stopped.is_some();
+        let log = onlineprogress::log(tx, player, "exploration", gross, &object! {
+            "zoneId": req.zone.as_str(), "zoneName": area.zone.name.as_str(), "aborted": aborted, "abortedAtTurn": battle.stopped,
+            "refundedTurns": refund, "events": found.events.clone(), "resourceDiscoveries": nodes.clone(), "encounterSites": sites.clone(),
+            "hiddenCaches": caches.clone(), "zoneExitDiscovered": found.found_exit, "finalHp": battle.hp })?;
+        for (index, id) in logs {
+            if let Some(Json::Object(fields)) = found.events.get_mut(index) {
+                if let Some((_, details)) = fields.iter_mut().find(|p| p.0 == "details") {
+                    if let Json::Object(entries) = details { entries.retain(|(key, _)| key != "log"); }
+                    put(details, "combatLogId", Json::from(id));
+                }
+            }
+        }
+        let mut keys = vec!["totalTurnsSpent"];
+        if battle.kills > 0 { keys.extend(["totalKills", "totalUniqueMonsterKills", "totalBestiaryCompleted"]); }
+        if found.found_exit { keys.push("totalZonesDiscovered"); }
+        if full { keys.push("totalZonesFullyExplored"); }
+        if battle.respawn.is_some() { keys.push("totalDeaths"); }
+        self.achievements(tx, used, 0, u32::from(battle.respawn.is_some()), &keys, &battle.families, &mut done.live)?;
+        let mut quests = battle.quests;
+        quests.extend(onlineprogress::track(tx, player, "exploration_turns", used, &Default::default())?);
+        if !caches.is_empty() {
+            quests.extend(onlineprogress::track(tx, player, "chest_open", caches.len() as u32, &Default::default())?);
+        }
+        if found.events.is_empty() {
+            let description = format!("You explored the {} for {turns} turns but found nothing of interest.", area.zone.name);
+            found.events.push(object! { "turn": turns, "type": "hidden_cache", "description": description, "details": object! {} });
+        }
+        let updates = self.combat_updates(tx, battle.kills, Some(&battle.granted))?;
+        let shown = before.saturating_add(add);
+        let progress = object! { "turnsExplored": f64::from(shown), "percent": onlineground::percent(shown, goal),
+            "turnsToExplore": goal.map(f64::from) };
+        let mut body = object! { "logId": log.id, "zone": object! { "id": req.zone.as_str(), "name": area.zone.name,
+                "difficulty": f64::from(area.zone.difficulty) },
+            "turns": balance, "aborted": aborted, "refundedTurns": refund, "events": found.events,
+            "encounterSites": sites, "resourceDiscoveries": nodes, "hiddenCaches": caches, "zoneExitDiscovered": found.found_exit,
+            "explorationProgress": progress, "tax": onlinetax::info(&tax)?, "stateUpdates": updates };
+        if let Some(respawn) = battle.respawn { put(&mut body, "respawnedTo", respawn); }
+        if let Some(paused) = area.paused { put(&mut body, "explorationProgressPaused", paused); }
+        if !battle.sessions.is_empty() { put(&mut body, "pendingLootSessionIds", Json::from(battle.sessions)); }
+        if !quests.is_empty() { put(&mut body, "questProgress", Json::List(quests)); }
+        Ok(Done { live: done.live, ..json(200, &body) })
+    }
+
+    fn exit(&self, tx: &mut Tx<'_>, zone: &str, neighbor: Exit, turn: u32, auto: bool, done: &mut Done,
+        found: &mut Discoveries) -> Work<()> {
+        tx.ask("INSERT INTO player_zone_discoveries(id,player_id,zone_id,discovered_at)
+            VALUES(gen_random_uuid()::text,$1::text,$2::text,timestamp 'epoch'+$3::bigint*interval '1 ms') ON CONFLICT DO NOTHING",
+            &[&self.player, &neighbor.id, &tx.now.to_string()])?;
+        onlinenews::activity(tx, &onlinenews::Activity { event_type: "zone_discovery".into(), global: false, zone_id: Some(zone.into()),
+            actor_player_id: Some(self.player.clone()), actor_username: Some(self.username.clone()), subject_name: Some(neighbor.name.clone()),
+            subject_rarity: None, metadata: Json::Null }, &mut done.live)?;
+        let description = if auto { format!("Zone fully explored! You discovered {}.", neighbor.name) }
+            else { format!("You discovered a path leading to **{}**.", neighbor.name) };
+        let details = object! { "discoveredZoneId": neighbor.id, "discoveredZoneName": neighbor.name };
+        found.events.push(object! { "turn": turn, "type": "zone_exit", "description": description, "details": details });
+        found.found_exit = true;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn guided_and_optional_draws() {
+        let mut rng = Draw { x: 3, count: 0 };
+        let guided = tape(&mut rng, 100, true, 1.0, false, false, 0.0, 0.0).unwrap();
+        assert_eq!(guided.iter().filter(|m| **m != 0).count(), 1);
+        assert_eq!(guided[49], 1);
+        assert_eq!(rng.count, 0);
+        let masks = tape(&mut rng, 100, false, 1.0, false, false, 1.0, 0.0).unwrap();
+        assert_eq!(masks.iter().filter(|m| **m & 16 != 0).count(), 1);
+        let event = masks.iter().position(|m| *m & 32 != 0).map_or(100, |i| i + 1);
+        assert_eq!(rng.count, 401 + event as u64);
+    }
+}
