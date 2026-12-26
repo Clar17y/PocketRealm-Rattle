@@ -103,7 +103,7 @@ fn longer(fields: &[&str]) -> Answer<String> {
         }
         ["HARVEST", extra, scroll] => harvest(real(extra)?, word(scroll)?).to_bits().to_string(),
         ["WEEK", seed, level] => {
-            let ([a, b, c], seed) = weekly(word(seed)?, word(level)?);
+            let (a, b, c, seed) = weekly(word(seed)?, word(level)?);
             format!("{}\t{}\t{}\t{seed}", offered(&a), offered(&b), offered(&c))
         }
         ["REROLL", seed, level, used @ ..] => match reroll(word(seed)?, &list(used)?, word(level)?) {

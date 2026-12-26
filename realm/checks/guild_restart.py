@@ -210,7 +210,8 @@ def press(client, path, action, notice, /, **chosen):
 
 def deny(client, action, form, status, code):
     expect(client.request("/play/guild-"+action, form), status, code)
-    denied.add(code)
+    if code:
+        denied.add(code)
 
 
 def facts(client):
@@ -530,8 +531,8 @@ def edges(app):
 
 def bonuses(app):
     """What a guild buys and builds helps its active members, and not a moment longer."""
-    given = ((50_000, 200, 200), (50_000, 200, 200), (50_000, 200, 97), (0, 150, 0))
-    project = dict(key=2, started=NOW, turns=150_000, goods=[0, 0, 0, 750, 497, 0, 0],
+    given = ((50_000, 200, 200), (50_000, 200, 200), (40_000, 200, 97), (0, 150, 0))
+    project = dict(key=2, started=NOW, turns=140_000, goods=[0, 0, 0, 750, 497, 0, 0],
                    shares=[[i+1, spent, 0, 0, 0, planks, herbs, 0, 0] for i, (spent, planks, herbs) in enumerate(given)])
     first = group(hall(level=25, treasury=575_000, tax=0, names=CROWD, project=project), names=CROWD)
     outer, base = player(first[DOGWOOD])
@@ -544,8 +545,10 @@ def bonuses(app):
         a, d = live.login(A, 2), live.login("Dogwood", 2)
         with writes(save, HALL):
             press(a, "/guild/upgrades", "upgrade", "XP Boost (Tier 25) activated for 2h", kind=0, tier=25)
+        # No page offers more than the project needs. A form made by hand can, and the project takes the rest.
         with writes(save, DOGWOOD):
-            view = press(d, "/guild/projects", "materials", "Contributed 3 herb", item=3, amount=3)
+            press(d, "/guild/projects", "turns", "Contributed 10,000 turns", amount=60_000)
+            view = press(d, "/guild/projects", "materials", "Contributed 3 herb", item=3, amount=201)
         require("Completed Projects" in view.html and "Scout Network · Done" in look(a, "/guild/projects").html, "the last herb")
         last = contents(save)
 
@@ -777,6 +780,7 @@ def races(app):
                 a, b = live.login(A, 2), live.login(B, 2)
                 up = fields(a, look(a, "/guild/members"), "promote", target=3)
                 away = fields(b, look(b, "/guild/members"), "leave", guild=1)
+                won = "promote"
                 with writes(save, HALL):
                     if lost:
                         a.request("/play/guild-promote", up, abandon=True)
@@ -793,15 +797,17 @@ def races(app):
                             return client.request("/play/guild-"+action, form)[0]
 
                         with ThreadPoolExecutor(2) as pool:
-                            codes = sorted(pool.map(send, ((a, "promote", up), (b, "leave", away))))
-                        require(codes == [200, 409], "one decision at a time")
+                            codes = list(pool.map(send, ((a, "promote", up), (b, "leave", away))))
+                        require(sorted(codes) == [200, 409], "one decision at a time")
+                        won = ("promote", "leave")[codes.index(200)]
                 with guard(save):
                     deny(a, "promote", up, 409, "STALE_FORM")
                     deny(b, "leave", away, 409, "STALE_FORM")
-            state = decode_hall(contents(save)[HALL])
+            # What was answered is stored: Cedar is an officer, or Briar is gone.
+            _, briar, cedar = decode_hall(contents(save)[HALL])["seats"]
+            require((briar[0], cedar[1]) == ((1, 2) if won == "promote" else (0, 1)), "the answered decision")
             with guard(save), party.server(app, save, ("party",)) as live:
-                count = sum(seat[0] == 1 for seat in state["seats"])
-                require(facts(live.login(A, 2))["members"].startswith(str(count)+"/"), "the winner stays")
+                require(facts(live.login(A, 2))["members"] == ("3/10" if won == "promote" else "2/10"), "the winner stays")
 
 
 def conflicts(app):
@@ -823,9 +829,11 @@ def conflicts(app):
 
 
 def damaged():
+    """One undamaged group, and then the same with each kind of damage."""
     good = hall(level=25, treasury=1000)
     raw = encode_hall(good)
     base = group(good)
+    yield base
     for bad in (b"", raw[:4], raw[:-1], raw+b"\0", b"X"+raw[1:], raw.replace(b"Briar", b"Brian", 1)):
         yield base | {HALL: bad}
 
@@ -875,9 +883,10 @@ def parted(app):
             last = contents(save)
         pairs = ({**last, BRIAR: old[BRIAR]}, {**last, HALL: old[HALL]}, {**stored, BRIAR: old[BRIAR]},
                  {k: v for k, v in last.items() if k != HALL}, {**last, CEDAR: paid[BRIAR]})
-        for records in pairs:
+        # The last one gives a member the campaign of somebody else.
+        for records, reason in zip(pairs, ["INVALID_SAVE"]*4 + ["CHARACTER_UNAVAILABLE"], strict=True):
             with root(records) as copy:
-                party.refused(app, copy, ("party",))
+                pvp.refused(app, copy, NOW, reason)
         # Alone, each of these moments is a valid group.
         for records in (old, paid, stored, last):
             with root(records) as copy, guard(copy), party.server(app, copy, ("party",)):
@@ -917,14 +926,16 @@ def run(app):
     pairs = parted(app)
     texts = (Path(__file__).parents[1] / "app/src/guild_page.rt").read_text(encoding="utf-8")
     require(set(re.findall(r'^    \("([A-Z_]+)", \d{3}, "', texts, re.M)) <= denied, "every refusal of a guild")
-    bad = list(damaged())
+    good, *bad = damaged()
+    with root(good) as save, guard(save), party.server(app, save, ("party",)):
+        pass
     digest = sha256()
     for index, records in enumerate(bad):
         for name in sorted(records):
             digest.update(name.encode() + records[name])
         try:
             with root(records) as save:
-                party.refused(app, save, ("party",))
+                pvp.refused(app, save, NOW, "INVALID_SAVE" if index else "save file is empty")
         except Exception:
             raise SystemExit(f"guild_restart damaged root {index+1}") from None
     return dict(campaigns=12, refusals=len(denied), damaged=len(bad), parted=pairs, conflicts=3, races=1, lostReplies=1,

@@ -123,6 +123,36 @@ fn reach(level: u32) -> u128
     10_000_000_000 * (fifth * fourth)
 }
 
+/// Halve the range of candidates for a threshold. Fuel counts the halvings.
+#[total]
+fn halved(fuel: u32, low: u32, high: u32, goal: u128) -> u32
+    requires range { (low < high) × (high ≤ 25118865) }
+    requires enough { high - low ≤ specs.twice fuel }
+    requires between { (specs.fifth low ≤ goal) × (goal < specs.fifth high) }
+    ensures exact { result ≡ specs.halved fuel low high goal }
+    ensures root { (specs.fifth result ≤ goal) × (goal < specs.fifth (result + 1)) }
+    ensures bound { result < high }
+{
+    if fuel == 0 {
+        prove! { high ≡ low + 1 };
+        return low;
+    }
+    if high - low == 1 {
+        prove! { high ≡ low + 1 };
+        return low;
+    }
+    let middle = low + (high - low) / 2;
+    if goal < fifth(middle) { halved(fuel - 1, low, middle, goal) } else { halved(fuel - 1, middle, high, goal) }
+}
+
+// As the result of a call the number stays closed in the next proof.
+#[total]
+fn halvings() -> u32
+    ensures enough { 25118865 ≤ specs.twice result }
+{
+    25
+}
+
 /// Experience for the step to the next level, floor(100 * level^1.8), found
 /// without roots or floating point.
 #[total]
@@ -133,19 +163,32 @@ pub fn threshold(level: u32) -> u32
     }
     ensures bound { result < 25118865 }
 {
-    let goal = reach(level);
-    let mut low: u32 = 0;
-    let mut high: u32 = 25_118_865;
-    while high - low > 1 {
-        let middle = low + (high - low) / 2;
-        if fifth(middle) <= goal { low = middle; } else { high = middle; }
-    }
-    low
+    halved(halvings(), 0, 25_118_865, reach(level))
+}
+
+/// One level after the other while the experience lasts. Fuel counts the
+/// levels still ahead.
+#[total]
+fn climb(fuel: u32, halvings: u32, level: u32, have: u64) -> (u32, u64)
+    requires small { 0 < fuel → level + fuel ≤ 1000 }
+    requires enough { 25118865 ≤ specs.twice halvings }
+    ensures level { result.0 ≡ specs.risen fuel halvings level have }
+    ensures left { result.1 ≡ specs.spared fuel halvings level have }
+    ensures raised { (level ≤ result.0) × (result.0 ≤ level + fuel) }
+    ensures kept { result.1 ≤ have }
+    ensures unspent { result.0 ≡ level → result.1 ≡ have }
+{
+    if fuel == 0 { return (level, have); }
+    let need = halved(halvings, 0, 25_118_865, reach(level)) as u64;
+    if have < need { return (level, have); }
+    climb(fuel - 1, halvings, level + 1, have - need)
 }
 
 /// Level and experience after an award. One award can pass several levels.
 #[total]
 pub fn gain(level: u32, xp: u64, amount: u32) -> (u32, u64)
+    ensures level { result.0 ≡ specs.risen (1000 - level) 25 level (min (xp + amount) 18446744073709551615) }
+    ensures left { result.1 ≡ specs.spared (1000 - level) 25 level (min (xp + amount) 18446744073709551615) }
     ensures raised { level ≤ result.0 }
     ensures top { level ≤ 1000 → result.0 ≤ 1000 }
     ensures kept { result.1 ≤ xp + amount }
@@ -153,15 +196,7 @@ pub fn gain(level: u32, xp: u64, amount: u32) -> (u32, u64)
         (result.0 ≡ level) × (xp + amount < 18446744073709551616) → result.1 ≡ xp + amount
     }
 {
-    let mut rank = level;
-    let mut left = xp.saturating_add(amount as u64);
-    while rank < TOP {
-        let need = threshold(rank) as u64;
-        if left < need { break; }
-        left -= need;
-        rank += 1;
-    }
-    (rank, left)
+    climb(TOP.saturating_sub(level), 25, level, xp.saturating_add(amount as u64))
 }
 
 // ---- Upgrades and bonuses. Effects: 0 skill experience, 1 gathering yield,
@@ -424,26 +459,74 @@ pub fn has(list: &[u32], x: u32) -> bool
     }
 }
 
-/// Three kinds for a week from at least two categories, and the next seed.
+/// The first kind of all, or 8.
 #[total]
-fn choose(seed: u32) -> ([u32; 3], u32)
-    ensures cursor { result.1 ≡ specs.steps 7 seed }
+fn head(order: &[u32]) -> u32
+    ensures exact { result ≡ specs.head order.now }
+{
+    match order {
+        [kind, _rest @ ..] => *kind,
+        _ => 8,
+    }
+}
+
+/// Three kinds of a shuffled list from at least two categories.
+#[total]
+fn chosen(order: &[u32]) -> (u32, u32, u32)
+    ensures exact {
+        (result.0 ≡ specs.head order.now) × (result.1 ≡ specs.kind_two order.now)
+        × (result.2 ≡ specs.kind_three order.now)
+    }
+{
+    let a = head(order);
+    let b = second(order, a);
+    (a, b, third(order, a, b))
+}
+
+/// Three kinds for a week and the next seed.
+#[total]
+fn choose(seed: u32) -> (u32, u32, u32, u32)
+    ensures one { result.0 ≡ specs.head (specs.order seed) }
+    ensures two { result.1 ≡ specs.kind_two (specs.order seed) }
+    ensures three { result.2 ≡ specs.kind_three (specs.order seed) }
+    ensures cursor { result.3 ≡ specs.steps 7 seed }
 {
     let mut order = [0u32, 1, 2, 3, 4, 5, 6, 7];
     let word = shuffle(&mut order, 7, seed);
-    let a = order[0];
-    let b = second(&order, a);
-    ([a, b, third(&order, a, b)], word)
+    let (a, b, c) = chosen(&order);
+    (a, b, c, word)
 }
 
 /// The contracts of a new week and the next seed.
 #[total]
-pub fn weekly(seed: u32, level: u32) -> ([Offer; 3], u32) {
-    let (kinds, seed) = choose(seed);
-    let (a, seed) = offer(seed, kinds[0], level);
-    let (b, seed) = offer(seed, kinds[1], level);
-    let (c, seed) = offer(seed, kinds[2], level);
-    ([a, b, c], seed)
+pub fn weekly(seed: u32, level: u32) -> (Offer, Offer, Offer, u32)
+    ensures kinds {
+        (result.0.kind ≡ specs.head (specs.order seed)) × (result.1.kind ≡ specs.kind_two (specs.order seed))
+        × (result.2.kind ≡ specs.kind_three (specs.order seed))
+    }
+    ensures targets {
+        (result.0.target ≡ specs.goal result.0.kind (Q.band level)) × (result.1.target ≡ specs.goal result.1.kind (Q.band level))
+        × (result.2.target ≡ specs.goal result.2.kind (Q.band level))
+    }
+    ensures xp {
+        (result.0.xp ≡ W.roll 500 2000 (specs.steps 8 seed)) × (result.1.xp ≡ W.roll 500 2000 (specs.steps 11 seed))
+        × (result.2.xp ≡ W.roll 500 2000 (specs.steps 14 seed))
+    }
+    ensures treasury {
+        (result.0.treasury ≡ W.roll 5000 15000 (specs.steps 9 seed)) × (result.1.treasury ≡ W.roll 5000 15000 (specs.steps 12 seed))
+        × (result.2.treasury ≡ W.roll 5000 15000 (specs.steps 15 seed))
+    }
+    ensures renown {
+        (result.0.renown ≡ W.roll 50 200 (specs.steps 10 seed)) × (result.1.renown ≡ W.roll 50 200 (specs.steps 13 seed))
+        × (result.2.renown ≡ W.roll 50 200 (specs.steps 16 seed))
+    }
+    ensures cursor { result.3 ≡ specs.steps 16 seed }
+{
+    let (one, two, three, seed) = choose(seed);
+    let (a, seed) = offer(seed, one, level);
+    let (b, seed) = offer(seed, two, level);
+    let (c, seed) = offer(seed, three, level);
+    (a, b, c, seed)
 }
 
 /// Spend a reroll on an open contract of the own guild. Zero allows it.
@@ -481,7 +564,18 @@ fn free(fuel: u32, used: &[u32], place: u32) -> u32
 /// Another kind than every open contract has. A rerolled contract pays no
 /// renown. None if no kind is left.
 #[total]
-pub fn reroll(seed: u32, used: &[u32], level: u32) -> Option<(Offer, u32)> {
+pub fn reroll(seed: u32, used: &[u32], level: u32) -> Option<(Offer, u32)>
+    ensures none { result ≡ None ↔ specs.spare 8 used.now ≡ 0 }
+    ensures kind {
+        (new : _) → result ≡ Some new
+            → new.0.kind ≡ specs.free 8 used.now (W.roll 0 (specs.spare 8 used.now - 1) (Q.step seed))
+    }
+    ensures target { (new : _) → result ≡ Some new → new.0.target ≡ specs.goal new.0.kind (Q.band level) }
+    ensures xp { (new : _) → result ≡ Some new → new.0.xp ≡ W.roll 500 2000 (specs.steps 2 seed) }
+    ensures treasury { (new : _) → result ≡ Some new → new.0.treasury ≡ W.roll 5000 15000 (specs.steps 3 seed) }
+    ensures renown { (new : _) → result ≡ Some new → new.0.renown ≡ 0 }
+    ensures cursor { (new : _) → result ≡ Some new → new.1 ≡ specs.steps 3 seed }
+{
     let count = spare(8, used);
     if count == 0 { return None; }
     let (place, seed) = draw(seed, 0, count - 1);

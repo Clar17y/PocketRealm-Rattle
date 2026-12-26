@@ -1,32 +1,14 @@
 from RattleGenerated.Prelude use ThisTarget, ◌≡◌
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Prim.Native.Nat use ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.guildworks.crate.given use threshold-given, gain-given
 use Rattle.guildworks.crate.given as given
-from Rattle.guildworks.specs use fifth, reach
 from native.List use length
 
-abbrev pub threshold {𝓁} : threshold-given {𝓁, _}
-threshold = record {
-  loop-high = λ now.
-    (now.goal ≡ reach now.level)
-    × (now.low < now.high)
-    × (now.high ≤ 25118865)
-    × (fifth now.low ≤ reach now.level)
-    × (reach now.level < fifth now.high);
-  loop-high-measure = λ now. now.high - now.low;
-}
+abbrev pub halved-size {𝓁} : given.halved-size-type {𝓁}
+halved-size fuel _ _ _ = fuel
 
-abbrev pub gain {𝓁} : gain-given {𝓁, _}
-gain = record {
-  loop-rank = λ now.
-    (now.level ≤ now.rank)
-    × (now.level ≤ 1000 → now.rank ≤ 1000)
-    × (now.left ≤ now.xp + now.amount)
-    × ((now.rank ≡ now.level) × (now.xp + now.amount < 18446744073709551616) → now.left ≡ now.xp + now.amount);
-  loop-rank-measure = λ now. 1000 - now.rank;
-}
+abbrev pub climb-size {𝓁} : given.climb-size-type {𝓁}
+climb-size fuel _ _ _ = fuel
 
 abbrev pub shuffle-size {𝓁} : given.shuffle-size-type {𝓁}
 shuffle-size _ last _ = last
