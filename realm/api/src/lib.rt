@@ -3,6 +3,8 @@
 
 pub mod check;
 mod heads;
+pub mod input;
+pub use input::Input;
 pub mod routes;
 #[cfg(test)]
 mod tests;
@@ -16,14 +18,23 @@ pub struct Refusal {
     pub status: u16,
     pub code: &'static str,
     pub message: String,
+    pub with_request_id: bool,
 }
 
 pub fn refusal(status: u16, code: &'static str, message: &str) -> Refusal {
-    Refusal { status, code, message: String::from(message) }
+    Refusal { status, code, message: String::from(message), with_request_id: true }
+}
+
+/// A route responding directly bypasses the error middleware.
+fn direct(code: &'static str, message: &str) -> Refusal {
+    Refusal { status: 400, code, message: String::from(message), with_request_id: false }
 }
 
 impl Refusal {
     pub fn body(&self, request_id: &str) -> Json {
+        if !self.with_request_id {
+            return object! { "error": object! { "message": self.message.as_str(), "code": self.code } };
+        }
         object! {
             "error": object! {
                 "message": self.message.as_str(),

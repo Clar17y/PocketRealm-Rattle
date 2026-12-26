@@ -7,7 +7,7 @@
 use postgres::{Config, Connection, Error, Options, Tls, TxStatus};
 pub use postgres::{Row, Rows, ToParam};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use storageclient::Address;
 
 /// What went wrong.
@@ -41,9 +41,14 @@ impl Default for Limits {
 pub struct Source { config: Config, options: Options, limits: Limits }
 
 /// One connection. Dropping it ends it, and the database rolls back what is open.
-pub struct Base(Connection);
+pub struct Base {
+    connection: Connection,
+    timeout: Duration,
+    deadline: Option<Instant>,
+}
 
 pub const BEGIN: &str = "BEGIN ISOLATION LEVEL READ COMMITTED, READ WRITE";
+pub const SNAPSHOT: &str = "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY";
 pub const COMMIT: &str = "COMMIT";
 pub const ROLLBACK: &str = "ROLLBACK";
 
@@ -59,7 +64,7 @@ impl Source {
         let options = Options {
             connect_timeout: Duration::from_secs(5),
             // Longer than the database gives a statement, so that its own words arrive.
-            timeout: Duration::from_millis(u64::from(limits.statement) + 3_000),
+            timeout: Duration::from_millis(u64::from(limits.statement).saturating_add(500)),
             max_message: 4 << 20,
             max_result_bytes: 16 << 20,
             max_rows: 100_000,
@@ -71,7 +76,24 @@ impl Source {
 
     /// Fails after a limited time.
     pub fn connect(&self) -> Result<Base, Trouble> {
-        let mut base = Base(Connection::connect(&self.config, &self.options).map_err(trouble)?);
+        self.open(self.options, None)
+    }
+
+    /// A reconnect, including setup, must fit in the same budget as the original attempt.
+    pub fn before(&self, end: Instant) -> Result<Base, Trouble> {
+        let mut options = self.options;
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() { return Err(expired()); }
+        options.connect_timeout = options.connect_timeout.min(left / 3);
+        options.timeout = options.timeout.min(left / 2);
+        self.open(options, Some(end))
+    }
+
+    fn open(&self, options: Options, deadline: Option<Instant>) -> Result<Base, Trouble> {
+        let mut base = Base {
+            connection: Connection::connect(&self.config, &options).map_err(trouble)?,
+            timeout: options.timeout, deadline,
+        };
         let Limits { statement, lock, idle, .. } = self.limits;
         base.ask("SELECT set_config('statement_timeout', $1::text, false), set_config('lock_timeout', $2::text, false), \
             set_config('idle_in_transaction_session_timeout', $3::text, false)",
@@ -103,17 +125,30 @@ fn trouble(error: Error) -> Trouble {
     }
 }
 
+fn expired() -> Trouble { Trouble::Refused("57014".to_string()) }
+
 impl Base {
+    pub fn until(&mut self, end: Instant) { self.deadline = Some(end); }
+
+    /// Never reuse a recovery connection with a shortened socket timeout.
+    pub fn reusable(&self, source: &Source) -> bool { self.timeout == source.options.timeout && !self.is_open() }
+
+
     /// Sends one statement and waits a limited time for its answer. The values travel as text
     /// beside the statement, never inside it.
     pub fn ask(&mut self, statement: &str, values: &[&dyn ToParam]) -> Result<Rows, Trouble> {
-        let connection = &mut self.0;
+        // The driver fixes its timeout at connect. Reserve that much before each call, even COMMIT.
+        // If there is no time for ROLLBACK the caller drops the connection.
+        if self.deadline.is_some_and(|end| end.saturating_duration_since(Instant::now()) < self.timeout) {
+            return Err(expired());
+        }
+        let connection = &mut self.connection;
         let open = connection.tx_status() != TxStatus::Idle;
         // Without a transaction the answer is COMMIT too, whatever has become of the changes.
         if statement == COMMIT && !open { return Err(Trouble::Lost); }
         let rows = connection.query(statement, values).map_err(trouble)?;
         // Nothing else begins or ends a transaction.
-        let expected = match statement { BEGIN => true, COMMIT | ROLLBACK => false, _ => open };
+        let expected = match statement { BEGIN | SNAPSHOT => true, COMMIT | ROLLBACK => false, _ => open };
         if (connection.tx_status() != TxStatus::Idle) != expected { return Err(Trouble::Lost); }
         // The database says ROLLBACK to a COMMIT after a refused statement.
         if statement == COMMIT && rows.tag() != COMMIT { return Err(Trouble::Refused(String::new())); }
@@ -121,8 +156,8 @@ impl Base {
     }
 
     /// Whether a transaction is open.
-    pub fn is_open(&self) -> bool { self.0.tx_status() != TxStatus::Idle }
+    pub fn is_open(&self) -> bool { self.connection.tx_status() != TxStatus::Idle }
 
     /// The process that serves this connection in the database.
-    pub fn process(&self) -> Option<i32> { self.0.backend_pid() }
+    pub fn process(&self) -> Option<i32> { self.connection.backend_pid() }
 }

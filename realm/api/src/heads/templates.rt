@@ -1,0 +1,63 @@
+use super::Checked;
+use crate::{Call, Input};
+use crate::check::Fields;
+use crate::input::{Condition, Slot};
+
+fn read_condition(fields: &mut Fields) -> Condition {
+    let kind = fields.at("type").one_of(&[
+        "resource_below", "resource_above", "has_buff", "has_debuff", "no_buff", "no_debuff", "any_debuff", "any_magic_dot",
+    ]);
+    let resource = fields.at("resource").given().map(|it| it.one_of(&["hp", "stamina", "mana"]));
+    let threshold = fields.at("threshold").given().map(|it| it.whole().least(0).most(100).get());
+    let effect_name = fields.at("effectName").given().map(|it| it.text().least(1).get());
+    let needs_resource = matches!(kind.as_str(), "resource_below" | "resource_above");
+    let needs_effect = matches!(kind.as_str(), "has_buff" | "has_debuff" | "no_buff" | "no_debuff");
+    let incomplete = needs_resource && (resource.is_none() || threshold.is_none());
+    fields.refuse_if(incomplete, "", "resource and threshold are required for resource conditions");
+    fields.refuse_if(needs_effect && effect_name.is_none(), "", "effectName is required for buff/debuff conditions");
+    Condition { kind, resource, threshold, effect_name }
+}
+
+fn read_slot(slot: &mut Fields) -> Slot {
+    let sort_order = slot.at("sortOrder").whole().least(0).get();
+    let action_id = slot.at("actionId").text().least(1).get();
+    let condition = slot.at("condition").given().and_then(|it| it.object(read_condition));
+    let then_action_id = slot.at("thenActionId").given().map(|it| it.text().least(1).get());
+    let has_action = then_action_id.as_ref().is_some_and(|it| !it.is_empty());
+    slot.refuse_if(condition.is_some() != has_action, "", "condition and thenActionId must both be present or both absent");
+    Slot { sort_order, action_id, condition, then_action_id }
+}
+
+pub fn get_templates(_call: &Call) -> Checked {
+    Ok(Input::Empty)
+}
+
+pub fn create_template(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let name = body.at("name").text().least(1).most(64).get();
+    let slots = body.at("slots").list(1, usize::MAX, |item| item.object(read_slot)).into_iter().flatten().collect();
+    body.end()?;
+    Ok(Input::CreateTemplate { name, slots })
+}
+
+pub fn get_active(_call: &Call) -> Checked {
+    Ok(Input::Empty)
+}
+
+pub fn delete_id(call: &Call) -> Checked {
+    super::raw_id(call)
+}
+
+pub fn change_template(call: &Call) -> Checked {
+    let id = super::address(call, "id");
+    let mut body = Fields::new(&call.body);
+    let name = body.at("name").given().map(|it| it.text().least(1).most(64).get());
+    let slots = body.at("slots").given()
+        .map(|it| it.list(1, usize::MAX, |item| item.object(read_slot)).into_iter().flatten().collect());
+    body.end()?;
+    Ok(Input::EditTemplate { id, name, slots })
+}
+
+pub fn post_id_activate(call: &Call) -> Checked {
+    super::raw_id(call)
+}

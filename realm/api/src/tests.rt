@@ -85,3 +85,158 @@ fn moments() {
         assert!(!text::is_date_time(text), "{text}");
     }
 }
+
+fn request(method: Method, suffix: &str, query: &str, body: &str) -> Result<Input, Refusal> {
+    let path = format!("/api/v1/{suffix}");
+    let (route, address) = find(method, &path).unwrap();
+    let query = json::read(query.as_bytes()).unwrap();
+    let body = json::read(body.as_bytes()).unwrap();
+    check(route, &Call { sender: Sender::Admin, address, query, body })
+}
+
+fn invalid(method: Method, path: &str, query: &str, body: &str, message: &str) {
+    let error = request(method, path, query, body).err().unwrap();
+    assert_eq!(error.status, 400, "{path}");
+    assert_eq!(error.code, "VALIDATION_ERROR", "{path}");
+    assert_eq!(error.message, message, "{path}");
+}
+
+#[test]
+fn optional_bodies_still_check_the_supplied_fields() {
+    use Method::*;
+    invalid(Put, "achievements/title", "{}", r#"{"achievementId":1}"#, "achievementId: Expected string, received number");
+    let title = request(Put, "achievements/title", "{}", r#"{"achievementId":null}"#);
+    assert!(matches!(title, Ok(Input::Title { achievement_id: Some(None) })));
+    assert!(matches!(request(Put, "achievements/title", "{}", "{}"), Ok(Input::Title { achievement_id: None })));
+    invalid(Post, "combat/sites/abandon", "{}", r#"{"zoneId":null}"#, "zoneId: Expected string, received null");
+    invalid(Post, "pvp/notifications/read", "{}", r#"{"matchIds":["x",3]}"#,
+        "matchIds.0: Invalid uuid; matchIds.1: Expected string, received number");
+    invalid(Post, "pvp/notifications/scouts/read", "{}", r#"{"ids":{}}"#, "ids: Expected array, received object");
+    invalid(Post, "vex/exchanges/basic/purchase", "{}", r#"{"targetItemId":"x"}"#, "targetItemId: Invalid uuid");
+    let logout = request(Post, "auth/logout", "{}", r#"{"refreshToken":9}"#);
+    assert!(matches!(logout, Ok(Input::Logout { refresh_token: None })));
+}
+
+#[test]
+fn pagination_and_filter_order() {
+    for path in ["boss/history", "expedition/history", "pvp/history"] {
+        invalid(Method::Get, path, r#"{"page":" ","pageSize":"51"}"#, "{}",
+            "page: Number must be greater than or equal to 1; pageSize: Number must be less than or equal to 50");
+        let result = request(Method::Get, path, r#"{"page":"0x10"}"#, "{}");
+        assert!(matches!(result, Ok(Input::Pagination { page, page_size }) if page == 16.0 && page_size == 10.0));
+    }
+    for path in ["friends/mail/inbox", "friends/mail/sent", "guild/search", "guild/g/log"] {
+        invalid(Method::Get, path, r#"{"page":"bad"}"#, "{}", "page: Expected number, received nan");
+    }
+    invalid(Method::Get, "combat/logs", r#"{"page":"1.2","zoneId":"x","search":"  "}"#, "{}",
+        "page: Expected integer, received float; zoneId: Invalid uuid; search: String must contain at least 1 character(s)");
+    invalid(Method::Get, "gathering/nodes", r#"{"resourceType":"-","skillRequired":"melee","pageSize":"-2"}"#, "{}",
+        "resourceType: Invalid; skillRequired: Invalid gathering skill; pageSize: Number must be greater than or equal to 1");
+    let nodes = request(Method::Get, "gathering/nodes", r#"{"skillRequired":" MINING ","resourceType":" Ore "}"#, "{}");
+    assert!(matches!(nodes, Ok(Input::Nodes { resource_type: Some(a), skill_required: Some(b), .. }) if a == "ore" && b == "mining"));
+}
+
+#[test]
+fn analytics_periods_and_nested_records() {
+    use Method::*;
+    invalid(Get, "admin/analytics/balance", r#"{"period":"6h"}"#, "{}",
+        "period: Invalid enum value. Expected '1h' | '24h' | '7d' | '30d', received '6h'");
+    for path in ["admin/analytics/latency", "admin/analytics/latency/actions"] {
+        invalid(Get, path, r#"{"period":false}"#, "{}",
+            "period: Expected '1h' | '6h' | '24h' | '7d' | '30d', received boolean");
+    }
+    invalid(Post, "admin/player/attributes", "{}", r#"{"attributePoints":-1,"attributes":{"bad":null,"luck":-1}}"#,
+        "attributePoints: Number must be greater than or equal to 0; attributes.bad: Invalid enum value. \
+         Expected 'vitality' | 'strength' | 'dexterity' | 'intelligence' | 'luck' | 'evasion', received 'bad'; \
+         attributes.bad: Expected number, received null; attributes.luck: Number must be greater than or equal to 0");
+    invalid(Post, "admin/seasons", "{}", r#"{"name":"S","startsAt":"2024-02-29T00:00Z","endsAt":"2025-02-29T00:00Z",
+        "constantOverrides":{"game":{"cap":false}},"features":[false]}"#,
+        "endsAt: Invalid datetime; constantOverrides.game.cap: Expected number, received boolean; features.0: Expected string, received boolean");
+}
+
+#[test]
+fn permissive_filters_and_unconstrained_addresses() {
+    use Method::*;
+    for path in ["admin/mob-families", "admin/resource-nodes"] {
+        let result = request(Get, path, r#"{"zoneId":["x","y"]}"#, "{}");
+        assert!(matches!(result, Ok(Input::ZoneFilter { zone_id: None })));
+    }
+    let result = request(Get, "admin/items/templates", r#"{"search":" x ","type":false}"#, "{}");
+    assert!(matches!(result, Ok(Input::ItemFilter { search: Some(s), kind: None }) if s == " x "));
+    let result = request(Get, "leaderboard/crowns", r#"{"around_me":"true","limit":"+1"}"#, "{}");
+    assert!(matches!(result, Ok(Input::Crowns { around_me: true, limit: None })));
+    for path in ["guild/g/requests/r/accept", "guild/g/requests/r/reject"] {
+        let result = request(Post, path, "{}", "{}");
+        assert!(matches!(result, Ok(Input::GuildRequest { id, request_id }) if id == "g" && request_id == "r"));
+    }
+    // Some groups use text IDs. Exercise every path-only operation with a non-UUID.
+    let mut accepted = 0;
+    for route in ROUTES {
+        if !route.path.contains(":id") { continue; }
+        let path = route.path.replace(":id", "opaque");
+        let (found, address) = find(route.method, &path).unwrap();
+        assert_eq!(found.path, route.path);
+        let call = Call { sender: Sender::Admin, address, body: Json::Null, query: Json::Null };
+        if let Ok(Input::Id { id }) = check(found, &call) {
+            assert_eq!(id, "opaque");
+            accepted += 1;
+        }
+    }
+    assert_eq!(accepted, 28);
+}
+
+#[test]
+fn conversions_keep_the_values_the_rules_use() {
+    let id = "00000000-0000-0000-0000-000000000000";
+    for quantity in ["true", r#""0b1""#, r#"[" 1 "]"#, "1e0"] {
+        let body = format!(r#"{{"itemId":"{id}","quantity":{quantity}}}"#);
+        let stack = request(Method::Post, "inventory/sell", "{}", &body);
+        assert!(matches!(stack, Ok(Input::Stack { quantity: Some(n), .. }) if n == 1.0));
+    }
+    let guild = request(Method::Post, "guild", "{}", r#"{"name":" xyz ","tag":" ab ","extra":1}"#);
+    assert!(matches!(guild, Ok(Input::FoundGuild { name, tag, .. }) if name == "xyz" && tag == "AB"));
+    let body = r#"{"name":"x","slots":[{"actionId":"a","sortOrder":1,"condition":{"type":"any_debuff"},"thenActionId":"b"}]}"#;
+    let template = request(Method::Post, "templates", "{}", body);
+    assert!(matches!(template, Ok(Input::CreateTemplate { slots, .. }) if slots.first().unwrap().condition.is_some()));
+    let ticket = request(Method::Get, "support/tickets", r#"{"status":"new, closed,","limit":"20"}"#, "{}");
+    assert!(matches!(ticket, Ok(Input::Tickets { status: Some(values), .. }) if values == ["new", "closed"]));
+}
+
+#[test]
+fn mixed_source_errors_keep_the_first_parse_and_the_route_envelope() {
+    let signup = request(Method::Post, "boss/bad/signup", "{}", "[]").err().unwrap();
+    assert_eq!(signup.status, 500);
+    assert_eq!(signup.code, "BOSS_SIGNUP_FAILED");
+    invalid(Method::Post, "shop/purchase/x", "{}", "[]", "itemId: Invalid uuid");
+    invalid(Method::Post, "auth/switch-player", "{}", "{}", "playerId: Invalid input");
+    invalid(Method::Post, "auth/switch-player", "{}", r#"{"playerId":""}"#, "playerId: Invalid uuid");
+    invalid(Method::Patch, "support/tickets/SUP-A", "{}", r#"{"unknown":1}"#,
+        ": Unrecognized key(s) in object: 'unknown'; : At least one update field is required");
+    let chat = request(Method::Get, "chat/history", "{}", "{}").err().unwrap();
+    assert!(!chat.with_request_id);
+    assert_eq!(chat.message, "Invalid query");
+}
+
+#[test]
+fn support_urls_and_strict_attachments() {
+    for url in ["mailto:a", "data:,x", "ftp://a", "HTTPS://a:443/a b", "http://[::1]", "https://u:p@x/?k=1"] {
+        assert!(text::is_url(url), "{url}");
+    }
+    for url in ["relative/path", "1:a", "https://", "https://a:65536", "http://[::", "http://x%20y", "https://a b"] {
+        assert!(!text::is_url(url), "{url}");
+    }
+    invalid(Method::Post, "support/tickets", "{}", r#"{"privacy":"private","category":"bug","area":"other",
+        "title":"valid","description":"description","attachments":[{"url":"bad","x":true}],"other":1}"#,
+        "attachments.0.name: Required; attachments.0.url: Invalid url; attachments.0: Unrecognized key(s) in object: 'x'; \
+         : Unrecognized key(s) in object: 'other'");
+}
+
+#[test]
+fn object_order_and_repeated_keys() {
+    invalid(Method::Patch, "support/tickets/SUP-X", "{}", r#"{"x":1,"11":1,"2":1,"a":1,"x":2,"note":"ok"}"#,
+        ": Unrecognized key(s) in object: '2', '11', 'x', 'a'");
+    let body = r#"{"attributes":{"luck":false,"strength":1,"luck":2}}"#;
+    let result = request(Method::Post, "admin/player/attributes", "{}", body);
+    assert!(matches!(result, Ok(Input::Attributes { attributes: Some(entries), .. })
+        if entries == vec![(String::from("luck"), 2.0), (String::from("strength"), 1.0)]));
+}

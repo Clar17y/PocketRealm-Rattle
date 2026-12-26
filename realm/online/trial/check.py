@@ -83,6 +83,7 @@ class Proxy:
         self.to = urlsplit(DATABASE)
         self.listener = socket.create_server(("127.0.0.1", 0), backlog=64)
         self.plan, self.open = None, []
+        self.probes = 0
         self.lock = threading.Lock()
         threading.Thread(target=self.enter, daemon=True).start()
 
@@ -106,6 +107,8 @@ class Proxy:
     def up(self, near, far) -> None:
         while data := self.read(near):
             plan = None
+            if b"ON CONFLICT(action) DO NOTHING RETURNING" in data:
+                self.probes += 1
             if b"COMMIT\0" in data:
                 with self.lock:
                     if self.plan in ("before", "after", "late", "gone"):
@@ -154,7 +157,9 @@ class Proxy:
 
 class Server:
     def __init__(self, program: str, url: str = DATABASE, **settings):
-        env = {"PATH": "/usr/bin:/bin", "DATABASE_URL": url, "JWT_SECRET": SECRET, "PORT": "0", **{k: str(v) for k, v in settings.items()}}
+        env = {"PATH": "/usr/bin:/bin", "DATABASE_URL": url, "JWT_SECRET": SECRET, "PORT": "0", "ONLINE_TRIAL": "1", **{k: str(v) for k, v in settings.items()}}
+        if program == "./bin/faulty":
+            env["TRIAL_FAULT"] = os.environ["TRIAL_FAULT"]
         self.process = subprocess.Popen([program], env=env, stdout=subprocess.PIPE, text=True)
         self.port = int(self.process.stdout.readline().rsplit(":", 1)[1].rstrip(".\n"))
         self.tokens = {}
@@ -173,7 +178,8 @@ class Server:
         text = answer.read()
         self.headers = answer.headers
         connection.close()
-        return answer.status, json.loads(text) if text else None, time.monotonic() - start
+        body = text.decode() if text.startswith(b"<!DOCTYPE") else json.loads(text) if text else None
+        return answer.status, body, time.monotonic() - start
 
     def spend(self, who: str, amount: int, **more):
         return self.ask("POST", "/api/v1/turns/spend", who, {"amount": amount}, **more)
@@ -242,7 +248,8 @@ def health(program):
     with server(program) as s:
         assert s.ask("GET", "/health/live")[:2] == (200, {"status": "ok"})
         assert s.ask("GET", "/health/ready")[:2] == (200, {"status": "ok"})
-        assert s.ask("GET", "/nothing")[0] == 404
+        status, page, _ = s.ask("GET", "/nothing?test=a")
+        assert status == 404 and "<pre>Cannot GET /nothing</pre>" in page
         status, body, _ = s.ask("GET", "/api/v1/turns", headers={"x-request-id": "00000000-0000-4000-8000-0000000000ab"})
         assert (status, body["error"]["code"], body["error"]["requestId"]) == (401, "UNAUTHORIZED", "00000000-0000-4000-8000-0000000000ab")
         for bad in (token(player(1), "x" * 40), token(player(1), exp=1), "a.b.c", ""):
@@ -444,16 +451,29 @@ def circle(program):
     a = player(71)
     put(a, 1000)
     with server(program) as s, ThreadPoolExecutor(2) as pool:
-        other = Session()
-        other.ask(f"BEGIN; UPDATE turn_banks SET current_turns = current_turns WHERE player_id = '{a}';")
-        answer = pool.submit(s.spend, a, 1)
-        waits()
-        other.ask(f"SELECT 1 FROM players WHERE id = '{a}' FOR UPDATE;")
-        other.ask("COMMIT;")
-        status, body, seconds = answer.result()
-        assert status == 200 and seconds > 0.9 and 999 <= turns(a) <= 1005, (status, body, seconds)
-        other.close()
-        print(f"  a circle of two: done again after {seconds * 1000:.0f} ms")
+        for attempt in range(4):
+            other = Session()
+            try:
+                other.ask(f"BEGIN; SET LOCAL deadlock_timeout = '2s'; UPDATE turn_banks SET current_turns = current_turns WHERE player_id = '{a}';")
+                answer = pool.submit(s.spend, a, 1)
+                waits()
+                try:
+                    other.ask(f"SELECT 1 FROM players WHERE id = '{a}' FOR UPDATE;")
+                    other.ask("COMMIT;")
+                except RuntimeError as error:
+                    if "deadlock detected" not in str(error):
+                        raise
+                    # The test client was the victim. Its failed transaction has already ended.
+                    assert answer.result()[0] == 200
+                    put(a, 1000)
+                    continue
+                status, body, seconds = answer.result()
+                assert status == 200 and seconds > 0.9 and 999 <= turns(a) <= 1005, (status, body, seconds)
+                print(f"  server retried a deadlock after {seconds * 1000:.0f} ms")
+                return
+            finally:
+                other.close()
+        raise AssertionError("only the test session was chosen as the victim in four attempts")
 
 
 def mixed(program):
@@ -630,7 +650,218 @@ def rounds(_program):
         sql("DELETE FROM boss_encounters;")
 
 
-TESTS = (health, rules, strangers, alone, lost, killed, gone, outage, limits, circle, mixed, farewell, crash, order, names, rounds)
+def probes(program):
+    """Set the preconditions which a replay against one healthy process cannot set."""
+    proxy = Proxy()
+    with server(program, proxy.url) as s:
+        proxy.plan = "closed"
+        with proxy.lock:
+            proxy.cut(*proxy.open)
+        s.ready(503)
+        assert s.ask("GET", "/health/live")[:2] == (200, {"status": "ok"})
+        assert s.ask("GET", "/health/ready")[:2] == (503, {"status": "error"})
+        assert s.ask("GET", "/health")[:2] == (200, {"status": "degraded"})
+        proxy.plan = None
+        s.ready()
+    fixed = os.path.join(os.path.dirname(program), "standstill")
+    s = Server(fixed, REFERENCE_DRAINING=1)
+    try:
+        deadline = time.monotonic() + 10
+        while s.ask("GET", "/health")[1] != {"status": "ok"}:
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+        assert s.ask("GET", "/health/live")[:2] == (200, {"status": "ok"})
+        assert s.ask("GET", "/health/ready")[:2] == (503, {"status": "shutting_down"})
+    finally:
+        assert s.stop() == 0
+
+
+def input_edges(program):
+    with server(program) as s:
+        address = ("127.0.0.1", s.port)
+        with socket.create_connection(address, 5) as stalled:
+            stalled.sendall(b"POST /api/v1/admin/turns/grant HTTP/1.1\r\nHost: test\r\nContent-Length: 5\r\n\r\n{")
+            assert s.ask("GET", "/health/live", timeout=3)[0] == 200
+            stalled.sendall(b'"x"}')
+            response = http.client.HTTPResponse(stalled)
+            response.begin()
+            assert response.status == 401
+            response.read()
+        for payload in (b"{", b"[" * 40 + b"]" * 40, b"\xff", b"null"):
+            client = http.client.HTTPConnection(*address, timeout=5)
+            client.request("POST", "/api/v1/admin/turns/grant", payload,
+                           {"content-type": "application/json", "x-request-id": "not-a-uuid"})
+            response = client.getresponse()
+            body = json.loads(response.read())
+            client.close()
+            assert response.status == 500 and body["error"]["code"] == "INTERNAL_ERROR"
+            assert body["error"]["requestId"] == response.headers["x-request-id"] != "not-a-uuid"
+        with socket.create_connection(address, 5) as large:
+            large.sendall(b"POST /api/v1/admin/turns/grant HTTP/1.1\r\nHost: test\r\nContent-Length: 102401\r\n\r\n")
+            response = http.client.HTTPResponse(large)
+            response.begin()
+            assert response.status == 413
+            response.read()
+        assert s.ask("GET", "/health/live")[0] == 200
+
+
+def grant(program):
+    """The recorded admin-turns-grant, including its audit entry and capped refunds."""
+    program = os.path.join(os.path.dirname(program), "standstill")
+    who, path, number = player(97), "/api/v1/admin/turns/grant", "49b2bb4e-0000-4000-8000-aa9d2d9229a0"
+    put(who, 10000, 0, "TIMESTAMP '2026-06-17 12:00'")
+    with server(program) as s:
+        assert s.ask("POST", path, None, {})[0] == 401
+        assert s.ask("POST", path, who, {})[0] == 403
+        s.tokens[who] = token(who, role="admin")
+        for bad in ({}, {"amount": 0}, {"amount": 1.2}, {"amount": 1000001}):
+            assert s.ask("POST", path, who, bad)[1]["error"]["code"] == "VALIDATION_ERROR"
+        assert turns(who) == 10000
+        status, body, _ = s.ask("POST", path, who, {"amount": 500}, headers={"x-request-id": number})
+        assert s.headers["x-request-id"] == number
+        assert status == 200 and body == {"success": True, "previousTurns": 10000, "refunded": 500, "currentTurns": 10500,
+                                         "lastRegenAt": "2026-06-17T12:00:00.000Z", "timeToCapMs": 54300000}, body
+        assert turns(who) == 10500
+        assert sql(f"""SELECT activity_type, turns_spent, result->>'action', result->>'amount', created_at
+                       FROM activity_logs WHERE player_id = '{who}';""") == [
+            ["admin_action", "0", "grant_turns", "500", "2026-06-17 12:00:00"]]
+        assert sql(f"SELECT last_active_at FROM players WHERE id = '{who}';") == [["2026-06-17 12:00:00"]]
+        assert s.ask("GET", "/api/v1/turns", who)[1]["currentTurns"] == 10500
+        before = receipts()
+        assert s.ask("POST", path, who, {"amount": 1000000})[1]["timeToCapMs"] is None
+        assert turns(who) == 64800 and receipts() == before + 1
+        # An audit failure must undo the bank update too.
+        put(who, 10, 0, "TIMESTAMP '2026-06-17 12:00'")
+        sql("ALTER TABLE activity_logs ADD CONSTRAINT trial_no_audit CHECK (activity_type <> 'admin_action') NOT VALID;")
+        try:
+            assert s.ask("POST", path, who, {"amount": 10})[0] == 500
+            assert turns(who) == 10 and receipts() == before + 1
+        finally:
+            sql("ALTER TABLE activity_logs DROP CONSTRAINT trial_no_audit;")
+    sql(f"DELETE FROM activity_logs WHERE player_id = '{who}';")
+
+
+def admission(program):
+    who = player(99)
+    with server(program) as s:
+        s.tokens[who] = token(who, seasonId="missing")
+        assert s.ask("POST", "/api/v1/casino/exchange", who, {})[1]["error"]["code"] == "SEASON_STATE_UNAVAILABLE"
+        sql("""INSERT INTO seasons(id, name, status, starts_at, ends_at)
+               VALUES ('trial', 'Trial', 'ended', TIMESTAMP '2026-05-01', TIMESTAMP '2026-06-01');""")
+        try:
+            s.tokens[who] = token(who, seasonId="trial")
+            assert s.ask("POST", "/api/v1/casino/exchange", who, {})[1]["error"]["code"] == "SEASON_ENDED"
+            sql("UPDATE seasons SET status = 'active' WHERE id = 'trial';")
+            for _ in range(30):
+                assert s.ask("POST", "/api/v1/casino/exchange", who, {})[1]["error"]["code"] == "VALIDATION_ERROR"
+            assert s.ask("POST", "/api/v1/casino/exchange", who, {})[1]["code"] == "RATE_LIMITED"
+        finally:
+            sql("DELETE FROM seasons WHERE id = 'trial';")
+
+
+def startup(program):
+    for table, column in [("rattle.receipts", "action"), ("turn_banks", "regen_progress")]:
+        sql(f"ALTER TABLE {table} RENAME COLUMN {column} TO trial_hidden;")
+        try:
+            env = {"DATABASE_URL": DATABASE, "JWT_SECRET": SECRET, "PORT": "0"}
+            run = subprocess.run([program], env=env, capture_output=True, text=True, timeout=10)
+            assert run.returncode == 2 and table in run.stderr, run.stderr
+            assert SECRET not in run.stderr and DATABASE not in run.stderr
+        finally:
+            sql(f"ALTER TABLE {table} RENAME COLUMN trial_hidden TO {column};")
+
+
+def example(name, saves, proxy=None):
+    """An actual board, with test actions that have no public endpoint."""
+    sql("CREATE TABLE rattle.example(id int PRIMARY KEY, n int); INSERT INTO rattle.example VALUES(1, 0);")
+    try:
+        before = receipts()
+        run = subprocess.run(["./bin/exercise", name], env={"DATABASE_URL": proxy.url if proxy else DATABASE},
+                             text=True, capture_output=True, timeout=25)
+        assert run.returncode == 0, (name, run.stderr)
+        lines = run.stdout.splitlines()
+        assert sql("SELECT n FROM rattle.example WHERE id = 1;") == [[str(saves)]], lines
+        assert receipts() - before == saves, lines
+        return lines
+    finally:
+        sql("DROP TABLE rattle.example;")
+
+
+def empty(_program):
+    assert example("empty", 1)[1:] == ["answer 200 empty", "live empty first", "live empty second"]
+    assert example("snapshot", 0)[1:] == ["answer 200 snapshot"]
+    assert example("bad", 0)[1:] == ["error Broken"]
+
+
+def unique(_program):
+    for plan in ("late", "before"):
+        proxy = Proxy()
+        proxy.plan = plan
+        lines = example("saved", 1, proxy)
+        assert proxy.probes == 1 and proxy.plan is None, lines
+        assert len(lines) == (4 if plan == "late" else 5), lines
+        assert lines[-3:] == ["answer 409 saved", "live saved first", "live saved second"], lines
+
+
+def refusal(_program):
+    assert example("undo", 0)[1:] == ["answer 409 undo"]
+    assert example("saved", 1)[1:] == ["answer 409 saved", "live saved first", "live saved second"]
+
+
+def shared(_program):
+    lines = example("pair", 2)
+    assert [line.split()[:2] for line in lines] == [
+        ["run", "alice"], ["answer", "200"], ["live", "alice"], ["live", "alice"],
+        ["run", "bob"], ["answer", "200"], ["live", "bob"], ["live", "bob"]], lines
+    assert lines[2:4] == ["live alice first", "live alice second"] and lines[6:] == ["live bob first", "live bob second"]
+
+
+def roster(_program):
+    holder = Session()
+    sql(f"""INSERT INTO guilds(id, name, tag, leader_id) VALUES ('trial', 'Trial', 'TR', '{player(1)}');
+            INSERT INTO seasons(id, name, starts_at, ends_at) VALUES ('trial', 'Trial', now(), now());""")
+    try:
+        holder.ask("BEGIN; SELECT pg_advisory_xact_lock(88::bigint);")
+        with ThreadPoolExecutor(1) as pool:
+            job = pool.submit(example, "roster", 1)
+            try:
+                waits()
+                for table, key, ids in [
+                    ("seasons", "id", "'trial'"), ("guilds", "id", "'trial'"),
+                    ("players", "id", f"'{player(1)}','{player(2)}'"),
+                    ("turn_banks", "player_id", f"'{player(1)}','{player(2)}'"),
+                ]:
+                    assert not sql(f"SELECT 1 FROM {table} WHERE {key} IN ({ids}) FOR NO KEY UPDATE SKIP LOCKED;"), table
+            finally:
+                holder.ask("ROLLBACK;")
+            assert job.result()[1] == "answer 200 roster"
+    finally:
+        holder.close()
+        sql("DELETE FROM guilds WHERE id = 'trial'; DELETE FROM seasons WHERE id = 'trial';")
+
+
+def repeat(_program):
+    for name, saves, attempts in [("retry", 1, 2), ("exhaust", 0, 3)]:
+        lines = example(name, saves)
+        draws = [line.split()[2:] for line in lines if line.startswith("run ")]
+        assert len(draws) == attempts and len(set(row[0] for row in draws)) == attempts, lines
+        assert all(row[1:] == ["1196435762", "2"] for row in draws), lines
+        assert lines[-1] == ("error Busy" if not saves else "live retry second"), lines
+
+
+def timer(_program):
+    holder = Session()
+    try:
+        holder.ask("BEGIN; SELECT pg_advisory_xact_lock(42::bigint);")
+        assert example("timer", 0) == ["answer 204 "]
+        holder.ask("ROLLBACK;")
+        assert example("timer", 1)[1:] == ["answer 200 timer", "live timer first", "live timer second"]
+    finally:
+        holder.close()
+
+
+TESTS = (health, rules, strangers, alone, lost, killed, gone, outage, limits, circle, mixed, farewell, crash, order, names, rounds,
+         empty, unique, refusal, shared, roster, repeat, timer, grant, admission, startup, probes, input_edges)
 
 
 def main() -> None:

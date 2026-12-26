@@ -1,0 +1,26 @@
+use super::Checked;
+use crate::{Call, Input};
+use crate::check::Fields;
+
+pub fn get_achievements(_call: &Call) -> Checked {
+    Ok(Input::Empty)
+}
+
+pub fn get_title(_call: &Call) -> Checked {
+    Ok(Input::Empty)
+}
+
+pub fn put_title(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let achievement_id = body.at("achievementId").given().map(|it| it.filled().map(|it| it.text().get()));
+    body.end()?;
+    Ok(Input::Title { achievement_id })
+}
+
+pub fn get_unclaimed_count(_call: &Call) -> Checked {
+    Ok(Input::Empty)
+}
+
+pub fn post_id_claim(call: &Call) -> Checked {
+    super::raw_id(call)
+}

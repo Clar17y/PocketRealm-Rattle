@@ -2,22 +2,20 @@
 
 //! The server: one thread for all clients, several workers for the database.
 
-mod json;
-mod token;
+mod entry;
 #[cfg(test)]
 mod tests;
 
-use json::Value;
+use entry::{Admission, Dispatch, Game};
 use onlinebase::{Limits, Source};
-use onlinedoor::{Answer, Door, Method, Request, Ticket};
-use onlineturns::{Read, Spend};
-use onlineworks::{Act, Board, Clock, Done, Failure, Settings, start};
+use onlinedoor::{Answer, Bell, Door, Ticket};
+use onlineworks::{Clock, Done, Failure, Settings, start};
 use std::collections::VecDeque;
 use std::env;
 use std::net::TcpListener;
 use std::process::ExitCode;
 use std::signal::{Signal, Signals};
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -25,15 +23,35 @@ use storageclient::Address;
 
 /// Seconds that everybody gets to finish after the signal to stop.
 const FAREWELL: u64 = 20;
-/// The database counts as gone if it has said nothing for so many seconds.
-const SILENCE: u64 = 3;
+
+// Check the actual columns and the unique arbiter before accepting clients. The comparison
+// harness migrates only the public tables. Provide our private schema there and nowhere else.
+fn schema(source: &Source, fixture: bool) -> Result<(), &'static str> {
+    let mut base = source.connect().map_err(|_| "Cannot connect to PostgreSQL for the schema check.")?;
+    let receipts = "Check rattle.receipts, its action UUID primary key and made column. Apply trial/receipts.sql.";
+    if fixture {
+        base.ask("CREATE SCHEMA IF NOT EXISTS rattle", &[]).map_err(|_| receipts)?;
+        base.ask("CREATE TABLE IF NOT EXISTS rattle.receipts (action uuid PRIMARY KEY DEFAULT gen_random_uuid(), \
+            made timestamptz NOT NULL DEFAULT now())", &[]).map_err(|_| receipts)?;
+    }
+    base.ask("EXPLAIN INSERT INTO rattle.receipts(action) VALUES (gen_random_uuid()) \
+        ON CONFLICT(action) DO NOTHING RETURNING action, made", &[]).map_err(|_| receipts)?;
+    base.ask("SELECT p.id, p.account_id, p.last_active_at, a.id, a.is_premium, a.premium_expires_at, \
+        t.player_id, t.current_turns, t.regen_progress, t.last_regen_at FROM players p, accounts a, turn_banks t LIMIT 0", &[])
+        .map_err(|_| "Missing columns in players, accounts or turn_banks. Apply the original migrations.")?;
+    base.ask("SELECT s.id, s.status, b.id, e.id, r.id, g.id FROM seasons s, boss_encounters b, guild_expeditions e, \
+        roulette_rounds r, guilds g LIMIT 0", &[]).map_err(|_| "Missing season, boss, expedition, roulette or guild columns.")?;
+    base.ask("SELECT id, player_id, activity_type, turns_spent, result, created_at FROM activity_logs LIMIT 0", &[])
+        .map_err(|_| "Missing activity_logs columns. Apply the original migrations.")?;
+    Ok(())
+}
 
 fn setting(name: &str, otherwise: usize) -> Option<usize> { match env::var(name) { Ok(text) => text.parse().ok(), Err(_) => Some(otherwise) } }
 
 fn complain(what: &str) -> ExitCode { eprintln!("{what}"); ExitCode::from(2) }
 
 /// Runs until somebody asks it to stop. With `only` it refuses every database of another name.
-pub fn run(clock: Arc<Clock>, only: Option<&str>) -> ExitCode {
+pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>) -> ExitCode {
     // This has to come before the first thread.
     let Ok(signals) = Signals::new(&[Signal::Interrupt, Signal::Terminate]) else { return complain("The signals to stop can't be caught.") };
     let Some(address) = env::var("DATABASE_URL").ok().and_then(|text| Address::read(&text)) else { return complain("DATABASE_URL has to be the address of the database.") };
@@ -42,6 +60,9 @@ pub fn run(clock: Arc<Clock>, only: Option<&str>) -> ExitCode {
     let (Some(port), Some(workers), Some(places), Some(kept)) = (setting("PORT", 4000), setting("WORKERS", 8), setting("PLACES", 2_048), setting("KEPT_STATEMENTS", 64))
         else { return complain("PORT, WORKERS, PLACES and KEPT_STATEMENTS have to be numbers.") };
     let Some(source) = Source::new(&address, Limits { kept, ..Limits::default() }) else { return complain("The list of authorities is empty or can't be read.") };
+    let fixture = only.is_some() && env::var("REFERENCE_SECONDS").is_ok();
+    if let Err(message) = schema(&source, fixture) { return complain(message); }
+    let trial = address.database == "pocketrealm_parity" && env::var("ONLINE_TRIAL").as_deref() == Ok("1");
     let host = env::var("HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
     let Ok(listener) = u16::try_from(port).map_err(|_| ()).and_then(|port| TcpListener::bind((host.as_str(), port)).map_err(|_| ())) else { return complain("The port isn't free.") };
     let Ok(mut door) = Door::open(listener, onlinedoor::Limits::default()) else { return complain("The door doesn't open.") };
@@ -53,21 +74,49 @@ pub fn run(clock: Arc<Clock>, only: Option<&str>) -> ExitCode {
     let told = stop.clone();
     thread::spawn(move || if signals.wait().is_ok() { told.store(true, Ordering::SeqCst); waker.ring(); });
 
-    let mut game = Game { board: board.clone(), secret: secret.into_bytes(), clock, stopping: false, ids: Ids::new() };
+    let mut game = Game {
+        board: board.clone(), secret: secret.into_bytes(), seed, trial,
+        stopping: only.is_some() && env::var("REFERENCE_DRAINING").as_deref() == Ok("1"),
+        visits: Default::default(), limits: Default::default(),
+    };
+    let _timer = if only.is_none() { Some(board.periodic(clock.clone(), |_board, _now| {})) } else { None };
+    let (resume, ready) = mpsc::channel::<(Ticket, Instant, Admission, u16)>();
     let mut swept = Instant::now();
     let mut end: Option<Instant> = None;
     loop {
-        // An answer can bring the next request of the same client.
         let mut requests = VecDeque::from(door.look(200));
-        while let Some((ticket, request)) = requests.pop_front() {
-            let id = request.id.clone().unwrap_or_else(|| game.ids.next());
-            match game.route(&request) {
-                Route::Say(done, later) => requests.extend(door.reply(ticket, answer(done, id, later))),
-                Route::Do(act) => {
-                    let (bell, own) = (bell.clone(), id.clone());
-                    if board.put(act, move |result| tell(&bell, ticket, result, own)).is_err() { requests.extend(door.reply(ticket, busy(id))); }
+        loop {
+            // A season read resumes at the next guard on this thread. Workers never wait for workers.
+            let (ticket, since, id, route) = if let Ok((ticket, since, admission, status)) = ready.try_recv() {
+                (ticket, since, admission.id.clone(), game.resume(admission, status, clock()))
+            } else if let Some((ticket, request)) = requests.pop_front() {
+                let since = Instant::now();
+                let id = request.id.clone().or_else(|| crypto::random::array::<16>().ok().map(jwt::uuid));
+                let Some(id) = id else {
+                    requests.extend(door.reply(ticket, busy(String::new())));
+                    continue;
+                };
+                let route = game.route(&request, &id, clock());
+                (ticket, since, id, route)
+            } else { break };
+            let route = route.unwrap_or_else(|error| Dispatch::Say(onlineparts::refused(&error, &id)));
+            let (bell, own) = (bell.clone(), id.clone());
+            let answer = match route {
+                Dispatch::Say(done) => answer(done, id, None),
+                Dispatch::Do(act) => {
+                    if board.put_since(since, act, move |result| tell(&bell, ticket, result, own)).is_ok() { continue; }
+                    busy(id)
                 }
-            }
+                Dispatch::Season(season, admission) => {
+                    let resume = resume.clone();
+                    if board.put_since(since, Box::new(season), move |result| {
+                        let _ = resume.send((ticket, since, admission, result.map_or(503, |done| done.status)));
+                        bell.ring();
+                    }).is_ok() { continue; }
+                    busy(id)
+                }
+            };
+            requests.extend(door.reply(ticket, answer));
         }
         if swept.elapsed() >= Duration::from_millis(250) { swept = Instant::now(); board.sweep(); }
         match end {
@@ -85,78 +134,25 @@ pub fn run(clock: Arc<Clock>, only: Option<&str>) -> ExitCode {
     if workers.finished() { ExitCode::SUCCESS } else { ExitCode::from(1) }
 }
 
-fn tell(bell: &onlinedoor::Bell, ticket: Ticket, result: Result<Done, Failure>, id: String) {
-    bell.answer(ticket, match result {
-        Ok(done) => answer(done, id, None),
-        Err(Failure::Busy) => busy(id),
-        Err(Failure::Broken) => answer(error(500, "Internal server error", "INTERNAL_ERROR"), id, None),
-        // The player has to look before trying again.
-        Err(Failure::Unknown) => answer(error(500, "The result is unknown", "RESULT_UNKNOWN"), id, None),
-    });
-}
-
-// An error is written without its end, because only this place knows the number of the request.
-fn error(status: u16, message: &str, code: &str) -> Done { Done { status, body: format!("{{\"error\":{{\"message\":\"{message}\",\"code\":\"{code}\"") } }
-
-fn answer(done: Done, id: String, later: Option<u32>) -> Answer {
-    let body = if done.body.starts_with("{\"error\":") { format!("{},\"requestId\":\"{id}\"}}}}", done.body) } else { done.body };
-    Answer { status: done.status, id, later, body }
-}
-
-fn busy(id: String) -> Answer { answer(error(503, "The server is busy", "BUSY"), id, Some(1)) }
-
-enum Route { Say(Done, Option<u32>), Do(Box<dyn Act + Send>) }
-
-struct Game { board: Arc<Board>, secret: Vec<u8>, clock: Arc<Clock>, stopping: bool, ids: Ids }
-
-impl Game {
-    fn route(&self, request: &Request) -> Route {
-        let say = |status, body: &str| Route::Say(Done { status, body: body.to_string() }, None);
-        match (request.method, request.path.as_str()) {
-            (Method::Get | Method::Head, "/health/live") => say(200, "{\"status\":\"ok\"}"),
-            (Method::Get | Method::Head, "/health/ready") => {
-                if self.stopping { return say(503, "{\"status\":\"shutting_down\"}"); }
-                let well = self.board.connected() > 0 && self.board.beat().is_some_and(|beat| beat < Duration::from_secs(SILENCE));
-                if well { say(200, "{\"status\":\"ok\"}") } else { say(503, "{\"status\":\"error\"}") }
-            }
-            (Method::Get, "/api/v1/turns") => match self.player(request) {
-                Ok(player) => Route::Do(Box::new(Read::new(&player))),
-                Err(done) => Route::Say(done, None),
-            },
-            // Not a route of the original. Each of its actions spends turns like this.
-            (Method::Post, "/api/v1/turns/spend") => match self.player(request) {
-                Ok(player) => match json::object(&request.body).filter(|_| request.json).as_ref().and_then(|body| json::find(body, "amount")) {
-                    Some(Value::Number(amount)) if amount.fract() == 0.0 && *amount >= 0.0 && *amount <= 1e9 => Route::Do(Box::new(Spend::new(&player, *amount as u32))),
-                    _ => Route::Say(error(400, "amount: Invalid input", "VALIDATION_ERROR"), None),
-                },
-                Err(done) => Route::Say(done, None),
-            },
-            _ => Route::Say(error(404, "Not found", "NOT_FOUND"), None),
+fn tell(bell: &Bell, ticket: Ticket, result: Result<Done, Failure>, id: String) {
+    match result {
+        Ok(done) => done.deliver(|answer_| bell.answer(ticket, answer(answer_, id, None)), |_| {}),
+        Err(Failure::Busy) => bell.answer(ticket, busy(id)),
+        Err(error) => {
+            let why = match error {
+                Failure::Unknown => api::refusal(500, "RESULT_UNKNOWN", "The result is unknown"),
+                _ => entry::internal(),
+            };
+            bell.answer(ticket, answer(onlineparts::refused(&why, &id), id, None));
         }
     }
-
-    // Whose request it is.
-    fn player(&self, request: &Request) -> Result<String, Done> {
-        let Some(text) = &request.token else { return Err(error(401, "Missing or invalid authorization header", "UNAUTHORIZED")) };
-        token::player(text, &self.secret, (self.clock)() / 1_000).ok_or_else(|| error(401, "Invalid or expired token", "INVALID_TOKEN"))
-    }
 }
 
-/// Numbers for requests that came without one. They only have to differ.
-struct Ids { state: u64 }
+fn answer(done: Done, id: String, later: Option<u32>) -> Answer {
+    Answer { status: done.status, id, later, body: done.body }
+}
 
-impl Ids {
-    fn new() -> Self { Self { state: u64::from_le_bytes(crypto::random::array::<8>().unwrap_or([1; 8])) } }
-
-    fn step(&mut self) -> u64 {
-        self.state = self.state.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let z = (self.state ^ (self.state >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        let z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^ (z >> 31)
-    }
-
-    fn next(&mut self) -> String {
-        let (a, b) = (self.step(), self.step());
-        format!("{:08x}-{:04x}-4{:03x}-{:04x}-{:012x}", a >> 32, (a >> 16) & 0xffff, a & 0xfff, 0x8000 | (b >> 48) & 0x3fff, b & 0xffff_ffff_ffff)
-    }
+fn busy(id: String) -> Answer {
+    let error = api::refusal(503, "BUSY", "The server is busy");
+    answer(onlineparts::refused(&error, &id), id, Some(1))
 }

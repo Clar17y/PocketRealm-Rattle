@@ -1,0 +1,245 @@
+use super::Checked;
+use crate::{Call, Input};
+use crate::check::Fields;
+
+const ALL_SKILLS: &[&str] = &[
+    "melee", "ranged", "magic", "mining", "foraging", "woodcutting", "refining", "tanning", "weaving",
+    "weaponsmithing", "armorsmithing", "leatherworking", "tailoring", "alchemy", "jewelcrafting",
+];
+
+pub fn get_analytics_balance(call: &Call) -> Checked {
+    let mut query = Fields::new(&call.query);
+    let period = query.at("period").given().map(|it| it.one_of(&["1h", "24h", "7d", "30d"])).unwrap_or(String::from("7d"));
+    query.end()?;
+    Ok(Input::Period { period })
+}
+
+pub fn get_analytics_latency(call: &Call) -> Checked {
+    let mut query = Fields::new(&call.query);
+    let period = query.at("period").given().map(|it| it.one_of(&["1h", "6h", "24h", "7d", "30d"])).unwrap_or(String::from("1h"));
+    let action = query.at("action").given().map(|it| it.text().most(64).get());
+    query.end()?;
+    Ok(Input::Latency { period, action })
+}
+
+pub fn get_analytics_latency_actions(call: &Call) -> Checked {
+    let mut query = Fields::new(&call.query);
+    let period = query.at("period").given().map(|it| it.one_of(&["1h", "6h", "24h", "7d", "30d"])).unwrap_or(String::from("1h"));
+    query.end()?;
+    Ok(Input::Period { period })
+}
+
+pub fn post_boss_spawn(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let mob_template_id = body.at("mobTemplateId").text().uuid().get();
+    let zone_id = body.at("zoneId").text().uuid().get();
+    body.end()?;
+    Ok(Input::SpawnBoss { mob_template_id, zone_id })
+}
+
+pub fn post_encounter_spawn(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let mob_family_id = body.at("mobFamilyId").text().uuid().get();
+    let zone_id = body.at("zoneId").text().uuid().get();
+    let size = body.at("size").one_of(&["small", "medium", "large"]);
+    body.end()?;
+    Ok(Input::SpawnEncounter { mob_family_id, zone_id, size })
+}
+
+pub fn get_events_active(_call: &Call) -> Checked {
+    Ok(Input::Empty)
+}
+
+pub fn post_events_spawn(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let template_index = body.at("templateIndex").whole().least(0).get();
+    let zone_id = body.at("zoneId").text().uuid().get();
+    let duration_hours = body.at("durationHours").given().map(|it| it.decimal().minimum(0.1).most(168).get()).unwrap_or(2.0);
+    let target = body.at("target").given().map(|it| it.text().least(1).get());
+    body.end()?;
+    // The shared WORLD_EVENT_TEMPLATES has 68 entries.
+    if template_index >= 68.0 {
+        return Err(crate::direct("INVALID_TEMPLATE", "Invalid template index"));
+    }
+    Ok(Input::SpawnEvent { template_index, zone_id, duration_hours, target })
+}
+
+pub fn get_events_templates(_call: &Call) -> Checked {
+    Ok(Input::Empty)
+}
+
+pub fn post_events_id_cancel(call: &Call) -> Checked {
+    super::raw_id(call)
+}
+
+pub fn post_expedition_fill(_call: &Call) -> Checked {
+    Ok(Input::Empty)
+}
+
+pub fn post_expedition_reset_cooldowns(_call: &Call) -> Checked {
+    Ok(Input::Empty)
+}
+
+pub fn post_guild_treasury(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let amount = body.at("amount").whole().least(1).most(10000000).get();
+    body.end()?;
+    Ok(Input::Amount { amount })
+}
+
+pub fn post_items_grant(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let template_id = body.at("templateId").text().least(1).get();
+    let rarity = body.at("rarity").given()
+        .map(|it| it.one_of(&["common", "uncommon", "rare", "epic", "legendary"])).unwrap_or(String::from("common"));
+    let quantity = body.at("quantity").given().map(|it| it.whole().least(1).most(1000).get()).unwrap_or(1.0);
+    body.end()?;
+    Ok(Input::GrantItem { template_id, rarity, quantity })
+}
+
+pub fn get_items_templates(call: &Call) -> Checked {
+    let search = super::string(&call.query, "search");
+    let kind = super::string(&call.query, "type");
+    Ok(Input::ItemFilter { search, kind })
+}
+
+pub fn get_mob_families(call: &Call) -> Checked {
+    zone_filter(call)
+}
+
+fn zone_filter(call: &Call) -> Checked {
+    let zone_id = super::string(&call.query, "zoneId");
+    Ok(Input::ZoneFilter { zone_id })
+}
+
+pub fn get_mobs(_call: &Call) -> Checked {
+    Ok(Input::Empty)
+}
+
+pub fn post_player_attributes(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let attribute_points = body.at("attributePoints").given().map(|it| it.whole().least(0).get());
+    let attributes = body.at("attributes").given().map(|it| it.record(super::ATTRIBUTES, |it| it.whole().least(0).get()));
+    body.end()?;
+    Ok(Input::Attributes { attribute_points, attributes })
+}
+
+pub fn post_player_level(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let level = body.at("level").whole().least(1).most(100).get();
+    body.end()?;
+    Ok(Input::Level { level })
+}
+
+pub fn post_player_xp(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let amount = body.at("amount").whole().least(1).get();
+    body.end()?;
+    Ok(Input::Amount { amount })
+}
+
+pub fn post_premium_grant(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let player_id = body.at("playerId").text().least(1).get();
+    let days = body.at("days").whole().least(1).most(3650).get();
+    let reason = body.at("reason").given().map(|it| it.text().trim().least(1).most(500).get());
+    body.end()?;
+    Ok(Input::Premium { player_id, days, reason })
+}
+
+pub fn get_resource_nodes(call: &Call) -> Checked {
+    zone_filter(call)
+}
+
+pub fn post_resource_nodes_spawn(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let resource_node_id = body.at("resourceNodeId").text().uuid().get();
+    let capacity = body.at("capacity").given().map(|it| it.whole().least(1).most(10000).get());
+    body.end()?;
+    Ok(Input::SpawnNode { resource_node_id, capacity })
+}
+
+pub fn get_scheduler_status(_call: &Call) -> Checked {
+    Ok(Input::Empty)
+}
+
+pub fn get_seasons(_call: &Call) -> Checked {
+    Ok(Input::Empty)
+}
+
+pub fn post_seasons(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let name = body.at("name").text().least(1).most(64).get();
+    let starts_at = body.at("startsAt").text().date_time().get();
+    let ends_at = body.at("endsAt").text().date_time().get();
+    let constant_overrides = body.at("constantOverrides").given()
+        .map(|it| it.record(&[], |it| it.record(&[], |v| v.decimal().get())));
+    let features = body.at("features").given().map(|it| it.list(0, usize::MAX, |item| item.text().get()));
+    body.end()?;
+    Ok(Input::Season { name, starts_at, ends_at, constant_overrides, features })
+}
+
+pub fn post_seasons_id_activate(call: &Call) -> Checked {
+    super::raw_id(call)
+}
+
+pub fn post_seasons_id_bootstrap(call: &Call) -> Checked {
+    super::raw_id(call)
+}
+
+pub fn post_seasons_id_end(call: &Call) -> Checked {
+    super::raw_id(call)
+}
+
+pub fn post_seasons_id_evaluate_rewards(call: &Call) -> Checked {
+    super::raw_id(call)
+}
+
+pub fn post_seasons_id_merge(call: &Call) -> Checked {
+    super::raw_id(call)
+}
+
+pub fn post_set_skill_level(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let skill_type = body.at("skillType").one_of(ALL_SKILLS);
+    let level = body.at("level").whole().least(1).most(100).get();
+    body.end()?;
+    Ok(Input::Skill { skill_type, level })
+}
+
+pub fn post_set_skill_levels(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let skill_types = body.at("skillTypes").list(1, usize::MAX, |item| item.one_of(ALL_SKILLS));
+    let level = body.at("level").whole().least(1).most(100).get();
+    body.end()?;
+    Ok(Input::Skills { skill_types, level })
+}
+
+pub fn post_tokens_grant(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let amount = body.at("amount").whole().least(1).most(100000).get();
+    body.end()?;
+    Ok(Input::Amount { amount })
+}
+
+pub fn post_turns_grant(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let amount = body.at("amount").whole().least(1).most(1000000).get();
+    body.end()?;
+    Ok(Input::Amount { amount })
+}
+
+pub fn get_zones(_call: &Call) -> Checked {
+    Ok(Input::Empty)
+}
+
+pub fn post_zones_discover_all(_call: &Call) -> Checked {
+    Ok(Input::Empty)
+}
+
+pub fn post_zones_teleport(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let zone_id = body.at("zoneId").text().uuid().get();
+    body.end()?;
+    Ok(Input::Zone { zone_id })
+}

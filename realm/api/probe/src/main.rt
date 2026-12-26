@@ -31,11 +31,21 @@ fn decoded(raw: &str) -> Option<String> {
 
 fn query(raw: &str) -> Option<Json> {
     let pairs = raw.split('&').filter(|pair| !pair.is_empty());
-    let members = pairs.map(|pair| {
+    let mut members: Vec<(String, Json)> = Vec::new();
+    for pair in pairs {
         let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
-        Some((decoded(name)?, Json::from(decoded(value)?)))
-    });
-    Some(Json::Object(members.collect::<Option<Vec<_>>>()?))
+        let name = decoded(name)?;
+        let value = Json::from(decoded(value)?);
+        if let Some((_, found)) = members.iter_mut().find(|(key, _)| key == &name) {
+            match found {
+                Json::List(items) => items.push(value),
+                other => *other = Json::List(vec![other.clone(), value]),
+            }
+        } else {
+            members.push((name, value));
+        }
+    }
+    Some(Json::Object(members))
 }
 
 fn answer(line: &str) -> Option<String> {
@@ -61,7 +71,7 @@ fn answer(line: &str) -> Option<String> {
     let body = if body == "-" { Json::Object(vec![]) } else { json::read(&bytes(body)?)? };
     let call = Call { sender, address, query: query(raw)?, body };
     Some(match check(route, &call) {
-        Ok(()) => format!("RULES\t{}", route.path),
+        Ok(_) => format!("RULES\t{}", route.path),
         Err(refusal) => {
             let mut out = Vec::new();
             json::push_value(&mut out, &refusal.body(request_id));

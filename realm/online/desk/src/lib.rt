@@ -6,8 +6,8 @@ mod tests;
 
 ghost { from native.List use get_elem? as at, length };
 
-/// How often an action is tried again.
-const MOST: u32 = 3;
+/// Maximum retries after the first attempt.
+const MOST: u32 = 2;
 
 /// Where an action is.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -15,7 +15,7 @@ pub enum Step {
     /// Anywhere before the COMMIT.
     Body,
     Commit,
-    /// Somebody looks for its receipt, after the rows of the old transaction are free.
+    /// Somebody looks for its receipt, through the unique index.
     Receipt,
 }
 
@@ -54,7 +54,7 @@ pub enum Next {
 
 #[total]
 fn again(tries: u32) -> Next
-    ensures ends { result ≡ types.Next.Again → tries < 3 }
+    ensures ends { result ≡ types.Next.Again → tries < 2 }
     ensures only { (result ≡ types.Next.Again) ⊎ (result ≡ types.Next.Busy) }
 {
     if tries < MOST { Next::Again } else { Next::Busy }
@@ -76,7 +76,7 @@ pub fn after(step: Step, reply: Reply, tries: u32) -> Next
                 ⊎ (step ≡ types.Step.Receipt) × (reply ≡ types.Reply.Missing)
     }
     ensures unknown { result ≡ types.Next.Ask → ¬ (step ≡ types.Step.Body) }
-    ensures ends { result ≡ types.Next.Again → tries < 3 }
+    ensures ends { result ≡ types.Next.Again → tries < 2 }
 {
     match step {
         Step::Body => match reply {

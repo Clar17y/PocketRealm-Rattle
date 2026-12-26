@@ -1,0 +1,60 @@
+use super::Checked;
+use crate::{Call, Input};
+use crate::check::Fields;
+
+pub fn post_challenge(call: &Call) -> Checked {
+    super::target(call)
+}
+
+pub fn get_history(call: &Call) -> Checked {
+    super::pagination(call)
+}
+
+pub fn get_history_match_id(call: &Call) -> Checked {
+    let mut address = Fields::new(&call.address);
+    let match_id = address.at("matchId").text().uuid().get();
+    address.end()?;
+    Ok(Input::Match { match_id })
+}
+
+pub fn get_ladder(_call: &Call) -> Checked {
+    Ok(Input::Empty)
+}
+
+pub fn get_notifications(_call: &Call) -> Checked {
+    Ok(Input::Empty)
+}
+
+pub fn get_notifications_count(_call: &Call) -> Checked {
+    Ok(Input::Empty)
+}
+
+pub fn post_notifications_read(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let match_ids = body.at("matchIds").given().map(|it| it.list(0, usize::MAX, |item| item.text().uuid().get()));
+    body.end()?;
+    Ok(Input::Matches { match_ids })
+}
+
+pub fn get_notifications_scouts(_call: &Call) -> Checked {
+    Ok(Input::Empty)
+}
+
+pub fn get_notifications_scouts_count(_call: &Call) -> Checked {
+    Ok(Input::Empty)
+}
+
+pub fn post_notifications_scouts_read(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let ids = body.at("ids").given().map(|it| it.list(0, usize::MAX, |item| item.text().uuid().get()));
+    body.end()?;
+    Ok(Input::Scouts { ids })
+}
+
+pub fn get_rating(_call: &Call) -> Checked {
+    Ok(Input::Empty)
+}
+
+pub fn post_scout(call: &Call) -> Checked {
+    super::target(call)
+}

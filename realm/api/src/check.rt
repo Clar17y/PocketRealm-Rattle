@@ -5,7 +5,6 @@
 //! A wrong field doesn't stop the check, because the original names them all. It then has a harmless value, and
 //! `Fields::end` refuses the request.
 
-use core::num::casts::FloatCast;
 use json::Json;
 
 use crate::text::{is_date_time, is_email, is_url, is_uuid, trimmed};
@@ -34,6 +33,39 @@ fn wrong_type(expected: &str, value: Option<&Json>) -> String {
         Some(Json::Object(_)) => "object",
     };
     format!("Expected {expected}, received {kind}")
+}
+
+/// JavaScript enumerates array indices first. Duplicate keys keep the first position but the last value.
+fn members_in_order(members: &[(String, Json)]) -> Vec<(usize, &String, &Json)> {
+    let mut entries: Vec<_> = members.iter().enumerate().map(|(i, (k, v))| (i, k, v)).collect();
+    entries.sort_by(|a, b| a.1.cmp(b.1));
+    let mut unique: Vec<(usize, &String, &Json)> = Vec::new();
+    for (i, key, value) in entries {
+        if let Some(last) = unique.last_mut() {
+            if last.1 == key {
+                last.2 = value;
+                continue;
+            }
+        }
+        unique.push((i, key, value));
+    }
+    unique.sort_by_key(|(i, key, _)| (index_of(key), *i));
+    unique
+}
+
+fn index_of(key: &str) -> u32 {
+    if (key.len() > 1 && key.starts_with('0')) || !key.bytes().all(|b| b.is_ascii_digit()) {
+        return u32::MAX;
+    }
+    key.parse().unwrap_or(u32::MAX)
+}
+
+/// A failed limit leaves a value for refinements. A failed type check does not.
+#[total]
+fn refinement(broken: bool, failed: bool) -> bool
+    ensures exact { result ≡ specs.refinement broken failed }
+{
+    !broken && failed
 }
 
 impl<'a> Fields<'a> {
@@ -72,7 +104,7 @@ impl<'a> Fields<'a> {
 
     /// A rule about several fields. An empty name stands for the whole object.
     pub fn refuse_if(&mut self, is_wrong: bool, name: &str, problem: &str) {
-        if is_wrong && !self.is_broken {
+        if refinement(self.is_broken, is_wrong) {
             self.note(name, problem);
         }
     }
@@ -83,9 +115,9 @@ impl<'a> Fields<'a> {
             return;
         };
         let mut unknown: Vec<String> = Vec::new();
-        for (name, _) in members {
+        for (_, name, _) in members_in_order(members) {
             let quoted = format!("'{name}'");
-            if !self.asked.iter().any(|asked| *asked == name.as_str()) && !unknown.contains(&quoted) {
+            if !self.asked.iter().any(|asked| *asked == name.as_str()) {
                 unknown.push(quoted);
             }
         }
@@ -171,7 +203,16 @@ impl<'c, 'a> Field<'c, 'a> {
                 None
             }
         };
-        let mut number = Number { place, value };
+        Number { place, value }
+    }
+
+    pub fn decimal(self) -> Number<'c, 'a> {
+        let value = self.value;
+        self.number(value)
+    }
+
+    fn integer(self, value: Option<&Json>) -> Number<'c, 'a> {
+        let mut number = self.number(value);
         number.check(|value| value.is_finite() && value.trunc() == value, "Expected integer, received float");
         number
     }
@@ -179,33 +220,77 @@ impl<'c, 'a> Field<'c, 'a> {
     /// `z.number().int()`
     pub fn whole(self) -> Number<'c, 'a> {
         let value = self.value;
-        self.number(value)
+        self.integer(value)
     }
 
-    /// `z.coerce.number().int()`, for a query, whose values are all texts.
-    pub fn whole_from_text(self) -> Number<'c, 'a> {
+    /// Zod applies JavaScript Number before validating the integer.
+    pub fn coerced(self) -> Number<'c, 'a> {
         let value = match self.value {
-            Some(Json::Text(text)) => number_of(text),
+            Some(Json::Null) => 0.0,
+            Some(Json::Flag(true)) => 1.0,
+            Some(Json::Flag(false)) => 0.0,
             Some(Json::Number(number)) => *number,
+            Some(Json::Text(text)) => number_of(text),
+            Some(Json::List(list)) => list_number(list),
             _ => f64::NAN,
         };
-        self.number(Some(&Json::Number(value)))
+        self.integer(Some(&Json::Number(value)))
     }
 
-    /// The place of the text in this list.
-    pub fn one_of(self, names: &[&str]) -> usize {
+    /// Keep the accepted spelling, so the caller needs no copy of the enum table.
+    pub fn one_of(self, names: &[&str]) -> String {
         let mut place = self;
-        let listed: Vec<String> = names.iter().map(|name| format!("'{name}'")).collect();
-        let listed = listed.join(" | ");
         let problem = match place.value {
-            Some(Json::Text(text)) => match names.iter().position(|name| *name == text.as_str()) {
-                Some(i) => return i,
-                None => format!("Invalid enum value. Expected {listed}, received '{text}'"),
-            },
-            other => wrong_type(&listed, other),
+            Some(Json::Text(text)) if names.contains(&text.as_str()) => return text.clone(),
+            Some(Json::Text(text)) => bad_choice(names, text),
+            other => wrong_type(&choices(names), other),
         };
         place.break_off(&problem);
-        0
+        String::new()
+    }
+
+    pub fn attribute(self, names: &[&str]) -> String {
+        let mut place = self;
+        if let Some(Json::Text(text)) = place.value {
+            if names.contains(&text.as_str()) {
+                return text.clone();
+            }
+        }
+        place.break_off("Invalid attribute type");
+        String::new()
+    }
+
+    /// uuid().or(string().min(1)) keeps the first dirty branch when both fail.
+    pub fn player_id(self) -> String {
+        let mut place = self;
+        match place.value {
+            Some(Json::Text(text)) if !text.is_empty() => return text.clone(),
+            Some(Json::Text(_)) => place.note("Invalid uuid"),
+            _ => place.break_off("Invalid input"),
+        }
+        String::new()
+    }
+
+    /// A record checks each key before its value. An empty choice list allows every key.
+    pub fn record<T: Drop>(self, names: &[&str], read: impl FnMut(Field<'_, 'a>) -> T + Drop) -> Vec<(String, T)> {
+        let (mut place, mut read) = (self, read);
+        let mut values = Vec::new();
+        let Some(Json::Object(members)) = place.value else {
+            place.break_off(&wrong_type("object", place.value));
+            return values;
+        };
+        for (_, name, item) in members_in_order(members) {
+            let path = format!("{}.{name}", place.path);
+            if !names.is_empty() && !names.contains(&name.as_str()) {
+                place.fields.problems.push(format!("{path}: {}", bad_choice(names, name)));
+                place.fields.is_broken = true;
+            }
+            let value = read(Field { fields: &mut *place.fields, value: Some(item), path, is_silent: false });
+            if name.as_str() != "__proto__" {
+                values.push((name.clone(), value));
+            }
+        }
+        values
     }
 
     pub fn list<T>(self, least: usize, most: usize, read: impl FnMut(Field<'_, 'a>) -> T + Drop) -> Vec<T> {
@@ -247,8 +332,8 @@ impl<'c, 'a> Field<'c, 'a> {
 }
 
 /// A text of the original counts its length in UTF-16.
-fn units(text: &str) -> usize {
-    text.chars().map(|letter| letter.len_utf16()).sum()
+pub(crate) fn units(text: &str) -> usize {
+    text.chars().fold(0usize, |n, letter| n.saturating_add(letter.len_utf16()))
 }
 
 #[derive(Drop)]
@@ -280,6 +365,22 @@ impl<'c, 'a> Text<'c, 'a> {
         let mut text = self;
         text.value = text.value.map(|value| String::from(trimmed(&value)));
         text
+    }
+
+    pub fn lower(self) -> Text<'c, 'a> {
+        let mut text = self;
+        text.value = text.value.map(|value| value.to_lowercase());
+        text
+    }
+
+    pub fn issue(&mut self, problem: &str) {
+        if self.value.is_some() {
+            self.place.note(problem);
+        }
+    }
+
+    pub fn value(&self) -> &str {
+        self.value.as_deref().unwrap_or("")
     }
 
     pub fn uuid(self) -> Text<'c, 'a> {
@@ -316,6 +417,12 @@ impl<'c, 'a> Number<'c, 'a> {
         }
     }
 
+    pub fn minimum(self, limit: f64) -> Number<'c, 'a> {
+        let mut number = self;
+        number.check(|value| value >= limit, &format!("Number must be greater than or equal to {limit}"));
+        number
+    }
+
     pub fn least(self, limit: i32) -> Number<'c, 'a> {
         let mut number = self;
         number.check(|value| value >= limit as f64, &format!("Number must be greater than or equal to {limit}"));
@@ -341,17 +448,57 @@ impl<'c, 'a> Number<'c, 'a> {
         number
     }
 
-    /// A number beyond the limits of this type becomes the nearest one in it.
-    pub fn get(self) -> i64 {
-        self.value.unwrap_or(0.0).cast()
+    pub fn get(self) -> f64 {
+        self.value.unwrap_or(0.0)
     }
 }
 
-/// `Number(text)` for decimal numbers. JavaScript also reads `0x10` and `Infinity`, which no page of the website sends.
+fn choices(names: &[&str]) -> String {
+    let quoted: Vec<String> = names.iter().map(|name| format!("'{name}'")).collect();
+    quoted.join(" | ")
+}
+
+fn bad_choice(names: &[&str], value: &str) -> String {
+    format!("Invalid enum value. Expected {}, received '{value}'", choices(names))
+}
+
+/// An array converts via its comma-joined string. Only singletons and empty arrays can produce numbers.
+fn list_number(list: &[Json]) -> f64 {
+    let mut items = list;
+    loop {
+        match items {
+            [] | [Json::Null] => return 0.0,
+            [Json::List(inner)] => items = inner,
+            [Json::Number(number)] => return *number,
+            [Json::Text(text)] => return number_of(text),
+            _ => return f64::NAN,
+        }
+    }
+}
+
 fn number_of(text: &str) -> f64 {
     let text = trimmed(text);
-    if text.is_empty() {
-        return 0.0;
+    match text {
+        "" => return 0.0,
+        "Infinity" | "+Infinity" => return f64::INFINITY,
+        "-Infinity" => return f64::NEG_INFINITY,
+        _ => {}
+    }
+    let radix = match text.get(..2) {
+        Some("0x" | "0X") => 16,
+        Some("0o" | "0O") => 8,
+        Some("0b" | "0B") => 2,
+        _ => 0,
+    };
+    if radix != 0 {
+        let mut number = 0.0;
+        let mut any = false;
+        for letter in text.chars().skip(2) {
+            let Some(digit) = letter.to_digit(radix) else { return f64::NAN; };
+            number = number * radix as f64 + digit as f64;
+            any = true;
+        }
+        return if any { number } else { f64::NAN };
     }
     if text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'.' | b'+' | b'-' | b'e' | b'E')) {
         text.parse().unwrap_or(f64::NAN)

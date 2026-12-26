@@ -9,14 +9,17 @@ import {gunzipSync} from 'node:zlib';
 
 const [probe, folder] = process.argv.slice(2);
 const table = new Map();
+const heads = new Set();
 for (const [, method, path, guards, head] of readFileSync(new URL('../api/src/routes.rt', import.meta.url), 'utf8')
-  .matchAll(/^ {4}row\((\w+), "([^"]+)", &\[(.*)\], heads::(\w+)\),$/gm)) {
-  table.set(`${method.toUpperCase()} ${path}`, {guards: guards.replace(/Limit\(\w+\)/g, '').match(/\w+/g) ?? [], isDescribed: head !== 'nothing'});
+  .matchAll(/^ {4}row\((\w+), "([^"]+)", &\[(.*)\], heads::(\w+::\w+)\),$/gm)) {
+  heads.add(head);
+  table.set(`${method.toUpperCase()} ${path}`, guards.replace(/Limit\(\w+\)/g, '').match(/\w+/g) ?? []);
 }
+assert.equal(heads.size, table.size);
 const known = JSON.parse(readFileSync(join(folder, 'routes.json')));
 const names = {authenticate: 'SignedIn', requireActiveSeason: 'Season', requireAdmin: 'Admin'};
 assert.deepEqual([...table.keys()].sort(), [...known.included].sort());
-for (const [route, guards] of Object.entries(known.guards)) assert.deepEqual(table.get(route).guards, guards.map(name => names[name]), route);
+for (const [route, guards] of Object.entries(known.guards)) assert.deepEqual(table.get(route), guards.map(name => names[name]), route);
 
 function* cases(value) {
   if (Array.isArray(value)) for (const item of value) yield* cases(item);
@@ -28,8 +31,12 @@ function* cases(value) {
 
 // The fixtures give user d the role of an administrator.
 const senders = {invalid: 'unknown', expired: 'unknown', d: 'admin', retired: 'admin'};
-const count = {requests: 0, compared: 0, rules: 0, needsState: 0, fieldsNotDescribed: 0, unreadable: 0};
+const count = {requests: 0, compared: 0, rules: 0, needsState: 0, unreadable: 0};
 const lines = [], answers = [];
+const fieldErrors = new Set([
+  'VALIDATION_ERROR', 'UNKNOWN_NPC', 'INVALID_QUERY', 'INVALID_CATEGORY', 'BOSS_SIGNUP_FAILED',
+  'WEAK_PASSWORD', 'INVALID_NAME', 'INVALID_TAG', 'INVALID_PROJECT', 'INVALID_UPGRADE', 'INVALID_EXCHANGE',
+]);
 for (const file of readdirSync(folder).filter(name => name.endsWith('.json.gz')).sort()) {
   for (const {name, requests, responses} of cases(JSON.parse(gunzipSync(readFileSync(join(folder, file)))))) {
     requests.forEach((request, i) => {
@@ -45,7 +52,13 @@ for (const file of readdirSync(folder).filter(name => name.endsWith('.json.gz'))
       const error = response.json?.error ?? {};
       if (error.code === 'INTERNAL_ERROR' && (request.raw !== undefined || headers.origin)) return void count.unreadable++;
       if (['SEASON_ENDED', 'SEASON_STATE_UNAVAILABLE', 'RATE_LIMITED'].includes(response.json?.code ?? error.code)) return void count.needsState++;
-      const isEarly = error.code === 'VALIDATION_ERROR' || error.code === 'UNAUTHORIZED'
+      const path = request.url.split('?')[0];
+      const byFields = fieldErrors.has(error.code)
+        || (error.code === 'INVALID_TEMPLATE' && path === '/api/v1/admin/events/spawn')
+        || (error.code === 'INVALID_ITEM' && path === '/api/v1/expedition/shop/purchase')
+        || (error.code === 'INVALID_TIER' && path.endsWith('/upgrades/activate'))
+        || (error.code === 'INVALID_TURNS' && path === '/api/v1/exploration/estimate');
+      const isEarly = byFields || error.code === 'UNAUTHORIZED'
         || error.message === 'Invalid or expired token' || error.message === 'Admin access required';
       lines.push([request.method, request.url, sender, body === undefined ? '-' : Buffer.from(body).toString('hex'), id].join('\t'));
       answers.push({name: `${file.split('.')[0]}/${name}`, error, isRoute: response.json !== undefined || response.status !== 404,
@@ -61,18 +74,15 @@ assert.equal(got.length, lines.length);
 const wrong = [], codes = {};
 got.forEach((line, i) => {
   const {name, error, early, isRoute} = answers[i];
-  const [method] = lines[i].split('\t');
   const path = line.startsWith('RULES\t') ? line.slice(6) : null;
   if (early === null) {
-    if (path === null && !(line === 'NO ROUTE' && !isRoute)) wrong.push([name, lines[i], line, 'the rules']);
+    if (path === null && !(line === 'NO ROUTE' && !isRoute)) wrong.push([name, 'unexpected refusal or missing route']);
     else count.rules++;
   } else if (line === early) {
     count.compared++;
     codes[error.code] = (codes[error.code] ?? 0) + 1;
-  } else if (error.code === 'VALIDATION_ERROR' && path && !table.get(`${method} ${path}`).isDescribed) count.fieldsNotDescribed++;
-  else wrong.push([name, lines[i], line, early]);
+  } else wrong.push([name, error.code, 'status or JSON differs']);
 });
 for (const each of wrong.slice(0, 20)) console.error(each.join('\n  '));
-const described = [...table.values()].filter(route => route.isDescribed).length;
-console.log(JSON.stringify({node: process.version, routes: table.size, described, ...count, codes, different: wrong.length}));
+console.log(JSON.stringify({node: process.version, routes: table.size, ...count, codes, different: wrong.length}));
 if (wrong.length) process.exit(1);

@@ -1,0 +1,19 @@
+use super::Checked;
+use crate::{Call, Input};
+use crate::check::Fields;
+
+pub fn get_shop(_call: &Call) -> Checked {
+    Ok(Input::Empty)
+}
+
+pub fn post_purchase_item_id(call: &Call) -> Checked {
+    let mut address = Fields::new(&call.address);
+    let item_id = address.at("itemId").text().uuid().get();
+    address.end()?;
+    let mut body = Fields::new(&call.body);
+    let target_zone_id = body.at("targetZoneId").given().map(|it| it.text().uuid().get());
+    let target_mob_template_id = body.at("targetMobTemplateId").given().map(|it| it.text().uuid().get());
+    let target_contract_id = body.at("targetContractId").given().map(|it| it.text().uuid().get());
+    body.end()?;
+    Ok(Input::Purchase { item_id, target_zone_id, target_mob_template_id, target_contract_id })
+}

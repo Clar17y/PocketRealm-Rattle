@@ -1,0 +1,14 @@
+use super::Checked;
+use crate::{Call, Input};
+
+pub fn get_active(_call: &Call) -> Checked {
+    Ok(Input::Empty)
+}
+
+pub fn get_archives(_call: &Call) -> Checked {
+    Ok(Input::Empty)
+}
+
+pub fn get_id_hall_of_fame(call: &Call) -> Checked {
+    super::raw_id(call)
+}
