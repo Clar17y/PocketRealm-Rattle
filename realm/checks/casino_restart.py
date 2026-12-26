@@ -16,7 +16,7 @@ from unittest.mock import patch as replaced
 
 import friend_restart as party
 import rotations_restart as rotations
-from boss_saves import scheduled
+from boss_saves import fought, news as boss_news, scheduled
 from build_restart import player, split_outer
 from chat_records import announcements
 from compare import canonical, instance, request
@@ -613,12 +613,17 @@ def turned_back(app):
         state = files(save)
     moments = (45_000, 1_000, 64_999)
     for moment in moments:
-        with root(state) as save, writes(save), clock(NOW+moment), party.server(app, save, ("party",)) as live:
-            for name, rev in ((B, 3), (A, 4)):
-                client = live.login(name, rev)
-                denied(client, 400, "BETTING_CLOSED", BET, place=n, amount=1_000)
-                html = see(client)
-                require(f'data-number="{n}"' in html and 'data-phase="3"' in html, "the round stays over")
+        at = NOW + moment
+        # At 45 seconds the startup draw puts the wolf in Deep Forest.
+        notices = boss_news(at, fought(1, 2, at)) if moment == 45_000 else []
+        with root(state) as save, clock(at), party.server(app, save, ("party",)) as live:
+            require(files(save) == state | announcements(notices), "only the scheduled notices at startup")
+            with writes(save):
+                for name, rev in ((B, 3), (A, 4)):
+                    client = live.login(name, rev)
+                    denied(client, 400, "BETTING_CLOSED", BET, place=n, amount=1_000)
+                    html = see(client)
+                    require(f'data-number="{n}"' in html and 'data-phase="3"' in html, "the round stays over")
     with root(state) as save, clock(NOW+65_000), party.server(app, save, ("party",)) as live:
         require('data-phase="1"' in bet(live.login(B, 3), n, 1_000) and table(files(save)[TABLE])[0] == 2, "next round")
     return len(moments)
