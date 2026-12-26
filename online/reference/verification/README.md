@@ -13,6 +13,11 @@ on the previous cases matched 2,639 and 2,633 of 2,668 steps. Since the
 2,685-step run at `e38dde0c`, the expedition suite gained three steps and
 the turn-bank probes needed four fewer attempts.
 
+Since `cbffd3e1` the replay also compares the tables from before the first
+sockets connect with the tables after. The same 55 suites ran once more with
+that code. The original changed no row while connecting in any of them. That run
+matched 2,656 of 2,684 steps, 48 suites completely.
+
 | Source of variation | Steps | Fields |
 | --- | ---: | ---: |
 | Competing turn-bank writers and their retries | 25 | 382 |

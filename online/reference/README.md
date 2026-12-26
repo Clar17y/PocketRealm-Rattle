@@ -179,8 +179,10 @@ python -B -m online.reference.report --write
 For the source checklist and its gaps, follow the [refusal audit](REFUSALS.md#source-checklist).
 
 Each `recordings/<suite>.json.gz` is gzip-compressed JSON. A suite starts with per-recipient
-`opening` events. Each step has a name, optional fixture changes (`setup`, `cacheSetup`),
-an ordered request list, replies in the same order, live event arrays keyed by recipient,
+`opening` events. No row changes while the first sockets connect: a recording stops
+if one does, and a replay reports it as `/opening/late`. Each step has a name,
+optional fixture changes (`setup`, `cacheSetup`), an ordered request list,
+replies in the same order, live event arrays keyed by recipient,
 and all inserted, updated or deleted rows with `before` and `after` values. Null denotes
 absence on that side. A group of simultaneous requests has one combined database delta.
 There is no unique attribution of a shared final row to one racing caller.
