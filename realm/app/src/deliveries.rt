@@ -303,7 +303,7 @@ impl Ledger {
             let i = d.id as usize;
             if d.serial >= g.rack.next || d.serial == g.rack.first_craft
                 || (d.serial == 1 && g.origin.is_some()) || !book.claimed[i]
-                || book.at[i] == 0 || book.at[i] > d.at || d.rev as u64 <= first as u64 + 1 {
+                || book.at[i] == 0 || book.at[i] > d.at || d.rev as u64 <= first as u64 + !g.seasons.brings(d.id) as u64 {
                 return Err(BAD_SAVE);
             }
             let item = d.item();

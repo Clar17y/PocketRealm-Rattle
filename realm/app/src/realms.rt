@@ -228,17 +228,35 @@ impl Realms {
         }
         if ["/leaderboard", "/weekly", "/crowns", "/hall-of-fame", "/seasons"].into_iter().any(below) {
             if fields.is_some() { return Err("NOT_FOUND"); }
-            let html = if below("/seasons") { self.season(save, actor, path, time)? } else { self.rankings(save, actor, path, time)? };
+            let html = if below("/seasons") { self.season(save, actor, path, time)? } else {
+                let (title, content) = self.rankings(save, actor, path, time)?;
+                rank_page::whole(title, &content)
+            };
             return Ok(characters::scoped(html, Some(self.name(actor)?)));
         }
         if fields.is_some() && !calm(path) { self.seasons.book.guard(actor)?; }
-        match self.seasons.book.playing(actor) {
-            0 => self.home.visit(save, actor, path, fields, time),
+        let html = match self.seasons.book.playing(actor) {
+            0 => self.home.visit(save, actor, path, fields, time)?,
             number => {
                 let realm = self.open.iter_mut().find(|realm| realm.number == number).ok_or("INVALID_STATE")?;
-                realm.party.visit(&realm.store, actor, path, fields, time)
+                realm.party.visit(&realm.store, actor, path, fields, time)?
             }
+        };
+        let hint = if path == "/" { season_page::hint(&self.seasons.book, actor) } else { String::new() };
+        if hint.is_empty() { return Ok(html); }
+        const MAIN: &str = r#"<main class="wrap">"#;
+        Ok(html.replacen(MAIN, &format!("{}{}", MAIN, characters::scoped(hint, Some(self.name(actor)?))), 1))
+    }
+
+    /// The rankings for somebody who has not signed in, starting with the
+    /// board that the original shows first.
+    pub fn public(&self, save: &Store, path: &str, time: u64) -> Outcome<String> {
+        let first = if path.is_empty() { "/leaderboard/character_xp/party/top" } else { path };
+        let mut html = self.rankings(save, 0, first, time)?.1;
+        for view in ["leaderboard", "weekly", "crowns", "hall-of-fame"] {
+            html = html.replace(&format!(r#"href="/{}"#, view), &format!(r#"href="/rankings/{}"#, view));
         }
+        Ok(html)
     }
 
     // A changed or absent file must not leave an old score in a table.
@@ -256,14 +274,18 @@ impl Realms {
         if number == 0 { Some(&book.home) } else { book.season(number).ok().map(|s| &s.tally) }
     }
 
-    fn rankings(&self, save: &Store, actor: u32, path: &str, time: u64) -> Outcome<String> {
-        if let Some(rest) = path.strip_prefix("/hall-of-fame") {
-            self.seasons.intact(save)?;
-            let wanted = if rest.is_empty() { None } else { Some(number(&rest[1..])?) };
-            return crown_page::hall(&self.seasons.book, wanted);
-        }
-        if path == "/crowns" || path == "/crowns/me" { return self.crowns(save, actor, path == "/crowns/me"); }
-        self.board(save, actor, path, time)
+    // One view of the rankings, its title first. A visitor is number 0.
+    fn rankings(&self, save: &Store, actor: u32, path: &str, time: u64) -> Outcome<(&'static str, String)> {
+        let around = path == "/crowns/me" && actor != 0;
+        if path == "/crowns" || around { return Ok(("Crowns", self.crowns(save, actor, around)?)); }
+        let Some(rest) = path.strip_prefix("/hall-of-fame") else { return Ok(("Rankings", self.board(save, actor, path, time)?)) };
+        self.seasons.intact(save)?;
+        let wanted = match rest.strip_prefix('/') {
+            Some(season) => Some(number(season)?),
+            None if rest.is_empty() => None,
+            None => return Err("NOT_FOUND"),
+        };
+        Ok(("Hall of Fame", crown_page::hall(&self.seasons.book, wanted)?))
     }
 
     // Characters of all realms share this table.
@@ -477,5 +499,442 @@ impl Realms {
             self.open.retain(|realm| realm.number != number);
         }
         Ok((merged, errors))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::circle::member_key;
+    use crate::state::Game;
+    use std::fs;
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+
+    const HOUR: u64 = 3_600_000;
+    const WEEK: u64 = 168 * HOUR;
+    // A Monday, 01:00 UTC.
+    const BORN: u64 = 1_767_571_200_000 + HOUR;
+    const NAMES: [&str; 3] = ["Alder", "Briar", "Cedar"];
+
+    type Files = Vec<(String, Vec<u8>)>;
+
+    // A group and the program that it plays in.
+    struct Folder { dir: String, store: Option<Store>, realms: Option<Realms> }
+
+    impl Folder {
+        fn new(test: &str) -> Self {
+            let dir = format!("/tmp/pocketrealm-season-{}-{}", test, std::process::id());
+            fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+            let mut f = Self { dir, store:None, realms:None };
+            f.open(BORN).unwrap();
+            f
+        }
+
+        // The same as a new start of the program.
+        fn open(&mut self, at: u64) -> Outcome<()> {
+            self.realms = None;
+            self.store = None;
+            let store = Store::open_party(&self.dir).unwrap();
+            let realms = Realms::new(&store, &self.dir, &NAMES.map(String::from), at);
+            self.store = Some(store);
+            self.realms = Some(realms?);
+            Ok(())
+        }
+
+        fn host<T>(&mut self, step: impl FnOnce(&mut Realms, &Store) -> Outcome<T>) -> Outcome<T> {
+            step(self.realms.as_mut().unwrap(), self.store.as_ref().unwrap())
+        }
+
+        fn realms(&self) -> &Realms { self.realms.as_ref().unwrap() }
+
+        fn game(&self, number: u32, actor: u32) -> Game {
+            Game::decode(&self.realms().party(number).unwrap().admitted[actor as usize - 1], BORN + 9 * WEEK).unwrap()
+        }
+
+        fn see(&mut self, actor: u32, path: &str, at: u64) -> String {
+            self.host(|r, store| r.member(store, actor, path, None, at, at)).unwrap()
+        }
+
+        fn play(&mut self, actor: u32, path: &str, values: &str, at: u64) -> Outcome<String> {
+            let number = self.realms().seasons.book.playing(actor);
+            let form = format!("player={}&rev={}&{}", self.realms().name(actor)?, self.game(number, actor).version, values);
+            self.host(|r, store| r.member(store, actor, path, Some(form.trim_end_matches('&')), at, at))
+        }
+
+        fn gather(&mut self, actor: u32, turns: u32, at: u64) -> Outcome<String> {
+            self.play(actor, "/play/gather", &format!("node=0&turns={}", turns), at)
+        }
+
+        // The spots of Forest Edge are full again after a way to the town.
+        fn return_to_forest(&mut self, actor: u32, at: u64) {
+            for zone in 0..2 { self.play(actor, "/play/travel", &format!("destination={}", zone), at).unwrap(); }
+        }
+
+        fn turn(&mut self, actor: u32, path: &str, values: &str, at: u64) -> Outcome<Option<(u16, String)>> {
+            let form = format!("player={}&{}", self.realms().name(actor)?, values);
+            self.host(|r, store| r.turn(store, actor, path, Some(&form), at))
+        }
+
+        fn join(&mut self, actor: u32, season: u32, name: &str, at: u64) -> Outcome<Option<(u16, String)>> {
+            self.turn(actor, "/play/season-join", &format!("rev={}&name={}", season, name), at)
+        }
+
+        fn switch(&mut self, actor: u32, from: u32, to: u32, at: u64) -> Outcome<Option<(u16, String)>> {
+            self.turn(actor, "/play/season-switch", &format!("rev={}&season={}", from, to), at)
+        }
+
+        // A season that everybody can join.
+        fn season(&mut self, name: &str, at: u64) -> u32 {
+            let n = self.host(|r, s| r.create(s, name, at, at + WEEK, at)).unwrap();
+            self.host(|r, s| r.prepare(s, n, at)).unwrap();
+            self.host(|r, s| r.activate(s, n, at)).unwrap();
+            n
+        }
+
+        // Supplied progress of a permanent character, read by the next start.
+        fn supply(&mut self, actor: u32, at: u64, edit: impl Fn(&mut Game)) {
+            let mut g = self.game(0, actor);
+            edit(&mut g);
+            let old = self.realms().home.admitted[actor as usize - 1].clone();
+            assert!(self.store.as_ref().unwrap().commit_character(&member_key(actor), Some(&old), &g.encode()).unwrap());
+            self.open(at).unwrap();
+        }
+
+        fn disk(&self) -> Files {
+            let mut all = Vec::new();
+            for folder in ["", "season-1/"] {
+                let Ok(list) = fs::read_dir(format!("{}/{}", self.dir, folder)) else { continue };
+                for entry in list {
+                    let path = format!("{}{}", folder, entry.unwrap().file_name().into_string().unwrap());
+                    if let Ok(bytes) = fs::read(format!("{}/{}", self.dir, path)) { all.push((path, bytes)); }
+                }
+            }
+            all.sort();
+            all
+        }
+
+        // What a season decides or adds. Fights and events have files of their own.
+        fn files(&self) -> Files {
+            self.disk().into_iter().filter(|(path, _)| path == "seasons.save" || path.contains("member-")).collect()
+        }
+
+        fn restore(&mut self, files: &Files) {
+            self.realms = None;
+            self.store = None;
+            for (path, _) in self.disk() {
+                if files.iter().all(|file| file.0 != path) { fs::remove_file(format!("{}/{}", self.dir, path)).unwrap(); }
+            }
+            for (path, bytes) in files {
+                let path = format!("{}/{}", self.dir, path);
+                fs::write(&path, bytes).unwrap();
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+            }
+        }
+
+        // Stop after every single write of a step, in either folder. The next
+        // start, and the same step again if it is still open, always end with
+        // the same files as a step without a stop. Returns the number of stops.
+        fn every_stop(&mut self, start: u64, at: u64, step: impl Fn(&mut Realms, &Store) -> Outcome<()>, open: impl Fn(&Book) -> bool) -> usize {
+            self.open(start).unwrap();
+            let before = self.disk();
+            assert_eq!(self.host(&step), Ok(()));
+            let (done, last) = (self.files(), self.disk());
+            let mut stops = 0;
+            for folder in ["", "season-1/"] {
+                for written in 0.. {
+                    self.restore(&before);
+                    self.open(start).unwrap();
+                    // A write needs a new name for its first copy. All names
+                    // after these are taken, as many as the store tries.
+                    let taken: Vec<String> = (written..written + 1_024)
+                        .map(|n| format!("{}/{}.realm.save.tmp.{}.{}", self.dir, folder, std::process::id(), n)).collect();
+                    for name in &taken { fs::write(name, "").unwrap(); }
+                    let result = self.host(&step);
+                    for name in &taken { fs::remove_file(name).unwrap(); }
+                    if result.is_ok() { assert!(self.files() == done); break; }
+                    assert_eq!(result, Err("SAVE_UNCONFIRMED"));
+                    stops += 1;
+                    self.open(at).unwrap();
+                    if open(&self.realms().seasons.book) { assert_eq!(self.host(&step), Ok(())); }
+                    for (now, then) in self.files().iter().zip(&done) { assert!(now == then, "{} {} {}", folder, written, now.0); }
+                    // Another start has nothing left to do.
+                    self.open(at).unwrap();
+                    assert!(self.files() == done);
+                }
+            }
+            self.restore(&last);
+            self.open(at).unwrap();
+            stops
+        }
+    }
+
+    fn file(files: &Files, name: &str) -> Vec<u8> { files.iter().find(|file| file.0 == name).unwrap().1.clone() }
+
+    fn replaced(files: &Files, name: &str, bytes: Vec<u8>) -> Files {
+        files.iter().map(|file| if file.0 == name { (file.0.clone(), bytes.clone()) } else { file.clone() }).collect()
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) { let _ = fs::remove_dir_all(&self.dir); }
+    }
+
+    fn best(category: u32, last: u32) -> Tier { Tier { category, first:1, last, title:"Best".to_string(), achievements:vec![10] } }
+
+    #[test]
+    fn a_season_from_its_plan_to_the_archive() {
+        let mut f = Folder::new("life");
+        assert_eq!(f.join(1, 1, "Moss", BORN).err(), Some("NO_ACTIVE_SEASON"));
+        assert!(f.see(1, "/seasons", BORN).contains("has not planned a season yet"));
+        assert_eq!(f.host(|r, s| r.create(s, "Winter", BORN, BORN + WEEK, BORN)), Ok(1));
+        f.host(|r, s| r.add_tier(s, 1, best(21, 2), BORN)).unwrap();
+        assert_eq!(f.host(|r, s| r.activate(s, 1, BORN)).err(), Some("SEASON_NOT_BOOTSTRAPPED"));
+        f.host(|r, s| r.prepare(s, 1, BORN)).unwrap();
+        assert_eq!(f.host(|r, s| r.prepare(s, 1, BORN)).err(), Some("SEASON_ALREADY_BOOTSTRAPPED"));
+        f.host(|r, s| r.activate(s, 1, BORN)).unwrap();
+        assert_eq!(f.host(|r, s| r.evaluate(s, 1, BORN)).err(), Some("SEASON_NOT_ENDED"));
+        assert_eq!(f.host(|r, s| r.merge(s, 1, BORN)).err(), Some("SEASON_NOT_ENDED"));
+        assert!(f.see(1, "/seasons", BORN).contains("Winter is live") && f.see(1, "/seasons/1", BORN).contains("Achievement: "));
+
+        // A refused name leaves everything as it was and stays in the form.
+        let old = f.files();
+        let (status, html) = f.join(1, 1, "no", BORN).unwrap().unwrap();
+        assert!(status == 400 && html.contains("at least 3 characters") && html.contains(r#"value="no""#) && f.files() == old);
+        assert_eq!(f.join(1, 2, "Moss", BORN).err(), Some("STALE_FORM"));
+        assert_eq!(f.join(1, 1, "Moss", BORN), Ok(None));
+        assert_eq!(f.join(1, 1, "Fern", BORN).err(), Some("SEASON_CHARACTER_EXISTS"));
+        let (status, html) = f.join(2, 1, "Moss", BORN).unwrap().unwrap();
+        assert!(status == 409 && html.contains("Username already taken"));
+        // A name of the permanent realm is free.
+        assert_eq!(f.join(2, 1, "Alder", BORN), Ok(None));
+        assert_eq!((f.realms().name(1), f.realms().name(2), f.realms().name(3)), (Ok("Moss"), Ok("Alder"), Ok("Cedar")));
+
+        // Each character has its own game.
+        let home = f.realms().home.admitted.clone();
+        f.gather(1, 60, BORN).unwrap();
+        f.gather(2, 30, BORN).unwrap();
+        assert!(f.realms().home.admitted == home && f.game(1, 1).field.character_xp > 0);
+        assert_eq!(f.switch(1, 0, 1, BORN).err(), Some("STALE_FORM"));
+        assert_eq!(f.switch(1, 1, 0, BORN), Ok(None));
+        f.gather(1, 30, BORN).unwrap();
+        assert_eq!(f.switch(3, 0, 1, BORN).err(), Some("NOT_FOUND"));
+        assert_eq!(f.switch(1, 0, 1, BORN), Ok(None));
+        let board = f.see(1, "/leaderboard/character_xp/party/top", BORN);
+        assert!(board.contains(r#"data-total="2" data-rank="1""#) && board.contains("Moss") && !board.contains("Cedar"));
+        assert!(f.see(1, "/leaderboard/character_xp/party/top/realm/0", BORN).contains(r#"data-total="3" data-rank="1""#));
+        assert!(f.see(3, "/leaderboard/character_xp/party/top/realm/1", BORN).contains("You have no character in this realm."));
+        // Everybody can read the boards, and nothing else.
+        let open = f.host(|r, s| r.public(s, "", BORN)).unwrap();
+        assert!(open.contains(r#"data-total="3" data-rank="0""#) && open.contains("Cedar") && open.contains("Category · <strong>Total XP"));
+        assert!(open.contains(r#"href="/rankings/leaderboard/character_xp/party/top/realm/1">Winter<"#) && open.contains(r#"href="/rankings/crowns""#));
+        assert!(!open.contains(r#"href="/leaderboard"#) && !open.contains("You"));
+        let open = f.host(|r, s| r.public(s, "/leaderboard/character_xp/party/top/realm/1", BORN)).unwrap();
+        assert!(open.contains(r#"data-total="2""#) && open.contains("Moss") && !open.contains("Cedar"));
+        assert!(f.host(|r, s| r.public(s, "/crowns", BORN)).unwrap().contains("No crowns awarded yet."));
+        assert!(f.host(|r, s| r.public(s, "/hall-of-fame", BORN)).unwrap().contains("No seasonal results are archived yet."));
+        for path in ["/", "/seasons", "/crowns/me", "/hall-of-fame/1", "/hall-of-famous", "/leaderboard/character_xp/party/me",
+            "/leaderboard/character_xp/friends/top", "/weekly/character_xp/party/top/realm/2", "/friends", "/mail"] {
+            assert_eq!(f.host(|r, s| r.public(s, path, BORN)).err(), Some("NOT_FOUND"), "{}", path);
+        }
+        // Only a member without a seasonal character is invited.
+        assert!(f.see(3, "/", BORN).contains(r#"Winter is live. <a href="/c/Cedar/seasons">"#) && !f.see(1, "/", BORN).contains("is live"));
+        let friends = f.play(3, "/play/friend-search", "query=Mos", BORN);
+        assert!(friends.is_ok_and(|html| html.contains("Moss")));
+
+        // The end freezes the characters, but nobody loses the way out.
+        let end = BORN + 2 * HOUR;
+        f.host(|r, s| r.end(s, 1, end)).unwrap();
+        for open in [false, true] {
+            if open { f.open(end).unwrap(); }
+            assert_eq!(f.gather(1, 30, end).err(), Some("SEASON_ENDED"));
+            f.play(1, if open { "/play/equip" } else { "/play/unequip" }, &if open { format!("item={}", f.game(1, 1).rack.items[0].id) } else { "slot=102".to_string() }, end).unwrap();
+            assert!(f.see(1, "/seasons", end).contains("frozen pending merge"));
+        }
+        assert_eq!(f.switch(2, 1, 0, end), Ok(None));
+        assert_eq!(f.switch(2, 0, 1, end).err(), Some("SEASON_CHARACTER_UNPLAYABLE"));
+        assert_eq!(f.join(3, 1, "Fern", end).err(), Some("NO_ACTIVE_SEASON"));
+        f.gather(2, 30, end).unwrap();
+
+        // Rewards go to the permanent characters, once.
+        assert_eq!(f.host(|r, s| r.evaluate(s, 1, end)), Ok(2));
+        let paid = f.files();
+        for actor in [1, 2] { assert_eq!(f.game(0, actor).badges.unwrap().book.at[10], end); }
+        assert!(f.game(0, 3).badges.is_none());
+        assert_eq!(f.host(|r, s| r.evaluate(s, 1, end + 1)), Ok(2));
+        for (new, old) in f.files().iter().zip(&paid) { assert!(new.0 == "seasons.save" || new == old); }
+        let hall = f.see(3, "/hall-of-fame", end + 1);
+        assert!(hall.contains("Winter") && hall.contains(r#"data-place="1""#) && hall.contains("Moss") && hall.contains("Legend"));
+        let open = f.host(|r, s| r.public(s, "/hall-of-fame/1", end + 1)).unwrap();
+        assert!(open.contains("Moss") && open.contains(r#"href="/rankings/hall-of-fame/1" aria-current="page""#));
+
+        // A merge adds what the season earned, and everybody is back.
+        let (own, more) = (f.game(0, 1), f.game(1, 1));
+        assert_eq!(f.host(|r, s| r.merge(s, 1, end + 2)), Ok((2, Vec::new())));
+        assert_eq!(f.game(0, 1).field.character_xp, own.field.character_xp + more.field.character_xp);
+        assert_eq!((f.realms().name(1), f.realms().open.len(), f.realms().seasons.book.seasons[0].status), (Ok("Alder"), 0, ARCHIVED));
+        assert_eq!(f.host(|r, s| r.merge(s, 1, end + 3)).err(), Some("SEASON_NOT_ENDED"));
+        f.gather(1, 30, end + 3).unwrap();
+        let done = f.files();
+        f.open(end + 3).unwrap();
+        assert!(f.files() == done);
+        assert!(f.see(1, "/seasons", end + 3).contains("tracked rank") && f.see(1, "/seasons/1", end + 3).contains("Final boards"));
+        assert!(f.see(1, "/leaderboard/character_xp/party/top", end + 3).contains(r#"data-total="3" data-rank="1""#));
+
+        // Another season starts from nothing, also with an old name.
+        assert_eq!(f.season("Spring", end + 4), 2);
+        assert_eq!(f.join(1, 2, "Moss", end + 4), Ok(None));
+        assert_eq!(f.game(2, 1).field.character_xp, 0);
+    }
+
+    #[test]
+    fn crowns_follow_the_gains_of_a_week_in_each_realm() {
+        let mut f = Folder::new("crowns");
+        let monday = BORN - HOUR + WEEK;
+        // A short look leaves an older campaign as it was.
+        let old = f.files();
+        f.see(1, "/crowns", BORN + QUIET - 1);
+        assert!(f.files() == old);
+        f.see(1, "/crowns", BORN + QUIET);
+        assert_eq!((f.realms().seasons.book.week, f.realms().seasons.book.crowned), (BORN - HOUR, 0));
+        f.season("Winter", BORN + QUIET);
+        f.join(1, 1, "Moss", BORN + QUIET).unwrap();
+        f.gather(1, 30, BORN + HOUR).unwrap();
+        f.gather(2, 60, BORN + HOUR).unwrap();
+        f.gather(3, 30, BORN + HOUR).unwrap();
+        // The season has no values before the first Monday with it.
+        let week = f.see(2, "/weekly/character_xp/party/top", BORN + HOUR);
+        assert!(week.contains(r#"data-total="2" data-rank="1""#) && week.contains("Gain <strong>"));
+        f.see(2, "/crowns", monday - 1);
+        assert_eq!(f.realms().seasons.book.home.groups(2), [0; 7]);
+        let page = f.see(2, "/crowns", monday);
+        assert!(page.contains("Weekly crowns awarded!") && page.contains(r#"data-total="2" data-rank="1""#));
+        let (first, third) = (f.realms().seasons.book.home.groups(2), f.realms().seasons.book.home.groups(3));
+        // Mining, and three boards of progress.
+        assert_eq!((first, third), ([0, 0, 1, 0, 0, 3, 0], [0, 0, 1, 0, 0, 3, 0]));
+        assert_eq!((f.game(0, 2).seasons.crowns, f.realms().seasons.book.seasons[0].tally.groups(1)), (first, [0; 7]));
+        let book = f.game(0, 2).badges.unwrap().book;
+        assert_eq!((book.at[137], book.at[138], book.at[146], book.at[147]), (monday, 0, monday, monday));
+        // In the second week the season takes part. An absent gain wins nothing.
+        f.return_to_forest(1, monday + HOUR);
+        f.gather(1, 30, monday + HOUR).unwrap();
+        let done = f.files();
+        f.open(monday + HOUR).unwrap();
+        assert!(f.files() == done);
+        f.see(1, "/", monday + WEEK);
+        assert_eq!((f.game(1, 1).seasons.crowns, f.game(0, 2).seasons.crowns), ([0, 0, 1, 0, 0, 3, 0], first));
+        // After the merge they stand with those of the permanent character.
+        f.host(|r, s| r.end(s, 1, monday + WEEK)).unwrap();
+        f.host(|r, s| r.merge(s, 1, monday + WEEK)).unwrap();
+        assert_eq!((f.game(0, 1).seasons.crowns, f.realms().seasons.book.home.groups(1)), ([0, 0, 1, 0, 0, 3, 0], [0, 0, 1, 0, 0, 3, 0]));
+        // Three weeks without a visit end in one run without a prize.
+        f.gather(2, 60, monday + WEEK + 1).unwrap();
+        f.open(monday + 4 * WEEK).unwrap();
+        assert_eq!((f.game(0, 2).seasons.crowns, f.realms().seasons.book.crowned), (first, 0));
+        assert_eq!(f.realms().seasons.book.week, monday + 4 * WEEK);
+    }
+
+    #[test]
+    fn a_stop_between_two_files_loses_nothing() {
+        let mut f = Folder::new("stops");
+        let monday = BORN - HOUR + WEEK;
+        f.host(|r, s| r.create(s, "Winter", BORN, BORN + WEEK, BORN)).unwrap();
+        f.host(|r, s| r.add_tier(s, 1, best(21, 2), BORN)).unwrap();
+        let planned = file(&f.disk(), "seasons.save");
+        f.host(|r, s| r.prepare(s, 1, BORN)).unwrap();
+        let ready = f.disk();
+        // The folder is there, but not complete, and the plan does not know of it.
+        let birth = f.host(|_, s| {
+            let (store, path) = s.season(1, false)?;
+            Circle::open_season(&store, &path, &[], BORN, 1, Vec::new())
+        }).unwrap().encode(true);
+        let mut half = replaced(&replaced(&ready, "seasons.save", planned), "season-1/realm.save", birth);
+        half.retain(|file| file.0 != "season-1/member-P03.save");
+        f.restore(&half);
+        f.open(BORN + 1).unwrap();
+        f.host(|r, s| r.prepare(s, 1, BORN + 1)).unwrap();
+        assert_eq!(f.realms().seasons.book.seasons[0].prepared, BORN);
+        assert!(f.disk().iter().zip(&ready).all(|(new, old)| new == old || new.0 == "seasons.save"));
+        f.restore(&ready);
+        f.open(BORN).unwrap();
+        f.host(|r, s| r.activate(s, 1, BORN)).unwrap();
+        for (actor, name) in [(1, "Moss"), (2, "Fern")] {
+            let form = format!("player={}&rev=1&name={}", NAMES[actor as usize - 1], name);
+            let join = |r: &mut Realms, s: &Store| r.turn(s, actor, "/play/season-join", Some(&form), BORN).map(|_| ());
+            assert_eq!(f.every_stop(BORN, BORN, join, |book| book.seasons[0].seat(actor).is_none()), 2);
+        }
+        for actor in [1, 2] {
+            f.gather(actor, 30 * actor, BORN + HOUR).unwrap();
+            f.switch(actor, 1, 0, BORN + HOUR).unwrap();
+            f.gather(actor, 30, BORN + HOUR).unwrap();
+        }
+        // The season file and two characters.
+        let stops = f.every_stop(monday - 1, monday, |r, s| r.jobs(s, monday), |_| false);
+        assert!(stops >= 3, "{}", stops);
+        assert_eq!(f.game(0, 1).seasons.crowns, [0, 0, 1, 0, 0, 3, 0]);
+        f.host(|r, s| r.end(s, 1, monday)).unwrap();
+        let evaluate = |r: &mut Realms, s: &Store| r.evaluate(s, 1, monday).map(|_| ());
+        assert_eq!(f.every_stop(monday, monday, evaluate, |book| book.seasons[0].evaluated == 0), 3);
+        // Two characters, two archive rows and the archive.
+        let merge = |r: &mut Realms, s: &Store| r.merge(s, 1, monday).map(|_| ());
+        assert_eq!(f.every_stop(monday, monday, merge, |book| book.seasons[0].status == ENDED), 5);
+        assert_eq!((f.game(0, 1).seasons.merged(), f.game(0, 3).seasons.merged()), (1, 0));
+
+        // Neither file goes back alone.
+        let done = f.disk();
+        let mut lost = done.clone();
+        lost.retain(|file| file.0 != "seasons.save");
+        for mixed in [replaced(&done, "seasons.save", file(&ready, "seasons.save")), lost,
+            replaced(&done, "member-P01.save", file(&ready, "member-P01.save"))] {
+            f.restore(&mixed);
+            assert_eq!(f.open(monday).err(), Some("SAVE_CONFLICT"));
+        }
+        f.restore(&done);
+        f.open(monday).unwrap();
+        assert!(f.disk() == done);
+    }
+
+    #[test]
+    fn a_member_who_cannot_be_merged_holds_up_nobody_else() {
+        let mut f = Folder::new("error");
+        f.gather(2, 30, BORN).unwrap();
+        f.season("Winter", BORN);
+        for (actor, name) in [(1, "Moss"), (2, "Fern"), (3, "Reed")] {
+            f.join(actor, 1, name, BORN).unwrap();
+            f.play(actor, "/play/travel", "destination=0", BORN).unwrap();
+            f.play(actor, "/play/casino-exchange", "turns=100", BORN).unwrap();
+        }
+        f.supply(2, BORN, |g| g.field.gold = 2_147_483_647);
+        f.host(|r, s| r.end(s, 1, BORN)).unwrap();
+        let old = f.files();
+        assert_eq!(f.host(|r, s| r.merge(s, 1, BORN)), Ok((2, vec![(2, "GOLD_LIMIT")])));
+        let same = |f: &Folder, name: &str| file(&f.disk(), name) == file(&old, name);
+        assert!(same(&f, "member-P02.save") && same(&f, "season-1/member-P01.save") && !same(&f, "member-P01.save"));
+        for restart in [false, true] {
+            if restart { f.open(BORN).unwrap(); }
+            let s = &f.realms().seasons.book.seasons[0];
+            assert_eq!((s.status, s.row(1).is_some(), s.row(2).is_some()), (ENDED, true, false));
+            assert_eq!((f.realms().name(1), f.realms().name(2)), (Ok("Alder"), Ok("Fern")));
+            assert!(f.realms().open[0].party.pace == Pace::Still);
+            assert!(f.see(2, "/leaderboard", BORN).contains(r#"data-total="1""#));
+        }
+        f.supply(2, BORN, |g| g.field.gold = 5);
+        assert_eq!(f.host(|r, s| r.merge(s, 1, BORN)), Ok((1, Vec::new())));
+        assert_eq!((f.realms().seasons.book.seasons[0].status, f.realms().name(2)), (ARCHIVED, Ok("Briar")));
+    }
+
+    #[test]
+    fn a_reward_waits_until_a_character_can_take_it() {
+        let mut f = Folder::new("later");
+        f.season("Winter", BORN);
+        f.join(1, 1, "Moss", BORN).unwrap();
+        f.gather(1, 30, BORN).unwrap();
+        f.host(|r, s| r.end(s, 1, BORN)).unwrap();
+        f.realms.as_mut().unwrap().seasons.book.seasons[0].tiers.push(best(21, 1));
+        // The last action of the permanent character is later than the clock.
+        f.switch(1, 1, 0, BORN).unwrap();
+        f.gather(1, 30, BORN + HOUR).unwrap();
+        assert_eq!(f.host(|r, s| r.evaluate(s, 1, BORN + 1)), Ok(1));
+        assert!(f.game(0, 1).badges.is_none() && f.realms().owed == Some(BORN + 1 + LATER));
+        f.host(|r, s| r.jobs(s, BORN + HOUR)).unwrap();
+        assert!(f.game(0, 1).badges.unwrap().book.at[10] == BORN + HOUR && f.realms().owed.is_none());
     }
 }

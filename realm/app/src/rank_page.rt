@@ -65,6 +65,7 @@ fn board(group: &Circle, actor: u32, all: &[Option<u64>], friends_only: bool, ar
         scores.push(Score { id, score: score.unwrap_or(0), friend: false, blocked: false, recorded: score.is_some() });
     }
     // Either endpoint of a block is excluded, including when both have blocked.
+    // Nobody has blocked a visitor, who is number 0.
     for edge in &group.rows {
         let other = if edge.from == actor { edge.to } else if edge.to == actor { edge.from } else { continue };
         let index = other.checked_sub(1).ok_or("INVALID_STATE")? as usize;
@@ -76,7 +77,9 @@ fn board(group: &Circle, actor: u32, all: &[Option<u64>], friends_only: bool, ar
             _ => return Err("INVALID_STATE"),
         }
     }
-    standings::rank(all.len() as u32, actor, friends_only, around, &scores).map_err(|_| "INVALID_STATE")
+    let mut board = standings::rank(all.len() as u32, actor.max(1), friends_only, around, &scores).map_err(|_| "INVALID_STATE")?;
+    if actor == 0 { board.mine = None; }
+    Ok(board)
 }
 
 impl Route<'_> {
@@ -91,7 +94,7 @@ impl Route<'_> {
     fn base(&self) -> &'static str { if self.weekly { "/weekly" } else { "/leaderboard" } }
 }
 
-fn controls(out: &mut String, route: &Route, choice: &Choice) {
+fn controls(out: &mut String, route: &Route, choice: &Choice, visitor: bool) {
     let Route { metric, scope, window, .. } = *route;
     let (slug, label) = METRICS[metric];
     let link = |out: &mut String, slug: &str, scope: &str, window: &str, tail: &str, selected: bool, label: &str| {
@@ -117,7 +120,9 @@ fn controls(out: &mut String, route: &Route, choice: &Choice) {
         }
         out.push_str("</div>");
     }
-    out.push_str(r#"</nav></details><div class="rank-filters"><nav aria-label="Compare with">"#);
+    out.push_str("</nav></details>");
+    if visitor { return; }
+    out.push_str(r#"<div class="rank-filters"><nav aria-label="Compare with">"#);
     for (key, name) in [("party", "Party"), ("friends", "Friends")] {
         link(out, slug, key, window, tail, key == scope, name);
     }
@@ -128,7 +133,7 @@ fn controls(out: &mut String, route: &Route, choice: &Choice) {
     out.push_str("</nav></div>");
 }
 
-fn open_board(out: &mut String, board: &Board, route: &Route, present: bool) {
+fn open_board(out: &mut String, board: &Board, route: &Route, group: &Circle, actor: u32) {
     let metric = route.metric;
     let (rank, (sign, score)) = match board.mine {
         Some(me) => (me.rank, route.signed(me.score)),
@@ -142,9 +147,11 @@ fn open_board(out: &mut String, board: &Board, route: &Route, present: bool) {
             me.rank, sign, amount(score));
         if !board.rows.iter().any(|row| row.id == me.id) { out.push_str(" · Outside the top 25"); }
         out.push_str("</p>");
+    } else if actor == 0 {
+        if board.count == 0 { out.push_str("<p>No rankings available yet.</p>"); }
     } else {
         let (way, nobody) = match metric {
-            _ if !present => (r#"You have no character in this realm. <a href="/seasons">See the season</a>."#, "Nobody in this view has joined yet."),
+            _ if !group.present(actor) => (r#"You have no character in this realm. <a href="/seasons">See the season</a>."#, "Nobody in this view has joined yet."),
             _ if route.weekly => ("You have not gained anything here since the week began.", "Nobody in this view has gained anything since the week began."),
             DAMAGE => ("Pay for a place in a world boss fight. Even zero damage counts.", "No players in this view have joined a world boss fight yet."),
             PROFIT | WAGERED => ("Place a bet in the casino. It counts once the wheel has stopped.", "No players in this view have a finished bet yet."),
@@ -156,18 +163,27 @@ fn open_board(out: &mut String, board: &Board, route: &Route, present: bool) {
     }
 }
 
-/// The board of one realm. `scores` has one number for each member on it.
+/// One view of the rankings as a page of the game.
+pub fn whole(title: &str, content: &str) -> String {
+    let mut out = page::start(title, "/leaderboard");
+    let _ = write!(out, r#"<div class="rank-page"><h1>{}</h1>{}</div>"#, title, content);
+    page::finish(&mut out);
+    out
+}
+
+/// The board of one realm. `scores` has one number for each member on it. A
+/// visitor is number 0 and sees the best of everybody.
 pub fn render(group: &Circle, actor: u32, all: &[Summary], scores: &[Option<u64>], route: &Route, choice: &Choice) -> Outcome<String> {
     if all.len() != scores.len() { return Err("INVALID_STATE"); }
+    if actor == 0 && (route.scope != "party" || route.window != "top") { return Err("NOT_FOUND"); }
     let board = board(group, actor, scores, route.scope == "friends", route.window == "me")?;
-    let mut out = page::start("Rankings", "/leaderboard");
-    out.push_str(r#"<div class="rank-page"><h1>Rankings</h1>"#);
+    let mut out = String::new();
     crown_page::tabs(&mut out, route.base());
     out.push_str(if route.weekly {
         "<p>What everybody has gained since the week began. On Monday at 00:00 UTC the best three places win crowns. Levels count by their experience.</p>"
     } else { "<p>Scores reflect current local saves. Each realm has boards of its own.</p>" });
-    controls(&mut out, route, choice);
-    open_board(&mut out, &board, route, group.present(actor));
+    controls(&mut out, route, choice, actor == 0);
+    open_board(&mut out, &board, route, group, actor);
     for row in &board.rows {
         let name = group.name(row.id).map_err(|_| "INVALID_STATE")?;
         let player = &all[row.id as usize - 1];
@@ -186,8 +202,7 @@ pub fn render(group: &Circle, actor: u32, all: &[Summary], scores: &[Option<u64>
         if let Some(count) = choice.crowns.get(row.id as usize - 1) { crown_page::chips(&mut out, *count); }
         out.push_str("</div></article>");
     }
-    out.push_str("</section></div>");
-    page::finish(&mut out);
+    out.push_str("</section>");
     Ok(out)
 }
 
@@ -385,6 +400,14 @@ mod tests {
         assert_eq!(route("/leaderboard/skill_magic/friends/me/realm/2"),
             Ok(Route { weekly: false, metric: 5, scope: "friends", window: "me", realm: Some(2) }));
         assert_eq!(route("/weekly"), Ok(Route { weekly: true, metric: 0, scope: "party", window: "top", realm: None }));
+        // A visitor gets the best of everybody, whoever has blocked whom.
+        let open = see(0, "/leaderboard/skill_magic/party/top");
+        assert!(open.contains(r#"data-total="2" data-rank="0""#) && open.contains("Moss") && !open.contains("Unranked") && !open.contains("You"));
+        assert!(open.contains(r#"aria-label="Realm""#) && open.contains("Category · ") && !open.contains("Friends") && !open.contains("/me"));
+        assert!(see(0, "/leaderboard/total_kills/party/top").contains("No rankings available yet."));
+        for path in ["/leaderboard/skill_magic/party/me", "/weekly/skill_magic/friends/top"] {
+            assert_eq!(show(&group, 0, &all, &[0; 3], path, &choice).err(), Some("NOT_FOUND"));
+        }
         for bad in ["/leaderboard/realm/", "/leaderboard/realm/-1", "/weekly/realm/4294967296", "/weekly/"] { assert_eq!(route(bad), Err("NOT_FOUND")); }
         group.season = 2;
         group.seats = vec![Some(Seat { name: "Moss".to_string(), since: 9 }), None, Some(Seat { name: "Ivy".to_string(), since: 9 })];

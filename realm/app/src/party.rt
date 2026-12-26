@@ -1,7 +1,7 @@
 //! One realm of a private group, and the way into it. The signed-in owner is
 //! determined by the session before a character file is opened. Solo requests
 //! never enter this dispatcher.
-use crate::{account_page, art, casino_log, casino_page, characters, friend_page, page, settings, state, world, Server, HTML, JSON, TEXT};
+use crate::{account_page, art, casino_log, casino_page, characters, friend_page, front_page, page, settings, state, world, Server, HTML, JSON, TEXT};
 use crate::account_page::Door;
 use crate::boss_store::{Command, Fight};
 use crate::bosses::{self, Change, Files, Job, Ledger};
@@ -445,6 +445,19 @@ impl Realms {
         self.welcome(stream, caller)
     }
 
+    // What everybody can read: the front page and the rankings.
+    fn visitor(&self, save: &Store, stream: &mut TcpStream, view: Option<&str>, time: u64) -> Outcome<()> {
+        let result = self.public(save, view.unwrap_or(""), time)
+            .map(|content| if view.is_some() { front_page::rankings(&content) } else { front_page::home(&content) });
+        let (status, html) = match result {
+            Ok(html) => (200, html),
+            Err(code) if fatal(code) => return stop(stream, code),
+            Err(code) => (Server::status(code), account_page::door(Door::SignIn, "This page could not be found.", true, "")),
+        };
+        let _ = reply(stream, status, HTML, html.as_bytes());
+        Ok(())
+    }
+
     // A redirect keeps the password out of a reloaded page.
     fn welcome(&mut self, stream: &mut TcpStream, caller: Caller) -> Outcome<()> {
         let sessions = &self.desk.sessions;
@@ -480,12 +493,11 @@ impl Realms {
         if let Some(door) = Door::ALL.into_iter().find(|door| req.target == door.path()) {
             return self.enter(save, stream, door, req.post.then_some(req.body.as_str()), time, now);
         }
+        let view = req.target.strip_prefix("/rankings").filter(|rest| rest.is_empty() || rest.starts_with('/'));
+        if !req.post && view.is_some() { return self.visitor(save, stream, view, time); }
         let caller = match self.desk.sessions.caller(received.session.as_deref(), now) {
             Ok(caller) => caller,
-            Err("") if !req.post && req.target == home => {
-                let _ = reply(stream, 200, HTML, account_page::door(Door::SignIn, "", false, "").as_bytes());
-                return Ok(());
-            }
+            Err("") if !req.post && req.target == home => return self.visitor(save, stream, None, time),
             Err("") if req.target.starts_with("/w/") && !req.target.starts_with(&home) => {
                 denied(stream, "The game has restarted. Sign in again.");
                 return Ok(());

@@ -39,23 +39,33 @@ fn notice(out: &mut String, message: &str, alert: bool) {
     let _ = write!(out, r#"<p{} role="{}">{}</p>"#, class, role, escape_html(message));
 }
 
-/// `name` is what the visitor typed.
-pub fn door(kind: Door, message: &str, alert: bool, name: &str) -> String {
-    let title = match kind {
+fn title(kind: Door) -> &'static str {
+    match kind {
         Door::SignIn => "Welcome Back",
         Door::Register => "Create Your Account",
         Door::Forgot => "Forgot Password",
         Door::Reset => "Reset Password",
-    };
-    let mut out = page::start(title, "/characters");
-    let _ = write!(out, r#"<section class="panel party-join"><small>Private game</small><h1>{}</h1>"#, title);
+    }
+}
+
+/// A form in front of the game on a page of its own.
+pub fn door(kind: Door, message: &str, alert: bool, name: &str) -> String {
+    let mut out = page::start(title(kind), "/characters");
+    form(&mut out, kind, message, alert, name, "h1");
+    page::finish(&mut out);
+    out
+}
+
+/// `name` is what the visitor typed. `level` is the tag of the heading.
+pub fn form(out: &mut String, kind: Door, message: &str, alert: bool, name: &str, level: &str) {
+    let _ = write!(out, r#"<section class="panel party-join"><small>Private game</small><{}>{}</{}>"#, level, title(kind), level);
     out.push_str(match kind {
         Door::SignIn => "",
         Door::Register => "<p>Ask the host for your invitation. It belongs to your name and works once.</p>",
         Door::Forgot => "<p>This game sends no email. If your name has an account, the host gets a recovery code and can pass it on to you.</p>",
         Door::Reset => "<p>A recovery code works once, for one hour. All your sessions end when the password changes.</p>",
     });
-    notice(&mut out, message, alert);
+    notice(out, message, alert);
     let kept = if localsave::valid_name(name) { name } else { "" };
     let _ = write!(out, r#"<form method="post" action="{}">
 <label>Name<input name="name" required minlength="3" maxlength="32" pattern="[A-Za-z0-9_]{{3,32}}" value="{}"
@@ -66,13 +76,13 @@ autocomplete="username" autocapitalize="none" spellcheck="false"></label>"#, kin
             "Enter World"
         }
         Door::Register => {
-            code(&mut out, "Invitation code", "Paste all 64 characters from the host.");
+            code(out, "Invitation code", "Paste all 64 characters from the host.");
             out.push_str(NEW_PASSWORD);
             "Begin Journey"
         }
         Door::Forgot => "Ask for a code",
         Door::Reset => {
-            code(&mut out, "Recovery code", "Paste all 64 characters from the host.");
+            code(out, "Recovery code", "Paste all 64 characters from the host.");
             out.push_str(NEW_PASSWORD);
             "Reset Password"
         }
@@ -85,8 +95,6 @@ autocomplete="username" autocapitalize="none" spellcheck="false"></label>"#, kin
         Door::Reset => r#"<a href="/forgot-password">Ask for a code</a> <a href="/">Back to login</a>"#,
     });
     out.push_str("</p></section>");
-    page::finish(&mut out);
-    out
 }
 
 pub fn tabs(base: &str, account: bool) -> String {

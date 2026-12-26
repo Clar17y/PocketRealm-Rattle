@@ -1,5 +1,5 @@
 //! Crowns and the hall of fame beside the rankings.
-use crate::page::{self, amount, escape_html};
+use crate::page::{amount, escape_html};
 use crate::rankings;
 use crate::rank_page::{METRICS, PROFIT};
 use crate::season_store::{Book, CATEGORIES};
@@ -65,7 +65,7 @@ fn row(out: &mut String, rank: u32, h: &Holder, group: u32, mine: bool) {
     out.push_str("</div></article>");
 }
 
-/// Everybody with a crown, in all realms. `own` is the viewer's character.
+/// Everybody with a crown, in all realms. `own` is the character of a member.
 pub fn collectors(holders: &[Holder], own: Option<usize>, around: bool, crowned: u32) -> String {
     let rows: Vec<Medals> = holders.iter().enumerate().map(|(i, h)| Medals {
         id:i as u32, name:h.name.clone(), groups:h.groups.map(u64::from),
@@ -74,13 +74,12 @@ pub fn collectors(holders: &[Holder], own: Option<usize>, around: bool, crowned:
     let ranked = seasons::collectors(&rows);
     let mine = own.and_then(|own| ranked.iter().position(|row| row.id == own as u32));
     let (start, stop) = seasons::page(ranked.len() as u32, mine.map(|i| i as u32), None, around);
-    let mut out = page::start("Crowns", "/crowns");
-    out.push_str(r#"<div class="rank-page"><h1>Crowns</h1>"#);
+    let mut out = String::new();
     tabs(&mut out, "/crowns");
     let _ = write!(out, "<p>On Monday at 00:00 UTC the three best gains of the week in every category win a crown.{}</p>", notice(crowned));
     let _ = write!(out, r#"<section data-total="{}" data-rank="{}" class="panel" aria-label="Crown Collectors">"#,
         ranked.len(), mine.map_or(0, |i| i + 1));
-    if ranked.is_empty() { out.push_str("<p>No crowns awarded yet.</p></section></div>"); page::finish(&mut out); return out; }
+    if ranked.is_empty() { out.push_str("<p>No crowns awarded yet.</p></section>"); return out; }
     let _ = write!(out, r#"<div class="row"><h2>Crown Collectors</h2><span>{} collector{} ranked</span></div>"#,
         ranked.len(), if ranked.len() == 1 { "" } else { "s" });
     let mut show = |out: &mut String, i: usize| {
@@ -93,8 +92,7 @@ pub fn collectors(holders: &[Holder], own: Option<usize>, around: bool, crowned:
         let (path, label) = if around { ("/crowns", "Back to Top") } else { ("/crowns/me", "View My Rank") };
         let _ = write!(out, r#"<p><a href="{}">{}</a></p>"#, path, label);
     }
-    out.push_str("</section></div>");
-    page::finish(&mut out);
+    out.push_str("</section>");
     out
 }
 
@@ -119,12 +117,10 @@ pub fn hall(book: &Book, wanted: Option<u32>) -> Result<String, &'static str> {
         Some(_) => return Err("NOT_FOUND"),
         None => list.first().copied(),
     };
-    let mut out = page::start("Hall of Fame", "/hall-of-fame");
-    out.push_str(r#"<div class="rank-page"><h1>Hall of Fame</h1>"#);
+    let mut out = String::new();
     tabs(&mut out, "/hall-of-fame");
     let Some(shown) = shown else {
-        out.push_str(r#"<section class="panel"><p>No seasonal results are archived yet.</p></section></div>"#);
-        page::finish(&mut out);
+        out.push_str(r#"<section class="panel"><p>No seasonal results are archived yet.</p></section>"#);
         return Ok(out);
     };
     out.push_str(r#"<div class="rank-filters"><nav aria-label="Season">"#);
@@ -151,8 +147,6 @@ pub fn hall(book: &Book, wanted: Option<u32>) -> Result<String, &'static str> {
         out.push_str("</section>");
     }
     if empty { out.push_str(r#"<section class="panel"><p>No hall of fame entries recorded for this season.</p></section>"#); }
-    out.push_str("</div>");
-    page::finish(&mut out);
     Ok(out)
 }
 

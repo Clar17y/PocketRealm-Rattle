@@ -259,6 +259,16 @@ mod tests {
     }
 
     #[test]
+    fn a_seasonal_character_lets_the_permanent_one_pay() {
+        let group = group();
+        let g = game("Ash", 25);
+        let seat = Some(crate::circle::Seat { name:"Moss".to_string(), since:NOW });
+        let show = |seats: &[Option<crate::circle::Seat>]| render(&group.shown(seats), &BoxState::new(NOW), 1, &g, "/mail/compose", NOW, "").unwrap();
+        assert!(show(&[seat, None, None]).contains("Your Preseason character Ash pays and has 25 gold."));
+        assert!(show(&[]).contains("You have 25 gold."));
+    }
+
+    #[test]
     fn only_open_reveals_incoming_text_and_each_copy_is_independent() {
         let group = group();
         let mut post = BoxState::new(NOW);

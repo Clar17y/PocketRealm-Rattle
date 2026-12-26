@@ -842,12 +842,27 @@ footer span {color:var(--accent); margin:0 7px}
 .rank-page h3 {line-height:1.35; margin-bottom:2px}
 .rank-page .rank-score {text-align:right}
 .rank-page .rank-score strong {display:block; font-size:1rem; color:#ffe3a1}
+.rank-page .crowns {display:flex; flex-wrap:wrap; justify-content:end; gap:4px 6px; margin-top:4px; font-size:.8rem}
+.rank-page .crowns b {padding:1px 8px; border:1px solid var(--edge); border-radius:999px; font-weight:600; color:var(--ink)}
 @media(max-width:560px) {
   .rank-page .rank-filters nav {width:100%; gap:4px}
   .rank-page .rank-filters a {flex:1; min-width:0; padding-inline:3px}
   .rank-page article {grid-template-columns:2.25rem minmax(0,1fr); column-gap:8px; padding:12px 6px}
   .rank-page .rank-score {grid-column:1/-1; display:flex; flex-wrap:wrap; justify-content:end; gap:0 8px; align-items:baseline}
 }
+
+/* Front page of a private group */
+.front {overflow-wrap:anywhere}
+.front>* {margin-bottom:clamp(24px,4vw,44px)}
+.front h2 {margin-bottom:16px; color:#ffe3a1}
+.front .scene p {color:var(--ink); margin:.5rem 0}
+.front .scene a,#start a {display:inline-block; padding:10px 0; margin-right:22px; font-weight:600}
+.front .tiles {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr)); gap:16px}
+.front .tiles .scene {min-height:10rem; padding:16px}
+.front .tiles .panel,#creatures .tiles>div {text-align:center}
+.front .tiles img {width:96px; height:96px; object-fit:contain; image-rendering:pixelated}
+.front .tiles p {margin-bottom:0}
+#champion ul {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr)); gap:8px 24px; margin:0; padding-left:1.2rem}
 
 /* World bosses */
 .boss-page {max-width:46rem; margin-inline:auto; overflow-wrap:anywhere; font-variant-numeric:tabular-nums}
