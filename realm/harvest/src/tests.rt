@@ -121,7 +121,7 @@ fn an_event_pays_beyond_the_deposit_or_raises_the_price() {
     let row = roster::resource(3).unwrap();
     let rich = row.min_capacity;
     let gather = |remaining, offer, event| {
-        gather_under(3, row.zone, Node { remaining, decayed: 0 }, AT, AT, offer, row.level, false, 7, 0, MaybeNan::new(event))
+        gather_under(3, row.zone, Node { remaining, decayed: 0 }, AT, AT, offer, row.level, false, 7, 0, MaybeNan::new(event), 0)
     };
     let usual = gather(2, 90, 1.0).unwrap();
     assert_eq!((usual.actions, usual.spent, usual.quantity), (2, 60, 2));
@@ -132,4 +132,19 @@ fn an_event_pays_beyond_the_deposit_or_raises_the_price() {
     assert_eq!((less.actions, less.spent, less.quantity), (2, 80, 2));
     assert_eq!(gather(rich, 39, 0.75), Err("INSUFFICIENT_TURNS"));
     assert_eq!(gather(rich, 40, 0.75).unwrap().actions, 1);
+}
+
+#[test]
+fn a_scroll_adds_to_the_yield_after_the_level_bonus() {
+    let row = roster::resource(3).unwrap();
+    let gather = |level, scroll| {
+        let y = gather_under(3, row.zone, Node { remaining: 40, decayed: 0 }, AT, AT, 300, level, false, 7, 0,
+            MaybeNan::new(1.0), scroll).unwrap();
+        (y.actions, y.quantity, y.raw_xp, y.gems)
+    };
+    let (actions, quantity, xp, gems) = gather(row.level, 0);
+    assert_eq!((actions, quantity), (10, 10 * row.base_yield));
+    assert_eq!(gather(row.level, 15), (10, (1_150 * row.base_yield) / 100, xp, gems));
+    // Two levels above the resource make 1.2, with the scroll 1.38.
+    assert_eq!((gather(row.level + 2, 0).1, gather(row.level + 2, 15).1), (12 * row.base_yield, (1_380 * row.base_yield) / 100));
 }

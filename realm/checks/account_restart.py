@@ -265,7 +265,7 @@ def sessions(app):
             require(not left, "only session")
             for browser in browsers[1:-2]:
                 told(browser.request("/"), 403, ENDED)
-            for path, fields, status in (("/play/end-session", {}, 403), ("/play/end-session", dict(session="x"), 400),
+            for path, fields, status in (("/play/end-session", {}, 400), ("/play/end-session", dict(session="x"), 400),
                                          ("/play/end-sessions", dict(others=2), 404),
                                          ("/play/password", dict(current="x"), 400)):
                 expect(last.request(path, dict(csrf=last.csrf, **fields)), status)

@@ -5,6 +5,7 @@
 //! Prefix the request with P14 and a tab for 14 stocks and an OK14 reply.
 //! A14, stamina bits, mana bits and elite replace P14 for a fresh ambush.
 //! OKA14 adds the two final binary64 words before the usual payload.
+//! IRON and a tab in front of either puts the player under an Iron Skin Scroll.
 //! Each mode uses its stock count as the no-potion sentinel.
 //! G14 and H14 are P14 and A14 with the bits of a guild's part of damage and
 //! defence right after them.
@@ -27,6 +28,10 @@ fn pool(fields: &mut std::str::Split<'_, char>) -> Result<f64, &'static str> {
 }
 
 fn request(line: &str) -> Result<String, &'static str> {
+    let (line, iron) = match line.split_once('\t') {
+        Some(("IRON", rest)) => (rest, true),
+        _ => (line, false),
+    };
     let (body, width, exact, guild) = match line.split_once('\t') {
         Some(("A14", body)) => (body, 14, true, false),
         Some(("P14", body)) => (body, 14, false, false),
@@ -36,8 +41,8 @@ fn request(line: &str) -> Result<String, &'static str> {
     };
     let mut fields = body.split('\t');
     let might = if guild {
-        tactics::Might { damage: MaybeNan::new(pool(&mut fields)?), defence: MaybeNan::new(pool(&mut fields)?) }
-    } else { tactics::alone() };
+        tactics::Might { iron, damage: MaybeNan::new(pool(&mut fields)?), defence: MaybeNan::new(pool(&mut fields)?) }
+    } else { tactics::Might { iron, ..tactics::alone() } };
     let ambush = if exact {
         let stamina = pool(&mut fields)?;
         let mana = pool(&mut fields)?;

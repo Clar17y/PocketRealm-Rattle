@@ -6,6 +6,7 @@ use crate::guide_store;
 use crate::hunt::{self, Hunt};
 use crate::patrol::{self, Party};
 use crate::state::{Game, Outcome, Receipt};
+use crate::wares::{self, BARE, Cover};
 
 #[derive(Clone)]
 pub struct Spot {
@@ -55,6 +56,7 @@ pub struct Report {
     pub marks: Marks,
     /// What became of an ordinary event on the way.
     pub found: u32,
+    pub cover: Cover,
 }
 
 impl Report {
@@ -168,9 +170,13 @@ impl Party {
     ) -> Outcome<bool> {
         let (mob, prefix, elite, seed) = if guide_store::special(g) { guide_store::enemy(1, g.field.seed) }
             else { land::ambush_under(self.marks.all(), 1, trip.last.before, trip.last.tier, g.field.seed)? };
+        let cover = wares::fight(g);
+        trip.last.cover.add(cover);
         let (f, grants) = self.fight(&trip.last.stats, trip.last.mask, &trip.last.worn, trip.last.form,
-            mob, prefix, elite, seed)?;
-        crate::attire::wear(&mut g.gear, &mut g.rack, f.player_hits, f.mob_hits, prefix != 0 || elite != 0)?;
+            mob, prefix, elite, seed, cover.iron != 0)?;
+        if cover.shield == 0 {
+            crate::attire::wear(&mut g.gear, &mut g.rack, f.player_hits, f.mob_hits, prefix != 0 || elite != 0)?;
+        }
         h.entries[mob as usize].seen |= 1 << prefix;
         let result = if f.outcome == 1 {
             let items = hunt::loot(&mut g.field, h, shop, mob, prefix, &f, &mut self.awards)?;
@@ -220,7 +226,7 @@ pub fn start(g: &mut Game, now: u64, offer: u32, tier: u32) -> Outcome<()> {
         stats:g.stats, worn:crate::rack::worn(g), form:crate::discipline::form(g), boon,
         level:if g.practice.is_some() { g.hero.melee } else { 0 }, mask:crate::gear::mask(g), at:now, offered:offer, spent:turns, tier, before, prior_exits,
         skill_xp:0, character_xp:0, lost:0, start_hp:v.hp, end_hp:v.hp,
-        drops:[0; 12], events:Vec::new(), marks, found:NOTED,
+        drops:[0; 12], events:Vec::new(), marks, found:NOTED, cover:BARE,
     };
     let mut trip = match g.journey.take() {
         Some(mut j) => { j.last = last; j }
@@ -264,6 +270,7 @@ pub fn start(g: &mut Game, now: u64, offer: u32, tier: u32) -> Outcome<()> {
 
 pub fn gather(g: &mut Game, now: u64, id: u32, offer: u32) -> Outcome<Receipt> {
     let luck = crate::attire::luck(g)?;
+    let scroll = wares::harvest(g);
     let terms = g.guild.boon().terms();
     let j = g.journey.as_mut().ok_or("NOT_FOUND")?;
     let i = j.nodes.iter().position(|spot| spot.id == id).ok_or("NOT_FOUND")?;
@@ -271,7 +278,7 @@ pub fn gather(g: &mut Game, now: u64, id: u32, offer: u32) -> Outcome<Receipt> {
     let kind = spot.kind;
     let event = g.events.here(1)?.harvest(roster::resource(kind).ok_or("INVALID_NODE")?.item);
     let (update, node) = field::gather_one_taxed(&g.field, now, kind, spot.node, spot.at,
-        offer, g.hero.champion_until > now, g.hero.recovery > 0, luck, event, terms)?;
+        offer, g.hero.champion_until > now, g.hero.recovery > 0, luck, event, terms, scroll)?;
     if node.remaining == 0 {
         j.nodes.remove(i);
     } else {

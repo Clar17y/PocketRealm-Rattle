@@ -240,6 +240,41 @@ pub mod tests {
     }
 
     #[test]
+    fn a_guild_contract_can_use_the_tokens_that_the_host_gave() {
+        use crate::guild::tests::Camp;
+        use crate::host_act::Deed;
+        use crate::season_log::Step;
+        use guildhall::Act;
+        let mut camp = Camp::new("granted");
+        camp.guild(10);
+        assert_eq!(camp.decide(1, Act::Draw), 0);
+        let at = camp.now;
+        let mut g = pupil(camp.game(1), at);
+        for action in [Action::Tutorial(6), Action::QuestOpen, Action::Host(Deed::Tokens(45)),
+            Action::Host(Deed::Champion(1)), Action::Season(Step::Crowns([1, 0, 0, 0, 0, 0, 0]))] {
+            g = act(&g, action, at);
+        }
+        assert!(g.encode().starts_with(b"PR50 6 0 PR39 45 PR38 "));
+        assert_eq!(g.badges.as_ref().unwrap().book.at[crate::honors::SUPPORT as usize], at);
+        assert_eq!(crate::scrolls::balance(&g), 45);
+        let paid = act(&g, Action::Guild(Act::Reroll { contract:1 }, 0), at);
+        let read = Game::decode(&paid.encode(), at).unwrap();
+        assert_eq!((read.granted, crate::scrolls::balance(&read)), (45, 25));
+        assert_eq!(refused(&paid, Action::Guild(Act::Reroll { contract:0 }, 0), at), "WEEKLY_LIMIT_REACHED");
+        // The new stock and the guild spend the same grant in either order.
+        let boost = Action::BuyScroll(shop::XP, None);
+        let first = act(&g, boost.clone(), at);
+        let reroll = Action::Guild(Act::Reroll { contract:1 }, 0);
+        for mut spent in [act(&paid, boost, at), act(&first, reroll, at)] {
+            assert_eq!(crate::scrolls::balance(&spent), 0);
+            assert!(spent.encode().starts_with(b"PR52 "));
+            spent.granted -= 1;
+            assert!(Game::decode(&spent.encode(), at).is_err());
+        }
+        camp.close();
+    }
+
+    #[test]
     fn every_later_step_follows_from_its_own_deed() {
         let mut at = NOW;
         let mut g = act(&act(&pupil(Game::create(at, "Rowan_01").unwrap(), at), Action::Track, at), Action::Tutorial(6), at);

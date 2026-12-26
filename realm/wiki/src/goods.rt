@@ -321,7 +321,7 @@ fn poorest(both: bool) -> u32 {
     let left = |percent: u32| fp(100 - percent.min(99)) / fp(100);
     let (zone, wide) = (extreme(10, false), extreme(10, true));
     let event = if both { left(zone) * left(wide) } else { left(zone.max(wide)) };
-    harvest::gather_under(0, 1, field::Node { remaining: 80, decayed: 0 }, NOW, NOW, 300, 1, false, 1, 0, event)
+    harvest::gather_under(0, 1, field::Node { remaining: 80, decayed: 0 }, NOW, NOW, 300, 1, false, 1, 0, event, 0)
         .map_or(0, |y| y.spent / y.actions.max(1))
 }
 

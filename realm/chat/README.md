@@ -15,6 +15,8 @@ The game announces bosses, events and weekly crowns. Watch the zone for discover
 
 Visit the workshop, forge, quest board, guild, trophy exchange or casino. In town, also try the map and your inventory. In the wilds the gathering guide speaks on the location page. Open the same page later to hear another line. Somebody who heard of an achievement may mention it when you arrive.
 
-**Settings** lets you silence NPC Dialogue, hide Item Flavour Text or Bestiary Lore, and choose which notices to see at the host's desk where available. Save all the choices together. The occasional stranger at the end of an exploration is independent of NPC Dialogue.
+In **Settings**, turn off **NPC Dialogue** to silence the townspeople. The occasional stranger at the end of an exploration still speaks. **Item Flavour Text** and **Bestiary Lore** control descriptions in your inventory and bestiary.
+
+Under **Notifications**, choose which updates appear on your **Notices** page. These choices follow the active character. You can silence attacks, scouts, boss appearances, boss defeats and a full turn bank without changing anyone else's chat. The two expedition choices are saved for when expeditions send notices. Use **Save settings** to apply all your choices together.
 
 Solo characters can hear the townspeople but have no chat page. Restarting forgets visits, pins and unread marks. Group messages and waiting times remain in the private folder. Keep the entire folder private and back it up together with its season folders.

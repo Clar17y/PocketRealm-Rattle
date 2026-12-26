@@ -2,7 +2,7 @@
 //! of that counter are separate operations in routeHelpers.trackAchievements.
 use crate::boss_log::Note;
 use crate::state::{Action, Game, Outcome, Receipt};
-use crate::{direct, hunt, patrol, ruins, study, world};
+use crate::{direct, hunt, patrol, ruins, study, wares, world};
 
 const KILLS: usize = 0;
 const ZONES: usize = 1;
@@ -137,14 +137,16 @@ pub fn total(row: &hunt::Entry) -> u64 {
 // Direct defeats create a bestiary record, lost ambushes alone do not.
 // Each map retains the latest direct fight even after other actions.
 pub fn bestiary(g: &Game) -> Option<u64> {
-    let mut kills = 0;
-    for i in 0..roster::MOB_COUNT as usize {
-        if let Some(row) = entry(g, i) { kills += total(row); }
-        if let Some(more) = g.seasons.kills(i) { kills += more.total(); }
-    }
+    let kills = (0..roster::MOB_COUNT).map(|id| wares::kills(g, id).0).sum();
     if kills > 0 || latest(g, 0).is_some() || latest(g, FOREST_MOBS).is_some() {
         Some(kills)
     } else { None }
+}
+
+/// Turns spent, things gathered, things crafted and defeats since the record began.
+pub fn totals(g: &Game) -> Option<[u64; 4]> {
+    let v = &g.badges.as_ref()?.counters.values;
+    Some([TURNS, GATHERS, CRAFTS, DEATHS].map(|key| v[key]))
 }
 
 pub fn project(g: &Game, c: &Counters) -> badges::Values {
@@ -170,14 +172,13 @@ pub fn project(g: &Game, c: &Counters) -> badges::Values {
     }
     // 107 rows of eleven u32 kill counts fit in u64 even at their maxima.
     for (id, &mask) in c.seen.iter().enumerate() {
-        let (own, more) = (entry(g, id), g.seasons.kills(id));
-        if own.is_none() && more.is_none() { continue; }
-        if mask | more.map_or(0, |k| k.seen) == PREFIXES { v[BESTIARY] += 1; }
-        let kills = own.map_or(0, total) + more.map_or(0, |k| k.total());
+        let id = id as u32;
+        if mask | g.seasons.kills(id as usize).map_or(0, |k| k.seen) == PREFIXES || wares::complete(g, id) { v[BESTIARY] += 1; }
+        let (kills, _) = wares::kills(g, id);
         if kills == 0 { continue; }
         v[KILLS] += kills;
         v[UNIQUE] += 1;
-        if let Some(mob) = roster::mob(id as u32) { v[FAMILY + mob.family as usize] += kills; }
+        if let Some(mob) = roster::mob(id) { v[FAMILY + mob.family as usize] += kills; }
     }
     v
 }

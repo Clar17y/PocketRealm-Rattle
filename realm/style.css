@@ -529,6 +529,11 @@ nav a.guide-next::before {content:"✦"; position:absolute; bottom:calc(50% + .6
 .quests .profile form {margin-top:12px}
 .quests>.row:not(.panel) {margin:24px 0 12px}
 .quests>.row p {margin:0}
+.quests .effects {margin-top:12px; padding:16px}
+.quests .effects h2 {margin:0}
+.effects ul {list-style:none; margin:8px 0 0; padding:0}
+.effects li {padding:6px 0; border-top:1px solid var(--edge)}
+.effects span {color:var(--muted)}
 .quests .dailies,.quests .scrolls {display:grid; gap:12px}
 @media(min-width:1110px) {
   .quests .dailies,.quests .scrolls {grid-template-columns:repeat(3,minmax(0,1fr))}
@@ -556,6 +561,8 @@ nav a.guide-next::before {content:"✦"; position:absolute; bottom:calc(50% + .6
 .scrolls .charges {color:#cceda4; margin-top:8px}
 .scrolls article>strong:last-child {margin-top:auto}
 .scrolls summary {color:var(--accent); font-weight:600}
+.scrolls select {margin-bottom:10px}
+.scrolls .wear-alert {font-size:.88rem}
 .scrolls button {width:100%; padding-inline:12px; white-space:normal}
 .talents {font-variant-numeric:tabular-nums}
 .talents .profile p {margin:8px 0; font-size:.92rem}
@@ -850,8 +857,8 @@ footer span {color:var(--accent); margin:0 7px}
 .mail-page .abandon[open] {flex-basis:100%; background:var(--panel); border-radius:8px; padding:0 14px 12px}
 .mail-page .abandon p {margin:0 0 12px}
 .mail-page label {font-size:1rem}
-.mail-page textarea {display:block; width:100%; margin-top:7px; padding:.8rem; resize:vertical; border-radius:6px; font:inherit; background:#14120f; color:var(--ink)}
-.mail-page textarea,.mail-page select,.mail-page input {min-width:0; border:1px solid #93764a; font-weight:400}
+.mail-page textarea,.host-page textarea {display:block; width:100%; margin-top:7px; padding:.8rem; resize:vertical; border-radius:6px; font:inherit; background:#14120f; color:var(--ink)}
+.mail-page textarea,.mail-page select,.mail-page input,.host-page textarea,.host-page select,.host-page input {min-width:0; border:1px solid #93764a; font-weight:400}
 .mail-page textarea:focus-visible {outline:3px solid #ffda84; outline-offset:4px}
 .mail-page button {padding:11px 16px; margin:0 0 3px; min-height:44px; max-width:100%}
 .mail-page button:disabled,.vex button:disabled {cursor:default; background:#433b30; color:var(--muted); border-color:#665642; box-shadow:none}
@@ -1142,3 +1149,25 @@ form:not(:has(.outside>:hover)):has(.outside>[value="46"]:checked) .inside :nth-
 @media(max-width:560px) {
   .wiki .panel,.wiki-index .panel {padding:16px}
 }
+/* The desk of the host is made of tables and folded forms. */
+.host-page {overflow-wrap:anywhere; font-variant-numeric:tabular-nums}
+.host-page h2 {margin:30px 0 8px; color:#ffe3a1}
+.host-page .mail-page {margin-inline:0}
+.host-page .tools {justify-content:start; gap:4px 20px}
+.host-page .tools form {margin:0 0 0 auto}
+.host-page details {border-top:1px solid var(--edge)}
+.host-page summary {padding:12px 0; cursor:pointer; color:var(--accent); font-weight:600}
+.host-page details form,.host-page>form {max-width:36rem; margin-bottom:18px}
+.host-page label {display:block; margin:0 0 12px}
+.host-page .grid {display:grid; grid-template-columns:repeat(auto-fill,minmax(11rem,1fr)); gap:0 16px}
+.host-page option {padding:5px 2px}
+.host-page .scroll {overflow-x:auto}
+.host-page table {width:100%; border-collapse:collapse; overflow-wrap:normal}
+.host-page th,.host-page td {padding:10px 16px 10px 0; text-align:left; vertical-align:top; border-top:1px solid var(--edge); font-size:.94rem}
+.host-page thead th {border:0; color:var(--muted); font-weight:600}
+.host-page dl {display:grid; grid-template-columns:max-content minmax(0,1fr); gap:6px 20px}
+.host-page dt {color:var(--muted)}
+.host-page dd {margin:0}
+.host-page .times {margin:18px 0}
+.host-page .times svg {display:block; width:100%; border:1px solid var(--edge); border-radius:6px; background:var(--panel)}
+.host-page figcaption {margin-top:8px; color:var(--muted); font-size:.9rem}

@@ -46,10 +46,11 @@ pub fn submitted<'a>(name: Option<&str>, body: &'a str) -> Outcome<&'a str> {
 
 /// Whether nothing in this save belongs to a group: no letter, no shared boss,
 /// no Arena fight, no guild, no expedition and no casino round at a table that
-/// is kept elsewhere.
+/// is kept elsewhere, and no gift from the host.
 pub fn alone(g: &Game) -> bool {
     g.posted == 0 && g.bosses.mark == 0 && g.pvp.mark == 0 && g.raids.mark == 0 && !g.guild.any()
         && (g.casino.round == 0 || g.casino.results.is_some())
+        && (g.origin.is_none() || g.hero.champion_until == 0) && g.granted == 0
 }
 
 pub fn open(save: &Store, name: &str, time: u64) -> Outcome<(Game, Vec<u8>)> {

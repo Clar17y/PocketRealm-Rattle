@@ -1,0 +1,306 @@
+//! How long the game takes to answer its members, and how often it refuses.
+//! A row holds counts only. No name, address or form ever gets into one.
+use crate::page;
+use crate::reader::Reader;
+use crate::state::{BAD_SAVE, Outcome};
+use std::time::Duration;
+
+/// The groups of requests that the original measures, by name. Nothing else is.
+pub const ACTIONS: [&str; 10] = ["combat.site", "combat.start", "crafting.action", "equipment.change", "exploration.estimate",
+    "exploration.start", "gathering.action", "inventory.action", "pvp.action", "zones.travel"];
+pub const PERIODS: [&str; 5] = ["1h", "6h", "24h", "7d", "30d"];
+
+const MINUTE: u64 = 60_000;
+/// No row is wider than the steps of the longest period, and none is older.
+const WIDEST: u64 = 21_600_000;
+const OLDEST: u64 = 2_592_000_000;
+/// More than the rows of every width can be in all groups together.
+pub const ROWS: usize = 4_400;
+/// Decades, so that all rows together still fit in 64 bits.
+const LONGEST: u64 = 1 << 50;
+
+/// What happened in one group from this moment on. How wide a row is follows
+/// from its age, see [`operations::grain`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Row {
+    pub start: u64,
+    pub action: u8,
+    /// The most members online at any of its requests.
+    pub online: u8,
+    /// Answers with a status from 400 and from 500.
+    pub refused: u32,
+    pub failed: u32,
+    /// All answers together, in thousandths of a millisecond.
+    pub spent: u64,
+    pub counts: [u32; 11],
+}
+
+impl Row {
+    pub fn count(&self) -> u64 { self.counts.iter().map(|&n| n as u64).sum() }
+
+    /// Hundredths of a millisecond.
+    pub fn mean(&self) -> u64 { operations::mean(self.spent, 10 * self.count().max(1)) }
+
+    /// Milliseconds.
+    pub fn share(&self, percent: u32) -> u64 { operations::share(&self.counts, percent.min(100)) }
+
+    /// Refused and failed answers in 1/10,000.
+    pub fn errors(&self) -> u64 { operations::mean((self.refused as u64 + self.failed as u64) * 10_000, self.count().max(1)) }
+
+    fn add(&mut self, more: &Row) {
+        self.online = self.online.max(more.online);
+        self.refused = self.refused.saturating_add(more.refused);
+        self.failed = self.failed.saturating_add(more.failed);
+        self.spent = self.spent.saturating_add(more.spent).min(LONGEST);
+        for (n, m) in self.counts.iter_mut().zip(more.counts) { *n = n.saturating_add(m); }
+    }
+}
+
+/// The group of a request, or nothing for a page or form that is not measured.
+pub fn action(post: bool, path: &str) -> Option<usize> {
+    let name = match path.strip_prefix("/play/") {
+        Some(form) if post => match form {
+            "room" | "world-room" | "abandon" | "abandon-world" | "site-start" | "site-round" => "combat.site",
+            "fight" | "train" => "combat.start",
+            "craft" | "forge-reroll" | "forge-upgrade" => "crafting.action",
+            "equip" | "unequip" | "starter-weapon" => "equipment.change",
+            "explore" => "exploration.start",
+            "gather" | "gather-world" => "gathering.action",
+            "claim" | "deposit" | "deposit-batch" | "discard" | "repair" | "sell" | "sell-gear" | "sell-goods" | "sell-loot" | "sell-world"
+                | "use" | "use-stored" | "withdraw" | "withdraw-batch" => "inventory.action",
+            "travel" => "zones.travel",
+            _ if form.starts_with("arena-") => "pvp.action",
+            _ => return None,
+        },
+        None if !post => match path {
+            "/sites" | "/site-fight" | "/room-log" => "combat.site",
+            "/workshop" => "crafting.action",
+            "/explore" => "exploration.estimate",
+            "/inventory" | "/storage" => "inventory.action",
+            _ if path == "/arena" || path.starts_with("/arena/") => "pvp.action",
+            _ if page::recipe_path(path) => "crafting.action",
+            _ => return None,
+        },
+        _ => return None,
+    };
+    ACTIONS.iter().position(|&a| a == name)
+}
+
+/// The rows in memory, sorted by start and group.
+pub struct Figures {
+    rows: Vec<Row>,
+    // The first minute that is not in the file yet.
+    fresh: Option<u64>,
+    // The moment of the latest request.
+    clock: u64,
+}
+
+// Join rows with the same start and group.
+fn joined(mut rows: Vec<Row>) -> Vec<Row> {
+    rows.sort_by_key(|r| (r.start, r.action));
+    let mut out: Vec<Row> = Vec::with_capacity(rows.len());
+    for r in rows {
+        match out.last_mut() {
+            Some(last) if (last.start, last.action) == (r.start, r.action) => last.add(&r),
+            _ => out.push(r),
+        }
+    }
+    out
+}
+
+impl Figures {
+    pub fn new(rows: Vec<Row>, clock: u64) -> Self { Self { rows, fresh:None, clock } }
+
+    pub fn rows(&self) -> &[Row] { &self.rows }
+
+    pub fn note(&mut self, action: usize, now: u64, spent: Duration, status: u16, online: usize) {
+        let spent = u64::try_from(spent.as_micros()).unwrap_or(LONGEST).min(LONGEST);
+        let class = operations::class(status as u32);
+        let mut r = Row { start:operations::floor(now, MINUTE), action:action as u8, online:online as u8, spent,
+            refused:(class == 1) as u32, failed:(class == 2) as u32, ..Row::default() };
+        r.counts[operations::bucket(operations::mean(spent, 1_000)) as usize] = 1;
+        match self.rows.binary_search_by_key(&(r.start, r.action), |old| (old.start, old.action)) {
+            Ok(i) => self.rows[i].add(&r),
+            Err(i) => self.rows.insert(i, r),
+        }
+        self.fresh = Some(self.fresh.map_or(r.start, |first| first.min(r.start)));
+        self.clock = now;
+    }
+
+    /// Whether a minute has ended that is not in the file yet.
+    pub fn due(&self, now: u64) -> bool { self.fresh.is_some_and(|first| first + MINUTE <= now) }
+
+    /// The rows for the file. The older ones are as wide as their period needs.
+    /// After a clock was set back, those that lie ahead of it go.
+    pub fn packed(&self) -> Vec<Row> {
+        let now = self.clock;
+        joined(self.rows.iter().filter(|r| r.start <= now && r.start + OLDEST >= now)
+            .map(|r| Row { start:operations::floor(r.start, operations::grain(now - r.start)), ..*r }).collect())
+    }
+
+    /// These rows are in the file now.
+    pub fn saved(&mut self, rows: &[Row]) {
+        self.rows = rows.to_vec();
+        self.fresh = None;
+    }
+}
+
+/// The rows that began in this period.
+pub fn within(rows: &[Row], period: usize, now: u64) -> Vec<Row> {
+    let since = now.saturating_sub(operations::period(period as u32).0);
+    rows.iter().filter(|r| r.start >= since).copied().collect()
+}
+
+/// One row for each group, the slowest first.
+pub fn summary(rows: &[Row]) -> Vec<Row> {
+    let mut all = joined(rows.iter().map(|r| Row { start:0, ..*r }).collect());
+    all.sort_by_key(|r| std::cmp::Reverse(r.share(95)));
+    all
+}
+
+/// One row for each step of the period and each group.
+pub fn series(rows: &[Row], period: usize) -> Vec<Row> {
+    let step = operations::period(period as u32).1;
+    joined(rows.iter().map(|r| Row { start:operations::floor(r.start, step.max(1)), ..*r }).collect())
+}
+
+pub fn encode(rows: &[Row], out: &mut Vec<u8>) {
+    out.extend_from_slice(&(rows.len() as u16).to_le_bytes());
+    for r in rows {
+        out.extend_from_slice(&((r.start / MINUTE) as u32).to_le_bytes());
+        out.extend_from_slice(&[r.action, r.online]);
+        for n in [r.refused, r.failed] { out.extend_from_slice(&n.to_le_bytes()); }
+        out.extend_from_slice(&r.spent.to_le_bytes());
+        for n in r.counts { out.extend_from_slice(&n.to_le_bytes()); }
+    }
+}
+
+pub fn decode(input: &mut Reader, members: usize, from: u64) -> Outcome<Vec<Row>> {
+    let count = input.short()? as usize;
+    if count > ROWS { return Err(BAD_SAVE); }
+    let mut rows: Vec<Row> = Vec::with_capacity(count);
+    for _ in 0..count {
+        let start = input.word()? as u64 * MINUTE;
+        let mut r = Row { start, action:input.byte()?, online:input.byte()?, refused:input.word()?, failed:input.word()?, spent:input.long()?, ..Row::default() };
+        for n in &mut r.counts { *n = input.word()?; }
+        let later = rows.last().is_none_or(|last| (last.start, last.action) < (r.start, r.action));
+        let known = (r.action as usize) < ACTIONS.len() && r.online as usize <= members;
+        let whole = r.count() > 0 && r.spent <= LONGEST && r.refused as u64 + r.failed as u64 <= r.count();
+        if !later || !known || !whole || start < operations::floor(from, WIDEST) || start > operations::TIME_END { return Err(BAD_SAVE); }
+        rows.push(r);
+    }
+    Ok(rows)
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+
+    const NOW: u64 = 1_700_000_040_000;
+    const HOUR: u64 = 60 * MINUTE;
+
+    fn group(name: &str) -> usize { ACTIONS.iter().position(|&a| a == name).unwrap() }
+
+    fn ms(n: u64) -> Duration { Duration::from_millis(n) }
+
+    #[test]
+    fn only_the_groups_of_the_original_are_measured() {
+        assert!(ACTIONS.is_sorted());
+        for (post, path, name) in [(true, "/play/explore", "exploration.start"), (false, "/explore", "exploration.estimate"),
+            (true, "/play/travel", "zones.travel"), (true, "/play/arena-fight", "pvp.action"), (false, "/arena/history", "pvp.action"),
+            (false, "/recipes/0", "crafting.action"), (true, "/play/sell-gear", "inventory.action"), (true, "/play/site-round", "combat.site")] {
+            assert_eq!(action(post, path), Some(group(name)), "{}", path);
+            assert_eq!(action(!post, path), None, "{}", path);
+        }
+        for path in ["/", "/health", "/host/times", "/play/", "/play/mail-send", "/play/boss-join", "/arenas", "/notices", "/style.css", ""] {
+            assert!(action(true, path).is_none() && action(false, path).is_none(), "{}", path);
+        }
+    }
+
+    #[test]
+    fn a_minute_holds_what_the_original_would_write() {
+        let mut f = Figures::new(Vec::new(), NOW);
+        assert!(!f.due(u64::MAX));
+        for (spent, status) in [(ms(3), 200), (ms(25), 303), (Duration::from_micros(25_499), 400), (Duration::from_micros(25_500), 409), (ms(20_000), 503)] {
+            f.note(1, NOW + 59_999, spent, status, 2);
+        }
+        f.note(1, NOW, ms(1), 200, 3);
+        f.note(0, NOW, ms(1), 200, 1);
+        let [other, r] = f.rows() else { panic!("{:?}", f.rows()) };
+        assert_eq!((other.action, other.count(), r.start, r.online, r.refused, r.failed), (0, 1, NOW, 3, 2, 1));
+        assert_eq!((r.counts, r.spent), ([4, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1], 20_079_999));
+        assert_eq!((r.mean(), r.errors(), r.share(50), r.share(99)), (334_667, 5_000, 25, 12_800));
+        assert!(!f.due(NOW + MINUTE - 1) && f.due(NOW + MINUTE));
+        f.saved(&f.packed());
+        assert!(!f.due(u64::MAX) && f.rows().len() == 2);
+        // A clock that was set back adds to an earlier minute. The rows ahead of it go.
+        f.note(1, NOW - HOUR, ms(1), 200, 1);
+        assert_eq!((f.rows()[0].start, f.rows().len(), f.packed().len()), (NOW - HOUR, 3, 1));
+    }
+
+    // One answer in each minute of 31 days for every group.
+    fn busy() -> Figures {
+        let mut rows = Vec::new();
+        for minute in (0..31 * 24 * 60).rev() {
+            for action in 0..ACTIONS.len() as u8 {
+                let mut r = Row { start:NOW - minute * MINUTE, action, online:1 + action, spent:1_000 * minute, ..Row::default() };
+                r.counts[(minute % 11) as usize] = 1;
+                rows.push(r);
+            }
+        }
+        Figures::new(rows, NOW)
+    }
+
+    #[test]
+    fn old_rows_get_wider_and_no_period_notices() {
+        let all = busy();
+        let mut small = all.packed();
+        assert!(small.len() < ROWS && small.is_sorted_by_key(|r| (r.start, r.action)));
+        // Each later time starts from the rows that were packed before.
+        for later in [0, MINUTE, 6 * MINUTE, 5 * HOUR, 29 * 24 * HOUR] {
+            let now = NOW + later;
+            small = Figures::new(small, now).packed();
+            for period in 0..PERIODS.len() {
+                let (span, step) = operations::period(period as u32);
+                // Only the oldest step can be different.
+                let shown = |rows: &[Row]| series(&within(rows, period, now), period).into_iter().filter(|r| r.start > now - span).collect::<Vec<_>>();
+                let seen = shown(&small);
+                assert_eq!(seen, shown(all.rows()), "{} {}", PERIODS[period], later);
+                assert!(seen.iter().all(|r| r.start % step == 0) && seen.is_empty() == (later >= span));
+            }
+        }
+        assert!(Figures::new(small, NOW + 31 * 24 * HOUR).packed().is_empty());
+    }
+
+    #[test]
+    fn the_slowest_group_comes_first() {
+        let mut f = Figures::new(Vec::new(), NOW);
+        for (action, n) in [(3, 30), (5, 900), (1, 30), (5, 1)] { f.note(action, NOW, ms(n), 200, 1); }
+        let all: Vec<u8> = summary(f.rows()).iter().map(|r| r.action).collect();
+        assert_eq!(all, [5, 1, 3]);
+        assert!(summary(&[]).is_empty() && series(&[], 0).is_empty());
+        assert!(within(f.rows(), 0, NOW + HOUR).len() == 3 && within(f.rows(), 0, NOW + HOUR + 1).is_empty());
+    }
+
+    #[test]
+    fn rows_read_back_and_damaged_ones_are_refused() {
+        let good = busy().packed();
+        let back = |rows: &[Row]| {
+            let mut out = Vec::new();
+            encode(rows, &mut out);
+            let mut input = Reader { rest:&out };
+            let read = decode(&mut input, 10, NOW - 30 * 24 * HOUR)?;
+            if input.rest.is_empty() { Ok(read) } else { Err("more") }
+        };
+        assert_eq!(back(&good), Ok(good.clone()));
+        assert_eq!(back(&[]), Ok(Vec::new()));
+        let wrong: [fn(&mut Vec<Row>); 9] = [|r| r[0].spent = LONGEST + 1, |r| r[0].action = 10, |r| r[0].online = 11, |r| r[0].counts = [0; 11], |r| r[0].failed = 1_000_000,
+            |r| r.swap(0, 1), |r| r[1] = r[0], |r| r.last_mut().unwrap().start = operations::TIME_END + MINUTE, |r| r[0].start -= WIDEST];
+        for (i, change) in wrong.into_iter().enumerate() {
+            let mut bad = good.clone();
+            change(&mut bad);
+            assert_eq!(back(&bad), Err(BAD_SAVE), "{}", i);
+        }
+        assert_eq!(back(&vec![good[0]; ROWS + 1]), Err(BAD_SAVE));
+    }
+}

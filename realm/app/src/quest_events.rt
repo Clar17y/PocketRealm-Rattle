@@ -28,12 +28,14 @@ fn prefixed_kill(entry: &hunt::Entry) -> bool {
 }
 
 pub fn any_sighting(g: &Game) -> bool {
+    if crate::wares::any_complete(g) { return true; }
     g.hunt.as_ref().is_some_and(|h| h.entries.iter().any(|e| e.seen & !1 != 0))
         || g.world.as_ref().is_some_and(|w| w.entries.iter().any(|e| e.seen & !1 != 0))
 }
 
 pub fn has_prefix_access(g: &Game) -> bool {
-    if g.quest_prefix { return true; }
+    // A tome writes a row for every variant as well.
+    if g.quest_prefix || crate::wares::any_complete(g) { return true; }
     // combat/startRouteService records even a direct defeat. Ambushes
     // only record victories, though the local seen mask covers both.
     // The journal retains just the last direct report on each map.

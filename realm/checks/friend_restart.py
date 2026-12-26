@@ -96,6 +96,9 @@ def snapshot(save):
         files = {}
         try:
             for path in save.parent.iterdir():
+                if path.name == "copies":
+                    require(path.is_dir() and not path.is_symlink() and path.stat().st_mode & 0o777 == 0o700, "private copies")
+                    continue
                 if unfinished(path):
                     break
                 st = path.lstat()
@@ -252,6 +255,10 @@ class Server:
             require(invite and invite[1] not in self.seen, "fresh ordered invitation")
             self.codes[name] = invite[1]
             self.seen.add(invite[1])
+        host = re.fullmatch(f"Host ({HEX})", line(self.proc.stdout))
+        require(host and host[1] not in self.seen, "code of the host after the invitations")
+        self.host = host[1]
+        self.seen.add(host[1])
 
     def submit(self, path, **fields):
         return frame(self.port, path, fields, timeout=SLOW)

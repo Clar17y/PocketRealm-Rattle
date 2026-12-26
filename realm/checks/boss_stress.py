@@ -142,7 +142,7 @@ def siege(app, source, rng):
     people = hardy()
     f = fought(1, 2, NOW + MINUTE)
     with playing(app, source, people, remembered(people, [f])) as game:
-        span, aim, storms = 0, Aim(rng), 0
+        span, aim, storms, steps = 0, Aim(rng), 0, []
         for _ in range(ROUNDS):
             now = deadline(f) - MINUTE
             # The first storm of the first round only shows how long one takes.
@@ -162,9 +162,13 @@ def siege(app, source, rng):
             game.party.settle(now)
             step = game.party.steps[-1]
             require(f["past"][-1]["alive"] == len(FIGHTERS), "nobody falls")
-            stopped(app, step, aim)
+            steps.append(step)
             start(app, game.save, now)
             game.check()
+        # Some rounds change no member. Then only the file of the bosses is written, and nothing lies between two files.
+        several = [step for step in steps if step.changed]
+        for i in range(ROUNDS):
+            stopped(app, several[i % len(several)], aim)
         last = decode(game.save.with_name(BOSS_FILE).read_bytes())[0]["fights"][-1]
         return dict(fighters=len(last["sides"]), rounds=last["round"], storms=storms, kills_between_files=aim.hits)
 
@@ -179,7 +183,8 @@ def dying(proc, delay):
     killer.start()
     yield
     killer.join()
-    proc.wait(timeout=5)
+    # A killed game ends only after the disk has answered it, and a busy disk takes seconds.
+    proc.wait(timeout=party.SLOW)
 
 
 class Aim:

@@ -201,10 +201,12 @@ pub fn craft(g: &mut Game, time: u64, id: u32, quantity: u32) -> Outcome<Receipt
     // Only this private proposal advances the stream. Every item in a
     // batch uses the same skill and worn luck from before its XP award.
     let mut field = q.field;
+    // Every order uses up a charge, also one for goods that cannot gain.
+    let scroll = crate::wares::fortune(g);
     if q.recipe.equipment != 0 {
         let level = field::level(skill(g, q.recipe.skill).xp);
         // Only equipment is rolled, so only it profits from the guild's luck.
-        let fortune = guildworks::luck(g.guild.boon().value(guild_log::FORTUNE), 0);
+        let fortune = guildworks::luck(g.guild.boon().value(guild_log::FORTUNE), scroll);
         let luck = crate::attire::luck(g)?.saturating_add(fortune);
         let champion = g.hero.champion_until > time;
         for _ in 0..quantity {

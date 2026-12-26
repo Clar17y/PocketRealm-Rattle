@@ -61,6 +61,7 @@ tests=(
     //realm/gifts:gifts_test
     //realm/mail:mail_test
     //realm/standings:standings_test
+    //realm/shop:shop_test
     //realm/casino:casino_test
     //realm/guilds:guilds_test
     //realm/guildworks:guildworks_test
@@ -83,6 +84,7 @@ tests=(
     //realm/chat:chat_test
     //realm/chat/words:chatwords_test
     //realm/seasons:seasons_test
+    //realm/operations:operations_test
 )
 probes=(
     //realm/save/probe:probe
@@ -123,6 +125,7 @@ probes=(
     //realm/gifts/probe:probe
     //realm/mail/probe:probe
     //realm/standings/probe:probe
+    //realm/shop/probe:probe
     //realm/casino/probe:probe
     //realm/guilds/probe:probe
     //realm/guildworks/probe:probe
@@ -142,6 +145,7 @@ probes=(
     //realm/tutorial/probe:probe
     //realm/chat/probe:probe
     //realm/seasons/probe:probe
+    //realm/operations/probe:probe
 )
 "${bazel_cmd[@]}" test --test_output=errors "${tests[@]}"
 "${bazel_cmd[@]}" build --remote_download_regex='.*[.]verdict([.]axioms)?$' "${probes[@]}"
@@ -260,6 +264,8 @@ check_probe siteplay siteplay_replay
 check_campaign siteplay siteplay_restart
 check_probe standings rank_replay
 check_campaign standings rank_restart
+check_probe shop shop_replay
+check_campaign shop shop_restart
 check_probe casino casino_replay casino_goals_replay
 # The casino added two kinds of quests to the daily pool, so later boards differ from
 # the ones that the quests and the token shop were released with.
@@ -303,5 +309,7 @@ node realm/checks/people_data.mjs
 check_probe chat chat_replay
 # Chat adds dialogue to the first journey and announcements to the shared files.
 check_campaign chat chat_restart account_restart event_restart season_restart arrival_compare vex_restart
+check_probe operations operations_replay
+check_campaign operations operations_restart
 python3 -B -m unittest discover -s measure -p test_mutations.py
 printf 'PASS real application, saves, service outcomes and battle replays\n'

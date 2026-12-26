@@ -465,14 +465,34 @@ impl Ledger {
         }
     }
 
-    fn spawn(&mut self, files: &mut Files, mob: u32, zone: u32, seed: u32, now: u64) -> Outcome<Vec<Change>> {
+    // The record with a new boss, and its bytes.
+    fn haunted(&self, group: &Circle, mob: u32, zone: u32, seed: u32, now: u64) -> Outcome<(State, Vec<u8>)> {
+        if now < self.state.updated { return Err("CLOCK_RANGE"); }
         let mut next = self.state.clone();
         next.revision = next.revision.checked_add(1).ok_or("REVISION_LIMIT")?;
         next.updated = now;
         next.seed = seed;
         next.begin(mob, zone, 0, now);
-        let last = admitted(files.group, &next, None)?;
+        let last = admitted(group, &next, None)?;
+        Ok((next, last))
+    }
+
+    fn spawn(&mut self, files: &mut Files, mob: u32, zone: u32, seed: u32, now: u64) -> Outcome<Vec<Change>> {
+        let (next, last) = self.haunted(files.group, mob, zone, seed, now)?;
         self.finish(files, Settled { next, changes:Vec::new() }, last)
+    }
+
+    // The host draws nothing, but the stream moves on as in a search.
+    fn summons(&self, now: u64) -> u32 { wilds::next(wilds::next(self.state.seed.wrapping_add(now as u32))) }
+
+    /// Whether the host can call this boss now.
+    pub fn callable(&self, group: &Circle, mob: u32, zone: u32, now: u64) -> Outcome<()> {
+        if self.state.open().is_some() { return Err("SLOT_CONFLICT"); }
+        self.haunted(group, mob, zone, self.summons(now), now).map(|_| ())
+    }
+
+    pub fn call(&mut self, files: &mut Files, mob: u32, zone: u32, now: u64) -> Outcome<()> {
+        self.spawn(files, mob, zone, self.summons(now), now).map(|_| ())
     }
 }
 

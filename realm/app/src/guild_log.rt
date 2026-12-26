@@ -54,18 +54,24 @@ impl Boon {
         if cost == 0 { 0 } else { guildworks::reduced(cost, self.value(TRAVEL)) }
     }
 
-    /// Experience with the bonus. The scroll for it is not on sale yet.
+    /// Experience with the guild bonus alone.
     pub fn trained(&self, xp: u32) -> u32 { guildworks::trained(xp, self.value(XP), 0) }
 
     /// The award of at most `most` that the bonus raised to `paid`, if any.
     /// A larger award never pays less, so one search finds it.
     pub fn award(&self, paid: u32, most: u32) -> Option<u32> {
+        self.original(paid, most, false)
+    }
+
+    pub fn original(&self, paid: u32, most: u32, raised: bool) -> Option<u32> {
+        let bonus = if raised { shop::XP_PERCENT } else { 0 };
+        let trained = |xp| guildworks::trained(xp, self.value(XP), bonus);
         let (mut low, mut high) = (0, most.min(paid));
         while low < high {
             let middle = low + (high - low) / 2;
-            if self.trained(middle) < paid { low = middle + 1; } else { high = middle; }
+            if trained(middle) < paid { low = middle + 1; } else { high = middle; }
         }
-        (self.trained(low) == paid).then_some(low)
+        (trained(low) == paid).then_some(low)
     }
 
     pub fn terms(&self) -> field::Terms {
@@ -76,8 +82,8 @@ impl Boon {
         self.bonus[DAMAGE as usize] != Bonus::default() || self.bonus[DEFENCE as usize] != Bonus::default()
     }
 
-    pub fn might(&self) -> tactics::Might {
-        tactics::Might { damage:self.value(DAMAGE), defence:self.value(DEFENCE) }
+    pub fn might(&self, iron: bool) -> tactics::Might {
+        tactics::Might { iron, damage:self.value(DAMAGE), defence:self.value(DEFENCE) }
     }
 
     /// Fights in sites take the bonuses with the prepared player.
