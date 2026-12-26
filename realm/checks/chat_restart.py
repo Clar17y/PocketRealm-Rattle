@@ -126,9 +126,8 @@ def retry(app):
                 with party.server((command, app[1]), save) as live:
                     a = live.login(A, 2)
                     first = form(a, 0, "one-copy")
-                    hand.stop(written)
-                    a.request(SEND, first, abandon=True)
-                    require(live.proc.wait(timeout=10) != 0, "interrupted send")
+                    with hand.replacing(live.proc, written):
+                        a.request(SEND, first, abandon=True)
                 require(save.with_name(FILE).exists() == bool(written), "atomic publication")
                 # A stopped writer can leave an unfinished file until the next start.
                 with party.server(app, save, known=NAMES) as live:
@@ -179,9 +178,8 @@ def interrupted(app):
             with party.server((command, app[1]), copy) as live:
                 a = live.login(A, 2)
                 order = guild.fields(a, guild.look(a, "/guild/settings"), "disband", guild=1)
-                hand.stop(1)
-                a.request("/play/guild-disband", order, abandon=True)
-                require(live.proc.wait(timeout=10) != 0, "interrupted guild decision")
+                with hand.replacing(live.proc, 1):
+                    a.request("/play/guild-disband", order, abandon=True)
             require(guild.contents(copy) == before | {guild.HALL: after[guild.HALL]}, "only the guild write")
             with party.server(app, copy) as live:
                 expect(live.login(A, 2).request("/chat/guild"), 403, "CHANNEL_CLOSED")
