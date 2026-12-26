@@ -107,7 +107,7 @@ def starters(binary, assets):
                     check(path, choices, [[("rev", "7"), ("node", str(i))]
                                           for i in starters_for_tree(tree)])
                     check("no reset", controls(page, RESET), [])
-                    for label in ("Automatic combat still uses Light Attack", "bonuses are inactive"):
+                    for label in ("site rooms</a> and ambushes", "bonuses are inactive"):
                         check(label, label in page.html, True)
                 form = next(row for row in choices if row[-1][1] == str(node))
                 learned(Page(ok(request(port, BUY, form))), node, receipt=True)

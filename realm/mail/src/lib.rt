@@ -19,6 +19,8 @@ pub struct Letter {
     pub read: bool,
     pub sent: bool,
     pub inbox: bool,
+    /// Written by the game in the sender's name. It never was in Sent.
+    pub system: bool,
     pub subject: String,
     pub body: String,
 }
@@ -27,6 +29,8 @@ pub struct Letter {
 pub struct BoxState {
     pub revision: u32,
     pub updated: u64,
+    /// The newest letter that the game wrote, or zero.
+    pub system: u32,
     pub letters: Vec<Letter>,
 }
 
@@ -123,7 +127,7 @@ fn page_number(rank: u32) -> u32
 
 impl BoxState {
     pub fn new(created: u64) -> Self {
-        Self { revision: 0, updated: created, letters: Vec::new() }
+        Self { revision: 0, updated: created, system: 0, letters: Vec::new() }
     }
 
     pub fn valid(&self, players: u32, created: u64, now: u64) -> bool {
@@ -148,16 +152,39 @@ impl BoxState {
         let id = advance(self.revision);
         if id == 0 { return Err("REVISION_LIMIT"); }
         let remaining = debit(gold);
-        self.letters.push(Letter {
-            id, sender: actor, recipient: target, at, read: false, sent: true, inbox: true,
+        self.store(Letter {
+            id, sender: actor, recipient: target, at, read: false, sent: true, inbox: true, system: false,
             subject, body,
         });
+        Ok(remaining)
+    }
+
+    /// The game tells one member what another did. It is free and needs no
+    /// friendship, and it takes a place in the inbox like any other letter.
+    pub fn inform(
+        &mut self, players: u32, actor: u32, target: u32, at: u64, subject: String, body: String,
+    ) -> Result<(), &'static str> {
+        if players < 2 || players > 64 || actor == target || !member(players, actor) || !member(players, target)
+            || !clean(subject.as_str(), 100) || !clean(body.as_str(), 1000) { return Err("INVALID_STATE"); }
+        if !clock(self.updated, at) { return Err("CLOCK_RANGE"); }
+        let id = advance(self.revision);
+        if id == 0 { return Err("REVISION_LIMIT"); }
+        self.store(Letter {
+            id, sender: actor, recipient: target, at, read: false, sent: false, inbox: true, system: true,
+            subject, body,
+        });
+        self.system = id;
+        Ok(())
+    }
+
+    fn store(&mut self, letter: Letter) {
+        let (id, actor, target, at) = (letter.id, letter.sender, letter.recipient, letter.at);
+        self.letters.push(letter);
         if prune(self.letters.as_mut_slice(), actor, target) {
             self.letters.retain(|r| r.sent || r.inbox);
         }
         self.revision = id;
         self.updated = at;
-        Ok(remaining)
     }
 
     /// Unlike the service's readMail, inspection never marks a letter read.

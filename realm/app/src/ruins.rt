@@ -45,7 +45,7 @@ pub struct Attempt {
 pub fn learned(g: &Game) -> u64 {
     let local = g.room.as_ref().map(|r| r.recipes).unwrap_or(0);
     let remote = g.ruins.as_ref().map(|r| r.recipes).unwrap_or(0);
-    remote | local as u64 | g.bosses.recipes
+    remote | local as u64 | g.bosses.recipes | g.sites.as_ref().map_or(0, |s| s.recipes)
 }
 
 fn unlock(known: u64, code: u32) -> u64 {
