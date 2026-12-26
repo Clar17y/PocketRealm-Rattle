@@ -1,0 +1,188 @@
+#![dialect(Rust)]
+
+//! Only for the throwaway comparison database.
+use onlinebase::{BEGIN, Base, COMMIT, Limits, ROLLBACK, Rows, Source, ToParam};
+use rows::{Fault, Record, Session, Work};
+use std::env;
+use std::process::ExitCode;
+use std::vec;
+use storageclient::Address;
+
+mod tables;
+
+struct Trial { base: Base, now: u64, writes: usize }
+
+impl Session for Trial {
+    fn now(&self) -> u64 { self.now }
+    fn ask(&mut self, sql: &str, args: &[&dyn ToParam]) -> Work<Rows> {
+        self.writes = self.writes.saturating_add(1);
+        Ok(self.base.ask(sql, args)?)
+    }
+}
+
+fn rewrite<R: Record>(db: &mut dyn Session) -> Work<usize> {
+    let table = R::table();
+    let mask = table.writable();
+    let all = db.ask(&table.select(), &[])?;
+    for row in &all {
+        let image = R::read(row)?;
+        image.patch(db, &image, &mask, false)?;
+        if mask.is_empty() {
+            image.delete(db)?;
+            image.insert(db)?;
+        } else {
+            image.patch(db, &image, &mask, true)?;
+        }
+    }
+    Ok(all.len())
+}
+
+fn id(db: &mut Trial, sql: &str) -> Work<String> {
+    let rows = db.ask(sql, &[])?;
+    let row = rows.get(0).ok_or(Fault::BadRow)?;
+    Ok(row.get_text(0).ok().flatten().ok_or(Fault::BadRow)?.to_string())
+}
+
+fn defaults(db: &mut Trial) -> Work<()> {
+    use rows::{accounts, player_zone_explorations, players, pvp_ratings, roulette_rounds};
+    let a = accounts::Account { email: "rows@example.invalid".to_string(), ..Default::default() }.create(db, &[])?;
+    assert!(a.id.len() == 36 && a.role == "player" && a.created_at == db.now as i64 && !a.email_verified);
+    let p = players::Player {
+        username: "Test".to_string(), account_id: a.id.clone(), character_xp: i64::MIN, gold: i32::MAX, ..Default::default()
+    }.create(db, &[players::GOLD, players::CHARACTER_XP])?;
+    assert!(p.gold == i32::MAX && p.character_xp == i64::MIN && p.character_level == 1);
+    assert!(p.attributes.contains("vitality"));
+    let zone_id = id(db, "SELECT id FROM zones LIMIT 1")?;
+    let site = player_zone_explorations::PlayerZoneExploration {
+        zone_id, player_id: p.id.clone(), ..Default::default()
+    }.create(db, &[])?;
+    assert!(site.id.len() == 25 && site.id.starts_with("c") && site.turns_explored == 0);
+    let spin = roulette_rounds::RouletteRound::default().create(db, &[])?;
+    assert!(spin.spin_number > 0 && spin.result.is_none());
+    let rating = pvp_ratings::PvpRating { player_id: p.id.clone(), ..Default::default() }.create(db, &[])?;
+    assert!(rating.created_at == db.now as i64 && rating.updated_at == rating.created_at);
+    db.now += 1;
+    let n = db.writes;
+    rating.patch(db, &rating, &[pvp_ratings::WINS], false)?;
+    assert!(db.writes == n);
+    rating.patch(db, &rating, &[pvp_ratings::WINS], true)?;
+    assert!(matches!(rating.delete(db), Err(Fault::Replan)));
+    let q = format!("{} WHERE id=$1::text", pvp_ratings::TABLE.select());
+    let reloaded = db.ask(&q, &[&rating.id])?;
+    let current = pvp_ratings::PvpRating::read(reloaded.get(0).ok_or(Fault::BadRow)?)?;
+    assert!(current.updated_at == db.now as i64);
+    let mut next = current.clone();
+    next.wins = i32::MIN;
+    next.losses = 7;
+    next.updated_at = -1;
+    current.patch(db, &next, &[pvp_ratings::WINS, pvp_ratings::UPDATED_AT], false)?;
+    assert!(matches!(current.patch(db, &next, &[pvp_ratings::WINS], false), Err(Fault::Replan)));
+    let reloaded = db.ask(&q, &[&rating.id])?;
+    let last = pvp_ratings::PvpRating::read(reloaded.get(0).ok_or(Fault::BadRow)?)?;
+    assert!(last.updated_at == -1 && last.wins == i32::MIN && last.losses == 0);
+    assert!(last.patch(db, &last, &["bad"], true).is_err());
+    assert!(last.patch(db, &last, &[pvp_ratings::ID], true).is_err());
+    last.delete(db)?;
+    assert!(db.ask(&q, &[&rating.id])?.is_empty());
+    Ok(())
+}
+
+fn extremes(db: &mut Trial) -> Work<()> {
+    use rows::{ConditionType, ResourceType, combat_template_slots, combat_templates, drop_tables, items, support_tickets};
+    let player_id = id(db, "SELECT id FROM players LIMIT 1")?;
+    let template_id = id(db, "SELECT id FROM item_templates LIMIT 1")?;
+    let mob_template_id = id(db, "SELECT id FROM mob_templates LIMIT 1")?;
+    let reporter_account_id = id(db, "SELECT id FROM accounts LIMIT 1")?;
+    for amount in ["-9.9999", "0.0001", "9.9999"] {
+        let drop = drop_tables::DropTable {
+            mob_template_id: mob_template_id.clone(), item_template_id: template_id.clone(),
+            drop_chance: amount.to_string(), ..Default::default()
+        }.create(db, &[])?;
+        assert!(drop.drop_chance == amount);
+    }
+    for value in [-0.0, f64::from_bits(1), f64::from_bits(0x3ff0000000000001), f64::MAX] {
+        let item = items::Item {
+            template_id: template_id.clone(), owner_id: player_id.clone(), current_durability: Some(value),
+            bonus_stats: Some("null".to_string()), ..Default::default()
+        }.create(db, &[])?;
+        assert!(item.bonus_stats.as_deref() == Some("null") && item.max_durability.is_none());
+        assert!(item.current_durability.map(f64::to_bits) == Some(value.to_bits()));
+        let test = db.ask("SELECT float8send(current_durability)=float8send($1::float8) FROM items WHERE id=$2::text",
+                          &[&value, &item.id])?;
+        assert!(test.get(0).and_then(|r| r.get_bool(0).ok().flatten()) == Some(true));
+        item.patch(db, &item, &[items::CURRENT_DURABILITY], true)?;
+    }
+    let template = combat_templates::CombatTemplate { player_id, ..Default::default() }.create(db, &[])?;
+    let slot = combat_template_slots::CombatTemplateSlot {
+        template_id: template.id, condition_type: Some(ConditionType::AnyMagicDot),
+        resource: Some(ResourceType::Stamina), ..Default::default()
+    };
+    let result = slot.create(db, &[])?;
+    assert!(slot.condition_type == result.condition_type && slot.resource == result.resource);
+    let ticket = support_tickets::SupportTicket {
+        id: "edge".to_string(), public_id: "edge".to_string(), reporter_account_id,
+        sensitivity_flags: Some(vec![Some("NULL".to_string()), None, Some("a,\"\\{}★\n".to_string()), Some(String::new())]),
+        duplicate_ticket_ids: None, description: "★".repeat(4000), closed_at: Some(1),
+        created_at: -1, updated_at: 8_639_999_999_999_999, ..Default::default()
+    };
+    let read = ticket.insert(db)?;
+    assert!(read.values() == ticket.values());
+    read.delete(db)?;
+    Ok(())
+}
+
+fn malformed(db: &mut Trial) -> Work<()> {
+    use rows::turn_banks::TurnBank;
+    for sql in ["SELECT 1", "SELECT NULL,1,2,3", "SELECT 'x','bad',2,3", "SELECT 'x',1,2,'8640000000000001'",
+                "SELECT 'x',1,2,3,4"] {
+        let bad = db.ask(sql, &[])?;
+        assert!(matches!(TurnBank::read(bad.get(0).ok_or(Fault::BadRow)?), Err(Fault::BadRow)));
+    }
+    let bad = db.ask("SELECT 'x','x','x','NaN',1,1", &[])?;
+    assert!(rows::drop_tables::DropTable::read(bad.get(0).ok_or(Fault::BadRow)?).is_err());
+    let bad = db.ask("SELECT 'x','x',1,'x','unknown',NULL,NULL,NULL,NULL", &[])?;
+    assert!(rows::combat_template_slots::CombatTemplateSlot::read(bad.get(0).ok_or(Fault::BadRow)?).is_err());
+    let bad = db.ask("SELECT 'x','x','x','x','Infinity',NULL,1,NULL,0,false,false", &[])?;
+    assert!(rows::items::Item::read(bad.get(0).ok_or(Fault::BadRow)?).is_err());
+    Ok(())
+}
+
+fn run(address: &Address, expected: usize) -> Work<()> {
+    let source = Source::new(address, Limits::default()).ok_or(Fault::BadRow)?;
+    let mut db = Trial { base: source.connect()?, now: 1_781_697_600_000, writes: 0 };
+    db.base.ask("SET extra_float_digits=3", &[])?;
+    let errors = rows::check(&mut db.base)?;
+    for e in &errors { eprintln!("{e}"); }
+    if !errors.is_empty() { return Err(Fault::BadRow); }
+    println!("Catalog matches");
+    db.base.ask(BEGIN, &[])?;
+    let count = tables::all(&mut db)?;
+    assert!(count == expected);
+    db.base.ask(COMMIT, &[])?;
+    println!("Read and wrote {count} rows across {} tables", rows::TABLES.len());
+    db.base.ask(BEGIN, &[])?;
+    defaults(&mut db)?;
+    extremes(&mut db)?;
+    malformed(&mut db)?;
+    db.base.ask(ROLLBACK, &[])?;
+    println!("Defaults, patches, stale writes, extremes and bad rows passed");
+    db.base.ask(BEGIN, &[])?;
+    db.base.ask("ALTER TABLE roulette_rounds ALTER COLUMN started_at DROP DEFAULT, ADD COLUMN surplus text", &[])?;
+    let errors = rows::check(&mut db.base)?;
+    assert!(errors.len() == 2 && errors.iter().any(|s| s.contains("roulette_rounds.started_at")));
+    assert!(errors.iter().any(|s| s.contains("roulette_rounds.surplus")));
+    db.base.ask(ROLLBACK, &[])?;
+    println!("Catalog drift detected");
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    let Some(address) = env::var("DATABASE_URL").ok().and_then(|s| Address::read(&s)) else { return ExitCode::from(2) };
+    if address.database != "pocketrealm_parity" { return ExitCode::from(2); }
+    let Some(n) = env::args().nth(1).and_then(|s| s.parse::<usize>().ok()) else { return ExitCode::from(2) };
+    if let Err(e) = run(&address, n) {
+        eprintln!("Row trial failed {e:?}");
+        return ExitCode::from(1);
+    }
+    ExitCode::from(0)
+}
