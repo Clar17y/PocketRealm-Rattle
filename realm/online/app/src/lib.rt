@@ -98,7 +98,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
                 let route = game.route(&request, &id, clock());
                 (ticket, id, route)
             } else { break };
-            let route = route.unwrap_or_else(|error| Dispatch::Say(Done::refused(&error, &id)));
+            let route = route.unwrap_or_else(|error| Dispatch::Say(onlineparts::refused(&error, &id)));
             let (bell, own) = (bell.clone(), id.clone());
             let answer = match route {
                 Dispatch::Say(done) => answer(done, id, None),
@@ -142,7 +142,7 @@ fn tell(bell: &Bell, ticket: Ticket, result: Result<Done, Failure>, id: String) 
                 Failure::Unknown => api::refusal(500, "RESULT_UNKNOWN", "The result is unknown"),
                 _ => entry::internal(),
             };
-            bell.answer(ticket, answer(Done::refused(&why, &id), id, None));
+            bell.answer(ticket, answer(onlineparts::refused(&why, &id), id, None));
         }
     }
 }
@@ -153,5 +153,5 @@ fn answer(done: Done, id: String, later: Option<u32>) -> Answer {
 
 fn busy(id: String) -> Answer {
     let error = api::refusal(503, "BUSY", "The server is busy");
-    answer(Done::refused(&error, &id), id, Some(1))
+    answer(onlineparts::refused(&error, &id), id, Some(1))
 }

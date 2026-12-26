@@ -5,6 +5,8 @@ use api::check::Fields;
 use api::routes::Route;
 use api::{Call, Refusal};
 use json::object;
+use onlineparts::{encode, json, refused};
+use onlineturns::{Change, iso};
 use jwt::Claims;
 use onlineworks::{Act, Done, Fault, Mode, Tx, Work};
 
@@ -51,20 +53,36 @@ impl Act for Turns {
     fn seed(&self) -> u32 { self.seed }
 
     fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
-        match self.action {
-            Action::Read => onlineturns::state(tx, &self.player, &self.request),
-            Action::Spend(amount) => onlineturns::change(tx, &self.player, &self.request, amount, false),
-            Action::Grant(amount) => {
-                let result = onlineturns::change(tx, &self.player, &self.request, amount, true)?;
-                if result.status == 200 {
-                    let details = onlineworks::encode(&object! { "action": "grant_turns", "amount": amount });
-                    let now = tx.now;
-                    let saved = tx.ask(AUDIT, &[&self.player, &details, &now])?;
-                    if saved.rows_affected() != Some(1) { return Err(Fault::BadRow); }
-                }
-                Ok(result)
+        let error = |status, code, message: &str| refused(&api::refusal(status, code, message), &self.request);
+        let missing = || error(404, "NOT_FOUND", "Turn bank not found");
+        let (amount, refund) = match self.action {
+            Action::Read => {
+                let Some(bank) = onlineturns::state(tx, &self.player)? else { return Ok(missing()) };
+                return Ok(json(200, &object! {
+                    "currentTurns": bank.turns, "timeToCapMs": bank.wait, "lastRegenAt": iso(bank.last)
+                }));
             }
-        }
+            Action::Spend(amount) => (amount, false),
+            Action::Grant(amount) => (amount, true),
+        };
+        let step = match onlineturns::change(tx, &self.player, amount, refund)? {
+            Change::Invalid => return Ok(error(400, "INVALID_TURNS", "Turn spend amount must be a positive integer")),
+            Change::Missing => return Ok(missing()),
+            Change::Insufficient => return Ok(error(400, "INSUFFICIENT_TURNS", "Insufficient turns")),
+            Change::Saved(step) => step,
+        };
+        let now = tx.now;
+        let body = if refund {
+            let details = encode(&object! { "action": "grant_turns", "amount": amount });
+            let saved = tx.ask(AUDIT, &[&self.player, &details, &now])?;
+            if saved.rows_affected() != Some(1) { return Err(Fault::BadRow); }
+            object! { "success": true, "previousTurns": step.previous, "refunded": amount, "currentTurns": step.balance,
+                "lastRegenAt": iso(now), "timeToCapMs": step.wait }
+        } else {
+            object! { "previousTurns": step.previous, "spent": amount, "currentTurns": step.balance,
+                "lastRegenAt": iso(now), "timeToCapMs": step.wait }
+        };
+        Ok(json(200, &body))
     }
 }
 

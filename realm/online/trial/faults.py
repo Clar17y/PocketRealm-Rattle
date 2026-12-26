@@ -62,14 +62,14 @@ def change(path, text):
 
 
 def files():
-    for part in ("works", "turns", "parts/hero", "app"):
+    for part in ("works", "turns", "parts", "parts/hero", "app"):
         folder = ROOT / part
         for source in [folder / "BUILD.bazel", *sorted((folder / "src").rglob("*.rt"))]:
             relative = source.relative_to(folder)
             target = COPY / ("trials" if part == "app" else part) / relative
             text = change(source.relative_to(ROOT).as_posix(), source.read_text(encoding="utf-8"))
             if source.name == "BUILD.bazel":
-                for dep in ("works", "turns", "parts/hero"):
+                for dep in ("works", "turns", "parts", "parts/hero"):
                     text = text.replace(f"//realm/online/{dep}:", f"//realm/online/app/faults/{dep}:")
             yield target, text.encode()
 

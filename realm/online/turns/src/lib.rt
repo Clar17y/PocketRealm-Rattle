@@ -4,8 +4,7 @@
 //! that writes. The proved rules `regen` and `bank` do the arithmetic.
 
 use onlinebase::Row;
-use onlineworks::{Done, Fault, Tx, Work};
-use json::object;
+use onlineworks::{Fault, Tx, Work};
 
 #[cfg(test)]
 mod tests;
@@ -59,44 +58,35 @@ pub fn iso(millis: u64) -> String {
     format!("{year:04}-{month:02}-{date:02}T{:02}:{:02}:{:02}.{:03}Z", rest / 3_600_000, rest / 60_000 % 60, rest / 1_000 % 60, rest % 1_000)
 }
 
-fn missing(id: &str) -> Done {
-    Done::refused(&api::refusal(404, "NOT_FOUND", "Turn bank not found"), id)
-}
+pub struct State { pub turns: u64, pub wait: Option<u64>, pub last: u64 }
 
-pub fn state(tx: &mut Tx<'_>, player: &str, id: &str) -> Work<Done> {
+pub enum Change { Invalid, Missing, Insufficient, Saved(bank::Step) }
+
+pub fn state(tx: &mut Tx<'_>, player: &str) -> Work<Option<State>> {
     let now = tx.now;
-    let Some(bank) = read(tx, player, now)? else { return Ok(missing(id)) };
+    let Some(bank) = read(tx, player, now)? else { return Ok(None) };
     if bank.carry > 99 { return Err(Fault::BadRow); }
     let (stored, elapsed) = (bank.stored.min(FULL), known(now.saturating_sub(bank.last)));
     let (whole, _, left) = if bank.champion {
         regen::read_champion(stored, bank.carry, elapsed)
     } else { regen::read_free(stored, bank.carry, elapsed) };
-    Ok(Done::json(200, &object! { "currentTurns": whole, "timeToCapMs": left, "lastRegenAt": iso(bank.last) }))
+    Ok(Some(State { turns: whole, wait: left, last: bank.last }))
 }
 
-pub fn change(tx: &mut Tx<'_>, player: &str, id: &str, amount: u32, refund: bool) -> Work<Done> {
+pub fn change(tx: &mut Tx<'_>, player: &str, amount: u32, refund: bool) -> Work<Change> {
     let now = tx.now;
-    if amount == 0 {
-        return Ok(Done::refused(&api::refusal(400, "INVALID_TURNS", "Turn spend amount must be a positive integer"), id));
-    }
-    let Some(Bank { stored, carry, last, champion }) = read(tx, player, now)? else { return Ok(missing(id)) };
+    if amount == 0 { return Ok(Change::Invalid); }
+    let Some(Bank { stored, carry, last, champion }) = read(tx, player, now)? else { return Ok(Change::Missing) };
     if carry > 99 { return Err(Fault::BadRow); }
     let elapsed = known(now.saturating_sub(last));
     // Above both caps, every debit fails and every credit fills the bank.
     let step = bank::project(champion as u32, refund as u32, amount.min(95_042), 1, stored.min(FULL), carry, elapsed, 1);
     match step.code {
         0 => {}
-        3 => return Ok(Done::refused(&api::refusal(400, "INSUFFICIENT_TURNS", "Insufficient turns"), id)),
+        3 => return Ok(Change::Insufficient),
         _ => return Err(Fault::BadRow),
     }
     let changed = tx.ask(WRITE, &[&player, &step.balance, &step.progress, &now])?;
     if changed.rows_affected() != Some(1) { return Err(Fault::BadRow); }
-    let body = if refund {
-        object! { "success": true, "previousTurns": step.previous, "refunded": amount, "currentTurns": step.balance,
-            "lastRegenAt": iso(now), "timeToCapMs": step.wait }
-    } else {
-        object! { "previousTurns": step.previous, "spent": amount, "currentTurns": step.balance,
-            "lastRegenAt": iso(now), "timeToCapMs": step.wait }
-    };
-    Ok(Done::json(200, &body))
+    Ok(Change::Saved(step))
 }

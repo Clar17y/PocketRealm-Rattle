@@ -650,6 +650,61 @@ def rounds(_program):
         sql("DELETE FROM boss_encounters;")
 
 
+def probes(program):
+    """Set the preconditions which a replay against one healthy process cannot set."""
+    proxy = Proxy()
+    with server(program, proxy.url) as s:
+        proxy.plan = "closed"
+        with proxy.lock:
+            proxy.cut(*proxy.open)
+        s.ready(503)
+        assert s.ask("GET", "/health/live")[:2] == (200, {"status": "ok"})
+        assert s.ask("GET", "/health/ready")[:2] == (503, {"status": "error"})
+        assert s.ask("GET", "/health")[:2] == (200, {"status": "degraded"})
+        proxy.plan = None
+        s.ready()
+    fixed = os.path.join(os.path.dirname(program), "standstill")
+    s = Server(fixed, REFERENCE_DRAINING=1)
+    try:
+        deadline = time.monotonic() + 10
+        while s.ask("GET", "/health")[1] != {"status": "ok"}:
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+        assert s.ask("GET", "/health/live")[:2] == (200, {"status": "ok"})
+        assert s.ask("GET", "/health/ready")[:2] == (503, {"status": "shutting_down"})
+    finally:
+        assert s.stop() == 0
+
+
+def input_edges(program):
+    with server(program) as s:
+        address = ("127.0.0.1", s.port)
+        with socket.create_connection(address, 5) as stalled:
+            stalled.sendall(b"POST /api/v1/admin/turns/grant HTTP/1.1\r\nHost: test\r\nContent-Length: 5\r\n\r\n{")
+            assert s.ask("GET", "/health/live", timeout=3)[0] == 200
+            stalled.sendall(b'"x"}')
+            response = http.client.HTTPResponse(stalled)
+            response.begin()
+            assert response.status == 401
+            response.read()
+        for payload in (b"{", b"[" * 40 + b"]" * 40, b"\xff", b"null"):
+            client = http.client.HTTPConnection(*address, timeout=5)
+            client.request("POST", "/api/v1/admin/turns/grant", payload,
+                           {"content-type": "application/json", "x-request-id": "not-a-uuid"})
+            response = client.getresponse()
+            body = json.loads(response.read())
+            client.close()
+            assert response.status == 500 and body["error"]["code"] == "INTERNAL_ERROR"
+            assert body["error"]["requestId"] == response.headers["x-request-id"] != "not-a-uuid"
+        with socket.create_connection(address, 5) as large:
+            large.sendall(b"POST /api/v1/admin/turns/grant HTTP/1.1\r\nHost: test\r\nContent-Length: 102401\r\n\r\n")
+            response = http.client.HTTPResponse(large)
+            response.begin()
+            assert response.status == 413
+            response.read()
+        assert s.ask("GET", "/health/live")[0] == 200
+
+
 def grant(program):
     """The recorded admin-turns-grant, including its audit entry and capped refunds."""
     program = os.path.join(os.path.dirname(program), "standstill")
@@ -806,7 +861,7 @@ def timer(_program):
 
 
 TESTS = (health, rules, strangers, alone, lost, killed, gone, outage, limits, circle, mixed, farewell, crash, order, names, rounds,
-         empty, unique, refusal, shared, roster, repeat, timer, grant, admission, startup)
+         empty, unique, refusal, shared, roster, repeat, timer, grant, admission, startup, probes, input_edges)
 
 
 def main() -> None:

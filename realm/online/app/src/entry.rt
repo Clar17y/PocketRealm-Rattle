@@ -137,7 +137,7 @@ pub fn health(path: &str, stopping: bool, well: bool) -> Option<Dispatch> {
         "/health" | "/health/ready" => (200, "ok"),
         _ => return None,
     };
-    Some(Dispatch::Say(Done::json(code, &object! { "status": status })))
+    Some(Dispatch::Say(onlineparts::json(code, &object! { "status": status })))
 }
 
 impl Game {
@@ -171,18 +171,22 @@ impl Game {
     }
 
     pub fn route(&mut self, request: &Request, id: &str, now: u64) -> Result<Dispatch, Refusal> {
+        let trial = self.trial && request.method == Method::Post && request.path == "/api/v1/turns/spend";
+        let matched = if trial { routes::find(routes::Method::Get, "/api/v1/turns") }
+            else { method(request.method).and_then(|m| routes::find(m, &request.path)) };
+        if let Some((route, _)) = &matched {
+            if route.path.starts_with("/health") {
+                let well = self.board.connected() > 0 && self.board.beat().is_some_and(|beat| beat < Duration::from_secs(3));
+                if let Some(answer) = health(route.path, self.stopping, well) { return Ok(answer); }
+            }
+        }
         let body = if !request.json || request.body.is_empty() { object! {} } else {
             match json::read(&request.body) {
                 Some(value @ (Json::Object(_) | Json::List(_))) => value,
                 _ => return Err(internal()),
             }
         };
-        let trial = self.trial && request.method == Method::Post && request.path == "/api/v1/turns/spend";
-        let matched = if trial { routes::find(routes::Method::Get, "/api/v1/turns") }
-            else { method(request.method).and_then(|m| routes::find(m, &request.path)) };
         let Some((route, address)) = matched else { return Ok(missing(request.method, &request.path)) };
-        let well = self.board.connected() > 0 && self.board.beat().is_some_and(|beat| beat < Duration::from_secs(3));
-        if let Some(answer) = health(route.path, self.stopping, well) { return Ok(answer); }
         let seed = (self.seed)(id).ok_or_else(internal)?;
         let claims = request.token.as_ref().and_then(|raw| jwt::check(raw.as_bytes(), now / 1000, &self.secret));
         let sender = match &claims {
@@ -223,7 +227,7 @@ impl Game {
                     }
                 }
                 Guard::Limit(limit) if self.limited(limit, a.claims.as_ref(), now) => {
-                    return Ok(Dispatch::Say(Done::json(429, &object! { "error": limit.message, "code": "RATE_LIMITED" })));
+                    return Ok(Dispatch::Say(onlineparts::json(429, &object! { "error": limit.message, "code": "RATE_LIMITED" })));
                 }
                 _ => {}
             }

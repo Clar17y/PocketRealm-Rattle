@@ -7,6 +7,7 @@ rattle_library(
         "//realm/json:json",
         "//realm/jwt:jwt",
         "//realm/online/turns:onlineturns",
+        "//realm/online/parts:onlineparts",
         "//realm/online/works:onlineworks",
         "@rattle//library/std",
     ],
