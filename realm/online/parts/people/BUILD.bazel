@@ -1,11 +1,24 @@
-load("@rattle//bazel:rules.bzl", "rattle_library")
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 rattle_library(
     name = "onlinepeople",
     deps = [
         "//realm/api:api",
+        "//realm/friends:friends",
+        "//realm/json:json",
         "//realm/jwt:jwt",
+        "//realm/mail:mail",
+        "//realm/online/base:onlinebase",
+        "//realm/online/parts:onlineparts",
+        "//realm/online/shared/news:onlinenews",
+        "//realm/online/turns:onlineturns",
         "//realm/online/works:onlineworks",
         "@rattle//library/std",
     ],
+)
+
+rattle_test(
+    name = "onlinepeople_test",
+    size = "small",
+    crate = ":onlinepeople",
 )
