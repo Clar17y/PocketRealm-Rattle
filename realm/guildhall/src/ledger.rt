@@ -94,7 +94,11 @@ impl Stored {
         let mut last = through;
         for (player, entry) in waiting {
             if entry.serial != last.checked_add(1)? { return None; }
-            if hall.verdict(player, super::PASSED, entry.at, &entry.act) != 0 { return None; }
+            let mut facts = super::PASSED;
+            if let Act::Found { name, tag, .. } = &entry.act {
+                facts.taken = hall.taken(name, tag);
+            }
+            if hall.verdict(player, facts, entry.at, &entry.act) != 0 { return None; }
             hall.apply(player, entry.at, &entry.act);
             last = entry.serial;
         }
