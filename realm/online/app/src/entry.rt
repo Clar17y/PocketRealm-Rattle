@@ -25,8 +25,15 @@ pub enum Dispatch {
     Say(Done),
     Limited(Answer),
     Password(onlineentry::Request),
-    Do(Box<dyn Act + Send>),
+    Do(Box<dyn Act + Send>, Option<u32>),
     Season(Season, Admission),
+}
+
+impl Dispatch {
+    pub fn prepared(request: onlineentry::Request) -> Self {
+        let catch_up = request.catch_up();
+        Self::Do(Box::new(request), catch_up)
+    }
 }
 
 struct Visit { player: String, now: u64 }
@@ -213,7 +220,7 @@ impl Game {
         let call = Call { sender, address, query, body };
         if trial {
             signed_in(sender)?;
-            return Ok(Dispatch::Do(onlinehero::spend(&call, claims.as_ref().ok_or_else(internal)?, id, seed)?));
+            return Ok(Dispatch::Do(onlinehero::spend(&call, claims.as_ref().ok_or_else(internal)?, id, seed)?, None));
         }
         self.advance(Admission { id: id.to_string(), route, call, claims, next: 0, seed }, now, door, ticket)
     }
@@ -251,7 +258,7 @@ impl Game {
         let input = routes::check(a.route, &a.call)?;
         if onlineentry::handles(a.route) {
             let request = onlineentry::route(a.route, input, a.claims, a.id, a.seed, &self.secret, now)?;
-            return Ok(if request.password() { Dispatch::Password(request) } else { Dispatch::Do(Box::new(request)) });
+            return Ok(if request.password() { Dispatch::Password(request) } else { Dispatch::prepared(request) });
         }
         let parts: [Part; 9] = [
             onlineawards::route, onlinebattle::route, onlinegoods::route,
@@ -260,7 +267,7 @@ impl Game {
         ];
         for part in parts {
             if let Some(action) = part(a.route, &input, a.claims.as_ref(), &a.id, a.seed)? {
-                return Ok(Dispatch::Do(action));
+                return Ok(Dispatch::Do(action, None));
             }
         }
         Err(refusal(404, "NOT_FOUND", "Not found"))

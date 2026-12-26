@@ -36,7 +36,8 @@ fn schema(source: &Source, fixture: bool) -> Result<(), &'static str> {
         base.ask("CREATE SCHEMA IF NOT EXISTS rattle", &[]).map_err(|_| receipts)?;
         base.ask("CREATE TABLE IF NOT EXISTS rattle.receipts (action uuid PRIMARY KEY DEFAULT gen_random_uuid(), \
             made timestamptz NOT NULL DEFAULT now())", &[]).map_err(|_| receipts)?;
-        base.ask("CREATE TABLE IF NOT EXISTS rattle.attempts (subject text PRIMARY KEY, until_ms bigint NOT NULL,             tries integer NOT NULL)", &[]).map_err(|_| "Cannot prepare login counters.")?;
+        base.ask("CREATE TABLE IF NOT EXISTS rattle.attempts (subject text PRIMARY KEY, until_ms bigint NOT NULL, \
+            tries integer NOT NULL)", &[]).map_err(|_| "Cannot prepare login counters.")?;
     }
     base.ask("SELECT subject, until_ms, tries FROM rattle.attempts LIMIT 0", &[])
         .map_err(|_| "Check rattle.attempts. Apply trial/receipts.sql.")?;
@@ -125,9 +126,18 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
                     if passwords.submit(ticket, since, own, request) { continue; }
                     busy(id)
                 }
-                Dispatch::Do(act) => {
+                Dispatch::Do(act, catch_up) => {
                     let publish = publish.clone();
-                    if board.put_since(since, act, move |result| tell(&bell, ticket, result, own, &publish)).is_ok() { continue; }
+                    let jobs = board.clone();
+                    if board.put_since(since, act, move |result| {
+                        let seed = catch_up.filter(|_| result.as_ref().is_ok_and(|d| d.status == 200));
+                        tell(&bell, ticket, result, own, &publish);
+                        if let Some(seed) = seed {
+                            let _ = jobs.put(Box::new(onlineentry::CatchUp(seed)), move |result| {
+                                if let Ok(done) = result { messages::send(&publish, &bell, done.live); }
+                            });
+                        }
+                    }).is_ok() { continue; }
                     busy(id)
                 }
                 Dispatch::Season(season, admission) => {

@@ -6,6 +6,9 @@ mod identity;
 mod links;
 mod starter;
 mod views;
+mod events;
+mod roll;
+pub use events::CatchUp;
 
 
 use api::{Input, Refusal, refusal};
@@ -67,6 +70,10 @@ fn revoke(id: &str, reason: &str) -> Live {
 }
 
 impl Request {
+    pub fn catch_up(&self) -> Option<u32> {
+        matches!(self.path, "/api/v1/auth/login" | "/api/v1/auth/refresh").then_some(self.seed)
+    }
+
     pub fn password(&self) -> bool {
         matches!(self.input, Input::Credentials { .. } | Input::Register { .. } | Input::ResetPassword { .. } | Input::ChangePassword { .. })
     }

@@ -4,6 +4,9 @@ rattle_library(
     name = "onlineentry",
     deps = [
         "//realm/api:api",
+        "//realm/worldevents:worldevents",
+        "//realm/wilds:wilds",
+        "//spawns:spawns",
         "//realm/bcrypt:bcrypt",
         "//realm/digest:digest",
         "//realm/foreign/openrattle/crypto",
