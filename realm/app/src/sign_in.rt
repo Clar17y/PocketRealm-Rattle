@@ -146,9 +146,9 @@ impl Desk {
     }
 
     /// The campaign has opened, so the invitation can turn into an account.
-    pub fn enter(&mut self, store: &Store, group: &Circle, actor: u32, password: Option<&str>, now: u64) -> Outcome<Caller> {
+    pub fn enter(&mut self, store: &Store, group: &Circle, actor: u32, password: Option<&str>, agent: &str, now: u64) -> Outcome<Caller> {
         if let Some(password) = password { self.renew(store, group, actor, password)?; }
-        self.sessions.open(actor, now)
+        self.sessions.open(actor, agent, now)
     }
 
     pub fn owns(path: &str) -> bool {

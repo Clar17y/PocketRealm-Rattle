@@ -34,6 +34,8 @@ pub struct Request {
 pub struct PartyRequest {
     pub request: Request,
     pub session: Option<String>,
+    /// What the browser says about itself. It can be anything.
+    pub agent: String,
 }
 
 /// One deadline for a whole request or a whole reply, not for each piece.
@@ -121,7 +123,7 @@ struct HeaderSet<'a> {
     has_content_encoding: bool,
     has_authorization: bool,
     has_referer: bool,
-    has_user_agent: bool,
+    agent: Option<&'a [u8]>,
     has_content_disposition: bool,
 }
 
@@ -157,7 +159,7 @@ fn read_request<R: Read>(
         has_content_encoding: false,
         has_authorization: false,
         has_referer: false,
-        has_user_agent: false,
+        agent: None,
         has_content_disposition: false,
     };
 
@@ -178,6 +180,7 @@ fn read_request<R: Read>(
         (Some(id), Some(value)) => parse_party_cookie(value, id)?,
         _ => None,
     };
+    let agent = headers.agent.and_then(|value| String::from_utf8(value.to_vec()).ok()).unwrap_or_default();
 
     let leftover = &buf[header_end..];
     if !post {
@@ -191,6 +194,7 @@ fn read_request<R: Read>(
         return Ok(PartyRequest {
             request: Request { post, target, body: String::new() },
             session,
+            agent,
         });
     }
 
@@ -224,6 +228,7 @@ fn read_request<R: Read>(
     Ok(PartyRequest {
         request: Request { post, target, body },
         session,
+        agent,
     })
 }
 
@@ -393,10 +398,10 @@ fn parse_header_line<'a>(
         }
         headers.has_referer = true;
     } else if eq_ignore_ascii_case(name, b"user-agent") {
-        if headers.has_user_agent {
+        if headers.agent.is_some() {
             return Err(400);
         }
-        headers.has_user_agent = true;
+        headers.agent = Some(value);
     } else if eq_ignore_ascii_case(name, b"content-disposition") {
         if headers.has_content_disposition {
             return Err(400);

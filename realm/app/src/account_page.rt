@@ -110,12 +110,13 @@ pub fn account(name: &str, rows: &[Row], now: u64, message: &str, alert: bool) -
 <h2>Sessions</h2><ul class="sessions">"#);
     for (i, row) in rows.iter().enumerate() {
         let signed = age(now, row.issued).to_lowercase();
+        let kind = escape_html(&row.browser);
         if i == 0 {
-            let _ = write!(out, "<li><b>This browser</b> <span>Signed in {}</span></li>", signed);
+            let _ = write!(out, "<li><b>This browser</b> <span>{}{}Signed in {}</span></li>", kind, if kind.is_empty() { "" } else { " · " }, signed);
         } else {
-            let _ = write!(out, r#"<li><b>Another browser</b> <span>Signed in {}. Last used {}.</span>
+            let _ = write!(out, r#"<li><b>{}</b> <span>Signed in {}. Last used {}.</span>
 <form method="post" action="/play/end-session"><input type="hidden" name="session" value="{}"><button>End session</button></form></li>"#,
-                signed, age(now, row.used).to_lowercase(), row.id);
+                if kind.is_empty() { "Another browser" } else { &kind }, signed, age(now, row.used).to_lowercase(), row.id);
         }
     }
     out.push_str("</ul>");
@@ -161,7 +162,7 @@ mod tests {
 
     #[test]
     fn the_account_page_offers_to_end_only_other_sessions() {
-        let row = |id, issued, used| Row { id, issued, used };
+        let row = |id, issued, used| Row { id, issued, used, browser:String::new() };
         let alone = account("Alder", &[row(7, 0, 60_000)], 60_000, "", false);
         assert!(alone.contains("This browser") && !alone.contains("end-session"));
         let html = account("Alder", &[row(7, 0, 7_200_000), row(9, 3_600_000, 7_140_000)], 7_200_000, "Ended", false);
@@ -169,5 +170,10 @@ mod tests {
         assert!(html.contains(r#"name="session" value="9""#) && !html.contains(r#"value="7""#));
         assert!(html.contains("Signed in 2h ago") && html.contains("Signed in 1h ago. Last used 1m ago."));
         assert!(html.contains("End all other sessions") && html.contains(r#"<p role="status">Ended</p>"#));
+        assert!(html.contains("<b>This browser</b> <span>Signed in 2h ago") && html.contains("<b>Another browser</b>"));
+        let known = |id, name: &str| Row { browser:name.to_string(), ..row(id, 0, 0) };
+        let html = account("Alder", &[known(7, "Firefox on Linux"), known(9, "Edge on Windows")], 0, "", false);
+        assert!(html.contains("<b>This browser</b> <span>Firefox on Linux · Signed in just now</span>"));
+        assert!(html.contains("<b>Edge on Windows</b> <span>Signed in just now. Last used just now.</span>"));
     }
 }

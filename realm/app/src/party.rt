@@ -343,7 +343,7 @@ impl Party {
     }
 
     /// The pages in front of the game. Only they work without a session.
-    fn enter(&mut self, save: &Store, stream: &mut TcpStream, door: Door, form: Option<&str>,
+    fn enter(&mut self, save: &Store, stream: &mut TcpStream, door: Door, form: Option<&str>, agent: &str,
         time: u64, now: u64) -> Outcome<()> {
         let answer = match form {
             None => Answer::Page(200, account_page::door(door, "", false, "")),
@@ -364,7 +364,7 @@ impl Party {
             let _ = reply(stream, 503, HTML, html.as_bytes());
             return Ok(());
         }
-        let caller = match self.desk.enter(save, &self.group, actor, password.as_deref(), now) {
+        let caller = match self.desk.enter(save, &self.group, actor, password.as_deref(), agent, now) {
             Ok(caller) => caller,
             Err(code) => return stop(stream, code),
         };
@@ -400,7 +400,7 @@ impl Party {
         let time = state::now(clock)?;
         let now = self.desk.sessions.now()?;
         if let Some(door) = Door::ALL.into_iter().find(|door| req.target == door.path()) {
-            return self.enter(save, stream, door, req.post.then_some(req.body.as_str()), time, now);
+            return self.enter(save, stream, door, req.post.then_some(req.body.as_str()), &received.agent, time, now);
         }
         let caller = match self.desk.sessions.caller(received.session.as_deref(), now) {
             Ok(caller) => caller,

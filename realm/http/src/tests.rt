@@ -690,6 +690,16 @@ fn party_selects_only_the_exact_world_cookie() {
 }
 
 #[test]
+fn party_passes_on_what_the_browser_calls_itself() {
+    for (headers, agent) in [("", ""), ("uSeR-aGeNt: \t Mozilla/5.0 <b> \r\n", "Mozilla/5.0 <b>"), ("User-Agent:\r\n", "")] {
+        assert_eq!(party(get_with(headers).as_bytes()).unwrap().agent, agent);
+    }
+    // Bytes that are no text count as no name.
+    let raw = [b"GET / HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nUser-Agent: x".as_slice(), &[0xff], b"\r\n\r\n"].concat();
+    assert_eq!(party(&raw).unwrap().agent, "");
+}
+
+#[test]
 fn party_rejects_ambiguous_headers_without_changing_solo() {
     let pair = format!("pr_session_{}={}", WORLD, SESSION);
     for headers in [
