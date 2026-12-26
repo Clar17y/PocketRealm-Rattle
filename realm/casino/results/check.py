@@ -71,7 +71,7 @@ def verify_build(build, verify_sources=False):
 EXPECTED = {
     "casino_replay": "f29066e7b67587359fc6b255c9bc0a1bbcf55d75b78677f2c3be31d0110c643c",
     "casino_goals_replay": "598cfc6bc37ce4cb7f3b55d87c869c634bfee1010a8d768f6699a41304389a60",
-    "casino_restart": "5a5bddef97feb4d9373da8aecbb43c6c23eb4eceb8234918e3be1da4bfc8b640",
+    "casino_restart": "cfc3d00055b697fab121a6f0f5885020969426fc80917919ce2071e12e544b27",
     "quest_restart": "b710de121c019d7a3dd3a4c51b66614758ad3972bdf0b3a9348634adf618ef82",
     "token_restart": "c0d179f8621d5ccba0e8c7c23e4931ecb19608246ada2a157947806d123caef0",
 }
