@@ -13,8 +13,10 @@ Attachments include name, url, contentType and sizeBytes. Settings use the indiv
 The field column counts recorded refusals checked here, excluding guards. “Not compared” means no recorded field refusal.
 See [tests.rt](src/tests.rt) for schema cases and permissive filters. A dash means no fields or no recorded later error.
 The last column lists observed state and rule errors, including conflicts and server faults. Other outcomes may be reachable.
-The guild log checks membership before parsing page in the original. Callers must preserve that precedence.
-Boss sign-up resolves due rounds first. Exploration start checks turns only after activity, health and zone checks.
+Nine routes look at the state before they refuse the fields. The table marks them with state_first, and their variant can be
+Refused with that refusal. A boss and its sign-up resolve due rounds first. The guild log checks membership and the
+expedition history the guild before the page. The two starts, scouting, challenging and training check first
+whether the player is inside an encounter site. Exploration start checks turns after activity, health and zone.
 
 | Route | Guards | Inputs | Variant | Field refusals | Later refusals |
 | --- | --- | --- | --- | --- | --- |
@@ -79,9 +81,9 @@ Boss sign-up resolves due rounds first. Exploration start checks turns only afte
 | GET /api/v1/bestiary/expeditions | S | — | Empty | — | — |
 | GET /api/v1/boss/active | S | — | Empty | — | — |
 | GET /api/v1/boss/history | S | query page?=1, pageSize?=10 | Pagination | Not compared | — |
-| GET /api/v1/boss/:id | S | id uuid | Id | 1 | NOT_FOUND |
+| GET /api/v1/boss/:id | S | id uuid | Id or Refused | 1 | NOT_FOUND |
 | GET /api/v1/boss/:id/round/:num | S | address id, num | BossRound | 1 | NOT_FOUND |
-| POST /api/v1/boss/:id/signup | S Y | id uuid / body autoSignUp?=false | Signup | 1 | ENCOUNTER_ENDED, INSUFFICIENT_TURNS, IS_RECOVERING, NOT_FOUND, TURN_STATE_CHANGED, WRONG_ZONE |
+| POST /api/v1/boss/:id/signup | S Y | id uuid / body autoSignUp?=false | Signup or Refused | 1 | ENCOUNTER_ENDED, INSUFFICIENT_TURNS, IS_RECOVERING, NOT_FOUND, TURN_STATE_CHANGED, WRONG_ZONE |
 | POST /api/v1/casino/exchange | S Y CASINO | body turns | Turns | 34 | INSUFFICIENT_TURNS, NOT_FOUND, NOT_IN_TOWN, NO_ZONE, TURN_STATE_CHANGED |
 | POST /api/v1/casino/roulette/bet | S Y CASINO | body betType, betValue, amount | Bet | 3 | BETTING_CLOSED, BET_LIMIT, INSUFFICIENT_GOLD, INVALID_BET, LOCK_CONTENTION, NOT_IN_TOWN, NO_ZONE |
 | GET /api/v1/casino/roulette/history | S | — | Empty | — | — |
@@ -98,7 +100,7 @@ Boss sign-up resolves due rounds first. Exploration start checks turns only afte
 | POST /api/v1/combat/sites/:id/auto-resolve | S Y | id uuid | Id | 1 | ENCOUNTER_SITE_UNAVAILABLE, INSUFFICIENT_TURNS, INTERNAL_ERROR, IS_RECOVERING, NOT_FOUND, NO_HP, OVER_ENCUMBERED, SITE_DECAYED, TURN_STATE_CHANGED, WRONG_ZONE |
 | POST /api/v1/combat/sites/:id/round | S Y | id uuid / body action?, targetMobSlot? | SiteRound | 1 | COMBAT_SESSION_UNAVAILABLE, ENCOUNTER_SITE_UNAVAILABLE, INSUFFICIENT_TURNS, NOT_FOUND, NO_COMBAT_SESSION, TURN_STATE_CHANGED |
 | POST /api/v1/combat/sites/:id/start-room | S Y | id uuid | Id | 1 | COMBAT_SESSION_UNAVAILABLE, IS_RECOVERING, NOT_FOUND, NO_HP, OVER_ENCUMBERED, SITE_DECAYED, WRONG_ZONE |
-| POST /api/v1/combat/start | S Y COMBAT | body zoneId, mobTemplateId?, attackSkill? | Fight | 33 | ENCOUNTER_SITE_LOCKED, EXPEDITION_LOCKED, INSUFFICIENT_TURNS, INVALID_MOB, IS_RECOVERING, NOT_FOUND, NO_HP, NO_MOBS, OVER_ENCUMBERED, TURN_STATE_CHANGED, WRONG_ZONE |
+| POST /api/v1/combat/start | S Y COMBAT | body zoneId, mobTemplateId?, attackSkill? | Fight or Refused | 33 | ENCOUNTER_SITE_LOCKED, EXPEDITION_LOCKED, INSUFFICIENT_TURNS, INVALID_MOB, IS_RECOVERING, NOT_FOUND, NO_HP, NO_MOBS, OVER_ENCUMBERED, TURN_STATE_CHANGED, WRONG_ZONE |
 | POST /api/v1/crafting/craft | S CRAFTING Y | body recipeId, quantity?=1 | Craft | 21 | BACKPACK_FULL, ENCOUNTER_SITE_LOCKED, EXPEDITION_LOCKED, FORGE_LEVEL_TOO_LOW, INSUFFICIENT_ITEMS, INSUFFICIENT_LEVEL, INSUFFICIENT_TURNS, INVALID_RECIPE, IS_RECOVERING, NOT_FOUND, NO_CRAFTING_FACILITY, NO_ZONE, OVER_ENCUMBERED, RECIPE_NOT_UNLOCKED, TURN_STATE_CHANGED |
 | POST /api/v1/crafting/forge/reroll | S CRAFTING Y | body itemId, sacrificialItemId | Forge | 1 | ENCOUNTER_SITE_LOCKED, EXPEDITION_LOCKED, FORGE_INVALID_SACRIFICE, FORGE_SACRIFICE_UNAVAILABLE, INSUFFICIENT_TURNS, INVALID_ITEM_TYPE, INVALID_STACK, IS_RECOVERING, ITEM_EQUIPPED, MIN_RARITY_REQUIRED, NOT_FOUND, NO_CRAFTING_FACILITY, NO_ZONE, TURN_STATE_CHANGED |
 | POST /api/v1/crafting/forge/upgrade | S CRAFTING Y | body itemId, sacrificialItemId | Forge | 1 | ENCOUNTER_SITE_LOCKED, EXPEDITION_LOCKED, FORGE_INVALID_SACRIFICE, FORGE_SACRIFICE_UNAVAILABLE, INSUFFICIENT_TURNS, INVALID_ITEM_TYPE, INVALID_STACK, IS_RECOVERING, ITEM_EQUIPPED, MAX_RARITY, NOT_FOUND, NO_CRAFTING_FACILITY, NO_ZONE, TURN_STATE_CHANGED |
@@ -113,7 +115,7 @@ Boss sign-up resolves due rounds first. Exploration start checks turns only afte
 | GET /api/v1/events/:id | S | id uuid | Id | 1 | NOT_FOUND |
 | GET /api/v1/expedition/active | S | — | Empty | — | NO_THEMES |
 | GET /api/v1/expedition/cooldowns | S | — | Empty | — | — |
-| GET /api/v1/expedition/history | S | query page?=1, pageSize?=10 | Pagination | Not compared | — |
+| GET /api/v1/expedition/history | S | query page?=1, pageSize?=10 | Pagination or Refused | Not compared | — |
 | POST /api/v1/expedition/launch | S Y | body tier | Launch | 1 | ACTIVE_EXPEDITION_EXISTS, BETWEEN_COOLDOWN, INSUFFICIENT_ROLE, INSUFFICIENT_TREASURY, NOT_IN_GUILD, WEEKLY_COOLDOWN |
 | GET /api/v1/expedition/shop | S | — | Empty | — | NOT_FOUND |
 | POST /api/v1/expedition/shop/purchase | S Y | body itemId | Item | 2 | INSUFFICIENT_TOKENS, INVENTORY_FULL, NOT_FOUND, NOT_IN_TOWN, TEMPLATE_NOT_FOUND |
@@ -127,7 +129,7 @@ Boss sign-up resolves due rounds first. Exploration start checks turns only afte
 | POST /api/v1/expedition/:id/signup | S Y | id uuid | Id | 1 | ALREADY_SIGNED_UP, INSUFFICIENT_TURNS, IS_RECOVERING, LEVEL_TOO_LOW, NOT_FOUND, NOT_RECRUITING, TURN_STATE_CHANGED, WRONG_GUILD |
 | PATCH /api/v1/expedition/:id/target | S Y | id uuid / body targetMobId~ | TargetMob | 2 | INVALID_TARGET, KNOCKED_OUT, NOT_A_MEMBER, NOT_FOUND, NOT_IN_PROGRESS, NO_ROOM |
 | GET /api/v1/exploration/estimate | S EXPLORATION | query turns, zoneId? | Estimate | 2 | ZONE_NOT_DISCOVERED |
-| POST /api/v1/exploration/start | S EXPLORATION Y | body zoneId, turns, tier?, trackingFamilyId?, prospectingResourceNodeId? | Explore | 32 | ENCOUNTER_SITE_LOCKED, EXPEDITION_LOCKED, INSUFFICIENT_TURNS, INVALID_PROSPECTING_RESOURCE, INVALID_TIER, INVALID_TRACKING_FAMILY, INVALID_TURNS, IS_RECOVERING, NOT_FOUND, NO_HP, OVER_ENCUMBERED, TOWN_ZONE, TURN_STATE_CHANGED, WRONG_ZONE |
+| POST /api/v1/exploration/start | S EXPLORATION Y | body zoneId, turns, tier?, trackingFamilyId?, prospectingResourceNodeId? | Explore or Refused | 32 | ENCOUNTER_SITE_LOCKED, EXPEDITION_LOCKED, INSUFFICIENT_TURNS, INVALID_PROSPECTING_RESOURCE, INVALID_TIER, INVALID_TRACKING_FAMILY, INVALID_TURNS, IS_RECOVERING, NOT_FOUND, NO_HP, OVER_ENCUMBERED, TOWN_ZONE, TURN_STATE_CHANGED, WRONG_ZONE |
 | GET /api/v1/friends | S | — | Empty | — | NOT_FOUND |
 | GET /api/v1/friends/block | S | — | Empty | — | NOT_FOUND |
 | POST /api/v1/friends/block | S | body targetId | Target | 1 | NOT_FOUND, SELF_BLOCK |
@@ -161,7 +163,7 @@ Boss sign-up resolves due rounds first. Exploration start checks turns only afte
 | POST /api/v1/guild/:id/join | S | id text | Id | Not compared | ALREADY_IN_GUILD, GUILD_FULL, LEVEL_TOO_LOW, NOT_FOUND, RECRUITMENT_CLOSED |
 | POST /api/v1/guild/:id/kick | S | id text / body targetId | GuildTarget | 2 | CANNOT_KICK_LEADER, INSUFFICIENT_ROLE, NOT_IN_GUILD, SELF_KICK |
 | POST /api/v1/guild/:id/leave | S | id text | Id | Not compared | LEADER_CANNOT_LEAVE, NOT_IN_GUILD |
-| GET /api/v1/guild/:id/log | S | id text / query page?=1 | GuildLog | Not compared | NOT_IN_GUILD |
+| GET /api/v1/guild/:id/log | S | id text / query page?=1 | GuildLog or Refused | Not compared | NOT_IN_GUILD |
 | GET /api/v1/guild/:id/projects | S | id text | Id | Not compared | NOT_IN_GUILD |
 | POST /api/v1/guild/:id/projects/start | S | id text / body projectKey | Project | 4 | INSUFFICIENT_ROLE, NOT_IN_GUILD, PREREQUISITES_NOT_MET, PROJECT_ALREADY_ACTIVE, PROJECT_ALREADY_COMPLETED |
 | POST /api/v1/guild/:id/projects/:projectId/contribute/materials | S | id text / projectId text / body templateId, quantity | ContributeMaterials | 4 | CATEGORY_COMPLETE, CONTRIBUTION_CAP_EXCEEDED, INSUFFICIENT_ITEMS, INTERNAL_ERROR, INVALID_MATERIAL, NOT_FOUND, NOT_IN_GUILD, PROJECT_NOT_ACTIVE |
@@ -209,7 +211,7 @@ Boss sign-up resolves due rounds first. Exploration start checks turns only afte
 | POST /api/v1/player/starter-weapon | S | body weaponType | Weapon | 3 | ALREADY_CLAIMED, MISSING_TEMPLATE |
 | PATCH /api/v1/player/tutorial | S | body step | Tutorial | 3 | INVALID_STEP, NOT_FOUND, TUTORIAL_COMPLETE |
 | GET /api/v1/premium/status | S | — | Empty | — | NOT_FOUND |
-| POST /api/v1/pvp/challenge | S PVP Y | body targetId | Target | 11 | ENCOUNTER_SITE_LOCKED, EXPEDITION_LOCKED, INSUFFICIENT_LEVEL, INSUFFICIENT_TURNS, INTERNAL_ERROR, IS_RECOVERING, NOT_FOUND, NOT_IN_TOWN, NO_HP, ON_COOLDOWN, OUT_OF_BRACKET, SELF_CHALLENGE, TARGET_INSUFFICIENT_LEVEL, TURN_STATE_CHANGED |
+| POST /api/v1/pvp/challenge | S PVP Y | body targetId | Target or Refused | 11 | ENCOUNTER_SITE_LOCKED, EXPEDITION_LOCKED, INSUFFICIENT_LEVEL, INSUFFICIENT_TURNS, INTERNAL_ERROR, IS_RECOVERING, NOT_FOUND, NOT_IN_TOWN, NO_HP, ON_COOLDOWN, OUT_OF_BRACKET, SELF_CHALLENGE, TARGET_INSUFFICIENT_LEVEL, TURN_STATE_CHANGED |
 | GET /api/v1/pvp/history | S PVP | query page?=1, pageSize?=10 | Pagination | Not compared | — |
 | GET /api/v1/pvp/history/:matchId | S PVP | matchId uuid | Match | 1 | FORBIDDEN, NOT_FOUND |
 | GET /api/v1/pvp/ladder | S PVP | — | Empty | — | — |
@@ -220,7 +222,7 @@ Boss sign-up resolves due rounds first. Exploration start checks turns only afte
 | GET /api/v1/pvp/notifications/scouts/count | S PVP | — | Empty | — | — |
 | POST /api/v1/pvp/notifications/scouts/read | S PVP | body ids? | Scouts | Not compared | — |
 | GET /api/v1/pvp/rating | S PVP | — | Empty | — | INTERNAL_ERROR |
-| POST /api/v1/pvp/scout | S PVP Y | body targetId | Target | 1 | ENCOUNTER_SITE_LOCKED, EXPEDITION_LOCKED, INSUFFICIENT_TURNS, IS_RECOVERING, NOT_FOUND, NOT_IN_TOWN, TURN_STATE_CHANGED |
+| POST /api/v1/pvp/scout | S PVP Y | body targetId | Target or Refused | 1 | ENCOUNTER_SITE_LOCKED, EXPEDITION_LOCKED, INSUFFICIENT_TURNS, IS_RECOVERING, NOT_FOUND, NOT_IN_TOWN, TURN_STATE_CHANGED |
 | GET /api/v1/quests | S | — | Empty | — | — |
 | POST /api/v1/quests/bonus | S Y | — | Empty | — | ALREADY_CLAIMED, INCOMPLETE_DAILIES, NO_DAILIES |
 | POST /api/v1/quests/:id/claim | S Y | id uuid | Id | 1 | QUEST_NOT_CLAIMABLE |
@@ -247,7 +249,7 @@ Boss sign-up resolves due rounds first. Exploration start checks turns only afte
 | PATCH /api/v1/templates/:id | S | id text / body name?, slots? | EditTemplate | 1 | ACTION_UNAVAILABLE, NOT_FOUND, UNKNOWN_ACTION |
 | POST /api/v1/templates/:id/activate | S | id text | Id | Not compared | NOT_FOUND |
 | GET /api/v1/training/cooldown | S | — | Empty | — | — |
-| POST /api/v1/training/fight | S Y | body mobTemplateId, prefix?~=null | Training | 1 | ENCOUNTER_SITE_LOCKED, EXPEDITION_LOCKED, MOB_NOT_IN_BESTIARY, NOT_IN_TOWN, NO_ZONE, PREFIX_NOT_IN_BESTIARY, TRAINING_COOLDOWN |
+| POST /api/v1/training/fight | S Y | body mobTemplateId, prefix?~=null | Training or Refused | 1 | ENCOUNTER_SITE_LOCKED, EXPEDITION_LOCKED, MOB_NOT_IN_BESTIARY, NOT_IN_TOWN, NO_ZONE, PREFIX_NOT_IN_BESTIARY, TRAINING_COOLDOWN |
 | GET /api/v1/turns | S | — | Empty | — | NOT_FOUND |
 | GET /api/v1/vex/exchanges | S | — | Empty | — | CONFIG_ERROR, NOT_FOUND |
 | POST /api/v1/vex/exchanges/:exchangeKey/purchase | S Y | exchangeKey nonempty / body targetItemId? | Vex | 3 | AUGMENT_ALREADY_APPLIED, BACKPACK_FULL, CONFIG_ERROR, INSUFFICIENT_GOLD, INSUFFICIENT_ITEMS, INVALID_TARGET, ITEM_STASHED, NOT_FOUND, TARGET_REQUIRED |

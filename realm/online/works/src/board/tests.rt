@@ -99,7 +99,7 @@ fn a_resumed_request_cannot_start_a_fresh_wait() {
     let (send, receive) = std::sync::mpsc::channel();
     board.put_since(since, Box::new(Named(vec!["old".to_string()])), move |result| send.send(result).unwrap()).unwrap();
     board.sweep();
-    assert_eq!(receive.try_recv().unwrap(), Err(Failure::Busy));
+    assert_eq!(receive.try_recv().unwrap(), Err(Failure::new(Why::Busy, "late", "")));
     board.close();
     assert!(take(&board).act.players() == ["new".to_string()]);
 }

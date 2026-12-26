@@ -1,7 +1,11 @@
 # Server entry
 
 The door owns client addresses, HTTP limits, upgrades, polling and WebSocket frames. A route
-checks its guards in order and validates fields last. A season read resumes at the next guard.
+checks its guards in order and validates fields last. Season and administrator reads resume at the next guard.
+Administrator routes check the account role on every request. A missing account or a revoked
+role returns 403. A failed role lookup returns 500. A token alone cannot grant this access.
+For the nine routes marked in the route table the part sees a refusal of the fields as `Input::Refused`
+and answers after it has looked at the state. If no part takes such a request, the refusal is the answer.
 An authenticated visit schedules a separate activity update at most once a minute per player.
 A failed update clears its reservation. The production seed comes from system randomness.
 Only standstill uses the request ID as seed and a fixed clock for the door and actions.
@@ -20,6 +24,16 @@ The temporary chat action lives in the application until the people part exports
 Production has one periodic thread. Due seconds cover boss and expedition rounds and roulette,
 minutes cover spawns, hours cover cleanup. A skipped interval produces one scan per slot.
 The slots are empty pending rounds. Standstill disables this timer.
+
+## One line for each failure
+
+Each answer from 500 on and each failed action in the background writes one line to stderr:
+time, request ID, method, pattern of the route, status, code, SQLSTATE or a word of the worker,
+and the first 120 characters of the last statement. `-` means unknown. Actions in the background
+have the method `background` and their name as the pattern, refusals of the door `door` and the cause.
+No line has a path, a header, a body, a message or a value. The write blocks if nobody reads stderr.
+
+    2026-12-26T21:00:00.000Z 49b2bb4e-... GET /api/v1/turns 500 INTERNAL_ERROR 42703 SELECT t.current_turns, ...
 
 ## Health and startup
 

@@ -80,7 +80,7 @@ impl Act for Example {
 
 fn report(result: Result<Done, Failure>) {
     match result {
-        Err(reason) => println!("error {reason:?}"),
+        Err(failure) => println!("error {:?} {} {}", failure.why, failure.state, failure.statement),
         Ok(done) => {
             let name = done.body.clone();
             done.deliver(|answer| {
