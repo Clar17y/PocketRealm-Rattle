@@ -21,6 +21,7 @@ from compare import canonical, instance, request
 from friend_restart import A, B, C, NAMES, PARTY, expect, fixture, require
 from hunt_restart import patch
 from lifecycle import NOW
+from test_board import lit
 
 TABLE = "casino.save"
 ALDER, BRIAR, CEDAR = MEMBERS = tuple(f"member-P{i:02}.save" for i in (1, 2, 3))
@@ -393,8 +394,8 @@ def everywhere(app):
 def shared(app):
     """What lies on the table, the buttons with an amount and the page that waits."""
     def stakes(html):
-        rows = [re.findall(r'<button name="stake" value="(\d+)"( disabled)?>Bet (\d+)</button>', form) for form in html.split("#news")[1:4]]
-        require(rows[0] == rows[1] == rows[2] and all(value == text for value, _, text in rows[0]), "the same buttons in each form")
+        rows = [re.findall(r'<button name="stake" value="(\d+)"( disabled)?>Bet (\d+)</button>', form) for form in html.split('/play/casino-bet#news"')[1:]]
+        require(len(rows) == 3 and rows[0] == rows[1] == rows[2] and all(value == text for value, _, text in rows[0]), "the same buttons in each form")
         return [int(value) for value, off, _ in rows[0] if not off]
 
     def plain(html):
@@ -427,6 +428,12 @@ def shared(app):
             html = see(a)
             numbers = {int(place): promised(text) for place, text in re.findall(r'name="place" value="(\d+)" required><span>([^<]*)</span>', html)}
             spots = {tuple(sorted(n)): place for place, n in numbers.items() if place >= CORNER}
+            # What lights up under a group is what the group pays for.
+            colors = {f".{name}": {int(n) for color, n in re.findall(r'<label class="(\w+)[^"]*"><input[^>]*><span>(\d+)</span>', html) if color == name}
+                      for name in ("red", "black")}
+            groups = {place: numbers[place] for place in range(RED, CORNER)}
+            for rules in lit((app[1]/"style.css").read_text(encoding="utf-8")):
+                require({place: colors[rule] if isinstance(rule, str) else rule for place, rule in rules.items()} == groups, "lit numbers")
             views = look(clients, 0)
             require(stakes(html) == [10, 50, 100], "the original amounts")
             with writes(save, TABLE, CEDAR):
