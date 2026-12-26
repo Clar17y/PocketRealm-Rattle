@@ -103,14 +103,19 @@ fn stepped(what: Command) -> Option<u32> {
     }
 }
 
-// A launch and a sign-up are actions of one member, who can make room.
-fn own(what: Command) -> bool { stepped(what).is_none() }
+// Who launches or signs up. Only this member can make room for it.
+fn asker(what: Command) -> Option<u32> {
+    match what {
+        Command::Launch(actor, _) | Command::Join(actor, _) => Some(actor),
+        Command::Start(..) | Command::Round(_) | Command::Sweep(_) | Command::Abandon(_) => None,
+    }
+}
 
 /// The same record, files, guilds and decision always give the same result.
 pub fn settle(state: &State, group: &Circle, guilds: &Rc<Present>, d: &Decision) -> Outcome<Settled> {
     let mark = state.revision.checked_add(1).ok_or("REVISION_LIMIT")?;
     let able = carriers(state, &guilds.hall, d.what);
-    let known = if d.carrier == 0 { able.is_empty() || !own(d.what) } else { able.contains(&d.carrier) };
+    let known = if d.carrier == 0 { able.is_empty() || asker(d.what).is_none() } else { able.contains(&d.carrier) };
     if !known { return Err(BAD_SAVE); }
     let mut s = Settling { mark, at:d.at, games:Vec::with_capacity(d.before.len()), next:state.clone(),
         effects:Vec::new(), guilds:guilds.clone(), errands:Vec::new() };
@@ -123,8 +128,8 @@ pub fn settle(state: &State, group: &Circle, guilds: &Rc<Present>, d: &Decision)
         if g.raids.joined < state.places(*actor) { return Err("SAVE_CONFLICT"); }
         s.games.push((*actor, g));
     }
-    if let Command::Launch(actor, _) | Command::Join(actor, _) = d.what {
-        if d.guild == 0 || guilds.hall.seat(actor).guild != d.guild { return Err("SAVE_CONFLICT"); }
+    if asker(d.what).is_some_and(|actor| d.guild == 0 || guilds.hall.seat(actor).guild != d.guild) {
+        return Err("SAVE_CONFLICT");
     }
     match d.what {
         Command::Launch(actor, tier) => s.launch(actor, tier)?,
@@ -139,7 +144,7 @@ pub fn settle(state: &State, group: &Circle, guilds: &Rc<Present>, d: &Decision)
         Command::Sweep(id) => s.with(id, |s, run| s.fight(run, true))?,
         Command::Abandon(id) => s.with(id, |s, run| s.abandon(run))?,
     }
-    s.finish(d.carrier, if own(d.what) { localsave::MAX_PAYLOAD_LEN } else { localsave::MAX_MEMBER_LEN })
+    s.finish(d.carrier, if asker(d.what).is_some() { localsave::MAX_PAYLOAD_LEN } else { localsave::MAX_MEMBER_LEN })
 }
 
 impl Settling {
@@ -427,13 +432,10 @@ impl Ledger {
         // has room and can be read now.
         let able = |bytes: &[u8]| bytes.len() + ROOM <= localsave::MAX_PAYLOAD_LEN && Game::decode(bytes, at).is_ok();
         let carrier = carriers(&self.state, &files.guilds.present.hall, what).into_iter()
-            .find(|&actor| own(what) || able(&files.members[actor as usize - 1])).unwrap_or(0);
+            .find(|&actor| asker(what).is_some() || able(&files.members[actor as usize - 1])).unwrap_or(0);
         let before = self.state.involved(what, carrier).into_iter()
             .map(|actor| (actor, files.members[actor as usize - 1].clone())).collect();
-        let guild = match what {
-            Command::Launch(actor, _) | Command::Join(actor, _) => files.guilds.present.hall.seat(actor).guild,
-            _ => 0,
-        };
+        let guild = asker(what).map_or(0, |actor| files.guilds.present.hall.seat(actor).guild);
         let d = Decision { at, what, guild, carrier, before };
         let s = files.guilds.settled(files.store, files.group, files.shared, files.members, at,
             |guilds| settle(&self.state, files.group, guilds, &d))?;
@@ -511,6 +513,7 @@ impl Ledger {
             let shown = form.word("guild=")?;
             let tier = form.word("tier=")?;
             confirmed(&mut form)?;
+            if guild == 0 { return Err("NOT_IN_GUILD"); }
             if guild != shown { return Err("STALE_FORM"); }
             launch_rule(&self.state, hall, actor, tier, g, now)?;
             if revision != self.state.latest(guild) { return Err("STALE_FORM"); }
@@ -850,7 +853,7 @@ pub mod tests {
             let verb = format!("{:?}", what).split('(').next().unwrap().to_string();
             let kind = (verb, s.next.runs.last().unwrap().step.status, s.changes.len());
             // Nothing outside the count of `reach` gets longer in a step.
-            for c in s.changes.iter().filter(|_| !own(what)) {
+            for c in s.changes.iter().filter(|_| asker(what).is_none()) {
                 assert_eq!(reach(&self.camp.game(c.actor, self.at), None, true), reach(&c.game, None, true));
             }
             let fresh = self.stopped.as_ref().is_some_and(|all| !all.contains(&kind));
@@ -1050,6 +1053,7 @@ pub mod tests {
         let mut t = Trip::new("switch", 20);
         let old = t.button(2, "/expeditions", "launch").unwrap();
         t.decree(2, Act::Leave);
+        assert!(matches!(t.send(2, "launch", &old), Err("NOT_IN_GUILD")));
         let at = t.at;
         t.alter(|hall| {
             hall.apply(2, at, &found("Dawn", "DW"));

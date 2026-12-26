@@ -383,6 +383,8 @@ def switch(app):
         page = look(b, "/expeditions", "Launch")
         old = next([(f["name"], f["value"]) for f in controls] for path, controls in page.forms if path == b.base+LAUNCH)
         press(b, "/guild/members", "leave", "You left the guild", guild=1)
+        with guard(save):
+            deny(b.request(LAUNCH, old), 400, "NOT_IN_GUILD")
         press(b, "/guild", "join", "Joined the guild", guild=2)
         press(c, "/guild/members", "promote", "Briar promoted to officer", target=2)
         with guard(save):

@@ -593,8 +593,6 @@ pub mod tests {
         camp.close();
     }
 
-    // A page offers at most what the project still needs. A form made by hand
-    // can offer more, and the project takes only the rest.
     #[test]
     fn the_last_gift_before_the_start_still_leaves_a_writable_guild() {
         let names = ["Hazel", "Briar", "Cedar", "Alder", "Elm", "Oak"];
@@ -628,6 +626,8 @@ pub mod tests {
         }
     }
 
+    // A page offers at most what the project still needs. A form made by hand
+    // can offer more, and the project takes only the rest.
     #[test]
     fn a_gift_larger_than_the_need_is_clipped() {
         let group = Circle::fixture(&NAMES, 0, Vec::new());

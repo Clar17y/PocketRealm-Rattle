@@ -505,7 +505,9 @@ def killed(binary, assets):
                     ok(player.post(ROUND, form))
             check("the same round", player.file.read_bytes(), after)
             counts[end] += 1
-            check("restart removed the unfinished file", len(copies()), 0)
+            check("the game leaves the unfinished copy alone", copies(), left)
+            for copy in left:
+                copy.unlink()
 
         # Race the write first. Catch any missing outcomes at the rename itself.
         for _ in range(KILLS):

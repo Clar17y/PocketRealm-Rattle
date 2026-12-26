@@ -271,7 +271,10 @@ def founding(app):
             good = dict(fields(a, look(a), "create", name="  Iron <oath>  ", tag="io", text="For & all"))
             for change, code in ((dict(name="ab"), "INVALID_GUILD_NAME"), (dict(name="x"*33), "INVALID_GUILD_NAME"),
                                  (dict(tag="x"), "INVALID_TAG"), (dict(tag="ß"), "INVALID_TAG"),
-                                 (dict(text="x"*201), "INVALID_DESCRIPTION")):
+                                 (dict(text="x"*201), "INVALID_DESCRIPTION"),
+                                 # The first wrong field names the refusal.
+                                 (dict(name="ab", tag="x", text="x"*201), "INVALID_GUILD_NAME"),
+                                 (dict(tag="xxxxx", text="x"*201), "INVALID_TAG")):
                 deny(a, "create", {**good, **change}, 400, code)
             deny(a, "create", {**good, "rev": 1}, 409, "STALE_FORM")
             deny(a, "create", {**good, "player": B}, 400, "WRONG_CHARACTER")

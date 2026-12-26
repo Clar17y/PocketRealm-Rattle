@@ -206,8 +206,11 @@ pub fn submitted(g: &Game, actor: u32, path: &str, body: &str) -> Outcome<Order>
     }
     let (act, page) = match action {
         "create" => {
-            let name = written(form.value("name=")?, 0, 32, "INVALID_GUILD_NAME")?;
+            // Each field is right as sent and after trimming before the next one is read.
+            let name = written(form.value("name=")?, 3, 32, "INVALID_GUILD_NAME")?;
+            if units(&name) < 3 { return Err("INVALID_GUILD_NAME"); }
             let tag = written(form.value("tag=")?, 2, 4, "INVALID_TAG")?.to_uppercase();
+            if !(2..=4).contains(&units(&tag)) { return Err("INVALID_TAG"); }
             let text = written(form.value("text=")?, 0, 200, "INVALID_DESCRIPTION")?;
             (Act::Found { name, tag, text }, "/guild")
         }
@@ -1186,6 +1189,27 @@ mod tests {
         let create = |tag: &str| submitted(&g, 1, "/play/guild-create", &format!("rev=2&name=Dawn&tag={tag}&text="));
         assert_eq!(create("%C3%9F").err(), Some("INVALID_TAG"));
         assert!(create("+%C3%9F").is_ok());
+        camp.close();
+    }
+
+    #[test]
+    fn the_first_wrong_field_of_a_new_guild_names_the_refusal() {
+        let camp = Camp::new("order");
+        let g = camp.game(1);
+        let long = "x".repeat(201);
+        let create = |name: &str, tag: &str, text: &str|
+            submitted(&g, 1, "/play/guild-create", &format!("rev=2&name={name}&tag={tag}&text={text}")).err();
+        for name in ["ab", "+a+", &long] {
+            for tag in ["DW", "x", "+x", "xxxxx"] {
+                for text in ["", &long] { assert_eq!(create(name, tag, text), Some("INVALID_GUILD_NAME"), "{name} {tag}"); }
+            }
+        }
+        // Three units as sent and as many after trimming, but six capitals.
+        for tag in ["x", "+x", "xxxxx", "%C3%9F%C3%9F%C3%9F"] {
+            for text in ["", &long] { assert_eq!(create("Dawn", tag, text), Some("INVALID_TAG"), "{tag}"); }
+        }
+        assert_eq!(create("Dawn", "DW", &long), Some("INVALID_DESCRIPTION"));
+        assert_eq!(create("Dawn", "DW", ""), None);
         camp.close();
     }
 

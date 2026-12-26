@@ -230,12 +230,10 @@ impl Settling {
             if r.turn.after.hp > 0 { m.seen[kind] = m.seen[kind].max(f.round); }
         }
         // Every guild learns once from a round, however many of it fought.
-        let mut taught = Vec::new();
         for r in &rows {
             let guild = self.first.hall.seat(r.actor).guild;
-            if guild == 0 || taught.contains(&guild) { continue; }
-            taught.push(guild);
-            self.carriers.push(r.actor);
+            let taught = self.carriers.iter().any(|&actor| self.first.hall.seat(actor).guild == guild);
+            if guild != 0 && !taught { self.carriers.push(r.actor); }
         }
         let mut seed = result.seed;
         match encounters::outcome(count, result.hp == 0, alive == 0) {
