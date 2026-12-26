@@ -15,14 +15,13 @@ from realm.wilds.results.check import exact
 
 PROBES = ("guild_replay", "guildworks_replay", "guildhall_replay", "guild_fight_replay", "guild_gather_replay")
 GAMES = ("guild_restart", "guild_stress")
-CONTRACT = "56bb0e1309042c0b6a4dc3c0373355682dfddb78"
+CONTRACT = "e689f6c437eaa039fd3d61dfbed2e6d2f174ca4d"
 BUILD, CRATE, TESTS, PROOFS, SPECS = LIBRARY[1:]
 PROBE = ("probe/BUILD.bazel", "probe/src/main.rt")
 ADDED = (
     *(f"realm/guilds/{path}" for path in (*LIBRARY, *PROBE)),
     *(f"realm/guildworks/{path}" for path in (*LIBRARY[1:], *PROBE, "proofs/Invariants.antt", "probe/proofs/Lib.antt")),
-    # The state of all guilds has no rules of its own to state.
-    *(f"realm/guildhall/{path}" for path in (BUILD, CRATE, TESTS, PROOFS, *PROBE, "src/ledger.rt", "src/words.rt",
+    *(f"realm/guildhall/{path}" for path in (BUILD, CRATE, TESTS, PROOFS, SPECS, *PROBE, "src/ledger.rt", "src/words.rt",
                                             "probe/proofs/Lib.antt")),
     *(f"realm/app/src/{name}.rt" for name in ("guild", "guild_log", "guild_page", "guild_store")),
     *(f"realm/checks/{name}.mjs" for name in (*PROBES, "guild-reference")),
