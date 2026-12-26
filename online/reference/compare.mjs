@@ -9,7 +9,7 @@ const cuid = /^c[a-z0-9]{24}$/
 const ticket = /^SUP-[A-F0-9]{8}$/
 const embedded = /[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}|SUP-[A-F0-9]{8}|\bc[a-z0-9]{24}\b/ig
 const sha = text => createHash('sha256').update(text).digest('hex')
-const pointer = key => String(key).replaceAll('~', '~0').replaceAll('/', '~1')
+export const pointer = key => String(key).replaceAll('~', '~0').replaceAll('/', '~1')
 const object = x => x !== null && typeof x === 'object'
 const absent = { $absent: true }
 

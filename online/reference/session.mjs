@@ -78,6 +78,20 @@ export function checkRoute(req) {
     throw Error('request outside the reference inventory: ' + req.method + ' ' + url.pathname)
 }
 
+const replyHeaders = [
+  'access-control-allow-origin', 'access-control-allow-credentials', 'access-control-allow-methods',
+  'access-control-allow-headers', 'access-control-expose-headers', 'access-control-max-age',
+  'vary', 'content-type', 'content-disposition', 'cache-control', 'retry-after',
+  ...['ratelimit', 'ratelimit-limit', 'ratelimit-remaining', 'ratelimit-reset', 'ratelimit-policy']
+    .flatMap(name => [name, 'x-' + name]),
+  'set-cookie', 'location', 'x-request-id',
+]
+
+export function selectedHeaders(headers) {
+  return Object.fromEntries(replyHeaders.filter(name => headers.has(name))
+    .map(name => [name, name === 'set-cookie' ? headers.getSetCookie() : headers.get(name)]))
+}
+
 export async function http(base, req, bearer, timeoutMs = 20000) {
   const headers = { ...req.headers }
   if (bearer) headers.authorization = 'Bearer ' + bearer
@@ -86,16 +100,20 @@ export async function http(base, req, bearer, timeoutMs = 20000) {
     redirect: 'manual', signal: AbortSignal.timeout(timeoutMs),
   })
   const text = await res.text()
+  const reply = { status: res.status, headers: selectedHeaders(res.headers) }
   try {
-    return { status: res.status, json: parse(text) }
+    return { ...reply, json: parse(text) }
   } catch {
-    return { status: res.status, text }
+    return { ...reply, text }
   }
 }
 
 export class Clients {
-  constructor(base, users) {
+  // A replay sets `lenient`: a server under test may refuse a connection. That is
+  // a difference like any other, and everything else is still compared.
+  constructor(base, users, lenient = false) {
     this.base = base
+    this.lenient = lenient
     this.tokens = { invalid: 'not-a-session' }
     this.sockets = {}
     this.messages = {}
@@ -107,7 +125,7 @@ export class Clients {
       if (users.d) this.tokens.retired = token({ ...users.d, id: missing })
     }
   }
-  async connect(key, handshake = false) {
+  async connect(key, handshake = false, lenient = this.lenient) {
     this.sockets[key]?.disconnect()
     const offset = this.messages[key]?.length ?? 0
     const socket = io(this.base, {
@@ -128,17 +146,13 @@ export class Clients {
     } catch (err) {
       socket.disconnect()
       if (this.sockets[key] === socket) delete this.sockets[key]
-      throw err
+      if (!lenient) throw err
+      capture('connect_error', err.message)
     }
   }
   async play(req) {
     if (req.handshake) {
-      try {
-        await this.connect(req.who, true)
-      } catch (err) {
-        const events = this.messages[req.who] ??= []
-        events.push(['connect_error', err.message])
-      }
+      await this.connect(req.who, true, true)
       return null
     }
     if (req.event) {

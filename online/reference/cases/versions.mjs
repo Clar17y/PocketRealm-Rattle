@@ -1,5 +1,5 @@
 // Reuse the exact inputs and preconditions of the main suites. The only
-// additional clients are two PostgreSQL writers changing regeneration progress.
+// additional clients are four PostgreSQL writers changing regeneration progress.
 // These plans are used only during recording. Replay needs no original handlers.
 import { delta, load } from '../storage.mjs'
 

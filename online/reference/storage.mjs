@@ -34,8 +34,12 @@ LEFT JOIN pg_index i ON i.indrelid=c.oid AND i.indisprimary
 WHERE n.nspname='public' AND c.relkind='r' AND c.relname <> '_prisma_migrations'
 GROUP BY c.relname ORDER BY c.relname`
 
-export async function database(url) {
+export async function database(url, external = false) {
   const db = new PrismaClient({ datasourceUrl: url })
+  if (external) {
+    const [row] = await db.$queryRawUnsafe('SELECT current_database()::text AS name')
+    assert.equal(row.name, 'pocketrealm_parity', 'refusing a different database')
+  }
   const tables = await db.$queryRawUnsafe(catalog)
   assert.equal(tables.length, 87, 'expected the original 87 tables')
   for (const table of tables) assert.ok(table.keys?.length, 'missing primary key on ' + table.name)
@@ -48,8 +52,8 @@ export async function database(url) {
         THEN (SELECT json_agg(t)::text FROM ${table} t) END AS data
       FROM (SELECT string_agg(ctid::text||':'||xmin::text, ',') AS v FROM ${table}) AS summary`
   }).join(' UNION ALL ')
-  async function snapshot() {
-    const records = await db.$queryRawUnsafe(scan, ...tables.map(t => versions[t.name] ?? null))
+  async function snapshot(client = db) {
+    const records = await client.$queryRawUnsafe(scan, ...tables.map(t => versions[t.name] ?? null))
     const result = { ...cache }
     // The full ordered list of tuple locations and transaction IDs is a cache key,
     // never a substitute for the row values. A reorder only causes a cache miss.
@@ -66,7 +70,7 @@ export async function database(url) {
 
   // Per phase, one statement lets PostgreSQL check even cyclic foreign keys at
   // statement end. Values go through a bound parameter, names come from the catalog.
-  function write(changes) {
+  function write(client, changes) {
     const args = [], parts = []
     for (const { name, keys, columns } of tables) {
       const rows = changes.filter(row => row.table === name)
@@ -90,27 +94,46 @@ export async function database(url) {
       }
     }
     assert.ok(parts.length)
-    return db.$queryRawUnsafe('WITH ' + parts.join(',') + ' SELECT 1', ...args)
+    return client.$queryRawUnsafe('WITH ' + parts.join(',') + ' SELECT 1', ...args)
   }
-  async function apply(changes, resetSpin = false) {
-    if (!changes.length && !resetSpin) return
+  // Both snapshots see the same committed state plus only this fixture's
+  // writes. A concurrent server commit stays visible at the next boundary.
+  async function fixture(change, guard) {
+    return db.$transaction(async tx => {
+      const before = await snapshot(tx)
+      guard?.(before)
+      const value = await change(tx)
+      return { before, after: await snapshot(tx), value }
+    }, { isolationLevel: 'RepeatableRead', timeout: 30000 })
+  }
+  async function apply(changes, { resetSpin = false, capture = false, guard } = {}) {
+    if (!changes.length && !resetSpin && !capture && !guard) return
     for (const row of changes) assert.ok(tables.some(t => t.name === row.table), 'unknown fixture table')
     // Writable sibling CTEs have unspecified execution order. A fixture may
     // replace a token or friendship with a fresh PK but the same UNIQUE key.
     const removed = changes.filter(r => !r.after)
     const upserts = changes.filter(r => r.after)
-    const statements = [removed, upserts].filter(phase => phase.length).map(write)
-    // The only SERIAL in this schema. Explicit fixture inserts don't call nextval.
-    if (resetSpin || changes.some(r => r.table === 'roulette_rounds'))
-      statements.push(db.$queryRawUnsafe(`SELECT setval(pg_get_serial_sequence('public.roulette_rounds',
-        'spin_number'), COALESCE(MAX(spin_number), 0) + 1, false) FROM public.roulette_rounds`))
+    function commit(phases) {
+      function statements(client) {
+        const batch = phases.filter(phase => phase.length).map(phase => write(client, phase))
+        // The only SERIAL in this schema. Explicit fixture inserts don't call nextval.
+        if (resetSpin || changes.some(r => r.table === 'roulette_rounds'))
+          batch.push(client.$queryRawUnsafe(`SELECT setval(pg_get_serial_sequence('public.roulette_rounds',
+            'spin_number'), COALESCE(MAX(spin_number), 0) + 1, false) FROM public.roulette_rounds`))
+        return batch
+      }
+      if (!capture && !guard) return db.$transaction(statements(db))
+      return fixture(async tx => {
+        for (const statement of statements(tx)) await statement
+      }, guard)
+    }
     try {
-      await db.$transaction(statements)
+      return await commit([removed, upserts])
     } catch (err) {
       // A key rename with referencing rows needs the replacement parent in
       // place before removing the old one. The failed transaction rolled back.
       if (err.meta?.code !== '23503' || !removed.length || !upserts.length) throw err
-      await db.$transaction([write(upserts), write(removed), ...statements.slice(2)])
+      return commit([upserts, removed])
     }
   }
   async function reset(world) {
@@ -125,10 +148,10 @@ export async function database(url) {
     } else {
       // Even a rolled-back insert consumes a sequence value, leaving no row
       // from which a delta-only reset could detect the need to rewind.
-      await apply(delta(await snapshot(), world), true)
+      await apply(delta(await snapshot(), world), { resetSpin: true })
     }
   }
-  return { db, snapshot, apply, reset, tables }
+  return { db, snapshot, apply, reset, tables, fixture }
 }
 
 export function delta(old, current) {

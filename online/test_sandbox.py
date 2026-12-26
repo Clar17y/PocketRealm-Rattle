@@ -7,6 +7,17 @@ from online import sandbox
 
 
 class IsolationTests(unittest.TestCase):
+    @mock.patch.object(sandbox, "_run")
+    def test_archive_copied_before_start_and_removed_on_failure(self, run):
+        cid = "c" * 64
+        run.side_effect = [cid, sandbox.CommandError("copy failed"), cid]
+        with self.assertRaisesRegex(sandbox.CommandError, "copy failed"):
+            with sandbox.container(("docker",), "runtime", [], [], archive=b"binary"):
+                self.fail("Unexpected start")
+        copy, remove = run.call_args_list[1:]
+        self.assertEqual(copy, mock.call("docker", "cp", "-", cid + ":/tmp", data=b"binary", timeout=90))
+        self.assertEqual(remove.args, ("docker", "rm", "--force", "--volumes", cid))
+
     @mock.patch.dict(os.environ, {"DOCKER_HOST": "tcp://example.invalid:2376"})
     @mock.patch.object(sandbox, "_run")
     def test_custom_host_never_contacted(self, run):

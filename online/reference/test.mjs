@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict'
-import { Clients, original, serve } from './session.mjs'
+import bcrypt from 'bcrypt'
+import jwt from 'jsonwebtoken'
+import { createHash, randomUUID } from 'node:crypto'
+import { Clients, http, original, password, request, selectedHeaders, serve, token } from './session.mjs'
+import { proveTarget } from './target.mjs'
 import { prepare, pristine } from './fixtures.mjs'
 import { Server } from 'socket.io'
 import { createServer } from 'node:http'
@@ -8,7 +12,109 @@ import { benchmark } from './bench.mjs'
 import { Comparator, differences } from './compare.mjs'
 import { parse, delta, load } from './storage.mjs'
 import { execFileSync } from 'node:child_process'
-import { replay } from './replay.mjs'
+import { replay, replaySteps } from './replay.mjs'
+import { recordCases } from './record.mjs'
+
+export async function boundaryChecks() {
+  let state = {}, count = 0
+  const store = {
+    db: { $extends: () => ({}) },
+    tables: [{ name: 'players', keys: ['id'] }],
+    snapshot: async () => state,
+    apply: async () => {
+      const before = state
+      state = {}
+      return { before, after: state }
+    },
+  }
+  const clients = {
+    messages: {}, close() {},
+    async play() {
+      const gold = ++count
+      setTimeout(() => {
+        state = { players: { '[1]': { id: 1, gold } } }
+        this.messages.a = [['extra', gold]]
+      }, 150)
+      return { status: 200, headers: {} }
+    },
+  }
+  const steps = ['first', 'last'].map(name => ({
+    name, requests: [{ url: '/player' }], responses: [{ status: 200, headers: {} }], rows: [], messages: {},
+  }))
+  steps[1].setup = [{ table: 'players', before: { id: 1, gold: 1 }, after: null }]
+  const errors = await replaySteps({ suite: 'delayed', steps, opening: {} }, store, {}, clients)
+  assert.deepEqual(errors.map(d => d.path), [
+    '/first/late/rows/0', '/first/late/messages/a/0', '/last/late/rows/0', '/last/late/messages/a/0',
+  ])
+  assert.deepEqual(errors[2].primaryKey, { id: 1 })
+  await assert.rejects(recordCases('delayed', store, {}, null, clients, async ({ call }) => {
+    await call('original', null, 'GET /player')
+    assert.fail('case code resumed after drift')
+  }), /delayed\/original: late change in players key {"id":1}/)
+}
+
+export async function refusedConnection() {
+  const store = { tables: [], snapshot: async () => ({}) }
+  let count = 0
+  const clients = {
+    messages: {}, lenient: true, close() {},
+    async play() {
+      if (++count === 1) throw Error('connection refused')
+      return { status: 500, headers: {} }
+    },
+  }
+  const steps = ['first', 'last'].map(name => ({
+    name, requests: [{ url: '/player' }], responses: [{ status: 200, headers: {} }], rows: [], messages: {},
+  }))
+  const errors = await replaySteps({ suite: 'refused', steps, opening: {} }, store, {}, clients)
+  assert.ok(errors.some(d => d.path === '/first/responses/0/transportError' && d.actual === 'connection refused'))
+  assert.deepEqual(errors.filter(d => d.case === 'last').map(d => d.path), ['/last/responses/0/status'])
+  clients.lenient = false
+  count = 0
+  await assert.rejects(replaySteps({ suite: 'refused', steps, opening: {} }, store, {}, clients), /connection refused/)
+}
+
+export async function headerChecks() {
+  const wire = new Headers([['Access-Control-Allow-Origin', '*'], ['X-RateLimit-Remaining', '1'],
+    ['Date', 'ignored'], ['Set-Cookie', 'a=1'], ['Set-Cookie', 'b=2']])
+  const headers = selectedHeaders(wire)
+  assert.deepEqual(headers, { 'access-control-allow-origin': '*', 'x-ratelimit-remaining': '1',
+    'set-cookie': ['a=1', 'b=2'] })
+  const step = { name: 'cors', requests: [{}], responses: [{ status: 200, headers }], rows: [], messages: {} }
+  wire.delete('access-control-allow-origin')
+  const actual = { responses: [{ status: 200, headers: selectedHeaders(wire) }], rows: [], messages: {} }
+  const compare = new Comparator({}, [])
+  assert.deepEqual((await compare.compare(step, actual)).map(d => d.path),
+    ['/cors/responses/0/headers/access-control-allow-origin'])
+}
+
+async function credentialChecks() {
+  const actor = { id: randomUUID(), accountId: randomUUID(), username: 'Test' }
+  const sha = value => createHash('sha256').update(value).digest('hex')
+  const make = async () => {
+    const refreshToken = token(actor, { jti: randomUUID() })
+    return {
+      responses: [{ status: 200, json: { accessToken: token(actor), refreshToken } }], messages: {},
+      rows: [
+        { table: 'accounts', before: null, after: { id: actor.accountId, password_hash: await bcrypt.hash(password, 4) } },
+        { table: 'refresh_tokens', before: null, after: { id: 1, token_hash: sha(refreshToken) } },
+      ],
+    }
+  }
+  const step = { name: 'login', requests: [{ body: { password } }], ...await make() }
+  const paths = async actual => (await new Comparator({}, step.rows.map(r => ({ name: r.table, keys: ['id'] })))
+    .compare(step, actual)).map(d => d.path)
+  const actual = await make()
+  assert.deepEqual(await paths(actual), [])
+  const badSignature = structuredClone(actual)
+  badSignature.responses[0].json.accessToken = jwt.sign(jwt.decode(token(actor)), 'another-test-key')
+  assert.deepEqual(await paths(badSignature), ['/login/responses/0/json/accessToken'])
+  const badPassword = structuredClone(actual)
+  badPassword.rows[0].after.password_hash = await bcrypt.hash('different', 4)
+  assert.deepEqual(await paths(badPassword), ['/login/rows/0/after/password_hash'])
+  actual.rows[1].after.token_hash = sha('different')
+  assert.deepEqual(await paths(actual), ['/login/rows/1/after/token_hash'])
+}
 
 async function checks() {
   assert.equal(JSON.stringify(parse('{"amount":9007199254740993}')), '{"amount":9007199254740993}')
@@ -87,6 +193,11 @@ async function sockets() {
     await clients.play({ who: 'invalid', handshake: true })
     assert.deepEqual(clients.messages.invalid, [['connect_error', 'denied']])
     assert.ok(!clients.sockets.invalid)
+    await assert.rejects(clients.connect('invalid'), /denied/)
+    clients.lenient = true
+    clients.messages = {}
+    await clients.connect('invalid')
+    assert.deepEqual(clients.messages, { invalid: [['connect_error', 'denied']] })
   } finally {
     clients.close()
     await io.close()
@@ -95,6 +206,10 @@ async function sockets() {
 
 export async function selfTest(store, redis) {
   await checks()
+  await boundaryChecks()
+  await refusedConnection()
+  await headerChecks()
+  await credentialChecks()
   await sockets()
   await assert.rejects(benchmark(null, null, false, null, [], 300001), /timeout/)
   // PostgreSQL nextval is not rolled back. Even if there is no row to delete,
@@ -104,8 +219,20 @@ export async function selfTest(store, redis) {
     await tx.$queryRawUnsafe(advance)
     throw Error('intentional rollback')
   }), /intentional rollback/)
-  await store.apply([], true)
+  await store.apply([], { resetSpin: true })
   assert.equal((await store.db.$queryRawUnsafe(advance))[0].seq, 1n)
+  const initial = await store.snapshot()
+  const stop = await serve()
+  try {
+    await redis.flushdb()
+    await proveTarget(store, redis, initial, (body, ip) =>
+      http(original, request('database-proof', null, 'POST /auth/login', body, ip)), bcrypt.hash)
+    assert.equal(await redis.dbsize(), 0)
+    assert.deepEqual(await store.snapshot(), initial)
+    assert.equal((await store.db.$queryRawUnsafe(advance))[0].seq, 2n)
+  } finally {
+    await stop()
+  }
   execFileSync(process.execPath, ['reference/test-clock.cjs'], { stdio: 'inherit' })
   const users = await prepare(store, 'journey')
   await redis.flushdb()

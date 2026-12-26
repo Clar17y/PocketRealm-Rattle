@@ -18,14 +18,41 @@ export async function applyCache(redis, changes) {
   }
 }
 
-// Advance only the original fractional progress field, one committed change
-// at a time. No triggers or mocks. Both writers finish before the after-image.
-async function changeProgress(db, playerId, count) {
-  for (let i = 0; i < count; ++i) {
-    const changed = await db.$executeRawUnsafe(
-      'UPDATE public.turn_banks SET regen_progress = (regen_progress + 1) % 100 WHERE player_id = $1',
-      playerId)
-    if (changed !== 1) throw Error('missing turn bank in contention fixture')
+// Four sessions advance only the original fractional progress field, one
+// committed change at a time, until the request is answered. No triggers or
+// mocks. The loop runs in PostgreSQL, so that a busy client leaves no gap, and
+// the request waits until all four run. The advisory lock is free again after
+// the answer. A writer stops after a full hundred, so the field ends where it
+// began.
+async function contend(db, { playerId, clients }, send) {
+  if (clients !== 4 || !/^[0-9a-f-]{36}$/.test(playerId)) throw Error('invalid bank contention fixture')
+  const writer = `DO $$ BEGIN
+    LOOP
+      FOR i IN 1..100 LOOP
+        UPDATE public.turn_banks SET regen_progress = (regen_progress + 1) % 100 WHERE player_id = '${playerId}';
+        IF NOT FOUND THEN RAISE EXCEPTION 'missing turn bank in contention fixture'; END IF;
+        COMMIT;
+      END LOOP;
+      EXIT WHEN pg_try_advisory_xact_lock(49224);
+      COMMIT;
+    END LOOP;
+  END $$`
+  let writers
+  try {
+    return await db.$transaction(async tx => {
+      await tx.$executeRawUnsafe('SELECT pg_advisory_xact_lock(49224)')
+      writers = Promise.allSettled(Array.from({ length: clients }, () => db.$executeRawUnsafe(writer)))
+      const deadline = performance.now() + 10000
+      for (let running = 0; running < clients; await wait(5)) {
+        if (performance.now() > deadline) throw Error('the bank writers did not start')
+        running = (await db.$queryRawUnsafe(
+          `SELECT count(*)::int AS n FROM pg_stat_activity WHERE state = 'active' AND query LIKE 'DO $$%'`))[0].n
+      }
+      return send()
+    }, { timeout: 30000 })
+  } finally {
+    const failed = (await writers)?.find(r => r.status === 'rejected')
+    if (failed) throw failed.reason
   }
 }
 
@@ -66,34 +93,42 @@ async function interleave(db, clients, req) {
   return pending
 }
 
-// A response can precede a commit, broadcast or fire-and-forget update. Require
-// two quiet samples; report an unsettled case instead of charging it to the next.
-export async function observe(clients, store, requests, before, replay = false) {
+// Socket callbacks always append to the current inbox. Hand off each inbox
+// exactly once, including messages received while the caller compares results.
+export function takeMessages(clients) {
+  const delivered = clients.messages
   clients.messages = {}
-  const bank = requests[0].bankWriters
-  if (bank && (requests.length !== 1 || bank.clients !== 2 || bank.increments !== 425))
-    throw Error('invalid bank contention fixture')
+  return delivered
+}
+
+export async function boundary(store, clients, previous) {
+  // A 150 ms timer can outlive the ordinary 65 + 30 ms quiet check.
+  if (previous) await wait(100)
+  const after = await store.snapshot()
+  return { after, rows: delta(previous ?? after, after), messages: takeMessages(clients) }
+}
+
+export async function observe(clients, store, requests, before) {
+  if (requests.length > 1 && requests.some(r => r.bankWriters)) throw Error('invalid bank contention fixture')
   const running = requests.map(async req => {
+    if (req.delayMs) await wait(req.delayMs)
     try {
-      if (req.delayMs) await wait(req.delayMs)
       if (req.interleave) return await interleave(store.db, clients, req)
+      if (req.bankWriters) return await contend(store.db, req.bankWriters, () => clients.play(req))
       return await clients.play(req)
     } catch (err) {
-      if (!replay) throw err
+      if (!clients.lenient) throw err
       return { transportError: err.message }
     }
   })
-  if (bank) {
-    for (let i = 0; i < bank.clients; i++)
-      running.push(changeProgress(store.db, bank.playerId, bank.increments))
-  }
   const settled = await Promise.allSettled(running)
   const failed = settled.find(r => r.status === 'rejected')
   if (failed) throw failed.reason
-  const responses = settled.slice(0, requests.length).map(r => r.value)
+  const responses = settled.map(r => r.value)
   const presence = requests.some(r => r.bind || ['chat:refresh-rooms', 'chat:switch-zone'].includes(r.event) ||
     /\/auth\/(logout|switch-player|join-season|change-password|reset-password)$/.test(r.url))
-  const scheduler = requests.some(r => r.url?.endsWith('/auth/login') || r.url?.endsWith('/auth/register') || r.url?.endsWith('/auth/forgot-password') || r.url?.endsWith('/auth/change-email'))
+  const scheduler = requests.some(r =>
+    /\/auth\/(login|register|forgot-password|change-email|refresh|resend-verification)$/.test(r.url))
   await wait(presence ? 1250 : scheduler ? 650 : requests.some(r => r.event) ? 180 : 65)
   let current = await store.snapshot()
   for (let i = 0; i < 20; ++i) {
@@ -101,8 +136,7 @@ export async function observe(clients, store, requests, before, replay = false) 
     await wait(30)
     const after = await store.snapshot()
     if (!delta(current, after).length && count === JSON.stringify(clients.messages)) {
-      const result = { responses, messages: clients.messages, rows: delta(before, after) }
-      clients.messages = {}
+      const result = { responses, messages: takeMessages(clients), rows: delta(before, after) }
       return { result, after }
     }
     current = after

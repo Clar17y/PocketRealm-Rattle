@@ -48,7 +48,7 @@ def local_docker() -> tuple[str, ...]:
 
 @contextmanager
 def container(docker: tuple[str, ...], image: str, options: list[str], command: list[str],
-              *, network: str = "none"):
+              *, network: str = "none", archive: bytes | None = None):
     """Use a private label to recover ownership even if create loses its reply."""
     label = "pocketrealm.reference.run=" + uuid.uuid4().hex
     cid = ""
@@ -57,6 +57,8 @@ def container(docker: tuple[str, ...], image: str, options: list[str], command: 
                    *options, image, *command, timeout=90)
         if not re.fullmatch("[a-f0-9]{64}", cid):
             raise CommandError("Docker did not return a full container ID")
+        if archive is not None:
+            _run(*docker, "cp", "-", cid + ":/tmp", data=archive, timeout=90)
         _run(*docker, "start", cid, timeout=90)
         yield cid
     finally:
@@ -80,10 +82,8 @@ class Services:
                 "-v", "ON_ERROR_STOP=1", "-v", "VERBOSITY=verbose",
                 "-U", "postgres", "-d", database)
 
-    def sql(self, sql: bytes, *, database: str = TARGET_DATABASE, timeout: float = 15,
-            **params: str | int) -> str:
-        bindings = [value for k, v in params.items() for value in ("-v", f"{k}={v}")]
-        return _run(*self.psql(database), *bindings, data=sql, timeout=timeout)
+    def sql(self, sql: bytes, *, timeout: float = 15) -> str:
+        return _run(*self.psql(), data=sql, timeout=timeout)
 
     def cache(self, *args: str) -> str:
         return _run(*self.docker, "exec", self.redis, "redis-cli", "-e", "--raw", *args)
