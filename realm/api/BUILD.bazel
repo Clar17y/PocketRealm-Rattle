@@ -1,0 +1,15 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "api",
+    deps = [
+        "//realm/json:json",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "api_test",
+    size = "small",
+    crate = ":api",
+)

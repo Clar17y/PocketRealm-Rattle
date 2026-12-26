@@ -1,0 +1,100 @@
+//! The texts of the live connection: Socket.IO 5 inside of Engine.IO 4, as far as the original's website uses them.
+//! It has no binary data, no second namespace and no acknowledgements, so those are refused.
+
+#[cfg(test)]
+mod tests;
+
+use json::{Json, push_value};
+
+#[derive(Clone, Drop, PartialEq)]
+pub enum Packet {
+    /// The server's first: the name of the session, its times and the ways to upgrade.
+    Open(Json),
+    Close,
+    Ping,
+    Pong,
+    /// The client tries a WebSocket while polling goes on.
+    PingProbe,
+    PongProbe,
+    /// From now on everything goes through the WebSocket.
+    Upgrade,
+    /// Ends a waiting request without any news.
+    Nothing,
+    /// The client's sign-in, or the server's answer with the name of the socket.
+    Connect(Json),
+    /// The sign-in failed.
+    Refused(Json),
+    Disconnect,
+    Event(String, Vec<Json>),
+}
+
+fn push_all(out: &mut Vec<u8>, mark: &[u8], value: &Json) {
+    out.extend_from_slice(mark);
+    push_value(out, value);
+}
+
+pub fn push_packet(out: &mut Vec<u8>, packet: &Packet) {
+    match packet {
+        Packet::Open(value) => push_all(out, b"0", value),
+        Packet::Close => out.push(b'1'),
+        Packet::Ping => out.push(b'2'),
+        Packet::Pong => out.push(b'3'),
+        Packet::PingProbe => out.extend_from_slice(b"2probe"),
+        Packet::PongProbe => out.extend_from_slice(b"3probe"),
+        Packet::Upgrade => out.push(b'5'),
+        Packet::Nothing => out.push(b'6'),
+        Packet::Connect(value) => push_all(out, b"40", value),
+        Packet::Disconnect => out.extend_from_slice(b"41"),
+        Packet::Event(name, values) => {
+            let mut items = vec![Json::Text(name.clone())];
+            items.extend_from_slice(values);
+            push_all(out, b"42", &Json::List(items));
+        }
+        Packet::Refused(value) => push_all(out, b"44", value),
+    }
+}
+
+fn read_event(text: &[u8]) -> Option<Packet> {
+    let Json::List(items) = json::read(text)? else {
+        return None;
+    };
+    let mut items = items.into_iter();
+    let Json::Text(name) = items.next()? else {
+        return None;
+    };
+    Some(Packet::Event(name, items.collect()))
+}
+
+pub fn read_packet(text: &[u8]) -> Option<Packet> {
+    match text {
+        [b'0', rest @ ..] => Some(Packet::Open(json::read(rest)?)),
+        [b'1'] => Some(Packet::Close),
+        [b'2'] => Some(Packet::Ping),
+        [b'3'] => Some(Packet::Pong),
+        b"2probe" => Some(Packet::PingProbe),
+        b"3probe" => Some(Packet::PongProbe),
+        [b'5'] => Some(Packet::Upgrade),
+        [b'6'] => Some(Packet::Nothing),
+        [b'4', b'0', rest @ ..] => Some(Packet::Connect(json::read(rest)?)),
+        [b'4', b'1'] => Some(Packet::Disconnect),
+        [b'4', b'2', rest @ ..] => read_event(rest),
+        [b'4', b'4', rest @ ..] => Some(Packet::Refused(json::read(rest)?)),
+        _ => None,
+    }
+}
+
+/// Stands between two packets of one request or answer. No JSON text has this byte.
+const BETWEEN: u8 = 30;
+
+pub fn push_packets(out: &mut Vec<u8>, packets: &[Packet]) {
+    for (i, packet) in packets.iter().enumerate() {
+        if i > 0 {
+            out.push(BETWEEN);
+        }
+        push_packet(out, packet);
+    }
+}
+
+pub fn read_packets(text: &[u8]) -> Option<Vec<Packet>> {
+    text.split(|&byte| byte == BETWEEN).map(read_packet).collect()
+}

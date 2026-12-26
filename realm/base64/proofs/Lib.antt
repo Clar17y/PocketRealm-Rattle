@@ -1,0 +1,138 @@
+from RattleGenerated.Prelude use ThisTarget, inl, inr
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌
+use Rattle.base64.crate.needs as needs
+from Rattle.base64.specs use AreBytes, AreDifferent, letter, written
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from native.List use get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, length
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use refl, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (with_elements, append-nil, append_assoc)
+
+-- The place of a written letter is the number that it was written for.
+place : (letters : List ℕ) (i number : ℕ)
+    → length letters ≡ 64
+    → AreDifferent letters
+    → get_elem? letters i ≡ some (letter letters number)
+    → i ≡ number % 64
+place letters i number size different found =
+    different i (number % 64) (letter letters number) found (grind (get_elem?-eq-get_or, size))
+
+-- What is still to read after `bytes` if `all` was written.
+abbrev Left : (letters all bytes rest : List ℕ) → Type 0
+Left letters all bytes rest =
+    (more : List ℕ) × (all ≡ bytes ++ more) × AreBytes more × (written letters more ≡ rest)
+
+four : (letters all bytes : List ℕ) (i j k l p q r s : ℕ) (rest : List ℕ)
+    → length letters ≡ 64
+    → AreDifferent letters
+    → get_elem? letters i ≡ some p
+    → get_elem? letters j ≡ some q
+    → get_elem? letters k ≡ some r
+    → get_elem? letters l ≡ some s
+    → Left letters all bytes (p ∷ q ∷ r ∷ s ∷ rest)
+    → Left letters all (((bytes ++ [ i * 4 + j / 16 ]) ++ [ j % 16 * 16 + k / 4 ]) ++ [ k % 4 * 64 + l ]) rest
+four letters all bytes i j k l p q r s rest size different at_i at_j at_k at_l
+    (a ∷ b ∷ c ∷ more, joined, small, same) =
+    let first = place letters i (a / 4) size different (grind only (at_i, same)) in
+    let second = place letters j (a % 4 * 16 + b / 16) size different (grind only (at_j, same)) in
+    let third = place letters k (b % 16 * 4 + c / 64) size different (grind only (at_k, same)) in
+    let fourth = place letters l c size different (grind only (at_l, same)) in
+    let a_fits : a < 256 = small 0 a refl in
+    let b_fits : b < 256 = small 1 b refl in
+    let c_fits : c < 256 = small 2 c refl in
+    let a_is : i * 4 + j / 16 ≡ a = omega only (first, second, a_fits, b_fits) in
+    let b_is : j % 16 * 16 + k / 4 ≡ b = omega only (second, third, b_fits, c_fits) in
+    let c_is : k % 4 * 64 + l ≡ c = omega only (third, fourth, c_fits) in
+    (more, grind (append_assoc, joined, a_is, b_is, c_is), (λ i byte found. small (suc (suc (suc i))) byte found), grind only (same))
+four _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ([], _, _, same) = grind only (same)
+four _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ (_ ∷ [], _, _, same) = grind only (same)
+four _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ (_ ∷ _ ∷ [], _, _, same) = grind only (same)
+
+none_left : (letters all bytes rest : List ℕ) → length rest < 2 → Left letters all bytes rest → bytes ≡ all
+none_left _ _ _ _ _ ([], joined, _, _) = grind (append-nil, joined)
+none_left _ _ _ _ few (_ ∷ [], _, _, same) = grind only (same, few)
+none_left _ _ _ _ few (_ ∷ _ ∷ [], _, _, same) = grind only (same, few)
+none_left _ _ _ _ few (_ ∷ _ ∷ _ ∷ _, _, _, same) = grind only (same, few)
+
+two_left : (letters all bytes : List ℕ) (i j p q : ℕ)
+    → length letters ≡ 64
+    → AreDifferent letters
+    → get_elem? letters i ≡ some p
+    → get_elem? letters j ≡ some q
+    → Left letters all bytes [ p, q ]
+    → bytes ++ [ i * 4 + j / 16 ] ≡ all
+two_left letters all bytes i j p q size different at_i at_j (a ∷ [], joined, small, same) =
+    let first = place letters i (a / 4) size different (grind only (at_i, same)) in
+    let second = place letters j (a % 4 * 16) size different (grind only (at_j, same)) in
+    let a_fits : a < 256 = small 0 a refl in
+    let a_is : i * 4 + j / 16 ≡ a = omega only (first, second, a_fits) in
+    grind (joined, a_is)
+two_left _ _ _ _ _ _ _ _ _ _ _ ([], _, _, same) = grind only (same)
+two_left _ _ _ _ _ _ _ _ _ _ _ (_ ∷ _ ∷ [], _, _, same) = grind only (same)
+two_left _ _ _ _ _ _ _ _ _ _ _ (_ ∷ _ ∷ _ ∷ _, _, _, same) = grind only (same)
+
+three_left : (letters all bytes : List ℕ) (i j k p q r : ℕ)
+    → length letters ≡ 64
+    → AreDifferent letters
+    → get_elem? letters i ≡ some p
+    → get_elem? letters j ≡ some q
+    → get_elem? letters k ≡ some r
+    → Left letters all bytes [ p, q, r ]
+    → (bytes ++ [ i * 4 + j / 16 ]) ++ [ j % 16 * 16 + k / 4 ] ≡ all
+three_left letters all bytes i j k p q r size different at_i at_j at_k (a ∷ b ∷ [], joined, small, same) =
+    let first = place letters i (a / 4) size different (grind only (at_i, same)) in
+    let second = place letters j (a % 4 * 16 + b / 16) size different (grind only (at_j, same)) in
+    let third = place letters k (b % 16 * 4) size different (grind only (at_k, same)) in
+    let a_fits : a < 256 = small 0 a refl in
+    let b_fits : b < 256 = small 1 b refl in
+    let a_is : i * 4 + j / 16 ≡ a = omega only (first, second, a_fits, b_fits) in
+    let b_is : j % 16 * 16 + k / 4 ≡ b = omega only (second, third, b_fits) in
+    grind (append_assoc, joined, a_is, b_is)
+three_left _ _ _ _ _ _ _ _ _ _ _ _ _ _ ([], _, _, same) = grind only (same)
+three_left _ _ _ _ _ _ _ _ _ _ _ _ _ _ (_ ∷ [], _, _, same) = grind only (same)
+three_left _ _ _ _ _ _ _ _ _ _ _ _ _ _ (_ ∷ _ ∷ _ ∷ _, _, _, same) = grind only (same)
+
+pub value-returns-clause-found {𝓁} : needs.value-returns-clause-found-goal {𝓁}
+value-returns-clause-found known i found =
+    known.loop-i.invariant.2 i (grind (get_elem?-eq-none, found, known)) found
+
+pub read_base64-loop-rest-preserved {𝓁} : needs.read_base64-loop-rest-preserved-goal {𝓁}
+read_base64-loop-rest-preserved known different all small same =
+    let letters = known.args.letters.now in
+    let rest : known.loop-rest.rest.now
+        ≡ known.element-rest.value ∷ known.element-rest-2.value ∷ known.element-rest-3.value
+          ∷ known.element-rest-4.value ∷ known.middle-more.result.now =
+      grind in
+    let left = known.loop-rest.invariant different all small same in
+    let read = four letters all known.loop-rest.bytes known.in_ok-value.field-0 known.in_ok-value-2.field-0
+      known.in_ok-value-3.field-0 known.in_ok-value-4.field-0 known.element-rest.value known.element-rest-2.value
+      known.element-rest-3.value known.element-rest-4.value known.middle-more.result.now (grind) different (grind) (grind)
+      (grind) (grind) (left.0, left.1, left.2, left.3 ∙ rest) in
+    (read.0, grind, read.2, read.3)
+
+pub read_base64-returns-clause-complete {𝓁} : needs.read_base64-returns-clause-complete-goal {𝓁}
+read_base64-returns-clause-complete known different all small same =
+    let letters = known.args.letters.now in
+    let rest = known.loop-rest.rest.now in
+    let left = known.loop-rest.invariant different all small same in
+    let read : known.after-if-len-ge2.bytes ≡ all = elim known.after-if-len-ge2.branch [
+      | inr way ↦ way.bytes-is ∙ none_left letters all _ rest way.if-len-ge2.is left
+      | inl way ↦ elim way.after-if-len-ge1.branch [
+          | inl more ↦
+            let is : rest ≡ [ way.element-rest.value, way.element-rest-2.value, more.element-more.value ] = grind in
+            grind (more, way, three_left letters all _ way.in_ok-value-5.field-0 way.in_ok-value-6.field-0
+              more.in_ok-value-7.field-0 way.element-rest.value way.element-rest-2.value more.element-more.value (grind)
+              different (grind) (grind) (grind)
+              (left.0, left.1, left.2, left.3 ∙ is))
+          | inr more ↦
+            let is : rest ≡ [ way.element-rest.value, way.element-rest-2.value ] = grind in
+            grind (more, way, two_left letters all _ way.in_ok-value-5.field-0 way.in_ok-value-6.field-0
+              way.element-rest.value way.element-rest-2.value (grind) different (grind) (grind)
+              (left.0, left.1, left.2, left.3 ∙ is))
+        ]
+    ] in
+    grind (with_elements, known, read, same)

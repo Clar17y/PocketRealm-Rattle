@@ -1,0 +1,24 @@
+-- JSON Web Signatures in their compact form (RFC 7515, section 7.1), always with HMAC-SHA-256 and the same header.
+
+from Prim.Native.Nat use ℕ
+from Rattle.base64.specs use written
+from Rattle.digest.specs use hmac
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- `A-Z`, `a-z`, `0-9`, `-` and `_`.
+abbrev pub alphabet : List ℕ
+alphabet = [ 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90,
+    97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119,
+    120, 121, 122, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 45, 95 ]
+
+-- {"alg":"HS256","typ":"JWT"}
+abbrev pub header : List ℕ
+header = [ 123, 34, 97, 108, 103, 34, 58, 34, 72, 83, 50, 53, 54, 34, 44, 34, 116, 121, 112, 34, 58, 34, 74, 87, 84,
+    34, 125 ]
+
+-- The part that is signed.
+abbrev pub start : (payload : List ℕ) → List ℕ
+start payload = written alphabet header ++ 46 ∷ written alphabet payload
+
+abbrev pub signed : (key payload : List ℕ) → List ℕ
+signed key payload = start payload ++ 46 ∷ written alphabet (hmac key (start payload))

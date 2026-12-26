@@ -1,0 +1,58 @@
+//! The text that is stored: `$2b$`, the cost, `$`, 22 letters of salt and 31 of the digest.
+
+use base64::{BCRYPT, push_base64, read_base64};
+
+use crate::digest;
+
+/// The digest's last byte is left out, as in every bcrypt since the first.
+#[total]
+fn written(version: u8, password: &[u8], salt: &[u8; 16], cost: u32) -> Vec<u8>
+    requires short { length password.now < 2 ^ 50 }
+    requires cost { cost ≤ 31 }
+    ensures exact { result ≡ specs.stored version password.now salt.now cost }
+{
+    let mut out = vec![b'$', b'2', version, b'$', b'0' + (cost / 10) as u8, b'0' + (cost % 10) as u8, b'$'];
+    push_base64(&mut out, salt, &BCRYPT);
+    push_base64(&mut out, &digest(password, salt, cost)[..23], &BCRYPT);
+    out
+}
+
+/// What the original stores for a new password. The salt has to be random. The original's cost is 10.
+#[total]
+pub fn hash(password: &[u8], salt: &[u8; 16], cost: u32) -> Vec<u8>
+    requires short { length password.now < 2 ^ 50 }
+    requires cost { cost ≤ 31 }
+    ensures exact { result ≡ specs.stored 98 password.now salt.now cost }
+{
+    written(b'b', password, salt, cost)
+}
+
+#[total]
+fn digit(letter: u8) -> Option<u32>
+    ensures { elim result [ Some it ↦ it < 10 × (letter ≡ 48 + it) | None ↦ ⊤ ] }
+{
+    if letter.is_ascii_digit() { Some((letter - b'0') as u32) } else { None }
+}
+
+#[total]
+fn parts(stored: &[u8]) -> Option<(u8, u32, [u8; 16])> {
+    let [_, _, version, _, tens, ones, _, rest @ ..] = stored else {
+        return None;
+    };
+    let salt = read_base64(rest.get(..22)?, &BCRYPT)?;
+    Some((*version, digit(*tens)? * 10 + digit(*ones)?, salt.try_into().ok()?))
+}
+
+/// Whether this is the password whose hash was stored. Costs outside of 4 to 31 are refused.
+#[total]
+pub fn matches(password: &[u8], stored: &[u8]) -> bool
+    requires short { length password.now < 2 ^ 50 }
+    ensures exact { result ≡ true ↔ specs.IsHash password.now stored.now }
+{
+    match parts(stored) {
+        Some((version @ (b'a' | b'b'), cost @ 4..=31, salt)) => {
+            written(version, password, &salt, cost).as_slice() == stored
+        }
+        _ => false,
+    }
+}

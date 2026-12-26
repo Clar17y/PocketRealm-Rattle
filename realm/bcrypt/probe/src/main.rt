@@ -1,0 +1,29 @@
+//! One case per line, for the comparison with another implementation. Bytes travel in hex.
+#![dialect(Rust)]
+
+use std::io::{self, BufWriter, Write};
+
+fn bytes(raw: &str) -> Option<Vec<u8>> {
+    if raw.len() % 2 != 0 || !raw.is_ascii() { return None; }
+    (0..raw.len()).step_by(2).map(|i| u8::from_str_radix(&raw[i..i + 2], 16).ok()).collect()
+}
+
+fn answer(line: &str) -> Option<String> {
+    let fields: Vec<&str> = line.split('\t').collect();
+    match fields[..] {
+        ["HASH", password, salt, cost] => {
+            let salt = bytes(salt)?.try_into().ok()?;
+            String::from_utf8(bcrypt::hash(&bytes(password)?, &salt, cost.parse().ok()?)).ok()
+        }
+        ["MATCH", password, stored] => Some(bcrypt::matches(&bytes(password)?, stored.as_bytes()).to_string()),
+        _ => None,
+    }
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        writeln!(out, "{}", answer(&line?).unwrap_or("ERR".to_string()))?;
+    }
+    out.flush()
+}

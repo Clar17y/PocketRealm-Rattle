@@ -1,0 +1,69 @@
+//! JSON from Rattle's own values.
+
+use crate::tree::Json;
+
+/// An object with its names and values in this order.
+#[macro_export]
+macro_rules! object {
+    ($($name:literal: $value:expr),* $(,)?) => {
+        $crate::Json::Object(vec![$((String::from($name), $crate::Json::from($value))),*])
+    };
+}
+
+impl From<bool> for Json {
+    fn from(value: bool) -> Json {
+        Json::Flag(value)
+    }
+}
+
+impl From<f64> for Json {
+    fn from(value: f64) -> Json {
+        Json::Number(value)
+    }
+}
+
+/// Above 2^53 the nearest float, as with JavaScript's `Number`.
+impl From<u64> for Json {
+    fn from(value: u64) -> Json {
+        Json::Number(value as f64)
+    }
+}
+
+impl From<u32> for Json {
+    fn from(value: u32) -> Json {
+        Json::Number(value as f64)
+    }
+}
+
+impl From<&str> for Json {
+    fn from(value: &str) -> Json {
+        Json::Text(String::from(value))
+    }
+}
+
+impl From<String> for Json {
+    fn from(value: String) -> Json {
+        Json::Text(value)
+    }
+}
+
+impl<T> From<Option<T>> for Json
+where
+    Json: From<T>,
+{
+    fn from(value: Option<T>) -> Json {
+        match value {
+            Some(value) => Json::from(value),
+            None => Json::Null,
+        }
+    }
+}
+
+impl<T: Drop> From<Vec<T>> for Json
+where
+    Json: From<T>,
+{
+    fn from(values: Vec<T>) -> Json {
+        Json::List(values.into_iter().map(Json::from).collect())
+    }
+}

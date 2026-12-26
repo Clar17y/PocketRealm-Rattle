@@ -1,0 +1,275 @@
+//! Reads JSON text after RFC 8259. Each function takes what is left of the text and returns what is left after it.
+
+use crate::tree::Json;
+
+ghost { use Rattle.json.specs.Reading as Reading };
+ghost { from Prim.Native.Nat use suc };
+
+/// The original's deepest answer has 11 levels.
+const DEEPEST: u32 = 32;
+
+#[total]
+fn trimmed(text: &[u8]) -> &[u8]
+    ensures exact { result.now ≡ Reading.trimmed text.now }
+    ensures shorter { length result.now ≤ length text.now }
+{
+    let mut text = text;
+    while let [b' ' | b'\t' | b'\n' | b'\r', rest @ ..] = text {
+        text = rest;
+    }
+    text
+}
+
+#[total]
+fn hex_value(byte: u8) -> Option<u32>
+    ensures exact { result ≡ Reading.hex_value byte }
+    ensures small { elim result [ Some it ↦ it < 16 | None ↦ ⊤ ] }
+{
+    match byte {
+        b'0'..=b'9' => Some((byte - b'0') as u32),
+        b'a'..=b'f' => Some((byte - b'a' + 10) as u32),
+        b'A'..=b'F' => Some((byte - b'A' + 10) as u32),
+        _ => None,
+    }
+}
+
+/// Four hexadecimal digits.
+#[total]
+fn read_unit(text: &[u8]) -> Option<(u32, &[u8])>
+    ensures exact { Reading.Gives result (Reading.unit text.now) }
+    ensures bounds { elim result [ Some it ↦ it.0 < 65536 × length it.1.now < length text.now | None ↦ ⊤ ] }
+{
+    let [a, b, c, d, rest @ ..] = text else {
+        return None;
+    };
+    let high = hex_value(*a)? * 16 + hex_value(*b)?;
+    let low = hex_value(*c)? * 16 + hex_value(*d)?;
+    Some((high * 256 + low, rest))
+}
+
+/// The letter after `\u`. One that takes two halves is written as two escapes, and a half alone is refused.
+#[total]
+fn push_letter<'a>(out: &mut Vec<u8>, text: &'a [u8]) -> Option<&'a [u8]>
+    ensures exact { Reading.Adds out.old out.new result (Reading.letter text.now) }
+    ensures shorter { elim result [ Some rest ↦ length rest.now < length text.now | None ↦ ⊤ ] }
+{
+    let (unit, rest) = read_unit(text)?;
+    let (code, rest) = if unit / 1024 == 54 {
+        let [b'\\', b'u', rest @ ..] = rest else {
+            return None;
+        };
+        let (low, rest) = read_unit(rest)?;
+        if low / 1024 != 55 {
+            return None;
+        }
+        (65536 + unit % 1024 * 1024 + low % 1024, rest)
+    } else {
+        (unit, rest)
+    };
+    let mut buffer = [0; 4];
+    out.extend_from_slice(char::from_u32(code)?.encode_utf8(&mut buffer).as_bytes());
+    Some(rest)
+}
+
+#[total]
+fn push_escape<'a>(out: &mut Vec<u8>, text: &'a [u8]) -> Option<&'a [u8]>
+    ensures exact { Reading.Adds out.old out.new result (Reading.escape text.now) }
+    ensures shorter { elim result [ Some rest ↦ length rest.now < length text.now | None ↦ ⊤ ] }
+{
+    let [kind, rest @ ..] = text else {
+        return None;
+    };
+    let byte = match *kind {
+        b'u' => return push_letter(out, rest),
+        kind @ (b'"' | b'\\' | b'/') => kind,
+        b'b' => 8,
+        b'f' => 12,
+        b'n' => b'\n',
+        b'r' => b'\r',
+        b't' => b'\t',
+        _ => return None,
+    };
+    out.push(byte);
+    Some(rest)
+}
+
+/// From behind the first quote.
+#[total]
+fn read_text(text: &[u8]) -> Option<(String, &[u8])>
+    ensures exact { Reading.Gives result (Reading.text text.now) }
+    ensures shorter { elim result [ Some it ↦ length it.1.now < length text.now | None ↦ ⊤ ] }
+{
+    let mut text = text;
+    let mut bytes = Vec::new();
+    while let [byte, rest @ ..] = text {
+        text = match *byte {
+            b'"' => return Some((String::from_utf8(bytes).ok()?, rest)),
+            b'\\' => push_escape(&mut bytes, rest)?,
+            0..=31 => return None,
+            byte => {
+                bytes.push(byte);
+                rest
+            }
+        };
+    }
+    None
+}
+
+#[total]
+fn after_digits(text: &[u8]) -> &[u8]
+    ensures exact { result.now ≡ Reading.after_digits text.now }
+    ensures ascii { Reading.Passes text.now result.now }
+{
+    let mut text = text;
+    while let [b'0'..=b'9', rest @ ..] = text {
+        text = rest;
+    }
+    text
+}
+
+#[total]
+fn after_some_digits(text: &[u8]) -> Option<&[u8]>
+    ensures exact { Reading.Leaves result (Reading.after_some_digits text.now) }
+    ensures ascii { elim result [ Some rest ↦ Reading.Passes text.now rest.now | None ↦ ⊤ ] }
+    ensures shorter { elim result [ Some rest ↦ length rest.now < length text.now | None ↦ ⊤ ] }
+{
+    match text {
+        [b'0'..=b'9', rest @ ..] => Some(after_digits(rest)),
+        _ => None,
+    }
+}
+
+#[total]
+fn after_number(text: &[u8]) -> Option<&[u8]>
+    ensures exact { Reading.Leaves result (Reading.after_number text.now) }
+    ensures ascii { elim result [ Some rest ↦ Reading.Passes text.now rest.now | None ↦ ⊤ ] }
+    ensures shorter { elim result [ Some rest ↦ length rest.now < length text.now | None ↦ ⊤ ] }
+{
+    let text = match text {
+        [b'-', rest @ ..] => rest,
+        _ => text,
+    };
+    let text = match text {
+        [b'0', rest @ ..] => rest,
+        _ => after_some_digits(text)?,
+    };
+    let text = match text {
+        [b'.', rest @ ..] => after_some_digits(rest)?,
+        _ => text,
+    };
+    match text {
+        [b'e' | b'E', b'+' | b'-', rest @ ..] => after_some_digits(rest),
+        [b'e' | b'E', rest @ ..] => after_some_digits(rest),
+        _ => Some(text),
+    }
+}
+
+/// The nearest float. A number that is too large for one becomes an infinity, as in JavaScript.
+#[total]
+fn read_number(text: &[u8]) -> Option<(Json, &[u8])>
+    ensures exact { Reading.Gives result (Reading.number text.now) }
+    ensures shorter { elim result [ Some it ↦ length it.1.now < length text.now | None ↦ ⊤ ] }
+{
+    let rest = after_number(text)?;
+    let number = &text[..text.len() - rest.len()];
+    let value = str::from_utf8(number).ok()?.parse::<f64>().ok()?;
+    Some((Json::Number(value), rest))
+}
+
+/// From behind the opening bracket.
+#[total]
+fn read_list(text: &[u8], depth: u32) -> Option<(Json, &[u8])>
+    ensures exact {
+        (fuel : ℕ) → 3 * length text.now + 3 ≤ fuel
+            → Reading.Gives result (Reading.list fuel (suc depth) text.now)
+    }
+    ensures shorter { elim result [ Some it ↦ length it.1.now < length text.now | None ↦ ⊤ ] }
+{
+    let mut items = Vec::new();
+    let mut text = text;
+    if let [b']', rest @ ..] = trimmed(text) {
+        return Some((Json::List(items), rest));
+    }
+    loop {
+        let (item, rest) = read_value(text, depth)?;
+        items.push(item);
+        match trimmed(rest) {
+            [b',', rest @ ..] => text = rest,
+            [b']', rest @ ..] => return Some((Json::List(items), rest)),
+            _ => return None,
+        }
+    }
+}
+
+#[total]
+fn read_member(text: &[u8], depth: u32) -> Option<((String, Json), &[u8])>
+    ensures exact {
+        (fuel : ℕ) → 3 * length text.now ≤ fuel → Reading.Gives result (Reading.member fuel depth text.now)
+    }
+    ensures shorter { elim result [ Some it ↦ length it.1.now < length text.now | None ↦ ⊤ ] }
+{
+    let [b'"', rest @ ..] = trimmed(text) else {
+        return None;
+    };
+    let (name, rest) = read_text(rest)?;
+    let [b':', rest @ ..] = trimmed(rest) else {
+        return None;
+    };
+    let (value, rest) = read_value(rest, depth)?;
+    Some(((name, value), rest))
+}
+
+/// From behind the opening brace.
+#[total]
+fn read_object(text: &[u8], depth: u32) -> Option<(Json, &[u8])>
+    ensures exact {
+        (fuel : ℕ) → 3 * length text.now + 3 ≤ fuel
+            → Reading.Gives result (Reading.object fuel (suc depth) text.now)
+    }
+    ensures shorter { elim result [ Some it ↦ length it.1.now < length text.now | None ↦ ⊤ ] }
+{
+    let mut members = Vec::new();
+    let mut text = text;
+    if let [b'}', rest @ ..] = trimmed(text) {
+        return Some((Json::Object(members), rest));
+    }
+    loop {
+        let (member, rest) = read_member(text, depth)?;
+        members.push(member);
+        match trimmed(rest) {
+            [b',', rest @ ..] => text = rest,
+            [b'}', rest @ ..] => return Some((Json::Object(members), rest)),
+            _ => return None,
+        }
+    }
+}
+
+#[total]
+fn read_value(text: &[u8], depth: u32) -> Option<(Json, &[u8])>
+    ensures exact {
+        (fuel : ℕ) → 3 * length text.now < fuel → Reading.Gives result (Reading.value fuel depth text.now)
+    }
+    ensures shorter { elim result [ Some it ↦ length it.1.now < length text.now | None ↦ ⊤ ] }
+{
+    match trimmed(text) {
+        [b'"', rest @ ..] => {
+            let (text, rest) = read_text(rest)?;
+            Some((Json::Text(text), rest))
+        }
+        [b'[', rest @ ..] => read_list(rest, depth.checked_sub(1)?),
+        [b'{', rest @ ..] => read_object(rest, depth.checked_sub(1)?),
+        [b'n', b'u', b'l', b'l', rest @ ..] => Some((Json::Null, rest)),
+        [b't', b'r', b'u', b'e', rest @ ..] => Some((Json::Flag(true), rest)),
+        [b'f', b'a', b'l', b's', b'e', rest @ ..] => Some((Json::Flag(false), rest)),
+        text => read_number(text),
+    }
+}
+
+/// The value, if the text is one JSON value with at most 32 lists and objects around each other.
+#[total]
+pub fn read(text: &[u8]) -> Option<Json>
+    ensures exact { result ≡ Reading.read text.now }
+{
+    let (value, rest) = read_value(text, DEEPEST)?;
+    if trimmed(rest).is_empty() { Some(value) } else { None }
+}

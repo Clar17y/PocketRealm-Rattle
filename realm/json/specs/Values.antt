@@ -1,0 +1,34 @@
+-- The text of a whole value, without blanks. A list and an object keep their order.
+
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Numbers.F64 use to_bits
+from Rattle.json.specs use null, number, text
+from Rattle.json.types use
+    Flag, List as Items, Null, Number, Object, Text, tree-Json as Json,
+    tree-Json-Object-pair-list as Json-Object-pair-list,
+    tree-Json-Object-pair-list-cons as Json-Object-pair-list-cons,
+    tree-Json-Object-pair-list-nil as Json-Object-pair-list-nil, tree-Json-Object-pair-make as Json-Object-pair-make,
+    tree-Json-list as Json-list, tree-Json-list-cons as Json-list-cons, tree-Json-list-nil as Json-list-nil
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+
+abbrev pub comma : (is_first : Bool) → List ℕ
+comma is_first = cond is_first [] [ 44 ]
+
+abbrev mutual
+  pub written : Json → List ℕ
+  written Null = null
+  written (Flag is_true) = cond is_true [ 116, 114, 117, 101 ] [ 102, 97, 108, 115, 101 ]
+  written (Number it) = number (to_bits it)
+  written (Text it) = text it
+  written (Items it) = 91 ∷ items true it ++ [ 93 ]
+  written (Object it) = 123 ∷ members true it ++ [ 125 ]
+
+  pub items : (is_first : Bool) → Json-list → List ℕ
+  items _ Json-list-nil = []
+  items is_first (Json-list-cons it rest) = comma is_first ++ written it ++ items false rest
+
+  pub members : (is_first : Bool) → Json-Object-pair-list → List ℕ
+  members _ Json-Object-pair-list-nil = []
+  members is_first (Json-Object-pair-list-cons (Json-Object-pair-make name it) rest) =
+      comma is_first ++ text name ++ 58 ∷ written it ++ members false rest
