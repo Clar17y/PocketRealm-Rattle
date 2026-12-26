@@ -2,15 +2,20 @@ from RattleGenerated.Prelude use ThisTarget, inl, inr
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ℕ, bit_xor, zero, suc, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌^◌, ◌<◌, ◌≤◌
-from Rattle.base64.specs use written, AreBytes, AreDifferent
+from Rattle.base64.specs use written, AreDifferent
+from Rattle.core.contracts use cmp-impl-PartialEq-for-A-2-members, cmp-scalars-impl-PartialEq-for-u8-members
 from Rattle.core.specs.Lemmas.Auto use with_elements
 use Rattle.bcrypt.crate.needs as needs
-from Rattle.bcrypt.specs use enciphered, mixed, rounds, keyed, refilled, expanded, repeated, hardened, often, no_salt, bytes_of, alphabet
+from Rattle.bcrypt.specs use
+    enciphered, mixed, rounds, keyed, refilled, expanded, repeated, hardened, often, no_salt, bytes_of, alphabet, stored, digest
 from Rattle.bcrypt.specs.Pi use pi_words
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
 from native.Nat use pow-le-pow_right
 from RattleLanguage.Target use address_space
-from native.List use take_of_length-le, get_elem?-eq-get_or, replicate, get_or, length, take, set
+from native.Bool use eqb
+from std.Bool use Bool, cond, true, false, ◌&&◌
+from std.Option use some
+from native.List use get_elem?, drop, length-append, take_left, take_of_length-le, get_elem?-eq-get_or, replicate, get_or, length, take, set
 from std.List use List, [], ◌∷◌, ◌++◌, append-nil, append_assoc
 from std.Path use ap, ap₂, sym, refl, ◌∙◌, ◌≡◌
 
@@ -173,3 +178,161 @@ text-written-returns-clause-exact known =
 
 pub text-hash-returns-clause-exact {𝓁} : needs.text-hash-returns-clause-exact-goal {𝓁}
 text-hash-returns-clause-exact known = known.written.ensures.exact
+
+-- The encoded length accounts for each possible final group.
+encoded_size : (bytes : List ℕ) → length (written alphabet bytes) ≡ (4 * length bytes + 2) / 3
+encoded_size [] = refl
+encoded_size (_ ∷ []) = refl
+encoded_size (_ ∷ _ ∷ []) = refl
+encoded_size (_ ∷ _ ∷ _ ∷ more) = omega only (encoded_size more)
+
+-- Check the alphabet once and use the result at any two indices.
+abbrev absent : ℕ → List ℕ → Bool
+absent _ [] = true
+absent x (y ∷ rest) = cond (eqb x y) false (absent x rest)
+
+abbrev distinct : List ℕ → Bool
+distinct [] = true
+distinct (x ∷ rest) = absent x rest && distinct rest
+
+not_found : (x : ℕ) (rest : List ℕ) (i : ℕ) → absent x rest ≡ true → get_elem? rest i ≡ some x → zero ≡ 1
+not_found _ [] _ _ found = grind only found
+not_found _ (_ ∷ _) zero away found = grind only (away, found)
+not_found x (_ ∷ rest) (suc i) away found = not_found x rest i (grind only away) found
+
+unique : (letters : List ℕ) → distinct letters ≡ true → AreDifferent letters
+unique [] _ _ _ _ found _ = grind only found
+unique (_ ∷ _) _ zero zero _ _ _ = refl
+unique (x ∷ rest) ok zero (suc j) byte a b =
+    grind only (not_found x rest j (grind only ok) (grind only (a, b)))
+unique (x ∷ rest) ok (suc i) zero byte a b =
+    grind only (not_found x rest i (grind only ok) (grind only (a, b)))
+unique (_ ∷ rest) ok (suc i) (suc j) byte a b =
+    grind only (unique rest (grind only ok) i j byte a b)
+
+different : AreDifferent alphabet
+different = unique alphabet refl
+
+-- The first 22 letters after the cost are precisely the salt.
+salt_text : (salt tail : List ℕ) → length salt ≡ 16 →
+    take 22 (written alphabet salt ++ tail) ≡ written alphabet salt
+salt_text salt tail size =
+    let body = written alphabet salt in
+    let width : 22 ≡ length body = omega only (encoded_size salt, size) in
+    ap (λ n. take n (body ++ tail)) width ∙ take_left body tail
+
+-- A stored hash always has both cost digits and the complete salt, regardless of its digest.
+has_prefix : (v cost : ℕ) (password salt : List ℕ) → length salt ≡ 16 →
+    29 ≤ length (stored v password salt cost)
+has_prefix v cost password salt size =
+    let tail = written alphabet (take 23 (digest password salt cost)) in
+    omega only (length-append (written alphabet salt) tail, encoded_size salt, size)
+
+salt_slice : (v cost : ℕ) (password salt : List ℕ) → length salt ≡ 16 →
+    take 22 (drop 7 (stored v password salt cost)) ≡ written alphabet salt
+salt_slice v cost password salt size =
+    salt_text salt (written alphabet (take 23 (digest password salt cost))) size
+
+pub text-parts-returns-else-len-ge7-clause-complete {𝓁} : needs.text-parts-returns-else-len-ge7-clause-complete-goal {𝓁}
+text-parts-returns-else-len-ge7-clause-complete known v cost password salt _ size _ valid =
+    absurd (omega only (known.if-len-ge7.is, ap length valid, has_prefix v cost password salt size))
+
+pub text-parts-returns-in_err-get-clause-complete {𝓁} : needs.text-parts-returns-in_err-get-clause-complete-goal {𝓁}
+text-parts-returns-in_err-get-clause-complete known v cost password salt _ size _ valid =
+    let enough : 22 ≤ length known.middle-rest.result.now =
+        omega only (known.middle-rest.ensures.count, ap length valid, has_prefix v cost password salt size) in
+    grind only (enough, known.get.ensures.value, known.in_err-get.is)
+
+pub text-parts-returns-in_err-digit-clause-complete {𝓁} : needs.text-parts-returns-in_err-digit-clause-complete-goal {𝓁}
+text-parts-returns-in_err-digit-clause-complete known v cost password salt bound _ _ valid =
+    let got : get_elem? known.args.stored.now 4 ≡ some (48 + cost / 10) = ap (λ t. get_elem? t 4) valid in
+    let digit = known.digit.ensures.complete (cost / 10) (omega only bound)
+        (grind only (known.element-stored-2.is, got)) in
+    grind only (digit, known.in_err-digit.is)
+
+pub text-parts-returns-in_err-digit-2-clause-complete {𝓁} : needs.text-parts-returns-in_err-digit-2-clause-complete-goal {𝓁}
+text-parts-returns-in_err-digit-2-clause-complete known v cost password salt bound _ _ valid =
+    let got : get_elem? known.args.stored.now 5 ≡ some (48 + cost % 10) = ap (λ t. get_elem? t 5) valid in
+    let digit = known.digit-2.ensures.complete (cost % 10) (omega only bound)
+        (grind only (known.element-stored-3.is, got)) in
+    grind only (digit, known.in_err-digit-2.is)
+
+pub text-parts-returns-in_err-salt-clause-complete {𝓁} : needs.text-parts-returns-in_err-salt-clause-complete-goal {𝓁}
+text-parts-returns-in_err-salt-clause-complete known v cost password salt bound size small valid =
+    let slice : known.in_ok-get.field-0.now ≡ take 22 known.middle-rest.result.now =
+        grind only (known.in_ok-get.is, known.get.ensures.value) in
+    let got = slice ∙ ap (take 22) (sym known.middle-rest.ensures.rest ∙ ap (drop 7) valid)
+        ∙ salt_slice v cost password salt size in
+    let read = known.read_base64-salt.ensures.complete different salt small (sym got) in
+    grind only (read, known.in_err-salt.is)
+
+pub text-parts-returns-in_err-ok-clause-complete {𝓁} : needs.text-parts-returns-in_err-ok-clause-complete-goal {𝓁}
+text-parts-returns-in_err-ok-clause-complete known v cost password salt bound size small valid =
+    let slice : known.in_ok-get.field-0.now ≡ take 22 known.middle-rest.result.now =
+        grind only (known.in_ok-get.is, known.get.ensures.value) in
+    let got = slice ∙ ap (take 22) (sym known.middle-rest.ensures.rest ∙ ap (drop 7) valid)
+        ∙ salt_slice v cost password salt size in
+    let read = known.read_base64-salt.ensures.complete different salt small (sym got) in
+    grind only (read, size, known.in_ok-salt.is, known.try_into.ensures.value, known.ok.ensures.value, known.in_err-ok.is)
+
+pub text-parts-returns-clause-complete {𝓁} : needs.text-parts-returns-clause-complete-goal {𝓁}
+text-parts-returns-clause-complete known v cost password salt bound size small valid =
+    let slice : known.in_ok-get.field-0.now ≡ take 22 known.middle-rest.result.now =
+        grind only (known.in_ok-get.is, known.get.ensures.value) in
+    let got = slice ∙ ap (take 22) (sym known.middle-rest.ensures.rest ∙ ap (drop 7) valid)
+        ∙ salt_slice v cost password salt size in
+    let read = known.read_base64-salt.ensures.complete different salt small (sym got) in
+    let version : get_elem? known.args.stored.now 2 ≡ some v = ap (λ t. get_elem? t 2) valid in
+    let tens : get_elem? known.args.stored.now 4 ≡ some (48 + cost / 10) = ap (λ t. get_elem? t 4) valid in
+    let ones : get_elem? known.args.stored.now 5 ≡ some (48 + cost % 10) = ap (λ t. get_elem? t 5) valid in
+    let value : known.in_ok-ok.field-0 ≡ salt =
+        grind only (read, size, known.in_ok-salt.is, known.try_into.ensures.value, known.ok.ensures.value, known.in_ok-ok.is) in
+    grind only (version, tens, ones, bound, value, known.element-stored.is, known.element-stored-2.is, known.element-stored-3.is,
+        known.digit.ensures.value, known.in_ok-digit.is, known.digit-2.ensures.value, known.in_ok-digit-2.is)
+
+-- Slice comparison agrees with equality of the underlying byte lists.
+abbrev same {𝓁} : List ℕ → List ℕ → Bool
+same xs ys = (cmp-impl-PartialEq-for-A-2-members ℕ (cmp-scalars-impl-PartialEq-for-u8-members {𝓁})).eq
+    (record { now = xs; }) (record { now = ys; })
+
+same_self {𝓁} : (xs : List ℕ) → same {𝓁} xs xs ≡ true
+same_self [] = refl
+same_self (_ ∷ rest) = grind only (same_self rest)
+
+same_equal {𝓁} : (xs ys : List ℕ) → same {𝓁} xs ys ≡ true → xs ≡ ys
+same_equal [] [] _ = refl
+same_equal [] (_ ∷ _) ok = grind only ok
+same_equal (_ ∷ _) [] ok = grind only ok
+same_equal (_ ∷ xs) (_ ∷ ys) ok = grind only (ok, same_equal xs ys (grind only ok))
+
+pub text-matches-returns-clause-exact {𝓁} : needs.text-matches-returns-clause-exact-goal {𝓁}
+text-matches-returns-clause-exact known =
+    (λ accepted. elim known.after-match-parts.branch [
+      | inl way ↦
+        let it = way.in-Some.field-0 in
+        let salt = way.ranges-value-field-0-field-2 in
+        (it.0, it.1, it.2,
+          elim way.after-if-parts-eq97.branch [
+            | inl first ↦ inl first.if-parts-eq97.is
+            | inr second ↦ inr second.if-parts-eq98.is
+          ],
+          (way.if-parts-ge4.is, way.if-parts-le31.is), (salt.salt-length, salt.salt-items),
+          let same : known.args.stored.now ≡ way.as_slice.result.now =
+              sym (same_equal {𝓁} way.as_slice.result.now known.args.stored.now
+                  (sym way.eq.ensures.value ∙ sym way.value-is ∙ accepted)) in
+          same ∙ way.as_slice.ensures.value ∙ way.written.ensures.exact)
+      | inr way ↦ grind only (accepted, way.value-is)
+    ],
+    λ valid.
+      let found = known.parts.ensures.complete valid.0 valid.1 known.args.password.now valid.2
+            valid.4.1 valid.5.0 valid.5.1 valid.6 in
+      elim known.after-match-parts.branch [
+        | inl way ↦
+          let it = way.in-Some.field-0 in
+          let equal : it ≡ (valid.0, valid.1, valid.2) = grind only (way.in-Some.is, found) in
+          let text = way.as_slice.ensures.value ∙ way.written.ensures.exact
+              ∙ ap (λ t. stored t.0 known.args.password.now t.2 t.1) equal ∙ sym valid.6 in
+          way.value-is ∙ way.eq.ensures.value ∙ ap (λ xs. same {𝓁} xs known.args.stored.now) text
+            ∙ same_self {𝓁} known.args.stored.now
+        | inr way ↦ grind only (way, found, valid.3, valid.4)
+      ])
