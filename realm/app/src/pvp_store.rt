@@ -160,14 +160,9 @@ impl Match {
         pvp::fight(&pvp::fighter(a)?, self.start, &pvp::fighter(b)?, self.seed)
     }
 
-    /// Whether the attacker had to get away, and if so whether unhurt, with
-    /// the health that remains and the last word drawn.
-    pub fn retreat(&self, f: &Fight) -> Outcome<(Option<bool>, u32, u32)> {
-        if f.hp[ATTACKER] != 0 { return Ok((None, f.hp[ATTACKER], f.seed)); }
-        let word = wilds::next(f.seed);
-        let a = &self.loadouts[ATTACKER];
-        let (clean, hp) = pvp::escape(a.stats.evasion, self.level, pvp::fighter(a)?.hp, wilds::draw(word));
-        Ok((Some(clean), hp, word))
+    /// What this challenge left behind.
+    pub fn aftermath(&self, f: &Fight) -> Outcome<pvp::Aftermath> {
+        pvp::aftermath(f, &self.loadouts[ATTACKER], self.level)
     }
 
     /// What the attacker's rating gains and loses, before it stops at zero.
@@ -216,7 +211,7 @@ impl Match {
         let Ok(f) = self.replay() else { return false };
         if f.outcome != self.outcome { return false; }
         if spar { return f.hp[ATTACKER] == self.left; }
-        self.retreat(&f).is_ok_and(|(_, hp, _)| hp == self.left)
+        self.aftermath(&f).is_ok_and(|left| left.pools[0] == self.left)
     }
 }
 
@@ -576,8 +571,8 @@ pub mod tests {
             left:0, ratings, level:12, revenge:state.owed(a, b, at), read:false };
         let f = m.replay().unwrap();
         m.outcome = f.outcome;
-        let (_, left, seed) = m.retreat(&f).unwrap();
-        m.left = left;
+        let left = m.aftermath(&f).unwrap();
+        m.left = left.pools[0];
         for (side, actor) in [a, b].into_iter().enumerate() {
             let member = &mut state.members[actor as usize - 1];
             let outcome = if side == ATTACKER { f.outcome } else { pvp::mirrored(f.outcome) };
@@ -586,7 +581,7 @@ pub mod tests {
         }
         state.revision = id;
         state.updated = at;
-        state.seed = seed;
+        state.seed = left.seed;
         state.strike(a, b, at);
         state.matches.push(m);
         state.trim();

@@ -256,6 +256,25 @@ fn range(low: u32, high: u32, change: F) -> (u32, u32)
     (first, first.max(last))
 }
 
+/// Setup and special blow. "Venomous" wins before every family. Wolves lacks
+/// the keyword "wolf", so Pack Alpha falls through. Giant Cave Spider, Flesh
+/// Golem and Crystal Wisp match outside their families.
+#[total]
+fn moves(id: u32, family: u32, prefix: u32, role: u32, magic: bool) -> (u32, u32)
+    ensures exact { result ≡ specs.moves id family prefix role magic }
+{
+    if role == 0 { return (data::ATTACK, data::ATTACK); }
+    if prefix == 8 || family == 1 || id == 37 { return (data::ROOT, data::VENOM); }
+    if family == 3 && id != 62 {
+        return (if role == 2 && magic { data::WEAKEN } else { data::FRENZY }, data::MAUL);
+    }
+    if family == 4 || family == 9 { return (data::SMOKE, data::BACKSTAB); }
+    if family == 5 || family == 10 || id == 105 { return (data::ROOT, data::CRUSH); }
+    if family == 6 || family == 7 || family == 15 || id == 92 { return (data::WEAKEN, data::LANCE); }
+    if family == 13 { return (data::WITHER, if magic { data::LANCE } else { data::DRAIN }); }
+    if magic { (data::WEAKEN, data::LANCE) } else { (data::ENRAGE, data::CRUSH) }
+}
+
 /// Percentages of the move and of the role. Moves that only prepare keep a
 /// blow without force, which still hurts for one.
 #[total]

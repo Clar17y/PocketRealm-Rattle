@@ -193,9 +193,9 @@ for (const [i,a] of actions.entries()) {
 }
 assert.equal(executed.size,actions.length);
 
-// The same for a new character, whose numbers are the smallest.
+// The same for a new character, whose numbers are the smallest. The training weapons are the only ones for level 1.
 for (let n=0; n<60; n++) {
-  await run({gear:one([bare,old]), profile:one([plain,tank,quick]), levels:novice, manual:Boolean(n%2), stock:full, limit:40,
+  await run({gear:one([bare,sword,bow,staff]), profile:one([plain,tank,quick]), levels:novice, manual:Boolean(n%2), stock:full, limit:40,
     templates:[always(pick(3),one([0,...potions]),pick(12))], party:room(clans[n%clans.length],1+n%3)});
 }
 
@@ -347,6 +347,12 @@ for (let n=0; n<32; n++) {
   requests.push(['A',Number(recovering),Number(heavy),dead ? 0 : 10,Number(!away),gone ? 0 : 1].join('\t'));
   answers.push(got === 'OK' ? 'OK' : 'ERR\t'+got);
   assert.equal(await start({...base, party, recovering, heavy, away, unknown:true}),'NOT_FOUND');
+}
+// The original asks about recovery only when a room starts. That the next round has to wait is our own rule.
+{
+  const two = {...base, party:[[0,0,0],[0,0,1]], seed:5, limit:2};
+  const [well,down] = [await play(two),await play({...two, before:(db,n) => { db.recovering = n > 0; }})];
+  assert.deepEqual([down.seen.length,down.error,down.reply],[2,null,well.reply]);
 }
 for (const marked of [false,true]) for (const gone of [false,true]) for (const away of [false,true]) {
   const {refused, mark} = await lock({...base, party:[[0,0,0]]},{marked,gone,away});
