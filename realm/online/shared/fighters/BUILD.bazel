@@ -4,6 +4,10 @@ rattle_library(
     name = "onlinefighters",
     deps = [
         "//realm/json:json",
+        "//realm/shares:shares",
+        "//realm/rotations:rotations",
+        "//realm/online/rows/common:rowbase",
+        "//realm/online/shared/progress:onlineprogress",
         "//realm/online/rows:rows",
         "//realm/online/shared/growth:onlinegrowth",
         "//realm/online/shared/gear:onlinegear",

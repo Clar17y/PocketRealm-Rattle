@@ -14,6 +14,7 @@ A committed action queues its answer and live batch before releasing the board k
 handles upgrades, heartbeats and session revocation. Membership reads and chat commands run on
 the board. A zone or guild publication checks current membership before delivery. Later batches
 wait for that read. Failed reads give no permission to see scoped messages. Delivery is best effort.
+The send cooldown is two seconds for world and one second for each other channel type.
 The temporary chat action lives in the application until the people part exports its action.
 
 Production has one periodic thread. Due seconds cover boss and expedition rounds and roulette,

@@ -1,0 +1,456 @@
+#![dialect(Rust)]
+
+//! Quests listing with lazy daily/weekly resets, claiming, rerolling, daily bonus and admin token grants.
+//! Source: apps/api/src/services/questService.ts, routes/quests.ts, services/admin/playerAdminService.ts:181.
+
+use super::*;
+use json::object;
+use rows::player_quest_state::{self, PlayerQuestState};
+use rows::player_quests::{self, PlayerQuest};
+use rows::Record;
+use std::collections::HashSet;
+
+const DAY_MS: u64 = 86_400_000;
+const WEEK_MS: u64 = 7 * DAY_MS;
+const MIN_PVP_LEVEL: i32 = 10;
+const DAILY_COUNT: usize = 3;
+const MIN_DAILY_CATEGORIES: usize = 2;
+const REROLLS_PER_DAY: i32 = 1;
+
+pub(super) const MOB_PREFIX_KEYS: [&str; 10] = [
+    "weak", "frail", "tough", "gigantic", "swift",
+    "ferocious", "shaman", "venomous", "ancient", "spectral",
+];
+
+struct QuestDef {
+    kind: u32,
+    key: &'static str,
+    name: &'static str,
+    description: &'static str,
+    category: &'static str,
+    weekly: bool,
+    has_prefix_filter: bool,
+    unlock: Option<&'static str>,
+    targets: [i32; 3],
+    rewards: [(u32, u32); 3],
+}
+
+const QUEST_DEFS: [QuestDef; 15] = [
+    QuestDef { kind: 0, key: "kill_mobs", name: "Slay Monsters", description: "Kill {target} monsters",
+        category: "combat", weekly: false, has_prefix_filter: false, unlock: None,
+        targets: [15, 30, 60], rewards: [(3, 5), (4, 6), (6, 8)] },
+    QuestDef { kind: 1, key: "kill_prefix", name: "Hunt the {prefix}", description: "Kill {target} {prefix} monsters",
+        category: "combat", weekly: false, has_prefix_filter: true, unlock: Some("has_prefix_kills"),
+        targets: [2, 4, 8], rewards: [(5, 8), (7, 10), (9, 12)] },
+    QuestDef { kind: 2, key: "explore_turns", name: "Explore the Wilds", description: "Spend {target} turns exploring",
+        category: "exploration", weekly: false, has_prefix_filter: false, unlock: None,
+        targets: [200, 500, 1000], rewards: [(3, 5), (4, 6), (6, 8)] },
+    QuestDef { kind: 3, key: "open_chests", name: "Treasure Seeker", description: "Open {target} treasure chests",
+        category: "exploration", weekly: false, has_prefix_filter: false, unlock: None,
+        targets: [2, 4, 8], rewards: [(4, 6), (5, 8), (7, 10)] },
+    QuestDef { kind: 4, key: "travel_zones", name: "Wanderer", description: "Travel to {target} zones",
+        category: "exploration", weekly: false, has_prefix_filter: false, unlock: Some("multi_zone"),
+        targets: [2, 3, 5], rewards: [(3, 4), (4, 5), (5, 6)] },
+    QuestDef { kind: 5, key: "gather_resources", name: "Resource Run", description: "Gather resources {target} times",
+        category: "gathering", weekly: false, has_prefix_filter: false, unlock: None,
+        targets: [15, 30, 60], rewards: [(3, 5), (4, 6), (6, 8)] },
+    QuestDef { kind: 6, key: "craft_items", name: "Busy Hands", description: "Craft {target} items",
+        category: "crafting", weekly: false, has_prefix_filter: false, unlock: None,
+        targets: [8, 15, 25], rewards: [(3, 5), (4, 6), (6, 8)] },
+    QuestDef { kind: 7, key: "pvp_wins", name: "Arena Victor", description: "Win {target} arena fights",
+        category: "pvp", weekly: false, has_prefix_filter: false, unlock: Some("pvp_unlocked"),
+        targets: [2, 3, 5], rewards: [(5, 7), (6, 8), (8, 10)] },
+    QuestDef { kind: 8, key: "pvp_damage", name: "Arena Brawler", description: "Deal {target} damage in the arena",
+        category: "pvp", weekly: false, has_prefix_filter: false, unlock: Some("pvp_unlocked"),
+        targets: [300, 800, 2000], rewards: [(4, 6), (5, 7), (6, 8)] },
+    QuestDef { kind: 9, key: "casino_wager", name: "High Roller", description: "Wager {target} gold at the casino",
+        category: "casino", weekly: false, has_prefix_filter: false, unlock: Some("casino_accessible"),
+        targets: [100, 500, 2000], rewards: [(3, 5), (4, 6), (6, 8)] },
+    QuestDef { kind: 10, key: "casino_bets", name: "Gambler", description: "Place {target} bets at the casino",
+        category: "casino", weekly: false, has_prefix_filter: false, unlock: Some("casino_accessible"),
+        targets: [5, 12, 25], rewards: [(3, 4), (4, 5), (5, 6)] },
+    QuestDef { kind: 11, key: "weekly_kills", name: "Weekly Bounty", description: "Kill {target} monsters this week",
+        category: "combat", weekly: true, has_prefix_filter: false, unlock: None,
+        targets: [75, 200, 500], rewards: [(15, 20), (18, 25), (22, 30)] },
+    QuestDef { kind: 12, key: "weekly_gather", name: "Stockpile", description: "Gather resources {target} times this week",
+        category: "gathering", weekly: true, has_prefix_filter: false, unlock: None,
+        targets: [75, 200, 400], rewards: [(15, 20), (18, 25), (22, 30)] },
+    QuestDef { kind: 13, key: "weekly_explore", name: "Cartographer", description: "Spend {target} turns exploring this week",
+        category: "exploration", weekly: true, has_prefix_filter: false, unlock: None,
+        targets: [1000, 3000, 8000], rewards: [(15, 20), (18, 25), (22, 30)] },
+    QuestDef { kind: 14, key: "weekly_craft", name: "Quality Crafter", description: "Craft {target} rare+ items this week",
+        category: "crafting", weekly: true, has_prefix_filter: false, unlock: None,
+        targets: [2, 5, 10], rewards: [(15, 20), (18, 25), (22, 30)] },
+];
+
+fn level_bracket(level: i32) -> usize {
+    if level <= 10 { 0 } else if level <= 25 { 1 } else { 2 }
+}
+
+fn find_def(key: &str) -> Option<&'static QuestDef> {
+    QUEST_DEFS.iter().find(|d| d.key == key)
+}
+
+fn to_quest_data(row: &PlayerQuest) -> Work<Json> {
+    let def = find_def(&row.quest_key);
+    let prefix = row.filter_value.as_deref().unwrap_or("");
+    let raw_name = def.map_or(row.quest_key.as_str(), |d| d.name);
+    let name = raw_name.replace("{prefix}", prefix);
+    let raw_desc = def.map_or("", |d| d.description);
+    let description = raw_desc
+        .replace("{target}", &row.target_value.to_string())
+        .replace("{prefix}", prefix);
+    let category = def.map_or("combat", |d| d.category);
+    Ok(object! {
+        "id": row.id.as_str(),
+        "questKey": row.quest_key.as_str(),
+        "name": name,
+        "description": description,
+        "category": category,
+        "cadence": row.cadence.as_str(),
+        "targetValue": row.target_value as f64,
+        "currentValue": row.current_value as f64,
+        "rewardAmount": row.reward_amount as f64,
+        "status": row.status.as_str(),
+        "assignedAt": date(row.assigned_at)?,
+        "expiresAt": date(row.expires_at)?,
+        "completedAt": row.completed_at.map(date).transpose()?,
+        "claimedAt": row.claimed_at.map(date).transpose()?
+    })
+}
+
+fn to_state_data(state: &PlayerQuestState) -> Work<Json> {
+    Ok(object! {
+        "questTokens": state.quest_tokens as f64,
+        "dailyBonusClaimed": state.daily_bonus_claimed,
+        "rerollsUsed": state.rerolls_used as f64,
+        "lastDailyReset": date(state.last_daily_reset)?,
+        "lastWeeklyReset": date(state.last_weekly_reset)?
+    })
+}
+
+fn get_or_create_state(tx: &mut Tx<'_>, player: &str) -> Work<(PlayerQuestState, bool)> {
+    let inserted = tx.ask(
+        "INSERT INTO player_quest_state(id,player_id,quest_tokens,daily_bonus_claimed,last_daily_reset,last_weekly_reset) \
+         VALUES(gen_random_uuid()::text,$1::text,0,false,TIMESTAMP '2000-01-01 00:00:00',TIMESTAMP '2000-01-01 00:00:00') \
+         ON CONFLICT (player_id) DO NOTHING RETURNING id",
+        &[&player],
+    )?;
+    let created = inserted.get(0).is_some();
+    let q = format!("{} WHERE player_id=$1::text", player_quest_state::TABLE.select());
+    let rows = tx.ask(&q, &[&player])?;
+    let state = PlayerQuestState::read(rows.get(0).ok_or(Fault::BadRow)?)?;
+    Ok((state, created))
+}
+
+fn player_level(tx: &mut Tx<'_>, player: &str) -> Work<i32> {
+    let rows = tx.ask("SELECT character_level FROM players WHERE id=$1::text", &[&player])?;
+    match rows.get(0) {
+        Some(row) => Ok(rowbase::int(row, 0)?.ok_or(Fault::BadRow)?),
+        None => Ok(1),
+    }
+}
+
+fn eligible_templates(tx: &mut Tx<'_>, player: &str, level: i32, weekly: bool) -> Work<Vec<&'static QuestDef>> {
+    let zones = tx.ask("SELECT COUNT(*)::bigint FROM player_zone_discoveries WHERE player_id=$1::text", &[&player])?;
+    let zone_count = rowbase::big(zones.get(0).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)?;
+    let prefix_row = tx.ask("SELECT 1 FROM player_bestiary_prefixes WHERE player_id=$1::text LIMIT 1", &[&player])?;
+    let has_prefix = prefix_row.get(0).is_some();
+
+    let mut out = Vec::new();
+    for def in &QUEST_DEFS {
+        if def.weekly != weekly {
+            continue;
+        }
+        let unlocked = match def.unlock {
+            None | Some("casino_accessible") => true,
+            Some("pvp_unlocked") => level >= MIN_PVP_LEVEL,
+            Some("multi_zone") => zone_count >= 2,
+            Some("has_prefix_kills") => has_prefix,
+            Some(_) => false,
+        };
+        if unlocked {
+            out.push(def);
+        }
+    }
+    Ok(out)
+}
+
+fn select_with_category_spread(tx: &mut Tx<'_>, pool: &[&'static QuestDef], count: usize, min_cats: usize)
+    -> Work<Vec<&'static QuestDef>>
+{
+    let mut shuffled = pool.to_vec();
+    if shuffled.len() > 1 {
+        let mut i = shuffled.len() - 1;
+        while i > 0 {
+            let j = roll_inclusive(tx, 0, i as u32)? as usize;
+            shuffled.swap(i, j);
+            i -= 1;
+        }
+    }
+
+    let mut selected: Vec<&'static QuestDef> = Vec::new();
+    let mut used_cats: HashSet<&'static str> = HashSet::new();
+
+    for &def in &shuffled {
+        if selected.len() >= count { break; }
+        if !used_cats.contains(def.category) && used_cats.len() < min_cats {
+            selected.push(def);
+            used_cats.insert(def.category);
+        }
+    }
+
+    for &def in &shuffled {
+        if selected.len() >= count { break; }
+        if !selected.iter().any(|s| s.kind == def.kind) {
+            selected.push(def);
+            used_cats.insert(def.category);
+        }
+    }
+
+    if used_cats.len() < min_cats && selected.len() >= min_cats {
+        if let Some(&diff) = shuffled.iter().find(|d| !used_cats.contains(d.category) && !selected.iter().any(|s| s.kind == d.kind)) {
+            if let Some(last) = selected.last_mut() {
+                *last = diff;
+            }
+        }
+    }
+
+    Ok(selected)
+}
+
+fn create_quest_from_def(tx: &mut Tx<'_>, player: &str, def: &QuestDef, bracket: usize, expires_at: i64) -> Work<PlayerQuest> {
+    let target = def.targets[bracket];
+    let (low, high) = def.rewards[bracket];
+    let reward = roll_inclusive(tx, low, high)? as i32;
+    let filter_value = if def.has_prefix_filter {
+        let idx = roll_inclusive(tx, 0, (MOB_PREFIX_KEYS.len() - 1) as u32)? as usize;
+        Some(MOB_PREFIX_KEYS[idx].to_string())
+    } else {
+        None
+    };
+
+    PlayerQuest {
+        player_id: player.to_string(),
+        quest_key: def.key.to_string(),
+        cadence: if def.weekly { "weekly".to_string() } else { "daily".to_string() },
+        target_value: target,
+        current_value: 0,
+        reward_amount: reward,
+        status: "active".to_string(),
+        filter_value,
+        expires_at,
+        ..Default::default()
+    }.create(tx, &[])
+}
+
+impl Awards {
+    pub(super) fn quests_list(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let player = self.player()?;
+        let (state, _) = get_or_create_state(tx, player)?;
+        let today_start = i64::try_from(::quests::day(tx.now)).map_err(|_| Fault::BadRow)?;
+        let week_start = i64::try_from(::quests::week(tx.now)).map_err(|_| Fault::BadRow)?;
+        let level = player_level(tx, player)?;
+        let bracket = level_bracket(level);
+
+        if state.last_daily_reset < today_start {
+            let claimed = tx.ask(
+                "UPDATE player_quest_state SET last_daily_reset=(TIMESTAMP 'epoch'+($2::bigint/86400000)*INTERVAL '1 day'+($2::bigint%86400000)*INTERVAL '1 ms'),\
+                 daily_bonus_claimed=false,rerolls_used=0 \
+                 WHERE player_id=$1::text AND last_daily_reset<(TIMESTAMP 'epoch'+($2::bigint/86400000)*INTERVAL '1 day'+($2::bigint%86400000)*INTERVAL '1 ms')",
+                &[&player, &today_start],
+            )?;
+            if claimed.rows_affected() == Some(1) {
+                tx.ask(
+                    "UPDATE player_quests SET status='expired' WHERE player_id=$1::text AND cadence='daily' AND status IN ('active','completed')",
+                    &[&player],
+                )?;
+                let eligible = eligible_templates(tx, player, level, false)?;
+                let selected = select_with_category_spread(tx, &eligible, DAILY_COUNT, MIN_DAILY_CATEGORIES)?;
+                let expires_at = today_start.checked_add(DAY_MS as i64).ok_or(Fault::BadRow)?;
+                for def in selected {
+                    create_quest_from_def(tx, player, def, bracket, expires_at)?;
+                }
+            }
+        }
+
+        if state.last_weekly_reset < week_start {
+            let claimed = tx.ask(
+                "UPDATE player_quest_state SET last_weekly_reset=(TIMESTAMP 'epoch'+($2::bigint/86400000)*INTERVAL '1 day'+($2::bigint%86400000)*INTERVAL '1 ms') \
+                 WHERE player_id=$1::text AND last_weekly_reset<(TIMESTAMP 'epoch'+($2::bigint/86400000)*INTERVAL '1 day'+($2::bigint%86400000)*INTERVAL '1 ms')",
+                &[&player, &week_start],
+            )?;
+            if claimed.rows_affected() == Some(1) {
+                tx.ask(
+                    "UPDATE player_quests SET status='expired' WHERE player_id=$1::text AND cadence='weekly' AND status IN ('active','completed')",
+                    &[&player],
+                )?;
+                let eligible = eligible_templates(tx, player, level, true)?;
+                if !eligible.is_empty() {
+                    let idx = roll_inclusive(tx, 0, (eligible.len() - 1) as u32)? as usize;
+                    let expires_at = week_start.checked_add(WEEK_MS as i64).ok_or(Fault::BadRow)?;
+                    create_quest_from_def(tx, player, eligible[idx], bracket, expires_at)?;
+                }
+            }
+        }
+
+        let now = now_ms(tx)?;
+        let q = format!(
+            "{} WHERE player_id=$1::text AND status IN ('active','completed','claimed') \
+             AND expires_at>(TIMESTAMP 'epoch'+($2::bigint/86400000)*INTERVAL '1 day'+($2::bigint%86400000)*INTERVAL '1 ms') \
+             ORDER BY assigned_at DESC",
+            player_quests::TABLE.select()
+        );
+        let rows = tx.ask(&q, &[&player, &now])?;
+        let mut quest_list = Vec::new();
+        for row in &rows {
+            quest_list.push(to_quest_data(&PlayerQuest::read(row)?)?);
+        }
+
+        let (fresh_state, _) = get_or_create_state(tx, player)?;
+        Ok(json(200, &object! { "quests": quest_list, "state": to_state_data(&fresh_state)? }))
+    }
+
+    pub(super) fn quest_claim(&self, tx: &mut Tx<'_>, quest_id: &str) -> Work<Done> {
+        let player = self.player()?;
+        let found = tx.ask(
+            "SELECT id,reward_amount FROM player_quests WHERE id=$1::text AND player_id=$2::text AND status='completed'",
+            &[&quest_id, &player],
+        )?;
+        let Some(row) = found.get(0) else {
+            return Ok(self.error(400, "QUEST_NOT_CLAIMABLE", "Quest not found or not completed"));
+        };
+        let reward = rowbase::int(row, 1)?.ok_or(Fault::BadRow)?;
+        let now = now_ms(tx)?;
+        tx.ask(
+            "UPDATE player_quests SET status='claimed',\
+             claimed_at=(TIMESTAMP 'epoch'+($2::bigint/86400000)*INTERVAL '1 day'+($2::bigint%86400000)*INTERVAL '1 ms') \
+             WHERE id=$1::text",
+            &[&quest_id, &now],
+        )?;
+        let updated = tx.ask(
+            "UPDATE player_quest_state SET quest_tokens=quest_tokens+$2::integer WHERE player_id=$1::text RETURNING quest_tokens",
+            &[&player, &reward],
+        )?;
+        let balance = rowbase::int(updated.get(0).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)?;
+        Ok(json(200, &object! { "tokensAwarded": reward as f64, "newBalance": balance as f64 }))
+    }
+
+    pub(super) fn quest_bonus(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let player = self.player()?;
+        let (state, created) = get_or_create_state(tx, player)?;
+
+        let refuse = |code: &'static str, msg: &str| -> Done {
+            let mut done = self.error(400, code, msg);
+            done.save_refusal = created;
+            done
+        };
+
+        if state.daily_bonus_claimed {
+            return Ok(refuse("ALREADY_CLAIMED", "Daily bonus already claimed"));
+        }
+
+        let today_start = i64::try_from(::quests::day(tx.now)).map_err(|_| Fault::BadRow)?;
+        let counts = tx.ask(
+            "SELECT COUNT(*)::bigint, COUNT(*) FILTER (WHERE status='claimed')::bigint \
+             FROM player_quests \
+             WHERE player_id=$1::text AND cadence='daily' \
+               AND assigned_at>=(TIMESTAMP 'epoch'+($2::bigint/86400000)*INTERVAL '1 day'+($2::bigint%86400000)*INTERVAL '1 ms')",
+            &[&player, &today_start],
+        )?;
+        let row = counts.get(0).ok_or(Fault::BadRow)?;
+        let total = rowbase::big(row, 0)?.ok_or(Fault::BadRow)?;
+        let claimed = rowbase::big(row, 1)?.ok_or(Fault::BadRow)?;
+
+        if total == 0 {
+            return Ok(refuse("NO_DAILIES", "No daily quests assigned yet"));
+        }
+        if claimed < total {
+            return Ok(refuse("INCOMPLETE_DAILIES", "Not all daily quests are claimed"));
+        }
+
+        let level = player_level(tx, player)?;
+        let bonus = 5i32.checked_add(level.max(0) / 2).ok_or(Fault::BadRow)?;
+        let updated = tx.ask(
+            "UPDATE player_quest_state SET daily_bonus_claimed=true,quest_tokens=quest_tokens+$2::integer \
+             WHERE player_id=$1::text AND daily_bonus_claimed=false RETURNING quest_tokens",
+            &[&player, &bonus],
+        )?;
+        let Some(saved) = updated.get(0) else {
+            return Ok(refuse("ALREADY_CLAIMED", "Daily bonus already claimed"));
+        };
+        let balance = rowbase::int(saved, 0)?.ok_or(Fault::BadRow)?;
+        Ok(json(200, &object! { "tokensAwarded": bonus as f64, "newBalance": balance as f64 }))
+    }
+
+    pub(super) fn quest_reroll(&self, tx: &mut Tx<'_>, quest_id: &str) -> Work<Done> {
+        let player = self.player()?;
+        let found = tx.ask(
+            "SELECT id,cadence,(extract(epoch FROM expires_at)*1000)::bigint \
+             FROM player_quests WHERE id=$1::text AND player_id=$2::text AND status='active'",
+            &[&quest_id, &player],
+        )?;
+        let Some(row) = found.get(0) else {
+            return Ok(self.error(400, "QUEST_NOT_ACTIVE", "Quest not found or not active"));
+        };
+        let cadence = rowbase::text(row, 1)?.ok_or(Fault::BadRow)?;
+        let expires_at = rowbase::ms(row, 2)?.ok_or(Fault::BadRow)?;
+        let is_weekly = cadence == "weekly";
+
+        let level = player_level(tx, player)?;
+        let bracket = level_bracket(level);
+        let period_start = i64::try_from(if is_weekly { ::quests::week(tx.now) } else { ::quests::day(tx.now) })
+            .map_err(|_| Fault::BadRow)?;
+
+        let current_rows = tx.ask(
+            "SELECT quest_key FROM player_quests \
+             WHERE player_id=$1::text AND cadence=$2::text AND status<>'expired' \
+               AND assigned_at>=(TIMESTAMP 'epoch'+($3::bigint/86400000)*INTERVAL '1 day'+($3::bigint%86400000)*INTERVAL '1 ms')",
+            &[&player, &cadence, &period_start],
+        )?;
+        let mut current_keys = HashSet::new();
+        for r in &current_rows {
+            current_keys.insert(rowbase::text(r, 0)?.ok_or(Fault::BadRow)?);
+        }
+
+        let eligible = eligible_templates(tx, player, level, is_weekly)?;
+        let available: Vec<&'static QuestDef> = eligible.into_iter().filter(|d| !current_keys.contains(d.key)).collect();
+        if available.is_empty() {
+            return Ok(self.error(400, "NO_ALTERNATIVES", "No alternative quests available"));
+        }
+
+        let state_rows = tx.ask("SELECT rerolls_used FROM player_quest_state WHERE player_id=$1::text", &[&player])?;
+        let rerolls_used = match state_rows.get(0) {
+            Some(r) => rowbase::int(r, 0)?.ok_or(Fault::BadRow)?,
+            None => REROLLS_PER_DAY,
+        };
+        if rerolls_used >= REROLLS_PER_DAY {
+            return Ok(self.error(400, "NO_REROLLS", "No rerolls remaining today"));
+        }
+
+        let idx = roll_inclusive(tx, 0, (available.len() - 1) as u32)? as usize;
+        let chosen = available[idx];
+        tx.ask("DELETE FROM player_quests WHERE id=$1::text", &[&quest_id])?;
+        let created = create_quest_from_def(tx, player, chosen, bracket, expires_at)?;
+        tx.ask("UPDATE player_quest_state SET rerolls_used=rerolls_used+1 WHERE player_id=$1::text", &[&player])?;
+
+        Ok(json(200, &object! { "quest": to_quest_data(&created)? }))
+    }
+
+    pub(super) fn admin_grant_tokens(&self, tx: &mut Tx<'_>, amount: i32) -> Work<Done> {
+        let player = self.player()?;
+        let saved = tx.ask(
+            "INSERT INTO player_quest_state(id,player_id,quest_tokens,daily_bonus_claimed,last_daily_reset,last_weekly_reset) \
+             VALUES(gen_random_uuid()::text,$1::text,$2::integer,false,TIMESTAMP '2000-01-01 00:00:00',TIMESTAMP '2000-01-01 00:00:00') \
+             ON CONFLICT (player_id) DO UPDATE SET quest_tokens=player_quest_state.quest_tokens+EXCLUDED.quest_tokens \
+             RETURNING quest_tokens",
+            &[&player, &amount],
+        )?;
+        let tokens = rowbase::int(saved.get(0).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)?;
+        onlineprogress::admin_audit(tx, player, "grant_tokens", &object! {
+            "amount": amount as f64,
+            "questTokens": tokens as f64
+        })?;
+        Ok(json(200, &object! { "questTokens": tokens as f64 }))
+    }
+}

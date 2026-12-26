@@ -16,7 +16,6 @@ mod events;
 mod roll;
 pub use events::CatchUp;
 
-
 use api::{Input, Refusal, refusal};
 use api::routes::Route;
 use json::{Json, object};

@@ -1,0 +1,5 @@
+from Prim.Native.Nat use ℕ, min
+
+-- The grant sees at most one year of elapsed time. Every longer interval also resets the cap.
+abbrev pub elapsed : ℕ → ℕ
+elapsed age = min age 31536000999

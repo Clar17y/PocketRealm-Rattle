@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import subprocess
 import sys
 
 from check import player, put, receipts, server, sql, turns
@@ -55,7 +56,9 @@ def concurrent(s):
     put(a, 1_000, 0, NOW)
     put(b, 1_000, 0, NOW)
     before = receipts()
-    jobs = [(a, i % 5 + 1) for i in range(60)] + [(b, 7)] * 8
+    jobs = [(a, i % 5 + 1) for i in range(60)]
+    for i in range(8):
+        jobs.insert(i * 8, (b, 7))
     with ThreadPoolExecutor(24) as pool:
         replies = [pool.submit(s.spend, who, cost) for who, cost in jobs]
         seen = {a: [], b: []}
@@ -63,13 +66,15 @@ def concurrent(s):
             status, body, _ = reply.result()
             assert status == 200 and body["spent"] == cost, body
             seen[who].append((body["previousTurns"], body["currentTurns"], cost))
+    # The normal GET below can enqueue its own last-active write on the first authenticated visit.
+    saved = receipts() - before
+    assert saved == len(jobs), (saved, len(jobs))
     for who, chain in seen.items():
         balance = 1_000
         for old, new, cost in sorted(chain, reverse=True):
             assert old == balance and old - new == cost
             balance = new
         assert balance == turns(who) == read(s, who, "turns")["currentTurns"]
-    assert receipts() == before + len(jobs)
     print("ok 60 and 8 concurrent debits, every receipt and both balances")
 
 
@@ -93,9 +98,47 @@ def recovery(s):
     print("ok one recovery, one refusal, all pools rested with one debit")
 
 
+def equipment(s):
+    who = player(511)
+    sql(f"""INSERT INTO item_templates(id,name,item_type,base_stats,max_durability)
+        VALUES('test-gear','Trial gear','armor','{{"health":4}}',10);
+        INSERT INTO items(id,owner_id,template_id,current_durability,bonus_stats)
+        VALUES('worn','{who}','test-gear',NULL,'{{"health":3}}'),('broken','{who}','test-gear',0,'{{"health":8}}');
+        INSERT INTO player_equipment(player_id,slot,item_id)
+        VALUES('{who}','body','worn'),('{who}','feet','broken')""")
+    assert read(s, who, "hp")["maxHp"] == 107
+    sql("UPDATE items SET current_durability=0.5 WHERE id='broken'")
+    assert read(s, who, "hp")["maxHp"] == 119
+    assert sql("SELECT count(*) FROM items WHERE id='worn' AND current_durability IS NULL") == [["1"]]
+    print("ok template and bonus, missing durability, broken gear and a fractional repair")
+
+
+def shared_rules(s):
+    who = player(509)
+    sql(f"""UPDATE players SET character_level=20,character_xp=0,attribute_points=5 WHERE id='{who}';
+        INSERT INTO player_skills(id,player_id,skill_type,level,xp,daily_xp_gained,last_xp_reset_at)
+        VALUES('test-skill','{who}','melee',20,0,7000,{NOW}-INTERVAL '12 hours');
+        INSERT INTO shop_items(id,key,name,description,cost,category)
+        VALUES('test-shop','test-shop','Trial boost','Trial',1,'buff');
+        INSERT INTO player_buffs(id,player_id,buff_type,bonus_value,remaining_uses,shop_item_id)
+        VALUES('test-charge','{who}','xp_boost',0.25,1,'test-shop')""")
+    subprocess.run(["./bin/hero_trial"], check=True, timeout=60)
+    assert read(s, who, "player/buffs") == {"buffs": []}
+    skill = read(s, who, "player/skills")["skills"][0]
+    assert (skill["level"], skill["xp"], skill["dailyXpGained"]) == (3, 270, 254), skill
+    assert skill["lastXpResetAt"] == "2026-06-17T12:00:00.000Z"
+    profile = read(s, who, "player/attributes")
+    assert (profile["characterXp"], profile["characterLevel"], profile["attributePoints"]) == (81, 2, 6), profile
+    assert sql(f"SELECT current_hp,current_stamina,current_mana,recovery_cost,is_recovering FROM players WHERE id='{who}'") == [
+        ["0", "12", "0", "100", "t"]]
+    print("ok level 20 with zero XP, two low thresholds, one boosted grant, knockout and resource floor")
+
+
 if __name__ == "__main__":
     with server(str(Path(sys.argv[1]).absolute().with_name("standstill"))) as service:
         absence(service)
         expiry(service)
         concurrent(service)
         recovery(service)
+        equipment(service)
+        shared_rules(service)

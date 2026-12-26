@@ -1,18 +1,20 @@
 //! Projection only. A capped view never implies a database update.
 
+use onlinegrowth::elapsed;
+
 #[total]
-fn elapsed(age: u64) -> u64
-    ensures bounded { result ≤ 31536000999 }
-    ensures recent { age ≤ 31536000999 → result ≡ age }
+fn projected(stored: u32, cap: u32) -> u32
+    ensures exact { result ≡ specs.projected stored cap }
+    ensures bounded { result ≤ cap }
 {
-    if age > 31_536_000_999 { 31_536_000_999 } else { age }
+    if stored > cap { cap } else { stored }
 }
 
 #[total]
 pub fn hp(vitality: u32, gear: u32, stored: u32, age: u64, down: bool) -> Option<resources::Pool> {
     if vitality > 160 || gear > 137 { return None; }
     let cap = outfit::expanded_health(vitality, gear);
-    let value = if stored > cap { cap } else { stored };
+    let value = projected(stored, cap);
     Some(resources::read_at_level(0, vitality, gear, value, elapsed(age), if down { 1 } else { 0 }))
 }
 
@@ -25,8 +27,8 @@ pub fn energy(melee: u32, ranged: u32, evasion: u32, magic: u32, stamina: u32, m
     let level = (melee + ranged + evasion) / 3;
     let s_cap = 100 + 3 * level;
     let m_cap = 50 + 3 * magic;
-    let s = if stamina > s_cap { s_cap } else { stamina };
-    let m = if mana > m_cap { m_cap } else { mana };
+    let s = projected(stamina, s_cap);
+    let m = projected(mana, m_cap);
     Some((resources::read_at_level(1, level, 0, s, elapsed(s_age), 0),
         resources::read_at_level(2, magic, 0, m, elapsed(m_age), 0)))
 }
