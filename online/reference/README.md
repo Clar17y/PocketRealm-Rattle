@@ -4,9 +4,9 @@ The lab runs the compiled [PocketRealm API at 49b2bb4e](https://github.com/Clar1
 It records HTTP replies, Socket.IO messages and changes across 87 PostgreSQL tables.
 Replay sends the saved requests to a test server and reports differences.
 
-Across 55 suites, 2,639 of 2,668 steps matched the original exactly.
-The [full replay report](verification/README.md) explains the 29 differences
-at step level. See the [route matrix](COVERAGE.md) for outcomes and the
+In one full replay, the original matched the recordings exactly on 2,650
+of 2,685 steps across 55 suites. The [replay report](verification/README.md)
+explains the 35 differing steps and why the count varies. See the [route matrix](COVERAGE.md) for outcomes and the
 [contract](CONTRACT.md) for scenario checks. The [speed tests](measurements/README.md)
 use a separate workload and random stream.
 
@@ -56,7 +56,11 @@ The player visits town, returns, explores and fights a Field Mouse. Refusals cov
 duplicate registration, a wrong password, an unseen zone, exploration in town and
 an invalid mob.
 
-The `test` command injects two faults during this journey. It changes the name in
+Before the journey, the `test` command submits a duplicate account email
+through replay setup. It checks that the diagnostic includes `accounts`,
+`P2010`, `23505` and the uncompared step count.
+
+The command then injects two faults during the journey. It changes the name in
 the HTTP reply and adds one HP directly in PostgreSQL after combat. The test passes
 only if replay reports exactly those two differences.
 
@@ -141,9 +145,12 @@ Row differences include the table and primary key. A simultaneous step gives its
 For later steps, `previousBatch` identifies the last multi-request group. The `bankWriters`
 and `interleave` fields identify additional database clients on the step itself.
 Replay continues after a differing answer, failed connection or mismatched row.
-If PostgreSQL rejects a fixture, replay stops that suite and reports the step,
-the database error including any named constraint, and how many steps went
-uncompared, including the current one. Other suites still run. A fixture or
+A failed fixture, cache setup or observation stops that suite. The diagnostic
+names the suite, step (or opening), phase and number of steps still uncompared.
+This includes the current step until comparison finishes. A rejected row setup
+lists the tables in the submitted changes and the available database codes and
+detail. For example, Prisma can report `P2010` and PostgreSQL `23505` with
+only the duplicate key columns and values. Other suites still run. A fixture or
 observer failure takes precedence over differences and returns exit 2.
 Diagnostics and summaries go to stderr.
 
@@ -202,6 +209,14 @@ Record all ordinary suites first, then make their recordings available before re
 only the files requested from each lab. Other files in the output may be older copies.
 Run the coverage check and replay after assembling the complete set.
 
+If a suite fails, the launcher copies out the completed suites and returns
+exit 2. It also copies the route and environment files and, for `--fresh`,
+the new starting snapshots when at least one suite finished. Use a new output
+directory for a refresh. Existing files for failed suites stay untouched and
+can belong to an older generation. Repeat any failed suites with the same
+starting pair before publishing. Both bank suites reject a source that failed
+earlier in the same run.
+
 ### Concurrent state changes
 
 Most overlapping batches issue all requests together. A request with `delayMs` starts
@@ -220,15 +235,26 @@ Each stops after a full hundred, so the field ends where it began.
 The original refuses after three failed conditional updates.
 An update can still succeed if the value cycles back between the read and the write.
 If that happens, the recorder restores the starting rows and tries again.
-It allows up to 12 attempts per operation. Each attempt
+The Arena challenge can also get past the debit and return 500 `INTERNAL_ERROR`
+when the original tries to update `pvpWins`. That reply is saved and retried too.
+The recorder allows up to 12 attempts per operation. Each attempt
 keeps its own request ID, response and changes. Replay plays the saved attempts
 once each, regardless of which ones succeed. See the [recording results](REFUSALS.md#competing-writes).
 The `versions-missing` suite removes the same account's turn bank instead. Only
 generation reads the source cases. Each resulting recording contains its full setup and
 requests. Replay rebuilds each independent probe's starting rows from these deltas.
 It reports any unexpected writes before resetting them, so a successful guild creation
-cannot block the next probe with a duplicate name. The contention setup is also used for sparring and
-manual combat. Empty, missing and moving balances therefore have separate evidence.
+cannot block the next probe with a duplicate name.
+
+Other targeted races retry the **whole suite**, up to 12 attempts total.
+These include a missed bank conflict in `rooms` or `spar`, a missed interleaving
+or abandonment in `rechecks`, an early treasury check in the delayed `guild` batch,
+and missing paired outcomes in `baglimits`, `craftlimits` or `recovery`.
+For those pairs the recorder requires one 200 and one specified 409, except
+for `recovery/resolve-twice`, which targets one 200 and one 500.
+Each attempt restores the starting rows, flushes Redis and restarts the original.
+Only the successful attempt is saved. Retry notices go to stderr. Ordinary
+assertions and setup failures stop the suite immediately. Replay never retries.
 
 ## Clock and randomness contract
 

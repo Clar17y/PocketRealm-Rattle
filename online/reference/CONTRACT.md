@@ -29,34 +29,70 @@ the resulting requests and setup rows without running the scenario code again.
 | [escapes](cases/escapes.mjs) | Observe both kinds of escape and a knockout. Meet a wounded opponent again, age the wound and verify full health and removal of the old row. |
 | [finale](cases/finale.mjs) | Rank seasonal characters, grant permanent rewards and reconcile each merge result with the character, archive, account view and final season status. |
 | [tavern](cases/tavern.mjs) | Link reactions to achievement and discovery announcements. Check a second read and an expired announcement for both a returning and a new listener. |
-| [guild](cases/guild.mjs) | A grant of 5,000 turns raises the treasury from 3,000 to 8,000. An accepted Crafting Fortune upgrade spends the entire balance. An insufficient treasury refusal leaves all 8,000. |
-| [boss](cases/boss.mjs) | The final round kills a wounded boss, grants loot, closes the event and removes the boss from the active list. Cancel a separate encounter for expiry. |
+| [guild](cases/guild.mjs) | A grant of 5,000 turns raises the treasury from 3,000 to 8,000. Check the undelayed race against its replies. In a separate batch delay Crafting Fortune by 250 ms and require both successes and a zero balance. |
+| [boss](cases/boss.mjs) | The final round kills a wounded boss, grants loot, closes the event and removes the boss from the active list. Race two signups on a separate encounter and verify the list is empty after cancellation. |
 | [combat](cases/combat.mjs) and [forage](cases/forage.mjs) | Remove starter discoveries before testing empty lists. Win with three attack skills and verify a defeat leaves a wounded creature in storage. |
+| [rechecks](cases/rechecks.mjs) | Require 409 `OUT_OF_BRACKET` after a rating change, 409 `CONCURRENT_MODIFICATION` after a round advance and 409 `ENCOUNTER_SITE_UNAVAILABLE` after abandonment. |
 | [contention](cases/contention.mjs) | All three exchanges must succeed and together spend exactly 33 turns. |
 | [rooms](cases/rooms.mjs), [spar](cases/spar.mjs) and [versions](cases/versions.mjs) | Competing writers must cause `TURN_STATE_CHANGED`. Each [missing bank](cases/versions-missing.mjs) must yield 404 `NOT_FOUND`. |
 | [membership](cases/membership.mjs), [validation](cases/validation.mjs), [inventory](cases/inventory.mjs) and [shop](cases/shop.mjs) | Check the HTTP status and error code of each refusal, including the distinction between leader and officer permissions. |
 
 ## Synthetic states
 
-The following setups deliberately exercise defensive branches or shorten progression.
-They do not demonstrate that ordinary play can create these states.
+This inventory covers deliberate departures from normal play. To check it,
+we grouped the setup rows of all 55 recordings by table and changed column,
+then checked the scenario writes, shared fixtures, cache entries and concurrent
+writers against the original handlers. Responses and their side effects are
+observations, even when the original itself leaves an inconsistent state.
 
-* `spar` aligns player and account IDs and keeps an accepted friendship beside a block.
-  A normal block removes the friendship. `membership` uses filler accounts for the guild limit.
-* `inventory` and `craftlimits` stack non-stackable swords. `craftlimits` also supplies an
-  unknown recipe skill and a missing material. `catalog` hides a reward template,
-  links a mob across seasons and breaks material references.
-* `quests` and `baglimits` fill every reroll option. `questing` and `contracts`
-  set custom targets and rewards to test partial progress and completion.
-* `boss`, `bossfall` and `conquest` wound enemies before resolution. `expedition` adds
-  the missing shop template and moves a room cursor past the end. `admin` and
-  `expedition` use abbreviated historical rows to exercise cooldowns. The admin
-  bot tests omit recruiting room details and temporarily disable potion stacking.
-* `rechecks` uses a retired project and advances a round under a lock.
-  `interruptions` uses a retired expedition theme and an unreadable session.
-  `closed` supplies a malformed loot session. `rooms` removes a site or bank during combat.
-* `versions-missing`, `stale`, `missing` and `unseeded` exercise absent data,
-  stale identities or an empty catalogue. `guards` adds an ended season.
+* The shared accounts skip progression, verification, tutorial and token history.
+  Balances, skill and character levels, points, titles, premium access, gear,
+  achievements, buffs, ratings and timestamps can be assigned independently.
+  This includes the custom point budgets in `conquest` and `escapes`, the
+  ranked seasonal characters and reward tiers in `finale`, and the event
+  and prior winner in `seasons`. `auth` installs known token hashes.
+  `guards` puts a character into an ended season and uses stale identities.
+* `friends`, `gifts` and `membership` fill caps with accounts lacking normal
+  registration data. The guild fillers have no starter inventory, bank or
+  skills. `membership` also stages a pending request beside membership of
+  another guild and creates a completed project without contribution history.
+  `spar` aligns account and character IDs. Both `spar` and `gifts` keep a
+  friendship beside a block that would normally remove it.
+* `baglimits`, `craftlimits`, `closed` and `travel` remove the current zone.
+  `baglimits` also removes the home town. `combat`, `pvp` and `travel` isolate
+  zero HP outside recovery. Actual knockout fixtures use zero HP and a
+  recovery cost of one turn per maximum HP. The starting maximum is 104
+  (100 base, five per vitality point at zero vitality, four from the buckler).
+  Guild XP measures progress **within** a level. The original subtracts each
+  level's cost, so a new level can start at zero XP.
+* `inventory` and `craftlimits` stack non-stackable swords. `craftlimits`
+  uses an unknown recipe skill and a missing material. `baglimits` adds
+  slotless armour, a weapon with an unknown skill, an inert potion and ore
+  with a missing or non-stackable template. `catalog` hides a reward template,
+  moves a mob across seasons and breaks material references. `loot` forces
+  a guaranteed drop. Capacity tests directly fill or overfill bags.
+* `quests` and `baglimits` exhaust the reroll pools. `questing` and `contracts`
+  use custom rotations, targets and rewards. `casino` supplies simultaneous
+  settled rounds. `closed` advances a round, holds a resolution lock and
+  supplies a malformed loot session. `tax` ages one contribution counter
+  and `tavern` ages an announcement.
+* Encounter fixtures include hand-built sites, room lists and activity locks
+  without a complete discovery or combat history. `pvp` uses an empty town
+  site, `player` a stale site in another zone and `combat` legacy fight logs.
+  `rooms` deletes a site or bank during combat. `boss` and `bossfall` wound
+  a boss and make a round due. `bossfall` also skips intervening rounds.
+  `conquest` leaves each generated enemy at one HP.
+* `expedition` supplies a missing shop template, stages knockouts and moves
+  a room cursor beyond the last room. `admin` and `expedition` use abbreviated
+  cooldown histories. `admin` adds empty and roaming-only mob families,
+  omits recruiting room details, disables potion stacking and seeds latency data.
+  `interruptions` uses a retired theme after a wipe and an unreadable session.
+* `rechecks` installs a retired project and changes a rating or round under
+  a lock without playing the intervening match or round. `versions`, `rooms`
+  and `spar` advance fractional regeneration with competing writers.
+  `versions-missing` and `stale` remove banks. `stale` also uses missing
+  players and accounts. `missing` hides starter data and `unseeded` uses
+  a bare character without a catalogue.
 
 ## Interpreting the replay
 
