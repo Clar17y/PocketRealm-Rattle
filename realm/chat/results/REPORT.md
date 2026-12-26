@@ -39,3 +39,13 @@ A send replaces the chat file after checking the member and the other files of t
 The [chat campaign](../../checks/chat_restart.py) cuts off a send on either side of the file replacement. It retries the same revision after signing in again. It also interrupts disbanding between the guild decision and removal of the channel. At the exact World wait boundary, startup also spawns a boss. The campaign checks both notices before checking that the refused send leaves the files untouched. These tests simulate process failure. They do not cover power loss.
 
 The [boss](../../checks/boss_restart.py), [event](../../checks/event_restart.py) and [season](../../checks/season_restart.py) campaigns include announcements in their expected directories. They [encode the expected chat file](../../checks/chat_records.py) from the forecast, including the order of simultaneous messages and the clocks for achievement remarks. A restart only announces work still left to do.
+
+## Changes to earlier campaigns
+
+The older records stay in their own areas. The [record checks](test_check.py) compare every field of the following records with those earlier versions.
+
+- [Settings](account_restart.json) has ten more replies. Each new switch rejects a value of two. The number of saves stays the same.
+- [Zone events](event_restart.json) has one more interruption, after the notice of a discovered event.
+- [Seasons](season_restart.json) stops at four more file replacements for weekly news. The digest includes the chat files in the permanent and seasonal folders. Crown totals and character transfers stay the same.
+- [Arrival](arrival_compare.json) has a new digest of HTTP replies because the townspeople speak on the pages. The starting save and the original game's answers are unchanged.
+- [Trophy exchange](vex_restart.json) includes the announcements from both boss fights in the saved files. Only the digest of those files changes.

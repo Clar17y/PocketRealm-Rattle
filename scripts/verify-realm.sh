@@ -275,16 +275,16 @@ compare_probe encounters bossloot bossloot_replay
 check_campaign encounters boss_restart boss_stress
 compare_probe accounts digest digest_replay
 check_probe accounts account_replay
-check_campaign accounts account_restart
+check_campaign accounts
 check_probe vex vex_replay vex_outfit
 compare_probe vex forge vex_forge
 # These two cover the health that Vex's goods add since their first release.
 compare_probe vex rewards reward_replay
 compare_probe vex bossfight bossfight_replay
-check_campaign vex vex_restart
+check_campaign vex
 node realm/checks/event_data.mjs
 check_probe worldevents event_replay event_effects
-check_campaign worldevents event_restart
+check_campaign worldevents
 check_campaign connections connection_stress
 check_probe pvp pvp_replay
 check_campaign pvp pvp_restart
@@ -294,14 +294,14 @@ node realm/checks/raid_art.mjs
 compare_probe raids raidfight raidfight_replay
 check_campaign raids raid_restart raid_campaign
 check_probe wiki wiki_replay
-# The wiki records the first character path with the guide and the shared page header.
-check_campaign wiki arrival_compare wiki_read lore_read
+check_campaign wiki wiki_read lore_read
 check_probe tutorial tutorial_replay
 check_campaign tutorial tutorial_restart
 check_probe seasons season_replay
-check_campaign seasons season_restart
+check_campaign seasons
 node realm/checks/people_data.mjs
 check_probe chat chat_replay
-check_campaign chat chat_restart
+# Chat adds dialogue to the first journey and announcements to the shared files.
+check_campaign chat chat_restart account_restart event_restart season_restart arrival_compare vex_restart
 python3 -B -m unittest discover -s measure -p test_mutations.py
 printf 'PASS real application, saves, service outcomes and battle replays\n'

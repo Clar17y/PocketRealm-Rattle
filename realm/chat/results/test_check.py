@@ -32,6 +32,26 @@ class Chat(unittest.TestCase):
         self.assertEqual((played["retries"], played["interrupted"], played["damaged"]), (2, 1, 5))
         self.assertTrue(played["solo"] and played["timed"])
 
+    def test_changes_to_earlier_campaigns(self):
+        realm = check.HERE.parents[1]
+        for area, name, changes in (
+            ("accounts", "account_restart", {"replies": 10}),
+            ("worldevents", "event_restart", {"kills": 1}),
+            ("seasons", "season_restart", {"stops": 4, "saves_sha256": None}),
+            ("wiki", "arrival_compare", {"replay_sha256": None}),
+            ("vex", "vex_restart", {"saves_sha256": None}),
+        ):
+            with self.subTest(campaign=name):
+                before = read(name, realm / area / "results")
+                after = read(name, check.HERE)
+                self.assertEqual(before.keys(), after.keys())
+                self.assertEqual({k for k in before if before[k] != after[k]}, set(changes))
+                for key, extra in changes.items():
+                    if extra is None:
+                        self.assertRegex(after[key], r"^[0-9a-f]{64}$")
+                    else:
+                        self.assertEqual(after[key], before[key] + extra)
+
     def test_report_quotes_the_records(self):
         lines = (check.HERE / "REPORT.md").read_text(encoding="utf8").splitlines()
         table = check.coverage_table()
