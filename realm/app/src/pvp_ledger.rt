@@ -781,14 +781,19 @@ mod tests {
         let mut ledger = camp.start(at).unwrap();
         // The first decision makes the assignments of the Arena possible.
         camp.act(&mut ledger, 1, "scout", 2, at).unwrap();
-        let mut g = act(&camp.game(1, at), Action::QuestOpen, at);
-        let access = crate::quest_events::access(&g);
-        g.quests = (0..500).find_map(|seed| quests::open(seed, at, access).ok().filter(|b| b.rows[0].kind == 8));
-        world::pools(&mut g.hero, at, 60, 0, 0);
-        camp.put(1, &g);
+        camp.put(1, &act(&camp.game(1, at), Action::QuestOpen, at));
+        // Hazel is asked for damage on the next day. Scouting deals none.
+        let at = at + 24 * HOUR;
         assert!(!camp.act(&mut ledger, 1, "scout", 2, at).unwrap().contains("Quest progress"));
+        let mut g = camp.game(1, at);
+        let asked = |g: &Game| *g.quests.as_ref().unwrap().rows.iter().find(|r| r.kind == 8).unwrap();
+        assert_eq!(asked(&g).progress, 0);
+        // Too weak to win. Like in the original, a won attack counts for nothing.
+        g.hero.hp = 60;
+        g.hero.hp_at = at;
+        camp.put(1, &g);
         let html = camp.act(&mut ledger, 1, "fight", 2, at).unwrap();
-        let row = camp.game(1, at).quests.unwrap().rows[0];
+        let row = asked(&camp.game(1, at));
         assert!(0 < row.progress && row.progress < row.target, "{} of {}", row.progress, row.target);
         assert!(html.contains(&format!(r#"<div class="notice">Quest progress · <a href="/c/Hazel/quests">{}</a> {} / "#,
             quests::title(8), crate::page::amount(row.progress as u64))));
