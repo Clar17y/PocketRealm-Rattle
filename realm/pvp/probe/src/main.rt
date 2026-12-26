@@ -88,7 +88,7 @@ fn event(out: &mut String, e: &Event) {
     match e.check {
         Some(c) => {
             let _ = write!(out, "\t{}\t{}\t{}\t{}\t{}",
-                c.face, c.score, c.avoid, c.chance.to_bits(), c.sample.to_bits());
+                c.face, c.accuracy.max(1), c.dodge + c.evasion, c.chance, c.sample);
         }
         None => out.push_str("\t-\t-\t-\t-\t-"),
     }
@@ -169,6 +169,31 @@ fn request(line: &str) -> Result<String, &'static str> {
             let _ = write!(out, "\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", fighter.style,
                 pvp::might(&gear, &l.stats, l.melee, l.form), l.slots.len(), attack, defend, support,
                 fighter.hp, fighter.stamina, fighter.mana);
+        }
+        Some("LOG") => {
+            let (_, r) = bout(f)?;
+            let _ = write!(out, "\t{}\t{}\t{}", r.outcome, r.rounds, r.seed);
+            for e in &r.log {
+                let tick = matches!(e.kind, Kind::Harm | Kind::Cure);
+                let name = if tick { e.applied.map_or("", |a| a.effect.name) } else { "" };
+                let _ = write!(out, "|{:?}\t{}\t{}\t{}\t{}\t-\t-\t{}\t{}",
+                    e.kind, e.round, e.defender as u32, e.choices[0], e.choices[1],
+                    e.exhausted as u32, e.pinned as u32);
+                let _ = write!(out, "\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t14\t{}\t{}",
+                    e.hp[0], e.stamina[0].to_bits(), e.mana[0].to_bits(), e.hp[1],
+                    e.damage, e.healed, name, e.stamina[1].to_bits(), e.mana[1].to_bits());
+                if let Some(c) = e.check {
+                    let _ = write!(out, "\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                        c.face, c.accuracy, c.dodge, c.evasion, c.chance, c.sample,
+                        c.raw, c.critical as u32, c.multiplier, c.magic as u32, c.defence, c.reduction);
+                }
+                if let Some(a) = e.applied {
+                    if !tick {
+                        let _ = write!(out, "\t+\t{}\t{}\t{}\t{}", a.effect.stat, a.effect.modifier,
+                            a.effect.duration, a.defender as u32);
+                    }
+                }
+            }
         }
         Some("FIGHT") => {
             let (_, r) = bout(f)?;
