@@ -3,6 +3,15 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 rattle_library(
     name = "onlinepools",
     deps = [
+        "//realm/online/rows/common:rowbase",
+        "//realm/online/rows:rows",
+        "//realm/online/shared/growth:onlinegrowth",
+        "//realm/online/shared/gear:onlinegear",
+        "//realm/online/turns:onlineturns",
+        "//realm/guildworks:guildworks",
+        "//realm/outfit:outfit",
+        "//resources:resources",
+        "//realm/json:json",
         "//realm/api:api",
         "//realm/online/shared/tax:onlinetax",
         "//realm/online/works:onlineworks",
