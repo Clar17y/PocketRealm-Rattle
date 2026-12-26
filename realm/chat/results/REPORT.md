@@ -4,13 +4,17 @@
 
 ## Draft results
 
-The chat rules, dialogue and local save tests passed with proofs. The [comparison](chat_replay.json) with the pinned game passed, including ordinary dialogue. The application proof, deliberate fault run and HTTP campaigns are open.
+The chat rules, dialogue and local save tests passed with proofs. The [comparison](chat_replay.json) with the pinned game passed, including ordinary dialogue. The application proof and HTTP campaigns are open.
+
+The [fault checks](../../checks/controls.py) accepted a rewrite with the same meaning and refused all 50 deliberate faults for the expected clauses. The checker printed counterexamples for 43 of them. These checks cover the rules for access, sending, history, activity and dialogue. The file format and the pages have separate tests.
 
 ## Findings in the original
 
 The service cleans controls after trimming. A space exposed by cleaning remains. The server silently ignores an empty or overlong message. A block between friends does not filter chat. The exact expiry boundary relies on the Redis assumption in the contract.
 
 The captain can mention a boss defeat twice because the activity has a World copy and a zone copy. The pinned creatures only drop common items, so the rare loot sentence has no source. The original looks for a zone name in a numeric identifier when choosing special greetings, which leaves those greetings unreachable.
+
+The [weekly crown service](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/crownService.ts#L149) checks for new achievements. Those checks can send a zone message alongside the World notice. [Season rewards](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/seasonRewardService.ts#L76-L98) and [transfers](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/seasonMergeService.ts#L206-L242) write achievements directly. Neither announces them. A delayed reward follows the same rule after a restart.
 
 The [reaction hook](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/hooks/useNpcActivityReaction.ts) remembers even an empty response for ten seconds. A quick return can therefore repeat a remark or delay a new one. The [dialogue timers](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/hooks/useNpcDialogue.ts) can also coincide. When an answer ends exactly one minute into a visit, the banner picks a farewell and immediately covers it with idle talk. The farewell still counts toward the rotation.
 
@@ -19,3 +23,9 @@ The [reaction hook](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958
 The write view keeps a draft through a refusal. The watch view reloads and shows the newest message first. A member counts once even with several open tabs. Pin state and the memory of a conversation end with the process. The dealer's invented chat lines stay out. These choices and the exact retention rules are in the contract.
 
 A send replaces the chat file after checking the member and the other files of the group. The game announces a deed only after committing it. A stop between writes can lose an announcement. It cannot undo the deed. A disbanded guild loses access immediately and the next start finishes interrupted cleanup.
+
+## How the campaigns check the files
+
+The [chat campaign](../../checks/chat_restart.py) cuts off a send on either side of the file replacement. It retries the same revision after signing in again. It also interrupts disbanding between the guild decision and removal of the channel. These tests simulate process failure. They do not cover power loss.
+
+The [boss](../../checks/boss_restart.py), [event](../../checks/event_restart.py) and [season](../../checks/season_restart.py) campaigns include announcements in their expected directories. They [encode the expected chat file](../../checks/chat_records.py) from the forecast, including the order of simultaneous messages and the clocks for achievement remarks. A restart only announces work still left to do.

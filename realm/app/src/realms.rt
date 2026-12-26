@@ -995,6 +995,7 @@ mod tests {
         for (new, old) in f.files().iter().zip(&paid) { assert!(new.0 == "seasons.save" || new == old); }
         let hall = f.see(3, "/hall-of-fame", end + 1);
         assert!(hall.contains("Winter") && hall.contains(r#"data-place="1""#) && hall.contains("Moss") && hall.contains("Legend"));
+        assert!(!f.see(3, "/chat/zone", end + 1).contains("earned the achievement"));
         let open = f.host(|r, s| r.public(s, "/hall-of-fame/1", end + 1)).unwrap();
         assert!(open.contains("Moss") && open.contains(r#"href="/rankings/hall-of-fame/1" aria-current="page""#));
 

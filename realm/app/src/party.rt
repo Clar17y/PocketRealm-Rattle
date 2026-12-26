@@ -326,7 +326,7 @@ impl Party {
         let view = self.group.shown(&crowd.seats);
         if fields.is_some() && view.seat(actor).is_none() { guide_page::begin(&g, hints); }
         let html = self.mailbox.visit(save, &self.group, &view, &mut self.shared, actor, &mut g, raw, path, fields, time)?;
-        if g.version != before { self.adopt(actor, &g); }
+        if g.version != before { self.adopt(actor, &g, true); }
         Ok(html)
     }
 
@@ -394,10 +394,13 @@ impl Party {
     /// What a season brings to one character, in one write of its own file.
     pub fn bring(&mut self, save: &Store, actor: u32, step: Step, time: u64) -> Outcome<()> {
         let (g, raw) = self.character(save, actor, time)?;
+        // Only crowns run the original achievement check. A gift or a
+        // transferred achievement is never broadcast as a fresh unlock.
+        let earned = matches!(step, Step::Crowns(_));
         let (next, _) = g.change(g.version, state::Action::Season(step), time)?;
         let bytes = characters::admitted(&next, time, localsave::MAX_PAYLOAD_LEN)?;
         characters::published(save.commit_character(&member_key(actor), Some(raw.as_slice()), &bytes))?;
-        self.adopt(actor, &next);
+        self.adopt(actor, &next, earned);
         Ok(())
     }
 
@@ -408,10 +411,12 @@ impl Party {
         if ids.is_empty() { Ok(()) } else { self.bring(save, actor, Step::Gifts(ids), time) }
     }
 
-    fn adopt(&mut self, actor: u32, g: &state::Game) {
+    fn adopt(&mut self, actor: u32, g: &state::Game, earned: bool) {
         self.guilds.follow(actor, g);
         self.admitted[actor as usize - 1] = g.encode();
-        self.update(actor as usize - 1, g);
+        let slot = actor as usize - 1;
+        if earned { self.update(slot, g); }
+        else { self.standings[slot] = Summary::from_game(g); }
     }
 
     fn speak(&mut self, actor: u32, g: &state::Game, path: &str, cue: Option<Cue>, now: u64, html: String) -> String {
@@ -523,7 +528,7 @@ impl Party {
             let html = Server::read(&g, path, time, time, *hints)?;
             self.speak(actor, &g, path, None, time, html)
         };
-        if g.version != before { self.adopt(actor, &g); }
+        if g.version != before { self.adopt(actor, &g, true); }
         if path == "/journey" || path == "/play/explore" { return Ok(self.sighting(actor, &g, response)); }
         let Some(f) = self.bosses.state.open() else { return Ok(response) };
         let news = if path == "/events" { boss_page::card(f, time)? }
@@ -898,8 +903,9 @@ mod tests {
         drop(store);
         let before = disk(&dir);
         let mut done = Vec::new();
-        // The round takes four writes: the decision, two members and the result.
-        for written in [4, 0, 1, 2, 3] {
+        let mut announced = Vec::new();
+        // The decision, two members and the result, then the optional notice.
+        for written in [5, 0, 1, 2, 3, 4] {
             let store = Store::open_party(&dir).unwrap();
             let mut p = Realms::new(&store, &dir, &[], due - 1).unwrap();
             assert!(disk(&dir) == before);
@@ -910,10 +916,16 @@ mod tests {
             for name in &taken { fs::write(name, "").unwrap(); }
             let (result, reply) = sign_in(&mut p, &store, due);
             for name in &taken { fs::remove_file(name).unwrap(); }
-            let after = disk(&dir);
+            let mut after = disk(&dir);
+            if written == 5 {
+                announced = after.clone();
+                let index = after.iter().position(|(name, _)| name == "chat.save").unwrap();
+                after.remove(index);
+            }
+            assert_eq!(after.len(), before.len());
             let changed: Vec<&str> = before.iter().zip(&after).filter(|(old, new)| old != new).map(|(old, _)| old.0.as_str()).collect();
             assert_eq!(changed, ["encounters.save", "member-P01.save", "member-P02.save"][..written.min(3)]);
-            if written == 4 {
+            if written == 5 {
                 assert!(result == Ok(()) && reply.starts_with("HTTP/1.1 303 ") && reply.contains("Set-Cookie"));
                 done = after;
             } else {
@@ -921,12 +933,16 @@ mod tests {
                 assert!(reply.starts_with("HTTP/1.1 503 ") && reply.ends_with("SAVE_UNCONFIRMED") && !reply.contains("Set-Cookie"));
             }
             drop(store);
-            // The next start finishes this round. Another one has nothing left to do.
+            // A fresh round announces itself. Resuming an existing decision
+            // finishes the same round without replaying the notice.
+            let fresh = written == 0 || written == 5;
             for _ in 0..2 {
                 let store = Store::open_party(&dir).unwrap();
-                let p = Party::new(&store, &dir, &[], due).unwrap();
-                assert!(p.bosses.state.open().unwrap().round == 1 && disk(&dir) == done);
+                let p = Realms::new(&store, &dir, &[], due).unwrap();
+                assert_eq!(p.home.bosses.state.open().unwrap().round, 1);
+                assert!(&disk(&dir) == if fresh { &announced } else { &done });
             }
+            if fresh { fs::remove_file(format!("{}/chat.save", dir)).unwrap(); }
             for (name, bytes) in &before { fs::write(format!("{}/{}", dir, name), bytes).unwrap(); }
         }
         // A file that somebody replaced ends the game in the same way.
