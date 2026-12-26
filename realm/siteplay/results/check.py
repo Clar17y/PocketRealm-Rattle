@@ -101,7 +101,8 @@ def coverage_table():
         "fight |",
         f"| Altered copies | {rules['controls']}, all noticed by the comparison itself |",
         f"| [Played over HTTP](siteplay_restart.json) | {played['fights']} fights by hand with {played['rounds']} rounds, "
-        f"each of these rounds in a new process, and {played['starts']:,} starts of the game besides those around a kill |",
+        f"each of these rounds in a new process, and {played['starts']:,} starts of the game besides refused starts and those "
+        f"around a kill |",
         f"| Killed during a round | At least once {' and at least once '.join(KILLED[end] for end in played['killed'])} |",
         f"| Damaged saves | {damaged['refused']:,} cut or changed saves refused, {damaged['possible']} changes that describe "
         "another possible fight opened and played on |",
