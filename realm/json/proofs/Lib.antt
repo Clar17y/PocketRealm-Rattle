@@ -189,3 +189,36 @@ reader-after_number-returns-clause-ascii known =
           way.after_some_digits-then-text-eq69.ensures.ascii)
     | inr (inr way) ↦ rw way.value-is prefix
     ]
+
+-- Unfold value once at any positive fuel.
+positive_fuel : (fuel : ℕ) → 0 < fuel → fuel ≡ suc (fuel - 1)
+positive_fuel fuel positive = omega only positive
+
+no_list : (fuel : ℕ) (xs : List ℕ) → Reading.list fuel 0 xs ≡ none
+no_list zero _ = refl
+no_list (suc _) _ = refl
+
+no_object : (fuel : ℕ) (xs : List ℕ) → Reading.object fuel 0 xs ≡ none
+no_object zero _ = refl
+no_object (suc _) _ = refl
+
+pub reader-read_value-returns-in_err-checked_sub-clause-exact {𝓁}
+    : needs.reader-read_value-returns-in_err-checked_sub-clause-exact-goal {𝓁}
+reader-read_value-returns-in_err-checked_sub-clause-exact known =
+    λ fuel enough.
+      let depth : known.args.depth ≡ 0 = grind in
+      let empty = no_list (fuel - 1) known.middle-rest-then-trimmed-eq91.result.now in
+      rw (positive_fuel fuel (omega only enough)) (grind (with_elements, depth, empty))
+
+pub reader-read_value-returns-in_err-checked_sub-2-clause-exact {𝓁}
+    : needs.reader-read_value-returns-in_err-checked_sub-2-clause-exact-goal {𝓁}
+reader-read_value-returns-in_err-checked_sub-2-clause-exact known =
+    λ fuel enough.
+      let depth : known.args.depth ≡ 0 = grind in
+      let empty = no_object (fuel - 1) known.middle-rest-then-trimmed-eq123.result.now in
+      rw (positive_fuel fuel (omega only enough)) (grind (with_elements, depth, empty))
+
+pub reader-read_value-returns-clause-exact {𝓁}
+    : needs.reader-read_value-returns-clause-exact-goal {𝓁}
+reader-read_value-returns-clause-exact known =
+    λ fuel enough. rw (positive_fuel fuel (omega only enough)) (grind (with_elements))
