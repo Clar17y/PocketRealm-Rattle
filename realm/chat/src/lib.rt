@@ -739,6 +739,22 @@ pub fn stays(seen: u64, now: u64) -> bool
     seen <= now && now - seen < 120_000
 }
 
+/// A return can use the previous answer, including an empty one.
+#[total]
+pub fn cached(asked: u64, now: u64) -> bool
+    ensures exact { result ≡ specs.cached asked now }
+{
+    asked <= now && now - asked < 10_000
+}
+
+/// Did the farewell timer run just before the answer gave way to idle talk?
+#[total]
+pub fn displaced(previous: u64, stay: u64, said: u64) -> bool
+    ensures exact { result ≡ specs.displaced previous stay said }
+{
+    previous < 60_000 && stay >= 60_000 && stay - 50_000 == said
+}
+
 /// The occasion now. `first` is the greeting or the answer from `said` ago.
 #[total]
 pub fn occasion(stay: u64, said: u64, first: u32) -> u32

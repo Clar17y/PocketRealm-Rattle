@@ -20,12 +20,15 @@ struct Visit {
 
 pub struct Visitor {
     visit: Option<Visit>,
+    reactions: Vec<Option<(u64, Option<String>)>>,
     // For each person and occasion, which lines the player has heard.
     heard: Vec<Vec<bool>>,
 }
 
 impl Visitor {
-    pub fn new() -> Self { Self { visit:None, heard:vec![Vec::new(); PEOPLE.len() * 5] } }
+    pub fn new() -> Self {
+        Self { visit:None, reactions:vec![None; PEOPLE.len()], heard:vec![Vec::new(); PEOPLE.len() * 5] }
+    }
 
     /// The player is somewhere else.
     pub fn leave(&mut self) { self.visit = None; }
@@ -69,8 +72,18 @@ impl Visitor {
     pub fn look(&mut self, person: usize, now: u64, lot: u32, remark: impl FnOnce() -> Option<String>) -> &str {
         let begins = self.arrive(person, GREETING, now);
         let Some(v) = &mut self.visit else { return "" };
-        if begins { v.remark = remark(); }
+        if let Some(slot) = self.reactions.get_mut(person).filter(|_| begins) {
+            if !slot.as_ref().is_some_and(|(at, _)| chat::cached(*at, now)) {
+                *slot = Some((now, remark()));
+            }
+            v.remark = slot.as_ref().and_then(|(_, line)| line.clone());
+        }
         let (stay, said) = (now - v.since, now - v.said);
+        // The two timers fire in registration order. Even the line immediately
+        // replaced by idle talk counts towards the rotation.
+        if chat::displaced(v.begun - v.since, stay, said) {
+            next(&mut self.heard, person, chat::FAREWELL, lot);
+        }
         let occasion = chat::occasion(stay, said, v.first);
         let begun = now - chat::age(occasion, stay, said);
         if v.line.is_empty() || (v.occasion, v.begun) != (occasion, begun) {
@@ -205,6 +218,33 @@ mod tests {
         v.act(SMITH, BUY, T + 12_000);
         assert_eq!(v.look(SMITH, T + 12_000, 0, || None), "Another.");
         assert_eq!(occasion(SMITH, v.look(SMITH, T + 21_000, 0, || None)), BUY);
+    }
+
+    #[test]
+    fn returns_reuse_even_an_empty_reply_until_the_original_request_expires() {
+        let mut v = Visitor::new();
+        v.look(BOARD, T, 0, || None);
+        v.leave();
+        v.look(BOARD, T + 9_999, 0, || panic!("asked too soon"));
+        v.leave();
+        assert_eq!(v.look(BOARD, T + 10_000, 0, || Some("A prize.".into())), "A prize.");
+        v.leave();
+        assert_eq!(v.look(BOARD, T + 19_999, 0, || panic!("asked too soon")), "A prize.");
+        assert_eq!(v.look(BOARD, T + 29_998, 0, || None), "A prize.");
+        assert_ne!(v.look(BOARD, T + 29_999, 0, || None), "A prize.");
+    }
+
+    #[test]
+    fn an_interrupted_farewell_counts_once() {
+        let mut v = Visitor::new();
+        v.look(SMITH, T, 0, || None);
+        v.act(SMITH, BUY, T + 50_000);
+        for at in [60_000, 60_000, 60_001] {
+            assert_eq!(occasion(SMITH, v.look(SMITH, T + at, 0, || None)), IDLE);
+        }
+        v.leave();
+        v.look(SMITH, T + 70_000, 0, || None);
+        assert_eq!(v.look(SMITH, T + 130_000, 0, || None), lines(SMITH, FAREWELL)[1]);
     }
 
     #[test]

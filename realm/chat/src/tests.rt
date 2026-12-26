@@ -475,6 +475,16 @@ fn a_visit_ends_after_two_minutes_without_a_look() {
 }
 
 #[test]
+fn returning_to_a_visit_and_the_order_of_simultaneous_timers() {
+    assert!(cached(T, T) && cached(T, T + 9_999));
+    assert!(!cached(T, T + 10_000) && !cached(T, T - 1) && !cached(u64::MAX, 0));
+    assert!(displaced(50_000, 60_000, 10_000) && displaced(59_999, 60_001, 10_001));
+    assert!(!displaced(60_000, 60_000, 10_000) && !displaced(0, 59_999, 9_999));
+    assert!(!displaced(0, 60_000, 9_999) && !displaced(0, 60_000, 10_001));
+    assert!(!displaced(0, 0, 0) && !displaced(0, u64::MAX, u64::MAX));
+}
+
+#[test]
 fn the_latest_moment_of_a_visit_decides() {
     // Nothing is done: greeting, idle talk, farewell.
     for (at, expected) in [(0, GREETING), (9_999, GREETING), (10_000, IDLE), (59_999, IDLE), (60_000, FAREWELL), (900_000, FAREWELL)] {

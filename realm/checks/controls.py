@@ -365,6 +365,8 @@ WORLD_CONTROLS = {
         "captain-reads-the-ledger": ("concerns", "3 => role == 7", "3 => role == 6", "exact"),
         "mention-twice": ("mention", "concerned && !said", "concerned", "exact fresh"),
         "visit-after-two-minutes": ("stays", "< 120_000", "<= 120_000", "exact"),
+        "reuse-expired-reaction": ("cached", "< 10_000", "<= 10_000", "exact"),
+        "repeat-hidden-farewell": ("displaced", "previous < 60_000", "previous <= 60_000", "exact"),
         "short-greeting": ("occasion", "if said < 10_000 { first }", "if said < 9_999 { first }", "exact fresh"),
         "no-farewell": ("occasion", "return 4", "return 1", "returns-then-stay-latest-clause-exact"),
         "idle-changes-early": ("age", "% 20_000", "% 19_999", "exact"),

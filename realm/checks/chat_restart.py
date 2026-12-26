@@ -141,7 +141,7 @@ def interrupted(app):
                     for _ in range(2):
                         require(line in expect(reader.request("/quests"), 200).decode(), "one remark per visitor")
                     view(reader)
-                    require(line not in expect(reader.request("/quests"), 200).decode(), "remember the remark")
+                    require(line in expect(reader.request("/quests"), 200).decode(), "return within ten seconds")
             html = send(b, form(b, 0, "after-fifty"))
             require(html.count("notice-") == 49 and "notice-01" not in html and
                     html.index("after-fifty") < html.index("notice-50"), "newest fifty")
