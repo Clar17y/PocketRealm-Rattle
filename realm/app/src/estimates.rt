@@ -1,0 +1,242 @@
+//! What an action would probably bring, before anybody pays for it. The numbers
+//! are those of the original's screens. They draw nothing and are never saved.
+use crate::cargo::in_town;
+use crate::event_log::Marks;
+use crate::finds_page::{self, Place};
+use crate::page::{amount, escape_html, skill};
+use crate::state::{Game, Outcome};
+use crate::{event_page, travels, world};
+use camp::View;
+use core::num::casts::FloatCast;
+use journeys::{F, Shown};
+use std::fmt::Write;
+
+/// The values of a form for which the player asks before sending it.
+#[derive(Clone, Copy)]
+pub enum Draft {
+    /// The turns, and the tier with a focus.
+    Explore(u32, u32),
+    /// True is Forest Edge, then the place and the turns.
+    Gather(bool, u32, u32),
+    /// The pools as in the form for a rest, and the turns.
+    Rest(u32, u32),
+}
+
+/// Refuse what nobody could estimate. Missing turns do not matter yet.
+pub fn check(g: &Game, draft: Draft, now: u64) -> Outcome<()> {
+    match draft {
+        Draft::Explore(turns, aim) => {
+            if in_town(g) { return Err("WRONG_ZONE"); }
+            if turns < 100 || turns > 2_500 { return Err("INVALID_TURNS"); }
+            travels::seek(g, world::zone(g), aim)?;
+        }
+        Draft::Gather(forest, id, turns) => {
+            let place = finds_page::find(g, forest, id, now)?.ok_or("NODE_NOT_FOUND")?;
+            if place.resource.zone != world::zone(g) { return Err("WRONG_ZONE"); }
+            if turns == 0 || turns > 95_040 { return Err("INVALID_TURNS"); }
+        }
+        // The form itself knows the limits.
+        Draft::Rest(..) => {}
+    }
+    Ok(())
+}
+
+/// The page that shows this estimate.
+pub fn page(g: &Game, draft: Draft, now: u64) -> Outcome<String> {
+    Ok(match draft {
+        Draft::Explore(..) => "/explore".to_string(),
+        Draft::Rest(..) => "/rest".to_string(),
+        Draft::Gather(forest, id, _) =>
+            finds_page::whereabouts(g, &finds_page::find(g, forest, id, now)?.ok_or("NODE_NOT_FOUND")?, now)?,
+    })
+}
+
+/// Percent for a bar, rounded half up.
+pub fn share(part: u32, whole: u32) -> u64 {
+    let (part, whole) = (part as u64, whole.max(1) as u64);
+    (200 * part + whole) / (2 * whole)
+}
+
+/// Turns that a field offers. Equal ones only once.
+pub fn presets(out: &mut String, id: &str, turns: [u64; 4]) {
+    let mut turns = turns.to_vec();
+    turns.dedup();
+    let _ = write!(out, r#"<datalist id="{}">"#, id);
+    for n in turns { let _ = write!(out, r#"<option value="{}"></option>"#, n); }
+    out.push_str("</datalist>");
+}
+
+fn expected(n: Shown, tenths: bool) -> String {
+    match (n.small, tenths) {
+        (false, _) => format!("~{}", amount(n.digits)),
+        (true, true) => format!("{}.{}", n.digits / 10, n.digits % 10),
+        (true, false) => format!("{}.{:02}", n.digits / 100, n.digits % 100),
+    }
+}
+
+fn tier_name(tier: u32) -> &'static str {
+    match tier { 1 => "Outskirts", 2 => "Interior", 3 => "Depths", _ => "Apex" }
+}
+
+/// Why a journey for this family does not advance the exploration.
+pub fn paused(focus: u32, asked: u32, own: u32) -> Option<String> {
+    let family = journeys::family(focus).and_then(roster::family).filter(|_| own < asked)?;
+    Some(format!("Tracking {} uses {} enemies here, so zone exploration progress is paused.", escape_html(family.name), tier_name(own)))
+}
+
+pub fn focus_name(focus: u32) -> String {
+    let name = match (journeys::family(focus), journeys::resource(focus)) {
+        (Some(id), _) => roster::family(id).map(|f| format!("Tracking {}", f.name)),
+        (_, Some(id)) => roster::resource(id).and_then(|r| roster::item(r.item)).map(|i| format!("Prospecting for {}", i.name)),
+        _ => None,
+    };
+    escape_html(&name.unwrap_or_default())
+}
+
+/// The control that chooses what a journey looks for.
+pub fn focus_field(out: &mut String, g: &Game, highest: u32, chosen: u32) {
+    let zone = world::zone(g);
+    let mut option = |value: u32, label: String| {
+        let _ = write!(out, r#"<option value="{}"{}>{}</option>"#, value, if value == chosen { " selected" } else { "" }, escape_html(&label));
+    };
+    option(0, "None".to_string());
+    for (family, lowest) in journeys::families(zone, |mob| world::beaten(g, mob)) {
+        if lowest == 0 || lowest > highest { continue; }
+        let from = if lowest > 1 { format!(" · from Tier {}", lowest) } else { String::new() };
+        option(family + 1, format!("Track {}{}", roster::family(family).map_or("", |f| f.name), from));
+    }
+    for id in journeys::resources(zone) {
+        let Some(r) = roster::resource(id) else { continue };
+        let level = field::level(g.field.skills[r.skill as usize].xp);
+        option(32 + id, format!("Prospect {} · {}{} {}", roster::item(r.item).map_or("", |i| i.name),
+            if level < r.level { "Gathering locked until " } else { "" }, skill(r.skill).1, r.level));
+    }
+}
+
+/// Say what a focus does, and why a family may be missing.
+pub fn focus_help(out: &mut String, g: &Game, highest: u32) {
+    let families = journeys::families(world::zone(g), |mob| world::beaten(g, mob));
+    out.push_str("<details><summary>Exploration Focus</summary>
+<p>Track: Reduce total yield to bias ambushes and sites toward one discovered mob family. Tracking never bypasses unlocked tiers, and non-family outcomes still remain.</p>
+<p>Prospect: Focus resource discoveries toward one resource. You find more gathering places and fewer sites. The higher your skill, the better it works.</p>");
+    if families.is_empty() {
+        out.push_str("<p>Discover a mob family in this zone before you can track it.</p>");
+    } else if families.iter().all(|f| f.1 == 0 || f.1 > highest) {
+        out.push_str("<p>No discovered families can be tracked with your unlocked tiers yet.</p>");
+    }
+    out.push_str("</details>");
+}
+
+pub fn exploring(out: &mut String, g: &Game, turns: u32, aim: u32) -> Outcome<()> {
+    let zone = world::zone(g);
+    let progress = world::progress(g, zone);
+    let (asked, focus) = journeys::split(aim);
+    let (own, tier) = travels::seek(g, zone, aim)?;
+    let sight = journeys::outlook(turns, focus);
+    let _ = write!(out, r#"<div class="estimate"><h3>Expected Results · {} turns · Tier {}{}{}</h3>
+<dl><div><dt>Ambushes</dt><dd>{}</dd></div><div><dt>Sites</dt><dd>{}</dd></div><div><dt>Resources</dt><dd>{}</dd></div><div><dt>Rare Find</dt><dd>{}%</dd></div></dl>"#,
+        amount(turns as u64), asked, if focus == 0 { "" } else { " · " }, focus_name(focus), expected(sight.ambushes, true),
+        expected(sight.sites, false), expected(sight.places, false), sight.cache);
+    if let Some(why) = paused(own, asked, tier) {
+        let _ = write!(out, "<p>{}</p>", why);
+    } else if asked < land::unlocked(zone, progress) {
+        out.push_str("<p>No exploration progress at this tier</p>");
+    }
+    if focus != own { let _ = write!(out, "<p>None of them live up to Tier {}, so this journey would not track them.</p>", asked); }
+    out.push_str("<p>These numbers leave out world events and the better chance of a Champion to find a cache.</p></div>");
+    Ok(())
+}
+
+pub fn gathering(out: &mut String, p: &Place, turns: u32, level: u32, marks: &Marks) {
+    let r = &p.resource;
+    let (unit, hint) = event_page::gathering(marks, r.item);
+    let h = journeys::harvest(turns, unit, p.left, r.base_yield, level, r.level, marks.harvest(r.item));
+    let bonus = level.saturating_sub(r.level);
+    let factor = if bonus == 0 { String::new() } else { format!(" x {}.{}", 1 + bonus / 10, bonus % 10) };
+    let _ = write!(out, r#"<div class="estimate"><h4>Estimated Yield · {} turns</h4><p><b>{}</b> · {} action{} x {} base{}{}</p>"#,
+        amount(turns as u64), h.quantity, h.actions, if h.actions == 1 { "" } else { "s" }, r.base_yield, factor, hint);
+    if h.exhausts { out.push_str("<p>WARNING: Will exhaust node completely</p>"); }
+    out.push_str("</div>");
+}
+
+/// The turns that the form for a rest starts with, and those it proposes.
+pub fn rest_turns(g: &Game, v: &View, now: u64) -> Outcome<(u32, [u64; 4])> {
+    let hp = camp::hp_info(&g.hero, now)?;
+    let (missing, available) = (hp.maximum.saturating_sub(hp.current), v.turns.min(95_042) as u32);
+    Ok((journeys::rest_start(missing, hp.per_turn.clone(), available) as u32,
+        [1, 2, 3, 4].map(|n| journeys::rest_turns(n, missing, hp.per_turn.clone(), available))))
+}
+
+pub fn resting(out: &mut String, g: &Game, pool: u32, turns: u32, now: u64) -> Outcome<()> {
+    let whole = |x: F| -> u32 { FloatCast::cast(x) };
+    let _ = write!(out, r#"<div class="estimate"><h3>Expected after {} turns</h3>"#, amount(turns as u64));
+    let pools = [("HP", camp::hp_info(&g.hero, now)?), ("Stamina", camp::stamina_info(&g.hero, now)?), ("Mana", camp::mana_info(&g.hero, now)?)];
+    for (i, (name, p)) in (0..).zip(pools) {
+        if pool != 0 && pool != i { continue; }
+        if p.current >= p.maximum {
+            out.push_str(match i { 0 => "<p>HP is full — resting will still restore stamina &amp; mana</p>", 1 => "<p>Stamina is full</p>", _ => "<p>Mana is full</p>" });
+            continue;
+        }
+        let r = journeys::relief(i != 0, p.maximum, p.current, p.per_turn, turns);
+        let _ = write!(out, "<p>{} Restored <b>+{}</b> · Result {} → {} · Turns Used {}</p>", name, whole(r.amount), p.current,
+            whole(r.result), r.turns);
+    }
+    out.push_str("</div>");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::boss_log::tests::hunter;
+    use crate::page::render;
+    use crate::state::{Action, Receipt};
+
+    const NOW: u64 = 1_700_000_000_000;
+
+    #[test]
+    fn an_estimate_answers_with_its_own_values_and_changes_nothing() {
+        let (mut g, at) = hunter("Hazel", NOW);
+        g.hero.turns = 1_000;
+        let ask = |draft| g.change(g.version, Action::Estimate(draft), at);
+        for (turns, aim, code) in [(99, 1, "INVALID_TURNS"), (2_501, 1, "INVALID_TURNS"), (100, 0, "INVALID_TIER"), (100, 5, "INVALID_TIER"),
+            (100, 1 + 256, "INVALID_TRACKING_FAMILY"), (100, 1 + 256 * 32, "INVALID_PROSPECTING_RESOURCE")] {
+            assert_eq!(ask(Draft::Explore(turns, aim)).err(), Some(code));
+        }
+        // More turns than there are is a question like any other.
+        let (same, receipt) = ask(Draft::Explore(2_000, journeys::aim(1, 32 + 3))).unwrap();
+        assert_eq!((same.version, same.hero.turns), (g.version, 1_000));
+        let html = render(&same, "/explore", at, Some(receipt)).unwrap();
+        assert!(html.contains("Expected Results · 2,000 turns · Tier 1 · Prospecting for Tin Ore"));
+        for text in ["<dt>Ambushes</dt><dd>~10<", "<dt>Sites</dt><dd>~1<", "<dt>Resources</dt><dd>~3<", "<dt>Rare Find</dt><dd>33%<",
+            r#"<option value="35" selected>"#, r#"value="2000" required"#] { assert!(html.contains(text), "{text}"); }
+        let plain = render(&g, "/explore", at, None).unwrap();
+        for text in [r#"<option value="0" selected>None<"#, "<dt>Ambushes</dt><dd>~", "Prospect Maple Log · Gathering locked until Woodcutting 5"] {
+            assert!(plain.contains(text), "{text}");
+        }
+        assert!(plain.contains("Discover a mob family in this zone before you can track it.") && !plain.contains(">Track "));
+        g.world.as_mut().unwrap().pos.zone = atlas::MILLBROOK;
+        assert_eq!(g.change(g.version, Action::Estimate(Draft::Explore(100, 1)), at).err(), Some("WRONG_ZONE"));
+    }
+
+    #[test]
+    fn a_rest_starts_with_the_turns_that_restore_all_health() {
+        let (mut g, at) = hunter("Hazel", NOW);
+        g.hero.turns = 1_000;
+        g.hero.hp = 25;
+        g.hero.hp_at = at;
+        let hp = camp::hp_info(&g.hero, at).unwrap();
+        let html = render(&g, "/rest", at, None).unwrap();
+        let v = camp::view(&g.hero, at).unwrap();
+        let (start, offers) = rest_turns(&g, &v, at).unwrap();
+        assert!(start % 10 == 0 && offers[3] == start as u64 && offers[0] < offers[3]);
+        assert!(html.contains(&format!(r#"min="1" max="95042" value="{}" required"#, start)));
+        assert!(html.contains(&format!("HP Restored <b>+{}</b> · Result 25 → {}", hp.maximum - 25, hp.maximum)));
+        let draft = Draft::Rest(1, 3);
+        let Ok((same, receipt)) = g.change(g.version, Action::Estimate(draft), at) else { panic!() };
+        assert!(matches!(receipt, Receipt::Estimate(Draft::Rest(1, 3))) && same.version == g.version);
+        let html = render(&same, "/rest", at, Some(receipt)).unwrap();
+        assert!(html.contains(r#"<option value="1" selected>Stamina only<"#) && html.contains(r#"value="3" required"#));
+        assert!(!html.contains("HP Restored") && html.contains("Stamina is full"));
+    }
+}

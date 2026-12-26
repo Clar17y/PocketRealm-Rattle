@@ -66,6 +66,8 @@ pub struct Party {
     pub hp: u32,
     /// What enemies on this trip get from world events. Nothing on the road.
     pub marks: Marks,
+    /// What an exploration looks for. Nothing on the road.
+    pub focus: u32,
     stamina: MaybeNan<f64>,
     mana: MaybeNan<f64>,
     level: u32,
@@ -90,7 +92,7 @@ impl Party {
                 stock:remaining, slots:active.slots.clone(), fights:Vec::new(),
             });
         }
-        Ok(Self { hp:v.hp, marks:CALM, stamina:FloatCast::cast(v.stamina), mana:FloatCast::cast(v.mana),
+        Ok(Self { hp:v.hp, marks:CALM, focus:0, stamina:FloatCast::cast(v.stamina), mana:FloatCast::cast(v.mana),
             level:g.hero.melee, record, remaining, awards:cargo::Awards::new(g, now) })
     }
 

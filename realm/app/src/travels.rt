@@ -1,0 +1,349 @@
+//! Longer journeys. A form for a distant zone takes one hop after another, each
+//! a revision of its own as if the player had sent it alone, and writes them
+//! together. The record holds the hops before the last one and what the latest
+//! exploration looked for. With neither there is no record.
+use crate::state::{Action, BAD_SAVE, Game, Outcome, Receipt, as_u32, word};
+use crate::world::{self, Event, Trip};
+use crate::{estimates, patrol, world_store};
+use std::fmt::Write;
+use std::str::Split;
+
+/// A completed hop. The player won every fight on it.
+#[derive(Clone)]
+pub struct Hop {
+    pub from: u32,
+    pub spent: u32,
+    pub start_hp: u32,
+    pub skill_xp: u32,
+    pub character_xp: u32,
+    pub events: Vec<Event>,
+    pub drops: Vec<(u32, u32)>,
+}
+
+impl Hop {
+    pub fn end_hp(&self) -> u32 {
+        match self.events.last() { Some(&Event::Combat(_, _, _, _, _, _, hp)) => hp, _ => self.start_hp }
+    }
+
+    /// The hop as a trip of its own. The rest comes from the last one.
+    pub fn trip(&self, to: u32, last: &Trip, progress: u32) -> Trip {
+        Trip {
+            from:self.from, to, end:to, offered:self.spent, spent:self.spent, before:progress, after:progress, revealed:0,
+            skill_xp:self.skill_xp, character_xp:self.character_xp, lost:0, start_hp:self.start_hp, end_hp:self.end_hp(),
+            events:self.events.clone(), drops:self.drops.clone(), ..last.clone()
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Travels {
+    /// The chosen tier and the focus of the latest exploration, see
+    /// `journeys::aim`. Zero if it looked for nothing.
+    pub aim: u32,
+    pub hops: Vec<Hop>,
+}
+
+impl Travels {
+    pub fn new() -> Self { Self { aim:0, hops:Vec::new() } }
+
+    pub fn used(&self) -> bool { self.aim != 0 || !self.hops.is_empty() }
+
+    /// Every hop was a revision. The last one counts elsewhere.
+    pub fn changes(&self) -> u64 { self.hops.len() as u64 }
+
+    pub fn encode(&self, text: &mut String) {
+        if !self.used() { return; }
+        let _ = write!(text, "PR53 {} {}", self.aim, self.hops.len());
+        for h in &self.hops {
+            let _ = write!(text, " {} {} {} {} {} {}", h.from, h.spent, h.start_hp, h.skill_xp, h.character_xp, h.drops.len());
+            for (key, n) in &h.drops { let _ = write!(text, " {} {}", key, n); }
+            let _ = write!(text, " {}", h.events.len());
+            for event in &h.events {
+                if let Event::Combat(turn, mob, prefix, elite, _, rounds, hp) = *event {
+                    let _ = write!(text, " {} {} {} {} {} {}", turn, mob, prefix, elite, rounds, hp);
+                }
+            }
+        }
+        text.push(' ');
+    }
+
+    pub fn decode(fields: &mut Split<'_, char>) -> Outcome<Self> {
+        let mut n = || as_u32(word(fields.next())?);
+        let (aim, count) = (n()?, n()?);
+        if aim == 0 && count == 0 { return Err(BAD_SAVE); }
+        // Every push consumes words of the bounded file.
+        let mut hops = Vec::new();
+        for _ in 0..count {
+            let mut hop = Hop { from:n()?, spent:n()?, start_hp:n()?, skill_xp:n()?, character_xp:n()?,
+                events:Vec::new(), drops:Vec::new() };
+            for _ in 0..n()? { hop.drops.push((n()?, n()?)); }
+            for _ in 0..n()? { hop.events.push(Event::Combat(n()?, n()?, n()?, n()?, 1, n()?, n()?)); }
+            hops.push(hop);
+        }
+        Ok(Self { aim, hops })
+    }
+}
+
+/// The zone, the progress before and the tier of the latest exploration.
+fn latest(g: &Game) -> Option<(u32, u32, u32)> {
+    if let Some(t) = g.world.as_ref().filter(|w| w.recent & 1 != 0).and_then(|w| w.journey.as_ref()) {
+        return Some((t.from, t.before, t.tier));
+    }
+    g.journey.as_ref().filter(|j| j.last.at != 0).map(|j| (atlas::FOREST_EDGE, j.last.before, j.last.tier))
+}
+
+/// What the latest exploration looked for, if it was in this zone. Victories
+/// and progress only grow, so it is still possible.
+pub fn remembered(g: &Game) -> u32 {
+    if latest(g).is_some_and(|t| t.0 == world::zone(g)) { journeys::split(g.travels.aim).1 } else { 0 }
+}
+
+/// Whether the latest exploration went to a lower tier for the tracked family.
+pub fn lowered(g: &Game) -> bool {
+    let (asked, focus) = journeys::split(g.travels.aim);
+    focus != 0 && latest(g).is_some_and(|t| t.2 < asked)
+}
+
+/// The sentence about it in its report.
+pub fn sought(g: &Game) -> String {
+    let (asked, focus) = journeys::split(g.travels.aim);
+    let Some((_, _, own)) = latest(g).filter(|_| focus != 0) else { return String::new() };
+    format!("<p>{}{}</p>", estimates::focus_name(focus), estimates::paused(focus, asked, own).map_or(String::new(), |why| format!("<br>{}", why)))
+}
+
+/// The focus that takes effect and the tier of a journey, from the tier and
+/// the focus that the player chose.
+pub fn seek(g: &Game, zone: u32, aim: u32) -> Outcome<(u32, u32)> {
+    let (tier, focus) = journeys::split(aim);
+    if tier == 0 || tier > land::unlocked(zone, world::progress(g, zone)) { return Err("INVALID_TIER"); }
+    journeys::choose(focus, zone, tier, |mob| world::beaten(g, mob))
+}
+
+/// The level that decides how well a prospected resource is found.
+pub fn skill(f: &field::Field, focus: u32) -> u32 {
+    let row = journeys::resource(focus).and_then(roster::resource);
+    row.and_then(|r| f.skills.get(r.skill as usize)).map_or(1, |s| field::level(s.xp))
+}
+
+pub fn validate(g: &Game) -> Outcome<()> {
+    let t = &g.travels;
+    if t.aim != 0 {
+        let (tier, focus) = journeys::split(t.aim);
+        let (zone, before, own) = latest(g).ok_or(BAD_SAVE)?;
+        // Victories are never forgotten, so the choice is still possible.
+        if focus == 0 || tier == 0 || tier > land::unlocked(zone, before)
+            || journeys::choose(focus, zone, tier, |mob| world::beaten(g, mob)) != Ok((focus, own)) { return Err(BAD_SAVE); }
+    }
+    let Some(first) = t.hops.first() else { return Ok(()) };
+    let w = g.world.as_ref().ok_or(BAD_SAVE)?;
+    let last = w.trip.as_ref().ok_or(BAD_SAVE)?;
+    let way = journeys::way(first.from, last.to);
+    // Only the last hop can discover something, and only the first can be a free return.
+    let known = w.pos.known & !last.revealed;
+    if way.len() != t.hops.len() + 1 || last.offered == 0 || !atlas::known(known, first.from)
+        || way.iter().any(|&zone| !atlas::known(known, zone)) { return Err(BAD_SAVE); }
+    // The last report has a template log exactly if the whole way used templates.
+    let custom = g.patrol.rows[patrol::TRAVEL].is_some();
+    let next = t.hops.iter().skip(1).map(|h| (h.from, h.start_hp)).chain([(last.from, last.start_hp)]);
+    for (i, ((h, &to), (from, health))) in t.hops.iter().zip(&way).zip(next).enumerate() {
+        let fare = atlas::cost(if atlas::town(h.from) { to } else { h.from });
+        let wrong = |&(key, n): &(u32, u32)| n == 0 || h.drops.iter().filter(|d| d.0 == key).count() != 1;
+        // Broken gear can lower the health between two hops.
+        if from != to || !(h.spent == fare || (i == 0 && h.spent == 0)) || h.start_hp == 0
+            || (atlas::town(h.from) && !h.events.is_empty()) || h.drops.iter().any(wrong) || health > h.end_hp() { return Err(BAD_SAVE); }
+        world_store::course(&h.trip(to, last, world::progress(g, h.from)), true, custom)?;
+    }
+    Ok(())
+}
+
+fn completed(g: &Game, from: u32, receipt: &Receipt, now: u64) -> Outcome<Hop> {
+    // The path between Millbrook and Forest Edge has a report only for those who have been farther.
+    if let Receipt::Travel(spent) = *receipt {
+        return Ok(Hop { from, spent, start_hp:g.view(now)?.hp, skill_xp:0, character_xp:0, events:Vec::new(), drops:Vec::new() });
+    }
+    let t = g.world.as_ref().and_then(|w| w.trip.as_ref()).ok_or("INVALID_STATE")?;
+    Ok(Hop { from, spent:t.spent, start_hp:t.start_hp, skill_xp:t.skill_xp, character_xp:t.character_xp,
+        events:t.events.clone(), drops:t.drops.clone() })
+}
+
+/// Travel to a discovered zone. The first hop answers for the whole form. If a
+/// later one is refused, the way ends there and keeps what it has done.
+pub fn go(g: &Game, submitted: u32, destination: u32, now: u64) -> Outcome<(Game, Receipt)> {
+    let start = world::position(g);
+    let way = if atlas::known(start.known, destination) { journeys::way(start.zone, destination) } else { Vec::new() };
+    if way.len() < 2 { return g.change(submitted, Action::Travel(destination), now); }
+    let mut game = g.clone();
+    let mut version = submitted;
+    let mut hops = Vec::new();
+    let mut refused = None;
+    for &stop in &way {
+        let from = world::zone(&game);
+        let (next, receipt) = match game.change(version, Action::Travel(stop), now) {
+            Ok(done) => done,
+            Err(code) if hops.is_empty() || matches!(code, "INVALID_STATE" | "INVALID_SAVE" | "CLOCK_RANGE") => return Err(code),
+            Err(code) => { refused = Some(code); break; }
+        };
+        hops.push(completed(&next, from, &receipt, now)?);
+        game = next;
+        version = game.version;
+        if world::zone(&game) != stop || game.hero.recovery != 0 { break; }
+    }
+    // The world record reports the last hop.
+    hops.pop();
+    game.travels.hops = hops;
+    fit(&mut game, now);
+    Ok((game, Receipt::Way(destination, refused)))
+}
+
+/// Make room in a save that has become too long. First goes what time has
+/// emptied, then the report of earlier hops. Nobody can still use either.
+pub fn fit(g: &mut Game, now: u64) {
+    let long = |g: &Game| g.encode().len() > localsave::MAX_PAYLOAD_LEN;
+    if !long(g) { return; }
+    world::clear(g, now);
+    if long(g) { g.travels.hops.clear(); }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::boss_log::tests::{act, hunter};
+
+    const NOW: u64 = 1_700_000_000_000;
+
+    fn reopened(g: &Game, at: u64) {
+        let raw = g.encode();
+        assert_eq!(Game::decode(&raw, at).unwrap().encode(), raw);
+    }
+
+    #[test]
+    fn a_way_is_the_same_as_its_hops_one_by_one() {
+        let (start, at) = hunter("Hazel", NOW);
+        assert_eq!(journeys::way(2, 0), [1, 0]);
+        let (mut arrived, mut stopped, mut fallen, mut fights) = (0, 0, 0, 0);
+        for seed in 0..120 {
+            let mut g = start.clone();
+            g.field.seed = seed;
+            let (way, receipt) = go(&g, g.version, 0, at).unwrap();
+            reopened(&way, at);
+            assert!(matches!(receipt, Receipt::Way(0, None)));
+            let one = act(&g, Action::Travel(1), at);
+            let (mut last, hops) = if world::zone(&one) == 1 && one.hero.recovery == 0 { (act(&one, Action::Travel(0), at), 1) } else { (one, 0) };
+            assert_eq!((way.travels.hops.len(), way.version), (hops, g.version + 1 + hops as u32));
+            last.travels.hops = way.travels.hops.clone();
+            assert_eq!(way.encode(), last.encode());
+            fights += way.travels.hops.iter().map(|h| h.events.len()).sum::<usize>();
+            if way.hero.recovery != 0 { fallen += 1 } else if world::zone(&way) == 0 { arrived += 1 } else { stopped += 1 }
+        }
+        assert!(arrived > 0 && stopped + fallen > 0 && fights > 0, "{arrived} {stopped} {fallen} {fights}");
+    }
+
+    // Seeds whose first hop succeeds, so that a second one can be refused.
+    fn walkers() -> (Vec<Game>, u64) {
+        let (start, at) = hunter("Hazel", NOW);
+        let ready = (0..60).filter_map(|seed| {
+            let mut g = start.clone();
+            g.field.seed = seed;
+            let one = g.change(g.version, Action::Travel(1), at).unwrap().0;
+            (world::zone(&one) == 1 && one.hero.recovery == 0).then_some(g)
+        }).collect();
+        (ready, at)
+    }
+
+    #[test]
+    fn a_refusal_changes_nothing_or_ends_the_way() {
+        let (ready, at) = walkers();
+        let g = &ready[0];
+        assert_eq!(go(g, g.version - 1, 0, at).err(), Some("STALE_FORM"));
+        assert_eq!(go(g, g.version, 9, at).err(), Some("ZONE_NOT_DISCOVERED"));
+        assert_eq!(go(g, g.version, 99, at).err(), Some("ZONE_NOT_DISCOVERED"));
+        assert_eq!(go(g, g.version, 2, at).err(), Some("ALREADY_IN_ZONE"));
+        let mut poor = g.clone();
+        poor.hero.turns = 0;
+        assert_eq!(go(&poor, poor.version, 0, at).err(), Some("INSUFFICIENT_TURNS"));
+        // Exactly the first fare, and one turn less than the second one.
+        for (more, stop) in [(0, 1), (49, 1), (50, 0)] {
+            let mut g = g.clone();
+            g.hero.turns = atlas::cost(2) as u64 + more;
+            let (next, receipt) = go(&g, g.version, 0, at).unwrap();
+            reopened(&next, at);
+            let Receipt::Way(0, refused) = receipt else { panic!() };
+            if stop == 1 {
+                assert_eq!((world::zone(&next), refused, next.hero.turns), (1, Some("INSUFFICIENT_TURNS"), more));
+                assert!(next.travels.hops.is_empty() && next.version == g.version + 1);
+            } else {
+                assert!(refused.is_none() && next.travels.hops.len() == 1);
+            }
+        }
+    }
+
+    #[test]
+    fn a_changed_record_of_a_way_is_refused() {
+        let (ready, at) = walkers();
+        let ways: Vec<Game> = ready.iter().map(|g| go(g, g.version, 0, at).unwrap().0).filter(|g| !g.travels.hops.is_empty()).collect();
+        let g = ways.iter().find(|g| !g.travels.hops[0].events.is_empty() && !g.travels.hops[0].drops.is_empty()).unwrap();
+        let raw = String::from_utf8(g.encode()).unwrap();
+        assert!(raw.starts_with("PR53 0 1 2 150 "));
+        let edits: [fn(&mut Hop); 12] = [
+            |h| h.from = 3, |h| h.from = 1, |h| h.spent += 1, |h| h.spent = 0, |h| h.start_hp = 0, |h| h.start_hp = 1,
+            |h| h.skill_xp += 1000, |h| h.character_xp += 1, |h| h.drops[0].1 = 0, |h| h.drops[0].1 += 1000,
+            |h| { let d = h.drops[0]; h.drops.push(d) }, |h| h.events.clear(),
+        ];
+        // A free return is a possible first hop, but it has no fights.
+        for (i, edit) in edits.into_iter().enumerate() {
+            let mut g = g.clone();
+            edit(&mut g.travels.hops[0]);
+            assert!(Game::decode(&g.encode(), at).is_err(), "edit {i}");
+        }
+        for wrong in ["PR53 0 0 ", "PR53 1 0 ", "PR53 0 2 "] {
+            assert!(Game::decode(raw.replacen("PR53 0 1 ", wrong, 1).as_bytes(), at).is_err());
+        }
+        assert!(Game::decode(format!("PR53 0 0 {}", &raw[raw.find(" PR").unwrap() + 1..]).as_bytes(), at).is_err());
+        // The next trip starts a new report.
+        let mut later = g.clone();
+        later.hero.turns = 1000;
+        assert!(act(&later, Action::Travel(1), at).travels.hops.is_empty());
+    }
+
+    #[test]
+    fn a_journey_remembers_what_it_looked_for() {
+        let (mut g, at) = hunter("Hazel", NOW);
+        let old = g.encode();
+        assert!(!String::from_utf8(old).unwrap().contains("PR53"));
+        let (first, end) = roster::mob_range(2);
+        let explore = |g: &Game, focus: u32| g.change(g.version, Action::Explore(100, journeys::aim(1, focus)), at);
+        for mob in first..end {
+            assert_eq!(explore(&g, roster::mob(mob).unwrap().family + 1).err(), Some("INVALID_TRACKING_FAMILY"));
+        }
+        for wrong in [31, 32, 34, 38, 57, 255] { assert_eq!(explore(&g, wrong).err(), Some("INVALID_PROSPECTING_RESOURCE")); }
+        assert_eq!(g.change(g.version, Action::Explore(100, journeys::aim(255, 35)), at).err(), Some("INVALID_TIER"));
+        while !world::beaten(&g, first) {
+            g.hero.turns = 60_000;
+            g.hero.recovery = 0;
+            g.hero.hp = 125;
+            g = act(&g, Action::Fight(first), at);
+        }
+        g.hero.turns = 60_000;
+        let family = roster::mob(first).unwrap().family;
+        for focus in [family + 1, 35, 36, 37] {
+            let mut rested = g.clone();
+            rested.hero.recovery = 0;
+            rested.hero.hp = 125;
+            let next = act(&rested, Action::Explore(100, journeys::aim(1, focus)), at);
+            assert_eq!((next.travels.aim, remembered(&next)), (1 + 256 * focus, focus));
+            assert!(next.encode().starts_with(b"PR53 ") && !sought(&next).is_empty() && !lowered(&next));
+            let mut wrong = next.clone();
+            for aim in [focus, 2 + 256 * focus, 1 + 256 * 38, 1 + 256 * 2, 256 * focus] {
+                wrong.travels.aim = aim;
+                assert!(Game::decode(&wrong.encode(), at).is_err(), "aim {aim}");
+            }
+            let mut again = next.clone();
+            again.hero.recovery = 0;
+            again.hero.hp = 125;
+            again.hero.turns = 60_000;
+            if world::zone(&again) == 2 {
+                assert!(!String::from_utf8(act(&again, Action::Explore(100, 1), at).encode()).unwrap().contains("PR53"));
+            }
+        }
+    }
+}

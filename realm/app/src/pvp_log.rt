@@ -109,7 +109,7 @@ pub fn defend(g: &Game, mark: u32, share: Share, now: u64) -> Outcome<Game> {
     }
     honors::settle(g, &mut next, &receipt, now)?;
     // Whoever saves the result refuses it if it is still too long.
-    if next.encode().len() > localsave::MAX_PAYLOAD_LEN { world::clear(&mut next, now); }
+    crate::travels::fit(&mut next, now);
     Ok(next)
 }
 

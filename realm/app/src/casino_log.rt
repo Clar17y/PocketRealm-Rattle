@@ -278,11 +278,8 @@ pub fn paid(g: &Game, now: u64) -> Option<Game> {
 /// still does not fit, it waits.
 pub fn settled(g: &Game, now: u64) -> Option<(Game, Vec<u8>)> {
     let mut next = paid(g, now)?;
-    let mut bytes = next.encode();
-    if bytes.len() > localsave::MAX_PAYLOAD_LEN {
-        crate::world::clear(&mut next, now);
-        bytes = next.encode();
-    }
+    crate::travels::fit(&mut next, now);
+    let bytes = next.encode();
     if bytes.len() > localsave::MAX_PAYLOAD_LEN { None } else { Some((next, bytes)) }
 }
 

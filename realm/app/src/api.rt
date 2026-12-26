@@ -1,4 +1,5 @@
 //! Read endpoints for the local player and typed browser form submission.
+use crate::estimates::Draft;
 use crate::state::{Action, Game, Outcome, number};
 
 fn year_days(year: u64) -> u64 {
@@ -83,6 +84,15 @@ fn fields(text: &str, required: &[&str]) -> Outcome<Vec<u32>> {
     let mut filled = Vec::new();
     for v in values { filled.push(v.ok_or("INVALID_FORM")?); }
     Ok(filled)
+}
+
+// The focus is optional, so older forms keep their meaning. No zone has a tier
+// or a focus above 254, and a refusal still comes after the check of the form.
+fn exploration(text: &str) -> Outcome<(u32, u32, u32)> {
+    let names = ["rev", "turns", "tier", "focus"];
+    let focused = text.split('&').any(|field| field.starts_with("focus="));
+    let a = fields(text, &names[..if focused { 4 } else { 3 }])?;
+    Ok((a[0], a[1], journeys::aim(a[2].min(255), a.get(3).copied().unwrap_or(0).min(255))))
 }
 
 // Only the item/pick field can repeat. Its order is the requested priority.
@@ -181,10 +191,18 @@ pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
             let a = fields(text, &["rev", "attribute", "points"])?;
             Ok((a[0], Action::Allocate(a[1], a[2])))
         }
-        "/play/rest" => {
+        "/play/rest" | "/play/estimate-rest" => {
             let a = fields(text, &["rev", "pool", "turns"])?;
             if a[1] > 2 || a[2] == 0 || a[2] > 95_042 { return Err("INVALID_TURNS"); }
-            Ok((a[0], Action::Rest(a[1], a[2])))
+            Ok((a[0], if path == "/play/rest" { Action::Rest(a[1], a[2]) } else { Action::Estimate(Draft::Rest(a[1], a[2])) }))
+        }
+        "/play/estimate-explore" => {
+            let (rev, turns, aim) = exploration(text)?;
+            Ok((rev, Action::Estimate(Draft::Explore(turns, aim))))
+        }
+        "/play/estimate-gather" | "/play/estimate-gather-world" => {
+            let a = fields(text, &["rev", "node", "turns"])?;
+            Ok((a[0], Action::Estimate(Draft::Gather(path == "/play/estimate-gather", a[1], a[2]))))
         }
         "/play/recover" => {
             let a = fields(text, &["rev"])?;
@@ -279,8 +297,8 @@ pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
             Ok((a[0], action))
         }
         "/play/explore" => {
-            let a = fields(text, &["rev", "turns", "tier"])?;
-            Ok((a[0], Action::Explore(a[1], a[2])))
+            let (rev, turns, aim) = exploration(text)?;
+            Ok((rev, Action::Explore(turns, aim)))
         }
         "/play/fight" => {
             let a = fields(text, &["rev", "mob"])?;
