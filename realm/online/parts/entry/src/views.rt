@@ -1,0 +1,58 @@
+use super::*;
+
+pub(super) fn value(row: &Row, column: usize) -> Work<Json> {
+    json::read(text(row, column)?.as_bytes()).ok_or(Fault::BadRow)
+}
+
+const CHARACTERS: &str = "SELECT json_build_object('id', p.id, 'username', p.username, 'characterLevel', p.character_level, \
+    'seasonId', p.season_id, 'seasonName', s.name, 'seasonStatus', s.status, \
+    'seasonEndsAt', to_char(s.ends_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'))::text \
+    FROM players p LEFT JOIN seasons s ON s.id = p.season_id WHERE p.account_id = $1 AND NOT p.is_bot \
+    ORDER BY p.season_id, p.created_at";
+
+const ARCHIVES: &str = "SELECT json_build_object('id', a.id, 'username', a.username, 'characterLevel', a.character_level, \
+    'characterXp', a.character_xp, 'attributes', a.attributes, 'skills', a.skills, 'stats', a.stats, \
+    'combatTemplates', a.combat_templates, 'leaderboardRanks', a.leaderboard_ranks, 'rewardsEarned', a.rewards_earned, \
+    'mergeLog', a.merge_log, 'createdAt', to_char(a.created_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
+    'season', json_build_object('id', s.id, 'name', s.name, 'startsAt', to_char(s.starts_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
+    'endsAt', to_char(s.ends_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')))::text \
+    FROM season_archives a JOIN seasons s ON s.id = a.season_id WHERE a.account_id = $1 ORDER BY a.created_at DESC";
+
+const PREMIUM: &str = "SELECT json_build_object('id', p.id, 'isPremium', a.is_premium, \
+    'premiumExpiresAt', to_char(a.premium_expires_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'))::text \
+    FROM players p JOIN accounts a ON a.id = p.account_id WHERE p.id = $1";
+
+impl Request {
+    pub(super) fn view(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        if self.path == "/api/v1/premium/status" {
+            let rows = tx.ask(PREMIUM, &[&self.player()?])?;
+            let Some(row) = rows.get(0) else { return Ok(self.error(refusal(404, "NOT_FOUND", "Player not found"))) };
+            return Ok(json(200, &object! { "premium": value(row, 0)? }));
+        }
+        let characters = self.path == "/api/v1/auth/characters";
+        let rows = tx.ask(if characters { CHARACTERS } else { ARCHIVES }, &[&self.account])?;
+        let mut items = Vec::new();
+        for row in &rows { items.push(value(row, 0)?); }
+        let body = if characters { object! { "characters": items, "activePlayerId": self.player()? } }
+            else { object! { "archives": items } };
+        Ok(json(200, &body))
+    }
+
+    pub(super) fn bootstrap(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let id = self.player()?;
+        if tx.ask("SELECT id FROM players WHERE id = $1", &[&id])?.is_empty() {
+            return Ok(self.error(refusal(404, "NOT_FOUND", "Player not found")));
+        }
+        starter::slots(tx, id)?;
+        let now = tx.now;
+        tx.ask("INSERT INTO skill_point_allocations(id, player_id, created_at, updated_at) \
+            SELECT gen_random_uuid()::text, $1, stamp, stamp FROM \
+            (SELECT TIMESTAMP 'epoch' + $2::bigint * INTERVAL '1 ms' AS stamp) t ON CONFLICT(player_id) DO NOTHING", &[&id, &now])?;
+        if tx.ask("SELECT 1 FROM zones LIMIT 1", &[])?.is_empty() {
+            let mut error = self.error(refusal(500, "NO_ZONES_CONFIGURED", "No zones configured. Run database seed."));
+            error.save_refusal = true;
+            return Ok(error);
+        }
+        Err(Fault::BadRow)
+    }
+}

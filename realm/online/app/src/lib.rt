@@ -5,6 +5,7 @@
 mod entry;
 mod messages;
 mod chat;
+mod passwords;
 #[cfg(test)]
 mod tests;
 
@@ -35,7 +36,10 @@ fn schema(source: &Source, fixture: bool) -> Result<(), &'static str> {
         base.ask("CREATE SCHEMA IF NOT EXISTS rattle", &[]).map_err(|_| receipts)?;
         base.ask("CREATE TABLE IF NOT EXISTS rattle.receipts (action uuid PRIMARY KEY DEFAULT gen_random_uuid(), \
             made timestamptz NOT NULL DEFAULT now())", &[]).map_err(|_| receipts)?;
+        base.ask("CREATE TABLE IF NOT EXISTS rattle.attempts (subject text PRIMARY KEY, until_ms bigint NOT NULL,             tries integer NOT NULL)", &[]).map_err(|_| "Cannot prepare login counters.")?;
     }
+    base.ask("SELECT subject, until_ms, tries FROM rattle.attempts LIMIT 0", &[])
+        .map_err(|_| "Check rattle.attempts. Apply trial/receipts.sql.")?;
     base.ask("EXPLAIN INSERT INTO rattle.receipts(action) VALUES (gen_random_uuid()) \
         ON CONFLICT(action) DO NOTHING RETURNING action, made", &[]).map_err(|_| receipts)?;
     let differences = rows::check(&mut base).map_err(|_| "Cannot check the game tables.")?;
@@ -85,6 +89,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
     };
     let _timer = if only.is_none() { Some(board.periodic(clock.clone(), |_board, _now| {})) } else { None };
     let (resume, ready) = mpsc::channel::<(Ticket, Instant, Admission, u16)>();
+    let mut passwords = passwords::Pool::new(&source, &bell);
     let mut swept = Instant::now();
     let mut end: Option<Instant> = None;
     loop {
@@ -93,7 +98,9 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
         loop {
             messages.drain(&mut live, &mut door, &mut requests, &board, &publish, &clock);
             // A season read resumes at the next guard on this thread. Workers never wait for workers.
-            let (ticket, since, id, route) = if let Ok((ticket, since, admission, status)) = ready.try_recv() {
+            let (ticket, since, id, route) = if let Some(item) = passwords.next() {
+                item
+            } else if let Ok((ticket, since, admission, status)) = ready.try_recv() {
                 (ticket, since, admission.id.clone(), game.resume(admission, status, clock(), &mut door, ticket))
             } else if let Some((ticket, request)) = requests.pop_front() {
                 if request.path == "/socket.io/" {
@@ -114,6 +121,10 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
             let answer = match route {
                 Dispatch::Limited(answer) => answer,
                 Dispatch::Say(done) => answer(done, id, None),
+                Dispatch::Password(request) => {
+                    if passwords.submit(ticket, since, own, request) { continue; }
+                    busy(id)
+                }
                 Dispatch::Do(act) => {
                     let publish = publish.clone();
                     if board.put_since(since, act, move |result| tell(&bell, ticket, result, own, &publish)).is_ok() { continue; }

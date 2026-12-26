@@ -1,15 +1,197 @@
 #![dialect(Rust)]
 
-//! Accounts, tokens and the first page: signing up and in, seasons to join, bootstrap.
+//! One checked request. Passwords go through prepare on a separate thread before board admission.
 
+mod identity;
+mod links;
+mod starter;
+mod views;
+
+
+use api::{Input, Refusal, refusal};
 use api::routes::Route;
-use api::{Input, Refusal};
+use json::{Json, object};
 use jwt::Claims;
-use onlineworks::Act;
+use onlinebase::{Row, Source};
+use onlineparts::{encode, json, refused};
+use onlineworks::{Act, Done, Fault, Live, Mode, Target, Tx, Work};
+use rows::{Record, accounts::Account};
 
-/// The action behind a checked request, or None if the address belongs to another part.
-pub fn route(_route: &Route, _input: &Input, _claims: Option<&Claims>, _id: &str, _seed: u32)
-    -> Result<Option<Box<dyn Act + Send>>, Refusal>
+pub struct Request {
+    path: &'static str,
+    input: Input,
+    id: String,
+    seed: u32,
+    key: Vec<u8>,
+    account: String,
+    players: Vec<String>,
+    previous: Option<String>,
+    valid: bool,
+    replacement: Option<String>,
+}
+
+pub fn handles(route: &Route) -> bool {
+    route.path.starts_with("/api/v1/auth/") || matches!(route.path, "/api/v1/game/bootstrap" | "/api/v1/premium/status")
+}
+
+pub fn route(route: &Route, input: Input, claims: Option<Claims>, id: String, seed: u32, key: &[u8], now: u64)
+    -> Result<Request, Refusal>
 {
-    Ok(None)
+    let actor = match &input {
+        Input::Refresh { refresh_token } => Some(jwt::check(refresh_token.as_bytes(), now / 1000, key).ok_or_else(internal)?),
+        Input::Logout { refresh_token } => refresh_token.as_ref().and_then(|s| jwt::check(s.as_bytes(), now / 1000, key)),
+        Input::Register { .. } | Input::Email { .. } | Input::ResetPassword { .. } | Input::Token { .. } => None,
+        _ if route.path == "/api/v1/auth/login" => None,
+        _ => claims,
+    };
+    let mut account = String::new();
+    let mut players = Vec::new();
+    if let Some(actor) = actor { account = actor.account; players.push(actor.player); }
+    if let Input::SwitchPlayer { player_id } = &input { players.push(player_id.clone()); }
+    Ok(Request { path: route.path, input, id, seed, key: key.to_vec(), account, players,
+        previous: None, valid: false, replacement: None })
+}
+
+fn internal() -> Refusal { refusal(500, "INTERNAL_ERROR", "Internal server error") }
+fn invalid() -> Refusal { refusal(401, "INVALID_CREDENTIALS", "Invalid credentials") }
+fn missing() -> Refusal { refusal(404, "NOT_FOUND", "Account not found") }
+fn duplicate() -> Refusal { refusal(409, "USER_EXISTS", "Username or email already taken") }
+fn bad_reset() -> Refusal { refusal(400, "INVALID_TOKEN", "Invalid or expired reset token") }
+fn digest(value: &str) -> String { jwt::hex(&digest::sha256(value.as_bytes())) }
+fn text(row: &Row, i: usize) -> Work<String> {
+    row.get_text(i).ok().flatten().map(String::from).ok_or(Fault::BadRow)
+}
+fn time(now: u64) -> Work<i64> { i64::try_from(now).map_err(|_| Fault::BadRow) }
+fn revoke(id: &str, reason: &str) -> Live {
+    Live { to: Target::Revoke(id.to_string()), event: "session:revoked".to_string(), json: encode(&object! { "reason": reason }) }
+}
+
+impl Request {
+    pub fn password(&self) -> bool {
+        matches!(self.input, Input::Credentials { .. } | Input::Register { .. } | Input::ResetPassword { .. } | Input::ChangePassword { .. })
+    }
+
+    // No transaction. Drop even the connection before calling bcrypt. Only the stored hash and
+    // comparison result cross into the write, which checks the locked account again.
+    pub fn prepare(mut self, source: &Source) -> Result<Self, Refusal> {
+        let login = self.path == "/api/v1/auth/login";
+        let mut db = source.connect().map_err(|_| internal())?;
+        let mut current = None;
+        let mut change = None;
+        match &mut self.input {
+            Input::Register { email, username, password } => {
+                let rows = db.ask("SELECT 1 FROM accounts WHERE email = $1 UNION ALL \
+                    SELECT 1 FROM players WHERE username = $2 AND season_id IS NULL LIMIT 1",
+                    &[&*email, &*username]).map_err(|_| internal())?;
+                if !rows.is_empty() { return Err(duplicate()); }
+                change = Some(std::mem::take(password));
+            }
+            Input::ResetPassword { token, password } => {
+                let rows = db.ask("SELECT account_id FROM password_reset_tokens WHERE token_hash = $1 AND used_at IS NULL",
+                    &[&digest(token)]).map_err(|_| internal())?;
+                let row = rows.get(0).ok_or_else(bad_reset)?;
+                self.account = text(row, 0).map_err(|_| internal())?;
+                change = Some(std::mem::take(password));
+            }
+            Input::Credentials { password, .. } => current = Some(std::mem::take(password)),
+            Input::ChangePassword { current_password, new_password } => {
+                current = Some(std::mem::take(current_password));
+                change = Some(std::mem::take(new_password));
+            }
+            _ => return Err(internal()),
+        }
+        if current.is_some() {
+            let rows = if login {
+                let Input::Credentials { email, .. } = &self.input else { return Err(internal()) };
+                db.ask("SELECT id, password_hash FROM accounts WHERE email = $1", &[email])
+            } else {
+                db.ask("SELECT id, password_hash FROM accounts WHERE id = $1", &[&self.account])
+            }.map_err(|_| internal())?;
+            let row = rows.get(0).ok_or_else(|| if login { invalid() } else { missing() })?;
+            self.account = text(row, 0).map_err(|_| internal())?;
+            self.previous = Some(text(row, 1).map_err(|_| internal())?);
+        }
+        drop(db);
+        if let (Some(password), Some(stored)) = (current, self.previous.as_ref()) {
+            self.valid = bcrypt::matches(password.as_bytes(), stored.as_bytes());
+            if !login && !self.valid {
+                let message = if change.is_some() { "Current password is incorrect" } else { "Invalid password" };
+                return Err(refusal(401, "INVALID_CREDENTIALS", message));
+            }
+        }
+        if let Some(password) = change {
+            let salt = crypto::random::array::<16>().map_err(|_| internal())?;
+            self.replacement = Some(String::from_utf8(bcrypt::hash(password.as_bytes(), &salt, 10)).map_err(|_| internal())?);
+        }
+        Ok(self)
+    }
+
+    fn player(&self) -> Work<&str> { self.players.first().map(String::as_str).ok_or(Fault::BadRow) }
+    fn error(&self, error: Refusal) -> Done { refused(&error, &self.id) }
+    fn hash(&self) -> Work<&str> { self.replacement.as_deref().ok_or(Fault::BadRow) }
+}
+
+fn account(tx: &mut Tx<'_>, id: &str) -> Work<Option<Account>> {
+    let query = format!("{} WHERE id = $1 FOR NO KEY UPDATE", rows::accounts::TABLE.select());
+    tx.ask(&query, &[&id])?.get(0).map(Account::read).transpose()
+}
+
+impl Act for Request {
+    fn players(&self) -> &[String] { &self.players }
+    fn shared_keys(&self) -> Vec<String> {
+        if self.account.is_empty() { vec![] } else { vec![format!("account/{}", self.account)] }
+    }
+    fn mode(&self) -> Mode {
+        match self.path {
+            "/api/v1/auth/characters" | "/api/v1/auth/season-archives" | "/api/v1/premium/status" => Mode::One,
+            _ => Mode::Write,
+        }
+    }
+    fn seed(&self) -> u32 { self.seed }
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        match &self.input {
+            Input::Register { username, email, .. } => return self.start(tx, username, Some(email), None),
+            Input::Logout { refresh_token } => return self.logout(tx, refresh_token.as_deref()),
+            Input::Email { email } => return self.forgot(tx, email),
+            Input::Token { token } => return self.verify(tx, token),
+            Input::Empty if self.mode() == Mode::One => return self.view(tx),
+            Input::Empty if self.path == "/api/v1/game/bootstrap" => return self.bootstrap(tx),
+            _ => {}
+        }
+        let Some(a) = account(tx, &self.account)? else {
+            return Ok(self.error(match self.input {
+                Input::Refresh { .. } => identity::bad_refresh(),
+                Input::ResetPassword { .. } => bad_reset(),
+                _ if self.path == "/api/v1/auth/login" => invalid(),
+                _ => missing(),
+            }));
+        };
+        if self.previous.as_ref().is_some_and(|hash| hash != &a.password_hash) { return Ok(self.error(invalid())); }
+        match &self.input {
+            Input::Credentials { email, .. } if self.path == "/api/v1/auth/login" => self.login(tx, &a, email),
+            Input::Credentials { email, .. } => self.change_email(tx, &a, email),
+            Input::ChangePassword { .. } => self.update_password(tx, &a, None),
+            Input::ResetPassword { token, .. } => self.update_password(tx, &a, Some(token)),
+            Input::Refresh { refresh_token } => self.refresh(tx, &a, refresh_token),
+            Input::SwitchPlayer { player_id } => self.switch(tx, &a, player_id),
+            Input::Username { username } => self.start(tx, username, None, Some(&a)),
+            Input::Empty => self.resend(tx, &a),
+            _ => Err(Fault::BadRow),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn invalid_refresh_is_an_internal_error_but_logout_is_idempotent() {
+        for (path, input, accepted) in [
+            ("/api/v1/auth/refresh", Input::Refresh { refresh_token: "bad".to_string() }, false),
+            ("/api/v1/auth/logout", Input::Logout { refresh_token: Some("bad".to_string()) }, true),
+        ] {
+            let (head, _) = api::routes::find(api::routes::Method::Post, path).unwrap();
+            assert_eq!(route(head, input, None, String::new(), 0, b"key", 0).is_ok(), accepted);
+        }
+    }
 }

@@ -24,6 +24,7 @@ pub struct Game {
 pub enum Dispatch {
     Say(Done),
     Limited(Answer),
+    Password(onlineentry::Request),
     Do(Box<dyn Act + Send>),
     Season(Season, Admission),
 }
@@ -248,8 +249,12 @@ impl Game {
             }
         }
         let input = routes::check(a.route, &a.call)?;
-        let parts: [Part; 10] = [
-            onlineawards::route, onlinebattle::route, onlineentry::route, onlinegoods::route,
+        if onlineentry::handles(a.route) {
+            let request = onlineentry::route(a.route, input, a.claims, a.id, a.seed, &self.secret, now)?;
+            return Ok(if request.password() { Dispatch::Password(request) } else { Dispatch::Do(Box::new(request)) });
+        }
+        let parts: [Part; 9] = [
+            onlineawards::route, onlinebattle::route, onlinegoods::route,
             onlinehall::route, onlinehero::route, onlineoffice::route, onlinepeople::route,
             onlinerounds::route, onlineworld::route,
         ];
