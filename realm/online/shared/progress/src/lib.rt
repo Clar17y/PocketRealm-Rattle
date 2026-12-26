@@ -482,7 +482,9 @@ pub fn admin_audit(tx: &mut Tx<'_>, admin: &str, action: &str, details: &Json) -
     if let Json::Object(extra) = details {
         for (k, v) in extra {
             if k == "action" {
-                fields[0].1 = v.clone();
+                if let Some(first) = fields.first_mut() {
+                    first.1 = v.clone();
+                }
             } else {
                 fields.push((k.clone(), v.clone()));
             }

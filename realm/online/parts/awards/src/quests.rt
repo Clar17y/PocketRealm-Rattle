@@ -220,12 +220,13 @@ fn select_with_category_spread(tx: &mut Tx<'_>, pool: &[&'static QuestDef], coun
 }
 
 fn create_quest_from_def(tx: &mut Tx<'_>, player: &str, def: &QuestDef, bracket: usize, expires_at: i64) -> Work<PlayerQuest> {
-    let target = def.targets[bracket];
-    let (low, high) = def.rewards[bracket];
+    let target = *def.targets.get(bracket).ok_or(Fault::BadRow)?;
+    let (low, high) = *def.rewards.get(bracket).ok_or(Fault::BadRow)?;
     let reward = roll_inclusive(tx, low, high)? as i32;
     let filter_value = if def.has_prefix_filter {
         let idx = roll_inclusive(tx, 0, (MOB_PREFIX_KEYS.len() - 1) as u32)? as usize;
-        Some(MOB_PREFIX_KEYS[idx].to_string())
+        let prefix = *MOB_PREFIX_KEYS.get(idx).ok_or(Fault::BadRow)?;
+        Some(prefix.to_string())
     } else {
         None
     };
@@ -255,14 +256,17 @@ impl Awards {
 
         if state.last_daily_reset < today_start {
             let claimed = tx.ask(
-                "UPDATE player_quest_state SET last_daily_reset=(TIMESTAMP 'epoch'+($2::bigint/86400000)*INTERVAL '1 day'+($2::bigint%86400000)*INTERVAL '1 ms'),\
+                "UPDATE player_quest_state SET \
+                 last_daily_reset=(TIMESTAMP 'epoch'+($2::bigint/86400000)*INTERVAL '1 day'+($2::bigint%86400000)*INTERVAL '1 ms'),\
                  daily_bonus_claimed=false,rerolls_used=0 \
-                 WHERE player_id=$1::text AND last_daily_reset<(TIMESTAMP 'epoch'+($2::bigint/86400000)*INTERVAL '1 day'+($2::bigint%86400000)*INTERVAL '1 ms')",
+                 WHERE player_id=$1::text AND \
+                 last_daily_reset<(TIMESTAMP 'epoch'+($2::bigint/86400000)*INTERVAL '1 day'+($2::bigint%86400000)*INTERVAL '1 ms')",
                 &[&player, &today_start],
             )?;
             if claimed.rows_affected() == Some(1) {
                 tx.ask(
-                    "UPDATE player_quests SET status='expired' WHERE player_id=$1::text AND cadence='daily' AND status IN ('active','completed')",
+                    "UPDATE player_quests SET status='expired' \
+                     WHERE player_id=$1::text AND cadence='daily' AND status IN ('active','completed')",
                     &[&player],
                 )?;
                 let eligible = eligible_templates(tx, player, level, false)?;
@@ -276,20 +280,24 @@ impl Awards {
 
         if state.last_weekly_reset < week_start {
             let claimed = tx.ask(
-                "UPDATE player_quest_state SET last_weekly_reset=(TIMESTAMP 'epoch'+($2::bigint/86400000)*INTERVAL '1 day'+($2::bigint%86400000)*INTERVAL '1 ms') \
-                 WHERE player_id=$1::text AND last_weekly_reset<(TIMESTAMP 'epoch'+($2::bigint/86400000)*INTERVAL '1 day'+($2::bigint%86400000)*INTERVAL '1 ms')",
+                "UPDATE player_quest_state SET \
+                 last_weekly_reset=(TIMESTAMP 'epoch'+($2::bigint/86400000)*INTERVAL '1 day'+($2::bigint%86400000)*INTERVAL '1 ms') \
+                 WHERE player_id=$1::text AND \
+                 last_weekly_reset<(TIMESTAMP 'epoch'+($2::bigint/86400000)*INTERVAL '1 day'+($2::bigint%86400000)*INTERVAL '1 ms')",
                 &[&player, &week_start],
             )?;
             if claimed.rows_affected() == Some(1) {
                 tx.ask(
-                    "UPDATE player_quests SET status='expired' WHERE player_id=$1::text AND cadence='weekly' AND status IN ('active','completed')",
+                    "UPDATE player_quests SET status='expired' \
+                     WHERE player_id=$1::text AND cadence='weekly' AND status IN ('active','completed')",
                     &[&player],
                 )?;
                 let eligible = eligible_templates(tx, player, level, true)?;
                 if !eligible.is_empty() {
                     let idx = roll_inclusive(tx, 0, (eligible.len() - 1) as u32)? as usize;
                     let expires_at = week_start.checked_add(WEEK_MS as i64).ok_or(Fault::BadRow)?;
-                    create_quest_from_def(tx, player, eligible[idx], bracket, expires_at)?;
+                    let chosen = *eligible.get(idx).ok_or(Fault::BadRow)?;
+                    create_quest_from_def(tx, player, chosen, bracket, expires_at)?;
                 }
             }
         }
@@ -429,7 +437,7 @@ impl Awards {
         }
 
         let idx = roll_inclusive(tx, 0, (available.len() - 1) as u32)? as usize;
-        let chosen = available[idx];
+        let chosen = *available.get(idx).ok_or(Fault::BadRow)?;
         tx.ask("DELETE FROM player_quests WHERE id=$1::text", &[&quest_id])?;
         let created = create_quest_from_def(tx, player, chosen, bracket, expires_at)?;
         tx.ask("UPDATE player_quest_state SET rerolls_used=rerolls_used+1 WHERE player_id=$1::text", &[&player])?;
@@ -451,6 +459,6 @@ impl Awards {
             "amount": amount as f64,
             "questTokens": tokens as f64
         })?;
-        Ok(json(200, &object! { "questTokens": tokens as f64 }))
+        Ok(json(200, &object! { "success": true, "questTokens": tokens as f64 }))
     }
 }

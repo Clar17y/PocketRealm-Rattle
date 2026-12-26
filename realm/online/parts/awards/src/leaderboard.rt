@@ -396,9 +396,11 @@ impl Awards {
 
         let mut entries = Vec::with_capacity(end.saturating_sub(start));
         for i in start..end {
-            entries.push(format_collector(&collectors[i], i + 1));
+            if let Some(c) = collectors.get(i) {
+                entries.push(format_collector(c, i + 1));
+            }
         }
-        let my_rank = my_idx.map(|idx| format_collector(&collectors[idx], idx + 1));
+        let my_rank = my_idx.and_then(|idx| collectors.get(idx).map(|c| format_collector(c, idx + 1)));
         let body = object! {
             "entries": entries,
             "myRank": my_rank,
@@ -442,23 +444,21 @@ impl Awards {
         let start = window_start(total, my_idx, around_me, PAGE_SIZE);
         let end = (start + PAGE_SIZE).min(total);
 
-        let mut needed_ids: Vec<String> = all[start..end].iter().map(|r| r.id.clone()).collect();
-        if let Some(idx) = my_idx {
-            let pid = &all[idx].id;
-            if !needed_ids.contains(pid) {
-                needed_ids.push(pid.clone());
+        let slice = all.get(start..end).unwrap_or(&[]);
+        let mut needed_ids: Vec<String> = slice.iter().map(|r| r.id.clone()).collect();
+        if let Some(row) = my_idx.and_then(|idx| all.get(idx)) {
+            if !needed_ids.contains(&row.id) {
+                needed_ids.push(row.id.clone());
             }
         }
         let crowns = load_category_crowns(tx, category, &needed_ids)?;
 
-        let mut entries = Vec::with_capacity(end.saturating_sub(start));
-        for i in start..end {
-            let row = &all[i];
-            entries.push(format_board_entry(row, i + 1, crowns.get(&row.id).copied(), false));
+        let mut entries = Vec::with_capacity(slice.len());
+        for (offset, row) in slice.iter().enumerate() {
+            entries.push(format_board_entry(row, start + offset + 1, crowns.get(&row.id).copied(), false));
         }
-        let my_rank = my_idx.map(|idx| {
-            let row = &all[idx];
-            format_board_entry(row, idx + 1, crowns.get(&row.id).copied(), true)
+        let my_rank = my_idx.and_then(|idx| {
+            all.get(idx).map(|row| format_board_entry(row, idx + 1, crowns.get(&row.id).copied(), true))
         });
 
         let body = object! {
