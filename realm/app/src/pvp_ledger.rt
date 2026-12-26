@@ -29,6 +29,15 @@ pub struct Files<'a> {
     pub away: bool,
 }
 
+/// What a member puts away for free.
+#[derive(Clone, Copy)]
+enum Tidy {
+    /// The fights from the first number to the second, and every scouting up to that.
+    Alerts(u32, u32),
+    /// An own friendly fight.
+    Spar(u32),
+}
+
 /// Everything a decision does, before any of it is written.
 struct Settled {
     next: State,
@@ -212,7 +221,9 @@ impl Settling<'_> {
         self.next.strike(a, b, self.at);
         self.next.matches.push(m);
         self.act(a, mine, Effect::Attack(price, pools, shares[ATTACKER]))?;
+        // Only the defender can make room in a full save file.
         self.put(b, pvp_log::defend(theirs, self.mark, shares[DEFENDER], self.at)?)
+            .map_err(|code| if code == "CAMPAIGN_LIMIT" { "TARGET_SAVE_FULL" } else { code })
     }
 
     // The friend's letter calls a draw a loss, as the original does.
@@ -343,8 +354,9 @@ impl Ledger {
         let rev = form.word("rev=")?;
         if now < self.state.updated { return Err("CLOCK_RANGE"); }
         if path == "/play/arena-read" || path == "/play/arena-dismiss" {
+            let what = if path == "/play/arena-read" { Tidy::Alerts(form.word("first=")?, rev) } else { Tidy::Spar(rev) };
             form.end()?;
-            return self.tidy(files, actor, g, all, path == "/play/arena-read", rev, now).map(|html| (html, Vec::new()));
+            return self.tidy(files, actor, g, all, what, now).map(|html| (html, Vec::new()));
         }
         let target = form.word("target=")?;
         form.end()?;
@@ -368,35 +380,27 @@ impl Ledger {
         Ok((html, self.commit(files, &d, s)?))
     }
 
-    // Alerts and an own friendly fight can be put away for free. Repeating
-    // that changes nothing.
-    fn tidy(&mut self, files: &mut Files, actor: u32, g: &Game, all: &[Summary], alerts: bool, upto: u32, now: u64) -> Outcome<String> {
-        let mut next = self.state.clone();
-        let mut changed = false;
-        if alerts {
-            for m in next.matches.iter_mut().filter(|m| m.id <= upto && !m.read && m.actors[DEFENDER] == actor) {
-                m.read = true;
-                changed = true;
-            }
-            for n in next.notices.iter_mut().filter(|n| n.id <= upto && !n.read && n.to == actor) {
-                n.read = true;
-                changed = true;
-            }
-        } else {
-            let before = next.spars.len();
-            next.spars.retain(|s| s.id != upto || s.actors[ATTACKER] != actor);
-            changed = next.spars.len() != before;
+    // Repeating this changes nothing.
+    fn tidy(&mut self, files: &mut Files, actor: u32, g: &Game, all: &[Summary], what: Tidy, now: u64) -> Outcome<String> {
+        let fight = |m: &Match| matches!(what, Tidy::Alerts(first, last) if first <= m.id && m.id <= last)
+            && !m.read && m.actors[DEFENDER] == actor;
+        let notice = |n: &Notice| matches!(what, Tidy::Alerts(_, last) if n.id <= last) && !n.read && n.to == actor;
+        let spar = |s: &Match| matches!(what, Tidy::Spar(id) if s.id == id) && s.actors[ATTACKER] == actor;
+        let path = match what { Tidy::Alerts(..) => "/arena/alerts", Tidy::Spar(_) => "/arena" };
+        let old = &self.state;
+        if !old.matches.iter().any(fight) && !old.notices.iter().any(notice) && !old.spars.iter().any(spar) {
+            return Self::view(old, files.group, actor, g, all, path, now, Shown::Nothing);
         }
-        if changed {
-            next.revision = next.revision.checked_add(1).ok_or("REVISION_LIMIT")?;
-            next.updated = now;
-        }
-        let html = Self::view(&next, files.group, actor, g, all, if alerts { "/arena/alerts" } else { "/arena" }, now, Shown::Nothing)?;
-        if changed {
-            let bytes = admitted(files.group, &next, None)?;
-            publish(files, &[], bytes)?;
-            self.state = next;
-        }
+        let mut next = old.clone();
+        for m in next.matches.iter_mut().filter(|m| fight(m)) { m.read = true; }
+        for n in next.notices.iter_mut().filter(|n| notice(n)) { n.read = true; }
+        next.spars.retain(|s| !spar(s));
+        next.revision = next.revision.checked_add(1).ok_or("REVISION_LIMIT")?;
+        next.updated = now;
+        let html = Self::view(&next, files.group, actor, g, all, path, now, Shown::Nothing)?;
+        let bytes = admitted(files.group, &next, None)?;
+        publish(files, &[], bytes)?;
+        self.state = next;
         Ok(html)
     }
 }
@@ -639,7 +643,7 @@ mod tests {
         let form = format!("player={}&rev={}", NAMES[1], camp.game(2, at).version);
         camp.act(&mut ledger, 1, "fight", 2, at).unwrap();
         camp.check(&ledger, at);
-        assert_eq!((room(&camp), ledger.state.alerts(2).len()), (open, 1));
+        assert_eq!((room(&camp), ledger.state.alerts(2).count()), (open, 1));
         // The page from before the attack is stale. After a reload the room goes on to its end.
         let g = camp.game(2, at);
         assert!(crate::api::form("/play/site-round", &format!("{}&target=0", form.split_once('&').unwrap().1))
@@ -681,6 +685,41 @@ mod tests {
         g.encode()
     }
 
+    // The same member with a save that is as long as it may be.
+    fn brimming(bytes: &[u8], at: u64) -> Vec<u8> {
+        let mut g = Game::decode(&lengthy(bytes, at), at).unwrap();
+        let (book, id) = (g.talents, g.templates.active);
+        let mut slots = g.templates.current().to_vec();
+        loop {
+            // A step takes eleven bytes, and two more for every letter of its effect.
+            let left = localsave::MAX_PAYLOAD_LEN - g.encode().len();
+            if left < 13 { return g.encode(); }
+            slots.push(rotations::Slot { effect:"x".repeat(((left - 11) / 2).min(500)), ..slots[0].clone() });
+            g.templates.apply(Edit::Set(id, slots.clone()), &book, false, at).unwrap();
+            g.version += 1;
+        }
+    }
+
+    #[test]
+    fn a_full_save_refuses_only_what_would_change_it() {
+        let group = circle();
+        let (mut members, at) = fighters(&group);
+        members[1] = brimming(&members[1], at);
+        let mut camp = Camp::new("brim", &group, &members, &Mailbox::new(&group), None);
+        let mut ledger = camp.start(at).unwrap();
+        let disk = camp.disk();
+        for (actor, target, code) in [(1, 2, "TARGET_SAVE_FULL"), (3, 2, "TARGET_SAVE_FULL"), (2, 1, "CAMPAIGN_LIMIT")] {
+            assert!(matches!(camp.act(&mut ledger, actor, "fight", target, at), Err(e) if e == code), "{} {}", actor, target);
+        }
+        assert_eq!((camp.disk() == disk, ledger.state.revision), (true, 0));
+        camp.check(&ledger, at);
+        // Scouting and a friendly fight never write the other save.
+        for what in ["scout", "spar"] { camp.act(&mut ledger, 1, what, 2, at).unwrap(); }
+        assert_eq!(camp.members[1], members[1]);
+        camp.check(&ledger, at);
+        camp.close();
+    }
+
     #[test]
     fn a_full_record_forgets_the_oldest_fight_and_goes_on() {
         let group = circle();
@@ -709,7 +748,7 @@ mod tests {
         camp.act(&mut ledger, 1, "spar", 2, at).unwrap();
         camp.act(&mut ledger, 3, "fight", 1, at).unwrap();
         assert!(ledger.state.lost > lost && ledger.state.matches.len() <= kept);
-        assert_eq!((ledger.state.spars.len(), ledger.state.history(3).len()), (1, 1));
+        assert_eq!((ledger.state.spars.len(), ledger.state.history(3).count()), (1, 1));
         camp.check(&ledger, at);
         camp.close();
     }
@@ -747,7 +786,7 @@ mod tests {
         assert!(matches!(camp.act(&mut ledger, 1, "fight", 2, at + 6 * HOUR - 1), Err("ON_COOLDOWN")));
         assert_eq!(camp.disk(), disk);
         // The defender finds it and may strike back for half the price.
-        assert_eq!((ledger.state.alerts(2).len(), ledger.state.alerts(1).len()), (1, 0));
+        assert_eq!((ledger.state.alerts(2).count(), ledger.state.alerts(1).count()), (1, 0));
         let all = camp.all(at);
         let g = camp.game(2, at);
         let alerts = ledger.page(&group, 2, &g, &all, "/arena/alerts", at).unwrap();
@@ -761,11 +800,13 @@ mod tests {
         camp.check(&ledger, at);
         // Reading is free and repeating it changes nothing.
         let turns = turns_of(&camp, 2, at);
-        camp.send(&mut ledger, 2, "/play/arena-read", "rev=2", at).unwrap();
-        assert_eq!((ledger.state.alerts(2).len(), ledger.state.alerts(1).len(), ledger.state.revision), (0, 1, 3));
-        let disk = camp.disk();
-        camp.send(&mut ledger, 2, "/play/arena-read", "rev=2", at).unwrap();
-        assert_eq!((camp.disk() == disk, turns_of(&camp, 2, at)), (true, turns));
+        // Fights that the page did not list stay unread.
+        for (first, left, revision) in [(2, 1, 2), (1, 0, 3), (1, 0, 3)] {
+            camp.send(&mut ledger, 2, "/play/arena-read", &format!("rev=2&first={}", first), at).unwrap();
+            assert_eq!((ledger.state.alerts(2).count(), ledger.state.alerts(1).count(), ledger.state.revision), (left, 1, revision));
+            camp.check(&ledger, at);
+        }
+        assert_eq!(turns_of(&camp, 2, at), turns);
         // Six hours later the first attacker may come again.
         camp.act(&mut ledger, 1, "fight", 2, at + 6 * HOUR).unwrap();
         camp.check(&ledger, at + 6 * HOUR);

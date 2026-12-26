@@ -499,7 +499,7 @@ impl Party {
             Err(code) => (Server::status(code), characters::scoped(page::error(code, path), Some(name))),
         };
         let body = member_page(&html, &self.desk.sessions.world, name, self.desk.sessions.csrf(caller)?,
-            self.mailbox.post.unread(actor), self.arena.state.alerts(actor).len(), self.bosses.state.open());
+            self.mailbox.post.unread(actor), self.arena.state.alerts(actor).count(), self.bosses.state.open());
         let _ = reply_party(stream, status, body.as_bytes(), &self.desk.sessions.world, None);
         Ok(())
     }

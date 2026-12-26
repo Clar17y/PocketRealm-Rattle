@@ -4,12 +4,13 @@
 //! SETTLE outcome and both records of seven numbers.
 //! ESCAPE evasion, level, largest HP, word. KEEP newer, total.
 //! REPORT one loadout. FIGHT a loadout, its HP, stamina and mana, the other
-//! loadout and the seed. A loadout is six attributes, three combat levels, the
+//! loadout and the seed. SAVED the same and the defender's level. A loadout is six attributes, three combat levels, the
 //! basic gear mask, the physical main hand, twelve other pieces, four talent
 //! words and its slots. A slot is normal, condition, pool, threshold, then and
 //! effect. A dash denotes an absent effect.
 #![dialect(Rust)]
 
+use core::num::casts::FloatCast;
 use pvp::{Challenge, Event, Kind, Loadout, Standing};
 use std::fmt::Write as FmtWrite;
 use std::io::{self, BufWriter, Write};
@@ -170,6 +171,23 @@ fn request(line: &str) -> Result<String, &'static str> {
                     r.mana[i].to_bits(), r.hits[i], r.damage[i]);
             }
             for e in &r.log { event(&mut out, e); }
+        }
+        // What a challenge leaves the attacker, and the condition of a new
+        // weapon and new armour on both sides.
+        Some("SAVED") => {
+            let l = loadout(f)?;
+            let a = pvp::fighter(&l)?;
+            let start = [word(f)?, word(f)?, word(f)?];
+            let b = pvp::fighter(&loadout(f)?)?;
+            let r = pvp::fight(&a, start, &b, word(f)?)?;
+            let level = word(f)?;
+            let hp = if r.hp[0] != 0 { r.hp[0] }
+                else { pvp::escape(l.stats.evasion, level, a.hp, wilds::draw(wilds::next(r.seed))).1 };
+            let (stamina, mana): (u32, u32) = (FloatCast::cast(r.stamina[0]), FloatCast::cast(r.mana[0]));
+            let _ = write!(out, "\t{}\t{}\t{}", hp, stamina, mana);
+            for hits in [r.hits[0], r.hits[1], r.hits[1], r.hits[0]] {
+                let _ = write!(out, "\t{}", upkeep::wear(10_000, 100, hits, false).remaining);
+            }
         }
         _ => return Err("unknown question"),
     }

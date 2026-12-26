@@ -156,7 +156,7 @@ impl View<'_> {
     }
 
     fn tabs(&self, out: &mut String, route: Route) {
-        let alerts = self.state.alerts(self.actor).len();
+        let alerts = self.state.alerts(self.actor).count();
         out.push_str(r#"<nav aria-label="Arena">"#);
         for (path, label, here) in [("/arena", "Ladder", route == Route::Ladder),
             ("/arena/history", "History", matches!(route, Route::History(_) | Route::Fight(_))),
@@ -183,6 +183,23 @@ impl View<'_> {
             r.stamina, r.mana, moment(n.at));
     }
 
+    // What this member last learned about another.
+    fn known(&self, out: &mut String, id: u32) {
+        if let Some(n) = self.state.notices.iter().rev().find(|n| n.from == self.actor && n.to == id) { self.report(out, n); }
+    }
+
+    // The ladder shows the paid report, unless this member is not on it.
+    fn scouted(&self, out: &mut String, id: u32) -> Outcome<()> {
+        let name = self.name(id)?;
+        let _ = write!(out, r#"<p class="notice" role="status">Scouted {} · Spent {} turns</p>"#, name, pvp::SCOUT);
+        if !opponents(self.state, self.all, self.actor, self.now)?.contains(&id) {
+            let _ = write!(out, r#"<section class="panel"><h2>{}</h2>"#, name);
+            self.known(out, id);
+            out.push_str("</section>");
+        }
+        Ok(())
+    }
+
     fn ladder(&self, out: &mut String) -> Outcome<()> {
         let turns = self.g.view(self.now)?.turns;
         let _ = write!(out, r#"<section class="panel"><h2>Ladder</h2><p>You have {} turns.</p>"#, amount(turns));
@@ -197,7 +214,7 @@ impl View<'_> {
         for id in rows {
             let _ = write!(out, r#"<li class="arena-row"><div><h3>{}</h3><p>{}Rating: {} | Lv.{}</p>"#, self.name(id)?,
                 self.title(id), self.state.standing(id)?.rating, self.all[id as usize - 1].level);
-            if let Some(n) = self.state.notices.iter().rev().find(|n| n.from == self.actor && n.to == id) { self.report(out, n); }
+            self.known(out, id);
             out.push_str(r#"</div><div class="arena-actions">"#);
             self.action(out, "/play/arena-scout", id, &format!("Scout ({} turns)", pvp::SCOUT), pvp::SCOUT, turns);
             let price = pvp::price(false);
@@ -222,7 +239,7 @@ impl View<'_> {
     }
 
     fn history(&self, out: &mut String, page: u32) -> Outcome<()> {
-        let mine = self.state.history(self.actor);
+        let mine: Vec<&Match> = self.state.history(self.actor).collect();
         let pages = pvp::pages(mine.len() as u32);
         if page > pages { return Err("NOT_FOUND"); }
         out.push_str(r#"<section class="panel"><h2>History</h2>"#);
@@ -251,12 +268,12 @@ impl View<'_> {
     }
 
     fn alerts(&self, out: &mut String) -> Outcome<()> {
-        let fights = self.state.alerts(self.actor);
+        let fights: Vec<&Match> = self.state.alerts(self.actor).take(pvp::NOTICES as usize).collect();
         let scouts = self.state.lookouts(self.actor);
         out.push_str(r#"<section class="panel"><h2>Alerts</h2>"#);
         if fights.is_empty() { out.push_str("<p>No new attack notifications.</p>"); }
         out.push_str("<ul>");
-        for m in fights.iter().take(pvp::NOTICES as usize) {
+        for m in &fights {
             // As in the original, the sign of the change names the result.
             let label = if m.outcome == pvp::DRAW { "DRAW" }
                 else if m.after()[DEFENDER] >= m.ratings[DEFENDER] { "DEFENDED" } else { "LOST" };
@@ -269,9 +286,11 @@ impl View<'_> {
                 self.name(n.from)?, api::iso(n.at), day(n.at));
         }
         out.push_str("</ul>");
+        // Older fights than these come up once these are read.
         let newest = fights.iter().map(|m| m.id).chain(scouts.iter().map(|n| n.id)).max();
         if let Some(id) = newest {
-            let _ = write!(out, r#"<form method="post" action="/play/arena-read"><input type="hidden" name="rev" value="{}"><button>Mark all as read</button></form>"#, id);
+            let _ = write!(out, r#"<form method="post" action="/play/arena-read"><input type="hidden" name="rev" value="{}"><input type="hidden" name="first" value="{}"><button>Mark all as read</button></form>"#,
+                id, fights.last().map_or(0, |m| m.id));
         }
         out.push_str("</section>");
         Ok(())
@@ -392,9 +411,7 @@ pub fn render(group: &Circle, state: &State, actor: u32, g: &Game, all: &[Summar
         out.push_str(r#"<div class="scene landscape hunt" style="--place:url(/arena.webp)"><h1>Arena</h1></div>"#);
         match shown {
             Shown::Result => if let Some(m) = state.matches.last() { v.result(&mut out, m)?; },
-            Shown::Report(target) => {
-                let _ = write!(out, r#"<p class="notice" role="status">Scouted {} · Spent {} turns</p>"#, v.name(target)?, pvp::SCOUT);
-            }
+            Shown::Report(target) => v.scouted(&mut out, target)?,
             Shown::Nothing => {}
         }
         v.rating(&mut out)?;
@@ -416,6 +433,8 @@ pub fn render(group: &Circle, state: &State, actor: u32, g: &Game, all: &[Summar
 mod tests {
     use super::*;
     use crate::pvp_log::tests::fighter;
+    use crate::pvp_store::Report;
+    use crate::pvp_store::tests::bout;
     use crate::state::Action;
 
     fn group() -> Circle { Circle::fixture(&["Hazel", "Briar", "Cedar"], 0, Vec::new()) }
@@ -498,6 +517,16 @@ mod tests {
             let named = format!("<p><bdi>{}</bdi> · {}</p>", escape_html(all[1].title), line);
             assert!(page.contains(&named) && page.contains(&format!("<p>{}</p>", line)) && page.matches("<bdi>").count() == 1);
         }
+        // Whoever pays for a report sees it, also when the target is not on the ladder.
+        let mut told = state.clone();
+        for to in [2, 3] {
+            told.notices.push(Notice { id:to, at, from:1, to, read:false, report:Report { level:12, style:0, armour:0, power:30 + to,
+                mine:1, slots:0, kinds:[0; 3], stamina:100, mana:50 } });
+        }
+        for (to, briar, cedar) in [(2, 1, 0), (3, 1, 1)] {
+            let page = render(&group, &told, 1, &g, &people(&[12, 12, 9]), "/arena", at, Shown::Report(to)).unwrap();
+            assert_eq!((page.matches("Power: 32 ").count(), page.matches("Power: 33 ").count()), (briar, cedar));
+        }
         // Nobody else can stand in for the member, and strangers have no spar.
         assert!(render(&group, &state, 2, &g, &all, "/arena", at, Shown::Nothing).is_err());
         for path in ["/arena/spar/2", "/arena/fight/1", "/arena/history/2"] {
@@ -506,5 +535,19 @@ mod tests {
         assert!(show(&g, &state, &[12, 12, 12], "/arena/history", at).unwrap().contains("No match history yet."));
         assert!(show(&g, &state, &[12, 12, 12], "/arena/alerts", at).unwrap().contains("No new attack notifications."));
         assert!(show(&g, &state, &[12, 12, 9], "/arena/rankings", at).unwrap().matches(r#"<li class="arena-row">"#).count() == 2);
+    }
+
+    #[test]
+    fn the_alerts_name_the_oldest_fight_that_they_list() {
+        let mut state = State::new(&group());
+        let g = fighter("Hazel", group().created);
+        let mut at = group().created;
+        for _ in 0..60 {
+            at += 6 * 3_600_000;
+            bout(&mut state, 2, 1, at);
+        }
+        let page = show(&g, &state, &[12, 12, 12], "/arena/alerts", at).unwrap();
+        assert!(page.contains("Alerts (60)") && page.matches("View fight").count() == 50);
+        assert!(page.contains(r#"name="rev" value="60"><input type="hidden" name="first" value="11">"#));
     }
 }

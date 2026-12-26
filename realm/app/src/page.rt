@@ -5,7 +5,7 @@ use crate::event_log::{self, Marks, REFUSED, STARTED};
 use crate::event_page;
 use crate::cargo::{self, in_town};
 use crate::gear::Item;
-use crate::{art, discipline, forge_page, goods as cargo_goods, patrol, patrol_log, production, production_page, rack, ruins, settings, site_fight, site_page, smithy, templates_page, world};
+use crate::{art, discipline, forge_page, goods as cargo_goods, patrol, patrol_log, production, production_page, rack, ruins, settings, site_fight, site_log, site_page, smithy, templates_page, world};
 use crate::journey::{Event, Journey};
 use crate::state::{Action, Game, Outcome, Receipt};
 use camp::View;
@@ -2127,7 +2127,7 @@ fn site_rooms(out: &mut String, slots: &[dens::Slot], status: sitegate::Status, 
     }
     let _ = write!(out, r#"<p>{} active of {} · {} defeated · {} expired · Rooms cleared automatically · {} of {}</p>
 <div class="rooms">"#, plan.live.count_ones(), slots.len(), status.killed.count_ones(),
-        plan.decayed.count_ones(), status.automatic - by_hand, total);
+        plan.decayed.count_ones(), siteplay::bonus(status.automatic, by_hand), total);
     for room in 1..=total {
         let active = room == plan.room;
         let mut mask = 0u32;
@@ -2873,23 +2873,23 @@ fn room_log(out: &mut String, g: &Game) -> Outcome<()> {
         defeat(out, escape);
         out.push_str("<p>No XP this attempt. Defeated foes stay down. Survivors return at full HP on a retry.</p>");
     }
-    let listed = if zone == 1 {
-        g.journey.as_ref().is_some_and(|j| j.sites.iter().any(|d| d.id == id))
-    } else {
-        g.world.as_ref().is_some_and(|w| w.sites.iter().any(|d| d.zone == zone && d.id == id))
-    };
+    onward(out, g, zone, id, r#"<a href="/journey">Last journey</a>"#);
+    room_history(out, party, &fight, &a, start)
+}
+
+/// Where to go after a room. The last link depends on how it was fought.
+pub fn onward(out: &mut String, g: &Game, zone: u32, id: u32, last: &str) {
     out.push_str(r#"<div class="continue">"#);
     if g.hero.recovery > 0 {
         out.push_str(r#"<a class="primary" href="/rest">Recover at camp</a>"#);
     } else if !world::current(g, zone) {
         out.push_str(r#"<a class="primary" href="/map">World map</a>"#);
-    } else if listed {
-        let _ = write!(out, r#"<a class="primary" href="/sites#site-{}">Return to site #{}</a>"#, id, id);
+    } else if site_log::listed(g, zone == 1, id) {
+        let _ = write!(out, r##"<a class="primary" href="/sites#site-{}">Return to site #{}</a>"##, id, id);
     } else {
         out.push_str(r#"<a class="primary" href="/sites">View sites</a>"#);
     }
-    out.push_str(r#"<a href="/inventory">Inventory</a><a href="/equipment">Equipment</a><a href="/journey">Last journey</a></div>"#);
-    room_history(out, party, &fight, &a, start)
+    let _ = write!(out, r#"<a href="/inventory">Inventory</a><a href="/equipment">Equipment</a>{}</div>"#, last);
 }
 
 fn room_history(out: &mut String, party: &[dens::Slot], fight: &chamber::Battle,
@@ -3465,6 +3465,7 @@ pub fn error(code: &str, path: &str) -> String {
         "SITE_DECAYED" => "This site has expired. No opponents remain. Visit Sites to choose another.",
         "INVALID_TIER" => "Choose a tier unlocked in this area.",
         "CAMPAIGN_LIMIT" => r#"Your save file is full. Abandon some <a href="/sites">sites</a> to make room, then try again. Sites where every opponent has left make room by themselves."#,
+        "TARGET_SAVE_FULL" => r#"This player’s save file is full, so nobody can attack them at the moment. It cost you nothing. They can make room by abandoning old sites. <a href="/arena">Choose another opponent</a>."#,
         "INVALID_MOB" => "Choose a creature from the local bestiary.",
         "INVALID_ZONE" => "Choose a destination from your current location.",
         "ZONE_NOT_DISCOVERED" | "NO_CONNECTION" => r#"Choose a known path on the <a href="/map">world map</a>."#,

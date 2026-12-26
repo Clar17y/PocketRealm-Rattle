@@ -359,23 +359,24 @@ impl Log {
         Ok(log)
     }
 
-    fn row(&mut self, forest: bool, id: u32) -> Option<&mut Site> {
-        self.sites.iter_mut().find(|s| s.forest == forest && s.id == id)
+    // The nests of Forest Edge come first, then the other sites, each by number.
+    fn find(&self, forest: bool, id: u32) -> Result<usize, usize> {
+        self.sites.binary_search_by_key(&(!forest, id), |s| (!s.forest, s.id))
     }
 
     pub fn by_hand(&self, forest: bool, id: u32) -> u32 {
-        self.sites.iter().find(|s| s.forest == forest && s.id == id).map_or(0, |s| s.by_hand)
+        self.find(forest, id).map_or(0, |i| self.sites[i].by_hand)
     }
 
     /// `before` only matters for a site that has no row yet.
     pub fn update(&mut self, forest: bool, id: u32, before: Status, now: Status, by_hand: bool) {
-        if let Some(s) = self.row(forest, id) {
-            s.now = now;
-            s.by_hand += by_hand as u32;
-            return;
+        match self.find(forest, id) {
+            Ok(i) => {
+                self.sites[i].now = now;
+                self.sites[i].by_hand += by_hand as u32;
+            }
+            Err(i) => self.sites.insert(i, Site { forest, id, before, now, by_hand:by_hand as u32 }),
         }
-        let i = self.sites.partition_point(|s| (!s.forest, s.id) < (!forest, id));
-        self.sites.insert(i, Site { forest, id, before, now, by_hand:by_hand as u32 });
     }
 }
 

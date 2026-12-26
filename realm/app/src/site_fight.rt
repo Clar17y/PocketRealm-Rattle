@@ -14,16 +14,19 @@ pub fn current(g: &Game, now: u64) -> Option<&Open> {
         .filter(|o| !siteplay::expired(o.touched, now) && site_log::listed(g, o.room.forest(), o.room.id))
 }
 
-/// Where such a fight waits, the player can do little else.
-pub fn locked(g: &Game, now: u64) -> bool {
-    current(g, now).is_some_and(|o| siteplay::locked(true, o.room.zone, world::zone(g)))
+// Where such a fight waits, the player can do little else.
+fn waiting(g: &Game, now: u64) -> Option<&Open> {
+    current(g, now).filter(|o| siteplay::locked(true, o.room.zone, world::zone(g)))
 }
 
+pub fn locked(g: &Game, now: u64) -> bool { waiting(g, now).is_some() }
+
 pub fn refuses(g: &Game, action: &Action, now: u64) -> bool {
-    let other = |forest: bool, id: u32| current(g, now).is_some_and(|o| (o.room.forest(), o.room.id) != (forest, id));
+    let Some(open) = waiting(g, now) else { return false };
+    let other = |forest: bool, id: u32| (open.room.forest(), open.room.id) != (forest, id);
     // Every activity that the original refuses during a site fight. The Arena asks for the same
     // lock among its own checks. Both kinds of salvage join this list with their area.
-    locked(g, now) && match action {
+    match action {
         Action::Travel(_) | Action::Explore(..) | Action::Scout(..) | Action::Fight(_) | Action::Gather(..)
         | Action::WorldGather(..) | Action::Train(..) | Action::Craft(..) | Action::Forge(..) => true,
         Action::Room(id) => other(true, *id),
@@ -69,7 +72,9 @@ pub fn start(g: &mut Game, forest: bool, id: u32, now: u64) -> Outcome<()> {
 
 /// Plays the next step of the active template. True when the room is over.
 pub fn step(g: &mut Game, target: u32, now: u64) -> Outcome<bool> {
-    let mut room = current(g, now).ok_or("NO_COMBAT_SESSION")?.room.clone();
+    let open = current(g, now);
+    siteplay::proceed(open.is_some(), g.hero.recovery != 0)?;
+    let mut room = open.ok_or("INVALID_STATE")?.room.clone();
     if target as usize > room.foes.len() { return Err("INVALID_FORM"); }
     let slot = siteplay::played(g.templates.current(), room.rounds.len() as u32 + 1);
     let index = match room.slots.iter().position(|s| *s == slot) {
@@ -181,6 +186,7 @@ fn settle(g: &mut Game, room: Entry, f: &Fight, now: u64) -> Outcome<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::boss_log::{BOSSES, Effect};
     use crate::boss_log::tests::{act, hunter};
     use crate::event_log::tests::under;
     use crate::page::render;
@@ -532,6 +538,40 @@ mod tests {
             if next.hero.recovery == 0 && world::zone(&next) == 2 { return (next, at, ids); }
         }
         panic!("no quiet journey");
+    }
+
+    // A world boss is the only thing that reaches a character in the middle of a room.
+    #[test]
+    fn a_knocked_out_character_recovers_before_the_next_round() {
+        let (base, at, ids) = camped();
+        let base = act(&base, Action::Boss(2, Effect::Join), at);
+        let (id, g) = ids.iter().find_map(|&id| {
+            let g = act(&act(&base, Action::SiteStart(false, id), at), Action::SiteRound(0), at);
+            current(&g, at).is_some().then_some((id, g))
+        }).unwrap();
+        let down = (0..200).map(|word| act(&g, Action::Boss(3, Effect::Rout(BOSSES[0], word << 24)), at)).find(|g| g.hero.recovery != 0).unwrap();
+        let open = |g: &Game| {
+            let mut text = String::new();
+            g.sites.as_ref().unwrap().encode(&mut text);
+            text
+        };
+        assert_eq!(open(&down), open(&g));
+        for (action, code) in [(Action::SiteRound(0), "IS_RECOVERING"), (Action::SiteRound(1), "IS_RECOVERING"),
+            (Action::SiteRound(99), "IS_RECOVERING"), (Action::WorldRoom(id), "IS_RECOVERING"),
+            (Action::WorldRoom(id + 1), "ENCOUNTER_SITE_LOCKED")] {
+            assert!(matches!(down.change(down.version, action, at), Err(e) if e == code), "{}", code);
+        }
+        let page = |g: &Game| render(g, "/site-fight", at, None).unwrap();
+        let waiting = page(&down);
+        assert!(waiting.contains("Recover at camp") && waiting.contains("/play/abandon-world") && waiting.contains("Round history"));
+        for control in ["/play/site-round", r#"name="target""#, "/play/world-room"] { assert!(!waiting.contains(control), "{}", control); }
+        assert!(page(&g).contains("/play/site-round") && !page(&g).contains("Recover at camp"));
+        // Giving up stays free, and after the recovery the same fight goes on.
+        assert!(current(&act(&down, Action::WorldAbandon(id), at), at).is_none());
+        let well = act(&down, Action::Rest(3, 0), at);
+        assert_eq!(open(&well), open(&g));
+        let next = act(&well, Action::SiteRound(0), at);
+        assert_eq!(current(&next, at).map_or_else(|| last(&next).room.rounds.len(), |o| o.room.rounds.len()), 2);
     }
 
     #[test]
