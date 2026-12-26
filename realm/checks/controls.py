@@ -1201,6 +1201,7 @@ def check_world():
                           "reuse-room-word", "wrong-room-curve", "late-finisher", "pinned-enemy-acts",
                           "highest-under-lowest", "useless-room-defend", "safe-channeling", "pay-decayed",
                           "overfull-room-pool", "overfull-drink",
+                          "variant-before-creature", "train-unmet-variant", "train-without-health",
                           "count-every-kill-twice", "exclude-roster-64", "ignore-skill-level", "rank-xp-as-level",
                           "shared-first", "unlisted-viewer", "refuse-last-point", "reject-exact-debit", "early-arena", "early-middle", "late-high", "prefix-first", "repeat-reward",
                           "free-reroll", "skip-fourth-amount", "reject-full-pool", "reject-empty-pool",
