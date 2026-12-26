@@ -36,7 +36,7 @@ The comparisons run the pinned TypeScript with its database, clock and random dr
 
 The rounds use all fifty actions, every kind of potion, every enemy pattern, summoned enemies, stacked effects, event rooms and rooms resolved at once, with skills of 1, 30, about 90 and 100 and eight sets of attributes.
 
-We changed 55 single places in the two crates, 27 in `raids` and 28 in `raidfight`. All 55 new deliberate faults were refused, 26 of them with a printed counterexample. For the other 29 the checker names the broken rule.
+The new faults each change a single place in the two crates, 27 in `raids` and 28 in `raidfight`. All 55 new deliberate faults were refused, 26 of them with a printed counterexample. For the other 29 the checker names the broken rule.
 
 **The comparison found two faults that every proof had passed.** The game logged a hit score of zero where the original never goes below one. It also kept the taunt of a member who had fallen before the round, which let the enemies attack somebody else. Both rules were missing from our contract. A third gap was in the comparison itself: it did not look at fields that a line of the log leaves empty, so 225 changed words went unnoticed. It now requires them to be zero.
 
