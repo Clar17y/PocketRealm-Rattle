@@ -258,7 +258,8 @@ def deliver(port, *pieces, pause=.0005):
     with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         for i, piece in enumerate(pieces):
-            if i:
+            # A zero pause sends one byte at a time without yielding the CPU between bytes.
+            if i and pause:
                 sleep(pause)
             sock.sendall(piece)
         with HTTPResponse(sock) as response:
