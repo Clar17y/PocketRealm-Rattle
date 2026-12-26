@@ -185,7 +185,7 @@ for (const name of ['services/turnBankService', 'services/hpService', 'services/
   'services/explorationTrackingService', 'services/resourceProspectingService', 'services/zoneService',
   'utils/routeServiceResponse']) aliases['../'+name] = local;
 const source = pinned(game, files, aliases), load = {};
-for (const name of ['shared', 'prefixes', 'xp', 'shop', 'buffs', 'grant', 'dates', 'travel', 'recipes']) {
+for (const name of ['shared', 'prefixes', 'xp', 'shop', 'buffs', 'grant', 'dates', 'travel', 'ids', 'recipes']) {
   load[name] = await import(source.urls[name]);
 }
 source.close();
@@ -214,6 +214,12 @@ export const crafts = ['refining', 'alchemy', 'tanning', 'weaving', 'weaponsmith
   'tailoring', 'jewelcrafting'];
 const recipes = load.recipes.getAllRecipes();
 export const lessons = recipes.filter(r => r.soulbound);
+// Learned bits follow the equipment order of relics-reference, with the
+// four Forest Edge rewards first. The draw still uses original recipe order.
+const {adv, wep} = load.ids.IDS;
+const forest = [adv.ratHideGloves, adv.spiderSilkBelt, adv.boarHideBoots, wep.boarTuskMace];
+const equipment = [...new Set([...forest, ...lessons.map(r => r.resultTemplateId)])];
+assert.equal(equipment.length, lessons.length);
 Object.assign(fixed, {
   zone:zones, mobTemplate:mobs, zoneConnection:roads.map(road => ({...road, toZone:zones.find(z => z.id === road.toId)})),
   craftingRecipe:recipes.map(r => ({...r, resultTemplate:{name:r.resultTemplateId}})),
@@ -323,7 +329,8 @@ export const defeated = () => [tables.playerBestiary[0].kills,
 
 /// What the player knows and can make. The bits follow the order of lessons.
 export function education(learned, levels) {
-  tables.playerRecipe = lessons.filter((_, i) => learned >> BigInt(i) & 1n).map(r => ({playerId, recipeId:r.id}));
+  tables.playerRecipe = lessons.filter(r => learned >> BigInt(equipment.indexOf(r.resultTemplateId)) & 1n)
+    .map(r => ({playerId, recipeId:r.id}));
   tables.playerSkill = crafts.map((skillType, i) => ({playerId, skillType, level:levels[i]}));
 }
 export const newest = () => lessons.findIndex(r => r.id === tables.playerRecipe.at(-1).recipeId);

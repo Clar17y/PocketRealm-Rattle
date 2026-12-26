@@ -162,10 +162,12 @@ function compare(probe,cases) {
 const probe = process.argv[2] ?? '--reference-only';
 const rules = compare(probe,rows);
 let changed = 0, draws = 0;
-const gear = await kit([104]);
+// The P14 probe takes unmodified drops, not the encoded rolls of a craft.
+const gear = await kit([33,14,28,34,8,16,17,18,5,26]);
 for (const mode of [hunt14,ambush,boosted,beset]) {
   for (const mob of [0,3,14,78,82,101]) {
     const base = {gear,profile:[40,5,5,5,5,5],levels:[30,30,30],mob,prefix:0,seed:90+mob,
+      rotation:[[0,0,0,0,50,'-']],
       explored:mode === beset,...([boosted,beset].includes(mode) && {guild:{combatDamage:0.1,defenseBoost:0.15}})};
     const plain = await mode(base);
     for (const iron of [false,true]) {
