@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "onlineoffice",
+    deps = [
+        "//realm/api:api",
+        "//realm/jwt:jwt",
+        "//realm/online/works:onlineworks",
+        "@rattle//library/std",
+    ],
+)

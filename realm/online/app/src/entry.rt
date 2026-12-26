@@ -1,6 +1,6 @@
 //! Admission follows the guard list before asking the route about its fields.
 
-use api::{Call, Refusal, Sender, refusal};
+use api::{Call, Input, Refusal, Sender, refusal};
 use api::routes::{self, Guard, Limiter, Route};
 use json::{Json, object};
 use jwt::Claims;
@@ -161,6 +161,9 @@ pub fn health(path: &str, stopping: bool, well: bool) -> Option<Dispatch> {
     Some(Dispatch::Say(onlineparts::json(code, &object! { "status": status })))
 }
 
+/// How a part of the game takes its requests.
+type Part = fn(&Route, &Input, Option<&Claims>, &str, u32) -> Result<Option<Box<dyn Act + Send>>, Refusal>;
+
 impl Game {
     fn touch(&self, player: &str, now: u64) {
         let mut visits = self.visits.lock().unwrap();
@@ -256,7 +259,12 @@ impl Game {
             }
         }
         let input = routes::check(a.route, &a.call)?;
-        for part in [onlinehero::route] {
+        let parts: [Part; 10] = [
+            onlineawards::route, onlinebattle::route, onlineentry::route, onlinegoods::route,
+            onlinehall::route, onlinehero::route, onlineoffice::route, onlinepeople::route,
+            onlinerounds::route, onlineworld::route,
+        ];
+        for part in parts {
             if let Some(action) = part(a.route, &input, a.claims.as_ref(), &a.id, a.seed)? {
                 return Ok(Dispatch::Do(action));
             }
