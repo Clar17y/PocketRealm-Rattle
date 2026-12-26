@@ -740,6 +740,7 @@ footer span {color:var(--accent); margin:0 7px}
 .party-join,.friends-page {margin-inline:auto; overflow-wrap:anywhere}
 .party-join {max-width:29rem; background:linear-gradient(145deg,#312819,var(--surface) 55%)}
 .party-join label,.friends-page label {margin:0}
+.party-join label+label,.party-join label+button {margin-top:14px}
 .party-join input,.friends-page input {font-size:1rem; border-color:#93764a}
 .party-join label+p,.settings label+p {font-size:.9rem; margin:6px 0 14px}
 .party-join .doors {display:flex; flex-wrap:wrap; gap:4px 20px; margin:14px 0 0}
@@ -748,7 +749,7 @@ footer span {color:var(--accent); margin:0 7px}
 .settings {max-width:42rem; margin-inline:auto; overflow-wrap:anywhere}
 .settings form {margin-bottom:14px}
 .settings .badge-filters {grid-template-columns:1fr 1fr; margin-bottom:18px}
-.settings .badge-filters a:first-child {grid-column:auto}
+.settings .badge-filters a {grid-column:auto}
 .sessions {list-style:none; padding:0}
 .sessions li {display:flex; flex-wrap:wrap; align-items:center; gap:4px 14px; padding:12px 0; border-top:1px solid var(--edge)}
 .sessions li span {flex:1 1 14rem; color:var(--muted); font-size:.94rem}
