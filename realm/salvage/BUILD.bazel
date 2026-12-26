@@ -14,3 +14,11 @@ rattle_test(
     size = "small",
     crate = ":salvage",
 )
+
+test_suite(
+    name = "salvage_area_test",
+    tests = [
+        ":salvage_test",
+        "//realm/salvage/text:gear_text_test",
+    ],
+)

@@ -7,6 +7,7 @@ import sys
 from threading import Barrier
 
 from artisan_restart import PIN, town, world
+from arrival_restart import Page
 from boss_restart import root
 from boss_stress import Aim, attempt, dying
 from compare import canonical, check, request
@@ -16,8 +17,12 @@ from gear_compare import encode
 from gear_restart import dressed, hp
 from lifecycle import NOW, fixture, ok, preserved, refused_start, reject
 from outfit_restart import key
+import rotations_restart as rotations
+import season_restart as seasons
+import siteplay_restart as rooms
 from upgrade import resume
 from vex_restart import Member, Piece
+from world_restart import veteran
 
 SINGLE = "/play/salvage"
 BATCH = SINGLE + "-batch"
@@ -27,8 +32,11 @@ HEALTH, GREATER = 100000057, 100000058
 
 
 def head(save, orders, pieces, fights=0):
-    expected = f"PR51 {orders} {pieces} {fights} ".encode()
-    require(save.read_bytes().startswith(expected), "history counters and order")
+    fields = save.read_bytes().split()
+    at = fields.index(b"PR51")
+    require(list(map(int, fields[at+1:at+4])) == [orders, pieces, fights], "history counters")
+    require(all(int(word[2:]) > 51 for word in fields[:at] if word.startswith(b"PR")), "wrapper order")
+    return fields[at:]
 
 
 def selection(rev, *items):
@@ -44,8 +52,10 @@ def solo(app, digest):
         with resume(*app, save, NOW) as port:
             with preserved(save):
                 old = ok(request(port, "/salvage/all"))
-                require(old.count(" checked>") == 5, "three carried and two stored")
-                require(old.index('name="rev"') < old.index('form="salvage-0"'), "revision before selection")
+                controls = Page(old).named["salvage-0"]
+                selected = [(c["name"], int(c["value"])) for c in controls if c["type"] == "hidden" or "checked" in c]
+                require(selected == selection(rev, GEAR, GEAR, GEAR, STASH, STASH), "revision before three carried and two stored")
+                require("Compared with equipped gear" in ok(request(port, "/equipment")), "preview before equip")
                 require("No fights yet" in ok(request(port, "/fights")), "empty list")
                 require("Restores 400 HP" in ok(request(port, "/storage/G")), "stash filter")
                 require("Restores 400 HP" not in ok(request(port, "/storage/Z")), "hidden stash row")
@@ -70,6 +80,9 @@ def solo(app, digest):
             require(hp(port)[0] == hp(port)[1], "healing clipped to maximum")
             reject(port, save, "/play/drink", dict(rev=rev+3, item=HEALTH), 400, "FULL_HP")
             sale = selection(rev+3, HEALTH, HEALTH, GEAR)
+            with preserved(save):
+                rows = Page(ok(request(port, "/inventory"))).named["sale-0"]
+                require(rows[0]["name"] == "rev" and {HEALTH, GEAR} <= {int(c["value"]) for c in rows[1:]}, "sale selection")
             require("Sold 2 items" in ok(request(port, "/play/sell-batch", sale)), "whole stack and one piece")
             reject(port, save, "/play/sell-batch", sale, 409, "STALE_FORM")
             head(save, 2, 4)
@@ -80,6 +93,11 @@ def solo(app, digest):
     for bad in [b"PR51 0 4 0 ", b"PR51 2 101 0 ", b"PR51 2 4 101 ", b"PR51 2 4 1 "]:
         with fixture(saved.replace(b"PR51 2 4 0 ", bad, 1)) as save:
             refused_start(*app, save, NOW, "INVALID_SAVE")
+    # A template with a long condition leaves at most one byte for the new record.
+    row = rotations.record(1, "Long", rotations.slot(2, 3, effect="x", then=1))
+    with fixture(seasons.filled(rotations.library(2, 1, row) + raw)) as save:
+        with resume(*app, save, NOW) as port:
+            reject(port, save, SINGLE, dict(rev=rev, item=GEAR), 400, "CAMPAIGN_LIMIT")
 
 
 def battles(app, digest):
@@ -102,20 +120,71 @@ def battles(app, digest):
         with fixture(encode(s)) as save:
             with resume(*app, save, NOW) as port:
                 ok(request(port, "/play/"+action, dict(rev=37, **args)))
-                head(save, 0, 0, 1)
-                check("source", int(save.read_bytes().split()[5]), source)
+                check("source", int(head(save, 0, 0, 1)[5]), source)
             with preserved(save), resume(*app, save, NOW) as port:
                 require('class="fight"' in ok(request(port, "/fights")), "history after restart")
                 if source == 1:
                     require("PocketRealm Combat Log" in ok(request(port, "/encounter")), "copy text")
             digest.update(save.read_bytes())
+    with fixture(encode(veteran())) as save:
+        with resume(*app, save, NOW) as port:
+            ok(request(port, "/play/travel", dict(rev=37, destination=2)))
+            head(save, 0, 0, 2)
+        with preserved(save), resume(*app, save, NOW) as port:
+            for source, count in [("travel", 2), ("exploring", 0)]:
+                html = ok(request(port, f"/fights/all/{source}/2/all/xp/1"))
+                check("road fights in the original zone", html.count('class="fight"'), count)
+        digest.update(save.read_bytes())
+    with fixture(rooms.ROOT) as save:
+        player = rooms.Player(*app, save, rooms.NAME)
+        with player.serve():
+            rooms.create(player, 0)
+            rooms.enter(player)
+            rev = player.form(player.get("/site-fight"), rooms.ROUND)["rev"]
+            for action in (SINGLE, BATCH):
+                player.refuse(action, dict(player=rooms.NAME, rev=rev, item=GEAR), 400, "ENCOUNTER_SITE_LOCKED")
+            require(b"PR51 " not in player.file.read_bytes(), "no entry before settlement")
+        rooms.fight(player)
+        fields = head(player.file, 0, 0, 1)
+        require(fields[5] == b"4" and fields[13] == b"1", "manual room")
+        digest.update(player.file.read_bytes())
+
+
+def supplied(name):
+    piece = Piece(GEAR, 29, 100, 10000, copies=2)
+    return Member(name, zone=0, pieces=(piece,)).encode()
+
+
+def season(app, digest):
+    with seasons.root(seasons.Story(app).state) as save:
+        for step in [("create", "Frost", "2023-11-14", "2023-12-14T18:00"), ("prepare", 1), ("activate", 1)]:
+            require(seasons.run(app, save, NOW, *step)[0] == 0, "season start")
+        with party.server(app, save, ("party",)) as live:
+            seasons.Seat(live, NAMES[0]).turn("season-join", rev=1, name="Moss")
+        # Give only this seasonal character two pieces before restarting.
+        member = seasons.MEMBERS[0]
+        away = save.parent / seasons.inside(1, member)
+        away.write_bytes(supplied("Moss"))
+        with preserved(save.with_name(member)):
+            with party.server(app, save, ("party",)) as live:
+                seat = seasons.Seat(live, NAMES[0])
+                require(seat.name == "Moss", "seasonal character")
+                seat.act("salvage-batch", rev=100, item=GEAR)
+                head(away, 1, 1)
+                require("Recent Activity" in seat.get("/"), "seasonal receipt")
+                require("Recent Activity" not in seasons.Seat(live, NAMES[1]).get("/"), "separate history")
+            require(seasons.run(app, save, NOW, "end", 1)[0] == 0, "season ended")
+            with party.server(app, save, ("party",)) as live, seasons.guard(save):
+                seat = seasons.Seat(live, NAMES[0])
+                for action in ("salvage", "salvage-batch"):
+                    seat.act(action, 403, "SEASON_ENDED", rev=101, item=GEAR)
+            digest.update(away.read_bytes())
 
 
 def group(app, digest):
     files = {"realm.save": party.world()}
     for i, name in enumerate(NAMES, 1):
-        piece = Piece(GEAR, 29, 100, 10000, copies=2)
-        files[f"member-P{i:02}.save"] = Member(name, zone=0, pieces=(piece,)).encode()
+        files[f"member-P{i:02}.save"] = supplied(name)
     path = lambda save, i: save.with_name(f"member-P{i:02}.save")
     fields = dict(rev=100, item=GEAR)
     with root(files) as save:
@@ -168,9 +237,11 @@ def run(app):
     digest = sha256()
     solo(app, digest)
     battles(app, digest)
+    season(app, digest)
     hits = group(app, digest)
     return dict(revision=PIN, http=True, members=3, raced=3, damaged=4,
-                interrupted=hits, sources=[1, 2, 4], saves_sha256=digest.hexdigest())
+                interrupted=hits, sources=[1, 2, 3, 4], manual=True, season=True, full=True,
+                saves_sha256=digest.hexdigest())
 
 
 if __name__ == "__main__":

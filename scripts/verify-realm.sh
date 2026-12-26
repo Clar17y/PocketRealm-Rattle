@@ -11,8 +11,7 @@ bundle=$(sed -n 's/^Playable directory //p' "$out/build.log")
 [[ -x "$bundle/pocketrealm" && -s "$bundle/assets/style.css" ]] || fail 'Missing application bundle.'
 # One entry per line, so that areas can be joined without a conflict.
 tests=(
-    //realm/salvage:salvage_test
-    //realm/salvage/text:gear_text_test
+    //realm/salvage:salvage_area_test
     //realm/gate:revision_test
     //realm/http:localhttp_test
     //resources:resources_test
