@@ -91,6 +91,26 @@ test('a cache failure stops before the current request', async () => {
     /closed\/bet: cache setup, 2 steps not compared: cache unavailable/)
 })
 
+test('rows written while the first sockets connect are differences and stop a recording', async () => {
+  function connecting() {
+    let state = {}
+    const store = { db: { $extends: () => ({}) }, tables: [{ name: 'players', keys: ['id'] }], snapshot: async () => state }
+    const clients = {
+      messages: {}, close() {}, play: async () => ({ status: 200, headers: {} }),
+      connect() { state = { players: { '[1]': { id: 1, gold: 5 } } } },
+    }
+    return [store, clients]
+  }
+  const users = { a: { id: 'a'.repeat(36) } }
+  const step = { name: 'first', requests: [{ url: '/player' }], responses: [{ status: 200, headers: {} }], rows: [], messages: {} }
+  const [store, clients] = connecting()
+  const errors = await replaySteps({ suite: 'delayed', steps: [step], opening: {} }, store, users, clients)
+  assert.deepEqual(errors.map(d => [d.path, d.primaryKey]), [['/opening/late/rows/0', { id: 1 }]])
+  const [other, sockets] = connecting()
+  await assert.rejects(recordCases('delayed', other, users, null, sockets, () => assert.fail('the cases ran after a write')),
+    /delayed\/opening: late change in players key {"id":1}/)
+})
+
 test('a snapshot after cache-only setup is a fixture observation', async () => {
   const clients = { messages: {}, close() {}, play: assert.fail }
   let ready = false

@@ -130,9 +130,12 @@ export async function recordCases(suite, store, users, redis, clients, run) {
   const handshake = who => step('socket-' + who, [{ who, handshake: true }])
   const emit = (name, who, event, ...args) => step(name, [{ who, event, args }])
   try {
+    const quiet = await store.snapshot()
     await connectAll(clients, users)
     prev = expected = await store.snapshot()
     const opening = takeMessages(clients)
+    // The original changes no row while the first sockets connect.
+    check(delta(quiet, expected), {})
     await run({ db, users, call, refuse, race, missedRace, now, missing, emit, handshake, cache, store: caseStore })
     if (!steps.length) throw Error('empty suite ' + suite)
     const final = await boundary(store, clients, expected)

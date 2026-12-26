@@ -63,6 +63,8 @@ export async function replaySteps({ suite, steps, opening }, store, users, clien
   try {
     const initial = await store.snapshot()
     const compare = new Comparator(initial, store.tables)
+    // Rows written while the first sockets connect are differences too.
+    after = initial
     // Each bank probe starts from an independent source case. A successful
     // competing write can leave a row absent from the recorded setup delta.
     const independent = ['versions', 'versions-missing'].includes(suite) ? structuredClone(initial) : null
