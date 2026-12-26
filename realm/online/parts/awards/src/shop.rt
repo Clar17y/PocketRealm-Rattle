@@ -416,7 +416,7 @@ impl Awards {
 
         for prefix in quests::MOB_PREFIX_KEYS {
             tx.ask(
-                "INSERT INTO player_bestiary_prefixes(player_id,mob_template_id,prefix,kills,first_encountered_at) \
+                "INSERT INTO player_bestiary_prefixes(player_id,mob_template_id,prefix,kills,first_seen_at) \
                  VALUES($1::text,$2::text,$3::text,10,(TIMESTAMP 'epoch'+($4::bigint/86400000)*INTERVAL '1 day'+($4::bigint%86400000)*INTERVAL '1 ms')) \
                  ON CONFLICT (player_id,mob_template_id,prefix) DO UPDATE SET kills=GREATEST(player_bestiary_prefixes.kills,10)",
                 &[&player, &mob_id, &prefix, &now],

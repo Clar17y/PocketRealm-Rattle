@@ -31,13 +31,104 @@ pub enum Field { Skills, Hp, Resources, CharacterProgression, Gold, Buffs, Inven
 fn unfinished<T>(_name: &str) -> Work<T> { Err(Fault::BadRow) }
 
 /// inventoryService.ts:194
-pub fn state(_tx: &mut Tx<'_>, _player: &str) -> Work<Inventory> {
-    unfinished("state")
+pub fn state(tx: &mut Tx<'_>, player: &str) -> Work<Inventory> {
+    let items = tx.ask(
+        "SELECT i.template_id,it.stackable \
+         FROM items i \
+         JOIN item_templates it ON it.id=i.template_id \
+         LEFT JOIN player_equipment pe ON pe.item_id=i.id \
+         WHERE i.owner_id=$1::text AND i.in_stash=false AND pe.item_id IS NULL",
+        &[&player],
+    )?;
+    let mut stackables = std::collections::HashSet::new();
+    let mut used = 0u32;
+    for row in &items {
+        let tid = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+        let stackable = rowbase::flag(row, 1)?.ok_or(Fault::BadRow)?;
+        if stackable {
+            if stackables.insert(tid) {
+                used = used.checked_add(1).ok_or(Fault::BadRow)?;
+            }
+        } else {
+            used = used.checked_add(1).ok_or(Fault::BadRow)?;
+        }
+    }
+
+    let prem = tx.ask(
+        "SELECT a.is_premium,(extract(epoch FROM a.premium_expires_at)*1000)::bigint \
+         FROM players p JOIN accounts a ON a.id=p.account_id WHERE p.id=$1::text",
+        &[&player],
+    )?;
+    let champion = match prem.get(0) {
+        Some(row) => {
+            let expiry = rowbase::ms(row, 1)?.and_then(|n| u64::try_from(n).ok());
+            rowbase::flag(row, 0)? == Some(true) && expiry.is_some_and(|end| tx.now < end)
+        }
+        None => false,
+    };
+
+    let equipped = tx.ask(
+        "SELECT pe.slot,i.rarity,i.bonus_stats::text,it.tier \
+         FROM player_equipment pe \
+         JOIN items i ON i.id=pe.item_id \
+         JOIN item_templates it ON it.id=i.template_id \
+         WHERE pe.player_id=$1::text AND pe.slot IN ('backpack','belt') AND pe.item_id IS NOT NULL",
+        &[&player],
+    )?;
+    let mut backpack_tier = 0u32;
+    let mut backpack_rank = 0u32;
+    let mut belt_bonus = 0u32;
+    for row in &equipped {
+        let slot = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+        if slot == "backpack" {
+            let tier = rowbase::int(row, 3)?.ok_or(Fault::BadRow)?;
+            backpack_tier = tier.max(0) as u32;
+            let rarity = rowbase::text(row, 1)?.ok_or(Fault::BadRow)?;
+            backpack_rank = match rarity.as_str() {
+                "uncommon" => 1,
+                "rare" => 2,
+                "epic" => 3,
+                "legendary" => 4,
+                _ => 0,
+            };
+        } else if slot == "belt" {
+            if let Some(raw) = rowbase::text(row, 2)? {
+                if let Some(Json::Number(n)) = json::read(raw.as_bytes()).and_then(|v| v.get("inventorySlots").cloned()) {
+                    if n.is_finite() && n >= 0.0 && n <= u32::MAX as f64 {
+                        belt_bonus = n as u32;
+                    }
+                }
+            }
+        }
+    }
+
+    let capacity = if backpack_tier <= 65_535 && belt_bonus <= 8 {
+        inventory::capacity(backpack_tier, backpack_rank, belt_bonus, if champion { 1 } else { 0 }, used).slots
+    } else {
+        let bp = if backpack_tier > 0 {
+            backpack_tier.checked_mul(8).and_then(|v| v.checked_add(backpack_rank * 2)).ok_or(Fault::BadRow)?
+        } else {
+            0
+        };
+        24u32.checked_add(bp)
+            .and_then(|v| v.checked_add(belt_bonus))
+            .and_then(|v| v.checked_add(if champion { 8 } else { 0 }))
+            .ok_or(Fault::BadRow)?
+    };
+    Ok(Inventory { used_slots: used, capacity, available_slots: capacity.saturating_sub(used) })
 }
 
 /// inventoryService.ts:203
-pub fn assert_not_over_encumbered(_tx: &mut Tx<'_>, _player: &str) -> Work<Result<(), api::Refusal>> {
-    unfinished("assert_not_over_encumbered")
+pub fn assert_not_over_encumbered(tx: &mut Tx<'_>, player: &str) -> Work<Result<(), api::Refusal>> {
+    let inv = state(tx, player)?;
+    if inv.used_slots > inv.capacity {
+        return Ok(Err(api::refusal(
+            400,
+            "OVER_ENCUMBERED",
+            "Over-encumbered! Drop, sell, stash, or salvage items to make space.",
+        )));
+    }
+    Ok(Ok(()))
 }
 
 /// inventoryService.ts:82
