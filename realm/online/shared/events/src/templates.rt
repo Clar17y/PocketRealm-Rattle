@@ -1,0 +1,125 @@
+//! World event template definitions matching WORLD_EVENT_TEMPLATES in declaration order.
+//! Source: packages/shared/src/constants/worldEventTemplates.ts.
+
+use core::num::casts::FloatCast;
+use json::{Json, object};
+
+pub const COUNT: usize = worldevents::COUNT as usize;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Template {
+    pub index: usize,
+    pub kind: &'static str,
+    pub scope: &'static str,
+    pub title: &'static str,
+    pub description: &'static str,
+    pub effect_type: &'static str,
+    pub effect_value: f64,
+    pub weight: u32,
+    pub targeting: &'static str,
+    pub fixed_target: Option<&'static str>,
+}
+
+const FIXED_TARGETS: [&str; 43] = [
+    "Abominations", "Bandits", "Bats", "Boars", "Crawlers",
+    "Elementals", "Fae", "Goblins", "Golems", "Harpies",
+    "Serpents", "Spiders", "Spirits", "Swamp Beasts", "Treants",
+    "Undead", "Vermin", "Witches", "Wolves", "Abyssal Kelp",
+    "Ancient Ore", "Bogwood Log", "Cave Moss", "Copper Ore", "Crystal Wood",
+    "Dark Iron Ore", "Elderwood Log", "Forest Sage", "Fungal Wood", "Glowcap Mushroom",
+    "Gravemoss", "Iron Ore", "Maple Log", "Mithril Ore", "Moonpetal",
+    "Oak Log", "Petrified Wood", "Sandstone", "Shimmer Fern", "Starbloom",
+    "Tin Ore", "Willow Log", "Windbloom",
+];
+
+pub fn effect_name(code: u32) -> &'static str {
+    match code {
+        1 => "damage_up",
+        2 => "damage_down",
+        3 => "hp_up",
+        4 => "hp_down",
+        5 => "spawn_rate_up",
+        6 => "spawn_rate_down",
+        7 => "drop_rate_up",
+        8 => "drop_rate_down",
+        9 => "yield_up",
+        _ => "yield_down",
+    }
+}
+
+pub fn weight(index: usize) -> u32 {
+    match index {
+        0 | 2 | 6 | 8 | 12 | 14 => 15,
+        4 => 20,
+        15..=57 => 8,
+        58..=67 => 6,
+        _ => 10,
+    }
+}
+
+pub fn targeting(index: usize) -> &'static str {
+    match index {
+        0..=3 | 6..=11 => "zone",
+        4..=5 | 34..=57 | 64..=67 => "resource",
+        _ => "family",
+    }
+}
+
+pub fn fixed_target(index: usize) -> Option<&'static str> {
+    let offset = index.checked_sub(15)?;
+    FIXED_TARGETS.get(offset).copied()
+}
+
+pub fn get(index: usize) -> Option<Template> {
+    if index >= COUNT { return None; }
+    let i = index as u32;
+    let (code, percent) = worldevents::effect(i);
+    let (title, description) = worldevents::text(i);
+    Some(Template {
+        index,
+        kind: if code <= 6 { "mob" } else { "resource" },
+        scope: if index < 15 { "zone" } else { "world" },
+        title,
+        description,
+        effect_type: effect_name(code),
+        effect_value: f64::from(percent) / 100.0,
+        weight: weight(index),
+        targeting: targeting(index),
+        fixed_target: fixed_target(index),
+    })
+}
+
+pub fn all() -> Vec<Template> {
+    (0..COUNT).filter_map(get).collect()
+}
+
+pub fn duration_hours(index: usize) -> f64 {
+    if index >= 15 { 4.0 } else { 6.0 }
+}
+
+pub fn to_json(t: &Template) -> Json {
+    let mut obj = object! {
+        "id": t.index as u32,
+        "type": t.kind,
+        "scope": t.scope,
+        "title": t.title,
+        "description": t.description,
+        "effectType": t.effect_type,
+        "effectValue": t.effect_value,
+        "weight": t.weight,
+        "targeting": t.targeting
+    };
+    if let Some(fixed) = t.fixed_target {
+        if let Json::Object(ref mut fields) = obj {
+            fields.push(("fixedTarget".to_string(), Json::Text(fixed.to_string())));
+        }
+    }
+    obj
+}
+
+pub fn pick_weighted(eligible: &[usize], word: u32) -> Option<usize> {
+    if eligible.is_empty() { return None; }
+    let weights: Vec<spawns::F> = eligible.iter().map(|&i| FloatCast::cast(weight(i))).collect();
+    let index = spawns::pick(&weights, wilds::draw(word)).index.checked_sub(1)?;
+    eligible.get(index).copied()
+}
