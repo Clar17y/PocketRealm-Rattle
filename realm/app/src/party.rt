@@ -1,6 +1,6 @@
 //! The signed-in owner is determined by the session before a character file
 //! is opened. Solo requests never enter this dispatcher.
-use crate::{account_page, art, casino_log, casino_page, characters, friend_page, page, pvp_ledger, settings, state, world, Server, HTML,
+use crate::{account_page, art, bestiary_page, casino_log, casino_page, characters, friend_page, page, pvp_ledger, settings, state, world, Server, HTML,
     JSON, TEXT};
 use crate::account_page::Door;
 use crate::boss_store::{Command, Fight};
@@ -307,10 +307,10 @@ impl Party {
             self.refresh(&changes);
             return Ok(html);
         }
-        if path == crate::boss_guide::PATH {
+        if bestiary_page::path(path) {
             if fields.is_some() { return Err("NOT_FOUND"); }
             self.shared.intact(save, Shared::Encounters)?;
-            let html = crate::boss_guide::render(&g, self.bosses.state.members[slot].seen);
+            let html = bestiary_page::render(&g, path, self.bosses.state.members[slot].seen)?;
             return Ok(characters::scoped(html, Some(name)));
         }
         if path == "/casino" {

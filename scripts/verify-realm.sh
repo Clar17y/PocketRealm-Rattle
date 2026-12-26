@@ -70,6 +70,7 @@ tests=(
     //realm/digest:digest_test
     //realm/accounts:accounts_test
     //realm/vex:vex_test
+    //realm/bestiary:bestiary_test
     //realm/worldevents:worldevents_test
     //realm/siteplay:siteplay_test
 )
@@ -120,6 +121,7 @@ probes=(
     //realm/digest/probe:probe
     //realm/accounts/probe:probe
     //realm/vex/probe:probe
+    //realm/bestiary/probe:probe
     //realm/worldevents/probe:probe
     //realm/siteplay/probe:probe
 )
@@ -256,6 +258,8 @@ compare_probe vex forge vex_forge
 compare_probe vex rewards reward_replay
 compare_probe vex bossfight bossfight_replay
 check_campaign vex vex_restart
+check_probe bestiary bestiary_replay
+check_campaign bestiary bestiary_restart
 node realm/checks/event_data.mjs
 check_probe worldevents event_replay event_effects
 check_campaign worldevents arrival_compare event_restart

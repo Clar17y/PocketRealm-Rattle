@@ -1,0 +1,42 @@
+"""The recorded results of the Bestiary add up, and the report quotes them."""
+from pathlib import Path
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from realm.bestiary.results import check
+from realm.field.results.check import read
+from realm.results.recorded import check_table
+
+
+class Bestiary(unittest.TestCase):
+    def test_comparison_saw_both_sides_of_every_limit(self):
+        rules = read("bestiary_replay", check.HERE)
+        self.assertFalse(rules["referenceOnly"])
+        self.assertEqual(rules["rows"], sum(rules["counts"].values()))
+        for part in ("Accuracy", "Defence", "Behaviour", "Lore", "Effects"):
+            self.assertTrue(rules["shown"][part] and rules["shown"][part + " hidden"], part)
+        # One victory opens the page, so these are never hidden on it.
+        self.assertEqual(rules["shown"]["HP"], rules["shown"]["Appearance"])
+
+    def test_campaign_reached_every_state(self):
+        rules, played = (read(name, check.HERE) for name in ("bestiary_replay", "bestiary_restart"))
+        self.assertTrue(played["http"])
+        self.assertEqual([played[key] for key in ("revision", "source_sha256")],
+                         [rules[key] for key in ("revision", "source_sha256")])
+        self.assertTrue(all(played[key] for key in ("won", "lost", "ambushes", "hidden", "opened", "starts")))
+        self.assertEqual(set(played["tiles"]), {"beaten", "unknown", "locked"})
+        # Every list shows each of the 107 creatures once.
+        self.assertEqual(sum(played["tiles"].values()) % 107, 0)
+
+    def test_report_quotes_the_table(self):
+        report = (check.HERE / "REPORT.md").read_text(encoding="utf8").splitlines()
+        table = check.coverage_table()
+        check_table(report, table, "coverage")
+        for wrong in (table[:-1] + [table[-1].replace("Starts", "Stops")], table[:2] + table[:1:-1]):
+            with self.assertRaisesRegex(ValueError, "coverage"):
+                check_table(report, wrong, "coverage")
+
+
+if __name__ == "__main__":
+    unittest.main()

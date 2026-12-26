@@ -1,0 +1,31 @@
+"""Write the coverage table of the Bestiary from the recorded results."""
+from pathlib import Path
+import sys
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[2]))
+from realm.field.results.check import read
+
+
+def coverage_table():
+    rules, played = (read(name, HERE) for name in ("bestiary_replay", "bestiary_restart"))
+    counts, shown, tiles = rules["counts"], rules["shown"], played["tiles"]
+    return [
+        "| Recorded check | Coverage |",
+        "|---|---|",
+        f"| [Questions](bestiary_replay.json) | {rules['rows']:,} to the native rules, each with the answer of the pinned screen |",
+        f"| Creatures | {counts['CREATURE']:,} questions about all 107, on both sides of every limit and of every tier |",
+        f"| Boss moves | {shown['Move']} revealed or hidden, for zero to seven survived rounds |",
+        f"| Lists | {counts['LIST']} sets of victories with the order of all tiles and both numbers of the heading |",
+        f"| Variants | {counts['VARIANT']} cards at every limit, with victories over one creature and over all |",
+        f"| [Served pages](bestiary_restart.json) | {played['pages']:,} compared line by line, {played['opened']:,} of them of a creature |",
+        f"| Tiles | {tiles['beaten']:,} beaten, {tiles['unknown']:,} unknown and {tiles['locked']:,} locked creatures |",
+        f"| Pages that must not exist | {played['hidden']:,} of unbeaten creatures, all answered like an unknown address |",
+        f"| Real fights | {played['won']} won and {played['lost']} lost hunts and {played['ambushes']} ambushes, each followed by "
+        "a comparison |",
+        f"| Starts of the game | {played['starts']} |",
+    ]
+
+
+if __name__ == "__main__":
+    print(*coverage_table(), sep="\n")

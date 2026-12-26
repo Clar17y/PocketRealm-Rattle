@@ -1,6 +1,7 @@
 //! Server-rendered pages. Escape character names and internal error labels.
 //! No raw request body, player-supplied markup or file path is echoed.
 use crate::badge_page;
+use crate::bestiary_page;
 use crate::event_log::{self, Marks, REFUSED, STARTED};
 use crate::event_page;
 use crate::cargo::{self, in_town};
@@ -1933,12 +1934,7 @@ pub fn variant(code: u32) -> &'static str {
 }
 
 fn sightings(out: &mut String, g: &Game, mob: u32) {
-    let record = if mob < 11 {
-        g.hunt.as_ref().and_then(|h| h.entries.get(mob as usize))
-    } else {
-        g.world.as_ref().and_then(|w| w.entries.get(mob as usize))
-    };
-    if let Some(entry) = record {
+    if let Some(entry) = crate::known::row(g, mob) {
         if entry.seen != 0 {
             let mut total = 0u64;
             for &kills in entry.kills.iter() { total += kills as u64; }
@@ -2010,8 +2006,8 @@ fn hunt(out: &mut String, g: &Game, v: &View, blocked: bool) -> Outcome<()> {
     let zone = world::zone(g);
     out.push_str("<section>");
     scene(out, zone, &format!("{} · 50 turns per fight", here(g)), "Hunt", true);
-    let _ = write!(out, r#"<div class="row tools"><a href="/">‹ {}</a><a href="/equipment">Equipment</a><a href="/templates">Preview templates</a><a href="{}">World Bosses</a><a href="/encounter">Last encounter ›</a></div>"#,
-        here(g), crate::boss_guide::PATH);
+    let _ = write!(out, r#"<div class="row tools"><a href="/">‹ {}</a><a href="/equipment">Equipment</a><a href="/templates">Preview templates</a><a href="{}">Bestiary</a><a href="/encounter">Last encounter ›</a></div>"#,
+        here(g), bestiary_page::PATH);
     out.push_str(r#"<div class="rotations hunt-plan"><div class="panel rotation-active">"#);
     templates_page::hunt_preview(out, g, v)?;
     preview(out, g, if g.templates.current().is_empty() { "Light Attack" } else { "Weapon skill" }, false);
@@ -2045,7 +2041,7 @@ Defeat costs gold and can send you back to {}.</p>"#,
     }
     let marks = event_page::around(g);
     event_page::active(out, &marks, false);
-    out.push_str(r#"<h2>Bestiary</h2><p>These are base stats. A creature’s traits can change its health, attacks and rewards.</p>
+    out.push_str(r#"<h2>Creatures here</h2><p>These are base stats. A creature’s traits can change its health, attacks and rewards.</p>
 <div class="bestiary">"#);
     let (start, end) = roster::mob_range(zone);
     for mob in start..end {
@@ -2062,9 +2058,7 @@ Defeat costs gold and can send you back to {}.</p>"#,
             out.push_str("</form>");
         }
         sightings(out, g, mob);
-        if crate::boss_log::index(mob).is_some() {
-            let _ = write!(out, r#"<p><a href="{}">Boss rotation ›</a></p>"#, crate::boss_guide::PATH);
-        }
+        bestiary_page::link(out, g, mob);
         out.push_str("</article>");
     }
     out.push_str("</div></section>");
@@ -3007,7 +3001,7 @@ fn encounter(out: &mut String, g: &Game) -> Outcome<()> {
         (&h.last, g.direct.forest.as_ref())
     } else {
         out.push_str(r#"<section class="panel content"><h1>No encounters yet</h1><p>Fight a creature in the wilderness to record your first hunt here.</p>
-<a class="primary" href="/hunt">View bestiary</a> <a href="/log">Training log</a></section>"#);
+<a class="primary" href="/hunt">Go to Hunt</a> <a href="/log">Training log</a></section>"#);
         return Ok(());
     };
     // Never substitute the current template, unlocks or inventory for a replay.

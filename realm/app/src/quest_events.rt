@@ -1,7 +1,7 @@
 //! Project one accepted game action. Only the receipt selects a report:
 //! unrelated actions leave old combat, expedition and room logs in place.
 use crate::state::{Action, Game, Outcome, Receipt};
-use crate::{direct, hunt, world};
+use crate::{direct, known, world};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Event {
@@ -23,10 +23,6 @@ const WAGER: u32 = 9;
 const BET: u32 = 10;
 const RARE: u32 = 14;
 
-fn prefixed_kill(entry: &hunt::Entry) -> bool {
-    entry.kills[1..].iter().any(|&n| n != 0)
-}
-
 pub fn any_sighting(g: &Game) -> bool {
     g.hunt.as_ref().is_some_and(|h| h.entries.iter().any(|e| e.seen & !1 != 0))
         || g.world.as_ref().is_some_and(|w| w.entries.iter().any(|e| e.seen & !1 != 0))
@@ -40,12 +36,10 @@ pub fn has_prefix_access(g: &Game) -> bool {
     // Before any expeditions, all Forest sightings were direct.
     let direct_only = g.world.is_none() && !g.journey.as_ref().is_some_and(|j| j.last.at != 0);
     let forest = g.hunt.as_ref().is_some_and(|h| {
-        h.last.prefix != 0 || h.entries.iter().any(prefixed_kill)
-            || (direct_only && h.last.at != 0 && h.entries.iter().any(|e| e.seen & !1 != 0))
+        h.last.prefix != 0 || (direct_only && h.last.at != 0 && h.entries.iter().any(|e| e.seen & !1 != 0))
     });
-    forest || g.world.as_ref().is_some_and(|w| {
-        w.hunt.as_ref().is_some_and(|b| b.input.prefix != 0) || w.entries.iter().any(prefixed_kill)
-    })
+    forest || g.world.as_ref().and_then(|w| w.hunt.as_ref()).is_some_and(|b| b.input.prefix != 0)
+        || known::all(g).iter().any(|k| k.each[1..].iter().any(|&n| n != 0))
 }
 
 pub fn access(g: &Game) -> quests::Access {
@@ -190,6 +184,7 @@ pub fn collect(before: &Game, after: &Game, receipt: &Receipt) -> Outcome<Vec<Ev
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hunt;
     use crate::playbook::Edit;
 
     const NOW: u64 = 1_700_000_000_000;

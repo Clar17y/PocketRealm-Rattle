@@ -1,0 +1,88 @@
+//! What a character knows about the creatures of the wild. Every page and rule
+//! that asks for victories or met variants reads them here, so another source
+//! of knowledge has only one place to go.
+use crate::hunt::Entry;
+use crate::state::Game;
+
+/// Bit zero is the plain creature, which is not a variant.
+pub const VARIANTS: u32 = 0b111_1111_1110;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Known {
+    /// Victories over the creature. The original counts them apart from `each`.
+    pub kills: u64,
+    /// Victories over each form, the plain one first.
+    pub each: [u32; 11],
+    /// Bit n says that variant n was met, with or without a victory.
+    pub met: u32,
+}
+
+/// The saved row. Forest Edge keeps its own, also for ambushes on the way out.
+pub fn row(g: &Game, mob: u32) -> Option<&Entry> {
+    let i = mob as usize;
+    if i < 11 { g.hunt.as_ref()?.entries.get(i) } else { g.world.as_ref()?.entries.get(i) }
+}
+
+/// The same with marks that are not saved yet.
+pub fn marked(g: &Game, mob: u32, met: u32) -> Known {
+    let each = row(g, mob).map_or([0; 11], |r| r.kills);
+    Known { kills:bestiary::total(&each), each, met }
+}
+
+/// A saved row also marks the variant of a lost ambush, which the original does
+/// not note. Only a character with tracked achievements keeps the exact marks.
+pub fn of(g: &Game, mob: u32) -> Known {
+    let met = match &g.badges {
+        Some(b) => b.counters.seen.get(mob as usize).copied().unwrap_or(0),
+        None => row(g, mob).map_or(0, |r| r.seen & VARIANTS),
+    };
+    marked(g, mob, met)
+}
+
+/// Every creature by its number.
+pub fn all(g: &Game) -> [Known; 107] { std::array::from_fn(|i| of(g, i as u32)) }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::boss_log::tests::hunter;
+    use crate::honors::Record;
+
+    const NOW: u64 = 1_700_000_000_000;
+
+    #[test]
+    fn a_fresh_campaign_knows_nothing() {
+        let g = Game::create(NOW, "Hazel").unwrap();
+        assert!(all(&g).iter().all(|k| *k == Known { kills:0, each:[0; 11], met:0 }));
+        assert_eq!(of(&g, 107).kills + of(&g, u32::MAX).kills, 0);
+    }
+
+    #[test]
+    fn both_maps_keep_victories_and_meetings_apart() {
+        let (mut g, _) = hunter("Hazel", NOW);
+        for (mob, form, kills) in [(0, 0, 2), (0, 10, 3), (106, 4, u32::MAX)] {
+            let row = if mob < 11 { &mut g.hunt.as_mut().unwrap().entries[mob] } else { &mut g.world.as_mut().unwrap().entries[mob] };
+            row.kills[form] = kills;
+            row.seen |= 1 << form;
+        }
+        // Met without a victory, and the row of a creature that lives in the other place.
+        g.hunt.as_mut().unwrap().entries[0].seen |= 1 << 2;
+        g.world.as_mut().unwrap().entries[0].kills[0] = 9;
+        let rat = of(&g, 0);
+        assert_eq!((rat.kills, rat.each[0], rat.each[10], rat.met), (5, 2, 3, 1 << 10 | 1 << 2));
+        let horror = of(&g, 106);
+        assert_eq!((horror.kills, horror.met), (u32::MAX as u64, 1 << 4));
+        assert_eq!(all(&g)[106], horror);
+    }
+
+    #[test]
+    fn tracked_achievements_decide_which_variants_were_met() {
+        let (mut g, _) = hunter("Hazel", NOW);
+        g.world.as_mut().unwrap().entries[14].seen = VARIANTS;
+        assert_eq!(of(&g, 14).met, VARIANTS);
+        let mut record = Record::new(&g, NOW);
+        record.counters.seen[14] = 1 << 3;
+        g.badges = Some(record);
+        assert_eq!((of(&g, 14).met, marked(&g, 14, 6).met), (1 << 3, 6));
+    }
+}
