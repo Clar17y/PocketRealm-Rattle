@@ -10,7 +10,7 @@ pub fn post_recover(_call: &Call) -> Checked {
     Ok(Input::Empty)
 }
 
-pub fn post_rest(call: &Call) -> Checked {
+pub fn post_hp_rest(call: &Call) -> Checked {
     let mut body = Fields::new(&call.body);
     let turns = body.at("turns").whole().positive().get();
     body.end()?;

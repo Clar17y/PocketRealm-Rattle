@@ -31,5 +31,17 @@ pub fn select(eligible: &[u32], word: u32) -> Option<u32> {
         };
         FloatCast::cast(weight)
     }).collect();
-    eligible.get(spawns::pick(&weights, wilds::draw(word)).index).copied()
+    // The rules count from one. Zero means no positive weight.
+    let index = spawns::pick(&weights, wilds::draw(word)).index.checked_sub(1)?;
+    eligible.get(index).copied()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn endpoints_of_weighted_pool() {
+        assert_eq!(super::select(&[], 0), None);
+        assert_eq!(super::select(&[15, 38, 67], 0), Some(15));
+        assert_eq!(super::select(&[15, 38, 67], u32::MAX), Some(67));
+    }
 }

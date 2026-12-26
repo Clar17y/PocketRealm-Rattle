@@ -5,6 +5,7 @@ A refusal describes a known failure. A lost reply ends the connection and may hi
 Only an open transaction ending with the COMMIT tag counts as confirmed.
 Both read-write and repeatable read-only starts must leave the connection in a transaction.
 
+Each new connection sets the session time zone to UTC and extra_float_digits to 3.
 A deadline applies across statements. The driver fixes socket timeouts at connection creation.
 A call is refused early if its full timeout no longer fits. A shortened recovery connection is discarded.
 This layer trusts the database, driver and system clock. It never logs credentials or database error text.

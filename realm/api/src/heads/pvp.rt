@@ -6,7 +6,7 @@ pub fn post_challenge(call: &Call) -> Checked {
     super::target(call)
 }
 
-pub fn get_history(call: &Call) -> Checked {
+pub fn get_pvp_history(call: &Call) -> Checked {
     super::pagination(call)
 }
 
