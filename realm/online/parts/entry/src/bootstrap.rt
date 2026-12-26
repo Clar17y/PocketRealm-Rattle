@@ -1,0 +1,91 @@
+//! gameBootstrapService. Read the mutable projections under a single player lock.
+
+use super::*;
+use onlineturns::iso;
+use zones::list;
+
+const SKILLS: &str = "SELECT json_build_object('id', id, 'skillType', skill_type, 'level', level, 'xp', xp, \
+    'dailyXpGained', CASE WHEN last_xp_reset_at <= TIMESTAMP 'epoch' + $2::bigint * INTERVAL '1 ms' - INTERVAL '12 hours' \
+    THEN 0 ELSE daily_xp_gained END, 'lastXpResetAt', to_char(last_xp_reset_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'))::text \
+    FROM player_skills WHERE player_id = $1";
+
+// Read halves for shared/events and shared/fighters while their actions are unfinished.
+const EVENTS: &str = "SELECT json_build_object('id', e.id, 'type', e.type, 'scope', 'zone', 'zoneId', e.zone_id, 'zoneName', z.name, \
+    'title', e.title, 'description', e.description, 'effectType', e.effect_type, 'effectValue', e.effect_value, \
+    'targetMobId', e.target_mob_id, 'targetFamily', e.target_family, 'targetResource', e.target_resource, \
+    'startedAt', to_char(e.started_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
+    'expiresAt', to_char(e.expires_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), 'status', e.status, 'createdBy', e.created_by)::text \
+    FROM world_events e JOIN zones z ON z.id = e.zone_id WHERE e.zone_id = $1 AND e.status = 'active' ORDER BY e.started_at DESC";
+
+const COMBAT: &str = "SELECT json_build_object('id', t.id, 'playerId', t.player_id, 'name', t.name, 'isActive', t.is_active, \
+    'createdAt', to_char(t.created_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
+    'updatedAt', to_char(t.updated_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
+    'slots', coalesce((SELECT json_agg(jsonb_strip_nulls(jsonb_build_object('id', s.id, 'sortOrder', s.sort_order, \
+    'actionId', s.action_id, 'condition', CASE WHEN s.condition_type IS NOT NULL THEN jsonb_build_object('type', s.condition_type, \
+    'resource', s.resource, 'threshold', s.threshold, 'effectName', s.effect_name) END, \
+    'thenActionId', CASE WHEN s.condition_type IS NOT NULL THEN s.then_action_id END)) ORDER BY s.sort_order) \
+    FROM combat_template_slots s WHERE s.template_id = t.id), '[]'::json))::text \
+    FROM combat_templates t WHERE t.player_id = $1 ORDER BY t.created_at";
+
+fn date(ms: i64) -> Work<String> { Ok(iso(u64::try_from(ms).map_err(|_| Fault::BadRow)?)) }
+
+fn energy(pool: onlinepools::Pool) -> Json {
+    object! { "current": pool.current, "max": pool.max, "regenPerRound": pool.regen_per_round,
+        "regenPerSecond": pool.regen_per_second, "restHealPerTurn": pool.rest_heal_per_turn }
+}
+
+fn pools(tx: &mut Tx<'_>, id: &str) -> Work<(Json, Json)> {
+    let h = onlinepools::hp(tx, id)?.ok_or(Fault::BadRow)?;
+    let r = onlinepools::resources(tx, id, None)?.ok_or(Fault::BadRow)?;
+    let hp = object! { "currentHp": h.current, "maxHp": h.max, "regenPerSecond": h.regen_per_second,
+        "lastHpRegenAt": date(h.last)?, "isRecovering": h.recovering, "recoveryCost": h.recovery_cost.map(f64::from) };
+    let resources = object! { "stamina": energy(r.stamina), "mana": energy(r.mana),
+        "lastStaminaRegenAt": date(r.stamina.last)?, "lastManaRegenAt": date(r.mana.last)? };
+    Ok((hp, resources))
+}
+
+fn buffs(tx: &mut Tx<'_>, id: &str) -> Work<Json> {
+    let mut values = Vec::new();
+    for b in onlinegrowth::buffs(tx, id)? {
+        values.push(object! { "id": b.id, "buffType": b.kind, "remainingUses": b.remaining_uses as f64,
+            "bonusValue": b.bonus_value, "shopItemName": b.shop_item_name, "createdAt": date(b.created_at)? });
+    }
+    Ok(object! { "buffs": values })
+}
+
+impl Request {
+    pub(super) fn bootstrap(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let id = self.player()?;
+        let now = tx.now;
+        let Some(player) = profile::profile(tx, id)? else { return Ok(self.error(refusal(404, "NOT_FOUND", "Player not found"))) };
+        starter::slots(tx, id)?;
+        let points = onlinegrowth::skill_points(tx, id)?;
+        let Some((map, current)) = zones::map(tx, id)? else {
+            let mut error = self.error(refusal(500, "NO_ZONES_CONFIGURED", "No zones configured. Run database seed."));
+            error.save_refusal = true;
+            return Ok(error);
+        };
+        let Some(bank) = onlineturns::state(tx, id)? else {
+            let mut error = self.error(refusal(404, "NOT_FOUND", "Turn bank not found"));
+            error.save_refusal = true;
+            return Ok(error);
+        };
+        let turns = object! { "currentTurns": bank.turns, "timeToCapMs": bank.wait, "lastRegenAt": iso(bank.last) };
+        let skills = object! { "skills": list(tx.ask(SKILLS, &[&id, &now])?)? };
+        let talents = object! { "playerId": id, "totalPointsEarned": points.earned as f64, "totalPointsSpent": points.spent as f64,
+            "availablePoints": points.available as f64, "allocations": points.allocations,
+            "unlockedActions": points.unlocked_actions, "trees": skills::trees()? };
+        let templates = catalogue::templates(tx)?;
+        let (inventory, equipment) = catalogue::inventory(tx, id, &templates)?;
+        let crafting = catalogue::crafting(tx, id, &current, &templates)?;
+        let (hp, resources) = pools(tx, id)?;
+        let (guild, cooldowns) = guild::read(tx, id)?;
+        let events = object! { "events": list(tx.ask(EVENTS, &[&current])?)? };
+        let combat = object! { "templates": list(tx.ask(COMBAT, &[&id])?)? };
+        Ok(json(200, &object! {
+            "turns": turns, "player": player, "skills": skills, "zones": map, "inventory": inventory, "equipment": equipment,
+            "hp": hp, "resources": resources, "skillPoints": talents, "buffs": buffs(tx, id)?, "expeditionCooldowns": cooldowns,
+            "zoneEvents": events, "crafting": crafting, "templates": combat, "guild": guild
+        }))
+    }
+}

@@ -1,11 +1,33 @@
-load("@rattle//bazel:rules.bzl", "rattle_library")
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 rattle_library(
     name = "onlineworld",
     deps = [
+        "//exploration:exploration",
         "//realm/api:api",
+        "//realm/land:land",
+        "//realm/wilds:wilds",
+        "//realm/online/turns:onlineturns",
+        "//realm/online/shared/bag:onlinebag",
+        "//realm/online/shared/fighters:onlinefighters",
+        "//realm/online/shared/pools:onlinepools",
+        "//realm/online/shared/progress:onlineprogress",
+        "//realm/json:json",
         "//realm/jwt:jwt",
+        "//realm/online/parts:onlineparts",
+        "//realm/online/rows:rows",
+        "//realm/online/rows/common:rowbase",
+        "//realm/online/shared/events:onlineevents",
+        "//realm/online/shared/ground:onlineground",
+        "//realm/online/shared/growth:onlinegrowth",
+        "//realm/online/shared/tax:onlinetax",
         "//realm/online/works:onlineworks",
         "@rattle//library/std",
     ],
+)
+
+rattle_test(
+    name = "onlineworld_test",
+    size = "small",
+    crate = ":onlineworld",
 )

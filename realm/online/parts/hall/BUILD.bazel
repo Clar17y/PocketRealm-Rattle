@@ -1,11 +1,29 @@
-load("@rattle//bazel:rules.bzl", "rattle_library")
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 rattle_library(
     name = "onlinehall",
     deps = [
         "//realm/api:api",
+        "//realm/guilds:guilds",
+        "//realm/guildworks:guildworks",
+        "//realm/json:json",
         "//realm/jwt:jwt",
+        "//realm/online/base:onlinebase",
+        "//realm/online/parts:onlineparts",
+        "//realm/online/rows/common:rowbase",
+        "//realm/online/rows:rows",
+        "//realm/online/shared/bag:onlinebag",
+        "//realm/online/shared/pools:onlinepools",
+        "//realm/online/shared/tax:onlinetax",
+        "//realm/online/turns:onlineturns",
         "//realm/online/works:onlineworks",
+        "//realm/quests:quests",
         "@rattle//library/std",
     ],
+)
+
+rattle_test(
+    name = "onlinehall_test",
+    size = "small",
+    crate = ":onlinehall",
 )

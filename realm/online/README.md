@@ -24,6 +24,11 @@ The latter changes the bank and inserts the audit row together. Both use the sam
 6. Add cases in `trial/check.py` for both the response and the changed rows. Include a refusal, a retry and any
    shared lock. Compare against the recorded original and run the proved targets before handoff.
 
-Apply the original migrations and [private receipts](trial/receipts.sql) before starting the server.
+[Account routes](parts/entry/CONTRACT.md) also need a signing key. The application dispatches them
+separately. A password request goes to the preparation queue first and returns to the same board
+as every other write. Socket actions also use the board. Send a committed event to a room, an
+individual socket or a session revocation target through `Done.live`.
+
+Apply the original migrations and [private receipts and attempt counters](trial/receipts.sql) before starting the server.
 The comparison program accepts only the disposable database. The prototype spend endpoint requires that
 database and `ONLINE_TRIAL=1`. It exists for the contention and recovery trials.

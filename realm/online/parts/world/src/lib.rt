@@ -2,14 +2,85 @@
 
 //! Roads, sites, gathering and the bestiary.
 
-use api::routes::Route;
+use api::routes::{Method, Route};
 use api::{Input, Refusal};
+use json::{Json, object};
 use jwt::Claims;
-use onlineworks::Act;
+use onlineground::{ZoneKey, zone};
+use onlineparts::{json, refused};
+use onlineworks::{Act, Done, Fault, Mode, Tx, Work};
+use rows::{Record, zones::Zone};
 
-/// The action behind a checked request, or None if the address belongs to another part.
-pub fn route(_route: &Route, _input: &Input, _claims: Option<&Claims>, _id: &str, _seed: u32)
+mod action;
+mod travel;
+mod zones;
+mod estimate;
+
+enum Action {
+    Zones,
+    Travel(String),
+    Estimate(f64, Option<String>),
+}
+
+struct World {
+    player: String,
+    request: String,
+    seed: u32,
+    action: Action,
+}
+
+pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, seed: u32)
     -> Result<Option<Box<dyn Act + Send>>, Refusal>
 {
-    Ok(None)
+    let action = match (route.method, route.path, input) {
+        (Method::Post, "/api/v1/zones/travel", Input::Zone { zone_id }) => Action::Travel(zone_id.clone()),
+        (Method::Get, "/api/v1/zones", Input::Empty) => Action::Zones,
+        (Method::Get, "/api/v1/exploration/estimate", Input::Estimate { turns, zone_id }) => Action::Estimate(*turns, zone_id.clone()),
+        _ => return Ok(None),
+    };
+    let Some(sender) = claims else { return Ok(None) };
+    Ok(Some(Box::new(World { player: sender.player.clone(), request: id.to_string(), seed, action })))
+}
+
+impl Act for World {
+    fn players(&self) -> &[String] { std::slice::from_ref(&self.player) }
+    fn mode(&self) -> Mode {
+        match self.action {
+            Action::Estimate(..) => Mode::Snapshot,
+            _ => Mode::Write,
+        }
+    }
+    fn seed(&self) -> u32 { self.seed }
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        match &self.action {
+            Action::Zones => self.zones(tx),
+            Action::Travel(dest) => self.travel(tx, dest),
+            Action::Estimate(turns, id) => self.estimate(tx, *turns, id.as_deref()),
+        }
+    }
+}
+
+impl World {
+    fn error(&self, status: u16, code: &'static str, message: &str) -> Done {
+        refused(&api::refusal(status, code, message), &self.request)
+    }
+
+    fn discovered(&self, tx: &mut Tx<'_>, id: &str) -> Work<bool> {
+        Ok(!tx.ask("SELECT id FROM player_zone_discoveries WHERE player_id=$1::text AND zone_id=$2::text",
+            &[&self.player, &id])?.is_empty())
+    }
+}
+
+fn string(row: &rowbase::Row, i: usize) -> Work<String> { rowbase::text(row, i)?.ok_or(Fault::BadRow) }
+fn integer(row: &rowbase::Row, i: usize) -> Work<i32> { rowbase::int(row, i)?.ok_or(Fault::BadRow) }
+
+fn raw(value: Option<&str>) -> Work<Json> {
+    match value {
+        None => Ok(Json::Null),
+        Some(text) => json::read(text.as_bytes()).ok_or(Fault::BadRow),
+    }
+}
+
+fn append(value: &mut Json, name: &str, field: Json) {
+    if let Json::Object(fields) = value { fields.push((name.to_string(), field)); }
 }

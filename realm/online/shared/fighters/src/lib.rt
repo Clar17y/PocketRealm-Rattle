@@ -4,7 +4,17 @@
 //! Source locations below are relative to apps/api/src/services.
 
 use onlineworks::{Fault, Tx, Work, Live};
-use json::Json;
+use json::{Json, object};
+use rows::Record;
+
+mod actions;
+mod loot;
+mod wire;
+mod rules;
+pub use wire::{available, apply_guild, combatant, map_log, slot_json};
+
+#[cfg(test)]
+mod tests;
 
 pub type Slot = rows::combat_template_slots::CombatTemplateSlot;
 
@@ -55,54 +65,157 @@ pub struct Rewards {
     pub quest_progress: Vec<Json>,
 }
 
-fn unfinished<T>(_name: &str) -> Work<T> { Err(Fault::BadRow) }
-
-/// combatTemplateService.ts:102 Sorted by sort order. Supply the default when none is active.
-pub fn active_template(_tx: &mut Tx<'_>, _player: &str) -> Work<Vec<Slot>> {
-    unfinished("active_template")
+/// combatTemplateService.ts:102. An active empty template is still a template.
+pub fn active_template(tx: &mut Tx<'_>, player: &str) -> Work<Vec<Slot>> {
+    let found = tx.ask("SELECT id FROM combat_templates WHERE player_id=$1::text AND is_active LIMIT 1", &[&player])?;
+    let Some(row) = found.get(0) else {
+        return Ok(vec![Slot { id: "default".into(), action_id: "light_attack".into(), ..Default::default() }]);
+    };
+    slots(tx, &rowbase::text(row, 0)?.ok_or(Fault::BadRow)?)
 }
 
-/// combatStatsService.ts:12
-pub fn main_hand(_tx: &mut Tx<'_>, _player: &str) -> Work<Option<String>> {
-    unfinished("main_hand")
+pub fn slots(tx: &mut Tx<'_>, template: &str) -> Work<Vec<Slot>> {
+    let sql = format!("{} WHERE template_id=$1::text ORDER BY sort_order", rows::combat_template_slots::TABLE.select());
+    let mut slots = Vec::new();
+    for row in &tx.ask(&sql, &[&template])? { slots.push(Slot::read(row)?); }
+    Ok(slots)
+}
+
+/// combatStatsService.ts:12. A broken weapon still selects the attack skill.
+pub fn main_hand(tx: &mut Tx<'_>, player: &str) -> Work<Option<String>> {
+    let found = tx.ask("SELECT t.required_skill FROM player_equipment e JOIN items i ON e.item_id=i.id
+        JOIN item_templates t ON i.template_id=t.id WHERE e.player_id=$1::text AND e.slot='main_hand'
+        AND t.required_skill IN ('melee','ranged','magic')", &[&player])?;
+    match found.get(0) { None => Ok(None), Some(row) => rowbase::text(row, 0) }
 }
 
 /// combatStatsService.ts:43
-pub fn scaling(_tx: &mut Tx<'_>, _player: &str, _guild_damage: Option<f64>) -> Work<Scaling> {
-    unfinished("scaling")
+pub fn scaling(tx: &mut Tx<'_>, player: &str, guild_damage: Option<f64>) -> Work<Scaling> {
+    let equipment = onlinegear::stats(tx, player)?;
+    let attributes = onlinegrowth::progression(tx, player)?.ok_or(Fault::BadRow)?.attributes;
+    let hand = main_hand(tx, player)?;
+    build(tx, player, equipment, attributes, hand, guild_damage)
 }
 
-/// combatOrchestrationService.ts:57 Main hand wins. May create an allocation.
-pub fn prepare(_tx: &mut Tx<'_>, _player: &str, _requested_skill: Option<&str>, _max_hp: u32) -> Work<Prepared> {
-    unfinished("prepare")
-}
-
-/// combatOrchestrationService.ts:157 TemplateCombatant with filtered actions.
-pub fn combatant(_player: &str, _username: &str, _stats: &Json, _prepared: &Prepared) -> Work<Json> {
-    unfinished("combatant")
-}
-
-/// combatOrchestrationService.ts:196 Round both damage bounds and both defences.
-pub fn apply_guild(_stats: &mut Json, _modifiers: &onlinetax::Modifiers) -> Work<()> {
-    unfinished("apply_guild")
-}
-
-/// combatLogMapper.ts:32
-pub fn map_log(_entries: &[Json]) -> Work<Vec<Json>> {
-    unfinished("map_log")
-}
-
-/// combatOrchestrationService.ts:238 Roll loot before XP, bestiary, guild and quest writes.
-pub fn victory(_tx: &mut Tx<'_>, _player: &str, _victory: &Victory, _live: &mut Vec<Live>) -> Work<Rewards> {
-    unfinished("victory")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn unfinished_calls_abort_the_transaction() {
-        assert!(matches!(unfinished::<()>("test"), Err(Fault::BadRow)));
+fn build(tx: &mut Tx<'_>, player: &str, gear: onlinegear::Stats, attributes: onlinegrowth::Stats,
+    required_skill: Option<String>, guild_damage: Option<f64>) -> Work<Scaling>
+{
+    let mut levels = BySkill { melee: 1.0, ranged: 1.0, magic: 1.0 };
+    for row in &tx.ask("SELECT skill_type,level FROM player_skills WHERE player_id=$1::text
+        AND skill_type IN ('melee','ranged','magic')", &[&player])? {
+        let value = f64::from(rowbase::int(row, 1)?.ok_or(Fault::BadRow)?);
+        match rowbase::text(row, 0)?.as_deref() {
+            Some("melee") => levels.melee = value,
+            Some("ranged") => levels.ranged = value,
+            Some("magic") => levels.magic = value,
+            _ => return Err(Fault::BadRow),
+        }
     }
+    let weapon_power = BySkill { melee: gear.attack, ranged: gear.ranged_power, magic: gear.magic_power };
+    Ok(Scaling { levels, attributes, weapon_power, accuracy: gear.accuracy, required_skill, guild_damage })
+}
+
+/// combatOrchestrationService.ts:57. A missing allocation is created in this transaction.
+pub fn prepare(tx: &mut Tx<'_>, player: &str, requested_skill: Option<&str>, max_hp: u32) -> Work<Prepared> {
+    let hand = main_hand(tx, player)?;
+    let attack_skill = hand.as_deref().or(requested_skill).unwrap_or("melee").to_string();
+    let progression = onlinegrowth::progression(tx, player)?.ok_or(Fault::BadRow)?;
+    let equipment = onlinegear::stats(tx, player)?;
+    let guild = onlinetax::modifiers(tx, player)?;
+    let template = active_template(tx, player)?;
+    let resources = onlinepools::resources(tx, player, None)?.ok_or(Fault::BadRow)?;
+    let unlocked_actions = onlinegrowth::skill_points(tx, player)?.unlocked_actions;
+    let scaling = build(tx, player, equipment, progression.attributes, hand, Some(guild.combat_damage))?;
+    let attack_level = match attack_skill.as_str() {
+        "melee" => scaling.levels.melee,
+        "ranged" => scaling.levels.ranged,
+        "magic" => scaling.levels.magic,
+        _ => return Err(Fault::BadRow),
+    } as i32;
+    let potions = potions(tx, player, max_hp, &template)?;
+    Ok(Prepared { attack_skill, attack_level, progression, equipment, guild, scaling, template,
+        potions, resources, unlocked_actions })
+}
+
+fn potion_action(id: &str) -> bool {
+    matches!(id, "use_hp_potion" | "use_stamina_potion" | "use_mana_potion" |
+        "use_cleanse_potion" | "use_resist_potion" | "use_elixir_of_power")
+}
+
+/// potionService.ts. Preserve stack order, including equal potions in distinct stacks.
+pub fn potions(tx: &mut Tx<'_>, player: &str, max_hp: u32, template: &[Slot]) -> Work<Vec<Json>> {
+    let mut result = Vec::new();
+    if !template.iter().any(|s| potion_action(&s.action_id) ||
+        (s.condition_type.is_some() && s.then_action_id.as_deref().is_some_and(potion_action))) {
+        return Ok(result);
+    }
+    for row in &tx.ask("SELECT t.id,t.name,t.consumable_effect::text,i.quantity FROM items i
+        JOIN item_templates t ON t.id=i.template_id WHERE i.owner_id=$1::text AND NOT i.in_stash
+        AND t.item_type='consumable'", &[&player])? {
+        let Some(raw) = rowbase::text(row, 2)? else { continue };
+        let effect = json::read(raw.as_bytes()).ok_or(Fault::BadRow)?;
+        let Some(potion) = wire::potion(rowbase::text(row, 0)?.ok_or(Fault::BadRow)?,
+            rowbase::text(row, 1)?.ok_or(Fault::BadRow)?, &effect, max_hp) else { continue };
+        let count = rowbase::int(row, 3)?.ok_or(Fault::BadRow)?.max(0) as usize;
+        let end = result.len().checked_add(count).ok_or(Fault::BadRow)?;
+        if end > 100_000 { return Err(Fault::BadRow); }
+        result.resize(end, potion);
+    }
+    Ok(result)
+}
+
+fn weights(input: Option<BySkill>) -> Work<[u32; 3]> {
+    let Some(s) = input else { return Ok([0; 3]); };
+    let whole = |n: f64| if n == f64::from(n as u32) { Ok(n as u32) } else { Err(Fault::BadRow) };
+    Ok([whole(s.melee)?, whole(s.ranged)?, whole(s.magic)?])
+}
+
+fn grants(v: &Victory) -> Work<Vec<(&'static str, u32)>> {
+    let fallback = match v.attack_skill.as_str() {
+        "melee" => 0, "ranged" => 1, "magic" => 2, _ => return Err(Fault::BadRow),
+    };
+    let damage = weights(v.damage)?;
+    let cost = weights(v.cost)?;
+    let xp = v.xp_reward.max(0) as u32;
+    let shares = shares::split(xp, fallback, &damage, &cost).map_err(|_| Fault::BadRow)?;
+    let mut grants = Vec::new();
+    let zero = rules::zero_grant(damage, cost, fallback);
+    for (i, (skill, amount)) in ["melee", "ranged", "magic"].into_iter().zip(shares).enumerate() {
+        if amount > 0 || (xp == 0 && zero == Some(i as u32)) { grants.push((skill, amount)); }
+    }
+    Ok(grants)
+}
+
+pub fn bestiary(tx: &mut Tx<'_>, player: &str, mob: &str, prefix: Option<&str>) -> Work<()> {
+    let now = tx.now;
+    tx.ask("INSERT INTO player_bestiary(player_id,mob_template_id,kills,first_encountered_at)
+        VALUES($1::text,$2::text,1,timestamp 'epoch'+$3::bigint*interval '1 ms')
+        ON CONFLICT(player_id,mob_template_id) DO UPDATE SET kills=player_bestiary.kills+1", &[&player, &mob, &now])?;
+    if let Some(name) = prefix.filter(|s| !s.is_empty()) {
+        tx.ask("INSERT INTO player_bestiary_prefixes(player_id,mob_template_id,prefix,kills,first_seen_at)
+            VALUES($1::text,$2::text,$3::text,1,timestamp 'epoch'+$4::bigint*interval '1 ms')
+            ON CONFLICT(player_id,mob_template_id,prefix) DO UPDATE SET kills=player_bestiary_prefixes.kills+1",
+            &[&player, &mob, &name, &now])?;
+    }
+    Ok(())
+}
+
+/// combatOrchestrationService.ts:238. A failed write aborts the entire settlement.
+pub fn victory(tx: &mut Tx<'_>, player: &str, v: &Victory, live: &mut Vec<Live>) -> Work<Rewards> {
+    let mut rewards = loot::roll(tx, player, v)?;
+    for (skill, amount) in grants(v)? {
+        rewards.xp.push(onlinegrowth::grant_skill_xp(tx, player, skill, amount, v.guild_xp_boost)?);
+    }
+    let guild = onlinetax::guild_id(tx, player)?;
+    if v.include_bestiary { bestiary(tx, player, &v.mob_id, v.prefix.as_deref())?; }
+    if let Some(id) = guild { onlinetax::add_xp(tx, &id, 1, live)?; }
+    let mut meta = onlineprogress::Metadata::default();
+    for kind in ["kill_count", "kill_family"] {
+        rewards.quest_progress.extend(onlineprogress::track(tx, player, kind, 1, &meta)?);
+    }
+    if let Some(prefix) = v.prefix.as_ref().filter(|s| !s.is_empty()) {
+        meta.prefix = Some(prefix.clone());
+        rewards.quest_progress.extend(onlineprogress::track(tx, player, "kill_prefix", 1, &meta)?);
+    }
+    Ok(rewards)
 }

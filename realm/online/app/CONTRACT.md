@@ -1,30 +1,38 @@
 # Server entry
 
-Admission verifies JWTs and applies route guards in declaration order before validating fields.
-An authenticated visit schedules a separate best-effort activity update at most once a minute per player.
-A failed update clears its reservation. A season read resumes at the next guard without blocking the door.
-The production seed comes from system randomness. Only standstill uses the request ID and fixed clock.
+The door owns client addresses, HTTP limits, upgrades, polling and WebSocket frames. A route
+checks its guards in order and validates fields last. A season read resumes at the next guard.
+An authenticated visit schedules a separate activity update at most once a minute per player.
+A failed update clears its reservation. The production seed comes from system randomness.
+Only standstill uses the request ID as seed and a fixed clock for the door and actions.
 
-Liveness is independent of the database. Readiness requires a connected worker and a recent database response.
-Draining takes precedence over readiness. The full health view stays informational.
-Missing schema prerequisites prevent startup. Only the reference fixture may initialize the private schema.
+Two workers prepare at most 32 outstanding password jobs. They release their connections before
+bcrypt and submit results back to the door. Admission to the board includes time already spent
+preparing. Overload gets a busy answer.
 
-The current transport supplies no client address, custom header output or socket event sink.
-Route counters temporarily use the player ID or a common anonymous bucket. The door integration must
-supply IP limits, CORS and HTML content type. The first two routes emit no live messages.
+A committed action queues its answer and live batch before releasing the board keys. The bridge
+handles upgrades, heartbeats and session revocation. Membership reads and chat commands run on
+the board. A zone or guild publication checks current membership before delivery. Later batches
+wait for that read. Failed reads give no permission to see scoped messages. Delivery is best effort.
+The send cooldown is two seconds for world and one second for each other channel type.
+The temporary chat action lives in the application until the people part exports its action.
 
-## Health replay with the baseline door
+Production has one periodic thread. Due seconds cover boss and expedition rounds and roulette,
+minutes cover spawns, hours cover cleanup. A skipped interval produces one scan per slot.
+The slots are empty pending rounds. Standstill disables this timer.
 
-The six responses across degraded and draining differ in three headers each.
-The door omits Access-Control-Allow-Credentials (true) and Vary (Origin, Accept-Encoding),
-and adds Cache-Control (no-store). The reference adapter starts one healthy candidate for both suites.
-It neither disconnects its database nor marks it as draining.
+## Health and startup
+
+Startup checks the private schema and the generated game table descriptions before listening.
+Only the reference fixture can initialize the private schema. Liveness is independent of the database.
+Readiness requires a connected worker and a recent database response. Draining takes precedence.
+The full health view stays informational.
+
+The replay adapter runs a healthy candidate for both fault suites. The probes trial sets each
+precondition separately. These three responses account for two status and three body differences.
 
 | Suite | Request | Recorded | Healthy candidate |
 | --- | --- | --- | --- |
 | degraded | GET /health/ready | 503 error | 200 ok |
 | degraded | GET /health | 200 degraded | 200 ok |
 | draining | GET /health/ready | 503 shutting_down | 200 ok |
-
-These account for two status and three body differences in addition to the 18 header differences.
-The probes trial sets each precondition separately.
