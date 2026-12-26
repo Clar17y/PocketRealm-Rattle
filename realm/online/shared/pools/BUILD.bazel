@@ -1,0 +1,17 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "onlinepools",
+    deps = [
+        "//realm/api:api",
+        "//realm/online/shared/tax:onlinetax",
+        "//realm/online/works:onlineworks",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "onlinepools_test",
+    size = "small",
+    crate = ":onlinepools",
+)

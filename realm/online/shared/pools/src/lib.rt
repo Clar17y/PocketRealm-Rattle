@@ -1,0 +1,88 @@
+#![dialect(Rust)]
+
+//! Independent regenerated views and changes made while the worker holds the player and bank.
+//! Source locations below are relative to apps/api/src/services.
+
+use onlineworks::{Fault, Tx, Work};
+
+#[derive(Clone, Copy)]
+pub struct Hp {
+    pub current: u32,
+    pub max: u32,
+    pub regen_per_second: f64,
+    pub last: i64,
+    pub recovering: bool,
+    pub recovery_cost: Option<i32>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Pool {
+    pub current: u32,
+    pub max: u32,
+    pub regen_per_round: f64,
+    pub regen_per_second: f64,
+    pub rest_heal_per_turn: f64,
+    pub last: i64,
+}
+
+#[derive(Clone, Copy)]
+pub struct Resources { pub stamina: Pool, pub mana: Pool }
+
+#[derive(Clone, Copy)]
+pub struct Levels { pub melee: i32, pub ranged: i32, pub magic: i32, pub evasion: i32 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Kind { All, Stamina, Mana }
+
+pub struct Rest {
+    pub previous: u32,
+    pub current: u32,
+    pub max: u32,
+    pub healed: f64,
+    pub turns_used: u32,
+    pub tax: onlinetax::Tax,
+}
+
+pub struct Recovery { pub current: u32, pub max: u32, pub turns_spent: u32 }
+
+fn unfinished<T>(_name: &str) -> Work<T> { Err(Fault::BadRow) }
+
+/// hpService.ts:32
+pub fn hp(_tx: &mut Tx<'_>, _player: &str) -> Work<Option<Hp>> {
+    unfinished("hp")
+}
+
+/// resourceService.ts:64 None loads stored skills including evasion (default one).
+pub fn resources(_tx: &mut Tx<'_>, _player: &str, _levels: Option<Levels>) -> Work<Option<Resources>> {
+    unfinished("resources")
+}
+
+/// resourceService.ts:255 Stamp all three pools at tx.now.
+pub fn set_all(_tx: &mut Tx<'_>, _player: &str, _hp: f64, _stamina: f64, _mana: f64) -> Work<()> {
+    unfinished("set_all")
+}
+
+/// hpService.ts:299 Zero HP and set the cost without changing stamina or mana.
+pub fn enter_recovering(_tx: &mut Tx<'_>, _player: &str, _max_hp: u32) -> Work<()> {
+    unfinished("enter_recovering")
+}
+
+/// hpService.ts:79 and resourceService.ts:153,202 All reports HP healing and charges for the longest pool.
+pub fn rest(_tx: &mut Tx<'_>, _player: &str, _kind: Kind, _turns: u32) -> Work<Result<Rest, api::Refusal>> {
+    unfinished("rest")
+}
+
+/// hpService.ts:222 Spend the stored cost without tax.
+pub fn recover(_tx: &mut Tx<'_>, _player: &str) -> Work<Result<Recovery, api::Refusal>> {
+    unfinished("recover")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unfinished_calls_abort_the_transaction() {
+        assert!(matches!(unfinished::<()>("test"), Err(Fault::BadRow)));
+    }
+}

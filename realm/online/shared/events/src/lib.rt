@@ -1,0 +1,47 @@
+#![dialect(Rust)]
+
+//! Active events and activity exclusions.
+//! Source locations below are relative to apps/api/src/services.
+
+use onlineworks::{Fault, Tx, Work};
+use json::Json;
+
+pub struct Event { pub row: rows::world_events::WorldEvent, pub zone_name: Option<String> }
+
+pub struct Modifiers {
+    pub mob_damage: f64,
+    pub mob_hp: f64,
+    pub mob_spawn_rate: f64,
+    pub resource_drop_rate: f64,
+    pub resource_yield: f64,
+}
+
+pub struct Effects { pub multipliers: Modifiers, pub badges: Vec<Json> }
+pub struct Lockout { pub cleared_stale_site: bool, pub refusal: Option<api::Refusal> }
+
+fn unfinished<T>(_name: &str) -> Work<T> { Err(Fault::BadRow) }
+
+/// worldEventService.ts:61,71 None selects world-wide rows only. Newest first.
+pub fn active(_tx: &mut Tx<'_>, _zone: Option<&str>) -> Work<Vec<Event>> {
+    unfinished("active")
+}
+
+/// worldEventService.ts:114,171
+pub fn effects(_zone: &[Event], _world: &[Event], _family: Option<&str>, _resource: Option<&str>) -> Work<Effects> {
+    unfinished("effects")
+}
+
+/// expeditionLockoutService.ts:75 Clear stale sites before checking site then expedition. Preserve cleanup on refusal.
+pub fn check_activity(_tx: &mut Tx<'_>, _player: &str) -> Work<Lockout> {
+    unfinished("check_activity")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unfinished_calls_abort_the_transaction() {
+        assert!(matches!(unfinished::<()>("test"), Err(Fault::BadRow)));
+    }
+}

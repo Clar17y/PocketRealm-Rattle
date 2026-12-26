@@ -1,0 +1,53 @@
+#![dialect(Rust)]
+
+//! Quest and contract progress, achievement notifications and action logs.
+//! Source locations below are relative to apps/api/src/services.
+
+use onlineworks::{Fault, Tx, Work, Live};
+use json::Json;
+
+#[derive(Default)]
+pub struct Metadata {
+    pub prefix: Option<String>,
+    pub zone_id: Option<String>,
+    pub rarity: Option<String>,
+}
+
+pub struct Achievement { pub id: String, pub title: String, pub category: String }
+
+fn unfinished<T>(_name: &str) -> Work<T> { Err(Fault::BadRow) }
+
+/// progressService.ts:13 Return QuestProgressUpdate objects, in order.
+pub fn track(_tx: &mut Tx<'_>, _player: &str, _kind: &str, _amount: u32, _metadata: &Metadata) -> Work<Vec<Json>> {
+    unfinished("track")
+}
+
+/// achievementService.ts:32 Insert and return newly unlocked achievements.
+pub fn check(_tx: &mut Tx<'_>, _player: &str, _stat_keys: &[&str], _family_id: Option<&str>) -> Work<Vec<Achievement>> {
+    unfinished("check")
+}
+
+/// achievementService.ts:270 Log before emitting unlocks and zone activity.
+pub fn emit(_tx: &mut Tx<'_>, _player: &str, _achievements: &[Achievement], _live: &mut Vec<Live>) -> Work<()> {
+    unfinished("emit")
+}
+
+/// activityLogService.ts:22
+pub fn log(_tx: &mut Tx<'_>, _player: &str, _kind: &str, _turns: u32, _result: &Json) -> Work<rows::activity_logs::ActivityLog> {
+    unfinished("log")
+}
+
+/// admin/adminAuditService.ts:4
+pub fn admin_audit(_tx: &mut Tx<'_>, _admin: &str, _action: &str, _details: &Json) -> Work<()> {
+    unfinished("admin_audit")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unfinished_calls_abort_the_transaction() {
+        assert!(matches!(unfinished::<()>("test"), Err(Fault::BadRow)));
+    }
+}

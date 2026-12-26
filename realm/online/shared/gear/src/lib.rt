@@ -1,0 +1,59 @@
+#![dialect(Rust)]
+
+//! Equipped bonuses and wear. Hits are counted from the wearer's perspective.
+//! Source locations below are relative to apps/api/src/services.
+
+use onlineworks::{Fault, Tx, Work};
+
+#[derive(Clone, Copy, Default)]
+pub struct Stats {
+    pub attack: f64,
+    pub ranged_power: f64,
+    pub magic_power: f64,
+    pub accuracy: f64,
+    pub armor: f64,
+    pub magic_defence: f64,
+    pub health: f64,
+    pub dodge: f64,
+    pub luck: f64,
+    pub crit_chance: f64,
+    pub crit_damage: f64,
+    pub inventory_slots: f64,
+}
+
+pub struct Loss {
+    pub item_id: String,
+    pub item_name: String,
+    pub amount: f64,
+    pub new_durability: f64,
+    pub max_durability: f64,
+    pub is_broken: bool,
+    pub crossed_warning_threshold: bool,
+}
+
+fn unfinished<T>(_name: &str) -> Work<T> { Err(Fault::BadRow) }
+
+/// equipmentService.ts:62 Skip broken pieces. Sum numeric base and bonus stats in slot order.
+pub fn stats(_tx: &mut Tx<'_>, _player: &str) -> Work<Stats> {
+    unfinished("stats")
+}
+
+/// equipmentService.ts:33 Create only missing slots.
+pub fn ensure_slots(_tx: &mut Tx<'_>, _player: &str) -> Work<()> {
+    unfinished("ensure_slots")
+}
+
+/// durabilityService.ts:48,64 Count non-evaded hits with defined damage. Update each item once.
+pub fn degrade(_tx: &mut Tx<'_>, _player: &str, _landed: u32, _received: u32, _multiplier: f64) -> Work<Vec<Loss>> {
+    unfinished("degrade")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unfinished_calls_abort_the_transaction() {
+        assert!(matches!(unfinished::<()>("test"), Err(Fault::BadRow)));
+    }
+}

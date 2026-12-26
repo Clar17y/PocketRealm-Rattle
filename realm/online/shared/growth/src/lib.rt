@@ -1,0 +1,138 @@
+#![dialect(Rust)]
+
+//! Player progression, allocations and charges. Grants use actual XP and the stored level.
+//! Source locations below are relative to apps/api/src/services.
+
+use onlineworks::{Fault, Tx, Work};
+use json::Json;
+
+pub use attributes::Stats;
+
+pub struct Progression {
+    pub character_xp: i64,
+    pub character_level: i32,
+    pub attribute_points: i32,
+    pub attributes: Stats,
+}
+
+pub struct Grant {
+    pub skill_type: String,
+    pub xp_gained: u32,
+    pub xp_after_efficiency: u32,
+    pub efficiency: f64,
+    pub base_leveled_up: bool,
+    pub base_level: u32,
+    pub at_daily_cap: bool,
+    pub boosted_xp_after_efficiency: u32,
+    pub new_total_xp: i64,
+    pub new_daily_xp_gained: i32,
+    pub new_level: u32,
+    pub skill_leveled_up: bool,
+    pub character_xp_gain: u32,
+    pub character_xp_after: i64,
+    pub character_level_before: i32,
+    pub character_level_after: u32,
+    pub attribute_points_after: i32,
+    pub character_leveled_up: bool,
+    pub skill_points_gained: u32,
+}
+
+pub struct Points {
+    pub earned: i64,
+    pub spent: i64,
+    pub available: i64,
+    pub allocations: Json,
+    pub unlocked_actions: Vec<String>,
+}
+
+pub struct Buff {
+    pub id: String,
+    pub kind: String,
+    pub remaining_uses: i32,
+    pub bonus_value: f64,
+    pub shop_item_name: String,
+    pub created_at: i64,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Charge { pub bonus: f64, pub uses: i32 }
+
+#[derive(Clone, Copy, Default)]
+pub struct CombatBuffs { pub damage: Charge, pub defence: Charge, pub durability: Charge }
+
+fn unfinished<T>(_name: &str) -> Work<T> { Err(Fault::BadRow) }
+
+/// attributesService.ts:16
+pub fn normalize(_raw: &Json) -> Work<Stats> {
+    unfinished("normalize")
+}
+
+/// attributesService.ts:34
+pub fn progression(_tx: &mut Tx<'_>, _player: &str) -> Work<Option<Progression>> {
+    unfinished("progression")
+}
+
+/// combatStatsService.ts:21 Missing skill defaults to level one.
+pub fn skill_level(_tx: &mut Tx<'_>, _player: &str, _skill: &str) -> Work<i32> {
+    unfinished("skill_level")
+}
+
+/// skillPointService.ts:50 Write mode. The first lookup creates an empty allocation even before a later refusal.
+pub fn skill_points(_tx: &mut Tx<'_>, _player: &str) -> Work<Points> {
+    unfinished("skill_points")
+}
+
+/// xpService.ts:26 Consumes one XP buff per grant. None loads guild modifiers.
+pub fn grant_skill_xp(_tx: &mut Tx<'_>, _player: &str, _skill: &str, _raw: u32, _guild_boost: Option<f64>) -> Work<Grant> {
+    unfinished("grant_skill_xp")
+}
+
+/// premiumEntitlement.ts:23 The account expiry must be strictly later than the transaction clock.
+pub fn premium(_tx: &mut Tx<'_>, _player: &str) -> Work<bool> {
+    unfinished("premium")
+}
+
+/// buffService.ts:10 Oldest first.
+pub fn buffs(_tx: &mut Tx<'_>, _player: &str) -> Work<Vec<Buff>> {
+    unfinished("buffs")
+}
+
+/// buffService.ts:27,35
+pub fn buff(_tx: &mut Tx<'_>, _player: &str, _kind: &str) -> Work<Option<Charge>> {
+    unfinished("buff")
+}
+
+/// buffService.ts:47,62,152 Zero if absent. Remove a spent charge at zero uses.
+pub fn consume_buff(_tx: &mut Tx<'_>, _player: &str, _kind: &str) -> Work<f64> {
+    unfinished("consume_buff")
+}
+
+/// buffService.ts:80,100
+pub fn combat_buffs(_tx: &mut Tx<'_>, _player: &str) -> Work<CombatBuffs> {
+    unfinished("combat_buffs")
+}
+
+/// buffService.ts:116,141 Use positive counts per mob or positive bonuses per fight.
+pub fn consume_combat(_tx: &mut Tx<'_>, _player: &str, _buffs: &mut CombatBuffs, _per_mob: bool) -> Work<()> {
+    unfinished("consume_combat")
+}
+
+/// buffService.ts:127
+pub fn apply_combat(_buffs: &CombatBuffs, _min: f64, _max: f64, _defence: f64) -> Work<(f64, f64, f64)> {
+    unfinished("apply_combat")
+}
+
+/// buffService.ts:167
+pub fn badges(_buffs: &CombatBuffs) -> Work<Vec<Json>> {
+    unfinished("badges")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unfinished_calls_abort_the_transaction() {
+        assert!(matches!(unfinished::<()>("test"), Err(Fault::BadRow)));
+    }
+}

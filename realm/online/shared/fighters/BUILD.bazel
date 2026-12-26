@@ -1,0 +1,22 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "onlinefighters",
+    deps = [
+        "//realm/json:json",
+        "//realm/online/rows:rows",
+        "//realm/online/shared/growth:onlinegrowth",
+        "//realm/online/shared/gear:onlinegear",
+        "//realm/online/shared/pools:onlinepools",
+        "//realm/online/shared/tax:onlinetax",
+        "//realm/online/shared/bag:onlinebag",
+        "//realm/online/works:onlineworks",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "onlinefighters_test",
+    size = "small",
+    crate = ":onlinefighters",
+)

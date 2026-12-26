@@ -1,0 +1,17 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "onlinegrowth",
+    deps = [
+        "//realm/json:json",
+        "//realm/attributes:attributes",
+        "//realm/online/works:onlineworks",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "onlinegrowth_test",
+    size = "small",
+    crate = ":onlinegrowth",
+)
