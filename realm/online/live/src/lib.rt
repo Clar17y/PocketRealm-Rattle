@@ -1,3 +1,5 @@
+#![never_panics]
+
 //! Single owner of Engine.IO sessions. The caller supplies fresh tickets, random identifiers,
 //! committed messages and two clocks. No network, database or randomness here.
 

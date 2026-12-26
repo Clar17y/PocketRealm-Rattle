@@ -5,7 +5,6 @@ use crate::{Input, Ticket};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Method { Get, Post, Other }
 
-#[never_panics]
 fn field<'a>(query: &'a str, key: &str) -> Result<Option<&'a str>, u32> {
     let mut found = None;
     for pair in query.split('&') {
@@ -19,7 +18,6 @@ fn field<'a>(query: &'a str, key: &str) -> Result<Option<&'a str>, u32> {
 }
 
 /// Only the two clients' literal query keys and URL-safe session IDs are needed.
-#[never_panics]
 pub fn handshake(
     ticket: Ticket, method: Method, query: &str, upgrade: bool, body: Vec<u8>, fresh: Option<(String, String)>,
 ) -> Result<Input, u32> {

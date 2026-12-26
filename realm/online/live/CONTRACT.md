@@ -41,7 +41,9 @@ pins of at most 16 KiB each. An overflowing polling queue closes just its owner.
 A full lookup queue drops new lookup requests. WebSocket output is handed off
 immediately and the door bounds outstanding writes.
 
-Only heartbeat intervals and the polling byte admission predicate have
-functional proof clauses here. The state transitions are checked by tests and
-by replay with application answers supplied at the boundary. No database,
-origin checks, socket scheduling or persistence are proved by this crate.
+The pure crate requires panic freedom on every production function. Only
+heartbeat intervals and the polling byte admission predicate have functional
+proof clauses. A successful proved build is needed to establish these claims.
+Tests and recording comparisons check transitions with application answers
+supplied at the boundary. The separate bridge crate handles the door. No
+database, origin checks, socket scheduling or persistence are proved here.
