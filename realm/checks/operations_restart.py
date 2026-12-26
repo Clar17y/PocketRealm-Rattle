@@ -41,6 +41,12 @@ KINDS = dict(turns=1, level=2, experience=3, skills=4, item=5, champion=6, zones
              pause=12, tokens=14, event=15, end=16, boss=17, report=18) | {"continue": 13}
 
 
+# What the game measures, in the order of its file.
+GROUPS = ("combat.site", "combat.start", "crafting.action", "equipment.change", "exploration.estimate", "exploration.start",
+          "gathering.action", "inventory.action", "pvp.action", "zones.travel")
+MINUTE = 60_000
+
+
 def member(name):
     return f"member-P{NAMES.index(name)+1:02}.save"
 
@@ -58,6 +64,8 @@ class Reader:
         self.pending = self.decision() if self.word("B") else None
         self.sent = self.word("I")
         self.reports = [self.report() for _ in range(self.word("B"))]
+        # Minute, group, members online, refused, failed, microseconds and eleven counts.
+        self.rows = [self.words("IBBIIQ11I") for _ in range(self.word("H"))]
         require(self.at == len(raw), "the whole file")
 
     def bytes(self, size):
@@ -730,6 +738,108 @@ def reports(app):
             require(folder(save) == before and len(desk(save).reports) == 23, "the same reports after a restart")
 
 
+def tokens(app):
+    """Quest tokens from the host have a place of their own in the save and buy the same things as earned ones."""
+    here = address(A)
+
+    def shown(client, count):
+        require(f"Quest tokens \u00b7 {count} available" in expect(client.request("/quests"), 200).decode(), "seen by the member")
+    with root(camp()) as save:
+        with party.server(app, save, RESUME) as live:
+            host, a = Host(live), live.login(A, 100)
+            with guard(save):
+                require(DESK+"/do/tokens" not in [path for path, _ in host.page(here).forms], "no form before the quests")
+                page = host.page(reply=host.request("/do/tokens", host.fields(here, "turns", amount=5)), status=422)
+                require("has not opened the quests" in page.html, "why")
+            expect(a.request("/play/quest-open", a.fields(100)), 200)
+            old = Save(folder(save)[member(A)])
+            host.decide(here, "tokens", "1,000 quest tokens given", amount=1000)
+            old.parts["PR39"] = [1000]
+            old.base[0] += 1
+            require(folder(save)[member(A)] == old.encode() and desk(save).seats[0][1] == 1000, "exact save")
+            host.decide(here, "tokens", "5 quest tokens given", amount=5)
+            shown(a, "1,005")
+            host.decide(here, "undo", "Entry 2 taken back")
+            old.base[0] += 2
+            require(folder(save)[member(A)] == old.encode() and desk(save).seats[0][1] == 1000, "one gift is left")
+            expect(a.request("/play/buy-scroll", a.fields(old.base[0], item=1)), 200)
+            shown(a, "960")
+        with party.server(app, save, RESUME) as live:
+            shown(live.login(A, old.base[0] + 1), "960")
+        good = folder(save)
+    # Only the desk gives them, so both files have to agree.
+    raw = good[member(A)]
+    require(raw.startswith(b"PR39 1000 "), "the mark of the host")
+    for bad in (raw[10:], b"PR39 1001 "+raw[10:], b"PR39 0 "+raw[10:], b"PR39 01000 "+raw[10:], b"PR39 4294967295 "+raw[10:]):
+        with root(good | {member(A): bad}) as save:
+            party.refused(app, save, RESUME)
+
+
+def figures(held, hand):
+    """Every answer of ten groups is counted once and written once a minute, without a name or an address."""
+    first = NOW//MINUTE*MINUTE
+
+    def counted(save):
+        return {(row[0]*MINUTE, GROUPS[row[1]]): (sum(row[6:]), *row[2:5]) for row in desk(save).rows}
+
+    def table(page):
+        rows = re.findall(r'<tr><th scope="row">([a-z.]+)</th><td>(\d+)</td>.*?<td>([\d.]+)%</td></tr>', page.html)
+        return {name: (int(count), share) for name, count, share in rows}
+    with root(camp()) as save, replaced.object(party, "NOW", "live"):
+        hand.clock(NOW)
+        with party.server(held, save, RESUME) as live:
+            host, a, b = Host(live), live.login(A, 100), live.login(B, 100)
+            with guard(save):
+                require("Nothing was measured in this period." in host.page("/times").html, "nothing yet")
+                for client, path in [(a, "/explore"), (b, "/explore"), (a, "/explore"), (a, "/inventory"), (b, "/workshop"), (a, "/"), (b, "/map"), (a, "/quests")]:
+                    expect(client.request(path), 200)
+                expect(a.request("/play/travel", a.fields(99, destination=2)), 409)
+                expect(b.request("/play/explore", {}), 403)
+                expect(b.request("/inventory/nothing"), 404)
+                expect(frame(live.port, a.base+"/explore"), 403)
+                hand.clock(first + MINUTE - 1)
+                seen = table(host.page("/times"))
+                require(seen == {"exploration.estimate": (3, "0.00"), "inventory.action": (1, "0.00"), "crafting.action": (1, "0.00"),
+                                 "zones.travel": (1, "100.00"), "exploration.start": (1, "100.00")}, "each answer once")
+                require(table(host.page("/times/7d/average/zones.travel")) == {"zones.travel": (1, "100.00")}, "one group")
+            hand.clock(first + MINUTE)
+            host.page()
+            want = {(first, "exploration.estimate"): (3, 2, 0, 0), (first, "exploration.start"): (1, 2, 1, 0), (first, "inventory.action"): (1, 2, 0, 0),
+                    (first, "crafting.action"): (1, 2, 0, 0), (first, "zones.travel"): (1, 2, 1, 0)}
+            state = desk(save)
+            require(counted(save) == want and (state.written, state.updated, state.log) == (0, NOW, []), "one write after the minute")
+            page = host.page("/figures").html
+            require(all(f"{len(raw):,} of " in page for _, _, raw in party.snapshot(save).values()), "the size of each file")
+            require(all(name in page for name in NAMES) and "Mining" in page, "everybody")
+            with guard(save):
+                hand.clock(first + 2*MINUTE)
+                host.page()
+            expect(a.request("/sites"), 200)
+            hand.clock(first + 3*MINUTE)
+            hand.stop(0)
+            require(killed(live, hand, host.request), "killed before the next write")
+        hand.stop()
+        require(any(FILE in path.name for path in save.parent.glob(".*.tmp.*")), "in the middle of its own file")
+        require(counted(save) == want and remains(save, 1), "one minute lost")
+        hand.clock(NOW + 2*HOUR)
+        with party.server(held, save, RESUME) as live:
+            host, a = Host(live), live.login(A, 100)
+            require(table(host.page("/times/6h")) == seen and not table(host.page("/times/1h")), "the same after a restart")
+            host.decide("", "pause", "Game paused")
+            with guard(save):
+                expect(a.request("/play/travel", a.fields(100, destination=2)), 423)
+                hand.clock(NOW + 2*HOUR + 2*MINUTE)
+                host.page()
+            host.decide("", "continue", "Game continued")
+            # Rows of the first hours are five minutes wide now.
+            wide = {(first//(5*MINUTE)*5*MINUTE, name): row for (_, name), row in want.items()}
+            now = (first + 2*HOUR, "zones.travel")
+            require(counted(save) == wide | {now: (1, 1, 1, 0)}, "wider rows")
+            require(table(host.page("/times/30d"))["zones.travel"] == (2, "100.00"), "both")
+            for path in ("/times/2h", "/times/1h/p90", "/times/1h/p95/nothing", "/times/", "/figures/1"):
+                host.page(path, status=404)
+
+
 def copies(app):
     """The first moment of a day copies the whole folder, and a game starts from that copy."""
     with root(camp()) as save:
@@ -783,12 +893,14 @@ def run(app):
     lands(app)
     notices(app)
     reports(app)
+    tokens(app)
     copies(app)
     results["damaged"] = damaged(app)
     with controlled(app[0]) as (command, hand):
         held = command, app[1]
         results["stops"] = interruptions(app, held, hand)
         waiting(held, hand)
+        figures(held, hand)
     return results
 
 

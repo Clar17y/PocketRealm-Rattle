@@ -42,7 +42,7 @@ Under **World events** you start an event for one zone (six hours) or for everyb
 
 ## Reports
 
-Members choose **Report** at the top of their pages. They see the state of their own reports, never your notes or the reports of others. Each member can have 20 reports waiting. A new state also appears under **Notices**, where a member reads what happened meanwhile: a boss came or fell, or the turn bank is full.
+Members choose **Report** at the top of their pages. They see the state of their own reports, never your notes or the reports of others. Each member can have 20 reports waiting. A new state also appears under **Notices**, where a member reads what happened meanwhile: somebody scouted or challenged them, a boss came or fell, or the turn bank is full.
 
 Open **Reports** at the desk, read one and decide: its state, a note for yourself, duplicates and flags. **Export this list** gives one line of JSON for each report without a name. Addresses, tokens and passwords are replaced, and a report that the member didn't call public shows no text at all. Read the file before you pass it on, because no rule finds every private word.
 
@@ -54,6 +54,12 @@ Somebody else, or an assistant, can sort the export. Paste the answer under **De
 ```
 
 All lines are checked first. If one is wrong, the page names it and nothing changes.
+
+## Figures
+
+**Figures** shows everybody in one table: level, turns, what they won, gathered and crafted, where they are and how far they are in the guide. Below it are the skills of the whole group and the size of every save file. A file that is more than nine tenths full stands out.
+
+**Response times** shows how long the game took to answer, over the last hour or up to 30 days. Ten groups of pages and forms are measured. P95 is the time in which 95 of 100 requests were answered. Errors are also the refusals of a rule, such as a journey without enough turns. The game keeps only counts, no names and no addresses. It writes them once a minute, so a crash loses the last minute at most.
 
 ## Copies of the save folder
 

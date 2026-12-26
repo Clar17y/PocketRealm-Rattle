@@ -80,6 +80,33 @@ export async function corpus(game) {
   for (const d of [0,1,1000000]) add('BUCKET',[d],r.bucket(d));
   const counts = [...Array.from({length:2000},(_,i) => i+1),4095,4096,4097,65535,65536,65537,99999,100000,1048575,1048576,1048577];
   for (const percent of [50,75,90,95,99]) for (const count of counts) add('PLACE',[percent,count],r.place(percent,count));
+  for (let index = 0; index < 11; index++) add('LIMIT',[index],r.limit(index));
+  let seed = 20261226;
+  const next = n => { seed = (Math.imul(seed,1664525)+1013904223) >>> 0; return Math.floor(seed/4294967296*n); };
+  const percents = [50,90,95,99];
+  for (const row of [Array(11).fill(0),...Array.from({length:11},(_,i) => Array.from({length:11},(_,k) => +(i === k)))]) {
+    for (const percent of percents) add('SHARE',[percent,...row],r.share(row,percent));
+  }
+  for (let i = 0; i < 1500; i++) {
+    const size = [2,5,30,1000,100000][next(5)], empty = next(3);
+    const row = Array.from({length:11},() => next(3) < empty ? 0 : next(size));
+    for (const percent of percents) add('SHARE',[percent,...row],r.share(row,percent));
+  }
+  // The original rounds binary64 values, so a half can go down there. See the findings.
+  for (let i = 0; i < 1500; i++) {
+    const all = Array.from({length:1+next(40)},() => next([900,60000,20000000][next(3)]));
+    const total = all.reduce((a,b) => a+b), parts = 10*all.length;
+    if (2*(total%parts) !== parts) add('MEAN',[total,parts],await r.average(all));
+  }
+  for (let count = 1; count <= 120; count++) for (let failed = 0; failed <= count; failed += 1+next(5)) {
+    const client = next(failed+1);
+    add('MEAN',[failed*10000,count],await r.failures(count,client,failed-client));
+  }
+  for (let index = 0; index < 5; index++) {
+    const [span,step] = await r.period(index);
+    add('SPAN',[index],span);
+    add('STEP',[index],step);
+  }
   for (const stopping of flags) for (const files of flags) for (const sessions of flags) {
     add('READY',[+stopping,+files,+sessions],await r.ready(stopping,files,sessions));
   }
@@ -113,7 +140,7 @@ function controls(inputs,outputs,expected) {
   };
   const first = verb => inputs.findIndex(line => line.startsWith(verb+'\t'));
   const flip = line => line === 'OK\t0' ? 'OK\t1' : 'OK\t0';
-  for (const verb of ['GATE','ADMITS','POINTS','CHAMPION','CLOSING','PAGE','WITHHELD','TEXT','CLASS','BUCKET','PLACE','READY','SWEEP']) {
+  for (const verb of ['GATE','ADMITS','POINTS','CHAMPION','CLOSING','PAGE','WITHHELD','TEXT','CLASS','BUCKET','PLACE','LIMIT','SHARE','MEAN','SPAN','STEP','READY','SWEEP']) {
     const i = first(verb);
     refuse('changed'+verb,encode(outputs.with(i,flip(outputs[i]))));
   }
@@ -137,8 +164,8 @@ async function replay() {
   const negativeControls = controls(inputs,outputs,expected);
   const hashes = {source_sha256,input_sha256:hash(requests),output_sha256:hash(expected)};
   // Freeze both streams before invoking the independent probe.
-  assert.equal(hashes.input_sha256,'2e14854d1eb9f95e61d98e814a585c427992dc4ad7741160f1fe3da4e94788d2');
-  assert.equal(hashes.output_sha256,'96fcd662cb204b9218c4416bbe7628e4523c270eeb46d699b02815aafda3f53f');
+  assert.equal(hashes.input_sha256,'0fd6fc820fad82cb4ed56e1df25732b4c6866f92a7d7ce77a455645cb9b95eb7');
+  assert.equal(hashes.output_sha256,'a50d9acc21e75674740452a529d140543abec51f6f7401d0b4ce4377ad1efda0');
   if (positionals.length) {
     const result = spawnSync(positionals[0],[],{env:{},input:requests,timeout:90000,maxBuffer:expected.length+65536});
     if (result.error) throw result.error;
@@ -149,7 +176,7 @@ async function replay() {
   console.log(JSON.stringify({revision,compared:!!positionals.length,rows:inputs.length,
     ...coverage,negativeControls,...hashes,
     observed:'Pinned guard, route schemas, level and Champion services, report service and schemas, '+
-      'redaction, latency figures, health routes, turns-capped sweep and push gate.',
+      'redaction, latency figures and their report, health routes, turns-capped sweep and push gate.',
     supplied:'Database rows, the fixed clock, the role, health states, generated texts and the meaning of the zod '+
       'operators that the pinned schemas call with their own limits. '+
       'Form token, stale form, resumption, serial numbers and the minute limit have no original and are not compared.'}));

@@ -929,6 +929,13 @@ WORLD_CONTROLS = {
         "tell-unwilling": ("told", "wanted && subscribed", "subscribed", "exact"),
         "tell-every-sweep": ("sweep", "if armed { 1 } else { 0 }", "{ 1 }", "exact tell"),
         "never-rearm": ("sweep", "else { 2 }", "else { 0 }", "exact"),
+        "endless-open-bucket": ("limit", "_ => 12800", "_ => 25600", "open own"),
+        "limit-of-another-bucket": ("limit", "3 => 200", "3 => 100", "own"),
+        "halves-go-down": ("mean", "rest >= count - rest", "rest > count - rest", "exact"),
+        "levels-without-tenths": ("between", " + tenths * (high - low)", "", "exact"),
+        "month-in-hours": ("period", "(720 * HOUR, 6 * HOUR)", "(720 * HOUR, HOUR)", "exact"),
+        "widen-the-last-hour": ("grain", "{ 60_000 }", "{ 300_000 }", "exact hour"),
+        "uneven-rows": ("grain", "{ 900_000 }", "{ 800_000 }", "day exact week"),
     }),
 }
 

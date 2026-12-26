@@ -24,6 +24,8 @@ const files = {
     '09b1f019ab0a741341c6c8927eb69484133f0c98dc9d64245f3ea136c05c6d7f'],
   latency:[api+'services/apiLatencyMetricsService.ts',
     'eb70719c689f63a01acb9e360dddfa08978036ccd53b657346d4bf6c938df263'],
+  latencyAdmin:[api+'services/admin/apiLatencyAdminService.ts',
+    '326261ea51304240bb45dce84b2f5a4c05a1d7e5b87af023ab118383c045d318'],
   playerAdmin:[api+'services/admin/playerAdminService.ts',
     'f0d8ad7aeb06cf49b4d0d6f38809158ffc3651e718bc8a40b2c6b78ca84d78d7'],
   playerRoutes:[api+'routes/admin/player.ts',
@@ -115,12 +117,13 @@ export async function reference(game = fileURLToPath(new URL('../../game/',impor
     '@pocketrealm/shared/discord/discordNotifications':stub(''),
     '@pocketrealm/game-engine':stub(`export const xpForLevel = l => l * 1000, characterLevelFromXp = x => 1,
       calculateCurrentTurns = current => current;`),
-    'express':express, zod, 'socket.io':stub('export const Server = null;'), '../logger':quiet, '../middleware/errorHandler':errors, './errorHandler':errors,
+    'express':express, zod, 'socket.io':stub('export const Server = null;'), '../logger':quiet, '../../logger':quiet, '../middleware/errorHandler':errors, './errorHandler':errors,
     'web-push':stub('export default { setVapidDetails(){}, async sendNotification(){ globalThis.__operations.sent++; } };'),
     './supportTicketSchemas':'schemas', './supportTicketRedaction':'redaction',
     './discordLinkedPlayer':stub('export const DISCORD_LINK_REQUIRED_ERROR = {}, findLinkedDiscordPlayer = null;'),
     './stripeService':stub('export const retrieveStripeCheckoutSession = null;'),
     './metricsLogger':stub('export const collectMetrics = () => ({activeConnections:0, connectedPlayers:0, memoryUsageMb:0, eventLoopLagMs:0});'),
+    '../apiLatencyMetricsService':'latency',
     '../attributesService':stub('export const normalizePlayerAttributes = a => a;'),
     '../premiumService':recorder(['grantPremiumDays','listPremiumPurchases']),
     '../stateUpdateHelpers':recorder(['buildStateUpdates']),
@@ -146,9 +149,9 @@ export async function reference(game = fileURLToPath(new URL('../../game/',impor
   try {
     const {prisma} = await import(database);
     const load = name => import(source.urls[name]);
-    const [tickets,redaction,schemas,support,entitlement,premium,latency,playerAdmin,health,sweep,guard,push] =
+    const [tickets,redaction,schemas,support,entitlement,premium,latency,latencyAdmin,playerAdmin,health,sweep,guard,push] =
       await Promise.all(['tickets','redaction','schemas','support','entitlement','premium','latency',
-        'playerAdmin','health','sweep','guard','push'].map(load));
+        'latencyAdmin','playerAdmin','health','sweep','guard','push'].map(load));
     const {ALL_SKILLS} = await load('player');
     const {Router} = await import(express);
     const router = Router();
@@ -178,6 +181,17 @@ export async function reference(game = fileURLToPath(new URL('../../game/',impor
       githubIssueUrl:null,sensitivityFlags:[],staffNotes:null,createdAt:new Date(0),updatedAt:new Date(0)};
     const report = {privacy:'private',category:'bug',area:'other',title:'A title',description:'A description'};
     const names = ['title','description','expectedBehavior','actualBehavior','reproductionSteps','screen','appVersion'];
+    const upperBoundsMs = latency.DURATION_HISTOGRAM_UPPER_BOUNDS_MS;
+    const written = async samples => {
+      const rows = [];
+      prisma.$transaction = fn => fn({apiLatencySnapshot:{findUnique:async () => null,create:async ({data}) => { rows.push(data); }}});
+      prisma.apiLatencySnapshot = {deleteMany:async () => {}};
+      for (const [statusCode,durationMs] of samples) {
+        latency.recordApiLatencySample({method:'POST',route:'/api/v1/combat/start',statusCode,durationMs});
+      }
+      assert.deepEqual(await latency.flushApiLatencySnapshots(() => null,null),{flushedRows:1});
+      return rows[0];
+    };
     return {
       // The guard reads the role again for every request.
       async gate(role) {
@@ -252,12 +266,38 @@ export async function reference(game = fileURLToPath(new URL('../../game/',impor
       redact:text => redaction.redactSupportText(text) ?? '',
       bucket:duration => latency.buildDurationHistogram([duration]).counts.indexOf(1),
       place:(percent,count) => latency.calculatePercentile(Array.from({length:count},(_,i) => i),percent),
+      limit:index => upperBoundsMs[index] ?? latency.estimatePercentileFromHistogram(
+        {upperBoundsMs,counts:upperBoundsMs.map((_,i) => +(i === index))},50),
+      share:(counts,percent) => latency.estimatePercentileFromHistogram({upperBoundsMs,counts},percent),
+      // Hundredths of a millisecond from thousandths.
+      async average(durations) {
+        const {avgMs,requestCount} = await written(durations.map(d => [200,d/1000]));
+        assert.equal(requestCount,durations.length);
+        return Math.round(avgMs*100);
+      },
+      // Failures of one action in 1/10,000, after the report has merged two rows.
+      async failures(requests,client,server) {
+        const row = (requestCount,clientErrorCount,serverErrorCount) => ({bucketStart:new Date(0),action:'combat.start',
+          requestCount,clientErrorCount,serverErrorCount,avgMs:1,durationHistogram:null,
+          activeConnections:0,connectedPlayers:0,eventLoopLagMs:0,memoryUsageMb:0});
+        prisma.apiLatencySnapshot = {deleteMany:async () => {},findMany:async () => [row(requests-client,0,server),row(client,client,0)]};
+        const {actions:[all],series:[step]} = await latencyAdmin.getAdminApiLatencyReport({period:'1h'});
+        assert.equal(all.errorRate,step.errorRate);
+        return Math.round(all.errorRate*10000);
+      },
+      // The length of each period and the width of its steps, both in milliseconds.
+      async period(index) {
+        const clock = Date.now, now = 1798156800000;
+        let since;
+        prisma.apiLatencySnapshot = {deleteMany:async () => {},findMany:async q => { since = q.where.bucketStart.gte.getTime(); return []; }};
+        Date.now = () => now;
+        try {
+          const report = await latencyAdmin.getAdminApiLatencyReport({period:['1h','6h','24h','7d','30d'][index]});
+          return [now-since,report.bucketSizeSeconds*1000];
+        } finally { Date.now = clock; }
+      },
       async class(status) {
-        let row;
-        prisma.$transaction = fn => fn({apiLatencySnapshot:{findUnique:async () => null,create:async ({data}) => { row = data; }}});
-        prisma.apiLatencySnapshot = {deleteMany:async () => {}};
-        latency.recordApiLatencySample({method:'POST',route:'/api/v1/combat/start',statusCode:status,durationMs:1});
-        assert.deepEqual(await latency.flushApiLatencySnapshots(() => null,null),{flushedRows:1});
+        const row = await written([[status,1]]);
         const counts = [row.successCount,row.clientErrorCount,row.serverErrorCount];
         assert.equal(counts.reduce((a,b) => a+b),1);
         return counts.indexOf(1);
