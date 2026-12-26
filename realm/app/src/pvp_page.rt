@@ -89,34 +89,7 @@ pub fn opponents(state: &State, all: &[Summary], actor: u32, now: u64) -> Outcom
     Ok(rows.into_iter().filter(|r| pvp::close(own, steps, r.0)).map(|r| r.1).collect())
 }
 
-fn stat(name: &str) -> &str {
-    match name {
-        "accuracy" => "Accuracy",
-        "attack" | "attackPercent" => "Attack",
-        "defence" => "Defence",
-        "evasion" => "Evasion",
-        "magicDefence" => "Magic Defence",
-        "pinned" => "Forced to defend",
-        other => other,
-    }
-}
-
-// The words of formatCombatEffectDescription, for the effects of player actions.
-fn describe(e: &tactics::Effect) -> String {
-    let lasts = format!(" for {} round{}", e.duration, if e.duration == 1 { "" } else { "s" });
-    let shift = format!("{} {}{}{}", stat(e.stat), if e.modifier > 0 { "+" } else { "" }, e.modifier,
-        if e.stat == "attackPercent" { "%" } else { "" });
-    if e.flat > 0 || e.percent > 0 {
-        let mut parts = Vec::new();
-        if e.flat > 0 { parts.push(format!("{} damage", e.flat)); }
-        if e.percent > 0 { parts.push(format!("{}% of hit damage", e.percent)); }
-        let over = format!("{} DoT: {} per round{}", if e.physical { "Physical" } else { "Magic" }, parts.join(" + "), lasts);
-        return if e.modifier != 0 { format!("{} and {}", shift, over) } else { over };
-    }
-    if e.heal > 0 { return format!("Restores {} HP per round{}", e.heal, lasts); }
-    if e.modifier == 0 { return format!("{}{}", stat(e.stat), lasts); }
-    format!("{}{}", shift, lasts)
-}
+use crate::fight_log::{check, describe};
 
 struct View<'a> {
     group: &'a Circle,
@@ -371,9 +344,13 @@ impl View<'_> {
         for (cap, l) in caps.iter_mut().zip(&m.loadouts) { *cap = pvp::fighter(l).map_err(|_| "INVALID_STATE")?.hp; }
         let _ = write!(out, r#"<details class="arena-log" open><summary>Arena Replay · {} round{}</summary><ol>"#,
             f.rounds, if f.rounds == 1 { "" } else { "s" });
-        for e in f.log.iter().filter(|e| e.kind != Kind::Recovery) {
+        for e in &f.log {
             let _ = write!(out, "<li><b>R{}</b> <span>{}</span> ", e.round, names[e.defender as usize]);
-            entry(out, e);
+            entry(out, e, &names);
+            for (i, name) in names.iter().enumerate() {
+                let _ = write!(out, "<small>{} · {:.2} stamina · {:.2} mana</small>", name,
+                    f64::from_bits(e.stamina[i].to_bits()), f64::from_bits(e.mana[i].to_bits()));
+            }
             let _ = write!(out, r#"<span class="arena-hp">{}/{} · {}/{}</span></li>"#, e.hp[mine], caps[mine], e.hp[1 - mine], caps[1 - mine]);
         }
         out.push_str("</ol></details>");
@@ -381,19 +358,32 @@ impl View<'_> {
     }
 }
 
-fn entry(out: &mut String, e: &Event) {
+fn entry(out: &mut String, e: &Event, names: &[String; 2]) {
+    if e.kind == Kind::Recovery { out.push_str("Resources regenerate."); return; }
     let effect = e.applied.as_ref().map(|a| &a.effect);
     let label = match (e.kind, effect) {
         (Kind::Harm | Kind::Cure, Some(effect)) => effect.name,
         _ => rotations::action(e.action).map_or("", |a| a.name),
     };
     let _ = write!(out, "<em>{}</em>", escape_html(label));
-    if e.kind == Kind::Fall { return; }
+    if e.kind == Kind::Fall {
+        let _ = write!(out, " · {} falls defeated!", names[(!e.defender) as usize]);
+        return;
+    }
+    if let Some(a) = rotations::action(e.action) {
+        let _ = write!(out, " · Cost {} stamina · {} mana", a.stamina, a.mana);
+    }
+    if e.pinned { out.push_str(" · Pinned — forced to defend"); }
+    if e.kind == Kind::Avoided { out.push_str(" · Avoided without a roll"); }
+    if e.kind == Kind::NoPotion { out.push_str(" · No potion left"); }
     if e.damage > 0 { let _ = write!(out, " {} dmg{}", e.damage, if e.critical { " (critical)" } else { "" }); }
     if e.healed > 0 { let _ = write!(out, " +{} HP", e.healed); }
-    if e.damage == 0 && e.healed == 0 {
-        if let Some(effect) = effect { let _ = write!(out, " {}", escape_html(&describe(effect))); }
-        else if e.kind == Kind::Miss { out.push_str(" Miss"); }
+    if let Some(c) = e.check { check(out, &c, e.damage); }
+    if let Some(a) = e.applied {
+        if !matches!(e.kind, Kind::Harm | Kind::Cure) {
+            let _ = write!(out, " · {} → {} · {}", escape_html(a.effect.name),
+                names[a.defender as usize], escape_html(&describe(&a.effect)));
+        }
     }
     if e.exhausted { out.push_str(" (Exhausted → Defend)"); }
 }

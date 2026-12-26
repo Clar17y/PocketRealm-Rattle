@@ -35,8 +35,13 @@ fn names(room: &Entry) -> Vec<String> {
 fn pills(out: &mut String, row: Option<&Row>, number: u32) {
     let Some(row) = row else { return };
     for m in row.marks.iter().filter(|m| m.foe == number) {
-        let _ = write!(out, r#" <span class="pill{}">{} {} round{}</span>"#,
+        let _ = write!(out, r#" <span class="pill{}">{} {} round{}"#,
             if m.harmful { " harm" } else { "" }, escape_html(m.name), m.left, plural(m.left));
+        if m.modifier != 0 {
+            let _ = write!(out, " · {} {:+}{}", m.stat, m.modifier, if m.stat == "attackPercent" { "%" } else { "" });
+        }
+        if m.damage != 0 { let _ = write!(out, " · {} per round", m.damage); }
+        out.push_str("</span>");
     }
 }
 
@@ -157,20 +162,45 @@ fn reason(code: u32) -> &'static str {
     }
 }
 
+fn odds(out: &mut String, a: siteplay::Aim) {
+    if let Some(word) = a.word {
+        let _ = write!(out, "<br><small>{:.2}% chance · sample {:.6} · {} hit vs {} avoid</small>",
+            f64::from_bits(a.chance().to_bits()) * 100.0, f64::from_bits(wilds::draw(word).to_bits()), a.score, a.avoid);
+    }
+}
+
+fn mitigation(out: &mut String, raw: u32, magic: bool, defence: u32, final_hit: u32) {
+    let _ = write!(out, "<br><small>{} raw roll · {} {} · {} final</small>", raw, defence,
+        if magic { "magic defence" } else { "defence" }, final_hit);
+}
+
 fn round(out: &mut String, names: &[String], foes: &[Foe], number: usize, row: &Row, open: bool) {
     let _ = write!(out, r#"<details class="hunt-round"{}><summary>Round {} · {} <span>{} HP</span></summary>"#,
         if open { " open" } else { "" }, number, action_label(row.action), row.hp);
     if row.reason != 0 {
         let _ = write!(out, r#"<p class="rotation-alert">{} · Intended {}</p>"#, reason(row.reason), action_label(row.intended));
     }
-    if row.potion < siteplay::data::NO_POTION { let _ = write!(out, "<p>Consumed 1 × {}</p>", potion_label(row.potion as usize)); }
+    if row.potion < siteplay::data::NO_POTION {
+        let _ = write!(out, "<p>Consumed 1 × {}", potion_label(row.potion as usize));
+        if matches!(row.action, 7 | 8) {
+            let _ = write!(out, " · Restored {:.2} {}", f64::from_bits(row.restored.to_bits()),
+                if row.action == 7 { "stamina" } else { "mana" });
+        }
+        crate::fight_log::tonic(out, row.potion);
+        out.push_str("</p>");
+    }
     if row.healed != 0 { let _ = write!(out, "<p>You · Restored {} HP</p>", row.healed); }
     for s in &row.strikes {
         let _ = write!(out, "<p>{}<b>{}</b> · ", if s.jumped { "Splash · " } else { "You → " }, names[s.foe as usize]);
         if s.landed {
-            let _ = write!(out, "{} · {} damage</p>", if s.critical { "Critical hit" } else { "Hit" }, s.damage);
-        } else { out.push_str("Missed</p>"); }
+            let _ = write!(out, "{} · {} damage", if s.critical { "Critical hit" } else { "Hit" }, s.damage);
+            mitigation(out, s.raw, s.magic, s.defence, s.damage);
+        } else { out.push_str("Missed"); }
+        odds(out, s.aim);
+        let _ = write!(out, " · {} HP</p>", s.after);
     }
+    let _ = write!(out, "<p>After your action · {} HP · {:.2} stamina · {:.2} mana</p>",
+        row.action_hp, f64::from_bits(row.action_stamina.to_bits()), f64::from_bits(row.action_mana.to_bits()));
     for r in &row.replies {
         let foe = &foes[r.foe as usize - 1];
         let _ = write!(out, "<p><b>{}</b> · {}", names[r.foe as usize], siteplay::data::name(r.kind, foe.role == 2, foe.magic));
@@ -180,6 +210,9 @@ fn round(out: &mut String, names: &[String], foes: &[Foe], number: usize, row: &
             3 => { let _ = write!(out, " · {} damage", r.damage); }
             _ => {}
         }
+        odds(out, r.aim);
+        if r.result == 3 { mitigation(out, r.raw, r.magic, r.defence, r.damage); }
+        if r.result != 0 { let _ = write!(out, " · You {} HP", r.after); }
         if r.healed != 0 { let _ = write!(out, " · Restored {} HP", r.healed); }
         out.push_str("</p>");
     }

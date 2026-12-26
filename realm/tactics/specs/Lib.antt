@@ -1,7 +1,7 @@
 from Prim.Native.Nat use ℕ, ◌-◌
 from native.Bool use eqb, ltb
 from std.Bool use Bool, cond
-from RattleIeee.Arithmetic use div, mul, sub
+from RattleIeee.Arithmetic use div, mul, sub, add, ties_away, to_whole
 from RattleIeee.Compare use lt
 from RattleIeee.Float use Float, binary64
 from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
@@ -32,3 +32,15 @@ age left pin = cond pin (cond (eqb left 1) 2 (left - 1)) (left - 1)
 abbrev pub fallback : ℕ → ℕ → Bool → ℕ
 fallback choice other unavailable =
     cond unavailable (cond (ltb other 50) other 3) choice
+
+-- Pool delta after paying, including the stamina overdraft.
+abbrev pub restored : Float → Float → ℕ
+restored before after =
+    float_as_unsigned 32 (to_whole ties_away binary64 (sub binary64 after before))
+
+-- The log uses the unrounded critical product, before Defend.
+abbrev pub absorbed : ℕ → Float → ℕ → ℕ
+absorbed raw multiplier armour =
+    let d = W.fp armour in
+    let rate = div binary64 d (add binary64 d (W.fp 100)) in
+    float_as_unsigned 32 (mul binary64 (mul binary64 (W.fp raw) multiplier) rate)

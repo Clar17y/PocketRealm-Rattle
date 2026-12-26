@@ -10,6 +10,8 @@ use wilds::{Fight, Round, draw, next, roll};
 ghost { use Rattle.wilds.specs as W };
 
 pub mod data;
+mod journal;
+pub use journal::{Check, Event, Kind, MAX_EVENTS, check};
 #[cfg(test)]
 mod tests;
 
@@ -25,6 +27,10 @@ const NO_POTION: u32 = 14;
 pub struct Applied {
     pub name: &'static str,
     pub enemy: bool,
+    pub caster_enemy: bool,
+    pub stat: &'static str,
+    pub modifier: i32,
+    pub duration: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,12 +47,19 @@ pub struct Step {
     pub mob_action: &'static str,
     pub mob_executed: bool,
     pub effects: [Applied; 4],
+    pub exhausted: bool,
+    pub mob_channel: bool,
+    pub mob_attack: bool,
+    // At most one stat debuff per distinct roster spell.
+    pub cleansed: [&'static str; 4],
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Drop)]
 pub struct Battle {
     pub fight: Fight,
     pub steps: Vec<Step>,
+    pub events: Vec<Event>,
+    pub hp_cap: u32,
     pub damage: [u32; 3],
     pub cost: [u32; 3],
     pub consumed: [u32; 14],
@@ -111,6 +124,7 @@ struct Active {
 
 #[derive(Clone, Copy)]
 struct Stats {
+    aim: i64,
     low: u32,
     high: u32,
     accuracy: u32,
@@ -148,6 +162,9 @@ struct State {
     cost: [u32; 3],
     consumed: [u32; 14],
     active: Vec<Active>,
+    round: u32,
+    record: bool,
+    events: Vec<Event>,
 }
 
 #[total]
@@ -231,6 +248,21 @@ pub fn pierce(armour: u32, percent: u32) -> u32
     FloatCast::cast(fp(armour) * (fp(1) - fp(percent) / fp(100)))
 }
 
+#[total]
+pub fn restored(before: F, after: F) -> u32
+    ensures exact { result ≡ specs.restored before after }
+{
+    FloatCast::cast((after - before).round())
+}
+
+#[total]
+pub fn absorbed(raw: u32, multiplier: F, armour: u32) -> u32
+    ensures exact { result ≡ specs.absorbed raw multiplier armour }
+{
+    let rate = fp(armour) / (fp(armour) + fp(100));
+    FloatCast::cast(fp(raw) * multiplier * rate)
+}
+
 fn simple(name: &'static str, stat: &'static str, modifier: i32, duration: u32) -> Effect {
     Effect {
         name, stat, modifier, duration, debuff: modifier < 0, always: false,
@@ -277,7 +309,8 @@ fn apply(
     }
     for i in 0..4 {
         if step.effects[i].name == "" {
-            step.effects[i] = Applied { name: effect.name, enemy };
+            step.effects[i] = Applied { name: effect.name, enemy, caster_enemy,
+                stat: effect.stat, modifier: effect.modifier, duration: effect.duration };
             return;
         }
     }
@@ -390,7 +423,9 @@ fn select(
         reason: if unavailable { 6 } else if pinned { 5 } else { c.reason },
         executed: false, potion: NO_POTION, healed: 0, enemy_healed: 0,
         player_tick: 0, enemy_tick: 0, mob_action: "", mob_executed: false,
-        effects: [Applied { name: "", enemy: false }; 4],
+        effects: [Applied { name: "", enemy: false, caster_enemy: false, stat: "", modifier: 0, duration: 0 }; 4],
+        exhausted: if unavailable { c.alternate >= COUNT } else { c.reason != 0 && !pinned },
+        mob_channel: false, mob_attack: false, cleansed: [""; 4],
     }
 }
 
@@ -476,7 +511,7 @@ fn player_stats(
         g.accuracy, hero.hp, hero.cap, hero.defence, hero.magic_defence,
         hero.dodge, hero.evasion, hero.crit_chance, hero.crit_damage);
     Ok(Stats {
-        low: base.low, high: base.high, accuracy: base.accuracy,
+        low: base.low, high: base.high, accuracy: base.accuracy, aim: base.accuracy as i64,
         defence: guildworks::boosted(hero.defence, might.defence),
         magic_defence: guildworks::boosted(hero.magic_defence, might.defence),
         dodge: hero.dodge, evasion: hero.evasion,
@@ -513,7 +548,7 @@ fn effective(base: Stats, active: &[Active], enemy: bool, accuracy: u32) -> Stat
     let high = guildworks::boosted(stat(attack.saturating_add(base.high as i64)), base.extra);
     Stats {
         low, high: high.max(low),
-        accuracy: stat(aim), defence: stat(defence),
+        aim, accuracy: stat(aim), defence: stat(defence),
         magic_defence: stat(magic), dodge: base.dodge, evasion: stat(evasion),
         crit_chance: base.crit_chance, crit_damage: base.crit_damage, extra: base.extra,
     }
@@ -544,8 +579,8 @@ fn boosted(base: Stats, active: &[Active], enemy: bool) -> Stats {
 #[total]
 fn strike(
     actor: Stats, target: Stats, rule: Rule, counter: bool, ward: bool, channel: bool,
-    defend: bool, seed: u32,
-) -> (u32, u32, u32)
+    defend: bool, seed: u32, record: bool,
+) -> (u32, u32, u32, Option<Check>)
     ensures draws { result.2 ≤ 4 }
     ensures blocked { result.2 ≡ 0 → (result.0 ≡ 0) × (result.1 ≡ seed) }
     ensures miss { result.0 ≡ 0 → result.2 ≤ 2 }
@@ -553,26 +588,33 @@ fn strike(
 {
     let interaction = actions::interact(1, flag(rule.magic), flag(counter), flag(ward),
         flag(channel), fp(0));
-    if interaction.miss != 0 { return (0, seed, 0); }
+    if interaction.miss != 0 { return (0, seed, 0, None); }
     let die = next(seed);
     let face = roll(1, 20, die);
-    if face == 1 { return (0, die, 1); }
-    let (word, used) = if face == 20 {
-        (die, 1u32)
-    } else {
-        let check = next(die);
-        let chance = wilds::chance(actor.accuracy, target.dodge.saturating_add(target.evasion));
-        if draw(check) < chance { (check, 2u32) } else { return (0, check, 2); }
+    let natural = face == 1 || face == 20;
+    let word = if natural { die } else { next(die) };
+    let used = if natural { 1u32 } else { 2u32 };
+    let sample = if face == 1 { fp(1) } else if face == 20 { fp(0) } else { draw(word) };
+    let chance = if natural && !record { fp(0) } else {
+        wilds::chance(actor.accuracy, target.dodge.saturating_add(target.evasion))
     };
-    let armour = if rule.magic { target.magic_defence } else { pierce(target.defence, rule.pierce) };
+    let mut detail = if record {
+        Some(check(face, actor.aim, target.dodge, target.evasion, chance, sample))
+    } else { None };
+    if face == 1 || (face != 20 && !(sample < chance)) { return (0, word, used, detail); }
+    let defence = if rule.magic { target.magic_defence } else { target.defence };
+    let armour = if rule.magic { defence } else { pierce(defence, rule.pierce) };
     let damage_word = next(word);
     let crit_word = next(damage_word);
     let raw = roll(actor.low, actor.high, damage_word);
     let amount = scale(raw, rule.power, interaction.multiplier);
-    let hit = damage::mitigate_scaled_with_bonuses(
-        amount, armour, draw(crit_word), actor.crit_chance, actor.crit_damage,
-    );
-    (if defend { wilds::guarded(hit) } else { hit }, crit_word, used + 2)
+    let luck = draw(crit_word);
+    let hit = damage::mitigate_scaled_with_bonuses(amount, armour, luck, actor.crit_chance, actor.crit_damage);
+    if let Some(c) = detail {
+        let crit = damage::compute_critical(actor.crit_chance, luck) == 1;
+        detail = Some(c.landed(amount, crit, actor.crit_damage, rule.magic, defence, armour));
+    }
+    (if defend { wilds::guarded(hit) } else { hit }, crit_word, used + 2, detail)
 }
 
 fn heal(state: &mut State, step: &mut Step, cap: u32, flat: u32, percent: u32) {
@@ -583,15 +625,21 @@ fn heal(state: &mut State, step: &mut Step, cap: u32, flat: u32, percent: u32) {
 
 // apply refreshes by (target, name), so each DOT group has one member.
 // The seeded cleanse removes all stat debuffs and one strongest magic group.
-fn cleanse(active: &mut Vec<Active>) {
+fn cleanse(active: &mut Vec<Active>, removed: &mut [&'static str; 4]) {
+    let mut count = 0usize;
     let mut strongest = 0;
     let mut name = "";
     for a in active.iter() {
+        if stat_debuff(*a) && count < 4 {
+            removed[count] = a.effect.name;
+            count += 1;
+        }
         if magic_dot(*a) && a.damage > strongest {
             strongest = a.damage;
             name = a.effect.name;
         }
     }
+    if count < 4 { removed[count] = name; }
     active.retain(|a| !stat_debuff(*a) && !(magic_dot(*a) && a.effect.name == name));
 }
 
@@ -599,7 +647,14 @@ fn drink(state: &mut State, step: &mut Step, limits: Limits, stock: &[u32; 14]) 
     // An alternate can itself be a potion, and a faster mob may just have
     // applied a debuff. Check eligibility again at execution.
     let index = potion(step.action, state, stock);
-    if index >= NO_POTION { return; }
+    if index >= NO_POTION {
+        let kind = if has(&state.active, false, "potionSickness") { Kind::Sick }
+            else if step.action == 9 && stock[9] > state.consumed[9] { Kind::NoTarget }
+            else { Kind::NoPotion };
+        state.note(kind, false, None, 0, 0, "");
+        return;
+    }
+    let before = if step.action == 7 { state.stamina } else { state.mana };
     step.potion = index;
     state.consumed[index as usize] = state.consumed[index as usize].saturating_add(1);
     let (action, amount, duration) = data::potion(index);
@@ -610,7 +665,7 @@ fn drink(state: &mut State, step: &mut Step, limits: Limits, stock: &[u32; 14]) 
     } else if action == 8 {
         state.mana = (state.mana + fp(amount)).min(fp(limits.mana));
     } else if action == 9 {
-        cleanse(&mut state.active);
+        cleanse(&mut state.active, &mut step.cleansed);
     } else if action == 10 {
         let physical = simple("Resist Potion", "defence", amount.min(2_147_483_647) as i32, duration);
         let magic = simple("Resist Potion (Magic)", "magicDefence", amount.min(2_147_483_647) as i32, duration);
@@ -622,6 +677,12 @@ fn drink(state: &mut State, step: &mut Step, limits: Limits, stock: &[u32; 14]) 
     }
     let sickness = simple("Potion Sickness", "potionSickness", 0, data::SICKNESS);
     apply(&mut state.active, step, sickness, false, 0, 0);
+    let gain = match action {
+        7 => restored(before, state.stamina),
+        8 => restored(before, state.mana),
+        _ => step.healed,
+    };
+    state.note(Kind::Potion, false, None, 0, gain, "");
 }
 
 fn player_turn(
@@ -645,11 +706,13 @@ fn player_turn(
     let mut rule = data::rule(step.action);
     let offensive = action.category == "offensive";
     let mut damage = 0;
+    let mut detail = None;
     if offensive {
         if action.scaling == "weapon" { rule.magic = skill == 2; }
         let actor = effective(base, &state.active, false, rule.accuracy);
-        let (hit, end, used) = strike(boosted(actor, &state.active, false), target,
-            rule, false, false, mob.channel, mob.defend, state.seed);
+        let (hit, end, used, checked) = strike(boosted(actor, &state.active, false), target,
+            rule, false, false, mob.channel, mob.defend, state.seed, state.record);
+        detail = checked;
         state.seed = end;
         state.used = state.used.saturating_add(used);
         state.enemy = state.enemy.saturating_sub(hit);
@@ -667,6 +730,8 @@ fn player_turn(
             apply(&mut state.active, step, effect, false, damage, skill);
         }
     }
+    let spell = action.category == "supportive" || data::effect(step.action).is_some() || rule.heal > 0;
+    state.action(false, offensive, spell, detail, damage, step.healed);
     Ok(damage)
 }
 
@@ -677,11 +742,13 @@ fn mob_turn(
     if state.enemy == 0 { return 0; }
     step.mob_executed = true;
     let mut damage = 0;
+    let mut detail = None;
     if mob.attack {
         let mut rule = data::rule(1);
         rule.magic = mob.spell;
-        let (hit, end, used) = strike(boosted(actor, &state.active, true), target, rule,
-            step.action == 4, step.action == 5, channel, step.action == DEFEND, state.seed);
+        let (hit, end, used, checked) = strike(boosted(actor, &state.active, true), target, rule,
+            step.action == 4, step.action == 5, channel, step.action == DEFEND, state.seed, state.record);
+        detail = checked;
         state.seed = end;
         state.used = state.used.saturating_add(used);
         state.hp = state.hp.saturating_sub(hit);
@@ -697,6 +764,7 @@ fn mob_turn(
             apply(&mut state.active, step, effect, true, damage, 0);
         }
     }
+    state.action(true, mob.attack, mob.spell, detail, damage, step.enemy_healed);
     damage
 }
 
@@ -724,8 +792,15 @@ fn ticks(state: &mut State, step: &mut Step, limits: Limits, player: Stats, mob:
                 step.player_tick = step.player_tick.saturating_add(hit);
                 state.mob_hits = state.mob_hits.saturating_add(1);
             }
+            state.note(Kind::Harm, !a.enemy, None, hit, 0, a.effect.name);
         }
-        if a.effect.heal > 0 { heal(state, step, limits.hp, a.effect.heal, 0); }
+        if a.effect.heal > 0 {
+            let before = state.hp;
+            heal(state, step, limits.hp, a.effect.heal, 0);
+            if state.hp > before {
+                state.note(Kind::Cure, false, None, 0, state.hp - before, a.effect.name);
+            }
+        }
     }
     if state.hp > 0 && state.enemy > 0 { expire(&mut state.active); }
     Ok(())
@@ -736,8 +811,13 @@ fn round(
     players: &[Stats; 3], weapon: u32, foe: Stats,
     slot: &Slot, book: &talents::Book, stock: &[u32; 14],
 ) -> Result<(Round, Step), &'static str> {
+    state.round = turn;
+    let before = (state.stamina, state.mana);
     state.stamina = ready(turn, state.stamina, limits.energy_regen, limits.stamina);
     state.mana = ready(turn, state.mana, limits.magic_regen, limits.mana);
+    if state.stamina != before.0 || state.mana != before.1 {
+        state.note(Kind::Recovery, false, None, 0, 0, "");
+    }
     let mut step = select(slot, book, state, limits, stock);
     let action = rotations::action(step.action).ok_or("UNKNOWN_ACTION")?;
     let skill = if action.scaling == "melee" { 0 } else if action.scaling == "ranged" { 1 }
@@ -745,6 +825,8 @@ fn round(
     let player = *players.get(skill as usize).ok_or("invalid combat skill")?;
     let mob = cast(pattern, turn, has(&state.active, true, "pinned"));
     step.mob_action = mob.name;
+    step.mob_channel = mob.channel;
+    step.mob_attack = mob.attack;
     let hero = effective(player, &state.active, false, 0);
     let enemy = effective(foe, &state.active, true, 0);
     let mut taken = 0;
@@ -783,7 +865,7 @@ pub fn hunt(
 ) -> Result<Battle, &'static str> {
     let m = roster::mob(mob).ok_or("invalid encounter")?;
     let (battle, _, _) = simulate(s, hp, fp(stamina), fp(mana), melee, mask, worn, form,
-        m, prefix, 0, enemy, frontier::usual(mob), seed, slots, book, stock, might)?;
+        m, prefix, 0, enemy, frontier::usual(mob), seed, slots, book, stock, might, true)?;
     Ok(battle)
 }
 
@@ -793,13 +875,22 @@ pub fn hunt_changed(
     mask: u32, worn: &[u32; 12], form: styles::Form, m: roster::Mob, prefix: u32,
     enemy: u32, seed: u32, slots: &[Slot], book: &talents::Book, stock: &[u32; 14], might: Might,
 ) -> Result<Battle, &'static str> {
+    hunt_detail(s, hp, stamina, mana, melee, mask, worn, form, m, prefix, enemy, seed, slots, book, stock, might, true)
+}
+
+/// The same encounter without the event allocation when only settling or validating.
+pub fn hunt_detail(
+    s: &attributes::Stats, hp: u32, stamina: u32, mana: u32, melee: u32,
+    mask: u32, worn: &[u32; 12], form: styles::Form, m: roster::Mob, prefix: u32,
+    enemy: u32, seed: u32, slots: &[Slot], book: &talents::Book, stock: &[u32; 14], might: Might, record: bool,
+) -> Result<Battle, &'static str> {
     let (battle, _, _) = simulate(s, hp, fp(stamina), fp(mana), melee, mask, worn, form,
-        m, prefix, 0, enemy, frontier::TOUGHEST, seed, slots, book, stock, might)?;
+        m, prefix, 0, enemy, frontier::TOUGHEST, seed, slots, book, stock, might, record)?;
     Ok(battle)
 }
 
 /// Fresh opponent and effects. Carry the returned pools unchanged and deduct
-/// battle.consumed from stock before the next fight. The log is integer-only.
+/// battle.consumed from stock before the next fight. The round summary alone floors the pools.
 pub fn ambush(
     s: &attributes::Stats, hp: u32, stamina: MaybeNan<f64>, mana: MaybeNan<f64>, melee: u32,
     mask: u32, worn: &[u32; 12], form: styles::Form, mob: u32, prefix: u32,
@@ -815,15 +906,24 @@ pub fn ambush_changed(
     mask: u32, worn: &[u32; 12], form: styles::Form, m: roster::Mob, prefix: u32,
     elite: u32, seed: u32, slots: &[Slot], book: &talents::Book, stock: &[u32; 14], might: Might,
 ) -> Result<(Battle, MaybeNan<f64>, MaybeNan<f64>), &'static str> {
+    ambush_detail(s, hp, stamina, mana, melee, mask, worn, form, m, prefix, elite, seed, slots, book, stock, might, true)
+}
+
+/// Skip event collection during settlement and save validation.
+pub fn ambush_detail(
+    s: &attributes::Stats, hp: u32, stamina: F, mana: F, melee: u32,
+    mask: u32, worn: &[u32; 12], form: styles::Form, m: roster::Mob, prefix: u32,
+    elite: u32, seed: u32, slots: &[Slot], book: &talents::Book, stock: &[u32; 14], might: Might, record: bool,
+) -> Result<(Battle, F, F), &'static str> {
     simulate(s, hp, stamina, mana, melee, mask, worn, form,
-        m, prefix, elite, 0, 0, seed, slots, book, stock, might)
+        m, prefix, elite, 0, 0, seed, slots, book, stock, might, record)
 }
 
 fn simulate(
     s: &attributes::Stats, hp: u32, stamina: F, mana: F, melee: u32,
     mask: u32, worn: &[u32; 12], form: styles::Form, m: roster::Mob, prefix: u32,
     elite: u32, enemy: u32, toughest: u32, seed: u32, slots: &[Slot], book: &talents::Book, stock: &[u32; 14],
-    might: Might,
+    might: Might, record: bool,
 ) -> Result<(Battle, F, F), &'static str> {
     if prefix > 10 || elite > 1 { return Err("invalid encounter"); }
     let hero = styles::rewarded(s, hp, melee, mask, worn, form, false)?;
@@ -844,7 +944,7 @@ fn simulate(
     ];
     let f = frontier::stats(m, prefix, elite);
     let foe = Stats {
-        low: f.low, high: f.high, accuracy: f.accuracy, defence: f.defence,
+        low: f.low, high: f.high, accuracy: f.accuracy, aim: f.accuracy as i64, defence: f.defence,
         magic_defence: f.magic_defence, dodge: f.evasion, evasion: 0,
         crit_chance: fp(0), crit_damage: fp(0), extra: fp(0),
     };
@@ -860,6 +960,7 @@ fn simulate(
     let stamina = if stamina == fp(0) { fp(0) } else { stamina };
     let mana = if mana == fp(0) { fp(0) } else { mana };
     let mut state = State {
+        round: 0, record, events: Vec::new(),
         hp, enemy: starting_hp(enemy, f.hp),
         stamina, mana, seed: b, used: 2, player_hits: 0, mob_hits: 0,
         damage: [0; 3], cost: [0; 3], consumed: [0; 14], active: Vec::new(),
@@ -870,6 +971,7 @@ fn simulate(
         let slot = if slots.len() == 0 { &plain } else { &slots[(turn - 1) as usize % slots.len()] };
         let (row, step) = round(&mut state, turn, first, limits, rotation,
             &players, hero.skill, foe, slot, book, stock)?;
+        if state.events.len() > MAX_EVENTS { return Err("invalid event count"); }
         log.push(row);
         steps.push(step);
         if state.hp == 0 || state.enemy == 0 { break; }
@@ -882,6 +984,6 @@ fn simulate(
         stamina: last.stamina, mana: last.mana, maximum: f.hp, xp: f.xp, first,
         player_hits: state.player_hits, mob_hits: state.mob_hits, log,
     };
-    let battle = Battle { fight, steps, damage: state.damage, cost: state.cost, consumed: state.consumed };
+    let battle = Battle { fight, steps, events: state.events, hp_cap: hero.cap, damage: state.damage, cost: state.cost, consumed: state.consumed };
     Ok((battle, state.stamina, state.mana))
 }
