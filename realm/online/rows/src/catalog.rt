@@ -1,5 +1,6 @@
-use super::{ENUMS, Fault, TABLES, Work, text};
+use super::{ENUMS, Fault, TABLES, Work};
 use onlinebase::Base;
+use rowbase::{flag, text};
 
 const COLUMNS: &str = "SELECT c.relname,a.attname,format_type(a.atttypid,a.atttypmod) ||
     CASE WHEN a.attnotnull THEN ' NOT NULL ' ELSE ' NULL ' END, COALESCE(pg_get_expr(d.adbin,d.adrelid),'-')
@@ -63,7 +64,7 @@ pub fn check(base: &mut Base) -> Work<Vec<String>> {
         for r in &keys {
             if r.get_text(0).ok().flatten() != Some(name) { continue; }
             let fields = text(r, 2)?.ok_or(Fault::BadRow)?;
-            if super::flag(r, 1)? == Some(true) { actual = fields; } else { unique.push(fields); }
+            if flag(r, 1)? == Some(true) { actual = fields; } else { unique.push(fields); }
         }
         if actual != expected { errors.push(format!("{name} primary key ({actual}), expected ({expected})")); }
         for &key in table.unique {

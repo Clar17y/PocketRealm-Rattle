@@ -12,6 +12,9 @@ python -B -m unittest discover -s realm/online/tools
 
 Without `--schema` the generator uses `tables.txt`. Without `--check` it writes the files.
 Both the generated modules and the trial's list of tables follow schema declaration order.
+Use `//realm/online/rows:rows` as the single dependency. It exports the seven groups
+of generated tables. Each group builds separately and shares the implementation in
+`common`. The generator splits at named tables so adding a column only rebuilds one group.
 
 ## Connecting
 
@@ -55,7 +58,7 @@ before.patch(tx, &after, &[players::GOLD], false)?;
 - SQL NULL is `None`. JSON stays in PostgreSQL text form, including `Some("null")`.
   JSON syntax is checked by PostgreSQL. Support ticket arrays preserve SQL NULL, empty
   arrays and null elements separately. The caller checks which are valid for the domain.
-- Times are signed UTC milliseconds. The magnitude bound in `specs/Lib.antt` applies
+- Times are signed UTC milliseconds. The magnitude bound in `common/specs/Lib.antt` applies
   on reading and binding. PostgreSQL also enforces its own timestamp range. Numeric(5,4)
   uses canonical text with four fractional digits. Doubles must be finite. Parameters
   use the driver's decimal spelling, including negative zero.

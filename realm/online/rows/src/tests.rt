@@ -1,5 +1,6 @@
 #![dialect(Rust)]
 use super::*;
+use rowbase::pure::{self, valid_decimal};
 
 #[test]
 fn generated_tables() {
