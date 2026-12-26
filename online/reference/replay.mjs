@@ -3,19 +3,37 @@ import { applyRows, delta, load, rowKey } from './storage.mjs'
 import { Comparator, differences, pointer } from './compare.mjs'
 import { applyCache, boundary, observe, takeMessages } from './observe.mjs'
 
-export function replayFailure(suite, step, remaining, phase, cause) {
+function replayFailure(suite, step, remaining, phase, cause) {
   const detail = [cause.code, cause.meta?.code, cause.meta?.message ?? cause.message].filter(Boolean).join(' ')
   const count = remaining + (remaining === 1 ? ' step' : ' steps')
   return Error(suite + '/' + step + ': ' + phase + ', ' + count + ' not compared: ' + detail, { cause })
 }
 
+export function replayOpeningFailure(suite, phase, cause) {
+  let remaining = 'unknown'
+  try {
+    const { steps } = load(suite + '.json.gz')
+    if (Array.isArray(steps)) remaining = steps.length
+  } catch {
+    // Counting is best effort. Keep the original setup or startup failure.
+  }
+  return replayFailure(suite, 'opening', remaining, phase, cause)
+}
+
 export async function replay(suite, store, users, base, clients = new Clients(base, users, true), redis = null) {
-  return replaySteps(load(suite + '.json.gz'), store, users, clients, redis)
+  let recording
+  try {
+    recording = load(suite + '.json.gz')
+    if (recording?.suite !== suite || !Array.isArray(recording.steps)) throw Error('invalid recording')
+  } catch (cause) {
+    throw replayFailure(suite, 'opening', 'unknown', 'recording load', cause)
+  }
+  return replaySteps(recording, store, users, clients, redis)
 }
 
 export async function replaySteps({ suite, steps, opening }, store, users, clients, redis) {
-  if (!steps.length || steps.some(s => !s.requests.length || s.requests.length !== s.responses.length))
-    throw Error('incomplete suite ' + suite)
+  if (!steps.length || steps.some(s => !s?.requests?.length || s.requests.length !== s.responses?.length))
+    throw replayFailure(suite, 'opening', steps.length, 'recording load', Error('incomplete suite ' + suite))
   let compared = 0, phase = 'opening', stepName = 'opening'
   const mismatches = []
   let current, lastBatch, after
@@ -74,6 +92,7 @@ export async function replaySteps({ suite, steps, opening }, store, users, clien
         before = setup.after
       }
       if (changes?.length || step.cacheSetup) {
+        phase = 'fixture observation'
         const ready = await store.snapshot()
         late(delta(before, ready), takeMessages(clients))
         before = ready

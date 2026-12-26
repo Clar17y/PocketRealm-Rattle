@@ -136,6 +136,8 @@ export async function cleanupSyntheticAccounts(db, accounts) {
 // hpCalculator: 100 + 5 per vitality (zero here) + 4 from the starter buckler.
 // The original charges one turn per maximum HP after a knockout.
 export const starterMaxHp = 104
+export const starterMaxStamina = 139
+export const starterMaxMana = 110
 
 export function stateFixtures(db) {
   const player = ({ id }, data) => db.player.update({ where: { id }, data })
@@ -198,7 +200,8 @@ export async function tierOneRooms(db) {
 export function expeditionMember(playerId) {
   return {
     playerId, currentHp: starterMaxHp, maxHp: starterMaxHp,
-    currentStamina: 139, maxStamina: 139, currentMana: 110, maxMana: 110,
+    currentStamina: starterMaxStamina, maxStamina: starterMaxStamina,
+    currentMana: starterMaxMana, maxMana: starterMaxMana,
   }
 }
 

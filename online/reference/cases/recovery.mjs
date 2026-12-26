@@ -25,8 +25,12 @@ export default async function ({ call, race, db, users, now }) {
     ['b', 'POST /inventory/repair-equipped', {}], ['b', 'POST /inventory/repair-equipped', {}],
   ], '409 ITEM_STATE_CHANGED')
   const site = await db.encounterSite.findFirstOrThrow({ where: { playerId: a.id } })
+  const turns = async () => (await db.turnBank.findUniqueOrThrow({ where: { playerId: a.id } })).currentTurns
+  const before = await turns()
   await race('resolve-twice', [
     ['a', 'POST /combat/sites/' + site.id + '/auto-resolve'],
     ['a', 'POST /combat/sites/' + site.id + '/auto-resolve'],
   ], '500 INTERNAL_ERROR')
+  const spent = before - await turns()
+  if (spent !== 50) throw Error('Expected one 50-turn room debit, got ' + spent)
 }

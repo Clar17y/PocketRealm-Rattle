@@ -119,19 +119,39 @@ class LabTests(unittest.TestCase):
         self.assertEqual(lab.main(["replay", "--url", "http://test"]), 2)
         self.assertEqual(self.run.call_args.args[-1], "/tmp/replay-differences")
 
-    def test_record_partial_failure(self):
-        self.run.side_effect = ["pg-id", "redis-id", "api-id", "compiler-id", "node-id", "v24", "", "",
-                                "journey\nspar"]
+    def partial_record(self, *args, completed="journey\nspar"):
+        self.run.side_effect = ["pg-id", "redis-id", "api-id", "compiler-id", "node-id", "v24", "", "", completed]
         self.sql.side_effect = [lab.SECONDS, "", "", "16.16"]
         lab.Services.cache.side_effect = [lab.SECONDS, "redis_version:7.4.12\r\n"]
         self.process.return_value.returncode = 2
-        with tempfile.TemporaryDirectory() as folder:
-            self.assertEqual(lab.main(["--output", folder, "record", "--fresh"]), 2)
+        self.assertEqual(lab.main(["record", *args]), 2)
         self.assertEqual(self.run.call_args.args[-1], "/tmp/recorded-suites")
-        copies = [c.args[0][-2].split("/")[-1] for c in self.process.call_args_list if c.args[0][1] == "cp"]
+        message = self.stderr.getvalue().splitlines()[-1]
+        self.assertIn("failed suites:", message)
+        self.assertIn("rooms", message)
+        self.assertNotIn("journey", message)
+        self.assertNotIn("spar", message)
+        return [c.args[0][-2].split("/")[-1] for c in self.process.call_args_list if c.args[0][1] == "cp"]
+
+    def test_partial_fresh_preserves_default_generation(self):
+        self.assertEqual(self.partial_record("--fresh"), [])
+        self.assertIn("copied nothing", self.stderr.getvalue())
+
+    def test_partial_fresh_copies_to_explicit_output(self):
+        with tempfile.TemporaryDirectory() as folder:
+            copies = self.partial_record("--fresh", "--output", folder)
         self.assertEqual(copies, ["routes.json", "environment.json", "world.json.gz", "players.json.gz",
                                   "journey.json.gz", "spar.json.gz"])
         self.assertIn("copied completed suites", self.stderr.getvalue())
+
+    def test_partial_selected_copies_completed_suites_once(self):
+        copies = self.partial_record("journey", "spar", "rooms", "spar", completed="journey\nspar\nspar")
+        self.assertEqual(copies, ["routes.json", "environment.json", "journey.json.gz", "spar.json.gz"])
+        self.assertIn("failed suites: rooms, copied completed suites", self.stderr.getvalue())
+
+    def test_no_completed_suites(self):
+        self.assertEqual(self.partial_record("rooms", completed=""), [])
+        self.assertIn("failed suites: rooms, copied nothing", self.stderr.getvalue())
 
     def test_record_environment(self):
         self.run.side_effect = ["pg-id", "redis-id", "api-id", "compiler-id", "node-id", "v24", "", ""]

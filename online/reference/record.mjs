@@ -2,6 +2,11 @@ import { delta, save, rowKey } from './storage.mjs'
 import { Clients, connectAll, missing, now, original, request } from './session.mjs'
 import { applyCache, boundary, observe, takeMessages } from './observe.mjs'
 
+function formatReply({ status, json }) {
+  const code = json?.error?.code
+  return code == null ? String(status) : status + ' ' + code
+}
+
 class MissedRace extends Error {}
 
 export function missedRace(message) {
@@ -90,8 +95,7 @@ export async function recordCases(suite, store, users, redis, clients, run) {
     check(gap.rows, gap.messages)
     if (expectedReply) {
       const [reply] = result.responses
-      const code = reply.json?.error?.code
-      const actual = code == null ? String(reply.status) : reply.status + ' ' + code
+      const actual = formatReply(reply)
       if (actual !== expectedReply) {
         const message = suite + '/' + name + ': expected ' + expectedReply + ', got ' + actual
         if (requests[0].bankWriters || requests[0].interleave) missedRace(message)
@@ -117,7 +121,7 @@ export async function recordCases(suite, store, users, redis, clients, run) {
       ...request(suite + '/' + name + '/' + i, who, route, body), ...(delayMs ? { delayMs } : {}),
     })))
     if (expectedConflict) {
-      const outcomes = replies.map(r => [r.status, r.json?.error?.code].filter(Boolean).join(' '))
+      const outcomes = replies.map(formatReply)
       if (!outcomes.includes('200') || !outcomes.includes(expectedConflict))
         missedRace(suite + '/' + name + ': expected 200 and ' + expectedConflict + ', got ' + outcomes.join(', '))
     }

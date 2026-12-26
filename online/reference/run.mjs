@@ -46,11 +46,11 @@ async function main() {
       if (!/^[a-z][a-z0-9-]*$/.test(suite) || !names.includes(suite)) throw Error('unknown suite ' + suite)
   }
   const { default: Redis } = await import('ioredis')
-  const { database, load } = await import('./storage.mjs')
+  const { database } = await import('./storage.mjs')
   const { http, request, original, serve } = await import('./session.mjs')
   const { seedWorld, registerFixtures, prepare, pristine } = await import('./fixtures.mjs')
   const { record, recordWithRetries } = await import('./record.mjs')
-  const { replay, replayFailure } = await import('./replay.mjs')
+  const { replay, replayOpeningFailure } = await import('./replay.mjs')
   const base = values.url?.replace(/\/$/, '') ?? original
   const store = await database(dbUrl, external)
   const redis = new Redis(values.redis ?? process.env.REDIS_URL, { maxRetriesPerRequest: 2 })
@@ -78,18 +78,21 @@ async function main() {
       await selfTest(store, redis)
     } else {
       const failed = new Set()
+      const manifest = action === 'record' && process.env.REFERENCE_LAUNCHER === '1'
+      if (manifest) writeFileSync('/tmp/recorded-suites', '')
       for (const suite of suites) {
         async function attempt() {
-          let users
+          let users, close
+          let phase = 'suite setup'
           try {
             users = await prepare(store, suite)
             await redis.flushdb()
+            phase = 'server startup'
+            if (!candidate) close = await serve(false, suite)
           } catch (cause) {
             if (action !== 'replay') throw cause
-            const { steps } = load(suite + '.json.gz')
-            throw replayFailure(suite, 'opening', steps.length, 'suite setup', cause)
+            throw replayOpeningFailure(suite, phase, cause)
           }
-          const close = candidate ? null : await serve(false, suite)
           try {
             if (action === 'record') await record(suite, store, users, redis, failed)
             else if ((await replay(suite, store, users, base, undefined, redis)).length) process.exitCode ||= 1
@@ -100,7 +103,7 @@ async function main() {
         try {
           if (action === 'record') {
             await recordWithRetries(suite, attempt)
-            if (process.env.REFERENCE_LAUNCHER === '1') appendFileSync('/tmp/recorded-suites', suite + '\n')
+            if (manifest) appendFileSync('/tmp/recorded-suites', suite + '\n')
           } else await attempt()
         } catch (err) {
           // Independent suites still count. Never derive a probe from a stale recording.

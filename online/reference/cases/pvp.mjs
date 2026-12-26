@@ -144,7 +144,7 @@ export default async function ({ db, users, call, race, now, missing }) {
   }
 
   // 8. Concurrent challenges from a and b on overlapping target c
-  await db.player.updateMany({ where: { id: { in: [a.id, b.id] } }, data: { currentHp: 1, isRecovering: false } })
+  await db.player.updateMany({ where: { id: { in: [a.id, b.id] } }, data: { currentHp: 1, isRecovering: false, recoveryCost: null } })
   await race('race-challenge-c', [
     ['a', 'POST /pvp/challenge', { targetId: c.id }],
     ['b', 'POST /pvp/challenge', { targetId: c.id }],

@@ -16,11 +16,22 @@ import { replay, replaySteps } from './replay.mjs'
 import { recordCases } from './record.mjs'
 
 export async function boundaryChecks() {
-  let state = {}, count = 0
+  let state = {}, count = 0, reads = 0
   const store = {
     db: { $extends: () => ({}) },
     tables: [{ name: 'players', keys: ['id'] }],
-    snapshot: async () => state,
+    async snapshot() {
+      // Start the timer at the second quiet snapshot. A busy event loop can
+      // otherwise deliver the intended late write during the response check.
+      if (count && ++reads === 2) {
+        const gold = count
+        setTimeout(() => {
+          state = { players: { '[1]': { id: 1, gold } } }
+          clients.messages.a = [['extra', gold]]
+        }, 50)
+      }
+      return state
+    },
     apply: async () => {
       const before = state
       state = {}
@@ -30,11 +41,8 @@ export async function boundaryChecks() {
   const clients = {
     messages: {}, close() {},
     async play() {
-      const gold = ++count
-      setTimeout(() => {
-        state = { players: { '[1]': { id: 1, gold } } }
-        this.messages.a = [['extra', gold]]
-      }, 150)
+      count++
+      reads = 0
       return { status: 200, headers: {} }
     },
   }

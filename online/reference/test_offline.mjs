@@ -18,13 +18,25 @@ const hooks = registerHooks({
 const { boundaryChecks, headerChecks, refusedConnection } = await import('./test.mjs')
 const { probeBank } = await import('./cases/versions.mjs')
 const { record, recordCases, recordWithRetries, missedRace } = await import('./record.mjs')
-const { replaySteps } = await import('./replay.mjs')
+const { replay, replayOpeningFailure, replaySteps } = await import('./replay.mjs')
 const { applyRows } = await import('./storage.mjs')
 hooks.deregister()
 
 test('late rows and events before setup and at suite end', boundaryChecks)
 test('a refused connection is a difference, and the next step is still compared', refusedConnection)
 test('CORS, security headers and ETag kinds', headerChecks)
+
+test('startup counts the whole suite and a broken recording cannot mask an earlier error', async () => {
+  const cause = Error('original API exited at startup')
+  const failure = replayOpeningFailure('recovery', 'server startup', cause)
+  assert.match(failure.message, /recovery\/opening: server startup, 7 steps not compared: original API exited/)
+  assert.equal(failure.cause, cause)
+  const setup = Error('database reset failed')
+  const missing = replayOpeningFailure('absent', 'suite setup', setup)
+  assert.match(missing.message, /absent\/opening: suite setup, unknown steps not compared: database reset failed/)
+  assert.equal(missing.cause, setup)
+  await assert.rejects(replay('absent', {}, {}, '', {}), /absent\/opening: recording load, unknown steps not compared: ENOENT/)
+})
 
 test('a rejected fixture identifies the SQLSTATE and setup tables and counts all uncompared steps', async () => {
   let sent = 0
@@ -77,6 +89,16 @@ test('a cache failure stops before the current request', async () => {
   const redis = { async set() { throw Error('cache unavailable') } }
   await assert.rejects(replaySteps({ suite: 'closed', steps, opening: {} }, store, {}, clients, redis),
     /closed\/bet: cache setup, 2 steps not compared: cache unavailable/)
+})
+
+test('a snapshot after cache-only setup is a fixture observation', async () => {
+  const clients = { messages: {}, close() {}, play: assert.fail }
+  let ready = false
+  const redis = { async set() { ready = true } }
+  const store = { tables: [], snapshot() { if (ready) throw Error('snapshot failed'); return {} } }
+  const step = { name: 'bet', requests: [{}], responses: [{}], cacheSetup: [{ key: 'roulette:current_round', value: {} }] }
+  await assert.rejects(replaySteps({ suite: 'closed', steps: [step], opening: {} }, store, {}, clients, redis),
+    /closed\/bet: fixture observation, 1 step not compared: snapshot failed/)
 })
 
 test('a missing bank aborts replay but a client failure under writers is a difference', async () => {

@@ -1,4 +1,4 @@
-import { lockInExpedition, starterMaxHp, stateFixtures } from '../fixtures.mjs'
+import { lockInExpedition, starterMaxHp, starterMaxMana, starterMaxStamina, stateFixtures } from '../fixtures.mjs'
 
 export default async function ({ db, users, call, now, missing }) {
   const { a, b, c } = users
@@ -86,7 +86,7 @@ export default async function ({ db, users, call, now, missing }) {
   await call('hp-healthy', 'c', 'GET /hp')
   await call('hp-estimate-healthy', 'c', 'GET /hp/rest/estimate?turns=100')
   await db.player.update({ where: { id: c.id }, data: {
-    currentHp: starterMaxHp, currentStamina: 139, currentMana: 110,
+    currentHp: starterMaxHp, currentStamina: starterMaxStamina, currentMana: starterMaxMana,
   } })
   await call('hp-rest-fully-rested', 'c', 'POST /hp/rest', { turns: 10 })
   await call('hp-recover-not-recovering', 'c', 'POST /hp/recover', {})
