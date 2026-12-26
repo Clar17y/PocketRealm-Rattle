@@ -477,9 +477,11 @@ def killed(binary, assets):
         with player.serve():
             ok(player.post(ROUND, form))
         after = player.file.read_bytes()
-        for early in (True, False) * 60:
+        for attempt in range(120):
             if min(counts["unfinished"], counts["saved"]) >= KILLS:
                 break
+            # Once one outcome has been seen often enough, every attempt is for the other one.
+            early = counts["saved"] >= KILLS or counts["unfinished"] < KILLS and attempt % 2 == 0
             player.file.write_bytes(before)
             with instance(binary, assets, save.parent, NOW) as (port, process):
                 frame(port, player.home + ROUND, form, abandon=True)
