@@ -123,4 +123,4 @@ We took these times with the second of the two builds. No other build or test us
 
 ## Limits
 
-The game keeps the newest 500 lines of a guild's history, and levels stop at 1,000. A game for one person has no guilds. The times for guilds of 2, 16 and 64 members are [below](#measured-cost).
+The game keeps the newest 500 lines of a guild's history, and levels stop at 1,000. A game for one person has no guilds. The times for guilds of 2, 16 and 64 members are [above](#measured-cost).

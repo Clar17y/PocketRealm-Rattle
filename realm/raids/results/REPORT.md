@@ -114,10 +114,12 @@ These figures leave out the time spent on investigation, test fixtures, review a
 | Calling everybody back, 16 members (ms) | 20 | 59.5435 | 62.2430 | 56.1946 | 60.5790 |
 | Calling everybody back, 64 members (ms) | 20 | 192.6183 | 211.7507 | 201.8731 | 217.9002 |
 
-We took these times with the second of the two builds. No other build or test used the machine then, and the game and its driver ran on processors 14 and 15. First everybody in a guild of 5, 16 or 64 members goes on expeditions until the shared record holds as much as it ever keeps. From there each run plays the same session 20 times. The game starts, every member opens the page and signs up, and the leader plays one round, opens ten rounds of an earlier attempt and calls everybody back, which writes the save of each member. These are local requests, one after another. They say nothing about a public server.
+We took these times with the second of the two builds. No other build or test used the machine then, and the game and its driver ran on processors 14 and 15. First everybody in a guild of 5, 16 or 64 members goes on expeditions until the game begins to drop details of old rounds. The shared record then has between 567,593 and 633,606 bytes. From there each run plays the same session 20 times. The game starts, every member opens the page and signs up, and the leader plays one round, opens ten rounds of an earlier attempt and calls everybody back, which writes the save of each member. These are local requests, one after another. They say nothing about a public server.
 
 ## Limits
 
 The proofs cover the rules named above. They do not cover a whole round, request handling, files or pages. All fights and characters here are made up, and no database of the original ran.
 
-A step that ends an expedition writes one file for each member who signed up, one after the other, and each must reach the disk before the next. Nobody else is served until that is done. The [benchmark](../../checks/raid_bench.py) measures this for 5, 16 and 64 members with a shared record that is as full as it can get. Its times are [below](#measured-cost).
+A step that ends an expedition writes one file for each member who signed up, one after the other, and each must reach the disk before the next. Nobody else is served until that is done. The [benchmark](../../checks/raid_bench.py) measures this for 5, 16 and 64 members with a shared record so long that the game already drops details of old rounds. Its times are [above](#measured-cost).
+
+Somebody who changes guilds and then sends a launch form of the old guild with an unknown tier is told that the form is outdated. The [rules](../CONTRACT.md) name the tier first. No page offers such a form, and no test covers it.
