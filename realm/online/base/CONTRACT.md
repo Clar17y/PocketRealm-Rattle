@@ -9,3 +9,4 @@ Each new connection sets the session time zone to UTC and extra_float_digits to 
 A deadline applies across statements. The driver fixes socket timeouts at connection creation.
 A call is refused early if its full timeout no longer fits. A shortened recovery connection is discarded.
 This layer trusts the database, driver and system clock. It never logs credentials or database error text.
+`last` is the beginning of the last statement, without its values.

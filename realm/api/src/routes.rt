@@ -4,7 +4,7 @@
 use json::Json;
 
 use crate::heads::{self, Checked};
-use crate::{Call, Refusal, Sender, refusal};
+use crate::{Call, Input, Refusal, Sender, refusal};
 use Guard::*;
 use Method::*;
 
@@ -71,12 +71,19 @@ pub struct Route {
     pub method: Method,
     pub path: &'static str,
     pub guards: &'static [Guard],
+    /// The original looks at the state before it refuses the fields. The part gets `Input::Refused`.
+    pub state_first: bool,
     head: Head,
+}
+
+macro_rules! marked {
+    () => { false };
+    (state_first) => { true };
 }
 
 // A direct call keeps each handler's panic guarantee. Generate the table and dispatch together.
 macro_rules! routes {
-    ($(row($method:ident, $path:literal, $guards:expr, heads::$group:ident::$name:ident),)*) => {
+    ($($(#[$mark:ident])? row($method:ident, $path:literal, $guards:expr, heads::$group:ident::$name:ident),)*) => {
         #[allow(non_camel_case_types)]
         enum Head {
             $($name,)*
@@ -84,7 +91,7 @@ macro_rules! routes {
 
         /// The first line that fits counts, so a fixed part stands before a variable one.
         pub const ROUTES: &[Route] = &[
-            $(Route { method: $method, path: $path, guards: $guards, head: Head::$name },)*
+            $(Route { method: $method, path: $path, guards: $guards, state_first: marked!($($mark)?), head: Head::$name },)*
         ];
 
         impl Head {
@@ -159,8 +166,10 @@ routes! {
     row(Get, "/api/v1/bestiary/expeditions", &[SignedIn], heads::bestiary::get_expeditions),
     row(Get, "/api/v1/boss/active", &[SignedIn], heads::boss::get_boss_active),
     row(Get, "/api/v1/boss/history", &[SignedIn], heads::boss::get_boss_history),
+    #[state_first]
     row(Get, "/api/v1/boss/:id", &[SignedIn], heads::boss::get_boss_id),
     row(Get, "/api/v1/boss/:id/round/:num", &[SignedIn], heads::boss::get_id_round_num),
+    #[state_first]
     row(Post, "/api/v1/boss/:id/signup", &[SignedIn, Season], heads::boss::post_boss_id_signup),
     row(Post, "/api/v1/casino/exchange", &[SignedIn, Season, Limit(CASINO)], heads::casino::exchange_turns),
     row(Post, "/api/v1/casino/roulette/bet", &[SignedIn, Season, Limit(CASINO)], heads::casino::bet),
@@ -178,6 +187,7 @@ routes! {
     row(Post, "/api/v1/combat/sites/:id/auto-resolve", &[SignedIn, Season], heads::combat::post_sites_id_auto_resolve),
     row(Post, "/api/v1/combat/sites/:id/round", &[SignedIn, Season], heads::combat::post_sites_id_round),
     row(Post, "/api/v1/combat/sites/:id/start-room", &[SignedIn, Season], heads::combat::post_sites_id_start_room),
+    #[state_first]
     row(Post, "/api/v1/combat/start", &[SignedIn, Season, Limit(COMBAT)], heads::travel::fight),
     row(Post, "/api/v1/crafting/craft", &[SignedIn, Limit(CRAFTING), Season], heads::crafting::post_craft),
     row(Post, "/api/v1/crafting/forge/reroll", &[SignedIn, Limit(CRAFTING), Season], heads::crafting::post_forge_reroll),
@@ -193,6 +203,7 @@ routes! {
     row(Get, "/api/v1/events/:id", &[SignedIn], heads::events::get_events_id),
     row(Get, "/api/v1/expedition/active", &[SignedIn], heads::expedition::get_expedition_active),
     row(Get, "/api/v1/expedition/cooldowns", &[SignedIn], heads::expedition::get_cooldowns),
+    #[state_first]
     row(Get, "/api/v1/expedition/history", &[SignedIn], heads::expedition::get_expedition_history),
     row(Post, "/api/v1/expedition/launch", &[SignedIn, Season], heads::expedition::post_launch),
     row(Get, "/api/v1/expedition/shop", &[SignedIn], heads::expedition::get_expedition_shop),
@@ -207,6 +218,7 @@ routes! {
     row(Post, "/api/v1/expedition/:id/signup", &[SignedIn, Season], heads::expedition::post_expedition_id_signup),
     row(Patch, "/api/v1/expedition/:id/target", &[SignedIn, Season], heads::expedition::patch_id_target),
     row(Get, "/api/v1/exploration/estimate", &[SignedIn, Limit(EXPLORATION)], heads::travel::estimate_exploration),
+    #[state_first]
     row(Post, "/api/v1/exploration/start", &[SignedIn, Limit(EXPLORATION), Season], heads::travel::explore),
     row(Get, "/api/v1/friends", &[SignedIn], heads::friends::get_friends),
     row(Get, "/api/v1/friends/block", &[SignedIn], heads::friends::get_block),
@@ -241,6 +253,7 @@ routes! {
     row(Post, "/api/v1/guild/:id/join", &[SignedIn], heads::guild::post_id_join),
     row(Post, "/api/v1/guild/:id/kick", &[SignedIn], heads::guild::post_id_kick),
     row(Post, "/api/v1/guild/:id/leave", &[SignedIn], heads::guild::post_id_leave),
+    #[state_first]
     row(Get, "/api/v1/guild/:id/log", &[SignedIn], heads::guild::get_id_log),
     row(Get, "/api/v1/guild/:id/projects", &[SignedIn], heads::guild::get_id_projects),
     row(Post, "/api/v1/guild/:id/projects/start", &[SignedIn], heads::guild::post_id_projects_start),
@@ -289,6 +302,7 @@ routes! {
     row(Post, "/api/v1/player/starter-weapon", &[SignedIn], heads::player::claim_starter_weapon),
     row(Patch, "/api/v1/player/tutorial", &[SignedIn], heads::player::advance_tutorial),
     row(Get, "/api/v1/premium/status", &[SignedIn], heads::premium::get_status),
+    #[state_first]
     row(Post, "/api/v1/pvp/challenge", &[SignedIn, Limit(PVP), Season], heads::pvp::post_challenge),
     row(Get, "/api/v1/pvp/history", &[SignedIn, Limit(PVP)], heads::pvp::get_pvp_history),
     row(Get, "/api/v1/pvp/history/:matchId", &[SignedIn, Limit(PVP)], heads::pvp::get_history_match_id),
@@ -300,6 +314,7 @@ routes! {
     row(Get, "/api/v1/pvp/notifications/scouts/count", &[SignedIn, Limit(PVP)], heads::pvp::get_notifications_scouts_count),
     row(Post, "/api/v1/pvp/notifications/scouts/read", &[SignedIn, Limit(PVP)], heads::pvp::post_notifications_scouts_read),
     row(Get, "/api/v1/pvp/rating", &[SignedIn, Limit(PVP)], heads::pvp::get_rating),
+    #[state_first]
     row(Post, "/api/v1/pvp/scout", &[SignedIn, Limit(PVP), Season], heads::pvp::post_scout),
     row(Get, "/api/v1/quests", &[SignedIn], heads::quests::get_quests),
     row(Post, "/api/v1/quests/bonus", &[SignedIn, Season], heads::quests::post_bonus),
@@ -327,6 +342,7 @@ routes! {
     row(Patch, "/api/v1/templates/:id", &[SignedIn], heads::templates::change_template),
     row(Post, "/api/v1/templates/:id/activate", &[SignedIn], heads::templates::post_id_activate),
     row(Get, "/api/v1/training/cooldown", &[SignedIn], heads::training::get_cooldown),
+    #[state_first]
     row(Post, "/api/v1/training/fight", &[SignedIn, Season], heads::training::post_fight),
     row(Get, "/api/v1/turns", &[SignedIn], heads::turns::get_turns),
     row(Get, "/api/v1/vex/exchanges", &[SignedIn], heads::vex::get_exchanges),
@@ -369,5 +385,8 @@ pub fn check(route: &Route, call: &Call) -> Checked {
     for guard in route.guards {
         guard.check(call)?;
     }
-    route.head.check(call)
+    match route.head.check(call) {
+        Err(refusal) if route.state_first => Ok(Input::Refused(refusal)),
+        checked => checked,
+    }
 }

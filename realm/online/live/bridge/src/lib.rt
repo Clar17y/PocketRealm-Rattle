@@ -27,7 +27,7 @@ fn fresh() -> Option<(String, String)> {
 
 fn reply(door: &mut Door, requests: &mut Requests, ticket: Ticket, (status, bytes): (u16, Vec<u8>)) {
     let body = String::from_utf8(bytes).unwrap_or_default();
-    requests.extend(door.reply(ticket, Answer { status, id: String::new(), body, later: None }));
+    requests.extend(door.reply(ticket, Answer { status, body, ..Answer::default() }));
 }
 
 impl Bridge {

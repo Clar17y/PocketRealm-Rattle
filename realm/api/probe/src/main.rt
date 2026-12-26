@@ -4,7 +4,7 @@
 use std::io::{self, BufWriter, Write};
 
 use api::routes::{Method, check, find};
-use api::{Call, Sender};
+use api::{Call, Input, Sender};
 use json::Json;
 
 fn bytes(raw: &str) -> Option<Vec<u8>> {
@@ -71,12 +71,13 @@ fn answer(line: &str) -> Option<String> {
     let body = if body == "-" { Json::Object(vec![]) } else { json::read(&bytes(body)?)? };
     let call = Call { sender, address, query: query(raw)?, body };
     Some(match check(route, &call) {
-        Ok(_) => format!("RULES\t{}", route.path),
-        Err(refusal) => {
+        // The comparison shows what is wrong with the fields, whoever gives it back.
+        Ok(Input::Refused(refusal)) | Err(refusal) => {
             let mut out = Vec::new();
             json::push_value(&mut out, &refusal.body(request_id));
             format!("{}\t{}", refusal.status, String::from_utf8(out).ok()?)
         }
+        Ok(_) => format!("RULES\t{}", route.path),
     })
 }
 

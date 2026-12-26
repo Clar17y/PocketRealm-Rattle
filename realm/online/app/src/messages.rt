@@ -1,7 +1,8 @@
 //! Database work never runs on the socket thread. Only one scoped delivery is outstanding,
 //! so the rest of its batch and later commits cannot pass it.
 
-use crate::{Arc, Bell, Clock, Done, Door, Ticket, VecDeque, chat, mpsc};
+use crate::{Arc, Bell, Clock, Done, Door, Failure, Ticket, VecDeque, chat, mpsc};
+use crate::log::Trace;
 use json::{Json, object};
 use livebridge::Bridge;
 use onlinelive::{Effect, Input, Membership};
@@ -65,6 +66,17 @@ fn scope(input: &Input) -> Option<Read> {
     room.strip_prefix("chat:guild:").map(|id| Read::Guild(id.to_string()))
 }
 
+// Nobody waits for these reads, so a failure shows only in the log.
+fn body(what: &'static str, result: Result<Done, Failure>) -> Option<Json> {
+    match result {
+        Ok(done) => json::read(done.body.as_bytes()),
+        Err(failure) => {
+            Trace::background("-", what).failed(&failure);
+            None
+        }
+    }
+}
+
 pub struct Messages {
     events: mpsc::Receiver<Vec<Live>>,
     batch: VecDeque<Live>,
@@ -84,11 +96,12 @@ impl Messages {
         let answers = self.answers.clone();
         let id = socket.clone();
         if board.put(Box::new(Read::Player(player)), move |result| {
-            let member = result.ok().and_then(|d| json::read(d.body.as_bytes()))
+            let member = body("membership", result)
                 .map(|v| Membership { zone: field(&v, "zone"), guild: field(&v, "guild") });
             let _ = answers.send(Input::Membership(id, serial, member));
             bell.ring();
         }).is_err() {
+            Trace::background("-", "membership").crowded();
             let _ = self.answers.send(Input::Membership(socket, serial, None));
         }
     }
@@ -107,13 +120,14 @@ impl Messages {
             let (answers, bell) = (self.answers.clone(), door.bell());
             self.waiting = board.put(Box::new(read), move |result| {
                 if let Input::Publish { allowed, .. } = &mut input {
-                    if let Some(Json::List(ids)) = result.ok().and_then(|d| json::read(d.body.as_bytes())) {
+                    if let Some(Json::List(ids)) = body("delivery", result) {
                         *allowed = Some(ids.into_iter().filter_map(|v| match v { Json::Text(s) => Some(s), _ => None }).collect());
                     }
                 }
                 let _ = answers.send(input);
                 bell.ring();
             }).is_ok();
+            if !self.waiting { Trace::background("-", "delivery").crowded(); }
         }
     }
 
@@ -127,9 +141,12 @@ impl Messages {
                         let bell = door.bell();
                         let action = self.rates.action(socket, actor, event, value, clock());
                         let publish = publish.clone();
-                        let _ = board.put(action, move |result| {
-                            if let Ok(done) = result { send(&publish, &bell, done.live); }
-                        });
+                        let trace = Trace::background("-", "chat");
+                        let own = trace.clone();
+                        if board.put(action, move |result| match result {
+                            Ok(done) => send(&publish, &bell, done.live),
+                            Err(failure) => own.failed(&failure),
+                        }).is_err() { trace.crowded(); }
                     }
                     _ => {}
                 }
