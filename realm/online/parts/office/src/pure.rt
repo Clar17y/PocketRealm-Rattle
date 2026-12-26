@@ -1,0 +1,318 @@
+//! Pure helpers for support ticket redaction, timestamps and office formatting.
+
+/// Statuses that mark a support ticket as closed.
+pub fn is_closed_status(status: &str) -> bool {
+    matches!(status, "closed" | "rejected" | "duplicate")
+}
+
+/// Privacy levels withheld from external NDJSON exports.
+pub fn is_restricted_privacy(privacy: &str) -> bool {
+    matches!(privacy, "private" | "not_sure")
+}
+
+/// Format four random bytes as an 8-character uppercase ticket public ID.
+pub fn public_id(bytes: [u8; 4]) -> String {
+    let hex = |n: u8| -> char {
+        let d = n & 15;
+        (if d < 10 { b'0' + d } else { b'A' + (d - 10) }) as char
+    };
+    let mut out = String::from("SUP-");
+    for byte in bytes {
+        out.push(hex(byte >> 4));
+        out.push(hex(byte));
+    }
+    out
+}
+
+fn parse_u32(text: &str) -> Option<u32> {
+    if !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()) {
+        text.parse().ok()
+    } else {
+        None
+    }
+}
+
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let y = if month <= 2 { year.saturating_sub(1) } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let m_adj = if month > 2 { month.saturating_sub(3) } else { month.saturating_add(9) };
+    let doy = (153i64.saturating_mul(m_adj).saturating_add(2)) / 5 + day.saturating_sub(1);
+    let doe = yoe.saturating_mul(365) + yoe / 4 - yoe / 100 + doy;
+    era.saturating_mul(146_097) + doe - 719_468
+}
+
+/// Parse an ISO-8601 UTC timestamp (`YYYY-MM-DDTHH:MM(:SS(.fff)?)?Z`) into UTC milliseconds.
+pub fn parse_iso_ms(text: &str) -> Option<i64> {
+    let (day_str, rest) = text.split_once('T')?;
+    let (time_str, offset_ms) = if let Some(t) = rest.strip_suffix('Z') {
+        (t, 0i64)
+    } else if let Some(t) = rest.strip_suffix('z') {
+        (t, 0i64)
+    } else if let Some((t, off)) = rest.rsplit_once('+') {
+        let (oh, om) = off.split_once(':')?;
+        if oh.len() != 2 || om.len() != 2 { return None; }
+        let (h, m) = (parse_u32(oh)?, parse_u32(om)?);
+        if h >= 24 || m >= 60 { return None; }
+        (t, i64::from(h) * 3_600_000 + i64::from(m) * 60_000)
+    } else if let Some((t, off)) = rest.rsplit_once('-') {
+        let (oh, om) = off.split_once(':')?;
+        if oh.len() != 2 || om.len() != 2 { return None; }
+        let (h, m) = (parse_u32(oh)?, parse_u32(om)?);
+        if h >= 24 || m >= 60 { return None; }
+        (t, -(i64::from(h) * 3_600_000 + i64::from(m) * 60_000))
+    } else {
+        return None;
+    };
+
+    let dparts: Vec<&str> = day_str.split('-').collect();
+    if dparts.len() != 3 { return None; }
+    let (ys, ms_s, ds) = (*dparts.first()?, *dparts.get(1)?, *dparts.get(2)?);
+    if ys.len() != 4 || ms_s.len() != 2 || ds.len() != 2 { return None; }
+    let (year, month, day) = (parse_u32(ys)?, parse_u32(ms_s)?, parse_u32(ds)?);
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let max_day = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return None,
+    };
+    if day < 1 || day > max_day { return None; }
+
+    let (clock, frac) = match time_str.split_once('.') {
+        Some((c, f)) => (c, Some(f)),
+        None => (time_str, None),
+    };
+    let tparts: Vec<&str> = clock.split(':').collect();
+    if tparts.len() != 2 && tparts.len() != 3 { return None; }
+    if !tparts.iter().all(|p| p.len() == 2) { return None; }
+    let hour = parse_u32(tparts.first()?)?;
+    let minute = parse_u32(tparts.get(1)?)?;
+    let second = if tparts.len() == 3 { parse_u32(tparts.get(2)?)? } else { 0 };
+    if hour >= 24 || minute >= 60 || second >= 60 { return None; }
+
+    let millis: u32 = match frac {
+        None => 0,
+        Some(f) => {
+            if f.is_empty() || !f.bytes().all(|b| b.is_ascii_digit()) { return None; }
+            let mut val = 0u32;
+            let mut mult = 100u32;
+            for b in f.bytes().take(3) {
+                val = val.saturating_add(u32::from(b.saturating_sub(b'0')).saturating_mul(mult));
+                mult /= 10;
+            }
+            val
+        }
+    };
+
+    let days = days_from_civil(i64::from(year), i64::from(month), i64::from(day));
+    let tod = i64::from(hour) * 3_600_000
+        + i64::from(minute) * 60_000
+        + i64::from(second) * 1_000
+        + i64::from(millis);
+    days.checked_mul(86_400_000)?.checked_add(tod)?.checked_sub(offset_ms)
+}
+
+fn is_word(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
+}
+
+fn word_before(bytes: &[u8], pos: usize) -> bool {
+    pos > 0 && bytes.get(pos.saturating_sub(1)).is_some_and(|b| is_word(*b))
+}
+
+fn word_at(bytes: &[u8], pos: usize) -> bool {
+    bytes.get(pos).is_some_and(|b| is_word(*b))
+}
+
+fn boundary(bytes: &[u8], pos: usize) -> bool {
+    word_before(bytes, pos) != word_at(bytes, pos)
+}
+
+fn is_email_local(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'%' | b'+' | b'-')
+}
+
+fn is_email_domain(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-')
+}
+
+fn is_bearer_token(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'~' | b'+' | b'/' | b'=' | b'-')
+}
+
+fn match_email(bytes: &[u8], start: usize) -> Option<usize> {
+    if !boundary(bytes, start) { return None; }
+    let mut i = start;
+    while bytes.get(i).is_some_and(|b| is_email_local(*b)) {
+        i = i.saturating_add(1);
+    }
+    if i == start || bytes.get(i) != Some(&b'@') { return None; }
+    let domain_start = i.saturating_add(1);
+    let mut j = domain_start;
+    while bytes.get(j).is_some_and(|b| is_email_domain(*b)) {
+        j = j.saturating_add(1);
+    }
+    let mut end = j;
+    while end > domain_start {
+        if boundary(bytes, end) {
+            if let Some(slice) = bytes.get(domain_start..end) {
+                if let Some(dot_pos) = slice.iter().rposition(|b| *b == b'.') {
+                    let host_len = dot_pos;
+                    let tld = slice.get(dot_pos.saturating_add(1)..);
+                    if host_len >= 1 && tld.is_some_and(|t| t.len() >= 2 && t.iter().all(|b| b.is_ascii_alphabetic())) {
+                        return Some(end);
+                    }
+                }
+            }
+        }
+        end = end.saturating_sub(1);
+    }
+    None
+}
+
+fn replace_emails(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0usize;
+    let mut last = 0usize;
+    while i < bytes.len() {
+        if let Some(end) = match_email(bytes, i) {
+            if let Some(prefix) = text.get(last..i) { out.push_str(prefix); }
+            out.push_str("[redacted-email]");
+            i = end;
+            last = end;
+        } else {
+            i = i.saturating_add(1);
+        }
+    }
+    if let Some(tail) = text.get(last..) { out.push_str(tail); }
+    out
+}
+
+fn match_bearer(bytes: &[u8], start: usize) -> Option<usize> {
+    if !boundary(bytes, start) { return None; }
+    if bytes.get(start..start.saturating_add(6)) != Some(b"Bearer") { return None; }
+    let mut i = start.saturating_add(6);
+    let ws_start = i;
+    while bytes.get(i).is_some_and(|b| b.is_ascii_whitespace()) {
+        i = i.saturating_add(1);
+    }
+    if i == ws_start { return None; }
+    let tok_start = i;
+    while bytes.get(i).is_some_and(|b| is_bearer_token(*b)) {
+        i = i.saturating_add(1);
+    }
+    let mut end = i;
+    while end > tok_start {
+        if boundary(bytes, end) { return Some(end); }
+        end = end.saturating_sub(1);
+    }
+    None
+}
+
+fn replace_bearers(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0usize;
+    let mut last = 0usize;
+    while i < bytes.len() {
+        if let Some(end) = match_bearer(bytes, i) {
+            if let Some(prefix) = text.get(last..i) { out.push_str(prefix); }
+            out.push_str("Bearer [redacted-token]");
+            i = end;
+            last = end;
+        } else {
+            i = i.saturating_add(1);
+        }
+    }
+    if let Some(tail) = text.get(last..) { out.push_str(tail); }
+    out
+}
+
+fn match_session_hint(bytes: &[u8], start: usize) -> Option<(usize, usize)> {
+    if !boundary(bytes, start) { return None; }
+    let keys: [&[u8]; 4] = [b"refreshtoken", b"accesstoken", b"sessionid", b"password"];
+    for key in keys {
+        let key_end = start.saturating_add(key.len());
+        let Some(slice) = bytes.get(start..key_end) else { continue };
+        if slice.len() == key.len()
+            && slice.iter().zip(key.iter()).all(|(a, b)| a.to_ascii_lowercase() == *b)
+            && bytes.get(key_end) == Some(&b'=')
+        {
+            let val_start = key_end.saturating_add(1);
+            let mut end = val_start;
+            while bytes.get(end).is_some_and(|b| !b.is_ascii_whitespace()) {
+                end = end.saturating_add(1);
+            }
+            if end > val_start {
+                return Some((key_end, end));
+            }
+        }
+    }
+    None
+}
+
+fn replace_session_hints(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0usize;
+    let mut last = 0usize;
+    while i < bytes.len() {
+        if let Some((key_end, end)) = match_session_hint(bytes, i) {
+            if let Some(prefix) = text.get(last..i) { out.push_str(prefix); }
+            if let Some(key_raw) = text.get(i..key_end) { out.push_str(key_raw); }
+            out.push_str("=[redacted]");
+            i = end;
+            last = end;
+        } else {
+            i = i.saturating_add(1);
+        }
+    }
+    if let Some(tail) = text.get(last..) { out.push_str(tail); }
+    out
+}
+
+fn match_uuid(bytes: &[u8], start: usize) -> Option<usize> {
+    if !boundary(bytes, start) { return None; }
+    let end = start.saturating_add(36);
+    let slice = bytes.get(start..end)?;
+    if slice.len() != 36 { return None; }
+    for (idx, b) in slice.iter().enumerate() {
+        let ok = match idx {
+            8 | 13 | 18 | 23 => *b == b'-',
+            _ => b.is_ascii_hexdigit(),
+        };
+        if !ok { return None; }
+    }
+    if !boundary(bytes, end) { return None; }
+    Some(end)
+}
+
+fn replace_uuids(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0usize;
+    let mut last = 0usize;
+    while i < bytes.len() {
+        if let Some(end) = match_uuid(bytes, i) {
+            if let Some(prefix) = text.get(last..i) { out.push_str(prefix); }
+            out.push_str("[redacted-id]");
+            i = end;
+            last = end;
+        } else {
+            i = i.saturating_add(1);
+        }
+    }
+    if let Some(tail) = text.get(last..) { out.push_str(tail); }
+    out
+}
+
+/// Redact emails, Bearer tokens, session hints and UUIDs in the original's order.
+pub fn redact_support_text(text: &str) -> String {
+    let s = replace_emails(text);
+    let s = replace_bearers(&s);
+    let s = replace_session_hints(&s);
+    replace_uuids(&s)
+}

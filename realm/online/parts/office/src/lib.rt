@@ -1,15 +1,165 @@
 #![dialect(Rust)]
 
-//! The casino, seasons, support and the numbers for the host.
+//! The casino, seasons, support tickets, premium grants and analytics.
 
-use api::routes::Route;
+mod pure;
+mod support;
+
+use api::routes::{Method, Route};
 use api::{Input, Refusal};
+use json::{Json, object};
 use jwt::Claims;
-use onlineworks::Act;
+use onlineparts::{encode, json, refused};
+use onlineturns::iso;
+use onlineworks::{Act, Done, Fault, Mode, Tx, Work};
 
-/// The action behind a checked request, or None if the address belongs to another part.
-pub fn route(_route: &Route, _input: &Input, _claims: Option<&Claims>, _id: &str, _seed: u32)
+enum Action {
+    CreateTicket(support::CreateTicket),
+    PatchTicket(support::PatchTicket),
+    ListTickets(support::ListTickets),
+}
+
+struct Office {
+    claims: Option<Claims>,
+    players: Vec<String>,
+    request: String,
+    seed: u32,
+    action: Action,
+}
+
+pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, seed: u32)
     -> Result<Option<Box<dyn Act + Send>>, Refusal>
 {
-    Ok(None)
+    let action = match (route.method, route.path, input) {
+        (Method::Post, "/api/v1/support/tickets", Input::Ticket {
+            privacy, category, area, title, description, expected_behavior, actual_behavior,
+            reproduction_steps, screen, app_version, api_version, browser, device, request_id,
+            sentry_event_id, attachments,
+        }) => Action::CreateTicket(support::CreateTicket {
+            privacy: privacy.clone(),
+            category: category.clone(),
+            area: area.clone(),
+            title: title.clone(),
+            description: description.clone(),
+            expected_behavior: expected_behavior.clone(),
+            actual_behavior: actual_behavior.clone(),
+            reproduction_steps: reproduction_steps.clone(),
+            screen: screen.clone(),
+            app_version: app_version.clone(),
+            api_version: api_version.clone(),
+            browser: browser.clone(),
+            device: device.clone(),
+            request_id: request_id.clone(),
+            sentry_event_id: sentry_event_id.clone(),
+            attachments: attachments.as_ref().map(|items| {
+                items.iter().map(support::SavedAttachment::from_input).collect()
+            }),
+        }),
+        (Method::Patch, "/api/v1/support/tickets/:publicId", Input::UpdateTicket {
+            public_id, status, note, github_issue_url, duplicate_ticket_ids, sensitivity_flags,
+        }) => Action::PatchTicket(support::PatchTicket {
+            public_id: public_id.clone(),
+            status: status.clone(),
+            note: note.clone(),
+            github_issue_url: github_issue_url.clone(),
+            duplicate_ticket_ids: duplicate_ticket_ids.clone(),
+            sensitivity_flags: sensitivity_flags.clone(),
+        }),
+        (Method::Get, "/api/v1/support/tickets", Input::Tickets { status, limit, created_after }) => {
+            Action::ListTickets(support::ListTickets {
+                statuses: status.clone(),
+                limit: *limit,
+                created_after: created_after.clone(),
+                ndjson: false,
+            })
+        }
+        (Method::Get, "/api/v1/support/tickets/export", Input::Tickets { status, limit, created_after }) => {
+            Action::ListTickets(support::ListTickets {
+                statuses: status.clone(),
+                limit: *limit,
+                created_after: created_after.clone(),
+                ndjson: true,
+            })
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(Box::new(Office {
+        claims: claims.cloned(),
+        players: Vec::new(),
+        request: id.to_string(),
+        seed,
+        action,
+    })))
+}
+
+fn append(value: &mut Json, name: &str, field: Json) {
+    if let Json::Object(fields) = value {
+        fields.push((name.to_string(), field));
+    }
+}
+
+fn date(ms: i64) -> Work<String> {
+    Ok(iso(u64::try_from(ms).map_err(|_| Fault::BadRow)?))
+}
+
+impl Office {
+    fn error(&self, status: u16, code: &'static str, message: &str) -> Done {
+        refused(&api::refusal(status, code, message), &self.request)
+    }
+}
+
+impl Act for Office {
+    fn players(&self) -> &[String] { &self.players }
+
+    fn mode(&self) -> Mode {
+        match self.action {
+            Action::ListTickets(_) => Mode::One,
+            Action::CreateTicket(_) | Action::PatchTicket(_) => Mode::Write,
+        }
+    }
+
+    fn seed(&self) -> u32 { self.seed }
+
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        match &self.action {
+            Action::CreateTicket(input) => self.create_ticket(tx, input),
+            Action::PatchTicket(input) => self.patch_ticket(tx, input),
+            Action::ListTickets(input) => self.list_tickets(tx, input),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn redacts_emails_tokens_hints_and_uuids() {
+        assert_eq!(
+            pure::redact_support_text("Combat stuck for player@example.com"),
+            "Combat stuck for [redacted-email]"
+        );
+        assert_eq!(
+            pure::redact_support_text(
+                "Token Bearer secret-token-123 and id 11111111-1111-4111-8111-111111111111 appeared."
+            ),
+            "Token Bearer [redacted-token] and id [redacted-id] appeared."
+        );
+        assert_eq!(
+            pure::redact_support_text("password=abc refreshToken=xyz123 ok"),
+            "password=[redacted] refreshToken=[redacted] ok"
+        );
+    }
+
+    #[test]
+    fn parses_iso_timestamps() {
+        assert_eq!(pure::parse_iso_ms("1970-01-01T00:00:00.000Z"), Some(0));
+        assert_eq!(pure::parse_iso_ms("2026-06-17T12:00:00.000Z"), Some(1_781_697_600_000));
+        assert_eq!(pure::parse_iso_ms("2026-01-01T00:00:00.000Z"), Some(1_767_225_600_000));
+    }
+
+    #[test]
+    fn formats_public_id() {
+        assert_eq!(pure::public_id([0xda, 0xf5, 0x4c, 0x7d]), "SUP-DAF54C7D");
+    }
 }
