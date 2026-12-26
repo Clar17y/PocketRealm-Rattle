@@ -4,7 +4,7 @@ use crate::page::{self, escape_html, gear_form};
 use crate::post_page::age;
 use crate::state::{Game, Outcome};
 use crate::{api, gear};
-use friends::{ACCEPTED, BLOCKED, PENDING};
+use friends::{ACCEPTED, BLOCKED, Edge, PENDING};
 use std::fmt::Write;
 
 // Head to charm, in the order of the original. It leaves out the backpack.
@@ -21,21 +21,24 @@ struct Contact<'a> {
     list: List,
 }
 
+// How this member sees one row, or nothing if it is not theirs to see.
+fn contact<'a>(group: &'a Circle, actor: u32, row: &Edge) -> Outcome<Option<Contact<'a>>> {
+    let sent = row.from == actor;
+    if !sent && row.to != actor { return Ok(None); }
+    let list = match row.kind {
+        ACCEPTED => List::Friends,
+        PENDING => if sent { List::Outgoing } else { List::Incoming },
+        BLOCKED if sent => List::Blocked,
+        BLOCKED => return Ok(None),
+        _ => return Err("INVALID_STATE"),
+    };
+    let player = if sent { row.to } else { row.from };
+    Ok(Some(Contact { player, name: group.name(player)?, relation: row.id, created: row.created, list }))
+}
+
 fn contacts<'a>(group: &'a Circle, actor: u32, online: &[bool]) -> Outcome<Vec<Contact<'a>>> {
     let mut entries = Vec::new();
-    for row in &group.rows {
-        let sent = row.from == actor;
-        if !sent && row.to != actor { continue; }
-        let list = match row.kind {
-            ACCEPTED => List::Friends,
-            PENDING => if sent { List::Outgoing } else { List::Incoming },
-            BLOCKED if sent => List::Blocked,
-            BLOCKED => continue,
-            _ => return Err("INVALID_STATE"),
-        };
-        let player = if sent { row.to } else { row.from };
-        entries.push(Contact { player, name: group.name(player)?, relation: row.id, created: row.created, list });
-    }
+    for row in &group.rows { entries.extend(contact(group, actor, row)?); }
     // Even the order of requests and blocks must not disclose presence.
     entries.sort_by_key(|c| {
         let present = c.list == List::Friends && online[c.player as usize - 1];
@@ -89,8 +92,9 @@ fn links(out: &mut String, c: &Contact<'_>) {
 /// What a friend may know of this character. The names of worn pieces are all
 /// that leaves another member's campaign here.
 pub fn profile(group: &Circle, actor: u32, friend: u32, online: &[bool], g: &Game) -> Outcome<String> {
-    let entries = contacts(group, actor, online)?;
-    let c = entries.iter().find(|c| c.player == friend && c.list == List::Friends).ok_or("NOT_FOUND")?;
+    if online.len() != group.members.len() { return Err("INVALID_STATE"); }
+    let row = group.friendship(actor, friend).ok_or("NOT_FOUND")?;
+    let c = contact(group, actor, row)?.ok_or("NOT_FOUND")?;
     let mut out = page::start("Friends", "/friends");
     let _ = write!(out, r#"<div class="friends-page"><div class="row tools"><h1>{}</h1><a href="/friends">Back to Friends</a></div>
 <section class="panel friend-profile"><p>Level {} · <span{}</span></p><h2>Equipment</h2><dl>"#, escape_html(c.name),
@@ -104,8 +108,8 @@ pub fn profile(group: &Circle, actor: u32, friend: u32, online: &[bool], g: &Gam
         } else { out.push_str("<dd>Empty</dd></div>"); }
     }
     out.push_str(r#"</dl><div class="friend-row">"#);
-    links(&mut out, c);
-    actions(&mut out, group, c, 0);
+    links(&mut out, &c);
+    actions(&mut out, group, &c, 0);
     out.push_str("</div></section></div>");
     page::finish(&mut out);
     Ok(out)

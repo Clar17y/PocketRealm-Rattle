@@ -9,7 +9,7 @@ use wilds::{Fight, Round, draw, next, roll};
 
 ghost { use Rattle.wilds.specs as W };
 
-mod data;
+pub mod data;
 #[cfg(test)]
 mod tests;
 
