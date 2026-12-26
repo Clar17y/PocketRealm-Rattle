@@ -127,14 +127,17 @@ token_size key bytes =
     let last : length tail ≡ 44 = ap suc (signature_size key (start bytes)) in
     omega only (ap length (framed key bytes), length-append prefix (body ++ tail), length-append body tail, first, last)
 
-payload_slice : (key bytes : List ℕ) (n : ℕ) → n ≡ length (written alphabet bytes)
-    → take n (drop 37 (signed key bytes)) ≡ written alphabet bytes
-payload_slice key bytes n size =
+payload_slice : (key bytes : List ℕ) (end : ℕ) → end ≡ 37 + length (written alphabet bytes)
+    → drop 37 (take end (signed key bytes)) ≡ written alphabet bytes
+payload_slice key bytes end size =
     let body = written alphabet bytes in
     let tail = suffix key bytes in
-    ap (λ text. take n (drop 37 text)) (framed key bytes)
-      ∙ ap (take n) (drop_left prefix (body ++ tail))
-      ∙ ap (λ i. take i (body ++ tail)) size ∙ take_left body tail
+    let base = prefix ++ body in
+    let first : length prefix ≡ 37 = refl in
+    let width : end ≡ length base = omega only (size, first, length-append prefix body) in
+    let whole = framed key bytes ∙ sym (append_assoc prefix body tail) in
+    let front = ap (take end) whole ∙ ap (λ n. take n (base ++ tail)) width ∙ take_left base tail in
+    ap (drop 37) front ∙ drop_left prefix body
 
 pub signed-hmac-signature-requires-clause-sizes {𝓁} : needs.signed-hmac-signature-requires-clause-sizes-goal {𝓁}
 signed-hmac-signature-requires-clause-sizes known =
@@ -143,3 +146,49 @@ signed-hmac-signature-requires-clause-sizes known =
     let first : length prefix ≡ 37 = refl in
     (grind, omega only (known.requires.short, ap length joined, length-append prefix (written alphabet bytes),
       first, encoded_size bytes))
+
+pub payload-returns-in_err-checked_sub-clause-complete {𝓁} : needs.payload-returns-in_err-checked_sub-clause-complete-goal {𝓁}
+payload-returns-in_err-checked_sub-clause-complete known bytes _ valid =
+    grind (valid, token_size known.args.key.now bytes)
+
+pub payload-returns-in_err-letters-clause-complete {𝓁} : needs.payload-returns-in_err-letters-clause-complete-goal {𝓁}
+payload-returns-in_err-letters-clause-complete known bytes _ valid =
+    grind (valid, token_size known.args.key.now bytes)
+
+pub payload-returns-in_err-payload-clause-complete {𝓁} : needs.payload-returns-in_err-payload-clause-complete-goal {𝓁}
+payload-returns-in_err-payload-clause-complete known bytes small valid =
+    let key = known.args.key.now in
+    let end = known.in_ok-checked_sub.field-0 in
+    let size : end ≡ 37 + length (written alphabet bytes) = grind (valid, token_size key bytes) in
+    let sliced : known.in_ok-letters.field-0.now ≡ drop 37 (take end known.args.token.now) =
+        grind only (known.in_ok-letters.is, known.get-letters.ensures.value) in
+    let got = sym (sliced ∙ ap (λ t. drop 37 (take end t)) valid ∙ payload_slice key bytes end size) in
+    let read = known.read_base64-payload.ensures.complete different bytes small got in
+    grind only (read, known.in_err-payload.is)
+
+pub payload-signed-requires-clause-short {𝓁} : needs.payload-signed-requires-clause-short-goal {𝓁}
+payload-signed-requires-clause-short known =
+    let bytes = known.in_ok-payload.field-0 in
+    let got : written alphabet bytes ≡ known.in_ok-letters.field-0.now = grind in
+    grind (with_elements, got, encoded_size bytes)
+
+pub payload-returns-clause-sound {𝓁} : needs.payload-returns-clause-sound-goal {𝓁}
+payload-returns-clause-sound known =
+    elim known.if-same.branch [
+      | inl way ↦
+        let equal = same_equal known.deref-2.result.now known.args.token.now (sym known.same.ensures.exact ∙ way.if-same.is) in
+        grind (with_elements, equal, way)
+      | inr way ↦ grind only way
+    ]
+
+pub payload-returns-clause-complete {𝓁} : needs.payload-returns-clause-complete-goal {𝓁}
+payload-returns-clause-complete known bytes small valid =
+    let key = known.args.key.now in
+    let end = known.in_ok-checked_sub.field-0 in
+    let size : end ≡ 37 + length (written alphabet bytes) = grind (valid, token_size key bytes) in
+    let sliced : known.in_ok-letters.field-0.now ≡ drop 37 (take end known.args.token.now) =
+        grind only (known.in_ok-letters.is, known.get-letters.ensures.value) in
+    let got = sym (sliced ∙ ap (λ t. drop 37 (take end t)) valid ∙ payload_slice key bytes end size) in
+    let read = known.read_base64-payload.ensures.complete different bytes small got in
+    let signed_again : known.deref-2.result.now ≡ known.args.token.now = grind (with_elements, valid, read) in
+    grind (signed_again, read, same_self known.args.token.now)
