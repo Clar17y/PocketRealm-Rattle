@@ -478,6 +478,42 @@ pub fn escape(evasion: u32, level: u32, cap: u32, draw: MaybeNan<f64>) -> (bool,
     (true, hp.max(1))
 }
 
+/// The attacker's pools after a challenge, then the hits dealt and taken by
+/// the attacker and by the defender. An escape leaves `saved` HP.
+#[total]
+fn remains(hp: u32, saved: u32, stamina: F, mana: F, mine: u32, theirs: u32) -> ((u32, u32, u32), (u32, u32), (u32, u32))
+    ensures exact { result ≡ specs.remains hp saved stamina mana mine theirs }
+{
+    let hp = if hp == 0 { saved } else { hp };
+    ((hp, FloatCast::cast(stamina), FloatCast::cast(mana)), (mine, theirs), (theirs, mine))
+}
+
+/// What a challenge leaves behind.
+#[derive(Clone, Copy)]
+pub struct Aftermath {
+    /// Whether an attacker without HP got away unhurt.
+    pub clean: Option<bool>,
+    /// The attacker's HP, stamina and mana in whole points. The defender keeps
+    /// all of its own.
+    pub pools: [u32; 3],
+    /// Hits dealt and taken by each side, which wear its gear.
+    pub hits: [(u32, u32); 2],
+    /// The last word drawn.
+    pub seed: u32,
+}
+
+/// The step from a fight to both campaigns. The level is the defender's.
+pub fn aftermath(f: &Fight, attacker: &Loadout, level: u32) -> Result<Aftermath, &'static str> {
+    let (clean, saved, seed) = if f.hp[0] != 0 { (None, 0, f.seed) } else {
+        let word = next(f.seed);
+        let (clean, hp) = escape(attacker.stats.evasion, level, fighter(attacker)?.hp, draw(word));
+        (Some(clean), hp, word)
+    };
+    let ((hp, stamina, mana), mine, theirs) =
+        remains(f.hp[0], saved, f.stamina[0], f.mana[0], f.hits[0], f.hits[1]);
+    Ok(Aftermath { clean, pools: [hp, stamina, mana], hits: [mine, theirs], seed })
+}
+
 /// Count this member's newer fights. The other side decides for itself.
 #[total]
 pub fn kept(newer: u32) -> bool

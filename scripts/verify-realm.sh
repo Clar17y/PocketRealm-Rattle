@@ -237,7 +237,7 @@ check_campaign gifts gift_restart
 check_probe mail mail_replay
 check_campaign mail mail_restart mail_stress
 check_probe siteplay siteplay_replay
-check_campaign siteplay siteplay_restart
+check_campaign siteplay arrival_compare siteplay_restart
 check_probe standings rank_replay
 check_campaign standings rank_restart
 check_probe casino casino_replay casino_goals_replay
@@ -258,7 +258,7 @@ compare_probe vex bossfight bossfight_replay
 check_campaign vex vex_restart
 node realm/checks/event_data.mjs
 check_probe worldevents event_replay event_effects
-check_campaign worldevents arrival_compare event_restart
+check_campaign worldevents event_restart
 check_probe pvp pvp_replay
 check_campaign pvp pvp_restart
 python3 -B -m unittest discover -s measure -p test_mutations.py
