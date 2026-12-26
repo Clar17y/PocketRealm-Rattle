@@ -260,6 +260,7 @@ check_campaign vex vex_restart
 node realm/checks/event_data.mjs
 check_probe worldevents event_replay event_effects
 check_campaign worldevents arrival_compare event_restart
+check_campaign connections connection_stress
 check_probe pvp pvp_replay
 check_campaign pvp pvp_restart
 python3 -B -m unittest discover -s measure -p test_mutations.py
