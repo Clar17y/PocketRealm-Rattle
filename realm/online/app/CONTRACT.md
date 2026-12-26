@@ -23,7 +23,8 @@ The temporary chat action lives in the application until the people part exports
 
 Production has one periodic thread. Due seconds cover boss and expedition rounds and roulette,
 minutes cover spawns, hours cover cleanup. A skipped interval produces one scan per slot.
-The slots are empty pending rounds. Standstill disables this timer.
+Cleanup removes receipts older than an hour, 10,000 in each second until none is left. It needs the
+index on `made`. The other slots are empty pending rounds. Standstill disables this timer.
 
 ## One line for each failure
 

@@ -1,8 +1,8 @@
-"""Compare the first page and premium status with their recorded replies and public rows."""
+"""Compare the first page and premium status with their recorded replies and public rows, and what they write."""
 import gzip
 import json
 
-from check import server, token
+from check import receipts, server, token
 from rows import RECORDINGS, load, query, snapshot, tables
 
 
@@ -38,15 +38,18 @@ def ask(who, url):
     return actual
 
 
-def check(names, suite, name):
+def until(suite, name):
     changes = []
     for step in recording(suite)["steps"]:
         changes.extend(step.get("setup", []))
         if step["name"] == name:
-            break
+            return changes, step
         changes.extend(step["rows"])
-    else:
-        raise ValueError(f"missing {suite}/{name}")
+    raise ValueError(f"missing {suite}/{name}")
+
+
+def check(names, suite, name):
+    changes, step = until(suite, name)
     if step["rows"]:
         raise ValueError(f"{suite}/{name} is no longer a read-only fixture")
     load(names, changes)
@@ -56,7 +59,10 @@ def check(names, suite, name):
     who = recording("players")["users"][request["who"]]
     if request["method"] != "GET" or expected["status"] != 200:
         raise ValueError(f"{name} expected a successful GET")
+    saved = receipts()
     actual = ask(who, request["url"])
+    # The only write is the time of the visit.
+    assert receipts() == saved + 1, receipts() - saved
     errors = list(differences(expected["json"], actual))
     if errors:
         raise AssertionError(f"{name} {len(errors)} differences, first paths " + ", ".join(errors[:20]))
@@ -85,6 +91,19 @@ def check_events(names):
     print("Bootstrap filters by zone and returns the complete recorded event")
 
 
+def check_stale(names):
+    # Something is to be written, so the read starts again as a write with a receipt of its own.
+    changes, step = until("player", "game-bootstrap")
+    load(names, changes)
+    who = recording("players")["users"][step["requests"][0]["who"]]
+    query(f"SET session_replication_role = replica; UPDATE players SET active_encounter_site_id = 'nowhere' WHERE id = '{who['id']}';")
+    saved = receipts()
+    page = ask(who, "/api/v1/game/bootstrap")
+    assert page["player"]["player"]["activeEncounterSiteId"] is None and receipts() == saved + 2, receipts() - saved
+    assert query(f"SELECT active_encounter_site_id IS NULL FROM players WHERE id = '{who['id']}';") == [b"t"]
+    print("Bootstrap clears a stale encounter site and writes nothing else")
+
+
 def main():
     if query("SELECT current_database();") != [b"pocketrealm_parity"]:
         raise ValueError("expected the disposable database")
@@ -93,6 +112,7 @@ def main():
     check(names, "admin", "premium-status-before")
     check(names, "admin", "premium-status-after")
     check_events(names)
+    check_stale(names)
 
 
 if __name__ == "__main__":

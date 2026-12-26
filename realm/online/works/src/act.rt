@@ -6,7 +6,15 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Mode { One, Snapshot, Write }
+pub enum Mode {
+    /// No transaction. Each statement stands alone.
+    One,
+    /// Reads one state of the database.
+    Snapshot,
+    /// Usually has nothing to write. It begins as `Snapshot`, and its first write starts it again as `Write`.
+    View,
+    Write,
+}
 
 /// Declaration order is lock order. Sort IDs by bytes within a kind.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -167,14 +175,14 @@ fn sorted<T: Ord>(mut items: Vec<T>) -> Vec<T> {
     items
 }
 
-fn body(act: &dyn Act, base: &mut Base, clock: &Clock, seed: u32) -> Work<(Done, Option<String>)> {
+fn body(act: &dyn Act, mode: Mode, base: &mut Base, clock: &Clock, seed: u32) -> Work<(Done, Option<String>)> {
     let mut players = act.players().to_vec();
     let mut roots = Vec::new();
     let mut guilds = Vec::new();
     let mut receipt = None;
-    match act.mode() {
+    match mode {
         Mode::One => {}
-        Mode::Snapshot => { base.ask(SNAPSHOT, &[])?; }
+        Mode::Snapshot | Mode::View => { base.ask(SNAPSHOT, &[])?; }
         Mode::Write => {
             base.ask(BEGIN, &[])?;
             let plan = act.locks(base, clock())?;
@@ -227,6 +235,7 @@ pub fn perform(act: &dyn Act, base: &mut Option<Base>, source: &Source, clock: &
 
 fn attempt(act: &dyn Act, base: &mut Option<Base>, source: &Source, clock: &Clock, end: Instant) -> Result<Done, Failure> {
     let seed = act.seed();
+    let mut mode = act.mode();
     let mut failure = Failure::new(Why::Busy, "late", "");
     for tries in 0..3 {
         if Instant::now() >= end { break; }
@@ -238,7 +247,13 @@ fn attempt(act: &dyn Act, base: &mut Option<Base>, source: &Source, clock: &Cloc
         }
         let Some(open) = base.as_mut() else { continue };
         open.until(end);
-        let (step, said, saved) = match body(act, open, clock, seed) {
+        let mut result = body(act, mode, open, clock, seed);
+        // The database has refused a write in a snapshot. Nothing has happened yet, so this is the same try.
+        if mode == Mode::View && matches!(&result, Err(Fault::Db(Trouble::Refused(code))) if code == "25006") {
+            mode = Mode::Write;
+            result = open.ask(ROLLBACK, &[]).map_err(Fault::Db).and_then(|_| body(act, mode, open, clock, seed));
+        }
+        let (step, said, saved) = match result {
             Ok((done, None)) => {
                 undo(base);
                 return Ok(done);

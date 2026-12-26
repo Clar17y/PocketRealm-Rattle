@@ -6,6 +6,9 @@ A hash collision can delay unrelated actions. Consistency across processes depen
 Each attempt starts its draw stream at the admission seed. The reducer gets its time after all locks.
 Only a successful write or an explicitly saved refusal commits. All other results discard live events.
 The unique receipt insert resolves an uncertain commit even if the roster is empty. A probe always rolls back.
+A `View` runs in a read-only snapshot without locks and without a receipt. If the database refuses a write there
+(SQLSTATE 25006), the snapshot ends and the same action starts again as `Write`, with the same draws and a new time.
+Such an action has to look before it writes, because the database refuses even an UPDATE that finds no row.
 Probe errors leave the outcome unknown. A retry needs evidence that the previous attempt did not commit.
 The admission budget includes queueing, retries and receipt recovery. SQL calls reserve their socket timeout.
 

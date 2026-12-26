@@ -856,6 +856,16 @@ def empty(_program):
     assert example("bad", 0)[1:] == ["error Broken row UPDATE rattle.example SET n = n + 1 WHERE id = 1"]
 
 
+def view(_program):
+    """Without a write there is no lock and no receipt. The first write starts the action again."""
+    lines = example("view", 0)
+    assert len(lines) == 2 and lines[1] == "answer 200 view", lines
+    lines = example("change", 1)
+    assert [line.split()[0] for line in lines] == ["run", "run", "answer", "live", "live"], lines
+    first, second = (line.split()[2:] for line in lines[:2])
+    assert first[0] != second[0] and first[1:] == second[1:], lines
+
+
 def unique(_program):
     for plan in ("late", "before"):
         proxy = Proxy()
@@ -922,6 +932,23 @@ def timer(_program):
         assert example("timer", 1)[1:] == ["answer 200 timer", "live timer first", "live timer second"]
     finally:
         holder.close()
+
+
+def cleanup(program):
+    """Receipts that nobody can ask for any more leave in batches, and younger ones stay."""
+    young = "49b2bb4e-0000-4000-8000-00000000c1ea"
+    old = "SELECT count(*) FROM rattle.receipts WHERE made < now() - INTERVAL '1 hour';"
+    sql(f"""INSERT INTO rattle.receipts(made) SELECT now() - INTERVAL '2 hours' FROM generate_series(1, 25000);
+            INSERT INTO rattle.receipts(action, made) VALUES ('{young}', now() - INTERVAL '50 minutes');""")
+    try:
+        with server(program):
+            for _ in range(100):
+                if sql(old) == [["0"]]:
+                    break
+                time.sleep(0.1)
+            assert sql(old) == [["0"]] and sql(f"SELECT count(*) FROM rattle.receipts WHERE action = '{young}';") == [["1"]]
+    finally:
+        sql(f"DELETE FROM rattle.receipts WHERE action = '{young}' OR made < now() - INTERVAL '1 hour';")
 
 
 @contextmanager
@@ -1031,7 +1058,7 @@ def lockout(program):
 
 
 TESTS = (health, rules, strangers, alone, lost, killed, gone, outage, limits, circle, mixed, farewell, crash, order, names, rounds,
-         empty, traces, unique, refusal, shared, roster, repeat, timer, grant, admission, startup, probes, input_edges, session, rotation, stale_password, lockout)
+         empty, view, cleanup, traces, unique, refusal, shared, roster, repeat, timer, grant, admission, startup, probes, input_edges, session, rotation, stale_password, lockout)
 
 
 def main() -> None:
