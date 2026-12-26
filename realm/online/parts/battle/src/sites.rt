@@ -80,6 +80,18 @@ pub(super) fn prefix(key: Option<&str>) -> u32 {
     load::PREFIXES.iter().position(|s| Some(*s) == key).unwrap_or(0) as u32
 }
 
+// The preview and the persisted room both apply prefix, zone, then role.
+pub(super) fn vitals(row: &Mob, slot: &onlineground::Mob, multiplier: f64) -> Work<(u32, u32)> {
+    let k = prefix(slot.prefix.as_deref());
+    let base = prefixes::apply(k, row.hp.max(1) as u32, 0, 0, 0, 0, 1, 1, row.xp_reward.max(0) as u32, 0);
+    let modified = (f64::from(base.hp) * multiplier.max(0.1)).round().max(1.0);
+    if !modified.is_finite() || modified > 1_000_000.0 { return Err(Fault::BadRow); }
+    let (hp, xp) = match slot.role.as_str() {
+        "elite" => (160, 140), "mini_boss" => (240, 200), _ => (100, 100),
+    };
+    Ok((wilds::promoted(modified as u32, hp, 1), wilds::promoted(base.xp, xp, 1)))
+}
+
 fn preview(tx: &mut Tx<'_>, row: EncounterSite, state: Site, zone: String, family: String) -> Work<Json> {
     let (effects, _) = wild::modifiers(tx, &row.zone_id, Some(&row.mob_family_id))?;
     let mut rooms = std::collections::BTreeMap::<i32, (u32, u32)>::new();
@@ -91,12 +103,9 @@ fn preview(tx: &mut Tx<'_>, row: EncounterSite, state: Site, zone: String, famil
         counts.0 = counts.0.saturating_add(1);
         if mob.room != row.current_room { continue; }
         let (name, hp) = if let Some(template) = wild::find(tx, &mob.template_id)? {
-            let k = prefix(mob.prefix.as_deref());
-            let base = prefixes::apply(k, template.hp.max(1) as u32, 0, 0, 0, 0, 1, 1, 1, 0);
-            let modified = (f64::from(base.hp) * effects.multipliers.mob_hp.max(0.1)).round().max(1.0);
-            let factor = match mob.role.as_str() { "elite" => 1.6, "mini_boss" => 2.4, _ => 1.0 };
-            (template.name, (modified * factor).round())
-        } else { ("Unknown".to_string(), 0.0) };
+            let (hp, _) = vitals(&template, mob, effects.multipliers.mob_hp)?;
+            (template.name, hp)
+        } else { ("Unknown".to_string(), 0u32) };
         current.push(object! { "slot": f64::from(mob.slot), "name": name, "role": mob.role.clone(),
             "prefix": mob.prefix.clone(), "hp": hp, "maxHp": hp });
     }
