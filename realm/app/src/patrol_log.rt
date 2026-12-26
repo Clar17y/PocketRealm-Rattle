@@ -4,7 +4,7 @@ use crate::event_log::{CALM, Marks};
 use crate::patrol::{self, FOREST, WORLD, TRAVEL, History, Leg, Record};
 use crate::state::{Game, Outcome, BAD_SAVE};
 use crate::world::Event;
-use crate::{goods, guide_store, playbook, study};
+use crate::{goods, guide_store, playbook, study, travels};
 use core::num::MaybeNan;
 use core::num::casts::FloatCast;
 use std::fmt::Write;
@@ -159,6 +159,7 @@ struct Replay<'a> {
     record: &'a Record,
     lane: usize,
     guided: bool,
+    focus: u32,
     start: Departure,
     turns: Vec<u32>,
     cursor: u32,
@@ -216,7 +217,7 @@ impl<'a> Replay<'a> {
         }
         let windows = [Window::new(h.melee,d.level,d.at)?, Window::new(p.ranged,d.form.ranged,d.at)?,
             Window::new(p.magic,d.form.magic,d.at)?];
-        Ok(Self { record:r, lane, guided, hp:d.hp, start:d, turns, cursor,
+        Ok(Self { record:r, lane, guided, focus:travels::tracking(g, lane), hp:d.hp, start:d, turns, cursor,
             stamina:FloatCast::cast(r.stamina), mana:FloatCast::cast(r.mana), stock:r.stock,
             windows, paid:[0;3], character:0, lost:0, stopped:false, seen:0, last_turn:0,
             scenes:if details { Some(Vec::new()) } else { None },
@@ -234,7 +235,7 @@ impl<'a> Replay<'a> {
         let picked = match self.lane {
             _ if self.guided => guide_store::enemy(d.from, self.cursor),
             TRAVEL => land::travel_mob(d.from, d.before, self.cursor)?,
-            _ => land::ambush_under(d.marks.all(), d.from, d.before, d.tier, self.cursor)?,
+            _ => land::ambush_for(self.focus, d.marks.all(), d.from, d.before, d.tier, self.cursor)?,
         };
         if picked != (mob,prefix,elite,leg.seed) { return Err(BAD_SAVE); }
         let (battle, stamina, mana) = tactics::ambush_changed(&d.stats, self.hp, self.stamina, self.mana,
@@ -315,8 +316,7 @@ fn checked(g: &Game, lane: usize, details: bool) -> Outcome<Playback> {
     if lane != TRAVEL {
         // Once a template has been used the newer exploration must have
         // its own marker, even when the two departures share a timestamp.
-        let newest = if g.world.as_ref().is_some_and(|w| w.recent & 1 != 0) { WORLD } else { FOREST };
-        if g.patrol.rows[newest].is_none() { return Err(BAD_SAVE); }
+        if g.patrol.rows[travels::newest(g)].is_none() { return Err(BAD_SAVE); }
     }
     if lane == FOREST {
         let t = &g.journey.as_ref().ok_or(BAD_SAVE)?.last;
@@ -328,7 +328,7 @@ fn checked(g: &Game, lane: usize, details: bool) -> Outcome<Playback> {
             if e.kind == 1 { a.combat(e.turn, e.data)?; }
             else if a.between() {
                 a.cursor = match e.kind {
-                    2 => places::discover_under(t.marks.all(), 1, t.tier, a.cursor)?.seed,
+                    2 => places::discover_for(a.focus, t.marks.all(), 1, t.tier, a.cursor)?.seed,
                     3 => trail::node(a.cursor).2,
                     4 => dens::cache_family(a.cursor).1,
                     5 => wilds::next(a.cursor),
@@ -353,7 +353,7 @@ fn checked(g: &Game, lane: usize, details: bool) -> Outcome<Playback> {
         } else if lane == TRAVEL { return Err(BAD_SAVE); }
         else if a.between() {
             a.cursor = match event {
-                Event::Site(..) => places::discover_under(t.marks.all(), t.from, t.tier, a.cursor)?.seed,
+                Event::Site(..) => places::discover_for(a.focus, t.marks.all(), t.from, t.tier, a.cursor)?.seed,
                 Event::Resource(..) => land::node(t.from, a.cursor)?.2,
                 Event::Cache(..) => relics::family(t.from, a.cursor)?.1,
                 Event::Exit(..) => wilds::next(a.cursor),
@@ -606,6 +606,86 @@ mod tests {
             g.patrol.rows[FOREST].as_mut().unwrap().gold = 0;
             assert!(matches!(inspect(&g,FOREST),Err(BAD_SAVE)));
         }
+    }
+
+    #[test]
+    fn tracked_fights_keep_their_own_family_across_regions() {
+        let mut away = crossing();
+        let wolf = &mut away.world.as_mut().unwrap().entries[11];
+        wolf.seen = 1;
+        wolf.kills[0] = 1;
+        away.field.seed = 5;
+        let both = restart(&change(&away, Action::Explore(100, journeys::aim(1, 4))));
+        assert_eq!(travels::remembered(&both), 4);
+        assert_eq!(inspect(&both, WORLD).unwrap()[0].mob, 11);
+        assert_eq!(inspect(&both, FOREST).unwrap()[0].mob, 1);
+        let raw = String::from_utf8(both.encode()).unwrap();
+        let header = format!("PR53 {} ", (1 << 16) + journeys::aim(1, 4));
+        assert!(raw.contains(&header));
+        for older in [0u32, 4, 32, 65535] {
+            let edit = format!("PR53 {} ", (older << 16) + journeys::aim(1, 4));
+            assert!(Game::decode(raw.replacen(&header, &edit, 1).as_bytes(), NOW).is_err());
+        }
+        // Both branches keep the opposite fight even at equal timestamps.
+        let mut again = both.clone();
+        again.field.seed = 0;
+        let again = restart(&change(&again, Action::Explore(100, 1)));
+        assert_eq!((travels::remembered(&again), travels::tracking(&again, FOREST)), (0, 1));
+        let mut back = change(&both, Action::Travel(1));
+        back.field.seed = 0;
+        let local = restart(&change(&back, Action::Explore(100, 1)));
+        assert_eq!((travels::tracking(&local, FOREST), travels::tracking(&local, WORLD)), (0, 4));
+        assert_eq!(inspect(&local, WORLD).unwrap()[0].mob, 11);
+        let back = change(&again, Action::Travel(1));
+        let plain = restart(&change(&back, Action::Explore(100, 1)));
+        assert!(!plain.travels.used());
+    }
+
+    fn crossing() -> Game {
+        // Seed 5 picks a spider without tracking and a mouse with it.
+        let mut g = template(&forest(5), 1);
+        let mouse = &mut g.hunt.as_mut().unwrap().entries[1];
+        mouse.seen = 1;
+        mouse.kills[0] = 1;
+        let mut tracked = restart(&change(&g, Action::Explore(100, journeys::aim(1, 1))));
+        assert_eq!(inspect(&tracked, FOREST).unwrap()[0].mob, 1);
+        let mut wrong = tracked.clone();
+        wrong.travels.aim = 0;
+        assert!(inspect(&wrong, FOREST).is_err());
+
+        // Open the crossing. Tier one no longer advances progress.
+        let j = tracked.journey.as_mut().unwrap();
+        j.last.before = 12_000;
+        j.last.prior_exits = 1;
+        j.exits = 1;
+        j.progress = 12_000;
+        tracked.field.seed = 5;
+        restart(&change(&tracked, Action::Travel(2)))
+    }
+
+    #[test]
+    fn a_tracked_site_between_fights_changes_the_next_draw() {
+        // The blights have smaller sites than wolves in Deep Forest.
+        let mut ready = crossing();
+        let blight = &mut ready.world.as_mut().unwrap().entries[19];
+        blight.seen = 1;
+        blight.kills[0] = 1;
+        for seed in 0..256 {
+            ready.field.seed = seed;
+            let next = change(&ready, Action::Explore(1_000, journeys::aim(1, 6)));
+            let trip = next.world.as_ref().unwrap().journey.as_ref().unwrap();
+            let [Event::Combat(..), Event::Site(..), Event::Combat(..), ..] = trip.events.as_slice() else { continue };
+            let fights = inspect(&next, WORLD).unwrap();
+            let cursor = harvest::drops(fights[0].mob, fights[0].battle.fight.seed).unwrap().1;
+            let plain = places::discover(2, 1, cursor).unwrap().seed;
+            let tracked = places::discover_for(6, &[], 2, 1, cursor).unwrap().seed;
+            if plain == tracked { continue; }
+            let log = &next.patrol.rows[WORLD].as_ref().unwrap().fights;
+            assert_eq!(rewind(log[1].seed, 4), tracked);
+            restart(&next);
+            return;
+        }
+        panic!("no site that changes the next encounter");
     }
 
     #[test]

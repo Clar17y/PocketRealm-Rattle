@@ -30,7 +30,7 @@ def coverage_table():
         f"| Travel | {c['arrived']} complete solo, {c['party_travel']} complete in a group, {c['partial']} short of turns, "
         f"{c['escape']} escapes and {c['knockout']} knockouts |",
         f"| Lists over HTTP | {c['pages']} site pages and {c['place_pages']} gathering pages |",
-        f"| Recovery | {c['stale']} stale forms, {c['damaged']} damaged saves and {c['kills']} interrupted writes |",
+        f"| Recovery | {c['stale']} stale forms, {c['damaged']} damaged saves and {c['kills']} interrupted event writes and {c['route_kills']} interrupted trips |",
     ]
 
 

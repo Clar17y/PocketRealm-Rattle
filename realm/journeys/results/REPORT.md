@@ -27,6 +27,6 @@ Tracking a family absent at the chosen tier can pause exploration. Below the fam
 
 The [rules](../CONTRACT.md) describe the differences. Server-rendered forms use an Estimate button and keep the most recent effective focus for its zone. The lists omit empty finds without deleting them on a page read. Use skill and zone to select a resource. The original resource-name filter rejects names with spaces and misses the others.
 
-Auto-travel checks each fare and saves completed hops together. The original browser sends a request per hop. A free return stays available even with an empty turn bank. Earlier reports give way to usable items when a save is full. Without a focus or an earlier hop, the save has no journeys record.
+Auto-travel checks each fare and saves completed hops together. The original browser sends a request per hop. A free return stays available even with an empty turn bank. Earlier reports give way to usable items when a save is full. A save keeps a journeys record only for earlier hops, the latest focus or a tracked family still needed to replay template fights. Forest Edge and the rest of the map have separate reports. Each uses its own family when replaying ambushes and sites between fights.
 
-The [HTTP campaign](../../checks/focus_restart.py) compares a whole trip with its separate hops and checks for the same files after a shared discovery is interrupted. It uses temporary folders, a fixed clock and synthetic characters.
+The [HTTP campaign](../../checks/focus_restart.py) compares a whole trip with its separate hops and interrupts the replacement of both complete and partial trips. It also checks for the same files after a shared discovery is interrupted. It uses temporary folders, a fixed clock and synthetic characters.

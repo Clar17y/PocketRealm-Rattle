@@ -262,7 +262,7 @@ pub fn start(g: &mut Game, now: u64, offer: u32, aim: u32) -> Outcome<()> {
         return Err("INVALID_STATE");
     }
     g.hero.turns = trail::refund(g.hero.turns, turns, trip.last.spent);
-    g.travels.aim = if focus == 0 { 0 } else { aim };
+    travels::remember(g, patrol::FOREST, if focus == 0 { 0 } else { aim });
     Ok(())
 }
 

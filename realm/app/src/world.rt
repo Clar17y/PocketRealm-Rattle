@@ -540,9 +540,9 @@ pub fn explore(g: &mut Game, now: u64, offer: u32, aim: u32, lurking: bool) -> O
     awards.flush(&mut g.bag, now)?;
     if g.hero.turns > 95_040 || r.spent == 0 || r.spent > turns { return Err("INVALID_STATE"); }
     g.hero.turns = trail::refund(g.hero.turns, turns, r.spent);
+    travels::remember(g, patrol::WORLD, if focus == 0 { 0 } else { aim });
     let w = map(g)?;
     w.journey = Some(r);
     w.recent |= 1;
-    g.travels.aim = if focus == 0 { 0 } else { aim };
     Ok(())
 }

@@ -1,10 +1,10 @@
 //! Longer journeys. A form for a distant zone takes one hop after another, each
 //! a revision of its own as if the player had sent it alone, and writes them
-//! together. The record holds the hops before the last one and what the latest
-//! exploration looked for. With neither there is no record.
+//! together. PR53 holds earlier hops, the latest exploration focus and any
+//! family still needed for replay. Without any of those there is no record.
 use crate::state::{Action, BAD_SAVE, Game, Outcome, Receipt, as_u32, word};
 use crate::world::{self, Event, Trip};
-use crate::{estimates, patrol, world_store};
+use crate::{estimates, guild_log, patrol, world_store};
 use std::fmt::Write;
 use std::str::Split;
 
@@ -40,20 +40,22 @@ pub struct Travels {
     /// The chosen tier and the focus of the latest exploration, see
     /// `journeys::aim`. Zero if it looked for nothing.
     pub aim: u32,
+    /// Family needed to replay the other exploration's template fights.
+    older: u32,
     pub hops: Vec<Hop>,
 }
 
 impl Travels {
-    pub fn new() -> Self { Self { aim:0, hops:Vec::new() } }
+    pub fn new() -> Self { Self { aim:0, older:0, hops:Vec::new() } }
 
-    pub fn used(&self) -> bool { self.aim != 0 || !self.hops.is_empty() }
+    pub fn used(&self) -> bool { self.aim != 0 || self.older != 0 || !self.hops.is_empty() }
 
     /// Every hop was a revision. The last one counts elsewhere.
     pub fn changes(&self) -> u64 { self.hops.len() as u64 }
 
     pub fn encode(&self, text: &mut String) {
         if !self.used() { return; }
-        let _ = write!(text, "PR53 {} {}", self.aim, self.hops.len());
+        let _ = write!(text, "PR53 {} {}", self.aim | (self.older << 16), self.hops.len());
         for h in &self.hops {
             let _ = write!(text, " {} {} {} {} {} {}", h.from, h.spent, h.start_hp, h.skill_xp, h.character_xp, h.drops.len());
             for (key, n) in &h.drops { let _ = write!(text, " {} {}", key, n); }
@@ -80,16 +82,46 @@ impl Travels {
             for _ in 0..n()? { hop.events.push(Event::Combat(n()?, n()?, n()?, n()?, 1, n()?, n()?)); }
             hops.push(hop);
         }
-        Ok(Self { aim, hops })
+        Ok(Self { aim:aim & 0xffff, older:aim >> 16, hops })
     }
 }
 
-/// The zone, the progress before and the tier of the latest exploration.
-fn latest(g: &Game) -> Option<(u32, u32, u32)> {
-    if let Some(t) = g.world.as_ref().filter(|w| w.recent & 1 != 0).and_then(|w| w.journey.as_ref()) {
+pub fn newest(g: &Game) -> usize {
+    if g.world.as_ref().is_some_and(|w| w.recent & 1 != 0) { patrol::WORLD } else { patrol::FOREST }
+}
+
+fn other(lane: usize) -> usize {
+    if lane == patrol::WORLD { patrol::FOREST } else { patrol::WORLD }
+}
+
+/// The zone, the progress before and the effective tier of an exploration.
+fn summary(g: &Game, lane: usize) -> Option<(u32, u32, u32)> {
+    if lane == patrol::WORLD {
+        let t = g.world.as_ref()?.journey.as_ref()?;
         return Some((t.from, t.before, t.tier));
     }
     g.journey.as_ref().filter(|j| j.last.at != 0).map(|j| (atlas::FOREST_EDGE, j.last.before, j.last.tier))
+}
+
+fn latest(g: &Game) -> Option<(u32, u32, u32)> { summary(g, newest(g)) }
+
+fn fighting(g: &Game, lane: usize) -> bool {
+    g.patrol.rows[lane].as_ref().is_some_and(|r| !r.fights.is_empty())
+}
+
+/// Only tracking affects the draws needed to reconstruct a fight.
+pub fn tracking(g: &Game, lane: usize) -> u32 {
+    if lane == patrol::TRAVEL { return 0; }
+    let focus = if lane == newest(g) { journeys::split(g.travels.aim).1 } else { g.travels.older };
+    if journeys::tracks(focus) { focus } else { 0 }
+}
+
+/// Call before changing the selector. Replacing the same journal twice
+/// must preserve the other journal's original family.
+pub fn remember(g: &mut Game, lane: usize, aim: u32) {
+    let prior = other(lane);
+    g.travels.older = if fighting(g, prior) { tracking(g, prior) } else { 0 };
+    g.travels.aim = aim;
 }
 
 /// What the latest exploration looked for, if it was in this zone. Victories
@@ -126,16 +158,45 @@ pub fn skill(f: &field::Field, focus: u32) -> u32 {
     row.and_then(|r| f.skills.get(r.skill as usize)).map_or(1, |s| field::level(s.xp))
 }
 
+fn validate_focus(g: &Game, lane: usize, asked: Option<u32>, focus: u32) -> Outcome<()> {
+    let (zone, before, own) = summary(g, lane).ok_or(BAD_SAVE)?;
+    if g.guide.is_some_and(|guide| guide.marked(lane)) { return Err(BAD_SAVE); }
+    // For the older report only its effective tier matters. Victories
+    // are never forgotten, so the choice must still be possible.
+    let tier = asked.unwrap_or(own);
+    if focus == 0 || tier == 0 || tier > land::unlocked(zone, before)
+        || journeys::choose(focus, zone, tier, |mob| world::beaten(g, mob)) != Ok((focus, own)) { return Err(BAD_SAVE); }
+    Ok(())
+}
+
+// Work back from the last hop. A paid tax can make an inactive member
+// active, and victories can raise the guild's specialization by a rank.
+// Nothing else on the road can change the discount.
+fn departure(h: &Hop, to: u32, after: guild_log::Boon) -> Outcome<guild_log::Boon> {
+    let base = atlas::cost(if atlas::town(h.from) { to } else { h.from });
+    if h.spent == after.fare(base) { return Ok(after); }
+    if h.spent == base && guildworks::tax(after.price(base), after.tax) != 0 {
+        return Ok(after.only(true, &[]));
+    }
+    let mut earlier = after;
+    let travel = &mut earlier.bonus[guild_log::TRAVEL as usize];
+    if !h.events.is_empty() && matches!(travel.path, 20 | 30) {
+        travel.path -= 10;
+        if h.spent == earlier.fare(base) { return Ok(earlier); }
+    }
+    Err(BAD_SAVE)
+}
+
 pub fn validate(g: &Game) -> Outcome<()> {
     let t = &g.travels;
     if t.aim != 0 {
         let (tier, focus) = journeys::split(t.aim);
-        let (zone, before, own) = latest(g).ok_or(BAD_SAVE)?;
-        let lane = if zone == atlas::FOREST_EDGE { patrol::FOREST } else { patrol::WORLD };
-        if g.guide.is_some_and(|guide| guide.marked(lane)) { return Err(BAD_SAVE); }
-        // Victories are never forgotten, so the choice is still possible.
-        if focus == 0 || tier == 0 || tier > land::unlocked(zone, before)
-            || journeys::choose(focus, zone, tier, |mob| world::beaten(g, mob)) != Ok((focus, own)) { return Err(BAD_SAVE); }
+        validate_focus(g, newest(g), Some(tier), focus)?;
+    }
+    if t.older != 0 {
+        let prior = other(newest(g));
+        if !fighting(g, prior) || !journeys::tracks(t.older) { return Err(BAD_SAVE); }
+        validate_focus(g, prior, None, t.older)?;
     }
     let Some(first) = t.hops.first() else { return Ok(()) };
     let w = g.world.as_ref().ok_or(BAD_SAVE)?;
@@ -159,29 +220,32 @@ pub fn validate(g: &Game) -> Outcome<()> {
     let final_cap = outfit::rewarded_maximum(&last.stats, last.mask, &last.worn);
     if last.stats.vitality > 160 { return Err(BAD_SAVE); }
     let first_cap = outfit::expanded_health(last.stats.vitality, outfit::MAX_HEALTH);
-    let next = t.hops.iter().skip(1).map(|h| (h.from, h.start_hp)).chain([(last.from, last.start_hp)]);
-    for (i, ((h, &to), (from, health))) in t.hops.iter().zip(&way).zip(next).enumerate() {
-        let fare = last.boon.fare(atlas::cost(if atlas::town(h.from) { to } else { h.from }));
+    let (mut from, mut health, mut boon) = (last.from, last.start_hp, last.boon);
+    for (i, (h, &to)) in t.hops.iter().zip(&way).enumerate().rev() {
+        if i != 0 || h.spent != 0 { boon = departure(h, to, boon)?; }
         let wrong = |&(key, n): &(u32, u32)| n == 0 || n > field::MAX_STOCK || h.drops.iter().filter(|d| d.0 == key).count() != 1;
-        if from != to || !(h.spent == fare || (i == 0 && h.spent == 0)) || h.start_hp == 0
+        if from != to || h.start_hp == 0
             || h.start_hp > first_cap || (health < h.end_hp() && health < final_cap)
             || h.events.iter().any(|e| matches!(*e, Event::Combat(_, _, _, _, _, _, hp) if hp > first_cap))
             || (atlas::town(h.from) && !h.events.is_empty()) || h.drops.iter().any(wrong) || health > h.end_hp() { return Err(BAD_SAVE); }
-        world_store::course(&h.trip(to, last, world::progress(g, h.from)), true, custom, false)?;
+        let mut trip = h.trip(to, last, world::progress(g, h.from));
+        trip.boon = boon;
+        world_store::course(&trip, true, custom, false)?;
+        (from, health) = (h.from, h.start_hp);
     }
     Ok(())
 }
 
-fn completed(g: &Game, from: u32, receipt: &Receipt, now: u64) -> Outcome<Hop> {
+fn completed(before: &Game, g: &Game, receipt: &Receipt, now: u64) -> Outcome<Hop> {
     // The path between Millbrook and Forest Edge has a report only for those who have been farther.
     if let Receipt::Travel(spent) = *receipt {
         // A legacy receipt quotes the tax-inclusive debit. Reports keep
         // the underlying fare, just like PR9, including a free return.
-        let spent = if spent == 0 { 0 } else { g.guild.boon().fare(atlas::cost(atlas::FOREST_EDGE)) };
-        return Ok(Hop { from, spent, start_hp:g.view(now)?.hp, skill_xp:0, character_xp:0, events:Vec::new(), drops:Vec::new() });
+        let spent = if spent == 0 { 0 } else { before.guild.boon().fare(atlas::cost(atlas::FOREST_EDGE)) };
+        return Ok(Hop { from:world::zone(before), spent, start_hp:g.view(now)?.hp, skill_xp:0, character_xp:0, events:Vec::new(), drops:Vec::new() });
     }
     let t = g.world.as_ref().and_then(|w| w.trip.as_ref()).ok_or("INVALID_STATE")?;
-    Ok(Hop { from, spent:t.spent, start_hp:t.start_hp, skill_xp:t.skill_xp, character_xp:t.character_xp,
+    Ok(Hop { from:t.from, spent:t.spent, start_hp:t.start_hp, skill_xp:t.skill_xp, character_xp:t.character_xp,
         events:t.events.clone(), drops:t.drops.clone() })
 }
 
@@ -196,7 +260,6 @@ pub fn go(g: &Game, submitted: u32, destination: u32, now: u64) -> Outcome<(Game
     let mut hops = Vec::new();
     let mut refused = None;
     for &stop in &way {
-        let from = world::zone(&game);
         let (next, receipt) = match game.change(version, Action::Travel(stop), now) {
             Ok(done) => done,
             Err(code) if hops.is_empty() || matches!(code, "INVALID_STATE" | "INVALID_SAVE" | "CLOCK_RANGE" | crate::guild_log::FULL) => return Err(code),
@@ -207,7 +270,7 @@ pub fn go(g: &Game, submitted: u32, destination: u32, now: u64) -> Outcome<(Game
             refused = Some("CAMPAIGN_LIMIT");
             break;
         }
-        hops.push(completed(&next, from, &receipt, now)?);
+        hops.push(completed(&game, &next, &receipt, now)?);
         game = next;
         version = game.version;
         if world::zone(&game) != stop || game.hero.recovery != 0 { break; }
@@ -365,26 +428,43 @@ mod tests {
     #[test]
     fn each_hop_pays_the_guild_once() {
         let mut camp = crate::guild::tests::Camp::new("fares");
+        let (mut g, at) = paid_departure();
+        // Both hops refresh membership at departure. Use the hunter's
+        // clock for joining and cross the two-day activity boundary.
+        camp.now = at;
         camp.guild(10);
         camp.raise(1);
-        let (mut g, at) = paid_departure();
         g.guild = camp.game(2).guild;
+        let fare = g.guild.boon().fare(50);
+        assert!(fare < 50);
+        check_fares(&mut g, at, fare);
+        let expiry = at + 172_800_000;
+        g.guild.tie = Some(camp.guilds.tie(2, expiry));
+        g.hero.turn_at = expiry;
+        assert_eq!(g.guild.boon().fare(150), 150);
+        // A full treasury cannot take the tax or reactivate its payer.
+        check_fares(&mut g, expiry, 50);
+        camp.now = expiry;
+        camp.supply(|hall| hall.guilds[0].treasury = 0);
+        g.guild.tie = Some(camp.guilds.tie(2, expiry));
+        check_fares(&mut g, expiry, fare);
+        camp.close();
+    }
+
+    fn check_fares(g: &mut Game, at: u64, second: u32) {
         let boon = g.guild.boon();
-        let cost = boon.price(boon.fare(150)) + boon.price(boon.fare(50));
+        let cost = boon.price(boon.fare(150)) + boon.price(second);
         let before = g.guild.journal.entries.len();
-        let mut arrived = false;
         for seed in 0..120 {
             g.field.seed = seed;
-            let (next, _) = go(&g, g.version, 0, at).unwrap();
+            let (next, _) = go(g, g.version, 0, at).unwrap();
             if next.travels.hops.is_empty() || next.hero.recovery != 0 || world::zone(&next) != 0 { continue; }
             assert_eq!(g.hero.turns - next.hero.turns, cost as u64);
             assert_eq!(next.guild.journal.entries.len(), before + 2);
             reopened(&next, at);
-            arrived = true;
-            break;
+            return;
         }
-        camp.close();
-        assert!(arrived);
+        panic!("no arrival");
     }
 
     #[test]

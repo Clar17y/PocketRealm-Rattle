@@ -8,17 +8,25 @@ import re
 import sys
 from threading import Barrier
 
-from compare import canonical, request
+from compare import canonical, instance, request
 from controlled import controlled
 import event_restart as events
 import friend_restart as party
 from friend_restart import A, B, C, expect, require
 from gear_compare import encode
-from lifecycle import NOW, fixture, ok, preserved, refused_start, reject
+from lifecycle import NOW, fixture, frame, ok, preserved, refused_start, reject
 import season_restart as season
 from upgrade import resume
 from world_compare import prefix
 from world_restart import EXPLORE, TRAVEL, veteran
+
+
+def check_last_page(port, listing, pages):
+    # Refresh keeps the requested URL even when the list clamps its page.
+    refresh = f'href="{listing}{len(pages)}">Refresh</a>'
+    beyond = f'href="{listing}999">Refresh</a>'
+    require(pages[-1].count(refresh) == 1, "refresh last page")
+    require(pages[-1].replace(refresh, beyond) == ok(request(port, listing+"999")), "last page")
 
 
 def scout(app, counts, digest, remote, tracking):
@@ -66,7 +74,7 @@ def scout(app, counts, digest, remote, tracking):
                     if skill == "mining":
                         pages = [first] + [ok(request(port, listing+str(i))) for i in (2, 3)]
                         require([p.count('<article class="panel site find">') for p in pages] == [8, 8, 2], "mining pages")
-                        require(pages[-1] == ok(request(port, listing+"999")), "last mining page")
+                        check_last_page(port, listing, pages)
                         if not remote:
                             ids = [int(x) for p in pages for x in re.findall(r'name="node" value="(\d+)"', p)]
                             require(ids == [*range(19, 2, -1), 0], "each place once, newest first")
@@ -78,7 +86,7 @@ def scout(app, counts, digest, remote, tracking):
                     n = int(re.search(r"Discovered sites · (\d+)", first)[1])
                     require(n > 8, "more than one page")
                     pages = [first] + [ok(request(port, listing+str(i))) for i in range(2, (n+7)//8+1)]
-                    require(pages[-1] == ok(request(port, listing+"999")), "last page")
+                    check_last_page(port, listing, pages)
                     require(sum(p.count('<article class="panel site') for p in pages) == n, "all sites")
                     if remote:
                         require(all("Travel to Forest Edge" in p and "/play/room" not in p for p in pages), "only travel")
@@ -103,6 +111,27 @@ def scout(app, counts, digest, remote, tracking):
             save.write_bytes(raw.replace(header, broken))
             refused_start(*app, save, NOW, "INVALID_SAVE")
             counts["damaged"] += 1
+
+
+def interrupt_route(app, counts, before, after, form):
+    """Interrupt the single replacement before and after it becomes visible."""
+    with controlled(app[0]) as (command, hand):
+        hand.clock(NOW)
+        for wrote in (0, 1):
+            with fixture(before) as save:
+                with instance(command, app[1], save.parent, NOW) as (port, proc):
+                    with hand.replacing(proc, wrote):
+                        frame(port, TRAVEL, form, abandon=True)
+                require(save.read_bytes() == (after if wrote else before), "whole route or no route")
+                copies = list(save.parent.glob(".realm.save.tmp.*"))
+                require([p.read_bytes() for p in copies] == ([] if wrote else [after]), "exact pending route")
+                with resume(*app, save, NOW) as port:
+                    if not wrote:
+                        ok(request(port, TRAVEL, form))
+                    reject(port, save, TRAVEL, form, 409, "STALE_FORM")
+                    require(save.read_bytes() == after, "the exact route once")
+                counts["route_kills"] += 1
+                counts["stale"] += 1
 
 
 def ways(app, counts, digest):
@@ -131,6 +160,7 @@ def ways(app, counts, digest):
                 require("Travel log" in ok(request(port, "/travel-log")), "log")
                 counts["stale"] += 1
             digest.update(together)
+        interrupt_route(app, counts, raw, together, form)
         with fixture(raw) as save, resume(*app, save, NOW) as port:
             ok(request(port, TRAVEL, dict(rev=37, destination=1)))
             if turns == 50:
@@ -232,18 +262,18 @@ def interruption(app, counts, digest):
     require({p for p in after if folder.get(p) != after[p]} == {events.EVENTS, events.FINDER}, "only two files")
     pending = events.events_file(events.QUIET, (1, 2500 | (32 << 16), 1, NOW, folder[events.FINDER]))
     with controlled(app[0]) as (command, hand):
+        hand.clock(NOW)
         for wrote in (1, 2):
             with events.camp(folder) as save:
                 with party.server((command, app[1]), save, ("party",)) as live:
                     a = live.login(A, 3)
-                    hand.stop(wrote)
-                    try:
-                        a.request(EXPLORE, a.fields(3, tier=1, turns=2500, focus=32))
-                    except (OSError, HTTPException):
-                        live.proc.wait(timeout=10)
-                    else:
-                        raise AssertionError("missing kill")
-                hand.stop()
+                    with hand.replacing(live.proc, wrote):
+                        try:
+                            a.request(EXPLORE, a.fields(3, tier=1, turns=2500, focus=32))
+                        except (OSError, HTTPException):
+                            pass
+                        else:
+                            raise AssertionError("answer before interruption")
                 expected = folder if wrote == 1 else after
                 events.killed(save, expected | {events.EVENTS: pending}, False)
                 events.again(app, save, after)

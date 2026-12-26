@@ -53,7 +53,9 @@ class Journeys(unittest.TestCase):
             self.assertEqual(c[key], 2 * scouts, key)  # Estimate and submit.
         for key in ("season", "partial", "arrived", "party_travel"):
             self.assertEqual(c[key], 1, key)
-        self.assertEqual(c["stale"], 2 * scouts + c["partial"] + c["arrived"] + c["party_travel"] + c["members"] + c["kills"])
+        routes = c["partial"] + c["arrived"]
+        self.assertEqual(c["route_kills"], 2 * routes)
+        self.assertEqual(c["stale"], 2 * scouts + routes + c["party_travel"] + c["members"] + c["kills"] + c["route_kills"])
         self.assertEqual(c["place_pages"], 3 * scouts)
         self.assertGreaterEqual(c["pages"], 2 * 2 * scouts)
         self.assertEqual(c["gather"], 2)
