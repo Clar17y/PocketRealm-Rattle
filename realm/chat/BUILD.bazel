@@ -10,3 +10,9 @@ rattle_test(
     size = "small",
     crate = ":chat",
 )
+
+# Run both chat test targets from this package.
+test_suite(
+    name = "all_chat_test",
+    tests = [":chat_test", "//realm/chat/words:chatwords_test"],
+)

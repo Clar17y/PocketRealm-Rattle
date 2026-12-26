@@ -1,5 +1,6 @@
-from Prim.Native.Nat use ℕ, min, ◌+◌
+from Prim.Native.Nat use ℕ, min, ◌+◌, ◌-◌, ◌%◌
 from native.Bool use eqb, ltb
+from native.List use length
 from std.Bool use Bool, cond, true, false
 from std.List use List, [], ◌∷◌
 
@@ -114,3 +115,40 @@ concerns role event craft own =
 -- counts all that were passed, also those `said` before.
 abbrev pub mention : ℕ → Bool → Bool → ℕ
 mention looked said concerned = cond (ltb looked 200) (cond said 0 (cond concerned 1 0)) 2
+
+-- Occasions: 0 greeting, 1 idle talk, 2 and 3 answers, 4 farewell.
+
+-- A visit ends after two minutes without a look.
+abbrev pub stays : ℕ → ℕ → Bool
+stays seen now = cond (ltb now seen) false (ltb (now - seen) 120000)
+
+-- Ten seconds after the greeting or an answer comes idle talk, a minute after
+-- the visit began the farewell. The latest of these moments decides.
+abbrev pub occasion : ℕ → ℕ → ℕ → ℕ
+occasion stay said first =
+    cond (ltb said 10000)
+        (cond (ltb stay 60000) first (cond (ltb (stay - 60000) said) 4 first))
+        (cond (ltb stay 60000) 1 (cond (ltb (stay - 60000) (said - 10000)) 4 1))
+
+abbrev pub age : ℕ → ℕ → ℕ → ℕ
+age occasion stay said =
+    cond (eqb occasion 1) ((said - 10000) % 20000)
+        (cond (eqb occasion 4) (stay - 60000) said)
+
+-- A line is true once the player has heard it.
+abbrev pub left : List Bool → ℕ
+left [] = 0
+left (known ∷ rest) = cond known (left rest) (left rest + 1)
+
+-- The position of the unheard line with number `lot`, counted from zero.
+abbrev pub nth : List Bool → ℕ → ℕ → ℕ
+nth [] _ index = index
+nth (known ∷ rest) lot index =
+    cond known (nth rest lot (index + 1))
+        (cond (eqb lot 0) index (nth rest (lot - 1) (index + 1)))
+
+abbrev pub draw : List Bool → ℕ → ℕ
+draw heard lot =
+    cond (ltb 1000 (length heard)) 0
+        (cond (eqb (left heard) 0) (cond (eqb (length heard) 0) 0 (lot % length heard))
+            (nth heard (lot % left heard) 0))

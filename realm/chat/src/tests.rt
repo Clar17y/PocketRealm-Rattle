@@ -467,3 +467,51 @@ fn the_last_revision_and_moment() {
     assert_eq!(room.activity(fallen(0, 1), WORLD, 0, LAST), Err("REVISION_LIMIT"));
     assert_eq!(room, before);
 }
+
+#[test]
+fn a_visit_ends_after_two_minutes_without_a_look() {
+    assert!(stays(T, T) && stays(T, T + 119_999));
+    assert!(!stays(T, T + 120_000) && !stays(T, T - 1) && !stays(0, T) && !stays(u64::MAX, 0));
+}
+
+#[test]
+fn the_latest_moment_of_a_visit_decides() {
+    // Nothing is done: greeting, idle talk, farewell.
+    for (at, expected) in [(0, GREETING), (9_999, GREETING), (10_000, IDLE), (59_999, IDLE), (60_000, FAREWELL), (900_000, FAREWELL)] {
+        assert_eq!(occasion(at, at, GREETING), expected, "{}", at);
+    }
+    // An answer interrupts all of them and ends in idle talk.
+    for (done, at, expected) in [(5_000, 5_000, BUY), (5_000, 14_999, BUY), (5_000, 15_000, IDLE), (5_000, 60_000, FAREWELL),
+        // The farewell comes in the middle of an answer or at its end.
+        (55_000, 59_999, BUY), (55_000, 60_000, FAREWELL), (55_000, 64_999, FAREWELL), (55_000, 65_000, IDLE),
+        (50_000, 59_999, BUY), (50_000, 60_000, IDLE), (49_999, 60_000, FAREWELL),
+        (60_000, 60_000, BUY), (70_000, 79_999, BUY), (70_000, 80_000, IDLE), (70_000, 900_000, IDLE)] {
+        assert_eq!(occasion(at, at - done, BUY), expected, "{} {}", done, at);
+    }
+    assert_eq!((occasion(6_000, 1_000, SELL), occasion(u64::MAX, u64::MAX, SELL), occasion(u64::MAX, 0, SELL)), (SELL, FAREWELL, SELL));
+}
+
+#[test]
+fn a_line_keeps_its_place_for_its_moment() {
+    assert_eq!((age(GREETING, 9_999, 9_999), age(SELL, 70_000, 2), age(FAREWELL, 90_000, 80_000)), (9_999, 2, 30_000));
+    for (said, expected) in [(10_000, 0), (29_999, 19_999), (30_000, 0), (49_999, 19_999), (50_000, 0), (0, 0)] {
+        assert_eq!(age(IDLE, said, said), expected, "{}", said);
+    }
+}
+
+#[test]
+fn every_line_is_heard_once_before_any_returns() {
+    for size in 1..=10u32 {
+        for known in 0..(1u32 << size) {
+            let heard: Vec<bool> = (0..size).map(|i| known >> i & 1 == 1).collect();
+            let free: Vec<u32> = (0..size).filter(|&i| !heard[i as usize]).collect();
+            // Each line that is left has the same share of the numbers.
+            for lot in 0..2 * size {
+                let expected = if free.is_empty() { lot % size } else { free[lot as usize % free.len()] };
+                assert_eq!(draw(&heard, lot), expected);
+            }
+        }
+    }
+    assert_eq!((draw(&[], 7), draw(&[true, false], u32::MAX), draw(&[true, true], u32::MAX)), (0, 1, 1));
+    assert_eq!((draw(&[true; 1000], 1999), draw(&[false; 1001], 5)), (999, 0));
+}

@@ -1,0 +1,234 @@
+//! What one player hears from the townspeople. The game keeps it only as long
+//! as it runs.
+use crate::{PEOPLE, STRANGER, lines};
+use chat::{GREETING, IDLE};
+
+struct Visit {
+    person: usize,
+    since: u64,
+    seen: u64,
+    // The greeting or the latest answer, and when it was said.
+    first: u32,
+    said: u64,
+    // What stands on the page: the occasion, since when, and the line.
+    occasion: u32,
+    begun: u64,
+    line: &'static str,
+    // An achievement goes first while the visit is young.
+    remark: Option<String>,
+}
+
+pub struct Visitor {
+    visit: Option<Visit>,
+    // For each person and occasion, which lines the player has heard.
+    heard: Vec<Vec<bool>>,
+}
+
+impl Visitor {
+    pub fn new() -> Self { Self { visit:None, heard:vec![Vec::new(); PEOPLE.len() * 5] } }
+
+    /// The player is somewhere else.
+    pub fn leave(&mut self) { self.visit = None; }
+
+    // The player stands before this person. True when a visit begins with it.
+    fn arrive(&mut self, person: usize, first: u32, now: u64) -> bool {
+        if let Some(v) = &mut self.visit {
+            if v.person == person && chat::stays(v.seen, now) {
+                v.seen = now;
+                return false;
+            }
+        }
+        self.visit = Some(Visit { person, since:now, seen:now, first, said:now, occasion:first, begun:now, line:"", remark:None });
+        true
+    }
+
+    /// The player has done something that this person answers.
+    pub fn act(&mut self, person: usize, answer: u32, now: u64) {
+        if self.arrive(person, answer, now) { return; }
+        let Some(v) = &mut self.visit else { return };
+        // The same answer again keeps its line and only lasts longer.
+        if v.occasion == answer && chat::occasion(now - v.since, now - v.said, v.first) == answer { v.begun = now; }
+        v.first = answer;
+        v.said = now;
+    }
+
+    /// Whether the player was with this person when something happened at `at`
+    /// that has no answer yet.
+    pub fn awaits(&self, person: usize, at: u64, now: u64) -> bool {
+        self.visit.as_ref().is_some_and(|v| v.person == person && chat::stays(v.seen, now) && v.said < at && at <= now)
+    }
+
+    /// The answer to it, as if the player had looked at that moment.
+    pub fn witness(&mut self, answer: u32, at: u64) {
+        if let Some(v) = &mut self.visit { (v.first, v.said) = (answer, at); }
+    }
+
+    /// What this person says now. Any number as `lot` picks one of the lines
+    /// not heard yet. A visit that begins asks for a remark about an
+    /// achievement, which goes first for ten seconds.
+    pub fn look(&mut self, person: usize, now: u64, lot: u32, remark: impl FnOnce() -> Option<String>) -> &str {
+        let begins = self.arrive(person, GREETING, now);
+        let Some(v) = &mut self.visit else { return "" };
+        if begins { v.remark = remark(); }
+        let (stay, said) = (now - v.since, now - v.said);
+        let occasion = chat::occasion(stay, said, v.first);
+        let begun = now - chat::age(occasion, stay, said);
+        if v.line.is_empty() || (v.occasion, v.begun) != (occasion, begun) {
+            v.line = next(&mut self.heard, person, occasion, lot);
+            v.occasion = occasion;
+            v.begun = begun;
+        }
+        match &v.remark {
+            Some(text) if stay < 10_000 => text,
+            _ => v.line,
+        }
+    }
+}
+
+fn next(heard: &mut [Vec<bool>], person: usize, occasion: u32, lot: u32) -> &'static str {
+    let lines = lines(person, occasion);
+    let Some(known) = heard.get_mut(person * 5 + occasion as usize) else { return "" };
+    known.resize(lines.len(), false);
+    let at = chat::draw(known, lot) as usize;
+    let Some(line) = lines.get(at) else { return "" };
+    // Only when all were heard does one come again. Then all can.
+    if known[at] { known.fill(false); }
+    known[at] = true;
+    line
+}
+
+/// What the stranger says at the end of a journey, one time in twenty.
+pub fn stranger(lot: u32) -> Option<&'static str> {
+    let lines = lines(STRANGER, IDLE);
+    if lot % 20 == 0 { lines.get(lot as usize / 20 % lines.len()).copied() } else { None }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chat::{BUY, FAREWELL, SELL};
+
+    const T: u64 = 946_684_800_000;
+    const SMITH: usize = 1;
+    const BOARD: usize = 22;
+
+    // Which occasion a line belongs to.
+    fn occasion(person: usize, line: &str) -> u32 {
+        (0..5).find(|&o| lines(person, o).contains(&line)).unwrap_or(9)
+    }
+
+    fn hear(v: &mut Visitor, person: usize, at: u64) -> String { v.look(person, T + at, at as u32, || None).to_string() }
+
+    #[test]
+    fn a_visit_goes_from_greeting_to_farewell() {
+        let mut v = Visitor::new();
+        let greeting = hear(&mut v, SMITH, 0);
+        assert_eq!(occasion(SMITH, &greeting), GREETING);
+        assert_eq!((hear(&mut v, SMITH, 1), hear(&mut v, SMITH, 9_999)), (greeting.clone(), greeting.clone()));
+        let talk: Vec<String> = [10_000, 29_999, 30_000, 50_000].iter().map(|&at| hear(&mut v, SMITH, at)).collect();
+        assert!(talk.iter().all(|line| occasion(SMITH, line) == IDLE));
+        assert!(talk[0] == talk[1] && talk[1] != talk[2] && talk[2] != talk[3] && talk[3] != talk[0]);
+        let farewell = hear(&mut v, SMITH, 60_000);
+        assert_eq!((occasion(SMITH, &farewell), hear(&mut v, SMITH, 179_999)), (FAREWELL, farewell));
+        // After two minutes without a look a new visit begins with a new greeting.
+        let again = hear(&mut v, SMITH, 299_999);
+        assert!(occasion(SMITH, &again) == GREETING && again != greeting);
+        // So does somebody else, a way back, and a clock that was set back.
+        assert_eq!(occasion(BOARD, &hear(&mut v, BOARD, 310_000)), GREETING);
+        assert_eq!(occasion(SMITH, &hear(&mut v, SMITH, 311_000)), GREETING);
+        assert_eq!(occasion(SMITH, &hear(&mut v, SMITH, 325_000)), IDLE);
+        v.leave();
+        assert_eq!(occasion(SMITH, &hear(&mut v, SMITH, 326_000)), GREETING);
+        assert_eq!(occasion(SMITH, &hear(&mut v, SMITH, 100)), GREETING);
+    }
+
+    #[test]
+    fn an_answer_lasts_ten_seconds_from_the_last_deed() {
+        let mut v = Visitor::new();
+        hear(&mut v, SMITH, 0);
+        v.act(SMITH, BUY, T + 20_000);
+        let answer = hear(&mut v, SMITH, 20_000);
+        assert_eq!(occasion(SMITH, &answer), BUY);
+        // The original keeps the line while the same answer is still heard.
+        v.act(SMITH, BUY, T + 29_999);
+        assert_eq!((hear(&mut v, SMITH, 29_999), hear(&mut v, SMITH, 39_998)), (answer.clone(), answer.clone()));
+        assert_eq!(occasion(SMITH, &hear(&mut v, SMITH, 39_999)), IDLE);
+        v.act(SMITH, BUY, T + 41_000);
+        let second = hear(&mut v, SMITH, 41_000);
+        assert!(occasion(SMITH, &second) == BUY && second != answer);
+        // Another answer takes the place of the first.
+        hear(&mut v, BOARD, 42_000);
+        v.act(BOARD, BUY, T + 43_000);
+        assert_eq!(occasion(BOARD, &hear(&mut v, BOARD, 43_000)), BUY);
+        v.act(BOARD, SELL, T + 44_000);
+        assert_eq!(occasion(BOARD, &hear(&mut v, BOARD, 44_000)), SELL);
+        // The farewell cuts an answer short.
+        v.act(BOARD, SELL, T + 101_000);
+        assert_eq!(occasion(BOARD, &hear(&mut v, BOARD, 101_000)), SELL);
+        assert_eq!((occasion(BOARD, &hear(&mut v, BOARD, 102_000)), occasion(BOARD, &hear(&mut v, BOARD, 111_000))), (FAREWELL, IDLE));
+        // A deed long after the last look begins a visit with its answer.
+        v.act(SMITH, BUY, T + 900_000);
+        assert_eq!((occasion(SMITH, &hear(&mut v, SMITH, 900_000)), occasion(SMITH, &hear(&mut v, SMITH, 910_000))), (BUY, IDLE));
+    }
+
+    #[test]
+    fn a_result_is_answered_as_if_the_player_had_watched() {
+        const DEALER: usize = 27;
+        for wait in [0, 1, 9_999, 10_000, 29_999, 30_000, 39_999, 40_000, 49_999, 50_000, 118_999] {
+            let (mut there, mut later) = (Visitor::new(), Visitor::new());
+            assert!(!later.awaits(DEALER, T, T));
+            assert_eq!(hear(&mut there, DEALER, 0), hear(&mut later, DEALER, 0));
+            there.act(DEALER, SELL, T + 1_000);
+            assert!(!later.awaits(BOARD, T + 1_000, T + 1_000 + wait) && !later.awaits(DEALER, T + 1_000, T + 999));
+            assert!(later.awaits(DEALER, T + 1_000, T + 1_000 + wait));
+            later.witness(SELL, T + 1_000);
+            assert!(!later.awaits(DEALER, T + 1_000, T + 1_000 + wait));
+            let line = hear(&mut later, DEALER, 1_000 + wait);
+            assert_eq!(hear(&mut there, DEALER, 1_000 + wait), line, "{}", wait);
+            assert_eq!(occasion(DEALER, &line), if wait < 10_000 { SELL } else if wait < 59_000 { IDLE } else { FAREWELL });
+        }
+        // Whoever came too late or has not looked for two minutes sees no answer.
+        let mut v = Visitor::new();
+        hear(&mut v, DEALER, 0);
+        assert!(!v.awaits(DEALER, T, T + 1) && !v.awaits(DEALER, T + 1, T + 120_000));
+    }
+
+    #[test]
+    fn a_remark_goes_first_and_is_asked_for_once() {
+        let mut v = Visitor::new();
+        assert_eq!(v.look(SMITH, T, 0, || Some("Fine axe.".to_string())), "Fine axe.");
+        assert_eq!(v.look(SMITH, T + 9_999, 0, || panic!("asked again")), "Fine axe.");
+        assert_eq!(occasion(SMITH, v.look(SMITH, T + 10_000, 0, || panic!("asked again"))), IDLE);
+        v.leave();
+        assert_eq!(v.look(SMITH, T + 11_000, 0, || Some("Another.".to_string())), "Another.");
+        // An answer waits behind it.
+        v.act(SMITH, BUY, T + 12_000);
+        assert_eq!(v.look(SMITH, T + 12_000, 0, || None), "Another.");
+        assert_eq!(occasion(SMITH, v.look(SMITH, T + 21_000, 0, || None)), BUY);
+    }
+
+    #[test]
+    fn nobody_repeats_a_line_before_all_were_heard() {
+        for person in 0..PEOPLE.len() {
+            for occasion in 0..5 {
+                let all = lines(person, occasion);
+                let mut heard = vec![Vec::new(); PEOPLE.len() * 5];
+                for round in 0..3u32 {
+                    let mut said: Vec<&str> = (0..all.len() as u32).map(|i| next(&mut heard, person, occasion, 7 * i + round)).collect();
+                    said.sort();
+                    said.dedup();
+                    assert_eq!(said.len(), all.len());
+                }
+            }
+        }
+        assert_eq!(next(&mut [], SMITH, IDLE, 1), "");
+    }
+
+    #[test]
+    fn the_stranger_comes_one_time_in_twenty() {
+        let all = lines(STRANGER, IDLE);
+        let said: Vec<&str> = (0..20 * all.len() as u32).filter_map(stranger).collect();
+        assert_eq!(said, all);
+        assert!(stranger(u32::MAX).is_none() && stranger(u32::MAX - 15).is_some());
+    }
+}

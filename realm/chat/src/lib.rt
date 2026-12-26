@@ -718,3 +718,101 @@ pub fn crowd(online: &[bool], zones: &[u32], kind: u32, scope: u32) -> u32 {
     }
     count
 }
+
+// What a townsperson says to a player who stands there. The host keeps the
+// time: `stay` is how long the visit lasts, `said` how long ago the person
+// greeted or last answered.
+
+pub const GREETING: u32 = 0;
+pub const IDLE: u32 = 1;
+/// The two answers to something the player did.
+pub const BUY: u32 = 2;
+pub const SELL: u32 = 3;
+pub const FAREWELL: u32 = 4;
+
+/// Whether a player who last looked at `seen` is still there.
+#[total]
+pub fn stays(seen: u64, now: u64) -> bool
+    ensures exact { result ≡ specs.stays seen now }
+    ensures back { now < seen → result ≡ false }
+{
+    seen <= now && now - seen < 120_000
+}
+
+/// The occasion now. `first` is the greeting or the answer from `said` ago.
+#[total]
+pub fn occasion(stay: u64, said: u64, first: u32) -> u32
+    ensures exact { result ≡ specs.occasion stay said first }
+    ensures fresh { (stay < 60000) × (said < 10000) → result ≡ first }
+    ensures calm { (stay < 60000) × (10000 ≤ said) → result ≡ 1 }
+{
+    let latest = if said < 10_000 { said } else { said - 10_000 };
+    if stay >= 60_000 && stay - 60_000 < latest { return 4; }
+    if said < 10_000 { first } else { 1 }
+}
+
+/// How long the line of this occasion has stood there. Idle talk changes
+/// every 20 seconds.
+#[total]
+pub fn age(occasion: u32, stay: u64, said: u64) -> u64
+    ensures exact { result ≡ specs.age occasion stay said }
+    ensures turn { occasion ≡ 1 → result < 20000 }
+{
+    match occasion {
+        1 => said.saturating_sub(10_000) % 20_000,
+        4 => stay.saturating_sub(60_000),
+        _ => said,
+    }
+}
+
+#[total]
+fn size(heard: &[bool]) -> u32
+    requires bound { length heard.now ≤ 1000 }
+    ensures exact { result ≡ length heard.now }
+{
+    match heard {
+        [] => 0,
+        [_, rest @ ..] => size(rest) + 1,
+    }
+}
+
+/// How many lines the player has not heard.
+#[total]
+fn left(heard: &[bool]) -> u32
+    requires bound { length heard.now ≤ 1000 }
+    ensures exact { result ≡ specs.left heard.now }
+    ensures most { result ≤ length heard.now }
+{
+    match heard {
+        [] => 0,
+        [known, rest @ ..] => if *known { left(rest) } else { left(rest) + 1 },
+    }
+}
+
+#[total]
+fn nth(heard: &[bool], lot: u32, index: u32) -> u32
+    requires room { index + length heard.now ≤ 4294967295 }
+    ensures exact { result ≡ specs.nth heard.now lot index }
+{
+    match heard {
+        [] => index,
+        [known, rest @ ..] => {
+            if *known { nth(rest, lot, index + 1) }
+            else if lot == 0 { index }
+            else { nth(rest, lot - 1, index + 1) }
+        }
+    }
+}
+
+/// The next line by any number: one that was not heard, or any if all were.
+/// No list is longer than 1,000.
+#[total]
+pub fn draw(heard: &[bool], lot: u32) -> u32
+    ensures exact { result ≡ specs.draw heard.now lot }
+{
+    if heard.len() > 1000 { return 0; }
+    let left = left(heard);
+    if left > 0 { return nth(heard, lot % left, 0); }
+    let all = size(heard);
+    if all == 0 { 0 } else { lot % all }
+}

@@ -300,6 +300,8 @@ check_probe tutorial tutorial_replay
 check_campaign tutorial tutorial_restart
 check_probe seasons season_replay
 check_campaign seasons season_restart
+node realm/checks/people_data.mjs
 check_probe chat chat_replay
+check_campaign chat chat_restart
 python3 -B -m unittest discover -s measure -p test_mutations.py
 printf 'PASS real application, saves, service outcomes and battle replays\n'

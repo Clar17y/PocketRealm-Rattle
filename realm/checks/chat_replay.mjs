@@ -607,9 +607,11 @@ async function replay() {
   const requests = encode(inputs), expected = encode(outputs);
   const negativeControls = controls(inputs,outputs,expected);
   const hashes = {source_sha256,input_sha256:hash(requests),output_sha256:hash(expected)};
-  assert.equal(hashes.source_sha256,'829ec30ce129731702ef7f43a9946631d5a4dc4ed1791d429a3d3980df179a63');
-  assert.equal(hashes.input_sha256,'d652163811a724a8734a4620f92edad5a8343fd84f2d9ede3e6754dc073b8e98');
-  assert.equal(hashes.output_sha256,'8aa930ed8133d81196576e6b8bf757ceb5a243e02e756f0f6d5278aea038e112');
+  assert.deepEqual(hashes,{
+    source_sha256:'5bdf40e20fbe69054a89c2d0e6f538085d72012ed98a99f808bd4f59a570387a',
+    input_sha256:'913b4d451ff32216720043c6be9074d006d18c7cc1ebe54b619df1308804a720',
+    output_sha256:'12be7f0e897a3024439244eda1c89a0adee4e35102355e742a7a8f38ab631a32',
+  });
   if (positionals.length) {
     const result = spawnSync(positionals[0],[],{env:{},input:requests,timeout:90000,maxBuffer:expected.length + 65536});
     if (result.error) throw result.error;

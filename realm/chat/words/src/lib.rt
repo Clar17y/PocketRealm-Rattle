@@ -5,6 +5,11 @@
 
 use chat::Deed;
 
+mod lines;
+mod visitor;
+pub use lines::lines;
+pub use visitor::{Visitor, stranger};
+
 /// What ECMAScript's `trim` removes.
 fn space(c: char) -> bool {
     matches!(c, '\u{9}'..='\u{d}' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}'
@@ -65,8 +70,8 @@ pub fn activity(deed: &Deed, actor: &str, subject: &str, place: &str) -> String 
     })
 }
 
-/// A townsperson who reacts to activity. The original's key tells apart the
-/// pages on which one person stands.
+/// Somebody who speaks to a player. The original's key tells apart the pages
+/// on which one person stands. The role says to which activity they react.
 pub struct Person {
     pub key: &'static str,
     pub name: &'static str,
@@ -74,8 +79,9 @@ pub struct Person {
 }
 
 /// Those of the nine crafts in the game's order, first in Millbrook, then in
-/// Thornwall. After them the forges, the store, the guard and the quest board.
-pub const PEOPLE: [Person; 23] = [
+/// Thornwall. After them the forges, the store, the guard and the quest board,
+/// and then all who never react.
+pub const PEOPLE: [Person; 31] = [
     Person { key: "kessa-refining", name: "Kessa Ironweld", role: chat::SMITH },
     Person { key: "millbrook-herbalist", name: "Vesper Tain", role: chat::HERBALIST },
     Person { key: "millbrook-artisan-tanning", name: "Nella Sable", role: chat::ARTISAN },
@@ -99,11 +105,23 @@ pub const PEOPLE: [Person; 23] = [
     Person { key: "millbrook-general-store", name: "Bram Holloway", role: chat::STOREKEEPER },
     Person { key: "town-guard", name: "Captain Fen Darrow", role: chat::CAPTAIN },
     Person { key: "millbrook-quest-board", name: "Aldric Voss", role: chat::BOARD },
+    Person { key: "thornwall-guard", name: "Sergeant Hale", role: 0 },
+    Person { key: "rowan-mining", name: "Rowan Delk", role: 0 },
+    Person { key: "rowan-woodcutting", name: "Rowan Delk", role: 0 },
+    Person { key: "rowan-foraging", name: "Rowan Delk", role: 0 },
+    Person { key: "millbrook-casino", name: "Silas Vane", role: 0 },
+    Person { key: "millbrook-guild-recruiter", name: "Gavrik Stoneshoulder", role: 0 },
+    Person { key: "vex-collector", name: "Vex", role: 0 },
+    Person { key: "mysterious-stranger", name: "The Stranger", role: 0 },
 ];
 
-/// Where a player meets one of them.
+/// Who speaks at the end of a journey, now and then.
+pub const STRANGER: usize = 30;
+
+/// Where a player meets one of them. The kinds of gathering are mining,
+/// woodcutting and foraging.
 #[derive(Clone, Copy)]
-pub enum Place { Craft(u32), Forge, Pack, Map, Quests }
+pub enum Place { Craft(u32), Forge, Pack, Map, Quests, Gathering(u32), Casino, Guild, Trophies }
 
 /// Their number in the list above. Outside Thornwall the crafts belong to
 /// Millbrook's people, in the wilds as well.
@@ -113,9 +131,12 @@ pub fn keeper(place: Place, town: bool, thornwall: bool) -> Option<usize> {
         Place::Craft(_) => None,
         Place::Forge => Some(if thornwall { 19 } else { 18 }),
         Place::Pack => town.then_some(20),
-        // The guard of Thornwall never reacts.
-        Place::Map => (town && !thornwall).then_some(21),
+        Place::Map => town.then_some(if thornwall { 23 } else { 21 }),
         Place::Quests => Some(22),
+        Place::Gathering(kind) => (kind < 3).then_some(24 + kind as usize),
+        Place::Casino => town.then_some(27),
+        Place::Guild => Some(28),
+        Place::Trophies => Some(29),
     }
 }
 
@@ -218,12 +239,33 @@ mod tests {
         assert_eq!((who(Place::Craft(0), false, false), who(Place::Craft(9), true, true)), (Some("kessa-refining"), None));
         assert_eq!((who(Place::Forge, false, false), who(Place::Forge, true, true)), (Some("millbrook-blacksmith"), Some("thornwall-blacksmith")));
         assert_eq!((who(Place::Pack, true, true), who(Place::Pack, false, false)), (Some("millbrook-general-store"), None));
-        assert_eq!((who(Place::Map, true, false), who(Place::Map, true, true), who(Place::Map, false, false)), (Some("town-guard"), None, None));
+        assert_eq!((who(Place::Map, true, false), who(Place::Map, true, true), who(Place::Map, false, false)),
+            (Some("town-guard"), Some("thornwall-guard"), None));
         assert_eq!(who(Place::Quests, false, false), Some("millbrook-quest-board"));
+        assert_eq!((who(Place::Gathering(0), false, false), who(Place::Gathering(2), false, false), who(Place::Gathering(3), false, false)),
+            (Some("rowan-mining"), Some("rowan-foraging"), None));
+        assert_eq!((who(Place::Casino, true, true), who(Place::Casino, false, false)), (Some("millbrook-casino"), None));
+        assert_eq!((who(Place::Guild, true, false), who(Place::Trophies, false, false)), (Some("millbrook-guild-recruiter"), Some("vex-collector")));
         for (i, p) in PEOPLE.iter().enumerate() {
-            assert!(p.role != 0 && PEOPLE.iter().skip(i + 1).all(|q| q.key != p.key));
+            assert!((p.role != 0) == (i < 23) && PEOPLE.iter().skip(i + 1).all(|q| q.key != p.key));
         }
+        assert_eq!(PEOPLE[STRANGER].name, "The Stranger");
         assert_eq!(remark(chat::SMITH, &deed(chat::CRAFT, 5, 0), "Ann", "Axe"), "Legendary Axe, was it? Good. Means somebody was listening at the anvil.");
         assert_eq!(remark(chat::BOARD, &deed(chat::ACHIEVEMENT, 0, 0), "Ann", "First Blood"), "Ann earned First Blood? Good. I will update the ledger.");
+    }
+
+    #[test]
+    fn everybody_has_something_to_say() {
+        let counts = |person| (0..5).map(|occasion| lines(person, occasion).len()).collect::<Vec<_>>();
+        let total: usize = (0..PEOPLE.len()).flat_map(counts).sum();
+        assert_eq!((total, lines(PEOPLE.len(), 0).len(), lines(0, 5).len()), (992, 0, 0));
+        for person in 0..STRANGER {
+            let n = counts(person);
+            assert!(n[0] > 0 && n[1] > 2 && n[4] > 0, "{}", person);
+        }
+        // The guards, Rowan and the recruiter answer nothing, the stranger only passes by.
+        let answers: Vec<_> = (0..PEOPLE.len()).filter(|&person| counts(person)[2] + counts(person)[3] == 0).collect();
+        assert_eq!(answers, [21, 23, 24, 25, 26, 28, STRANGER]);
+        assert!(counts(STRANGER)[0] == 0 && counts(STRANGER)[1] > 0);
     }
 }

@@ -5,3 +5,12 @@ from native.List use length
 
 abbrev pub choose-size {𝓁} : given.choose-size-type {𝓁}
 choose-size loot _ _ _ = length loot.now
+
+abbrev pub size-size {𝓁} : given.size-size-type {𝓁}
+size-size heard = length heard.now
+
+abbrev pub left-size {𝓁} : given.left-size-type {𝓁}
+left-size heard = length heard.now
+
+abbrev pub nth-size {𝓁} : given.nth-size-type {𝓁}
+nth-size heard _ _ = length heard.now

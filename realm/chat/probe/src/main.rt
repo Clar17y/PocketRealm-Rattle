@@ -3,7 +3,7 @@
 #![dialect(Rust)]
 
 use chat::{Body, Deed, Message, Pins, Room};
-use chatwords::{Place, PEOPLE};
+use chatwords::{Place, PEOPLE, Visitor};
 use std::io::{self, BufRead, BufWriter, Write};
 
 /// One private game with the names that its sentences need.
@@ -15,6 +15,7 @@ struct World {
     names: Vec<String>,
     /// Person, member and activity.
     said: Vec<(usize, u32, u32)>,
+    visitor: Visitor,
 }
 
 fn number(raw: &str) -> Result<u32, &'static str> {
@@ -45,9 +46,11 @@ fn hex(value: &str) -> String {
     value.bytes().map(|b| format!("{:02x}", b)).collect()
 }
 
+fn person(key: &str) -> Option<usize> { PEOPLE.iter().position(|p| p.key == key) }
+
 impl World {
     fn new(players: u32, created: u64) -> Self {
-        Self { room:Room::new(players, created), pins:Pins::new(), players, created, names:Vec::new(), said:Vec::new() }
+        Self { room:Room::new(players, created), pins:Pins::new(), players, created, names:Vec::new(), said:Vec::new(), visitor:Visitor::new() }
     }
 
     fn name(&self, number: u32) -> &str {
@@ -68,7 +71,7 @@ impl World {
     }
 
     fn react(&mut self, key: &str, actor: u32, now: u64) -> String {
-        let Some(who) = PEOPLE.iter().position(|p| p.key == key) else { return String::from("OK\t0") };
+        let Some(who) = person(key) else { return String::from("OK\t0") };
         let said: Vec<u32> = self.said.iter().filter(|s| s.0 == who && s.1 == actor).map(|s| s.2).collect();
         let Some(id) = self.room.react(PEOPLE[who].role, actor, &said, now) else { return String::from("OK\t0") };
         self.said.push((who, actor, id));
@@ -111,17 +114,33 @@ fn plain(fields: &[&str]) -> Result<Option<String>, &'static str> {
             let deed = Deed { event:number(event)?, actor:1, subject:0, rarity:number(rarity)?, craft:0, place:place.is_some() as u32 };
             hex(&chatwords::activity(&deed, &text(actor)?, &text(subject)?, &place.unwrap_or_default()))
         }
-        ["KEEPER", place, town, thornwall] => {
+        ["KEEPER", place, kind, town, thornwall] => {
+            let kind = number(kind)?;
             let place = match *place {
+                "craft" => Place::Craft(kind),
+                "gathering" => Place::Gathering(kind),
                 "forge" => Place::Forge,
                 "pack" => Place::Pack,
                 "map" => Place::Map,
                 "quests" => Place::Quests,
-                craft => Place::Craft(number(craft)?),
+                "casino" => Place::Casino,
+                "trophies" => Place::Trophies,
+                "guild" => Place::Guild,
+                _ => return Err("INVALID_FORM"),
             };
             chatwords::keeper(place, *town == "1", *thornwall == "1").map_or("-", |i| PEOPLE[i].key).to_string()
         }
-        ["PERSON", key] => PEOPLE.iter().find(|p| p.key == *key).map_or(String::from("-"), |p| hex(p.name)),
+        ["PERSON", key] => person(key).map_or(String::from("-\t0"), |i| {
+            format!("{}\t{}", hex(PEOPLE[i].name), (PEOPLE[i].role != 0) as u32)
+        }),
+        ["LINES", key, occasion] => {
+            let lines = match person(key) {
+                Some(i) => chatwords::lines(i, number(occasion)?),
+                None => &[],
+            };
+            return Ok(Some(lines.iter().fold(String::from("OK"), |reply, line| reply + "\t" + &hex(line))));
+        }
+        ["STRANGER", lot] => chatwords::stranger(number(lot)?).map_or(String::from("-"), hex),
         ["APPEARED", boss, zone] => return Ok(Some(pair(chatwords::appeared(&text(boss)?, &text(zone)?)))),
         ["AWAKENED", boss, zone] => return Ok(Some(pair(chatwords::awakened(&text(boss)?, &text(zone)?)))),
         ["WIPED", boss, zone] => return Ok(Some(pair(chatwords::wiped(&text(boss)?, &text(zone)?)))),
@@ -176,6 +195,18 @@ fn command(world: &mut Option<World>, line: &str) -> Result<String, &'static str
         ["REACT", key, actor, now] => {
             let (actor, now) = (number(actor)?, time(now)?);
             Ok(world.react(key, actor, now))
+        }
+        ["LOOK", key, now, lot, remark] => {
+            let (who, remark) = (person(key).ok_or("INVALID_FORM")?, optional(remark)?);
+            Ok(format!("OK\t{}", hex(world.visitor.look(who, time(now)?, number(lot)?, || remark))))
+        }
+        ["ACT", key, answer, now] => {
+            world.visitor.act(person(key).ok_or("INVALID_FORM")?, number(answer)?, time(now)?);
+            Ok(String::from("OK"))
+        }
+        ["LEAVE"] => {
+            world.visitor.leave();
+            Ok(String::from("OK"))
         }
         ["DISSOLVE", guild, at] => {
             world.room.dissolve(number(guild)?, time(at)?)?;
