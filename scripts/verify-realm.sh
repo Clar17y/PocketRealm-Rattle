@@ -135,7 +135,10 @@ python3 -B realm/save/test_localsave.py --probe "$PWD/bazel-bin/realm/save/probe
 python3 -B realm/checks/controls.py
 python3 -B realm/checks/lifecycle.py "$bundle/pocketrealm" "$bundle/assets" > "$out/lifecycle.json"
 node realm/checks/training.mjs > "$out/fights.json"
-for report in lifecycle fights; do
+# This report hashes every page that a new character sees first, so it changes with their words.
+# The areas keep the one of their own release.
+python3 -B realm/checks/arrival_compare.py "$bundle/pocketrealm" "$bundle/assets" > "$out/arrival_compare.json"
+for report in lifecycle fights arrival_compare; do
     cmp "realm/results/$report.json" "$out/$report.json"
 done
 check_campaign() {
@@ -237,7 +240,7 @@ check_campaign gifts gift_restart
 check_probe mail mail_replay
 check_campaign mail mail_restart mail_stress
 check_probe siteplay siteplay_replay
-check_campaign siteplay arrival_compare siteplay_restart
+check_campaign siteplay siteplay_restart
 check_probe standings rank_replay
 check_campaign standings rank_restart
 check_probe casino casino_replay casino_goals_replay
