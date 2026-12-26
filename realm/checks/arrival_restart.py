@@ -74,7 +74,8 @@ class Page(HTMLParser):
             check("nested form", self.controls, None)
             check("method", a["method"].lower(), "post")
             self.controls = []
-            self.forms.append((a["action"], self.controls))
+            # The part behind # names the place where the answer opens. A browser does not send it.
+            self.forms.append((a["action"].partition("#")[0], self.controls))
             self.named[a.get("id")] = self.controls
         # A browser sends all fields in the order of the page. A form has to come before the
         # controls that only name it, because its hidden fields are checked first.

@@ -120,7 +120,7 @@ class Seat:
 
     def shown(self, page, action):
         """What a browser sends without a choice: the hidden fields of one form on a page."""
-        form = re.search(rf'<form method="post" action="[^"]*/play/{action}">.*?</form>', page, re.S)
+        form = re.search(rf'<form method="post" action="[^"]*/play/{action}(?:#\w+)?">.*?</form>', page, re.S)
         require(form, "form on the page")
         return dict(re.findall(r'<input type="hidden" name="(\w+)" value="([^"]*)">', form[0]))
 

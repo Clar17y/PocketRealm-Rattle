@@ -230,7 +230,7 @@ legend {padding:0; margin-bottom:10px; color:var(--muted)}
 .hunt-round p {margin-bottom:6px}
 .hunt-round p:last-child {margin:12px 0 16px 18px; color:var(--ink); font-variant-numeric:tabular-nums}
 .hunt-round .rotation-alert {color:#ffb598}
-.foes {display:grid; gap:8px; margin:14px 0}
+.foes {display:grid; gap:8px; margin:14px 0; scroll-margin-top:14px}
 .foe {display:flex; align-items:center; gap:10px; padding:8px 10px; background:var(--panel); border:1px solid var(--edge); border-radius:8px}
 .foe input {flex:none; width:1.2rem; height:1.2rem; margin:0; accent-color:var(--accent); cursor:pointer}
 .foe img {flex:none; width:36px; height:36px; object-fit:contain; image-rendering:pixelated}
@@ -600,9 +600,10 @@ main>.player form {margin-left:auto}
 .cargo form {align-items:end; gap:8px; max-width:100%}
 .cargo label {font-size:.82rem; min-width:0; flex:1 1 7.6rem; margin:0 0 5px}
 .cargo input[type=number] {margin:3px 0 0; font-size:1rem; width:8rem; max-width:100%; padding:10px}
-.batch>p {margin:0; border-top:1px solid var(--edge); padding:10px 0; text-align:right}
-.batch:not(:has(input:checked))>p button {display:none}
-.batch:not(:has(input:checked))>p::before {content:"Select items to move together"; font-size:.86rem; color:var(--muted)}
+.batch>:is(form,p) {margin:0; padding:10px 0; text-align:right}
+.batch>p {border-top:1px solid var(--edge)}
+.batch:not(:has(input:checked))>:is(form,p) button {display:none}
+.batch:not(:has(input:checked))>:is(form,p)::before {content:"Select items to move together"; font-size:.86rem; color:var(--muted)}
 .opponents {padding-left:2rem; margin:0 0 18px; font-variant-numeric:tabular-nums}
 .opponents b {color:var(--ink)}
 .discoveries {list-style:none; padding:0; margin-bottom:0}

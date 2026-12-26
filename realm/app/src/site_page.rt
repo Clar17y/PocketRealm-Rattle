@@ -129,8 +129,8 @@ pub fn fight(out: &mut String, g: &Game, now: u64) -> Outcome<()> {
         out.push_str(r#"</div><p><a class="primary" href="/rest">Recover at camp</a></p>"#);
     }
     if ready {
-        let _ = write!(out, r#"<form method="post" action="/play/site-round"><input type="hidden" name="rev" value="{}">
-<fieldset class="foes"><legend>Your target</legend>
+        let _ = write!(out, r#"<form method="post" action="/play/site-round#fight"><input type="hidden" name="rev" value="{}">
+<fieldset class="foes" id="fight"><legend>Your target</legend>
 <label class="foe"><input type="radio" name="target" value="0"{}><span>The weakest enemy</span></label>"#,
             g.version, if chosen == 0 { " checked" } else { "" });
         foes(out, Some(chosen));

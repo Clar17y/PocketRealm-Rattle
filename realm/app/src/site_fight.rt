@@ -362,7 +362,8 @@ mod tests {
             assert!(render(&g, path, NOW, None).unwrap().contains("/site-fight"));
         }
         let page = render(&g, "/site-fight", NOW, None).unwrap();
-        assert!(page.contains("Round 1") && page.contains("/play/site-round") && page.contains("/play/room"));
+        assert!(page.contains("Round 1") && page.contains("/play/site-round#fight\"") && page.contains("/play/room"));
+        assert_eq!(page.matches("id=\"fight\"").count(), 1);
         let same = act(&act(&g, Action::SiteRound(0), NOW), Action::SiteStart(true, 3), NOW);
         assert_eq!((current(&same, NOW).unwrap().room.rounds.len(), same.field.seed), (1, g.field.seed));
         assert!(!render(&same, "/site-fight", NOW, None).unwrap().contains("/play/room\""));
