@@ -8,6 +8,7 @@ from stat import S_ISREG
 import sys
 from time import perf_counter_ns
 
+from arrival_restart import unguided
 from attribute_bench import CHARACTER, NAMES, PLAY
 from compare import check, encode, instance, request
 from hunt_bench import timed
@@ -90,7 +91,7 @@ def verify_directory(response, names):
 
 def verify_page(response, plan, mode):
     """Return the exact page for a refresh, removing just the spend receipt."""
-    page = ok(response)
+    page = unguided(ok(response))
     path = "/c/" + plan.name
     paid = mode == "allocate"
     if paid:
@@ -177,7 +178,7 @@ def group(binary, assets, number, root, cycles, result):
                 refresh = verify_page(paid, plan, "allocate")
                 verify_files(target, plan.allocated)
                 replay, row["replay"] = timed(port, path + CHARACTER)
-                check("character replay", ok(replay) == refresh, True)
+                check("character replay", unguided(ok(replay)) == refresh, True)
                 verify_files()
                 for mode, response in zip(MODES, (created, sheet, paid, replay)):
                     check("positive request time", row[mode] > 0, True)

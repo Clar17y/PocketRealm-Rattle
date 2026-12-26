@@ -22,6 +22,7 @@ from time import monotonic, sleep, time
 import casino_restart as casino
 import friend_restart as party
 from arrival_restart import Page
+from build_restart import split_outer
 from compare import canonical
 from friend_restart import A, B, C, HEX, NAMES, expect, front, line, member, require, server, session
 from lifecycle import fixture
@@ -599,7 +600,7 @@ def settings(app):
             a.rev = 2
             a.page(reply, saved=True)
             raw = file.read_bytes()
-            require(raw.startswith(b"PR36 6 4 250 5 50 6 1 7 0 8 5 10 0 ") and shown(a) == chosen, "saved settings")
+            require(split_outer(raw, 36)[1].startswith(b"PR36 6 4 250 5 50 6 1 7 0 8 5 10 0 ") and shown(a) == chosen, "saved settings")
             with party.guard(save):
                 expect(a.request("/play/settings", a.fields(1, **DEFAULTS)), 409, "STALE_FORM")
             require(shown(b) == DEFAULTS, "personal settings")
@@ -609,7 +610,7 @@ def settings(app):
             reply = a.request("/play/settings", a.fields(2, **DEFAULTS))
             a.rev = 3
             a.page(reply, saved=True)
-            require(shown(a) == DEFAULTS and not file.read_bytes().startswith(b"PR36"), "no record for defaults")
+            require(shown(a) == DEFAULTS and not split_outer(file.read_bytes(), 36)[1].startswith(b"PR36 "), "no record for defaults")
             require(len(birth) == len(file.read_bytes()), "only the revision differs")
 
 

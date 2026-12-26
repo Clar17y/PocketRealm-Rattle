@@ -25,7 +25,7 @@ from unittest.mock import patch as replaced
 from boss_restart import RESUME, clock, root, start
 import friend_restart as party
 from friend_restart import A, B, C, NAMES, NOW, canonical, expect, fixture, frame, require, world
-from build_restart import player
+from build_restart import player, split_outer
 from casino_restart import tabled
 from event_restart import events_file
 from hunt_restart import patch
@@ -167,10 +167,13 @@ def entered(standing, mark, rating, score):
 
 
 def words(raw):
-    """The outer and inner words of a campaign, without its Arena record in front."""
-    outer, base = player(raw)
-    outer = outer.split()
-    return outer[5:] if outer[0] == b"PR31" else outer, base.split()
+    """Compare every record except the Arena. Keep the gear offsets fixed."""
+    newer, inner = split_outer(raw, 31)
+    outer, base = player(inner)
+    words = outer.split()
+    if words and words[0] == b"PR31":
+        words = words[5:]
+    return words + newer.split(), base.split()
 
 
 def differences(before, after, part):
@@ -182,8 +185,11 @@ def fought(before, after, a, b, table):
     """What a fight may change in both campaigns. Gold and experience stay, and so does everything of the defender's but wear."""
     for actor in (a, b):
         key = MEMBERS[actor-1]
-        mark, count, wins, streak = map(int, after[key].split()[1:5])
-        old = int(before[key].split()[2]) if before[key].startswith(b"PR31 ") else 0
+        current = split_outer(after[key], 31)[1].split()
+        previous = split_outer(before[key], 31)[1].split()
+        require(current[0] == b"PR31", "Arena record")
+        mark, count, wins, streak = map(int, current[1:5])
+        old = int(previous[2]) if previous[0] == b"PR31" else 0
         line = table[actor-1]
         require((mark, count, wins, streak) == (line[0], old + 1, line[2], line[6]), "record in the campaign")
         inner = differences(before[key], after[key], 1)

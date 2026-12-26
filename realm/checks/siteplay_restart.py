@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 
 from arrival_restart import Page, ROOT, sibling
+from build_restart import split_outer
 from compare import canonical, check, instance, request, server
 from event_restart import HOUR, header
 from gear_compare import encode as legacy
@@ -243,7 +244,7 @@ def several_rooms(binary, assets):
                 else:
                     wanted = "Site cleared", None
                 check(f"site {site} room {room}", (title, left), wanted)
-            record = player.file.read_bytes().split(b" PR")[0].split()
+            record = split_outer(player.file.read_bytes(), 35)[1].split(b" PR", 1)[0].split()
             check("new record", record[0] == b"PR35", any(order))
             if any(order):
                 # The record ends with the report: its time, short, enemies, complete, automatic rooms.
@@ -306,13 +307,14 @@ def damaged(binary, assets):
             enter(player, 9)
             for _ in range(2):
                 ok(player.post(ROUND, player.form(player.get("/site-fight"), ROUND, target=3)))
-        record, older = player.file.read_bytes().split(b" PR", 1)
+        newer, inner = split_outer(player.file.read_bytes(), 35)
+        record, older = inner.split(b" PR", 1)
         fields = record.decode().split(" ")
         names = layout(fields)
         check("every number has a name", len(names), len(fields))
 
         def write(words):
-            player.file.write_bytes(" ".join(words).encode() + b" PR" + older)
+            player.file.write_bytes(newer + " ".join(words).encode() + b" PR" + older)
 
         def refused(reason="INVALID_SAVE"):
             refused_start(binary, assets, player.file, LATER, reason)
@@ -525,12 +527,12 @@ def older(binary, assets):
             form = player.form(page, START, 3)
             page = Page(ok(player.post(START, form)))
             ok(player.post(ROUND, player.form(page, ROUND)))
-        middle = save.read_bytes()
+        newer, middle = split_outer(save.read_bytes(), 35)
         check("record", middle.startswith(b"PR35 0 0 "), True)
         for old, new in ((b" 0 0 1 ", b" 0 0 2 "), (b"PR35 0 0", b"PR35 1 0"), (b"PR35 ", b"PR35 PR35 ")):
             with TemporaryDirectory() as directory:
                 copy = Path(directory).resolve() / "realm.save"
-                copy.write_bytes(middle.replace(old, new, 1))
+                copy.write_bytes(newer + middle.replace(old, new, 1))
                 refused_start(binary, assets, copy, NOW, "INVALID_SAVE")
         with player.serve():
             for _ in range(200):
@@ -541,7 +543,7 @@ def older(binary, assets):
             report = player.get("/room-log").html
             check("second room", "<h1>Site cleared</h1>" in report and "Room 2 of 2" in report, True)
             check("site gone", 'id="site-3"' in player.get("/sites").html, False)
-        words = save.read_bytes().split()
+        words = split_outer(save.read_bytes(), 35)[1].split()
         check("still the older part", b"PR6" in words and words[0] == b"PR35", True)
         with player.serve():
             check("report", player.get("/room-log").html, report)

@@ -26,7 +26,7 @@ TRAIN = "/play/train"
 RECOVER = "/play/recover"
 FORM = "application/x-www-form-urlencoded"
 CSP = ("default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
-       "font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+       "font-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 
 
 @contextmanager

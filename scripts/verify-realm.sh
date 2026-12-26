@@ -79,6 +79,7 @@ tests=(
     //realm/connections:connections_test
     //realm/siteplay:siteplay_test
     //realm/wiki:wiki_test
+    //realm/tutorial:tutorial_test
 )
 probes=(
     //realm/save/probe:probe
@@ -135,6 +136,7 @@ probes=(
     //realm/worldevents/probe:probe
     //realm/siteplay/probe:probe
     //realm/wiki/probe:probe
+    //realm/tutorial/probe:probe
 )
 "${bazel_cmd[@]}" test --test_output=errors "${tests[@]}"
 "${bazel_cmd[@]}" build --remote_download_regex='.*[.]verdict([.]axioms)?$' "${probes[@]}"
@@ -148,10 +150,7 @@ python3 -B realm/save/test_localsave.py --probe "$PWD/bazel-bin/realm/save/probe
 python3 -B realm/checks/controls.py
 python3 -B realm/checks/lifecycle.py "$bundle/pocketrealm" "$bundle/assets" > "$out/lifecycle.json"
 node realm/checks/training.mjs > "$out/fights.json"
-# This report hashes every page that a new character sees first, so it changes with their words.
-# The areas keep the one of their own release.
-python3 -B realm/checks/arrival_compare.py "$bundle/pocketrealm" "$bundle/assets" > "$out/arrival_compare.json"
-for report in lifecycle fights arrival_compare; do
+for report in lifecycle fights; do
     cmp "realm/results/$report.json" "$out/$report.json"
 done
 check_campaign() {
@@ -290,7 +289,9 @@ node realm/checks/raid_art.mjs
 compare_probe raids raidfight raidfight_replay
 check_campaign raids raid_restart raid_campaign
 check_probe wiki wiki_replay
-# Every page has a link to the wiki now, and cards have descriptions, so the wiki records the earlier path again.
+# The wiki records the first character path with the guide and the shared page header.
 check_campaign wiki arrival_compare wiki_read lore_read
+check_probe tutorial tutorial_replay
+check_campaign tutorial tutorial_restart
 python3 -B -m unittest discover -s measure -p test_mutations.py
 printf 'PASS real application, saves, service outcomes and battle replays\n'

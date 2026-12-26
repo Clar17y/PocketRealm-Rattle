@@ -16,7 +16,7 @@ from unittest.mock import patch as replaced
 
 import friend_restart as party
 import rotations_restart as rotations
-from build_restart import player
+from build_restart import player, split_outer
 from compare import canonical, instance, request
 from friend_restart import A, B, C, NAMES, PARTY, expect, fixture, require
 from hunt_restart import patch
@@ -72,10 +72,11 @@ KEYS = ("exchanges", "exchanged", "placed", "wagered", "paid", "peak", "round", 
 
 
 def record(raw):
-    """The casino part of a save as a dict, and everything after it."""
-    if not raw.startswith(b"PR32 "):
+    """The casino part of a save as a dict, and the save without it."""
+    newer, inner = split_outer(raw, 32)
+    if not inner.startswith(b"PR32 "):
         return dict.fromkeys(KEYS, 0) | dict(bets=[], past=[], results=None), raw
-    words = raw.split(b" ")
+    words = inner.split(b" ")
     x = iter(words[1:])
     r = {key: int(next(x)) for key in KEYS}
     r["word"] -= WIDE
@@ -83,14 +84,15 @@ def record(raw):
     r["past"] = [tuple(int(next(x)) for _ in range(4)) for _ in range(int(next(x)))]
     count = int(next(x))
     r["results"] = [int(next(x)) for _ in range(count-1)] if count else None
-    return r, b" ".join(x)
+    return r, newer + b" ".join(x)
 
 
 def recorded(r, rest):
     x = [r[key] + WIDE*(key == "word") for key in KEYS] + [len(r["bets"])] + [n for bet in r["bets"] for n in bet]
     x += [len(r["past"])] + [n for row in r["past"] for n in row]
     x += [0] if r["results"] is None else [len(r["results"])+1, *r["results"]]
-    return b"PR32 " + " ".join(map(str, x)).encode() + b" " + rest
+    newer, rest = split_outer(rest, 32)
+    return newer + b"PR32 " + " ".join(map(str, x)).encode() + b" " + rest
 
 
 def goals(raw):

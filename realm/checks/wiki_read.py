@@ -70,7 +70,7 @@ def follow(port, home, cookie=None):
             waiting.extend(inside)
             others |= found - inside
     require(set(pages) == set(PAGES), "a link to every page")
-    require(others == {"/", home, "/style.css", "/sword.webp"}, "the other addresses")
+    require(others == {"/", home, "/style.css", "/sword.webp", "/manifest.json"}, "the other addresses")
     for path in others:
         require(frame(port, path)[0] in (200, 303), "an address that works")
     return pages

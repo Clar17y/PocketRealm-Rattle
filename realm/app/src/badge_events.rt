@@ -28,6 +28,7 @@ const GOLD: usize = 24;
 const BETS: usize = 25;
 const WAGERED: usize = 26;
 const EXCHANGED: usize = 27;
+const GRADUATE: usize = 28;
 const FAMILY: usize = 36;
 pub const STORED: [usize; 7] = [CRAFTS, RARES, EPICS, UPGRADES, GATHERS, TURNS, DEATHS];
 
@@ -158,6 +159,7 @@ pub fn project(g: &Game, c: &Counters) -> badges::Values {
     v[BETS] = g.casino.placed as u64;
     v[WAGERED] = g.casino.wagered;
     v[EXCHANGED] = g.casino.exchanged;
+    v[GRADUATE] = (crate::guide_store::step(g) == Some(arrival::FINISHED)) as u64;
     v[ZONES] = world::position(g).known.count_ones() as u64;
     for zone in 0..atlas::ZONE_COUNT {
         let full = atlas::turns_to_explore(zone);
@@ -406,6 +408,8 @@ pub fn record(c: &mut Counters, before: &Game, after: &Game, receipt: &Receipt) 
         Receipt::Arena(Some(s)) if s.credited && s.won => bit(ARENA_WINS) | bit(ARENA_STREAK),
         Receipt::Exchanged(_) => casino_checks(casino::EXCHANGE, 0),
         Receipt::Bet(_) => casino_checks(casino::BET, 0),
+        // Nothing else ever checks this goal. Skipping the guide does not.
+        Receipt::Tutorial(arrival::FINISHED) => bit(GRADUATE),
         _ => return Ok(0),
     };
     // Gathering and crafting test xpGrant.newLevel (always positive),

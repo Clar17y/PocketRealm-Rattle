@@ -12,11 +12,11 @@ There are playable features in **26 of the 27 areas** in the [original screen sw
 
 | Original area | What the local player can do | Evidence |
 |---|---|---|
-| `home` | Choose a named character, inspect resources and continue a saved game. | [Creation and recovery](arrival/results/REPORT.md) |
+| `home` | Choose a named character, follow a guide from the first weapon to the first crafted item, read what is new, inspect resources and continue a saved game. | [Creation and recovery](arrival/results/REPORT.md) · [First steps](tutorial/results/REPORT.md) |
 | `explore` | Unlock paths, uncover deposits and caches, survive ambushes and enter sites. | [Exploration](trail/results/REPORT.md) · [Ambushes](ambushes/results/REPORT.md) · [Rooms](vault/results/REPORT.md) |
 | `inventory` | Move goods to storage, claim rewards, sell supplies and use health potions. | [Storage](pack/results/REPORT.md) |
 | `equipment` | Browse 162 gear templates, equip available items, repair them and see their effects. | [Gear](outfit/results/REPORT.md) · [Crafted pieces](smith/results/REPORT.md) · [Starter weapons](styles/results/REPORT.md) · [Family rewards](gifts/results/REPORT.md) · [Shields and boss stones](vex/results/REPORT.md) |
-| `skills` | Train combat, gathering and production skills, see XP and spend character points from levels and achievements. | [Combat skills](styles/results/REPORT.md) · [Attributes](attributes/results/REPORT.md) · [Earned points](rewards/results/REPORT.md) |
+| `skills` | Train combat, gathering and production skills, see XP, the next level and the current XP rate, and spend character points from levels and achievements. | [Rates](tutorial/results/REPORT.md) · [Combat skills](styles/results/REPORT.md) · [Attributes](attributes/results/REPORT.md) · [Earned points](rewards/results/REPORT.md) |
 | `zones` | Discover and travel between two towns and nine wilderness regions. | [Map and travel](atlas/results/REPORT.md) |
 | `bestiary` | Track kills by creature and variant, and read what your victories revealed about the two world bosses. | [Hunts](wilds/results/REPORT.md) · [Boss pages](vex/results/REPORT.md) |
 | `crafting` | Make supplies or individual gear in nine trades. All 196 recipes have production rules. Some need unavailable materials. | [137 gear recipes](smith/results/REPORT.md) · [59 stackable outputs](artisan/results/REPORT.md) · [First workshop](workshop/results/REPORT.md) |
@@ -34,7 +34,7 @@ There are playable features in **26 of the 27 areas** in the [original screen sw
 | `gathering` | Harvest deposits, earn skill XP and bring resources back to town. | [Gathering](field/results/REPORT.md) · [Travel](atlas/results/REPORT.md) |
 | `combat` | Use a saved rotation in hunts, ambushes and site rooms, share XP and replay rounds. Fight a room at once or one round at a time and pick your target. | [Hunt outcomes](tactics/results/REPORT.md) · [Journeys](ambushes/results/REPORT.md) · [Sites](vault/results/REPORT.md) · [Rooms by hand](siteplay/results/REPORT.md) |
 | `rest` | Spend turns to restore HP, stamina and mana or recover after a defeat. | [Rest and recovery](results/REPORT.md) |
-| `templates` | Save, edit, switch and preview conditional actions. Use the active template on hunts, exploration, travel, site rooms and in the Arena. | [Template editor](rotations/results/REPORT.md) · [Ambush behavior](ambushes/results/REPORT.md) |
+| `templates` | Save, edit, switch and preview conditional actions, and see how long a rotation lasts. Use the active template on hunts, exploration, travel, site rooms and in the Arena. | [Template editor](rotations/results/REPORT.md) · [Ambush behavior](ambushes/results/REPORT.md) |
 | `talentTree` | Buy from 68 talents across four trees and reset the allocation for 50,000 turns. | [Talents](talents/results/REPORT.md) |
 | `settings` | Sign in to a private game with a name and password, end other sessions, recover access through the host and choose when the game asks for confirmation. Six of the twenty original settings have an effect. | [Accounts and settings](accounts/results/REPORT.md) |
 | `training` | Practise against three enemies, pick alternating actions and replay the last simulation. | [Training](results/REPORT.md) |

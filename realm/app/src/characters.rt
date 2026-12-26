@@ -98,7 +98,7 @@ pub fn scoped(html: String, name: Option<&str>) -> String {
         if let Some((before, path)) = tag.split_once("href=\"/") {
             out.push_str(before);
             out.push_str("href=\"");
-            let shared = ["characters\"", "style.css\"", "sword.webp\"", "wiki\"", "wiki/"];
+            let shared = ["characters\"", "style.css\"", "sword.webp\"", "wiki\"", "wiki/", "manifest.json\""];
             if shared.iter().any(|own| path.starts_with(own)) {
                 out.push('/');
             } else { out.push_str(&prefix); }

@@ -47,6 +47,9 @@ mod settings;
 mod shared_files;
 mod sign_in;
 mod origin;
+mod guide_page;
+mod guide_store;
+mod news;
 mod study;
 mod trades;
 mod vex_page;
@@ -92,7 +95,7 @@ mod state;
 mod wiki_page;
 
 use casino_store::{Hall, Table, Watch};
-use localhttp::{Client, Clients, PartyRequest, reply};
+use localhttp::{Client, Clients, PartyRequest, reply, reply_hints};
 use localsave::Store;
 use state::{Action, Game, Outcome};
 use std::env;
@@ -215,7 +218,7 @@ impl Server {
         // across zones. Never publish a file the restart reader will refuse.
         if next.world.is_some() || next.practice.is_some() || next.stats != attributes::starter()
             || next.talents != talents::EMPTY || game.talents != talents::EMPTY || !next.templates.items.is_empty()
-            || next.rack.first_craft != 0 || next.forge.changed != 0 || next.quests.is_some() || next.badges.is_some() || next.sites.is_some() || next.casino.changes() != 0 || next.settings.changes() != 0 || bytes.starts_with(b"PR18 ") {
+            || next.rack.first_craft != 0 || next.forge.changed != 0 || next.quests.is_some() || next.badges.is_some() || next.guide.is_some() || next.sites.is_some() || next.casino.changes() != 0 || next.settings.changes() != 0 || bytes.starts_with(b"PR18 ") {
             Game::decode(&bytes, time).map_err(|_| "INVALID_STATE")?;
         }
         let unchanged = matches!(receipt, state::Receipt::Repaired(_, 0, _));
@@ -225,23 +228,32 @@ impl Server {
             let fresh = opened.clone().map(Hall::new);
             casino_page::render(&next, fresh.as_ref().unwrap_or(hall), time, casino_page::View::Reply(game, &receipt))?
         } else { page::render(&next, target, time, Some(receipt))? };
-        let page = characters::scoped(honors::notify(game, &next, quest_page::notify(game, &next, view)), name);
+        // Only a page that was opened shows hints, the answer to a form does not.
+        let page = Self::finish(honors::notify(game, &next, quest_page::notify(game, &next, view)), &next, target, time, u32::MAX);
         Ok(Plan { next, bytes, page, unchanged, scouted, opened })
     }
 
+    /// Adds the guide, and the hints that this browser has not confirmed.
+    fn finish(html: String, game: &Game, path: &str, time: u64, hints: u32) -> String {
+        let html = guide_page::frame(html, guide_page::bar(game), path, None);
+        let html = guide_page::hints(html, game, path, time, hints);
+        characters::scoped(html, game.origin.as_ref().map(|o| o.name.as_str()))
+    }
+
     fn game_path(path: &str) -> bool {
-        badge_page::path(path) || smithy::path(path) || vex_page::path(path) || page::recipe_path(path) || page::template_path(path) || page::talent_tree(path).is_some() || matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/sites" | "/site-fight" | "/room-log" | "/equipment" | "/storage" | "/map" | "/travel-log" | "/character" | "/catalog" | "/weapons" | "/quests" | "/quest-shop" | "/events" | "/casino" | "/settings" | boss_guide::PATH)
+        badge_page::path(path) || smithy::path(path) || vex_page::path(path) || page::recipe_path(path) || page::template_path(path) || page::talent_tree(path).is_some() || matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/sites" | "/site-fight" | "/room-log" | "/equipment" | "/storage" | "/map" | "/travel-log" | "/character" | "/catalog" | "/weapons" | "/quests" | "/quest-shop" | "/events" | "/casino" | "/settings" | news::PATH | boss_guide::PATH)
     }
 
     fn play(game: &mut Game, save: &Store, prior: Option<(&str, &[u8])>,
-        path: &str, form: Option<&str>, time: u64, watch: &mut Watch) -> Outcome<String> {
+        path: &str, form: Option<&str>, time: u64, watch: &mut Watch, hints: &mut u32) -> Outcome<String> {
         let seen = watch.look(prior.map_or("", |p| p.0), game.casino.begun, time);
-        let Some(fields) = form else { return Self::read(game, path, time, seen) };
+        let Some(fields) = form else { return Self::read(game, path, time, seen, *hints) };
+        guide_page::begin(game, hints);
         if game.origin.is_some() != prior.is_some() { return Err("INVALID_STATE"); }
         Self::plan(game, path, fields, time, &Hall::alone(game, seen), None)?.keep(game, save, prior)
     }
 
-    fn read(saved: &Game, path: &str, time: u64, seen: u64) -> Outcome<String> {
+    fn read(saved: &Game, path: &str, time: u64, seen: u64, hints: u32) -> Outcome<String> {
         // Reading writes nothing, so show a casino payment that is due but not saved.
         let paid = casino_log::settled(saved, time);
         let game = paid.as_ref().map_or(saved, |(g, _)| g);
@@ -253,7 +265,7 @@ impl Server {
             boss_guide::PATH => boss_guide::render(game, [0; 2]),
             _ => page::render(game, path, time, None)?,
         };
-        Ok(characters::scoped(html, game.origin.as_ref().map(|o| o.name.as_str())))
+        Ok(Self::finish(html, game, path, time, hints))
     }
 
     fn status(code: &str) -> u16 {
@@ -308,10 +320,9 @@ impl Server {
 
     fn asset(assets: &str, path: &str, stream: &mut Client) {
         // Match the complete local path before touching the filesystem.
-        let media = match path {
-            "/style.css" => "text/css; charset=utf-8",
-            _ if art::allowed(path) => "image/webp",
-            _ => { let _ = reply(stream, 404, TEXT, b"Not found"); return; }
+        let Some(media) = art::media(path) else {
+            let _ = reply(stream, 404, TEXT, b"Not found");
+            return;
         };
         match fs::read(format!("{}{}", assets, path)) {
             Ok(bytes) => { let _ = reply(stream, 200, media, &bytes); }
@@ -356,6 +367,7 @@ impl Server {
         };
         let time = state::now(self.clock)?;
         let api_read = !req.post && path.starts_with("/api/");
+        let mut hints = req.hints;
         let result = if !req.post && path.starts_with("/play/") {
             Err("NOT_A_PAGE")
         } else if name.is_none() && path == "/characters" && !req.post {
@@ -364,16 +376,20 @@ impl Server {
             characters::create(&self.save, &req.body, time)
         } else if req.post || api_read || Self::game_path(path) {
             let form = if req.post { Some(req.body.as_str()) } else { None };
-            if let Some(player) = name {
-                characters::open(&self.save, player, time).and_then(|(mut g, bytes)| {
-                    Self::play(&mut g, &self.save, Some((player, &bytes)), path, form, time, &mut self.watch)
-                })
-            } else { Self::play(game, &self.save, None, path, form, time, &mut self.watch) }
+            match guide_page::confirm(name, path, form, &mut hints) {
+                Ok((path, form)) => if let Some(player) = name {
+                    characters::open(&self.save, player, time).and_then(|(mut g, bytes)| {
+                        Self::play(&mut g, &self.save, Some((player, &bytes)), path, form, time, &mut self.watch, &mut hints)
+                    })
+                } else { Self::play(game, &self.save, None, path, form, time, &mut self.watch, &mut hints) },
+                Err(code) => Err(code),
+            }
         } else {
             Self::asset(&self.assets, &req.target, stream);
             return Ok(());
         };
         match result {
+            Ok(body) if hints != req.hints => { let _ = reply_hints(stream, body.as_bytes(), hints); }
             Ok(body) => { let _ = reply(stream, 200, if api_read { JSON } else { HTML }, body.as_bytes()); }
             Err(code) => {
                 let status = Self::status(code);

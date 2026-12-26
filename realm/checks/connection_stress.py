@@ -39,7 +39,7 @@ from friend_restart import NOW, require
 from boss_restart import RESUME, clock, playing
 from boss_saves import BOSS_FILE, FIRST_WAIT, MINUTE, Original, deadline, decode, fought, remembered
 from boss_stress import FIGHTERS, WATCHER, again, dying, hardy, replay, storm
-from compare import canonical, instance, server as solo
+from compare import BROWSER, canonical, instance, server as solo
 from journey_bench import checked_binary
 from lifecycle import FORM, RECOVER, fixture
 from mail_restart import verify
@@ -230,7 +230,7 @@ def questions(port, app):
     get = lambda path, *headers: head(port, "GET", path, *headers)
     for path in ("/", "/rest", "/characters", "/settings", "/api/v1/hp", "/api/v1/turns", "/style.css", picture(app),
                  "/nothing", "/nothing.webp", "/api/v1/nothing", "/play/rest", "/%2e%2e/realm.save"):
-        yield get(path)
+        yield get(path, *(f"{k}: {v}" for k, v in BROWSER.items()))
     yield get("/", f"Origin: http://127.0.0.1:{port}", "Cookie: anything", "Authorization: x", "Content-Length: 0")
     for method in ("PUT", "HEAD", "OPTIONS", "get", "G T", ""):
         yield head(port, method, "/")

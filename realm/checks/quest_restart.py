@@ -300,6 +300,13 @@ def inspect_board(response, name, rev, board, award=None):
     return page.html
 
 
+def menu(port, prefix, board):
+    """The menu counts the completed quests that wait, like the original's."""
+    count = sum(bool(r["completed"]) and not r["claimed"] for r in board["rows"]) if board else 0
+    home = ok(request(port, prefix+"/"))
+    check("menu count", re.findall(r">Quest board( \(\d+\))?</a>", home), [f" ({count})" if count else ""])
+
+
 def replay(binary, assets, save, steps, name=""):
     target = named.sibling(save, name) if name else save
     prefix = scope(name)
@@ -317,6 +324,7 @@ def replay(binary, assets, save, steps, name=""):
                     error(request(port, *retry), 409, "STALE_FORM")
                 get = prefix + "/quests"
                 first = inspect_board(request(port, get), name, step.rev, e["before"])
+                menu(port, prefix, e["before"])
                 for path, form, status, code in step.denials:
                     error(request(port, path, form), status, code)
                 if name and e["op"] in VERBS:
@@ -341,6 +349,7 @@ def replay(binary, assets, save, steps, name=""):
                 compare_bytes(target.read_bytes(), step.raw)
             with named.untouched(save):
                 board = inspect_board(request(port, get), name, step.rev+1, e["board"])
+                menu(port, prefix, e["board"])
             announced(ok(reply), board, prefix, moved(e["before"], e["board"]))
             retry = step.post
     last = steps[-1]

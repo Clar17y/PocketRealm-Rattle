@@ -36,6 +36,7 @@ pub fn read_request<R: Read>(
         host: None,
         origin: None,
         cookie: None,
+        hints: 0,
         content_type: None,
         content_length: None,
         has_content_encoding: false,
@@ -74,7 +75,7 @@ pub fn read_request<R: Read>(
             return Err(400);
         }
         return Ok(PartyRequest {
-            request: Request { post, target, body: String::new() },
+            request: Request { post, target, body: String::new(), hints: headers.hints },
             session,
             agent,
         });
@@ -108,7 +109,7 @@ pub fn read_request<R: Read>(
 
     let body = String::from_utf8(body_bytes).map_err(|_| 400u16)?;
     Ok(PartyRequest {
-        request: Request { post, target, body },
+        request: Request { post, target, body, hints: headers.hints },
         session,
         agent,
     })

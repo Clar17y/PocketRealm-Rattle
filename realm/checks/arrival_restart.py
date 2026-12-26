@@ -5,6 +5,7 @@ from html.parser import HTMLParser
 import json
 import os
 from pathlib import Path
+import re
 import sys
 from threading import Barrier
 from time import monotonic, sleep
@@ -49,6 +50,11 @@ def untouched(save, except_name=None):
         yield
         check("save set", files(), before)
         check("temporary saves", list(save.parent.glob(".*.save.tmp.*")), [])
+
+
+def unguided(html):
+    """A page without the guide, which stands above every page of a new character."""
+    return re.sub(r'<section class="guide-bar".*?</section>', "", html, flags=re.S)
 
 
 class Page(HTMLParser):

@@ -159,6 +159,7 @@ pub fn receipt(action: Action, award: u32) -> String {
 mod tests {
     use super::{Action, DAY, Game, assignment, notify};
     use crate::{characters, page, quest_events};
+    use crate::guide_store::tests::skipped;
     use crate::state::Receipt;
 
     const NOW: u64 = 1_700_000_000_000; // Tuesday
@@ -195,7 +196,7 @@ mod tests {
 
     #[test]
     fn replaced_daily_uses_fresh_id_through_claim_and_bonus() {
-        let g = Game::create(NOW, "Rowan_01").unwrap();
+        let g = skipped(Game::create(NOW, "Rowan_01").unwrap());
         let (g, opened) = g.change(g.version, Action::QuestOpen, NOW).unwrap();
         let active = view(&g, NOW, Some(opened));
         assert!(active.contains("Saved · Quest board opened"));

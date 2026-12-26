@@ -63,6 +63,7 @@ pub struct Game {
     pub rack: rack::Rack,
     pub practice: Option<crate::discipline::Practice>,
     pub origin: Option<crate::origin::Origin>,
+    pub guide: Option<crate::guide_store::Guide>,
     pub talents: talents::Book,
     pub direct: crate::direct::History,
     pub patrol: crate::patrol::History,
@@ -151,6 +152,7 @@ impl Game {
             rack:rack::empty(),
             practice:None,
             origin:None,
+            guide:None,
             talents:talents::EMPTY,
             templates:crate::playbook::Library::new(),
             direct:crate::direct::History::new(),
@@ -209,6 +211,7 @@ impl Game {
 
     pub fn encode(&self) -> Vec<u8> {
         let mut text = String::new();
+        if let Some(r) = &self.guide { r.encode(&mut text); }
         self.settings.encode(&mut text);
         if self.sites.is_none() {
             self.encode_older([Boon::NONE; 2], &mut text);
@@ -304,6 +307,11 @@ impl Game {
         let text = std::str::from_utf8(raw).map_err(|_| BAD_SAVE)?;
         let mut fields = text.trim_end().split(' ');
         let mut tag = fields.next();
+        let guide = if tag == Some("PR50") {
+            let record = crate::guide_store::Guide::decode(&mut fields)?;
+            tag = fields.next();
+            Some(record)
+        } else { None };
         let settings = if tag == Some("PR36") {
             let choices = crate::settings::Settings::decode(&mut fields)?;
             tag = fields.next();
@@ -479,7 +487,8 @@ impl Game {
             (Some(log), changes)
         } else { (None, Vec::new()) };
         let world = if tag == Some("PR9") {
-            let mut w = world_store::decode(&mut fields, time, &profiles, &patrol)?;
+            let guided = guide.is_some_and(|r| r.marked(crate::patrol::WORLD));
+            let mut w = world_store::decode(&mut fields, time, &profiles, &patrol, guided)?;
             ruins::restore(&mut w, changes, time)?;
             tag = fields.next();
             Some(w)
@@ -693,6 +702,7 @@ impl Game {
             rack,
             practice,
             origin,
+            guide,
             talents,
             templates,
             direct,
@@ -712,6 +722,7 @@ impl Game {
         crate::trades::validate(&game, time)?;
         crate::forge_store::validate(&game)?;
         crate::origin::validate(&game)?;
+        crate::guide_store::validate(&game)?;
         profile::validate(&game)?;
         game.bag.validate(&game)?;
         game.production.validate(&game, time)?;
@@ -880,6 +891,7 @@ impl Game {
         crate::quest_store::settle(self, &mut next, &receipt, time)?;
         if next.version == self.version { next.purchases = self.purchases; }
         crate::guild_log::settle(self, &mut next, &receipt, time)?;
+        crate::guide_store::settle(self, &mut next, &receipt);
         crate::honors::settle(self, &mut next, &receipt, time)?;
         // Whoever saves the result refuses it if it is still too long.
         if next.encode().len() > localsave::MAX_PAYLOAD_LEN { world::clear(&mut next, time); }
@@ -959,7 +971,7 @@ impl Game {
                 return Ok((next, receipt));
             }
             Action::Tutorial(step) => {
-                let receipt = crate::origin::guide(&mut next, step)?;
+                let receipt = crate::guide_store::submit(&mut next, step)?;
                 return Ok((next, receipt));
             }
             Action::Starter(style) => {

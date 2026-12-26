@@ -11,7 +11,7 @@ import sys
 
 import friend_restart as party
 from friend_restart import A, B, NAMES, NOW, canonical, expect, guard, require
-from build_restart import player
+from build_restart import player, split_outer
 from guild_restart import HALL, contents, encode_hall, group, hall, play, writes
 from hunt_restart import patch
 from lifecycle import HERO, encode, instance, request
@@ -64,9 +64,10 @@ def revision(raw):
 
 def raider(raw, mark=1, joined=0, tokens=0, town=False):
     """The same character after its first decision, which took no turns, in the forest or in town."""
-    outer, base = player(raw)
+    newer, inner = split_outer(raw, 34)
+    outer, base = player(inner)
     fields = {0: revision(raw)+1} | ({17: 0, 18: 1} if town else {})
-    return f"PR34 {mark} 1 {joined} {tokens} 0 0 0 ".encode() + outer + patch(base, fields)
+    return newer + f"PR34 {mark} 1 {joined} {tokens} 0 0 0 ".encode() + outer + patch(base, fields)
 
 
 def fresh():

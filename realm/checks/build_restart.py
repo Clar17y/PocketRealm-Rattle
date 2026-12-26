@@ -44,6 +44,14 @@ def journal(page):
     return body.replace(" · No longer listed<br>", "<br>")
 
 
+def split_outer(raw, number):
+    """Separate newer save records, leaving PR<number> or its older contents."""
+    for tag in re.finditer(rb"(?<!\S)PR(\d+) ", raw):
+        if int(tag[1]) <= number:
+            return raw[:tag.start()], raw[tag.start():]
+    raise ValueError("missing inner save")
+
+
 def player(inner):
     # The last version tag (PR2..7) owns revision, pools and balance.
     outer, sep, tail = inner.rpartition(b" PR")

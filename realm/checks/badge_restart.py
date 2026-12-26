@@ -350,6 +350,9 @@ def browse(port, name, state, data, *, categories=False):
     inspect(page, name, state, catalogue)
     home = get("/")
     check("achievement link", prefix+PAGE in home.links, True)
+    # The menu counts rewards that wait, like the original's.
+    count = state.view["unclaimed"] if state.view else 0
+    check("menu count", re.findall(r">Achievements( \(\d+\))?</a>", home.html), [f" ({count})" if count else ""])
     honors = re.findall(r'<span class="honor [^"]+">([^<]+)</span>', unescape(home.html))
     check("equipped title", honors, [] if state.active == NONE else [catalogue[state.active]["honor"]])
     if categories:

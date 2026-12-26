@@ -140,6 +140,10 @@ a.pin:hover {border-color:#fff0b6; color:#fff0b6; box-shadow:0 0 0 2px var(--acc
 .detail p img {width:26px; vertical-align:middle; margin-right:5px}
 .detail button {flex:none; margin-top:10px}
 .recipes .entry strong {font-size:.85rem; font-weight:500}
+.skill>div {flex:1 1 14rem; min-width:0; --bar:#d9a957; font-variant-numeric:tabular-nums}
+.good {color:#a9d57f}
+.fair {color:#f0c873}
+.poor {color:#ff9d8a}
 .ledger .trade {display:block; text-decoration:none}
 .ledger .trade .entry {padding:14px 0}
 .ledger .trade h2 {color:var(--accent)}
@@ -341,6 +345,22 @@ main>.player form {margin-left:auto}
   background:var(--panel); color:var(--accent); box-shadow:none; border-color:#886b41;
 }
 .guide-actions form:last-child button:hover {color:#ffeab5; border-color:var(--accent)}
+.guide-bar {
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 18px;
+  margin-bottom:14px; padding:10px 16px; border:1px solid #917140; border-radius:10px; background:#392c19;
+}
+.guide-bar p {flex:1 1 18rem; margin:4px 0; color:var(--ink); font-size:.95rem}
+.guide-bar p a {white-space:nowrap}
+.guide-bar .guide-actions,.guide-bar .guide-finish {margin:0}
+.guide-bar button {margin:0; padding:8px 14px}
+.guide-finish {margin-top:12px}
+.feature {margin-top:0}
+.news h2 {margin:22px 0 4px; font-size:1.15rem; color:#ffe3a1}
+.news p {margin:0; max-width:44rem}
+.feature ul {margin:8px 0; padding-left:1.2rem; color:var(--muted); font-size:.95rem}
+nav a.guide-next {position:relative; color:#ffe3a1; border-color:#ffe3a1}
+nav a.guide-next::before {content:"✦"; position:absolute; bottom:calc(50% + .6rem); width:100%; font-size:.7rem; line-height:1; text-align:center}
+.spoken {position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap}
 .equipment {font-variant-numeric:tabular-nums}
 .equipment>h2 {margin:24px 0 14px; color:#ffe3a1; scroll-margin-top:16px}
 .loadout {padding:18px; background:linear-gradient(115deg,#30291c,var(--surface))}
@@ -651,6 +671,9 @@ main>.player form {margin-left:auto}
   color:var(--accent); border:1px solid #846635; border-radius:50%; background:var(--panel);
 }
 .rotation-pick {display:block; padding-top:3px; color:#ffe3a1; font-size:1.05rem}
+.rotation-cost {margin-top:15px; padding-top:12px; border-top:1px solid var(--edge); font-size:.93rem; font-variant-numeric:tabular-nums}
+.rotation-cost h3,.rotation-cost p {margin:0 0 6px}
+.rotation-cost b {color:#cceda4}
 .rotations .rotation-alert,.rotations .abandon summary,.ambush-plan .rotation-alert {color:#ffb598}
 .rotation-tools {margin-top:6px; gap:4px 10px; font-size:.9rem}
 .rotation-tools a {padding:10px 0}

@@ -1,7 +1,7 @@
 //! A named campaign is independent of the preexisting local adventurer.
 //! The identifier is part of the canonical snapshot, not a login credential.
 use crate::journey::{Den, Journey, Report};
-use crate::state::{as_u32, number, Game, Outcome, Receipt, BAD_SAVE};
+use crate::state::{as_u32, number, Game, Outcome, BAD_SAVE};
 use std::fmt::Write;
 
 #[derive(Clone)]
@@ -54,19 +54,6 @@ pub fn discoveries(at: u64) -> Journey {
             status:sitegate::fresh(),
         }],
         last:no_journey(),
-    }
-}
-
-pub fn guide(g: &mut Game, requested: u32) -> Outcome<Receipt> {
-    let o = g.origin.as_mut().ok_or("NOT_FOUND")?;
-    if (requested > 5 && requested != arrival::SKIPPED)
-        || (requested == 5 && g.templates.items.is_empty())
-        || (requested == 4 && g.talents == talents::EMPTY) { return Err("INVALID_STEP"); }
-    if o.tutorial > arrival::SKIPPED { return Err("INVALID_STATE"); }
-    match arrival::tutorial(o.tutorial, requested) {
-        0 => { o.tutorial = requested; Ok(Receipt::Tutorial(requested)) }
-        1 => Err("INVALID_STEP"),
-        _ => Err("TUTORIAL_COMPLETE"),
     }
 }
 

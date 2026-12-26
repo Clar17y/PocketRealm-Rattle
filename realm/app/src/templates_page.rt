@@ -166,6 +166,39 @@ fn preview(out: &mut String, g: &Game, v: &View, slots: &[Slot], edit_id: Option
     Ok(())
 }
 
+fn decimal(n: f64) -> String {
+    let cents = (n * 100.0).round() as u64;
+    let text = format!("{}.{:02}", amount(cents / 100), cents % 100);
+    text.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+// One pass through all steps at its worst, against what comes back in as many
+// rounds. The original calls the passes that a pool lasts rounds.
+fn cost(out: &mut String, g: &Game, v: &View, time: u64, slots: &[Slot]) -> Outcome<()> {
+    if slots.is_empty() { return Ok(()); }
+    let (mut stamina, mut mana) = (0u32, 0u32);
+    for slot in slots {
+        let a = action(slot.normal).ok_or("INVALID_STATE")?;
+        let (b, c) = action(slot.then).map_or((0, 0), |b| (b.stamina, b.mana));
+        stamina += a.stamina.max(b);
+        mana += a.mana.max(c);
+    }
+    let rounds = slots.len() as f64;
+    let _ = write!(out, r#"<div class="rotation-cost"><h3>Cost of one pass · {} step{}</h3>"#, slots.len(), if slots.len() == 1 { "" } else { "s" });
+    for (name, cost, pool, regained) in [("Stamina", stamina, v.stamina, camp::stamina_info(&g.hero, time)?.combat),
+                                         ("Mana", mana, v.mana, camp::mana_info(&g.hero, time)?.combat)] {
+        let regained = f64::from_bits(regained.to_bits()) * rounds;
+        let _ = write!(out, "<p>{} · Costs up to {}, {} comes back", name, amount(cost as u64), decimal(regained));
+        if cost as f64 > regained {
+            let passes = (pool as f64 / (cost as f64 - regained)).ceil() as u64;
+            let _ = write!(out, r#" · <b class="rotation-alert">Runs out after about {} pass{}</b>"#, amount(passes), if passes == 1 { "" } else { "es" });
+        } else if cost != 0 { out.push_str(" · <b>Sustainable</b>"); }
+        out.push_str("</p>");
+    }
+    out.push_str("</div>");
+    Ok(())
+}
+
 fn active_title<'a>(out: &mut String, g: &'a Game) -> &'a [Slot] {
     if let Some(item) = g.templates.get(g.templates.active) {
         let _ = write!(out, r#"<small>Active template</small><h2><a href="/templates/{}">{}</a></h2>"#,
@@ -205,10 +238,11 @@ pub fn hunt_preview(out: &mut String, g: &Game, v: &View) -> Outcome<()> {
     Ok(())
 }
 
-fn active(out: &mut String, g: &Game, v: &View) -> Outcome<()> {
+fn active(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {
     out.push_str(r#"<div class="panel rotation-active">"#);
     let slots = active_title(out, g);
     preview(out, g, v, slots, None, Locks::None)?;
+    cost(out, g, v, time, slots)?;
     out.push_str("</div>");
     Ok(())
 }
@@ -308,7 +342,7 @@ fn library(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {
         out.push_str("<p>This save has no more template IDs.</p>");
     }
     out.push_str("</div>");
-    active(out, g, v)?;
+    active(out, g, v, time)?;
     if create { editor(out, g, "new", 0, None, &plain(0)); }
     Ok(())
 }
@@ -332,7 +366,7 @@ fn manage(out: &mut String, g: &Game, item: &Template) {
 
 enum Mode { Add, Replace(usize), Set }
 
-fn selected(out: &mut String, g: &Game, v: &View, item: &Template, mode: Mode) -> Outcome<()> {
+fn selected(out: &mut String, g: &Game, v: &View, time: u64, item: &Template, mode: Mode) -> Outcome<()> {
     let editable = g.version < u32::MAX;
     let current = item.id == g.templates.active;
     let locks = Locks::inspect(g, &item.slots);
@@ -369,12 +403,13 @@ fn selected(out: &mut String, g: &Game, v: &View, item: &Template, mode: Mode) -
     if tools.is_some() && locks == Locks::None { out.push_str(r##"<a href="#editor">Add a step ↓</a>"##); }
     out.push_str("</div>");
     preview(out, g, v, &item.slots, tools, locks)?;
+    cost(out, g, v, time, &item.slots)?;
     out.push_str("</div>");
     if tools.is_some() {
         if locks == Locks::None { editor(out, g, "add", item.id, None, &plain(0)); }
         manage(out, g, item);
     }
-    if !current { active(out, g, v)?; }
+    if !current { active(out, g, v, time)?; }
     Ok(())
 }
 
@@ -426,7 +461,7 @@ pub fn render(out: &mut String, g: &Game, v: &View, path: &str, time: u64) -> Ou
     }
     out.push_str("</div>");
     match page {
-        Some((item, mode)) => selected(out, g, v, item, mode)?,
+        Some((item, mode)) => selected(out, g, v, time, item, mode)?,
         None => library(out, g, v, time)?,
     }
     out.push_str("</section>");
@@ -592,6 +627,29 @@ mod tests {
         assert!(html.contains("Not enough stamina for Heavy Attack"));
         assert!(html.contains("Not enough mana for Ward"));
         assert!(html.contains(r#"<a href="/sites">site rooms</a> and ambushes"#) && html.contains("use your active template. Training"));
+    }
+
+    #[test]
+    fn a_pass_costs_its_dearest_choices() {
+        let mut g = Game::create(NOW, "Rowan").unwrap();
+        let costs = |g: &Game, slots: &[(u32, u32)]| {
+            let slots: Vec<Slot> = slots.iter().map(|&(normal, then)| Slot { condition:8, then, ..plain(normal) }).collect();
+            let mut out = String::new();
+            cost(&mut out, g, &camp::view(&g.hero, NOW).unwrap(), NOW, &slots).unwrap();
+            out
+        };
+        assert_eq!(costs(&g, &[]), "");
+        // Light Attack costs 10 stamina, Heavy Attack 35 and Ward 30 mana.
+        let one = costs(&g, &[(0, COUNT)]);
+        assert!(one.contains("<h3>Cost of one pass · 1 step</h3>"));
+        assert!(one.contains("<p>Stamina · Costs up to 10, 10.2 comes back · <b>Sustainable</b></p>"));
+        assert!(one.contains("<p>Mana · Costs up to 0, 5.15 comes back</p>"));
+        // 100 stamina lack 14.6 for each pass, 50 mana lack 19.7.
+        let two = costs(&g, &[(0, 2), (5, COUNT)]);
+        assert!(two.contains(r#"Costs up to 35, 20.4 comes back · <b class="rotation-alert">Runs out after about 7 passes</b>"#));
+        assert!(two.contains(r#"Costs up to 30, 10.3 comes back · <b class="rotation-alert">Runs out after about 3 passes</b>"#));
+        g.hero.stamina = 1;
+        assert!(costs(&g, &[(2, COUNT)]).contains(r#"Runs out after about 1 pass</b>"#));
     }
 
     #[test]
