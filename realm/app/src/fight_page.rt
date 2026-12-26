@@ -102,7 +102,7 @@ fn title(f: &Fight) -> Outcome<(&'static str, String, String)> {
             (icon, if prefix == 0 { name } else { format!("{} {}", page::variant(prefix), name) },
                 if rank == 1 { "Elite".to_string() } else { String::new() })
         }
-        Foe::Room(site, room, rooms) => {
+        Foe::Room(site, room, rooms, _) => {
             let site = roster::site(site).ok_or("INVALID_STATE")?;
             let family = roster::family(site.family).ok_or("INVALID_STATE")?;
             let name = match rooms {
@@ -124,13 +124,13 @@ fn record(out: &mut String, f: &Fight, now: u64) -> Outcome<()> {
 <p>{} · {} · {}</p>"#, icon, result(f), name, if kind.is_empty() { String::new() } else { format!(" · {}", kind) },
         zone, age(now, f.at), source(f), f.rounds, if f.rounds == 1 { "" } else { "s" }, amount(f.xp as u64),
         post_page::timestamp(f.at), zone, source(f));
-    if let Foe::Room(site, _, _) = f.foe {
+    if let Foe::Room(site, _, _, manual) = f.foe {
         let family = roster::site(site).and_then(|s| roster::family(s.family)).ok_or("INVALID_STATE")?;
-        let _ = write!(out, "<p>{} · Fought automatically</p>", escape_html(family.name));
+        let _ = write!(out, "<p>{} · Fought {}</p>", escape_html(family.name), if manual { "by hand" } else { "automatically" });
     }
     if f.xp > 0 { let _ = write!(out, "<p>+{} XP</p>", amount(f.xp as u64)); }
     if f.lost > 0 { let _ = write!(out, "<p>Lost {} gold</p>", amount(f.lost as u64)); }
-    if let (Foe::Room(_, _, rooms), false) = (f.foe, f.loot.is_empty()) { let _ = write!(out, "<h3>{} chest</h3>", page::grade(rooms)); }
+    if let (Foe::Room(_, _, rooms, _), false) = (f.foe, f.loot.is_empty()) { let _ = write!(out, "<h3>{} chest</h3>", page::grade(rooms)); }
     for &(key, n) in &f.loot {
         if key == past::RECIPE { page::learned_recipe(out, n); } else { page::rolled_items(out, &[(key, n)]); }
     }
@@ -198,7 +198,7 @@ mod tests {
         // Twenty defeats, then a victory, a room, an ambush on the road and one that nobody won.
         for n in 0..20u32 { g.past.add(Fight { rounds:n + 2, ..defeat(at - 1_000_000 + n as u64, n % 3) }); }
         let site = (0..roster::SITE_COUNT).filter_map(roster::site).find(|s| s.zone == 1).unwrap();
-        for (n, source, outcome, xp, foe) in [(22, past::CHOSEN, 1, 40, Foe::One(1, 0, 0)), (23, past::ROOM, 1, 90, Foe::Room(site.id, 2, 2)),
+        for (n, source, outcome, xp, foe) in [(22, past::CHOSEN, 1, 40, Foe::One(1, 0, 0)), (23, past::ROOM, 1, 90, Foe::Room(site.id, 2, 2, false)),
             (24, past::ROAD, 1, 40, Foe::One(5, 0, 1)), (25, past::EXPLORING, 3, 0, Foe::One(2, 0, 0))] {
             g.past.add(Fight { at:at - 1_000 + n as u64, source, outcome, rounds:n, xp, lost:0, foe, loot:Vec::new() });
         }
@@ -240,7 +240,7 @@ mod tests {
         g.past = Past::new();
         let site = (0..roster::SITE_COUNT).filter_map(roster::site).find(|s| s.zone == 2).unwrap();
         g.past.add(defeat(at - 15 * 86_400_000, 3));
-        g.past.add(Fight { at:at - 60_000, source:past::ROOM, outcome:1, rounds:1, xp:1_234, lost:0, foe:Foe::Room(site.id, 3, 3),
+        g.past.add(Fight { at:at - 60_000, source:past::ROOM, outcome:1, rounds:1, xp:1_234, lost:0, foe:Foe::Room(site.id, 3, 3, false),
             loot:vec![(1, 5), (crate::goods::piece(29, 2), 1), (past::RECIPE, 3)] });
         let html = show(&g, "/fights", at);
         for text in ["1 round · 1,234 XP", "+1,234 XP", "<h3>Rare chest</h3>", "Fought automatically", "Lost 12 gold", "2w ago", "Copper Ore", "Encounter Room", "Zone Combat"] {

@@ -109,6 +109,8 @@ fn selection(path: &str, text: &str) -> Outcome<(u32, Action)> {
         Ok((submitted, Action::Claim(session.ok_or("INVALID_FORM")?, ids)))
     } else if ids.is_empty() {
         Err("INVALID_FORM")
+    } else if path == "/play/sell-batch" {
+        Ok((submitted, Action::SellBatch(ids)))
     } else if path == "/play/salvage-batch" {
         Ok((submitted, Action::SalvageBatch(ids)))
     } else {
@@ -121,7 +123,7 @@ pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
         return crate::template_form::parse(op, text);
     }
     match path {
-        "/play/claim" | "/play/deposit-batch" | "/play/withdraw-batch" | "/play/salvage-batch" => selection(path, text),
+        "/play/claim" | "/play/deposit-batch" | "/play/withdraw-batch" | "/play/sell-batch" | "/play/salvage-batch" => selection(path, text),
         "/play/salvage" => {
             let a = fields(text, &["rev", "item"])?;
             Ok((a[0], Action::Salvage(a[1])))
@@ -159,6 +161,10 @@ pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
             let stake = text.split('&').any(|field| field.starts_with("stake="));
             let a = fields(text, if stake { &["rev", "place", "stake", "amount"] } else { &["rev", "place", "amount"] })?;
             Ok((a[0], Action::Bet((a[1], a[2]), None)))
+        }
+        "/play/drink" | "/play/drink-stored" => {
+            let a = fields(text, &["rev", "item"])?;
+            Ok((a[0], Action::Potion(a[1], path == "/play/drink-stored")))
         }
         "/play/use-stored" => {
             let a = fields(text, &["rev"])?;

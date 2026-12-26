@@ -1,0 +1,26 @@
+# Salvage and inventory checks (draft)
+
+The table describes the stored records. The joined application build, proofs, new comparisons, deliberate faults and repeat campaigns remain open.
+
+| Recorded check | Coverage |
+|---|---|
+| [Comparison](salvage_replay.json) | 7,403 requests and 24 altered answers |
+| Salvage | 162 kinds of gear, 137 recipes, 3,059 singles and 618 batches |
+| Repair | 3,096 requests, 11,575 pieces repaired and 1,050 destroyed |
+| Combat history | 630 lists with 1,827 entries |
+| Additional inventory and text cases | Open |
+| HTTP restart | Open |
+
+## What the comparison measures
+
+The [driver](../../checks/salvage_replay.mjs) runs the pinned TypeScript routes and services with in-memory tables, fixed clocks and matching draws. The turn bank subtracts supplied costs. The database adapter evaluates the known history filters and sort orders without PostgreSQL. The original leaves repair order unspecified. The native game follows the order in which the original creates the slots.
+
+## What players notice
+
+The original offers [bulk sales](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/sellService.ts#L58-L90) in storage but skips every stashed item. The native page explains how to withdraw first. The original charges guild tax on salvage but gives no guild discount on repairing all worn gear. A rare item gives the same ingredients as a common one.
+
+Combat history keeps summaries to stay inside the save limit. A manual room cleared on the same round as a knockout appears as cleared, as in the original. Its room report describes the knockout. The text for copying a hunt uses end-of-round health because the native replay keeps round snapshots. A letter filter replaces text search in storage. Prices beside a batch cover the full group. The receipt gives the exact price of the selection.
+
+## Open measurements
+
+Build identity, proof counts, fault results, campaign repeatability and performance are open.

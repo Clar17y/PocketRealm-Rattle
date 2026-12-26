@@ -391,6 +391,58 @@ pub fn discard(g: &mut Game, item: u32, amount: u32, stash: bool) -> Outcome<Rec
     Ok(Receipt::Discarded(item, removed))
 }
 
+/// Potion keys on the storage pages are cargo keys, including the extra stacks.
+pub fn potion(g: &mut Game, time: u64, key: u32, stored: bool) -> Outcome<Receipt> {
+    let v = camp::view(&g.hero, time)?;
+    let found = quantity(g, key, stored).unwrap_or(0) != 0;
+    let (effect, value) = match artisan::part(key) {
+        Some(p) if p.effect == "heal_flat" => (1, p.value),
+        Some(p) if !p.effect.is_empty() => (2, p.value),
+        _ => (0, 0),
+    };
+    let healed = salvage::drink(found, effect, g.hero.recovery != 0, value, v.hp, v.max_hp)?;
+    if stored { *balances(g, key)?.1 -= 1; } else { consume(g, key, 1)?; }
+    g.hero.hp = v.hp + healed;
+    g.hero.hp_at = time;
+    Ok(Receipt::Drank(key, stored, healed))
+}
+
+pub fn unit_price(key: u32) -> u32 {
+    match key {
+        1..=6 | 14..=18 => 1,
+        7..=13 => workshop::price(key - 7),
+        _ => goods::price(key),
+    }
+}
+
+// Price every accepted row against the same inventory. A repeated stack
+// contributes once, a repeated group of pristine gear once per available copy.
+pub fn sell_batch(g: &mut Game, items: &[u32]) -> Outcome<Receipt> {
+    if items.is_empty() || items.len() > salvage::BATCH { return Err("INVALID_FORM"); }
+    if !in_town(g) { return Err("NOT_IN_TOWN"); }
+    let mut rows = Vec::new();
+    let mut lots = Vec::new();
+    for (i, &key) in items.iter().enumerate() {
+        let earlier = items[..i].iter().filter(|&&k| k == key).count() as u32;
+        let mut row = key;
+        let lot = if goods::stackable(key) {
+            (unit_price(key), if earlier == 0 { carried(g, key) } else { 0 })
+        } else if let Ok(o) = crate::scrap::selection(g, key, earlier) {
+            if !o.counted { row = STACKS + o.key; }
+            if o.stored || o.piece.worn || (!o.counted && rows.contains(&row)) { (0, 0) }
+            else { (gear::price(&o.piece), 1) }
+        } else { (0, 0) };
+        rows.push(if lot.0 > 0 && lot.1 > 0 { row } else { 0 });
+        lots.push(lot);
+    }
+    let (count, gold) = salvage::sale(true, g.field.gold, &lots)?;
+    for (key, (_, units)) in rows.into_iter().zip(lots) {
+        if key != 0 { discard(g, key, units, false)?; }
+    }
+    g.field.gold += gold as u32;
+    Ok(Receipt::SoldBatch(count, gold))
+}
+
 pub fn drink(g: &mut Game, time: u64) -> Outcome<Receipt> {
     let mut s = g.shop.ok_or("NOT_FOUND")?;
     s.stock[2] = g.bag.stored[HEALTH];

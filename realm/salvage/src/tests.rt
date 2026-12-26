@@ -113,21 +113,23 @@ fn a_weak_piece_does_not_survive_the_repair() {
 fn a_record_claims_only_what_its_fight_could_give() {
     // Source, outcome, rounds, experience, lost gold and finds.
     for source in 1..=4 {
-        assert!(sound(source, 1, 1, 0, 0, 0) && sound(source, 1, 100, 90, 0, 5));
-        assert!(!sound(source, 1, 5, 90, 1, 0));
-        assert!(sound(source, 2, 5, 0, 0, 0) && sound(source, 2, 5, 0, 70, 0));
-        assert!(!sound(source, 2, 5, 1, 0, 0) && !sound(source, 2, 5, 0, 0, 1));
-        assert!(!sound(source, 0, 5, 0, 0, 0) && !sound(source, 4, 5, 0, 0, 0));
-        assert!(!sound(source, 1, 0, 0, 0, 0) && !sound(source, 1, 101, 0, 0, 0));
+        assert!(sound(source, 1, 1, false, 0, 0, 0) && sound(source, 1, 100, false, 90, 0, 5));
+        assert!(!sound(source, 1, 5, false, 90, 1, 0));
+        assert!(sound(source, 2, 5, false, 0, 0, 0) && sound(source, 2, 5, false, 0, 70, 0));
+        assert!(!sound(source, 2, 5, false, 1, 0, 0) && !sound(source, 2, 5, false, 0, 0, 1));
+        assert!(!sound(source, 0, 5, false, 0, 0, 0) && !sound(source, 4, 5, false, 0, 0, 0));
+        assert!(!sound(source, 1, 0, false, 0, 0, 0) && !sound(source, 1, 101, false, 0, 0, 0));
     }
-    assert!(!sound(0, 1, 5, 0, 0, 0) && !sound(5, 1, 5, 0, 0, 0));
+    assert!(sound(4, 2, 1000, true, 0, 0, 0));
+    assert!(!sound(4, 2, 1001, true, 0, 0, 0) && !sound(1, 2, 101, true, 0, 0, 0));
+    assert!(!sound(0, 1, 5, false, 0, 0, 0) && !sound(5, 1, 5, false, 0, 0, 0));
 }
 
 #[test]
 fn only_an_ambush_nobody_wins_can_cost_gold() {
-    assert!(sound(1, 3, 100, 0, 0, 0) && !sound(1, 3, 100, 0, 1, 0));
-    assert!(sound(2, 3, 100, 0, 1, 0) && sound(3, 3, 100, 0, 1, 0));
-    assert!(!sound(4, 3, 100, 0, 0, 0));
+    assert!(sound(1, 3, 100, false, 0, 0, 0) && !sound(1, 3, 100, false, 0, 1, 0));
+    assert!(sound(2, 3, 100, false, 0, 1, 0) && sound(3, 3, 100, false, 0, 1, 0));
+    assert!(!sound(4, 3, 100, false, 0, 0, 0));
 }
 
 #[test]

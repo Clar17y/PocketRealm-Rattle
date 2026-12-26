@@ -50,6 +50,7 @@ pub struct Party {
     pub admitted: Vec<Vec<u8>>,
     pub standings: Vec<Summary>,
     pub pace: Pace,
+    recent: crate::activity::Recent,
 }
 
 // Only server-generated tags are rewritten. All player text has already
@@ -150,7 +151,7 @@ impl Party {
         before.extend(contest.iter().flat_map(|d| d.what.actors().into_iter().zip(d.before.clone())));
         let guilds = Guilds::open(&shared, &group, &games, &before, now)?;
         let standings = games.iter().map(Summary::from_game).collect();
-        let mut party = Party { group, shared, mailbox, bosses, arena, guilds, calendar, casino, raids, admitted, standings, pace };
+        let mut party = Party { group, shared, mailbox, bosses, arena, guilds, calendar, casino, raids, admitted, standings, pace, recent:crate::activity::Recent::default() };
         let (mut files, bosses, calendar, raids) = party.parts(store);
         let mut changes = bosses.resume(&mut files, &games, decision)?;
         changes.extend(raids.resume(&mut files, &games, plan)?);
@@ -439,6 +440,7 @@ impl Party {
         if path == "/guild" || path.starts_with("/guild/") || path.starts_with("/play/guild-") {
             return self.guild(save, actor, g, raw, path, fields, time);
         }
+        let mut message = String::new();
         let response = if let Some(form) = fields {
             if path.starts_with("/play/expedition-") {
                 let (mut files, _, _, raids) = self.parts(save);
@@ -454,7 +456,8 @@ impl Party {
                 self.refresh(&changes);
                 return Ok(html);
             }
-            let plan = self.plan(save, actor, &mut g, path, form, time)?;
+            let mut plan = self.plan(save, actor, &mut g, path, form, time)?;
+            message = std::mem::take(&mut plan.message);
             if plan.next.events.world != g.events.world {
                 // This journey found an event, so both files belong together.
                 let (turns, tier) = plan.scouted.ok_or("INVALID_STATE")?;
@@ -483,9 +486,12 @@ impl Party {
             }
         } else {
             g.guild.tie = Some(self.guilds.tie(actor, time));
-            Server::read(&g, path, time, time, *hints)?
+            self.recent.show(&key, path, Server::read(&g, path, time, time, *hints)?)
         };
-        if g.version != before { self.adopt(actor, &g); }
+        if g.version != before {
+            self.adopt(actor, &g);
+            self.recent.add(&key, time, message);
+        }
         if path == "/journey" || path == "/play/explore" { return Ok(self.sighting(actor, &g, response)); }
         let Some(f) = self.bosses.state.open() else { return Ok(response) };
         let news = if path == "/events" { boss_page::card(f, time)? }
@@ -1034,17 +1040,17 @@ mod tests {
         let mut refusal = |actor: u32, path: &str, more: &str| send(&mut p, &camp, actor, path, more, at).err();
         let explore = ("/play/explore", "&turns=2500&tier=1");
         // Cedar is only on the expedition. The shop and a friendly fight stay open.
-        for (path, more) in [explore, ("/play/site-start", "&map=1&site=1"), ("/play/arena-scout", "&target=4")] {
+        for (path, more) in [explore, ("/play/salvage", "&item=1"), ("/play/salvage-batch", "&item=1"), ("/play/site-start", "&map=1&site=1"), ("/play/arena-scout", "&target=4")] {
             assert_eq!(refusal(3, path, more), Some("EXPEDITION_LOCKED"), "{path}");
         }
         assert_eq!(refusal(3, "/play/buy-scroll", "&item=3"), Some("INSUFFICIENT_TOKENS"));
         assert_eq!(refusal(3, "/play/arena-spar", "&target=4"), Some("NOT_FOUND"));
         // Rowan can end the open fight. Only then the expedition is in the way.
-        for (path, more) in [explore, ("/play/site-start", start.as_str()), ("/play/arena-scout", "&target=3")] {
+        for (path, more) in [explore, ("/play/salvage", "&item=1"), ("/play/salvage-batch", "&item=1"), ("/play/site-start", start.as_str()), ("/play/arena-scout", "&target=3")] {
             assert_eq!(refusal(4, path, more), Some("ENCOUNTER_SITE_LOCKED"), "{path}");
         }
         assert_eq!(refusal(4, "/play/world-room", &format!("&site={}", rowan[0])), None);
-        for (path, more) in [explore, ("/play/site-start", start.as_str())] {
+        for (path, more) in [explore, ("/play/salvage", "&item=1"), ("/play/salvage-batch", "&item=1"), ("/play/site-start", start.as_str())] {
             assert_eq!(refusal(4, path, more), Some("EXPEDITION_LOCKED"), "{path}");
         }
         assert_eq!(refusal(5, explore.0, explore.1), None);

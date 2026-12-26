@@ -249,6 +249,8 @@ check_campaign tokens
 check_probe friends friend_replay
 check_campaign friends friend_restart
 node realm/checks/badge_data.mjs
+check_probe salvage salvage_replay
+check_campaign salvage salvage_restart
 check_probe badges badge_replay
 check_campaign badges badge_restart
 check_campaign rewards reward_restart

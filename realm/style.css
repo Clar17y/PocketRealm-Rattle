@@ -627,6 +627,10 @@ nav a.guide-next::before {content:"✦"; position:absolute; bottom:calc(50% + .6
 .batch>p {border-top:1px solid var(--edge)}
 .batch:not(:has(input:checked))>:is(form,p) button {display:none}
 .batch:not(:has(input:checked))>:is(form,p)::before {content:"Select items to move together"; font-size:.86rem; color:var(--muted)}
+.trade-scene {display:block; width:100%; height:clamp(120px,21vw,240px); object-fit:cover; border-radius:12px; margin-bottom:12px}
+.sales .batch label {display:block; padding:6px}
+.sales .batch:not(:has(input:checked))>form::before {content:"Select items to sell together"}
+:is(.salvage,.sales) .batch:not(:has(input:checked))>form details {display:none}
 .salvage .batch:not(:has(input:checked))>form::before {content:"Select items to salvage together"}
 .salvage .batch>form p {color:var(--muted)}
 .copies {display:flex; flex-wrap:wrap; gap:8px 16px}

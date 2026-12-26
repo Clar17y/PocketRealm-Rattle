@@ -101,8 +101,7 @@ fn card(out: &mut String, g: &Game, limit: production::Budget, r: artisan::Recip
         let stock = production::stack(g, r.output);
         let _ = write!(out, "<p>Owned · {} in pack · {} in stash</p>",
             amount(stock.carried as u64), amount(stock.stored as u64));
-        if r.output == 9 { out.push_str("<p>Restores up to 50 HP</p>"); }
-        else if r.skill == 1 { out.push_str("<p>Combat only</p>"); }
+        page::potion_effect(out, r.output);
     }
     let mut high = (limit.turns / r.turns as u64).min(99_999) as u32;
     out.push_str(r#"<ul aria-label="Ingredients per item">"#);

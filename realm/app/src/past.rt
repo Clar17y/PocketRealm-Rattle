@@ -18,8 +18,8 @@ pub const RECIPE: u32 = 0;
 pub enum Foe {
     /// Creature, prefix and rank. An elite has rank one.
     One(u32, u32, u32),
-    /// Kind of site, room and how many rooms the site has.
-    Room(u32, u32, u32),
+    /// Kind of site, room, number of rooms and whether played by hand.
+    Room(u32, u32, u32, bool),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,13 +47,13 @@ impl Fight {
         let site = world_store::link(kind.0, kind.1).ok_or("INVALID_STATE")?;
         let won = f.cleared == 1;
         Ok(Fight { at, source:ROOM, outcome:if won { 1 } else { 2 }, rounds:f.rounds, xp:if won { f.xp } else { 0 }, lost,
-            foe:Foe::Room(site.id, room.0, room.1), loot })
+            foe:Foe::Room(site.id, room.0, room.1, false), loot })
     }
 
     pub fn zone(&self) -> Outcome<u32> {
         match self.foe {
             Foe::One(mob, _, _) => roster::mob(mob).map(|m| m.zone),
-            Foe::Room(site, _, _) => roster::site(site).map(|s| s.zone),
+            Foe::Room(site, ..) => roster::site(site).map(|s| s.zone),
         }.ok_or("INVALID_STATE")
     }
 
@@ -70,7 +70,7 @@ impl Fight {
         let _ = match self.foe {
             Foe::One(mob, prefix, rank) => write!(text, " {} {} {}", mob, prefix, rank),
             // Zero says that the game fought the room for the player.
-            Foe::Room(site, room, rooms) => write!(text, " {} {} {} 0", site, room, rooms),
+            Foe::Room(site, room, rooms, manual) => write!(text, " {} {} {} {}", site, room, rooms, manual as u32),
         };
         let _ = write!(text, " {}", self.loot.len());
         for (key, amount) in &self.loot { let _ = write!(text, " {} {}", key, amount); }
@@ -132,8 +132,9 @@ impl Past {
             let (source, outcome, rounds, xp, lost) = (short()?, short()?, short()?, short()?, short()?);
             let (id, a, b) = (short()?, short()?, short()?);
             let foe = if source == ROOM {
-                if short()? != 0 { return Err(BAD_SAVE); }
-                Foe::Room(id, a, b)
+                let mode = short()?;
+                if mode > 1 { return Err(BAD_SAVE); }
+                Foe::Room(id, a, b, mode == 1)
             } else { Foe::One(id, a, b) };
             let mut loot = Vec::new();
             for _ in 0..short()? { loot.push((short()?, short()?)); }
@@ -147,7 +148,7 @@ impl Past {
 // Creatures leave stacks. The last room of a site also has at most one piece
 // of equipment and at the end one recipe that was new.
 fn found(g: &Game, f: &Fight) -> bool {
-    let (mut pieces, last) = (0, matches!(f.foe, Foe::Room(_, room, rooms) if room == rooms));
+    let (mut pieces, last) = (0, matches!(f.foe, Foe::Room(_, room, rooms, _) if room == rooms));
     for (i, &(key, amount)) in f.loot.iter().enumerate() {
         if key == RECIPE {
             if !last || i + 1 != f.loot.len() || !(1..=36).contains(&amount) || ruins::learned(g) & (1 << (amount - 1)) == 0 { return false; }
@@ -167,7 +168,8 @@ pub fn validate(g: &Game) -> Outcome<()> {
     if g.hunt.is_none() || p.fights.iter().any(|f| f.at < g.origin.as_ref().map_or(FIRST, |o| o.created)) { return Err(BAD_SAVE); }
     let mut wins = vec![[0u32; 11]; roster::MOB_COUNT as usize];
     for f in &p.fights {
-        if !salvage::sound(f.source, f.outcome, f.rounds, f.xp, f.lost, f.loot.len() as u32) || f.lost > i32::MAX as u32
+        let manual = matches!(f.foe, Foe::Room(_, _, _, true));
+        if !salvage::sound(f.source, f.outcome, f.rounds, manual, f.xp, f.lost, f.loot.len() as u32) || f.lost > i32::MAX as u32
             || !found(g, f) { return Err(BAD_SAVE); }
         match f.foe {
             Foe::One(mob, prefix, rank) => {
@@ -177,7 +179,7 @@ pub fn validate(g: &Game) -> Outcome<()> {
                 if f.outcome == 1 { *won += 1; }
                 if row.seen & (1 << prefix) == 0 || *won > row.kills[prefix as usize] { return Err(BAD_SAVE); }
             }
-            Foe::Room(site, room, rooms) => {
+            Foe::Room(site, room, rooms, _) => {
                 let site = roster::site(site).ok_or(BAD_SAVE)?;
                 if room == 0 || room > rooms || rooms > 4 || !(site.min_size..=site.max_size).contains(&(rooms - 1).min(2)) {
                     return Err(BAD_SAVE);
@@ -280,13 +282,13 @@ pub mod tests {
                 let f = b.battle().unwrap();
                 let den = before.journey.as_ref().unwrap().sites.iter().find(|s| s.id == *id).unwrap();
                 let site = world_store::link(1, den.site.family).unwrap();
-                vec![(ROOM, Foe::Room(site.id, b.room, b.total), f.cleared == 1, f.rounds)]
+                vec![(ROOM, Foe::Room(site.id, b.room, b.total, false), f.cleared == 1, f.rounds)]
             }
             Action::WorldRoom(_) => {
                 let b = &g.ruins.as_ref().unwrap().last;
                 let f = b.battle().unwrap();
                 let site = world_store::link(b.zone, b.family).unwrap();
-                vec![(ROOM, Foe::Room(site.id, b.room, b.total), f.cleared == 1, f.rounds)]
+                vec![(ROOM, Foe::Room(site.id, b.room, b.total, false), f.cleared == 1, f.rounds)]
             }
             _ => Vec::new(),
         }
@@ -431,9 +433,12 @@ pub mod tests {
         let (mut g, at) = hunter("Hazel", NOW);
         g.past = Past::new();
         let site = (0..roster::SITE_COUNT).filter_map(roster::site).find(|s| s.max_size > s.min_size).unwrap();
-        let fight = |room, rooms, loot| Fight { at, source:ROOM, outcome:1, rounds:9, xp:120, lost:0, foe:Foe::Room(site.id, room, rooms), loot };
+        let fight = |room, rooms, loot| Fight { at, source:ROOM, outcome:1, rounds:9, xp:120, lost:0, foe:Foe::Room(site.id, room, rooms, false), loot };
         let valid = |f: Fight| { let mut g = g.clone(); g.past.add(f); Game::decode(&g.encode(), at).is_ok() };
         let small = site.min_size + 1;
+        for (manual, rounds, accepted) in [(false, 100, true), (false, 101, false), (true, 1000, true), (true, 1001, false)] {
+            assert_eq!(valid(Fight { rounds, foe:Foe::Room(site.id, 1, small, manual), ..fight(1, small, vec![]) }), accepted);
+        }
         for rooms in 0..6 {
             let fits = rooms > 0 && rooms <= 4 && (site.min_size..=site.max_size).contains(&(rooms - 1).min(2));
             assert_eq!(valid(fight(1, rooms, Vec::new())), fits, "{rooms}");
@@ -453,7 +458,7 @@ pub mod tests {
         }
         // Nobody has two outcomes, and a room always has a winner.
         for bad in [Fight { outcome:3, xp:0, ..fight(1, small, Vec::new()) }, Fight { outcome:2, ..fight(1, small, Vec::new()) },
-            Fight { lost:1, ..fight(1, small, Vec::new()) }, Fight { foe:Foe::Room(u32::MAX, 1, 1), ..fight(1, small, Vec::new()) }] { assert!(!valid(bad)); }
+            Fight { lost:1, ..fight(1, small, Vec::new()) }, Fight { foe:Foe::Room(u32::MAX, 1, 1, false), ..fight(1, small, Vec::new()) }] { assert!(!valid(bad)); }
     }
 
     #[test]

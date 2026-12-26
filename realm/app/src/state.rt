@@ -1072,6 +1072,15 @@ impl Game {
                 let r = cargo::claim(&mut next, time, session, &picks)?;
                 return Ok((next, r));
             }
+            Action::Potion(key, stored) => {
+                let r = cargo::potion(&mut next, time, key, stored)?;
+                return Ok((next, r));
+            }
+            Action::SellBatch(items) => {
+                let r = cargo::sell_batch(&mut next, &items)?;
+                if matches!(r, Receipt::SoldBatch(0, _)) { next.version -= 1; }
+                return Ok((next, r));
+            }
             Action::DrinkStored => {
                 let r = cargo::drink(&mut next, time)?;
                 return Ok((next, r));
@@ -1284,6 +1293,8 @@ pub enum Action {
     Discard(u32, u32, bool),
     Claim(u32, Vec<u32>),
     DrinkStored,
+    Potion(u32, bool),
+    SellBatch(Vec<u32>),
     Equip(u32),
     Remove(u32),
     Repair(u32),
@@ -1346,6 +1357,8 @@ pub enum Receipt {
     Discarded(u32, u32),
     Claimed(u32, u32),
     DrankStored(u32),
+    Drank(u32, bool, u32),
+    SoldBatch(u32, u64),
     Equipped(u32),
     Removed(u32),
     Repaired(u32, u32, u32),

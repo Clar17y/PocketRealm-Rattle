@@ -224,13 +224,13 @@ pub fn mend(word: u32, worn: &[Worn]) -> (Vec<u32>, u32)
 
 /// Whether a fight could have ended with this record.
 #[total]
-pub fn sound(source: u32, outcome: u32, rounds: u32, xp: u32, lost: u32, loot: u32) -> bool
-    ensures exact { result ≡ specs.sound source outcome rounds xp lost loot }
+pub fn sound(source: u32, outcome: u32, rounds: u32, manual: bool, xp: u32, lost: u32, loot: u32) -> bool
+    ensures exact { result ≡ specs.sound source outcome rounds manual xp lost loot }
     ensures won { (result ≡ true) × (outcome ≡ 1) → lost ≡ 0 }
     ensures unpaid { (result ≡ true) × (2 ≤ outcome) → (xp ≡ 0) × (loot ≡ 0) }
     ensures known { result ≡ true → (1 ≤ source) × (source ≤ 4) × (1 ≤ outcome) × (outcome ≤ 3) }
 {
-    if source == 0 || source > 4 || rounds == 0 || rounds > 100 { return false; }
+    if source == 0 || source > 4 || rounds == 0 || rounds > (if manual && source == 4 { 1000 } else { 100 }) { return false; }
     if outcome == 1 { return lost == 0; }
     if xp != 0 || loot != 0 { return false; }
     outcome == 2 || (outcome == 3 && source != 4 && (source != 1 || lost == 0))

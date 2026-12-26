@@ -35,7 +35,7 @@ pub fn effect(kind: &str, value: u32, rounds: u32) -> String {
         ("cleanse_magic_dot", 1) => "Cleanses 1 magic DoT".to_string(),
         ("cleanse_magic_dot", n) => format!("Cleanses {} magic DoTs", n),
         ("buff_attack", n) => format!("Increases attack by {}%{}", n, during),
-        ("buff_defence", n) => format!("Increases defense and magic defense by {}{}", n, during),
+        ("buff_defence", n) => format!("Increases defence and magic defence by {}{}", n, during),
         _ => String::new(),
     }
 }
@@ -113,7 +113,7 @@ mod tests {
             ("heal_flat", 150, 0, "Restores 150 HP"), ("restore_mana", 45, 0, "Restores 45 mana"),
             ("cleanse_magic_dot", 1, 0, "Cleanses 1 magic DoT"), ("cleanse_magic_dot", 0, 0, "Cleanses all magic DoTs"),
             ("buff_attack", 25, 5, "Increases attack by 25% for 5 rounds"), ("buff_attack", 25, 1, "Increases attack by 25% for 1 round"),
-            ("buff_defence", 15, 0, "Increases defense and magic defense by 15"), ("", 3, 3, ""),
+            ("buff_defence", 15, 0, "Increases defence and magic defence by 15"), ("", 3, 3, ""),
         ] { assert_eq!(effect(kind, value, rounds), text); }
     }
 

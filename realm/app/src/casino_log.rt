@@ -448,7 +448,7 @@ pub mod tests {
         // The running game does not open the round again when its clock moves back.
         let mut watch = crate::casino_store::Watch::default();
         let mut visit = |form: Option<&str>, at| crate::Server::play(&mut g.clone(), &store, None,
-            if form.is_some() { "/play/casino-bet" } else { "/casino" }, form, at, &mut watch, &mut 0);
+            if form.is_some() { "/play/casino-bet" } else { "/casino" }, form, at, &mut watch, &mut crate::activity::Recent::default(), &mut 0);
         assert!(visit(None, NOW + 61_000).unwrap().contains("data-number"));
         let html = visit(None, NOW + 45_000).unwrap();
         assert!(html.contains("data-number") && html.contains("The clock of the game was set back"));

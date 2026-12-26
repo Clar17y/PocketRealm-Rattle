@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {revision} from '../../inventory/pinned.mjs';
+import {additions, inventorySources} from './salvage-inventory.mjs';
 import {fixture, source_sha256} from './salvage-reference.mjs';
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -200,6 +201,10 @@ export async function corpus() {
   for (const code of ['NO_CRAFTING_FACILITY', 'NOT_FOUND', 'INVALID_ITEM_TYPE', 'ITEM_EQUIPPED', 'ITEM_SOULBOUND',
     'NOT_SALVAGEABLE', 'INVALID_FORM', 'NO_SALVAGEABLE_ITEMS']) assert.ok(covered[code] > 0, code);
   assert.ok(coverage.destroyed > 0 && coverage.broken > 0 && coverage.leftOut > 0);
+  const prior = inputs.length;
+  Object.assign(marks, await additions(row));
+  coverage.inventory = inputs.length - prior;
+  assert.equal(coverage.inventory, 123);
   return {inputs, outputs, marks, coverage};
 }
 
@@ -226,6 +231,11 @@ function controls(inputs, outputs, expected, marks) {
     assert.notEqual(String(fields[field]), old, name);
     reject(name, index, encode(outputs.with(index, fields.join('\t'))));
   }
+  change('saleGold', marks.sale, 2, n => n + 1);
+  change('potionText', marks.effect, 1, 'Empty');
+  change('healTooMuch', marks.drink, 1, n => n + 1);
+  change('gearComparison', marks.diff, 1, n => -n);
+  change('combatText', marks.share, 1, 'Missing');
   change('freeSalvage', marks.priced, 1, 0);
   change('missingDiscount', marks.cheaper, 1, 50);
   change('fullRefund', marks.priced, 3, n => n + 1);
@@ -259,10 +269,10 @@ async function replay() {
   const {inputs, outputs, marks, coverage} = await corpus(), compared = probe !== '--reference-only';
   const requests = encode(inputs), expected = encode(outputs);
   const negativeControls = controls(inputs, outputs, expected, marks);
-  const hashes = {source_sha256, input_sha256:hash(requests), output_sha256:hash(expected)};
+  const hashes = {source_sha256, inventorySources, input_sha256:hash(requests), output_sha256:hash(expected)};
   // Freeze both streams before the native probe runs.
-  assert.equal(hashes.input_sha256, '6800d279292764136ea18d78a588ebc41a6e7e728bf058222f6a5b79ed3e9cea');
-  assert.equal(hashes.output_sha256, 'bf47ce874586064862bf8383a527f577d219177d2bf072a2dc68add5ccec8892');
+  assert.equal(hashes.input_sha256, 'a07979b9c0631df833132dda040276e3efe4ce3fe5b12a14c7c9be160c0e25a9');
+  assert.equal(hashes.output_sha256, '780a507414cd5a382345664eb2dc3496735605319d00181635f31c02e6b06c4d');
   if (compared) {
     const result = spawnSync(probe, [], {env:{}, input:requests, timeout:90_000, maxBuffer:expected.length + 65_536});
     if (result.error) throw result.error;
@@ -271,7 +281,7 @@ async function replay() {
     compare(inputs, expected, result.stdout);
   }
   console.log(JSON.stringify({revision, compared, rows:inputs.length, ...coverage, negativeControls, ...hashes,
-    observed:'Pinned salvage routes with their helpers, repair of everything worn, and list of fights.',
+    observed:'Pinned salvage, repair, combat history, bulk sale and consumable services, plus equipment, potion and combat text functions.',
     supplied:'In-memory tables, a turn bank that only subtracts, the validation library, the clock and the draws. '
       + 'The list route sends SQL. The harness evaluates each of its known conditions and orders in JavaScript, so '
       + 'PostgreSQL itself did not run. The order of worn pieces is the one in which the original creates the places.'}));

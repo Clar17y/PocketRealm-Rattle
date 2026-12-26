@@ -907,8 +907,30 @@ fn equip_option(out: &mut String, g: &Game, p: relics::Piece, key: u32, previous
         let place = if g.bag.stowed(previous) { "stash" } else { "backpack" };
         let _ = write!(out, "<p>Returns #{} to your {}.</p>", previous, place);
     }
+    compare_gear(out, g, key, previous);
     let label = if counted { format!("Equip one · {}", cargo_goods::label(key)) } else { format!("Equip #{}", key) };
     gear_form(out, g.version, "/play/equip", "item", key, &label);
+}
+
+fn compare_gear(out: &mut String, g: &Game, key: u32, previous: u32) {
+    let values = |id| {
+        let p = smithy::lookup(g, id).ok()?.piece;
+        let rolls = forge::decode(p.code);
+        let picks = rolls.as_ref().map_or(&[][..], |r| &r.picks[..]);
+        gear_text::values(p.kind, picks, g.trades.stoned(id))
+    };
+    let Some(spare) = values(key) else { return };
+    let worn = values(previous).unwrap_or([0; 11]);
+    out.push_str("<p>Compared with equipped gear");
+    let mut equal = true;
+    for (i, name) in gear_text::VALUES.iter().enumerate() {
+        let (gain, n) = salvage::change(spare[i], worn[i]);
+        if n == 0 { continue; }
+        equal = false;
+        let _ = write!(out, " · {}{}{} {}", if gain { "+" } else { "−" }, n, if i >= 9 { "%" } else { "" }, name);
+    }
+    if equal { out.push_str(" · No change"); }
+    out.push_str("</p>");
 }
 
 // A stone adds to the rolls, and a broken piece loses both.
@@ -1329,6 +1351,7 @@ fn inventory(out: &mut String, g: &Game, v: &View, shop: &workshop::Shop, used: 
         out.push_str("<p>This save has reached its limit for changes.</p>");
     } else if in_town(g) {
         out.push_str("<p>Sell the whole stack or enter a smaller quantity.</p>");
+        sell_mode(out, g);
     } else {
         out.push_str(r#"<p>Return to <a href="/map">town</a> to sell.</p>"#);
     }
@@ -1366,9 +1389,6 @@ fn inventory(out: &mut String, g: &Game, v: &View, shop: &workshop::Shop, used: 
                 escape_html(cargo_goods::icon(key)), label, amount(count as u64));
             if price > 0 {
                 let _ = write!(out, " · {} gold each", price);
-                if artisan::part(key).is_some_and(|p| !p.effect.is_empty()) {
-                    out.push_str(" · Combat only");
-                }
             } else if let Ok((kind, rarity, maximum)) = rack::counted(g, key) {
                 out.push_str(" · Pristine");
                 if !meets_level(g, kind) {
@@ -1381,6 +1401,7 @@ fn inventory(out: &mut String, g: &Game, v: &View, shop: &workshop::Shop, used: 
                 let _ = write!(out, r#" · <a href="/equipment#gear-{}">Manage equipment</a> · <a href="/storage#backpack">Manage in storage</a>"#, key);
             }
             out.push_str("</p>");
+            potion(out, g, v, key, false);
             if cargo_goods::rarity(key).is_none() { lore::item(out, g, &cargo_goods::label(key)); }
             out.push_str("</div>");
             sell_form(out, g, key, count, price, &label, "/play/sell-world");
@@ -1431,11 +1452,7 @@ fn stacks(out: &mut String, g: &Game, v: &View, stock: &[u32], kind: Stock) {
         };
         let _ = write!(out, r#"<div class="entry"><img alt="" src="/{}.webp">
 <div class="detail"><h3>{}</h3><p>{} in pack · {} gold each</p>"#, icon, name, amount(count as u64), price);
-        if crafted && index == 2 {
-            potion(out, g, v, false);
-        } else if crafted && index == 3 {
-            out.push_str("<p>Combat only</p>");
-        }
+        if crafted { potion(out, g, v, index + 7, false); }
         lore::item(out, g, name);
         out.push_str("</div>");
         sell_form(out, g, index, count, price, name, path);
@@ -1456,19 +1473,35 @@ fn sell_form(out: &mut String, g: &Game, key: u32, count: u32, price: u32, name:
     }
 }
 
-fn potion(out: &mut String, g: &Game, v: &View, stored: bool) {
+pub fn potion_effect(out: &mut String, key: u32) {
+    let Some(p) = artisan::part(key) else { return };
+    let text = gear_text::effect(p.effect, p.value, p.duration);
+    if !text.is_empty() {
+        let _ = write!(out, "<p>{}{}</p>", text, if p.effect == "heal_flat" { "" } else { " · Combat only" });
+    }
+}
+
+fn potion(out: &mut String, g: &Game, v: &View, key: u32, stored: bool) {
+    potion_effect(out, key);
+    let Some(p) = artisan::part(key) else { return };
+    if p.effect != "heal_flat" { return; }
     if g.version == u32::MAX { return; }
     if g.hero.recovery > 0 {
         out.push_str(r#"<p><a href="/rest">Recover at camp</a> before use.</p>"#);
     } else if v.hp >= v.max_hp {
         out.push_str("<p>Health is full.</p>");
     } else {
-        let path = if stored { "/play/use-stored" } else { "/play/use" };
+        let path = match (key, stored) {
+            (9, true) => "/play/use-stored", (9, false) => "/play/use",
+            (_, true) => "/play/drink-stored", (_, false) => "/play/drink",
+        };
         let _ = write!(out, r#"<form method="post" action="{}">
 <input type="hidden" name="rev" value="{}">"#, path, g.version);
-        if !stored { out.push_str(r#"<input type="hidden" name="item" value="2">"#); }
-        let _ = write!(out, r#"<button aria-label="Use {}Minor Health Potion">Use · +{} HP</button></form>"#,
-            if stored { "stored " } else { "" }, (v.max_hp - v.hp).min(50));
+        if key != 9 || !stored {
+            let _ = write!(out, r#"<input type="hidden" name="item" value="{}">"#, if key == 9 { 2 } else { key });
+        }
+        let _ = write!(out, r#"<button aria-label="Use {}{}">Use · +{} HP</button></form>"#,
+            if stored { "stored " } else { "" }, escape_html(p.name), (v.max_hp - v.hp).min(p.value));
     }
 }
 
@@ -1662,7 +1695,7 @@ fn storage_row(out: &mut String, g: &Game, v: &View, row: &StorageRow, stored: b
         }
     }
     out.push_str("</div></div>");
-    if key == 9 { potion(out, g, v, stored); }
+    potion(out, g, v, key, stored);
     if single {
         storage_form(out, g.version, key, &label, max, stored, Cargo::Move);
     } else if town {
@@ -1680,11 +1713,65 @@ fn storage_row(out: &mut String, g: &Game, v: &View, row: &StorageRow, stored: b
     selectable
 }
 
-fn storage_section(out: &mut String, g: &Game, v: &View, stored: bool, full: bool) {
+// A sale uses the same numbers as storage. Only one stack or piece per box.
+fn sell_mode(out: &mut String, g: &Game) {
+    let mut goods = Vec::new();
+    for row in storage_rows(g, false) {
+        let (units, copies, price, rarity) = if cargo_goods::stackable(row.key) {
+            (row.count, 1, cargo::unit_price(row.key), 0)
+        } else {
+            let Ok(c) = scrap::selection(g, row.key, 0) else { continue };
+            let copies = row.piece.map_or(row.count, |p| p.copies);
+            (1, copies.min(salvage::BATCH as u32), crate::gear::price(&c.piece), c.piece.rarity)
+        };
+        if price != 0 {
+            for _ in 0..copies { goods.push((row.key, units, units as u64 * price as u64, rarity)); }
+        }
+    }
+    out.push_str(r#"<details class="sales"><summary>Sell Mode</summary>"#);
+    if goods.is_empty() { out.push_str("<p>No items to sell.</p>"); }
+    for (i, group) in goods.chunks(salvage::BATCH).enumerate() {
+        let sum: u64 = group.iter().map(|r| r.2).sum();
+        let ask = group.iter().any(|r| r.3 != 0 && settings::asks(g, Some(r.3)));
+        let _ = write!(out, r#"<div class="batch"><form id="sale-{}" method="post" action="/play/sell-batch">
+<input type="hidden" name="rev" value="{}"><p>All {} together · {} gold</p>"#, i, g.version, group.len(), amount(sum));
+        out.push_str(if ask {
+            r#"<details class="abandon"><summary>Sell selected</summary><p>Sell the selected items?</p><button>Confirm sale</button></details>"#
+        } else { "<button>Sell selected</button>" });
+        out.push_str("</form>");
+        for &(key, n, gold, _) in group {
+            let _ = write!(out, r#"<label><input type="checkbox" form="sale-{}" name="item" value="{}"> {} × {} · {} gold</label>"#,
+                i, key, amount(n as u64), storage_label(g, key), amount(gold));
+        }
+        out.push_str("</div>");
+    }
+    out.push_str("</details>");
+}
+
+pub fn stash_letter(path: &str) -> Option<char> {
+    let letter = path.strip_prefix("/storage/")?;
+    if letter.len() != 1 { return None; }
+    letter.chars().next().filter(char::is_ascii_uppercase)
+}
+
+fn storage_section(out: &mut String, g: &Game, v: &View, stored: bool, full: bool, letter: Option<char>) {
     let (id, title, path, verb) = if stored { ("stash", "Stash", "/play/withdraw-batch", "Withdraw") }
         else { ("backpack", "Backpack", "/play/deposit-batch", "Deposit") };
-    let rows = storage_rows(g, stored);
+    let mut rows = storage_rows(g, stored);
     let _ = write!(out, r#"<section class="panel" id="{}"><h2>{}</h2>"#, id, title);
+    if stored && !rows.is_empty() {
+        out.push_str(r##"<div class="row tools">Find a word starting with <a href="/storage#stash">All</a>"##);
+        for ch in 'A'..='Z' {
+            let _ = write!(out, r##"<a href="/storage/{}#stash">{}</a>"##, ch, ch);
+        }
+        out.push_str("</div>");
+        if let Some(ch) = letter {
+            rows.retain(|row| storage_label(g, row.key).split_whitespace()
+                .any(|word| word.chars().next().is_some_and(|c| c.eq_ignore_ascii_case(&ch))));
+            let _ = write!(out, "<p>Stash · {}</p>", ch);
+        }
+        out.push_str(r#"<p>Withdraw before selling. <a href="/salvage">Salvage Mode</a> also accepts stashed gear.</p>"#);
+    }
     if rows.is_empty() {
         out.push_str("<p>Nothing here.</p>");
     } else if in_town(g) && g.version != u32::MAX {
@@ -1717,7 +1804,7 @@ fn storage_section(out: &mut String, g: &Game, v: &View, stored: bool, full: boo
     out.push_str("</section>");
 }
 
-fn storage(out: &mut String, g: &Game, v: &View, time: u64, used: u32, space: &Capacity, pending: usize) {
+fn storage(out: &mut String, g: &Game, v: &View, time: u64, used: u32, space: &Capacity, pending: usize, letter: Option<char>) {
     let _ = write!(out, r##"<section class="storage"><small>{}</small><h1>Storage</h1>
 <div class="row tools"><a href="/inventory">‹ Inventory</a><a href="#backpack">Backpack ↓</a>
 <a href="#stash">Stash ↓</a><a href="/equipment">Equipment ›</a></div>"##, here(g));
@@ -1728,8 +1815,8 @@ fn storage(out: &mut String, g: &Game, v: &View, time: u64, used: u32, space: &C
         out.push_str(r#"<p>Move items in <a href="/map">town</a>. Here you can still equip gear, use health potions or discard items. Discard a whole carried stack to free its slot.</p>"#);
     }
     if pending > 0 { pending_loot(out, g, time, space.available); }
-    storage_section(out, g, v, false, space.available == 0);
-    storage_section(out, g, v, true, space.available == 0);
+    storage_section(out, g, v, false, space.available == 0, None);
+    storage_section(out, g, v, true, space.available == 0, letter);
     out.push_str("</section>");
 }
 
@@ -3160,6 +3247,55 @@ fn hunt_round(out: &mut String, number: usize, row: &wilds::Round, step: &tactic
         row.hp, row.stamina, row.mana, name, row.enemy);
 }
 
+fn share_fight(out: &mut String, g: &Game, last: &crate::hunt::Log, f: &wilds::Fight,
+    battle: Option<&tactics::Battle>, mob: &str, zone: &str, outcome: &str,
+    paid: Option<[u32; 3]>, skill: &str, remote: bool) -> Outcome<()> {
+    let mut blows = Vec::new();
+    for (i, row) in f.log.iter().enumerate() {
+        let step = battle.and_then(|b| b.steps.get(i));
+        let mut action = |own, damage, missed| blows.push(gear_text::Blow {
+            round:i as u32 + 1, own, damage, missed, hp:row.hp, enemy:row.enemy,
+        });
+        for own in [f.first == 1, f.first != 1] {
+            if own {
+                if step.map_or(f.first == 1 || row.hp != 0, |s| s.executed) {
+                    action(true, row.player, row.player == 0 && row.defend == 0 && step.is_none());
+                }
+            } else if step.map_or(f.first != 1 || row.enemy != 0, |s| s.mob_executed) {
+                action(false, row.mob, row.mob == 0 && step.is_none());
+            }
+        }
+        if let Some(s) = step {
+            if s.player_tick > 0 { action(false, s.player_tick, false); }
+            if s.enemy_tick > 0 { action(true, s.enemy_tick, false); }
+        }
+    }
+    let mut skills = Vec::new();
+    if let Some(grants) = paid {
+        for (name, xp) in COMBAT.into_iter().zip(grants) {
+            if xp > 0 { skills.push((name, xp)); }
+        }
+    } else if last.skill_xp > 0 { skills.push((skill, last.skill_xp)); }
+    let mut loot = Vec::new();
+    if f.outcome == 1 && remote {
+        for (id, n) in harvest::drops(last.mob, f.seed)?.0 {
+            loot.push((item_label(cargo_goods::item(id)), n));
+        }
+    } else if f.outcome == 1 {
+        for (i, &n) in last.rewards(f)?.iter().enumerate() {
+            if n > 0 { loot.push((drop_item(i as u32).1.to_string(), n)); }
+        }
+    }
+    let text = gear_text::fight(&gear_text::Fight {
+        player:g.origin.as_ref().map_or("You", |o| o.name.as_str()), outcome, mob, zone,
+        time:&crate::post_page::timestamp(last.at), maximum:outfit::rewarded_maximum(&last.stats, last.mask, &last.worn),
+        enemy:f.maximum, blows:&blows, xp:last.character_xp, skills:&skills, loot:&loot,
+    });
+    let _ = write!(out, r#"<details><summary>Copy combat log</summary><p>Select and copy this text. Health is shown at the end of each round.</p>
+<textarea readonly rows="12" aria-label="Combat log">{}</textarea></details>"#, escape_html(&text));
+    Ok(())
+}
+
 fn encounter(out: &mut String, g: &Game) -> Outcome<()> {
     let remote = g.world.as_ref().filter(|w| w.recent & 2 != 0).and_then(|w| w.hunt.as_ref());
     let (last, record) = if let Some(h) = remote {
@@ -3249,6 +3385,8 @@ Your HP {} → {} · Enemy HP {} → {}<br>Stamina {} → {} · Mana {} → {}</
         hunt_loadout(out, last, r, b)?;
         let _ = write!(out, "<small>Combat template · {} step{}</small>", r.slots.len(), if r.slots.len() == 1 { "" } else { "s" });
     }
+    share_fight(out, g, last, fight, battle.as_ref(), m.name, atlas::name(m.zone), result,
+        record.map(|r| r.paid), a.skill, remote.is_some())?;
     out.push_str(r#"<h2>Round history</h2><div class="log">"#);
     for (i, row) in fight.log.iter().enumerate() {
         if let Some(b) = &battle {
@@ -3267,6 +3405,25 @@ Your HP {} → {} · Enemy HP {} → {}<br>Stamina {} → {} · Mana {} → {}</
     }
     out.push_str(r#"</div><a href="/hunt">‹ Back to hunt</a></section>"#);
     Ok(())
+}
+
+// Keep the escaped receipt, before adding any character, session or form fields.
+pub fn activity(g: &Game, receipt: &Receipt, at: u64) -> Outcome<String> {
+    let mut message = String::new();
+    let label = match receipt {
+        Receipt::WorldHunt | Receipt::Encounter => "Fought a creature",
+        Receipt::WorldRoom | Receipt::Room | Receipt::Site(true) => "Fought a site room",
+        Receipt::Site(false) => "Played a site round",
+        Receipt::WorldJourney | Receipt::Explored => "Explored the wilderness",
+        Receipt::WorldTravel => "Travelled",
+        Receipt::Training => "Trained",
+        Receipt::Bet(_) => "Placed a bet",
+        _ => {
+            notice(&mut message, receipt.clone(), g, &camp::view(&g.hero, at)?);
+            return Ok(crate::characters::scoped(message, g.origin.as_ref().map(|o| o.name.as_str())));
+        }
+    };
+    Ok(format!("<p>{}</p>", label))
 }
 
 fn notice(out: &mut String, receipt: Receipt, g: &Game, v: &View) {
@@ -3329,6 +3486,10 @@ fn notice(out: &mut String, receipt: Receipt, g: &Game, v: &View) {
             if deposit { "Deposit" } else { "Withdrawal" }, count),
         Receipt::Discarded(key, qty) => format!("Discarded {} × {}", amount(qty as u64), storage_label(g, key)),
         Receipt::Claimed(taken, discarded) => format!("Pending loot · {} claimed · {} discarded", taken, discarded),
+        Receipt::Drank(key, stored, healed) => format!("Used {}{} · +{} HP · {} / {} HP",
+            item_label(key), if stored { " from stash" } else { "" }, healed, v.hp, v.max_hp),
+        Receipt::SoldBatch(0, _) => "No items to sell.".to_string(),
+        Receipt::SoldBatch(count, gold) => format!("Sold {} item{} · +{} gold", count, if count == 1 { "" } else { "s" }, amount(gold)),
         Receipt::DrankStored(healed) => format!("Used {} from stash · +{} HP · {} / {} HP",
             goods(2).1, healed, v.hp, v.max_hp),
         Receipt::Equipped(id) => format!("Equipped {}", gear_label(g, id)),
@@ -3453,6 +3614,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         _ if badge_page::path(path) => "Achievements",
         _ if smithy::path(path) => "Forge",
         _ if crate::vex_page::path(path) => "Vex",
+        _ if stash_letter(path).is_some() => "Storage",
         _ if recipe_path(path) => "Workshop recipes",
         _ if template_path(path) => "Combat templates",
         _ if tree.is_some() => "Talents",
@@ -3480,12 +3642,22 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         "/travel-log" => "/map",
         "/equipment" | "/weapons" | "/catalog" | "/storage" => "/inventory", "/room-log" | "/site-fight" => "/sites", "/encounter" => "/hunt",
         "/explore" | "/journey" => "/",
-        _ if scrap_page::path(path) => "/inventory",
+        _ if scrap_page::path(path) || stash_letter(path).is_some() => "/inventory",
         _ if fight_page::path(path) => "/log",
         _ if crate::vex_page::path(path) => "/", _ => path,
     };
     let mut out = start(title, tab);
     player_bar(&mut out, g, path);
+    let scene = match path {
+        "/equipment" => Some("equipment"),
+        "/inventory" | "/storage" => Some("inventory"),
+        _ if stash_letter(path).is_some() => Some("inventory"),
+        _ if smithy::path(path) => Some("forge"),
+        _ => production_page::TRADES.iter().position(|t| t.0 == path).map(|i| artisan::skill(i as u32)),
+    };
+    if let Some(name) = scene {
+        let _ = write!(out, r#"<img class="trade-scene" alt="" src="/screen_{}.webp">"#, name);
+    }
     let v = camp::view(&g.hero, time)?;
     let shop = g.shop.unwrap_or_else(|| workshop::new_shop(time));
     let (used, space) = cargo::occupancy(g, time);
@@ -3526,7 +3698,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         "/equipment" => equipment(&mut out, g, &v, used, space.slots)?,
         "/weapons" => weapons(&mut out, g, &space),
         "/catalog" => catalog(&mut out, g),
-        "/storage" => storage(&mut out, g, &v, time, used, &space, pending),
+        _ if path == "/storage" || stash_letter(path).is_some() => storage(&mut out, g, &v, time, used, &space, pending, stash_letter(path)),
         "/workshop" => workshop_page(&mut out, g, &v, &shop, time, &space),
         _ if smithy::path(path) => forge_page::render(&mut out, g, &v, path, time)?,
         _ if crate::vex_page::path(path) => crate::vex_page::render(&mut out, g, path, space.available)?,
@@ -3561,7 +3733,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
 fn offered_on(path: &str) -> (&'static str, &'static str) {
     let action = path.strip_prefix("/play/").unwrap_or("");
     match action.split('-').next().unwrap_or("") {
-        _ if action == "use-stored" => ("/storage", "Storage"),
+        "use-stored" | "drink-stored" => ("/storage", "Storage"),
         "deposit" | "withdraw" | "discard" | "claim" => ("/storage", "Storage"),
         "use" | "sell" => ("/inventory", "Inventory"),
         "equip" | "unequip" | "repair" => ("/equipment", "Equipment"),

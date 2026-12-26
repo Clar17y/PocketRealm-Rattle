@@ -5,6 +5,7 @@ rattle_binary(
     deps = [
         "//realm/artisan:artisan",
         "//realm/salvage:salvage",
+        "//realm/salvage/text:gear_text",
         "//realm/upkeep:upkeep",
         "@rattle//library/std",
     ],

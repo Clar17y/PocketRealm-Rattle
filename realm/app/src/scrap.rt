@@ -50,12 +50,16 @@ fn look(g: &Game, item: u32, earlier: u32) -> Outcome<Offer> {
         let held = cargo::quantity(g, item, false)? != 0 || cargo::quantity(g, item, true)? != 0;
         return Err(if held { "INVALID_ITEM_TYPE" } else { "NOT_FOUND" });
     }
+    offer(g, selection(g, item, earlier)?)
+}
+
+pub fn selection(g: &Game, item: u32, earlier: u32) -> Outcome<Choice> {
     let key = match smithy::counted(item) {
         Some((stock, stored, 1)) if goods::count(g, stock, stored) > earlier => item,
         Some(_) => return Err("NOT_FOUND"),
         None => gear::copy(g, item.checked_sub(cargo::STACKS).ok_or("NOT_FOUND")?, earlier)?,
     };
-    offer(g, smithy::lookup(g, key)?)
+    smithy::lookup(g, key)
 }
 
 pub fn single(g: &mut Game, now: u64, item: u32) -> Outcome<Receipt> {
@@ -92,7 +96,8 @@ pub fn batch(g: &mut Game, now: u64, items: &[u32]) -> Outcome<Receipt> {
 
 fn take(g: &mut Game, now: u64, pieces: Vec<Offer>, turns: u32) -> Outcome<Receipt> {
     // A free order leaves the bank and its clock alone.
-    if turns != 0 { g.hero = camp::charge(&g.hero, now, turns)?.player; }
+    let turns = g.guild.boon().price(turns);
+    if turns != 0 { crate::guild_log::pay(g, now, turns)?; }
     let mut back: Vec<(u32, u32)> = Vec::new();
     for o in &pieces {
         smithy::remove(g, o.choice)?;
@@ -137,6 +142,77 @@ mod tests {
         *carried = 3;
         *stored = 2;
         (g, at)
+    }
+
+    #[test]
+    fn each_piece_counts_once_towards_both_goals() {
+        let (mut g, at) = supplied();
+        if g.badges.is_none() { g = act(&g, Action::Track, at); }
+        let key = goods::piece(TRINKET, 1);
+        *g.world.as_mut().unwrap().goods.balances(key).unwrap().0 = 500;
+        g.hero.turns = 64_800;
+        g.hero.turn_at = at;
+        let mut count = 0;
+        for n in [49, 1, 50, 50, 50, 50, 50, 50, 50, 50, 49, 1] {
+            let order = Action::SalvageBatch(vec![key; n]);
+            let rev = g.version;
+            g = act(&g, order.clone(), at);
+            count += n;
+            assert_eq!(g.past.pieces, count as u32);
+            let book = &g.badges.as_ref().unwrap().book;
+            assert_eq!((book.at[25] != 0, book.at[26] != 0), (count >= 50, count >= 500));
+            assert!(matches!(g.change(rev, order, at), Err("STALE_FORM")));
+        }
+        assert_eq!(count, 500);
+    }
+
+    #[test]
+    fn sales_skip_unavailable_goods_and_never_overflow_the_purse() {
+        let (mut g, at) = supplied();
+        let gear = goods::piece(TRINKET, 1);
+        let herb = goods::item(69);
+        *cargo::balances(&mut g, herb).unwrap().0 = 3;
+        let stored = smithy::pristine(gear, true);
+        let sale = Action::SellBatch(vec![stored, gear, herb, herb, 0, gear, gear, gear]);
+        let Ok((after, Receipt::SoldBatch(count, gold))) = g.change(g.version, sale.clone(), at) else { panic!("sale") };
+        assert_eq!((count, gold), (4, 3 * (4 + gear::price(&smithy::lookup(&g, gear).unwrap().piece)) as u64));
+        assert_eq!((goods::count(&after, gear, false), goods::count(&after, gear, true), cargo::carried(&after, herb)), (0, 2, 0));
+        assert_eq!(act(&g, sale.clone(), at).encode(), after.encode());
+        let skip = Action::SellBatch(vec![0, stored]);
+        assert!(matches!(g.change(g.version, skip, at), Ok((n, Receipt::SoldBatch(0, 0))) if n.version == g.version));
+        g.field.gold = i32::MAX as u32 - gold as u32;
+        assert_eq!(act(&g, sale.clone(), at).field.gold, i32::MAX as u32);
+        g.field.gold += 1;
+        refused(&g, sale, at, "GOLD_LIMIT");
+    }
+
+    #[test]
+    fn a_potion_empties_only_its_own_stack_and_resets_the_clock() {
+        let (mut g, at) = supplied();
+        g.hero.hp = 1;
+        g.hero.hp_at = at;
+        let combat = goods::item(71);
+        *cargo::balances(&mut g, combat).unwrap().0 = 1;
+        refused(&g, Action::Potion(combat, false), at, "COMBAT_ONLY");
+        for key in [goods::item(69), goods::item(70)] {
+            for stored in [false, true] {
+                let mut g = g.clone();
+                let (backpack, stash) = cargo::balances(&mut g, key).unwrap();
+                *backpack = 1;
+                *stash = 1;
+                let later = at + 1;
+                let v = g.view(later).unwrap();
+                let order = Action::Potion(key, stored);
+                let next = act(&g, order.clone(), later);
+                let amount = if key == goods::item(69) { 150 } else { 400 };
+                assert_eq!((next.hero.hp, next.hero.hp_at), ((v.hp + amount).min(v.max_hp), later));
+                assert_eq!(cargo::quantity(&next, key, stored), Ok(0));
+                assert_eq!(cargo::quantity(&next, key, !stored), Ok(1));
+                refused(&next, order.clone(), later, "NOT_FOUND");
+                g.hero.hp = v.max_hp;
+                refused(&g, order, at, "FULL_HP");
+            }
+        }
     }
 
     fn held(g: &Game) -> Vec<(u32, u32)> {
