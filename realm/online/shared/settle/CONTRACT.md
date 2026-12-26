@@ -68,4 +68,5 @@ settle_all(tx, &[(attacker, &dues), (defender, &others)], &mut done.live)?;
 The unit tests cover the limit of the treasury, rises by several levels and above level 1,000, a contract that finishes
 in the middle, and the badges behind each statistic. `trial/settle.py` runs a finished contract, a rising guild, a full
 treasury, two members at the same moment, twelve members on eight connections, a lost COMMIT, players of two guilds in
-opposite order, and mining over HTTP. The recording `contracts/finish-gathering` matches in rows and messages.
+opposite order, and over HTTP mining and a cleared site. The recording `contracts/finish-gathering` matches in rows and
+messages.
