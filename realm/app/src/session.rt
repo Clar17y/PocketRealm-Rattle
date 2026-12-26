@@ -36,9 +36,10 @@ fn same(a: &str, b: &str) -> bool { accounts::same(a.as_bytes(), b.as_bytes()) }
 /// result says anything about it.
 pub fn word() -> Outcome<u32> { Ok(u32::from_le_bytes(random()?)) }
 
-// The fields after the form token, which must come first and only once.
+// The fields after the form token, which must come first and only once. A form
+// that is only a button has no other field.
 fn fields<'a>(csrf: &str, body: &'a str) -> Option<&'a str> {
-    let (first, fields) = body.split_once('&')?;
+    let (first, fields) = body.split_once('&').unwrap_or((body, ""));
     if !first.strip_prefix("csrf=").is_some_and(|token| same(csrf, token))
         || fields.split('&').any(|pair| pair.starts_with("csrf=")) { return None; }
     Some(fields)
@@ -470,6 +471,8 @@ mod tests {
         assert!(s.hosting(Some(&first), 2) && !s.hosting(None, 2));
         let body = format!("csrf={}&rev=0", s.host_token().unwrap());
         assert_eq!(s.host_submitted(&body), Some("rev=0"));
+        assert_eq!(s.host_submitted(body.strip_suffix("&rev=0").unwrap()), Some(""));
+        assert!(s.host_submitted("").is_none() && s.host_submitted("csrf=").is_none());
         assert!(!body.contains(&first) && !body.contains(&host));
         assert!(s.host_submitted(&format!("{}&csrf=1", body)).is_none());
         assert!(s.host_submitted("rev=0").is_none() && s.host_submitted("csrf=1&rev=0").is_none());

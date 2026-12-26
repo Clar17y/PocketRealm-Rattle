@@ -264,5 +264,6 @@ check_campaign worldevents event_restart
 check_probe pvp pvp_replay
 check_campaign pvp pvp_restart
 check_probe operations operations_replay
+check_campaign operations operations_restart
 python3 -B -m unittest discover -s measure -p test_mutations.py
 printf 'PASS real application, saves, service outcomes and battle replays\n'

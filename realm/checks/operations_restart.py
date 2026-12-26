@@ -300,7 +300,7 @@ def outsiders(app):
                 second = Host(live)
                 expect(host.request(), 200)
                 require("Are you the host?" in host.request()[2].decode(), "the desk moved")
-                require(cookie(second.request("/leave", dict(csrf=second.csrf)), clear=True), "left")
+                require(cookie(second.request("/leave", second.page().form(DESK+"/leave")), clear=True), "left")
                 require(expect(second.request("/log"), 403) in answers, "closed desk")
         raw = b"".join(path.read_bytes() for path in save.parent.rglob("*") if path.is_file())
         require(not any(secret.encode() in raw for secret in SECRETS), "secrets on the disk")
@@ -312,7 +312,8 @@ def choices(host, name, action, values):
     """Choose from the lists of the page like a person."""
     if action != "item":
         return address(name), values
-    page = host.page(reply=host.request("/items", dict(csrf=host.csrf, player=name, name="ingot", kind="Resource")))
+    search = host.page(address(name)).form(DESK+"/items")
+    page = host.page(reply=host.request("/items", search | dict(name="ingot", kind="Resource")))
     options = page.options["item"]
     key = next(value for text, value in options.items() if text.startswith("Copper Ingot"))
     return page, dict(values, item=key)
@@ -507,7 +508,7 @@ def remains(save, torn):
 
 
 def stops(app, held, hand, files, act, wrote=None):
-    """Kill the game before each file of one decision, and before each file of the start that finishes it."""
+    """Kill the game before each file of one decision and after the last one, and the same way the start that finishes it."""
     with root(files) as save, party.server(app, save, RESUME) as live:
         expect(act(Host(live)), 200)
         end = folder(save)
@@ -531,7 +532,7 @@ def stops(app, held, hand, files, act, wrote=None):
             require(folder(save) == (end if count else files), "finished or as if nothing was asked")
             states.append(state)
             kills += 1
-    require(len(states) == wrote, "files of this decision")
+    require(len(states) == wrote + 1, "files of this decision")
     for state in states[1:]:
         for count in range(12):
             with root(state) as save:
@@ -656,7 +657,7 @@ def notices(app):
             require("Nothing has happened yet." in told(a, 0).html, "a quiet day")
             boss, place = next(text for text, zone in host.page().options["zone"].items() if zone == "2").split(" in ")
             host.decide("", "boss", f"{boss} called to {place}", zone=2)
-            host.decide(address(A), "turns", "59,800 turns given", amount=1_000_000)
+            host.decide(address(A), "turns", "59,800 of 1,000,000 turns given, then the bank was full", amount=1_000_000)
             page = told(a, 2)
             require(f"{boss} has appeared in {place}!" in page.html and "Your turns are full (64,800/64,800)!" in page.html, "both")
             require("turns" not in told(b, 1).html.split("<h1>Notices</h1>")[1], "only the boss")
@@ -685,7 +686,7 @@ def reports(app):
 
             def send(client, status=200, **values):
                 fields = Page(expect(client.request("/reports"), 200).decode()).form(client.base+"/play/report-send")
-                require(list(fields)[:2] == ["csrf", "player"], "scoped form")
+                require(next(iter(fields)) == "csrf", "the form token first")
                 return expect(client.request("/play/report-send", fields | values), status).decode()
             before = folder(save)
             require("SUP-00000001 is with your host now" in send(a, privacy=0, category=0, area=3, **texts), "sent")
@@ -813,9 +814,11 @@ def figures(held, hand):
             page = host.page("/figures").html
             require(all(f"{len(raw):,} of " in page for _, _, raw in party.snapshot(save).values()), "the size of each file")
             require(all(name in page for name in NAMES) and "Mining" in page, "everybody")
-            with guard(save):
-                hand.clock(first + 2*MINUTE)
-                host.page()
+            # The land may begin an event meanwhile, but the desk has nothing new to keep.
+            before = folder(save)[FILE]
+            hand.clock(first + 2*MINUTE)
+            host.page()
+            require(folder(save)[FILE] == before, "no write without a new answer")
             expect(a.request("/sites"), 200)
             hand.clock(first + 3*MINUTE)
             hand.stop(0)

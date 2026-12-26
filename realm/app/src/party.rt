@@ -305,7 +305,7 @@ impl Party {
         let name = self.group.name(actor)?;
         if fields.is_some() != reads { return Err("NOT_FOUND"); }
         if let Some(body) = fields {
-            Form::new(characters::submitted(Some(name), body)?).end()?;
+            if !body.is_empty() { return Err("INVALID_FORM"); }
             let mut files = Files { store:save, group:&self.group, shared:&mut self.shared, land:self.calendar.land, members:&mut self.admitted };
             self.office.read(&mut files, actor, time)?;
         }
@@ -319,7 +319,7 @@ impl Party {
         if fields.is_some() != path.starts_with("/play/") { return Err("NOT_FOUND"); }
         let mut notice = String::new();
         if let Some(body) = fields {
-            let report = report_store::written(&mut Form::new(characters::submitted(Some(name), body)?), actor, time)?;
+            let report = report_store::written(&mut Form::new(body), actor, time)?;
             let mut files = Files { store:save, group:&self.group, shared:&mut self.shared, land:self.calendar.land, members:&mut self.admitted };
             let serial = self.office.hear(&mut files, report)?;
             notice = format!("Report {} is with your host now.", report_store::title(serial));

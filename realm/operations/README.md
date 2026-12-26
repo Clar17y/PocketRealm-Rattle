@@ -65,6 +65,8 @@ All lines are checked first. If one is wrong, the page names it and nothing chan
 
 On each day on which the game runs, it copies the whole save folder into `copies`, under the date in UTC. The newest seven copies stay. The desk shows the date of the last one. If a copy fails, the terminal and the desk say why, the game goes on and tries again every hour. A copy on the same disk doesn't help when the disk breaks, so take one elsewhere from time to time.
 
+A copy holds all that the game keeps, so also the members' letters and the salted check values of their passwords. Without them nobody could play on from it. Only your user account can open the files. Keep a copy that you take elsewhere just as private.
+
 To go back to a copy, stop the game first. Then put the present files aside and the old ones in their place, always all of them together:
 
 ```sh

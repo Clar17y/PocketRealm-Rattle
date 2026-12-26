@@ -889,6 +889,11 @@ mod tests {
         assert!(p.bosses.state.open().is_some());
         assert_eq!(post(&mut p, &camp, "boss", "zone=4&reason=", at).err(), Some("SLOT_CONFLICT"));
         for zone in [0, 3] { assert_eq!(post(&mut p, &camp, "boss", &format!("zone={}&reason=", zone), at).err(), Some("NOT_FOUND"), "{}", zone); }
+        // The members read about it. Their button sends no field of its own.
+        let mut news = |path: &str, body: Option<&str>| p.member(&camp.store, 2, path, body, at, 0);
+        assert!(news("/notices", None).unwrap().contains(">New<"));
+        assert_eq!(news("/play/notices-read", Some("all=1")).err(), Some("INVALID_FORM"));
+        assert!(!news("/play/notices-read", Some("")).unwrap().contains(">New<"));
         // Nothing in the land changes while the game is paused.
         post(&mut p, &camp, "pause", "reason=", at).unwrap();
         for (action, body) in [("event", "event=300&reason="), ("boss", "zone=4&reason=")] {
@@ -957,18 +962,18 @@ mod tests {
         let (group, members, at) = hunters();
         let camp = Camp::new("reports", &group, &members);
         let mut p = opened(&camp, at);
-        let send = |p: &mut Party, actor: u32, name: &str, title: &str| {
-            let form = format!("player={}&privacy=0&category=0&area=1&title={}&description=It+was+gone+%3Cb%3E&expected=&actual=&steps=&screen=", name, title);
+        // The session and the address say who sends it.
+        let send = |p: &mut Party, actor: u32, title: &str| {
+            let form = format!("privacy=0&category=0&area=1&title={}&description=It+was+gone+%3Cb%3E&expected=&actual=&steps=&screen=", title);
             p.member(&camp.store, actor, "/play/report-send", Some(&form), at, 0)
         };
         for _ in 0..2 {
-            let html = send(&mut p, 2, "Briar", "Lost+sword").unwrap();
+            let html = send(&mut p, 2, "Lost+sword").unwrap();
             assert!(html.contains("Report SUP-00000001 is with your host now.") && html.contains("Lost sword"));
         }
         assert_eq!((p.office.state.reports.written, p.office.state.written), (1, 0));
-        assert_eq!(send(&mut p, 2, "Hazel", "Another+one").err(), Some("WRONG_CHARACTER"));
-        assert_eq!(send(&mut p, 2, "Briar", "Bad").err(), Some("INVALID_FORM"));
-        assert!(send(&mut p, 1, "Hazel", "No+boss").is_ok());
+        for wrong in ["Bad", "Another+one&player=Hazel"] { assert_eq!(send(&mut p, 2, wrong).err(), Some("INVALID_FORM")); }
+        assert!(send(&mut p, 1, "No+boss").is_ok());
         let other = p.member(&camp.store, 1, "/reports", None, at, 0).unwrap();
         assert!(other.contains("SUP-00000002") && !other.contains("SUP-00000001") && !other.contains("Lost sword"));
 
