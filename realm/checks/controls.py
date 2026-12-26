@@ -614,7 +614,7 @@ WORLD_CONTROLS = {
         "last-come-first": ("next", "least(seats, false)", "least(seats, true)", "complete none"),
         "one-place-more": ("crowded", "seats.len() > PLACES", "seats.len() > PLACES + 1", "exact"),
         "forget-the-bytes": ("crowded", " || total(seats) > HELD", "", "exact"),
-        "count-one-client": ("total", "seat.held.saturating_add(total(rest))", "seat.held", "exact"),
+        "largest-for-all": ("total", "seat.held.saturating_add(total(rest))", "seat.held.max(total(rest))", "exact"),
         "read-the-next-request": ("missing", "end.saturating_sub(have).min(CHUNK)", "CHUNK", "inside complete"),
         "read-all-at-once": ("missing", ".min(CHUNK)", "", "chunk"),
         "end-without-a-blank-line": ("head_end", " && bytes[i + 3] == b'\\n'", "", "returns-then-bytes-eq13-clause-found"),
@@ -624,7 +624,7 @@ WORLD_CONTROLS = {
         "shut-too-late": ("shut", ">= QUEUE", "> QUEUE", "exact"),
         "shut-out-the-newcomer": ("complete", "if seat.turn == 0 { complete(rest) } else { complete(rest).saturating_add(1) }",
                                   "complete(rest).saturating_add(1)", "exact"),
-        "one-socket-too-few": ("poll_set", "let mut count = 1;", "let mut count = 0;", "loop-who-init"),
+        "one-entry-too-many": ("poll_set", "(set, count)", "(set, count + 1)", "size"),
     }),
     "worldevents": (("resting", "now.saturating_sub(last) <= 1_800_000", "1_800_000 >= now.saturating_sub(last)"), {
         "short-zone-event": ("lifetime", "21_600_000", "14_400_000", "exact"),
@@ -1001,10 +1001,9 @@ def check_world():
                           "keep-62-bets", "accept-short-history", "accept-foreign-word", "check-wrong-round", "list-zero",
                           "sleep-past-a-client", "sleep-past-the-look", "look-every-millisecond", "drop-the-newest",
                           "look-at-the-first-only", "one-place-off", "confuse-the-lists", "last-come-first",
-                          "one-place-more", "forget-the-bytes", "count-one-client", "read-the-next-request",
+                          "one-place-more", "forget-the-bytes", "largest-for-all", "read-the-next-request",
                           "read-all-at-once", "end-without-a-blank-line", "cut-the-blank-line", "skip-a-byte",
-                          "look-at-every-second-byte", "leave-the-last-place-empty", "shut-too-late",
-                          "shut-out-the-newcomer", "one-socket-too-few"}
+                          "look-at-every-second-byte", "shut-too-late", "shut-out-the-newcomer", "one-entry-too-many"}
             return goals, [] if name in no_example else goals
 
         verify("realm/" + target, target, faults, alternate, expected)
