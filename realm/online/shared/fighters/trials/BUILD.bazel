@@ -1,0 +1,13 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "fighter_trial",
+    deps = [
+        "//realm/json:json",
+        "//realm/online/base:onlinebase",
+        "//realm/online/shared/fighters:onlinefighters",
+        "//realm/online/works:onlineworks",
+        "//realm/storage/client:storageclient",
+        "@rattle//library/std",
+    ],
+)
