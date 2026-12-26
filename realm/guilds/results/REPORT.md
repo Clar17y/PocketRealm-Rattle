@@ -12,7 +12,13 @@ A gathering trip of a member pays tax, trains the character with a bonus and mov
 
 A member's file keeps up to 32 such entries. The next act after that first writes the guild file with everything known so far and then the member's file. We compared four pages before and between these two writes and found no difference. What a member decides about the guild itself, such as a new role or an upgrade, writes only `guilds.save`.
 
-The files know about each other. A member's file remembers the newest guild file that took over its entries, and the guild file remembers the last entry it took from each member. The game does not start with 5 combinations of files from different moments, and it starts with each of the four complete sets they were taken from.
+Personal contributions also name their guild. A player who leaves and joins another guild must reopen the project page, even if both guilds are building the same project. A contract replacement checks the guild, board week, position, kind, target and rewards. Progress and unrelated changes to the guild do not invalidate these terms. The shop checks tokens and the weekly limit before checking the player's office and the offer.
+
+If a clock moves back, the last gift still counts. The game dates completion at the later of the start and the final payment, both during play and on restart. A new project cannot be saved with a start before the previous completion.
+
+The files know about each other. A member's file remembers the newest guild file that took over its entries, and the guild file remembers the last entry it took from each member. The game does not start with 7 combinations of files from different moments. Five mix ordinary snapshots and two combine an interrupted letter with a guild record ahead of the campaigns. Each of the four complete ordinary snapshots starts.
+
+Before finishing an interrupted letter, the game checks the guilds against the campaigns. Each founding must leave names and tags unique, including earlier foundings still in other campaigns. A launch price and its matching notice travel together. Each replacement that remains in a campaign has to fit the stored purchase counts, with at most one per week. The counts can include older purchases whose entries have already passed into the guild file.
 
 We also let eight members press buttons at the same time and stopped the game by force in the middle, 24 times at a random moment and at least 6 times exactly between the two files. Every answered action was still there, nothing counted twice, and the treasury held exactly the tax of the turns that the members' own files had spent. These tests stop the game, not the computer. We did not test a power failure.
 
@@ -25,9 +31,11 @@ We also let eight members press buttons at the same time and stopped the game by
 - An achievement for something that another member did, or for a decision about the guild, is recorded with the character's next own action.
 - Bonuses follow the clock exactly. The original can keep them for 90 seconds after they have ended.
 - The rankings of guilds are worked out when somebody looks. The original renews them once they are 15 minutes old. Of two equal guilds the one founded later stands first, where the original goes by random identifiers.
-- Two members who press at the same moment are served one after the other. The second form is out of date and changes nothing.
+- The game serves two submissions in order. Guild decisions such as promotion and leaving share one guild file version. Once the first writes that file, a second form with the old version fails. Founding, personal contributions and contract replacements use the paying character's campaign version. The same successful payment cannot be submitted twice. Two members can both give to the same project if it still needs both gifts.
 
 We kept surprising rules where a player could rely on them. Changing the specialization costs 500,000 turns, which tax alone can only collect from guild level 20, because the treasury holds no more before. Any member may spend the treasury on the War Room. A replaced contract brings no renown. On Monday the contracts of last week can still be replaced until somebody opens the new board. That costs the tokens and the one replacement of the new week, although the old contracts no longer count anything. Each change of the automatic sign-up at a world boss counts as another round joined. The [contract](../CONTRACT.md) lists all of them.
+
+The group shares a single source of draws. The board lists open contracts first and orders each group by key. Opening a new board exactly at Monday midnight drops last week's kinds here. The original still excludes the old open kinds from replacements if the board opens at that exact millisecond. One millisecond later the two agree.
 
 ## What else we found in the original
 
@@ -53,8 +61,8 @@ We kept surprising rules where a player could rely on them. Changing the special
 | [Rankings](guildhall_replay.json) | 6,060 lists for groups with up to 64 guilds, 965 of them with equal guilds and 21 with more than 25 |
 | [Fights with bonuses](guild_fight_replay.json) | 2,464 fights against 107 enemies with 51 strengths of bonus damage and defence |
 | [Gathering with tax and bonuses](guild_gather_replay.json) | 16,419 orders at 25 kinds of places with 11 tax rates and 8 zone events |
-| [Private games](guild_restart.json) | 12 campaigns, most of them with a restart, 1 race of two decisions, 1 lost reply and 3 files replaced by somebody else |
-| [Refusals](guild_restart.json) | 59 named ones, many of them for forms that no page offers, among them every reason of the guild pages |
+| [Private games](guild_restart.json) | 15 campaigns, most of them with a restart, 1 race of two decisions, 1 lost reply and 3 files replaced by somebody else |
+| [Refusals](guild_restart.json) | 61 named ones, many of them for forms that no page offers, among them every reason of the guild pages |
 | [Damaged files](guild_restart.json) | 33 altered guild files, all refused |
 | [Many at once](guild_stress.json) | 26 storms of requests from 8 members and at least 6 forced stops between two files |
 
@@ -76,9 +84,9 @@ Tests and an independent review found five mistakes in our own code before anybo
 
 The proofs cover each single decision about members: which refusal comes first and exactly when an act is allowed. They cover the tax, both price formulas, what fits into the treasury, level and experience after an award, the 48 hours, all prices and strengths, which contracts a seed gives for a week or as a replacement, and the order of refusals when buying, building and choosing a specialization. The [formal rules](../../guildworks/specs/Lib.antt) state the arithmetic with the same rounding of binary64 numbers as the original.
 
-[`Hall`](../../guildhall/src/lib.rt), which applies an act to the state of all guilds, has no such clauses. That no member gets lost, that every line of the history is right and that the entries of several files add up to one guild rests on the unit tests, the comparison with the original and the private games. Nothing here proves the pages or the files.
+The [guild state library](../../guildhall/src/lib.rt) specifies the completion date separately. Its methods that apply an act to the state of all guilds have no such clauses. That no member gets lost, that every line of the history is right and that the entries of several files add up to one guild rests on the unit tests, the comparison with the original and the private games. Nothing here proves the pages or the files.
 
-All 85 new deliberate faults were refused, 56 of them with a printed counterexample. For the other 29 the checker names the broken rule. The fault harness changes only free functions of a library, so it cannot put faults into `Hall`.
+The earlier checks refused 85 deliberate faults, 56 of them with a printed counterexample. For the other 29 the checker names the broken rule. A further check let a project end at the time of the last gift even when that came before its start. The checker rejected this change and accepted the same date calculation with the arguments reversed. The fault harness changes only free functions of a library, so it cannot put faults into `Hall`.
 
 ## Limits
 

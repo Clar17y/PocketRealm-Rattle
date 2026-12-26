@@ -24,6 +24,7 @@ from boss_saves import hunter
 from build_restart import player
 from hunt_restart import patch
 from lifecycle import HERO, encode, instance, request
+from mail_restart import REPLY, interrupted
 
 HALL = "guilds.save"
 GROUP = "realm.save"
@@ -34,7 +35,7 @@ MONDAY = 1_699_833_600_000  # Of the week with this clock.
 ENTRIES = 32
 HOUR = 3_600_000
 FORBIDDEN = ("NOT_LEADER", "INSUFFICIENT_ROLE", "CANNOT_KICK_LEADER", "OFFICER_CANNOT_KICK", "WRONG_GUILD", "NOT_IN_THIS_GUILD")
-ABSENT = ("GUILD_NOT_FOUND", "REQUEST_NOT_FOUND", "TARGET_NOT_IN_GUILD", "PROJECT_NOT_ACTIVE")
+ABSENT = ("NOT_FOUND", "GUILD_NOT_FOUND", "REQUEST_NOT_FOUND", "TARGET_NOT_IN_GUILD", "PROJECT_NOT_ACTIVE")
 
 
 # ------------------------------------------------------------- the file
@@ -269,7 +270,8 @@ def founding(app):
                 expect(a.request(path), status, code)
             good = dict(fields(a, look(a), "create", name="  Iron <oath>  ", tag="io", text="For & all"))
             for change, code in ((dict(name="ab"), "INVALID_GUILD_NAME"), (dict(name="x"*33), "INVALID_GUILD_NAME"),
-                                 (dict(tag="x"), "INVALID_TAG"), (dict(text="x"*201), "INVALID_DESCRIPTION")):
+                                 (dict(tag="x"), "INVALID_TAG"), (dict(tag="ß"), "INVALID_TAG"),
+                                 (dict(text="x"*201), "INVALID_DESCRIPTION")):
                 deny(a, "create", {**good, **change}, 400, code)
             deny(a, "create", {**good, "rev": 1}, 409, "STALE_FORM")
             deny(a, "create", {**good, "player": B}, 400, "WRONG_CHARACTER")
@@ -357,6 +359,29 @@ def ranking(app):
             require(ranked(b) == last, "level")
         with guard(save), party.server(app, save, ("party",)) as live:
             require(ranked(live.login(C, c.rev)) == last, "after a restart")
+
+
+def destinations(app):
+    """Keep both contribution forms while moving between two Guild Forges."""
+    project = dict(key=0, started=NOW, turns=0, goods=[0]*7, shares=[])
+    state = hall(project=project)
+    state["last"] = 2
+    state["guilds"].append(state["guilds"][0] | dict(id=2, name="Red Oak", tag="RO", leader=3))
+    state["seats"][2][:2] = [2, 3]
+    with root(group(state)) as save, party.server(app, save) as live:
+        b = live.login(B, 2)
+        play(b, "gather", node=0, turns=150)
+        page = look(b, "/guild/projects")
+        gifts = [("turns", fields(b, page, "turns", amount=50_000)),
+                 ("materials", fields(b, page, "materials", item=1, amount=1))]
+        press(b, "/guild/members", "leave", "You left the guild", guild=1)
+        with guard(save):
+            for action, form in gifts:
+                deny(b, action, form, 400, "NOT_IN_GUILD")
+        press(b, "/guild", "join", "Joined the guild", guild=2)
+        with guard(save):
+            for action, form in gifts:
+                deny(b, action, form, 409, "STALE_FORM")
 
 
 def money(app):
@@ -452,10 +477,71 @@ def spending(app):
                 press(a, "/guild/members", action, "Cedar "+notice, target=3)
         with guard(save):
             require("You are not in a guild" in look(c).html, "removed")
-            expect(c.request("/guild/projects"), 400, "NOT_IN_GUILD")
+            for tab in ("log", "upgrades", "contracts", "projects", "specialization"):
+                expect(c.request("/guild/"+tab), 403, "NOT_IN_GUILD")
         with writes(save, HALL):
             press(c, "/guild", "join", "Joined the guild", guild=1)
         require(facts(c)["members"] == "3/22", "a member again")
+
+
+def replacements(app):
+    """Two replacements can bring the old kind back. So can a new board."""
+    sunday = MONDAY + 14*86_400_000 - 1
+    state = hall(level=10)
+    state["seed"] = 19
+    for seat in state["seats"][1:]:
+        seat[1] = 2
+    with root(group(state)) as save:
+        with party.server(app, save) as live:
+            for name in NAMES:
+                play(live.login(name, 2), "quest-open")
+        with replaced.object(party, "NOW", sunday):
+            with party.server(app, save, ("party",)) as live:
+                for name in NAMES:
+                    play(live.login(name, 3), "travel", destination=0)
+            for member in (ALDER, BRIAR, CEDAR):
+                fund_tokens(save.with_name(member))
+            funded = contents(save)
+            with party.server(app, save, ("party",)) as live:
+                a, b, c = (live.login(name, 11) for name in NAMES)
+                board = press(a, "/guild/contracts", "contracts", "This week’s contracts are on the board", guild=1)
+                saved = fields(a, board, "reroll", contract=2)
+                for officer in (b, c):
+                    press(officer, "/guild/contracts", "reroll", "Spent 20 tokens", contract=2)
+                with guard(save):
+                    fresh = fields(a, look(a, "/guild/contracts"), "reroll", contract=2)
+                    require(dict(saved)["kind"] == dict(fresh)["kind"] == "2", "same kind again")
+                    deny(a, "reroll", saved, 400, "INVALID_CONTRACT")
+                used = fields(c, look(c, "/guild/contracts"), "reroll", contract=2)
+                press(a, "/guild/members", "transfer", "Leadership transferred to Briar", target=2)
+                press(b, "/guild/members", "kick", "Alder was kicked", target=1)
+                press(b, "/guild/members", "kick", "Cedar was kicked", target=3)
+                with guard(save):
+                    deny(a, "reroll", saved, 403, "INSUFFICIENT_GUILD_ROLE")
+                    deny(c, "reroll", used, 400, "WEEKLY_LIMIT_REACHED")
+    # Fork the same group before the first draw, with the Sunday seed.
+    state["seed"] = 11
+    with root(funded | {HALL: encode_hall(state)}) as save:
+        with replaced.object(party, "NOW", sunday), party.server(app, save, ("party",)) as live:
+            a = live.login(A, 11)
+            board = press(a, "/guild/contracts", "contracts", "This week’s contracts are on the board", guild=1)
+            old = fields(a, board, "reroll", contract=0)
+        with replaced.object(party, "NOW", sunday+1), party.server(app, save, ("party",)) as live:
+            a, b = live.login(A, 11), live.login(B, 11)
+            press(b, "/guild/contracts", "contracts", "This week’s contracts are on the board", guild=1)
+            with guard(save):
+                fresh = fields(a, look(a, "/guild/contracts"), "reroll", contract=0)
+                require(dict(old)["kind"] == dict(fresh)["kind"] == "6", "same kind next week")
+                deny(a, "reroll", [*fresh[:2], *old[2:]], 400, "INVALID_CONTRACT")
+
+
+def fund_tokens(path):
+    outer, base = player(path.read_bytes())
+    words = outer.split(b" ")
+    at = words.index(b"PR22")
+    for place, new in ((2, int(words[at+2])+7), (5, 45), (6, 45)):  # Paid actions, tokens, their sum.
+        words[at+place] = str(new).encode()
+    path.write_bytes(b" ".join(words) + patch(base, {0: 11}))
 
 
 def rerolls(app):
@@ -467,13 +553,7 @@ def rerolls(app):
         with replaced.object(party, "NOW", later):
             with party.server(app, save, ("party",)) as live, writes(save, ALDER):
                 play(live.login(A, 3), "travel", destination=0)
-            path = save.with_name(ALDER)
-            outer, base = player(path.read_bytes())
-            words = outer.split(b" ")
-            at = words.index(b"PR22")
-            for place, new in ((2, int(words[at+2])+7), (5, 45), (6, 45)):  # Paid actions, tokens, their sum.
-                words[at+place] = str(new).encode()
-            path.write_bytes(b" ".join(words) + patch(base, {0: 11}))
+            fund_tokens(save.with_name(ALDER))
             with party.server(app, save, ("party",)) as live:
                 a, b = live.login(A, 11), live.login(B, 2)
                 with writes(save, HALL):
@@ -483,8 +563,15 @@ def rerolls(app):
                 with guard(save):
                     require(not offered(b, look(b, "/guild/contracts"), "reroll"), "for officers")
                     deny(b, "reroll", [("csrf", b.csrf), ("player", B), ("rev", 2), *form[3:]], 400, "INSUFFICIENT_TOKENS")
-                    other = [(k, (int(v)+1) % 8 if k == "kind" else v) for k, v in form]
-                    deny(a, "reroll", other, 400, "INVALID_CONTRACT")
+                    for field in ("guild", "week", "kind", "target", "xp", "treasury", "renown"):
+                        other = [(k, int(v)+1 if k == field else v) for k, v in form]
+                        deny(a, "reroll", other, 400, "INVALID_CONTRACT")
+                press(a, "/guild/members", "promote", "Briar promoted to officer", target=2)
+                empty = fields(b, look(b, "/guild/contracts"), "reroll", contract=0)
+                press(a, "/guild/members", "kick", "Briar was kicked", target=2)
+                with guard(save):
+                    deny(b, "reroll", empty, 400, "INSUFFICIENT_TOKENS")
+                press(b, "/guild", "join", "Joined the guild", guild=1)
                 with writes(save, ALDER):
                     after = press(a, "/guild/contracts", "reroll", "Spent 20 tokens", contract=0)
                 require(before.html.count("Renown</p>") == after.html.count("Renown</p>") == 3
@@ -665,7 +752,8 @@ Fern request guild=1 NOT_INVITE_ONLY
 Fern request guild=2 LEVEL_TOO_LOW
 Fern request guild=3 REQUEST_ALREADY_SENT
 Fern leave guild=0 NOT_IN_GUILD
-Fern turns project=0 amount=1 NOT_IN_THIS_GUILD
+Fern turns guild=1 project=0 amount=1 NOT_IN_GUILD
+Fern bank project=1 amount=1 NOT_IN_THIS_GUILD
 Gorse join guild=1 GUILD_MEMBER_LEVEL
 Alder accept target=6 REQUEST_NOT_FOUND
 Alder kick target=1 SELF_KICK
@@ -686,11 +774,13 @@ Alder start project=10 INVALID_PROJECT
 Alder start project=1 PROJECT_ALREADY_ACTIVE
 Elder start project=3 PREREQUISITES_NOT_MET
 Hazel start project=0 PROJECT_ALREADY_COMPLETED
-Alder turns project=1 amount=1 PROJECT_NOT_ACTIVE
-Alder turns project=0 amount=1 TURN_GOAL_COMPLETE
-Alder materials project=0 item=1 amount=1 CATEGORY_COMPLETE
-Alder materials project=0 item=2 amount=1 INVALID_MATERIAL
-Alder materials project=0 item=7 amount=1 MATERIAL_CAP_EXCEEDED
+Alder turns guild=1 project=1 amount=1 PROJECT_NOT_ACTIVE
+Alder turns guild=1 project=0 amount=1 TURN_GOAL_COMPLETE
+Alder materials guild=1 project=0 item=1 amount=1 CATEGORY_COMPLETE
+Alder materials guild=1 project=0 item=2 amount=1 INVALID_MATERIAL
+Alder materials guild=1 project=0 item=4294967295 amount=1 NOT_FOUND
+Alder materials guild=1 project=1 item=4294967295 amount=1 PROJECT_NOT_ACTIVE
+Alder materials guild=1 project=0 item=7 amount=1 MATERIAL_CAP_EXCEEDED
 Alder choose path=4 INVALID_SPECIALIZATION
 Alder respec path=1 NO_SPECIALIZATION
 Elder choose path=1 SPECIALIZATION_LOCKED
@@ -871,6 +961,11 @@ def damaged():
 
 def parted(app):
     """A campaign and a guild file that do not belong together are refused."""
+    state = hall()
+    state.update(through=1, marks=[1, 0, 0])
+    for paid in (False, True):
+        with root(interrupted(REPLY, paid) | {HALL: encode_hall(state)}) as save:
+            pvp.refused(app, save, NOW, "INVALID_SAVE")
     with root(group(hall(tax=10))) as save:
         with party.server(app, save) as live:
             a, b = live.login(A, 2), live.login(B, 2)
@@ -891,7 +986,7 @@ def parted(app):
         for records in (old, paid, stored, last):
             with root(records) as copy, guard(copy), party.server(app, copy, ("party",)):
                 pass
-        return len(pairs)
+        return len(pairs) + 2
 
 
 def compatibility(app):
@@ -912,9 +1007,11 @@ def run(app):
     compatibility(app)
     founding(app)
     ranking(app)
+    destinations(app)
     money(app)
     spending(app)
     rerolls(app)
+    replacements(app)
     edges(app)
     bonuses(app)
     arena(app)
@@ -938,7 +1035,7 @@ def run(app):
                 pvp.refused(app, save, NOW, "INVALID_SAVE" if index else "save file is empty")
         except Exception:
             raise SystemExit(f"guild_restart damaged root {index+1}") from None
-    return dict(campaigns=12, refusals=len(denied), damaged=len(bad), parted=pairs, conflicts=3, races=1, lostReplies=1,
+    return dict(campaigns=15, refusals=len(denied), damaged=len(bad), parted=pairs, conflicts=3, races=1, lostReplies=1,
                 damaged_sha256=digest.hexdigest(), http=True)
 
 

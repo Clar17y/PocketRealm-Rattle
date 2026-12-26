@@ -74,7 +74,7 @@ EXPECTED = {
     "guildhall_replay": "3faf87b1895ee71baf56f073bddfe347ad302d9b06cf37a49a54073452e3ede2",
     "guild_fight_replay": "384fd2b8ef50f96f00a7379b41a5da67493820caf27670a5845e3cf95fed4a8c",
     "guild_gather_replay": "781b6b48e70986cced32d1d6edef1ddef584eeedb64005b875d6d38fcddc89e1",
-    "guild_restart": "94506a340289a69e11b0623796f8b40ded69e5e11ceb8f51d5881b5b4abf4623",
+    "guild_restart": "d3cf0c2e12ac235b24f55d7a97ad6470e69b454ff6f4bd61d9571ca59e7b22d3",
     "guild_stress": "a9516327f51574377916430f494ee99c67a6ac37c37073fbbc992efff9ea3922",
 }
 
