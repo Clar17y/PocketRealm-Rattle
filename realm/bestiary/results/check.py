@@ -18,7 +18,7 @@ def coverage_table():
         f"| Boss moves | {shown['Move']} revealed, with up to nine survived rounds |",
         f"| Lists | {counts['LIST']} sets of victories with the order of all tiles and both numbers of the heading |",
         f"| Variants | {counts['VARIANT']} cards at every limit, with victories over one creature and over all |",
-        f"| [Served pages](bestiary_restart.json) | {played['pages']:,} compared line by line, {played['opened']:,} of them of a creature |",
+        f"| [Served pages](bestiary_restart.json) | {played['pages']:,} checked, including {played['opened']:,} creature pages compared line by line |",
         f"| Tiles | {tiles['beaten']:,} beaten, {tiles['unknown']:,} unknown and {tiles['locked']:,} locked creatures |",
         f"| Pages that must not exist | {played['hidden']:,} of unbeaten creatures, all answered like an unknown address |",
         f"| Real fights | {played['won']} won and {played['lost']} lost hunts and {played['ambushes']} ambushes, each followed by "

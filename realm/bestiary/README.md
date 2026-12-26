@@ -24,7 +24,7 @@ The pages of Alpha Wolf and Ancient Spirit also show their moves as world bosses
 
 ## World bosses and variants
 
-**World Bosses** shows what your victories over the two bosses have revealed. Victories over a boss and over the ordinary creature of the same name count apart.
+**World Bosses** counts victories over each boss separately from victories over the ordinary creature of the same name. One win reveals health per participant, three reveal accuracy and defence, and five reveal the whole rotation. You can see both bosses' names before you win.
 
 **Prefixes** explains the ten variants, from Weak to Spectral. It adds up your victories over a variant among all creatures.
 

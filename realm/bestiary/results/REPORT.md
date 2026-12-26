@@ -24,7 +24,7 @@ The [comparison](../../checks/bestiary_replay.mjs) runs the pinned route on the 
 
 The comparison and campaign totals are open until both records are available.
 
-The exact clauses cover the state of a tile, the seven limits of a creature's page, the four of a variant, the level of a zone, the frame of a drop, both sums of victories, the number of beaten creatures and the number of variants met. Each sum has a bound for every possible input count. The application combines the permanent and seasonal counts in 64 bits. Tests cover that addition.
+The proved rules cover the state of a tile, seven fields on a creature's page, the three thresholds and countdown of a variant, the level of a zone, the frame of a drop, the number of beaten creatures and the number of variants met. The kernel also proves bounds on the sums of 11 form counts and 107 creature counts from a single source. The application combines permanent and seasonal counts and sums the resulting 64-bit counts for the variant cards. Tests cover those additions.
 
 The [recorded comparison](bestiary_replay.json) checks the order of the list, names, descriptions and factors of the variants, and their spells. These rely on comparison and tests. The driver also rejects an altered answer and a truncated one.
 
@@ -32,7 +32,7 @@ The checker rejected all 20 [deliberate faults](../../checks/controls.py) for th
 
 ## Read over HTTP
 
-The [campaign](../../checks/bestiary_restart.py) compares each served page line by line with the same screen, including the pictures, the frames and the warning on a boss's strongest move.
+The [campaign](../../checks/bestiary_restart.py) compares the tiles, creature pages and variant cards with the same screen. It checks the pictures, drop frames and warnings on telegraphed moves. It also checks that the World Bosses tab carries the same discovery count. The [Vex campaign](../../checks/vex_restart.py) checks that tab's health, stats, countdowns and rotations against the original boss service.
 
 - **A new game** knows nothing. All 107 creature pages are unknown addresses.
 - **A veteran alone** beats the same creature until all its limits are passed, with a comparison after every fight, then restarts and begins to track achievements.
@@ -57,10 +57,11 @@ The driver checks that reads preserve the save files. The Bestiary has no write 
 - The zones follow the world map. The original sorts them by identifiers that each installation draws anew.
 - One sentence replaces the tiles of the 32 expedition creatures. The tab for expeditions is left out, because the original stores those victories under one identifier and looks for them under another.
 - Drops show their quantity and tier. Below three victories the page says how many are needed, where the original shows nothing.
+- Focused Mana Potion shares the Mana Potion picture because the roster has no separate sprite for it.
 - Pages show the present numbers. A browser of the original can keep an answer for five minutes.
 
 ## Limits
 
 The [shared descriptions](../../wiki/CONTRACT.md) supply the three parts of each entry. The campaign checks the full descriptions and the short setting. The Bestiary Tome, training against known creatures and journeys for a creature family are separate increments.
 
-The comparison does not run the original's database or a browser. A save from before this version can mark a variant after a lost ambush, and without tracked achievements nobody can tell that apart from a lost hunt. The deliberate faults change one rule at a time and do not cover mistakes in several places at once.
+The comparison uses in-memory rows in place of the original database. Browser rendering and phone layouts remain unchecked. A save from before this version can mark a variant after a lost ambush, and without tracked achievements nobody can tell that apart from a lost hunt. The deliberate faults change one rule at a time and do not cover mistakes in several places at once.
