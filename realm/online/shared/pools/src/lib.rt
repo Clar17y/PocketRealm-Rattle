@@ -51,12 +51,18 @@ pub struct Recovery { pub current: u32, pub max: u32, pub turns_spent: u32 }
 
 /// hpService.ts:32
 pub fn hp(tx: &mut Tx<'_>, player: &str) -> Work<Option<Hp>> {
+    Ok(hp_for_rest(tx, player)?.map(|(view, _, _)| view))
+}
+
+/// Return the rate and recovery exit from the same projection as the HP view.
+pub fn hp_for_rest(tx: &mut Tx<'_>, player: &str) -> Work<Option<(Hp, f64, u32)>> {
     let Some(p) = load(tx, player)? else { return Ok(None) };
     let pool = health(tx, &p)?;
-    Ok(Some(Hp {
+    let view = Hp {
         current: pool.current, max: pool.maximum, regen_per_second: f64::from_bits(pool.passive.to_bits()),
         last: p.last_hp_regen_at, recovering: p.is_recovering, recovery_cost: p.recovery_cost,
-    }))
+    };
+    Ok(Some((view, f64::from_bits(pool.per_turn.to_bits()), pool.exit_hp)))
 }
 
 /// resourceService.ts:64 None loads stored skills including evasion (default one).
