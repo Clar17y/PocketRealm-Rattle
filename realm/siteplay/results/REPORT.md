@@ -41,7 +41,7 @@ The [comparison](../../checks/siteplay_replay.mjs) runs the pinned round resolve
 | Actions and enemy moves | all 50 actions, 53 enemy move labels, every condition met and unmet |
 | Settled rooms | 4,795, with 71 in which enemies left during the fight |
 | Altered copies | 21, all noticed by the comparison itself |
-| [Played over HTTP](siteplay_restart.json) | 16 fights by hand with 121 rounds, each of these rounds in a new process, and 534 starts of the game besides refused starts and those around a kill |
+| [Played over HTTP](siteplay_restart.json) | 16 fights by hand with 121 rounds, each of these rounds in a new process, and 534 counted starts of the game, including some that it refused. Further refused starts and those around a kill are not counted |
 | Killed during a round | At least once while the new file was written and at least once after it had replaced the old one |
 | Damaged saves | 1,131 cut or changed saves refused, 59 changes that describe another possible fight opened and played on |
 | [Earlier character path](arrival_compare.json) | 2 games, 4 restarts and 16 saved snapshots |
@@ -90,7 +90,7 @@ The Arena and the fights in sites were released together. They share one program
 
 Building the [game](https://github.com/Clar17y/PocketRealm-Rattle/tree/482ceffbdf25785cfbc2c8ff68cedaa08b27af04) and its tests took 740.21 seconds with the existing compiler and cache and reached 13,367,072 KiB. Other builds shared the machine at that time. Building the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/9fd02f8a83dea8df16674a31368e4bc48f7025d9) took 20.34 seconds, mostly from the cache, and gave the same binary. All 999 tests across 61 targets passed, including 403 application tests. The [build script](../../../scripts/build-realm.sh) confirmed that the 3,518,904-byte binary is the verified one and that the compiler listed no outstanding axioms. The [manifest](build.json) binds 1006 inputs and the three records above.
 
-We split the commands of the [full verification script](../../../scripts/verify-realm.sh) into 53 parts and ran up to 4 at once. They finished in 3,299.54 seconds. Added together, the parts ran for 13,133.29 seconds. The largest process reached 2,509,420 KiB. Together they rejected all 642 deliberate faults across the native game and repeated the checks of all earlier releases with the same executable. An earlier run, on the [revision before](https://github.com/Clar17y/PocketRealm-Rattle/tree/205f31045ee03ec0cbdc988f713336942b92abbf), refused the same faults but stopped at a stored result of the room campaign that was out of date. The comparison of the binaries, the use of the cache, the other builds, the earlier run, the build and the conditions of the timings, the limit of 4 and the cost of each part come from logs that we do not publish.
+We split the commands of the [full verification script](../../../scripts/verify-realm.sh) into 53 parts and ran up to 4 at once. They finished in 3,299.54 seconds. Added together, the parts ran for 13,133.29 seconds. The largest process reached 2,509,420 KiB. Together they rejected all 642 deliberate faults across the native game and repeated the checks of all earlier releases with the same executable. An earlier run, on the [revision before](https://github.com/Clar17y/PocketRealm-Rattle/tree/205f31045ee03ec0cbdc988f713336942b92abbf), refused the same faults but stopped at a stored result of the room campaign that was out of date. The comparison of the binaries, the use of the cache, the other builds, the earlier run, the build used for the timings and their conditions, the limit of 4 and the cost of each part come from logs that we do not publish.
 
 These figures leave out the time spent on investigation, test fixtures, review and repairs.
 
@@ -125,6 +125,6 @@ We took these times with a build of the revision before, which gave the same bin
 
 ## Limits
 
-If a fight by hand is lost because turns are missing, its report lists the potions of the fight as consumed. They are still in the bag.
+If a fight by hand is lost because turns are missing, its report lists the potions used in the fight as consumed. They are still in the bag.
 
 The comparison calls the original services with stand-ins. It does not run their database, Redis or web page. Two recovery checks run side by side in the original, so which refusal wins there is a race. The native order is fixed. The deliberate faults change one rule at a time and do not cover mistakes in several places at once.

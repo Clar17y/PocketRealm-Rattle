@@ -28,7 +28,7 @@ Others can attack you while you fight your way through a site. Your room stays a
 
 - The original shows an error after an attack that you win, although it saves the fight. Here you see the result.
 - The ladder and the rankings list every member from level 10, not only those who have opened the Arena before.
-- Arena assignments can appear on your quest board after your first scouting, attack or defense. A defense counts for them once you have done something else that day. Opening the board is not enough.
+- Arena assignments can appear on your quest board after your first scouting, attack or defense. A defense that you do not lose counts for them only if your character's save has already changed that day (UTC), for example through a hunt. Opening the board or marking alerts as read is not enough, and earlier defenses are not credited later.
 - Alerts stay until you choose **Mark all as read**, which covers the fights on that page. There are no push messages.
 - Each side keeps its last 100 fights. Rotations with hundreds of steps can fill the file sooner. Then the group's oldest fights go first.
 - Somebody else's attack changes your save. If the game then calls a form outdated, reload the page and try again. Nothing was charged.
