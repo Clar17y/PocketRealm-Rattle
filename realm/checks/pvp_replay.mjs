@@ -39,7 +39,7 @@ async function corpus(game) {
     attackerFirst:0,defenderFirst:0,critical:0,magic:0,leech:0,exhausted:0,pinned:0,avoidedCounter:0,
     avoidedWard:0,limited:0,immune:0,refreshed:0,revived:0,swallowed:0,survivedZero:0,paidLate:0,lowPools:0,unlockedOnly:0,settled:0,
     unfinishedCredit:0,clamped:0,challenges:0,admitted:0,scouts:0,spars:0,ladders:0,widened:0,
-    clocks:0,escapes:0,clean:0,reports:0};
+    clocks:0,escapes:0,clean:0,reports:0,savedDraws:0,savedVictories:0,savedDefeats:0,savedEscapes:0};
   const kinds = {}, acted = [new Set(),new Set()];
   const add = (request,answer) => {
     inputs.push(request.join('\t'));
@@ -288,6 +288,37 @@ async function corpus(game) {
     assert.equal((await g.challenge(1,2)).result.winnerId,1);
   }
 
+  // What else a challenge saves: the attacker's pools, rounded down or as the
+  // escape leaves them, and the wear of every working piece on both sides.
+  // The defender's own pools stay as they were.
+  marks.saved = inputs.length;
+  const type = piece => templates[piece.id%1000-1].itemType;
+  const armed = [...kits,...trades].filter(({mask,worn}) => ['weapon','armor'].every(wanted =>
+    [1,2,3,4].filter(k => mask & 1 << (k-1)).concat(worn.filter(Boolean)).some(id => type({id}) === wanted)));
+  for (const [i,one] of mixed.entries()) for (const [j,two] of mixed.entries()) {
+    const n = i*mixed.length+j, start = word();
+    const a = person({gear:armed[n%armed.length],profile:profiles[(i+2*j)%profiles.length],levels:cap,rotation:one});
+    const b = person({gear:armed[(n+3)%armed.length],profile:profiles[(2*i+j)%profiles.length],levels:cap,rotation:two,
+      level:10+n%91});
+    const g = group({now,seed:start,members:[a,b],ratings:[1,2].map(playerId => ({playerId,rating:1000})),credit:true});
+    const before = structuredClone(g.state), {result,refused,crash} = await g.challenge(1,2);
+    assert.ok(result,refused ?? crash?.stack);
+    const [{currentHp,currentStamina,currentMana},other] = g.state.player;
+    assert.deepEqual(other,before.player[1]);
+    const left = {};
+    for (const [k,piece] of g.state.item.entries()) {
+      assert.deepEqual([before.item[k].id,before.item[k].currentDurability],[piece.id,100]);
+      (left[Math.floor(piece.id/1000)+type(piece)] ??= []).push(piece.currentDurability);
+    }
+    const wear = ['1weapon','1armor','2weapon','2armor'].map(key => {
+      assert.equal(new Set(left[key]).size,1,key);
+      return Math.round(left[key][0]*100);
+    });
+    add(['SAVED',...a.words,a.hp,a.stamina,a.mana,...b.words,start,b.level],[currentHp,currentStamina,currentMana,...wear]);
+    count['saved'+(result.isDraw ? 'Draws' : result.winnerId === 1 ? 'Victories' : 'Defeats')]++;
+    if (result.fleeOutcome) count.savedEscapes++;
+  }
+
   // Every refusal alone and in combination, in the original order.
   marks.challenge = inputs.length;
   for (const [site,away,same,down,noHp,wild,novice9,waits,unknown,low,far,revenge] of every(12)) {
@@ -322,13 +353,14 @@ async function corpus(game) {
     }
   }
 
-  // Cooldown and revenge from a real fight, at both limits.
+  // Cooldown and revenge from a real fight, at both limits. It does not matter
+  // who won that fight.
   const day = 86400000;
-  for (const last of [946684800000,1700000000000,4102444799999-8*day]) {
+  for (const [outcome,members] of casts.entries()) for (const last of [946684800000,1700000000000,4102444799999-8*day]) {
     for (const later of [0,1,6*3600000-1,6*3600000,6*3600000+1,day,7*day-1,7*day,7*day+1]) {
-      const g = group({now:last,seed:3,members:[wall,wall],ratings:[{playerId:1,rating:1000},{playerId:2,rating:1000}]});
+      const g = group({now:last,seed:3,members,ratings:[{playerId:1,rating:1000},{playerId:2,rating:1000}],credit:true});
       const {spent} = g;
-      assert.equal((await g.challenge(1,2)).result.isDraw,true);
+      assert.equal((await g.challenge(1,2)).result.winnerId,[null,1,2][outcome]);
       g.time.now = last+later;
       const back = await g.challenge(2,1), again = await g.challenge(1,2);
       assert.equal(back.result.isRevenge,spent[1] === 250);
@@ -505,6 +537,9 @@ function controls(inputs,outputs,expected,marks) {
   change('ratingChange',marks.settle,edit(marks.settle,1,1+Number(outputs[marks.settle].split('\t')[1])));
   const won = outputs.findIndex((line,i) => inputs[i].startsWith('SETTLE\t1\t'));
   change('winCredit',won,edit(won,3,1));
+  change('unpaidPool',marks.saved,edit(marks.saved,3,1+Number(outputs[marks.saved].split('\t')[3])));
+  const worn = outputs.findIndex((line,i) => i >= marks.saved && line.split('\t')[7] < 10000);
+  change('defenderWithoutWear',worn,edit(worn,7,10000));
   change('refusalOrder',marks.challenge+4,'OK\t12');
   change('hiddenOpponent',marks.ladder,edit(marks.ladder,3,1-Number(outputs[marks.ladder].split('\t')[3])));
   change('invalidAccepted',marks.invalid,'OK');
@@ -532,8 +567,8 @@ async function replay() {
   const negativeControls = controls(inputs,outputs,expected,marks);
   const hashes = {source_sha256,input_sha256:hash(requests),output_sha256:hash(expected)};
   // Freeze both streams before invoking the independent probe.
-  assert.equal(hashes.input_sha256,'14966ab9954942ab233562538e12a3f3a52e818182f5b10baa08167bfb05077b');
-  assert.equal(hashes.output_sha256,'d9473a1a7ebdb489d13bf9eed30c71ac8574274f3f4779d58f060815dad98660');
+  assert.equal(hashes.input_sha256,'e5a4c0963fe5c813e2d072026784c6fe604fcf8d1fff93b5b967e39db17f25eb');
+  assert.equal(hashes.output_sha256,'0a1e0d646e186be55b28c612dea09f62206dd41e4d0c79dfd7469a4b2c0290d6');
   if (positionals.length) {
     const result = spawnSync(positionals[0],[],{
       env:{},input:requests,timeout:120000,maxBuffer:expected.length+65536,

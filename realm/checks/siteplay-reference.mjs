@@ -87,7 +87,7 @@ const conditions = [null,'resource_below','resource_above','has_buff','has_debuf
   'no_debuff','any_debuff','any_magic_dot'];
 const pools = ['hp','stamina','mana'], skills = ['melee','ranged','magic'];
 const reasons = {stamina:1, mana:2, stamina_and_mana:3, invalid_action:4};
-const kinds = {
+export const kinds = {
   boss_physical_attack:0, boss_magic_attack:0, boss_enrage:1, boss_frenzy:2, boss_root:3, boss_smoke_bomb:4,
   boss_wither:5, boss_weaken:6, mini_boss_root:3, mini_boss_smoke_bomb:4, mini_boss_wither:5, mini_boss_weaken:6,
   mini_boss_execution_strike:12, mini_boss_arcane_spike:12, pinned:14,

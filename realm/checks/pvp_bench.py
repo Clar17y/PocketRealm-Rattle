@@ -9,17 +9,14 @@ they were taken.
 """
 from collections import deque
 from hashlib import sha256
-from pathlib import Path
 from struct import calcsize, unpack_from
-import sys
 
 from boss_bench import timed
 from boss_restart import RESUME, clock, root, start
-from compare import canonical
 import friend_restart as party
 from friend_restart import NOW, expect, require
 from journey_bench import checked_binary
-from pvp_restart import ARENA, GROUP, HOUR, PLAY, STANDING, trained
+from pvp_restart import ARENA, GROUP, HOUR, PLAY, STANDING, main, trained
 from rotations_restart import library, record, slot
 
 SIZES = (2, 8, 32)
@@ -55,6 +52,8 @@ def season(app, names):
                 revs[i] += 1
         while min(map(len, own)) < KEPT:
             at += 6 * HOUR
+            # Everybody finds an opponent far more often than once in four times.
+            require(at <= NOW + 4 * KEPT * 6 * HOUR, "a season with an end")
             with clock(at), party.server(app, save, RESUME, names) as live:
                 clients = [live.login(name, rev) for name, rev in zip(names, revs)]
                 for _ in range(min(2, n - 1)):
@@ -112,15 +111,4 @@ def run(app):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
-        sys.exit(__doc__)
-    try:
-        print(canonical(run(tuple(Path(p).resolve() for p in sys.argv[1:]))))
-    except Exception as exc:
-        # Messages may contain private bytes.
-        tb, lines = exc.__traceback__, []
-        while tb:
-            if tb.tb_frame.f_code.co_filename == __file__:
-                lines.append(str(tb.tb_lineno))
-            tb = tb.tb_next
-        sys.exit(f"pvp_bench failed at lines {', '.join(lines)}")
+    main(run, __file__)

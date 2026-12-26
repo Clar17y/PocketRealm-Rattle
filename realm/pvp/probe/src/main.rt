@@ -4,10 +4,11 @@
 //! SETTLE outcome and both records of seven numbers.
 //! ESCAPE evasion, level, largest HP, word. KEEP newer, total.
 //! REPORT one loadout. FIGHT a loadout, its HP, stamina and mana, the other
-//! loadout and the seed. SAVED the same and the defender's level. A loadout is six attributes, three combat levels, the
-//! basic gear mask, the physical main hand, twelve other pieces, four talent
-//! words and its slots. A slot is normal, condition, pool, threshold, then and
-//! effect. A dash denotes an absent effect.
+//! loadout and the seed. SAVED the same and the defender's level.
+//! A loadout is six attributes, three combat levels, the basic gear mask, the
+//! physical main hand, twelve other pieces, four talent words and its slots. A
+//! slot is normal, condition, pool, threshold, then and effect. A dash denotes
+//! an absent effect.
 #![dialect(Rust)]
 
 use core::num::casts::FloatCast;

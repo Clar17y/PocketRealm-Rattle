@@ -3,11 +3,12 @@
 A save holds only the decisions of a fight, so the game plays all its rounds
 again for every page. A character with much health and evasion who only defends
 keeps the enemy of its first site busy for 1, 10, 100 and 998 rounds. Each time
-the game starts with one of these saves, opens the fight twice and plays one
-more round. The two longest fights end in one request: round 1,000 by hand, and
-the same fight resolved at once, which stops after 100 rounds. Each repetition
-begins with the same file and has to leave the same file. The samples are whole
-nanoseconds in the order in which they were taken.
+the game starts with one of these saves, opens the fight twice and the first
+page of the game once and plays one more round. The two longest fights end in
+one request: round 1,000 by hand, and the same fight resolved at once, which
+stops after 100 rounds. Then their report and the first page are opened. Each
+repetition begins with the same file and has to leave the same file. The samples
+are whole nanoseconds in the order in which they were taken.
 """
 from hashlib import sha256
 from pathlib import Path
@@ -89,9 +90,10 @@ def measure(app, state, pages, after):
 def run(app):
     digest = checked_binary(app[0])
     kept = saves(app)
-    fights = [dict(rounds=n, **measure(app, kept[n], [(mode, FIGHT, f"<h1>Round {n + 1}</h1>") for mode in ("first", "page")], []))
+    home = "home", "/", NAME
+    fights = [dict(rounds=n, **measure(app, kept[n], [*((mode, FIGHT, f"<h1>Round {n + 1}</h1>") for mode in ("first", "page")), home], []))
               for n in ROUNDS]
-    ends = [dict(rounds=n, **measure(app, kept[start], [], [("report", REPORT, f"{n} rounds")]))
+    ends = [dict(rounds=n, **measure(app, kept[start], [], [("report", REPORT, f"{n} rounds"), home]))
             for start, n in ((0, 100), (LIMIT - 1, LIMIT))]
     require(checked_binary(app[0]) == digest, "changed executable")
     return dict(binary_sha256=digest, repeats=REPEATS, fights=fights, ends=ends)
