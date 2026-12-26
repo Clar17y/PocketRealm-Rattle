@@ -1,0 +1,96 @@
+use crate::{HEAD_BYTES, Head, field, name};
+
+#[total]
+fn fits(used: usize, more: usize, bound: usize) -> bool
+    ensures exact { result ≡ specs.fits used more bound }
+{
+    if bound < used { false } else { !(bound.saturating_sub(used) < more) }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Step { Size, Data, Cr, Lf, Trailer, Done }
+
+#[derive(Drop)]
+pub struct Body {
+    step: Step,
+    left: usize,
+    chunked: bool,
+    line: Vec<u8>,
+    trailers: usize,
+    bound: usize,
+}
+
+fn size(line: &str) -> Result<usize, u16> {
+    let mut parts = line.split(';');
+    let digits = parts.next().ok_or(400u16)?;
+    if digits.is_empty() || !digits.bytes().all(|c| c.is_ascii_hexdigit()) { return Err(400); }
+    for part in parts {
+        let (key, value) = part.split_once('=').unwrap_or((part, "yes"));
+        if !name(key.trim()) || !name(value.trim()) { return Err(400); }
+    }
+    usize::from_str_radix(digits, 16).map_err(|_| 413u16)
+}
+
+impl Body {
+    pub fn new(head: &Head, bound: usize) -> Result<Self, u16> {
+        if head.length > bound { return Err(413); }
+        let step = if head.chunked { Step::Size } else if head.length > 0 { Step::Data } else { Step::Done };
+        Ok(Self { step, left: head.length, chunked: head.chunked, line: Vec::new(), trailers: 0, bound })
+    }
+
+    fn finish_line(&mut self, used: usize) -> Result<(), u16> {
+        let line = self.line.strip_suffix(b"\r").ok_or(400u16)?;
+        let line = std::str::from_utf8(line).map_err(|_| 400u16)?;
+        if self.step == Step::Size {
+            self.left = size(line)?;
+            if !fits(used, self.left, self.bound) { return Err(413); }
+            self.step = if self.left == 0 { Step::Trailer } else { Step::Data };
+        } else if line.is_empty() {
+            self.step = Step::Done;
+        } else {
+            let (key, _) = field(line)?;
+            match key.to_ascii_lowercase().as_str() {
+                "content-length" | "transfer-encoding" | "host" | "connection" | "upgrade" | "authorization" => return Err(400),
+                _ => {}
+            }
+        }
+        self.line.clear();
+        Ok(())
+    }
+
+    /// Append only payload. The caller keeps the suffix starting at the returned offset.
+    pub fn feed(&mut self, bytes: &[u8], out: &mut Vec<u8>) -> Result<(usize, bool), u16> {
+        let mut rest = bytes;
+        while let [byte, more @ ..] = rest {
+            match self.step {
+                Step::Done => break,
+                Step::Data => {
+                    let take = self.left.min(rest.len());
+                    if !fits(out.len(), take, self.bound) { return Err(413); }
+                    out.extend_from_slice(rest.get(..take).ok_or(400u16)?);
+                    rest = rest.get(take..).ok_or(400u16)?;
+                    self.left = self.left.saturating_sub(take);
+                    if self.left == 0 { self.step = if self.chunked { Step::Cr } else { Step::Done }; }
+                    continue;
+                }
+                Step::Cr if *byte == b'\r' => self.step = Step::Lf,
+                Step::Lf if *byte == b'\n' => self.step = Step::Size,
+                Step::Cr | Step::Lf => return Err(400),
+                Step::Size | Step::Trailer => {
+                    if self.step == Step::Trailer {
+                        self.trailers = self.trailers.saturating_add(1);
+                        if self.trailers > HEAD_BYTES { return Err(431); }
+                    }
+                    if *byte == b'\n' {
+                        self.finish_line(out.len())?;
+                    } else {
+                        if self.line.len() >= 1024 || self.line.last() == Some(&b'\r') { return Err(400); }
+                        self.line.push(*byte);
+                    }
+                }
+            }
+            rest = more;
+        }
+        Ok((bytes.len().saturating_sub(rest.len()), self.step == Step::Done))
+    }
+}
