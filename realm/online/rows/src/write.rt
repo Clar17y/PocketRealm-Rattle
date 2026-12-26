@@ -1,0 +1,135 @@
+use super::{Arg, Column, Fault, Fill, Rows, Session, Table, ToParam, Work, valid_decimal};
+use super::pure::{digits, in_range};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static COUNT: AtomicU64 = AtomicU64::new(0);
+static PROCESS: AtomicU64 = AtomicU64::new(0);
+
+fn random() -> Work<u64> {
+    Ok(u64::from_le_bytes(crypto::random::array::<8>().map_err(|_| Fault::BadRow)?))
+}
+
+fn cuid(now: u64) -> Work<String> {
+    let mut process = PROCESS.load(Ordering::Relaxed);
+    if process == 0 {
+        process = random()?.max(1);
+        if let Err(existing) = PROCESS.compare_exchange(0, process, Ordering::Relaxed, Ordering::Relaxed) {
+            process = existing;
+        }
+    }
+    let count = COUNT.fetch_add(1, Ordering::Relaxed);
+    Ok(format!("c{}{}{}{}", digits(now, 8), digits(count, 4), digits(process, 4), digits(random()?, 8)))
+}
+
+fn bind(args: &mut Vec<Arg>, col: &Column, value: Arg) -> Work<String> {
+    if let Some(s) = &value {
+        match col.cast {
+            "ms" if !in_range(s.parse::<i64>().map_err(|_| Fault::BadRow)?.unsigned_abs()) => return Err(Fault::BadRow),
+            "numeric" if !valid_decimal(s) => return Err(Fault::BadRow),
+            "double precision" if !s.parse::<f64>().map_err(|_| Fault::BadRow)?.is_finite() => return Err(Fault::BadRow),
+            _ => {}
+        }
+    }
+    args.push(value);
+    let n = args.len();
+    Ok(if col.cast == "ms" {
+        format!("(timestamp 'epoch'+(${n}::bigint/86400000)*interval '1 day'+(${n}::bigint%86400000)*interval '1 ms')")
+    } else {
+        format!("${n}::{}", col.cast)
+    })
+}
+
+fn ask(t: &mut dyn Session, sql: &str, args: &[Arg]) -> Work<Rows> {
+    let params: Vec<&dyn ToParam> = args.iter().map(|a| a as &dyn ToParam).collect();
+    t.ask(sql, &params)
+}
+
+fn validate(table: &Table, values: &[Arg], mask: &[&str], patch: bool) -> Work<()> {
+    if values.len() != table.columns.len() { return Err(Fault::BadRow); }
+    for &name in mask {
+        if !table.columns.iter().any(|c| c.name == name && (!patch || c.key == 0)) { return Err(Fault::BadRow); }
+    }
+    Ok(())
+}
+
+pub fn insert(t: &mut dyn Session, table: &Table, values: Vec<Arg>, overrides: Option<&[&str]>) -> Work<Rows> {
+    validate(table, &values, overrides.unwrap_or(&[]), false)?;
+    for _ in 0..4 {
+        let mut names = Vec::new();
+        let mut params = Vec::new();
+        let mut args = Vec::new();
+        let mut conflict = String::new();
+        for (col, value) in table.columns.iter().zip(values.iter()) {
+            let fill = if overrides.is_some_and(|names| !names.contains(&col.name)) { col.fill } else { Fill::Required };
+            let arg = match fill {
+                Fill::Database => continue,
+                Fill::Required => value.clone(),
+                Fill::Now | Fill::Updated => Some(t.now().to_string()),
+                Fill::Uuid | Fill::Cuid => {
+                    conflict = format!(" ON CONFLICT ({}) DO NOTHING", col.name);
+                    Some(if fill == Fill::Uuid {
+                        jwt::uuid(crypto::random::array::<16>().map_err(|_| Fault::BadRow)?)
+                    } else {
+                        cuid(t.now())?
+                    })
+                }
+            };
+            names.push(col.name);
+            params.push(bind(&mut args, col, arg)?);
+        }
+        let sql = format!("INSERT INTO public.{} ({}) VALUES ({}){} RETURNING {}",
+                          table.name, names.join(","), params.join(","), conflict, table.projection);
+        let rows = ask(t, &sql, &args)?;
+        if rows.len() == 1 { return Ok(rows); }
+        if !rows.is_empty() || conflict.is_empty() { return Err(Fault::BadRow); }
+    }
+    Err(Fault::Replan)
+}
+
+// Guard the key and all old values, including the sign of zero.
+fn guarded(t: &mut dyn Session, table: &Table, sql: String, old: Vec<Arg>, mut args: Vec<Arg>) -> Work<()> {
+    let mut tests = Vec::new();
+    for (col, value) in table.columns.iter().zip(old) {
+        let param = bind(&mut args, col, value)?;
+        let name = col.name;
+        tests.push(if col.cast == "double precision" {
+            format!("float8send({name}) IS NOT DISTINCT FROM float8send({param})")
+        } else if col.key != 0 {
+            format!("{name}={param}")
+        } else {
+            format!("{name} IS NOT DISTINCT FROM {param}")
+        });
+    }
+    let rows = ask(t, &format!("{} WHERE {}", sql, tests.join(" AND ")), &args)?;
+    match rows.rows_affected() {
+        Some(1) => Ok(()),
+        Some(0) => Err(Fault::Replan),
+        _ => Err(Fault::BadRow),
+    }
+}
+
+pub fn delete(t: &mut dyn Session, table: &Table, old: Vec<Arg>) -> Work<()> {
+    validate(table, &old, &[], false)?;
+    guarded(t, table, format!("DELETE FROM public.{}", table.name), old, Vec::new())
+}
+
+pub fn patch(t: &mut dyn Session, table: &Table, old: Vec<Arg>, next: Vec<Arg>, mask: &[&str], force: bool) -> Work<()> {
+    validate(table, &old, mask, true)?;
+    if next.len() != old.len() { return Err(Fault::BadRow); }
+    let mut sets = Vec::new();
+    let mut args = Vec::new();
+    for ((col, value), before) in table.columns.iter().zip(next).zip(old.iter()) {
+        if col.key != 0 && &value != before { return Err(Fault::BadRow); }
+        if mask.contains(&col.name) && (force || &value != before) {
+            sets.push(format!("{}={}", col.name, bind(&mut args, col, value)?));
+        }
+    }
+    if sets.is_empty() { return Ok(()); }
+    for col in table.columns {
+        if col.fill == Fill::Updated && !mask.contains(&col.name) {
+            let param = bind(&mut args, col, Some(t.now().to_string()))?;
+            sets.push(format!("{}={}", col.name, param));
+        }
+    }
+    guarded(t, table, format!("UPDATE public.{} SET {}", table.name, sets.join(",")), old, args)
+}

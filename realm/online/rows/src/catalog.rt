@@ -1,0 +1,82 @@
+use super::{ENUMS, Fault, TABLES, Work, text};
+use onlinebase::Base;
+
+const COLUMNS: &str = "SELECT c.relname,a.attname,format_type(a.atttypid,a.atttypmod) ||
+    CASE WHEN a.attnotnull THEN ' NOT NULL ' ELSE ' NULL ' END, COALESCE(pg_get_expr(d.adbin,d.adrelid),'-')
+    FROM pg_catalog.pg_class c JOIN pg_catalog.pg_attribute a ON c.oid=a.attrelid
+    LEFT JOIN pg_catalog.pg_attrdef d ON c.oid=d.adrelid AND a.attnum=d.adnum
+    WHERE c.relnamespace='public'::regnamespace AND c.relkind='r' AND a.attnum>0 AND NOT a.attisdropped
+    AND c.relname=ANY($1::text[]) ORDER BY c.relname,a.attnum";
+
+const KEYS: &str = "SELECT c.relname,i.indisprimary,string_agg(a.attname,'+' ORDER BY k.pos)
+    FROM pg_catalog.pg_index i JOIN pg_catalog.pg_class c ON c.oid=i.indrelid
+    CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY k(num,pos)
+    JOIN pg_catalog.pg_attribute a ON c.oid=a.attrelid AND a.attnum=k.num
+    WHERE c.relnamespace='public'::regnamespace AND i.indisunique AND i.indisvalid AND i.indpred IS NULL
+    AND i.indexprs IS NULL AND k.pos<=i.indnkeyatts AND c.relname=ANY($1::text[])
+    GROUP BY c.relname,i.indexrelid,i.indisprimary ORDER BY c.relname,3";
+
+const LABELS: &str = "SELECT t.typname,string_agg(e.enumlabel,',' ORDER BY e.enumsortorder)
+    FROM pg_catalog.pg_type t JOIN pg_catalog.pg_enum e ON e.enumtypid=t.oid
+    WHERE t.typnamespace='public'::regnamespace GROUP BY t.typname";
+
+/// An empty list means every generated table, column, key and enum matches.
+/// Never print a database expression, which could contain private data.
+pub fn check(base: &mut Base) -> Work<Vec<String>> {
+    let names: Vec<String> = TABLES.iter().map(|t| t.name.to_string()).collect();
+    let columns = base.ask(COLUMNS, &[&names])?;
+    let keys = base.ask(KEYS, &[&names])?;
+    let labels = base.ask(LABELS, &[])?;
+    let mut errors = Vec::new();
+    for table in TABLES {
+        let name = table.name;
+        let mut seen = Vec::new();
+        for r in &columns {
+            if r.get_text(0).ok().flatten() != Some(name) { continue; }
+            let field = text(r, 1)?.ok_or(Fault::BadRow)?;
+            if let Some(c) = table.columns.iter().find(|c| c.name == field) {
+                let ty = text(r, 2)?.ok_or(Fault::BadRow)?;
+                let default = text(r, 3)?.ok_or(Fault::BadRow)?;
+                if !c.definition.starts_with(&ty) {
+                    errors.push(format!("{name}.{field} has {ty}expected {}", c.definition));
+                } else if c.definition != format!("{ty}{default}") {
+                    errors.push(format!("{name}.{field} default differs, expected {}", c.definition));
+                }
+            } else {
+                errors.push(format!("unexpected column {name}.{field}"));
+            }
+            seen.push(field);
+        }
+        if seen.is_empty() {
+            errors.push(format!("missing table {name}"));
+            continue;
+        }
+        let mut primary = Vec::new();
+        for col in table.columns {
+            if !seen.iter().any(|s| s == col.name) { errors.push(format!("missing column {name}.{}", col.name)); }
+            if col.key != 0 { primary.push((col.key, col.name)); }
+        }
+        primary.sort();
+        let expected = primary.iter().map(|pair| pair.1).collect::<Vec<_>>().join("+");
+        let mut actual = String::new();
+        let mut unique = Vec::new();
+        for r in &keys {
+            if r.get_text(0).ok().flatten() != Some(name) { continue; }
+            let fields = text(r, 2)?.ok_or(Fault::BadRow)?;
+            if super::flag(r, 1)? == Some(true) { actual = fields; } else { unique.push(fields); }
+        }
+        if actual != expected { errors.push(format!("{name} primary key ({actual}), expected ({expected})")); }
+        for &key in table.unique {
+            if !unique.iter().any(|s| s == key) { errors.push(format!("missing unique key {name}({key})")); }
+        }
+        for key in unique {
+            if !table.unique.contains(&key.as_str()) { errors.push(format!("unexpected unique key {name}({key})")); }
+        }
+    }
+    for &(name, expected) in ENUMS {
+        let found = labels.iter().find(|r| r.get_text(0).ok().flatten() == Some(name));
+        let actual = found.and_then(|r| r.get_text(1).ok().flatten()).unwrap_or("");
+        if actual != expected { errors.push(format!("enum {name} ({actual}), expected ({expected})")); }
+    }
+    Ok(errors)
+}

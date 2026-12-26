@@ -1,0 +1,23 @@
+//! Bounds shared by the database reader and writer.
+
+#[total]
+pub fn in_range(magnitude: u64) -> bool
+    ensures exact { result ≡ specs.in_range magnitude }
+{
+    magnitude <= 8_640_000_000_000_000
+}
+
+pub fn valid_decimal(value: &str) -> bool {
+    let digits = value.strip_prefix('-').unwrap_or(value);
+    let Some((whole, fraction)) = digits.split_once('.') else { return false };
+    whole.len() == 1 && fraction.len() == 4 && whole.bytes().chain(fraction.bytes()).all(|b| b.is_ascii_digit())
+}
+pub fn digits(mut n: u64, width: usize) -> String {
+    let mut chars = Vec::new();
+    for _ in 0..width {
+        let digit = (n % 36) as u8;
+        chars.push((if digit < 10 { b'0' + digit } else { b'a' + (digit - 10) }) as char);
+        n /= 36;
+    }
+    chars.into_iter().rev().collect()
+}
