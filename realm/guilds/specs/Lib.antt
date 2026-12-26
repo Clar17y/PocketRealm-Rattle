@@ -1,0 +1,83 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌/◌
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, true, false
+
+-- Roles: 0 no guild, 1 member, 2 officer, 3 leader.
+-- Recruitment: 0 open, 1 by request, 2 closed.
+--
+-- Zero allows an action. Every other result is the first failed check:
+--  1 name length             2 tag length              3 description length
+--  4 level for guilds        5 already in a guild      6 name or tag taken
+--  7 turns                   8 no such guild           9 not open
+-- 10 the guild's own level  11 guild full             12 takes no requests
+-- 13 request pending        14 not in a guild         15 not the leader
+-- 16 neither officer nor leader                       17 no such request
+-- 18 applicant has a guild  19 recorded leader leaves 20 removes oneself
+-- 21 target elsewhere       22 target leads           23 officer against officer
+-- 24 not a plain member     25 not an officer         26 another guild
+-- 27 tax rate
+
+abbrev pub within : ℕ → ℕ → ℕ → Bool
+within low high n = cond (ltb n low) false (cond (ltb high n) false true)
+
+abbrev pub first : ℕ → ℕ → ℕ
+first code next = cond (eqb code 0) next code
+
+abbrev pub room : ℕ → ℕ
+room level = 10 + level / 2
+
+abbrev pub founding : ℕ → ℕ → ℕ → ℕ → Bool → Bool → ℕ → ℕ
+founding name tag text level seated taken turns =
+    cond (within 3 32 name) (cond (within 2 4 tag) (cond (ltb 200 text) 3
+        (cond (ltb level 20) 4 (cond seated 5 (cond taken 6
+            (cond (ltb turns 50000) 7 0))))) 2) 1
+
+-- An open guild is looked up before the level, a request the other way round.
+abbrev pub joining : Bool → Bool → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+joining seated found level mode minimum members capacity =
+    cond seated 5 (cond found (cond (ltb level 10) 4 (cond (eqb mode 0)
+        (cond (ltb level minimum) 10 (cond (ltb members capacity) 0 11)) 9)) 8)
+
+abbrev pub requesting : Bool → ℕ → Bool → ℕ → ℕ → ℕ → ℕ → Bool → ℕ
+requesting seated level found mode members capacity minimum pending =
+    cond seated 5 (cond (ltb level 10) 4 (cond found (cond (eqb mode 1)
+        (cond (ltb members capacity) (cond (ltb level minimum) 10
+            (cond pending 13 0)) 11) 12) 8))
+
+abbrev pub leader : ℕ → ℕ
+leader role = cond (eqb role 0) 14 (cond (eqb role 3) 0 15)
+
+abbrev pub officer : ℕ → ℕ
+officer role = cond (eqb role 0) 14 (cond (ltb role 2) 16 0)
+
+abbrev pub answering : ℕ → Bool → Bool → ℕ → ℕ → Bool → ℕ
+answering role pending accept members capacity seated =
+    first (officer role) (cond pending (cond accept
+        (cond (ltb members capacity) (cond seated 18 0) 11) 0) 17)
+
+-- The recorded leader, not the role, decides who may leave.
+abbrev pub leaving : ℕ → Bool → ℕ
+leaving role recorded = cond (eqb role 0) 14 (cond recorded 19 0)
+
+abbrev pub removing : Bool → ℕ → Bool → ℕ → ℕ
+removing oneself role together target =
+    cond oneself 20 (first (officer role) (cond together
+        (cond (eqb target 3) 22 (cond (eqb role 2) (cond (eqb target 2) 23 0) 0)) 21))
+
+abbrev pub promoting : ℕ → Bool → ℕ → ℕ
+promoting role together target =
+    first (leader role) (cond together (cond (eqb target 1) 0 24) 21)
+
+abbrev pub demoting : ℕ → Bool → ℕ → ℕ
+demoting role together target =
+    first (leader role) (cond together (cond (eqb target 2) 0 25) 21)
+
+abbrev pub handing : ℕ → Bool → ℕ
+handing role together = first (leader role) (cond together 0 21)
+
+abbrev pub settling : ℕ → Bool → ℕ → ℕ → ℕ
+settling role own tax text =
+    first (officer role) (cond own (cond (ltb 20 tax) 27 (cond (ltb 200 text) 3 0)) 26)
+
+abbrev pub closing : ℕ → Bool → ℕ
+closing role own = first (leader role) (cond own 0 26)

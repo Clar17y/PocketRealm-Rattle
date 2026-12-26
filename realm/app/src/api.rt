@@ -71,7 +71,7 @@ pub fn read(game: &Game, path: &str, time: u64) -> Outcome<String> {
 
 // The native forms contain only named, unsigned integer controls. Accept each
 // field exactly once and never treat a missing control as a zero balance.
-fn fields(text: &str, required: &[&str]) -> Outcome<Vec<u32>> {
+pub fn fields(text: &str, required: &[&str]) -> Outcome<Vec<u32>> {
     let mut values = vec![None; required.len()];
     for field in text.split('&') {
         let (name, value) = field.split_once('=').ok_or("INVALID_FORM")?;
@@ -130,6 +130,7 @@ pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
             let a = fields(text, &["rev"])?;
             Ok((a[0], Action::RepairAll))
         }
+        "/play/claim-all" => Ok((fields(text, &["rev"])?[0], Action::Claim(0, Vec::new()))),
         "/play/deposit" | "/play/withdraw" => {
             let a = fields(text, &["rev", "item", "quantity"])?;
             Ok((a[0], Action::Move(path == "/play/deposit", a[1], a[2])))
@@ -153,9 +154,10 @@ pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
             let a = fields(text, &["rev", "turns"])?;
             Ok((a[0], Action::Exchange(a[1])))
         }
-        // The server adds the table.
+        // The server adds the table. A button with a stake also sends the field beside it.
         "/play/casino-bet" => {
-            let a = fields(text, &["rev", "place", "amount"])?;
+            let stake = text.split('&').any(|field| field.starts_with("stake="));
+            let a = fields(text, if stake { &["rev", "place", "stake", "amount"] } else { &["rev", "place", "amount"] })?;
             Ok((a[0], Action::Bet((a[1], a[2]), None)))
         }
         "/play/use-stored" => {
@@ -165,6 +167,19 @@ pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
         "/play/world-room" => {
             let a = fields(text, &["rev", "site"])?;
             Ok((a[0], Action::WorldRoom(a[1])))
+        }
+        "/play/site-start" => {
+            let a = fields(text, &["rev", "map", "site"])?;
+            if a[1] > 1 { return Err("INVALID_FORM"); }
+            Ok((a[0], Action::SiteStart(a[1] == 0, a[2])))
+        }
+        "/play/site-round" => {
+            let a = fields(text, &["rev", "target"])?;
+            Ok((a[0], Action::SiteRound(a[1])))
+        }
+        "/play/site-template" => {
+            let a = fields(text, &["rev", "template"])?;
+            Ok((a[0], Action::SiteTemplate(a[1])))
         }
         "/play/abandon-world" => {
             let a = fields(text, &["rev", "site"])?;

@@ -23,7 +23,7 @@ Signing in takes a moment, because checking a password is slow on purpose. After
 Open **Settings** and choose **Account**.
 
 - **Change password** asks for the current password. All your sessions end, including this one, and you sign in again with the new password. A recovery code that nobody has used ends too.
-- **Sessions** lists every browser that is signed in, with the time of its last use. End one of them, or all but your own.
+- **Sessions** lists every browser that is signed in, with the time of its last use and, if it says so, its name and system. End one of them, or all but your own.
 
 If you see a session that isn't yours, change your password. Ending the session alone doesn't keep out somebody who knows it.
 

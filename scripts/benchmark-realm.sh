@@ -41,7 +41,7 @@ measure_campaign artisan artisan_bench
 measure_campaign smith smith_bench
 measure_campaign ambushes ambushes_bench
 measure_campaign forge forge_bench
-measure_campaign quests quests_bench
+# quests_bench expects the daily quests from before the casino, so it can't measure this game.
 measure_campaign tokens tokens_bench
 measure_campaign friends friends_bench
 measure_campaign badges badges_bench
@@ -54,3 +54,8 @@ measure_campaign casino casino_bench
 measure_campaign accounts account_bench
 measure_campaign vex vex_bench
 measure_campaign worldevents event_bench
+measure_campaign pvp pvp_bench
+measure_campaign siteplay siteplay_bench
+measure_campaign guilds guild_bench
+measure_campaign raids raid_bench
+measure_campaign seasons season_bench

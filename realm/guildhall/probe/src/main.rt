@@ -1,0 +1,192 @@
+//! Replays the history of a group. NEW starts one, and every other line is one
+//! act. The answer is the refusal code and the whole state. After every act
+//! the state is also rebuilt from a guild file and the members' saves. KIND
+//! asks which kind of project material an item is. RANKS asks for the lists of
+//! guilds.
+#![dialect(Rust)]
+
+use guildhall::ledger::{Entry, Journal, Stored};
+use guildhall::{Act, Facts, Guild, Hall, LISTS, Line, Work, words};
+use std::io::{self, BufWriter, Write};
+
+const BAD: &str = "INVALID_FORM";
+/// Log lines shown after each act. No act writes more.
+const SHOWN: usize = 12;
+
+type Answer<T> = Result<T, &'static str>;
+
+fn word(raw: &str) -> Answer<u32> { raw.parse().map_err(|_| BAD) }
+
+fn wide(raw: &str) -> Answer<u64> { raw.parse().map_err(|_| BAD) }
+
+fn joined<T: ToString>(items: impl IntoIterator<Item = T>, by: &str) -> String {
+    items.into_iter().map(|x| x.to_string()).collect::<Vec<_>>().join(by)
+}
+
+fn act(verb: &str, a: &[&str]) -> Answer<Act> {
+    let n = |i: usize| a.get(i).ok_or(BAD).and_then(|x| word(x));
+    let text = |i: usize| a.get(i).map(|x| x.to_string()).ok_or(BAD);
+    Ok(match verb {
+        "FOUND" => Act::Found { name: text(0)?, tag: text(1)?, text: text(2)? },
+        "WORK" => Act::Work(Work {
+            taxed: n(0)?, wins: n(1)?, kills: n(2)?, crafts: n(3)?, rares: n(4)?, gathers: n(5)?, explored: n(6)?,
+            signups: n(7)?, rounds: n(8)?, duels: n(9)?,
+        }),
+        "TURNS" => Act::Turns { project: n(0)?, amount: n(1)? },
+        "GOODS" => Act::Goods { project: n(0)?, material: n(1)?, amount: n(2)? },
+        "REROLL" => Act::Reroll { contract: n(0)? },
+        "JOIN" => Act::Join { guild: n(0)? },
+        "ASK" => Act::Ask { guild: n(0)? },
+        "ANSWER" => Act::Answer { player: n(0)?, accept: n(1)? == 1 },
+        "LEAVE" => Act::Leave,
+        "REMOVE" => Act::Remove { player: n(0)? },
+        "PROMOTE" => Act::Promote { player: n(0)? },
+        "DEMOTE" => Act::Demote { player: n(0)? },
+        "HAND" => Act::Hand { player: n(0)? },
+        "SETTLE" => Act::Settle { guild: n(0)?, mode: n(1)?, minimum: n(2)?, tax: n(3)?, text: text(4)? },
+        "CLOSE" => Act::Close { guild: n(0)? },
+        "BUY" => Act::Buy { kind: n(0)?, tier: n(1)? },
+        "DRAW" => Act::Draw,
+        "START" => Act::Start { project: n(0)? },
+        "ENDOW" => Act::Endow { project: n(0)?, amount: n(1)? },
+        "CHOOSE" => Act::Choose { path: n(0)? },
+        "CHANGE" => Act::Change { path: n(0)? },
+        "CHARGE" => Act::Charge { amount: n(0)? },
+        "TEACH" => Act::Teach { xp: n(0)? },
+        _ => return Err(BAD),
+    })
+}
+
+fn told(line: &Line) -> String {
+    let who = if line.who == 0 { String::new() } else { format!("P{:02}", line.who) };
+    format!("{} {}", line.at, words::sentence(line, &who).unwrap_or_default())
+}
+
+fn guild(g: &Guild, now: u64) -> String {
+    let running = (0..5).filter(|&k| g.running(k, now)).map(|k| {
+        let (tier, until) = g.upgrades[k as usize];
+        format!("{k}-{tier}-{until}")
+    });
+    let contracts = g.contracts.iter().map(|c| {
+        let o = &c.offer;
+        format!("{}-{}-{}-{}-{}-{}-{}", o.kind, o.target, c.count, c.done as u32, o.xp, o.treasury, o.renown)
+    });
+    let project = g.project.iter().map(|p| {
+        let shares = p.shares.iter().map(|s| format!("{}-{}-{}", s.player, s.turns, joined(s.goods, "-")));
+        format!("{}-{}-{}-{} {}", p.key, p.started, p.turns, joined(p.goods, "-"), joined(shares, " "))
+    });
+    let built = g.built.iter().map(|b| format!("{}-{}-{}", b.key, b.started, b.completed));
+    let log = g.log.iter().rev().take(SHOWN).map(told);
+    [
+        joined([g.id, g.leader, g.mode, g.minimum, g.tax, g.level, g.path], " "),
+        [&g.name, &g.tag, &g.text].map(|x| x.as_str()).join("|"),
+        joined([g.founded, g.xp, g.renown, g.treasury, g.finished], " "),
+        joined(running, " "), joined(contracts, " "), joined(project, " "), joined(built, " "), joined(log, "|"),
+    ].join(";")
+}
+
+fn shown(h: &Hall, now: u64) -> String {
+    let seats = h.seats.iter().map(|s| {
+        format!("{} {} {} {} {} {}", s.guild, s.role, s.joined, s.active, s.given, joined(s.peaks, " "))
+    });
+    let requests = h.requests.iter().map(|r| format!("{} {} {} {}", r.guild, r.player, r.created, r.state));
+    [joined(seats, ","), joined(requests, ","), joined(h.guilds.iter().map(|g| guild(g, now)), "#"), h.seed.to_string()]
+        .join("\t")
+}
+
+/// The files of a group and the state that the game keeps in memory.
+struct Group {
+    stored: Stored,
+    journals: Vec<Journal>,
+    hall: Hall,
+    last: u32,
+}
+
+impl Group {
+    fn new(players: u32, seed: u32) -> Group {
+        let stored = Stored::new(players, seed);
+        let journals = (0..players).map(|_| Journal::default()).collect();
+        Group { hall: stored.hall.clone(), last: 0, stored, journals }
+    }
+
+    fn store(&mut self) -> Answer<()> {
+        let journals: Vec<&Journal> = self.journals.iter().collect();
+        self.stored = self.stored.next(&journals, self.hall.clone(), self.last).ok_or("REVISION_LIMIT")?;
+        Ok(())
+    }
+
+    fn step(&mut self, player: u32, me: Facts, at: u64, act: Act) -> Answer<u32> {
+        let code = self.hall.verdict(player, me, at, &act);
+        if code != 0 && code != 18 { return Ok(code); }
+        self.hall.apply(player, at, &act);
+        if act.paid() {
+            let mine = player as usize - 1;
+            if !self.journals[mine].open(self.stored.place) {
+                let done = std::mem::replace(&mut self.hall, Hall::new(0, 0));
+                let journals: Vec<&Journal> = self.journals.iter().collect();
+                self.hall = self.stored.present(&journals).ok_or("LOST_STATE")?.0;
+                self.store()?;
+                self.hall = done;
+            }
+            self.last += 1;
+            let entry = Entry { serial: self.last, at, act };
+            self.journals[mine] = self.journals[mine].with(self.stored.place, Some(entry));
+        } else {
+            self.store()?;
+        }
+        let journals: Vec<&Journal> = self.journals.iter().collect();
+        if self.stored.present(&journals) != Some((self.hall.clone(), self.last)) { return Err("LOST_STATE"); }
+        Ok(code)
+    }
+}
+
+fn command(group: &mut Group, line: &str) -> Answer<String> {
+    let fields: Vec<&str> = line.split('\t').collect();
+    match fields.as_slice() {
+        ["NEW", players, seed] => {
+            *group = Group::new(word(players)?, word(seed)?);
+            Ok("NEW".to_string())
+        }
+        ["RANKS"] => {
+            let mut lists = Vec::new();
+            for list in 0..LISTS {
+                let (count, rows) = group.hall.ranking(list).ok_or("INVALID_STATE")?;
+                lists.push(format!("{};{}", count, joined(rows.iter().map(|row| {
+                    let g = row.guild;
+                    format!("{} {} {} {} [{}] {}", row.rank, g.id, row.score, g.level, g.tag, g.name)
+                }), ",")));
+            }
+            Ok(joined(lists, "\t"))
+        }
+        ["KIND", item] => Ok(words::category(item).map_or("none".to_string(), |kind| kind.to_string())),
+        [player, level, turns, at, verb, rest @ ..] => {
+            let (player, at, act) = (word(player)?, wide(at)?, act(verb, rest)?);
+            if player == 0 || player as usize > group.journals.len() { return Err(BAD); }
+            let units = |x: &str| x.encode_utf16().count() as u32;
+            let mut me = Facts { level: word(level)?, turns: wide(turns)?, taken: false, units: [0; 3] };
+            match &act {
+                Act::Found { name, tag, text } => {
+                    me.taken = group.hall.taken(name, tag);
+                    me.units = [units(name), units(tag), units(text)];
+                }
+                Act::Settle { text, .. } => me.units[2] = units(text),
+                _ => {}
+            }
+            let code = group.step(player, me, at, act)?;
+            Ok(format!("{code}\t{}", shown(&group.hall, at)))
+        }
+        _ => Err(BAD),
+    }
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    let mut group = Group::new(0, 0);
+    for line in io::stdin().lines() {
+        match command(&mut group, &line?) {
+            Ok(answer) => writeln!(out, "OK\t{answer}")?,
+            Err(code) => writeln!(out, "ERR\t{code}")?,
+        }
+    }
+    out.flush()
+}

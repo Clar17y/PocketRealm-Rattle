@@ -1,0 +1,125 @@
+//! Stand-ins for rules whose kernels are not in this tree yet. Each module has
+//! the name of its later kernel, and every item has the kernel's name and
+//! signature. When a kernel arrives, delete its module, add the crate to
+//! BUILD.bazel and import that instead. The notice goes away with the module.
+//! The comparison with the original covers every number here. It also fails
+//! when the tree holds both a kernel and its stand-in.
+
+/// CRAFTING_CONSTANTS in gameConstants.ts and the helpers of the crafting
+/// services.
+pub mod salvage {
+    pub const NOTICE: &str = "\n! You cannot salvage in this version yet.";
+    pub const BATCH: usize = 50;
+
+    pub fn returns(a: (u32, u32, u32)) -> (u32, u32, u32) {
+        let kept = (a.0 * 3 / 5, a.1 * 3 / 5, a.2 * 3 / 5);
+        if kept.0 > 0 || kept.1 > 0 || kept.2 > 0 { return kept; }
+        if a.0 > 0 { (1, 0, 0) } else if a.1 > 0 { (0, 1, 0) } else if a.2 > 0 { (0, 0, 1) } else { (0, 0, 0) }
+    }
+
+    pub fn cost(known: bool, skill: u32, need: u32) -> u32 {
+        if !known { return 50; }
+        50 - 10 * skill.saturating_sub(need).min(5)
+    }
+}
+
+/// EXPLORATION_TRACKING_CONSTANTS and RESOURCE_PROSPECTING_CONSTANTS in
+/// gameConstants.ts and the services behind them. A focus is 0 for none, 1 to
+/// 19 for a family and 32 to 56 for a resource.
+pub mod journeys {
+    use crate::paper::{F, fp};
+    pub const NOTICE: &str = "\n! You cannot choose what to look for in this version yet.";
+
+    pub struct Chances {
+        pub encounters: F,
+        pub sites: F,
+        pub places: F,
+    }
+
+    fn frac(above: u32, below: u32) -> F { fp(above) / fp(below) }
+    pub fn tracks(focus: u32) -> bool { focus > 0 && focus < 20 }
+    pub fn seeks(focus: u32) -> bool { focus > 31 && focus < 57 }
+
+    /// The factor for sites comes on top of the one for encounters.
+    pub fn chances(focus: u32) -> Chances {
+        Chances {
+            encounters: if tracks(focus) { frac(3, 4) } else { fp(1) },
+            sites: if seeks(focus) { frac(1, 3) } else { fp(1) },
+            places: if seeks(focus) { fp(3) } else { fp(1) },
+        }
+    }
+
+    pub fn pull(tracked: bool, own: bool, weight: F) -> F {
+        if !tracked { return weight; }
+        if own { weight * fp(4) } else { weight * frac(7, 20) }
+    }
+
+    pub fn share(count: u32, level: u32, required: u32) -> F {
+        if count < 2 { return fp(1); }
+        let (first, full) = if count == 2 { (frac(13, 20), frac(17, 20)) } else { (frac(1, 2), frac(4, 5)) };
+        first + (full - first) * frac(level.saturating_sub(required), 10).min(fp(1))
+    }
+}
+
+/// EXPEDITION_CONSTANTS in gameConstants.ts and the services behind it.
+pub mod raids {
+    pub const NOTICE: &str = "\n! There are no guilds and no expeditions in this version yet.";
+    pub const RECRUITING: u32 = 1;
+    pub const RUNNING: u32 = 2;
+    pub const COMPLETED: u32 = 3;
+    pub const FAILED: u32 = 4;
+    pub const TURNS: u32 = 300;
+    pub const PAUSE: u64 = 64_800_000;
+    pub const LOCKOUT: u64 = 604_800_000;
+    pub const ROOM_EXPERIENCE: u32 = 25;
+    pub const VICTORY_EXPERIENCE: u32 = 100;
+    pub const PIECES: u32 = 15;
+
+    #[derive(Clone, Copy)]
+    pub struct Step {
+        pub status: u32,
+        pub next: u64,
+    }
+
+    pub fn cost(tier: u32) -> u32 { match tier { 1 => 50_000, 2 => 125_000, 3 => 250_000, _ => 0 } }
+    pub fn least_level(tier: u32) -> u32 { match tier { 1 => 10, 2 => 16, _ => 23 } }
+    pub fn themes(tier: u32) -> u32 { if tier == 1 { 4 } else { 0 } }
+    pub fn interval(kind: u32) -> u64 { if kind == 2 || kind == 4 { 180_000 } else { 120_000 } }
+
+    pub fn window(count: u32, kind: u32, _wipes: u32, now: u64) -> Step {
+        if count < 5 { Step { status: FAILED, next: 0 } } else { Step { status: RUNNING, next: now + interval(kind) } }
+    }
+
+    pub fn cleared(room: u32, rooms: u32, _wipes: u32, now: u64) -> Step {
+        if room + 1 < rooms { Step { status: RUNNING, next: now + 300_000 } } else { Step { status: COMPLETED, next: 0 } }
+    }
+
+    pub fn wiped(_room: u32, wipes: u32, now: u64) -> Step {
+        if wipes + 1 < 3 { Step { status: RECRUITING, next: now + 600_000 } } else { Step { status: FAILED, next: 0 } }
+    }
+
+    pub fn rest(pool: u32, cap: u32, percent: u32) -> u32 { (pool + cap * percent / 100).min(cap) }
+
+    pub fn tokens(kind: u32, tier: u32) -> u32 {
+        let base = match kind { 0 => 5, 2 => 12, 4 => 20, _ => 8 };
+        base * match tier { 3 => 4, 2 => 2, _ => 1 }
+    }
+
+    pub fn completion(kinds: &[u32], tier: u32) -> u32 { kinds.iter().map(|&k| tokens(k, tier)).sum() }
+    pub fn bonus(tokens: u32) -> u32 { tokens / 4 }
+}
+
+/// Rounds of an expedition, in raidRoundResolver.ts and its services.
+pub mod raidfight {
+    pub const PATIENCE: u32 = 100;
+    pub const SICK_ROUNDS: u32 = 4;
+    /// Percent of HP, stamina and mana that a rest brings back.
+    pub const REST: (u32, u32) = (20, 30);
+
+    /// Helpers that come when so many are there already.
+    pub fn arrivals(present: u32) -> u32 { 8u32.saturating_sub(present).min(2) }
+
+    pub fn theme(index: u32) -> &'static str {
+        match index { 0 => "Spider Nest", 1 => "Wolf Pack", 2 => "Bandit Camp", 3 => "Corrupted Grove", _ => "" }
+    }
+}

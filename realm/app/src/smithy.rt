@@ -1,5 +1,6 @@
 //! A Forge proposal runs on the same private Game copy as an ordinary
 //! craft. Gear identifiers always refer to the submitted revision.
+use crate::guild_log::{self, Boon};
 use crate::state::{Game, Outcome, as_u32, number};
 use crate::{attire, cargo, gear, goods, production, rack, world};
 
@@ -106,6 +107,7 @@ pub struct Inputs {
     pub known: bool,
     luck: u32,
     need: u32,
+    boon: Boon,
 }
 
 pub fn inputs(g: &Game, kind: u32) -> Outcome<Inputs> {
@@ -121,12 +123,14 @@ pub fn inputs(g: &Game, kind: u32) -> Outcome<Inputs> {
         tokens::product(tokens::LUCK).ok_or("INVALID_STATE")?.amount
     };
     let protected = g.purchases.uses[tokens::PROTECTION as usize] != 0;
-    Ok(Inputs { recipe, gear_luck, luck, skill, need, known, buff, protected })
+    Ok(Inputs { recipe, gear_luck, luck, skill, need, known, buff, protected, boon:g.guild.boon() })
 }
 
 impl Inputs {
     pub fn terms(&self, rarity: u32, reroll: bool) -> Outcome<forge::Terms> {
-        forge::quote(reroll, rarity, self.luck, self.skill, self.need, self.known, self.buff)
+        let mut terms = forge::quote(reroll, rarity, self.luck, self.skill, self.need, self.known, self.buff)?;
+        terms.cost = self.boon.price(terms.cost);
+        Ok(terms)
     }
 }
 
@@ -165,7 +169,7 @@ pub fn apply(g: &mut Game, now: u64, reroll: bool, target: u32, other: u32) -> O
 
     // The original service does not write the bank on a zero-cost upgrade.
     // The two selected copies and the actual roll still settle together.
-    if quote.cost != 0 { g.hero = camp::charge(&g.hero, now, quote.cost)?.player; }
+    if quote.cost != 0 { guild_log::pay(g, now, quote.cost)?; }
     let result = forge::apply(reroll, piece.kind, piece.rarity, piece.code, p.luck,
         p.skill, p.need, p.known, p.buff, p.protected, g.field.seed)?;
     if result.consumed != 0 { tokens::consume(&mut g.purchases, result.consumed)?; }

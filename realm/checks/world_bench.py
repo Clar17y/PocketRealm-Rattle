@@ -126,7 +126,7 @@ def verify_log(response, plan):
     # WorldTravel renders the trip itself as the receipt, without a flash notice.
     page = verify_stats(response, plan)
     origin, target = NAMES[plan.previous], NAMES[plan.zone]
-    receipt = (f"<small>{origin} · Travel log</small><h1>Arrived at {target}</h1>"
+    receipt = (f"<small>{target} · Travel log</small><h1>Arrived at {target}</h1>"
                f"<h2>{origin} → {target}</h2>")
     if not plan.fare:
         receipt += "<p>Free travel · No ambushes</p>"

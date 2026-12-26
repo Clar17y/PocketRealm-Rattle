@@ -1,0 +1,818 @@
+//! What a guild earns, buys, builds and gives its members. The guilds crate
+//! decides who may act, and refusals here continue its numbers.
+//! Percentages keep the original's binary64 steps, which can differ from exact
+//! arithmetic by one turn.
+
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+use wilds::{next, roll};
+
+ghost { use Rattle.guilds.specs as G };
+ghost { use Rattle.quests.specs as Q };
+ghost { use Rattle.rolls.specs as R };
+ghost { use Rattle.wilds.specs as W };
+
+#[cfg(test)]
+mod tests;
+
+pub type F = MaybeNan<f64>;
+
+/// Levels stop here. The original has no upper level.
+pub const TOP: u32 = 1000;
+
+#[total]
+fn fp(n: u32) -> F
+    ensures exact { result ≡ R.fp n }
+{
+    FloatCast::cast(n)
+}
+
+/// The nearest double to n / 100, which is also the original's literal.
+#[total]
+fn percent(n: u32) -> F
+    ensures exact { result ≡ specs.percent n }
+{
+    fp(n) / fp(100)
+}
+
+// ---- Treasury and tax
+
+/// Most turns that tax can bring into the treasury.
+#[total]
+pub fn vault(level: u32) -> u64
+    ensures exact { result ≡ specs.vault level }
+{
+    200_000 + 15_000 * level as u64
+}
+
+/// The member always pays this, even into a full treasury.
+#[total]
+pub fn tax(turns: u32, rate: u32) -> u32
+    ensures exact { result ≡ specs.tax turns rate }
+    ensures bound { result ≤ turns }
+{
+    let share: u32 = FloatCast::cast(fp(turns) * percent(rate));
+    turns.min(share)
+}
+
+#[total]
+fn kept(rate: u32) -> F
+    ensures exact { result ≡ specs.kept rate }
+{
+    fp(1) - percent(rate)
+}
+
+/// A fixed cost before its tax, so that about the cost remains after it.
+#[total]
+pub fn raised(cost: u32, rate: u32) -> u32
+    ensures exact { result ≡ specs.raised cost rate }
+    ensures untaxed { rate ≡ 0 → result ≡ cost }
+{
+    if rate == 0 { return cost; }
+    FloatCast::cast((fp(cost) / kept(rate)).ceil())
+}
+
+/// Turns that still work for the member after tax.
+#[total]
+pub fn lowered(turns: u32, rate: u32) -> u32
+    ensures exact { result ≡ specs.lowered turns rate }
+    ensures untaxed { rate ≡ 0 → result ≡ turns }
+{
+    if rate == 0 { return turns; }
+    FloatCast::cast(fp(turns) * kept(rate))
+}
+
+/// What the treasury and the member's account receive of a paid tax.
+#[total]
+pub fn received(amount: u32, level: u32, treasury: u64) -> u32
+    ensures exact { result ≡ specs.received amount level treasury }
+    ensures bound { result ≤ amount }
+    ensures full { specs.vault level ≤ treasury → result ≡ 0 }
+    ensures fits { treasury ≤ specs.vault level → treasury + result ≤ specs.vault level }
+{
+    let free = vault(level).saturating_sub(treasury);
+    (amount as u64).min(free) as u32
+}
+
+// ---- Experience
+
+// 25,118,865 lies above every threshold up to TOP.
+#[total]
+fn fifth(n: u32) -> u128
+    requires small { n ≤ 25118865 }
+    ensures exact { result ≡ specs.fifth n }
+{
+    let wide = n as u128;
+    let second = wide * wide;
+    let third = second * wide;
+    let fourth = third * wide;
+    fourth * wide
+}
+
+#[total]
+fn reach(level: u32) -> u128
+    requires small { level ≤ 1000 }
+    ensures exact { result ≡ specs.reach level }
+    ensures bound { result ≤ 10000000000000000000000000000000000000 }
+{
+    let wide = level as u128;
+    let fourth = wide * wide * wide * wide;
+    prove! { fourth ≤ 1000000000000 };
+    let fifth = fourth * wide;
+    prove! { fifth ≤ 1000000000000000 };
+    10_000_000_000 * (fifth * fourth)
+}
+
+/// Halve the range of candidates for a threshold. Fuel counts the halvings.
+#[total]
+fn halved(fuel: u32, low: u32, high: u32, goal: u128) -> u32
+    requires range { (low < high) × (high ≤ 25118865) }
+    requires enough { high - low ≤ specs.twice fuel }
+    requires between { (specs.fifth low ≤ goal) × (goal < specs.fifth high) }
+    ensures exact { result ≡ specs.halved fuel low high goal }
+    ensures root { (specs.fifth result ≤ goal) × (goal < specs.fifth (result + 1)) }
+    ensures bound { result < high }
+{
+    if fuel == 0 {
+        prove! { high ≡ low + 1 };
+        return low;
+    }
+    if high - low == 1 {
+        prove! { high ≡ low + 1 };
+        return low;
+    }
+    let middle = low + (high - low) / 2;
+    if goal < fifth(middle) { halved(fuel - 1, low, middle, goal) } else { halved(fuel - 1, middle, high, goal) }
+}
+
+// As the result of a call the number stays closed in the next proof.
+#[total]
+fn halvings() -> u32
+    ensures enough { 25118865 ≤ specs.twice result }
+{
+    25
+}
+
+/// Experience for the step to the next level, floor(100 * level^1.8), found
+/// without roots or floating point.
+#[total]
+pub fn threshold(level: u32) -> u32
+    requires small { level ≤ 1000 }
+    ensures root {
+        (specs.fifth result ≤ specs.reach level) × (specs.reach level < specs.fifth (result + 1))
+    }
+    ensures bound { result < 25118865 }
+{
+    halved(halvings(), 0, 25_118_865, reach(level))
+}
+
+/// One level after the other while the experience lasts. Fuel counts the
+/// levels still ahead.
+#[total]
+fn climb(fuel: u32, halvings: u32, level: u32, have: u64) -> (u32, u64)
+    requires small { 0 < fuel → level + fuel ≤ 1000 }
+    requires enough { 25118865 ≤ specs.twice halvings }
+    ensures level { result.0 ≡ specs.risen fuel halvings level have }
+    ensures left { result.1 ≡ specs.spared fuel halvings level have }
+    ensures raised { (level ≤ result.0) × (result.0 ≤ level + fuel) }
+    ensures kept { result.1 ≤ have }
+    ensures unspent { result.0 ≡ level → result.1 ≡ have }
+{
+    if fuel == 0 { return (level, have); }
+    let need = halved(halvings, 0, 25_118_865, reach(level)) as u64;
+    if have < need { return (level, have); }
+    climb(fuel - 1, halvings, level + 1, have - need)
+}
+
+/// Level and experience after an award. One award can pass several levels.
+#[total]
+pub fn gain(level: u32, xp: u64, amount: u32) -> (u32, u64)
+    ensures level { result.0 ≡ specs.risen (1000 - level) 25 level (min (xp + amount) 18446744073709551615) }
+    ensures left { result.1 ≡ specs.spared (1000 - level) 25 level (min (xp + amount) 18446744073709551615) }
+    ensures raised { level ≤ result.0 }
+    ensures top { level ≤ 1000 → result.0 ≤ 1000 }
+    ensures kept { result.1 ≤ xp + amount }
+    ensures unspent {
+        (result.0 ≡ level) × (xp + amount < 18446744073709551616) → result.1 ≡ xp + amount
+    }
+{
+    climb(TOP.saturating_sub(level), 25, level, xp.saturating_add(amount as u64))
+}
+
+// ---- Upgrades and bonuses. Effects: 0 skill experience, 1 gathering yield,
+// 2 critical crafts, 3 damage, 4 defence, 5 travel cost, 6 repair cost. The
+// five upgrades are the first five effects.
+
+/// Joining, or tax that reached the treasury, counts for 48 hours.
+#[total]
+pub fn active(last: u64, now: u64) -> bool
+    ensures exact { result ≡ specs.active last now }
+    ensures window { result ≡ true ↔ now < last + 172800000 }
+{
+    now.saturating_sub(last) < 172_800_000
+}
+
+#[total]
+fn step(tier: u32) -> u32
+    ensures exact { result ≡ specs.step tier }
+    ensures bound { result ≤ 3 }
+{
+    if tier == 1 { 1 } else if tier == 10 { 2 } else if tier == 25 { 3 } else { 0 }
+}
+
+/// Whole percents of an upgrade at full strength.
+#[total]
+pub fn strength(kind: u32, tier: u32) -> u32
+    ensures exact { result ≡ specs.strength kind tier }
+    ensures bound { result ≤ 30 }
+{
+    if kind == 1 { 10 * step(tier) } else { 5 * step(tier) }
+}
+
+#[total]
+pub fn price(kind: u32, tier: u32) -> u32
+    ensures exact { result ≡ specs.price kind tier }
+    ensures bounds { (5000 ≤ result) × (result ≤ 25000) }
+{
+    let dear = 2 <= kind && kind <= 3;
+    if tier == 1 {
+        if dear { 8000 } else { 5000 }
+    } else if tier == 10 {
+        if dear { 15_000 } else { 10_000 }
+    } else if dear { 25_000 } else { 20_000 }
+}
+
+/// Buy an upgrade for two hours. Zero allows it.
+#[total]
+pub fn buying(
+    kind: u32, tier: u32, role: u32, own: bool, level: u32, treasury: u64, running: bool,
+) -> u32
+    ensures order { result ≡ specs.buying kind tier role own level treasury running }
+    ensures paid { result ≡ 0 → specs.price kind tier ≤ treasury }
+    ensures allowed {
+        result ≡ 0 → (kind ≤ 4) × (own ≡ true) × (running ≡ false) × (tier ≤ level) × (2 ≤ role)
+    }
+{
+    if kind > 4 { return 31; }
+    if step(tier) == 0 { return 32; }
+    let rank = guilds::officer(role);
+    if rank != 0 { return rank; }
+    if !own { return 33; }
+    if level < tier { return 34; }
+    if treasury < price(kind, tier) as u64 { return 35; }
+    if running { 36 } else { 0 }
+}
+
+/// A running upgrade counts a tenth per active member, at most in full.
+#[total]
+fn scale(members: u32) -> F
+    ensures exact { result ≡ specs.scale members }
+{
+    (fp(members) * percent(10)).min(fp(1))
+}
+
+/// One effect from the running upgrade, the best project and the path, each in
+/// whole percents. The order of the sums decides the last binary digit.
+#[total]
+pub fn bonus(upgrade: u32, members: u32, project: u32, path: u32) -> F
+    ensures exact { result ≡ specs.bonus upgrade members project path }
+{
+    percent(upgrade) * scale(members) + percent(project) + percent(path)
+}
+
+#[total]
+fn positive(x: F) -> bool
+    ensures exact { result ≡ specs.positive x }
+{
+    fp(0) < x
+}
+
+/// Skill experience. Guild and scroll together add at most one half.
+#[total]
+pub fn trained(xp: u32, guild: F, scroll: u32) -> u32
+    ensures exact { result ≡ specs.trained xp guild scroll }
+{
+    let extra = (guild + percent(scroll)).min(percent(50));
+    if positive(extra) { FloatCast::cast(fp(xp) * (fp(1) + extra)) } else { xp }
+}
+
+/// Damage and defence.
+#[total]
+pub fn boosted(value: u32, extra: F) -> u32
+    ensures exact { result ≡ specs.boosted value extra }
+{
+    if positive(extra) { FloatCast::cast((fp(value) * (fp(1) + extra)).round()) } else { value }
+}
+
+/// Travel and single repairs. A reduced cost never falls below one turn.
+#[total]
+pub fn reduced(cost: u32, extra: F) -> u32
+    ensures exact { result ≡ specs.reduced cost extra }
+    ensures least { 1 ≤ cost → 1 ≤ result }
+{
+    if !positive(extra) { return cost; }
+    let less: u32 = FloatCast::cast((fp(cost) * (fp(1) - extra)).round());
+    less.max(1)
+}
+
+/// Extra luck for crafted equipment.
+#[total]
+pub fn luck(guild: F, scroll: u32) -> u32
+    ensures exact { result ≡ specs.luck guild scroll }
+{
+    let extra = guild + percent(scroll);
+    if positive(extra) { FloatCast::cast(extra / (fp(2) / fp(1000))) } else { 0 }
+}
+
+/// The factor for a gathering yield, applied before a champion's.
+#[total]
+pub fn harvest(guild: F, scroll: u32) -> F
+    ensures exact { result ≡ specs.harvest guild scroll }
+{
+    fp(1) + (guild + percent(scroll))
+}
+
+// ---- Contracts, in the original's order: 0 kill_count, 1 kill_family,
+// 2 boss_rounds, 3 craft_items, 4 craft_rare, 5 gather_actions,
+// 6 exploration_turns, 7 pvp_wins
+
+/// A drawn contract. The caller adds the week and the count.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Offer {
+    pub kind: u32,
+    pub target: u32,
+    pub xp: u32,
+    pub treasury: u32,
+    pub renown: u32,
+}
+
+/// 0 combat, 1 crafting, 2 gathering, 3 exploration, 4 arena.
+#[total]
+fn category(kind: u32) -> u32
+    ensures exact { result ≡ specs.category kind }
+{
+    if kind < 3 { 0 } else if kind < 5 { 1 } else { kind - 3 }
+}
+
+#[total]
+fn band(level: u32) -> u32
+    ensures exact { result ≡ Q.band level }
+    ensures bound { result ≤ 2 }
+{
+    if level <= 10 { 0 } else if level <= 25 { 1 } else { 2 }
+}
+
+/// What a contract asks of a guild of this level.
+#[total]
+pub fn goal(kind: u32, level: u32) -> u32
+    ensures exact { result ≡ specs.goal kind (Q.band level) }
+    ensures positive { kind < 8 → 0 < result }
+{
+    let (low, middle, high) = match kind {
+        0 => (2000, 5000, 15_000),
+        1 => (5000, 15_000, 40_000),
+        2 => (500, 1500, 3750),
+        3 => (5000, 20_000, 50_000),
+        4 => (50, 150, 500),
+        5 => (10_000, 40_000, 100_000),
+        6 => (500_000, 2_000_000, 5_000_000),
+        7 => (1000, 3000, 10_000),
+        _ => (0, 0, 0),
+    };
+    match band(level) { 0 => low, 1 => middle, _ => high }
+}
+
+/// One draw from low to high. Its word is also the next seed.
+#[total]
+fn draw(seed: u32, low: u32, high: u32) -> (u32, u32)
+    requires ordered { low ≤ high }
+    ensures exact { result.0 ≡ W.roll low high (Q.step seed) }
+    ensures range { (low ≤ result.0) × (result.0 ≤ high) }
+    ensures cursor { result.1 ≡ Q.step seed }
+{
+    let word = next(seed);
+    (roll(low, high, word), word)
+}
+
+/// Rewards in the original's order: experience, treasury, renown.
+#[total]
+fn offer(seed: u32, kind: u32, level: u32) -> (Offer, u32)
+    ensures kind { result.0.kind ≡ kind }
+    ensures target { result.0.target ≡ specs.goal kind (Q.band level) }
+    ensures xp { result.0.xp ≡ W.roll 500 2000 (Q.step seed) }
+    ensures treasury { result.0.treasury ≡ W.roll 5000 15000 (Q.step (Q.step seed)) }
+    ensures renown { result.0.renown ≡ W.roll 50 200 (Q.step (Q.step (Q.step seed))) }
+    ensures cursor { result.1 ≡ Q.step (Q.step (Q.step seed)) }
+{
+    let (xp, seed) = draw(seed, 500, 2000);
+    let (treasury, seed) = draw(seed, 5000, 15_000);
+    let (renown, seed) = draw(seed, 50, 200);
+    (Offer { kind, target: goal(kind, level), xp, treasury, renown }, seed)
+}
+
+/// Fisher-Yates from the last place down, as in the original.
+#[total]
+fn shuffle(order: &mut [u32], last: u32, seed: u32) -> u32
+    requires room { last < length order.old }
+    ensures exact { order.new ≡ specs.shuffled last seed order.old }
+    ensures cursor { result ≡ specs.steps last seed }
+{
+    if last == 0 { return seed; }
+    let (other, word) = draw(seed, 0, last);
+    order.swap(last as usize, other as usize);
+    shuffle(order, last - 1, word)
+}
+
+/// The first kind of another category, or 8.
+#[total]
+fn second(order: &[u32], first: u32) -> u32
+    ensures exact { result ≡ specs.second order.now first }
+{
+    match order {
+        [kind, rest @ ..] => {
+            if category(*kind) == category(first) { second(rest, first) } else { *kind }
+        }
+        _ => 8,
+    }
+}
+
+/// The first kind that is not taken yet, or 8.
+#[total]
+fn third(order: &[u32], a: u32, b: u32) -> u32
+    ensures exact { result ≡ specs.third order.now a b }
+    ensures fresh { result < 8 → ¬ (result ≡ a) × ¬ (result ≡ b) }
+{
+    match order {
+        [kind, rest @ ..] => if *kind == a || *kind == b { third(rest, a, b) } else { *kind },
+        _ => 8,
+    }
+}
+
+/// Whether a list names this number.
+#[total]
+pub fn has(list: &[u32], x: u32) -> bool
+    ensures exact { result ≡ specs.has list.now x }
+{
+    match list {
+        [first, rest @ ..] => *first == x || has(rest, x),
+        _ => false,
+    }
+}
+
+/// The first kind of all, or 8.
+#[total]
+fn head(order: &[u32]) -> u32
+    ensures exact { result ≡ specs.head order.now }
+{
+    match order {
+        [kind, _rest @ ..] => *kind,
+        _ => 8,
+    }
+}
+
+/// Three kinds of a shuffled list from at least two categories.
+#[total]
+fn chosen(order: &[u32]) -> (u32, u32, u32)
+    ensures exact {
+        (result.0 ≡ specs.head order.now) × (result.1 ≡ specs.kind_two order.now)
+        × (result.2 ≡ specs.kind_three order.now)
+    }
+{
+    let a = head(order);
+    let b = second(order, a);
+    (a, b, third(order, a, b))
+}
+
+/// Three kinds for a week and the next seed.
+#[total]
+fn choose(seed: u32) -> (u32, u32, u32, u32)
+    ensures one { result.0 ≡ specs.head (specs.order seed) }
+    ensures two { result.1 ≡ specs.kind_two (specs.order seed) }
+    ensures three { result.2 ≡ specs.kind_three (specs.order seed) }
+    ensures cursor { result.3 ≡ specs.steps 7 seed }
+{
+    let mut order = [0u32, 1, 2, 3, 4, 5, 6, 7];
+    let word = shuffle(&mut order, 7, seed);
+    let (a, b, c) = chosen(&order);
+    (a, b, c, word)
+}
+
+/// The contracts of a new week and the next seed.
+#[total]
+pub fn weekly(seed: u32, level: u32) -> (Offer, Offer, Offer, u32)
+    ensures kinds {
+        (result.0.kind ≡ specs.head (specs.order seed)) × (result.1.kind ≡ specs.kind_two (specs.order seed))
+        × (result.2.kind ≡ specs.kind_three (specs.order seed))
+    }
+    ensures targets {
+        (result.0.target ≡ specs.goal result.0.kind (Q.band level)) × (result.1.target ≡ specs.goal result.1.kind (Q.band level))
+        × (result.2.target ≡ specs.goal result.2.kind (Q.band level))
+    }
+    ensures xp {
+        (result.0.xp ≡ W.roll 500 2000 (specs.steps 8 seed)) × (result.1.xp ≡ W.roll 500 2000 (specs.steps 11 seed))
+        × (result.2.xp ≡ W.roll 500 2000 (specs.steps 14 seed))
+    }
+    ensures treasury {
+        (result.0.treasury ≡ W.roll 5000 15000 (specs.steps 9 seed)) × (result.1.treasury ≡ W.roll 5000 15000 (specs.steps 12 seed))
+        × (result.2.treasury ≡ W.roll 5000 15000 (specs.steps 15 seed))
+    }
+    ensures renown {
+        (result.0.renown ≡ W.roll 50 200 (specs.steps 10 seed)) × (result.1.renown ≡ W.roll 50 200 (specs.steps 13 seed))
+        × (result.2.renown ≡ W.roll 50 200 (specs.steps 16 seed))
+    }
+    ensures cursor { result.3 ≡ specs.steps 16 seed }
+{
+    let (one, two, three, seed) = choose(seed);
+    let (a, seed) = offer(seed, one, level);
+    let (b, seed) = offer(seed, two, level);
+    let (c, seed) = offer(seed, three, level);
+    (a, b, c, seed)
+}
+
+/// Spend a reroll on an open contract of the own guild. Zero allows it.
+#[total]
+pub fn rerolling(role: u32, found: bool) -> u32
+    ensures order { result ≡ specs.rerolling role found }
+{
+    if role < 2 { 71 } else if found { 0 } else { 72 }
+}
+
+// Fuel counts the kinds still ahead.
+#[total]
+fn spare(fuel: u32, used: &[u32]) -> u32
+    requires kinds { fuel ≤ 8 }
+    ensures exact { result ≡ specs.spare fuel used.now }
+    ensures bound { result ≤ fuel }
+{
+    if fuel == 0 { return 0; }
+    let rest = spare(fuel - 1, used);
+    if has(used, 8 - fuel) { rest } else { 1 + rest }
+}
+
+#[total]
+fn free(fuel: u32, used: &[u32], place: u32) -> u32
+    requires kinds { fuel ≤ 8 }
+    ensures exact { result ≡ specs.free fuel used.now place }
+    ensures unused { result < 8 → specs.has used.now result ≡ false }
+{
+    if fuel == 0 { return 8; }
+    let kind = 8 - fuel;
+    if has(used, kind) { return free(fuel - 1, used, place); }
+    if place == 0 { kind } else { free(fuel - 1, used, place - 1) }
+}
+
+/// Another kind than every open contract has. A rerolled contract pays no
+/// renown. None if no kind is left.
+#[total]
+pub fn reroll(seed: u32, used: &[u32], level: u32) -> Option<(Offer, u32)>
+    ensures none { result ≡ None ↔ specs.spare 8 used.now ≡ 0 }
+    ensures kind {
+        (new : _) → result ≡ Some new
+            → new.0.kind ≡ specs.free 8 used.now (W.roll 0 (specs.spare 8 used.now - 1) (Q.step seed))
+    }
+    ensures target { (new : _) → result ≡ Some new → new.0.target ≡ specs.goal new.0.kind (Q.band level) }
+    ensures xp { (new : _) → result ≡ Some new → new.0.xp ≡ W.roll 500 2000 (specs.steps 2 seed) }
+    ensures treasury { (new : _) → result ≡ Some new → new.0.treasury ≡ W.roll 5000 15000 (specs.steps 3 seed) }
+    ensures renown { (new : _) → result ≡ Some new → new.0.renown ≡ 0 }
+    ensures cursor { (new : _) → result ≡ Some new → new.1 ≡ specs.steps 3 seed }
+{
+    let count = spare(8, used);
+    if count == 0 { return None; }
+    let (place, seed) = draw(seed, 0, count - 1);
+    let kind = free(8, used, place);
+    let (xp, seed) = draw(seed, 500, 2000);
+    let (treasury, seed) = draw(seed, 5000, 15_000);
+    Some((Offer { kind, target: goal(kind, level), xp, treasury, renown: 0 }, seed))
+}
+
+/// Count progress. The surplus stays in the count, and a full contract is
+/// completed.
+#[total]
+pub fn advance(count: u32, amount: u32, target: u32) -> (u32, bool)
+    ensures sum { count + amount < 4294967296 → result.0 ≡ count + amount }
+    ensures completed { result.1 ≡ true ↔ target ≤ result.0 }
+{
+    let sum = count.saturating_add(amount);
+    (sum, target <= sum)
+}
+
+// ---- Projects, in the original's order: 0 Guild Forge, 1 War Room,
+// 2 Scout Network, 3 Advanced Forge, 4 Barracks, 5 Cartographer's Lodge,
+// 6 Apothecary, 7 Master Workshop, 8 Raid Hall, 9 Explorer's Guild.
+
+/// Turns that a project needs.
+#[total]
+pub fn effort(project: u32) -> u32
+    ensures exact { result ≡ specs.effort project }
+    ensures positive { 0 < result }
+{
+    if project < 3 { 150_000 } else if project < 7 { 500_000 } else { 1_000_000 }
+}
+
+/// Guild experience for a completed project.
+#[total]
+pub fn prize(project: u32) -> u32
+    ensures exact { result ≡ specs.prize project }
+{
+    if project < 3 { 500 } else if project < 6 { 1000 } else if project == 6 { 800 } else { 2000 }
+}
+
+/// Pieces of a material: 0 ore, 1 ingot, 2 log, 3 plank, 4 herb, 5 leather,
+/// 6 cloth. Zero means that the project does not use it.
+#[total]
+pub fn need(project: u32, material: u32) -> u32
+    ensures exact { result ≡ specs.need project material }
+    ensures bound { result ≤ 5000 }
+{
+    match (project, material) {
+        (0, 0) => 1000, (0, 1) => 500,
+        (1, 5) => 750, (1, 3) => 500,
+        (2, 4) => 500, (2, 3) => 750,
+        (3, 0) => 2500, (3, 1) => 1000,
+        (4, 5) => 1500, (4, 1) => 1000,
+        (5, 3) => 1250, (5, 4) => 1000,
+        (6, 4) => 1000, (6, 6) => 750,
+        (7, 0) => 5000, (7, 1) => 2500, (7, 4) => 1500,
+        (8, 5) => 2500, (8, 1) => 2000, (8, 3) => 1500,
+        (9, 3) => 2500, (9, 4) => 2000, (9, 6) => 1500,
+        _ => 0,
+    }
+}
+
+/// The lasting bonus of a completed project in whole percents.
+#[total]
+pub fn perk(project: u32, effect: u32) -> u32
+    ensures exact { result ≡ specs.perk project effect }
+    ensures bound { result ≤ 30 }
+{
+    match (project, effect) {
+        (0, 2) => 5, (3, 2) => 10, (7, 2) => 15,
+        (1, 0) => 5, (4, 0) => 10, (8, 0) => 15,
+        (2, 5) => 10, (5, 5) => 20, (9, 5) => 30,
+        (6, 6) => 10,
+        (9, 1) => 15,
+        _ => 0,
+    }
+}
+
+/// Of several completed projects only the largest perk of an effect counts.
+#[total]
+pub fn best(built: &[u32], effect: u32) -> u32
+    ensures exact { result ≡ specs.best built.now effect }
+    ensures bound { result ≤ 30 }
+{
+    match built {
+        [project, rest @ ..] => perk(*project, effect).max(best(rest, effect)),
+        _ => 0,
+    }
+}
+
+/// Whether the completed projects allow this one.
+#[total]
+pub fn unlocked(built: &[u32], project: u32) -> bool
+    ensures exact { result ≡ specs.unlocked built.now project }
+{
+    if project < 3 { return true; }
+    if project < 6 { return has(built, project - 3); }
+    if project == 6 { return has(built, 0) || has(built, 1) || has(built, 2); }
+    has(built, project - 4) && has(built, 6)
+}
+
+/// Starting a project costs nothing.
+#[total]
+pub fn starting(
+    project: u32, role: u32, own: bool, running: bool, completed: bool, ready: bool,
+) -> u32
+    ensures order { result ≡ specs.starting project role own running completed ready }
+    ensures allowed {
+        result ≡ 0 → (project ≤ 9) × (2 ≤ role) × (own ≡ true) × (running ≡ false)
+            × (completed ≡ false) × (ready ≡ true)
+    }
+{
+    if project > 9 { return 41; }
+    let right = guilds::officer(role);
+    if right != 0 { return right; }
+    if !own { return 33; }
+    if running { return 42; }
+    if completed { return 43; }
+    if ready { 0 } else { 44 }
+}
+
+/// What the project still accepts of an amount.
+#[total]
+pub fn clipped(amount: u32, given: u32, needed: u32) -> u32
+    ensures exact { result ≡ specs.clipped amount given needed }
+    ensures bound { result ≤ amount }
+    ensures fits { given ≤ needed → given + result ≤ needed }
+{
+    amount.min(needed.saturating_sub(given))
+}
+
+/// Give own turns. The member's limit refuses the clipped amount as a whole.
+#[total]
+pub fn funding(amount: u32, own: bool, running: bool, given: u32, needed: u32, mine: u32) -> u32
+    ensures order { result ≡ specs.funding amount own running given needed mine }
+    ensures limit { result ≡ 0 → mine + specs.clipped amount given needed ≤ 50000 }
+{
+    if amount == 0 { return 52; }
+    if !own { return 33; }
+    if !running { return 45; }
+    if given >= needed { return 47; }
+    if mine.saturating_add(clipped(amount, given, needed)) > 50_000 { 49 } else { 0 }
+}
+
+/// Give turns of the treasury. Only the War Room accepts them.
+#[total]
+pub fn endowing(
+    amount: u32, own: bool, running: bool, project: u32, given: u32, needed: u32, treasury: u64,
+) -> u32
+    ensures order { result ≡ specs.endowing amount own running project given needed treasury }
+    ensures paid { result ≡ 0 → specs.clipped amount given needed ≤ treasury }
+{
+    if amount == 0 { return 52; }
+    if !own { return 33; }
+    if !running { return 45; }
+    if project != 1 { return 46; }
+    if given >= needed { return 47; }
+    if treasury < clipped(amount, given, needed) as u64 { 48 } else { 0 }
+}
+
+/// Give materials of one category.
+#[total]
+pub fn supplying(amount: u32, own: bool, running: bool, given: u32, needed: u32, mine: u32) -> u32
+    ensures order { result ≡ specs.supplying amount own running given needed mine }
+    ensures limit { result ≡ 0 → mine + specs.clipped amount given needed ≤ 200 }
+{
+    if amount == 0 { return 52; }
+    if !own { return 33; }
+    if !running { return 45; }
+    if needed == 0 { return 50; }
+    if given >= needed { return 51; }
+    if mine.saturating_add(clipped(amount, given, needed)) > 200 { 49 } else { 0 }
+}
+
+// ---- Specialization: 0 none, 1 Warfare, 2 Industry, 3 Discovery
+
+/// The highest tier that a guild level opens.
+#[total]
+pub fn rung(level: u32) -> u32
+    ensures exact { result ≡ specs.rung level }
+    ensures bound { result ≤ 3 }
+{
+    if level < 10 { 0 } else if level < 25 { 1 } else if level < 40 { 2 } else { 3 }
+}
+
+/// Whole percents of one effect. Only the highest open tier counts.
+#[total]
+pub fn gift(path: u32, tier: u32, effect: u32) -> u32
+    requires open { tier ≤ 3 }
+    ensures exact { result ≡ specs.gift path tier effect }
+    ensures bound { result ≤ 50 }
+{
+    if path == 1 {
+        if effect == 0 || effect == 3 { 5 * tier } else if effect == 4 && tier == 3 { 5 } else { 0 }
+    } else if path == 2 {
+        if effect == 2 { 5 * tier } else if effect == 1 { 10 * tier }
+        else if effect == 6 { 10 * tier.saturating_sub(1) } else { 0 }
+    } else if path == 3 {
+        if effect == 5 { 10 * tier } else if effect == 1 { if tier == 3 { 50 } else { 15 * tier } }
+        else { 0 }
+    } else { 0 }
+}
+
+/// The first choice is free.
+#[total]
+pub fn choosing(path: u32, role: u32, own: bool, level: u32, current: u32) -> u32
+    ensures order { result ≡ specs.choosing path role own level current }
+    ensures allowed {
+        result ≡ 0 → (1 ≤ path) × (path ≤ 3) × (role ≡ 3) × (own ≡ true) × (10 ≤ level) × (current ≡ 0)
+    }
+{
+    if path < 1 || path > 3 { return 61; }
+    let right = guilds::leader(role);
+    if right != 0 { return right; }
+    if !own { return 33; }
+    if level < 10 { return 62; }
+    if current != 0 { 63 } else { 0 }
+}
+
+/// Turns that the treasury pays for another path.
+pub const RESPEC: u32 = 500_000;
+
+#[total]
+pub fn changing(path: u32, role: u32, own: bool, current: u32, treasury: u64) -> u32
+    ensures order { result ≡ specs.changing path role own current treasury }
+    ensures allowed {
+        result ≡ 0 → (1 ≤ path) × (path ≤ 3) × (role ≡ 3) × (own ≡ true)
+            × (0 < current) × (500000 ≤ treasury)
+    }
+    ensures other { result ≡ 0 → ¬ (current ≡ path) }
+{
+    if path < 1 || path > 3 { return 61; }
+    let right = guilds::leader(role);
+    if right != 0 { return right; }
+    if !own { return 33; }
+    if current == 0 { return 64; }
+    if current == path { return 65; }
+    if treasury < RESPEC as u64 { 66 } else { 0 }
+}

@@ -12,7 +12,6 @@ pub const OFFERED: [(u32, &str); 6] = [
     (EXPLORE_TURNS, "explore"), (REST_PERCENT, "rest"), (FULL_BATCH, "batch"),
     (LOW_HP_WARNING, "health"), (CONFIRM_RARITY, "confirm"), (FORGE_RARITY, "forge"),
 ];
-const RARITIES: [&str; 6] = ["Off", "Common", "Uncommon", "Rare", "Epic", "Legendary"];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Settings([u32; accounts::SETTINGS as usize]);
@@ -132,7 +131,7 @@ pub fn page(out: &mut String, g: &Game) {
     let switch = [(0, "Off"), (1, "On")];
     choice(out, "batch", "Default to Max Quantity", "Fills in the largest batch when a recipe makes stackable items.", s.get(FULL_BATCH), &switch);
     choice(out, "health", "Low HP Warning", "Asks before a fight or journey below 25% health.", s.get(LOW_HP_WARNING), &switch);
-    let rarities: Vec<(u32, &str)> = (0..).zip(RARITIES).collect();
+    let rarities: Vec<(u32, &str)> = (0..6).map(|n| (n, if n == 0 { "Off" } else { crate::page::grade(n) })).collect();
     choice(out, "confirm", "Confirm Before Discard / Salvage / Sell", "Asks before you discard, salvage or sell gear of this rarity or better.", s.get(CONFIRM_RARITY), &rarities);
     choice(out, "forge", "Forge Destruction Confirmation", "Asks before you forge gear of this rarity or better.", s.get(FORGE_RARITY), &rarities);
     out.push_str("<button>Save settings</button></form></section>");

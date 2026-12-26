@@ -8,9 +8,9 @@ Everyone in a private game shares one boss at a time. **Each round you join cost
 2. Travel to it. The Alpha Wolf appears in Deep Forest and Whispering Plains, the Ancient Spirit in Ancient Grove. If you are knocked out, recover first.
 3. Choose **Sign Up (200 turns)**. You enter with your current health and full stamina and mana.
 4. Tick **Auto re-signup each round** if you want to pay another 200 turns after each round you survive. You can change this choice for free until the round starts, as long as you are in the boss's zone and not knocked out.
-5. The first round starts fifteen minutes after the boss appeared, the next ones five minutes apart. If nobody has signed up by then, the round starts as soon as somebody does. To fight together, sign up before the time on the page.
+5. The first round starts fifteen minutes after the boss appeared, the next ones five minutes apart. If nobody has signed up by then, the round starts as soon as somebody does. To fight together, sign up before the time on the page. While you wait for a round, the page loads itself again once a minute and right after the round.
 
-The game uses your equipment, skills and active [template](../rotations/README.md) as they are when the round starts. With auto re-signup your health, stamina, mana and threat carry over from one round to the next. If you sign up yourself, you start afresh. The boss can have at most 300 health for each player in the round in Deep Forest and 600 in the other two zones. It keeps its share of health when the number of players changes.
+The game uses your equipment, skills and active [template](../rotations/README.md) as they are when the round starts. Potions do nothing in these rounds, so a template that drinks one loses that turn. Once you have signed up, you fight on from anywhere and can still lose health and gold. With auto re-signup your health, stamina, mana and threat carry over from one round to the next. If you sign up yourself, you start afresh. The boss can have at most 300 health for each player in the round in Deep Forest and 600 in the other two zones. It keeps its share of health when the number of players changes.
 
 ## Win or lose
 
@@ -26,7 +26,7 @@ Every twelve hours the game picks one of nine wild zones. Three of them have a b
 
 Keep the game running for rounds to start on time. If it was stopped when a round was due, it plays that one round at the next start.
 
-A round also waits while a fighter's save file has no room for its result. The game says so on the page and tries again every minute. It makes room by itself where it can, and abandoning old [sites](../rooms/README.md) helps too. If only the automatic sign-up does not fit, the round goes ahead and that player is left out of the next one.
+A full save file never stops a round. Its owner still gets everything from the fight, but can't sign up again before the file has room, and the automatic sign-up leaves them out. The game makes room by itself where it can, and abandoning old [sites](../rooms/README.md) helps too. On an expedition that may have to wait until it has ended. If the save of the first fighter of a guild is full, the guild gets no experience for that round.
 
 Rounds and sign-ups also stop while the computer's clock is behind the last saved change to the fight or to one of its players, for example after it was set back. They go on when the clock reaches that time again. Don't stop the game before then, because it can't start again until it does.
 

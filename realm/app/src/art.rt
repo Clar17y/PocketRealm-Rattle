@@ -17,9 +17,37 @@ pub fn zone(id: u32) -> &'static str {
     }
 }
 
+// The original names these pictures after what they show.
+fn slug(name: &str) -> String {
+    let words: Vec<&str> = name.split(|c: char| !c.is_ascii_alphabetic()).filter(|w| !w.is_empty()).collect();
+    words.join("_").to_ascii_lowercase()
+}
+
+/// The scenery of an expedition. The room of its final boss has its own.
+pub fn dungeon(theme: u32, last: bool) -> String {
+    format!("expedition_{}{}", slug(raidfight::theme(theme)), if last { "_boss" } else { "" })
+}
+
+/// An enemy of an expedition. The original has no picture of four of them.
+pub fn foe(theme: u32, id: u32) -> Option<String> {
+    let key = slug(raidfight::enemy(theme, id)?.name);
+    if matches!(key.as_str(), "spiderling" | "frenzied_wolf" | "bandit_grunt" | "thorn_vine") { None } else { Some(key) }
+}
+
+/// The media type of a file that everybody may load, or nothing.
+pub fn media(path: &str) -> Option<&'static str> {
+    match path {
+        "/style.css" => Some("text/css; charset=utf-8"),
+        "/manifest.json" => Some("application/json"),
+        "/icon-192.png" | "/icon-512.png" => Some("image/png"),
+        _ if allowed(path) => Some("image/webp"),
+        _ => None,
+    }
+}
+
 // Compare the entire unmodified key against trusted templates. No decoding,
 // path normalization or filesystem lookup participates in authorization.
-pub fn allowed(path: &str) -> bool {
+fn allowed(path: &str) -> bool {
     let name = match path.strip_prefix("/") {
         Some(name) => name,
         None => return false,
@@ -36,6 +64,9 @@ pub fn allowed(path: &str) -> bool {
         "explore" | "gold" | "xp" | "stamina" | "mana") {
         return true;
     }
+    // The list above belongs to the map. Pictures of later screens stand here.
+    if matches!(key, "arena" | "guild") { return true; }
+    if matches!(key, "casino") { return true; }
     for id in 0..atlas::ZONE_COUNT {
         if zone(id) == key { return true; }
     }
@@ -66,12 +97,24 @@ pub fn allowed(path: &str) -> bool {
     for id in 5..=wardrobe::COUNT {
         if wardrobe::piece(id).is_some_and(|p| p.icon == key) { return true; }
     }
-    false
+    (0..4).any(|theme| [false, true].into_iter().any(|last| dungeon(theme, last) == key)
+        || (0..8).any(|id| foe(theme, id).is_some_and(|k| k == key)))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{allowed, zone};
+    use super::{allowed, dungeon, foe, zone};
+
+    #[test]
+    fn only_known_files_have_a_media_type() {
+        for (path, kind) in [("/style.css", "text/css; charset=utf-8"), ("/manifest.json", "application/json"),
+            ("/icon-192.png", "image/png"), ("/icon-512.png", "image/png"), ("/sword.webp", "image/webp")] {
+            assert_eq!(super::media(path), Some(kind));
+        }
+        for path in ["", "/", "manifest.json", "/icon-192.webp", "/icon-72.png", "/sword.png", "/../manifest.json", "/manifest.json/"] {
+            assert_eq!(super::media(path), None);
+        }
+    }
 
     #[test]
     fn staged_keys() {
@@ -103,7 +146,23 @@ mod tests {
         for i in 0..9 {
             assert!(allowed(&format!("/{}.webp", artisan::skill(i))));
         }
-        assert!(allowed("/sword.webp"));
+        assert!(allowed("/sword.webp") && allowed("/guild.webp") && allowed("/casino.webp"));
+    }
+
+    #[test]
+    fn expedition_keys() {
+        assert_eq!((dungeon(1, false), dungeon(3, true)), ("expedition_wolf_pack".to_string(), "expedition_corrupted_grove_boss".to_string()));
+        assert_eq!(foe(1, 7), Some("fenris_the_ancient".to_string()));
+        // A place in the room and a number among the summoned do not matter.
+        assert_eq!((foe(0, 3 * 8 + 1), foe(0, 64 + 6)), (Some("webweaver".to_string()), Some("venomous_spitter".to_string())));
+        let keys: Vec<String> = (0..4).flat_map(|t| (0..8).filter_map(move |id| foe(t, id))).collect();
+        assert_eq!((keys.len(), foe(4, 0)), (28, None));
+        for key in keys.iter().cloned().chain((0..4).flat_map(|t| [dungeon(t, false), dungeon(t, true)])) {
+            assert!(allowed(&format!("/{}.webp", key)), "{key}");
+        }
+        for key in ["expedition_", "expedition__boss", "expedition_wolf_pack_boss_boss", "spiderling", "frenzied_wolf", "bandit_grunt", "thorn_vine"] {
+            assert!(!allowed(&format!("/{}.webp", key)), "{key}");
+        }
     }
 
     #[test]

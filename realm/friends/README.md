@@ -8,7 +8,7 @@ Two people can play separate characters on the same machine, send each other a r
 
 Open only the game in the browser profile where you play. Browsers do not separate cookies by port, so another program that serves a page on this computer could collect your session if you opened it there. If every page answers **Request refused**, check that you opened the printed address and not `localhost`. Otherwise another program may have set a cookie the game does not accept. Clear the cookies for this address and sign in again.
 
-The game also answers one request at a time. A stuck local connection can hold up everyone.
+The game answers one request at a time, but a connection that is stuck or slow [holds up nobody](../connections/README.md).
 
 ## Start a group
 
@@ -21,10 +21,10 @@ In the directory that contains the built `play` launcher, run the following with
 1. The game chooses a local port. Open the address it prints in two separate browser profiles on this computer.
 2. Give each player only their own single-use invitation. They choose **New here? Create an account**, enter their name and the invitation, and pick a password. From then on they [sign in with name and password](../accounts/README.md).
 3. As Alder, open **Friends**. Enter **Briar** under **Find a player**, press **Search** and choose **Send request**. Part of the name works too.
-4. As Briar, open **Friends** and choose **Accept** under incoming requests. Then open **Friends** again as Alder. Both players can see the same friendship. Each keeps their own equipment, bank, travel and save.
-5. A player can cancel an outgoing request or decline a received one. Removing a friend allows a later request. Blocking removes any friendship or request between the two players. Unblocking does not recreate it.
+4. As Briar, open **Friends** and choose **Accept** under incoming requests. Then open **Friends** again as Alder. Both players can see the same friendship. Each keeps their own equipment, bank, travel and save. **Profile** shows a friend's level and what they wear, and nobody else can open it.
+5. A player can cancel an outgoing request or decline a received one. Both sides see how long ago it was sent. Removing a friend allows a later request. Blocking removes any friendship or request between the two players. Unblocking does not recreate it.
 
-The first launch accepts 2 to 64 names, each with 3 to 32 ASCII letters, digits or underscores. Names must be distinct even if capitalization differs. Each account has one character. **Sign out** ends your session immediately. If a form is out of date, open the page again from its link. Refreshing would only resend the old form. The list may have changed in another player's browser.
+The first launch accepts 2 to 64 names, each with 3 to 32 ASCII letters, digits or underscores. Names must be distinct even if capitalization differs. Each account has one character. **Sign out** ends your session immediately. A form is out of date once something has changed between you and that player, perhaps in the other browser. Open the page again from its link. Refreshing would only resend the old form.
 
 If the very first launch is cut off before it prints an address, the next one may report `DIRECTORY_NOT_EMPTY`. Choose another new directory. Nobody has played in the first one yet. If anyone has ever joined that world, stop and restore your backup instead.
 

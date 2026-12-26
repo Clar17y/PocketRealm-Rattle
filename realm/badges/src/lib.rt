@@ -256,17 +256,18 @@ pub fn prestige(b: &mut Book, product: u32, now: u64) -> Result<u32, &'static st
     Ok(id)
 }
 
-/// Metric 16 counts salvaged gear, 17 beaten world bosses, 24 to 27 casino play.
-/// Metric 15, legendary crafts, has no source yet.
+/// Metric 15 has no source. Metric 16 counts salvaged gear.
+/// Metric 17 counts beaten world bosses, 18 Arena wins and 19 the best streak
+/// there. 20 to 23 follow the guild and 24 to 27 count casino play.
+/// 28 is graduation and 29 to 35 count weekly crowns by group of rankings.
 #[total]
 fn local(metric: u32) -> bool
     ensures exact { result ≡ specs.localMetric metric }
     ensures legendary { metric ≡ 15 → result ≡ false }
-    ensures after_bosses { (17 < metric) × (metric < 24) → result ≡ false }
-    ensures after_casino { (27 < metric) × (metric < 36) → result ≡ false }
+    ensures crowns { (28 < metric) × (metric < 36) → result ≡ true }
     ensures in_range { result ≡ true → metric < 55 }
 {
-    metric < 15 || metric == 16 || metric == 17 || (metric >= 24 && metric < 28) || (metric >= 36 && metric < 55)
+    metric < 15 || (metric >= 16 && metric < 55)
 }
 
 /// A displayed counter can reach a threshold before its first subscription.

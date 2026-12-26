@@ -100,8 +100,7 @@ pub fn rarity(key: u32) -> Option<u32> {
 pub fn label(key: u32) -> String {
     let Some((name, _)) = template(key) else { return String::new() };
     let Some(rarity) = rarity(key) else { return name.to_string() };
-    let grades = ["Common", "Uncommon", "Rare", "Epic", "Legendary"];
-    format!("{} {}", grades[(rarity - 1) as usize], name)
+    format!("{} {}", crate::page::grade(rarity), name)
 }
 
 pub fn icon(key: u32) -> &'static str {

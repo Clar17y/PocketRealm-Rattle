@@ -4,7 +4,7 @@ use crate::event_log::{CALM, Marks};
 use crate::patrol::{self, FOREST, WORLD, TRAVEL, History, Leg, Record};
 use crate::state::{Game, Outcome, BAD_SAVE};
 use crate::world::Event;
-use crate::{goods, playbook, study};
+use crate::{goods, guide_store, playbook, study};
 use core::num::MaybeNan;
 use core::num::casts::FloatCast;
 use std::fmt::Write;
@@ -139,6 +139,8 @@ fn rewind(mut word: u32, count: u32) -> u32 {
 
 struct Departure {
     at: u64,
+    boon: crate::guild_log::Boon,
+    // The turns after a guild's tax on an exploration.
     offered: u32,
     spent: u32,
     from: u32,
@@ -156,6 +158,7 @@ struct Departure {
 struct Replay<'a> {
     record: &'a Record,
     lane: usize,
+    guided: bool,
     start: Departure,
     turns: Vec<u32>,
     cursor: u32,
@@ -186,6 +189,7 @@ impl<'a> Replay<'a> {
             || (lane == TRAVEL) != (d.tier == 0) || d.level > g.hero.melee.min(100)
             || d.form.ranged > g.hero.ranged.min(100) || d.form.magic > g.hero.magic.min(100)
         { return Err(BAD_SAVE); }
+        let guided = g.guide.is_some_and(|r| r.marked(lane));
         let mut turns = Vec::new();
         let mut cursor = 0;
         if let Some(first) = r.fights.first() {
@@ -203,7 +207,7 @@ impl<'a> Replay<'a> {
                 cursor = rewind(first.seed, 3);
                 turns = land::travel(d.offered, rewind(cursor, d.offered))?.0;
             } else {
-                cursor = rewind(first.seed, 4);
+                cursor = rewind(first.seed, if guided { 0 } else { 4 });
             }
         } else {
             if r.stamina != 0 || r.mana != 0 || r.gold != 0 || r.book != talents::EMPTY
@@ -212,7 +216,7 @@ impl<'a> Replay<'a> {
         }
         let windows = [Window::new(h.melee,d.level,d.at)?, Window::new(p.ranged,d.form.ranged,d.at)?,
             Window::new(p.magic,d.form.magic,d.at)?];
-        Ok(Self { record:r, lane, hp:d.hp, start:d, turns, cursor,
+        Ok(Self { record:r, lane, guided, hp:d.hp, start:d, turns, cursor,
             stamina:FloatCast::cast(r.stamina), mana:FloatCast::cast(r.mana), stock:r.stock,
             windows, paid:[0;3], character:0, lost:0, stopped:false, seen:0, last_turn:0,
             scenes:if details { Some(Vec::new()) } else { None },
@@ -228,19 +232,22 @@ impl<'a> Replay<'a> {
         if self.stopped || turn <= self.last_turn || turn > d.spent
             || (self.lane == TRAVEL && self.turns.get(index) != Some(&turn)) { return Err(BAD_SAVE); }
         let picked = match self.lane {
+            _ if self.guided => guide_store::enemy(d.from, self.cursor),
             TRAVEL => land::travel_mob(d.from, d.before, self.cursor)?,
             _ => land::ambush_under(d.marks.all(), d.from, d.before, d.tier, self.cursor)?,
         };
         if picked != (mob,prefix,elite,leg.seed) { return Err(BAD_SAVE); }
         let (battle, stamina, mana) = tactics::ambush_changed(&d.stats, self.hp, self.stamina, self.mana,
-            d.level, d.mask, &d.worn, d.form, d.marks.creature(mob)?, prefix, elite, leg.seed, &r.slots, &r.book, &self.stock)?;
+            d.level, d.mask, &d.worn, d.form, d.marks.creature(mob)?, prefix, elite, leg.seed, &r.slots, &r.book, &self.stock,
+            d.boon.might())?;
         self.stamina = stamina;
         self.mana = mana;
         patrol::deplete(&mut self.stock, battle.consumed).ok_or(BAD_SAVE)?;
         let raw = patrol::shares(d.level, d.form, d.mask, &d.worn, &battle)?;
         for i in 0..3 {
             let paid = leg.paid[i];
-            self.windows[i].accept(raw[i], paid)?;
+            // The window counts the award before the guild's bonus.
+            self.windows[i].accept(raw[i], d.boon.award(paid, raw[i]).ok_or(BAD_SAVE)?)?;
             self.paid[i] = self.paid[i].checked_add(paid).ok_or(BAD_SAVE)?;
             self.character += progression::compute_character(paid);
         }
@@ -314,7 +321,7 @@ fn checked(g: &Game, lane: usize, details: bool) -> Outcome<Playback> {
     if lane == FOREST {
         let t = &g.journey.as_ref().ok_or(BAD_SAVE)?.last;
         let mut a = Replay::new(g, lane, r, details, Departure {
-            at:t.at, offered:t.offered, spent:t.spent, from:1, before:t.before, tier:t.tier,
+            at:t.at, boon:t.boon, offered:t.turns(), spent:t.spent, from:1, before:t.before, tier:t.tier,
             stats:t.stats, level:t.level, form:t.form, mask:t.mask, worn:t.worn, hp:t.start_hp, marks:t.marks,
         })?;
         for e in &t.events {
@@ -336,7 +343,7 @@ fn checked(g: &Game, lane: usize, details: bool) -> Outcome<Playback> {
     let w = g.world.as_ref().ok_or(BAD_SAVE)?;
     let t = if lane == WORLD { w.journey.as_ref() } else { w.trip.as_ref() }.ok_or(BAD_SAVE)?;
     let mut a = Replay::new(g, lane, r, details, Departure {
-        at:t.at, offered:t.offered, spent:t.spent, from:t.from, before:t.before, tier:t.tier,
+        at:t.at, boon:t.boon, offered:t.turns(), spent:t.spent, from:t.from, before:t.before, tier:t.tier,
         stats:t.stats, level:t.level, form:t.form, mask:t.mask, worn:t.worn, hp:t.start_hp,
         marks:if lane == TRAVEL { CALM } else { t.marks },
     })?;
