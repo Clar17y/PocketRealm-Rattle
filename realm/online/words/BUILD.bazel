@@ -1,0 +1,16 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "onlinewords",
+    deps = [
+        "//realm/connections:connections",
+        "//realm/base64:base64",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "onlinewords_test",
+    size = "small",
+    crate = ":onlinewords",
+)
