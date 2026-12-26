@@ -13,43 +13,30 @@ fn hp(value: Hp) -> Work<Json> {
     })
 }
 
-fn resource(value: Pool, full: bool) -> Work<Json> {
-    let mut result = object! { "current": value.current, "max": value.max, "regenPerSecond": value.regen_per_second };
-    if full {
-        append(&mut result, "regenPerRound", value.regen_per_round.into());
-        append(&mut result, "restHealPerTurn", value.rest_heal_per_turn.into());
-    } else {
-        append(&mut result, "lastRegenAt", date(value.last)?.into());
-    }
-    Ok(result)
+fn resource(value: Pool) -> Json {
+    object! { "current": value.current, "max": value.max, "regenPerSecond": value.regen_per_second,
+        "regenPerRound": value.regen_per_round, "restHealPerTurn": value.rest_heal_per_turn }
 }
 
-fn resources(value: Resources, full: bool) -> Work<Json> {
-    let mut result = object! { "stamina": resource(value.stamina, full)?, "mana": resource(value.mana, full)? };
-    if full {
-        append(&mut result, "lastStaminaRegenAt", date(value.stamina.last)?.into());
-        append(&mut result, "lastManaRegenAt", date(value.mana.last)?.into());
-    }
-    Ok(result)
+fn resources(value: Resources) -> Work<Json> {
+    Ok(object! { "stamina": resource(value.stamina), "mana": resource(value.mana),
+        "lastStaminaRegenAt": date(value.stamina.last)?, "lastManaRegenAt": date(value.mana.last)? })
 }
 
-pub(super) fn updates(tx: &mut Tx<'_>, player: &str, with_hp: bool) -> Work<Json> {
-    let mut result = Json::Object(Vec::new());
-    if with_hp { append(&mut result, "hp", hp(pools::hp(tx, player)?.ok_or(Fault::BadRow)?)?); }
-    let energy = pools::resources(tx, player, None)?.ok_or(Fault::BadRow)?;
-    append(&mut result, "resources", resources(energy, false)?);
-    Ok(result)
+fn changed(value: Pool) -> Work<Json> {
+    Ok(object! { "current": value.current, "max": value.max, "regenPerSecond": value.regen_per_second,
+        "lastRegenAt": date(value.last)? })
 }
 
 impl Hero {
     pub(super) fn pools(&self, tx: &mut Tx<'_>) -> Work<Done> {
         let player = &self.player;
-        let (label, spent, details, mut reply) = match self.action {
+        let (label, spent, details, mut reply, after) = match self.action {
             Action::Hp => return match pools::hp(tx, player)? {
                 Some(state) => Ok(json(200, &hp(state)?)), None => Ok(self.missing()),
             },
             Action::Resources => return match pools::resources(tx, player, None)? {
-                Some(state) => Ok(json(200, &resources(state, true)?)), None => Ok(self.missing()),
+                Some(state) => Ok(json(200, &resources(state)?)), None => Ok(self.missing()),
             },
             Action::Estimate(kind, requested) => return self.estimate(tx, kind, requested),
             Action::Recover => {
@@ -57,19 +44,13 @@ impl Hero {
                     Ok(value) => value, Err(error) => return Ok(refused(&error, &self.request)),
                 };
                 let result = object! { "previousState": "recovering", "currentHp": value.current, "maxHp": value.max };
-                ("recovery", value.turns_spent, result.clone(), result)
+                ("recovery", value.turns_spent, result.clone(), result, value.after)
             }
             Action::Rest(kind, turns) => {
                 let value = match pools::rest(tx, player, kind, turns)? {
                     Ok(value) => value, Err(error) => return Ok(refused(&error, &self.request)),
                 };
-                let tax = match value.tax.rate.guild_id {
-                    Some(id) if value.tax.tax_amount > 0 => object! {
-                        "guildId": id, "rate": value.tax.rate.percent, "amount": value.tax.tax_amount
-                    },
-                    _ => Json::Null,
-                };
-                let (label, details, mut body) = if kind == Kind::All {
+                let (label, details, body) = if kind == Kind::All {
                     let result = object! { "previousHp": value.previous, "healedAmount": value.healed,
                         "currentHp": f64::from(value.previous) + value.healed, "maxHp": value.max };
                     ("rest", result.clone(), result)
@@ -80,16 +61,21 @@ impl Hero {
                         "previousValue": value.previous, "newValue": value.current, "max": value.max };
                     (label, result, body)
                 };
-                append(&mut body, "tax", tax);
-                (label, value.tax.pre_tax_amount, details, body)
+                (label, value.turns_spent, details, body, value.after)
             }
             _ => return Err(Fault::BadRow),
         };
-        let bank = onlineturns::state(tx, player)?.ok_or(Fault::BadRow)?;
+        let bank = after.bank;
         append(&mut reply, "turnsSpent", spent.into());
         append(&mut reply, "turns", object! { "currentTurns": bank.turns, "timeToCapMs": bank.wait, "lastRegenAt": iso(bank.last) });
-        append(&mut reply, "stateUpdates", updates(tx, player, true)?);
+        let energy = object! { "stamina": changed(after.resources.stamina)?, "mana": changed(after.resources.mana)? };
+        append(&mut reply, "stateUpdates", object! { "hp": hp(after.hp)?, "resources": energy });
         log(tx, player, label, spent, &details)?;
+        // Guild settlement belongs last. Recovery never contributes.
+        if matches!(self.action, Action::Rest(..)) {
+            let tax = onlinetax::apply(tx, player, spent)?;
+            append(&mut reply, "tax", onlinetax::info(&tax)?);
+        }
         Ok(json(200, &reply))
     }
 

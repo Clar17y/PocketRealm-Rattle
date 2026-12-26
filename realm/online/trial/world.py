@@ -213,7 +213,8 @@ def tax():
         assert sql("SELECT treasury_turns FROM guilds WHERE id='miners'") == [["37"]]
         assert sql("""SELECT total_turns_contributed,weekly_turns_contributed FROM guild_members
                       WHERE guild_id='miners' ORDER BY player_id""") == [["25", "25"], ["12", "12"]]
-        assert sql("SELECT id,current_value FROM guild_contracts ORDER BY id") == [["e", "124"], ["g", "8"]]
+        contracts = sql("SELECT id,current_value FROM guild_contracts ORDER BY id")
+        assert contracts == [["e", "124"], ["g", "8"]], contracts
         assert sql(f"SELECT total_turns_spent,total_gathering_actions FROM player_stats WHERE player_id='{A}'") == [["258", "4"]]
     print("Shared treasury, contributions, contract counts, odd-turn exploration and mining tax passed")
 

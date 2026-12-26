@@ -47,6 +47,9 @@ impl Battle {
         let result = load::play(tx, player, &self.username, hp, &prep, opponent, &name, prefix, remaining)?;
         let battle = result.battle;
         let fight = &battle.fight;
+        // A returning enemy keeps the old cap in this log even if its new
+        // prefix changes the cap used to persist a subsequent injury.
+        let maximum = previous.as_ref().map_or(fight.maximum, |m| m.max_hp.max(0) as u32);
         let outcome = outcome(fight.outcome);
         let win = fight.outcome == 1;
         let turns = match onlineturns::change(tx, player, COST, false)? {
@@ -99,7 +102,7 @@ impl Battle {
         let mut combat = object! {
             "zoneId": zone_id, "mobTemplateId": mob.id, "mobPrefix": key, "mobName": mob.name, "mobDisplayName": name,
             "encounterSiteId": Json::Null, "encounterSiteCleared": false, "attackSkill": prep.attack_skill,
-            "outcome": outcome, "playerMaxHp": hp.max, "mobMaxHp": fight.maximum, "log": result.log, "potionsConsumed": result.used,
+            "outcome": outcome, "playerMaxHp": hp.max, "mobMaxHp": maximum, "log": result.log, "potionsConsumed": result.used,
         };
         let mut history = combat.clone();
         let mut recorded = rewards.clone();

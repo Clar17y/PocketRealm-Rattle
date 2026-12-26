@@ -1,0 +1,7 @@
+//! Redis TTL rounds to the nearest second before the cooldown is tested.
+#[total]
+pub fn seconds(rounded_ms: u64) -> u64
+    ensures exact { result ≡ specs.seconds rounded_ms }
+{
+    rounded_ms / 1000
+}

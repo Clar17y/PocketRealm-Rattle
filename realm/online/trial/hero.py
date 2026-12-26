@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from check import player, put, receipts, server, sql, turns
+from check import player, put, receipts, server, sql, token, turns
 
 NOW = "TIMESTAMP '2026-06-17 12:00:00'"
 THEN = "TIMESTAMP '2000-01-01'"
@@ -98,6 +98,89 @@ def recovery(s):
     print("ok one recovery, one refusal, all pools rested with one debit")
 
 
+def taxed_rest(s):
+    who = player(513)
+    put(who, 9, 0, NOW)
+    sql(f"""INSERT INTO guilds(id,name,tag,leader_id,tax_rate) VALUES('rest-guild','Rest guild','REST','{who}',10);
+        INSERT INTO guild_members(guild_id,player_id,role) VALUES('rest-guild','{who}','leader');
+        UPDATE players SET current_hp=0,current_stamina=1000,current_mana=1000,last_hp_regen_at={NOW}
+        WHERE id='{who}'""")
+    preview = read(s, who, "hp/rest/estimate?turns=10")
+    assert (preview["taxRate"], preview["effectiveTurns"], preview["healAmount"]) == (10, 9, 18), preview
+    for amount, reason in [(1, "INVALID_TURNS"), (10, "INSUFFICIENT_TURNS")]:
+        status, body, _ = s.ask("POST", "/api/v1/hp/rest", who, {"turns": amount})
+        assert status == 400 and body["error"]["code"] == reason, body
+    assert turns(who) == 9
+    assert sql(f"SELECT current_hp,current_stamina,current_mana FROM players WHERE id='{who}'") == [["0", "1000", "1000"]]
+    assert sql(f"SELECT count(*) FROM activity_logs WHERE player_id='{who}'") == [["0"]]
+    put(who, 10, 0, NOW)
+    status, body, _ = s.ask("POST", "/api/v1/hp/rest", who, {"turns": 10})
+    assert status == 200 and body["currentHp"] == 18 and body["turnsSpent"] == 10, body
+    assert body["tax"] == {"amount": 1, "rate": 10, "guildId": "rest-guild"}, body
+    assert turns(who) == 0
+    assert sql(f"""SELECT treasury_turns,total_turns_contributed,weekly_turns_contributed,turns_spent
+        FROM guilds g JOIN guild_members m ON m.guild_id=g.id JOIN activity_logs a ON a.player_id=m.player_id
+        WHERE m.player_id='{who}'""") == [["1", "1", "1", "10"]]
+    print("ok taxed rest, zero effective turns, insufficient gross turns, one debit and one credit")
+
+
+def tutorial(s):
+    who = player(515)
+    sql(f"""INSERT INTO zones(id,name,travel_cost) VALUES('trial-zone','Trial zone',1);
+        UPDATE players SET tutorial_step=12,current_zone_id='trial-zone' WHERE id='{who}';
+        INSERT INTO chat_activities(id,event_type,actor_player_id,scope,message,created_at)
+        VALUES('recent','achievement','{who}','zone','Earlier achievement',{NOW}-INTERVAL '1 second')""")
+    status, body, _ = s.ask("PATCH", "/api/v1/player/tutorial", who, {"step": 13})
+    assert status == 200 and body == {"tutorialStep": 13}, body
+    status, body, _ = s.ask("PATCH", "/api/v1/player/tutorial", who, {"step": 13})
+    assert status == 400 and body["error"]["code"] == "INVALID_STEP", body
+    assert sql(f"""SELECT tutorial_completed,achievement_id,activity_type FROM player_stats
+        JOIN player_achievements USING(player_id) JOIN activity_logs USING(player_id)
+        WHERE player_id='{who}'""") == [["1", "tutorial_complete", "achievement"]]
+    assert sql(f"SELECT id FROM chat_activities WHERE actor_player_id='{who}'") == [["recent"]]
+    assert sql("SELECT count(*) FROM chat_messages WHERE channel_id='zone:trial-zone'") == [["0"]]
+    print("ok tutorial unlock, duplicate refusal and zone announcement cooldown")
+
+
+def lowered_level(s):
+    who = player(517)
+    sql(f"""INSERT INTO player_skills(id,player_id,skill_type,level,xp,last_xp_reset_at)
+        VALUES('lowered','{who}','melee',20,0,{NOW})""")
+    def buy(node):
+        return s.ask("POST", "/api/v1/skillpoints/allocate", who, {"nodeId": node})[:2]
+
+    assert buy("melee_power_strike")[0] == 200
+    assert buy("melee_cleave")[0] == 200
+    sql("UPDATE player_skills SET level=1 WHERE id='lowered'")
+    for node, reason in [("melee_cleave", "ALREADY_ALLOCATED"), ("melee_iron_skin", "INSUFFICIENT_POINTS")]:
+        status, body = buy(node)
+        assert status == 400 and body["error"]["code"] == reason, body
+    sql(f"""INSERT INTO player_skills(id,player_id,skill_type,level,xp,last_xp_reset_at)
+        VALUES('other-skill','{who}','magic',16,0,{NOW})""")
+    status, body = buy("melee_iron_skin")
+    assert status == 200 and body["availablePoints"] == 0, body
+    assert body["allocations"] == {"melee_power_strike": 5, "melee_cleave": 10, "melee_iron_skin": 5}
+    print("ok lower level retains purchases, duplicate before insufficient points, old gate does not block a new choice")
+
+
+def host_limits(s):
+    who = player(519)
+    s.tokens[who] = token(who, role="admin")
+    path = "/api/v1/admin/player/"
+    before = read(s, who, "player/attributes")
+    for route, body in [("attributes", {"attributePoints": 200}),
+                        ("attributes", {"attributePoints": 1, "attributes": {"luck": 160}}),
+                        ("xp", {"amount": 2_000_000_000})]:
+        status, error, _ = s.ask("POST", path + route, who, body)
+        assert status == 400 and error["error"]["code"] == "VALIDATION_ERROR", error
+    assert read(s, who, "player/attributes") == before
+    assert sql(f"SELECT count(*) FROM activity_logs WHERE player_id='{who}'") == [["0"]]
+    assert s.ask("POST", path + "attributes", who, {"attributePoints": 160})[0] == 200
+    assert s.ask("POST", path + "level", who, {"level": 2})[0] == 400
+    assert read(s, who, "player/attributes")["attributePoints"] == 160
+    print("ok host XP and attribute limits, combined budget, refusal before changes or audit")
+
+
 def equipment(s):
     who = player(511)
     sql(f"""INSERT INTO item_templates(id,name,item_type,base_stats,max_durability)
@@ -121,7 +204,8 @@ def shared_rules(s):
         INSERT INTO shop_items(id,key,name,description,cost,category)
         VALUES('test-shop','test-shop','Trial boost','Trial',1,'buff');
         INSERT INTO player_buffs(id,player_id,buff_type,bonus_value,remaining_uses,shop_item_id)
-        VALUES('test-charge','{who}','xp_boost',0.25,1,'test-shop')""")
+        VALUES('test-charge','{who}','xp_boost',0.25,1,'test-shop'),
+              ('last-scroll','{who}','combat_damage',0.25,1,'test-shop')""")
     subprocess.run(["./bin/hero_trial"], check=True, timeout=60)
     assert read(s, who, "player/buffs") == {"buffs": []}
     skill = read(s, who, "player/skills")["skills"][0]
@@ -140,5 +224,9 @@ if __name__ == "__main__":
         expiry(service)
         concurrent(service)
         recovery(service)
+        taxed_rest(service)
+        tutorial(service)
+        lowered_level(service)
+        host_limits(service)
         equipment(service)
         shared_rules(service)

@@ -8,6 +8,7 @@ pub(super) struct Dues {
     pub tax: Option<onlinetax::Tax>,
     pub xp: u32,
     pub contracts: Vec<(&'static str, u32)>,
+    response: Option<(Json, Vec<Json>)>,
 }
 
 impl Dues {
@@ -17,14 +18,29 @@ impl Dues {
         self.contracts.extend([("kill_count", kills), ("kill_family", kills)]);
     }
 
-    // The current victory and track services still post their own XP and contracts.
+    // The current track service writes both quests and contracts. Wait for the guild lock
+    // before reading a shared counter, then append quest progress in encounter order.
+    pub fn pending(&mut self, body: Json, quests: Vec<Json>, live: Vec<Live>) -> Done {
+        self.response = Some((body, quests));
+        Done { status: 200, live, ..Done::default() }
+    }
+
     // Check the membership and rate again under the late guild lock before accepting the debit.
-    pub fn finish(self, tx: &mut Tx<'_>, player: &str) -> Work<()> {
+    pub fn finish(self, tx: &mut Tx<'_>, player: &str, done: &mut Done) -> Work<()> {
         if let Some(quote) = self.tax {
             let charged = onlinetax::apply(tx, player, quote.pre_tax_amount)?;
             if charged.rate.guild_id != quote.rate.guild_id || charged.rate.percent != quote.rate.percent {
                 return Err(Fault::Replan);
             }
+        }
+        if let Some((mut body, mut quests)) = self.response {
+            for (kind, count) in self.contracts {
+                // Victory still tracks kill contracts and credits XP in the shared service.
+                if matches!(kind, "kill_count" | "kill_family") { continue; }
+                quests.extend(onlineprogress::track(tx, player, kind, count, &Default::default())?);
+            }
+            if !quests.is_empty() { put(&mut body, "questProgress", Json::List(quests)); }
+            done.body = onlineparts::encode(&body);
         }
         Ok(())
     }
@@ -87,7 +103,18 @@ impl World {
         let mut fields = vec![Field::Hp, Field::Resources];
         if kills > 0 { fields.extend([Field::Skills, Field::CharacterProgression]); }
         let mut data = onlinebag::updates(tx, &self.player, &fields)?;
-        if let Some(ids) = grants { onlinebag::merge_loot(tx, &self.player, ids, &mut data)?; }
+        if let Some(ids) = grants {
+            onlinebag::merge_loot(tx, &self.player, ids, &mut data)?;
+            // The item/template join can return a different order from the grants.
+            if let Json::Object(fields) = &mut data {
+                if let Some((_, Json::List(added))) = fields.iter_mut().find(|(key, _)| key == "inventoryAdded") {
+                    added.sort_by_key(|item| {
+                        let id = text(item, "id").ok();
+                        ids.new_item_ids.iter().position(|s| Some(s.as_str()) == id).unwrap_or(usize::MAX)
+                    });
+                }
+            }
+        }
         Ok(data)
     }
 }

@@ -333,7 +333,6 @@ impl World {
         for (index, id) in logs {
             if let Some(Json::Object(fields)) = found.events.get_mut(index) {
                 if let Some((_, details)) = fields.iter_mut().find(|p| p.0 == "details") {
-                    if let Json::Object(entries) = details { entries.retain(|(key, _)| key != "log"); }
                     put(details, "combatLogId", Json::from(id));
                 }
             }
@@ -344,11 +343,9 @@ impl World {
         if full { keys.push("totalZonesFullyExplored"); }
         if battle.respawn.is_some() { keys.push("totalDeaths"); }
         self.achievements(tx, used, 0, u32::from(battle.respawn.is_some()), &keys, &battle.families, &mut done.live)?;
-        let mut quests = battle.quests;
-        quests.extend(onlineprogress::track(tx, player, "exploration_turns", used, &Default::default())?);
-        if !caches.is_empty() {
-            quests.extend(onlineprogress::track(tx, player, "chest_open", caches.len() as u32, &Default::default())?);
-        }
+        dues.victories(battle.kills);
+        dues.contracts.push(("exploration_turns", used));
+        if !caches.is_empty() { dues.contracts.push(("chest_open", caches.len() as u32)); }
         if found.events.is_empty() {
             let description = format!("You explored the {} for {turns} turns but found nothing of interest.", area.zone.name);
             found.events.push(object! { "turn": turns, "type": "hidden_cache", "description": description, "details": object! {} });
@@ -365,11 +362,8 @@ impl World {
         if let Some(respawn) = battle.respawn { put(&mut body, "respawnedTo", respawn); }
         if let Some(paused) = area.paused { put(&mut body, "explorationProgressPaused", paused); }
         if !battle.sessions.is_empty() { put(&mut body, "pendingLootSessionIds", Json::from(battle.sessions)); }
-        if !quests.is_empty() { put(&mut body, "questProgress", Json::List(quests)); }
         dues.tax = Some(tax);
-        dues.victories(battle.kills);
-        dues.contracts.push(("exploration_turns", used));
-        Ok(Done { live: done.live, ..json(200, &body) })
+        Ok(dues.pending(body, battle.quests, done.live))
     }
 
     fn exit(&self, tx: &mut Tx<'_>, zone: &str, neighbor: Exit, turn: u32, auto: bool, done: &mut Done,
