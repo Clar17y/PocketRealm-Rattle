@@ -532,7 +532,8 @@ WORLD_CONTROLS = {
         "ignore-worn-armour": ("blow", "armour, fp(1)", "0, fp(1)", "exact"),
         "free-actions": ("refill", "(pool - fp(cost))", "pool", "exact"),
         "overfull-pool": ("refill", ".min(fp(cap))", "", "exact"),
-        "target-the-fallen": ("rank", "flag(alive)", "1", "dead"),
+        "target-the-fallen": ("rank", "flag(alive)", "1", "exact dead"),
+        "ignore-taunts": ("rank", "flag(taunting)", "0", "exact"),
     }),
     "bossloot": (("base", "tier == 3", "3 == tier"), {
         "reward-lost-health": ("score", "- fp(lost)", "+ fp(lost)", "exact"),
