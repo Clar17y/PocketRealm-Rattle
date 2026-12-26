@@ -8,7 +8,7 @@ The original explains its rules on 34 wiki pages. Their tables come from the con
 
 A number that the game also uses comes from the same constant or function that the game calls. Where the game only has a decision, the page asks the decision. It finds the level that opens a tier by asking about each level, for example. If a rule changes, its page changes too.
 
-Two parts of the game are still missing. You cannot salvage or choose what to look for while exploring. Their numbers stand in [one module](../src/missing.rt), and the pages about them say that the part is missing. The comparison with the original refuses to run as soon as the tree holds both the real part and its stand-in.
+The Salvage page asks the [salvage rules](../../salvage/src/lib.rt) for the materials, turn costs and batch limit. Choosing what to look for while exploring is still unavailable. Its numbers stand in [one module](../src/missing.rt), and the page says that the feature is missing. The comparison with the original refuses to run as soon as the tree holds both the real part and its stand-in.
 
 The pages need no script, no session and no character. The same address gives the same page to everybody.
 
@@ -128,6 +128,8 @@ Two shields from Vex have no description in the original, so their cards have no
 
 ## How we tested this
 
+The page comparison includes playable salvage. The stored HTTP readings and character path still describe the earlier pages. New measurements of both are open.
+
 | Recorded check | Coverage |
 |---|---|
 | [Comparison with the original](wiki_replay.json) | The index and 34 pages with 72 tables of 513 rows and 174 lines of text that hold a number |
@@ -144,7 +146,7 @@ The [HTTP driver](../../checks/wiki_read.py) opens the index, follows every link
 
 The file of descriptions has to be exactly what the pinned TypeScript holds when it runs, and the [comparison](../../checks/lore_compare.mjs) looks up every item, creature and place that the native tables name. A [second driver](../../checks/lore_read.py) opens the pages with one of every stack and dropped piece in the pack, with every creature before anybody met it and after 0, 1, 9, 10, 24 and 25 victories, and with all places at five revisions in a row. A real fight leads over each threshold. The driver also turns both settings off, asks for the file itself and starts the game with damaged files, which it refuses.
 
-Every page of the game now has a link to the wiki in its footer, the list of characters has a sentence about it, and cards have descriptions. The [earlier character path](arrival_compare.json) hashes whole pages, so we recorded it again. Without these three additions its hash is the one of the release before.
+Every page of the game has a link to the wiki in its footer, the list of characters has a sentence about it, and cards have descriptions. The [earlier character path](arrival_compare.json) hashes whole pages, including equipment, inventory and recent activity. Compare the saved outcomes separately when these pages change.
 
 ## Proof coverage
 
@@ -158,4 +160,4 @@ The figures of the build follow with the release.
 
 ## Limits
 
-The numbers of the two missing parts are typed copies of the original's until the real parts arrive. The comparison with the original covers them, but nothing ties them to a native rule yet. The list of wrong statements comes from reading the pages and the code. There can be more. We also opened the index, all 34 pages and the inventory, equipment, map and Hunt pages with every description unfolded in a private browser, at 320, 360, 390, 768 and 1,280 pixels. None was wider than the screen. At 390 and 1,280 pixels we also went through the whole wiki with mouse and keyboard. None of this is among the recorded checks.
+The numbers for choosing what to look for are copies of the original's until that feature arrives. The comparison with the original covers them, but nothing ties them to a native rule yet. The list of wrong statements comes from reading the pages and the code. There can be more. We also opened the index, all 34 pages and the inventory, equipment, map and Hunt pages with every description unfolded in a private browser, at 320, 360, 390, 768 and 1,280 pixels. None was wider than the screen. At 390 and 1,280 pixels we also went through the whole wiki with mouse and keyboard. None of this is among the recorded checks.

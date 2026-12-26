@@ -5,24 +5,6 @@
 //! The comparison with the original covers every number here. It also fails
 //! when the tree holds both a kernel and its stand-in.
 
-/// CRAFTING_CONSTANTS in gameConstants.ts and the helpers of the crafting
-/// services.
-pub mod salvage {
-    pub const NOTICE: &str = "\n! You cannot salvage in this version yet.";
-    pub const BATCH: usize = 50;
-
-    pub fn returns(a: (u32, u32, u32)) -> (u32, u32, u32) {
-        let kept = (a.0 * 3 / 5, a.1 * 3 / 5, a.2 * 3 / 5);
-        if kept.0 > 0 || kept.1 > 0 || kept.2 > 0 { return kept; }
-        if a.0 > 0 { (1, 0, 0) } else if a.1 > 0 { (0, 1, 0) } else if a.2 > 0 { (0, 0, 1) } else { (0, 0, 0) }
-    }
-
-    pub fn cost(known: bool, skill: u32, need: u32) -> u32 {
-        if !known { return 50; }
-        50 - 10 * skill.saturating_sub(need).min(5)
-    }
-}
-
 /// EXPLORATION_TRACKING_CONSTANTS and RESOURCE_PROSPECTING_CONSTANTS in
 /// gameConstants.ts and the services behind them. A focus is 0 for none, 1 to
 /// 19 for a family and 32 to 56 for a resource.

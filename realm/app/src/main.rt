@@ -70,6 +70,8 @@ mod travels;
 mod shared_files;
 mod sign_in;
 mod origin;
+mod past;
+mod activity;
 mod guide_page;
 mod guide_store;
 mod news;
@@ -105,6 +107,9 @@ mod cargo;
 mod hunt;
 mod gear;
 mod rack;
+mod scrap;
+mod scrap_page;
+mod fight_page;
 mod attire;
 mod journey;
 mod site;
@@ -146,6 +151,7 @@ struct Server {
     // The casino rounds of solo characters. A party keeps its own.
     watch: Watch,
     health: health::Health,
+    recent: activity::Recent,
 }
 
 /// A submitted form with its result and page. Nothing is written yet.
@@ -155,6 +161,7 @@ struct Plan {
     page: String,
     // A repair of nothing and an estimate are shown and not saved.
     unchanged: bool,
+    message: String,
     // The offer and tier of a journey that could change what a party shares.
     scouted: Option<(u32, u32)>,
     // The casino round that this bet opens. A party shares it.
@@ -195,7 +202,10 @@ impl Server {
             Action::Allocate(..) => "/character",
             Action::Starter(_) => "/equipment",
             Action::Move(..) | Action::Batch(..) | Action::Claim(..) | Action::Discard(..) | Action::DrinkStored => "/storage",
-            Action::Equip(_) | Action::Remove(_) | Action::Repair(_) | Action::SellGear(_) => "/equipment",
+            Action::Equip(_) | Action::Remove(_) | Action::Repair(_) | Action::RepairAll | Action::Salvage(_) | Action::SellGear(_) => "/equipment",
+            Action::Potion(_, true) => "/storage",
+            Action::SellBatch(_) | Action::Potion(_, false) => "/inventory",
+            Action::SalvageBatch(_) => "/salvage",
             Action::Travel(id) | Action::Way(id) if game.world.is_some() || *id > 1 => "/travel-log",
             Action::WorldAbandon(_) => "/sites",
             Action::WorldSell(..) => "/inventory",
@@ -240,7 +250,8 @@ impl Server {
             }
             _ => target,
         };
-        let unchanged = matches!(receipt, state::Receipt::Repaired(_, 0, _) | state::Receipt::Estimate(_));
+        let unchanged = matches!(receipt, state::Receipt::Repaired(_, 0, _) | state::Receipt::RepairedAll(_, 0)
+            | state::Receipt::SoldBatch(0, _) | state::Receipt::Estimate(_));
         // Planning includes the full receipt. No game calculation or additional
         // read of the worker or save is required after accepting the charge.
         let bytes = next.encode();
@@ -251,9 +262,10 @@ impl Server {
         // across zones. Never publish a file the restart reader will refuse.
         if !unchanged && (next.world.is_some() || next.practice.is_some() || next.stats != attributes::starter()
             || next.talents != talents::EMPTY || game.talents != talents::EMPTY || !next.templates.items.is_empty()
-            || next.rack.first_craft != 0 || next.forge.changed != 0 || next.quests.is_some() || next.badges.is_some() || next.guide.is_some() || next.sites.is_some() || next.casino.changes() != 0 || next.settings.changes() != 0 || next.seasons.changes() != 0 || next.travels.used() || bytes.starts_with(b"PR18 ")) {
+            || next.rack.first_craft != 0 || next.forge.changed != 0 || next.quests.is_some() || next.badges.is_some() || next.guide.is_some() || next.sites.is_some() || next.casino.changes() != 0 || next.settings.changes() != 0 || next.seasons.changes() != 0 || next.past.any() || next.travels.used() || bytes.starts_with(b"PR18 ")) {
             Game::decode(&bytes, time).map_err(|_| "INVALID_STATE")?;
         }
+        let message = page::activity(&next, &receipt, time)?;
         let mut opened = None;
         let view = if target == "/casino" {
             if next.casino.round > hall.table.number { opened = Some(hall.table.next(next.casino.word, time)?); }
@@ -262,7 +274,7 @@ impl Server {
         } else { page::render(&next, target, time, Some(receipt))? };
         // Only a page that was opened shows hints, the answer to a form does not.
         let page = Self::finish(honors::notify(game, &next, quest_page::notify(game, &next, view)), &next, target, time, u32::MAX);
-        Ok(Plan { next, bytes, page, unchanged, scouted, opened })
+        Ok(Plan { next, bytes, page, unchanged, scouted, opened, message })
     }
 
     /// Adds the guide, and the hints that this browser has not confirmed.
@@ -273,16 +285,25 @@ impl Server {
     }
 
     fn game_path(path: &str) -> bool {
-        badge_page::path(path) || finds_page::is_sites(path) || finds_page::is_places(path) || smithy::path(path) || vex_page::path(path) || page::recipe_path(path) || page::template_path(path) || page::talent_tree(path).is_some() || matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/site-fight" | "/room-log" | "/equipment" | "/storage" | "/map" | "/travel-log" | "/character" | "/catalog" | "/weapons" | "/quests" | "/quest-shop" | "/events" | "/casino" | "/settings" | news::PATH | boss_guide::PATH)
+        badge_page::path(path) || finds_page::is_sites(path) || finds_page::is_places(path) || smithy::path(path) || vex_page::path(path) || page::stash_letter(path).is_some() || scrap_page::path(path) || fight_page::path(path) || page::recipe_path(path) || page::template_path(path) || page::talent_tree(path).is_some() || matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/site-fight" | "/room-log" | "/equipment" | "/storage" | "/map" | "/travel-log" | "/character" | "/catalog" | "/weapons" | "/quests" | "/quest-shop" | "/events" | "/casino" | "/settings" | news::PATH | boss_guide::PATH)
     }
 
     fn play(game: &mut Game, save: &Store, prior: Option<(&str, &[u8])>,
-        path: &str, form: Option<&str>, time: u64, watch: &mut Watch, hints: &mut u32) -> Outcome<String> {
+        path: &str, form: Option<&str>, time: u64, watch: &mut Watch, recent: &mut activity::Recent, hints: &mut u32) -> Outcome<String> {
         let seen = watch.look(prior.map_or("", |p| p.0), game.casino.begun, time);
-        let Some(fields) = form else { return Self::read(game, path, time, seen, *hints) };
+        let key = prior.map_or("", |p| p.0);
+        let Some(fields) = form else {
+            let html = Self::read(game, path, time, seen, *hints)?;
+            return Ok(recent.show(key, path, html));
+        };
         guide_page::begin(game, hints);
         if game.origin.is_some() != prior.is_some() { return Err("INVALID_STATE"); }
-        Self::plan(game, path, fields, time, &Hall::alone(game, seen), None)?.keep(game, save, prior)
+        let mut plan = Self::plan(game, path, fields, time, &Hall::alone(game, seen), None)?;
+        let message = std::mem::take(&mut plan.message);
+        let before = game.version;
+        let html = plan.keep(game, save, prior)?;
+        if game.version != before { recent.add(key, time, message); }
+        Ok(html)
     }
 
     fn read(saved: &Game, path: &str, time: u64, seen: u64, hints: u32) -> Outcome<String> {
@@ -342,7 +363,7 @@ impl Server {
             "INVALID_BET" | "BETTING_CLOSED" | "NOT_ENOUGH_GOLD" | "BET_LIMIT" | "PAYMENT_WAITING" |
             "GOLD_LIMIT" | "INVALID_ITEM" | "INVALID_NODE" | "NODE_DEPLETED" |
             "NO_CRAFTING_FACILITY" | "INSUFFICIENT_ITEMS" |
-            "INVALID_ITEM_TYPE" | "COMBAT_ONLY" | "FULL_HP" |
+            "INVALID_ITEM_TYPE" | "COMBAT_ONLY" | "FULL_HP" | "NOT_SALVAGEABLE" | "NO_SALVAGEABLE_ITEMS" |
             "INVALID_QUANTITY" | "PROGRESS_LIMIT" | "STOCK_LIMIT" => 400,
             "NO_ACTIVE_SEASON" | "SEASON_NOT_UPCOMING" | "SEASON_NOT_BOOTSTRAPPED" | "SEASON_NOT_ACTIVE" |
             "SEASON_NOT_ENDED" | "SEASON_CHARACTER_UNPLAYABLE" | "INVALID_SEASON" | "INVALID_REWARD" |
@@ -433,9 +454,9 @@ impl Server {
             match guide_page::confirm(name, path, form, &mut hints) {
                 Ok((path, form)) => if let Some(player) = name {
                     characters::open(&self.save, player, time).and_then(|(mut g, bytes)| {
-                        Self::play(&mut g, &self.save, Some((player, &bytes)), path, form, time, &mut self.watch, &mut hints)
+                        Self::play(&mut g, &self.save, Some((player, &bytes)), path, form, time, &mut self.watch, &mut self.recent, &mut hints)
                     })
-                } else { Self::play(game, &self.save, None, path, form, time, &mut self.watch, &mut hints) },
+                } else { Self::play(game, &self.save, None, path, form, time, &mut self.watch, &mut self.recent, &mut hints) },
                 Err(code) => Err(code),
             }
         } else {
@@ -490,7 +511,7 @@ fn run() -> Outcome<()> {
     } else { Mode::Solo(Game::open(&save, now, profile)?) };
     // A game that did not open may still need them for a repair.
     save.tidy();
-    let mut server = Server { mode, save, assets, clock:fixed, watch:Watch::default(), health:health::Health::default() };
+    let mut server = Server { mode, save, assets, clock:fixed, watch:Watch::default(), health:health::Health::default(), recent:activity::Recent::default() };
     // Unlike println!, this gives a reason instead of a panic.
     let mut terminal = io::stdout();
     writeln!(terminal, "http://127.0.0.1:{}/", bound).and_then(|_| terminal.flush()).map_err(|_| "CANNOT_PRINT_ADDRESS")?;

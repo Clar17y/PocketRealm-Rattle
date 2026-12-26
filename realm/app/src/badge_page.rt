@@ -163,7 +163,7 @@ fn metric(d: &Definition, owned: bool) -> &'static str {
         3 => "Crafts", 4 => "Rare crafts", 5 => "Epic crafts", 6 => "Forge upgrades",
         7 => "Character level", 8 => "Highest skill level", 9 => "Gathering actions",
         10 => "Monster types slain", 11 => "Bestiary entries completed", 12 => "Turns spent",
-        13 => "Deaths", 14 => "Recipes learned", 17 => "World bosses defeated",
+        13 => "Deaths", 14 => "Recipes learned", 16 => "Items salvaged", 17 => "World bosses defeated",
         18 => "Arena wins", 19 => "Longest Arena win streak",
         24 => "Most gold held", 25 => "Bets placed", 26 => "Gold wagered", 27 => "Turns exchanged",
         28 => "Guide finished", 36..=54 => "Family kills", _ => "Progress",
@@ -234,7 +234,7 @@ fn card(out: &mut String, g: &Game, v: &camp::View, values: &Values, e: &Entry,
     }
     if !e.owned {
         match d.metric {
-            0..=13 | 20..=23 | 25..=27 | 29..=54 => {}
+            0..=13 | 16 | 20..=23 | 25..=27 | 29..=54 => {}
             14 => out.push_str("<p>Every recipe counts, but the tier unlocks only when a world boss teaches you one.</p>"),
             17 => out.push_str("<p>World bosses appear in private groups.</p>"),
             18 | 19 => out.push_str("<p>The Arena is in private groups. Every win counts, but a tier unlocks only when you win a fight that somebody else started.</p>"),

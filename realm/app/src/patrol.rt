@@ -417,7 +417,7 @@ mod tests {
         assert_eq!((r.fights.len(),r.fights[0].seed,r.stock[1]), (1,1_543_126_331,1));
         assert_eq!((end.hero.turns,end.hero.stamina_at), (arrived.hero.turns-89,NOW+1));
         assert!(row(&end, FOREST).slots.is_empty() && row(&end, TRAVEL).slots.is_empty());
-        assert!(end.encode().starts_with(b"PR20 7 0 1 "));
+        assert!(crate::past::tests::older(&end).starts_with(b"PR20 7 0 1 "));
     }
 
     #[test]

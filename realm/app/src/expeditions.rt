@@ -641,7 +641,8 @@ impl Ledger {
 /// only on its page. The Arena asks for itself.
 pub fn locked(path: &str) -> bool {
     matches!(path, "/play/explore" | "/play/fight" | "/play/room" | "/play/world-room" | "/play/site-start" | "/play/train"
-        | "/play/travel" | "/play/gather" | "/play/gather-world" | "/play/craft" | "/play/forge-upgrade" | "/play/forge-reroll")
+        | "/play/travel" | "/play/gather" | "/play/gather-world" | "/play/craft" | "/play/forge-upgrade" | "/play/forge-reroll"
+        | "/play/salvage" | "/play/salvage-batch")
 }
 
 // The original asks in a dialog. Here the form carries a box for it.

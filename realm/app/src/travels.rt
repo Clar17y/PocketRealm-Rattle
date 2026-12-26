@@ -286,17 +286,8 @@ pub fn go(g: &Game, submitted: u32, destination: u32, now: u64) -> Outcome<(Game
     // The world record reports the last hop.
     hops.pop();
     game.travels.hops = hops;
-    fit(&mut game, now);
+    crate::past::fit(&mut game, now);
     Ok((game, Receipt::Way(destination, refused)))
-}
-
-/// Make room in a save that has become too long. First goes what time has
-/// emptied, then the report of earlier hops. Nobody can still use either.
-pub fn fit(g: &mut Game, now: u64) {
-    let long = |g: &Game| g.encode().len() > localsave::MAX_PAYLOAD_LEN;
-    if !long(g) { return; }
-    world::clear(g, now);
-    if long(g) { g.travels.hops.clear(); }
 }
 
 #[cfg(test)]
@@ -577,7 +568,7 @@ mod tests {
         assert_eq!(back.travels.hops.len(), 1);
         reopened(&back, later);
         let mut fresh = crate::boss_log::tests::crowd(&way, 0, 1300, at, later);
-        fit(&mut fresh, later);
+        crate::past::fit(&mut fresh, later);
         assert!(fresh.travels.hops.is_empty());
         assert_eq!(fresh.world.as_ref().unwrap().sites.len(), 1300);
         assert!(fresh.encode().len() > localsave::MAX_PAYLOAD_LEN);

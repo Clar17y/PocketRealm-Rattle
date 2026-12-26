@@ -46,7 +46,11 @@ pub fn environment(g: &Game) -> Outcome<()> {
 // counter. The selector range lies between legacy grants and rack IDs.
 const STEP: u32 = 1000;
 
-fn counted(key: u32) -> Option<(u32, bool, u32)> {
+/// The number of the first copy in one place.
+pub fn pristine(stock: u32, stored: bool) -> u32 { stock + if stored { 2 * STEP } else { 0 } }
+
+/// Stack, place and copy of such a number.
+pub fn counted(key: u32) -> Option<(u32, bool, u32)> {
     let offset = key.checked_sub(goods::BASE)?;
     let band = offset / STEP;
     let stock = goods::BASE + offset % STEP;
@@ -74,12 +78,12 @@ pub fn choices(g: &Game) -> Outcome<Vec<Choice>> {
         let copies = piece.copies;
         piece.copies = 1;
         result.push(Choice { key:id, piece, stored:g.bag.stowed(id), counted:false });
-        if copies > 1 { result.push(lookup(g, gear::second_copy(g, id)?)?); }
+        if copies > 1 { result.push(lookup(g, gear::copy(g, id, 1)?)?); }
     }
     if g.world.is_some() {
         for stock in goods::piece(5,1)..=goods::piece(relics::PIECE_COUNT,5) {
             for stored in [false, true] {
-                let key = stock + if stored { 2 * STEP } else { 0 };
+                let key = pristine(stock, stored);
                 for i in 0..goods::count(g, stock, stored).min(2) {
                     result.push(lookup(g, key + i * STEP)?);
                 }
@@ -138,7 +142,7 @@ pub fn numbered(g: &mut Game, choice: &Choice) -> Outcome<u32> {
     }
 }
 
-fn remove(g: &mut Game, selected: Choice) -> Outcome<()> {
+pub fn remove(g: &mut Game, selected: Choice) -> Outcome<()> {
     if let Some((stock, stored, _)) = counted(selected.key) {
         cargo::discard(g, stock, 1, stored)?;
     } else {

@@ -517,7 +517,7 @@ mod tests {
         assert!(inspect(&idle, FOREST).unwrap().is_empty());
         assert!(matches!(inspect(&idle, WORLD),Err(BAD_SAVE)));
         assert!(matches!(inspect(&idle, 3),Err(BAD_SAVE)));
-        let bytes = String::from_utf8(idle.encode()).unwrap();
+        let bytes = String::from_utf8(crate::past::tests::older(&idle)).unwrap();
         assert!(bytes.starts_with("PR20 1 0 "));
         for tag in ["PR20 1 0 0 ", "PR20 2 0 ", "PR20 4 0 ", "PR20 1 0 PR20 1 0 ", "PR20 1  0 "] {
             assert!(Game::decode(bytes.replacen("PR20 1 0 ", tag, 1).as_bytes(), NOW).is_err());

@@ -678,6 +678,12 @@ mod tests {
             assert_eq!(uses(&g, XP), 100);
         }
         assert_eq!(g.wares.room_xp, 1);
+        let bytes = g.encode();
+        assert!(bytes.starts_with(b"PR52 "));
+        let kept = Game::decode(&bytes, at).unwrap();
+        assert_eq!(kept.past.fights, g.past.fights);
+        assert!(matches!(kept.past.fights[0].foe, crate::past::Foe::Room(_, _, _, true)));
+        assert_eq!(kept.wares.room_xp, 1);
         assert_eq!((uses(&g, XP), uses(&g, SHIELD)), (99, 50));
         g.wares.room_xp = 2;
         corrupt(&g);

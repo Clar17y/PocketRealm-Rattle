@@ -28,7 +28,8 @@ pub fn refuses(g: &Game, action: &Action, now: u64) -> bool {
     // lock among its own checks. Both kinds of salvage join this list with their area.
     match action {
         Action::Travel(_) | Action::Explore(..) | Action::Scout(..) | Action::Fight(_) | Action::Gather(..)
-        | Action::WorldGather(..) | Action::Train(..) | Action::Craft(..) | Action::Forge(..) => true,
+        | Action::WorldGather(..) | Action::Train(..) | Action::Craft(..) | Action::Forge(..)
+        | Action::Salvage(_) | Action::SalvageBatch(_) => true,
         Action::Room(id) => other(true, *id),
         Action::WorldRoom(id) => other(false, *id),
         Action::SiteStart(forest, id) => other(*forest, *id),
@@ -180,6 +181,16 @@ fn settle(g: &mut Game, room: Entry, f: &Fight, now: u64) -> Outcome<()> {
         word = drawn;
     }
     if !by_hand { g.field.seed = word; }
+    let mut loot = awards.finds();
+    if let Some(c) = chest {
+        if c.recipe != 0 { loot.push((crate::past::RECIPE, c.recipe)); }
+    }
+    let site = crate::world_store::link(r.room.zone, r.room.family).ok_or("INVALID_STATE")?;
+    g.past.add(crate::past::Fight {
+        at:now, source:crate::past::ROOM, outcome:if cleared { 1 } else { 2 },
+        rounds:f.rounds, xp:raw.iter().sum(), lost:if cleared { 0 } else { r.end.gold.saturating_sub(g.field.gold) },
+        foe:crate::past::Foe::Room(site.id, r.room.room, r.room.total, by_hand), loot,
+    });
     g.sites.as_mut().ok_or("INVALID_STATE")?.last = Some(r);
     Ok(())
 }
@@ -239,6 +250,10 @@ mod tests {
             let (before, g, at) = finish(g, NOW);
             let r = last(&g);
             let f = r.room.fight().unwrap();
+            assert!(before.past.fights.is_empty());
+            assert_eq!(g.past.fights.len(), 1);
+            assert!(matches!(g.past.fights[0].foe, crate::past::Foe::Room(_, _, _, true)));
+            assert_eq!(g.past.fights[0].rounds, f.rounds);
             seen[f.outcome as usize] += 1;
             let price = 50 * r.room.foes.len() as u64;
             assert_eq!(before.view(at).unwrap().turns - g.view(at).unwrap().turns, price);
@@ -365,7 +380,7 @@ mod tests {
     fn a_fight_in_progress_locks_what_the_original_locks() {
         let g = act(&edge(5), Action::SiteStart(true, 3), NOW);
         for action in [Action::Travel(0), Action::Explore(100, 1), Action::Fight(0), Action::Gather(0, 30),
-            Action::Train(0, 1, 1), Action::Craft(1, 1), Action::Forge(false, 1, 2), Action::Room(4), Action::SiteStart(false, 3)] {
+            Action::Train(0, 1, 1), Action::Craft(1, 1), Action::Forge(false, 1, 2), Action::Salvage(1), Action::SalvageBatch(vec![1]), Action::Room(4), Action::SiteStart(false, 3)] {
             assert_eq!(g.change(g.version, action, NOW).err(), Some("ENCOUNTER_SITE_LOCKED"));
         }
         assert_ne!(g.change(g.version, Action::Rest(1, 1), NOW).err(), Some("ENCOUNTER_SITE_LOCKED"));
@@ -407,7 +422,7 @@ mod tests {
         let auto = act(&first, Action::Room(3), NOW);
         let f = last(&auto).room.fight().unwrap();
         assert!(f.log.iter().all(|row| row.intended == 1) && auto.field.seed != first.field.seed);
-        assert!(auto.room.as_ref().is_none_or(|r| r.last.is_none()) && auto.encode().starts_with(b"PR35 "));
+        assert!(auto.room.as_ref().is_none_or(|r| r.last.is_none()) && crate::past::tests::older(&auto).starts_with(b"PR35 "));
     }
 
     #[test]
@@ -468,7 +483,7 @@ mod tests {
             g.hero.melee = 60;
             let id = g.journey.as_ref().unwrap().sites[0].id;
             let begun = act(&g, Action::SiteStart(true, id), at);
-            assert!(begun.encode().starts_with(b"PR35 0 0 1 "));
+            assert!(crate::past::tests::older(&begun).starts_with(b"PR35 0 0 1 "));
             vanish(&begun, true, id, at);
             let (_, g, at) = finish(begun, at);
             won += (last(&g).end.fresh != 0) as u32;
