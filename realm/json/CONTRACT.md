@@ -25,7 +25,10 @@ The proof build checked that `read` returns the result of `Reading.read` on ever
 language's resource assumptions. The proofs also cover dropping a tree, making an exact copy and comparing
 two trees in order. Number comparison treats the two zeros as equal and a NaN as unequal even to itself.
 
-The unit tests check last-name lookup and rounding when constructing a number from a wide unsigned integer.
+`Json::get` returns the last matching member, or no value for a missing name or a non-object.
+The proof tracks the last match so far while scanning the remaining members. A null member still counts as a match.
+
+The unit tests also check rounding when constructing a number from a wide unsigned integer.
 For example, 9,007,199,254,740,993 rounds to 9,007,199,254,740,992. An exact integer cast cannot cover that case.
 The constructor uses a rounding conversion. Its agreement with JavaScript is tested separately from the writer proof.
 

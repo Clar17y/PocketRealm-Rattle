@@ -12,7 +12,8 @@ the caller must supply that order. See [the contract](CONTRACT.md) for the depth
 
 The [reader](src/reader.rt) has a contract for every byte slice against [the reading rules](specs/Reading.antt).
 The [writer](src/tree.rt) has a contract for every value and output prefix against [the writing rules](specs/Values.antt).
-Reading uses the remaining bytes to bound the work. Writing, copying, comparing and dropping use the number of nodes
+The lookup proof covers duplicate names, missing names and non-objects. Reading uses the remaining bytes
+to bound the work. Writing, copying, comparing and dropping use the number of nodes
 to show that recursion ends.
 
 The [unit tests](src/tests.rt) exercise the depth boundary, duplicate lookup, damaged input, rounding and copying.
