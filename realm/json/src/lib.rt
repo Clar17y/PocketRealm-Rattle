@@ -1,0 +1,133 @@
+//! JSON text as `JSON.stringify` writes it, against `specs/Lib.antt`.
+
+#[cfg(test)]
+mod tests;
+
+ghost { use Rattle.core.specs.Numbers.F64 as F64 };
+ghost { use Rattle.core.specs.Numbers.FloatPlaces as Places };
+
+use core::str::print_float::{MOST_DIGITS, Magnitude, ONES, f64_digits};
+
+/// The whole number of digits of this place that is nearest to the float. A tie goes to the even one.
+fn rounded(value: Magnitude, place: usize) -> u64
+    requires room { Places.HasRoom value place }
+    requires fits { Places.rounded_at value place < 2 ^ 64 }
+    ensures exact { result ≡ Places.rounded_at value place }
+{
+    if let Some(digits) = value.rounded_word(place) {
+        return digits;
+    }
+    // The library promises an answer only for few digits, although no shortest number gets here.
+    let mut buffer = [0; MOST_DIGITS];
+    let start = value.spell_rounded(place, &mut buffer);
+    let mut digits = 0;
+    for &byte in &buffer[start..] {
+        digits = digits * 10 + (byte - b'0') as u64;
+    }
+    digits
+}
+
+/// The fewest digits that are read back as the float, and the place of the last. The library takes the
+/// upper one of two equally near numbers, and JavaScript the even one.
+fn digits_of(value: f64) -> Option<(u64, usize)>
+    ensures exact { result ≡ specs.digits_of (F64.to_bits value) }
+    ensures bounds { elim result [ Some it ↦ it.1 ≤ 634 | None ↦ ⊤ ] }
+{
+    let (digits, place) = f64_digits(value)?;
+    let even = rounded(Magnitude::of(value), place);
+    // The float below a power of two is only half as far away, so the lower number may belong to that one.
+    let bits = value.to_bits();
+    let is_narrow = bits % (1 << 52) == 0 && bits % (1 << 63) > 1 << 52;
+    if even < digits && (!is_narrow || digits > 1 << 53) {
+        return Some((even, place));
+    }
+    Some((digits, place))
+}
+
+fn push_zeros(out: &mut Vec<u8>, count: usize)
+    ensures exact { out.new ≡ out.old ++ replicate count 48 }
+{
+    out.resize_with_copies(out.len() + count, b'0');
+}
+
+/// Writes the digits with a point, zeros or an exponent.
+fn push_digits(out: &mut Vec<u8>, digits: u64, place: usize)
+    requires place { place ≤ 634 }
+    ensures exact { out.new ≡ out.old ++ specs.laid_out digits place }
+{
+    let text = digits.to_string();
+    let text = text.as_bytes();
+    // The point stands after `end - place` digits.
+    let end = text.len() + ONES;
+    if place <= ONES && end - place <= 21 {
+        out.extend_from_slice(text);
+        push_zeros(out, ONES - place);
+    } else if place < end && end - place <= 21 {
+        let (whole, rest) = text.split_at(end - place);
+        out.extend_from_slice(whole);
+        out.push(b'.');
+        out.extend_from_slice(rest);
+    } else if place >= end && place - end < 6 {
+        out.extend_from_slice(b"0.");
+        push_zeros(out, place - end);
+        out.extend_from_slice(text);
+    } else {
+        let (first, rest) = text.split_at(1);
+        out.extend_from_slice(first);
+        if rest.len() > 0 {
+            out.push(b'.');
+            out.extend_from_slice(rest);
+        }
+        if place < end {
+            out.extend_from_slice(b"e+");
+            out.extend_from_slice((end - place - 1).to_string().as_bytes());
+        } else {
+            out.extend_from_slice(b"e-");
+            out.extend_from_slice((place - end + 1).to_string().as_bytes());
+        }
+    }
+}
+
+pub fn push_number(out: &mut Vec<u8>, value: f64)
+    ensures exact { out.new ≡ out.old ++ specs.number (F64.to_bits value) }
+{
+    let Some((digits, place)) = digits_of(value) else {
+        out.extend_from_slice(b"null");
+        return;
+    };
+    if value.to_bits() > 1 << 63 {
+        out.push(b'-');
+    }
+    push_digits(out, digits, place);
+}
+
+fn push_escaped(out: &mut Vec<u8>, byte: u8)
+    ensures exact { out.new ≡ out.old ++ specs.escaped byte }
+{
+    match byte {
+        b'"' => out.extend_from_slice(b"\\\""),
+        b'\\' => out.extend_from_slice(b"\\\\"),
+        8 => out.extend_from_slice(b"\\b"),
+        b'\t' => out.extend_from_slice(b"\\t"),
+        b'\n' => out.extend_from_slice(b"\\n"),
+        12 => out.extend_from_slice(b"\\f"),
+        b'\r' => out.extend_from_slice(b"\\r"),
+        0..=31 => {
+            let low = byte % 16;
+            out.extend_from_slice(b"\\u00");
+            out.push(b'0' + byte / 16);
+            out.push(if low < 10 { b'0' + low } else { b'a' - 10 + low });
+        }
+        _ => out.push(byte),
+    }
+}
+
+pub fn push_text(out: &mut Vec<u8>, text: &str)
+    ensures exact { out.new ≡ out.old ++ specs.text text.now }
+{
+    out.push(b'"');
+    for &byte in text.as_bytes() {
+        push_escaped(out, byte);
+    }
+    out.push(b'"');
+}
