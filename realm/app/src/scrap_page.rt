@@ -196,7 +196,7 @@ mod tests {
     fn the_setting_asks_by_the_real_rarity_of_a_piece_and_of_a_group() {
         let (g, at) = supplied(&[(29, 1, 1, 0), (30, 3, 1, 0), (31, 5, 0, 1)]);
         for threshold in 0..=5 {
-            let g = g.change(g.version, Action::Settings([200, 100, 0, 1, threshold, 3]), at).unwrap().0;
+            let g = g.change(g.version, Action::Settings(crate::settings::choices([200, 100, 0, 1, threshold, 3])), at).unwrap().0;
             let asked = |rarity: u32| threshold != 0 && rarity >= threshold;
             let cards = render(&g, "/equipment", at, None).unwrap();
             // All three pieces can be compared, even the stashed one above the owner's level.

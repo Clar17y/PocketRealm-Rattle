@@ -41,7 +41,7 @@ dd7d16dc1dfc55685d072195402d247bb9d45220876b43a965bcbbff7b57ec7e  realm/shop/CON
 3fa3a4e0e9083a81bafd8a727b74ca0213e436a8805ecfb167674dbde5675eb2  realm/guilds/CONTRACT.md
 764367c4614b38e3eac6067c6363b413cf11ef10af7d45659a570458e6a37a92  realm/encounters/CONTRACT.md
 a611bb8cb1507f547407419eeef28b8d116acc99c7c17cce754889ecd0ed8c85  realm/pvp/CONTRACT.md
-828db022db68bcd3ab187a1ec40d534a72fc41e8370ce2be793e722bc7d62faf  realm/accounts/CONTRACT.md
+ba2087403831a2b279fa33298922b3cf32c806cd3722e84a16388588549c73df  realm/accounts/CONTRACT.md
 4d01dcbd1d65aaf39c9dc1cc7e64d6d13ae3ee23a207f35c613aed64a8f66727  realm/vex/CONTRACT.md
 0fda9018241ec16c4669eb3e3c495d5969e7a01b4661deccdf84db79d782a9cf  realm/bestiary/CONTRACT.md
 c70e39988c887f3bee1ae25190c9d9ce833cd87a19013677178a50c0985a42c1  realm/worldevents/CONTRACT.md
@@ -54,6 +54,7 @@ bff283d59bb088a28d5fd4b5fc76d0e2077648d08c9bffa661b728acac7d073f  realm/wiki/CON
 7591686e5088efe1044d711107295877f11fb8a315949194f4c2ebe22a97b972  realm/tutorial/CONTRACT.md
 f1bd79ed69430a8860ba13d9e82e3165b01eecae2b326aacca7aab5d262fee38  realm/journeys/CONTRACT.md
 4eac98a521c14a3994943b19275bf63d741cdff9f56e5c9ca6d67ebcf44a96ae  realm/seasons/CONTRACT.md
+8b6817b518730cc1a5949c1d1dc318d8224298fc222da799616bb00fd8d74acb  realm/chat/CONTRACT.md
 42f6a1d59f600fb45973f2aa6c27cf77a68200418df4094ea479d16f76f68a58  realm/gate/specs/Lib.antt
 HASHES
 "${bazel_cmd[@]}" build --remote_download_regex='.*[.]verdict([.]axioms)?$' //realm/app:pocketrealm

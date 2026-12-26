@@ -2,6 +2,10 @@
 //! one character at a time. `seasons.save` says which one, and it decides every
 //! step of a season before anything else follows from it.
 use crate::boss_store::Fight;
+use crate::chat_page::{self, Draft, Tab};
+use crate::chat_news::{News, scope};
+use crate::chatroom::Talk;
+use chat::{WORLD, ZONE, GUILD, CASINO};
 use crate::circle::{Circle, Face, Seat, member_key};
 use crate::copies::Copies;
 use crate::health::Health;
@@ -141,6 +145,7 @@ impl Realms {
         for realm in &mut self.open { realm.party.jobs(&realm.store, now)?; }
         self.week(save, now)?;
         if self.owed.is_some_and(|at| at <= now) { self.reward(save, now)?; }
+        self.publish_news(save, now)?;
         self.office.measure(&mut self.home.parts(save).0, now)
     }
 
@@ -242,11 +247,12 @@ impl Realms {
         self.home.intact(save, &Shared::ALL).is_ok() && self.open.iter().all(|r| r.party.intact(&r.store, &Shared::ALL).is_ok())
     }
 
-    // The settings of a member can silence some of them as soon as the game has them.
+    // Use the notice settings of the active character in this realm.
     fn notices(&self, actor: u32, now: u64) -> Vec<Notice> {
         let party = self.playing(actor);
+        let player = &party.standings[actor as usize - 1];
         notices::all(&party.group, &party.bosses.state.fights, &party.arena.state, &self.office.state,
-            &party.standings[actor as usize - 1].hero, [true; 7], actor, now)
+            &player.hero, player.notices, actor, now)
     }
 
     fn seen(&self, actor: u32) -> u64 { self.office.state.seats[actor as usize - 1].seen }
@@ -281,6 +287,18 @@ impl Realms {
     /// A page or an action of the character that this member plays.
     pub fn member(&mut self, save: &Store, actor: u32, path: &str, fields: Option<&str>, time: u64, now: u64, hints: &mut u32) -> Outcome<String> {
         self.jobs(save, time)?;
+        let result = self.dispatch(save, actor, path, fields, time, now, hints);
+        self.playing_mut(save, actor, ZONE)?.0.chat.part(actor, path);
+        if result.is_ok() { self.publish_news(save, time)?; }
+        result
+    }
+
+    fn dispatch(&mut self, save: &Store, actor: u32, path: &str, fields: Option<&str>, time: u64, now: u64, hints: &mut u32) -> Outcome<String> {
+        if let Some((kind, watch)) = chat_page::route(path) {
+            if fields.is_some() { return Err("NOT_FOUND"); }
+            self.decided(save)?;
+            return self.channel(save, actor, kind, if watch { None } else { Some(Draft::default()) }, time, now);
+        }
         if path == "/reports" || path == "/play/report-send" { return self.report(save, actor, path, fields, time); }
         if path == "/notices" || path == "/play/notices-read" { return self.news(save, actor, fields, path != "/notices", time); }
         let below = |base: &str| path.strip_prefix(base).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
@@ -505,7 +523,112 @@ impl Realms {
         next.crowned = given;
         self.seasons.publish(save, &self.home.group, &mut self.home.shared, next, now)?;
         self.owed = Some(now);
+        if given != 0 { self.home.chat.hear(vec![News::Notice(WORLD, 0, chatwords::crowned(given))]); }
         Ok(())
+    }
+}
+
+impl Party {
+    fn scopes(&self, actor: u32) -> [u32; 4] {
+        [0, scope(self.standings[actor as usize - 1].zone), self.guilds.present.hall.seat(actor).guild, 0]
+    }
+
+    fn announce(&mut self, store: &Store, now: u64) -> Outcome<()> {
+        self.chat.prune(store, &self.group, &mut self.shared, &self.guilds.present.hall, now)?;
+        self.chat.tell(store, &self.group, &mut self.shared, now)
+    }
+}
+
+impl Realms {
+    // World and Casino belong to the whole group. Only Zone and Guild
+    // follow the active character into a season.
+    fn playing_mut<'a>(&'a mut self, save: &'a Store, actor: u32, kind: u32) -> Outcome<(&'a mut Party, &'a Store)> {
+        let number = self.seasons.book.playing(actor);
+        if number == 0 || matches!(kind, WORLD | CASINO) { return Ok((&mut self.home, save)); }
+        let realm = self.open.iter_mut().find(|r| r.number == number).ok_or("INVALID_STATE")?;
+        Ok((&mut realm.party, &realm.store))
+    }
+
+    fn publish_news(&mut self, save: &Store, now: u64) -> Outcome<()> {
+        for realm in &mut self.open {
+            realm.party.chat.forward(&mut self.home.chat);
+            realm.party.announce(&realm.store, now)?;
+        }
+        self.home.announce(save, now)
+    }
+
+    pub fn enter_chat(&mut self, actor: u32) {
+        self.home.chat.enter(actor);
+        for realm in &mut self.open { realm.party.chat.enter(actor); }
+    }
+
+    pub fn unread_chat(&self, actor: u32) -> [u32; 4] {
+        let party = self.playing(actor);
+        let own = party.scopes(actor);
+        let mut counts = [0; 4];
+        for kind in [WORLD, ZONE, GUILD, CASINO] {
+            let i = kind as usize;
+            if chat::access(kind, own[i], own[1], own[2]) {
+                let chat = if matches!(kind, WORLD | CASINO) { &self.home.chat } else { &party.chat };
+                counts[i] = chat.unread(actor, kind, own[i]);
+            }
+        }
+        counts
+    }
+
+    fn channel(&mut self, save: &Store, actor: u32, kind: u32, draft: Option<Draft>, time: u64, now: u64) -> Outcome<String> {
+        let party = self.playing(actor);
+        let own = party.scopes(actor);
+        let allowed = |k: u32| chat::access(k, own[k as usize], own[1], own[2]);
+        if !allowed(kind) { return Err("CHANNEL_CLOSED"); }
+        let online = self.desk.sessions.online(now);
+        let active = self.seasons.book.playing(actor);
+        let zone = party.standings[actor as usize - 1].zone;
+        let mut players = Vec::new();
+        let mut zones = Vec::new();
+        for (i, player) in party.standings.iter().enumerate() {
+            let id = i as u32 + 1;
+            zones.push(if self.seasons.book.playing(id) == active { scope(player.zone) } else { 0 });
+            let view = if matches!(kind, WORLD | CASINO) { self.playing(id) } else { party };
+            players.push((view.group.name(id)?.to_string(), view.standings[i].title));
+        }
+        let unread = self.unread_chat(actor);
+        let tabs: Vec<Tab> = (0..4).filter(|&k| allowed(k)).map(|k| Tab {
+            kind:k, name:if k == ZONE { atlas::name(zone) } else { chat_page::NAMES[k as usize] },
+            present:chat::crowd(&online, &zones, k, own[k as usize]), unread:unread[k as usize],
+        }).collect();
+        let (party, store) = self.playing_mut(save, actor, kind)?;
+        party.shared.intact(store, Shared::Chat)?;
+        if kind == GUILD { party.shared.intact(store, Shared::Guilds)?; }
+        if matches!(kind, ZONE | GUILD) { party.character(store, actor, time)?; }
+        let page = party.chat.page(&players, actor, kind, own[kind as usize], &tabs, draft, time);
+        Ok(characters::scoped(page, Some(self.name(actor)?)))
+    }
+
+    pub fn talk(&mut self, save: &Store, actor: u32, body: &str, time: u64, now: u64) -> Outcome<(u16, String)> {
+        self.jobs(save, time)?;
+        let talk = Talk::read(characters::submitted(Some(self.name(actor)?), body)?)?;
+        let slot = actor as usize - 1;
+        self.decided(save)?;
+        let own = self.playing(actor).scopes(actor);
+        let guild = own[2];
+        let (party, store) = self.playing_mut(save, actor, talk.channel)?;
+        let refused = if talk.look {
+            (!chat::access(talk.channel, talk.scope, own[1], guild)).then_some("CHANNEL_CLOSED")
+        } else {
+            party.chat.say(store, &party.group, &mut party.shared, actor, &party.admitted[slot],
+                party.standings[slot].zone, guild, &talk, time).err()
+        };
+        if let Some(code) = refused.filter(|code| crate::party::fatal(code)) { return Err(code); }
+        let text = if talk.look || refused.is_some() { talk.text.as_str() } else { "" };
+        let kind = match talk.channel {
+            ZONE | CASINO => talk.channel,
+            GUILD if guild != 0 => GUILD,
+            _ => WORLD,
+        };
+        let html = self.channel(save, actor, kind, Some(Draft { text, refused }), time, now)?;
+        self.playing_mut(save, actor, ZONE)?.0.chat.part(actor, "/chat");
+        Ok((refused.map_or(200, Server::status), html))
     }
 }
 
@@ -783,6 +906,89 @@ mod tests {
 
     fn best(category: u32, last: u32) -> Tier { Tier { category, first:1, last, title:"Best".to_string(), achievements:vec![10] } }
 
+    impl Folder {
+        fn message(&mut self, actor: u32, rev: u32, kind: u32, scope: u32, text: &str, now: u64) -> (u16, String) {
+            let body = format!("player={}&rev={}&channel={}&scope={}&text={}&look=0",
+                self.realms().name(actor).unwrap(), rev, kind, scope, text);
+            self.host(|r, save| r.talk(save, actor, &body, now, now)).unwrap()
+        }
+    }
+
+    #[test]
+    fn chat_uses_the_active_zone_and_shares_only_the_public_channels() {
+        let mut f = Folder::new("chat-realms");
+        let initial = f.disk();
+        let watch = f.see(1, "/chat/zone/watch", BORN);
+        assert!(watch.contains(r#"http-equiv="refresh" content="5""#));
+        assert!(!watch.contains("chat-send") && f.disk() == initial);
+        assert_eq!(f.host(|r, s| r.member(s, 1, "/chat/guild", None, BORN, BORN, &mut 0)).err(), Some("CHANNEL_CLOSED"));
+        let zone = f.realms().home.scopes(1)[1];
+        assert_eq!(f.message(1, 0, ZONE, zone, "permanent", BORN).0, 200);
+        assert_eq!(f.realms().unread_chat(2), [0, 1, 0, 0]);
+        let old = f.disk();
+        assert_eq!(f.message(1, 0, ZONE, zone, "permanent", BORN).0, 200);
+        assert_eq!(f.message(1, 0, ZONE, zone, "different", BORN).0, 409);
+        assert_eq!(f.message(1, 1, GUILD, 1, "different", BORN).0, 403);
+        assert!(f.disk() == old);
+        let season = f.season("Winter", BORN);
+        assert_eq!(f.join(1, season, "Moss", BORN), Ok(None));
+        assert!(!f.see(1, "/chat/zone", BORN).contains(">permanent<"));
+        assert_eq!(f.message(1, 0, ZONE, zone, "winter-only", BORN).0, 200);
+        assert!(!f.see(2, "/chat/zone", BORN).contains("winter-only"));
+        assert_eq!(f.message(1, 1, WORLD, 0, "both-realms", BORN).0, 200);
+        assert_eq!(f.message(2, 0, CASINO, 0, "shared-wheel", BORN).0, 200);
+        assert_eq!(f.realms().unread_chat(2)[0], 1);
+        let page = f.see(2, "/chat", BORN);
+        assert!(page.contains("both-realms") && page.contains("Moss") && !page.contains("winter-only"));
+        assert_eq!(f.realms().unread_chat(2)[0], 0);
+        f.open(BORN + 1).unwrap();
+        assert!(f.see(1, "/chat/casino", BORN + 1).contains("shared-wheel"));
+        assert!(f.see(1, "/chat/zone", BORN + 1).contains("winter-only"));
+        assert_eq!(f.message(1, 2, WORLD, 0, "soon", BORN + 2000).0, 429);
+        assert_eq!(f.message(1, 2, WORLD, 0, "later", BORN + 2001).0, 200);
+        assert_eq!(f.switch(1, season, 0, BORN + 2001), Ok(None));
+        let page = f.see(1, "/chat/zone", BORN + 2001);
+        assert!(page.contains(">permanent<") && !page.contains("winter-only"));
+    }
+
+    #[test]
+    fn chat_settings_follow_the_active_character_on_the_notice_page() {
+        let mut f = Folder::new("chat-notices");
+        let winter = f.season("Winter", BORN);
+        f.join(1, winter, "Moss", BORN).unwrap();
+        let at = BORN + 24 * HOUR;
+        let capped = |f: &mut Folder, actor| f.see(actor, "/notices", at).contains("Turns capped");
+        assert!(capped(&mut f, 1));
+        let fields = crate::settings::OFFERED.map(|(id, name)| {
+            let value = if name == "bank" { 0 } else { accounts::initial(id) };
+            format!("{}={}", name, value)
+        }).join("&");
+        f.play(1, "/play/settings", &fields, at).unwrap();
+        assert!(!capped(&mut f, 1) && capped(&mut f, 2));
+        f.open(at).unwrap();
+        assert!(!capped(&mut f, 1));
+        f.switch(1, winter, 0, at).unwrap();
+        assert!(capped(&mut f, 1));
+    }
+
+
+    #[test]
+    fn chat_pins_and_drafts_are_escaped_and_never_saved() {
+        let mut f = Folder::new("chat-pins");
+        let before = f.disk();
+        f.host(|r, _| r.home.chat.pin(WORLD, 0, "<tag>", "Host")).unwrap();
+        let page = f.see(2, "/chat", BORN);
+        assert!(page.contains("&lt;tag&gt;") && !page.contains("<tag>") && !page.contains("http-equiv"));
+        assert!(!f.see(2, "/chat/casino", BORN).contains("&lt;tag&gt;"));
+        let draft = "player=Alder&rev=0&channel=0&scope=0&text=%22%3Ctag%3E&look=1";
+        let (code, html) = f.host(|r, s| r.talk(s, 1, draft, BORN, BORN)).unwrap();
+        assert_eq!(code, 200);
+        assert!(html.contains("&quot;&lt;tag&gt;") && !html.contains("<tag>"));
+        assert!(before == f.disk());
+        f.open(BORN).unwrap();
+        assert!(!f.see(2, "/chat", BORN).contains("Pinned message"));
+    }
+
     #[test]
     fn a_season_from_its_plan_to_the_archive() {
         let mut f = Folder::new("life");
@@ -866,6 +1072,7 @@ mod tests {
         for (new, old) in f.files().iter().zip(&paid) { assert!(new.0 == "seasons.save" || new == old); }
         let hall = f.see(3, "/hall-of-fame", end + 1);
         assert!(hall.contains("Winter") && hall.contains(r#"data-place="1""#) && hall.contains("Moss") && hall.contains("Legend"));
+        assert!(!f.see(3, "/chat/zone", end + 1).contains("earned the achievement"));
         let open = f.host(|r, s| r.public(s, "/hall-of-fame/1", end + 1)).unwrap();
         assert!(open.contains("Moss") && open.contains(r#"href="/rankings/hall-of-fame/1" aria-current="page""#));
 
@@ -957,6 +1164,16 @@ mod tests {
         assert_eq!((f.game(0, 2).seasons.crowns, f.realms().seasons.book.seasons[0].tally.groups(1)), (first, [0; 7]));
         let book = f.game(0, 2).badges.unwrap().book;
         assert_eq!((book.at[137], book.at[138], book.at[146], book.at[147]), (monday, 0, monday, monday));
+        // Both realms hear the same award. Of several achievements at
+        // once only the first reaches the winner's zone and its quest board.
+        let weekly = "Weekly crowns awarded! 8 crowns earned this week.";
+        let deed = "Briar earned the achievement Dedicated Student.";
+        for actor in [1, 2] { assert_eq!(f.see(actor, "/chat/world", monday).matches(weekly).count(), 1); }
+        let stream = f.see(2, "/chat/zone", monday);
+        assert!(stream.contains(deed) && stream.matches("Briar earned the achievement").count() == 1);
+        assert!(!f.see(1, "/chat/zone", monday).contains(deed));
+        let board = f.see(2, "/quests", monday);
+        assert!(board.contains("earned Dedicated Student? Good. I will update the ledger."));
         // In the second week the season takes part. An absent gain wins nothing.
         f.smelt(1, monday + HOUR);
         // Refining, and the same three boards of progress.
@@ -964,6 +1181,8 @@ mod tests {
         let done = f.files();
         f.open(monday + HOUR).unwrap();
         assert!(f.files() == done);
+        assert_eq!(f.see(1, "/chat/world", monday + HOUR).matches(weekly).count(), 1);
+        assert_eq!(f.see(2, "/chat/zone", monday + HOUR).matches(deed).count(), 1);
         f.see(1, "/", monday + WEEK);
         assert_eq!((f.game(1, 1).seasons.crowns, f.game(0, 2).seasons.crowns), (refined, first));
         assert_eq!(f.realms().playing(1).guilds.present.hall.seat(1).guild, 1);

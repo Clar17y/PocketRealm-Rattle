@@ -5,7 +5,7 @@
 //! Stores opaque snapshots (`1..=65536` bytes) in `realm.save` and independent
 //! character files. A party member's file may be two KiB longer. Parties may
 //! also have larger snapshots in
-//! `mail.save`, `encounters.save`, `events.save`, `arena.save`, `guilds.save`,
+//! `mail.save`, `encounters.save`, `events.save`, `chat.save`, `arena.save`, `guilds.save`,
 //! `expeditions.save`, `seasons.save` and `operations.save`, and small ones in `casino.save` and `accounts.save`. Each
 //! season has the files of a party of its own in a folder inside, see
 //! [`Store::season`].
@@ -47,6 +47,9 @@ pub const MAX_CASINO_LEN: usize = 1_024;
 pub const MAX_ACCOUNT_LEN: usize = 8_192;
 // One earlier campaign with the names of 64 members and the land's events.
 pub const MAX_EVENTS_LEN: usize = 70_000;
+// 11,750 messages × (600 text bytes + 21 bytes of facts), 64 members × 72
+// bytes, and room for the roster and header.
+pub const MAX_CHAT_LEN: usize = 8_388_608;
 // 8,000,000 bytes of fights, then scouting notices, the last attack of each
 // pair and two earlier campaigns.
 pub const MAX_ARENA_LEN: usize = 8_388_608;
@@ -62,11 +65,11 @@ pub const MAX_OPERATIONS_LEN: usize = 4_194_304;
 /// The optional files that all members of a private group share. A new kind
 /// needs a variant, its name and limit, and a place in `ALL`.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Shared { Mail, Encounters, Casino, Accounts, Events, Arena, Guilds, Expeditions, Seasons, Operations }
+pub enum Shared { Mail, Encounters, Casino, Accounts, Events, Arena, Guilds, Expeditions, Seasons, Operations, Chat }
 
 impl Shared {
-    pub const ALL: [Shared; 10] = [Shared::Mail, Shared::Encounters, Shared::Casino, Shared::Accounts, Shared::Events,
-        Shared::Arena, Shared::Guilds, Shared::Expeditions, Shared::Seasons, Shared::Operations];
+    pub const ALL: [Shared; 11] = [Shared::Mail, Shared::Encounters, Shared::Casino, Shared::Accounts, Shared::Events,
+        Shared::Arena, Shared::Guilds, Shared::Expeditions, Shared::Seasons, Shared::Operations, Shared::Chat];
 
     /// Its name and the most bytes it can hold.
     pub fn file(self) -> (&'static str, usize) {
@@ -76,6 +79,7 @@ impl Shared {
             Shared::Casino => ("casino.save", MAX_CASINO_LEN),
             Shared::Accounts => ("accounts.save", MAX_ACCOUNT_LEN),
             Shared::Events => ("events.save", MAX_EVENTS_LEN),
+            Shared::Chat => ("chat.save", MAX_CHAT_LEN),
             Shared::Arena => ("arena.save", MAX_ARENA_LEN),
             Shared::Guilds => ("guilds.save", MAX_GUILD_LEN),
             Shared::Expeditions => ("expeditions.save", MAX_EXPEDITION_LEN),
@@ -648,7 +652,7 @@ fn create_temp_file(dir_path: &Path, seq: &mut u64) -> Result<(PathBuf, File), &
 #[cfg(test)]
 mod tests {
     use super::{
-        MAX_ACCOUNT_LEN, MAX_CASINO_LEN, MAX_ENCOUNTER_LEN, MAX_EVENTS_LEN, MAX_MAIL_LEN, MAX_MEMBER_LEN, MAX_PAYLOAD_LEN,
+        MAX_ACCOUNT_LEN, MAX_CASINO_LEN, MAX_CHAT_LEN, MAX_ENCOUNTER_LEN, MAX_EVENTS_LEN, MAX_MAIL_LEN, MAX_MEMBER_LEN, MAX_PAYLOAD_LEN,
         MAX_SEASONS_LEN, MAX_OPERATIONS_LEN, Shared, Store,
         snapshots_match, temporary, valid_name, validate_file_len, validate_payload,
     };
@@ -677,10 +681,11 @@ mod tests {
         assert_eq!(MAX_MAIL_LEN, 34_000_000);
         assert_eq!(MAX_ENCOUNTER_LEN, 16_777_216);
         assert_eq!(MAX_EVENTS_LEN, 70_000);
+        assert_eq!(MAX_CHAT_LEN, 8_388_608);
         assert_eq!(MAX_OPERATIONS_LEN, 4_194_304);
         assert_eq!(MAX_SEASONS_LEN, 8_000_000);
         let buf = vec![0xABu8; MAX_MAIL_LEN + 1];
-        for limit in [MAX_PAYLOAD_LEN, MAX_MEMBER_LEN, MAX_MAIL_LEN, MAX_ENCOUNTER_LEN, MAX_CASINO_LEN, MAX_EVENTS_LEN, MAX_SEASONS_LEN, MAX_OPERATIONS_LEN] {
+        for limit in [MAX_PAYLOAD_LEN, MAX_MEMBER_LEN, MAX_MAIL_LEN, MAX_ENCOUNTER_LEN, MAX_CASINO_LEN, MAX_EVENTS_LEN, MAX_SEASONS_LEN, MAX_OPERATIONS_LEN, MAX_CHAT_LEN] {
             assert!(validate_payload(&[], limit).is_err());
             assert!(validate_payload(&[1], limit).is_ok());
             assert!(validate_payload(&buf[..limit], limit).is_ok());
@@ -690,7 +695,7 @@ mod tests {
 
     #[test]
     fn file_len_bounds() {
-        for limit in [MAX_PAYLOAD_LEN, MAX_MEMBER_LEN, MAX_MAIL_LEN, MAX_ENCOUNTER_LEN, MAX_CASINO_LEN, MAX_EVENTS_LEN, MAX_SEASONS_LEN, MAX_OPERATIONS_LEN] {
+        for limit in [MAX_PAYLOAD_LEN, MAX_MEMBER_LEN, MAX_MAIL_LEN, MAX_ENCOUNTER_LEN, MAX_CASINO_LEN, MAX_EVENTS_LEN, MAX_SEASONS_LEN, MAX_OPERATIONS_LEN, MAX_CHAT_LEN] {
             assert!(validate_file_len(0, limit).is_err());
             assert_eq!(validate_file_len(1, limit), Ok(1));
             assert_eq!(validate_file_len(limit as u64, limit), Ok(limit));
@@ -1003,30 +1008,32 @@ mod tests {
     }
 
     #[test]
-    fn accounts_are_one_private_file_bound_to_the_group() {
-        let dir = encounter_dir("accounts");
-        let party = Store::open_party(&dir).unwrap();
-        assert_eq!(party.commit(None, b"g"), Ok(true));
-        assert_eq!(party.read_shared(Shared::Accounts), Ok(None));
-        let save = |old: Option<&[u8]>, next: &[u8], group: &[u8]| {
-            party.commit_shared(Shared::Accounts, old, next, group, &[], &[])
-        };
-        assert_eq!(save(None, b"1", b"other"), Ok(false));
-        assert_eq!(save(Some(b"1"), b"2", b"g"), Ok(false));
-        assert_eq!(party.read_shared(Shared::Accounts), Ok(None));
-        assert_eq!(save(None, b"1", b"g"), Ok(true));
-        assert_eq!(save(None, b"2", b"g"), Ok(false));
-        assert_eq!(save(Some(b"1"), &[7; MAX_ACCOUNT_LEN], b"g"), Ok(true));
-        assert!(save(Some(&[7; MAX_ACCOUNT_LEN]), &[7; MAX_ACCOUNT_LEN + 1], b"g").is_err());
-        assert_eq!(party.read_shared(Shared::Accounts), Ok(Some(vec![7; MAX_ACCOUNT_LEN])));
-        assert_eq!(party.read_shared(Shared::Mail), Ok(None));
-        let path = format!("{}/accounts.save", dir);
-        assert_eq!(fs::metadata(&path).unwrap().mode() & 0o077, 0);
-        drop(party);
-        for name in ["realm.save", "accounts.save"] {
-            fs::remove_file(format!("{}/{}", dir, name)).unwrap();
+    fn accounts_and_chat_are_private_files_bound_to_the_group() {
+        for (kind, name, limit) in [(Shared::Accounts, "accounts.save", MAX_ACCOUNT_LEN), (Shared::Chat, "chat.save", MAX_CHAT_LEN)] {
+            let dir = encounter_dir(name);
+            let party = Store::open_party(&dir).unwrap();
+            assert_eq!(party.commit(None, b"g"), Ok(true));
+            assert_eq!(party.read_shared(kind), Ok(None));
+            let save = |old: Option<&[u8]>, next: &[u8], group: &[u8]| party.commit_shared(kind, old, next, group, &[], &[]);
+            assert_eq!(save(None, b"1", b"other"), Ok(false));
+            assert_eq!(save(Some(b"1"), b"2", b"g"), Ok(false));
+            assert_eq!(party.read_shared(kind), Ok(None));
+            assert_eq!(save(None, b"1", b"g"), Ok(true));
+            assert_eq!(save(None, b"2", b"g"), Ok(false));
+            let full = vec![7; limit];
+            assert_eq!(save(Some(b"1"), &full, b"g"), Ok(true));
+            assert!(save(Some(&full), &vec![7; limit + 1], b"g").is_err());
+            assert!(party.read_shared(kind) == Ok(Some(full)));
+            assert_eq!(party.read_shared(Shared::Mail), Ok(None));
+            let path = format!("{}/{}", dir, name);
+            assert_eq!(fs::metadata(&path).unwrap().mode() & 0o077, 0);
+            drop(party);
+            // A game for one player never opens a group's folder.
+            assert!(Store::open(&dir).is_err());
+            fs::remove_file(&path).unwrap();
+            fs::remove_file(format!("{}/realm.save", dir)).unwrap();
+            fs::remove_dir(&dir).unwrap();
         }
-        fs::remove_dir(&dir).unwrap();
     }
 
     #[test]

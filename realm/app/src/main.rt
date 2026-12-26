@@ -42,6 +42,10 @@ mod event_page;
 mod estimates;
 mod finds_page;
 mod calendar;
+mod chat_news;
+mod chat_page;
+mod chat_store;
+mod chatroom;
 mod friend_page;
 mod guild;
 mod guild_log;
@@ -77,6 +81,7 @@ mod guide_page;
 mod guide_store;
 mod news;
 mod study;
+mod townsfolk;
 mod trades;
 mod vex_page;
 mod terminal;
@@ -134,6 +139,7 @@ use copies::Copies;
 use localhttp::{Client, Clients, PartyRequest, reply, reply_hints};
 use localsave::Store;
 use state::{Action, Game, Outcome};
+use townsfolk::{Cue, Solo};
 use std::env;
 use std::fs;
 use std::io::{self, Write};
@@ -156,6 +162,8 @@ struct Server {
     clock: Option<u64>,
     // The casino rounds of solo characters. A party keeps its own.
     watch: Watch,
+    // What the townspeople know of solo characters, for the same reason.
+    folk: Solo,
     health: health::Health,
     recent: activity::Recent,
 }
@@ -172,6 +180,10 @@ struct Plan {
     scouted: Option<(u32, u32)>,
     // The casino round that this bet opens. A party shares it.
     opened: Option<Table>,
+    // What others in this zone may hear of, see chat_news::feat.
+    feat: Option<(u32, chat::Deed)>,
+    target: String,
+    cue: Option<Cue>,
 }
 
 impl Plan {
@@ -272,6 +284,8 @@ impl Server {
             Game::decode(&bytes, time).map_err(|_| "INVALID_STATE")?;
         }
         let message = page::activity(&next, &receipt, time)?;
+        let cue = Cue::of(&receipt);
+        let feat = chat_news::feat(game, &next, &receipt);
         let mut opened = None;
         let view = if target == "/casino" {
             if next.casino.round > hall.table.number { opened = Some(hall.table.next(next.casino.word, time)?); }
@@ -280,7 +294,7 @@ impl Server {
         } else { page::render(&next, target, time, Some(receipt))? };
         // Only a page that was opened shows hints, the answer to a form does not.
         let page = Self::finish(honors::notify(game, &next, quest_page::notify(game, &next, view)), &next, target, time, u32::MAX);
-        Ok(Plan { next, bytes, page, unchanged, scouted, opened, message })
+        Ok(Plan { next, bytes, page, unchanged, scouted, opened, message, feat, cue, target:target.to_string() })
     }
 
     /// Adds the guide, and the hints that this browser has not confirmed.
@@ -295,21 +309,22 @@ impl Server {
     }
 
     fn play(game: &mut Game, save: &Store, prior: Option<(&str, &[u8])>,
-        path: &str, form: Option<&str>, time: u64, watch: &mut Watch, recent: &mut activity::Recent, hints: &mut u32) -> Outcome<String> {
-        let seen = watch.look(prior.map_or("", |p| p.0), game.casino.begun, time);
-        let key = prior.map_or("", |p| p.0);
+        path: &str, form: Option<&str>, time: u64, watch: &mut Watch, folk: &mut Solo, recent: &mut activity::Recent, hints: &mut u32) -> Outcome<String> {
+        let name = prior.map_or("", |p| p.0);
+        let seen = watch.look(name, game.casino.begun, time);
         let Some(fields) = form else {
-            let html = Self::read(game, path, time, seen, *hints)?;
-            return Ok(recent.show(key, path, html));
+            let html = recent.show(name, path, Self::read(game, path, time, seen, *hints)?);
+            return Ok(folk.speak(name, game, path, None, time, html));
         };
         guide_page::begin(game, hints);
         if game.origin.is_some() != prior.is_some() { return Err("INVALID_STATE"); }
         let mut plan = Self::plan(game, path, fields, time, &Hall::alone(game, seen), None)?;
         let message = std::mem::take(&mut plan.message);
-        let before = game.version;
+        let (version, before, feat, cue, target) = (game.version, honors::unlocked(game), plan.feat, plan.cue, plan.target.clone());
         let html = plan.keep(game, save, prior)?;
-        if game.version != before { recent.add(key, time, message); }
-        Ok(html)
+        folk.witness(name, &before, game, feat, time);
+        if game.version != version { recent.add(name, time, message); }
+        Ok(folk.speak(name, game, &target, cue, time, html))
     }
 
     fn read(saved: &Game, path: &str, time: u64, seen: u64, hints: u32) -> Outcome<String> {
@@ -330,8 +345,9 @@ impl Server {
     fn status(code: &str) -> u16 {
         match code {
             "NOT_FOUND" | "NOT_A_PAGE" | "NODE_NOT_FOUND" | "SHOP_ITEM_NOT_FOUND" | "ZONE_NOT_FOUND" | "MOB_NOT_FOUND" => 404,
-            "INVALID_TRACKING_FAMILY" | "INVALID_PROSPECTING_RESOURCE" => 400,
-            "SIGN_IN_REQUIRED" | "HOST_REQUIRED" | "FORBIDDEN" => 403,
+            "INVALID_TRACKING_FAMILY" | "INVALID_PROSPECTING_RESOURCE" | "EMPTY_MESSAGE" | "MESSAGE_TOO_LONG" => 400,
+            "SIGN_IN_REQUIRED" | "HOST_REQUIRED" | "FORBIDDEN" | "CHANNEL_CLOSED" | "NOT_IN_CHANNEL" => 403,
+            "RATE_LIMITED" => 429,
             "GAME_PAUSED" => 423,
             "PLAYED_SINCE" | "NOTHING_TO_TAKE_BACK" | "NOTHING_TO_CHANGE" | "SIGNED_UP" | "SLOT_CONFLICT" | "EVENT_PAUSE" => 409,
             "SELF_MAIL" | "NOT_FRIENDS" | "INSUFFICIENT_GOLD" | "INVALID_LETTER" => 400,
@@ -461,9 +477,9 @@ impl Server {
             match guide_page::confirm(name, path, form, &mut hints) {
                 Ok((path, form)) => if let Some(player) = name {
                     characters::open(&self.save, player, time).and_then(|(mut g, bytes)| {
-                        Self::play(&mut g, &self.save, Some((player, &bytes)), path, form, time, &mut self.watch, &mut self.recent, &mut hints)
+                        Self::play(&mut g, &self.save, Some((player, &bytes)), path, form, time, &mut self.watch, &mut self.folk, &mut self.recent, &mut hints)
                     })
-                } else { Self::play(game, &self.save, None, path, form, time, &mut self.watch, &mut self.recent, &mut hints) },
+                } else { Self::play(game, &self.save, None, path, form, time, &mut self.watch, &mut self.folk, &mut self.recent, &mut hints) },
                 Err(code) => Err(code),
             }
         } else {
@@ -518,7 +534,7 @@ fn run() -> Outcome<()> {
     } else { Mode::Solo(Game::open(&save, now, profile)?) };
     // A game that did not open may still need them for a repair.
     save.tidy();
-    let mut server = Server { mode, save, assets, clock:fixed, watch:Watch::default(), health:health::Health::default(), recent:activity::Recent::default() };
+    let mut server = Server { mode, save, assets, clock:fixed, watch:Watch::default(), folk:Solo::default(), health:health::Health::default(), recent:activity::Recent::default() };
     // Unlike println!, this gives a reason instead of a panic.
     let mut terminal = io::stdout();
     writeln!(terminal, "http://127.0.0.1:{}/", bound).and_then(|_| terminal.flush()).map_err(|_| "CANNOT_PRINT_ADDRESS")?;

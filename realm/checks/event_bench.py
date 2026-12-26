@@ -17,7 +17,7 @@ from artisan_restart import birth
 from boss_bench import timed
 from boss_restart import RESUME, clock, root, start
 from compare import ROOT, canonical, request
-from event_restart import (A, EVENTS, FINDER, HOUR, NAMES, campaigns, cards, events_file, finder, forecast, header,
+from event_restart import (A, CHAT, EVENTS, FINDER, HOUR, NAMES, announced, campaigns, cards, events_file, finder, forecast, header,
                            named, party)
 from friend_restart import NOW, require
 from journey_bench import checked_binary
@@ -66,6 +66,7 @@ def alone(app, game, now, samples):
 def together(app, game, now, samples):
     left, plan = plans(game, " ".join(NAMES), now)
     before, after = (campaigns() | {EVENTS: events_file(p["last"])} for p in (left, plan))
+    after.update(announced(plan, now, left["last"]))
     for _ in range(REPEATS):
         with root(before) as save:
             samples["start"].append(timed(start, app, save, now)[1])
@@ -96,7 +97,7 @@ def journeys(app):
     cases = dict(find=lucky, trip=lucky | {EVENTS: events_file(FULL)})
     results = {mode: trip(app, files)[0] for mode, files in cases.items()}
     require([(found, sorted(files)) for found, files in results.values()] ==
-            [(True, [EVENTS, FINDER]), (False, [FINDER])], "only one event")
+            [(True, [CHAT, EVENTS, FINDER]), (False, [FINDER])], "only one event and its notice")
     samples = {mode: [] for mode in cases}
     for _ in range(REPEATS):
         for mode, files in cases.items():

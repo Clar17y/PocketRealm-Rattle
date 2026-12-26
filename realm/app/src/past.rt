@@ -535,7 +535,7 @@ pub mod tests {
         g.past = Past::new();
         for n in 0..100 { g.past.add(defeat(at + n, mob)); }
         let later = at + 100 * HOUR;
-        let choose = |g: &Game| g.change(g.version, Action::Settings([200, 100, 0, 1, 2, 3]), later).unwrap().0;
+        let choose = |g: &Game| g.change(g.version, Action::Settings(crate::settings::choices([200, 100, 0, 1, 2, 3])), later).unwrap().0;
         let sites = |g: &Game, time: u64| g.world.as_ref().unwrap().sites.iter().filter(|s| s.at == time).count();
         // Sites that time has emptied make enough room. No fight is lost.
         let full = crowd(&g, 1000, 0, at, later);

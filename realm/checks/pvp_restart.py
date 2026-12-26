@@ -23,6 +23,8 @@ from traceback import extract_tb
 from unittest.mock import patch as replaced
 
 from boss_restart import RESUME, clock, root, start
+from boss_saves import scheduled
+from chat_records import CHAT, announcements
 import friend_restart as party
 from friend_restart import A, B, C, NAMES, NOW, canonical, expect, fixture, frame, require, world
 from build_restart import player, split_outer
@@ -76,8 +78,15 @@ def snapshot(save):
     return {path.name: entry for path, entry in party.saves(save).items() if path.name not in (BOSSES, EVENTS)}
 
 
-def files(save):
-    return {name: entry[2] for name, entry in snapshot(save).items()}
+def files(save, awards=(), *, resuming=False):
+    """Check chat separately from the Arena's decision and its interrupted copies."""
+    saved = {name: entry[2] for name, entry in snapshot(save).items()}
+    # On startup a pending decision finishes before jobs. In ordinary play
+    # the scheduler acts first, even at the same millisecond as a challenge.
+    rows = [*awards, *scheduled(save)] if resuming else [*scheduled(save), *awards]
+    rows.sort(key=lambda row: row[0])
+    require(saved.pop(CHAT, None) == announcements(rows).get(CHAT), "Arena and scheduled announcements")
+    return saved
 
 
 @contextmanager
@@ -237,13 +246,18 @@ def stops(before, after, record, order):
         yield state
 
 
-def recovered(app, before, after, record, order, at):
+def recovered(app, before, after, record, order, at, award=None):
     count = 0
     for state in stops(before, after, record, order):
         with root(state) as save:
             # An hour passes before the restart. The decision keeps its own time.
             with server(app, save, at + HOUR, RESUME):
-                require(files(save) == after, "finished decision")
+                # A new achievement is announced only if the defender's
+                # character still has to be written on this restart.
+                heard = []
+                if award and state[order[1]] == before[order[1]]:
+                    heard.append((at + HOUR, 1, award))
+                require(files(save, heard, resuming=True) == after, "finished decision")
             with guard(save), server(app, save, at + HOUR):
                 pass
         count += 1
@@ -468,6 +482,7 @@ def season(app, town):
     done, ends = [], Counter()
     table = [(0, 1000, 0, 0, 0, 0, 0, 1000)] * len(NAMES)
     attacks, goals = {}, {2: set(), 3: set()}
+    awards = []
     with root(town) as save:
         with server(app, save, NOW) as live:
             for name in (B, C):
@@ -483,8 +498,6 @@ def season(app, town):
                     price = 250 if at <= attacks.get((b, a), -WEEK) + WEEK else 500
                     rich = turns(mine.get())
                     page = mine.act("fight", b)
-                    after = files(save)
-                    require(changed(before, after) == {ARENA, MEMBERS[a-1], MEMBERS[b-1]}, "files of one fight")
                     require(f"Spent {price} turns" in page and rich - turns(mine.get()) == price, "price of a fight")
                     end = re.search(r"<h2>(Victory|Defeat|Draw)!</h2>", page)[1]
                     score = dict(Victory=1, Defeat=0, Draw=.5)[end]
@@ -492,6 +505,16 @@ def season(app, town):
                     mark = len(done) + 1
                     for actor, rating, own in zip((a, b), ratings, (score, 1 - score)):
                         table[actor-1] = entered(table[actor-1], mark, rating, own)
+                    # Only a win against somebody else's attack unlocks a goal.
+                    award = None
+                    if score == 0 and b in goals:
+                        new = {goal for goal, reached in ((1, table[b-1][2] >= 1), (5, table[b-1][6] >= 5)) if reached} - goals[b]
+                        if new:
+                            award = (3, b, 8 if 1 in new else 11, 0)
+                            awards.append((at, 1, award))
+                            goals[b].update(new)
+                    after = files(save, awards)
+                    require(changed(before, after) == {ARENA, MEMBERS[a-1], MEMBERS[b-1]}, "files of one fight")
                     require(standings(after[ARENA]) == table, "ratings and records")
                     fought(before, after, a, b, table)
                     left = int(re.search(r"You have (\d+) HP left", page)[1])
@@ -503,13 +526,10 @@ def season(app, town):
                     require(not limp or left == 1, "health after a narrow escape")
                     other = dict(Victory="Defeat!", Defeat="Victory!", Draw="Draw!")[end]
                     require(f"<h2>{other}</h2>" in theirs.get(f"/arena/fight/{mark}"), "the other side")
-                    # Only a win against somebody else's attack unlocks a goal.
-                    if score == 0 and b in goals:
-                        goals[b] |= {goal for goal, reached in ((1, table[b-1][2] >= 1), (5, table[b-1][6] >= 5)) if reached}
                     require(all(earned(seats[i-1]) == len(have) for i, have in goals.items()), "goals")
                     ends[end] += 1
                     ends["clean"] += clean
-                    done.append((before, after, pending(before, 0, a, b, at), (MEMBERS[a-1], MEMBERS[b-1]), at))
+                    done.append((before, after, pending(before, 0, a, b, at), (MEMBERS[a-1], MEMBERS[b-1]), at, award))
                     attacks[a, b] = at
                     before = after
                 with guard(save):

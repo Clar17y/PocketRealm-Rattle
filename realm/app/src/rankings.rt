@@ -5,7 +5,7 @@ use crate::rank_page::{DAMAGE, KILLS, PROFIT, RATING, WAGERED};
 use crate::season_store::CATEGORIES;
 use crate::state::{Game, Outcome};
 use crate::guide_page::{self, Bar};
-use crate::study;
+use crate::{honors, study};
 use localsave::Store;
 
 /// The board of each crown category.
@@ -27,8 +27,11 @@ pub struct Summary {
     pub casino: Option<(u64, u64)>,
     pub title: &'static str,
     pub chips: crate::casino_log::Chips,
-    /// Where the character stands. Only the land's events ask for it.
+    /// Where the character stands. The land's events and the chat ask for it.
     pub zone: u32,
+    pub unlocked: honors::Unlocked,
+    /// The host's desk reads the seven notice switches in settings order.
+    pub notices: [bool; 7],
     pub guide: Option<Bar>,
     /// The weekly crowns that the character knows of, by group.
     pub crowns: [u32; 7],
@@ -51,6 +54,7 @@ impl Summary {
             .map(|d| d.honor).unwrap_or("");
         Self { level, scores, skills:study::experience(game), recorded:bestiary.is_some(), fought:game.bosses.joined != 0,
             casino:game.casino.standing(), title, chips:game.casino.chips(), zone:crate::world::zone(game),
+            unlocked:honors::unlocked(game), notices:game.settings.notices(),
             hero:game.hero, guide:guide_page::bar(game), crowns:game.seasons.crowns, merged:game.seasons.merged() }
     }
 

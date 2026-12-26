@@ -1,0 +1,215 @@
+//! What the game tells the chat: what players achieved, and notices of bosses
+//! and of the land's events. The rules of the chat decide what of it is kept.
+use crate::boss_store::Fight;
+use crate::event_page;
+use crate::state::{Game, Receipt};
+use crate::world;
+use chat::{Deed, WORLD, ZONE};
+use chatwords::cut;
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+use worldevents::{Event, NONE, World};
+
+/// Something for the channel of this kind and number.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum News {
+    Notice(u32, u32, String),
+    Deed(u32, u32, Deed),
+}
+
+/// The number of a zone's channel. Zero is none.
+pub fn scope(zone: u32) -> u32 { zone + 1 }
+
+/// What an activity in this channel is about, and the zone that its sentence
+/// names. None if the game has no such thing.
+pub fn subject(d: &Deed, scope: u32) -> Option<(&'static str, &'static str)> {
+    let name = match d.event {
+        chat::CRAFT => {
+            if artisan::recipe_for(d.subject)?.skill != d.craft { return None; }
+            wardrobe::piece(d.subject)?.name
+        }
+        chat::DISCOVERY if d.subject < atlas::ZONE_COUNT && !atlas::known(atlas::START_KNOWN, d.subject) => atlas::name(d.subject),
+        chat::ACHIEVEMENT => badges::definition(d.subject)?.title,
+        chat::BOSS => {
+            let channel = if d.place == 0 { scope } else { d.place };
+            let zone = channel.checked_sub(1)?;
+            let boss = places::boss(zone).filter(|&id| id == d.subject)?;
+            return Some((roster::mob(boss)?.name, atlas::name(zone)));
+        }
+        // Creatures drop only common things, so nobody finds a rare one.
+        _ => return None,
+    };
+    Some((name, ""))
+}
+
+/// What this action achieved, for the channel of the zone where it began. The
+/// player is still missing. Achievements are told apart from it.
+pub fn feat(before: &Game, after: &Game, receipt: &Receipt) -> Option<(u32, Deed)> {
+    let zone = |exits: u32| (0..atlas::ZONE_COUNT).find(|&id| atlas::known(exits, id));
+    let (event, subject, rarity, craft) = match receipt {
+        Receipt::Produced(id, ..) => {
+            // The first of the finest pieces of this batch.
+            let made = after.rack.items.get(before.rack.items.len()..)?;
+            let best = made.iter().rev().filter(|piece| chat::notable(piece.rarity)).max_by_key(|piece| piece.rarity)?;
+            (chat::CRAFT, best.kind, best.rarity, artisan::recipe(*id)?.skill)
+        }
+        Receipt::Explored => {
+            let exits = after.journey.as_ref()?.last.events.iter().find(|e| e.kind == 5)?.data[0];
+            (chat::DISCOVERY, zone(exits << 2)?, 0, 0)
+        }
+        Receipt::WorldJourney => {
+            let exits = after.world.as_ref()?.journey.as_ref()?.events.iter().find_map(|e| match *e {
+                world::Event::Exit(_, zones) => Some(zones),
+                _ => None,
+            })?;
+            (chat::DISCOVERY, zone(exits)?, 0, 0)
+        }
+        _ => return None,
+    };
+    Some((scope(world::zone(before)), Deed { event, actor:0, subject, rarity, craft, place:0 }))
+}
+
+// For the world, and for the zone where it is.
+fn both(zone: u32, texts: [String; 2]) -> Vec<News> {
+    let [far, near] = texts;
+    vec![News::Notice(WORLD, 0, cut(&far)), News::Notice(ZONE, scope(zone), cut(&near))]
+}
+
+// As JavaScript's Math.round gives it.
+fn percent(hp: u32, cap: u32) -> i64 {
+    FloatCast::cast(MaybeNan::new(hp as f64) / MaybeNan::new(cap as f64) * MaybeNan::new(100.0) + MaybeNan::new(0.5))
+}
+
+/// The latest change of a boss fight: it began, or its last round ended.
+pub fn fight(f: &Fight) -> Vec<News> {
+    let boss = roster::mob(f.mob).map_or("", |m| m.name);
+    let zone = atlas::name(f.zone);
+    let Some(p) = f.past.last() else {
+        return both(f.zone, if f.finder == 0 { chatwords::appeared(boss, zone) } else { chatwords::awakened(boss, zone) });
+    };
+    if p.alive == 0 { return both(f.zone, chatwords::wiped(boss, zone)); }
+    if !f.beaten() {
+        let text = chatwords::round(f.round, p.dealt as u64, boss, percent(p.hp, f.cap()));
+        return vec![News::Notice(ZONE, scope(f.zone), cut(&text))];
+    }
+    let deed = Deed { event:chat::BOSS, actor:f.killer().unwrap_or(0), subject:f.mob, rarity:0, craft:0, place:0 };
+    vec![News::Deed(WORLD, 0, Deed { place:scope(f.zone), ..deed }), News::Deed(ZONE, scope(f.zone), deed)]
+}
+
+// The events of one land that the other does not have.
+fn only(here: Option<World>, there: Option<World>) -> Vec<Event> {
+    let [here, there] = [here, there].map(|w| w.map_or([NONE; 4], |w| w.events));
+    here.into_iter().filter(|e| e.zone != NONE.zone && !there.contains(e)).collect()
+}
+
+/// The events that are over, if they ended later than `told`.
+pub fn ended(before: Option<World>, after: Option<World>, told: u64) -> Vec<News> {
+    let mut news = Vec::new();
+    for e in only(before, after) {
+        if e.start + worldevents::lifetime(e.template) <= told { continue; }
+        let (title, _) = event_page::spoken(&e);
+        if e.zone == 0 {
+            let [text, _] = chatwords::ended(&title, None);
+            news.push(News::Notice(WORLD, 0, cut(&text)));
+        } else { news.extend(both(e.zone, chatwords::ended(&title, Some(atlas::name(e.zone))))); }
+    }
+    news
+}
+
+/// The events that began by themselves.
+pub fn begun(before: Option<World>, after: Option<World>) -> Vec<News> {
+    let mut news = Vec::new();
+    for e in only(after, before) {
+        let (title, about) = event_page::spoken(&e);
+        if e.zone == 0 { news.push(News::Notice(WORLD, 0, cut(&chatwords::everywhere(&title, &about)))); }
+        else { news.extend(both(e.zone, chatwords::started(&title, &about, atlas::name(e.zone)))); }
+    }
+    news
+}
+
+/// The event that a journey has just found. Its own zone hears nothing.
+pub fn found(before: Option<World>, after: Option<World>) -> Vec<News> {
+    begun(before, after).into_iter().filter(|n| matches!(n, News::Notice(WORLD, ..))).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::boss_store::Past;
+    use crate::event_log::tests::land;
+
+    const NOW: u64 = 1_700_000_000_000;
+    const HOUR: u64 = 3_600_000;
+
+    fn texts(news: &[News]) -> Vec<(u32, u32, &str)> {
+        news.iter().map(|n| match n {
+            News::Notice(channel, scope, text) => (*channel, *scope, text.as_str()),
+            News::Deed(channel, scope, _) => (*channel, *scope, ""),
+        }).collect()
+    }
+
+    #[test]
+    fn a_boss_is_announced_with_the_words_of_its_state() {
+        let zone = (1..atlas::ZONE_COUNT).find(|&zone| places::boss(zone).is_some()).unwrap();
+        let mob = places::boss(zone).unwrap();
+        let (boss, place) = (roster::mob(mob).unwrap().name, atlas::name(zone));
+        let mut f = Fight::new(1, mob, zone, 0, NOW);
+        assert_eq!(texts(&fight(&f)), [(WORLD, 0, format!("A boss has appeared in {}: {}!", place, boss).as_str()),
+            (ZONE, zone + 1, format!("A boss has appeared: {}! Sign up for the raid!", boss).as_str())]);
+        f.finder = 2;
+        assert_eq!(texts(&fight(&f))[1].2, format!("{} has awakened! Rally adventurers to defeat it.", boss));
+        let cap = f.health(2);
+        f.round = 3;
+        f.past.push(Past { at:NOW, hp:cap / 2, dealt:77, taken:5, alive:2, dead:0, rows:Vec::new() });
+        assert_eq!(texts(&fight(&f)), [(ZONE, zone + 1,
+            format!("Boss round 3: 77 damage dealt to {} ({}% HP remaining)", boss, percent(cap / 2, cap)).as_str())]);
+        // Nobody stands any more, even if the boss has no health left.
+        (f.past[0].hp, f.past[0].alive, f.past[0].dead) = (0, 0, 2);
+        assert_eq!(texts(&fight(&f))[0].2, format!("The raid against {} in {} has been wiped!", boss, place));
+        (f.past[0].alive, f.past[0].dead) = (2, 0);
+        let fallen = Deed { event:chat::BOSS, actor:0, subject:mob, rarity:0, craft:0, place:0 };
+        assert_eq!(fight(&f), [News::Deed(WORLD, 0, Deed { place:zone + 1, ..fallen }), News::Deed(ZONE, zone + 1, fallen)]);
+        assert_eq!(subject(&fallen, zone + 1), Some((boss, place)));
+    }
+
+    #[test]
+    fn a_share_is_rounded_as_the_original_does() {
+        // In binary64 (29 / 200) * 100 is just below 14.5.
+        for (hp, cap, share) in [(1, 1, 100), (29, 200, 14), (1, 3, 33), (2, 3, 67), (1, 200, 1), (1, 201, 0), (0, 5, 0), (1_999, 2_000, 100)] {
+            assert_eq!(percent(hp, cap), share, "{} of {}", hp, cap);
+        }
+    }
+
+    #[test]
+    fn the_land_says_once_what_is_different() {
+        // The event in the Deep Forest started an hour before the world event.
+        let full = Some(land(&[(0, 0), (15, 0)], 2, NOW));
+        let first = begun(None, full);
+        let heard = texts(&first);
+        assert_eq!(heard.iter().map(|t| (t.0, t.1)).collect::<Vec<_>>(), [(WORLD, 0), (ZONE, 3), (WORLD, 0)]);
+        assert!(heard[0].2.starts_with("New event in Deep Forest: ") && heard[1].2.starts_with("New event: ") && heard[2].2.starts_with("World event: "));
+        assert!(begun(full, full).is_empty() && ended(full, full, 0).is_empty() && ended(None, full, 0).is_empty());
+        assert_eq!(texts(&found(None, Some(land(&[(0, 0)], 2, NOW)))), heard[..1]);
+        let quiet = Some(land(&[], 2, NOW));
+        let over = ended(full, quiet, 0);
+        let over = texts(&over);
+        assert_eq!(over.iter().map(|t| (t.0, t.1)).collect::<Vec<_>>(), [(WORLD, 0), (ZONE, 3), (WORLD, 0)]);
+        assert!(over[0].2.starts_with("Event ended: ") && over[0].2.ends_with(" in Deep Forest") && over[2].2.ends_with(" in the world"));
+        // The chat has changed since the shorter one ended, then since both did.
+        let ends = [NOW - HOUR + worldevents::lifetime(15), NOW - 2 * HOUR + worldevents::lifetime(0)];
+        assert_eq!([ends[0] - 1, ends[0], ends[1] - 1, ends[1]].map(|told| ended(full, quiet, told).len()), [3, 2, 2, 0]);
+    }
+
+    #[test]
+    fn every_notice_of_the_land_can_be_stored() {
+        for template in 0..worldevents::COUNT {
+            for target in 0..roster::FAMILY_COUNT.max(roster::ITEM_COUNT) {
+                let e = land(&[(template, target)], 10, NOW);
+                for n in begun(None, Some(e)).into_iter().chain(ended(Some(e), None, 0)) {
+                    let News::Notice(_, _, text) = n else { panic!() };
+                    assert!(chat::clean(&text) && !text.contains("{target}"));
+                }
+            }
+        }
+    }
+}

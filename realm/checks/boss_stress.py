@@ -21,6 +21,7 @@ from friend_restart import NOW, expect, guard, require
 from lifecycle import FORM
 from mail_restart import verify
 from boss_restart import GUARD, JOIN, RESUME, clock, place, playing, root, start
+from chat_records import CHAT, announcements
 from boss_saves import (BOSS_FILE, FIRST_WAIT, MINUTE, PEOPLE, Original, Party, deadline, decode, fought, hunter, main,
                         member_file, remembered)
 
@@ -132,8 +133,8 @@ def replay(game, taken, now):
     for actor in left:
         while left[actor]:
             take(actor)
-    p.steps.clear()
-    verify(game.save, p.files())
+    p.steps[:] = [step for step in p.steps if step.news]
+    game.check()
 
 
 def siege(app, source, rng):
@@ -163,7 +164,7 @@ def siege(app, source, rng):
             require(f["past"][-1]["alive"] == len(FIGHTERS), "nobody falls")
             steps.append(step)
             start(app, game.save, now)
-            verify(game.save, step.after)
+            game.check()
         # Some rounds change no member. Then only the file of the bosses is written, and nothing lies between two files.
         several = [step for step in steps if step.changed]
         for i in range(ROUNDS):
@@ -223,7 +224,9 @@ def stopped(app, step, aim):
                 if first:
                     aim.learn(save, step)
             again(app, save, step.at, 2)
-            verify(save, step.after)
+            # A kill can lose the optional announcement, never the round.
+            expected = announcements(step.news, step.record["names"]) if save.with_name(CHAT).exists() else {}
+            verify(save, step.after | expected)
 
 
 def cut(app, source, rng):
@@ -328,6 +331,14 @@ def crowded(app, source):
     return dict(competitors=len(codes), too_late=codes.count(409))
 
 
+def check_announced(game, end):
+    """The fight is written first. Give its notice the remainder of the same deadline."""
+    while not game.save.with_name(CHAT).exists():
+        require(time_ns() // 1_000_000 < end, "the round is announced")
+        sleep(.02)
+    game.check()
+
+
 def unattended(app, source):
     """On the real clock a round starts by itself, whoever is connected and however slowly they send."""
     def idle(client, wait):
@@ -358,7 +369,7 @@ def unattended(app, source):
             record = decode(raw)[0]
             require(due <= record["updated"] < due + LATE, "in time")
             require(game.party.round(record["updated"]) is not None, "due for the original")
-            verify(game.save, game.party.files())
+            check_announced(game, due + 2*LATE)
             rounds += record["fights"][-1]["round"]
     return dict(real_time_rounds=rounds)
 

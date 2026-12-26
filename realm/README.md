@@ -4,6 +4,8 @@
 
 [Migration progress by screen](PROGRESS.md) · [Hunt with a template](tactics/README.md) · [Combat templates](rotations/README.md) · [Talents](talents/README.md) · [New characters](arrival/README.md) · [First steps](tutorial/README.md) · [First-day results](arrival/results/REPORT.md) · [Combat styles](styles/README.md) · [Character](attributes/README.md) · [World map](atlas/README.md) · [Storage and claims](pack/README.md) · [Equipment](outfit/README.md) · [Salvage and combat history](salvage/README.md) · [Site battles](vault/README.md) · [Explore Forest Edge](trail/README.md) · [Hunting](wilds/README.md) · [Bestiary](bestiary/README.md) · [Workshop and potions](artisan/README.md) · [Forest Edge results](field/results/REPORT.md) · [First campaign results](results/REPORT.md) · [Game contract](CONTRACT.md) · [Server](app/src/main.rt) · [Saved state](app/src/state.rt) · [Original application map](../appmap/README.md)
 
+[Chat and townspeople](chat/README.md) covers the four channels of a private group, event notices, dialogue and the new controls in Settings.
+
 ## Build and launch
 
 Use x86-64 Linux and the two pinned checkouts and compiled Rattle toolchain from the [source setup](../README.md#reproduce-from-source). Run from the repository root. Python 3.11 or later stages the original artwork from your game checkout. The game itself needs no TypeScript, Node, npm, Python or database server.

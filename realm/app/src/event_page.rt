@@ -21,6 +21,12 @@ fn plain(text: &str, (template, target): Mark) -> String {
     text.replace("{target}", name.unwrap_or(""))
 }
 
+/// Text for chat, which escapes it at display time.
+pub fn spoken(e: &Event) -> (String, String) {
+    let m = (e.template, e.target);
+    (named(m), plain(worldevents::text(e.template).1, m))
+}
+
 fn told(text: &str, m: Mark) -> String { escape_html(&plain(text, m)) }
 
 /// Its title for a place that escapes it.

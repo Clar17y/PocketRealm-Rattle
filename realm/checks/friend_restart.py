@@ -169,12 +169,15 @@ def records(save, group, strengths=None, names=NAMES):
 
 
 @contextmanager
-def guard(save, change=None, expected=None):
+def guard(save, change=None, expected=None, *, added=None):
     before = snapshot(save)
     yield
     after = snapshot(save)
     # A first sign-in adds an account. It never touches an older one.
     require(passwords(before, save).items() <= passwords(after, save).items(), "changed account")
+    for name, raw in (added or {}).items():
+        path = save.with_name(name)
+        require(path not in before and after.pop(path)[2] == raw, "exact new file")
     if change is not None:
         old = before.pop(change)
         new = after.pop(change)
