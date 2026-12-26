@@ -1,7 +1,175 @@
-from RattleGenerated.Prelude use ThisTarget
+from RattleGenerated.Prelude use ThisTarget, inl, inr
 mod proofs ⦃this_target : ThisTarget⦄ where
 
+from Prim.Native.Nat use ℕ, bit_xor, zero, suc, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌^◌, ◌<◌, ◌≤◌
+from Rattle.base64.specs use written, AreBytes, AreDifferent
 from Rattle.core.specs.Lemmas.Auto use with_elements
-from std.List use append-nil, append_assoc
+use Rattle.bcrypt.crate.needs as needs
+from Rattle.bcrypt.specs use enciphered, mixed, rounds, keyed, refilled, expanded, repeated, hardened, often, no_salt, bytes_of, alphabet
+from Rattle.bcrypt.specs.Pi use pi_words
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from native.Nat use pow-le-pow_right
+from RattleLanguage.Target use address_space
+from native.List use take_of_length-le, get_elem?-eq-get_or, replicate, get_or, length, take, set
+from std.List use List, [], ◌∷◌, ◌++◌, append-nil, append_assoc
+from std.Path use ap, ap₂, sym, refl, ◌∙◌, ◌≡◌
 
 pub ruleset default_tactic = (with_elements, append-nil, append_assoc)
+
+-- Each iteration consumes the first of the rounds remaining in the invariant.
+pub enciphered-loop-i-preserved {𝓁} : needs.enciphered-loop-i-preserved-goal {𝓁}
+enciphered-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let count : 16 - i ≡ suc (16 - (i + 1)) = omega in
+    let step = ap (λ n. rounds n i known.args.state.now (known.loop-i.left, known.loop-i.right)) count in
+    let back = sym step ∙ known.loop-i.invariant.2 in
+    let next : (i + 1) % address_space known.target ≡ i + 1 = grind_qf in
+    let half = bit_xor known.loop-i.left (get_or known.args.state.now i 0) in
+    let block : (known.left.result, known.half.result) ≡
+        (bit_xor known.loop-i.right (mixed known.args.state.now half), half) = grind (get_elem?-eq-get_or) in
+    (refl, omega, ap₂ (λ j b. rounds (16 - j) j known.args.state.now b) next block ∙ back)
+
+pub expand-loop-i-2-init {𝓁} : needs.expand-loop-i-2-init-goal {𝓁}
+expand-loop-i-2-init known =
+    let i = known.loop-i.i in
+    let done : 18 - i ≡ 0 = omega in
+    let state = sym (ap (λ n. keyed n i known.args.key.now known.loop-i.state) done) ∙ known.loop-i.invariant.2 in
+    (refl, omega, ap (λ s. refilled 521 0 known.args.salt.now s (0, 0)) state)
+
+pub expand-loop-i-2-preserved {𝓁} : needs.expand-loop-i-2-preserved-goal {𝓁}
+expand-loop-i-2-preserved known =
+    let i = known.loop-i-2.i in
+    let count : 521 - i ≡ suc (521 - (i + 1)) = omega in
+    let step = ap (λ n. refilled n i known.args.salt.now known.loop-i-2.state known.loop-i-2.block) count in
+    let back = sym step ∙ known.loop-i-2.invariant.2 in
+    let next : (i + 1) % address_space known.target ≡ i + 1 = grind_qf only (known.loop-i-2-test.is, known.target-width) in
+    let salt = known.args.salt.now in
+    let a : known.element-salt.value ≡ get_or salt (2 * i % 4) 0 =
+        grind only (get_elem?-eq-get_or, known.element-salt.is, known.ranges.salt-length) in
+    let b : known.element-salt-2.value ≡ get_or salt (2 * i % 4 + 1) 0 =
+        grind only (get_elem?-eq-get_or, known.element-salt-2.is, known.ranges.salt-length) in
+    let block = known.enciphered-block.ensures.exact ∙ ap₂ (λ x y. enciphered known.loop-i-2.state
+        (bit_xor known.loop-i-2.block.0 x, bit_xor known.loop-i-2.block.1 y)) a b in
+    let updated : (ℕ × ℕ) → List ℕ = λ b. set (set known.loop-i-2.state (2 * i) b.0) (2 * i + 1) b.1 in
+    (refl, omega, ap₂ (λ j b. refilled (521 - j) j known.args.salt.now (updated b) b)
+      next block ∙ back)
+
+pub expand-returns-clause-exact {𝓁} : needs.expand-returns-clause-exact-goal {𝓁}
+expand-returns-clause-exact known =
+    let i = known.loop-i-2.i in
+    let done : 521 - i ≡ 0 = omega in
+    let step = ap (λ n. refilled n i known.args.salt.now known.loop-i-2.state known.loop-i-2.block) done in
+    known.end-state ∙ sym step ∙ known.loop-i-2.invariant.2
+
+pub expand-overflow_mul-i {𝓁} : needs.expand-overflow_mul-i-goal {𝓁}
+expand-overflow_mul-i known = grind_qf only (known.loop-i-2-test.is, known.target-width)
+
+pub expand-overflow_mul-i-2 {𝓁} : needs.expand-overflow_mul-i-2-goal {𝓁}
+expand-overflow_mul-i-2 known = grind_qf only (known.loop-i-2-test.is, known.target-width)
+
+pub expand-loop-i-2-smaller {𝓁} : needs.expand-loop-i-2-smaller-goal {𝓁}
+expand-loop-i-2-smaller known = grind_qf only (known.loop-i-2-test.is, known.target-width)
+
+-- Updating the next word leaves all preceding words untouched.
+prefix_set : (words : List ℕ) (i word : ℕ) → i < length words
+    → take (suc i) (set words i word) ≡ take i words ++ [ word ]
+prefix_set [] _ _ fits = absurd (omega only fits)
+prefix_set (_ ∷ _) zero _ _ = refl
+prefix_set (w ∷ rest) (suc i) word fits =
+    ap (λ xs. w ∷ xs) (prefix_set rest i word (omega only fits))
+
+set_size : (words : List ℕ) (i word : ℕ) → length (set words i word) ≡ length words
+set_size [] _ _ = refl
+set_size (_ ∷ _) zero _ = refl
+set_size (_ ∷ rest) (suc i) word = ap suc (set_size rest i word)
+
+pub repeated-loop-i-preserved {𝓁} : needs.repeated-loop-i-preserved-goal {𝓁}
+repeated-loop-i-preserved generics known =
+    let i = known.loop-i.i in
+    let words = known.loop-i.words in
+    let word = known.from_be_bytes-words.result in
+    let next : (i + 1) % address_space known.target ≡ suc i = grind_qf in
+    let count : generics.N - i ≡ suc (generics.N - (i + 1)) = omega in
+    let step = ap (λ n. repeated n i known.args.bytes.now) count in
+    let prefix = prefix_set words i word (omega) in
+    (refl, omega, set_size words i word ∙ known.ranges-loop-i.words-length, grind (step, prefix, next, append_assoc))
+
+pub repeated-returns-clause-exact {𝓁} : needs.repeated-returns-clause-exact-goal {𝓁}
+repeated-returns-clause-exact generics known =
+    let i = known.loop-i.i in
+    let done : generics.N - i ≡ 0 = omega in
+    let step = ap (λ n. repeated n i known.args.bytes.now) done in
+    let full : take i known.loop-i.words ≡ known.loop-i.words = take_of_length-le known.loop-i.words (omega) in
+    grind (full, step, append-nil)
+
+-- Unfold the integer series here to check all 1042 initial words.
+pub final_state-loop-_turn-init {𝓁} : needs.final_state-loop-_turn-init-goal {𝓁}
+unfolding pi_words
+final_state-loop-_turn-init known =
+    let cost = known.args.cost in
+    let bound : 2 ^ cost ≤ 2 ^ 31 = pow-le-pow_right (omega only) {i = cost} {j = 31} known.requires.cost in
+    let count : (1 * (2 ^ cost)) % (2 ^ 64) - 0 ≡ 2 ^ cost = omega only bound in
+    let salt = known.args.salt.now in
+    let bytes : known.deref.result.now ≡ known.args.password.now ++ [ 0 ] =
+        grind only (with_elements, equal_clones, known.deref.ensures.value, known.push.ensures.value, known.to_vec-key.ensures.value) in
+    let key = known.repeated-key.ensures.exact ∙ ap (repeated 18 0) bytes in
+    let start : known.borrow-expand.new ≡ expanded known.repeated.result known.repeated-key.result pi_words =
+        known.expand.ensures.exact in
+    let first = start ∙ ap₂ (λ s k. expanded s k pi_words) known.repeated.ensures.exact key in
+    (omega, ap (λ n. hardened n known.repeated-key.result known.repeated-salt.result known.borrow-expand.new) count
+        ∙ ap₂ (λ k s. hardened (2 ^ cost) k s known.borrow-expand.new) key known.repeated-salt.ensures.exact
+        ∙ ap (hardened (2 ^ cost) (repeated 18 0 (known.args.password.now ++ [ 0 ])) (repeated 18 0 salt)) first)
+
+pub final_state-loop-_turn-preserved {𝓁} : needs.final_state-loop-_turn-preserved-goal {𝓁}
+unfolding replicate
+final_state-loop-_turn-preserved known =
+    let i = known.loop-_turn._turn in
+    let end = ((1 * (2 ^ known.args.cost)) % (2 ^ 64)) in
+    let count : end - i ≡ suc (end - (i + 1)) = omega in
+    let step = ap (λ n. hardened n known.repeated-key.result known.repeated-salt.result known.loop-_turn.state) count in
+    let back = sym step ∙ known.loop-_turn.invariant.1 in
+    let next : (i + 1) % (2 ^ 64) ≡ i + 1 = omega in
+    (omega, ap₂ (λ j s. hardened (end - j) known.repeated-key.result known.repeated-salt.result s)
+        next (known.expand-3.ensures.exact ∙ ap (expanded no_salt known.repeated-salt.result) known.expand-2.ensures.exact) ∙ back)
+
+pub final_state-returns-clause-exact {𝓁} : needs.final_state-returns-clause-exact-goal {𝓁}
+final_state-returns-clause-exact known =
+    let done : ((1 * (2 ^ known.args.cost)) % (2 ^ 64)) - known.loop-_turn._turn ≡ 0 = omega in
+    let step = ap (λ n. hardened n known.repeated-key.result known.repeated-salt.result known.loop-_turn.state) done in
+    sym step ∙ known.loop-_turn.invariant.1
+
+pub push_block-loop-_turn-preserved {𝓁} : needs.push_block-loop-_turn-preserved-goal {𝓁}
+push_block-loop-_turn-preserved known =
+    let i = known.loop-_turn._turn in
+    let count : 64 - i ≡ suc (64 - (i + 1)) = omega in
+    let step = ap (λ n. often n known.args.state.now known.loop-_turn.block) count in
+    let back = sym step ∙ known.loop-_turn.invariant.2 in
+    let next : (i + 1) % address_space known.target ≡ i + 1 = grind_qf in
+    (refl, omega, ap₂ (λ j b. often (64 - j) known.args.state.now b) next known.enciphered-block.ensures.exact ∙ back)
+
+abbrev blocks : List ℕ → List ℕ
+blocks state =
+    bytes_of (often 64 state (0x4f72_7068, 0x6561_6e42)) ++ bytes_of (often 64 state (0x6568_6f6c, 0x6465_7253))
+      ++ bytes_of (often 64 state (0x6372_7944, 0x6f75_6274))
+
+pub digest-returns-clause-exact {𝓁} : needs.digest-returns-clause-exact-goal {𝓁}
+digest-returns-clause-exact known =
+    let state = known.final_state-state.result in
+    let a = bytes_of (often 64 state (0x4f72_7068, 0x6561_6e42)) in
+    let b = bytes_of (often 64 state (0x6568_6f6c, 0x6465_7253)) in
+    let c = bytes_of (often 64 state (0x6372_7944, 0x6f75_6274)) in
+    let one = known.push_block.ensures.exact ∙ ap (λ xs. xs ++ a) known.new-bytes.ensures.value in
+    let two = known.push_block-2.ensures.exact ∙ ap (λ xs. xs ++ b) one in
+    known.push_block-3.ensures.exact ∙ ap (λ xs. xs ++ c) two ∙ append_assoc a b c ∙ ap blocks known.final_state-state.ensures.exact
+
+pub text-written-returns-clause-exact {𝓁} : needs.text-written-returns-clause-exact-goal {𝓁}
+text-written-returns-clause-exact known =
+    let salt = written alphabet known.args.salt.now in
+    let prefix = known.push_base64.ensures.exact ∙ ap (λ xs. xs ++ salt) known.vec!from_array-out.ensures.value in
+    let slice : known.index.result.now ≡ take 23 known.digest.result =
+        grind only (with_elements, known.deref.ensures.value, known.index.ensures.value) in
+    let tail = ap (written alphabet) (slice ∙ ap (take 23) known.digest.ensures.exact) in
+    known.push_base64-2.ensures.exact ∙ ap₂ (λ a b. a ++ b) prefix tail
+
+pub text-hash-returns-clause-exact {𝓁} : needs.text-hash-returns-clause-exact-goal {𝓁}
+text-hash-returns-clause-exact known = known.written.ensures.exact
