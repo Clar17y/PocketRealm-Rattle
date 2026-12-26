@@ -1200,6 +1200,7 @@ def check_world():
             if name == "local-event-everywhere":
                 return goals, goals[:2]
             no_example = {"form-claims-deed", "keep-attribute-points", "boss-takes-no-place", "event-beside-boss", "third-in-zone", "boss-in-full-zone", "find-without-limits",
+                          "beaten-at-two", "lock-last-open-tier", "victories-as-creatures", "count-second-victory", "count-unmet-variants",
                           "rate-upside-down", "draw-while-resting", "second-everywhere", "event-off-the-minute",
                           "boss-without-damage", "drops-as-yield", "event-without-rest", "count-family-twice", "fifth-event",
                           "wrong-find", "swap-health-and-damage", "same-effect-twice", "forget-latest-boss",
