@@ -1070,7 +1070,7 @@ mod tests {
         g.world = Some(w);
         // The first return is free. Thornwall charges the destination's fare.
         for (from, spent) in [(10, 0), (8, 400), (7, 250), (6, 250), (2, 150), (1, 50)] {
-            g.travels.hops.push(Hop { from, spent, start_hp:35, skill_xp:0, character_xp:0,
+            g.travels.hops.push(Hop { from, spent, boosted:0, start_hp:35, skill_xp:0, character_xp:0,
                 drops:Vec::new(), events:Vec::new() });
         }
         let raw = g.encode();

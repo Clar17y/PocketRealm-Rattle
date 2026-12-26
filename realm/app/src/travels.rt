@@ -13,6 +13,7 @@ use std::str::Split;
 pub struct Hop {
     pub from: u32,
     pub spent: u32,
+    pub boosted: u32,
     pub start_hp: u32,
     pub skill_xp: u32,
     pub character_xp: u32,
@@ -21,6 +22,10 @@ pub struct Hop {
 }
 
 impl Hop {
+    pub fn cover(&self) -> crate::wares::Cover {
+        crate::wares::Cover { xp:self.boosted, ..crate::wares::BARE }
+    }
+
     pub fn end_hp(&self) -> u32 {
         match self.events.last() { Some(&Event::Combat(_, _, _, _, _, _, hp)) => hp, _ => self.start_hp }
     }
@@ -30,7 +35,7 @@ impl Hop {
         Trip {
             from:self.from, to, end:to, offered:self.spent, spent:self.spent, before:progress, after:progress, revealed:0,
             skill_xp:self.skill_xp, character_xp:self.character_xp, lost:0, start_hp:self.start_hp, end_hp:self.end_hp(),
-            events:self.events.clone(), drops:self.drops.clone(), ..last.clone()
+            events:self.events.clone(), drops:self.drops.clone(), cover:self.cover(), ..last.clone()
         }
     }
 }
@@ -57,7 +62,8 @@ impl Travels {
         if !self.used() { return; }
         let _ = write!(text, "PR53 {} {}", self.aim | (self.older << 16), self.hops.len());
         for h in &self.hops {
-            let _ = write!(text, " {} {} {} {} {} {}", h.from, h.spent, h.start_hp, h.skill_xp, h.character_xp, h.drops.len());
+            let fare = h.spent | (h.boosted << 16);
+            let _ = write!(text, " {} {} {} {} {} {}", h.from, fare, h.start_hp, h.skill_xp, h.character_xp, h.drops.len());
             for (key, n) in &h.drops { let _ = write!(text, " {} {}", key, n); }
             let _ = write!(text, " {}", h.events.len());
             for event in &h.events {
@@ -76,7 +82,8 @@ impl Travels {
         // Every push consumes words of the bounded file.
         let mut hops = Vec::new();
         for _ in 0..count {
-            let mut hop = Hop { from:n()?, spent:n()?, start_hp:n()?, skill_xp:n()?, character_xp:n()?,
+            let (from, fare) = (n()?, n()?);
+            let mut hop = Hop { from, spent:fare & 0xffff, boosted:fare >> 16, start_hp:n()?, skill_xp:n()?, character_xp:n()?,
                 events:Vec::new(), drops:Vec::new() };
             for _ in 0..n()? { hop.drops.push((n()?, n()?)); }
             for _ in 0..n()? { hop.events.push(Event::Combat(n()?, n()?, n()?, n()?, 1, n()?, n()?)); }
@@ -208,7 +215,8 @@ pub fn validate(g: &Game) -> Outcome<()> {
         || way.iter().any(|&zone| !atlas::known(known, zone)) { return Err(BAD_SAVE); }
     // A later knockout can clear the breadcrumb but cannot change home.
     // An interrupted final hop never sets its intended town as home.
-    let reached = t.hops.iter().map(|h| h.from).chain([last.from])
+    // A scroll can put the player in a different town before the first hop.
+    let reached = t.hops.iter().skip(if g.wares.carried() { 1 } else { 0 }).map(|h| h.from).chain([last.from])
         .chain((last.end == last.to).then_some(last.to));
     if reached.filter(|&zone| atlas::town(zone)).last().is_some_and(|town| town != w.pos.home) {
         return Err(BAD_SAVE);
@@ -242,10 +250,10 @@ fn completed(before: &Game, g: &Game, receipt: &Receipt, now: u64) -> Outcome<Ho
         // A legacy receipt quotes the tax-inclusive debit. Reports keep
         // the underlying fare, just like PR9, including a free return.
         let spent = if spent == 0 { 0 } else { before.guild.boon().fare(atlas::cost(atlas::FOREST_EDGE)) };
-        return Ok(Hop { from:world::zone(before), spent, start_hp:g.view(now)?.hp, skill_xp:0, character_xp:0, events:Vec::new(), drops:Vec::new() });
+        return Ok(Hop { from:world::zone(before), spent, boosted:0, start_hp:g.view(now)?.hp, skill_xp:0, character_xp:0, events:Vec::new(), drops:Vec::new() });
     }
     let t = g.world.as_ref().and_then(|w| w.trip.as_ref()).ok_or("INVALID_STATE")?;
-    Ok(Hop { from:t.from, spent:t.spent, start_hp:t.start_hp, skill_xp:t.skill_xp, character_xp:t.character_xp,
+    Ok(Hop { from:t.from, spent:t.spent, boosted:t.cover.xp, start_hp:t.start_hp, skill_xp:t.skill_xp, character_xp:t.character_xp,
         events:t.events.clone(), drops:t.drops.clone() })
 }
 
@@ -502,6 +510,54 @@ mod tests {
         hop.events.clear();
         assert_eq!(departure(&hop, 1, final_rank), Err(BAD_SAVE));
         camp.close();
+    }
+
+    #[test]
+    fn a_way_can_use_the_last_boost_before_the_last_hop() {
+        let (g, at) = paid_departure();
+        let board = act(&g, Action::QuestOpen, at);
+        let funded = act(&board, Action::Host(crate::host_act::Deed::Tokens(100)), at);
+        let bought = act(&funded, Action::BuyScroll(shop::XP, None), at);
+        let slot = shop::slot(shop::XP);
+        for remaining in [100, 1] {
+            let mut ready = bought.clone();
+            ready.wares.stock.uses[slot] = remaining;
+            let mut way = (0..120).find_map(|seed| {
+                ready.field.seed = seed;
+                let next = go(&ready, ready.version, 0, at).unwrap().0;
+                (world::zone(&next) == 0 && next.hero.recovery == 0
+                    && next.travels.hops.first().is_some_and(|h| h.boosted != 0)).then_some(next)
+            }).unwrap();
+            let earlier = way.travels.hops[0].boosted;
+            let last = way.world.as_ref().unwrap().trip.as_ref().unwrap().cover.xp;
+            assert_eq!(earlier + last + way.wares.stock.uses[slot], remaining);
+            reopened(&way, at);
+            if remaining == 100 {
+                way.wares.stock.uses[slot] += 1;
+                assert_eq!(Game::decode(&way.encode(), at).err(), Some(BAD_SAVE));
+            } else {
+                assert_eq!((earlier, last), (1, 0));
+                way.travels.hops[0].boosted = 65535;
+                assert_eq!(Game::decode(&way.encode(), at).err(), Some(BAD_SAVE));
+            }
+        }
+    }
+
+    #[test]
+    fn a_way_from_a_town_reached_by_scroll_keeps_the_old_home() {
+        use crate::host_act::Deed;
+        let (g, at) = hunter("Hazel", NOW);
+        let board = act(&g, Action::QuestOpen, at);
+        let funded = act(&board, Action::Host(Deed::Tokens(100)), at);
+        let all = act(&funded, Action::Host(Deed::Zones), at);
+        let home = act(&all, Action::Host(Deed::Teleport(7)), at);
+        let mut start = act(&home, Action::BuyScroll(shop::TELEPORT, Some(0)), at);
+        start.field.seed = 5;
+        let map = crate::page::render(&start, "/map", at, None).unwrap();
+        assert!(map.contains(r#"name="route" value="2""#));
+        let (way, _) = go(&start, start.version, 2, at).unwrap();
+        assert_eq!((world::zone(&way), world::position(&way).home, way.travels.hops.len()), (2, 7, 1));
+        reopened(&way, at);
     }
 
     #[test]

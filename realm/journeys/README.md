@@ -7,7 +7,7 @@ Open **Map** and choose a place you know. For a distant destination, **Auto-trav
 On **Explore**, choose a tier and a focus. Choose **Estimate** to see the likely results before spending turns. **Start journey** commits the offer. The guide's first exploration has a fixed encounter and ignores the focus.
 
 * **None** uses the usual chances.
-* **Track** becomes available after you defeat a creature of that family in this zone. Expect fewer ambushes and sites overall, with more of them belonging to that family. If there are no members at the chosen tier, you can drop to a lower tier. Only the highest unlocked tier advances exploration. If the family has no members at or below the chosen tier, the journey proceeds without tracking.
+* **Track** becomes available when the bestiary counts a kill for that family in this zone. A Bestiary Tome and knowledge brought home from a season count too. Expect fewer ambushes and sites overall, with more of them belonging to that family. If there are no members at the chosen tier, tracking automatically uses the highest lower tier where they live. Only the highest unlocked tier advances exploration. If the family has no members at or below the chosen tier, the journey proceeds without tracking.
 * **Prospect** makes gathering places more likely and sites less likely. You can search for a resource before you have the skill to harvest it. As your skill improves, more finds will be the resource you chose.
 
 The last effective focus is selected again in its zone. **Rare Find** is the chance of at least one hidden cache. The preview leaves out events and the Champion cache bonus. Actual encounters can cut a journey short.

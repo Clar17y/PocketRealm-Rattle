@@ -21,7 +21,7 @@ The [exploration preview](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb6
 
 The [gathering estimate](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/components/screens/Gathering.tsx#L181-L206) rounds each action's yield down before adding. The actual harvest rounds after adding. The estimate can be low. Both roundings are preserved.
 
-Tracking a family absent at the chosen tier can pause exploration. Below the family's first tier the server silently drops tracking. An expedition victory can unlock a family that never occurs in Forest Edge in the original. Only ordinary creatures count here.
+Tracking a family absent at the chosen tier can pause exploration. Below the family's first tier the server silently drops tracking. An expedition victory can unlock a family that never occurs in Forest Edge in the original. Here the family must belong to the zone. A [Bestiary Tome](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/questShopService.ts#L347-L370) counts as a discovery for tracking because it raises the kill count to at least one.
 
 ## What a player will notice
 

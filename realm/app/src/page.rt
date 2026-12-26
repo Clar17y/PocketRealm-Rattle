@@ -2808,6 +2808,7 @@ fn earlier_hops(out: &mut String, g: &Game, last: &world::Trip) {
             atlas::name(hops.get(i + 1).map_or(last.from, |next| next.from)),
             if h.spent == 0 { "Free travel".to_string() } else { format!("{} turns", amount(last.boon.price(h.spent) as u64)) }, h.start_hp, h.end_hp(),
             if h.events.is_empty() { String::new() } else { format!(" · +{} combat XP · +{} character XP", h.skill_xp, h.character_xp) });
+        wares::show_cover(out, h.cover(), true);
         for event in &h.events {
             if let world::Event::Combat(turn, mob, prefix, elite, _, rounds, _) = *event {
                 let _ = write!(out, "<p>Turn {} · {}{} {} · Victory after {} round{}</p>", turn, if elite != 0 { "Elite " } else { "" },

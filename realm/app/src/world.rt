@@ -271,11 +271,9 @@ fn entry(g: &mut Game, id: u32) -> Outcome<&mut hunt::Entry> {
     map(g)?.entries.get_mut(index).ok_or("INVALID_MOB")
 }
 
-/// Whether the player has ever won against this creature in the open.
+/// Tracking uses the bestiary, including tomes and knowledge brought home.
 pub fn beaten(g: &Game, mob: u32) -> bool {
-    let i = mob as usize;
-    let row = if i < 11 { g.hunt.as_ref().and_then(|h| h.entries.get(i)) } else { g.world.as_ref().and_then(|w| w.entries.get(i)) };
-    row.is_some_and(|e| e.kills.iter().any(|&n| n != 0))
+    wares::kills(g, mob).0 != 0
 }
 
 fn remember(drops: &mut Vec<(u32, u32)>, key: u32, number: u32) -> Outcome<()> {
