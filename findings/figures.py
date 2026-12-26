@@ -142,7 +142,7 @@ def count(value) -> int | None:
 
 
 STARTS = {"idle_start", "start", "round", "payment"}  # launches of the program, not requests to a running one
-SIZES = ("fighters", "players", "members", "days")
+SIZES = ("fighters", "players", "members", "days", "rounds")
 
 
 def samples(record: dict) -> tuple[dict[str, list[int]], dict[str, list[int]]]:
@@ -157,9 +157,10 @@ def samples(record: dict) -> tuple[dict[str, list[int]], dict[str, list[int]]]:
     groups = [("", record)]
     if isinstance(record.get("journeys"), dict):
         groups.append(("", record["journeys"]))
-    for size in record.get("sizes", []) + record.get("away", []):
-        unit = next(u for u in SIZES if u in size)
-        groups.append((f", {size[unit]} {unit}", size))
+    for part, label in (("sizes", ""), ("away", ""), ("fights", ""), ("ends", "end after ")):
+        for size in record.get(part, []):
+            unit = next(u for u in SIZES if u in size)
+            groups.append((f", {label}{size[unit]} {unit}", size))
     for label, group in groups:
         for name, values in group.get("samples_ns", {}).items():
             (starts if name in STARTS else requests)[name + label] = values
