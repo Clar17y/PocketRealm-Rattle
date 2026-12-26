@@ -1,0 +1,369 @@
+#![dialect(Rust)]
+
+//! routes/support.ts and services/supportTicketService.ts + supportTicketRedaction.ts.
+
+use super::*;
+use api::input::Attachment;
+use rows::{Record, support_ticket_events, support_tickets};
+use rows::support_ticket_events::SupportTicketEvent;
+use rows::support_tickets::SupportTicket;
+
+const PRIVATE_SUMMARY: &str = "Private report body withheld. Review in staff support tools.";
+
+pub(super) struct CreateTicket {
+    pub privacy: String,
+    pub category: String,
+    pub area: String,
+    pub title: String,
+    pub description: String,
+    pub expected_behavior: Option<String>,
+    pub actual_behavior: Option<String>,
+    pub reproduction_steps: Option<String>,
+    pub screen: Option<String>,
+    pub app_version: Option<String>,
+    pub api_version: Option<String>,
+    pub browser: Option<String>,
+    pub device: Option<String>,
+    pub request_id: Option<String>,
+    pub sentry_event_id: Option<String>,
+    pub attachments: Option<Vec<SavedAttachment>>,
+}
+
+pub(super) struct SavedAttachment {
+    pub name: String,
+    pub url: String,
+    pub content_type: Option<String>,
+    pub size_bytes: Option<f64>,
+}
+
+impl SavedAttachment {
+    pub fn from_input(a: &Attachment) -> Self {
+        Self {
+            name: a.name.clone(),
+            url: a.url.clone(),
+            content_type: a.content_type.clone(),
+            size_bytes: a.size_bytes,
+        }
+    }
+}
+
+pub(super) struct PatchTicket {
+    pub public_id: String,
+    pub status: Option<String>,
+    pub note: Option<String>,
+    pub github_issue_url: Option<Option<String>>,
+    pub duplicate_ticket_ids: Option<Vec<String>>,
+    pub sensitivity_flags: Option<Vec<String>>,
+}
+
+pub(super) struct ListTickets {
+    pub statuses: Option<Vec<String>>,
+    pub limit: Option<f64>,
+    pub created_after: Option<String>,
+    pub ndjson: bool,
+}
+
+fn attachments_json(items: &[SavedAttachment]) -> String {
+    let mut list = Vec::with_capacity(items.len());
+    for a in items {
+        let mut obj = object! { "name": a.name.as_str(), "url": a.url.as_str() };
+        if let Some(ct) = &a.content_type { append(&mut obj, "contentType", Json::from(ct.as_str())); }
+        if let Some(sz) = a.size_bytes { append(&mut obj, "sizeBytes", Json::Number(sz)); }
+        list.push(obj);
+    }
+    encode(&Json::List(list))
+}
+
+fn string_list(values: &Option<Vec<Option<String>>>) -> Vec<String> {
+    let Some(items) = values else { return Vec::new() };
+    items.iter().filter_map(|v| v.clone()).collect()
+}
+
+fn compact_context(ticket: &SupportTicket) -> Json {
+    let mut ctx = object! {};
+    for (key, value) in [
+        ("screen", &ticket.screen),
+        ("appVersion", &ticket.app_version),
+        ("apiVersion", &ticket.api_version),
+        ("browser", &ticket.browser),
+        ("device", &ticket.device),
+        ("requestId", &ticket.request_id),
+        ("sentryEventId", &ticket.sentry_event_id),
+    ] {
+        if let Some(s) = value {
+            if !s.is_empty() {
+                append(&mut ctx, key, Json::from(s.as_str()));
+            }
+        }
+    }
+    ctx
+}
+
+fn build_body(ticket: &SupportTicket, redact: bool) -> String {
+    let map = |value: &Option<String>| -> Option<String> {
+        let s = value.as_deref()?;
+        if s.is_empty() { return None; }
+        let transformed = if redact { pure::redact_support_text(s) } else { s.to_string() };
+        if transformed.is_empty() { None } else { Some(transformed) }
+    };
+    let mut parts = Vec::new();
+    let desc = if redact { pure::redact_support_text(&ticket.description) } else { ticket.description.clone() };
+    if !desc.is_empty() { parts.push(desc); }
+    if let Some(v) = map(&ticket.expected_behavior) { parts.push(format!("Expected: {v}")); }
+    if let Some(v) = map(&ticket.actual_behavior) { parts.push(format!("Actual: {v}")); }
+    if let Some(v) = map(&ticket.reproduction_steps) { parts.push(format!("Steps: {v}")); }
+    parts.join("\n\n")
+}
+
+fn admin_record(ticket: &SupportTicket) -> Work<Json> {
+    let flags: Vec<Json> = string_list(&ticket.sensitivity_flags).into_iter().map(Json::from).collect();
+    let dups: Vec<Json> = string_list(&ticket.duplicate_ticket_ids).into_iter().map(Json::from).collect();
+    Ok(object! {
+        "id": ticket.public_id.as_str(),
+        "status": ticket.status.as_str(),
+        "privacy": ticket.privacy.as_str(),
+        "category": ticket.category.as_str(),
+        "area": ticket.area.as_str(),
+        "title": ticket.title.as_str(),
+        "body": build_body(ticket, false),
+        "reporter": object! {
+            "displayName": ticket.reporter_display_name.as_str(),
+            "realm": ticket.realm_label.as_str(),
+            "seasonId": ticket.season_id.as_deref(),
+        },
+        "context": compact_context(ticket),
+        "sensitivityFlags": Json::List(flags),
+        "duplicateTicketIds": Json::List(dups),
+        "githubIssueUrl": ticket.github_issue_url.as_deref(),
+        "staffNotes": ticket.staff_notes.as_deref(),
+        "createdAt": date(ticket.created_at)?,
+        "updatedAt": date(ticket.updated_at)?,
+    })
+}
+
+fn jsonl_record(ticket: &SupportTicket) -> Work<Json> {
+    let flags: Vec<Json> = string_list(&ticket.sensitivity_flags).into_iter().map(Json::from).collect();
+    let dups: Vec<Json> = string_list(&ticket.duplicate_ticket_ids).into_iter().map(Json::from).collect();
+    let title = if ticket.title.is_empty() { String::new() } else { pure::redact_support_text(&ticket.title) };
+    let body = if pure::is_restricted_privacy(&ticket.privacy) {
+        PRIVATE_SUMMARY.to_string()
+    } else {
+        build_body(ticket, true)
+    };
+    let mut reporter = object! { "displayName": format!("Reporter {}", ticket.public_id) };
+    if let Some(did) = &ticket.discord_reporter_user_id {
+        if !did.is_empty() {
+            append(&mut reporter, "discordId", Json::from(did.as_str()));
+        }
+    }
+    append(&mut reporter, "realm", Json::from(ticket.realm_label.as_str()));
+    append(&mut reporter, "seasonId", match ticket.season_id.as_deref() {
+        Some(s) => Json::from(s),
+        None => Json::Null,
+    });
+    Ok(object! {
+        "id": ticket.public_id.as_str(),
+        "status": ticket.status.as_str(),
+        "privacy": ticket.privacy.as_str(),
+        "category": ticket.category.as_str(),
+        "area": ticket.area.as_str(),
+        "title": title,
+        "body": body,
+        "reporter": reporter,
+        "context": compact_context(ticket),
+        "sensitivityFlags": Json::List(flags),
+        "duplicateTicketIds": Json::List(dups),
+        "githubIssueUrl": ticket.github_issue_url.as_deref(),
+        "createdAt": date(ticket.created_at)?,
+        "updatedAt": date(ticket.updated_at)?,
+    })
+}
+
+impl Office {
+    pub(super) fn create_ticket(&self, tx: &mut Tx<'_>, input: &CreateTicket) -> Work<Done> {
+        let sender = self.claims.as_ref().ok_or(Fault::BadRow)?;
+        let season_id = sender.season.as_deref().filter(|s| !s.is_empty()).map(String::from);
+        let realm_label = match &season_id {
+            None => "Preseason".to_string(),
+            Some(sid) => {
+                let rows = tx.ask("SELECT name FROM seasons WHERE id = $1::text", &[sid])?;
+                rows.get(0)
+                    .and_then(|r| r.get_text(0).ok().flatten())
+                    .map(String::from)
+                    .unwrap_or_else(|| "Seasonal Realm".to_string())
+            }
+        };
+        let bytes = crypto::random::array::<4>().map_err(|_| Fault::BadRow)?;
+        let public_id = pure::public_id(bytes);
+        let attachment_metadata = input.attachments.as_ref().map(|items| attachments_json(items));
+        let row = SupportTicket {
+            public_id,
+            source: "in_game".to_string(),
+            privacy: input.privacy.clone(),
+            category: input.category.clone(),
+            area: input.area.clone(),
+            title: input.title.clone(),
+            description: input.description.clone(),
+            expected_behavior: input.expected_behavior.clone(),
+            actual_behavior: input.actual_behavior.clone(),
+            reproduction_steps: input.reproduction_steps.clone(),
+            reporter_account_id: sender.account.clone(),
+            reporter_player_id: Some(sender.player.clone()),
+            season_id,
+            reporter_display_name: sender.username.clone(),
+            realm_label,
+            screen: input.screen.clone(),
+            app_version: input.app_version.clone(),
+            api_version: input.api_version.clone(),
+            browser: input.browser.clone(),
+            device: input.device.clone(),
+            request_id: input.request_id.clone(),
+            sentry_event_id: input.sentry_event_id.clone(),
+            attachment_metadata,
+            ..Default::default()
+        };
+        let created = row.create(tx, &[])?;
+        let event = SupportTicketEvent {
+            ticket_id: created.id.clone(),
+            actor_account_id: Some(sender.account.clone()),
+            event_type: "created".to_string(),
+            to_status: Some("new".to_string()),
+            ..Default::default()
+        };
+        event.create(tx, &[])?;
+        Ok(json(201, &object! {
+            "ticket": object! {
+                "publicId": created.public_id,
+                "status": created.status,
+            }
+        }))
+    }
+
+    pub(super) fn patch_ticket(&self, tx: &mut Tx<'_>, input: &PatchTicket) -> Work<Done> {
+        let sender = self.claims.as_ref().ok_or(Fault::BadRow)?;
+        let query = format!("{} WHERE public_id = $1::text FOR NO KEY UPDATE", support_tickets::TABLE.select());
+        let rows = tx.ask(&query, &[&input.public_id])?;
+        let Some(existing) = rows.get(0).map(SupportTicket::read).transpose()? else {
+            return Ok(self.error(404, "SUPPORT_TICKET_NOT_FOUND", "Support ticket not found"));
+        };
+        let next_status = input.status.as_ref().filter(|s| s.as_str() != existing.status.as_str()).cloned();
+        let mut next = existing.clone();
+        let mut mask: Vec<&str> = Vec::new();
+        if let Some(ref ns) = next_status {
+            next.status = ns.clone();
+            mask.push(support_tickets::STATUS);
+            next.closed_at = if pure::is_closed_status(ns) {
+                existing.closed_at.or(Some(tx.now as i64))
+            } else {
+                None
+            };
+            mask.push(support_tickets::CLOSED_AT);
+        }
+        if let Some(ref url) = input.github_issue_url {
+            next.github_issue_url = url.clone();
+            mask.push(support_tickets::GITHUB_ISSUE_URL);
+        }
+        if let Some(ref dups) = input.duplicate_ticket_ids {
+            next.duplicate_ticket_ids = Some(dups.iter().cloned().map(Some).collect());
+            mask.push(support_tickets::DUPLICATE_TICKET_IDS);
+        }
+        if let Some(ref flags) = input.sensitivity_flags {
+            next.sensitivity_flags = Some(flags.iter().cloned().map(Some).collect());
+            mask.push(support_tickets::SENSITIVITY_FLAGS);
+        }
+        if let Some(ref note) = input.note {
+            next.staff_notes = Some(note.clone());
+            mask.push(support_tickets::STAFF_NOTES);
+        }
+        if mask.is_empty() {
+            next.updated_at = tx.now as i64;
+            mask.push(support_tickets::UPDATED_AT);
+        }
+        existing.patch(tx, &next, &mask, true)?;
+
+        let mut meta = object! {};
+        let mut has_meta = false;
+        if let Some(ref url) = input.github_issue_url {
+            append(&mut meta, "githubIssueUrl", match url.as_deref() {
+                Some(u) => Json::from(u),
+                None => Json::Null,
+            });
+            has_meta = true;
+        }
+        if let Some(ref dups) = input.duplicate_ticket_ids {
+            let list: Vec<Json> = dups.iter().map(|s| Json::from(s.as_str())).collect();
+            append(&mut meta, "duplicateTicketIds", Json::List(list));
+            has_meta = true;
+        }
+        if let Some(ref flags) = input.sensitivity_flags {
+            let list: Vec<Json> = flags.iter().map(|s| Json::from(s.as_str())).collect();
+            append(&mut meta, "sensitivityFlags", Json::List(list));
+            has_meta = true;
+        }
+        let event = SupportTicketEvent {
+            ticket_id: existing.id.clone(),
+            actor_account_id: Some(sender.account.clone()),
+            event_type: if next_status.is_some() { "status_changed" } else { "updated" }.to_string(),
+            from_status: if next_status.is_some() { Some(existing.status.clone()) } else { None },
+            to_status: next_status,
+            note: input.note.clone(),
+            metadata: if has_meta { Some(encode(&meta)) } else { None },
+            ..Default::default()
+        };
+        event.create(tx, &[])?;
+        Ok(json(200, &object! {
+            "ticket": object! {
+                "publicId": next.public_id,
+                "status": next.status,
+            }
+        }))
+    }
+
+    pub(super) fn list_tickets(&self, tx: &mut Tx<'_>, input: &ListTickets) -> Work<Done> {
+        let statuses: Vec<String> = match &input.statuses {
+            Some(list) if !list.is_empty() => list.clone(),
+            _ => vec!["new".to_string(), "needs_info".to_string()],
+        };
+        let limit = input.limit.map(|v| (v as usize).min(500)).unwrap_or(100);
+        let take = i32::try_from(limit.saturating_add(1)).map_err(|_| Fault::BadRow)?;
+        let created_after_ms: Option<i64> = match &input.created_after {
+            Some(s) => Some(pure::parse_iso_ms(s).ok_or(Fault::BadRow)?),
+            None => None,
+        };
+        let query = format!(
+            "{} WHERE status = ANY($1::text[]) AND ($2::bigint IS NULL OR created_at >= \
+             (TIMESTAMP 'epoch' + ($2::bigint / 86400000) * INTERVAL '1 day' + ($2::bigint % 86400000) * INTERVAL '1 ms')) \
+             ORDER BY created_at ASC LIMIT $3::integer",
+            support_tickets::TABLE.select()
+        );
+        let rows = tx.ask(&query, &[&statuses, &created_after_ms, &take])?;
+        let mut tickets = Vec::with_capacity(rows.len());
+        for row in &rows {
+            tickets.push(SupportTicket::read(row)?);
+        }
+        let has_more = tickets.len() > limit;
+        tickets.truncate(limit);
+        if input.ndjson {
+            let mut body = String::new();
+            for ticket in &tickets {
+                let record = jsonl_record(ticket)?;
+                body.push_str(&encode(&record));
+                body.push('\n');
+            }
+            let mut headers = vec![("content-type".to_string(), "application/x-ndjson; charset=utf-8".to_string())];
+            if has_more {
+                headers.push(("x-truncated".to_string(), "true".to_string()));
+            }
+            Ok(Done { status: 200, body, headers, ..Done::default() })
+        } else {
+            let mut list = Vec::with_capacity(tickets.len());
+            for ticket in &tickets {
+                list.push(admin_record(ticket)?);
+            }
+            Ok(json(200, &object! {
+                "tickets": Json::List(list),
+                "hasMore": has_more,
+            }))
+        }
+    }
+}
