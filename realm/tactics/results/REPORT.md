@@ -94,3 +94,13 @@ The original reports defence reduction before rounding the critical product and 
 The game replays the saved inputs to show these events and keeps the save format unchanged. Settlement and save validation can skip the event list. Summary-only records keep their earlier display. The timing measurements above predate this change.
 
 Site rooms use a different resolver. The [room comparison](../../checks/siteplay_replay.mjs) checks each single-sample hit test, including splash attempts, the amount each bottle restored before regeneration, and the stat, modifier and ongoing damage of surviving effects. These checks ran alongside the existing round comparison for 43,201 rounds. The [stored record](../../siteplay/results/siteplay_replay.json) matched byte for byte. A blocked or guaranteed enemy move has no sample. World boss history can show a participant's retained choice, critical hit, targeting, damage, healing and balances. It cannot recover the original roll from that summary.
+
+### Journal verification
+
+The proof-enabled tests for tactics, Arena, rooms, world bosses and expeditions passed. All 16 deliberate tactics faults were refused, including truncating the restored amount and ignoring the critical multiplier in defence reduction. The earlier hunt, ambush, potion, guild, Arena, room, world boss and expedition comparison records stayed byte-identical.
+
+The proved application matched the [direct hunt campaign](tactics_restart.json), including eight plans and 35 invalid saves. The patrol, Arena, boss and expedition campaigns matched their records. The [room campaign](../../siteplay/results/siteplay_restart.json) matched on a separate run covering 16 fights and 121 rounds. The first run observed completed writes only. The separate run also interrupted a write before replacement.
+
+The whole proof-enabled application test suite passed in 119.8 seconds after two runs reached the 900-second limit. The executable hash and timeout stayed unchanged.
+
+The combined campaign run matched 56 of 61 records. Besides the room interruption, the account and trophy exchange checks missed required interruption cases. A separate [trophy exchange run](../../vex/results/vex_restart.json) matched after observing six interruptions during writes. The [account check](../../accounts/results/account_restart.json) matched on a later run that observed both sides of the password file exchange. Across runs, 59 of 61 records matched. The wiki page sizes and the first-day HTTP replay digest differed from the stored wiki records. The page content hashes, first-day projections and saved bytes passed their checks. The earlier 360-pixel browser measurement does not cover the new journal.
