@@ -411,7 +411,7 @@ pub fn roles_page() -> String {
     }
     let mut blows = String::new();
     for kind in [data::VENOM, data::MAUL, data::BACKSTAB, data::CRUSH, data::LANCE, data::DRAIN] {
-        blows.push_str(&format!("\n| {} | {}: {} | {}: {}", if siteplay::casts(false, kind) { "Magic" } else { "Physical" },
+        blows.push_str(&format!("\n| {} | {}: {} | {}: {}", if siteplay::casts(kind) { "Magic" } else { "Physical" },
             data::name(kind, false, false), blow(kind, 1), data::name(kind, true, false), blow(kind, 2)));
     }
     let last = format!("{} or {}: {}", data::name(data::FINISH, true, false), data::name(data::FINISH, true, true), blow(data::FINISH, 2));

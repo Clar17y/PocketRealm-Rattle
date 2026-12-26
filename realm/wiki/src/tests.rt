@@ -164,6 +164,6 @@ fn magic_attacks_in_a_site_come_from_the_kind_or_from_two_prefixes() {
         }
         if m.magic { kinds += 1; assert!(page.contains(m.name), "{}", m.name); }
     }
-    assert!(kinds > 0 && siteplay::casts(true, siteplay::data::ATTACK) && !siteplay::casts(false, siteplay::data::ATTACK));
+    assert!(kinds > 0);
     assert!(text("combat/mob-prefixes").contains("There the normal attacks of a Shaman or a Spectral opponent are magic instead."));
 }

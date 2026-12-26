@@ -206,6 +206,7 @@ fn settles(landed: bool, always: bool, health: u32) -> bool
     health != 0 && (landed || always)
 }
 
+/// 0 attack, 1 preparation, 2 special blow, 3 finishing blow.
 #[total]
 pub fn phase(role: u32, round: u32) -> u32
     ensures exact { result ≡ specs.phase role round }
@@ -304,6 +305,7 @@ fn hurt(raw: u32, armour: u32, exposed: bool, guard: bool) -> u32
     if guard { wilds::guarded(full) } else { full }
 }
 
+/// Health of an enemy after its Drain.
 #[total]
 pub fn leech(health: u32, cap: u32, damage: u32) -> u32
     ensures exact { result ≡ specs.leech health cap damage }
