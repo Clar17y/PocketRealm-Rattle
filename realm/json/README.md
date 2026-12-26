@@ -26,4 +26,9 @@ The [comparison](../checks/json_replay.mjs) checks generated examples against No
 in the reference result too. It does not establish agreement with JavaScript on every input.
 
 The proof build passed for the library, test and probe. The comparison with Node 24.24.0 found no differences
-in 65,166 cases. [The evidence](CONTRACT.md#evidence) separates what those checks establish.
+in 65,166 cases. All 2,505 different answers in the recordings of the original come back byte for byte after reading
+and writing. [The evidence](CONTRACT.md#evidence) separates what those checks establish.
+
+Not covered are the time and the memory that a text takes, and the order of names that are whole numbers.
+The [measurement](../checks/json_bench.mjs) gives about 1 millisecond for reading and 1.5 for writing the largest
+recorded answer of 257,740 bytes. [The contract](CONTRACT.md#speed) says how and on what it was taken.

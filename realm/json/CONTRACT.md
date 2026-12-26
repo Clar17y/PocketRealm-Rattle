@@ -35,11 +35,27 @@ The proof tracks the last match so far while scanning the remaining members. A n
 Each `Json::from` in [the constructors](src/build.rt) states what it returns, and the proof checks it for every value.
 It also checks that none of them panics and that all of them end. For an optional value and a list this holds if it
 holds for the type inside. The rule for a list is `Each` in [the rules](specs/Values.antt): as many items as values,
-each made from its value. The rule for whole numbers is `nearest`, a correctly rounded conversion to 64-bit floats.
+each made from its value. The rule for whole numbers is `nearest`, the language's rounding to a 64-bit float.
 For example, 9,007,199,254,740,993 rounds to 9,007,199,254,740,992. An exact integer cast cannot cover that case.
-That JavaScript's `Number` rounds in the same way is taken from its specification. The unit tests check five numbers
+That JavaScript's `Number` rounds in the same way is taken from its specification. The unit tests check four numbers
 around 2^53 and the largest one. `object!` is a macro without a contract of its own. A unit test covers its order.
 
 The comparison with Node 24.24.0 found zero differences in 58,984 numbers, 1,182 texts and 5,000 reading cases.
 Of those reading cases, 2,375 were refused. The reference check rejects unpaired surrogates too.
 The executable rules define the proof target. The comparison samples agreement with Node.
+
+The [second script](../checks/json_bench.mjs) takes the 2,505 different answers in the recordings of the original,
+2,472,420 bytes together. Each was read and written back byte for byte.
+
+## Speed
+
+The same script times the largest answers. The largest of all, `GET /api/v1/game/bootstrap`, has 257,740 bytes.
+In three series of 200 runs the middle one read it in 0.90 to 1.01 milliseconds, and wrote it and dropped its value
+in 1.31 to 1.50 milliseconds. The slowest single runs took 2.6 and 3.7 milliseconds. `GET /api/v1/crafting/recipes`
+with 219,054 bytes took 0.76 to 0.81 and 1.12 to 1.19 milliseconds, `GET /api/v1/bestiary` with 59,414 bytes 0.22 to
+0.24 and 0.30 to 0.32.
+
+This was the proved probe as a dev build, which the server's programs are at present too, on a desktop with
+16 processors and a load of 12 to 14 from other work. The numbers are about this crate alone. They leave out
+building the value from rows, compression and the network, and they say nothing about the original's speed.
+A release build was not measured. No proof covers time.
