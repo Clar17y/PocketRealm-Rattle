@@ -7,7 +7,7 @@ ghost { use Rattle.json.specs.Values as Values };
 /// Objects keep the order of their members. JavaScript puts names that are whole numbers first, in rising order.
 /// Whoever builds an object with such names has to do so too.
 #[total]
-#[derive(Drop, PartialEq)]
+#[derive(Drop)]
 pub enum Json {
     Null,
     Flag(bool),
@@ -42,6 +42,44 @@ impl Clone for Json {
                 }
                 Json::Object(copies)
             }
+        }
+    }
+}
+
+impl PartialEq for Json {
+    ghost eq = { Values.same };
+    ghost laws = { Values.laws };
+
+    #[total]
+    fn eq(&self, other: &Json) -> bool {
+        match (self, other) {
+            (Json::Null, Json::Null) => true,
+            (Json::Flag(a), Json::Flag(b)) => a == b,
+            (Json::Number(a), Json::Number(b)) => a == b,
+            (Json::Text(a), Json::Text(b)) => a == b,
+            (Json::List(a), Json::List(b)) => {
+                let mut left = a.as_slice();
+                let mut right = b.as_slice();
+                while let [x, xs @ ..] = left {
+                    let [y, ys @ ..] = right else { return false };
+                    if !x.eq(y) { return false; }
+                    left = xs;
+                    right = ys;
+                }
+                right.is_empty()
+            }
+            (Json::Object(a), Json::Object(b)) => {
+                let mut first = a.as_slice();
+                let mut second = b.as_slice();
+                while let [(name, x), xs @ ..] = first {
+                    let [(key, y), ys @ ..] = second else { return false };
+                    if name != key || !x.eq(y) { return false; }
+                    first = xs;
+                    second = ys;
+                }
+                second.is_empty()
+            }
+            _ => false,
         }
     }
 }

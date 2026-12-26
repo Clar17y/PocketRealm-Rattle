@@ -67,8 +67,22 @@ tree-impl-Clone-for-Json-clone = record {
   loop-name-measure = λ now. length now.name-iterator;
 }
 
-abbrev pub tree-Json-impl-PartialEq-eq-size : RefValue Json → RefValue Json → ℕ
-tree-Json-impl-PartialEq-eq-size left _ = nodes left.now
+abbrev pub tree-impl-PartialEq-for-Json-eq-size : RefValue Json → RefValue Json → ℕ
+tree-impl-PartialEq-for-Json-eq-size left _ = nodes left.now
+
+abbrev pub tree-impl-PartialEq-for-Json-eq {𝓁} : given.tree-impl-PartialEq-for-Json-eq-given {𝓁, _}
+tree-impl-PartialEq-for-Json-eq = record {
+  loop-left = λ now.
+      list_nodes (Json-list-back now.left.now) + 1 ≤ nodes now.args.self.now
+      × (Values.same_items (Json-list-back now.left.now) (Json-list-back now.right.now)
+          ≡ Values.same now.args.self.now now.args.other.now);
+  loop-left-measure = λ now. length now.left;
+  loop-first = λ now.
+      pair_nodes (Json-Object-pair-list-back now.first.now) + 1 ≤ nodes now.args.self.now
+      × (Values.same_members (Json-Object-pair-list-back now.first.now) (Json-Object-pair-list-back now.second.now)
+          ≡ Values.same now.args.self.now now.args.other.now);
+  loop-first-measure = λ now. length now.first;
+}
 
 abbrev pub tree-push_value-size : MutValue (List ℕ) → RefValue Json → ℕ
 tree-push_value-size _ value = nodes value.now
