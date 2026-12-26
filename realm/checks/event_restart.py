@@ -299,16 +299,16 @@ def dearer(app):
 
 def again(app, save, expected):
     with party.server(app, save, ("party",)):
+        # The start has also removed what a killed game was writing.
         verify(save, expected)
 
 
 def killed(save, expected, torn):
     """The folder after a kill. A game that was about to replace a file leaves the new one beside it."""
-    parts = list(save.parent.glob(".realm.save.tmp.*"))
+    parts = {path.name for path in save.parent.glob(".realm.save.tmp.*")}
     require(len(parts) == torn, "unfinished files")
-    for path in parts:
-        path.unlink()
-    verify(save, expected)
+    found = {path.name: info[2] for path, info in party.saves(save).items()}
+    require({name: raw for name, raw in found.items() if name not in parts} == expected, "exact directory")
 
 
 def stops(app, held, hand, states):

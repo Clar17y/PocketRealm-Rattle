@@ -52,6 +52,7 @@ impl Shared {
         }
     }
 }
+const TEMP_PREFIX: &str = ".realm.save.tmp.";
 const READ_CHUNK_LEN: usize = 4_096;
 const MAX_TEMP_ATTEMPTS: u32 = 1_024;
 
@@ -300,6 +301,22 @@ impl Store {
         self.commit_snapshot(None, expected, next)
     }
 
+    /// Removes the files of writes that a crash has interrupted. Nothing ever
+    /// reads them, but each holds a copy of a save. The lock keeps every other
+    /// owner out, so nobody is still writing one. Whatever is not exactly such
+    /// a file stays, and one that cannot be removed does no harm.
+    pub fn tidy(&self) {
+        let Ok(entries) = fs::read_dir(&self.dir_path) else { return };
+        for entry in entries {
+            let Ok(entry) = entry else { continue };
+            if !entry.file_name().to_str().is_some_and(temporary) { continue; }
+            let path = entry.path();
+            if fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.nlink() == 1 && m.mode() & 0o777 == 0o600) {
+                let _ = fs::remove_file(&path);
+            }
+        }
+    }
+
     /// Uses the same byte comparison and durability rules as [`Store::commit`].
     pub fn commit_character(
         &self,
@@ -458,12 +475,19 @@ fn write_and_sync_temp(mut file: File, next: &[u8]) -> Result<(), &'static str> 
     Ok(())
 }
 
+// The names that `create_temp_file` gives.
+fn temporary(name: &str) -> bool {
+    let number = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    name.strip_prefix(TEMP_PREFIX).and_then(|rest| rest.split_once('.'))
+        .is_some_and(|(pid, attempt)| number(pid) && number(attempt))
+}
+
 fn create_temp_file(dir_path: &Path, seq: &mut u64) -> Result<(PathBuf, File), &'static str> {
     let pid = process::id();
     for _ in 0..MAX_TEMP_ATTEMPTS {
         let attempt = *seq;
         *seq = seq.wrapping_add(1);
-        let name = format!(".realm.save.tmp.{}.{}", pid, attempt);
+        let name = format!("{}{}.{}", TEMP_PREFIX, pid, attempt);
         let candidate = dir_path.join(&name);
         match OpenOptions::new()
             .write(true)
@@ -483,10 +507,10 @@ fn create_temp_file(dir_path: &Path, seq: &mut u64) -> Result<(PathBuf, File), &
 mod tests {
     use super::{
         MAX_ACCOUNT_LEN, MAX_CASINO_LEN, MAX_ENCOUNTER_LEN, MAX_EVENTS_LEN, MAX_MAIL_LEN, MAX_PAYLOAD_LEN, Shared, Store,
-        snapshots_match, valid_name, validate_file_len, validate_payload,
+        snapshots_match, temporary, valid_name, validate_file_len, validate_payload,
     };
     use std::fs;
-    use std::os::unix::fs::{DirBuilderExt, MetadataExt, symlink};
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, symlink};
     use std::process;
 
     #[test]
@@ -843,6 +867,46 @@ mod tests {
         remove_test_members(&dir, members.len());
         fs::remove_file(format!("{}/realm.save", dir)).unwrap();
         fs::remove_file(format!("{}/mail.save", dir)).unwrap();
+        fs::remove_dir(&dir).unwrap();
+    }
+
+    #[test]
+    fn only_unfinished_files_of_the_game_are_removed() {
+        for name in [".realm.save.tmp.1.0", ".realm.save.tmp.4194304.18446744073709551615"] { assert!(temporary(name)); }
+        for name in ["realm.save", ".realm.save.tmp.", ".realm.save.tmp.1", ".realm.save.tmp.1.", ".realm.save.tmp..1",
+            ".realm.save.tmp.1.x", ".realm.save.tmp.1.0.bak", ".realm.save.tmp.-1.0", "x.realm.save.tmp.1.0"] { assert!(!temporary(name)); }
+        let dir = encounter_dir("tidy");
+        let path = |name: &str| format!("{}/{}", dir, name);
+        let put = |name: &str, mode: u32| {
+            fs::OpenOptions::new().write(true).create_new(true).mode(mode).open(path(name)).unwrap();
+        };
+        let party = Store::open_party(&dir).unwrap();
+        assert_eq!(party.commit(None, b"g"), Ok(true));
+        assert_eq!(party.commit_character("P01", None, b"a"), Ok(true));
+        // A full copy, an empty one and one of a much earlier run.
+        for name in [".realm.save.tmp.7.0", ".realm.save.tmp.7.1", ".realm.save.tmp.99999.12"] { put(name, 0o600); }
+        fs::write(path(".realm.save.tmp.7.0"), b"a letter").unwrap();
+        // These only look like them.
+        put(".realm.save.tmp.7.2", 0o400);
+        put("notes", 0o600);
+        fs::hard_link(path("notes"), path(".realm.save.tmp.7.3")).unwrap();
+        symlink(path("notes"), path(".realm.save.tmp.7.4")).unwrap();
+        fs::create_dir(path(".realm.save.tmp.7.5")).unwrap();
+        put(".realm.save.tmp.old", 0o600);
+        let mut kept = vec![".realm.save.tmp.7.2", ".realm.save.tmp.7.3", ".realm.save.tmp.7.4", ".realm.save.tmp.7.5",
+            ".realm.save.tmp.old", "member-P01.save", "notes", "realm.save"];
+        for _ in 0..2 {
+            party.tidy();
+            let mut left: Vec<String> = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+            left.sort();
+            assert_eq!(left, kept);
+        }
+        assert_eq!(party.read(), Ok(Some(b"g".to_vec())));
+        assert_eq!(party.read_character("P01"), Ok(Some(b"a".to_vec())));
+        drop(party);
+        fs::remove_dir(path(".realm.save.tmp.7.5")).unwrap();
+        kept.retain(|name| *name != ".realm.save.tmp.7.5");
+        for name in kept { fs::remove_file(path(name)).unwrap(); }
         fs::remove_dir(&dir).unwrap();
     }
 

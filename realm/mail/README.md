@@ -20,7 +20,7 @@ Use the same trusted local operator and Linux directory as the [private group](.
 
 Every letter has a number, which you can see in the address when you reply to it. The whole group shares one count for these numbers. The count rises whenever anyone sends a letter, opens one for the first time or deletes one, so the difference between two numbers shows how much happened in between. In a small group it can tell you that a friend opened or deleted your letter.
 
-After the first send, back up the entire stopped party directory, including `mail.save`, `realm.save` and every member file. Older versions of the game can't open a character who has sent a letter. If the game stopped during a send, start the same version once more before you update, so it can finish the send. Never remove `mail.save` to get past a refusal at startup. If the browser loses a reply, reopen the folder and check Sent before composing another letter. A crash during a save can leave a temporary file with letter text in the same directory. Its name starts with `.realm.save.tmp.` and the game never reads it.
+After the first send, back up the entire stopped party directory, including `mail.save`, `realm.save` and every member file. Older versions of the game can't open a character who has sent a letter. If the game stopped during a send, start the same version once more before you update, so it can finish the send. Never remove `mail.save` to get past a refusal at startup. If the browser loses a reply, reopen the folder and check Sent before composing another letter. A crash during a save can leave a temporary file with letter text in the same directory. Its name starts with `.realm.save.tmp.`. The game never reads it and removes it at the next start.
 
 ## Reproduce the study
 

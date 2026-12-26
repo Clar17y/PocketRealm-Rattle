@@ -364,6 +364,8 @@ fn run() -> Outcome<()> {
     let mode = if shared {
         Mode::Shared(party::Party::new(&save, &args[1], &args[6..], now)?)
     } else { Mode::Solo(Game::open(&save, now, profile)?) };
+    // A game that did not open may still need them for a repair.
+    save.tidy();
     let mut server = Server { mode, save, assets, clock:fixed, watch:Watch::default() };
     // Unlike println!, this gives a reason instead of a panic.
     let mut terminal = io::stdout();
