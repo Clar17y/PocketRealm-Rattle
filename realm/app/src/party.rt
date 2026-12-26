@@ -1,6 +1,6 @@
 //! The signed-in owner is determined by the session before a character file
 //! is opened. Solo requests never enter this dispatcher.
-use crate::{account_page, art, casino_log, casino_page, characters, expeditions, friend_page, guild_log, guild_page, page, pvp_ledger, settings,
+use crate::{account_page, art, casino_log, casino_page, characters, expeditions, friend_page, guild_page, page, pvp_ledger, settings,
     site_fight, state, world, Plan, Server, HTML, JSON, TEXT};
 use crate::account_page::Door;
 use crate::boss_store::{Command, Fight};
@@ -9,6 +9,7 @@ use crate::calendar::{self, Calendar};
 use crate::casino_store::{self, Hall};
 use crate::circle::{Circle, member_key};
 use crate::guild::Guilds;
+use crate::guild_log::Tie;
 use crate::post_store::Mailbox;
 use crate::rankings::Summary;
 use crate::reader::Form;
@@ -288,21 +289,15 @@ impl Party {
         Ok(characters::scoped(html, Some(self.group.name(actor)?)))
     }
 
-    // What a member does also counts for its guild. A campaign without room for
-    // that has the guild file written first, which nobody sees.
+    // What a member does also counts for its guild.
     fn plan(&mut self, save: &Store, actor: u32, g: &mut state::Game, path: &str, form: &str, time: u64) -> Outcome<Plan> {
         // Its tax and bonuses come from that file.
         self.shared.intact(save, Shared::Guilds)?;
-        let hall = self.hall(actor);
-        for _ in 0..2 {
-            g.guild.tie = Some(self.guilds.tie(actor, time));
-            match Server::plan(g, path, form, time, &hall, Some(self.bosses.next_mark())) {
-                Err(guild_log::FULL) => {}
-                result => return result,
-            }
-            self.guilds.make_room(save, &self.group, &mut self.shared, &self.admitted, time)?;
-        }
-        Err("INVALID_STATE")
+        let (hall, mark) = (self.hall(actor), self.bosses.next_mark());
+        self.guilds.settled(save, &self.group, &mut self.shared, &self.admitted, time, |guilds| {
+            g.guild.tie = Some(Tie::new(actor, guilds.clone(), time));
+            Server::plan(g, path, form, time, &hall, Some(mark))
+        })
     }
 
     fn member(&mut self, save: &Store, actor: u32, path: &str, fields: Option<&str>,
@@ -445,14 +440,10 @@ impl Party {
         let key = member_key(actor);
         if order.act.paid() {
             let action = state::Action::Guild(order.act, order.item);
-            let (next, receipt) = match g.change(order.revision, action.clone(), time) {
-                Err(guild_log::FULL) => {
-                    self.guilds.make_room(save, &self.group, &mut self.shared, &self.admitted, time)?;
-                    g.guild.tie = Some(self.guilds.tie(actor, time));
-                    g.change(order.revision, action, time)?
-                }
-                result => result?,
-            };
+            let (next, receipt) = self.guilds.settled(save, &self.group, &mut self.shared, &self.admitted, time, |guilds| {
+                g.guild.tie = Some(Tie::new(actor, guilds.clone(), time));
+                g.change(order.revision, action.clone(), time)
+            })?;
             let bytes = next.encode();
             if bytes.len() > localsave::MAX_PAYLOAD_LEN { return Err("CAMPAIGN_LIMIT"); }
             state::Game::decode(&bytes, time).map_err(|_| "INVALID_STATE")?;
@@ -475,7 +466,7 @@ impl Party {
         let mut hall = hall.clone();
         hall.apply(actor, time, &order.act);
         let decided = self.guilds.prepare(&self.group, hall, time)?;
-        g.guild.tie = Some(guild_log::Tie::new(actor, decided.present.clone(), time));
+        g.guild.tie = Some(Tie::new(actor, decided.present.clone(), time));
         let view = guild_page::View { revision:view.revision + 1, ..view };
         let html = if code == 0 {
             let notice = guild_page::done(&self.group, &order.act)?;

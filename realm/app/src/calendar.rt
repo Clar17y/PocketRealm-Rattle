@@ -2,8 +2,7 @@
 //! this record and the finder's file. Until both are written the record keeps
 //! the journey and that file as it was, so a restart can only finish it.
 use crate::bosses::{Change, Files, Ledger};
-use crate::characters;
-use crate::circle::{Circle, member_key};
+use crate::circle::Circle;
 use crate::event_log;
 use crate::guild::Guilds;
 use crate::reader::Reader;
@@ -161,12 +160,7 @@ impl Calendar {
     }
 
     fn finish(&mut self, files: &mut Files, c: Change, after: World) -> Outcome<Change> {
-        let i = c.actor as usize - 1;
-        files.guilds.follow(c.actor, &c.game);
-        if files.members[i] != c.bytes {
-            characters::published(files.store.commit_character(&member_key(c.actor), Some(&files.members[i]), &c.bytes))?;
-            files.members[i] = c.bytes.clone();
-        }
+        files.guilds.keep(files.store, files.members, std::slice::from_ref(&c))?;
         self.keep(files, after)?;
         Ok(c)
     }

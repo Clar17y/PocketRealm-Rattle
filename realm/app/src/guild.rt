@@ -2,8 +2,10 @@
 //! file plus every later act in the members' campaigns, in serial order. Only
 //! a decision about guild property writes the file, or a campaign without room
 //! for one more act.
-use crate::circle::Circle;
-use crate::guild_log::{Present, Tie};
+use crate::bosses::Change;
+use crate::characters;
+use crate::circle::{Circle, member_key};
+use crate::guild_log::{FULL, Present, Tie};
 use crate::guild_store;
 use crate::shared_files::{SharedFiles, everyone};
 use crate::state::{BAD_SAVE, Game, Outcome};
@@ -71,6 +73,19 @@ impl Guilds {
         }
     }
 
+    /// Write the campaigns of a decision in its order and follow them. After a
+    /// restart some of them can already be written.
+    pub fn keep(&mut self, store: &Store, members: &mut [Vec<u8>], changes: &[Change]) -> Outcome<()> {
+        for c in changes {
+            let before = &mut members[c.actor as usize - 1];
+            self.follow(c.actor, &c.game);
+            if *before == c.bytes { continue; }
+            characters::published(store.commit_character(&member_key(c.actor), Some(before), &c.bytes))?;
+            before.clone_from(&c.bytes);
+        }
+        Ok(())
+    }
+
     /// The guild file with this state, or an error if the next start would
     /// refuse it.
     pub fn prepare(&self, group: &Circle, hall: Hall, now: u64) -> Outcome<Decided> {
@@ -90,19 +105,24 @@ impl Guilds {
         Ok(())
     }
 
-    /// Store the present state, so that every campaign has room for more acts.
-    /// This changes nothing that anybody sees.
-    pub fn make_room(&mut self, store: &Store, group: &Circle, shared: &mut SharedFiles, members: &[Vec<u8>], now: u64) -> Outcome<()> {
+    /// What a decision comes to with these guilds. If a campaign has no room for
+    /// one more act, the guild file takes them all first, which nobody sees.
+    pub fn settled<T>(&mut self, store: &Store, group: &Circle, shared: &mut SharedFiles, members: &[Vec<u8>], now: u64,
+        mut decision: impl FnMut(&Rc<Present>) -> Outcome<T>) -> Outcome<T> {
+        match decision(&self.present) {
+            Err(FULL) => {}
+            result => return result,
+        }
         let d = self.prepare(group, self.present.hall.clone(), now)?;
-        self.commit(store, group, shared, members, d)
+        self.commit(store, group, shared, members, d)?;
+        decision(&self.present)
     }
 }
 
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::circle::member_key;
-    use crate::guild_log::{Boon, FIGHT, FULL, enter};
+    use crate::guild_log::{Boon, FIGHT, enter};
     use crate::playbook::Edit;
     use crate::shared_files::tests::seen;
     use crate::state::{Action, Receipt};
@@ -167,15 +187,11 @@ pub mod tests {
 
         /// An action of one member, written as the party writes it.
         pub fn act(&mut self, actor: u32, action: Action) -> Outcome<Receipt> {
-            let g = self.game(actor);
-            let (next, receipt) = match g.change(g.version, action.clone(), self.now) {
-                Err(FULL) => {
-                    let d = self.guilds.prepare(&self.group, self.guilds.present.hall.clone(), self.now)?;
-                    self.write(d);
-                    self.game(actor).change(g.version, action, self.now)?
-                }
-                result => result?,
-            };
+            let (mut g, now) = (self.game(actor), self.now);
+            let (next, receipt) = self.guilds.settled(&self.store, &self.group, &mut self.shared, &self.members, now, |guilds| {
+                g.guild.tie = Some(Tie::new(actor, guilds.clone(), now));
+                g.change(g.version, action.clone(), now)
+            })?;
             self.keep(actor, &next);
             Ok(receipt)
         }

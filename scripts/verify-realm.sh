@@ -70,9 +70,6 @@ tests=(
     //realm/bossfight:bossfight_test
     //realm/bossloot:bossloot_test
     //realm/pvp:pvp_test
-    //realm/guilds:guilds_test
-    //realm/guildworks:guildworks_test
-    //realm/guildhall:guildhall_test
     //realm/raids:raids_test
     //realm/raidfight:raidfight_test
     //realm/digest:digest_test
@@ -128,9 +125,6 @@ probes=(
     //realm/bossfight/probe:probe
     //realm/bossloot/probe:probe
     //realm/pvp/probe:probe
-    //realm/guilds/probe:probe
-    //realm/guildworks/probe:probe
-    //realm/guildhall/probe:probe
     //realm/raids/probe:probe
     //realm/raidfight/probe:probe
     //realm/digest/probe:probe

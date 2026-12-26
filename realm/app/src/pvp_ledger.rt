@@ -3,9 +3,9 @@
 //! files are written, the shared record keeps the decision with both campaigns
 //! as they were, so a restart can only finish it.
 use crate::bosses::Change;
-use crate::circle::{Circle, member_key};
+use crate::circle::Circle;
 use crate::guild::Guilds;
-use crate::guild_log::{self, Present, Tie};
+use crate::guild_log::{Present, Tie};
 use crate::post_store::Mailbox;
 use crate::pvp_log::{self, Effect, Share};
 use crate::pvp_page::{self, Shown};
@@ -322,16 +322,9 @@ impl Ledger {
         self.finish(files, &d, s, post, last)
     }
 
-    // A campaign without room for one more act has the guild file written
-    // first, which nobody sees.
     fn prepare(&self, files: &mut Files, d: &Decision) -> Outcome<Settled> {
-        match settle(&self.state, files.group, d, &files.guilds.present) {
-            Err(guild_log::FULL) => {
-                files.guilds.make_room(files.store, files.group, files.shared, files.members, d.at)?;
-                settle(&self.state, files.group, d, &files.guilds.present)
-            }
-            result => result,
-        }
+        files.guilds.settled(files.store, files.group, files.shared, files.members, d.at,
+            |guilds| settle(&self.state, files.group, d, guilds))
     }
 
     /// Every new file is ready before the first is written.
@@ -344,13 +337,7 @@ impl Ledger {
     }
 
     fn finish(&mut self, files: &mut Files, d: &Decision, s: Settled, post: Option<Mailbox>, last: Vec<u8>) -> Outcome<Vec<Change>> {
-        for c in &s.changes {
-            let i = c.actor as usize - 1;
-            files.guilds.follow(c.actor, &c.game);
-            if files.members[i] == c.bytes { continue; }
-            characters::published(files.store.commit_character(&member_key(c.actor), Some(&files.members[i]), &c.bytes))?;
-            files.members[i] = c.bytes.clone();
-        }
+        files.guilds.keep(files.store, files.members, &s.changes)?;
         let actors = d.what.actors();
         if let Some(next) = post {
             let sender = actors[ATTACKER];
@@ -445,6 +432,8 @@ mod tests {
     use crate::playbook::Edit;
     use crate::boss_log::tests::act;
     use crate::bosses::tests::contracted;
+    use crate::circle::member_key;
+    use crate::guild_log;
     use crate::pvp_log::tests::fighter;
     use crate::shared_files::tests::seen;
     use friends::Edge;

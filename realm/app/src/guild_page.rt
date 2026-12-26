@@ -465,7 +465,7 @@ impl Screen<'_> {
         if list.is_empty() { out.push_str("<p>No guilds found.</p>"); }
         else if self.level < 10 { out.push_str("<p>You must reach level 10 to join or request to join a guild.</p>"); }
         for g in list.into_iter().skip((page - 1) * SIZE).take(SIZE) { self.offer(out, g); }
-        if query.is_empty() { pager(out, "/guild/find", page, pages); }
+        if query.is_empty() { page::pager(out, "/guild/find", page as u32, pages as u32); }
         else {
             for (other, label) in [(page - 1, "Prev"), (page + 1, "Next")] {
                 if !(1..=pages).contains(&other) { continue; }
@@ -814,7 +814,7 @@ impl Screen<'_> {
             let _ = write!(out, r#"<div class="friend-row"><p>{}</p><small><time datetime="{}">{} {} UTC</time></small></div>"#,
                 escape_html(&text), at, &at[..10], &at[11..16]);
         }
-        pager(out, "/guild/log", page, pages);
+        page::pager(out, "/guild/log", page as u32, pages as u32);
         out.push_str("</section>");
         Ok(())
     }
@@ -854,15 +854,6 @@ impl Screen<'_> {
         }
         Ok(())
     }
-}
-
-fn pager(out: &mut String, base: &str, page: usize, pages: usize) {
-    if pages < 2 { return; }
-    out.push_str(r#"<div class="row tools">"#);
-    if page > 1 { let _ = write!(out, r#"<a href="{}/{}">Prev</a>"#, base, page - 1); }
-    let _ = write!(out, "<span>Page {} of {}</span>", page, pages);
-    if page < pages { let _ = write!(out, r#"<a href="{}/{}">Next</a>"#, base, page + 1); }
-    out.push_str("</div>");
 }
 
 fn tiers(out: &mut String, path: u32, level: u32) {

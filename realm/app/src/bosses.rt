@@ -3,7 +3,7 @@
 //! decision with every file it read, so a restart can only finish it.
 use crate::boss_log::{self, Effect, Note, Prize};
 use crate::boss_store::{Command, Decision, Fight, Past, Place, Row, Spoils, State};
-use crate::circle::{Circle, member_key};
+use crate::circle::Circle;
 use crate::guild::Guilds;
 use crate::guild_log::{Present, Tie};
 use crate::reader::Form;
@@ -345,13 +345,8 @@ impl Ledger {
         let before = actors.into_iter()
             .map(|actor| (actor, files.members[actor as usize - 1].clone())).collect();
         let d = Decision { at, what, before };
-        let s = match settle(&self.state, files.group, files.land, &d, &files.guilds.present) {
-            Err(crate::guild_log::FULL) => {
-                files.guilds.make_room(files.store, files.group, files.shared, files.members, at)?;
-                settle(&self.state, files.group, files.land, &d, &files.guilds.present)?
-            }
-            result => result?,
-        };
+        let s = files.guilds.settled(files.store, files.group, files.shared, files.members, at,
+            |guilds| settle(&self.state, files.group, files.land, &d, guilds))?;
         Ok((d, s))
     }
 
@@ -367,13 +362,7 @@ impl Ledger {
     }
 
     fn finish(&mut self, files: &mut Files, s: Settled, last: Vec<u8>) -> Outcome<Vec<Change>> {
-        for c in &s.changes {
-            let i = c.actor as usize - 1;
-            files.guilds.follow(c.actor, &c.game);
-            if files.members[i] == c.bytes { continue; }
-            characters::published(files.store.commit_character(&member_key(c.actor), Some(&files.members[i]), &c.bytes))?;
-            files.members[i] = c.bytes.clone();
-        }
+        files.guilds.keep(files.store, files.members, &s.changes)?;
         publish(files, last)?;
         self.state = s.next;
         Ok(s.changes)
@@ -487,6 +476,7 @@ impl Ledger {
 pub mod tests {
     use super::*;
     use crate::boss_log::tests::{act, hunter};
+    use crate::circle::member_key;
     use crate::guild_store;
     use crate::shared_files::tests::seen;
     use guildhall::{Act, Hall};
