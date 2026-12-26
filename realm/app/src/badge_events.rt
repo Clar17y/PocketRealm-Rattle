@@ -20,6 +20,8 @@ const TURNS: usize = 12;
 const DEATHS: usize = 13;
 const RECIPES: usize = 14;
 const BOSSES: usize = 17;
+const ARENA_WINS: usize = 18;
+const ARENA_STREAK: usize = 19;
 const GOLD: usize = 24;
 const BETS: usize = 25;
 const WAGERED: usize = 26;
@@ -147,6 +149,8 @@ pub fn project(g: &Game, c: &Counters) -> badges::Values {
     v[SKILL] = study::levels(g).iter().copied().max().unwrap_or(1) as u64;
     v[RECIPES] = ruins::learned(g).count_ones() as u64;
     v[BOSSES] = g.bosses.wins[0] as u64 + g.bosses.wins[1] as u64;
+    v[ARENA_WINS] = g.pvp.wins as u64;
+    v[ARENA_STREAK] = g.pvp.streak as u64;
     v[GOLD] = g.casino.peak as u64;
     v[BETS] = g.casino.placed as u64;
     v[WAGERED] = g.casino.wagered;
@@ -360,6 +364,7 @@ pub fn record(c: &mut Counters, before: &Game, after: &Game, receipt: &Receipt) 
             after.room.as_ref().and_then(|r| r.last.as_ref()).ok_or("INVALID_STATE")?;
             0
         }
+        Receipt::Site(_) => 0,
         Receipt::WorldRoom => {
             after.ruins.as_ref().ok_or("INVALID_STATE")?;
             0
@@ -385,6 +390,7 @@ pub fn record(c: &mut Counters, before: &Game, after: &Game, receipt: &Receipt) 
             let species = roster::mob(*mob).ok_or("INVALID_STATE")?;
             bit(BOSSES) | bit(FAMILY + species.family as usize) | if *recipe != 0 { bit(RECIPES) } else { 0 }
         }
+        Receipt::Arena(Some(s)) if s.credited && s.won => bit(ARENA_WINS) | bit(ARENA_STREAK),
         Receipt::Exchanged(_) => casino_checks(casino::EXCHANGE, 0),
         Receipt::Bet(_) => casino_checks(casino::BET, 0),
         _ => return Ok(0),
@@ -395,7 +401,7 @@ pub fn record(c: &mut Counters, before: &Game, after: &Game, receipt: &Receipt) 
         | Receipt::Workshop(Action::Craft(..), _) | Receipt::Produced(..)) {
         mask |= bit(SKILL) | character(before, after);
     }
-    if matches!(receipt, Receipt::Encounter | Receipt::WorldHunt | Receipt::Room | Receipt::WorldRoom
+    if matches!(receipt, Receipt::Encounter | Receipt::WorldHunt | Receipt::Room | Receipt::WorldRoom | Receipt::Site(true)
         | Receipt::Explored | Receipt::WorldJourney | Receipt::WorldTravel)
         && before.hero.recovery == 0 && after.hero.recovery != 0 {
         add(&mut next, DEATHS, 1)?;
