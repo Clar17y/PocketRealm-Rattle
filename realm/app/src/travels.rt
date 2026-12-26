@@ -170,8 +170,8 @@ fn validate_focus(g: &Game, lane: usize, asked: Option<u32>, focus: u32) -> Outc
 }
 
 // Work back from the last hop. A paid tax can make an inactive member
-// active, and victories can raise the guild's specialization by a rank.
-// Nothing else on the road can change the discount.
+// active. A victory also settles experience banked by expeditions, so
+// Discovery can pass either or both of its remaining ranks.
 fn departure(h: &Hop, to: u32, after: guild_log::Boon) -> Outcome<guild_log::Boon> {
     let base = atlas::cost(if atlas::town(h.from) { to } else { h.from });
     if h.spent == after.fare(base) { return Ok(after); }
@@ -179,9 +179,9 @@ fn departure(h: &Hop, to: u32, after: guild_log::Boon) -> Outcome<guild_log::Boo
         return Ok(after.only(true, &[]));
     }
     let mut earlier = after;
-    let travel = &mut earlier.bonus[guild_log::TRAVEL as usize];
-    if !h.events.is_empty() && matches!(travel.path, 20 | 30) {
-        travel.path -= 10;
+    let travel = guild_log::TRAVEL as usize;
+    while !h.events.is_empty() && matches!(earlier.bonus[travel].path, 20 | 30) {
+        earlier.bonus[travel].path -= 10;
         if h.spent == earlier.fare(base) { return Ok(earlier); }
     }
     Err(BAD_SAVE)
@@ -465,6 +465,43 @@ mod tests {
             return;
         }
         panic!("no arrival");
+    }
+
+    #[test]
+    fn discovery_can_improve_between_paid_hops() {
+        let (mut g, at) = paid_departure();
+        let mut camp = crate::guild::tests::Camp::new("discovery");
+        camp.now = at;
+        camp.guild(10);
+        camp.supply(|hall| {
+            let guild = &mut hall.guilds[0];
+            guild.path = 3;
+            guild.level = 24;
+            guild.xp = guildworks::threshold(24) as u64 - 1;
+            for seat in &mut hall.seats { seat.peaks[0] = 24; }
+        });
+        g.guild = camp.game(2).guild;
+        let start = g.guild.boon();
+        let next = (0..120).find_map(|seed| {
+            g.field.seed = seed;
+            let next = go(&g, g.version, 0, at).unwrap().0;
+            (world::zone(&next) == 0 && next.travels.hops.first().is_some_and(|h| !h.events.is_empty())).then_some(next)
+        }).unwrap();
+        let mut hop = next.travels.hops[0].clone();
+        let last = next.world.as_ref().unwrap().trip.as_ref().unwrap();
+        assert_eq!((hop.spent, last.offered), (135, 40));
+        assert_eq!(g.hero.turns - next.hero.turns, (start.price(135) + start.price(40)) as u64);
+        reopened(&next, at);
+        // A deferred award could even have carried the guild to level 40.
+        let mut final_rank = last.boon;
+        final_rank.bonus[guild_log::TRAVEL as usize].path = 30;
+        assert_eq!(departure(&hop, 1, final_rank).unwrap().fare(150), hop.spent);
+        hop.spent += 1;
+        assert_eq!(departure(&hop, 1, final_rank), Err(BAD_SAVE));
+        hop.spent -= 1;
+        hop.events.clear();
+        assert_eq!(departure(&hop, 1, final_rank), Err(BAD_SAVE));
+        camp.close();
     }
 
     #[test]
