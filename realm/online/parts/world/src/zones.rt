@@ -5,7 +5,7 @@ use super::*;
 use rows::zone_connections::ZoneConnection;
 use std::collections::{HashMap, HashSet};
 
-fn gathering_skill(skill: &str) -> &str {
+pub(super) fn gathering_skill(skill: &str) -> &str {
     match skill { "woodcutting" | "foraging" => skill, _ => "mining" }
 }
 
@@ -69,7 +69,7 @@ fn summary(z: &Zone, known: bool, turns: i32) -> Work<Json> {
         object! { "turnsExplored": f64::from(turns), "turnsToExplore": z.turns_to_explore.map(f64::from),
             "percent": onlineground::percent(turns, z.turns_to_explore), "tiers": raw(z.exploration_tiers.as_deref())? }
     };
-    append(&mut result, "exploration", exploration);
+    put(&mut result, "exploration", exploration);
     Ok(result)
 }
 
@@ -123,8 +123,8 @@ impl World {
             let discovered = known.contains(&z.id);
             let mut data = summary(&z, discovered, explored.get(&z.id).copied().unwrap_or(0))?;
             if discovered && z.zone_type == "wild" {
-                append(&mut data, "trackableMobFamilies", Json::List(families.remove(&z.id).unwrap_or_default()));
-                append(&mut data, "prospectableResourceNodes", Json::List(nodes.remove(&z.id).unwrap_or_default()));
+                put(&mut data, "trackableMobFamilies", Json::List(families.remove(&z.id).unwrap_or_default()));
+                put(&mut data, "prospectableResourceNodes", Json::List(nodes.remove(&z.id).unwrap_or_default()));
             }
             zones.push(data);
         }
