@@ -41,9 +41,12 @@ class Results(unittest.TestCase):
             self.assertEqual(set(report["crowds"]), set(KINDS))
             for sizes in report["crowds"].values():
                 self.assertEqual(tuple(sizes), SIZES[:len(sizes)])
+            self.assertEqual(set(report["refused_after_ms"]), {"0", "5", "20", "50", "200"})
         # The new program was measured beside every crowd, with all pages.
         for sizes in after["crowds"].values():
             self.assertEqual([row["pages"] for row in sizes.values()], [30] * len(SIZES))
+        # Whoever sends at once keeps the place.
+        self.assertEqual(after["refused_after_ms"]["0"], 0)
 
     def test_the_report_gives_these_numbers(self):
         text = (HERE / "REPORT.md").read_text(encoding="utf-8")
@@ -58,6 +61,8 @@ class Results(unittest.TestCase):
         for words in (
             "12,000 altered requests", f"{checks['answers']} answers", f"{checks['pages']} pages",
             f"{checks['storms']} storms, {checks['kills']} of them", f"{checks['made_room']} of 300",
+            f"{after['refused_after_ms']['20']} of 30 pages were refused when 20 milliseconds",
+            f"{after['refused_after_ms']['50']} of 30 after 50 milliseconds",
         ):
             self.assertIn(words, text)
 
