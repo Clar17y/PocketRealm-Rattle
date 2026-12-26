@@ -1,7 +1,5 @@
 # A won attack that the game reports as an error
 
-This is a draft. It describes a local build that has not been released or measured.
-
 In the original, a player who wins their own attack in the Arena gets an error. The fight, both ratings, the turns and the wear are already saved at that moment. Everything after it is lost. The win is checked against no achievement and counts for no assignment, nobody's damage counts, and the opponent gets no push message. The [challenge service](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/pvp/challenge.ts#L257-L261) adds one to a column that the [database schema](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/database/prisma/schema.prisma#L1052) does not have. We ran the unchanged service with a stand-in that refuses unknown columns. We did not run the original with a real database.
 
 The native game shows the result instead of the error and otherwise keeps that outcome. A fight that you win as the defender counts as intended.
@@ -47,7 +45,7 @@ The [comparison](../../checks/pvp_replay.mjs) runs the pinned services and the p
 
 The proofs cover the range of opponents, how far the ladder looks, the order of the refusals, prices, waiting time and revenge, ratings, records, the escape, the arithmetic behind the health, stamina and mana that an attacker keeps and behind the wear on both sides, and the single steps of a round. What goes into that arithmetic, when an attacker has to escape, the last random word, the order of the steps in a whole fight, the pages, the forms and the files are tested, not proved. All 49 new deliberate faults were refused, 31 of them with a printed counterexample. For the other 18 the checker names the broken rule. The [fault checks](../../checks/controls.py) also alter each failure log in four ways, and every altered copy was refused.
 
-The [benchmark](../../checks/pvp_bench.py) for groups of 2, 8 and 32 members is ready, but its timings have not been recorded. We looked at every page in a browser window as narrow as a phone, not on a real phone.
+The times for groups of 2, 8 and 32 members are [below](#measured-cost). We looked at every page in a browser window as narrow as a phone, not on a real phone.
 
 ## What a player would notice
 
@@ -77,3 +75,35 @@ The [benchmark](../../checks/pvp_bench.py) for groups of 2, 8 and 32 members is 
 - The service lets somebody below level 10 scout anybody, also themselves. Only the page prevents it.
 
 We kept all of these. The price on the button, the text of the letter and the missing check for scouting were read in the code. The comparison ran the code behind the others.
+
+## Measured cost
+
+The Arena and the fights in sites were released together. They share one program, one build and one full check.
+
+Building the [game](https://github.com/Clar17y/PocketRealm-Rattle/tree/482ceffbdf25785cfbc2c8ff68cedaa08b27af04) and its tests took 740.21 seconds with the existing compiler and cache and reached 13,367,072 KiB. Other builds shared the machine at that time. Building the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/9fd02f8a83dea8df16674a31368e4bc48f7025d9) took 20.34 seconds, mostly from the cache, and gave the same binary. All 999 tests across 61 targets passed, including 403 application tests. The [build script](../../../scripts/build-realm.sh) confirmed that the 3,518,904-byte binary is the verified one and that the compiler listed no outstanding axioms. The [manifest](build.json) binds 1006 inputs and the two records above.
+
+We split the commands of the [full verification script](../../../scripts/verify-realm.sh) into 53 parts and ran up to 4 at once. They finished in 3,299.54 seconds. Added together, the parts ran for 13,133.29 seconds. The largest process reached 2,509,420 KiB. Together they rejected all 642 deliberate faults across the native game and repeated the checks of all earlier releases with the same executable. An earlier run, on the [revision before](https://github.com/Clar17y/PocketRealm-Rattle/tree/205f31045ee03ec0cbdc988f713336942b92abbf), refused the same faults but stopped at a stored result of the room campaign that was out of date. The comparison of the binaries, the use of the cache, the other builds, the earlier run, the limit of 4 and the cost of each part come from logs that we do not publish.
+
+These figures leave out the time spent on investigation, test fixtures, review and repairs.
+
+[First run](timing.json) · [Repeat](repeat.json) · [Workload](../../checks/pvp_bench.py) · [Recompute the tables](check.py)
+
+| Measurement | n per run | timing median | timing p95 | repeat median | repeat p95 |
+|---|---:|---:|---:|---:|---:|
+| Start of the game, 2 members (ms) | 20 | 5.1931 | 5.9645 | 4.7438 | 5.1141 |
+| Start of the game, 8 members (ms) | 20 | 9.2889 | 10.9837 | 9.1393 | 10.4159 |
+| Start of the game, 32 members (ms) | 20 | 29.2164 | 31.6167 | 30.0145 | 32.1835 |
+| Arena with its ladder, 2 members (ms) | 20 | 0.4978 | 0.6092 | 0.4063 | 0.4625 |
+| Arena with its ladder, 8 members (ms) | 20 | 0.6223 | 0.6693 | 0.6068 | 0.7708 |
+| Arena with its ladder, 32 members (ms) | 20 | 1.1607 | 1.4398 | 1.1493 | 1.4021 |
+| First page of the fight history, 2 members (ms) | 20 | 0.4554 | 0.5130 | 0.3853 | 0.4659 |
+| First page of the fight history, 8 members (ms) | 20 | 0.4617 | 0.5634 | 0.4499 | 0.5354 |
+| First page of the fight history, 32 members (ms) | 20 | 0.5944 | 0.6934 | 0.6207 | 0.7028 |
+| Replay of one fight, 2 members (ms) | 20 | 0.5887 | 0.8384 | 0.5683 | 0.6564 |
+| Replay of one fight, 8 members (ms) | 20 | 0.4251 | 0.5616 | 0.4311 | 0.4895 |
+| Replay of one fight, 32 members (ms) | 20 | 0.5816 | 0.6800 | 0.5769 | 0.7042 |
+| Challenge, 2 members (ms) | 20 | 16.1380 | 18.6557 | 14.3148 | 14.8203 |
+| Challenge, 8 members (ms) | 20 | 21.1009 | 25.1420 | 19.2971 | 20.6939 |
+| Challenge, 32 members (ms) | 20 | 37.7301 | 45.1515 | 37.9987 | 40.9849 |
+
+We took these times with a build of the revision before, which gave the same binary. In each run, each group first plays until everybody has a hundred fights in the record. Then the game starts 20 times with these files and computes every kept fight again. This is measured from launching the program until it has printed its address and been stopped again. After each start one member opens the ladder, the history and one fight and challenges another member. These are local requests, one after another. They say nothing about a public server.

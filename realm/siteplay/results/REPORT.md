@@ -1,7 +1,5 @@
 # A room fight that can stop after any round
 
-This is a draft. It describes a local build that has not been released or measured.
-
 [Player guide](../README.md) · [Contract](../CONTRACT.md) · [Rules](../src/lib.rt) · [One round](../src/round.rt) · [Saved record](../../app/src/site_log.rt) · [Actions](../../app/src/site_fight.rt)
 
 ## The save holds decisions, not results
@@ -20,7 +18,7 @@ Everything behind the new record is a complete save in the older format, with th
 
 An automatic room stops after 100 rounds, a fight by hand after 1,000. The shared wear rules are proved for up to 500 hits at once, which five enemies land in about 120 rounds. An early version of this area refused the last round of such a fight, every time. Wear is now charged in portions of at most 500 hits. Each hit costs 0.03 durability, so the sum is the same as the original's single charge. A test plays a fight to round 1,000 while the player throws away the equipment and the potions it started with.
 
-Each request loads the save, and that plays the open fight and the last reported one again from their first round, also for a page that shows neither. The fight and its report also list every round, so these two pages grow with the fight. The [benchmark](../../checks/siteplay_bench.py) for fights of up to 1,000 rounds is ready, but its timings have not been recorded.
+Each request loads the save, and that plays the open fight and the last reported one again from their first round, also for a page that shows neither. The fight and its report also list every round, so these two pages grow with the fight. The times for fights of up to 1,000 rounds are [below](#measured-cost).
 
 ## A world boss in the middle of a room
 
@@ -85,6 +83,45 @@ In the middle of a second room the campaign damages the save. It cuts the new re
 - A fight by hand ends as a defeat after 1,000 rounds and can use 255 different template steps. The original has no such limits.
 - A refused start and a fight lost for missing turns leave no lock behind. The original can leave the player locked.
 - After a knockout by a world boss the next round has to wait for the recovery. The original plays it.
+
+## Measured cost
+
+The Arena and the fights in sites were released together. They share one program, one build and one full check.
+
+Building the [game](https://github.com/Clar17y/PocketRealm-Rattle/tree/482ceffbdf25785cfbc2c8ff68cedaa08b27af04) and its tests took 740.21 seconds with the existing compiler and cache and reached 13,367,072 KiB. Other builds shared the machine at that time. Building the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/9fd02f8a83dea8df16674a31368e4bc48f7025d9) took 20.34 seconds, mostly from the cache, and gave the same binary. All 999 tests across 61 targets passed, including 403 application tests. The [build script](../../../scripts/build-realm.sh) confirmed that the 3,518,904-byte binary is the verified one and that the compiler listed no outstanding axioms. The [manifest](build.json) binds 1006 inputs and the three records above.
+
+We split the commands of the [full verification script](../../../scripts/verify-realm.sh) into 53 parts and ran up to 4 at once. They finished in 3,299.54 seconds. Added together, the parts ran for 13,133.29 seconds. The largest process reached 2,509,420 KiB. Together they rejected all 642 deliberate faults across the native game and repeated the checks of all earlier releases with the same executable. An earlier run, on the [revision before](https://github.com/Clar17y/PocketRealm-Rattle/tree/205f31045ee03ec0cbdc988f713336942b92abbf), refused the same faults but stopped at a stored result of the room campaign that was out of date. The comparison of the binaries, the use of the cache, the other builds, the earlier run, the limit of 4 and the cost of each part come from logs that we do not publish.
+
+These figures leave out the time spent on investigation, test fixtures, review and repairs.
+
+[First run](timing.json) · [Repeat](repeat.json) · [Workload](../../checks/siteplay_bench.py) · [Recompute the tables](check.py)
+
+| Measurement | n per run | timing median | timing p95 | repeat median | repeat p95 |
+|---|---:|---:|---:|---:|---:|
+| First page after a start, 1 round before it (ms) | 20 | 1.3829 | 1.7048 | 1.4371 | 1.6386 |
+| First page after a start, 10 rounds before it (ms) | 20 | 1.7552 | 2.5102 | 1.7884 | 1.9024 |
+| First page after a start, 100 rounds before it (ms) | 20 | 5.2486 | 6.1911 | 4.9756 | 5.4909 |
+| First page after a start, 998 rounds before it (ms) | 20 | 39.1287 | 45.2019 | 38.8844 | 40.7642 |
+| Same page again, 1 round before it (ms) | 20 | 1.2789 | 1.4509 | 1.3370 | 1.5620 |
+| Same page again, 10 rounds before it (ms) | 20 | 1.6440 | 2.3795 | 1.6036 | 1.7691 |
+| Same page again, 100 rounds before it (ms) | 20 | 5.0053 | 5.5375 | 4.9736 | 5.6145 |
+| Same page again, 998 rounds before it (ms) | 20 | 38.4331 | 39.2936 | 38.1707 | 49.0176 |
+| Start page, 1 round before it (ms) | 20 | 1.8998 | 2.1993 | 1.8408 | 1.9625 |
+| Start page, 10 rounds before it (ms) | 20 | 1.8729 | 2.4410 | 1.8069 | 2.0357 |
+| Start page, 100 rounds before it (ms) | 20 | 1.9080 | 2.2255 | 1.9039 | 2.1501 |
+| Start page, 998 rounds before it (ms) | 20 | 2.2296 | 2.7794 | 2.1979 | 2.5063 |
+| Next round, 1 round before it (ms) | 20 | 3.3023 | 4.0130 | 3.1297 | 3.3233 |
+| Next round, 10 rounds before it (ms) | 20 | 3.3421 | 3.5419 | 3.1309 | 3.3201 |
+| Next round, 100 rounds before it (ms) | 20 | 3.7447 | 4.1271 | 3.4588 | 3.7298 |
+| Next round, 998 rounds before it (ms) | 20 | 4.9687 | 5.1832 | 4.8113 | 5.1530 |
+| Room fought at once (ms) | 20 | 3.5135 | 3.7628 | 3.4654 | 4.1069 |
+| Its report of 100 rounds (ms) | 20 | 4.9557 | 5.2765 | 4.9572 | 6.9677 |
+| Start page after 100 rounds (ms) | 20 | 1.8685 | 2.2482 | 1.9835 | 2.4243 |
+| Last round by hand (ms) | 20 | 5.5185 | 5.8592 | 5.4278 | 5.8113 |
+| Its report of 1,000 rounds (ms) | 20 | 37.0060 | 41.2405 | 40.2203 | 41.8765 |
+| Start page after 1,000 rounds (ms) | 20 | 2.1561 | 2.4034 | 2.2956 | 2.9380 |
+
+We took these times with a build of the revision before, which gave the same binary. A character who only defends has 1, 10, 100 or 998 rounds behind it. In each run the game starts 20 times with each of these saves, opens the fight twice and the start page once and plays one more round. The last six rows time the two longest fights, each with its report and the start page: the same room fought at once, which stops after 100 rounds, and round 1,000 by hand. These are local requests, one after another. They say nothing about a public server.
 
 ## Limits
 
