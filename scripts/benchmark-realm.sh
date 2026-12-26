@@ -57,3 +57,4 @@ measure_campaign worldevents event_bench
 measure_campaign pvp pvp_bench
 measure_campaign siteplay siteplay_bench
 measure_campaign guilds guild_bench
+measure_campaign raids raid_bench
