@@ -694,9 +694,9 @@ fn party_passes_on_what_the_browser_calls_itself() {
     for (headers, agent) in [("", ""), ("uSeR-aGeNt: \t Mozilla/5.0 <b> \r\n", "Mozilla/5.0 <b>"), ("User-Agent:\r\n", "")] {
         assert_eq!(party(get_with(headers).as_bytes()).unwrap().agent, agent);
     }
-    // Bytes that are no text count as no name.
+    // A header holds nothing but plain ASCII, whatever its name is.
     let raw = [b"GET / HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nUser-Agent: x".as_slice(), &[0xff], b"\r\n\r\n"].concat();
-    assert_eq!(party(&raw).unwrap().agent, "");
+    assert_eq!(party(&raw).err(), Some(400));
 }
 
 #[test]
