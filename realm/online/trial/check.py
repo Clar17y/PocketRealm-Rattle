@@ -531,7 +531,35 @@ def farewell(program):
         holder.ask("COMMIT;")
         assert [one.result()[0] for one in asked] == [200] * 2
     assert s.process.wait(5) == 0 and receipts() == before + 42
-    holder.close()
+    # Whoever listens hears at once that it ends. A request between its checks is still answered.
+    who = player(240)
+    sql("""INSERT INTO seasons(id, name, status, starts_at, ends_at)
+           VALUES ('trial', 'Trial', 'active', TIMESTAMP '2026-05-01', TIMESTAMP '2027-06-01');""")
+    try:
+        s = Server(program, WORKERS=4)
+        s.ready()
+        sid = signed_in(s, who, accountId="account-240", seasonId="trial")
+        while "presence" not in polling(s, sid):
+            pass
+        holder.ask("BEGIN; LOCK TABLE seasons IN ACCESS EXCLUSIVE MODE;")
+        with ThreadPoolExecutor(2) as pool, socket.create_connection(("127.0.0.1", s.port), 5) as stream:
+            stream.sendall(b"GET /socket.io/?EIO=4&transport=websocket HTTP/1.1\r\nHost: trial\r\nConnection: Upgrade\r\n"
+                           b"Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n")
+            assert stream.recv(4096).startswith(b"HTTP/1.1 101")
+            listens = pool.submit(polling, s, sid)
+            asks = pool.submit(s.ask, "POST", "/api/v1/casino/exchange", who, {})
+            waits()
+            s.process.send_signal(signal.SIGTERM)
+            assert listens.result(2) == "1"
+            # The last frame says that the server goes away.
+            with stream.makefile("rb") as incoming:
+                assert incoming.read().endswith(b"\x88\x02\x03\xe9")
+            holder.ask("COMMIT;")
+            assert asks.result()[1]["error"]["code"] == "VALIDATION_ERROR"
+        assert s.process.wait(5) == 0
+    finally:
+        holder.close()
+        sql("DELETE FROM seasons WHERE id = 'trial';")
 
 
 def crash(program):
@@ -699,6 +727,8 @@ def input_edges(program):
             client.close()
             assert response.status == 500 and body["error"]["code"] == "INTERNAL_ERROR"
             assert body["error"]["requestId"] == response.headers["x-request-id"] != "not-a-uuid"
+        # The sign-in counts before a query that nobody can decode.
+        assert s.ask("GET", "/api/v1/turns?x=%&y=%zz")[0] == 401
         with socket.create_connection(address, 5) as large:
             large.sendall(b"POST /api/v1/admin/turns/grant HTTP/1.1\r\nHost: test\r\n"
                           b"Content-Type: application/json\r\nContent-Length: 102401\r\n\r\n" + b" " * 102401)
@@ -804,16 +834,29 @@ def traces(program):
         assert secret not in text and s.tokens[who] not in text and who not in text and "Stopping." in text
 
 
+def soon(question, rows):
+    """Work behind the answer is done within two seconds."""
+    for _ in range(200):
+        if sql(question) == rows:
+            return
+        time.sleep(0.01)
+    assert sql(question) == rows
+
+
 def admission(program):
     who = player(99)
     with server(program) as s:
         s.tokens[who] = token(who, seasonId="missing")
         assert s.ask("POST", "/api/v1/casino/exchange", who, {})[1]["error"]["code"] == "SEASON_STATE_UNAVAILABLE"
+        # Whoever is refused has been here all the same.
+        soon(f"SELECT last_active_at IS NOT NULL FROM players WHERE id = '{who}';", [["t"]])
         sql("""INSERT INTO seasons(id, name, status, starts_at, ends_at)
                VALUES ('trial', 'Trial', 'ended', TIMESTAMP '2026-05-01', TIMESTAMP '2026-06-01');""")
         try:
             s.tokens[who] = token(who, seasonId="trial")
             assert s.ask("POST", "/api/v1/casino/exchange", who, {})[1]["error"]["code"] == "SEASON_ENDED"
+            sql("UPDATE seasons SET status = 'archived' WHERE id = 'trial';")
+            assert s.ask("POST", "/api/v1/casino/exchange", who, {})[1]["error"]["code"] == "SEASON_STATE_UNAVAILABLE"
             sql("UPDATE seasons SET status = 'active' WHERE id = 'trial';")
             for _ in range(30):
                 assert s.ask("POST", "/api/v1/casino/exchange", who, {})[1]["error"]["code"] == "VALIDATION_ERROR"
@@ -1076,6 +1119,40 @@ def hashes(program):
         print(f"  {answers.count(401)} of 10 password changes at once were tried, and a sign-in took {seconds * 1000:.0f} ms")
 
 
+def forgotten(program):
+    """The answer comes before the work, whether somebody has this address or not."""
+    path, sent = "/api/v1/auth/forgot-password", {"message": "If that email is verified with us, we've sent a reset link."}
+    with newcomer(program, "ForgetfulOwner") as (s, who, _, good):
+        sql(f"UPDATE accounts SET email_verified = true WHERE id = (SELECT account_id FROM players WHERE id = '{who}');")
+        count = f"""SELECT count(*) FROM password_reset_tokens t JOIN players p USING (account_id) WHERE p.id = '{who}';"""
+        holder = Session()
+        try:
+            holder.ask("BEGIN; LOCK TABLE accounts IN ACCESS EXCLUSIVE MODE;")
+            for mail in (good["email"], "nobody@trial.invalid"):
+                assert s.ask("POST", path, body={"email": mail}, timeout=3)[:2] == (200, sent)
+            holder.ask("COMMIT;")
+        finally:
+            holder.close()
+        soon(count, [["1"]])
+
+
+def runs(program):
+    """Many sign-ins look for new events once a minute, and a visit has no receipt."""
+    with newcomer(program, "EventfulOwner") as (s, who, _, good):
+        last = f"SELECT last_active_at IS NOT NULL FROM players WHERE id = '{who}';"
+        time.sleep(0.2)
+        before = receipts()
+        for _ in range(3):
+            assert s.ask("POST", "/api/v1/auth/login", body=good)[0] == 200
+        time.sleep(0.3)
+        assert receipts() - before in (3, 4), receipts() - before
+        sql(f"UPDATE players SET last_active_at = NULL WHERE id = '{who}';")
+        before = receipts()
+        s.ask("GET", "/api/v1/leaderboard/categories", who)
+        soon(last, [["t"]])
+        assert receipts() == before
+
+
 def rooms(program):
     """The room of a guild waits for the database alone, and its messages outlive a failed read."""
     friend = player(42)
@@ -1169,7 +1246,7 @@ def lockout(program):
 
 TESTS = (health, rules, strangers, alone, lost, killed, gone, outage, limits, circle, mixed, farewell, crash, order, names, rounds,
          empty, view, cleanup, traces, unique, refusal, shared, roster, repeat, timer, grant, admission, startup, probes, input_edges, session,
-         crowd, hashes, rooms, rotation, stale_password, lockout)
+         crowd, hashes, forgotten, runs, rooms, rotation, stale_password, lockout)
 
 
 def main() -> None:

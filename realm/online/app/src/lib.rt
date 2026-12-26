@@ -22,7 +22,7 @@ use std::env;
 use std::net::TcpListener;
 use std::process::ExitCode;
 use std::signal::{Signal, Signals};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -54,6 +54,14 @@ fn schema(source: &Source, fixture: bool) -> Result<(), &'static str> {
         return Err("Game tables differ. Apply the original migrations.");
     }
     Ok(())
+}
+
+/// True at most once a minute. The original looks for due events after a sign-in, but not more often.
+fn due(last: &Mutex<u64>, now: u64) -> bool {
+    let mut last = last.lock().unwrap();
+    let due = now.saturating_sub(*last) >= 60_000;
+    if due { *last = now; }
+    due
 }
 
 fn setting(name: &str, otherwise: usize) -> Option<usize> { match env::var(name) { Ok(text) => text.parse().ok(), Err(_) => Some(otherwise) } }
@@ -94,8 +102,9 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
     let mut game = Game {
         board: board.clone(), secret: secret.into_bytes(), seed, trial,
         stopping: only.is_some() && env::var("REFERENCE_DRAINING").as_deref() == Ok("1"),
-        visits: Default::default(),
+        visits: Default::default(), visitor: None,
     };
+    let runs = Arc::new(Mutex::new(0));
     let _timer = if only.is_none() {
         let mut slots = schedule::Schedule::default();
         Some(board.periodic(clock.clone(), move |board, now| slots.tick(board, now)))
@@ -107,8 +116,17 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
     loop {
         let mut requests = VecDeque::from(door.look(200));
         for (id, why) in door.faults() { log::refused(&id, why); }
+        if end.is_none() && stop.load(Ordering::SeqCst) {
+            say("Stopping.");
+            game.stopping = true;
+            door.shut();
+            // Whoever only listens goes first. Everybody else still gets an answer.
+            live.stop(&mut door, &mut requests, clock());
+            end = Some(Instant::now());
+        }
         live.pump(&mut door, &mut requests, clock());
         loop {
+            game.visit(clock());
             messages.drain(&mut live, &mut door, &mut requests, &board, &publish, &clock);
             // A database guard resumes at the next guard on this thread. Workers never wait for workers.
             let (ticket, since, trace, route) = if let Some(item) = passwords.next() {
@@ -148,11 +166,18 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
                     failure = Some(full());
                     busy(id)
                 }
+                Dispatch::Later(act, done) => {
+                    let trace = Trace::background(&id, "reset");
+                    let own = trace.clone();
+                    if board.put_since(since, act, move |result| if let Err(failure) = &result { own.failed(failure); }).is_err() {
+                        trace.crowded();
+                    }
+                    answer(done, id, None)
+                }
                 Dispatch::Do(act, catch_up) => {
-                    let publish = publish.clone();
-                    let jobs = board.clone();
+                    let (publish, jobs, runs, now) = (publish.clone(), board.clone(), runs.clone(), clock());
                     if board.put_since(since, act, move |result| {
-                        let seed = catch_up.filter(|_| result.as_ref().is_ok_and(|d| d.status == 200));
+                        let seed = catch_up.filter(|_| result.as_ref().is_ok_and(|d| d.status == 200) && due(&runs, now));
                         let trace = Trace::background(&own.id, "events");
                         tell(&bell, ticket, result, own, &publish);
                         if let Some(seed) = seed {
@@ -180,16 +205,11 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
             requests.extend(door.reply(ticket, answer));
         }
         if swept.elapsed() >= Duration::from_millis(250) { swept = Instant::now(); board.sweep(); }
-        match end {
-            None => if stop.load(Ordering::SeqCst) {
-                say("Stopping.");
-                game.stopping = true;
-                door.shut();
-                board.close();
-                end = Some(Instant::now());
-            },
+        if let Some(since) = end {
+            // No request can come to the board any more, from its first byte to its last check.
+            if !door.under_way() { board.close(); }
             // The workers are done, and everybody has the answer.
-            Some(since) => if (workers.finished() && door.clients() == 0) || since.elapsed() >= Duration::from_secs(FAREWELL) { break; },
+            if (workers.finished() && door.clients() == 0) || since.elapsed() >= Duration::from_secs(FAREWELL) { break; }
         }
     }
     if workers.finished() { ExitCode::SUCCESS } else { ExitCode::from(1) }

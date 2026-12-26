@@ -60,6 +60,8 @@ pub enum Input {
     Publish { room: String, name: String, value: Json, members: Members },
     Direct(String, String, Json),
     Revoke(String, String),
+    /// Ends every session and opens no other one. The clients connect again by themselves, to the next process.
+    Stop,
 }
 
 #[derive(Drop)]
@@ -257,6 +259,10 @@ impl Hub {
                 if let Some(s) = self.sessions.iter_mut().find(|s| s.socket == socket && s.rooms.actor.is_some()) {
                     s.queue(&Packet::Event(name, vec![value]), &mut self.ctx);
                 }
+            }
+            Input::Stop => {
+                self.limit = 0;
+                for session in &mut self.sessions { session.abort(1001, &mut self.ctx); }
             }
             Input::Revoke(room, reason) => {
                 let event = Packet::Event("session:revoked".to_string(), vec![object! { "reason": reason }]);

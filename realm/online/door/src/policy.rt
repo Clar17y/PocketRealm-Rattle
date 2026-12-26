@@ -82,7 +82,7 @@ impl Policy {
     }
 
     pub fn begin(&mut self, head: &mut Head, peer: IpAddr) -> (Headers, Option<Answer>) {
-        let ip = head.forwarded.as_deref().and_then(|s| s.parse().ok()).unwrap_or(peer);
+        let ip = head.forwarded.as_deref().and_then(sender).unwrap_or(peer);
         let mut headers = Headers::new(head, address(ip));
         if let Some(origin) = &headers.origin {
             if !self.origins.contains(origin) && !(self.development && local(origin)) {
@@ -102,19 +102,35 @@ impl Policy {
         // The extra spend action belongs only to the database concurrency trial.
         if (path == "/api/v1" || path.starts_with("/api/v1/")) &&
             !matches!(path, "/api/v1/premium/webhook/stripe" | "/api/v1/turns/spend") {
-            let answer = self.limit(&mut headers, "api", 120, 60, "Too many requests, please try again later");
+            let ip = headers.ip;
+            let answer = self.limit(Some(&mut headers), ip, "api", 120, 60, "Too many requests, please try again later");
             return (headers, answer);
         }
         (headers, None)
     }
 
-    pub fn limit(&mut self, headers: &mut Headers, name: &'static str, most: u32, seconds: u32, message: &str) -> Option<Answer> {
-        let rate = self.counters.count((self.clock)(), headers.ip, name, most, seconds);
-        headers.rate = Some(rate);
+    pub fn limit(&mut self, headers: Option<&mut Headers>, ip: u128, name: &'static str, most: u32, seconds: u32, message: &str)
+        -> Option<Answer>
+    {
+        let rate = self.counters.count((self.clock)(), ip, name, most, seconds);
+        let mut id = String::new();
+        if let Some(headers) = headers {
+            headers.rate = Some(rate);
+            id = headers.id.clone();
+        }
         if rate.allowed { return None; }
         let body = format!("{{\"error\":\"{message}\",\"code\":\"RATE_LIMITED\"}}");
-        Some(Answer { status: 429, id: headers.id.clone(), later: Some(rate.reset), body, ..Answer::default() })
+        Some(Answer { status: 429, id, later: Some(rate.reset), body, ..Answer::default() })
     }
+}
+
+// A proxy may add the port, as in `192.0.2.1:4711` or `[2001:db8::1]:4711`.
+fn sender(text: &str) -> Option<IpAddr> {
+    let host = match text.strip_prefix('[') {
+        Some(rest) => rest.split_once(']')?.0,
+        None => text.split_once(':').filter(|(_, port)| !port.contains(':')).map_or(text, |(host, _)| host),
+    };
+    host.parse().ok()
 }
 
 pub fn reads_json(request: &Request) -> bool {

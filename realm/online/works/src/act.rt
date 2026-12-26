@@ -255,7 +255,7 @@ fn attempt(act: &dyn Act, base: &mut Option<Base>, source: &Source, clock: &Cloc
         }
         let (step, said, saved) = match result {
             Ok((done, None)) => {
-                undo(base);
+                if mode != Mode::One { undo(base); }
                 return Ok(done);
             }
             Ok((done, Some(number))) => match open.ask(COMMIT, &[]) {

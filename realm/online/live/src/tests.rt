@@ -464,3 +464,18 @@ fn unfinished_messages_are_short_before_the_sign_in_and_counted()
     let ping = hub.step(now(0), Input::Bytes(2, vec![0, 0, 0, 88]));
     assert!(matches!(ping.as_slice(), [Effect::Send(2, _), Effect::Held(2, 7)]));
 }
+
+#[test]
+fn a_stop_ends_every_session_and_opens_no_other()
+    panics_only_if { ⊤ }
+{
+    let mut hub = Hub::new(8, b"test".to_vec());
+    login(&mut hub, 1, "p");
+    hub.step(now(0), open(2, false));
+    hub.step(now(0), Input::Poll(3, "s2".to_string()));
+    let last = hub.step(now(0), Input::Stop);
+    // The poll that waits gets the last packet of its session, not an error.
+    assert!(closed(&last, 1) && reply(&last, 3, 200) == "1");
+    assert_eq!(hub.count(), 0);
+    assert!(reply(&hub.step(now(0), open(4, false)), 4, 400).contains("Bad request"));
+}

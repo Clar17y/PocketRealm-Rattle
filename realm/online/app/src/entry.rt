@@ -21,6 +21,8 @@ pub struct Game {
     pub seed: fn(&str) -> Option<u32>,
     pub trial: bool,
     pub visits: Visits,
+    /// The player and the number of the last request.
+    pub visitor: Option<(String, String)>,
 }
 
 pub enum Dispatch {
@@ -29,11 +31,14 @@ pub enum Dispatch {
     Busy(Failure),
     Password(onlineentry::Request),
     Do(Box<dyn Act + Send>, Option<u32>),
+    /// The answer comes before the work, so that not even its time tells what the work has found.
+    Later(Box<dyn Act + Send>, Done),
     Lookup(Lookup, Admission),
 }
 
 impl Dispatch {
     pub fn prepared(request: onlineentry::Request) -> Self {
+        if let Some(done) = request.known() { return Self::Later(Box::new(request), done); }
         let catch_up = request.catch_up();
         Self::Do(Box::new(request), catch_up)
     }
@@ -43,7 +48,8 @@ struct Visit { player: String, now: u64 }
 
 impl Act for Visit {
     fn players(&self) -> &[String] { std::slice::from_ref(&self.player) }
-    fn mode(&self) -> Mode { Mode::Write }
+    // It can happen twice without harm, so it needs no receipt.
+    fn mode(&self) -> Mode { Mode::One }
     fn seed(&self) -> u32 { 0 }
     fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
         let rows = tx.ask("UPDATE players SET last_active_at = TIMESTAMP 'epoch' + $2::bigint * INTERVAL '1 ms' \
@@ -73,8 +79,8 @@ impl Act for Lookup {
                 let rows = tx.ask("SELECT status FROM seasons WHERE id = $1::text", &[id])?;
                 match rows.get(0).and_then(|row| row.get_text(0).ok().flatten()) {
                     Some("active") => 200,
-                    Some(_) => 403,
-                    None => 503,
+                    Some("ended") => 403,
+                    _ => 503,
                 }
             }
         };
@@ -108,15 +114,17 @@ fn decode(raw: &str, form: bool) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-fn query(raw: &str) -> Option<Json> {
-    let mut pairs = Vec::new();
-    let mut positions = BTreeMap::new();
+// The original keeps the raw text of a name or a value that it can't decode, except for the pluses.
+fn field(raw: &str) -> String { decode(raw, true).unwrap_or_else(|| raw.replace('+', " ")) }
+
+fn query(raw: &str) -> Json {
+    let mut pairs: Vec<(String, Json)> = Vec::new();
+    let mut positions: BTreeMap<String, usize> = BTreeMap::new();
     for pair in raw.split('&').take(1000).filter(|pair| !pair.is_empty()) {
         let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
-        let name = decode(name, true)?;
-        let value = Json::Text(decode(value, true)?);
-        if let Some(&place) = positions.get(&name) {
-            let (_, first): &mut (String, Json) = pairs.get_mut(place)?;
+        let (name, value) = (field(name), Json::Text(field(value)));
+        let place = positions.get(&name).copied();
+        if let Some((_, first)) = place.and_then(|place| pairs.get_mut(place)) {
             if let Json::List(items) = first { items.push(value); }
             else { *first = Json::List(vec![std::mem::replace(first, Json::Null), value]); }
         } else {
@@ -124,7 +132,7 @@ fn query(raw: &str) -> Option<Json> {
             pairs.push((name, value));
         }
     }
-    Some(Json::Object(pairs))
+    Json::Object(pairs)
 }
 
 // Decode only captured segments, after matching. An escaped slash belongs to the parameter.
@@ -206,7 +214,19 @@ fn action(parts: &[Part], route: &Route, input: Input, claims: Option<&Claims>, 
     Err(if let Input::Refused(error) = input { error } else { refusal(404, "NOT_FOUND", "Not found") })
 }
 
+// The player whose visit this is, and the number of the request. The rankings also take requests without a sign-in.
+fn visitor(a: &Admission) -> Option<(String, String)> {
+    let counts = a.route.guards.iter().any(|guard| matches!(guard, Guard::SignedIn))
+        || a.route.path.starts_with("/api/v1/leaderboard/");
+    a.claims.as_ref().filter(|_| counts).map(|c| (c.player.clone(), a.trace.id.clone()))
+}
+
 impl Game {
+    /// Call it after the last request has its place on the board. It would wait for its own visit otherwise.
+    pub fn visit(&mut self, now: u64) {
+        if let Some((player, id)) = self.visitor.take() { self.touch(&player, &id, now); }
+    }
+
     fn touch(&self, player: &str, id: &str, now: u64) {
         let mut visits = self.visits.lock().unwrap();
         if visits.get(player).is_some_and(|last| now.saturating_sub(*last) < 60_000) { return; }
@@ -263,7 +283,7 @@ impl Game {
             None if request.token.is_some() => Sender::Unknown,
             None => Sender::Nobody,
         };
-        let query = query(&request.query).ok_or_else(internal)?;
+        let query = query(&request.query);
         let call = Call { sender, address, query, body };
         if self.spends(request) {
             signed_in(sender)?;
@@ -275,6 +295,8 @@ impl Game {
     pub fn resume(&mut self, mut admission: Admission, result: Result<u16, Failure>, now: u64, door: &mut Door, ticket: Ticket)
         -> Result<Dispatch, Stop>
     {
+        // Also for somebody whom this check refuses.
+        self.visitor = visitor(&admission);
         let admin = matches!(admission.route.guards.get(admission.next.saturating_sub(1)), Some(Guard::Admin));
         let status = result.map_err(|failure| Stop {
             error: if admin { internal() } else { unavailable() }, failure: Some(failure),
@@ -292,14 +314,18 @@ impl Game {
         self.advance(admission, now, door, ticket)
     }
 
-    fn advance(&mut self, mut a: Admission, now: u64, door: &mut Door, ticket: Ticket) -> Result<Dispatch, Stop> {
+    fn advance(&mut self, a: Admission, now: u64, door: &mut Door, ticket: Ticket) -> Result<Dispatch, Stop> {
+        let visitor = visitor(&a);
+        let result = self.walk(a, now, door, ticket);
+        self.visitor = visitor.filter(|_| !matches!(&result, Ok(Dispatch::Lookup(..))));
+        result
+    }
+
+    fn walk(&self, mut a: Admission, now: u64, door: &mut Door, ticket: Ticket) -> Result<Dispatch, Stop> {
         while let Some(guard) = a.route.guards.get(a.next) {
             a.next = a.next.saturating_add(1);
             match guard {
-                Guard::SignedIn => {
-                    signed_in(a.call.sender)?;
-                    if let Some(c) = &a.claims { self.touch(&c.player, &a.trace.id, now); }
-                }
+                Guard::SignedIn => signed_in(a.call.sender)?,
                 Guard::Admin => {
                     let account = a.claims.as_ref().ok_or_else(internal)?.account.clone();
                     return Ok(Dispatch::Lookup(Lookup::Admin(account), a));
@@ -357,9 +383,10 @@ mod tests {
         let (_, params) = routes::find(routes::Method::Get, "/api/v1/boss/a+b%2Fc").unwrap();
         assert!(address(params) == Some(object! { "id": "a+b/c" }));
         let expected = Json::List(vec![Json::from("x y"), Json::from("x+y"), Json::from("")]);
-        let fields = query("status=x+y&limit=5&%73tatus=x%2By&status").unwrap();
+        let fields = query("status=x+y&limit=5&%73tatus=x%2By&status");
         assert!(fields.get("status") == Some(&expected));
         assert!(fields.get("limit") == Some(&Json::from("5")));
         assert!(decode("%ff", false).is_none() && decode("a%0", true).is_none());
+        assert!(query("x=%&a+b=%zz+%41&c=%ff") == object! { "x": "%", "a b": "%zz %41", "c": "%ff" });
     }
 }

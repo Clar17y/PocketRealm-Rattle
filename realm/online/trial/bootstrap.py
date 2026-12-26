@@ -61,8 +61,8 @@ def check(names, suite, name):
         raise ValueError(f"{name} expected a successful GET")
     saved = receipts()
     actual = ask(who, request["url"])
-    # The only write is the time of the visit.
-    assert receipts() == saved + 1, receipts() - saved
+    # The time of the visit has no receipt.
+    assert receipts() == saved, receipts() - saved
     errors = list(differences(expected["json"], actual))
     if errors:
         raise AssertionError(f"{name} {len(errors)} differences, first paths " + ", ".join(errors[:20]))
@@ -99,7 +99,7 @@ def check_stale(names):
     query(f"SET session_replication_role = replica; UPDATE players SET active_encounter_site_id = 'nowhere' WHERE id = '{who['id']}';")
     saved = receipts()
     page = ask(who, "/api/v1/game/bootstrap")
-    assert page["player"]["player"]["activeEncounterSiteId"] is None and receipts() == saved + 2, receipts() - saved
+    assert page["player"]["player"]["activeEncounterSiteId"] is None and receipts() == saved + 1, receipts() - saved
     assert query(f"SELECT active_encounter_site_id IS NULL FROM players WHERE id = '{who['id']}';") == [b"t"]
     print("Bootstrap clears a stale encounter site and writes nothing else")
 

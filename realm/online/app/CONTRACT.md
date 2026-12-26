@@ -6,8 +6,15 @@ Administrator routes check the account role on every request. A missing account 
 role returns 403. A failed role lookup returns 500. A token alone cannot grant this access.
 For the nine routes marked in the route table the part sees a refusal of the fields as `Input::Refused`
 and answers after it has looked at the state. If no part takes such a request, the refusal is the answer.
-An authenticated visit schedules a separate activity update at most once a minute per player.
-A failed update clears its reservation. The production seed comes from system randomness.
+Only an ended season is refused with 403. Every other state than active is 503, like a missing season.
+A query that nobody can decode keeps its raw text. A path segment like that is a 500.
+
+A visit writes the time of the last activity at most once a minute per player, for each route with a
+sign-in and for the rankings if somebody has signed in. It comes behind the request itself, and because
+it can happen twice without harm it has no receipt. A failed update clears its reservation.
+After a sign-in or a refresh the server looks for new events, at most once a minute for all players.
+The answer about a forgotten password goes out before the work, so its time tells nothing about the
+address. A failure of the work is only in the log. The production seed comes from system randomness.
 Only standstill uses the request ID as seed and a fixed clock for the door and actions.
 
 PASSWORD_THREADS (default 2) prepare at most 32 outstanding password jobs, and 8 of these places
@@ -44,6 +51,13 @@ have the method `background` and their name as the pattern, refusals of the door
 No line has a path, a header, a body, a message or a value. The write blocks if nobody reads stderr.
 
     2026-12-26T21:00:00.000Z 49b2bb4e-... GET /api/v1/turns 500 INTERNAL_ERROR 42703 SELECT t.current_turns, ...
+
+## Stopping
+
+SIGTERM and SIGINT close the listener and end all live sessions at once, a waiting poll with its last
+packet. The board closes when no request is on its way any more, from its first byte to its last check, so
+everybody who has asked gets an answer. The process ends when the workers are done and the answers are
+written, after 20 seconds at the latest.
 
 ## Health and startup
 
