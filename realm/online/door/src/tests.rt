@@ -61,14 +61,53 @@ fn a_silent_client_leaves_and_a_waiting_one_stays() {
     let (ticket, _) = requests.recv().unwrap();
     let mut silent = TcpStream::connect(address).unwrap();
     silent.write_all(b"GET /half").unwrap();
-    thread::sleep(Duration::from_millis(50));
-    // There is no third place.
-    let mut third = TcpStream::connect(address).unwrap();
-    assert!(third.read(&mut [0]).map_or(true, |n| n == 0));
     assert!(silent.read(&mut [0]).map_or(true, |n| n == 0));
     thread::sleep(Duration::from_millis(500));
     bell.answer(ticket, answer("patience"));
     assert!(read(&mut waiting, "patience").ends_with("patience"));
+}
+
+#[test]
+fn a_full_door_lets_go_of_the_one_that_has_been_quiet_longest() {
+    let (address, bell, requests) = open(Limits { clients: 2, ..Limits::default() });
+    let mut waiting = TcpStream::connect(address).unwrap();
+    waiting.write_all(b"GET /slow HTTP/1.1\r\nhost: a\r\n\r\n").unwrap();
+    let (first, _) = requests.recv().unwrap();
+    let mut silent = TcpStream::connect(address).unwrap();
+    silent.write_all(b"GET /half").unwrap();
+    thread::sleep(Duration::from_millis(50));
+    let mut third = TcpStream::connect(address).unwrap();
+    third.write_all(b"GET /third HTTP/1.1\r\nhost: a\r\n\r\n").unwrap();
+    let (second, request) = requests.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(request.path == "/third" && silent.read(&mut [0]).map_or(true, |n| n == 0));
+    // Both others wait for an answer, so there is no place for a fourth.
+    let mut fourth = TcpStream::connect(address).unwrap();
+    assert!(fourth.read(&mut [0]).map_or(true, |n| n == 0));
+    bell.answer(second, answer("quick"));
+    assert!(read(&mut third, "quick").ends_with("quick"));
+    bell.answer(first, answer("patience"));
+    assert!(read(&mut waiting, "patience").ends_with("patience"));
+}
+
+#[test]
+fn one_address_has_only_some_of_the_places() {
+    let mut door = Door::open(TcpListener::bind("127.0.0.1:0").unwrap(), Limits { address: 2, ..Limits::default() }).unwrap();
+    let request = "GET /a HTTP/1.1\r\nhost: a\r\n\r\n";
+    let (first, ticket, _) = ask(&mut door, request);
+    let (_second, _, _) = ask(&mut door, request);
+    let mut third = TcpStream::connect(door.address().unwrap()).unwrap();
+    third.write_all(request.as_bytes()).unwrap();
+    for _ in 0..5 { assert!(door.look(20).is_empty()); }
+    let refusal = read(&mut third, "nothing");
+    assert!(refusal.starts_with("HTTP/1.1 429") && refusal.contains("connection: close"));
+    assert!(refusal.ends_with("{\"error\":\"Too many connections, please try again later\",\"code\":\"RATE_LIMITED\"}"));
+    // A proxy sends for many. Its connection counts for the one who sent the last request.
+    let _other = ask(&mut door, "GET /a HTTP/1.1\r\nhost: a\r\nx-forwarded-for: 192.0.2.7\r\n\r\n");
+    door.reply(ticket, answer("ok"));
+    drop(first);
+    for _ in 0..5 { assert!(door.look(20).is_empty()); }
+    assert!(door.clients() == 2);
+    let _fourth = ask(&mut door, request);
 }
 
 #[test]
@@ -207,6 +246,35 @@ fn a_refusal_of_the_door_is_told_once() {
     }
     assert!(told == vec![("00000000-0000-4000-8000-000000000001".to_string(), "json")]);
     assert!(read(&mut stream, "nothing").starts_with("HTTP/1.1 500"));
+}
+
+#[test]
+fn whoever_holds_most_leaves_and_some_places_are_never_streams() {
+    use crate::Event;
+    let limits = Limits { clients: 8, extra: 100_000, ..Limits::default() };
+    let mut door = Door::open(TcpListener::bind("127.0.0.1:0").unwrap(), limits).unwrap();
+    let mut streams = Vec::new();
+    for _ in 0..7 {
+        let (stream, ticket, _) = ask(&mut door, OFFER);
+        assert!(door.accept(ticket));
+        streams.push((stream, ticket));
+    }
+    let (mut eighth, ticket, _) = ask(&mut door, OFFER);
+    assert!(!door.accept(ticket));
+    door.reply(ticket, Answer { status: 400, ..answer("full") });
+    assert!(read(&mut eighth, "full").starts_with("HTTP/1.1 400"));
+    let [(_, a), (_, b), ..] = streams.as_slice() else { panic!("two streams") };
+    door.hold(*a, 90_000);
+    door.hold(*b, 40_000);
+    assert!(door.events().is_empty());
+    // The second one crosses the limit, but the first one has more.
+    door.hold(*b, 60_000);
+    assert!(matches!(door.events().as_slice(), [Event::Closed(who)] if who == a));
+    assert!(!door.send(*a, b"x") && door.send(*b, b"x"));
+    door.hold(*b, 0);
+    let [_, _, (_, c), ..] = streams.as_slice() else { panic!("three streams") };
+    door.hold(*c, 110_000);
+    assert!(door.events().is_empty() && door.send(*c, b"x"));
 }
 
 #[test]

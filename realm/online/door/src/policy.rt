@@ -4,6 +4,7 @@ use crate::wire::Headers;
 use crate::{Answer, Method, Request};
 use onlinelimits::Counters;
 use onlinewords::Head;
+use std::collections::BTreeMap;
 use std::env;
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -16,6 +17,8 @@ pub struct Policy {
     origins: Vec<String>,
     development: bool,
     counters: Counters,
+    // How many connections each address has.
+    seats: BTreeMap<u128, usize>,
     /// The ID and the cause of each 500 that the door has given by itself.
     pub faults: Vec<(String, &'static str)>,
 }
@@ -54,10 +57,23 @@ impl Policy {
         let origins = allowed.split(',').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect();
         let start = Instant::now();
         Self {
-            origins, counters: Counters::new(16_384), faults: Vec::new(),
+            origins, counters: Counters::new(16_384), seats: BTreeMap::new(), faults: Vec::new(),
             development: env::var("NODE_ENV").ok().as_deref() != Some("production"),
             clock: Arc::new(move || start.elapsed().as_millis() as u64),
         }
+    }
+
+    /// Moves a connection from one address to another. Returns how many the other one has now.
+    pub fn seat(&mut self, from: Option<u128>, to: Option<u128>) -> usize {
+        if from != to {
+            for (ip, more) in [(from, false), (to, true)] {
+                let Some(ip) = ip else { continue };
+                let count = self.seats.get(&ip).copied().unwrap_or(0);
+                let count = if more { count.saturating_add(1) } else { count.saturating_sub(1) };
+                if count == 0 { self.seats.remove(&ip); } else { self.seats.insert(ip, count); }
+            }
+        }
+        to.and_then(|ip| self.seats.get(&ip).copied()).unwrap_or(0)
     }
 
     pub fn refuse(&mut self, id: &str, why: &'static str) -> Answer {
@@ -112,6 +128,12 @@ pub fn valid(request: &mut Request) -> bool {
     if !reads_json(request) || request.body.is_empty() { return true; }
     if let Some(rest) = request.body.strip_prefix(b"\xef\xbb\xbf") { request.body = rest.to_vec(); }
     onlinewords::valid_json(&request.body)
+}
+
+/// One address has more connections than it may have.
+pub fn crowded(id: &str) -> Answer {
+    let body = "{\"error\":\"Too many connections, please try again later\",\"code\":\"RATE_LIMITED\"}";
+    Answer { id: id.to_string(), status: 429, later: Some(1), body: body.to_string(), ..Answer::default() }
 }
 
 fn internal(id: &str) -> Answer {

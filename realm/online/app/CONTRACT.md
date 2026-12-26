@@ -10,15 +10,24 @@ An authenticated visit schedules a separate activity update at most once a minut
 A failed update clears its reservation. The production seed comes from system randomness.
 Only standstill uses the request ID as seed and a fixed clock for the door and actions.
 
-Two workers prepare at most 32 outstanding password jobs. They release their connections before
-bcrypt and submit results back to the door. Admission to the board includes time already spent
-preparing. Overload gets a busy answer.
+PASSWORD_THREADS (default 2) prepare at most 32 outstanding password jobs, and 8 of these places
+are only for a sign-in. An account has one job that runs and one that waits. A sign-in and a
+registration count for their e-mail address, a reset for its token. They release their connections
+before bcrypt and submit results back to the door. Admission to the board includes time already
+spent preparing. Overload gets a busy answer.
+
+PER_ADDRESS (default 256) limits the connections of one address. See the door and the live part for
+the other limits of connections and events.
 
 A committed action queues its answer and live batch before releasing the board keys. The bridge
 handles upgrades, heartbeats and session revocation. Membership reads and chat commands run on
-the board. A zone or guild publication checks current membership before delivery. Later batches
-wait for that read. Failed reads give no permission to see scoped messages. Delivery is best effort.
-The send cooldown is two seconds for world and one second for each other channel type.
+the board. A message for the room of a zone or a guild waits for a read of the players who listen
+there. Each room has its own queue, and one read serves all that waited when it began. Everything
+else goes out at once. After a failed read or without a place on the board nobody sees the message,
+and it is asked again after 250 ms. It leaves after 30 seconds, and beyond 256 in one room the newest
+does. Delivery is best effort.
+The send cooldown is two seconds for world and one second for each other channel type. Whoever is
+too fast hears so without the database. Pins read the role and nothing else, without a lock or a receipt.
 The temporary chat action lives in the application until the people part exports its action.
 
 Production has one periodic thread. Due seconds cover boss and expedition rounds and roulette,

@@ -1,9 +1,17 @@
 #![dialect(Rust)]
 
 use std::io::{self, BufWriter, Write};
-use onlinelive::{Effect, Hub, Input, Membership, Time};
+use onlinelive::{Effect, Hub, Input, Members, Membership, Time};
 
-fn input(fields: &[&str]) -> Option<Input> {
+// The script names those who are members. The others of the room are not.
+fn members(hub: &Hub, room: &str, players: &str) -> Members {
+    let mut members = Members::new();
+    for id in hub.players(room) { members.insert(id, false); }
+    for id in players.split(',') { members.insert(id.to_string(), true); }
+    members
+}
+
+fn input(hub: &Hub, fields: &[&str]) -> Option<Input> {
     Some(match fields {
         ["tick"] => Input::Tick,
         ["open", id, socket] => Input::Open {
@@ -21,7 +29,7 @@ fn input(fields: &[&str]) -> Option<Input> {
         ),
         ["publish", room, name, value, players] => Input::Publish {
             room: room.to_string(), name: name.to_string(), value: json::read(value.as_bytes())?,
-            allowed: Some(players.split(',').map(str::to_string).collect()),
+            members: members(hub, room, players),
         },
         ["direct", socket, name, value] => Input::Direct(socket.to_string(), name.to_string(), json::read(value.as_bytes())?),
         ["revoke", room, reason] => Input::Revoke(room.to_string(), reason.to_string()),
@@ -40,7 +48,8 @@ fn main() -> io::Result<()> {
         if args.first() == Some(&"reset") {
             hub = Hub::new(1024, b"test".to_vec());
         } else {
-            for effect in hub.step(time, input(&args).unwrap()) {
+            let input = input(&hub, &args).unwrap();
+            for effect in hub.step(time, input) {
                 match effect {
                     Effect::Accept(id) => write!(out, "accept:{id}\t")?,
                     Effect::Send(id, bytes) => {
@@ -49,6 +58,7 @@ fn main() -> io::Result<()> {
                         write!(out, "\t")?;
                     }
                     Effect::Close(id) => write!(out, "close:{id}\t")?,
+                    Effect::Held(_, _) => {}
                     Effect::Lookup { socket, serial, .. } => write!(out, "lookup:{socket}:{serial}\t")?,
                     Effect::Chat { socket, event, value, .. } => {
                         let mut text = Vec::new();
