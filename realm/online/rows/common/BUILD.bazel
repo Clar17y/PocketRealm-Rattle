@@ -1,0 +1,12 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "rowbase",
+    const_eval = True,
+    deps = [
+        "//realm/foreign/openrattle/crypto",
+        "//realm/online/base:onlinebase",
+        "//realm/online/works:onlineworks",
+        "@rattle//library/std",
+    ],
+)

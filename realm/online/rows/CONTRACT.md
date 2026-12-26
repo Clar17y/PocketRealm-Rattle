@@ -1,0 +1,73 @@
+# Original database rows
+
+`tools/rows.py` takes the 87 models of PocketRealm 49b2bb4e and keeps 77 public tables.
+It omits the nine Discord models and push subscriptions. The checked-in manifest holds
+column and key facts only. Run from the repository root.
+
+```sh
+python -B realm/online/tools/rows.py --schema PATH/TO/packages/database/prisma/schema.prisma
+python -B realm/online/tools/rows.py --check
+python -B -m unittest discover -s realm/online/tools
+```
+
+Without `--schema` the generator uses `tables.txt`. Without `--check` it writes the files.
+Both the generated modules and the trial's list of tables follow schema declaration order.
+Use `//realm/online/rows:rows` as the single dependency. It exports the seven groups
+of generated tables. Each group builds separately and shares the implementation in
+`common`. The generator splits at named tables so adding a column only rebuilds one group.
+
+## Connecting
+
+Use UTC and `extra_float_digits=3` on each connection. Before accepting traffic, call
+`rows::check(&mut base)`. Proceed only on `Ok` with an empty list. Each mismatch names the
+table and column, key or enum. The check includes native type and size, nullability, default
+expression, ordered primary and ordinary unique keys and ordered enum labels. It ignores
+column position, unrelated tables, partial indexes, checks, triggers and foreign keys.
+It makes no schema changes.
+
+## Reading and writing
+
+Import `rows::Record`. Each table module has the database name, a struct named after the
+model, `TABLE`, a projection `COLUMNS` and uppercase field constants. Use database column
+names on the struct except for `world_events.type`, which is `kind`. For example,
+
+```rust
+use rows::{Record, players};
+let sql = format!("{} WHERE id=$1::text", players::TABLE.select());
+let result = tx.ask(&sql, &[&id])?;
+let before = players::Player::read(result.get(0).ok_or(Fault::BadRow)?)?;
+let mut after = before.clone();
+after.gold = amount;
+before.patch(tx, &after, &[players::GOLD], false)?;
+```
+
+- The caller owns the transaction, locks, filters, order, business conditions and retries.
+  Use the matching projection. A row has no column metadata of its own. Wrong width,
+  missing required values and conversion errors return `BadRow`.
+- `insert(tx)` uses all values exactly. `create(tx, overrides)` takes all fields without
+  defaults and only the listed fields with defaults. Use `..Default::default()` for
+  placeholders. UUIDv4 and CUID1 use operating system randomness. A generated ID collision
+  gets another attempt, up to four attempts. The transaction clock supplies creation and
+  update times. Both inserts return the row via `RETURNING`, including sequence values.
+- `patch(tx, next, mask, force)` updates selected changed columns only. Force selects
+  even equal values. Empty changes issue no SQL. A real update sets `@updatedAt` to
+  the transaction clock unless the mask specifies the value explicitly. Unknown names,
+  key masks and key changes fail. `delete(tx)` addresses the row by its full key.
+  Both guard all original values, including the sign of zero and the scale of numbers
+  in PostgreSQL's JSONB text. A stale image returns `Replan`.
+- SQL NULL is `None`. JSON stays in PostgreSQL text form, including `Some("null")`.
+  JSON syntax is checked by PostgreSQL. Support ticket arrays preserve SQL NULL, empty
+  arrays and null elements separately. The caller checks which are valid for the domain.
+- Times are signed UTC milliseconds. The magnitude bound in `common/specs/Lib.antt` applies
+  on reading and binding. PostgreSQL also enforces its own timestamp range. Numeric(5,4)
+  uses canonical text with four fractional digits. Doubles must be finite. Parameters
+  use the driver's decimal spelling, including negative zero.
+
+## Evidence
+
+The proof covers the range predicate. SQL semantics, the schema and the driver conversions
+are checked by running the trial in the disposable database. Build `rows_test` and
+`trials:row_trial`, then request `try rows.py`. It replaces the lab's test data with the two
+start recordings, commits a rewrite of every row and compares sorted composite text with
+duplicates intact. Synthetic writes and schema drift tests roll back. Sequence allocation
+itself is outside PostgreSQL rollback.
