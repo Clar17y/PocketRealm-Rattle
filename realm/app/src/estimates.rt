@@ -114,15 +114,21 @@ pub fn focus_field(out: &mut String, g: &Game, highest: u32, chosen: u32) {
 }
 
 /// Say what a focus does, and why a family may be missing.
-pub fn focus_help(out: &mut String, g: &Game, highest: u32) {
+pub fn focus_help(out: &mut String, g: &Game, highest: u32, focus: u32) {
     let families = journeys::families(world::zone(g), |mob| world::beaten(g, mob));
     out.push_str("<details><summary>Exploration Focus</summary>
 <p>Track: Reduce total yield to bias ambushes and sites toward one discovered mob family. Tracking never bypasses unlocked tiers, and non-family outcomes still remain.</p>
 <p>Prospect: Focus resource discoveries toward one resource. You find more gathering places and fewer sites. The higher your skill, the better it works.</p>");
-    if families.is_empty() {
+    if journeys::seeks(focus) {
+        out.push_str("<p>Focus resource discoveries toward the selected resource.</p>");
+    } else if families.is_empty() {
         out.push_str("<p>Discover a mob family in this zone before you can track it.</p>");
     } else if families.iter().all(|f| f.1 == 0 || f.1 > highest) {
         out.push_str("<p>No discovered families can be tracked with your unlocked tiers yet.</p>");
+    } else if journeys::tracks(focus) {
+        out.push_str("<p>Focus on a discovered family.</p>");
+    } else {
+        out.push_str("<p>Tracking is off. Exploration keeps its normal family spread.</p>");
     }
     out.push_str("</details>");
 }
@@ -132,8 +138,10 @@ pub fn exploring(out: &mut String, g: &Game, turns: u32, aim: u32) -> Outcome<()
     let progress = world::progress(g, zone);
     let (asked, focus) = journeys::split(aim);
     let (own, tier) = travels::seek(g, zone, aim)?;
-    let turns = g.guild.boon().left(turns);
-    let sight = journeys::outlook(turns, focus);
+    // The screen rounds effective turns down. On the actual journey the
+    // guild rounds its share down, which can leave one extra turn.
+    let turns = guildworks::lowered(turns, g.guild.tax());
+    let sight = journeys::outlook(turns, own);
     let _ = write!(out, r#"<div class="estimate"><h3>Expected Results · {} turns · Tier {}{}{}</h3>
 <dl><div><dt>Ambushes</dt><dd>{}</dd></div><div><dt>Sites</dt><dd>{}</dd></div><div><dt>Resources</dt><dd>{}</dd></div><div><dt>Rare Find</dt><dd>{}%</dd></div></dl>"#,
         amount(turns as u64), asked, if focus == 0 { "" } else { " · " }, focus_name(focus), expected(sight.ambushes, true),
@@ -148,9 +156,9 @@ pub fn exploring(out: &mut String, g: &Game, turns: u32, aim: u32) -> Outcome<()
     Ok(())
 }
 
-pub fn gathering(out: &mut String, p: &Place, turns: u32, level: u32, marks: &Marks, unit: u32, hint: &str) {
+pub fn gathering(out: &mut String, p: &Place, turns: u32, level: u32, marks: &Marks, tax: u32, hint: &str) {
     let r = &p.resource;
-    let h = journeys::harvest(turns, unit, p.left, r.base_yield, level, r.level, marks.harvest(r.item));
+    let h = journeys::harvest(guildworks::lowered(turns, tax), marks.price(r.item), p.left, r.base_yield, level, r.level, marks.harvest(r.item));
     let bonus = level.saturating_sub(r.level);
     let factor = if bonus == 0 { String::new() } else { format!(" x {}.{}", 1 + bonus / 10, bonus % 10) };
     let _ = write!(out, r#"<div class="estimate"><h4>Estimated Yield · {} turns</h4><p><b>{}</b> · {} action{} x {} base{}{}</p>"#,
@@ -179,7 +187,7 @@ pub fn resting(out: &mut String, g: &Game, pool: u32, turns: u32, now: u64) -> O
         }
         let r = journeys::relief(i != 0, p.maximum, p.current, p.per_turn, guildworks::lowered(turns, g.guild.tax()));
         let _ = write!(out, "<p>{} Restored <b>+{}</b> · Result {} → {} · Turns Used {}</p>", name, whole(r.amount), p.current,
-            whole(r.result), g.guild.boon().price(r.turns));
+            whole(r.result), r.turns);
     }
     out.push_str("</div>");
     Ok(())

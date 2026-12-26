@@ -900,7 +900,7 @@ mod tests {
 
         // One member finds an event in an empty land, and the others see it.
         keep(&mut p, &camp, quiet);
-        let html = send(&mut p, &camp, 1, "/play/explore", "&turns=2500&tier=1", at).unwrap();
+        let html = send(&mut p, &camp, 1, "/play/explore", "&turns=2500&tier=1&focus=35", at).unwrap();
         assert!(html.contains("You triggered a world event") && p.calendar.land == Some(after));
         assert!(p.member(&camp.store, 3, "/events", None, at, &mut 0).unwrap().contains("Active in Deep Forest"));
         assert_eq!(camp.store.read_character("P01").unwrap().as_ref(), Some(&p.admitted[0]));

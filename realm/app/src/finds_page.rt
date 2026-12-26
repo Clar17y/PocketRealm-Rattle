@@ -55,7 +55,7 @@ pub fn places(g: &Game, now: u64) -> Outcome<Vec<Place>> {
     let mut found = Vec::new();
     let mut add = |forest: bool, id: u32, kind: u32, at: u64, node: field::Node, left: u32| -> Outcome<()> {
         let resource = roster::resource(kind).ok_or("INVALID_NODE")?;
-        if left != 0 { found.push(Place { forest, id, at, resource, left, weathered:node.decayed != 0 }); }
+        if left != 0 { found.push(Place { forest, id, at, resource, left, weathered:node.decayed != 0 || left < node.remaining }); }
         Ok(())
     };
     // The first places of Forest Edge. A named character has two of them.
@@ -270,7 +270,12 @@ fn place_card(out: &mut String, g: &Game, v: &View, p: &Place, full: bool, asked
         return Ok(());
     }
     let available = v.turns.min(95_040) as u32;
-    let turns = asked.map_or(journeys::proposed(unit, p.left, each, available), |n| n as u64);
+    // Inflate the whole batch once. Charging a rounded unit price for
+    // every action can put the last one beyond the player's balance.
+    let cost = marks.price(r.item);
+    let gross = |net: u64| g.guild.boon().price(net.min(95_040) as u32).min(available) as u64;
+    let full_cost = gross(journeys::proposed(cost, p.left, each, available));
+    let turns = asked.map_or(full_cost, |n| n as u64);
     let path = if p.forest { "gather" } else { "gather-world" };
     let key = number(p.forest, p.id);
     let _ = write!(out, r#"<form method="post" action="/play/{}">
@@ -278,8 +283,8 @@ fn place_card(out: &mut String, g: &Game, v: &View, p: &Place, full: bool, asked
 <label>Turns to spend<input type="number" name="turns" list="turns-{}" min="{}" max="{}" value="{}" required></label>
 <button formaction="/play/estimate-{}">Estimate</button><button aria-label="Gather {}">Gather</button></form>"#,
         path, g.version, p.id, key, unit, available, turns, path, label);
-    estimates::presets(out, &format!("turns-{}", key), [1, 2, 3, 4].map(|n| journeys::suggested(n, unit, p.left, each, available)));
-    estimates::gathering(out, p, turns as u32, level, &marks, unit, &hint);
+    estimates::presets(out, &format!("turns-{}", key), [1, 2, 3, 4].map(|n| gross(journeys::suggested(n, cost, p.left, each, available))));
+    estimates::gathering(out, p, turns as u32, level, &marks, g.guild.tax(), &hint);
     out.push_str("</article>");
     Ok(())
 }
@@ -295,8 +300,8 @@ pub fn gathering(out: &mut String, g: &Game, v: &View, path: &str, now: u64, ful
     page::scene(out, world::zone(g), page::here(g), "Gathering", true);
     let _ = write!(out, r#"<div class="row tools"><a href="/">‹ {}</a><a href="/explore">Explore</a><a href="/skills">Skills ›</a></div>
 <h2><img alt="" src="/{}.webp">{} level {} · Places · {}</h2>
-<p>{} turns available. Each action costs 30 turns unless a world event changes it.</p>"#, page::here(g), icon, name,
-        field::level(g.field.skills[skill as usize].xp), rows.len(), amount(v.turns));
+<p>{} turns available. Each action costs {} turns unless a world event changes it.</p>"#, page::here(g), icon, name,
+        field::level(g.field.skills[skill as usize].xp), rows.len(), amount(v.turns), g.guild.boon().price(30));
     filter(out, "Skill", &[0, 1, 2].map(|s| (List::Places(s, zone), page::skill(s).1)), list);
     let zones = offers(rows.iter().map(|p| p.resource.zone), zone, atlas::name);
     filter(out, "Zone", &zones.iter().map(|o| (List::Places(skill, o.0), o.1)).collect::<Vec<_>>(), list);

@@ -2511,7 +2511,7 @@ fn explore(out: &mut String, g: &Game, v: &View, time: u64, blocked: bool, draft
             let _ = write!(out, r#"<option value="{}"{}>Tier {}</option>"#, tier, pick, tier);
         }
         out.push_str(r#"</select></label><label>Focus<select name="focus">"#);
-        estimates::focus_field(out, g, highest, focus);
+        estimates::focus_field(out, g, chosen, focus);
         let most = v.turns.min(2_500);
         let _ = write!(out, r#"</select></label>
 <label>Turns to offer<input type="number" name="turns" list="explore-turns" min="100" max="{}" value="{}" required></label>
@@ -2521,7 +2521,7 @@ fn explore(out: &mut String, g: &Game, v: &View, time: u64, blocked: bool, draft
         out.push_str("</form>");
         estimates::presets(out, "explore-turns", [100, 500, 1_000, 2_500].map(|n: u64| n.min(most)));
         estimates::exploring(out, g, turns, aim)?;
-        estimates::focus_help(out, g, highest);
+        estimates::focus_help(out, g, chosen, focus);
     } else {
         let _ = write!(out, r#"<p class="notice">{}</p>"#, locked);
     }

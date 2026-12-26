@@ -213,6 +213,12 @@ impl Game {
         Ok(g)
     }
 
+    /// A boss or expedition can use the reserve. Other actions must
+    /// fit the ordinary limit or at least avoid growing a larger save.
+    pub fn fits(&self, length: usize) -> bool {
+        length <= localsave::MAX_PAYLOAD_LEN || (!self.raids.away && length <= self.encode().len())
+    }
+
     pub fn encode(&self) -> Vec<u8> {
         let mut text = String::new();
         self.travels.encode(&mut text);
@@ -865,6 +871,12 @@ impl Game {
         if code != 0 { return Err("REVISION_LIMIT"); }
         let mut bounded = self.projected(time)?;
         crate::event_log::settle(&mut bounded, time)?;
+        // A preview uses the projected clocks without settling an action
+        // or recording a guild contribution.
+        if let Action::Estimate(draft) = action {
+            crate::estimates::check(&bounded, draft, time)?;
+            return Ok((bounded, Receipt::Estimate(draft)));
+        }
         let claim = matches!(&action, Action::Claim(..));
         let (mut next, receipt) = bounded.plan(version, action, time)?;
         if next.version != self.version { cargo::settle(self, &mut next, claim, time); }
@@ -1104,12 +1116,7 @@ impl Game {
                 site::abandon(&mut next, id)?;
                 return Ok((next, Receipt::Abandoned(id)));
             }
-            Action::Estimate(draft) => {
-                crate::estimates::check(&next, draft, time)?;
-                // Nothing changes, so nothing is saved.
-                next.version -= 1;
-                return Ok((next, Receipt::Estimate(draft)));
-            }
+            Action::Estimate(_) => return Err("INVALID_STATE"),
             Action::Explore(offer, tier) if location >= 2 => {
                 world::explore(&mut next, time, offer, tier, true)?;
                 return Ok((next, Receipt::WorldJourney));
