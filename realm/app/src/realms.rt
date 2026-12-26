@@ -750,6 +750,15 @@ mod tests {
             n
         }
 
+        // The first character of Winter has reached the level for a guild.
+        fn guild(&mut self, at: u64) {
+            self.supply(1, 1, at, |g| {
+                g.field.character_xp = progression::threshold(20);
+                g.field.attributes = rewards::entitled(20, g.hero.earned) - attributes::allocated(&g.stats) as u32;
+            });
+            self.play(1, "/play/guild-create", "name=Snow&tag=SN&text=Ice", at).unwrap();
+        }
+
         // Supplied progress of a character in this realm, read by the next start.
         fn supply(&mut self, number: u32, actor: u32, at: u64, edit: impl Fn(&mut Game)) {
             let mut g = self.game(number, actor);
@@ -1021,6 +1030,7 @@ mod tests {
         f.season("Winter", BORN + QUIET);
         f.join(1, 1, "Moss", BORN + QUIET).unwrap();
         f.gather(1, 60, BORN + HOUR).unwrap();
+        f.guild(BORN + HOUR);
         f.gather(2, 60, BORN + HOUR).unwrap();
         f.gather(3, 30, BORN + HOUR).unwrap();
         // The season has no values before the first Monday with it.
@@ -1057,10 +1067,12 @@ mod tests {
         assert_eq!(f.see(2, "/chat/zone", monday + HOUR).matches(deed).count(), 1);
         f.see(1, "/", monday + WEEK);
         assert_eq!((f.game(1, 1).seasons.crowns, f.game(0, 2).seasons.crowns), (refined, first));
-        // After the merge they stand with those of the permanent character.
+        assert_eq!(f.realms().playing(1).guilds.present.hall.seat(1).guild, 1);
+        // Crowns come home but the guild stays in Winter.
         f.host(|r, s| r.end(s, 1, monday + WEEK)).unwrap();
         f.host(|r, s| r.merge(s, 1, monday + WEEK)).unwrap();
         assert_eq!((f.game(0, 1).seasons.crowns, f.realms().seasons.book.home.groups(1)), (refined, refined));
+        assert_eq!(f.realms().playing(1).guilds.present.hall.seat(1).guild, 0);
         // Three weeks without a visit end in one run without a prize.
         f.smelt(2, monday + WEEK + 1);
         f.open(monday + 4 * WEEK).unwrap();
@@ -1186,6 +1198,18 @@ mod tests {
         let draft = f.host(|r, s| r.unsent(s, 2, form, "INSUFFICIENT_GOLD", BORN, BORN)).unwrap();
         assert!(draft.contains("Preseason character Briar pays") && draft.contains(">Not sent</textarea>"));
         assert!(draft.contains(r#"action="/c/Moss/play/mail-send""#));
+        // Sending from the seasonal address spends only permanent gold, once.
+        f.supply(0, 2, BORN, |g| { g.version += 1; g.field.gold = 50; });
+        let seasonal = f.game(1, 2).encode();
+        let send = |r: &mut Realms, s: &Store| r.member(s, 2, "/play/mail-send", Some(form), BORN, BORN, &mut 0);
+        assert!(f.host(send).unwrap().contains("Mail sent"));
+        f.open(BORN).unwrap();
+        assert_eq!(f.game(0, 2).field.gold, 25);
+        assert!(f.game(1, 2).encode() == seasonal);
+        let posted = f.disk();
+        assert_eq!(f.host(send).err(), Some("STALE_FORM"));
+        assert_eq!(f.host(|r, s| r.unsent(s, 2, form, "STALE_FORM", BORN, BORN)).err(), Some("STALE_FORM"));
+        assert!(f.disk() == posted);
         // Only permanent characters fight their friends.
         let html = f.see(2, "/friends", BORN);
         assert!(html.contains(r#"href="/c/Moss/mail/write/1""#) && !html.contains(spar));
@@ -1210,16 +1234,26 @@ mod tests {
         let mut seen = u32::MAX;
         let page = f.host(|r, s| r.member(s, 1, "/quests", None, BORN, BORN, &mut seen)).unwrap();
         assert!(!page.contains(hint) && page.contains(r#"action="/c/Moss/play/quest-open""#));
-        f.supply(1, 1, BORN, |g| {
-            g.field.character_xp = progression::threshold(20);
-            g.field.attributes += 19;
-        });
-        f.play(1, "/play/guild-create", "name=Snow&tag=SN&text=Ice", BORN).unwrap();
+        f.guild(BORN);
         f.open(BORN).unwrap();
-        let board = "/leaderboard/guild_level/party/top/realm/1";
-        assert!(f.host(|r, s| r.public(s, board, BORN)).unwrap().contains("[SN] Snow"));
-        assert!(f.see(2, board, BORN).contains("[SN] Snow"));
-        assert!(!f.see(2, "/leaderboard/guild_level/party/top", BORN).contains("[SN] Snow"));
+        let before = f.disk();
+        for (i, (slug, label)) in rank_page::METRICS.iter().enumerate() {
+            let board = format!("/leaderboard/{slug}/party/top/realm/1");
+            let week = format!("/weekly/{slug}/party/top/realm/1");
+            let title = format!(r#"<h2 id="rank-metric">{label}</h2>"#);
+            let public = f.host(|r, s| r.public(s, &board, BORN)).unwrap();
+            assert!(public.contains(&title) && f.see(2, &board, BORN).contains(&title));
+            if slug.starts_with("guild_") {
+                assert!(public.contains("[SN] Snow"));
+                assert!(!f.see(2, &format!("/leaderboard/{slug}/party/top"), BORN).contains("[SN] Snow"));
+                assert_eq!(rankings::category(i), None);
+                assert_eq!(f.host(|r, s| r.public(s, &week, BORN)).err(), Some("NOT_FOUND"));
+            } else {
+                assert!(rankings::category(i).is_some());
+                assert!(f.see(1, &week, BORN).contains(&title) && !public.contains("[SN] Snow"));
+            }
+        }
+        assert!(f.disk() == before);
         f.host(|r, s| r.end(s, 1, BORN)).unwrap();
         let rev = f.realms().playing(1).guilds.revision();
         let form = format!("player=Moss&rev={rev}&guild=1&mode=0&tax=5&minimum=0&text=Snow");

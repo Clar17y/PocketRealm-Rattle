@@ -819,14 +819,22 @@ mod tests {
 
     // The first member signs in over a real connection. Also return the reply.
     fn sign_in(p: &mut Realms, store: &Store, at: u64) -> (Outcome<()>, String) {
+        let form = format!("name={}&password={}", p.home.group.members[0], PASSWORD);
+        request(p, store, at, "/login", "", Some(&form))
+    }
+
+    fn request(p: &mut Realms, store: &Store, at: u64, path: &str, cookie: &str, form: Option<&str>) -> (Outcome<()>, String) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let mut clients = Clients::new(listener, port, Some(p.world())).unwrap();
-        let form = format!("name={}&password={}", p.home.group.members[0], PASSWORD);
-        let from = format!("Host: 127.0.0.1:{}\r\nOrigin: http://127.0.0.1:{}", port, port);
-        let kind = format!("Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {}", form.len());
+        let mut headers = format!("Host: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}");
+        if !cookie.is_empty() { headers.push_str(&format!("\r\nCookie: {cookie}")); }
+        let method = if let Some(body) = form {
+            headers.push_str(&format!("\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}", body.len()));
+            "POST"
+        } else { "GET" };
         let mut browser = TcpStream::connect(("127.0.0.1", port)).unwrap();
-        browser.write_all(format!("POST /login HTTP/1.1\r\n{}\r\n{}\r\n\r\n{}", from, kind, form).as_bytes()).unwrap();
+        browser.write_all(format!("{method} {path} HTTP/1.1\r\n{headers}\r\n\r\n{}", form.unwrap_or("")).as_bytes()).unwrap();
         let (mut client, received) = clients.next(None).unwrap().unwrap();
         let result = p.serve(store, "", Some(at), &mut client, received);
         clients.keep(client);
@@ -834,6 +842,41 @@ mod tests {
         let mut reply = String::new();
         browser.read_to_string(&mut reply).unwrap();
         (result, reply)
+    }
+
+    #[test]
+    fn switching_character_replaces_the_session_and_keeps_the_browser_hints() {
+        let at = 1_700_000_000_000;
+        let dir = crate::shared_files::tests::folder("switch");
+        let store = &Store::open_party(&dir).unwrap();
+        let mut p = Realms::new(store, &dir, &["Alder", "Briar"].map(String::from), at).unwrap();
+        p.create(store, "Winter", at, at + 168 * HOUR, at).unwrap();
+        p.prepare(store, 1, at).unwrap();
+        p.activate(store, 1, at).unwrap();
+        let name = p.name(1).unwrap().to_string();
+        let world = p.world().to_string();
+        let caller = p.desk.sessions.open(1, "Browser", 0).unwrap();
+        let old = format!("pr_session_{world}={}", p.desk.sessions.cookie(caller).unwrap());
+        let join = format!("csrf={}&player={name}&rev=1&name=Moss", p.desk.sessions.csrf(caller).unwrap());
+        let path = format!("/w/{world}/c/{name}/play/season-join");
+        let (result, reply) = request(&mut p, store, at, &path, &old, Some(&join));
+        assert!(result.is_ok() && reply.starts_with("HTTP/1.1 303 "));
+        let cookie = reply.lines().find_map(|line| line.strip_prefix("Set-Cookie: ")).unwrap().split(';').next().unwrap();
+        assert!(cookie != old);
+        let base = format!("/w/{world}/c/Moss");
+        let account = format!("{base}/settings/account");
+        assert!(request(&mut p, store, at, &account, &old, None).1.starts_with("HTTP/1.1 403 "));
+        let seen = format!("pr_hints=512; {cookie}");
+        let (_, html) = request(&mut p, store, at, &account, &seen, None);
+        assert!(html.contains(&format!("<small>{name}</small><h1>Account</h1>")));
+        assert!(html.contains(&format!(r#"action="{base}/play/password""#)));
+        p.member(store, 1, "/play/tutorial", Some("player=Moss&rev=1&step=14"), at, 0, &mut 0).unwrap();
+        let path = format!("{base}/quests");
+        let hint = format!(r#"action="{base}/play/hint/quests""#);
+        assert!(request(&mut p, store, at, &path, cookie, None).1.contains(&hint));
+        let (_, page) = request(&mut p, store, at, &path, &seen, None);
+        assert!(page.starts_with("HTTP/1.1 200 ") && !page.contains(&hint));
+        fs::remove_dir_all(dir).unwrap();
     }
 
     // The sign-in page once turned this into "Nothing has changed." and the game
@@ -1072,7 +1115,12 @@ mod tests {
             ["A site fight is in progress", "You are on an expedition"].map(|text| html.contains(text))
         });
         assert_eq!(banners(&mut p), [[false, true], [true, false], [false, false]]);
-        let mut refusal = |actor: u32, path: &str, more: &str| send(&mut p, &camp, actor, path, more, at).err();
+        let mut refusal = |actor: u32, path: &str, more: &str| {
+            let before = disk(&camp.dir);
+            let code = send(&mut p, &camp, actor, path, more, at).err();
+            if code.is_some() { assert!(disk(&camp.dir) == before, "{path}"); }
+            code
+        };
         let explore = ("/play/explore", "&turns=2500&tier=1");
         // Cedar is only on the expedition. The shop and a friendly fight stay open.
         for (path, more) in [explore, ("/play/site-start", "&map=1&site=1"), ("/play/arena-scout", "&target=4")] {
