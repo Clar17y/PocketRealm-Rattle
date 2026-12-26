@@ -28,32 +28,51 @@ pub enum Packet {
     Event(String, Vec<Json>),
 }
 
-fn push_all(out: &mut Vec<u8>, mark: &[u8], value: &Json) {
-    out.extend_from_slice(mark);
-    push_value(out, value);
-}
+ghost { use Rattle.json.specs.Values as Values };
 
-pub fn push_packet(out: &mut Vec<u8>, packet: &Packet) {
+#[total]
+fn mark(packet: &Packet) -> &'static [u8]
+    ensures exact { result.now ≡ specs.mark packet.now }
+{
     match packet {
-        Packet::Open(value) => push_all(out, b"0", value),
-        Packet::Close => out.push(b'1'),
-        Packet::Ping => out.push(b'2'),
-        Packet::Pong => out.push(b'3'),
-        Packet::PingProbe => out.extend_from_slice(b"2probe"),
-        Packet::PongProbe => out.extend_from_slice(b"3probe"),
-        Packet::Upgrade => out.push(b'5'),
-        Packet::Nothing => out.push(b'6'),
-        Packet::Connect(value) => push_all(out, b"40", value),
-        Packet::Disconnect => out.extend_from_slice(b"41"),
-        Packet::Event(name, values) => {
-            let mut items = vec![Json::Text(name.clone())];
-            items.extend_from_slice(values);
-            push_all(out, b"42", &Json::List(items));
-        }
-        Packet::Refused(value) => push_all(out, b"44", value),
+        Packet::Open(_) => b"0",
+        Packet::Close => b"1",
+        Packet::Ping => b"2",
+        Packet::Pong => b"3",
+        Packet::PingProbe => b"2probe",
+        Packet::PongProbe => b"3probe",
+        Packet::Upgrade => b"5",
+        Packet::Nothing => b"6",
+        Packet::Connect(_) => b"40",
+        Packet::Disconnect => b"41",
+        Packet::Event(_, _) => b"42",
+        Packet::Refused(_) => b"44",
     }
 }
 
+#[total]
+fn push_all(out: &mut Vec<u8>, prefix: &[u8], value: &Json)
+    ensures exact { out.new ≡ out.old ++ prefix.now ++ Values.written value.now }
+{
+    out.extend_from_slice(prefix);
+    push_value(out, value);
+}
+
+#[never_panics]
+pub fn push_packet(out: &mut Vec<u8>, packet: &Packet) {
+    let prefix = mark(packet);
+    match packet {
+        Packet::Open(value) | Packet::Connect(value) | Packet::Refused(value) => push_all(out, prefix, value),
+        Packet::Event(name, values) => {
+            let mut items = vec![Json::Text(name.clone())];
+            items.extend_from_slice(values);
+            push_all(out, prefix, &Json::List(items));
+        }
+        _ => out.extend_from_slice(prefix),
+    }
+}
+
+#[never_panics]
 fn read_event(text: &[u8]) -> Option<Packet> {
     let Json::List(items) = json::read(text)? else {
         return None;
@@ -65,6 +84,7 @@ fn read_event(text: &[u8]) -> Option<Packet> {
     Some(Packet::Event(name, items.collect()))
 }
 
+#[never_panics]
 pub fn read_packet(text: &[u8]) -> Option<Packet> {
     match text {
         [b'0', rest @ ..] => Some(Packet::Open(json::read(rest)?)),
@@ -75,6 +95,7 @@ pub fn read_packet(text: &[u8]) -> Option<Packet> {
         b"3probe" => Some(Packet::PongProbe),
         [b'5'] => Some(Packet::Upgrade),
         [b'6'] => Some(Packet::Nothing),
+        b"40" => Some(Packet::Connect(Json::Object(Vec::new()))),
         [b'4', b'0', rest @ ..] => Some(Packet::Connect(json::read(rest)?)),
         [b'4', b'1'] => Some(Packet::Disconnect),
         [b'4', b'2', rest @ ..] => read_event(rest),
@@ -84,17 +105,24 @@ pub fn read_packet(text: &[u8]) -> Option<Packet> {
 }
 
 /// Stands between two packets of one request or answer. No JSON text has this byte.
-const BETWEEN: u8 = 30;
+#[total]
+pub fn separator() -> u8
+    ensures exact { result ≡ specs.separator }
+{
+    30
+}
 
+#[never_panics]
 pub fn push_packets(out: &mut Vec<u8>, packets: &[Packet]) {
     for (i, packet) in packets.iter().enumerate() {
         if i > 0 {
-            out.push(BETWEEN);
+            out.push(separator());
         }
         push_packet(out, packet);
     }
 }
 
+#[never_panics]
 pub fn read_packets(text: &[u8]) -> Option<Vec<Packet>> {
-    text.split(|&byte| byte == BETWEEN).map(read_packet).collect()
+    text.split(|&byte| byte == separator()).map(read_packet).collect()
 }

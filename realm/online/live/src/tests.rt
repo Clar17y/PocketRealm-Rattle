@@ -1,0 +1,301 @@
+#![dialect(Rust)]
+
+use super::*;
+
+fn now(elapsed: u64) -> Time { Time { elapsed, unix: 100_000 } }
+
+fn open(ticket: Ticket, ws: bool) -> Input {
+    Input::Open { ticket, websocket: ws, sid: format!("s{ticket}"), socket: format!("n{ticket}") }
+}
+
+fn auth(player: &str, lifetime: u64) -> String {
+    let claims = Claims {
+        player: player.to_string(), account: "account".to_string(), role: "player".to_string(),
+        username: "A".to_string(), season: None, name: None,
+    };
+    let token = String::from_utf8(jwt::issue(&claims, 100, lifetime, b"test")).unwrap();
+    format!("40{{\"token\":\"{token}\"}}")
+}
+
+fn masked(text: &str) -> Vec<u8> {
+    let mut wire = vec![129];
+    if text.len() < 126 {
+        wire.push(128 | text.len() as u8);
+    } else {
+        wire.push(254);
+        wire.extend_from_slice(&(text.len() as u16).to_be_bytes());
+    }
+    wire.extend_from_slice(&[0; 4]);
+    wire.extend_from_slice(text.as_bytes());
+    wire
+}
+
+fn ws(ticket: Ticket, text: &str) -> Input { Input::Bytes(ticket, masked(text)) }
+
+fn reply(effects: &[Effect], id: Ticket, status: u16) -> String {
+    for effect in effects {
+        if let Effect::Reply(ticket, code, bytes) = effect {
+            if *ticket == id && *code == status { return String::from_utf8(bytes.clone()).unwrap(); }
+        }
+    }
+    panic!("missing reply")
+}
+
+fn sent(effects: &[Effect], id: Ticket, text: &str) -> bool {
+    let wire = frames::encode(frames::TEXT, text.as_bytes()).unwrap();
+    effects.iter().any(|e| matches!(e, Effect::Send(t, v) if *t == id && *v == wire))
+}
+
+fn login(hub: &mut Hub, ticket: Ticket, player: &str) {
+    hub.step(now(0), open(ticket, true));
+    let effects = hub.step(now(0), ws(ticket, &auth(player, 900)));
+    assert!(sent(&effects, ticket, &format!("40{{\"sid\":\"n{ticket}\"}}")));
+    assert!(effects.iter().any(|e| matches!(e, Effect::Lookup { serial: 1, .. })));
+}
+
+fn membership(ticket: Ticket, serial: u64) -> Input {
+    Input::Membership(format!("n{ticket}"), serial, Some(Membership {
+        zone: Some("z".to_string()), guild: Some("g".to_string()),
+    }))
+}
+
+fn publish(room: &str, allowed: Option<Vec<String>>) -> Input {
+    Input::Publish { room: room.to_string(), name: "a".to_string(), value: Json::Null, allowed }
+}
+
+#[test]
+fn polling_then_upgrade_with_queued_events() {
+    let mut hub = Hub::new(3, b"test".to_vec());
+    let start = hub.step(now(0), open(1, false));
+    assert_eq!(reply(&start, 1, 200), concat!(
+        r#"0{"sid":"s1","upgrades":["websocket"],"pingInterval":25000,"pingTimeout":20000,"maxPayload":1000000}"#
+    ));
+    let posted = hub.step(now(0), Input::Post(2, "s1".into(), auth("p", 900).into_bytes()));
+    assert_eq!(reply(&posted, 2, 200), "ok");
+    let poll = hub.step(now(0), Input::Poll(3, "s1".into()));
+    assert_eq!(reply(&poll, 3, 200), r#"40{"sid":"n1"}"#);
+    assert!(hub.step(now(1), Input::Poll(4, "s1".into())).is_empty());
+    hub.step(now(2), Input::Upgrade(5, "s1".into()));
+    let probe = hub.step(now(3), ws(5, "2probe"));
+    assert!(sent(&probe, 5, "3probe"));
+    assert_eq!(reply(&probe, 4, 200), "6");
+    hub.step(now(4), publish("p", None));
+    hub.step(now(4), Input::Direct("n1".into(), "b".into(), Json::Null));
+    let mut both = masked("5");
+    both.extend_from_slice(&masked("42[\"chat:join-casino\"]"));
+    let upgraded = hub.step(now(5), Input::Bytes(5, both));
+    assert_eq!(upgraded.len(), 2);
+    assert!(sent(&upgraded[..1], 5, r#"42["a",null]"#));
+    assert!(sent(&upgraded[1..], 5, r#"42["b",null]"#));
+    assert!(sent(&hub.step(now(5), publish("chat:casino", None)), 5, r#"42["a",null]"#));
+    assert!(reply(&hub.step(now(6), Input::Poll(6, "s1".into())), 6, 400).contains("Bad request"));
+}
+
+#[test]
+fn failed_probe_and_overlaps() {
+    let mut hub = Hub::new(1, b"test".to_vec());
+    hub.step(now(0), open(1, false));
+    hub.step(now(0), Input::Upgrade(2, "s1".into()));
+    hub.step(now(0), ws(2, "5"));
+    assert_eq!(hub.count(), 1);
+    hub.step(now(0), Input::Upgrade(3, "s1".into()));
+    let expired = hub.step(now(10_000), Input::Tick);
+    assert!(expired.iter().any(|e| matches!(e, Effect::Close(3))));
+    hub.step(now(10_000), Input::Poll(4, "s1".into()));
+    let double = hub.step(now(10_000), Input::Poll(5, "s1".into()));
+    assert_eq!(reply(&double, 4, 200), "1");
+    assert!(reply(&double, 5, 400).contains("Bad request"));
+    assert_eq!(hub.count(), 0);
+    hub.step(now(10_000), open(6, false));
+    hub.step(now(10_000), Input::Begin(7, "s6".into()));
+    let double = hub.step(now(10_000), Input::Post(8, "s6".into(), b"40".to_vec()));
+    assert!(reply(&double, 7, 400).contains("Bad request"));
+    assert!(reply(&double, 8, 400).contains("Bad request"));
+    assert_eq!(hub.count(), 0);
+}
+
+#[test]
+fn handshake_denials_and_heartbeat() {
+    let mut hub = Hub::new(1, b"test".to_vec());
+    let start = hub.step(now(0), open(1, true));
+    assert!(sent(&start, 1, r#"0{"sid":"s1","upgrades":[],"pingInterval":25000,"pingTimeout":20000,"maxPayload":1000000}"#));
+    for text in ["40", "40{}", "40{\"token\":\"\"}"] {
+        assert!(sent(&hub.step(now(0), ws(1, text)), 1, r#"44{"message":"Missing auth token"}"#));
+    }
+    for text in [auth("p", 0), "40{\"token\":\"bad\"}".to_string()] {
+        assert!(sent(&hub.step(now(0), ws(1, &text)), 1, r#"44{"message":"Invalid or expired token"}"#));
+    }
+    assert!(hub.step(now(0), publish("chat:world", None)).is_empty());
+    hub.step(now(0), ws(1, &auth("p", 900)));
+    assert!(hub.step(now(24_999), Input::Tick).is_empty());
+    assert!(sent(&hub.step(now(25_000), Input::Tick), 1, "2"));
+    assert!(hub.step(now(44_999), ws(1, "3")).is_empty());
+    assert!(sent(&hub.step(now(69_999), Input::Tick), 1, "2"));
+    hub.step(now(89_999), ws(1, "3"));
+    assert_eq!(hub.count(), 0);
+}
+
+#[test]
+fn expiry_and_polling_revocation() {
+    let mut hub = Hub::new(3, b"test".to_vec());
+    hub.step(now(0), open(1, false));
+    hub.step(now(0), Input::Post(2, "s1".into(), auth("p", 900).into_bytes()));
+    hub.step(now(0), open(3, true));
+    hub.step(now(0), ws(3, &auth("q", 1)));
+    let expired = hub.step(now(1000), publish("q", None));
+    assert!(sent(&expired, 3, "41"));
+    assert!(!sent(&expired, 3, r#"42["a",null]"#));
+    hub.step(now(1000), Input::Revoke("p".into(), "logout".into()));
+    hub.step(now(1000), membership(1, 1));
+    hub.step(now(1000), publish("p", None));
+    let end = hub.step(now(1000), Input::Poll(4, "s1".into()));
+    assert_eq!(reply(&end, 4, 200), "40{\"sid\":\"n1\"}\x1e42[\"session:revoked\",{\"reason\":\"logout\"}]\x1e41\x1e1");
+    assert_eq!(hub.count(), 0);
+}
+
+#[test]
+fn rooms_and_stale_answers() {
+    let mut hub = Hub::new(2, b"test".to_vec());
+    login(&mut hub, 1, "p");
+    login(&mut hub, 2, "q");
+    hub.step(now(0), membership(1, 2));
+    hub.step(now(0), membership(2, 1));
+    let first = hub.step(now(0), publish("chat:guild:g", Some(vec!["p".into(), "q".into()])));
+    assert_eq!(first.len(), 1);
+    assert!(sent(&first, 2, r#"42["a",null]"#));
+    hub.step(now(0), membership(1, 1));
+    let prune = hub.step(now(0), publish("chat:guild:g", Some(vec!["p".into()])));
+    assert_eq!(prune.len(), 1);
+    assert!(sent(&prune, 1, r#"42["a",null]"#));
+    assert!(hub.step(now(0), publish("chat:guild:g", Some(vec!["q".into()]))).is_empty());
+    hub.step(now(0), ws(1, r#"42["chat:join-casino"]"#));
+    hub.step(now(0), ws(1, r#"42["chat:leave-casino"]"#));
+    assert!(hub.step(now(0), publish("chat:casino", None)).is_empty());
+    let updates = hub.step(now(1000), Input::Tick);
+    assert!(sent(&updates, 1, r#"42["chat:presence",{"worldOnline":2,"zoneOnline":{"z":2}}]"#));
+    let revoked = hub.step(now(1001), Input::Revoke("account".into(), "reset".into()));
+    assert!(sent(&revoked, 1, "41") && sent(&revoked, 2, "41"));
+    assert_eq!(hub.count(), 0);
+}
+
+#[test]
+fn slow_queue_isolated_from_other_readers() {
+    let mut hub = Hub::new(3, b"test".to_vec());
+    hub.step(now(0), open(1, false));
+    hub.step(now(0), Input::Post(2, "s1".into(), auth("p", 900).into_bytes()));
+    login(&mut hub, 3, "q");
+    for _ in 0..BATCH { hub.step(now(0), publish("chat:world", None)); }
+    assert_eq!(hub.count(), 1);
+    assert!(sent(&hub.step(now(0), publish("chat:world", None)), 3, r#"42["a",null]"#));
+    hub.step(now(0), Input::Bytes(3, vec![129, 0]));
+    assert_eq!(hub.count(), 0);
+}
+
+#[test]
+fn query_and_refusals() {
+    let request = |method, query: &str, upgrade| {
+        handshake(1, method, query, upgrade, Vec::new(), Some(("s".into(), "n".into())))
+    };
+    assert!(matches!(request(Method::Get, "t=x&transport=polling&EIO=4", false), Ok(Input::Open { websocket: false, .. })));
+    assert!(matches!(request(Method::Get, "EIO=4&transport=websocket", true), Ok(Input::Open { websocket: true, .. })));
+    assert!(matches!(request(Method::Get, "transport=websocket&sid=s&EIO=4", true), Ok(Input::Upgrade(1, _))));
+    assert!(matches!(request(Method::Post, "transport=polling&sid=s&EIO=4", false), Ok(Input::Post(1, _, _))));
+    assert!(matches!(request(Method::Get, "transport=unknown", false), Err(0)));
+    assert!(matches!(request(Method::Get, "transport=polling&sid=", false), Err(1)));
+    assert!(matches!(request(Method::Post, "transport=polling", false), Err(2)));
+    assert!(matches!(request(Method::Get, "transport=websocket&EIO=4", false), Err(3)));
+    assert!(matches!(request(Method::Get, "transport=polling&sid=1&sid=2", false), Err(3)));
+    assert!(matches!(request(Method::Get, "transport=polling&EIO=3", false), Err(5)));
+    assert_eq!(error(4).0, 403);
+}
+
+#[test]
+fn split_frames_and_many_listeners() {
+    let mut hub = Hub::new(1000, b"test".to_vec());
+    for ticket in 1..=1000 {
+        hub.step(now(0), open(ticket, true));
+        let bytes = masked(&auth("p", 900));
+        let (a, b) = bytes.split_at(ticket as usize % bytes.len());
+        assert!(hub.step(now(0), Input::Bytes(ticket, a.to_vec())).is_empty());
+        hub.step(now(0), Input::Bytes(ticket, b.to_vec()));
+    }
+    assert!(reply(&hub.step(now(0), open(1001, false)), 1001, 400).contains("Bad request"));
+    assert_eq!(hub.step(now(0), publish("p", None)).len(), 1000);
+    hub.step(now(0), Input::Gone(7));
+    assert_eq!(hub.step(now(25_000), Input::Tick).len(), 1998);
+    hub.step(now(45_000), Input::Tick);
+    assert_eq!(hub.count(), 0);
+}
+
+#[test]
+fn revoke_during_upgrade_cancels_post_and_ignores_late_work() {
+    let mut hub = Hub::new(1, b"test".to_vec());
+    hub.step(now(0), open(1, false));
+    hub.step(now(0), Input::Post(2, "s1".into(), auth("p", 900).into_bytes()));
+    hub.step(now(0), Input::Poll(3, "s1".into()));
+    hub.step(now(0), Input::Begin(4, "s1".into()));
+    hub.step(now(0), Input::Upgrade(5, "s1".into()));
+    assert!(sent(&hub.step(now(0), ws(5, "2probe")), 5, "3probe"));
+    let effects = hub.step(now(1), Input::Revoke("account".into(), "reset".into()));
+    assert!(effects.iter().any(|e| matches!(e, Effect::Close(5))));
+    assert!(reply(&effects, 4, 400).contains("Bad request"));
+    assert!(hub.step(now(1), ws(5, "5")).is_empty());
+    assert!(hub.step(now(1), membership(1, 1)).is_empty());
+    assert!(hub.step(now(1), publish("p", None)).is_empty());
+    let end = hub.step(now(2), Input::Poll(6, "s1".into()));
+    assert_eq!(reply(&end, 6, 200), "42[\"session:revoked\",{\"reason\":\"reset\"}]\x1e41\x1e1");
+    assert_eq!(hub.count(), 0);
+    let late = hub.step(now(3), Input::Post(7, "s1".into(), b"3".to_vec()));
+    assert!(reply(&late, 7, 400).contains("Session ID unknown"));
+}
+
+#[test]
+fn broken_probe_preserves_poll_and_cancelled_poll_retires_session() {
+    let mut hub = Hub::new(1, b"test".to_vec());
+    hub.step(now(0), open(1, false));
+    hub.step(now(0), Input::Poll(2, "s1".into()));
+    hub.step(now(0), Input::Upgrade(3, "s1".into()));
+    let broken = hub.step(now(0), Input::Bytes(3, vec![129, 0]));
+    assert!(broken.iter().any(|e| matches!(e, Effect::Close(3))));
+    assert!(hub.step(now(0), Input::Gone(3)).is_empty());
+    let denied = hub.step(now(1), Input::Post(4, "s1".into(), b"40".to_vec()));
+    assert_eq!(reply(&denied, 2, 200), r#"44{"message":"Missing auth token"}"#);
+    hub.step(now(2), Input::Poll(5, "s1".into()));
+    hub.step(now(3), Input::Upgrade(6, "s1".into()));
+    let cancelled = hub.step(now(4), Input::Gone(5));
+    assert!(cancelled.iter().any(|e| matches!(e, Effect::Close(6))));
+    assert_eq!(hub.count(), 0);
+}
+
+#[test]
+fn scoped_pins_and_serial_chat_checks() {
+    let mut hub = Hub::new(1, b"test".to_vec());
+    let pin = |id| Input::Publish {
+        room: "chat:guild:g".into(), name: "chat:pinned".into(), value: object! { "id": id },
+        allowed: Some(vec!["p".into()]),
+    };
+    hub.step(now(0), pin(Json::from("one")));
+    login(&mut hub, 1, "p");
+    let send = |text: &str| ws(1, &format!(
+        r#"42["chat:send",{{"channelType":"guild","channelId":"guild:g","message":"{text}"}}]"#
+    ));
+    assert!(hub.step(now(0), send("ignored")).is_empty());
+    assert!(hub.step(now(0), send(r" hi\u0001 ")).is_empty());
+    let first = hub.step(now(0), membership(1, 1));
+    assert!(sent(&first, 1, r#"42["chat:pinned",{"id":"one"}]"#));
+    assert!(first.iter().any(|e| matches!(e, Effect::Lookup { serial: 2, .. })));
+    let failed = hub.step(now(0), Input::Membership("n1".into(), 2, None));
+    assert!(matches!(failed.as_slice(), [Effect::Lookup { serial: 3, .. }]));
+    assert!(hub.step(now(0), membership(1, 2)).is_empty());
+    let chat = hub.step(now(0), membership(1, 3));
+    let [Effect::Chat { actor, value, .. }] = chat.as_slice() else { panic!("missing message") };
+    assert!(actor.player == "p" && value.get("message") == Some(&Json::from("hi")));
+    for (n, serial, expected) in [(100, 4, 1), (101, 5, 0)] {
+        hub.step(now(0), send(&"\u{1f602}".repeat(n)));
+        let result = hub.step(now(0), membership(1, serial));
+        assert_eq!(result.len(), expected);
+    }
+    hub.step(now(0), pin(Json::Null));
+    hub.step(now(0), ws(1, r#"42["chat:refresh-rooms"]"#));
+    assert!(hub.step(now(0), membership(1, 6)).is_empty());
+}

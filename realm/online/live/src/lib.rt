@@ -1,0 +1,217 @@
+//! Single owner of Engine.IO sessions. The caller supplies fresh tickets, random identifiers,
+//! committed messages and two clocks. No network, database or randomness here.
+
+mod chat;
+mod handshake;
+mod transport;
+#[cfg(test)]
+mod tests;
+
+use json::{Json, object};
+pub use handshake::{Method, handshake};
+use jwt::Claims;
+use packets::Packet;
+use transport::Session;
+
+pub type Ticket = u64;
+pub const MAX: usize = 1_000_000;
+const INTERVAL: u64 = 25_000;
+const TIMEOUT: u64 = 20_000;
+const CONNECT: u64 = 45_000;
+const PROBE: u64 = 10_000;
+const BATCH: usize = 128;
+
+#[derive(Clone, Copy)]
+pub struct Time {
+    pub elapsed: u64,
+    pub unix: u64,
+}
+
+#[derive(Drop)]
+pub enum Input {
+    Tick,
+    /// New session. Both identifiers must be fresh and unpredictable.
+    Open { ticket: Ticket, websocket: bool, sid: String, socket: String },
+    Poll(Ticket, String),
+    /// Optional reservation when POST headers arrive separately from the body.
+    Begin(Ticket, String),
+    Post(Ticket, String, Vec<u8>),
+    Upgrade(Ticket, String),
+    Bytes(Ticket, Vec<u8>),
+    Gone(Ticket),
+    /// Answer to Lookup. None means the lookup failed.
+    Membership(String, u64, Option<Membership>),
+    /// Committed application deliveries. Scoped chat requires the current authorized player IDs.
+    Publish { room: String, name: String, value: Json, allowed: Option<Vec<String>> },
+    Direct(String, String, Json),
+    Revoke(String, String),
+}
+
+#[derive(Drop)]
+pub struct Membership {
+    pub zone: Option<String>,
+    pub guild: Option<String>,
+}
+
+#[derive(Drop)]
+pub enum Effect {
+    Reply(Ticket, u16, Vec<u8>),
+    Accept(Ticket),
+    Send(Ticket, Vec<u8>),
+    Close(Ticket),
+    Lookup { socket: String, serial: u64, player: String },
+    /// The application checks the rate limit and saves chat, or confirms the admin role for pin and unpin.
+    Chat { socket: String, actor: Claims, event: String, value: Json },
+}
+
+#[derive(Drop)]
+struct Context {
+    time: Time,
+    effects: Vec<Effect>,
+    key: Vec<u8>,
+    presence: Option<u64>,
+    pins: Vec<(String, Json)>,
+}
+
+impl Context {
+    fn changed(&mut self) {
+        if self.presence.is_none() {
+            self.presence = Some(self.time.elapsed.saturating_add(1000));
+        }
+    }
+
+    fn error(&mut self, ticket: Ticket, code: u32) {
+        let (status, body) = error(code);
+        self.effects.push(Effect::Reply(ticket, status, body));
+    }
+}
+
+pub fn error(code: u32) -> (u16, Vec<u8>) {
+    let message = match code {
+        0 => "Transport unknown",
+        1 => "Session ID unknown",
+        2 => "Bad handshake method",
+        4 => "Forbidden",
+        5 => "Unsupported protocol version",
+        _ => "Bad request",
+    };
+    let mut bytes = Vec::new();
+    json::push_value(&mut bytes, &object! { "code": code, "message": message });
+    (if code == 4 { 403 } else { 400 }, bytes)
+}
+
+#[derive(Drop)]
+pub struct Hub {
+    sessions: Vec<Session>,
+    limit: usize,
+    ctx: Context,
+}
+
+impl Hub {
+    pub fn new(limit: usize, key: Vec<u8>) -> Self {
+        Self {
+            sessions: Vec::new(), limit,
+            ctx: Context {
+                time: Time { elapsed: 0, unix: 0 }, effects: Vec::new(), key, presence: None, pins: Vec::new(),
+            },
+        }
+    }
+
+    pub fn count(&self) -> usize { self.sessions.len() }
+
+    fn open(&mut self, ticket: Ticket, websocket: bool, sid: String, socket: String) {
+        if self.sessions.len() >= self.limit || sid.is_empty() || socket.is_empty() || sid == socket
+            || self.sessions.iter().any(|s| s.sid == sid || s.socket == socket || s.sid == socket || s.socket == sid) {
+            self.ctx.error(ticket, 3);
+            return;
+        }
+        self.sessions.push(Session::open(ticket, websocket, sid, socket, &mut self.ctx));
+    }
+
+    fn request(&mut self, ticket: Ticket, sid: &str, request: Request) {
+        match self.sessions.iter_mut().find(|s| s.sid.as_str() == sid) {
+            Some(session) => session.request(ticket, request, &mut self.ctx),
+            None => self.ctx.error(ticket, 1),
+        }
+    }
+
+    fn publish(&mut self, room: &str, name: String, value: Json, allowed: Option<Vec<String>>) {
+        if name == "chat:pinned" {
+            self.ctx.pin(room, &value);
+        }
+        let mut bytes = Vec::new();
+        packets::push_packet(&mut bytes, &Packet::Event(name, vec![value]));
+        for session in &mut self.sessions {
+            if session.rooms.receives(room, &allowed) {
+                session.deliver(&bytes, &mut self.ctx);
+            }
+        }
+    }
+
+    fn sweep(&mut self, time: Time) {
+        self.ctx.time = time;
+        for session in &mut self.sessions {
+            session.tick(&mut self.ctx);
+        }
+        self.sessions.retain(|s| !s.done);
+        if self.ctx.presence.is_some_and(|due| due <= time.elapsed) {
+            self.ctx.presence = None;
+            let event = chat::presence(&self.sessions);
+            self.publish("chat:world", "chat:presence".to_string(), event, None);
+        }
+    }
+
+    /// Apply effects in order before the next input. A failed write comes back as Gone.
+    pub fn step(&mut self, time: Time, input: Input) -> Vec<Effect> {
+        if time.elapsed != self.ctx.time.elapsed || time.unix != self.ctx.time.unix {
+            self.sweep(time);
+        }
+        match input {
+            Input::Tick => {}
+            Input::Open { ticket, websocket, sid, socket } => self.open(ticket, websocket, sid, socket),
+            Input::Poll(ticket, sid) => self.request(ticket, &sid, Request::Poll),
+            Input::Begin(ticket, sid) => self.request(ticket, &sid, Request::Begin),
+            Input::Post(ticket, sid, body) => self.request(ticket, &sid, Request::Post(body)),
+            Input::Upgrade(ticket, sid) => self.request(ticket, &sid, Request::Upgrade),
+            Input::Bytes(ticket, bytes) => {
+                if let Some(s) = self.sessions.iter_mut().find(|s| s.link.as_ref().is_some_and(|l| l.ticket == ticket)) {
+                    s.bytes(&bytes, &mut self.ctx);
+                }
+            }
+            Input::Gone(ticket) => {
+                for session in &mut self.sessions { session.gone(ticket, &mut self.ctx); }
+            }
+            Input::Membership(socket, serial, rooms) => {
+                if let Some(s) = self.sessions.iter_mut().find(|s| s.socket == socket) {
+                    s.rooms.answer(&s.socket, serial, rooms, &mut self.ctx);
+                }
+            }
+            Input::Publish { room, name, value, allowed } => self.publish(&room, name, value, allowed),
+            Input::Direct(socket, name, value) => {
+                if let Some(s) = self.sessions.iter_mut().find(|s| s.socket == socket && s.rooms.actor.is_some()) {
+                    s.queue(&Packet::Event(name, vec![value]), &mut self.ctx);
+                }
+            }
+            Input::Revoke(room, reason) => {
+                let event = Packet::Event("session:revoked".to_string(), vec![object! { "reason": reason }]);
+                for session in &mut self.sessions {
+                    if session.rooms.personal(&room) {
+                        session.queue(&event, &mut self.ctx);
+                        session.disconnect(&mut self.ctx);
+                    }
+                }
+            }
+        }
+        for session in &mut self.sessions { session.flush(&mut self.ctx); }
+        self.sessions.retain(|s| !s.done);
+        std::mem::take(&mut self.ctx.effects)
+    }
+}
+
+#[derive(Drop)]
+enum Request {
+    Poll,
+    Begin,
+    Post(Vec<u8>),
+    Upgrade,
+}

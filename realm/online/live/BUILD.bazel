@@ -1,0 +1,20 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "onlinelive",
+    deps = [
+        "//realm/api:api",
+        "//realm/base64:base64",
+        "//realm/frames:frames",
+        "//realm/json:json",
+        "//realm/jwt:jwt",
+        "//realm/packets:packets",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "onlinelive_test",
+    size = "small",
+    crate = ":onlinelive",
+)
