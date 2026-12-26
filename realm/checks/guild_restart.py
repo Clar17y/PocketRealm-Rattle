@@ -274,7 +274,7 @@ def founding(app):
                                  (dict(text="x"*201), "INVALID_DESCRIPTION"),
                                  # The first wrong field names the refusal.
                                  (dict(name="ab", tag="x", text="x"*201), "INVALID_GUILD_NAME"),
-                                 (dict(tag="xxxxx", text="x"*201), "INVALID_TAG")):
+                                 (dict(tag=" x", text="x"*201), "INVALID_TAG")):
                 deny(a, "create", {**good, **change}, 400, code)
             deny(a, "create", {**good, "rev": 1}, 409, "STALE_FORM")
             deny(a, "create", {**good, "player": B}, 400, "WRONG_CHARACTER")

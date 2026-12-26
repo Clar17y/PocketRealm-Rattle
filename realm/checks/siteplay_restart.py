@@ -491,9 +491,10 @@ def killed(binary, assets):
                         check("a write to interrupt", monotonic() < deadline, True)
                     process.kill()
                     process.wait()
-            now, left = player.file.read_bytes(), copies()
+            now, left = player.file.read_bytes(), {copy: copy.read_bytes() for copy in copies()}
             check("old or new", now in (before, after), True)
             end = "saved" if now == after else "unfinished" if left else "not begun"
+            check("copies left by the kill", len(left), int(end == "unfinished"))
             if hand:
                 check("interrupted at replacement", end, "saved" if wrote else "unfinished")
             # Nobody reads the unfinished copy that a dead process can leave. The lost round can be played once more.
@@ -505,7 +506,7 @@ def killed(binary, assets):
                     ok(player.post(ROUND, form))
             check("the same round", player.file.read_bytes(), after)
             counts[end] += 1
-            check("the game leaves the unfinished copy alone", copies(), left)
+            check("the game leaves the copy alone", {copy: copy.read_bytes() for copy in copies()} == left, True)
             for copy in left:
                 copy.unlink()
 

@@ -385,6 +385,7 @@ def switch(app):
         press(b, "/guild/members", "leave", "You left the guild", guild=1)
         with guard(save):
             deny(b.request(LAUNCH, old), 400, "NOT_IN_GUILD")
+            deny(b.request(LAUNCH, [(name, 4 if name == "tier" else value) for name, value in old]), 400, "INVALID_TIER")
         press(b, "/guild", "join", "Joined the guild", guild=2)
         press(c, "/guild/members", "promote", "Briar promoted to officer", target=2)
         with guard(save):

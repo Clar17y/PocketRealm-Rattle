@@ -513,8 +513,7 @@ impl Ledger {
             let shown = form.word("guild=")?;
             let tier = form.word("tier=")?;
             confirmed(&mut form)?;
-            if guild == 0 { return Err("NOT_IN_GUILD"); }
-            if guild != shown { return Err("STALE_FORM"); }
+            if guild != 0 && guild != shown { return Err("STALE_FORM"); }
             launch_rule(&self.state, hall, actor, tier, g, now)?;
             if revision != self.state.latest(guild) { return Err("STALE_FORM"); }
             let notice = format!("Tier {} expedition launched · Spent {} turns of the treasury", tier,
@@ -1053,7 +1052,13 @@ pub mod tests {
         let mut t = Trip::new("switch", 20);
         let old = t.button(2, "/expeditions", "launch").unwrap();
         t.decree(2, Act::Leave);
-        assert!(matches!(t.send(2, "launch", &old), Err("NOT_IN_GUILD")));
+        // The rules decide without a guild. An unknown tier comes first, whatever guild the form names.
+        for guild in [0, 1] {
+            for (tier, code) in [(0, "INVALID_TIER"), (1, "NOT_IN_GUILD"), (3, "NOT_IN_GUILD"), (4, "INVALID_TIER")] {
+                let body = old.replace("guild=1", &format!("guild={guild}")).replace("tier=1", &format!("tier={tier}"));
+                assert!(matches!(t.send(2, "launch", &body), Err(e) if e == code), "{body}");
+            }
+        }
         let at = t.at;
         t.alter(|hall| {
             hall.apply(2, at, &found("Dawn", "DW"));
