@@ -4,7 +4,6 @@
 use super::*;
 use onlineworks::Draw;
 
-
 fn road(rng: &mut Draw, cost: u32) -> Work<Vec<u32>> {
     let mut hits = Vec::new();
     let mut offset = 0u32;
@@ -29,15 +28,16 @@ impl World {
             "lastRegenAt": onlineturns::iso(u64::try_from(last).map_err(|_| Fault::BadRow)?) })
     }
 
+    /// Everything that the town shows, also what the player knew before.
+    fn enter(&self, tx: &mut Tx<'_>, town: &str) -> Work<Vec<Json>> {
+        let ids = self.discover_town(tx, town)?;
+        tx.ask("SELECT id,name FROM zones WHERE id=ANY($1::text[])", &[&ids])?.iter()
+            .map(|row| Ok(object! { "id": string(row, 0)?, "name": string(row, 1)? })).collect()
+    }
+
     fn arrive(&self, tx: &mut Tx<'_>, from: &str, dest: &Zone) -> Work<Vec<Json>> {
         let town = dest.zone_type == "town";
-        let mut discovered = Vec::new();
-        if town {
-            let ids = self.discover_town(tx, &dest.id)?;
-            for row in &tx.ask("SELECT id,name FROM zones WHERE id=ANY($1::text[])", &[&ids])? {
-                discovered.push(object! { "id": string(row, 0)?, "name": string(row, 1)? });
-            }
-        }
+        let discovered = if town { self.enter(tx, &dest.id)? } else { Vec::new() };
         tx.ask("UPDATE players SET current_zone_id=$2::text,last_travelled_from_zone_id=$3::text,
             home_town_id=CASE WHEN $4::boolean THEN $2::text ELSE home_town_id END WHERE id=$1::text",
             &[&self.player, &dest.id, &from, &town])?;
@@ -128,12 +128,7 @@ impl World {
         }
         let (id, name, kind, discovered) = if let Some(town) = &respawn {
             let id = text(town, "townId")?;
-            let ids = self.discover_town(tx, id)?;
-            let mut zones = Vec::new();
-            for row in &tx.ask("SELECT id,name FROM zones WHERE id=ANY($1::text[])", &[&ids])? {
-                zones.push(object! { "id": string(row, 0)?, "name": string(row, 1)? });
-            }
-            (id, text(town, "townName")?, "town", zones)
+            (id, text(town, "townName")?, "town", self.enter(tx, id)?)
         } else if aborted {
             (from, origin.name.as_str(), origin.zone_type.as_str(), Vec::new())
         } else {
@@ -146,7 +141,8 @@ impl World {
             if spent > 0 { keys.push("totalTurnsSpent"); }
             if kills > 0 { keys.extend(["totalKills", "totalUniqueMonsterKills", "totalBestiaryCompleted"]); }
             if !discovered.is_empty() { keys.push("totalZonesDiscovered"); }
-            self.achievements(tx, spent, 0, u32::from(respawn.is_some()), &keys, &families, &mut live)?;
+            let counters = [("totalTurnsSpent", spent), ("totalDeaths", u32::from(respawn.is_some()))];
+            onlineprogress::achieve(tx, &self.player, &counters, Some(&keys), &families, &mut live)?;
         }
         let mut updates = self.combat_updates(tx, kills, (!free && !aborted).then_some(&grants))?;
         put(&mut updates, "currentZoneId", Json::from(id));

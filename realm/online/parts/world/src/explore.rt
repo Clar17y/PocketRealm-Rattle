@@ -342,7 +342,8 @@ impl World {
         if found.found_exit { keys.push("totalZonesDiscovered"); }
         if full { keys.push("totalZonesFullyExplored"); }
         if battle.respawn.is_some() { keys.push("totalDeaths"); }
-        self.achievements(tx, used, 0, u32::from(battle.respawn.is_some()), &keys, &battle.families, &mut done.live)?;
+        let counters = [("totalTurnsSpent", used), ("totalDeaths", u32::from(battle.respawn.is_some()))];
+        onlineprogress::achieve(tx, player, &counters, Some(&keys), &battle.families, &mut done.live)?;
         let mut quests = battle.quests;
         quests.extend(onlineprogress::track(tx, player, "exploration_turns", used, &Default::default())?);
         if !caches.is_empty() {

@@ -120,7 +120,8 @@ impl World {
         if grant.new_level > 0 { keys.push("highestSkillLevel"); }
         if i64::from(grant.character_level_after) > i64::from(grant.character_level_before) { keys.push("highestCharacterLevel"); }
         let mut live = Vec::new();
-        self.achievements(tx, actual, actions, 0, &keys, &[], &mut live)?;
+        let counters = [("totalGatheringActions", actions), ("totalTurnsSpent", actual)];
+        onlineprogress::achieve(tx, player, &counters, Some(&keys), &[], &mut live)?;
         let updates = self.inventory(tx, ids)?;
         let xp = action::xp(&grant);
         let depleted = plan.depleted == 1;
