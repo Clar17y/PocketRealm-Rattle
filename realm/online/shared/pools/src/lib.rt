@@ -44,7 +44,8 @@ pub struct Rest {
     pub max: u32,
     pub healed: f64,
     pub turns_used: u32,
-    pub turns_spent: u32,
+    /// The caller settles it. The amount before tax is what the bank paid.
+    pub tax: onlinetax::Tax,
     pub after: After,
 }
 
@@ -124,8 +125,8 @@ pub fn rest(tx: &mut Tx<'_>, player: &str, kind: Kind, turns: u32) -> Work<Resul
     }
     let (stamina, mana) = energy(tx, &p, None)?;
     let hp = health(tx, &p)?;
-    let percent = tax_rate(tx, player)?;
-    let effective = onlinetax::effective_turns(turns, percent)?.min(95_042);
+    let rate = onlinetax::rate(tx, player)?;
+    let effective = onlinetax::effective_turns(turns, rate.percent)?.min(95_042);
     let (chosen, used, all) = match kind {
         Kind::All => {
             if hp.current >= hp.maximum && stamina.current >= stamina.maximum && mana.current >= mana.maximum {
@@ -144,7 +145,7 @@ pub fn rest(tx: &mut Tx<'_>, player: &str, kind: Kind, turns: u32) -> Work<Resul
             (one, one.used, None)
         }
     };
-    let gross = onlinetax::inflated_cost(used, percent)?;
+    let gross = onlinetax::inflated_cost(used, rate.percent)?;
     let bank = match debit(tx, player, gross)? { Ok(value) => value, Err(e) => return Ok(Err(e)) };
     let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
     let mut h = hp_view(&p, &hp);
@@ -175,7 +176,7 @@ pub fn rest(tx: &mut Tx<'_>, player: &str, kind: Kind, turns: u32) -> Work<Resul
     }
     let after = After { bank, hp: h, resources: energy };
     Ok(Ok(Rest { previous: chosen.previous, current: chosen.value, max: chosen.max,
-        healed: chosen.credit, turns_used: used, turns_spent: gross, after }))
+        healed: chosen.credit, turns_used: used, tax: onlinetax::assess(rate, gross), after }))
 }
 
 /// hpService.ts:222 Spend the stored cost without tax.
@@ -252,11 +253,6 @@ fn heal(kind: u32, pool: &resources::Pool, turns: u32) -> Work<Heal> {
     let change = rules::heal(kind, pool.level, max, previous, turns).ok_or(Fault::BadRow)?;
     Ok(Heal { previous, max, used: change.used, credit: f64::from_bits(change.credit.to_bits()),
         value: f64::from_bits(change.restored.to_bits()) as u32 })
-}
-
-/// guildTaxService.ts:21. Read under the player lock. Only a positive rate needs the late treasury credit.
-pub fn tax_rate(tx: &mut Tx<'_>, player: &str) -> Work<u32> {
-    Ok(onlinetax::rate(tx, player)?.percent)
 }
 
 pub fn debit(tx: &mut Tx<'_>, player: &str, amount: u32) -> Work<Result<onlineturns::State, api::Refusal>> {

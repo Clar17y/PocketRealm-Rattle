@@ -16,5 +16,6 @@ until recovery spends the stored cost without tax and restores a quarter of the 
 Resting all pools rejects recovery and charges for the longest heal. It reports the health gain.
 Single-pool rest updates just the selected pool and clock. A read of a full pool cannot by itself
 spend turns. Domain refusals precede writes. The returned bank and pool snapshots use the same
-rows as the debit. The caller credits the guild last, after logging the gross spend.
+rows as the debit. The guild's rate is read once. The result carries the assessed tax, and the caller
+settles it last, after logging the gross spend.
 Propagate all worker faults so the bank and player changes roll back together.

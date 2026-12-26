@@ -133,9 +133,8 @@ impl Hero {
         } else { None };
         let mut points = growth::skill_points(tx, &self.player)?;
         let new = if let Some((index, node)) = choice {
-            let levels = growth::levels(tx, &self.player)?;
             let book = book(&points.allocations)?;
-            if let Err(code) = purchase(&book, &levels, index, &node, points.available) {
+            if let Err(code) = purchase(&book, &points.levels, index, &node, points.available) {
                 let id = node.id;
                 let reason = match code {
                     "ALREADY_ALLOCATED" => format!("Node '{id}' is already unlocked"),
@@ -145,7 +144,7 @@ impl Hero {
                         format!("Prerequisite '{parent}' not unlocked")
                     }
                     "SKILL_GATE_NOT_MET" => {
-                        let level = levels.get(node.tree as usize).ok_or(Fault::BadRow)?;
+                        let level = points.levels.get(node.tree as usize).ok_or(Fault::BadRow)?;
                         format!("Requires {} level {} (current: {level})", tree(node.tree), node.gate)
                     }
                     _ => return Err(Fault::BadRow),
@@ -153,7 +152,7 @@ impl Hero {
                 return Ok(self.error(400, code, &reason));
             }
             append(&mut points.allocations, node.id, node.cost.into());
-            Some(points.allocations.clone())
+            Some(encode(&points.allocations))
         } else if matches!(self.action, Action::Respec) {
             if points.spent == 0 {
                 let mut answer = self.error(400, "NOTHING_TO_RESPEC", "No points to respec");
@@ -163,13 +162,16 @@ impl Hero {
             if let Err(error) = pools::debit(tx, &self.player, talents::RESET_COST as u32)? {
                 return Ok(refused(&error, &self.request));
             }
-            Some(Json::Object(Vec::new()))
+            Some("{}".to_string())
         } else { None };
         if let Some(value) = new {
             let now = tx.now;
-            tx.ask("UPDATE skill_point_allocations SET allocations=$2::jsonb,updated_at=TIMESTAMP 'epoch'+$3::bigint*INTERVAL '1 ms'
-                WHERE player_id=$1::text", &[&self.player, &encode(&value), &now])?;
-            points = growth::skill_points(tx, &self.player)?;
+            // The database sorts the keys, and the unlocked actions follow that order.
+            let saved = tx.ask("UPDATE skill_point_allocations SET allocations=$2::jsonb,
+                updated_at=TIMESTAMP 'epoch'+$3::bigint*INTERVAL '1 ms'
+                WHERE player_id=$1::text RETURNING allocations::text", &[&self.player, &value, &now])?;
+            let text = rowbase::text(saved.get(0).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)?;
+            points = growth::points(points.levels, &text)?;
         }
         Ok(json(200, &object! {
             "playerId": self.player.clone(), "totalPointsEarned": points.earned as f64, "totalPointsSpent": points.spent as f64,
