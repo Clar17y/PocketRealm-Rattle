@@ -1,0 +1,49 @@
+//! The profile projection of gameBootstrapService. No dependency on the hero part.
+
+use super::*;
+use views::value;
+
+const PROFILE: &str = "SELECT json_build_object( \
+    'id', p.id, 'username', p.username, 'accountId', p.account_id, 'seasonId', p.season_id, \
+    'createdAt', to_char(p.created_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
+    'lastActiveAt', to_char(p.last_active_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
+    'characterXp', p.character_xp, 'characterLevel', p.character_level, 'attributePoints', p.attribute_points, \
+    'attributes', p.attributes, 'tutorialStep', p.tutorial_step, 'combatLogSpeedMs', p.combat_log_speed_ms, \
+    'explorationSpeedMs', p.exploration_speed_ms, 'autoSkipKnownCombat', p.auto_skip_known_combat, \
+    'defaultExploreTurns', p.default_explore_turns, 'quickRestHealPercent', p.quick_rest_heal_percent, \
+    'defaultRefiningMax', p.default_refining_max, 'lowHpWarning', p.low_hp_warning, 'confirmRarity', p.confirm_rarity, \
+    'lootRevealRarity', p.loot_reveal_rarity, 'forgeConfirmRarity', p.forge_confirm_rarity, \
+    'showNpcDialogue', p.show_npc_dialogue, 'showItemFlavourText', p.show_item_flavour_text, \
+    'showBestiaryLore', p.show_bestiary_lore, 'gold', p.gold, 'homeTownId', p.home_town_id, \
+    'activeEncounterSiteId', p.active_encounter_site_id, 'notifyPvpAttack', p.notify_pvp_attack, \
+    'notifyPvpScout', p.notify_pvp_scout, 'notifyBossAppeared', p.notify_boss_appeared, \
+    'notifyBossKilled', p.notify_boss_killed, 'notifyTurnBankFull', p.notify_turn_bank_full, \
+    'notifyExpeditionStarted', p.notify_expedition_started, 'notifyExpeditionFinished', p.notify_expedition_finished)::text, \
+    json_build_object('email', a.email, 'role', a.role, 'emailVerified', a.email_verified, 'isPremium', a.is_premium, \
+    'premiumExpiresAt', to_char(a.premium_expires_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'))::text, p.active_title \
+    FROM players p JOIN accounts a ON a.id = p.account_id WHERE p.id = $1";
+
+pub fn profile(tx: &mut Tx<'_>, id: &str) -> Work<Option<Json>> {
+    tx.ask("UPDATE players SET active_encounter_site_id = NULL WHERE id = $1 AND active_encounter_site_id IS NOT NULL \
+        AND NOT EXISTS (SELECT 1 FROM encounter_sites WHERE id = players.active_encounter_site_id AND player_id = $1 \
+        AND zone_id = players.current_zone_id)", &[&id])?;
+    let rows = tx.ask(PROFILE, &[&id])?;
+    let Some(row) = rows.get(0) else { return Ok(None) };
+    let Json::Object(mut fields) = value(row, 0)? else { return Err(Fault::BadRow) };
+    for (key, raw) in &mut fields {
+        if key == "attributes" {
+            let a = onlinegrowth::normalize(raw)?;
+            *raw = object! { "strength": a.strength, "dexterity": a.dexterity, "vitality": a.vitality,
+                "intelligence": a.intelligence, "evasion": a.evasion, "luck": a.luck };
+        }
+    }
+    let account = value(row, 1)?;
+    if let Json::Object(extra) = &account { fields.extend(extra.iter().cloned()); }
+    fields.push(("account".to_string(), account));
+    let title = row.get_text(2).map_err(|_| Fault::BadRow)?.and_then(|name| {
+        (0..badges::COUNT).filter_map(badges::definition).find(|b| b.id == name && !b.honor.is_empty())
+    });
+    fields.push(("activeTitle".to_string(), Json::from(title.map(|b| b.honor))));
+    fields.push(("activeTitleStyle".to_string(), Json::from(title.filter(|b| !b.style.is_empty()).map(|b| b.style))));
+    Ok(Some(object! { "player": Json::Object(fields) }))
+}

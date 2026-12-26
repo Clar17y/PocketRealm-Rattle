@@ -44,6 +44,17 @@ fn a_token_ends_at_its_second() {
 }
 
 #[test]
+fn issuing_checks_time_bounds_and_preserves_optional_claims() {
+    let mut claims = traveller(Some("refresh"));
+    claims.season = Some(String::from("season"));
+    let token = issue(&claims, NOW, 1, KEY);
+    assert!(check(&token, NOW, KEY) == Some(claims.clone()));
+    assert!(check(&token, NOW + 1, KEY).is_none());
+    assert!(issue(&claims, u64::MAX, 1, KEY).is_empty());
+    assert!(check(&issue(&claims, NOW, 0, KEY), NOW, KEY).is_none());
+}
+
+#[test]
 fn any_change_is_refused() {
     assert!(check(ACCESS.as_bytes(), NOW, b"another key").is_none());
     for i in 0..ACCESS.len() {

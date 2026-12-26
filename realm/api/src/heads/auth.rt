@@ -4,7 +4,7 @@ use crate::check::Fields;
 
 // Strength is checked only after every schema issue has been reported.
 fn strength(password: &str) -> Result<(), crate::Refusal> {
-    if accounts::password(password) == accounts::COMMON {
+    if crate::common::WORDS.contains(&password.to_lowercase().as_str()) {
         let message = "That password is too common — please choose something less guessable";
         return Err(crate::refusal(400, "WEAK_PASSWORD", message));
     }

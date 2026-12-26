@@ -38,6 +38,7 @@ impl From<u32> for Json {
 }
 
 impl From<&str> for Json {
+    #[total]
     fn from(value: &str) -> Json {
         Json::Text(String::from(value))
     }

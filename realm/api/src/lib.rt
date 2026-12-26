@@ -1,7 +1,10 @@
 //! What is decided about a request before the rules of the game are asked: which route it means, whether its sender may
 //! use that, and whether its fields are in order.
 
+#![never_panics]
+
 pub mod check;
+mod common;
 mod heads;
 pub mod input;
 pub use input::Input;
