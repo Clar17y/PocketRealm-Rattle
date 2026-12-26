@@ -74,7 +74,7 @@ def verify_build(build, verify_sources=False):
 EXPECTED = {
     "siteplay_replay": "83af088f7fc304a760d685a215b2637758516a45c569a91d7e3deaf60e88ac2b",
     "arrival_compare": "6adaf61c0aa0d27765904d9538199afc0b4e38dcee1583dae227ec2bb90910e6",
-    "siteplay_restart": "bd14322875dbd56c03136bd58cc0bcb5e1424ed7ed6125cacd22d6da477a2258",
+    "siteplay_restart": "b5063acc3cfccce49a4d06baa63f97aac904bdcfbbb0a8886df52ae178eb448d",
 }
 
 

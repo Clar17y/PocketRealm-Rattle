@@ -36,14 +36,15 @@ The [comparison](../../checks/siteplay_replay.mjs) runs the pinned round resolve
 
 | Recorded check | Coverage |
 |---|---|
-| [Requests](siteplay_replay.json) | 9,738, and 12 malformed ones that the native rules refuse |
-| Rounds | 42,877, each with action, target, hits, damage, effects, potions, exact pools and draws |
+| [Equal answers](siteplay_replay.json) | 9,851, and 12 malformed requests that the native rules refuse |
+| Rounds | 43,201, each with action, target, hits, damage, effects, potions, exact pools and draws |
 | Enemies | 3,531 combinations of creature, trait and role |
-| World events | 642 rooms, 230 of them with enemies that an event changes |
+| World events | 642 rooms, 229 of them with enemies that an event changes |
 | Actions and enemy moves | all 50 actions, 53 enemy move labels, every condition met and unmet |
-| Settled rooms | 4,732, with 74 in which enemies left during the fight |
+| Settled rooms | 4,795, with 71 in which enemies left during the fight |
 | Altered copies | 21, all noticed by the comparison itself |
-| [Played over HTTP](siteplay_restart.json) | 16 fights by hand with 121 rounds, each round in a new process, and 558 starts of the game in all |
+| [Played over HTTP](siteplay_restart.json) | 16 fights by hand with 121 rounds, each of these rounds in a new process, and 534 starts of the game besides those around a kill |
+| Killed during a round | At least once while the new file was written and at least once after it had replaced the old one |
 | Damaged saves | 1,131 cut or changed saves refused, 59 changes that describe another possible fight opened and played on |
 | [Earlier character path](arrival_compare.json) | 2 games, 4 restarts and 16 saved snapshots |
 
@@ -51,7 +52,7 @@ Automatic rooms without a template also agree with the older native room rules.
 
 The exact clauses cover the refusal order, price, lock, expiry, slot choice, target choice, hit chance, damage steps, defence, life leech, costs, refill, wear, the enemy pattern, the choice and the power of every enemy move, the end of a room and the reserved words. How these steps are put together into a round, the potion table and the names of effects are established by the comparison and tests, not by proof.
 
-All 32 new deliberate faults were refused, 18 of them with a printed counterexample. For the other 14 the checker names the broken rule. Each was refused for the rule named beforehand, and a rewrite with the same meaning passed.
+All 33 new deliberate faults were refused, 19 of them with a printed counterexample. For the other 14 the checker names the broken rule. Each was refused for the rule named beforehand, and a rewrite with the same meaning passed.
 
 ## Played over HTTP
 
