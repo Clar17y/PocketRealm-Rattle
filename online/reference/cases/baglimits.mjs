@@ -1,4 +1,4 @@
-import { findShopItem, itemFixtures } from '../fixtures.mjs'
+import { contractWeek, findShopItem, itemFixtures } from '../fixtures.mjs'
 
 export default async function ({ db, users, call, race, now }) {
   const { a, b, c } = users;
@@ -189,6 +189,7 @@ export default async function ({ db, users, call, race, now }) {
       members: { create: { playerId: a.id, role: 'leader' } },
     },
   });
+  // Synthetic full set to exhaust the reroll pool.
   const contractKeys = [
     'kill_count',
     'kill_family',
@@ -206,8 +207,7 @@ export default async function ({ db, users, call, race, now }) {
           guildId: guild.id,
           contractKey,
           targetValue: 1000,
-          weekStartedAt: now,
-          expiresAt: new Date(now.getTime() + 7 * 24 * 3600 * 1000),
+          ...contractWeek(now),
           rewardGuildXp: 500,
           rewardTreasuryTurns: 5000,
         },

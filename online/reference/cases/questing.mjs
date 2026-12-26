@@ -4,13 +4,9 @@ export default async function ({ db, users, call, now }) {
   const { a, b, c } = users
   const playerId = a.id
   const zoneId = a.currentZoneId
-  // XP grants recalculate levels. Keep the level-20 fixture eligible for the Arena.
-  await db.player.update({ where: { id: playerId }, data: {
-    characterXp: 40000n, skills: { updateMany: { where: {}, data: { xp: 40000n } } },
-  } })
   const state = await db.playerQuestState.upsert({ where: { playerId }, create: { playerId }, update: {} })
 
-  // A single large roll completing a fresh quest would miss the partial update.
+  // Custom targets keep a single large roll from skipping partial progress.
   async function play(name, targets, action, limit = 2) {
     const quests = []
     for (const [questKey, targetValue] of Object.entries(targets)) {

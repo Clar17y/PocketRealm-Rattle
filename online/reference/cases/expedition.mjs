@@ -85,7 +85,7 @@ export default async function ({ db, users, call, race, now, missing }) {
   await call('expedition-launch-weekly-cooldown-refusal', 'a', 'POST /expedition/launch', { tier: 1 });
   await db.expeditionCooldown.delete({ where: { id: weeklyCd.id } });
 
-  // Between-expedition cooldown refusal
+  // Only completion time matters for the cooldown. Omit historical room details.
   const recentCompleted = await db.guildExpedition.create({
     data: {
       guildId: guild.id,
@@ -231,12 +231,8 @@ export default async function ({ db, users, call, race, now, missing }) {
     data: { isKnockedOut: true, currentHp: 0 },
   });
   await call('expedition-recover-room-in-progress-refusal', 'c', `POST /expedition/${exp1Id}/recover`);
-  await db.guildExpeditionMember.update({
-    where: { expeditionId_playerId: { expeditionId: exp1Id, playerId: c.id } },
-    data: { isKnockedOut: false },
-  });
 
-  // Abandon
+  // Leave the member knocked out until abandonment.
   await call('expedition-abandon-member-refusal', 'c', `POST /expedition/${exp1Id}/abandon`);
   await call('expedition-abandon-nonmember-refusal', 'd', `POST /expedition/${exp1Id}/abandon`);
   await call('expedition-abandon-success', 'a', `POST /expedition/${exp1Id}/abandon`);

@@ -1,4 +1,4 @@
-import { itemFixtures } from '../fixtures.mjs'
+import { itemFixtures, levelXp } from '../fixtures.mjs'
 
 export default async function ({ db, users, call, missing }) {
   const { a, b, c } = users;
@@ -73,7 +73,7 @@ export default async function ({ db, users, call, missing }) {
   await db.player.update({ where: { id: b.id }, data: { currentZoneId: b.homeTownId } });
   await db.playerSkill.update({
     where: { playerId_skillType: { playerId: b.id, skillType: 'refining' } },
-    data: { level: 30 },
+    data: { level: 30, xp: levelXp(30) },
   });
   await call('craft-forge-level-too-low', 'b', 'POST /crafting/craft', { recipeId: ancientIngotRecipe.id, quantity: 1 });
 
@@ -116,7 +116,7 @@ export default async function ({ db, users, call, missing }) {
   // and salvage cost zero, so an empty bank would not reach the refusal.
   await db.playerSkill.update({
     where: { playerId_skillType: { playerId: b.id, skillType: woodenSwordRecipe.skillType } },
-    data: { level: woodenSwordRecipe.requiredLevel },
+    data: { level: woodenSwordRecipe.requiredLevel, xp: levelXp(woodenSwordRecipe.requiredLevel) },
   })
   await call('forge-upgrade-no-turns', 'b', 'POST /crafting/forge/upgrade', {
     itemId: bSword1.id,

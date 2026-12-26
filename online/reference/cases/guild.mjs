@@ -193,12 +193,19 @@ export default async function ({ db, users, call, race, now, missing }) {
     tier: 1,
   });
 
-  // Race admin treasury grant (5000) vs upgrade activation (cost 5000, starting from 3000)
+  // The grant brings the treasury to the exact cost of Crafting Fortune.
   await setGuildTreasury(guildId, 3000);
-  await race('guild-admin-treasury-vs-upgrade-race', [
+  const [grant, upgrade] = await race('guild-admin-treasury-vs-upgrade-race', [
     ['d', 'POST /admin/guild/treasury', { amount: 5000 }],
-    ['a', `POST /guild/${guildId}/upgrades/activate`, { upgradeKey: 'gathering_yield', tier: 1 }],
+    ['a', `POST /guild/${guildId}/upgrades/activate`, { upgradeKey: 'crafting_fortune', tier: 1 }],
   ]);
+  const activated = upgrade?.upgradeKey === 'crafting_fortune'
+  if (!grant?.success || grant.treasuryTurns !== 8000 ||
+      (!activated && upgrade?.error?.code !== 'INSUFFICIENT_TREASURY'))
+    throw Error('Unexpected replies to the treasury grant and upgrade')
+  const saved = await db.guild.findUniqueOrThrow({ where: { id: guildId } })
+  if (saved.treasuryTurns !== (activated ? 0 : 8000))
+    throw Error('Treasury does not match the grant and upgrade replies')
 
   // ── 6. Contracts ─────────────────────────────────────────────────────────
 

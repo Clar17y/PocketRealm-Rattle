@@ -36,7 +36,10 @@ WHERE n.nspname='public' AND c.relkind='r' AND c.relname <> '_prisma_migrations'
 GROUP BY c.relname ORDER BY c.relname`
 
 export async function database(url, external = false) {
-  const db = new PrismaClient({ datasourceUrl: url })
+  // Allow for the lock holder, four bank writers and a separate activity query.
+  const observer = new URL(url)
+  observer.searchParams.set('connection_limit', '10')
+  const db = new PrismaClient({ datasourceUrl: observer.href })
   if (external) {
     const [row] = await db.$queryRawUnsafe('SELECT current_database()::text AS name')
     assert.equal(row.name, 'pocketrealm_parity', 'refusing a different database')

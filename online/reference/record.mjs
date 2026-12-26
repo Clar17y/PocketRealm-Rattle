@@ -49,7 +49,7 @@ export async function recordCases(suite, store, users, redis, clients, run) {
   function cache(key, value, type = 'string') {
     pending.push({ key, value, ...(type === 'string' ? {} : { type }) })
   }
-  async function step(name, requests) {
+  async function step(name, requests, expectedReply) {
     if (steps.some(s => s.name === name)) throw Error('duplicate case ' + name)
     const cacheSetup = pending
     pending = []
@@ -65,6 +65,11 @@ export async function recordCases(suite, store, users, redis, clients, run) {
     check(gap.rows, gap.messages)
     console.log(suite, name, ...result.responses.map(r => r ? r.status + ':' + (r.json?.error?.code ?? r.json?.code ?? '') : 'socket'),
       result.rows.length, Object.keys(result.messages).length)
+    if (expectedReply) {
+      const [reply] = result.responses
+      const actual = reply.status + ' ' + reply.json?.error?.code
+      if (actual !== expectedReply) throw Error(`${suite}/${name}: expected ${expectedReply}, got ${actual}`)
+    }
     return result.responses.map(r => r?.json)
   }
   const call = async (name, who, route, body, options = {}) => {
@@ -74,8 +79,10 @@ export async function recordCases(suite, store, users, redis, clients, run) {
     if (options.contend) req.bankWriters = { playerId: users[who].id, clients: 4 }
     if (options.headers) Object.assign(req.headers, options.headers)
     if (options.raw !== undefined) req.raw = options.raw
-    return (await step(name, [req]))[0]
+    return (await step(name, [req], options.expected))[0]
   }
+  const refuse = (status, code, name, who, route, body, options) =>
+    call(name, who, route, body, { ...options, expected: status + ' ' + code })
   const race = (name, requests) => step(name, requests.map(([who, route, body, delayMs], i) => ({
     ...request(suite + '/' + name + '/' + i, who, route, body), ...(delayMs ? { delayMs } : {}),
   })))
@@ -85,7 +92,7 @@ export async function recordCases(suite, store, users, redis, clients, run) {
     await connectAll(clients, users)
     prev = expected = await store.snapshot()
     const opening = takeMessages(clients)
-    await run({ db, users, call, race, now, missing, emit, handshake, cache, store: caseStore })
+    await run({ db, users, call, refuse, race, now, missing, emit, handshake, cache, store: caseStore })
     if (!steps.length) throw Error('empty suite ' + suite)
     const final = await boundary(store, clients, expected)
     check(final.rows, final.messages)

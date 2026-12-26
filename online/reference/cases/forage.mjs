@@ -25,7 +25,9 @@ export default async function ({ db, users, call, now, missing }) {
     })
 
   // ── Gathering: GET /gathering/nodes & POST /gathering/mine ─────────────────
-  await call('nodes-empty', 'a', 'GET /gathering/nodes')
+  await db.playerResourceNode.deleteMany({ where: { playerId: a.id } })
+  const empty = await call('nodes-empty', 'a', 'GET /gathering/nodes')
+  if (empty?.nodes?.length !== 0) throw Error('Expected no resource nodes')
 
   await makeNode(a.id, copperTemplate.id, 30, new Date(now.getTime() - 10 * 3600 * 1000))
   const activeNode = await makeNode(a.id, copperTemplate.id, 20)

@@ -46,7 +46,8 @@ export async function withTurnBank({ store, users, call }, mode) {
           await store.apply(delta(await store.snapshot(), target))
           if (mode === 'missing') await store.db.turnBank.delete({ where: { playerId: actor } })
           const name = attempt === 1 ? label : label + '-retry-' + attempt
-          const result = await call(name, who, route, body, { contend: mode === 'competing' })
+          const result = await call(name, who, route, body, mode === 'missing'
+            ? { expected: '404 NOT_FOUND' } : { contend: true })
           if (mode === 'missing' || result?.error?.code === 'TURN_STATE_CHANGED') break
           if (result?.error || attempt === 12) throw Error('Missing turn conflict for ' + name)
         }

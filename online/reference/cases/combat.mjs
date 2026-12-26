@@ -66,9 +66,11 @@ export default async function ({ db, users, call, now, missing }) {
   await call('start-expedition-locked', 'b', 'POST /combat/start', { zoneId, mobTemplateId: mouse.id })
   await db.guild.delete({ where: { id: guild.id } })
 
-  await call('start-melee-victory', 'a', 'POST /combat/start', { zoneId, mobTemplateId: mouse.id, attackSkill: 'melee' })
-  await call('start-ranged-victory', 'a', 'POST /combat/start', { zoneId, mobTemplateId: mouse.id, attackSkill: 'ranged' })
-  await call('start-magic-victory', 'a', 'POST /combat/start', { zoneId, mobTemplateId: mouse.id, attackSkill: 'magic' })
+  for (const attackSkill of ['melee', 'ranged', 'magic']) {
+    const result = await call('start-' + attackSkill + '-victory', 'a', 'POST /combat/start',
+      { zoneId, mobTemplateId: mouse.id, attackSkill })
+    if (result?.combat?.outcome !== 'victory') throw Error('Expected a victory with ' + attackSkill)
+  }
   await call('start-random-mob', 'a', 'POST /combat/start', { zoneId })
 
   // Defeat + persisted mob path on b
@@ -76,14 +78,21 @@ export default async function ({ db, users, call, now, missing }) {
     where: { id: b.id },
     data: { currentZoneId: bossOrStrongMob.zoneId, currentHp: 1, lastHpRegenAt: now },
   })
-  await call('start-defeat', 'b', 'POST /combat/start', { zoneId: bossOrStrongMob.zoneId, mobTemplateId: bossOrStrongMob.id })
+  const defeat = await call('start-defeat', 'b', 'POST /combat/start', { zoneId: bossOrStrongMob.zoneId, mobTemplateId: bossOrStrongMob.id })
+  if (defeat?.combat?.outcome !== 'defeat') throw Error('Expected the stronger creature to win')
+  const saved = await db.persistedMob.findFirstOrThrow({ where: {
+    playerId: b.id, zoneId: bossOrStrongMob.zoneId, mobTemplateId: bossOrStrongMob.id,
+  } })
+  if (saved.currentHp <= 0 || saved.currentHp >= saved.maxHp) throw Error('Expected a wounded survivor')
   await db.player.update({
     where: { id: b.id },
     data: { currentZoneId: zoneId, isRecovering: false, recoveryCost: null, currentHp: 200, lastHpRegenAt: now },
   })
 
   // ── Encounter sites: GET /combat/sites & abandon ───────────────────────────
-  await call('sites-empty', 'a', 'GET /combat/sites')
+  await db.encounterSite.deleteMany({ where: { playerId: a.id } })
+  const empty = await call('sites-empty', 'a', 'GET /combat/sites')
+  if (empty?.encounterSites?.length !== 0) throw Error('Expected no encounter sites')
   await call('sites-invalid-query', 'a', 'GET /combat/sites?sort=invalid')
 
   await makeSite(a.id, [

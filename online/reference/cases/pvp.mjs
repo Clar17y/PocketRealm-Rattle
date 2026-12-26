@@ -1,8 +1,9 @@
-import { lockInExpedition } from '../fixtures.mjs'
+import { lockInExpedition, stateFixtures } from '../fixtures.mjs'
 
 export default async function ({ db, users, call, race, now, missing }) {
   const { a, b, c, d } = users
 
+  const { setLevel } = stateFixtures(db)
   const restoreTurns = (playerId, currentTurns = 10000) =>
     db.turnBank.update({
       where: { playerId },
@@ -91,13 +92,13 @@ export default async function ({ db, users, call, race, now, missing }) {
   await call('scout-missing-target', 'a', 'POST /pvp/scout', { targetId: missing })
   await call('challenge-missing-target', 'a', 'POST /pvp/challenge', { targetId: missing })
 
-  await db.player.update({ where: { id: a.id }, data: { characterLevel: 5 } })
+  await setLevel(a, 5)
   await call('challenge-attacker-low-level', 'a', 'POST /pvp/challenge', { targetId: b.id })
-  await db.player.update({ where: { id: a.id }, data: { characterLevel: 20 } })
+  await setLevel(a, 20)
 
-  await db.player.update({ where: { id: c.id }, data: { characterLevel: 5 } })
+  await setLevel(c, 5)
   await call('challenge-target-low-level', 'a', 'POST /pvp/challenge', { targetId: c.id })
-  await db.player.update({ where: { id: c.id }, data: { characterLevel: 20 } })
+  await setLevel(c, 20)
 
   await db.pvpRating.upsert({
     where: { playerId: c.id },

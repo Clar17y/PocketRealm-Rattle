@@ -7,7 +7,6 @@ export default async function ({ db, users, call }) {
   const mouse = await db.mobTemplate.findFirstOrThrow({ where: { zoneId, name: 'Field Mouse' } })
   const fight = (name, who) => call(name, who, 'POST /combat/start', { zoneId, mobTemplateId: mouse.id })
   const { findTemplate } = itemFixtures(db)
-  await db.playerSkill.updateMany({ where: { playerId: { in: [users.b.id, users.c.id] } }, data: { xp: 40000n } })
 
   // Defend only while the five-round effect is live, then attack on expiry.
   for (const [who, effectName, actionId] of [

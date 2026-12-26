@@ -43,7 +43,7 @@ export async function replaySteps({ suite, steps, opening }, store, users, clien
   try {
     await connectAll(clients, users)
     for (const diff of differences(opening, takeMessages(clients), '/connect')) report(diff)
-    for (const step of steps) {
+    for (const [index, step] of steps.entries()) {
       const gap = await boundary(store, clients, after)
       late(gap.rows, gap.messages)
       let before = gap.after
@@ -54,7 +54,13 @@ export async function replaySteps({ suite, steps, opening }, store, users, clien
         changes = delta(before, independent)
       }
       if (changes?.length) {
-        const setup = await store.apply(changes, { capture: true })
+        let setup
+        try {
+          setup = await store.apply(changes, { capture: true })
+        } catch (cause) {
+          const detail = cause.meta?.message ?? cause.message
+          throw Error(`${suite}/${step.name}: fixture rejected, ${steps.length - index} steps not compared: ${detail}`, { cause })
+        }
         late(delta(before, setup.before), {})
         before = setup.after
       }

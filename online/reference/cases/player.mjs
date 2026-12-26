@@ -8,6 +8,7 @@ export default async function ({ db, users, call, now, missing }) {
     where: { id: a.accountId },
     data: { isPremium: true, premiumExpiresAt: new Date(now.getTime() + 30 * 86400_000) },
   })
+  await db.playerAchievement.create({ data: { playerId: a.id, achievementId: 'combat_kills_500', unlockedAt: now } })
   await db.player.update({
     where: { id: a.id },
     data: { activeTitle: 'combat_kills_500' },
@@ -149,7 +150,7 @@ export default async function ({ db, users, call, now, missing }) {
   await call('skillpoints-allocate-t2', 'a', 'POST /skillpoints/allocate', { nodeId: 'melee_cleave' })
   await call('skillpoints-skill-gate-not-met', 'a', 'POST /skillpoints/allocate', { nodeId: 'melee_devastating_blow' })
 
-  await db.playerSkill.updateMany({ where: { playerId: c.id }, data: { level: 1 } })
+  await db.playerSkill.updateMany({ where: { playerId: c.id }, data: { level: 1, xp: 0n } })
   await call('skillpoints-spend-all-c', 'c', 'POST /skillpoints/allocate', { nodeId: 'melee_power_strike' })
   await call('skillpoints-insufficient-c', 'c', 'POST /skillpoints/allocate', { nodeId: 'melee_rending_slash' })
 

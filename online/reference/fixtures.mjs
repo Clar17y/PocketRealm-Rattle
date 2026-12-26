@@ -34,6 +34,9 @@ export async function seedWorld(store) {
   save('world.json.gz', await store.snapshot())
 }
 
+// Match the early-level scale and the level-one exception in xpForLevel.
+export const levelXp = level => BigInt(level <= 1 ? 0 : Math.min(100, 10 * level) * level ** 2)
+
 export async function registerFixtures(store) {
   const before = load('world.json.gz')
   await store.apply(delta(await store.snapshot(), before))
@@ -51,9 +54,9 @@ export async function registerFixtures(store) {
       const player = await store.db.player.update({
         where: { id },
         data: {
-          characterLevel: 20, gold: 20000, tutorialStep: -1,
+          characterLevel: 20, characterXp: levelXp(20), gold: 20000, tutorialStep: -1,
           turnBank: { update: { currentTurns: 10000 } },
-          skills: { updateMany: { where: {}, data: { level: 20 } } },
+          skills: { updateMany: { where: {}, data: { level: 20, xp: levelXp(20) } } },
           account: { update: { role, emailVerified: true } },
         },
         select: { id: true, username: true, accountId: true, currentZoneId: true, homeTownId: true },
@@ -135,7 +138,7 @@ export function stateFixtures(db) {
   return {
     setTurns: ({ id }, currentTurns, extra = {}) =>
       db.turnBank.update({ where: { playerId: id }, data: { currentTurns, ...extra } }),
-    setLevel: (user, characterLevel) => player(user, { characterLevel }),
+    setLevel: (user, characterLevel) => player(user, { characterLevel, characterXp: levelXp(characterLevel) }),
     setZone: (user, currentZoneId) => player(user, { currentZoneId }),
     setRecovering: (user, isRecovering) => player(user, { isRecovering }),
     setGold: (user, gold) => player(user, { gold }),
@@ -161,14 +164,37 @@ export function findShopItem(list, key) {
   return item
 }
 
+export function contractWeek(now) {
+  const weekStartedAt = new Date(now)
+  weekStartedAt.setUTCHours(0, 0, 0, 0)
+  weekStartedAt.setUTCDate(weekStartedAt.getUTCDate() - (weekStartedAt.getUTCDay() + 6) % 7)
+  return { weekStartedAt, expiresAt: new Date(weekStartedAt.getTime() + 7 * 86400000) }
+}
+
+// Use the original generator only while recording. Replay loads the resulting rooms.
+export async function tierOneRooms(db) {
+  const { default: engine } = await import('@pocketrealm/game-engine')
+  const { default: shared } = await import('@pocketrealm/shared/constants/expeditionDefinitions')
+  const theme = shared.EXPEDITION_THEMES.find(t => t.tier === 1)
+  const templates = await db.mobTemplate.findMany({ where: { isExpeditionMob: true, seasonId: null } })
+  const mobs = [...theme.trash, ...theme.elites, theme.miniBoss, ...theme.miniBossAdds,
+    theme.casterAdd, theme.finalBoss.mob, theme.regularAdd]
+  const ids = new Map(mobs.map(m => [m.key, templates.find(t => t.name === m.name)?.id]))
+  const roomDefinitions = engine.generateExpeditionRooms(0, theme, () => 0.5, ids)
+  assert.ok(roomDefinitions.length && roomDefinitions.every(room => room.mobs.every(mob => mob.mobTemplateId)))
+  return { tier: 1, themeId: theme.id, currentRoom: 0, totalRooms: roomDefinitions.length, roomDefinitions }
+}
+
 export async function lockInExpedition(db, playerId, name, tag) {
-  const guild = await db.guild.create({ data: { name, tag, leaderId: playerId } })
-  const expedition = await db.guildExpedition.create({ data: {
-    guildId: guild.id, tier: 1, status: 'in_progress', totalRooms: 1, roomDefinitions: [], launchedBy: playerId,
+  const guild = await db.guild.create({ data: {
+    name, tag, leaderId: playerId, members: { create: { playerId, role: 'leader' } },
   } })
-  await db.guildExpeditionMember.create({ data: {
-    expeditionId: expedition.id, playerId, currentHp: 100, currentStamina: 100, currentMana: 50,
-    maxHp: 100, maxStamina: 100, maxMana: 50,
+  await db.guildExpedition.create({ data: {
+    guildId: guild.id, launchedBy: playerId, status: 'in_progress', ...await tierOneRooms(db),
+    members: { create: {
+      playerId, currentHp: 100, currentStamina: 100, currentMana: 50,
+      maxHp: 100, maxStamina: 100, maxMana: 50,
+    } },
   } })
   return guild
 }

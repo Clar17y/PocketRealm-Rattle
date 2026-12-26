@@ -23,7 +23,34 @@ hooks.deregister()
 
 test('late rows and events before setup and at suite end', boundaryChecks)
 test('a refused connection is a difference, and the next step is still compared', refusedConnection)
-test('missing CORS header', headerChecks)
+test('CORS, security headers and ETag kinds', headerChecks)
+
+test('a rejected fixture identifies the constraint and counts all uncompared steps', async () => {
+  let sent = 0
+  const clients = { messages: {}, close() {}, async play() { sent++; return { status: 200 } } }
+  const store = {
+    tables: [], snapshot: async () => ({}),
+    async apply() { throw Error('23505 duplicate key violates unique constraint "recipe_key"') },
+  }
+  const steps = ['first', 'collision', 'last'].map(name => ({
+    name, requests: [{}], responses: [{ status: 200 }], messages: {}, rows: [],
+  }))
+  steps[1].setup = [{ table: 'recipes' }]
+  await assert.rejects(replaySteps({ suite: 'craft', steps, opening: {} }, store, {}, clients),
+    /craft\/collision: fixture rejected, 2 steps not compared: 23505 .*recipe_key/)
+  assert.equal(sent, 1)
+})
+
+test('concurrency fixture failures escape lenient replay', async () => {
+  const clients = { messages: {}, lenient: true, close() {} }
+  const db = { async $transaction() { throw Error('observer unavailable') } }
+  const store = { tables: [], snapshot: async () => ({}), db }
+  for (const request of [{ bankWriters: { clients: 4, playerId: 'a'.repeat(36) } }, { interleave: {} }]) {
+    const step = { name: 'probe', requests: [request], responses: [{}], messages: {}, rows: [] }
+    await assert.rejects(replaySteps({ suite: 'race', steps: [step], opening: {} }, store, {}, clients),
+      /observer unavailable/)
+  }
+})
 test('bank probes report an unexpected guild before restoring the next fixture', async () => {
   let state = {}
   const tables = [{ name: 'guilds', keys: ['id'] }]
@@ -54,6 +81,17 @@ test('bank probes report an unexpected guild before restoring the next fixture',
   steps[1].setup = [guild(2)]
   const errors = await replaySteps({ suite: 'versions', steps, opening: {} }, store, {}, clients)
   assert.deepEqual(errors.map(d => d.path), ['/create/responses/0/status', '/create/rows/0'])
+})
+
+test('a refusal must match both status and error code before recording', async () => {
+  const store = { tables: [], snapshot: async () => ({}), db: { $extends() {} } }
+  const clients = { messages: {}, close() {}, async play() {
+    return { status: 403, json: { error: { code: 'INSUFFICIENT_ROLE' } } }
+  } }
+  const record = (status, code) => recordCases('guild', store, {}, null, clients, ({ refuse }) =>
+    refuse(status, code, 'upgrade', 'a', 'POST /guild/1/upgrades/activate'))
+  await assert.rejects(record(400, 'INSUFFICIENT_ROLE'), /expected 400 INSUFFICIENT_ROLE, got 403 INSUFFICIENT_ROLE/)
+  await assert.rejects(record(403, 'NOT_LEADER'), /expected 403 NOT_LEADER, got 403 INSUFFICIENT_ROLE/)
 })
 
 test('a server write between two fixture writes cannot become setup', async () => {

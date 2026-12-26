@@ -11,11 +11,14 @@ export default async function ({ db, users, call }) {
     if (condition === 'missing-bank') await db.turnBank.delete({ where: { playerId } })
     if (condition === 'gone')
       await db.encounterSite.delete({ where: { id: site.id } })
+    let response
     for (let n = 1; n <= 15; n++) {
-      const response = await call(condition + '-round-' + n, actor, path + '/round',
+      response = await call(condition + '-round-' + n, actor, path + '/round',
         { action: 'template', targetMobSlot: 0 }, { contend: condition === 'concurrent' })
       if (response.outcome !== 'ongoing') break
     }
+    if (condition === 'concurrent' && response?.error?.code !== 'TURN_STATE_CHANGED')
+      throw Error('Expected a turn conflict at room completion')
     await call(condition + '-check', actor, 'GET /player')
   }
 }

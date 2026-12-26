@@ -1,3 +1,5 @@
+import { levelXp } from '../fixtures.mjs'
+
 export default async function ({ db, users, call, now }) {
   const created = await call('create-season', 'd', 'POST /admin/seasons', {
     name: 'Harvest Cup', startsAt: new Date(now.getTime() - 86400000).toISOString(),
@@ -22,8 +24,8 @@ export default async function ({ db, users, call, now }) {
     const characterLevel = 31 - rank
     // The archive includes every board. Redis breaks score ties by opaque player ID.
     await db.player.update({ where: { id }, data: {
-      characterXp: BigInt(characterLevel * 1000),
-      skills: { updateMany: { where: {}, data: { level: 4 - rank } } },
+      characterXp: levelXp(characterLevel),
+      skills: { updateMany: { where: {}, data: { level: 4 - rank, xp: levelXp(4 - rank) } } },
       characterLevel, currentZoneId: town.id, currentHp: who === 'a' ? 1 : 100, lastHpRegenAt: now,
       gold: 500, tutorialStep: -1, turnBank: { update: { currentTurns: 10000 } },
     } })

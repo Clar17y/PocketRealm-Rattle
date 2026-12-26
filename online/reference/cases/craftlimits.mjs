@@ -44,7 +44,7 @@ export default async function ({ db, users, call, race, now, missing }) {
   const lockSite = await db.encounterSite.create({
     data: {
       playerId: a.id,
-      zoneId: townId,
+      zoneId: mouse.zoneId,
       mobFamilyId: familyLink.mobFamilyId,
       name: 'Craft Lockout Site',
       size: 'small',
@@ -52,10 +52,10 @@ export default async function ({ db, users, call, race, now, missing }) {
       discoveredAt: now,
     },
   });
-  await db.player.update({ where: { id: a.id }, data: { activeEncounterSiteId: lockSite.id } });
+  await db.player.update({ where: { id: a.id }, data: { currentZoneId: mouse.zoneId, activeEncounterSiteId: lockSite.id } });
 
   await callCraftingGate('encounter-locked', 'a', aSwordNoZone.id, aSacNoZone.id);
-  await db.player.update({ where: { id: a.id }, data: { activeEncounterSiteId: null } });
+  await db.player.update({ where: { id: a.id }, data: { currentZoneId: townId, activeEncounterSiteId: null } });
   await db.encounterSite.delete({ where: { id: lockSite.id } });
 
   // ── 3. EXPEDITION_LOCKED across all 5 /crafting endpoints ────────────────
@@ -77,6 +77,7 @@ export default async function ({ db, users, call, race, now, missing }) {
     quantity: 2,
   });
 
+  // Synthetic recipe with an unknown skill to reach INVALID_RECIPE.
   const badSkillRecipe = await db.craftingRecipe.create({
     data: {
       skillType: 'invalid_skill',
@@ -94,6 +95,7 @@ export default async function ({ db, users, call, race, now, missing }) {
 
   // ── 5. /crafting/forge/upgrade & reroll: INVALID_ITEM, INVALID_STACK, FORGE_SACRIFICE_UNAVAILABLE ──
   // The original items_rarity_check rejects invalid rarities before HTTP can observe them.
+  // Synthetic stack of non-stackable gear for the defensive forge checks.
   const stackedSword = await giveItem(a.id, swordTpl.id, { rarity: 'uncommon', quantity: 2, currentDurability: 100, maxDurability: 100 });
   const uncTarget1 = await giveItem(a.id, swordTpl.id, { rarity: 'uncommon', currentDurability: 100, maxDurability: 100 });
   const uncTarget2 = await giveItem(a.id, swordTpl.id, { rarity: 'uncommon', currentDurability: 100, maxDurability: 100 });
@@ -132,6 +134,7 @@ export default async function ({ db, users, call, race, now, missing }) {
   // ── 6. /crafting/salvage & salvage/batch: INVALID_STACK, INVALID_RECIPE, SALVAGE_*_UNAVAILABLE ──
   await call('salvage-stacked', 'a', 'POST /crafting/salvage', { itemId: stackedSword.id });
 
+  // Deliberately break the material reference for both salvage paths.
   const brokenMatWeaponTpl = await db.itemTemplate.create({
     data: {
       name: 'Corrupted Recipe Blade',

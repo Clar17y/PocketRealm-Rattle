@@ -85,11 +85,18 @@ const replyHeaders = [
   ...['ratelimit', 'ratelimit-limit', 'ratelimit-remaining', 'ratelimit-reset', 'ratelimit-policy']
     .flatMap(name => [name, 'x-' + name]),
   'set-cookie', 'location', 'x-request-id',
+  'content-security-policy', 'cross-origin-opener-policy', 'cross-origin-resource-policy',
+  'origin-agent-cluster', 'referrer-policy', 'strict-transport-security', 'x-content-type-options',
+  'x-dns-prefetch-control', 'x-download-options', 'x-frame-options', 'x-permitted-cross-domain-policies',
+  'x-xss-protection', 'x-powered-by',
 ]
 
 export function selectedHeaders(headers) {
-  return Object.fromEntries(replyHeaders.filter(name => headers.has(name))
+  const selected = Object.fromEntries(replyHeaders.filter(name => headers.has(name))
     .map(name => [name, name === 'set-cookie' ? headers.getSetCookie() : headers.get(name)]))
+  const tag = headers.get('etag')
+  selected.etag = tag === null ? 'absent' : tag.startsWith('W/') ? 'weak' : 'strong'
+  return selected
 }
 
 export async function http(base, req, bearer, timeoutMs = 20000) {

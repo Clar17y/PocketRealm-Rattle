@@ -19,7 +19,7 @@ export default async function ({ db, users, call, now, missing }) {
 
   await call('reroll-no-rerolls', 'a', 'POST /quests/' + rerolled.quest.id + '/reroll')
 
-  // Exhaust all weekly alternatives on user b to hit NO_ALTERNATIVES
+  // Synthetic full weekly rotation for NO_ALTERNATIVES.
   const qB = await call('quests-list-b', 'b', 'GET /quests')
   const weeklyB = qB.quests.find(q => q.cadence === 'weekly' && q.status === 'active')
   if (!weeklyB) throw Error('Expected an active weekly quest for user b')
@@ -45,14 +45,16 @@ export default async function ({ db, users, call, now, missing }) {
   await call('claim-active', 'a', 'POST /quests/' + rerolled.quest.id + '/claim')
   await call('claim-missing', 'a', 'POST /quests/' + missing + '/claim')
 
-  await db.playerQuest.updateMany({
-    where: { playerId: users.a.id, status: 'active' },
-    data: { status: 'completed', currentValue: 1000, completedAt: now },
+  const active = await db.playerQuest.findMany({
+    where: { playerId: users.a.id, status: 'active' }, orderBy: { id: 'asc' },
   })
+  for (const { id, targetValue } of active) {
+    await db.playerQuest.update({ where: { id }, data: { status: 'completed', currentValue: targetValue, completedAt: now } })
+  }
 
   const completedA = await db.playerQuest.findMany({
     where: { playerId: users.a.id, status: 'completed' },
-    orderBy: { assignedAt: 'asc' },
+    orderBy: [{ assignedAt: 'asc' }, { questKey: 'asc' }],
   })
   if (completedA.length === 0) throw Error('Expected completed quests for user a')
 
