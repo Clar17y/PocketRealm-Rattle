@@ -171,12 +171,13 @@ fn weights(input: Option<BySkill>) -> Work<[u32; 3]> {
 }
 
 fn grants(v: &Victory) -> Work<Vec<(&'static str, u32)>> {
-    let fallback = match v.attack_skill.as_str() {
+    split(v.xp_reward.max(0) as u32, &v.attack_skill, weights(v.damage)?, weights(v.cost)?)
+}
+
+pub fn split(xp: u32, attack: &str, damage: [u32; 3], cost: [u32; 3]) -> Work<Vec<(&'static str, u32)>> {
+    let fallback = match attack {
         "melee" => 0, "ranged" => 1, "magic" => 2, _ => return Err(Fault::BadRow),
     };
-    let damage = weights(v.damage)?;
-    let cost = weights(v.cost)?;
-    let xp = v.xp_reward.max(0) as u32;
     let shares = shares::split(xp, fallback, &damage, &cost).map_err(|_| Fault::BadRow)?;
     let mut grants = Vec::new();
     let zero = rules::zero_grant(damage, cost, fallback);

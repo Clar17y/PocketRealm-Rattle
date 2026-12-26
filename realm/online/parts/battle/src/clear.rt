@@ -1,0 +1,200 @@
+#![dialect(Rust)]
+
+//! Settle the surviving site and the fight under the same player lock.
+use super::*;
+use onlinebag::{Field, Granted};
+use onlineground::{Mob as Occupant, Rewards, Status};
+use rows::encounter_sites::EncounterSite;
+use session::{Room, encode, list, number, real, uint};
+
+fn strategy(site: &EncounterSite) -> Work<Vec<Json>> {
+    match site.room_strategy.as_deref().map(parse).transpose()? {
+        Some(Json::List(v)) => Ok(v),
+        _ => Ok(Vec::new()),
+    }
+}
+
+fn chest(tx: &mut Tx<'_>, site: &EncounterSite, mobs: &[Occupant], modes: &[Json], slots: u32) -> Work<Rewards> {
+    let count = |role: &str| mobs.iter().filter(|m| m.status == Status::Defeated && m.role == role).count() as u32;
+    let request = onlineground::Chest {
+        family_id: site.mob_family_id.clone(), total_rooms: site.total_rooms.max(1) as u32,
+        auto_resolved_bonus_rooms: modes.iter().filter(|m| matches!(m.get("mode"), Some(Json::Text(s)) if s == "auto")).count() as u32,
+        zone_id: Some(site.zone_id.clone()), available_slots: Some(slots), elites: count("elite"), mini_bosses: count("mini_boss"),
+    };
+    let reward = onlineground::chest(tx, &site.player_id, &request)?;
+    site.delete(tx)?;
+    Ok(reward)
+}
+
+fn recorded(c: &Rewards) -> Json {
+    let overflow = c.overflow.iter().map(|p| object! {
+        "templateId": p.template_id.clone(), "templateName": p.template_name.clone(), "quantity": f64::from(p.quantity),
+        "rarity": p.rarity.clone(), "bonusStats": p.bonus_stats.clone(), "currentDurability": p.current_durability,
+        "maxDurability": p.max_durability
+    }).collect::<Vec<_>>();
+    object! { "chestRarity": c.chest_rarity.clone(), "materialRolls": c.material_rolls, "loot": c.loot.clone(),
+        "recipeUnlocked": c.recipe_unlocked.clone(), "overflow": overflow, "slotsConsumed": c.slots_consumed,
+        "newItemIds": c.granted.new_item_ids.clone(), "updatedItemIds": c.granted.updated_item_ids.clone() }
+}
+
+fn deliver(tx: &mut Tx<'_>, player: &str, c: Option<Rewards>, reply: &mut Json) -> Work<Granted> {
+    let Some(c) = c else { return Ok(Granted::default()); };
+    if !c.overflow.is_empty() { put(reply, "pendingLootSessionId", onlinebag::store_pending(tx, player, &c.overflow)?); }
+    let mut materials = Vec::new();
+    for item in &c.loot {
+        let id = text(item, "itemTemplateId")?;
+        let found = tx.ask("SELECT name FROM item_templates WHERE id=$1::text", &[&id])?;
+        let name = match found.get(0) { Some(r) => rowbase::text(r, 0)?, None => None };
+        materials.push(object! { "itemTemplateId": id, "name": name.as_deref().unwrap_or(id), "quantity": number(item, "quantity")? });
+    }
+    let recipe = match c.recipe_unlocked {
+        Some(r) => object! { "recipeId": text(&r, "recipeId")?, "name": text(&r, "recipeName")? },
+        None => Json::Null,
+    };
+    put(reply, "chestReward", object! { "rarity": c.chest_rarity, "materials": materials, "recipe": recipe });
+    Ok(c.granted)
+}
+
+fn track(tx: &mut Tx<'_>, player: &str, killed: &[Option<String>]) -> Work<Vec<Json>> {
+    use onlineprogress::{Metadata, track};
+    if killed.is_empty() { return Ok(Vec::new()); }
+    let mut meta = Metadata::default();
+    let mut result = track(tx, player, "kill_count", killed.len() as u32, &meta)?;
+    result.extend(track(tx, player, "kill_family", killed.len() as u32, &meta)?);
+    let mut counts = Vec::<(&str, u32)>::new();
+    for prefix in killed.iter().flatten() {
+        if let Some((_, n)) = counts.iter_mut().find(|(key, _)| *key == prefix.as_str()) { *n = n.saturating_add(1); }
+        else { counts.push((prefix, 1)); }
+    }
+    for (prefix, count) in counts {
+        meta.prefix = Some(prefix.to_string());
+        result.extend(track(tx, player, "kill_prefix", count, &meta)?);
+    }
+    Ok(result)
+}
+
+fn save(tx: &mut Tx<'_>, site: &EncounterSite, mobs: &[Occupant], current: i32, modes: Option<Vec<Json>>) -> Work<()> {
+    let rows = mobs.iter().map(|m| {
+        let status = match m.status { Status::Alive => "alive", Status::Defeated => "defeated", Status::Decayed => "decayed" };
+        object! { "slot": f64::from(m.slot), "mobTemplateId": m.template_id.clone(), "role": m.role.clone(),
+            "prefix": m.prefix.clone(), "status": status, "room": f64::from(m.room) }
+    }).collect::<Vec<_>>();
+    let state = encode(&object! { "mobs": rows })?;
+    let history = modes.map(|v| encode(&Json::List(v))).transpose()?;
+    tx.ask("UPDATE encounter_sites SET mobs=$2::text::jsonb,current_room=$3::integer,
+        room_strategy=COALESCE($4::text::jsonb,room_strategy) WHERE id=$1::text", &[&site.id, &state, &current, &history])?;
+    Ok(())
+}
+
+impl Battle {
+    pub(super) fn decayed(&self, tx: &mut Tx<'_>, site: &EncounterSite, mobs: &[Occupant], manual: bool) -> Work<Done> {
+        let slots = onlinebag::state(tx, &self.player)?.available_slots;
+        let reward = chest(tx, site, mobs, &strategy(site)?, slots)?;
+        sites::lockout(tx, &self.player, None)?;
+        let mut reply = if manual { object! { "siteAutoCleared": true } } else {
+            object! { "outcome": "site_cleared", "rounds": Json::List(Vec::new()), "initialMobs": Json::List(Vec::new()),
+                "fleeResult": Json::Null, "respawnedTo": Json::Null }
+        };
+        let grant = deliver(tx, &self.player, Some(reward), &mut reply)?;
+        self.room_updates(tx, &mut reply, grant, !manual, None)?;
+        Ok(json(200, &reply))
+    }
+
+    fn room_updates(&self, tx: &mut Tx<'_>, reply: &mut Json, grant: Granted, full: bool, town: Option<&Json>) -> Work<()> {
+        let fields = [Field::Hp, Field::Resources, Field::Buffs, Field::Skills, Field::CharacterProgression];
+        let mut updates = if full { onlinebag::updates(tx, &self.player, &fields)? } else { Json::Object(Vec::new()) };
+        put(&mut updates, "activeEncounterSiteId", Json::Null);
+        if !grant.new_item_ids.is_empty() || !grant.updated_item_ids.is_empty() {
+            onlinebag::merge_loot(tx, &self.player, &grant, &mut updates)?;
+        }
+        if let Some(respawn) = town { put(&mut updates, "currentZoneId", text(respawn, "townId")?); }
+        put(reply, "stateUpdates", updates);
+        Ok(())
+    }
+
+    pub(super) fn finish_room(&self, tx: &mut Tx<'_>, id: &str, room: &Room, mut reply: Json) -> Work<Done> {
+        let player = self.player.as_str();
+        let f = &room.fight;
+        let base = &room.base;
+        let slots = onlinebag::state(tx, player)?.available_slots;
+        let current = i32::try_from(uint(base, "room")?).map_err(|_| Fault::BadRow)?;
+        let Some(site) = rooms::find(tx, player, id)?.filter(|s| s.current_room == current) else {
+            return Ok(saved(self.error(409, "ENCOUNTER_SITE_UNAVAILABLE", "Encounter site is no longer available")));
+        };
+        let mut mobs = onlineground::parse_mobs(&parse(&site.mobs)?)?;
+        onlineground::decay(&mut mobs, site.discovered_at, tx.now)?;
+        let price = siteplay::price(f.foes.len() as u32);
+        use onlineturns::Change;
+        match onlineturns::change(tx, player, price, false)? {
+            Change::Missing => return Ok(saved(self.error(404, "NOT_FOUND", "Turn bank not found"))),
+            Change::Insufficient => return Ok(saved(self.error(400, "INSUFFICIENT_TURNS", "Insufficient turns"))),
+            Change::Invalid => return Err(Fault::BadRow),
+            Change::Saved(_) => {}
+        }
+        let won = matches!(f.outcome, 1 | 3);
+        let mut kills = Vec::new();
+        let mut xp = 0u32;
+        for (member, foe) in list(base, "party")?.iter().zip(&f.foes) {
+            if foe.hp != 0 || (f.by_hand && !won) { continue; }
+            let slot = number(member, "slot")?;
+            if let Some(m) = mobs.iter_mut().find(|m| m.room == current && f64::from(m.slot) == slot && m.status == Status::Alive) {
+                m.status = Status::Defeated;
+                if won { kills.push(m.prefix.clone()); xp = xp.checked_add(foe.xp).ok_or(Fault::BadRow)?; }
+            }
+        }
+        let mode = if f.by_hand { "manual" } else { "auto" };
+        let mut modes = strategy(&site)?;
+        let advanced = !kills.is_empty();
+        if advanced { modes.push(object! { "room": f64::from(current), "mode": mode, "bonusEligible": !f.by_hand }); }
+        let next = mobs.iter().filter(|m| m.status == Status::Alive && m.room > current).map(|m| m.room).min();
+        let cleared = advanced && next.is_none();
+        let reward = if cleared { Some(chest(tx, &site, &mobs, &modes, slots)?) } else {
+            let next = if advanced { next.unwrap_or(current) } else { current };
+            save(tx, &site, &mobs, next, advanced.then_some(modes))?;
+            None
+        };
+        onlinebag::deduct_potions(tx, player, &room.consumed)?;
+        let rounds = if f.by_hand { Json::List(room.logs.clone()) } else { reply.get("rounds").cloned().ok_or(Fault::BadRow)? };
+        let log = object! { "source": "encounter_site_room", "siteId": id, "siteName": text(base, "siteName")?,
+            "mobFamilyName": text(base, "mobFamilyName")?, "mobFamilyId": site.mob_family_id, "zoneId": site.zone_id,
+            "zoneName": text(base, "zoneName")?, "room": f64::from(current), "totalRooms": uint(base, "totalRooms")?,
+            "outcome": if won { "cleared" } else { "defeated" }, "mode": mode, "roundsResolved": f.rounds,
+            "rounds": rounds, "initialMobs": room.initial(false)?, "siteCleared": cleared,
+            "chestReward": reward.as_ref().map(recorded), "rewards": object! { "xp": xp } };
+        onlineprogress::log(tx, player, "combat", price, &log)?;
+        onlinepools::set_all(tx, player, f64::from(f.hp), real(f.stamina), real(f.mana))?;
+        let losses = onlinegear::degrade(tx, player, f.player_hits, f.mob_hits, 1.0)?;
+        let mut grant = deliver(tx, player, reward, &mut reply)?;
+        grant.updated_item_ids.extend(losses.into_iter().map(|l| l.item_id));
+        if xp > 0 {
+            let mut grants = Vec::new();
+            for (skill, amount) in fighters::split(xp, text(base, "attackSkill")?, f.damage, f.cost)? {
+                grants.push(settle::xp(&onlinegrowth::grant_skill_xp(tx, player, skill, amount, Some(number(base, "boost")?))?));
+            }
+            put(&mut reply, "skillXpGrants", grants);
+        }
+        let progress = track(tx, player, &kills)?;
+        if !progress.is_empty() { put(&mut reply, "questProgress", progress); }
+        let mut live = Vec::new();
+        let defeated = matches!(f.outcome, 2 | 3);
+        let (flee, town) = if defeated {
+            let hp = onlinepools::hp(tx, player)?.ok_or(Fault::BadRow)?;
+            let p = onlinegrowth::progression(tx, player)?.ok_or(Fault::BadRow)?;
+            self.defeat(tx, p.attributes.evasion, 1, hp.max, &mut live)?
+        } else { (Json::Null, None) };
+        sites::lockout(tx, player, None)?;
+        self.room_updates(tx, &mut reply, grant, true, town.as_ref())?;
+        put(&mut reply, "fleeResult", flee);
+        put(&mut reply, "respawnedTo", town);
+        let outcome = if cleared && !f.by_hand { "site_cleared" } else if defeated && !cleared { "defeated" } else { "cleared" };
+        put(&mut reply, "outcome", outcome);
+        if f.by_hand {
+            put(&mut reply, "siteCleared", cleared);
+            put(&mut reply, "defeated", outcome == "defeated");
+            put(&mut reply, "roomCleared", outcome == "cleared");
+        }
+        let mut done = json(200, &reply);
+        done.live = live;
+        Ok(done)
+    }
+}

@@ -43,7 +43,7 @@ fn positive(value: i32) -> Work<u32> {
     u32::try_from(value).map_err(|_| Fault::BadRow)
 }
 
-fn slot(row: &fighters::Slot) -> Work<rotations::Slot> {
+pub(super) fn slot(row: &fighters::Slot) -> Work<rotations::Slot> {
     let mut slot = rotations::plain(rotations::lookup(&row.action_id));
     if let Some(kind) = row.condition_type {
         slot.condition = match kind {
@@ -88,7 +88,7 @@ fn coded(kind: u32, rarity: &str, bonus: Option<String>) -> Work<u32> {
     forge::encode(forge::Details { kind, rarity, picks }).ok_or(Fault::BadRow)
 }
 
-fn gear(tx: &mut Tx<'_>, player: &str, form: &mut styles::Form) -> Work<(u32, [u32; 12])> {
+pub(super) fn gear(tx: &mut Tx<'_>, player: &str, form: &mut styles::Form) -> Work<(u32, [u32; 12])> {
     let mut worn = [0u32; 12];
     let mut mask = 0u32;
     for row in &tx.ask("SELECT e.slot,t.name,t.required_level,COALESCE(i.current_durability,t.max_durability)>0,
@@ -113,7 +113,7 @@ fn gear(tx: &mut Tx<'_>, player: &str, form: &mut styles::Form) -> Work<(u32, [u
     Ok((mask, worn))
 }
 
-fn stock(items: &[Json]) -> Work<([u32; 14], Vec<Bottle>)> {
+pub(super) fn stock(items: &[Json]) -> Work<([u32; 14], Vec<Bottle>)> {
     let mut quantities = [0u32; 14];
     let mut bottles = Vec::new();
     for item in items {

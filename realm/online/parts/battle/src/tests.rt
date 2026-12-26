@@ -23,3 +23,25 @@ fn journey_journal() {
     assert!(log.get(2).unwrap().get("actionName").is_none());
     assert_eq!(text(log.last().unwrap(), "message").unwrap(), "Ferocious Field Mouse falls defeated!");
 }
+
+#[test]
+fn resume_room_without_rerolling() {
+    let base = object! {
+        "attributes": vec![5u32, 0, 0, 0, 0, 0], "skills": vec![20u32, 1, 1, 0], "mask": 0u32,
+        "worn": vec![0u32; 12], "stock": vec![0u32; 14], "marks": Json::List(Vec::new()),
+        "room": 1u32, "party": vec![object! { "mob": 1u32, "rank": 1u32, "modifier": 0u32 }],
+        "hp": 100u32, "stamina": 100u32, "mana": 50u32
+    };
+    let mut room = session::Room::open(base, 456, true).unwrap();
+    let defend = rotations::plain(3);
+    siteplay::round(&mut room.fight, &defend, 0).unwrap();
+    room.logs.push(Json::Null);
+    assert!(!room.fight.foes.first().unwrap().effects.is_empty());
+    let value = parse(&session::encode(&room.snapshot()).unwrap()).unwrap();
+    let mut copy = session::Room::resume(&value, room.fight.seed).unwrap();
+    for r in [&mut room, &mut copy] {
+        siteplay::round(&mut r.fight, &rotations::plain(0), 0).unwrap();
+    }
+    assert_eq!(copy.fight.seed, room.fight.seed);
+    assert!(copy.snapshot() == room.snapshot());
+}
