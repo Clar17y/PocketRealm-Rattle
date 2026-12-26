@@ -29,7 +29,8 @@ FIGHTERS = range(1, 9)
 WATCHER = 9
 ROUNDS, STORMS, CHANGES = 5, 4, 6
 # For a sign-up and for each round, so many games must die between two files, and some before and after.
-CAUGHT, TRIES = 6, 500
+# On a busy machine few kills hit that moment, and 500 were once too few.
+CAUGHT, TRIES = 6, 5000
 # One request may hold the game for three seconds, and an idle game looks once a second.
 LATE = 5000
 
