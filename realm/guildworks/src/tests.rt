@@ -1,0 +1,42 @@
+#![dialect(Rust)]
+
+use super::{TOP, gain, lowered, raised, received, tax, threshold, vault};
+
+#[test]
+fn thresholds_match_known_levels() {
+    // Level 32 is an exact power, 100 * 2^9.
+    assert_eq!([threshold(0), threshold(1), threshold(2), threshold(10)], [0, 100, 348, 6309]);
+    assert_eq!([threshold(32), threshold(100), threshold(TOP)], [51_200, 398_107, 25_118_864]);
+}
+
+#[test]
+fn one_award_can_pass_several_levels() {
+    assert_eq!(gain(1, 0, 99), (1, 99));
+    assert_eq!(gain(1, 0, 100), (2, 0));
+    assert_eq!(gain(1, 99, 1), (2, 0));
+    assert_eq!(gain(1, 0, 448), (3, 0));
+    assert_eq!(gain(1, 0, 447), (2, 347));
+    assert_eq!(gain(TOP, 7, 1), (TOP, 8));
+    assert_eq!(gain(TOP - 1, 0, u32::MAX).0, TOP);
+    assert_eq!(gain(TOP, u64::MAX, 1), (TOP, u64::MAX));
+}
+
+#[test]
+fn tax_and_raised_costs() {
+    assert_eq!([tax(1000, 5), tax(19, 5), tax(20, 5), tax(0, 20), tax(100, 0)], [50, 0, 1, 0, 0]);
+    assert_eq!([raised(100, 0), raised(100, 5), raised(90, 10), raised(1, 20)], [100, 106, 100, 2]);
+    assert_eq!([lowered(100, 0), lowered(100, 5), lowered(1, 5), lowered(4050, 6)], [100, 95, 0, 3807]);
+    // Binary64 charges one turn more than was offered.
+    assert_eq!(raised(lowered(4050, 6), 6), 4051);
+}
+
+#[test]
+fn a_full_treasury_receives_nothing() {
+    assert_eq!([vault(1), vault(20)], [215_000, 500_000]);
+    assert_eq!(received(50, 1, 214_960), 40);
+    assert_eq!(received(50, 1, 214_950), 50);
+    assert_eq!(received(50, 1, 215_000), 0);
+    // Contract rewards can lift the treasury above its limit.
+    assert_eq!(received(50, 1, 230_000), 0);
+    assert_eq!(received(50, 1, u64::MAX), 0);
+}

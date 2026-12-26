@@ -340,3 +340,53 @@ fn retaining_an_older_copy_rules_out_automatic_pruning_of_newer_ones() {
     state.letters[51].id = 54;
     assert!(state.valid(2, T, T));
 }
+
+#[test]
+fn the_game_writes_without_a_sent_copy() {
+    let mut state = BoxState::new(T);
+    let note = |state: &mut BoxState, actor: u32, target: u32, at: u64|
+        state.inform(3, actor, target, at, String::from("Result"), String::from("You won."));
+    for (actor, target) in [(1, 1), (0, 1), (1, 4), (4, 1)] {
+        assert_eq!(note(&mut state, actor, target, T), Err("INVALID_STATE"));
+    }
+    assert_eq!(state, BoxState::new(T));
+    assert_eq!(note(&mut state, 1, 2, T + 5), Ok(()));
+    assert_eq!(note(&mut state, 1, 2, T + 4), Err("CLOCK_RANGE"));
+    assert!(state.valid(3, T, T + 5));
+    assert_eq!((state.revision, state.system, state.unread(2), state.unread(1)), (1, 1, 1, 0));
+    assert_eq!((state.page(1, true, 1).0, state.page(2, false, 1).0), (0, 1));
+    assert!(state.get(1, 1).is_none() && state.get(2, 1).unwrap().system);
+    for broken in 0..4 {
+        let mut bad = state.clone();
+        match broken {
+            0 => bad.letters.iter_mut().for_each(|l| l.sent = true),
+            1 => bad.letters.iter_mut().for_each(|l| l.system = false),
+            2 => bad.system = 2,
+            _ => bad.system = 0,
+        }
+        assert!(!bad.valid(3, T, T + 5));
+    }
+    // Its only copy can vanish with one deletion.
+    assert_eq!(state.delete(2, 1, T + 6), Ok(()));
+    assert_eq!((state.revision, state.letters.len(), state.system), (2, 0, 1));
+    assert!(state.valid(3, T, T + 6));
+    let mut bad = state.clone();
+    bad.system = 0;
+    assert!(!bad.valid(3, T, T + 6));
+}
+
+#[test]
+fn letters_from_the_game_share_the_hundred_places() {
+    let mut state = BoxState::new(T);
+    for _ in 0..60 { deliver(&mut state, 1, 2, T); }
+    for i in 0..60 {
+        assert_eq!(state.inform(64, 1, 2, T, String::from("Result"), String::from("You won.")), Ok(()));
+        assert!(state.valid(64, T, T));
+        assert_eq!(state.unread(2), 100u32.min(61 + i));
+    }
+    // The sender keeps all fifty own letters, although the friend lost ten more.
+    assert_eq!((state.page(1, true, 1).0, state.page(2, false, 1).0), (50, 100));
+    assert!(state.get(2, 20).is_none() && state.get(2, 21).is_some() && state.get(1, 20).is_some());
+    deliver(&mut state, 3, 2, T);
+    assert!(state.get(2, 21).is_none());
+}

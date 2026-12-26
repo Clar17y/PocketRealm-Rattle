@@ -1,6 +1,7 @@
 //! Template inputs belong to the retained hunt, independently of later
 //! edits, resets, sales and potion use. PR17 precedes the PR16 library.
 use crate::{attire, cargo, discipline, gear, goods, hunt, playbook, rack, wares, world};
+use crate::guild_log;
 use crate::hunt::Log;
 use crate::state::{Game, Outcome, BAD_SAVE};
 use std::fmt::Write;
@@ -77,7 +78,7 @@ impl Record {
 
     pub fn replay(&self, b: &Log) -> Outcome<tactics::Battle> {
         tactics::hunt_changed(&b.stats, b.hp, b.stamina, b.mana, b.level, b.mask, &b.worn, b.form,
-            b.marks.creature(b.mob)?, b.prefix, b.enemy, b.seed, &self.slots, &self.book, &self.stock, b.cover.iron != 0)
+            b.marks.creature(b.mob)?, b.prefix, b.enemy, b.seed, &self.slots, &self.book, &self.stock, b.boon.might(b.cover.iron != 0))
     }
 
     // Earlier efficiency windows may have expired. Bound each actual payment
@@ -92,8 +93,7 @@ impl Record {
         for i in 0..3 {
             let raised = shares[i] != 0 && covered != 0;
             if raised { covered -= 1; }
-            let before = if raised { shop::unraised(self.paid[i]).ok_or(BAD_SAVE)? } else { self.paid[i] };
-            if before > shares[i] { return Err(BAD_SAVE); }
+            if b.boon.original(self.paid[i], shares[i], raised).is_none() { return Err(BAD_SAVE); }
             total += self.paid[i] as u64;
             character += progression::compute_character(self.paid[i]) as u64;
         }
@@ -110,8 +110,10 @@ pub fn validated_win(b: &Log, record: Option<&Record>) -> Outcome<bool> {
         None => b.fight().map_err(|_| BAD_SAVE)?,
     };
     let win = f.outcome == 1;
-    if b.skill_xp > b.cover.most(f.xp) || (record.is_none() && b.cover.xp > 1)
-        || (!win && (b.skill_xp != 0 || b.character_xp != 0 || b.cover.xp != 0)) {
+    // A template pays up to three shares, each with its own rounding.
+    let paid = if record.is_some() { b.skill_xp <= b.cover.most(&b.boon, f.xp) }
+        else { b.cover.xp <= 1 && b.boon.original(b.skill_xp, f.xp, b.cover.xp != 0).is_some() };
+    if !paid || (!win && (b.skill_xp != 0 || b.character_xp != 0 || b.cover.xp != 0)) {
         return Err(BAD_SAVE);
     }
     Ok(win)
@@ -149,6 +151,7 @@ pub fn resolve(
     }
     let mut b = Log {
         stats:g.stats, worn:rack::worn(g), form:discipline::form(g), mask:gear::mask(g),
+        boon:g.guild.boon().only(false, &guild_log::FIGHT),
         at:now, mob, prefix, hp:v.hp, stamina:v.stamina, mana:v.mana,
         level:g.hero.melee, enemy, seed, gold:g.field.gold, skill_xp:0, character_xp:0,
         marks:g.events.here(world::zone(g))?, cover:wares::fight(g),
@@ -188,7 +191,7 @@ pub fn resolve(
             world::loot(g, mob, prefix, &f, &mut awards, &mut Vec::new())?;
         }
         let h = g.hunt.as_mut().ok_or("INVALID_STATE")?;
-        let (paid, total, character) = discipline::grants(&mut g.field, h, &mut g.practice, now, grants)?;
+        let (paid, total, character) = discipline::grants(&mut g.field, h, &mut g.practice, now, grants, &b.boon)?;
         if let Some(r) = &mut record { r.paid = paid; }
         b.skill_xp = total;
         b.character_xp = character;

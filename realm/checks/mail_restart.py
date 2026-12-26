@@ -242,6 +242,18 @@ def stale(reply):
     deny(reply, 409, "STALE_FORM")
 
 
+def unsent(client, form, code, status=400):
+    """The writer gets a refused letter back with the reason, and nothing from any other letter."""
+    html = expect(client.request(SEND, form), status, code).decode()
+    require("This letter was not sent." in html and "Mail sent" not in html, "refusal")
+    subject, body = (form[key].replace("\r\n", "\n") for key in ("subject", "body"))
+    shown = re.search(r"<textarea[^>]*>(.*?)</textarea>", html, re.S)
+    require(shown and unescape(shown[1]) == body, "message kept")
+    view = party.named.Page(html)
+    require(view.values(client.base+SEND, "subject") == [subject], "subject kept")
+    require(not any(s in unescape(html) for s in PRIVATE if s not in subject+body), "private refusal")
+
+
 def access(client, other, path, form):
     url = client.base+path
     for cookie in (None, other.cookie):
@@ -338,18 +350,18 @@ def relationships(save, a, b, draft):
     """Each send checks the friendship as it is now, not as it was when the draft was opened."""
     party.change(save, a, "remove", 2, 1)
     with guard(save):
-        deny(b.request(SEND, draft), 400, "NOT_FRIENDS")
+        unsent(b, draft, "NOT_FRIENDS")
         deny(b.request("/mail/reply/1"), 400, "NOT_FRIENDS")
         read(b, 2, FIRST, friends=False)
     party.change(save, b, "send", 3, 1, (4, 2, 1, 1))
     with guard(save):
-        deny(b.request(SEND, draft), 400, "NOT_FRIENDS")
+        unsent(b, draft, "NOT_FRIENDS")
     party.change(save, a, "accept", 4, 4, (4, 2, 1, 2))
     party.change(save, b, "block", 5, 1, (6, 2, 1, 3))
     with guard(save):
         for client, row, last in ((a, FIRST, 1), (b, REPLY, 0)):
             # A block removes the accepted edge. Friendship is checked first.
-            deny(client.request(SEND, send_form(client, row, last)), 400, "NOT_FRIENDS")
+            unsent(client, send_form(client, row, last), "NOT_FRIENDS")
             deny(client.request(f"/mail/write/{row.target}"), 400, "NOT_FRIENDS")
             read(client, 2, FIRST, friends=False)
     party.change(save, b, "unblock", 6, 6)
@@ -372,10 +384,10 @@ def lifecycle(app):
                 deny(a.request(SEND, dict(form, player=B)), 400, "WRONG_CHARACTER")
                 stale(a.request(SEND, dict(form, rev=7)))
                 for target, code in ((1, "SELF_MAIL"), (3, "NOT_FRIENDS")):
-                    deny(a.request(SEND, dict(form, to=target)), 400, code)
-                deny(a.request(SEND, dict(form, to=4)))
+                    unsent(a, dict(form, to=target), code)
+                unsent(a, dict(form, to=4), "NOT_FOUND", 404)
                 for blank in ("subject", "body"):
-                    deny(a.request(SEND, dict(form, **{blank: " \r\n"})), 400, "INVALID_LETTER")
+                    unsent(a, dict(form, **{blank: " \r\n"}), "INVALID_LETTER")
                 for extra in (("to", 3), ("rev", 0), ("game", FUNDED), ("social", 2)):
                     deny(a.request(SEND, [*form.items(), extra]), 400, "INVALID_FORM")
             # Recipient has never logged in. Browser whitespace is trimmed before storage.
@@ -384,6 +396,8 @@ def lifecycle(app):
                 a.rev = FUNDED+1
             with guard(save):
                 stale(a.request(SEND, form))
+                # A second letter from an older page is not a second press of the button.
+                unsent(a, dict(form, body="Two\r\nlines"), "STALE_FORM", 409)
                 read(a, 1, FIRST, a.request(OPEN, copy_form(a, 1, 1)))
                 deny(a.request("/mail/reply/1"))
                 folder(c, 1)
@@ -425,7 +439,7 @@ def lifecycle(app):
             with guard(save):
                 folder(a, 3)
                 hidden(c, REPLY)
-                deny(b.request(SEND, send_form(b, REPLY, 3)), 400, "INSUFFICIENT_GOLD")
+                unsent(b, send_form(b, REPLY, 3), "INSUFFICIENT_GOLD")
             with commit(save, files(4)):
                 read(a, 4, REPLY, a.request(OPEN, copy_form(a, 3, 3)))
             with guard(save):
@@ -540,7 +554,7 @@ def compatibility(app):
     with root(poor) as save, guard(save), party.server(app, save) as live:
         a = live.login(A, FUNDED)
         compose(a, 0, 2)
-        deny(a.request(SEND, send_form(a, FIRST)), 400, "INSUFFICIENT_GOLD")
+        unsent(a, send_form(a, FIRST), "INSUFFICIENT_GOLD")
 
 
 def run(game, binary=None, assets=None):

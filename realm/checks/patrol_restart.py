@@ -85,6 +85,7 @@ class Step:
 
 class Campaign:
     """Project the three independent reports over a quiet Forest Edge PR5."""
+    experience = range(80, 270)  # The character stays at level two.
 
     def __init__(self, game, sword, automatic=False):
         self.name = "automatic" if automatic else game["name"]
@@ -193,7 +194,8 @@ class Campaign:
         check("departure", t["levels"], start["levels"])
         check("gold", start["gold"]-t["lost"], end["gold"])
         check("budget", s["turns"] >= t["offered"], True)
-        check("net charge", t["spent"], fights[-1]["turn"] if t["lost"] else t["offered"])
+        stopped = fights and fights[-1]["result"] != 1
+        check("net charge", t["spent"], fights[-1]["turn"] if stopped else t["offered"])
         check("floor each grant", t["character"], sum(n*3//10 for f in fights for n in f["paid"]))
         for i in range(3):
             paid = sum(f["paid"][i] for f in fights)
@@ -239,9 +241,9 @@ class Campaign:
         if fights or lane != "travel":
             s.update(hp_at=NOW, stamina_at=NOW, mana_at=NOW)
         s["character_xp"] += t["character"]
-        check("character remains level two", 80 <= s["character_xp"] < 270, True)
+        check("character level", s["character_xp"] in self.experience, True)
         if not end["hp"]:
-            s.update(recovery=125, zone=0, previous=2)
+            s.update(recovery=t.get("maximum", 125), zone=0, previous=2)
             self.position = (0, 11)
         self.player = end
         summary = dict(at=NOW, before=t["before"], offered=t["offered"], spent=t["spent"], tier=t["tier"],

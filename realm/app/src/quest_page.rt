@@ -1,6 +1,6 @@
 //! Render the same projected assignments as the other player pages.
 use crate::cargo::in_town;
-use crate::page::{amount, escape_html, gear_form, variant};
+use crate::page::{self, amount, escape_html, gear_form, variant};
 use crate::state::{Action, Game};
 use quests::{Board, Row};
 use std::fmt::Write;
@@ -93,6 +93,7 @@ pub fn render(out: &mut String, g: &Game, now: u64) {
     let writable = g.version < u32::MAX;
     out.push_str(r#"<section class="quests"><div class="panel profile">"#);
     heading(out, g, "Quest board");
+    crate::scroll_page::active(out, g);
     out.push_str(r#"<p>Claim rewards before reset. Collected tokens carry over.</p>
 <p><a href="/quest-shop">Token shop</a> · Buy scrolls for fights, gathering, crafting and travel.</p>"#);
     if !writable {
@@ -130,6 +131,21 @@ pub fn render(out: &mut String, g: &Game, now: u64) {
     out.push_str("</section>");
 }
 
+/// Names the quests that an action moved, also those that it brought itself.
+pub fn notify(before: &Game, after: &Game, html: String) -> String {
+    let Some(board) = &after.quests else { return html };
+    let mut lines = Vec::new();
+    for row in &board.rows {
+        let old = before.quests.iter().flat_map(|b| &b.rows).find(|r| r.id == row.id).map_or(0, |r| r.progress);
+        if row.progress <= old { continue; }
+        let name = format!(r#"<a href="/quests">{}</a>"#, objective(quests::title(row.kind), row));
+        lines.push(if row.completed != 0 { format!("Quest complete · {}", name) }
+            else { format!("Quest progress · {} {} / {}", name, amount(row.progress as u64), amount(row.target as u64)) });
+    }
+    if lines.is_empty() { return html; }
+    page::news(html, &format!(r#"<div class="notice">{}</div>"#, lines.join("<br>")))
+}
+
 pub fn receipt(action: Action, award: u32) -> String {
     match action {
         Action::QuestOpen => "Quest board opened".to_string(),
@@ -142,8 +158,9 @@ pub fn receipt(action: Action, award: u32) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Action, DAY, Game, assignment};
+    use super::{Action, DAY, Game, assignment, notify};
     use crate::{characters, page, quest_events};
+    use crate::guide_store::tests::skipped;
     use crate::state::Receipt;
 
     const NOW: u64 = 1_700_000_000_000; // Tuesday
@@ -180,7 +197,7 @@ mod tests {
 
     #[test]
     fn replaced_daily_uses_fresh_id_through_claim_and_bonus() {
-        let g = Game::create(NOW, "Rowan_01").unwrap();
+        let g = skipped(Game::create(NOW, "Rowan_01").unwrap());
         let (g, opened) = g.change(g.version, Action::QuestOpen, NOW).unwrap();
         let active = view(&g, NOW, Some(opened));
         assert!(active.contains("Saved · Quest board opened"));
@@ -289,5 +306,37 @@ mod tests {
             "QUEST_NOT_CLAIMABLE", "ALREADY_CLAIMED", "INCOMPLETE_DAILIES", "NO_ALTERNATIVES", "NO_REROLLS"] {
             assert!(page::error(code, "/").contains(r#"href="/quests""#));
         }
+    }
+
+    #[test]
+    fn an_action_names_the_quests_that_it_moved() {
+        let mut old = Game::create(NOW, "Rowan_01").unwrap();
+        let page = || page::start("Rest", "/rest");
+        assert_eq!(notify(&old, &old, page()), page());
+        let mut new = old.clone();
+        new.quests = Some(quests::open(0, NOW, quest_events::access(&new)).unwrap());
+        // An opened board has moved nothing yet.
+        assert_eq!(notify(&old, &new, page()), page());
+        old = new.clone();
+        assert_eq!(notify(&old, &new, page()), page());
+        let rows = &mut new.quests.as_mut().unwrap().rows;
+        rows[0].kind = 1;
+        rows[0].prefix = 10;
+        rows[0].target = 2_000;
+        rows[0].progress = 1_200;
+        rows[3].progress = rows[3].target;
+        rows[3].completed = NOW;
+        let done = quests::title(rows[3].kind);
+        let html = notify(&old, &new, page());
+        assert!(html.ends_with(&format!(r#"<main class="wrap"><div class="notice">Quest progress · <a href="/quests">Hunt the Spectral</a> 1,200 / 2,000<br>Quest complete · <a href="/quests">{}</a></div>"#, done)), "{html}");
+        // The same state again is no news, and neither is a collected reward.
+        old = new.clone();
+        new.quests.as_mut().unwrap().rows[3].claimed = NOW;
+        assert_eq!(notify(&old, &new, page()), page());
+        // A new quest counts from zero, whatever stood in its place.
+        let rows = &mut new.quests.as_mut().unwrap().rows;
+        rows[0].id += 100;
+        rows[0].progress = 3;
+        assert!(notify(&old, &new, page()).contains("</a> 3 / 2,000</div>"));
     }
 }

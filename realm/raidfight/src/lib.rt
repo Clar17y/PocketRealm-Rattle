@@ -1,0 +1,1100 @@
+//! One round of a guild expedition for up to 64 real characters, and a room
+//! that resolves at once. The caller schedules the rounds, keeps the positions
+//! and reads every template and potion again before each round. Equipment,
+//! attributes and guild bonuses are read once for a whole room.
+//! Damage, healing, pools, bonuses and whom an enemy attacks have exact
+//! specifications. Conditions, whom a member hits, how threat grows, cures and
+//! the order of it all need the comparison with the original resolver.
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+use rotations::{COUNT, Slot};
+use tactics::{Effect, Pick, draught, rule, scale};
+use wilds::{draw, next, roll};
+
+ghost { use Rattle.wilds.specs as W };
+
+mod data;
+#[cfg(test)]
+mod tests;
+
+pub use data::{deed, theme};
+
+type F = MaybeNan<f64>;
+
+pub const ROSTER: usize = 64;
+/// The position of nobody, for a member without a chosen enemy or ally.
+pub const NOBODY: u32 = u32::MAX;
+/// Identities below this one were in the room from the start.
+pub const SUMMONED: u32 = 64;
+/// Two minutes a round, no room reaches this one before the clock ends in 2100.
+const ROUNDS: u32 = 67_108_864;
+/// Stands in the log for the action of an enemy that cannot move.
+pub const PINNED: u32 = 28;
+const BOSS: u32 = 7;
+/// An instant room gives up after this many rounds.
+pub const PATIENCE: u32 = 100;
+
+// Template action indices.
+const DEFEND: u32 = 3;
+const COUNTER: u32 = 4;
+const WARD: u32 = 5;
+const HEALTH_POTION: u32 = 6;
+const STAMINA_POTION: u32 = 7;
+const MANA_POTION: u32 = 8;
+const CLEANSING_POTION: u32 = 9;
+const RESIST_POTION: u32 = 10;
+const ELIXIR: u32 = 11;
+const HEAL_ALLY: u32 = 42;
+const REGENERATION: u32 = 45;
+const TAUNT: u32 = 47;
+const RALLY: u32 = 49;
+
+// Origins of effects that no action has.
+const POWER: u32 = 100;
+const RESISTANCE: u32 = 101;
+const WARDING: u32 = 102;
+const SICKNESS: u32 = 103;
+/// How long somebody cannot drink again.
+pub const SICK_ROUNDS: u32 = 4;
+
+/// Kinds of deeds, as the generated table counts them.
+const ASSAULT: u32 = 0;
+const SUMMON: u32 = 1;
+const RALLYING: u32 = 3;
+const MENDING: u32 = 4;
+
+/// Kinds of lines in a round's log.
+pub const TIRED: u32 = 1;
+pub const ATTACK: u32 = 2;
+pub const STANCE: u32 = 3;
+pub const HELP: u32 = 4;
+pub const POTION: u32 = 5;
+pub const CURED: u32 = 6;
+pub const MOVE: u32 = 7;
+pub const STRUCK: u32 = 8;
+pub const ENEMY_WOUND: u32 = 9;
+pub const WOUND: u32 = 10;
+pub const WARNING: u32 = 11;
+pub const OUTCOME: u32 = 12;
+
+/// Marks of a member who was struck at.
+pub const BLOCKED: u32 = 1;
+pub const DODGED: u32 = 2;
+pub const FELLED: u32 = 3;
+/// Marks of an enemy's move, which add up.
+pub const EVERYONE: u32 = 1;
+pub const ANNOUNCED: u32 = 2;
+
+// Every list has one entry for each member, so this is never returned.
+const LOST: &str = "INVALID_STATE";
+// An edited template can still name an action whose talent was reset.
+const UNLOCKED: talents::Book = [u32::MAX; 4];
+const TAUNT_THREAT: i64 = 1000;
+const TAUNT_ROUNDS: u32 = 2;
+// Threat is signed. threat::priority takes a natural number below 2^34.
+const LEVEL_GROUND: i64 = 8_589_934_592;
+const THREAT_LIMIT: i64 = 4_294_967_296;
+
+/// An enemy of a theme before it is hurt.
+#[derive(Clone, Copy)]
+pub struct Enemy {
+    pub name: &'static str,
+    pub cap: u32,
+    pub accuracy: u32,
+    pub defence: u32,
+    pub magic_defence: u32,
+    pub dodge: u32,
+    pub low: u32,
+    pub high: u32,
+}
+
+/// What an enemy can do. Power and heal are percentages. A sure attack draws
+/// nothing for its hit.
+#[derive(Clone, Copy)]
+pub struct Deed {
+    pub name: &'static str,
+    pub kind: u32,
+    pub power: u32,
+    pub magic: bool,
+    pub sure: bool,
+    pub heal: u32,
+}
+
+/// The snapshot of a character that a whole room uses.
+#[derive(Drop)]
+pub struct Fighter {
+    pub stats: damage::Player,
+    pub stamina: u32,
+    pub mana: u32,
+    pub energy: MaybeNan<f64>,
+    pub magic: MaybeNan<f64>,
+}
+
+/// One copy of an effect. Its origin is a player's action below 50, an enemy's
+/// deed from 50 on, or a potion from 100 on.
+#[derive(Clone, Copy)]
+pub struct Active {
+    pub origin: u32,
+    pub left: u32,
+    pub bite: u32,
+}
+
+/// Threat counts half points and can be negative. Health can exceed a maximum
+/// that changed gear has lowered. The last two fields add up over the rounds.
+#[derive(Drop)]
+pub struct Member {
+    pub fighter: Fighter,
+    pub slots: Vec<Slot>,
+    pub stock: [u32; 14],
+    pub target: u32,
+    pub ally: u32,
+    pub hp: u32,
+    pub stamina: MaybeNan<f64>,
+    pub mana: MaybeNan<f64>,
+    pub threat: i64,
+    pub taunt: u32,
+    pub turn: u32,
+    pub active: Vec<Active>,
+    pub dealt: u64,
+    pub healed: i64,
+}
+
+/// The last octal digit of an identity is the room generator's code, the next
+/// one tells equal enemies apart, and the rest is the round that summoned it.
+#[derive(Clone, Drop)]
+pub struct Foe {
+    pub id: u32,
+    pub hp: u32,
+    pub phase: u32,
+    pub active: Vec<Active>,
+    // The original compares templates by identity, which only an instant room keeps.
+    linked: bool,
+}
+
+/// An event room hurts everyone at the end of each round.
+#[derive(Clone, Copy)]
+pub struct Room {
+    pub theme: u32,
+    pub hazard: bool,
+}
+
+/// `who` acts or suffers, as a place in the party or an enemy's identity. `what`
+/// is an action, deed, potion or origin. `rolled` is damage before armour, or
+/// the health that a wound leaves. Fields without a use are zero.
+#[derive(Clone, Copy)]
+pub struct Line {
+    pub kind: u32,
+    pub who: u32,
+    pub what: u32,
+    pub whom: u32,
+    pub amount: u32,
+    pub rolled: u32,
+    pub word: u32,
+    pub score: u32,
+    pub avoid: u32,
+    pub mark: u32,
+}
+
+#[derive(Drop)]
+pub struct Report {
+    pub rounds: u32,
+    pub seed: u32,
+    pub log: Vec<Line>,
+}
+
+#[derive(Clone, Copy)]
+struct Step {
+    deed: u32,
+    everyone: bool,
+    announced: bool,
+}
+
+// A stance lasts the whole round, even after a refused potion.
+#[derive(Drop)]
+struct Turn {
+    standing: bool,
+    stance: u32,
+    action: u32,
+    other: u32,
+    paid: bool,
+    sick: bool,
+    fresh: Vec<Active>,
+    boons: Vec<Active>,
+    tonics: Vec<Active>,
+    cured: Vec<(u32, u32)>,
+}
+
+#[total]
+fn fp(n: u32) -> F
+    ensures exact { result ≡ W.fp n }
+{
+    FloatCast::cast(n)
+}
+
+#[total]
+fn flag(value: bool) -> u32
+    ensures yes { value ≡ true → result ≡ 1 }
+    ensures no { value ≡ false → result ≡ 0 }
+{
+    if value { 1 } else { 0 }
+}
+
+/// Accuracy, dodge with evasion, damage range, power, armour and both critical bonuses.
+type Attack = (u32, u32, u32, u32, u32, u32, F, F);
+
+/// Damage range, power, a tripling curse, armour, channeling and defending.
+type Blow = (u32, u32, u32, bool, u32, bool, bool);
+
+/// The chance of any hit in an expedition.
+#[total]
+pub fn chance(accuracy: u32, avoid: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.chance accuracy avoid }
+{
+    curves::chance(2, power::key_bits(fp(accuracy)), power::key_bits(fp(avoid))).value
+}
+
+#[total]
+fn land(a: Attack, word: u32) -> (u32, u32, u32, u32)
+    ensures exact { result ≡ specs.land a word }
+    ensures damage { 1 ≤ result.1 }
+{
+    let blow = next(word);
+    let last = next(blow);
+    let sample = draw(last);
+    let raw = roll(a.2, a.3, blow);
+    let hit = damage::mitigate_scaled_with_bonuses(scale(raw, a.4, fp(1)), a.5, sample, a.6, a.7);
+    (raw, hit, damage::compute_critical(a.6, sample), last)
+}
+
+#[total]
+fn strike(a: Attack, seed: u32) -> (u32, u32, u32, u32)
+    ensures exact { result ≡ specs.strike a seed }
+    ensures miss { result.1 ≡ 0 → result.2 ≡ 0 }
+{
+    let word = next(seed);
+    if draw(word) < chance(a.0, a.1) { land(a, word) } else { (0, 0, 0, word) }
+}
+
+#[total]
+fn soften(raw: u32, armour: u32) -> u32
+    ensures exact { result ≡ specs.soften raw armour }
+    ensures least { 1 ≤ result }
+{
+    damage::mitigate_scaled(raw, armour, fp(1))
+}
+
+#[total]
+fn blow(b: Blow, word: u32) -> (u32, u32)
+    ensures exact { result ≡ specs.blow b word }
+{
+    let raw = roll(b.0, b.1, word);
+    let base = scale(raw, b.2, fp(1));
+    let hit = soften(if b.3 { base.saturating_mul(3) } else { base }, b.4);
+    let bare = if b.5 { scale(hit, 150, fp(1)) } else { hit };
+    (raw, if b.6 { wilds::guarded(bare) } else { bare })
+}
+
+#[total]
+fn vigour(copies: u32) -> F
+    ensures exact { result ≡ specs.vigour copies }
+{
+    if copies == 0 { fp(0) } else { vigour(copies - 1) - fp(35) / fp(100) }
+}
+
+#[total]
+fn reach(low: u32, high: u32, gain: u32, copies: u32) -> (u32, u32)
+    ensures exact { result ≡ specs.reach low high gain copies }
+    ensures order { (1 ≤ result.0) × (result.0 ≤ result.1) }
+{
+    let bottom = low.saturating_add(gain).max(1);
+    let top = high.saturating_add(gain).max(bottom);
+    if copies == 0 { return (bottom, top); }
+    let kept = fp(1) + vigour(copies);
+    let first: u32 = FloatCast::cast(fp(bottom) * kept);
+    let last: u32 = FloatCast::cast(fp(top) * kept);
+    let first = first.max(1);
+    (first, last.max(first))
+}
+
+#[total]
+fn shifted(base: u32, gain: u32, loss: u32) -> u32
+    ensures exact { result ≡ specs.shifted base gain loss }
+{
+    base.saturating_add(gain).saturating_sub(loss)
+}
+
+#[total]
+fn share(percent: u32, whole: u32) -> u32
+    ensures exact { result ≡ specs.share percent whole }
+{
+    FloatCast::cast(fp(percent) / fp(100) * fp(whole))
+}
+
+#[total]
+fn lasting(flat: u32, percent: u32, damage: u32) -> u32
+    ensures exact { result ≡ specs.lasting flat percent damage }
+{
+    flat.saturating_add(share(percent, damage))
+}
+
+#[total]
+fn refill(pool: F, cost: u32, regen: F, cap: u32) -> F
+    ensures exact { result ≡ specs.refill pool cost regen cap }
+{
+    ((pool - fp(cost)) + regen).min(fp(cap))
+}
+
+#[total]
+fn drunk(pool: F, amount: u32, cap: u32) -> F
+    ensures exact { result ≡ specs.drunk pool amount cap }
+{
+    pool + fp(amount).min(fp(cap) - pool)
+}
+
+#[total]
+fn settled(pool: F) -> F
+    ensures exact { result ≡ specs.settled pool }
+{
+    fp(0).max(pool)
+}
+
+#[total]
+fn stored(pool: F) -> F
+    ensures exact { result ≡ specs.stored pool }
+{
+    let whole: u32 = FloatCast::cast(pool);
+    fp(whole)
+}
+
+#[total]
+fn arrivals(present: u32) -> u32
+    ensures exact { result ≡ specs.arrivals present }
+    ensures bound { result ≤ 2 }
+{
+    8u32.saturating_sub(present).min(2)
+}
+
+#[total]
+fn boosted(value: u32, by: F) -> u32
+    ensures exact { result ≡ specs.boosted value by }
+{
+    if fp(0) < by { FloatCast::cast((fp(value) * (fp(1) + by)).round()) } else { value }
+}
+
+#[total]
+fn position(round: u32, count: u32) -> u32
+    requires some { 0 < count }
+    ensures exact { result ≡ specs.position round count }
+    ensures bound { result < count }
+{
+    round.saturating_sub(1) % count
+}
+
+// Taunt outranks any threat, and the first of equals wins.
+#[total]
+fn rank(threat: i64, taunting: bool, alive: bool) -> u64
+    ensures exact { result ≡ specs.rank threat taunting alive }
+    ensures dead { alive ≡ false → result ≡ 0 }
+    ensures living { alive ≡ true → 0 < result }
+{
+    let level = threat.saturating_add(LEVEL_GROUND);
+    let half: u64 = if level <= 0 { 0 } else if level >= 17_179_869_183 { 17_179_869_183 } else { level as u64 };
+    threat::priority(half, flag(taunting), flag(alive))
+}
+
+/// Rooms take stamina and mana as if Evasion were still at one.
+pub fn fighter(
+    s: &attributes::Stats, melee: u32, mask: u32, worn: &[u32; 12], form: styles::Form,
+    might: MaybeNan<f64>, guard: MaybeNan<f64>,
+) -> Result<Fighter, &'static str> {
+    let cap = outfit::rewarded_maximum(s, mask, worn);
+    let mut stats = styles::rewarded(s, cap, melee, mask, worn, form, true)?;
+    if melee > 100 || form.ranged > 100 || form.magic > 100 { return Err("invalid combat stats"); }
+    stats.low = boosted(stats.low, might);
+    stats.high = boosted(stats.high, might);
+    stats.defence = boosted(stats.defence, guard);
+    stats.magic_defence = boosted(stats.magic_defence, guard);
+    let energy = resources::read_pool(1, melee, form.ranged, 1, 0, 0, 0, 0);
+    let magic = resources::read_pool(2, form.magic, 0, 0, 0, 0, 0, 0);
+    Ok(Fighter {
+        stats, stamina: energy.maximum, mana: magic.maximum, energy: energy.combat, magic: magic.combat,
+    })
+}
+
+/// What an effect of this origin does. The strength of a wound is its own.
+pub fn nature(origin: u32) -> Option<Effect> {
+    if origin < COUNT { return tactics::effect(origin); }
+    if origin < POWER { return data::mark(origin - COUNT); }
+    let (_, power, longer) = draught(5);
+    let (_, shield, rounds) = draught(4);
+    let (name, stat, modifier, duration) = if origin == POWER {
+        ("Elixir of Power", "attackPercent", power, longer)
+    } else if origin == RESISTANCE {
+        ("Resist Potion", "defence", shield, rounds)
+    } else if origin == WARDING {
+        ("Resist Potion (Magic)", "magicDefence", shield, rounds)
+    } else if origin == SICKNESS {
+        ("Potion Sickness", "potionSickness", 0, SICK_ROUNDS)
+    } else {
+        return None;
+    };
+    Some(Effect {
+        name, stat, modifier: modifier.min(2_147_483_647) as i32, duration, debuff: origin == SICKNESS, always: false,
+        flat: 0, percent: 0, physical: false, heal: 0,
+    })
+}
+
+pub fn enemy(theme: u32, id: u32) -> Option<Enemy> {
+    data::enemy(theme.saturating_mul(8).saturating_add(id % 8))
+}
+
+fn known(theme: u32, id: u32) -> Result<Enemy, &'static str> {
+    enemy(theme, id).ok_or("unknown enemy")
+}
+
+/// An unhurt enemy in its first pattern.
+pub fn foe(theme: u32, id: u32) -> Result<Foe, &'static str> {
+    Ok(Foe { id, hp: known(theme, id)?.cap, phase: 1, active: Vec::new(), linked: false })
+}
+
+fn pattern_of(theme: u32, foe: &Foe, round: u32) -> Result<Step, &'static str> {
+    let code = foe.id % 8;
+    let line = if code == BOSS { foe.phase.saturating_add(6) } else { code };
+    let (count, steps) = data::pattern(theme.saturating_mul(10).saturating_add(line));
+    if count == 0 { return Err("unknown enemy"); }
+    let packed = *steps.get(position(round, count) as usize).ok_or(LOST)?;
+    Ok(Step { deed: packed % 32, everyone: packed / 32 % 2 == 1, announced: packed / 64 == 1 })
+}
+
+// Places in the party, enemies and kinds of potions. Few of anything.
+fn small(n: usize) -> u32 { n.min(1_000_000) as u32 }
+
+fn line(kind: u32, who: u32, what: u32) -> Line {
+    Line { kind, who, what, whom: 0, amount: 0, rolled: 0, word: 0, score: 0, avoid: 0, mark: 0 }
+}
+
+fn has(active: &[Active], stat: &str) -> bool {
+    for a in active {
+        if let Some(e) = nature(a.origin) {
+            if e.stat == stat { return true; }
+        }
+    }
+    false
+}
+
+fn shift(base: u32, lists: &[&[Active]], stat: &str) -> u32 {
+    let mut gain = 0u32;
+    let mut loss = 0u32;
+    for list in lists {
+        for a in *list {
+            if let Some(e) = nature(a.origin) {
+                if e.stat != stat { continue; }
+                if e.modifier < 0 {
+                    loss = loss.saturating_add(e.modifier.unsigned_abs());
+                } else {
+                    gain = gain.saturating_add(e.modifier.unsigned_abs());
+                }
+            }
+        }
+    }
+    shifted(base, gain, loss)
+}
+
+fn weakens(a: &Active) -> bool {
+    match nature(a.origin) {
+        Some(e) => e.stat != "potionSickness" && e.modifier < 0 && a.bite == 0,
+        None => false,
+    }
+}
+
+fn poisons(a: &Active) -> bool {
+    match nature(a.origin) {
+        Some(e) => a.bite > 0 && !e.physical,
+        None => false,
+    }
+}
+
+fn met(slot: &Slot, m: &Member) -> u32 {
+    if slot.condition == 1 || slot.condition == 2 {
+        let (current, cap) = match slot.resource {
+            0 => (fp(m.hp), m.fighter.stats.cap),
+            1 => (m.stamina, m.fighter.stamina),
+            _ => (m.mana, m.fighter.mana),
+        };
+        return tactics::threshold(slot.condition, current, cap, slot.threshold);
+    }
+    let mut named = false;
+    let mut buff = false;
+    let mut debuff = false;
+    let mut dot = false;
+    for a in m.active.iter() {
+        if let Some(e) = nature(a.origin) {
+            if e.name == slot.effect.as_str() {
+                named = true;
+                if e.modifier > 0 { buff = true; }
+            }
+        }
+        if weakens(a) { debuff = true; }
+        if poisons(a) { dot = true; }
+    }
+    actions::condition(slot.condition, 0, 0, 0, flag(named), flag(buff), flag(debuff), flag(dot))
+}
+
+fn choose(m: &Member) -> Pick {
+    let plain = rotations::plain(0);
+    let mut slot = &plain;
+    if m.slots.len() != 0 {
+        let at = m.turn.saturating_sub(1) as usize % m.slots.len();
+        if let Some(s) = m.slots.get(at) { slot = s; }
+    }
+    tactics::pick(slot, &UNLOCKED, met(slot, m), false, m.stamina, m.mana)
+}
+
+fn category(action: u32) -> &'static str {
+    match rotations::action(action) {
+        Some(a) => a.category,
+        None => "",
+    }
+}
+
+// Everyone standing decides before anyone moves. Taunts count at once.
+fn open(who: u32, m: &mut Member, log: &mut Vec<Line>) -> Turn {
+    let mut turn = Turn {
+        standing: m.hp > 0, stance: DEFEND, action: DEFEND, other: COUNT, paid: false, sick: false,
+        fresh: Vec::new(), boons: Vec::new(), tonics: Vec::new(), cured: Vec::new(),
+    };
+    if m.hp == 0 { return turn; }
+    let mut tired = false;
+    if !has(&m.active, "rooted") {
+        let pick = choose(m);
+        turn.action = pick.action;
+        turn.other = pick.alternate;
+        if pick.reason != 0 {
+            tired = true;
+            log.push(Line { amount: pick.reason, ..line(TIRED, who, pick.intended) });
+        }
+    }
+    turn.stance = turn.action;
+    if !tired && category(turn.action) == "defensive" { log.push(line(STANCE, who, turn.action)); }
+    if turn.action == TAUNT {
+        m.threat = m.threat.saturating_add(TAUNT_THREAT);
+        m.taunt = TAUNT_ROUNDS;
+    }
+    turn
+}
+
+// Cleave, Whirlwind, Scatter Shot, Volley, Frost Nova, Blizzard and Meteor Strike.
+fn sweeping(action: u32) -> bool {
+    action == 14 || action == 18 || action == 25 || action == 28 || action == 37 || action == 40 || action == 46
+}
+
+// One-based. The chosen enemy while it stands, or else the one with the least health.
+fn aim(foes: &[Foe], target: u32) -> usize {
+    let mut hps: Vec<u32> = Vec::new();
+    for (i, foe) in foes.iter().enumerate() {
+        if foe.id == target && foe.hp > 0 { return i.saturating_add(1); }
+        hps.push(foe.hp);
+    }
+    support::lowest(0, &hps)
+}
+
+fn assault(
+    theme: u32, who: u32, action: u32, m: &mut Member, foes: &mut [Foe], report: &mut Report,
+) -> Result<(), &'static str> {
+    let hero = &m.fighter.stats;
+    let swing = rule(action);
+    let score = shift(hero.accuracy, &[&m.active], "accuracy").saturating_add(swing.accuracy).max(1);
+    let magic = swing.magic || hero.magical == 1;
+    let everyone = sweeping(action);
+    let aimed = if everyone { 0 } else { aim(foes, m.target) };
+    let mut total = 0u32;
+    for (i, foe) in foes.iter_mut().enumerate() {
+        if foe.hp == 0 || (!everyone && aimed != i.saturating_add(1)) { continue; }
+        let enemy = known(theme, foe.id)?;
+        let armour = if magic {
+            shift(enemy.magic_defence, &[&foe.active], "magicDefence")
+        } else {
+            shift(enemy.defence, &[&foe.active], "defence")
+        };
+        let word = next(report.seed);
+        let (rolled, hit, mark, last) = strike((
+            score, enemy.dodge, hero.low, hero.high, swing.power, armour, hero.crit_chance, hero.crit_damage,
+        ), report.seed);
+        report.seed = last;
+        foe.hp = foe.hp.saturating_sub(hit);
+        total = total.saturating_add(hit);
+        report.log.push(Line {
+            whom: foe.id, amount: hit, rolled, word, score, avoid: enemy.dodge, mark, ..line(ATTACK, who, action)
+        });
+        let effect = match tactics::effect(action) {
+            Some(e) if e.debuff && foe.hp > 0 && (hit > 0 || e.always) => e,
+            _ => continue,
+        };
+        let bite = if hit > 0 { lasting(effect.flat, effect.percent, hit) } else { 0 };
+        foe.active.push(Active { origin: action, left: effect.duration, bite });
+    }
+    m.dealt = m.dealt.saturating_add(total as u64);
+    m.threat = m.threat.saturating_add(2 * (total as i64));
+    Ok(())
+}
+
+fn turn_boss(theme: u32, foe: &mut Foe) -> Result<(), &'static str> {
+    if foe.hp == 0 || foe.id % 8 != BOSS { return Ok(()); }
+    let cap = known(theme, foe.id)?.cap;
+    if foe.hp > 1_000_000 || cap > 1_000_000 || foe.phase < 1 || foe.phase > 3 { return Err(LOST); }
+    foe.phase = expedition::phase(foe.hp, cap, foe.phase, flag(foe.linked));
+    if 2 * foe.hp <= cap { foe.linked = true; }
+    Ok(())
+}
+
+// Each heal sees the ones before it, and the caster's maximum sets its amount.
+// In place of a refused potion it only ever reaches the caster.
+fn mend(who: usize, action: u32, alone: bool, party: &mut [Member], log: &mut Vec<Line>) -> Result<(), &'static str> {
+    let caster = party.get(who).ok_or(LOST)?;
+    let whole = caster.fighter.stats.cap;
+    let mut target = who;
+    if action == HEAL_ALLY && !alone {
+        let chosen = caster.ally as usize;
+        let mut hps: Vec<u32> = Vec::new();
+        for m in party.iter() { hps.push(m.hp); }
+        let reachable = match hps.get(chosen) { Some(&hp) => hp > 0, None => false };
+        let lowest = support::lowest(who.saturating_add(1), &hps);
+        if reachable { target = chosen; } else if lowest != 0 { target = lowest - 1; }
+    }
+    let patient = party.get_mut(target).ok_or(LOST)?;
+    let amount = fp(rule(action).heal) / fp(100);
+    let healed = support::heal(whole, 0, amount, patient.hp, patient.fighter.stats.cap, 0, 0);
+    patient.hp = healed.after;
+    let change = (healed.gain as i64) - (healed.debit as i64);
+    let caster = party.get_mut(who).ok_or(LOST)?;
+    caster.healed = caster.healed.saturating_add(change);
+    caster.threat = caster.threat.saturating_add(change);
+    if healed.gain > 0 {
+        log.push(Line { whom: small(target), amount: healed.gain, ..line(HELP, small(who), action) });
+    }
+    Ok(())
+}
+
+// Buffs begin with the enemies' moves. Rally reaches everyone who stands.
+fn rouse(who: usize, action: u32, turns: &mut [Turn], log: &mut Vec<Line>) {
+    let effect = match tactics::effect(action) {
+        Some(e) if !e.debuff && action != REGENERATION => e,
+        _ => return,
+    };
+    for (i, t) in turns.iter_mut().enumerate() {
+        if t.standing && (action == RALLY || i == who) {
+            t.boons.push(Active { origin: action, left: effect.duration, bite: 0 });
+        }
+    }
+    log.push(Line { whom: small(who), ..line(HELP, small(who), action) });
+}
+
+// The strongest that is left.
+fn flask(action: u32, stock: &[u32; 14]) -> Option<u32> {
+    let mut best = None;
+    let mut most = 0;
+    for (i, &left) in stock.iter().enumerate() {
+        let (kind, amount, _) = draught(small(i));
+        if kind == action && left > 0 && amount > most {
+            best = Some(small(i));
+            most = amount;
+        }
+    }
+    best
+}
+
+fn count(copies: &mut Vec<(u32, u32)>, origin: u32) {
+    for entry in copies.iter_mut() {
+        if entry.0 == origin {
+            entry.1 = entry.1.saturating_add(1);
+            return;
+        }
+    }
+    copies.push((origin, 1));
+}
+
+// Every weakness, and the magic wound with the most copies. All of them bite equally.
+fn ailments(active: &[Active]) -> Vec<(u32, u32)> {
+    let mut found: Vec<(u32, u32)> = Vec::new();
+    let mut wounds: Vec<(u32, u32)> = Vec::new();
+    for a in active {
+        if weakens(a) { count(&mut found, a.origin); }
+        if poisons(a) { count(&mut wounds, a.origin); }
+    }
+    let mut worst = (0, 0);
+    for &wound in wounds.iter() {
+        if wound.1 > worst.1 { worst = wound; }
+    }
+    if worst.1 > 0 { found.push(worst); }
+    found
+}
+
+// False when there is nothing to drink or nothing to cure, or after another potion.
+fn drink(who: u32, m: &mut Member, t: &mut Turn, log: &mut Vec<Line>) -> bool {
+    if has(&m.active, "potionSickness") { return false; }
+    let potion = match flask(t.action, &m.stock) {
+        Some(potion) => potion,
+        None => return false,
+    };
+    if t.action == CLEANSING_POTION {
+        t.cured = ailments(&m.active);
+        if t.cured.len() == 0 { return false; }
+    }
+    let (_, amount, rounds) = draught(potion);
+    let mut entry = line(POTION, who, potion);
+    if t.action == HEALTH_POTION {
+        let healed = support::heal(0, amount, fp(0), m.hp, m.fighter.stats.cap, 0, 0);
+        m.hp = healed.after;
+        m.healed = m.healed.saturating_add((healed.gain as i64) - (healed.debit as i64));
+        entry.amount = healed.gain;
+    } else if t.action == STAMINA_POTION {
+        // Its cost may be more than what is left, and it is due before the drink.
+        let (_, cost, _) = rotations::costs(t.action, &UNLOCKED);
+        m.stamina = drunk(m.stamina - fp(cost), amount, m.fighter.stamina);
+        t.paid = true;
+    } else if t.action == MANA_POTION {
+        m.mana = drunk(m.mana, amount, m.fighter.mana);
+    } else if t.action == RESIST_POTION {
+        t.tonics.push(Active { origin: RESISTANCE, left: rounds, bite: 0 });
+        t.tonics.push(Active { origin: WARDING, left: rounds, bite: 0 });
+    } else if t.action == ELIXIR {
+        t.tonics.push(Active { origin: POWER, left: rounds, bite: 0 });
+    }
+    if entry.amount > 0 || t.action > MANA_POTION { log.push(entry); }
+    for &(origin, copies) in t.cured.iter() {
+        log.push(Line { amount: copies, ..line(CURED, who, origin) });
+    }
+    if let Some(left) = m.stock.get_mut(potion as usize) { *left = left.saturating_sub(1); }
+    t.sick = true;
+    true
+}
+
+// Pays and recovers here, and once more with everyone else at the end of the round.
+fn replace(
+    theme: u32, who: usize, foes: &mut [Foe], party: &mut [Member], turns: &mut [Turn], report: &mut Report,
+) -> Result<(), &'static str> {
+    let m = party.get_mut(who).ok_or(LOST)?;
+    let t = turns.get_mut(who).ok_or(LOST)?;
+    let action = t.other;
+    t.action = action;
+    let (_, stamina, mana) = rotations::costs(action, &UNLOCKED);
+    m.stamina = refill(m.stamina, stamina, m.fighter.energy, m.fighter.stamina);
+    m.mana = refill(m.mana, mana, m.fighter.magic, m.fighter.mana);
+    let kind = category(action);
+    if kind == "offensive" { return assault(theme, small(who), action, m, foes, report); }
+    if kind == "defensive" { report.log.push(line(STANCE, small(who), action)); }
+    if rule(action).heal > 0 || action == REGENERATION {
+        return mend(who, action, true, party, &mut report.log);
+    }
+    Ok(())
+}
+
+fn blows(
+    theme: u32, foe: &Foe, what: u32, deed: Deed, everyone: bool,
+    party: &mut [Member], turns: &mut [Turn], report: &mut Report,
+) -> Result<(), &'static str> {
+    let enemy = known(theme, foe.id)?;
+    let mut gain = 0u32;
+    let mut copies = 0u32;
+    for a in foe.active.iter() {
+        if let Some(e) = nature(a.origin) {
+            if e.stat == "attack" { gain = gain.saturating_add(e.modifier.unsigned_abs()); }
+            if e.stat == "attackPercent" { copies = copies.saturating_add(1); }
+        }
+    }
+    let (low, high) = reach(enemy.low, enemy.high, gain, copies);
+    let mut scores: Vec<u64> = Vec::new();
+    for m in party.iter() { scores.push(rank(m.threat, m.taunt > 0, m.hp > 0)); }
+    let holder = threat::winner(&scores);
+    for (i, (m, t)) in party.iter_mut().zip(turns.iter_mut()).enumerate() {
+        if m.hp == 0 || (!everyone && holder != i.saturating_add(1)) { continue; }
+        let stats = &m.fighter.stats;
+        let avoid = stats.dodge.saturating_add(stats.evasion);
+        let mut entry = Line { whom: small(i), score: enemy.accuracy, avoid, ..line(STRUCK, foe.id, what) };
+        if t.stance == (if deed.magic { WARD } else { COUNTER }) {
+            entry.mark = BLOCKED;
+            report.log.push(entry);
+            continue;
+        }
+        if !deed.sure {
+            report.seed = next(report.seed);
+            entry.word = report.seed;
+            if !(draw(report.seed) < chance(enemy.accuracy, avoid)) {
+                entry.mark = DODGED;
+                report.log.push(entry);
+                continue;
+            }
+        }
+        let lists: [&[Active]; 3] = [&m.active, &t.fresh, &t.boons];
+        let armour = if deed.magic {
+            shift(stats.magic_defence, &lists, "magicDefence")
+        } else {
+            shift(stats.defence, &lists, "defence")
+        };
+        let curse = if deed.magic { "nature_cursed" } else { "marked_for_death" };
+        let cursed = (deed.magic || what == data::EXECUTION) && (has(&m.active, curse) || has(&t.fresh, curse));
+        let channels = match rotations::action(t.stance) { Some(a) => a.channeling, None => false };
+        report.seed = next(report.seed);
+        let (rolled, hit) = blow((low, high, deed.power, cursed, armour, channels, t.stance == DEFEND), report.seed);
+        m.hp = m.hp.saturating_sub(hit);
+        entry.rolled = rolled;
+        entry.amount = hit;
+        if m.hp == 0 { entry.mark = FELLED; }
+        report.log.push(entry);
+        if m.hp == 0 { continue; }
+        if let Some(e) = data::mark(what) {
+            t.fresh.push(Active { origin: COUNT.saturating_add(what), left: e.duration, bite: e.flat });
+        }
+    }
+    Ok(())
+}
+
+// The first draw would decide on a third enemy, but each of the two kinds comes once.
+fn summon(theme: u32, round: u32, present: u32, called: &mut Vec<Foe>, seed: u32) -> Result<u32, &'static str> {
+    let coming = arrivals(present);
+    if coming == 0 { return Ok(seed); }
+    let mut word = next(next(seed));
+    let caster = roll(0, 1, word);
+    for place in 0..coming {
+        let code = if place == 0 { 5u32.saturating_add(caster) } else { 6u32.saturating_sub(caster) };
+        if place > 0 { word = next(word); }
+        let id = round.saturating_mul(SUMMONED).saturating_add(place.saturating_mul(8)).saturating_add(code);
+        called.push(foe(theme, id)?);
+    }
+    Ok(word)
+}
+
+// Enemies move one after another. Those that are called wait for the next round.
+fn enemies(
+    theme: u32, round: u32, foes: &mut Vec<Foe>, party: &mut [Member], turns: &mut [Turn], report: &mut Report,
+) -> Result<(), &'static str> {
+    let mut present = 0u32;
+    for f in foes.iter() {
+        if f.id >= SUMMONED { present = present.saturating_add(1); }
+    }
+    let mut called: Vec<Foe> = Vec::new();
+    for at in 0..foes.len() {
+        let foe = foes.get_mut(at).ok_or(LOST)?;
+        if foe.hp == 0 { continue; }
+        if has(&foe.active, "pinned") {
+            report.log.push(line(MOVE, foe.id, PINNED));
+            continue;
+        }
+        let step = pattern_of(theme, foe, round)?;
+        let what = step.deed;
+        let deed = deed(what).ok_or(LOST)?;
+        let everyone = step.everyone || deed.kind == SUMMON;
+        let mark = flag(everyone) * EVERYONE + flag(step.announced) * ANNOUNCED;
+        report.log.push(Line { mark, ..line(MOVE, foe.id, what) });
+        if deed.kind == SUMMON {
+            let there = present.saturating_add(small(called.len()));
+            report.seed = summon(theme, round, there, &mut called, report.seed)?;
+            continue;
+        }
+        if !standing(party) { continue; }
+        if deed.kind == ASSAULT {
+            blows(theme, foe, what, deed, everyone, party, turns, report)?;
+        } else if deed.kind == MENDING {
+            let cap = known(theme, foe.id)?.cap;
+            foe.hp = support::heal(cap, 0, fp(deed.heal) / fp(100), foe.hp, cap, 0, 0).after;
+        } else if let Some(e) = data::mark(what) {
+            let own = foe.id;
+            for f in foes.iter_mut() {
+                if f.hp > 0 && (deed.kind == RALLYING || f.id == own) {
+                    f.active.push(Active { origin: COUNT.saturating_add(what), left: e.duration, bite: 0 });
+                }
+            }
+        }
+    }
+    for foe in called { foes.push(foe); }
+    Ok(())
+}
+
+fn standing(party: &[Member]) -> bool {
+    for m in party {
+        if m.hp > 0 { return true; }
+    }
+    false
+}
+
+// Wounds bite while their bearer stands. Every effect grows a round older.
+fn age(
+    kind: u32, who: u32, hp: &mut u32, active: &[Active], armour: u32, ward: u32, log: &mut Vec<Line>,
+) -> Vec<Active> {
+    let mut kept: Vec<Active> = Vec::new();
+    for a in active {
+        if a.bite > 0 && *hp > 0 {
+            let hit = soften(a.bite, if poisons(a) { ward } else { armour });
+            *hp = hp.saturating_sub(hit);
+            log.push(Line { amount: hit, rolled: *hp, ..line(kind, who, a.origin) });
+        }
+        if a.left > 1 { kept.push(Active { left: a.left - 1, ..*a }); }
+    }
+    kept
+}
+
+// A cure takes what was there before the round and what the enemies just added.
+fn close(who: u32, m: &mut Member, t: &Turn, log: &mut Vec<Line>) {
+    let mut all: Vec<Active> = Vec::new();
+    for list in [&m.active, &t.fresh, &t.boons] {
+        for a in list.iter() {
+            let mut cured = false;
+            for &(origin, _) in t.cured.iter() {
+                if origin == a.origin { cured = true; }
+            }
+            if !cured { all.push(*a); }
+        }
+    }
+    for a in t.tonics.iter() { all.push(*a); }
+    if t.sick { all.push(Active { origin: SICKNESS, left: SICK_ROUNDS, bite: 0 }); }
+    let stats = &m.fighter.stats;
+    let mut hp = m.hp;
+    m.active = age(WOUND, who, &mut hp, &all, stats.defence, stats.magic_defence, log);
+    m.hp = hp;
+}
+
+// Taunts run out for those who fell in this room too. Only the end of one lifts a negative threat to zero.
+fn calm(m: &mut Member) {
+    if m.taunt == 0 { return; }
+    let half: u32 = if m.threat <= 0 { 0 } else if m.threat >= 4_294_967_295 { u32::MAX } else { m.threat as u32 };
+    let tick = threat::transition(half, m.taunt, 0, 0, 0);
+    if m.taunt == 1 { m.threat = tick.ticked.min(4_294_967_295) as i64; }
+    m.taunt = tick.left;
+}
+
+fn resolve(
+    room: &Room, round: u32, foes: &mut Vec<Foe>, party: &mut [Member], report: &mut Report,
+) -> Result<(), &'static str> {
+    let theme = room.theme;
+    let opposed = small(foes.len());
+    let mut turns: Vec<Turn> = Vec::new();
+    let mut entered = 0u32;
+    for (who, m) in party.iter_mut().enumerate() {
+        if m.hp > 0 { entered = entered.saturating_add(1); }
+        turns.push(open(small(who), m, &mut report.log));
+    }
+    for (who, (m, t)) in party.iter_mut().zip(turns.iter()).enumerate() {
+        if t.standing && category(t.action) == "offensive" {
+            assault(theme, small(who), t.action, m, foes, report)?;
+        }
+    }
+    for foe in foes.iter_mut() { turn_boss(theme, foe)?; }
+
+    let mut chosen: Vec<u32> = Vec::new();
+    for t in turns.iter() { chosen.push(if t.standing { t.action } else { DEFEND }); }
+    for (who, &action) in chosen.iter().enumerate() {
+        if rule(action).heal > 0 || action == REGENERATION {
+            mend(who, action, false, party, &mut report.log)?;
+        }
+    }
+    for (who, &action) in chosen.iter().enumerate() { rouse(who, action, &mut turns, &mut report.log); }
+    let mut refused: Vec<usize> = Vec::new();
+    for (who, (m, t)) in party.iter_mut().zip(turns.iter_mut()).enumerate() {
+        if t.action < HEALTH_POTION || t.action > ELIXIR { continue; }
+        if !drink(small(who), m, t, &mut report.log) && t.other < COUNT { refused.push(who); }
+    }
+    for who in refused { replace(theme, who, foes, party, &mut turns, report)?; }
+
+    enemies(theme, round, foes, party, &mut turns, report)?;
+
+    for (m, t) in party.iter_mut().zip(turns.iter()) {
+        if !t.standing { continue; }
+        let f = &m.fighter;
+        if room.hazard { m.hp = m.hp.saturating_sub(share(3, f.stats.cap)); }
+        let (_, stamina, mana) = if t.paid { (0, 0, 0) } else { rotations::costs(t.action, &UNLOCKED) };
+        m.stamina = settled(refill(m.stamina, stamina, f.energy, f.stamina));
+        m.mana = settled(refill(m.mana, mana, f.magic, f.mana));
+        m.turn = m.turn.saturating_add(1);
+    }
+    for foe in foes.iter_mut() {
+        if foe.hp == 0 { continue; }
+        let enemy = known(theme, foe.id)?;
+        let mut hp = foe.hp;
+        foe.active = age(ENEMY_WOUND, foe.id, &mut hp, &foe.active, enemy.defence, enemy.magic_defence, &mut report.log);
+        foe.hp = hp;
+    }
+    let mut left = 0u32;
+    for (who, (m, t)) in party.iter_mut().zip(turns.iter()).enumerate() {
+        calm(m);
+        if !t.standing { continue; }
+        close(small(who), m, t, &mut report.log);
+        if m.hp > 0 { left = left.saturating_add(1); }
+    }
+
+    foes.retain(|f| f.hp > 0);
+    let mut original = 0u32;
+    for foe in foes.iter() {
+        if foe.id < SUMMONED { original = original.saturating_add(1); }
+        let step = pattern_of(theme, foe, round.saturating_add(1))?;
+        if step.announced { report.log.push(line(WARNING, foe.id, step.deed)); }
+    }
+    // The original counts summoned enemies as fallen while they still stand.
+    report.log.push(Line {
+        whom: left, amount: entered.saturating_sub(left), ..line(OUTCOME, small(foes.len()), opposed.saturating_sub(original))
+    });
+    Ok(())
+}
+
+fn within(pool: F) -> bool {
+    fp(0) <= pool && pool <= fp(1000)
+}
+
+/// Positions that a round accepts. A pool can start above a lowered maximum,
+/// but nobody has more health than 160 Vitality and the healthiest equipment give.
+pub fn admitted(m: &Member) -> bool {
+    m.hp <= 900 + outfit::MAX_HEALTH && within(m.stamina) && within(m.mana)
+        && m.turn > 0 && m.turn < u32::MAX && m.taunt <= TAUNT_ROUNDS
+        && -THREAT_LIMIT <= m.threat && m.threat <= THREAT_LIMIT
+}
+
+fn admit(room: &Room, round: u32, foes: &[Foe], party: &mut [Member]) -> Result<(), &'static str> {
+    if party.len() == 0 || party.len() > ROSTER || !standing(party) { return Err("invalid party"); }
+    if foes.len() == 0 || foes.len() > 13 || round == 0 || round >= ROUNDS { return Err("invalid room"); }
+    for m in party.iter() {
+        if !admitted(m) { return Err("invalid round position"); }
+    }
+    for foe in foes {
+        let cap = known(room.theme, foe.id)?.cap;
+        if foe.hp == 0 || foe.hp > cap || foe.phase < 1 || foe.phase > 3 { return Err("invalid enemy"); }
+    }
+    // Whoever is down before the first round has no threat that could change.
+    for m in party.iter_mut() {
+        if m.hp == 0 { m.taunt = 0; }
+    }
+    Ok(())
+}
+
+// The original stores whole pools and forgets the timer of a taunt.
+fn store(foes: &mut [Foe], party: &mut [Member]) {
+    for foe in foes.iter_mut() { foe.linked = false; }
+    for m in party.iter_mut() {
+        m.stamina = stored(m.stamina);
+        m.mana = stored(m.mana);
+        m.taunt = 0;
+    }
+}
+
+/// Resolve one scheduled round in sign-up order, from the word before its first
+/// draw. Fallen enemies leave the list.
+pub fn advance(
+    room: &Room, round: u32, foes: &mut Vec<Foe>, party: &mut [Member], seed: u32,
+) -> Result<Report, &'static str> {
+    admit(room, round, foes, party)?;
+    let mut report = Report { rounds: 1, seed, log: Vec::new() };
+    resolve(room, round, foes, party, &mut report)?;
+    store(foes, party);
+    Ok(report)
+}
+
+/// Resolve a room from its first round until one side is down, at most a
+/// hundred rounds. Fractions of pools and taunts last between these rounds.
+pub fn sweep(room: &Room, foes: &mut Vec<Foe>, party: &mut [Member], seed: u32) -> Result<Report, &'static str> {
+    admit(room, 1, foes, party)?;
+    let mut report = Report { rounds: 0, seed, log: Vec::new() };
+    while report.rounds < PATIENCE && foes.len() > 0 && standing(party) {
+        report.rounds += 1;
+        resolve(room, report.rounds, foes, party, &mut report)?;
+    }
+    store(foes, party);
+    Ok(report)
+}

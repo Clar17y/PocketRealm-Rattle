@@ -107,8 +107,10 @@ class Casino(unittest.TestCase):
         self.assertTrue(rules["compared"] and goals["compared"])
         self.assertEqual(set(rules["refused"]), {"1", "2", "10", "11", "12", "13"})
         self.assertGreater(min(rules["lostStakes"], rules["lateBets"], rules["bigWins"]), 0)
-        # Fifteen pages and three refused forms for each player at four moments, one more form after betting closed.
-        self.assertEqual(played["comparedReplies"], 3 * (4*18 + 2))
+        # Sixteen pages and three refused forms for each player at four moments, one more form after betting closed.
+        self.assertEqual(played["comparedReplies"], 3 * (4*19 + 2))
+        # The table and the page that waits.
+        self.assertEqual(played["tableViews"], 2 * 3 * 8)
         self.assertEqual(rules["places"], played["places"])
         self.assertEqual(set(goals["unlocked"]), {str(goal) for goal in range(121, 131)})
         self.assertEqual(goals["rows"], sum(goals[kind] for kind in (

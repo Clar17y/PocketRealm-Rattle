@@ -1,0 +1,275 @@
+//! Which connection is next, which one leaves and how long nobody has to act.
+//! The caller owns the sockets, the clock and the bytes.
+
+ghost { from native.List use get_elem? as at };
+ghost { from std.List use map };
+ghost { from RattleSpecs.SystemCalls use AreUnanswered };
+
+#[cfg(test)]
+mod tests;
+
+/// Milliseconds for a whole request, and again for taking a whole answer.
+const PATIENCE: u64 = 3_000;
+const PLACES: usize = 128;
+/// Beside so many complete requests nobody else comes in. The other places stay
+/// for clients that still send a request or take an answer.
+const QUEUE: u64 = 64;
+/// Bytes of all requests and unsent answers together.
+const HELD: u64 = 16 * 1024 * 1024;
+/// The most that one read takes.
+pub const CHUNK: usize = 1024;
+const LONGEST: u64 = 2_147_483_647;
+/// More sockets than the places, the door and a newcomer can have.
+const WATCHED: u32 = 256;
+/// What Linux calls POLLIN and POLLOUT.
+const READABLE: u8 = 1;
+const WRITABLE: u8 = 4;
+
+/// One open connection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Seat {
+    /// Since when the program waits for this client, in milliseconds.
+    pub since: u64,
+    /// The place of its complete request in the order of all of them. Zero
+    /// waits for the client.
+    pub turn: u64,
+    /// Bytes that the program holds for it.
+    pub held: u64,
+}
+
+#[total]
+fn left(seat: Seat, now: u64) -> u64
+    ensures exact { result ≡ specs.left seat.since seat.turn now }
+{
+    if seat.turn == 0 { PATIENCE.saturating_sub(now.saturating_sub(seat.since)) } else { 0 }
+}
+
+/// Whether the client took too long. Exactly three seconds are too long.
+#[total]
+pub fn over(seat: Seat, now: u64) -> bool
+    ensures exact { result ≡ true ↔ ((seat.turn ≡ 0) × (seat.since + 3000 ≤ now)) }
+{
+    seat.turn == 0 && now.saturating_sub(seat.since) >= PATIENCE
+}
+
+/// Milliseconds that the program may sleep when it looks at its other work
+/// `until` then at the latest.
+#[total]
+pub fn pause(seats: &[Seat], now: u64, until: u64) -> u32
+    ensures exact { result ≡ specs.pause (map (λ s. (s.since, s.turn)) seats.now) now until }
+    ensures look { now ≤ until → now + result ≤ until }
+    ensures timely {
+        (i : ℕ) (s : types.Seat) → at seats.now i ≡ Some s → s.turn ≡ 0
+            → now < s.since + 3000 → now + result ≤ s.since + 3000
+    }
+    ensures late {
+        (i : ℕ) (s : types.Seat) → at seats.now i ≡ Some s → s.turn ≡ 0
+            → s.since + 3000 ≤ now → result ≡ 0
+    }
+    ensures busy { (i : ℕ) (s : types.Seat) → at seats.now i ≡ Some s → 0 < s.turn → result ≡ 0 }
+    ensures sleeps {
+        now < until
+            → ((i : ℕ) (s : types.Seat) → at seats.now i ≡ Some s → (s.turn ≡ 0) × (now < s.since + 3000))
+            → 0 < result
+    }
+    ensures finite { result ≤ 2147483647 }
+{
+    match seats {
+        [] => until.saturating_sub(now).min(LONGEST) as u32,
+        [seat, rest @ ..] => left(*seat, now).min(pause(rest, now, until) as u64) as u32,
+    }
+}
+
+#[total]
+fn key(seat: Seat, waiting: bool) -> Option<u64>
+    ensures exact { result ≡ specs.key waiting seat.since seat.turn }
+{
+    if waiting {
+        if seat.turn == 0 { Some(seat.since) } else { None }
+    } else {
+        if seat.turn == 0 { None } else { Some(seat.turn) }
+    }
+}
+
+// The place with the smallest key, and the first one of several.
+#[total]
+fn least(seats: &[Seat], waiting: bool) -> Option<(usize, u64)>
+    ensures place { (r : ℕ × ℕ) → result ≡ Some r → r.0 < length seats.now }
+    ensures own {
+        (r : ℕ × ℕ) (s : types.Seat) → result ≡ Some r → at seats.now r.0 ≡ Some s
+            → specs.key waiting s.since s.turn ≡ Some r.1
+    }
+    ensures least {
+        (r : ℕ × ℕ) (i : ℕ) (s : types.Seat) (k : ℕ) → result ≡ Some r → at seats.now i ≡ Some s
+            → specs.key waiting s.since s.turn ≡ Some k → r.1 ≤ k
+    }
+    ensures none {
+        result ≡ None → (i : ℕ) (s : types.Seat) → at seats.now i ≡ Some s
+            → specs.key waiting s.since s.turn ≡ None
+    }
+{
+    match seats {
+        [] => None,
+        [seat, rest @ ..] => {
+            let later = least(rest, waiting);
+            match key(*seat, waiting) {
+                None => match later {
+                    None => None,
+                    Some((i, k)) => Some((i + 1, k)),
+                },
+                Some(mine) => match later {
+                    None => Some((0, mine)),
+                    Some((i, k)) => if k < mine { Some((i + 1, k)) } else { Some((0, mine)) },
+                },
+            }
+        }
+    }
+}
+
+/// Who leaves first: whoever has kept the program waiting the longest.
+#[total]
+pub fn longest(seats: &[Seat]) -> Option<usize>
+    ensures place { (i : ℕ) → result ≡ Some i → i < length seats.now }
+    ensures waiting { (i : ℕ) (s : types.Seat) → result ≡ Some i → at seats.now i ≡ Some s → s.turn ≡ 0 }
+    ensures first {
+        (i j : ℕ) (s t : types.Seat) → result ≡ Some i → at seats.now i ≡ Some s
+            → at seats.now j ≡ Some t → t.turn ≡ 0 → s.since ≤ t.since
+    }
+    ensures none { result ≡ None → (i : ℕ) (s : types.Seat) → at seats.now i ≡ Some s → 0 < s.turn }
+{
+    match least(seats, true) {
+        None => None,
+        Some((i, _)) => Some(i),
+    }
+}
+
+/// Whose request the game handles next: the one that became complete first.
+#[total]
+pub fn next(seats: &[Seat]) -> Option<usize>
+    ensures place { (i : ℕ) → result ≡ Some i → i < length seats.now }
+    ensures complete { (i : ℕ) (s : types.Seat) → result ≡ Some i → at seats.now i ≡ Some s → 0 < s.turn }
+    ensures first {
+        (i j : ℕ) (s t : types.Seat) → result ≡ Some i → at seats.now i ≡ Some s
+            → at seats.now j ≡ Some t → 0 < t.turn → s.turn ≤ t.turn
+    }
+    ensures none { result ≡ None → (i : ℕ) (s : types.Seat) → at seats.now i ≡ Some s → s.turn ≡ 0 }
+{
+    match least(seats, false) {
+        None => None,
+        Some((i, _)) => Some(i),
+    }
+}
+
+#[total]
+fn total(seats: &[Seat]) -> u64
+    ensures exact { result ≡ min 18446744073709551615 (specs.total (map (λ s. s.held) seats.now)) }
+{
+    match seats {
+        [] => 0,
+        [seat, rest @ ..] => seat.held.saturating_add(total(rest)),
+    }
+}
+
+/// Whether somebody has to leave.
+#[total]
+pub fn crowded(seats: &[Seat]) -> bool
+    ensures exact {
+        result ≡ true ↔ ((128 < length seats.now) ⊎ (16777216 < specs.total (map (λ s. s.held) seats.now)))
+    }
+{
+    seats.len() > PLACES || total(seats) > HELD
+}
+
+#[total]
+fn complete(seats: &[Seat]) -> u64
+    ensures exact { result ≡ min 18446744073709551615 (specs.complete (map (λ s. s.turn) seats.now)) }
+{
+    match seats {
+        [] => 0,
+        [seat, rest @ ..] => if seat.turn == 0 { complete(rest) } else { complete(rest).saturating_add(1) },
+    }
+}
+
+/// Whether nobody else comes in for now. A newcomer could only wait as well.
+#[total]
+pub fn shut(seats: &[Seat]) -> bool
+    ensures exact { result ≡ true ↔ (64 ≤ specs.complete (map (λ s. s.turn) seats.now)) }
+{
+    complete(seats) >= QUEUE
+}
+
+/// Bytes for the next read of a request that ends after `end` bytes.
+#[total]
+pub fn missing(have: usize, end: usize) -> usize
+    ensures inside { have ≤ end → have + result ≤ end }
+    ensures complete { result ≡ 0 ↔ end ≤ have }
+    ensures chunk { result ≤ 1024 }
+{
+    end.saturating_sub(have).min(CHUNK)
+}
+
+/// The end of a head, looked for since `from`, or where the next search has to
+/// begin when more has arrived.
+#[total]
+pub fn head_end(bytes: &[u8], from: usize) -> Result<usize, usize>
+    ensures found {
+        (e : ℕ) → result ≡ Ok e → (from + 4 ≤ e) × (e ≤ length bytes.now) × specs.Blank bytes.now (e - 4)
+    }
+    ensures first { (e i : ℕ) → result ≡ Ok e → from ≤ i → i + 4 < e → ¬ (specs.Blank bytes.now i) }
+    ensures resumes {
+        (n : ℕ) → result ≡ Err n → (from ≤ n)
+            × ((more : List ℕ) (i : ℕ) → from ≤ i → i < n → ¬ (specs.Blank (bytes.now ++ more) i))
+    }
+{
+    let mut i = from;
+    while i < bytes.len().saturating_sub(3) {
+        if bytes[i] == b'\r' && bytes[i + 1] == b'\n' && bytes[i + 2] == b'\r' && bytes[i + 3] == b'\n' {
+            return Ok(i + 4);
+        }
+        i += 1;
+    }
+    Err(i)
+}
+
+/// A socket, and whether the program waits to write to it or to read from it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Watched {
+    pub socket: i32,
+    pub writes: bool,
+}
+
+#[total]
+fn watch(set: &mut Vec<u8>, who: Watched)
+    ensures grows { length set.new ≡ length set.old + 8 }
+    ensures form { AreUnanswered set.old → AreUnanswered set.new }
+{
+    let [a, b, c, d] = who.socket.to_le_bytes();
+    let events = if who.writes { WRITABLE } else { READABLE };
+    set.push(a);
+    set.push(b);
+    set.push(c);
+    set.push(d);
+    set.push(events);
+    set.push(0);
+    set.push(0);
+    set.push(0);
+}
+
+/// The list that Linux's `poll` takes, and its length. The last two bytes of
+/// each eight are the answer.
+#[total]
+pub fn poll_set(first: Watched, more: &[Watched]) -> (Vec<u8>, u32)
+    ensures some { 0 < result.1 }
+    ensures size { length result.0 ≡ result.1 * 8 }
+    ensures form { AreUnanswered result.0 }
+{
+    let mut set = Vec::new();
+    watch(&mut set, first);
+    let mut count = 1;
+    for &who in more {
+        if count >= WATCHED { break; }
+        watch(&mut set, who);
+        count += 1;
+    }
+    (set, count)
+}

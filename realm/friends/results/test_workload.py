@@ -58,7 +58,6 @@ def page(owner, mode, rev, key=0):
         return body + f"<span>Save {rev}</span>"
     if mode == "stale":
         return body + "<small>STALE_FORM</small>"
-    body += f"<span>Social revision {rev}</span>"
     notice = {"send": "Friend request sent", "accept": "Friend request accepted", "remove": "Friend removed"}
     if mode in notice:
         body += f'<p class="notice" role="status">{notice[mode]}</p>'
@@ -261,7 +260,7 @@ class Workload(unittest.TestCase):
         for old, new in ((a.csrf, b.csrf), (a.base, b.base), ("Alder", "Briar"),
                          ("Sign out · Briar", "Sign out · Alder"), ('player" value="Briar', 'player" value="Alder'),
                          ('id="Incoming"', 'id="Outgoing"'), ("friend-accept", "friend-remove"),
-                         ('target" value="1', 'target" value="2'), ("Social revision 1", "Social revision 2")):
+                         ('target" value="1', 'target" value="2'), ('rev" value="1', 'rev" value="2')):
             self.assertTrue(old in html)
             with self.assertRaises(AssertionError):
                 digest(a, html.replace(old, new, 1))

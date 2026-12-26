@@ -6,12 +6,12 @@ Open **Characters** and type a unique name with 3 to 32 ASCII letters, numbers o
 
 ## Your first few minutes
 
-1. Start the guide or skip it. Choose a sword, bow or staff from Kessa. Open Equipment and equip it. The Wayfinder Buckler already in your off hand gives seven accuracy and four maximum HP.
+1. Start [the guide](../tutorial/README.md) or skip it. Choose a sword, bow or staff from Kessa. Open Equipment and equip it. The Wayfinder Buckler already in your off hand gives seven accuracy and four maximum HP.
 2. Select your name to spend up to five attribute points. Leaving Vitality at zero is allowed. Strength helps a sword, Dexterity a bow and Intelligence a staff. Each confirmed allocation is permanent.
 3. Open **Sites**. The first Small Vermin Nest holds one ordinary Field Mouse. It costs 50 turns to enter. A win earns skill and character XP and opens a chest. The mouse can leave if you wait four hours.
 4. Gather Copper Ore or Oak Logs from the two starting deposits. Each starts with six units. Explore to find more. Take the free return to Millbrook to sell or process your supplies.
 
-You begin with 100 of 104 HP, 100 of 103 stamina, 50 of 53 mana and 64,800 spendable turns. Refresh to see regeneration. Your character starts with all fifteen skills at level one and no XP. Four production trades can [make materials or potions](../artisan/README.md). The other five let you [turn the first deposit into equipment](../smith/README.md) and train toward better gear. The guide covers the welcome, weapon choice, equipment and [your first talent](../talents/README.md). You can then [save a combat template](../rotations/README.md) and continue to attribute points. You can skip to continue playing freely.
+You begin with 100 of 104 HP, 100 of 103 stamina, 50 of 53 mana and 64,800 spendable turns. Refresh to see regeneration. Your character starts with all fifteen skills at level one and no XP. Four production trades can [make materials or potions](../artisan/README.md). The other five let you [turn the first deposit into equipment](../smith/README.md) and train toward better gear. The guide goes on with [your first talent](../talents/README.md), [a combat template](../rotations/README.md), the attribute points, your first exploration, a site, a deposit, a journey and the workshop. You can skip it at any step to play freely.
 
 ## Local saves
 

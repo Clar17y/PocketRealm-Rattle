@@ -40,7 +40,9 @@ impl Cover {
     }
 
     /// The most experience a report can pay for this much before the scroll.
-    pub fn most(&self, xp: u32) -> u32 { if self.xp != 0 { shop::raised(xp) } else { xp } }
+    pub fn most(&self, boon: &crate::guild_log::Boon, xp: u32) -> u32 {
+        guildworks::trained(xp, boon.value(crate::guild_log::XP), if self.xp != 0 { shop::XP_PERCENT } else { 0 })
+    }
 }
 
 /// What a Bestiary Tome added to the victories over one monster and over each
@@ -130,8 +132,8 @@ pub fn bought(g: &mut Game, id: u32) { if uses(g, id) != 0 { g.wares.order.push(
 /// The yield bonus of one gathering in percent. This spends the charge.
 pub fn harvest(g: &mut Game) -> u32 { if g.wares.charge(YIELD) { shop::YIELD_PERCENT } else { 0 } }
 
-/// The extra luck of one craft order. This spends the charge.
-pub fn fortune(g: &mut Game) -> u32 { if g.wares.charge(FORTUNE) { shop::LUCK } else { 0 } }
+/// The extra critical chance of one craft order in percent. This spends the charge.
+pub fn fortune(g: &mut Game) -> u32 { if g.wares.charge(FORTUNE) { 10 } else { 0 } }
 
 /// What covers the next hunt or ambush. This spends the charges.
 pub fn fight(g: &mut Game) -> Cover {
@@ -174,6 +176,10 @@ pub fn settle(g: &mut Game, before: u32, receipt: &Receipt) -> Outcome<()> {
 pub fn kills(g: &Game, mob: u32) -> (u64, [u32; 11]) {
     let mut rows = badge_events::entry(g, mob as usize).map_or([0; 11], |e| e.kills);
     let mut total: u64 = rows.iter().map(|&n| n as u64).sum();
+    if let Some(more) = g.seasons.kills(mob as usize) {
+        total += more.total();
+        for (n, extra) in rows.iter_mut().zip(more.count) { *n = n.saturating_add(extra); }
+    }
     if let Some(s) = studied(g, mob) {
         total += s.met as u64;
         for (n, more) in rows[1..].iter_mut().zip(s.variants) { *n = n.saturating_add(more); }
@@ -243,13 +249,14 @@ fn learn(g: &mut Game, now: u64) -> Outcome<u32> {
 }
 
 fn arrive(g: &Game, target: u32, now: u64) -> Outcome<atlas::Position> {
+    if g.hero.recovery != 0 || camp::view(&g.hero, now)?.hp == 0 { return Err("IS_RECOVERING"); }
+    if g.raids.away { return Err("EXPEDITION_LOCKED"); }
     let overfull = match cargo::admit(g, now, 0, false) {
         Ok(()) => false,
         Err("OVER_ENCUMBERED") => true,
         Err(code) => return Err(code),
     };
-    let recovering = g.hero.recovery != 0 || camp::view(&g.hero, now)?.hp == 0;
-    let to = shop::teleport(world::position(g), target, recovering, overfull)?;
+    let to = shop::teleport(world::position(g), target, false, overfull)?;
     // As on foot, the wider map opens with the first hunt and journey.
     if g.journey.is_none() || g.hunt.is_none() { return Err("ZONE_NOT_DISCOVERED"); }
     Ok(to)
@@ -367,7 +374,10 @@ pub fn decode(fields: &mut Split<'_, char>) -> Outcome<(Wares, [Cover; 7])> {
 
 // A tome raised each count to its goal at the time, and counts only grow.
 fn plausible(g: &Game, s: &Study) -> bool {
-    let rows = badge_events::entry(g, s.mob as usize).map_or([0; 11], |e| e.kills);
+    let mut rows = badge_events::entry(g, s.mob as usize).map_or([0; 11], |e| e.kills);
+    if let Some(more) = g.seasons.kills(s.mob as usize) {
+        for (n, extra) in rows.iter_mut().zip(more.count) { *n = n.saturating_add(extra); }
+    }
     let beaten = rows.iter().any(|&n| n != 0);
     roster::mob(s.mob).is_some() && s.met <= MET && (s.met != 0 || beaten)
         && s.variants.iter().zip(&rows[1..]).all(|(&more, &n)| more <= STUDIED && n as u64 + more as u64 >= STUDIED as u64

@@ -7,6 +7,8 @@
 //! OKA14 adds the two final binary64 words before the usual payload.
 //! IRON and a tab in front of either puts the player under an Iron Skin Scroll.
 //! Each mode uses its stock count as the no-potion sentinel.
+//! G14 and H14 are P14 and A14 with the bits of a guild's part of damage and
+//! defence right after them.
 #![dialect(Rust)]
 
 use core::num::MaybeNan;
@@ -30,12 +32,17 @@ fn request(line: &str) -> Result<String, &'static str> {
         Some(("IRON", rest)) => (rest, true),
         _ => (line, false),
     };
-    let (body, width, exact) = match line.split_once('\t') {
-        Some(("A14", body)) => (body, 14, true),
-        Some(("P14", body)) => (body, 14, false),
-        _ => (line, 9, false),
+    let (body, width, exact, guild) = match line.split_once('\t') {
+        Some(("A14", body)) => (body, 14, true, false),
+        Some(("P14", body)) => (body, 14, false, false),
+        Some(("G14", body)) => (body, 14, false, true),
+        Some(("H14", body)) => (body, 14, true, true),
+        _ => (line, 9, false, false),
     };
     let mut fields = body.split('\t');
+    let might = if guild {
+        tactics::Might { iron, damage: MaybeNan::new(pool(&mut fields)?), defence: MaybeNan::new(pool(&mut fields)?) }
+    } else { tactics::Might { iron, ..tactics::alone() } };
     let ambush = if exact {
         let stamina = pool(&mut fields)?;
         let mana = pool(&mut fields)?;
@@ -99,21 +106,12 @@ fn request(line: &str) -> Result<String, &'static str> {
         if s.floor() != stamina as f64 || m.floor() != mana as f64 {
             return Err("pool floor mismatch");
         }
-        let (s, m) = (MaybeNan::new(s), MaybeNan::new(m));
-        let (battle, end_s, end_m) = if iron {
-            tactics::ambush_changed(&stats, hp, s, m, melee, mask, &worn, form,
-                roster::mob(mob).ok_or("invalid encounter")?, prefix, elite, seed, &slots, &book, &stock, true)?
-        } else {
-            tactics::ambush(&stats, hp, s, m, melee, mask, &worn, form, mob, prefix, elite, seed, &slots, &book, &stock)?
-        };
+        let (battle, end_s, end_m) = tactics::ambush(&stats, hp, MaybeNan::new(s), MaybeNan::new(m),
+            melee, mask, &worn, form, mob, prefix, elite, seed, &slots, &book, &stock, might)?;
         (battle, format!("OKA14\t{}\t{}", end_s.to_bits(), end_m.to_bits()))
     } else {
-        let battle = if iron {
-            tactics::hunt_changed(&stats, hp, stamina, mana, melee, mask, &worn, form,
-                roster::mob(mob).ok_or("invalid encounter")?, prefix, enemy, seed, &slots, &book, &stock, true)?
-        } else {
-            tactics::hunt(&stats, hp, stamina, mana, melee, mask, &worn, form, mob, prefix, enemy, seed, &slots, &book, &stock)?
-        };
+        let battle = tactics::hunt(&stats, hp, stamina, mana, melee, mask, &worn, form,
+            mob, prefix, enemy, seed, &slots, &book, &stock, might)?;
         (battle, String::from(if width == 14 { "OK14" } else { "OK" }))
     };
     let f = &battle.fight;

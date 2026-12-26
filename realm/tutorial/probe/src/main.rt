@@ -1,0 +1,59 @@
+//! One independent decimal TSV request and response per line.
+#![dialect(Rust)]
+
+use std::io::{self, BufWriter, Write};
+
+const INVALID: &str = "INVALID_FORM";
+
+fn word(raw: &str) -> Result<u32, &'static str> {
+    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) { return Err(INVALID); }
+    raw.parse().map_err(|_| INVALID)
+}
+
+fn flag(value: u32) -> Result<bool, &'static str> {
+    match value { 0 => Ok(false), 1 => Ok(true), _ => Err(INVALID) }
+}
+
+fn command(line: &str) -> Result<String, &'static str> {
+    let (verb, text) = line.split_once('\t').ok_or(INVALID)?;
+    let fields = text.split('\t').map(word).collect::<Result<Vec<_>, _>>()?;
+    let answer = match (verb, fields.as_slice()) {
+        ("FORM", &[step, requested, talent, template, spent]) => {
+            let [talent, template, spent] = [flag(talent)?, flag(template)?, flag(spent)?];
+            if step > 14 || requested > 14 { return Err(INVALID); }
+            tutorial::request(step, requested, talent, template, spent).to_string()
+        }
+        ("DEED", &[step, done]) => {
+            if step > 14 { return Err(INVALID); }
+            tutorial::after(step, done).to_string()
+        }
+        ("WALK", &[step, offer, zone, first, won]) => {
+            let special = tutorial::guided(step);
+            let offered = tutorial::cost(special, offer);
+            if special {
+                format!("{}\t{}\t{}\t{}", offered, tutorial::AMBUSH, tutorial::foe(zone, first),
+                    tutorial::used(flag(won)?))
+            } else { offered.to_string() }
+        }
+        ("SAVED", &[first, step, mark, version]) =>
+            (tutorial::stored(first, step, mark, version) as u32).to_string(),
+        ("TEXT", &[step]) => match tutorial::lesson(step) {
+            Some(l) => [l.banner, l.title, l.body, l.tab, l.page].join("\t"),
+            None => "NONE".to_string(),
+        },
+        _ => return Err(INVALID),
+    };
+    Ok(answer)
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match command(&line?) {
+            Ok(answer) => writeln!(out, "{}", answer)?,
+            Err(code) => writeln!(out, "ERR\t{}", code)?,
+        }
+        out.flush()?;
+    }
+    Ok(())
+}

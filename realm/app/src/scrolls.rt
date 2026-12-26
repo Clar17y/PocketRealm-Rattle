@@ -3,7 +3,7 @@
 use crate::state::{Game, Outcome, Receipt, BAD_SAVE, as_u32, number};
 use crate::wares;
 use std::fmt::Write;
-use tokens::{LUCK, PROTECTION, Stock, TALENT};
+use tokens::{LUCK, PROTECTION, REROLL, Stock, TALENT};
 
 const ITEMS: [u32; 3] = [TALENT, LUCK, PROTECTION];
 
@@ -38,10 +38,17 @@ pub fn offer(g: &Game, id: u32) -> Outcome<u32> {
         let i = shop::slot(id);
         return tokens::check(id, balance(g), s.current[i], s.bought[i], s.uses[i] != 0);
     }
-    if !tokens::available(id) { return Err("SHOP_ITEM_NOT_FOUND"); }
+    if !tokens::sold(id) { return Err("SHOP_ITEM_NOT_FOUND"); }
     let s = &g.purchases;
     let i = id as usize;
     tokens::check(id, balance(g), s.current[i], s.bought[i], s.uses[i] != 0)
+}
+
+/// Pay for a product and return the tokens left. Its effect is up to the caller.
+pub fn pay(g: &mut Game, now: u64, id: u32) -> Outcome<u32> {
+    let b = g.quests.as_ref().ok_or("INSUFFICIENT_TOKENS")?;
+    let remaining = b.tokens.checked_sub(g.wares.stock.spent + crate::honors::spent_before(g, u64::MAX)).ok_or("INVALID_STATE")?;
+    tokens::buy(&mut g.purchases, remaining, b.started, now, id)
 }
 
 /// `target` is the zone of a Teleport Scroll or the monster of a Bestiary Tome.
@@ -49,12 +56,12 @@ pub fn apply(g: &mut Game, now: u64, id: u32, target: Option<u32>) -> Outcome<Re
     if target.is_some() && !wares::targeted(id) { return Err("INVALID_FORM"); }
     if shop::ITEMS.contains(&id) { return wares::buy(g, id, target, now); }
     if crate::honors::PRESTIGE.contains(&id) { return crate::honors::buy(g, id, now); }
+    // A reroll names its contract, so only the guild page sells it. A game for
+    // one person has no guilds and no such product.
+    if id == REROLL && g.guild.tie.is_some() { return Err("MISSING_TARGET_CONTRACT"); }
     if !tokens::available(id) { return Err("SHOP_ITEM_NOT_FOUND"); }
-    let b = g.quests.as_ref().ok_or("INSUFFICIENT_TOKENS")?;
     let before = g.purchases.spent;
-    let elsewhere = g.wares.stock.spent + crate::honors::spent_before(g, u64::MAX);
-    let remaining = b.tokens.checked_sub(elsewhere).ok_or("INVALID_STATE")?;
-    let left = tokens::buy(&mut g.purchases, remaining, b.started, now, id)?;
+    let left = pay(g, now, id)?;
     // The service accepts an empty allocation too. This does not trigger
     // the ordinary reset's turn payment or discard locked template steps.
     let detail = if id == TALENT {
@@ -105,14 +112,17 @@ pub fn changes(s: &Stock, forge_changes: u32) -> Outcome<u64> {
     let protected = used(PROTECTION)?;
     let luck = used(LUCK)?;
     let attempts = (protected + forge_changes as u64).max(luck);
-    Ok(bought(TALENT) + bought(LUCK) + bought(PROTECTION) + attempts)
+    Ok(bought(TALENT) + bought(LUCK) + bought(PROTECTION) + bought(REROLL) + attempts)
 }
 
 pub fn validate(g: &Game) -> Outcome<()> {
     let s = &g.purchases;
     let w = &g.wares.stock;
     let titles = crate::honors::spent_before(g, u64::MAX);
-    if s.spent == 0 && w.spent == 0 && titles == 0 { return Ok(()); }
+    if s.spent == 0 && w.spent == 0 && titles == 0 {
+        // PR33 holds the rerolls, so they could stand there without a payment.
+        return if *s == tokens::EMPTY { Ok(()) } else { Err(BAD_SAVE) };
+    }
     let b = g.quests.as_ref().ok_or(BAD_SAVE)?;
     let left = b.tokens.checked_sub(titles).ok_or(BAD_SAVE)?;
     // The two stocks pay from one purse.
@@ -121,7 +131,7 @@ pub fn validate(g: &Game) -> Outcome<()> {
     { return Err(BAD_SAVE); }
     // Current earnings cannot pay for an earlier week's purchase.
     let mut previous = s.spent as u64 + shop::older(w) + crate::honors::spent_before(g, b.week) as u64;
-    for id in ITEMS {
+    for id in ITEMS.into_iter().chain([REROLL]) {
         let p = tokens::product(id).ok_or(BAD_SAVE)?;
         previous -= p.cost as u64 * s.current[id as usize] as u64;
     }
