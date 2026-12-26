@@ -8,7 +8,7 @@ from threading import Barrier
 
 from artisan_restart import PIN, town, world
 from arrival_restart import Page
-from boss_restart import root
+from boss_restart import RESUME, root
 from boss_stress import Aim, attempt, dying
 from compare import canonical, check, request
 from controlled import controlled
@@ -177,14 +177,16 @@ def season(app, digest):
     with seasons.root(seasons.Story(app).state) as save:
         for step in [("create", "Frost", "2023-11-14", "2023-12-14T18:00"), ("prepare", 1), ("activate", 1)]:
             require(seasons.run(app, save, NOW, *step)[0] == 0, "season start")
-        with party.server(app, save, ("party",)) as live:
+        # The season folder sits beside the enrolled accounts. The ordinary
+        # party snapshot accepts only files, so use the season driver's roster.
+        with party.server(app, save, RESUME, known=NAMES) as live:
             seasons.Seat(live, NAMES[0]).turn("season-join", rev=1, name="Moss")
         # Give only this seasonal character two pieces before restarting.
         member = seasons.MEMBERS[0]
         away = save.parent / seasons.inside(1, member)
         away.write_bytes(supplied("Moss"))
         with preserved(save.with_name(member)):
-            with party.server(app, save, ("party",)) as live:
+            with party.server(app, save, RESUME, known=NAMES) as live:
                 seat = seasons.Seat(live, NAMES[0])
                 require(seat.name == "Moss", "seasonal character")
                 seat.act("salvage-batch", rev=100, item=GEAR)
@@ -192,7 +194,7 @@ def season(app, digest):
                 require("Recent Activity" in seat.get("/"), "seasonal receipt")
                 require("Recent Activity" not in seasons.Seat(live, NAMES[1]).get("/"), "separate history")
             require(seasons.run(app, save, NOW, "end", 1)[0] == 0, "season ended")
-            with party.server(app, save, ("party",)) as live, seasons.guard(save):
+            with party.server(app, save, RESUME, known=NAMES) as live, seasons.guard(save):
                 seat = seasons.Seat(live, NAMES[0])
                 for action in ("salvage", "salvage-batch"):
                     seat.act(action, 403, "SEASON_ENDED", rev=101, item=GEAR)
@@ -206,15 +208,15 @@ def trophies(app, digest, files):
     player = Member(NAMES[0], zone=0, gold=750, pieces=(gear,))
     with root(files | {"member-P01.save": player.encode()}) as save:
         member = save.with_name("member-P01.save")
-        with party.server(app, save, ("party",)) as live:
+        with party.server(app, save, RESUME) as live:
             c = live.login(NAMES[0], 100)
             form = list(c.fields(100).items()) + [("item", stock)] * 2
             expect(c.request(BATCH, form), 200)
             require(head(member, 1, 2)[4:7] == [b"T", b"4", b"0"], "four fangs from two pieces")
-        with party.server(app, save, ("party",)) as live:
+        with party.server(app, save, RESUME) as live:
             c = live.login(NAMES[0], 101)
             expect(c.request("/play/trade", c.fields(101, offer=0, item=0)), 200)
-        with party.server(app, save, ("party",)) as live, guard(save):
+        with party.server(app, save, RESUME) as live, guard(save):
             c = live.login(NAMES[0], 102)
             expect(c.request("/play/trade", c.fields(101, offer=0, item=0)), 409, "STALE_FORM")
             require(head(member, 1, 2)[4:7] == [b"T", b"4", b"0"], "spent fangs stay accounted for")
@@ -229,7 +231,7 @@ def group(app, digest):
     path = lambda save, i: save.with_name(f"member-P{i:02}.save")
     fields = dict(rev=100, item=GEAR)
     with root(files) as save:
-        with party.server(app, save, ("party",)) as live:
+        with party.server(app, save, RESUME) as live:
             clients = [live.login(name, 100) for name in NAMES[:2]]
             for c in clients:
                 c.page(c.request("/salvage/all"))
@@ -258,7 +260,7 @@ def group(app, digest):
 
     def trial(binary, hand=None):
         with root(files) as save:
-            with party.server((binary, app[1]), save, ("party",)) as live:
+            with party.server((binary, app[1]), save, RESUME) as live:
                 c = live.login(NAMES[0], 100)
                 with hand.replacing(live.proc, 0) if hand else dying(live.proc, aim.delay()):
                     reply = attempt(c, fields, path=SINGLE)
@@ -271,7 +273,7 @@ def group(app, digest):
             if hand:
                 require(pending and pending[0].read_bytes() == expected, "complete salvage ready to replace the save")
             aim.saw("after" if done else "between" if pending else "before")
-            with party.server(app, save, ("party",)) as live:
+            with party.server(app, save, RESUME) as live:
                 c = live.login(NAMES[0], 100 + done)
                 expect(c.request(SINGLE, c.fields(**fields)), *((409, "STALE_FORM") if done else (200,)))
                 with guard(save):

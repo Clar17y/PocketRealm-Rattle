@@ -835,12 +835,12 @@ pub mod tests {
         g.encode()
     }
 
-    // The same member with a save that is as long as it may be. A change of a
-    // full save gives up empty sites first, so this member knows none at all.
+    // Fill the save with data that cannot give way to another action.
     pub fn brimming(bytes: &[u8], at: u64) -> Vec<u8> {
         let mut g = Game::decode(&lengthy(bytes, at), at).unwrap();
         if let Some(j) = &mut g.journey { (j.sites, j.nodes) = (Vec::new(), Vec::new()); }
         if let Some(w) = &mut g.world { (w.sites, w.spots) = (Vec::new(), Vec::new()); }
+        g.past.fights.clear();
         crate::site::open_rooms(&mut g);
         let long = g.templates.items.last().unwrap();
         let (book, id, mut slots) = (g.talents, long.id, long.slots.clone());

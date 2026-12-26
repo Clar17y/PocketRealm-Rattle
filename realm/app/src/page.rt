@@ -4797,7 +4797,9 @@ mod tests {
         let alone = Game::create(NOW, "Ash").unwrap();
         assert!(!render(&alone, "/", NOW, None).unwrap().contains(line));
         let reports = r#"<a href="/bosses/history">Boss history</a><a href="/arena/history">Arena history</a></div>"#;
-        assert!(!render(&alone, "/log", NOW, None).unwrap().contains("history"));
+        let solo = render(&alone, "/log", NOW, None).unwrap();
+        assert!(solo.contains(r#"<a href="/fights">Combat history</a>"#));
+        assert!(!solo.contains("/bosses/history") && !solo.contains("/arena/history"));
         let mut member = alone.clone();
         member.events.join(None, 0);
         let (mut town, _) = member.change(member.version, Action::Travel(0), NOW).unwrap();
