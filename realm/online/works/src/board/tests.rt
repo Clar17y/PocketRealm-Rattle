@@ -7,6 +7,10 @@ struct Named(Vec<String>);
 impl Act for Named {
     fn players(&self) -> &[String] { &self.0 }
 
+    fn shared_keys(&self) -> Vec<String> {
+        if self.0.iter().any(|id| id == "alice" || id == "bob") { vec!["boss/a".to_string()] } else { Vec::new() }
+    }
+
     fn mode(&self) -> Mode { Mode::Write }
     fn seed(&self) -> u32 { 0 }
 
@@ -84,4 +88,17 @@ fn a_full_or_closed_board_takes_nothing() {
     board.close();
     assert!(board.put(Box::new(Named(vec!["b".to_string()])), |_| {}) == Err(Full));
     assert!(board.take().is_none());
+}
+
+#[test]
+fn players_and_early_roots_have_distinct_keys() {
+    let board = board(60_000);
+    put(&board, &["alice"]);
+    let first = take(&board);
+    assert!(first.keys.contains(&number("p/alice")));
+    put(&board, &["bob"]);
+    put(&board, &["boss/a"]);
+    assert!(take(&board).act.players() == ["boss/a".to_string()]);
+    board.done(&first.keys);
+    assert!(take(&board).act.players() == ["bob".to_string()]);
 }

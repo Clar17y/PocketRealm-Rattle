@@ -9,3 +9,26 @@ mod board;
 
 pub use act::{Act, Clock, Done, Draw, Failure, Fault, Live, Locks, Mode, Root, Target, Tx, Work};
 pub use board::{Board, Full, Pulse, Settings, Workers, start};
+
+/// The same JSON spelling for answers, logged results and live payloads.
+pub fn encode(value: &json::Json) -> String {
+    let mut bytes = Vec::new();
+    json::push_value(&mut bytes, value);
+    String::from_utf8(bytes).unwrap_or_default()
+}
+
+impl Done {
+    pub fn deliver(mut self, answer: impl FnOnce(Done), mut send: impl FnMut(Live)) {
+        let events = std::mem::take(&mut self.live);
+        answer(self);
+        for event in events { send(event); }
+    }
+
+    pub fn json(status: u16, value: &json::Json) -> Self {
+        Self { status, body: encode(value), ..Self::default() }
+    }
+
+    pub fn refused(error: &api::Refusal, id: &str) -> Self {
+        Self::json(error.status, &error.body(id))
+    }
+}

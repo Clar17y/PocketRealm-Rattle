@@ -72,7 +72,10 @@ impl Board {
 
     /// Puts an action on the board. A worker calls `tell` exactly once with its result.
     pub fn put(&self, act: Box<dyn Act + Send>, tell: impl FnOnce(Result<Done, Failure>) + Send + 'static) -> Result<(), Full> {
-        let keys: Vec<u64> = act.players().iter().map(|player| number(player)).collect();
+        let mut keys: Vec<u64> = act.players().iter().map(|player| number(&format!("p/{player}"))).collect();
+        keys.extend(act.shared_keys().iter().map(|key| number(key)));
+        keys.sort_unstable();
+        keys.dedup();
         let mut waiting = self.waiting.lock().unwrap();
         if !waiting.open || waiting.jobs.len() >= self.settings.places { return Err(Full); }
         waiting.keys.push(keys.clone());
@@ -127,13 +130,25 @@ impl Board {
         for job in late { (job.tell)(Err(Failure::Busy)); }
     }
 
+    /// A tick submits ordinary actions. Their reducers must recheck the deadline and round
+    /// under the root lock. Only the board thread pool may run a reducer.
+    pub fn periodic(self: &Arc<Self>, clock: Arc<Clock>, mut tick: impl FnMut(&Board, u64) + Send + 'static) -> JoinHandle<()> {
+        let board = self.clone();
+        thread::spawn(move || {
+            while board.waiting.lock().unwrap().open {
+                tick(&board, clock());
+                thread::sleep(Duration::from_secs(1));
+            }
+        })
+    }
+
     /// Takes nothing new. What waits is still done.
     pub fn close(&self) {
         self.waiting.lock().unwrap().open = false;
         self.news.notify_all();
     }
 
-    fn millis(&self) -> u64 { self.start.elapsed().as_millis() as u64 + 1 }
+    fn millis(&self) -> u64 { (self.start.elapsed().as_millis() as u64).saturating_add(1) }
 
     /// Workers with a connection.
     pub fn connected(&self) -> usize { self.pulse.connected.load(Ordering::SeqCst) }
@@ -188,10 +203,14 @@ fn work(board: &Board, source: &Source, clock: &Clock) {
             }
         }
         let Some(job) = board.take() else { return };
-        let result = if job.since.elapsed() >= board.settings.patience { Err(Failure::Busy) } else { perform(&*job.act, &mut base, source, clock) };
+        let result = if job.since.elapsed() >= board.settings.patience {
+            Err(Failure::Busy)
+        } else {
+            perform(&*job.act, &mut base, source, clock, job.since)
+        };
         if base.is_none() { board.pulse.connected.fetch_sub(1, Ordering::SeqCst); } else { board.alive(); }
-        board.done(&job.keys);
         (job.tell)(result);
+        board.done(&job.keys);
     }
 }
 

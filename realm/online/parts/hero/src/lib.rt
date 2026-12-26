@@ -1,0 +1,84 @@
+#![dialect(Rust)]
+
+//! The first two original routes sharing the turn bank.
+use api::check::Fields;
+use api::routes::Route;
+use api::{Call, Refusal};
+use json::object;
+use jwt::Claims;
+use onlineworks::{Act, Done, Fault, Mode, Tx, Work};
+
+enum Action { Read, Grant(u32), Spend(u32) }
+
+struct Turns {
+    player: String,
+    request: String,
+    seed: u32,
+    action: Action,
+}
+
+fn amount(call: &Call, lowest: i32, highest: i32) -> Result<u32, Refusal> {
+    let mut fields = Fields::new(&call.body);
+    let value = fields.at("amount").whole().least(lowest).most(highest).get();
+    fields.end()?;
+    Ok(value as u32)
+}
+
+pub fn route(route: &Route, call: &Call, claims: Option<&Claims>, id: &str, seed: u32)
+    -> Result<Option<Box<dyn Act + Send>>, Refusal>
+{
+    let action = match route.path {
+        "/api/v1/turns" => Action::Read,
+        "/api/v1/admin/turns/grant" => Action::Grant(amount(call, 1, 1_000_000)?),
+        _ => return Ok(None),
+    };
+    let Some(sender) = claims else { return Ok(None) };
+    Ok(Some(Box::new(Turns { player: sender.player.clone(), request: id.to_string(), seed, action })))
+}
+
+/// Only the closed trials call the prototype's spend endpoint.
+pub fn spend(call: &Call, sender: &Claims, id: &str, seed: u32) -> Result<Box<dyn Act + Send>, Refusal> {
+    let action = Action::Spend(amount(call, 0, 1_000_000_000)?);
+    Ok(Box::new(Turns { player: sender.player.clone(), request: id.to_string(), seed, action }))
+}
+
+const AUDIT: &str = "INSERT INTO activity_logs(id, player_id, activity_type, turns_spent, result, created_at) \
+    VALUES (gen_random_uuid()::text, $1::text, 'admin_action', 0, $2::jsonb, TIMESTAMP 'epoch' + $3::bigint * INTERVAL '1 ms')";
+
+impl Act for Turns {
+    fn players(&self) -> &[String] { std::slice::from_ref(&self.player) }
+    fn mode(&self) -> Mode { if matches!(self.action, Action::Read) { Mode::One } else { Mode::Write } }
+    fn seed(&self) -> u32 { self.seed }
+
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        match self.action {
+            Action::Read => onlineturns::state(tx, &self.player, &self.request),
+            Action::Spend(amount) => onlineturns::change(tx, &self.player, &self.request, amount, false),
+            Action::Grant(amount) => {
+                let result = onlineturns::change(tx, &self.player, &self.request, amount, true)?;
+                if result.status == 200 {
+                    let details = onlineworks::encode(&object! { "action": "grant_turns", "amount": amount });
+                    let now = tx.now;
+                    let saved = tx.ask(AUDIT, &[&self.player, &details, &now])?;
+                    if saved.rows_affected() != Some(1) { return Err(Fault::BadRow); }
+                }
+                Ok(result)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use api::Sender;
+    use json::Json;
+
+    #[test]
+    fn grants_are_positive_and_bounded() {
+        for n in [0, 1, 1_000_000, 1_000_001] {
+            let call = Call { sender: Sender::Admin, address: Json::Null, query: Json::Null, body: object! { "amount": n as u32 } };
+            assert!(amount(&call, 1, 1_000_000).is_ok() == (n == 1 || n == 1_000_000));
+        }
+    }
+}

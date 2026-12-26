@@ -1,0 +1,239 @@
+//! Admission follows the guard list before asking the route about its fields.
+
+use api::{Call, Refusal, Sender, refusal};
+use api::routes::{self, Guard, Limiter, Route};
+use json::{Json, object};
+use jwt::Claims;
+use onlineworks::{Act, Board, Done, Mode, Tx, Work};
+use onlinedoor::{Method, Request};
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+type Visits = Arc<Mutex<BTreeMap<String, u64>>>;
+
+pub struct Game {
+    pub board: Arc<Board>,
+    pub secret: Vec<u8>,
+    pub stopping: bool,
+    pub seed: fn(&str) -> Option<u32>,
+    pub trial: bool,
+    pub visits: Visits,
+    pub limits: BTreeMap<(&'static str, String), (u64, u32)>,
+}
+
+pub enum Dispatch {
+    Say(Done),
+    Do(Box<dyn Act + Send>),
+    Season(Season, Admission),
+}
+
+struct Visit { player: String, now: u64 }
+
+impl Act for Visit {
+    fn players(&self) -> &[String] { std::slice::from_ref(&self.player) }
+    fn mode(&self) -> Mode { Mode::Write }
+    fn seed(&self) -> u32 { 0 }
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let rows = tx.ask("UPDATE players SET last_active_at = TIMESTAMP 'epoch' + $2::bigint * INTERVAL '1 ms' \
+            WHERE id = $1::text", &[&self.player, &self.now])?;
+        Ok(Done { status: if rows.rows_affected() == Some(1) { 204 } else { 404 }, ..Done::default() })
+    }
+}
+
+fn forget(visits: &Visits, player: &str, now: u64) {
+    let mut map = visits.lock().unwrap();
+    if map.get(player) == Some(&now) { map.remove(player); }
+}
+
+pub struct Season(String);
+
+impl Act for Season {
+    fn players(&self) -> &[String] { &[] }
+    fn mode(&self) -> Mode { Mode::One }
+    fn seed(&self) -> u32 { 0 }
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let rows = tx.ask("SELECT status FROM seasons WHERE id = $1::text", &[&self.0])?;
+        let status = match rows.get(0).and_then(|row| row.get_text(0).ok().flatten()) {
+            Some("active") => 200,
+            Some(_) => 403,
+            None => 503,
+        };
+        Ok(Done { status, ..Done::default() })
+    }
+}
+
+pub struct Admission {
+    pub id: String,
+    route: &'static Route,
+    call: Call,
+    claims: Option<Claims>,
+    next: usize,
+    seed: u32,
+}
+
+fn decode(raw: &str) -> Option<String> {
+    let mut out = Vec::new();
+    let mut bytes = raw.bytes();
+    while let Some(b) = bytes.next() {
+        out.push(match b {
+            b'+' => b' ',
+            b'%' => {
+                let a = (bytes.next()? as char).to_digit(16)?;
+                let b = (bytes.next()? as char).to_digit(16)?;
+                ((a << 4) | b) as u8
+            }
+            _ => b,
+        });
+    }
+    String::from_utf8(out).ok()
+}
+
+fn query(raw: &str) -> Option<Json> {
+    let pairs = raw.split('&').filter(|pair| !pair.is_empty()).map(|pair| {
+        let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+        Some((decode(name)?, Json::Text(decode(value)?)))
+    });
+    Some(Json::Object(pairs.collect::<Option<Vec<_>>>()?))
+}
+
+fn method(method: Method) -> Option<routes::Method> {
+    match method {
+        Method::Get | Method::Head => Some(routes::Method::Get),
+        Method::Post => Some(routes::Method::Post),
+        Method::Patch => Some(routes::Method::Patch),
+        Method::Put => Some(routes::Method::Put),
+        Method::Delete => Some(routes::Method::Delete),
+        Method::Options => None,
+    }
+}
+
+fn missing(method: Method, path: &str) -> Dispatch {
+    let method = format!("{method:?}").to_ascii_uppercase();
+    let path = path.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+        .replace('"', "&quot;").replace('\'', "&#39;");
+    let body = format!("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n\
+        </head>\n<body>\n<pre>Cannot {method} {path}</pre>\n</body>\n</html>\n");
+    Dispatch::Say(Done { status: 404, body, headers: vec![("content-type".to_string(), "text/html; charset=utf-8".to_string())],
+        ..Done::default() })
+}
+
+pub fn internal() -> Refusal { refusal(500, "INTERNAL_ERROR", "Internal server error") }
+
+fn signed_in(sender: Sender) -> Result<(), Refusal> {
+    match sender {
+        Sender::Nobody => Err(refusal(401, "UNAUTHORIZED", "Missing or invalid authorization header")),
+        Sender::Unknown => Err(refusal(401, "INVALID_TOKEN", "Invalid or expired token")),
+        _ => Ok(()),
+    }
+}
+
+pub fn health(path: &str, stopping: bool, well: bool) -> Option<Dispatch> {
+    let (code, status) = match path {
+        "/health/live" => (200, "ok"),
+        "/health/ready" if stopping => (503, "shutting_down"),
+        "/health/ready" if !well => (503, "error"),
+        "/health" if !well => (200, "degraded"),
+        "/health" | "/health/ready" => (200, "ok"),
+        _ => return None,
+    };
+    Some(Dispatch::Say(Done::json(code, &object! { "status": status })))
+}
+
+impl Game {
+    fn touch(&self, player: &str, now: u64) {
+        let mut visits = self.visits.lock().unwrap();
+        if visits.get(player).is_some_and(|last| now.saturating_sub(*last) < 60_000) { return; }
+        if visits.len() >= 65_536 {
+            visits.retain(|_, last| now.saturating_sub(*last) < 60_000);
+            if visits.len() >= 65_536 { return; }
+        }
+        visits.insert(player.to_string(), now);
+        drop(visits);
+        let visit = Visit { player: player.to_string(), now };
+        let (map, key) = (self.visits.clone(), player.to_string());
+        if self.board.put(Box::new(visit), move |result| {
+            if !result.is_ok_and(|done| done.status == 204) { forget(&map, &key, now); }
+        }).is_err() { forget(&self.visits, player, now); }
+    }
+
+    // The original's per-route limits. Use a stable identity until the transport exposes the client address.
+    fn limited(&mut self, limit: &Limiter, claims: Option<&Claims>, now: u64) -> bool {
+        let key = (limit.name, claims.map_or_else(String::new, |c| c.player.clone()));
+        if self.limits.len() >= 65_536 {
+            self.limits.retain(|_, slot| slot.0 > now);
+            if self.limits.len() >= 65_536 && !self.limits.contains_key(&key) { return true; }
+        }
+        let slot = self.limits.entry(key).or_insert((0, 0));
+        if slot.0 <= now { *slot = (now.saturating_add(u64::from(limit.seconds).saturating_mul(1000)), 0); }
+        slot.1 = slot.1.saturating_add(1);
+        slot.1 > limit.most
+    }
+
+    pub fn route(&mut self, request: &Request, id: &str, now: u64) -> Result<Dispatch, Refusal> {
+        let body = if !request.json || request.body.is_empty() { object! {} } else {
+            match json::read(&request.body) {
+                Some(value @ (Json::Object(_) | Json::List(_))) => value,
+                _ => return Err(internal()),
+            }
+        };
+        let trial = self.trial && request.method == Method::Post && request.path == "/api/v1/turns/spend";
+        let matched = if trial { routes::find(routes::Method::Get, "/api/v1/turns") }
+            else { method(request.method).and_then(|m| routes::find(m, &request.path)) };
+        let Some((route, address)) = matched else { return Ok(missing(request.method, &request.path)) };
+        let well = self.board.connected() > 0 && self.board.beat().is_some_and(|beat| beat < Duration::from_secs(3));
+        if let Some(answer) = health(route.path, self.stopping, well) { return Ok(answer); }
+        let seed = (self.seed)(id).ok_or_else(internal)?;
+        let claims = request.token.as_ref().and_then(|raw| jwt::check(raw.as_bytes(), now / 1000, &self.secret));
+        let sender = match &claims {
+            Some(c) if c.role == "admin" => Sender::Admin,
+            Some(_) => Sender::Player,
+            None if request.token.is_some() => Sender::Unknown,
+            None => Sender::Nobody,
+        };
+        let query = query(&request.query).ok_or_else(internal)?;
+        let call = Call { sender, address, query, body };
+        if trial {
+            signed_in(sender)?;
+            return Ok(Dispatch::Do(onlinehero::spend(&call, claims.as_ref().ok_or_else(internal)?, id, seed)?));
+        }
+        self.advance(Admission { id: id.to_string(), route, call, claims, next: 0, seed }, now)
+    }
+
+    pub fn resume(&mut self, admission: Admission, status: u16, now: u64) -> Result<Dispatch, Refusal> {
+        match status {
+            200 => self.advance(admission, now),
+            403 => Err(refusal(403, "SEASON_ENDED", "This season has ended. Your character is frozen pending merge.")),
+            _ => Err(refusal(503, "SEASON_STATE_UNAVAILABLE", "Season state is temporarily unavailable. Please retry in a moment.")),
+        }
+    }
+
+    fn advance(&mut self, mut a: Admission, now: u64) -> Result<Dispatch, Refusal> {
+        while let Some(guard) = a.route.guards.get(a.next) {
+            a.next = a.next.saturating_add(1);
+            match guard {
+                Guard::SignedIn => {
+                    signed_in(a.call.sender)?;
+                    if let Some(c) = &a.claims { self.touch(&c.player, now); }
+                }
+                Guard::Admin if a.call.sender != Sender::Admin => return Err(refusal(403, "FORBIDDEN", "Admin access required")),
+                Guard::Season => {
+                    if let Some(id) = a.claims.as_ref().and_then(|c| c.season.clone()).filter(|id| !id.is_empty()) {
+                        return Ok(Dispatch::Season(Season(id), a));
+                    }
+                }
+                Guard::Limit(limit) if self.limited(limit, a.claims.as_ref(), now) => {
+                    return Ok(Dispatch::Say(Done::json(429, &object! { "error": limit.message, "code": "RATE_LIMITED" })));
+                }
+                _ => {}
+            }
+        }
+        routes::check(a.route, &a.call)?;
+        for part in [onlinehero::route] {
+            if let Some(action) = part(a.route, &a.call, a.claims.as_ref(), &a.id, a.seed)? {
+                return Ok(Dispatch::Do(action));
+            }
+        }
+        Err(refusal(404, "NOT_FOUND", "Not found"))
+    }
+}

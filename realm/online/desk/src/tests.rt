@@ -22,7 +22,9 @@ fn only_a_certain_end_is_an_end() {
     assert!(after(Step::Commit, Reply::Lost, 0) == Next::Ask);
     assert!(after(Step::Receipt, Reply::Lost, 9) == Next::Ask);
     assert!(after(Step::Receipt, Reply::Missing, 0) == Next::Again);
-    assert!(after(Step::Body, Reply::Lost, 2) == Next::Again);
-    assert!(after(Step::Body, Reply::Clash, 3) == Next::Busy);
+    assert!(after(Step::Body, Reply::Lost, 1) == Next::Again);
+    assert!(after(Step::Body, Reply::Clash, 2) == Next::Busy);
+    assert!(after(Step::Receipt, Reply::Missing, 2) == Next::Busy);
+    assert!(after(Step::Receipt, Reply::Slow, 2) == Next::Ask);
     assert!(after(Step::Commit, Reply::Clash, 0) == Next::Again);
 }

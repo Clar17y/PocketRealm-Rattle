@@ -1,0 +1,128 @@
+#![dialect(Rust)]
+
+//! Exercise actual workers without adding test-only actions to either HTTP server.
+use onlinebase::{Base, Limits, Source};
+use onlineworks::{Act, Clock, Done, Failure, Fault, Live, Locks, Mode, Root, Settings, Target, Tx, Work, start};
+use std::env;
+use std::sync::{Arc, mpsc};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::thread;
+use std::time::Duration;
+use storageclient::Address;
+
+const ALICE: &str = "49b2bb4e-beef-4000-8000-000000000001";
+const BOB: &str = "49b2bb4e-beef-4000-8000-000000000002";
+
+struct Example { name: String, players: Vec<String>, tries: AtomicU64 }
+
+impl Example {
+    fn new(name: &str, players: Vec<String>) -> Self {
+        Self { name: name.to_string(), players, tries: AtomicU64::new(0) }
+    }
+}
+
+impl Act for Example {
+    fn mode(&self) -> Mode { if self.name == "snapshot" { Mode::Snapshot } else { Mode::Write } }
+    fn players(&self) -> &[String] { &self.players }
+    fn seed(&self) -> u32 { 0 }
+    fn shared_keys(&self) -> Vec<String> { vec!["slot/example".to_string()] }
+    fn locks(&self, _: &mut Base, _: u64) -> Work<Locks> {
+        if self.name == "roster" {
+            return Ok(Locks { due: false, roots: vec![
+                Root::Wheel("wheel".to_string()), Root::Run("run".to_string()), Root::Boss("boss".to_string()),
+                Root::Season("trial".to_string()), Root::Slot(42), Root::Slot(42),
+            ] });
+        }
+        Ok(Locks { roots: vec![Root::Slot(42)], due: self.name == "timer" })
+    }
+
+    fn roster(&self, _: &mut Base, _: &[Root]) -> Work<Vec<String>> {
+        if self.name == "roster" { Ok(vec![ALICE.to_string(), ALICE.to_string()]) } else { Ok(vec![]) }
+    }
+
+    fn guilds(&self, _: &mut Base, ids: &[String]) -> Work<Vec<String>> {
+        if self.name != "roster" { return Ok(vec![]); }
+        assert_eq!(ids, &[ALICE.to_string(), BOB.to_string()]);
+        Ok(vec!["trial".to_string(), "trial".to_string()])
+    }
+
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let attempt = self.tries.fetch_add(1, Ordering::SeqCst);
+        let _ = tx.rng.unit();
+        let _ = tx.rng.unit();
+        println!("run {} {} {} {}", self.name, tx.now, tx.rng.x, tx.rng.count);
+        if self.name == "snapshot" {
+            let a = tx.ask("SHOW transaction_isolation", &[])?;
+            let b = tx.ask("SHOW transaction_read_only", &[])?;
+            assert_eq!(a.get(0).unwrap().get_text(0).unwrap(), Some("repeatable read"));
+            assert_eq!(b.get(0).unwrap().get_text(0).unwrap(), Some("on"));
+        } else {
+            if self.name == "roster" {
+                assert_eq!(tx.roots, vec![Root::Slot(42), Root::Season("trial".to_string()), Root::Boss("boss".to_string()),
+                    Root::Run("run".to_string()), Root::Wheel("wheel".to_string())]);
+                assert_eq!(tx.guilds, vec!["trial".to_string()]);
+                tx.ask("SELECT pg_advisory_xact_lock(88::bigint)", &[])?;
+            } else {
+                assert_eq!(tx.roots, vec![Root::Slot(42)]);
+            }
+            tx.ask("UPDATE rattle.example SET n = n + 1 WHERE id = 1", &[])?;
+            if self.name == "retry" && attempt == 0 || self.name == "exhaust" { return Err(Fault::Replan); }
+            if self.name == "bad" { return Err(Fault::BadRow); }
+        }
+        let live = ["first", "second"].iter().map(|event| Live {
+            to: Target::Room("trial".to_string()), event: event.to_string(), json: "null".to_string(),
+        }).collect();
+        let save_refusal = self.name == "saved";
+        let status = if save_refusal || self.name == "undo" { 409 } else { 200 };
+        Ok(Done { status, body: self.name.clone(), save_refusal, live, ..Done::default() })
+    }
+}
+
+fn report(result: Result<Done, Failure>) {
+    match result {
+        Err(reason) => println!("error {reason:?}"),
+        Ok(done) => {
+            let name = done.body.clone();
+            done.deliver(|answer| {
+                println!("answer {} {}", answer.status, answer.body);
+                if answer.body == "alice" { thread::sleep(Duration::from_millis(300)); }
+            }, |event| println!("live {} {}", name, event.event));
+        }
+    }
+}
+
+fn main() {
+    let name = env::args().nth(1).unwrap();
+    let address = Address::read(&env::var("DATABASE_URL").unwrap()).unwrap();
+    assert!(address.database == "pocketrealm_parity");
+    let source = Source::new(&address, Limits { kept: 0, ..Limits::default() }).unwrap();
+    let ticks = AtomicU64::new(10);
+    let clock: Arc<Clock> = Arc::new(move || ticks.fetch_add(1, Ordering::SeqCst));
+    let (board, workers) = start(&source, Settings { workers: 2, ..Settings::default() }, clock.clone());
+    if name == "timer" {
+        let (send, receive) = mpsc::channel();
+        let mut first = Some(send);
+        let timer = board.periodic(clock, move |board, _| {
+            if let Some(send) = first.take() {
+                board.put(Box::new(Example::new("timer", vec![])), move |result| {
+                    report(result);
+                    send.send(()).unwrap();
+                }).unwrap();
+            }
+        });
+        receive.recv_timeout(Duration::from_secs(20)).unwrap();
+        board.close();
+        timer.join().unwrap();
+    } else {
+        if name == "pair" {
+            for (player, id) in [("alice", ALICE), ("bob", BOB)] {
+                board.put(Box::new(Example::new(player, vec![id.to_string()])), report).unwrap();
+            }
+        } else {
+            let known = if name == "roster" { vec![BOB.to_string()] } else { vec![] };
+            board.put(Box::new(Example::new(&name, known)), report).unwrap();
+        }
+        board.close();
+    }
+    workers.join();
+}
