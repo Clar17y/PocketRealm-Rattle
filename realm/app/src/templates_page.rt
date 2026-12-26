@@ -232,7 +232,7 @@ fn slot_inputs(out: &mut String, g: &Game, slot: &Slot) {
         option(out, i as u32, slot.resource, label);
     }
     let _ = write!(out, r#"</select></label><label>Threshold (%)<input type="number" name="threshold" min="0" max="100" required value="{}"></label></div>
-<label>Effect name<input name="effect" value="{}" placeholder="Required for named effects"></label>"#,
+<label>Effect name<input name="effect" value="{}" maxlength="64" placeholder="Required for named effects"></label>"#,
         slot.threshold, escape_html(&slot.effect));
     actions(out, &entries, "then", "Then use", slot.then);
     out.push_str("</details>");

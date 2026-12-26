@@ -65,7 +65,7 @@ Back to the [overall report](README.md). Each case names the report that describ
 
 ## Where reports and records differ
 
-We compared the test counts, program sizes, build times and memory figures in the text of all 32<!--=releases--> release reports with each report's own `build.json` and the other JSON files beside it.
+We compared the test counts, program sizes, build times and memory figures in the text of all 33<!--=releases--> release reports with each report's own `build.json` and the other JSON files beside it.
 
 The [test](test_figures.py) now repeats the comparison of test counts and program sizes for every release, including new ones. The comparison of build times and memory was done once by hand.
 
@@ -84,5 +84,5 @@ The [test](test_figures.py) now repeats the comparison of test counts and progra
 Three further points for a reader of the older summaries:
 
 - The [root index](../README.md) called the report of the first release "Measurements and limitations". It measures that release only. The index now names it "The first playable release".
-- The records are not uniform. Six early releases count faults under other names, so the totals in the overall report cover 30<!--=releases_with_fault_counts--> of 32<!--=releases--> releases. Three releases record the full check under a different key.
+- The records are not uniform. Six early releases count faults under other names, so the totals in the overall report cover 32<!--=releases_with_fault_counts--> of 33<!--=releases--> releases. Three releases record the full check under a different key.
 - For two releases the recorded full check is a repeat of one part. The table in [Appendix A](AREAS.md) shows the first complete run.

@@ -1,6 +1,7 @@
 //! The item identifiers in storage can disappear on sale or destruction.
 //! Battles keep working templates and exact rolls from their departure.
 use crate::state::{Game, Outcome, BAD_SAVE};
+use crate::guild_log::Boon;
 use crate::{forge_store, gear, rack};
 use crate::event_log::{self, Marks};
 use core::num::MaybeNan;
@@ -127,6 +128,12 @@ fn changed(
 }
 
 pub fn fight(b: &crate::hunt::Log) -> Outcome<wilds::Fight> {
+    // A guild's part of the damage counts inside each strike. Only the fight
+    // with a template knows that step. Without slots it is the plain fight.
+    if b.boon.fights() {
+        return Ok(tactics::hunt_changed(&b.stats, b.hp, b.stamina, b.mana, b.level, b.mask, &b.worn, b.form,
+            b.marks.creature(b.mob)?, b.prefix, b.enemy, b.seed, &[], &talents::EMPTY, &[0;14], b.boon.might())?.fight);
+    }
     if b.marks.any() || !event_log::ordinary(b.mob, b.enemy) {
         return Ok(changed(&b.stats, b.marks.creature(b.mob)?, b.prefix, 0, b.hp, FloatCast::cast(b.stamina),
             FloatCast::cast(b.mana), b.level, b.enemy, b.seed, b.mask, &b.worn, b.form)?.0);
@@ -147,8 +154,13 @@ pub fn fight(b: &crate::hunt::Log) -> Outcome<wilds::Fight> {
 
 pub fn ambush(
     stats: &attributes::Stats, marks: Marks, mob: u32, prefix: u32, elite: u32, hp: u32,
-    stamina: F, mana: F, level: u32, seed: u32, mask: u32, worn: &Worn, form: styles::Form,
+    stamina: F, mana: F, level: u32, seed: u32, mask: u32, worn: &Worn, form: styles::Form, boon: &Boon,
 ) -> Outcome<(wilds::Fight, F, F)> {
+    if boon.fights() {
+        let (b, stamina, mana) = tactics::ambush_changed(stats, hp, stamina, mana, level, mask, worn, form,
+            marks.creature(mob)?, prefix, elite, seed, &[], &talents::EMPTY, &[0;14], boon.might())?;
+        return Ok((b.fight, stamina, mana));
+    }
     if marks.any() {
         return changed(stats, marks.creature(mob)?, prefix, elite, hp, stamina, mana, level, 0, seed, mask, worn, form);
     }
@@ -168,9 +180,11 @@ pub fn ambush(
 pub fn battle(
     stats: &attributes::Stats, hp: u32, stamina: u32, mana: u32,
     level: u32, seed: u32, party: &[dens::Slot], mask: u32, worn: &Worn, form: styles::Form, marks: Marks,
+    boon: &Boon,
 ) -> Outcome<chamber::Battle> {
-    if marks.any() {
-        let p = styles::rewarded(stats, hp, level, mask, worn, form, true)?;
+    if marks.any() || boon.fights() {
+        let mut p = styles::rewarded(stats, hp, level, mask, worn, form, true)?;
+        boon.arm(&mut p);
         return arena::rewarded_under(marks.all(), p, stamina, mana, styles::levels(level,form), seed, party);
     }
     if legacy(worn, form) && attributes::valid(stats) {
@@ -388,20 +402,21 @@ mod tests {
                 assert_eq!((p.skill, p.attack, p.defence), (0, attack, defence + (mask == 8) as u32));
                 let direct = b.fight().unwrap();
                 let (surprise, _, _) = ambush(&b.stats, event_log::CALM, 1, 0, 0, hp, F::new(100.0), F::new(50.0),
-                    30, 0, mask, &b.worn, b.form).unwrap();
+                    30, 0, mask, &b.worn, b.form, &Boon::NONE).unwrap();
                 assert_eq!(direct, surprise);
-                let room = battle(&b.stats, hp, 100, 50, 30, 0, &party, mask, &b.worn, b.form, event_log::CALM).unwrap();
+                let room = battle(&b.stats, hp, 100, 50, 30, 0, &party, mask, &b.worn, b.form, event_log::CALM,
+                    &Boon::NONE).unwrap();
                 assert_eq!(room, arena::rewarded(p, 100, 50, styles::levels(30, b.form), 0, &party).unwrap());
                 let active = record.replay(&b).unwrap();
                 let (trip, _, _) = tactics::ambush(&b.stats, hp, F::new(100.0), F::new(50.0), 30,
-                    mask, &b.worn, b.form, 1, 0, 0, 0, &record.slots, &record.book, &record.stock).unwrap();
+                    mask, &b.worn, b.form, 1, 0, 0, 0, &record.slots, &record.book, &record.stock, tactics::alone()).unwrap();
                 assert_eq!(active, trip);
                 // An event about something else leaves it all as it was.
                 let quiet = Marks::new(&[(3, 0)]).unwrap();
                 let mut same = b.clone();
                 same.marks = quiet;
                 assert_eq!((same.fight().unwrap(), record.replay(&same).unwrap()), (direct, active));
-                assert_eq!(battle(&b.stats, hp, 100, 50, 30, 0, &party, mask, &b.worn, b.form, quiet).unwrap(), room);
+                assert_eq!(battle(&b.stats, hp, 100, 50, 30, 0, &party, mask, &b.worn, b.form, quiet, &Boon::NONE).unwrap(), room);
             }
         }
     }
@@ -410,6 +425,10 @@ mod tests {
     fn old_gear_meets_a_changed_enemy_by_the_same_rules() {
         let quiet = Marks::new(&[(3, 0)]).unwrap();
         let strong = Marks::new(&[(6, 0), (8, 0)]).unwrap();
+        let (mut idle, mut stronger) = (Boon::NONE, 0);
+        idle.bonus[crate::guild_log::DAMAGE as usize].members = 1;
+        let mut keen = idle;
+        keen.bonus[crate::guild_log::DAMAGE as usize].path = 15;
         for form in [styles::PLAIN, styles::Form { ranged:20, magic:40, ..styles::PLAIN }] {
             for (mob, mask, enemy, seed) in [(0, 0, 0, 1), (7, 15, 20, 2), (11, 7, 0, 3), (40, 0, 9, 4)] {
                 let mut b = hunt::Hunt::new(NOW).last;
@@ -422,14 +441,28 @@ mod tests {
                 // It can return after the events with more health than any without them.
                 (other.marks, other.enemy) = (event_log::CALM, frontier::TOUGHEST);
                 assert!(other.fight().unwrap().log[0].enemy > 448);
-                let meet = |marks| ambush(&b.stats, marks, mob, 0, 1, 100, F::new(90.5), F::new(40.0), 30, seed, mask, &EMPTY, form).unwrap();
-                let usual = meet(event_log::CALM);
-                assert!(meet(quiet) == usual);
-                assert!(meet(strong).0.maximum > usual.0.maximum);
+                let meet = |marks, boon: &Boon| ambush(&b.stats, marks, mob, 0, 1, 100, F::new(90.5), F::new(40.0), 30, seed,
+                    mask, &EMPTY, form, boon).unwrap();
+                let usual = meet(event_log::CALM, &Boon::NONE);
+                assert!(meet(quiet, &Boon::NONE) == usual);
+                assert!(meet(strong, &Boon::NONE).0.maximum > usual.0.maximum);
                 let party = [dens::Slot { mob, prefix:0, role:1, room:1 }];
-                let room = |marks| battle(&b.stats, 100, 90, 40, 30, seed, &party, mask, &EMPTY, form, marks).unwrap();
-                assert_eq!(room(quiet), room(event_log::CALM));
+                let room = |marks, boon: &Boon| battle(&b.stats, 100, 90, 40, 30, seed, &party, mask, &EMPTY, form, marks, boon).unwrap();
+                assert_eq!(room(quiet, &Boon::NONE), room(event_log::CALM, &Boon::NONE));
+                // A guild's fights run elsewhere. Without an extra they end the same, also under events.
+                for marks in [event_log::CALM, quiet, strong] {
+                    (other.marks, other.enemy, other.boon) = (marks, enemy, Boon::NONE);
+                    let alone = other.fight().unwrap();
+                    other.boon = idle;
+                    assert_eq!(other.fight().unwrap(), alone);
+                    assert!(meet(marks, &idle) == meet(marks, &Boon::NONE));
+                    assert_eq!(room(marks, &idle), room(marks, &Boon::NONE));
+                    other.boon = keen;
+                    stronger += (other.fight().unwrap() != alone && meet(marks, &keen) != meet(marks, &idle)
+                        && room(marks, &keen) != room(marks, &idle)) as u32;
+                }
             }
         }
+        assert!(stronger > 12, "{stronger}");
     }
 }

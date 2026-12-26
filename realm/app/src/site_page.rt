@@ -250,7 +250,7 @@ pub fn report(out: &mut String, g: &Game, r: &Report) -> Outcome<()> {
                 else { "<p>No XP this attempt. Defeated foes stay down. Survivors return at full HP. Retrying charges the turn cost again.</p>" });
         }
     }
-    if f.consumed != [0; 14] {
+    if f.consumed != [0; 14] && !end.short {
         out.push_str("<h3>Potions consumed</h3>");
         potion_list(out, &f.consumed);
     }

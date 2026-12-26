@@ -3,6 +3,7 @@
 //! site. This record replaces that state and keeps one fight in progress and
 //! the last finished room, both as inputs that are played again on load.
 use crate::event_log::Marks;
+use crate::guild_log::Boon;
 use crate::playbook::{self, field as word};
 use crate::state::{BAD_SAVE, Game, Outcome, number};
 use crate::{attire, rack, world_store};
@@ -65,8 +66,10 @@ pub struct Entry {
     pub stock: [u32; 14],
     /// Position in the site and occupant, in combat order.
     pub foes: Vec<(u32, dens::Slot)>,
-    /// The world events at the start, which last for the whole fight.
+    /// The world events and the guild's bonuses at the start, which last for
+    /// the whole fight. PR33 holds the bonuses.
     pub marks: Marks,
+    pub boon: Boon,
     pub by_hand: bool,
     /// The template of an automatic room, or every step used by hand.
     pub slots: Vec<Slot>,
@@ -169,7 +172,8 @@ impl Entry {
     }
 
     pub fn fight(&self) -> Outcome<Fight> {
-        let hero = siteplay::hero(&self.stats, self.hp, self.level, self.mask, &self.worn, self.form)?;
+        let mut hero = siteplay::hero(&self.stats, self.hp, self.level, self.mask, &self.worn, self.form)?;
+        self.boon.arm(&mut hero.stats);
         let party: Vec<dens::Slot> = self.foes.iter().map(|f| f.1).collect();
         let mut f = siteplay::open(hero, self.marks.all(), &party, self.stamina, self.mana, &self.stock, self.seed, self.by_hand)?;
         if !self.by_hand { siteplay::resolve(&mut f, &self.slots)?; }
@@ -179,7 +183,8 @@ impl Entry {
         Ok(f)
     }
 
-    /// Experience for the enemies in `fresh`, before the efficiency window.
+    /// Experience for the enemies in `fresh`, before the efficiency window and
+    /// the guild's bonus.
     pub fn shares(&self, f: &Fight, fresh: u32) -> Outcome<[u32; 3]> {
         if f.outcome == 2 { return Ok([0; 3]); }
         let rewards: Vec<u32> = f.foes.iter().map(|m| m.xp).collect();
@@ -247,7 +252,7 @@ impl Entry {
             rounds.push(row);
         }
         Ok(Entry { at, id, zone, family, room, total, stats, worn, form, mask, level, hp, stamina, mana, seed,
-            stock, foes, marks, by_hand, slots, rounds })
+            stock, foes, marks, boon:Boon::NONE, by_hand, slots, rounds })
     }
 
     // The character only grows, so nothing it brought can exceed what it has.
@@ -306,6 +311,16 @@ impl Log {
     /// Whether world events touched a room that is kept here.
     pub fn eventful(&self) -> bool {
         self.open.iter().map(|o| &o.room).chain(self.last.iter().map(|r| &r.room)).any(|room| room.marks.any())
+    }
+
+    /// What the guild gave these two rooms, the open one first.
+    pub fn boons(&self) -> [Boon; 2] {
+        [self.open.as_ref().map(|o| &o.room), self.last.as_ref().map(|r| &r.room)].map(|room| room.map_or(Boon::NONE, |r| r.boon))
+    }
+
+    pub fn arm(&mut self, [open, last]: [Boon; 2]) {
+        if let Some(o) = &mut self.open { o.room.boon = open; }
+        if let Some(r) = &mut self.last { r.room.boon = last; }
     }
 
     pub fn latest(&self) -> u64 {
@@ -436,7 +451,7 @@ fn finished(g: &mut Game, log: &Log, r: &Report) -> Outcome<()> {
         || e.evasion < room.stats.evasion || e.evasion > g.stats.evasion
         || (e.fresh == 0 && (e.bonus, e.elites, e.minis) != (0, 0, 0))
         || e.bonus < (won && !room.by_hand) as u32 || e.bonus > room.room - (won && room.by_hand) as u32
-        || e.paid.iter().zip(shares).any(|(&paid, most)| paid > most)
+        || e.paid.iter().zip(shares).any(|(&paid, most)| room.boon.award(paid, most).is_none())
         || e.gold > 2_147_483_647 { return Err(BAD_SAVE); }
     let taught = recipe_bit(r.chest(&f).map_err(|_| BAD_SAVE)?.map_or(0, |c| c.recipe));
     if e.known & taught != 0 || log.recipes & taught != taught || log.recipes & !(e.known | taught) != 0

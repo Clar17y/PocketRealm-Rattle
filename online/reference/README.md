@@ -1,0 +1,322 @@
+# PocketRealm online reference
+
+The lab runs the compiled [PocketRealm API at 49b2bb4e](https://github.com/Clar17y/PocketRealm/tree/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31).
+It records HTTP replies, Socket.IO messages and changes across 87 PostgreSQL tables.
+Replay sends the saved requests to a test server and reports differences.
+
+In one full replay, the original matched the recordings exactly on 2,648
+of 2,684 steps across 55 suites. The [replay report](verification/README.md)
+explains the 36 differing steps and why the count varies. See the [route matrix](COVERAGE.md) for outcomes and the
+[contract](CONTRACT.md) for scenario checks. The [speed tests](measurements/README.md)
+use a separate workload and random stream.
+
+## Run from the Rattle repository root
+
+Use Python 3.12+, Git, and local Linux containers in Docker. The lab expects local images
+`node:24-alpine`, `postgres:16-alpine`, `redis:7-alpine` and `swift:6.2-noble`. The last image
+provides Clang to compile the clock shim without installing a compiler. Leave `DOCKER_HOST`
+unset. Supply a local Git repository containing the original commit, in any checkout state.
+The default is `game`. Pull any missing images before building.
+
+```sh
+docker pull node:24-alpine
+docker pull postgres:16-alpine
+docker pull redis:7-alpine
+docker pull swift:6.2-noble
+python -B -m online.reference.lab --game /path/to/PocketRealm build
+python -B -m online.reference.lab --game /path/to/PocketRealm replay journey
+python -B -m online.reference.lab --game /path/to/PocketRealm test
+python -B -m online.reference.lab --game /path/to/PocketRealm replay
+```
+
+The build reads the exact Git object. It leaves the checkout alone and ignores local
+environment files. It checks registry hosts and integrity fields in the original lockfile,
+runs `npm ci --ignore-scripts` and then `build:api` with the pinned Prisma generator.
+All installation happens inside the build.
+
+Local runs use a new network namespace with only loopback. PostgreSQL 16, Redis 7,
+the original API and the client share it. No host mounts or published ports are used.
+The data directories are tmpfs. The launcher removes its labeled containers and volumes
+when the command exits. Docker retains the build image for repeated runs.
+The original API has only fixture credentials. Email cannot leave the namespace.
+The [schema loader](../postgres/README.md) reads the original migrations and checks the resulting tables.
+The original seed supplies game data and Arena bots.
+
+### Test the lab
+
+Run the offline checks from the repository root with Node 24 and Python 3.12+.
+
+```sh
+node --test online/reference/test_offline.mjs
+python -B -m unittest online.reference.test_lab online.test_sandbox online.postgres.test_schema
+```
+
+The `journey` suite registers a player, signs in and uses the issued token and socket.
+The player visits town, returns, explores and fights a Field Mouse. Refusals cover
+duplicate registration, a wrong password, an unseen zone, exploration in town and
+an invalid mob.
+
+Before the journey, the `test` command submits a duplicate account email
+through replay setup. It checks that the diagnostic includes `accounts`,
+`P2010`, `23505` and the uncompared step count.
+
+The command then injects two faults during the journey. It changes the name in
+the HTTP reply and adds one HP directly in PostgreSQL after combat. The test passes
+only if replay reports exactly those two differences.
+
+| Fault | Reported location |
+| --- | --- |
+| Changed player name | `/profile/responses/0/json/player/username` |
+| HP increased from 68 to 69 | `/fight/rows/7/after/current_hp` in `players` |
+
+The command also checks late writes and events, fixture identities, headers, socket
+reconnections and refusals, token signatures and password hashes. It verifies that
+reset restores the roulette sequence after a transaction advances it and rolls back.
+
+## Compare another server
+
+### Run a native program in the private lab
+
+```sh
+python -B -m online.reference.lab --game /path/to/PocketRealm replay journey --server ./server
+python -B -m online.reference.lab --game /path/to/PocketRealm --output candidate bench 10 --server ./server
+```
+
+Supply a dynamically linked Linux x86-64 executable and a local runtime image (`--server-image`, default
+`swift:6.2-noble`). The launcher copies the program and clock shim into a separate
+container. It runs as UID and GID 65534 on the private loopback network. It receives
+`DATABASE_URL`, `REDIS_URL`, `PORT=4000`, `TZ=UTC`, the test `JWT_SECRET` and the
+clock preload. Repeat `--server-env NAME=VALUE` or `--server-arg=VALUE` as needed.
+For the fixed clock to work, the program must read wall time through
+`gettimeofday` or `clock_gettime(CLOCK_REALTIME)` in the dynamic runtime.
+Static binaries bypass the preload. It leaves `time()` and `CLOCK_REALTIME_COARSE` alone.
+The program must answer `GET /health/live` on port 4000 within 30 seconds.
+One process serves the selected suites or trials. The lab resets the database and
+Redis before each, so keep any in-process state in mind. The program must implement
+the random stream below. Use a separate output directory for candidate timings.
+
+Run `degraded` and `draining` separately from the ordinary suites. A single healthy
+process cannot match all three conditions. Use `--server-env` with the program's own
+settings to simulate a database outage or shutdown while keeping the live probe available.
+
+### Use an external deployment
+
+Use a **disposable, isolated test deployment**. Install the same schema in
+`pocketrealm_parity` and dedicate an empty Redis 7 database to the run.
+Leave all tables empty or keep exactly the backpack recipes and item templates
+from the migrations. Keep other clients and scheduled tasks out.
+
+The runner **writes and resets fixtures** between suites, including the roulette
+spin sequence. Give its test role data and sequence privileges. Use the
+[clock, random stream and session settings](#clock-and-randomness-contract) below.
+The client container must be able to reach all three URLs.
+
+```sh
+python -B -m online.reference.lab --network parity replay journey \
+  --url http://candidate:4000 \
+  --database postgresql://postgres@db:5432/pocketrealm_parity \
+  --redis redis://cache:6379/0
+```
+
+Omit `journey` for the full corpus or list several suite names. Set `--network` before
+the command. Docker's default bridge can reach the internet. Use `host.docker.internal` for a host listener.
+The client image contains its dependencies, so an external replay does not need `--game`.
+Before loading fixtures, the runner creates a random account and player and signs in
+through the target. It checks the returned player, restores the initial rows and spin
+sequence and clears the supplied Redis database, even on a failed login. The probe
+uses `198.51.100.254` for the server's in-memory IP limit. Keep that address separate
+from test traffic and honor `X-Forwarded-For`.
+
+The public fixture password is `Sample-Only-4567`, including for the admin.
+An external run leaves the last fixture and its changes, including accounts, sessions,
+game rows, sequence values and Redis keys. A failed suite can leave partial changes.
+Discard both stores and restart the process after use. The `closed` suite
+needs Redis for a specific betting boundary, a held resolution lock and a malformed loot session.
+The `interruptions` suite also uses Redis to exercise an unreadable combat session.
+The `degraded` and `draining` suites expect the target to be in those states.
+The runner cannot put a candidate into shutdown or disconnect its database.
+An external target that cannot sign in cannot pass the database check.
+
+### Read replay results
+
+Every difference is a JSON line on stdout, with the suite, path, expected and actual values.
+A path starts with the case name. The remaining components use JSON Pointer escaping.
+Row differences include the table and primary key. A simultaneous step gives its batch size.
+For later steps, `previousBatch` identifies the last multi-request group. The `bankWriters`
+and `interleave` fields identify additional database clients on the step itself.
+Replay continues after a differing answer, failed connection or mismatched row.
+A failed setup, server startup, recording load or observation stops that suite.
+The diagnostic names the suite, step (or opening), phase and number of steps
+still uncompared. This includes the current step until comparison finishes.
+If the recording cannot be read, the count is `unknown`. A failure to count
+steps preserves the original setup or startup error. A rejected row setup
+lists the tables in the submitted changes and the available database codes and
+detail. For example, Prisma can report `P2010` and PostgreSQL `23505` with
+only the duplicate key columns and values. Other suites still run. A fixture or
+observer failure takes precedence over differences and returns exit 2.
+Diagnostics and summaries go to stderr.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | All selected observations matched within the [observation limits](#observation-limits). |
+| 1 | Replay completed with differences. |
+| 2 | An error occurred or a suite did not finish. |
+
+Check both the reply and the writes when a request fails. The original sometimes returns a 500
+after committing changes. [Findings](FINDINGS.md) describes these cases and scheduling effects.
+
+## Inspect or regenerate
+
+```sh
+python -B -m online.reference.report --show journey/fight
+python -B -m online.reference.report --route 'POST /api/v1/friends/mail'
+python -B -m online.reference.report --check
+python -B -m online.reference.lab --game /path/to/PocketRealm record journey
+python -B -m online.reference.lab --game /path/to/PocketRealm record --fresh
+python -B -m online.reference.report --write
+```
+
+For the source checklist and its gaps, follow the [refusal audit](REFUSALS.md#source-checklist).
+
+Each `recordings/<suite>.json.gz` is gzip-compressed JSON. A suite starts with per-recipient
+`opening` events. No row changes while the first sockets connect: a recording stops
+if one does, and a replay reports it as `/opening/late`. Each step has a name,
+optional fixture changes (`setup`, `cacheSetup`), an ordered request list,
+replies in the same order, live event arrays keyed by recipient,
+and all inserted, updated or deleted rows with `before` and `after` values. Null denotes
+absence on that side. A group of simultaneous requests has one combined database delta.
+There is no unique attribution of a shared final row to one racing caller.
+A non-JSON wire response, including a multi-line support export, is retained as text.
+HTTP replies include CORS, Vary, content type and disposition, cache control,
+retry and rate limits, cookies, redirects and request IDs when present.
+The [header list](session.mjs) also retains the security headers set by Helmet,
+including their values, and detects an exposed `X-Powered-By`.
+`recordings/environment.json` gives image IDs and PostgreSQL, Redis and Node versions
+for the latest recording run.
+The actor in `who` selects the Bearer token. `bind` reuses a session returned by the server.
+
+The case modules run **only during recording**. Replay uses the saved requests and
+prerequisite rows. `world.json.gz` contains the seeded database.
+`players.json.gz` contains the four registered fixture accounts, their setup and actor IDs.
+Each character and all 15 skills start at level 20 with 40,000 XP.
+The admin is `d`. The aligned account and player IDs in `spar`, the closed season in `guards`
+and the bare player in `unseeded` are described in [fixtures.mjs](fixtures.mjs).
+`migrated.json.gz` is the unseeded migration fingerprint. A full `record --fresh` reruns
+the original seed and regenerates all recordings together. Keep all files from the same generation.
+Use plain `record` to reuse existing fixture IDs and re-record all cases. Put `--output DIR`
+before `record` to keep another run separate.
+
+To split a refresh across several labs, run `record world players` once. This regenerates
+the two starting snapshots together and runs no cases. Give every lab the same pair.
+Record all ordinary suites first, then make their recordings available before recording
+`versions` and `versions-missing`, which read earlier steps. With `--output`, copy back
+only the files requested from each lab. Other files in the output may be older copies.
+Run the coverage check and replay after assembling the complete set.
+
+If a suite fails, the launcher returns exit 2 and names the failed suites.
+If the run fails before its first suite, it copies nothing.
+A partial `record --fresh` **copies nothing** to the default directory.
+With `--output DIR` or without `--fresh`, the launcher copies completed suites
+and the route and environment files if any suite finished. A fresh run with
+explicit output also copies the new starting snapshots. Use an empty output
+directory because files for failed suites stay untouched. Retry failed suites
+with the same starting pair before publishing. Both bank suites reject a
+source that failed earlier in the same run.
+
+### Concurrent state changes
+
+Most overlapping batches issue all requests together. A request with `delayMs` starts
+that many real milliseconds later. The `rechecks` suite also holds one database row lock
+to create a repeatable precondition change between two reads. When the challenge blocks
+on its turn bank the other transaction changes the defender's rating. When expedition
+resolution blocks on the expedition row the other transaction advances its round.
+The lock is released on commit or error, with a maximum 2.5-second wait for contention.
+
+`versions` reuses 26 existing pre-request states. It replenishes the acting player's
+turns where necessary. With `bankWriters`, four database sessions keep committing
+increments of `turn_banks.regen_progress` modulo 100 until the request is answered.
+The observer has a ten-connection pool so the four writers, lock holder and
+activity query can run together. The request starts once all four writers run.
+Each stops after a full hundred, so the field ends where it began.
+The original refuses after three failed conditional updates.
+An update can still succeed if the value cycles back between the read and the write.
+If that happens, the recorder restores the starting rows and tries again.
+The Arena challenge can also get past the debit and return 500 `INTERNAL_ERROR`
+when the original tries to update `pvpWins`. That reply is saved and retried too.
+The recorder allows up to 12 attempts per operation. Each attempt
+keeps its own request ID, response and changes. Replay plays the saved attempts
+once each, regardless of which ones succeed. See the [recording results](REFUSALS.md#competing-writes).
+The `versions-missing` suite removes the same account's turn bank instead. Only
+generation reads the source cases. Each resulting recording contains its full setup and
+requests. Replay rebuilds each independent probe's starting rows from these deltas.
+It reports any unexpected writes before resetting them, so a successful guild creation
+cannot block the next probe with a duplicate name.
+
+Other targeted races retry the **whole suite**, up to 12 attempts total.
+These include a missed bank conflict in `rooms` or `spar`, a missed interleaving
+or abandonment in `rechecks`, an early treasury check in the delayed `guild` batch,
+and missing paired outcomes in `baglimits`, `craftlimits` or `recovery`.
+For those pairs the recorder requires one 200 and one specified 409, except
+for `recovery/resolve-twice`, which requires one 200 and one 500. That suite
+then stops without a retry unless the bank fell by exactly 50 turns.
+Each attempt restores the starting rows, flushes Redis and restarts the original.
+Only the successful attempt is saved. Retry notices go to stderr. Ordinary
+assertions and setup failures stop the suite immediately. Replay never retries.
+
+## Clock and randomness contract
+
+* Set the game clock to **2026-06-17 12:00:00 UTC**, Unix milliseconds **1781697600000**.
+  Use UTC for JS, SQL and stored timestamps. [clock.c](clock.c) intercepts realtime clock
+  reads in Node (including Prisma), PostgreSQL backends and Redis. The postmaster and
+  monotonic interval clocks keep running. The launcher checks PostgreSQL `now()`, Redis
+  `TIME` and Node `Date.now()`. Real sleeps, network timeouts and the benchmark use elapsed time.
+* Each HTTP request starts its own stream of random numbers. Parse the last eight hex
+  characters of `x-request-id` as an unsigned 32-bit state. For each draw, multiply the state
+  by 1664525, add 1013904223 and keep the low 32 bits. Return the new state divided by
+  4294967296. The [Rattle rules](../../realm/wilds/src/lib.rt) use the same generator, so a
+  request can be compared draw for draw. The seed outside HTTP is hex `49b2bb4e`. For a state
+  of 0, the first five states are 1013904223, 1196435762, 3519870697, 2868466484 and 1649599747.
+  [determinism.cjs](determinism.cjs) uses async-local request state.
+  The original's activity worker mode is `off` so inline travel and exploration inherit
+  that stream. It uses the original inline services.
+* The synthetic HS256 key is `reference-fixture-only-do-not-use-outside-lab`.
+  [session.mjs](session.mjs) specifies the actor claims, token lifetime, request headers and
+  connection handshake. Seed template UUIDs come from a sequence during seeding only.
+  Database-generated UUIDs, CUIDs, session tokens, email validators and password salts
+  remain opaque at runtime. [compare.mjs](compare.mjs) binds new identities one-to-one
+  and reuses the bindings in later URLs, bodies, rows and messages. It verifies JWT claims
+  and signatures, the linked refresh-token hash, and the submitted password against bcrypt.
+  Email and reset link hashes are checked for format and identity because no inbox is attached.
+* HTTP and live observations use the original `createApp`, Socket.IO authentication and
+  handlers, Redis adapter, season cache and realtime bridge. The functional entry point omits
+  unrelated recurring jobs. `degraded` directs only the API to an unavailable loopback database,
+  leaving the observer connected. `draining` calls the original shutdown marker.
+  Measurements start the original compiled `index.js` with its normal startup work.
+
+## Observation limits
+
+The database reader uses a single PostgreSQL snapshot for all public game tables and
+compares complete rows by primary key, including composite keys. It reuses unchanged
+table snapshots only while the complete tuple-location and transaction-ID lists agree.
+It takes two quiet samples after a response and waits longer for sign-in, disconnection,
+presence and asynchronous mail. Replay checks again before each setup and after the last
+step, allowing another 100 ms. Extra rows and messages appear under the preceding step's
+`late` path. Recording stops on drift before it can become fixture data.
+The first snapshot follows the server's start. Rows that a server writes while
+starting belong to the baseline and show only if a later step touches them.
+Timers beyond the final check, outgoing mail, Redis contents and key lifetimes are
+outside the comparison. The sign-in probe checks the database. It cannot establish
+whether the candidate uses the supplied Redis instance.
+Replay compares parsed JSON values, so number spellings such as `1` and `1.0` agree.
+Only selected headers are compared. For `ETag` the comparison distinguishes weak,
+strong and absent tags and ignores the opaque value.
+Replay preserves array order, including SQL ties, and event order within each socket.
+It ignores order across sockets. Writes that cancel out within a step leave no row delta.
+
+An observed result applies to the recorded input and state. The [refusal audit](REFUSALS.md)
+explains which other failures may be possible.
+
+## Clean up
+
+Remove the locally built `pocketrealm-reference:49b2bb4e` image when it is no longer
+in use. Keep the shared base images and unrelated build data.

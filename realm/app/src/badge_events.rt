@@ -17,16 +17,18 @@ const GATHERS: usize = 9;
 const UNIQUE: usize = 10;
 const BESTIARY: usize = 11;
 const TURNS: usize = 12;
-const DEATHS: usize = 13;
-const RECIPES: usize = 14;
-const BOSSES: usize = 17;
+pub const DEATHS: usize = 13;
+pub const RECIPES: usize = 14;
+pub const BOSSES: usize = 17;
 const ARENA_WINS: usize = 18;
 const ARENA_STREAK: usize = 19;
+/// Guild level, finished contracts, turns given and member count.
+pub const GUILD: [usize; 4] = [21, 20, 23, 22];
 const GOLD: usize = 24;
 const BETS: usize = 25;
 const WAGERED: usize = 26;
 const EXCHANGED: usize = 27;
-const FAMILY: usize = 36;
+pub const FAMILY: usize = 36;
 pub const STORED: [usize; 7] = [CRAFTS, RARES, EPICS, UPGRADES, GATHERS, TURNS, DEATHS];
 
 const FOREST_MOBS: usize = 11;
@@ -148,6 +150,7 @@ pub fn project(g: &Game, c: &Counters) -> badges::Values {
     v[CHARACTER] = field::level(g.field.character_xp) as u64;
     v[SKILL] = study::levels(g).iter().copied().max().unwrap_or(1) as u64;
     v[RECIPES] = ruins::learned(g).count_ones() as u64;
+    for (key, best) in GUILD.into_iter().zip(g.guild.peaks) { v[key] = best; }
     v[BOSSES] = g.bosses.wins[0] as u64 + g.bosses.wins[1] as u64;
     v[ARENA_WINS] = g.pvp.wins as u64;
     v[ARENA_STREAK] = g.pvp.streak as u64;
@@ -171,6 +174,12 @@ pub fn project(g: &Game, c: &Counters) -> badges::Values {
         if let Some(mob) = roster::mob(id as u32) { v[FAMILY + mob.family as usize] += kills; }
     }
     v
+}
+
+/// The guild goals that this action has to check.
+pub fn guild(before: &Game, after: &Game) -> u64 {
+    let rows = before.guild.peaks.iter().zip(&after.guild.peaks);
+    GUILD.into_iter().zip(rows).filter(|(_, (old, new))| old < new).fold(0, |mask, (key, _)| mask | bit(key))
 }
 
 /// The checks after an exchange, a bet or the payment of a round.
@@ -275,7 +284,9 @@ fn trip(c: &mut Counters, before: &Game, after: &Game, travel: bool) -> Outcome<
     // The breadcrumb return exits zoneRoutesService before tracking.
     if travel && r.offered == 0 { return Ok(0); }
     if r.spent == 0 || r.at != after.hero.turn_at { return Err("INVALID_STATE"); }
-    add(c, TURNS, r.spent)?;
+    // A route that ends well counts with its tax, a broken one without it.
+    let safe = !matches!(r.events.last(), Some(world::Event::Combat(_, _, _, _, result, _, _)) if *result != 1);
+    add(c, TURNS, if travel && safe { r.paid() } else { r.spent })?;
     let mut mask = if travel { bit(TURNS) } else { exploration(before, after, r.from) };
     for event in &r.events {
         if let world::Event::Combat(_, mob, prefix, _, result, _, _) = *event {
@@ -289,10 +300,10 @@ fn trip(c: &mut Counters, before: &Game, after: &Game, travel: bool) -> Outcome<
 }
 
 // Gathering leaves the events as they were when it was paid.
-fn gather(c: &mut Counters, after: &Game, resource: u32, actions: u32, spent: u32) -> Outcome<u64> {
+fn gather(c: &mut Counters, after: &Game, resource: u32, actions: u32, spent: u32, tax: u32) -> Outcome<u64> {
     let r = roster::resource(resource).ok_or("INVALID_STATE")?;
     let price = after.events.here(r.zone)?.price(r.item);
-    if !(1..=MAX_GATHER).contains(&actions) || actions as u64 * price as u64 != spent as u64 {
+    if !(1..=MAX_GATHER).contains(&actions) || guildworks::raised(actions * price, tax) != spent {
         return Err("INVALID_STATE");
     }
     add(c, GATHERS, actions)?;
@@ -302,7 +313,9 @@ fn gather(c: &mut Counters, after: &Game, resource: u32, actions: u32, spent: u3
 
 fn craft(c: &mut Counters, before: &Game, after: &Game, id: u32, qty: u32, spent: u32) -> Outcome<u64> {
     let recipe = artisan::recipe(id).ok_or("INVALID_STATE")?;
-    if qty == 0 || spent as u64 > camp::CHAMPION_CAP || recipe.turns.checked_mul(qty) != Some(spent) {
+    let tax = before.guild.tax();
+    if qty == 0 || spent as u64 > camp::CHAMPION_CAP
+        || recipe.turns.checked_mul(qty).map(|cost| guildworks::raised(cost, tax)) != Some(spent) {
         return Err("INVALID_STATE");
     }
     add(c, TURNS, spent)?;
@@ -369,8 +382,8 @@ pub fn record(c: &mut Counters, before: &Game, after: &Game, receipt: &Receipt) 
             after.ruins.as_ref().ok_or("INVALID_STATE")?;
             0
         }
-        Receipt::Gather(id, change) => gather(&mut next, after, *id, change.actions, change.spent)?,
-        Receipt::WorldHarvest(id, change, _, _) => gather(&mut next, after, *id, change.actions, change.spent)?,
+        Receipt::Gather(id, change) => gather(&mut next, after, *id, change.actions, change.spent, before.guild.tax())?,
+        Receipt::WorldHarvest(id, change, _, _) => gather(&mut next, after, *id, change.actions, change.spent, before.guild.tax())?,
         Receipt::Workshop(Action::Craft(id, qty), change) =>
             craft(&mut next, before, after, *id, *qty, change.spent)?,
         Receipt::Produced(id, qty, spent, ..) => craft(&mut next, before, after, *id, *qty, *spent)?,

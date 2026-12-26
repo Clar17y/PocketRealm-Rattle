@@ -1,0 +1,1338 @@
+//! The guild screen of a private group, with the original's tabs and words.
+//! Everybody without a guild sees the list of guilds instead.
+use crate::api::iso;
+use crate::circle::Circle;
+use crate::guild_log::{Present, units};
+use crate::page::{self, amount, escape_html, gear_form};
+use crate::reader::{Form, decoded};
+use crate::state::{Game, Outcome, Receipt, as_u32, number};
+use crate::{production, raid_hall};
+use guildhall::{Act, Facts, Guild, Hall, PENDING, Seat, UPGRADE, words};
+use guilds::{CLOSED, LEADER, MEMBER, OFFICER, OPEN, REQUEST};
+use std::fmt::Write;
+use std::rc::Rc;
+
+const SIZE: usize = 50;
+const TIERS: [u32; 3] = [1, 10, 25];
+const GATES: [u32; 3] = [10, 25, 40];
+/// The War Room, which the treasury can help to build.
+const WAR_ROOM: u32 = 1;
+/// By the number of the effect.
+const LABELS: [&str; 7] = ["Skill XP", "Gathering Yield", "Crafting Crit", "Combat Damage", "Defense",
+    "Travel Cost Reduction", "Repair Cost Reduction"];
+/// The order in which the original lists the effects of a project or path.
+const ORDER: [u32; 7] = [2, 0, 5, 1, 6, 3, 4];
+
+/// Everything outside the character that a page needs.
+pub struct View<'a> {
+    pub group: &'a Circle,
+    /// Character levels, P01 first.
+    pub levels: &'a [u32],
+    pub actor: u32,
+    /// Of the guild file. Forms about guild property carry it.
+    pub revision: u32,
+    pub now: u64,
+}
+
+/// A submitted form about a guild.
+pub struct Order {
+    /// Of the campaign for a paid act, otherwise of the guild file.
+    pub revision: u32,
+    pub act: Act,
+    /// The material that pieces for a project are taken from, or zero.
+    pub item: u32,
+    /// Where the result is shown.
+    pub page: &'static str,
+}
+
+/// Code, HTTP status and what a player reads.
+const REASONS: [(&str, u16, &str); 54] = [
+    ("INVALID_GUILD_NAME", 400, "Guild name must be 3-32 characters."),
+    ("INVALID_TAG", 400, "Guild tag must be 2-4 characters."),
+    ("INVALID_DESCRIPTION", 400, "Description too long (max 200)."),
+    ("GUILD_FOUNDER_LEVEL", 400, "Character level 20 required to create a guild."),
+    ("GUILD_MEMBER_LEVEL", 400, "Character level 10 required to join a guild."),
+    ("ALREADY_IN_GUILD", 400, "You are already in a guild."),
+    ("GUILD_NAME_TAKEN", 400, "Guild name or tag already taken."),
+    ("GUILD_NOT_FOUND", 404, "Guild not found."),
+    ("RECRUITMENT_CLOSED", 400, "Guild is not open for recruitment."),
+    ("LEVEL_TOO_LOW", 400, "Your character has not reached the level that this guild asks for."),
+    ("GUILD_FULL", 400, "Guild is full."),
+    ("NOT_INVITE_ONLY", 400, "Guild does not accept join requests."),
+    ("REQUEST_ALREADY_SENT", 400, "Join request already pending."),
+    ("NOT_IN_GUILD", 400, "You are not in a guild."),
+    ("NOT_LEADER", 403, "Only the leader can do this."),
+    ("INSUFFICIENT_GUILD_ROLE", 403, "Only officers and leaders can replace a contract."),
+    ("INSUFFICIENT_ROLE", 403, "Only officers and leaders can do this."),
+    ("REQUEST_NOT_FOUND", 404, "Request not found or already processed."),
+    ("APPLICANT_IN_GUILD", 400, "Player is already in a guild. The request is closed."),
+    ("LEADER_CANNOT_LEAVE", 400, "Leader must transfer leadership before leaving."),
+    ("SELF_KICK", 400, "You cannot kick yourself."),
+    ("TARGET_NOT_IN_GUILD", 404, "Target is not in your guild."),
+    ("CANNOT_KICK_LEADER", 403, "You cannot kick the leader."),
+    ("OFFICER_CANNOT_KICK", 403, "Officers cannot kick other officers."),
+    ("ALREADY_OFFICER", 400, "Can only promote members to officer."),
+    ("NOT_OFFICER", 400, "Can only demote officers to member."),
+    ("WRONG_GUILD", 403, "This is not your guild."),
+    ("INVALID_TAX_RATE", 400, "Tax rate must be 0-20%."),
+    ("INVALID_UPGRADE", 400, "Unknown upgrade type."),
+    ("INVALID_UPGRADE_TIER", 400, "Invalid upgrade tier."),
+    ("NOT_IN_THIS_GUILD", 403, "Not in this guild."),
+    ("GUILD_LEVEL_TOO_LOW", 400, "Your guild has not reached the level that this tier needs."),
+    ("INSUFFICIENT_TREASURY", 400, "Insufficient treasury funds."),
+    ("UPGRADE_ALREADY_ACTIVE", 400, "An upgrade of this type is already active."),
+    ("INVALID_PROJECT", 400, "Unknown project."),
+    ("PROJECT_ALREADY_ACTIVE", 400, "Guild already has an active project."),
+    ("PROJECT_ALREADY_COMPLETED", 400, "This project has already been completed."),
+    ("PREREQUISITES_NOT_MET", 400, "Prerequisites not met."),
+    ("PROJECT_NOT_ACTIVE", 404, "Project not found or not active."),
+    ("INVALID_TURN_SOURCE", 400, "Guild turn bank can only fund the War Room."),
+    ("TURN_GOAL_COMPLETE", 400, "Project turn goal already met."),
+    ("INSUFFICIENT_GUILD_TURNS", 400, "Insufficient guild turn bank turns."),
+    ("TURN_CAP_EXCEEDED", 400, "Exceeds per-project turn contribution cap (50,000)."),
+    ("MATERIAL_CAP_EXCEEDED", 400, "Exceeds per-project material contribution cap (200 per category)."),
+    ("INVALID_MATERIAL", 400, "This material is not needed for this project."),
+    ("CATEGORY_COMPLETE", 400, "The project already has all the materials of this kind."),
+    ("INVALID_AMOUNT", 400, "Amount must be a positive whole number."),
+    ("INVALID_SPECIALIZATION", 400, "Invalid specialization path."),
+    ("SPECIALIZATION_LOCKED", 400, "Guild must be level 10 to select a specialization."),
+    ("SPECIALIZATION_EXISTS", 400, "Guild already has a specialization. Use respec to change."),
+    ("NO_SPECIALIZATION", 400, "Guild has no specialization to respec from."),
+    ("SAME_SPECIALIZATION", 400, "Cannot respec to the same specialization."),
+    ("INVALID_CONTRACT", 400, "This contract is finished or was replaced."),
+    ("CONTRACTS_ALREADY_DRAWN", 409, "This week’s contracts are already on the board."),
+];
+
+/// The code for the number of a rule.
+pub fn refusal(code: u32, act: &Act) -> &'static str {
+    match code {
+        1 => "INVALID_GUILD_NAME",
+        2 => "INVALID_TAG",
+        3 => "INVALID_DESCRIPTION",
+        4 => if matches!(act, Act::Found { .. }) { "GUILD_FOUNDER_LEVEL" } else { "GUILD_MEMBER_LEVEL" },
+        5 => "ALREADY_IN_GUILD",
+        6 => "GUILD_NAME_TAKEN",
+        7 => "INSUFFICIENT_TURNS",
+        8 => "GUILD_NOT_FOUND",
+        9 => "RECRUITMENT_CLOSED",
+        10 => "LEVEL_TOO_LOW",
+        11 => "GUILD_FULL",
+        12 => "NOT_INVITE_ONLY",
+        13 => "REQUEST_ALREADY_SENT",
+        14 => "NOT_IN_GUILD",
+        15 => "NOT_LEADER",
+        16 => "INSUFFICIENT_ROLE",
+        71 => "INSUFFICIENT_GUILD_ROLE",
+        17 => "REQUEST_NOT_FOUND",
+        18 => "APPLICANT_IN_GUILD",
+        19 => "LEADER_CANNOT_LEAVE",
+        20 => "SELF_KICK",
+        21 => "TARGET_NOT_IN_GUILD",
+        22 => "CANNOT_KICK_LEADER",
+        23 => "OFFICER_CANNOT_KICK",
+        24 => "ALREADY_OFFICER",
+        25 => "NOT_OFFICER",
+        26 => "WRONG_GUILD",
+        27 => "INVALID_TAX_RATE",
+        31 => "INVALID_UPGRADE",
+        32 => "INVALID_UPGRADE_TIER",
+        33 => "NOT_IN_THIS_GUILD",
+        34 => "GUILD_LEVEL_TOO_LOW",
+        35 | 66 => "INSUFFICIENT_TREASURY",
+        36 => "UPGRADE_ALREADY_ACTIVE",
+        41 => "INVALID_PROJECT",
+        42 => "PROJECT_ALREADY_ACTIVE",
+        43 => "PROJECT_ALREADY_COMPLETED",
+        44 => "PREREQUISITES_NOT_MET",
+        45 => "PROJECT_NOT_ACTIVE",
+        46 => "INVALID_TURN_SOURCE",
+        47 => "TURN_GOAL_COMPLETE",
+        48 => "INSUFFICIENT_GUILD_TURNS",
+        49 => if matches!(act, Act::Goods { .. }) { "MATERIAL_CAP_EXCEEDED" } else { "TURN_CAP_EXCEEDED" },
+        50 => "INVALID_MATERIAL",
+        51 => "CATEGORY_COMPLETE",
+        52 => "INVALID_AMOUNT",
+        61 => "INVALID_SPECIALIZATION",
+        62 => "SPECIALIZATION_LOCKED",
+        63 => "SPECIALIZATION_EXISTS",
+        64 => "NO_SPECIALIZATION",
+        65 => "SAME_SPECIALIZATION",
+        72 => "INVALID_CONTRACT",
+        81 => "CONTRACTS_ALREADY_DRAWN",
+        _ => "INVALID_STATE",
+    }
+}
+
+fn reason(code: &str) -> Option<&'static (&'static str, u16, &'static str)> { REASONS.iter().find(|r| r.0 == code) }
+
+pub fn status(code: &str) -> Option<u16> { reason(code).map(|r| r.1) }
+
+pub fn text(code: &str) -> Option<&'static str> { reason(code).map(|r| r.2) }
+
+// ---------------------------------------------------------------- forms
+
+// A line break becomes a space, as a page shows it anyway.
+fn typed(raw: &str, least: u32, most: u32, refused: &'static str) -> Outcome<String> {
+    let input = decoded(raw)?.replace("\r\n", "\n");
+    if !(least..=most).contains(&units(&input)) { return Err(refused); }
+    Ok(input.replace(['\n', '\r', '\t'], " ").chars().filter(|c| !c.is_control()).collect())
+}
+
+// The limit counts before the ends are cut, as in the original.
+fn written(raw: &str, least: u32, most: u32, refused: &'static str) -> Outcome<String> {
+    let line = typed(raw, least, most, refused)?;
+    Ok(line.trim_matches(|c: char| c == '\u{feff}' || c.is_whitespace()).to_string())
+}
+
+fn positive(form: &mut Form, key: &str) -> Outcome<u32> {
+    match number(form.value(key)?) {
+        Some(n) if n != 0 => as_u32(n).map_err(|_| "INVALID_AMOUNT"),
+        _ => Err("INVALID_AMOUNT"),
+    }
+}
+
+/// The act that a form asks for. The rules decide about it later.
+pub fn submitted(g: &Game, actor: u32, path: &str, body: &str) -> Outcome<Order> {
+    let action = path.strip_prefix("/play/guild-").ok_or("NOT_FOUND")?;
+    let mut form = Form::new(body);
+    let revision = form.word("rev=")?;
+    let mut item = 0;
+    let hall = &g.guild.tie.as_ref().ok_or("INVALID_STATE")?.present.hall;
+    let own = hall.seat(actor).guild;
+    if matches!(action, "turns" | "materials") {
+        let guild = form.word("guild=")?;
+        if own == 0 { return Err("NOT_IN_GUILD"); }
+        if guild != own { return Err("STALE_FORM"); }
+    }
+    let (act, page) = match action {
+        "create" => {
+            // Each field is right as sent and after trimming before the next one is read.
+            let name = written(form.value("name=")?, 3, 32, "INVALID_GUILD_NAME")?;
+            if units(&name) < 3 { return Err("INVALID_GUILD_NAME"); }
+            let tag = written(form.value("tag=")?, 2, 4, "INVALID_TAG")?.to_uppercase();
+            if !(2..=4).contains(&units(&tag)) { return Err("INVALID_TAG"); }
+            let text = written(form.value("text=")?, 0, 200, "INVALID_DESCRIPTION")?;
+            (Act::Found { name, tag, text }, "/guild")
+        }
+        "join" => (Act::Join { guild:form.word("guild=")? }, "/guild"),
+        "request" => (Act::Ask { guild:form.word("guild=")? }, "/guild"),
+        "accept" => (Act::Answer { player:form.word("target=")?, accept:true }, "/guild/settings"),
+        "reject" => (Act::Answer { player:form.word("target=")?, accept:false }, "/guild/settings"),
+        "leave" => {
+            if form.word("guild=")? != own { return Err("STALE_FORM"); }
+            (Act::Leave, "/guild")
+        }
+        "kick" => (Act::Remove { player:form.word("target=")? }, "/guild/members"),
+        "promote" => (Act::Promote { player:form.word("target=")? }, "/guild/members"),
+        "demote" => (Act::Demote { player:form.word("target=")? }, "/guild/members"),
+        "transfer" => (Act::Hand { player:form.word("target=")? }, "/guild/members"),
+        "settings" => {
+            let (guild, mode, tax, minimum) = (form.word("guild=")?, form.word("mode=")?, form.word("tax=")?, form.word("minimum=")?);
+            if mode > CLOSED || minimum > 100 { return Err("INVALID_FORM"); }
+            let text = written(form.value("text=")?, 0, 200, "INVALID_DESCRIPTION")?;
+            (Act::Settle { guild, mode, minimum, tax, text }, "/guild/settings")
+        }
+        "disband" => (Act::Close { guild:form.word("guild=")? }, "/guild"),
+        "upgrade" => (Act::Buy { kind:form.word("kind=")?, tier:form.word("tier=")? }, "/guild/upgrades"),
+        "contracts" => {
+            if form.word("guild=")? != own { return Err("STALE_FORM"); }
+            (Act::Draw, "/guild/contracts")
+        }
+        "reroll" => {
+            let guild = form.word("guild=")?;
+            let week = number(form.value("week=")?).ok_or("INVALID_FORM")?;
+            let place = form.word("contract=")?;
+            let offer = guildworks::Offer { kind:form.word("kind=")?, target:form.word("target=")?,
+                xp:form.word("xp=")?, treasury:form.word("treasury=")?, renown:form.word("renown=")? };
+            // An absent offer must still pass through the shop and role checks.
+            let same = hall.own(actor).filter(|g| g.id == guild && g.week == week)
+                .and_then(|g| g.contracts.get(place as usize)).is_some_and(|c| c.offer == offer);
+            let contract = if same { place } else { u32::MAX };
+            (Act::Reroll { contract }, "/guild/contracts")
+        }
+        "start" => (Act::Start { project:form.word("project=")? }, "/guild/projects"),
+        "turns" => {
+            let project = form.word("project=")?;
+            (Act::Turns { project, amount:positive(&mut form, "amount=")? }, "/guild/projects")
+        }
+        "bank" => {
+            let project = form.word("project=")?;
+            (Act::Endow { project, amount:positive(&mut form, "amount=")? }, "/guild/projects")
+        }
+        "materials" => {
+            let project = form.word("project=")?;
+            item = form.word("item=")?;
+            let material = artisan::part(item).and_then(|p| words::category(p.name)).unwrap_or(7);
+            (Act::Goods { project, material, amount:positive(&mut form, "amount=")? }, "/guild/projects")
+        }
+        "choose" => (Act::Choose { path:form.word("path=")? }, "/guild/specialization"),
+        "respec" => (Act::Change { path:form.word("path=")? }, "/guild/specialization"),
+        _ => return Err("NOT_FOUND"),
+    };
+    form.end()?;
+    Ok(Order { revision, act, item, page })
+}
+
+/// What the rules ask about this character for an act on guild property.
+pub fn facts(g: &Game, act: &Act, now: u64) -> Outcome<Facts> {
+    let mut me = crate::guild_log::facts(g, now)?;
+    if let Act::Settle { text, .. } = act { me.units[2] = units(text); }
+    Ok(me)
+}
+
+// -------------------------------------------------------------- notices
+
+/// The result of a paid act.
+pub fn notice(g: &Game, actor: u32, receipt: &Receipt) -> Outcome<String> {
+    let Receipt::Guild(act, paid) = receipt else { return Err("INVALID_STATE") };
+    let paid = amount(*paid as u64);
+    Ok(match act {
+        Act::Found { .. } => format!("Guild created · Spent {} turns", paid),
+        Act::Turns { .. } => format!("Contributed {} turns", paid),
+        Act::Goods { material, .. } => format!("Contributed {} {}", paid, words::material(*material)),
+        Act::Reroll { .. } => {
+            let hall = &g.guild.tie.as_ref().ok_or("INVALID_STATE")?.present.hall;
+            let new = hall.own(actor).and_then(|own| own.contracts.last()).ok_or("INVALID_STATE")?;
+            format!("New contract: {} · Spent {} tokens", words::contract(new.offer.kind), paid)
+        }
+        _ => return Err("INVALID_STATE"),
+    })
+}
+
+/// The result of a decision about guild property.
+pub fn done(group: &Circle, act: &Act) -> Outcome<String> {
+    let name = |player: u32| group.name(player);
+    Ok(match act {
+        Act::Join { .. } => "Joined the guild".to_string(),
+        Act::Ask { .. } => "Request Sent".to_string(),
+        Act::Answer { player, accept } => format!("{} {}", name(*player)?, if *accept { "accepted" } else { "rejected" }),
+        Act::Leave => "You left the guild".to_string(),
+        Act::Remove { player } => format!("{} was kicked", name(*player)?),
+        Act::Promote { player } => format!("{} promoted to officer", name(*player)?),
+        Act::Demote { player } => format!("{} demoted to member", name(*player)?),
+        Act::Hand { player } => format!("Leadership transferred to {}", name(*player)?),
+        Act::Settle { .. } => "Settings saved".to_string(),
+        Act::Close { .. } => "Guild disbanded".to_string(),
+        Act::Buy { kind, tier } => format!("{} (Tier {}) activated for 2h", words::upgrade(*kind), tier),
+        Act::Draw => "This week’s contracts are on the board".to_string(),
+        Act::Start { project } => format!("{} project started", words::project(*project)),
+        Act::Endow { .. } => "The guild bank contributed to the project".to_string(),
+        Act::Choose { path } => format!("{} specialization selected", words::path(*path)),
+        Act::Change { path } => format!("Specialization changed to {}", words::path(*path)),
+        _ => return Err("INVALID_STATE"),
+    })
+}
+
+// ---------------------------------------------------------------- pages
+
+#[derive(Clone, Copy, PartialEq)]
+enum Tab { Overview, Members, Upgrades, Contracts, Projects, Specialization, Log(usize), Settings, Find(usize) }
+
+pub fn private_read(path: &str) -> bool {
+    matches!(route(path), Ok(Tab::Log(_) | Tab::Upgrades | Tab::Contracts | Tab::Projects | Tab::Specialization))
+}
+
+fn route(path: &str) -> Outcome<Tab> {
+    let page = |text: &str| match number(text) {
+        Some(n) if (1..=20).contains(&n) => Ok(n as usize),
+        _ => Err("NOT_FOUND"),
+    };
+    Ok(match path {
+        "/guild" => Tab::Overview,
+        "/guild/members" => Tab::Members,
+        "/guild/upgrades" => Tab::Upgrades,
+        "/guild/contracts" => Tab::Contracts,
+        "/guild/projects" => Tab::Projects,
+        "/guild/specialization" => Tab::Specialization,
+        "/guild/log" => Tab::Log(1),
+        "/guild/settings" => Tab::Settings,
+        _ => match path.strip_prefix("/guild/log/") {
+            Some(n) => Tab::Log(page(n)?),
+            None => Tab::Find(page(path.strip_prefix("/guild/find/").ok_or("NOT_FOUND")?)?),
+        },
+    })
+}
+
+fn left(ms: u64) -> String {
+    let (hours, minutes) = (ms / 3_600_000, ms % 3_600_000 / 60_000);
+    match (hours, minutes) {
+        (0, m) => format!("{}m", m),
+        (h, 0) => format!("{}h", h),
+        (h, m) => format!("{}h {}m", h, m),
+    }
+}
+
+fn meter(out: &mut String, label: &str, value: u64, most: u64) {
+    let _ = write!(out, r#"<div class="row"><span>{}</span><span>{} / {}</span></div>
+<progress aria-label="{}" value="{}" max="{}"></progress>"#,
+        escape_html(label), amount(value), amount(most), escape_html(label), value.min(most), most.max(1));
+}
+
+// Percentages of one project or tier.
+fn perks(out: &mut String, percent: &dyn Fn(u32) -> u32) {
+    let list: Vec<String> = ORDER.iter().filter(|&&effect| percent(effect) != 0)
+        .map(|&effect| format!("+{}% {}", percent(effect), LABELS[effect as usize])).collect();
+    let _ = write!(out, "<p><b>{}</b></p>", list.join(" · "));
+}
+
+fn capital(word: &str) -> String {
+    let mut letters = word.chars();
+    letters.next().map_or(String::new(), |c| c.to_uppercase().collect::<String>() + letters.as_str())
+}
+
+fn role(role: u32) -> &'static str { match role { LEADER => "Leader", OFFICER => "Officer", _ => "Member" } }
+
+fn field(name: &str, value: impl std::fmt::Display) -> String { format!(r#"<input type="hidden" name="{}" value="{}">"#, name, value) }
+
+fn open(out: &mut String, action: &str, revision: u32) {
+    let _ = write!(out, r#"<form method="post" action="/play/guild-{}">{}"#, action, field("rev", revision));
+}
+
+// A choice that the original asks about once more.
+fn confirm(out: &mut String, summary: &str, question: &str, revision: u32, action: &str, key: &str, value: u32, label: &str) {
+    let _ = write!(out, r#"<details class="abandon"><summary>{}</summary><p>{}</p>"#, escape_html(summary), escape_html(question));
+    gear_form(out, revision, &format!("/play/guild-{}", action), key, value, label);
+    out.push_str("</details>");
+}
+
+struct Screen<'a> {
+    v: &'a View<'a>,
+    g: &'a Game,
+    hall: &'a Hall,
+    seat: Seat,
+    level: u32,
+}
+
+pub fn render(v: &View, g: &Game, path: &str, notice: Option<&str>) -> Outcome<String> {
+    screen(v, g, route(path)?, "", notice)
+}
+
+/// The path of the only form that changes nothing.
+pub const SEARCH: &str = "/play/guild-search";
+
+/// The guilds with this text somewhere in their name or tag.
+pub fn search(v: &View, g: &Game, body: &str) -> Outcome<String> {
+    let mut form = Form::new(body);
+    let query = typed(form.value("query=")?, 0, 64, "INVALID_FORM")?;
+    let page = form.word("page=")?;
+    form.end()?;
+    if page == 0 { return Err("NOT_FOUND"); }
+    screen(v, g, Tab::Find(page as usize), &query, None)
+}
+
+fn screen(v: &View, g: &Game, tab: Tab, query: &str, notice: Option<&str>) -> Outcome<String> {
+    let present: &Rc<Present> = &g.guild.tie.as_ref().ok_or("INVALID_STATE")?.present;
+    let hall = &present.hall;
+    let s = Screen { v, g, hall, seat:hall.seat(v.actor), level:field::level(g.field.character_xp) };
+    let mut out = page::start("Guild", "/guild");
+    if let Some(text) = notice {
+        let _ = write!(out, r#"<p class="notice" role="status">{}</p>"#, escape_html(text));
+    }
+    out.push_str(r#"<div class="guild-page">"#);
+    match hall.own(v.actor) {
+        Some(own) => s.member(&mut out, own, tab)?,
+        None => match tab {
+            Tab::Overview => s.finder(&mut out, query, 1)?,
+            Tab::Find(page) => s.finder(&mut out, query, page)?,
+            _ => return Err("NOT_IN_GUILD"),
+        },
+    }
+    out.push_str("</div>");
+    page::finish(&mut out);
+    Ok(out)
+}
+
+/// The guild hall with the title of the page, which is already safe to show.
+fn banner(out: &mut String, title: &str) {
+    let _ = write!(out, r#"<div class="scene guild"><div><small>Gavrik Stoneshoulder · The Guild Hall</small><h1>{}</h1></div></div>"#, title);
+}
+
+impl Screen<'_> {
+    fn name(&self, player: u32) -> Outcome<String> { Ok(escape_html(self.v.group.name(player)?)) }
+
+    // ------------------------------------------------ without a guild
+
+    fn finder(&self, out: &mut String, query: &str, page: usize) -> Outcome<()> {
+        banner(out, "Guild");
+        out.push_str(r#"<section class="panel content"><p>You are not in a guild. Join an existing guild or create your own.</p>
+<details><summary>How guilds work</summary>
+<p>Guilds are player-run groups. Join one to access shared upgrades, weekly contracts, and collaborative projects.</p>
+<p><b>Roles:</b> Leaders manage settings and promotions. Officers can accept join requests and kick members. Members contribute to projects and contracts.</p>
+<p><b>Tax:</b> A percentage of the turns you spend goes to the guild treasury, funding upgrades and projects.</p>
+<p><b>Tip:</b> Check the Contracts tab for weekly bounties that reward the whole guild when completed.</p></details>"#);
+        if self.level < 20 {
+            let _ = write!(out, "<h2>Create Guild</h2><p>Requires level 20 (you are level {})</p>", self.level);
+        } else if self.g.version < u32::MAX {
+            out.push_str("<details><summary>Create Guild</summary>");
+            open(out, "create", self.g.version);
+            let _ = write!(out, r#"
+<label>Name (3-32 chars)<input type="text" name="name" required minlength="3" maxlength="32" autocomplete="off"></label>
+<label>Tag (2-4 chars)<input type="text" name="tag" required minlength="2" maxlength="4" autocomplete="off" autocapitalize="characters"></label>
+<label>Description (optional)<textarea name="text" maxlength="200" rows="2" autocomplete="off"></textarea></label>
+<p>Cost: {} turns</p><button>Create Guild</button></form></details>"#, amount(guilds::PRICE as u64));
+        }
+        // It changes nothing and carries no revision, so it names the player itself.
+        let form = format!(r#"<form method="post" action="{}"><input type="hidden" name="player" value="{}">"#,
+            SEARCH, self.v.group.name(self.v.actor)?);
+        let _ = write!(out, r#"</section><section class="panel content"><h2>Find Guilds</h2>
+{}<label>Search by name or tag<input type="search" name="query" maxlength="64" value="{}" autocomplete="off"></label>
+<input type="hidden" name="page" value="1"><button>Search</button></form>"#, form, escape_html(query));
+        let wanted = query.to_lowercase();
+        let mut list: Vec<&Guild> = self.hall.guilds.iter()
+            .filter(|g| g.name.to_lowercase().contains(&wanted) || g.tag.to_lowercase().contains(&wanted)).collect();
+        list.sort_by_key(|g| (std::cmp::Reverse(g.level), g.id));
+        let pages = list.len().div_ceil(SIZE).max(1);
+        if page > pages { return Err("NOT_FOUND"); }
+        if list.is_empty() { out.push_str("<p>No guilds found.</p>"); }
+        else if self.level < 10 { out.push_str("<p>You must reach level 10 to join or request to join a guild.</p>"); }
+        for g in list.into_iter().skip((page - 1) * SIZE).take(SIZE) { self.offer(out, g); }
+        if query.is_empty() { page::pager(out, "/guild/find", page as u32, pages as u32); }
+        else {
+            for (other, label) in [(page - 1, "Prev"), (page + 1, "Next")] {
+                if !(1..=pages).contains(&other) { continue; }
+                let _ = write!(out, r#"{}<input type="hidden" name="query" value="{}">
+<input type="hidden" name="page" value="{}"><button>{}</button></form>"#, form, escape_html(query), other, label);
+            }
+        }
+        out.push_str("</section>");
+        Ok(())
+    }
+
+    fn offer(&self, out: &mut String, g: &Guild) {
+        let _ = write!(out, r#"<div class="friend-row"><h3>[{}] {} <span>Level {}</span></h3><p>{}/{} members"#,
+            escape_html(&g.tag), escape_html(&g.name), g.level, self.hall.members(g.id), guilds::room(g.level));
+        if g.tax > 0 { let _ = write!(out, " · {}% tax", g.tax); }
+        if g.minimum > 0 { let _ = write!(out, " · Min Level {}", g.minimum); }
+        out.push_str("</p>");
+        if !g.text.is_empty() { let _ = write!(out, "<p>{}</p>", escape_html(&g.text)); }
+        let old_enough = self.level >= if g.minimum == 0 { 10 } else { g.minimum };
+        let asked = self.hall.requests.iter().any(|r| (r.guild, r.player, r.state) == (g.id, self.v.actor, PENDING));
+        match g.mode {
+            OPEN if old_enough => gear_form(out, self.v.revision, "/play/guild-join", "guild", g.id, "Join"),
+            REQUEST if asked => out.push_str("<p>Request Sent</p>"),
+            REQUEST if old_enough => gear_form(out, self.v.revision, "/play/guild-request", "guild", g.id, "Request"),
+            CLOSED => out.push_str("<p>Closed</p>"),
+            _ => {}
+        }
+        out.push_str("</div>");
+    }
+
+    // ------------------------------------------------- with a guild
+
+    fn member(&self, out: &mut String, own: &Guild, tab: Tab) -> Outcome<()> {
+        let staff = self.seat.role != MEMBER;
+        banner(out, &format!("[{}] {}", escape_html(&own.tag), escape_html(&own.name)));
+        out.push_str(r#"<section class="panel content"><nav class="row tools" aria-label="Guild">"#);
+        for (path, label, current) in [
+            ("/guild", "Overview", tab == Tab::Overview), ("/guild/members", "Members", tab == Tab::Members),
+            ("/guild/upgrades", "Upgrades", tab == Tab::Upgrades), ("/guild/contracts", "Contracts", tab == Tab::Contracts),
+            ("/guild/projects", "Projects", tab == Tab::Projects),
+            ("/expeditions", "Expeditions", false), ("/expeditions/shop", "Expedition Shop", false),
+            ("/guild/specialization", "Specialization", tab == Tab::Specialization),
+            ("/guild/log", "Log", matches!(tab, Tab::Log(_))), ("/guild/settings", "Settings", tab == Tab::Settings),
+        ] {
+            if label == "Settings" && !staff { continue; }
+            let _ = write!(out, r#"<a href="{}"{}>{}</a>"#, path, if current { r#" aria-current="page""# } else { "" }, label);
+        }
+        out.push_str("</nav></section>");
+        match tab {
+            Tab::Overview => self.overview(out, own),
+            Tab::Members => self.members(out, own)?,
+            Tab::Upgrades => self.upgrades(out, own, staff),
+            Tab::Contracts => self.contracts(out, own, staff),
+            Tab::Projects => self.projects(out, own, staff)?,
+            Tab::Specialization => self.specialization(out, own),
+            Tab::Log(page) => self.log(out, own, page)?,
+            Tab::Settings if staff => self.settings(out, own)?,
+            Tab::Settings => return Err("INSUFFICIENT_ROLE"),
+            Tab::Find(_) => return Err("ALREADY_IN_GUILD"),
+        }
+        Ok(())
+    }
+
+    fn overview(&self, out: &mut String, own: &Guild) {
+        let seats = || self.hall.seats.iter().filter(|s| s.guild == own.id);
+        let active = seats().filter(|s| guildworks::active(s.active, self.v.now)).count();
+        out.push_str(r#"<section class="panel content"><dl class="guild-facts">"#);
+        for (label, value) in [
+            ("Level", own.level.to_string()),
+            ("Members", format!("{}/{}", seats().count(), guilds::room(own.level))),
+            ("Treasury", format!("{}/{}", amount(own.treasury), amount(guildworks::vault(own.level)))),
+            ("Tax Rate", format!("{}%", own.tax)),
+            ("Active Members", format!("{}/{}", active, seats().count())),
+            ("Renown", amount(own.renown)),
+        ] { let _ = write!(out, "<div><dt>{}</dt><dd>{}</dd></div>", label, value); }
+        out.push_str("</dl>");
+        meter(out, "Guild XP", own.xp, guildworks::threshold(own.level.min(guildworks::TOP)) as u64);
+        if !own.text.is_empty() { let _ = write!(out, "<p>{}</p>", escape_html(&own.text)); }
+        if own.path != 0 { let _ = write!(out, "<p>Specialization · <b>{}</b></p>", words::path(own.path)); }
+        out.push_str("</section>");
+    }
+
+    fn members(&self, out: &mut String, own: &Guild) -> Outcome<()> {
+        let mut list: Vec<(u32, Seat)> = (1..).zip(&self.hall.seats).filter(|(_, s)| s.guild == own.id).map(|(p, s)| (p, *s)).collect();
+        // The original sorts the English words for the roles.
+        list.sort_by_key(|(player, s)| (match s.role { LEADER => 0, MEMBER => 1, _ => 2 }, s.joined, *player));
+        let leader = self.seat.role == LEADER;
+        let rev = self.v.revision;
+        out.push_str(r#"<section class="panel content"><h2>Members</h2>"#);
+        for (player, s) in list {
+            let name = self.name(player)?;
+            let _ = write!(out, r#"<div class="friend-row"><h3>{} <span>{}{}</span></h3><p>Level {} · Contributed {} turns</p>"#,
+                name, role(s.role), if guildworks::active(s.active, self.v.now) { " · Active" } else { "" },
+                self.v.levels[player as usize - 1], amount(s.given));
+            if player != self.v.actor && self.seat.role != MEMBER && s.role != LEADER {
+                if leader && s.role == MEMBER { gear_form(out, rev, "/play/guild-promote", "target", player, "Promote"); }
+                if leader && s.role == OFFICER { gear_form(out, rev, "/play/guild-demote", "target", player, "Demote"); }
+                if leader || s.role == MEMBER { gear_form(out, rev, "/play/guild-kick", "target", player, "Kick"); }
+                if leader {
+                    confirm(out, "Transfer", &format!("Transfer leadership to {}?", self.v.group.name(player)?), rev,
+                        "transfer", "target", player, "Transfer");
+                }
+            }
+            out.push_str("</div>");
+        }
+        if !leader {
+            confirm(out, "Leave Guild", "Are you sure you want to leave this guild?", rev, "leave", "guild", own.id, "Leave Guild");
+        }
+        out.push_str("</section>");
+        Ok(())
+    }
+
+    fn upgrades(&self, out: &mut String, own: &Guild, staff: bool) {
+        for kind in 0..5u32 {
+            let running = own.running(kind, self.v.now);
+            let _ = write!(out, r#"<section class="panel content"><div class="row"><div><h2>{}</h2><p>{}</p></div>"#,
+                words::upgrade(kind), LABELS[kind as usize]);
+            if running {
+                let _ = write!(out, "<strong>Active · {}</strong>", left(own.upgrades[kind as usize].1.saturating_sub(self.v.now)));
+            }
+            out.push_str("</div>");
+            for tier in TIERS {
+                let price = guildworks::price(kind, tier);
+                let _ = write!(out, r#"<div class="friend-row"><h3>Tier {} · +{}% <span>{}</span></h3><p>{} turns</p>"#,
+                    tier, guildworks::strength(kind, tier), left(UPGRADE), amount(price as u64));
+                let missing = if own.level < tier { Some(format!("Requires guild level {}", tier)) }
+                    else if own.treasury < price as u64 { Some("Insufficient treasury".to_string()) }
+                    else if running { Some("Already active".to_string()) } else { None };
+                match missing {
+                    Some(text) => { let _ = write!(out, "<p>{}</p>", text); }
+                    None if staff => {
+                        open(out, "upgrade", self.v.revision);
+                        let _ = write!(out, r#"{}{}<button aria-label="Activate {} tier {}">Activate</button></form>"#,
+                            field("kind", kind), field("tier", tier), escape_html(words::upgrade(kind)), tier);
+                    }
+                    None => {}
+                }
+                out.push_str("</div>");
+            }
+            out.push_str("</section>");
+        }
+    }
+
+    fn contracts(&self, out: &mut String, own: &Guild, staff: bool) {
+        out.push_str(r#"<section class="panel content"><h2>Contracts</h2>"#);
+        if !own.current(self.v.now) {
+            out.push_str("<p>No active contracts this week.</p><p>Progress counts from the moment somebody opens the board.</p>");
+            gear_form(out, self.v.revision, "/play/guild-contracts", "guild", own.id, "Open this week’s board");
+            out.push_str("</section>");
+            return;
+        }
+        let ends = own.week + 604_800_000;
+        // As in the original, by the words for state and kind.
+        let mut list: Vec<(u32, &guildhall::Contract)> = (0..).zip(&own.contracts).collect();
+        list.sort_by_key(|(_, c)| (c.done, words::contract_key(c.offer.kind)));
+        for (place, c) in list {
+            let o = &c.offer;
+            let _ = write!(out, r#"<div class="friend-row"><h3>{} <span>{}</span></h3>"#, words::contract(o.kind),
+                if c.done { "Complete".to_string() } else { left(ends.saturating_sub(self.v.now)) });
+            meter(out, "Progress", c.count as u64, o.target as u64);
+            let _ = write!(out, "<p>+{} Guild XP · +{} Treasury · +{} Renown</p>", amount(o.xp as u64), amount(o.treasury as u64), o.renown);
+            if staff && !c.done && self.g.version < u32::MAX {
+                if let Some(p) = tokens::product(tokens::REROLL) {
+                    let _ = write!(out, r#"<details class="abandon"><summary aria-label="Reroll {}">Reroll</summary>
+<p>Replace this contract for {} of your quest tokens? Its progress is lost, and the new one brings no renown. You can do this once a week.</p>"#,
+                        words::contract(o.kind), p.cost);
+                    open(out, "reroll", self.g.version);
+                    out.push_str(&field("guild", own.id));
+                    out.push_str(&field("week", own.week));
+                    for (name, value) in [("contract", place), ("kind", o.kind), ("target", o.target),
+                                          ("xp", o.xp), ("treasury", o.treasury), ("renown", o.renown)] {
+                        out.push_str(&field(name, value));
+                    }
+                    out.push_str("<button>Reroll contract</button></form></details>");
+                }
+            }
+            out.push_str("</div>");
+        }
+        out.push_str("</section>");
+    }
+
+    fn projects(&self, out: &mut String, own: &Guild, staff: bool) -> Outcome<()> {
+        let built = own.completed();
+        if let Some(p) = &own.project { self.active(out, own, p)?; }
+        let open_keys: Vec<u32> = (0..10).filter(|&key| !guildworks::has(&built, key)
+            && own.project.as_ref().is_none_or(|p| p.key != key)).collect();
+        let ready = |key: u32| own.project.is_none() && guildworks::unlocked(&built, key);
+        if !open_keys.is_empty() {
+            out.push_str(r#"<section class="panel content"><h2>Available Projects</h2>"#);
+            for &key in &open_keys {
+                let _ = write!(out, r#"<div class="friend-row"><h3>{} <span>L{}</span></h3><p>{}</p><p>Turn Goal {}"#,
+                    escape_html(words::project(key)), tier_of(key), about(key), amount(guildworks::effort(key) as u64));
+                for m in 0..7 {
+                    let n = guildworks::need(key, m);
+                    if n != 0 { let _ = write!(out, " · {}: {}", capital(words::material(m)), amount(n as u64)); }
+                }
+                out.push_str("</p>");
+                perks(out, &|effect| guildworks::perk(key, effect));
+                if ready(key) {
+                    if staff {
+                        confirm(out, "Start", "Start this project? A guild builds one project at a time and cannot stop it.",
+                            self.v.revision, "start", "project", key, "Start");
+                    }
+                } else {
+                    out.push_str(if own.project.is_some() { "<p>Another project is already active</p>" } else { "<p>Prerequisites not met</p>" });
+                }
+                out.push_str("</div>");
+            }
+            out.push_str("</section>");
+        }
+        if !own.built.is_empty() {
+            out.push_str(r#"<section class="panel content"><h2>Completed Projects</h2>"#);
+            for b in own.built.iter().rev() {
+                let _ = write!(out, r#"<div class="friend-row"><h3>{} <span>Complete</span></h3><p>{}</p>"#,
+                    escape_html(words::project(b.key)), about(b.key));
+                perks(out, &|effect| guildworks::perk(b.key, effect));
+                out.push_str("</div>");
+            }
+            out.push_str("</section>");
+        }
+        out.push_str(r#"<section class="panel content"><h2>Project Tree</h2>"#);
+        for level in 1..=3 {
+            let _ = write!(out, "<h3>Level {}</h3><ul>", level);
+            for key in (0..10).filter(|&key| tier_of(key) == level) {
+                let state = if guildworks::has(&built, key) { "Done" }
+                    else if own.project.as_ref().is_some_and(|p| p.key == key) { "In Progress" }
+                    else if ready(key) { "Available" } else { "Locked" };
+                let _ = write!(out, "<li>{} · {}</li>", escape_html(words::project(key)), state);
+            }
+            out.push_str("</ul>");
+        }
+        out.push_str("</section>");
+        Ok(())
+    }
+
+    fn active(&self, out: &mut String, own: &Guild, p: &guildhall::Project) -> Outcome<()> {
+        let mine = p.share(self.v.actor);
+        let _ = write!(out, r#"<section class="panel content"><div class="row"><h2>{}</h2><strong>Active</strong></div><p>{}</p>"#,
+            escape_html(words::project(p.key)), about(p.key));
+        let effort = guildworks::effort(p.key);
+        meter(out, "Turns", p.turns as u64, effort as u64);
+        for m in 0..7u32 {
+            let need = guildworks::need(p.key, m);
+            if need != 0 { meter(out, &capital(words::material(m)), p.goods[m as usize] as u64, need as u64); }
+        }
+        perks(out, &|effect| guildworks::perk(p.key, effect));
+        let missing = effort - p.turns.min(effort);
+        let given = mine.map_or(0, |s| s.turns);
+        out.push_str("<h3>Contribute Turns</h3>");
+        let _ = write!(out, "<p>You: {} / 50,000 turns</p>", amount(given as u64));
+        let most = missing.min(50_000 - given.min(50_000));
+        if most == 0 { out.push_str("<p>The project needs no more turns from you.</p>"); }
+        else if self.g.version < u32::MAX { self.contribute(out, "turns", self.g.version, p.key, most, ""); }
+        // Every member may spend the bank on this one project.
+        if p.key == WAR_ROOM && missing != 0 {
+            let _ = write!(out, "<h3>Guild bank</h3><p>Available: {} turns</p>", amount(own.treasury));
+            let most = missing.min(as_u32(own.treasury).unwrap_or(u32::MAX));
+            if most != 0 { self.contribute(out, "bank", self.v.revision, p.key, most, ""); }
+        }
+        self.supplies(out, p, mine);
+        out.push_str("</section>");
+        Ok(())
+    }
+
+    fn contribute(&self, out: &mut String, action: &str, revision: u32, project: u32, most: u32, choice: &str) {
+        open(out, action, revision);
+        if action != "bank" { out.push_str(&field("guild", self.seat.guild)); }
+        let _ = write!(out, r#"{}{}<label>Amount (max {})<input type="number" name="amount" required min="1" max="{}" value="{}"></label>
+<button>Contribute</button></form>"#, field("project", project), choice, amount(most as u64), most, most.min(1_000));
+    }
+
+    fn supplies(&self, out: &mut String, p: &guildhall::Project, mine: Option<&guildhall::Share>) {
+        let open_kinds: Vec<u32> = (0..7).filter(|&m| p.goods[m as usize] < guildworks::need(p.key, m)).collect();
+        if open_kinds.is_empty() { return; }
+        out.push_str("<h3>Contribute Materials</h3>");
+        let mut choice = String::new();
+        let mut most = 0;
+        for i in 0..artisan::PARTS {
+            let key = artisan::part_key(i);
+            let Some(label) = artisan::part(key).map(|p| p.name) else { continue };
+            let Some(m) = words::category(label).filter(|m| open_kinds.contains(m)) else { continue };
+            let s = production::stack(self.g, key);
+            let owned = s.carried + s.stored;
+            let given = mine.map_or(0, |s| s.goods[m as usize]);
+            let limit = owned.min(guildworks::need(p.key, m) - p.goods[m as usize]).min(200 - given.min(200));
+            if limit == 0 { continue; }
+            most = most.max(limit);
+            let _ = write!(choice, r#"<option value="{}">{} ({}) — {} owned, max {}</option>"#, key, escape_html(label),
+                words::material(m), amount(owned as u64), limit);
+        }
+        if most == 0 || self.g.version == u32::MAX {
+            out.push_str("<p>No matching materials in your inventory.</p>");
+            return;
+        }
+        for &m in &open_kinds {
+            let _ = write!(out, "<p>You: {} / 200 {}</p>", mine.map_or(0, |s| s.goods[m as usize]), words::material(m));
+        }
+        let choice = format!(r#"<label>Material<select name="item">{}</select></label>"#, choice);
+        self.contribute(out, "materials", self.g.version, p.key, most, &choice);
+    }
+
+    fn specialization(&self, out: &mut String, own: &Guild) {
+        let leader = self.seat.role == LEADER;
+        let rung = guildworks::rung(own.level);
+        out.push_str(r#"<section class="panel content"><h2>Specialization</h2>"#);
+        if own.path == 0 {
+            if own.level < GATES[0] {
+                let _ = write!(out, "<p>Specialization unlocks at guild level 10. (Currently level {})</p>", own.level);
+            } else {
+                out.push_str("<p>Choose a specialization path for your guild. All active members receive passive bonuses.</p>");
+            }
+        } else {
+            let _ = write!(out, r#"<div class="row"><h3>{}</h3><strong>Tier {}</strong></div><p>{}</p><h4>Active Bonuses</h4>"#,
+                words::path(own.path), rung, purpose(own.path));
+            perks(out, &|effect| guildworks::gift(own.path, rung.min(3), effect));
+            if rung < 3 {
+                let gate = GATES[rung as usize];
+                let _ = write!(out, "<h4>Next Tier (Level {})</h4>", gate);
+                meter(out, "Progress", own.level as u64, gate as u64);
+                perks(out, &|effect| guildworks::gift(own.path, (rung + 1).min(3), effect));
+            }
+            tiers(out, own.path, own.level);
+        }
+        out.push_str("</section>");
+        if own.path != 0 && !leader { return; }
+        if own.path != 0 {
+            let _ = write!(out, r#"<section class="panel content"><h2>Respec Specialization</h2><p>Cost: {} treasury turns</p></section>"#,
+                amount(guildworks::RESPEC as u64));
+        }
+        for path in (1..=3).filter(|&path| path != own.path) {
+            let _ = write!(out, r#"<section class="panel content"><h3>{}</h3><p>{}</p>"#, words::path(path), purpose(path));
+            if own.path == 0 && own.level >= GATES[0] { tiers(out, path, own.level); }
+            if leader && own.path != 0 {
+                confirm(out, "Respec", &format!("Respec to {}? This costs {} treasury turns.", words::path(path), amount(guildworks::RESPEC as u64)),
+                    self.v.revision, "respec", "path", path, "Respec");
+            } else if leader && own.level >= GATES[0] {
+                confirm(out, "Select", &format!("Select {} specialization? This choice can be changed later via respec.", words::path(path)),
+                    self.v.revision, "choose", "path", path, "Select");
+            }
+            out.push_str("</section>");
+        }
+    }
+
+    fn log(&self, out: &mut String, own: &Guild, page: usize) -> Outcome<()> {
+        let pages = own.log.len().div_ceil(SIZE).max(1);
+        if page > pages { return Err("NOT_FOUND"); }
+        out.push_str(r#"<section class="panel content"><h2>Log</h2>"#);
+        if own.log.is_empty() { out.push_str("<p>No activity yet.</p>"); }
+        for line in own.log.iter().rev().skip((page - 1) * SIZE).take(SIZE) {
+            let who = if line.who == 0 { String::new() } else { self.v.group.name(line.who)?.to_string() };
+            let Some(text) = words::sentence(line, &who).or_else(|| raid_hall::sentence(line.kind, line.facts)) else { continue };
+            let at = iso(line.at);
+            let _ = write!(out, r#"<div class="friend-row"><p>{}</p><small><time datetime="{}">{} {} UTC</time></small></div>"#,
+                escape_html(&text), at, &at[..10], &at[11..16]);
+        }
+        page::pager(out, "/guild/log", page as u32, pages as u32);
+        out.push_str("</section>");
+        Ok(())
+    }
+
+    fn settings(&self, out: &mut String, own: &Guild) -> Outcome<()> {
+        let rev = self.v.revision;
+        if own.mode == REQUEST {
+            out.push_str(r#"<section class="panel content"><h2>Join Requests</h2>"#);
+            let mut any = false;
+            for r in self.hall.requests.iter().filter(|r| r.guild == own.id && r.state == PENDING) {
+                any = true;
+                let _ = write!(out, r#"<div class="friend-row"><h3>{} <span>Level {}</span></h3>"#, self.name(r.player)?,
+                    self.v.levels[r.player as usize - 1]);
+                gear_form(out, rev, "/play/guild-accept", "target", r.player, "Accept");
+                gear_form(out, rev, "/play/guild-reject", "target", r.player, "Reject");
+                out.push_str("</div>");
+            }
+            if !any { out.push_str("<p>No pending join requests.</p>"); }
+            out.push_str("</section>");
+        }
+        out.push_str(r#"<section class="panel content"><h2>Guild Settings</h2>"#);
+        open(out, "settings", rev);
+        let _ = write!(out, r#"{}<label>Recruitment Mode<select name="mode">"#, field("guild", own.id));
+        for (mode, label) in [(OPEN, "Open"), (REQUEST, "Request to Join"), (CLOSED, "Closed")] {
+            let _ = write!(out, r#"<option value="{}"{}>{}</option>"#, mode, if mode == own.mode { " selected" } else { "" }, label);
+        }
+        let _ = write!(out, r#"</select></label>
+<label>Tax Rate (0-20%)<input type="number" name="tax" required min="0" max="20" value="{}"></label>
+<label>Minimum Level Requirement<input type="number" name="minimum" required min="0" max="100" value="{}"></label>
+<label>Description<textarea name="text" maxlength="200" rows="2" autocomplete="off">{}</textarea></label>
+<button>Save Settings</button></form></section>"#, own.tax, own.minimum, escape_html(&own.text));
+        if self.seat.role == LEADER {
+            out.push_str(r#"<section class="panel content"><h2>Danger Zone</h2>"#);
+            confirm(out, "Disband Guild", "Are you sure you want to DISBAND this guild? This will remove ALL members and cannot be undone!",
+                rev, "disband", "guild", own.id, "Disband");
+            out.push_str("</section>");
+        }
+        Ok(())
+    }
+}
+
+fn tiers(out: &mut String, path: u32, level: u32) {
+    for (tier, gate) in (1u32..).zip(GATES) {
+        let _ = write!(out, r#"<div class="row"><b>Tier {}</b><span>{}</span></div>"#, tier,
+            if level >= gate { "Unlocked".to_string() } else { format!("Level {}", gate) });
+        perks(out, &|effect| guildworks::gift(path, tier.min(3), effect));
+    }
+}
+
+fn tier_of(key: u32) -> u32 { match key { 0..=2 => 1, 3..=6 => 2, _ => 3 } }
+
+fn about(key: u32) -> &'static str {
+    match key {
+        0 => "A communal forge that improves crafting outcomes for all members.",
+        1 => "A strategic planning center that sharpens combat skills.",
+        2 => "A network of scouts that reduces travel time across zones.",
+        3 => "An upgraded forge with superior tools and techniques.",
+        4 => "Training grounds that hone combat expertise.",
+        5 => "Expert mapmakers chart safer and faster travel routes.",
+        6 => "An alchemical lab that reduces repair costs guild-wide.",
+        7 => "The pinnacle of guild craftsmanship.",
+        8 => "A war council chamber for elite combat coordination.",
+        _ => "Master explorers that command unmatched knowledge of the land.",
+    }
+}
+
+fn purpose(path: u32) -> &'static str {
+    match path {
+        1 => "Focused on combat prowess and boss encounters.",
+        2 => "Focused on crafting excellence and gathering efficiency.",
+        _ => "Focused on exploration and resource acquisition.",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::guild::tests::Camp;
+    use crate::state::Action;
+    use guildhall::Project;
+
+    const PAGES: [&str; 8] = ["/guild", "/guild/members", "/guild/upgrades", "/guild/contracts", "/guild/projects",
+        "/guild/specialization", "/guild/log", "/guild/settings"];
+
+    fn show(camp: &Camp, actor: u32, path: &str) -> Outcome<String> {
+        let levels = [20, 20, 9];
+        let view = View { group:&camp.group, levels:&levels, actor, revision:camp.guilds.revision(), now:camp.now };
+        let html = render(&view, &camp.game(actor), path, None)?;
+        assert!(html.ends_with("</html>") && !html.contains("<script"));
+        for tag in ["section", "div", "form", "details", "select", "p", "h2", "h3", "nav", "ul", "li", "label"] {
+            let open = html.matches(&format!("<{}>", tag)).count() + html.matches(&format!("<{} ", tag)).count();
+            assert_eq!(open, html.matches(&format!("</{}>", tag)).count(), "{} on {}", tag, path);
+        }
+        Ok(html)
+    }
+
+    // The forms on a page, each as a browser sends it, with these values for
+    // what a player types.
+    fn forms(html: &str, typed: &[(&str, &str)]) -> Vec<(String, String)> {
+        let attribute = |tag: &str, name: &str| {
+            let rest = tag.split(&format!(" {}=\"", name)).nth(1)?;
+            Some(rest.split('"').next()?.to_string())
+        };
+        html.split("<form ").skip(1).map(|rest| {
+            let form = rest.split("</form>").next().unwrap();
+            let action = attribute(&format!(" {}", form), "action").unwrap();
+            let mut fields = Vec::new();
+            for part in form.split('<').skip(1) {
+                let Some(name) = attribute(part, "name") else { continue };
+                let value = match typed.iter().find(|(key, _)| *key == name) {
+                    Some((_, value)) => value.to_string(),
+                    None if part.starts_with("select") => {
+                        let after = form.split(&format!("<{}", part)).nth(1).unwrap();
+                        attribute(after.split("<option").nth(1).unwrap(), "value").unwrap()
+                    }
+                    None => attribute(part, "value").unwrap_or_default(),
+                };
+                fields.push(format!("{}={}", name, value));
+            }
+            (action, fields.join("&"))
+        }).collect()
+    }
+
+    #[test]
+    fn contributions_stay_with_the_guild_on_the_form() {
+        let mut camp = Camp::new("destination");
+        camp.guild(0);
+        assert_eq!(camp.decide(1, Act::Start { project:0 }), 0);
+        camp.act(2, Action::Gather(0, 150)).unwrap();
+        let page = show(&camp, 2, "/guild/projects").unwrap();
+        let gifts: Vec<_> = forms(&page, &[("amount", "1"), ("item", "1")]).into_iter()
+            .filter(|(path, _)| matches!(path.as_str(), "/play/guild-turns" | "/play/guild-materials")).collect();
+        assert_eq!(gifts.len(), 2);
+        let before = camp.members[1].clone();
+        assert_eq!(camp.decide(2, Act::Leave), 0);
+        let away = camp.game(2);
+        assert_eq!(camp.decide(3, Act::Leave), 0);
+        let act = Act::Found { name:"Red Oak".to_string(), tag:"RO".to_string(), text:String::new() };
+        camp.act(3, Action::Guild(act, 0)).unwrap();
+        assert_eq!(camp.decide(3, Act::Settle { guild:2, mode:OPEN, minimum:0, tax:0, text:String::new() }), 0);
+        assert_eq!(camp.decide(3, Act::Start { project:0 }), 0);
+        assert_eq!(camp.decide(2, Act::Join { guild:2 }), 0);
+        for (path, body) in gifts {
+            assert_eq!(submitted(&camp.game(2), 2, &path, &body).err(), Some("STALE_FORM"));
+            assert_eq!(submitted(&away, 2, &path, &body).err(), Some("NOT_IN_GUILD"));
+        }
+        assert!(before == camp.members[1]);
+        camp.close();
+    }
+
+    fn reroll_form(camp: &Camp, actor: u32, place: u32) -> String {
+        let page = show(camp, actor, "/guild/contracts").unwrap();
+        forms(&page, &[]).into_iter().find(|(path, body)| path == "/play/guild-reroll"
+            && body.split('&').any(|s| s == format!("contract={place}"))).unwrap().1
+    }
+
+    fn replace(camp: &mut Camp, actor: u32, body: &str) -> Outcome<()> {
+        let g = camp.game(actor);
+        let order = submitted(&g, actor, "/play/guild-reroll", body)?;
+        assert_eq!(order.revision, g.version);
+        camp.act(actor, Action::Guild(order.act, order.item)).map(|_| ())
+    }
+
+    #[test]
+    fn a_removed_officer_checks_tokens_before_role_and_role_before_offer() {
+        let mut camp = crate::guild::tests::officers("removed", 11);
+        assert_eq!(camp.decide(1, Act::Draw), 0);
+        let form = reroll_form(&camp, 2, 0);
+        assert_eq!(camp.decide(1, Act::Remove { player:2 }), 0);
+        assert_eq!(replace(&mut camp, 2, &form), Err("INSUFFICIENT_GUILD_ROLE"));
+        camp.close();
+    }
+
+    #[test]
+    fn reroll_names_the_week_on_the_board() {
+        let mut camp = crate::guild::tests::officers("sunday", 11);
+        let monday = quests::week(camp.now) + 604_800_000;
+        camp.now = monday - 1;
+        assert_eq!(camp.decide(1, Act::Draw), 0);
+        let saved = reroll_form(&camp, 1, 0);
+        assert_eq!(camp.guilds.present.hall.guilds[0].contracts[0].offer.kind, 6);
+        camp.now = monday;
+        assert_eq!(camp.decide(2, Act::Draw), 0);
+        assert_eq!(camp.guilds.present.hall.guilds[0].contracts[0].offer.kind, 6);
+        assert_eq!(replace(&mut camp, 1, &saved), Err("INVALID_CONTRACT"));
+        assert_eq!(crate::scrolls::balance(&camp.game(1)), 45);
+        let same = reroll_form(&camp, 1, 0);
+        assert_eq!(camp.decide(1, Act::Demote { player:2 }), 0);
+        camp.now += 604_800_000;
+        assert_eq!(replace(&mut camp, 1, &same), Ok(()));
+        camp.close();
+    }
+
+    #[test]
+    fn reroll_names_the_terms_even_when_the_kind_returns() {
+        let mut camp = crate::guild::tests::officers("three", 19);
+        assert_eq!(camp.decide(1, Act::Draw), 0);
+        let saved = reroll_form(&camp, 1, 2);
+        for (actor, kind) in [(2, 2), (3, 6)] {
+            assert_eq!(camp.guilds.present.hall.guilds[0].contracts[2].offer.kind, kind);
+            let fresh = reroll_form(&camp, actor, 2);
+            assert_eq!(replace(&mut camp, actor, &fresh), Ok(()));
+        }
+        assert_eq!(camp.guilds.present.hall.guilds[0].contracts[2].offer.kind, 2);
+        assert_eq!(replace(&mut camp, 1, &saved), Err("INVALID_CONTRACT"));
+        assert_eq!(crate::scrolls::balance(&camp.game(1)), 45);
+        assert!(camp.reopen().is_ok());
+        camp.close();
+    }
+
+    #[test]
+    fn refusal_text_describes_the_contract() {
+        let weekly = page::error("WEEKLY_LIMIT_REACHED", "/play/guild-reroll");
+        assert!(weekly.contains("contract") && weekly.contains("Monday at 00:00 UTC") && !weekly.contains("scroll"));
+    }
+
+    #[test]
+    fn the_guild_needs_materials() {
+        let gift = page::error("INSUFFICIENT_ITEMS", "/play/guild-materials");
+        assert!(gift.contains("material") && !gift.contains("Vex"));
+    }
+
+    #[test]
+    fn midnight_and_one_millisecond_later_replace_the_entire_board() {
+        for offset in [0, 1] {
+            let mut camp = crate::guild::tests::officers("midnight", 1);
+            let monday = quests::week(camp.now) + 604_800_000;
+            assert_eq!(camp.decide(1, Act::Draw), 0);
+            let kinds = |c: &Camp| c.guilds.present.hall.guilds[0].contracts.iter()
+                .map(|c| c.offer.kind).collect::<Vec<_>>();
+            assert_eq!(kinds(&camp), [4, 6, 7]);
+            camp.now = monday + offset;
+            assert_eq!(camp.decide(1, Act::Draw), 0);
+            assert_eq!(kinds(&camp), [1, 5, 3]);
+            camp.now += 1_000;
+            let form = reroll_form(&camp, 1, 0);
+            assert_eq!(replace(&mut camp, 1, &form), Ok(()));
+            assert_eq!(kinds(&camp), [5, 3, 2]);
+            assert_eq!(camp.guilds.present.hall.guilds[0].contracts[2].offer.target, 500);
+            camp.close();
+        }
+    }
+
+    #[test]
+    fn every_rule_has_a_text_and_a_status() {
+        let found = Act::Found { name:String::new(), tag:String::new(), text:String::new() };
+        let goods = Act::Goods { project:0, material:0, amount:1 };
+        let mut seen = Vec::new();
+        for code in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27,
+                     31, 32, 33, 34, 35, 36, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 61, 62, 63, 64, 65, 66, 71, 72, 81] {
+            for act in [&found, &goods] {
+                let name = refusal(code, act);
+                assert_ne!(name, "INVALID_STATE");
+                if name != "INSUFFICIENT_TURNS" { assert!(status(name).is_some() && text(name).is_some(), "{}", name); }
+                let html = page::error(name, "/play/guild-join");
+                assert!(html.contains(text(name).unwrap_or("turns")) && html.contains(r#"href="/guild">Back to Guild</a>"#));
+                seen.push(name);
+            }
+        }
+        for row in &REASONS { assert!(seen.contains(&row.0), "{}", row.0); }
+        for code in [0, 28, 40, 53, 73, 80, 82] { assert_eq!(refusal(code, &found), "INVALID_STATE"); }
+    }
+
+    #[test]
+    fn a_character_without_a_guild_finds_one() {
+        let mut camp = Camp::new("finder");
+        let html = show(&camp, 1, "/guild").unwrap();
+        assert!(html.contains("You are not in a guild.") && html.contains("No guilds found.") && html.contains("Cost: 50,000 turns"));
+        for path in &PAGES[1..] { assert!(matches!(show(&camp, 1, path), Err("NOT_IN_GUILD"))); }
+        for path in ["/guild/", "/guild/find/0", "/guild/find/2", "/guild/find/01", "/guild/shop"] {
+            assert!(matches!(show(&camp, 1, path), Err("NOT_FOUND")));
+        }
+        let sent = forms(&html, &[("name", "++Dawn+%3Cb%3E+Guard+"), ("tag", "dw%26"), ("text", "One%0D%0Atwo+%22")]);
+        let search = format!("player={}&query=&page=1", camp.group.name(1).unwrap());
+        assert_eq!((sent.len(), sent[1].0.as_str(), &sent[1].1), (2, SEARCH, &search));
+        let g = camp.game(1);
+        let order = submitted(&g, 1, &sent[0].0, &sent[0].1).unwrap();
+        assert_eq!((order.revision, order.page), (g.version, "/guild"));
+        let expected = Act::Found { name:"Dawn <b> Guard".to_string(), tag:"DW&".to_string(), text:"One two \"".to_string() };
+        assert!(order.act == expected);
+        camp.act(1, Action::Guild(order.act, 0)).unwrap();
+        let list = show(&camp, 2, "/guild").unwrap();
+        assert!(list.contains("[DW&amp;] Dawn &lt;b&gt; Guard") && list.contains("One two &quot;") && list.contains("1/10 members"));
+        assert_eq!(forms(&list, &[]), [("/play/guild-create".to_string(), format!("rev={}&name=&tag=&text=", camp.game(2).version)),
+            (SEARCH.to_string(), format!("player={}&query=&page=1", camp.group.name(2).unwrap())),
+            ("/play/guild-request".to_string(), format!("rev={}&guild=1", camp.guilds.revision()))]);
+        // A guild that takes everybody, or nobody.
+        for (mode, label) in [(OPEN, "Join</button>"), (CLOSED, "<p>Closed</p>")] {
+            camp.supply(|hall| hall.guilds[0].mode = mode);
+            assert!(show(&camp, 2, "/guild").unwrap().contains(label));
+        }
+        camp.supply(|hall| hall.guilds[0].minimum = 21);
+        let html = show(&camp, 2, "/guild").unwrap();
+        assert!(html.contains("Min Level 21") && !html.contains("/play/guild-join") && !html.contains("/play/guild-request"));
+        camp.close();
+    }
+
+    // More guilds than one page holds, in a group of 60.
+    #[test]
+    fn a_search_finds_parts_of_names_and_tags() {
+        let names: Vec<String> = (1..=60).map(|i| format!("Player{i}")).collect();
+        let list: Vec<&str> = names.iter().map(String::as_str).collect();
+        let group = Circle::fixture(&list, 0, Vec::new());
+        let now = group.created;
+        let mut hall = Hall::new(60, 7);
+        for actor in 1..=60u32 {
+            let tag = format!("T{}", actor);
+            hall.apply(actor, now, &Act::Found { name:format!("Company {} & Söhne", actor), tag, text:String::new() });
+        }
+        hall.apply(60, now, &Act::Close { guild:60 });
+        hall.guilds[41].level = 9;
+        let mut g = Game::create(now, "Player60").unwrap();
+        let present = Rc::new(Present { hall, last:0, place:guildhall::ledger::Place { revision:1, through:0 } });
+        g.guild.tie = Some(crate::guild_log::Tie::new(60, present, now));
+        let levels = [1; 60];
+        let view = View { group:&group, levels:&levels, actor:60, revision:1, now };
+        let found = |query: &str, page: u32| search(&view, &g, &format!("query={query}&page={page}"));
+        let count = |html: &str| html.matches("friend-row").count();
+        // Everything comes in two pages, the highest level first.
+        let all = render(&view, &g, "/guild", None).unwrap();
+        assert_eq!(count(&all), 50);
+        assert!(all.contains(r#"<a href="/guild/find/2">Next</a>"#));
+        assert!(all.find("Company 42 &amp;").unwrap() < all.find("Company 1 &amp;").unwrap());
+        assert_eq!(count(&render(&view, &g, "/guild/find/2", None).unwrap()), 9);
+        let part = found("COMPANY", 1).unwrap();
+        assert_eq!((count(&part), forms(&part, &[]).last().unwrap().1.as_str()), (50, "player=Player60&query=COMPANY&page=2"));
+        let rest = found("COMPANY", 2).unwrap();
+        assert_eq!((count(&rest), forms(&rest, &[]).last().unwrap().1.as_str()), (9, "player=Player60&query=COMPANY&page=1"));
+        // A tag, a sign with its own capital, and no wildcards.
+        for (query, n) in [("t42", 1), ("%26+S%C3%96", 50), ("5+%26", 6), ("_", 0), ("%25", 0), ("nobody", 0)] {
+            assert_eq!(count(&found(query, 1).unwrap()), n, "{query}");
+        }
+        assert!(found("%22%3E%3Cb%3E", 1).unwrap().contains(r#"value="&quot;&gt;&lt;b&gt;""#));
+        assert!(found(&"x".repeat(64), 1).is_ok());
+        for (query, page, code) in [(&*"x".repeat(65), 1, "INVALID_FORM"), ("%zz", 1, "INVALID_FORM"), ("a", 0, "NOT_FOUND"), ("a", 3, "NOT_FOUND")] {
+            assert!(matches!(found(query, page), Err(e) if e == code));
+        }
+    }
+
+    #[test]
+    fn the_raw_tag_must_have_two_units_before_capitals() {
+        let camp = Camp::new("tag");
+        let g = camp.game(1);
+        let create = |tag: &str| submitted(&g, 1, "/play/guild-create", &format!("rev=2&name=Dawn&tag={tag}&text="));
+        assert_eq!(create("%C3%9F").err(), Some("INVALID_TAG"));
+        assert!(create("+%C3%9F").is_ok());
+        camp.close();
+    }
+
+    #[test]
+    fn the_first_wrong_field_of_a_new_guild_names_the_refusal() {
+        let camp = Camp::new("order");
+        let g = camp.game(1);
+        let long = "x".repeat(201);
+        let create = |name: &str, tag: &str, text: &str|
+            submitted(&g, 1, "/play/guild-create", &format!("rev=2&name={name}&tag={tag}&text={text}")).err();
+        for name in ["ab", "+a+", &long] {
+            for tag in ["DW", "x", "+x", "xxxxx"] {
+                for text in ["", &long] { assert_eq!(create(name, tag, text), Some("INVALID_GUILD_NAME"), "{name} {tag}"); }
+            }
+        }
+        // Three units as sent and as many after trimming, but six capitals.
+        for tag in ["x", "+x", "xxxxx", "%C3%9F%C3%9F%C3%9F"] {
+            for text in ["", &long] { assert_eq!(create("Dawn", tag, text), Some("INVALID_TAG"), "{tag}"); }
+        }
+        assert_eq!(create("Dawn", "DW", &long), Some("INVALID_DESCRIPTION"));
+        assert_eq!(create("Dawn", "DW", ""), None);
+        camp.close();
+    }
+
+    #[test]
+    fn a_missing_material_is_distinct_from_an_unsuitable_one() {
+        let mut camp = Camp::new("material");
+        camp.guild(0);
+        assert_eq!(camp.decide(1, Act::Start { project:0 }), 0);
+        camp.act(2, Action::Gather(0, 150)).unwrap();
+        let page = show(&camp, 2, "/guild/projects").unwrap();
+        for (item, reason) in [("2", "INVALID_MATERIAL"), ("4294967295", "NOT_FOUND")] {
+            let (path, body) = forms(&page, &[("item", item), ("amount", "1")]).into_iter()
+                .find(|(path, _)| path == "/play/guild-materials").unwrap();
+            let result = submitted(&camp.game(2), 2, &path, &body)
+                .and_then(|order| camp.act(2, Action::Guild(order.act, order.item)));
+            assert_eq!(result.err(), Some(reason));
+        }
+        camp.close();
+    }
+
+    #[test]
+    fn forms_with_other_parts_are_refused() {
+        let mut camp = Camp::new("forms");
+        camp.guild(5);
+        let g = camp.game(1);
+        let bad = |path: &str, body: &str, code: &str| {
+            assert!(matches!(submitted(&g, 1, path, body), Err(e) if e == code), "{} {}", path, body);
+        };
+        for body in ["", "guild=1", "rev=1", "rev=1&guild=", "rev=1&guild=1&more=1", "rev=01&guild=1", "rev=1&guild=-1", "guild=1&rev=1"] {
+            bad("/play/guild-join", body, "INVALID_FORM");
+        }
+        bad("/play/guild-nothing", "rev=1", "NOT_FOUND");
+        bad("/play/guild-leave", "rev=1&guild=2", "STALE_FORM");
+        bad("/play/guild-reroll", &format!("rev={}&contract=0&kind=1", g.version), "INVALID_FORM");
+        for amount in ["0", "", "-5", "1.5", "4294967296", "x"] {
+            bad("/play/guild-turns", &format!("rev=1&guild=1&project=0&amount={}", amount), "INVALID_AMOUNT");
+        }
+        let settings = |mode: &str, tax: &str, minimum: &str, text: &str| format!("rev=1&guild=1&mode={}&tax={}&minimum={}&text={}", mode, tax, minimum, text);
+        assert!(submitted(&g, 1, "/play/guild-settings", &settings("2", "20", "100", "")).is_ok());
+        bad("/play/guild-settings", &settings("3", "5", "0", ""), "INVALID_FORM");
+        bad("/play/guild-settings", &settings("0", "5", "101", ""), "INVALID_FORM");
+        bad("/play/guild-settings", &settings("0", "5", "0", &"x".repeat(201)), "INVALID_DESCRIPTION");
+        bad("/play/guild-settings", &settings("0", "5", "0", "%zz"), "INVALID_FORM");
+        bad("/play/guild-settings", &settings("0", "5", "0", "%ff"), "INVALID_FORM");
+        let clean = submitted(&g, 1, "/play/guild-settings", &settings("0", "5", "0", "+a%00b%0Ac%7F%EF%BB%BF")).unwrap();
+        assert!(matches!(clean.act, Act::Settle { text, .. } if text == "ab c"));
+        // Two units for one sign outside the basic plane, as in the original.
+        let signs = "%F0%9F%90%BA";
+        assert!(submitted(&g, 1, "/play/guild-create", &format!("rev=1&name=Wolves&tag={}&text=", signs.repeat(2))).is_ok());
+        bad("/play/guild-create", &format!("rev=1&name=Wolves&tag={}&text=", signs.repeat(3)), "INVALID_TAG");
+        bad("/play/guild-create", &format!("rev=1&name={}&tag=AB&text=", "x".repeat(33)), "INVALID_GUILD_NAME");
+        camp.close();
+    }
+
+    // Press every button of every page as the leader, an officer and a member.
+    // Each result must be a clean answer, and most of them must work.
+    #[test]
+    fn every_button_does_what_it_says() {
+        let mut camp = Camp::new("buttons");
+        camp.guild(5);
+        let mut worked = std::collections::BTreeSet::new();
+        for stage in 0..4 {
+            match stage {
+                1 => {
+                    let started = camp.now;
+                    camp.supply(|hall| {
+                        let g = &mut hall.guilds[0];
+                        g.mode = REQUEST;
+                        g.treasury = guildworks::vault(1);
+                        g.project = Some(Project { key:WAR_ROOM, started, turns:0, goods:[0; 7], shares:Vec::new() });
+                    });
+                }
+                2 => camp.raise(0),
+                3 => camp.supply(|hall| {
+                    let g = &mut hall.guilds[0];
+                    g.path = 0;
+                    g.built.truncate(3);
+                    g.upgrades = [(0, 0); 5];
+                }),
+                _ => {}
+            }
+            for (actor, path) in (1..=3).flat_map(|actor| PAGES.map(|path| (actor, path))) {
+                // Each time from a fresh page, because the last button changed it.
+                for i in 0..40 {
+                    if stage > 1 { camp.supply(|hall| hall.guilds[0].treasury = guildworks::vault(40)); }
+                    let html = match show(&camp, actor, path) {
+                        Ok(html) => html,
+                        Err(code) => {
+                            assert!(code == "NOT_IN_GUILD" || (code == "INSUFFICIENT_ROLE" && path == "/guild/settings"));
+                            break;
+                        }
+                    };
+                    let list = forms(&html, &[("amount", "2"), ("text", "New+words")]);
+                    let Some((action, body)) = list.get(i) else { break };
+                    // Without its guild nobody can press the rest.
+                    if ["/play/guild-disband", "/play/guild-create", SEARCH].contains(&action.as_str()) { continue; }
+                    let g = camp.game(actor);
+                    let Ok(order) = submitted(&g, actor, action, body) else { panic!("{} {}", action, body) };
+                    let paid = order.act.paid();
+                    assert_eq!(order.revision, if paid { g.version } else { camp.guilds.revision() });
+                    let result = if paid {
+                        camp.act(actor, Action::Guild(order.act.clone(), order.item)).map(|r| notice(&camp.game(actor), actor, &r).unwrap())
+                    } else {
+                        match camp.decide(actor, order.act.clone()) {
+                            0 => Ok(done(&camp.group, &order.act).unwrap()),
+                            code => Err(refusal(code, &order.act)),
+                        }
+                    };
+                    match result {
+                        Ok(text) => {
+                            assert!(!text.is_empty());
+                            worked.insert(action.trim_start_matches("/play/guild-").to_string());
+                            // The result needs a page that this player may see.
+                            show(&camp, actor, order.page).unwrap();
+                        }
+                        Err(code) => assert_eq!((code, action.as_str()), ("INSUFFICIENT_TOKENS", "/play/guild-reroll")),
+                    }
+                }
+            }
+        }
+        for name in ["join", "leave", "promote", "demote", "kick", "transfer", "settings", "upgrade", "contracts", "start", "turns", "bank", "choose", "respec"] {
+            assert!(worked.contains(name), "{} is not in {:?}", name, worked);
+        }
+        camp.close();
+    }
+}

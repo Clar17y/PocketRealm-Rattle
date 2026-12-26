@@ -112,7 +112,36 @@ def _with_materials(images, data):
 
 
 ALL_IMAGES = _with_materials(GEAR_IMAGES, (ROOT / "realm/artisan/src/data.rt").read_text(encoding="utf-8"))
-ALL_IMAGES["arena"] = "screens/screen_arena"
+ALL_IMAGES.update({key: f"screens/screen_{key}" for key in ("arena", "guild")})
+
+# The original has no picture of these enemies of an expedition.
+UNSEEN = {"spiderling", "frenzied_wolf", "bandit_grunt", "thorn_vine"}
+
+
+def _with_expeditions(images, data):
+    if not data.startswith(f"// Generated from {REVISION} "):
+        raise ValueError("Expeditions and artwork revisions differ")
+    result = images.copy()
+    names = {}
+    for kind, row in (("theme", r'"([A-Za-z ]+)",$'), ("enemy", r'\("([A-Za-z, ]+)", [0-9]+,')):
+        table = data.split(f"pub fn {kind}(", 1)[1].split("_ =>", 1)[0]
+        rows = re.findall(r"^ +([0-9]+) => " + row, table, re.MULTILINE)
+        if [int(i) for i, _ in rows] != list(range(4 if kind == "theme" else 32)):
+            raise ValueError(f"Incomplete or invalid expedition {kind} names")
+        names[kind] = [re.sub("[^a-z]+", "_", name.lower()) for _, name in rows]
+    if not UNSEEN < set(names["enemy"]):
+        raise ValueError("Unknown enemy without a picture")
+    for key in names["theme"]:
+        for room in ("", "_boss"):
+            result[f"expedition_{key}{room}"] = f"screens/screen_expedition_{key}{room}"
+    for key in names["enemy"]:
+        source = f"monsters/monster_{key}-pixelated-128"
+        if key not in UNSEEN and result.setdefault(key, source) != source:
+            raise ValueError(f"Conflicting expedition artwork for {key}")
+    return result
+
+
+ALL_IMAGES = _with_expeditions(ALL_IMAGES, (ROOT / "realm/raidfight/src/data.rt").read_text(encoding="utf-8"))
 
 
 def stage(game, destination):

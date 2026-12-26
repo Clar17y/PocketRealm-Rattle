@@ -1,0 +1,226 @@
+//! Who may found, join, lead and leave a guild. A decision returns zero or the
+//! first failed check in the original's order, numbered in the specification.
+//! The caller supplies the committed level, turns, seats and text lengths.
+
+#[cfg(test)]
+mod tests;
+
+pub const MEMBER: u32 = 1;
+pub const OFFICER: u32 = 2;
+pub const LEADER: u32 = 3;
+
+/// Recruitment modes. Any other number is closed.
+pub const OPEN: u32 = 0;
+pub const REQUEST: u32 = 1;
+pub const CLOSED: u32 = 2;
+
+/// Turns for a new guild, free of tax.
+pub const PRICE: u64 = 50_000;
+
+#[total]
+fn within(low: u32, high: u32, n: u32) -> bool
+    ensures exact { result ≡ specs.within low high n }
+    ensures range { result ≡ true ↔ ((low ≤ n) × (n ≤ high)) }
+{
+    low <= n && n <= high
+}
+
+/// Members a guild of this level can hold.
+#[total]
+pub fn room(level: u32) -> u32
+    ensures exact { result ≡ specs.room level }
+    ensures least { 10 ≤ result }
+{
+    10 + level / 2
+}
+
+/// Lengths count UTF-16 units of the trimmed name, the trimmed tag in
+/// capitals and the trimmed description.
+#[total]
+pub fn founding(
+    name: u32, tag: u32, text: u32, level: u32, seated: bool, taken: bool, turns: u64,
+) -> u32
+    ensures order { result ≡ specs.founding name tag text level seated taken turns }
+    ensures allowed {
+        result ≡ 0 ↔ ((3 ≤ name) × (name ≤ 32) × (2 ≤ tag) × (tag ≤ 4) × (text ≤ 200)
+            × (20 ≤ level) × (seated ≡ false) × (taken ≡ false) × (50000 ≤ turns))
+    }
+{
+    if !within(3, 32, name) { return 1; }
+    if !within(2, 4, tag) { return 2; }
+    if text > 200 { return 3; }
+    if level < 20 { return 4; }
+    if seated { return 5; }
+    if taken { return 6; }
+    if turns < PRICE { 7 } else { 0 }
+}
+
+/// Enter an open guild at once.
+#[total]
+pub fn joining(
+    seated: bool, found: bool, level: u32, mode: u32, minimum: u32, members: u32, capacity: u32,
+) -> u32
+    ensures order { result ≡ specs.joining seated found level mode minimum members capacity }
+    ensures allowed {
+        result ≡ 0 ↔ ((seated ≡ false) × (found ≡ true) × (10 ≤ level) × (mode ≡ 0)
+            × (minimum ≤ level) × (members < capacity))
+    }
+{
+    if seated { return 5; }
+    if !found { return 8; }
+    if level < 10 { return 4; }
+    if mode != OPEN { return 9; }
+    if level < minimum { return 10; }
+    if members < capacity { 0 } else { 11 }
+}
+
+/// Ask a guild that takes requests.
+#[total]
+pub fn requesting(
+    seated: bool, level: u32, found: bool, mode: u32, members: u32, capacity: u32, minimum: u32,
+    pending: bool,
+) -> u32
+    ensures order {
+        result ≡ specs.requesting seated level found mode members capacity minimum pending
+    }
+    ensures allowed {
+        result ≡ 0 ↔ ((seated ≡ false) × (10 ≤ level) × (found ≡ true) × (mode ≡ 1)
+            × (members < capacity) × (minimum ≤ level) × (pending ≡ false))
+    }
+{
+    if seated { return 5; }
+    if level < 10 { return 4; }
+    if !found { return 8; }
+    if mode != REQUEST { return 12; }
+    if members >= capacity { return 11; }
+    if level < minimum { return 10; }
+    if pending { 13 } else { 0 }
+}
+
+#[total]
+pub fn leader(role: u32) -> u32
+    ensures exact { result ≡ specs.leader role }
+    ensures allowed { result ≡ 0 ↔ role ≡ 3 }
+{
+    if role == 0 { 14 } else if role == LEADER { 0 } else { 15 }
+}
+
+/// The check shared by every action of leaders and officers.
+#[total]
+pub fn officer(role: u32) -> u32
+    ensures exact { result ≡ specs.officer role }
+    ensures allowed { result ≡ 0 ↔ 2 ≤ role }
+{
+    if role == 0 { 14 } else if role < OFFICER { 16 } else { 0 }
+}
+
+/// Code 18 is the one refusal with an effect: the caller closes the request.
+#[total]
+pub fn answering(
+    role: u32, pending: bool, accept: bool, members: u32, capacity: u32, seated: bool,
+) -> u32
+    ensures order { result ≡ specs.answering role pending accept members capacity seated }
+    ensures accepted {
+        accept ≡ true → (result ≡ 0 ↔ ((2 ≤ role) × (pending ≡ true)
+            × (members < capacity) × (seated ≡ false)))
+    }
+    ensures declined { accept ≡ false → (result ≡ 0 ↔ ((2 ≤ role) × (pending ≡ true))) }
+{
+    let right = officer(role);
+    if right != 0 { return right; }
+    if !pending { return 17; }
+    if !accept { return 0; }
+    if members >= capacity { return 11; }
+    if seated { 18 } else { 0 }
+}
+
+/// The guild's recorded leader stays, whatever the present role says.
+#[total]
+pub fn leaving(role: u32, recorded: bool) -> u32
+    ensures order { result ≡ specs.leaving role recorded }
+    ensures allowed { result ≡ 0 ↔ ((0 < role) × (recorded ≡ false)) }
+{
+    if role == 0 { 14 } else if recorded { 19 } else { 0 }
+}
+
+/// `together` says that the target sits in the requester's guild.
+#[total]
+pub fn removing(oneself: bool, role: u32, together: bool, target: u32) -> u32
+    ensures order { result ≡ specs.removing oneself role together target }
+    ensures leader { (oneself ≡ false) × (role ≡ 3) × (together ≡ true) × (target < 3) → result ≡ 0 }
+    ensures officer { (oneself ≡ false) × (role ≡ 2) × (together ≡ true) × (target < 2) → result ≡ 0 }
+    ensures equals { (role ≡ 2) × (target ≡ 2) → 0 < result }
+    ensures others { ((oneself ≡ true) ⊎ (role < 2) ⊎ (together ≡ false) ⊎ (target ≡ 3)) → 0 < result }
+{
+    if oneself { return 20; }
+    let right = officer(role);
+    if right != 0 { return right; }
+    if !together { return 21; }
+    if target == LEADER { return 22; }
+    if role == OFFICER && target == OFFICER { 23 } else { 0 }
+}
+
+#[total]
+pub fn promoting(role: u32, together: bool, target: u32) -> u32
+    ensures order { result ≡ specs.promoting role together target }
+    ensures allowed { result ≡ 0 ↔ ((role ≡ 3) × (together ≡ true) × (target ≡ 1)) }
+{
+    let right = leader(role);
+    if right != 0 { return right; }
+    if !together { return 21; }
+    if target == MEMBER { 0 } else { 24 }
+}
+
+#[total]
+pub fn demoting(role: u32, together: bool, target: u32) -> u32
+    ensures order { result ≡ specs.demoting role together target }
+    ensures allowed { result ≡ 0 ↔ ((role ≡ 3) × (together ≡ true) × (target ≡ 2)) }
+{
+    let right = leader(role);
+    if right != 0 { return right; }
+    if !together { return 21; }
+    if target == OFFICER { 0 } else { 25 }
+}
+
+/// Naming oneself is not refused, as in the original. No page offers it.
+#[total]
+pub fn handing(role: u32, together: bool) -> u32
+    ensures order { result ≡ specs.handing role together }
+    ensures allowed { result ≡ 0 ↔ ((role ≡ 3) × (together ≡ true)) }
+{
+    let right = leader(role);
+    if right != 0 { right } else if together { 0 } else { 21 }
+}
+
+/// `own` says that the page's guild is the requester's guild.
+#[total]
+pub fn settling(role: u32, own: bool, tax: u32, text: u32) -> u32
+    ensures order { result ≡ specs.settling role own tax text }
+    ensures allowed { result ≡ 0 ↔ ((2 ≤ role) × (own ≡ true) × (tax ≤ 20) × (text ≤ 200)) }
+{
+    let right = officer(role);
+    if right != 0 { return right; }
+    if !own { return 26; }
+    if tax > 20 { return 27; }
+    if text > 200 { 3 } else { 0 }
+}
+
+#[total]
+pub fn closing(role: u32, own: bool) -> u32
+    ensures order { result ≡ specs.closing role own }
+    ensures allowed { result ≡ 0 ↔ ((role ≡ 3) × (own ≡ true)) }
+{
+    let right = leader(role);
+    if right != 0 { right } else if own { 0 } else { 26 }
+}
+
+/// Roles of the former leader and the successor after a handover. The original
+/// writes the successor first, so a leader who names himself ends as officer.
+#[total]
+pub fn handover(oneself: bool) -> (u32, u32)
+    ensures former { result.0 ≡ 2 }
+    ensures successor { oneself ≡ false → result.1 ≡ 3 }
+    ensures same { oneself ≡ true → result.1 ≡ 2 }
+{
+    if oneself { (OFFICER, OFFICER) } else { (OFFICER, LEADER) }
+}

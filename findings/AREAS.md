@@ -44,6 +44,8 @@ One row per `build.json`, ordered by the cumulative number of native tests. Test
 | [worldevents](../realm/worldevents/results/REPORT.md) | 916 | 355 | 34 | 13 | 966 | 3,073 | 297 | 10.6 | 2,635 | 559 | 0.36 | 24.21 | – |
 | [pvp](../realm/pvp/results/REPORT.md) | 999 | 403 | 49 | 31 | 1,006 | 3,436 | 740 | 12.7 | 3,300 | 642 | 0.42 | 37.73 | – |
 | [siteplay](../realm/siteplay/results/REPORT.md) | 999 | 403 | 33 | 19 | 1,006 | 3,436 | 740 | 12.7 | 3,300 | 642 | 1.28 | 39.13 | – |
+| [guilds](../realm/guilds/results/REPORT.md) | 1,145 | 499 | 88 | 59 | 1,082 | 4,260 | 667 | 16.9 | 4,170 | 784 | 0.36 | 6.80 | – |
+| [raids](../realm/raids/results/REPORT.md) | 1,145 | 499 | 55 | 26 | 1,082 | 4,260 | 667 | 16.9 | 4,170 | 784 | 0.53 | 192.62 | – |
 
 ## Game packages under `realm/`
 
@@ -57,7 +59,7 @@ A clause is one `ensures` statement outside of tests. Lines are physical lines. 
 | `realm/artisan` | 22 | 16 | 759 | 32 | 1 | 178 |
 | `realm/atlas` | 34 | 31 | 378 | 7 | 1 | 129 |
 | `realm/attributes` | 33 | 14 | 215 | 9 | 1 | 220 |
-| `realm/badges` | 34 | 23 | 551 | 27 | 1 | 207 |
+| `realm/badges` | 33 | 23 | 550 | 27 | 1 | 207 |
 | `realm/bossfight` | 14 | 8 | 381 | 70 | 1 | 82 |
 | `realm/bossloot` | 9 | 7 | 151 | 45 | 1 | 73 |
 | `realm/casino` | 83 | 33 | 469 | 170 | 83 | 251 |
@@ -65,7 +67,7 @@ A clause is one `ensures` statement outside of tests. Lines are physical lines. 
 | `realm/dens` | 21 | 8 | 168 | 7 | 12 | 108 |
 | `realm/digest` | 28 | 24 | 342 | 100 | 346 | 53 |
 | `realm/encounters` | 15 | 11 | 108 | 56 | 1 | 128 |
-| `realm/field` | 14 | 29 | 439 | 8 | 12 | 497 |
+| `realm/field` | 14 | 33 | 489 | 8 | 12 | 497 |
 | `realm/finds` | 21 | 10 | 176 | 8 | 14 | 125 |
 | `realm/forge` | 58 | 22 | 381 | 73 | 1 | 215 |
 | `realm/fortune` | 13 | 5 | 75 | 30 | 1 | 80 |
@@ -73,23 +75,28 @@ A clause is one `ensures` statement outside of tests. Lines are physical lines. 
 | `realm/frontier` | 49 | 20 | 647 | 23 | 21 | 481 |
 | `realm/gate` | 5 | 1 | 23 | 13 | 1 | 25 |
 | `realm/gifts` | 14 | 5 | 60 | 15 | 1 | 74 |
-| `realm/harvest` | 11 | 11 | 185 | 5 | 12 | 137 |
+| `realm/guildhall` | 1 | 1 | 978 | 5 | 1 | 227 |
+| `realm/guilds` | 37 | 16 | 224 | 83 | 1 | 124 |
+| `realm/guildworks` | 130 | 61 | 816 | 331 | 76 | 44 |
+| `realm/harvest` | 11 | 12 | 195 | 5 | 12 | 137 |
 | `realm/http` | 0 | 0 | 810 | 0 | 0 | 898 |
 | `realm/kit` | 48 | 18 | 269 | 67 | 1 | 141 |
-| `realm/land` | 11 | 6 | 187 | 6 | 1 | 153 |
+| `realm/land` | 11 | 6 | 195 | 6 | 1 | 153 |
 | `realm/mail` | 26 | 10 | 432 | 37 | 1 | 394 |
 | `realm/outfit` | 39 | 27 | 488 | 21 | 1 | 541 |
 | `realm/pack` | 23 | 8 | 117 | 20 | 1 | 114 |
 | `realm/places` | 15 | 5 | 231 | 7 | 1 | 146 |
 | `realm/pvp` | 66 | 41 | 1,104 | 215 | 11 | 353 |
 | `realm/quests` | 51 | 40 | 636 | 26 | 1 | 297 |
+| `realm/raidfight` | 29 | 25 | 1,265 | 130 | 5 | 210 |
+| `realm/raids` | 45 | 28 | 377 | 141 | 11 | 194 |
 | `realm/relics` | 28 | 14 | 347 | 8 | 1 | 130 |
-| `realm/rest` | 23 | 21 | 484 | 0 | 1 | 1,400 |
+| `realm/rest` | 23 | 22 | 494 | 0 | 1 | 1,400 |
 | `realm/rewards` | 11 | 4 | 44 | 13 | 1 | 29 |
 | `realm/rooms` | 56 | 15 | 463 | 48 | 21 | 271 |
 | `realm/roster` | 18 | 11 | 997 | 0 | 1 | 125 |
 | `realm/rotations` | 24 | 22 | 332 | 39 | 1 | 217 |
-| `realm/save` | 0 | 0 | 485 | 0 | 0 | 411 |
+| `realm/save` | 0 | 0 | 501 | 0 | 0 | 439 |
 | `realm/shares` | 12 | 5 | 84 | 14 | 1 | 67 |
 | `realm/sitegate` | 17 | 15 | 308 | 8 | 27 | 188 |
 | `realm/siteplay` | 39 | 33 | 1,048 | 204 | 9 | 178 |
@@ -97,9 +104,9 @@ A clause is one `ensures` statement outside of tests. Lines are physical lines. 
 | `realm/spoils` | 9 | 9 | 141 | 10 | 1 | 146 |
 | `realm/standings` | 29 | 9 | 188 | 33 | 11 | 147 |
 | `realm/styles` | 10 | 15 | 178 | 8 | 1 | 390 |
-| `realm/tactics` | 26 | 15 | 965 | 34 | 1 | 450 |
+| `realm/tactics` | 26 | 15 | 982 | 34 | 1 | 450 |
 | `realm/talents` | 15 | 14 | 289 | 18 | 1 | 195 |
-| `realm/tokens` | 27 | 17 | 279 | 31 | 1 | 217 |
+| `realm/tokens` | 29 | 18 | 290 | 35 | 1 | 238 |
 | `realm/trail` | 14 | 9 | 185 | 15 | 1 | 137 |
 | `realm/training` | 3 | 0 | 118 | 0 | 1 | 286 |
 | `realm/upkeep` | 45 | 11 | 168 | 19 | 1 | 164 |
@@ -116,7 +123,7 @@ A clause is one `ensures` statement outside of tests. Lines are physical lines. 
 
 | Package | Clauses | Total functions | Code lines | Rule lines | Proof lines | Test lines |
 |---|---:|---:|---:|---:|---:|---:|
-| `realm/app` | 0 | 0 | 23,442 | 0 | 12 | 13,450 |
+| `realm/app` | 0 | 0 | 27,772 | 0 | 12 | 16,848 |
 
 ## Engine studies at the repository root
 

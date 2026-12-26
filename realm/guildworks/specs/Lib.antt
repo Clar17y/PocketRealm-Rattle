@@ -1,0 +1,331 @@
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, min, max
+from native.Bool use eqb, ltb
+from native.List use get_elem?, set
+from std.Bool use Bool, cond, true, false
+from std.List use List, [], ◌∷◌
+from std.Option use get_or
+from RattleIeee.Arithmetic use add, sub, mul, div, to_whole, ties_away, toward_positive
+from RattleIeee.Compare use lt
+from RattleIeee.Float use Float, binary64
+from Rattle.core.specs.Numbers.F64.Plain use least
+from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+use Rattle.guilds.specs as G
+use Rattle.quests.specs as Q
+use Rattle.rolls.specs as R
+use Rattle.wilds.specs as W
+
+-- Refusals continue the list of the guilds crate:
+-- 31 unknown upgrade     32 unknown tier           33 another guild
+-- 34 guild level         35 treasury               36 already running
+-- 41 unknown project     42 a project is running   43 already completed
+-- 44 projects missing    45 not the running project
+-- 46 only the War Room   47 enough turns           48 treasury
+-- 49 the member's limit  50 no such material here  51 enough of it
+-- 52 no positive amount
+-- 61 unknown path        62 guild level            63 path already chosen
+-- 64 no path yet         65 the same path          66 treasury
+-- 71 neither officer nor leader for a reroll       72 not an open contract
+
+-- ---- Treasury and tax
+
+abbrev pub vault : ℕ → ℕ
+vault level = 200000 + 15000 * level
+
+abbrev pub percent : ℕ → Float
+percent n = R.frac n 100
+
+abbrev pub whole : Float → ℕ
+whole x = float_as_unsigned 32 x
+
+-- floor(turns * (rate / 100))
+abbrev pub tax : ℕ → ℕ → ℕ
+tax turns rate = min turns (whole (mul binary64 (R.fp turns) (percent rate)))
+
+abbrev pub kept : ℕ → Float
+kept rate = sub binary64 (R.fp 1) (percent rate)
+
+-- ceil(cost / (1 - rate / 100))
+abbrev pub raised : ℕ → ℕ → ℕ
+raised cost rate = cond (eqb rate 0) cost
+    (whole (to_whole toward_positive binary64 (div binary64 (R.fp cost) (kept rate))))
+
+-- floor(turns * (1 - rate / 100))
+abbrev pub lowered : ℕ → ℕ → ℕ
+lowered turns rate = cond (eqb rate 0) turns (whole (mul binary64 (R.fp turns) (kept rate)))
+
+-- A treasury above its limit receives nothing.
+abbrev pub received : ℕ → ℕ → ℕ → ℕ
+received amount level treasury = min amount (vault level - treasury)
+
+-- ---- Experience. The threshold n is floor(100 * level^1.8), stated without
+-- roots as n^5 ≤ 10^10 * level^9 < (n + 1)^5.
+
+abbrev pub fifth : ℕ → ℕ
+fifth n = n * n * n * n * n
+
+abbrev pub reach : ℕ → ℕ
+reach level = 10000000000 * (fifth level * (level * level * level * level))
+
+-- The same number by halving the range of candidates. Fuel counts the halvings.
+abbrev pub twice : ℕ → ℕ
+twice zero = 1
+twice (suc fuel) = 2 * twice fuel
+
+abbrev pub halved : ℕ → ℕ → ℕ → ℕ → ℕ
+halved zero low _ _ = low
+halved (suc fuel) low high goal =
+    cond (eqb (high - low) 1) low
+        (cond (ltb goal (fifth (low + (high - low) / 2)))
+            (halved fuel low (low + (high - low) / 2) goal)
+            (halved fuel (low + (high - low) / 2) high goal))
+
+-- One step after the other while the experience lasts. Fuel counts the levels
+-- still ahead. First the level, then what is left.
+abbrev pub risen : ℕ → ℕ → ℕ → ℕ → ℕ
+risen zero _ level _ = level
+risen (suc fuel) halvings level have =
+    cond (ltb have (halved halvings 0 25118865 (reach level))) level
+        (risen fuel halvings (level + 1) (have - halved halvings 0 25118865 (reach level)))
+
+abbrev pub spared : ℕ → ℕ → ℕ → ℕ → ℕ
+spared zero _ _ have = have
+spared (suc fuel) halvings level have =
+    cond (ltb have (halved halvings 0 25118865 (reach level))) have
+        (spared fuel halvings (level + 1) (have - halved halvings 0 25118865 (reach level)))
+
+-- ---- Bonuses. Effects: 0 skill experience, 1 gathering yield, 2 critical
+-- crafts, 3 damage, 4 defence, 5 travel cost, 6 repair cost. Upgrade kinds are
+-- the first five effects. A tier is named by its guild level.
+
+abbrev pub active : ℕ → ℕ → Bool
+active last now = ltb now (last + 172800000)
+
+abbrev pub step : ℕ → ℕ
+step tier = cond (eqb tier 1) 1 (cond (eqb tier 10) 2 (cond (eqb tier 25) 3 0))
+
+abbrev pub strength : ℕ → ℕ → ℕ
+strength kind tier = cond (eqb kind 1) (10 * step tier) (5 * step tier)
+
+abbrev pub price : ℕ → ℕ → ℕ
+price kind tier = cond (G.within 2 3 kind)
+    (cond (eqb tier 1) 8000 (cond (eqb tier 10) 15000 25000))
+    (cond (eqb tier 1) 5000 (cond (eqb tier 10) 10000 20000))
+
+abbrev pub buying : ℕ → ℕ → ℕ → Bool → ℕ → ℕ → Bool → ℕ
+buying kind tier role own level treasury running =
+    cond (ltb 4 kind) 31 (cond (eqb (step tier) 0) 32
+        (G.first (G.officer role) (cond own (cond (ltb level tier) 34
+            (cond (ltb treasury (price kind tier)) 35 (cond running 36 0))) 33)))
+
+-- An upgrade counts a tenth per active member. An absent part is zero, which
+-- the binary64 sum keeps unchanged.
+abbrev pub scale : ℕ → Float
+scale members = least (mul binary64 (R.fp members) (percent 10)) (R.fp 1)
+
+abbrev pub bonus : ℕ → ℕ → ℕ → ℕ → Float
+bonus upgrade members project path =
+    add binary64 (add binary64 (mul binary64 (percent upgrade) (scale members))
+        (percent project)) (percent path)
+
+abbrev pub positive : Float → Bool
+positive x = lt (R.fp 0) x
+
+-- floor(xp * (1 + b)), where guild and scroll together count at most one half.
+abbrev pub trained : ℕ → Float → ℕ → ℕ
+trained xp guild scroll =
+    let b = least (add binary64 guild (percent scroll)) (percent 50) in
+    cond (positive b) (whole (mul binary64 (R.fp xp) (add binary64 (R.fp 1) b))) xp
+
+abbrev pub boosted : ℕ → Float → ℕ
+boosted value b = cond (positive b)
+    (whole (to_whole ties_away binary64 (mul binary64 (R.fp value) (add binary64 (R.fp 1) b)))) value
+
+abbrev pub reduced : ℕ → Float → ℕ
+reduced cost b = cond (positive b)
+    (max 1 (whole (to_whole ties_away binary64
+        (mul binary64 (R.fp cost) (sub binary64 (R.fp 1) b))))) cost
+
+abbrev pub luck : Float → ℕ → ℕ
+luck guild scroll =
+    let b = add binary64 guild (percent scroll) in
+    cond (positive b) (whole (div binary64 b (R.frac 2 1000))) 0
+
+abbrev pub harvest : Float → ℕ → Float
+harvest guild scroll = add binary64 (R.fp 1) (add binary64 guild (percent scroll))
+
+-- ---- Contracts, in the original's order: 0 kill_count, 1 kill_family,
+-- 2 boss_rounds, 3 craft_items, 4 craft_rare, 5 gather_actions,
+-- 6 exploration_turns, 7 pvp_wins
+
+abbrev pub category : ℕ → ℕ
+category kind = cond (ltb kind 3) 0 (cond (ltb kind 5) 1 (kind - 3))
+
+abbrev pub pick : ℕ → ℕ → ℕ → ℕ → ℕ
+pick band low middle high = cond (eqb band 0) low (cond (eqb band 1) middle high)
+
+abbrev pub goal : ℕ → ℕ → ℕ
+goal kind band =
+    cond (eqb kind 0) (pick band 2000 5000 15000) (cond (eqb kind 1) (pick band 5000 15000 40000)
+    (cond (eqb kind 2) (pick band 500 1500 3750) (cond (eqb kind 3) (pick band 5000 20000 50000)
+    (cond (eqb kind 4) (pick band 50 150 500) (cond (eqb kind 5) (pick band 10000 40000 100000)
+    (cond (eqb kind 6) (pick band 500000 2000000 5000000)
+    (cond (eqb kind 7) (pick band 1000 3000 10000) 0)))))))
+
+-- Whether an officer or leader may spend a reroll on an open contract.
+abbrev pub rerolling : ℕ → Bool → ℕ
+rerolling role found = cond (ltb role 2) 71 (cond found 0 72)
+
+abbrev pub exchanged : List ℕ → ℕ → ℕ → List ℕ
+exchanged order i j =
+    set (set order i (get_or (get_elem? order j) 0)) j (get_or (get_elem? order i) 0)
+
+-- Fisher-Yates from the last place down, one draw for each place but the first.
+abbrev pub shuffled : ℕ → ℕ → List ℕ → List ℕ
+shuffled zero _ order = order
+shuffled (suc i) seed order =
+    let word = Q.step seed in shuffled i word (exchanged order (suc i) (W.roll 0 (suc i) word))
+
+abbrev pub steps : ℕ → ℕ → ℕ
+steps zero seed = seed
+steps (suc n) seed = steps n (Q.step seed)
+
+-- 8 means that no kind is left, which cannot happen for all eight kinds.
+abbrev pub second : List ℕ → ℕ → ℕ
+second [] _ = 8
+second (kind ∷ rest) first = cond (eqb (category kind) (category first)) (second rest first) kind
+
+abbrev pub third : List ℕ → ℕ → ℕ → ℕ
+third [] _ _ = 8
+third (kind ∷ rest) a b = cond (eqb kind a) (third rest a b) (cond (eqb kind b) (third rest a b) kind)
+
+-- Whether a list names this number.
+abbrev pub has : List ℕ → ℕ → Bool
+has [] _ = false
+has (first ∷ rest) x = cond (eqb first x) true (has rest x)
+
+-- How many kinds from this one on no open contract has, and one of them by its
+-- place, counted down from the first. Fuel is the number of kinds still ahead.
+abbrev pub spare : ℕ → List ℕ → ℕ
+spare zero _ = 0
+spare (suc fuel) used = cond (has used (7 - fuel)) (spare fuel used) (1 + spare fuel used)
+
+abbrev pub free : ℕ → List ℕ → ℕ → ℕ
+free zero _ _ = 8
+free (suc fuel) used place = cond (has used (7 - fuel)) (free fuel used place)
+    (cond (eqb place 0) (7 - fuel) (free fuel used (place - 1)))
+
+abbrev pub order : ℕ → List ℕ
+order seed = shuffled 7 seed (0 ∷ 1 ∷ 2 ∷ 3 ∷ 4 ∷ 5 ∷ 6 ∷ 7 ∷ [])
+
+-- The kinds of a week: the first one, the next of another category and the
+-- next one that is still free.
+abbrev pub head : List ℕ → ℕ
+head [] = 8
+head (kind ∷ _) = kind
+
+abbrev pub kind_two : List ℕ → ℕ
+kind_two kinds = second kinds (head kinds)
+
+abbrev pub kind_three : List ℕ → ℕ
+kind_three kinds = third kinds (head kinds) (second kinds (head kinds))
+
+-- ---- Projects, in the original's order: 0 Guild Forge, 1 War Room,
+-- 2 Scout Network, 3 Advanced Forge, 4 Barracks, 5 Cartographer's Lodge,
+-- 6 Apothecary, 7 Master Workshop, 8 Raid Hall, 9 Explorer's Guild.
+-- Materials: 0 ore, 1 ingot, 2 log, 3 plank, 4 herb, 5 leather, 6 cloth.
+
+abbrev pub effort : ℕ → ℕ
+effort project = cond (ltb project 3) 150000 (cond (ltb project 7) 500000 1000000)
+
+abbrev pub prize : ℕ → ℕ
+prize project = cond (ltb project 3) 500 (cond (ltb project 6) 1000 (cond (eqb project 6) 800 2000))
+
+abbrev pub need : ℕ → ℕ → ℕ
+need project material =
+    cond (eqb project 0) (cond (eqb material 0) 1000 (cond (eqb material 1) 500 0))
+    (cond (eqb project 1) (cond (eqb material 5) 750 (cond (eqb material 3) 500 0))
+    (cond (eqb project 2) (cond (eqb material 4) 500 (cond (eqb material 3) 750 0))
+    (cond (eqb project 3) (cond (eqb material 0) 2500 (cond (eqb material 1) 1000 0))
+    (cond (eqb project 4) (cond (eqb material 5) 1500 (cond (eqb material 1) 1000 0))
+    (cond (eqb project 5) (cond (eqb material 3) 1250 (cond (eqb material 4) 1000 0))
+    (cond (eqb project 6) (cond (eqb material 4) 1000 (cond (eqb material 6) 750 0))
+    (cond (eqb project 7) (cond (eqb material 0) 5000 (cond (eqb material 1) 2500 (cond (eqb material 4) 1500 0)))
+    (cond (eqb project 8) (cond (eqb material 5) 2500 (cond (eqb material 1) 2000 (cond (eqb material 3) 1500 0)))
+    (cond (eqb project 9) (cond (eqb material 3) 2500 (cond (eqb material 4) 2000 (cond (eqb material 6) 1500 0)))
+    0)))))))))
+
+-- The lasting bonus of a completed project in whole percents.
+abbrev pub perk : ℕ → ℕ → ℕ
+perk project effect =
+    cond (eqb effect 0) (cond (eqb project 1) 5 (cond (eqb project 4) 10 (cond (eqb project 8) 15 0)))
+    (cond (eqb effect 1) (cond (eqb project 9) 15 0)
+    (cond (eqb effect 2) (cond (eqb project 0) 5 (cond (eqb project 3) 10 (cond (eqb project 7) 15 0)))
+    (cond (eqb effect 5) (cond (eqb project 2) 10 (cond (eqb project 5) 20 (cond (eqb project 9) 30 0)))
+    (cond (eqb effect 6) (cond (eqb project 6) 10 0) 0))))
+
+-- Of several completed projects only the largest perk counts.
+abbrev pub best : List ℕ → ℕ → ℕ
+best [] _ = 0
+best (project ∷ rest) effect = max (perk project effect) (best rest effect)
+
+abbrev pub both : Bool → Bool → Bool
+both a b = cond a b false
+
+abbrev pub either : Bool → Bool → Bool
+either a b = cond a true b
+
+abbrev pub unlocked : List ℕ → ℕ → Bool
+unlocked built project =
+    cond (ltb project 3) true
+    (cond (ltb project 6) (has built (project - 3))
+    (cond (eqb project 6) (either (has built 0) (either (has built 1) (has built 2)))
+    (both (has built (project - 4)) (has built 6))))
+
+abbrev pub starting : ℕ → ℕ → Bool → Bool → Bool → Bool → ℕ
+starting project role own running completed ready =
+    cond (ltb 9 project) 41 (G.first (G.officer role) (cond own (cond running 42
+        (cond completed 43 (cond ready 0 44))) 33))
+
+-- Clip to what the project still needs, then refuse the whole amount.
+abbrev pub clipped : ℕ → ℕ → ℕ → ℕ
+clipped amount given needed = min amount (needed - given)
+
+abbrev pub funding : ℕ → Bool → Bool → ℕ → ℕ → ℕ → ℕ
+funding amount own running given needed mine =
+    cond (eqb amount 0) 52 (cond own (cond running (cond (ltb given needed)
+        (cond (ltb 50000 (mine + clipped amount given needed)) 49 0) 47) 45) 33)
+
+abbrev pub endowing : ℕ → Bool → Bool → ℕ → ℕ → ℕ → ℕ → ℕ
+endowing amount own running project given needed treasury =
+    cond (eqb amount 0) 52 (cond own (cond running (cond (eqb project 1)
+        (cond (ltb given needed) (cond (ltb treasury (clipped amount given needed)) 48 0) 47)
+        46) 45) 33)
+
+abbrev pub supplying : ℕ → Bool → Bool → ℕ → ℕ → ℕ → ℕ
+supplying amount own running given needed mine =
+    cond (eqb amount 0) 52 (cond own (cond running (cond (eqb needed 0) 50 (cond (ltb given needed)
+        (cond (ltb 200 (mine + clipped amount given needed)) 49 0) 51)) 45) 33)
+
+-- ---- Specialization: 0 none, 1 Warfare, 2 Industry, 3 Discovery
+
+abbrev pub rung : ℕ → ℕ
+rung level = cond (ltb level 10) 0 (cond (ltb level 25) 1 (cond (ltb level 40) 2 3))
+
+abbrev pub gift : ℕ → ℕ → ℕ → ℕ
+gift path tier effect =
+    cond (eqb path 1) (cond (eqb effect 0) (5 * tier) (cond (eqb effect 3) (5 * tier)
+        (cond (eqb effect 4) (cond (eqb tier 3) 5 0) 0)))
+    (cond (eqb path 2) (cond (eqb effect 2) (5 * tier) (cond (eqb effect 1) (10 * tier)
+        (cond (eqb effect 6) (10 * (tier - 1)) 0)))
+    (cond (eqb path 3) (cond (eqb effect 5) (10 * tier) (cond (eqb effect 1)
+        (cond (eqb tier 3) 50 (15 * tier)) 0)) 0))
+
+abbrev pub choosing : ℕ → ℕ → Bool → ℕ → ℕ → ℕ
+choosing path role own level current =
+    cond (G.within 1 3 path) (G.first (G.leader role) (cond own (cond (ltb level 10) 62
+        (cond (eqb current 0) 0 63)) 33)) 61
+
+abbrev pub changing : ℕ → ℕ → Bool → ℕ → ℕ → ℕ
+changing path role own current treasury =
+    cond (G.within 1 3 path) (G.first (G.leader role) (cond own (cond (eqb current 0) 64
+        (cond (eqb current path) 65 (cond (ltb treasury 500000) 66 0))) 33)) 61

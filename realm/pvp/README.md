@@ -18,7 +18,7 @@ The Arena opens to every member of a private party at character level 10. Your o
 - You can attack the same player again after six hours. If that player attacked you in the last seven days, your attack is a revenge and costs 250 turns. The button still asks for 500 and stays closed if you have less, as in the original.
 - You can challenge players within a quarter of your own rating, or 100 points if that is more. The ladder looks further when it finds fewer than ten opponents, so it can show somebody whom you cannot challenge yet.
 - A friendly fight costs its turns and nothing else. Your friend gets a letter with the result. It calls a draw a loss, as in the original.
-- Every win counts toward the Arena achievements, but a tier unlocks only when you win a fight that somebody else started. An attack that you win counts for no assignment either. The original has the same gap.
+- Every win counts toward the Arena achievements, but a tier unlocks only when you win a fight that somebody else started. An attack that you win counts for no assignment and no guild contract either. The original has the same gap.
 
 The game refuses an attack before it costs anything: during a fight in an encounter site, outside a town, below level 10, while you recover, without health, within the six hours, outside the rating range, with too few turns or when the other player's save file is full.
 
@@ -28,7 +28,7 @@ Others can attack you while you fight your way through a site. Your room stays a
 
 - The original shows an error after an attack that you win, although it saves the fight. Here you see the result.
 - The ladder and the rankings list every member from level 10, not only those who have opened the Arena before.
-- Arena assignments can appear on your quest board after your first scouting, attack or defense. A defense that you do not lose counts for them only if your character's save has already changed that day (UTC), for example through a hunt. Opening the board or marking alerts as read is not enough, and earlier defenses are not credited later.
+- Arena assignments can appear on your quest board after your first scouting, attack or defense. A defense that you do not lose counts on the board of its day (UTC), even if you have not played that day. In the original you have to open that board first.
 - Alerts stay until you choose **Mark all as read**, which covers the fights on that page. There are no push messages.
 - Each side keeps its last 100 fights. Rotations with hundreds of steps can fill the file sooner. Then the group's oldest fights go first.
 - Somebody else's attack changes your save. If the game then calls a form outdated, reload the page and try again. Nothing was charged.

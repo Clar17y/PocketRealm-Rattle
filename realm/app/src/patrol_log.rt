@@ -139,6 +139,8 @@ fn rewind(mut word: u32, count: u32) -> u32 {
 
 struct Departure {
     at: u64,
+    boon: crate::guild_log::Boon,
+    // The turns after a guild's tax on an exploration.
     offered: u32,
     spent: u32,
     from: u32,
@@ -233,14 +235,16 @@ impl<'a> Replay<'a> {
         };
         if picked != (mob,prefix,elite,leg.seed) { return Err(BAD_SAVE); }
         let (battle, stamina, mana) = tactics::ambush_changed(&d.stats, self.hp, self.stamina, self.mana,
-            d.level, d.mask, &d.worn, d.form, d.marks.creature(mob)?, prefix, elite, leg.seed, &r.slots, &r.book, &self.stock)?;
+            d.level, d.mask, &d.worn, d.form, d.marks.creature(mob)?, prefix, elite, leg.seed, &r.slots, &r.book, &self.stock,
+            d.boon.might())?;
         self.stamina = stamina;
         self.mana = mana;
         patrol::deplete(&mut self.stock, battle.consumed).ok_or(BAD_SAVE)?;
         let raw = patrol::shares(d.level, d.form, d.mask, &d.worn, &battle)?;
         for i in 0..3 {
             let paid = leg.paid[i];
-            self.windows[i].accept(raw[i], paid)?;
+            // The window counts the award before the guild's bonus.
+            self.windows[i].accept(raw[i], d.boon.award(paid, raw[i]).ok_or(BAD_SAVE)?)?;
             self.paid[i] = self.paid[i].checked_add(paid).ok_or(BAD_SAVE)?;
             self.character += progression::compute_character(paid);
         }
@@ -314,7 +318,7 @@ fn checked(g: &Game, lane: usize, details: bool) -> Outcome<Playback> {
     if lane == FOREST {
         let t = &g.journey.as_ref().ok_or(BAD_SAVE)?.last;
         let mut a = Replay::new(g, lane, r, details, Departure {
-            at:t.at, offered:t.offered, spent:t.spent, from:1, before:t.before, tier:t.tier,
+            at:t.at, boon:t.boon, offered:t.turns(), spent:t.spent, from:1, before:t.before, tier:t.tier,
             stats:t.stats, level:t.level, form:t.form, mask:t.mask, worn:t.worn, hp:t.start_hp, marks:t.marks,
         })?;
         for e in &t.events {
@@ -336,7 +340,7 @@ fn checked(g: &Game, lane: usize, details: bool) -> Outcome<Playback> {
     let w = g.world.as_ref().ok_or(BAD_SAVE)?;
     let t = if lane == WORLD { w.journey.as_ref() } else { w.trip.as_ref() }.ok_or(BAD_SAVE)?;
     let mut a = Replay::new(g, lane, r, details, Departure {
-        at:t.at, offered:t.offered, spent:t.spent, from:t.from, before:t.before, tier:t.tier,
+        at:t.at, boon:t.boon, offered:t.turns(), spent:t.spent, from:t.from, before:t.before, tier:t.tier,
         stats:t.stats, level:t.level, form:t.form, mask:t.mask, worn:t.worn, hp:t.start_hp,
         marks:if lane == TRAVEL { CALM } else { t.marks },
     })?;

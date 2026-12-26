@@ -4,9 +4,9 @@
 
 PocketRealm is a role-playing game for the browser, written in TypeScript with a database behind it. Rattle is a programming language whose compiler refuses to build a function unless it can prove the statements written next to it. This project rebuilds the game in Rattle, area by area, and checks each area against [one fixed revision](https://github.com/Clar17y/PocketRealm/tree/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31) of the original.
 
-After 32<!--=releases--> releases the program has playable features in 25<!--=areas_playable--> of the original's 27<!--=areas--> screen areas, for one player or a small invited group on one computer. Releases were compared with the original, attacked with deliberate faults, played over HTTP and, later, reviewed by a reader who had not written the code. Each of those methods caught errors that the others had missed. There is no fair speed comparison of the whole game with the original, and nobody measured the effort the port took.
+After 33<!--=releases--> releases the program has playable features in 26<!--=areas_playable--> of the original's 27<!--=areas--> screen areas, for one player or a small invited group on one computer. Releases were compared with the original, attacked with deliberate faults, played over HTTP and, later, reviewed by a reader who had not written the code. Each of those methods caught errors that the others had missed. There is no fair speed comparison of the whole game with the original, and nobody measured the effort the port took.
 
-The latest release covered here is World bosses. The sources already contain the next one, with accounts, a casino, a trophy exchange and zone events. Its builds, timings and full check are not recorded yet, so it counts in the figures about sources and in none about releases. In these sources the rule packages carry 1,673<!--=game_clauses--> statements that the compiler has to prove. The application around them has 23,442<!--=app_code_lines--> lines without its tests. They answer requests, build pages and decide which rule to call and what to save, and they carry 0<!--=app_clauses-->.
+The latest release covered here is World bosses. The sources already contain the next one, with accounts, a casino, a trophy exchange and zone events. Its builds, timings and full check are not recorded yet, so it counts in the figures about sources and in none about releases. In these sources the rule packages carry 1,916<!--=game_clauses--> statements that the compiler has to prove. The application around them has 27,772<!--=app_code_lines--> lines without its tests. They answer requests, build pages and decide which rule to call and what to save, and they carry 0<!--=app_clauses-->.
 
 [Every release and package, from the records](AREAS.md) · [What was found in the original game](ORIGINAL.md) · [Which method found what, and where reports and records differ](METHODS.md) · [Play the game](../realm/README.md) · [Progress by screen](../realm/PROGRESS.md)
 
@@ -23,8 +23,8 @@ A **clause** is a named statement after a function, such as "a refused spend lea
 
 | Part of the repository | Packages | Clauses | Code lines | Rule lines | Proof lines | Test lines |
 |---|---:|---:|---:|---:|---:|---:|
-| Rule packages of the game (`realm/`) | 58<!--=game_crates--> | 1,673<!--=game_clauses--> | 22,353<!--=game_code_lines--> | 2,280<!--=game_spec_lines--> | 735<!--=game_proof_lines--> | 14,055<!--=game_test_lines--> |
-| The application (`realm/app`) | 1<!--=app_crates--> | 0<!--=app_clauses--> | 23,442<!--=app_code_lines--> | 0<!--=app_spec_lines--> | 12<!--=app_proof_lines--> | 13,450<!--=app_test_lines--> |
+| Rule packages of the game (`realm/`) | 63<!--=game_crates--> | 1,916<!--=game_clauses--> | 26,134<!--=game_code_lines--> | 2,974<!--=game_spec_lines--> | 829<!--=game_proof_lines--> | 14,903<!--=game_test_lines--> |
+| The application (`realm/app`) | 1<!--=app_crates--> | 0<!--=app_clauses--> | 27,772<!--=app_code_lines--> | 0<!--=app_spec_lines--> | 12<!--=app_proof_lines--> | 16,848<!--=app_test_lines--> |
 | Earlier studies of single engine rules | 48<!--=engine_crates--> | 1,893<!--=engine_clauses--> | 13,916<!--=engine_code_lines--> | 4,254<!--=engine_spec_lines--> | 915<!--=engine_proof_lines--> | 18,796<!--=engine_test_lines--> |
 
 Rule lines define what a clause refers to. Proof lines are steps that the compiler did not find by itself. [Appendix A](AREAS.md#game-packages-under-realm) gives the count for each package. Two of the game packages have no clause at all: the [HTTP reader](../realm/http/src/lib.rt) and the [file storage](../realm/save/src/lib.rt).
@@ -38,7 +38,7 @@ A clause says that a function matches a rule that the authors wrote down. It doe
 - Sockets, HTTP parsing, sessions, cookies and form tokens.
 - Files: the save format, its reader, the lock, the write and recovery after an interruption.
 - The clock. Time is an argument to every rule.
-- All page text and layout. The largest file of the application has 3,522<!--=largest_app_file_lines--> lines and does nothing else.
+- All page text and layout. The largest file of the application has 3,588<!--=largest_app_file_lines--> lines and does nothing else.
 - The order of steps: which rules run, when, and what is saved afterwards.
 - The choice of actions: which button leads to which rule, and whether an event reaches quests and achievements.
 - A whole round against a world boss, an enemy that several players fight together. The hit roll, damage and health are proved one by one. Who acts, heals and is attacked, and in which order, is not.
@@ -60,7 +60,7 @@ Six methods were used across the releases. [Appendix C](METHODS.md) lists the ca
 
 Four observations follow from the cases.
 
-- **Proofs moved errors, they did not remove them.** In the 30<!--=releases_with_fault_counts--> releases that count them, 585<!--=faults_added--> deliberate faults were added and all were refused, 399<!--=witnesses_added--> with a concrete counterexample. The last full check refused 642<!--=faults_refused_last-->. Yet in the cases the reports describe, the errors that reached a finished build were in clause-free code, in a test or in the rule text itself.
+- **Proofs moved errors, they did not remove them.** In the 32<!--=releases_with_fault_counts--> releases that count them, 728<!--=faults_added--> deliberate faults were added and all were refused, 484<!--=witnesses_added--> with a concrete counterexample. The last full check refused 784<!--=faults_refused_last-->. Yet in the cases the reports describe, the errors that reached a finished build were in clause-free code, in a test or in the rule text itself.
 - **Comparison is the only link to the original.** It found errors in the port and in the comparison itself. In Rooms its first version sorted the results back into storage order and hid a real difference.
 - **Late methods found the costly errors.** Mail could refuse a letter the browser had accepted, because a browser counts a line break once and sends it as two characters. Every form also revealed when other players wrote mail. Both were found by [review after all checks passed](../realm/mail/results/REPORT.md#two-faults-that-every-check-had-passed).
 - **Stops are tested, not proved.** A round against a world boss can change every fighter's file and the shared record of the fight. The [tests](../realm/encounters/results/REPORT.md#one-decision-several-files) recreated 357<!--=boss_stops--> states that a stop could leave before, between and after those writes, and every restart finished with exactly the expected files. They also killed the running game until 36<!--=boss_kills--> kills had hit such a gap. No answered sign-up was lost and no round happened twice.
@@ -87,18 +87,18 @@ All figures are for one build machine and builds that reuse earlier results.
 
 | Measure | First release | Latest release |
 |---|---:|---:|
-| Native tests in the whole game | 33<!--=native_tests_first--> | 999<!--=native_tests_last--> |
-| Source files that the build record lists | 84<!--=sources_first--> | 1,006<!--=sources_last--> |
-| Size of the program | 369<!--=binary_kib_first--> KiB | 3,436<!--=binary_kib_last--> KiB |
-| Longest successful build command | 28<!--=build_s_first--> s | 740<!--=build_s_last--> s |
-| Highest build memory | 1.6<!--=build_peak_gib_first--> GiB | 12.7<!--=build_peak_gib_last--> GiB |
+| Native tests in the whole game | 33<!--=native_tests_first--> | 1,145<!--=native_tests_last--> |
+| Source files that the build record lists | 84<!--=sources_first--> | 1,082<!--=sources_last--> |
+| Size of the program | 369<!--=binary_kib_first--> KiB | 4,260<!--=binary_kib_last--> KiB |
+| Longest successful build command | 28<!--=build_s_first--> s | 667<!--=build_s_last--> s |
+| Highest build memory | 1.6<!--=build_peak_gib_first--> GiB | 16.9<!--=build_peak_gib_last--> GiB |
 | Memory of the running server | 500<!--=server_peak_kib_first--> KiB | 2,872<!--=server_peak_kib_last--> KiB in Rankings. World bosses did not record it |
 
-The program grew 9.3<!--=binary_growth--> times. The application is compiled as one whole program, and build memory grew with it. One test, a whole boss fight with all its saves, no longer finished within 60<!--=test_limit_s_before--> seconds, so the limit is now 240<!--=test_limit_s-->.
+The program grew 11.5<!--=binary_growth--> times. The application is compiled as one whole program, and build memory grew with it. One test, a whole boss fight with all its saves, no longer finished within 60<!--=test_limit_s_before--> seconds, so the limit is now 240<!--=test_limit_s-->.
 
-The first report gives under two minutes for the full check of everything, in its text only. The check took 21<!--=check_minutes_first--> minutes when first recorded and 121<!--=check_minutes_longest--> minutes by the Quests release. It was later split into parts that run side by side: 55<!--=check_minutes_last--> minutes of waiting for 219<!--=check_summed_minutes_last--> minutes of summed work. [Running faults in parallel](../proofbatch/README.md) had earlier cut one set from 368<!--=fault_set_s_before--> to 133<!--=fault_set_s_after--> seconds.
+The first report gives under two minutes for the full check of everything, in its text only. The check took 21<!--=check_minutes_first--> minutes when first recorded and 121<!--=check_minutes_longest--> minutes by the Quests release. It was later split into parts that run side by side: 70<!--=check_minutes_last--> minutes of waiting for 274<!--=check_summed_minutes_last--> minutes of summed work. [Running faults in parallel](../proofbatch/README.md) had earlier cut one set from 368<!--=fault_set_s_before--> to 133<!--=fault_set_s_after--> seconds.
 
-The native unit tests have 27,505<!--=native_test_lines--> lines. The drivers that compare with the original and play campaigns have 65,078<!--=driver_lines--> lines of Python and JavaScript, more than the native game without its tests. Rule text is small: 2,280<!--=game_spec_lines--> lines. Proof text is smaller still, because the compiler finds most proofs by itself. 39<!--=packages_proved_alone--> of the 56<!--=packages_with_clauses--> packages with clauses needed no proof text at all, 14<!--=packages_with_loop_facts--> needed only facts about their loops, and 3<!--=packages_with_hand_proofs--> needed proofs written by hand.
+The native unit tests have 31,751<!--=native_test_lines--> lines. The drivers that compare with the original and play campaigns have 71,135<!--=driver_lines--> lines of Python and JavaScript, more than the native game without its tests. Rule text is small: 2,974<!--=game_spec_lines--> lines. Proof text is smaller still, because the compiler finds most proofs by itself. 41<!--=packages_proved_alone--> of the 61<!--=packages_with_clauses--> packages with clauses needed no proof text at all, 16<!--=packages_with_loop_facts--> needed only facts about their loops, and 4<!--=packages_with_hand_proofs--> needed proofs written by hand.
 
 **Not measured.**
 
@@ -136,7 +136,7 @@ The timings say nothing about many players at once, a network, a database, a bro
 
 ## 7. What remains unproved, untested or outside
 
-- **Outside the port:** 2<!--=areas_outside--> of 27<!--=areas--> screen areas: the arena, guilds with their expeditions, administration, and until the next release the casino, the trophy exchange and the settings. Of the world events only the bosses exist so far. Chat, seasons, public accounts and operations are missing too. World bosses have no messages, no ranking by damage and no guild experience. The [handler index](../appmap/HANDLERS.md) lists all 278<!--=routes--> routes of the original.
+- **Outside the port:** 1<!--=areas_outside--> of 27<!--=areas--> screen areas: the arena, guilds with their expeditions, administration, and until the next release the casino, the trophy exchange and the settings. Of the world events only the bosses exist so far. Chat, seasons, public accounts and operations are missing too. World bosses have no messages, no ranking by damage and no guild experience. The [handler index](../appmap/HANDLERS.md) lists all 278<!--=routes--> routes of the original.
 - **Unproved:** every part that [has no clause](#1-what-the-compiler-guarantees-and-what-it-does-not). Agreement with the original is tested on chosen inputs, never proved.
 - **Untested:** power loss and failing disks. Several machines on one save directory. More than 8<!--=boss_players_at_once--> players sending requests at the same moment. Real browsers beyond short sessions, several of which [left no record](METHODS.md#where-reports-and-records-differ). Long games from a new character: many cases start from characters that we supplied.
 - **Not protected:** save files have no checksum. The game [refused all 2,827<!--=boss_damaged_sets--> damaged or mismatched sets](../realm/encounters/results/REPORT.md#one-decision-several-files) of boss files that we tried, but accepts a changed value that still makes sense, such as more gold.

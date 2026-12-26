@@ -1,0 +1,7541 @@
+{
+  "DELETE /api/v1/friends/:id": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/friendService.ts",
+      "line": 179,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/friendService.ts",
+      "line": 191,
+      "message": "Friendship not found"
+    }
+  ],
+  "DELETE /api/v1/friends/block/:id": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/blockService.ts",
+      "line": 82,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/blockService.ts",
+      "line": 90,
+      "message": "Block not found"
+    }
+  ],
+  "DELETE /api/v1/friends/mail/:id": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/friendMailService.ts",
+      "line": 292,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/friendMailService.ts",
+      "line": 310,
+      "message": "Mail not found"
+    }
+  ],
+  "DELETE /api/v1/guild/:id": [
+    {
+      "status": 403,
+      "code": "WRONG_GUILD",
+      "file": "services/guildMembershipService.ts",
+      "line": 311,
+      "message": "Not your guild"
+    },
+    {
+      "status": 400,
+      "code": "NOT_IN_GUILD",
+      "file": "services/guildService.ts",
+      "line": 295,
+      "message": "Not in a guild"
+    },
+    {
+      "status": 403,
+      "code": "NOT_LEADER",
+      "file": "services/guildService.ts",
+      "line": 298,
+      "message": "Only the leader can do this"
+    },
+    {
+      "status": 403,
+      "code": "INSUFFICIENT_ROLE",
+      "file": "services/guildService.ts",
+      "line": 301,
+      "message": "Only officers and leaders can do this"
+    }
+  ],
+  "DELETE /api/v1/inventory/:id": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "utils/routeHelpers.ts",
+      "line": 156,
+      "message": "Item not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_ITEM_TYPE",
+      "file": "utils/routeHelpers.ts",
+      "line": 161,
+      "message": "Only weapons/armor can be used for this action"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_STACK",
+      "file": "utils/routeHelpers.ts",
+      "line": 166,
+      "message": "Cannot perform this action on stacked items"
+    },
+    {
+      "status": 400,
+      "code": "ITEM_EQUIPPED",
+      "file": "utils/routeHelpers.ts",
+      "line": 174,
+      "message": "Cannot perform this action on an equipped item"
+    }
+  ],
+  "DELETE /api/v1/templates/:id": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/combatTemplateService.ts",
+      "line": 175,
+      "message": "Template not found"
+    },
+    {
+      "status": 400,
+      "code": "ACTIVE_TEMPLATE",
+      "file": "services/combatTemplateService.ts",
+      "line": 177,
+      "message": "Cannot delete the active template"
+    }
+  ],
+  "GET /api/v1/achievements": [],
+  "GET /api/v1/achievements/title": [],
+  "GET /api/v1/achievements/unclaimed-count": [],
+  "GET /api/v1/admin/analytics/balance": [],
+  "GET /api/v1/admin/analytics/latency": [],
+  "GET /api/v1/admin/analytics/latency/actions": [],
+  "GET /api/v1/admin/events/active": [],
+  "GET /api/v1/admin/events/templates": [],
+  "GET /api/v1/admin/items/templates": [],
+  "GET /api/v1/admin/mob-families": [],
+  "GET /api/v1/admin/mobs": [],
+  "GET /api/v1/admin/resource-nodes": [],
+  "GET /api/v1/admin/scheduler-status": [],
+  "GET /api/v1/admin/seasons": [],
+  "GET /api/v1/admin/zones": [],
+  "GET /api/v1/auth/characters": [],
+  "GET /api/v1/auth/season-archives": [],
+  "GET /api/v1/bestiary": [],
+  "GET /api/v1/bestiary/bosses": [],
+  "GET /api/v1/bestiary/expeditions": [],
+  "GET /api/v1/boss/:id": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "routes/boss.ts",
+      "line": 158,
+      "message": "Boss encounter not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/attributesService.ts",
+      "line": 46,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 27,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 47,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_QUANTITY",
+      "file": "services/inventoryService.ts",
+      "line": 29,
+      "message": "Quantity must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/inventoryService.ts",
+      "line": 37,
+      "message": "Item template not found"
+    },
+    {
+      "status": 400,
+      "code": "NOT_STACKABLE",
+      "file": "services/inventoryService.ts",
+      "line": 41,
+      "message": "Template is not stackable"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 99,
+      "message": "Turn spend amount must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/turnBankService.ts",
+      "line": 108,
+      "message": "Turn bank not found"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 128,
+      "message": "Insufficient turns"
+    },
+    {
+      "status": 409,
+      "code": "TURN_STATE_CHANGED",
+      "file": "services/turnBankService.ts",
+      "line": 165,
+      "message": "Turn bank state changed; try again"
+    }
+  ],
+  "GET /api/v1/boss/:id/round/:num": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "routes/boss.ts",
+      "line": 268,
+      "message": "Round not found"
+    }
+  ],
+  "GET /api/v1/boss/active": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/attributesService.ts",
+      "line": 46,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 27,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 47,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_QUANTITY",
+      "file": "services/inventoryService.ts",
+      "line": 29,
+      "message": "Quantity must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/inventoryService.ts",
+      "line": 37,
+      "message": "Item template not found"
+    },
+    {
+      "status": 400,
+      "code": "NOT_STACKABLE",
+      "file": "services/inventoryService.ts",
+      "line": 41,
+      "message": "Template is not stackable"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 99,
+      "message": "Turn spend amount must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/turnBankService.ts",
+      "line": 108,
+      "message": "Turn bank not found"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 128,
+      "message": "Insufficient turns"
+    },
+    {
+      "status": 409,
+      "code": "TURN_STATE_CHANGED",
+      "file": "services/turnBankService.ts",
+      "line": 165,
+      "message": "Turn bank state changed; try again"
+    }
+  ],
+  "GET /api/v1/boss/history": [],
+  "GET /api/v1/casino/roulette/history": [],
+  "GET /api/v1/casino/roulette/round": [
+    {
+      "status": 409,
+      "code": "LOCK_CONTENTION",
+      "file": "services/casinoService.ts",
+      "line": 122,
+      "message": "Round resolution in progress, retry later"
+    }
+  ],
+  "GET /api/v1/casino/roulette/stats": [],
+  "GET /api/v1/chat/activity/npc-reaction": [
+    {
+      "status": 400,
+      "code": "VALIDATION_ERROR",
+      "file": "routes/chat.ts",
+      "line": 43,
+      "message": "Invalid query"
+    },
+    {
+      "status": 400,
+      "code": "UNKNOWN_NPC",
+      "file": "routes/chat.ts",
+      "line": 49,
+      "message": "Unknown NPC"
+    }
+  ],
+  "GET /api/v1/chat/history": [
+    {
+      "status": 400,
+      "code": "VALIDATION_ERROR",
+      "file": "routes/chat.ts",
+      "line": 26,
+      "message": "Invalid query"
+    },
+    {
+      "status": 403,
+      "code": "FORBIDDEN",
+      "file": "services/chatService.ts",
+      "line": 125,
+      "message": "You cannot read that chat channel."
+    },
+    {
+      "status": 403,
+      "code": "FORBIDDEN",
+      "file": "services/chatService.ts",
+      "line": 130,
+      "message": "You cannot read that chat channel."
+    },
+    {
+      "status": 403,
+      "code": "FORBIDDEN",
+      "file": "services/chatService.ts",
+      "line": 136,
+      "message": "You cannot read that chat channel."
+    },
+    {
+      "status": 403,
+      "code": "FORBIDDEN",
+      "file": "services/chatService.ts",
+      "line": 147,
+      "message": "You cannot read that chat channel."
+    },
+    {
+      "status": 403,
+      "code": "FORBIDDEN",
+      "file": "services/chatService.ts",
+      "line": 152,
+      "message": "You cannot read that chat channel."
+    },
+    {
+      "status": 403,
+      "code": "FORBIDDEN",
+      "file": "services/chatService.ts",
+      "line": 163,
+      "message": "You cannot read that chat channel."
+    }
+  ],
+  "GET /api/v1/combat/logs": [],
+  "GET /api/v1/combat/logs/:id": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "routes/combat/logs.ts",
+      "line": 321,
+      "message": "Combat log not found"
+    }
+  ],
+  "GET /api/v1/combat/logs/:id/fights": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "routes/combat/logs.ts",
+      "line": 246,
+      "message": "Combat log not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_SOURCE",
+      "file": "routes/combat/logs.ts",
+      "line": 251,
+      "message": "Not an encounter site summary log"
+    }
+  ],
+  "GET /api/v1/combat/sites": [
+    {
+      "status": 400,
+      "code": "INVALID_QUERY",
+      "file": "routes/combat/sites.ts",
+      "line": 88,
+      "message": "Invalid encounter site query parameters"
+    }
+  ],
+  "GET /api/v1/crafting/recipes": [],
+  "GET /api/v1/events": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/attributesService.ts",
+      "line": 46,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 27,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 47,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_QUANTITY",
+      "file": "services/inventoryService.ts",
+      "line": 29,
+      "message": "Quantity must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/inventoryService.ts",
+      "line": 37,
+      "message": "Item template not found"
+    },
+    {
+      "status": 400,
+      "code": "NOT_STACKABLE",
+      "file": "services/inventoryService.ts",
+      "line": 41,
+      "message": "Template is not stackable"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 99,
+      "message": "Turn spend amount must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/turnBankService.ts",
+      "line": 108,
+      "message": "Turn bank not found"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 128,
+      "message": "Insufficient turns"
+    },
+    {
+      "status": 409,
+      "code": "TURN_STATE_CHANGED",
+      "file": "services/turnBankService.ts",
+      "line": 165,
+      "message": "Turn bank state changed; try again"
+    }
+  ],
+  "GET /api/v1/events/:id": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "routes/worldEvents.ts",
+      "line": 53,
+      "message": "Event not found"
+    }
+  ],
+  "GET /api/v1/events/zone/:zoneId": [],
+  "GET /api/v1/expedition/:id": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "routes/expedition.ts",
+      "line": 161,
+      "message": "Expedition not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "routes/expedition.ts",
+      "line": 170,
+      "message": "Expedition not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/attributesService.ts",
+      "line": 46,
+      "message": "Player not found"
+    },
+    {
+      "status": 500,
+      "code": "NO_THEMES",
+      "file": "services/expeditionTransitionService.ts",
+      "line": 178,
+      "message": "Theme not found for expedition"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/resourceService.ts",
+      "line": 79,
+      "message": "Player not found"
+    }
+  ],
+  "GET /api/v1/expedition/active": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/attributesService.ts",
+      "line": 46,
+      "message": "Player not found"
+    },
+    {
+      "status": 500,
+      "code": "NO_THEMES",
+      "file": "services/expeditionTransitionService.ts",
+      "line": 178,
+      "message": "Theme not found for expedition"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/resourceService.ts",
+      "line": 79,
+      "message": "Player not found"
+    }
+  ],
+  "GET /api/v1/expedition/cooldowns": [],
+  "GET /api/v1/expedition/history": [],
+  "GET /api/v1/expedition/shop": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/expeditionShopService.ts",
+      "line": 22,
+      "message": "Player not found"
+    }
+  ],
+  "GET /api/v1/exploration/estimate": [
+    {
+      "status": 400,
+      "code": "INVALID_TURNS",
+      "file": "routes/exploration/estimate.ts",
+      "line": 24
+    },
+    {
+      "status": 403,
+      "code": "ZONE_NOT_DISCOVERED",
+      "file": "routes/exploration/estimate.ts",
+      "line": 38,
+      "message": "Zone has not been discovered"
+    }
+  ],
+  "GET /api/v1/friends": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/friendService.ts",
+      "line": 203,
+      "message": "Player not found"
+    }
+  ],
+  "GET /api/v1/friends/:id/profile": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/friendService.ts",
+      "line": 306,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/friendService.ts",
+      "line": 321,
+      "message": "Friendship not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/friendService.ts",
+      "line": 327,
+      "message": "Friendship not found"
+    }
+  ],
+  "GET /api/v1/friends/block": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/blockService.ts",
+      "line": 102,
+      "message": "Player not found"
+    }
+  ],
+  "GET /api/v1/friends/mail/:id": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/friendMailService.ts",
+      "line": 256,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/friendMailService.ts",
+      "line": 271,
+      "message": "Mail not found"
+    }
+  ],
+  "GET /api/v1/friends/mail/inbox": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/friendMailService.ts",
+      "line": 205,
+      "message": "Player not found"
+    }
+  ],
+  "GET /api/v1/friends/mail/sent": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/friendMailService.ts",
+      "line": 231,
+      "message": "Player not found"
+    }
+  ],
+  "GET /api/v1/friends/mail/unread-count": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/friendMailService.ts",
+      "line": 340,
+      "message": "Player not found"
+    }
+  ],
+  "GET /api/v1/friends/requests/incoming": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/friendService.ts",
+      "line": 240,
+      "message": "Player not found"
+    }
+  ],
+  "GET /api/v1/friends/requests/outgoing": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/friendService.ts",
+      "line": 272,
+      "message": "Player not found"
+    }
+  ],
+  "GET /api/v1/game/bootstrap": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/gameBootstrapService.ts",
+      "line": 95,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 27,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 47,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/resourceService.ts",
+      "line": 79,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/turnBankService.ts",
+      "line": 20,
+      "message": "Turn bank not found"
+    },
+    {
+      "status": 500,
+      "code": "NO_ZONES_CONFIGURED",
+      "file": "services/zoneRoutesService.ts",
+      "line": 76,
+      "message": "No zones configured. Run database seed."
+    }
+  ],
+  "GET /api/v1/gathering/nodes": [],
+  "GET /api/v1/guild": [],
+  "GET /api/v1/guild/:id": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/guildService.ts",
+      "line": 191,
+      "message": "Guild not found"
+    }
+  ],
+  "GET /api/v1/guild/:id/contracts": [
+    {
+      "status": 403,
+      "code": "NOT_IN_GUILD",
+      "file": "services/guildService.ts",
+      "line": 310,
+      "message": "Not a member of this guild"
+    }
+  ],
+  "GET /api/v1/guild/:id/log": [
+    {
+      "status": 403,
+      "code": "NOT_IN_GUILD",
+      "file": "routes/guild.ts",
+      "line": 172,
+      "message": "Not a member of this guild"
+    }
+  ],
+  "GET /api/v1/guild/:id/projects": [
+    {
+      "status": 403,
+      "code": "NOT_IN_GUILD",
+      "file": "services/guildService.ts",
+      "line": 310,
+      "message": "Not a member of this guild"
+    }
+  ],
+  "GET /api/v1/guild/:id/requests": [
+    {
+      "status": 403,
+      "code": "INSUFFICIENT_ROLE",
+      "file": "services/guildMembershipService.ts",
+      "line": 140,
+      "message": "Not your guild"
+    },
+    {
+      "status": 400,
+      "code": "NOT_IN_GUILD",
+      "file": "services/guildService.ts",
+      "line": 295,
+      "message": "Not in a guild"
+    },
+    {
+      "status": 403,
+      "code": "NOT_LEADER",
+      "file": "services/guildService.ts",
+      "line": 298,
+      "message": "Only the leader can do this"
+    },
+    {
+      "status": 403,
+      "code": "INSUFFICIENT_ROLE",
+      "file": "services/guildService.ts",
+      "line": 301,
+      "message": "Only officers and leaders can do this"
+    }
+  ],
+  "GET /api/v1/guild/:id/specialization": [
+    {
+      "status": 403,
+      "code": "NOT_IN_GUILD",
+      "file": "services/guildService.ts",
+      "line": 310,
+      "message": "Not a member of this guild"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/guildSpecializationService.ts",
+      "line": 143,
+      "message": "Guild not found"
+    }
+  ],
+  "GET /api/v1/guild/:id/upgrades": [
+    {
+      "status": 403,
+      "code": "NOT_IN_GUILD",
+      "file": "services/guildService.ts",
+      "line": 310,
+      "message": "Not a member of this guild"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/guildUpgradeService.ts",
+      "line": 161,
+      "message": "Guild not found"
+    }
+  ],
+  "GET /api/v1/guild/search": [],
+  "GET /api/v1/hp": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 27,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 47,
+      "message": "Player not found"
+    }
+  ],
+  "GET /api/v1/hp/rest/estimate": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/attributesService.ts",
+      "line": 46,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 27,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 47,
+      "message": "Player not found"
+    }
+  ],
+  "GET /api/v1/inventory": [],
+  "GET /api/v1/inventory/loot/:sessionId": [],
+  "GET /api/v1/inventory/stash": [],
+  "GET /api/v1/leaderboard/:category": [
+    {
+      "status": 400,
+      "code": "INVALID_CATEGORY",
+      "file": "services/leaderboardService.ts",
+      "line": 278
+    }
+  ],
+  "GET /api/v1/leaderboard/categories": [],
+  "GET /api/v1/leaderboard/crowns": [],
+  "GET /api/v1/leaderboard/public-summary": [],
+  "GET /api/v1/player": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "routes/player.ts",
+      "line": 82,
+      "message": "Player not found"
+    }
+  ],
+  "GET /api/v1/player/attributes": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/attributesService.ts",
+      "line": 46,
+      "message": "Player not found"
+    }
+  ],
+  "GET /api/v1/player/buffs": [],
+  "GET /api/v1/player/equipment": [],
+  "GET /api/v1/player/skills": [],
+  "GET /api/v1/premium/status": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/premiumService.ts",
+      "line": 74,
+      "message": "Player not found"
+    }
+  ],
+  "GET /api/v1/pvp/history": [],
+  "GET /api/v1/pvp/history/:matchId": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/pvp/history.ts",
+      "line": 69,
+      "message": "Match not found"
+    },
+    {
+      "status": 403,
+      "code": "FORBIDDEN",
+      "file": "services/pvp/history.ts",
+      "line": 72,
+      "message": "Not authorized to view this match"
+    }
+  ],
+  "GET /api/v1/pvp/ladder": [],
+  "GET /api/v1/pvp/notifications": [],
+  "GET /api/v1/pvp/notifications/count": [],
+  "GET /api/v1/pvp/notifications/scouts": [],
+  "GET /api/v1/pvp/notifications/scouts/count": [],
+  "GET /api/v1/pvp/rating": [],
+  "GET /api/v1/quests": [],
+  "GET /api/v1/resources": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/resourceService.ts",
+      "line": 79,
+      "message": "Player not found"
+    }
+  ],
+  "GET /api/v1/resources/estimate": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/resourceService.ts",
+      "line": 79,
+      "message": "Player not found"
+    }
+  ],
+  "GET /api/v1/seasons/:id/hall-of-fame": [],
+  "GET /api/v1/seasons/active": [],
+  "GET /api/v1/seasons/archives": [],
+  "GET /api/v1/shop": [],
+  "GET /api/v1/skillpoints": [],
+  "GET /api/v1/support/tickets": [],
+  "GET /api/v1/support/tickets/export": [],
+  "GET /api/v1/templates": [],
+  "GET /api/v1/templates/active": [],
+  "GET /api/v1/training/cooldown": [],
+  "GET /api/v1/turns": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/turnBankService.ts",
+      "line": 20,
+      "message": "Turn bank not found"
+    }
+  ],
+  "GET /api/v1/vex/exchanges": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/vexExchangeService.ts",
+      "line": 55,
+      "message": "Player not found"
+    },
+    {
+      "status": 500,
+      "code": "CONFIG_ERROR",
+      "file": "services/vexExchangeService.ts",
+      "line": 494
+    }
+  ],
+  "GET /api/v1/zones": [
+    {
+      "status": 500,
+      "code": "NO_ZONES_CONFIGURED",
+      "file": "services/zoneRoutesService.ts",
+      "line": 76,
+      "message": "No zones configured. Run database seed."
+    }
+  ],
+  "GET /health": [],
+  "GET /health/live": [],
+  "GET /health/ready": [
+    {
+      "status": 503,
+      "file": "routes/health.ts",
+      "line": 26
+    },
+    {
+      "status": 503,
+      "file": "routes/health.ts",
+      "line": 31
+    }
+  ],
+  "PATCH /api/v1/expedition/:id/heal-target": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/expeditionService.ts",
+      "line": 517,
+      "message": "Expedition not found"
+    },
+    {
+      "status": 400,
+      "code": "NOT_IN_PROGRESS",
+      "file": "services/expeditionService.ts",
+      "line": 518,
+      "message": "Expedition is not in progress"
+    },
+    {
+      "status": 400,
+      "code": "NOT_A_MEMBER",
+      "file": "services/expeditionService.ts",
+      "line": 519,
+      "message": "Not a member of this expedition"
+    },
+    {
+      "status": 400,
+      "code": "KNOCKED_OUT",
+      "file": "services/expeditionService.ts",
+      "line": 520,
+      "message": "Cannot perform action while knocked out"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_HEAL_TARGET",
+      "file": "services/expeditionService.ts",
+      "line": 564,
+      "message": "Target player is not a member of this expedition"
+    },
+    {
+      "status": 400,
+      "code": "TARGET_KNOCKED_OUT",
+      "file": "services/expeditionService.ts",
+      "line": 566,
+      "message": "Cannot target a knocked out player"
+    }
+  ],
+  "PATCH /api/v1/expedition/:id/target": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/expeditionService.ts",
+      "line": 517,
+      "message": "Expedition not found"
+    },
+    {
+      "status": 400,
+      "code": "NOT_IN_PROGRESS",
+      "file": "services/expeditionService.ts",
+      "line": 518,
+      "message": "Expedition is not in progress"
+    },
+    {
+      "status": 400,
+      "code": "NOT_A_MEMBER",
+      "file": "services/expeditionService.ts",
+      "line": 519,
+      "message": "Not a member of this expedition"
+    },
+    {
+      "status": 400,
+      "code": "KNOCKED_OUT",
+      "file": "services/expeditionService.ts",
+      "line": 520,
+      "message": "Cannot perform action while knocked out"
+    },
+    {
+      "status": 400,
+      "code": "NO_ROOM",
+      "file": "services/expeditionService.ts",
+      "line": 538,
+      "message": "No current room"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TARGET",
+      "file": "services/expeditionService.ts",
+      "line": 540,
+      "message": "Target mob not found or dead"
+    }
+  ],
+  "PATCH /api/v1/guild/:id": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/guildService.ts",
+      "line": 191,
+      "message": "Guild not found"
+    },
+    {
+      "status": 400,
+      "code": "NOT_IN_GUILD",
+      "file": "services/guildService.ts",
+      "line": 295,
+      "message": "Not in a guild"
+    },
+    {
+      "status": 403,
+      "code": "NOT_LEADER",
+      "file": "services/guildService.ts",
+      "line": 298,
+      "message": "Only the leader can do this"
+    },
+    {
+      "status": 403,
+      "code": "INSUFFICIENT_ROLE",
+      "file": "services/guildService.ts",
+      "line": 301,
+      "message": "Only officers and leaders can do this"
+    },
+    {
+      "status": 403,
+      "code": "WRONG_GUILD",
+      "file": "services/guildService.ts",
+      "line": 331,
+      "message": "Not your guild"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TAX_RATE",
+      "file": "services/guildService.ts",
+      "line": 334
+    },
+    {
+      "status": 400,
+      "code": "INVALID_DESCRIPTION",
+      "file": "services/guildService.ts",
+      "line": 337
+    }
+  ],
+  "PATCH /api/v1/player/settings": [
+    {
+      "status": 400,
+      "code": "NOT_IN_ZONE",
+      "file": "routes/player.ts",
+      "line": 219,
+      "message": "Must be in the town to set it as home"
+    },
+    {
+      "status": 400,
+      "code": "NOT_A_TOWN",
+      "file": "routes/player.ts",
+      "line": 226,
+      "message": "Can only set a town as home"
+    }
+  ],
+  "PATCH /api/v1/player/tutorial": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "routes/player.ts",
+      "line": 256,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_STEP",
+      "file": "routes/player.ts",
+      "line": 263,
+      "message": "Invalid tutorial step"
+    },
+    {
+      "status": 400,
+      "code": "TUTORIAL_COMPLETE",
+      "file": "routes/player.ts",
+      "line": 268,
+      "message": "Tutorial already completed"
+    }
+  ],
+  "PATCH /api/v1/support/tickets/:publicId": [
+    {
+      "status": 404,
+      "code": "SUPPORT_TICKET_NOT_FOUND",
+      "file": "services/supportTicketService.ts",
+      "line": 234,
+      "message": "Support ticket not found"
+    }
+  ],
+  "PATCH /api/v1/templates/:id": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/combatTemplateService.ts",
+      "line": 143,
+      "message": "Template not found"
+    },
+    {
+      "status": 400,
+      "code": "EMPTY_TEMPLATE",
+      "file": "services/combatTemplateService.ts",
+      "line": 188,
+      "message": "Template must have at least one action"
+    },
+    {
+      "status": 400,
+      "code": "UNKNOWN_ACTION",
+      "file": "services/combatTemplateService.ts",
+      "line": 199
+    },
+    {
+      "status": 400,
+      "code": "ACTION_UNAVAILABLE",
+      "file": "services/combatTemplateService.ts",
+      "line": 202
+    },
+    {
+      "status": 400,
+      "code": "UNKNOWN_ACTION",
+      "file": "services/combatTemplateService.ts",
+      "line": 209
+    },
+    {
+      "status": 400,
+      "code": "ACTION_UNAVAILABLE",
+      "file": "services/combatTemplateService.ts",
+      "line": 212
+    }
+  ],
+  "POST /api/v1/achievements/:id/claim": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/achievementService.ts",
+      "line": 177,
+      "message": "Unknown achievement"
+    },
+    {
+      "status": 400,
+      "code": "NOT_UNLOCKED",
+      "file": "services/achievementService.ts",
+      "line": 183,
+      "message": "Achievement not unlocked"
+    },
+    {
+      "status": 400,
+      "code": "ALREADY_CLAIMED",
+      "file": "services/achievementService.ts",
+      "line": 184,
+      "message": "Reward already claimed"
+    },
+    {
+      "status": 400,
+      "code": "ALREADY_CLAIMED",
+      "file": "services/achievementService.ts",
+      "line": 195,
+      "message": "Reward already claimed"
+    },
+    {
+      "status": 500,
+      "code": "INVALID_REWARD",
+      "file": "services/achievementService.ts",
+      "line": 211,
+      "message": "Achievement reward has no item template"
+    },
+    {
+      "status": 500,
+      "code": "INVALID_REWARD",
+      "file": "services/achievementService.ts",
+      "line": 218
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 200,
+      "message": "Turn refund amount must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/turnBankService.ts",
+      "line": 209,
+      "message": "Turn bank not found"
+    },
+    {
+      "status": 409,
+      "code": "TURN_STATE_CHANGED",
+      "file": "services/turnBankService.ts",
+      "line": 263,
+      "message": "Turn bank state changed; try again"
+    }
+  ],
+  "POST /api/v1/admin/boss/spawn": [
+    {
+      "status": 409,
+      "code": "SLOT_CONFLICT",
+      "file": "services/admin/eventAdminService.ts",
+      "line": 181,
+      "message": "Could not spawn boss event (slot conflict)"
+    }
+  ],
+  "POST /api/v1/admin/encounter/spawn": [
+    {
+      "status": 400,
+      "code": "NO_MEMBERS",
+      "file": "services/admin/zoneAdminService.ts",
+      "line": 67,
+      "message": "Mob family has no members"
+    },
+    {
+      "status": 400,
+      "code": "NO_ENCOUNTER_MEMBERS",
+      "file": "services/admin/zoneAdminService.ts",
+      "line": 76,
+      "message": "Mob family has no encounter-site members"
+    }
+  ],
+  "POST /api/v1/admin/events/:id/cancel": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "routes/admin/events.ts",
+      "line": 50,
+      "message": "Event not found"
+    }
+  ],
+  "POST /api/v1/admin/events/spawn": [
+    {
+      "status": 400,
+      "code": "INVALID_TEMPLATE",
+      "file": "services/admin/eventAdminService.ts",
+      "line": 40,
+      "message": "Invalid template index"
+    },
+    {
+      "status": 409,
+      "code": "SLOT_CONFLICT",
+      "file": "services/admin/eventAdminService.ts",
+      "line": 104,
+      "message": "Could not spawn event (slot conflict)"
+    }
+  ],
+  "POST /api/v1/admin/expedition/fill": [
+    {
+      "status": 400,
+      "code": "NOT_IN_GUILD",
+      "file": "services/admin/guildAdminService.ts",
+      "line": 59,
+      "message": "You must be in a guild"
+    },
+    {
+      "status": 404,
+      "code": "NO_EXPEDITION",
+      "file": "services/admin/guildAdminService.ts",
+      "line": 67,
+      "message": "No recruiting expedition found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_QUANTITY",
+      "file": "services/inventoryService.ts",
+      "line": 29,
+      "message": "Quantity must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/inventoryService.ts",
+      "line": 37,
+      "message": "Item template not found"
+    },
+    {
+      "status": 400,
+      "code": "NOT_STACKABLE",
+      "file": "services/inventoryService.ts",
+      "line": 41,
+      "message": "Template is not stackable"
+    }
+  ],
+  "POST /api/v1/admin/expedition/reset-cooldowns": [
+    {
+      "status": 400,
+      "code": "NOT_IN_GUILD",
+      "file": "services/admin/guildAdminService.ts",
+      "line": 36,
+      "message": "You must be in a guild"
+    }
+  ],
+  "POST /api/v1/admin/guild/treasury": [
+    {
+      "status": 400,
+      "code": "NOT_IN_GUILD",
+      "file": "services/admin/guildAdminService.ts",
+      "line": 15,
+      "message": "You must be in a guild"
+    }
+  ],
+  "POST /api/v1/admin/items/grant": [
+    {
+      "status": 400,
+      "code": "INVALID_QUANTITY",
+      "file": "services/inventoryService.ts",
+      "line": 29,
+      "message": "Quantity must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/inventoryService.ts",
+      "line": 37,
+      "message": "Item template not found"
+    },
+    {
+      "status": 400,
+      "code": "NOT_STACKABLE",
+      "file": "services/inventoryService.ts",
+      "line": 41,
+      "message": "Template is not stackable"
+    }
+  ],
+  "POST /api/v1/admin/player/attributes": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 27,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 47,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/resourceService.ts",
+      "line": 79,
+      "message": "Player not found"
+    }
+  ],
+  "POST /api/v1/admin/player/level": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 27,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 47,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/resourceService.ts",
+      "line": 79,
+      "message": "Player not found"
+    }
+  ],
+  "POST /api/v1/admin/player/xp": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 27,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 47,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/resourceService.ts",
+      "line": 79,
+      "message": "Player not found"
+    }
+  ],
+  "POST /api/v1/admin/premium/grant": [
+    {
+      "status": 400,
+      "code": "INVALID_DAYS",
+      "file": "services/premiumService.ts",
+      "line": 31
+    },
+    {
+      "status": 409,
+      "code": "PURCHASE_PLAYER_MISMATCH",
+      "file": "services/premiumService.ts",
+      "line": 149,
+      "message": "Stripe purchase belongs to another player"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/premiumService.ts",
+      "line": 164,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/premiumService.ts",
+      "line": 177,
+      "message": "Account not found"
+    }
+  ],
+  "POST /api/v1/admin/resource-nodes/spawn": [],
+  "POST /api/v1/admin/seasons": [],
+  "POST /api/v1/admin/seasons/:id/activate": [
+    {
+      "status": 400,
+      "code": "SEASON_NOT_UPCOMING",
+      "file": "services/seasonLifecycleService.ts",
+      "line": 71,
+      "message": "Season must be upcoming to activate"
+    },
+    {
+      "status": 400,
+      "code": "SEASON_NOT_BOOTSTRAPPED",
+      "file": "services/seasonLifecycleService.ts",
+      "line": 76,
+      "message": "Season must be bootstrapped before activation"
+    },
+    {
+      "status": 409,
+      "code": "ACTIVE_SEASON_EXISTS",
+      "file": "services/seasonLifecycleService.ts",
+      "line": 85,
+      "message": "Another season is already active"
+    },
+    {
+      "status": 409,
+      "code": "ACTIVE_SEASON_EXISTS",
+      "file": "services/seasonLifecycleService.ts",
+      "line": 98,
+      "message": "Another season is already active"
+    }
+  ],
+  "POST /api/v1/admin/seasons/:id/bootstrap": [
+    {
+      "status": 500,
+      "code": "BOOTSTRAP_TEMPLATE_MAP_MISSING",
+      "file": "services/seasonBootstrapService.ts",
+      "line": 176
+    },
+    {
+      "status": 500,
+      "code": "BOOTSTRAP_TEMPLATE_MAP_MISSING",
+      "file": "services/seasonBootstrapService.ts",
+      "line": 184
+    },
+    {
+      "status": 400,
+      "code": "SEASON_NOT_UPCOMING",
+      "file": "services/seasonBootstrapService.ts",
+      "line": 202,
+      "message": "Season must be upcoming to bootstrap"
+    },
+    {
+      "status": 409,
+      "code": "SEASON_ALREADY_BOOTSTRAPPED",
+      "file": "services/seasonBootstrapService.ts",
+      "line": 218,
+      "message": "Season already bootstrapped"
+    },
+    {
+      "status": 500,
+      "code": "BOOTSTRAP_ZONE_MAP_MISSING",
+      "file": "services/seasonBootstrapService.ts",
+      "line": 253
+    },
+    {
+      "status": 500,
+      "code": "BOOTSTRAP_ZONE_MAP_MISSING",
+      "file": "services/seasonBootstrapService.ts",
+      "line": 315,
+      "message": "Missing cloned zone for zone connection"
+    },
+    {
+      "status": 500,
+      "code": "BOOTSTRAP_TEMPLATE_MAP_MISSING",
+      "file": "services/seasonBootstrapService.ts",
+      "line": 333,
+      "message": "Missing cloned template for drop table"
+    },
+    {
+      "status": 500,
+      "code": "BOOTSTRAP_TEMPLATE_MAP_MISSING",
+      "file": "services/seasonBootstrapService.ts",
+      "line": 352,
+      "message": "Missing cloned template for chest drop table"
+    },
+    {
+      "status": 500,
+      "code": "BOOTSTRAP_ZONE_MAP_MISSING",
+      "file": "services/seasonBootstrapService.ts",
+      "line": 356,
+      "message": "Missing cloned zone for chest drop table"
+    },
+    {
+      "status": 500,
+      "code": "BOOTSTRAP_ZONE_MAP_MISSING",
+      "file": "services/seasonBootstrapService.ts",
+      "line": 377,
+      "message": "Missing cloned zone for resource node"
+    },
+    {
+      "status": 500,
+      "code": "BOOTSTRAP_TEMPLATE_MAP_MISSING",
+      "file": "services/seasonBootstrapService.ts",
+      "line": 404
+    },
+    {
+      "status": 500,
+      "code": "BOOTSTRAP_ZONE_MAP_MISSING",
+      "file": "services/seasonBootstrapService.ts",
+      "line": 423,
+      "message": "Missing cloned zone for zone mob family"
+    },
+    {
+      "status": 500,
+      "code": "BOOTSTRAP_TEMPLATE_MAP_MISSING",
+      "file": "services/seasonBootstrapService.ts",
+      "line": 442,
+      "message": "Missing cloned mob template for mob family member"
+    },
+    {
+      "status": 409,
+      "code": "SEASON_ALREADY_BOOTSTRAPPED",
+      "file": "services/seasonBootstrapService.ts",
+      "line": 460,
+      "message": "Season already bootstrapped"
+    }
+  ],
+  "POST /api/v1/admin/seasons/:id/end": [
+    {
+      "status": 400,
+      "code": "SEASON_NOT_ACTIVE",
+      "file": "services/seasonLifecycleService.ts",
+      "line": 111,
+      "message": "Season is not active"
+    }
+  ],
+  "POST /api/v1/admin/seasons/:id/evaluate-rewards": [
+    {
+      "status": 400,
+      "code": "SEASON_NOT_ENDED",
+      "file": "services/admin/seasonAdminService.ts",
+      "line": 82,
+      "message": "Season must be ended before evaluating rewards"
+    }
+  ],
+  "POST /api/v1/admin/seasons/:id/merge": [],
+  "POST /api/v1/admin/set-skill-level": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 27,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 47,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/resourceService.ts",
+      "line": 79,
+      "message": "Player not found"
+    }
+  ],
+  "POST /api/v1/admin/set-skill-levels": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 27,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 47,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/resourceService.ts",
+      "line": 79,
+      "message": "Player not found"
+    }
+  ],
+  "POST /api/v1/admin/tokens/grant": [],
+  "POST /api/v1/admin/turns/grant": [
+    {
+      "status": 400,
+      "code": "INVALID_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 200,
+      "message": "Turn refund amount must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/turnBankService.ts",
+      "line": 209,
+      "message": "Turn bank not found"
+    },
+    {
+      "status": 409,
+      "code": "TURN_STATE_CHANGED",
+      "file": "services/turnBankService.ts",
+      "line": 263,
+      "message": "Turn bank state changed; try again"
+    }
+  ],
+  "POST /api/v1/admin/zones/discover-all": [],
+  "POST /api/v1/admin/zones/teleport": [],
+  "POST /api/v1/auth/change-email": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/authService.ts",
+      "line": 58,
+      "message": "Account not found"
+    },
+    {
+      "status": 401,
+      "code": "INVALID_CREDENTIALS",
+      "file": "services/authService.ts",
+      "line": 63,
+      "message": "Invalid password"
+    },
+    {
+      "status": 409,
+      "code": "EMAIL_TAKEN",
+      "file": "services/authService.ts",
+      "line": 68,
+      "message": "Email already in use"
+    },
+    {
+      "status": 409,
+      "code": "EMAIL_TAKEN",
+      "file": "services/authService.ts",
+      "line": 81,
+      "message": "Email already in use"
+    }
+  ],
+  "POST /api/v1/auth/change-password": [
+    {
+      "status": 400,
+      "code": "WEAK_PASSWORD",
+      "file": "services/authRouteService.ts",
+      "line": 850
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/authService.ts",
+      "line": 99,
+      "message": "Account not found"
+    },
+    {
+      "status": 401,
+      "code": "INVALID_CREDENTIALS",
+      "file": "services/authService.ts",
+      "line": 104,
+      "message": "Current password is incorrect"
+    }
+  ],
+  "POST /api/v1/auth/forgot-password": [],
+  "POST /api/v1/auth/join-season": [
+    {
+      "status": 400,
+      "code": "NO_ACTIVE_SEASON",
+      "file": "services/authRouteService.ts",
+      "line": 568,
+      "message": "No active season"
+    },
+    {
+      "status": 409,
+      "code": "SEASON_CHARACTER_EXISTS",
+      "file": "services/authRouteService.ts",
+      "line": 580,
+      "message": "Already have a character for this season"
+    },
+    {
+      "status": 409,
+      "code": "USERNAME_TAKEN",
+      "file": "services/authRouteService.ts",
+      "line": 586,
+      "message": "Username already taken"
+    },
+    {
+      "status": 500,
+      "code": "NO_STARTER_ZONE",
+      "file": "services/authRouteService.ts",
+      "line": 600,
+      "message": "No starter zone configured"
+    },
+    {
+      "status": 500,
+      "code": "MISSING_STARTER_ITEM",
+      "file": "services/authRouteService.ts",
+      "line": 614,
+      "message": "Starter off-hand template is missing"
+    }
+  ],
+  "POST /api/v1/auth/login": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/attributesService.ts",
+      "line": 46,
+      "message": "Player not found"
+    },
+    {
+      "status": 401,
+      "code": "INVALID_CREDENTIALS",
+      "file": "services/authRouteService.ts",
+      "line": 279,
+      "message": "Invalid credentials"
+    },
+    {
+      "status": 401,
+      "code": "INVALID_CREDENTIALS",
+      "file": "services/authRouteService.ts",
+      "line": 287,
+      "message": "Invalid credentials"
+    },
+    {
+      "status": 423,
+      "code": "ACCOUNT_LOCKED",
+      "file": "services/authRouteService.ts",
+      "line": 291,
+      "message": "Account temporarily locked, try again later"
+    },
+    {
+      "status": 401,
+      "code": "INVALID_CREDENTIALS",
+      "file": "services/authRouteService.ts",
+      "line": 296,
+      "message": "Invalid credentials"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 27,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 47,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_QUANTITY",
+      "file": "services/inventoryService.ts",
+      "line": 29,
+      "message": "Quantity must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/inventoryService.ts",
+      "line": 37,
+      "message": "Item template not found"
+    },
+    {
+      "status": 400,
+      "code": "NOT_STACKABLE",
+      "file": "services/inventoryService.ts",
+      "line": 41,
+      "message": "Template is not stackable"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 99,
+      "message": "Turn spend amount must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/turnBankService.ts",
+      "line": 108,
+      "message": "Turn bank not found"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 128,
+      "message": "Insufficient turns"
+    },
+    {
+      "status": 409,
+      "code": "TURN_STATE_CHANGED",
+      "file": "services/turnBankService.ts",
+      "line": 165,
+      "message": "Turn bank state changed; try again"
+    }
+  ],
+  "POST /api/v1/auth/logout": [],
+  "POST /api/v1/auth/refresh": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/attributesService.ts",
+      "line": 46,
+      "message": "Player not found"
+    },
+    {
+      "status": 401,
+      "code": "INVALID_TOKEN",
+      "file": "services/authRouteService.ts",
+      "line": 370,
+      "message": "Invalid or expired refresh token"
+    },
+    {
+      "status": 401,
+      "code": "INVALID_TOKEN",
+      "file": "services/authRouteService.ts",
+      "line": 382,
+      "message": "Invalid or expired refresh token"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 27,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 47,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_QUANTITY",
+      "file": "services/inventoryService.ts",
+      "line": 29,
+      "message": "Quantity must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/inventoryService.ts",
+      "line": 37,
+      "message": "Item template not found"
+    },
+    {
+      "status": 400,
+      "code": "NOT_STACKABLE",
+      "file": "services/inventoryService.ts",
+      "line": 41,
+      "message": "Template is not stackable"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 99,
+      "message": "Turn spend amount must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/turnBankService.ts",
+      "line": 108,
+      "message": "Turn bank not found"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 128,
+      "message": "Insufficient turns"
+    },
+    {
+      "status": 409,
+      "code": "TURN_STATE_CHANGED",
+      "file": "services/turnBankService.ts",
+      "line": 165,
+      "message": "Turn bank state changed; try again"
+    }
+  ],
+  "POST /api/v1/auth/register": [
+    {
+      "status": 400,
+      "code": "WEAK_PASSWORD",
+      "file": "services/authRouteService.ts",
+      "line": 98
+    },
+    {
+      "status": 409,
+      "code": "USER_EXISTS",
+      "file": "services/authRouteService.ts",
+      "line": 110,
+      "message": "Username or email already taken"
+    },
+    {
+      "status": 500,
+      "code": "NO_STARTER_ZONE",
+      "file": "services/authRouteService.ts",
+      "line": 118,
+      "message": "No starter zone configured"
+    },
+    {
+      "status": 500,
+      "code": "MISSING_STARTER_ITEM",
+      "file": "services/authRouteService.ts",
+      "line": 130,
+      "message": "Starter off-hand template is missing"
+    }
+  ],
+  "POST /api/v1/auth/resend-verification": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/authRouteService.ts",
+      "line": 758,
+      "message": "Account not found"
+    },
+    {
+      "status": 400,
+      "code": "ALREADY_VERIFIED",
+      "file": "services/authRouteService.ts",
+      "line": 762,
+      "message": "Email is already verified"
+    }
+  ],
+  "POST /api/v1/auth/reset-password": [
+    {
+      "status": 400,
+      "code": "WEAK_PASSWORD",
+      "file": "services/authRouteService.ts",
+      "line": 803
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TOKEN",
+      "file": "services/authRouteService.ts",
+      "line": 808,
+      "message": "Invalid or expired reset token"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TOKEN",
+      "file": "services/authRouteService.ts",
+      "line": 822,
+      "message": "Invalid or expired reset token"
+    }
+  ],
+  "POST /api/v1/auth/switch-player": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/authRouteService.ts",
+      "line": 521,
+      "message": "Character not found"
+    },
+    {
+      "status": 400,
+      "code": "SEASON_CHARACTER_UNPLAYABLE",
+      "file": "services/authRouteService.ts",
+      "line": 525,
+      "message": "This seasonal character is no longer playable"
+    }
+  ],
+  "POST /api/v1/auth/verify-email": [
+    {
+      "status": 400,
+      "code": "INVALID_TOKEN",
+      "file": "services/authRouteService.ts",
+      "line": 732,
+      "message": "Invalid or expired verification token"
+    }
+  ],
+  "POST /api/v1/boss/:id/signup": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "routes/boss.ts",
+      "line": 218,
+      "message": "Boss encounter not found"
+    },
+    {
+      "status": 400,
+      "code": "WRONG_ZONE",
+      "file": "routes/boss.ts",
+      "line": 230,
+      "message": "You must be in the boss zone to sign up"
+    },
+    {
+      "status": 500,
+      "code": "BOSS_SIGNUP_FAILED",
+      "file": "routes/boss.ts",
+      "line": 247,
+      "message": "Failed to sign up for boss round"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/attributesService.ts",
+      "line": 46,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/bossEncounter/registration.ts",
+      "line": 45,
+      "message": "Boss encounter not found"
+    },
+    {
+      "status": 410,
+      "code": "ENCOUNTER_ENDED",
+      "file": "services/bossEncounter/registration.ts",
+      "line": 48,
+      "message": "Boss encounter is already over"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 27,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 47,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_QUANTITY",
+      "file": "services/inventoryService.ts",
+      "line": 29,
+      "message": "Quantity must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/inventoryService.ts",
+      "line": 37,
+      "message": "Item template not found"
+    },
+    {
+      "status": 400,
+      "code": "NOT_STACKABLE",
+      "file": "services/inventoryService.ts",
+      "line": 41,
+      "message": "Template is not stackable"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 99,
+      "message": "Turn spend amount must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/turnBankService.ts",
+      "line": 108,
+      "message": "Turn bank not found"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 128,
+      "message": "Insufficient turns"
+    },
+    {
+      "status": 409,
+      "code": "TURN_STATE_CHANGED",
+      "file": "services/turnBankService.ts",
+      "line": 165,
+      "message": "Turn bank state changed; try again"
+    },
+    {
+      "status": 400,
+      "code": "IS_RECOVERING",
+      "file": "utils/routeHelpers.ts",
+      "line": 82,
+      "message": "Cannot perform action while recovering"
+    }
+  ],
+  "POST /api/v1/casino/exchange": [
+    {
+      "status": 400,
+      "code": "INVALID_AMOUNT",
+      "file": "services/casinoService.ts",
+      "line": 40,
+      "message": "Turns must be a positive integer"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 99,
+      "message": "Turn spend amount must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/turnBankService.ts",
+      "line": 108,
+      "message": "Turn bank not found"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 128,
+      "message": "Insufficient turns"
+    },
+    {
+      "status": 409,
+      "code": "TURN_STATE_CHANGED",
+      "file": "services/turnBankService.ts",
+      "line": 165,
+      "message": "Turn bank state changed; try again"
+    },
+    {
+      "status": 400,
+      "code": "NO_ZONE",
+      "file": "utils/routeHelpers.ts",
+      "line": 33,
+      "message": "Not in a zone"
+    },
+    {
+      "status": 403,
+      "code": "NOT_IN_TOWN",
+      "file": "utils/routeHelpers.ts",
+      "line": 37,
+      "message": "Must be in a town for this action"
+    }
+  ],
+  "POST /api/v1/casino/roulette/bet": [
+    {
+      "status": 409,
+      "code": "LOCK_CONTENTION",
+      "file": "services/casinoService.ts",
+      "line": 122,
+      "message": "Round resolution in progress, retry later"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_BET",
+      "file": "services/casinoService.ts",
+      "line": 345
+    },
+    {
+      "status": 400,
+      "code": "BETTING_CLOSED",
+      "file": "services/casinoService.ts",
+      "line": 352,
+      "message": "Betting window closed"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_GOLD",
+      "file": "services/casinoService.ts",
+      "line": 361,
+      "message": "Insufficient gold"
+    },
+    {
+      "status": 400,
+      "code": "BET_LIMIT",
+      "file": "services/casinoService.ts",
+      "line": 368,
+      "message": "Maximum bets per round reached"
+    },
+    {
+      "status": 400,
+      "code": "NO_ZONE",
+      "file": "utils/routeHelpers.ts",
+      "line": 33,
+      "message": "Not in a zone"
+    },
+    {
+      "status": 403,
+      "code": "NOT_IN_TOWN",
+      "file": "utils/routeHelpers.ts",
+      "line": 37,
+      "message": "Must be in a town for this action"
+    }
+  ],
+  "POST /api/v1/combat/sites/:id/abandon": [],
+  "POST /api/v1/combat/sites/:id/auto-resolve": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/attributesService.ts",
+      "line": 46,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/encounterSiteCombatService.ts",
+      "line": 122,
+      "message": "Encounter site not found"
+    },
+    {
+      "status": 400,
+      "code": "NO_HP",
+      "file": "services/encounterSiteCombatService.ts",
+      "line": 127,
+      "message": "Cannot fight with 0 HP. Rest to recover health."
+    },
+    {
+      "status": 410,
+      "code": "SITE_DECAYED",
+      "file": "services/encounterSiteCombatService.ts",
+      "line": 138,
+      "message": "Encounter site has decayed"
+    },
+    {
+      "status": 410,
+      "code": "SITE_DECAYED",
+      "file": "services/encounterSiteCombatService.ts",
+      "line": 183,
+      "message": "No valid mobs in encounter room"
+    },
+    {
+      "status": 409,
+      "code": "ENCOUNTER_SITE_UNAVAILABLE",
+      "file": "services/encounterSiteCombatService.ts",
+      "line": 229,
+      "message": "Encounter site is no longer available"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 27,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 47,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_QUANTITY",
+      "file": "services/inventoryService.ts",
+      "line": 29,
+      "message": "Quantity must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/inventoryService.ts",
+      "line": 37,
+      "message": "Item template not found"
+    },
+    {
+      "status": 400,
+      "code": "NOT_STACKABLE",
+      "file": "services/inventoryService.ts",
+      "line": 41,
+      "message": "Template is not stackable"
+    },
+    {
+      "status": 400,
+      "code": "OVER_ENCUMBERED",
+      "file": "services/inventoryService.ts",
+      "line": 206,
+      "message": "Over-encumbered! Drop, sell, stash, or salvage items to make space."
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/resourceService.ts",
+      "line": 79,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 99,
+      "message": "Turn spend amount must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/turnBankService.ts",
+      "line": 108,
+      "message": "Turn bank not found"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 128,
+      "message": "Insufficient turns"
+    },
+    {
+      "status": 409,
+      "code": "TURN_STATE_CHANGED",
+      "file": "services/turnBankService.ts",
+      "line": 165,
+      "message": "Turn bank state changed; try again"
+    },
+    {
+      "status": 403,
+      "code": "WRONG_ZONE",
+      "file": "utils/routeHelpers.ts",
+      "line": 22,
+      "message": "You must be in this zone to perform this action"
+    },
+    {
+      "status": 400,
+      "code": "IS_RECOVERING",
+      "file": "utils/routeHelpers.ts",
+      "line": 82,
+      "message": "Cannot perform action while recovering"
+    }
+  ],
+  "POST /api/v1/combat/sites/:id/round": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/attributesService.ts",
+      "line": 46,
+      "message": "Player not found"
+    },
+    {
+      "status": 503,
+      "file": "services/encounterSiteManualCombat.ts",
+      "line": 114
+    },
+    {
+      "status": 500,
+      "code": "COMBAT_SESSION_SERIALIZATION_FAILED",
+      "file": "services/encounterSiteManualCombat.ts",
+      "line": 147,
+      "message": "Manual combat session could not be serialized."
+    },
+    {
+      "status": 400,
+      "code": "NO_COMBAT_SESSION",
+      "file": "services/encounterSiteManualCombat.ts",
+      "line": 413,
+      "message": "No active manual combat session. Call start-room first."
+    },
+    {
+      "status": 409,
+      "code": "ENCOUNTER_SITE_UNAVAILABLE",
+      "file": "services/encounterSiteManualCombat.ts",
+      "line": 531,
+      "message": "Encounter site is no longer available"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 27,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 47,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_QUANTITY",
+      "file": "services/inventoryService.ts",
+      "line": 29,
+      "message": "Quantity must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/inventoryService.ts",
+      "line": 37,
+      "message": "Item template not found"
+    },
+    {
+      "status": 400,
+      "code": "NOT_STACKABLE",
+      "file": "services/inventoryService.ts",
+      "line": 41,
+      "message": "Template is not stackable"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/resourceService.ts",
+      "line": 79,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 99,
+      "message": "Turn spend amount must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/turnBankService.ts",
+      "line": 108,
+      "message": "Turn bank not found"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 128,
+      "message": "Insufficient turns"
+    },
+    {
+      "status": 409,
+      "code": "TURN_STATE_CHANGED",
+      "file": "services/turnBankService.ts",
+      "line": 165,
+      "message": "Turn bank state changed; try again"
+    }
+  ],
+  "POST /api/v1/combat/sites/:id/start-room": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/attributesService.ts",
+      "line": 46,
+      "message": "Player not found"
+    },
+    {
+      "status": 503,
+      "file": "services/encounterSiteManualCombat.ts",
+      "line": 114
+    },
+    {
+      "status": 500,
+      "code": "COMBAT_SESSION_SERIALIZATION_FAILED",
+      "file": "services/encounterSiteManualCombat.ts",
+      "line": 147,
+      "message": "Manual combat session could not be serialized."
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/encounterSiteManualCombat.ts",
+      "line": 263,
+      "message": "Encounter site not found"
+    },
+    {
+      "status": 400,
+      "code": "NO_HP",
+      "file": "services/encounterSiteManualCombat.ts",
+      "line": 267,
+      "message": "Cannot fight with 0 HP. Rest to recover health."
+    },
+    {
+      "status": 410,
+      "code": "SITE_DECAYED",
+      "file": "services/encounterSiteManualCombat.ts",
+      "line": 277,
+      "message": "Encounter site has decayed"
+    },
+    {
+      "status": 410,
+      "code": "SITE_DECAYED",
+      "file": "services/encounterSiteManualCombat.ts",
+      "line": 318,
+      "message": "No valid mobs in encounter room"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 27,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 47,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_QUANTITY",
+      "file": "services/inventoryService.ts",
+      "line": 29,
+      "message": "Quantity must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/inventoryService.ts",
+      "line": 37,
+      "message": "Item template not found"
+    },
+    {
+      "status": 400,
+      "code": "NOT_STACKABLE",
+      "file": "services/inventoryService.ts",
+      "line": 41,
+      "message": "Template is not stackable"
+    },
+    {
+      "status": 400,
+      "code": "OVER_ENCUMBERED",
+      "file": "services/inventoryService.ts",
+      "line": 206,
+      "message": "Over-encumbered! Drop, sell, stash, or salvage items to make space."
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/resourceService.ts",
+      "line": 79,
+      "message": "Player not found"
+    },
+    {
+      "status": 403,
+      "code": "WRONG_ZONE",
+      "file": "utils/routeHelpers.ts",
+      "line": 22,
+      "message": "You must be in this zone to perform this action"
+    },
+    {
+      "status": 400,
+      "code": "IS_RECOVERING",
+      "file": "utils/routeHelpers.ts",
+      "line": 82,
+      "message": "Cannot perform action while recovering"
+    }
+  ],
+  "POST /api/v1/combat/sites/abandon": [],
+  "POST /api/v1/combat/start": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/attributesService.ts",
+      "line": 46,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "NO_HP",
+      "file": "services/combat/startRouteService.ts",
+      "line": 76,
+      "message": "Cannot fight with 0 HP. Rest to recover health."
+    },
+    {
+      "status": 400,
+      "code": "INVALID_REQUEST",
+      "file": "services/combat/startRouteService.ts",
+      "line": 81,
+      "message": "zoneId is required"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/combat/startRouteService.ts",
+      "line": 88,
+      "message": "Zone not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_MOB",
+      "file": "services/combat/startRouteService.ts",
+      "line": 98,
+      "message": "Invalid mobTemplateId for this zone"
+    },
+    {
+      "status": 400,
+      "code": "NO_MOBS",
+      "file": "services/combat/startRouteService.ts",
+      "line": 135,
+      "message": "No mobs available for this zone"
+    },
+    {
+      "status": 400,
+      "code": "ENCOUNTER_SITE_LOCKED",
+      "file": "services/expeditionLockoutService.ts",
+      "line": 88,
+      "message": "Cannot perform this action while in an active encounter site"
+    },
+    {
+      "status": 400,
+      "code": "EXPEDITION_LOCKED",
+      "file": "services/expeditionLockoutService.ts",
+      "line": 91,
+      "message": "Cannot perform this action while on an active expedition"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 27,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 47,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "OVER_ENCUMBERED",
+      "file": "services/inventoryService.ts",
+      "line": 206,
+      "message": "Over-encumbered! Drop, sell, stash, or salvage items to make space."
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/resourceService.ts",
+      "line": 79,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 99,
+      "message": "Turn spend amount must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/turnBankService.ts",
+      "line": 108,
+      "message": "Turn bank not found"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 128,
+      "message": "Insufficient turns"
+    },
+    {
+      "status": 409,
+      "code": "TURN_STATE_CHANGED",
+      "file": "services/turnBankService.ts",
+      "line": 165,
+      "message": "Turn bank state changed; try again"
+    },
+    {
+      "status": 403,
+      "code": "WRONG_ZONE",
+      "file": "utils/routeHelpers.ts",
+      "line": 22,
+      "message": "You must be in this zone to perform this action"
+    },
+    {
+      "status": 400,
+      "code": "IS_RECOVERING",
+      "file": "utils/routeHelpers.ts",
+      "line": 82,
+      "message": "Cannot perform action while recovering"
+    }
+  ],
+  "POST /api/v1/crafting/craft": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/crafting/craftRouteService.ts",
+      "line": 69,
+      "message": "Recipe not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_RECIPE",
+      "file": "services/crafting/craftRouteService.ts",
+      "line": 73,
+      "message": "Recipe has invalid skillType"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_LEVEL",
+      "file": "services/crafting/craftRouteService.ts",
+      "line": 78,
+      "message": "Insufficient crafting level"
+    },
+    {
+      "status": 403,
+      "code": "RECIPE_NOT_UNLOCKED",
+      "file": "services/crafting/craftRouteService.ts",
+      "line": 92,
+      "message": "Advanced recipe is not unlocked yet"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_ITEMS",
+      "file": "services/crafting/craftRouteService.ts",
+      "line": 104,
+      "message": "Insufficient materials"
+    },
+    {
+      "status": 400,
+      "code": "BACKPACK_FULL",
+      "file": "services/crafting/craftRouteService.ts",
+      "line": 116,
+      "message": "Backpack is full. Make space before crafting."
+    },
+    {
+      "status": 400,
+      "code": "BACKPACK_FULL",
+      "file": "services/crafting/craftRouteService.ts",
+      "line": 122,
+      "message": "Backpack is full. Make space before crafting."
+    },
+    {
+      "status": 400,
+      "code": "NO_ZONE",
+      "file": "services/crafting/helpers.ts",
+      "line": 45,
+      "message": "You must be in a zone to craft"
+    },
+    {
+      "status": 400,
+      "code": "NO_ZONE",
+      "file": "services/crafting/helpers.ts",
+      "line": 52,
+      "message": "Current zone not found"
+    },
+    {
+      "status": 400,
+      "code": "NO_CRAFTING_FACILITY",
+      "file": "services/crafting/helpers.ts",
+      "line": 87,
+      "message": "No crafting facilities available here. Travel to a town to craft."
+    },
+    {
+      "status": 400,
+      "code": "FORGE_LEVEL_TOO_LOW",
+      "file": "services/crafting/helpers.ts",
+      "line": 93
+    },
+    {
+      "status": 400,
+      "code": "ENCOUNTER_SITE_LOCKED",
+      "file": "services/expeditionLockoutService.ts",
+      "line": 88,
+      "message": "Cannot perform this action while in an active encounter site"
+    },
+    {
+      "status": 400,
+      "code": "EXPEDITION_LOCKED",
+      "file": "services/expeditionLockoutService.ts",
+      "line": 91,
+      "message": "Cannot perform this action while on an active expedition"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/guildTaxService.ts",
+      "line": 72,
+      "message": "Turn bank not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 27,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 47,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_QUANTITY",
+      "file": "services/inventoryService.ts",
+      "line": 116,
+      "message": "Quantity must be a positive integer"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_ITEMS",
+      "file": "services/inventoryService.ts",
+      "line": 151,
+      "message": "Insufficient materials"
+    },
+    {
+      "status": 400,
+      "code": "OVER_ENCUMBERED",
+      "file": "services/inventoryService.ts",
+      "line": 206,
+      "message": "Over-encumbered! Drop, sell, stash, or salvage items to make space."
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 99,
+      "message": "Turn spend amount must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/turnBankService.ts",
+      "line": 108,
+      "message": "Turn bank not found"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 128,
+      "message": "Insufficient turns"
+    },
+    {
+      "status": 409,
+      "code": "TURN_STATE_CHANGED",
+      "file": "services/turnBankService.ts",
+      "line": 165,
+      "message": "Turn bank state changed; try again"
+    },
+    {
+      "status": 400,
+      "code": "IS_RECOVERING",
+      "file": "utils/routeHelpers.ts",
+      "line": 82,
+      "message": "Cannot perform action while recovering"
+    }
+  ],
+  "POST /api/v1/crafting/forge/reroll": [
+    {
+      "status": 400,
+      "code": "MIN_RARITY_REQUIRED",
+      "file": "routes/crafting/forge.ts",
+      "line": 329,
+      "message": "Only Uncommon+ items can be rerolled"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_ITEM",
+      "file": "routes/crafting/forge.ts",
+      "line": 343,
+      "message": "Item template has invalid type"
+    },
+    {
+      "status": 409,
+      "code": "FORGE_SACRIFICE_UNAVAILABLE",
+      "file": "routes/crafting/forge.ts",
+      "line": 357,
+      "message": "Sacrificial item is no longer available"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_ITEM",
+      "file": "services/crafting/helpers.ts",
+      "line": 32,
+      "message": "Invalid item rarity value"
+    },
+    {
+      "status": 400,
+      "code": "NO_ZONE",
+      "file": "services/crafting/helpers.ts",
+      "line": 45,
+      "message": "You must be in a zone to craft"
+    },
+    {
+      "status": 400,
+      "code": "NO_ZONE",
+      "file": "services/crafting/helpers.ts",
+      "line": 52,
+      "message": "Current zone not found"
+    },
+    {
+      "status": 400,
+      "code": "NO_CRAFTING_FACILITY",
+      "file": "services/crafting/helpers.ts",
+      "line": 87,
+      "message": "No crafting facilities available here. Travel to a town to craft."
+    },
+    {
+      "status": 400,
+      "code": "FORGE_INVALID_SACRIFICE",
+      "file": "services/crafting/helpers.ts",
+      "line": 181,
+      "message": "Sacrificial item must be different from target item"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/crafting/helpers.ts",
+      "line": 189,
+      "message": "Sacrificial item not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_STACK",
+      "file": "services/crafting/helpers.ts",
+      "line": 193,
+      "message": "Cannot use stacked items as sacrifice"
+    },
+    {
+      "status": 400,
+      "code": "ITEM_EQUIPPED",
+      "file": "services/crafting/helpers.ts",
+      "line": 201,
+      "message": "Cannot use an equipped item as sacrifice"
+    },
+    {
+      "status": 400,
+      "code": "FORGE_INVALID_SACRIFICE",
+      "file": "services/crafting/helpers.ts",
+      "line": 206
+    },
+    {
+      "status": 400,
+      "code": "FORGE_INVALID_SACRIFICE",
+      "file": "services/crafting/helpers.ts",
+      "line": 214
+    },
+    {
+      "status": 400,
+      "code": "FORGE_INVALID_SACRIFICE",
+      "file": "services/crafting/helpers.ts",
+      "line": 222,
+      "message": "Sacrificial item must be the same item template"
+    },
+    {
+      "status": 400,
+      "code": "ENCOUNTER_SITE_LOCKED",
+      "file": "services/expeditionLockoutService.ts",
+      "line": 88,
+      "message": "Cannot perform this action while in an active encounter site"
+    },
+    {
+      "status": 400,
+      "code": "EXPEDITION_LOCKED",
+      "file": "services/expeditionLockoutService.ts",
+      "line": 91,
+      "message": "Cannot perform this action while on an active expedition"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/guildTaxService.ts",
+      "line": 72,
+      "message": "Turn bank not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 27,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 47,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 99,
+      "message": "Turn spend amount must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/turnBankService.ts",
+      "line": 108,
+      "message": "Turn bank not found"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 128,
+      "message": "Insufficient turns"
+    },
+    {
+      "status": 409,
+      "code": "TURN_STATE_CHANGED",
+      "file": "services/turnBankService.ts",
+      "line": 165,
+      "message": "Turn bank state changed; try again"
+    },
+    {
+      "status": 400,
+      "code": "IS_RECOVERING",
+      "file": "utils/routeHelpers.ts",
+      "line": 82,
+      "message": "Cannot perform action while recovering"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "utils/routeHelpers.ts",
+      "line": 156,
+      "message": "Item not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_ITEM_TYPE",
+      "file": "utils/routeHelpers.ts",
+      "line": 161,
+      "message": "Only weapons/armor can be used for this action"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_STACK",
+      "file": "utils/routeHelpers.ts",
+      "line": 166,
+      "message": "Cannot perform this action on stacked items"
+    },
+    {
+      "status": 400,
+      "code": "ITEM_EQUIPPED",
+      "file": "utils/routeHelpers.ts",
+      "line": 174,
+      "message": "Cannot perform this action on an equipped item"
+    }
+  ],
+  "POST /api/v1/crafting/forge/upgrade": [
+    {
+      "status": 400,
+      "code": "MAX_RARITY",
+      "file": "routes/crafting/forge.ts",
+      "line": 66,
+      "message": "Legendary items cannot be upgraded"
+    },
+    {
+      "status": 409,
+      "code": "FORGE_SACRIFICE_UNAVAILABLE",
+      "file": "routes/crafting/forge.ts",
+      "line": 90,
+      "message": "Sacrificial item is no longer available"
+    },
+    {
+      "status": 400,
+      "code": "MAX_RARITY",
+      "file": "routes/crafting/forge.ts",
+      "line": 101,
+      "message": "Legendary items cannot be upgraded"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_ITEM",
+      "file": "routes/crafting/forge.ts",
+      "line": 122,
+      "message": "Item template has invalid type"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_ITEM",
+      "file": "routes/crafting/forge.ts",
+      "line": 130,
+      "message": "No eligible bonus stats for this item"
+    },
+    {
+      "status": 500,
+      "code": "FORGE_ROLL_FAILED",
+      "file": "routes/crafting/forge.ts",
+      "line": 135,
+      "message": "Failed to roll upgrade bonus stat"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/attributesService.ts",
+      "line": 46,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_ITEM",
+      "file": "services/crafting/helpers.ts",
+      "line": 32,
+      "message": "Invalid item rarity value"
+    },
+    {
+      "status": 400,
+      "code": "NO_ZONE",
+      "file": "services/crafting/helpers.ts",
+      "line": 45,
+      "message": "You must be in a zone to craft"
+    },
+    {
+      "status": 400,
+      "code": "NO_ZONE",
+      "file": "services/crafting/helpers.ts",
+      "line": 52,
+      "message": "Current zone not found"
+    },
+    {
+      "status": 400,
+      "code": "NO_CRAFTING_FACILITY",
+      "file": "services/crafting/helpers.ts",
+      "line": 87,
+      "message": "No crafting facilities available here. Travel to a town to craft."
+    },
+    {
+      "status": 400,
+      "code": "FORGE_INVALID_SACRIFICE",
+      "file": "services/crafting/helpers.ts",
+      "line": 181,
+      "message": "Sacrificial item must be different from target item"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/crafting/helpers.ts",
+      "line": 189,
+      "message": "Sacrificial item not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_STACK",
+      "file": "services/crafting/helpers.ts",
+      "line": 193,
+      "message": "Cannot use stacked items as sacrifice"
+    },
+    {
+      "status": 400,
+      "code": "ITEM_EQUIPPED",
+      "file": "services/crafting/helpers.ts",
+      "line": 201,
+      "message": "Cannot use an equipped item as sacrifice"
+    },
+    {
+      "status": 400,
+      "code": "FORGE_INVALID_SACRIFICE",
+      "file": "services/crafting/helpers.ts",
+      "line": 206
+    },
+    {
+      "status": 400,
+      "code": "FORGE_INVALID_SACRIFICE",
+      "file": "services/crafting/helpers.ts",
+      "line": 214
+    },
+    {
+      "status": 400,
+      "code": "FORGE_INVALID_SACRIFICE",
+      "file": "services/crafting/helpers.ts",
+      "line": 222,
+      "message": "Sacrificial item must be the same item template"
+    },
+    {
+      "status": 400,
+      "code": "ENCOUNTER_SITE_LOCKED",
+      "file": "services/expeditionLockoutService.ts",
+      "line": 88,
+      "message": "Cannot perform this action while in an active encounter site"
+    },
+    {
+      "status": 400,
+      "code": "EXPEDITION_LOCKED",
+      "file": "services/expeditionLockoutService.ts",
+      "line": 91,
+      "message": "Cannot perform this action while on an active expedition"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/guildTaxService.ts",
+      "line": 72,
+      "message": "Turn bank not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 27,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 47,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 99,
+      "message": "Turn spend amount must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/turnBankService.ts",
+      "line": 108,
+      "message": "Turn bank not found"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 128,
+      "message": "Insufficient turns"
+    },
+    {
+      "status": 409,
+      "code": "TURN_STATE_CHANGED",
+      "file": "services/turnBankService.ts",
+      "line": 165,
+      "message": "Turn bank state changed; try again"
+    },
+    {
+      "status": 400,
+      "code": "IS_RECOVERING",
+      "file": "utils/routeHelpers.ts",
+      "line": 82,
+      "message": "Cannot perform action while recovering"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "utils/routeHelpers.ts",
+      "line": 156,
+      "message": "Item not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_ITEM_TYPE",
+      "file": "utils/routeHelpers.ts",
+      "line": 161,
+      "message": "Only weapons/armor can be used for this action"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_STACK",
+      "file": "utils/routeHelpers.ts",
+      "line": 166,
+      "message": "Cannot perform this action on stacked items"
+    },
+    {
+      "status": 400,
+      "code": "ITEM_EQUIPPED",
+      "file": "utils/routeHelpers.ts",
+      "line": 174,
+      "message": "Cannot perform this action on an equipped item"
+    }
+  ],
+  "POST /api/v1/crafting/salvage": [
+    {
+      "status": 400,
+      "code": "ITEM_SOULBOUND",
+      "file": "routes/crafting/salvage.ts",
+      "line": 47,
+      "message": "Soulbound items cannot be salvaged"
+    },
+    {
+      "status": 400,
+      "code": "NOT_SALVAGEABLE",
+      "file": "routes/crafting/salvage.ts",
+      "line": 57,
+      "message": "This item cannot be salvaged"
+    },
+    {
+      "status": 400,
+      "code": "NOT_SALVAGEABLE",
+      "file": "routes/crafting/salvage.ts",
+      "line": 65,
+      "message": "No salvageable materials for this item"
+    },
+    {
+      "status": 409,
+      "code": "SALVAGE_ITEM_UNAVAILABLE",
+      "file": "routes/crafting/salvage.ts",
+      "line": 85,
+      "message": "Item is no longer available to salvage"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_RECIPE",
+      "file": "routes/crafting/salvage.ts",
+      "line": 100,
+      "message": "Recipe references invalid material template"
+    },
+    {
+      "status": 400,
+      "code": "NO_ZONE",
+      "file": "services/crafting/helpers.ts",
+      "line": 45,
+      "message": "You must be in a zone to craft"
+    },
+    {
+      "status": 400,
+      "code": "NO_ZONE",
+      "file": "services/crafting/helpers.ts",
+      "line": 52,
+      "message": "Current zone not found"
+    },
+    {
+      "status": 400,
+      "code": "NO_CRAFTING_FACILITY",
+      "file": "services/crafting/helpers.ts",
+      "line": 87,
+      "message": "No crafting facilities available here. Travel to a town to craft."
+    },
+    {
+      "status": 400,
+      "code": "ENCOUNTER_SITE_LOCKED",
+      "file": "services/expeditionLockoutService.ts",
+      "line": 88,
+      "message": "Cannot perform this action while in an active encounter site"
+    },
+    {
+      "status": 400,
+      "code": "EXPEDITION_LOCKED",
+      "file": "services/expeditionLockoutService.ts",
+      "line": 91,
+      "message": "Cannot perform this action while on an active expedition"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/guildTaxService.ts",
+      "line": 72,
+      "message": "Turn bank not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_QUANTITY",
+      "file": "services/inventoryService.ts",
+      "line": 29,
+      "message": "Quantity must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/inventoryService.ts",
+      "line": 37,
+      "message": "Item template not found"
+    },
+    {
+      "status": 400,
+      "code": "NOT_STACKABLE",
+      "file": "services/inventoryService.ts",
+      "line": 41,
+      "message": "Template is not stackable"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 99,
+      "message": "Turn spend amount must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/turnBankService.ts",
+      "line": 108,
+      "message": "Turn bank not found"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 128,
+      "message": "Insufficient turns"
+    },
+    {
+      "status": 409,
+      "code": "TURN_STATE_CHANGED",
+      "file": "services/turnBankService.ts",
+      "line": 165,
+      "message": "Turn bank state changed; try again"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "utils/routeHelpers.ts",
+      "line": 156,
+      "message": "Item not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_ITEM_TYPE",
+      "file": "utils/routeHelpers.ts",
+      "line": 161,
+      "message": "Only weapons/armor can be used for this action"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_STACK",
+      "file": "utils/routeHelpers.ts",
+      "line": 166,
+      "message": "Cannot perform this action on stacked items"
+    },
+    {
+      "status": 400,
+      "code": "ITEM_EQUIPPED",
+      "file": "utils/routeHelpers.ts",
+      "line": 174,
+      "message": "Cannot perform this action on an equipped item"
+    }
+  ],
+  "POST /api/v1/crafting/salvage/batch": [
+    {
+      "status": 400,
+      "code": "NO_SALVAGEABLE_ITEMS",
+      "file": "routes/crafting/salvage.ts",
+      "line": 238,
+      "message": "No salvageable items in selection"
+    },
+    {
+      "status": 400,
+      "code": "NO_SALVAGEABLE_ITEMS",
+      "file": "routes/crafting/salvage.ts",
+      "line": 271,
+      "message": "No salvageable items in selection"
+    },
+    {
+      "status": 409,
+      "code": "SALVAGE_ITEMS_UNAVAILABLE",
+      "file": "routes/crafting/salvage.ts",
+      "line": 306,
+      "message": "Some items are no longer available"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_RECIPE",
+      "file": "routes/crafting/salvage.ts",
+      "line": 316,
+      "message": "Recipe references invalid material template"
+    },
+    {
+      "status": 400,
+      "code": "NO_ZONE",
+      "file": "services/crafting/helpers.ts",
+      "line": 45,
+      "message": "You must be in a zone to craft"
+    },
+    {
+      "status": 400,
+      "code": "NO_ZONE",
+      "file": "services/crafting/helpers.ts",
+      "line": 52,
+      "message": "Current zone not found"
+    },
+    {
+      "status": 400,
+      "code": "NO_CRAFTING_FACILITY",
+      "file": "services/crafting/helpers.ts",
+      "line": 87,
+      "message": "No crafting facilities available here. Travel to a town to craft."
+    },
+    {
+      "status": 400,
+      "code": "ENCOUNTER_SITE_LOCKED",
+      "file": "services/expeditionLockoutService.ts",
+      "line": 88,
+      "message": "Cannot perform this action while in an active encounter site"
+    },
+    {
+      "status": 400,
+      "code": "EXPEDITION_LOCKED",
+      "file": "services/expeditionLockoutService.ts",
+      "line": 91,
+      "message": "Cannot perform this action while on an active expedition"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/guildTaxService.ts",
+      "line": 72,
+      "message": "Turn bank not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_QUANTITY",
+      "file": "services/inventoryService.ts",
+      "line": 29,
+      "message": "Quantity must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/inventoryService.ts",
+      "line": 37,
+      "message": "Item template not found"
+    },
+    {
+      "status": 400,
+      "code": "NOT_STACKABLE",
+      "file": "services/inventoryService.ts",
+      "line": 41,
+      "message": "Template is not stackable"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 99,
+      "message": "Turn spend amount must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/turnBankService.ts",
+      "line": 108,
+      "message": "Turn bank not found"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 128,
+      "message": "Insufficient turns"
+    },
+    {
+      "status": 409,
+      "code": "TURN_STATE_CHANGED",
+      "file": "services/turnBankService.ts",
+      "line": 165,
+      "message": "Turn bank state changed; try again"
+    }
+  ],
+  "POST /api/v1/equipment/equip": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/equipmentService.ts",
+      "line": 141,
+      "message": "Item not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_ITEM_TYPE",
+      "file": "services/equipmentService.ts",
+      "line": 145,
+      "message": "Only weapons/armor can be equipped"
+    },
+    {
+      "status": 400,
+      "code": "NOT_EQUIPABLE",
+      "file": "services/equipmentService.ts",
+      "line": 149,
+      "message": "Item is not equipable"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_SLOT",
+      "file": "services/equipmentService.ts",
+      "line": 153
+    },
+    {
+      "status": 400,
+      "code": "INVALID_STACK",
+      "file": "services/equipmentService.ts",
+      "line": 157,
+      "message": "Cannot equip stacked items"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/equipmentService.ts",
+      "line": 167,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_LEVEL",
+      "file": "services/equipmentService.ts",
+      "line": 170
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TEMPLATE",
+      "file": "services/equipmentService.ts",
+      "line": 175,
+      "message": "Item template has invalid requiredSkill"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_LEVEL",
+      "file": "services/equipmentService.ts",
+      "line": 187,
+      "message": "Insufficient skill level to equip item"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 27,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 47,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "IS_RECOVERING",
+      "file": "utils/routeHelpers.ts",
+      "line": 82,
+      "message": "Cannot perform action while recovering"
+    }
+  ],
+  "POST /api/v1/equipment/init": [],
+  "POST /api/v1/equipment/unequip": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 27,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 47,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "IS_RECOVERING",
+      "file": "utils/routeHelpers.ts",
+      "line": 82,
+      "message": "Cannot perform action while recovering"
+    }
+  ],
+  "POST /api/v1/expedition/:id/abandon": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/expeditionService.ts",
+      "line": 405,
+      "message": "Expedition not found"
+    },
+    {
+      "status": 403,
+      "code": "NOT_IN_GUILD",
+      "file": "services/expeditionService.ts",
+      "line": 407,
+      "message": "Not in this guild"
+    },
+    {
+      "status": 403,
+      "code": "INSUFFICIENT_ROLE",
+      "file": "services/expeditionService.ts",
+      "line": 410,
+      "message": "Officer or leader role required"
+    },
+    {
+      "status": 400,
+      "code": "NOT_ACTIVE",
+      "file": "services/expeditionService.ts",
+      "line": 413,
+      "message": "Expedition is not active"
+    }
+  ],
+  "POST /api/v1/expedition/:id/auto-resolve": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "routes/expedition.ts",
+      "line": 268,
+      "message": "Expedition not found"
+    },
+    {
+      "status": 403,
+      "code": "NOT_IN_GUILD",
+      "file": "routes/expedition.ts",
+      "line": 276,
+      "message": "Not in this guild"
+    },
+    {
+      "status": 403,
+      "code": "INSUFFICIENT_ROLE",
+      "file": "routes/expedition.ts",
+      "line": 279,
+      "message": "Officer or leader role required"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/attributesService.ts",
+      "line": 46,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "NOT_ACTIVE",
+      "file": "services/expeditionRoundService.ts",
+      "line": 525,
+      "message": "Expedition is not active"
+    },
+    {
+      "status": 400,
+      "code": "ROUND_IN_PROGRESS",
+      "file": "services/expeditionRoundService.ts",
+      "line": 528,
+      "message": "Room already has rounds resolved — cannot auto-resolve"
+    },
+    {
+      "status": 409,
+      "code": "CONCURRENT_MODIFICATION",
+      "file": "services/expeditionRoundService.ts",
+      "line": 536,
+      "message": "Room was modified by another process"
+    },
+    {
+      "status": 400,
+      "code": "NO_ROOM",
+      "file": "services/expeditionRoundService.ts",
+      "line": 542,
+      "message": "No room to resolve"
+    },
+    {
+      "status": 409,
+      "code": "CONCURRENT_MODIFICATION",
+      "file": "services/expeditionRoundService.ts",
+      "line": 648,
+      "message": "Room was modified by another process"
+    },
+    {
+      "status": 500,
+      "code": "NO_THEMES",
+      "file": "services/expeditionTransitionService.ts",
+      "line": 178,
+      "message": "Theme not found for expedition"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/resourceService.ts",
+      "line": 79,
+      "message": "Player not found"
+    }
+  ],
+  "POST /api/v1/expedition/:id/force-round": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "routes/expedition.ts",
+      "line": 224,
+      "message": "Expedition not found"
+    },
+    {
+      "status": 403,
+      "code": "NOT_IN_GUILD",
+      "file": "routes/expedition.ts",
+      "line": 232,
+      "message": "Not in this guild"
+    },
+    {
+      "status": 403,
+      "code": "INSUFFICIENT_ROLE",
+      "file": "routes/expedition.ts",
+      "line": 235,
+      "message": "Officer or leader role required"
+    },
+    {
+      "status": 400,
+      "code": "NOT_ACTIVE",
+      "file": "routes/expedition.ts",
+      "line": 239,
+      "message": "Expedition is not active"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/attributesService.ts",
+      "line": 46,
+      "message": "Player not found"
+    },
+    {
+      "status": 500,
+      "code": "NO_THEMES",
+      "file": "services/expeditionTransitionService.ts",
+      "line": 178,
+      "message": "Theme not found for expedition"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/resourceService.ts",
+      "line": 79,
+      "message": "Player not found"
+    }
+  ],
+  "POST /api/v1/expedition/:id/force-start": [
+    {
+      "status": 400,
+      "code": "NOT_RECRUITING",
+      "file": "services/expeditionService.ts",
+      "line": 306,
+      "message": "Expedition is not in recruiting phase"
+    },
+    {
+      "status": 403,
+      "code": "NOT_IN_GUILD",
+      "file": "services/expeditionService.ts",
+      "line": 309,
+      "message": "Not in this guild"
+    },
+    {
+      "status": 403,
+      "code": "INSUFFICIENT_ROLE",
+      "file": "services/expeditionService.ts",
+      "line": 312,
+      "message": "Officer or leader role required"
+    },
+    {
+      "status": 400,
+      "code": "NO_PARTICIPANTS",
+      "file": "services/expeditionService.ts",
+      "line": 315,
+      "message": "No participants signed up"
+    }
+  ],
+  "POST /api/v1/expedition/:id/recover": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/attributesService.ts",
+      "line": 46,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/expeditionService.ts",
+      "line": 457,
+      "message": "Expedition not found"
+    },
+    {
+      "status": 400,
+      "code": "NOT_IN_PROGRESS",
+      "file": "services/expeditionService.ts",
+      "line": 460,
+      "message": "Expedition is not in progress"
+    },
+    {
+      "status": 400,
+      "code": "ROOM_IN_PROGRESS",
+      "file": "services/expeditionService.ts",
+      "line": 463,
+      "message": "Can only recover between rooms"
+    },
+    {
+      "status": 400,
+      "code": "NOT_A_MEMBER",
+      "file": "services/expeditionService.ts",
+      "line": 471,
+      "message": "Not a member of this expedition"
+    },
+    {
+      "status": 400,
+      "code": "NOT_KNOCKED_OUT",
+      "file": "services/expeditionService.ts",
+      "line": 474,
+      "message": "Not knocked out"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 27,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 47,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/resourceService.ts",
+      "line": 79,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 99,
+      "message": "Turn spend amount must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/turnBankService.ts",
+      "line": 108,
+      "message": "Turn bank not found"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 128,
+      "message": "Insufficient turns"
+    },
+    {
+      "status": 409,
+      "code": "TURN_STATE_CHANGED",
+      "file": "services/turnBankService.ts",
+      "line": 165,
+      "message": "Turn bank state changed; try again"
+    }
+  ],
+  "POST /api/v1/expedition/:id/signup": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/attributesService.ts",
+      "line": 46,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/expeditionService.ts",
+      "line": 212,
+      "message": "Expedition not found"
+    },
+    {
+      "status": 400,
+      "code": "NOT_RECRUITING",
+      "file": "services/expeditionService.ts",
+      "line": 215,
+      "message": "Expedition is not recruiting"
+    },
+    {
+      "status": 400,
+      "code": "WRONG_GUILD",
+      "file": "services/expeditionService.ts",
+      "line": 218,
+      "message": "You are not in this guild"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/expeditionService.ts",
+      "line": 221,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "LEVEL_TOO_LOW",
+      "file": "services/expeditionService.ts",
+      "line": 225
+    },
+    {
+      "status": 400,
+      "code": "ALREADY_SIGNED_UP",
+      "file": "services/expeditionService.ts",
+      "line": 228,
+      "message": "Already signed up for this expedition"
+    },
+    {
+      "status": 400,
+      "code": "IS_RECOVERING",
+      "file": "services/expeditionService.ts",
+      "line": 233,
+      "message": "Cannot sign up while recovering"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 27,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 47,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/resourceService.ts",
+      "line": 79,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 99,
+      "message": "Turn spend amount must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/turnBankService.ts",
+      "line": 108,
+      "message": "Turn bank not found"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 128,
+      "message": "Insufficient turns"
+    },
+    {
+      "status": 409,
+      "code": "TURN_STATE_CHANGED",
+      "file": "services/turnBankService.ts",
+      "line": 165,
+      "message": "Turn bank state changed; try again"
+    }
+  ],
+  "POST /api/v1/expedition/launch": [
+    {
+      "status": 400,
+      "code": "INVALID_TIER",
+      "file": "services/expeditionService.ts",
+      "line": 84,
+      "message": "Tier must be 1, 2, or 3"
+    },
+    {
+      "status": 400,
+      "code": "NOT_IN_GUILD",
+      "file": "services/expeditionService.ts",
+      "line": 92,
+      "message": "Not in a guild"
+    },
+    {
+      "status": 403,
+      "code": "INSUFFICIENT_ROLE",
+      "file": "services/expeditionService.ts",
+      "line": 95,
+      "message": "Only officers and leaders can launch expeditions"
+    },
+    {
+      "status": 400,
+      "code": "ACTIVE_EXPEDITION_EXISTS",
+      "file": "services/expeditionService.ts",
+      "line": 118,
+      "message": "Guild already has an active expedition"
+    },
+    {
+      "status": 400,
+      "code": "WEEKLY_COOLDOWN",
+      "file": "services/expeditionService.ts",
+      "line": 121,
+      "message": "Weekly cooldown for this tier has not expired"
+    },
+    {
+      "status": 400,
+      "code": "BETWEEN_COOLDOWN",
+      "file": "services/expeditionService.ts",
+      "line": 124,
+      "message": "Cooldown between expeditions has not expired"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_TREASURY",
+      "file": "services/expeditionService.ts",
+      "line": 129,
+      "message": "Insufficient guild treasury"
+    },
+    {
+      "status": 500,
+      "code": "NO_THEMES",
+      "file": "services/expeditionService.ts",
+      "line": 134,
+      "message": "No themes available for this tier"
+    }
+  ],
+  "POST /api/v1/expedition/shop/purchase": [
+    {
+      "status": 400,
+      "code": "INVALID_ITEM",
+      "file": "services/expeditionShopService.ts",
+      "line": 35,
+      "message": "Invalid shop item"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/expeditionShopService.ts",
+      "line": 44,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_TOKENS",
+      "file": "services/expeditionShopService.ts",
+      "line": 47,
+      "message": "Insufficient expedition tokens"
+    },
+    {
+      "status": 400,
+      "code": "NOT_IN_TOWN",
+      "file": "services/expeditionShopService.ts",
+      "line": 52,
+      "message": "Must be in a town to use the expedition shop"
+    },
+    {
+      "status": 400,
+      "code": "NOT_IN_TOWN",
+      "file": "services/expeditionShopService.ts",
+      "line": 59,
+      "message": "Must be in a town to use the expedition shop"
+    },
+    {
+      "status": 400,
+      "code": "INVENTORY_FULL",
+      "file": "services/expeditionShopService.ts",
+      "line": 65,
+      "message": "Inventory is full"
+    },
+    {
+      "status": 500,
+      "code": "TEMPLATE_NOT_FOUND",
+      "file": "services/expeditionShopService.ts",
+      "line": 73,
+      "message": "Item template not found — expedition shop items must be seeded"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_TOKENS",
+      "file": "services/expeditionShopService.ts",
+      "line": 86,
+      "message": "Insufficient expedition tokens"
+    }
+  ],
+  "POST /api/v1/exploration/start": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/attributesService.ts",
+      "line": 46,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "ENCOUNTER_SITE_LOCKED",
+      "file": "services/expeditionLockoutService.ts",
+      "line": 88,
+      "message": "Cannot perform this action while in an active encounter site"
+    },
+    {
+      "status": 400,
+      "code": "EXPEDITION_LOCKED",
+      "file": "services/expeditionLockoutService.ts",
+      "line": 91,
+      "message": "Cannot perform this action while on an active expedition"
+    },
+    {
+      "status": 400,
+      "code": "NO_HP",
+      "file": "services/exploration/startRouteService.ts",
+      "line": 85,
+      "message": "Cannot explore with 0 HP. Rest before exploring."
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TURNS",
+      "file": "services/exploration/startRouteService.ts",
+      "line": 92
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/exploration/startRouteService.ts",
+      "line": 107,
+      "message": "Zone not found"
+    },
+    {
+      "status": 400,
+      "code": "TOWN_ZONE",
+      "file": "services/exploration/startRouteService.ts",
+      "line": 110,
+      "message": "Cannot explore in towns. Travel to a wild zone first."
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TIER",
+      "file": "services/exploration/startRouteService.ts",
+      "line": 146
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TRACKING_FAMILY",
+      "file": "services/exploration/startRouteService.ts",
+      "line": 153,
+      "message": "That mob family is not unlocked for tracking in this zone."
+    },
+    {
+      "status": 400,
+      "code": "INVALID_PROSPECTING_RESOURCE",
+      "file": "services/exploration/startRouteService.ts",
+      "line": 179,
+      "message": "That resource cannot be prospected in this zone."
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 27,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 47,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_QUANTITY",
+      "file": "services/inventoryService.ts",
+      "line": 29,
+      "message": "Quantity must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/inventoryService.ts",
+      "line": 37,
+      "message": "Item template not found"
+    },
+    {
+      "status": 400,
+      "code": "NOT_STACKABLE",
+      "file": "services/inventoryService.ts",
+      "line": 41,
+      "message": "Template is not stackable"
+    },
+    {
+      "status": 400,
+      "code": "OVER_ENCUMBERED",
+      "file": "services/inventoryService.ts",
+      "line": 206,
+      "message": "Over-encumbered! Drop, sell, stash, or salvage items to make space."
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/resourceService.ts",
+      "line": 79,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 99,
+      "message": "Turn spend amount must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/turnBankService.ts",
+      "line": 108,
+      "message": "Turn bank not found"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 128,
+      "message": "Insufficient turns"
+    },
+    {
+      "status": 409,
+      "code": "TURN_STATE_CHANGED",
+      "file": "services/turnBankService.ts",
+      "line": 165,
+      "message": "Turn bank state changed; try again"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 200,
+      "message": "Turn refund amount must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/turnBankService.ts",
+      "line": 209,
+      "message": "Turn bank not found"
+    },
+    {
+      "status": 409,
+      "code": "TURN_STATE_CHANGED",
+      "file": "services/turnBankService.ts",
+      "line": 263,
+      "message": "Turn bank state changed; try again"
+    },
+    {
+      "status": 403,
+      "code": "WRONG_ZONE",
+      "file": "utils/routeHelpers.ts",
+      "line": 22,
+      "message": "You must be in this zone to perform this action"
+    },
+    {
+      "status": 400,
+      "code": "IS_RECOVERING",
+      "file": "utils/routeHelpers.ts",
+      "line": 82,
+      "message": "Cannot perform action while recovering"
+    }
+  ],
+  "POST /api/v1/friends/:id/spar": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/friendMailService.ts",
+      "line": 177,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 27,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 47,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/resourceService.ts",
+      "line": 79,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/sparService.ts",
+      "line": 31,
+      "message": "Friendship not found"
+    },
+    {
+      "status": 400,
+      "code": "IS_RECOVERING",
+      "file": "services/sparService.ts",
+      "line": 41,
+      "message": "Cannot spar while recovering"
+    },
+    {
+      "status": 400,
+      "code": "BLOCKED",
+      "file": "services/sparService.ts",
+      "line": 46,
+      "message": "Cannot spar with this player"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 99,
+      "message": "Turn spend amount must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/turnBankService.ts",
+      "line": 108,
+      "message": "Turn bank not found"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 128,
+      "message": "Insufficient turns"
+    },
+    {
+      "status": 409,
+      "code": "TURN_STATE_CHANGED",
+      "file": "services/turnBankService.ts",
+      "line": 165,
+      "message": "Turn bank state changed; try again"
+    }
+  ],
+  "POST /api/v1/friends/block": [
+    {
+      "status": 400,
+      "code": "SELF_BLOCK",
+      "file": "services/blockService.ts",
+      "line": 33,
+      "message": "Cannot block yourself"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/blockService.ts",
+      "line": 48,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/blockService.ts",
+      "line": 52,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "SELF_BLOCK",
+      "file": "services/blockService.ts",
+      "line": 55,
+      "message": "Cannot block yourself"
+    }
+  ],
+  "POST /api/v1/friends/mail": [
+    {
+      "status": 400,
+      "code": "SELF_MAIL",
+      "file": "services/friendMailService.ts",
+      "line": 62,
+      "message": "Cannot send mail to yourself"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/friendMailService.ts",
+      "line": 70,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "SELF_MAIL",
+      "file": "services/friendMailService.ts",
+      "line": 73,
+      "message": "Cannot send mail to yourself"
+    },
+    {
+      "status": 400,
+      "code": "NOT_FRIENDS",
+      "file": "services/friendMailService.ts",
+      "line": 88,
+      "message": "You must be friends to send mail"
+    },
+    {
+      "status": 400,
+      "code": "BLOCKED",
+      "file": "services/friendMailService.ts",
+      "line": 93,
+      "message": "Cannot send mail to this player"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_GOLD",
+      "file": "services/friendMailService.ts",
+      "line": 106,
+      "message": "Insufficient gold"
+    }
+  ],
+  "POST /api/v1/friends/request": [
+    {
+      "status": 400,
+      "code": "SELF_REQUEST",
+      "file": "services/friendService.ts",
+      "line": 48,
+      "message": "Cannot send friend request to yourself"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/friendService.ts",
+      "line": 56,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "SELF_REQUEST",
+      "file": "services/friendService.ts",
+      "line": 59,
+      "message": "Cannot send friend request to yourself"
+    },
+    {
+      "status": 400,
+      "code": "BLOCKED",
+      "file": "services/friendService.ts",
+      "line": 64,
+      "message": "Cannot send friend request to a blocked player"
+    },
+    {
+      "status": 400,
+      "code": "BLOCKED",
+      "file": "services/friendService.ts",
+      "line": 67,
+      "message": "Cannot send friend request to this player"
+    },
+    {
+      "status": 400,
+      "code": "ALREADY_FRIENDS",
+      "file": "services/friendService.ts",
+      "line": 82,
+      "message": "Already friends"
+    },
+    {
+      "status": 400,
+      "code": "ALREADY_PENDING",
+      "file": "services/friendService.ts",
+      "line": 84,
+      "message": "Friend request already pending"
+    },
+    {
+      "status": 400,
+      "code": "MAX_PENDING",
+      "file": "services/friendService.ts",
+      "line": 92,
+      "message": "Too many pending friend requests"
+    },
+    {
+      "status": 400,
+      "code": "MAX_FRIENDS",
+      "file": "services/friendService.ts",
+      "line": 98,
+      "message": "You have reached the maximum number of friends"
+    },
+    {
+      "status": 400,
+      "code": "TARGET_MAX_FRIENDS",
+      "file": "services/friendService.ts",
+      "line": 103,
+      "message": "This player has reached the maximum number of friends"
+    }
+  ],
+  "POST /api/v1/friends/request/search": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/friendService.ts",
+      "line": 363,
+      "message": "Player not found"
+    }
+  ],
+  "POST /api/v1/friends/requests/:id/accept": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/friendService.ts",
+      "line": 120,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/friendService.ts",
+      "line": 128,
+      "message": "Friend request not found"
+    },
+    {
+      "status": 400,
+      "code": "MAX_FRIENDS",
+      "file": "services/friendService.ts",
+      "line": 134,
+      "message": "You have reached the maximum number of friends"
+    },
+    {
+      "status": 400,
+      "code": "TARGET_MAX_FRIENDS",
+      "file": "services/friendService.ts",
+      "line": 139,
+      "message": "This player has reached the maximum number of friends"
+    }
+  ],
+  "POST /api/v1/friends/requests/:id/decline": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/friendService.ts",
+      "line": 154,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/friendService.ts",
+      "line": 167,
+      "message": "Friend request not found"
+    }
+  ],
+  "POST /api/v1/gathering/mine": [
+    {
+      "status": 400,
+      "code": "ENCOUNTER_SITE_LOCKED",
+      "file": "services/expeditionLockoutService.ts",
+      "line": 88,
+      "message": "Cannot perform this action while in an active encounter site"
+    },
+    {
+      "status": 400,
+      "code": "EXPEDITION_LOCKED",
+      "file": "services/expeditionLockoutService.ts",
+      "line": 91,
+      "message": "Cannot perform this action while on an active expedition"
+    },
+    {
+      "status": 400,
+      "code": "MISSING_TEMPLATE",
+      "file": "services/gatheringRouteService.ts",
+      "line": 229
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/gatheringRouteService.ts",
+      "line": 254,
+      "message": "Resource node not found"
+    },
+    {
+      "status": 400,
+      "code": "NODE_DEPLETED",
+      "file": "services/gatheringRouteService.ts",
+      "line": 266,
+      "message": "Node is depleted"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_LEVEL",
+      "file": "services/gatheringRouteService.ts",
+      "line": 272,
+      "message": "Insufficient level to gather this resource"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TURNS",
+      "file": "services/gatheringRouteService.ts",
+      "line": 276
+    },
+    {
+      "status": 400,
+      "code": "BACKPACK_FULL",
+      "file": "services/gatheringRouteService.ts",
+      "line": 292,
+      "message": "Backpack is full. Make space before gathering."
+    },
+    {
+      "status": 400,
+      "code": "WRONG_ZONE",
+      "file": "services/gatheringRouteService.ts",
+      "line": 334,
+      "message": "You must travel to this zone to gather this resource"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_TURNS",
+      "file": "services/gatheringRouteService.ts",
+      "line": 346,
+      "message": "Not enough turns after guild tax"
+    },
+    {
+      "status": 409,
+      "code": "NODE_STATE_CHANGED",
+      "file": "services/gatheringRouteService.ts",
+      "line": 374,
+      "message": "Resource node state changed; try again"
+    },
+    {
+      "status": 409,
+      "code": "NODE_STATE_CHANGED",
+      "file": "services/gatheringRouteService.ts",
+      "line": 390,
+      "message": "Resource node state changed; try again"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 27,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 47,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_QUANTITY",
+      "file": "services/inventoryService.ts",
+      "line": 29,
+      "message": "Quantity must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/inventoryService.ts",
+      "line": 37,
+      "message": "Item template not found"
+    },
+    {
+      "status": 400,
+      "code": "NOT_STACKABLE",
+      "file": "services/inventoryService.ts",
+      "line": 41,
+      "message": "Template is not stackable"
+    },
+    {
+      "status": 400,
+      "code": "OVER_ENCUMBERED",
+      "file": "services/inventoryService.ts",
+      "line": 206,
+      "message": "Over-encumbered! Drop, sell, stash, or salvage items to make space."
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/resourceService.ts",
+      "line": 79,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 99,
+      "message": "Turn spend amount must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/turnBankService.ts",
+      "line": 108,
+      "message": "Turn bank not found"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 128,
+      "message": "Insufficient turns"
+    },
+    {
+      "status": 409,
+      "code": "TURN_STATE_CHANGED",
+      "file": "services/turnBankService.ts",
+      "line": 165,
+      "message": "Turn bank state changed; try again"
+    },
+    {
+      "status": 400,
+      "code": "IS_RECOVERING",
+      "file": "utils/routeHelpers.ts",
+      "line": 82,
+      "message": "Cannot perform action while recovering"
+    }
+  ],
+  "POST /api/v1/guild": [
+    {
+      "status": 400,
+      "code": "INVALID_NAME",
+      "file": "services/guildService.ts",
+      "line": 132
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TAG",
+      "file": "services/guildService.ts",
+      "line": 135
+    },
+    {
+      "status": 400,
+      "code": "INVALID_DESCRIPTION",
+      "file": "services/guildService.ts",
+      "line": 138
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/guildService.ts",
+      "line": 142,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "LEVEL_TOO_LOW",
+      "file": "services/guildService.ts",
+      "line": 144
+    },
+    {
+      "status": 400,
+      "code": "ALREADY_IN_GUILD",
+      "file": "services/guildService.ts",
+      "line": 150,
+      "message": "Already in a guild"
+    },
+    {
+      "status": 400,
+      "code": "NAME_TAKEN",
+      "file": "services/guildService.ts",
+      "line": 155,
+      "message": "Guild name or tag already taken"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 99,
+      "message": "Turn spend amount must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/turnBankService.ts",
+      "line": 108,
+      "message": "Turn bank not found"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 128,
+      "message": "Insufficient turns"
+    },
+    {
+      "status": 409,
+      "code": "TURN_STATE_CHANGED",
+      "file": "services/turnBankService.ts",
+      "line": 165,
+      "message": "Turn bank state changed; try again"
+    }
+  ],
+  "POST /api/v1/guild/:id/demote": [
+    {
+      "status": 404,
+      "code": "NOT_IN_GUILD",
+      "file": "services/guildMembershipService.ts",
+      "line": 263,
+      "message": "Target is not in your guild"
+    },
+    {
+      "status": 400,
+      "code": "NOT_OFFICER",
+      "file": "services/guildMembershipService.ts",
+      "line": 266,
+      "message": "Can only demote officers to member"
+    },
+    {
+      "status": 400,
+      "code": "NOT_IN_GUILD",
+      "file": "services/guildService.ts",
+      "line": 295,
+      "message": "Not in a guild"
+    },
+    {
+      "status": 403,
+      "code": "NOT_LEADER",
+      "file": "services/guildService.ts",
+      "line": 298,
+      "message": "Only the leader can do this"
+    },
+    {
+      "status": 403,
+      "code": "INSUFFICIENT_ROLE",
+      "file": "services/guildService.ts",
+      "line": 301,
+      "message": "Only officers and leaders can do this"
+    }
+  ],
+  "POST /api/v1/guild/:id/join": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/guildMembershipService.ts",
+      "line": 18,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "ALREADY_IN_GUILD",
+      "file": "services/guildMembershipService.ts",
+      "line": 21,
+      "message": "Already in a guild"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/guildMembershipService.ts",
+      "line": 27,
+      "message": "Guild not found"
+    },
+    {
+      "status": 400,
+      "code": "LEVEL_TOO_LOW",
+      "file": "services/guildMembershipService.ts",
+      "line": 30
+    },
+    {
+      "status": 400,
+      "code": "RECRUITMENT_CLOSED",
+      "file": "services/guildMembershipService.ts",
+      "line": 34,
+      "message": "Guild is not open for recruitment"
+    },
+    {
+      "status": 400,
+      "code": "LEVEL_TOO_LOW",
+      "file": "services/guildMembershipService.ts",
+      "line": 38
+    },
+    {
+      "status": 400,
+      "code": "GUILD_FULL",
+      "file": "services/guildMembershipService.ts",
+      "line": 43,
+      "message": "Guild is full"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/guildService.ts",
+      "line": 191,
+      "message": "Guild not found"
+    }
+  ],
+  "POST /api/v1/guild/:id/kick": [
+    {
+      "status": 400,
+      "code": "SELF_KICK",
+      "file": "services/guildMembershipService.ts",
+      "line": 208,
+      "message": "Cannot kick yourself"
+    },
+    {
+      "status": 404,
+      "code": "NOT_IN_GUILD",
+      "file": "services/guildMembershipService.ts",
+      "line": 216,
+      "message": "Target is not in your guild"
+    },
+    {
+      "status": 403,
+      "code": "CANNOT_KICK_LEADER",
+      "file": "services/guildMembershipService.ts",
+      "line": 219,
+      "message": "Cannot kick the leader"
+    },
+    {
+      "status": 403,
+      "code": "INSUFFICIENT_ROLE",
+      "file": "services/guildMembershipService.ts",
+      "line": 223,
+      "message": "Officers cannot kick other officers"
+    },
+    {
+      "status": 400,
+      "code": "NOT_IN_GUILD",
+      "file": "services/guildService.ts",
+      "line": 295,
+      "message": "Not in a guild"
+    },
+    {
+      "status": 403,
+      "code": "NOT_LEADER",
+      "file": "services/guildService.ts",
+      "line": 298,
+      "message": "Only the leader can do this"
+    },
+    {
+      "status": 403,
+      "code": "INSUFFICIENT_ROLE",
+      "file": "services/guildService.ts",
+      "line": 301,
+      "message": "Only officers and leaders can do this"
+    }
+  ],
+  "POST /api/v1/guild/:id/leave": [
+    {
+      "status": 400,
+      "code": "NOT_IN_GUILD",
+      "file": "services/guildMembershipService.ts",
+      "line": 67,
+      "message": "Not in a guild"
+    },
+    {
+      "status": 400,
+      "code": "LEADER_CANNOT_LEAVE",
+      "file": "services/guildMembershipService.ts",
+      "line": 69,
+      "message": "Leader must transfer leadership before leaving"
+    }
+  ],
+  "POST /api/v1/guild/:id/projects/:projectId/contribute/materials": [
+    {
+      "status": 400,
+      "code": "INVALID_QUANTITY",
+      "file": "services/guildProjectService.ts",
+      "line": 251,
+      "message": "Quantity must be a positive integer"
+    },
+    {
+      "status": 403,
+      "code": "NOT_IN_GUILD",
+      "file": "services/guildProjectService.ts",
+      "line": 256,
+      "message": "Not in this guild"
+    },
+    {
+      "status": 404,
+      "code": "PROJECT_NOT_ACTIVE",
+      "file": "services/guildProjectService.ts",
+      "line": 266,
+      "message": "Project not found or not active"
+    },
+    {
+      "status": 500,
+      "code": "INTERNAL_ERROR",
+      "file": "services/guildProjectService.ts",
+      "line": 270,
+      "message": "Project definition not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/guildProjectService.ts",
+      "line": 274,
+      "message": "Item template not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_MATERIAL",
+      "file": "services/guildProjectService.ts",
+      "line": 278,
+      "message": "This material is not needed for this project"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_MATERIAL",
+      "file": "services/guildProjectService.ts",
+      "line": 284,
+      "message": "This material is not needed for this project"
+    },
+    {
+      "status": 400,
+      "code": "CATEGORY_COMPLETE",
+      "file": "services/guildProjectService.ts",
+      "line": 291
+    },
+    {
+      "status": 400,
+      "code": "CONTRIBUTION_CAP_EXCEEDED",
+      "file": "services/guildProjectService.ts",
+      "line": 307
+    },
+    {
+      "status": 404,
+      "code": "PROJECT_NOT_ACTIVE",
+      "file": "services/guildProjectService.ts",
+      "line": 345,
+      "message": "Project not found or not active"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_QUANTITY",
+      "file": "services/inventoryService.ts",
+      "line": 116,
+      "message": "Quantity must be a positive integer"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_ITEMS",
+      "file": "services/inventoryService.ts",
+      "line": 151,
+      "message": "Insufficient materials"
+    }
+  ],
+  "POST /api/v1/guild/:id/projects/:projectId/contribute/turns": [
+    {
+      "status": 400,
+      "code": "INVALID_AMOUNT",
+      "file": "services/guildProjectService.ts",
+      "line": 145,
+      "message": "Amount must be a positive integer"
+    },
+    {
+      "status": 403,
+      "code": "NOT_IN_GUILD",
+      "file": "services/guildProjectService.ts",
+      "line": 150,
+      "message": "Not in this guild"
+    },
+    {
+      "status": 404,
+      "code": "PROJECT_NOT_ACTIVE",
+      "file": "services/guildProjectService.ts",
+      "line": 162,
+      "message": "Project not found or not active"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TURN_SOURCE",
+      "file": "services/guildProjectService.ts",
+      "line": 166,
+      "message": "Guild turn bank can only fund the War Room"
+    },
+    {
+      "status": 400,
+      "code": "TURN_GOAL_COMPLETE",
+      "file": "services/guildProjectService.ts",
+      "line": 172,
+      "message": "Project turn goal already met"
+    },
+    {
+      "status": 400,
+      "code": "CONTRIBUTION_CAP_EXCEEDED",
+      "file": "services/guildProjectService.ts",
+      "line": 186
+    },
+    {
+      "status": 404,
+      "code": "PROJECT_NOT_ACTIVE",
+      "file": "services/guildProjectService.ts",
+      "line": 212,
+      "message": "Project not found or not active"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_GUILD_TURNS",
+      "file": "services/guildProjectService.ts",
+      "line": 235,
+      "message": "Insufficient guild turn bank turns"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 27,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 47,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/resourceService.ts",
+      "line": 79,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 99,
+      "message": "Turn spend amount must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/turnBankService.ts",
+      "line": 108,
+      "message": "Turn bank not found"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 128,
+      "message": "Insufficient turns"
+    },
+    {
+      "status": 409,
+      "code": "TURN_STATE_CHANGED",
+      "file": "services/turnBankService.ts",
+      "line": 165,
+      "message": "Turn bank state changed; try again"
+    }
+  ],
+  "POST /api/v1/guild/:id/projects/start": [
+    {
+      "status": 400,
+      "code": "INVALID_PROJECT",
+      "file": "services/guildProjectService.ts",
+      "line": 32,
+      "message": "Unknown project key"
+    },
+    {
+      "status": 403,
+      "code": "NOT_IN_GUILD",
+      "file": "services/guildProjectService.ts",
+      "line": 37,
+      "message": "Not in this guild"
+    },
+    {
+      "status": 400,
+      "code": "PROJECT_ALREADY_ACTIVE",
+      "file": "services/guildProjectService.ts",
+      "line": 45,
+      "message": "Guild already has an active project"
+    },
+    {
+      "status": 400,
+      "code": "PROJECT_ALREADY_COMPLETED",
+      "file": "services/guildProjectService.ts",
+      "line": 56,
+      "message": "This project has already been completed"
+    },
+    {
+      "status": 400,
+      "code": "PREREQUISITES_NOT_MET",
+      "file": "services/guildProjectService.ts",
+      "line": 61,
+      "message": "Prerequisites not met"
+    },
+    {
+      "status": 400,
+      "code": "NOT_IN_GUILD",
+      "file": "services/guildService.ts",
+      "line": 295,
+      "message": "Not in a guild"
+    },
+    {
+      "status": 403,
+      "code": "NOT_LEADER",
+      "file": "services/guildService.ts",
+      "line": 298,
+      "message": "Only the leader can do this"
+    },
+    {
+      "status": 403,
+      "code": "INSUFFICIENT_ROLE",
+      "file": "services/guildService.ts",
+      "line": 301,
+      "message": "Only officers and leaders can do this"
+    }
+  ],
+  "POST /api/v1/guild/:id/promote": [
+    {
+      "status": 404,
+      "code": "NOT_IN_GUILD",
+      "file": "services/guildMembershipService.ts",
+      "line": 241,
+      "message": "Target is not in your guild"
+    },
+    {
+      "status": 400,
+      "code": "ALREADY_OFFICER",
+      "file": "services/guildMembershipService.ts",
+      "line": 244,
+      "message": "Can only promote members to officer"
+    },
+    {
+      "status": 400,
+      "code": "NOT_IN_GUILD",
+      "file": "services/guildService.ts",
+      "line": 295,
+      "message": "Not in a guild"
+    },
+    {
+      "status": 403,
+      "code": "NOT_LEADER",
+      "file": "services/guildService.ts",
+      "line": 298,
+      "message": "Only the leader can do this"
+    },
+    {
+      "status": 403,
+      "code": "INSUFFICIENT_ROLE",
+      "file": "services/guildService.ts",
+      "line": 301,
+      "message": "Only officers and leaders can do this"
+    }
+  ],
+  "POST /api/v1/guild/:id/request": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/guildMembershipService.ts",
+      "line": 97,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "ALREADY_IN_GUILD",
+      "file": "services/guildMembershipService.ts",
+      "line": 100,
+      "message": "Already in a guild"
+    },
+    {
+      "status": 400,
+      "code": "LEVEL_TOO_LOW",
+      "file": "services/guildMembershipService.ts",
+      "line": 103
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/guildMembershipService.ts",
+      "line": 110,
+      "message": "Guild not found"
+    },
+    {
+      "status": 400,
+      "code": "NOT_INVITE_ONLY",
+      "file": "services/guildMembershipService.ts",
+      "line": 113,
+      "message": "Guild does not accept join requests"
+    },
+    {
+      "status": 400,
+      "code": "GUILD_FULL",
+      "file": "services/guildMembershipService.ts",
+      "line": 117,
+      "message": "Guild is full"
+    },
+    {
+      "status": 400,
+      "code": "LEVEL_TOO_LOW",
+      "file": "services/guildMembershipService.ts",
+      "line": 120
+    },
+    {
+      "status": 400,
+      "code": "REQUEST_ALREADY_SENT",
+      "file": "services/guildMembershipService.ts",
+      "line": 127,
+      "message": "Join request already pending"
+    }
+  ],
+  "POST /api/v1/guild/:id/requests/:requestId/accept": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/guildMembershipService.ts",
+      "line": 168,
+      "message": "Request not found or already processed"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/guildMembershipService.ts",
+      "line": 175,
+      "message": "Guild not found"
+    },
+    {
+      "status": 400,
+      "code": "GUILD_FULL",
+      "file": "services/guildMembershipService.ts",
+      "line": 178,
+      "message": "Guild is full"
+    },
+    {
+      "status": 400,
+      "code": "ALREADY_IN_GUILD",
+      "file": "services/guildMembershipService.ts",
+      "line": 184,
+      "message": "Player is already in a guild"
+    },
+    {
+      "status": 400,
+      "code": "NOT_IN_GUILD",
+      "file": "services/guildService.ts",
+      "line": 295,
+      "message": "Not in a guild"
+    },
+    {
+      "status": 403,
+      "code": "NOT_LEADER",
+      "file": "services/guildService.ts",
+      "line": 298,
+      "message": "Only the leader can do this"
+    },
+    {
+      "status": 403,
+      "code": "INSUFFICIENT_ROLE",
+      "file": "services/guildService.ts",
+      "line": 301,
+      "message": "Only officers and leaders can do this"
+    }
+  ],
+  "POST /api/v1/guild/:id/requests/:requestId/reject": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/guildMembershipService.ts",
+      "line": 168,
+      "message": "Request not found or already processed"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/guildMembershipService.ts",
+      "line": 175,
+      "message": "Guild not found"
+    },
+    {
+      "status": 400,
+      "code": "GUILD_FULL",
+      "file": "services/guildMembershipService.ts",
+      "line": 178,
+      "message": "Guild is full"
+    },
+    {
+      "status": 400,
+      "code": "ALREADY_IN_GUILD",
+      "file": "services/guildMembershipService.ts",
+      "line": 184,
+      "message": "Player is already in a guild"
+    },
+    {
+      "status": 400,
+      "code": "NOT_IN_GUILD",
+      "file": "services/guildService.ts",
+      "line": 295,
+      "message": "Not in a guild"
+    },
+    {
+      "status": 403,
+      "code": "NOT_LEADER",
+      "file": "services/guildService.ts",
+      "line": 298,
+      "message": "Only the leader can do this"
+    },
+    {
+      "status": 403,
+      "code": "INSUFFICIENT_ROLE",
+      "file": "services/guildService.ts",
+      "line": 301,
+      "message": "Only officers and leaders can do this"
+    }
+  ],
+  "POST /api/v1/guild/:id/specialization/respec": [
+    {
+      "status": 400,
+      "code": "NOT_IN_GUILD",
+      "file": "services/guildService.ts",
+      "line": 295,
+      "message": "Not in a guild"
+    },
+    {
+      "status": 403,
+      "code": "NOT_LEADER",
+      "file": "services/guildService.ts",
+      "line": 298,
+      "message": "Only the leader can do this"
+    },
+    {
+      "status": 403,
+      "code": "INSUFFICIENT_ROLE",
+      "file": "services/guildService.ts",
+      "line": 301,
+      "message": "Only officers and leaders can do this"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_SPECIALIZATION",
+      "file": "services/guildSpecializationService.ts",
+      "line": 79,
+      "message": "Invalid specialization path"
+    },
+    {
+      "status": 403,
+      "code": "NOT_IN_GUILD",
+      "file": "services/guildSpecializationService.ts",
+      "line": 84,
+      "message": "Not in this guild"
+    },
+    {
+      "status": 400,
+      "code": "NO_SPECIALIZATION",
+      "file": "services/guildSpecializationService.ts",
+      "line": 89,
+      "message": "Guild has no specialization to respec from"
+    },
+    {
+      "status": 400,
+      "code": "SAME_SPECIALIZATION",
+      "file": "services/guildSpecializationService.ts",
+      "line": 93,
+      "message": "Cannot respec to same specialization"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_TREASURY",
+      "file": "services/guildSpecializationService.ts",
+      "line": 98
+    }
+  ],
+  "POST /api/v1/guild/:id/specialization/select": [
+    {
+      "status": 400,
+      "code": "NOT_IN_GUILD",
+      "file": "services/guildService.ts",
+      "line": 295,
+      "message": "Not in a guild"
+    },
+    {
+      "status": 403,
+      "code": "NOT_LEADER",
+      "file": "services/guildService.ts",
+      "line": 298,
+      "message": "Only the leader can do this"
+    },
+    {
+      "status": 403,
+      "code": "INSUFFICIENT_ROLE",
+      "file": "services/guildService.ts",
+      "line": 301,
+      "message": "Only officers and leaders can do this"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_SPECIALIZATION",
+      "file": "services/guildSpecializationService.ts",
+      "line": 23,
+      "message": "Invalid specialization path"
+    },
+    {
+      "status": 403,
+      "code": "NOT_IN_GUILD",
+      "file": "services/guildSpecializationService.ts",
+      "line": 28,
+      "message": "Not in this guild"
+    },
+    {
+      "status": 400,
+      "code": "GUILD_LEVEL_TOO_LOW",
+      "file": "services/guildSpecializationService.ts",
+      "line": 33
+    },
+    {
+      "status": 400,
+      "code": "SPECIALIZATION_EXISTS",
+      "file": "services/guildSpecializationService.ts",
+      "line": 41,
+      "message": "Guild already has a specialization. Use respec to change."
+    }
+  ],
+  "POST /api/v1/guild/:id/transfer": [
+    {
+      "status": 404,
+      "code": "NOT_IN_GUILD",
+      "file": "services/guildMembershipService.ts",
+      "line": 285,
+      "message": "Target is not in your guild"
+    },
+    {
+      "status": 400,
+      "code": "NOT_IN_GUILD",
+      "file": "services/guildService.ts",
+      "line": 295,
+      "message": "Not in a guild"
+    },
+    {
+      "status": 403,
+      "code": "NOT_LEADER",
+      "file": "services/guildService.ts",
+      "line": 298,
+      "message": "Only the leader can do this"
+    },
+    {
+      "status": 403,
+      "code": "INSUFFICIENT_ROLE",
+      "file": "services/guildService.ts",
+      "line": 301,
+      "message": "Only officers and leaders can do this"
+    }
+  ],
+  "POST /api/v1/guild/:id/upgrades/activate": [
+    {
+      "status": 400,
+      "code": "NOT_IN_GUILD",
+      "file": "services/guildService.ts",
+      "line": 295,
+      "message": "Not in a guild"
+    },
+    {
+      "status": 403,
+      "code": "NOT_LEADER",
+      "file": "services/guildService.ts",
+      "line": 298,
+      "message": "Only the leader can do this"
+    },
+    {
+      "status": 403,
+      "code": "INSUFFICIENT_ROLE",
+      "file": "services/guildService.ts",
+      "line": 301,
+      "message": "Only officers and leaders can do this"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_UPGRADE",
+      "file": "services/guildUpgradeService.ts",
+      "line": 51,
+      "message": "Unknown upgrade type"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TIER",
+      "file": "services/guildUpgradeService.ts",
+      "line": 54,
+      "message": "Invalid upgrade tier"
+    },
+    {
+      "status": 403,
+      "code": "NOT_IN_GUILD",
+      "file": "services/guildUpgradeService.ts",
+      "line": 59,
+      "message": "Not in this guild"
+    },
+    {
+      "status": 400,
+      "code": "GUILD_LEVEL_TOO_LOW",
+      "file": "services/guildUpgradeService.ts",
+      "line": 65
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_TREASURY",
+      "file": "services/guildUpgradeService.ts",
+      "line": 70,
+      "message": "Insufficient treasury funds"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_TREASURY",
+      "file": "services/guildUpgradeService.ts",
+      "line": 81,
+      "message": "Insufficient treasury funds"
+    },
+    {
+      "status": 400,
+      "code": "UPGRADE_ALREADY_ACTIVE",
+      "file": "services/guildUpgradeService.ts",
+      "line": 89,
+      "message": "An upgrade of this type is already active"
+    }
+  ],
+  "POST /api/v1/hp/recover": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 27,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 47,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 235,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "NOT_RECOVERING",
+      "file": "services/hpService.ts",
+      "line": 239,
+      "message": "Not in recovering state"
+    },
+    {
+      "status": 409,
+      "code": "RECOVERY_STATE_CHANGED",
+      "file": "services/hpService.ts",
+      "line": 273,
+      "message": "Recovery state changed; try again"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/resourceService.ts",
+      "line": 79,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/turnBankService.ts",
+      "line": 20,
+      "message": "Turn bank not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 99,
+      "message": "Turn spend amount must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/turnBankService.ts",
+      "line": 108,
+      "message": "Turn bank not found"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 128,
+      "message": "Insufficient turns"
+    },
+    {
+      "status": 409,
+      "code": "TURN_STATE_CHANGED",
+      "file": "services/turnBankService.ts",
+      "line": 165,
+      "message": "Turn bank state changed; try again"
+    }
+  ],
+  "POST /api/v1/hp/rest": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 27,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 47,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TURNS",
+      "file": "services/hpService.ts",
+      "line": 85,
+      "message": "Turns must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 105,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "IS_RECOVERING",
+      "file": "services/hpService.ts",
+      "line": 109,
+      "message": "Cannot rest while recovering. Spend recovery turns first."
+    },
+    {
+      "status": 400,
+      "code": "FULLY_RESTED",
+      "file": "services/hpService.ts",
+      "line": 140,
+      "message": "Already fully rested"
+    },
+    {
+      "status": 409,
+      "code": "HP_STATE_CHANGED",
+      "file": "services/hpService.ts",
+      "line": 206,
+      "message": "HP state changed; try again"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/resourceService.ts",
+      "line": 79,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/turnBankService.ts",
+      "line": 20,
+      "message": "Turn bank not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 99,
+      "message": "Turn spend amount must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/turnBankService.ts",
+      "line": 108,
+      "message": "Turn bank not found"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 128,
+      "message": "Insufficient turns"
+    },
+    {
+      "status": 409,
+      "code": "TURN_STATE_CHANGED",
+      "file": "services/turnBankService.ts",
+      "line": 165,
+      "message": "Turn bank state changed; try again"
+    }
+  ],
+  "POST /api/v1/inventory/loot/claim": [
+    {
+      "status": 404,
+      "code": "LOOT_EXPIRED",
+      "file": "services/pendingLootService.ts",
+      "line": 70,
+      "message": "Pending loot expired or already claimed"
+    },
+    {
+      "status": 500,
+      "code": "LOOT_PARSE_ERROR",
+      "file": "services/pendingLootService.ts",
+      "line": 79,
+      "message": "Failed to parse pending loot data"
+    }
+  ],
+  "POST /api/v1/inventory/repair": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "routes/inventory.ts",
+      "line": 151,
+      "message": "Item not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_ITEM_TYPE",
+      "file": "routes/inventory.ts",
+      "line": 155,
+      "message": "Only weapons/armor can be repaired"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 27,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 47,
+      "message": "Player not found"
+    },
+    {
+      "status": 409,
+      "code": "ITEM_STATE_CHANGED",
+      "file": "services/repairService.ts",
+      "line": 54,
+      "message": "Item durability changed; try again"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/resourceService.ts",
+      "line": 79,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 99,
+      "message": "Turn spend amount must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/turnBankService.ts",
+      "line": 108,
+      "message": "Turn bank not found"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 128,
+      "message": "Insufficient turns"
+    },
+    {
+      "status": 409,
+      "code": "TURN_STATE_CHANGED",
+      "file": "services/turnBankService.ts",
+      "line": 165,
+      "message": "Turn bank state changed; try again"
+    }
+  ],
+  "POST /api/v1/inventory/repair-equipped": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 27,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 47,
+      "message": "Player not found"
+    },
+    {
+      "status": 409,
+      "code": "ITEM_STATE_CHANGED",
+      "file": "services/repairService.ts",
+      "line": 54,
+      "message": "Item durability changed; try again"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/resourceService.ts",
+      "line": 79,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 99,
+      "message": "Turn spend amount must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/turnBankService.ts",
+      "line": 108,
+      "message": "Turn bank not found"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 128,
+      "message": "Insufficient turns"
+    },
+    {
+      "status": 409,
+      "code": "TURN_STATE_CHANGED",
+      "file": "services/turnBankService.ts",
+      "line": 165,
+      "message": "Turn bank state changed; try again"
+    }
+  ],
+  "POST /api/v1/inventory/sell": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/sellService.ts",
+      "line": 30,
+      "message": "Item not found"
+    },
+    {
+      "status": 400,
+      "code": "ITEM_EQUIPPED",
+      "file": "services/sellService.ts",
+      "line": 31,
+      "message": "Cannot sell equipped items"
+    },
+    {
+      "status": 400,
+      "code": "ITEM_STASHED",
+      "file": "services/sellService.ts",
+      "line": 32,
+      "message": "Cannot sell stashed items"
+    },
+    {
+      "status": 400,
+      "code": "ITEM_SOULBOUND",
+      "file": "services/sellService.ts",
+      "line": 33,
+      "message": "Soulbound items cannot be sold"
+    },
+    {
+      "status": 400,
+      "code": "NOT_SELLABLE",
+      "file": "services/sellService.ts",
+      "line": 34,
+      "message": "Item cannot be sold"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_QUANTITY",
+      "file": "services/sellService.ts",
+      "line": 37,
+      "message": "Invalid quantity"
+    },
+    {
+      "status": 400,
+      "code": "NO_ZONE",
+      "file": "utils/routeHelpers.ts",
+      "line": 33,
+      "message": "Not in a zone"
+    },
+    {
+      "status": 403,
+      "code": "NOT_IN_TOWN",
+      "file": "utils/routeHelpers.ts",
+      "line": 37,
+      "message": "Must be in a town for this action"
+    }
+  ],
+  "POST /api/v1/inventory/sell/bulk": [
+    {
+      "status": 400,
+      "code": "NO_ZONE",
+      "file": "utils/routeHelpers.ts",
+      "line": 33,
+      "message": "Not in a zone"
+    },
+    {
+      "status": 403,
+      "code": "NOT_IN_TOWN",
+      "file": "utils/routeHelpers.ts",
+      "line": 37,
+      "message": "Must be in a town for this action"
+    }
+  ],
+  "POST /api/v1/inventory/stash/deposit": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/stashService.ts",
+      "line": 74,
+      "message": "Item not found"
+    },
+    {
+      "status": 400,
+      "code": "ITEM_EQUIPPED",
+      "file": "services/stashService.ts",
+      "line": 75,
+      "message": "Cannot stash equipped items"
+    },
+    {
+      "status": 400,
+      "code": "ALREADY_STASHED",
+      "file": "services/stashService.ts",
+      "line": 76,
+      "message": "Item is already in stash"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_QUANTITY",
+      "file": "services/stashService.ts",
+      "line": 80,
+      "message": "Invalid quantity"
+    },
+    {
+      "status": 400,
+      "code": "NO_ZONE",
+      "file": "utils/routeHelpers.ts",
+      "line": 33,
+      "message": "Not in a zone"
+    },
+    {
+      "status": 403,
+      "code": "NOT_IN_TOWN",
+      "file": "utils/routeHelpers.ts",
+      "line": 37,
+      "message": "Must be in a town for this action"
+    }
+  ],
+  "POST /api/v1/inventory/stash/deposit/batch": [
+    {
+      "status": 400,
+      "code": "NO_ZONE",
+      "file": "utils/routeHelpers.ts",
+      "line": 33,
+      "message": "Not in a zone"
+    },
+    {
+      "status": 403,
+      "code": "NOT_IN_TOWN",
+      "file": "utils/routeHelpers.ts",
+      "line": 37,
+      "message": "Must be in a town for this action"
+    }
+  ],
+  "POST /api/v1/inventory/stash/withdraw": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "routes/inventory.ts",
+      "line": 436,
+      "message": "Item not found"
+    },
+    {
+      "status": 400,
+      "code": "BACKPACK_FULL",
+      "file": "services/stashService.ts",
+      "line": 96,
+      "message": "Backpack is full"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/stashService.ts",
+      "line": 104,
+      "message": "Item not found"
+    },
+    {
+      "status": 400,
+      "code": "NOT_IN_STASH",
+      "file": "services/stashService.ts",
+      "line": 105,
+      "message": "Item is not in stash"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_QUANTITY",
+      "file": "services/stashService.ts",
+      "line": 109,
+      "message": "Invalid quantity"
+    },
+    {
+      "status": 400,
+      "code": "NO_ZONE",
+      "file": "utils/routeHelpers.ts",
+      "line": 33,
+      "message": "Not in a zone"
+    },
+    {
+      "status": 403,
+      "code": "NOT_IN_TOWN",
+      "file": "utils/routeHelpers.ts",
+      "line": 37,
+      "message": "Must be in a town for this action"
+    }
+  ],
+  "POST /api/v1/inventory/stash/withdraw/batch": [
+    {
+      "status": 400,
+      "code": "NO_ZONE",
+      "file": "utils/routeHelpers.ts",
+      "line": 33,
+      "message": "Not in a zone"
+    },
+    {
+      "status": 403,
+      "code": "NOT_IN_TOWN",
+      "file": "utils/routeHelpers.ts",
+      "line": 37,
+      "message": "Must be in a town for this action"
+    }
+  ],
+  "POST /api/v1/inventory/use": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/consumableService.ts",
+      "line": 31,
+      "message": "Item not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_ITEM_TYPE",
+      "file": "services/consumableService.ts",
+      "line": 35,
+      "message": "Item is not a consumable"
+    },
+    {
+      "status": 400,
+      "code": "NO_EFFECT",
+      "file": "services/consumableService.ts",
+      "line": 40,
+      "message": "This consumable has no usable effect yet"
+    },
+    {
+      "status": 400,
+      "code": "COMBAT_ONLY",
+      "file": "services/consumableService.ts",
+      "line": 45,
+      "message": "This potion can only be used in combat"
+    },
+    {
+      "status": 400,
+      "code": "IS_RECOVERING",
+      "file": "services/consumableService.ts",
+      "line": 51,
+      "message": "Cannot use potions while knocked out"
+    },
+    {
+      "status": 400,
+      "code": "FULL_HP",
+      "file": "services/consumableService.ts",
+      "line": 55,
+      "message": "Already at full HP"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/consumableService.ts",
+      "line": 76,
+      "message": "Player not found"
+    },
+    {
+      "status": 409,
+      "code": "HP_STATE_CHANGED",
+      "file": "services/consumableService.ts",
+      "line": 94,
+      "message": "HP state changed; try again"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 27,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 47,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/resourceService.ts",
+      "line": 79,
+      "message": "Player not found"
+    }
+  ],
+  "POST /api/v1/player/attributes": [
+    {
+      "status": 400,
+      "code": "INVALID_POINTS",
+      "file": "services/attributesService.ts",
+      "line": 64,
+      "message": "Points must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/attributesService.ts",
+      "line": 79,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_ATTRIBUTE_POINTS",
+      "file": "services/attributesService.ts",
+      "line": 83,
+      "message": "Not enough unspent attribute points"
+    }
+  ],
+  "POST /api/v1/player/starter-weapon": [
+    {
+      "status": 400,
+      "code": "ALREADY_CLAIMED",
+      "file": "routes/player.ts",
+      "line": 306,
+      "message": "Starter weapon already claimed"
+    },
+    {
+      "status": 500,
+      "code": "MISSING_TEMPLATE",
+      "file": "routes/player.ts",
+      "line": 315,
+      "message": "Starter weapon template missing"
+    }
+  ],
+  "POST /api/v1/pvp/challenge": [
+    {
+      "status": 400,
+      "code": "ENCOUNTER_SITE_LOCKED",
+      "file": "services/expeditionLockoutService.ts",
+      "line": 88,
+      "message": "Cannot perform this action while in an active encounter site"
+    },
+    {
+      "status": 400,
+      "code": "EXPEDITION_LOCKED",
+      "file": "services/expeditionLockoutService.ts",
+      "line": 91,
+      "message": "Cannot perform this action while on an active expedition"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 27,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 47,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "SELF_CHALLENGE",
+      "file": "services/pvp/challenge.ts",
+      "line": 32,
+      "message": "Cannot challenge yourself"
+    },
+    {
+      "status": 400,
+      "code": "IS_RECOVERING",
+      "file": "services/pvp/challenge.ts",
+      "line": 37,
+      "message": "Cannot challenge while recovering"
+    },
+    {
+      "status": 400,
+      "code": "NO_HP",
+      "file": "services/pvp/challenge.ts",
+      "line": 40,
+      "message": "Cannot challenge with 0 HP"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/pvp/challenge.ts",
+      "line": 53,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "NOT_IN_TOWN",
+      "file": "services/pvp/challenge.ts",
+      "line": 56,
+      "message": "Must be in a town to challenge"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_LEVEL",
+      "file": "services/pvp/challenge.ts",
+      "line": 59
+    },
+    {
+      "status": 400,
+      "code": "ON_COOLDOWN",
+      "file": "services/pvp/challenge.ts",
+      "line": 72,
+      "message": "Opponent is on cooldown"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/pvp/challenge.ts",
+      "line": 87,
+      "message": "Target not found"
+    },
+    {
+      "status": 400,
+      "code": "TARGET_INSUFFICIENT_LEVEL",
+      "file": "services/pvp/challenge.ts",
+      "line": 90,
+      "message": "Target below minimum level"
+    },
+    {
+      "status": 400,
+      "code": "OUT_OF_BRACKET",
+      "file": "services/pvp/challenge.ts",
+      "line": 97,
+      "message": "Target is outside your rating bracket"
+    },
+    {
+      "status": 409,
+      "code": "OUT_OF_BRACKET",
+      "file": "services/pvp/challenge.ts",
+      "line": 152,
+      "message": "Target moved outside your rating bracket"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/resourceService.ts",
+      "line": 79,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 99,
+      "message": "Turn spend amount must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/turnBankService.ts",
+      "line": 108,
+      "message": "Turn bank not found"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 128,
+      "message": "Insufficient turns"
+    },
+    {
+      "status": 409,
+      "code": "TURN_STATE_CHANGED",
+      "file": "services/turnBankService.ts",
+      "line": 165,
+      "message": "Turn bank state changed; try again"
+    }
+  ],
+  "POST /api/v1/pvp/notifications/read": [],
+  "POST /api/v1/pvp/notifications/scouts/read": [],
+  "POST /api/v1/pvp/scout": [
+    {
+      "status": 400,
+      "code": "ENCOUNTER_SITE_LOCKED",
+      "file": "services/expeditionLockoutService.ts",
+      "line": 88,
+      "message": "Cannot perform this action while in an active encounter site"
+    },
+    {
+      "status": 400,
+      "code": "EXPEDITION_LOCKED",
+      "file": "services/expeditionLockoutService.ts",
+      "line": 91,
+      "message": "Cannot perform this action while on an active expedition"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 27,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 47,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "IS_RECOVERING",
+      "file": "services/pvp/scouting.ts",
+      "line": 98,
+      "message": "Cannot scout while recovering"
+    },
+    {
+      "status": 400,
+      "code": "NOT_IN_TOWN",
+      "file": "services/pvp/scouting.ts",
+      "line": 106,
+      "message": "Must be in a town to scout"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/pvp/scouting.ts",
+      "line": 117,
+      "message": "Target player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/resourceService.ts",
+      "line": 79,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 99,
+      "message": "Turn spend amount must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/turnBankService.ts",
+      "line": 108,
+      "message": "Turn bank not found"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 128,
+      "message": "Insufficient turns"
+    },
+    {
+      "status": 409,
+      "code": "TURN_STATE_CHANGED",
+      "file": "services/turnBankService.ts",
+      "line": 165,
+      "message": "Turn bank state changed; try again"
+    }
+  ],
+  "POST /api/v1/quests/:id/claim": [
+    {
+      "status": 400,
+      "code": "QUEST_NOT_CLAIMABLE",
+      "file": "services/questService.ts",
+      "line": 347,
+      "message": "Quest not found or not completed"
+    }
+  ],
+  "POST /api/v1/quests/:id/reroll": [
+    {
+      "status": 400,
+      "code": "QUEST_NOT_ACTIVE",
+      "file": "services/questService.ts",
+      "line": 451,
+      "message": "Quest not found or not active"
+    },
+    {
+      "status": 400,
+      "code": "NO_ALTERNATIVES",
+      "file": "services/questService.ts",
+      "line": 473,
+      "message": "No alternative quests available"
+    },
+    {
+      "status": 400,
+      "code": "NO_REROLLS",
+      "file": "services/questService.ts",
+      "line": 493,
+      "message": "No rerolls remaining today"
+    }
+  ],
+  "POST /api/v1/quests/bonus": [
+    {
+      "status": 400,
+      "code": "ALREADY_CLAIMED",
+      "file": "services/questService.ts",
+      "line": 377,
+      "message": "Daily bonus already claimed"
+    },
+    {
+      "status": 400,
+      "code": "NO_DAILIES",
+      "file": "services/questService.ts",
+      "line": 387,
+      "message": "No daily quests assigned yet"
+    },
+    {
+      "status": 400,
+      "code": "INCOMPLETE_DAILIES",
+      "file": "services/questService.ts",
+      "line": 395,
+      "message": "Not all daily quests are claimed"
+    },
+    {
+      "status": 400,
+      "code": "ALREADY_CLAIMED",
+      "file": "services/questService.ts",
+      "line": 416,
+      "message": "Daily bonus already claimed"
+    }
+  ],
+  "POST /api/v1/resources/rest": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 27,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 47,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/resourceService.ts",
+      "line": 79,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TURNS",
+      "file": "services/resourceService.ts",
+      "line": 159,
+      "message": "Turns must be a positive integer"
+    },
+    {
+      "status": 400,
+      "code": "RESOURCE_FULL",
+      "file": "services/resourceService.ts",
+      "line": 164,
+      "message": "Stamina is already full"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TURNS",
+      "file": "services/resourceService.ts",
+      "line": 208,
+      "message": "Turns must be a positive integer"
+    },
+    {
+      "status": 400,
+      "code": "RESOURCE_FULL",
+      "file": "services/resourceService.ts",
+      "line": 213,
+      "message": "Mana is already full"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/turnBankService.ts",
+      "line": 20,
+      "message": "Turn bank not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 99,
+      "message": "Turn spend amount must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/turnBankService.ts",
+      "line": 108,
+      "message": "Turn bank not found"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 128,
+      "message": "Insufficient turns"
+    },
+    {
+      "status": 409,
+      "code": "TURN_STATE_CHANGED",
+      "file": "services/turnBankService.ts",
+      "line": 165,
+      "message": "Turn bank state changed; try again"
+    }
+  ],
+  "POST /api/v1/shop/purchase/:itemId": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 27,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 47,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "OVER_ENCUMBERED",
+      "file": "services/inventoryService.ts",
+      "line": 206,
+      "message": "Over-encumbered! Drop, sell, stash, or salvage items to make space."
+    },
+    {
+      "status": 404,
+      "code": "SHOP_ITEM_NOT_FOUND",
+      "file": "services/questShopService.ts",
+      "line": 84,
+      "message": "Shop item not found"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_TOKENS",
+      "file": "services/questShopService.ts",
+      "line": 91,
+      "message": "Not enough quest tokens"
+    },
+    {
+      "status": 400,
+      "code": "WEEKLY_LIMIT_REACHED",
+      "file": "services/questShopService.ts",
+      "line": 103,
+      "message": "Weekly purchase limit reached"
+    },
+    {
+      "status": 400,
+      "code": "LIFETIME_LIMIT_REACHED",
+      "file": "services/questShopService.ts",
+      "line": 113,
+      "message": "Lifetime purchase limit reached"
+    },
+    {
+      "status": 400,
+      "code": "BUFF_ALREADY_ACTIVE",
+      "file": "services/questShopService.ts",
+      "line": 123,
+      "message": "Buff already active"
+    },
+    {
+      "status": 404,
+      "code": "PLAYER_NOT_FOUND",
+      "file": "services/questShopService.ts",
+      "line": 225,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "WINDOW_NOT_EXPIRED",
+      "file": "services/questShopService.ts",
+      "line": 263,
+      "message": "XP efficiency window is still active"
+    },
+    {
+      "status": 400,
+      "code": "MISSING_TARGET_ZONE",
+      "file": "services/questShopService.ts",
+      "line": 275,
+      "message": "Target zone required"
+    },
+    {
+      "status": 404,
+      "code": "PLAYER_NOT_FOUND",
+      "file": "services/questShopService.ts",
+      "line": 283,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "IS_RECOVERING",
+      "file": "services/questShopService.ts",
+      "line": 285,
+      "message": "Cannot teleport while recovering"
+    },
+    {
+      "status": 400,
+      "code": "EXPEDITION_LOCKED",
+      "file": "services/questShopService.ts",
+      "line": 293,
+      "message": "Cannot perform this action while on an active expedition"
+    },
+    {
+      "status": 404,
+      "code": "ZONE_NOT_FOUND",
+      "file": "services/questShopService.ts",
+      "line": 299,
+      "message": "Zone not found"
+    },
+    {
+      "status": 400,
+      "code": "ZONE_NOT_DISCOVERED",
+      "file": "services/questShopService.ts",
+      "line": 304,
+      "message": "Zone not discovered"
+    },
+    {
+      "status": 404,
+      "code": "PLAYER_NOT_FOUND",
+      "file": "services/questShopService.ts",
+      "line": 320,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "IS_RECOVERING",
+      "file": "services/questShopService.ts",
+      "line": 322,
+      "message": "Cannot use hearthstone while recovering"
+    },
+    {
+      "status": 400,
+      "code": "EXPEDITION_LOCKED",
+      "file": "services/questShopService.ts",
+      "line": 330,
+      "message": "Cannot perform this action while on an active expedition"
+    },
+    {
+      "status": 400,
+      "code": "NO_HOME_TOWN",
+      "file": "services/questShopService.ts",
+      "line": 336,
+      "message": "No home town set"
+    },
+    {
+      "status": 400,
+      "code": "MISSING_TARGET_MOB",
+      "file": "services/questShopService.ts",
+      "line": 349,
+      "message": "Target mob template required"
+    },
+    {
+      "status": 404,
+      "code": "MOB_NOT_FOUND",
+      "file": "services/questShopService.ts",
+      "line": 353,
+      "message": "Mob template not found"
+    },
+    {
+      "status": 400,
+      "code": "NO_ELIGIBLE_RECIPES",
+      "file": "services/questShopService.ts",
+      "line": 415,
+      "message": "No eligible recipes to learn"
+    },
+    {
+      "status": 400,
+      "code": "MISSING_TARGET_CONTRACT",
+      "file": "services/questShopService.ts",
+      "line": 426,
+      "message": "Target contract required"
+    },
+    {
+      "status": 403,
+      "code": "INSUFFICIENT_GUILD_ROLE",
+      "file": "services/questShopService.ts",
+      "line": 434,
+      "message": "Must be guild leader or officer"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_CONTRACT",
+      "file": "services/questShopService.ts",
+      "line": 440,
+      "message": "Invalid contract"
+    },
+    {
+      "status": 400,
+      "code": "NO_CONTRACTS_AVAILABLE",
+      "file": "services/questShopService.ts",
+      "line": 453,
+      "message": "No alternative contracts available"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/resourceService.ts",
+      "line": 79,
+      "message": "Player not found"
+    }
+  ],
+  "POST /api/v1/skillpoints/allocate": [
+    {
+      "status": 404,
+      "code": "NODE_NOT_FOUND",
+      "file": "services/skillPointService.ts",
+      "line": 69
+    },
+    {
+      "status": 400,
+      "code": "ALREADY_ALLOCATED",
+      "file": "services/skillPointService.ts",
+      "line": 92
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_POINTS",
+      "file": "services/skillPointService.ts",
+      "line": 96
+    },
+    {
+      "status": 400,
+      "code": "PREREQUISITE_NOT_MET",
+      "file": "services/skillPointService.ts",
+      "line": 105
+    },
+    {
+      "status": 400,
+      "code": "SKILL_GATE_NOT_MET",
+      "file": "services/skillPointService.ts",
+      "line": 116
+    }
+  ],
+  "POST /api/v1/skillpoints/respec": [
+    {
+      "status": 400,
+      "code": "NOTHING_TO_RESPEC",
+      "file": "services/skillPointService.ts",
+      "line": 141,
+      "message": "No points to respec"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 99,
+      "message": "Turn spend amount must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/turnBankService.ts",
+      "line": 108,
+      "message": "Turn bank not found"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 128,
+      "message": "Insufficient turns"
+    },
+    {
+      "status": 409,
+      "code": "TURN_STATE_CHANGED",
+      "file": "services/turnBankService.ts",
+      "line": 165,
+      "message": "Turn bank state changed; try again"
+    }
+  ],
+  "POST /api/v1/support/tickets": [],
+  "POST /api/v1/templates": [
+    {
+      "status": 400,
+      "code": "TEMPLATE_LIMIT",
+      "file": "services/combatTemplateService.ts",
+      "line": 72
+    },
+    {
+      "status": 400,
+      "code": "EMPTY_TEMPLATE",
+      "file": "services/combatTemplateService.ts",
+      "line": 188,
+      "message": "Template must have at least one action"
+    },
+    {
+      "status": 400,
+      "code": "UNKNOWN_ACTION",
+      "file": "services/combatTemplateService.ts",
+      "line": 199
+    },
+    {
+      "status": 400,
+      "code": "ACTION_UNAVAILABLE",
+      "file": "services/combatTemplateService.ts",
+      "line": 202
+    },
+    {
+      "status": 400,
+      "code": "UNKNOWN_ACTION",
+      "file": "services/combatTemplateService.ts",
+      "line": 209
+    },
+    {
+      "status": 400,
+      "code": "ACTION_UNAVAILABLE",
+      "file": "services/combatTemplateService.ts",
+      "line": 212
+    }
+  ],
+  "POST /api/v1/templates/:id/activate": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/combatTemplateService.ts",
+      "line": 119,
+      "message": "Template not found"
+    }
+  ],
+  "POST /api/v1/training/fight": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/attributesService.ts",
+      "line": 46,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "ENCOUNTER_SITE_LOCKED",
+      "file": "services/expeditionLockoutService.ts",
+      "line": 88,
+      "message": "Cannot perform this action while in an active encounter site"
+    },
+    {
+      "status": 400,
+      "code": "EXPEDITION_LOCKED",
+      "file": "services/expeditionLockoutService.ts",
+      "line": 91,
+      "message": "Cannot perform this action while on an active expedition"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 27,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 47,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/resourceService.ts",
+      "line": 79,
+      "message": "Player not found"
+    },
+    {
+      "status": 429,
+      "code": "TRAINING_COOLDOWN",
+      "file": "services/trainingService.ts",
+      "line": 38
+    },
+    {
+      "status": 400,
+      "code": "MOB_NOT_IN_BESTIARY",
+      "file": "services/trainingService.ts",
+      "line": 46,
+      "message": "You have not encountered this mob"
+    },
+    {
+      "status": 400,
+      "code": "PREFIX_NOT_IN_BESTIARY",
+      "file": "services/trainingService.ts",
+      "line": 55,
+      "message": "You have not encountered this prefix variant"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/trainingService.ts",
+      "line": 61,
+      "message": "Mob not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/trainingService.ts",
+      "line": 68,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "NO_ZONE",
+      "file": "utils/routeHelpers.ts",
+      "line": 33,
+      "message": "Not in a zone"
+    },
+    {
+      "status": 403,
+      "code": "NOT_IN_TOWN",
+      "file": "utils/routeHelpers.ts",
+      "line": 37,
+      "message": "Must be in a town for this action"
+    }
+  ],
+  "POST /api/v1/vex/exchanges/:exchangeKey/purchase": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 27,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 47,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_QUANTITY",
+      "file": "services/inventoryService.ts",
+      "line": 116,
+      "message": "Quantity must be a positive integer"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_ITEMS",
+      "file": "services/inventoryService.ts",
+      "line": 151,
+      "message": "Insufficient materials"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/resourceService.ts",
+      "line": 79,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_EXCHANGE",
+      "file": "services/vexExchangeService.ts",
+      "line": 74,
+      "message": "Invalid Vex exchange"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/vexExchangeService.ts",
+      "line": 85,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_GOLD",
+      "file": "services/vexExchangeService.ts",
+      "line": 100,
+      "message": "Not enough gold"
+    },
+    {
+      "status": 400,
+      "code": "BACKPACK_FULL",
+      "file": "services/vexExchangeService.ts",
+      "line": 135,
+      "message": "Backpack is full. Make space before trading with Vex."
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TARGET",
+      "file": "services/vexExchangeService.ts",
+      "line": 297,
+      "message": "Invalid target item"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TARGET",
+      "file": "services/vexExchangeService.ts",
+      "line": 322,
+      "message": "Invalid target item"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TARGET",
+      "file": "services/vexExchangeService.ts",
+      "line": 333,
+      "message": "Invalid target item"
+    },
+    {
+      "status": 400,
+      "code": "AUGMENT_ALREADY_APPLIED",
+      "file": "services/vexExchangeService.ts",
+      "line": 336,
+      "message": "Item has already been tempered"
+    },
+    {
+      "status": 400,
+      "code": "AUGMENT_ALREADY_APPLIED",
+      "file": "services/vexExchangeService.ts",
+      "line": 363,
+      "message": "Item has already been tempered"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TARGET",
+      "file": "services/vexExchangeService.ts",
+      "line": 380,
+      "message": "Invalid target item"
+    },
+    {
+      "status": 400,
+      "code": "AUGMENT_ALREADY_APPLIED",
+      "file": "services/vexExchangeService.ts",
+      "line": 383,
+      "message": "Item already has a boss stone"
+    },
+    {
+      "status": 400,
+      "code": "AUGMENT_ALREADY_APPLIED",
+      "file": "services/vexExchangeService.ts",
+      "line": 408,
+      "message": "Item already has a boss stone"
+    },
+    {
+      "status": 400,
+      "code": "TARGET_REQUIRED",
+      "file": "services/vexExchangeService.ts",
+      "line": 448,
+      "message": "Target item is required"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/vexExchangeService.ts",
+      "line": 461,
+      "message": "Item not found"
+    },
+    {
+      "status": 400,
+      "code": "ITEM_STASHED",
+      "file": "services/vexExchangeService.ts",
+      "line": 465,
+      "message": "Cannot modify stashed items"
+    },
+    {
+      "status": 500,
+      "code": "CONFIG_ERROR",
+      "file": "services/vexExchangeService.ts",
+      "line": 494
+    }
+  ],
+  "POST /api/v1/zones/travel": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/attributesService.ts",
+      "line": 46,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "ENCOUNTER_SITE_LOCKED",
+      "file": "services/expeditionLockoutService.ts",
+      "line": 88,
+      "message": "Cannot perform this action while in an active encounter site"
+    },
+    {
+      "status": 400,
+      "code": "EXPEDITION_LOCKED",
+      "file": "services/expeditionLockoutService.ts",
+      "line": 91,
+      "message": "Cannot perform this action while on an active expedition"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/guildTaxService.ts",
+      "line": 72,
+      "message": "Turn bank not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 27,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/hpService.ts",
+      "line": 47,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "OVER_ENCUMBERED",
+      "file": "services/inventoryService.ts",
+      "line": 206,
+      "message": "Over-encumbered! Drop, sell, stash, or salvage items to make space."
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/resourceService.ts",
+      "line": 79,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 99,
+      "message": "Turn spend amount must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/turnBankService.ts",
+      "line": 108,
+      "message": "Turn bank not found"
+    },
+    {
+      "status": 400,
+      "code": "INSUFFICIENT_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 128,
+      "message": "Insufficient turns"
+    },
+    {
+      "status": 409,
+      "code": "TURN_STATE_CHANGED",
+      "file": "services/turnBankService.ts",
+      "line": 165,
+      "message": "Turn bank state changed; try again"
+    },
+    {
+      "status": 400,
+      "code": "INVALID_TURNS",
+      "file": "services/turnBankService.ts",
+      "line": 200,
+      "message": "Turn refund amount must be a positive integer"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/turnBankService.ts",
+      "line": 209,
+      "message": "Turn bank not found"
+    },
+    {
+      "status": 409,
+      "code": "TURN_STATE_CHANGED",
+      "file": "services/turnBankService.ts",
+      "line": 263,
+      "message": "Turn bank state changed; try again"
+    },
+    {
+      "status": 400,
+      "code": "NO_CURRENT_ZONE",
+      "file": "services/zoneRoutesService.ts",
+      "line": 194,
+      "message": "Player has no current zone"
+    },
+    {
+      "status": 400,
+      "code": "ALREADY_IN_ZONE",
+      "file": "services/zoneRoutesService.ts",
+      "line": 201,
+      "message": "Already in this zone"
+    },
+    {
+      "status": 400,
+      "code": "IS_RECOVERING",
+      "file": "services/zoneRoutesService.ts",
+      "line": 207,
+      "message": "Cannot travel while recovering"
+    },
+    {
+      "status": 400,
+      "code": "ZONE_NOT_DISCOVERED",
+      "file": "services/zoneRoutesService.ts",
+      "line": 217,
+      "message": "Zone not discovered"
+    },
+    {
+      "status": 400,
+      "code": "NO_CONNECTION",
+      "file": "services/zoneRoutesService.ts",
+      "line": 225,
+      "message": "No path to that zone"
+    }
+  ],
+  "PUT /api/v1/achievements/title": [
+    {
+      "status": 400,
+      "code": "NO_TITLE_REWARD",
+      "file": "services/achievementService.ts",
+      "line": 240,
+      "message": "Achievement has no title reward"
+    },
+    {
+      "status": 400,
+      "code": "NOT_UNLOCKED",
+      "file": "services/achievementService.ts",
+      "line": 245,
+      "message": "Achievement not unlocked"
+    }
+  ]
+}

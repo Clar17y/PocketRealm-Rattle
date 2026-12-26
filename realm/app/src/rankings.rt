@@ -5,6 +5,7 @@ use crate::circle::{Circle, member_key};
 use crate::pvp_store::State;
 use crate::state::{Game, Outcome};
 use crate::{characters, rank_page, study};
+use guildhall::Hall;
 use localsave::Store;
 
 pub struct Summary {
@@ -47,7 +48,7 @@ pub struct Feats {
 }
 
 pub fn page(store: &Store, group: &Circle, actor: u32, admitted: &[Vec<u8>],
-    all: &[Summary], bosses: &[Standing], arena: &State, path: &str) -> Outcome<String> {
+    all: &[Summary], bosses: &[Standing], arena: &State, hall: &Hall, path: &str) -> Outcome<String> {
     let name = group.name(actor)?;
     if admitted.len() != group.members.len() || all.len() != admitted.len()
         || store.read().map_err(|_| "SAVE_CONFLICT")?.as_deref() != Some(group.encode(false).as_slice()) {
@@ -61,7 +62,7 @@ pub fn page(store: &Store, group: &Circle, actor: u32, admitted: &[Vec<u8>],
     let feats = (1..).zip(bosses.iter().zip(all))
         .map(|(id, (boss, player))| Ok(Feats { damage:boss.damage, arena:arena.scores(id, player.level)? }))
         .collect::<Outcome<Vec<Feats>>>()?;
-    let html = rank_page::render(group, actor, all, &feats, path)?;
+    let html = rank_page::render(group, actor, all, &feats, hall, path)?;
     Ok(characters::scoped(html, Some(name)))
 }
 

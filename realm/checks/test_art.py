@@ -70,9 +70,30 @@ class ArtTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             assets._with_materials(assets.GEAR_IMAGES, data.replace(assets.REVISION, "old"))
 
-    def test_arena_picture(self):
-        self.assertEqual(assets.ALL_IMAGES["arena"], "screens/screen_arena")
-        self.assertEqual(ART.count('if matches!(key, "arena") { return true; }'), 1)
+    def test_expedition_catalog(self):
+        data = (ROOT / "realm/raidfight/src/data.rt").read_text(encoding="utf-8")
+        before = {key: path for key, path in assets.ALL_IMAGES.items()
+                  if key == "adventurers_expedition_pack" or not path.startswith("screens/screen_expedition_")}
+        images = assets._with_expeditions({}, data)
+        self.assertEqual(len(images), 8 + 28)
+        self.assertEqual(images["expedition_wolf_pack_boss"], "screens/screen_expedition_wolf_pack_boss")
+        self.assertEqual(images["fenris_the_ancient"], "monsters/monster_fenris_the_ancient-pixelated-128")
+        self.assertFalse(assets.UNSEEN & images.keys())
+        # The native allowlist leaves out the same four.
+        self.assertEqual(set(re.findall(r'"(\w+)"', ART.split("matches!(key.as_str(),", 1)[1].split(")", 1)[0])), assets.UNSEEN)
+        self.assertEqual(assets._with_expeditions(before, data), assets.ALL_IMAGES)
+        for old, new in (('"Webweaver"', '"Dire Wolf 2"'), ('"Spider Nest"', '"../nest"'), ('"Thorn Vine"', '"Vine"'),
+                         (assets.REVISION, "old"), ('        7 => ("The Broodqueen"', '        9 => ("The Broodqueen"')):
+            with self.subTest(change=new), self.assertRaises(ValueError):
+                assets._with_expeditions(before, data.replace(old, new))
+        with self.assertRaises(ValueError):
+            assets._with_expeditions({**before, "webweaver": "items/item_webweaver"}, data)
+
+    def test_pictures_of_later_screens(self):
+        for key in ("arena", "guild"):
+            self.assertEqual(assets.ALL_IMAGES[key], f"screens/screen_{key}")
+            self.assertNotIn(key, assets.IMAGES)
+        self.assertEqual(ART.count('if matches!(key, "arena" | "guild") { return true; }'), 1)
 
     def test_aliases_and_family_fallbacks(self):
         images = assets.IMAGES
