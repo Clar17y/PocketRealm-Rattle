@@ -11,6 +11,8 @@ mod tests;
 pub const TALENT: u32 = 1;
 pub const LUCK: u32 = 3;
 pub const PROTECTION: u32 = 4;
+/// Replaces one contract of the buyer's guild.
+pub const REROLL: u32 = 15;
 
 const FIRST: u64 = 946_684_800_000;
 const END: u64 = 4_102_444_800_000;
@@ -50,6 +52,15 @@ pub fn available(id: u32) -> bool
     ensures index { result ≡ true → id < 18 }
 {
     id == TALENT || id == LUCK || id == PROTECTION
+}
+
+/// The shop sells the scrolls, the page of a guild's contracts sells rerolls.
+#[total]
+pub fn sold(id: u32) -> bool
+    ensures subset { result ≡ specs.sold id }
+    ensures index { result ≡ true → id < 18 }
+{
+    available(id) || id == REROLL
 }
 
 #[total]
@@ -138,17 +149,17 @@ fn entitled(all: u32, left: u32, grant: u32) -> bool
 
 // Widen before multiplication so even damaged counters cannot wrap.
 #[total]
-fn debits(talent: u32, luck: u32, protection: u32) -> u64
-    ensures prices { result ≡ specs.debits talent luck protection }
-    ensures empty { result ≡ 0 ↔ ((talent ≡ 0) × (luck ≡ 0) × (protection ≡ 0)) }
+fn debits(talent: u32, luck: u32, protection: u32, reroll: u32) -> u64
+    ensures prices { result ≡ specs.debits talent luck protection reroll }
+    ensures empty { result ≡ 0 ↔ ((talent ≡ 0) × (luck ≡ 0) × (protection ≡ 0) × (reroll ≡ 0)) }
 {
-    40 * talent as u64 + 35 * luck as u64 + 75 * protection as u64
+    40 * talent as u64 + 35 * luck as u64 + 75 * protection as u64 + 20 * reroll as u64
 }
 
 #[total]
 pub fn valid(s: &Stock, earned: u32, start: u64, now: u64) -> bool {
     if start < FIRST || now < start || now >= END || s.spent > earned { return false; }
-    let total = debits(s.bought[1], s.bought[3], s.bought[4]);
+    let total = debits(s.bought[1], s.bought[3], s.bought[4], s.bought[15]);
     if total != s.spent as u64 { return false; }
     if total == 0 {
         if s.week != 0 { return false; }
@@ -160,7 +171,7 @@ pub fn valid(s: &Stock, earned: u32, start: u64, now: u64) -> bool {
         let all = s.bought[i];
         let current = s.current[i];
         let left = s.uses[i];
-        if !available(id) {
+        if !sold(id) {
             if all != 0 || current != 0 || left != 0 { return false; }
             continue;
         }
@@ -205,7 +216,7 @@ fn increment(all: u32, current: u32) -> (u32, u32)
 
 #[total]
 pub fn buy(s: &mut Stock, earned: u32, start: u64, now: u64, id: u32) -> Result<u32, &'static str> {
-    if !available(id) { return Err("SHOP_ITEM_NOT_FOUND"); }
+    if !sold(id) { return Err("SHOP_ITEM_NOT_FOUND"); }
     if start < FIRST || now < start || now >= END { return Err("CLOCK_RANGE"); }
     if !valid(s, earned, start, now) { return Err("INVALID_STATE"); }
     let i = id as usize;

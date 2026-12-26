@@ -19,6 +19,7 @@ pub const EXPIRED: &str = "Your session ended. Sign in again.";
 pub const REPLACED: &str = "You signed in somewhere else, which ended this session.";
 pub const CLOSED: &str = "You ended this session from another one.";
 pub const CHANGED: &str = "Your password changed. Sign in again.";
+pub const MOVED: &str = "You play another character now. Sign in again.";
 const UNKNOWN: &str = "Sign in to continue.";
 
 fn hex(bytes: &[u8]) -> String {
@@ -41,6 +42,22 @@ struct Session {
     csrf: String,
     issued: u64,
     used: u64,
+    browser: String,
+}
+
+/// The browser and its system in words of this list, or nothing. A request can
+/// call itself anything, so none of its text is kept. Many browsers also name
+/// the ones they come from, so the order matters.
+pub fn browser(agent: &str) -> String {
+    let first = |list: &[(&str, &'static str)]| list.iter().find(|(mark, _)| agent.contains(*mark)).map(|&(_, name)| name);
+    let name = first(&[("Edg", "Edge"), ("OPR/", "Opera"), ("SamsungBrowser/", "Samsung Internet"), ("Firefox/", "Firefox"),
+        ("FxiOS/", "Firefox"), ("Chrome/", "Chrome"), ("CriOS/", "Chrome"), ("Safari/", "Safari")]);
+    let system = first(&[("iPhone", "iPhone"), ("iPad", "iPad"), ("Android", "Android"), ("Windows", "Windows"),
+        ("CrOS", "ChromeOS"), ("Macintosh", "Mac"), ("Linux", "Linux")]);
+    match (name, system) {
+        (Some(name), Some(system)) => format!("{} on {}", name, system),
+        _ => name.or(system).unwrap_or("").to_string(),
+    }
 }
 
 /// Attempts are counted for each member and once for all other names.
@@ -103,6 +120,7 @@ pub struct Row {
     pub id: u32,
     pub issued: u64,
     pub used: u64,
+    pub browser: String,
 }
 
 pub struct Sessions {
@@ -227,13 +245,13 @@ impl Sessions {
         self.remember(old, EXPIRED);
     }
 
-    pub fn open(&mut self, actor: u32, now: u64) -> Outcome<Caller> {
+    pub fn open(&mut self, actor: u32, agent: &str, now: u64) -> Outcome<Caller> {
         self.sweep(now);
         let (cookie, csrf) = (code()?, code()?);
         let member = self.member_mut(actor)?;
         let id = member.last.checked_add(1).ok_or("INVALID_STATE")?;
         member.last = id;
-        let session = Session { id, cookie, csrf, issued:now, used:now };
+        let session = Session { id, cookie, csrf, issued:now, used:now, browser:browser(agent) };
         let old = if member.sessions.len() >= SESSIONS { vec![member.sessions.remove(0).cookie] } else { Vec::new() };
         member.sessions.push(session);
         self.remember(old, REPLACED);
@@ -278,7 +296,8 @@ impl Sessions {
 
     /// Latest use first, which is this browser.
     pub fn list(&self, actor: u32) -> Outcome<Vec<Row>> {
-        Ok(self.member(actor)?.sessions.iter().rev().map(|s| Row { id:s.id, issued:s.issued, used:s.used }).collect())
+        Ok(self.member(actor)?.sessions.iter().rev()
+            .map(|s| Row { id:s.id, issued:s.issued, used:s.used, browser:s.browser.clone() }).collect())
     }
 
     /// End the member's sessions that match, and tell their browsers why.
@@ -308,6 +327,9 @@ impl Sessions {
         self.end(actor, CHANGED, |_| true).map(|_| ())
     }
 
+    /// This member plays another character, so no page of the old one goes on.
+    pub fn moved(&mut self, actor: u32) -> Outcome<()> { self.end(actor, MOVED, |_| true).map(|_| ()) }
+
     pub fn logout(&mut self, caller: Caller) -> Outcome<()> {
         let member = self.member_mut(caller.actor)?;
         member.sessions.retain(|s| s.id != caller.session);
@@ -323,7 +345,7 @@ mod tests {
     const DAY: u64 = 24 * HOUR;
 
     fn signed_in(s: &mut Sessions, actor: u32, now: u64) -> (Caller, String) {
-        let caller = s.open(actor, now).unwrap();
+        let caller = s.open(actor, "", now).unwrap();
         let cookie = s.cookie(caller).unwrap().to_string();
         (caller, cookie)
     }
@@ -341,6 +363,23 @@ mod tests {
         }
         s.renewed(1).unwrap();
         assert!(!s.invited(Some(1), &first) && s.invited(Some(3), &third));
+    }
+
+    #[test]
+    fn a_session_names_its_browser_in_known_words() {
+        let mut s = Sessions::new(&[true]).unwrap();
+        let windows = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+        let phone = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko)";
+        for (agent, name) in [(windows.to_string(), "Chrome on Windows"), (format!("{} Edg/131.0.0.0", windows), "Edge on Windows"),
+            (format!("{} OPR/116.0.0.0", windows), "Opera on Windows"),
+            ("Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0".to_string(), "Firefox on Linux"),
+            ("Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36".to_string(), "Chrome on Android"),
+            ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15".to_string(), "Safari on Mac"),
+            (format!("{} Version/18.1 Mobile/15E148 Safari/604.1", phone), "Safari on iPhone"), (format!("{} CriOS/131.0 Safari/604.1", phone), "Chrome on iPhone"),
+            ("Firefox/1".to_string(), "Firefox"), ("curl on Windows".to_string(), "Windows"), ("<b>curl</b>/8.5.0".to_string(), ""), (String::new(), "")] {
+            s.open(1, &agent, 0).unwrap();
+            assert_eq!(s.list(1).unwrap()[0].browser, name);
+        }
     }
 
     #[test]

@@ -8,7 +8,7 @@ import sys
 from time import perf_counter_ns
 
 from arrival_compare import encode
-from arrival_restart import BUCKLER, CREATE, ROOT, SITE, Page, initial, scoped, sibling, untouched
+from arrival_restart import BUCKLER, CREATE, ROOT, SITE, Page, initial, scoped, sibling, unguided, untouched
 from build_compare import NAMES
 from compare import check, instance, request
 from hunt_bench import timed
@@ -68,7 +68,7 @@ def schedule():
 
 
 def verify_page(response, plan, rev):
-    page = scoped(response, plan.name, rev)
+    page = Page(unguided(scoped(response, plan.name, rev).html))
     check("revision", re.findall(r"<span>Save (\d+)</span>", page.html), [str(rev)])
     turns = "14,800" if rev == 3 else "64,800"
     check("turn bank", page.html.count(f"<strong>{turns} <span>/ 64,800</span>"), 1)

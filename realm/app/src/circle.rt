@@ -1,6 +1,9 @@
 //! Separate from solo mode. The directory lock covers all member games.
 //! A relationship change replaces only the group record in realm.save.
+//! A season has a roster file of its own with the same members. Its
+//! characters have other names, which `seasons.save` keeps.
 use crate::characters;
+use crate::honors;
 use crate::reader::Reader;
 use crate::state::{BAD_SAVE, Game, Outcome};
 use friends::Edge;
@@ -11,14 +14,49 @@ use std::os::unix::fs::MetadataExt;
 const MAX_PLAYERS: usize = 64;
 const FIRST: u64 = 946_684_800_000;
 
+/// A character with another name or birth than the roster says.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Seat {
+    pub name: String,
+    pub since: u64,
+}
+
+impl Seat {
+    /// The first save of a seasonal character. Everybody in a season records
+    /// achievements from the start, as in the original.
+    pub fn birth(&self) -> Outcome<Vec<u8>> {
+        let mut g = Game::create(self.since, &self.name)?;
+        g.badges = Some(honors::Record::new(&g, self.since));
+        Ok(g.encode())
+    }
+}
+
+/// A character as a search shows it.
+pub struct Face {
+    pub member: u32,
+    pub name: String,
+    pub level: u32,
+}
+
 #[derive(Clone)]
 pub struct Circle {
+    /// The names that members sign in with. Every shared file repeats them.
     pub members: Vec<String>,
     pub rows: Vec<Edge>,
     pub revision: u32,
     pub created: u64,
     pub updated: u64,
+    // Two players and the revision of the last change between them. Memory is
+    // enough, because no form outlives the session of its page.
+    touched: Vec<((u32, u32), u32)>,
+    /// 0 for the permanent realm.
+    pub season: u32,
+    /// By member. Empty when every character is as the roster says. In a
+    /// season, a member without a seat has no character.
+    pub seats: Vec<Option<Seat>>,
 }
+
+fn pair(a: u32, b: u32) -> (u32, u32) { (a.min(b), a.max(b)) }
 
 // The slot is the account identity shared by relationships. A campaign
 // stores its own name, independently checking the roster on every open.
@@ -33,7 +71,8 @@ fn roster(names: &[String]) -> bool {
 impl Circle {
     #[cfg(test)]
     pub fn fixture(names: &[&str], revision: u32, rows: Vec<Edge>) -> Self {
-        Self { members:names.iter().map(|s| s.to_string()).collect(), rows, revision, created:FIRST, updated:FIRST }
+        Self { members:names.iter().map(|s| s.to_string()).collect(), rows, revision, created:FIRST, updated:FIRST,
+            season:0, seats:Vec::new(), touched:Vec::new() }
     }
 
     // At most 2 directional blocks (30 bytes) or 1 accepted relationship
@@ -94,13 +133,19 @@ impl Circle {
         if !input.rest.is_empty() || !friends::valid(&rows, count as u32, revision, created, updated) {
             return Err(BAD_SAVE);
         }
-        Ok((Self { members, rows, revision, created, updated }, pending == 1))
+        Ok((Self { members, rows, revision, created, updated, season:0, seats:Vec::new(), touched:Vec::new() }, pending == 1))
     }
 
     pub fn open(store: &Store, path: &str, names: &[String], now: u64) -> Outcome<Self> {
+        Self::open_season(store, path, names, now, 0, Vec::new())
+    }
+
+    /// A season starts like a group whose characters nobody plays. A member who
+    /// has joined gets the new character here if that was interrupted.
+    pub fn open_season(store: &Store, path: &str, names: &[String], now: u64, season: u32, seats: Vec<Option<Seat>>) -> Outcome<Self> {
         let dir = fs::symlink_metadata(path).map_err(|_| "PRIVATE_DIRECTORY")?;
         if !dir.is_dir() || dir.mode() & 0o077 != 0 { return Err("PRIVATE_DIRECTORY"); }
-        let (circle, preparing) = match store.read()? {
+        let (mut circle, preparing) = match store.read()? {
             Some(raw) => {
                 let (group, pending) = Self::decode(&raw, now)?;
                 if !names.is_empty() && group.members != names { return Err("ROSTER_MISMATCH"); }
@@ -108,14 +153,26 @@ impl Circle {
             }
             None => {
                 if !roster(names) { return Err("INVALID_ROSTER"); }
-                if fs::read_dir(path).map_err(|_| "PRIVATE_DIRECTORY")?.next().is_some() {
+                // Nobody can choose another folder for a season. A stop in its first write leaves a temporary file.
+                let unfinished = |entry: fs::DirEntry| season != 0 && entry.file_name().to_string_lossy().starts_with(".realm.save.tmp.");
+                if !fs::read_dir(path).map_err(|_| "PRIVATE_DIRECTORY")?.all(|entry| entry.is_ok_and(unfinished)) {
                     return Err("DIRECTORY_NOT_EMPTY");
                 }
-                let group = Self { members:names.to_vec(), rows:Vec::new(), revision:0, created:now, updated:now };
+                let group = Self { members:names.to_vec(), rows:Vec::new(), revision:0, created:now, updated:now, season, seats:Vec::new(), touched:Vec::new() };
                 if !store.commit(None, &group.encode(true))? { return Err("SAVE_CONFLICT"); }
                 (group, true)
             }
         };
+        if !seats.is_empty() && (preparing || seats.len() != circle.members.len()) { return Err(BAD_SAVE); }
+        circle.season = season;
+        circle.seats = seats;
+        // Friendships, letters and accounts belong to the members, not to a season.
+        if season != 0 {
+            if circle.revision != 0 { return Err(BAD_SAVE); }
+            for kind in [Shared::Mail, Shared::Accounts, Shared::Seasons] {
+                if store.read_shared(kind)?.is_some() { return Err(BAD_SAVE); }
+            }
+        }
         // Never repair an active world by regenerating missing progress.
         // Only a pending birth can resume, and any existing member must
         // still be byte-identical to that character's expected birth.
@@ -136,6 +193,8 @@ impl Circle {
                     Some(_) => return Err("ROSTER_MISMATCH"),
                     None => missing.push((key, start)),
                 }
+            } else if season != 0 {
+                circle.settle_seat(store, i as u32 + 1, now)?;
             } else {
                 let (g, _) = characters::open_as(store, key, name, now)?;
                 circle.check_member(i as u32 + 1, &g)?;
@@ -150,31 +209,78 @@ impl Circle {
         Ok(circle)
     }
 
+    /// The file of one member of a season: an unused place, or the character of
+    /// the seat. An unused place that has a seat by now becomes that character.
+    pub fn settle_seat(&self, store: &Store, actor: u32, now: u64) -> Outcome<()> {
+        let key = member_key(actor);
+        let home = self.members.get(actor as usize - 1).ok_or(BAD_SAVE)?;
+        let unused = Game::create(self.created, home)?.encode();
+        let raw = store.read_character(&key)?.ok_or("ROSTER_MISMATCH")?;
+        let Some(seat) = self.seat(actor) else {
+            return if raw == unused { Ok(()) } else { Err("SAVE_CONFLICT") };
+        };
+        let known = Game::decode(&raw, now).is_ok_and(|g| self.check_member(actor, &g).is_ok());
+        match seasons::resume(raw == unused, known) {
+            0 => characters::published(store.commit_character(&key, Some(&unused), &seat.birth()?)),
+            1 => Ok(()),
+            _ => Err("SAVE_CONFLICT"),
+        }
+    }
+
     pub fn check_member(&self, actor: u32, game: &Game) -> Outcome<()> {
         let name = self.name(actor)?;
+        let created = self.seat(actor).map_or(self.created, |seat| seat.since);
         // A member lives in the party's land and has no events alone.
-        if !game.origin.as_ref().is_some_and(|o| o.name == name && o.created == self.created)
+        if !game.origin.as_ref().is_some_and(|o| o.name == name && o.created == created)
             || game.events.own().is_some() { return Err(BAD_SAVE); }
         Ok(())
     }
 
+    pub fn seat(&self, id: u32) -> Option<&Seat> {
+        self.seats.get(id.checked_sub(1)? as usize)?.as_ref()
+    }
+
+    /// Whether this member has a character in this realm.
+    pub fn present(&self, id: u32) -> bool { self.season == 0 || self.seat(id).is_some() }
+
+    /// The name of a member's character here.
     pub fn name(&self, id: u32) -> Outcome<&str> {
+        if let Some(seat) = self.seat(id) { return Ok(&seat.name); }
         let index = id.checked_sub(1).ok_or("NOT_FOUND")? as usize;
         self.members.get(index).map(|s| s.as_str()).ok_or("NOT_FOUND")
     }
 
-    pub fn search(&self, actor: u32, query: &str) -> Option<u32> {
-        let needle = query.to_ascii_lowercase();
-        self.members.iter().enumerate().find_map(|(i, name)| {
-            let id = i as u32 + 1;
-            if name.to_ascii_lowercase().contains(needle.as_str()) && friends::visible(&self.rows, actor, id) {
-                Some(id)
-            } else { None }
-        })
+    /// The friendship of these two, whoever asked first.
+    pub fn friendship(&self, a: u32, b: u32) -> Option<&Edge> {
+        self.rows.iter().find(|e| e.kind == friends::ACCEPTED && (e.from == a && e.to == b || e.from == b && e.to == a))
     }
 
+    pub fn befriended(&self, a: u32, b: u32) -> bool { self.friendship(a, b).is_some() }
+
+    /// The same members under the names of these characters.
+    pub fn shown(&self, seats: &[Option<Seat>]) -> Self { Self { seats:seats.to_vec(), ..self.clone() } }
+
+    /// The first character of any realm with a matching name.
+    pub fn search<'a>(&self, actor: u32, query: &str, all: &'a [Face]) -> Option<&'a Face> {
+        let needle = query.to_ascii_lowercase();
+        all.iter().find(|face| face.name.to_ascii_lowercase().contains(needle.as_str())
+            && friends::visible(&self.rows, actor, face.member))
+    }
+
+    // The other player of a form. Nobody, if it names a relation that has ended
+    // or that this player may not touch.
+    fn other(&self, actor: u32, op: u32, arg: u32) -> Option<u32> {
+        if op == friends::SEND || op == friends::BLOCK { return Some(arg); }
+        let row = self.rows.iter().find(|r| r.id == arg && friends::authority(op, r.kind, r.from == actor, r.to == actor))?;
+        Some(if row.from == actor { row.to } else { row.from })
+    }
+
+    /// As in the original, what others do among themselves never makes a page
+    /// of this player stale.
     pub fn change(&mut self, store: &Store, actor: u32, rev: u32, op: u32, arg: u32, now: u64) -> Outcome<u32> {
-        let (code, version) = revision::advance(self.revision, rev, 1);
+        let two = self.other(actor, op, arg).map(|other| pair(actor, other));
+        let fresh = rev <= self.revision && two.is_some_and(|two| self.touched.iter().all(|&(seen, at)| seen != two || at <= rev));
+        let (code, version) = revision::advance(self.revision, if fresh { self.revision } else { rev }, 1);
         if code == 1 { return Err("STALE_FORM"); }
         if code != 0 { return Err("REVISION_LIMIT"); }
         if now < self.updated { return Err("CLOCK_RANGE"); }
@@ -188,6 +294,10 @@ impl Circle {
         if !store.commit(Some(&self.encode(false)), &bytes).map_err(|_| "SAVE_UNCONFIRMED")? {
             return Err("SAVE_CONFLICT");
         }
+        if let Some(two) = two {
+            next.touched.retain(|t| t.0 != two);
+            next.touched.push((two, version));
+        }
         *self = next;
         Ok(id)
     }
@@ -196,10 +306,47 @@ impl Circle {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use friends::{ACCEPT, BLOCK, DECLINE, REMOVE, SEND, UNBLOCK};
+    use std::os::unix::fs::DirBuilderExt;
+
+    #[test]
+    fn only_a_change_between_its_two_players_makes_a_form_stale() {
+        const STALE: Outcome<u32> = Err("STALE_FORM");
+        const NONE: Outcome<u32> = Err("NOT_FOUND");
+        let dir = format!("/tmp/pocketrealm-circle-{}", std::process::id());
+        fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        let store = Store::open_party(&dir).unwrap();
+        let names = ["Ash", "Fir", "Oak", "Yew"].map(String::from);
+        let mut group = Circle::open(&store, &dir, &names, FIRST).unwrap();
+        let mut act = |actor, rev, op, arg| group.change(&store, actor, rev, op, arg, FIRST);
+        assert_eq!(act(1, 0, SEND, 2), Ok(1));
+        // Both of them have an old page of each other, but of nobody else.
+        for (actor, other) in [(1, 2), (2, 1)] {
+            for op in [SEND, BLOCK] { assert_eq!(act(actor, 0, op, other), STALE); }
+        }
+        assert_eq!(act(3, 0, SEND, 4), Ok(2));
+        assert_eq!(act(1, 1, SEND, 3), Ok(3));
+        assert_eq!(act(2, 1, ACCEPT, 1), Ok(1));
+        // The page showed a request, and now they are friends.
+        for op in [ACCEPT, DECLINE] { assert_eq!(act(2, 3, op, 1), STALE); }
+        assert_eq!(act(4, 2, DECLINE, 2), Ok(2));
+        // A relation of others looks like one that never was.
+        for (id, rev, answer) in [(1, 4, STALE), (77, 4, STALE), (1, 5, NONE), (77, 5, NONE)] { assert_eq!(act(4, rev, REMOVE, id), answer); }
+        assert_eq!(act(1, 4, REMOVE, 1), Ok(1));
+        assert_eq!(act(1, 4, REMOVE, 1), STALE);
+        assert_eq!(act(3, 3, ACCEPT, 3), Ok(3));
+        assert_eq!(act(3, 0, BLOCK, 2), Ok(8));
+        assert_eq!(act(4, 6, SEND, 1), Ok(9));
+        assert_eq!(act(3, 8, UNBLOCK, 8), Ok(8));
+        // No page can come from a later revision.
+        assert_eq!(act(3, 11, SEND, 2), STALE);
+        assert_eq!(group.revision, 10);
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn longest_names_and_every_directed_block_fit_one_snapshot() {
-        let mut g = Circle { members:Vec::new(), rows:Vec::new(), revision:0, created:FIRST, updated:FIRST };
+        let mut g = Circle::fixture(&[], 0, Vec::new());
         for i in 1..=64 {
             g.members.push(format!("Player_{:025}", i));
             for j in 1..=64 {

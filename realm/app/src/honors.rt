@@ -76,6 +76,9 @@ impl Record {
         self.commands as u64 + (!(named && self.first == 1)) as u64
     }
 
+    /// Whether an action with this revision and time belongs to the record.
+    pub fn covers(&self, rev: u32, at: u64) -> bool { rev >= self.first && at >= self.started && at <= self.updated }
+
     fn used(&mut self) -> Outcome<()> {
         self.commands = self.commands.checked_add(1).ok_or("REVISION_LIMIT")?;
         Ok(())
@@ -92,7 +95,7 @@ pub fn spent_before(g: &Game, until: u64) -> u32 {
     let Some(r) = &g.badges else { return 0 };
     let mut total = 0;
     for id in PRESTIGE {
-        let at = owned(r,id);
+        let at = g.seasons.bought(&r.book, badges::prestige_id(id));
         if at != 0 && at < until {
             if let Some(p) = tokens::product(id) { total += p.cost; }
         }
@@ -144,10 +147,11 @@ pub fn apply(g: &mut Game, action: Action, now: u64) -> Outcome<Receipt> {
 }
 
 pub fn settle(before: &Game, after: &mut Game, receipt: &Receipt, now: u64) -> Outcome<()> {
-    if before.version == after.version || before.badges.is_none() { return Ok(()); }
+    let first = before.badges.is_none();
+    if before.version == after.version || (first && !matches!(receipt, Receipt::Season(_))) { return Ok(()); }
     crate::deliveries::settle(after, receipt, now);
     let mut r = after.badges.take().ok_or("INVALID_STATE")?;
-    let mask = badge_events::record(&mut r.counters, before, after, receipt)?;
+    let mask = badge_events::record(&mut r.counters, before, after, receipt)? | badge_events::guild(before, after);
     if mask != 0 {
         let values = badge_events::project(after, &r.counters);
         badges::check(&mut r.book, &values, mask, now);
@@ -170,7 +174,8 @@ pub fn pay(g: &mut Game, payout: u32) {
 
 /// The goals for gold that were unlocked since the wheel stopped in the last
 /// paid round. Its own payment does that later if it had to wait for room, and
-/// an exchange can do it after any round.
+/// an exchange can do it after any round. If the clock was set back into the
+/// paid round, an exchange counts as earlier, and only its own notice names it.
 pub fn fresh(g: &Game) -> Vec<&'static str> {
     let Some(r) = &g.badges else { return Vec::new() };
     if g.casino.round == 0 || !g.casino.bets.is_empty() { return Vec::new(); }
@@ -188,15 +193,20 @@ pub fn validate(g: &Game, now: u64) -> Outcome<()> {
         || g.hero.stamina_at > r.updated || g.hero.mana_at > r.updated
         || !badge_events::valid(g, &r.counters) { return Err(BAD_SAVE); }
     let values = badge_events::project(g, &r.counters);
-    if !badges::valid_delivered(&r.book, &values, r.started, r.updated) { return Err(BAD_SAVE); }
+    // A season can bring achievements without their goals and claimed ones.
+    let own = g.seasons.own(&r.book);
+    let paid = g.seasons.paid(&r.book);
+    if !badges::valid_delivered(&own, &values, r.started, r.updated) || badges::select(&mut r.book.clone(), r.book.active).is_err() {
+        return Err(BAD_SAVE);
+    }
     // Only a recipe from a boss unlocks the recipe goals.
-    if g.bosses.recipes == 0 && r.book.at.iter().enumerate().any(|(i, &at)| at != 0
+    if g.bosses.recipes == 0 && own.at.iter().enumerate().any(|(i, &at)| at != 0
         && badges::definition(i as u32).is_some_and(|d| d.metric == 14)) { return Err(BAD_SAVE); }
-    g.deliveries.validate(g, r.first, r.updated, &r.book)?;
-    g.paid.validate(g, r.first, r.updated, &r.book)?;
-    let mut needed = r.book.claimed.iter().filter(|&&c| c).count() as u32 + (r.book.active != NONE) as u32;
+    g.deliveries.validate(g, r.first, r.updated, &paid)?;
+    g.paid.validate(g, r.first, r.updated, &paid)?;
+    let mut needed = paid.claimed.iter().filter(|&&c| c).count() as u32 + (r.book.active != NONE) as u32;
     for id in PRESTIGE {
-        let at = owned(r,id);
+        let at = g.seasons.bought(&r.book, badges::prestige_id(id));
         if at != 0 {
             let b = g.quests.as_ref().ok_or(BAD_SAVE)?;
             if at < b.started || at > b.updated { return Err(BAD_SAVE); }
@@ -207,13 +217,14 @@ pub fn validate(g: &Game, now: u64) -> Outcome<()> {
     if g.version == r.first {
         let mut expected = badges::EMPTY;
         let mut updated = r.started;
+        crate::season_log::opening(&own, r.started, &mut expected);
         if g.casino.won() {
             for id in (0..COUNT).filter(|&id| r.book.at[id as usize] != 0 && badge_events::by_payment(id)) {
                 updated = g.casino.stopped().max(r.started);
                 expected.at[id as usize] = updated;
             }
         }
-        if r.updated != updated || r.book != expected || r.counters != badge_events::initial(g) { return Err(BAD_SAVE); }
+        if r.updated != updated || own != expected || r.counters != badge_events::initial(g) { return Err(BAD_SAVE); }
     }
     Ok(())
 }
@@ -234,9 +245,7 @@ pub fn notify(before: &Game, after: &Game, html: String) -> String {
     let names: Vec<String> = gained(&unlocked(before), &unlocked(after)).into_iter().filter_map(badges::definition)
         .map(|d| crate::page::escape_html(d.title)).collect();
     if names.is_empty() { return html; }
-    let main = r#"<main class="wrap">"#;
-    html.replacen(main, &format!(r#"{}<div class="notice" role="status">Achievement unlocked · <a href="/achievements">{}</a></div>"#,
-        main, names.join(" · ")), 1)
+    crate::page::news(html, &format!(r#"<div class="notice" role="status">Achievement unlocked · <a href="/achievements">{}</a></div>"#, names.join(" · ")))
 }
 
 pub fn check_clock(g: &Game, now: u64) -> Outcome<()> {

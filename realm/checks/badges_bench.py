@@ -122,7 +122,7 @@ def achievements(page, base, actions, detail):
     once(html, "<h1>Achievements</h1>", f"<b>{earned} / 155 unlocked</b>", "<span>0 unclaimed</span>",
          f'aria-label="Achievements unlocked" value="{earned}" max="155"',
          f"Gathering <span>{earned}/4</span>", "Active title · None")
-    check("no title or claim", page.forms, [])
+    check("no title or claim", named.Page(named.unguided(html)).forms, [])
     check("category", base + PAGE + "/gathering" in page.links, True)
     cards = re.findall(r"<article\b[^>]*>(.*?)</article>", html, re.S)
     check("chain count", len(cards), 4 if detail else 59)

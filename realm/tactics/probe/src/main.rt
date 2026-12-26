@@ -6,6 +6,8 @@
 //! A14, stamina bits, mana bits and elite replace P14 for a fresh ambush.
 //! OKA14 adds the two final binary64 words before the usual payload.
 //! Each mode uses its stock count as the no-potion sentinel.
+//! G14 and H14 are P14 and A14 with the bits of a guild's part of damage and
+//! defence right after them.
 #![dialect(Rust)]
 
 use core::num::MaybeNan;
@@ -25,12 +27,17 @@ fn pool(fields: &mut std::str::Split<'_, char>) -> Result<f64, &'static str> {
 }
 
 fn request(line: &str) -> Result<String, &'static str> {
-    let (body, width, exact) = match line.split_once('\t') {
-        Some(("A14", body)) => (body, 14, true),
-        Some(("P14", body)) => (body, 14, false),
-        _ => (line, 9, false),
+    let (body, width, exact, guild) = match line.split_once('\t') {
+        Some(("A14", body)) => (body, 14, true, false),
+        Some(("P14", body)) => (body, 14, false, false),
+        Some(("G14", body)) => (body, 14, false, true),
+        Some(("H14", body)) => (body, 14, true, true),
+        _ => (line, 9, false, false),
     };
     let mut fields = body.split('\t');
+    let might = if guild {
+        tactics::Might { damage: MaybeNan::new(pool(&mut fields)?), defence: MaybeNan::new(pool(&mut fields)?) }
+    } else { tactics::alone() };
     let ambush = if exact {
         let stamina = pool(&mut fields)?;
         let mana = pool(&mut fields)?;
@@ -95,11 +102,11 @@ fn request(line: &str) -> Result<String, &'static str> {
             return Err("pool floor mismatch");
         }
         let (battle, end_s, end_m) = tactics::ambush(&stats, hp, MaybeNan::new(s), MaybeNan::new(m),
-            melee, mask, &worn, form, mob, prefix, elite, seed, &slots, &book, &stock)?;
+            melee, mask, &worn, form, mob, prefix, elite, seed, &slots, &book, &stock, might)?;
         (battle, format!("OKA14\t{}\t{}", end_s.to_bits(), end_m.to_bits()))
     } else {
         let battle = tactics::hunt(&stats, hp, stamina, mana, melee, mask, &worn, form,
-            mob, prefix, enemy, seed, &slots, &book, &stock)?;
+            mob, prefix, enemy, seed, &slots, &book, &stock, might)?;
         (battle, String::from(if width == 14 { "OK14" } else { "OK" }))
     };
     let f = &battle.fight;

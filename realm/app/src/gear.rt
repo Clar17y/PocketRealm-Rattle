@@ -285,6 +285,11 @@ pub fn remove(g: &mut Game, kind: u32) -> Outcome<Receipt> {
     Ok(Receipt::Removed(kind))
 }
 
+/// What a repair costs. A guild can lower it, but does not tax it.
+pub fn repair_cost(g: &Game, kind: u32, broken: bool) -> u32 {
+    guildworks::reduced(upkeep::cost(kind, broken), g.guild.boon().value(crate::guild_log::REPAIR))
+}
+
 // A workshop or Vex can raise the maximum above the template's own.
 fn raised(item: &Item) -> bool {
     item.code != 0 || wardrobe::piece(item.kind).is_some_and(|p| item.maximum > p.durability)
@@ -312,7 +317,7 @@ pub fn repair(g: &mut Game, id: u32, now: u64) -> Outcome<Receipt> {
     if item.current == 100 * item.maximum {
         return Ok(Receipt::Repaired(id, 0, item.maximum));
     }
-    let cost = upkeep::cost(item.kind, item.current == 0);
+    let cost = repair_cost(g, item.kind, item.current == 0);
     let paid = camp::charge(&g.hero, now, cost)?;
     let seed = wilds::next(g.field.seed);
     let maximum = if raised(&item) { upkeep::crafted_repair(item.maximum, item.rarity, seed) }

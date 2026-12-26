@@ -9,10 +9,11 @@ Open **Rankings** after signing in. Select **Category** to choose a score. Switc
 - **Total Kills** uses recorded bestiary results across areas. A character without an entry is unranked. Even a lost direct encounter can create an entry with zero kills. Training opponents do not count.
 - **Boss Damage** adds up all damage you dealt to world bosses, also in lost fights. You are ranked as soon as you pay for a place in a fight.
 - **Casino Profit** and **Total Wagered** add up your finished bets at the [casino](../casino/README.md#goals-quests-and-rankings). A profit can be negative. You are ranked once your first round has been paid.
+- **PvP Rating**, **PvP Wins**, **Best Rating** and **Win Streak** come from the [Arena](../pvp/README.md). You are ranked from character level 10.
 
 Every rank belongs to one player. Between equal scores, the player listed later when the game was created ranks higher. Changing a displayed name would not decide the tie. The Friends view includes you and accepted friends only. A pending request is insufficient. A block in either direction hides both players from one another's rankings.
 
-Use an ordinary action such as gathering copper. Return to **Rankings → Category → Total XP** to see the saved change. A refused action cannot move you up the board. The game reads current campaigns, including players who are offline. There is no weekly reset or public server in this release.
+Use an ordinary action such as gathering copper. Return to **Rankings → Category → Total XP** to see the saved change. A refused action cannot move you up the board. The game reads current campaigns, including players who are offline. **Weekly** shows what everybody gained since Monday, and the best win [crowns](../seasons/README.md#weekly-crowns). During a [season](../seasons/README.md) you can choose between the boards of both realms.
 
 Do not change or replace saved files while the game runs. If **Rankings** finds a file that does not match the running game, the game stops for everyone. Restore the file that the game saved last, or remove one that it never wrote, and start it again. At startup the game refuses a damaged file, but it cannot always tell when a valid file is an older copy.
 

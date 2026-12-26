@@ -203,7 +203,8 @@ export async function reference(game = fileURLToPath(new URL('../../game/',impor
   }
 
   // Preserve the physical hand even when it contributes no equipment stats.
-  async function kit(kinds,broken = []) {
+  // A stone or a roll adds bonuses to the piece with this number.
+  async function kit(kinds,broken = [],bonuses = {}) {
     const worn = Array(12).fill(0), pieces = [];
     let mask = 0;
     for (const kind of kinds) {
@@ -215,7 +216,7 @@ export async function reference(game = fileURLToPath(new URL('../../game/',impor
     for (const [index,kind] of worn.entries()) {
       if (!kind) continue;
       const working = !broken.includes(kind);
-      pieces.push([kind,1,Number(working),...statNames.map(() => 0)]);
+      pieces.push([kind,1,Number(working),...statNames.map(name => bonuses[kind]?.[name] ?? 0)]);
       if (!working || kind <= 4) worn[index] = 0;
       if (working && kind <= 4) mask |= 1 << (kind-1);
     }
@@ -255,7 +256,7 @@ export async function reference(game = fileURLToPath(new URL('../../game/',impor
   }
 
   async function fight(mode,{gear,profile,levels,mob,prefix,enemy=0,elite=0,seed,rotation=[],reset=false,
-    hp,stamina,mana,stock=Array(mode ? 14 : 9).fill(0)}) {
+    hp,stamina,mana,stock=Array(mode ? 14 : 9).fill(0),guild,explored=false}) {
     const {mask,worn,main,weapon,equipment} = gear;
     const [vitality,strength,dexterity,intelligence,luck,evasion] = profile;
     const attributes = {vitality,strength,dexterity,intelligence,luck,evasion};
@@ -274,7 +275,8 @@ export async function reference(game = fileURLToPath(new URL('../../game/',impor
     assert.ok(hp > 0 && hp <= maxHp);
     assert.ok(Number.isFinite(stamina) && stamina >= 0 && stamina <= maxStamina);
     assert.ok(Number.isFinite(mana) && mana >= 0 && mana <= maxMana);
-    const patrol = mode === 'A14';
+    const patrol = mode === 'A14' || mode === 'H14';
+    assert.equal(mode === 'G14' || mode === 'H14',!!guild);
     assert.ok(elite === 0 || patrol && elite === 1);
     if (patrol) assert.equal(enemy,0);
     else assert.ok(Number.isInteger(stamina) && Number.isInteger(mana));
@@ -283,19 +285,22 @@ export async function reference(game = fileURLToPath(new URL('../../game/',impor
       ...stock,rotation.length];
     assert.ok(input.length === 35+stock.length && input.every(n => n === (n >>> 0)));
     assert.ok(mob < mobs.length && prefix < prefixes.length);
-    const header = patrol ? [mode,poolBits(stamina),poolBits(mana),elite] : mode ? [mode] : [];
+    // Exploring never applies the part of the defences, only that of the damage.
+    const boost = guild ? [poolBits(guild.combatDamage),poolBits(explored ? 0 : guild.defenseBoost)] : [];
+    const header = mode ? [mode,...boost,...patrol ? [poolBits(stamina),poolBits(mana),elite] : []] : [];
     const request = [...header,...input,...rotation.flat()].join('\t');
     const rows = stock.map((quantity,id) => ({id,template:drinks[id],quantity}));
     Object.assign(state,{weapon,equipment,attributes,levels:skillLevels,template,unlocked,rows,pools:{
       stamina:{current:stamina,max:maxStamina,regenPerRound:src.calculateStaminaRegenPerRound(melee,ranged,1)},
       mana:{current:mana,max:maxMana,regenPerRound:src.calculateManaRegenPerRound(magic)},
     }});
-    const prep = await src.preparePlayerForCombat('player',{maxHp});
+    const prep = await src.preparePlayerForCombat('player',{maxHp,...guild && {preloaded:{guildMods:guild}}});
     const {attackSkill,attackLevel,perActionScaling,resources,playerTemplate,unlockedActions,potionPool} = prep;
     const needsPotions = rotation.some(([normal,,,,then]) => actions[normal].potionType || actions[then]?.potionType);
     assert.equal(potionPool.length,needsPotions ? sum(stock) : 0,request);
     const playerStats = src.buildPlayerCombatStats(hp,maxHp,
       {attackStyle:attackSkill,skillLevel:attackLevel,attributes},equipment);
+    if (guild && !explored) src.applyGuildCombatModifiers(playerStats,guild);
     const hero = src.buildPlayerTemplateCombatant({playerId:'player',username:'Player',playerStats,
       template:playerTemplate,unlockedActions,perActionScaling,...resources});
     const prefixed = src.applyMobPrefix(mobs[mob],prefixes[prefix]);
@@ -401,5 +406,9 @@ export async function reference(game = fileURLToPath(new URL('../../game/',impor
   const hunt = args => fight('',args);
   const hunt14 = args => fight('P14',args);
   const ambush = args => fight('A14',args);
-  return {kit,hunt,hunt14,ambush,mobs,prefixes,actions,templates};
+  // With a guild's {combatDamage, defenseBoost}: a hunt, or an ambush on a
+  // journey. An ambush while exploring has {explored:true}.
+  const boosted = args => fight('G14',args);
+  const beset = args => fight('H14',args);
+  return {kit,hunt,hunt14,ambush,boosted,beset,mobs,prefixes,actions,templates};
 }
