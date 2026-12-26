@@ -1320,11 +1320,14 @@ pub mod tests {
 
     // Rowan is on an expedition and fills her save after both payments. A boss
     // beats her alone, others beat it later, and then the expedition goes on.
+    // Her save has every part that any of these can lengthen.
     #[test]
     fn a_full_save_also_takes_a_wipe_and_a_win_at_a_boss() {
         const WOLF: u32 = crate::boss_log::BOSSES[0];
         for seed in 1..40 {
             let mut t = Trip::new("boss", 100);
+            let g = complete(&t.camp.game(4, t.at), t.at);
+            t.camp.put(4, g.encode());
             let id = t.launch(1);
             t.join(4, id);
             t.take(Command::Start(id, true));
