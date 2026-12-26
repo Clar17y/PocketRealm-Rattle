@@ -122,6 +122,14 @@ mention looked said concerned = cond (ltb looked 200) (cond said 0 (cond concern
 abbrev pub stays : ℕ → ℕ → Bool
 stays seen now = cond (ltb now seen) false (ltb (now - seen) 120000)
 
+abbrev pub cached : ℕ → ℕ → Bool
+cached asked now = cond (ltb now asked) false (ltb (now - asked) 10000)
+
+-- The farewell timer fires first when an answer ends exactly at one minute.
+abbrev pub displaced : ℕ → ℕ → ℕ → Bool
+displaced previous stay said =
+    cond (ltb previous 60000) (cond (ltb stay 60000) false (eqb (stay - 50000) said)) false
+
 -- Ten seconds after the greeting or an answer comes idle talk, a minute after
 -- the visit began the farewell. The latest of these moments decides.
 abbrev pub occasion : ℕ → ℕ → ℕ → ℕ

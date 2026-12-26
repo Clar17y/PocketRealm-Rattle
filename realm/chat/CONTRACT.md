@@ -184,3 +184,9 @@ The original has 35 sets with 1,228 lines. No page uses four of the sets: Maren 
 ### Evidence for this section
 
 Compare every line and every name with the pinned game. Run its hook with a small stand-in for React and a clock of its own, and compare the occasion at each moment, also around every limit and with several answers. Run its choice of lines with fixed numbers instead of `Math.random`. Prove the rules for the end of a visit, the occasion and the choice, change each on purpose and show which clause refuses it. In the running game visit each person alone and in a group, wait through a visit, trade with somebody who answers, travel, turn the setting off and restart.
+
+## Returning to a conversation and coincident timers, 26 December 2026
+
+The original's [reaction hook](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/hooks/useNpcActivityReaction.ts) remembers its last answer for each person and page, even when there was no remark. A return less than ten seconds after that request uses the same answer without asking again. A remark then shows for ten seconds from the return. At exactly ten seconds after the request the next visit asks again. Here the memory belongs to the player in that realm and ends with the program. A clock set back before the request clears its effect.
+
+If a player acts exactly fifty seconds into a visit, the farewell and the return to idle talk fall at the same instant. The original sets the farewell timer first. Its banner picks a farewell before idle talk replaces it, so the next visit can no longer pick that farewell until the others have come up. On the first look across this boundary both choices use the draw of that look. Reloading does not repeat either choice.

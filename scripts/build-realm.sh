@@ -49,7 +49,7 @@ d4ab7dbc0046fae5a9cb7794596801603fac43827797be9c33d65fd882636c33  realm/siteplay
 e79aa988b9bd4a3332f72209829fcb0bb79c30bb354fe498cb48d878cf0a583a  realm/wiki/CONTRACT.md
 7591686e5088efe1044d711107295877f11fb8a315949194f4c2ebe22a97b972  realm/tutorial/CONTRACT.md
 4eac98a521c14a3994943b19275bf63d741cdff9f56e5c9ca6d67ebcf44a96ae  realm/seasons/CONTRACT.md
-3c1e34447f7906fc32a7b43eb63171ae15cd420e1a2cf813afaf640aa372aa21  realm/chat/CONTRACT.md
+8b6817b518730cc1a5949c1d1dc318d8224298fc222da799616bb00fd8d74acb  realm/chat/CONTRACT.md
 42f6a1d59f600fb45973f2aa6c27cf77a68200418df4094ea479d16f76f68a58  realm/gate/specs/Lib.antt
 HASHES
 "${bazel_cmd[@]}" build --remote_download_regex='.*[.]verdict([.]axioms)?$' //realm/app:pocketrealm
