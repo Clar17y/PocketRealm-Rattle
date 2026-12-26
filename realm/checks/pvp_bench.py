@@ -60,7 +60,8 @@ def season(app, names):
                     step = step % (n - 1) + 1
                     for a in range(n):
                         b = (a + step) % n
-                        reply = clients[a].request(PLAY + "fight", clients[a].fields(revs[a], target=b + 1))
+                        # Nothing is timed yet, so a slow disk may take its time.
+                        reply = clients[a].request(PLAY + "fight", clients[a].fields(revs[a], target=b + 1), timeout=60)
                         if reply[0] != 200:
                             expect(reply, 400, "OUT_OF_BRACKET")
                             continue

@@ -16,7 +16,7 @@ from realm.wilds.results.check import exact
 PROBES = ("siteplay_replay",)
 # The sites got another button, so the pages of the first character's path are recorded again.
 GAMES = ("arrival_compare", "siteplay_restart")
-CONTRACT = "1796fc7a05683fb96ede4f515d5d239f9d46aa9b"
+CONTRACT = "b9ddf05558334074ca4074bd8dfca49253bb261f"
 ADDED = (
     *(f"realm/siteplay/{path}" for path in
       (*LIBRARY, "src/data.rt", "src/round.rt", "proofs/Invariants.antt", "probe/BUILD.bazel", "probe/src/main.rt",
@@ -25,8 +25,12 @@ ADDED = (
     *(f"realm/checks/{name}" for name in ("siteplay-reference.mjs", "siteplay_replay.mjs", "siteplay_restart.py", "siteplay_bench.py")),
 )
 SOURCES = (*PRIOR, *ADDED)
-MODES = {"first": "First page after a start", "page": "Same page again", "action": "Next round"}
-ENDS = {100: ("Room fought at once", "Its report of 100 rounds"), 1000: ("Last round by hand", "Its report of 1,000 rounds")}
+MODES = {"first": "First page after a start", "page": "Same page again", "home": "Start page", "action": "Next round"}
+AFTER = ("action", "report", "home")
+# The comparison itself says what five requests about the lifetime of a fight and five about reserved words must give.
+OWN = 10
+ENDS = {100: ("Room fought at once", "Its report of 100 rounds", "Start page after 100 rounds"),
+        1000: ("Last round by hand", "Its report of 1,000 rounds", "Start page after 1,000 rounds")}
 
 
 def validate(run):
@@ -34,7 +38,7 @@ def validate(run):
             and digest(run["binary_sha256"]), "run shape or binary")
     exact(run["repeats"], bench.REPEATS, "workload")
     saves = []
-    for part, rounds, modes in (("fights", bench.ROUNDS, MODES), ("ends", ENDS, ("action", "report"))):
+    for part, rounds, modes in (("fights", bench.ROUNDS, MODES), ("ends", ENDS, AFTER)):
         require(isinstance(run[part], list) and len(run[part]) == len(rounds), part)
         for fight, n in zip(run[part], rounds):
             require(isinstance(fight, dict) and set(fight) == {"rounds", "record_bytes", "saves_sha256", "samples_ns"}
@@ -53,7 +57,7 @@ def table(first, repeat):
     rows = [(f"{label}, {a['rounds']} round{'s' * (a['rounds'] != 1)} before it", a["samples_ns"][mode], b["samples_ns"][mode])
             for mode, label in MODES.items() for a, b in zip(first["fights"], repeat["fights"])]
     rows += [(label, a["samples_ns"][mode], b["samples_ns"][mode]) for a, b in zip(first["ends"], repeat["ends"])
-             for mode, label in zip(("action", "report"), ENDS[a["rounds"]])]
+             for mode, label in zip(AFTER, ENDS[a["rounds"]])]
     require(all(a != b for _, a, b in rows), "duplicate timings")
     return [*recorded.HEADING, *(recorded.row(*row) for row in rows)]
 
@@ -66,7 +70,7 @@ def verify_build(build, verify_sources=False):
 
 # Fingerprints of whole results, independent of the capture hashes in the build record.
 EXPECTED = {
-    "siteplay_replay": "f74580abf266bd9f2505d4320134f0cbddf1eb0d2782833b1949c76f5976eaf9",
+    "siteplay_replay": "83af088f7fc304a760d685a215b2637758516a45c569a91d7e3deaf60e88ac2b",
     "arrival_compare": "6adaf61c0aa0d27765904d9538199afc0b4e38dcee1583dae227ec2bb90910e6",
     "siteplay_restart": "bd14322875dbd56c03136bd58cc0bcb5e1424ed7ed6125cacd22d6da477a2258",
 }
@@ -79,12 +83,12 @@ def evidence(name, data):
 
 def coverage_table():
     rules, arrival, played = (read(name, HERE) for name in (*PROBES, *GAMES))
-    counts, damaged = rules["counts"], played["damaged"]
+    counts, damaged, killed = rules["counts"], played["damaged"], played["killed"]
     return [
         "| Recorded check | Coverage |",
         "|---|---|",
-        f"| [Requests](siteplay_replay.json) | {rules['requests']:,}, and {rules['refused']} malformed ones that the native rules "
-        "refuse |",
+        f"| [Equal answers](siteplay_replay.json) | {rules['requests'] - OWN:,}, and {rules['refused']} malformed requests that the "
+        "native rules refuse |",
         f"| Rounds | {counts['rounds']:,}, each with action, target, hits, damage, effects, potions, exact pools and draws |",
         f"| Enemies | {rules['variants']:,} combinations of creature, trait and role |",
         f"| World events | {counts['underEvents']} rooms, {counts['underEvents'] - counts['eventForOthers']} of them with "
@@ -95,7 +99,9 @@ def coverage_table():
         "fight |",
         f"| Altered copies | {rules['controls']}, all noticed by the comparison itself |",
         f"| [Played over HTTP](siteplay_restart.json) | {played['fights']} fights by hand with {played['rounds']} rounds, "
-        f"each round in a new process, and {played['starts']:,} starts of the game in all |",
+        f"each of these rounds in a new process, and {played['starts']:,} starts of the game besides those around a kill |",
+        f"| Killed during a round | {killed['unfinished']} times while the new file was written and {killed['saved']} times after "
+        "it had replaced the old one |",
         f"| Damaged saves | {damaged['refused']:,} cut or changed saves refused, {damaged['possible']} changes that describe "
         "another possible fight opened and played on |",
         f"| [Earlier character path](arrival_compare.json) | {arrival['games']} games, {arrival['restarts']} restarts "
@@ -110,15 +116,9 @@ def statements():
             f"in {ends['Knocked out in room 1']}."]
 
 
-def check_report(text, sentences):
-    recorded.check_table(text.splitlines(), coverage_table(), "coverage")
-    for sentence in sentences:
-        require(text.count(sentence) == 1, f"stale figure: {sentence}")
-
-
 def observations(build):
     recorded.observations(build, HERE, evidence)
-    check_report((HERE / "REPORT.md").read_text(encoding="utf8"), statements() + figures(build))
+    recorded.check_report((HERE / "REPORT.md").read_text(encoding="utf8"), coverage_table(), statements() + figures(build))
 
 
 if __name__ == "__main__":

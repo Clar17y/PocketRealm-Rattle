@@ -33,6 +33,8 @@ class SiteRooms(Recorded, unittest.TestCase):
         self.assertGreater(played["starts"], played["rounds"])
         self.assertEqual(len(played["passed"]), len(set(played["passed"])))
         self.assertTrue(all(played["damaged"].values()))
+        self.assertEqual(set(played["killed"]), {"unfinished", "saved"})
+        self.assertTrue(all(n >= 8 for n in played["killed"].values()))
 
     def test_only_the_pages_of_the_earlier_path_changed(self):
         now, before = (read("arrival_compare", check.REALM / area / "results") for area in ("siteplay", "worldevents"))
@@ -46,7 +48,7 @@ class Timings(unittest.TestCase):
             dict(rounds=n, record_bytes=1000 + n, saves_sha256=f"{i}"*64, samples_ns={mode: [next(time) for _ in range(20)] for mode in modes})
             for i, n in enumerate(rounds)]
         return dict(binary_sha256="a"*64, repeats=20, fights=part((1, 10, 100, 998), check.MODES),
-                    ends=part((100, 1000), ("action", "report")))
+                    ends=part((100, 1000), check.AFTER))
 
     def test_workload(self):
         self.assertEqual((check.bench.ROUNDS, check.bench.LIMIT, check.bench.REPEATS), ((1, 10, 100, 998), 1000, 20))
@@ -78,7 +80,7 @@ class Timings(unittest.TestCase):
             for times in fight["samples_ns"].values():
                 times[0] += 1
         lines = check.table(first, repeat)
-        self.assertEqual(len(lines), 2 + 4*len(check.MODES) + 4)
+        self.assertEqual(len(lines), 2 + 4*len(check.MODES) + 2*len(check.AFTER))
         self.assertIn("| First page after a start, 1 round before it (ms) | 20 | 1.0000 | 1.0000 | 1.0000 | 1.0000 |", lines)
         for fight in (*repeat["fights"], *repeat["ends"]):
             for wrong in (dict(saves_sha256="d"*64), dict(record_bytes=1)):
