@@ -16,7 +16,7 @@ import subprocess
 
 from build_compare import NAMES
 from compare import ROOT, canonical, check, encode as root_save, request, server, unchanged
-from hunt_compare import before_history, compare_bytes, encode as hunt_save
+from hunt_compare import compare_bytes, encode as hunt_save
 from kessa_compare import CLAIM, prefix
 from lifecycle import HERO, NOW, error, fixture, ok, preserved
 from work_bench import town
@@ -299,7 +299,8 @@ def replay(binary, assets, o, rounds):
                             identity(receipt, s)
                             if path == CREATE:
                                 check("created at Forest Edge", f'<h1>{o["location"]["name"]}</h1>' in receipt, True)
-                            actual = before_history(file.read_bytes())
+                            actual = file.read_bytes()
+                            check("no fights or salvage on arrival", b"PR51" in actual.split(), False)
                             compare_bytes(actual, raw)
                             digest.update(actual)
                             saves[file] = file.stat(), raw

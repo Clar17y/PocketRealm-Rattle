@@ -21,8 +21,8 @@ import rotations_restart as rotations
 import season_restart as seasons
 import siteplay_restart as rooms
 from upgrade import resume
-from vex_restart import Member, Piece
-from world_restart import veteran
+from vex_restart import Member, Piece, split
+from world_restart import goods, veteran
 
 SINGLE = "/play/salvage"
 BATCH = SINGLE + "-batch"
@@ -41,6 +41,18 @@ def head(save, orders, pieces, fights=0):
 
 def selection(rev, *items):
     return [("rev", rev), *(("item", k) for k in items)]
+
+
+def returns(save, carried, stored):
+    """Recipe 183 takes three, five and two units. Round each piece separately."""
+    parts = split(save.read_bytes())
+    stacks = goods(parts["PR9"])
+    check("pieces left", stacks[GEAR], [3-carried, 2-stored])
+    check("five per recipe", stacks[100000042], [3*carried, 3*stored])
+    # The two processed materials are in PR18. The stash was filled first.
+    check("three and two per recipe", parts["PR18"],
+          [0, 2, 100000251, carried, stored, 0, 100000271, carried, stored, 0, 0])
+    check("turns charged once", parts["PR5"][1], 64000 - 50*(carried + stored))
 
 
 def solo(app, digest):
@@ -65,17 +77,20 @@ def solo(app, digest):
             form = dict(rev=rev, item=STASH)
             ok(request(port, SINGLE, form))
             head(save, 1, 1)
+            returns(save, 0, 1)
             reject(port, save, SINGLE, form, 409, "STALE_FORM")
             mixed = selection(rev+1, GEAR, STASH, STASH, GEAR, HEALTH, 0)
             page = ok(request(port, BATCH, mixed))
             require("Salvaged 3 items" in page and "Spent 150 turns" in page, "mixed order")
             head(save, 2, 4)
+            returns(save, 2, 2)
             reject(port, save, BATCH, mixed, 409, "STALE_FORM")
             require("Recent Activity" in ok(request(port, "/")), "recent activity")
         with resume(*app, save, NOW) as port:
             with preserved(save):
                 require("Recent Activity" not in ok(request(port, "/")), "session ended")
                 require("All 1 together" in ok(request(port, "/salvage")), "one item left")
+                returns(save, 2, 2)
             ok(request(port, "/play/drink-stored", dict(rev=rev+2, item=GREATER)))
             require(hp(port)[0] == hp(port)[1], "healing clipped to maximum")
             reject(port, save, "/play/drink", dict(rev=rev+3, item=HEALTH), 400, "FULL_HP")
@@ -86,6 +101,8 @@ def solo(app, digest):
             require("Sold 2 items" in ok(request(port, "/play/sell-batch", sale)), "whole stack and one piece")
             reject(port, save, "/play/sell-batch", sale, 409, "STALE_FORM")
             head(save, 2, 4)
+            stacks = goods(split(save.read_bytes())["PR9"])
+            require(not {GEAR, HEALTH, GREATER}.intersection(stacks), "sold pieces and used potions are gone")
         with preserved(save), resume(*app, save, NOW) as port:
             require("no spare item" in ok(request(port, "/salvage")), "sale persisted")
         saved = save.read_bytes()
@@ -208,6 +225,8 @@ def group(app, digest):
                 head(path(save, i), 1, 1)
                 digest.update(path(save, i).read_bytes())
             expected = path(save, 1).read_bytes()
+            require("Recent Activity" not in expect(live.login(NAMES[2], 100).request("/"), 200).decode(),
+                    "the third member sees no one else's activity")
             require(path(save, 3).read_bytes() == files["member-P03.save"], "third member untouched")
     # The only write is a compare-and-replace. Interrupt it before, between
     # the temporary write and replacement, and after the replacement.
