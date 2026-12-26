@@ -15,7 +15,7 @@ from realm.wilds.results.check import exact
 
 PROBES = ("guild_replay", "guildworks_replay", "guildhall_replay", "guild_fight_replay", "guild_gather_replay")
 GAMES = ("guild_restart", "guild_stress")
-CONTRACT = "c47dc34624e577875badc2971fbe38538f6cb7fd"
+CONTRACT = "56bb0e1309042c0b6a4dc3c0373355682dfddb78"
 BUILD, CRATE, TESTS, PROOFS, SPECS = LIBRARY[1:]
 PROBE = ("probe/BUILD.bazel", "probe/src/main.rt")
 ADDED = (
