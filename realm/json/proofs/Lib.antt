@@ -1,4 +1,4 @@
-from RattleGenerated.Prelude use ThisTarget
+from RattleGenerated.Prelude use ThisTarget, inl, inr
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Digits
@@ -138,3 +138,15 @@ tree-Json-impl-Drop-drop-drop-value-field-0-ends-2 known =
       ((λ i x found.
         let smaller = member_bound known.in-Object.field-0 i x (grind (with_elements, found)) in
         grind only (smaller, bound, known.in-Object.is)), grind only, grind only)
+
+pub reader-after_some_digits-returns-clause-ascii {𝓁}
+    : needs.reader-after_some_digits-returns-clause-ascii-goal {𝓁}
+reader-after_some_digits-returns-clause-ascii known =
+    elim known.after-if-len-ge1.branch [
+      inl way ↦
+        let step = passes_one way.element-text.value way.middle-rest.result.now (omega only way.if-text-le57.is) in
+        let passed = passes_both known.args.text.now way.middle-rest.result.now way.after_digits.result.now
+          (grind only (step, way.element-text.starts, way.middle-rest.ensures.rest)) way.after_digits.ensures.ascii in
+        grind only (way.value-is, passed)
+    | inr way ↦ grind only way.value-is
+    ]
