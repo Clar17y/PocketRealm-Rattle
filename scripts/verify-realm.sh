@@ -82,6 +82,7 @@ tests=(
     //realm/tutorial:tutorial_test
     //realm/journeys:journeys_test
     //realm/seasons:seasons_test
+    //realm/operations:operations_test
 )
 probes=(
     //realm/save/probe:probe
@@ -141,6 +142,7 @@ probes=(
     //realm/tutorial/probe:probe
     //realm/journeys/probe:probe
     //realm/seasons/probe:probe
+    //realm/operations/probe:probe
 )
 "${bazel_cmd[@]}" test --test_output=errors "${tests[@]}"
 "${bazel_cmd[@]}" build --remote_download_regex='.*[.]verdict([.]axioms)?$' "${probes[@]}"
@@ -301,5 +303,7 @@ check_probe journeys focus_replay
 check_campaign journeys focus_restart
 check_probe seasons season_replay
 check_campaign seasons season_restart
+check_probe operations operations_replay
+check_campaign operations operations_restart
 python3 -B -m unittest discover -s measure -p test_mutations.py
 printf 'PASS real application, saves, service outcomes and battle replays\n'

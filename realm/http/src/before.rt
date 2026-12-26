@@ -7,7 +7,7 @@ use std::io::{ErrorKind, Read};
 
 use super::{
     HeaderSet, MAX_BODY_BYTES, MAX_HEADER_BYTES, MAX_HEADERS, ParsedLength, PartyRequest, Request, is_allowed_post_content_type,
-    is_lower_hex, mail_target, next_crlf_line, parse_header_line, parse_party_cookie, parse_request_line, validate_host,
+    is_lower_hex, body_limit, next_crlf_line, parse_header_line, parse_party_cookie, parse_request_line, validate_host,
     validate_origin,
 };
 
@@ -59,9 +59,9 @@ pub fn read_request<R: Read>(
 
     validate_host(headers.host, port)?;
     validate_origin(headers.origin, port, post)?;
-    let session = match (world, headers.cookie) {
+    let (session, host) = match (world, headers.cookie) {
         (Some(id), Some(value)) => parse_party_cookie(value, id)?,
-        _ => None,
+        _ => (None, None),
     };
     let agent = headers.agent.and_then(|value| String::from_utf8(value.to_vec()).ok()).unwrap_or_default();
 
@@ -77,6 +77,7 @@ pub fn read_request<R: Read>(
         return Ok(PartyRequest {
             request: Request { post, target, body: String::new(), hints: headers.hints },
             session,
+            host,
             agent,
         });
     }
@@ -87,8 +88,7 @@ pub fn read_request<R: Read>(
         None => return Err(400),
     };
 
-    if content_length > MAX_BODY_BYTES &&
-        !world.is_some_and(|id| session.is_some() && mail_target(&target, id)) {
+    if content_length > world.map_or(MAX_BODY_BYTES, |id| body_limit(&target, id, session.is_some(), host.is_some())) {
         return Err(413);
     }
     if headers.has_content_encoding {
@@ -111,6 +111,7 @@ pub fn read_request<R: Read>(
     Ok(PartyRequest {
         request: Request { post, target, body, hints: headers.hints },
         session,
+        host,
         agent,
     })
 }

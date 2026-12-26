@@ -147,6 +147,12 @@ pub fn bestiary(g: &Game) -> Option<u64> {
     } else { None }
 }
 
+/// Turns spent, things gathered, things crafted and defeats since the record began.
+pub fn totals(g: &Game) -> Option<[u64; 4]> {
+    let v = &g.badges.as_ref()?.counters.values;
+    Some([TURNS, GATHERS, CRAFTS, DEATHS].map(|key| v[key]))
+}
+
 pub fn project(g: &Game, c: &Counters) -> badges::Values {
     let mut v = [0; badges::METRICS];
     for key in STORED { v[key] = c.values[key]; }

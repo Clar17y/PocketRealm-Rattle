@@ -63,7 +63,7 @@ pub fn encode(group: &Circle, w: &World, d: Option<&Decision>) -> Vec<u8> {
     out
 }
 
-fn decode(group: &Circle, bytes: &[u8], now: u64) -> Outcome<(World, Option<Decision>)> {
+pub fn decode(group: &Circle, bytes: &[u8], now: u64) -> Outcome<(World, Option<Decision>)> {
     let mut input = Reader { rest:bytes };
     if input.take(4)? != b"PRE1" { return Err(BAD_SAVE); }
     let pending = input.byte()?;
@@ -124,6 +124,12 @@ impl Calendar {
         self.land = Some(w);
         self.saved = self.land;
         Ok(())
+    }
+
+    /// Bring the file up to this moment, so that a decision can build on it.
+    pub fn settle(&mut self, files: &mut Files) -> Outcome<()> {
+        if self.saved == self.land { return Ok(()); }
+        self.keep(files, self.land.ok_or("EVENTS_NOT_STARTED")?)
     }
 
     /// The land after its first check, as soon as that is due.

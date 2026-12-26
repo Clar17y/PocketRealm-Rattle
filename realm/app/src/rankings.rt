@@ -34,6 +34,8 @@ pub struct Summary {
     pub crowns: [u32; 7],
     /// The seasons whose character has come home, one bit for each number.
     pub merged: u64,
+    /// What the turn bank depends on. Only the notices ask for it.
+    pub hero: camp::Player,
 }
 
 impl Summary {
@@ -49,7 +51,7 @@ impl Summary {
             .map(|d| d.honor).unwrap_or("");
         Self { level, scores, skills:study::experience(game), recorded:bestiary.is_some(), fought:game.bosses.joined != 0,
             casino:game.casino.standing(), title, chips:game.casino.chips(), zone:crate::world::zone(game),
-            guide:guide_page::bar(game), crowns:game.seasons.crowns, merged:game.seasons.merged() }
+            hero:game.hero, guide:guide_page::bar(game), crowns:game.seasons.crowns, merged:game.seasons.merged() }
     }
 
     /// The score on one board, if the character is on it.

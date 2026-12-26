@@ -3,6 +3,10 @@
 //! step of a season before anything else follows from it.
 use crate::boss_store::Fight;
 use crate::circle::{Circle, Face, Seat, member_key};
+use crate::copies::Copies;
+use crate::health::Health;
+use crate::host::Office;
+use crate::notices::{self, Notice};
 use crate::party::{Pace, Party};
 use crate::rankings::{self, Summary};
 use crate::reader::{Form, decoded};
@@ -11,7 +15,7 @@ use crate::season_store::{Book, CATEGORIES, Ledger, Row, Season, Tally, Tier};
 use crate::shared_files::SharedFiles;
 use crate::sign_in::Desk;
 use crate::state::{Game, Outcome};
-use crate::{Server, characters, crown_page, friend_page, rank_page, season_page};
+use crate::{Server, characters, crown_page, friend_page, rank_page, report_page, report_store, season_page};
 use localsave::{Shared, Store};
 use seasons::{ACTIVE, ARCHIVED, ENDED};
 
@@ -47,6 +51,9 @@ struct Open {
 pub struct Realms {
     pub home: Party,
     pub desk: Desk,
+    pub office: Office,
+    pub copies: Copies,
+    pub health: Health,
     pub seasons: Ledger,
     open: Vec<Open>,
     since: u64,
@@ -79,7 +86,7 @@ impl Open {
         let group = Circle::open_season(&store, &path, &[], now, number, s.seats.clone())?;
         if group.members != home.members { return Err("ROSTER_MISMATCH"); }
         if group.created != s.prepared { return Err("SAVE_CONFLICT"); }
-        let mut party = Party::open(&store, group, SharedFiles::open(&store)?, now, pace(s))?;
+        let mut party = Party::open(&store, group, SharedFiles::open(&store)?, now, pace(s), None)?;
         for (seat, row) in party.group.seats.iter_mut().zip(&s.rows) { if row.is_some() { *seat = None; } }
         Ok(Self { number, store, party })
     }
@@ -118,8 +125,10 @@ impl Realms {
         for (i, s) in seasons.book.seasons.iter().enumerate() {
             if matches!(s.status, ACTIVE | ENDED) { open.push(Open::read(save, &group, i as u32 + 1, s, now)?); }
         }
-        let home = Party::open(save, group, shared, now, Pace::Live)?;
-        let mut realms = Self { home, desk, seasons, open, since:now, owed:Some(now) };
+        let mut office = Office::open(&shared, &group, now)?;
+        let home = Party::open(save, group, shared, now, Pace::Live, Some(&mut office))?;
+        let mut realms = Self { home, desk, seasons, open, since:now, owed:Some(now),
+            office, copies:Copies::default(), health:Health::default() };
         realms.returned(save, now)?;
         realms.jobs(save, now)?;
         Ok(realms)
@@ -127,11 +136,12 @@ impl Realms {
 
     /// Everything the clock has made due in every realm.
     pub fn jobs(&mut self, save: &Store, now: u64) -> Outcome<()> {
+        if self.office.paused() { return Ok(()); }
         self.home.jobs(save, now)?;
         for realm in &mut self.open { realm.party.jobs(&realm.store, now)?; }
         self.week(save, now)?;
         if self.owed.is_some_and(|at| at <= now) { self.reward(save, now)?; }
-        Ok(())
+        self.office.measure(&mut self.home.parts(save).0, now)
     }
 
     // A merge stores the changed character first. Write what is missing in the
@@ -227,9 +237,52 @@ impl Realms {
         crowd
     }
 
+    /// A health check sees every active realm, including those with no visitors.
+    pub fn healthy(&self, save: &Store) -> bool {
+        self.home.intact(save, &Shared::ALL).is_ok() && self.open.iter().all(|r| r.party.intact(&r.store, &Shared::ALL).is_ok())
+    }
+
+    // The settings of a member can silence some of them as soon as the game has them.
+    fn notices(&self, actor: u32, now: u64) -> Vec<Notice> {
+        let party = self.playing(actor);
+        notices::all(&party.group, &party.bosses.state.fights, &party.arena.state, &self.office.state,
+            &party.standings[actor as usize - 1].hero, [true; 7], actor, now)
+    }
+
+    fn seen(&self, actor: u32) -> u64 { self.office.state.seats[actor as usize - 1].seen }
+
+    pub fn unseen(&self, actor: u32, now: u64) -> usize { self.notices(actor, now).iter().filter(|n| n.at > self.seen(actor)).count() }
+
+    fn news(&mut self, save: &Store, actor: u32, fields: Option<&str>, reads: bool, time: u64) -> Outcome<String> {
+        self.intact(save, self.seasons.book.playing(actor))?;
+        if fields.is_some() != reads { return Err("NOT_FOUND"); }
+        if let Some(body) = fields {
+            if !body.is_empty() { return Err("INVALID_FORM"); }
+            let mut files = self.home.parts(save).0;
+            self.office.read(&mut files, actor, time)?;
+        }
+        Ok(characters::scoped(notices::render(&self.notices(actor, time), self.seen(actor), time), Some(self.name(actor)?)))
+    }
+
+    // What a member tells the host goes into the file of the desk.
+    fn report(&mut self, save: &Store, actor: u32, path: &str, fields: Option<&str>, time: u64) -> Outcome<String> {
+        self.home.shared.intact(save, Shared::Operations)?;
+        if fields.is_some() != path.starts_with("/play/") { return Err("NOT_FOUND"); }
+        let mut notice = String::new();
+        if let Some(body) = fields {
+            let report = report_store::written(&mut Form::new(body), actor, time)?;
+            let mut files = self.home.parts(save).0;
+            let serial = self.office.hear(&mut files, report)?;
+            notice = format!("Report {} is with your host now.", report_store::title(serial));
+        }
+        Ok(characters::scoped(report_page::mine(&self.office.state.reports, actor, time, &notice), Some(self.name(actor)?)))
+    }
+
     /// A page or an action of the character that this member plays.
     pub fn member(&mut self, save: &Store, actor: u32, path: &str, fields: Option<&str>, time: u64, now: u64, hints: &mut u32) -> Outcome<String> {
         self.jobs(save, time)?;
+        if path == "/reports" || path == "/play/report-send" { return self.report(save, actor, path, fields, time); }
+        if path == "/notices" || path == "/play/notices-read" { return self.news(save, actor, fields, path != "/notices", time); }
         let below = |base: &str| path.strip_prefix(base).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
         if let Some(friend) = path.strip_prefix("/friends/") {
             if fields.is_some() { return Err("NOT_FOUND"); }
@@ -297,9 +350,10 @@ impl Realms {
     // A changed or absent file must not leave an old score in a table.
     fn intact(&self, save: &Store, number: u32) -> Outcome<()> {
         self.decided(save)?;
-        self.home.intact(save)?;
+        let kinds = [Shared::Encounters, Shared::Arena, Shared::Mail, Shared::Guilds, Shared::Expeditions, Shared::Operations];
+        self.home.intact(save, &kinds)?;
         match self.open.iter().find(|realm| realm.number == number) {
-            Some(realm) => realm.party.intact(&realm.store),
+            Some(realm) => realm.party.intact(&realm.store, &kinds),
             None => Ok(()),
         }
     }
@@ -832,6 +886,46 @@ mod tests {
         assert_eq!(f.season("Spring", end + 4), 2);
         assert_eq!(f.join(1, 2, "Moss", end + 4), Ok(None));
         assert_eq!(f.game(2, 1).field.character_xp, 0);
+    }
+
+    #[test]
+    fn a_pause_holds_both_realms_and_the_week_across_a_restart() {
+        use crate::host_act::Deed;
+        use crate::host_store::Entry;
+        let mut f = Folder::new("pause");
+        let start = BORN + QUIET;
+        let monday = BORN - HOUR + WEEK;
+        let rule = |f: &mut Folder, at, deed| f.host(|r, s| {
+            let entry = Entry { at, target:0, deed, effect:0, reason:String::new() };
+            r.office.rule(&mut r.home.parts(s).0, entry)
+        }).unwrap();
+        f.see(1, "/crowns", start);
+        f.season("Winter", start);
+        f.join(1, 1, "Moss", start).unwrap();
+        f.gather(1, 60, BORN + HOUR).unwrap();
+        f.gather(2, 60, BORN + HOUR).unwrap();
+        assert!(f.see(1, "/reports", BORN + HOUR).contains(r#"action="/c/Moss/play/report-send""#));
+        rule(&mut f, BORN + HOUR, Deed::Pause);
+        let before = f.disk();
+        f.host(|r, s| r.jobs(s, monday)).unwrap();
+        f.open(monday).unwrap();
+        assert!(f.realms().office.paused() && before == f.disk());
+        assert_eq!(f.realms().seasons.book.week, BORN - HOUR);
+        rule(&mut f, monday, Deed::Resume);
+        f.host(|r, s| r.jobs(s, monday)).unwrap();
+        assert_eq!(f.realms().seasons.book.week, monday);
+        assert_ne!(f.game(0, 2).seasons.crowns, [0; 7]);
+        let done = f.disk();
+        f.open(monday).unwrap();
+        assert!(done == f.disk());
+        let store = f.store.as_ref().unwrap();
+        assert!(f.realms().healthy(store));
+        let outside = format!("{}/operations.save", f.dir);
+        let inside = format!("{}/season-1/operations.save", f.dir);
+        assert!(!std::path::Path::new(&inside).exists());
+        fs::copy(outside, inside).unwrap();
+        assert!(!f.realms().healthy(store));
+        assert_eq!(f.open(monday), Err("INVALID_SAVE"));
     }
 
     #[test]

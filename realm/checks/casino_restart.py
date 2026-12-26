@@ -140,7 +140,8 @@ def clock(value):
 
 def entries(save):
     # A start may bring a world boss, depending on its clock. That changes no character.
-    return {path.name: info for path, info in party.saves(save).items() if path.name != "encounters.save"}
+    # On a real clock the desk of the host writes once a minute how long the answers took.
+    return {path.name: info for path, info in party.saves(save).items() if path.name not in ("encounters.save", "operations.save")}
 
 
 @contextmanager

@@ -878,6 +878,11 @@ WORLD_CONTROLS = {
         "boss-in-full-zone": ("hosts", "crowd(zone, &w.events) < 2 && ", "", "exact"),
         "event-off-the-minute": ("placed", " && checked.saturating_sub(e.start) % MINUTE == 0", "", "exact"),
         "event-without-rest": ("placed", " && !resting(last, e.start)", "", "exact"),
+        "host-fills-a-fifth-place": ("free", " && crowd(NOWHERE, events) > 0", "", "exact"),
+        "host-beside-boss": ("free", "numbers(e.template).0, boss, events", "numbers(e.template).0, 0, events", "exact"),
+        "host-without-rest": ("refusal", "} else if timed(e) && resting(latest(0, &w.events), w.checked) {\n        4\n    ", "", "exact"),
+        "host-starts-the-refused": ("start", "refusal(w, e, boss, now) > 0", "false", "refused"),
+        "end-moves-clock": ("without", "checked: w.checked", "checked: 0", "minutes"),
         "record-from-tomorrow": ("valid", " || w.checked > now", "", "time"),
         "every-family": ("concerns", "aim == kind && m.1 == id", "aim == kind", "exact"),
         "ores-beside-wolves": ("shown", " && kind == about", "", "exact"),
@@ -1169,6 +1174,48 @@ WORLD_CONTROLS = {
         "underpay-cache": ("soulbound", "fp(15)", "fp(14)", "exact"),
         "exclude-top-grade": ("rarity", "bucket < 100", "bucket <= 100", "exact legendary"),
     }),
+    "operations": (("within", "low <= value && value <= high", "value >= low && value <= high"), {
+        "member-passes": ("gate", "!host || !token", "!token", "exact member"),
+        "forged-form-passes": ("gate", "!host || !token", "!host", "exact forged"),
+        "stale-form-acts": ("gate", "if fresh { 0 } else { 2 }", "{ 0 }", "exact stale"),
+        "one-turn-too-many": ("limits", "0 => (1, 1_000_000)", "0 => (1, 1_000_001)", "turns"),
+        "eleven-years": ("limits", "4 => (1, 3650)", "4 => (1, 3651)", "days"),
+        "grant-nothing": ("within", "low <= value && ", "", "exact inside"),
+        "take-points-back": ("points", "level.saturating_sub(current)", "current.saturating_sub(level)",
+                             "exact lowered raised"),
+        "keep-points-of-lost-levels": ("balance", "Some(unspent - lost)", "Some(unspent)", "lowered"),
+        "lower-with-spent-points": ("balance", "if unspent < lost { None }", "if unspent < lost { Some(0) }", "spent"),
+        "champion-at-the-end": ("champion", "until > now", "until >= now", "exact last never"),
+        "lose-remaining-days": ("extended", "if until > now { until } else { now }", "now", "exact later"),
+        "short-day": ("extended", "days * DAY", "days * (DAY - 1)", "exact"),
+        "accept-any-later-serial": ("accepts", "serial == count + 1", "serial >= count + 1", "exact"),
+        "apply-twice": ("resume", "else if after { 1 }", "else if after { 0 }", "exact once"),
+        "ignore-foreign-save": ("resume", "else { 2 }", "else { 1 }", "exact conflict"),
+        "rejected-stays-open": ("closed", " || state == 4", "", "exact"),
+        "rewrite-closing-time": ("closing", "else if kept == 0 { now } else { kept }", "else { now }", "moved"),
+        "touch-same-state": ("closing", "if current == wanted { kept } else if", "if", "unchanged"),
+        "list-duplicates": ("listed", "state < 2", "state < 3", "exact"),
+        "page-of-501": ("page", "size.min(500)", "size.min(501)", "exact bound"),
+        "hide-truncation": ("more", "found > limit", "found >= limit", "exact"),
+        "export-unsure": ("withheld", "privacy != 0", "privacy == 1", "exact open"),
+        "long-title": ("text", "within(5, 120, length)", "within(5, 121, length)", "title"),
+        "empty-description": ("text", "within(10, 4000, length)", "within(0, 4000, length)", "description"),
+        "client-error-as-success": ("class", "status < 400", "status <= 400", "exact"),
+        "bucket-edge": ("bucket", "duration <= 25", "duration < 25", "exact"),
+        "percentile-rounds-down": ("place", "+ 99) / 100", ") / 100", "exact"),
+        "ready-without-files": ("ready", "files && sessions", "sessions", "exact ok"),
+        "ready-while-stopping": ("ready", "if stopping { 2 } else if", "if", "exact ok"),
+        "tell-unwilling": ("told", "wanted && subscribed", "subscribed", "exact"),
+        "tell-every-sweep": ("sweep", "if armed { 1 } else { 0 }", "{ 1 }", "exact tell"),
+        "never-rearm": ("sweep", "else { 2 }", "else { 0 }", "exact"),
+        "endless-open-bucket": ("limit", "_ => 12800", "_ => 25600", "open own"),
+        "limit-of-another-bucket": ("limit", "3 => 200", "3 => 100", "own"),
+        "halves-go-down": ("mean", "rest >= count - rest", "rest > count - rest", "exact"),
+        "levels-without-tenths": ("between", " + tenths * (high - low)", "", "exact"),
+        "month-in-hours": ("period", "(720 * HOUR, 6 * HOUR)", "(720 * HOUR, HOUR)", "exact"),
+        "widen-the-last-hour": ("grain", "{ 60_000 }", "{ 300_000 }", "exact hour"),
+        "uneven-rows": ("grain", "{ 900_000 }", "{ 800_000 }", "day exact week"),
+    }),
 }
 
 
@@ -1199,6 +1246,8 @@ def check_world():
                 return goals, ["returns-clause-allowed"]
             if name == "underprice-epic":
                 return goals, ["returns-clause-intact"]
+            if name in ("member-passes", "forged-form-passes"):
+                return goals, goals[:1]
             if name == "nine-units":
                 return goals, ["returns-clause-accepted"]
             if name == "local-event-everywhere":
@@ -1266,7 +1315,11 @@ def check_world():
                           "look-at-the-first-only", "one-place-off", "confuse-the-lists", "last-come-first",
                           "one-place-more", "forget-the-bytes", "largest-for-all", "read-the-next-request",
                           "read-all-at-once", "end-without-a-blank-line", "cut-the-blank-line", "skip-a-byte",
-                          "look-at-every-second-byte", "shut-too-late", "shut-out-the-newcomer", "one-entry-too-many"}
+                          "look-at-every-second-byte", "shut-too-late", "shut-out-the-newcomer", "one-entry-too-many",
+                          "bucket-edge", "percentile-rounds-down", "rewrite-closing-time", "touch-same-state",
+                          "host-fills-a-fifth-place", "host-beside-boss", "host-without-rest", "host-starts-the-refused",
+                          "end-moves-clock", "keep-points-of-lost-levels", "lower-with-spent-points", "levels-without-tenths",
+                          "uneven-rows"}
             return goals, [] if name in no_example else goals
 
         verify("realm/" + target, target, faults, alternate, expected)

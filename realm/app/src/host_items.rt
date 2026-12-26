@@ -1,0 +1,89 @@
+//! The items that the host can give, in the order of the original's list and
+//! searched like there.
+use crate::{goods, page};
+use crate::boss_log::TROPHIES;
+
+pub const KINDS: [&str; 4] = ["Weapon", "Armor", "Resource", "Consumable"];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Row {
+    /// The stack, or the common piece of this equipment.
+    pub key: u32,
+    pub name: &'static str,
+    pub kind: &'static str,
+    /// Empty for everything that is not worn.
+    pub slot: &'static str,
+    pub tier: u32,
+}
+
+fn stack(key: u32, name: &'static str, tier: u32, used: bool) -> Row {
+    Row { key, name, kind:if used { "Consumable" } else { "Resource" }, slot:"", tier }
+}
+
+/// Equipment that only a craft, a choice, an award or Vex brings is missing.
+/// A save explains each such piece by where it came from.
+pub fn all() -> Vec<Row> {
+    let mut rows = vec![
+        stack(7, "Copper Ingot", 1, false),
+        stack(8, "Oak Plank", 1, false),
+        stack(10, "Minor Stamina Potion", 1, true),
+    ];
+    rows.extend((0..roster::ITEM_COUNT).filter_map(|id| roster::item(id).map(|t| stack(goods::item(id), t.name, t.tier, t.consumable))));
+    rows.extend((0..relics::GEM_COUNT).filter_map(|id| {
+        let gem = relics::gem(id)?;
+        Some(stack(goods::gem(id), gem.name, roster::item(gem.raw)?.tier, false))
+    }));
+    rows.extend((artisan::EXTRA..).map_while(|key| artisan::part(key).map(|p| (key, p)))
+        .filter(|(key, _)| !TROPHIES.contains(key)).map(|(key, p)| stack(key, p.name, p.tier, !p.effect.is_empty())));
+    rows.extend((1..=relics::PIECE_COUNT).filter_map(|kind| relics::piece(kind).map(|p| {
+        let slot = wardrobe::slot(kind);
+        Row { key:goods::piece(kind, 1), name:p.name, kind:if slot == 1 { "Weapon" } else { "Armor" }, slot:page::slot_name(slot), tier:p.tier }
+    })));
+    rows.sort_by_key(|r| (r.kind, r.tier, r.name));
+    rows
+}
+
+/// Rows whose name holds the text in any case. An empty kind means all.
+pub fn search(text: &str, kind: &str) -> Vec<Row> {
+    let text = text.to_ascii_lowercase();
+    let mut rows = all();
+    rows.retain(|r| (kind.is_empty() || r.kind == kind) && r.name.to_ascii_lowercase().contains(&text));
+    rows
+}
+
+/// The item of a row. Only equipment has a rarity, everything else ignores it.
+pub fn key(row: u32, rarity: u32) -> Option<u32> {
+    if rarity < 1 || rarity > 5 || !all().iter().any(|r| r.key == row) { return None; }
+    Some(if goods::stackable(row) { row } else { row + rarity - 1 })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::host_act::grantable;
+
+    #[test]
+    fn the_list_holds_every_item_once() {
+        let rows = all();
+        assert_eq!(rows.len(), 3 + 88 + 15 + 35 - 2 + 36);
+        let mut keys: Vec<u32> = rows.iter().flat_map(|r| (1..=5).filter_map(|n| key(r.key, n))).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        let known: Vec<u32> = (0..60).chain(goods::BASE - 1..goods::BASE + 300).filter(|&k| grantable(k)).collect();
+        assert_eq!(keys, known);
+        for r in &rows { assert!(!r.name.is_empty() && (1..=5).contains(&r.tier) && (r.slot.is_empty() == goods::stackable(r.key)), "{:?}", r); }
+        for (row, rarity) in [(0, 1), (20, 1), (TROPHIES[0], 1), (7, 0), (7, 6)] { assert_eq!(key(row, rarity), None); }
+        assert_eq!((key(7, 5), key(19, 5)), (Some(7), Some(23)));
+    }
+
+    #[test]
+    fn a_search_finds_a_part_of_a_name_in_any_case() {
+        let names = |text, kind| search(text, kind).iter().map(|r| r.name).collect::<Vec<_>>();
+        assert_eq!(names("COPPER", ""), ["Copper Ingot", "Copper Ore"]);
+        assert!(names("copper", "Weapon").is_empty());
+        assert_eq!(names("minor", "Consumable")[..2], ["Minor Health Potion", "Minor Mana Potion"]);
+        assert_eq!(search("", "").len(), KINDS.iter().map(|kind| search("", kind).len()).sum::<usize>());
+        assert_eq!(search("", "")[0].kind, "Armor");
+        assert!(search("no such thing", "").is_empty());
+    }
+}

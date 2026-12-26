@@ -169,7 +169,7 @@ impl Circle {
         // Friendships, letters and accounts belong to the members, not to a season.
         if season != 0 {
             if circle.revision != 0 { return Err(BAD_SAVE); }
-            for kind in [Shared::Mail, Shared::Accounts, Shared::Seasons] {
+            for kind in [Shared::Mail, Shared::Accounts, Shared::Seasons, Shared::Operations] {
                 if store.read_shared(kind)?.is_some() { return Err(BAD_SAVE); }
             }
         }

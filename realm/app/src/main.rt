@@ -8,6 +8,19 @@ mod circle;
 mod badge_events;
 mod badge_page;
 mod honors;
+mod copies;
+mod json;
+mod notices;
+mod report_page;
+mod report_store;
+mod health;
+mod figures;
+mod figures_page;
+mod host;
+mod host_act;
+mod host_items;
+mod host_page;
+mod host_store;
 mod attribute_awards;
 mod boss_guide;
 mod boss_log;
@@ -105,6 +118,7 @@ mod state;
 mod wiki_page;
 
 use casino_store::{Hall, Table, Watch};
+use copies::Copies;
 use localhttp::{Client, Clients, PartyRequest, reply, reply_hints};
 use localsave::Store;
 use state::{Action, Game, Outcome};
@@ -130,6 +144,7 @@ struct Server {
     clock: Option<u64>,
     // The casino rounds of solo characters. A party keeps its own.
     watch: Watch,
+    health: health::Health,
 }
 
 /// A submitted form with its result and page. Nothing is written yet.
@@ -288,7 +303,9 @@ impl Server {
         match code {
             "NOT_FOUND" | "NOT_A_PAGE" | "NODE_NOT_FOUND" | "SHOP_ITEM_NOT_FOUND" => 404,
             "INVALID_TRACKING_FAMILY" | "INVALID_PROSPECTING_RESOURCE" => 400,
-            "SIGN_IN_REQUIRED" | "FORBIDDEN" => 403,
+            "SIGN_IN_REQUIRED" | "HOST_REQUIRED" | "FORBIDDEN" => 403,
+            "GAME_PAUSED" => 423,
+            "PLAYED_SINCE" | "NOTHING_TO_TAKE_BACK" | "NOTHING_TO_CHANGE" | "SIGNED_UP" | "SLOT_CONFLICT" | "EVENT_PAUSE" => 409,
             "SELF_MAIL" | "NOT_FRIENDS" | "INSUFFICIENT_GOLD" | "INVALID_LETTER" => 400,
             "SELF_CHALLENGE" | "ARENA_LOCKED" | "ON_COOLDOWN" | "TARGET_INSUFFICIENT_LEVEL" | "OUT_OF_BRACKET" => 400,
             "SELF_REQUEST" | "SELF_BLOCK" | "BLOCKED" | "ALREADY_FRIENDS" | "ALREADY_PENDING" |
@@ -356,11 +373,18 @@ impl Server {
     // One request after the other. A connection that is silent or slow holds up nobody.
     fn attend(&mut self, clients: &mut Clients) -> Outcome<()> {
         // Without requests a party still looks at the clock every second.
+        let mut copies = Copies::default();
         let look = matches!(self.mode, Mode::Shared(_)).then_some(Duration::from_secs(1));
         loop {
             let next = clients.next(look).map_err(|_| "ACCEPT_FAILED")?;
             // Shared work waits for nobody's request, and no request can hold it up.
-            if let Mode::Shared(party) = &mut self.mode { party.jobs(&self.save, state::now(self.clock)?)?; }
+            if let Mode::Shared(party) = &mut self.mode {
+                let now = state::now(self.clock)?;
+                party.jobs(&self.save, now)?;
+                party.copies.run(&self.save, now);
+            } else if let Ok(now) = state::now(self.clock) {
+                copies.run(&self.save, now);
+            }
             if let Some((mut client, received)) = next {
                 let served = self.serve(&mut client, received);
                 clients.keep(client);
@@ -376,6 +400,11 @@ impl Server {
         };
         let req = received.request;
         if !req.post {
+            let save = &self.save;
+            if let Some((status, body)) = self.health.answer(&req.target, || save.read().is_ok() && save.characters().is_ok()) {
+                let _ = reply(stream, status, JSON, body.as_bytes());
+                return Ok(());
+            }
             if let Some((status, html)) = wiki_page::answer(&req.target, "/characters") {
                 let _ = reply(stream, status, HTML, html.as_bytes());
                 return Ok(());
@@ -459,7 +488,7 @@ fn run() -> Outcome<()> {
     } else { Mode::Solo(Game::open(&save, now, profile)?) };
     // A game that did not open may still need them for a repair.
     save.tidy();
-    let mut server = Server { mode, save, assets, clock:fixed, watch:Watch::default() };
+    let mut server = Server { mode, save, assets, clock:fixed, watch:Watch::default(), health:health::Health::default() };
     // Unlike println!, this gives a reason instead of a panic.
     let mut terminal = io::stdout();
     writeln!(terminal, "http://127.0.0.1:{}/", bound).and_then(|_| terminal.flush()).map_err(|_| "CANNOT_PRINT_ADDRESS")?;

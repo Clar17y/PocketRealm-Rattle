@@ -70,6 +70,8 @@ pub struct Game {
     pub forge: crate::forge_store::Ledger,
     pub quests: Option<quests::Board>,
     pub purchases: tokens::Stock,
+    /// Quest tokens from the host of the group.
+    pub granted: u32,
     pub badges: Option<crate::honors::Record>,
     pub paid: crate::attribute_awards::Paid,
     pub deliveries: crate::deliveries::Ledger,
@@ -113,7 +115,7 @@ pub fn decode_skill(x: &[u64], k: usize) -> Outcome<field::Skill> {
     Ok(field::Skill { xp:as_u32(x[k])?, window:as_u32(x[k+1])?, reset_at:x[k+2], points:as_u32(x[k+3])? })
 }
 
-fn kernel_stamp(start: u64, time: u64) -> Outcome<u64> {
+pub fn kernel_stamp(start: u64, time: u64) -> Outcome<u64> {
     if start < FIRST || start > time { return Err("CLOCK_RANGE"); }
     Ok(time - field::represented_age(time - start))
 }
@@ -162,6 +164,7 @@ impl Game {
             forge:crate::forge_store::Ledger::new(),
             quests:None,
             purchases:tokens::EMPTY,
+            granted:0,
             badges:None,
             paid:crate::attribute_awards::Paid::new(),
             deliveries:crate::deliveries::Ledger::new(),
@@ -223,6 +226,7 @@ impl Game {
         let mut text = String::new();
         self.travels.encode(&mut text);
         if let Some(r) = &self.guide { r.encode(&mut text); }
+        if self.granted != 0 { let _ = write!(text, "PR39 {} ", self.granted); }
         self.seasons.encode(&self.deliveries.spares, &mut text);
         self.settings.encode(&mut text);
         if self.sites.is_none() {
@@ -329,6 +333,12 @@ impl Game {
             tag = fields.next();
             Some(record)
         } else { None };
+        let granted = if tag == Some("PR39") {
+            let sum = as_u32(word(fields.next())?)?;
+            if sum == 0 { return Err(BAD_SAVE); }
+            tag = fields.next();
+            sum
+        } else { 0 };
         let (seasons, spares) = if tag == Some("PR38") {
             let record = crate::season_log::Log::decode(&mut fields)?;
             tag = fields.next();
@@ -699,6 +709,7 @@ impl Game {
             forge,
             quests,
             purchases,
+            granted,
             badges,
             paid,
             deliveries,
@@ -980,6 +991,10 @@ impl Game {
                 let receipt = crate::guild_log::perform(&mut next, act, item, time)?;
                 return Ok((next, receipt));
             }
+            Action::Host(deed) => {
+                let note = crate::host_act::apply(&mut next, deed, time)?;
+                return Ok((next, Receipt::Host(note)));
+            }
             Action::Arena(mark, effect) => {
                 let share = crate::pvp_log::apply(&mut next, mark, effect, time)?;
                 return Ok((next, Receipt::Arena(share)));
@@ -1248,6 +1263,7 @@ pub enum Action {
     Boss(u32, crate::boss_log::Effect),
     /// The item is what the pieces for a project are taken from, or zero.
     Guild(guildhall::Act, u32),
+    Host(crate::host_act::Deed),
     Arena(u32, crate::pvp_log::Effect),
     Raid(u32, crate::raid_log::Effect),
     Season(crate::season_log::Step),
@@ -1318,6 +1334,7 @@ pub enum Receipt {
     Boss(crate::boss_log::Note),
     /// What a character gave its guild: turns, pieces or tokens.
     Guild(guildhall::Act, u32),
+    Host(u32),
     /// What a challenge meant for this character, nothing for other actions.
     Arena(Option<crate::pvp_log::Share>),
     Raided,
