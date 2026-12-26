@@ -69,6 +69,7 @@ impl World {
         let destination = zone(tx, ZoneKey::Id(dest))?.ok_or(Fault::BadRow)?;
         let mut cost = 0;
         let mut tax = Json::Null;
+        let mut dues = onlinesettle::Dues::default();
         let mut live = Vec::new();
         let mut spent = 0;
         let mut kills = 0;
@@ -91,6 +92,7 @@ impl World {
             cost = spend.spent;
             spent = cost;
             tax = onlinetax::info(&spend.tax)?;
+            dues.tax = Some(spend.tax);
             let hits = if town { Vec::new() } else { road(&mut tx.rng, fare)? };
             if !hits.is_empty() {
                 let prepared = onlinefighters::prepare(tx, &self.player, None, hp.max)?;
@@ -150,6 +152,8 @@ impl World {
             "aborted": aborted, "refundedTurns": refunded, "respawnedTo": respawn.clone(), "newDiscoveries": discovered,
             "tax": tax, "stateUpdates": updates };
         if let Some(id) = pending { put(&mut body, "pendingLootSessionId", Json::from(id)); }
+        for _ in 0..kills { dues.kill(); }
+        onlinesettle::settle(tx, &self.player, &dues, &mut live)?;
         let mut done = json(200, &body);
         done.live = live;
         Ok(done)

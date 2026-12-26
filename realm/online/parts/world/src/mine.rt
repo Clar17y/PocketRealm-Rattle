@@ -153,6 +153,8 @@ impl World {
         if let Some((_, data)) = crit { put(&mut body, "gemCrit", data); }
         if !badges.is_empty() { put(&mut body, "activeEvents", Json::List(badges)); }
         if !quests.is_empty() { put(&mut body, "questProgress", Json::List(quests)); }
+        let dues = onlinesettle::Dues { tax: Some(tax), contracts: vec![("gather_actions", actions)], ..Default::default() };
+        onlinesettle::settle(tx, player, &dues, &mut live)?;
         let mut done = json(200, &body);
         done.live = live;
         Ok(done)

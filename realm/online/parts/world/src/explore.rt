@@ -375,6 +375,10 @@ impl World {
         if let Some(paused) = area.paused { put(&mut body, "explorationProgressPaused", paused); }
         if !battle.sessions.is_empty() { put(&mut body, "pendingLootSessionIds", Json::from(battle.sessions)); }
         if !quests.is_empty() { put(&mut body, "questProgress", Json::List(quests)); }
+        let mut dues = onlinesettle::Dues { tax: Some(tax), ..Default::default() };
+        for _ in 0..battle.kills { dues.kill(); }
+        dues.contracts.push(("exploration_turns", used));
+        onlinesettle::settle(tx, player, &dues, &mut done.live)?;
         Ok(Done { live: done.live, ..json(200, &body) })
     }
 

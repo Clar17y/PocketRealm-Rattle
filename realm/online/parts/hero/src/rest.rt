@@ -26,6 +26,7 @@ fn resources(value: Resources) -> Work<Json> {
 impl Hero {
     pub(super) fn pools(&self, tx: &mut Tx<'_>) -> Work<Done> {
         let player = &self.player;
+        let mut dues = onlinesettle::Dues::default();
         let (label, spent, details, mut reply) = match self.action {
             Action::Hp => return match pools::hp(tx, player)? {
                 Some(state) => Ok(json(200, &hp(state)?)), None => Ok(self.missing()),
@@ -58,7 +59,9 @@ impl Hero {
                     (label, result, body)
                 };
                 append(&mut body, "tax", tax);
-                (label, value.tax.pre_tax_amount, details, body)
+                let gross = value.tax.pre_tax_amount;
+                dues.tax = Some(value.tax);
+                (label, gross, details, body)
             }
             _ => return Err(Fault::BadRow),
         };
@@ -67,7 +70,9 @@ impl Hero {
         append(&mut reply, "turns", object! { "currentTurns": bank.turns, "timeToCapMs": bank.wait, "lastRegenAt": iso(bank.last) });
         append(&mut reply, "stateUpdates", updates(tx, player, &[Field::Hp, Field::Resources])?);
         log(tx, player, label, spent, &details)?;
-        Ok(json(200, &reply))
+        let mut done = json(200, &reply);
+        onlinesettle::settle(tx, player, &dues, &mut done.live)?;
+        Ok(done)
     }
 
     fn estimate(&self, tx: &mut Tx<'_>, kind: Kind, requested: f64) -> Work<Done> {

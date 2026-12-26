@@ -193,6 +193,10 @@ impl Battle {
             put(&mut reply, "defeated", outcome == "defeated");
             put(&mut reply, "roomCleared", outcome == "cleared");
         }
+        // encounterSiteProgressService.ts:11. A site pays no experience to the guild.
+        let killed = kills.len() as u32;
+        let dues = onlinesettle::Dues { contracts: vec![("kill_count", killed), ("kill_family", killed)], ..Default::default() };
+        onlinesettle::settle(tx, player, &dues, &mut live)?;
         let mut done = json(200, &reply);
         done.live = live;
         Ok(done)
