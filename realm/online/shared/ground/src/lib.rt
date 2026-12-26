@@ -45,41 +45,110 @@ pub struct Rewards {
     pub granted: onlinebag::Granted,
 }
 
-fn unfinished<T>(_name: &str) -> Work<T> { Err(Fault::BadRow) }
+use rows::{Record, zones::Zone, encounter_sites::EncounterSite};
 
-/// zoneDiscoveryService.ts:26,37,237 Scope names to the season, including NULL.
-pub fn zone(_tx: &mut Tx<'_>, _key: ZoneKey<'_>) -> Work<Option<rows::zones::Zone>> {
-    unfinished("zone")
+mod materials;
+mod rules;
+mod rewards;
+pub use rewards::chest;
+
+/// zoneDiscoveryService.ts:26,37,237. NULL identifies the permanent realm.
+pub fn zone(tx: &mut Tx<'_>, key: ZoneKey<'_>) -> Work<Option<Zone>> {
+    let select = rows::zones::TABLE.select();
+    let found = match key {
+        ZoneKey::Id(id) => tx.ask(&(select + " WHERE id=$1::text"), &[&id])?,
+        ZoneKey::Name { name, season } => tx.ask(
+            &(select + " WHERE name=$1::text AND season_id IS NOT DISTINCT FROM $2::text LIMIT 1"), &[&name, &season])?,
+    };
+    found.get(0).map(Zone::read).transpose()
 }
 
 /// zoneExplorationService.ts:3,8
-pub fn exploration(_tx: &mut Tx<'_>, _player: &str, _zone: &str) -> Work<Exploration> {
-    unfinished("exploration")
+pub fn exploration(tx: &mut Tx<'_>, player: &str, zone: &str) -> Work<Exploration> {
+    let found = tx.ask("SELECT
+        (SELECT turns_explored FROM player_zone_explorations WHERE player_id=$1::text AND zone_id=$2::text),
+        (SELECT turns_to_explore FROM zones WHERE id=$2::text)", &[&player, &zone])?;
+    let row = found.get(0).ok_or(Fault::BadRow)?;
+    let turns_explored = rowbase::int(row, 0)?.unwrap_or(0);
+    let turns_to_explore = rowbase::int(row, 1)?;
+    let percent = percent(turns_explored, turns_to_explore);
+    Ok(Exploration { turns_explored, percent, turns_to_explore })
 }
 
-/// combat/helpers.ts:39 Skip invalid entries. Sort by slot.
-pub fn parse_mobs(_raw: &Json) -> Work<Vec<Mob>> {
-    unfinished("parse_mobs")
+pub fn percent(turns_explored: i32, turns_to_explore: Option<i32>) -> f64 {
+    match turns_to_explore {
+        Some(n) if n > 0 => (f64::from(turns_explored) / f64::from(n) * 100.0).min(100.0),
+        _ => 100.0,
+    }
+}
+
+fn parse_mob(item: &Json) -> Option<Mob> {
+    let text = |key: &str| match item.get(key) { Some(Json::Text(s)) => Some(s.as_str()), _ => None };
+    let number = |key: &str| match item.get(key) { Some(Json::Number(n)) => Some(n.floor() as i32), _ => None };
+    let template_id = text("mobTemplateId")?.to_string();
+    if template_id.is_empty() { return None; }
+    let role = match text("role")? {
+        "trash" => "trash", "elite" => "elite", "boss" | "mini_boss" => "mini_boss", _ => return None,
+    };
+    let status = match text("status")? {
+        "alive" => Status::Alive, "defeated" => Status::Defeated, "decayed" => Status::Decayed, _ => return None,
+    };
+    Some(Mob { slot: number("slot")?, template_id, role: role.to_string(), prefix: text("prefix").map(String::from),
+        status, room: number("room").unwrap_or(1) })
+}
+
+/// combat/helpers.ts:39. Keep the original order within a slot.
+pub fn parse_mobs(raw: &Json) -> Work<Vec<Mob>> {
+    let Some(Json::List(items)) = raw.get("mobs") else { return Ok(Vec::new()) };
+    let mut mobs: Vec<Mob> = items.iter().filter_map(parse_mob).collect();
+    mobs.sort_by_key(|m| m.slot);
+    Ok(mobs)
+}
+
+pub fn serialize(mobs: &[Mob]) -> Json {
+    let items: Vec<Json> = mobs.iter().map(|m| {
+        let status = match m.status { Status::Alive => "alive", Status::Defeated => "defeated", Status::Decayed => "decayed" };
+        json::object! { "slot": f64::from(m.slot), "mobTemplateId": m.template_id.as_str(), "role": m.role.as_str(),
+            "prefix": m.prefix.as_deref(), "status": status, "room": f64::from(m.room) }
+    }).collect();
+    json::object! { "mobs": items }
 }
 
 /// combat/helpers.ts:73
-pub fn count(_mobs: &[Mob]) -> Work<Counts> {
-    unfinished("count")
+pub fn count(mobs: &[Mob]) -> Work<Counts> {
+    let tally = |status| mobs.iter().filter(|m| m.status == status).count();
+    Ok(Counts { total: mobs.len(), alive: tally(Status::Alive), defeated: tally(Status::Defeated), decayed: tally(Status::Decayed) })
 }
 
-/// combat/helpers.ts:144 Return whether any living slot changed.
-pub fn decay(_mobs: &mut [Mob], _discovered_at: i64, _now: u64) -> Work<bool> {
-    unfinished("decay")
+/// combat/helpers.ts:144. Only previously decayed slots count against the target.
+pub fn decay(mobs: &mut [Mob], discovered_at: i64, now: u64) -> Work<bool> {
+    let age = if discovered_at < 0 { now.saturating_add(discovered_at.unsigned_abs()) } else { now.saturating_sub(discovered_at as u64) };
+    let loss = rules::target(age).saturating_sub(count(mobs)?.decayed as u64);
+    let mut changed = false;
+    for m in mobs.iter_mut().filter(|m| m.status == Status::Alive).take(usize::try_from(loss).unwrap_or(usize::MAX)) {
+        m.status = Status::Decayed;
+        changed = true;
+    }
+    Ok(changed)
 }
 
-/// combat/helpers.ts:167 Delete empty or exhausted sites.
-pub fn persist_decay(_tx: &mut Tx<'_>, _site: &rows::encounter_sites::EncounterSite) -> Work<Option<Site>> {
-    unfinished("persist_decay")
-}
-
-/// chestService.ts:387 Roll materials, recipe and, only without unlock, advanced item.
-pub fn chest(_tx: &mut Tx<'_>, _player: &str, _chest: &Chest) -> Work<Rewards> {
-    unfinished("chest")
+/// combat/helpers.ts:167
+pub fn persist_decay(tx: &mut Tx<'_>, site: &EncounterSite) -> Work<Option<Site>> {
+    let raw = json::read(site.mobs.as_bytes()).ok_or(Fault::BadRow)?;
+    let mut mobs = parse_mobs(&raw)?;
+    let changed = decay(&mut mobs, site.discovered_at, tx.now)?;
+    let counts = count(&mobs)?;
+    if counts.alive == 0 {
+        tx.ask("DELETE FROM encounter_sites WHERE id=$1::text AND player_id=$2::text", &[&site.id, &site.player_id])?;
+        return Ok(None);
+    }
+    if changed {
+        let body = onlineparts::encode(&serialize(&mobs));
+        tx.ask("UPDATE encounter_sites SET mobs=$3::jsonb WHERE id=$1::text AND player_id=$2::text",
+            &[&site.id, &site.player_id, &body])?;
+    }
+    let next = mobs.iter().filter(|m| m.status == Status::Alive).min_by_key(|m| (rules::priority(&m.role), m.slot)).cloned();
+    Ok(Some(Site { mobs, counts, next }))
 }
 
 #[cfg(test)]
@@ -87,7 +156,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn unfinished_calls_abort_the_transaction() {
-        assert!(matches!(unfinished::<()>("test"), Err(Fault::BadRow)));
+    fn bad_slots_are_skipped_and_decay_is_idempotent() {
+        let data = br#"{"mobs":[null,{"slot":3.4,"mobTemplateId":"x","role":"boss","status":"alive"},
+            {"slot":0,"mobTemplateId":"z","role":"trash","status":"defeated"},
+            {"slot":2,"mobTemplateId":"y","role":"trash","status":"alive","room":2.9},
+            {"slot":1,"mobTemplateId":"","role":"elite","status":"alive"}]}"#;
+        let mut mobs = parse_mobs(&json::read(data).unwrap()).unwrap();
+        assert_eq!(mobs.len(), 3);
+        assert_eq!(mobs[2].role, "mini_boss");
+        assert_eq!((mobs[1].room, mobs[2].room), (2, 1));
+        assert!(!decay(&mut mobs, 12, 0).unwrap());
+        assert!(!decay(&mut mobs, 12, 14_400_011).unwrap());
+        assert!(decay(&mut mobs, 12, 14_400_012).unwrap());
+        let mut saved = parse_mobs(&serialize(&mobs)).unwrap();
+        assert!(saved[1].status == Status::Decayed);
+        assert!(!decay(&mut saved, 12, 14_400_012).unwrap());
+        let c = count(&saved).unwrap();
+        assert_eq!((c.alive, c.defeated, c.decayed), (1, 1, 1));
+        assert!(decay(&mut saved, i64::MIN, u64::MAX).unwrap());
     }
 }
