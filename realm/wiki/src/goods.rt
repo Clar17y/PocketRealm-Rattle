@@ -44,7 +44,7 @@ pub fn rarity_page() -> String {
     let (chance, damage) = (bonus_range(10, 0), bonus_range(11, 0));
     fill("= Five rarities
 | Rarity | Bonus values{}
-The rarity itself changes nothing but the number of bonus values, the [price](items/durability), the [repairs](items/durability) and the size of a [backpack](items/inventory).
+The rarity itself changes nothing but the number of bonus values, the [price](items/durability), the [repairs](items/durability), the size of a [backpack](items/inventory) and the chances and costs in the [forge](items/forge).
 = What a bonus can raise
 Each bonus value picks one entry of the list of its slot. The same entry can come more than once and adds up.
 | Item | Possible bonus values{}
@@ -57,6 +57,7 @@ Most bonuses add {} to {} of the item's own value, and at least {}. Two kinds ha
 - [Crafting](crafting/crits) can make an item up to {}.
 - The [forge](items/forge) raises an item one step at a time, up to {}.
 - A [hidden cache](items/drops) can hold an item of any rarity. It comes without bonus values. A reroll in the forge adds them.
+- For the last achievement of each family of opponents you can claim a legendary item. It has no bonus values either.
 = Which Luck counts
 Points in the attribute Luck and Luck on equipment do not help in the same places:
 | For | Attribute | Equipment

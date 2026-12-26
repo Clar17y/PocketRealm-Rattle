@@ -184,7 +184,7 @@ pub fn stamina_page() -> String {
 > each round of a fight = {}
 > each second = {}
 > each turn of rest = {}
-In a fight it comes back between two rounds. In encounter sites, expeditions and against a world boss it also comes back after the last one. Against a [world boss](bosses/encounters) your Evasion takes the place of the 1.
+In a fight it comes back between two rounds. In encounter sites, expeditions and against a world boss it also comes back after the last one. Against a [world boss](bosses/encounters) your Evasion takes the place of the 1. On an [expedition](bosses/expeditions) it does so for the maximum only.
 {}
 {}
 No equipment adds stamina.",
