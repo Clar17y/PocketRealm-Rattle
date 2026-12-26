@@ -13,11 +13,12 @@ pub const PATH: &str = "/bestiary";
 const BOSSES: &str = "/bestiary/bosses";
 const PREFIXES: &str = "/bestiary/prefixes";
 
-/// Each creature has one address, so another spelling of its number is unknown.
+/// Route unknown numbers here too. Otherwise solo games serve an asset error
+/// for a missing creature and a different page for one that is still hidden.
 fn creature(path: &str) -> Option<u32> {
     let text = path.strip_prefix("/bestiary/")?;
-    let id = text.parse().ok()?;
-    (id < roster::MOB_COUNT && id.to_string() == text).then_some(id)
+    let id = text.parse::<u32>().ok()?;
+    (id.to_string() == text).then_some(id)
 }
 
 pub fn path(path: &str) -> bool {
@@ -131,7 +132,10 @@ fn variants(out: &mut String, all: &[Known; 107]) {
 /// `survived` holds the latest round survived against each world boss. An
 /// unbeaten creature is as unknown as an address that does not exist.
 pub fn render(g: &Game, path: &str, survived: [u32; 2]) -> Outcome<String> {
-    let mob = creature(path).and_then(roster::mob);
+    let mob = match creature(path) {
+        Some(id) => Some(roster::mob(id).ok_or("NOT_FOUND")?),
+        None => None,
+    };
     let title = mob.as_ref().map_or("Bestiary", |m| m.name);
     let mut out = page::start(&escape_html(title), "/hunt");
     page::player_bar(&mut out, g, path);
@@ -311,7 +315,12 @@ mod tests {
     #[test]
     fn only_one_spelling_opens_a_page() {
         for good in ["/bestiary", "/bestiary/bosses", "/bestiary/prefixes", "/bestiary/0", "/bestiary/106"] { assert!(path(good), "{good}"); }
-        for bad in ["/bestiary/", "/bestiary/107", "/bestiary/014", "/bestiary/+14", "/bestiary/-1", "/bestiary/14/", "/bestiary/4294967310",
+        let g = Game::create(NOW, "Hazel").unwrap();
+        for missing in ["/bestiary/0", "/bestiary/107", "/bestiary/4294967295"] {
+            assert!(crate::Server::game_path(missing));
+            assert_eq!(render(&g, missing, [0; 2]), Err("NOT_FOUND"));
+        }
+        for bad in ["/bestiary/", "/bestiary/014", "/bestiary/+14", "/bestiary/-1", "/bestiary/14/", "/bestiary/4294967310",
             "/bestiary/14?x", "/bestiary/Alpha", "/bestiary/bosses/1", "/bestiary1"] { assert!(!path(bad), "{bad}"); }
     }
 
