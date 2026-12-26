@@ -3,54 +3,6 @@
 use super::*;
 use onlineworks::Live;
 
-#[derive(Default)]
-pub(super) struct Dues {
-    pub tax: Option<onlinetax::Tax>,
-    pub xp: u32,
-    pub contracts: Vec<(&'static str, u32)>,
-    response: Option<(Json, Vec<Json>)>,
-}
-
-impl Dues {
-    pub fn victories(&mut self, kills: u32) {
-        if kills == 0 { return; }
-        self.xp = kills;
-        self.contracts.extend([("kill_count", kills), ("kill_family", kills)]);
-    }
-
-    // The current track service writes both quests and contracts. Wait for the guild lock
-    // before reading a shared counter, then append quest progress in encounter order.
-    pub fn pending(&mut self, body: Json, quests: Vec<Json>, live: Vec<Live>) -> Done {
-        self.response = Some((body, quests));
-        Done { status: 200, live, ..Done::default() }
-    }
-
-    // Check the membership and rate again under the late guild lock before accepting the debit.
-    pub fn finish(self, tx: &mut Tx<'_>, player: &str, done: &mut Done) -> Work<()> {
-        if let Some(quote) = self.tax {
-            let charged = onlinetax::apply(tx, player, quote.pre_tax_amount)?;
-            if charged.rate.guild_id != quote.rate.guild_id || charged.rate.percent != quote.rate.percent {
-                return Err(Fault::Replan);
-            }
-        }
-        if let Some((mut body, mut quests)) = self.response {
-            for (kind, count) in self.contracts {
-                // Victory still tracks kill contracts and credits XP in the shared service.
-                if matches!(kind, "kill_count" | "kill_family") { continue; }
-                quests.extend(onlineprogress::track(tx, player, kind, count, &Default::default())?);
-            }
-            if !quests.is_empty() { put(&mut body, "questProgress", Json::List(quests)); }
-            done.body = onlineparts::encode(&body);
-        }
-        Ok(())
-    }
-}
-
-pub(super) fn assess(rate: onlinetax::Rate, gross: u32) -> onlinetax::Tax {
-    let tax_amount = guildworks::tax(gross, rate.percent);
-    onlinetax::Tax { rate, pre_tax_amount: gross, tax_amount, post_tax_amount: gross.saturating_sub(tax_amount) }
-}
-
 impl World {
     pub(super) fn available(&self, tx: &mut Tx<'_>, run: impl FnOnce(&mut Tx<'_>) -> Work<Done>) -> Work<Done> {
         let activity = onlineevents::check_activity(tx, &self.player)?;

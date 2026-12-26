@@ -105,13 +105,14 @@ impl World {
         let actual = onlinetax::inflated_cost(u32::try_from(plan.spent).map_err(|_| Fault::BadRow)?, rate.percent)?;
         if !stackable { return Ok(self.error(400, "NOT_STACKABLE", "Template is not stackable")); }
         let spend = match self.spend(tx, actual)? { Ok(s) => s, Err(done) => return Ok(done) };
-        let tax = action::assess(rate, actual);
+        let tax = onlinetax::assess(rate, actual);
         node.save(tx, player, plan.remaining as i32, target)?;
         let quantity = i32::try_from(plan.quantity).map_err(|_| Fault::BadRow)?;
         let stack = onlinebag::add_stackable(tx, player, &resource, quantity, false)?.map_err(|_| Fault::BadRow)?;
         if buff > 0.0 { onlinegrowth::consume_buff(tx, player, "gathering_yield")?; }
         let amount = actions.saturating_mul(5u32.saturating_add((node.level.max(0) as u32) / 4));
         let grant = onlinegrowth::grant_skill_xp(tx, player, &node.skill, amount, Some(guild.xp_boost))?;
+        let quests = onlineprogress::track(tx, player, "gather_actions", actions, &Default::default())?;
         let mut ids = Granted::default();
         if existing { ids.updated_item_ids.push(stack.item_id.clone()); } else { ids.new_item_ids.push(stack.item_id.clone()); }
         let crit = gems(tx, player, &node, level, premium, actions, &mut ids)?;
@@ -151,8 +152,9 @@ impl World {
             "yieldBreakdown": breakdown, "tax": onlinetax::info(&tax)?, "stateUpdates": updates };
         if let Some((_, data)) = crit { put(&mut body, "gemCrit", data); }
         if !badges.is_empty() { put(&mut body, "activeEvents", Json::List(badges)); }
+        if !quests.is_empty() { put(&mut body, "questProgress", Json::List(quests)); }
         dues.tax = Some(tax);
         dues.contracts.push(("gather_actions", actions));
-        Ok(dues.pending(body, Vec::new(), live))
+        Ok(Done { live, ..json(200, &body) })
     }
 }

@@ -1,0 +1,378 @@
+#![never_panics]
+
+//! Pure text cleaning, channel parsing, title display, chat activity formatting,
+//! and NPC reaction rules shared across the online server.
+
+#[cfg(test)]
+mod tests;
+
+pub const MAX_MESSAGE_LENGTH: usize = 200;
+pub const HISTORY_LIMIT: i64 = 50;
+pub const WORLD_RATE_LIMIT_MS: u64 = 2_000;
+pub const ZONE_RATE_LIMIT_MS: u64 = 1_000;
+pub const ACTIVITY_COOLDOWN_MS: u64 = 60_000;
+pub const NPC_REACTION_LOOKBACK_MS: u64 = 48 * 3_600_000;
+pub const NPC_REACTION_PAGE_SIZE: i64 = 25;
+pub const NPC_REACTION_MAX_PAGES: usize = 8;
+pub const SYSTEM_PLAYER_ID: &str = "00000000-0000-0000-0000-000000000000";
+pub const SYSTEM_USERNAME: &str = "System";
+pub const MIN_LOOT_RARITY: &str = "rare";
+pub const MIN_CRAFT_RARITY: &str = "rare";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TitleDisplay {
+    pub title: &'static str,
+    pub title_tier: Option<u32>,
+    pub title_style: Option<&'static str>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Relevance {
+    pub relevant: bool,
+    pub prefer_own: bool,
+}
+
+/// JavaScript `String.prototype.trim`: strips Unicode whitespace plus U+FEFF, keeping U+0085.
+pub fn trimmed(text: &str) -> &str {
+    text.trim_matches(|letter: char| match letter {
+        '\u{85}' => false,
+        '\u{feff}' => true,
+        _ => letter.is_whitespace(),
+    })
+}
+
+/// Strip C0 controls (except tab, LF, CR), DEL and C1 controls.
+pub fn sanitize_user_text(input: &str) -> String {
+    let mut out = String::new();
+    for ch in input.chars() {
+        let code = ch as u32;
+        let bad = (code <= 0x1F && code != 0x09 && code != 0x0A && code != 0x0D)
+            || code == 0x7F
+            || (code >= 0x80 && code <= 0x9F);
+        if !bad {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+pub fn utf16_len(input: &str) -> usize {
+    let mut total = 0usize;
+    for ch in input.chars() {
+        total = total.saturating_add(ch.len_utf16());
+    }
+    total
+}
+
+/// Truncate to at most `max_units` UTF-16 code units without splitting a scalar value.
+pub fn truncate_utf16(input: &str, max_units: usize) -> String {
+    let mut out = String::new();
+    let mut used = 0usize;
+    for ch in input.chars() {
+        let step = ch.len_utf16();
+        let next = used.saturating_add(step);
+        if next > max_units {
+            break;
+        }
+        out.push(ch);
+        used = next;
+    }
+    out
+}
+
+/// Escape `\` , `%` and `_` for `ILIKE $1 ESCAPE '\'` substring matching.
+pub fn escape_like(input: &str) -> String {
+    let mut out = String::new();
+    out.push('%');
+    for ch in input.chars() {
+        if ch == '\\' || ch == '%' || ch == '_' {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out.push('%');
+    out
+}
+
+#[total]
+pub fn is_valid_channel_type(kind: &str) -> bool {
+    matches!(kind, "world" | "zone" | "guild" | "casino")
+}
+
+pub fn parse_scoped_channel<'a>(kind: &str, channel_id: &'a str) -> Option<&'a str> {
+    let rest = match kind {
+        "zone" => channel_id.strip_prefix("zone:")?,
+        "guild" => channel_id.strip_prefix("guild:")?,
+        _ => return None,
+    };
+    if rest.is_empty() { None } else { Some(rest) }
+}
+
+pub fn infer_channel_type(channel_id: &str) -> Option<&'static str> {
+    if channel_id.starts_with("zone:") {
+        Some("zone")
+    } else if channel_id.starts_with("guild:") {
+        Some("guild")
+    } else if channel_id == "world" {
+        Some("world")
+    } else if channel_id == "casino" {
+        Some("casino")
+    } else {
+        None
+    }
+}
+
+#[total]
+pub fn chat_rate_limit_ms(channel_type: &str) -> u64
+    ensures positive { 1000 ≤ result }
+    ensures bounded { result ≤ 2000 }
+{
+    if channel_type == "world" { WORLD_RATE_LIMIT_MS } else { ZONE_RATE_LIMIT_MS }
+}
+
+#[total]
+pub fn rate_limit_cutoff(now_ms: u64, window_ms: u64) -> u64
+    ensures monotone { result ≤ now_ms }
+{
+    now_ms.saturating_sub(window_ms)
+}
+
+pub fn resolve_title_display(active_title_id: &str) -> Option<TitleDisplay> {
+    if active_title_id.is_empty() {
+        return None;
+    }
+    for index in 0..badges::COUNT {
+        let Some(def) = badges::definition(index) else { continue; };
+        if def.id == active_title_id {
+            if def.honor.is_empty() {
+                return None;
+            }
+            return Some(TitleDisplay {
+                title: def.honor,
+                title_tier: if def.tier > 0 { Some(def.tier) } else { None },
+                title_style: if def.style.is_empty() { None } else { Some(def.style) },
+            });
+        }
+    }
+    None
+}
+
+#[total]
+pub fn rarity_rank(rarity: &str) -> Option<u32> {
+    match rarity {
+        "common" => Some(0),
+        "uncommon" => Some(1),
+        "rare" => Some(2),
+        "epic" => Some(3),
+        "legendary" => Some(4),
+        _ => None,
+    }
+}
+
+#[total]
+pub fn is_rarity_at_least(rarity: Option<&str>, min_rarity: &str) -> bool {
+    let Some(r) = rarity.and_then(rarity_rank) else { return false; };
+    let Some(m) = rarity_rank(min_rarity) else { return false; };
+    r >= m
+}
+
+#[total]
+pub fn is_activity_event_type(value: &str) -> bool {
+    matches!(
+        value,
+        "rare_loot" | "craft_crit" | "zone_discovery" | "achievement" | "boss_defeat" | "server_milestone"
+    )
+}
+
+#[total]
+pub fn is_activity_scope(value: &str) -> bool {
+    matches!(value, "zone" | "global")
+}
+
+pub fn capitalise(value: &str) -> String {
+    let mut chars = value.chars();
+    let Some(first) = chars.next() else { return String::new(); };
+    let mut out = String::new();
+    for ch in first.to_uppercase() {
+        out.push(ch);
+    }
+    out.push_str(chars.as_str());
+    out
+}
+
+fn join(parts: &[&str]) -> String {
+    let mut out = String::new();
+    for part in parts {
+        out.push_str(part);
+    }
+    out
+}
+
+fn format_subject_phrase(subject_name: Option<&str>, subject_rarity: Option<&str>) -> String {
+    let subject = subject_name.unwrap_or("something noteworthy");
+    match subject_rarity {
+        Some(rarity) if !rarity.is_empty() => {
+            let cap = capitalise(rarity);
+            join(&[cap.as_str(), " ", subject])
+        }
+        _ => join(&[subject]),
+    }
+}
+
+fn with_indefinite_article(noun_phrase: &str) -> String {
+    let vowel = noun_phrase
+        .as_bytes()
+        .first()
+        .is_some_and(|b| matches!(b.to_ascii_lowercase(), b'a' | b'e' | b'i' | b'o' | b'u'));
+    if vowel {
+        join(&["an ", noun_phrase])
+    } else {
+        join(&["a ", noun_phrase])
+    }
+}
+
+pub fn format_activity_message(
+    event_type: &str,
+    actor_username: Option<&str>,
+    subject_name: Option<&str>,
+    subject_rarity: Option<&str>,
+    zone_name: Option<&str>,
+) -> String {
+    let actor = actor_username.unwrap_or("Someone");
+    let subject = subject_name.unwrap_or("something noteworthy");
+    let subject_phrase = format_subject_phrase(subject_name, subject_rarity);
+    match event_type {
+        "rare_loot" => {
+            let phrase = with_indefinite_article(&subject_phrase);
+            join(&[actor, " found ", phrase.as_str(), "."])
+        }
+        "craft_crit" => {
+            let phrase = with_indefinite_article(&subject_phrase);
+            join(&[actor, " crafted ", phrase.as_str(), "."])
+        }
+        "zone_discovery" => join(&[actor, " discovered a passage to the ", subject, "."]),
+        "achievement" => join(&[actor, " earned the achievement ", subject, "."]),
+        "boss_defeat" => {
+            let boss_subject = match zone_name {
+                Some(zone) if !zone.is_empty() => join(&[subject, " in ", zone]),
+                _ => join(&[subject]),
+            };
+            if actor_username.is_some_and(|s| !s.is_empty()) {
+                join(&[boss_subject.as_str(), " has been defeated. ", actor, " dealt the final blow."])
+            } else {
+                join(&[boss_subject.as_str(), " has been defeated."])
+            }
+        }
+        "server_milestone" => join(&[subject]),
+        _ => String::new(),
+    }
+}
+
+fn is_metal_craft_npc(npc_key: &str) -> bool {
+    npc_key.starts_with("kessa-")
+        || matches!(
+            npc_key,
+            "millbrook-blacksmith"
+                | "thornwall-blacksmith"
+                | "thornwall-weaponsmithing"
+                | "thornwall-armorsmithing"
+                | "thornwall-refining"
+        )
+}
+
+fn is_metal_craft_skill(skill: Option<&str>) -> bool {
+    matches!(skill, Some("weaponsmithing" | "armorsmithing" | "refining"))
+}
+
+fn is_artisan_craft_skill(skill: Option<&str>) -> bool {
+    matches!(skill, Some("leatherworking" | "tailoring" | "weaving" | "tanning"))
+}
+
+pub fn npc_relevance(npc_key: &str, event_type: &str, skill_type: Option<&str>) -> Relevance {
+    if event_type == "craft_crit" {
+        if is_metal_craft_npc(npc_key) {
+            return Relevance { relevant: is_metal_craft_skill(skill_type), prefer_own: true };
+        }
+        if npc_key.contains("artisan") {
+            return Relevance { relevant: is_artisan_craft_skill(skill_type), prefer_own: true };
+        }
+        if npc_key.contains("jeweller") {
+            return Relevance { relevant: skill_type == Some("jewelcrafting"), prefer_own: true };
+        }
+        if npc_key.contains("herbalist") {
+            return Relevance { relevant: skill_type == Some("alchemy"), prefer_own: true };
+        }
+    }
+
+    if event_type == "rare_loot" && npc_key == "millbrook-general-store" {
+        return Relevance { relevant: true, prefer_own: true };
+    }
+
+    if matches!(event_type, "boss_defeat" | "zone_discovery") && npc_key == "town-guard" {
+        return Relevance { relevant: true, prefer_own: false };
+    }
+
+    if matches!(event_type, "achievement" | "server_milestone") && npc_key == "millbrook-quest-board" {
+        return Relevance { relevant: true, prefer_own: false };
+    }
+
+    Relevance { relevant: false, prefer_own: false }
+}
+
+pub fn npc_reaction_line(
+    npc_key: &str,
+    event_type: &str,
+    actor_username: Option<&str>,
+    subject_name: Option<&str>,
+    subject_rarity: Option<&str>,
+    message: &str,
+) -> Option<String> {
+    let subject = format_subject_phrase(Some(subject_name.unwrap_or("work")), subject_rarity);
+    if event_type == "craft_crit" && is_metal_craft_npc(npc_key) {
+        return Some(join(&[
+            subject.as_str(),
+            ", was it? Good. Means somebody was listening at the anvil.",
+        ]));
+    }
+    if event_type == "craft_crit" && npc_key.contains("artisan") {
+        return Some(join(&[
+            subject.as_str(),
+            ". Clean work gets noticed faster than loud work.",
+        ]));
+    }
+    if event_type == "craft_crit" && npc_key.contains("jeweller") {
+        return Some(join(&[
+            subject.as_str(),
+            ". Good stones deserve careful hands, and careful hands deserve witnesses.",
+        ]));
+    }
+    if event_type == "craft_crit" && npc_key.contains("herbalist") {
+        return Some(join(&[
+            subject.as_str(),
+            ". Label it cleanly and keep the stopper tight. Good remedies deserve both.",
+        ]));
+    }
+    if event_type == "rare_loot" && npc_key == "millbrook-general-store" {
+        return Some(join(&[
+            subject.as_str(),
+            " from the wilds? Put it somewhere dry before it becomes my problem.",
+        ]));
+    }
+    if event_type == "boss_defeat" && npc_key == "town-guard" {
+        let boss = subject_name.unwrap_or("That boss");
+        return Some(join(&[boss, " falling will make tonight's watch easier. For once."]));
+    }
+    if event_type == "zone_discovery" && npc_key == "town-guard" {
+        let place = subject_name.unwrap_or("the wilds");
+        return Some(join(&["A new path to ", place, " means new patrol routes. Naturally."]));
+    }
+    if event_type == "achievement" && npc_key == "millbrook-quest-board" {
+        let actor = actor_username.unwrap_or("Someone");
+        let mark = subject_name.unwrap_or("a new mark");
+        return Some(join(&[actor, " earned ", mark, "? Good. I will update the ledger."]));
+    }
+    if event_type == "server_milestone" && npc_key == "millbrook-quest-board" {
+        return Some(join(&[subject_name.unwrap_or(message)]));
+    }
+    None
+}

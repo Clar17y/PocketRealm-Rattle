@@ -36,9 +36,8 @@ fighter service's per-victory sessions and returns the last ID, while the origin
 The shared scheduler expires stale events and spawns new ones. Its due boss hook still needs a shared
 resolver and a locked roster. A recent system spawn proves that the scheduler ran. Without a shared clock
 for unsuccessful attempts, a tick that spawned nothing can still repeat its draw on the next request.
-World collects tax, kill XP and contract counts for final settlement. Until the shared settlement service
-is available, tax takes the guild lock at the end of the action. Gathering and exploration count their
-contracts under that lock. Victory still credits its own XP and kill contracts internally. The live transaction is atomic across logging and grants, including
+World collects tax, the point for each victory and contract counts. `onlinesettle` writes them as the last
+step of the action. The live transaction is atomic across logging and grants, including
 failures for which the original has separate transactions. The board serializes concurrent spends instead of a 409.
 
 ## Recorded differences

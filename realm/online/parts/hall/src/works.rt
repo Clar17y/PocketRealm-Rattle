@@ -406,6 +406,7 @@ fn check_and_complete_project(
     project: &guild_projects::GuildProject,
     def: &crate::defs::ProjectDef,
     guild_id: &str,
+    player: &str,
     live: &mut Vec<Live>,
 ) -> Work<()> {
     if project.turns_contributed < def.member_turn_goal {
@@ -426,7 +427,9 @@ fn check_and_complete_project(
     )?;
     if upd.rows_affected() != Some(1) { return Err(Fault::BadRow); }
 
-    onlinetax::add_xp(tx, guild_id, def.guild_xp_reward, live)?;
+    // This action has held the guild since its start, so its log may still follow the settlement.
+    let dues = onlinesettle::Dues { xp: def.guild_xp_reward, ..Default::default() };
+    onlinesettle::settle(tx, player, &dues, live)?;
     onlinetax::add_log(
         tx,
         guild_id,
@@ -547,7 +550,7 @@ pub fn contribute_turns(
 
     let mut live = Vec::new();
     let mid = load_project(tx, project_id)?.ok_or(Fault::BadRow)?;
-    check_and_complete_project(tx, &mid, def, guild_id, &mut live)?;
+    check_and_complete_project(tx, &mid, def, guild_id, player, &mut live)?;
     let final_project = load_project(tx, project_id)?.ok_or(Fault::BadRow)?;
     let mut body = project_json(&final_project, Some(def))?;
 
@@ -677,7 +680,7 @@ pub fn contribute_materials(
 
     let mut live = Vec::new();
     let mid = load_project(tx, project_id)?.ok_or(Fault::BadRow)?;
-    check_and_complete_project(tx, &mid, def, guild_id, &mut live)?;
+    check_and_complete_project(tx, &mid, def, guild_id, player, &mut live)?;
     let final_project = load_project(tx, project_id)?.ok_or(Fault::BadRow)?;
 
     let updated_items = onlinebag::items(tx, &consumed.partially_consumed_ids, None)?;

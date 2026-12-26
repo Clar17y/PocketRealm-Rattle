@@ -90,7 +90,7 @@ impl World {
             cost = onlinetax::inflated_cost(fare, rate.percent)?;
             if cost > 0 {
                 if let Err(done) = self.spend(tx, cost)? { return Ok(done); }
-                let quote = action::assess(rate, cost);
+                let quote = onlinetax::assess(rate, cost);
                 tax = onlinetax::info(&quote)?;
                 dues.tax = Some(quote);
             } else if onlineturns::state(tx, &self.player)?.is_none() {
@@ -157,7 +157,7 @@ impl World {
             "tax": tax, "stateUpdates": updates };
         if let Some(id) = pending { put(&mut body, "pendingLootSessionId", Json::from(id)); }
         let mut done = json(200, &body);
-        dues.victories(kills);
+        for _ in 0..kills { dues.kill(); }
         done.live = live;
         Ok(done)
     }
