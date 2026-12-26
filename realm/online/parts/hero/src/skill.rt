@@ -1,0 +1,170 @@
+#![dialect(Rust)]
+
+use super::*;
+use rows::player_skills;
+
+pub(super) fn skills(tx: &mut Tx<'_>, player: &str, full: bool) -> Work<Json> {
+    let query = format!("{} WHERE player_id=$1::text", player_skills::TABLE.select());
+    let mut skills = Vec::new();
+    for row in &tx.ask(&query, &[&player])? {
+        let s = player_skills::PlayerSkill::read(row)?;
+        let stale = progression::compute_reset(0, growth::age(tx.now, s.last_xp_reset_at)) != 0;
+        let mut value = object! { "id": s.id, "skillType": s.skill_type, "level": s.level as f64,
+            "xp": s.xp as f64, "dailyXpGained": if stale { 0.0 } else { s.daily_xp_gained as f64 } };
+        if full { append(&mut value, "lastXpResetAt", date(s.last_xp_reset_at)?.into()); }
+        skills.push(value);
+    }
+    Ok(Json::List(skills))
+}
+
+// The local talent catalogue keeps the description. The website also reads these fields
+// from packages/shared/src/constants/talentTreeDefinitions.ts.
+fn passive(id: &str, description: &str) -> Work<Json> {
+    let (stat, value, percent) = match id {
+        "melee_iron_skin" => ("defence", 5.0, true),
+        "melee_endurance_training" => ("maxStamina", 10.0, true),
+        "melee_stamina_surge" => ("staminaRegen", 15.0, true),
+        "melee_weapon_mastery" => ("weaponDamage", 10.0, true),
+        "melee_unbreakable" => ("maxHp", 20.0, true),
+        "melee_iron_will" => ("debuffDuration", -1.0, false),
+        "melee_champions_resolve" => ("staminaRegenAndPool", 25.0, true),
+        "ranged_quick_draw" => ("critChance", 5.0, true),
+        "ranged_keen_eye" => ("accuracy", 10.0, true),
+        "ranged_steady_hands" => ("critDamage", 15.0, true),
+        "ranged_evasive_maneuver" => ("dodge", 10.0, true),
+        "ranged_quick_reflexes" => ("counterCost", -10.0, false),
+        "ranged_fleet_foot" => ("evasion", 15.0, true),
+        "ranged_windwalker" => ("dodgeAndEvasion", 25.0, true),
+        "magic_arcane_focus" => ("maxMana", 10.0, true),
+        "magic_mana_flow" => ("manaRegen", 15.0, true),
+        "magic_spell_penetration" => ("magicPenetration", 15.0, true),
+        "magic_mind_shield" => ("wardCost", -10.0, false),
+        "magic_archmage" => ("manaRegenAndPool", 25.0, true),
+        "survival_improved_defend" => ("defendReduction", 0.10, false),
+        "survival_first_aid" => ("potionEffectiveness", 10.0, true),
+        "survival_toughness" => ("maxHp", 5.0, true),
+        "survival_quick_recovery" => ("potionSickness", -1.0, false),
+        "survival_resourceful" => ("allRegen", 10.0, true),
+        "survival_brace" => ("physicalDamageReduction", 10.0, true),
+        "survival_second_wind" => ("lowHpRegen", 3.0, true),
+        "survival_last_stand" => ("lastStand", 1.0, false),
+        "survival_thick_skin" => ("magicDamageReduction", 10.0, true),
+        "survival_undying" => ("undying", 1.0, false),
+        "survival_bulwark" => ("bulwark", 1.0, false),
+        _ => return Err(Fault::BadRow),
+    };
+    let mut bonus = object! { "stat": stat, "value": value, "description": description };
+    if percent { append(&mut bonus, "isPercent", true.into()); }
+    Ok(bonus)
+}
+
+fn tree(index: u32) -> &'static str {
+    match index { 0 => "melee", 1 => "ranged", 2 => "magic", _ => "survival" }
+}
+
+fn parents(node: &talents::Node) -> Vec<&'static str> {
+    let mut result = Vec::new();
+    for index in [node.first, node.second] {
+        if let Some(parent) = talents::node(index) { result.push(parent.id); }
+    }
+    result
+}
+
+fn trees() -> Work<Json> {
+    let mut result = Json::Object(Vec::new());
+    for group in 0..4 {
+        let mut nodes = Vec::new();
+        for index in 0..talents::COUNT {
+            let node = talents::node(index).ok_or(Fault::BadRow)?;
+            if node.tree != group { continue; }
+            let mut value = object! { "id": node.id, "name": node.name, "tree": tree(group), "tier": node.tier,
+                "description": node.description, "pointCost": node.cost, "prerequisites": parents(&node) };
+            if node.gate > 0 {
+                append(&mut value, "skillLevelGate", object! { "skill": tree(group), "level": node.gate });
+            }
+            if !node.action.is_empty() { append(&mut value, "unlocksAction", node.action.into()); }
+            if !node.passive.is_empty() { append(&mut value, "passiveBonus", passive(node.id, node.passive)?); }
+            nodes.push(value);
+        }
+        append(&mut result, tree(group), Json::List(nodes));
+    }
+    Ok(result)
+}
+
+fn book(allocations: &Json) -> Work<talents::Book> {
+    let mut result = talents::EMPTY;
+    if let Json::Object(values) = allocations {
+        for (key, value) in values {
+            let Some((index, node)) = growth::talent(key) else { return Err(Fault::BadRow) };
+            if !matches!(value, Json::Number(n) if *n == f64::from(node.cost)) { return Err(Fault::BadRow); }
+            let mask = result.get_mut(node.tree as usize).ok_or(Fault::BadRow)?;
+            *mask |= 1u32 << (index % 18);
+        }
+    }
+    Ok(result)
+}
+
+impl Hero {
+    pub(super) fn points(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let choice = if let Action::Buy(id) = &self.action {
+            let Some(choice) = growth::talent(id) else {
+                return Ok(self.error(404, "NODE_NOT_FOUND", &format!("Talent node '{id}' not found")));
+            };
+            Some(choice)
+        } else { None };
+        let mut points = growth::skill_points(tx, &self.player)?;
+        let new = if let Some((index, node)) = choice {
+            let levels = growth::levels(tx, &self.player)?;
+            let book = book(&points.allocations)?;
+            if let Err(code) = talents::buy(&book, &levels, index) {
+                let id = node.id;
+                let reason = match code {
+                    "ALREADY_ALLOCATED" => format!("Node '{id}' is already unlocked"),
+                    "INSUFFICIENT_POINTS" => format!("Not enough skill points (need {}, have {})", node.cost, points.available),
+                    "PREREQUISITE_NOT_MET" => {
+                        let parent = parents(&node).into_iter().find(|key| points.allocations.get(key).is_none()).ok_or(Fault::BadRow)?;
+                        format!("Prerequisite '{parent}' not unlocked")
+                    }
+                    "SKILL_GATE_NOT_MET" => {
+                        let level = levels.get(node.tree as usize).ok_or(Fault::BadRow)?;
+                        format!("Requires {} level {} (current: {level})", tree(node.tree), node.gate)
+                    }
+                    _ => return Err(Fault::BadRow),
+                };
+                return Ok(self.error(400, code, &reason));
+            }
+            append(&mut points.allocations, node.id, node.cost.into());
+            Some(points.allocations.clone())
+        } else if matches!(self.action, Action::Respec) {
+            if points.spent == 0 {
+                let mut answer = self.error(400, "NOTHING_TO_RESPEC", "No points to respec");
+                answer.save_refusal = true;
+                return Ok(answer);
+            }
+            if let Err(error) = pools::debit(tx, &self.player, talents::RESET_COST as u32)? {
+                return Ok(refused(&error, &self.request));
+            }
+            Some(Json::Object(Vec::new()))
+        } else { None };
+        if let Some(value) = new {
+            let now = tx.now;
+            tx.ask("UPDATE skill_point_allocations SET allocations=$2::jsonb,updated_at=TIMESTAMP 'epoch'+$3::bigint*INTERVAL '1 ms'
+                WHERE player_id=$1::text", &[&self.player, &encode(&value), &now])?;
+            points = growth::skill_points(tx, &self.player)?;
+        }
+        Ok(json(200, &object! {
+            "playerId": self.player.clone(), "totalPointsEarned": points.earned as f64, "totalPointsSpent": points.spent as f64,
+            "availablePoints": points.available as f64, "allocations": points.allocations,
+            "unlockedActions": points.unlocked_actions, "trees": trees()?
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn all_branches_have_wire_data() {
+        let tree = super::trees().unwrap();
+        assert!(tree.get("survival").is_some());
+    }
+}
