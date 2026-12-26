@@ -516,6 +516,7 @@ WORLD_CONTROLS = {
         "wear-jump-once": ("wear", "jumped { 2 }", "jumped { 1 }", "exact"),
         "weak-finisher": ("force", "(210, 190)", "(210, 150)", "exact"),
         "strong-venom": ("force", "(150, share)", "(500, share)", "exact"),
+        "alpha-as-wolf": ("moves", "family == 3 && id != 62", "family == 3", "exact"),
     }),
     "bossfight": (("strike", "face == 20", "20 == face"), {
         "late-enrage": ("pattern", "if step == 2 { (2, 0, 0, 0) } else if step == 3 { (0, 100, 0, 1) }", "if step == 3 { (2, 0, 0, 0) } else if step == 2 { (0, 100, 0, 1) }", "exact"),
@@ -578,6 +579,8 @@ WORLD_CONTROLS = {
         "knock-out-attacker": ("escape", "(false, 1)", "(false, 0)", "returns-then-not-clean-clause-hp returns-then-not-clean-clause-alive"),
         "late-clean-escape": ("escape", "<= draw", "< draw", "returns-then-not-clean-clause-manner"),
         "tenth-of-health": ("escape", "frac(3, 20)", "frac(1, 10)", "hp"),
+        "swap-saved-pools": ("remains", "FloatCast::cast(stamina), FloatCast::cast(mana)", "FloatCast::cast(mana), FloatCast::cast(stamina)", "exact"),
+        "wear-by-the-other-hits": ("remains", "(theirs, mine)", "(mine, theirs)", "exact"),
         "keep-one-fight-more": ("kept", "newer < FIGHTS", "newer <= FIGHTS", "exact"),
         "no-first-page": ("pages", ".max(1)", "", "exact some"),
         "defender-leads-ties": ("leads", "<= own", "< own", "exact"),

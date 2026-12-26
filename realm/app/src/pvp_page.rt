@@ -316,11 +316,10 @@ impl View<'_> {
     // The panel right after an own challenge.
     fn result(&self, out: &mut String, m: &Match) -> Outcome<()> {
         let f = m.replay().map_err(|_| "INVALID_STATE")?;
-        let (clean, _, _) = m.retreat(&f).map_err(|_| "INVALID_STATE")?;
         let _ = write!(out, r#"<section class="panel arena-result" role="status"><h2>{}</h2><p>{} vs {}{}</p><p>Rating: {}</p>"#,
             self.verdict(m), self.name(m.actors[ATTACKER])?, self.name(m.actors[DEFENDER])?,
             self.limit(m, "—"), self.change(m));
-        match clean {
+        match m.aftermath(&f).map_err(|_| "INVALID_STATE")?.clean {
             Some(true) => out.push_str("<p>You escape relatively unscathed.</p>"),
             Some(false) => out.push_str("<p>You limp away wounded.</p>"),
             None => {}

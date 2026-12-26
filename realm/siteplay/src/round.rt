@@ -165,7 +165,7 @@ fn enlist(events: &[worldevents::Mark], place: &Place, zone: u32, family: u32) -
     }
     let s = arena::opponent_under(events, &m, place.prefix, place.role);
     let magic = s.magic != 0;
-    let (setup, special) = data::moves(place.mob, family, place.prefix, place.role, magic);
+    let (setup, special) = super::moves(place.mob, family, place.prefix, place.role, magic);
     Ok(Foe {
         mob: place.mob, role: place.role, prefix: place.prefix, cap: s.hp, hp: s.hp, xp: s.xp, magic,
         effects: Vec::new(), accuracy: s.accuracy, defence: s.defence, ward: s.magic_defence,

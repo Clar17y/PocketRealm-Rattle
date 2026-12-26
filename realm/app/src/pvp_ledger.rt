@@ -13,7 +13,6 @@ use crate::reader::Form;
 use crate::shared_files::SharedFiles;
 use crate::state::{Action, BAD_SAVE, Game, Outcome, as_u32};
 use crate::{characters, discipline, gear, rack, site_fight, world};
-use core::num::casts::FloatCast;
 use localsave::{Shared, Store};
 use pvp::{Challenge, Loadout};
 
@@ -203,24 +202,23 @@ impl Settling<'_> {
         m.level = level(theirs);
         m.revenge = self.next.owed(a, b, self.at);
         m.read = false;
-        let (_, left, seed) = m.retreat(&f).map_err(|_| "INVALID_STATE")?;
-        m.left = left;
+        let left = m.aftermath(&f).map_err(|_| "INVALID_STATE")?;
+        m.left = left.pools[0];
         let after = m.after();
         let mut shares = Vec::with_capacity(2);
         for (side, actor) in [a, b].into_iter().enumerate() {
             let outcome = if side == ATTACKER { f.outcome } else { pvp::mirrored(f.outcome) };
             let s = pvp::enter(records[side], outcome, after[side]);
             self.next.members[actor as usize - 1].standing = s;
-            shares.push(Share { dealt:f.hits[side], taken:f.hits[1 - side], damage:f.damage[side], won:outcome == pvp::WIN,
+            let (dealt, taken) = left.hits[side];
+            shares.push(Share { dealt, taken, damage:f.damage[side], won:outcome == pvp::WIN,
                 wins:s.wins, streak:s.best_streak, credited:pvp::credited(f.outcome) });
         }
         let price = pvp::price(m.revenge);
-        // Whatever remains is rounded down.
-        let pools: [u32; 3] = [left, FloatCast::cast(f.stamina[ATTACKER]), FloatCast::cast(f.mana[ATTACKER])];
-        self.next.seed = seed;
+        self.next.seed = left.seed;
         self.next.strike(a, b, self.at);
         self.next.matches.push(m);
-        self.act(a, mine, Effect::Attack(price, pools, shares[ATTACKER]))?;
+        self.act(a, mine, Effect::Attack(price, left.pools, shares[ATTACKER]))?;
         // Only the defender can make room in a full save file.
         self.put(b, pvp_log::defend(theirs, self.mark, shares[DEFENDER], self.at)?)
             .map_err(|code| if code == "CAMPAIGN_LIMIT" { "TARGET_SAVE_FULL" } else { code })
@@ -382,19 +380,28 @@ impl Ledger {
 
     // Repeating this changes nothing.
     fn tidy(&mut self, files: &mut Files, actor: u32, g: &Game, all: &[Summary], what: Tidy, now: u64) -> Outcome<String> {
-        let fight = |m: &Match| matches!(what, Tidy::Alerts(first, last) if first <= m.id && m.id <= last)
-            && !m.read && m.actors[DEFENDER] == actor;
-        let notice = |n: &Notice| matches!(what, Tidy::Alerts(_, last) if n.id <= last) && !n.read && n.to == actor;
-        let spar = |s: &Match| matches!(what, Tidy::Spar(id) if s.id == id) && s.actors[ATTACKER] == actor;
-        let path = match what { Tidy::Alerts(..) => "/arena/alerts", Tidy::Spar(_) => "/arena" };
         let old = &self.state;
-        if !old.matches.iter().any(fight) && !old.notices.iter().any(notice) && !old.spars.iter().any(spar) {
-            return Self::view(old, files.group, actor, g, all, path, now, Shown::Nothing);
-        }
-        let mut next = old.clone();
-        for m in next.matches.iter_mut().filter(|m| fight(m)) { m.read = true; }
-        for n in next.notices.iter_mut().filter(|n| notice(n)) { n.read = true; }
-        next.spars.retain(|s| !spar(s));
+        let (path, tidied) = match what {
+            Tidy::Alerts(first, last) => {
+                let fight = |m: &Match| first <= m.id && m.id <= last && !m.read && m.actors[DEFENDER] == actor;
+                let notice = |n: &Notice| n.id <= last && !n.read && n.to == actor;
+                ("/arena/alerts", (old.matches.iter().any(fight) || old.notices.iter().any(notice)).then(|| {
+                    let mut next = old.clone();
+                    for m in next.matches.iter_mut().filter(|m| fight(m)) { m.read = true; }
+                    for n in next.notices.iter_mut().filter(|n| notice(n)) { n.read = true; }
+                    next
+                }))
+            }
+            Tidy::Spar(id) => {
+                let spar = |s: &Match| s.id == id && s.actors[ATTACKER] == actor;
+                ("/arena", old.spars.iter().any(spar).then(|| {
+                    let mut next = old.clone();
+                    next.spars.retain(|s| !spar(s));
+                    next
+                }))
+            }
+        };
+        let Some(mut next) = tidied else { return Self::view(old, files.group, actor, g, all, path, now, Shown::Nothing) };
         next.revision = next.revision.checked_add(1).ok_or("REVISION_LIMIT")?;
         next.updated = now;
         let html = Self::view(&next, files.group, actor, g, all, path, now, Shown::Nothing)?;
@@ -810,6 +817,34 @@ mod tests {
         // Six hours later the first attacker may come again.
         camp.act(&mut ledger, 1, "fight", 2, at + 6 * HOUR).unwrap();
         camp.check(&ledger, at + 6 * HOUR);
+        camp.close();
+    }
+
+    // Exact numbers, because the sides and the pools differ. Every hit wears three hundredths, weapons for the hits
+    // dealt and shields for the hits taken.
+    #[test]
+    fn a_challenge_saves_the_exact_pools_and_wear() {
+        let group = circle();
+        let (members, at) = fighters(&group);
+        let mut camp = Camp::new("wear", &group, &members, &Mailbox::new(&group), None);
+        let mut ledger = camp.start(at).unwrap();
+        for actor in [1, 2] {
+            let g = act(&camp.game(actor, at), Action::Starter(0), at);
+            camp.put(actor, &act(&g, Action::Equip(discipline::owned(&g).unwrap()), at));
+        }
+        let condition = |camp: &Camp, actor: u32| {
+            let g = camp.game(actor, at);
+            let weapon = discipline::owned(&g).unwrap();
+            [true, false].map(|own| gear::list(&g).iter().find(|i| i.worn && (i.id == weapon) == own).unwrap().current)
+        };
+        let old = [condition(&camp, 1), condition(&camp, 2)];
+        camp.act(&mut ledger, 1, "fight", 2, at).unwrap();
+        let hits = ledger.state.matches[0].replay().unwrap().hits;
+        assert_eq!(hits, [36, 37]);
+        let v = camp.game(1, at).view(at).unwrap();
+        assert_eq!((v.hp, v.stamina, v.mana), (1, 93, 53));
+        assert_eq!(condition(&camp, 1), [old[0][0] - 3 * hits[0], old[0][1] - 3 * hits[1]]);
+        assert_eq!(condition(&camp, 2), [old[1][0] - 3 * hits[1], old[1][1] - 3 * hits[0]]);
         camp.close();
     }
 

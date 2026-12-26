@@ -11,7 +11,6 @@
 //! an absent effect.
 #![dialect(Rust)]
 
-use core::num::casts::FloatCast;
 use pvp::{Challenge, Event, Kind, Loadout, Standing};
 use std::fmt::Write as FmtWrite;
 use std::io::{self, BufWriter, Write};
@@ -72,6 +71,16 @@ fn row(out: &mut String, s: &Standing) {
 }
 
 // Every number that the original log holds for the same line.
+// A fight with both loadouts, the attacker's pools between them and the seed.
+fn bout(f: &mut Fields<'_>) -> Result<(Loadout, pvp::Fight), &'static str> {
+    let attacker = loadout(f)?;
+    let a = pvp::fighter(&attacker)?;
+    let start = [word(f)?, word(f)?, word(f)?];
+    let b = pvp::fighter(&loadout(f)?)?;
+    let fight = pvp::fight(&a, start, &b, word(f)?)?;
+    Ok((attacker, fight))
+}
+
 fn event(out: &mut String, e: &Event) {
     let _ = write!(out, "\t{:?}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
         e.kind, e.round, e.defender as u32, e.action, e.exhausted as u32, e.pinned as u32,
@@ -162,10 +171,7 @@ fn request(line: &str) -> Result<String, &'static str> {
                 fighter.hp, fighter.stamina, fighter.mana);
         }
         Some("FIGHT") => {
-            let a = pvp::fighter(&loadout(f)?)?;
-            let start = [word(f)?, word(f)?, word(f)?];
-            let b = pvp::fighter(&loadout(f)?)?;
-            let r = pvp::fight(&a, start, &b, word(f)?)?;
+            let (_, r) = bout(f)?;
             let _ = write!(out, "\t{}\t{}\t{}\t{}", r.outcome, r.rounds, r.seed, r.log.len());
             for i in 0..2 {
                 let _ = write!(out, "\t{}\t{}\t{}\t{}\t{}", r.hp[i], r.stamina[i].to_bits(),
@@ -176,18 +182,13 @@ fn request(line: &str) -> Result<String, &'static str> {
         // What a challenge leaves the attacker, and the condition of a new
         // weapon and new armour on both sides.
         Some("SAVED") => {
-            let l = loadout(f)?;
-            let a = pvp::fighter(&l)?;
-            let start = [word(f)?, word(f)?, word(f)?];
-            let b = pvp::fighter(&loadout(f)?)?;
-            let r = pvp::fight(&a, start, &b, word(f)?)?;
-            let level = word(f)?;
-            let hp = if r.hp[0] != 0 { r.hp[0] }
-                else { pvp::escape(l.stats.evasion, level, a.hp, wilds::draw(wilds::next(r.seed))).1 };
-            let (stamina, mana): (u32, u32) = (FloatCast::cast(r.stamina[0]), FloatCast::cast(r.mana[0]));
-            let _ = write!(out, "\t{}\t{}\t{}", hp, stamina, mana);
-            for hits in [r.hits[0], r.hits[1], r.hits[1], r.hits[0]] {
-                let _ = write!(out, "\t{}", upkeep::wear(10_000, 100, hits, false).remaining);
+            let (attacker, r) = bout(f)?;
+            let left = pvp::aftermath(&r, &attacker, word(f)?)?;
+            for n in left.pools { let _ = write!(out, "\t{}", n); }
+            for (dealt, taken) in left.hits {
+                for hits in [dealt, taken] {
+                    let _ = write!(out, "\t{}", upkeep::wear(10_000, 100, hits, false).remaining);
+                }
             }
         }
         _ => return Err("unknown question"),

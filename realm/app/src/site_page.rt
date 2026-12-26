@@ -189,8 +189,10 @@ fn round(out: &mut String, names: &[String], foes: &[Foe], number: usize, row: &
     let _ = write!(out, "<p>End of round · {} HP · {} stamina · {} mana", row.hp, whole(row.stamina), whole(row.mana));
     pills(out, Some(row), 0);
     for (i, hp) in row.foes.iter().enumerate() {
-        let _ = write!(out, "<br>{} · {}", names[i + 1], if *hp == 0 { "Defeated".to_string() } else { format!("{} HP", hp) });
-        if *hp != 0 { pills(out, Some(row), i as u32 + 1); }
+        let _ = write!(out, "<br>{} · ", names[i + 1]);
+        if *hp == 0 { out.push_str("Defeated"); continue; }
+        let _ = write!(out, "{} HP", hp);
+        pills(out, Some(row), i as u32 + 1);
     }
     out.push_str("</p></details>");
 }
