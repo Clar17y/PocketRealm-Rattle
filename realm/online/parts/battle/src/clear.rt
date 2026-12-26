@@ -5,7 +5,7 @@ use super::*;
 use onlinebag::{Field, Granted};
 use onlineground::{Mob as Occupant, Rewards, Status};
 use rows::encounter_sites::EncounterSite;
-use session::{Room, encode, list, number, real, uint};
+use session::{Room, list, number, real, uint};
 
 fn strategy(site: &EncounterSite) -> Work<Vec<Json>> {
     match site.room_strategy.as_deref().map(parse).transpose()? {
@@ -79,8 +79,8 @@ fn save(tx: &mut Tx<'_>, site: &EncounterSite, mobs: &[Occupant], current: i32, 
         object! { "slot": f64::from(m.slot), "mobTemplateId": m.template_id.clone(), "role": m.role.clone(),
             "prefix": m.prefix.clone(), "status": status, "room": f64::from(m.room) }
     }).collect::<Vec<_>>();
-    let state = encode(&object! { "mobs": rows })?;
-    let history = modes.map(|v| encode(&Json::List(v))).transpose()?;
+    let state = onlineparts::encode(&object! { "mobs": rows });
+    let history = modes.map(|v| onlineparts::encode(&Json::List(v)));
     tx.ask("UPDATE encounter_sites SET mobs=$2::text::jsonb,current_room=$3::integer,
         room_strategy=COALESCE($4::text::jsonb,room_strategy) WHERE id=$1::text", &[&site.id, &state, &current, &history])?;
     Ok(())
