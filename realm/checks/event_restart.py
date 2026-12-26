@@ -200,22 +200,22 @@ def influence(app):
 
 
 def begins(app, hand, game):
-    """A party's events begin without a request, five minutes after its game and not a moment earlier."""
+    """A party's events and weeks begin without a request, five minutes after its game and not a moment earlier."""
     with fixture() as save, replaced.object(party, "NOW", "live"):
         hand.clock(NOW)
         with party.server(app, save):
-            before, file = party.snapshot(save), save.with_name(EVENTS)
+            before, files = party.snapshot(save), [save.with_name(name) for name in (EVENTS, "seasons.save")]
             hand.clock(NOW + WAIT - 1)
             sleep(3)  # The game looks at the clock every second.
             require(party.snapshot(save) == before, "a quiet land")
             hand.clock(NOW + WAIT)
             end = monotonic() + 10
-            while not file.exists():
-                require(monotonic() < end, "the events begin")
+            while not all(file.exists() for file in files):
+                require(monotonic() < end, "the events and the week begin")
                 sleep(.05)
             after = party.snapshot(save)
-    raw = after.pop(file)[2]
-    require(after == before, "only the events are written")
+    raw, week = (after.pop(file)[2] for file in files)
+    require(after == before and week.startswith(b"PRS1"), "only the events and the values of the week are written")
     check("first check", raw, events_file(forecast(game, " ".join(NAMES), [1], NOW + WAIT, NOW + WAIT)["first"]))
 
 
@@ -299,16 +299,16 @@ def dearer(app):
 
 def again(app, save, expected):
     with party.server(app, save, ("party",)):
+        # The start has also removed what a killed game was writing.
         verify(save, expected)
 
 
 def killed(save, expected, torn):
     """The folder after a kill. A game that was about to replace a file leaves the new one beside it."""
-    parts = list(save.parent.glob(".realm.save.tmp.*"))
+    parts = {path.name for path in save.parent.glob(".realm.save.tmp.*")}
     require(len(parts) == torn, "unfinished files")
-    for path in parts:
-        path.unlink()
-    verify(save, expected)
+    found = {path.name: info[2] for path, info in party.saves(save).items()}
+    require({name: raw for name, raw in found.items() if name not in parts} == expected, "exact directory")
 
 
 def stops(app, held, hand, states):

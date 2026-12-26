@@ -100,6 +100,16 @@ fn titles(out: &mut String, book: &Book, rev: u32, entries: &[Entry]) {
     out.push_str("</details>");
 }
 
+/// Unlocked achievements whose reward still waits.
+pub fn unclaimed(book: &Book) -> usize {
+    (0..badges::COUNT).filter(|&id| book.at[id as usize] != 0 && !book.claimed[id as usize]
+        && badges::definition(id).is_some_and(|d| badges::has_reward(&badges::visible(d, true)))).count()
+}
+
+pub fn start_form(out: &mut String, rev: u32) {
+    let _ = write!(out, r#"<form method="post" action="/play/achievement-start"><input type="hidden" name="rev" value="{}"><button>Start tracking achievements</button></form>"#, rev);
+}
+
 fn heading(out: &mut String, g: &Game, entries: &[Entry], category: &str) {
     out.push_str(r#"<section class="badges"><div class="panel profile"><h1>Achievements</h1>"#);
     if g.version == u32::MAX {
@@ -108,23 +118,22 @@ fn heading(out: &mut String, g: &Game, entries: &[Entry], category: &str) {
     if let Some(record) = &g.badges {
         let book = &record.book;
         let earned = entries.iter().filter(|e| e.owned).count();
-        let pending = entries.iter().filter(|e| e.priority() == 0).count();
         let _ = write!(out, r#"<div class="row"><b>{} / {} unlocked</b><span>{} unclaimed</span></div>
 <progress aria-label="Achievements unlocked" value="{}" max="{}"></progress>"#,
-            earned, badges::COUNT, pending, earned, badges::COUNT);
+            earned, badges::COUNT, unclaimed(book), earned, badges::COUNT);
         titles(out, book, g.version, entries);
     } else {
         out.push_str(r#"<p><b>Tracking is off.</b> You’re previewing the catalogue for this character.</p>
 <p>Saved kills, levels, exploration and casino play can count toward future unlocks. Missing history cannot be restored. Crafts, gathers and turns spent count from activation.</p>"#);
         if g.version < u32::MAX {
-            let _ = write!(out, r#"<form method="post" action="/play/achievement-start"><input type="hidden" name="rev" value="{}"><button>Start tracking achievements</button></form>"#, g.version);
+            start_form(out, g.version);
         }
     }
     out.push_str(r#"<details><summary>How tracking and rewards work</summary>
 <p>Each chain shows an unclaimed reward first, then an incomplete tier. Open a chain to see every tier. A matching action checks progress, even if a saved total already meets the goal.</p>
 <p>Some goals are checked only when something changes. Thorough, Surveyor and World Walker wait for an expedition to complete a zone. Rising Star, Veteran and Legend wait for a hunt win, gathering or crafting to raise your level. Once every zone is complete or you are level 100, any still locked stay locked.</p>
 <p>Equip titles as soon as you unlock them. Discovering three zones earns a turn reward. Claim attribute points here and spend them on the Character page. Defeat 5,000 enemies in one family to earn its legendary item. Claim it once, even with a full bag.</p>
-<p>World bosses and the Arena are only in private groups. Some milestones need features unavailable here, including guilds, weekly crowns and linked accounts. The support title is reserved.</p></details></div>
+<p>World bosses, the Arena, guilds and weekly crowns are only in private groups. Some milestones need features unavailable here, including linked accounts. The support title is reserved.</p></details></div>
 <div class="badge-filters" role="navigation" aria-label="Achievement categories">"#);
     let current = if category.is_empty() { r#" aria-current="page""# } else { "" };
     let _ = write!(out, r#"<a href="/achievements"{}>All</a>"#, current);
@@ -157,7 +166,7 @@ fn metric(d: &Definition, owned: bool) -> &'static str {
         13 => "Deaths", 14 => "Recipes learned", 17 => "World bosses defeated",
         18 => "Arena wins", 19 => "Longest Arena win streak",
         24 => "Most gold held", 25 => "Bets placed", 26 => "Gold wagered", 27 => "Turns exchanged",
-        36..=54 => "Family kills", _ => "Progress",
+        28 => "Guide finished", 36..=54 => "Family kills", _ => "Progress",
     }
 }
 
@@ -225,11 +234,12 @@ fn card(out: &mut String, g: &Game, v: &camp::View, values: &Values, e: &Entry,
     }
     if !e.owned {
         match d.metric {
-            0..=13 | 25..=27 | 36..=54 => {}
+            0..=13 | 20..=23 | 25..=27 | 29..=54 => {}
             14 => out.push_str("<p>Every recipe counts, but the tier unlocks only when a world boss teaches you one.</p>"),
             17 => out.push_str("<p>World bosses appear in private groups.</p>"),
             18 | 19 => out.push_str("<p>The Arena is in private groups. Every win counts, but a tier unlocks only when you win a fight that somebody else started.</p>"),
             24 => out.push_str("<p>Only the gold you hold after an exchange or a win at the casino counts.</p>"),
+            28 => out.push_str("<p>Follow the guide of a new character to its end. Skipping it does not count.</p>"),
             _ if matches!(e.id, 153 | 154) => out.push_str(r#"<p><a href="/quest-shop">Visit the token shop</a></p>"#),
             _ => out.push_str("<p>Unavailable in the local game</p>"),
         }
@@ -299,12 +309,13 @@ pub fn render(out: &mut String, g: &Game, v: &camp::View, path: &str) -> Outcome
 mod tests {
     use super::{path, Action, Game, CATEGORIES};
     use crate::{api, characters, honors, page};
+    use crate::guide_store::tests::skipped;
     use crate::state::Receipt;
 
     const NOW: u64 = 1_700_000_000_000;
 
     fn tracked() -> Game {
-        let mut g = Game::create(NOW, "Rowan_01").unwrap();
+        let mut g = skipped(Game::create(NOW, "Rowan_01").unwrap());
         g.badges = Some(honors::Record::new(&g, NOW));
         g
     }

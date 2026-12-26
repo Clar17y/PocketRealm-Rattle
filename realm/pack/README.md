@@ -19,6 +19,8 @@ Open **Inventory → Storage** to see your backpack, stash and any waiting rewar
 2. Select items in the pending group. The game takes them in displayed order.
 3. Open **Review claim** and confirm. Every unselected item and every selection that does not fit will be discarded. Confirming an empty selection discards the whole group.
 
+If several groups wait, **Claim everything that fits** takes them in one step, oldest first. A group that doesn't fit whole stays in the list, so nothing is discarded.
+
 A log can show an item that was rolled but never entered your inventory. Check Storage before leaving. You can claim a reward in the forest. You can also drink a stored health potion or equip a stored item by opening [Equipment](../kit/README.md). Removing an item equipped from stash leaves it there. To sell it, withdraw it in town.
 
 ## Save compatibility and evidence

@@ -2,9 +2,9 @@
 //! charges turns, reads each character's current levels, gear and template, and
 //! stores the result. No effect outlives a round here, and potions, mob
 //! prefixes and talent locks do not apply.
-//! The moves, both kinds of blow and resource recovery have exact
-//! specifications. Who acts, heals and is targeted, and in what order, needs
-//! the comparison with the original resolver.
+//! The moves, both kinds of blow, resource recovery and each member's rank as
+//! the boss's target have exact specifications. Who acts and heals, how threat
+//! grows and the order of it all need the comparison with the original resolver.
 use core::num::MaybeNan;
 use core::num::casts::FloatCast;
 use rotations::{COUNT, Slot};
@@ -125,7 +125,7 @@ fn flag(value: bool) -> u32
 }
 
 #[total]
-fn pattern(boss: u32, round: u32) -> (u32, u32, u32, u32)
+pub fn pattern(boss: u32, round: u32) -> (u32, u32, u32, u32)
     ensures exact { result ≡ specs.move boss round }
     ensures kinds { result.0 ≤ 5 }
 {
@@ -195,6 +195,7 @@ fn refill(pool: F, cost: u32, regen: F, cap: u32) -> F
 // Taunt outranks any threat, and the first of equals wins.
 #[total]
 fn rank(threat: i64, taunting: bool, alive: bool) -> u64
+    ensures exact { result ≡ specs.rank threat taunting alive }
     ensures dead { alive ≡ false → result ≡ 0 }
     ensures living { alive ≡ true → 0 < result }
 {

@@ -2,6 +2,7 @@
 //! their own and marks the enemies and resources they concern with a short
 //! badge. Reading any of these pages writes nothing.
 use crate::event_log::{CALM, Marks};
+use crate::guild_log::Boon;
 use crate::page::escape_html;
 use crate::state::{Game, Outcome};
 use crate::world;
@@ -49,12 +50,12 @@ pub fn active(out: &mut String, marks: &Marks, past: bool) {
     }
 }
 
-/// The turns for one gathering action, and what the events do to it.
-pub fn gathering(marks: &Marks, item: u32) -> (u32, String) {
+/// The turns for one gathering action with guild tax, and what the events do to it.
+pub fn gathering(marks: &Marks, item: u32, boon: &Boon) -> (u32, String) {
     let one: MaybeNan<f64> = MaybeNan::new(1.0);
     let factor = marks.harvest(item);
     let percent = |x: MaybeNan<f64>| -> u32 { FloatCast::cast((x - one) * MaybeNan::new(100.0) + MaybeNan::new(0.5)) };
-    let cost = marks.price(item);
+    let cost = boon.price(marks.price(item));
     let hint = if factor > one { format!(" · Yield (+{}% event)", percent(factor)) }
         else if factor < one { format!(" · {} turns per action (+{}% turn cost)", cost, percent(one / factor)) }
         else { String::new() };
@@ -68,14 +69,27 @@ pub fn triggered(code: u32) -> String {
         told(worldevents::text(m.0).1, m))
 }
 
+/// How long something still takes, as the original writes it.
+pub fn remaining(left: u64) -> String {
+    match worldevents::clock(left) {
+        (0, minutes) => format!("{}m", minutes),
+        (hours, 0) => format!("{}h", hours),
+        (hours, minutes) => format!("{}h {}m", hours, minutes),
+    }
+}
+
+/// Where the party's boss is. On the page of events the fight takes its place.
+pub fn lair(zone: u32) -> String { format!("A world boss is in {}.", atlas::name(zone)) }
+
+/// Tell a party on the pages of the land where its boss is.
+pub fn boss(out: &mut String, g: &Game) {
+    if g.events.boss() == 0 { return; }
+    let _ = write!(out, r#"<p class="notice"><a href="/bosses">{}</a></p>"#, lair(g.events.boss()));
+}
+
 fn card(out: &mut String, e: &Event, now: u64) {
     let m = (e.template, e.target);
-    let (hours, minutes) = worldevents::clock(worldevents::left(*e, now));
-    let time = match (hours, minutes) {
-        (0, _) => format!("{}m", minutes),
-        (_, 0) => format!("{}h", hours),
-        _ => format!("{}h {}m", hours, minutes),
-    };
+    let time = remaining(worldevents::left(*e, now));
     let place = if e.zone == 0 { String::new() } else { format!("<p>{}</p>", atlas::name(e.zone)) };
     let _ = write!(out, r#"<article class="panel"><div class="row"><h3>{}</h3><small>{}{}</small></div>{}<p>{}</p>
 <div class="row"><b>{} {}</b><span>{}</span></div></article>"#, title(m), if e.zone == 0 { "Global · " } else { "" },
@@ -106,8 +120,7 @@ pub fn render(out: &mut String, g: &Game, now: u64) {
     let here = world::zone(g);
     let all = || w.events.iter().rev().filter(|e| e.zone != NONE.zone);
     if g.events.boss() != 0 {
-        let _ = write!(out, r#"<h2>Active Boss Encounters</h2><p class="panel"><a href="/bosses">A world boss is in {}.</a></p>"#,
-            atlas::name(g.events.boss()));
+        let _ = write!(out, r#"<h2>Active Boss Encounters</h2><a class="panel lair" href="/bosses">{}</a>"#, lair(g.events.boss()));
     } else if all().next().is_none() {
         out.push_str(r#"<p class="panel">No active world events right now. Explore to discover them!</p>"#);
     }
@@ -181,6 +194,11 @@ mod tests {
         assert!(!html.contains("Active in") && html.find("Wolves Uprising").unwrap() < html.find("Frenzy").unwrap());
         // In a party the boss has a page of its own.
         g.events.join(Some(World { checked:NOW, seed:1, events:[NONE; 4] }), 2);
+        for zone in [0, 1] {
+            (g.field.zone, g.field.previous) = (zone, 1 - zone);
+            let html = crate::page::render(&g, "/", NOW, None).unwrap();
+            assert!(html.contains(r#"<a href="/bosses">A world boss is in Deep Forest.</a>"#));
+        }
         let html = page(&g, NOW);
         assert!(html.contains("Active Boss Encounters") && html.contains("A world boss is in Deep Forest."));
         assert!(html.contains("Tip:") && !html.contains("No active world events"));
@@ -194,11 +212,14 @@ mod tests {
         assert!(rat.contains("+25% DMG") && rat.contains(r#"class="event bad""#) && !rat.contains("HP"));
         assert!(badges(&marks, ENEMY, 18).contains("(Global)"));
         assert_eq!(badges(&marks, RESOURCE, 0), "");
-        assert_eq!(gathering(&marks, 0), (30, String::new()));
+        assert_eq!(gathering(&marks, 0, &Boon::NONE), (30, String::new()));
         let rich = land(&[(0, 1, 0, NOW)]).events.here(1).unwrap();
-        assert_eq!(gathering(&rich, 0), (30, " · Yield (+25% event)".to_string()));
+        assert_eq!(gathering(&rich, 0, &Boon::NONE), (30, " · Yield (+25% event)".to_string()));
         let poor = land(&[(1, 1, 0, NOW)]).events.here(1).unwrap();
-        assert_eq!(gathering(&poor, 0), (40, " · 40 turns per action (+33% turn cost)".to_string()));
+        assert_eq!(gathering(&poor, 0, &Boon::NONE), (40, " · 40 turns per action (+33% turn cost)".to_string()));
+        // Guild tax comes on top of what the event makes of the cost.
+        let taxed = Boon { tax:10, ..Boon::NONE };
+        assert_eq!(gathering(&poor, 0, &taxed), (45, " · 45 turns per action (+33% turn cost)".to_string()));
         assert!(triggered(0).contains("<b>Bountiful Harvest</b>"));
     }
 }

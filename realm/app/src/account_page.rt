@@ -27,7 +27,7 @@ autocomplete="new-password" aria-describedby="password-help"></label>
 <label>Confirm password<input type="password" name="confirm" required minlength="10" maxlength="100" autocomplete="new-password"></label>"#;
 
 fn code(out: &mut String, label: &str, help: &str) {
-    let _ = write!(out, r#"<label>{}<input type="password" name="code" required minlength="64" maxlength="64" pattern="[0-9a-f]{{64}}"
+    let _ = write!(out, r#"<label>{}<input type="password" name="code" required minlength="64" maxlength="80" pattern="\s*[0-9a-f]{{64}}\s*"
 autocomplete="off" aria-describedby="code-help"></label>
 <p id="code-help">{}</p>"#, label, help);
 }
@@ -39,23 +39,33 @@ fn notice(out: &mut String, message: &str, alert: bool) {
     let _ = write!(out, r#"<p{} role="{}">{}</p>"#, class, role, escape_html(message));
 }
 
-/// `name` is what the visitor typed.
-pub fn door(kind: Door, message: &str, alert: bool, name: &str) -> String {
-    let title = match kind {
+fn title(kind: Door) -> &'static str {
+    match kind {
         Door::SignIn => "Welcome Back",
         Door::Register => "Create Your Account",
         Door::Forgot => "Forgot Password",
         Door::Reset => "Reset Password",
-    };
-    let mut out = page::start(title, "/characters");
-    let _ = write!(out, r#"<section class="panel party-join"><small>Private game</small><h1>{}</h1>"#, title);
+    }
+}
+
+/// A form in front of the game on a page of its own.
+pub fn door(kind: Door, message: &str, alert: bool, name: &str) -> String {
+    let mut out = page::start(title(kind), "/characters");
+    form(&mut out, kind, message, alert, name, "h1");
+    page::finish(&mut out);
+    out
+}
+
+/// `name` is what the visitor typed. `level` is the tag of the heading.
+pub fn form(out: &mut String, kind: Door, message: &str, alert: bool, name: &str, level: &str) {
+    let _ = write!(out, r#"<section class="panel party-join"><small>Private game</small><{}>{}</{}>"#, level, title(kind), level);
     out.push_str(match kind {
         Door::SignIn => "",
         Door::Register => "<p>Ask the host for your invitation. It belongs to your name and works once.</p>",
         Door::Forgot => "<p>This game sends no email. If your name has an account, the host gets a recovery code and can pass it on to you.</p>",
         Door::Reset => "<p>A recovery code works once, for one hour. All your sessions end when the password changes.</p>",
     });
-    notice(&mut out, message, alert);
+    notice(out, message, alert);
     let kept = if localsave::valid_name(name) { name } else { "" };
     let _ = write!(out, r#"<form method="post" action="{}">
 <label>Name<input name="name" required minlength="3" maxlength="32" pattern="[A-Za-z0-9_]{{3,32}}" value="{}"
@@ -66,27 +76,25 @@ autocomplete="username" autocapitalize="none" spellcheck="false"></label>"#, kin
             "Enter World"
         }
         Door::Register => {
-            code(&mut out, "Invitation code", "Paste all 64 characters from the host.");
+            code(out, "Invitation code", "Paste all 64 characters from the host.");
             out.push_str(NEW_PASSWORD);
             "Begin Journey"
         }
         Door::Forgot => "Ask for a code",
         Door::Reset => {
-            code(&mut out, "Recovery code", "Paste all 64 characters from the host.");
+            code(out, "Recovery code", "Paste all 64 characters from the host.");
             out.push_str(NEW_PASSWORD);
             "Reset Password"
         }
     };
     let _ = write!(out, "\n<button>{}</button></form><p class=\"doors\">", button);
     out.push_str(match kind {
-        Door::SignIn => r#"<a href="/forgot-password">Forgot password?</a> <a href="/register">New here? Create an account</a>"#,
-        Door::Register => r#"<a href="/">Already playing? Log in</a>"#,
+        Door::SignIn => r#"<a href="/forgot-password">Forgot password?</a> <a href="/register">New here? Create an account</a> <a href="/wiki">Game Wiki</a>"#,
+        Door::Register => r#"<a href="/">Already playing? Log in</a> <a href="/wiki">Game Wiki</a>"#,
         Door::Forgot => r#"<a href="/reset-password">I have a code</a> <a href="/">Back to login</a>"#,
         Door::Reset => r#"<a href="/forgot-password">Ask for a code</a> <a href="/">Back to login</a>"#,
     });
     out.push_str("</p></section>");
-    page::finish(&mut out);
-    out
 }
 
 pub fn tabs(base: &str, account: bool) -> String {
@@ -110,12 +118,13 @@ pub fn account(name: &str, rows: &[Row], now: u64, message: &str, alert: bool) -
 <h2>Sessions</h2><ul class="sessions">"#);
     for (i, row) in rows.iter().enumerate() {
         let signed = age(now, row.issued).to_lowercase();
+        let kind = escape_html(&row.browser);
         if i == 0 {
-            let _ = write!(out, "<li><b>This browser</b> <span>Signed in {}</span></li>", signed);
+            let _ = write!(out, "<li><b>This browser</b> <span>{}{}Signed in {}</span></li>", kind, if kind.is_empty() { "" } else { " · " }, signed);
         } else {
-            let _ = write!(out, r#"<li><b>Another browser</b> <span>Signed in {}. Last used {}.</span>
+            let _ = write!(out, r#"<li><b>{}</b> <span>Signed in {}. Last used {}.</span>
 <form method="post" action="/play/end-session"><input type="hidden" name="session" value="{}"><button>End session</button></form></li>"#,
-                signed, age(now, row.used).to_lowercase(), row.id);
+                if kind.is_empty() { "Another browser" } else { &kind }, signed, age(now, row.used).to_lowercase(), row.id);
         }
     }
     out.push_str("</ul>");
@@ -153,8 +162,15 @@ mod tests {
     }
 
     #[test]
+    fn a_code_may_be_pasted_with_spaces_around_it() {
+        for kind in [Door::Register, Door::Reset] {
+            assert!(door(kind, "", false, "").contains(r#"maxlength="80" pattern="\s*[0-9a-f]{64}\s*""#));
+        }
+    }
+
+    #[test]
     fn the_account_page_offers_to_end_only_other_sessions() {
-        let row = |id, issued, used| Row { id, issued, used };
+        let row = |id, issued, used| Row { id, issued, used, browser:String::new() };
         let alone = account("Alder", &[row(7, 0, 60_000)], 60_000, "", false);
         assert!(alone.contains("This browser") && !alone.contains("end-session"));
         let html = account("Alder", &[row(7, 0, 7_200_000), row(9, 3_600_000, 7_140_000)], 7_200_000, "Ended", false);
@@ -162,5 +178,10 @@ mod tests {
         assert!(html.contains(r#"name="session" value="9""#) && !html.contains(r#"value="7""#));
         assert!(html.contains("Signed in 2h ago") && html.contains("Signed in 1h ago. Last used 1m ago."));
         assert!(html.contains("End all other sessions") && html.contains(r#"<p role="status">Ended</p>"#));
+        assert!(html.contains("<b>This browser</b> <span>Signed in 2h ago") && html.contains("<b>Another browser</b>"));
+        let known = |id, name: &str| Row { browser:name.to_string(), ..row(id, 0, 0) };
+        let html = account("Alder", &[known(7, "Firefox on Linux"), known(9, "Edge on Windows")], 0, "", false);
+        assert!(html.contains("<b>This browser</b> <span>Firefox on Linux · Signed in just now</span>"));
+        assert!(html.contains("<b>Edge on Windows</b> <span>Signed in just now. Last used just now.</span>"));
     }
 }

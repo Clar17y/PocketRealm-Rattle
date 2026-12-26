@@ -12,7 +12,7 @@ pub struct Known {
     /// Victories over the creature. The original counts them apart from `each`.
     pub kills: u64,
     /// Victories over each form, the plain one first.
-    pub each: [u32; 11],
+    pub each: [u64; 11],
     /// Bit n says that variant n was met, with or without a victory.
     pub met: u32,
 }
@@ -25,8 +25,14 @@ pub fn row(g: &Game, mob: u32) -> Option<&Entry> {
 
 /// The same with marks that are not saved yet.
 pub fn marked(g: &Game, mob: u32, met: u32) -> Known {
-    let each = row(g, mob).map_or([0; 11], |r| r.kills);
-    Known { kills:bestiary::total(&each), each, met }
+    let own = row(g, mob).map_or([0; 11], |r| r.kills);
+    let mut known = Known { kills:bestiary::total(&own), each:own.map(u64::from), met };
+    if let Some(more) = g.seasons.kills(mob as usize) {
+        known.kills += bestiary::total(&more.count);
+        known.met |= more.met() & VARIANTS;
+        for (n, extra) in known.each.iter_mut().zip(more.count) { *n += extra as u64; }
+    }
+    known
 }
 
 /// A saved row also marks the variant of a lost ambush, which the original does

@@ -1,0 +1,17 @@
+//! One address per line. The reply is one line with the title and the page,
+//! or a single dash.
+#![dialect(Rust)]
+
+use std::io::{self, BufWriter, Write};
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match wiki::read(&line?) {
+            // Rules are set in lines of their own. No page holds a tab.
+            Some(page) => writeln!(out, "{}\t{}", page.title, page.body.replace('\n', "\t"))?,
+            None => writeln!(out, "-")?,
+        }
+    }
+    out.flush()
+}

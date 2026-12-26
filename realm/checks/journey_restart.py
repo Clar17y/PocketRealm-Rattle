@@ -109,7 +109,8 @@ def gathering(binary, assets, original):
         later = NOW + 5 * 365 * 24 * HOUR
         with resume(binary, assets, save, later) as port:
             with preserved(save):
-                check("weathered", "Expired" in ok(request(port, "/")), True)
+                page = ok(request(port, "/"))
+                check("nothing left to gather", ("Spot #" in page, "Expired" in page), (False, False))
                 reject(port, save, GATHER, dict(rev=11, node=4, turns=30), 400, "NODE_DEPLETED")
             ok(request(port, EXPLORE, dict(rev=11, turns=100, tier=1)))
             y = read(save)

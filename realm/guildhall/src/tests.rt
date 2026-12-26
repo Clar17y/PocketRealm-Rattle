@@ -1,0 +1,216 @@
+#![dialect(Rust)]
+
+use super::*;
+
+const MONDAY: u64 = 1_767_571_200_000;
+
+fn facts(level: u32) -> Facts { Facts { level, ..PASSED } }
+
+/// Do what the rules allow, or return the refusal.
+fn act(h: &mut Hall, player: u32, at: u64, act: Act) -> u32 {
+    let code = h.verdict(player, PASSED, at, &act);
+    if code == 0 || code == 18 { h.apply(player, at, &act); }
+    code
+}
+
+/// Players 1 to 3 in one open guild, player 4 outside.
+fn group() -> Hall {
+    let mut h = Hall::new(4, 7);
+    let found = Act::Found { name: "Name".into(), tag: "TAG".into(), text: String::new() };
+    assert_eq!(act(&mut h, 1, MONDAY, found), 0);
+    let open = Act::Settle { guild: 1, mode: guilds::OPEN, minimum: 0, tax: 5, text: String::new() };
+    assert_eq!(act(&mut h, 1, MONDAY, open), 0);
+    for player in 2..=3 { assert_eq!(act(&mut h, player, MONDAY, Act::Join { guild: 1 }), 0); }
+    h
+}
+
+#[test]
+fn a_young_hero_neither_founds_nor_joins() {
+    let h = group();
+    let found = Act::Found { name: "Other".into(), tag: "OT".into(), text: String::new() };
+    assert_eq!(h.verdict(4, facts(19), MONDAY, &found), 4);
+    assert_eq!(h.verdict(4, facts(20), MONDAY, &found), 0);
+    assert_eq!(h.verdict(4, facts(9), MONDAY, &Act::Join { guild: 1 }), 4);
+    assert_eq!(h.verdict(4, facts(10), MONDAY, &Act::Join { guild: 2 }), 8);
+}
+
+#[test]
+fn two_members_bring_the_second_level() {
+    let h = group();
+    let g = h.guild(1).unwrap();
+    assert_eq!((g.level, g.xp), (2, 0));
+    assert_eq!(h.seat(1).peaks, [2, 0, 0, 3]);
+    let kinds: Vec<u32> = g.log.iter().map(|l| l.kind).collect();
+    assert_eq!(kinds, [CREATED, SETTLED, JOINED, JOINED, LEVEL]);
+}
+
+/// As in the original, a leader who names himself ends as an officer of a
+/// guild that still names him as its leader.
+#[test]
+fn a_former_leader_becomes_an_officer() {
+    let mut h = group();
+    let roles = |h: &Hall| [1, 2, 3].map(|player| h.seat(player).role);
+    assert_eq!(act(&mut h, 1, MONDAY, Act::Hand { player: 2 }), 0);
+    assert_eq!((roles(&h), h.guild(1).unwrap().leader), ([OFFICER, LEADER, MEMBER], 2));
+    assert_eq!(act(&mut h, 2, MONDAY, Act::Hand { player: 2 }), 0);
+    assert_eq!((roles(&h), h.guild(1).unwrap().leader), ([OFFICER, OFFICER, MEMBER], 2));
+}
+
+#[test]
+fn a_closed_guild_leaves_nothing_but_peaks() {
+    let mut h = group();
+    assert_eq!(act(&mut h, 2, MONDAY, Act::Close { guild: 1 }), 15);
+    assert_eq!(act(&mut h, 1, MONDAY, Act::Close { guild: 1 }), 0);
+    assert!(h.guilds.is_empty() && h.requests.is_empty());
+    assert_eq!(h.seat(3), Seat { peaks: [2, 0, 0, 3], ..Seat::default() });
+    assert_eq!(h.last, 1);
+}
+
+#[test]
+fn tax_counts_only_when_it_arrives() {
+    let mut h = group();
+    act(&mut h, 2, MONDAY + 5, Act::Work(Work { taxed: 1000, ..Work::default() }));
+    assert_eq!((h.guild(1).unwrap().treasury, h.seat(2).given, h.seat(2).active), (50, 50, MONDAY + 5));
+    h.guilds[0].treasury = guildworks::vault(2);
+    act(&mut h, 3, MONDAY + 9, Act::Work(Work { taxed: 1000, ..Work::default() }));
+    assert_eq!((h.seat(3).given, h.seat(3).active), (0, MONDAY));
+}
+
+#[test]
+fn an_upgrade_needs_active_members_and_ends() {
+    let mut h = group();
+    assert_eq!(act(&mut h, 1, MONDAY, Act::Buy { kind: 0, tier: 1 }), 35);
+    h.guilds[0].treasury = 5000;
+    assert_eq!(act(&mut h, 1, MONDAY, Act::Buy { kind: 0, tier: 1 }), 0);
+    assert_eq!(h.bonus(2, MONDAY, 0), Bonus { upgrade: 5, members: 3, project: 0, path: 0 });
+    assert_eq!(h.bonus(4, MONDAY, 0), Bonus::default());
+    assert_eq!(h.bonus(2, MONDAY + UPGRADE, 0), Bonus::default());
+    assert_eq!(h.guilds[0].treasury, 0);
+}
+
+#[test]
+fn contracts_wait_for_the_draw_and_pay_once() {
+    let mut h = group();
+    let work = Work { crafts: 10_000, wins: 1, gathers: 20_000, explored: 600_000, signups: 600, rares: 60,
+        duels: 1000, kills: 6000, ..Work::default() };
+    act(&mut h, 1, MONDAY, Act::Work(work));
+    assert!(h.guild(1).unwrap().contracts.is_empty());
+    assert_eq!(act(&mut h, 2, MONDAY, Act::Draw), 0);
+    assert_eq!(act(&mut h, 2, MONDAY, Act::Draw), DRAWN_ALREADY);
+    let level = h.guild(1).unwrap().level;
+    act(&mut h, 1, MONDAY + 1, Act::Work(work));
+    let g = h.guild(1).unwrap();
+    assert!(g.contracts.iter().all(|c| c.done) && g.level > level);
+    assert_eq!(g.finished, 3);
+    let (treasury, renown) = (g.treasury, g.renown);
+    assert_eq!(treasury, g.contracts.iter().map(|c| c.offer.treasury as u64).sum::<u64>());
+    act(&mut h, 1, MONDAY + 2, Act::Work(work));
+    assert_eq!((h.guild(1).unwrap().treasury, h.guild(1).unwrap().renown), (treasury, renown));
+    // A new week needs a new draw.
+    assert_eq!(h.verdict(3, PASSED, MONDAY + 604_800_000, &Act::Draw), 0);
+}
+
+#[test]
+fn the_last_material_completes_a_project() {
+    let mut h = group();
+    assert_eq!(act(&mut h, 1, MONDAY, Act::Start { project: 0 }), 0);
+    assert_eq!(act(&mut h, 1, MONDAY, Act::Endow { project: 0, amount: 1 }), 46);
+    for player in 1..=3 {
+        assert_eq!(act(&mut h, player, MONDAY, Act::Turns { project: 0, amount: 50_000 }), 0);
+    }
+    assert_eq!(act(&mut h, 1, MONDAY, Act::Turns { project: 0, amount: 1 }), 47);
+    assert_eq!(act(&mut h, 1, MONDAY, Act::Goods { project: 0, material: 0, amount: 201 }), 49);
+    let project = h.guilds[0].project.as_mut().unwrap();
+    project.goods = [1000, 499, 0, 0, 0, 0, 0];
+    assert_eq!(act(&mut h, 2, MONDAY, Act::Goods { project: 0, material: 1, amount: 200 }), 0);
+    let g = h.guild(1).unwrap();
+    assert!(g.project.is_none());
+    assert_eq!(g.completed(), [0]);
+    assert_eq!(h.bonus(1, MONDAY, 2).project, 5);
+    assert_eq!(act(&mut h, 1, MONDAY, Act::Start { project: 0 }), 43);
+    assert_eq!(act(&mut h, 1, MONDAY, Act::Start { project: 7 }), 44);
+}
+
+#[test]
+fn an_applicant_who_joined_elsewhere_closes_the_request() {
+    let mut h = group();
+    let ask = Act::Settle { guild: 1, mode: guilds::REQUEST, minimum: 0, tax: 5, text: String::new() };
+    act(&mut h, 1, MONDAY, ask);
+    assert_eq!(act(&mut h, 4, MONDAY, Act::Ask { guild: 1 }), 0);
+    assert_eq!(act(&mut h, 4, MONDAY, Act::Ask { guild: 1 }), 13);
+    let found = Act::Found { name: "Other".into(), tag: "OT".into(), text: String::new() };
+    assert_eq!(act(&mut h, 4, MONDAY, found), 0);
+    let lines = h.guild(1).unwrap().log.len();
+    assert_eq!(act(&mut h, 1, MONDAY, Act::Answer { player: 4, accept: true }), 18);
+    assert_eq!(h.requests[0].state, REFUSED);
+    assert_eq!(h.guild(1).unwrap().log.len(), lines);
+}
+
+#[test]
+fn an_expedition_leaves_the_level_to_the_next_award() {
+    let mut h = group();
+    for _ in 0..4 { assert_eq!(act(&mut h, 3, MONDAY, Act::Teach { xp: LESSON }), 0); }
+    let g = h.guild(1).unwrap();
+    assert_eq!((g.level, g.xp, g.log.len()), (2, 400, 5));
+    act(&mut h, 1, MONDAY, Act::Work(Work { wins: 1, ..Work::default() }));
+    let g = h.guild(1).unwrap();
+    assert_eq!((g.level, g.xp, g.log.len()), (3, 401 - guildworks::threshold(2) as u64, 6));
+    assert_eq!(h.seat(2).peaks[0], 3);
+    // Nobody pays or teaches for a guild that is not theirs, and the treasury never owes.
+    assert_eq!(act(&mut h, 4, MONDAY, Act::Teach { xp: 1 }), 14);
+    assert_eq!(act(&mut h, 1, MONDAY, Act::Charge { amount: 1 }), POOR);
+}
+
+#[test]
+fn the_log_forgets_its_oldest_lines() {
+    let mut h = group();
+    for i in 0..600 { act(&mut h, 1, MONDAY + i, Act::Note { kind: EXPEDITION, facts: [i as u32, 0, 0, 0] }); }
+    let log = &h.guild(1).unwrap().log;
+    assert_eq!((log.len(), log[0].facts[0], log[LINES - 1].facts[0]), (LINES, 100, 599));
+}
+
+fn found(h: &mut Hall, player: u32) {
+    let name = format!("Guild {player}");
+    let found = Act::Found { name, tag: format!("G{player}"), text: String::new() };
+    assert_eq!(act(h, player, MONDAY, found), 0);
+}
+
+#[test]
+fn a_list_ranks_every_guild_and_the_later_of_two_equal_ones_first() {
+    let mut h = Hall::new(64, 7);
+    let see = |h: &Hall, list| {
+        let (count, rows) = h.ranking(list).unwrap();
+        assert!(rows.iter().zip(1..).all(|(row, rank)| row.rank == rank && h.guild(row.guild.id) == Some(row.guild)));
+        (count, rows.iter().map(|row| (row.guild.id, row.score)).collect::<Vec<_>>())
+    };
+    for list in 0..LISTS { assert_eq!(see(&h, list), (0, vec![])); }
+    for player in 1..=4 { found(&mut h, player); }
+    assert_eq!(act(&mut h, 2, MONDAY, Act::Close { guild: 2 }), 0);
+    // Only the numbers that a list shows decide.
+    h.guilds[0].level = 3;
+    h.guilds[1].xp = 99;
+    h.guilds[2].renown = u64::MAX;
+    h.guilds[1].renown = u64::MAX - 1;
+    h.seats[1] = Seat { guild: 3, role: guilds::MEMBER, ..h.seats[2] };
+    assert_eq!(see(&h, 0), (3, vec![(1, 3), (4, 1), (3, 1)]));
+    assert_eq!(see(&h, 1), (3, vec![(4, u64::MAX), (3, u64::MAX - 1), (1, 0)]));
+    assert_eq!(see(&h, 2), (3, vec![(3, 2), (4, 1), (1, 1)]));
+    assert!(h.ranking(LISTS).is_none() && h.ranking(u32::MAX).is_none());
+}
+
+#[test]
+fn a_list_shows_twenty_five_of_up_to_sixty_four_guilds() {
+    let mut h = Hall::new(64, 7);
+    for player in 1..=64 {
+        found(&mut h, player);
+        for list in 0..LISTS {
+            let (count, rows) = h.ranking(list).unwrap();
+            let ids: Vec<u32> = rows.iter().map(|row| row.guild.id).collect();
+            assert!(count == player && ids == (1..=player).rev().take(25).collect::<Vec<_>>());
+        }
+    }
+    // The rules never lead here.
+    let more = h.guilds[0].clone();
+    h.guilds.push(more);
+    assert!(h.ranking(0).is_none());
+}

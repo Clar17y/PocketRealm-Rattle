@@ -4,10 +4,11 @@
 //! SETTLE outcome and both records of seven numbers.
 //! ESCAPE evasion, level, largest HP, word. KEEP newer, total.
 //! REPORT one loadout. FIGHT a loadout, its HP, stamina and mana, the other
-//! loadout and the seed. A loadout is six attributes, three combat levels, the
-//! basic gear mask, the physical main hand, twelve other pieces, four talent
-//! words and its slots. A slot is normal, condition, pool, threshold, then and
-//! effect. A dash denotes an absent effect.
+//! loadout and the seed. SAVED the same and the defender's level.
+//! A loadout is six attributes, three combat levels, the basic gear mask, the
+//! physical main hand, twelve other pieces, four talent words and its slots. A
+//! slot is normal, condition, pool, threshold, then and effect. A dash denotes
+//! an absent effect.
 #![dialect(Rust)]
 
 use pvp::{Challenge, Event, Kind, Loadout, Standing};
@@ -67,6 +68,16 @@ fn loadout(fields: &mut Fields<'_>) -> Result<Loadout, &'static str> {
 fn row(out: &mut String, s: &Standing) {
     let _ = write!(out, "\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
         s.rating, s.wins, s.losses, s.draws, s.streak, s.best_streak, s.best_rating);
+}
+
+// A fight with both loadouts, the attacker's pools between them and the seed.
+fn bout(f: &mut Fields<'_>) -> Result<(Loadout, pvp::Fight), &'static str> {
+    let attacker = loadout(f)?;
+    let a = pvp::fighter(&attacker)?;
+    let start = [word(f)?, word(f)?, word(f)?];
+    let b = pvp::fighter(&loadout(f)?)?;
+    let fight = pvp::fight(&a, start, &b, word(f)?)?;
+    Ok((attacker, fight))
 }
 
 // Every number that the original log holds for the same line.
@@ -160,16 +171,25 @@ fn request(line: &str) -> Result<String, &'static str> {
                 fighter.hp, fighter.stamina, fighter.mana);
         }
         Some("FIGHT") => {
-            let a = pvp::fighter(&loadout(f)?)?;
-            let start = [word(f)?, word(f)?, word(f)?];
-            let b = pvp::fighter(&loadout(f)?)?;
-            let r = pvp::fight(&a, start, &b, word(f)?)?;
+            let (_, r) = bout(f)?;
             let _ = write!(out, "\t{}\t{}\t{}\t{}", r.outcome, r.rounds, r.seed, r.log.len());
             for i in 0..2 {
                 let _ = write!(out, "\t{}\t{}\t{}\t{}\t{}", r.hp[i], r.stamina[i].to_bits(),
                     r.mana[i].to_bits(), r.hits[i], r.damage[i]);
             }
             for e in &r.log { event(&mut out, e); }
+        }
+        // What a challenge leaves the attacker, and the condition of a new
+        // weapon and new armour on both sides.
+        Some("SAVED") => {
+            let (attacker, r) = bout(f)?;
+            let left = pvp::aftermath(&r, &attacker, word(f)?)?;
+            for n in left.pools { let _ = write!(out, "\t{}", n); }
+            for (dealt, taken) in left.hits {
+                for hits in [dealt, taken] {
+                    let _ = write!(out, "\t{}", upkeep::wear(10_000, 100, hits, false).remaining);
+                }
+            }
         }
         _ => return Err("unknown question"),
     }

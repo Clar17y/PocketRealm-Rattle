@@ -1,0 +1,763 @@
+//! Every guild of a group with its members, changed by one act at a time. The
+//! crates guilds and guildworks decide. This one keeps their results together:
+//! the same acts in the same order always give the same state.
+
+use guilds::{CLOSED, LEADER, MEMBER, OFFICER};
+use guildworks::{F, Offer};
+use standings::Score;
+
+pub mod ledger;
+#[cfg(test)]
+mod tests;
+pub mod words;
+
+/// Log lines kept for each guild.
+pub const LINES: usize = 500;
+/// Lists of guilds: by level, by renown and by members.
+pub const LISTS: u32 = 3;
+/// A group has no more players, and every guild has its leader.
+const PLACES: u32 = 64;
+/// How long an upgrade runs.
+pub const UPGRADE: u64 = 7_200_000;
+
+/// What a member is in the guild life of the group.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub struct Seat {
+    /// Zero without a guild.
+    pub guild: u32,
+    pub role: u32,
+    pub joined: u64,
+    pub active: u64,
+    /// Tax that reached the treasury since joining.
+    pub given: u64,
+    /// The best guild level, finished contracts, turns given and member count
+    /// that the original's achievement checks have seen for this player.
+    pub peaks: [u64; 4],
+}
+
+/// One line of a guild's log. The page writes the sentence.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub struct Line {
+    pub at: u64,
+    pub kind: u32,
+    /// The player in the sentence, or zero.
+    pub who: u32,
+    pub facts: [u32; 4],
+}
+
+pub const CREATED: u32 = 1;
+pub const JOINED: u32 = 2;
+pub const ASKED: u32 = 3;
+pub const ACCEPTED: u32 = 4;
+pub const DECLINED: u32 = 5;
+pub const LEFT: u32 = 6;
+pub const REMOVED: u32 = 7;
+pub const PROMOTED: u32 = 8;
+pub const DEMOTED: u32 = 9;
+pub const HANDED: u32 = 10;
+/// Mode, minimum level and tax rate.
+pub const SETTLED: u32 = 11;
+pub const LEVEL: u32 = 12;
+/// Upgrade and tier.
+pub const BOUGHT: u32 = 13;
+pub const DRAWN: u32 = 14;
+/// Kind, experience, treasury turns and renown.
+pub const FINISHED: u32 = 15;
+/// Old and new kind.
+pub const REROLLED: u32 = 16;
+pub const STARTED: u32 = 17;
+pub const BUILT: u32 = 18;
+pub const CHOSEN: u32 = 19;
+/// Old and new path.
+pub const CHANGED: u32 = 20;
+/// Lines from here on belong to guild expeditions.
+pub const EXPEDITION: u32 = 32;
+/// The most experience that one act of an expedition brings.
+pub const LESSON: u32 = 100;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Contract {
+    pub offer: Offer,
+    pub count: u32,
+    pub done: bool,
+}
+
+/// What one member gave to the running project.
+#[derive(Clone, PartialEq, Debug, Drop)]
+pub struct Share {
+    pub player: u32,
+    pub turns: u32,
+    pub goods: [u32; 7],
+}
+
+#[derive(Clone, PartialEq, Debug, Drop)]
+pub struct Project {
+    pub key: u32,
+    pub started: u64,
+    pub turns: u32,
+    pub goods: [u32; 7],
+    pub shares: Vec<Share>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Built {
+    pub key: u32,
+    pub started: u64,
+    pub completed: u64,
+}
+
+#[derive(Clone, PartialEq, Debug, Drop)]
+pub struct Guild {
+    pub id: u32,
+    /// The recorded leader. A leader who hands over to himself keeps this but
+    /// loses the role, as in the original.
+    pub leader: u32,
+    pub name: String,
+    pub tag: String,
+    pub text: String,
+    pub founded: u64,
+    pub mode: u32,
+    pub minimum: u32,
+    pub tax: u32,
+    pub level: u32,
+    pub xp: u64,
+    pub renown: u64,
+    pub treasury: u64,
+    pub path: u32,
+    /// The tier last bought of each upgrade and when it ends.
+    pub upgrades: [(u32, u64); 5],
+    /// Monday of the drawn contracts, or zero.
+    pub week: u64,
+    /// In the order they were drawn.
+    pub contracts: Vec<Contract>,
+    /// Contracts finished in all weeks.
+    pub finished: u64,
+    pub project: Option<Project>,
+    /// In the order they were started.
+    pub built: Vec<Built>,
+    /// Oldest first.
+    pub log: Vec<Line>,
+}
+
+pub const PENDING: u32 = 0;
+pub const TAKEN: u32 = 1;
+pub const REFUSED: u32 = 2;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Request {
+    pub guild: u32,
+    pub player: u32,
+    /// The first request, kept when it is repeated.
+    pub created: u64,
+    pub state: u32,
+}
+
+#[derive(Clone, PartialEq, Debug, Drop)]
+pub struct Hall {
+    /// One for each player, P01 first.
+    pub seats: Vec<Seat>,
+    /// In the order of founding, so by rising number.
+    pub guilds: Vec<Guild>,
+    /// In the order of the first request.
+    pub requests: Vec<Request>,
+    /// The number of the last founded guild. None is used twice.
+    pub last: u32,
+    /// The last random word drawn.
+    pub seed: u32,
+}
+
+/// A row in a list of guilds.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Placed<'a> {
+    pub rank: u32,
+    pub score: u64,
+    pub guild: &'a Guild,
+}
+
+/// What one finished action brings the guild, applied in this order.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub struct Work {
+    /// Spent turns that are taxed.
+    pub taxed: u32,
+    /// Victories in fights and ambushes.
+    pub wins: u32,
+    /// Victories in encounter sites, which bring no experience.
+    pub kills: u32,
+    pub crafts: u32,
+    pub rares: u32,
+    pub gathers: u32,
+    pub explored: u32,
+    /// Boss rounds signed up for by hand.
+    pub signups: u32,
+    /// Boss rounds in which this guild took part.
+    pub rounds: u32,
+    pub duels: u32,
+}
+
+/// One change of the shared state. The caller trims texts, puts tags in
+/// capitals and has checked that name and tag are free.
+#[derive(Clone, PartialEq, Debug, Drop)]
+pub enum Act {
+    // Paid or earned by a character, whose save carries the act.
+    Found { name: String, tag: String, text: String },
+    Work(Work),
+    Turns { project: u32, amount: u32 },
+    Goods { project: u32, material: u32, amount: u32 },
+    /// A contract by its place in the list.
+    Reroll { contract: u32 },
+    // For guild expeditions: the treasury pays, the guild learns, the log grows.
+    Charge { amount: u32 },
+    /// The level stays as it is until the next other award, as in the original.
+    Teach { xp: u32 },
+    Note { kind: u32, facts: [u32; 4] },
+    // Guild property only.
+    Join { guild: u32 },
+    Ask { guild: u32 },
+    Answer { player: u32, accept: bool },
+    Leave,
+    Remove { player: u32 },
+    Promote { player: u32 },
+    Demote { player: u32 },
+    Hand { player: u32 },
+    Settle { guild: u32, mode: u32, minimum: u32, tax: u32, text: String },
+    Close { guild: u32 },
+    Buy { kind: u32, tier: u32 },
+    Draw,
+    Start { project: u32 },
+    Endow { project: u32, amount: u32 },
+    Choose { path: u32 },
+    Change { path: u32 },
+}
+
+impl Act {
+    /// Whether a character pays or earns this act, so that its save carries it.
+    pub fn paid(&self) -> bool {
+        match self {
+            Act::Found { .. } | Act::Work(_) | Act::Turns { .. } | Act::Goods { .. } | Act::Reroll { .. }
+                | Act::Charge { .. } | Act::Teach { .. } | Act::Note { .. } => true,
+            _ => false,
+        }
+    }
+}
+
+/// What the rules ask about the acting character and its texts.
+#[derive(Clone, Copy)]
+pub struct Facts {
+    pub level: u32,
+    pub turns: u64,
+    /// Another guild has this name or tag, ignoring case.
+    pub taken: bool,
+    /// UTF-16 units of name, tag and description.
+    pub units: [u32; 3],
+}
+
+/// Facts that every check of the character passes. For acts already accepted.
+pub const PASSED: Facts = Facts { level: 1000, turns: u64::MAX, taken: false, units: [3, 2, 0] };
+
+/// Codes of this crate. The others are those of guilds and guildworks.
+pub const DRAWN_ALREADY: u32 = 81;
+pub const POOR: u32 = 35;
+
+/// One effect for one member at one moment, in whole percents.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub struct Bonus {
+    pub upgrade: u32,
+    pub members: u32,
+    pub project: u32,
+    pub path: u32,
+}
+
+impl Bonus {
+    pub fn value(&self) -> F { guildworks::bonus(self.upgrade, self.members, self.project, self.path) }
+}
+
+fn small(n: usize) -> u32 { n.min(1_000_000) as u32 }
+
+impl Guild {
+    fn note(&mut self, line: Line) {
+        if self.log.len() >= LINES { self.log.remove(0); }
+        self.log.push(line);
+    }
+
+    pub fn completed(&self) -> Vec<u32> { self.built.iter().map(|b| b.key).collect() }
+
+    /// Contracts of this week. Older ones only wait for the next draw.
+    pub fn current(&self, now: u64) -> bool { self.week != 0 && self.week == quests::week(now) }
+
+    pub fn running(&self, kind: u32, now: u64) -> bool {
+        self.upgrades.get(kind as usize).is_some_and(|&(_, until)| now < until)
+    }
+
+    fn unmet(&self) -> bool {
+        let Some(p) = &self.project else { return true };
+        p.turns < guildworks::effort(p.key)
+            || (0u32..).zip(&p.goods).any(|(material, &given)| given < guildworks::need(p.key, material))
+    }
+}
+
+impl Project {
+    pub fn share(&self, player: u32) -> Option<&Share> { self.shares.iter().find(|s| s.player == player) }
+
+    fn give(&mut self, player: u32, turns: u32, material: Option<u32>, pieces: u32) {
+        if !self.shares.iter().any(|s| s.player == player) {
+            self.shares.push(Share { player, turns: 0, goods: [0; 7] });
+        }
+        self.turns = self.turns.saturating_add(turns);
+        for share in self.shares.iter_mut() {
+            if share.player != player { continue; }
+            share.turns = share.turns.saturating_add(turns);
+            if let Some(count) = material.and_then(|m| share.goods.get_mut(m as usize)) {
+                *count = count.saturating_add(pieces);
+            }
+        }
+        if let Some(count) = material.and_then(|m| self.goods.get_mut(m as usize)) {
+            *count = count.saturating_add(pieces);
+        }
+    }
+}
+
+impl Hall {
+    /// A group without guilds.
+    pub fn new(players: u32, seed: u32) -> Hall {
+        Hall {
+            seats: (0..players).map(|_| Seat::default()).collect(),
+            guilds: Vec::new(), requests: Vec::new(), last: 0, seed,
+        }
+    }
+
+    pub fn guild(&self, id: u32) -> Option<&Guild> { self.guilds.iter().find(|g| g.id == id) }
+
+    fn change(&mut self, id: u32) -> Option<&mut Guild> { self.guilds.iter_mut().find(|g| g.id == id) }
+
+    pub fn seat(&self, player: u32) -> Seat {
+        self.seats.get(player.wrapping_sub(1) as usize).copied().unwrap_or_default()
+    }
+
+    fn place(&mut self, player: u32) -> Option<&mut Seat> {
+        self.seats.get_mut(player.wrapping_sub(1) as usize)
+    }
+
+    /// The guild of a player.
+    pub fn own(&self, player: u32) -> Option<&Guild> { self.guild(self.seat(player).guild) }
+
+    pub fn members(&self, guild: u32) -> u32 {
+        small(self.seats.iter().filter(|s| guild != 0 && s.guild == guild).count())
+    }
+
+    /// Another guild has this name or this tag. Case does not matter.
+    pub fn taken(&self, name: &str, tag: &str) -> bool {
+        let (name, tag) = (name.to_lowercase(), tag.to_lowercase());
+        self.guilds.iter().any(|g| g.name.to_lowercase() == name || g.tag.to_lowercase() == tag)
+    }
+
+    fn pending(&self, guild: u32, player: u32) -> bool {
+        self.requests.iter().any(|r| r.guild == guild && r.player == player && r.state == PENDING)
+    }
+
+    /// The number of guilds and the first rows of a list. Of equal guilds the
+    /// one founded later stands first.
+    pub fn ranking(&self, list: u32) -> Option<(u32, Vec<Placed<'_>>)> {
+        if list >= LISTS || self.guilds.len() > PLACES as usize { return None; }
+        let scores: Vec<Score> = (0..PLACES).map(|i| {
+            let guild = self.guilds.get(i as usize);
+            let score = guild.map_or(0, |g| match list {
+                0 => g.level as u64,
+                1 => g.renown,
+                _ => self.members(g.id) as u64,
+            });
+            Score { id: i.wrapping_add(1), score, friend: false, blocked: false, recorded: guild.is_some() }
+        }).collect();
+        // The own place belongs to a player and means nothing here.
+        let board = standings::rank(PLACES, 1, false, false, &scores).ok()?;
+        let mut rows = Vec::new();
+        for row in &board.rows {
+            let guild = self.guilds.get(row.id.wrapping_sub(1) as usize)?;
+            rows.push(Placed { rank: row.rank, score: row.score, guild });
+        }
+        Some((board.count, rows))
+    }
+
+    /// The rate that a player's turns are taxed at.
+    pub fn rate(&self, player: u32) -> u32 { self.own(player).map_or(0, |g| g.tax) }
+
+    /// One effect for a player. Effects are numbered in guildworks.
+    pub fn bonus(&self, player: u32, now: u64, effect: u32) -> Bonus {
+        let seat = self.seat(player);
+        let Some(g) = self.own(player) else { return Bonus::default() };
+        if !guildworks::active(seat.active, now) { return Bonus::default(); }
+        let tier = if g.running(effect, now) { g.upgrades.get(effect as usize).map_or(0, |u| u.0) } else { 0 };
+        let upgrade = guildworks::strength(effect, tier);
+        let members = if upgrade == 0 { 0 } else {
+            small(self.seats.iter().filter(|s| s.guild == g.id && guildworks::active(s.active, now)).count())
+        };
+        Bonus {
+            upgrade, members,
+            project: guildworks::best(&g.completed(), effect),
+            path: guildworks::gift(g.path, guildworks::rung(g.level), effect),
+        }
+    }
+
+    /// Zero, or the number of the first rule that refuses this act now.
+    pub fn verdict(&self, player: u32, me: Facts, at: u64, act: &Act) -> u32 {
+        let seat = self.seat(player);
+        let seated = seat.guild != 0;
+        let other = |target: u32| {
+            let theirs = self.seat(target);
+            (seated && theirs.guild == seat.guild, theirs.role)
+        };
+        let shape = |id: u32| self.guild(id).map_or((false, CLOSED, 0, 0), |g| {
+            (true, g.mode, g.minimum, guilds::room(g.level))
+        });
+        let own = self.own(player);
+        let project = own.and_then(|g| g.project.as_ref());
+        let level = own.map_or(0, |g| g.level);
+        let treasury = own.map_or(0, |g| g.treasury);
+        match act {
+            Act::Found { .. } => guilds::founding(me.units[0], me.units[1], me.units[2], me.level, seated,
+                me.taken, me.turns),
+            Act::Work(_) | Act::Teach { .. } | Act::Note { .. } => if seated { 0 } else { 14 },
+            Act::Charge { amount } => {
+                if !seated { 14 } else if treasury < *amount as u64 { POOR } else { 0 }
+            }
+            Act::Turns { project: key, amount } => {
+                let mine = project.and_then(|p| p.share(player)).map_or(0, |s| s.turns);
+                guildworks::funding(*amount, seated, project.is_some_and(|p| p.key == *key),
+                    project.map_or(0, |p| p.turns), guildworks::effort(*key), mine)
+            }
+            Act::Goods { project: key, material, amount } => {
+                let count = |goods: &[u32; 7]| goods.get(*material as usize).copied().unwrap_or(0);
+                let mine = project.and_then(|p| p.share(player)).map_or(0, |s| count(&s.goods));
+                guildworks::supplying(*amount, seated, project.is_some_and(|p| p.key == *key),
+                    project.map_or(0, |p| count(&p.goods)), guildworks::need(*key, *material), mine)
+            }
+            Act::Reroll { contract } => guildworks::rerolling(seat.role,
+                own.and_then(|g| g.contracts.get(*contract as usize)).is_some_and(|c| !c.done)),
+            Act::Join { guild } => {
+                let (found, mode, minimum, room) = shape(*guild);
+                guilds::joining(seated, found, me.level, mode, minimum, self.members(*guild), room)
+            }
+            Act::Ask { guild } => {
+                let (found, mode, minimum, room) = shape(*guild);
+                guilds::requesting(seated, me.level, found, mode, self.members(*guild), room, minimum,
+                    self.pending(*guild, player))
+            }
+            Act::Answer { player: target, accept } => guilds::answering(seat.role,
+                self.pending(seat.guild, *target), *accept, self.members(seat.guild), guilds::room(level),
+                self.seat(*target).guild != 0),
+            Act::Leave => guilds::leaving(seat.role, own.is_some_and(|g| g.leader == player)),
+            Act::Remove { player: target } => {
+                let (together, role) = other(*target);
+                guilds::removing(*target == player, seat.role, together, role)
+            }
+            Act::Promote { player: target } => {
+                let (together, role) = other(*target);
+                guilds::promoting(seat.role, together, role)
+            }
+            Act::Demote { player: target } => {
+                let (together, role) = other(*target);
+                guilds::demoting(seat.role, together, role)
+            }
+            Act::Hand { player: target } => guilds::handing(seat.role, other(*target).0),
+            Act::Settle { guild, tax, .. } => {
+                guilds::settling(seat.role, *guild == seat.guild, *tax, me.units[2])
+            }
+            Act::Close { guild } => guilds::closing(seat.role, *guild == seat.guild),
+            Act::Buy { kind, tier } => guildworks::buying(*kind, *tier, seat.role, seated, level, treasury,
+                own.is_some_and(|g| g.running(*kind, at))),
+            Act::Draw => match own {
+                None => 14,
+                Some(g) if quests::week(at) <= g.week => DRAWN_ALREADY,
+                Some(_) => 0,
+            },
+            Act::Start { project: key } => {
+                let built = own.map_or(Vec::new(), |g| g.completed());
+                guildworks::starting(*key, seat.role, seated, project.is_some(),
+                    guildworks::has(&built, *key), guildworks::unlocked(&built, *key))
+            }
+            Act::Endow { project: key, amount } => guildworks::endowing(*amount, seated,
+                project.is_some_and(|p| p.key == *key), *key, project.map_or(0, |p| p.turns),
+                guildworks::effort(*key), treasury),
+            Act::Choose { path } => guildworks::choosing(*path, seat.role, seated, level, own.map_or(0, |g| g.path)),
+            Act::Change { path } => guildworks::changing(*path, seat.role, seated, own.map_or(0, |g| g.path), treasury),
+        }
+    }
+
+    /// Carry out an act that the verdict allows. An acceptance that finds the
+    /// applicant in another guild only closes the request.
+    pub fn apply(&mut self, player: u32, at: u64, act: &Act) {
+        let seat = self.seat(player);
+        let id = seat.guild;
+        let line = |kind, who, facts| Line { at, kind, who, facts };
+        match act {
+            Act::Found { name, tag, text } => self.found(player, at, name, tag, text),
+            Act::Work(work) => self.work(player, at, *work),
+            Act::Turns { amount, .. } => self.give(player, at, *amount, None),
+            Act::Goods { material, amount, .. } => self.give(player, at, *amount, Some(*material)),
+            Act::Reroll { contract } => self.reroll(id, at, *contract),
+            Act::Charge { amount } => self.pay(id, *amount as u64),
+            Act::Teach { xp } => if let Some(g) = self.change(id) { g.xp = g.xp.saturating_add(*xp as u64); },
+            Act::Note { kind, facts } => self.log(id, line(*kind, player, *facts)),
+            Act::Join { guild } => self.admit(player, *guild, at, JOINED),
+            Act::Ask { guild } => {
+                match self.requests.iter_mut().find(|r| r.guild == *guild && r.player == player) {
+                    Some(r) => r.state = PENDING,
+                    None => self.requests.push(Request { guild: *guild, player, created: at, state: PENDING }),
+                }
+                self.log(*guild, line(ASKED, player, [0; 4]));
+            }
+            Act::Answer { player: target, accept } => self.answer(id, *target, *accept, at),
+            Act::Leave => self.dismiss(player, line(LEFT, player, [0; 4])),
+            Act::Remove { player: target } => self.dismiss(*target, line(REMOVED, *target, [0; 4])),
+            Act::Promote { player: target } => {
+                self.appoint(*target, OFFICER);
+                self.log(id, line(PROMOTED, *target, [0; 4]));
+            }
+            Act::Demote { player: target } => {
+                self.appoint(*target, MEMBER);
+                self.log(id, line(DEMOTED, *target, [0; 4]));
+            }
+            Act::Hand { player: target } => {
+                let (former, successor) = guilds::handover(player == *target);
+                self.appoint(player, former);
+                self.appoint(*target, successor);
+                if let Some(g) = self.change(id) { g.leader = *target; }
+                self.log(id, line(HANDED, *target, [0; 4]));
+            }
+            Act::Settle { mode, minimum, tax, text, .. } => {
+                if let Some(g) = self.change(id) {
+                    g.mode = *mode;
+                    g.minimum = *minimum;
+                    g.tax = *tax;
+                    g.text = text.clone();
+                    g.note(line(SETTLED, player, [*mode, *minimum, *tax, 0]));
+                }
+            }
+            Act::Close { .. } => self.close(id),
+            Act::Buy { kind, tier } => {
+                self.pay(id, guildworks::price(*kind, *tier) as u64);
+                if let Some(g) = self.change(id) {
+                    if let Some(slot) = g.upgrades.get_mut(*kind as usize) {
+                        *slot = (*tier, at.saturating_add(UPGRADE));
+                    }
+                    g.note(line(BOUGHT, player, [*kind, *tier, 0, 0]));
+                }
+            }
+            Act::Draw => self.draw(id, player, at),
+            Act::Start { project } => if let Some(g) = self.change(id) {
+                g.project = Some(Project { key: *project, started: at, turns: 0, goods: [0; 7], shares: Vec::new() });
+                g.note(line(STARTED, player, [*project, 0, 0, 0]));
+            },
+            Act::Endow { project, amount } => {
+                let given = self.guild(id).and_then(|g| g.project.as_ref()).map_or(0, |p| p.turns);
+                let part = guildworks::clipped(*amount, given, guildworks::effort(*project));
+                self.pay(id, part as u64);
+                if let Some(p) = self.change(id).and_then(|g| g.project.as_mut()) {
+                    p.turns = p.turns.saturating_add(part);
+                }
+                self.complete(id, at);
+            }
+            Act::Choose { path } => if let Some(g) = self.change(id) {
+                g.path = *path;
+                g.note(line(CHOSEN, player, [*path, 0, 0, 0]));
+            },
+            Act::Change { path } => {
+                self.pay(id, guildworks::RESPEC as u64);
+                if let Some(g) = self.change(id) {
+                    let old = g.path;
+                    g.path = *path;
+                    g.note(line(CHANGED, player, [old, *path, 0, 0]));
+                }
+            }
+        }
+    }
+
+    fn log(&mut self, guild: u32, line: Line) {
+        if let Some(g) = self.change(guild) { g.note(line); }
+    }
+
+    fn pay(&mut self, guild: u32, amount: u64) {
+        if let Some(g) = self.change(guild) { g.treasury = g.treasury.saturating_sub(amount); }
+    }
+
+    fn appoint(&mut self, player: u32, role: u32) {
+        if let Some(seat) = self.place(player) { seat.role = role; }
+    }
+
+    fn sit(&mut self, player: u32, guild: u32, role: u32, at: u64) {
+        if let Some(seat) = self.place(player) {
+            *seat = Seat { guild, role, joined: at, active: at, given: 0, peaks: seat.peaks };
+        }
+    }
+
+    fn rise(&mut self, player: u32) {
+        if let Some(seat) = self.place(player) { *seat = Seat { peaks: seat.peaks, ..Seat::default() }; }
+    }
+
+    fn found(&mut self, player: u32, at: u64, name: &String, tag: &String, text: &String) {
+        self.last = self.last.saturating_add(1);
+        self.guilds.push(Guild {
+            id: self.last, leader: player, name: name.clone(), tag: tag.clone(), text: text.clone(), founded: at,
+            mode: guilds::REQUEST, minimum: 0, tax: 5, level: 1, xp: 0, renown: 0, treasury: 0, path: 0,
+            upgrades: [(0, 0); 5], week: 0, contracts: Vec::new(), finished: 0, project: None,
+            built: Vec::new(), log: Vec::new(),
+        });
+        self.sit(player, self.last, LEADER, at);
+        self.log(self.last, Line { at, kind: CREATED, who: player, facts: [0; 4] });
+    }
+
+    fn admit(&mut self, player: u32, guild: u32, at: u64, kind: u32) {
+        self.sit(player, guild, MEMBER, at);
+        self.log(guild, Line { at, kind, who: player, facts: [0; 4] });
+        self.award(guild, 50, at);
+        let members = self.members(guild) as u64;
+        self.witness(guild, 3, members);
+    }
+
+    fn answer(&mut self, guild: u32, player: u32, accept: bool, at: u64) {
+        let accepted = accept && self.seat(player).guild == 0;
+        for r in self.requests.iter_mut() {
+            if r.guild == guild && r.player == player { r.state = if accepted { TAKEN } else { REFUSED }; }
+        }
+        if accepted {
+            self.admit(player, guild, at, ACCEPTED);
+        } else if !accept {
+            self.log(guild, Line { at, kind: DECLINED, who: player, facts: [0; 4] });
+        }
+    }
+
+    fn dismiss(&mut self, player: u32, line: Line) {
+        let guild = self.seat(player).guild;
+        self.rise(player);
+        self.log(guild, line);
+    }
+
+    fn close(&mut self, guild: u32) {
+        for seat in self.seats.iter_mut() {
+            if seat.guild == guild { *seat = Seat { peaks: seat.peaks, ..Seat::default() }; }
+        }
+        self.requests.retain(|r| r.guild != guild);
+        self.guilds.retain(|g| g.id != guild);
+    }
+
+    // The original checks achievements only at these moments, for all members.
+    fn witness(&mut self, guild: u32, peak: usize, value: u64) {
+        for seat in self.seats.iter_mut() {
+            if seat.guild != guild { continue; }
+            if let Some(best) = seat.peaks.get_mut(peak) { *best = (*best).max(value); }
+        }
+    }
+
+    fn award(&mut self, guild: u32, amount: u32, at: u64) {
+        let Some(g) = self.change(guild) else { return };
+        let (level, xp) = guildworks::gain(g.level, g.xp, amount);
+        let grown = g.level < level;
+        g.level = level;
+        g.xp = xp;
+        if !grown { return; }
+        g.note(Line { at, kind: LEVEL, who: 0, facts: [level, 0, 0, 0] });
+        self.witness(guild, 0, level as u64);
+        for seat in self.seats.iter_mut() {
+            if seat.guild == guild { seat.peaks[2] = seat.peaks[2].max(seat.given); }
+        }
+    }
+
+    // Tax first, then what the action achieved.
+    fn work(&mut self, player: u32, at: u64, work: Work) {
+        let guild = self.seat(player).guild;
+        self.levy(player, guild, at, work.taxed);
+        for _ in 0..work.wins {
+            self.award(guild, 1, at);
+            self.progress(guild, 0, 1, at);
+            self.progress(guild, 1, 1, at);
+        }
+        self.progress(guild, 0, work.kills, at);
+        self.progress(guild, 1, work.kills, at);
+        if work.crafts > 0 { self.award(guild, work.crafts.saturating_mul(2), at); }
+        self.progress(guild, 3, work.crafts, at);
+        self.progress(guild, 4, work.rares, at);
+        self.progress(guild, 5, work.gathers, at);
+        self.progress(guild, 6, work.explored, at);
+        self.progress(guild, 2, work.signups, at);
+        for _ in 0..work.rounds { self.award(guild, 10, at); }
+        self.progress(guild, 7, work.duels, at);
+    }
+
+    fn levy(&mut self, player: u32, guild: u32, at: u64, turns: u32) {
+        let Some(g) = self.change(guild) else { return };
+        let arrived = guildworks::received(guildworks::tax(turns, g.tax), g.level, g.treasury) as u64;
+        if arrived == 0 { return; }
+        g.treasury = g.treasury.saturating_add(arrived);
+        if let Some(seat) = self.place(player) {
+            seat.given = seat.given.saturating_add(arrived);
+            seat.active = at;
+        }
+    }
+
+    fn progress(&mut self, guild: u32, kind: u32, amount: u32, at: u64) {
+        if amount == 0 { return; }
+        let Some(g) = self.change(guild) else { return };
+        if !g.current(at) { return; }
+        let Some(c) = g.contracts.iter_mut().find(|c| c.offer.kind == kind && !c.done) else { return };
+        let (count, done) = guildworks::advance(c.count, amount, c.offer.target);
+        c.count = count;
+        c.done = done;
+        if !done { return; }
+        let offer = c.offer;
+        g.treasury = g.treasury.saturating_add(offer.treasury as u64);
+        g.renown = g.renown.saturating_add(offer.renown as u64);
+        g.finished = g.finished.saturating_add(1);
+        let finished = g.finished;
+        g.note(Line { at, kind: FINISHED, who: 0, facts: [kind, offer.xp, offer.treasury, offer.renown] });
+        self.award(guild, offer.xp, at);
+        self.witness(guild, 1, finished);
+    }
+
+    fn draw(&mut self, guild: u32, player: u32, at: u64) {
+        let seed = self.seed;
+        let Some(g) = self.change(guild) else { return };
+        let (a, b, c, next) = guildworks::weekly(seed, g.level);
+        g.week = quests::week(at);
+        g.contracts = [a, b, c].iter().map(|offer| Contract { offer: *offer, count: 0, done: false }).collect();
+        g.note(Line { at, kind: DRAWN, who: player, facts: [3, 0, 0, 0] });
+        self.seed = next;
+    }
+
+    fn reroll(&mut self, guild: u32, at: u64, contract: u32) {
+        let seed = self.seed;
+        let Some(g) = self.change(guild) else { return };
+        let used: Vec<u32> = g.contracts.iter().filter(|c| !c.done).map(|c| c.offer.kind).collect();
+        let Some((offer, next)) = guildworks::reroll(seed, &used, g.level) else { return };
+        let Some(old) = g.contracts.get(contract as usize).map(|c| c.offer.kind) else { return };
+        g.contracts.remove(contract as usize);
+        g.contracts.push(Contract { offer, count: 0, done: false });
+        g.note(Line { at, kind: REROLLED, who: 0, facts: [old, offer.kind, 0, 0] });
+        self.seed = next;
+    }
+
+    // Own turns, or pieces of one material.
+    fn give(&mut self, player: u32, at: u64, amount: u32, material: Option<u32>) {
+        let guild = self.seat(player).guild;
+        let Some(p) = self.change(guild).and_then(|g| g.project.as_mut()) else { return };
+        match material {
+            None => {
+                let part = guildworks::clipped(amount, p.turns, guildworks::effort(p.key));
+                p.give(player, part, None, 0);
+            }
+            Some(m) => {
+                let given = p.goods.get(m as usize).copied().unwrap_or(0);
+                let part = guildworks::clipped(amount, given, guildworks::need(p.key, m));
+                p.give(player, 0, material, part);
+            }
+        }
+        self.complete(guild, at);
+    }
+
+    fn complete(&mut self, guild: u32, at: u64) {
+        let Some(g) = self.change(guild) else { return };
+        if g.unmet() { return; }
+        let Some(p) = g.project.take() else { return };
+        g.built.push(Built { key: p.key, started: p.started, completed: at });
+        self.award(guild, guildworks::prize(p.key), at);
+        self.log(guild, Line { at, kind: BUILT, who: 0, facts: [p.key, 0, 0, 0] });
+    }
+}

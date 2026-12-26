@@ -290,7 +290,7 @@ pub fn settled(g: &Game, now: u64) -> Option<(Game, Vec<u8>)> {
 pub mod tests {
     use super::*;
     use crate::boss_log::tests::{crowd, hunter};
-    use crate::casino_page;
+    use crate::casino_page::{self, View};
     use crate::playbook::Edit;
     use crate::state::Action;
     use rotations::Slot;
@@ -314,7 +314,7 @@ pub mod tests {
     }
 
     // What a browser gets for the casino's address.
-    fn page(g: &Game, at: u64) -> String { crate::Server::read(g, "/casino", at, at).unwrap() }
+    fn page(g: &Game, at: u64) -> String { crate::Server::read(g, "/casino", at, at, 0).unwrap() }
 
     // The length of the save after a submitted bet, with fresh chance for every attempt.
     fn planned(g: &Game) -> Outcome<usize> {
@@ -409,13 +409,13 @@ pub mod tests {
             let [a, b] = [0, 1].map(|i| {
                 let g = &games[i];
                 let refused = g.change(g.version, alone(g, (5, 10), 1), at).err();
-                (casino_page::render(g, &Hall::alone(g, at), at, None).unwrap(), refused, g.casino.fits(&g.casino.table()))
+                (casino_page::render(g, &Hall::alone(g, at), at, View::Table).unwrap(), refused, g.casino.fits(&g.casino.table()))
             });
             assert!(a == b);
         }
         let [a, b] = [0, 1].map(|i| {
             let g = paid(&games[i], NOW + 60_000).unwrap();
-            casino_page::render(&g, &Hall::alone(&g, NOW), NOW + 60_000, None).unwrap()
+            casino_page::render(&g, &Hall::alone(&g, NOW), NOW + 60_000, View::Table).unwrap()
         });
         assert!(a != b);
     }
@@ -452,7 +452,7 @@ pub mod tests {
         // The running game does not open the round again when its clock moves back.
         let mut watch = crate::casino_store::Watch::default();
         let mut visit = |form: Option<&str>, at| crate::Server::play(&mut g.clone(), &store, None,
-            if form.is_some() { "/play/casino-bet" } else { "/casino" }, form, at, &mut watch);
+            if form.is_some() { "/play/casino-bet" } else { "/casino" }, form, at, &mut watch, &mut 0);
         assert!(visit(None, NOW + 61_000).unwrap().contains("data-number"));
         let html = visit(None, NOW + 45_000).unwrap();
         assert!(html.contains("data-number") && html.contains("The clock of the game was set back"));
@@ -493,7 +493,7 @@ pub mod tests {
             assert_eq!(Game::decode(&raw, at).unwrap().encode(), raw);
             let due = paid(&g, at).unwrap();
             assert!(raw.len() <= localsave::MAX_PAYLOAD_LEN && due.encode().len() > localsave::MAX_PAYLOAD_LEN);
-            assert!(casino_page::render(&g, &Hall::alone(&g, at), at, None).unwrap().contains("your save file is full"));
+            assert!(casino_page::render(&g, &Hall::alone(&g, at), at, View::Table).unwrap().contains("your save file is full"));
             assert_eq!(page(&g, at).contains("your save file is full"), !fits);
             let Some((next, bytes)) = settled(&g, at) else {
                 // Whatever fits without the payment can still be done, except another bet.
@@ -539,7 +539,7 @@ pub mod tests {
         }
         let titles = crate::honors::fresh(&done);
         assert!(titles.len() == 2 && crate::honors::fresh(&tracked).is_empty());
-        let html = casino_page::render(&done, &Hall::alone(&done, stop), stop, None).unwrap();
+        let html = casino_page::render(&done, &Hall::alone(&done, stop), stop, View::Table).unwrap();
         assert!(html.contains(&format!("{} · <a href=\"/achievements/casino\">{}</a>", SINCE, titles.join(" · "))));
         // The very next action can claim it, once.
         let claimed = act(&done, Action::Reward(130), stop);

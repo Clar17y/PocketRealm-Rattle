@@ -1,0 +1,154 @@
+#![dialect(Rust)]
+
+use super::*;
+use super::table::{ACTIVATE, GUARD, JOIN, PREPARE};
+use std::cmp::Ordering;
+
+#[test]
+fn life_cycle_refuses_in_order() {
+    assert_eq!(prepare(UPCOMING, false), 0);
+    assert_eq!(refusal(PREPARE, prepare(UPCOMING, true)), Err("SEASON_ALREADY_BOOTSTRAPPED"));
+    assert_eq!(refusal(PREPARE, prepare(ACTIVE, true)), Err("SEASON_NOT_UPCOMING"));
+    assert_eq!(refusal(ACTIVATE, activate(UPCOMING, true, false)), Ok(()));
+    assert_eq!(refusal(ACTIVATE, activate(ENDED, false, true)), Err("SEASON_NOT_UPCOMING"));
+    assert_eq!(refusal(ACTIVATE, activate(UPCOMING, false, true)), Err("SEASON_NOT_BOOTSTRAPPED"));
+    assert_eq!(refusal(ACTIVATE, activate(UPCOMING, true, true)), Err("ACTIVE_SEASON_EXISTS"));
+    for status in 0..5 {
+        assert_eq!(finish(status) == 0, status == ACTIVE);
+        assert_eq!(settle(status) == 0, status == ENDED);
+        assert_eq!(guard(false, status), 0);
+        assert_eq!(switch(false, status), 0);
+        assert_eq!(switch(true, status) == 0, status == ACTIVE);
+    }
+    assert_eq!(refusal(GUARD, guard(true, ACTIVE)), Ok(()));
+    assert_eq!(refusal(GUARD, guard(true, ENDED)), Err("SEASON_ENDED"));
+    for status in [UPCOMING, ARCHIVED, 9] {
+        assert_eq!(refusal(GUARD, guard(true, status)), Err("SEASON_STATE_UNAVAILABLE"));
+    }
+    assert_eq!(refusal(JOIN, join(false, true, true)), Err("NO_ACTIVE_SEASON"));
+    assert_eq!(refusal(JOIN, join(true, true, true)), Err("SEASON_CHARACTER_EXISTS"));
+    assert_eq!(refusal(JOIN, join(true, false, true)), Err("USERNAME_TAKEN"));
+    assert_eq!(refusal(JOIN, join(true, false, false)), Ok(()));
+    assert_eq!(refusal(99, 1), Err("INVALID_STATE"));
+    assert_eq!(refusal(99, 0), Ok(()));
+    assert_eq!(refusal(JOIN, 9), Err("INVALID_STATE"));
+}
+
+#[test]
+fn categories_and_groups() {
+    let sizes = [4, 2, 4, 8, 2, 3, 2];
+    let mut seen = [0; 8];
+    for c in 0..30 { seen[group(c) as usize] += 1; }
+    assert_eq!(&seen[..7], &sizes);
+    assert_eq!(seen[7], 5);
+    assert_eq!((0..25).filter(|&c| by_xp(c)).count(), 16);
+    assert!(!by_xp(5) && by_xp(6) && by_xp(20) && !by_xp(21) && by_xp(22) && !by_xp(23));
+    let mut order: Vec<u32> = (0..7).collect();
+    order.sort_by_key(|&g| alpha(g));
+    assert_eq!(order, [6, 1, 3, 4, 5, 0, 2]);
+    assert_eq!(alpha(7), 7);
+}
+
+#[test]
+fn gains_need_a_row_and_a_snapshot() {
+    assert_eq!(gain(true, true, 10, 4), 6);
+    assert_eq!(gain(true, true, 4, 10), 0);
+    assert_eq!(gain(false, true, 10, 4), 0);
+    assert_eq!(gain(true, false, 10, 4), 0);
+    assert_eq!(gain(true, true, u64::MAX, 0), u64::MAX);
+}
+
+#[test]
+fn places_share_ties_and_stop() {
+    assert_eq!(winners(&[]), []);
+    assert_eq!(winners(&[(1, 0), (2, 0)]), []);
+    assert_eq!(winners(&[(1, 5), (2, 9), (3, 7), (4, 1)]), [(2, 1), (3, 2), (1, 3)]);
+    assert_eq!(winners(&[(1, 9), (2, 9), (3, 8)]), [(2, 1), (1, 1), (3, 3)]);
+    assert_eq!(winners(&[(1, 9), (2, 9), (3, 9), (4, 8)]), [(3, 1), (2, 1), (1, 1)]);
+    let six: Vec<(u32, u64)> = (1..=6).map(|id| (id, 9)).collect();
+    assert_eq!(winners(&six), [(6, 1), (5, 1), (4, 1), (3, 1), (2, 1)]);
+    assert_eq!(winners(&[(1, 9), (2, 8), (3, 8), (4, 8), (5, 8), (6, 8)]),
+        [(1, 1), (6, 2), (5, 2), (4, 2), (3, 2)]);
+    assert_eq!(winners(&[(1, 9), (2, 8), (3, 7), (4, 7), (5, 7), (6, 7)]),
+        [(1, 1), (2, 2), (6, 3), (5, 3), (4, 3)]);
+    assert_eq!(winners(&[(1, 1), (2, 0)]), [(1, 1)]);
+}
+
+#[test]
+fn weeks_and_snapshots() {
+    let monday_ms = 1_777_248_000_000; // 2026-04-27T00:00:00Z
+    assert_eq!(monday(monday_ms + 30_000), monday_ms);
+    assert_eq!(monday(monday_ms - 1), monday_ms - WEEK);
+    assert_eq!(wait(monday_ms + 30_000, true), 0);
+    assert_eq!(wait(monday_ms + 30_000, false), WEEK - 30_000);
+    assert_eq!(wait(monday_ms + 120_000, true), WEEK - 120_000);
+    assert!(window(monday_ms + 119_999, monday_ms) && !window(monday_ms + 120_000, monday_ms));
+    assert_eq!(previous(monday_ms) + WEEK, monday_ms);
+    assert!(due(0, monday_ms) && due(monday_ms - WEEK, monday_ms));
+    assert!(!due(monday_ms, monday_ms) && !due(monday_ms + WEEK, monday_ms));
+    assert!(fresh(monday_ms + 1_209_599_999, monday_ms));
+    assert!(!fresh(monday_ms + 1_209_600_000, monday_ms));
+}
+
+fn row(id: u32, name: &str, gold: u64, silver: u64, bronze: u64, groups: [u64; 7]) -> Medals {
+    Medals { id, name: name.to_string(), count: Count { total: gold + silver + bronze, gold, silver, bronze }, groups }
+}
+
+#[test]
+fn collectors_order_and_pages() {
+    assert_eq!(dictionary("alice", "Bob"), Ordering::Less);
+    assert_eq!(dictionary("a", "A"), Ordering::Less);
+    assert_eq!(dictionary("Ab", "aC"), Ordering::Less);
+    assert_eq!(dictionary("_z", "0a"), Ordering::Less);
+    assert_eq!(dictionary("9", "a"), Ordering::Less);
+    assert_eq!(dictionary("ab", "abc"), Ordering::Less);
+    assert_eq!(dictionary("x1", "x1"), Ordering::Equal);
+    let rows = [
+        row(1, "zed", 1, 1, 0, [2, 0, 0, 0, 0, 0, 0]),
+        row(2, "Amy", 2, 0, 0, [0, 1, 0, 0, 0, 0, 1]),
+        row(3, "amy", 2, 0, 0, [1, 1, 1, 1, 0, 0, 0]),
+        row(4, "none", 0, 0, 0, [0; 7]),
+        row(5, "bo", 0, 3, 0, [0, 0, 0, 0, 0, 3, 0]),
+    ];
+    let board = collectors(&rows);
+    assert_eq!(board.iter().map(|c| (c.rank, c.id)).collect::<Vec<_>>(), [(1, 5), (2, 3), (3, 2), (4, 1)]);
+    assert_eq!(board[1].top, [(1, 1), (3, 1), (0, 1)]);
+    assert_eq!(board[2].top, [(6, 1), (1, 1)]);
+    assert_eq!(page(64, None, None, true), (0, 25));
+    assert_eq!(page(64, Some(40), None, false), (0, 25));
+    assert_eq!(page(64, Some(40), None, true), (28, 53));
+    assert_eq!(page(64, Some(63), None, true), (39, 64));
+    assert_eq!(page(64, Some(5), None, true), (0, 25));
+    assert_eq!(page(10, Some(9), Some(3), true), (7, 10));
+    assert_eq!(page(10, Some(9), Some(0), false), (0, 1));
+    assert_eq!(page(10, Some(9), Some(99), true), (0, 10));
+    assert_eq!(page(0, None, None, false), (0, 0));
+}
+
+#[test]
+fn tiers_and_merge_sums() {
+    assert_eq!(taken(64, 1, 3), 3);
+    assert_eq!(taken(2, 1, 3), 2);
+    assert_eq!(taken(2, 3, 9), 0);
+    assert_eq!(taken(10, 4, 10), 7);
+    assert_eq!(taken(0, 1, 1), 0);
+    assert_eq!(grow(2, 5, 0, 9), Growth { level: 2, points: 5 });
+    assert_eq!(grow(2, 5, 50, 4), Growth { level: 4, points: 7 });
+    assert_eq!(grow(4, 5, 1, 4), Growth { level: 4, points: 5 });
+    assert_eq!(grow(100, 4_294_967_195, 1, 100).points, 4_294_967_195);
+    assert_eq!(points(7, 3), 0);
+    assert_eq!(add(COLUMN - 1, 1, COLUMN), Sum { fits: true, total: COLUMN });
+    assert_eq!(add(COLUMN, 1, COLUMN), Sum { fits: false, total: COLUMN });
+    assert_eq!(add(1, COLUMN, COLUMN), Sum { fits: false, total: 1 });
+    assert_eq!(add(EXPERIENCE, 0, EXPERIENCE), Sum { fits: true, total: EXPERIENCE });
+    assert_eq!(add(EXPERIENCE + 1, 0, EXPERIENCE).fits, false);
+    // Neither side of the largest possible sum may wrap around.
+    assert_eq!(add(u64::MAX, u64::MAX, u64::MAX).fits, false);
+    assert_eq!(add(1, u64::MAX, EXPERIENCE).fits, false);
+    let old = Badge { at: 50, claimed: false };
+    assert_eq!(badge(old, Badge { at: 40, claimed: true }), Badge { at: 40, claimed: true });
+    assert_eq!(badge(Badge { at: 50, claimed: true }, Badge { at: 40, claimed: false }), Badge { at: 40, claimed: true });
+    assert_eq!(badge(old, Badge { at: 50, claimed: true }), old);
+    assert_eq!(badge(old, Badge { at: 60, claimed: true }), old);
+    assert_eq!((resume(true, false), resume(true, true), resume(false, true), resume(false, false)), (0, 0, 1, 2));
+}

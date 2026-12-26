@@ -131,6 +131,13 @@ clean evasion level draw =
 abbrev pub escaped : Bool → ℕ → ℕ
 escaped unhurt cap = E.player_hp (cond unhurt 2 1) cap
 
+-- What a challenge leaves. An attacker without HP keeps what the escape
+-- allows, and fractions are dropped. Then hits dealt and taken by each side.
+abbrev pub remains : ℕ → ℕ → Float → Float → ℕ → ℕ → (ℕ × ℕ × ℕ) × (ℕ × ℕ) × (ℕ × ℕ)
+remains hp saved stamina mana mine theirs =
+    ((cond (eqb hp 0) saved hp, float_as_unsigned 32 stamina, float_as_unsigned 32 mana),
+        (mine, theirs), (theirs, mine))
+
 -- How many newer fights of the same member there are.
 abbrev pub kept : ℕ → Bool
 kept newer = ltb newer 100

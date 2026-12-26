@@ -115,6 +115,12 @@ pub fn render(out: &mut String, g: &Game) -> Outcome<()> {
 <p>Luck and Protection work together. Use up each scroll before buying another of its kind. Rerolls use neither. Every completed upgrade consumes the sacrifice.</p></div>
 <div class="scrolls">"#);
     for id in [TALENT, LUCK, PROTECTION] { card(out, g, id)?; }
+    if g.guild.tie.as_ref().is_some_and(|tie| tie.present.hall.seat(tie.actor).guild != 0) {
+        let product = tokens::product(tokens::REROLL).ok_or("INVALID_STATE")?;
+        let _ = write!(out, r#"<article class="panel"><b>{} tokens</b><h3>{}</h3>
+<p>Leaders and officers replace a contract on the <a href="/guild/contracts">contracts page of the guild</a>.</p></article>"#,
+            product.cost, escape_html(product.name));
+    }
     out.push_str("</div>");
     prestige(out, g)?;
     out.push_str("</section>");
@@ -138,6 +144,7 @@ pub fn receipt(purchase: Purchase) -> String {
 mod tests {
     use super::{Game, LUCK, PROTECTION, TALENT};
     use crate::{api, characters, page};
+    use crate::guide_store::tests::skipped;
     use crate::state::{Action, Receipt};
 
     const START: u64 = 1_700_000_000_000;
@@ -146,7 +153,7 @@ mod tests {
 
     // Supply compacted awards for display cases, keeping real assignment IDs and dates.
     fn funded(named: bool, earned: u32) -> Game {
-        let player = if named { Game::create(START, "Rowan_01").unwrap() } else {
+        let player = if named { skipped(Game::create(START, "Rowan_01").unwrap()) } else {
             Game::decode(b"PR1 7 113 0 1700000000000 0 125 1700000000000 103 1700000000000 53 1700000000000 0 0 0 0 0 0\n", START).unwrap()
         };
         let (mut g, _) = player.change(player.version, Action::QuestOpen, START).unwrap();
@@ -167,7 +174,7 @@ mod tests {
 
     #[test]
     fn shop_is_read_only_before_opening_when_short_or_at_revision_limit() {
-        let g = Game::create(NOW, "Rowan_01").unwrap();
+        let g = skipped(Game::create(NOW, "Rowan_01").unwrap());
         let before = g.encode();
         let html = view(&g, NOW, None);
         assert!(html.contains("Quest tokens · 0 available") && html.contains("Open the quest board"));

@@ -61,6 +61,12 @@ fn fp(n: u32) -> MaybeNan<f64> {
     FloatCast::cast(n)
 }
 
+/// Chance of a hidden cache on each turn of a Champion.
+#[total]
+pub fn champion_cache() -> MaybeNan<f64> {
+    (fp(1) / fp(5_000)) * (fp(11) / fp(10))
+}
+
 pub fn roll(
     zone: u32, progress: u32, known: u32, champion: bool, turns: u32, seed: u32,
 ) -> Result<Tape, &'static str> {
@@ -71,16 +77,24 @@ pub fn roll(
 pub fn roll_under(
     marks: &[Mark], zone: u32, progress: u32, known: u32, champion: bool, turns: u32, seed: u32,
 ) -> Result<Tape, &'static str> {
+    roll_taxed(marks, zone, progress, known, champion, turns, 0, seed)
+}
+
+/// The player chooses the offer. A guild's tax in percent shortens the trip.
+pub fn roll_taxed(
+    marks: &[Mark], zone: u32, progress: u32, known: u32, champion: bool, offer: u32, rate: u32, seed: u32,
+) -> Result<Tape, &'static str> {
     validate(zone, progress)?;
     if !atlas::valid_known(known) || !atlas::known(known, zone) {
         return Err("INVALID_STATE");
     }
-    if exploration::validate(turns, 1) != 0 { return Err("INVALID_TURNS"); }
+    if exploration::validate(offer, 1) != 0 { return Err("INVALID_TURNS"); }
+    let turns = offer - guildworks::tax(offer, rate);
 
     // A hidden neighbor keeps the slot active even below its discovery gate.
     let base = atlas::exit_base(zone, known);
     let percent = atlas::percent(zone, progress);
-    let cache = (fp(1) / fp(5_000)) * (fp(11) / fp(10));
+    let cache = champion_cache();
     let present = if champion { 1 } else { 0 };
     let n = turns as usize;
     let mut draws: Vec<MaybeNan<f64>> = Vec::with_capacity(6 * n);

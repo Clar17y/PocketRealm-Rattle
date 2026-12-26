@@ -54,6 +54,14 @@ impl Ledger {
         Ok(())
     }
 
+    /// A piece from elsewhere brings the changes that it has had.
+    pub fn adopt(&mut self, id: u32, code: u32, steps: u32) -> Outcome<()> {
+        let changed = self.changed.checked_add(steps).ok_or("CAMPAIGN_LIMIT")?;
+        self.set(id, code)?;
+        self.changed = changed;
+        Ok(())
+    }
+
     pub fn remove(&mut self, id: u32) {
         if let Ok(i) = self.position(id) { self.rows.remove(i); }
     }
@@ -95,21 +103,26 @@ fn steps(rarity: u32, code: u32, d: forge::Details) -> Option<u32> {
     if picks == d.rarity - 1 { Some(upgrades + 1) } else { None }
 }
 
+/// The fewest changes that turn a plain piece into this roll.
+pub fn made(rarity: u32, code: u32) -> Option<u32> { steps(rarity, 0, details(code).ok()?) }
+
 pub fn validate(g: &Game) -> Outcome<()> {
     let ledger = &g.forge;
     if ledger.changed == 0 && ledger.rows.is_empty() { return Ok(()); }
-    if ledger.changed > g.version { return Err(BAD_SAVE); }
+    let changed = ledger.changed.checked_sub(g.seasons.forged).ok_or(BAD_SAVE)?;
+    if changed > g.version { return Err(BAD_SAVE); }
     // World counters leave no tombstones. Everywhere else each success
     // must have consumed a numbered sacrifice. An empty ledger additionally
     // requires the last surviving target to have been retired.
     let legacy = g.gear.as_ref().map(|q| q.edits.iter().filter(|e| e.maximum == 0).count()).unwrap_or(0);
     // Live gifts are already in items. Retired awards can never have been
     // sacrifices or the last surviving target of a Forge operation. A shield
-    // from Vex can be either, and his upgrade also removes its roll.
+    // from Vex can be either, and his upgrade also removes its roll. So can
+    // an off-hand from a season.
     let retired = (g.rack.next as usize).checked_sub(1 + g.rack.items.len())
         .and_then(|n| n.checked_sub(g.deliveries.retired(1) as usize)).ok_or(BAD_SAVE)?
-        + g.deliveries.shields.reworked();
-    let sacrifices = if g.world.is_none() { ledger.changed as u64 } else { 0 };
+        + g.deliveries.shields.reworked() + g.deliveries.spares.gone();
+    let sacrifices = if g.world.is_none() { changed as u64 } else { 0 };
     if (retired as u64 + legacy as u64) < sacrifices + ledger.rows.is_empty() as u64 { return Err(BAD_SAVE); }
     covers(g, &[])
 }

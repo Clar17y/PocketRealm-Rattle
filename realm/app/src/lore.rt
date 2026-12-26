@@ -1,0 +1,136 @@
+//! The original's descriptions of items, creatures and places. They stand in
+//! a file beside the pictures, because they would make the program 183 KB
+//! larger. It is read once, before the first page. Until then no page shows
+//! any, so pages in unit tests have none.
+use crate::page::escape_html;
+use crate::state::{Game, Outcome};
+use std::fmt::Write as _;
+use std::fs;
+use std::sync::OnceLock;
+
+/// Two choices of the player. The rules of the accounts only know their numbers.
+const ITEM_TEXTS: u32 = 12;
+const CREATURE_LORE: u32 = 13;
+
+/// Kind, name and text of each line. Only the moods of a place have several.
+struct Texts(Vec<[String; 3]>);
+
+static TEXTS: OnceLock<Texts> = OnceLock::new();
+
+pub fn load(assets: &str) -> Outcome<()> {
+    let raw = fs::read_to_string(format!("{}/texts.tsv", assets)).map_err(|_| "MISSING_ASSETS")?;
+    TEXTS.set(Texts::read(&raw).ok_or("MISSING_ASSETS")?).map_err(|_| "MISSING_ASSETS")
+}
+
+pub fn item(out: &mut String, g: &Game, name: &str) {
+    if g.settings.get(ITEM_TEXTS) == 0 { return; }
+    if let Some(texts) = TEXTS.get() { texts.item(out, name); }
+}
+
+/// What this many victories have told about a creature.
+pub fn creature(out: &mut String, g: &Game, name: &str, kills: u64) {
+    if let Some(texts) = TEXTS.get() { texts.creature(out, name, kills, g.settings.get(CREATURE_LORE) != 0); }
+}
+
+/// The original draws a mood each time the player selects the place. Here
+/// every change of the save moves on to the next one.
+pub fn place(out: &mut String, g: &Game, name: &str) {
+    if let Some(texts) = TEXTS.get() { texts.place(out, name, g.version); }
+}
+
+fn fold(out: &mut String, title: &str, inside: &str) {
+    let _ = write!(out, r#"<details class="lore"><summary>{}</summary>{}</details>"#, title, inside);
+}
+
+fn paragraph(text: &str) -> String { format!("<p>{}</p>", escape_html(text)) }
+
+impl Texts {
+    fn read(raw: &str) -> Option<Self> {
+        let mut lines = Vec::new();
+        for line in raw.lines() {
+            let mut fields = line.split('\t').map(|f| f.to_string());
+            let row = [fields.next()?, fields.next()?, fields.next()?];
+            if fields.next().is_some() || row.iter().any(|f| f.is_empty()) { return None; }
+            lines.push(row);
+        }
+        if lines.is_empty() { None } else { Some(Self(lines)) }
+    }
+
+    fn all(&self, kind: &str, name: &str) -> Vec<&str> {
+        self.0.iter().filter(|row| row[0] == kind && row[1] == name).map(|row| row[2].as_str()).collect()
+    }
+
+    fn item(&self, out: &mut String, name: &str) {
+        if let Some(text) = self.all("item", name).first() { fold(out, "Description", &paragraph(text)); }
+    }
+
+    fn creature(&self, out: &mut String, name: &str, kills: u64, lore: bool) {
+        if kills == 0 { return; }
+        let mut parts = String::new();
+        for (kind, title, need) in [("appearance", "Appearance", 1), ("behavior", "Behaviour", 10), ("lore", "Lore", 25)] {
+            let found = self.all(kind, name);
+            let Some(text) = found.first() else { continue };
+            if !lore {
+                out.push_str(&paragraph(text));
+                return;
+            }
+            let text = if kills < need { format!("??? (Defeat {}+)", need) } else { escape_html(text) };
+            let _ = write!(parts, "<p><b>{}</b> {}</p>", title, text);
+        }
+        if !parts.is_empty() { fold(out, "Description", &parts); }
+    }
+
+    fn place(&self, out: &mut String, name: &str, change: u32) {
+        let moods = self.all("mood", name);
+        let mood = moods.get(change as usize % moods.len().max(1));
+        let parts: String = self.all("arrival", name).iter().chain(mood).map(|text| paragraph(text)).collect();
+        if !parts.is_empty() { fold(out, "Zone Lore", &parts); }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RAW: &str = "item\tOak Log\tHeavy & \"green\".\nappearance\tForest Rat\tBrown.\nbehavior\tForest Rat\tShy.\n\
+lore\tForest Rat\tOld.\narrival\tMillbrook\tHere it is.\nmood\tMillbrook\tMorning.\nmood\tMillbrook\tNight.\n";
+
+    fn shown(write: impl Fn(&Texts, &mut String)) -> String {
+        let mut out = String::new();
+        write(&Texts::read(RAW).unwrap(), &mut out);
+        out
+    }
+
+    #[test]
+    fn victories_reveal_a_creature_part_by_part() {
+        let rat = |kills: u64, lore: bool| shown(|t, out| t.creature(out, "Forest Rat", kills, lore));
+        let page = |behavior: &str, lore: &str| format!(r#"<details class="lore"><summary>Description</summary><p><b>Appearance</b> Brown.</p><p><b>Behaviour</b> {}</p><p><b>Lore</b> {}</p></details>"#, behavior, lore);
+        let (second, third) = ("??? (Defeat 10+)", "??? (Defeat 25+)");
+        for (kills, want) in [(0, String::new()), (1, page(second, third)), (9, page(second, third)), (10, page("Shy.", third)),
+                              (24, page("Shy.", third)), (25, page("Shy.", "Old.")), (u64::MAX, page("Shy.", "Old."))] {
+            assert_eq!(rat(kills, true), want, "{}", kills);
+            assert_eq!(rat(kills, false), if kills == 0 { "" } else { "<p>Brown.</p>" });
+        }
+        assert_eq!(shown(|t, out| t.creature(out, "Oak Log", 25, true)), "");
+    }
+
+    #[test]
+    fn items_and_places_have_one_text_at_a_time() {
+        assert_eq!(shown(|t, out| t.item(out, "Oak Log")),
+            r#"<details class="lore"><summary>Description</summary><p>Heavy &amp; &quot;green&quot;.</p></details>"#);
+        assert_eq!(shown(|t, out| t.item(out, "Oak")), "");
+        for (change, mood) in [(0, "Morning."), (1, "Night."), (2, "Morning."), (u32::MAX, "Night.")] {
+            assert_eq!(shown(|t, out| t.place(out, "Millbrook", change)),
+                format!(r#"<details class="lore"><summary>Zone Lore</summary><p>Here it is.</p><p>{}</p></details>"#, mood));
+        }
+        assert_eq!(shown(|t, out| t.place(out, "Forest Rat", 0)), "");
+    }
+
+    #[test]
+    fn a_damaged_file_is_refused() {
+        assert_eq!(Texts::read(RAW).unwrap().0.len(), 7);
+        for bad in ["", "\n", "item\tOak Log\n", "item\t\tHeavy.\n", "item\tOak Log\tHeavy.\tGreen.\n", "item\tOak Log\tHeavy.\n\n"] {
+            assert!(Texts::read(bad).is_none(), "{:?}", bad);
+        }
+    }
+}

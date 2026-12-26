@@ -102,7 +102,7 @@ fn variants(out: &mut String, all: &[Known; 107]) {
     let mut revealed = false;
     out.push_str(r#"<div class="pieces">"#);
     for k in 1..=VARIANTS {
-        let kills = bestiary::among(&std::array::from_fn(|i| all[i].each[k as usize]));
+        let kills = all.iter().map(|row| row.each[k as usize]).sum();
         let (known, Some(t)) = (bestiary::variant(kills), bestiary::traits(k)) else { continue };
         if !known.name {
             out.push_str(r#"<article class="panel unknown"><h2>???</h2><p>Encounter this prefix to learn about it.</p></article>"#);
