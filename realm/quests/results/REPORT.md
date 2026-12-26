@@ -47,6 +47,8 @@ Builds used an existing compiler and a shared action cache. Other builds could r
 
 [First run](timing.json) · [Repeat](repeat.json) · [Driver](../../checks/quests_bench.py) · [Check the tables](check.py)
 
+These timings can't be repeated with later games. The driver expects the daily quests of this release. The casino added two more kinds to them, so the driver stops at the first board.
+
 | Measurement | n per run | timing median | timing p95 | repeat median | repeat p95 |
 |---|---:|---:|---:|---:|---:|
 | Unopened board (ms) | 128 | 0.3538 | 0.5247 | 0.3624 | 0.4531 |

@@ -7,7 +7,7 @@ REALM = HERE.parents[1]
 sys.path[:0] = [str(REALM / "checks"), str(REALM.parent)]
 import siteplay_bench as bench
 from realm.arrival.results.check import LIBRARY
-from realm.casino.results.check import figures, fingerprint
+from realm.casino.results.check import figures
 from realm.field.results.check import digest, positive, read, require
 from realm.pvp.results.check import SOURCES as PRIOR
 from realm.results import recorded
@@ -76,11 +76,7 @@ EXPECTED = {
     "arrival_compare": "6adaf61c0aa0d27765904d9538199afc0b4e38dcee1583dae227ec2bb90910e6",
     "siteplay_restart": "b5063acc3cfccce49a4d06baa63f97aac904bdcfbbb0a8886df52ae178eb448d",
 }
-
-
-def evidence(name, data):
-    require(name in EXPECTED, "unknown observation")
-    require(fingerprint(data) == EXPECTED[name], name)
+evidence = recorded.fingerprints(EXPECTED)
 
 
 def coverage_table():
