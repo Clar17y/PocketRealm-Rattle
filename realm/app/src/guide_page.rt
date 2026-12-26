@@ -3,7 +3,7 @@
 use crate::cargo::{self, in_town};
 use crate::page::{self, escape_html, gear_form};
 use crate::state::{Game, Outcome};
-use crate::{badge_page, characters, discipline, guide_store, news, production, production_page, smithy, world};
+use crate::{badge_page, characters, discipline, guide_store, news, production, production_page, site_fight, smithy, world};
 use camp::View;
 use std::fmt::Write;
 
@@ -36,6 +36,7 @@ fn played(g: &Game) -> bool {
         || g.journey.as_ref().is_some_and(|j| j.last.at != 0)
         || g.hunt.as_ref().is_some_and(|h| h.last.at != 0)
         || g.room.as_ref().is_some_and(|r| r.last.is_some())
+        || g.sites.as_ref().is_some_and(|s| s.last.is_some())
         || g.world.as_ref().is_some_and(|w| w.trip.is_some() || w.journey.is_some() || w.hunt.is_some()))
 }
 
@@ -177,13 +178,14 @@ fn advice(g: &Game, v: &View, time: u64, step: u32) -> Outcome<String> {
     let text = match step {
         tutorial::DONE if g.badges.is_some() => "Finishing the guide earns you the title The Graduate.",
         tutorial::DONE => "Finishing earns the title The Graduate, but this character does not track achievements. Start tracking first, because you can only finish once.",
+        _ if site_fight::locked(g, time) => r#"You are in the middle of a site fight. <a href="/site-fight">Return to it</a> first."#,
         _ if g.hero.recovery != 0 => r#"You were knocked out. <a href="/rest">Recover at camp</a> first."#,
         6..=8 if town => r#"Leave town first. Open the <a href="/map">World map</a> and choose a wild place."#,
         6 | 7 if v.hp == 0 => r#"<a href="/rest">Rest at camp</a> to restore your health first."#,
         6 if v.turns < tutorial::cost(true, 0) as u64 => "You need 100 turns for this. You earn one turn per second.",
         6 => r#"Open <a href="/explore">Explore</a>. Your first exploration costs exactly 100 turns."#,
         7 if !site_open(g, time)? => r#"No site is left here. <a href="/explore">Explore</a> to find another one."#,
-        7 => r#"Open <a href="/sites">Sites</a> and clear every room of one site. For now, site rooms use Light Attack. Your <a href="/templates">template</a> under Skills works in hunts and ambushes."#,
+        7 => r#"Open <a href="/sites">Sites</a> and clear every room of one site. An automatic fight follows your <a href="/templates">template</a>. By hand you choose a target before each round."#,
         8 if !deposit_open(g, time)? => r#"You cannot gather anything here right now. <a href="/explore">Explore</a> to find another deposit."#,
         8 if world::zone(g) == atlas::FOREST_EDGE => r#"Choose a deposit under <a href="/#gather">Gathering</a>. Four Oak Logs are enough for both crafting lessons."#,
         8 => r#"Choose a deposit under <a href="/#gather">Gathering</a>."#,
@@ -268,6 +270,7 @@ const HINTS: [(&str, &str); 14] = [
 <p>Explore deeper into a zone to unlock higher-tier mobs and discover connections to new areas.</p>
 <p><b>Tip:</b> Retracing your last route is free.</p>"),
     ("Encounter Sites", "<p><b>Multi-Room Combat</b><br>Encounter sites are multi-room dungeons. Clear each room to advance. Your HP, stamina, and mana carry between rooms but regenerate naturally while you’re between fights.</p>
+<p><b>Automatic or by Hand</b><br>An automatic fight uses your active combat template to clear a room instantly. Fighting by hand lets you control each round. Rooms cleared automatically earn a bonus loot chance on site completion.</p>
 <p><b>Splash Cascade</b><br>When your attack misses, it bounces to other enemies in the room. Each bounce re-rolls hit chance against a new target.</p>
 <p><b>Mob Decay</b><br>Encounter site mobs decay over time.</p>
 <p><b>Chest Reward</b><br>Clearing all rooms unlocks a chest with materials and a chance at a recipe. More rooms cleared automatically = better bonus rolls.</p>"),
@@ -504,6 +507,9 @@ mod tests {
         for (step, text) in [(7, "No site is left here"), (8, "cannot gather anything here")] {
             assert!(home(&at_step(&empty, step)).contains(text));
         }
+        // A fight by hand holds up everything else, so each step leads back to it.
+        let fight = act(&g, Action::SiteStart(true, 3), NOW);
+        for step in 6..12 { assert!(home(&at_step(&fight, step)).contains(r#"<a href="/site-fight">Return to it</a> first."#)); }
         let mut rich = town.clone();
         rich.field.stock[1] = 2;
         for step in [10, 11] { assert!(home(&at_step(&rich, step)).contains(r#"Open the <a href="/workshop">Workshop</a>"#)); }

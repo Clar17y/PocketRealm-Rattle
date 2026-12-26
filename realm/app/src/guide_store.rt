@@ -59,6 +59,7 @@ fn deed(g: &Game, receipt: &Receipt) -> u32 {
             return if atlas::town(world::zone(g)) { tutorial::ARRIVED } else { 0 },
         Receipt::Room => g.room.as_ref().and_then(|r| r.last.as_ref()).is_some_and(|b| b.complete == 1),
         Receipt::WorldRoom => g.ruins.as_ref().is_some_and(|r| r.last.complete == 1),
+        Receipt::Site(true) => g.sites.as_ref().and_then(|s| s.last.as_ref()).is_some_and(|r| r.end.complete),
         _ => false,
     };
     if done { tutorial::CLEARED } else { 0 }
@@ -130,7 +131,8 @@ pub fn validate(g: &Game) -> Outcome<()> {
     // Reports are replaced but never removed. A skipped guide proves none.
     let forest = g.journey.as_ref().map(|j| &j.last).filter(|t| t.at != 0);
     let world = g.world.as_ref().and_then(|w| w.journey.as_ref());
-    let fought = g.ruins.is_some() || g.room.as_ref().is_some_and(|r| r.last.is_some());
+    let fought = g.ruins.is_some() || g.room.as_ref().is_some_and(|r| r.last.is_some())
+        || g.sites.as_ref().is_some_and(|s| s.last.is_some());
     if r.step != arrival::SKIPPED && ((r.step > tutorial::EXPLORE && forest.is_none() && world.is_none())
         || (r.step > tutorial::EXPLORE + 1 && !fought)) { return Err(BAD_SAVE); }
     if (r.marked(FOREST) && !forest.is_some_and(local)) || (r.marked(WORLD) && !world.is_some_and(distant)) {
@@ -274,6 +276,35 @@ pub mod tests {
             assert_eq!(refused(g, Action::Tutorial(0), at), first);
             for n in 1..13 { assert_eq!(refused(g, Action::Tutorial(n), at), "INVALID_STEP"); }
         }
+    }
+
+    #[test]
+    fn a_site_counts_whether_the_template_or_the_player_fought() {
+        let ready = act(&pupil(Game::create(NOW, "Rowan_01").unwrap(), NOW), Action::Tutorial(6), NOW);
+        let mut seen = [0; 2];
+        for seed in 0..40 {
+            let mut g = ready.clone();
+            g.field.seed = seed;
+            let mut g = act(&g, Action::Explore(100, 1), NOW);
+            if g.hero.recovery != 0 { continue; }
+            // Only the wounded lose to the single mouse of the first site.
+            if seed % 2 == 0 { g.hero.hp = 1; }
+            let (mut hand, mut at) = (act(&g, Action::SiteStart(true, 3), NOW), NOW);
+            // A fight that only began proves no cleared site.
+            let bytes = hand.encode();
+            assert!(matches!(Game::decode(&[b"PR50 8 1", &bytes[8..]].concat(), NOW), Err(e) if e == BAD_SAVE));
+            while hand.sites.as_ref().unwrap().open.is_some() {
+                assert_eq!(prefix(&hand), "PR50 7 1");
+                at += 100;
+                hand = act(&hand, Action::SiteRound(0), at);
+            }
+            for g in [hand, act(&g, Action::Room(3), NOW)] {
+                let cleared = g.sites.as_ref().unwrap().last.as_ref().unwrap().end.complete;
+                assert_eq!(prefix(&g), if cleared { "PR50 8 1" } else { "PR50 7 1" });
+                seen[cleared as usize] += 1;
+            }
+        }
+        assert!(seen.iter().all(|n| *n > 4), "{seen:?}");
     }
 
     #[test]

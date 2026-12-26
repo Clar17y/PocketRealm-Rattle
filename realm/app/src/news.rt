@@ -7,8 +7,10 @@ pub const PATH: &str = "/whats-new";
 /// The newest entry confirms like a hint with this number. Smaller ones are hints.
 pub const MARK: u32 = 24;
 
-const NEWS: [(&str, &str); 14] = [
+const NEWS: [(&str, &str); 16] = [
     ("Your first steps", "The guide leads a new character from the first weapon to the first craft. You can skip it at any time. Every feature explains itself once, the menu shows how many rewards wait for you, and the Skills page shows how fast each skill learns."),
+    ("Site rooms your way", "Your combat template now also works in the rooms of a site. You can fight a room by hand instead, choose a target before each round and take a break in the middle."),
+    ("The Arena", "From level 10 on you can challenge other members of your private group in a town, or spar with a friend. Every fight keeps its replay."),
     ("World events", "For a few hours an event changes enemies, encounters or gathering, in one zone or everywhere. Events also come while the game is closed. Look at World Events before you spend turns."),
     ("Vex trades boss trophies", "Bring Vex the trophies of world bosses. He has two shields, stones for boss gear and a temper that makes equipment last longer."),
     ("The casino", "Trade turns for gold in a town and bet on the roulette wheel. The first bet starts a round, and the wheel stops after 60 seconds."),
