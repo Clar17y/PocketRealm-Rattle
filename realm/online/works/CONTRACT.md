@@ -1,5 +1,9 @@
 # Worker contract
 
+At most 2,048 actions wait, and 32 requests of one player or one account (`account/...`). A player in
+an action of somebody else counts too. Shared keys of other kinds and actions that the server puts by
+itself have only the common limit. Whatever gets no place has not begun.
+
 One board key runs at a time. The worker invokes the result callback before releasing its keys.
 A hash collision can delay unrelated actions. Consistency across processes depends on PostgreSQL locks.
 

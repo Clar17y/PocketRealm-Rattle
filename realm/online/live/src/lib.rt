@@ -13,15 +13,28 @@ use json::{Json, object};
 pub use handshake::{Method, handshake};
 use jwt::Claims;
 use packets::Packet;
+use std::collections::BTreeMap;
 use transport::Session;
 
 pub type Ticket = u64;
+/// What the database says about each player of a room: still a member or not. Somebody who came after the
+/// question is not in it and gets nothing, because the message is older.
+pub type Members = BTreeMap<String, bool>;
 pub const MAX: usize = 1_000_000;
 const INTERVAL: u64 = 25_000;
 const TIMEOUT: u64 = 20_000;
 const CONNECT: u64 = 45_000;
 const PROBE: u64 = 10_000;
 const BATCH: usize = 128;
+/// A message before the sign-in. The longest token fits into it.
+const EARLY: usize = 20 * 1024;
+/// Sessions without a sign-in. A new one takes the place of the oldest.
+const STRANGERS: usize = 256;
+/// Sessions of one player.
+const DEVICES: usize = 8;
+/// Events of one player within a window, over all of its sessions.
+const EVENTS: u32 = 20;
+const WINDOW: u64 = 10_000;
 
 #[derive(Clone, Copy)]
 pub struct Time {
@@ -43,8 +56,8 @@ pub enum Input {
     Gone(Ticket),
     /// Answer to Lookup. None means the lookup failed.
     Membership(String, u64, Option<Membership>),
-    /// Committed application deliveries. Scoped chat requires the current authorized player IDs.
-    Publish { room: String, name: String, value: Json, allowed: Option<Vec<String>> },
+    /// Committed application deliveries. Only the room of a zone or a guild needs its members.
+    Publish { room: String, name: String, value: Json, members: Members },
     Direct(String, String, Json),
     Revoke(String, String),
 }
@@ -61,6 +74,8 @@ pub enum Effect {
     Accept(Ticket),
     Send(Ticket, Vec<u8>),
     Close(Ticket),
+    /// So many bytes of an unfinished message are kept here for this connection.
+    Held(Ticket, usize),
     Lookup { socket: String, serial: u64, player: String },
     /// The application checks the rate limit and saves chat, or confirms the admin role for pin and unpin.
     Chat { socket: String, actor: Claims, event: String, value: Json },
@@ -73,9 +88,24 @@ struct Context {
     key: Vec<u8>,
     presence: Option<u64>,
     pins: Vec<(String, Json)>,
+    /// Who has signed in during this step.
+    joined: Option<String>,
+    /// How much each player has sent since `begun`. The count of all begins again at the same time.
+    said: BTreeMap<String, u32>,
+    begun: u64,
 }
 
 impl Context {
+    fn admits(&mut self, player: &str) -> bool {
+        if self.time.elapsed.saturating_sub(self.begun) >= WINDOW {
+            self.begun = self.time.elapsed;
+            self.said.clear();
+        }
+        let count = self.said.get(player).copied().unwrap_or(0).saturating_add(1);
+        self.said.insert(player.to_string(), count);
+        count <= EVENTS
+    }
+
     fn changed(&mut self) {
         if self.presence.is_none() {
             self.presence = Some(self.time.elapsed.saturating_add(1000));
@@ -115,6 +145,7 @@ impl Hub {
             sessions: Vec::new(), limit,
             ctx: Context {
                 time: Time { elapsed: 0, unix: 0 }, effects: Vec::new(), key, presence: None, pins: Vec::new(),
+                joined: None, said: BTreeMap::new(), begun: 0,
             },
         }
     }
@@ -122,12 +153,34 @@ impl Hub {
     pub fn count(&self) -> usize { self.sessions.len() }
 
     fn open(&mut self, ticket: Ticket, websocket: bool, sid: String, socket: String) {
-        if self.sessions.len() >= self.limit || sid.is_empty() || socket.is_empty() || sid == socket
+        if sid.is_empty() || socket.is_empty() || sid == socket
             || self.sessions.iter().any(|s| s.sid == sid || s.socket == socket || s.sid == socket || s.socket == sid) {
             self.ctx.error(ticket, 3);
             return;
         }
+        // Whoever never signs in cannot keep others out.
+        let strangers = self.sessions.iter().filter(|s| s.stranger()).count();
+        if strangers >= STRANGERS || self.sessions.len() >= self.limit {
+            if let Some(oldest) = self.sessions.iter_mut().find(|s| s.stranger()) { oldest.abort(1000, &mut self.ctx); }
+            self.sessions.retain(|s| !s.done);
+        }
+        if self.sessions.len() >= self.limit {
+            self.ctx.error(ticket, 3);
+            return;
+        }
         self.sessions.push(Session::open(ticket, websocket, sid, socket, &mut self.ctx));
+    }
+
+    // The packet of a disconnect tells the oldest device not to come back. Otherwise they would take turns.
+    fn crowd(&mut self, player: &str) {
+        let mut over = self.sessions.iter().filter(|s| s.rooms.is(player)).count().saturating_sub(DEVICES);
+        for session in &mut self.sessions {
+            if over == 0 { break; }
+            if session.rooms.is(player) {
+                session.disconnect(&mut self.ctx);
+                over = over.saturating_sub(1);
+            }
+        }
     }
 
     fn request(&mut self, ticket: Ticket, sid: &str, request: Request) {
@@ -137,14 +190,25 @@ impl Hub {
         }
     }
 
-    fn publish(&mut self, room: &str, name: String, value: Json, allowed: Option<Vec<String>>) {
+    /// The players in the room of a zone or a guild. The application has to ask only about them.
+    pub fn players(&self, room: &str) -> Vec<String> {
+        let mut players = Vec::new();
+        for session in &self.sessions {
+            if let Some(player) = session.rooms.listener(room) { players.push(player.to_string()); }
+        }
+        players.sort_unstable();
+        players.dedup();
+        players
+    }
+
+    fn publish(&mut self, room: &str, name: String, value: Json, members: &Members) {
         if name == "chat:pinned" {
             self.ctx.pin(room, &value);
         }
         let mut bytes = Vec::new();
         packets::push_packet(&mut bytes, &Packet::Event(name, vec![value]));
         for session in &mut self.sessions {
-            if session.rooms.receives(room, &allowed) {
+            if session.rooms.receives(room, members) {
                 session.deliver(&bytes, &mut self.ctx);
             }
         }
@@ -159,7 +223,7 @@ impl Hub {
         if self.ctx.presence.is_some_and(|due| due <= time.elapsed) {
             self.ctx.presence = None;
             let event = chat::presence(&self.sessions);
-            self.publish("chat:world", "chat:presence".to_string(), event, None);
+            self.publish("chat:world", "chat:presence".to_string(), event, &Members::new());
         }
     }
 
@@ -188,7 +252,7 @@ impl Hub {
                     s.rooms.answer(&s.socket, serial, rooms, &mut self.ctx);
                 }
             }
-            Input::Publish { room, name, value, allowed } => self.publish(&room, name, value, allowed),
+            Input::Publish { room, name, value, members } => self.publish(&room, name, value, &members),
             Input::Direct(socket, name, value) => {
                 if let Some(s) = self.sessions.iter_mut().find(|s| s.socket == socket && s.rooms.actor.is_some()) {
                     s.queue(&Packet::Event(name, vec![value]), &mut self.ctx);
@@ -204,6 +268,7 @@ impl Hub {
                 }
             }
         }
+        if let Some(player) = self.ctx.joined.take() { self.crowd(&player); }
         for session in &mut self.sessions { session.flush(&mut self.ctx); }
         self.sessions.retain(|s| !s.done);
         std::mem::take(&mut self.ctx.effects)

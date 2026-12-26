@@ -94,10 +94,22 @@ impl Request {
         matches!(self.input, Input::Credentials { .. } | Input::Register { .. } | Input::ResetPassword { .. } | Input::ChangePassword { .. })
     }
 
+    pub fn signs_in(&self) -> bool { self.path == "/api/v1/auth/login" }
+
+    /// Whose password this is about, as far as it is known before the first read.
+    pub fn subject(&self) -> String {
+        match &self.input {
+            Input::Credentials { email, .. } if self.signs_in() => format!("mail/{email}"),
+            Input::Register { email, .. } => format!("mail/{email}"),
+            Input::ResetPassword { token, .. } => format!("token/{token}"),
+            _ => format!("account/{}", self.account),
+        }
+    }
+
     // No transaction. Drop even the connection before calling bcrypt. Only the stored hash and
     // comparison result cross into the write, which checks the locked account again.
     pub fn prepare(mut self, source: &Source) -> Result<Self, Stop> {
-        let login = self.path == "/api/v1/auth/login";
+        let login = self.signs_in();
         let mut db = source.connect().map_err(|error| failed(&error, "connect"))?;
         let mut current = None;
         let mut change = None;

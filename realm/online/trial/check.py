@@ -558,8 +558,8 @@ def crash(program):
     while int(sql("SELECT count(*) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND backend_type = 'client backend';")[0][0]):
         time.sleep(0.02)
     saved = receipts() - before
-    # Each worker can have had one action whose answer nobody got.
-    assert len(told) <= saved <= len(told) + 4, (len(told), saved)
+    # Each player can have had one action whose answer never came. A worker doesn't wait until an answer is written.
+    assert len(told) <= saved <= len(told) + 40, (len(told), saved)
     spent = sum(1000 - turns(player(i)) for i in range(300, 340))
     # Everybody gets about a turn for each second.
     assert saved - 40 * 4 <= spent <= saved, (saved, spent)
@@ -1006,6 +1006,116 @@ def session(program):
         assert s.ask("POST", "/api/v1/auth/refresh", body=refresh)[0] == 401
 
 
+def signed_in(s, who, **claims) -> str:
+    """One more device of this player."""
+    sid = json.loads(polling(s)[1:])["sid"]
+    if claims:
+        s.tokens[who] = token(who, **claims)
+    assert polling(s, sid, "40" + json.dumps({"token": s.tokens[who]})) == "ok"
+    assert polling(s, sid).startswith("40")
+    return sid
+
+
+def listen(s, sid, enough) -> str:
+    """What a device hears until it is enough."""
+    heard = ""
+    for _ in range(200):
+        heard += polling(s, sid) + "\x1e"
+        if enough(heard):
+            return heard
+    raise AssertionError(heard[:500])
+
+
+def said(name, **value) -> str:
+    return "42" + json.dumps([name, value])
+
+
+def crowd(program):
+    """Whoever never signs in and whoever sends without end takes nothing from the others."""
+    guest = player(41)
+    with newcomer(program, "CrowdOwner") as (s, who, _, _):
+        mine = signed_in(s, who)
+        strangers = [json.loads(polling(s)[1:])["sid"] for _ in range(300)]
+        assert polling(s, strangers[-1], "40") == "ok"
+        try:
+            polling(s, strangers[0], "40")
+            raise RuntimeError("the oldest stranger is still there")
+        except AssertionError as error:
+            assert error.args == (400,)
+        # Twenty of these reach the database, as reads. The others don't.
+        before = receipts()
+        polling(s, mine, "\x1e".join([said("chat:pin", channelId="world", message="x")] * 60))
+        heard = listen(s, mine, lambda text: text.count("chat:error") == 60)
+        assert heard.count('"RATE_LIMITED"') == 40 and heard.count('"FORBIDDEN"') == 20 and receipts() == before
+        # Another player isn't affected. Only what is saved leaves a receipt.
+        first = signed_in(s, guest, accountId="account-41")
+        send = lambda text: said("chat:send", channelType="world", channelId="world", message=text)
+        polling(s, first, send("one") + "\x1e" + send("two"))
+        heard = listen(s, first, lambda text: '"one"' in text and '"RATE_LIMITED"' in text)
+        assert '"two"' not in heard and receipts() == before + 1
+        assert sql(f"SELECT message FROM chat_messages WHERE player_id = '{guest}';") == [["one"]]
+        # The ninth device sends the first one away for good.
+        for _ in range(8):
+            signed_in(s, guest)
+        assert "41" in listen(s, first, lambda text: "\x1e1\x1e" in text).split("\x1e")
+    sql(f"DELETE FROM chat_messages WHERE player_id = '{guest}';")
+
+
+def hashes(program):
+    """One account cannot take both password threads and all their places from the others."""
+    path = "/api/v1/auth/change-password"
+    with newcomer(program, "HashOwner") as (s, who, _, good), ThreadPoolExecutor(12) as pool:
+        wrong = {"currentPassword": "wrong", "newPassword": "Another-Long-Secret-5178"}
+        many = [pool.submit(s.ask, "POST", path, who, wrong) for _ in range(10)]
+        time.sleep(0.02)
+        status, _, seconds = s.ask("POST", "/api/v1/auth/login", body=good)
+        answers = [one.result()[0] for one in many]
+        assert status == 200 and set(answers) == {401, 503} and answers.count(401) < 6, (status, answers)
+        # The next one waits for nobody.
+        assert s.ask("POST", path, who, wrong)[0] == 401
+        print(f"  {answers.count(401)} of 10 password changes at once were tried, and a sign-in took {seconds * 1000:.0f} ms")
+
+
+def rooms(program):
+    """The room of a guild waits for the database alone, and its messages outlive a failed read."""
+    friend = player(42)
+    with newcomer(program, "RoomOwner") as (s, who, refresh, _):
+        sql(f"""UPDATE accounts SET role = 'admin' WHERE id = (SELECT account_id FROM players WHERE id = '{who}');
+                INSERT INTO guilds(id, name, tag, leader_id) VALUES ('trial', 'Trial', 'TR', '{who}');
+                INSERT INTO guild_members(guild_id, player_id, role) VALUES ('trial', '{who}', 'leader'), ('trial', '{friend}', 'member');""")
+        holder = Session()
+        try:
+            mine, other = signed_in(s, who), signed_in(s, friend, accountId="account-42")
+            pin = lambda text: polling(s, mine, said("chat:pin", channelId="guild:trial", message=text))
+            # A device is in the room after its membership was read. Its own message waits for that and comes back.
+            for sid, word in ((mine, "Mine"), (other, "Other")):
+                polling(s, sid, said("chat:send", channelType="guild", channelId="guild:trial", message=word))
+                listen(s, sid, lambda text: f'"{word}"' in text)
+            pin("First")
+            for sid in (mine, other):
+                listen(s, sid, lambda text: '"First"' in text)
+            sql("ALTER TABLE guild_members RENAME COLUMN guild_id TO trial_gone;")
+            try:
+                pin("Second")
+                time.sleep(0.6)
+            finally:
+                sql("ALTER TABLE guild_members RENAME COLUMN trial_gone TO guild_id;")
+            for sid in (mine, other):
+                listen(s, sid, lambda text: '"Second"' in text)
+            # Nobody can read who is in the guild now. A sign-out still ends the session at once.
+            holder.ask("BEGIN; LOCK TABLE guild_members IN ACCESS EXCLUSIVE MODE;")
+            pin("Third")
+            waits()
+            assert s.ask("POST", "/api/v1/auth/logout", body=refresh)[0] == 200
+            assert '"Third"' not in listen(s, mine, lambda text: "session:revoked" in text)
+            holder.ask("COMMIT;")
+            listen(s, other, lambda text: '"Third"' in text)
+        finally:
+            holder.close()
+            sql("""DELETE FROM guild_members WHERE guild_id = 'trial'; DELETE FROM guilds WHERE id = 'trial';
+                   DELETE FROM chat_messages WHERE channel_id = 'guild:trial';""")
+
+
 def rotation(program):
     """Two servers consume the same verifier. A lost COMMIT still returns the persisted successor."""
     proxy = Proxy()
@@ -1058,7 +1168,8 @@ def lockout(program):
 
 
 TESTS = (health, rules, strangers, alone, lost, killed, gone, outage, limits, circle, mixed, farewell, crash, order, names, rounds,
-         empty, view, cleanup, traces, unique, refusal, shared, roster, repeat, timer, grant, admission, startup, probes, input_edges, session, rotation, stale_password, lockout)
+         empty, view, cleanup, traces, unique, refusal, shared, roster, repeat, timer, grant, admission, startup, probes, input_edges, session,
+         crowd, hashes, rooms, rotation, stale_password, lockout)
 
 
 def main() -> None:

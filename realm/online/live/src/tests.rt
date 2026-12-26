@@ -67,9 +67,22 @@ fn membership(ticket: Ticket, serial: u64) -> Input {
     }))
 }
 
-fn publish(room: &str, allowed: Option<Vec<String>>) -> Input {
-    Input::Publish { room: room.to_string(), name: "a".to_string(), value: Json::Null, allowed }
+fn known(players: &[(&str, bool)]) -> Members {
+    let mut members = Members::new();
+    for (id, member) in players { members.insert(id.to_string(), *member); }
+    members
 }
+
+fn publish(room: &str, players: &[(&str, bool)]) -> Input {
+    Input::Publish { room: room.to_string(), name: "a".to_string(), value: Json::Null, members: known(players) }
+}
+
+fn inside(hub: &Hub, room: &str, players: &[&str]) -> bool {
+    let found = hub.players(room);
+    found.len() == players.len() && found.iter().zip(players).all(|(a, b)| a.as_str() == *b)
+}
+
+fn closed(effects: &[Effect], id: Ticket) -> bool { effects.iter().any(|e| matches!(e, Effect::Close(t) if *t == id)) }
 
 #[test]
 fn polling_then_upgrade_with_queued_events()
@@ -89,7 +102,7 @@ fn polling_then_upgrade_with_queued_events()
     let probe = hub.step(now(3), ws(5, "2probe"));
     assert!(sent(&probe, 5, "3probe"));
     assert_eq!(reply(&probe, 4, 200), "6");
-    hub.step(now(4), publish("p", None));
+    hub.step(now(4), publish("p", &[]));
     hub.step(now(4), Input::Direct("n1".into(), "b".into(), Json::Null));
     let mut both = masked("5");
     both.extend_from_slice(&masked("42[\"chat:join-casino\"]"));
@@ -97,7 +110,7 @@ fn polling_then_upgrade_with_queued_events()
     assert_eq!(upgraded.len(), 2);
     assert!(sent(&upgraded[..1], 5, r#"42["a",null]"#));
     assert!(sent(&upgraded[1..], 5, r#"42["b",null]"#));
-    assert!(sent(&hub.step(now(5), publish("chat:casino", None)), 5, r#"42["a",null]"#));
+    assert!(sent(&hub.step(now(5), publish("chat:casino", &[])), 5, r#"42["a",null]"#));
     assert!(reply(&hub.step(now(6), Input::Poll(6, "s1".into())), 6, 400).contains("Bad request"));
 }
 
@@ -139,7 +152,7 @@ fn handshake_denials_and_heartbeat()
     for text in [auth("p", 0), "40{\"token\":\"bad\"}".to_string()] {
         assert!(sent(&hub.step(now(0), ws(1, &text)), 1, r#"44{"message":"Invalid or expired token"}"#));
     }
-    assert!(hub.step(now(0), publish("chat:world", None)).is_empty());
+    assert!(hub.step(now(0), publish("chat:world", &[])).is_empty());
     hub.step(now(0), ws(1, &auth("p", 900)));
     assert!(hub.step(now(24_999), Input::Tick).is_empty());
     assert!(sent(&hub.step(now(25_000), Input::Tick), 1, "2"));
@@ -158,12 +171,12 @@ fn expiry_and_polling_revocation()
     hub.step(now(0), Input::Post(2, "s1".into(), auth("p", 900).into_bytes()));
     hub.step(now(0), open(3, true));
     hub.step(now(0), ws(3, &auth("q", 1)));
-    let expired = hub.step(now(1000), publish("q", None));
+    let expired = hub.step(now(1000), publish("q", &[]));
     assert!(sent(&expired, 3, "41"));
     assert!(!sent(&expired, 3, r#"42["a",null]"#));
     hub.step(now(1000), Input::Revoke("p".into(), "logout".into()));
     hub.step(now(1000), membership(1, 1));
-    hub.step(now(1000), publish("p", None));
+    hub.step(now(1000), publish("p", &[]));
     let end = hub.step(now(1000), Input::Poll(4, "s1".into()));
     assert_eq!(reply(&end, 4, 200), "40{\"sid\":\"n1\"}\x1e42[\"session:revoked\",{\"reason\":\"logout\"}]\x1e41\x1e1");
     assert_eq!(hub.count(), 0);
@@ -178,17 +191,26 @@ fn rooms_and_stale_answers()
     login(&mut hub, 2, "q");
     hub.step(now(0), membership(1, 2));
     hub.step(now(0), membership(2, 1));
-    let first = hub.step(now(0), publish("chat:guild:g", Some(vec!["p".into(), "q".into()])));
+    assert!(inside(&hub, "chat:guild:g", &["q"]));
+    let first = hub.step(now(0), publish("chat:guild:g", &[("p", true), ("q", true)]));
     assert_eq!(first.len(), 1);
     assert!(sent(&first, 2, r#"42["a",null]"#));
     hub.step(now(0), membership(1, 1));
-    let prune = hub.step(now(0), publish("chat:guild:g", Some(vec!["p".into()])));
+    assert!(inside(&hub, "chat:guild:g", &["p", "q"]));
+    assert!(hub.players("chat:guild:z").is_empty() && hub.players("chat:world").is_empty());
+    // Somebody who came after the question gets nothing, but he stays in the room.
+    let late = hub.step(now(0), publish("chat:guild:g", &[("p", true)]));
+    assert_eq!(late.len(), 1);
+    assert!(sent(&late, 1, r#"42["a",null]"#));
+    assert!(inside(&hub, "chat:guild:g", &["p", "q"]));
+    let prune = hub.step(now(0), publish("chat:guild:g", &[("p", true), ("q", false)]));
     assert_eq!(prune.len(), 1);
     assert!(sent(&prune, 1, r#"42["a",null]"#));
-    assert!(hub.step(now(0), publish("chat:guild:g", Some(vec!["q".into()]))).is_empty());
+    assert!(inside(&hub, "chat:guild:g", &["p"]));
+    assert!(hub.step(now(0), publish("chat:guild:g", &[("q", true)])).is_empty());
     hub.step(now(0), ws(1, r#"42["chat:join-casino"]"#));
     hub.step(now(0), ws(1, r#"42["chat:leave-casino"]"#));
-    assert!(hub.step(now(0), publish("chat:casino", None)).is_empty());
+    assert!(hub.step(now(0), publish("chat:casino", &[])).is_empty());
     let updates = hub.step(now(1000), Input::Tick);
     assert!(sent(&updates, 1, r#"42["chat:presence",{"worldOnline":2,"zoneOnline":{"z":2}}]"#));
     let revoked = hub.step(now(1001), Input::Revoke("account".into(), "reset".into()));
@@ -204,9 +226,9 @@ fn slow_queue_isolated_from_other_readers()
     hub.step(now(0), open(1, false));
     hub.step(now(0), Input::Post(2, "s1".into(), auth("p", 900).into_bytes()));
     login(&mut hub, 3, "q");
-    for _ in 0..BATCH { hub.step(now(0), publish("chat:world", None)); }
+    for _ in 0..BATCH { hub.step(now(0), publish("chat:world", &[])); }
     assert_eq!(hub.count(), 1);
-    assert!(sent(&hub.step(now(0), publish("chat:world", None)), 3, r#"42["a",null]"#));
+    assert!(sent(&hub.step(now(0), publish("chat:world", &[])), 3, r#"42["a",null]"#));
     hub.step(now(0), Input::Bytes(3, vec![129, 0]));
     assert_eq!(hub.count(), 0);
 }
@@ -238,13 +260,15 @@ fn split_frames_and_many_listeners()
     let mut hub = Hub::new(1000, b"test".to_vec());
     for ticket in 1..=1000 {
         hub.step(now(0), open(ticket, true));
-        let bytes = masked(&auth("p", 900));
+        let bytes = masked(&auth(&format!("p{ticket}"), 900));
         let (a, b) = bytes.split_at(ticket as usize % bytes.len());
-        assert!(hub.step(now(0), Input::Bytes(ticket, a.to_vec())).is_empty());
+        let part = hub.step(now(0), Input::Bytes(ticket, a.to_vec()));
+        if a.is_empty() { assert!(part.is_empty()); }
+        else { assert!(matches!(part.as_slice(), [Effect::Held(t, n)] if *t == ticket && *n == a.len())); }
         hub.step(now(0), Input::Bytes(ticket, b.to_vec()));
     }
     assert!(reply(&hub.step(now(0), open(1001, false)), 1001, 400).contains("Bad request"));
-    assert_eq!(hub.step(now(0), publish("p", None)).len(), 1000);
+    assert_eq!(hub.step(now(0), publish("account", &[])).len(), 1000);
     hub.step(now(0), Input::Gone(7));
     assert_eq!(hub.step(now(25_000), Input::Tick).len(), 1998);
     hub.step(now(45_000), Input::Tick);
@@ -267,7 +291,7 @@ fn revoke_during_upgrade_cancels_post_and_ignores_late_work()
     assert!(reply(&effects, 4, 400).contains("Bad request"));
     assert!(hub.step(now(1), ws(5, "5")).is_empty());
     assert!(hub.step(now(1), membership(1, 1)).is_empty());
-    assert!(hub.step(now(1), publish("p", None)).is_empty());
+    assert!(hub.step(now(1), publish("p", &[])).is_empty());
     let end = hub.step(now(2), Input::Poll(6, "s1".into()));
     assert_eq!(reply(&end, 6, 200), "42[\"session:revoked\",{\"reason\":\"reset\"}]\x1e41\x1e1");
     assert_eq!(hub.count(), 0);
@@ -302,7 +326,7 @@ fn scoped_pins_and_serial_chat_checks()
     let mut hub = Hub::new(1, b"test".to_vec());
     let pin = |id| Input::Publish {
         room: "chat:guild:g".into(), name: "chat:pinned".into(), value: object! { "id": id },
-        allowed: Some(vec!["p".into()]),
+        members: known(&[("p", true)]),
     };
     hub.step(now(0), pin(Json::from("one")));
     login(&mut hub, 1, "p");
@@ -349,9 +373,14 @@ fn polling_boundaries_and_abandoned_disconnect()
 
     hub.step(now(0), open(5, false));
     let mut body = auth("p", 1).into_bytes();
-    body.resize(MAX, b' ');
+    body.resize(EARLY, b' ');
     let ack = hub.step(now(0), Input::Post(6, "s5".into(), body));
     assert_eq!(reply(&ack, 6, 200), "ok");
+    // A signed-in player may send much more at once.
+    let mut body = b"42[\"a\"]".to_vec();
+    body.resize(MAX, b' ');
+    let ack = hub.step(now(0), Input::Post(10, "s5".into(), body));
+    assert_eq!(reply(&ack, 10, 200), "ok");
     let connected = hub.step(now(0), Input::Poll(7, "s5".into()));
     assert_eq!(reply(&connected, 7, 200), r#"40{"sid":"n5"}"#);
     hub.step(now(1000), Input::Tick);
@@ -361,7 +390,77 @@ fn polling_boundaries_and_abandoned_disconnect()
     assert_eq!(hub.count(), 0);
 
     hub.step(now(21_000), open(8, false));
-    let over = hub.step(now(21_000), Input::Post(9, "s8".into(), vec![0; MAX + 1]));
+    let over = hub.step(now(21_000), Input::Post(9, "s8".into(), vec![0; EARLY + 1]));
     assert_eq!(reply(&over, 9, 413), "");
     assert_eq!(hub.count(), 0);
+}
+
+#[test]
+fn the_oldest_makes_room()
+    panics_only_if { ⊤ }
+{
+    let mut hub = Hub::new(1000, b"test".to_vec());
+    for ticket in 1..=8 { login(&mut hub, ticket, "p"); }
+    // The ninth device of a player takes the place of the first, which hears that it shall not come back.
+    hub.step(now(0), open(9, true));
+    let ninth = hub.step(now(0), ws(9, &auth("p", 900)));
+    assert!(sent(&ninth, 1, "41") && closed(&ninth, 1) && !closed(&ninth, 2));
+    assert!(sent(&ninth, 9, r#"40{"sid":"n9"}"#));
+    assert_eq!(hub.count(), DEVICES);
+    login(&mut hub, 10, "q");
+    let strangers = STRANGERS as u64;
+    for ticket in 11..11 + strangers { assert!(!hub.step(now(0), open(ticket, true)).iter().any(|e| matches!(e, Effect::Close(_)))); }
+    // Players stay, and of those without a sign-in the oldest one goes.
+    let next = hub.step(now(0), open(2000, true));
+    assert!(closed(&next, 11) && !closed(&next, 12) && !closed(&next, 2));
+    assert_eq!(hub.count(), DEVICES + 1 + STRANGERS);
+
+    let mut hub = Hub::new(2, b"test".to_vec());
+    login(&mut hub, 1, "p");
+    hub.step(now(0), open(2, true));
+    assert!(closed(&hub.step(now(0), open(3, true)), 2));
+    hub.step(now(0), ws(3, &auth("q", 900)));
+    assert!(reply(&hub.step(now(0), open(4, false)), 4, 400).contains("Bad request"));
+    assert_eq!(hub.count(), 2);
+}
+
+#[test]
+fn one_player_has_so_many_events_over_all_devices()
+    panics_only_if { ⊤ }
+{
+    let mut hub = Hub::new(3, b"test".to_vec());
+    for (ticket, player) in [(1, "p"), (2, "p"), (3, "q")] { login(&mut hub, ticket, player); }
+    let join = |ticket| ws(ticket, r#"42["chat:join-casino"]"#);
+    let error = r#"42["chat:error",{"code":"RATE_LIMITED","message":"Sending too fast, slow down."}]"#;
+    for n in 0..EVENTS { assert!(hub.step(now(0), join(1 + u64::from(n % 2))).is_empty()); }
+    // Nothing of the next one reaches the application.
+    let pin = hub.step(now(0), ws(2, r#"42["chat:pin",{"channelId":"world","message":"x"}]"#));
+    assert!(pin.len() == 1 && sent(&pin, 2, error));
+    assert!(hub.step(now(0), join(3)).is_empty());
+    assert!(sent(&hub.step(now(WINDOW - 1), join(1)), 1, error));
+    assert!(hub.step(now(WINDOW), join(1)).is_empty());
+}
+
+#[test]
+fn unfinished_messages_are_short_before_the_sign_in_and_counted()
+    panics_only_if { ⊤ }
+{
+    let mut hub = Hub::new(3, b"test".to_vec());
+    let long = masked(&format!("42[\"a\"]{}", " ".repeat(EARLY)));
+    hub.step(now(0), open(1, true));
+    let head = long.get(..8).unwrap().to_vec();
+    assert!(closed(&hub.step(now(0), Input::Bytes(1, head.clone())), 1));
+    assert_eq!(hub.count(), 0);
+    login(&mut hub, 2, "p");
+    assert!(matches!(hub.step(now(0), Input::Bytes(2, head)).as_slice(), [Effect::Held(2, 8)]));
+    let rest = hub.step(now(0), Input::Bytes(2, long.get(8..).unwrap().to_vec()));
+    assert!(matches!(rest.as_slice(), [Effect::Held(2, 0)]));
+    // The first part of a message, a ping that comes between, a part of a ping, its rest and the end.
+    let part = hub.step(now(0), Input::Bytes(2, vec![1, 129, 0, 0, 0, 0, b'3']));
+    assert!(matches!(part.as_slice(), [Effect::Held(2, 7)]));
+    let ping = hub.step(now(0), Input::Bytes(2, vec![137, 129, 0, 0, 0, 0, 88]));
+    assert!(matches!(ping.as_slice(), [Effect::Send(2, _)]));
+    assert!(matches!(hub.step(now(0), Input::Bytes(2, vec![137, 129, 0])).as_slice(), [Effect::Held(2, 10)]));
+    let ping = hub.step(now(0), Input::Bytes(2, vec![0, 0, 0, 88]));
+    assert!(matches!(ping.as_slice(), [Effect::Send(2, _), Effect::Held(2, 7)]));
 }

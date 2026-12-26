@@ -35,6 +35,9 @@ impl Bridge {
         Self { hub: Hub::new(limit, key), start: Instant::now(), serial: 0, routes: Vec::new(), jobs: Vec::new() }
     }
 
+    /// The players in the room of a zone or a guild.
+    pub fn players(&self, room: &str) -> Vec<String> { self.hub.players(room) }
+
     fn time(&self, unix: u64) -> Time {
         Time { unix, elapsed: u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX) }
     }
@@ -74,6 +77,10 @@ impl Bridge {
                 Effect::Send(id, bytes) => {
                     if self.ticket(id).is_some_and(|ticket| door.send(ticket, &bytes)) { continue; }
                     id
+                }
+                Effect::Held(id, bytes) => {
+                    if let Some(ticket) = self.ticket(id) { door.hold(ticket, bytes); }
+                    continue;
                 }
                 job => { self.jobs.push(job); continue; }
             };

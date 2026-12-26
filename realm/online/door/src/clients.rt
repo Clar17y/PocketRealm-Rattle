@@ -23,8 +23,6 @@ const EVENTS: u32 = 256;
 const ROOM: usize = 12 * 256;
 const STREAM_ROOM: usize = 256 * 1024;
 const WRITE_BATCH: usize = 64 * 1024;
-// Limit the extra storage for large bodies and slow readers across all connections.
-const EXTRA_ROOM: usize = 128 * 1024 * 1024;
 
 /// Drain after each look and after accepting an upgrade.
 pub enum Event { Bytes(Ticket, Vec<u8>), Closed(Ticket) }
@@ -42,12 +40,24 @@ pub struct Limits {
     pub patience: Duration,
     /// Between two requests.
     pub rest: Duration,
+    /// Connections of one address, as the request limits see it.
+    pub address: usize,
+    /// Extra bytes of all connections together, for large bodies, unfinished messages and slow readers.
+    pub extra: usize,
 }
 
 impl Default for Limits {
     fn default() -> Self {
-        Self { clients: 4_096, body: 100 * 1024, patience: Duration::from_secs(10), rest: Duration::from_secs(75) }
+        Self {
+            clients: 4_096, body: 100 * 1024, patience: Duration::from_secs(10), rest: Duration::from_secs(75),
+            address: 256, extra: 128 * 1024 * 1024,
+        }
     }
+}
+
+impl Limits {
+    /// How many connections may become streams. An eighth stays for plain requests.
+    pub fn streams(&self) -> usize { self.clients.saturating_sub(self.clients / 8) }
 }
 
 /// The request that an answer belongs to.
@@ -63,9 +73,13 @@ struct Client {
     from: usize,
     incoming: Option<Incoming>,
     peer: IpAddr,
+    // Of its last request. A proxy sends those of many players through one connection.
+    address: Option<u128>,
     headers: Option<Headers>,
     upgraded: bool,
     draining: bool,
+    // Bytes of its unfinished message that the live part has, and what counts in the sum of all.
+    kept: usize,
     charged: usize,
     batch: u8,
     // The program has its request. `HEAD` gets no body.
@@ -112,6 +126,7 @@ pub struct Door {
     clients: Vec<Option<Client>>,
     free: Vec<usize>,
     count: usize,
+    streams: usize,
     turn: u64,
     swept: Instant,
     policy: Policy,
@@ -165,7 +180,7 @@ impl Door {
         watch.add(&bell, READABLE, BELL)?;
         Ok(Self {
             limits, watch, listener: Some(listener), bell: Bell(Arc::new(Ring { answers: Mutex::new(Vec::new()), bell })),
-            clients: Vec::new(), free: Vec::new(), count: 0, turn: 0, swept: Instant::now(),
+            clients: Vec::new(), free: Vec::new(), count: 0, streams: 0, turn: 0, swept: Instant::now(),
             policy: Policy::new(), events: Vec::new(), paused: false, held: 0,
         })
     }
@@ -227,10 +242,43 @@ impl Door {
     fn leave(&mut self, place: usize) {
         if let Some(client) = self.clients.get_mut(place).and_then(Option::take) {
             self.held = self.held.saturating_sub(client.charged);
-            if client.upgraded { self.events.push(Event::Closed(Ticket { place, turn: client.turn })); }
+            self.policy.seat(client.address, None);
+            if client.upgraded {
+                self.streams = self.streams.saturating_sub(1);
+                self.events.push(Event::Closed(Ticket { place, turn: client.turn }));
+            }
             self.free.push(place);
             self.count = self.count.saturating_sub(1);
         }
+    }
+
+    fn has(&self, ticket: Ticket) -> bool {
+        self.clients.get(ticket.place).and_then(Option::as_ref).is_some_and(|client| client.turn == ticket.turn)
+    }
+
+    // All together hold too much. Whoever holds most leaves, not the one who came last.
+    fn relieve(&mut self) {
+        while self.held > self.limits.extra {
+            let mut most = (0, 0);
+            for (place, client) in self.clients.iter().enumerate() {
+                let charged = client.as_ref().map_or(0, |client| client.charged);
+                if charged > most.1 { most = (place, charged); }
+            }
+            if most.1 == 0 { return; }
+            self.leave(most.0);
+        }
+    }
+
+    // Every place is taken. The connection that has been quiet longest leaves, and nobody who waits for
+    // an answer, reads one or has a stream.
+    fn vacate(&mut self) {
+        let mut oldest: Option<(usize, Instant)> = None;
+        for (place, client) in self.clients.iter().enumerate() {
+            let Some(client) = client else { continue };
+            if client.upgraded || client.asked || !client.out.is_empty() { continue; }
+            if oldest.map_or(true, |(_, since)| client.since < since) { oldest = Some((place, client.since)); }
+        }
+        if let Some((place, _)) = oldest { self.leave(place); }
     }
 
     fn enter(&mut self) {
@@ -247,6 +295,7 @@ impl Door {
                     return;
                 },
             };
+            if self.count >= self.limits.clients { self.vacate(); }
             // Nobody has read the request yet, so a client can safely ask again.
             if self.count >= self.limits.clients || stream.set_nonblocking(true).is_err() { continue; }
             let _ = stream.set_nodelay(true);
@@ -257,7 +306,7 @@ impl Door {
             }
             let client = Client {
                 stream, turn: self.turn, bytes: Vec::new(), from: 0, incoming: None, asked: false, last: false,
-                peer: peer.ip(), headers: None, upgraded: false, draining: false, charged: 0, batch: 0,
+                peer: peer.ip(), address: None, headers: None, upgraded: false, draining: false, kept: 0, charged: 0, batch: 0,
                 out: Vec::new(), sent: 0, watched: READABLE, since: Instant::now(),
             };
             if let Some(slot) = self.clients.get_mut(place) { *slot = Some(client); }
@@ -282,6 +331,7 @@ impl Door {
             if !client.stream_event(what, ticket, &mut self.events) || !client.stream_watch(&self.watch, place, &mut self.held) {
                 self.leave(place);
             }
+            self.relieve();
             return;
         }
         if client.asked {
@@ -337,7 +387,9 @@ impl Door {
                 }
             }
         };
-        if !client.charge(&mut self.held) || !client.watch(&self.watch, place, interest) { self.leave(place); }
+        client.charge(&mut self.held);
+        if !client.watch(&self.watch, place, interest) { self.leave(place); }
+        self.relieve();
     }
 
     pub fn events(&mut self) -> Vec<Event> { std::mem::take(&mut self.events) }
@@ -348,7 +400,7 @@ impl Door {
     /// Queue the handshake before any frames. The first read may already include frames.
     pub fn accept(&mut self, ticket: Ticket) -> bool {
         let Some(Some(client)) = self.clients.get_mut(ticket.place) else { return false };
-        if client.turn != ticket.turn || !client.asked || client.last { return false; }
+        if client.turn != ticket.turn || !client.asked || client.last || self.streams >= self.limits.streams() { return false; }
         let Some(headers) = &client.headers else { return false };
         let Some(key) = &headers.key else { return false };
         client.out = wire::switching(key, &headers.origin);
@@ -356,6 +408,7 @@ impl Door {
         client.since = Instant::now();
         client.asked = false;
         client.upgraded = true;
+        self.streams = self.streams.saturating_add(1);
         if !client.stream_watch(&self.watch, ticket.place, &mut self.held) {
             self.leave(ticket.place);
             return false;
@@ -379,9 +432,18 @@ impl Door {
             client.sent = 0;
         }
         client.out.extend_from_slice(bytes);
-        if client.stream_watch(&self.watch, ticket.place, &mut self.held) { return true; }
-        self.leave(ticket.place);
-        false
+        if !client.stream_watch(&self.watch, ticket.place, &mut self.held) { self.leave(ticket.place); }
+        self.relieve();
+        self.has(ticket)
+    }
+
+    /// The live part keeps so many bytes of an unfinished message of this stream.
+    pub fn hold(&mut self, ticket: Ticket, bytes: usize) {
+        let Some(Some(client)) = self.clients.get_mut(ticket.place) else { return };
+        if client.turn != ticket.turn || !client.upgraded { return; }
+        client.kept = bytes;
+        client.charge(&mut self.held);
+        self.relieve();
     }
 
     pub fn close(&mut self, ticket: Ticket) {
@@ -399,16 +461,15 @@ impl Client {
         set.change(&self.stream, looks_for, place as u64).is_ok()
     }
 
-    fn charge(&mut self, held: &mut usize) -> bool {
+    fn charge(&mut self, held: &mut usize) {
         *held = held.saturating_sub(self.charged);
         let body = self.incoming.as_ref().map_or(0, |part| part.request.body.len());
-        self.charged = self.out.len().saturating_add(body).saturating_sub(16 * 1024);
+        self.charged = self.out.len().saturating_add(body).saturating_add(self.kept).saturating_sub(16 * 1024);
         *held = held.saturating_add(self.charged);
-        *held <= EXTRA_ROOM
     }
 
     fn stream_watch(&mut self, set: &Watch, place: usize, held: &mut usize) -> bool {
-        if !self.charge(held) { return false; }
+        self.charge(held);
         let read = if self.last { 0 } else { READABLE };
         self.watch(set, place, if self.out.is_empty() { read } else { read | WRITABLE })
     }
@@ -495,8 +556,14 @@ impl Client {
             self.from = 0;
             self.bytes = self.bytes.get(end..).ok_or(400u16)?.to_vec();
             self.last |= head.last;
-            let (headers, early) = policy.begin(&mut head, self.peer);
+            let (headers, mut early) = policy.begin(&mut head, self.peer);
             let longest = if headers.polling { 1_000_000 } else { limits.body };
+            let address = Some(headers.ip);
+            if policy.seat(self.address, address) > limits.address {
+                early = Some(policy::crowded(&headers.id));
+                self.last = true;
+            }
+            self.address = address;
             self.headers = Some(headers);
             if let Some(answer) = early {
                 self.draining = head.length > 0 || head.chunked || head.request.upgrade;

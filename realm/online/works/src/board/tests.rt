@@ -8,7 +8,8 @@ impl Act for Named {
     fn players(&self) -> &[String] { &self.0 }
 
     fn shared_keys(&self) -> Vec<String> {
-        if self.0.iter().any(|id| id == "alice" || id == "bob") { vec!["boss/a".to_string()] } else { Vec::new() }
+        if self.0.iter().any(|id| id == "alice" || id == "bob") { return vec!["boss/a".to_string()]; }
+        self.0.iter().filter(|id| id.starts_with("account/")).cloned().collect()
     }
 
     fn mode(&self) -> Mode { Mode::Write }
@@ -88,6 +89,25 @@ fn a_full_or_closed_board_takes_nothing() {
     board.close();
     assert!(board.put(Box::new(Named(vec!["b".to_string()])), |_| {}) == Err(Full));
     assert!(board.take().is_none());
+}
+
+#[test]
+fn one_player_cannot_fill_the_board() {
+    let board = Board::new(Settings { each: 2, ..Settings::default() });
+    let ask = |players: &[&str]| {
+        let act = Named(players.iter().map(|name| name.to_string()).collect());
+        board.put_since(Instant::now(), Box::new(act), |_| {}).is_ok()
+    };
+    assert!(ask(&["a"]) && ask(&["a", "b"]) && !ask(&["a"]) && !ask(&["c", "a"]));
+    assert!(ask(&["b"]) && !ask(&["b"]) && ask(&["c"]));
+    // Whoever has a worker doesn't wait any more.
+    let _first = take(&board);
+    assert!(ask(&["a"]) && !ask(&["a"]));
+    assert!(ask(&["account/x"]) && ask(&["account/x"]) && !ask(&["account/x"]));
+    // The server's own actions and a boss for many players have only the common limit.
+    put(&board, &["a"]);
+    for _ in 0..3 { put(&board, &["alice"]); }
+    assert!(ask(&["bob"]));
 }
 
 #[test]

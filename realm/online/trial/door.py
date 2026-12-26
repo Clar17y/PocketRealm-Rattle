@@ -70,7 +70,11 @@ def recordings(s):
                 expected = r["status"] if r["status"] in (429, 500) else 200
                 assert status == expected, (step["name"], status, expected)
                 for key, value in fields.items():
-                    assert h[key] == value, (step["name"], key, h[key], value)
+                    got = h[key]
+                    # The recordings keep only the kind of a tag.
+                    if key == "etag":
+                        got = "absent" if got is None else "weak" if got.startswith("W/") else "strong"
+                    assert got == value, (step["name"], key, got, value)
                 for key in ("cache-control", "retry-after", "access-control-allow-origin", "x-request-id", "ratelimit-policy"):
                     assert (key in h) == (key in fields), (step["name"], key)
                 if export:
@@ -163,6 +167,23 @@ def rates(s):
     print("120 requests, 429 and independent proxy clients passed", flush=True)
 
 
+def addresses(s):
+    """One address can have 256 connections, and another one still gets in."""
+    with ExitStack() as stack:
+        for _ in range(256):
+            sock = stack.enter_context(connect(s))
+            sock.sendall(LIVE)
+            with sock.makefile("rb") as incoming:
+                assert response(incoming) == (200, OK)
+        status, h, body = call(s, "GET", "/health/live")
+        assert status == 429 and h["connection"] == "close" and h["retry-after"] == "1"
+        assert json.loads(body) == {"error": "Too many connections, please try again later", "code": "RATE_LIMITED"}
+        assert call(s, "GET", "/health/live", **{"X-Forwarded-For": "192.0.2.10"})[0] == 200
+    time.sleep(0.2)
+    assert call(s, "GET", "/health/live")[0] == 200
+    print("256 connections of one address and a place for others passed", flush=True)
+
+
 def concurrency(s):
     before = rss(s)
     with ExitStack() as stack:
@@ -207,6 +228,9 @@ if __name__ == "__main__":
     if soft < 2200:
         resource.setrlimit(resource.RLIMIT_NOFILE, (2200, hard))
     with server(sys.argv[1]) as instance:
+        addresses(instance)
+    # All of the many connections come from one address.
+    with server(sys.argv[1], PER_ADDRESS=4096) as instance:
         headers(instance)
         inputs(instance)
         rates(instance)
