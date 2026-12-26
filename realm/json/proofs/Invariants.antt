@@ -1,0 +1,21 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Numbers.Decimal use AreDigits, value_after
+use Rattle.core.specs.Numbers.FloatPlaces as Places
+use Rattle.json.crate.given as given
+use Rattle.json.specs as specs
+from std.List use ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub rounded {𝓁} : given.rounded-given {𝓁, _}
+rounded = record {
+  loop-byte = λ now. AreDigits now.byte-iterator
+    × (value_after now.digits now.byte-iterator ≡ Places.rounded_at now.args.value now.args.place);
+}
+
+abbrev pub push_text {𝓁} : given.push_text-given {𝓁, _}
+push_text = record {
+  loop-byte = λ now. now.out.old ++ specs.all_escaped now.byte-iterator
+    ≡ now.args.out.old ++ 34 ∷ specs.all_escaped now.args.text.now;
+}

@@ -1,0 +1,101 @@
+-- The library rounds a tie up. JavaScript takes the even one of the two, unless that is read back
+-- as another float.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.FloatDigits use
+    first_passing, first_place, halfway_above, halfway_below, least_at, most_at, nearest_at, scale,
+    unit
+from Rattle.json.specs use even_at
+from RattleIeee.Arithmetic use closest
+from native.Bool use leb, leb-eq-true_iff
+from native.Nat use div-add-mod', mod-lt, mul-le-mul_right, mul-sub
+from std.Bool use Bool, false, true
+from std.Path use ◌≡◌
+
+-- The closest number is at most half a unit away.
+near : (n u : ℕ) → 0 < u → 2 * (closest n u * u) ≤ 2 * n + u × 2 * n ≤ 2 * (closest n u * u) + u
+near n u positive = grind only (div-add-mod' n u, mod-lt n positive)
+
+-- If some number in the range passes, then the search stops at one that passes.
+stops : (count : ℕ) (test : ℕ → Bool) (start q : ℕ)
+    → start ≤ q
+    → q < start + count
+    → test q ≡ true
+    → test (first_passing count test start) ≡ true
+stops zero _ _ _ from within _ = absurd (omega only (from, within))
+stops (suc count) test start q from within passes =
+    let later = λ (after : start < q).
+      stops count test (start + 1) q (omega only after) (omega only within) passes in
+    grind_qf only (from, passes, later)
+
+-- Some number of digits at the first place belongs to the float.
+some_at_first : (m : ℕ) (is_narrow : Bool) (twos : ℕ)
+    → 0 < m
+    → let place = first_place m is_narrow twos in
+      least_at m is_narrow twos place ≤ most_at m is_narrow twos place
+unfolding first_place
+some_at_first m is_narrow twos positive =
+    let apart : halfway_below m is_narrow + 3 ≤ halfway_above m = grind_qf only positive in
+    let last : least_at m is_narrow twos 1399 ≤ most_at m is_narrow twos 1399 =
+      omega only (mul-le-mul_right (scale twos 1399) apart) in
+    (leb-eq-true_iff _ _).0
+      (stops 1400 (λ place. leb (least_at m is_narrow twos place) (most_at m is_narrow twos place)) 0
+        1399 (omega only) (omega only) ((leb-eq-true_iff _ _).1 last))
+
+-- The even one of the two nearest numbers, which may belong to another float.
+abbrev pub even : (m : ℕ) (is_narrow : Bool) (twos : ℕ) → ℕ
+even m is_narrow twos = closest (4 * m * scale twos (first_place m is_narrow twos)) unit
+
+-- If the float's neighbors are equally far away, then it doesn't.
+wide_even_kept : (m twos : ℕ)
+    → 0 < m
+    → even m false twos ≡ even_at m false twos (first_place m false twos)
+wide_even_kept m twos positive =
+    let s = scale twos (first_place m false twos) in
+    let below : (4 * m - 2) * s ≡ 4 * m * s - 2 * s = omega only (mul-sub s (4 * m) 2) in
+    let inside : 2 * s ≤ 4 * m * s = mul-le-mul_right s (omega only positive) in
+    omega only
+      (near (4 * m * s) unit (omega only), some_at_first m false twos positive, below, inside)
+
+pub even_kept : (m : ℕ) (is_narrow : Bool) (twos : ℕ)
+    → 0 < m
+    → is_narrow ≡ false
+    → even m is_narrow twos ≡ even_at m is_narrow twos (first_place m is_narrow twos)
+even_kept m _ twos positive wide = rw wide (wide_even_kept m twos positive)
+
+-- The neighbor below a power of two is only half as far away. The digits are then below 2 ^ 53 only
+-- at places where the lower number of a tie belongs to that neighbor.
+abbrev UpperStays : (m : ℕ) (is_narrow : Bool) (twos : ℕ) → Type 0
+UpperStays m is_narrow twos =
+    let place = first_place m is_narrow twos in
+    nearest_at m is_narrow twos place ≤ 2 ^ 53
+    → nearest_at m is_narrow twos place ≡ even_at m is_narrow twos place
+
+abbrev EvenStays : (m : ℕ) (is_narrow : Bool) (twos : ℕ) → Type 0
+EvenStays m is_narrow twos =
+    let place = first_place m is_narrow twos in
+    2 ^ 53 < nearest_at m is_narrow twos place
+    → even m is_narrow twos ≡ even_at m is_narrow twos place
+
+at_power : (twos : ℕ) → UpperStays (2 ^ 52) true twos × EvenStays (2 ^ 52) true twos
+at_power twos =
+    let s = scale twos (first_place (2 ^ 52) true twos) in
+    let close = near (4 * 2 ^ 52 * s) unit (omega only) in
+    let some = some_at_first (2 ^ 52) true twos (omega only) in
+    (λ few. omega only (close, some, few), λ many. omega only (close, some, many))
+
+mod _ (m : ℕ) (is_narrow : Bool) (twos : ℕ) (is_power : m ≡ 2 ^ 52) (narrow : is_narrow ≡ true) where
+  pub upper_kept : UpperStays m is_narrow twos
+  upper_kept = rw (is_power, narrow) (at_power twos).0
+
+  pub narrow_even_kept : EvenStays m is_narrow twos
+  narrow_even_kept = rw (is_power, narrow) (at_power twos).1
+
+pub even_below : (m : ℕ) (is_narrow : Bool) (twos : ℕ)
+    → 0 < m
+    → even m is_narrow twos ≤ nearest_at m is_narrow twos (first_place m is_narrow twos)
+even_below m is_narrow twos positive =
+    let s = scale twos (first_place m is_narrow twos) in
+    let apart : 4 * m ≤ halfway_below m is_narrow + 2 = grind_qf only in
+    omega only (near (4 * m * s) unit (omega only), some_at_first m is_narrow twos positive,
+      mul-le-mul_right s apart)

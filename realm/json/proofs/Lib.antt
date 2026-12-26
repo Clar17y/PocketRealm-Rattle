@@ -1,1 +1,90 @@
-pub from Rattle.core.specs.Lemmas.Auto use with_elements as default_tactic
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Digits
+pub mod Ties
+
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.core.specs.Lemmas.Numbers.Decimal use is_numeral, value_grows
+from Rattle.core.specs.Numbers.Decimal use of_natural
+use Rattle.core.specs.Numbers.F64 as F64
+use Rattle.core.specs.Numbers.FloatPlaces as Places
+use Rattle.json.crate.needs as needs
+from Rattle.json.crate.proofs.Digits use fits, has_room, narrow_result, other_result
+from Prim.Native.Nat use ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from native.List use length, replicate, take_of_length-le
+from std.List use append-nil, append_assoc, ◌++◌
+from std.Option use some
+from std.Path use ap, ap₂, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (with_elements, append-nil, append_assoc)
+
+pub rounded-loop-byte-init {𝓁} : needs.rounded-loop-byte-init-goal {𝓁}
+rounded-loop-byte-init known =
+    let numeral = is_numeral (Places.rounded_at known.args.value known.args.place) in
+    let bytes : known.into_iter.result
+        ≡ of_natural (Places.rounded_at known.args.value known.args.place) =
+      grind only
+        (known.into_iter.ensures.value, known.index.ensures.value,
+          known.spell_rounded-start.ensures.spells) in
+    rw bytes (numeral.1, numeral.2)
+
+pub rounded-overflow_add-digits {𝓁} : needs.rounded-overflow_add-digits-goal {𝓁}
+rounded-overflow_add-digits known =
+    let byte = known.in-Some-next.field-0.now in
+    let grows = value_grows (known.loop-byte.digits * 10 + (byte - 48)) known.borrow-next.new in
+    grind only
+      (grows, known.loop-byte.invariant, known.next.ensures.value, known.in-Some-next.is,
+        known.requires.fits)
+
+pub rounded-overflow_mul-digits {𝓁} : needs.rounded-overflow_mul-digits-goal {𝓁}
+rounded-overflow_mul-digits known =
+    let byte = known.in-Some-next.field-0.now in
+    let grows = value_grows (known.loop-byte.digits * 10 + (byte - 48)) known.borrow-next.new in
+    grind only
+      (grows, known.loop-byte.invariant, known.next.ensures.value, known.in-Some-next.is,
+        known.requires.fits)
+
+pub push_zeros-returns-clause-exact {𝓁} : needs.push_zeros-returns-clause-exact-goal {𝓁}
+push_zeros-returns-clause-exact known =
+    let old = known.args.out.old in
+    let len : known.len.result ≡ length old = known.len.ensures.value in
+    known.resize_with_copies.ensures.value
+      ∙ ap₂ (λ front count. front ++ replicate count 48)
+          (take_of_length-le old (omega only len)) (omega only len)
+
+pub digits_of-rounded-even-requires-clause-room {𝓁}
+    : needs.digits_of-rounded-even-requires-clause-room-goal {𝓁}
+digits_of-rounded-even-requires-clause-room known =
+    let found = sym known.f64_digits-digits.ensures.value ∙ known.in_ok-digits.is in
+    let place = (rw known.in_ok-digits.is at known.f64_digits-digits.ensures.bounds).0 in
+    rw known.of.ensures.value
+      (has_room (F64.to_bits known.args.value) known.in_ok-digits.field-0 found place)
+
+pub digits_of-rounded-even-requires-clause-fits {𝓁}
+    : needs.digits_of-rounded-even-requires-clause-fits-goal {𝓁}
+digits_of-rounded-even-requires-clause-fits known =
+    let found = sym known.f64_digits-digits.ensures.value ∙ known.in_ok-digits.is in
+    rw known.of.ensures.value
+      (fits (F64.to_bits known.args.value) known.in_ok-digits.field-0 found
+        known.ranges-value-field-0.value-field-0)
+
+pub digits_of-returns-then-is_narrow-digits-clause-exact {𝓁}
+    : needs.digits_of-returns-then-is_narrow-digits-clause-exact-goal {𝓁}
+digits_of-returns-then-is_narrow-digits-clause-exact known =
+    let found = sym known.f64_digits-digits.ensures.value ∙ known.in_ok-digits.is in
+    let is : (F64.to_bits known.args.value % 2 ^ 52 ≡ 0)
+        × (2 ^ 52 < F64.to_bits known.args.value % 2 ^ 63)
+        × (known.in_ok-digits.field-0.0 ≤ 2 ^ 53) = grind in
+    narrow_result (F64.to_bits known.args.value) known.in_ok-digits.field-0 found is.0 is.1 is.2
+
+pub digits_of-returns-clause-exact {𝓁} : needs.digits_of-returns-clause-exact-goal {𝓁}
+digits_of-returns-clause-exact known =
+    let found = sym known.f64_digits-digits.ensures.value ∙ known.in_ok-digits.is in
+    let place = known.in_ok-digits.field-0.1 in
+    let even = known.rounded-even.ensures.exact
+      ∙ ap (λ value. Places.rounded_at value place) known.of.ensures.value in
+    sym
+      (other_result (F64.to_bits known.args.value) known.in_ok-digits.field-0 found
+          (λ none large. grind)
+        ∙ (λ i. some (sym even i, place)))

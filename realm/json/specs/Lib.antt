@@ -35,6 +35,13 @@ digits_of bits =
     cond (eqb field (ones binary64)) none (some (
       shortest (cond (eqb field 0) fraction (hid binary64 + fraction)) (eqb fraction 0 && ltb 1 field) (field - 1)))
 
+abbrev pub with_point : (text : List ℕ) (whole : ℕ) → List ℕ
+with_point text whole = take whole text ++ 46 ∷ drop whole text
+
+abbrev pub with_exponent : (text : List ℕ) (sign amount : ℕ) → List ℕ
+with_exponent text sign amount =
+    cond (ltb 1 (length text)) (with_point text 1) text ++ 101 ∷ sign ∷ of_natural amount
+
 -- Steps 6 to 12 of Number::toString. Its n is `whole`, or `-below` if it isn't above zero.
 abbrev pub laid_out : (digits place : ℕ) → List ℕ
 laid_out digits place =
@@ -42,10 +49,9 @@ laid_out digits place =
     let whole = length text + 309 - place in
     let below = place - (length text + 309) in
     cond (leb place 309 && leb whole 21) (text ++ replicate (309 - place) 48) (
-      cond (ltb 0 whole && leb whole 21) (take whole text ++ 46 ∷ drop whole text) (
+      cond (ltb 0 whole && leb whole 21) (with_point text whole) (
         cond (eqb whole 0 && ltb below 6) (48 ∷ 46 ∷ replicate below 48 ++ text) (
-          take 1 text ++ cond (ltb 1 (length text)) (46 ∷ drop 1 text) []
-          ++ cond (ltb 0 whole) (101 ∷ 43 ∷ of_natural (whole - 1)) (101 ∷ 45 ∷ of_natural (below + 1)))))
+          cond (ltb 0 whole) (with_exponent text 43 (whole - 1)) (with_exponent text 45 (below + 1)))))
 
 abbrev pub null : List ℕ
 null = [ 110, 117, 108, 108 ]
