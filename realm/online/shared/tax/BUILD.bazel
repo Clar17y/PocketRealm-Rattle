@@ -4,8 +4,12 @@ rattle_library(
     name = "onlinetax",
     deps = [
         "//realm/api:api",
+        "//realm/guilds:guilds",
+        "//realm/guildworks:guildworks",
         "//realm/json:json",
+        "//realm/online/rows/common:rowbase",
         "//realm/online/rows:rows",
+        "//realm/online/turns:onlineturns",
         "//realm/online/works:onlineworks",
         "@rattle//library/std",
     ],

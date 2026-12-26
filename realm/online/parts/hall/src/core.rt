@@ -1,0 +1,359 @@
+//! Guild core routes: get, create, search, settings, disband, log and admin treasury.
+
+use crate::defs::{CREATION_COST, PAGE_SIZE, date, guild_json};
+use json::{Json, object};
+use onlineparts::{encode, json, refused};
+use onlineworks::{Done, Fault, Tx, Work};
+use rows::{Record, activity_logs, guild_logs, guild_members, guilds as guild_rows};
+
+pub struct SettingsPatch {
+    pub recruitment_mode: Option<String>,
+    pub min_level_requirement: Option<i32>,
+    pub tax_rate: Option<i32>,
+    pub description: Option<Option<String>>,
+}
+
+fn err(req_id: &str, status: u16, code: &'static str, msg: &str) -> Done {
+    refused(&api::refusal(status, code, msg), req_id)
+}
+
+pub fn load_guild(tx: &mut Tx<'_>, id: &str) -> Work<Option<guild_rows::Guild>> {
+    let sql = format!("{} WHERE id = $1::text", guild_rows::TABLE.select());
+    tx.ask(&sql, &[&id])?.get(0).map(guild_rows::Guild::read).transpose()
+}
+
+pub fn member_count(tx: &mut Tx<'_>, guild_id: &str) -> Work<i64> {
+    let rows = tx.ask("SELECT count(*)::bigint FROM guild_members WHERE guild_id = $1::text", &[&guild_id])?;
+    Ok(rows.get(0).map(|r| rowbase::big(r, 0)).transpose()?.flatten().unwrap_or(0))
+}
+
+pub fn require_member(tx: &mut Tx<'_>, player: &str, guild_id: &str, msg: &str) -> Work<Result<(), api::Refusal>> {
+    let found = onlinetax::guild_id(tx, player)?;
+    if found.as_deref() != Some(guild_id) {
+        return Ok(Err(api::refusal(403, "NOT_IN_GUILD", msg)));
+    }
+    Ok(Ok(()))
+}
+
+fn escape_like(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        if matches!(ch, '\\' | '%' | '_') { out.push('\\'); }
+        out.push(ch);
+    }
+    out
+}
+
+pub fn get_my_guild(tx: &mut Tx<'_>, player: &str) -> Work<Done> {
+    let m_sql = format!("{} WHERE player_id = $1::text", guild_members::TABLE.select());
+    let m_rows = tx.ask(&m_sql, &[&player])?;
+    let Some(m_row) = m_rows.get(0) else {
+        return Ok(json(200, &Json::Null));
+    };
+    let my_member = guild_members::GuildMember::read(m_row)?;
+    let guild = load_guild(tx, &my_member.guild_id)?.ok_or(Fault::BadRow)?;
+
+    let list_rows = tx.ask(
+        "SELECT m.player_id, p.username, p.character_level, m.role, \
+         (extract(epoch from m.joined_at)*1000)::bigint, m.total_turns_contributed, \
+         m.weekly_turns_contributed, (extract(epoch from m.last_active_at)*1000)::bigint \
+         FROM guild_members m JOIN players p ON p.id = m.player_id \
+         WHERE m.guild_id = $1::text ORDER BY m.role ASC, m.joined_at ASC",
+        &[&guild.id],
+    )?;
+
+    let mut leader_username: Option<String> = None;
+    let mut members = Vec::with_capacity(list_rows.len());
+    for row in &list_rows {
+        let player_id = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+        let username = rowbase::text(row, 1)?.ok_or(Fault::BadRow)?;
+        let character_level = rowbase::int(row, 2)?.ok_or(Fault::BadRow)?;
+        let role = rowbase::text(row, 3)?.ok_or(Fault::BadRow)?;
+        let joined_at = rowbase::ms(row, 4)?.ok_or(Fault::BadRow)?;
+        let total = rowbase::int(row, 5)?.ok_or(Fault::BadRow)?;
+        let weekly = rowbase::int(row, 6)?.ok_or(Fault::BadRow)?;
+        let last_active = rowbase::ms(row, 7)?.ok_or(Fault::BadRow)?;
+        if leader_username.is_none() && role == "leader" {
+            leader_username = Some(username.clone());
+        }
+        members.push(object! {
+            "playerId": player_id,
+            "username": username,
+            "characterLevel": f64::from(character_level),
+            "role": role,
+            "joinedAt": date(joined_at)?,
+            "totalTurnsContributed": f64::from(total),
+            "weeklyTurnsContributed": f64::from(weekly),
+            "lastActiveAt": date(last_active)?,
+            "isActive": onlinetax::is_active(last_active, tx.now),
+        });
+    }
+
+    let count = i64::try_from(members.len()).map_err(|_| Fault::BadRow)?;
+    let guild_dto = guild_json(&guild, count, leader_username.as_deref())?;
+    Ok(json(200, &object! {
+        "guild": guild_dto,
+        "role": my_member.role,
+        "members": Json::List(members),
+    }))
+}
+
+pub fn create_guild(
+    tx: &mut Tx<'_>,
+    req_id: &str,
+    player: &str,
+    name: &str,
+    tag: &str,
+    description: Option<&str>,
+) -> Work<Done> {
+    let p_rows = tx.ask("SELECT character_level, username FROM players WHERE id = $1::text", &[&player])?;
+    let Some(p_row) = p_rows.get(0) else {
+        return Ok(err(req_id, 404, "NOT_FOUND", "Player not found"));
+    };
+    let level = rowbase::int(p_row, 0)?.ok_or(Fault::BadRow)?;
+    let username = rowbase::text(p_row, 1)?.ok_or(Fault::BadRow)?;
+    if level < 20 {
+        return Ok(err(req_id, 400, "LEVEL_TOO_LOW", "Character level 20 required to create a guild"));
+    }
+
+    // Serialize guild creation so case-insensitive name/tag checks cannot race.
+    tx.ask("SELECT pg_advisory_xact_lock(71001, 1)", &[])?;
+
+    if onlinetax::guild_id(tx, player)?.is_some() {
+        return Ok(err(req_id, 400, "ALREADY_IN_GUILD", "Already in a guild"));
+    }
+
+    let taken = tx.ask(
+        "SELECT 1 FROM guilds WHERE lower(name) = lower($1::text) OR lower(tag) = lower($2::text) LIMIT 1",
+        &[&name, &tag],
+    )?;
+    if !taken.is_empty() {
+        return Ok(err(req_id, 400, "NAME_TAKEN", "Guild name or tag already taken"));
+    }
+
+    match onlineturns::change(tx, player, CREATION_COST, false)? {
+        onlineturns::Change::Invalid => return Ok(err(req_id, 400, "INVALID_TURNS", "Turn spend amount must be a positive integer")),
+        onlineturns::Change::Missing => return Ok(err(req_id, 404, "NOT_FOUND", "Turn bank not found")),
+        onlineturns::Change::Insufficient => return Ok(err(req_id, 400, "INSUFFICIENT_TURNS", "Insufficient turns")),
+        onlineturns::Change::Saved(_) => {}
+    }
+
+    let created = guild_rows::Guild {
+        name: name.to_string(),
+        tag: tag.to_uppercase(),
+        description: description.map(String::from),
+        leader_id: player.to_string(),
+        ..Default::default()
+    }.create(tx, &[])?;
+
+    guild_members::GuildMember {
+        guild_id: created.id.clone(),
+        player_id: player.to_string(),
+        role: "leader".to_string(),
+        ..Default::default()
+    }.create(tx, &[guild_members::ROLE])?;
+
+    onlinetax::add_log(tx, &created.id, "guild_created", &format!("{username} created the guild"), None)?;
+
+    Ok(json(201, &guild_json(&created, 1, None)?))
+}
+
+pub fn search_guilds(tx: &mut Tx<'_>, query: Option<&str>, page: i64) -> Work<Done> {
+    let filter = query.filter(|s| !s.is_empty());
+    let offset = page.saturating_sub(1).saturating_mul(PAGE_SIZE);
+    let (rows, total_rows) = if let Some(q) = filter {
+        let pattern = format!("%{}%", escape_like(q));
+        let rows = tx.ask(
+            "SELECT g.id, g.name, g.tag, g.description, g.level, \
+             (SELECT count(*)::bigint FROM guild_members m WHERE m.guild_id = g.id), \
+             g.recruitment_mode, g.min_level_requirement, g.tax_rate, g.specialization \
+             FROM guilds g WHERE g.name ILIKE $1::text ESCAPE '\\' OR g.tag ILIKE $1::text ESCAPE '\\' \
+             ORDER BY g.level DESC LIMIT $2::bigint OFFSET $3::bigint",
+            &[&pattern, &PAGE_SIZE, &offset],
+        )?;
+        let count = tx.ask(
+            "SELECT count(*)::bigint FROM guilds WHERE name ILIKE $1::text ESCAPE '\\' OR tag ILIKE $1::text ESCAPE '\\'",
+            &[&pattern],
+        )?;
+        (rows, count)
+    } else {
+        let rows = tx.ask(
+            "SELECT g.id, g.name, g.tag, g.description, g.level, \
+             (SELECT count(*)::bigint FROM guild_members m WHERE m.guild_id = g.id), \
+             g.recruitment_mode, g.min_level_requirement, g.tax_rate, g.specialization \
+             FROM guilds g ORDER BY g.level DESC LIMIT $1::bigint OFFSET $2::bigint",
+            &[&PAGE_SIZE, &offset],
+        )?;
+        let count = tx.ask("SELECT count(*)::bigint FROM guilds", &[])?;
+        (rows, count)
+    };
+
+    let total = total_rows.get(0).map(|r| rowbase::big(r, 0)).transpose()?.flatten().unwrap_or(0);
+    let mut list = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let id = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+        let name = rowbase::text(row, 1)?.ok_or(Fault::BadRow)?;
+        let tag = rowbase::text(row, 2)?.ok_or(Fault::BadRow)?;
+        let description = rowbase::text(row, 3)?;
+        let level = rowbase::int(row, 4)?.ok_or(Fault::BadRow)?;
+        let members = rowbase::big(row, 5)?.ok_or(Fault::BadRow)?;
+        let mode = rowbase::text(row, 6)?.ok_or(Fault::BadRow)?;
+        let min_level = rowbase::int(row, 7)?.ok_or(Fault::BadRow)?;
+        let tax_rate = rowbase::int(row, 8)?.ok_or(Fault::BadRow)?;
+        let spec = rowbase::text(row, 9)?;
+        let max_members = guilds::room(u32::try_from(level.max(0)).map_err(|_| Fault::BadRow)?);
+        list.push(object! {
+            "id": id,
+            "name": name,
+            "tag": tag,
+            "description": description,
+            "level": f64::from(level),
+            "memberCount": members as f64,
+            "maxMembers": max_members,
+            "recruitmentMode": mode,
+            "minLevelRequirement": f64::from(min_level),
+            "taxRate": f64::from(tax_rate),
+            "specialization": spec,
+        });
+    }
+
+    Ok(json(200, &object! {
+        "guilds": Json::List(list),
+        "total": total as f64,
+        "page": page as f64,
+    }))
+}
+
+pub fn get_guild(tx: &mut Tx<'_>, req_id: &str, guild_id: &str) -> Work<Done> {
+    let Some(guild) = load_guild(tx, guild_id)? else {
+        return Ok(err(req_id, 404, "NOT_FOUND", "Guild not found"));
+    };
+    let count = member_count(tx, guild_id)?;
+    Ok(json(200, &guild_json(&guild, count, None)?))
+}
+
+pub fn update_settings(tx: &mut Tx<'_>, req_id: &str, player: &str, guild_id: &str, patch: &SettingsPatch) -> Work<Done> {
+    let membership = match onlinetax::require_role(tx, player, onlinetax::Role::Officer)? {
+        Ok(m) => m,
+        Err(r) => return Ok(refused(&r, req_id)),
+    };
+    if membership.member.guild_id != guild_id {
+        return Ok(err(req_id, 403, "WRONG_GUILD", "Not your guild"));
+    }
+
+    let mut next = membership.guild.clone();
+    let mut mask = Vec::new();
+    let mut changes = Vec::new();
+    if let Some(mode) = &patch.recruitment_mode {
+        next.recruitment_mode = mode.clone();
+        mask.push(guild_rows::RECRUITMENT_MODE);
+        changes.push(format!("recruitment \u{2192} {mode}"));
+    }
+    if let Some(min_lvl) = patch.min_level_requirement {
+        next.min_level_requirement = min_lvl;
+        mask.push(guild_rows::MIN_LEVEL_REQUIREMENT);
+        changes.push(format!("min level \u{2192} {min_lvl}"));
+    }
+    if let Some(rate) = patch.tax_rate {
+        if !(0..=20).contains(&rate) {
+            return Ok(err(req_id, 400, "INVALID_TAX_RATE", "Tax rate must be 0-20%"));
+        }
+        next.tax_rate = rate;
+        mask.push(guild_rows::TAX_RATE);
+        changes.push(format!("tax rate \u{2192} {rate}%"));
+    }
+    if let Some(desc) = &patch.description {
+        next.description = desc.clone();
+        mask.push(guild_rows::DESCRIPTION);
+        changes.push("description updated".to_string());
+    }
+
+    let count = member_count(tx, guild_id)?;
+    if mask.is_empty() {
+        return Ok(json(200, &guild_json(&membership.guild, count, None)?));
+    }
+
+    membership.guild.patch(tx, &next, &mask, true)?;
+    onlinetax::add_log(tx, guild_id, "settings_changed", &format!("Settings updated: {}", changes.join(", ")), None)?;
+
+    Ok(json(200, &guild_json(&next, count, None)?))
+}
+
+pub fn disband_guild(tx: &mut Tx<'_>, req_id: &str, player: &str, guild_id: &str) -> Work<Done> {
+    let membership = match onlinetax::require_role(tx, player, onlinetax::Role::Leader)? {
+        Ok(m) => m,
+        Err(r) => return Ok(refused(&r, req_id)),
+    };
+    if membership.member.guild_id != guild_id {
+        return Ok(err(req_id, 403, "WRONG_GUILD", "Not your guild"));
+    }
+    let deleted = tx.ask("DELETE FROM public.guilds WHERE id = $1::text", &[&guild_id])?;
+    if deleted.rows_affected() != Some(1) { return Err(Fault::BadRow); }
+    Ok(json(200, &object! { "success": true }))
+}
+
+pub fn get_guild_log(tx: &mut Tx<'_>, req_id: &str, player: &str, guild_id: &str, page: i64) -> Work<Done> {
+    if let Err(r) = require_member(tx, player, guild_id, "Not a member of this guild")? {
+        return Ok(refused(&r, req_id));
+    }
+    let offset = page.saturating_sub(1).saturating_mul(PAGE_SIZE);
+    let sql = format!(
+        "{} WHERE guild_id = $1::text ORDER BY created_at DESC LIMIT $2::bigint OFFSET $3::bigint",
+        guild_logs::TABLE.select()
+    );
+    let rows = tx.ask(&sql, &[&guild_id, &PAGE_SIZE, &offset])?;
+    let count_rows = tx.ask("SELECT count(*)::bigint FROM guild_logs WHERE guild_id = $1::text", &[&guild_id])?;
+    let total = count_rows.get(0).map(|r| rowbase::big(r, 0)).transpose()?.flatten().unwrap_or(0);
+
+    let mut entries = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let log = guild_logs::GuildLog::read(row)?;
+        let metadata = match log.metadata {
+            Some(raw) => json::read(raw.as_bytes()).ok_or(Fault::BadRow)?,
+            None => Json::Null,
+        };
+        entries.push(object! {
+            "id": log.id,
+            "eventType": log.event_type,
+            "message": log.message,
+            "metadata": metadata,
+            "createdAt": date(log.created_at)?,
+        });
+    }
+
+    Ok(json(200, &object! {
+        "entries": Json::List(entries),
+        "total": total as f64,
+        "page": page as f64,
+    }))
+}
+
+pub fn admin_grant_treasury(tx: &mut Tx<'_>, req_id: &str, player: &str, amount: i32) -> Work<Done> {
+    let Some(guild_id) = onlinetax::guild_id(tx, player)? else {
+        return Ok(err(req_id, 400, "NOT_IN_GUILD", "You must be in a guild"));
+    };
+    let rows = tx.ask(
+        "UPDATE guilds SET treasury_turns = treasury_turns + $2::integer WHERE id = $1::text RETURNING treasury_turns",
+        &[&guild_id, &amount],
+    )?;
+    let treasury = rows.get(0).map(|r| rowbase::int(r, 0)).transpose()?.flatten().ok_or(Fault::BadRow)?;
+
+    let details = object! {
+        "action": "grant_treasury",
+        "guildId": guild_id,
+        "amount": f64::from(amount),
+        "treasuryTurns": f64::from(treasury),
+    };
+    activity_logs::ActivityLog {
+        player_id: player.to_string(),
+        activity_type: "admin_action".to_string(),
+        turns_spent: 0,
+        result: encode(&details),
+        ..Default::default()
+    }.create(tx, &[])?;
+
+    Ok(json(200, &object! {
+        "success": true,
+        "treasuryTurns": f64::from(treasury),
+    }))
+}
