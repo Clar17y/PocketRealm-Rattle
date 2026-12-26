@@ -19,13 +19,15 @@ def coverage_table():
         f"| Reports | {rules['CLOSING'] + rules['CLOSED']} changes of a state, {rules['PAGE'] + rules['MORE'] + rules['LISTED']} "
         f"questions about lists and pages, {rules['TEXT'] + rules['WITHHELD']} texts and privacy marks |",
         f"| Texts for the export | {rules['REDACT']:,}, of which the original changes {rules['redactedTexts']:,} |",
-        f"| Figures | {rules['CLASS'] + rules['BUCKET'] + rules['PLACE']:,} status classes, limits of a bucket and places of a "
-        "percentile |",
+        f"| Response times | {rules['CLASS'] + rules['BUCKET'] + rules['LIMIT'] + rules['PLACE']:,} status classes, limits of a "
+        f"bucket and places of a percentile, {rules['SHARE']:,} percentiles of merged minutes, {rules['MEAN']:,} averages and "
+        f"rates, all {rules['SPAN']} periods |",
         f"| Health and notices | {rules['READY'] + rules['SWEEP'] + rules['TOLD']} combinations |",
         f"| Altered answers | {len(rules['negativeControls'])}, all noticed by the comparison itself |",
-        f"| [Played over HTTP](operations_restart.json) | {played['outsiders']} requests by strangers and members for the desk, "
-        f"all refused, and {played['decisions']} kinds of gifts, each taken back again |",
-        f"| Interrupted decisions | {played['stops']} kills before a file was replaced, each finished or undone by the next start |",
+        f"| [Played over HTTP](operations_restart.json) | {played['outsiders']} requests without the host's session or from "
+        f"a foreign page, all refused, and {played['decisions']} kinds of gifts, each taken back again |",
+        f"| Interrupted decisions | {played['stops']} kills just before or right after a file was replaced. The next start "
+        f"finished each decision or knew nothing of it |",
         f"| Damaged desks | {played['damaged']} folders, all refused |",
     ]
 
