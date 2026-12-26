@@ -101,9 +101,9 @@ impl Party {
         mob: u32, prefix: u32, elite: u32, seed: u32, iron: bool,
     ) -> Outcome<(wilds::Fight, [u32;3])> {
         let (fight, stamina, mana, grants) = if let Some(r) = &mut self.record {
-            let (b, energy, magic) = tactics::ambush_changed(stats, self.hp, self.stamina, self.mana,
+            let (b, energy, magic) = tactics::ambush_detail(stats, self.hp, self.stamina, self.mana,
                 self.level, mask, worn, form, self.marks.creature(mob)?, prefix, elite, seed, &r.slots, &r.book, &self.remaining,
-                self.boon.might(iron))?;
+                self.boon.might(iron), false)?;
             let raw = shares(self.level, form, mask, worn, &b)?;
             deplete(&mut self.remaining, b.consumed).ok_or("INVALID_STATE")?;
             r.fights.push(Leg { seed, paid:[0;3] });

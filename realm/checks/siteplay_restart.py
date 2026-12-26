@@ -140,6 +140,8 @@ def fight(player, target=0, epoch=NOW):
         check("rounds", f"Fought by hand · {rounds} round" in report, True)
         check("cost", f"Spent {spent} turns" in report and spent % 50 == 0 and spent > 0, True)
         check("listed rounds", report.count('<details class="hunt-round"'), rounds)
+        check("room action snapshots", report.count("<p>After your action · "), rounds)
+        check("room hit check", "% chance · sample " in report, True)
         COUNTS.update(fights=1, rounds=rounds)
         return report
 

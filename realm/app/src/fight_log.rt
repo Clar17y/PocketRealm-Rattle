@@ -1,0 +1,178 @@
+//! Detail for a replay from the original loadouts. Names passed by the pages are escaped.
+use crate::page::{escape_html, potion_label};
+use crate::templates_page;
+use std::fmt::Write;
+use tactics::{Battle, Check, Event, Kind, Step};
+
+fn stat(name: &str) -> &str {
+    match name {
+        "accuracy" => "Accuracy",
+        "attack" | "attackPercent" => "Attack",
+        "defence" => "Defence",
+        "evasion" => "Evasion",
+        "magicDefence" => "Magic Defence",
+        "pinned" => "Forced to defend",
+        other => other,
+    }
+}
+
+// The words of formatCombatEffectDescription, for the effects of player actions.
+pub fn describe(e: &tactics::Effect) -> String {
+    let lasts = format!(" for {} round{}", e.duration, if e.duration == 1 { "" } else { "s" });
+    let shift = format!("{} {}{}{}", stat(e.stat), if e.modifier > 0 { "+" } else { "" }, e.modifier,
+        if e.stat == "attackPercent" { "%" } else { "" });
+    if e.flat > 0 || e.percent > 0 {
+        let mut parts = Vec::new();
+        if e.flat > 0 { parts.push(format!("{} damage", e.flat)); }
+        if e.percent > 0 { parts.push(format!("{}% of hit damage", e.percent)); }
+        let over = format!("{} DoT: {} per round{}", if e.physical { "Physical" } else { "Magic" }, parts.join(" + "), lasts);
+        return if e.modifier != 0 { format!("{} and {}", shift, over) } else { over };
+    }
+    if e.heal > 0 { return format!("Restores {} HP per round{}", e.heal, lasts); }
+    if e.modifier == 0 { return format!("{}{}", stat(e.stat), lasts); }
+    format!("{}{}", shift, lasts)
+}
+
+pub fn tonic(out: &mut String, potion: u32) {
+    let (action, amount, rounds) = tactics::draught(potion);
+    match action {
+        10 => { let _ = write!(out, " · Defence +{} · Magic Defence +{} for {} rounds", amount, amount, rounds); }
+        11 => { let _ = write!(out, " · Attack +{}% for {} rounds", amount, rounds); }
+        _ => {}
+    }
+}
+
+pub fn check(out: &mut String, c: &Check, damage: u32) {
+    let result = if damage == 0 { "Miss" } else if c.critical { "Critical hit" } else { "Hit" };
+    let _ = write!(out, "<small>{} · d20 {} · {:.2}% chance · sample {:.6} · {} hit vs {} avoid ({} dodge + {} evasion)",
+        result, c.face, 100.0 * f64::from_bits(c.chance), f64::from_bits(c.sample),
+        c.accuracy.max(1), c.dodge + c.evasion, c.dodge, c.evasion);
+    if damage > 0 {
+        let _ = write!(out, "<br>{} raw", c.raw);
+        if c.critical { let _ = write!(out, " × {}", f64::from_bits(c.multiplier)); }
+        let _ = write!(out, " · {} {} · {} absorbed · {} final", c.defence,
+            if c.magic { "magic defence" } else { "defence" }, c.reduction, damage);
+    }
+    out.push_str("</small>");
+}
+
+fn applications(out: &mut String, s: &Step, enemy: bool, name: &str) {
+    for a in s.effects.iter().filter(|a| !a.name.is_empty() && a.caster_enemy == enemy) {
+        let _ = write!(out, "<br>{} → {} · ", escape_html(a.name), if a.enemy { name } else { "You" });
+        if let Some(e) = tactics::effect(s.action).filter(|e| !enemy && e.name == a.name) {
+            out.push_str(&escape_html(&describe(&e)));
+        } else {
+            if a.modifier != 0 {
+                let _ = write!(out, "{} {:+}{} · ", stat(a.stat), a.modifier, if a.stat == "attackPercent" { "%" } else { "" });
+            }
+            let _ = write!(out, "{} rounds", a.duration);
+        }
+    }
+}
+
+fn event(out: &mut String, e: &Event, s: &Step, name: &str, skill: &str, caps: [u32; 2]) {
+    let who = if e.enemy { name } else { "You" };
+    let target = if e.enemy { "You" } else { name };
+    match e.kind {
+        Kind::Recovery => out.push_str("<p>Resources regenerate."),
+        Kind::Fall => { let _ = write!(out, "<p>{} falls defeated!", target); }
+        Kind::Harm => { let _ = write!(out, "<p>{} · Took {} ongoing damage from {}", target, e.damage, escape_html(e.tick)); }
+        Kind::Cure => { let _ = write!(out, "<p>{} · Restored {} HP from {}", who, e.gain, escape_html(e.tick)); }
+        _ => {
+            let _ = write!(out, r#"<p data-side="{}" data-damage="{}"><b>{}</b> · "#, e.enemy as usize, e.damage, who);
+            if e.enemy {
+                out.push_str(&escape_html(s.mob_action));
+                if s.mob_action == "Defend" { out.push_str(" · Pinned — forced to defend"); }
+            } else {
+                let _ = write!(out, "{} · {}", skill, escape_html(rotations::action(s.action).map_or("", |a| a.name)));
+                if e.kind == Kind::Potion {
+                    let _ = write!(out, "<br>Consumed 1 × {}", potion_label(s.potion as usize));
+                    for effect in s.cleansed.iter().filter(|n| !n.is_empty()) {
+                        let _ = write!(out, " · Cleansed {}", escape_html(effect));
+                    }
+                }
+            }
+            match e.kind {
+                Kind::Avoided => out.push_str(" · Avoided without a roll"),
+                Kind::NoTarget => out.push_str(" · No debuffs to cleanse"),
+                Kind::NoPotion => out.push_str(" · No potion left"),
+                Kind::Sick => out.push_str(" · Still sick"),
+                _ => {}
+            }
+            if let Some(c) = e.check {
+                if e.enemy && s.action == 3 || !e.enemy && s.mob_action == "Defend" { out.push_str(" · Defending target"); }
+                if e.enemy && rotations::action(s.action).is_some_and(|a| a.channeling) || !e.enemy && s.mob_channel {
+                    out.push_str(" · Channeling bonus");
+                }
+                out.push_str("<br>");
+                check(out, &c, e.damage);
+            }
+            if e.gain > 0 || (e.kind == Kind::Potion && s.action <= 8) {
+                let pool = match s.action { 7 if !e.enemy => "stamina", 8 if !e.enemy => "mana", _ => "HP" };
+                let _ = write!(out, "<br>{} · Restored {} {}", who, e.gain, pool);
+                if e.kind == Kind::Hit { out.push_str(" (leech)"); }
+            }
+            applications(out, s, e.enemy, name);
+        }
+    }
+    let _ = write!(out, "<br><small>You {}/{} HP · {} {}/{} HP · {:.2} stamina · {:.2} mana</small></p>",
+        e.hp[0], caps[0], name, e.hp[1], caps[1], f64::from_bits(e.stamina), f64::from_bits(e.mana));
+}
+
+pub fn hunt_round(out: &mut String, index: usize, battle: &Battle, name: &str, weapon_skill: &str) {
+    let number = index + 1;
+    let row = &battle.fight.log[index];
+    let step = &battle.steps[index];
+    let choice = rotations::action(step.action);
+    let interrupted = if choice.is_some() && !step.executed { " (interrupted)" } else { "" };
+    let _ = write!(out, r#"<details class="hunt-round"><summary>Round {} · {}{} <span>{} HP · {} HP</span></summary>"#,
+        number, templates_page::action_label(step.action), interrupted, row.hp, row.enemy);
+    if step.reason != 0 {
+        let _ = write!(out, r#"<p class="rotation-alert">{} · Intended {}</p>"#,
+            templates_page::reason(step.reason), templates_page::action_label(step.intended));
+    }
+    let skill = match choice.map(|a| a.scaling) {
+        Some("melee") => "Melee", Some("ranged") => "Ranged", Some("magic") => "Magic", _ => weapon_skill,
+    };
+    let start = battle.events.partition_point(|e| (e.round as usize) < number);
+    for e in battle.events[start..].iter().take_while(|e| e.round as usize == number) {
+        event(out, e, step, name, skill, [battle.hp_cap, battle.fight.maximum]);
+    }
+    if !step.executed {
+        out.push_str("<p>Interrupted before acting");
+        if choice.is_some_and(|a| a.stamina != 0 || a.mana != 0) { out.push_str(" · Cost still paid"); }
+        out.push_str("</p>");
+    }
+    if !step.mob_executed { let _ = write!(out, "<p>{} · {} (skipped)</p>", name, escape_html(step.mob_action)); }
+    if step.potion >= 14 && (6..=11).contains(&step.action) { out.push_str("<p>No potion consumed</p>"); }
+    let _ = write!(out, "<p>End of round · {} HP · {} stamina · {} mana<br>{} · {} HP</p></details>",
+        row.hp, row.stamina, row.mana, name, row.enemy);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::num::MaybeNan;
+
+    #[test]
+    fn natural_miss_and_critical_with_separate_reduction() {
+        let mut out = String::new();
+        let miss = tactics::check(1, -4, 8, 2, MaybeNan::new(0.25), MaybeNan::new(1.0));
+        check(&mut out, &miss, 0);
+        assert!(out.contains("Miss · d20 1 · 25.00% chance · sample 1.000000 · 1 hit vs 10 avoid"));
+        assert!(!out.contains("raw"));
+        out.clear();
+        let hit = tactics::check(20, 50, 8, 2, MaybeNan::new(0.8), MaybeNan::new(0.0));
+        check(&mut out, &hit.landed(5, true, MaybeNan::new(0.0), false, 140, 70), 4);
+        assert!(out.contains("Critical hit") && out.contains("5 raw × 1.5 · 140 defence · 3 absorbed · 4 final"));
+    }
+
+    #[test]
+    fn tonic_uses_original_strength_and_duration() {
+        let mut out = String::new();
+        tonic(&mut out, 4);
+        tonic(&mut out, 5);
+        assert!(out.contains("Defence +15 · Magic Defence +15 for 5 rounds"));
+        assert!(out.contains("Attack +25% for 5 rounds"));
+    }
+}

@@ -134,8 +134,8 @@ pub fn fight(b: &crate::hunt::Log) -> Outcome<wilds::Fight> {
     // A guild's part of the damage counts inside each strike. Only the fight
     // with a template knows that step. Without slots it is the plain fight.
     if b.boon.fights() {
-        return Ok(tactics::hunt_changed(&b.stats, b.hp, b.stamina, b.mana, b.level, b.mask, &b.worn, b.form,
-            b.marks.creature(b.mob)?, b.prefix, b.enemy, b.seed, &[], &talents::EMPTY, &[0;14], b.boon.might(iron))?.fight);
+        return Ok(tactics::hunt_detail(&b.stats, b.hp, b.stamina, b.mana, b.level, b.mask, &b.worn, b.form,
+            b.marks.creature(b.mob)?, b.prefix, b.enemy, b.seed, &[], &talents::EMPTY, &[0;14], b.boon.might(iron), false)?.fight);
     }
     if iron || b.marks.any() || !event_log::ordinary(b.mob, b.enemy) {
         return Ok(changed(&b.stats, b.marks.creature(b.mob)?, b.prefix, 0, b.hp, FloatCast::cast(b.stamina),
@@ -160,8 +160,8 @@ pub fn ambush(
     stamina: F, mana: F, level: u32, seed: u32, mask: u32, worn: &Worn, form: styles::Form, boon: &Boon, iron: bool,
 ) -> Outcome<(wilds::Fight, F, F)> {
     if boon.fights() {
-        let (b, stamina, mana) = tactics::ambush_changed(stats, hp, stamina, mana, level, mask, worn, form,
-            marks.creature(mob)?, prefix, elite, seed, &[], &talents::EMPTY, &[0;14], boon.might(iron))?;
+        let (b, stamina, mana) = tactics::ambush_detail(stats, hp, stamina, mana, level, mask, worn, form,
+            marks.creature(mob)?, prefix, elite, seed, &[], &talents::EMPTY, &[0;14], boon.might(iron), false)?;
         return Ok((b.fight, stamina, mana));
     }
     if iron || marks.any() {

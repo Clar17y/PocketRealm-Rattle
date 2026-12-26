@@ -18,7 +18,7 @@ mod round;
 mod tests;
 
 pub use round::{
-    Active, Fight, Foe, Hero, Mark, REFUSED, REPLACED, ROOTED, Reply, Row, Strike, Tick,
+    Active, Aim, Fight, Foe, Hero, Mark, REFUSED, REPLACED, ROOTED, Reply, Row, Strike, Tick,
     carries, casts, hero, open, played, resolve, round,
 };
 

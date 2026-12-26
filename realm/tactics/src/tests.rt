@@ -208,7 +208,9 @@ fn cleanse_spares_other_targets_physical_damage_and_weaker_magic() {
     };
     let mut active = vec![entry(35,false,0), entry(25,false,0), entry(35,true,0),
         entry(33,false,5), entry(13,false,12), entry(30,false,8), entry(30,true,9)];
-    super::cleanse(&mut active);
+    let mut removed = [""; 4];
+    super::cleanse(&mut active, &mut removed);
+    assert_eq!(removed, ["Enfeeble", "Suppressed", "Burn", ""]);
     assert_eq!(active.iter().map(|a| (a.effect.name,a.enemy)).collect::<Vec<_>>(),
         [("Enfeeble",true), ("Death Mark",false), ("Bleed",false), ("Burn",true)]);
 }
@@ -469,4 +471,41 @@ fn iron_skin_never_hurts_and_shows_under_heavy_armour() {
     }
     // The difference is small. Only the warplate survives more rounds.
     assert_eq!(longer, 3);
+}
+
+#[test]
+fn snapshots_precede_interrupted_payment_and_separate_each_tick() {
+    use super::Kind::*;
+    let b = run(0, 1, &[plain(15)], 1, 30, 20, 1, &NONE);
+    assert_eq!(b.events.len(), 2);
+    let [hit, fall] = [b.events[0], b.events[1]];
+    assert_eq!((hit.kind, fall.kind, hit.enemy, fall.enemy), (Hit, Fall, true, true));
+    assert_eq!(hit.hp, fall.hp);
+    assert_eq!((fall.stamina, fall.mana), (30f64.to_bits(), 20f64.to_bits()));
+    assert_eq!((b.fight.stamina, b.fight.mana), (5, 10));
+    assert!(hit.check.is_some() && fall.check.is_none());
+    let b = run(0, 44, &[plain(24)], 125, 100, 50, 20, &NONE);
+    let tick = b.events.last().unwrap();
+    assert_eq!((tick.kind, tick.tick, tick.damage, tick.hp[1]), (Harm, "Bleed", 4, 0));
+    let b = run(25, 1, &actions(&[30, 21, 43, 44]), 50, 100, 100, 20, &NONE);
+    assert!(b.events.iter().any(|e| e.kind == Miss && !e.enemy && e.check.is_some()));
+    assert!(b.events.iter().any(|e| e.kind == Recovery && e.round == 2));
+    assert!(b.events.iter().any(|e| e.kind == Spell && e.enemy && e.gain == 8));
+    assert_eq!(b.steps[0].effects[0].duration, 2);
+}
+
+#[test]
+fn capped_dose_uses_post_cost_fraction_and_recording_is_observational() {
+    let simulate = |record| super::ambush_detail(&attributes::starter(), 125, F::new(97.5),
+        F::new(9.0), 1, 0, &[0; 12], styles::PLAIN, roster::mob(0).unwrap(), 0, 0,
+        44, &[plain(7)], &ALL, &[1;14], alone(), record).unwrap();
+    let (mut b, s, m) = simulate(true);
+    let (quiet, qs, qm) = simulate(false);
+    assert_eq!(b.events[0].gain, 11);
+    assert_eq!(b.events[0].stamina, 103f64.to_bits());
+    assert!(b.events.len() <= super::MAX_EVENTS && quiet.events.is_empty());
+    b.events.clear();
+    assert_eq!(b, quiet);
+    assert_eq!((s.to_bits(), m.to_bits()), (qs.to_bits(), qm.to_bits()));
+    assert_eq!(super::absorbed(5, F::new(1.5), 70), 3);
 }

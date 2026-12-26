@@ -2,7 +2,8 @@
 //! last fight against one of them. The report plays the saved fight again and
 //! never reads today's equipment.
 use crate::badge_events;
-use crate::page::{attack, bonuses, escape_html, hunt_round, totals, variant};
+use crate::fight_log::hunt_round;
+use crate::page::{attack, bonuses, escape_html, totals, variant};
 use crate::state::{Game, Outcome};
 use crate::training::Training;
 use camp::View;
@@ -96,7 +97,7 @@ Your HP {} → {} · Enemy HP {} → {}<br>Stamina {} → {} · Mana {} → {}</
     bonuses(out, h.level, h.form, h.mask, &h.worn)?;
     let _ = write!(out, r#"<p>Potions stay in your bag during training.</p></details>
 <small>Combat template · {} step{}</small><h2>Training Replay</h2><div class="log">"#, t.slots.len(), plural(t.slots.len()));
-    for (i, (row, step)) in f.log.iter().zip(&b.steps).enumerate() { hunt_round(out, i + 1, row, step, &name, a.skill); }
+    for i in 0..b.steps.len() { hunt_round(out, i, &b, &name, a.skill); }
     out.push_str("</div>");
     Ok(())
 }

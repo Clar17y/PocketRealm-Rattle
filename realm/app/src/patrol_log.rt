@@ -241,9 +241,9 @@ impl<'a> Replay<'a> {
             _ => land::ambush_under(d.marks.all(), d.from, d.before, d.tier, self.cursor)?,
         };
         if picked != (mob,prefix,elite,leg.seed) { return Err(BAD_SAVE); }
-        let (battle, stamina, mana) = tactics::ambush_changed(&d.stats, self.hp, self.stamina, self.mana,
+        let (battle, stamina, mana) = tactics::ambush_detail(&d.stats, self.hp, self.stamina, self.mana,
             d.level, d.mask, &d.worn, d.form, d.marks.creature(mob)?, prefix, elite, leg.seed, &r.slots, &r.book, &self.stock,
-            d.boon.might((index as u32) < d.cover.iron))?;
+            d.boon.might((index as u32) < d.cover.iron), self.scenes.is_some())?;
         self.stamina = stamina;
         self.mana = mana;
         patrol::deplete(&mut self.stock, battle.consumed).ok_or(BAD_SAVE)?;

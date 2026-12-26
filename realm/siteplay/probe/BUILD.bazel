@@ -12,6 +12,7 @@ rattle_binary(
         "//realm/styles:styles",
         "//realm/tactics:tactics",
         "//realm/talents:talents",
+        "//realm/wilds:wilds",
         "@rattle//library/std",
     ],
 )

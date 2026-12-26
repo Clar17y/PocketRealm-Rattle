@@ -976,6 +976,8 @@ footer span {color:var(--accent); margin:0 7px}
 .arena-page .arena-log ol {padding:0; list-style:none}
 .arena-log li {display:flex; flex-wrap:wrap; gap:2px 8px}
 .arena-log span:first-of-type {color:var(--ink)}
+.arena-log li, .hunt-round p {overflow-wrap:anywhere}
+.arena-log li small {flex-basis:100%; font-variant-numeric:tabular-nums}
 .arena-hp {margin-left:auto; white-space:nowrap}
 .arena-page time {white-space:nowrap}
 .arena-page .scene {margin-bottom:16px}
