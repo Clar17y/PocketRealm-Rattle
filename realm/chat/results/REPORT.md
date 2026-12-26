@@ -4,13 +4,15 @@
 
 ## Draft results
 
-The current proof, comparison, deliberate faults and HTTP campaigns are open. The earlier comparison predates ordinary dialogue. Its totals do not describe the current program.
+The chat rules, dialogue and local save tests passed with proofs. The [comparison](chat_replay.json) with the pinned game passed, including ordinary dialogue. The application proof, deliberate fault run and HTTP campaigns are open.
 
 ## Findings in the original
 
 The service cleans controls after trimming. A space exposed by cleaning remains. The server silently ignores an empty or overlong message. A block between friends does not filter chat. The exact expiry boundary relies on the Redis assumption in the contract.
 
 The captain can mention a boss defeat twice because the activity has a World copy and a zone copy. The pinned creatures only drop common items, so the rare loot sentence has no source. The original looks for a zone name in a numeric identifier when choosing special greetings, which leaves those greetings unreachable.
+
+The [reaction hook](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/hooks/useNpcActivityReaction.ts) remembers even an empty response for ten seconds. A quick return can therefore repeat a remark or delay a new one. The [dialogue timers](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/hooks/useNpcDialogue.ts) can also coincide. When an answer ends exactly one minute into a visit, the banner picks a farewell and immediately covers it with idle talk. The farewell still counts toward the rotation.
 
 ## Local differences
 
