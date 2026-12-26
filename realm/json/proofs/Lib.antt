@@ -12,8 +12,10 @@ use Rattle.core.specs.Numbers.FloatPlaces as Places
 use Rattle.json.crate.needs as needs
 from Rattle.json.crate.proofs.Digits use fits, has_room, narrow_result, other_result
 use Rattle.json.specs.Reading as Reading
-from Prim.Native.Nat use ℕ, suc, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
-from native.List use length, replicate, take_of_length-le
+from Prim.Native.Nat use ℕ, suc, zero, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.json.crate.invariants use nodes, list_nodes, pair_nodes
+from Rattle.json.types use tree-Json as Json, tree-Json-list-back as items_back, tree-Json-Object-pair-list-back as members_back
+from native.List use get_elem?, length, replicate, take_of_length-le
 from std.List use List, [], ◌∷◌, append-nil, append_assoc, ◌++◌
 from std.Option use some
 from std.Path use refl, ap, ap₂, sym, ◌∙◌, ◌≡◌
@@ -107,3 +109,32 @@ reader-after_digits-loop-text-preserved known =
     let step = passes_one known.element-text.value known.middle-rest.result.now (omega only known.if-text-le57.is) in
     (grind (with_elements), passes_both known.args.text.now known.loop-text.text.now known.middle-rest.result.now
       known.loop-text.invariant.1 (grind only (step, known.element-text.starts, known.middle-rest.ensures.rest)))
+
+-- The sum of the child sizes bounds any entry of the vector.
+item_bound : (xs : List Json) (index : ℕ) (x : Json)
+    → get_elem? xs index ≡ some x → nodes x ≤ list_nodes (items_back xs)
+item_bound [] _ _ found = grind only found
+item_bound (a ∷ xs) zero x found = grind only found
+item_bound (a ∷ xs) (suc i) x found = omega only (item_bound xs i x found)
+
+member_bound : (xs : List (List ℕ × Json)) (index : ℕ) (x : List ℕ × Json)
+    → get_elem? xs index ≡ some x → nodes x.1 ≤ pair_nodes (members_back xs)
+member_bound [] _ _ found = grind only found
+member_bound ((name, a) ∷ xs) zero x found = grind only found
+member_bound ((name, a) ∷ xs) (suc i) x found = omega only (member_bound xs i x found)
+
+pub tree-Json-impl-Drop-drop-drop-value-field-0-ends {𝓁}
+    : needs.tree-Json-impl-Drop-drop-drop-value-field-0-ends-goal {𝓁}
+tree-Json-impl-Drop-drop-drop-value-field-0-ends known =
+    λ total limit bound.
+      ((λ i x found.
+        let smaller = item_bound known.in-List.field-0 i x (grind (with_elements, found)) in
+        grind only (smaller, bound, known.in-List.is)), grind only, grind only)
+
+pub tree-Json-impl-Drop-drop-drop-value-field-0-ends-2 {𝓁}
+    : needs.tree-Json-impl-Drop-drop-drop-value-field-0-ends-2-goal {𝓁}
+tree-Json-impl-Drop-drop-drop-value-field-0-ends-2 known =
+    λ total limit bound.
+      ((λ i x found.
+        let smaller = member_bound known.in-Object.field-0 i x (grind (with_elements, found)) in
+        grind only (smaller, bound, known.in-Object.is)), grind only, grind only)

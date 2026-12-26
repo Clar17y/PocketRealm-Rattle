@@ -53,6 +53,12 @@ abbrev mutual
 abbrev pub tree-Json-impl-Drop-drop-size : Json → ℕ
 tree-Json-impl-Drop-drop-size = nodes
 
+abbrev pub tree-Json-impl-Clone-clone-size : RefValue Json → ℕ
+tree-Json-impl-Clone-clone-size value = nodes value.now
+
+abbrev pub tree-Json-impl-PartialEq-eq-size : RefValue Json → RefValue Json → ℕ
+tree-Json-impl-PartialEq-eq-size left _ = nodes left.now
+
 abbrev pub tree-push_value-size : MutValue (List ℕ) → RefValue Json → ℕ
 tree-push_value-size _ value = nodes value.now
 
