@@ -3,6 +3,7 @@
 //! The server: one thread for all clients, several workers for the database.
 
 mod entry;
+mod log;
 mod messages;
 mod chat;
 mod passwords;
@@ -11,9 +12,11 @@ mod schedule;
 mod tests;
 
 use entry::{Admission, Dispatch, Game};
+pub use log::say;
+use log::Trace;
 use onlinebase::{Limits, Source};
 use onlinedoor::{Answer, Bell, Door, Ticket};
-use onlineworks::{Clock, Done, Failure, Settings, start};
+use onlineworks::{Clock, Done, Failure, Settings, Why, start};
 use std::collections::VecDeque;
 use std::env;
 use std::net::TcpListener;
@@ -37,6 +40,7 @@ fn schema(source: &Source, fixture: bool) -> Result<(), &'static str> {
         base.ask("CREATE SCHEMA IF NOT EXISTS rattle", &[]).map_err(|_| receipts)?;
         base.ask("CREATE TABLE IF NOT EXISTS rattle.receipts (action uuid PRIMARY KEY DEFAULT gen_random_uuid(), \
             made timestamptz NOT NULL DEFAULT now())", &[]).map_err(|_| receipts)?;
+        base.ask("CREATE INDEX IF NOT EXISTS receipts_made ON rattle.receipts (made)", &[]).map_err(|_| receipts)?;
         base.ask("CREATE TABLE IF NOT EXISTS rattle.attempts (subject text PRIMARY KEY, until_ms bigint NOT NULL, \
             tries integer NOT NULL)", &[]).map_err(|_| "Cannot prepare login counters.")?;
     }
@@ -46,7 +50,7 @@ fn schema(source: &Source, fixture: bool) -> Result<(), &'static str> {
         ON CONFLICT(action) DO NOTHING RETURNING action, made", &[]).map_err(|_| receipts)?;
     let differences = rows::check(&mut base).map_err(|_| "Cannot check the game tables.")?;
     if let Some(problem) = differences.first() {
-        eprintln!("{problem}");
+        say(problem);
         return Err("Game tables differ. Apply the original migrations.");
     }
     Ok(())
@@ -54,7 +58,7 @@ fn schema(source: &Source, fixture: bool) -> Result<(), &'static str> {
 
 fn setting(name: &str, otherwise: usize) -> Option<usize> { match env::var(name) { Ok(text) => text.parse().ok(), Err(_) => Some(otherwise) } }
 
-fn complain(what: &str) -> ExitCode { eprintln!("{what}"); ExitCode::from(2) }
+fn complain(what: &str) -> ExitCode { say(what); ExitCode::from(2) }
 
 /// Runs until somebody asks it to stop. With `only` it refuses every database of another name.
 pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>) -> ExitCode {
@@ -63,7 +67,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
     let Some(address) = env::var("DATABASE_URL").ok().and_then(|text| Address::read(&text)) else { return complain("DATABASE_URL has to be the address of the database.") };
     if only.is_some_and(|name| address.database != name) { return complain("This program doesn't work on a database of this name."); }
     let Some(secret) = env::var("JWT_SECRET").ok().filter(|text| text.len() >= 32) else { return complain("JWT_SECRET needs at least 32 characters.") };
-    let (Some(port), Some(workers), Some(places), Some(kept)) = (setting("PORT", 4000), setting("WORKERS", 8), setting("PLACES", 2_048), setting("KEPT_STATEMENTS", 64))
+    let (Some(port), Some(workers), Some(places), Some(kept)) = (setting("PORT", 4000), setting("WORKERS", 8), setting("PLACES", 2_048), setting("KEPT_STATEMENTS", 512))
         else { return complain("PORT, WORKERS, PLACES and KEPT_STATEMENTS have to be numbers.") };
     let Some(source) = Source::new(&address, Limits { kept, ..Limits::default() }) else { return complain("The list of authorities is empty or can't be read.") };
     let fixture = only.is_some() && env::var("REFERENCE_SECONDS").is_ok();
@@ -93,20 +97,21 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
         let mut slots = schedule::Schedule::default();
         Some(board.periodic(clock.clone(), move |board, now| slots.tick(board, now)))
     } else { None };
-    let (resume, ready) = mpsc::channel::<(Ticket, Instant, Admission, u16)>();
+    let (resume, ready) = mpsc::channel::<(Ticket, Instant, Admission, Result<u16, Failure>)>();
     let mut passwords = passwords::Pool::new(&source, &bell);
     let mut swept = Instant::now();
     let mut end: Option<Instant> = None;
     loop {
         let mut requests = VecDeque::from(door.look(200));
+        for (id, why) in door.faults() { log::refused(&id, why); }
         live.pump(&mut door, &mut requests, clock());
         loop {
             messages.drain(&mut live, &mut door, &mut requests, &board, &publish, &clock);
-            // A season read resumes at the next guard on this thread. Workers never wait for workers.
-            let (ticket, since, id, route) = if let Some(item) = passwords.next() {
+            // A database guard resumes at the next guard on this thread. Workers never wait for workers.
+            let (ticket, since, trace, route) = if let Some(item) = passwords.next() {
                 item
-            } else if let Ok((ticket, since, admission, status)) = ready.try_recv() {
-                (ticket, since, admission.id.clone(), game.resume(admission, status, clock(), &mut door, ticket))
+            } else if let Ok((ticket, since, admission, result)) = ready.try_recv() {
+                (ticket, since, admission.trace.clone(), game.resume(admission, result, clock(), &mut door, ticket))
             } else if let Some((ticket, request)) = requests.pop_front() {
                 if request.path == "/socket.io/" {
                     live.request(&mut door, &mut requests, clock(), ticket, request);
@@ -118,16 +123,26 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
                     requests.extend(door.reply(ticket, busy(String::new())));
                     continue;
                 };
-                let route = game.route(&request, &id, clock(), &mut door, ticket);
-                (ticket, since, id, route)
+                let matched = game.find(&request);
+                let trace = Trace::new(id, request.method, matched.as_ref().map(|(route, _)| *route));
+                let route = game.route(&request, matched, &trace, clock(), &mut door, ticket);
+                (ticket, since, trace, route)
             } else { break };
-            let route = route.unwrap_or_else(|error| Dispatch::Say(onlineparts::refused(&error, &id)));
-            let (bell, own) = (bell.clone(), id.clone());
+            let (route, mut failure) = match route {
+                Ok(route) => (route, None),
+                Err(stop) => (Dispatch::Say(onlineparts::refused(&stop.error, &trace.id)), stop.failure),
+            };
+            let (bell, own, id) = (bell.clone(), trace.clone(), trace.id.clone());
             let answer = match route {
                 Dispatch::Reply(answer) => answer,
                 Dispatch::Say(done) => answer(done, id, None),
+                Dispatch::Busy(why) => {
+                    failure = Some(why);
+                    busy(id)
+                }
                 Dispatch::Password(request) => {
                     if passwords.submit(ticket, since, own, request) { continue; }
+                    failure = Some(full());
                     busy(id)
                 }
                 Dispatch::Do(act, catch_up) => {
@@ -135,30 +150,36 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
                     let jobs = board.clone();
                     if board.put_since(since, act, move |result| {
                         let seed = catch_up.filter(|_| result.as_ref().is_ok_and(|d| d.status == 200));
+                        let trace = Trace::background(&own.id, "events");
                         tell(&bell, ticket, result, own, &publish);
                         if let Some(seed) = seed {
-                            let _ = jobs.put(Box::new(onlineentry::CatchUp(seed)), move |result| {
-                                if let Ok(done) = result { messages::send(&publish, &bell, done.live); }
-                            });
+                            let own = trace.clone();
+                            if jobs.put(Box::new(onlineentry::CatchUp(seed)), move |result| match result {
+                                Ok(done) => messages::send(&publish, &bell, done.live),
+                                Err(failure) => own.failed(&failure),
+                            }).is_err() { trace.crowded(); }
                         }
                     }).is_ok() { continue; }
+                    failure = Some(full());
                     busy(id)
                 }
-                Dispatch::Season(season, admission) => {
+                Dispatch::Lookup(lookup, admission) => {
                     let resume = resume.clone();
-                    if board.put_since(since, Box::new(season), move |result| {
-                        let _ = resume.send((ticket, since, admission, result.map_or(503, |done| done.status)));
+                    if board.put_since(since, Box::new(lookup), move |result| {
+                        let _ = resume.send((ticket, since, admission, result.map(|done| done.status)));
                         bell.ring();
                     }).is_ok() { continue; }
+                    failure = Some(full());
                     busy(id)
                 }
             };
+            trace.answered(answer.status, &answer.body, failure.as_ref());
             requests.extend(door.reply(ticket, answer));
         }
         if swept.elapsed() >= Duration::from_millis(250) { swept = Instant::now(); board.sweep(); }
         match end {
             None => if stop.load(Ordering::SeqCst) {
-                eprintln!("Stopping.");
+                say("Stopping.");
                 game.stopping = true;
                 door.shut();
                 board.close();
@@ -171,17 +192,24 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
     if workers.finished() { ExitCode::SUCCESS } else { ExitCode::from(1) }
 }
 
-fn tell(bell: &Bell, ticket: Ticket, result: Result<Done, Failure>, id: String, publish: &mpsc::Sender<Vec<onlineworks::Live>>) {
+fn full() -> Failure { Failure::new(Why::Busy, "full", "") }
+
+fn late() -> Failure { Failure::new(Why::Busy, "late", "") }
+
+fn tell(bell: &Bell, ticket: Ticket, result: Result<Done, Failure>, trace: Trace, publish: &mpsc::Sender<Vec<onlineworks::Live>>) {
+    if let Err(failure) = &result { trace.failed(failure); }
+    let id = trace.id.clone();
     match result {
         Ok(done) => {
+            trace.answered(done.status, &done.body, None);
             let mut batch = Vec::new();
             done.deliver(|response| bell.answer(ticket, answer(response, id, None)), |event| batch.push(event));
             messages::send(publish, bell, batch);
         }
-        Err(Failure::Busy) => bell.answer(ticket, busy(id)),
-        Err(error) => {
-            let why = match error {
-                Failure::Unknown => api::refusal(500, "RESULT_UNKNOWN", "The result is unknown"),
+        Err(Failure { why: Why::Busy, .. }) => bell.answer(ticket, busy(id)),
+        Err(failure) => {
+            let why = match failure.why {
+                Why::Unknown => api::refusal(500, "RESULT_UNKNOWN", "The result is unknown"),
                 _ => entry::internal(),
             };
             bell.answer(ticket, answer(onlineparts::refused(&why, &id), id, None));
@@ -190,7 +218,7 @@ fn tell(bell: &Bell, ticket: Ticket, result: Result<Done, Failure>, id: String, 
 }
 
 fn answer(done: Done, id: String, later: Option<u32>) -> Answer {
-    Answer { status: done.status, id, later, body: done.body }
+    Answer { status: done.status, id, later, headers: done.headers, body: done.body }
 }
 
 fn busy(id: String) -> Answer {

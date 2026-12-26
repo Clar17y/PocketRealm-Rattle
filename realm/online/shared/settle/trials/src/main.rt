@@ -101,7 +101,7 @@ fn main() {
     for answer in answers {
         let said = match answer.recv_timeout(Duration::from_secs(60)).unwrap() {
             Ok(done) => object! { "status": u32::from(done.status), "live": done.live.iter().map(shown).collect::<Vec<_>>() },
-            Err(failure) => object! { "failure": format!("{failure:?}") },
+            Err(failure) => object! { "failure": format!("{:?} {}", failure.why, failure.state) },
         };
         println!("{}", onlineparts::encode(&said));
     }

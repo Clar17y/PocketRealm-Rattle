@@ -5,7 +5,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 use std::time::Duration;
 
-fn answer(body: &str) -> Answer { Answer { status: 200, id: String::new(), later: None, body: body.to_string() } }
+fn answer(body: &str) -> Answer { Answer { status: 200, body: body.to_string(), ..Answer::default() } }
 
 // A door in its own thread. The requests come out, and the bell takes the answers.
 fn open(limits: Limits) -> (std::net::SocketAddr, Bell, Receiver<(Ticket, Request)>) {
@@ -169,6 +169,44 @@ fn continue_then_chunked_then_pipeline() {
     bell.answer(ticket, answer("hidden"));
     let all = read(&mut stream, "nothing");
     assert!(all.contains("doneHTTP/1.1 200 OK") && all.contains("content-length: 6") && !all.contains("hidden"));
+}
+
+#[test]
+fn headers_of_an_answer_replace_ours_and_cannot_begin_another() {
+    let mut door = Door::open(TcpListener::bind("127.0.0.1:0").unwrap(), Limits::default()).unwrap();
+    let mut reply = |path: &str, headers: &[(&str, &str)]| {
+        let (mut stream, ticket, _) = ask(&mut door, &format!("GET {path} HTTP/1.1\r\nhost: a\r\nconnection: close\r\n\r\n"));
+        let headers = headers.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect();
+        door.reply(ticket, Answer { headers, ..answer("body") });
+        read(&mut stream, "nothing")
+    };
+    let plain = reply("/api/v1/zones", &[]);
+    assert!(plain.contains("cache-control: private, max-age=60\r\n") && plain.contains("etag: W/"));
+    let timed = reply("/api/v1/zones", &[("Cache-Control", "no-store"), ("Content-Length", "1"), ("Date", "never")]);
+    assert!(timed.contains("cache-control: no-store\r\n") && !timed.contains("max-age=60"));
+    assert!(timed.contains("content-length: 4\r\n") && !timed.contains("never") && timed.contains("etag: W/"));
+    let page = reply("/page", &[("content-type", "text/html; charset=utf-8"), ("content-security-policy", "default-src 'none'")]);
+    assert!(page.contains("content-type: text/html; charset=utf-8\r\n") && !page.contains("application/json"));
+    assert!(!page.contains("etag") && !page.contains("'self'") && page.contains("vary: Origin, Accept-Encoding\r\n"));
+    let lines = reply("/lines", &[("content-type", "application/x-ndjson; charset=utf-8"), ("x-truncated", "true")]);
+    assert!(lines.contains("vary: Origin\r\n") && lines.contains("x-truncated: true\r\n") && !lines.contains("etag"));
+    let broken = reply("/page", &[("x-one\r\nx-two", "1"), ("x-three", "1\r\nx-four: 2"), ("", "x-five")]);
+    assert!(!["x-one", "x-two", "x-three", "x-four", "x-five"].iter().any(|text| broken.contains(text)));
+}
+
+#[test]
+fn a_refusal_of_the_door_is_told_once() {
+    let mut door = Door::open(TcpListener::bind("127.0.0.1:0").unwrap(), Limits::default()).unwrap();
+    let mut stream = TcpStream::connect(door.address().unwrap()).unwrap();
+    stream.write_all(b"POST /data HTTP/1.1\r\nhost: a\r\ncontent-type: application/json\r\ncontent-length: 1\r\n\
+        x-request-id: 00000000-0000-4000-8000-000000000001\r\nconnection: close\r\n\r\n{").unwrap();
+    let mut told = Vec::new();
+    for _ in 0..20 {
+        assert!(door.look(50).is_empty());
+        told.extend(door.faults());
+    }
+    assert!(told == vec![("00000000-0000-4000-8000-000000000001".to_string(), "json")]);
+    assert!(read(&mut stream, "nothing").starts_with("HTTP/1.1 500"));
 }
 
 #[test]

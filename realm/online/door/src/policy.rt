@@ -16,6 +16,8 @@ pub struct Policy {
     origins: Vec<String>,
     development: bool,
     counters: Counters,
+    /// The ID and the cause of each 500 that the door has given by itself.
+    pub faults: Vec<(String, &'static str)>,
 }
 
 fn address(ip: IpAddr) -> u128 {
@@ -52,10 +54,15 @@ impl Policy {
         let origins = allowed.split(',').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect();
         let start = Instant::now();
         Self {
-            origins, counters: Counters::new(16_384),
+            origins, counters: Counters::new(16_384), faults: Vec::new(),
             development: env::var("NODE_ENV").ok().as_deref() != Some("production"),
             clock: Arc::new(move || start.elapsed().as_millis() as u64),
         }
+    }
+
+    pub fn refuse(&mut self, id: &str, why: &'static str) -> Answer {
+        if self.faults.len() < 1_024 { self.faults.push((id.to_string(), why)); }
+        internal(id)
     }
 
     pub fn begin(&mut self, head: &mut Head, peer: IpAddr) -> (Headers, Option<Answer>) {
@@ -64,16 +71,16 @@ impl Policy {
         if let Some(origin) = &headers.origin {
             if !self.origins.contains(origin) && !(self.development && local(origin)) {
                 headers.denied = true;
-                return (headers, Some(internal("")));
+                return (headers, Some(self.refuse("", "origin")));
             }
         }
         let request = &mut head.request;
         if request.method == Method::Options {
-            return (headers, Some(Answer { status: 204, body: String::new(), id: String::new(), later: None }));
+            return (headers, Some(Answer { status: 204, ..Answer::default() }));
         }
         if headers.polling { return (headers, None); }
         if request.id.is_none() { request.id = new_id(); }
-        let Some(id) = &request.id else { return (headers, Some(internal(""))) };
+        let Some(id) = &request.id else { return (headers, Some(self.refuse("", "random"))) };
         headers.id = id.clone();
         let path = request.path.as_str();
         // The extra spend action belongs only to the database concurrency trial.
@@ -90,7 +97,7 @@ impl Policy {
         headers.rate = Some(rate);
         if rate.allowed { return None; }
         let body = format!("{{\"error\":\"{message}\",\"code\":\"RATE_LIMITED\"}}");
-        Some(Answer { status: 429, id: headers.id.clone(), later: Some(rate.reset), body })
+        Some(Answer { status: 429, id: headers.id.clone(), later: Some(rate.reset), body, ..Answer::default() })
     }
 }
 
@@ -107,8 +114,8 @@ pub fn valid(request: &mut Request) -> bool {
     onlinewords::valid_json(&request.body)
 }
 
-pub fn internal(id: &str) -> Answer {
+fn internal(id: &str) -> Answer {
     let suffix = if id.is_empty() { String::new() } else { format!(",\"requestId\":\"{id}\"") };
     let body = format!("{{\"error\":{{\"message\":\"Internal server error\",\"code\":\"INTERNAL_ERROR\"{suffix}}}}}");
-    Answer { id: id.to_string(), status: 500, later: None, body }
+    Answer { id: id.to_string(), status: 500, body, ..Answer::default() }
 }

@@ -53,6 +53,12 @@ A well-framed JSON request over 102400 bytes gets the recorded 500. Polling has 
    cache policies are applied to bestiary, zones, leaderboard and season reads.
    Answer.later adds Retry-After. A limiter refusal uses the flat RATE_LIMITED form.
    Successful support exports carry the NDJSON type, Vary Origin and no entity tag.
+7. Answer.headers replace the door's headers of the same name, in any case of letters. An
+   answer with its own content type has no entity tag and never becomes a 304. NDJSON gets
+   Vary Origin only. Connection, Keep-Alive, Date, the length, Transfer-Encoding and the
+   request ID stay with the door. A header with a broken name or value is left out.
+8. faults gives the ID and the cause of each 500 that the door answers by itself: origin,
+   random, json, size or encoding. Read it after each look.
 
 ## Live transport
 
@@ -70,10 +76,10 @@ No WebSocket frame decoding or heartbeat policy belongs here.
 
 - Plain HTTP behind a TLS proxy. No compression library is needed for the recorded identity
   responses. Keep Vary for the original compression middleware. Compressed JSON and non-UTF-8
-  charsets are refused. No cookies, payment processing, Redis, logging or telemetry here.
+  charsets are refused. No cookies, payment processing, Redis or telemetry here.
 - Strict framing and finite timeouts take priority over accepting every input Node tolerates.
   Early refusals can end a connection. The application supplies complete bodies. A support
-  export uses NDJSON and a length, without streaming or the optional truncation header.
+  export uses NDJSON and a length, without streaming.
 - Built-in SHA-1 from the existing foreign crypto package serves protocol compatibility only
   for the WebSocket accept value and Express tags. That implementation and OS behaviour are
   outside the parser proofs. Socket scheduling, HTTP equivalence and headers are test claims.

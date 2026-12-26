@@ -20,10 +20,21 @@ use api::{Input, Refusal, refusal};
 use api::routes::Route;
 use json::{Json, object};
 use jwt::Claims;
-use onlinebase::{Row, Source};
+use onlinebase::{Row, Source, Trouble};
 use onlineparts::{encode, json, refused};
-use onlineworks::{Act, Done, Fault, Live, Mode, Target, Tx, Work};
+use onlineworks::{Act, Done, Failure, Fault, Live, Mode, Target, Tx, Work};
 use rows::{Record, accounts::Account};
+
+/// A request that never came to the board. The failure is for the log and nobody else.
+pub struct Stop { pub error: Refusal, pub failure: Option<Failure> }
+
+impl From<Refusal> for Stop {
+    fn from(error: Refusal) -> Self { Self { error, failure: None } }
+}
+
+fn failed(error: &Trouble, statement: &str) -> Stop {
+    Stop { error: internal(), failure: Some(Failure::of(error, statement)) }
+}
 
 pub struct Request {
     path: &'static str,
@@ -85,22 +96,22 @@ impl Request {
 
     // No transaction. Drop even the connection before calling bcrypt. Only the stored hash and
     // comparison result cross into the write, which checks the locked account again.
-    pub fn prepare(mut self, source: &Source) -> Result<Self, Refusal> {
+    pub fn prepare(mut self, source: &Source) -> Result<Self, Stop> {
         let login = self.path == "/api/v1/auth/login";
-        let mut db = source.connect().map_err(|_| internal())?;
+        let mut db = source.connect().map_err(|error| failed(&error, "connect"))?;
         let mut current = None;
         let mut change = None;
         match &mut self.input {
             Input::Register { email, username, password } => {
                 let rows = db.ask("SELECT 1 FROM accounts WHERE email = $1 UNION ALL \
                     SELECT 1 FROM players WHERE username = $2 AND season_id IS NULL LIMIT 1",
-                    &[&*email, &*username]).map_err(|_| internal())?;
-                if !rows.is_empty() { return Err(duplicate()); }
+                    &[&*email, &*username]).map_err(|error| failed(&error, db.last()))?;
+                if !rows.is_empty() { return Err(duplicate().into()); }
                 change = Some(std::mem::take(password));
             }
             Input::ResetPassword { token, password } => {
                 let rows = db.ask("SELECT account_id FROM password_reset_tokens WHERE token_hash = $1 AND used_at IS NULL",
-                    &[&digest(token)]).map_err(|_| internal())?;
+                    &[&digest(token)]).map_err(|error| failed(&error, db.last()))?;
                 let row = rows.get(0).ok_or_else(bad_reset)?;
                 self.account = text(row, 0).map_err(|_| internal())?;
                 change = Some(std::mem::take(password));
@@ -110,15 +121,15 @@ impl Request {
                 current = Some(std::mem::take(current_password));
                 change = Some(std::mem::take(new_password));
             }
-            _ => return Err(internal()),
+            _ => return Err(internal().into()),
         }
         if current.is_some() {
             let rows = if login {
-                let Input::Credentials { email, .. } = &self.input else { return Err(internal()) };
+                let Input::Credentials { email, .. } = &self.input else { return Err(internal().into()) };
                 db.ask("SELECT id, password_hash FROM accounts WHERE email = $1", &[email])
             } else {
                 db.ask("SELECT id, password_hash FROM accounts WHERE id = $1", &[&self.account])
-            }.map_err(|_| internal())?;
+            }.map_err(|error| failed(&error, db.last()))?;
             let row = rows.get(0).ok_or_else(|| if login { invalid() } else { missing() })?;
             self.account = text(row, 0).map_err(|_| internal())?;
             self.previous = Some(text(row, 1).map_err(|_| internal())?);
@@ -128,7 +139,7 @@ impl Request {
             self.valid = bcrypt::matches(password.as_bytes(), stored.as_bytes());
             if !login && !self.valid {
                 let message = if change.is_some() { "Current password is incorrect" } else { "Invalid password" };
-                return Err(refusal(401, "INVALID_CREDENTIALS", message));
+                return Err(refusal(401, "INVALID_CREDENTIALS", message).into());
             }
         }
         if let Some(password) = change {
@@ -156,6 +167,7 @@ impl Act for Request {
     fn mode(&self) -> Mode {
         match self.path {
             "/api/v1/auth/characters" | "/api/v1/auth/season-archives" | "/api/v1/premium/status" => Mode::One,
+            "/api/v1/game/bootstrap" => Mode::View,
             _ => Mode::Write,
         }
     }

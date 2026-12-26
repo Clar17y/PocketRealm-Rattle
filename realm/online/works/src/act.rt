@@ -6,7 +6,15 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Mode { One, Snapshot, Write }
+pub enum Mode {
+    /// No transaction. Each statement stands alone.
+    One,
+    /// Reads one state of the database.
+    Snapshot,
+    /// Usually has nothing to write. It begins as `Snapshot`, and its first write starts it again as `Write`.
+    View,
+    Write,
+}
 
 /// Declaration order is lock order. Sort IDs by bytes within a kind.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -67,13 +75,41 @@ impl Tx<'_> {
 
 /// Why there is nothing to say.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Failure {
+pub enum Why {
     /// Nothing has changed, and it may work in a moment.
     Busy,
     /// Nothing has changed, and it would fail again.
     Broken,
     /// Nobody could find out whether it has changed something.
     Unknown,
+}
+
+/// What went wrong last, and where. Fit for a log, because no value stands in it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Failure {
+    pub why: Why,
+    /// The SQLSTATE, or a word of ours if the database hasn't refused anything.
+    pub state: String,
+    /// The beginning of the last statement, which is a fixed text. Empty if there was none.
+    pub statement: String,
+}
+
+impl Failure {
+    pub fn new(why: Why, state: &str, statement: &str) -> Self {
+        Self { why, state: state.to_string(), statement: statement.to_string() }
+    }
+
+    /// The same report for a statement outside the board.
+    pub fn of(error: &Trouble, statement: &str) -> Self { Self::new(Why::Broken, state(error), statement) }
+}
+
+fn state(error: &Trouble) -> &str {
+    match error {
+        Trouble::Lost => "lost",
+        // It never left the program.
+        Trouble::Refused(code) if code.is_empty() => "unsent",
+        Trouble::Refused(code) => code.as_str(),
+    }
 }
 
 /// One action. Everything that it does comes from the database, its own values and the time, so
@@ -139,14 +175,14 @@ fn sorted<T: Ord>(mut items: Vec<T>) -> Vec<T> {
     items
 }
 
-fn body(act: &dyn Act, base: &mut Base, clock: &Clock, seed: u32) -> Work<(Done, Option<String>)> {
+fn body(act: &dyn Act, mode: Mode, base: &mut Base, clock: &Clock, seed: u32) -> Work<(Done, Option<String>)> {
     let mut players = act.players().to_vec();
     let mut roots = Vec::new();
     let mut guilds = Vec::new();
     let mut receipt = None;
-    match act.mode() {
+    match mode {
         Mode::One => {}
-        Mode::Snapshot => { base.ask(SNAPSHOT, &[])?; }
+        Mode::Snapshot | Mode::View => { base.ask(SNAPSHOT, &[])?; }
         Mode::Write => {
             base.ask(BEGIN, &[])?;
             let plan = act.locks(base, clock())?;
@@ -191,7 +227,7 @@ fn undo(base: &mut Option<Base>) {
 }
 
 pub fn perform(act: &dyn Act, base: &mut Option<Base>, source: &Source, clock: &Clock, since: Instant) -> Result<Done, Failure> {
-    let end = since.checked_add(Duration::from_secs(15)).ok_or(Failure::Busy)?;
+    let end = since.checked_add(Duration::from_secs(15)).ok_or_else(|| Failure::new(Why::Busy, "late", ""))?;
     let result = attempt(act, base, source, clock, end);
     if base.as_ref().is_some_and(|open| !open.reusable(source)) { *base = None; }
     result
@@ -199,26 +235,43 @@ pub fn perform(act: &dyn Act, base: &mut Option<Base>, source: &Source, clock: &
 
 fn attempt(act: &dyn Act, base: &mut Option<Base>, source: &Source, clock: &Clock, end: Instant) -> Result<Done, Failure> {
     let seed = act.seed();
+    let mut mode = act.mode();
+    let mut failure = Failure::new(Why::Busy, "late", "");
     for tries in 0..3 {
         if Instant::now() >= end { break; }
-        if base.is_none() { *base = source.before(end).ok(); }
+        if base.is_none() {
+            match source.before(end) {
+                Ok(open) => *base = Some(open),
+                Err(error) => failure = Failure::new(Why::Busy, state(&error), "connect"),
+            }
+        }
         let Some(open) = base.as_mut() else { continue };
         open.until(end);
-        let (step, said, saved) = match body(act, open, clock, seed) {
+        let mut result = body(act, mode, open, clock, seed);
+        // The database has refused a write in a snapshot. Nothing has happened yet, so this is the same try.
+        if mode == Mode::View && matches!(&result, Err(Fault::Db(Trouble::Refused(code))) if code == "25006") {
+            mode = Mode::Write;
+            result = open.ask(ROLLBACK, &[]).map_err(Fault::Db).and_then(|_| body(act, mode, open, clock, seed));
+        }
+        let (step, said, saved) = match result {
             Ok((done, None)) => {
                 undo(base);
                 return Ok(done);
             }
             Ok((done, Some(number))) => match open.ask(COMMIT, &[]) {
                 Ok(_) => return Ok(done),
-                Err(error) => (Step::Commit, reply(&error), Some((done, number))),
+                Err(error) => {
+                    failure = Failure::new(Why::Busy, state(&error), open.last());
+                    (Step::Commit, reply(&error), Some((done, number)))
+                }
             },
             Err(fault) => {
-                let said = match fault {
-                    Fault::Db(error) => reply(&error),
-                    Fault::Replan => Reply::Clash,
-                    Fault::BadRow => Reply::Refused,
+                let (said, state) = match &fault {
+                    Fault::Db(error) => (reply(error), state(error)),
+                    Fault::Replan => (Reply::Clash, "replan"),
+                    Fault::BadRow => (Reply::Refused, "row"),
                 };
+                failure = Failure::new(Why::Busy, state, open.last());
                 (Step::Body, said, None)
             }
         };
@@ -226,18 +279,18 @@ fn attempt(act: &dyn Act, base: &mut Option<Base>, source: &Source, clock: &Cloc
         undo(base);
         let mut next = after(step, said, tries);
         if next == Next::Ask {
-            let (done, number) = saved.ok_or(Failure::Unknown)?;
+            let Some((done, number)) = saved else { return Err(Failure { why: Why::Unknown, ..failure }) };
             next = settle(source, &number, tries, end);
             if next == Next::Saved { return Ok(done); }
         }
         match next {
             Next::Again => continue,
             Next::Busy => break,
-            Next::Ask => return Err(Failure::Unknown),
-            _ => return Err(Failure::Broken),
+            Next::Ask => return Err(Failure { why: Why::Unknown, ..failure }),
+            _ => return Err(Failure { why: Why::Broken, ..failure }),
         }
     }
-    Err(Failure::Busy)
+    Err(failure)
 }
 
 // The unique index waits for the first insertion even when there are no player rows.

@@ -1,6 +1,6 @@
 //! The waiting actions and the threads that do them.
 
-use crate::act::{Act, Clock, Done, Failure, perform};
+use crate::act::{Act, Clock, Done, Failure, Why, perform};
 use onlinebase::{Base, Source};
 use onlinedesk::pick;
 use std::collections::VecDeque;
@@ -135,7 +135,7 @@ impl Board {
         drop(waiting);
         // Somebody may have waited only for one of these.
         if !late.is_empty() { self.news.notify_one(); }
-        for job in late { (job.tell)(Err(Failure::Busy)); }
+        for job in late { (job.tell)(Err(Failure::new(Why::Busy, "late", ""))); }
     }
 
     /// A tick submits ordinary actions. Their reducers must recheck the deadline and round
@@ -212,7 +212,7 @@ fn work(board: &Board, source: &Source, clock: &Clock) {
         }
         let Some(job) = board.take() else { return };
         let result = if job.since.elapsed() >= board.settings.patience {
-            Err(Failure::Busy)
+            Err(Failure::new(Why::Busy, "late", ""))
         } else {
             perform(&*job.act, &mut base, source, clock, job.since)
         };

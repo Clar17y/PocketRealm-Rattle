@@ -21,6 +21,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from urllib.parse import urlsplit, urlunsplit
@@ -156,11 +157,11 @@ class Proxy:
 
 
 class Server:
-    def __init__(self, program: str, url: str = DATABASE, **settings):
+    def __init__(self, program: str, url: str = DATABASE, log=None, **settings):
         env = {"PATH": "/usr/bin:/bin", "DATABASE_URL": url, "JWT_SECRET": SECRET, "PORT": "0", "ONLINE_TRIAL": "1", **{k: str(v) for k, v in settings.items()}}
         if program == "./bin/faulty":
             env["TRIAL_FAULT"] = os.environ["TRIAL_FAULT"]
-        self.process = subprocess.Popen([program], env=env, stdout=subprocess.PIPE, text=True)
+        self.process = subprocess.Popen([program], env=env, stdout=subprocess.PIPE, stderr=log, text=True)
         self.port = int(self.process.stdout.readline().rsplit(":", 1)[1].rstrip(".\n"))
         self.tokens = {}
 
@@ -250,6 +251,8 @@ def health(program):
         assert s.ask("GET", "/health/ready")[:2] == (200, {"status": "ok"})
         status, page, _ = s.ask("GET", "/nothing?test=a")
         assert status == 404 and "<pre>Cannot GET /nothing</pre>" in page
+        assert s.headers["content-type"] == "text/html; charset=utf-8" and s.headers["etag"] is None
+        assert s.headers["content-security-policy"] == "default-src 'none'"
         status, body, _ = s.ask("GET", "/api/v1/turns", headers={"x-request-id": "00000000-0000-4000-8000-0000000000ab"})
         assert (status, body["error"]["code"], body["error"]["requestId"]) == (401, "UNAUTHORIZED", "00000000-0000-4000-8000-0000000000ab")
         for bad in (token(player(1), "x" * 40), token(player(1), exp=1), "a.b.c", ""):
@@ -714,32 +717,91 @@ def grant(program):
     with server(program) as s:
         assert s.ask("POST", path, None, {})[0] == 401
         assert s.ask("POST", path, who, {})[0] == 403
-        s.tokens[who] = token(who, role="admin")
-        for bad in ({}, {"amount": 0}, {"amount": 1.2}, {"amount": 1000001}):
-            assert s.ask("POST", path, who, bad)[1]["error"]["code"] == "VALIDATION_ERROR"
-        assert turns(who) == 10000
-        status, body, _ = s.ask("POST", path, who, {"amount": 500}, headers={"x-request-id": number})
-        assert s.headers["x-request-id"] == number
-        assert status == 200 and body == {"success": True, "previousTurns": 10000, "refunded": 500, "currentTurns": 10500,
-                                         "lastRegenAt": "2026-06-17T12:00:00.000Z", "timeToCapMs": 54300000}, body
-        assert turns(who) == 10500
-        assert sql(f"""SELECT activity_type, turns_spent, result->>'action', result->>'amount', created_at
-                       FROM activity_logs WHERE player_id = '{who}';""") == [
-            ["admin_action", "0", "grant_turns", "500", "2026-06-17 12:00:00"]]
-        assert sql(f"SELECT last_active_at FROM players WHERE id = '{who}';") == [["2026-06-17 12:00:00"]]
-        assert s.ask("GET", "/api/v1/turns", who)[1]["currentTurns"] == 10500
-        before = receipts()
-        assert s.ask("POST", path, who, {"amount": 1000000})[1]["timeToCapMs"] is None
-        assert turns(who) == 64800 and receipts() == before + 1
-        # An audit failure must undo the bank update too.
-        put(who, 10, 0, "TIMESTAMP '2026-06-17 12:00'")
-        sql("ALTER TABLE activity_logs ADD CONSTRAINT trial_no_audit CHECK (activity_type <> 'admin_action') NOT VALID;")
+        s.tokens[who] = token(who, accountId="account-97", role="admin")
+        assert s.ask("POST", path, who, {"amount": 1})[0] == 403
+        s.tokens[who] = token(who, accountId="account-97", role="player")
+        assert s.ask("POST", path, who, {"amount": 1})[0] == 403
+        sql("UPDATE accounts SET role = 'admin' WHERE id = 'account-97';")
         try:
-            assert s.ask("POST", path, who, {"amount": 10})[0] == 500
-            assert turns(who) == 10 and receipts() == before + 1
+            for bad in ({}, {"amount": 0}, {"amount": 1.2}, {"amount": 1000001}):
+                assert s.ask("POST", path, who, bad)[1]["error"]["code"] == "VALIDATION_ERROR"
+            assert turns(who) == 10000
+            status, body, _ = s.ask("POST", path, who, {"amount": 500}, headers={"x-request-id": number})
+            assert s.headers["x-request-id"] == number
+            assert status == 200 and body == {"success": True, "previousTurns": 10000, "refunded": 500, "currentTurns": 10500,
+                                             "lastRegenAt": "2026-06-17T12:00:00.000Z", "timeToCapMs": 54300000}, body
+            assert turns(who) == 10500
+            assert sql(f"""SELECT activity_type, turns_spent, result->>'action', result->>'amount', created_at
+                           FROM activity_logs WHERE player_id = '{who}';""") == [
+                ["admin_action", "0", "grant_turns", "500", "2026-06-17 12:00:00"]]
+            assert sql(f"SELECT last_active_at FROM players WHERE id = '{who}';") == [["2026-06-17 12:00:00"]]
+            assert s.ask("GET", "/api/v1/turns", who)[1]["currentTurns"] == 10500
+            before = receipts()
+            assert s.ask("POST", path, who, {"amount": 1000000})[1]["timeToCapMs"] is None
+            assert turns(who) == 64800 and receipts() == before + 1
+            # Without an answer from the database nobody is an administrator.
+            sql("ALTER TABLE accounts RENAME COLUMN role TO trial_role;")
+            try:
+                assert s.ask("POST", path, who, {"amount": 1})[1]["error"]["code"] == "INTERNAL_ERROR"
+            finally:
+                sql("ALTER TABLE accounts RENAME COLUMN trial_role TO role;")
+            # An audit failure must undo the bank update too.
+            put(who, 10, 0, "TIMESTAMP '2026-06-17 12:00'")
+            sql("ALTER TABLE activity_logs ADD CONSTRAINT trial_no_audit CHECK (activity_type <> 'admin_action') NOT VALID;")
+            try:
+                assert s.ask("POST", path, who, {"amount": 10})[0] == 500
+                assert turns(who) == 10 and receipts() == before + 1
+            finally:
+                sql("ALTER TABLE activity_logs DROP CONSTRAINT trial_no_audit;")
         finally:
-            sql("ALTER TABLE activity_logs DROP CONSTRAINT trial_no_audit;")
+            sql("UPDATE accounts SET role = 'player' WHERE id = 'account-97';")
+        assert s.ask("POST", path, who, {"amount": 1})[0] == 403
+        assert turns(who) == 10
     sql(f"DELETE FROM activity_logs WHERE player_id = '{who}';")
+
+
+def traces(program):
+    """One line for each 5xx and each failed action in the background, and nothing in it that a player has sent."""
+    who, path, secret = player(98), "/api/v1/turns", "never-in-a-log"
+    numbers = [f"49b2bb4e-0000-4000-8000-0000000050{i:02}" for i in range(4)]
+    with tempfile.TemporaryFile("w+") as log:
+        def lines(number: str, wanted: int) -> list[str]:
+            for _ in range(200):
+                log.seek(0)
+                found = [line.split(" ", 2)[2] for line in log.read().splitlines() if f" {number} " in line]
+                if len(found) >= wanted:
+                    break
+                time.sleep(0.01)
+            return found
+
+        with server(program, log=log) as s:
+            def ask(number: str, **more) -> int:
+                return s.ask("GET", f"{path}?note={secret}", who, headers={"x-request-id": number}, **more)[0]
+            # The answer is right, and only the visit fails.
+            sql("ALTER TABLE players RENAME COLUMN last_active_at TO trial_gone;")
+            try:
+                assert ask(numbers[0]) == 200
+                found = lines(numbers[0], 1)
+                assert len(found) == 1 and found[0].startswith("background visit 500 INTERNAL_ERROR 42703 UPDATE players SET last_active_at"), found
+            finally:
+                sql("ALTER TABLE players RENAME COLUMN trial_gone TO last_active_at;")
+            assert ask(numbers[1]) == 200
+            sql("ALTER TABLE turn_banks RENAME COLUMN regen_progress TO trial_gone;")
+            try:
+                assert ask(numbers[2]) == 500
+                found = lines(numbers[2], 1)
+                assert len(found) == 1 and found[0].startswith(f"GET {path} 500 INTERNAL_ERROR 42703 SELECT"), found
+            finally:
+                sql("ALTER TABLE turn_banks RENAME COLUMN trial_gone TO regen_progress;")
+            client = http.client.HTTPConnection("127.0.0.1", s.port, timeout=5)
+            client.request("POST", f"{path}?note={secret}", secret, {"content-type": "application/json", "x-request-id": numbers[3]})
+            assert client.getresponse().status == 500
+            client.close()
+            assert lines(numbers[3], 1) == ["door json 500 INTERNAL_ERROR - -"]
+        assert lines(numbers[1], 0) == []
+        log.seek(0)
+        text = log.read()
+        assert secret not in text and s.tokens[who] not in text and who not in text and "Stopping." in text
 
 
 def admission(program):
@@ -791,7 +853,17 @@ def example(name, saves, proxy=None):
 def empty(_program):
     assert example("empty", 1)[1:] == ["answer 200 empty", "live empty first", "live empty second"]
     assert example("snapshot", 0)[1:] == ["answer 200 snapshot"]
-    assert example("bad", 0)[1:] == ["error Broken"]
+    assert example("bad", 0)[1:] == ["error Broken row UPDATE rattle.example SET n = n + 1 WHERE id = 1"]
+
+
+def view(_program):
+    """Without a write there is no lock and no receipt. The first write starts the action again."""
+    lines = example("view", 0)
+    assert len(lines) == 2 and lines[1] == "answer 200 view", lines
+    lines = example("change", 1)
+    assert [line.split()[0] for line in lines] == ["run", "run", "answer", "live", "live"], lines
+    first, second = (line.split()[2:] for line in lines[:2])
+    assert first[0] != second[0] and first[1:] == second[1:], lines
 
 
 def unique(_program):
@@ -847,7 +919,8 @@ def repeat(_program):
         draws = [line.split()[2:] for line in lines if line.startswith("run ")]
         assert len(draws) == attempts and len(set(row[0] for row in draws)) == attempts, lines
         assert all(row[1:] == ["1196435762", "2"] for row in draws), lines
-        assert lines[-1] == ("error Busy" if not saves else "live retry second"), lines
+        assert lines[-1] == ("error Busy replan UPDATE rattle.example SET n = n + 1 WHERE id = 1" if not saves
+                             else "live retry second"), lines
 
 
 def timer(_program):
@@ -859,6 +932,23 @@ def timer(_program):
         assert example("timer", 1)[1:] == ["answer 200 timer", "live timer first", "live timer second"]
     finally:
         holder.close()
+
+
+def cleanup(program):
+    """Receipts that nobody can ask for any more leave in batches, and younger ones stay."""
+    young = "49b2bb4e-0000-4000-8000-00000000c1ea"
+    old = "SELECT count(*) FROM rattle.receipts WHERE made < now() - INTERVAL '1 hour';"
+    sql(f"""INSERT INTO rattle.receipts(made) SELECT now() - INTERVAL '2 hours' FROM generate_series(1, 25000);
+            INSERT INTO rattle.receipts(action, made) VALUES ('{young}', now() - INTERVAL '50 minutes');""")
+    try:
+        with server(program):
+            for _ in range(100):
+                if sql(old) == [["0"]]:
+                    break
+                time.sleep(0.1)
+            assert sql(old) == [["0"]] and sql(f"SELECT count(*) FROM rattle.receipts WHERE action = '{young}';") == [["1"]]
+    finally:
+        sql(f"DELETE FROM rattle.receipts WHERE action = '{young}' OR made < now() - INTERVAL '1 hour';")
 
 
 @contextmanager
@@ -968,7 +1058,7 @@ def lockout(program):
 
 
 TESTS = (health, rules, strangers, alone, lost, killed, gone, outage, limits, circle, mixed, farewell, crash, order, names, rounds,
-         empty, unique, refusal, shared, roster, repeat, timer, grant, admission, startup, probes, input_edges, session, rotation, stale_password, lockout)
+         empty, view, cleanup, traces, unique, refusal, shared, roster, repeat, timer, grant, admission, startup, probes, input_edges, session, rotation, stale_password, lockout)
 
 
 def main() -> None:

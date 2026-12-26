@@ -332,7 +332,7 @@ impl Door {
                     return;
                 }
                 Err(status) => {
-                    client.reject(status, &self.limits);
+                    client.reject(status, &mut self.policy, &self.limits);
                     WRITABLE
                 }
             }
@@ -341,6 +341,9 @@ impl Door {
     }
 
     pub fn events(&mut self) -> Vec<Event> { std::mem::take(&mut self.events) }
+
+    /// Requests that the door has answered with 500 since the last call: the ID and the cause.
+    pub fn faults(&mut self) -> Vec<(String, &'static str)> { std::mem::take(&mut self.policy.faults) }
 
     /// Queue the handshake before any frames. The first read may already include frames.
     pub fn accept(&mut self, ticket: Ticket) -> bool {
@@ -470,7 +473,7 @@ impl Client {
         self.since = Instant::now();
     }
 
-    fn reject(&mut self, status: u16, limits: &Limits) {
+    fn reject(&mut self, status: u16, policy: &mut Policy, limits: &Limits) {
         self.last = true;
         self.draining = true;
         self.bytes = Vec::new();
@@ -478,7 +481,8 @@ impl Client {
         self.incoming = None;
         if status == 413 || status == 500 {
             if let Some(headers) = &self.headers {
-                self.respond(policy::internal(&headers.id), limits);
+                let answer = policy.refuse(&headers.id, if status == 413 { "size" } else { "encoding" });
+                self.respond(answer, limits);
                 return;
             }
         }
@@ -515,7 +519,8 @@ impl Client {
         let Some(mut complete) = self.incoming.take() else { return Err(400) };
         if !policy::valid(&mut complete.request) {
             let headers = self.headers.as_ref().ok_or(400u16)?;
-            self.respond(policy::internal(&headers.id), limits);
+            let answer = policy.refuse(&headers.id, "json");
+            self.respond(answer, limits);
             return Ok(Next::Write);
         }
         Ok(Next::Ask(complete.request))

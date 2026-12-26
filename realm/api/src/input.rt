@@ -1,9 +1,14 @@
 //! The route identifies the operation. Identical field sets share a variant.
 //! Numbers retain JavaScript precision, including whole values outside the range of i64.
 
+use crate::Refusal;
+
 #[derive(Drop)]
 pub enum Input {
     Empty,
+    /// Only for a route with `state_first`: what is wrong with the fields. Its part gives this
+    /// refusal back after it has looked at the state.
+    Refused(Refusal),
     Title { achievement_id: Option<Option<String>> },
     Id { id: String },
     Period { period: String },
