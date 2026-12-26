@@ -19,7 +19,7 @@ A number that the native game also uses is computed for the page by the native c
 | Page | Native source | Kind |
 |---|---|---|
 | combat/damage | `damage::player`, `damage::strike`, `curves::chance`, `tactics::rule` | play |
-| combat/hit-chance | `curves::chance`, `accuracy::prepare`, `damage::player`, `wilds::guarded`, `tactics::effect` | play, expeditions later |
+| combat/hit-chance | `curves::chance`, `accuracy::prepare`, `damage::player`, `wilds::guarded`, `tactics::effect` | play |
 | combat/critical-hits | `damage::compute_critical`, `damage::strike`, `bonuses::amount` | play |
 | combat/actions | `rotations::action`, `tactics::rule`, `tactics::effect`, `actions::interact`, `talents::node` | play |
 | combat/buffs-debuffs | `tactics::effect`, `BUFF_LIMIT`, `SICKNESS`, `IMMUNITY` | play |
@@ -27,7 +27,7 @@ A number that the native game also uses is computed for the page by the native c
 | combat/mob-prefixes | `prefixes::roll`, `prefixes::apply`, `prefixes::schedule` | play |
 | bosses/encounters | `encounters`, `places::boss`, `places::boss_roll`, `bossfight::pattern`, `bossloot::lesson`, `vex::action` | play in party mode |
 | bosses/threat | `threat::transition`, `bossloot::score`, `bossloot::multiplier`, `bossloot::base` | play in party mode |
-| bosses/expeditions | `expedition`, otherwise the stand-ins `raids`, `raidfight` | not playable yet |
+| bosses/expeditions | `expedition`, `raids`, `raidfight` | play |
 | pvp/combat | `pvp`, `wilds::draw` | play in party mode |
 | pvp/elo | `pvp` | play in party mode |
 | progression/xp-leveling | `progression::threshold`, `gap`, `level_from_xp`, `compute_character`, `resources::read_at_level` | play |
@@ -57,7 +57,7 @@ A number in a formula is shown with all its digits, up to five decimals. The ori
 ## Changes and their reasons
 
 1. **Corrections.** Where the page of the original contradicts the pinned code, the native page says what the code and the native game do. Every such statement is listed in the report with its source line. No rule of the game changes for the sake of a page.
-2. **Parts that are missing.** A page about a part that cannot be played yet says so in its first lines and describes the original's rule. This holds for expeditions, salvage and looking for a mob family or a resource while exploring. The rule of a missing part stands in one module of stand-ins with the name and signature of its later kernel. The comparison fails as soon as the tree holds both.
+2. **Parts that are missing.** A page about a part that cannot be played yet says so in its first lines and describes the original's rule. This holds for salvage and looking for a mob family or a resource while exploring. The rule of a missing part stands in one module of stand-ins with the name and signature of its later kernel. The comparison fails as soon as the tree holds both.
 3. **Champion status.** The local game sells nothing. The pages name the Champion values only where the native rules use them and say that a local character cannot buy the status.
 4. **Constant names.** A player does not need `ACCURACY_PER_STRENGTH`. The tables of constants at the end of most pages repeat the text above them. A native page keeps each number once, in the table where it is explained.
 5. **Navigation.** The sidebar, its folding sections and the button of the phone layout need JavaScript. They become one list of links in a `details` element.
