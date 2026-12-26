@@ -1,0 +1,87 @@
+#![dialect(Rust)]
+use super::*;
+use crate::routes::{Method, ROUTES, check, find};
+
+fn refused(method: Method, path: &str, sender: Sender, body: &str) -> Option<String> {
+    let (route, address) = find(method, path).unwrap();
+    let call = Call { sender, address, query: Json::Object(vec![]), body: json::read(body.as_bytes()).unwrap() };
+    check(route, &call).err().map(|it| format!("{} {} {}", it.status, it.code, it.message))
+}
+
+#[test]
+fn no_route_hides_another() {
+    assert_eq!(ROUTES.len(), 238);
+    for route in ROUTES {
+        let path = route.path.replace(':', "");
+        let (found, _) = find(route.method, &path).unwrap();
+        assert_eq!(found.path, route.path);
+    }
+    assert!(find(Method::Get, "/api/v1/nowhere").is_none());
+    assert!(find(Method::Get, "/api/v1/zones/").is_none());
+}
+
+#[test]
+fn guards_come_before_fields() {
+    let travel = "/api/v1/zones/travel";
+    let refusal = refused(Method::Post, travel, Sender::Nobody, "{}").unwrap();
+    assert_eq!(refusal, "401 UNAUTHORIZED Missing or invalid authorization header");
+    let refusal = refused(Method::Post, travel, Sender::Player, "{}").unwrap();
+    assert_eq!(refusal, "400 VALIDATION_ERROR zoneId: Required");
+    let zone = r#"{"zoneId":"49b2bb4e-0000-4000-8000-000000000002"}"#;
+    assert!(refused(Method::Post, travel, Sender::Player, zone).is_none());
+}
+
+#[test]
+fn all_wrong_fields_are_named_in_order() {
+    let refusal = refused(Method::Post, "/api/v1/auth/register", Sender::Nobody, r#"{"username":"a!","password":7}"#);
+    assert_eq!(
+        refusal.unwrap(),
+        "400 VALIDATION_ERROR username: String must contain at least 3 character(s); username: Invalid; \
+         email: Required; password: Expected string, received number"
+    );
+    let refusal = refused(Method::Post, "/api/v1/zones/travel", Sender::Player, "[]");
+    assert_eq!(refusal.unwrap(), "400 VALIDATION_ERROR : Expected object, received array");
+}
+
+// zod asks a rule about several fields only if each of them has the right type.
+#[test]
+fn a_wrong_type_silences_the_rules_about_several_fields() {
+    let explore = |body: &str| refused(Method::Post, "/api/v1/exploration/start", Sender::Player, body).unwrap();
+    let id = "49b2bb4e-0000-4000-8000-000000000002";
+    let both = format!(r#""trackingFamilyId":"{id}","prospectingResourceNodeId":"{id}""#);
+    assert_eq!(
+        explore(&format!(r#"{{"zoneId":"{id}","turns":1.5,{both}}}"#)),
+        "400 VALIDATION_ERROR turns: Expected integer, received float; \
+         prospectingResourceNodeId: Choose either mob tracking or resource prospecting."
+    );
+    assert_eq!(
+        explore(&format!(r#"{{"zoneId":"{id}","turns":"1",{both}}}"#)),
+        "400 VALIDATION_ERROR turns: Expected number, received string"
+    );
+}
+
+#[test]
+fn addresses_of_mail() {
+    for text in ["a@b.cd", "A.b+c'd-e_f@x-y.example.com", "+@a.bc", "a-@0.zz"] {
+        assert!(text::is_email(text), "{text}");
+    }
+    for text in [
+        "", "a", "a@b", "@b.cd", "a@b.c", ".a@b.cd", "a.@b.cd", "a..b@c.de", "a@.cd", "a@-b.cd", "a@b..cd", "a b@c.de",
+        "a@b.c1", "a@b@c.de", "é@b.cd",
+    ] {
+        assert!(!text::is_email(text), "{text}");
+    }
+}
+
+#[test]
+fn moments() {
+    for text in ["2026-06-17T12:00:00.000Z", "2024-02-29T23:59Z", "2000-02-29T00:00:00Z"] {
+        assert!(text::is_date_time(text), "{text}");
+    }
+    for text in [
+        "2026-06-17", "2026-02-29T12:00:00Z", "1900-02-29T12:00:00Z", "2026-13-01T00:00:00Z", "2026-06-17T24:00:00Z",
+        "2026-06-17T12:00:00", "2026-06-17T12:00:00.Z", "2026-06-17T12:00.5Z",
+    ] {
+        assert!(!text::is_date_time(text), "{text}");
+    }
+}

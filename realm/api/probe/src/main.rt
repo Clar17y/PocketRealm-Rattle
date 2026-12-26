@@ -1,0 +1,79 @@
+//! One request and its answer per line. The body travels in hex, and `-` stands for none.
+#![dialect(Rust)]
+
+use std::io::{self, BufWriter, Write};
+
+use api::routes::{Method, check, find};
+use api::{Call, Sender};
+use json::Json;
+
+fn bytes(raw: &str) -> Option<Vec<u8>> {
+    if raw.len() % 2 != 0 || !raw.is_ascii() { return None; }
+    (0..raw.len()).step_by(2).map(|i| u8::from_str_radix(&raw[i..i + 2], 16).ok()).collect()
+}
+
+fn decoded(raw: &str) -> Option<String> {
+    let (mut out, mut rest) = (Vec::new(), raw.as_bytes());
+    while let Some((&byte, more)) = rest.split_first() {
+        rest = more;
+        out.push(match byte {
+            b'+' => b' ',
+            b'%' => {
+                let digits = core::str::from_utf8(more.get(..2)?).ok()?;
+                rest = &more[2..];
+                u8::from_str_radix(digits, 16).ok()?
+            }
+            _ => byte,
+        });
+    }
+    String::from_utf8(out).ok()
+}
+
+fn query(raw: &str) -> Option<Json> {
+    let pairs = raw.split('&').filter(|pair| !pair.is_empty());
+    let members = pairs.map(|pair| {
+        let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+        Some((decoded(name)?, Json::from(decoded(value)?)))
+    });
+    Some(Json::Object(members.collect::<Option<Vec<_>>>()?))
+}
+
+fn answer(line: &str) -> Option<String> {
+    let fields: Vec<&str> = line.split('\t').collect();
+    let [method, url, sender, body, request_id] = fields[..] else { return None; };
+    let method = match method {
+        "GET" => Method::Get,
+        "POST" => Method::Post,
+        "PUT" => Method::Put,
+        "PATCH" => Method::Patch,
+        "DELETE" => Method::Delete,
+        _ => return None,
+    };
+    let sender = match sender {
+        "nobody" => Sender::Nobody,
+        "unknown" => Sender::Unknown,
+        "player" => Sender::Player,
+        "admin" => Sender::Admin,
+        _ => return None,
+    };
+    let (path, raw) = url.split_once('?').unwrap_or((url, ""));
+    let Some((route, address)) = find(method, path) else { return Some("NO ROUTE".to_string()); };
+    let body = if body == "-" { Json::Object(vec![]) } else { json::read(&bytes(body)?)? };
+    let call = Call { sender, address, query: query(raw)?, body };
+    Some(match check(route, &call) {
+        Ok(()) => format!("RULES\t{}", route.path),
+        Err(refusal) => {
+            let mut out = Vec::new();
+            json::push_value(&mut out, &refusal.body(request_id));
+            format!("{}\t{}", refusal.status, String::from_utf8(out).ok()?)
+        }
+    })
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        writeln!(out, "{}", answer(&line?).unwrap_or("ERR".to_string()))?;
+    }
+    out.flush()
+}
