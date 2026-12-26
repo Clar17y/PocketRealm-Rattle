@@ -49,9 +49,9 @@ The [comparison](../../checks/siteplay_replay.mjs) runs the pinned round resolve
 
 Automatic rooms without a template also agree with the older native room rules.
 
-The exact clauses cover the refusal order, price, lock, expiry, slot choice, target choice, hit chance, damage steps, defence, life leech, costs, refill, wear, the enemy pattern, the power of every enemy move, the end of a room and the reserved words. How these steps are put together into a round, the potion table and the names of effects are established by the comparison and tests, not by proof.
+The exact clauses cover the refusal order, price, lock, expiry, slot choice, target choice, hit chance, damage steps, defence, life leech, costs, refill, wear, the enemy pattern, the choice and the power of every enemy move, the end of a room and the reserved words. How these steps are put together into a round, the potion table and the names of effects are established by the comparison and tests, not by proof.
 
-All 32 new deliberate faults were refused, 18 of them with a printed counterexample. For the other 14 the checker names the broken rule. Each was refused for the rule named beforehand, and a rewrite with the same meaning passed. The list of moves has no fault, because the tool changes only the main file of a library and the list stands in another one.
+All 32 new deliberate faults were refused, 18 of them with a printed counterexample. For the other 14 the checker names the broken rule. Each was refused for the rule named beforehand, and a rewrite with the same meaning passed.
 
 ## Played over HTTP
 

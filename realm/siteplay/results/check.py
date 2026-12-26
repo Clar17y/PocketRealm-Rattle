@@ -29,6 +29,8 @@ MODES = {"first": "First page after a start", "page": "Same page again", "home":
 AFTER = ("action", "report", "home")
 # The comparison itself says what five requests about the lifetime of a fight and five about reserved words must give.
 OWN = 10
+# What the next start found after a kill.
+KILLED = {"unfinished": "while the new file was written", "saved": "after it had replaced the old one"}
 ENDS = {100: ("Room fought at once", "Its report of 100 rounds", "Start page after 100 rounds"),
         1000: ("Last round by hand", "Its report of 1,000 rounds", "Start page after 1,000 rounds")}
 
@@ -100,8 +102,7 @@ def coverage_table():
         f"| Altered copies | {rules['controls']}, all noticed by the comparison itself |",
         f"| [Played over HTTP](siteplay_restart.json) | {played['fights']} fights by hand with {played['rounds']} rounds, "
         f"each of these rounds in a new process, and {played['starts']:,} starts of the game besides those around a kill |",
-        "| Killed during a round | At least once while the new file was written and at least once after it had replaced the "
-        "old one |",
+        f"| Killed during a round | At least once {' and at least once '.join(KILLED[end] for end in played['killed'])} |",
         f"| Damaged saves | {damaged['refused']:,} cut or changed saves refused, {damaged['possible']} changes that describe "
         "another possible fight opened and played on |",
         f"| [Earlier character path](arrival_compare.json) | {arrival['games']} games, {arrival['restarts']} restarts "

@@ -20,7 +20,7 @@ from world_restart import veteran
 
 NAME = "Ash"
 KEEP = 302_400_000
-# So often the game is killed during the write of a round, and as often right after it.
+# Enough kills during the write of a round, and as many right after it. A fast disk may give fewer of the first.
 KILLS = 8
 # Two occupants of each site have left by then, and the character has rested.
 LATER = NOW + 28_800_000
@@ -478,7 +478,7 @@ def killed(binary, assets):
             ok(player.post(ROUND, form))
         after = player.file.read_bytes()
         for early in (True, False) * 60:
-            if min(counts["unfinished"], counts["saved"]) == KILLS:
+            if min(counts["unfinished"], counts["saved"]) >= KILLS:
                 break
             player.file.write_bytes(before)
             with instance(binary, assets, save.parent, NOW) as (port, process):
@@ -499,7 +499,7 @@ def killed(binary, assets):
                     ok(player.post(ROUND, form))
             check("the same round", player.file.read_bytes(), after)
             end = "saved" if now == after else "unfinished" if left else "not begun"
-            counts[end] = min(counts[end] + 1, KILLS)
+            counts[end] += 1
             for copy in copies():
                 copy.unlink()
     print("killed", canonical(counts), file=sys.stderr)

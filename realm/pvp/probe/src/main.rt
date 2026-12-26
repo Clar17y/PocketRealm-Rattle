@@ -70,7 +70,6 @@ fn row(out: &mut String, s: &Standing) {
         s.rating, s.wins, s.losses, s.draws, s.streak, s.best_streak, s.best_rating);
 }
 
-// Every number that the original log holds for the same line.
 // A fight with both loadouts, the attacker's pools between them and the seed.
 fn bout(f: &mut Fields<'_>) -> Result<(Loadout, pvp::Fight), &'static str> {
     let attacker = loadout(f)?;
@@ -81,6 +80,7 @@ fn bout(f: &mut Fields<'_>) -> Result<(Loadout, pvp::Fight), &'static str> {
     Ok((attacker, fight))
 }
 
+// Every number that the original log holds for the same line.
 fn event(out: &mut String, e: &Event) {
     let _ = write!(out, "\t{:?}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
         e.kind, e.round, e.defender as u32, e.action, e.exhausted as u32, e.pinned as u32,
