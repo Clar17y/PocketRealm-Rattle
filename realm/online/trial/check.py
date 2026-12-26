@@ -866,7 +866,8 @@ def admission(program):
 
 
 def startup(program):
-    for table, column in [("rattle.receipts", "action"), ("turn_banks", "regen_progress")]:
+    for table, column in [("rattle.receipts", "action"), ("rattle.attempts", "tries"), ("rattle.cooldowns", "until_ms"),
+                          ("turn_banks", "regen_progress")]:
         sql(f"ALTER TABLE {table} RENAME COLUMN {column} TO trial_hidden;")
         try:
             env = {"DATABASE_URL": DATABASE, "JWT_SECRET": SECRET, "PORT": "0"}
