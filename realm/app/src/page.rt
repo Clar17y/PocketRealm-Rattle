@@ -608,6 +608,10 @@ fn starter_link(out: &mut String, g: &Game) {
 
 fn welcome(out: &mut String, g: &Game, path: &str) {
     if g.version == u32::MAX { return; }
+    if g.version == 0 {
+        // Only the adventurer from before there were characters starts at zero.
+        out.push_str(r#"<p class="notice"><b>New here?</b> <a href="/characters">Create a character</a> to begin as in the original, with a guide and a first weapon. The adventurer on this page has no name and belongs to an earlier version.</p>"#);
+    }
     if let Some(origin) = &g.origin {
         match origin.tutorial {
             1 | 2 => return guide(out, g, path, origin.tutorial),
@@ -2563,7 +2567,7 @@ fn trip_log(out: &mut String, g: &Game, trip: &world::Trip, lane: usize) -> Outc
         else if travel { format!("Arrived at {}", atlas::name(trip.end)) }
         else { "Journey complete".to_string() };
     let _ = write!(out, r#"<section class="panel content"><small>{} · {}</small><h1>{}</h1>"#,
-        atlas::name(trip.from), if travel { "Travel log" } else { "Last journey" }, title);
+        atlas::name(if travel { trip.end } else { trip.from }), if travel { "Travel log" } else { "Last journey" }, title);
     if travel {
         let _ = write!(out, "<h2>{} → {}</h2>", atlas::name(trip.from), atlas::name(trip.to));
         if trip.offered == 0 { out.push_str("<p>Free travel · No ambushes</p>"); }
@@ -2776,6 +2780,7 @@ fn training(out: &mut String, g: &Game, time: u64) {
 
 fn battle_log(out: &mut String, g: &Game) -> Outcome<()> {
     out.push_str(r#"<section class="panel content"><small>Training · Last battle</small>
+<p>Only your last training fight is kept here. Every other kind of fight has its own report:</p>
 <div class="row tools"><a href="/encounter">Last hunt</a><a href="/room-log">Room log</a><a href="/journey">Last journey</a><a href="/travel-log">Travel log</a></div>"#);
     let bout = match g.last {
         Some(b) => b,
@@ -3566,6 +3571,9 @@ mod tests {
 
     #[test]
     fn local_directory_keeps_creation_separate_from_play() {
+        let first = Game::decode(b"PR1 0 113 0 1700000000000 0 125 1700000000000 103 1700000000000 53 1700000000000 0 0 0 0 0 0\n", NOW).unwrap();
+        assert!(render(&first, "/", NOW, None).unwrap().contains(r#"<b>New here?</b> <a href="/characters">Create a character</a>"#));
+        for g in [legacy(), Game::create(NOW, "Ash").unwrap()] { assert!(!render(&g, "/", NOW, None).unwrap().contains("New here?")); }
         let empty = super::characters(&[]);
         assert!(empty.contains(r#"<form method="post" action="/play/create">"#));
         assert!(empty.contains(r#"name="name" required"#));
@@ -4830,6 +4838,7 @@ mod tests {
         let moved = change(&g, Action::Travel(2));
         let travel = render(&moved, "/travel-log", NOW, None).unwrap();
         assert!(travel.contains("<small>Turn 9</small>") && travel.contains("Round 1 · Normal Attack"));
+        assert!(travel.contains("<small>Deep Forest · Travel log</small>") && travel.contains("<h2>Forest Edge → Deep Forest</h2>"));
         assert!(!render(&moved, "/journey", NOW, None).unwrap().contains("Round history"));
     }
 
