@@ -124,12 +124,11 @@ pub mod tests {
     use super::*;
     use crate::guild_log::{Boon, FIGHT, enter};
     use crate::playbook::Edit;
-    use crate::shared_files::tests::seen;
+    use crate::shared_files::tests::{folder, seen};
     use crate::state::{Action, Receipt};
     use guildhall::{Act, Built, UPGRADE};
     use guilds::{MEMBER, OFFICER, OPEN};
     use std::fs;
-    use std::os::unix::fs::DirBuilderExt;
 
     const NAMES: [&str; 3] = ["Hazel", "Briar", "Cedar"];
 
@@ -163,8 +162,7 @@ pub mod tests {
         }
 
         pub fn of(label: &str, group: Circle, games: Vec<Game>, now: u64) -> Self {
-            let dir = format!("/tmp/pocketrealm-guilds-{}-{}", label, std::process::id());
-            fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+            let dir = folder(label);
             let store = Store::open_party(&dir).unwrap();
             assert_eq!(store.commit(None, &group.encode(false)), Ok(true));
             let members: Vec<Vec<u8>> = games.iter().map(Game::encode).collect();

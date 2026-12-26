@@ -920,10 +920,10 @@ mod tests {
 mod casino_tests {
     use super::*;
     use crate::playbook::Edit;
+    use crate::shared_files::tests::folder;
     use crate::state::{Action, Game};
     use rotations::Slot;
     use std::fs;
-    use std::os::unix::fs::DirBuilderExt;
 
     const NOW: u64 = 1_700_000_000_000;
     const NAMES: [&str; 2] = ["Alder", "Briar"];
@@ -934,8 +934,7 @@ mod casino_tests {
 
     impl Folder {
         fn new(test: &str) -> Self {
-            let dir = format!("/tmp/pocketrealm-party-{}-{}", test, std::process::id());
-            fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+            let dir = folder(test);
             let store = Store::open_party(&dir).unwrap();
             let party = Party::new(&store, &dir, &NAMES.map(String::from), NOW).unwrap();
             let mut f = Self { dir, store, party };

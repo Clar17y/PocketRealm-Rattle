@@ -435,10 +435,9 @@ mod tests {
     use crate::circle::member_key;
     use crate::guild_log;
     use crate::pvp_log::tests::fighter;
-    use crate::shared_files::tests::seen;
+    use crate::shared_files::tests::{folder, seen};
     use friends::Edge;
     use std::fs;
-    use std::os::unix::fs::DirBuilderExt;
 
     const NAMES: [&str; 3] = ["Hazel", "Briar", "Cedar"];
     const HOUR: u64 = 3_600_000;
@@ -483,8 +482,7 @@ mod tests {
         }
 
         fn with(label: &str, group: &Circle, members: &[Vec<u8>], hall: Option<&[u8]>, mailbox: &Mailbox, arena: Option<&[u8]>) -> Self {
-            let dir = format!("/tmp/pocketrealm-arena-{}-{}", label, std::process::id());
-            fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+            let dir = folder(label);
             let store = Store::open_party(&dir).unwrap();
             let root = group.encode(false);
             assert_eq!(store.commit(None, &root), Ok(true));

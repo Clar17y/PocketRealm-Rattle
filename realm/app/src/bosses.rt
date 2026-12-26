@@ -478,16 +478,15 @@ pub mod tests {
     use crate::boss_log::tests::{act, hunter};
     use crate::circle::member_key;
     use crate::guild_store;
-    use crate::shared_files::tests::seen;
+    use crate::shared_files::tests::{folder, seen};
     use guildhall::{Act, Hall};
     use std::fs;
-    use std::os::unix::fs::DirBuilderExt;
 
     const NAMES: [&str; 3] = ["Hazel", "Briar", "Cedar"];
     const WOLF: u32 = boss_log::BOSSES[0];
     const DAY: u64 = 86_400_000;
 
-    /// A real party directory. Tests run at the same time, so each has labels of its own.
+    /// A real party directory.
     pub struct Camp {
         pub dir: String,
         pub store: Store,
@@ -501,8 +500,7 @@ pub mod tests {
         pub fn new(label: &str, group: &Circle, members: &[Vec<u8>]) -> Self { Self::with(label, group, members, None) }
 
         pub fn with(label: &str, group: &Circle, members: &[Vec<u8>], hall: Option<&[u8]>) -> Self {
-            let dir = format!("/tmp/pocketrealm-bosses-{}-{}", label, std::process::id());
-            fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+            let dir = folder(label);
             let store = Store::open_party(&dir).unwrap();
             assert_eq!(store.commit(None, &group.encode(false)), Ok(true));
             for (i, bytes) in members.iter().enumerate() {
