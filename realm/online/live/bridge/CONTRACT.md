@@ -13,6 +13,13 @@ milliseconds. The bridge measures its own elapsed time with Instant.
 4. Call apply for application answers and committed events in order. Wake the
    owner thread when these arrive.
 
+Give new at most Limits::streams of the door as the number of sessions, so that an
+eighth of the connections stays for plain requests. The bridge passes the bytes of
+unfinished messages on to the door, which counts them for the connection.
+
+When the server stops, call Door::shut and then stop. Every session ends at once, a waiting poll with
+its last answer, and no other one opens.
+
 The door validates origins and upgrade headers, writes the 101 response and
 bounds queued writes. A failed accept or send retires its ticket. A late
 close cannot affect another stream. An upgrade can deliver its first frame

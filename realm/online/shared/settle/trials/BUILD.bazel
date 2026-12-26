@@ -1,0 +1,16 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "settle_trial",
+    deps = [
+        "//realm/json:json",
+        "//realm/online/base:onlinebase",
+        "//realm/online/parts:onlineparts",
+        "//realm/online/shared/progress:onlineprogress",
+        "//realm/online/shared/settle:onlinesettle",
+        "//realm/online/shared/tax:onlinetax",
+        "//realm/online/works:onlineworks",
+        "//realm/storage/client:storageclient",
+        "@rattle//library/std",
+    ],
+)

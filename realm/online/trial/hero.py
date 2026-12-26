@@ -129,7 +129,9 @@ def tutorial(s):
     sql(f"""INSERT INTO zones(id,name,travel_cost) VALUES('trial-zone','Trial zone',1);
         UPDATE players SET tutorial_step=12,current_zone_id='trial-zone' WHERE id='{who}';
         INSERT INTO chat_activities(id,event_type,actor_player_id,scope,message,created_at)
-        VALUES('recent','achievement','{who}','zone','Earlier achievement',{NOW}-INTERVAL '1 second')""")
+        VALUES('recent','achievement','{who}','zone','Earlier achievement',{NOW}-INTERVAL '1 second');
+        INSERT INTO rattle.cooldowns(subject,until_ms)
+        VALUES('chat_activity:{who}:achievement',extract(epoch from {NOW})*1000+59000)""")
     status, body, _ = s.ask("PATCH", "/api/v1/player/tutorial", who, {"step": 13})
     assert status == 200 and body == {"tutorialStep": 13}, body
     status, body, _ = s.ask("PATCH", "/api/v1/player/tutorial", who, {"step": 13})

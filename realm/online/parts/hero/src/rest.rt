@@ -71,12 +71,16 @@ impl Hero {
         let energy = object! { "stamina": changed(after.resources.stamina)?, "mana": changed(after.resources.mana)? };
         append(&mut reply, "stateUpdates", object! { "hp": hp(after.hp)?, "resources": energy });
         log(tx, player, label, spent, &details)?;
-        // Guild settlement belongs last. Recovery never contributes.
+        // Recovery never contributes to the guild.
+        let mut dues = onlinesettle::Dues::default();
         if matches!(self.action, Action::Rest(..)) {
-            let tax = onlinetax::apply(tx, player, spent)?;
+            let tax = onlinetax::assess(onlinetax::rate(tx, player)?, spent);
             append(&mut reply, "tax", onlinetax::info(&tax)?);
+            dues.tax = Some(tax);
         }
-        Ok(json(200, &reply))
+        let mut done = json(200, &reply);
+        onlinesettle::settle(tx, player, &dues, &mut done.live)?;
+        Ok(done)
     }
 
     fn estimate(&self, tx: &mut Tx<'_>, kind: Kind, requested: f64) -> Work<Done> {

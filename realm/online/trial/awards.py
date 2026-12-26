@@ -46,23 +46,19 @@ def test_progress():
     quests = sql(f"SELECT quest_key,current_value,status,completed_at IS NOT NULL FROM player_quests WHERE player_id='{who}' ORDER BY quest_key")
     assert quests == [["kill_mobs", "5", "completed", "t"], ["kill_prefix", "2", "completed", "t"]], quests
 
-    # Verify guild contract completion, guild rewards, guild XP level-up (500 XP -> lvl 3, xp 52) & guild logs
+    # The guild belongs to the settlement. Quests alone leave it as it was
     guild = sql(f"SELECT level,xp,treasury_turns,renown FROM guilds WHERE id='{guild_id}'")
-    assert guild == [["3", "52", "6000", "60"]], guild
+    assert guild == [["1", "0", "1000", "10"]], guild
     contract = sql(f"SELECT status,current_value FROM guild_contracts WHERE guild_id='{guild_id}'")
-    assert contract == [["completed", "5"]], contract
-    glogs = sql(f"SELECT event_type FROM guild_logs WHERE guild_id='{guild_id}' ORDER BY event_type")
-    assert glogs == [["contract_completed"], ["guild_level_up"]], glogs
+    assert contract == [["active", "0"]], contract
+    assert sql(f"SELECT count(*) FROM guild_logs WHERE guild_id='{guild_id}'") == [["0"]]
 
-    # Verify achievements unlocked (guild_contracts_1 from contract completion + 3 from step 2 + 1 from step 3)
+    # 3 achievements from step 2, 1 from step 3, 1 from step 4. The first death was counted, but not checked
     achs = sql(f"SELECT achievement_id FROM player_achievements WHERE player_id='{who}' ORDER BY achievement_id")
-    assert achs == [
-        ["craft_epic_1"],
-        ["craft_rare_1"],
-        ["craft_total_1"],
-        ["family_vermin_500"],
-        ["guild_contracts_1"],
-    ], achs
+    assert achs == [["craft_epic_1"], ["craft_forge_25"], ["craft_rare_1"], ["craft_total_1"], ["family_vermin_500"]], achs
+    counted = sql(f"""SELECT total_crafts,total_forge_upgrades,total_turns_spent,total_deaths,total_salvages,updated_at
+        FROM player_stats WHERE player_id='{who}'""")
+    assert counted == [["1", "25", "7", "3", "0", "2026-06-17 12:02:01.001"]], counted
 
     # Verify activity logs: 1 combat, 1 admin_action, 5 achievement
     logs = sql(f"SELECT activity_type, count(*) FROM activity_logs WHERE player_id='{who}' GROUP BY activity_type ORDER BY activity_type")
@@ -72,9 +68,11 @@ def test_progress():
     audit = sql(f"SELECT result->>'action', result->>'amount' FROM activity_logs WHERE player_id='{who}' AND activity_type='admin_action'")
     assert audit == [["grant_tokens", "50"]], audit
 
-    # Verify chat_activities cooldown: 1 from step 1 (guild_contracts_1), 1 from step 2 (+61s, 2nd & 3rd suppressed), 1 from step 3 (+122s)
+    # One line in 60 seconds: step 2 spoke once, step 3 came exactly 60,000 ms later and step 4 one more
     chats = sql(f"SELECT subject_name FROM chat_activities WHERE actor_player_id='{who}' ORDER BY created_at")
-    assert chats == [["Contract Worker"], ["Apprentice"], ["Epic Forger"]], chats
+    assert chats == [["Apprentice"], ["Epic Forger"]], chats
+    silence = sql("SELECT subject,until_ms FROM rattle.cooldowns")
+    assert silence == [[f"chat_activity:{who}:achievement", str(1_781_697_600_000 + 121_001 + 60_000)]], silence
     print("ok progress service trial")
 
 

@@ -1,13 +1,49 @@
-# Contract: `onlinetax`
+# Guild tax, debits, bonuses and membership (`onlinetax`)
 
-Shared transaction service for guild tax, turn spends with tax, guild modifiers, experience, activity logs, achievements and role checks.
+All functions use the caller's transaction. Rates are percentages, bonuses are fractions. This service writes no guild,
+member or contract row. It says what an action owes, and `onlinesettle` writes that as the last step of the action.
 
-## Promises
+## Tax
 
-- **Signatures**: All public types and functions keep the signatures of the shared-service cut (`Rate`, `Tax`, `Spend`, `Modifiers`, `Role`, `Membership`, `Level`, `rate`, `inflated_cost`, `effective_turns`, `info`, `apply`, `spend`, `modifiers`, `guild_id`, `add_xp`, `add_log`, `require_role`).
-- **Arithmetic**: Uses the proved crates `guilds` and `guildworks` for tax percentages, inflated costs, effective turns, treasury caps, level thresholds, upgrade scaling, project perk selection and specialization tier bonuses. Rejects out-of-range percentages (`>= 100` for `inflated_cost`, `> 100` for `effective_turns`) and corrupted negative row values with `Fault::BadRow`.
-- **Late guild locking**: `apply` acquires `FOR NO KEY UPDATE` on the guild row after the worker already holds the player and turn bank locks, preserving the global lock order (`roots -> players/banks -> guilds`) and preventing lost treasury credits under concurrent member actions.
-- **Treasury cap**: `apply` credits at most `vault(level) - treasury_turns` to `guilds.treasury_turns` and both `guild_members.{total,weekly}_turns_contributed` (updating `last_active_at` only when credit > 0), while still returning the full assessed `tax_amount` on the gross debit.
-- **Zero-cost spend**: `spend(tx, player, 0)` only reads the projected turn bank state without mutating `turn_banks`, `guilds` or `guild_members`, and returns zero tax (`info` yields `null`).
-- **Level-up and achievements**: `add_xp` updates `guilds.{level,xp}`, logs `guild_level_up` when the level increases, and evaluates guild achievements for all members, persisting `player_achievements`, `activity_logs`, `chat_messages` / `chat_activities` (with 60 s per-player cooldown) and queuing ordered `Done.live` events without calling the network.
-- **Safety**: Fixed SQL with typed parameters, named columns, checked/saturating arithmetic, no panics on external or database data, and no secrets in logs or errors.
+- `rate` reads the rate and the ID of the player's guild. Without a guild, or at zero percent, there is neither.
+- `inflated_cost` is the gross debit for a net cost, rounded up. `effective_turns` is the net part of an offer, rounded
+  down. Both come from the proved crate `guildworks`.
+- `assess(rate, turns)` calculates the tax on a gross debit, rounded down. It asks nothing and writes nothing.
+- `spend(tx, player, base)` inflates the cost, debits the bank and returns the assessed tax with both balances. A cost of
+  zero only reads the bank and owes nothing. A missing bank or too few turns are refusals without a change.
+- `info` is the field `tax` of an answer, or null without a tax. It shows the whole tax, also if the treasury is full.
+
+The caller puts the tax into `onlinesettle::Dues` and settles after the pools, the bank and the log. A tax that nobody
+settles is lost, so every `spend` and every `assess` with a debit needs its `settle`.
+
+```rust
+pub fn rate(tx: &mut Tx<'_>, player: &str) -> Work<Rate>
+pub fn assess(rate: Rate, turns: u32) -> Tax
+pub fn spend(tx: &mut Tx<'_>, player: &str, base: u32) -> Work<Result<Spend, api::Refusal>>
+```
+
+## Order of the rows
+
+`spend` changes the turn bank and nothing else. `add_log` adds one row to the guild log at once. All other functions only
+read. The bank belongs to a player whom the worker has already locked. No function here locks a guild.
+
+## Bonuses and roles
+
+- `modifiers` gives nothing to a member who was inactive for 48 hours. Upgrades that run now count with 10 percent for
+  each active member, up to 100 percent. Of the finished projects, the best perk for each effect is added. The highest
+  open tier of the specialization comes on top.
+- `require_role` returns the member and the guild, or the refusal of the original for a player without a guild or with a
+  lower role.
+
+A rate outside of 0 to 99, a missing number or a cost above 32 bits is `Fault::BadRow`.
+
+## Open
+
+`add_xp` writes nothing. Only `onlinefighters::victory` still calls it, and whoever calls `victory` owes that point with
+`Dues::kill`. The function goes away as soon as `victory` no longer needs it.
+
+## Checks
+
+The unit tests cover the rounding, the field of the answer, the assessment and the 48 hours. `bin/tax_trial`, started by
+`trial/hall.py`, checks against real tables that `spend` debits, `assess` calculates, and neither changes the guild. The
+proof covers the one condition of a kernel that this crate has to meet: `guildworks::gift` gets a tier of at most 3.

@@ -19,13 +19,19 @@ const GUILD: &str = "11111111-1111-4111-8111-111111111111";
 
 struct TaxSuite { players: Vec<String> }
 
+/// Treasury, total and weekly contribution. Only the settlement may change them.
+fn paid_in(tx: &mut Tx<'_>, player: &str) -> Work<[Option<i32>; 3]> {
+    let rows = tx.ask("SELECT g.treasury_turns,m.total_turns_contributed,m.weekly_turns_contributed
+        FROM guilds g JOIN guild_members m ON m.guild_id=g.id WHERE m.player_id=$1::text", &[&player])?;
+    let row = rows.get(0).ok_or(Fault::BadRow)?;
+    Ok([0, 1, 2].map(|i| row.get_i32(i).unwrap()))
+}
+
 impl Act for TaxSuite {
     fn players(&self) -> &[String] { &self.players }
     fn mode(&self) -> Mode { Mode::Write }
     fn seed(&self) -> u32 { 1 }
     fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
-        let mut live = Vec::new();
-
         // 1. guild_id and rate without guild
         assert_eq!(onlinetax::guild_id(tx, DAVE)?, None);
         let r_none = onlinetax::rate(tx, DAVE)?;
@@ -54,7 +60,7 @@ impl Act for TaxSuite {
         assert_eq!(zero.previous, zero.current);
         assert!(onlinetax::info(&zero.tax)? == Json::Null);
 
-        // 5. spend positive base inflates, debits, credits treasury and refreshes member last_active_at
+        // 5. spend positive base inflates and debits, the guild still has nothing
         let paid = onlinetax::spend(tx, BOB, 50)?.ok().unwrap();
         assert_eq!(paid.spent, 56);
         assert_eq!(paid.previous - paid.current, 56);
@@ -62,19 +68,13 @@ impl Act for TaxSuite {
         assert_eq!(paid.tax.tax_amount, 5);
         assert_eq!(paid.tax.post_tax_amount, 51);
         assert!(onlinetax::info(&paid.tax)? == object! { "rate": 10u32, "amount": 5u32, "guildId": GUILD });
+        assert_eq!(paid_in(tx, BOB)?, [Some(0); 3]);
 
-        // 6. apply caps credit at treasury cap (level 10 => 350,000), still reports full assessed tax
-        tx.ask("UPDATE guilds SET treasury_turns = 349998 WHERE id = $1::text", &[&GUILD])?;
-        let capped = onlinetax::apply(tx, BOB, 100)?;
-        assert_eq!(capped.tax_amount, 10);
-        let t_rows = tx.ask("SELECT treasury_turns FROM guilds WHERE id = $1::text", &[&GUILD])?;
-        assert_eq!(t_rows.get(0).unwrap().get_i32(0).unwrap(), Some(350_000));
-        let m_rows = tx.ask(
-            "SELECT total_turns_contributed, weekly_turns_contributed FROM guild_members WHERE player_id = $1::text",
-            &[&BOB],
-        )?;
-        assert_eq!(m_rows.get(0).unwrap().get_i32(0).unwrap(), Some(7));
-        assert_eq!(m_rows.get(0).unwrap().get_i32(1).unwrap(), Some(7));
+        // 6. assess calculates and writes nothing
+        let assessed = onlinetax::assess(onlinetax::rate(tx, BOB)?, 100);
+        assert_eq!((assessed.pre_tax_amount, assessed.tax_amount, assessed.post_tax_amount), (100, 10, 90));
+        assert_eq!(onlinetax::assess(onlinetax::rate(tx, DAVE)?, 100).tax_amount, 0);
+        assert_eq!(paid_in(tx, BOB)?, [Some(0); 3]);
 
         // 7. modifiers: inactive member gets zeroes; active member gets scaled upgrade + project + spec
         let inactive_mods = onlinetax::modifiers(tx, CAROL)?;
@@ -95,19 +95,11 @@ impl Act for TaxSuite {
         // 8. add_log
         onlinetax::add_log(tx, GUILD, "trial_event", "Trial log", Some(&object! { "k": 1u32 }))?;
 
-        // 9. add_xp: level up from 4 to 5 triggers guild_level_up log + guild_level_5 achievement for all 3 members
-        tx.ask("UPDATE guilds SET level = 4, xp = 1200 WHERE id = $1::text", &[&GUILD])?;
-        let gained = onlinetax::add_xp(tx, GUILD, 100, &mut live)?;
-        assert!(gained.leveled_up && gained.level == 5, "lvl={} xp={}", gained.level, gained.xp);
-        let ach = tx.ask("SELECT count(*)::bigint FROM player_achievements WHERE achievement_id = 'guild_level_5'", &[])?;
-        assert_eq!(ach.get(0).unwrap().get_i64(0).unwrap(), Some(3));
-        assert!(live.iter().filter(|e| e.event == "achievement_unlocked").count() == 3);
-
-        // 10. spend insufficient turns returns refusal
+        // 9. spend insufficient turns returns refusal
         let poor = onlinetax::spend(tx, BOB, 95_000)?;
         assert_eq!(poor.err().ok_or(Fault::BadRow)?.code, "INSUFFICIENT_TURNS");
 
-        Ok(Done { status: 200, body: "ok".to_string(), live, ..Done::default() })
+        Ok(Done { status: 200, body: "ok".to_string(), ..Done::default() })
     }
 }
 

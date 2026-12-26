@@ -71,7 +71,6 @@ def test_tax_service(standstill: str):
             subprocess.run([str(bin_trial)], check=True, timeout=60)
             logs = sql(f"SELECT event_type, message FROM guild_logs WHERE guild_id = '{GUILD}' ORDER BY created_at;")
             assert ["trial_event", "Trial log"] in logs, logs
-            assert ["guild_level_up", "Guild reached level 5"] in logs, logs
             print("ok tax_trial direct against real tables")
 
         sql(f"""
