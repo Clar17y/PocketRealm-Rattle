@@ -1,20 +1,13 @@
 //! The fight in a site room, round by round, and the report when it is over.
 //! Both play the saved decisions again and never read today's equipment.
 use crate::page::{abandon, amount, escape_html, hunt_rewards, overflow_hint, potion_label, potion_list, variant, world_chest};
-use crate::site_log::{self, Entry, Report};
+use crate::site_log::{self, Entry, Report, whole};
 use crate::state::{Game, Outcome};
 use crate::templates_page::{self, action_label};
 use crate::{event_page, settings, site_fight, world};
 use camp::View;
-use core::num::casts::FloatCast;
-use core::num::MaybeNan;
 use siteplay::{Fight, Foe, Row};
 use std::fmt::Write;
-
-fn whole(pool: MaybeNan<f64>) -> u32 {
-    let zero: MaybeNan<f64> = FloatCast::cast(0u32);
-    FloatCast::cast(pool.max(zero))
-}
 
 fn plural(n: u32) -> &'static str { if n == 1 { "" } else { "s" } }
 
