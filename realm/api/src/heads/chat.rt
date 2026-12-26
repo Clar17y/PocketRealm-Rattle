@@ -24,7 +24,7 @@ pub fn get_activity_npc_reaction(call: &Call) -> Checked {
     Ok(Input::Npc { npc_key })
 }
 
-pub fn get_history(call: &Call) -> Checked {
+pub fn get_chat_history(call: &Call) -> Checked {
     let mut query = Fields::new(&call.query);
     let channel_type = query.at("channelType").one_of(&["world", "zone", "guild", "casino"]);
     let channel_id = query.at("channelId").text().least(1).most(64).get();
