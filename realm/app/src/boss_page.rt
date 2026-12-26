@@ -6,6 +6,7 @@ use crate::circle::Circle;
 use crate::page::{self, amount, escape_html};
 use crate::state::{number, Game, Outcome};
 use crate::{api, boss_log, bosses, event_page, goods};
+use crate::templates_page::potion;
 use bossfight::{Carried, Turn};
 use core::num::casts::FloatCast;
 use std::fmt::Write;
@@ -263,17 +264,22 @@ impl View<'_> {
                 }
                 None => out.push_str("<p>Active: <strong>Starter rotation</strong> (Light Attack)"),
             }
+            let drinks = g.templates.get(g.templates.active).is_some_and(|t| t.slots.iter()
+                .any(|s| potion(s.normal) || potion(s.then)));
             let (row, label) = match place {
                 None => (0, format!("Sign Up ({} turns)", boss_log::PLACE)),
                 Some(p) => (1 + p.auto as u32, "Save choice (free)".to_string()),
             };
             // The session puts its own fields in front of the first of these.
             let _ = write!(out, r#" · <a href="/templates">Change Template</a></p>
+<p{}>Potions do nothing in this fight.{}</p>
 <p>Auto re-signup pays another {} turns after each round you survive.</p>
 <form method="post" action="/play/boss-join">
 <input type="hidden" name="rev" value="{}"><input type="hidden" name="fight" value="{}"><input type="hidden" name="row" value="{}">
 <label><input type="checkbox" name="auto" value="1"{}>Auto re-signup each round</label>
-<button>{}</button></form>"#, boss_log::PLACE, f.round + 1, f.id, row, if row == 2 { " checked" } else { "" }, label);
+<button>{}</button></form>"#, if drinks { r#" class="wear-alert""# } else { "" },
+                if drinks { " Your template uses one, so you lose that turn." } else { "" },
+                boss_log::PLACE, f.round + 1, f.id, row, if row == 2 { " checked" } else { "" }, label);
         }
         out.push_str("</section>");
         Ok(())
@@ -523,6 +529,28 @@ mod tests {
 
     fn pay(s: &mut State, actor: u32, auto: bool, threat: i64) {
         s.fights.last_mut().unwrap().queue.push(Place { actor, auto, now:stand(40, threat) });
+    }
+
+    #[test]
+    fn a_plan_with_potions_gets_a_warning() {
+        let (mut g, at) = hunter("Hazel", NOW);
+        let mut s = State::new(&group());
+        s.begin(14, 2, 0, at);
+        let plain = rotations::plain(0);
+        let lost = "Potions do nothing in this fight. Your template uses one, so you lose that turn.";
+        let mut page = |slot: Option<rotations::Slot>| {
+            if let Some(slot) = slot {
+                let id = g.templates.next;
+                g.templates.apply(Edit::New("Plan".to_string(), slot), &g.talents, false, at).unwrap();
+                g.templates.apply(Edit::Activate(id), &g.talents, false, at).unwrap();
+            }
+            render(&group(), &s, 1, &g, "/bosses", at, None, None).unwrap()
+        };
+        for (slot, drinks) in [(None, false), (Some(plain.clone()), false), (Some(rotations::plain(6)), true),
+            (Some(rotations::Slot { condition:1, then:11, ..plain }), true)] {
+            let html = page(slot);
+            assert_eq!((html.contains(lost), html.contains("<p>Potions do nothing in this fight.</p>")), (drinks, !drinks));
+        }
     }
 
     #[test]
