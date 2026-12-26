@@ -59,10 +59,13 @@ A page number beyond the end shows the last page. Finds of one journey carry the
 
 ## What a save keeps
 
-A save gets one new outermost record, `PR53`, only when there is something to say. Saves without it stay byte for byte as they are, and older programs refuse the new record instead of misreading it. It holds
+A save gets one new record, `PR53`, outside lower numbers and inside higher ones, only when there is something to say. Saves without it stay byte for byte as they are, and older programs refuse the new record instead of misreading it. It holds
 
 - the focus and the chosen tier of the most recent journey, if that journey had an effective focus,
+- the tracked family of the other exploration report if it still has template fights to replay,
 - the earlier hops of the last way through several zones, at most six, each with its zones, turns, experience, won fights and loot. The last hop is the ordinary travel report.
+
+The first word after the tag holds the chosen tier plus 256 times the effective focus, or zero. Its upper sixteen bits hold the older tracking code. Forest Edge and the other zones keep separate combat reports. When replaying one of them, use its own family weights for ambushes and for the sites between them. A different family can have a different number of rooms, changing the draws before the next fight. Prospecting always uses two draws for a place, so no older prospecting choice is needed. Replacing a report removes its old tracking code. Only the latest focus is offered again.
 
 Reading refuses everything that could not have been written: a family that was never killed in that zone, a tier above the unlocked one or one that does not lead to the tier of the report, a resource of another zone, hops that do not follow each other over discovered neighbours at the time of the last trip, wrong fares, fights that were lost, out of turn, in a town or against creatures of other zones, more experience or loot than the fights give, and health that does not lead from one hop to the next. An empty record is refused too. If a save becomes too long, emptied sites and places go first, as today, and then the earlier hops.
 
