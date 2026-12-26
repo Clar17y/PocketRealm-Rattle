@@ -3,7 +3,7 @@
     settle.py [CASE...]
 
 Most cases give settle_trial one action per line. It runs them with the shared services through the server's own
-transaction worker. The case `mine` asks the running server.
+transaction worker. The cases `mine` and `site` ask the running server.
 """
 from __future__ import annotations
 
@@ -305,7 +305,33 @@ def mine():
     print(f"ok six times mining: {actions} actions and {tax} turns of tax, each exactly once")
 
 
+def site():
+    """A cleared site over HTTP. Its victims count for the contracts, but the guild gets no point for them.
+
+    The fight looks its monsters up in the game's own list, so this zone and this mouse have their real names."""
+    who, wood, mouse, nest = player(696), *(f"49b2bb4e-feed-4000-8000-{n:012}" for n in (1, 2, 3))
+    key = guild("site", who, tax=10, contracts=[("kill_count", 0, 1000), ("kill_family", 4, 5)])
+    mobs = [{"slot": n, "room": 1, "mobTemplateId": mouse, "role": "trash", "status": "alive", "prefix": None} for n in (0, 1)]
+    sql(f"""
+        INSERT INTO zones(id,name,zone_type,travel_cost) VALUES('{wood}','Forest Edge','wilderness',1);
+        INSERT INTO mob_families(id,name,site_noun_small,site_noun_medium,site_noun_large)
+            VALUES('settle-rodents','Rodents','Nest','Nest','Nest');
+        INSERT INTO mob_templates(id,name,zone_id,hp,accuracy,defence,evasion,damage_min,damage_max,xp_reward)
+            VALUES('{mouse}','Field Mouse','{wood}',8,8,1,2,1,3,4);
+        INSERT INTO player_skills(id,player_id,skill_type,last_xp_reset_at) VALUES('settle-melee','{who}','melee',{CLOCK});
+        UPDATE players SET current_zone_id='{wood}',attributes='{{"strength":40}}',last_hp_regen_at={CLOCK} WHERE id='{who}';
+        INSERT INTO encounter_sites(id,player_id,zone_id,mob_family_id,name,size,mobs,discovered_at,total_rooms)
+            VALUES('{nest}','{who}','{wood}','settle-rodents','Nest','small','{json.dumps({"mobs": mobs})}',{CLOCK},1);""")
+    with server("./standstill", WORKERS=2) as one:
+        status, data, _ = one.ask("POST", f"/api/v1/combat/sites/{nest}/auto-resolve", who, {})
+    assert status == 200 and data["outcome"] == "site_cleared", (status, data)
+    assert contracts(key) == {"kill_count": (2, "active"), "kill_family": (6, "completed")}, contracts(key)
+    assert numbers(key) == [1, 50, 125, 7] and log(key) == [done("kill_family", "Family Hunter")], (numbers(key), log(key))
+    assert [who, "guild_contracts_1"] in unlocked(who) and paid(key)[0][0] == "0"
+    print("ok a cleared site: two victims for each contract, one reward, no point and no tax")
+
+
 if __name__ == "__main__":
-    cases = {case.__name__: case for case in (finish, rise, vault, alone, fifth, same, crowd, cross, lost, left, party, mine)}
+    cases = {case.__name__: case for case in (finish, rise, vault, alone, fifth, same, crowd, cross, lost, left, party, mine, site)}
     for name in sys.argv[1:] or cases:
         cases[name]()

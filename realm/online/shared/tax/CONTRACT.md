@@ -45,4 +45,5 @@ A rate outside of 0 to 99, a missing number or a cost above 32 bits is `Fault::B
 ## Checks
 
 The unit tests cover the rounding, the field of the answer, the assessment and the 48 hours. `bin/tax_trial`, started by
-`trial/hall.py`, checks against real tables that `spend` debits, `assess` calculates, and neither changes the guild.
+`trial/hall.py`, checks against real tables that `spend` debits, `assess` calculates, and neither changes the guild. The
+proof covers the one condition of a kernel that this crate has to meet: `guildworks::gift` gets a tier of at most 3.
