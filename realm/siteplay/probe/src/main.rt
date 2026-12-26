@@ -64,7 +64,23 @@ fn show(out: &mut String, f: &Fight, row: &Row) {
     for hp in &row.foes { let _ = write!(out, "\t{}", hp); }
 }
 
-fn fight(fields: &mut Fields<'_>) -> Result<String, &'static str> {
+fn odds(out: &mut String, a: siteplay::Aim) {
+    let _ = write!(out, "\t{}\t{}", a.score, a.avoid);
+    if let Some(word) = a.word {
+        let _ = write!(out, "\t{}\t{}", a.chance().to_bits(), wilds::draw(word).to_bits());
+    } else { out.push_str("\t-\t-"); }
+}
+
+fn details(out: &mut String, row: &Row) {
+    let _ = write!(out, "\t{}\t{}", row.restored.to_bits(), row.strikes.len());
+    for s in &row.strikes { odds(out, s.aim); }
+    for r in &row.replies { if r.result != 0 { odds(out, r.aim); } }
+    for m in &row.marks {
+        let _ = write!(out, "\t{}\t{}\t{}", m.stat, m.modifier, m.damage);
+    }
+}
+
+fn fight(fields: &mut Fields<'_>, detail: bool) -> Result<String, &'static str> {
     let stats = attributes::Stats {
         vitality: word(fields)?, strength: word(fields)?, dexterity: word(fields)?,
         intelligence: word(fields)?, luck: word(fields)?, evasion: word(fields)?,
@@ -102,7 +118,8 @@ fn fight(fields: &mut Fields<'_>) -> Result<String, &'static str> {
             let slots = templates.get(index).ok_or("missing template")?;
             let slot = siteplay::played(slots, f.rounds.saturating_add(1));
             siteplay::round(&mut f, &slot, target)?;
-            show(&mut rows, &f, f.log.last().unwrap());
+            let row = f.log.last().unwrap();
+            if detail { details(&mut rows, row); } else { show(&mut rows, &f, row); }
         }
     } else {
         let [slots] = &templates[..] else { return Err("one template") };
@@ -110,7 +127,8 @@ fn fight(fields: &mut Fields<'_>) -> Result<String, &'static str> {
         while f.outcome == 0 {
             let slot = siteplay::played(slots, f.rounds.saturating_add(1));
             siteplay::round(&mut f, &slot, 0)?;
-            show(&mut rows, &f, f.log.last().unwrap());
+            let row = f.log.last().unwrap();
+            if detail { details(&mut rows, row); } else { show(&mut rows, &f, row); }
         }
         let hero = siteplay::hero(&stats, hp, melee, mask, &worn, form)?;
         let mut whole = siteplay::open(hero, &events, &party, stamina, mana, &stock, seed, false)?;
@@ -129,6 +147,7 @@ fn fight(fields: &mut Fields<'_>) -> Result<String, &'static str> {
             }
         }
     }
+    if detail { return Ok(rows); }
     let mut out = format!("OK\t{}\t{}\t{}\t{}\t{}", f.outcome, f.rounds, f.hero.stats.cap, f.hero.stamina, f.hero.mana);
     for n in f.damage.iter().chain(&f.cost).chain(&f.consumed) { let _ = write!(out, "\t{}", n); }
     let _ = write!(out, "\t{}\t{}", f.player_hits, f.mob_hits);
@@ -168,7 +187,8 @@ fn request(line: &str) -> Result<String, &'static str> {
     let mut fields = line.split('\t');
     let fields = &mut fields;
     let reply = match fields.next() {
-        Some("F") => return fight(fields),
+        Some("F") => return fight(fields, false),
+        Some("D") => return fight(fields, true),
         Some("S") => settle(fields)?,
         Some("A") => {
             siteplay::admit(flag(fields)?, flag(fields)?, word(fields)?, flag(fields)?, word(fields)?)?;

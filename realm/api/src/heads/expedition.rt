@@ -2,7 +2,7 @@ use super::Checked;
 use crate::{Call, Input};
 use crate::check::Fields;
 
-pub fn get_active(_call: &Call) -> Checked {
+pub fn get_expedition_active(_call: &Call) -> Checked {
     Ok(Input::Empty)
 }
 
@@ -10,7 +10,7 @@ pub fn get_cooldowns(_call: &Call) -> Checked {
     Ok(Input::Empty)
 }
 
-pub fn get_history(call: &Call) -> Checked {
+pub fn get_expedition_history(call: &Call) -> Checked {
     super::pagination(call)
 }
 
@@ -21,7 +21,7 @@ pub fn post_launch(call: &Call) -> Checked {
     Ok(Input::Launch { tier })
 }
 
-pub fn get_shop(_call: &Call) -> Checked {
+pub fn get_expedition_shop(_call: &Call) -> Checked {
     Ok(Input::Empty)
 }
 
@@ -41,7 +41,7 @@ pub fn post_shop_purchase(call: &Call) -> Checked {
     Ok(Input::Item { item_id })
 }
 
-pub fn get_id(call: &Call) -> Checked {
+pub fn get_expedition_id(call: &Call) -> Checked {
     super::checked_id(call)
 }
 
@@ -73,7 +73,7 @@ pub fn post_id_recover(call: &Call) -> Checked {
     super::checked_id(call)
 }
 
-pub fn post_id_signup(call: &Call) -> Checked {
+pub fn post_expedition_id_signup(call: &Call) -> Checked {
     super::checked_id(call)
 }
 

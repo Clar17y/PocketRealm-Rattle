@@ -14,7 +14,7 @@ pub fn get_estimate(call: &Call) -> Checked {
     Ok(Input::Rest { kind, turns })
 }
 
-pub fn post_rest(call: &Call) -> Checked {
+pub fn post_resources_rest(call: &Call) -> Checked {
     let mut body = Fields::new(&call.body);
     let kind = body.at("type").one_of(&["stamina", "mana"]);
     let turns = body.at("turns").whole().positive().get();
