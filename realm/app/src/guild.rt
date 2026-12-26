@@ -102,7 +102,8 @@ impl Guilds {
 pub mod tests {
     use super::*;
     use crate::circle::member_key;
-    use crate::guild_log::{FULL, enter};
+    use crate::guild_log::{Boon, FIGHT, FULL, enter};
+    use crate::playbook::Edit;
     use crate::shared_files::tests::seen;
     use crate::state::{Action, Receipt};
     use guildhall::{Act, Built, UPGRADE};
@@ -448,6 +449,65 @@ pub mod tests {
         let project = |camp: &Camp| camp.guilds.present.hall.guilds[0].project.clone().unwrap();
         assert_eq!((project(&camp).goods[0], project(&camp).share(2).unwrap().goods[0]), (ore, ore));
         assert!(camp.file() == file && camp.reopen().unwrap().present.hall == camp.guilds.present.hall);
+        camp.close();
+    }
+
+    // Rooms by hand or with a template are stored apart from all other fights.
+    #[test]
+    fn a_room_keeps_the_bonuses_of_its_start() {
+        let mut camp = Camp::new("rooms");
+        camp.guild(10);
+        camp.raise(1);
+        for actor in 1..=3 { camp.act(actor, Action::Gather(0, 40)).unwrap(); }
+        let boon = camp.game(2).guild.boon().only(false, &FIGHT);
+        assert!(boon.fights() && boon.trained(100) > 100 && boon.tax == 0);
+        let boons = |camp: &Camp, actor: u32| camp.game(actor).sites.map_or([Boon::NONE; 2], |log| log.boons());
+        camp.act(2, Action::SiteStart(true, 3)).unwrap();
+        assert_eq!(boons(&camp, 2), [boon, Boon::NONE]);
+        // The guild makes the player stronger in this room. Strength and an
+        // Alpha Pelt Chest are supplied, because small numbers would only be rounded.
+        let mut room = camp.game(2).sites.unwrap().open.unwrap().room;
+        (room.stats.strength, room.worn[3]) = (40, 34);
+        let force = |room: &crate::site_log::Entry| {
+            let fight = room.fight().unwrap();
+            let p = &fight.hero.stats;
+            [p.low, p.high, p.defence]
+        };
+        let armed = force(&room);
+        room.boon = Boon::NONE;
+        assert!(armed.iter().zip(force(&room)).all(|(with, without)| *with > without));
+        // It stays so when the member leaves the guild before the end.
+        assert_eq!(camp.decide(2, Act::Leave), 0);
+        assert_eq!(camp.game(2).guild.boon(), Boon::NONE);
+        while camp.game(2).sites.unwrap().open.is_some() { camp.act(2, Action::SiteRound(0)).unwrap(); }
+        assert_eq!(boons(&camp, 2), [Boon::NONE, boon]);
+        let r = camp.game(2).sites.unwrap().last.unwrap();
+        let shares = r.room.shares(&r.room.fight().unwrap(), r.end.fresh).unwrap();
+        assert!(r.end.fresh != 0 && r.end.paid.iter().sum::<u32>() > shares.iter().sum());
+        assert_eq!(r.end.paid, shares.map(|xp| boon.trained(xp)));
+        // Only the room that had the bonuses can have them.
+        let text = String::from_utf8(camp.members[1].clone()).unwrap();
+        assert!(text.starts_with("PR35 ") && text.matches(" 256 0 ").count() == 1);
+        for mask in [" 128 0 ", " 64 0 ", " 512 0 "] {
+            assert!(Game::decode(text.replace(" 256 0 ", mask).as_bytes(), camp.now).is_err());
+        }
+        // Its victories count for a contract, but teach the guild nothing. With
+        // one member less the upgrades help a little less.
+        let boon = camp.game(3).guild.boon().only(false, &FIGHT);
+        assert!(boon.fights() && boon != r.room.boon);
+        camp.act(3, Action::Template(Edit::New("Strike".to_string(), rotations::plain(0)))).unwrap();
+        let before = camp.guilds.present.hall.guilds[0].xp;
+        assert!(matches!(camp.act(3, Action::Room(3)), Ok(Receipt::Site(true))));
+        assert_eq!(boons(&camp, 3), [Boon::NONE, boon]);
+        let beaten = camp.game(3).sites.unwrap().last.unwrap().end.fresh.count_ones();
+        let done = camp.game(3).guild.journal.entries.last().unwrap().act.clone();
+        assert!(beaten > 0 && matches!(&done, Act::Work(w) if (w.kills, w.wins) == (beaten, 0)));
+        assert_eq!(camp.guilds.present.hall.guilds[0].xp, before);
+        // An abandoned site takes the fight and its bonuses with it.
+        camp.act(1, Action::SiteStart(true, 3)).unwrap();
+        assert_eq!(boons(&camp, 1), [boon, Boon::NONE]);
+        camp.act(1, Action::Abandon(3)).unwrap();
+        assert_eq!(boons(&camp, 1), [Boon::NONE; 2]);
         camp.close();
     }
 

@@ -39,14 +39,14 @@ class ArtTests(unittest.TestCase):
             self.assertEqual(len(icons), count)
             keys.update(icons)
         self.assertEqual(keys, set(assets.IMAGES))
-        self.assertEqual(len(keys), 295)
+        self.assertEqual(len(keys), 296)
         for key in keys:
             self.assertRegex(key, r"\A[a-z0-9_]+\Z")
 
     def test_equipment_catalog(self):
         source = (ROOT / "realm/wardrobe/src/data.rt").read_text(encoding="utf-8")
         items = assets._icons(source, "piece", 126, r'"', first=37)
-        self.assertEqual(len(assets.GEAR_IMAGES), 417)
+        self.assertEqual(len(assets.GEAR_IMAGES), 418)
         self.assertEqual(set(assets.IMAGES) | {key for _, key in items}, set(assets.GEAR_IMAGES))
         for _, key in items:
             self.assertEqual(assets.ALL_IMAGES[key], f"items/item_{key}-pixelated-128")

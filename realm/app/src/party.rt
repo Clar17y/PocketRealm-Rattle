@@ -142,7 +142,7 @@ impl Party {
         changes.extend(raids.resume(&mut files, &games, plan)?);
         if let Some(d) = found { changes.push(calendar.resume(&mut files, bosses, d)?); }
         let mut files = pvp_ledger::Files { store, group:&party.group, shared:&mut party.shared, mailbox:&mut party.mailbox,
-            members:&mut party.admitted, away:false };
+            members:&mut party.admitted, guilds:&mut party.guilds, away:false };
         changes.extend(party.arena.resume(&mut files, &games, contest)?);
         party.refresh(&changes);
         party.jobs(store, now)?;
@@ -312,9 +312,11 @@ impl Party {
             if fields.is_some() { return Err("NOT_FOUND"); }
             // A send can be between its mailbox decision and member
             // debit. Never mix that state with cached scores and unread counts.
-            for kind in [Shared::Encounters, Shared::Arena, Shared::Mail, Shared::Expeditions] { self.shared.intact(save, kind)?; }
+            for kind in [Shared::Encounters, Shared::Arena, Shared::Mail, Shared::Guilds, Shared::Expeditions] {
+                self.shared.intact(save, kind)?;
+            }
             return crate::rankings::page(save, &self.group, actor, &self.admitted, &self.standings, &self.bosses.state.members,
-                &self.arena.state, path);
+                &self.arena.state, &self.guilds.present.hall, path);
         }
         if path == "/friends" || path.starts_with("/friends/") || path.starts_with("/play/friend-") {
             return self.friends(save, actor, path, fields, time, now);
@@ -340,7 +342,7 @@ impl Party {
             let Some(form) = fields else { return self.arena.page(&self.group, actor, &g, &self.standings, path, time); };
             let away = self.raids.engaged(&self.guilds.present.hall, actor);
             let mut files = pvp_ledger::Files { store:save, group:&self.group, shared:&mut self.shared, mailbox:&mut self.mailbox,
-                members:&mut self.admitted, away };
+                members:&mut self.admitted, guilds:&mut self.guilds, away };
             let (html, changes) = self.arena.submit(&mut files, actor, &g, &self.standings, path, form, time)?;
             self.refresh(&changes);
             return Ok(html);

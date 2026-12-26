@@ -183,7 +183,8 @@ pub fn battle(
     boon: &Boon,
 ) -> Outcome<chamber::Battle> {
     if marks.any() || boon.fights() {
-        let p = boon.arm(styles::rewarded(stats, hp, level, mask, worn, form, true)?);
+        let mut p = styles::rewarded(stats, hp, level, mask, worn, form, true)?;
+        boon.arm(&mut p);
         return arena::rewarded_under(marks.all(), p, stamina, mana, styles::levels(level,form), seed, party);
     }
     if legacy(worn, form) && attributes::valid(stats) {

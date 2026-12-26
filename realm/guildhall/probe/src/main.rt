@@ -1,11 +1,12 @@
 //! Replays the history of a group. NEW starts one, and every other line is one
 //! act. The answer is the refusal code and the whole state. After every act
 //! the state is also rebuilt from a guild file and the members' saves. KIND
-//! asks which kind of project material an item is.
+//! asks which kind of project material an item is. RANKS asks for the lists of
+//! guilds.
 #![dialect(Rust)]
 
 use guildhall::ledger::{Entry, Journal, Stored};
-use guildhall::{Act, Facts, Guild, Hall, Line, Work, words};
+use guildhall::{Act, Facts, Guild, Hall, LISTS, Line, Work, words};
 use std::io::{self, BufWriter, Write};
 
 const BAD: &str = "INVALID_FORM";
@@ -145,6 +146,17 @@ fn command(group: &mut Group, line: &str) -> Answer<String> {
         ["NEW", players, seed] => {
             *group = Group::new(word(players)?, word(seed)?);
             Ok("NEW".to_string())
+        }
+        ["RANKS"] => {
+            let mut lists = Vec::new();
+            for list in 0..LISTS {
+                let (count, rows) = group.hall.ranking(list).ok_or("INVALID_STATE")?;
+                lists.push(format!("{};{}", count, joined(rows.iter().map(|row| {
+                    let g = row.guild;
+                    format!("{} {} {} {} [{}] {}", row.rank, g.id, row.score, g.level, g.tag, g.name)
+                }), ",")));
+            }
+            Ok(joined(lists, "\t"))
         }
         ["KIND", item] => Ok(words::category(item).map_or("none".to_string(), |kind| kind.to_string())),
         [player, level, turns, at, verb, rest @ ..] => {

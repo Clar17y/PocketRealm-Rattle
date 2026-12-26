@@ -851,9 +851,12 @@ pub mod tests {
         panic!("saw {seen:?}");
     }
 
-    // Hazel and Briar in one guild, Cedar alone in another. Both have the
-    // contract that counts requests at a boss.
-    pub fn halls(group: &Circle, at: u64) -> Vec<u8> {
+    // Both guilds have the contract that counts requests at a boss.
+    pub fn halls(group: &Circle, at: u64) -> Vec<u8> { contracted(group, at, 2) }
+
+    /// Hazel and Briar in one guild, Cedar alone in another. Both have this
+    /// kind of contract.
+    pub fn contracted(group: &Circle, at: u64, kind: u32) -> Vec<u8> {
         let found = |name: &str, tag: &str| Act::Found { name:name.to_string(), tag:tag.to_string(), text:String::new() };
         let mut hall = Hall::new(3, 1);
         hall.apply(1, at, &found("Iron Oath", "IO"));
@@ -862,9 +865,9 @@ pub mod tests {
         hall.apply(3, at, &found("Dawn", "DW"));
         for player in [1, 3] { hall.apply(player, at, &Act::Draw); }
         for g in &mut hall.guilds {
-            if g.contracts.iter().all(|c| c.offer.kind != 2) {
-                g.contracts[0].offer.kind = 2;
-                g.contracts[0].offer.target = guildworks::goal(2, 1);
+            if g.contracts.iter().all(|c| c.offer.kind != kind) {
+                g.contracts[0].offer.kind = kind;
+                g.contracts[0].offer.target = guildworks::goal(kind, 1);
             }
         }
         let place = guildhall::ledger::Place { revision:1, through:0 };

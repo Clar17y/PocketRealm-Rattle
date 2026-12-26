@@ -4,6 +4,8 @@
 //! as they were, so a restart can only finish it.
 use crate::bosses::Change;
 use crate::circle::{Circle, member_key};
+use crate::guild::Guilds;
+use crate::guild_log::{self, Present, Tie};
 use crate::post_store::Mailbox;
 use crate::pvp_log::{self, Effect, Share};
 use crate::pvp_page::{self, Shown};
@@ -16,6 +18,7 @@ use crate::{characters, discipline, gear, rack, site_fight, world};
 use core::num::casts::FloatCast;
 use localsave::{Shared, Store};
 use pvp::{Challenge, Loadout};
+use std::rc::Rc;
 
 /// Every file that the Arena may read or write, as last seen. A change builds
 /// on exactly these bytes, or the game stops.
@@ -25,6 +28,7 @@ pub struct Files<'a> {
     pub shared: &'a mut SharedFiles,
     pub mailbox: &'a mut Mailbox,
     pub members: &'a mut Vec<Vec<u8>>,
+    pub guilds: &'a mut Guilds,
     /// Whether the member who acts is on a guild's expedition.
     pub away: bool,
 }
@@ -125,10 +129,12 @@ struct Settling<'a> {
     at: u64,
     next: State,
     changes: Vec<Change>,
+    // The guilds after the latest change. A won fight can count for a contract.
+    guild: Rc<Present>,
 }
 
-/// The same record, files and decision always give the same result.
-fn settle(state: &State, group: &Circle, d: &Decision) -> Outcome<Settled> {
+/// The same record, files, guilds and decision always give the same result.
+fn settle(state: &State, group: &Circle, d: &Decision, guild: &Rc<Present>) -> Outcome<Settled> {
     let mark = state.revision.checked_add(1).ok_or("REVISION_LIMIT")?;
     let actors = d.what.actors();
     let mut games = Vec::with_capacity(2);
@@ -141,7 +147,7 @@ fn settle(state: &State, group: &Circle, d: &Decision) -> Outcome<Settled> {
     let [mine, theirs] = games.as_slice() else { return Err("INVALID_STATE") };
     // Nobody can leave on an expedition between the form and this decision.
     refusal(state, group, d.what, mine, Some(theirs), false, d.at)?;
-    let mut s = Settling { group, mark, at:d.at, next:state.clone(), changes:Vec::new() };
+    let mut s = Settling { group, mark, at:d.at, next:state.clone(), changes:Vec::new(), guild:guild.clone() };
     s.next.revision = mark;
     s.next.updated = d.at;
     let mut letter = None;
@@ -158,8 +164,15 @@ fn settle(state: &State, group: &Circle, d: &Decision) -> Outcome<Settled> {
 }
 
 impl Settling<'_> {
+    // This character in its guild as the decision has left it so far.
+    fn tied(&self, actor: u32, g: &Game) -> Game {
+        let mut g = g.clone();
+        g.guild.tie = Some(Tie::new(actor, self.guild.clone(), self.at));
+        g
+    }
+
     fn act(&mut self, actor: u32, g: &Game, effect: Effect) -> Outcome<()> {
-        let (game, _) = g.change(g.version, Action::Arena(self.mark, effect), self.at)?;
+        let (game, _) = self.tied(actor, g).change(g.version, Action::Arena(self.mark, effect), self.at)?;
         self.put(actor, game)
     }
 
@@ -169,6 +182,7 @@ impl Settling<'_> {
         Game::decode(&bytes, self.at).map_err(|_| "INVALID_STATE")?;
         self.next.members[actor as usize - 1].mark = game.pvp.mark;
         if !self.next.knows(actor, &game) { return Err("INVALID_STATE"); }
+        if let Some(tie) = &game.guild.tie { self.guild = tie.present.clone(); }
         self.changes.push(Change { actor, bytes, game });
         Ok(())
     }
@@ -212,7 +226,7 @@ impl Settling<'_> {
         self.next.strike(a, b, self.at);
         self.next.matches.push(m);
         self.act(a, mine, Effect::Attack(price, pools, shares[ATTACKER]))?;
-        self.put(b, pvp_log::defend(theirs, self.mark, shares[DEFENDER], self.at)?)
+        self.put(b, pvp_log::defend(&self.tied(b, theirs), self.mark, shares[DEFENDER], self.at)?)
     }
 
     // The friend's letter calls a draw a loss, as the original does.
@@ -279,7 +293,7 @@ impl Ledger {
     /// interrupted. Each file must be exactly as before or after the decision.
     pub fn resume(&mut self, files: &mut Files, games: &[Game], decision: Option<Decision>) -> Outcome<Vec<Change>> {
         let settled = match &decision {
-            Some(d) => Some(settle(&self.state, files.group, d)?),
+            Some(d) => Some(settle(&self.state, files.group, d, &files.guilds.present)?),
             None => None,
         };
         for (i, g) in games.iter().enumerate() {
@@ -299,6 +313,18 @@ impl Ledger {
         self.finish(files, &d, s, post, last)
     }
 
+    // A campaign without room for one more act has the guild file written
+    // first, which nobody sees.
+    fn prepare(&self, files: &mut Files, d: &Decision) -> Outcome<Settled> {
+        match settle(&self.state, files.group, d, &files.guilds.present) {
+            Err(guild_log::FULL) => {
+                files.guilds.make_room(files.store, files.group, files.shared, files.members, d.at)?;
+                settle(&self.state, files.group, d, &files.guilds.present)
+            }
+            result => result,
+        }
+    }
+
     /// Every new file is ready before the first is written.
     fn commit(&mut self, files: &mut Files, d: &Decision, s: Settled) -> Outcome<Vec<Change>> {
         let post = posted(files.mailbox, files.group, d, &s)?;
@@ -311,6 +337,7 @@ impl Ledger {
     fn finish(&mut self, files: &mut Files, d: &Decision, s: Settled, post: Option<Mailbox>, last: Vec<u8>) -> Outcome<Vec<Change>> {
         for c in &s.changes {
             let i = c.actor as usize - 1;
+            files.guilds.follow(c.actor, &c.game);
             if files.members[i] == c.bytes { continue; }
             characters::published(files.store.commit_character(&member_key(c.actor), Some(&files.members[i]), &c.bytes))?;
             files.members[i] = c.bytes.clone();
@@ -362,7 +389,7 @@ impl Ledger {
         refusal(&self.state, files.group, what, g, other.as_ref(), files.away, now)?;
         let theirs = slot.and_then(|i| files.members.get(i)).ok_or("NOT_FOUND")?.clone();
         let d = Decision { at:now, what, before:[files.members[actor as usize - 1].clone(), theirs] };
-        let s = settle(&self.state, files.group, &d)?;
+        let s = self.prepare(files, &d)?;
         let after = s.changes.iter().find(|c| c.actor == actor).ok_or("INVALID_STATE")?;
         let html = Self::view(&s.next, files.group, actor, &after.game, all, &page, now, shown)?;
         Ok((html, self.commit(files, &d, s)?))
@@ -406,6 +433,7 @@ mod tests {
     use super::*;
     use crate::playbook::Edit;
     use crate::boss_log::tests::act;
+    use crate::bosses::tests::contracted;
     use crate::pvp_log::tests::fighter;
     use crate::shared_files::tests::seen;
     use friends::Edge;
@@ -423,6 +451,7 @@ mod tests {
         shared: SharedFiles,
         members: Vec<Vec<u8>>,
         mailbox: Mailbox,
+        guilds: Guilds,
     }
 
     // The file of a mailbox, which only exists after a first letter.
@@ -450,6 +479,10 @@ mod tests {
 
     impl Camp {
         fn new(label: &str, group: &Circle, members: &[Vec<u8>], mailbox: &Mailbox, arena: Option<&[u8]>) -> Self {
+            Self::with(label, group, members, None, mailbox, arena)
+        }
+
+        fn with(label: &str, group: &Circle, members: &[Vec<u8>], hall: Option<&[u8]>, mailbox: &Mailbox, arena: Option<&[u8]>) -> Self {
             let dir = format!("/tmp/pocketrealm-arena-{}-{}", label, std::process::id());
             fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
             let store = Store::open_party(&dir).unwrap();
@@ -460,12 +493,16 @@ mod tests {
             }
             if let Some(bytes) = letters(mailbox, group) { assert_eq!(store.commit_mail(None, &bytes, &root, None), Ok(true)); }
             if let Some(bytes) = arena { assert_eq!(store.commit_shared(Shared::Arena, None, bytes, &root, &[], &[]), Ok(true)); }
-            Self { shared:seen(&store), dir, store, group:group.clone(), members:members.to_vec(), mailbox:mailbox.clone() }
+            // `start` reads the guilds again, with these campaigns.
+            let fresh: Vec<Game> = group.members.iter().map(|name| Game::create(group.created, name).unwrap()).collect();
+            let guilds = Guilds::open(&seen(&store), group, &fresh, &[], group.created).unwrap();
+            if let Some(bytes) = hall { assert_eq!(store.commit_shared(Shared::Guilds, None, bytes, &root, &[], &[]), Ok(true)); }
+            Self { shared:seen(&store), dir, store, group:group.clone(), members:members.to_vec(), mailbox:mailbox.clone(), guilds }
         }
 
         fn files(&mut self) -> Files<'_> {
             Files { store:&self.store, group:&self.group, shared:&mut self.shared, mailbox:&mut self.mailbox, members:&mut self.members,
-                away:false }
+                guilds:&mut self.guilds, away:false }
         }
 
         fn game(&self, actor: u32, at: u64) -> Game { Game::decode(&self.members[actor as usize - 1], at).unwrap() }
@@ -478,6 +515,8 @@ mod tests {
             self.members = mailbox.resume(&self.store, &self.group, &mut self.shared, letter, now)?;
             self.mailbox = mailbox;
             let games: Vec<Game> = (1..=3).map(|actor| self.game(actor, now)).collect();
+            let before: Vec<_> = decision.iter().flat_map(|d| d.what.actors().into_iter().zip(d.before.clone())).collect();
+            self.guilds = Guilds::open(&self.shared, &self.group, &games, &before, now)?;
             ledger.resume(&mut self.files(), &games, decision)?;
             Ok(ledger)
         }
@@ -502,6 +541,8 @@ mod tests {
             assert_eq!(self.store.commit_character(&member_key(actor), Some(&self.members[i]), &bytes), Ok(true));
             self.members[i] = bytes;
         }
+
+        fn hall(&self) -> Option<Vec<u8>> { self.shared.get(Shared::Guilds).map(|bytes| bytes.to_vec()) }
 
         // What is on disk, in a fixed order.
         fn disk(&self) -> Vec<Option<Vec<u8>>> {
@@ -536,7 +577,9 @@ mod tests {
         let group = &base.group;
         let [a, b] = what.actors();
         let d = Decision { at, what, before:[base.members[a as usize - 1].clone(), base.members[b as usize - 1].clone()] };
-        let s = settle(state, group, &d).unwrap();
+        let s = settle(state, group, &d, &base.guilds.present).unwrap();
+        let counted = s.changes.last().unwrap().game.guild.tie.as_ref().unwrap().present.hall.clone();
+        let hall = base.hall();
         let pending = state.encode(group, Some(&d));
         let mail = posted(&base.mailbox, group, &d, &s).unwrap();
         assert_eq!(mail.is_some(), matches!(what, Command::Spar(..)));
@@ -546,9 +589,10 @@ mod tests {
             let mut now = base.members.clone();
             for c in s.changes.iter().take(written) { now[c.actor as usize - 1] = c.bytes.clone(); }
             let post = mail.as_ref().filter(|_| written > s.changes.len()).unwrap_or(&base.mailbox);
-            let mut camp = Camp::new("stop", group, &now, post, Some(&pending));
+            let mut camp = Camp::with("stop", group, &now, hall.as_deref(), post, Some(&pending));
             let ledger = camp.start(at + 1).unwrap();
             assert_eq!(camp.members, done);
+            assert!(camp.guilds.present.hall == counted && camp.hall() == hall);
             assert_eq!(ledger.state.encode(group, None), s.next.encode(group, None));
             assert_eq!(letters(&camp.mailbox, group), letters(mail.as_ref().unwrap_or(&base.mailbox), group));
             camp.check(&ledger, at + 1);
@@ -571,7 +615,7 @@ mod tests {
             others.push((base.members.clone(), post));
         }
         for (now, post) in &others {
-            let mut camp = Camp::new("other", group, now, post, Some(&pending));
+            let mut camp = Camp::with("other", group, now, hall.as_deref(), post, Some(&pending));
             let disk = camp.disk();
             assert!(camp.start(at).is_err());
             assert_eq!(camp.disk(), disk);
@@ -605,6 +649,66 @@ mod tests {
             camp.act(&mut ledger, 2, "fight", 1, at).unwrap();
             camp.act(&mut ledger, 2, "spar", 1, at).unwrap();
         }
+        camp.close();
+    }
+
+    // As the achievements, a contract counts only a defender's win. The guild
+    // file stays as it is unless a campaign has no more room.
+    #[test]
+    fn a_won_defence_counts_once_for_the_contract_of_a_guild() {
+        let group = circle();
+        let (members, at) = fighters(&group);
+        let file = contracted(&group, at, 7);
+        let mut camp = Camp::with("oath", &group, &members, Some(&file), &Mailbox::new(&group), None);
+        let mut ledger = camp.start(at).unwrap();
+        let counts = |camp: &Camp| [0, 1].map(|i: usize| {
+            let g = &camp.guilds.present.hall.guilds[i];
+            (g.contracts.iter().find(|c| c.offer.kind == 7).unwrap().count, g.xp, g.treasury)
+        });
+        let start = counts(&camp);
+        let mut won = [0; 3];
+        let mut full = false;
+        for round in 0..40u64 {
+            let at = at + round * 6 * HOUR;
+            // Cedar attacks the first guild and is attacked by it.
+            let (a, b) = if round % 2 == 0 { (3, 2) } else { (1, 3) };
+            if won[0] == 1 && !full {
+                let mut g = camp.game(2, at);
+                g.guild.tie = Some(camp.guilds.tie(2, at));
+                let note = guildhall::Act::Note { kind:guildhall::EXPEDITION, facts:[1, 0, 0, 0] };
+                // The first victory already takes one place.
+                guild_log::enter(&mut g, &vec![note; guildhall::ledger::ENTRIES - 1], at).unwrap();
+                g.version += 1;
+                camp.put(2, &g);
+                camp.guilds.follow(2, &g);
+                full = true;
+            }
+            let crowded = !camp.guilds.fits(&[2]);
+            let what = Command::Fight(a, b);
+            let d = Decision { at, what, before:[camp.members[a as usize - 1].clone(), camp.members[b as usize - 1].clone()] };
+            ledger.prepare(&mut camp.files(), &d).unwrap();
+            interrupt(&camp, &ledger.state, what, at);
+            let hall = camp.hall();
+            camp.act(&mut ledger, a, "fight", b, at).unwrap();
+            assert!(camp.hall() == hall);
+            match ledger.state.matches.last().unwrap().outcome {
+                pvp::WIN => won[2] += 1,
+                2 => won[b as usize - 2] += 1,
+                _ => {}
+            }
+            assert_eq!(camp.guilds.fits(&[2]), !crowded || hall != Some(file.clone()));
+            for i in 0..2 { assert_eq!(counts(&camp)[i], (won[i], start[i].1, start[i].2)); }
+            camp.check(&ledger, at);
+            if won[0] > 1 && won[1] > 0 && won[2] > 0 { break; }
+        }
+        assert!(won[0] > 1 && won[1] > 0 && won[2] > 0 && full, "{won:?}");
+        assert!(camp.hall() != Some(file));
+        // Nothing else in the Arena counts.
+        let at = at + 41 * 6 * HOUR;
+        let before = counts(&camp);
+        camp.act(&mut ledger, 1, "spar", 2, at).unwrap();
+        camp.act(&mut ledger, 3, "scout", 2, at).unwrap();
+        assert_eq!(counts(&camp), before);
         camp.close();
     }
 
@@ -687,13 +791,14 @@ mod tests {
         let (mut members, mut at) = fighters(&group);
         for bytes in members.iter_mut().take(2) { *bytes = lengthy(bytes, at); }
         let mut state = State::new(&group);
+        let nobody = Rc::new(Present { hall:guildhall::Hall::new(3, 1), last:0, place:guildhall::ledger::Place::default() });
         let mut turn = 0;
         while state.lost == 0 {
             assert!(turn < 100);
             at += 6 * HOUR;
             for (a, b) in [(1u32, 2u32), (2, 1)] {
                 let before = [members[a as usize - 1].clone(), members[b as usize - 1].clone()];
-                let s = settle(&state, &group, &Decision { at, what:Command::Fight(a, b), before }).unwrap();
+                let s = settle(&state, &group, &Decision { at, what:Command::Fight(a, b), before }, &nobody).unwrap();
                 for c in s.changes { members[c.actor as usize - 1] = c.bytes; }
                 state = s.next;
             }

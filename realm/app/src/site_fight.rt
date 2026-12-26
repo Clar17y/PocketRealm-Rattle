@@ -2,7 +2,7 @@
 //! on a revision-checked private Game. See realm/siteplay/CONTRACT.md.
 use crate::site_log::{self, End, Entry, Log, Open, Report, STEPS, fallen, place, recipe_bit};
 use crate::state::{Action, Game, Outcome};
-use crate::{attire, cargo, direct, discipline, gear, goods, hunt, rack, ruins, world};
+use crate::{attire, cargo, direct, discipline, gear, goods, guild_log, hunt, rack, ruins, world};
 use core::num::casts::FloatCast;
 use core::num::MaybeNan;
 use siteplay::Fight;
@@ -55,7 +55,8 @@ fn enter(g: &mut Game, forest: bool, id: u32, now: u64, by_hand: bool) -> Outcom
     if by_hand { slots.clear(); }
     Ok(Entry { at:now, id, zone, family, room:plan.room, total, stats:g.stats, worn:rack::worn(g),
         form:discipline::form(g), mask:gear::mask(g), level:g.hero.melee, hp:v.hp, stamina:v.stamina, mana:v.mana,
-        seed:g.field.seed, stock, foes, marks:g.events.here(zone)?, by_hand, slots, rounds:Vec::new() })
+        seed:g.field.seed, stock, foes, marks:g.events.here(zone)?, boon:g.guild.boon().only(false, &guild_log::FIGHT),
+        by_hand, slots, rounds:Vec::new() })
 }
 
 pub fn start(g: &mut Game, forest: bool, id: u32, now: u64) -> Outcome<()> {
@@ -148,7 +149,7 @@ fn settle(g: &mut Game, room: Entry, f: &Fight, now: u64) -> Outcome<()> {
     }
     let raw = r.room.shares(f, r.end.fresh)?;
     let h = g.hunt.as_mut().ok_or("INVALID_STATE")?;
-    (r.end.paid, _, _) = discipline::grants(&mut g.field, h, &mut g.practice, now, raw, &crate::guild_log::Boon::NONE)?;
+    (r.end.paid, _, _) = discipline::grants(&mut g.field, h, &mut g.practice, now, raw, &r.room.boon)?;
     g.hero.melee = field::level(h.melee.xp);
     let chest = r.chest(f)?;
     if let Some(c) = &chest {

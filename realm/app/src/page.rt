@@ -3151,6 +3151,7 @@ fn notice(out: &mut String, receipt: Receipt, g: &Game, v: &View) {
         Receipt::Guild(..) => return,
         Receipt::Arena(_) => return,
         Receipt::Site(_) => return,
+        Receipt::Guild(..) => return,
         Receipt::Exchanged(_) => return,
         Receipt::Bet(_) => return,
         Receipt::Raided => return,

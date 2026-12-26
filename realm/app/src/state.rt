@@ -1,7 +1,9 @@
 //! The on-disk snapshot has one canonical representation. No player text is
 //! evaluated or included in HTML. Version checks happen before any spending.
 use camp::{self, Player, View};
+use crate::guild_log::Boon;
 use crate::hunt::{self, Hunt};
+use crate::profile::LANES;
 use crate::{attire, cargo, gear, goods, journey, journal_store, profile, rack, ruins, site, site_fight, site_log, world, world_store};
 use localsave::Store;
 use std::time::UNIX_EPOCH;
@@ -209,17 +211,22 @@ impl Game {
         let mut text = String::new();
         self.settings.encode(&mut text);
         if self.sites.is_none() {
-            self.encode_older(&mut text);
+            self.encode_older([Boon::NONE; 2], &mut text);
         } else {
             let mut older = self.clone();
-            if let Some(log) = site_log::rewind(&mut older) { log.encode(&mut text); }
-            older.encode_older(&mut text);
+            let mut rooms = [Boon::NONE; 2];
+            if let Some(log) = site_log::rewind(&mut older) {
+                log.encode(&mut text);
+                rooms = log.boons();
+            }
+            older.encode_older(rooms, &mut text);
         }
         text.push('\n');
         text.into_bytes()
     }
 
-    fn encode_older(&self, text: &mut String) {
+    // The guild also keeps the bonuses of the rooms in front of it.
+    fn encode_older(&self, rooms: [Boon; 2], text: &mut String) {
         let p = &self.hero;
         let b = self.last.unwrap_or(Bout { at:0, mob:0, odd:0, even:0, seed:0 });
         let prefix = if self.legacy { "PR1" } else if self.gear.is_some() { "PR7" }
@@ -228,7 +235,7 @@ impl Game {
             else if self.hunt.is_some() { "PR4" }
             else if self.shop.is_some() { "PR3" } else { "PR2" };
         self.raids.encode(text);
-        crate::guild_log::encode(self, text);
+        crate::guild_log::encode(self, rooms, text);
         self.casino.encode(text);
         self.pvp.encode(text);
         self.trades.encode(&self.deliveries.shields, text);
@@ -302,7 +309,7 @@ impl Game {
             tag = fields.next();
             choices
         } else { crate::settings::Settings::new() };
-        let sites = if tag == Some("PR35") {
+        let mut sites = if tag == Some("PR35") {
             let log = site_log::Log::decode(&mut fields, time)?;
             tag = fields.next();
             Some(log)
@@ -316,7 +323,9 @@ impl Game {
             let data = crate::guild_log::decode(&mut fields, time)?;
             tag = fields.next();
             data
-        } else { (crate::guild_log::Log::new(), [crate::guild_log::Boon::NONE; 7], [0; 2]) };
+        } else { (crate::guild_log::Log::new(), [Boon::NONE; LANES], [0; 2]) };
+        // A bonus for a room that is not there changes the bytes and is refused below.
+        if let Some(log) = &mut sites { log.arm([boons[profile::OPEN_ROOM], boons[profile::LAST_ROOM]]); }
         let casino = if tag == Some("PR32") {
             let log = crate::casino_log::Log::decode(&mut fields)?;
             tag = fields.next();
@@ -1184,10 +1193,10 @@ pub enum Action {
     Settings([u32; 6]),
     Post(u32),
     Boss(u32, crate::boss_log::Effect),
-    Arena(u32, crate::pvp_log::Effect),
-    Raid(u32, crate::raid_log::Effect),
     /// The item is what the pieces for a project are taken from, or zero.
     Guild(guildhall::Act, u32),
+    Arena(u32, crate::pvp_log::Effect),
+    Raid(u32, crate::raid_log::Effect),
     Exchange(u32),
     Bet(casino::Bet, Option<crate::casino_log::Seat>),
     Scout(u32, u32, u32),
@@ -1248,11 +1257,11 @@ pub enum Receipt {
     Site(bool),
     Posted,
     Boss(crate::boss_log::Note),
+    /// What a character gave its guild: turns, pieces or tokens.
+    Guild(guildhall::Act, u32),
     /// What a challenge meant for this character, nothing for other actions.
     Arena(Option<crate::pvp_log::Share>),
     Raided,
-    /// What a character gave its guild: turns, pieces or tokens.
-    Guild(guildhall::Act, u32),
     EventsStarted,
     Exchanged(u32),
     Bet(casino::Bet),

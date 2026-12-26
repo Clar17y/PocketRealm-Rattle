@@ -303,7 +303,7 @@ fn trip(c: &mut Counters, before: &Game, after: &Game, travel: bool) -> Outcome<
 fn gather(c: &mut Counters, after: &Game, resource: u32, actions: u32, spent: u32, tax: u32) -> Outcome<u64> {
     let r = roster::resource(resource).ok_or("INVALID_STATE")?;
     let price = after.events.here(r.zone)?.price(r.item);
-    if !(1..=MAX_GATHER).contains(&actions) || guildworks::raised(actions.saturating_mul(price), tax) != spent {
+    if !(1..=MAX_GATHER).contains(&actions) || guildworks::raised(actions * price, tax) != spent {
         return Err("INVALID_STATE");
     }
     add(c, GATHERS, actions)?;

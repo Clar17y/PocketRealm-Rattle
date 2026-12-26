@@ -156,3 +156,49 @@ fn the_log_forgets_its_oldest_lines() {
     let log = &h.guild(1).unwrap().log;
     assert_eq!((log.len(), log[0].facts[0], log[LINES - 1].facts[0]), (LINES, 100, 599));
 }
+
+fn found(h: &mut Hall, player: u32) {
+    let name = format!("Guild {player}");
+    let found = Act::Found { name, tag: format!("G{player}"), text: String::new() };
+    assert_eq!(act(h, player, MONDAY, found), 0);
+}
+
+#[test]
+fn a_list_ranks_every_guild_and_the_later_of_two_equal_ones_first() {
+    let mut h = Hall::new(64, 7);
+    let see = |h: &Hall, list| {
+        let (count, rows) = h.ranking(list).unwrap();
+        assert!(rows.iter().zip(1..).all(|(row, rank)| row.rank == rank && h.guild(row.guild.id) == Some(row.guild)));
+        (count, rows.iter().map(|row| (row.guild.id, row.score)).collect::<Vec<_>>())
+    };
+    for list in 0..LISTS { assert_eq!(see(&h, list), (0, vec![])); }
+    for player in 1..=4 { found(&mut h, player); }
+    assert_eq!(act(&mut h, 2, MONDAY, Act::Close { guild: 2 }), 0);
+    // Only the numbers that a list shows decide.
+    h.guilds[0].level = 3;
+    h.guilds[1].xp = 99;
+    h.guilds[2].renown = u64::MAX;
+    h.guilds[1].renown = u64::MAX - 1;
+    h.seats[1] = Seat { guild: 3, role: guilds::MEMBER, ..h.seats[2] };
+    assert_eq!(see(&h, 0), (3, vec![(1, 3), (4, 1), (3, 1)]));
+    assert_eq!(see(&h, 1), (3, vec![(4, u64::MAX), (3, u64::MAX - 1), (1, 0)]));
+    assert_eq!(see(&h, 2), (3, vec![(3, 2), (4, 1), (1, 1)]));
+    assert!(h.ranking(LISTS).is_none() && h.ranking(u32::MAX).is_none());
+}
+
+#[test]
+fn a_list_shows_twenty_five_of_up_to_sixty_four_guilds() {
+    let mut h = Hall::new(64, 7);
+    for player in 1..=64 {
+        found(&mut h, player);
+        for list in 0..LISTS {
+            let (count, rows) = h.ranking(list).unwrap();
+            let ids: Vec<u32> = rows.iter().map(|row| row.guild.id).collect();
+            assert!(count == player && ids == (1..=player).rev().take(25).collect::<Vec<_>>());
+        }
+    }
+    // The rules never lead here.
+    let more = h.guilds[0].clone();
+    h.guilds.push(more);
+    assert!(h.ranking(0).is_none());
+}

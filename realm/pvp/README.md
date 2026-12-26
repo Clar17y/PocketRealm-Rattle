@@ -18,7 +18,7 @@ The Arena opens to every member of a private party at character level 10. Your o
 - You can attack the same player again after six hours. If that player attacked you in the last seven days, your attack is a revenge and costs 250 turns. The button still asks for 500, as in the original.
 - You can challenge players within a quarter of your own rating, or 100 points if that is more. The ladder looks further when it finds fewer than ten opponents, so it can show somebody whom you cannot challenge yet.
 - A friendly fight costs its turns and nothing else. Your friend gets a letter with the result. It calls a draw a loss, as in the original.
-- Every win counts toward the Arena achievements, but a tier unlocks only when you win a fight that somebody else started. An attack that you win counts for no assignment either. The original has the same gap.
+- Every win counts toward the Arena achievements, but a tier unlocks only when you win a fight that somebody else started. An attack that you win counts for no assignment and no guild contract either. The original has the same gap.
 
 The game refuses an attack before it costs anything: during a fight in an encounter site, outside a town, below level 10, while you recover, without health, within the six hours, outside the rating range or with too few turns.
 

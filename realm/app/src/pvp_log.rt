@@ -1,7 +1,7 @@
 //! PR31 counts what the Arena did to one character. The fights themselves are
 //! in the group's shared record, so a solo game never has one.
 use crate::state::{BAD_SAVE, Game, Outcome, Receipt, as_u32, number};
-use crate::{attire, honors, quest_events, world};
+use crate::{attire, guild_log, honors, quest_events, world};
 use std::fmt::Write;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,9 +89,9 @@ pub fn apply(g: &mut Game, mark: u32, effect: Effect, now: u64) -> Outcome<Optio
     Ok(share)
 }
 
-/// The member who is attacked, perhaps while away. Only wear, the record and
-/// today's assignments change. No clock moves, nothing expires and no new
-/// assignments are dealt.
+/// The member who is attacked, perhaps while away. Only wear, the record,
+/// today's assignments and the guild's contract change. No clock moves,
+/// nothing expires and no new assignments are dealt.
 pub fn defend(g: &Game, mark: u32, share: Share, now: u64) -> Outcome<Game> {
     let (code, version) = revision::advance(g.version, g.version, 1);
     if code != 0 { return Err("REVISION_LIMIT"); }
@@ -107,6 +107,7 @@ pub fn defend(g: &Game, mark: u32, share: Share, now: u64) -> Outcome<Game> {
         quests::refresh(b, now, access)?;
         for e in events { quests::progress(b, now, e.signal, e.amount, e.prefix)?; }
     }
+    guild_log::settle(g, &mut next, &receipt, now)?;
     honors::settle(g, &mut next, &receipt, now)?;
     // Whoever saves the result refuses it if it is still too long.
     if next.encode().len() > localsave::MAX_PAYLOAD_LEN { world::clear(&mut next, now); }
