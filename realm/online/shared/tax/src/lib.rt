@@ -168,11 +168,6 @@ pub fn assess(rate: Rate, turns: u32) -> Tax {
     Tax { pre_tax_amount: turns, tax_amount, post_tax_amount: turns.saturating_sub(tax_amount), rate }
 }
 
-/// Read the rate and assess. Nothing is written, so the caller still has to settle this tax.
-pub fn apply(tx: &mut Tx<'_>, player: &str, turns: u32) -> Work<Tax> {
-    Ok(assess(rate(tx, player)?, turns))
-}
-
 /// guildTaxService.ts:61. Inflate and debit. The caller has to settle the tax. Zero cost only reads the bank.
 pub fn spend(tx: &mut Tx<'_>, player: &str, base: u32) -> Work<Result<Spend, api::Refusal>> {
     if base == 0 {

@@ -74,12 +74,7 @@ fn track(tx: &mut Tx<'_>, player: &str, killed: &[Option<String>]) -> Work<Vec<J
 }
 
 fn save(tx: &mut Tx<'_>, site: &EncounterSite, mobs: &[Occupant], current: i32, modes: Option<Vec<Json>>) -> Work<()> {
-    let rows = mobs.iter().map(|m| {
-        let status = match m.status { Status::Alive => "alive", Status::Defeated => "defeated", Status::Decayed => "decayed" };
-        object! { "slot": f64::from(m.slot), "mobTemplateId": m.template_id.clone(), "role": m.role.clone(),
-            "prefix": m.prefix.clone(), "status": status, "room": f64::from(m.room) }
-    }).collect::<Vec<_>>();
-    let state = onlineparts::encode(&object! { "mobs": rows });
+    let state = onlineparts::encode(&onlineground::serialize(mobs));
     let history = modes.map(|v| onlineparts::encode(&Json::List(v)));
     tx.ask("UPDATE encounter_sites SET mobs=$2::text::jsonb,current_room=$3::integer,
         room_strategy=COALESCE($4::text::jsonb,room_strategy) WHERE id=$1::text", &[&site.id, &state, &current, &history])?;

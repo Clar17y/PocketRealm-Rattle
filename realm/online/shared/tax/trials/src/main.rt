@@ -70,12 +70,10 @@ impl Act for TaxSuite {
         assert!(onlinetax::info(&paid.tax)? == object! { "rate": 10u32, "amount": 5u32, "guildId": GUILD });
         assert_eq!(paid_in(tx, BOB)?, [Some(0); 3]);
 
-        // 6. assess and apply calculate the same tax and write nothing
-        let rate = onlinetax::rate(tx, BOB)?;
-        let assessed = onlinetax::assess(rate, 100);
+        // 6. assess calculates and writes nothing
+        let assessed = onlinetax::assess(onlinetax::rate(tx, BOB)?, 100);
         assert_eq!((assessed.pre_tax_amount, assessed.tax_amount, assessed.post_tax_amount), (100, 10, 90));
-        assert_eq!(onlinetax::apply(tx, BOB, 100)?, assessed);
-        assert_eq!(onlinetax::apply(tx, DAVE, 100)?.tax_amount, 0);
+        assert_eq!(onlinetax::assess(onlinetax::rate(tx, DAVE)?, 100).tax_amount, 0);
         assert_eq!(paid_in(tx, BOB)?, [Some(0); 3]);
 
         // 7. modifiers: inactive member gets zeroes; active member gets scaled upgrade + project + spec

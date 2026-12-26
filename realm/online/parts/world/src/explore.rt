@@ -55,29 +55,17 @@ pub(super) fn bias(family: &str, tracking: Option<&str>) -> f64 {
     match tracking { None => 1.0, Some(id) if id == family => 4.0, Some(_) => 0.35 }
 }
 
-fn apply_spawns(families: &mut [Family], here: &[Event], global: &[Event]) -> f64 {
+fn apply_spawns(families: &mut [Family], here: &[Event], global: &[Event]) -> Work<f64> {
+    let rates = onlineevents::spawn_rate_modifiers(here, global)?;
     let mut original = 0.0;
     let mut adjusted = 0.0;
     for family in families {
-        let mut targeted = 1.0;
-        let mut general = 1.0;
-        for e in here.iter().chain(global) {
-            let factor = match e.row.effect_type.as_str() {
-                "spawn_rate_up" => 1.0 + e.row.effect_value,
-                "spawn_rate_down" => (1.0 - e.row.effect_value).max(0.1),
-                _ => continue,
-            };
-            match e.row.target_family.as_deref() {
-                None | Some("") => general *= factor,
-                Some(id) if id == family.id => targeted *= factor,
-                _ => {}
-            }
-        }
-        family.adjusted = family.weight * targeted * general;
+        let targeted = rates.by_family.get(&family.id).copied().unwrap_or(1.0);
+        family.adjusted = family.weight * targeted * rates.global;
         original += family.weight;
         adjusted += family.adjusted;
     }
-    if original > 0.0 { adjusted / original } else { 1.0 }
+    Ok(if original > 0.0 { adjusted / original } else { 1.0 })
 }
 
 fn prospect(nodes: &mut [(ResourceNode, f64)], id: &str, level: i32, required: i32) {
@@ -186,11 +174,11 @@ impl Discoveries {
 }
 
 impl World {
-    pub(super) fn explore(&self, tx: &mut Tx<'_>, req: &Request) -> Work<Done> {
-        self.available(tx, |tx| self.start(tx, req))
+    pub(super) fn explore(&self, tx: &mut Tx<'_>, req: &Request, dues: &mut Dues) -> Work<Done> {
+        self.available(tx, |tx| self.start(tx, req, dues))
     }
 
-    fn start(&self, tx: &mut Tx<'_>, req: &Request) -> Work<Done> {
+    fn start(&self, tx: &mut Tx<'_>, req: &Request, dues: &mut Dues) -> Work<Done> {
         let player = &self.player;
         let hp = onlinepools::hp(tx, player)?.ok_or(Fault::BadRow)?;
         if hp.recovering { return Ok(self.error(400, "IS_RECOVERING", "Cannot perform action while recovering")); }
@@ -219,6 +207,8 @@ impl World {
             nodes.push((node, weight));
         }
         let prepared = onlinefighters::prepare(tx, player, None, hp.max)?;
+        // Preparation can create skill allocations. The original keeps them even when a later check refuses.
+        let reject = |mut answer: Done| { answer.save_refusal = true; answer };
         let buffs = onlinegrowth::combat_buffs(tx, player)?;
         let progress = onlineground::exploration(tx, player, &req.zone)?;
         let tiers = site::tiers(&zone)?;
@@ -227,7 +217,7 @@ impl World {
         let tier = req.tier.unwrap_or(f64::from(max));
         if req.tier.is_some() && !unlocked.iter().any(|&n| f64::from(n) == tier) {
             let label = onlineparts::encode(&Json::Number(tier));
-            return Ok(self.error(400, "INVALID_TIER", &format!("Tier {label} is not unlocked. Max unlocked: {max}")));
+            return Ok(reject(self.error(400, "INVALID_TIER", &format!("Tier {label} is not unlocked. Max unlocked: {max}"))));
         }
         let mut area = Area { zone, progress, tiers, max, tier: tier as u32, tracking: None, paused: None,
             families, nodes, exits: Vec::new(), here: Vec::new(), global: Vec::new() };
@@ -236,14 +226,14 @@ impl World {
                 JOIN mob_templates m ON m.id=b.mob_template_id WHERE b.player_id=$1::text AND b.kills>0 AND m.zone_id=$2::text
                 AND f.mob_family_id=$3::text LIMIT 1", &[player, &req.zone, &id])?;
             if kills.is_empty() {
-                return Ok(self.error(400, "INVALID_TRACKING_FAMILY", "That mob family is not unlocked for tracking in this zone."));
+                return Ok(reject(self.error(400, "INVALID_TRACKING_FAMILY", "That mob family is not unlocked for tracking in this zone.")));
             }
             area.track(id);
         }
         let target = req.prospect.as_deref().filter(|_| !guided);
         if let Some(id) = target {
             let Some((node, _)) = area.nodes.iter().find(|p| p.0.id == id) else {
-                return Ok(self.error(400, "INVALID_PROSPECTING_RESOURCE", "That resource cannot be prospected in this zone."));
+                return Ok(reject(self.error(400, "INVALID_PROSPECTING_RESOURCE", "That resource cannot be prospected in this zone.")));
             };
             let level = onlinegrowth::skill_level(tx, player, zones::gathering_skill(&node.skill_required))?;
             let required = node.level_required;
@@ -255,20 +245,21 @@ impl World {
         for r in &exits {
             area.exits.push(Exit { id: string(r, 0)?, name: string(r, 1)?, threshold: rowbase::real(r, 2)?.unwrap_or_default() });
         }
-        let mut done = scheduler::catch_up(tx)?;
+        let mut done = Done::default();
+        scheduler::catch_up(tx, &mut done)?;
         area.here = onlineevents::active(tx, Some(&req.zone))?;
         area.global = onlineevents::active(tx, None)?;
         let gross = if guided { 100 } else { req.turns as u32 };
         let spend = match self.spend(tx, gross)? {
             Ok(value) => value,
             Err(mut refusal) => {
-                if !done.live.is_empty() { refusal.live = done.live; refusal.save_refusal = true; }
-                return Ok(refusal);
+                refusal.live = done.live;
+                return Ok(reject(refusal));
             }
         };
-        let tax = onlinetax::apply(tx, player, gross)?;
+        let tax = onlinetax::assess(onlinetax::rate(tx, player)?, gross);
         let turns = if guided { gross } else { tax.post_tax_amount };
-        let mut spawn = apply_spawns(&mut area.families, &area.here, &area.global);
+        let mut spawn = apply_spawns(&mut area.families, &area.here, &area.global)?;
         if area.tracking.is_some() { spawn *= 0.75; }
         let premium = onlinegrowth::premium(tx, player)?;
         let exit = if area.exits.is_empty() { 0.0 } else { area.zone.zone_exit_chance.unwrap_or_default() };
@@ -335,14 +326,13 @@ impl World {
         let caches = cache::open(tx, player, &req.zone, battle.luck(), premium, &found.caches, &mut found.events,
             &mut battle.granted, &mut battle.sessions)?;
         let aborted = battle.stopped.is_some();
-        let log = onlineprogress::log(tx, player, "exploration", gross, &object! {
+        let log = action::log(tx, player, "exploration", gross, &object! {
             "zoneId": req.zone.as_str(), "zoneName": area.zone.name.as_str(), "aborted": aborted, "abortedAtTurn": battle.stopped,
             "refundedTurns": refund, "events": found.events.clone(), "resourceDiscoveries": nodes.clone(), "encounterSites": sites.clone(),
             "hiddenCaches": caches.clone(), "zoneExitDiscovered": found.found_exit, "finalHp": battle.hp })?;
         for (index, id) in logs {
             if let Some(Json::Object(fields)) = found.events.get_mut(index) {
                 if let Some((_, details)) = fields.iter_mut().find(|p| p.0 == "details") {
-                    if let Json::Object(entries) = details { entries.retain(|(key, _)| key != "log"); }
                     put(details, "combatLogId", Json::from(id));
                 }
             }
@@ -375,10 +365,9 @@ impl World {
         if let Some(paused) = area.paused { put(&mut body, "explorationProgressPaused", paused); }
         if !battle.sessions.is_empty() { put(&mut body, "pendingLootSessionIds", Json::from(battle.sessions)); }
         if !quests.is_empty() { put(&mut body, "questProgress", Json::List(quests)); }
-        let mut dues = onlinesettle::Dues { tax: Some(tax), ..Default::default() };
+        dues.tax = Some(tax);
         for _ in 0..battle.kills { dues.kill(); }
         dues.contracts.push(("exploration_turns", used));
-        onlinesettle::settle(tx, player, &dues, &mut done.live)?;
         Ok(Done { live: done.live, ..json(200, &body) })
     }
 
@@ -402,6 +391,21 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recorded_first_turns_after_a_recent_scheduler_tick() {
+        for (seed, turns, prospect, expected) in [
+            (0xffe29b51, 100, false, vec![(94, 1)]),
+            (0x5f832d9a, 300, true, vec![]),
+            (0xaec3a85f, 500, false, vec![(103, 2), (210, 1), (434, 1)]),
+        ] {
+            let mut rng = Draw { x: seed, count: 0 };
+            let masks = tape(&mut rng, turns, false, 1.0, prospect, false, 0.0001, 0.0).unwrap();
+            let hits: Vec<_> = (1..=turns).zip(masks).filter(|pair| pair.1 != 0).collect();
+            assert_eq!(hits, expected);
+            assert_eq!(rng.count, u64::from(turns) * 6);
+        }
+    }
 
     #[test]
     fn guided_and_optional_draws() {
