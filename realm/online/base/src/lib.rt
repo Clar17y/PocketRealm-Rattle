@@ -33,7 +33,7 @@ pub struct Limits {
 }
 
 impl Default for Limits {
-    fn default() -> Self { Self { statement: 5_000, lock: 3_000, idle: 5_000, kept: 64 } }
+    fn default() -> Self { Self { statement: 5_000, lock: 3_000, idle: 5_000, kept: 512 } }
 }
 
 /// Where new connections come from.

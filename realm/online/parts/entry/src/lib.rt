@@ -167,6 +167,7 @@ impl Act for Request {
     fn mode(&self) -> Mode {
         match self.path {
             "/api/v1/auth/characters" | "/api/v1/auth/season-archives" | "/api/v1/premium/status" => Mode::One,
+            "/api/v1/game/bootstrap" => Mode::View,
             _ => Mode::Write,
         }
     }
