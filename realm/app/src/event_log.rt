@@ -403,7 +403,20 @@ pub mod tests {
         panic!("saw {seen:?}");
     }
 
-    // Goals and quests read the report of every action. Whatever an event does, they refuse none and change none.
+    /// Every gathering skill at level five.
+    pub fn trained(g: &mut Game, at: u64) {
+        for skill in &mut g.field.skills {
+            *skill = field::Skill { xp:progression::threshold(5), window:0, reset_at:at, points:4 };
+        }
+    }
+
+    /// The spot of Forest Edge that holds the most of these resources.
+    pub fn fullest(g: &Game, at: u64, wanted: impl Fn(u32) -> bool) -> u32 {
+        let left = |s: &&crate::journey::Spot| field::available_one(s.node, s.at, at).unwrap();
+        g.journey.as_ref().unwrap().nodes.iter().filter(|s| wanted(s.kind)).max_by_key(left).unwrap().id
+    }
+
+    // Goals and quests read the report of every action. Whatever a single event does, they refuse none and change none.
     #[test]
     fn goals_and_quests_change_no_action_under_any_event() {
         // Everything except the goals, the quests and the number of changes.
@@ -417,9 +430,7 @@ pub mod tests {
             g.encode()
         };
         let (mut far, at) = hunter("Hazel", NOW);
-        for skill in &mut far.field.skills {
-            *skill = field::Skill { xp:progression::threshold(5), window:0, reset_at:at, points:4 };
-        }
+        trained(&mut far, at);
         let w = far.world.as_mut().unwrap();
         w.spots.push(world::Spot { id:3, resource:3, at, node:field::Node { remaining:100, decayed:0 } });
         w.next_id = 4;
@@ -431,8 +442,7 @@ pub mod tests {
             if next.hero.recovery == 0 && !next.world.as_ref().unwrap().sites.is_empty() { Some(next) } else { None }
         }).unwrap();
         let near = act(&far, Action::Travel(1), at);
-        let left = |s: &&crate::journey::Spot| field::available_one(s.node, s.at, at).unwrap();
-        let spot = near.journey.as_ref().unwrap().nodes.iter().max_by_key(left).unwrap().id;
+        let spot = fullest(&near, at, |_| true);
         let site = far.world.as_ref().unwrap().sites[0].id;
         let mut played = 0;
         for (g, zone, own) in [
