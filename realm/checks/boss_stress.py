@@ -181,7 +181,8 @@ def dying(proc, delay):
     killer.start()
     yield
     killer.join()
-    proc.wait(timeout=5)
+    # A killed game ends only after the disk has answered it, and a busy disk takes seconds.
+    proc.wait(timeout=party.SLOW)
 
 
 class Aim:
