@@ -1,6 +1,6 @@
 import { setTimeout as wait } from 'node:timers/promises'
 import { Clients } from './session.mjs'
-import { delta, load } from './storage.mjs'
+import { applyRows, delta, load } from './storage.mjs'
 import { Comparator, differences, pointer } from './compare.mjs'
 import { applyCache, boundary, observe, takeMessages } from './observe.mjs'
 
@@ -11,7 +11,11 @@ export async function replay(suite, store, users, base, clients = new Clients(ba
 export async function replaySteps({ suite, steps, opening }, store, users, clients, redis) {
   if (!steps.length || steps.some(s => !s.requests.length || s.requests.length !== s.responses.length))
     throw Error('incomplete suite ' + suite)
-  const compare = new Comparator(await store.snapshot(), store.tables)
+  const initial = await store.snapshot()
+  const compare = new Comparator(initial, store.tables)
+  // Each bank probe starts from an independent source case. A successful
+  // competing write can leave a row absent from the recorded setup delta.
+  const independent = ['versions', 'versions-missing'].includes(suite) ? structuredClone(initial) : null
   const mismatches = []
   let current, lastBatch, after
   function report(diff, lateRow) {
@@ -47,12 +51,17 @@ export async function replaySteps({ suite, steps, opening }, store, users, clien
       late(gap.rows, gap.messages)
       let before = gap.after
       if (step.cacheSetup) await applyCache(redis, compare.materialize(step.cacheSetup))
-      if (step.setup) {
-        const setup = await store.apply(compare.materialize(step.setup), { capture: true })
+      let changes = compare.materialize(step.setup)
+      if (independent) {
+        applyRows(independent, store.tables, changes)
+        changes = delta(before, independent)
+      }
+      if (changes?.length) {
+        const setup = await store.apply(changes, { capture: true })
         late(delta(before, setup.before), {})
         before = setup.after
       }
-      if (step.setup || step.cacheSetup) {
+      if (changes?.length || step.cacheSetup) {
         const ready = await store.snapshot()
         late(delta(before, ready), takeMessages(clients))
         before = ready
@@ -64,6 +73,7 @@ export async function replaySteps({ suite, steps, opening }, store, users, clien
       after = observed.after
       const { result } = observed
       for (const diff of await compare.compare(step, result)) report(diff)
+      if (independent) applyRows(independent, store.tables, compare.materialize(step.rows))
     }
     const final = await boundary(store, clients, after)
     late(final.rows, final.messages)

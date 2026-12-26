@@ -240,10 +240,13 @@ export default async function ({ db, users, call, missing }) {
       shopItemId: forgeProtectShop.id,
     },
   });
-  await call('forge-upgrade-rare-protected', 'a', 'POST /crafting/forge/upgrade', {
+  // The first draw is 0.4936, above the rare sword's 0.15 upgrade chance.
+  const protectedUpgrade = await call('forge-upgrade-rare-protected', 'a', 'POST /crafting/forge/upgrade', {
     itemId: swordRare1.id,
     sacrificialItemId: swordRare2.id,
-  });
+  }, { headers: { 'x-request-id': '49b2bb4e-0000-4000-8000-07f2efc60c01' } });
+  if (!protectedUpgrade?.forge?.protected || protectedUpgrade.forge.success || protectedUpgrade.forge.destroyed)
+    throw Error('Expected forge protection to save the rare sword on failure');
 
   // ── Forge Reroll (POST /crafting/forge/reroll) ────────────────────────────
   const swordCommon3 = await giveItem(a.id, swordTpl.id, { rarity: 'common', currentDurability: 100, maxDurability: 100 });

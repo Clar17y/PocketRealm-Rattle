@@ -144,9 +144,14 @@ export default async function ({ db, users, call, race, now, missing }) {
   // A winning attacker can receive 500 after the original has committed the match.
   await call('challenge-revenge-b-vs-a', 'b', 'POST /pvp/challenge', { targetId: a.id })
 
-  // Admin d challenges b twice: 0 rating delta and bypasses cooldown
-  await call('challenge-admin-d-vs-b-1', 'd', 'POST /pvp/challenge', { targetId: b.id })
-  await call('challenge-admin-d-vs-b-2', 'd', 'POST /pvp/challenge', { targetId: b.id })
+  // Use the second fight's defending-win seed for both so the post-win error
+  // above cannot hide the admin's rating and cooldown exemptions.
+  for (const i of [1, 2]) {
+    const result = await call('challenge-admin-d-vs-b-' + i, 'd', 'POST /pvp/challenge', { targetId: b.id },
+      i === 1 ? { headers: { 'x-request-id': '49b2bb4e-0000-4000-8000-35a0a4b7c0f3' } } : {})
+    if (!result?.matchId || result.attackerRatingChange !== 0 || result.defenderRatingChange !== 0)
+      throw Error('Expected two unrated admin challenges without a cooldown')
+  }
 
   // 8. Concurrent challenges from a and b on overlapping target c
   await db.player.updateMany({ where: { id: { in: [a.id, b.id] } }, data: { currentHp: 1, isRecovering: false } })

@@ -17,11 +17,45 @@ const hooks = registerHooks({
 })
 const { boundaryChecks, headerChecks, refusedConnection } = await import('./test.mjs')
 const { recordCases } = await import('./record.mjs')
+const { replaySteps } = await import('./replay.mjs')
+const { applyRows } = await import('./storage.mjs')
 hooks.deregister()
 
 test('late rows and events before setup and at suite end', boundaryChecks)
 test('a refused connection is a difference, and the next step is still compared', refusedConnection)
 test('missing CORS header', headerChecks)
+test('bank probes report an unexpected guild before restoring the next fixture', async () => {
+  let state = {}
+  const tables = [{ name: 'guilds', keys: ['id'] }]
+  const guild = id => ({ table: 'guilds', before: null, after: { id, name: 'Shared' } })
+  const store = {
+    tables, snapshot: async () => state,
+    async apply(rows) {
+      const before = state
+      state = structuredClone(before)
+      applyRows(state, tables, rows)
+      assert.deepEqual(Object.values(state.guilds), [guild(2).after])
+      return { before, after: state }
+    },
+  }
+  const clients = {
+    messages: {}, close() {},
+    async play(req) {
+      if (req.url === '/create') {
+        state = { guilds: { '[1]': guild(1).after } }
+        return { status: 201 }
+      }
+      return { status: 409 }
+    },
+  }
+  const steps = ['create', 'contribute'].map(name => ({
+    name, requests: [{ url: '/' + name }], responses: [{ status: 409 }], messages: {}, rows: [],
+  }))
+  steps[1].setup = [guild(2)]
+  const errors = await replaySteps({ suite: 'versions', steps, opening: {} }, store, {}, clients)
+  assert.deepEqual(errors.map(d => d.path), ['/create/responses/0/status', '/create/rows/0'])
+})
+
 test('a server write between two fixture writes cannot become setup', async () => {
   let state = {}, updates = 0
   const clients = { messages: {}, close() {}, async play() { return { status: 200 } } }

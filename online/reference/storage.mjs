@@ -154,6 +154,16 @@ export async function database(url, external = false) {
   return { db, snapshot, apply, reset, tables, fixture }
 }
 
+export function applyRows(state, tables, rows = []) {
+  for (const { table, before, after } of rows) {
+    const { keys } = tables.find(t => t.name === table)
+    const key = JSON.stringify(keys.map(k => (after ?? before)[k]))
+    state[table] ??= {}
+    if (after) state[table][key] = after
+    else delete state[table][key]
+  }
+}
+
 export function delta(old, current) {
   const changes = []
   for (const table of [...new Set([...Object.keys(old), ...Object.keys(current)])].sort()) {

@@ -20,6 +20,9 @@ export default async function ({ db, users, call, now }) {
   const guild = () => db.guild.findUniqueOrThrow({ where: { id: guildId } })
   const contract = contractKey => db.guildContract.findFirstOrThrow({ where: { guildId, contractKey } })
   const copper = await db.resourceNode.findFirstOrThrow({ where: { zoneId, resourceType: 'Copper Ore' } })
+  // The miner already earned Dedicated. Its chat announcement would race the
+  // guild's asynchronous completion notifications on the second action.
+  await db.playerAchievement.create({ data: { playerId: b.id, achievementId: 'skill_any_10' } })
   const before = await guild()
   for (const [i, who] of ['a', 'b', 'a'].entries()) {
     const node = await db.playerResourceNode.create({ data: {

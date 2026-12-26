@@ -1,7 +1,7 @@
 // Reuse the exact inputs and preconditions of the main suites. The only
 // additional clients are four PostgreSQL writers changing regeneration progress.
 // These plans are used only during recording. Replay needs no original handlers.
-import { delta, load } from '../storage.mjs'
+import { applyRows, delta, load } from '../storage.mjs'
 
 const sources = {
   admin: ['admin-turns-grant'],
@@ -20,16 +20,6 @@ const sources = {
   travel: ['wild-travel', 'explore'],
 }
 
-function change(state, tables, rows = []) {
-  for (const { table, before, after } of rows) {
-    const { keys } = tables.find(t => t.name === table)
-    const key = JSON.stringify(keys.map(k => (after ?? before)[k]))
-    state[table] ??= {}
-    if (after) state[table][key] = after
-    else delete state[table][key]
-  }
-}
-
 export default context => withTurnBank(context, 'competing')
 
 export async function withTurnBank({ store, users, call }, mode) {
@@ -39,7 +29,7 @@ export async function withTurnBank({ store, users, call }, mode) {
     const state = structuredClone(base)
     const pending = new Set(cases)
     for (const step of steps) {
-      change(state, store.tables, step.setup)
+      applyRows(state, store.tables, step.setup)
       if (pending.delete(step.name)) {
         const { method, url, who, body } = step.requests[0]
         const actor = users[who].id
@@ -50,11 +40,18 @@ export async function withTurnBank({ store, users, call }, mode) {
         const target = { ...state, turn_banks: { ...state.turn_banks, [key]: bank } }
         const route = method + ' ' + url.slice('/api/v1'.length)
         const label = suite + '-' + step.name
-        await store.apply(delta(await store.snapshot(), target))
-        if (mode === 'missing') await store.db.turnBank.delete({ where: { playerId: actor } })
-        await call(label, who, route, body, { contend: mode === 'competing' })
+        // A write can get through between competing commits. Keep those replies
+        // and restore the same preconditions before asking for the conflict again.
+        for (let attempt = 1; ; attempt++) {
+          await store.apply(delta(await store.snapshot(), target))
+          if (mode === 'missing') await store.db.turnBank.delete({ where: { playerId: actor } })
+          const name = attempt === 1 ? label : label + '-retry-' + attempt
+          const result = await call(name, who, route, body, { contend: mode === 'competing' })
+          if (mode === 'missing' || result?.error?.code === 'TURN_STATE_CHANGED') break
+          if (result?.error || attempt === 12) throw Error('Missing turn conflict for ' + name)
+        }
       }
-      change(state, store.tables, step.rows)
+      applyRows(state, store.tables, step.rows)
       if (!pending.size) break
     }
     if (pending.size) throw Error('Missing source steps in ' + suite + ': ' + [...pending])
