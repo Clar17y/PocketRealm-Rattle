@@ -11,16 +11,19 @@ to verify route coverage and each guard against the recordings.
 ## Competing writes
 
 The [simultaneous requests](COVERAGE.md#simultaneous-requests) include two
-successful guild upgrades against the same treasury. A separate race against
-an admin grant returned `UPGRADE_ALREADY_ACTIVE`. See [concurrency findings](FINDINGS.md#concurrency)
+successful guild upgrades against the same treasury. In a separate race, Crafting
+Fortune returned `INSUFFICIENT_TREASURY` and the admin grant succeeded.
+The duplicate activation in `membership` returned `UPGRADE_ALREADY_ACTIVE`.
+See [concurrency findings](FINDINGS.md#concurrency)
 for the resulting balances and the cost of resolving a room twice.
 
 The [turn-bank probes](README.md#concurrent-state-changes) reached 409
-`TURN_STATE_CHANGED` for all 26 operations in `versions`. Only exploration needed
-retries. It succeeded four times before the conflict. The same 26 operations
+`TURN_STATE_CHANGED` for all 26 operations in `versions`. Five operations succeeded once
+before the conflict. These were melee combat, batch salvage, expedition recovery,
+a project contribution and an item repair. The same 26 operations
 returned 404 `NOT_FOUND` in `versions-missing`. The conflict also appears in
 `spar/contended-spar` and `rooms/concurrent-round-3`. Check the
-[replay controls](verification/README.md) for other outcomes.
+[full replay](verification/README.md) for other outcomes.
 
 ## Source checklist
 

@@ -22,7 +22,8 @@ succeeds and one returns `INSUFFICIENT_GOLD`.
 A registered account and its player have different IDs. The original spar validator
 looks for a player ID in columns holding account IDs. The distinct-ID case returns 404
 even with an accepted friendship. `spar/fight` uses aligned synthetic IDs to exercise
-the successful path. The same fixture covers a block, recovery and insufficient turns.
+the successful path. The blocked case deliberately retains the friendship after
+adding a block. Ordinary blocking deletes it and a later spar cannot find it.
 
 ## Writes despite failure
 
@@ -47,8 +48,10 @@ the successful path. The same fixture covers a block, recovery and insufficient 
 Source paths below are relative to `apps/api/src/` at the pinned revision.
 
 * **Guild tax.** At 10%, crafting one plank costs 6 turns and reports no tax.
-  Crafting three costs 17 and credits 1 turn. In `tax/mine-copper` a request for
-  70 spends 67 and credits 6. The service rounds down from the actual debit.
+  The first plank leaves the character at 40,002 XP and the skill at 40,008 XP,
+  both still at level 20. Crafting three costs 17 and credits 1 turn.
+  In `tax/mine-copper` a request for 70 spends 67 and credits 6. The service
+  rounds down from the actual debit.
   After moving the member's last activity back a week, the 137-turn exploration
   raises both contribution counters from 12 to 25. The weekly total carries over.
   The mouse fight costs 50 turns and adds guild XP without a treasury credit.
@@ -65,15 +68,22 @@ Source paths below are relative to `apps/api/src/` at the pinned revision.
   each. Completion awards 50 guild XP, 125 treasury turns and 7 renown. The third
   action leaves the completed counter at 2 and adds no second reward or log entry.
   Boss signup alone gives credit for a round, before anyone fights.
+  Both members can unlock Contract Worker at the same time. Their personal
+  and zone [notifications can arrive in either order](verification/README.md#concurrent-notifications).
   See `services/guildContractService.ts:145-189` and `routes/boss.ts:243`.
 
 ## Combat and expedition outcomes
 
+* In `combat`, melee, ranged and magic each beat the Field Mouse. The defeat
+  leaves a creature at 70 of 72 HP in `persisted_mobs`.
+* In `boss`, a real final round sets HP to zero, clears the next round and
+  completes the event. The active list is empty. The defeated boss still
+  has a detail view and refuses signup with 410 `ENCOUNTER_ENDED`.
 * In `bossfall`, both participants receive XP, an Alpha Wolf Fang trophy drop and
   the first boss achievement, even though one dealt zero damage. A bystander sees
   the defeat with `myRewards: null` and no reward map. The kill closes the world
   event and announces it globally and locally. When both fighters fall in the
-  second encounter, the event stays active and the wolf waits at 299 HP.
+  second encounter, the event stays active and the wolf waits at 286 HP.
   See `services/bossEncounter/resolution.ts:439-472,474-531`,
   `services/bossLootService.ts:107-147` and `routes/boss.ts:179-194`.
 * In `conquest`, the fixture reduces the enemies' HP to exercise every room.
@@ -114,9 +124,17 @@ In `guild/guild-upgrade-treasury-race` two players reserve distinct 5,000-turn u
 against the same 5,000-turn treasury. Both returned 200. The resulting guild row held
 **−5,000 turns**. Treat this as an accounting defect when assessing intentional changes.
 
+In `guild/guild-admin-treasury-vs-upgrade-race`, the treasury starts at 3,000.
+The 8,000-turn Crafting Fortune upgrade reached `INSUFFICIENT_TREASURY` before
+the grant became visible. The successful grant left 8,000 turns. A successful
+upgrade after the grant would leave zero.
+
+In `contention`, three simultaneous exchanges spent 10, 11 and 12 turns.
+The balance fell from 10,000 to 9,967.
+
 In `recovery/resolve-twice` one player sends **Auto-Resolve** for the same one-room site twice.
-The recording shows 200 and 500 with one 50-turn debit. In the
-[second control](verification/README.md#second-control), both requests succeeded for a total of 100 turns.
+The recording shows 500 and 200 with one 50-turn debit. In the [full replay](verification/README.md#simultaneous-requests),
+both requests succeeded and spent 100 turns together.
 The [transaction](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/encounterSiteCombatService.ts#L217)
 reads the site again, but neither locks it nor checks how many rows its delete removed.
 Check the turn bank and the rewards together when comparing a different schedule.

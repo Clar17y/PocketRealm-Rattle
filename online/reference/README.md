@@ -4,9 +4,10 @@ The lab runs the compiled [PocketRealm API at 49b2bb4e](https://github.com/Clar1
 It records HTTP replies, Socket.IO messages and changes across 87 PostgreSQL tables.
 Replay sends the saved requests to a test server and reports differences.
 
-The 55 suites contain 2,664 steps. See the [route matrix](COVERAGE.md) for outcomes
-and the [contract](CONTRACT.md) for scenario checks. The [replay controls](verification/README.md)
-show where even the original differs from its recordings. The [speed tests](measurements/README.md)
+Across 55 suites, 2,639 of 2,668 steps matched the original exactly.
+The [full replay report](verification/README.md) explains the 29 differences
+at step level. See the [route matrix](COVERAGE.md) for outcomes and the
+[contract](CONTRACT.md) for scenario checks. The [speed tests](measurements/README.md)
 use a separate workload and random stream.
 
 ## Run from the Rattle repository root
@@ -15,9 +16,13 @@ Use Python 3.12+, Git, and local Linux containers in Docker. The lab expects loc
 `node:24-alpine`, `postgres:16-alpine`, `redis:7-alpine` and `swift:6.2-noble`. The last image
 provides Clang to compile the clock shim without installing a compiler. Leave `DOCKER_HOST`
 unset. Supply a local Git repository containing the original commit, in any checkout state.
-The default is `game`.
+The default is `game`. Pull any missing images before building.
 
 ```sh
+docker pull node:24-alpine
+docker pull postgres:16-alpine
+docker pull redis:7-alpine
+docker pull swift:6.2-noble
 python -B -m online.reference.lab --game /path/to/PocketRealm build
 python -B -m online.reference.lab --game /path/to/PocketRealm replay journey
 python -B -m online.reference.lab --game /path/to/PocketRealm test
@@ -38,6 +43,13 @@ The [schema loader](../postgres/README.md) reads the original migrations and che
 The original seed supplies game data and Arena bots.
 
 ### Test the lab
+
+Run the offline checks from the repository root with Node 24 and Python 3.12+.
+
+```sh
+node --test online/reference/test_offline.mjs
+python -B -m unittest online.reference.test_lab online.test_sandbox online.postgres.test_schema
+```
 
 The `journey` suite registers a player, signs in and uses the issued token and socket.
 The player visits town, returns, explores and fights a Field Mouse. Refusals cover
@@ -66,15 +78,22 @@ python -B -m online.reference.lab --game /path/to/PocketRealm replay journey --s
 python -B -m online.reference.lab --game /path/to/PocketRealm --output candidate bench 10 --server ./server
 ```
 
-Supply a Linux x86-64 executable and a local runtime image (`--server-image`, default
+Supply a dynamically linked Linux x86-64 executable and a local runtime image (`--server-image`, default
 `swift:6.2-noble`). The launcher copies the program and clock shim into a separate
 container. It runs as UID and GID 65534 on the private loopback network. It receives
 `DATABASE_URL`, `REDIS_URL`, `PORT=4000`, `TZ=UTC`, the test `JWT_SECRET` and the
 clock preload. Repeat `--server-env NAME=VALUE` or `--server-arg=VALUE` as needed.
+For the fixed clock to work, the program must read wall time through
+`gettimeofday` or `clock_gettime(CLOCK_REALTIME)` in the dynamic runtime.
+Static binaries bypass the preload. It leaves `time()` and `CLOCK_REALTIME_COARSE` alone.
 The program must answer `GET /health/live` on port 4000 within 30 seconds.
 One process serves the selected suites or trials. The lab resets the database and
 Redis before each, so keep any in-process state in mind. The program must implement
 the random stream below. Use a separate output directory for candidate timings.
+
+Run `degraded` and `draining` separately from the ordinary suites. A single healthy
+process cannot match all three conditions. Use `--server-env` with the program's own
+settings to simulate a database outage or shutdown while keeping the live probe available.
 
 ### Use an external deployment
 
@@ -96,7 +115,7 @@ python -B -m online.reference.lab --network parity replay journey \
 ```
 
 Omit `journey` for the full corpus or list several suite names. Set `--network` before
-the command. It defaults to Docker's bridge. Use `host.docker.internal` for a host listener.
+the command. Docker's default bridge can reach the internet. Use `host.docker.internal` for a host listener.
 The client image contains its dependencies, so an external replay does not need `--game`.
 Before loading fixtures, the runner creates a random account and player and signs in
 through the target. It checks the returned player, restores the initial rows and spin
@@ -121,7 +140,12 @@ A path starts with the case name. The remaining components use JSON Pointer esca
 Row differences include the table and primary key. A simultaneous step gives its batch size.
 For later steps, `previousBatch` identifies the last multi-request group. The `bankWriters`
 and `interleave` fields identify additional database clients on the step itself.
-The runner keeps going after differences. Diagnostics and summaries go to stderr.
+Replay continues after a differing answer, failed connection or mismatched row.
+If PostgreSQL rejects a fixture, replay stops that suite and reports the step,
+the database error including any named constraint, and how many steps went
+uncompared, including the current one. Other suites still run. A fixture or
+observer failure takes precedence over differences and returns exit 2.
+Diagnostics and summaries go to stderr.
 
 | Exit | Meaning |
 | --- | --- |
@@ -154,6 +178,8 @@ There is no unique attribution of a shared final row to one racing caller.
 A non-JSON wire response, including a multi-line support export, is retained as text.
 HTTP replies include CORS, Vary, content type and disposition, cache control,
 retry and rate limits, cookies, redirects and request IDs when present.
+The [header list](session.mjs) also retains the security headers set by Helmet,
+including their values, and detects an exposed `X-Powered-By`.
 `recordings/environment.json` gives image IDs and PostgreSQL, Redis and Node versions
 for the latest recording run.
 The actor in `who` selects the Bearer token. `bind` reuses a session returned by the server.
@@ -161,6 +187,7 @@ The actor in `who` selects the Bearer token. `bind` reuses a session returned by
 The case modules run **only during recording**. Replay uses the saved requests and
 prerequisite rows. `world.json.gz` contains the seeded database.
 `players.json.gz` contains the four registered fixture accounts, their setup and actor IDs.
+Each character and all 15 skills start at level 20 with 40,000 XP.
 The admin is `d`. The aligned account and player IDs in `spar`, the closed season in `guards`
 and the bare player in `unseeded` are described in [fixtures.mjs](fixtures.mjs).
 `migrated.json.gz` is the unseeded migration fingerprint. A full `record --fresh` reruns
@@ -187,8 +214,10 @@ The lock is released on commit or error, with a maximum 2.5-second wait for cont
 `versions` reuses 26 existing pre-request states. It replenishes the acting player's
 turns where necessary. With `bankWriters`, four database sessions keep committing
 increments of `turn_banks.regen_progress` modulo 100 until the request is answered.
-The request starts once all four run. Each stops after a full hundred, so the field ends
-where it began. The original refuses after three failed conditional updates.
+The observer has a ten-connection pool so the four writers, lock holder and
+activity query can run together. The request starts once all four writers run.
+Each stops after a full hundred, so the field ends where it began.
+The original refuses after three failed conditional updates.
 An update can still succeed if the value cycles back between the read and the write.
 If that happens, the recorder restores the starting rows and tries again.
 It allows up to 12 attempts per operation. Each attempt
@@ -240,7 +269,12 @@ It takes two quiet samples after a response and waits longer for sign-in, discon
 presence and asynchronous mail. Replay checks again before each setup and after the last
 step, allowing another 100 ms. Extra rows and messages appear under the preceding step's
 `late` path. Recording stops on drift before it can become fixture data.
-Timers beyond the final check, Redis contents and key lifetimes are outside the comparison.
+Timers beyond the final check, outgoing mail, Redis contents and key lifetimes are
+outside the comparison. The sign-in probe checks the database. It cannot establish
+whether the candidate uses the supplied Redis instance.
+Replay compares parsed JSON values, so number spellings such as `1` and `1.0` agree.
+Only selected headers are compared. For `ETag` the comparison distinguishes weak,
+strong and absent tags and ignores the opaque value.
 Replay preserves array order, including SQL ties, and event order within each socket.
 It ignores order across sockets. Writes that cancel out within a step leave no row delta.
 
