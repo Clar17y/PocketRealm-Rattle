@@ -65,12 +65,11 @@ impl Texts {
     }
 
     fn creature(&self, out: &mut String, name: &str, kills: u64, lore: bool) {
+        if kills == 0 { return; }
         let mut parts = String::new();
         for (kind, title, need) in [("appearance", "Appearance", 1), ("behavior", "Behaviour", 10), ("lore", "Lore", 25)] {
             let found = self.all(kind, name);
             let Some(text) = found.first() else { continue };
-            // Nobody has seen this creature closely.
-            if kills == 0 { return; }
             if !lore {
                 out.push_str(&paragraph(text));
                 return;
