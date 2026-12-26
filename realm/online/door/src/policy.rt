@@ -4,6 +4,7 @@ use crate::wire::Headers;
 use crate::{Answer, Method, Request};
 use onlinelimits::Counters;
 use onlinewords::Head;
+use std::collections::BTreeMap;
 use std::env;
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -16,6 +17,10 @@ pub struct Policy {
     origins: Vec<String>,
     development: bool,
     counters: Counters,
+    // How many connections each address has.
+    seats: BTreeMap<u128, usize>,
+    /// The ID and the cause of each 500 that the door has given by itself.
+    pub faults: Vec<(String, &'static str)>,
 }
 
 fn address(ip: IpAddr) -> u128 {
@@ -52,46 +57,80 @@ impl Policy {
         let origins = allowed.split(',').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect();
         let start = Instant::now();
         Self {
-            origins, counters: Counters::new(16_384),
+            origins, counters: Counters::new(16_384), seats: BTreeMap::new(), faults: Vec::new(),
             development: env::var("NODE_ENV").ok().as_deref() != Some("production"),
             clock: Arc::new(move || start.elapsed().as_millis() as u64),
         }
     }
 
+    /// Moves a connection from one address to another. Returns how many the other one has now.
+    pub fn seat(&mut self, from: Option<u128>, to: Option<u128>) -> usize {
+        if from != to {
+            for (ip, more) in [(from, false), (to, true)] {
+                let Some(ip) = ip else { continue };
+                let count = self.seats.get(&ip).copied().unwrap_or(0);
+                let count = if more { count.saturating_add(1) } else { count.saturating_sub(1) };
+                if count == 0 { self.seats.remove(&ip); } else { self.seats.insert(ip, count); }
+            }
+        }
+        to.and_then(|ip| self.seats.get(&ip).copied()).unwrap_or(0)
+    }
+
+    pub fn refuse(&mut self, id: &str, why: &'static str) -> Answer {
+        if self.faults.len() < 1_024 { self.faults.push((id.to_string(), why)); }
+        internal(id)
+    }
+
     pub fn begin(&mut self, head: &mut Head, peer: IpAddr) -> (Headers, Option<Answer>) {
-        let ip = head.forwarded.as_deref().and_then(|s| s.parse().ok()).unwrap_or(peer);
+        let ip = head.forwarded.as_deref().and_then(sender).unwrap_or(peer);
         let mut headers = Headers::new(head, address(ip));
         if let Some(origin) = &headers.origin {
             if !self.origins.contains(origin) && !(self.development && local(origin)) {
                 headers.denied = true;
-                return (headers, Some(internal("")));
+                return (headers, Some(self.refuse("", "origin")));
             }
         }
         let request = &mut head.request;
         if request.method == Method::Options {
-            return (headers, Some(Answer { status: 204, body: String::new(), id: String::new(), later: None }));
+            return (headers, Some(Answer { status: 204, ..Answer::default() }));
         }
         if headers.polling { return (headers, None); }
         if request.id.is_none() { request.id = new_id(); }
-        let Some(id) = &request.id else { return (headers, Some(internal(""))) };
+        let Some(id) = &request.id else { return (headers, Some(self.refuse("", "random"))) };
         headers.id = id.clone();
         let path = request.path.as_str();
         // The extra spend action belongs only to the database concurrency trial.
         if (path == "/api/v1" || path.starts_with("/api/v1/")) &&
             !matches!(path, "/api/v1/premium/webhook/stripe" | "/api/v1/turns/spend") {
-            let answer = self.limit(&mut headers, "api", 120, 60, "Too many requests, please try again later");
+            let ip = headers.ip;
+            let answer = self.limit(Some(&mut headers), ip, "api", 120, 60, "Too many requests, please try again later");
             return (headers, answer);
         }
         (headers, None)
     }
 
-    pub fn limit(&mut self, headers: &mut Headers, name: &'static str, most: u32, seconds: u32, message: &str) -> Option<Answer> {
-        let rate = self.counters.count((self.clock)(), headers.ip, name, most, seconds);
-        headers.rate = Some(rate);
+    pub fn limit(&mut self, headers: Option<&mut Headers>, ip: u128, name: &'static str, most: u32, seconds: u32, message: &str)
+        -> Option<Answer>
+    {
+        let rate = self.counters.count((self.clock)(), ip, name, most, seconds);
+        let mut id = String::new();
+        if let Some(headers) = headers {
+            headers.rate = Some(rate);
+            id = headers.id.clone();
+        }
         if rate.allowed { return None; }
         let body = format!("{{\"error\":\"{message}\",\"code\":\"RATE_LIMITED\"}}");
-        Some(Answer { status: 429, id: headers.id.clone(), later: Some(rate.reset), body })
+        Some(Answer { status: 429, id, later: Some(rate.reset), body, ..Answer::default() })
     }
+}
+
+// A proxy may add the port, as in `192.0.2.1:4711` or `[2001:db8::1]:4711`.
+fn sender(text: &str) -> Option<IpAddr> {
+    let host = match text.strip_prefix('[') {
+        Some(rest) => rest.split_once(']')?.0,
+        None => text.split_once(':').filter(|(_, port)| !port.contains(':')).map_or(text, |(host, _)| host),
+    };
+    host.parse().ok()
 }
 
 pub fn reads_json(request: &Request) -> bool {
@@ -107,8 +146,14 @@ pub fn valid(request: &mut Request) -> bool {
     onlinewords::valid_json(&request.body)
 }
 
-pub fn internal(id: &str) -> Answer {
+/// One address has more connections than it may have.
+pub fn crowded(id: &str) -> Answer {
+    let body = "{\"error\":\"Too many connections, please try again later\",\"code\":\"RATE_LIMITED\"}";
+    Answer { id: id.to_string(), status: 429, later: Some(1), body: body.to_string(), ..Answer::default() }
+}
+
+fn internal(id: &str) -> Answer {
     let suffix = if id.is_empty() { String::new() } else { format!(",\"requestId\":\"{id}\"") };
     let body = format!("{{\"error\":{{\"message\":\"Internal server error\",\"code\":\"INTERNAL_ERROR\"{suffix}}}}}");
-    Answer { id: id.to_string(), status: 500, later: None, body }
+    Answer { id: id.to_string(), status: 500, body, ..Answer::default() }
 }

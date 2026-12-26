@@ -1,0 +1,52 @@
+//! Chest filters by content name, as in chestService.ts.
+
+#[total]
+fn ore(name: &str) -> bool {
+    matches!(name, "Copper Ore" | "Tin Ore" | "Iron Ore" | "Dark Iron Ore" | "Mithril Ore" | "Ancient Ore")
+}
+
+#[total]
+fn log(name: &str) -> bool {
+    matches!(name, "Oak Log" | "Maple Log" | "Fungal Wood" | "Elderwood Log" | "Willow Log" | "Bogwood Log" | "Crystal Wood" | "Petrified Wood")
+}
+
+#[total]
+pub fn ambient(name: &str) -> bool {
+    ore(name) || log(name) || matches!(name, "Sandstone" | "Forest Sage" | "Moonpetal" | "Cave Moss" | "Starbloom" |
+        "Glowcap Mushroom" | "Windbloom" | "Gravemoss" | "Shimmer Fern" | "Abyssal Kelp")
+}
+
+#[total]
+pub fn thematic(family: &str, name: &str) -> bool {
+    match family {
+        "Treants" => log(name),
+        "Golems" | "Goblins" => ore(name),
+        _ => false,
+    }
+}
+
+#[total]
+pub fn preferred(family: &str, zone: &str, name: &str) -> bool {
+    let expected = match (family, zone) {
+        ("Wolves", "Whispering Plains") => "Warg Hide",
+        ("Undead", "Sunken Ruins") => "Spectral Silk",
+        ("Goblins", "Crystal Caverns") => "Goblin Gold",
+        ("Golems", "Crystal Caverns") => "Dark Crystal",
+        ("Spiders", _) => "Spider Silk",
+        ("Boars", _) => "Boar Hide",
+        ("Wolves", _) => "Wolf Pelt",
+        ("Bandits", _) => "Bandit Cloth",
+        ("Goblins", _) => "Crude Gemstone",
+        ("Treants", _) => "Ancient Bark",
+        ("Fae", _) => "Fae Silk",
+        ("Golems", _) => "Crystal Shard",
+        ("Undead", _) => "Wraith Essence",
+        ("Swamp Beasts", _) => "Croc Hide",
+        ("Witches", _) => "Witch Cloth",
+        ("Elementals", _) => "Dark Crystal",
+        ("Serpents", _) => "Naga Scale",
+        ("Abominations", _) => "Eldritch Fragment",
+        _ => return false,
+    };
+    expected == name
+}

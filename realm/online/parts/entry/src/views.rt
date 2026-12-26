@@ -37,22 +37,4 @@ impl Request {
             else { object! { "archives": items } };
         Ok(json(200, &body))
     }
-
-    pub(super) fn bootstrap(&self, tx: &mut Tx<'_>) -> Work<Done> {
-        let id = self.player()?;
-        if tx.ask("SELECT id FROM players WHERE id = $1", &[&id])?.is_empty() {
-            return Ok(self.error(refusal(404, "NOT_FOUND", "Player not found")));
-        }
-        starter::slots(tx, id)?;
-        let now = tx.now;
-        tx.ask("INSERT INTO skill_point_allocations(id, player_id, created_at, updated_at) \
-            SELECT gen_random_uuid()::text, $1, stamp, stamp FROM \
-            (SELECT TIMESTAMP 'epoch' + $2::bigint * INTERVAL '1 ms' AS stamp) t ON CONFLICT(player_id) DO NOTHING", &[&id, &now])?;
-        if tx.ask("SELECT 1 FROM zones LIMIT 1", &[])?.is_empty() {
-            let mut error = self.error(refusal(500, "NO_ZONES_CONFIGURED", "No zones configured. Run database seed."));
-            error.save_refusal = true;
-            return Ok(error);
-        }
-        Err(Fault::BadRow)
-    }
 }

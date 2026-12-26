@@ -1,4 +1,4 @@
-use crate::{Claims, Context, Effect, Json, Membership, Packet, object};
+use crate::{Claims, Context, Effect, Json, Members, Membership, Packet, object};
 use crate::transport::Session;
 use core::num::casts::FloatCast;
 use std::collections::VecDeque;
@@ -48,11 +48,21 @@ impl Rooms {
         }
     }
 
+    pub fn is(&self, player: &str) -> bool { self.actor.as_ref().is_some_and(|a| a.player.as_str() == player) }
+
     pub fn personal(&self, room: &str) -> bool {
         self.actor.as_ref().is_some_and(|a| a.account.as_str() == room || a.player.as_str() == room)
     }
 
-    pub fn receives(&mut self, room: &str, allowed: &Option<Vec<String>>) -> bool {
+    /// The player, if the socket is in this room of a zone or a guild.
+    pub fn listener(&self, room: &str) -> Option<&str> {
+        let here = if let Some(id) = room.strip_prefix("chat:zone:") { self.zone.as_deref() == Some(id) }
+            else if let Some(id) = room.strip_prefix("chat:guild:") { self.guild.as_deref() == Some(id) }
+            else { false };
+        if here { self.actor.as_ref().map(|a| a.player.as_str()) } else { None }
+    }
+
+    pub fn receives(&mut self, room: &str, members: &Members) -> bool {
         let Some(actor) = &self.actor else { return false; };
         if room == "chat:world" || self.personal(room) { return true; }
         if room == "chat:casino" { return self.casino; }
@@ -62,10 +72,9 @@ impl Rooms {
             (&mut self.guild, id)
         } else { return false; };
         if slot.as_deref() != Some(id) { return false; }
-        let Some(players) = allowed else { return false; };
-        if players.contains(&actor.player) { return true; }
-        *slot = None;
-        false
+        let member = members.get(&actor.player).copied();
+        if member == Some(false) { *slot = None; }
+        member == Some(true)
     }
 
     pub fn connect(&mut self, socket: &str, auth: Json, ctx: &mut Context) {
@@ -80,6 +89,7 @@ impl Rooms {
             self.out.push(Packet::Refused(object! { "message": message }));
             return;
         };
+        ctx.joined = Some(actor.player.clone());
         self.actor = Some(actor);
         self.expires = expires;
         self.out.push(Packet::Connect(object! { "sid": socket }));
@@ -115,7 +125,17 @@ impl Rooms {
         }
     }
 
+    fn error(&mut self, code: &str, message: &str) {
+        let error = object! { "code": code, "message": message };
+        self.out.push(Packet::Event("chat:error".to_string(), vec![error]));
+    }
+
     pub fn event(&mut self, socket: &str, name: String, args: Vec<Json>, ctx: &mut Context) {
+        // Before anything goes to the database, and for all events, so that no new one is forgotten.
+        if !self.actor.as_ref().is_some_and(|a| ctx.admits(&a.player)) {
+            self.error("RATE_LIMITED", "Sending too fast, slow down.");
+            return;
+        }
         let value = args.into_iter().next().unwrap_or(Json::Null);
         match name.as_str() {
             "chat:join-casino" => self.casino = true,
@@ -168,8 +188,7 @@ impl Rooms {
         self.zone = rooms.zone.filter(|id| !id.is_empty());
         if let Check::Send(kind, id, body) = check {
             if !self.member(&kind, &id) {
-                let error = object! { "code": "NOT_IN_CHANNEL", "message": "You are not in that channel." };
-                self.out.push(Packet::Event("chat:error".to_string(), vec![error]));
+                self.error("NOT_IN_CHANNEL", "You are not in that channel.");
             } else if !body.is_empty() && body.encode_utf16().count() <= 200 {
                 let data = object! { "channelType": kind, "channelId": id, "message": body };
                 self.chat(socket, "chat:send".to_string(), data, ctx);

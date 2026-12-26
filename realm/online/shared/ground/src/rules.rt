@@ -1,0 +1,13 @@
+//! Four hours per slot. A defeated slot never pays the decay debt.
+
+#[total]
+pub fn target(elapsed_ms: u64) -> u64
+    ensures exact { result ≡ specs.target elapsed_ms }
+{
+    elapsed_ms / 14_400_000
+}
+
+#[total]
+pub fn priority(role: &str) -> u32 {
+    match role { "trash" => 0, "elite" => 1, _ => 2 }
+}

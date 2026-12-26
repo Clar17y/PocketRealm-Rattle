@@ -1,0 +1,98 @@
+//! One periodic thread. Slots submit through the ordinary board, never through the door.
+//! Rounds supplies the due-row scans and reducers. Missed ticks require one scan, not a burst.
+
+use crate::log::Trace;
+use onlineworks::{Act, Board, Done, Mode, Tx, Work};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Slot { BossRounds, ExpeditionRounds, Roulette, Spawns, Cleanup }
+
+pub struct Schedule {
+    second: Option<u64>,
+    minute: Option<u64>,
+    hour: Option<u64>,
+    /// There may be old receipts, and nobody is removing them at the moment.
+    old: Arc<AtomicBool>,
+}
+
+impl Default for Schedule {
+    fn default() -> Self { Self { second: None, minute: None, hour: None, old: Arc::new(AtomicBool::new(false)) } }
+}
+
+const BATCH: u64 = 10_000;
+// An action asks for its receipt within fifteen seconds. Twice at once does no harm, so this needs no receipt.
+const FORGET: &str = "DELETE FROM rattle.receipts WHERE action IN (SELECT action FROM rattle.receipts \
+    WHERE made < now() - INTERVAL '1 hour' ORDER BY made LIMIT 10000)";
+
+struct Cleanup;
+
+impl Act for Cleanup {
+    fn players(&self) -> &[String] { &[] }
+    fn mode(&self) -> Mode { Mode::One }
+    fn seed(&self) -> u32 { 0 }
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let full = tx.ask(FORGET, &[])?.rows_affected() == Some(BATCH);
+        Ok(Done { status: if full { 200 } else { 204 }, ..Done::default() })
+    }
+}
+
+fn reached(last: &mut Option<u64>, slot: u64) -> bool {
+    if last.is_some_and(|seen| slot <= seen) { return false; }
+    *last = Some(slot);
+    true
+}
+
+impl Schedule {
+    fn due(&mut self, now: u64, mut run: impl FnMut(Slot)) {
+        if reached(&mut self.second, now / 1000) {
+            run(Slot::BossRounds);
+            run(Slot::ExpeditionRounds);
+            run(Slot::Roulette);
+        }
+        if reached(&mut self.minute, now / 60_000) { run(Slot::Spawns); }
+        if reached(&mut self.hour, now / 3_600_000) { run(Slot::Cleanup); }
+    }
+
+    pub fn tick(&mut self, board: &Board, now: u64) {
+        let old = self.old.clone();
+        self.due(now, |slot| match slot {
+            Slot::Cleanup => old.store(true, Ordering::SeqCst),
+            _ => submit(board, slot, now),
+        });
+        self.clean(board);
+    }
+
+    // One batch a second, so that the players don't notice. A full batch means that there is more.
+    fn clean(&self, board: &Board) {
+        if !self.old.load(Ordering::SeqCst) { return; }
+        self.old.store(false, Ordering::SeqCst);
+        let (old, trace) = (self.old.clone(), Trace::background("-", "cleanup"));
+        let own = trace.clone();
+        if board.put(Box::new(Cleanup), move |result| match result {
+            Ok(done) => old.store(done.status == 200, Ordering::SeqCst),
+            Err(failure) => own.failed(&failure),
+        }).is_err() {
+            trace.crowded();
+            self.old.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
+fn submit(_board: &Board, _slot: Slot, _now: u64) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missed_ticks_and_backwards_clock() {
+        let mut schedule = Schedule::default();
+        for (now, expected) in [(0, 5), (999, 0), (1000, 3), (120_000, 4), (0, 0), (3_600_000, 5)] {
+            let mut slots = Vec::new();
+            schedule.due(now, |slot| slots.push(slot));
+            assert_eq!(slots.len(), expected);
+        }
+    }
+}

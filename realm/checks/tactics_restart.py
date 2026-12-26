@@ -190,14 +190,16 @@ def report(page, plan):
         _, label, left, right, body = rows[i-1]
         check(f"round {i}", (label, int(left), int(right)), (LABELS[action], hp, enemy))
         # Events follow initiative. Check each side independently, including skipped actions.
-        events = re.findall(r'<p data-side="([01])" data-damage="(\d+)">', body)
+        events = re.findall(r'<p data-side="([01])" data-damage="(\d+)">(.*?)</p>', body, re.S)
         expected = {"0": hit, "1": taken}
         if "(skipped)" in body:
             check("skipped damage", expected.pop("1"), 0)
         if "Interrupted before acting" in body:
             check("interrupted damage", expected.pop("0"), 0)
-        check(f"damage {i}", sorted((side, int(n)) for side, n in events), sorted(expected.items()))
-        check(f"snapshots {i}", body.count("<small>You ") >= len(events), True)
+        check(f"damage {i}", sorted((side, int(n)) for side, n, _ in events), sorted(expected.items()))
+        for side, n, text in events:
+            check(f"snapshot {i} side {side}", "<small>You " in text, True)
+            check(f"visible hit {i} side {side}", re.findall(r" · (\d+) final", text), [n] if int(n) else [])
         check(f"pools {i}", f"{hp} HP · {stamina} stamina · {mana} mana" in body, True)
     check("paid shares", re.findall(r"\+(\d+) (Melee|Ranged|Magic) XP", log),
           [(str(n), skill) for n, skill in zip(plan.paid, ("Melee", "Ranged", "Magic")) if n])

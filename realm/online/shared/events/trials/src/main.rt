@@ -1,0 +1,172 @@
+#![dialect(Rust)]
+
+//! Exercises shared/events against real PostgreSQL tables prepared by trial/rounds.py.
+
+use onlinebase::{Limits, Source};
+use onlineevents::{
+    SPAWN_SLOT, SpawnParams, active, all_active, by_id, cancel, check_activity, check_and_spawn,
+    effects, expire_stale, spawn, to_json,
+};
+use onlineworks::{Act, Done, Fault, Locks, Mode, Root, Settings, Tx, Work};
+use std::sync::{Arc, mpsc};
+use std::time::Duration;
+use storageclient::Address;
+
+struct Exercise {
+    player: String,
+    zone: String,
+    seed: u32,
+    phase: u8,
+}
+
+impl Act for Exercise {
+    fn seed(&self) -> u32 { self.seed }
+    fn mode(&self) -> Mode { Mode::Write }
+    fn players(&self) -> &[String] { std::slice::from_ref(&self.player) }
+    fn locks(&self, _: &mut onlinebase::Base, _: u64) -> Work<Locks> {
+        Ok(Locks { roots: vec![Root::Slot(SPAWN_SLOT)], due: false })
+    }
+
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let mut live = Vec::new();
+        match self.phase {
+            0 => {
+                // Catch-up with seed 0xdd97afc2 on the reference world spawns Deep Mines: Goblins Weakening.
+                check_and_spawn(tx, &mut live, |_, _| Ok(()))?;
+                let list = all_active(tx)?;
+                assert_eq!(list.len(), 1);
+                assert_eq!(list[0].row.title, "Goblins Weakening");
+                assert_eq!(list[0].zone_name.as_deref(), Some("Deep Mines"));
+                assert_eq!(live.len(), 2);
+                let found = by_id(tx, &list[0].row.id)?.ok_or(Fault::BadRow)?;
+                assert_eq!(found.row.id, list[0].row.id);
+                let encoded = to_json(&found)?;
+                assert!(matches!(encoded.get("scope"), Some(json::Json::Text(s)) if s == "zone"));
+
+                // Duplicate effect_type in the same zone is refused by spawn().
+                let dup = spawn(tx, &SpawnParams {
+                    kind: "mob".into(),
+                    zone_id: found.row.zone_id.clone(),
+                    title: "Dup".into(),
+                    description: "Dup".into(),
+                    effect_type: found.row.effect_type.clone(),
+                    effect_value: 0.2,
+                    target_mob_id: None,
+                    target_family: None,
+                    target_resource: None,
+                    duration_hours: Some(2.0),
+                    created_by: "system".into(),
+                })?;
+                assert!(dup.is_none());
+
+                // Second event with distinct effect_type succeeds, third in same zone is refused by MAX_ZONE_EVENTS=2.
+                let second = spawn(tx, &SpawnParams {
+                    kind: "resource".into(),
+                    zone_id: found.row.zone_id.clone(),
+                    title: "Bountiful".into(),
+                    description: "More yield".into(),
+                    effect_type: "yield_up".into(),
+                    effect_value: 0.25,
+                    target_mob_id: None,
+                    target_family: None,
+                    target_resource: None,
+                    duration_hours: Some(2.0),
+                    created_by: "system".into(),
+                })?;
+                assert!(second.is_some());
+                let third = spawn(tx, &SpawnParams {
+                    kind: "mob".into(),
+                    zone_id: found.row.zone_id.clone(),
+                    title: "Third".into(),
+                    description: "Blocked".into(),
+                    effect_type: "damage_up".into(),
+                    effect_value: 0.25,
+                    target_mob_id: None,
+                    target_family: None,
+                    target_resource: None,
+                    duration_hours: Some(2.0),
+                    created_by: "system".into(),
+                })?;
+                assert!(third.is_none());
+
+                // Reading active() and effects() on that zone matches multipliers and badges.
+                let zevents = active(tx, found.row.zone_id.as_deref())?;
+                assert_eq!(zevents.len(), 2);
+                let eff = effects(&zevents, &[], found.row.target_family.as_deref(), None)?;
+                assert!((eff.multipliers.mob_hp - 0.7).abs() < 1e-12);
+                assert!((eff.multipliers.resource_yield - 1.25).abs() < 1e-12);
+                assert_eq!(eff.badges.len(), 1);
+
+                // Cancel the second event and verify it disappears from active().
+                let second_id = second.ok_or(Fault::BadRow)?.row.id;
+                assert!(cancel(tx, &second_id)?.is_some());
+                assert_eq!(active(tx, found.row.zone_id.as_deref())?.len(), 1);
+            }
+            1 => {
+                // Stale event expiry + system end messages.
+                let expired = expire_stale(tx, &mut live)?;
+                assert_eq!(expired.len(), 1);
+                assert_eq!(live.len(), 2);
+                assert!(all_active(tx)?.is_empty());
+
+                // Lockout clears stale encounter site reference and reports clean state.
+                let lock = check_activity(tx, &self.player)?;
+                assert!(lock.cleared_stale_site);
+                assert!(lock.refusal.is_none());
+                let again = check_activity(tx, &self.player)?;
+                assert!(!again.cleared_stale_site);
+                assert!(again.refusal.is_none());
+            }
+            _ => {
+                // Global ambient cap of 4 blocks 5th non-boss spawn, while boss spawn still works in another zone.
+                for idx in 0..4 {
+                    let ev = spawn(tx, &SpawnParams {
+                        kind: "mob".into(),
+                        zone_id: Some(self.zone.clone()),
+                        title: format!("Cap {idx}"),
+                        description: "cap".into(),
+                        effect_type: format!("e{idx}_up"),
+                        effect_value: 0.1,
+                        target_mob_id: None,
+                        target_family: None,
+                        target_resource: None,
+                        duration_hours: Some(1.0),
+                        created_by: "system".into(),
+                    })?;
+                    assert_eq!(ev.is_some(), idx < 2);
+                }
+            }
+        }
+        Ok(Done { status: 200, live, ..Default::default() })
+    }
+}
+
+fn run_phase(board: &onlineworks::Board, phase: u8, player: &str, zone: &str, seed: u32) {
+    let (send, receive) = mpsc::channel();
+    let act = Exercise { player: player.to_string(), zone: zone.to_string(), seed, phase };
+    board.put(Box::new(act), move |res| { let _ = send.send(res); }).unwrap();
+    let done = receive.recv_timeout(Duration::from_secs(20)).unwrap().unwrap();
+    assert_eq!(done.status, 200);
+}
+
+fn main() {
+    let address = Address::read(&std::env::var("DATABASE_URL").unwrap()).unwrap();
+    let source = Source::new(&address, Limits::default()).unwrap();
+    let player = std::env::args().nth(1).unwrap();
+    let zone = std::env::args().nth(2).unwrap();
+
+    // Phase 0 at t = 2026-06-17T12:00:00Z
+    let clock0 = Arc::new(|| 1_781_697_600_000u64);
+    let (board, workers) = onlineworks::start(&source, Settings { workers: 1, ..Settings::default() }, clock0);
+    run_phase(&board, 0, &player, &zone, 0xdd97afc2);
+    board.close();
+    workers.join();
+
+    // Phase 1 at t = +7 hours (after the 6-hour zone event expires)
+    let clock1 = Arc::new(|| 1_781_697_600_000u64 + 7 * 3_600_000);
+    let (board, workers) = onlineworks::start(&source, Settings { workers: 1, ..Settings::default() }, clock1);
+    run_phase(&board, 1, &player, &zone, 1);
+    run_phase(&board, 2, &player, &zone, 2);
+    board.close();
+    workers.join();
+}

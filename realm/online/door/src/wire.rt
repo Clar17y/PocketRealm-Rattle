@@ -109,6 +109,37 @@ fn cache(path: &str) -> Option<&'static str> {
     }
 }
 
+/// Only the door knows these.
+fn reserved(name: &str) -> bool {
+    matches!(name, "connection" | "content-length" | "date" | "keep-alive" | "transfer-encoding" | "x-request-id")
+}
+
+// The names and values of an answer come from a part of the game. A broken one could begin a
+// second header or a second answer, so it is left out.
+fn given(answer: &Answer) -> Vec<(String, &str)> {
+    let mut out = Vec::new();
+    for (name, value) in &answer.headers {
+        let name = name.to_ascii_lowercase();
+        let token = !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'));
+        let printable = value.bytes().all(|b| (b' '..=b'~').contains(&b));
+        if token && printable && !reserved(&name) { out.push((name, value.as_str())); }
+    }
+    out
+}
+
+fn replaced(fields: &str, given: &[(String, &str)], status: u16) -> String {
+    let mut out = String::new();
+    for line in fields.split("\r\n").filter(|line| !line.is_empty()) {
+        let name = line.split(':').next().unwrap_or("");
+        if !given.iter().any(|(own, _)| own == name) { out.push_str(&format!("{line}\r\n")); }
+    }
+    for (name, value) in given {
+        if name == "content-type" && matches!(status, 204 | 304) { continue; }
+        out.push_str(&format!("{name}: {value}\r\n"));
+    }
+    out
+}
+
 pub struct Headers {
     method: Method,
     pub origin: Option<String>,
@@ -175,14 +206,17 @@ impl Headers {
         let mut status = answer.status;
         let preflight = self.method == Method::Options && !self.denied;
         let express = !self.polling || self.denied;
+        let given = given(answer);
+        let kind = given.iter().find(|(name, _)| name == "content-type").map(|(_, value)| *value);
         let mut fields = String::new();
         if express { fields.push_str(HELMET); }
         if !self.denied { cors(&mut fields, &self.origin); }
         if preflight {
             self.preflight(&mut fields);
         } else {
-            let ndjson = self.export && status == 200;
-            if express && status != 204 && !ndjson {
+            let ndjson = kind.map_or(self.export && status == 200, |kind| kind.starts_with("application/x-ndjson"));
+            // Express tags what it sends as JSON. A page or a stream with a type of its own has no tag.
+            if express && status != 204 && !ndjson && kind.is_none() {
                 let tag = format!("\"{:x}-{}\"", answer.body.len(), digest(answer.body.as_bytes()));
                 if (200..300).contains(&status) && self.fresh(&tag) { status = 304; }
                 fields.push_str(&format!("etag: W/{tag}\r\n"));
@@ -193,6 +227,7 @@ impl Headers {
             else { fields.push_str("vary: Origin, Accept-Encoding\r\n"); }
             self.standard(&mut fields, answer, status);
         }
+        if !given.is_empty() { fields = replaced(&fields, &given, status); }
         let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let mut out = format!("HTTP/1.1 {status} {}\r\n{fields}date: {}\r\n", reason(status), date(now));
         if last { out.push_str("connection: close\r\n\r\n"); }

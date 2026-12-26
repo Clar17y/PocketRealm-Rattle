@@ -1,0 +1,208 @@
+#![dialect(Rust)]
+
+//! One guild between its lock and its only write. Nothing here asks the database.
+//! Source locations below are relative to apps/api/src/services.
+
+use json::{Json, object};
+use onlineworks::{Fault, Work};
+
+pub struct Contract {
+    pub id: String,
+    pub key: String,
+    pub target: i32,
+    pub current: i32,
+    pub xp: i32,
+    pub treasury: i32,
+    pub renown: i32,
+    pub completed: bool,
+}
+
+pub struct Line { pub event: &'static str, pub text: String, pub metadata: Option<Json> }
+
+/// The numbers of the guild's own row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sums { pub level: u32, pub xp: u64, pub treasury: i64, pub renown: i64 }
+
+pub struct Book {
+    pub id: String,
+    pub sums: Sums,
+    pub contracts: Vec<Contract>,
+    /// Places of the changed contracts, the last change at the end.
+    pub changed: Vec<usize>,
+    pub log: Vec<Line>,
+    pub risen: bool,
+    pub finished: bool,
+}
+
+/// GUILD_CONTRACT_DEFINITIONS. Other kinds of progress never reach the guild.
+pub fn title(kind: &str) -> Option<&'static str> {
+    Some(match kind {
+        "kill_count" => "Mob Slayer",
+        "kill_family" => "Family Hunter",
+        "boss_rounds" => "Boss Challenger",
+        "craft_items" => "Master Crafter",
+        "craft_rare" => "Rare Artisan",
+        "gather_actions" => "Resource Gatherer",
+        "exploration_turns" => "Pathfinder",
+        "pvp_wins" => "Arena Champion",
+        _ => return None,
+    })
+}
+
+// guildworks proves all levels below TOP. From there on the loop follows the original's formula.
+fn rise(level: u32, xp: u64, amount: u32) -> Work<(u32, u64)> {
+    if level < guildworks::TOP {
+        let (next, left) = guildworks::gain(level, xp, amount);
+        if next < guildworks::TOP { return Ok((next, left)); }
+    }
+    let mut level = level;
+    let mut xp = xp.checked_add(u64::from(amount)).ok_or(Fault::BadRow)?;
+    loop {
+        let need = (100.0 * f64::from(level).powf(1.8)).floor();
+        if !(1.0..1e18).contains(&need) { return Err(Fault::BadRow); }
+        let need = need as u64;
+        if xp < need { return Ok((level, xp)); }
+        xp = xp.saturating_sub(need);
+        level = level.checked_add(1).ok_or(Fault::BadRow)?;
+    }
+}
+
+impl Book {
+    pub fn new(id: String, sums: Sums) -> Self {
+        Self { id, sums, contracts: Vec::new(), changed: Vec::new(), log: Vec::new(), risen: false, finished: false }
+    }
+
+    /// guildTaxService.ts:131. The part of a paid tax that the treasury takes. The rest is lost.
+    /// A treasury below zero has room for every tax that a bank of turns can pay.
+    pub fn collect(&mut self, tax: u32) -> u32 {
+        let credit = guildworks::received(tax, self.sums.level, self.sums.treasury.max(0) as u64);
+        self.sums.treasury = self.sums.treasury.saturating_add(i64::from(credit));
+        credit
+    }
+
+    /// guildService.ts:411. One award writes one line, however many levels it passes.
+    pub fn award(&mut self, amount: u32) -> Work<()> {
+        let (level, xp) = rise(self.sums.level, self.sums.xp, amount)?;
+        if level > self.sums.level {
+            self.risen = true;
+            self.log.push(Line { event: "guild_level_up", text: format!("Guild reached level {level}"), metadata: None });
+        }
+        self.sums.level = level;
+        self.sums.xp = xp;
+        Ok(())
+    }
+
+    /// guildContractService.ts:122. A finished contract no longer counts. Its reward ignores the treasury's limit.
+    pub fn count(&mut self, kind: &str, amount: u32) -> Work<()> {
+        let title = title(kind).ok_or(Fault::BadRow)?;
+        let Some(place) = self.contracts.iter().position(|c| c.key == kind && !c.completed) else { return Ok(()) };
+        let contract = self.contracts.get_mut(place).ok_or(Fault::BadRow)?;
+        contract.current = i32::try_from(amount).ok().and_then(|n| contract.current.checked_add(n)).ok_or(Fault::BadRow)?;
+        self.changed.retain(|other| *other != place);
+        self.changed.push(place);
+        if contract.current < contract.target { return Ok(()); }
+        contract.completed = true;
+        self.finished = true;
+        let Contract { xp, treasury, renown, .. } = *contract;
+        self.sums.treasury = self.sums.treasury.saturating_add(i64::from(treasury));
+        self.sums.renown = self.sums.renown.saturating_add(i64::from(renown));
+        self.log.push(Line {
+            event: "contract_completed",
+            text: format!("Contract \"{title}\" completed! +{xp} Guild XP, +{treasury} treasury turns, +{renown} renown"),
+            metadata: Some(object! {
+                "contractKey": kind, "rewardXp": f64::from(xp), "rewardTreasury": f64::from(treasury),
+                "rewardRenown": f64::from(renown),
+            }),
+        });
+        self.award(u32::try_from(xp).map_err(|_| Fault::BadRow)?)
+    }
+
+    /// The statistics that this action can have moved for every member, in the original's order.
+    pub fn stats(&self, joined: bool) -> Vec<&'static str> {
+        let mut keys = Vec::new();
+        if self.risen { keys.extend(["guildLevel", "guildTurnsContributed"]); }
+        if self.finished { keys.push("guildContractsCompleted"); }
+        if joined { keys.push("guildMemberCount"); }
+        keys
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn book(level: u32, xp: u64, treasury: i64) -> Book {
+        Book::new("g".to_string(), Sums { level, xp, treasury, renown: 0 })
+    }
+
+    fn contract(key: &str, current: i32, target: i32, xp: i32) -> Contract {
+        Contract { id: key.to_string(), key: key.to_string(), target, current, xp, treasury: 125, renown: 7, completed: false }
+    }
+
+    fn lines(book: &Book) -> Vec<&str> { book.log.iter().map(|line| line.text.as_str()).collect() }
+
+    #[test]
+    fn the_treasury_takes_what_fits() {
+        // Level 1 has room for 215,000 turns, level 10 for 350,000.
+        let mut guild = book(1, 0, 214_998);
+        assert_eq!((guild.collect(5), guild.collect(5)), (2, 0));
+        assert_eq!(guild.sums.treasury, 215_000);
+        assert_eq!(book(10, 0, 349_998).collect(10), 2);
+        assert_eq!(book(1, 0, 400_000).collect(10), 0);
+        assert_eq!(book(1, 0, -5).collect(10), 10);
+    }
+
+    #[test]
+    fn one_award_can_pass_several_levels() {
+        // Level 1 needs 100 and level 2 needs floor(100 * 2^1.8) = 348.
+        let mut guild = book(1, 0, 0);
+        guild.award(50).unwrap();
+        assert_eq!((guild.sums.level, guild.sums.xp, guild.risen, guild.log.len()), (1, 50, false, 0));
+        guild.award(450).unwrap();
+        assert_eq!((guild.sums.level, guild.sums.xp, guild.risen), (3, 52, true));
+        assert_eq!(lines(&guild), ["Guild reached level 3"]);
+    }
+
+    #[test]
+    fn levels_go_on_above_the_proved_ones() {
+        // Level 1,000 needs 25,118,864 and level 1,001 needs 25,164,096.
+        assert_eq!(rise(1_000, 25_118_863, 1).unwrap(), (1_001, 0));
+        assert_eq!(rise(999, 25_100_000, 30_000_000).unwrap().0, 1_001);
+        assert_eq!(rise(1_000, 0, 5).unwrap(), (1_000, 5));
+    }
+
+    #[test]
+    fn a_contract_stops_at_the_call_that_finishes_it() {
+        let mut guild = book(1, 0, 215_000);
+        guild.contracts.push(contract("kill_family", 0, 1_000, 50));
+        guild.contracts.push(contract("kill_count", 0, 2, 50));
+        for _ in 0..3 {
+            guild.count("kill_count", 1).unwrap();
+            guild.count("kill_family", 1).unwrap();
+        }
+        assert_eq!(guild.contracts.iter().map(|c| (c.current, c.completed)).collect::<Vec<_>>(), [(3, false), (2, true)]);
+        assert_eq!(guild.changed, [1, 0]);
+        assert_eq!(guild.sums, Sums { level: 1, xp: 50, treasury: 215_125, renown: 7 });
+        assert_eq!(lines(&guild), ["Contract \"Mob Slayer\" completed! +50 Guild XP, +125 treasury turns, +7 renown"]);
+        assert_eq!(guild.stats(false), ["guildContractsCompleted"]);
+    }
+
+    #[test]
+    fn a_reward_can_raise_the_guild() {
+        let mut guild = book(1, 0, 0);
+        guild.contracts.push(contract("gather_actions", 90, 100, 500));
+        guild.count("gather_actions", 25).unwrap();
+        assert_eq!(guild.contracts[0].current, 115);
+        assert_eq!((guild.sums.level, guild.sums.xp), (3, 52));
+        assert_eq!(guild.log.iter().map(|line| line.event).collect::<Vec<_>>(), ["contract_completed", "guild_level_up"]);
+        assert_eq!(guild.stats(true), ["guildLevel", "guildTurnsContributed", "guildContractsCompleted", "guildMemberCount"]);
+    }
+
+    #[test]
+    fn other_kinds_are_a_mistake_and_missing_contracts_are_not() {
+        let mut guild = book(1, 0, 0);
+        assert!(guild.count("zone_travel", 1).is_err());
+        guild.count("pvp_wins", 1).unwrap();
+        assert!(guild.changed.is_empty() && guild.stats(false).is_empty());
+    }
+}

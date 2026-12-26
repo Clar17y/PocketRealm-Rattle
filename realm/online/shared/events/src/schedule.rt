@@ -1,0 +1,361 @@
+//! World event and boss spawning scheduler.
+//! Source: apps/api/src/services/eventSchedulerService.ts and bossEncounter/registration.ts:10.
+
+use crate::Event;
+use crate::manage::{MAX_ACTIVE_EVENTS, MAX_WORLD_EVENTS, SpawnParams, expire_stale, spawn, system_message};
+use crate::templates::{self, Template};
+use onlineworks::{Fault, Live, Tx, Work};
+use rows::{Record, boss_encounters::BossEncounter};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Advisory lock slot for event spawning catch-up and periodic ticks.
+pub const SPAWN_SLOT: i64 = -21;
+
+pub const BOSS_INITIAL_WAIT_MS: u64 = 15 * 60 * 1000;
+pub const BOSS_SPAWN_INTERVAL_MS: u64 = 12 * 60 * 60 * 1000;
+pub const EVENT_RESPAWN_DELAY_MS: u64 = 30 * 60 * 1000;
+pub const MAX_BOSS_ENCOUNTERS: i64 = 1;
+
+fn time_ms(now: u64) -> Work<i64> {
+    i64::try_from(now).map_err(|_| Fault::BadRow)
+}
+
+fn pick_random<'a, T>(tx: &mut Tx<'_>, options: &'a [T]) -> Work<Option<&'a T>> {
+    let Some(last) = options.len().checked_sub(1) else { return Ok(None) };
+    let last = u32::try_from(last).map_err(|_| Fault::BadRow)?;
+    tx.rng.unit();
+    Ok(options.get(wilds::roll(0, last, tx.rng.x) as usize))
+}
+
+fn wild_zones(tx: &mut Tx<'_>) -> Work<Vec<(String, String)>> {
+    let rows_out = tx.ask(
+        "SELECT id, name FROM zones WHERE zone_type='wild' ORDER BY is_starter DESC, difficulty ASC, name ASC",
+        &[],
+    )?;
+    let mut zones = Vec::with_capacity(rows_out.len());
+    for r in &rows_out {
+        let id = rowbase::text(r, 0)?.ok_or(Fault::BadRow)?;
+        let name = rowbase::text(r, 1)?.ok_or(Fault::BadRow)?;
+        zones.push((id, name));
+    }
+    Ok(zones)
+}
+
+/// bossEncounter/registration.ts:10
+pub fn create_boss_encounter(
+    tx: &mut Tx<'_>,
+    event_id: &str,
+    mob_template_id: &str,
+    base_hp: i32,
+) -> Work<BossEncounter> {
+    let next_round_at = Some(time_ms(tx.now.saturating_add(BOSS_INITIAL_WAIT_MS))?);
+    BossEncounter {
+        event_id: event_id.to_string(),
+        mob_template_id: mob_template_id.to_string(),
+        current_hp: base_hp,
+        max_hp: base_hp,
+        base_hp,
+        next_round_at,
+        ..Default::default()
+    }.create(tx, &[])
+}
+
+pub struct ResolvedTarget {
+    pub title: String,
+    pub description: String,
+    pub target_family: Option<String>,
+    pub target_resource: Option<String>,
+}
+
+/// eventSchedulerService.ts:31
+pub fn resolve_target(tx: &mut Tx<'_>, template: &Template, zone_id: Option<&str>) -> Work<Option<ResolvedTarget>> {
+    if template.targeting == "zone" {
+        return Ok(Some(ResolvedTarget {
+            title: template.title.to_string(),
+            description: template.description.to_string(),
+            target_family: None,
+            target_resource: None,
+        }));
+    }
+    if template.targeting == "family" {
+        let rows_out = tx.ask(
+            "SELECT f.id, f.name FROM zone_mob_families zmf JOIN mob_families f ON f.id=zmf.mob_family_id \
+             WHERE ($1::text IS NULL OR zmf.zone_id=$1::text)",
+            &[&zone_id],
+        )?;
+        let mut families = Vec::with_capacity(rows_out.len());
+        for r in &rows_out {
+            let id = rowbase::text(r, 0)?.ok_or(Fault::BadRow)?;
+            let name = rowbase::text(r, 1)?.ok_or(Fault::BadRow)?;
+            families.push((id, name));
+        }
+        if families.is_empty() { return Ok(None); }
+        let picked = if let Some(fixed) = template.fixed_target {
+            families.iter().find(|(_, name)| name.eq_ignore_ascii_case(fixed))
+        } else {
+            pick_random(tx, &families)?
+        };
+        let Some((id, name)) = picked else { return Ok(None) };
+        return Ok(Some(ResolvedTarget {
+            title: template.title.replacen("{target}", name, 1),
+            description: template.description.replace("{target}", name),
+            target_family: Some(id.clone()),
+            target_resource: None,
+        }));
+    }
+    if template.targeting == "resource" {
+        let rows_out = tx.ask(
+            "SELECT resource_type FROM resource_nodes WHERE ($1::text IS NULL OR zone_id=$1::text)",
+            &[&zone_id],
+        )?;
+        let mut resources = Vec::new();
+        for r in &rows_out {
+            let name = rowbase::text(r, 0)?.ok_or(Fault::BadRow)?;
+            if !resources.contains(&name) { resources.push(name); }
+        }
+        if resources.is_empty() { return Ok(None); }
+        let picked = if let Some(fixed) = template.fixed_target {
+            resources.iter().find(|name| name.eq_ignore_ascii_case(fixed))
+        } else {
+            pick_random(tx, &resources)?
+        };
+        let Some(name) = picked else { return Ok(None) };
+        return Ok(Some(ResolvedTarget {
+            title: template.title.replacen("{target}", name, 1),
+            description: template.description.replace("{target}", name),
+            target_family: None,
+            target_resource: Some(name.clone()),
+        }));
+    }
+    Ok(None)
+}
+
+/// eventSchedulerService.ts:208
+pub fn try_spawn_boss(tx: &mut Tx<'_>, zone_id: &str, zone_name: &str, live: &mut Vec<Live>) -> Work<bool> {
+    let active_rows = tx.ask(
+        "SELECT count(*) FROM boss_encounters WHERE status IN ('waiting', 'in_progress')",
+        &[],
+    )?;
+    let active = active_rows.get(0).and_then(|r| r.get_i64(0).ok().flatten()).ok_or(Fault::BadRow)?;
+    if active >= MAX_BOSS_ENCOUNTERS { return Ok(false); }
+
+    let mob_rows = tx.ask(
+        "SELECT id, name, coalesce(boss_base_hp, hp) FROM mob_templates \
+         WHERE is_boss AND id IN (SELECT m.mob_template_id FROM mob_family_members m \
+         JOIN zone_mob_families z ON z.mob_family_id=m.mob_family_id WHERE z.zone_id=$1::text)",
+        &[&zone_id],
+    )?;
+    let mut boss_mobs = Vec::with_capacity(mob_rows.len());
+    for r in &mob_rows {
+        let id = rowbase::text(r, 0)?.ok_or(Fault::BadRow)?;
+        let name = rowbase::text(r, 1)?.ok_or(Fault::BadRow)?;
+        let hp = rowbase::int(r, 2)?.ok_or(Fault::BadRow)?;
+        boss_mobs.push((id, name, hp));
+    }
+    let Some((mob_id, mob_name, boss_hp)) = pick_random(tx, &boss_mobs)? else { return Ok(false) };
+
+    let spawned = spawn(tx, &SpawnParams {
+        kind: "boss".to_string(),
+        zone_id: Some(zone_id.to_string()),
+        title: format!("{mob_name} Appears"),
+        description: format!("A fearsome {mob_name} has been spotted in {zone_name}!"),
+        effect_type: "damage_up".to_string(),
+        effect_value: 0.0,
+        target_mob_id: None,
+        target_family: None,
+        target_resource: None,
+        duration_hours: None,
+        created_by: "system".to_string(),
+    })?;
+    let Some(event) = spawned else { return Ok(false) };
+    create_boss_encounter(tx, &event.row.id, mob_id, *boss_hp)?;
+    system_message(tx, "world", "world", &format!("A boss has appeared in {zone_name}: {mob_name}!"), false, live)?;
+    system_message(tx, "zone", &format!("zone:{zone_id}"), &format!("A boss has appeared: {mob_name}! Sign up for the raid!"), false, live)?;
+    Ok(true)
+}
+
+/// eventSchedulerService.ts:269
+pub fn check_and_spawn_boss(tx: &mut Tx<'_>, live: &mut Vec<Live>) -> Work<bool> {
+    let active_rows = tx.ask(
+        "SELECT count(*) FROM boss_encounters WHERE status IN ('waiting', 'in_progress')",
+        &[],
+    )?;
+    let active = active_rows.get(0).and_then(|r| r.get_i64(0).ok().flatten()).ok_or(Fault::BadRow)?;
+    if active >= MAX_BOSS_ENCOUNTERS { return Ok(false); }
+
+    let cutoff = time_ms(tx.now.saturating_sub(BOSS_SPAWN_INTERVAL_MS))?;
+    let recent = tx.ask(
+        "SELECT b.id FROM boss_encounters b JOIN world_events e ON e.id=b.event_id \
+         WHERE e.started_at >= (TIMESTAMP 'epoch' + ($1::bigint / 86400000) * INTERVAL '1 day' \
+         + ($1::bigint % 86400000) * INTERVAL '1 ms') LIMIT 1",
+        &[&cutoff],
+    )?;
+    if !recent.is_empty() { return Ok(false); }
+
+    let zones = wild_zones(tx)?;
+    let Some((zone_id, zone_name)) = pick_random(tx, &zones)? else { return Ok(false) };
+    try_spawn_boss(tx, zone_id, zone_name, live)
+}
+
+/// eventSchedulerService.ts:152
+pub fn try_spawn_world_wide(tx: &mut Tx<'_>, live: &mut Vec<Live>) -> Work<Option<Event>> {
+    let active_rows = tx.ask(
+        "SELECT count(*) FROM world_events WHERE zone_id IS NULL AND status='active'",
+        &[],
+    )?;
+    let active = active_rows.get(0).and_then(|r| r.get_i64(0).ok().flatten()).ok_or(Fault::BadRow)?;
+    if active >= MAX_WORLD_EVENTS { return Ok(None); }
+
+    let wild_player_rows = tx.ask(
+        "SELECT DISTINCT z.id FROM players p JOIN zones z ON z.id=p.current_zone_id \
+         WHERE p.current_zone_id IS NOT NULL AND z.zone_type='wild'",
+        &[],
+    )?;
+    let mut family_names = BTreeSet::new();
+    let mut resource_types = BTreeSet::new();
+    let has_players = !wild_player_rows.is_empty();
+    if has_players {
+        let mut zone_ids = Vec::with_capacity(wild_player_rows.len());
+        for r in &wild_player_rows { zone_ids.push(rowbase::text(r, 0)?.ok_or(Fault::BadRow)?); }
+        let fam_rows = tx.ask(
+            "SELECT f.name FROM zone_mob_families zmf JOIN mob_families f ON f.id=zmf.mob_family_id \
+             WHERE zmf.zone_id = ANY($1::text[])",
+            &[&zone_ids],
+        )?;
+        for r in &fam_rows {
+            if let Some(name) = rowbase::text(r, 0)? { family_names.insert(name.to_ascii_lowercase()); }
+        }
+        let res_rows = tx.ask(
+            "SELECT DISTINCT resource_type FROM resource_nodes WHERE zone_id = ANY($1::text[])",
+            &[&zone_ids],
+        )?;
+        for r in &res_rows {
+            if let Some(name) = rowbase::text(r, 0)? { resource_types.insert(name.to_ascii_lowercase()); }
+        }
+    }
+
+    let eligible: Vec<usize> = (15..templates::COUNT).filter(|&i| {
+        let Some(t) = templates::get(i) else { return false };
+        if !has_players { return true; }
+        let Some(fixed) = t.fixed_target else { return true };
+        let lower = fixed.to_ascii_lowercase();
+        match t.targeting {
+            "family" => family_names.contains(&lower),
+            "resource" => resource_types.contains(&lower),
+            _ => true,
+        }
+    }).collect();
+    if eligible.is_empty() { return Ok(None); }
+
+    tx.rng.unit();
+    let Some(index) = templates::pick_weighted(&eligible, tx.rng.x) else { return Ok(None) };
+    let Some(template) = templates::get(index) else { return Ok(None) };
+    let Some(resolved) = resolve_target(tx, &template, None)? else { return Ok(None) };
+
+    let spawned = spawn(tx, &SpawnParams {
+        kind: template.kind.to_string(),
+        zone_id: None,
+        title: resolved.title,
+        description: resolved.description,
+        effect_type: template.effect_type.to_string(),
+        effect_value: template.effect_value,
+        target_mob_id: None,
+        target_family: resolved.target_family,
+        target_resource: resolved.target_resource,
+        duration_hours: Some(templates::duration_hours(index)),
+        created_by: "system".to_string(),
+    })?;
+    if let Some(ref event) = spawned {
+        let msg = format!("World event: {} \u{2014} {}", event.row.title, event.row.description);
+        system_message(tx, "world", "world", &msg, false, live)?;
+    }
+    Ok(spawned)
+}
+
+/// eventSchedulerService.ts:296
+pub fn try_spawn_zone(tx: &mut Tx<'_>, live: &mut Vec<Live>) -> Work<Option<Event>> {
+    let zones = wild_zones(tx)?;
+    if zones.is_empty() { return Ok(None); }
+
+    let active_rows = tx.ask(
+        "SELECT zone_id, effect_type FROM world_events WHERE zone_id IS NOT NULL AND status='active'",
+        &[],
+    )?;
+    let mut effects_by_zone: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for r in &active_rows {
+        if let (Some(zid), Some(eff)) = (rowbase::text(r, 0)?, rowbase::text(r, 1)?) {
+            effects_by_zone.entry(zid).or_default().insert(eff);
+        }
+    }
+
+    let free: Vec<(String, String)> = zones.iter()
+        .filter(|(id, _)| !effects_by_zone.contains_key(id))
+        .cloned()
+        .collect();
+    let pool = if free.is_empty() { &zones } else { &free };
+    let Some((zone_id, zone_name)) = pick_random(tx, pool)? else { return Ok(None) };
+    let zone_effects = effects_by_zone.get(zone_id);
+
+    let eligible: Vec<usize> = (0..15).filter(|&i| {
+        let Some(t) = templates::get(i) else { return false };
+        !zone_effects.is_some_and(|set| set.contains(t.effect_type))
+    }).collect();
+    if eligible.is_empty() { return Ok(None); }
+
+    tx.rng.unit();
+    let Some(index) = templates::pick_weighted(&eligible, tx.rng.x) else { return Ok(None) };
+    let Some(template) = templates::get(index) else { return Ok(None) };
+    let Some(resolved) = resolve_target(tx, &template, Some(zone_id))? else { return Ok(None) };
+
+    let spawned = spawn(tx, &SpawnParams {
+        kind: template.kind.to_string(),
+        zone_id: Some(zone_id.clone()),
+        title: resolved.title,
+        description: resolved.description,
+        effect_type: template.effect_type.to_string(),
+        effect_value: template.effect_value,
+        target_mob_id: None,
+        target_family: resolved.target_family,
+        target_resource: resolved.target_resource,
+        duration_hours: Some(templates::duration_hours(index)),
+        created_by: "system".to_string(),
+    })?;
+    if let Some(ref event) = spawned {
+        let summary = format!("{} \u{2014} {}", event.row.title, event.row.description);
+        system_message(tx, "world", "world", &format!("New event in {zone_name}: {summary}"), false, live)?;
+        system_message(tx, "zone", &format!("zone:{zone_id}"), &format!("New event: {summary}"), false, live)?;
+    }
+    Ok(spawned)
+}
+
+/// eventSchedulerService.ts:361. Runs expiry, due boss hook, boss spawn check, and ambient spawn check.
+pub fn check_and_spawn<F>(tx: &mut Tx<'_>, live: &mut Vec<Live>, resolve_due_bosses: F) -> Work<()>
+where
+    F: FnOnce(&mut Tx<'_>, &mut Vec<Live>) -> Work<()>,
+{
+    expire_stale(tx, live)?;
+    resolve_due_bosses(tx, live)?;
+    check_and_spawn_boss(tx, live)?;
+
+    let cutoff = time_ms(tx.now.saturating_sub(EVENT_RESPAWN_DELAY_MS))?;
+    let recent = tx.ask(
+        "SELECT id FROM world_events WHERE started_at >= (TIMESTAMP 'epoch' \
+         + ($1::bigint / 86400000) * INTERVAL '1 day' + ($1::bigint % 86400000) * INTERVAL '1 ms') LIMIT 1",
+        &[&cutoff],
+    )?;
+    if !recent.is_empty() { return Ok(()); }
+
+    let active_rows = tx.ask(
+        "SELECT count(*) FROM world_events WHERE status='active' AND type <> 'boss'",
+        &[],
+    )?;
+    let active = active_rows.get(0).and_then(|r| r.get_i64(0).ok().flatten()).ok_or(Fault::BadRow)?;
+    if active >= MAX_ACTIVE_EVENTS { return Ok(()); }
+
+    if tx.rng.unit() < 0.5 {
+        try_spawn_world_wide(tx, live)?;
+    } else {
+        try_spawn_zone(tx, live)?;
+    }
+    Ok(())
+}

@@ -1,0 +1,189 @@
+#![dialect(Rust)]
+
+use super::*;
+use onlineground::{Mob as Occupant, Status};
+use rows::encounter_sites::{self, EncounterSite};
+use session::Room;
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+
+// The request names the site, never the room. Remember overlap at admission,
+// before the board serializes a second auto order behind a room settlement.
+// Keep the claim across transaction retries. Dropping a rejected job releases it.
+type Key = (String, String);
+static PENDING: Mutex<BTreeMap<Key, usize>> = Mutex::new(BTreeMap::new());
+
+pub(super) struct Order { key: Key, overlap: bool }
+
+impl Order {
+    pub fn admit(player: &str, site: &str) -> Self {
+        let key = (player.to_string(), site.to_string());
+        let mut pending = PENDING.lock().unwrap_or_else(|e| e.into_inner());
+        let count = pending.entry(key.clone()).or_default();
+        let overlap = *count != 0;
+        *count = count.saturating_add(1);
+        Self { key, overlap }
+    }
+}
+
+impl Drop for Order {
+    fn drop(&mut self) {
+        let mut pending = PENDING.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(count) = pending.get_mut(&self.key) {
+            *count = count.saturating_sub(1);
+            if *count == 0 { pending.remove(&self.key); }
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn overlapping_orders_are_scoped_and_released() {
+    let first = Order::admit("alice", "nest");
+    assert!(!first.overlap);
+    assert!(!Order::admit("bob", "nest").overlap);
+    assert!(!Order::admit("alice", "cave").overlap);
+    let second = Order::admit("alice", "nest");
+    assert!(second.overlap);
+    drop(first);
+    assert!(Order::admit("alice", "nest").overlap);
+    drop(second);
+    assert!(!Order::admit("alice", "nest").overlap);
+}
+
+pub(super) fn find(tx: &mut Tx<'_>, player: &str, id: &str) -> Work<Option<EncounterSite>> {
+    let sql = format!("{} WHERE id=$1::text AND player_id=$2::text FOR UPDATE", encounter_sites::TABLE.select());
+    let rows = tx.ask(&sql, &[&id, &player])?;
+    rows.get(0).map(|r| EncounterSite::read(r)).transpose()
+}
+
+fn discard(tx: &mut Tx<'_>, player: &str, id: &str) -> Work<()> {
+    tx.ask("DELETE FROM rattle.room_fights WHERE player_id=$1::text AND site_id=$2::text", &[&player, &id])?;
+    Ok(())
+}
+
+fn plan(slots: &[fighters::Slot]) -> Work<Vec<rotations::Slot>> { slots.iter().map(load::slot).collect() }
+
+fn party(tx: &mut Tx<'_>, mobs: &[Occupant], room: i32, zone: &str, multiplier: f64) -> Work<(Vec<Json>, u32)> {
+    let mut result = Vec::new();
+    let mut family = 0;
+    for m in mobs.iter().filter(|m| m.room == room && m.status == Status::Alive) {
+        let Some(row) = wild::find(tx, &m.template_id)? else { continue; };
+        let mob = load::mob(&row, zone, 1.0, 1.0)?;
+        let (cap, xp) = sites::vitals(&row, m, multiplier)?;
+        family = mob.family;
+        let (rank, label) = match m.role.as_str() {
+            "elite" => (1u32, "Elite "), "mini_boss" => (2, "Mini-Boss "), _ => (0, ""),
+        };
+        result.push(object! { "slot": f64::from(m.slot), "mobId": format!("encounter-mob-{}", m.slot), "mob": mob.id,
+            "name": row.name.clone(), "role": m.role.clone(), "rank": rank, "prefix": m.prefix.clone(), "cap": cap, "xp": xp,
+            "display": load::display(&format!("{label}{}", row.name), m.prefix.as_deref()), "modifier": sites::prefix(m.prefix.as_deref()) });
+    }
+    Ok((result, family))
+}
+
+fn marks(events: &[onlineevents::Event], site: &EncounterSite, family: u32) -> Vec<Json> {
+    let mut result = Vec::new();
+    for event in events {
+        let row = &event.row;
+        if row.target_family.as_ref().is_some_and(|s| s != &site.mob_family_id) { continue; }
+        if let Some(kind) = (0..worldevents::COUNT).find(|i| worldevents::text(*i).0 == row.title) {
+            let target = if row.target_family.is_some() { family } else { 0 };
+            result.push(object! { "kind": kind, "target": target });
+        }
+    }
+    result
+}
+
+impl Battle {
+    pub(super) fn enter(&self, tx: &mut Tx<'_>, id: &str, manual: bool) -> Work<Done> {
+        if self.order.as_ref().is_some_and(|o| o.overlap) && find(tx, &self.player, id)?.is_some() {
+            return Ok(self.error(409, "ENCOUNTER_SITE_UNAVAILABLE", "Encounter site is no longer available"));
+        }
+        sites::lockout(tx, &self.player, Some(id))?;
+        if manual {
+            if let Some(room) = Room::read(tx, &self.player, id)? { return room.start_reply(); }
+        } else { discard(tx, &self.player, id)?; }
+        let mut done = self.begin(tx, id, manual)?;
+        if !manual { sites::lockout(tx, &self.player, None)?; }
+        if done.status >= 400 { done.save_refusal = true; }
+        Ok(done)
+    }
+
+    fn begin(&self, tx: &mut Tx<'_>, id: &str, manual: bool) -> Work<Done> {
+        let player = self.player.as_str();
+        let Some(site) = find(tx, player, id)? else {
+            return Ok(self.error(404, "NOT_FOUND", "Encounter site not found"));
+        };
+        let hp = onlinepools::hp(tx, player)?.ok_or(Fault::BadRow)?;
+        if hp.recovering { return Ok(self.error(400, "IS_RECOVERING", "Cannot perform action while recovering")); }
+        if let Err(error) = onlinebag::assert_not_over_encumbered(tx, player)? { return Ok(refused(&error, &self.request)); }
+        if hp.current == 0 { return Ok(self.error(400, "NO_HP", "Cannot fight with 0 HP. Rest to recover health.")); }
+        let here = tx.ask("SELECT id FROM players WHERE id=$1::text AND current_zone_id=$2::text", &[&player, &site.zone_id])?;
+        if here.is_empty() { return Ok(self.error(403, "WRONG_ZONE", "You must be in this zone to perform this action")); }
+        let Some(state) = onlineground::persist_decay(tx, &site)? else {
+            return Ok(self.error(410, "SITE_DECAYED", "Encounter site has decayed"));
+        };
+        let current = state.mobs.iter().filter(|m| m.status == Status::Alive && m.room >= site.current_room).map(|m| m.room).min();
+        let Some(current) = current else { return self.decayed(tx, &site, &state.mobs, manual); };
+        if current != site.current_room {
+            tx.ask("UPDATE encounter_sites SET current_room=$2::integer WHERE id=$1::text", &[&id, &current])?;
+        }
+        let (zone, family) = sites::labels(tx, &site)?;
+        let mut local = onlineevents::active(tx, Some(&site.zone_id))?;
+        let global = onlineevents::active(tx, None)?;
+        let modifiers = onlineevents::effects(&local, &global, Some(&site.mob_family_id), None)?.multipliers;
+        let (members, group) = party(tx, &state.mobs, current, &zone, modifiers.mob_hp)?;
+        if members.is_empty() { return Ok(self.error(410, "SITE_DECAYED", "No valid mobs in encounter room")); }
+        local.extend(global);
+        let events = marks(&local, &site, group);
+        let prep = fighters::prepare(tx, player, None, hp.max)?;
+        let levels = prep.scaling.levels;
+        let mut form = styles::Form { ranged: levels.ranged as u32, magic: levels.magic as u32, broken: 0 };
+        let (mask, worn) = load::gear(tx, player, &mut form)?;
+        let (stock, bottles) = load::stock(&prep.potions)?;
+        let s = prep.progression.attributes;
+        let base = object! {
+            "playerId": player, "username": self.username.clone(), "siteId": id, "siteName": site.name,
+            "mobFamilyId": site.mob_family_id, "mobFamilyName": family, "zoneId": site.zone_id, "zoneName": zone,
+            "room": f64::from(current), "totalRooms": f64::from(site.total_rooms), "marks": events, "party": members,
+            "attributes": vec![s.vitality, s.strength, s.dexterity, s.intelligence, s.luck, s.evasion],
+            "skills": vec![levels.melee as u32, form.ranged, form.magic, form.broken], "mask": mask, "worn": worn.to_vec(),
+            "attackSkill": prep.attack_skill, "boost": prep.guild.xp_boost, "stock": stock.to_vec(),
+            "guildDamage": prep.guild.combat_damage, "guildDefence": prep.guild.defense_boost,
+            "bottles": bottles.into_iter().map(|b| object! { "index": b.index, "id": b.id, "name": b.name }).collect::<Vec<_>>(),
+            "hp": hp.current, "stamina": prep.resources.stamina.current, "mana": prep.resources.mana.current
+        };
+        let mut room = Room::open(base, tx.rng.x, manual)?;
+        if manual {
+            room.save(tx, player, id)?;
+            return room.start_reply();
+        }
+        let slots = plan(&prep.template)?;
+        let mut rounds = Vec::new();
+        while room.fight.outcome == 0 { rounds.push(room.play(tx, &slots, None)?); }
+        rounds::finish_effects(&mut rounds)?;
+        let reply = object! { "rounds": rounds, "initialMobs": room.initial(false)? };
+        self.finish_room(tx, id, &room, reply)
+    }
+
+    pub(super) fn advance(&self, tx: &mut Tx<'_>, id: &str, target: Option<f64>) -> Work<Done> {
+        let player = self.player.as_str();
+        let Some(mut room) = Room::read(tx, player, id)? else {
+            sites::lockout(tx, player, None)?;
+            return Ok(saved(self.error(400, "NO_COMBAT_SESSION", "No active manual combat session. Call start-room first.")));
+        };
+        let template = fighters::active_template(tx, player)?;
+        onlinegrowth::skill_points(tx, player)?;
+        let mut reply = room.play(tx, &plan(&template)?, target)?;
+        if room.fight.outcome == 0 {
+            room.save(tx, player, id)?;
+            put(&mut reply, "outcome", "ongoing");
+            for key in ["roomCleared", "siteCleared", "defeated"] { put(&mut reply, key, false); }
+            for key in ["fleeResult", "respawnedTo"] { put(&mut reply, key, Json::Null); }
+            return Ok(json(200, &reply));
+        }
+        discard(tx, player, id)?;
+        self.finish_room(tx, id, &room, reply)
+    }
+}
