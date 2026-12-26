@@ -1,0 +1,78 @@
+use super::Checked;
+use crate::Call;
+
+pub fn get_friends(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_block(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_block(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn delete_block_id(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_mail(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_mail_inbox(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_mail_sent(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_mail_unread_count(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn delete_mail_id(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_mail_id(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_request(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_request_search(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_requests_incoming(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_requests_outgoing(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_requests_id_accept(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_requests_id_decline(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn delete_id(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_id_profile(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_id_spar(_call: &Call) -> Checked {
+    Ok(())
+}

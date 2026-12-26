@@ -1,0 +1,38 @@
+use super::Checked;
+use crate::Call;
+
+pub fn get_logs(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_logs_id(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_logs_id_fights(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_sites(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_sites_abandon(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_sites_id_abandon(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_sites_id_auto_resolve(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_sites_id_round(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_sites_id_start_room(_call: &Call) -> Checked {
+    Ok(())
+}

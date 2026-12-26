@@ -1,0 +1,50 @@
+use super::Checked;
+use crate::Call;
+
+pub fn post_challenge(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_history(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_history_match_id(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_ladder(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_notifications(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_notifications_count(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_notifications_read(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_notifications_scouts(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_notifications_scouts_count(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_notifications_scouts_read(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_rating(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_scout(_call: &Call) -> Checked {
+    Ok(())
+}

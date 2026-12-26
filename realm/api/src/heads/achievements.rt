@@ -1,0 +1,22 @@
+use super::Checked;
+use crate::Call;
+
+pub fn get_achievements(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_title(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn put_title(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_unclaimed_count(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_id_claim(_call: &Call) -> Checked {
+    Ok(())
+}

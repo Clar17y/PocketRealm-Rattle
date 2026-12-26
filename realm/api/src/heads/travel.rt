@@ -1,0 +1,47 @@
+use super::Checked;
+use crate::Call;
+use crate::check::Fields;
+use super::SKILLS;
+
+// ---- Travel, exploration and combat
+
+/// `services/zoneRoutesService.ts` 167
+pub fn travel(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let _zone = body.at("zoneId").text().uuid().get();
+    body.end()
+}
+
+/// `services/exploration/helpers.ts` 29
+pub fn estimate_exploration(call: &Call) -> Checked {
+    let mut query = Fields::new(&call.query);
+    let _turns = query.at("turns").whole_from_text().get();
+    let _zone = query.at("zoneId").given().map(|it| it.text().uuid().get());
+    query.end()
+}
+
+/// `services/exploration/helpers.ts` 34
+pub fn explore(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let _zone = body.at("zoneId").text().uuid().get();
+    let _turns = body.at("turns").whole().get();
+    let _tier = body.at("tier").given().map(|it| it.whole().least(1).get());
+    let family = body.at("trackingFamilyId").given().map(|it| it.text().uuid().get());
+    let node = body.at("prospectingResourceNodeId").given().map(|it| it.text().uuid().get());
+    let are_both = family.is_some_and(|it| !it.is_empty()) && node.is_some_and(|it| !it.is_empty());
+    body.refuse_if(are_both, "prospectingResourceNodeId", "Choose either mob tracking or resource prospecting.");
+    body.end()
+}
+
+/// `services/combat/helpers.ts` 20
+pub fn fight(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let _zone = body.at("zoneId").text().uuid().get();
+    let _mob = body.at("mobTemplateId").given().map(|it| it.text().uuid().get());
+    let _skill = body.at("attackSkill").given().map(|it| it.one_of(SKILLS));
+    body.end()
+}
+
+pub fn get_travel(_call: &Call) -> Checked {
+    Ok(())
+}

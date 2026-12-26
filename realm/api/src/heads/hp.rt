@@ -1,0 +1,18 @@
+use super::Checked;
+use crate::Call;
+
+pub fn get_hp(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_recover(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_rest(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_rest_estimate(_call: &Call) -> Checked {
+    Ok(())
+}

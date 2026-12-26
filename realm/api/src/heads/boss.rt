@@ -1,0 +1,22 @@
+use super::Checked;
+use crate::Call;
+
+pub fn get_active(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_history(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_id(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_id_round_num(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_id_signup(_call: &Call) -> Checked {
+    Ok(())
+}

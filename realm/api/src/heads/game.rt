@@ -1,0 +1,6 @@
+use super::Checked;
+use crate::Call;
+
+pub fn get_bootstrap(_call: &Call) -> Checked {
+    Ok(())
+}

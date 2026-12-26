@@ -1,0 +1,58 @@
+use super::Checked;
+use crate::Call;
+
+pub fn get_inventory(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_loot_claim(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_loot_session_id(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_repair(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_repair_equipped(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_sell(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_sell_bulk(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_stash(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_stash_deposit(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_stash_deposit_batch(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_stash_withdraw(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_stash_withdraw_batch(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_use(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn delete_id(_call: &Call) -> Checked {
+    Ok(())
+}

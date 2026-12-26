@@ -1,0 +1,10 @@
+use super::Checked;
+use crate::Call;
+
+pub fn post_mine(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_nodes(_call: &Call) -> Checked {
+    Ok(())
+}

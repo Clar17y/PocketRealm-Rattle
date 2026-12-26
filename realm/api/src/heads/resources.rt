@@ -1,0 +1,14 @@
+use super::Checked;
+use crate::Call;
+
+pub fn get_resources(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_estimate(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_rest(_call: &Call) -> Checked {
+    Ok(())
+}

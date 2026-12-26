@@ -1,0 +1,86 @@
+use super::Checked;
+use crate::Call;
+use crate::check::Fields;
+use crate::text::is_name;
+
+// ---- Accounts, `services/authRouteService.ts` 32 to 71
+
+pub fn register(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let _username = body.at("username").text().least(3).most(32).like(is_name, "Invalid").get();
+    let _email = body.at("email").text().email().get();
+    let _password = body.at("password").text().least(10).most(100).get();
+    body.end()
+}
+
+pub fn login(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let _email = body.at("email").text().email().get();
+    let _password = body.at("password").text().get();
+    body.end()
+}
+
+pub fn refresh(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let _token = body.at("refreshToken").text().least(1).get();
+    body.end()
+}
+
+pub fn verify_email(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let _token = body.at("token").text().least(1).get();
+    body.end()
+}
+
+pub fn forgot_password(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let _email = body.at("email").text().email().get();
+    body.end()
+}
+
+pub fn reset_password(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let _token = body.at("token").text().least(1).get();
+    let _password = body.at("password").text().least(10).most(100).get();
+    body.end()
+}
+
+pub fn change_email(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let _email = body.at("email").text().email().get();
+    let _password = body.at("password").text().get();
+    body.end()
+}
+
+pub fn change_password(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let _current = body.at("currentPassword").text().get();
+    let _new = body.at("newPassword").text().least(10).most(100).get();
+    body.end()
+}
+
+pub fn join_season(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let _username = body.at("username").text().least(3).most(32).like(is_name, "Invalid").get();
+    body.end()
+}
+
+pub fn get_characters(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_logout(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_resend_verification(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_season_archives(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_switch_player(_call: &Call) -> Checked {
+    Ok(())
+}

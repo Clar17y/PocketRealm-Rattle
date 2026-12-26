@@ -1,0 +1,62 @@
+use super::Checked;
+use crate::Call;
+
+pub fn get_active(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_cooldowns(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_history(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_launch(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_shop(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_shop_purchase(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_id(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_id_abandon(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_id_auto_resolve(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_id_force_round(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_id_force_start(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn patch_id_heal_target(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_id_recover(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_id_signup(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn patch_id_target(_call: &Call) -> Checked {
+    Ok(())
+}

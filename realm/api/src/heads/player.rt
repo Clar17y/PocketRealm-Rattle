@@ -1,0 +1,78 @@
+use super::Checked;
+use crate::Call;
+use json::Json;
+use crate::check::{Field, Fields};
+use super::SKILLS;
+
+const RARITIES: &[&str] = &["none", "common", "uncommon", "rare", "epic", "legendary"];
+
+// ---- The player, `routes/player.ts` 151 to 280
+
+pub fn spend_attribute_points(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    const NAMES: &[&str] = &["vitality", "strength", "dexterity", "intelligence", "luck", "evasion"];
+    let is_name = matches!(call.body.get("attribute"), Some(Json::Text(text)) if NAMES.contains(&text.as_str()));
+    body.refuse_if(!is_name, "attribute", "Invalid attribute type");
+    let _points = body.at("points").given().map_or(1, |it| it.whole().positive().get());
+    body.end()
+}
+
+pub fn change_settings(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    for name in ["combatLogSpeedMs", "explorationSpeedMs"] {
+        let _speed = body.at(name).given().map(|it| it.whole().least(100).most(1000).multiple_of(100).get());
+    }
+    let _skips = body.at("autoSkipKnownCombat").given().map(Field::flag);
+    let turns = body.at("defaultExploreTurns").given();
+    let _turns = turns.map(|it| it.whole().least(100).most(2500).multiple_of(10).get());
+    let _heals = body.at("quickRestHealPercent").given().map(|it| it.whole().least(25).most(100).multiple_of(25).get());
+    for name in ["defaultRefiningMax", "lowHpWarning"] {
+        let _flag = body.at(name).given().map(Field::flag);
+    }
+    for name in ["confirmRarity", "lootRevealRarity", "forgeConfirmRarity"] {
+        let _rarity = body.at(name).given().map(|it| it.one_of(RARITIES));
+    }
+    let _home = body.at("homeTownId").given().map(|it| it.text().uuid().get());
+    for name in [
+        "showNpcDialogue", "showItemFlavourText", "showBestiaryLore", "notifyPvpAttack", "notifyPvpScout",
+        "notifyBossAppeared", "notifyBossKilled", "notifyTurnBankFull", "notifyExpeditionStarted",
+        "notifyExpeditionFinished",
+    ] {
+        let _flag = body.at(name).given().map(Field::flag);
+    }
+    let is_empty = body.is_empty();
+    body.refuse_if(is_empty, "", "At least one setting required");
+    body.end()
+}
+
+pub fn advance_tutorial(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let _step = body.at("step").whole().least(-1).most(13).get();
+    body.end()
+}
+
+pub fn claim_starter_weapon(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let _weapon = body.at("weaponType").one_of(SKILLS);
+    body.end()
+}
+
+pub fn get_player(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_attributes(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_buffs(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_equipment(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_skills(_call: &Call) -> Checked {
+    Ok(())
+}

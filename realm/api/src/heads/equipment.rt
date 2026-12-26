@@ -1,0 +1,14 @@
+use super::Checked;
+use crate::Call;
+
+pub fn post_equip(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_init(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_unequip(_call: &Call) -> Checked {
+    Ok(())
+}

@@ -1,0 +1,14 @@
+use super::Checked;
+use crate::Call;
+
+pub fn get_events(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_zone_zone_id(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_id(_call: &Call) -> Checked {
+    Ok(())
+}

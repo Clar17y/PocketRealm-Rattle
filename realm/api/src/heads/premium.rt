@@ -1,0 +1,6 @@
+use super::Checked;
+use crate::Call;
+
+pub fn get_status(_call: &Call) -> Checked {
+    Ok(())
+}

@@ -1,0 +1,150 @@
+use super::Checked;
+use crate::Call;
+
+pub fn get_analytics_balance(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_analytics_latency(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_analytics_latency_actions(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_boss_spawn(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_encounter_spawn(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_events_active(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_events_spawn(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_events_templates(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_events_id_cancel(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_expedition_fill(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_expedition_reset_cooldowns(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_guild_treasury(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_items_grant(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_items_templates(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_mob_families(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_mobs(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_player_attributes(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_player_level(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_player_xp(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_premium_grant(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_resource_nodes(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_resource_nodes_spawn(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_scheduler_status(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_seasons(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_seasons(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_seasons_id_activate(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_seasons_id_bootstrap(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_seasons_id_end(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_seasons_id_evaluate_rewards(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_seasons_id_merge(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_set_skill_level(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_set_skill_levels(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_tokens_grant(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_turns_grant(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_zones(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_zones_discover_all(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_zones_teleport(_call: &Call) -> Checked {
+    Ok(())
+}

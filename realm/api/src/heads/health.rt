@@ -1,0 +1,14 @@
+use super::Checked;
+use crate::Call;
+
+pub fn get_health(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_live(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_ready(_call: &Call) -> Checked {
+    Ok(())
+}

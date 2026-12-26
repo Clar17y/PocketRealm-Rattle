@@ -1,0 +1,130 @@
+use super::Checked;
+use crate::Call;
+use crate::check::Fields;
+
+// ---- Guilds, `routes/guild.ts` 30 to 59 and 210 to 268
+
+pub fn found_guild(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let _name = body.at("name").text().least(3).most(32).trim().get();
+    let _tag = body.at("tag").text().least(2).most(4).trim().get().to_uppercase();
+    let _description = body.at("description").given().map(|it| it.filled().map(|it| it.text().most(200).trim().get()));
+    body.end()
+}
+
+pub fn change_guild(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let _mode = body.at("recruitmentMode").given().map(|it| it.one_of(&["open", "request_to_join", "closed"]));
+    let _level = body.at("minLevelRequirement").given().map(|it| it.whole().least(0).most(100).get());
+    let _tax = body.at("taxRate").given().map(|it| it.whole().least(0).most(20).get());
+    let _description = body.at("description").given().map(|it| it.filled().map(|it| it.text().most(200).trim().get()));
+    body.end()
+}
+
+pub fn contribute_turns(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let _amount = body.at("amount").whole().positive().get();
+    let _source = body.at("source").given().map(|it| it.one_of(&["player", "guild"]));
+    body.end()
+}
+
+pub fn contribute_materials(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let _template = body.at("templateId").text().uuid().get();
+    let _quantity = body.at("quantity").whole().positive().get();
+    body.end()
+}
+
+pub fn choose_path(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let _path = body.at("path").one_of(&["warfare", "industry", "discovery"]);
+    body.end()
+}
+
+pub fn get_guild(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_search(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn delete_id(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_id(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_id_contracts(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_id_demote(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_id_join(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_id_kick(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_id_leave(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_id_log(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_id_projects(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_id_projects_start(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_id_promote(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_id_request(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_id_requests(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_id_requests_request_id_accept(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_id_requests_request_id_reject(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_id_specialization(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn respec_path(call: &Call) -> Checked {
+    choose_path(call)
+}
+
+pub fn post_id_transfer(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_id_upgrades(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_id_upgrades_activate(_call: &Call) -> Checked {
+    Ok(())
+}

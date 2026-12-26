@@ -1,0 +1,14 @@
+use super::Checked;
+use crate::Call;
+
+pub fn get_skillpoints(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_allocate(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_respec(_call: &Call) -> Checked {
+    Ok(())
+}

@@ -1,0 +1,61 @@
+use super::Checked;
+use crate::Call;
+use crate::check::Fields;
+
+// ---- Combat templates, `routes/templates.ts` 24 to 63
+
+/// Returns whether there is a condition, and whether there is an action for it.
+fn read_slot(slot: &mut Fields) {
+    const KINDS: &[&str] = &[
+        "resource_below", "resource_above", "has_buff", "has_debuff", "no_buff", "no_debuff", "any_debuff",
+        "any_magic_dot",
+    ];
+    let _order = slot.at("sortOrder").whole().least(0).get();
+    let _action = slot.at("actionId").text().least(1).get();
+    let condition = slot.at("condition").given().map(|it| {
+        it.object(|condition| {
+            let kind = condition.at("type").one_of(KINDS);
+            let resource = condition.at("resource").given().map(|it| it.one_of(&["hp", "stamina", "mana"]));
+            let threshold = condition.at("threshold").given().map(|it| it.whole().least(0).most(100).get());
+            let effect = condition.at("effectName").given().map(|it| it.text().least(1).get());
+            let is_unclear = kind < 2 && (resource.is_none() || threshold.is_none());
+            condition.refuse_if(is_unclear, "", "resource and threshold are required for resource conditions");
+            let is_nameless = (2..6).contains(&kind) && effect.is_none();
+            condition.refuse_if(is_nameless, "", "effectName is required for buff/debuff conditions");
+        })
+    });
+    let action = slot.at("thenActionId").given().map(|it| it.text().least(1).get());
+    let has_action = action.is_some_and(|it| !it.is_empty());
+    let is_half = condition.is_some() != has_action;
+    slot.refuse_if(is_half, "", "condition and thenActionId must both be present or both absent");
+}
+
+pub fn create_template(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let _name = body.at("name").text().least(1).most(64).get();
+    let _slots = body.at("slots").list(1, usize::MAX, |slot| slot.object(read_slot));
+    body.end()
+}
+
+pub fn change_template(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let _name = body.at("name").given().map(|it| it.text().least(1).most(64).get());
+    let _slots = body.at("slots").given().map(|it| it.list(1, usize::MAX, |slot| slot.object(read_slot)));
+    body.end()
+}
+
+pub fn get_templates(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_active(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn delete_id(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn post_id_activate(_call: &Call) -> Checked {
+    Ok(())
+}

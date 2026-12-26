@@ -1,0 +1,78 @@
+use super::Checked;
+use crate::Call;
+use crate::check::Fields;
+use crate::text::{is_ticket, trimmed};
+
+// ---- Support tickets, `routes/support.ts` and `services/supportTicketSchemas.ts`
+
+const STATUSES: &[&str] =
+    &["new", "needs_info", "duplicate", "accepted", "rejected", "security", "known_issue", "closed"];
+
+pub fn open_ticket(call: &Call) -> Checked {
+    const CATEGORIES: &[&str] = &["bug", "suggestion", "balance", "account", "security", "abuse", "other"];
+    const AREAS: &[&str] = &[
+        "combat", "exploration", "crafting", "inventory", "social", "guild", "casino", "payments", "auth", "mobile",
+        "performance", "other",
+    ];
+    let mut body = Fields::new(&call.body);
+    let _privacy = body.at("privacy").one_of(&["public_candidate", "private", "not_sure"]);
+    let _category = body.at("category").one_of(CATEGORIES);
+    let _area = body.at("area").one_of(AREAS);
+    let _title = body.at("title").text().trim().least(5).most(120).get();
+    let _description = body.at("description").text().trim().least(10).most(4000).get();
+    for (name, most) in [
+        ("expectedBehavior", 2000), ("actualBehavior", 2000), ("reproductionSteps", 3000), ("screen", 80),
+        ("appVersion", 80), ("apiVersion", 80), ("browser", 160), ("device", 160), ("requestId", 64),
+        ("sentryEventId", 64),
+    ] {
+        let _text = body.at(name).given().map(|it| it.text().trim().most(most).get());
+    }
+    let _attachments = body.at("attachments").given().map(|it| {
+        it.list(0, 5, |file| {
+            file.object(|file| {
+                let _name = file.at("name").text().most(160).get();
+                let _url = file.at("url").text().url().get();
+                let _type = file.at("contentType").given().map(|it| it.text().most(120).get());
+                let _size = file.at("sizeBytes").given().map(|it| it.whole().least(0).most(10_000_000).get());
+                file.nothing_else();
+            })
+        })
+    });
+    body.nothing_else();
+    body.end()
+}
+
+pub fn change_ticket(call: &Call) -> Checked {
+    const FLAGS: &[&str] = &["personal_data", "payment", "account", "security", "exploit", "harassment"];
+    let mut address = Fields::new(&call.address);
+    let _ticket = address.at("publicId").text().trim().like(is_ticket, "Invalid").get();
+    address.end()?;
+    let mut body = Fields::new(&call.body);
+    let _status = body.at("status").given().map(|it| it.one_of(STATUSES));
+    let _note = body.at("note").given().map(|it| it.text().trim().most(2000).get());
+    let _issue = body.at("githubIssueUrl").given().map(|it| it.filled().map(|it| it.text().url().most(500).get()));
+    let _same = body.at("duplicateTicketIds").given().map(|it| it.list(0, 20, |id| id.text().trim().most(24).get()));
+    let _flags = body.at("sensitivityFlags").given().map(|it| it.list(0, 8, |flag| flag.one_of(FLAGS)));
+    let is_empty = body.is_empty();
+    body.nothing_else();
+    body.refuse_if(is_empty, "", "At least one update field is required");
+    body.end()
+}
+
+pub fn list_tickets(call: &Call) -> Checked {
+    let mut query = Fields::new(&call.query);
+    let listed = query.at("status").given().map(|it| it.text().get()).unwrap_or(String::from("new"));
+    let statuses: Vec<&str> = listed.split(',').map(trimmed).filter(|name| !name.is_empty()).collect();
+    let unknown: Vec<&str> = statuses.iter().copied().filter(|name| !STATUSES.contains(name)).collect();
+    query.refuse_if(statuses.is_empty(), "status", "At least one support ticket status is required");
+    let problem = format!("Unsupported support ticket status: {}", unknown.join(", "));
+    query.refuse_if(!unknown.is_empty(), "status", &problem);
+    let _limit = query.at("limit").given().map(|it| it.whole_from_text().least(1).most(500).get());
+    let _after = query.at("createdAfter").given().map(|it| it.text().date_time().get());
+    query.nothing_else();
+    query.end()
+}
+
+pub fn export_tickets(call: &Call) -> Checked {
+    list_tickets(call)
+}

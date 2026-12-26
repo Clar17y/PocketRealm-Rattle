@@ -1,0 +1,32 @@
+use super::Checked;
+use crate::Call;
+use crate::check::Fields;
+
+// ---- The casino, `routes/casino.ts` 31 to 52
+
+pub fn exchange_turns(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let _turns = body.at("turns").whole().positive().get();
+    body.end()
+}
+
+pub fn bet(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    const KINDS: &[&str] = &["straight", "split", "red", "black", "odd", "even", "dozen", "column", "corner"];
+    let _kind = body.at("betType").one_of(KINDS);
+    let _value = body.at("betValue").text().get();
+    let _amount = body.at("amount").whole().positive().get();
+    body.end()
+}
+
+pub fn get_roulette_history(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_roulette_round(_call: &Call) -> Checked {
+    Ok(())
+}
+
+pub fn get_roulette_stats(_call: &Call) -> Checked {
+    Ok(())
+}
