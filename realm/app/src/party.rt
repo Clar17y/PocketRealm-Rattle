@@ -1,7 +1,7 @@
 //! One realm of a private group, and the way into it. The signed-in owner is
 //! determined by the session before a character file is opened. Solo requests
 //! never enter this dispatcher.
-use crate::{account_page, art, boss_page, casino_log, casino_page, characters, event_page, expeditions, figures, friend_page, front_page, guild_page, guide_page, host, page, pvp_ledger,
+use crate::{account_page, art, bestiary_page, boss_page, casino_log, casino_page, characters, event_page, expeditions, figures, friend_page, front_page, guild_page, guide_page, host, page, pvp_ledger,
     settings, site_fight, state, world, Plan, Server, HTML, JSON, TEXT};
 use crate::account_page::Door;
 use crate::boss_store::{Command, Fight};
@@ -435,10 +435,10 @@ impl Party {
             self.refresh(&changes);
             return Ok(html);
         }
-        if path == crate::boss_guide::PATH {
+        if bestiary_page::path(path) {
             if fields.is_some() { return Err("NOT_FOUND"); }
             self.shared.intact(save, Shared::Encounters)?;
-            let html = crate::boss_guide::render(&g, self.bosses.state.members[slot].seen);
+            let html = bestiary_page::render(&g, path, self.bosses.state.members[slot].seen)?;
             return Ok(Server::finish(html, &g, path, time, *hints));
         }
         if path == "/casino" || path == casino_page::WAIT {

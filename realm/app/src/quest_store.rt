@@ -99,7 +99,7 @@ pub fn validate(g: &Game, time: u64) -> Outcome<()> {
     let Some(b) = &g.quests else { return Ok(()) };
     if b.updated > time { return Err("CLOCK_RANGE"); }
     let access = quest_events::access(g);
-    if !quests::validate(b, access) || access.prefixed != g.quest_prefix
+    if !quests::validate(b, access) || quest_events::local_prefix(g) != g.quest_prefix
         || g.origin.as_ref().is_some_and(|o| b.started < o.created)
         || g.hero.turn_at > b.updated || g.hero.hp_at > b.updated
         || g.hero.mana_at > b.updated || g.hero.stamina_at > b.updated { return Err(BAD_SAVE); }
@@ -132,7 +132,7 @@ pub fn apply(g: &mut Game, time: u64, action: Action) -> Outcome<Receipt> {
     let paid = if matches!(&action, Action::QuestOpen) {
         if g.quests.is_some() { return Err("QUEST_ALREADY_OPEN"); }
         g.quests = Some(quests::open(seed(g), time, access)?);
-        g.quest_prefix = access.prefixed;
+        g.quest_prefix = quest_events::local_prefix(g);
         0
     } else {
         let b = g.quests.as_mut().ok_or("QUEST_NOT_STARTED")?;
@@ -156,7 +156,7 @@ pub fn settle(before: &Game, next: &mut Game, receipt: &Receipt, time: u64) -> O
         next.quests = before.quests;
         return Ok(());
     }
-    next.quest_prefix = quest_events::has_prefix_access(next);
+    next.quest_prefix = quest_events::local_prefix(next);
     let events = quest_events::collect(before, next, receipt)?;
     let b = next.quests.as_mut().ok_or("INVALID_STATE")?;
     for event in events {

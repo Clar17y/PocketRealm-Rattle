@@ -940,8 +940,8 @@ footer span {color:var(--accent); margin:0 7px}
 
 /* World bosses */
 .boss-page {max-width:46rem; margin-inline:auto; overflow-wrap:anywhere; font-variant-numeric:tabular-nums}
-.boss-page nav,.vex nav {display:flex; flex-wrap:wrap; justify-content:start; gap:0 1.25rem}
-.boss-page nav a,.vex nav a {height:auto; font-size:.96rem}
+.boss-page nav,.vex nav,nav.tabs {display:flex; flex-wrap:wrap; justify-content:start; gap:0 1.25rem}
+.boss-page nav a,.vex nav a,nav.tabs a {height:auto; font-size:.96rem}
 .boss-page .row {gap:4px 14px}
 .boss-page .panel {padding:clamp(14px,3vw,24px); margin-bottom:16px}
 .boss-page .panel p {margin:10px 0}
@@ -1087,6 +1087,18 @@ form:not(:has(.outside>:hover)):has(.outside>[value="46"]:checked) .inside :nth-
 .casino-page .heat {display:grid; grid-template-columns:repeat(auto-fit,minmax(13rem,1fr)); gap:8px 24px}
 .casino-page .heat li {display:flex; align-items:center; gap:10px; padding:3px 0}
 .casino-page progress {flex:1; min-width:0; height:8px; accent-color:var(--accent)}
+
+/* Bestiary */
+nav.tabs {margin-bottom:14px}
+nav.tabs a {padding:10px 0}
+.beasts {display:grid; grid-template-columns:repeat(auto-fill,minmax(min(30%,8.5rem),1fr)); gap:10px}
+.beasts .panel {display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; min-height:7.6rem; margin:0; padding:10px 6px; text-align:center; text-decoration:none; font-size:.88rem; overflow-wrap:anywhere}
+.beasts a.panel:hover {border-color:var(--accent)}
+.beasts img {width:56px; height:56px; image-rendering:pixelated; object-fit:contain}
+.beasts b {color:#ffe3a1}
+.beasts .unknown,.pieces .unknown {border-style:dashed; background:none; color:var(--muted)}
+.beast .drop img {border:2px solid; border-radius:6px; padding:2px; width:44px; height:44px}
+.variants {display:flex; flex-wrap:wrap; gap:6px; margin:0; padding:0; list-style:none}
 
 /* Guilds */
 .guild-page {max-width:46rem; margin-inline:auto; overflow-wrap:anywhere; font-variant-numeric:tabular-nums}

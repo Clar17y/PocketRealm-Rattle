@@ -120,6 +120,10 @@ def interrupt_route(app, counts, before, after, form):
         for wrote in (0, 1):
             with fixture(before) as save:
                 with instance(command, app[1], save.parent, NOW) as (port, proc):
+                    # The first request makes the daily backup. Interrupt only
+                    # the replacement for travel, after that copy is complete.
+                    ok(request(port, "/map"))
+                    require(save.read_bytes() == before, "map preserves departure")
                     with hand.replacing(proc, wrote):
                         frame(port, TRAVEL, form, abandon=True)
                 require(save.read_bytes() == (after if wrote else before), "whole route or no route")

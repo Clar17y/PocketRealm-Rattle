@@ -1,8 +1,9 @@
 //! Achievement subscriptions from 49b2bb4. A counter payment and a check
 //! of that counter are separate operations in routeHelpers.trackAchievements.
 use crate::boss_log::Note;
+use crate::known::{self, Known, VARIANTS, row};
 use crate::state::{Action, Game, Outcome, Receipt};
-use crate::{direct, hunt, patrol, ruins, study, wares, world};
+use crate::{direct, hunt, patrol, ruins, study, world};
 
 const KILLS: usize = 0;
 const ZONES: usize = 1;
@@ -35,7 +36,6 @@ pub const FAMILY: usize = 36;
 pub const STORED: [usize; 7] = [CRAFTS, RARES, EPICS, UPGRADES, GATHERS, TURNS, DEATHS];
 
 const FOREST_MOBS: usize = 11;
-pub const PREFIXES: u32 = 0b111_1111_1110; // Normal (bit zero) has no prefix row.
 const ENCOUNTER_COST: u32 = 50;
 const GATHER_COST: u64 = 30; // An event can only raise it.
 const MAX_GATHER: u32 = 200;
@@ -52,12 +52,6 @@ impl Counters {
 }
 
 fn bit(key: usize) -> u64 { 1u64 << key }
-
-// Travel out of Forest Edge writes to the original eleven rows too.
-pub fn entry(g: &Game, id: usize) -> Option<&hunt::Entry> {
-    if id < FOREST_MOBS { g.hunt.as_ref()?.entries.get(id) }
-    else { g.world.as_ref()?.entries.get(id) }
-}
 
 fn latest(g: &Game, id: usize) -> Option<&hunt::Log> {
     if id < FOREST_MOBS {
@@ -79,7 +73,7 @@ fn confirmed(g: &Game, id: usize, row: &hunt::Entry) -> u32 {
     }
     if let Some(log) = latest(g, id) {
         if g.world.is_none() && !g.journey.as_ref().is_some_and(|j| j.last.at != 0) {
-            mask |= row.seen & PREFIXES;
+            mask |= row.seen & VARIANTS;
         }
         if log.mob as usize == id && (1..=10).contains(&log.prefix) {
             mask |= 1 << log.prefix;
@@ -91,7 +85,7 @@ fn confirmed(g: &Game, id: usize, row: &hunt::Entry) -> u32 {
 pub fn initial(g: &Game) -> Counters {
     let mut c = Counters::empty();
     for (id, mask) in c.seen.iter_mut().enumerate() {
-        if let Some(row) = entry(g, id) { *mask = confirmed(g, id, row); }
+        if let Some(row) = row(g, id as u32) { *mask = confirmed(g, id, row); }
     }
     c
 }
@@ -122,23 +116,19 @@ pub fn valid(g: &Game, c: &Counters) -> bool {
         || (rolls != 0 && (first == 0
             || first as u64 + rolls + g.deliveries.since(first) as u64 > g.rack.next as u64)) { return false; }
     for (id, &mask) in c.seen.iter().enumerate() {
-        if let Some(row) = entry(g, id) {
+        if let Some(row) = row(g, id as u32) {
             let required = confirmed(g, id, row);
-            if mask & !(row.seen & PREFIXES) != 0 || mask & required != required
+            if mask & !(row.seen & VARIANTS) != 0 || mask & required != required
                 || (mask != required && latest(g, id).is_none()) { return false; }
         } else if mask != 0 { return false; }
     }
     true
 }
 
-pub fn total(row: &hunt::Entry) -> u64 {
-    row.kills.iter().map(|&n| n as u64).sum()
-}
-
 // Direct defeats create a bestiary record, lost ambushes alone do not.
 // Each map retains the latest direct fight even after other actions.
 pub fn bestiary(g: &Game) -> Option<u64> {
-    let kills = (0..roster::MOB_COUNT).map(|id| wares::kills(g, id).0).sum();
+    let kills: u64 = known::all(g).iter().map(|k| k.kills).sum();
     if kills > 0 || latest(g, 0).is_some() || latest(g, FOREST_MOBS).is_some() {
         Some(kills)
     } else { None }
@@ -174,13 +164,12 @@ pub fn project(g: &Game, c: &Counters) -> badges::Values {
     }
     // 107 rows of eleven u32 kill counts fit in u64 even at their maxima.
     for (id, &mask) in c.seen.iter().enumerate() {
-        let id = id as u32;
-        if mask | g.seasons.kills(id as usize).map_or(0, |k| k.seen) == PREFIXES || wares::complete(g, id) { v[BESTIARY] += 1; }
-        let (kills, _) = wares::kills(g, id);
+        let Known { kills, met, .. } = known::marked(g, id as u32, mask);
+        if met == VARIANTS { v[BESTIARY] += 1; }
         if kills == 0 { continue; }
         v[KILLS] += kills;
         v[UNIQUE] += 1;
-        if let Some(mob) = roster::mob(id) { v[FAMILY + mob.family as usize] += kills; }
+        if let Some(mob) = roster::mob(id as u32) { v[FAMILY + mob.family as usize] += kills; }
     }
     v
 }
@@ -239,10 +228,10 @@ fn combat_levels(before: &Game, after: &Game, log: &hunt::Log, custom: Option<&d
 fn sighting(c: &mut Counters, before: &Game, after: &Game, mob: u32, prefix: u32, direct: bool) -> Outcome<u64> {
     let species = roster::mob(mob).ok_or("INVALID_STATE")?;
     let id = mob as usize;
-    let row = entry(after, id).ok_or("INVALID_STATE")?;
-    if prefix > 10 || row.seen & (1 << prefix) == 0 { return Err("INVALID_STATE"); }
-    let old = entry(before, id).map_or(0, |r| r.kills[prefix as usize]);
-    let gain = row.kills[prefix as usize].checked_sub(old).ok_or("INVALID_STATE")?;
+    let entry = row(after, mob).ok_or("INVALID_STATE")?;
+    if prefix > 10 || entry.seen & (1 << prefix) == 0 { return Err("INVALID_STATE"); }
+    let old = row(before, mob).map_or(0, |r| r.kills[prefix as usize]);
+    let gain = entry.kills[prefix as usize].checked_sub(old).ok_or("INVALID_STATE")?;
     if (direct && gain > 1) || (!direct && gain == 0) { return Err("INVALID_STATE"); }
     if prefix != 0 { c.seen[id] |= 1 << prefix; }
     if gain == 0 { return Ok(0); }
@@ -484,7 +473,7 @@ mod tests {
         let h = g.hunt.as_mut().unwrap();
         h.last.at = NOW;
         h.last.prefix = 10;
-        h.entries[0].seen = PREFIXES | 1;
+        h.entries[0].seen = VARIANTS | 1;
         h.entries[0].kills[1] = 2;
         let proved = initial(&g);
         assert_eq!(project(&g, &proved)[BESTIARY], 1);

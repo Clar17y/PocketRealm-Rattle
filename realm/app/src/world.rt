@@ -274,7 +274,7 @@ fn entry(g: &mut Game, id: u32) -> Outcome<&mut hunt::Entry> {
 
 /// Tracking uses the bestiary, including tomes and knowledge brought home.
 pub fn beaten(g: &Game, mob: u32) -> bool {
-    wares::kills(g, mob).0 != 0
+    crate::known::of(g, mob).kills != 0
 }
 
 fn remember(drops: &mut Vec<(u32, u32)>, key: u32, number: u32) -> Outcome<()> {

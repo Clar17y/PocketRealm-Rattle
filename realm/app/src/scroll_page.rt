@@ -73,7 +73,7 @@ fn choices(g: &Game, id: u32) -> Vec<(u32, String)> {
         }
     } else {
         for mob in 0..roster::MOB_COUNT {
-            let Some(m) = roster::mob(mob).filter(|_| wares::kills(g, mob).0 != 0) else { continue };
+            let Some(m) = roster::mob(mob).filter(|_| crate::known::of(g, mob).kills != 0) else { continue };
             rows.push((mob, escape_html(m.name)));
         }
     }

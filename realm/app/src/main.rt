@@ -22,6 +22,7 @@ mod host_items;
 mod host_page;
 mod host_store;
 mod attribute_awards;
+mod bestiary_page;
 mod boss_guide;
 mod boss_log;
 mod boss_page;
@@ -112,6 +113,7 @@ mod scrap_page;
 mod fight_page;
 mod attire;
 mod journey;
+mod known;
 mod site;
 mod site_fight;
 mod site_log;
@@ -285,7 +287,7 @@ impl Server {
     }
 
     fn game_path(path: &str) -> bool {
-        badge_page::path(path) || finds_page::is_sites(path) || finds_page::is_places(path) || smithy::path(path) || vex_page::path(path) || page::stash_letter(path).is_some() || scrap_page::path(path) || fight_page::path(path) || page::recipe_path(path) || page::template_path(path) || page::talent_tree(path).is_some() || matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/site-fight" | "/room-log" | "/equipment" | "/storage" | "/map" | "/travel-log" | "/character" | "/catalog" | "/weapons" | "/quests" | "/quest-shop" | "/events" | "/casino" | "/settings" | news::PATH | boss_guide::PATH)
+        badge_page::path(path) || bestiary_page::path(path) || finds_page::is_sites(path) || finds_page::is_places(path) || smithy::path(path) || vex_page::path(path) || page::stash_letter(path).is_some() || scrap_page::path(path) || fight_page::path(path) || page::recipe_path(path) || page::template_path(path) || page::talent_tree(path).is_some() || matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/site-fight" | "/room-log" | "/equipment" | "/storage" | "/map" | "/travel-log" | "/character" | "/catalog" | "/weapons" | "/quests" | "/quest-shop" | "/events" | "/casino" | "/settings" | news::PATH)
     }
 
     fn play(game: &mut Game, save: &Store, prior: Option<(&str, &[u8])>,
@@ -315,7 +317,7 @@ impl Server {
         let html = match path {
             "/casino" => casino_page::render(game, &Hall::alone(game, seen), time, casino_page::View::Table)?,
             // Nobody survives a round alone. A party passes its own record.
-            boss_guide::PATH => boss_guide::render(game, [0; 2]),
+            _ if bestiary_page::path(path) => bestiary_page::render(game, path, [0; 2])?,
             _ => page::render(game, path, time, None)?,
         };
         Ok(Self::finish(html, game, path, time, hints))
