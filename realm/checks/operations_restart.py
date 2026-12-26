@@ -399,7 +399,7 @@ def refusals(host):
                                   ("level", "level", (0, 101)), ("champion", "days", (0, 3651)), ("skills", "s3", (0, 101, "x"))]:
         for value in values:
             host.refuse(here, action, 400, "outside its limits", **{field: value})
-    host.refuse(here, "teleport", 422, "does not know that zone", zone=9)
+    host.refuse(here, "teleport", 400, "does not know that zone", zone=9)
     host.refuse(here, "teleport", 404, "no such page", zone=99)
     host.refuse(here, "turns", 400, "outside its limits", amount=5, reason="a"*501)
     host.refuse(address(C), "zones", 422, "has not explored")
@@ -749,7 +749,7 @@ def tokens(app):
             host, a = Host(live), live.login(A, 100)
             with guard(save):
                 require(DESK+"/do/tokens" not in [path for path, _ in host.page(here).forms], "no form before the quests")
-                page = host.page(reply=host.request("/do/tokens", host.fields(here, "turns", amount=5)), status=422)
+                page = host.page(reply=host.request("/do/tokens", host.fields(here, "turns", amount=5)), status=400)
                 require("has not opened the quests" in page.html, "why")
             expect(a.request("/play/quest-open", a.fields(100)), 200)
             old = Save(folder(save)[member(A)])
@@ -794,7 +794,9 @@ def figures(held, hand):
                 for client, path in [(a, "/explore"), (b, "/explore"), (a, "/explore"), (a, "/inventory"), (b, "/workshop"), (a, "/"), (b, "/map"), (a, "/quests")]:
                     expect(client.request(path), 200)
                 expect(a.request("/play/travel", a.fields(99, destination=2)), 409)
-                expect(b.request("/play/explore", {}), 403)
+                expect(b.request("/play/explore", b.fields(100)), 400)
+                # Another session's form, a page that does not exist and a stranger are not counted.
+                expect(b.request("/play/explore", b.fields(100) | dict(csrf=a.csrf)), 403)
                 expect(b.request("/inventory/nothing"), 404)
                 expect(frame(live.port, a.base+"/explore"), 403)
                 hand.clock(first + MINUTE - 1)
