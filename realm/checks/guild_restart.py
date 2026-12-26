@@ -567,7 +567,11 @@ def arena(app):
     """The contract for Arena wins counts a defender's win and nothing else."""
     goals = [[7, 1000, 500, 5000, 50, 998, 0], [5, 10_000, 500, 5000, 50, 0, 0], [6, 500_000, 500, 5000, 50, 0, 0]]
     count, won = 998, Counter()
-    with root(group(hall(week=MONDAY, contracts=goals), levels=(12, 12, 12))) as save:
+    # The check of interrupted fights also sends a letter, which needs a friend and 25 gold.
+    first = group(hall(week=MONDAY, contracts=goals), levels=(12, 12, 12)) | {GROUP: pvp.FRIENDS}
+    outer, base = player(first[ALDER])
+    first[ALDER] = outer + patch(base, {21: pvp.GOLD})
+    with root(first) as save:
         with party.server(app, save) as live:
             for name in NAMES:
                 play(live.login(name, 2), "travel", destination=0)
