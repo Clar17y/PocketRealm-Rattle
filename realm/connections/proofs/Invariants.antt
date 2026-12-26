@@ -14,6 +14,9 @@ pause-size seats _ _ = length seats.now
 abbrev pub least-size {𝓁} : given.least-size-type {𝓁}
 least-size seats _ = length seats.now
 
+abbrev pub complete-size {𝓁} : given.complete-size-type {𝓁}
+complete-size seats = length seats.now
+
 abbrev pub total-size {𝓁} : given.total-size-type {𝓁}
 total-size seats = length seats.now
 

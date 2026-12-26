@@ -50,7 +50,7 @@ pub fn reply_party(client: &mut Client, status: u16, body: &[u8], world: &str, s
 pub fn redirect_party(client: &mut Client, target: &str, world: &str, session: Option<&str>) -> io::Result<()> {
     client.answer(|out| redirect_party_to(out, target, world, session))?;
     // The caller ends a session whose cookie may never arrive.
-    if session.is_some_and(|s| !s.is_empty()) && !client.is_answered() {
+    if session.is_some_and(|s| !s.is_empty()) && client.is_open() {
         client.cut();
         return Err(ErrorKind::WouldBlock.into());
     }

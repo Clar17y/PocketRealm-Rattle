@@ -7,7 +7,7 @@ use Rattle.connections.specs as S
 from RattleGenerated.Prelude use inl, inr, Some, ◌⊎◌
 from RattleSpecs.SystemCalls use AreUnanswered, no_entries, next_entry
 from Prim.Native.Nat use ℕ, suc, ◌+◌, ◌<◌
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_front, has_some
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_front
 from native.List use get_elem?, length
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -38,15 +38,6 @@ head_end-returns-clause-resumes known n is =
     (grind_qf (same, known.loop-i.invariant.0), λ more i above below blank.
       let held = known.loop-i.invariant.1 i above (grind_qf (same, below)) in
       held.1 (blank_before known.args.bytes.now more i held.0 blank))
-
-pub shut-returns-clause-opens {𝓁} : needs.shut-returns-clause-opens-goal {𝓁}
-shut-returns-clause-opens known free full = elim known.match-longest.branch [
-    inl way ↦ grind_qf (free)
-  | inr way ↦
-      let i = way.in-Some.field-0 in
-      let is = way.in-Some.is in
-      let own = has_some known.args.seats.now i (known.longest.ensures.place i is) in
-      (i, own.0, own.1, known.longest.ensures.waiting i own.0 is own.1) ]
 
 -- Eight bytes that follow one another are one more entry of Linux's list.
 eight : (set : List ℕ) (a b c d e f g h : ℕ)

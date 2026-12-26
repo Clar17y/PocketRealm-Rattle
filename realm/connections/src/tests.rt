@@ -1,5 +1,5 @@
 #![dialect(Rust)]
-use super::{CHUNK, HELD, PATIENCE, PLACES, Seat, Watched, crowded, head_end, longest, missing, next, over, pause, poll_set, shut};
+use super::{CHUNK, HELD, PATIENCE, PLACES, QUEUE, Seat, Watched, crowded, head_end, longest, missing, next, over, pause, poll_set, shut};
 
 fn seat(since: u64, turn: u64) -> Seat { Seat { since, turn, held: 0 } }
 
@@ -108,16 +108,18 @@ fn the_list_is_full_above_its_limits() {
 }
 
 #[test]
-fn nobody_comes_in_only_while_every_place_has_a_request() {
-    let mut seats = vec![seat(0, 1); PLACES - 1];
+fn only_complete_requests_keep_others_outside() {
+    let mut seats = vec![seat(0, 0); PLACES];
     assert!(!shut(&[]) && !shut(&seats));
-    seats.push(seat(0, 0));
-    assert!(!shut(&seats));
-    seats[PLACES - 1].turn = 2;
+    for i in 0..QUEUE as usize {
+        assert!(!shut(&seats));
+        seats[2 * i].turn = i as u64 + 1;
+    }
     assert!(shut(&seats));
-    seats.push(seat(0, 3));
+    seats.push(seat(0, u64::MAX));
     assert!(shut(&seats));
     seats[0].turn = 0;
+    seats[2].turn = 0;
     assert!(!shut(&seats));
 }
 

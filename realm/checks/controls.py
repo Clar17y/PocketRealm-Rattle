@@ -616,9 +616,9 @@ WORLD_CONTROLS = {
         "cut-the-blank-line": ("head_end", "Ok(i + 4)", "Ok(i + 3)", "returns-then-bytes-eq10-clause-found"),
         "skip-a-byte": ("head_end", "let mut i = from;", "let mut i = from.saturating_add(1);", "loop-i-init"),
         "look-at-every-second-byte": ("head_end", "i += 1;", "i = i.saturating_add(2);", "loop-i-preserved"),
-        "leave-the-last-place-empty": ("shut", "seats.len() < PLACES", "seats.len() + 1 < PLACES", "full"),
-        "shut-too-late": ("shut", "seats.len() < PLACES", "seats.len() <= PLACES", "opens"),
-        "shut-out-the-newcomer": ("shut", "Some(_) => false,", "Some(_) => true,", "complete"),
+        "shut-too-late": ("shut", ">= QUEUE", "> QUEUE", "exact"),
+        "shut-out-the-newcomer": ("complete", "if seat.turn == 0 { complete(rest) } else { complete(rest).saturating_add(1) }",
+                                  "complete(rest).saturating_add(1)", "exact"),
         "one-socket-too-few": ("poll_set", "let mut count = 1;", "let mut count = 0;", "loop-who-init"),
     }),
     "worldevents": (("resting", "now.saturating_sub(last) <= 1_800_000", "1_800_000 >= now.saturating_sub(last)"), {

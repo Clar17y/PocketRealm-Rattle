@@ -92,7 +92,7 @@ impl Clients {
         while !open.is_empty() {
             let now = millis(began);
             let seats: Vec<Seat> = open.iter().map(|c| c.seat()).collect();
-            let watched: Vec<Watched> = open.iter().map(|c| c.watched(true)).collect();
+            let watched: Vec<Watched> = open.iter().map(|c| c.watched()).collect();
             let Ok(news) = wait(&watched, pause(&seats, now, u64::MAX)) else { return };
             for (client, new) in open.iter_mut().zip(news) {
                 if new { let _ = client.send(); }
@@ -111,13 +111,7 @@ impl Clients {
         // Whoever is over at this moment had nothing to read afterwards.
         let now = self.now();
         let mut watched = vec![Watched { socket: self.listener.as_raw_fd(), writes: false }];
-        for client in &self.open {
-            match client.state {
-                State::Asking(_) => watched.push(client.watched(false)),
-                State::Answering { .. } => watched.push(client.watched(true)),
-                _ => {}
-            }
-        }
+        watched.extend(self.open.iter().filter(|c| c.is_waiting()).map(|c| c.watched()));
         let mut news = wait(&watched, pause(&self.seats(), now, until))?.into_iter();
         let arrived = news.next() == Some(true);
         for mut client in std::mem::take(&mut self.open) {
@@ -188,7 +182,8 @@ impl Clients {
 }
 
 impl Client {
-    fn is_open(&self) -> bool { !matches!(self.state, State::Idle) }
+    /// Whether something is left to do. After an answer, Linux has not taken all of it yet.
+    pub(super) fn is_open(&self) -> bool { !matches!(self.state, State::Idle) }
 
     fn is_waiting(&self) -> bool { matches!(self.state, State::Asking(_) | State::Answering { .. }) }
 
@@ -203,7 +198,9 @@ impl Client {
         Seat { since: self.since, turn, held: held as u64 }
     }
 
-    fn watched(&self, writes: bool) -> Watched { Watched { socket: self.stream.as_raw_fd(), writes } }
+    fn watched(&self) -> Watched {
+        Watched { socket: self.stream.as_raw_fd(), writes: matches!(self.state, State::Answering { .. }) }
+    }
 
     /// Starts the answer. Linux usually takes all of it at once.
     pub(super) fn answer(&mut self, write: impl FnOnce(&mut Vec<u8>) -> io::Result<()>) -> io::Result<()> {
@@ -213,9 +210,6 @@ impl Client {
         self.state = State::Answering { bytes, sent: 0 };
         self.send()
     }
-
-    /// Whether Linux has taken the whole answer.
-    pub(super) fn is_answered(&self) -> bool { !self.is_open() }
 
     /// Ends the connection as it is.
     pub(super) fn cut(&mut self) { self.state = State::Idle; }
@@ -396,21 +390,26 @@ mod tests {
     fn complete_requests_keep_their_places_and_others_wait_outside() {
         let (mut clients, to) = open();
         let mut silent = TcpStream::connect(to).unwrap();
-        assert_eq!(target(&mut clients, b""), None);
-        let mut asking: Vec<TcpStream> = (0..300).map(|i| ask(to, &format!("/{}", i))).collect();
+        let mut deaf = ask(to, "/deaf");
+        assert_eq!(target(&mut clients, &large()), Some("/deaf".to_string()));
+        let mut asking: Vec<TcpStream> = (0..200).map(|i| ask(to, &format!("/{}", i))).collect();
         let mut most = 0;
-        for i in 0..300 {
+        for i in 0..200 {
             let (mut client, request) = clients.next(Some(short())).unwrap().unwrap();
             most = most.max(clients.open.len());
             assert_eq!(request.request.target, format!("/{}", i));
             reply(&mut client, 200, TEXT, format!("{}", i).as_bytes()).unwrap();
             clients.keep(client);
         }
-        assert_eq!(most, 127);
+        // Two wait for their clients and one is with the game.
+        assert_eq!(most, 2 + 63);
         assert_eq!(target(&mut clients, b""), None);
         for (i, client) in asking.iter_mut().enumerate() { assert!(received(client).ends_with(&format!("\r\n\r\n{}", i))); }
-        // The only one that waited had to go when the places were full.
-        assert!(is_refused(&mut silent));
+        // Many requests take nobody's time away. One still asks, and the other gets all of its answer.
+        assert!(is_silent(&mut silent) && clients.open.len() == 2);
+        let other = thread::spawn(move || received(&mut deaf).len());
+        while clients.open.len() == 2 { assert_eq!(target(&mut clients, b""), None); }
+        assert!(other.join() > large().len());
     }
 
     // More than Linux takes for a client that does not read. Two of them fit under the common limit.

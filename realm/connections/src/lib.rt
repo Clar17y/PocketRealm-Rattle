@@ -11,6 +11,9 @@ mod tests;
 /// Milliseconds for a whole request, and again for taking a whole answer.
 const PATIENCE: u64 = 3_000;
 const PLACES: usize = 128;
+/// Beside so many complete requests nobody else comes in. The other places stay
+/// for clients that still send a request or take an answer.
+const QUEUE: u64 = 64;
 /// Bytes of all requests and unsent answers together.
 const HELD: u64 = 16 * 1024 * 1024;
 /// The most that one read takes.
@@ -177,18 +180,22 @@ pub fn crowded(seats: &[Seat]) -> bool
     seats.len() > PLACES || total(seats) > HELD
 }
 
-/// Whether nobody else can come in: every place has a complete request.
+#[total]
+fn complete(seats: &[Seat]) -> u64
+    ensures exact { result ≡ min 18446744073709551615 (specs.complete (map (λ s. s.turn) seats.now)) }
+{
+    match seats {
+        [] => 0,
+        [seat, rest @ ..] => if seat.turn == 0 { complete(rest) } else { complete(rest).saturating_add(1) },
+    }
+}
+
+/// Whether nobody else comes in for now. A newcomer could only wait as well.
 #[total]
 pub fn shut(seats: &[Seat]) -> bool
-    ensures full { result ≡ true → 128 ≤ length seats.now }
-    ensures complete { result ≡ true → (i : ℕ) (s : types.Seat) → at seats.now i ≡ Some s → 0 < s.turn }
-    ensures opens { result ≡ false → 128 ≤ length seats.now → (i : ℕ) × (s : types.Seat) × (at seats.now i ≡ Some s) × (s.turn ≡ 0) }
+    ensures exact { result ≡ true ↔ (64 ≤ specs.complete (map (λ s. s.turn) seats.now)) }
 {
-    if seats.len() < PLACES { return false; }
-    match longest(seats) {
-        None => true,
-        Some(_) => false,
-    }
+    complete(seats) >= QUEUE
 }
 
 /// Bytes for the next read of a request that ends after `end` bytes.
