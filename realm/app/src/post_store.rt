@@ -32,7 +32,8 @@ impl Mailbox {
     }
 
     pub fn encode(&self, group: &Circle, draft: Option<&Draft>) -> Vec<u8> {
-        let mut out = b"PRM1".to_vec();
+        // The second form also names the newest letter that the game wrote.
+        let mut out = if self.post.system == 0 { b"PRM1" } else { b"PRM2" }.to_vec();
         out.push(draft.is_some() as u8);
         out.extend_from_slice(&group.created.to_le_bytes());
         out.push(group.members.len() as u8);
@@ -43,13 +44,14 @@ impl Mailbox {
         }
         out.extend_from_slice(&self.post.revision.to_le_bytes());
         out.extend_from_slice(&self.post.updated.to_le_bytes());
+        if self.post.system != 0 { out.extend_from_slice(&self.post.system.to_le_bytes()); }
         out.extend_from_slice(&(self.post.letters.len() as u16).to_le_bytes());
         for row in &self.post.letters {
             out.extend_from_slice(&row.id.to_le_bytes());
             out.push(row.sender as u8);
             out.push(row.recipient as u8);
             out.extend_from_slice(&row.at.to_le_bytes());
-            out.push(row.read as u8 + 2 * row.sent as u8 + 4 * row.inbox as u8);
+            out.push(row.read as u8 + 2 * row.sent as u8 + 4 * row.inbox as u8 + 8 * row.system as u8);
             put(&mut out, &row.subject);
             put(&mut out, &row.body);
         }
@@ -66,11 +68,6 @@ impl Mailbox {
         out
     }
 
-    // Absence is canonical for a party that has never sent a letter.
-    pub fn stable(&self, group: &Circle) -> Option<Vec<u8>> {
-        if self.post.revision == 0 { None } else { Some(self.encode(group, None)) }
-    }
-
     pub fn valid(&self, group: &Circle, now: u64) -> bool {
         let n = group.members.len();
         if !self.post.valid(n as u32, group.created, now) { return false; }
@@ -80,10 +77,10 @@ impl Mailbox {
             if i >= n || last > self.post.revision || self.last[..i].contains(&last) { return false; }
             maximum = maximum.max(last);
         }
-        if (maximum == 0) != (self.post.revision == 0) { return false; }
+        if (maximum.max(self.post.system) == 0) != (self.post.revision == 0) { return false; }
         for m in &self.post.letters {
-            if m.id > self.last[m.sender as usize - 1] { return false; }
-            if self.last.iter().enumerate().any(|(i, &last)| last == m.id && i + 1 != m.sender as usize) {
+            if !m.system && m.id > self.last[m.sender as usize - 1] { return false; }
+            if self.last.iter().enumerate().any(|(i, &last)| last == m.id && (m.system || i + 1 != m.sender as usize)) {
                 return false;
             }
         }
@@ -93,7 +90,11 @@ impl Mailbox {
     pub fn decode(group: &Circle, bytes: &[u8], now: u64) -> Outcome<(Self, Option<Draft>)> {
         if bytes.len() > localsave::MAX_MAIL_LEN { return Err(BAD_SAVE); }
         let mut input = Reader { rest:bytes };
-        if input.take(4)? != b"PRM1" { return Err(BAD_SAVE); }
+        let written = match input.take(4)? {
+            b"PRM1" => false,
+            b"PRM2" => true,
+            _ => return Err(BAD_SAVE),
+        };
         let pending = input.byte()?;
         if pending > 1 || input.long()? != group.created || input.byte()? as usize != group.members.len() {
             return Err(BAD_SAVE);
@@ -106,6 +107,10 @@ impl Mailbox {
         }
         value.post.revision = input.word()?;
         value.post.updated = input.long()?;
+        if written {
+            value.post.system = input.word()?;
+            if value.post.system == 0 { return Err(BAD_SAVE); }
+        }
         let n = input.short()? as usize;
         if n > group.members.len() * 150 || n > input.rest.len() / 21 { return Err(BAD_SAVE); }
         for _ in 0..n {
@@ -114,9 +119,9 @@ impl Mailbox {
             let recipient = input.byte()? as u32;
             let at = input.long()?;
             let flags = input.byte()?;
-            if flags > 7 { return Err(BAD_SAVE); }
+            if flags > 15 { return Err(BAD_SAVE); }
             value.post.letters.push(Letter { id, sender, recipient, at, read:flags & 1 != 0,
-                sent:flags & 2 != 0, inbox:flags & 4 != 0, subject:input.text(300)?, body:input.text(3000)? });
+                sent:flags & 2 != 0, inbox:flags & 4 != 0, system:flags & 8 != 0, subject:input.text(300)?, body:input.text(3000)? });
         }
         if !value.valid(group, now) { return Err(BAD_SAVE); }
         let draft = if pending == 1 {

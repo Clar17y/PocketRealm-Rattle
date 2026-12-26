@@ -4,8 +4,8 @@
 //!
 //! Stores opaque snapshots (`1..=65536` bytes) in `realm.save` and independent
 //! character or party member files. Parties may also have larger snapshots in
-//! `mail.save`, `encounters.save` and `events.save`, and small ones in
-//! `casino.save` and `accounts.save`.
+//! `mail.save`, `encounters.save`, `events.save` and `arena.save`, and small
+//! ones in `casino.save` and `accounts.save`.
 //! A Linux exclusive `flock` protects the existing private directory for the
 //! lifetime of [`Store`].
 
@@ -33,14 +33,18 @@ pub const MAX_CASINO_LEN: usize = 1_024;
 pub const MAX_ACCOUNT_LEN: usize = 8_192;
 // One earlier campaign with the names of 64 members and the land's events.
 pub const MAX_EVENTS_LEN: usize = 70_000;
+// 8,000,000 bytes of fights, then scouting notices, the last attack of each
+// pair and two earlier campaigns.
+pub const MAX_ARENA_LEN: usize = 8_388_608;
 
 /// The optional files that all members of a private group share. A new kind
 /// needs a variant, its name and limit, and a place in `ALL`.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Shared { Mail, Encounters, Casino, Accounts, Events }
+pub enum Shared { Mail, Encounters, Casino, Accounts, Events, Arena }
 
 impl Shared {
-    pub const ALL: [Shared; 5] = [Shared::Mail, Shared::Encounters, Shared::Casino, Shared::Accounts, Shared::Events];
+    pub const ALL: [Shared; 6] =
+        [Shared::Mail, Shared::Encounters, Shared::Casino, Shared::Accounts, Shared::Events, Shared::Arena];
 
     fn file(self) -> (&'static str, usize) {
         match self {
@@ -49,6 +53,7 @@ impl Shared {
             Shared::Casino => ("casino.save", MAX_CASINO_LEN),
             Shared::Accounts => ("accounts.save", MAX_ACCOUNT_LEN),
             Shared::Events => ("events.save", MAX_EVENTS_LEN),
+            Shared::Arena => ("arena.save", MAX_ARENA_LEN),
         }
     }
 }
@@ -843,6 +848,35 @@ mod tests {
         remove_test_members(&dir, members.len());
         fs::remove_file(format!("{}/realm.save", dir)).unwrap();
         fs::remove_file(format!("{}/mail.save", dir)).unwrap();
+        fs::remove_dir(&dir).unwrap();
+    }
+
+    #[test]
+    fn every_shared_kind_is_its_own_file() {
+        let dir = encounter_dir("kinds");
+        let party = Store::open_party(&dir).unwrap();
+        assert_eq!(party.commit(None, b"g"), Ok(true));
+        for (i, &kind) in Shared::ALL.iter().enumerate() {
+            let earlier: Vec<Vec<u8>> = (0..i).map(|j| vec![j as u8 + 1]).collect();
+            let others: Vec<(Shared, Option<&[u8]>)> = Shared::ALL.iter().enumerate()
+                .filter(|(j, _)| *j != i).map(|(j, &k)| (k, earlier.get(j).map(|b| b.as_slice()))).collect();
+            assert_eq!(party.read_shared(kind), Ok(None));
+            assert_eq!(party.commit_shared(kind, None, &[i as u8 + 1], b"g", &others, &[]), Ok(true));
+            // By now the file exists.
+            assert_eq!(party.commit_shared(kind, Some(&[i as u8 + 1]), &[9], b"g", &[(kind, None)], &[]), Ok(false));
+        }
+        for (i, &kind) in Shared::ALL.iter().enumerate() {
+            assert!(snapshots_match(&party.read_shared(kind).unwrap(), Some(&[i as u8 + 1])));
+        }
+        assert_eq!(fs::read(format!("{}/arena.save", dir)).ok(), party.read_shared(Shared::Arena).unwrap());
+        drop(party);
+        fs::remove_file(format!("{}/realm.save", dir)).unwrap();
+        // A solo game opens the folder only after the last shared file is gone.
+        for kind in Shared::ALL {
+            assert!(Store::open(&dir).is_err());
+            fs::remove_file(format!("{}/{}", dir, kind.file().0)).unwrap();
+        }
+        assert!(Store::open(&dir).is_ok());
         fs::remove_dir(&dir).unwrap();
     }
 

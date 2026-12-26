@@ -26,7 +26,8 @@ pub fn age(now: u64, at: u64) -> String {
     if minutes == 0 { "Just now".to_string() }
     else if minutes < 60 { format!("{}m ago", minutes) }
     else if minutes < 1440 { format!("{}h ago", minutes / 60) }
-    else { format!("{}d ago", minutes / 1440) }
+    else if minutes < 10_080 { format!("{}d ago", minutes / 1440) }
+    else { format!("{}w ago", minutes / 10_080) }
 }
 
 fn timestamp(at: u64) -> String {
@@ -45,6 +46,9 @@ fn reply_subject(subject: &str) -> String {
     }
     result
 }
+
+// The game wrote this one for the sender.
+fn system(letter: &Letter) -> &'static str { if letter.system { " <small>System</small>" } else { "" } }
 
 /// A copy changes once, when its recipient first reads it. Only that player's forms show it. The mailbox's own
 /// revision would tell every player that someone else's mail had changed.
@@ -94,8 +98,8 @@ impl Mail<'_> {
         for &id in ids {
             let letter = self.post.get(self.actor, id).ok_or("NOT_FOUND")?;
             let (label, other) = if sent { ("To", letter.recipient) } else { ("From", letter.sender) };
-            let _ = write!(out, r#"<article class="mail-row"><div><p>{} <strong>{}</strong> · {}"#,
-                label, escape_html(self.group.name(other)?), age(self.now, letter.at));
+            let _ = write!(out, r#"<article class="mail-row"><div><p>{} <strong>{}</strong>{} · {}"#,
+                label, escape_html(self.group.name(other)?), system(letter), age(self.now, letter.at));
             if !sent {
                 out.push_str(if letter.read { " · Read" } else { " · <strong class=\"unread\">Unread</strong>" });
             }
@@ -114,12 +118,12 @@ impl Mail<'_> {
         let (folder, title) = if received { ("inbox", "Inbox") } else { ("sent", "Sent") };
         let _ = write!(out, r#"<a href="/mail/{}/1">Back to {}</a>
 <article class="letter"><h2 dir="auto">{}</h2>
-<p>From <strong>{}</strong> · To <strong>{}</strong><br>{} · {}</p>
+<p>From <strong>{}</strong>{} · To <strong>{}</strong><br>{} · {}</p>
 <p class="message" dir="auto">{}</p></article><div class="mail-actions">"#,
-            folder, title, escape_html(&letter.subject), escape_html(self.group.name(letter.sender)?),
+            folder, title, escape_html(&letter.subject), escape_html(self.group.name(letter.sender)?), system(letter),
             escape_html(self.group.name(letter.recipient)?), age(self.now, letter.at),
             timestamp(letter.at), escape_html(&letter.body));
-        if received && self.friends().contains(&letter.sender) {
+        if received && !letter.system && self.friends().contains(&letter.sender) {
             let _ = write!(out, r#"<a class="primary" href="/mail/reply/{}">Reply</a>"#, letter.id);
         }
         delete(out, copy_rev(letter, self.actor), letter.id);
@@ -188,7 +192,7 @@ pub fn render(group: &Circle, post: &BoxState, actor: u32, g: &Game, path: &str,
             let letter = post.get(actor, n).ok_or("NOT_FOUND")?;
             if letter.recipient == actor && !letter.read { return Err("NOT_FOUND"); }
             if view == "reply" {
-                if letter.recipient != actor { return Err("NOT_FOUND"); }
+                if letter.recipient != actor || letter.system { return Err("NOT_FOUND"); }
                 mail.compose(&mut out, g, letter.sender, &reply_subject(&letter.subject))?;
             } else {
                 mail.read(&mut out, letter)?;
@@ -225,6 +229,16 @@ mod tests {
 
     fn send(post: &mut BoxState, subject: &str, body: &str) {
         post.send(3, 1, 2, true, false, PRICE, NOW, subject.to_string(), body.to_string()).unwrap();
+    }
+
+    #[test]
+    fn ages_change_their_unit_where_the_original_does() {
+        for (seconds, words) in [(0, "Just now"), (59, "Just now"), (60, "1m ago"), (3_599, "59m ago"), (3_600, "1h ago"),
+            (86_399, "23h ago"), (86_400, "1d ago"), (604_799, "6d ago"), (604_800, "1w ago"), (2_592_000, "4w ago")] {
+            assert_eq!(age(NOW + seconds * 1000 + 999, NOW), words);
+        }
+        // A clock that was set back makes nothing older.
+        assert_eq!(age(NOW, NOW + 1), "Just now");
     }
 
     #[test]

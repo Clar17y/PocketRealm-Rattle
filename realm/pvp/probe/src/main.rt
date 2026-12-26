@@ -1,0 +1,209 @@
+//! One TSV reply per request. The first field names the question.
+//! LADDER own, viewer's count, ratings. CLOCK last attack, now.
+//! CHALLENGE and SCOUT and SPAR take the checks in their order as 0 or 1.
+//! SETTLE outcome and both records of seven numbers.
+//! ESCAPE evasion, level, largest HP, word. KEEP newer, total.
+//! REPORT one loadout. FIGHT a loadout, its HP, stamina and mana, the other
+//! loadout and the seed. SAVED the same and the defender's level.
+//! A loadout is six attributes, three combat levels, the basic gear mask, the
+//! physical main hand, twelve other pieces, four talent words and its slots. A
+//! slot is normal, condition, pool, threshold, then and effect. A dash denotes
+//! an absent effect.
+#![dialect(Rust)]
+
+use pvp::{Challenge, Event, Kind, Loadout, Standing};
+use std::fmt::Write as FmtWrite;
+use std::io::{self, BufWriter, Write};
+
+type Fields<'a> = std::str::Split<'a, char>;
+
+fn number<T: std::str::FromStr>(fields: &mut Fields<'_>) -> Result<T, &'static str> {
+    let raw = fields.next().ok_or("missing field")?;
+    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) { return Err("bad word"); }
+    raw.parse().map_err(|_| "bad word")
+}
+
+fn word(fields: &mut Fields<'_>) -> Result<u32, &'static str> { number(fields) }
+
+fn yes(fields: &mut Fields<'_>) -> Result<bool, &'static str> {
+    match word(fields)? { 0 => Ok(false), 1 => Ok(true), _ => Err("bad flag") }
+}
+
+fn standing(fields: &mut Fields<'_>) -> Result<Standing, &'static str> {
+    Ok(Standing {
+        rating: word(fields)?, wins: word(fields)?, losses: word(fields)?, draws: word(fields)?,
+        streak: word(fields)?, best_streak: word(fields)?, best_rating: word(fields)?,
+    })
+}
+
+fn loadout(fields: &mut Fields<'_>) -> Result<Loadout, &'static str> {
+    let stats = attributes::Stats {
+        vitality: word(fields)?, strength: word(fields)?, dexterity: word(fields)?,
+        intelligence: word(fields)?, luck: word(fields)?, evasion: word(fields)?,
+    };
+    let melee = word(fields)?;
+    let ranged = word(fields)?;
+    let magic = word(fields)?;
+    let mask = word(fields)?;
+    let main = word(fields)?;
+    let mut worn = [0u32; 12];
+    for id in &mut worn { *id = word(fields)?; }
+    let form = styles::award_snapshot(mask, &worn, ranged, magic, main)?;
+    let mut book = talents::EMPTY;
+    for bits in &mut book { *bits = word(fields)?; }
+    let mut slots = Vec::new();
+    for _ in 0..word(fields)? {
+        let mut slot = rotations::plain(word(fields)?);
+        slot.condition = word(fields)?;
+        slot.resource = word(fields)?;
+        slot.threshold = word(fields)?;
+        slot.then = word(fields)?;
+        let effect = fields.next().ok_or("missing field")?;
+        if effect != "-" { slot.effect = String::from(effect); }
+        slots.push(slot);
+    }
+    Ok(Loadout { stats, melee, form, mask, worn, slots, book })
+}
+
+fn row(out: &mut String, s: &Standing) {
+    let _ = write!(out, "\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+        s.rating, s.wins, s.losses, s.draws, s.streak, s.best_streak, s.best_rating);
+}
+
+// A fight with both loadouts, the attacker's pools between them and the seed.
+fn bout(f: &mut Fields<'_>) -> Result<(Loadout, pvp::Fight), &'static str> {
+    let attacker = loadout(f)?;
+    let a = pvp::fighter(&attacker)?;
+    let start = [word(f)?, word(f)?, word(f)?];
+    let b = pvp::fighter(&loadout(f)?)?;
+    let fight = pvp::fight(&a, start, &b, word(f)?)?;
+    Ok((attacker, fight))
+}
+
+// Every number that the original log holds for the same line.
+fn event(out: &mut String, e: &Event) {
+    let _ = write!(out, "\t{:?}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+        e.kind, e.round, e.defender as u32, e.action, e.exhausted as u32, e.pinned as u32,
+        e.raw, e.damage, e.critical as u32, e.magic as u32, e.healed);
+    match e.check {
+        Some(c) => {
+            let _ = write!(out, "\t{}\t{}\t{}\t{}\t{}",
+                c.face, c.score, c.avoid, c.chance.to_bits(), c.sample.to_bits());
+        }
+        None => out.push_str("\t-\t-\t-\t-\t-"),
+    }
+    match e.applied {
+        // The original names the effect of a tick and nothing else.
+        Some(a) if e.kind == Kind::Harm || e.kind == Kind::Cure => {
+            let _ = write!(out, "\t{}\t-\t-\t-\t{}", a.effect.name, a.defender as u32);
+        }
+        Some(a) => {
+            let _ = write!(out, "\t{}\t{}\t{}\t{}\t{}",
+                a.effect.name, a.effect.stat, a.effect.modifier, a.effect.duration, a.defender as u32);
+        }
+        None => out.push_str("\t-\t-\t-\t-\t-"),
+    }
+    for i in 0..2 {
+        let _ = write!(out, "\t{}\t{}\t{}", e.hp[i], e.stamina[i].to_bits(), e.mana[i].to_bits());
+    }
+}
+
+fn request(line: &str) -> Result<String, &'static str> {
+    let mut fields = line.split('\t');
+    let f = &mut fields;
+    let mut out = String::from("OK");
+    match f.next() {
+        Some("LADDER") => {
+            let own = word(f)?;
+            let mut ratings = Vec::new();
+            for _ in 0..word(f)? { ratings.push(word(f)?); }
+            let steps = pvp::widening(own, &ratings);
+            let _ = write!(out, "\t{}\t{}", pvp::lower(own), pvp::upper(own));
+            for rating in &ratings { let _ = write!(out, "\t{}", pvp::close(own, steps, *rating) as u32); }
+        }
+        Some("CLOCK") => {
+            let last: u64 = number(f)?;
+            let now: u64 = number(f)?;
+            if last >= 4_102_444_800_000 { return Err("bad time"); }
+            let _ = write!(out, "\t{}\t{}\t{}", pvp::waiting(last, now) as u32,
+                pvp::owed(last, now) as u32, pvp::price(pvp::owed(last, now)));
+        }
+        Some("CHALLENGE") => {
+            let c = Challenge {
+                site: yes(f)?, away: yes(f)?, same: yes(f)?, down: yes(f)?, hp: word(f)?, town: yes(f)?,
+                level: word(f)?, waits: yes(f)?, known: yes(f)?, target: word(f)?, own: word(f)?,
+                rating: word(f)?, revenge: yes(f)?, turns: word(f)?,
+            };
+            let _ = write!(out, "\t{}", pvp::challenge(c));
+        }
+        Some("SCOUT") => {
+            let code = pvp::scouting(yes(f)?, yes(f)?, yes(f)?, yes(f)?, yes(f)?, word(f)?);
+            let _ = write!(out, "\t{}", code);
+        }
+        Some("SPAR") => {
+            let code = pvp::sparring(yes(f)?, yes(f)?, yes(f)?, word(f)?);
+            let _ = write!(out, "\t{}", code);
+        }
+        Some("SETTLE") => {
+            let outcome = word(f)?;
+            let a = standing(f)?;
+            let b = standing(f)?;
+            let (up, down) = pvp::points(outcome, a.rating, b.rating);
+            let (mine, theirs) = pvp::ratings(a.rating, b.rating, up, down);
+            let _ = write!(out, "\t{}\t{}\t{}", up, down, pvp::credited(outcome) as u32);
+            row(&mut out, &pvp::enter(a, outcome, mine));
+            row(&mut out, &pvp::enter(b, pvp::mirrored(outcome), theirs));
+        }
+        Some("ESCAPE") => {
+            let (clean, hp) = pvp::escape(word(f)?, word(f)?, word(f)?, wilds::draw(word(f)?));
+            let _ = write!(out, "\t{}\t{}", clean as u32, hp);
+        }
+        Some("KEEP") => {
+            let _ = write!(out, "\t{}\t{}", pvp::kept(word(f)?) as u32, pvp::pages(word(f)?));
+        }
+        Some("REPORT") => {
+            let l = loadout(f)?;
+            let fighter = pvp::fighter(&l)?;
+            let gear = outfit::awarded(l.mask, &l.worn)?;
+            let [attack, defend, support] = pvp::breakdown(&l.slots);
+            let _ = write!(out, "\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", fighter.style,
+                pvp::might(&gear, &l.stats, l.melee, l.form), l.slots.len(), attack, defend, support,
+                fighter.hp, fighter.stamina, fighter.mana);
+        }
+        Some("FIGHT") => {
+            let (_, r) = bout(f)?;
+            let _ = write!(out, "\t{}\t{}\t{}\t{}", r.outcome, r.rounds, r.seed, r.log.len());
+            for i in 0..2 {
+                let _ = write!(out, "\t{}\t{}\t{}\t{}\t{}", r.hp[i], r.stamina[i].to_bits(),
+                    r.mana[i].to_bits(), r.hits[i], r.damage[i]);
+            }
+            for e in &r.log { event(&mut out, e); }
+        }
+        // What a challenge leaves the attacker, and the condition of a new
+        // weapon and new armour on both sides.
+        Some("SAVED") => {
+            let (attacker, r) = bout(f)?;
+            let left = pvp::aftermath(&r, &attacker, word(f)?)?;
+            for n in left.pools { let _ = write!(out, "\t{}", n); }
+            for (dealt, taken) in left.hits {
+                for hits in [dealt, taken] {
+                    let _ = write!(out, "\t{}", upkeep::wear(10_000, 100, hits, false).remaining);
+                }
+            }
+        }
+        _ => return Err("unknown question"),
+    }
+    if fields.next().is_some() { return Err("extra fields"); }
+    Ok(out)
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match request(&line?) {
+            Ok(row) => writeln!(out, "{}", row)?,
+            Err(reason) => writeln!(out, "ERR\t{}", reason)?,
+        }
+    }
+    out.flush()
+}

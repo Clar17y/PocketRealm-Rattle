@@ -9,32 +9,125 @@ out=ordered/realm
 bash scripts/build-realm.sh | tee "$out/build.log"
 bundle=$(sed -n 's/^Playable directory //p' "$out/build.log")
 [[ -x "$bundle/pocketrealm" && -s "$bundle/assets/style.css" ]] || fail 'Missing application bundle.'
-"${bazel_cmd[@]}" test --test_output=errors //realm/gate:revision_test //realm/http:localhttp_test \
-    //resources:resources_test //realm/rest:camp_test //realm/save:localsave_test //realm/training:spar_test //realm/field:field_test //realm/workshop:workshop_test \
-    //realm/wilds:wilds_test //realm/spoils:spoils_test \
-    //realm/trail:trail_test //realm/dens:dens_test //realm/finds:finds_test \
-    //realm/sitegate:sitegate_test //realm/rooms:chamber_test //realm/coffer:coffer_test \
-    //realm/kit:kit_test //realm/pack:pack_test //realm/app:pocketrealm_test \
-    //realm/atlas:atlas_test //realm/roster:roster_test //realm/land:land_test //realm/frontier:frontier_test \
-    //realm/harvest:harvest_test //realm/places:places_test //realm/relics:relics_test \
-    //realm/vault:vault_test //realm/arena:arena_test \
-    //realm/attributes:attributes_test //realm/fortune:fortune_test \
-    //realm/wardrobe:wardrobe_test //realm/outfit:outfit_test //realm/upkeep:upkeep_test //realm/styles:styles_test //realm/arrival:arrival_test //realm/talents:talents_test //realm/rotations:rotations_test \
-    //realm/shares:shares_test //realm/tactics:tactics_test //realm/artisan:artisan_test //realm/smith:smith_test //realm/forge:forge_test //realm/quests:quests_test //realm/tokens:tokens_test //realm/friends:friends_test //realm/badges:badges_test //realm/rewards:rewards_test //realm/gifts:gifts_test //realm/mail:mail_test //realm/standings:standings_test //realm/casino:casino_test \
-    //damage:damage_test //realm/encounters:encounters_test //realm/bossfight:bossfight_test //realm/bossloot:bossloot_test \
-    //realm/digest:digest_test //realm/accounts:accounts_test //realm/vex:vex_test //realm/worldevents:worldevents_test
-"${bazel_cmd[@]}" build --remote_download_regex='.*[.]verdict([.]axioms)?$' \
-    //realm/save/probe:probe //realm/training/probe:probe //realm/wilds/probe:probe //realm/trail/probe:probe //realm/rooms/probe:probe \
-    //realm/kit/probe:probe //realm/pack/probe:probe \
-    //realm/atlas/probe:probe //realm/land/probe:probe //realm/frontier/probe:probe \
-    //realm/harvest/probe:probe //realm/places/probe:probe //realm/relics/probe:probe \
-    //realm/vault/probe:probe //realm/arena/probe:probe //realm/sitegate/probe:probe \
-    //realm/attributes/probe:probe //realm/duels/probe:probe //realm/formation/probe:probe //realm/fortune/probe:probe \
-    //realm/outfit/probe:probe //realm/upkeep/probe:probe //realm/arrival/probe:probe //realm/talents/probe:probe //realm/rotations/probe:probe \
-    //realm/shares/probe:probe //realm/tactics/probe:probe //realm/artisan/probe:probe //realm/smith/probe:probe //realm/forge/probe:probe //realm/quests/probe:probe //realm/tokens/probe:probe //realm/friends/probe:probe //realm/badges/probe:probe //realm/rewards/probe:probe //realm/gifts/probe:probe //realm/mail/probe:probe //realm/standings/probe:probe //realm/casino/probe:probe \
-    //realm/encounters/probe:probe //realm/bossfight/probe:probe //realm/bossloot/probe:probe \
-    //realm/digest/probe:probe //realm/accounts/probe:probe //realm/vex/probe:probe //realm/worldevents/probe:probe
-for worker in bazel-bin/realm/{save,training,wilds,trail,rooms,kit,pack,atlas,land,frontier,harvest,places,relics,arena,vault,sitegate,attributes,duels,formation,fortune,outfit,upkeep,arrival,talents,rotations,shares,tactics,artisan,smith,forge,quests,tokens,friends,badges,rewards,gifts,mail,standings,casino,encounters,bossfight,bossloot,digest,accounts,vex,worldevents}/probe/probe; do
+# One entry per line, so that areas can be joined without a conflict.
+tests=(
+    //realm/gate:revision_test
+    //realm/http:localhttp_test
+    //resources:resources_test
+    //realm/rest:camp_test
+    //realm/save:localsave_test
+    //realm/training:spar_test
+    //realm/field:field_test
+    //realm/workshop:workshop_test
+    //realm/wilds:wilds_test
+    //realm/spoils:spoils_test
+    //realm/trail:trail_test
+    //realm/dens:dens_test
+    //realm/finds:finds_test
+    //realm/sitegate:sitegate_test
+    //realm/rooms:chamber_test
+    //realm/coffer:coffer_test
+    //realm/kit:kit_test
+    //realm/pack:pack_test
+    //realm/app:pocketrealm_test
+    //realm/atlas:atlas_test
+    //realm/roster:roster_test
+    //realm/land:land_test
+    //realm/frontier:frontier_test
+    //realm/harvest:harvest_test
+    //realm/places:places_test
+    //realm/relics:relics_test
+    //realm/vault:vault_test
+    //realm/arena:arena_test
+    //realm/attributes:attributes_test
+    //realm/fortune:fortune_test
+    //realm/wardrobe:wardrobe_test
+    //realm/outfit:outfit_test
+    //realm/upkeep:upkeep_test
+    //realm/styles:styles_test
+    //realm/arrival:arrival_test
+    //realm/talents:talents_test
+    //realm/rotations:rotations_test
+    //realm/shares:shares_test
+    //realm/tactics:tactics_test
+    //realm/artisan:artisan_test
+    //realm/smith:smith_test
+    //realm/forge:forge_test
+    //realm/quests:quests_test
+    //realm/tokens:tokens_test
+    //realm/friends:friends_test
+    //realm/badges:badges_test
+    //realm/rewards:rewards_test
+    //realm/gifts:gifts_test
+    //realm/mail:mail_test
+    //realm/standings:standings_test
+    //realm/casino:casino_test
+    //damage:damage_test
+    //realm/encounters:encounters_test
+    //realm/bossfight:bossfight_test
+    //realm/bossloot:bossloot_test
+    //realm/pvp:pvp_test
+    //realm/digest:digest_test
+    //realm/accounts:accounts_test
+    //realm/vex:vex_test
+    //realm/worldevents:worldevents_test
+    //realm/siteplay:siteplay_test
+)
+probes=(
+    //realm/save/probe:probe
+    //realm/training/probe:probe
+    //realm/wilds/probe:probe
+    //realm/trail/probe:probe
+    //realm/rooms/probe:probe
+    //realm/kit/probe:probe
+    //realm/pack/probe:probe
+    //realm/atlas/probe:probe
+    //realm/land/probe:probe
+    //realm/frontier/probe:probe
+    //realm/harvest/probe:probe
+    //realm/places/probe:probe
+    //realm/relics/probe:probe
+    //realm/vault/probe:probe
+    //realm/arena/probe:probe
+    //realm/sitegate/probe:probe
+    //realm/attributes/probe:probe
+    //realm/duels/probe:probe
+    //realm/formation/probe:probe
+    //realm/fortune/probe:probe
+    //realm/outfit/probe:probe
+    //realm/upkeep/probe:probe
+    //realm/arrival/probe:probe
+    //realm/talents/probe:probe
+    //realm/rotations/probe:probe
+    //realm/shares/probe:probe
+    //realm/tactics/probe:probe
+    //realm/artisan/probe:probe
+    //realm/smith/probe:probe
+    //realm/forge/probe:probe
+    //realm/quests/probe:probe
+    //realm/tokens/probe:probe
+    //realm/friends/probe:probe
+    //realm/badges/probe:probe
+    //realm/rewards/probe:probe
+    //realm/gifts/probe:probe
+    //realm/mail/probe:probe
+    //realm/standings/probe:probe
+    //realm/casino/probe:probe
+    //realm/encounters/probe:probe
+    //realm/bossfight/probe:probe
+    //realm/bossloot/probe:probe
+    //realm/pvp/probe:probe
+    //realm/digest/probe:probe
+    //realm/accounts/probe:probe
+    //realm/vex/probe:probe
+    //realm/worldevents/probe:probe
+    //realm/siteplay/probe:probe
+)
+"${bazel_cmd[@]}" test --test_output=errors "${tests[@]}"
+"${bazel_cmd[@]}" build --remote_download_regex='.*[.]verdict([.]axioms)?$' "${probes[@]}"
+for probe in "${probes[@]}"; do
+    worker=bazel-bin/${probe#//}
+    worker=${worker/://}
     cmp "$worker" "$worker.verdict"
     [[ ! -e $worker.verdict.axioms && ! -L $worker.verdict.axioms ]] || fail 'Unexpected probe axioms.'
 done
@@ -143,6 +236,8 @@ check_probe gifts gift_replay
 check_campaign gifts gift_restart
 check_probe mail mail_replay
 check_campaign mail mail_restart mail_stress
+check_probe siteplay siteplay_replay
+check_campaign siteplay arrival_compare siteplay_restart
 check_probe standings rank_replay
 check_campaign standings rank_restart
 check_probe casino casino_replay casino_goals_replay
@@ -163,6 +258,8 @@ compare_probe vex bossfight bossfight_replay
 check_campaign vex vex_restart
 node realm/checks/event_data.mjs
 check_probe worldevents event_replay event_effects
-check_campaign worldevents arrival_compare event_restart
+check_campaign worldevents event_restart
+check_probe pvp pvp_replay
+check_campaign pvp pvp_restart
 python3 -B -m unittest discover -s measure -p test_mutations.py
 printf 'PASS real application, saves, service outcomes and battle replays\n'

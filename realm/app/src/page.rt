@@ -5,7 +5,7 @@ use crate::event_log::{self, Marks, REFUSED, STARTED};
 use crate::event_page;
 use crate::cargo::{self, in_town};
 use crate::gear::Item;
-use crate::{art, discipline, forge_page, goods as cargo_goods, patrol, patrol_log, production, production_page, rack, ruins, settings, smithy, templates_page, world};
+use crate::{art, discipline, forge_page, goods as cargo_goods, patrol, patrol_log, production, production_page, rack, ruins, settings, site_fight, site_log, site_page, smithy, templates_page, world};
 use crate::journey::{Event, Journey};
 use crate::state::{Action, Game, Outcome, Receipt};
 use camp::View;
@@ -1588,15 +1588,20 @@ fn storage_section(out: &mut String, g: &Game, v: &View, stored: bool, full: boo
     // Keep each batch within the repeated-field limit, in visible order.
     for (index, group) in rows.chunks(50).enumerate() {
         let batch = format!("{}-{}", id, index);
+        let mut list = String::new();
         let mut selectable = false;
-        out.push_str(r#"<div class="batch">"#);
         for row in group {
-            if storage_row(out, g, v, row, stored, full, &batch) { selectable = true; }
+            if storage_row(&mut list, g, v, row, stored, full, &batch) { selectable = true; }
         }
+        out.push_str(r#"<div class="batch">"#);
+        // A browser sends the fields in the order of the page, and the character
+        // has to come first. So the form stands before the boxes that belong to it.
         if selectable {
             let _ = write!(out, r#"<form id="{}" method="post" action="{}">
-<input type="hidden" name="rev" value="{}"><button>{} selected</button></form>"#, batch, path, g.version, verb);
+<input type="hidden" name="rev" value="{}"></form>"#, batch, path, g.version);
+            let _ = write!(list, r#"<p><button form="{}">{} selected</button></p>"#, batch, verb);
         }
+        out.push_str(&list);
         out.push_str("</div>");
     }
     out.push_str("</section>");
@@ -1852,7 +1857,7 @@ fn talent_page(out: &mut String, g: &Game, v: &View, tree: usize) -> Outcome<()>
 <small>Skill points · All trees</small><div class="talent-balance">
 <span>{} available</span><span>{} used</span><span>{} earned</span></div>
 <p>Start with 5 points and earn one per skill level gained. Learning a talent costs no turns.</p>
-<p>Add unlocked actions to your active template for <a href="/hunt">Hunt</a> and ambushes during exploration and travel. Automatic combat still uses Light Attack in site rooms. Training has its own choices. Passives count toward prerequisites, but their bonuses are inactive.</p>"#,
+<p>Add unlocked actions to your active template for <a href="/hunt">Hunt</a>, <a href="/sites">site rooms</a> and ambushes during exploration and travel. Training has its own choices. Passives count toward prerequisites, but their bonuses are inactive.</p>"#,
         available, used, earned);
     if g.version == u32::MAX {
         out.push_str(r#"<p class="wear-alert">This save has reached its limit for changes.</p>"#);
@@ -1962,7 +1967,7 @@ fn sightings(out: &mut String, g: &Game, mob: u32) {
 }
 
 // Same order as direct::stock and tactics::Battle.consumed.
-fn potion_label(index: usize) -> String {
+pub fn potion_label(index: usize) -> String {
     match index {
         0 | 1 => goods(2 + index as u32).1.to_string(),
         2..=13 => item_label(crate::direct::potion_key(index)),
@@ -1970,7 +1975,7 @@ fn potion_label(index: usize) -> String {
     }
 }
 
-fn potion_list(out: &mut String, counts: &[u32; 14]) {
+pub fn potion_list(out: &mut String, counts: &[u32; 14]) {
     out.push_str(r#"<ul class="hunt-items">"#);
     for (i, &count) in counts.iter().enumerate() {
         if count != 0 {
@@ -2016,7 +2021,7 @@ fn hunt(out: &mut String, g: &Game, v: &View, blocked: bool) -> Outcome<()> {
     templates_page::hunt_preview(out, g, v)?;
     preview(out, g, if g.templates.current().is_empty() { "Light Attack" } else { "Weapon skill" }, false);
     carried_potions(out, g, uses_potions(g));
-    out.push_str(r#"<p>Your active template applies to Hunt and ambushes during exploration and travel. Site rooms still use automatic combat. Training uses its own choices.</p></div></div>"#);
+    out.push_str(r#"<p>Your active template applies to Hunt, site rooms and ambushes during exploration and travel. Training uses its own choices.</p></div></div>"#);
     let locked = if g.version == u32::MAX {
         "This save has reached its limit for changes."
     } else if g.hero.recovery > 0 {
@@ -2108,7 +2113,7 @@ fn live_foe(out: &mut String, slot: &dens::Slot, marks: &Marks, target: bool, le
 
 // Plan positions are in combat order. They index the original slots used by
 // decay and the persistent kill mask, even when an elite moved to the back.
-fn site_rooms(out: &mut String, slots: &[dens::Slot], status: sitegate::Status, plan: &sitegate::Plan, marks: &Marks) -> Outcome<()> {
+fn site_rooms(out: &mut String, slots: &[dens::Slot], status: sitegate::Status, plan: &sitegate::Plan, marks: &Marks, by_hand: u32) -> Outcome<()> {
     let total = slots.last().ok_or("INVALID_SITE")?.room;
     let order = &plan.positions[..plan.count as usize];
     let mut target = None;
@@ -2122,7 +2127,7 @@ fn site_rooms(out: &mut String, slots: &[dens::Slot], status: sitegate::Status, 
     }
     let _ = write!(out, r#"<p>{} active of {} · {} defeated · {} expired · Rooms cleared automatically · {} of {}</p>
 <div class="rooms">"#, plan.live.count_ones(), slots.len(), status.killed.count_ones(),
-        plan.decayed.count_ones(), status.automatic, total);
+        plan.decayed.count_ones(), siteplay::bonus(status.automatic, by_hand), total);
     for room in 1..=total {
         let active = room == plan.room;
         let mut mask = 0u32;
@@ -2160,6 +2165,10 @@ fn site_rooms(out: &mut String, slots: &[dens::Slot], status: sitegate::Status, 
     Ok(())
 }
 
+fn by_hand(g: &Game, forest: bool, id: u32) -> u32 {
+    g.sites.as_ref().map_or(0, |s| s.by_hand(forest, id))
+}
+
 fn site_actions(out: &mut String, g: &Game, v: &View, id: u32, plan: &sitegate::Plan, ready: bool) {
     let forest = world::current(g, 1);
     if plan.count == 0 {
@@ -2180,12 +2189,13 @@ fn site_actions(out: &mut String, g: &Game, v: &View, id: u32, plan: &sitegate::
             let _ = write!(out, r#"<p>Need {} more turn{}. <a href="/sites">Check again</a></p>"#,
                 missing, if missing == 1 { "" } else { "s" });
         }
+        if ready { site_page::offer(out, g, v, forest, id, plan.room); }
     }
     abandon(out, g.version, id, if forest { "/play/abandon" } else { "/play/abandon-world" });
     out.push_str("</article>");
 }
 
-fn abandon(out: &mut String, rev: u32, id: u32, path: &str) {
+pub fn abandon(out: &mut String, rev: u32, id: u32, path: &str) {
     if rev == u32::MAX { return; }
     let _ = write!(out, r#"<details class="abandon"><summary>Abandon site #{}</summary>
 <p>This permanently removes the site. You spend no turns and receive no rewards.</p>
@@ -2211,6 +2221,7 @@ fn sites(out: &mut String, g: &Game, v: &View, time: u64, blocked: bool) -> Outc
         let _ = write!(out, r#"<p>No sites to visit. <a href="/explore">Explore {}</a> to discover one.</p></section>"#, here(g));
         return Ok(());
     }
+    out.push_str("<p>By hand you choose your target and your combat template before every round, and pay when the fight ends. Only rooms fought automatically improve the chest.</p>");
     out.push_str("<p>Fight one room automatically. Each living opponent costs 50 turns at entry, even on defeat. You risk gold and a knockout. Clear the site to open its chest.</p>
 <p>Every 4 hours, one living opponent leaves in discovery order. Empty rooms are skipped. The room and price can change before you enter.</p>
 <p>Survivors start each fight at full health. You target the lowest HP first, breaking ties in fight order.</p>");
@@ -2223,6 +2234,8 @@ fn sites(out: &mut String, g: &Game, v: &View, time: u64, blocked: bool) -> Outc
         r#"<a href="/rest">Rest at camp</a> to restore health before fighting."#
     } else if blocked {
         PACK_LOCK
+    } else if site_fight::locked(g, time) {
+        r#"You are in the middle of a fight. <a href="/site-fight">Return to it</a>."#
     } else {
         ""
     };
@@ -2241,7 +2254,7 @@ fn sites(out: &mut String, g: &Game, v: &View, time: u64, blocked: bool) -> Outc
             let name = if den.id == 3 && g.origin.is_some() { "Small Vermin Nest" } else { family(s.family) };
             let _ = write!(out, r#"<article class="panel site" id="site-{}"><small>{}</small>
 <h3>{} · Site #{}{}</h3>"#, den.id, site_size(s.size), name, den.id, event_page::badges(&marks, ENEMY, s.family));
-            site_rooms(out, &s.slots[..s.count as usize], den.status, &plan, &marks)?;
+            site_rooms(out, &s.slots[..s.count as usize], den.status, &plan, &marks, by_hand(g, true, den.id))?;
             site_actions(out, g, v, den.id, &plan, locked.is_empty());
         }
     } else if let Some(w) = &g.world {
@@ -2254,7 +2267,7 @@ fn sites(out: &mut String, g: &Game, v: &View, time: u64, blocked: bool) -> Outc
 <div class="drop"><img alt="" src="/{}.webp"><h3>{} · {}{}</h3></div>"#,
                 den.id, den.id, den.slots.len(), f.icon, escape_html(f.name), escape_html(kind),
                 event_page::badges(&marks, ENEMY, den.family));
-            site_rooms(out, &den.slots, den.status, &plan, &marks)?;
+            site_rooms(out, &den.slots, den.status, &plan, &marks, by_hand(g, false, den.id))?;
             site_actions(out, g, v, den.id, &plan, locked.is_empty());
         }
     }
@@ -2681,7 +2694,7 @@ fn journey(out: &mut String, g: &Game) -> Outcome<()> {
 }
 
 // Every overflow is kept under the time of its action.
-fn overflow_hint(out: &mut String, g: &Game, at: u64) {
+pub fn overflow_hint(out: &mut String, g: &Game, at: u64) {
     if g.bag.pending.iter().any(|s| s.at == at) {
         out.push_str(r#"<p>Rolled items that didn’t fit went to <a href="/storage">pending loot</a> for 10 minutes.</p>"#);
     }
@@ -2785,7 +2798,7 @@ fn defeat(out: &mut String, escape: escape::Defeat) {
 
 // The chest stores individual rolls. Merge for display only, keeping the first
 // occurrence of each stack and leaving the original capacity decisions intact.
-fn world_chest(out: &mut String, chest: &vault::Chest) {
+pub fn world_chest(out: &mut String, chest: &vault::Chest) {
     let mut items: Vec<(u32, u32)> = Vec::new();
     for &(id, count) in &chest.stacks {
         let key = cargo_goods::item(id);
@@ -2804,6 +2817,7 @@ fn world_chest(out: &mut String, chest: &vault::Chest) {
 }
 
 fn room_log(out: &mut String, g: &Game) -> Outcome<()> {
+    if let Some(r) = g.sites.as_ref().and_then(|s| s.last.as_ref()) { return site_page::report(out, g, r); }
     // Resolve the saved party, never the site's current occupants or location.
     let remote = g.ruins.as_ref().filter(|h| h.latest).map(|h| &h.last);
     let forest = g.room.as_ref().and_then(|rooms| rooms.last.as_ref());
@@ -2859,23 +2873,23 @@ fn room_log(out: &mut String, g: &Game) -> Outcome<()> {
         defeat(out, escape);
         out.push_str("<p>No XP this attempt. Defeated foes stay down. Survivors return at full HP on a retry.</p>");
     }
-    let listed = if zone == 1 {
-        g.journey.as_ref().is_some_and(|j| j.sites.iter().any(|d| d.id == id))
-    } else {
-        g.world.as_ref().is_some_and(|w| w.sites.iter().any(|d| d.zone == zone && d.id == id))
-    };
+    onward(out, g, zone, id, r#"<a href="/journey">Last journey</a>"#);
+    room_history(out, party, &fight, &a, start)
+}
+
+/// Where to go after a room. The last link depends on how it was fought.
+pub fn onward(out: &mut String, g: &Game, zone: u32, id: u32, last: &str) {
     out.push_str(r#"<div class="continue">"#);
     if g.hero.recovery > 0 {
         out.push_str(r#"<a class="primary" href="/rest">Recover at camp</a>"#);
     } else if !world::current(g, zone) {
         out.push_str(r#"<a class="primary" href="/map">World map</a>"#);
-    } else if listed {
-        let _ = write!(out, r#"<a class="primary" href="/sites#site-{}">Return to site #{}</a>"#, id, id);
+    } else if site_log::listed(g, zone == 1, id) {
+        let _ = write!(out, r##"<a class="primary" href="/sites#site-{}">Return to site #{}</a>"##, id, id);
     } else {
         out.push_str(r#"<a class="primary" href="/sites">View sites</a>"#);
     }
-    out.push_str(r#"<a href="/inventory">Inventory</a><a href="/equipment">Equipment</a><a href="/journey">Last journey</a></div>"#);
-    room_history(out, party, &fight, &a, start)
+    let _ = write!(out, r#"<a href="/inventory">Inventory</a><a href="/equipment">Equipment</a>{}</div>"#, last);
 }
 
 fn room_history(out: &mut String, party: &[dens::Slot], fight: &chamber::Battle,
@@ -2908,7 +2922,7 @@ Your HP {} → {} · Stamina {} → {} · Mana {} → {}</p>
     Ok(())
 }
 
-fn hunt_rewards(out: &mut String, paid: &[u32; 3], character: u32) {
+pub fn hunt_rewards(out: &mut String, paid: &[u32; 3], character: u32) {
     out.push_str(r#"<div class="notice">"#);
     for (i, skill) in COMBAT.iter().enumerate() {
         if paid[i] > 0 {
@@ -3103,7 +3117,12 @@ fn notice(out: &mut String, receipt: Receipt, g: &Game, v: &View) {
     let message = match receipt {
         Receipt::Posted => "Mail sent".to_string(),
         Receipt::Settings => "Settings saved".to_string(),
-        Receipt::Boss(_) | Receipt::Exchanged(_) | Receipt::Bet(_) => return,
+        // Their own pages show what happened.
+        Receipt::Boss(_) => return,
+        Receipt::Arena(_) => return,
+        Receipt::Site(_) => return,
+        Receipt::Exchanged(_) => return,
+        Receipt::Bet(_) => return,
         Receipt::EventsStarted => "World events started · No turns spent".to_string(),
         Receipt::Achievement(action, credited) => badge_page::receipt(action, credited),
         Receipt::Quest(action, award) => crate::quest_page::receipt(action, award),
@@ -3250,7 +3269,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         "/character" => "Character",
         "/map" => "World map", "/travel-log" => "Travel log",
         "/equipment" => "Equipment", "/catalog" => "Gear catalog", "/storage" => "Storage",
-        "/sites" => "Sites", "/room-log" => "Room log",
+        "/sites" => "Sites", "/site-fight" => "Site fight", "/room-log" => "Room log",
         "/explore" => "Explore", "/journey" => "Last journey",
         "/hunt" => "Hunt", "/encounter" => "Last encounter",
         "/rest" => "Rest", "/training" => "Training", "/log" => "Battle log",
@@ -3261,7 +3280,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         _ if tree.is_some() || template_path(path) => "/skills",
         "/character" => "/skills",
         "/travel-log" => "/map",
-        "/equipment" | "/weapons" | "/catalog" | "/storage" => "/inventory", "/room-log" => "/sites", "/encounter" => "/hunt",
+        "/equipment" | "/weapons" | "/catalog" | "/storage" => "/inventory", "/room-log" | "/site-fight" => "/sites", "/encounter" => "/hunt",
         "/explore" | "/journey" => "/",
         _ if crate::vex_page::path(path) => "/", _ => path,
     };
@@ -3278,6 +3297,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
             guide(&mut out, g, path, o.tutorial);
         }
     }
+    if path != "/site-fight" { site_page::banner(&mut out, g, time); }
     if blocked || pending != 0 {
         out.push_str(r#"<div class="notice pack-alert">"#);
         if blocked {
@@ -3323,6 +3343,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         "/hunt" => hunt(&mut out, g, &v, blocked)?,
         "/explore" => explore(&mut out, g, &v, time, blocked)?,
         "/sites" => sites_page(&mut out, g, &v, time, blocked)?,
+        "/site-fight" => site_page::fight(&mut out, g, time)?,
         "/room-log" => room_log(&mut out, g)?,
         "/encounter" => encounter(&mut out, g)?,
         _ if template_path(path) => crate::templates_page::render(&mut out, g, &v, path, time)?,
@@ -3396,6 +3417,12 @@ pub fn error(code: &str, path: &str) -> String {
         "SHOP_ITEM_NOT_FOUND" => r#"That scroll is unavailable. Choose a scroll in the <a href="/quest-shop">token shop</a>."#,
         "INVALID_SEARCH" => "Search for part of a player name: up to 32 letters, numbers or underscores.",
         "INVALID_LETTER" => r#"Write a subject of up to 100 characters and a message of up to 1,000. <a href="/mail/compose">Return to Compose</a>."#,
+        "SELF_CHALLENGE" => r#"You cannot challenge yourself. <a href="/arena">Choose an opponent</a>."#,
+        "ARENA_LOCKED" => r#"Reach character level 10 to compete in the <a href="/arena">Arena</a>."#,
+        "ON_COOLDOWN" => r#"You challenged this player less than six hours ago. <a href="/arena">Choose somebody else</a>."#,
+        "TARGET_INSUFFICIENT_LEVEL" => r#"This player has not reached level 10 yet. <a href="/arena">Choose somebody else</a>."#,
+        "OUT_OF_BRACKET" => r#"This player’s rating is too far from yours. <a href="/arena">Choose somebody else</a>."#,
+        "FORBIDDEN" => r#"Only the two fighters can open a fight. <a href="/arena/history">View your own fights</a>."#,
         "SELF_MAIL" => r#"You cannot send mail to yourself. <a href="/mail/compose">Choose a friend</a>."#,
         "NOT_FRIENDS" => r#"You can only send mail to a current friend. <a href="/friends">Check your friends</a>."#,
         "INSUFFICIENT_GOLD" => r#"You don’t have enough gold. A letter in <a href="/mail">Mail</a> costs 25, and <a href="/vex">Vex</a> lists his prices."#,
@@ -3433,9 +3460,12 @@ pub fn error(code: &str, path: &str) -> String {
         "LOOT_EXPIRED" => r#"This loot has expired or was already claimed. <a href="/storage">Check storage</a>."#,
         "WRONG_ZONE" => "Choose an activity at your current location.",
         "ENCOUNTER_ENDED" => "This fight is already over.",
+        "NO_COMBAT_SESSION" => r#"No site fight is in progress. <a href="/sites">Choose a room</a> to start one."#,
+        "ENCOUNTER_SITE_LOCKED" => r#"You can’t do this in the middle of a site fight. <a href="/site-fight">Return to the fight</a> and finish it, or abandon the site."#,
         "SITE_DECAYED" => "This site has expired. No opponents remain. Visit Sites to choose another.",
         "INVALID_TIER" => "Choose a tier unlocked in this area.",
         "CAMPAIGN_LIMIT" => r#"Your save file is full. Abandon some <a href="/sites">sites</a> to make room, then try again. Sites where every opponent has left make room by themselves."#,
+        "TARGET_SAVE_FULL" => r#"This player’s save file is full, so nobody can attack them at the moment. It cost you nothing. They can make room by abandoning old sites or shortening long templates. <a href="/arena">Choose another opponent</a>."#,
         "INVALID_MOB" => "Choose a creature from the local bestiary.",
         "INVALID_ZONE" => "Choose a destination from your current location.",
         "ZONE_NOT_DISCOVERED" | "NO_CONNECTION" => r#"Choose a known path on the <a href="/map">world map</a>."#,
@@ -3680,7 +3710,7 @@ mod tests {
             assert!(page.contains(r#"href="/skills" aria-current="page""#));
             assert!(!page.contains("First steps") && !page.contains("name=\"player\""));
             assert!(page.contains("Reset all talents · 50,000 turns") && !page.contains("/play/respec"));
-            assert!(page.contains("Automatic combat still uses Light Attack") && page.contains("bonuses are inactive"));
+            assert!(page.contains(r#"<a href="/sites">site rooms</a> and ambushes"#) && page.contains("bonuses are inactive"));
             assert_eq!(page.matches(format!("<h2>{} · Tier ", name).as_str()).count(), 5);
             assert_eq!(page.matches(r#"action="/play/talent""#).count(), if tree == 3 { 3 } else { 4 });
             for i in 0..talents::COUNT {
@@ -4454,7 +4484,7 @@ mod tests {
         assert!(page.contains(r#"href="/c/Rowan_01/templates/1">Flame &lt;&amp;&gt;"#));
         assert!(page.contains("Spark&lt;&amp;") && page.contains("Fire Bolt · 15 mana</strong>"));
         assert!(page.contains(r#"action="/c/Rowan_01/play/fight""#) && page.contains(r#"name="player" value="Rowan_01""#));
-        assert!(page.contains("rooms still use automatic combat") && !page.contains("You’ll use Light Attack"));
+        assert!(page.contains("applies to Hunt, site rooms and ambushes") && !page.contains("You’ll use Light Attack"));
         assert!(matches!(ready.change(2, Action::Fight(0), NOW), Err("STALE_FORM")));
         assert!(report(&ready).contains("No encounters yet"));
         let (won, _) = ready.change(ready.version, Action::Fight(0), NOW).unwrap();
@@ -4786,6 +4816,24 @@ mod tests {
         assert!(!work.contains("Craft Oak Plank"));
         g.field.stock[0] = 1;
         assert!(!render(&g, "/workshop", NOW, None).unwrap().contains("/play/craft"));
+    }
+
+    // A browser sends the fields of a form in the order of the page, also those
+    // that stand outside of it. The character and the revision have to be first.
+    #[test]
+    fn a_batch_names_its_character_before_the_selected_items() {
+        let mut g = with_gloves(3);
+        g.bag.gear.push(1);
+        let page = crate::characters::scoped(render(&g, "/storage", NOW, None).unwrap(), Some("Hazel"));
+        for (id, path) in [("backpack-0", "deposit-batch"), ("stash-0", "withdraw-batch")] {
+            let (before, rest) = page.split_once(&format!(r#"<form id="{}""#, id)).unwrap();
+            let (form, after) = rest.split_once("</form>").unwrap();
+            let names: Vec<&str> = form.split(r#" name=""#).skip(1).filter_map(|field| field.split('"').next()).collect();
+            assert!(form.contains(path) && names == ["player", "rev"]);
+            let own = format!(r#"form="{}""#, id);
+            assert!(!before.contains(&own) && after.contains(&format!("{} name=\"item\"", own))
+                && after.contains(&format!("<button {}>", own)));
+        }
     }
 
     #[test]

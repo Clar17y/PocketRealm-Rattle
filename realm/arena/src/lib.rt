@@ -321,7 +321,7 @@ fn action(role: u32, setup: u32, special: u32, turn: u32) -> (u32, u32)
 }
 
 #[total]
-fn spike(raw: u32, percent: u32, scale: u32) -> u32
+pub fn spike(raw: u32, percent: u32, scale: u32) -> u32
     ensures exact { result ≡ specs.spike raw percent scale }
 {
     let factor = (fp(percent) / fp(100)) * (fp(scale) / fp(100));

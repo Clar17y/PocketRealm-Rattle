@@ -230,6 +230,15 @@ legend {padding:0; margin-bottom:10px; color:var(--muted)}
 .hunt-round p {margin-bottom:6px}
 .hunt-round p:last-child {margin:12px 0 16px 18px; color:var(--ink); font-variant-numeric:tabular-nums}
 .hunt-round .rotation-alert {color:#ffb598}
+.foes {display:grid; gap:8px; margin:14px 0}
+.foe {display:flex; align-items:center; gap:10px; padding:8px 10px; background:var(--panel); border:1px solid var(--edge); border-radius:8px}
+.foe input {flex:none; width:1.2rem; height:1.2rem; margin:0; accent-color:var(--accent); cursor:pointer}
+.foe img {flex:none; width:36px; height:36px; object-fit:contain; image-rendering:pixelated}
+.foe progress {display:block; width:100%; height:8px; margin-top:4px; accent-color:var(--accent)}
+.foe:has(:checked) {border-color:var(--accent)}
+.foe.down {opacity:.55}
+.pill {display:inline-block; padding:1px 8px; border:1px solid var(--edge); border-radius:999px; font-size:.78rem; color:#cce3a7}
+.pill.harm {color:#f0b0a0}
 .bestiary {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,21rem),1fr)); gap:14px; align-items:start}
 .bestiary article {display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:10px; padding:14px; background:linear-gradient(115deg,#27291e,#1c1a16)}
 .bestiary img,.opponent img,.drop img {image-rendering:pixelated; object-fit:contain}
@@ -585,9 +594,9 @@ legend {padding:0; margin-bottom:10px; color:var(--muted)}
 .cargo form {align-items:end; gap:8px; max-width:100%}
 .cargo label {font-size:.82rem; min-width:0; flex:1 1 7.6rem; margin:0 0 5px}
 .cargo input[type=number] {margin:3px 0 0; font-size:1rem; width:8rem; max-width:100%; padding:10px}
-.batch>form {border-top:1px solid var(--edge); padding:10px 0; text-align:right}
-.batch:not(:has(input:checked))>form button {display:none}
-.batch:not(:has(input:checked))>form::before {content:"Select items to move together"; font-size:.86rem; color:var(--muted)}
+.batch>p {margin:0; border-top:1px solid var(--edge); padding:10px 0; text-align:right}
+.batch:not(:has(input:checked))>p button {display:none}
+.batch:not(:has(input:checked))>p::before {content:"Select items to move together"; font-size:.86rem; color:var(--muted)}
 .opponents {padding-left:2rem; margin:0 0 18px; font-variant-numeric:tabular-nums}
 .opponents b {color:var(--ink)}
 .discoveries {list-style:none; padding:0; margin-bottom:0}
@@ -782,7 +791,11 @@ footer span {color:var(--accent); margin:0 7px}
 }
 
 /* Private mail */
-.friends-page .write-mail {padding:10px 0; font-weight:600}
+.friends-page .friend-row>a {padding:10px 0; font-weight:600}
+.friend-profile dl {margin:0 0 14px}
+.friend-profile dl div {display:flex; justify-content:space-between; gap:4px 16px; padding:8px 0; border-top:1px solid var(--edge)}
+.friend-profile dt {color:var(--muted)}
+.friend-profile dd {margin:0; text-align:right}
 .mail-page {max-width:46rem; margin-inline:auto; overflow-wrap:anywhere; font-variant-numeric:tabular-nums}
 .mail-page .tools span,.mail-page .mail-row p {font-size:.94rem; color:var(--muted)}
 .mail-page nav {display:flex; flex-wrap:wrap; justify-content:start; gap:0 1.25rem; margin-bottom:12px}
@@ -872,6 +885,24 @@ footer span {color:var(--accent); margin:0 7px}
 .boss-page .drop b {color:#d6d6e2}
 .boss-page summary {width:fit-content; padding:10px 0; cursor:pointer; color:var(--accent)}
 .boss-page label {display:flex; align-items:center; gap:10px; min-height:44px; margin-bottom:8px; font-size:1rem; cursor:pointer}
+
+/* Arena, on top of the boss styles */
+.arena-record {display:grid; grid-template-columns:repeat(auto-fit,minmax(6.5rem,1fr)); gap:10px 14px; margin:0}
+.arena-record dt {font-size:.87rem; color:var(--muted)}
+.arena-record dd {margin:0; font-weight:600}
+.arena-row {display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:6px 14px}
+.arena-row>div:first-child {flex:1 1 15rem; min-width:0}
+.boss-page .arena-row h3 {margin:0}
+.boss-page .arena-row p {margin:4px 0}
+.arena-actions {display:flex; flex-wrap:wrap; gap:8px}
+.arena-page .arena-ranks {padding:0; list-style:none}
+.arena-ranks .arena-row>div:first-child {flex-basis:8rem}
+.arena-page .arena-log ol {padding:0; list-style:none}
+.arena-log li {display:flex; flex-wrap:wrap; gap:2px 8px}
+.arena-log span:first-of-type {color:var(--ink)}
+.arena-hp {margin-left:auto; white-space:nowrap}
+.arena-page time {white-space:nowrap}
+.arena-page .scene {margin-bottom:16px}
 
 /* Casino */
 .casino-page {max-width:52rem; margin-inline:auto; overflow-wrap:anywhere; font-variant-numeric:tabular-nums}

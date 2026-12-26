@@ -1,0 +1,66 @@
+//! Enemy moves of an encounter site. The comparison with the original checks
+//! every row.
+use super::Active;
+
+pub const ATTACK: u32 = 0;
+pub const ENRAGE: u32 = 1;
+pub const FRENZY: u32 = 2;
+pub const ROOT: u32 = 3;
+pub const SMOKE: u32 = 4;
+pub const WITHER: u32 = 5;
+pub const WEAKEN: u32 = 6;
+pub const VENOM: u32 = 7;
+pub const MAUL: u32 = 8;
+pub const CRUSH: u32 = 9;
+pub const LANCE: u32 = 10;
+pub const DRAIN: u32 = 11;
+pub const FINISH: u32 = 12;
+pub const BACKSTAB: u32 = 13;
+/// Not a move. A pinned enemy loses its turn.
+pub const PINNED: u32 = 14;
+
+pub const NO_POTION: u32 = 14;
+
+#[total]
+pub fn name(kind: u32, mini: bool, magic: bool) -> &'static str {
+    match kind {
+        ATTACK => if magic { "Magic Attack" } else { "Attack" },
+        ENRAGE => "Enrage",
+        FRENZY => "Frenzy",
+        ROOT => if mini { "Crushing Root" } else { "Root" },
+        SMOKE => if mini { "Blinding Smoke Bomb" } else { "Smoke Bomb" },
+        WITHER => if mini { "Crippling Wither" } else { "Wither" },
+        WEAKEN => if mini { "Crushing Weaken" } else { "Weaken" },
+        VENOM => if mini { "Venomous Rupture" } else { "Venom Strike" },
+        MAUL => if mini { "Rending Maul" } else { "Maul" },
+        CRUSH => if mini { "Shattering Blow" } else { "Crushing Blow" },
+        LANCE => if mini { "Arcane Lance Barrage" } else { "Arcane Lance" },
+        DRAIN => if mini { "Devouring Strike" } else { "Draining Strike" },
+        FINISH => if magic { "Arcane Spike" } else { "Execution Strike" },
+        BACKSTAB => if mini { "Execution Backstab" } else { "Backstab" },
+        _ => "Pinned",
+    }
+}
+
+pub fn lasting(name: &'static str, stat: &'static str, gain: u32, loss: u32, left: u32) -> Active {
+    Active { name, stat, gain, loss, left, damage: 0, physical: false, skill: 3 }
+}
+
+/// What a move leaves behind: on the enemy itself for Enrage and Frenzy,
+/// otherwise on the player it struck.
+pub fn aftermath(kind: u32, mini: bool) -> Option<Active> {
+    match kind {
+        ENRAGE => Some(lasting("Enraged", "attack", 10, 0, 3)),
+        FRENZY => Some(lasting("Frenzied", "attack", 20, 0, 3)),
+        ROOT => Some(lasting("Rooted", "rooted", 0, 0, if mini { 3 } else { 2 })),
+        SMOKE => Some(lasting("Blinded", "accuracy", 0, if mini { 10 } else { 8 }, 2)),
+        WITHER => Some(lasting("Withered", "defence", 0, if mini { 10 } else { 8 }, 3)),
+        WEAKEN => Some(lasting("Weakened", "attack", 0, if mini { 6 } else { 5 }, 3)),
+        VENOM => {
+            let mut venom = lasting("Venom-Touched", "poison", 0, 0, 3);
+            venom.damage = if mini { 5 } else { 4 };
+            Some(venom)
+        }
+        _ => None,
+    }
+}

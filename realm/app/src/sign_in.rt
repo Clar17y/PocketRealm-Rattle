@@ -6,6 +6,7 @@ use crate::account_store::Accounts;
 use crate::circle::Circle;
 use crate::reader::{Form, decoded};
 use crate::session::{Caller, Place, Sessions, Try};
+use crate::shared_files::SharedFiles;
 use crate::state::Outcome;
 use localsave::Store;
 
@@ -61,8 +62,8 @@ fn fields(kind: Door, body: &str) -> Outcome<Fields> {
 }
 
 impl Desk {
-    pub fn open(store: &Store, group: &Circle) -> Outcome<Self> {
-        let accounts = Accounts::open(store, group)?;
+    pub fn open(shared: &SharedFiles, group: &Circle) -> Outcome<Self> {
+        let accounts = Accounts::open(shared, group)?;
         let known: Vec<bool> = (1..=group.members.len() as u32).map(|actor| accounts.exists(actor)).collect();
         Ok(Self { sessions:Sessions::new(&known)?, accounts })
     }
@@ -73,7 +74,7 @@ impl Desk {
     }
 
     /// A form from somebody who is not signed in.
-    pub fn door(&mut self, store: &Store, group: &Circle, kind: Door, body: &str, now: u64) -> Outcome<Answer> {
+    pub fn door(&mut self, store: &Store, group: &Circle, shared: &mut SharedFiles, kind: Door, body: &str, now: u64) -> Outcome<Answer> {
         let Ok(f) = fields(kind, body) else {
             return Ok(Answer::Page(400, account_page::door(kind, FORM, true, "")));
         };
@@ -128,7 +129,7 @@ impl Desk {
                 Some(actor) => {
                     if let Some(message) = refused(&f.password, &f.confirm, MISMATCH) { return refuse(400, message); }
                     if !self.sessions.redeem(actor, &f.code, now)? { return Err("INVALID_STATE"); }
-                    self.renew(store, group, actor, &f.password)?;
+                    self.renew(store, group, shared, actor, &f.password)?;
                     let message = "Password reset successfully. Please log in with your new password.";
                     Ok(Answer::Page(200, account_page::door(Door::SignIn, message, false, &f.name)))
                 }
@@ -137,14 +138,14 @@ impl Desk {
     }
 
     /// Every new password comes this way, whoever asked for it.
-    fn renew(&mut self, store: &Store, group: &Circle, actor: u32, password: &str) -> Outcome<()> {
-        self.accounts.set(store, group, actor, password)?;
+    fn renew(&mut self, store: &Store, group: &Circle, shared: &mut SharedFiles, actor: u32, password: &str) -> Outcome<()> {
+        self.accounts.set(store, group, shared, actor, password)?;
         self.sessions.renewed(actor)
     }
 
     /// The campaign has opened, so the invitation can turn into an account.
-    pub fn enter(&mut self, store: &Store, group: &Circle, actor: u32, password: Option<&str>, now: u64) -> Outcome<Caller> {
-        if let Some(password) = password { self.renew(store, group, actor, password)?; }
+    pub fn enter(&mut self, store: &Store, group: &Circle, shared: &mut SharedFiles, actor: u32, password: Option<&str>, now: u64) -> Outcome<Caller> {
+        if let Some(password) = password { self.renew(store, group, shared, actor, password)?; }
         self.sessions.open(actor, now)
     }
 
@@ -154,12 +155,12 @@ impl Desk {
 
     /// The account page of a signed-in member. `None` means that the password
     /// changed and that this session ended with all others.
-    pub fn account(&mut self, store: &Store, group: &Circle, caller: Caller, path: &str,
+    pub fn account(&mut self, store: &Store, group: &Circle, shared: &mut SharedFiles, caller: Caller, path: &str,
         form: Option<&str>, now: u64) -> Outcome<Option<(u16, String)>> {
         let name = group.name(caller.actor)?;
         let (status, message) = match (path, form) {
             ("/settings/account", None) => (200, String::new()),
-            ("/play/password", Some(body)) => match self.replace(store, group, caller.actor, body, now)? {
+            ("/play/password", Some(body)) => match self.replace(store, group, shared, caller.actor, body, now)? {
                 None => return Ok(None),
                 Some((status, message)) => (status, message.to_string()),
             },
@@ -180,7 +181,7 @@ impl Desk {
         Ok(Some((status, account_page::account(name, &rows, now, &message, status != 200))))
     }
 
-    fn replace(&mut self, store: &Store, group: &Circle, actor: u32, body: &str, now: u64) -> Outcome<Option<(u16, &'static str)>> {
+    fn replace(&mut self, store: &Store, group: &Circle, shared: &mut SharedFiles, actor: u32, body: &str, now: u64) -> Outcome<Option<(u16, &'static str)>> {
         let mut form = Form::new(body);
         let current = decoded(form.value("current=")?)?;
         let password = decoded(form.value("password=")?)?;
@@ -196,7 +197,7 @@ impl Desk {
             self.sessions.failed(actor, Place::Inside, now)?;
             return Ok(Some((401, "Current password is incorrect")));
         }
-        self.renew(store, group, actor, &password)?;
+        self.renew(store, group, shared, actor, &password)?;
         Ok(None)
     }
 }
@@ -215,10 +216,11 @@ mod tests {
         let camp = Camp::new("desk", &group, &[]);
         let file = enrolled(&group, "correct-horse");
         assert_eq!(camp.store.commit_shared(Shared::Accounts, None, &file, &group.encode(false), &[], &[]), Ok(true));
-        let mut desk = Desk::open(&camp.store, &group).unwrap();
+        let mut shared = crate::shared_files::tests::seen(&camp.store);
+        let mut desk = Desk::open(&shared, &group).unwrap();
         let mut enter = |name: &str, right: bool, at: u64| {
             let form = format!("name={}&password={}", name, if right { "correct-horse" } else { "correct-mouse" });
-            match desk.door(&camp.store, &group, Door::SignIn, &form, at).unwrap() {
+            match desk.door(&camp.store, &group, &mut shared, Door::SignIn, &form, at).unwrap() {
                 Answer::Page(status, _) => status,
                 Answer::Admit(..) => 200,
             }

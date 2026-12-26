@@ -1,0 +1,554 @@
+//! One fight between two saved rotations, for challenges and friendly spars.
+//! The attacker brings current pools and the defender is a ghost with full
+//! ones. The seed precedes initiative, and nobody has potions.
+//! The numeric steps in the parent module have exact specifications. Which
+//! effect lasts, who acts and what the log says rest on the comparison with
+//! the original engine.
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+use rotations::{COUNT, Slot};
+use tactics::data::{BUFF_LIMIT, IMMUNITY};
+use tactics::{Effect, Rule};
+use wilds::next;
+use super::{F, DRAW, LOSS, OPEN, WIN, chance, fp, leads, mend, pay, potion, strike, tick, usable, verdict, wound};
+
+// Actions with a rule of their own.
+const DEFEND: u32 = 3;
+const COUNTER: u32 = 4;
+const WARD: u32 = 5;
+const STAMINA_POTION: u32 = 7;
+
+const LOST: &str = "invalid effect";
+
+/// Everything about one member that a fight reads. A stored fight keeps both,
+/// so the replay does not change when a member levels or changes gear.
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+pub struct Loadout {
+    pub stats: attributes::Stats,
+    pub melee: u32,
+    pub form: styles::Form,
+    pub mask: u32,
+    pub worn: [u32; 12],
+    pub slots: Vec<Slot>,
+    pub book: talents::Book,
+}
+
+#[derive(Clone, Copy)]
+struct Power {
+    low: u32,
+    high: u32,
+    accuracy: u32,
+}
+
+/// A checked loadout. HP, stamina and mana are the maxima. The style is the
+/// one that history shows, and bare hands count as melee there.
+#[derive(Drop)]
+pub struct Fighter {
+    pub hp: u32,
+    pub stamina: u32,
+    pub mana: u32,
+    pub style: u32,
+    hero: damage::Player,
+    energy: F,
+    magic: F,
+    powers: [Power; 3],
+    slots: Vec<Slot>,
+    book: talents::Book,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// Pools recovered at the start of a round.
+    Recovery,
+    /// A defensive action without an effect.
+    Stance,
+    /// Counter or Ward stopped the attack without a roll.
+    Avoided,
+    Miss,
+    Hit,
+    /// Healing or an effect without an attack.
+    Spell,
+    /// Nobody carries potions into an Arena fight.
+    NoPotion,
+    /// The hit in the previous line brought the opponent down.
+    Fall,
+    /// Damage or healing over time.
+    Harm,
+    Cure,
+}
+
+/// The dice of one attack. The two extreme faces fix the sample.
+#[derive(Clone, Copy)]
+pub struct Check {
+    pub face: u32,
+    pub score: u32,
+    pub avoid: u32,
+    pub chance: MaybeNan<f64>,
+    pub sample: MaybeNan<f64>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Applied {
+    pub effect: Effect,
+    pub defender: bool,
+}
+
+/// One line of the original log. Over time, the actor is whoever deals the
+/// damage or receives the healing. Pools are those right after the line.
+#[derive(Clone, Copy)]
+pub struct Event {
+    pub round: u32,
+    pub kind: Kind,
+    pub defender: bool,
+    pub action: u32,
+    pub exhausted: bool,
+    pub pinned: bool,
+    pub check: Option<Check>,
+    pub raw: u32,
+    pub damage: u32,
+    pub critical: bool,
+    pub magic: bool,
+    pub healed: u32,
+    pub applied: Option<Applied>,
+    pub hp: [u32; 2],
+    pub stamina: [MaybeNan<f64>; 2],
+    pub mana: [MaybeNan<f64>; 2],
+}
+
+/// The outcome is the attacker's. Hits include damage over time, which also
+/// wears gear. The attacker's side comes first in every pair.
+#[derive(Drop)]
+pub struct Fight {
+    pub outcome: u32,
+    pub rounds: u32,
+    pub hp: [u32; 2],
+    pub stamina: [MaybeNan<f64>; 2],
+    pub mana: [MaybeNan<f64>; 2],
+    pub hits: [u32; 2],
+    pub damage: [u32; 2],
+    pub seed: u32,
+    pub log: Vec<Event>,
+}
+
+#[derive(Clone, Copy)]
+struct Active {
+    effect: Effect,
+    defender: bool,
+    left: u32,
+    damage: u32,
+}
+
+#[derive(Drop)]
+struct State {
+    hp: [u32; 2],
+    stamina: [F; 2],
+    mana: [F; 2],
+    hits: [u32; 2],
+    damage: [u32; 2],
+    seed: u32,
+    active: Vec<Active>,
+    log: Vec<Event>,
+}
+
+/// What one side does this round.
+#[derive(Clone, Copy)]
+struct Turn {
+    id: u32,
+    action: rotations::Action,
+    rule: Rule,
+    exhausted: bool,
+    pinned: bool,
+}
+
+/// What an attacker meets. Read before either side acts.
+#[derive(Clone, Copy)]
+struct Guard {
+    defence: u32,
+    magic: u32,
+    avoid: u32,
+}
+
+#[total]
+fn flag(value: bool) -> u32
+    ensures bound { result ≤ 1 }
+{
+    if value { 1 } else { 0 }
+}
+
+#[total]
+fn at(defender: bool) -> usize
+    ensures bound { result < 2 }
+{
+    if defender { 1 } else { 0 }
+}
+
+fn power(skill: u32, l: &Loadout, g: &outfit::Stats) -> Result<Power, &'static str> {
+    let s = &l.stats;
+    if skill > 2 || l.melee > 100 || l.form.ranged > 100 || l.form.magic > 100
+        || g.attack > 1000 || g.ranged_power > 1000 || g.magic_power > 1000 || g.accuracy > 1000
+        || s.strength > 160 || s.dexterity > 160 || s.intelligence > 160 {
+        return Err("invalid combat stats");
+    }
+    let p = damage::player(skill, 3, l.melee, l.form.ranged, l.form.magic,
+        g.attack, g.ranged_power, g.magic_power, s.strength, s.dexterity, s.intelligence,
+        g.accuracy, 0, 0, 0, 0, 0, 0, fp(0), fp(0));
+    Ok(Power { low: p.low, high: p.high, accuracy: p.accuracy })
+}
+
+/// Check one loadout. The caller has checked where its awards came from.
+pub fn fighter(l: &Loadout) -> Result<Fighter, &'static str> {
+    let cap = outfit::rewarded_maximum(&l.stats, l.mask, &l.worn);
+    let hero = styles::rewarded(&l.stats, cap, l.melee, l.mask, &l.worn, l.form, false)?;
+    let gear = outfit::awarded(l.mask, &l.worn)?;
+    if l.melee > 100 || l.form.ranged > 100 || l.form.magic > 100 { return Err("invalid combat stats"); }
+    for slot in &l.slots {
+        if !rotations::valid(slot) { return Err("INVALID_SLOT"); }
+    }
+    // The original averages a skill named evasion that nobody can train.
+    let energy = resources::read_pool(1, l.melee, l.form.ranged, 1, 0, 0, 0, 0);
+    let magic = resources::read_pool(2, l.form.magic, 0, 0, 0, 0, 0, 0);
+    Ok(Fighter {
+        hp: hero.cap, stamina: energy.maximum, mana: magic.maximum,
+        style: styles::chosen(l.melee, l.form, l.mask, &l.worn, true)?,
+        hero, energy: energy.combat, magic: magic.combat,
+        powers: [power(0, l, &gear)?, power(1, l, &gear)?, power(2, l, &gear)?],
+        slots: l.slots.clone(), book: l.book,
+    })
+}
+
+fn natural(n: i64) -> u32 {
+    if n <= 0 { return 0; }
+    if n >= 4_294_967_295 { return u32::MAX; }
+    n as u32
+}
+
+// Sum signed changes before stopping at zero.
+fn changed(base: u32, active: &[Active], defender: bool, stat: &str) -> u32 {
+    let mut total = base as i64;
+    for a in active {
+        if a.defender == defender && a.effect.stat == stat {
+            total = total.saturating_add(a.effect.modifier as i64);
+        }
+    }
+    natural(total)
+}
+
+fn guard(f: &Fighter, active: &[Active], defender: bool) -> Guard {
+    Guard {
+        defence: changed(f.hero.defence, active, defender, "defence"),
+        magic: changed(f.hero.magic_defence, active, defender, "magicDefence"),
+        avoid: f.hero.dodge.saturating_add(changed(f.hero.evasion, active, defender, "evasion")),
+    }
+}
+
+// Unlike the guard, this also sees what a faster opponent did this round.
+fn boosted(base: Power, active: &[Active], defender: bool) -> Power {
+    let low = changed(base.low, active, defender, "attack").max(1);
+    let high = changed(base.high, active, defender, "attack").max(low);
+    let accuracy = changed(base.accuracy, active, defender, "accuracy");
+    let mut change = fp(0);
+    for a in active {
+        if a.defender != defender || a.effect.stat != "attackPercent" { continue; }
+        let points = fp(a.effect.modifier.unsigned_abs()) / fp(100);
+        change = if a.effect.modifier < 0 { change - points } else { change + points };
+    }
+    if change == fp(0) { return Power { low, high, accuracy }; }
+    let least: u32 = FloatCast::cast(fp(low) * (fp(1) + change));
+    let most: u32 = FloatCast::cast(fp(high) * (fp(1) + change));
+    let low = least.max(1);
+    Power { low, high: most.max(low), accuracy }
+}
+
+fn has(active: &[Active], defender: bool, stat: &str) -> bool {
+    for a in active {
+        if a.defender == defender && a.effect.stat == stat { return true; }
+    }
+    false
+}
+
+// Refresh in place before checking the limit for buffs. A pin or damage over
+// time also takes a buff's place, because it changes no number.
+fn apply(active: &mut Vec<Active>, effect: Effect, caster: bool, damage: u32) -> Option<Applied> {
+    let defender = caster != effect.debuff;
+    let pin = effect.stat == "pinned";
+    if pin && (has(active, defender, "pinned") || has(active, defender, "pinnedImmunity")) { return None; }
+    let value = Active {
+        effect, defender, left: effect.duration.saturating_add(flag(pin)),
+        damage: effect.flat.saturating_add(damage.saturating_mul(effect.percent) / 100),
+    };
+    let applied = Some(Applied { effect, defender });
+    let mut buffs = 0u32;
+    for a in active.iter_mut() {
+        if a.defender != defender { continue; }
+        if a.effect.name == effect.name {
+            *a = value;
+            return applied;
+        }
+        if a.effect.modifier >= 0 && a.effect.stat != "pinnedImmunity" { buffs = buffs.saturating_add(1); }
+    }
+    if !effect.debuff && buffs >= BUFF_LIMIT { return None; }
+    active.push(value);
+    applied
+}
+
+fn expire(active: &mut Vec<Active>) {
+    for a in active.iter_mut() {
+        let pin = a.effect.stat == "pinned";
+        if pin && a.left == 1 {
+            a.effect = Effect {
+                name: "Pinned Immunity", stat: "pinnedImmunity", modifier: 0, duration: IMMUNITY,
+                debuff: false, always: false, flat: 0, percent: 0, physical: false, heal: 0,
+            };
+        }
+        a.left = tactics::age(a.left, pin);
+    }
+    active.retain(|a| a.left != 0);
+}
+
+fn condition(slot: &Slot, f: &Fighter, state: &State, defender: bool) -> u32 {
+    let me = at(defender);
+    if slot.condition == 1 || slot.condition == 2 {
+        let (current, cap) = match slot.resource {
+            0 => (fp(state.hp[me]), f.hp),
+            1 => (state.stamina[me], f.stamina),
+            _ => (state.mana[me], f.mana),
+        };
+        return tactics::threshold(slot.condition, current, cap, slot.threshold);
+    }
+    let mut named = false;
+    let mut buff = false;
+    let mut debuff = false;
+    let mut dot = false;
+    for a in state.active.iter() {
+        if a.defender != defender { continue; }
+        let e = a.effect;
+        if e.name == slot.effect.as_str() {
+            named = true;
+            if e.modifier > 0 { buff = true; }
+        }
+        if e.modifier < 0 && a.damage == 0 { debuff = true; }
+        if a.damage > 0 && !e.physical { dot = true; }
+    }
+    actions::condition(slot.condition, 0, 0, 0, flag(named), flag(buff), flag(debuff), flag(dot))
+}
+
+fn choose(f: &Fighter, state: &State, defender: bool, round: u32) -> Result<Turn, &'static str> {
+    let me = at(defender);
+    let plain = rotations::plain(0);
+    let mut slot = &plain;
+    if f.slots.len() != 0 {
+        let index = round.saturating_sub(1) as usize % f.slots.len();
+        if let Some(s) = f.slots.get(index) { slot = s; }
+    }
+    let met = condition(slot, f, state, defender);
+    let pinned = has(&state.active, defender, "pinned");
+    let c = tactics::pick(slot, &f.book, met, pinned, state.stamina[me], state.mana[me]);
+    // Only one step back, even when the other branch is a potion as well.
+    let id = usable(c.action, c.alternate);
+    Ok(Turn {
+        id, pinned, rule: tactics::rule(id),
+        action: rotations::action(id).ok_or("UNKNOWN_ACTION")?,
+        exhausted: if potion(c.action) { c.alternate >= COUNT } else { c.reason != 0 },
+    })
+}
+
+fn line(round: u32, kind: Kind, defender: bool) -> Event {
+    Event {
+        round, kind, defender, action: COUNT, exhausted: false, pinned: false, check: None,
+        raw: 0, damage: 0, critical: false, magic: false, healed: 0, applied: None,
+        hp: [0; 2], stamina: [fp(0); 2], mana: [fp(0); 2],
+    }
+}
+
+fn note(state: &mut State, e: Event) {
+    state.log.push(Event { hp: state.hp, stamina: state.stamina, mana: state.mana, ..e });
+}
+
+fn recover(state: &mut State, pair: [&Fighter; 2], round: u32) {
+    let mut moved = false;
+    for defender in [false, true] {
+        let me = at(defender);
+        let f = pair[me];
+        let stamina = tactics::ready(round, state.stamina[me], f.energy, f.stamina);
+        let mana = tactics::ready(round, state.mana[me], f.magic, f.mana);
+        if stamina != state.stamina[me] || mana != state.mana[me] { moved = true; }
+        state.stamina[me] = stamina;
+        state.mana[me] = mana;
+    }
+    if moved { note(state, line(round, Kind::Recovery, false)); }
+}
+
+fn heal(state: &mut State, me: usize, cap: u32, amount: u32) -> u32
+    requires side { me < 2 }
+{
+    let before = state.hp[me];
+    state.hp[me] = cap.min(before.saturating_add(amount)).max(before);
+    state.hp[me].saturating_sub(before)
+}
+
+// Carry out one paid action. Whoever acts may already be at zero HP. Only a
+// landed hit can end the fight here.
+fn act(
+    state: &mut State, f: &Fighter, turns: &[Turn; 2], shown: &[Guard; 2], defender: bool, round: u32,
+) -> Result<bool, &'static str> {
+    let me = at(defender);
+    let foe = at(!defender);
+    let own = turns[me];
+    let other = turns[foe];
+    let mut e = Event {
+        action: own.id, exhausted: own.exhausted, pinned: own.pinned,
+        ..line(round, Kind::Stance, defender)
+    };
+    let effect = tactics::effect(own.id);
+    if potion(own.id) {
+        note(state, Event { kind: Kind::NoPotion, ..e });
+        return Ok(false);
+    }
+    if own.action.category != "offensive" {
+        if own.rule.heal > 0 {
+            let amount: u32 = FloatCast::cast(fp(own.rule.heal) / fp(100) * fp(f.hp));
+            e.healed = heal(state, me, f.hp, amount);
+        }
+        if let Some(effect) = effect { e.applied = apply(&mut state.active, effect, defender, 0); }
+        if own.action.category == "supportive" || effect.is_some() || own.rule.heal > 0 { e.kind = Kind::Spell; }
+        note(state, e);
+        return Ok(false);
+    }
+
+    // Counter and Ward look at the damage type that the action declares.
+    let interaction = actions::interact(1, flag(own.rule.magic), flag(other.id == COUNTER),
+        flag(other.id == WARD), flag(other.action.channeling), fp(0));
+    if interaction.miss != 0 {
+        note(state, Event { kind: Kind::Avoided, ..e });
+        return Ok(false);
+    }
+    // A weapon attack takes its armour type from the weapon.
+    let weapon = own.action.scaling == "weapon";
+    let skill = if weapon { f.hero.skill } else if own.action.scaling == "melee" { 0 }
+        else if own.action.scaling == "ranged" { 1 } else { 2 };
+    let base = *f.powers.get(skill as usize).ok_or("invalid combat skill")?;
+    let power = boosted(Power { accuracy: base.accuracy.saturating_add(own.rule.accuracy), ..base },
+        &state.active, defender);
+    let target = shown[foe];
+    let magic = if weapon { skill == 2 } else { own.rule.magic };
+    let armour = if magic { target.magic } else { tactics::pierce(target.defence, own.rule.pierce) };
+    let blow = strike((
+        power.accuracy, target.avoid, power.low, power.high, own.rule.power, armour,
+        interaction.multiplier, other.id == DEFEND, f.hero.crit_chance, f.hero.crit_damage,
+    ), state.seed);
+    state.seed = blow.last;
+    e.check = Some(Check {
+        face: blow.face, score: power.accuracy.max(1), avoid: target.avoid,
+        chance: chance(power.accuracy, target.avoid), sample: blow.sample,
+    });
+    e.kind = if blow.damage == 0 { Kind::Miss } else { Kind::Hit };
+    e.raw = blow.raw;
+    e.damage = blow.damage;
+    e.critical = blow.critical == 1;
+    e.magic = magic && blow.damage > 0;
+    state.hp[foe] = state.hp[foe].saturating_sub(blow.damage);
+    state.hits[me] = state.hits[me].saturating_add(flag(blow.damage > 0));
+    state.damage[me] = state.damage[me].saturating_add(blow.damage);
+    e.healed = heal(state, me, f.hp, blow.damage.saturating_mul(own.rule.leech) / 100);
+    if let Some(effect) = effect {
+        if blow.damage > 0 || effect.always {
+            e.applied = apply(&mut state.active, effect, defender, blow.damage);
+        }
+    }
+    note(state, e);
+    let fallen = blow.damage > 0 && state.hp[foe] == 0;
+    if fallen {
+        note(state, Event { action: own.id, exhausted: own.exhausted, pinned: own.pinned,
+            ..line(round, Kind::Fall, defender) });
+    }
+    Ok(fallen)
+}
+
+// Every effect sees the armour after both actions. HP can pass zero and
+// return, so the fight ends only after the last tick.
+fn ticks(state: &mut State, pair: [&Fighter; 2], round: u32) -> Result<(), &'static str> {
+    let guards = [guard(pair[0], &state.active, false), guard(pair[1], &state.active, true)];
+    let mut debts = [0u32; 2];
+    for i in 0..state.active.len() {
+        let a = *state.active.get(i).ok_or(LOST)?;
+        let on = at(a.defender);
+        let by = at(!a.defender);
+        let applied = Some(Applied { effect: a.effect, defender: a.defender });
+        if a.damage > 0 {
+            let armour = if a.effect.physical { guards[on].defence } else { guards[on].magic };
+            let hit = tick(a.damage, armour);
+            if debts[on] > 1_000_000 || hit > 1_000_000 { return Err(LOST); }
+            (state.hp[on], debts[on]) = wound((state.hp[on], debts[on]), hit);
+            state.hits[by] = state.hits[by].saturating_add(1);
+            state.damage[by] = state.damage[by].saturating_add(hit);
+            note(state, Event { damage: hit, applied, magic: !a.effect.physical,
+                ..line(round, Kind::Harm, !a.defender) });
+        }
+        if a.effect.heal > 0 {
+            let cap = pair[on].hp;
+            let room = cap.saturating_sub(state.hp[on]).saturating_add(debts[on]);
+            let amount = a.effect.heal.min(room);
+            if amount == 0 { continue; }
+            if amount > 1_000_000 || state.hp[on] > 1_000_000 { return Err(LOST); }
+            (state.hp[on], debts[on]) = mend(cap, (state.hp[on], debts[on]), amount);
+            note(state, Event { healed: amount, applied, ..line(round, Kind::Cure, a.defender) });
+        }
+    }
+    Ok(())
+}
+
+fn play(state: &mut State, pair: [&Fighter; 2], first: bool, round: u32) -> Result<u32, &'static str> {
+    recover(state, pair, round);
+    let turns = [choose(pair[0], state, false, round)?, choose(pair[1], state, true, round)?];
+    let shown = [guard(pair[0], &state.active, false), guard(pair[1], &state.active, true)];
+    let mut outcome = OPEN;
+    for defender in [!first, first] {
+        let me = at(defender);
+        let own = turns[me];
+        state.stamina[me] = pay(state.stamina[me], own.action.stamina, own.id == STAMINA_POTION);
+        state.mana[me] = pay(state.mana[me], own.action.mana, false);
+        // The slower side has paid even when the fight is already over.
+        if outcome != OPEN { break; }
+        if act(state, pair[me], &turns, &shown, defender, round)? {
+            outcome = if defender { LOSS } else { WIN };
+        }
+    }
+    if outcome != OPEN { return Ok(outcome); }
+    ticks(state, pair, round)?;
+    let outcome = verdict(state.hp[0], state.hp[1]);
+    if outcome == OPEN { expire(&mut state.active); }
+    Ok(outcome)
+}
+
+/// Rounds without a winner that end in a draw.
+pub const PATIENCE: u32 = 100;
+
+/// Fight to the end from the attacker's HP, stamina and mana.
+pub fn fight(
+    attacker: &Fighter, start: [u32; 3], target: &Fighter, seed: u32,
+) -> Result<Fight, &'static str> {
+    if start[0] > attacker.hp || start[1] > attacker.stamina || start[2] > attacker.mana {
+        return Err("invalid combat stats");
+    }
+    let pair = [attacker, target];
+    let first = leads(attacker.hero.speed, target.hero.speed, seed);
+    let mut state = State {
+        hp: [start[0], target.hp],
+        stamina: [fp(start[1]), fp(target.stamina)],
+        mana: [fp(start[2]), fp(target.mana)],
+        hits: [0; 2], damage: [0; 2], seed: next(next(seed)),
+        active: Vec::new(), log: Vec::new(),
+    };
+    let mut outcome = OPEN;
+    let mut rounds = 0;
+    for round in 1..PATIENCE + 1 {
+        rounds = round;
+        outcome = play(&mut state, pair, first, round)?;
+        if outcome != OPEN { break; }
+    }
+    Ok(Fight {
+        outcome: if outcome == OPEN { DRAW } else { outcome }, rounds,
+        hp: state.hp, stamina: state.stamina, mana: state.mana,
+        hits: state.hits, damage: state.damage, seed: state.seed, log: state.log,
+    })
+}

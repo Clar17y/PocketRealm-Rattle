@@ -1,0 +1,10 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.pvp.crate.given as given
+from native.List use length
+
+abbrev pub tally-size {𝓁} : given.tally-size-type {𝓁}
+tally-size _ _ ratings = length ratings.now
+
+abbrev pub reach-size {𝓁} : given.reach-size-type {𝓁}
+reach-size left _ _ _ = left
