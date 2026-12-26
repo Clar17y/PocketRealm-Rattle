@@ -9,10 +9,10 @@ use tokens::{LUCK, PROTECTION, Product, TALENT};
 
 /// The categories of the original in its order, each with a hint.
 const SHELVES: [(&str, &str, &[u32]); 4] = [
-    ("Reset scrolls", "", &[ATTRIBUTES, TALENT, EFFICIENCY]),
-    ("Upgrade scrolls", "Luck and Protection work together. Rerolls use neither. Every completed upgrade consumes the sacrifice.",
+    ("Reset Scrolls", "", &[ATTRIBUTES, TALENT, EFFICIENCY]),
+    ("Upgrade Scrolls", "Luck and Protection work together. Rerolls use neither. Every completed upgrade consumes the sacrifice.",
         &[LUCK, PROTECTION]),
-    ("Buff scrolls", "Different scrolls work together. The three for fights count hunts and ambushes while you explore. Ambushes on the road, site rooms and world bosses neither use nor feel them.",
+    ("Buff Scrolls", "Different scrolls work together. The three for fights count hunts and ambushes while you explore. Ambushes on the road, site rooms and world bosses neither use nor feel them.",
         &[XP, YIELD, FORTUNE, POWER, SKIN, SHIELD]),
     ("Utility", "", &[TELEPORT, HEARTHSTONE, TOME, RECIPE]),
 ];
@@ -74,7 +74,7 @@ fn choices(g: &Game, id: u32) -> Vec<(u32, String)> {
     } else {
         for mob in 0..roster::MOB_COUNT {
             let Some(m) = roster::mob(mob).filter(|_| wares::kills(g, mob).0 != 0) else { continue };
-            rows.push((mob, format!("{} ({})", escape_html(m.name), atlas::name(m.zone))));
+            rows.push((mob, escape_html(m.name)));
         }
     }
     rows
@@ -89,7 +89,7 @@ fn purchase(out: &mut String, g: &Game, id: u32, product: &Product) {
     let what = if id == TELEPORT { "zone" } else { "monster" };
     let _ = write!(out, r#"<form method="post" action="/play/buy-scroll">
 <input type="hidden" name="rev" value="{}"><input type="hidden" name="item" value="{}">
-<select name="target" aria-label="Select {} for {}" required><option value="">Select {}…</option>"#,
+<select name="target" aria-label="Select {} for {}" required><option value="">Select {}...</option>"#,
         g.version, id, what, product.name, what);
     for (value, name) in choices(g, id) { let _ = write!(out, r#"<option value="{}">{}</option>"#, value, name); }
     let _ = write!(out, "</select>\n<button>{}</button></form>", label);
@@ -127,6 +127,7 @@ fn card(out: &mut String, g: &Game, id: u32, now: u64) -> Outcome<()> {
     if uses > 0 {
         let _ = write!(out, r#"<strong class="charges">Active · {} charge{} left</strong>"#, uses, plural(uses));
     }
+    let _ = write!(out, "<p>{}</p>", escape_html(product.description));
     effect(out, g, id, &product);
     let _ = write!(out, "<p>Lifetime purchases · {}</p>", amount(bought as u64));
     if g.quests.is_some() && g.version < u32::MAX {
@@ -153,9 +154,9 @@ fn card(out: &mut String, g: &Game, id: u32, now: u64) -> Outcome<()> {
 /// Effects end by use, so each shows what is left instead of an end date.
 pub fn active(out: &mut String, g: &Game) {
     let rows = wares::active(g);
-    out.push_str(r#"<section class="panel effects"><h2>Active effects</h2>"#);
+    out.push_str(r#"<section class="panel effects"><h2>Active Buffs</h2>"#);
     if rows.is_empty() {
-        out.push_str("<p>No active effects</p></section>");
+        out.push_str("<p>No active buffs</p></section>");
         return;
     }
     out.push_str("<ul>");
@@ -172,7 +173,7 @@ pub fn active(out: &mut String, g: &Game) {
 }
 
 fn prestige(out: &mut String, g: &Game) -> Outcome<()> {
-    out.push_str(r#"<h2>Prestige titles</h2><p>Buy each title once. Choose which one to display in <a href="/achievements">Achievements</a>.</p>"#);
+    out.push_str(r#"<h2>Prestige</h2><p>Buy each title once. Choose which one to display in <a href="/achievements">Achievements</a>.</p>"#);
     let Some(r) = &g.badges else {
         out.push_str("<p>Start tracking achievements to unlock title purchases.</p>");
         return Ok(());
@@ -297,13 +298,13 @@ mod tests {
         assert!(html.contains("Quest tokens · 0 available") && html.contains("Open the quest board"));
         assert_eq!(html.matches("<article").count(), 15);
         assert!(!html.contains("<form") && !html.contains("<script"));
-        assert!(html.contains("<h2>Active effects</h2><p>No active effects</p>"));
+        assert!(html.contains("<h2>Active Buffs</h2><p>No active buffs</p>"));
         // The categories and products of the original in its order.
         let mut last = 0;
-        for text in ["Reset scrolls", "Attribute Reset Scroll", "Talent Reset Scroll", "Efficiency Reset Scroll",
-            "Upgrade scrolls", "Forge Luck Scroll", "Forge Protection Scroll", "Buff scrolls", "XP Boost Scroll",
+        for text in ["Reset Scrolls", "Attribute Reset Scroll", "Talent Reset Scroll", "Efficiency Reset Scroll",
+            "Upgrade Scrolls", "Forge Luck Scroll", "Forge Protection Scroll", "Buff Scrolls", "XP Boost Scroll",
             "Gathering Yield Scroll", "Crafting Fortune Scroll", "Combat Power Scroll", "Iron Skin Scroll",
-            "Durability Shield Scroll", "Utility", "Teleport Scroll", "Hearthstone", "Bestiary Tome", "Recipe Scroll", "Prestige titles"] {
+            "Durability Shield Scroll", "Utility", "Teleport Scroll", "Hearthstone", "Bestiary Tome", "Recipe Scroll", "Prestige"] {
             let at = html.find(&format!("{}</h", text)).unwrap();
             assert!(at > last, "{}", text);
             last = at;
@@ -343,11 +344,11 @@ mod tests {
     fn confirmations_and_receipts_follow_the_character_and_surviving_charges() {
         let g = funded(true, 185);
         let html = view(&g, NOW, None);
-        // All but the tome, because this character has not beaten a monster,
-        // and the lesson, because it cannot craft anything yet.
-        assert_eq!(html.matches("<details>").count(), 13);
-        assert_eq!(html.matches("<form").count(), 13);
-        assert!(html.contains("Defeat a monster first.") && html.contains("You know every advanced recipe"));
+        // Only the tome has no target. The first recipes require level one.
+        assert_eq!(html.matches("<details>").count(), 14);
+        assert_eq!(html.matches("<form").count(), 14);
+        assert!(html.contains("Defeat a monster first.") && html.contains("Confirm Recipe Scroll"));
+        assert!(html.contains("Select zone..."));
         for (id, name, cost) in [(1, "Talent Reset Scroll", 40), (3, "Forge Luck Scroll", 35), (4, "Forge Protection Scroll", 75),
             (0, "Attribute Reset Scroll", 40), (2, "Efficiency Reset Scroll", 35), (5, "XP Boost Scroll", 25),
             (6, "Gathering Yield Scroll", 25), (7, "Crafting Fortune Scroll", 30), (8, "Combat Power Scroll", 30),
@@ -367,13 +368,13 @@ mod tests {
         assert!(paid.contains("Purchased Forge Protection Scroll · Spent 75 tokens · 75 tokens left"));
         assert!(paid.contains(r#"1 charge active · <a href="/c/Rowan_01/forge">Choose an upgrade"#));
         assert_eq!(paid.matches("Already active.").count(), 2);
-        assert_eq!(paid.matches("<form").count(), 11);
+        assert_eq!(paid.matches("<form").count(), 12);
         assert!(paid.contains("<ul><li><b>Forge Luck Scroll</b> <span>3 uses left (2x chance)</span></li><li><b>Forge Protection Scroll</b> <span>1 use left (Active)</span></li></ul>"));
         tokens::consume(&mut both.purchases, 1).unwrap();
         let before = both.encode();
         let monday = quests::week(NOW) + 7 * DAY;
         let refreshed = view(&both, monday, None);
-        assert_eq!(refreshed.matches("0 / 2 this week").count(), 2);
+        assert_eq!(refreshed.matches("0 / 2 this week").count(), 9);
         assert_eq!(refreshed.matches("Lifetime purchases · 1<").count(), 2);
         assert!(refreshed.contains("Active · 2 charges left") && refreshed.contains("Active · 1 charge left"));
         assert!(refreshed.contains("185 earned · 110 spent in total") && refreshed.contains("Quest tokens · 75 available"));

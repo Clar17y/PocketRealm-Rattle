@@ -1,6 +1,6 @@
 #![dialect(Rust)]
 
-use super::{Battle, alone, ambush, cast, hunt, hunt_changed, pattern, threshold, F};
+use super::{Battle, Might, alone, ambush, cast, hunt, hunt_changed, pattern, threshold, F};
 use rotations::{Slot, plain};
 
 // Unit tests supply all definitions independently of the simulated levels.

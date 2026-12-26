@@ -229,7 +229,7 @@ class Clock extends RealDate {
 // At this time, with exactly these random words. A refusal gives its code.
 async function at(time, work, ...supplied) {
   now = time;
-  words = supplied;
+  words = [...supplied];
   globalThis.Date = Clock;
   Math.random = () => {
     assert.ok(words.length, 'unexpected random number');
@@ -241,6 +241,7 @@ async function at(time, work, ...supplied) {
     return result;
   } catch (error) {
     if (!(error instanceof AppError)) throw error;
+    assert.equal(words.length, supplied.length, 'a refusal consumed a draw');
     return error.code;
   } finally {
     globalThis.Date = RealDate;
@@ -299,7 +300,16 @@ export async function grant(skillType, raw, time) {
   return {plain:r.xpResult.xpAfterEfficiency, paid:r.boostedXpAfterEfficiency, character:r.characterXpGain,
     points:r.skillPointsGained, row:row()};
 }
-export const {levelFromXp, characterLevelFromXp} = load.xp;
+export function train(skillType, dailyXpGained, reset) {
+  tables.playerSkill = [{playerId,skillType,dailyXpGained,lastXpResetAt:new RealDate(reset),xp:0n,level:1}];
+}
+
+export function buffs(stats, power, iron) {
+  load.buffs.applyCombatBuffs(stats, {
+    damageBoost:power ? items[8].buffValue : 0,
+    defenceBoost:iron ? items[9].buffValue : 0,
+  });
+}
 
 /// Defeats of one creature, without a variant and with each of the ten.
 export function defeats(mob, counts) {

@@ -577,8 +577,7 @@ pub fn validate(g: &Game, time: u64) -> Outcome<()> {
     let j = g.journey.as_ref().ok_or(BAD_SAVE)?;
     let h = g.hunt.as_ref().ok_or(BAD_SAVE)?;
     let p = w.pos;
-    let zone = if atlas::town(p.zone) { 0 } else { 1 };
-    let previous = if p.previous == atlas::NO_RETURN { field::NO_RETURN } else { 1 - zone };
+    let (zone, previous) = crate::world::field_position(p);
     if g.field.zone != zone || g.field.previous != previous || p.known & 12 != j.exits << 2
         || (g.hero.recovery != 0 && !g.bosses.down && (p.zone != p.home || p.previous != atlas::NO_RETURN))
         || !newest(w.recent & 1 != 0, w.journey.as_ref().map(|t| t.at).unwrap_or(0), j.last.at)

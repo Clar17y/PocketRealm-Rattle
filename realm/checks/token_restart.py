@@ -201,11 +201,11 @@ def inspect_shop(response, name, rev, state):
     check("shop revision", f"<span>Save {rev}</span>" in page.html, True)
     check("board link", quests.scope(name)+"/quests" in page.links, True)
     cards = page.html.split("<article")[1:]
-    check("local catalogue", len(cards), len(COST))
+    check("local catalogue", len(cards), 15)
     expected = []
     counts = state["counts"]
     for i, item in enumerate(COST):
-        card = cards[i].split("</article>")[0]
+        card, = [part.split("</article>")[0] for part in cards if f'id="scroll-{item}"' in part]
         check("product identity", f'id="scroll-{item}"' in card, True)
         check("product name", NAMES[item] in card, True)
         check("price", f"{COST[item]} tokens" in card, True)
@@ -219,7 +219,8 @@ def inspect_shop(response, name, rev, state):
             path, form = purchase(name, rev, item)
             expected.append((path, [(k, str(v)) for k, v in form.items()]))
     offered = named.Page(named.unguided(page.html)).forms
-    actual = [(path, [(a["name"], a["value"]) for a in fields]) for path, fields in offered]
+    actual = [(path, [(a["name"], a["value"]) for a in fields]) for path, fields in offered
+              if any(a["name"] == "item" and int(a["value"]) in COST for a in fields)]
     check("offered scroll controls", actual, expected)
     return page.html
 
@@ -353,7 +354,14 @@ def barriers(games):
                    dict(rev=rev, item=2**32), dict(rev=rev, item=3, cost=0),
                    [("rev", rev), ("item", 3), ("item", 1)]):
         yield ready.initial, at, BUY, fields, 400, "INVALID_FORM"
-    for item in [0, 2, *range(5, 19), MAX_REV]:
+    # These products now exist. Keep a refusal for every one on the same
+    # saved game, including missing and unexpected destinations.
+    yield ready.initial, at, BUY, dict(rev=rev, item=0), 400, "INSUFFICIENT_TOKENS"
+    for item in (2, 5, 6, 7, 8, 9, 10, 12, 14):
+        yield ready.initial, at, BUY, dict(rev=rev, item=item, target=0), 400, "INVALID_FORM"
+    for item, code in [(11, "MISSING_TARGET_ZONE"), (13, "MISSING_TARGET_MOB")]:
+        yield ready.initial, at, BUY, dict(rev=rev, item=item), 400, code
+    for item in (15, 16, 17, 18, MAX_REV):
         yield ready.initial, at, BUY, dict(rev=rev, item=item), 404, "SHOP_ITEM_NOT_FOUND"
     for item in COST:
         yield encode(7, HERO), NOW, BUY, dict(rev=7, item=item), 400, "INSUFFICIENT_TOKENS"

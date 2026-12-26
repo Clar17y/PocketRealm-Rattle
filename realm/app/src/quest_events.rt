@@ -28,6 +28,7 @@ fn prefixed_kill(entry: &hunt::Entry) -> bool {
 }
 
 pub fn any_sighting(g: &Game) -> bool {
+    if crate::wares::any_complete(g) { return true; }
     g.hunt.as_ref().is_some_and(|h| h.entries.iter().any(|e| e.seen & !1 != 0))
         || g.world.as_ref().is_some_and(|w| w.entries.iter().any(|e| e.seen & !1 != 0))
 }

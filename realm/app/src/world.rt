@@ -163,6 +163,14 @@ fn map(g: &mut Game) -> Outcome<&mut World> {
 
 // Old calculators only require town/wilderness context. Keep their checked
 // invariants, while the complete breadcrumb and home live on the world map.
+pub fn field_position(p: atlas::Position) -> (u32, u32) {
+    // The two-zone record permits an absent way back only in town. A
+    // scroll may leave none in the wild. Only PR9 decides the actual fare.
+    if atlas::town(p.zone) {
+        (0, if p.previous == atlas::NO_RETURN { field::NO_RETURN } else { 1 })
+    } else { (1, 0) }
+}
+
 pub fn sync(g: &mut Game) {
     if let Some(w) = &mut g.world {
         if let Some(j) = &g.journey { w.pos.known |= j.exits << 2; }
@@ -172,9 +180,7 @@ pub fn sync(g: &mut Game) {
             w.pos = atlas::respawn(w.pos);
             g.wares.moved = false;
         }
-        g.field.zone = if atlas::town(w.pos.zone) { 0 } else { 1 };
-        g.field.previous = if w.pos.previous == atlas::NO_RETURN { field::NO_RETURN }
-            else { 1 - g.field.zone };
+        (g.field.zone, g.field.previous) = field_position(w.pos);
     }
 }
 

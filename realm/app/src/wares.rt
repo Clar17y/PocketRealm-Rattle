@@ -59,13 +59,17 @@ pub struct Wares {
     /// One bit for each recipe from a scroll, from recipe 1 in the lowest bit.
     pub taught: u64,
     studies: Vec<Study>,
+    // Extra knowledge from tomes bought by characters merged after a season.
+    inherited: Vec<Study>,
+    /// Number of boosted grants in the last completed template or manual room.
+    pub room_xp: u32,
     /// A scroll brought the character here and no walk has followed.
     pub moved: bool,
 }
 
 impl Wares {
     pub fn new() -> Self {
-        Self { stock:shop::EMPTY, order:Vec::new(), reset_at:0, taught:0, studies:Vec::new(), moved:false }
+        Self { stock:shop::EMPTY, order:Vec::new(), reset_at:0, taught:0, studies:Vec::new(), inherited:Vec::new(), room_xp:0, moved:false }
     }
 
     fn bought(&self, id: u32) -> u32 { self.stock.bought.get(shop::slot(id)).copied().unwrap_or(0) }
@@ -159,6 +163,7 @@ fn written<'a>(g: &'a mut Game, receipt: &Receipt) -> Option<&'a mut Cover> {
 pub fn settle(g: &mut Game, before: u32, receipt: &Receipt) -> Outcome<()> {
     let used = before.checked_sub(g.field.boost).ok_or("INVALID_STATE")?;
     g.field.boost = 0;
+    if matches!(receipt, Receipt::Site(true)) { g.wares.room_xp = used; }
     if used != 0 {
         let left = &mut g.wares.stock.uses[shop::slot(XP)];
         *left = left.checked_sub(used).ok_or("INVALID_STATE")?;
@@ -170,37 +175,64 @@ pub fn settle(g: &mut Game, before: u32, receipt: &Receipt) -> Outcome<()> {
     Ok(())
 }
 
-/// The victories over one monster as the bestiary counts them: all of them,
-/// then those over the plain kind and its ten variants. Everything that shows
-/// or adds up kills asks here, because a tome raises them.
-pub fn kills(g: &Game, mob: u32) -> (u64, [u32; 11]) {
-    let mut rows = badge_events::entry(g, mob as usize).map_or([0; 11], |e| e.kills);
-    let mut total: u64 = rows.iter().map(|&n| n as u64).sum();
-    if let Some(more) = g.seasons.kills(mob as usize) {
-        total += more.total();
-        for (n, extra) in rows.iter_mut().zip(more.count) { *n = n.saturating_add(extra); }
+// Before any tome, the total is the sum of the plain and variant wins.
+// When checking seasonal knowledge, only wins brought home can justify it.
+fn wins(g: &Game, mob: u32, local: bool) -> [u64; 11] {
+    let mut rows = [0u64; 11];
+    if local {
+        if let Some(e) = badge_events::entry(g, mob as usize) { rows = e.kills.map(u64::from); }
     }
-    if let Some(s) = studied(g, mob) {
-        total += s.met as u64;
-        for (n, more) in rows[1..].iter_mut().zip(s.variants) { *n = n.saturating_add(more); }
+    if let Some(more) = g.seasons.kills(mob as usize) {
+        for (n, extra) in rows.iter_mut().zip(more.count) { *n += extra as u64; }
+    }
+    rows
+}
+
+fn studied(rows: &[Study], mob: u32) -> Option<&Study> {
+    rows.binary_search_by_key(&mob, |s| s.mob).ok().map(|i| &rows[i])
+}
+
+/// The bestiary keeps the total apart from the plain form and its ten variants.
+/// A tome raises the total and the variant columns independently.
+pub fn kills(g: &Game, mob: u32) -> (u64, [u64; 11]) {
+    let mut rows = wins(g, mob, true);
+    let mut total: u64 = rows.iter().sum();
+    for studies in [&g.wares.studies, &g.wares.inherited] {
+        if let Some(s) = studied(studies, mob) {
+            total += s.met as u64;
+            for (n, more) in rows[1..].iter_mut().zip(s.variants) { *n += more as u64; }
+        }
     }
     (total, rows)
 }
 
-fn studied(g: &Game, mob: u32) -> Option<&Study> { g.wares.studies.iter().find(|s| s.mob == mob) }
-
 /// A tome completed the entry of this monster.
-pub fn complete(g: &Game, mob: u32) -> bool { studied(g, mob).is_some() }
+pub fn complete(g: &Game, mob: u32) -> bool { studied(&g.wares.studies, mob).is_some() || studied(&g.wares.inherited, mob).is_some() }
 
 /// A tome completed any entry.
-pub fn any_complete(g: &Game) -> bool { !g.wares.studies.is_empty() }
+pub fn any_complete(g: &Game) -> bool { !g.wares.studies.is_empty() || !g.wares.inherited.is_empty() }
+
+/// PR38 carries actual wins. The original also adds each bonus from a tome
+/// to its own column, independently of the creature's total.
+pub fn inherit(g: &mut Game, from: &Game) {
+    let rows = &mut g.wares.inherited;
+    for extra in &from.wares.studies {
+        match rows.binary_search_by_key(&extra.mob, |s| s.mob) {
+            Err(i) => rows.insert(i, *extra),
+            Ok(i) => {
+                rows[i].met += extra.met;
+                for (n, more) in rows[i].variants.iter_mut().zip(extra.variants) { *n += more; }
+            }
+        }
+    }
+}
 
 fn study(g: &mut Game, mob: u32) -> Outcome<u32> {
     if roster::mob(mob).is_none() { return Err("MOB_NOT_FOUND"); }
     let (total, rows) = kills(g, mob);
     let met = shop::missing(u32::try_from(total).unwrap_or(u32::MAX), MET);
     let mut variants = [0; 10];
-    for (more, &n) in variants.iter_mut().zip(&rows[1..]) { *more = shop::missing(n, STUDIED); }
+    for (more, &n) in variants.iter_mut().zip(&rows[1..]) { *more = shop::missing(u32::try_from(n).unwrap_or(u32::MAX), STUDIED); }
     let studies = &mut g.wares.studies;
     let at = studies.iter().position(|s| s.mob >= mob).unwrap_or(studies.len());
     // A second tome for the same monster finds nothing left to raise.
@@ -317,19 +349,26 @@ fn reports(g: &Game) -> [Option<(Cover, u32)>; 7] {
         g.ruins.as_ref().map(|r| (r.last.cover, 1))]
 }
 
+fn encode_studies(text: &mut String, studies: &[Study]) {
+    let _ = write!(text, " {}", studies.len());
+    for s in studies {
+        let _ = write!(text, " {} {}", s.mob, s.met);
+        for n in s.variants { let _ = write!(text, " {}", n); }
+    }
+}
+
 pub fn encode(g: &Game, text: &mut String) {
     let w = &g.wares;
     let s = &w.stock;
-    if s.spent == 0 && w.order == standing(g) { return; }
+    if s.spent == 0 && w.inherited.is_empty() && w.order == standing(g) { return; }
     let _ = write!(text, "PR52 {} {}", s.week, s.spent);
     for i in 0..shop::COUNT { let _ = write!(text, " {} {} {}", s.bought[i], s.current[i], s.uses[i]); }
     let _ = write!(text, " {}", w.order.len());
     for id in &w.order { let _ = write!(text, " {}", id); }
-    let _ = write!(text, " {} {} {} {}", w.reset_at, w.taught, w.moved as u32, w.studies.len());
-    for s in &w.studies {
-        let _ = write!(text, " {} {}", s.mob, s.met);
-        for n in s.variants { let _ = write!(text, " {}", n); }
-    }
+    let _ = write!(text, " {} {} {}", w.reset_at, w.taught, w.moved as u32);
+    encode_studies(text, &w.studies);
+    let _ = write!(text, " {}", w.room_xp);
+    encode_studies(text, &w.inherited);
     let covers = reports(g).map(|row| row.map_or(BARE, |(cover, _)| cover));
     let used = (0..7).filter(|&i| covers[i] != BARE).fold(0u32, |mask, i| mask | 1 << i);
     let _ = write!(text, " {}", used);
@@ -341,6 +380,21 @@ pub fn encode(g: &Game, text: &mut String) {
 
 fn long(fields: &mut Split<'_, char>) -> Outcome<u64> { number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE) }
 
+fn decode_studies(fields: &mut Split<'_, char>) -> Outcome<Vec<Study>> {
+    let count = field(fields)?;
+    if count > roster::MOB_COUNT { return Err(BAD_SAVE); }
+    let mut studies = Vec::new();
+    for _ in 0..count {
+        let mut s = Study { mob:field(fields)?, met:field(fields)?, variants:[0; 10] };
+        if s.mob >= roster::MOB_COUNT || studies.last().is_some_and(|r: &Study| r.mob >= s.mob) {
+            return Err(BAD_SAVE);
+        }
+        for n in &mut s.variants { *n = field(fields)?; }
+        studies.push(s);
+    }
+    Ok(studies)
+}
+
 /// The covers go to the reports, which follow later in the save.
 pub fn decode(fields: &mut Split<'_, char>) -> Outcome<(Wares, [Cover; 7])> {
     let mut w = Wares::new();
@@ -351,17 +405,17 @@ pub fn decode(fields: &mut Split<'_, char>) -> Outcome<(Wares, [Cover; 7])> {
         w.stock.current[i] = field(fields)?;
         w.stock.uses[i] = field(fields)?;
     }
-    for _ in 0..field(fields)? { w.order.push(field(fields)?); }
+    let count = field(fields)?;
+    if count > EFFECTS.len() as u32 { return Err(BAD_SAVE); }
+    for _ in 0..count { w.order.push(field(fields)?); }
     w.reset_at = long(fields)?;
     w.taught = long(fields)?;
     let moved = field(fields)?;
     if moved > 1 { return Err(BAD_SAVE); }
     w.moved = moved == 1;
-    for _ in 0..field(fields)? {
-        let mut s = Study { mob:field(fields)?, met:field(fields)?, variants:[0; 10] };
-        for n in &mut s.variants { *n = field(fields)?; }
-        w.studies.push(s);
-    }
+    w.studies = decode_studies(fields)?;
+    w.room_xp = field(fields)?;
+    w.inherited = decode_studies(fields)?;
     let used = field(fields)?;
     if used >= 128 { return Err(BAD_SAVE); }
     let mut covers = [BARE; 7];
@@ -373,15 +427,20 @@ pub fn decode(fields: &mut Split<'_, char>) -> Outcome<(Wares, [Cover; 7])> {
 }
 
 // A tome raised each count to its goal at the time, and counts only grow.
-fn plausible(g: &Game, s: &Study) -> bool {
-    let mut rows = badge_events::entry(g, s.mob as usize).map_or([0; 11], |e| e.kills);
-    if let Some(more) = g.seasons.kills(s.mob as usize) {
-        for (n, extra) in rows.iter_mut().zip(more.count) { *n = n.saturating_add(extra); }
+fn plausible(g: &Game, s: &Study, local: bool) -> bool {
+    let mut rows = wins(g, s.mob, local);
+    // A later local tome may repeat knowledge received from a season.
+    let copies = if local { 1 } else { g.seasons.merged().count_ones() };
+    if local {
+        if let Some(previous) = studied(&g.wares.inherited, s.mob) {
+            rows[0] += previous.met as u64;
+            for (n, extra) in rows[1..].iter_mut().zip(previous.variants) { *n += extra as u64; }
+        }
     }
     let beaten = rows.iter().any(|&n| n != 0);
-    roster::mob(s.mob).is_some() && s.met <= MET && (s.met != 0 || beaten)
-        && s.variants.iter().zip(&rows[1..]).all(|(&more, &n)| more <= STUDIED && n as u64 + more as u64 >= STUDIED as u64
-            && (s.met == 0 || more == STUDIED))
+    roster::mob(s.mob).is_some() && s.met <= copies && (s.met != 0 || beaten)
+        && s.variants.iter().zip(&rows[1..]).all(|(&more, &n)| more <= STUDIED * copies && n + more as u64 >= STUDIED as u64
+            && more >= s.met * STUDIED)
 }
 
 // No scroll teaches a recipe that a boss or the chest of a kept report gave,
@@ -395,13 +454,16 @@ fn taught(g: &Game) -> bool {
         let Some(r) = artisan::recipe(id).filter(|r| r.advanced) else { continue };
         if field::level(production::skill(g, r.skill).xp) >= r.required { open = ruins::unlock(open, r.equipment); }
     }
-    w.taught.count_ones() == w.bought(RECIPE) && w.taught & (g.bosses.recipes | local | remote) == 0 && w.taught & !open == 0
+    w.taught.count_ones() == w.bought(RECIPE) && w.taught & (g.bosses.recipes | g.seasons.recipes | g.sites.as_ref().map_or(0, |s| s.recipes) | local | remote) == 0 && w.taught & !open == 0
 }
 
 pub fn validate(g: &Game) -> Outcome<()> {
     let w = &g.wares;
     let mask = EFFECTS.into_iter().filter(|&id| uses(g, id) != 0).fold(0u32, |mask, id| mask | 1 << id);
     if !shop::ordered(&w.order, mask) { return Err(BAD_SAVE); }
+    let merges = g.seasons.merged().count_ones();
+    if (!w.inherited.is_empty() && (merges == 0 || !w.inherited.iter().all(|s| plausible(g, s, false))))
+        || (w.room_xp != 0 && g.sites.as_ref().and_then(|s| s.last.as_ref()).is_none()) { return Err(BAD_SAVE); }
     let rows = reports(g);
     for (i, row) in rows.iter().enumerate() {
         let Some((c, fights)) = *row else { continue };
@@ -411,11 +473,12 @@ pub fn validate(g: &Game) -> Outcome<()> {
     }
     for (i, id) in REPORTED.into_iter().enumerate() {
         let covered: u64 = rows.iter().flatten().map(|(c, _)| c.list()[i] as u64).sum();
-        if covered > w.spent(id) { return Err(BAD_SAVE); }
+        let rooms = if id == XP { w.room_xp as u64 } else { 0 };
+        if covered + rooms > w.spent(id) { return Err(BAD_SAVE); }
     }
     // Scrolls of this shop explain everything else in the record.
     if w.stock.spent == 0 {
-        return if w.reset_at != 0 || w.taught != 0 || w.moved || !w.studies.is_empty() { Err(BAD_SAVE) } else { Ok(()) };
+        return if w.stock != shop::EMPTY || w.reset_at != 0 || w.taught != 0 || w.moved || !w.studies.is_empty() { Err(BAD_SAVE) } else { Ok(()) };
     }
     let b = g.quests.as_ref().ok_or(BAD_SAVE)?;
     let recent = w.stock.current[shop::slot(ATTRIBUTES)] != 0;
@@ -424,7 +487,7 @@ pub fn validate(g: &Game) -> Outcome<()> {
     if w.moved && (!w.carried() || g.world.is_none()) { return Err(BAD_SAVE); }
     let studies = w.studies.len() as u64;
     if studies > w.bought(TOME) as u64 || (studies == 0) != (w.bought(TOME) == 0)
-        || w.studies.windows(2).any(|s| s[0].mob >= s[1].mob) || !w.studies.iter().all(|s| plausible(g, s))
+        || !w.studies.iter().all(|s| plausible(g, s, true))
         || !taught(g) { return Err(BAD_SAVE); }
     Ok(())
 }
@@ -442,4 +505,181 @@ pub fn shown(out: &mut String, g: &Game, slot: usize) {
             else if journey { format!("{} · {}", p.name, times(n, "fight")) } else { p.name.to_string() });
     }
     if !names.is_empty() { let _ = write!(out, r#"<p class="scrolls-used">Scrolls used · {}</p>"#, names.join(" · ")); }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::boss_log::tests::act;
+    use crate::guide_store::tests::skipped;
+    use crate::state::Action;
+
+    const DAY: u64 = 86_400_000;
+    const START: u64 = 1_700_000_000_000;
+    const NOW: u64 = START + 28 * DAY;
+
+    // Keep actual assignments, compact the old claims and start each case
+    // with a board which the strict decoder has accepted.
+    fn funded() -> Game {
+        let first = skipped(Game::create(START, "Hazel").unwrap());
+        let mut g = act(&first, Action::QuestOpen, START);
+        for day in 1..=28 { crate::quest_store::project(&mut g, START + day * DAY).unwrap(); }
+        let board = g.quests.as_mut().unwrap();
+        board.tokens = 420;
+        board.past = 420;
+        g.quest_actions += 70;
+        g.version += 70;
+        Game::decode(&g.encode(), NOW).unwrap()
+    }
+
+    fn paid(g: &Game, product: u32, target: Option<u32>) -> Game {
+        let next = act(g, Action::BuyScroll(product, target), NOW);
+        assert_eq!(next.version, g.version + 1);
+        assert_eq!(crate::scrolls::balance(g) - crate::scrolls::balance(&next), tokens::product(product).unwrap().cost);
+        assert!(matches!(next.change(g.version, Action::BuyScroll(product, target), NOW), Err("STALE_FORM")));
+        next
+    }
+
+    fn corrupt(g: &Game) {
+        assert!(matches!(Game::decode(&g.encode(), NOW), Err("INVALID_SAVE")));
+    }
+
+    #[test]
+    fn legacy_order_and_first_use_fit_at_the_exact_byte_limit() {
+        let old = paid(&funded(), LUCK, None);
+        let bytes = old.encode();
+        assert!(!bytes.starts_with(b"PR52 "));
+        let copy = Game::decode(&bytes, NOW).unwrap();
+        assert_eq!(active(&copy), [(LUCK, 3)]);
+        let g = paid(&copy, XP, None);
+        let size = g.encode().len();
+        assert!(size > bytes.len());
+        assert_eq!(crate::characters::admitted(&g, NOW, size - 1), Err("CAMPAIGN_LIMIT"));
+        assert_eq!(crate::characters::admitted(&g, NOW, size).unwrap(), g.encode());
+        assert_eq!(copy.encode(), bytes);
+        let other = paid(&paid(&funded(), PROTECTION, None), LUCK, None);
+        assert!(other.encode().starts_with(b"PR52 "));
+        assert_eq!(active(&other), [(PROTECTION, 1), (LUCK, 3)]);
+    }
+
+    #[test]
+    fn eight_effects_share_a_purse_and_outlast_the_week() {
+        let mut g = funded();
+        let order = [SHIELD, LUCK, YIELD, POWER, FORTUNE, XP, SKIN, PROTECTION];
+        for id in order { g = paid(&g, id, None); }
+        assert_eq!(g.wares.order, order);
+        assert_eq!(g.wares.stock.spent, 160);
+        assert_eq!(crate::scrolls::balance(&g), 150);
+        let monday = quests::week(NOW) + 7 * DAY;
+        let next = act(&g, Action::BuyScroll(ATTRIBUTES, None), monday);
+        for id in order {
+            assert_eq!(counts(&next, id), (0, 1));
+            assert_eq!(uses(&next, id), uses(&g, id));
+            assert!(matches!(next.change(next.version, Action::BuyScroll(id, None), monday), Err("BUFF_ALREADY_ACTIVE")));
+        }
+        for n in 0..6 {
+            let mut bad = g.clone();
+            match n {
+                0 => bad.wares.stock.spent = u32::MAX,
+                1 => bad.wares.order[1] = SHIELD,
+                2 => bad.wares.stock.uses[shop::slot(SKIN)] = 51,
+                3 => bad.wares.room_xp = 1,
+                4 => bad.wares.moved = true,
+                _ => bad.wares.stock.week -= 7 * DAY,
+            }
+            corrupt(&bad);
+        }
+    }
+
+    #[test]
+    fn reset_and_tome_keep_their_own_history_even_at_equal_timestamps() {
+        let before = act(&funded(), Action::Allocate(0, 5), NOW);
+        let reset = paid(&before, ATTRIBUTES, None);
+        assert_eq!((reset.stats.vitality, reset.field.attributes), (0, 5));
+        assert_eq!(reset.hero.hp, before.hero.hp);
+        let g = paid(&reset, TOME, Some(106));
+        let (total, rows) = kills(&g, 106);
+        assert_eq!((total, rows[0]), (1, 0));
+        assert_eq!(&rows[1..], &[10;10]);
+        assert!(g.quest_prefix);
+        let mut bad = g.clone();
+        bad.wares.studies[0].variants[8] -= 1;
+        corrupt(&bad);
+        let mut bad = g.clone();
+        bad.wares.reset_at = START;
+        corrupt(&bad);
+        let mut bad = g.clone();
+        bad.wares.taught = 1;
+        corrupt(&bad);
+        let new = paid(&g, RECIPE, None);
+        assert_eq!(new.wares.taught.count_ones(), 1);
+        assert_eq!(new.field.seed, g.field.seed);
+        assert_eq!(new.quests.as_ref().unwrap().seed, g.quests.as_ref().unwrap().seed);
+        assert_eq!(ruins::learned(&new), new.wares.taught);
+    }
+
+    #[test]
+    fn moving_checks_the_expedition_after_health_but_before_the_zone() {
+        let mut g = funded();
+        g.raids.away = true;
+        for id in [TELEPORT, HEARTHSTONE] {
+            let buy = |g: &Game| g.change(g.version, Action::BuyScroll(id, (id == TELEPORT).then_some(99)), NOW).err();
+            assert_eq!(buy(&g), Some("EXPEDITION_LOCKED"));
+            let hp = g.hero.hp;
+            g.hero.hp = 0;
+            g.hero.recovery = 1;
+            assert_eq!(buy(&g), Some("IS_RECOVERING"));
+            g.hero.recovery = 0;
+            g.hero.hp = hp;
+        }
+        assert!(g.change(g.version, Action::BuyScroll(XP, None), NOW).is_ok());
+        g.raids.away = false;
+        let from = world::position(&g);
+        // The original accepts the present zone. No neighbour was left,
+        // so the next walk costs its usual fare even after reloading.
+        let same = paid(&g, TELEPORT, Some(from.zone));
+        assert_eq!(world::position(&same).previous, atlas::NO_RETURN);
+        assert_eq!(world::position(&same).zone, from.zone);
+        let town = paid(&g, HEARTHSTONE, None);
+        let back = paid(&town, TELEPORT, Some(from.zone));
+        assert_eq!(world::position(&back), from);
+        assert_eq!(back.field.seed, g.field.seed);
+        assert_eq!(back.view(NOW).unwrap().turns, g.view(NOW).unwrap().turns);
+        assert!(back.world.as_ref().unwrap().trip.is_none());
+    }
+
+    #[test]
+    fn a_manual_room_pays_once_with_the_scroll_active_at_the_end() {
+        let mut g = funded();
+        // Supply a fresh nest. As in the room tests, fight the mouse by hand.
+        g.journey.as_mut().unwrap().sites[0].at = NOW;
+        g.field.seed = 5;
+        let g = paid(&g, SHIELD, None);
+        let g = act(&g, Action::SiteStart(true, 3), NOW);
+        let mut g = paid(&g, XP, None);
+        for _ in 0..siteplay::MANUAL_ROUNDS {
+            g = act(&g, Action::SiteRound(0), NOW);
+            if g.sites.as_ref().unwrap().open.is_none() { break; }
+            assert_eq!(uses(&g, XP), 100);
+        }
+        assert_eq!(g.wares.room_xp, 1);
+        assert_eq!((uses(&g, XP), uses(&g, SHIELD)), (99, 50));
+        g.wares.room_xp = 2;
+        corrupt(&g);
+    }
+
+    #[test]
+    fn a_season_returns_knowledge_without_its_purse_or_buffs() {
+        let season = paid(&paid(&paid(&funded(), TOME, Some(0)), XP, None), RECIPE, None);
+        let base = Game::create(START, "Birch").unwrap();
+        let action = Action::Season(crate::season_log::Step::Merge(1, Box::new(season.clone()), [0; 7]));
+        let merged = act(&base, action, NOW);
+        assert_eq!(kills(&merged, 0), kills(&season, 0));
+        assert_eq!(ruins::learned(&merged), ruins::learned(&season));
+        assert_eq!(uses(&merged, XP), 0);
+        assert_eq!(crate::scrolls::spent(&merged), 0);
+        let mut bad = merged.clone();
+        bad.wares.inherited[0].met = 2;
+        corrupt(&bad);
+    }
 }

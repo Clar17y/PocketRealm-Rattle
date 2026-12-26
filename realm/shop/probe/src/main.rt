@@ -4,6 +4,7 @@
 
 use atlas::Position;
 use attributes::Stats;
+use core::num::MaybeNan;
 use field::{Node, Skill};
 use shop::{COUNT, EMPTY, ITEMS, Stock};
 use std::io::{self, BufWriter, Write};
@@ -73,7 +74,8 @@ fn gather(fields: &[&str], edge: bool) -> Result<String, &'static str> {
     if edge {
         let mut f = field::new_field(at);
         (f.zone, f.discovered_at, f.seed) = (zone, at, seed);
-        let xp = progression::threshold(level.clamp(1, 100));
+        if level == 0 || level > 100 { return Err("INVALID_STATE"); }
+        let xp = progression::threshold(level);
         for s in &mut f.skills { s.xp = xp; }
         let (c, node) = field::gather_one_under(&f, now, id, node, at, offer, champion, false, luck, event, scroll)?;
         return Ok(row([node.remaining, node.decayed, c.actions, c.spent, c.yielded, c.gems, c.actions * 5,
@@ -135,6 +137,10 @@ fn request(line: &str) -> Result<String, &'static str> {
         ("LUCK", []) => Ok(row([shop::LUCK as u64])),
         ("NODE", rest) => gather(rest, false),
         ("EDGE", rest) => gather(rest, true),
+        ("WINDOW", [start, now]) => {
+            if progression::compute_reset(time(start)?, time(now)?) == 0 { return Err("WINDOW_NOT_EXPIRED"); }
+            Ok(row([1]))
+        }
         ("GRANT", rest) => grant(rest),
         ("MOVE", [target, recovering, overfull, from @ ..]) => {
             let p = shop::teleport(position(from)?, number(target)?, flag(recovering)?, flag(overfull)?)?;
