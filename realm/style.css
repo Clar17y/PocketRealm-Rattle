@@ -529,6 +529,11 @@ nav a.guide-next::before {content:"✦"; position:absolute; bottom:calc(50% + .6
 .quests .profile form {margin-top:12px}
 .quests>.row:not(.panel) {margin:24px 0 12px}
 .quests>.row p {margin:0}
+.quests .effects {margin-top:12px; padding:16px}
+.quests .effects h2 {margin:0}
+.effects ul {list-style:none; margin:8px 0 0; padding:0}
+.effects li {padding:6px 0; border-top:1px solid var(--edge)}
+.effects span {color:var(--muted)}
 .quests .dailies,.quests .scrolls {display:grid; gap:12px}
 @media(min-width:1110px) {
   .quests .dailies,.quests .scrolls {grid-template-columns:repeat(3,minmax(0,1fr))}
@@ -556,6 +561,8 @@ nav a.guide-next::before {content:"✦"; position:absolute; bottom:calc(50% + .6
 .scrolls .charges {color:#cceda4; margin-top:8px}
 .scrolls article>strong:last-child {margin-top:auto}
 .scrolls summary {color:var(--accent); font-weight:600}
+.scrolls select {margin-bottom:10px}
+.scrolls .wear-alert {font-size:.88rem}
 .scrolls button {width:100%; padding-inline:12px; white-space:normal}
 .talents {font-variant-numeric:tabular-nums}
 .talents .profile p {margin:8px 0; font-size:.92rem}

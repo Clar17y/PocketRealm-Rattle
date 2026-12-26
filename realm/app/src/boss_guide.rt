@@ -48,8 +48,10 @@ fn entry(out: &mut String, boss: u32, mob: &roster::Mob, wins: u32) {
 }
 
 // The original shows this on the monster's own page. Only an ordinary kill
-// opens that page, and a victory over the boss is not one.
-fn hunted(g: &Game, mob: u32) -> bool { crate::world::beaten(g, mob) }
+// or a tome opens that page, and a victory over the boss is not one.
+fn hunted(g: &Game, mob: u32) -> bool {
+    crate::wares::kills(g, mob).0 != 0
+}
 
 /// The second argument is the latest round survived against each boss.
 pub fn render(g: &Game, survived: [u32; 2]) -> String {

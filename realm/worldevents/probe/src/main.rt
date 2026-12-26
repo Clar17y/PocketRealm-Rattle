@@ -86,7 +86,7 @@ impl Deposit {
 
     fn harvest(&self, marks: &[Mark]) -> Reply<String> {
         let y = harvest::gather_under(self.id, self.zone, self.node, self.at, self.now, self.offer, self.level,
-            self.champion, self.seed, self.luck, worldevents::harvest(marks, self.item()?))?;
+            self.champion, self.seed, self.luck, worldevents::harvest(marks, self.item()?), 0)?;
         Ok(format!("{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", y.node.remaining, y.node.decayed, y.actions, y.spent,
             y.quantity, y.gems, y.raw_xp, y.seed))
     }
@@ -100,7 +100,7 @@ impl Deposit {
         let xp = progression::threshold(self.level.min(100));
         for s in &mut f.skills { s.xp = xp; }
         let (c, node) = field::gather_one_under(&f, self.now, self.id, self.node, self.at, self.offer, self.champion,
-            false, self.luck, worldevents::harvest(marks, self.item()?))?;
+            false, self.luck, worldevents::harvest(marks, self.item()?), 0)?;
         Ok(format!("{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", node.remaining, node.decayed, c.actions, c.spent,
             c.yielded, c.gems, c.actions * 5, c.field.seed))
     }

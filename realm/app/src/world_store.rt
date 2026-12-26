@@ -2,6 +2,7 @@
 use crate::guild_log::Boon;
 use crate::state::{Game, Outcome, BAD_SAVE, as_u32, number};
 use crate::event_log::{self, Marks};
+use crate::wares::{Cover, Wares};
 use crate::world::{Event, Found, HuntLog, Spot, Trip, World};
 use crate::{goods, hunt, patrol, profile};
 use std::fmt::Write;
@@ -170,13 +171,13 @@ impl Reader<'_, '_> {
         Ok(Found { id, zone, at, family, size, slots, status:sitegate::fresh() })
     }
 
-    fn hunt(&mut self, stats: attributes::Stats, worn: crate::attire::Worn, form: styles::Form, boon: Boon, marks: Marks) -> Outcome<Option<HuntLog>> {
+    fn hunt(&mut self, stats: attributes::Stats, worn: crate::attire::Worn, form: styles::Form, boon: Boon, marks: Marks, cover: Cover) -> Outcome<Option<HuntLog>> {
         let at = self.stamp()?;
         if at == 0 { return Ok(None); }
         let input = hunt::Log {
             stats, worn, form, boon, at, mob:self.n()?, prefix:self.n()?, hp:self.n()?, stamina:self.n()?, mana:self.n()?,
             level:self.n()?, enemy:self.n()?, seed:self.n()?, gold:self.n()?, skill_xp:self.n()?,
-            character_xp:self.n()?, mask:self.n()?, marks,
+            character_xp:self.n()?, mask:self.n()?, marks, cover,
         };
         if roster::mob(input.mob).is_none() || input.mob < 11 || !event_log::possible(input.mob, input.enemy) || input.prefix > 10
             || input.mask > 15 || input.gold > 2_147_483_647 { return Err(BAD_SAVE); }
@@ -198,14 +199,14 @@ impl Reader<'_, '_> {
         })
     }
 
-    fn trip(&mut self, stats: attributes::Stats, worn: crate::attire::Worn, form: styles::Form, boon: Boon, marks: Marks, found: u32) -> Outcome<Option<Trip>> {
+    fn trip(&mut self, stats: attributes::Stats, worn: crate::attire::Worn, form: styles::Form, boon: Boon, marks: Marks, found: u32, cover: Cover) -> Outcome<Option<Trip>> {
         let at = self.stamp()?;
         if at == 0 { return Ok(None); }
         let mut t = Trip {
             stats, worn, form, boon, at, from:self.n()?, to:self.n()?, end:self.n()?, offered:self.n()?, spent:self.n()?,
             level:self.n()?, tier:self.n()?, before:self.n()?, after:self.n()?, revealed:self.n()?,
             skill_xp:self.n()?, character_xp:self.n()?, lost:self.n()?, start_hp:self.n()?,
-            end_hp:self.n()?, mask:self.n()?, drops:Vec::new(), events:Vec::new(), marks, found,
+            end_hp:self.n()?, mask:self.n()?, drops:Vec::new(), events:Vec::new(), marks, found, cover,
         };
         let count = self.n()?;
         if count > 38 + goods::COUNT as u32 { return Err(BAD_SAVE); }
@@ -241,10 +242,14 @@ fn site_shape(zone: u32, family: u32, size: u32, count: u32) -> bool {
 }
 
 pub fn decode(fields: &mut std::str::Split<'_, char>, time: u64, profiles: &profile::Profiles,
-    history: &patrol::History, guided: bool) -> Outcome<World> {
+    history: &patrol::History, guided: bool, wares: Option<&Wares>) -> Outcome<World> {
     let mut r = Reader { fields, now:time };
     let pos = atlas::Position { zone:r.n()?, previous:r.n()?, home:r.n()?, known:r.n()? };
-    if !atlas::valid(pos) || (pos.previous == atlas::NO_RETURN && pos.zone != pos.home) {
+    // Only a scroll brings somebody to a town that is not home, or away from
+    // home without a way back.
+    let carried = wares.is_some_and(|w| w.carried());
+    if !(if carried { atlas::possible(pos) } else { atlas::valid(pos) })
+        || (pos.previous == atlas::NO_RETURN && pos.zone != pos.home && !wares.is_some_and(|w| w.moved)) {
         return Err(BAD_SAVE);
     }
     let mut progress = [0; 11];
@@ -278,11 +283,11 @@ pub fn decode(fields: &mut std::str::Split<'_, char>, time: u64, profiles: &prof
     let mut sites = Vec::new();
     for _ in 0..r.n()? { sites.push(r.site(pos.known, &progress)?); }
     let hunt = r.hunt(profiles.past[profile::WORLD_HUNT], profiles.worn[profile::WORLD_HUNT], profiles.forms[profile::WORLD_HUNT],
-        profiles.boons[profile::WORLD_HUNT], profiles.marks[profile::WORLD_HUNT])?;
+        profiles.boons[profile::WORLD_HUNT], profiles.marks[profile::WORLD_HUNT], profiles.covers[profile::WORLD_HUNT])?;
     let trip = r.trip(profiles.past[profile::TRAVEL], profiles.worn[profile::TRAVEL], profiles.forms[profile::TRAVEL],
-        profiles.boons[profile::TRAVEL], profiles.marks[profile::TRAVEL], event_log::NOTED)?;
+        profiles.boons[profile::TRAVEL], profiles.marks[profile::TRAVEL], event_log::NOTED, profiles.covers[profile::TRAVEL])?;
     let journey = r.trip(profiles.past[profile::WORLD_JOURNEY], profiles.worn[profile::WORLD_JOURNEY], profiles.forms[profile::WORLD_JOURNEY],
-        profiles.boons[profile::WORLD_JOURNEY], profiles.marks[profile::WORLD_JOURNEY], profiles.found[1])?;
+        profiles.boons[profile::WORLD_JOURNEY], profiles.marks[profile::WORLD_JOURNEY], profiles.found[1], profiles.covers[profile::WORLD_JOURNEY])?;
     if (recent & 1 != 0 && journey.is_none()) || (recent & 2 != 0 && hunt.is_none()) {
         return Err(BAD_SAVE);
     }
@@ -424,7 +429,7 @@ impl Rewards {
         let target = t.skill_xp as u64 * 3;
         let paid = t.character_xp as u64 * 10;
         let grants = self.wins as u64 * if custom { 3 } else { 1 };
-        if t.skill_xp > t.boon.trained(self.xp) || paid > target || target - paid > grants * 9 {
+        if t.skill_xp > t.cover.most(&t.boon, self.xp) || t.cover.xp as u64 > grants || paid > target || target - paid > grants * 9 {
             return Err(BAD_SAVE);
         }
         let mut gems = 0;
@@ -577,18 +582,18 @@ pub fn validate(g: &Game, time: u64) -> Outcome<()> {
     let j = g.journey.as_ref().ok_or(BAD_SAVE)?;
     let h = g.hunt.as_ref().ok_or(BAD_SAVE)?;
     let p = w.pos;
-    let zone = if atlas::town(p.zone) { 0 } else { 1 };
-    let previous = if p.previous == atlas::NO_RETURN { field::NO_RETURN } else { 1 - zone };
+    let (zone, previous) = crate::world::field_position(p);
     if g.field.zone != zone || g.field.previous != previous || p.known & 12 != j.exits << 2
         || (g.hero.recovery != 0 && !g.bosses.down && (p.zone != p.home || p.previous != atlas::NO_RETURN))
         || !newest(w.recent & 1 != 0, w.journey.as_ref().map(|t| t.at).unwrap_or(0), j.last.at)
         || !newest(w.recent & 2 != 0, w.hunt.map(|b| b.input.at).unwrap_or(0), h.last.at)
         || w.entries.len() != roster::MOB_COUNT as usize { return Err(BAD_SAVE); }
     if let Some(t) = &w.trip {
-        // Only a later knockout can erase the last arrival breadcrumb.
-        // Neither a knockout nor any other non-travel action changes home.
-        if (atlas::town(t.end) && t.end != p.home) || (atlas::town(t.from) && t.from != p.home)
-            || (p.previous != atlas::NO_RETURN && (p.zone != t.end || t.end_hp == 0
+        // Only a later knockout or a scroll can erase the last arrival
+        // breadcrumb. No other action than a walk changes home, but a scroll
+        // may have brought the character to the town where the walk began.
+        if (atlas::town(t.end) && t.end != p.home) || (atlas::town(t.from) && t.from != p.home && !g.wares.carried())
+            || (p.previous != atlas::NO_RETURN && !g.wares.moved && (p.zone != t.end || t.end_hp == 0
                 || (t.end == t.to && p.previous != t.from))) { return Err(BAD_SAVE); }
     }
 
@@ -637,7 +642,7 @@ mod tests {
 
     fn read(body: &str) -> Outcome<World> {
         let mut fields = body.split(' ');
-        let w = decode(&mut fields, NOW, &crate::profile::Profiles::starter(false), &patrol::History::new(), false)?;
+        let w = decode(&mut fields, NOW, &crate::profile::Profiles::starter(false), &patrol::History::new(), false, None)?;
         if fields.next().is_some() { return Err(BAD_SAVE); }
         Ok(w)
     }
@@ -648,7 +653,7 @@ mod tests {
         let stored = format!("{}PR8 1", text);
         let mut fields = stored.split(' ');
         assert_eq!(fields.next(), Some("PR9"));
-        let copy = decode(&mut fields, NOW, &crate::profile::Profiles::starter(false), &patrol::History::new(), false).unwrap();
+        let copy = decode(&mut fields, NOW, &crate::profile::Profiles::starter(false), &patrol::History::new(), false, None).unwrap();
         assert_eq!(fields.next(), Some("PR8"));
         let mut again = String::new();
         encode(&copy, &mut again);
@@ -774,7 +779,7 @@ mod tests {
             at:NOW, from:2, to:2, end:2, offered:100, spent:100, level:1, tier:1,
             before:0, after:100, revealed:0, skill_xp:0, character_xp:0,
             lost:0, start_hp:125, end_hp:125, drops:Vec::new(),
-            events:vec![Event::Site(1, 3, 3, 0, 2)], marks:event_log::CALM, found:event_log::NOTED,
+            events:vec![Event::Site(1, 3, 3, 0, 2)], marks:event_log::CALM, found:event_log::NOTED, cover:crate::wares::BARE,
         });
         w.sites.push(Found { id:3, zone:2, at:NOW, family:3, size:0, status:sitegate::fresh(),
             slots:vec![dens::Slot { mob:11, role:0, prefix:0, room:1 }; 2] });
@@ -1060,7 +1065,7 @@ mod tests {
             at:NOW, from:3, to:5, end:5, offered:150, spent:150, level:1, tier:0,
             before:0, after:0, revealed:0, skill_xp:0, character_xp:0,
             lost:0, start_hp:35, end_hp:35, mask:0, drops:Vec::new(), events:Vec::new(),
-            marks:event_log::CALM, found:event_log::NOTED,
+            marks:event_log::CALM, found:event_log::NOTED, cover:crate::wares::BARE,
         });
         g.world = Some(w);
         // The first return is free. Thornwall charges the destination's fare.
@@ -1095,7 +1100,7 @@ mod tests {
                     at:NOW, from:1, to:2, end:2, offered:50, spent:50, level:1, tier:0,
                     before:12100, after:12100, revealed:0, skill_xp:0, character_xp:0,
                     lost:0, start_hp:35, end_hp:35, mask:0, drops:Vec::new(), events:Vec::new(),
-                    marks:event_log::CALM, found:event_log::NOTED,
+                    marks:event_log::CALM, found:event_log::NOTED, cover:crate::wares::BARE,
                 });
                 let mut text = String::new();
                 encode(&w, &mut text);
@@ -1140,7 +1145,7 @@ mod tests {
         w.hunt = Some(HuntLog { input:hunt::Log {
             stats:attributes::starter(), worn:[0;12], form:styles::PLAIN, boon:Boon::NONE,
             at:NOW, mob:11, prefix:0, hp:35, stamina:18, mana:5, level:1, enemy:0,
-            seed:u32::MAX, gold:0, skill_xp:0, character_xp:0, mask:0, marks:event_log::CALM,
+            seed:u32::MAX, gold:0, skill_xp:0, character_xp:0, mask:0, marks:event_log::CALM, cover:crate::wares::BARE,
         } });
         w.journey = Some(Trip {
             stats:attributes::starter(), worn:[0;12], form:styles::PLAIN, boon:Boon::NONE,
@@ -1150,7 +1155,7 @@ mod tests {
             drops:vec![(goods::item(33), 1), (goods::gem(3), 2), (goods::piece(5, 1), 1)],
             events:vec![Event::Combat(1, 11, 0, 0, 1, 5, 30), Event::Site(2, 3, 3, 0, 2),
                 Event::Resource(2, 4, 3, 20), Event::Cache(3, 3), Event::Exit(4, 16), Event::Local(5, 24)],
-            marks:event_log::CALM, found:event_log::NOTED,
+            marks:event_log::CALM, found:event_log::NOTED, cover:crate::wares::BARE,
         });
         let mut copy = roundtrip(&w);
         assert_eq!(copy.entries[106].injury.maximum, 448);
@@ -1188,7 +1193,7 @@ mod tests {
         let mut t = Trip {
             stats:attributes::starter(), worn:[0;12], form:styles::PLAIN, boon:Boon::NONE, at:NOW, from:2, to:1, end:2, offered:150, spent:150, level:1, tier:0, before:0, after:0,
             revealed:0, skill_xp:0, character_xp:0, lost:15, start_hp:35, end_hp:1, mask:0,
-            drops:Vec::new(), events:vec![Event::Combat(150, 11, 0, 0, 3, 5, 1)], marks:event_log::CALM, found:event_log::NOTED,
+            drops:Vec::new(), events:vec![Event::Combat(150, 11, 0, 0, 3, 5, 1)], marks:event_log::CALM, found:event_log::NOTED, cover:crate::wares::BARE,
         };
         w.trip = Some(t.clone());
         roundtrip(&w);

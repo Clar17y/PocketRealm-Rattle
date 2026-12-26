@@ -198,6 +198,7 @@ fn teleport(g: &mut Game, zone: u32) -> Outcome<u32> {
     // The report of the last travel belongs to the place it led to.
     w.trip = None;
     g.travels.hops.clear();
+    g.wares.moved = false;
     g.patrol.rows[patrol::TRAVEL] = None;
     Ok(from.zone)
 }

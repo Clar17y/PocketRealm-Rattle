@@ -72,6 +72,7 @@ pub struct Game {
     pub purchases: tokens::Stock,
     /// Quest tokens from the host of the group.
     pub granted: u32,
+    pub wares: crate::wares::Wares,
     pub badges: Option<crate::honors::Record>,
     pub paid: crate::attribute_awards::Paid,
     pub deliveries: crate::deliveries::Ledger,
@@ -123,7 +124,7 @@ pub fn kernel_stamp(start: u64, time: u64) -> Outcome<u64> {
 impl Game {
     fn initial(now: u64, profile: &str) -> Outcome<Game> {
         let mut hero = Player {
-            vitality:5, earned:0, melee: 1, ranged:1, magic:1, cleared_at_zero:false, health_bonus:0, expanded_gear:false, crafted_gear:false, traded_gear:false, original_start:false,
+            vitality:5, earned:0, melee: 1, ranged:1, magic:1, cleared_at_zero:false, health_bonus:0, expanded_gear:false, crafted_gear:false, traded_gear:false, original_start:false, respent:false,
             turns: 86_400, carry: 0, turn_at: now, champion_until: 0,
             hp: 35, hp_at: now, stamina: 18, stamina_at: now,
             mana: 5, mana_at: now, recovery: 0,
@@ -165,6 +166,7 @@ impl Game {
             quests:None,
             purchases:tokens::EMPTY,
             granted:0,
+            wares:crate::wares::Wares::new(),
             badges:None,
             paid:crate::attribute_awards::Paid::new(),
             deliveries:crate::deliveries::Ledger::new(),
@@ -225,6 +227,7 @@ impl Game {
     pub fn encode(&self) -> Vec<u8> {
         let mut text = String::new();
         self.travels.encode(&mut text);
+        crate::wares::encode(self, &mut text);
         if let Some(r) = &self.guide { r.encode(&mut text); }
         if self.granted != 0 { let _ = write!(text, "PR39 {} ", self.granted); }
         self.seasons.encode(&self.deliveries.spares, &mut text);
@@ -328,6 +331,12 @@ impl Game {
             tag = fields.next();
             log
         } else { crate::travels::Travels::new() };
+        let (wares, covers) = if tag == Some("PR52") {
+            let record = crate::wares::decode(&mut fields)?;
+            tag = fields.next();
+            (Some(record.0), record.1)
+        } else { (None, [crate::wares::BARE; 7]) };
+        let respent = wares.as_ref().is_some_and(|w| w.reset_at != 0);
         let guide = if tag == Some("PR50") {
             let record = crate::guide_store::Guide::decode(&mut fields)?;
             tag = fields.next();
@@ -497,7 +506,7 @@ impl Game {
             (inventory, past)
         } else { (rack::empty(), [attire::EMPTY;7]) };
         let mut profiles = if tag == Some("PR11") {
-            let p = profile::Profiles::decode(&mut fields, named)?;
+            let p = profile::Profiles::decode(&mut fields, named, respent)?;
             tag = fields.next();
             if tag == Some("PR1") { return Err(BAD_SAVE); }
             p
@@ -507,6 +516,7 @@ impl Game {
         profiles.boons = boons;
         profiles.marks = marks;
         profiles.found = found;
+        profiles.covers = covers;
         // A family reward can issue the first serial before a trip to the
         // wider map. rack::validate checks every such serial's source.
         if rack.next > 1 && practice.is_none() && !deliveries.any()
@@ -514,14 +524,14 @@ impl Game {
         let stats = profiles.current;
         let (ruins, changes) = if tag == Some("PR10") {
             let (log, changes) = ruins::History::decode(&mut fields, time, profiles.past[profile::WORLD_ROOM], profiles.worn[profile::WORLD_ROOM], profiles.forms[profile::WORLD_ROOM],
-                boons[profile::WORLD_ROOM], marks[profile::WORLD_ROOM])?;
+                boons[profile::WORLD_ROOM], marks[profile::WORLD_ROOM], covers[profile::WORLD_ROOM])?;
             tag = fields.next();
             if tag != Some("PR9") { return Err(BAD_SAVE); }
             (Some(log), changes)
         } else { (None, Vec::new()) };
         let world = if tag == Some("PR9") {
             let guided = guide.is_some_and(|r| r.marked(crate::patrol::WORLD));
-            let mut w = world_store::decode(&mut fields, time, &profiles, &patrol, guided)?;
+            let mut w = world_store::decode(&mut fields, time, &profiles, &patrol, guided, wares.as_ref())?;
             ruins::restore(&mut w, changes, time)?;
             tag = fields.next();
             Some(w)
@@ -552,7 +562,7 @@ impl Game {
             *v = word(fields.next())?;
         }
         let mut hero = Player {
-            cleared_at_zero:false, health_bonus:0, expanded_gear:false, crafted_gear:false, traded_gear:false, original_start:named,
+            cleared_at_zero:false, health_bonus:0, expanded_gear:false, crafted_gear:false, traded_gear:false, original_start:named, respent,
             vitality:stats.vitality, earned:paid.through(u64::MAX),
             ranged:practice.map(|p| field::level(p.ranged.xp)).unwrap_or(1),
             magic:practice.map(|p| field::level(p.magic.xp)).unwrap_or(1),
@@ -617,13 +627,13 @@ impl Game {
             }
             Some(q)
         } else {
-            if rack.next == 1 && hero.hp > outfit::rewarded_maximum(&stats, 0, &attire::EMPTY) { return Err("INVALID_STATE"); }
+            if rack.next == 1 && !respent && hero.hp > outfit::rewarded_maximum(&stats, 0, &attire::EMPTY) { return Err("INVALID_STATE"); }
             None
         };
         let hunt = if size == hunt::WORDS {
             Some(Hunt::decode(&x, time, explored, masks[0], profiles.past[profile::HUNT],
                 profiles.worn[profile::HUNT], profiles.forms[profile::HUNT], boons[profile::HUNT],
-                direct.forest.as_ref(), marks[profile::HUNT])?)
+                direct.forest.as_ref(), marks[profile::HUNT], covers[profile::HUNT])?)
         } else {
             if field.previous == field::NO_RETURN { return Err(BAD_SAVE); }
             None
@@ -636,13 +646,13 @@ impl Game {
                 for n in &mut words[2..] { *n = word(fields.next())?; }
             }
             Some(site::Rooms::decode(&words, time, masks[1], profiles.past[profile::ROOM], profiles.worn[profile::ROOM], profiles.forms[profile::ROOM],
-                boons[profile::ROOM], marks[profile::ROOM])?)
+                boons[profile::ROOM], marks[profile::ROOM], covers[profile::ROOM])?)
         } else { None };
         let journey = if explored {
             let mut tail = Vec::new();
             for word in fields { tail.push(number(word).ok_or(BAD_SAVE)?); }
             let j = journal_store::decode(&tail, time, played, masks[2], bag.has_history(), profiles.past[profile::JOURNEY], profiles.worn[profile::JOURNEY], profiles.forms[profile::JOURNEY], boons[profile::JOURNEY], opening, created,
-                patrol.rows[crate::patrol::FOREST].is_some(), marks[profile::JOURNEY], found[0])?;
+                patrol.rows[crate::patrol::FOREST].is_some(), marks[profile::JOURNEY], found[0], covers[profile::JOURNEY])?;
             if let Some(q) = &gear {
                 gear::validate(q, &j.gear, hero.melee, &trades)?;
                 let used = masks[0] | masks[1] | masks[2];
@@ -696,6 +706,7 @@ impl Game {
             + settings.changes()
             + travels.changes()
             + seasons.changes()
+            + wares.as_ref().map_or(0, |w| w.changes())
             + pvp.count as u64
             + raids.steps as u64
             + sites.as_ref().map_or(0, |s| s.changes());
@@ -703,6 +714,7 @@ impl Game {
             || (pvp.mark != 0 && !named) || templates.items.iter().any(|t| t.created < created) { return Err(BAD_SAVE); }
         if production.is_some() && (shop.is_none() || x[0] == 0) { return Err(BAD_SAVE); }
         let production = production.unwrap_or_else(crate::production::Ledger::empty);
+        let recorded = wares.is_some();
         let mut game = Game {
             production,
             patrol,
@@ -710,6 +722,7 @@ impl Game {
             quests,
             purchases,
             granted,
+            wares:wares.unwrap_or_else(crate::wares::Wares::new),
             badges,
             paid,
             deliveries,
@@ -749,6 +762,7 @@ impl Game {
             ruins,
             sites,
         };
+        if !recorded { crate::wares::restore(&mut game); }
         if crate::study::record(&game) && (game.version == 0 || !talents::validate(&game.talents, &crate::study::levels(&game))) {
             return Err(BAD_SAVE);
         }
@@ -773,6 +787,7 @@ impl Game {
         crate::scrolls::validate(&game)?;
         // The older records were checked against the older state of each site.
         site_log::restore(&mut game, time)?;
+        crate::wares::validate(&game)?;
         attire::update(&mut game)?;
         if game.encode().as_slice() != raw { return Err(BAD_SAVE); }
         if let Some(o) = game.origin.as_ref().filter(|_| game.version == 1) {
@@ -820,6 +835,7 @@ impl Game {
         crate::honors::check_clock(self, time)?;
         let mut copy = self.clone();
         crate::quest_store::project(&mut copy, time)?;
+        copy.field.boost = crate::wares::uses(&copy, shop::XP);
         let p = &mut copy.hero;
         p.turn_at = kernel_stamp(p.turn_at, time)?;
         p.hp_at = kernel_stamp(p.hp_at, time)?;
@@ -889,7 +905,9 @@ impl Game {
             return Ok((bounded, Receipt::Estimate(draft)));
         }
         let claim = matches!(&action, Action::Claim(..));
+        let boost = bounded.field.boost;
         let (mut next, receipt) = bounded.plan(version, action, time)?;
+        crate::wares::settle(&mut next, boost, &receipt)?;
         if next.version != self.version { cargo::settle(self, &mut next, claim, time); }
         // New clocks are always written at 'time'. Restore the exact stored
         // date for all fields this particular action did not touch.
@@ -936,7 +954,10 @@ impl Game {
         attire::update(&mut next)?;
         crate::event_log::keep(&mut next);
         crate::quest_store::settle(self, &mut next, &receipt, time)?;
-        if next.version == self.version { next.purchases = self.purchases; }
+        if next.version == self.version {
+            next.purchases = self.purchases;
+            next.wares = self.wares.clone();
+        }
         crate::guild_log::settle(self, &mut next, &receipt, time)?;
         crate::guide_store::settle(self, &mut next, &receipt);
         crate::honors::settle(self, &mut next, &receipt, time)?;
@@ -1036,7 +1057,7 @@ impl Game {
             }
             Action::Allocate(attribute, points) => {
                 let (stats, balance) = attributes::rewarded(&next.stats, next.field.attributes, attribute,
-                    points, next.origin.is_some(), next.hero.earned)?;
+                    points, next.origin.is_some() || next.hero.respent, next.hero.earned)?;
                 next.stats = stats;
                 next.hero.vitality = stats.vitality;
                 next.field.attributes = balance;
@@ -1192,8 +1213,8 @@ impl Game {
                 let receipt = crate::event_log::start(&mut next, time)?;
                 return Ok((next, receipt));
             }
-            Action::BuyScroll(id) => {
-                let receipt = crate::scrolls::apply(&mut next, time, id)?;
+            Action::BuyScroll(id, target) => {
+                let receipt = crate::scrolls::apply(&mut next, time, id, target)?;
                 return Ok((next, receipt));
             }
             Action::QuestOpen | Action::QuestClaim(_) | Action::QuestReroll(_) | Action::QuestBonus(_) => {
@@ -1238,8 +1259,9 @@ impl Game {
                 let champion = next.hero.champion_until > time;
                 let item = roster::resource(i).ok_or("INVALID_NODE")?.item;
                 let event = next.events.here(1)?.harvest(item);
+                let scroll = crate::wares::harvest(&mut next);
                 field::gather_taxed(&next.field, time, i, offer, champion, recovering, attire::luck(&next)?, event,
-                    next.guild.boon().terms())?
+                    next.guild.boon().terms(), scroll)?
             }
             Action::Sell(item, count) => field::sell(&next.field, time, item, count)?,
         };
@@ -1273,7 +1295,8 @@ pub enum Action {
     Track,
     Title(u32),
     Reward(u32),
-    BuyScroll(u32),
+    /// The second value is the zone or the monster of a product that needs one.
+    BuyScroll(u32, Option<u32>),
     EventsStart,
     QuestOpen,
     QuestClaim(u32),

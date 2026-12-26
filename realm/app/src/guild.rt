@@ -458,7 +458,7 @@ pub mod tests {
         assert!(shop.contains("Quest tokens · 45 available") && shop.contains(r#"<a href="/guild/contracts">"#));
         let (file, others) = (camp.file(), camp.members[1..].to_vec());
         // The shop itself names no contract. Alone there is no such product.
-        let scroll = |g: &Game| g.change(g.version, Action::BuyScroll(tokens::REROLL), camp.now).err();
+        let scroll = |g: &Game| g.change(g.version, Action::BuyScroll(tokens::REROLL, None), camp.now).err();
         let mut alone = camp.game(1);
         alone.guild.tie = None;
         assert_eq!((scroll(&camp.game(1)), scroll(&alone)), (Some("MISSING_TARGET_CONTRACT"), Some("SHOP_ITEM_NOT_FOUND")));

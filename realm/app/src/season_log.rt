@@ -367,6 +367,7 @@ fn merge(g: &mut Game, season: u32, from: &Game, won: [u32; 7], now: u64) -> Out
     if let Some(r) = &s.badges { achievements(g, &r.book)?; }
     for (count, more) in g.seasons.crowns.iter_mut().zip(&won) { *count = count.saturating_add(*more); }
     bestiary(g, s)?;
+    crate::wares::inherit(g, s);
     g.seasons.recipes |= ruins::learned(s) & !ruins::learned(g);
     offhand(g, s, now)?;
     g.seasons.merges.push(Merge { season, rev:g.version, at:now });

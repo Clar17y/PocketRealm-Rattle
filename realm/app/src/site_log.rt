@@ -263,8 +263,8 @@ impl Entry {
         if numbered.is_none_or(|next| self.id >= next)
             || (self.marks.any() && (!g.events.kept || !worldevents::coherent(self.marks.all(), self.zone)))
             || self.level == 0 || self.level > now.melee || self.form.ranged > now.ranged || self.form.magic > now.magic
-            || values(&self.stats).iter().zip(values(&g.stats)).any(|(&then, now)| then > now)
-            || !attributes::extended(&self.stats, named, g.paid.through(self.at)) { return Err(BAD_SAVE); }
+            || (self.at > g.wares.reset_at && values(&self.stats).iter().zip(values(&g.stats)).any(|(&then, now)| then > now))
+            || !attributes::extended(&self.stats, named || g.hero.respent, g.paid.through(self.at)) { return Err(BAD_SAVE); }
         if self.mask != 0 { world_store::snapshot(g, self.at, self.level, self.mask)?; }
         attire::validate(g, self.level, self.mask, &self.worn, self.form, true, now.character, self.at)?;
         self.fight().map_err(|_| BAD_SAVE)
@@ -442,16 +442,23 @@ fn finished(g: &mut Game, log: &Log, r: &Report) -> Outcome<()> {
     let f = room.checked(g)?;
     let kept = siteplay::kept(f.outcome, room.by_hand, fallen(&f));
     let shares = room.shares(&f, e.fresh).map_err(|_| BAD_SAVE)?;
+    let mut covered = g.wares.room_xp;
+    for (&paid, raw) in e.paid.iter().zip(shares) {
+        let raised = raw != 0 && covered != 0;
+        if raised { covered -= 1; }
+        if room.boon.original(paid, raw, raised).is_none() { return Err(BAD_SAVE); }
+    }
     let won = e.fresh != 0 && f.outcome != 2;
     let limit = outfit::rewarded_maximum(&room.stats, room.mask, &room.worn);
     if f.outcome == 0 || e.at < room.at || (!room.by_hand && (e.short || e.at != room.at)) || e.fresh & !kept != 0
         || (e.short && e.fresh != 0) || (e.complete && !won) || (won && room.room == room.total && !e.complete)
         // Only a fight by hand leaves time to change between its start and its end.
         || ((e.short || !room.by_hand) && (e.evasion, e.limit) != (room.stats.evasion, limit))
-        || e.evasion < room.stats.evasion || e.evasion > g.stats.evasion
+        || (room.at > g.wares.reset_at && e.evasion < room.stats.evasion)
+        || (e.at > g.wares.reset_at && e.evasion > g.stats.evasion) || e.evasion > 160
         || (e.fresh == 0 && (e.bonus, e.elites, e.minis) != (0, 0, 0))
         || e.bonus < (won && !room.by_hand) as u32 || e.bonus > room.room - (won && room.by_hand) as u32
-        || e.paid.iter().zip(shares).any(|(&paid, most)| room.boon.award(paid, most).is_none())
+        || covered != 0
         || e.gold > 2_147_483_647 { return Err(BAD_SAVE); }
     let taught = recipe_bit(r.chest(&f).map_err(|_| BAD_SAVE)?.map_or(0, |c| c.recipe));
     if e.known & taught != 0 || log.recipes & taught != taught || log.recipes & !(e.known | taught) != 0

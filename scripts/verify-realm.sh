@@ -61,6 +61,7 @@ tests=(
     //realm/gifts:gifts_test
     //realm/mail:mail_test
     //realm/standings:standings_test
+    //realm/shop:shop_test
     //realm/casino:casino_test
     //realm/guilds:guilds_test
     //realm/guildworks:guildworks_test
@@ -123,6 +124,7 @@ probes=(
     //realm/gifts/probe:probe
     //realm/mail/probe:probe
     //realm/standings/probe:probe
+    //realm/shop/probe:probe
     //realm/casino/probe:probe
     //realm/guilds/probe:probe
     //realm/guildworks/probe:probe
@@ -261,6 +263,8 @@ check_probe siteplay siteplay_replay
 check_campaign siteplay siteplay_restart
 check_probe standings rank_replay
 check_campaign standings rank_restart
+check_probe shop shop_replay
+check_campaign shop shop_restart
 check_probe casino casino_replay casino_goals_replay
 # The casino added two kinds of quests to the daily pool, so later boards differ from
 # the ones that the quests and the token shop were released with.

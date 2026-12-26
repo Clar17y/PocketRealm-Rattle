@@ -722,7 +722,7 @@ mod tests {
         let g = t.change(entry(2, Deed::Tokens(975), at)).unwrap();
         let price = tokens::product(tokens::TALENT).unwrap().cost;
         for now in [at + 1, at + 9 * 86_400_000] {
-            let bought = act(&g, Action::BuyScroll(tokens::TALENT), now);
+            let bought = act(&g, Action::BuyScroll(tokens::TALENT, None), now);
             assert_eq!((crate::scrolls::balance(&bought), crate::scrolls::balance(&Game::decode(&bought.encode(), now).unwrap())), (1_000 - price, 1_000 - price));
             assert_eq!(act(&bought, Action::QuestReroll(bought.projected(now).unwrap().quests.unwrap().rows[0].id), now).granted, 1_000);
         }

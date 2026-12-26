@@ -2,6 +2,7 @@
 //! the remaining uses of the two scrolls with active Forge effects. PR39 is
 //! what the host of the group gave.
 use crate::state::{Game, Outcome, Receipt, BAD_SAVE, as_u32, number};
+use crate::wares;
 use std::fmt::Write;
 use tokens::{LUCK, PROTECTION, REROLL, Stock, TALENT};
 
@@ -12,7 +13,8 @@ pub struct Purchase {
     pub id: u32,
     pub spent: u32,
     pub balance: u32,
-    pub refunded: u32,
+    /// The points that came back, or the zone, monster or recipe.
+    pub detail: u32,
 }
 
 pub fn earned(g: &Game) -> u32 {
@@ -20,7 +22,7 @@ pub fn earned(g: &Game) -> u32 {
 }
 
 pub fn spent(g: &Game) -> u32 {
-    g.purchases.spent + crate::honors::spent_before(g, u64::MAX)
+    g.purchases.spent + g.wares.stock.spent + crate::honors::spent_before(g, u64::MAX)
 }
 
 pub fn balance(g: &Game) -> u32 {
@@ -32,6 +34,11 @@ pub fn offer(g: &Game, id: u32) -> Outcome<u32> {
         let r = g.badges.as_ref().ok_or("SHOP_ITEM_NOT_FOUND")?;
         return tokens::check(id, balance(g), 0, (crate::honors::owned(r, id) != 0) as u32, false);
     }
+    if shop::ITEMS.contains(&id) {
+        let s = &g.wares.stock;
+        let i = shop::slot(id);
+        return tokens::check(id, balance(g), s.current[i], s.bought[i], s.uses[i] != 0);
+    }
     if !tokens::sold(id) { return Err("SHOP_ITEM_NOT_FOUND"); }
     let s = &g.purchases;
     let i = id as usize;
@@ -41,11 +48,14 @@ pub fn offer(g: &Game, id: u32) -> Outcome<u32> {
 /// Pay for a product and return the tokens left. Its effect is up to the caller.
 pub fn pay(g: &mut Game, now: u64, id: u32) -> Outcome<u32> {
     let b = g.quests.as_ref().ok_or("INSUFFICIENT_TOKENS")?;
-    let remaining = earned(g).checked_sub(crate::honors::spent_before(g, u64::MAX)).ok_or("INVALID_STATE")?;
+    let remaining = earned(g).checked_sub(g.wares.stock.spent + crate::honors::spent_before(g, u64::MAX)).ok_or("INVALID_STATE")?;
     tokens::buy(&mut g.purchases, remaining, b.started, now, id)
 }
 
-pub fn apply(g: &mut Game, now: u64, id: u32) -> Outcome<Receipt> {
+/// `target` is the zone of a Teleport Scroll or the monster of a Bestiary Tome.
+pub fn apply(g: &mut Game, now: u64, id: u32, target: Option<u32>) -> Outcome<Receipt> {
+    if target.is_some() && !wares::targeted(id) { return Err("INVALID_FORM"); }
+    if shop::ITEMS.contains(&id) { return wares::buy(g, id, target, now); }
     if crate::honors::PRESTIGE.contains(&id) { return crate::honors::buy(g, id, now); }
     // A reroll names its contract, so only the guild page sells it. A game for
     // one person has no guilds and no such product.
@@ -55,13 +65,14 @@ pub fn apply(g: &mut Game, now: u64, id: u32) -> Outcome<Receipt> {
     let left = pay(g, now, id)?;
     // The service accepts an empty allocation too. This does not trigger
     // the ordinary reset's turn payment or discard locked template steps.
-    let refunded = if id == TALENT {
+    let detail = if id == TALENT {
         let points = talents::spent(&g.talents);
         g.talents = talents::EMPTY;
         points
     } else { 0 };
+    wares::bought(g, id);
     Ok(Receipt::Purchase(Purchase {
-        id, spent:g.purchases.spent - before, balance:left, refunded,
+        id, spent:g.purchases.spent - before, balance:left, detail,
     }))
 }
 
@@ -107,19 +118,22 @@ pub fn changes(s: &Stock, forge_changes: u32) -> Outcome<u64> {
 
 pub fn validate(g: &Game) -> Outcome<()> {
     let s = &g.purchases;
+    let w = &g.wares.stock;
     let titles = crate::honors::spent_before(g, u64::MAX);
-    if s.spent == 0 && titles == 0 && g.granted == 0 {
+    if s.spent == 0 && w.spent == 0 && titles == 0 && g.granted == 0 {
         // PR33 holds the rerolls, so they could stand there without a payment.
         return if *s == tokens::EMPTY { Ok(()) } else { Err(BAD_SAVE) };
     }
     let b = g.quests.as_ref().ok_or(BAD_SAVE)?;
     // Only a character with a name has a host.
     let all = b.tokens.checked_add(g.granted).filter(|_| g.granted == 0 || g.origin.is_some()).ok_or(BAD_SAVE)?;
-    if !tokens::valid(s, all.checked_sub(titles).ok_or(BAD_SAVE)?, b.started, b.updated) {
-        return Err(BAD_SAVE);
-    }
+    let left = all.checked_sub(titles).ok_or(BAD_SAVE)?;
+    // The two stocks pay from one purse.
+    if !tokens::valid(s, left.checked_sub(w.spent).ok_or(BAD_SAVE)?, b.started, b.updated)
+        || !shop::valid(w, left.checked_sub(s.spent).ok_or(BAD_SAVE)?, b.started, b.updated)
+    { return Err(BAD_SAVE); }
     // Current earnings cannot pay for an earlier week's purchase.
-    let mut previous = s.spent as u64 + crate::honors::spent_before(g, b.week) as u64;
+    let mut previous = s.spent as u64 + shop::older(w) + crate::honors::spent_before(g, b.week) as u64;
     for id in ITEMS.into_iter().chain([REROLL]) {
         let p = tokens::product(id).ok_or(BAD_SAVE)?;
         previous -= p.cost as u64 * s.current[id as usize] as u64;

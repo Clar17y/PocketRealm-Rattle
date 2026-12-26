@@ -6,6 +6,7 @@ use crate::guild_log::{self, Boon};
 use crate::guide_store;
 use crate::patrol::{self, Party};
 use crate::state::{Action, Game, Outcome, Receipt};
+use crate::wares::{self, BARE, Cover};
 use crate::{cargo, gear, goods, hunt, travels};
 
 #[derive(Clone)]
@@ -71,6 +72,7 @@ pub struct Trip {
     pub marks: Marks,
     /// What became of an ordinary event on the way.
     pub found: u32,
+    pub cover: Cover,
 }
 
 #[derive(Clone, Copy)]
@@ -169,15 +171,24 @@ pub fn open(g: &mut Game) -> Outcome<&mut World> {
 
 // Old calculators only require town/wilderness context. Keep their checked
 // invariants, while the complete breadcrumb and home live on the world map.
+pub fn field_position(p: atlas::Position) -> (u32, u32) {
+    // The two-zone record permits an absent way back only in town. A
+    // scroll may leave none in the wild. Only PR9 decides the actual fare.
+    if atlas::town(p.zone) {
+        (0, if p.previous == atlas::NO_RETURN { field::NO_RETURN } else { 1 })
+    } else { (1, 0) }
+}
+
 pub fn sync(g: &mut Game) {
     if let Some(w) = &mut g.world {
         if let Some(j) = &g.journey { w.pos.known |= j.exits << 2; }
         // A boss that beats the whole party leaves everyone where they fell.
         if g.hero.recovery == 0 { g.bosses.down = false; }
-        else if !g.bosses.down { w.pos = atlas::respawn(w.pos); }
-        g.field.zone = if atlas::town(w.pos.zone) { 0 } else { 1 };
-        g.field.previous = if w.pos.previous == atlas::NO_RETURN { field::NO_RETURN }
-            else { 1 - g.field.zone };
+        else if !g.bosses.down {
+            w.pos = atlas::respawn(w.pos);
+            g.wares.moved = false;
+        }
+        (g.field.zone, g.field.previous) = field_position(w.pos);
     }
 }
 
@@ -204,8 +215,9 @@ pub fn gather(g: &mut Game, time: u64, id: u32, offer: u32) -> Outcome<Receipt> 
     let level = field::level(skill.xp);
     let boon = g.guild.boon();
     let event = g.events.here(here)?.harvest(resource.item);
+    let scroll = wares::harvest(g);
     let result = harvest::gather_taxed(spot.resource, here, spot.node, spot.at, time, offer,
-        level, g.hero.champion_until > time, g.field.seed, crate::attire::luck(g)?, event, boon.terms())?;
+        level, g.hero.champion_until > time, g.field.seed, crate::attire::luck(g)?, event, boon.terms(), scroll)?;
     guild_log::pay(g, time, result.spent)?;
     // harvest::batch_xp bounds this before constructing the result.
     if result.raw_xp > 6_000 { return Err("INVALID_STATE"); }
@@ -351,9 +363,15 @@ impl Party {
             land::ambush_for(self.focus, self.marks.all(), r.from, r.before, r.tier, g.field.seed)?
         };
         entry(g, mob)?.seen |= 1 << prefix;
-        let (f, grants) = self.fight(&r.stats, r.mask, &r.worn, r.form, mob, prefix, elite, word)
+        // The scrolls for combat count hunts and ambushes on a journey, not
+        // the enemies on the road.
+        let cover = if travel { BARE } else { wares::fight(g) };
+        r.cover.add(cover);
+        let (f, grants) = self.fight(&r.stats, r.mask, &r.worn, r.form, mob, prefix, elite, word, cover.iron != 0)
             .map_err(|_| "INVALID_STATE")?;
-        crate::attire::wear(&mut g.gear, &mut g.rack, f.player_hits, f.mob_hits, prefix != 0 || elite != 0)?;
+        if cover.shield == 0 {
+            crate::attire::wear(&mut g.gear, &mut g.rack, f.player_hits, f.mob_hits, prefix != 0 || elite != 0)?;
+        }
         let result = if f.outcome == 1 {
             loot(g, mob, prefix, &f, &mut self.awards, &mut r.drops)?;
             let h = g.hunt.as_mut().ok_or("INVALID_STATE")?;
@@ -394,6 +412,7 @@ impl Trip {
             stats:g.stats, worn:crate::rack::worn(g), form:crate::discipline::form(g), boon, at:time, from, to, end:to, offered, spent, level:g.hero.melee, tier, before,
             after:before, revealed:0, skill_xp:0, character_xp:0, lost:0, start_hp:v.hp,
             end_hp:v.hp, events:Vec::new(), drops:Vec::new(), mask:gear::mask(g), marks:CALM, found:NOTED,
+            cover:BARE,
         }
     }
 
@@ -473,7 +492,7 @@ impl Trip {
 pub fn travel(g: &mut Game, destination: u32, now: u64) -> Outcome<()> {
     let v = ready(g, now)?;
     let origin = position(g);
-    let mut plan = atlas::plan(origin, destination, true, u32::MAX)?;
+    let mut plan = atlas::plan_moved(origin, destination, true, u32::MAX)?;
     let boon = g.guild.boon().only(true, &[guild_log::XP, guild_log::DAMAGE, guild_log::DEFENCE, guild_log::TRAVEL]);
     plan.fare = boon.fare(plan.fare);
     plan.ambush_turns = boon.fare(plan.ambush_turns);
@@ -497,6 +516,7 @@ pub fn travel(g: &mut Game, destination: u32, now: u64) -> Outcome<()> {
     if !r.events.is_empty() { r.marks = g.events.here(origin.zone)?; }
     party.finish(g, now, patrol::TRAVEL, !r.events.is_empty())?.flush(&mut g.bag, now)?;
     g.travels.hops.clear();
+    g.wares.moved = false;
     let w = map(g)?;
     w.pos = arrival;
     r.end = arrival.zone;
