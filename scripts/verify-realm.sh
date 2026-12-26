@@ -300,6 +300,8 @@ check_campaign worldevents event_restart
 check_campaign connections connection_stress
 check_probe pvp pvp_replay
 check_campaign pvp pvp_restart
+compare_probe rematches siteplay training_replay
+check_campaign rematches training_restart
 check_probe raids raid_replay
 node realm/checks/raidfight_data.mjs
 node realm/checks/raid_art.mjs

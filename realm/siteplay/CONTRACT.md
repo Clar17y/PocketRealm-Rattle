@@ -27,3 +27,25 @@ Before this version every room was decided in one action, so no save holds a hal
 ## Evidence
 
 Run the pinned resolver and both services with the same inputs and draws and compare every round: choice, target, hits, damage, effects, potions, pools, contributions and draws used. Cover all actions, conditions, enemy families and roles, area attacks, cascades, empty pools, refused potions, simultaneous ends, world events, both round limits, decay during a fight, short turns and the order of refusals. Prove the decisions and formulas, say which behaviour only tests establish, and refuse one deliberate fault per rule. Play real rooms over HTTP with restarts between rounds, stale and repeated forms and interrupted writes.
+
+## Training against known creatures (added 25 December 2026)
+
+Until now the training grounds offered three made-up opponents and a made-up fighter. Let a player train with their own character against creatures in their bestiary, as the pinned [service](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/trainingService.ts), its [route](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/routes/training.ts) and the [screen](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/components/screens/TrainingGrounds.tsx) do.
+
+List the creatures that the character has beaten at least once, by zone and name, each with its level and the variants met. Include kills brought home from a season. The player picks the plain creature or one of these variants. A hunt puts the creature and its variant into the bestiary even if it is lost. A form written by hand can therefore name a creature that was met and never beaten, as in the original route.
+
+Each character has its own report and cooldown, including a character in a season. The season must still be active. For a valid, current form, refuse a site fight in progress before an expedition, as in the [activity lock](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/expeditionLockoutService.ts). Then check for being away from town, less than 60 seconds since the last training fight, a creature missing from the bestiary, a variant never met and finally no health.
+
+The fight is a hunt against a healthy creature, with the health, stamina, mana, attributes, combat levels, equipment, talents and active template of that moment, or Light Attack without a template. As in the original service, guild bonuses do not apply and world events do not change the creature. The player brings no potions, so a potion step plays its other action or Defend, and a step with two potions wastes its round. A fight still going after 100 rounds is a draw. Training costs no turns, gives no experience or loot, adds no kills, wear, quest progress or achievement credit, and leaves health, stamina and mana unchanged.
+
+### Local training and saves
+
+- The native hunt needs a living fighter. At zero health, rest first. The original starts that fight and it ends after one round unless the first action heals. The native bestiary also counts encounters in lost ambushes, so those variants can be chosen too.
+- Keep the three practice opponents for existing players. Both kinds of training share the same minute so that switching cannot bypass the wait. Round the time left up to whole seconds. As with other conflicts with the current save, an early request returns HTTP 409 here. The original returns 429.
+- The local form uses numeric choices and a revision to prevent repeats. The server returns all rounds together so the player can read at their own pace. Show the actual starting pools and the number of rounds. The original playback starts with full pools and counts log lines. The training page reloads when the cooldown ends.
+- Write `PR55` only after training against a bestiary creature. Keep the time, creature, variant, fighter, starting seed, talents and template so the report can be replayed after a restart or a change of equipment. Advance the random stream so the next hunt does not repeat those draws. Show the newer of the two training reports.
+- Older saves open unchanged. A first fight initializes missing weapon skills so the saved fighter can be checked. Where achievements are enabled, the usual action timestamp advances with the revision. A refused fight leaves the whole save unchanged.
+
+### Training evidence
+
+Run the pinned service with the same inputs and draws for every creature in every variant and compare every round, the refusals in all combinations and everything the service writes. Prove the order of the training checks and the waiting time. Play training over HTTP between real hunts, with restarts, stale and repeated forms, interrupted writes and damaged saves. Check the exact changes above for solo and group play, including a seasonal character.

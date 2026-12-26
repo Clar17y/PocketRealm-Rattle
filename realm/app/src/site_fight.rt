@@ -1,5 +1,6 @@
 //! Rooms fought with the active template, at once or round by round. Work only
 //! on a revision-checked private Game. See realm/siteplay/CONTRACT.md.
+use crate::fighter::{self, Fighter};
 use crate::site_log::{self, End, Entry, Log, Open, Report, STEPS, fallen, occupants, place, recipe_bit, whole};
 use crate::state::{Action, Game, Outcome};
 use crate::{attire, cargo, direct, discipline, gear, goods, guild_log, hunt, rack, ruins, world};
@@ -28,7 +29,7 @@ pub fn refuses(g: &Game, action: &Action, now: u64) -> bool {
     // lock among its own checks. Both kinds of salvage join this list with their area.
     match action {
         Action::Travel(_) | Action::Explore(..) | Action::Scout(..) | Action::Fight(_) | Action::Gather(..)
-        | Action::WorldGather(..) | Action::Train(..) | Action::Craft(..) | Action::Forge(..)
+        | Action::WorldGather(..) | Action::Train(..) | Action::TrainOn(..) | Action::Craft(..) | Action::Forge(..)
         | Action::Salvage(_) | Action::SalvageBatch(_) => true,
         Action::Room(id) => other(true, *id),
         Action::WorldRoom(id) => other(false, *id),
@@ -47,17 +48,13 @@ fn enter(g: &mut Game, forest: bool, id: u32, now: u64, by_hand: bool) -> Outcom
     siteplay::admit(recovering, heavy, v.hp, p.zone == here, plan.count)?;
     let foes = occupants(&plan, p.slots);
     let (zone, family, total) = (p.zone, p.family, p.slots.last().ok_or("INVALID_STATE")?.room);
-    // Capture broken hands even for players who never claimed a weapon.
-    g.practice.get_or_insert_with(|| discipline::Practice::new(now));
-    if g.templates.get(g.templates.active).is_some_and(|t| t.updated > now) { return Err("CLOCK_RANGE"); }
-    let mut slots = g.templates.current().to_vec();
-    if slots.is_empty() { slots.push(rotations::plain(0)); }
+    let hero = Fighter::new(g, now)?;
+    let mut slots = fighter::plan(g, now)?;
     // The potions are counted once, and only for a template that drinks.
     let stock = if siteplay::carries(&slots) { direct::stock(g) } else { [0; 14] };
     if by_hand { slots.clear(); }
-    Ok(Entry { at:now, id, zone, family, room:plan.room, total, stats:g.stats, worn:rack::worn(g),
-        form:discipline::form(g), mask:gear::mask(g), level:g.hero.melee, hp:v.hp, stamina:v.stamina, mana:v.mana,
-        seed:g.field.seed, stock, foes, marks:g.events.here(zone)?, boon:g.guild.boon().only(false, &guild_log::FIGHT),
+    Ok(Entry { at:now, id, zone, family, room:plan.room, total, hero, seed:g.field.seed, stock, foes,
+        marks:g.events.here(zone)?, boon:g.guild.boon().only(false, &guild_log::FIGHT),
         by_hand, slots, rounds:Vec::new() })
 }
 
@@ -108,8 +105,8 @@ fn settle(g: &mut Game, room: Entry, f: &Fight, now: u64) -> Outcome<()> {
     let (forest, id, by_hand) = (room.forest(), room.id, room.by_hand);
     let price = room.price()?;
     let mut r = Report { end:End { at:now, short:false, fresh:0, complete:false, bonus:0, elites:0, minis:0,
-        known:ruins::learned(g), paid:[0; 3], gold:g.field.gold, evasion:room.stats.evasion,
-        limit:outfit::rewarded_maximum(&room.stats, room.mask, &room.worn) }, room };
+        known:ruins::learned(g), paid:[0; 3], gold:g.field.gold, evasion:room.hero.stats.evasion,
+        limit:outfit::rewarded_maximum(&room.hero.stats, room.hero.mask, &room.hero.worn) }, room };
     // A fight by hand first meets the price here, and is lost without it.
     let v = camp::view(&g.hero, now)?;
     if by_hand && v.turns < price as u64 {
@@ -380,7 +377,7 @@ mod tests {
     fn a_fight_in_progress_locks_what_the_original_locks() {
         let g = act(&edge(5), Action::SiteStart(true, 3), NOW);
         for action in [Action::Travel(0), Action::Explore(100, 1), Action::Fight(0), Action::Gather(0, 30),
-            Action::Train(0, 1, 1), Action::Craft(1, 1), Action::Forge(false, 1, 2), Action::Salvage(1), Action::SalvageBatch(vec![1]), Action::Room(4), Action::SiteStart(false, 3)] {
+            Action::Train(0, 1, 1), Action::TrainOn(0, 0), Action::Craft(1, 1), Action::Forge(false, 1, 2), Action::Salvage(1), Action::SalvageBatch(vec![1]), Action::Room(4), Action::SiteStart(false, 3)] {
             assert_eq!(g.change(g.version, action, NOW).err(), Some("ENCOUNTER_SITE_LOCKED"));
         }
         assert_ne!(g.change(g.version, Action::Rest(1, 1), NOW).err(), Some("ENCOUNTER_SITE_LOCKED"));
@@ -457,7 +454,7 @@ mod tests {
         g.version += 997;
         let (before, g, _) = finish(g, at);
         let f = last(&g).room.fight().unwrap();
-        assert_eq!((f.rounds, f.outcome, last(&g).room.worn), (1_000, 2, brought));
+        assert_eq!((f.rounds, f.outcome, last(&g).room.hero.worn), (1_000, 2, brought));
         assert!(f.foes.len() == 1 && f.mob_hits > 500 && f.consumed[3] > 1 && cargo::carried(&g, potion) == 0);
         assert_eq!(before.rack.items[0].current - g.rack.items[0].current, 3 * f.mob_hits);
     }

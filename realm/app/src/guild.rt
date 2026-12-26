@@ -558,7 +558,7 @@ pub mod tests {
         // The guild makes the player stronger in this room. Strength and an
         // Alpha Pelt Chest are supplied, because small numbers would only be rounded.
         let mut room = camp.game(2).sites.unwrap().open.unwrap().room;
-        (room.stats.strength, room.worn[3]) = (40, 34);
+        (room.hero.stats.strength, room.hero.worn[3]) = (40, 34);
         let force = |room: &crate::site_log::Entry| {
             let fight = room.fight().unwrap();
             let p = &fight.hero.stats;

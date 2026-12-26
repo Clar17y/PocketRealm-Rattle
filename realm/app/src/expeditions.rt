@@ -640,7 +640,7 @@ impl Ledger {
 /// equipment, templates, potions, rest, trade and mail alone, and refuses rooms
 /// only on its page. The Arena asks for itself.
 pub fn locked(path: &str) -> bool {
-    matches!(path, "/play/explore" | "/play/fight" | "/play/room" | "/play/world-room" | "/play/site-start" | "/play/train"
+    matches!(path, "/play/explore" | "/play/fight" | "/play/room" | "/play/world-room" | "/play/site-start" | "/play/train" | "/play/train-creature"
         | "/play/travel" | "/play/gather" | "/play/gather-world" | "/play/craft" | "/play/forge-upgrade" | "/play/forge-reroll"
         | "/play/salvage" | "/play/salvage-batch")
 }
@@ -1151,7 +1151,7 @@ pub mod tests {
     #[test]
     fn an_expedition_locks_real_forms_only() {
         let known = |path: &str| !matches!(crate::api::form(path, ""), Err("NOT_FOUND"));
-        for verb in ["explore", "fight", "room", "world-room", "site-start", "train", "travel", "gather", "gather-world", "craft",
+        for verb in ["explore", "fight", "room", "world-room", "site-start", "train", "train-creature", "travel", "gather", "gather-world", "craft",
             "forge-upgrade", "forge-reroll"] {
             let path = format!("/play/{}", verb);
             assert!(locked(&path) && known(&path), "{verb}");

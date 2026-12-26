@@ -1,0 +1,207 @@
+//! Opponents from the bestiary on the training grounds, and the report of the
+//! last fight against one of them. The report plays the saved fight again and
+//! never reads today's equipment.
+use crate::badge_events;
+use crate::page::{attack, bonuses, escape_html, hunt_round, totals, variant};
+use crate::state::{Game, Outcome};
+use crate::training::Training;
+use camp::View;
+use std::fmt::Write;
+
+fn plural(n: usize) -> &'static str { if n == 1 { "" } else { "s" } }
+
+/// Everything beaten at least once, by zone and name, with the variants met.
+fn known(g: &Game) -> Vec<(roster::Mob, u32)> {
+    let mut found = Vec::new();
+    for id in 0..roster::MOB_COUNT {
+        let (seen, record) = badge_events::sightings(g, id as usize);
+        if record.kills == 0 { continue; }
+        if let Some(m) = roster::mob(id) { found.push((m, seen)); }
+    }
+    found.sort_by_key(|(m, _)| (m.zone, m.name));
+    found
+}
+
+fn opponent(out: &mut String, g: &Game, m: &roster::Mob, seen: u32) {
+    let name = escape_html(m.name);
+    let met: Vec<u32> = (1..11).filter(|p| seen >> p & 1 != 0).collect();
+    let _ = write!(out, r#"<article class="panel"><img alt="" src="/{}.webp"><div><h3>{}</h3><p>Level {}"#, m.icon, name, m.level);
+    if !met.is_empty() { let _ = write!(out, " · {} variant{} met", met.len(), plural(met.len())); }
+    let _ = write!(out, r#"</p></div><form method="post" action="/play/train-creature"{}>
+<input type="hidden" name="rev" value="{}"><input type="hidden" name="mob" value="{}">"#,
+        if met.is_empty() { "" } else { r#" class="variants""# }, g.version, m.id);
+    if met.is_empty() {
+        out.push_str(r#"<input type="hidden" name="prefix" value="0">"#);
+    } else {
+        let last = g.training.as_ref().filter(|t| t.mob == m.id).map_or(0, |t| t.prefix);
+        let _ = write!(out, r#"<select name="prefix" aria-label="Variant of {}"><option value="0">{} (base)</option>"#, name, name);
+        for p in met {
+            let _ = write!(out, r#"<option value="{}"{}>{} {}</option>"#, p, if p == last { " selected" } else { "" },
+                variant(p), name);
+        }
+        out.push_str("</select>");
+    }
+    let _ = write!(out, r#"<button aria-label="Train against {}">Train</button></form></article>"#, name);
+}
+
+/// True when there is somebody to train against.
+pub fn opponents(out: &mut String, g: &Game, v: &View) -> bool {
+    out.push_str("<h2>Select Opponent</h2>");
+    let known = known(g);
+    if known.is_empty() {
+        out.push_str(r#"<p>No mobs discovered yet. <a href="/map">Explore the world to encounter enemies!</a></p>"#);
+        return false;
+    }
+    if v.hp == 0 {
+        out.push_str(r#"<p class="notice">You have no health left. <a href="/rest">Rest at camp</a> before you train.</p>"#);
+        return false;
+    }
+    let _ = write!(out, r#"<p>Fight any creature you have beaten, with your own equipment, talents and <a href="/templates">active template</a>. You start with {} / {} HP, {} / {} stamina and {} / {} mana, and without potions. It costs nothing and earns nothing.</p>"#,
+        v.hp, v.max_hp, v.stamina, v.max_stamina, v.mana, v.max_mana);
+    // The zone of the last opponent is open, at first the nearest one.
+    let last = g.training.as_ref().and_then(|t| roster::mob(t.mob)).unwrap_or(known[0].0).zone;
+    let mut rest = &known[..];
+    while let Some((first, _)) = rest.first() {
+        let zone = first.zone;
+        let size = rest.iter().take_while(|(m, _)| m.zone == zone).count();
+        let (here, more) = rest.split_at(size);
+        let open = if zone == last { " open" } else { "" };
+        let _ = write!(out, r#"<details class="hunt-loadout"{}><summary>{} · {} creature{}</summary><div class="bestiary">"#,
+            open, atlas::name(zone), size, plural(size));
+        for (m, seen) in here { opponent(out, g, m, *seen); }
+        out.push_str("</div></details>");
+        rest = more;
+    }
+    true
+}
+
+pub fn report(out: &mut String, t: &Training) -> Outcome<()> {
+    let b = t.fight()?;
+    let (f, h) = (&b.fight, &t.hero);
+    let m = roster::mob(t.mob).ok_or("INVALID_MOB")?;
+    let name = escape_html(m.name);
+    let a = attack(h.level, h.form, h.mask, &h.worn, false);
+    let (dealt, taken) = totals(f, &b.steps);
+    let _ = write!(out, r#"<div class="opponent"><img alt="" src="/{}.webp"><div><h1>{}</h1>
+<h2>{}</h2><p>{} · Level {}</p></div></div>
+<p>{} round{} · {} acted first<br>{} damage dealt · {} damage taken</p>
+<div class="notice"><strong>Training Complete — No rewards earned</strong><br>You earned nothing and lost nothing.</div>
+<div class="continue"><a class="primary" href="/training">Back to Training</a><a href="/templates">Combat templates</a><a href="/equipment">Equipment</a></div>"#,
+        m.icon, match f.outcome { 1 => "Victory", 2 => "Defeat", _ => "Draw" }, name, variant(t.prefix), m.level,
+        f.rounds, plural(f.rounds as usize), if f.first == 1 { "You" } else { name.as_str() }, dealt, taken);
+    let _ = write!(out, r#"<h2>Combat summary</h2><p>Start → end of combat · {} level {} · {}<br>
+Your HP {} → {} · Enemy HP {} → {}<br>Stamina {} → {} · Mana {} → {}</p>
+<details class="hunt-loadout"><summary>At the start of the fight</summary>"#, a.skill, a.level, a.weapon,
+        h.hp, f.hp, f.maximum, f.enemy, h.stamina, f.stamina, h.mana, f.mana);
+    bonuses(out, h.level, h.form, h.mask, &h.worn)?;
+    let _ = write!(out, r#"<p>Potions stay in your bag during training.</p></details>
+<small>Combat template · {} step{}</small><h2>Training Replay</h2><div class="log">"#, t.slots.len(), plural(t.slots.len()));
+    for (i, (row, step)) in f.log.iter().zip(&b.steps).enumerate() { hunt_round(out, i + 1, row, step, &name, a.skill); }
+    out.push_str("</div>");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::boss_log::tests::act;
+    use crate::page::render;
+    use crate::state::Action;
+    use crate::training::tests::{home, known as met};
+
+    fn page(g: &Game, path: &str, at: u64) -> String { render(g, path, at, None).unwrap() }
+
+    #[test]
+    fn the_grounds_list_what_was_beaten_with_its_variants() {
+        let (g, at) = home();
+        let html = page(&g, "/training", at);
+        let beaten = known(&g);
+        assert!(beaten.len() > 3);
+        assert_eq!(html.matches(r#"action="/play/train-creature""#).count(), beaten.len());
+        assert!(beaten.windows(2).all(|w| (w[0].0.zone, w[0].0.name) < (w[1].0.zone, w[1].0.name)));
+        for (m, seen) in &beaten {
+            let card = html.split("</article>").find(|part| part.contains(&format!(r#"name="mob" value="{}""#, m.id))).unwrap();
+            let card = card.rsplit("<article").next().unwrap();
+            let met: Vec<u32> = met(&g).iter().filter(|f| f.0 == m.id).map(|f| f.1).collect();
+            assert_eq!(met.len() as u32, seen.count_ones() + (seen & 1 == 0) as u32);
+            for p in 1..11 { assert_eq!(card.contains(&format!(r#"<option value="{}">"#, p)), met.contains(&p)); }
+            assert!(card.contains(&escape_html(m.name)) && card.contains(&format!("Level {}", m.level)));
+            assert_eq!(card.contains("<select"), met.len() > 1);
+        }
+        // A complete bestiary. One of the nine zones is open, and the practice fighter stays closed below them.
+        let mut all = g.clone();
+        for e in all.hunt.as_mut().unwrap().entries.iter_mut().chain(&mut all.world.as_mut().unwrap().entries) {
+            (e.seen, e.kills) = (0x7ff, [1; 11]);
+        }
+        let html = page(&all, "/training", at);
+        let html = html.split("<summary>Practice with").next().unwrap();
+        let count = |part: &str| html.matches(part).count() as u32;
+        assert_eq!([count(r#"<option value="10">"#), count(r#"<details class="hunt-loadout" open>"#), count(r#"<details class="hunt-loadout">"#)],
+            [roster::MOB_COUNT, 1, 9]);
+        // A creature that was only met stays off the list, but a form can still name it.
+        let mut lost = g.clone();
+        let mob = beaten[0].0.id;
+        lost.hunt.as_mut().unwrap().entries[mob as usize].kills = [0; 11];
+        assert_eq!(known(&lost).len(), beaten.len() - 1);
+        assert!(lost.change(lost.version, Action::TrainOn(mob, 0), at).is_ok());
+    }
+
+    #[test]
+    fn training_remembers_creatures_returned_from_a_season() {
+        use crate::guide_store::tests::pupil;
+        use crate::season_log::Step;
+        let (season, at) = home();
+        let g = pupil(Game::create(at, "Rowan").unwrap(), at);
+        let g = act(&g, Action::Tutorial(6), at);
+        let g = act(&g, Action::Travel(0), at);
+        assert!(known(&g).is_empty());
+        let merged = act(&g, Action::Season(Step::Merge(1, Box::new(season), [0; 7])), at);
+        let (mob, seen) = known(&merged).into_iter().max_by_key(|(m, _)| m.id).unwrap();
+        let prefix = seen.trailing_zeros();
+        assert!(page(&merged, "/training", at).contains(&escape_html(mob.name)));
+        let trained = act(&merged, Action::TrainOn(mob.id, prefix), at);
+        let raw = String::from_utf8(trained.encode()).unwrap();
+        assert!(raw.starts_with("PR55 ") && raw.contains(" PR50 6 0 PR38 "));
+        assert!(page(&trained, "/log", at).contains(&escape_html(mob.name)));
+    }
+
+    #[test]
+    fn the_report_belongs_to_the_newer_training_fight() {
+        let (g, at) = home();
+        let (mob, prefix) = *met(&g).iter().find(|f| f.1 != 0 && known(&g).iter().any(|k| k.0.id == f.0)).unwrap();
+        let own = act(&g, Action::TrainOn(mob, prefix), at);
+        let fight = own.training.as_ref().unwrap().fight().unwrap().fight;
+        let log = page(&own, "/log", at);
+        assert!(log.contains(&escape_html(roster::mob(mob).unwrap().name)) && log.contains(variant(prefix)));
+        assert!(log.contains("You earned nothing and lost nothing."));
+        assert_eq!(log.matches(r#"<details class="hunt-round"#).count(), fight.rounds as usize);
+        // The list waits, comes back with the last variant chosen and keeps the zone open.
+        let waiting = page(&own, "/training", at + 59_999);
+        assert!(!waiting.contains("/play/train") && waiting.contains(r#"http-equiv="refresh" content="1""#));
+        let later = page(&own, "/training", at + 60_000);
+        assert!(later.contains(&format!(r#"<option value="{}" selected>"#, prefix)) && later.contains(r#"<details class="hunt-loadout" open>"#));
+        let other = act(&own, Action::Train(1, 1, 1), at + 60_000);
+        assert!(!page(&other, "/log", at + 60_000).contains("You earned nothing"));
+        let back = act(&other, Action::TrainOn(mob, prefix), at + 120_000);
+        assert!(page(&back, "/log", at + 120_000).contains("You earned nothing"));
+        // Selling everything later leaves the report as it was.
+        let mut bare = own.clone();
+        (bare.hero.hp, bare.talents, bare.field.gold) = (1, talents::EMPTY, 0);
+        let part = |html: String| html.split(r#"<section class="panel content">"#).nth(1).unwrap().split("</section>").next().unwrap().to_string();
+        assert_eq!(part(page(&bare, "/log", at)), part(log));
+    }
+
+    #[test]
+    fn nobody_to_train_against_leaves_the_practice_fighter() {
+        let at = 1_700_000_000_000;
+        let g = act(&Game::create(at, "Rowan").unwrap(), Action::Travel(0), at);
+        let html = page(&g, "/training", at);
+        assert!(html.contains("No mobs discovered yet.") && html.contains(r#"action="/play/train""#));
+        assert!(!html.contains("/play/train-creature"));
+        let (mut g, at) = home();
+        (g.hero.hp, g.hero.hp_at, g.hero.cleared_at_zero) = (0, at, true);
+        let html = page(&g, "/training", at);
+        assert!(html.contains("You have no health left.") && !html.contains("/play/train-creature"));
+        assert!(html.contains(r#"action="/play/train""#));
+    }
+}

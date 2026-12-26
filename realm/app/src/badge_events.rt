@@ -53,6 +53,15 @@ impl Counters {
 
 fn bit(key: usize) -> u64 { 1u64 << key }
 
+/// Hunt and training also remember encounters in lost ambushes.
+/// A tome can add variant counts without adding a plain victory.
+pub fn sightings(g: &Game, id: usize) -> (u32, Known) {
+    let mob = id as u32;
+    let known = known::of(g, mob);
+    let seen = row(g, mob).map_or(0, |r| r.seen) | known.met | u32::from(known.each[0] != 0);
+    (seen, known)
+}
+
 fn latest(g: &Game, id: usize) -> Option<&hunt::Log> {
     if id < FOREST_MOBS {
         let log = &g.hunt.as_ref()?.last;

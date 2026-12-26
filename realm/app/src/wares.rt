@@ -568,6 +568,25 @@ mod tests {
     }
 
     #[test]
+    fn a_tome_opens_training_and_a_reset_keeps_the_fight() {
+        let town = paid(&funded(), HEARTHSTONE, None);
+        let ready = paid(&town, TOME, Some(106));
+        let player = act(&ready, Action::Allocate(0, 5), NOW);
+        let fought = act(&player, Action::TrainOn(106, 10), NOW);
+        assert!(fought.encode().starts_with(b"PR55 "));
+        let report = fought.training.as_ref().unwrap().fight().unwrap();
+        for at in [NOW, NOW + 1] {
+            let reset = act(&fought, Action::BuyScroll(ATTRIBUTES, None), at);
+            let loaded = Game::decode(&reset.encode(), at).unwrap();
+            let kept = loaded.training.as_ref().unwrap();
+            assert_eq!((loaded.stats.vitality, kept.hero.stats.vitality), (0, 5));
+            assert_eq!(kept.fight().unwrap(), report);
+            assert_eq!(known::of(&loaded, 106), known::of(&ready, 106));
+            assert_eq!(loaded.change(loaded.version, Action::TrainOn(106, 10), at).err(), Some("TRAINING_COOLDOWN"));
+        }
+    }
+
+    #[test]
     fn reset_and_tome_keep_their_own_history_even_at_equal_timestamps() {
         let before = act(&funded(), Action::Allocate(0, 5), NOW);
         let reset = paid(&before, ATTRIBUTES, None);

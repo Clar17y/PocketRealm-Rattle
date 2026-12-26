@@ -37,7 +37,7 @@ There are playable features in **26 of the 27 areas** in the [original screen sw
 | `templates` | Save, edit, switch and preview conditional actions, and see how long a rotation lasts. Use the active template on hunts, exploration, travel, site rooms and in the Arena. | [Template editor](rotations/results/REPORT.md) · [Ambush behavior](ambushes/results/REPORT.md) |
 | `talentTree` | Buy from 68 talents across four trees and reset the allocation for 50,000 turns. | [Talents](talents/results/REPORT.md) |
 | `settings` | Sign in to a private game with a name and password, end other sessions, recover access through the host and choose when the game asks for confirmation. Six of the twenty original settings have an effect. | [Accounts and settings](accounts/results/REPORT.md) |
-| `training` | Practise against three enemies, pick alternating actions and replay the last simulation. | [Training](results/REPORT.md) |
+| `training` | Fight any creature you have beaten, in every variant you have met, with your own equipment, talents and template and without costs. Or practise with a borrowed fighter against three enemies. | [Known creatures](rematches/results/REPORT.md) · [Practice](results/REPORT.md) |
 
 ## What still needs a player-facing implementation
 
