@@ -59,9 +59,19 @@ packet. The board closes when no request is on its way any more, from its first 
 everybody who has asked gets an answer. The process ends when the workers are done and the answers are
 written, after 20 seconds at the latest.
 
+## In the comparison
+
+The original starts anew for each suite, with an empty Redis. The candidate gets all suites of one run in one
+process. So the comparison empties the private tables together with those of the game (reset in
+online/reference/storage.mjs), and the minute between two looks for new events doesn't count there.
+What else lives in memory outlasts a suite, such as the pause between two chat messages of a player.
+Only a new process for each suite would be exactly like the original.
+
 ## Health and startup
 
 Startup checks the private schema and the generated game table descriptions before listening.
+The private schema has the receipts, the attempts to sign in, and the cooldowns of the activity feed and of practice fights.
+The bag service adds its table for pending loot when it first needs it.
 Only the reference fixture can initialize the private schema. Liveness is independent of the database.
 Readiness requires a connected worker and a recent database response. Draining takes precedence.
 The full health view stays informational.

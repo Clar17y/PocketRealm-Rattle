@@ -43,9 +43,13 @@ fn schema(source: &Source, fixture: bool) -> Result<(), &'static str> {
         base.ask("CREATE INDEX IF NOT EXISTS receipts_made ON rattle.receipts (made)", &[]).map_err(|_| receipts)?;
         base.ask("CREATE TABLE IF NOT EXISTS rattle.attempts (subject text PRIMARY KEY, until_ms bigint NOT NULL, \
             tries integer NOT NULL)", &[]).map_err(|_| "Cannot prepare login counters.")?;
+        base.ask("CREATE TABLE IF NOT EXISTS rattle.cooldowns (subject text PRIMARY KEY, until_ms bigint NOT NULL)", &[])
+            .map_err(|_| "Cannot prepare the cooldowns.")?;
     }
     base.ask("SELECT subject, until_ms, tries FROM rattle.attempts LIMIT 0", &[])
         .map_err(|_| "Check rattle.attempts. Apply trial/receipts.sql.")?;
+    base.ask("SELECT subject, until_ms FROM rattle.cooldowns LIMIT 0", &[])
+        .map_err(|_| "Check rattle.cooldowns. Apply trial/receipts.sql.")?;
     base.ask("EXPLAIN INSERT INTO rattle.receipts(action) VALUES (gen_random_uuid()) \
         ON CONFLICT(action) DO NOTHING RETURNING action, made", &[]).map_err(|_| receipts)?;
     let differences = rows::check(&mut base).map_err(|_| "Cannot check the game tables.")?;
@@ -104,6 +108,8 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
         stopping: only.is_some() && env::var("REFERENCE_DRAINING").as_deref() == Ok("1"),
         visits: Default::default(), visitor: None,
     };
+    // The comparison gives one process many suites, each with fresh tables, while its clock stands still.
+    // The original starts anew for each suite, so there the minute between two looks for events can't count.
     let runs = Arc::new(Mutex::new(0));
     let _timer = if only.is_none() {
         let mut slots = schedule::Schedule::default();
@@ -177,7 +183,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
                 Dispatch::Do(act, catch_up) => {
                     let (publish, jobs, runs, now) = (publish.clone(), board.clone(), runs.clone(), clock());
                     if board.put_since(since, act, move |result| {
-                        let seed = catch_up.filter(|_| result.as_ref().is_ok_and(|d| d.status == 200) && due(&runs, now));
+                        let seed = catch_up.filter(|_| result.as_ref().is_ok_and(|d| d.status == 200) && (fixture || due(&runs, now)));
                         let trace = Trace::background(&own.id, "events");
                         tell(&bell, ticket, result, own, &publish);
                         if let Some(seed) = seed {
