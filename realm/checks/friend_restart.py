@@ -24,7 +24,7 @@ from urllib.parse import urlencode
 import arrival_restart as named
 from artisan_restart import birth
 from build_restart import player
-from compare import canonical
+from compare import BROWSER, canonical
 from hunt_restart import patch
 from lifecycle import FORM, NOW, fixture
 
@@ -285,7 +285,7 @@ def frame(port, path, form=None, *, cookie=None, extra=(), origin="same", abando
     method = "GET" if form is None else "POST"
     headers = [f"{method} {path} HTTP/1.1", f"Host: {host}", "Connection: close", *extra]
     if cookie:
-        headers.append("Cookie: " + cookie)
+        headers.append("Cookie: " + "; ".join((cookie, *BROWSER.values())))
     body = ""
     if form is not None:
         body = urlencode(form)

@@ -25,7 +25,7 @@ import patrol_restart as patrol
 from arrival_restart import BUCKLER, CREATE, FIRST, ROOT as ROOT_SAVE, SECOND, Page, scoped, sibling, unread, untouched
 from artisan_restart import PIN, birth
 from build_restart import player
-from compare import ROOT, canonical, check, instance, request
+from compare import BROWSER, ROOT, canonical, check, instance, request
 from gear_restart import EQUIP, FIGHT, REMOVE
 from hunt_compare import compare_bytes
 from hunt_restart import patch
@@ -42,6 +42,7 @@ from world_restart import EXPLORE, TRAVEL
 
 GUIDE, HINT = "/play/tutorial", "/play/hint"
 ROOM, GATHER, CRAFT, ABANDON = "/play/room", "/play/gather", "/play/craft", "/play/abandon"
+START, ROUND = "/play/site-start", "/play/site-round"
 TRACK, TITLE = "/play/achievement-start", "/play/achievement-title"
 SWORD = starter(0, serial=2)
 GRADUATE = 50
@@ -383,15 +384,18 @@ class Pair:
         sibling(save, FIRST).write_bytes(raw)
         sibling(save, SECOND).write_bytes(twin(raw))
 
-    def do(self, path, step, report, **fields):
+    def play(self, path, **fields):
         form = self.pupil.form(**fields)
         page = self.pupil.do(path, **fields)
         self.other.do(path, **fields)
         compare_bytes(twin(self.pupil.raw), self.other.raw)
-        check(path, told(self.pupil.raw), (step, report))
         self.pupil.counts["twins"] += 1
         self.last = path, form
         return page
+
+    def do(self, path, step, report, **fields):
+        self.play(path, **fields)
+        check(path, told(self.pupil.raw), (step, report))
 
     def stale(self):
         path, form = self.last
@@ -430,6 +434,34 @@ def advised(who, *parts):
     for part in parts:
         check("advice", part in home.html, True)
     check("skip", who.offers(home), [SKIPPED])
+
+
+def by_hand(binary, assets, seven, counts):
+    """A site also counts when the player decides every round. The guide waits as long as the fight."""
+    held = "You are in the middle of a site fight."
+    with fixture(ROOT_SAVE) as save, preserved(save):
+        Pair.write(save, seven)
+        with resume(binary, assets, save, NOW) as port:
+            Pair(port, save, counts).do(START, 7, 1, map=0, site=3)
+        fighting = True
+        while fighting:
+            with resume(binary, assets, save, NOW) as port:
+                pair = Pair(port, save, counts)
+                advised(pair.pupil, held, f'href="{pair.pupil.path("/site-fight")}"')
+                pair.pupil.refuse("ENCOUNTER_SITE_LOCKED", EXPLORE, tier=1, turns=100)
+                page = pair.play(ROUND, target=0)
+                pair.stale()
+                fighting = "<h1>Round " in page.html
+                check("step after a round", told(pair.pupil.raw), (7 if fighting else 8, 1))
+                counts["rounds"] += 1
+        check("room log", "<h1>Site cleared</h1>" in page.html, True)
+        # The site can also be left in the middle of a fight.
+        Pair.write(save, seven)
+        with resume(binary, assets, save, NOW) as port:
+            pair = Pair(port, save, counts)
+            pair.do(START, 7, 1, map=0, site=3)
+            pair.do(ABANDON, 7, 1, site=3)
+            advised(pair.pupil, "No site is left here.")
 
 
 def setbacks(binary, assets, kept, counts):
@@ -675,7 +707,7 @@ def together(binary, assets, pupil, twelve, texts, counts):
     app = binary, assets
     starts = {party.A: renamed(birth(), party.A), party.B: renamed(pupil.ready, party.B),
               party.C: renamed(twelve, party.C)}
-    pages = ("/friends", "/leaderboard", "/mail", "/bosses")
+    pages = ("/friends", "/leaderboard", "/mail", "/bosses", "/arena")
     with fixture(party.world()) as save:
         files = {name: party.member(save, name) for name in starts}
         for name, raw in starts.items():
@@ -735,7 +767,7 @@ def together(binary, assets, pupil, twelve, texts, counts):
 
 
 # The newest entry has its own number above the hints, the news count starts at bit 24.
-NEWS, SEEN = 24, 14 << 24
+NEWS, SEEN = 24, 16 << 24
 MARKS = {"/storage": (1, "Town Stash"), "/talents": (3, "Skill Tree"), "/templates": (4, "Combat Templates"),
          "/achievements": (6, "Achievements"), "/hunt": (7, "Bestiary"), "/equipment": (8, "Equipment"),
          "/quests": (9, "Quests & Shop"), "/training": (10, "Training Grounds"), "/map": (11, "Zone Map"),
@@ -1079,6 +1111,8 @@ def run(binary, assets):
     pupils = [Pupil(g) for name, g in games.items() if name.startswith("pupil")]
     others = [Late(g, sword) for name, g in games.items() if not name.startswith("pupil")]
     counts, saves = Counter(), sha256()
+    # Unlike in the other drivers nothing has been explained to this browser.
+    BROWSER.clear()
 
     pupil = pupils[0]
     kept = first_day(binary, assets, pupil, texts, counts)
@@ -1090,6 +1124,7 @@ def run(binary, assets):
     for game in others:
         replay(binary, assets, game.before, game.steps, FIRST, counts)
     interrupted(binary, assets, pupil.ready, pupil.steps[-1], counts)
+    by_hand(binary, assets, kept[EXPLORING+1], counts)
     setbacks(binary, assets, kept, counts)
     skips(binary, assets, kept, counts)
     finish(binary, assets, kept[DONE], texts, counts)
