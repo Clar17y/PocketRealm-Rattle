@@ -1,6 +1,4 @@
-//! World bosses, guild expeditions and the Arena. What the game already does
-//! is asked from its kernels. The rest comes from the stand-ins of missing.rt.
-use crate::missing::{raidfight, raids};
+//! World bosses, guild expeditions and the Arena.
 use crate::paper::{F, decimal, fill, fp, percent, whole};
 use crate::wild::{portion, range};
 
@@ -143,8 +141,10 @@ fn phase(after: u32) -> u32 {
 pub fn expeditions_page() -> String {
     let mut tiers = String::new();
     for t in 1..4u32 {
-        let paid: u32 = raids::completion(&rooms(t).iter().map(|r| r.0).collect::<Vec<u32>>(), t);
-        tiers.push_str(&format!("\n| {} | {} turns | {} | {} | {}", t, whole(raids::cost(t) as u64), raids::least_level(t), rooms(t).len(), whole(2 * paid as u64)));
+        let layout: Vec<u32> = rooms(t).iter().map(|r| r.0).collect();
+        if layout.len() > 8 { return String::new(); }
+        let paid = raids::completion(&layout, t);
+        tiers.push_str(&format!("\n| {} | {} turns | {} | {} | {}", t, whole(raids::cost(t) as u64), raids::least_level(t), layout.len(), whole(2 * paid as u64)));
     }
     let mut kinds = String::new();
     for (k, name) in ROOMS.iter().enumerate() {
@@ -157,8 +157,8 @@ pub fn expeditions_page() -> String {
             raids::tokens(k, 1), raids::tokens(k, 2), raids::tokens(k, 3)));
     }
     let themes: Vec<&str> = (0..raids::themes(1)).map(raidfight::theme).collect();
-    let tries = (0..100u32).find(|&w| raids::wiped(0, w, 0).status == raids::FAILED).unwrap_or(0) + 1;
-    fill("An expedition leads the members of a guild through several rooms. They fight in timed rounds and nobody has to be online.{}
+    let tries = raids::wiped(0, 2, 0).wipes;
+    fill("An expedition leads the members of a guild through several rooms. They fight in timed rounds and nobody has to be online.
 = Launching
 An officer or the leader pays with the turns in the treasury of the guild.
 | Tier | Price | Level to sign up | Rooms | Tokens in all{}
@@ -190,14 +190,14 @@ The expedition starts again with new rooms, and everybody has to sign up and pay
 Every room pays its tokens to all members, even to those who have fallen. The last room pays the sum of all rooms once more. The guild gets {} XP for each room and {} at the end.
 There are no items and no XP for your character, and your equipment does not wear.
 ! The shop shows {} epic pieces for tokens but cannot hand over any of them. In the original game they do not exist either.",
-        &[raids::NOTICE.to_string(), tiers, whole(themes.len() as u64), themes.join(", "),
+        &[tiers, whole(themes.len() as u64), themes.join(", "),
           whole(raids::PAUSE / HOUR), whole(raids::LOCKOUT / DAY),
           minutes(raids::wiped(0, 0, 0).next), whole(raids::TURNS as u64),
           whole(least(|n| raids::window(n, 0, 0, 0).status == raids::RUNNING) as u64), kinds,
           percent(fp(raids::bonus(100)) / fp(100), 0), whole(raidfight::PATIENCE as u64),
           whole(raidfight::arrivals(0) as u64), whole(least(|n| raidfight::arrivals(n) == 0) as u64),
           whole(raidfight::SICK_ROUNDS.saturating_sub(1) as u64), whole(phase(1) as u64), whole(phase(2) as u64), whole(phase(2) as u64),
-          minutes(raids::cleared(0, 5, 0, 0).next), whole(raidfight::REST.0 as u64), whole(raidfight::REST.1 as u64),
+          minutes(raids::cleared(0, 5, 0, 0).next), whole(raids::REST[0] as u64), whole(raids::REST[1] as u64),
           whole(tries as u64), whole(raids::ROOM_EXPERIENCE as u64), whole(raids::VICTORY_EXPERIENCE as u64), whole(raids::PIECES as u64)])
 }
 
