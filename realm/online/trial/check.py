@@ -853,7 +853,7 @@ def example(name, saves, proxy=None):
 def empty(_program):
     assert example("empty", 1)[1:] == ["answer 200 empty", "live empty first", "live empty second"]
     assert example("snapshot", 0)[1:] == ["answer 200 snapshot"]
-    assert example("bad", 0)[1:] == ["error Broken"]
+    assert example("bad", 0)[1:] == ["error Broken row UPDATE rattle.example SET n = n + 1 WHERE id = 1"]
 
 
 def unique(_program):
@@ -909,7 +909,8 @@ def repeat(_program):
         draws = [line.split()[2:] for line in lines if line.startswith("run ")]
         assert len(draws) == attempts and len(set(row[0] for row in draws)) == attempts, lines
         assert all(row[1:] == ["1196435762", "2"] for row in draws), lines
-        assert lines[-1] == ("error Busy" if not saves else "live retry second"), lines
+        assert lines[-1] == ("error Busy replan UPDATE rattle.example SET n = n + 1 WHERE id = 1" if not saves
+                             else "live retry second"), lines
 
 
 def timer(_program):
@@ -1030,7 +1031,7 @@ def lockout(program):
 
 
 TESTS = (health, rules, strangers, alone, lost, killed, gone, outage, limits, circle, mixed, farewell, crash, order, names, rounds,
-         empty, unique, refusal, shared, roster, repeat, timer, grant, admission, startup, probes, input_edges, session, rotation, stale_password, lockout)
+         empty, traces, unique, refusal, shared, roster, repeat, timer, grant, admission, startup, probes, input_edges, session, rotation, stale_password, lockout)
 
 
 def main() -> None:
