@@ -314,6 +314,13 @@ fn world_map(out: &mut String, g: &Game, v: &View, blocked: bool) {
     out.push_str("</section></section>");
 }
 
+// Alone, the page for a new character offers this. A member's character comes
+// with the group, and nothing that happens before can be counted later.
+fn untracked(out: &mut String, g: &Game) {
+    if !g.events.shared() || g.badges.is_some() || g.version == u32::MAX { return; }
+    out.push_str(r#"<p>Your achievements are not counted yet. <a href="/achievements">Start tracking achievements</a></p>"#);
+}
+
 fn town(out: &mut String, game: &Game, v: &View, blocked: bool) {
     let (label, hint) = if game.hero.recovery > 0 {
         ("Recover", "Spend recovery turns to get back on your feet.")
@@ -323,6 +330,7 @@ fn town(out: &mut String, game: &Game, v: &View, blocked: bool) {
     out.push_str(r#"<section class="town">"#);
     scene(out, world::zone(game), "Safe zone", here(game), false);
     welcome(out, game, "/");
+    untracked(out, game);
     event_page::boss(out, game);
     paths(out, game, v, blocked, false);
     let _ = write!(out, r#"<div class="choices"><a class="wide" href="/workshop"><img alt="" src="/refining.webp">
@@ -343,6 +351,7 @@ fn wilderness(out: &mut String, g: &Game, v: &View, time: u64, space: &Capacity)
     out.push_str("<section>");
     scene(out, zone, &format!("Wilderness · Difficulty {}", atlas::difficulty(zone)), here(g), false);
     welcome(out, g, "/");
+    untracked(out, g);
     event_page::boss(out, g);
     let first = roster::mob(roster::mob_range(zone).0).ok_or("INVALID_ZONE")?;
     let _ = write!(out, r#"<div class="row tools"><b>{} explored · Tier {}</b><a href="/#gather">Gather ↓</a><a href="/map">Map ›</a></div>
@@ -4371,6 +4380,24 @@ mod tests {
         for (window, rate) in [(707, 100), (708, 99), (9_999, 0)] {
             g.field.skills[0].window = window;
             assert_eq!(super::xp_rate(&g.field.skills[0], false), rate);
+        }
+    }
+
+    #[test]
+    fn only_a_member_is_told_that_nothing_counts_yet() {
+        let line = "Your achievements are not counted yet.";
+        let alone = Game::create(NOW, "Ash").unwrap();
+        assert!(!render(&alone, "/", NOW, None).unwrap().contains(line));
+        let mut member = alone.clone();
+        member.events.join(None, 0);
+        let (mut town, _) = member.change(member.version, Action::Travel(0), NOW).unwrap();
+        town.events.join(None, 0);
+        for g in [&member, &town] {
+            assert_eq!(render(g, "/", NOW, None).unwrap().matches(line).count(), 1);
+            assert!(!render(g, "/hunt", NOW, None).unwrap().contains(line));
+            let (mut counted, _) = g.change(g.version, Action::Track, NOW).unwrap();
+            counted.events.join(None, 0);
+            assert!(!render(&counted, "/", NOW, None).unwrap().contains(line));
         }
     }
 
