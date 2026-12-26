@@ -19,7 +19,7 @@ The original's server does not check that a step was done. The browser reports e
 | 4 Template | a template was saved | the player continues with a saved template |
 | 5 Attribute points | an allocation leaves no point | the player continues with no point left |
 | 6 Explore | an exploration ended, won or lost | the guided exploration is saved, won or lost |
-| 7 Combat | an encounter site was cleared | a room fight clears the last enemy of a site |
+| 7 Combat | an encounter site was cleared | a room fight clears the last enemy of a site, automatically or by hand |
 | 8 Gather | any deposit was worked | any deposit is worked |
 | 9 Travel | a journey ended in a town | a journey ends in a town |
 | 10 Refine | anything was crafted | anything is crafted |
@@ -36,7 +36,7 @@ A step request is checked in the original's order. A request other than a skip o
 
 ## The guided exploration
 
-At step 6 the next accepted exploration is special, whatever its form asked for. Every ordinary refusal still comes first and in its usual order: recovering, a full backpack, no health, the wrong place, turns outside the allowed range and a locked tier. The turns of the form are checked and then replaced.
+At step 6 the next accepted exploration is special, whatever its form asked for. Every ordinary refusal still comes first and in its usual order: a site fight that is not over, recovering, a full backpack, no health, the wrong place, turns outside the allowed range and a locked tier. The turns of the form are checked and then replaced.
 
 * It costs 100 turns. A bank with fewer refuses it.
 * Nothing is drawn for the route. Exactly one ambush happens, at turn 50. There is no site, deposit, cache, regional event or random exit.
@@ -55,7 +55,7 @@ Completing the guide unlocks the achievement `tutorial_complete`, "The Graduate"
 
 ## Never stuck
 
-Every step can be skipped while the guide is active, also while recovering, without turns or with a full backpack. Only the last step shows no skip, because everybody can finish it. The original covers its skip with the closing dialog there. The server still accepts one, as in the original. The guide names what is missing and links to the page that solves it: recovering at camp, returning to Forest Edge, exploring for another site or deposit, gathering more logs.
+Every step can be skipped while the guide is active, also while recovering, without turns or with a full backpack. Only the last step shows no skip, because everybody can finish it. The original covers its skip with the closing dialog there. The server still accepts one, as in the original. The guide names what is missing and links to the page that solves it: finishing a [site fight](../siteplay/CONTRACT.md) that keeps the player from the step, recovering at camp, returning to Forest Edge, exploring for another site or deposit, gathering more logs.
 
 The original can get stuck where the browser's event cannot happen again. One example is a player who spent all attribute points before step 5. There the native game looks at the character and offers to continue.
 
@@ -113,7 +113,7 @@ Usage analytics, animated dialogs, automatic page changes and the page that the 
 * Compare every pair of current and requested step with the original route, including the achievement call, and every step with the original hook that advances it.
 * Run the original exploration service at step 6 and compare cost, events, enemy, draws, refund and progress with the native result for wins, flights and knockouts, in Forest Edge and in a region without a Field Mouse.
 * Prove the step rules, the guided cost and refund and the validity of the new record. Deliberate faults must be refused for the stated reason.
-* Play the whole guide over loopback HTTP as a solo character and as a party member, with a restart after each step, a skip, refusals, a stale form, a repeated form and an interrupted save.
+* Play the whole guide over loopback HTTP as a solo character and as a party member, with a restart after each step, a skip, refusals, a stale form, a repeated form and an interrupted save. Clear the site of step 7 automatically and round by round.
 * Compare thresholds, rates and the cost of a pass with the original's own functions, also at their limits. Check the counts, the news and the manifest over HTTP.
 * Open campaigns of earlier releases at every old step. Their bytes stay the same until the player confirms step 6, and exploring stays ordinary.
 * The recorded results of existing drivers do not change. The one exception is the comparison of the [first day](../arrival/CONTRACT.md). It stores hashes of whole pages, and those of a new character now show the guide. Record it again and check that only page hashes differ.
