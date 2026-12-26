@@ -255,6 +255,21 @@ mod tests {
     }
 
     #[test]
+    fn a_stack_is_never_selected_as_numbered_gear() {
+        let (mut g, at) = supplied();
+        let stock = goods::piece(relics::PIECE_COUNT, 5);
+        *cargo::balances(&mut g, stock).unwrap().1 = 2;
+        let key = smithy::pristine(stock, true);
+        for invalid in [key + STACKS, key + 1000, key + 1000 + STACKS] {
+            refused(&g, Action::Salvage(invalid), at, "NOT_FOUND");
+            refused(&g, Action::SalvageBatch(vec![invalid]), at, "NO_SALVAGEABLE_ITEMS");
+        }
+        let mixed = Action::SalvageBatch(vec![key, key + STACKS]);
+        let next = act(&g, mixed, at);
+        assert_eq!((next.past.pieces, goods::count(&next, stock, true)), (1, 1));
+    }
+
+    #[test]
     fn sprite_and_lich_dust_return_to_their_own_stacks() {
         let (mut g, at) = trader([0, 0]);
         let ring = goods::piece(12, 1);

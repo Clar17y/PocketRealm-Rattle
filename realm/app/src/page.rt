@@ -3736,9 +3736,9 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
 fn offered_on(path: &str) -> (&'static str, &'static str) {
     let action = path.strip_prefix("/play/").unwrap_or("");
     match action.split('-').next().unwrap_or("") {
-        "use-stored" | "drink-stored" => ("/storage", "Storage"),
+        _ if matches!(action, "use-stored" | "drink-stored") => ("/storage", "Storage"),
         "deposit" | "withdraw" | "discard" | "claim" => ("/storage", "Storage"),
-        "use" | "sell" => ("/inventory", "Inventory"),
+        "use" | "drink" | "sell" => ("/inventory", "Inventory"),
         "equip" | "unequip" | "repair" => ("/equipment", "Equipment"),
         "salvage" => ("/salvage", "Salvage"),
         "starter" => ("/weapons", "Starter weapons"),
@@ -3905,7 +3905,7 @@ pub fn reason(code: &str, path: &str) -> &'static str {
         "NOT_SALVAGEABLE" => r#"No recipe makes this item, so it cannot be salvaged. <a href="/salvage">See what can be</a>."#,
         "NO_SALVAGEABLE_ITEMS" => r#"None of these items can be salvaged. <a href="/salvage">Choose others</a>."#,
         "INVALID_ITEM_TYPE" => "Only health potions can be used from your pack. The Forge and salvage accept weapons and armor.",
-        "COMBAT_ONLY" => "Stamina potions can only be used in combat.",
+        "COMBAT_ONLY" => "This potion can only be used in combat.",
         "FULL_HP" => "Your health is already full.",
         "STOCK_LIMIT" => "Your pack cannot hold that many items. Sell some in town first.",
         "GOLD_LIMIT" => "This would exceed the gold limit.",
@@ -4003,6 +4003,9 @@ mod tests {
             ("/play/end-sessions", r#"href="/settings/account">Back to Account<"#),
             ("/play/abandon-world", r#"href="/sites">Back to Sites<"#), ("/play/use", r#"href="/inventory">Back to Inventory<"#),
             ("/play/use-stored", r#"href="/storage">Back to Storage<"#), ("/play/forge-reroll", r#"href="/forge">Back to Forge<"#),
+            ("/play/drink", r#"href="/inventory">Back to Inventory<"#), ("/play/drink-stored", r#"href="/storage">Back to Storage<"#),
+            ("/play/sell-batch", r#"href="/inventory">Back to Inventory<"#), ("/play/repair-all", r#"href="/equipment">Back to Equipment<"#),
+            ("/play/salvage", r#"href="/salvage">Back to Salvage<"#), ("/play/salvage-batch", r#"href="/salvage">Back to Salvage<"#),
             ("/play/friend-accept", r#"href="/friends">Back to Friends<"#), ("/play/mail-send", r#"href="/mail">Back to Mail<"#),
             ("/play/boss-join", r#"href="/bosses">Back to Bosses<"#),
             ("/play/expedition-round", r#"href="/expeditions">Back to Expeditions<"#),

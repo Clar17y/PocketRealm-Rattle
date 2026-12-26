@@ -172,12 +172,16 @@ fn representative(q: &Equipment, stock: &[u32;20], stored: &[u32], forge: &Ledge
 
 /// The piece itself, or the nth other one that is alike in everything.
 pub fn copy(g: &Game, id: u32, n: u32) -> Outcome<u32> {
+    // A cargo number minus the stack offset must still name numbered gear.
+    // Otherwise a second lookup could mistake it for a pristine stack.
+    identity(id).ok_or("NOT_FOUND")?;
+    if n == 0 { return Ok(id); }
+    let stock = &g.journey.as_ref().ok_or("NOT_FOUND")?.gear;
+    let default = empty();
+    let q = g.gear.as_ref().unwrap_or(&default);
+    if !granted(stock, id) || !grouped(q, &g.bag.gear, &g.forge, id) { return Err("NOT_FOUND"); }
     let mut found = vec![id];
     for _ in 0..n {
-        let stock = &g.journey.as_ref().ok_or("NOT_FOUND")?.gear;
-        let default = empty();
-        let q = g.gear.as_ref().unwrap_or(&default);
-        if !granted(stock, id) || !grouped(q, &g.bag.gear, &g.forge, id) { return Err("NOT_FOUND"); }
         found.push(representative(q, stock, &g.bag.gear, &g.forge, bucket(id), &found).ok_or("NOT_FOUND")?);
     }
     found.pop().ok_or("NOT_FOUND")
