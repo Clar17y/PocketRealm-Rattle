@@ -42,7 +42,7 @@ impl Row {
     pub fn mean(&self) -> u64 { operations::mean(self.spent, 10 * self.count().max(1)) }
 
     /// Milliseconds.
-    pub fn share(&self, percent: u32) -> u64 { operations::share(&self.counts, percent) }
+    pub fn share(&self, percent: u32) -> u64 { operations::share(&self.counts, percent.min(100)) }
 
     /// Refused and failed answers in 1/10,000.
     pub fn errors(&self) -> u64 { operations::mean((self.refused as u64 + self.failed as u64) * 10_000, self.count().max(1)) }
@@ -161,7 +161,7 @@ pub fn summary(rows: &[Row]) -> Vec<Row> {
 /// One row for each step of the period and each group.
 pub fn series(rows: &[Row], period: usize) -> Vec<Row> {
     let step = operations::period(period as u32).1;
-    joined(rows.iter().map(|r| Row { start:operations::floor(r.start, step), ..*r }).collect())
+    joined(rows.iter().map(|r| Row { start:operations::floor(r.start, step.max(1)), ..*r }).collect())
 }
 
 pub fn encode(rows: &[Row], out: &mut Vec<u8>) {
