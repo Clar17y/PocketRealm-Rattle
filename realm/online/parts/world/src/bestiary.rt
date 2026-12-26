@@ -1,0 +1,188 @@
+#![dialect(Rust)]
+
+//! Three views of a player's knowledge. Boss rounds and defeated encounters have different counters.
+use super::*;
+use std::collections::{HashMap, HashSet};
+use rows::mob_templates::MobTemplate;
+
+pub(super) enum Book { Monsters, Bosses, Expeditions }
+
+fn rotation(name: &str, limit: u32) -> Option<(u32, Vec<Json>)> {
+    let mut entries = Vec::new();
+    let mut add = |round: u32, action: &str, area: bool, telegraphed: bool| {
+        if round <= limit {
+            let mode = if area { "aoe" } else { "single_target" };
+            entries.push(object! { "round": round, "actionName": action, "targetMode": mode, "isTelegraphed": telegraphed });
+        }
+    };
+    if name == "Stone Colossus" {
+        for (index, action) in ["Attack", "Attack", "Weaken", "Attack", "Earthquake", "Attack", "Heal",
+            "Magic Attack", "Enrage", "Attack", "Arcane Storm", "Rest"].into_iter().enumerate() {
+            let round = (index as u32).saturating_add(1);
+            add(round, action, matches!(round, 3 | 5 | 11), matches!(round, 5 | 11));
+        }
+        return Some((12, entries));
+    }
+    let boss = match name { "Alpha Wolf" => 0, "Ancient Spirit" => 1, _ => return None };
+    for round in 1..=vex::ROUNDS {
+        let a = vex::action(boss, round)?;
+        add(round, a.name, a.area, a.telegraphed);
+    }
+    Some((vex::ROUNDS, entries))
+}
+
+fn bosses(tx: &mut Tx<'_>, player: &str) -> Work<Json> {
+    let mut wins = HashMap::<String, (HashSet<String>, i32)>::new();
+    for r in &tx.ask("SELECT b.mob_template_id,b.id,b.base_hp FROM boss_participants p
+        JOIN boss_encounters b ON b.id=p.encounter_id WHERE p.player_id=$1::text AND b.status='defeated'", &[&player])? {
+        wins.entry(string(r, 0)?).or_insert((HashSet::new(), integer(r, 2)?)).0.insert(string(r, 1)?);
+    }
+    let mut bosses = Vec::new();
+    for row in &tx.ask(&(rows::mob_templates::TABLE.select() + " WHERE is_boss"), &[])? {
+        let mob = MobTemplate::read(row)?;
+        let won = wins.get(&mob.id);
+        let count = won.map_or(0, |p| p.0.len() as u32);
+        let page = vex::page(count);
+        let stats = page.stats.then(|| object! { "accuracy": f64::from(mob.accuracy), "defence": f64::from(mob.defence) });
+        let hp = won.map_or(mob.boss_base_hp.unwrap_or(mob.hp), |p| p.1);
+        let actions = if page.rotation { rotation(&mob.name, u32::MAX).map(|p| Json::List(p.1)) } else { None };
+        bosses.push(object! { "bossTemplateId": mob.id, "name": mob.name, "defeatCount": count,
+            "hpPerParticipant": page.health.then_some(f64::from(hp)), "stats": stats, "rotation": actions });
+    }
+    Ok(object! { "bosses": bosses })
+}
+
+fn expeditions(tx: &mut Tx<'_>, player: &str) -> Work<Json> {
+    let mut kills = HashMap::new();
+    let mut attempted = HashSet::new();
+    for row in &tx.ask("SELECT mob_template_id,theme,kill_count FROM player_expedition_bestiary WHERE player_id=$1::text", &[&player])? {
+        kills.insert(string(row, 0)?, integer(row, 2)?);
+        attempted.insert(string(row, 1)?);
+    }
+    let mut themes = Vec::new();
+    for (index, id) in crate::themes::THEMES.into_iter().enumerate() {
+        let theme = index as u32;
+        let mut mobs = Vec::new();
+        for (member, role) in [(0, "trash"), (1, "trash"), (2, "elite"), (3, "elite"), (6, "caster"),
+            (5, "add"), (4, "mini_boss"), (7, "final_boss")] {
+            let enemy = raidfight::enemy(theme, member).ok_or(Fault::BadRow)?;
+            let (key, actions) = crate::themes::entry(theme, member).ok_or(Fault::BadRow)?;
+            let count = kills.get(key).copied().unwrap_or(0);
+            let stats = (count >= 3).then(|| object! { "hp": enemy.cap, "attack": enemy.accuracy, "defence": enemy.defence });
+            let reveal = (count >= 5).then(|| Json::List(actions.iter().enumerate().map(|(i, &(name, area))| {
+                let mode = if area { "aoe" } else { "single_target" };
+                object! { "round": (i as u32).saturating_add(1), "actionName": name, "targetMode": mode }
+            }).collect()));
+            mobs.push(object! { "mobTemplateId": key, "name": enemy.name, "role": role, "killCount": f64::from(count),
+                "stats": stats, "rotation": reveal });
+        }
+        themes.push(object! { "theme": id, "themeName": raidfight::theme(theme), "attempted": attempted.contains(id), "mobs": mobs });
+    }
+    Ok(object! { "themes": themes })
+}
+
+fn drops(tx: &mut Tx<'_>) -> Work<HashMap<String, Vec<Json>>> {
+    let mut result = HashMap::<String, Vec<Json>>::new();
+    for r in &tx.ask("SELECT d.mob_template_id,i.id,i.name,i.item_type,i.tier,d.drop_chance::double precision,d.min_quantity,d.max_quantity
+        FROM drop_tables d JOIN item_templates i ON i.id=d.item_template_id", &[])? {
+        let tier = integer(r, 4)?;
+        let rarity = match tier { 2 => "uncommon", 3 => "rare", 4 => "epic", 5.. => "legendary", _ => "common" };
+        let rate = rowbase::real(r, 5)?.ok_or(Fault::BadRow)?;
+        let item = object! { "id": string(r, 1)?, "name": string(r, 2)?, "itemType": string(r, 3)?, "tier": f64::from(tier) };
+        result.entry(string(r, 0)?).or_default().push(object! { "item": item, "rarity": rarity, "dropRate": (rate * 10000.0).round() / 100.0,
+            "minQuantity": f64::from(integer(r, 6)?), "maxQuantity": f64::from(integer(r, 7)?) });
+    }
+    Ok(result)
+}
+
+fn monsters(tx: &mut Tx<'_>, player: &str) -> Work<Json> {
+    let mut zones = HashMap::new();
+    let mut explored = HashMap::new();
+    for r in &tx.ask("SELECT zone_id,turns_explored FROM player_zone_explorations WHERE player_id=$1::text", &[&player])? {
+        explored.insert(string(r, 0)?, integer(r, 1)?);
+    }
+    for r in &tx.ask(&rows::zones::TABLE.select(), &[])? {
+        let zone = Zone::read(r)?;
+        let turns = explored.get(&zone.id).copied().unwrap_or_default();
+        let percent = onlineground::percent(turns, zone.turns_to_explore);
+        let thresholds = raw(zone.exploration_tiers.as_deref())?;
+        zones.insert(zone.id, (zone.name, zone.difficulty, percent, thresholds));
+    }
+    let mut kills = HashMap::new();
+    for r in &tx.ask("SELECT mob_template_id,kills FROM player_bestiary WHERE player_id=$1::text", &[&player])? {
+        kills.insert(string(r, 0)?, integer(r, 1)?);
+    }
+    let mut seen = HashMap::<String, Vec<String>>::new();
+    let mut totals = HashMap::<String, i64>::new();
+    for r in &tx.ask("SELECT mob_template_id,prefix,kills FROM player_bestiary_prefixes WHERE player_id=$1::text", &[&player])? {
+        let prefix = string(r, 1)?;
+        seen.entry(string(r, 0)?).or_default().push(prefix.clone());
+        let n = totals.entry(prefix).or_default();
+        *n = n.saturating_add(i64::from(integer(r, 2)?));
+    }
+    let mut rounds = HashMap::new();
+    for r in &tx.ask("SELECT mob_template_id,rounds_revealed FROM player_boss_rotations WHERE player_id=$1::text", &[&player])? {
+        rounds.insert(string(r, 0)?, integer(r, 1)?.max(0) as u32);
+    }
+    let mut loot = drops(tx)?;
+    let mut mobs = Vec::new();
+    let sql = rows::mob_templates::TABLE.select() + " ORDER BY zone_id,name LIMIT 200";
+    for r in &tx.ask(&sql, &[])? {
+        let m = MobTemplate::read(r)?;
+        let (zone, difficulty, percent, tiers) = zones.get(&m.zone_id).ok_or(Fault::BadRow)?;
+        let locked = matches!(tiers.get(&m.exploration_tier.to_string()), Some(Json::Number(n)) if percent < n);
+        let count = kills.get(&m.id).copied().unwrap_or(0);
+        let hidden = locked && count == 0;
+        let stats = (!hidden).then(|| object! { "hp": f64::from(m.hp), "accuracy": f64::from(m.accuracy), "defence": f64::from(m.defence) });
+        let appearance = m.flavor_appearance.filter(|_| count >= 1);
+        let description = (!hidden).then(|| appearance.clone().filter(|s| !s.is_empty())
+            .unwrap_or_else(|| format!("A creature found in {zone}.")));
+        let items = if hidden { Vec::new() } else { loot.remove(&m.id).unwrap_or_default() };
+        let prefixes = if hidden { Vec::new() } else { seen.remove(&m.id).unwrap_or_default() };
+        let name = if hidden { "???" } else { m.name.as_str() };
+        let mut data = object! { "id": m.id.as_str(), "name": name, "level": (f64::from(*difficulty) * 5.0).max(1.0),
+            "isDiscovered": count > 0, "killCount": f64::from(count), "explorationTier": f64::from(m.exploration_tier),
+            "tierLocked": locked, "stats": stats, "zones": vec![zone.clone()], "description": description,
+            "flavorAppearance": appearance, "flavorBehavior": m.flavor_behavior.filter(|_| count >= 10),
+            "flavorLore": m.flavor_lore.filter(|_| count >= 25), "drops": items, "prefixesEncountered": prefixes };
+        if m.is_boss && !hidden {
+            let revealed = rounds.get(&m.id).copied().unwrap_or_default();
+            if let Some((total, actions)) = rotation(&m.name, revealed) {
+                put(&mut data, "bossRotation", object! { "totalRounds": total, "revealedRounds": revealed, "actions": actions });
+            }
+        }
+        mobs.push(data);
+    }
+    let summary: Vec<_> = load::PREFIXES.into_iter().skip(1).map(|key| {
+        let total = totals.get(key).copied().unwrap_or_default();
+        object! { "prefix": key, "displayName": load::display("", Some(key)).trim_end(), "totalKills": total as f64, "discovered": total > 0 }
+    }).collect();
+    Ok(object! { "mobs": mobs, "prefixSummary": summary })
+}
+
+impl Book {
+    pub fn run(&self, tx: &mut Tx<'_>, player: &str) -> Work<Done> {
+        let body = match self {
+            Self::Monsters => monsters(tx, player)?,
+            Self::Bosses => bosses(tx, player)?,
+            Self::Expeditions => expeditions(tx, player)?,
+        };
+        let mut done = json(200, &body);
+        if matches!(self, Self::Monsters) { done.headers.push(("Cache-Control".into(), "private, max-age=300".into())); }
+        Ok(done)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rotation_limits_do_not_hide_the_full_length() {
+        let (n, moves) = rotation("Stone Colossus", 5).unwrap();
+        assert_eq!((n, moves.len()), (12, 5));
+        assert!(moves.last().unwrap().get("isTelegraphed") == Some(&Json::Flag(true)));
+        assert_eq!(rotation("Alpha Wolf", 10).unwrap().1.len(), 4);
+        assert!(rotation("Other", 7).is_none());
+    }
+}

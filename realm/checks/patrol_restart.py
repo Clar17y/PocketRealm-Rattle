@@ -330,6 +330,11 @@ def replay(binary, assets, game, counts):
                             page = journal(ok(request(port, path)))
                             t = step.trip
                             check("receipt charge", f'{t["spent"]} turns spent of {t["offered"]} offered' in page, True)
+                            rounds = sum(f["rounds"] for f in t["fights"])
+                            check("ambush rounds", page.count('<details class="hunt-round">'), rounds)
+                            check("ambush snapshots", page.count("<small>You ") >= rounds, True)
+                            if rounds:
+                                check("ambush checks", "% chance · sample " in page, True)
                             if t["lost"]:
                                 check("receipt refund", f'{t["offered"]-t["spent"]} turns refunded' in page, True)
                             logs[path] = page

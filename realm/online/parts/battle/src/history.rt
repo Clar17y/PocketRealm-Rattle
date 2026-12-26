@@ -91,7 +91,7 @@ fn fights(tx: &mut Tx<'_>, player: &str, id: &str) -> Work<Done> {
     Ok(json(200, &object! { "summaryLogId": id, "fights": values }))
 }
 
-fn field<'a>(value: &'a mut Json, name: &str) -> Option<&'a mut Json> {
+pub(super) fn field<'a>(value: &'a mut Json, name: &str) -> Option<&'a mut Json> {
     let Json::Object(fields) = value else { return None; };
     fields.iter_mut().find(|(k, _)| k == name).map(|(_, v)| v)
 }

@@ -124,7 +124,6 @@ pub fn grant_skill_xp(tx: &mut Tx<'_>, player: &str, skill: &str, raw: u32, guil
     let p = progression(tx, player)?.ok_or(Fault::BadRow)?;
     let guild = match guild_boost {
         Some(value) => value,
-        None if tx.ask("SELECT guild_id FROM guild_members WHERE player_id=$1::text", &[&player])?.get(0).is_none() => 0.0,
         None => onlinetax::modifiers(tx, player)?.xp_boost,
     };
     let shop = buff(tx, player, "xp_boost")?;

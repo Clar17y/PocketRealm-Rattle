@@ -11,10 +11,12 @@ Every action uses the worker transaction and its fixed clock. None draws random 
   A home town must be the current zone and a town.
 - The first starter weapon creates one item with the template's durability. Refuse a second starter
   of any kind. Completing the tutorial increments the statistic and inserts the achievement once.
-  On first unlock, queue the personal event before the zone message, if there is a zone.
+  On first unlock, queue the personal event. Announce it in the current zone only when the
+  shared achievement cooldown allows another message.
 - Skills display the stored level and XP. An expired window displays zero without writing the row.
   Attribute allocation uses the named-character rule with the online allowance of up to 56 bonus points.
   Skill points use the 15 stored levels and the talent catalogue. Reading may create the allocation.
+  After a level decrease, keep old purchases and check the budget and gates for the new choice only.
   An empty reset retains the empty allocation. A paid reset clears it in the same transaction as its debit.
 - Turn reads project the bank without saving regeneration. An administrator can grant their own
   character between 1 and 1,000,000 turns. The credit stops at the cap. Both the answer and the audit

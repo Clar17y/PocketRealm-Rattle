@@ -79,6 +79,18 @@ An encounter made without a saved template uses the older hunt record. A `PR17` 
 
 The battle probe compares decisions and their effects on combat. It does not export every displayed effect name or the opponent's action label. Selected page tests cover the text. A long template can also fit the library but leave too little room to save a copy with the next encounter. That proposal is refused before the charge is saved.
 
-## Remaining combat paths
+## Combat paths at the time of the timing run
 
 Only a direct hunt uses the player's rotation here. The earlier no-template hunt remains available. The game still resolves exploration, travel and site battles automatically. Resolving the next ambush needs the remaining supplies and the exact fractional pools left by the preceding encounter. A single direct hunt does not test those transitions.
+
+## Ordered combat journals
+
+The [journal comparison](fightlog_replay.json) covers 13,333 direct hunts, 6,667 ambushes and 1,000 Arena spars. Across 214,078 rounds and 810,351 draws, all 561,362 entries matched the pinned engine. The [driver](../../checks/fightlog_replay.mjs) serializes both arrays independently with `JSON.stringify` and checks byte equality, including omitted fields, messages and key order. It also checks the outcome and random cursor. The two digests cover the first 20 fights and the entire run, each fight followed by LF. The [adapter](../../checks/fightlog.mjs) takes the native probe fields, native catalogues and the two input names. It never reads the reference log.
+
+All 107 foes, 50 player actions, 23 actions applying effects, 14 bottles and 20 die faces occurred. The cases include 82,718 rolled misses, 3,234 avoidances without a roll, 7,941 critical hits, 28 successful cleanses and 2,342 drinks restoring zero. Bleed, Burn, Death Mark, Poison and Regeneration produced 5,717 damage ticks and 7,641 healing ticks. In 627 checks the original recorded a negative accuracy modifier alongside a hit score of one.
+
+The original reports defence reduction before rounding the critical product and applying Defend. Subtracting the reported reduction from the raw strike can give the wrong result. The local pages show the original reduction and the final damage separately. The final debit on an interrupted move still comes after the last snapshot. An unrolled avoidance has no sample to display. The [formal rules](../specs/Lib.antt) cover the arithmetic of the reduction and the capped gain. Ordering, omissions and exact serialization are checked empirically.
+
+The game replays the saved inputs to show these events and keeps the save format unchanged. Settlement and save validation can skip the event list. Summary-only records keep their earlier display. The timing measurements above predate this change.
+
+Site rooms use a different resolver. The [room comparison](../../checks/siteplay_replay.mjs) checks each single-sample hit test, including splash attempts, the amount each bottle restored before regeneration, and the stat, modifier and ongoing damage of surviving effects. These checks ran alongside the existing round comparison for 43,201 rounds. The [stored record](../../siteplay/results/siteplay_replay.json) matched byte for byte. A blocked or guaranteed enemy move has no sample. World boss history can show a participant's retained choice, critical hit, targeting, damage, healing and balances. It cannot recover the original roll from that summary.
