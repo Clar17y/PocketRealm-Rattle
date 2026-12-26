@@ -16,6 +16,10 @@ Accept exactly the texts of [RFC 8259](https://www.rfc-editor.org/rfc/rfc8259) w
 
 Refuse everything else without a position or a reason. The server answers every unreadable body alike.
 
+## Building
+
+`Json::from` takes a flag, a number, a text, an optional value or a list, and `object!` puts such values under names in the given order. A missing value becomes `null`, a present one what it would be alone. A list keeps its length and order. A whole number that no `f64` holds becomes the nearest one, and of two equally near the even one, as with JavaScript's `Number`. No conversion may panic, because the server builds its answers and live messages with them.
+
 ## Evidence
 
 Prove both directions against executable definitions, for every input. Check the published examples of ECMA-262 and RFC 8259. Compare with Node 24 on generated numbers, among them every power of two and its neighbors, ties, whole numbers around 2^53, short decimal fractions and random bit patterns, on every single byte and random texts, on nested values, and on damaged texts, which both must refuse. State every difference that remains.
@@ -28,9 +32,13 @@ two trees in order. Number comparison treats the two zeros as equal and a NaN as
 `Json::get` returns the last matching member, or no value for a missing name or a non-object.
 The proof tracks the last match so far while scanning the remaining members. A null member still counts as a match.
 
-The unit tests also check rounding when constructing a number from a wide unsigned integer.
+Each `Json::from` in [the constructors](src/build.rt) states what it returns, and the proof checks it for every value.
+It also checks that none of them panics and that all of them end. For an optional value and a list this holds if it
+holds for the type inside. The rule for a list is `Each` in [the rules](specs/Values.antt): as many items as values,
+each made from its value. The rule for whole numbers is `nearest`, a correctly rounded conversion to 64-bit floats.
 For example, 9,007,199,254,740,993 rounds to 9,007,199,254,740,992. An exact integer cast cannot cover that case.
-The constructor uses a rounding conversion. Its agreement with JavaScript is tested separately from the writer proof.
+That JavaScript's `Number` rounds in the same way is taken from its specification. The unit tests check five numbers
+around 2^53 and the largest one. `object!` is a macro without a contract of its own. A unit test covers its order.
 
 The comparison with Node 24.24.0 found zero differences in 58,984 numbers, 1,182 texts and 5,000 reading cases.
 Of those reading cases, 2,375 were refused. The reference check rejects unpaired surrogates too.

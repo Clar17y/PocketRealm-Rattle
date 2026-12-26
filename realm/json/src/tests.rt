@@ -117,6 +117,18 @@ fn whole_numbers_round_to_the_nearest_float() {
 }
 
 #[test]
+fn objects_are_built_from_rattle_s_own_values() {
+    let value = crate::object! {
+        "a": true, "b": 7u32, "c": (1u64 << 53) + 1, "d": -0.5, "e": "x", "f": String::from("y"),
+        "g": None::<bool>, "h": Some("z"), "i": vec![Some(1u32), None, Some(2)], "j": Vec::<Json>::new(),
+    };
+    let mut out = Vec::new();
+    push_value(&mut out, &value);
+    let written = r#"{"a":true,"b":7,"c":9007199254740992,"d":-0.5,"e":"x","f":"y","g":null,"h":"z","i":[1,null,2],"j":[]}"#;
+    assert_eq!(String::from_utf8(out).unwrap(), written);
+}
+
+#[test]
 fn cloning_preserves_nested_values_and_equality_uses_member_order() {
     let original = read(br#"{"a":[true,null,"x",{}],"a":0}"#).unwrap();
     let copy = original.clone();
