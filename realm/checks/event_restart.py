@@ -200,22 +200,22 @@ def influence(app):
 
 
 def begins(app, hand, game):
-    """A party's events begin without a request, five minutes after its game and not a moment earlier."""
+    """A party's events and weeks begin without a request, five minutes after its game and not a moment earlier."""
     with fixture() as save, replaced.object(party, "NOW", "live"):
         hand.clock(NOW)
         with party.server(app, save):
-            before, file = party.snapshot(save), save.with_name(EVENTS)
+            before, files = party.snapshot(save), [save.with_name(name) for name in (EVENTS, "seasons.save")]
             hand.clock(NOW + WAIT - 1)
             sleep(3)  # The game looks at the clock every second.
             require(party.snapshot(save) == before, "a quiet land")
             hand.clock(NOW + WAIT)
             end = monotonic() + 10
-            while not file.exists():
-                require(monotonic() < end, "the events begin")
+            while not all(file.exists() for file in files):
+                require(monotonic() < end, "the events and the week begin")
                 sleep(.05)
             after = party.snapshot(save)
-    raw = after.pop(file)[2]
-    require(after == before, "only the events are written")
+    raw, week = (after.pop(file)[2] for file in files)
+    require(after == before and week.startswith(b"PRS1"), "only the events and the values of the week are written")
     check("first check", raw, events_file(forecast(game, " ".join(NAMES), [1], NOW + WAIT, NOW + WAIT)["first"]))
 
 
