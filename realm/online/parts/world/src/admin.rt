@@ -1,0 +1,173 @@
+#![dialect(Rust)]
+
+//! Administrative map inspections and player-scoped spawns. The router checks the administrator role.
+use super::*;
+use rows::resource_nodes::ResourceNode;
+use onlineprogress::admin_audit;
+
+pub(super) enum Command {
+    Mobs,
+    Zones,
+    Families(Option<String>),
+    Nodes(Option<String>),
+    Discover,
+    Teleport(String),
+    Node(String, Option<f64>),
+    Encounter(String, String, String),
+}
+
+impl Command {
+    pub fn read(method: Method, path: &str, input: &Input) -> Option<Self> {
+        Some(match (method, path, input) {
+            (Method::Get, "/api/v1/admin/mobs", Input::Empty) => Self::Mobs,
+            (Method::Get, "/api/v1/admin/zones", Input::Empty) => Self::Zones,
+            (Method::Get, "/api/v1/admin/mob-families", Input::ZoneFilter { zone_id }) => Self::Families(zone_id.clone()),
+            (Method::Get, "/api/v1/admin/resource-nodes", Input::ZoneFilter { zone_id }) => Self::Nodes(zone_id.clone()),
+            (Method::Post, "/api/v1/admin/zones/discover-all", Input::Empty) => Self::Discover,
+            (Method::Post, "/api/v1/admin/zones/teleport", Input::Zone { zone_id }) => Self::Teleport(zone_id.clone()),
+            (Method::Post, "/api/v1/admin/resource-nodes/spawn", Input::SpawnNode { resource_node_id, capacity }) =>
+                Self::Node(resource_node_id.clone(), *capacity),
+            (Method::Post, "/api/v1/admin/encounter/spawn", Input::SpawnEncounter { mob_family_id, zone_id, size }) =>
+                Self::Encounter(mob_family_id.clone(), zone_id.clone(), size.clone()),
+            _ => return None,
+        })
+    }
+
+    pub fn snapshot(&self) -> bool { matches!(self, Self::Mobs | Self::Zones | Self::Families(_) | Self::Nodes(_)) }
+
+    pub fn run(&self, tx: &mut Tx<'_>, player: &str) -> Work<Done> {
+        let data = match self {
+            Self::Mobs => {
+                let mut mobs = Vec::new();
+                for r in &tx.ask("SELECT id,name,level,hp,boss_base_hp FROM mob_templates ORDER BY level,name", &[])? {
+                    mobs.push(object! { "id": string(r, 0)?, "name": string(r, 1)?, "level": f64::from(integer(r, 2)?),
+                        "hp": f64::from(integer(r, 3)?), "bossBaseHp": rowbase::int(r, 4)?.map(f64::from) });
+                }
+                object! { "mobs": mobs }
+            }
+            Self::Zones => zones(tx)?,
+            Self::Families(filter) => {
+                let data = match filter.as_deref().filter(|s| !s.is_empty()) {
+                    Some(id) => tx.ask("SELECT f.id,f.name FROM zone_mob_families z JOIN mob_families f ON f.id=z.mob_family_id
+                        WHERE z.zone_id=$1::text", &[&id])?,
+                    None => tx.ask("SELECT id,name FROM mob_families ORDER BY name", &[])?,
+                };
+                let mut families = Vec::new();
+                for r in &data { families.push(object! { "id": string(r, 0)?, "name": string(r, 1)? }); }
+                object! { "families": families }
+            }
+            Self::Nodes(filter) => nodes(tx, filter.as_deref().filter(|s| !s.is_empty()))?,
+            Self::Discover => {
+                let rows = tx.ask("SELECT id FROM zones", &[])?;
+                for r in &rows {
+                    tx.ask("INSERT INTO player_zone_discoveries(id,player_id,zone_id,discovered_at)
+                        VALUES(gen_random_uuid()::text,$1::text,$2::text,timestamp 'epoch'+$3::bigint*interval '1 ms')
+                        ON CONFLICT DO NOTHING", &[&player, &string(r, 0)?, &tx.now.to_string()])?;
+                }
+                let count = rows.len() as u64;
+                admin_audit(tx, player, "discover_all_zones", &object! { "discoveredCount": count })?;
+                object! { "success": true, "discoveredCount": count }
+            }
+            Self::Teleport(id) => {
+                zone(tx, ZoneKey::Id(id))?.ok_or(Fault::BadRow)?;
+                tx.ask("UPDATE players SET current_zone_id=$2::text WHERE id=$1::text", &[&player, id])?;
+                admin_audit(tx, player, "teleport", &object! { "zoneId": id.as_str() })?;
+                object! { "success": true, "zoneId": id.as_str(), "stateUpdates": object! { "currentZoneId": id.as_str() } }
+            }
+            Self::Node(id, capacity) => spawn_node(tx, player, id, *capacity)?,
+            Self::Encounter(family, id, size) => return encounter(tx, player, family, id, size),
+        };
+        Ok(json(200, &data))
+    }
+}
+
+fn zones(tx: &mut Tx<'_>) -> Work<Json> {
+    let mut zones = Vec::new();
+    let edges = tx.ask("SELECT from_zone_id,to_zone_id,exploration_threshold FROM zone_connections", &[])?;
+    for row in &tx.ask(&(rows::zones::TABLE.select() + " ORDER BY difficulty"), &[])? {
+        let z = Zone::read(row)?;
+        let mut connections = Vec::new();
+        for edge in &edges {
+            if string(edge, 0)? == z.id {
+                connections.push(object! { "toId": string(edge, 1)?, "explorationThreshold": rowbase::real(edge, 2)? });
+            }
+        }
+        zones.push(object! { "id": z.id, "name": z.name, "seasonId": z.season_id, "description": z.description,
+            "arrivalText": z.arrival_text, "ambientTexts": raw(z.ambient_texts.as_deref())?,
+            "environmentalTexts": raw(z.environmental_texts.as_deref())?, "difficulty": f64::from(z.difficulty),
+            "travelCost": f64::from(z.travel_cost), "isStarter": z.is_starter, "zoneType": z.zone_type,
+            "zoneExitChance": z.zone_exit_chance, "maxCraftingLevel": z.max_crafting_level.map(f64::from),
+            "turnsToExplore": z.turns_to_explore.map(f64::from), "explorationTiers": raw(z.exploration_tiers.as_deref())?,
+            "connectionsFrom": connections });
+    }
+    Ok(object! { "zones": zones })
+}
+
+fn nodes(tx: &mut Tx<'_>, filter: Option<&str>) -> Work<Json> {
+    let mut nodes = Vec::new();
+    let query = rows::resource_nodes::TABLE.select() + " WHERE $1::text IS NULL OR zone_id=$1
+        ORDER BY (SELECT z.name FROM zones z WHERE z.id=resource_nodes.zone_id),resource_type";
+    let mut names = std::collections::HashMap::new();
+    for r in &tx.ask("SELECT id,name FROM zones", &[])? { names.insert(string(r, 0)?, string(r, 1)?); }
+    for r in &tx.ask(&query, &[&filter])? {
+        let n = ResourceNode::read(r)?;
+        let name = names.get(&n.zone_id).ok_or(Fault::BadRow)?;
+        nodes.push(object! { "id": n.id, "zoneId": n.zone_id, "resourceType": n.resource_type, "skillRequired": n.skill_required,
+            "levelRequired": f64::from(n.level_required), "baseYield": f64::from(n.base_yield), "discoveryChance": n.discovery_chance,
+            "minCapacity": f64::from(n.min_capacity), "maxCapacity": f64::from(n.max_capacity),
+            "discoveryWeight": f64::from(n.discovery_weight), "zone": object! { "name": name.as_str() } });
+    }
+    Ok(object! { "nodes": nodes })
+}
+
+fn spawn_node(tx: &mut Tx<'_>, player: &str, id: &str, amount: Option<f64>) -> Work<Json> {
+    let rows = tx.ask("SELECT resource_type,min_capacity,max_capacity FROM resource_nodes WHERE id=$1::text", &[&id])?;
+    let r = rows.get(0).ok_or(Fault::BadRow)?;
+    let kind = string(r, 0)?;
+    let low = f64::from(integer(r, 1)?);
+    let high = f64::from(integer(r, 2)?);
+    let capacity = amount.unwrap_or_else(|| low + (tx.rng.unit() * (high - low + 1.0)).floor());
+    let row = rows::player_resource_nodes::PlayerResourceNode { player_id: player.into(), resource_node_id: id.into(),
+        remaining_capacity: capacity as i32, ..Default::default() }.create(tx, &["decayed_capacity"])?;
+    let node = object! { "id": row.id, "playerId": player, "resourceNodeId": id, "remainingCapacity": capacity,
+        "decayedCapacity": 0u32, "discoveredAt": onlineturns::iso(tx.now) };
+    let audit = object! { "resourceNodeId": id, "resourceType": kind.as_str(), "capacity": capacity };
+    admin_audit(tx, player, "spawn_resource_node", &audit)?;
+    Ok(object! { "success": true, "node": node, "resourceType": kind, "capacity": capacity })
+}
+
+fn encounter(tx: &mut Tx<'_>, player: &str, family: &str, zone: &str, size: &str) -> Work<Done> {
+    let data = tx.ask("SELECT name,site_noun_small,site_noun_medium,site_noun_large FROM mob_families WHERE id=$1::text", &[&family])?;
+    let row = data.get(0).ok_or(Fault::BadRow)?;
+    let members = tx.ask("SELECT mob_template_id,role FROM mob_family_members WHERE mob_family_id=$1::text", &[&family])?;
+    let failure = |code: &str, message: &str| json(400, &object! { "error": object! { "message": message, "code": code } });
+    if members.is_empty() { return Ok(failure("NO_MEMBERS", "Mob family has no members")); }
+    let mut candidates = Vec::new();
+    for r in &members {
+        let role = string(r, 1)?;
+        if matches!(role.as_str(), "trash" | "elite" | "mini_boss" | "boss") {
+            candidates.push(site::Member { id: string(r, 0)?, tier: 1, role });
+        }
+    }
+    if candidates.is_empty() { return Ok(failure("NO_ENCOUNTER_MEMBERS", "Mob family has no encounter-site members")); }
+    let (key, label, noun) = match size { "small" => (0, "Small ", 1), "large" => (2, "Large ", 3), _ => (1, "", 2) };
+    let name = format!("{label}{} {}", string(row, 0)?, string(row, noun)?);
+    let pool: Vec<_> = candidates.iter().collect();
+    let mut mobs = Vec::new();
+    for (room, role) in site::layout(&mut tx.rng, key)? {
+        let m = site::member(&mut tx.rng, &pool, 1, role)?;
+        mobs.push(onlineground::Mob { room, slot: mobs.len() as i32, template_id: m.id.clone(), role: role.into(),
+            prefix: site::prefix(&mut tx.rng), status: onlineground::Status::Alive });
+    }
+    let rooms = mobs.iter().map(|m| m.room).max().unwrap_or(1);
+    let contents = onlineground::serialize(&mobs);
+    let site = rows::encounter_sites::EncounterSite { player_id: player.into(), zone_id: zone.into(), mob_family_id: family.into(),
+        name: name.clone(), size: size.into(), mobs: onlineparts::encode(&contents), total_rooms: rooms,
+        ..Default::default() }.create(tx, &["total_rooms"])?;
+    let audit = object! { "siteId": site.id.as_str(), "siteName": name.as_str(), "zoneId": zone, "size": size, "mobCount": mobs.len() as u64 };
+    admin_audit(tx, player, "spawn_encounter", &audit)?;
+    let view = object! { "id": site.id, "playerId": player, "zoneId": zone, "mobFamilyId": family, "name": name, "size": size,
+        "mobs": contents, "discoveredAt": onlineturns::iso(tx.now), "sourceLogId": Json::Null, "currentRoom": 1u32,
+        "roomStrategy": Json::Null, "roomCarryState": Json::Null, "totalRooms": f64::from(rooms) };
+    Ok(json(200, &object! { "success": true, "site": view }))
+}

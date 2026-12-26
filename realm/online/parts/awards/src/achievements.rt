@@ -1,0 +1,242 @@
+#![dialect(Rust)]
+
+//! Achievements listing, unclaimed count, reward claiming and active title management.
+//! Source: apps/api/src/services/achievementService.ts, routes/achievements.ts.
+
+use super::*;
+use json::object;
+use onlineturns::Change;
+use rows::Record;
+use std::collections::HashMap;
+
+pub(super) fn find_badge(id: &str) -> Option<badges::Definition> {
+    for index in 0..badges::COUNT {
+        if let Some(def) = badges::definition(index) {
+            if def.id == id {
+                return Some(def);
+            }
+        }
+    }
+    None
+}
+
+fn family_reward_item(def: &badges::Definition) -> Option<&'static str> {
+    if def.item == 0 {
+        return None;
+    }
+    match onlineprogress::metric_family_key(def.metric)? {
+        "vermin" => Some("achievement_vermin_gloves"),
+        "spiders" => Some("achievement_spiders_boots"),
+        "boars" => Some("achievement_boars_chest"),
+        "wolves" => Some("achievement_wolves_chest"),
+        "bandits" => Some("achievement_bandits_weapon"),
+        "treants" => Some("achievement_treants_shield"),
+        "spirits" => Some("achievement_spirits_charm"),
+        "fae" => Some("achievement_fae_ring"),
+        "bats" => Some("achievement_bats_helm"),
+        "goblins" => Some("achievement_goblins_helm"),
+        "golems" => Some("achievement_golems_charm"),
+        "crawlers" => Some("achievement_crawlers_legs"),
+        "harpies" => Some("achievement_harpies_boots"),
+        "undead" => Some("achievement_undead_gloves"),
+        "swampBeasts" => Some("achievement_swampBeasts_belt"),
+        "witches" => Some("achievement_witches_helm"),
+        "elementals" => Some("achievement_elementals_neck"),
+        "serpents" => Some("achievement_serpents_ring"),
+        "abominations" => Some("achievement_abominations_chest"),
+        _ => None,
+    }
+}
+
+fn rewards_json(def: &badges::Definition) -> Vec<Json> {
+    let mut out = Vec::new();
+    if def.points > 0 {
+        out.push(object! { "type": "attribute_points", "amount": def.points as f64 });
+    }
+    if def.turns > 0 {
+        out.push(object! { "type": "turns", "amount": def.turns as f64 });
+    }
+    if let Some(template_id) = family_reward_item(def) {
+        out.push(object! { "type": "item", "amount": 1.0, "itemTemplateId": template_id });
+    }
+    out
+}
+
+impl Awards {
+    pub(super) fn achievements_list(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let player = self.player()?;
+        let values = onlineprogress::resolve_all_values(tx, player)?;
+        let rows = tx.ask(
+            "SELECT achievement_id,(extract(epoch FROM unlocked_at)*1000)::bigint,reward_claimed \
+             FROM player_achievements WHERE player_id=$1::text",
+            &[&player],
+        )?;
+        let mut unlocked_map: HashMap<String, (i64, bool)> = HashMap::new();
+        for row in &rows {
+            let aid = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+            let at = rowbase::ms(row, 1)?.ok_or(Fault::BadRow)?;
+            let claimed = rowbase::flag(row, 2)?.ok_or(Fault::BadRow)?;
+            unlocked_map.insert(aid, (at, claimed));
+        }
+
+        let mut list = Vec::new();
+        let mut unclaimed_count = 0u32;
+
+        for index in 0..badges::COUNT {
+            let Some(def) = badges::definition(index) else { continue };
+            let entry = unlocked_map.get(def.id).copied();
+            let is_unlocked = entry.is_some();
+            if let Some((_, claimed)) = entry {
+                if !claimed && badges::has_reward(&def) {
+                    unclaimed_count = unclaimed_count.saturating_add(1);
+                }
+            }
+
+            let shown = badges::visible(def, is_unlocked);
+            let progress = badges::progress(&def, &values);
+
+            let mut item = object! {
+                "id": def.id,
+                "category": def.category,
+                "title": shown.title,
+                "description": shown.description
+            };
+            if !shown.flavor.is_empty() {
+                append(&mut item, "flavorText", Json::from(shown.flavor));
+            }
+            if !shown.honor.is_empty() {
+                append(&mut item, "titleReward", Json::from(shown.honor));
+            }
+            if !shown.style.is_empty() {
+                append(&mut item, "titleStyle", Json::from(shown.style));
+            }
+            append(&mut item, "threshold", Json::from(def.threshold as f64));
+            if def.secret {
+                append(&mut item, "secret", Json::from(true));
+            }
+            if def.tier > 0 {
+                append(&mut item, "tier", Json::from(def.tier as f64));
+            }
+            if let Some(sk) = onlineprogress::metric_stat_key(def.metric) {
+                append(&mut item, "statKey", Json::from(sk));
+            }
+            if let Some(fk) = onlineprogress::metric_family_key(def.metric) {
+                append(&mut item, "familyKey", Json::from(fk));
+            }
+            append(&mut item, "progress", Json::from(progress as f64));
+            append(&mut item, "unlocked", Json::from(is_unlocked));
+            if let Some((at, claimed)) = entry {
+                append(&mut item, "unlockedAt", Json::from(date(at)?));
+                append(&mut item, "rewardClaimed", Json::from(claimed));
+            }
+            if badges::has_reward(&def) {
+                append(&mut item, "rewards", Json::List(rewards_json(&def)));
+            }
+            list.push(item);
+        }
+
+        Ok(json(200, &object! { "achievements": list, "unclaimedCount": unclaimed_count as f64 }))
+    }
+
+    pub(super) fn achievements_unclaimed(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let player = self.player()?;
+        let rows = tx.ask(
+            "SELECT achievement_id FROM player_achievements WHERE player_id=$1::text AND reward_claimed=false",
+            &[&player],
+        )?;
+        let mut count = 0u32;
+        for row in &rows {
+            let aid = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+            if find_badge(&aid).is_some_and(|def| badges::has_reward(&def)) {
+                count = count.saturating_add(1);
+            }
+        }
+        Ok(json(200, &object! { "unclaimedCount": count as f64 }))
+    }
+
+    pub(super) fn achievement_claim(&self, tx: &mut Tx<'_>, achievement_id: &str) -> Work<Done> {
+        let player = self.player()?;
+        let Some(def) = find_badge(achievement_id) else {
+            return Ok(self.error(404, "NOT_FOUND", "Unknown achievement"));
+        };
+        let found = tx.ask(
+            "SELECT reward_claimed FROM player_achievements WHERE player_id=$1::text AND achievement_id=$2::text",
+            &[&player, &achievement_id],
+        )?;
+        let Some(row) = found.get(0) else {
+            return Ok(self.error(400, "NOT_UNLOCKED", "Achievement not unlocked"));
+        };
+        if rowbase::flag(row, 0)? == Some(true) {
+            return Ok(self.error(400, "ALREADY_CLAIMED", "Reward already claimed"));
+        }
+
+        let updated = tx.ask(
+            "UPDATE player_achievements SET reward_claimed=true \
+             WHERE player_id=$1::text AND achievement_id=$2::text AND reward_claimed=false",
+            &[&player, &achievement_id],
+        )?;
+        if updated.rows_affected() != Some(1) {
+            return Ok(self.error(400, "ALREADY_CLAIMED", "Reward already claimed"));
+        }
+
+        if def.points > 0 {
+            let pts = i32::try_from(def.points).map_err(|_| Fault::BadRow)?;
+            tx.ask("UPDATE players SET attribute_points=attribute_points+$2::integer WHERE id=$1::text", &[&player, &pts])?;
+        }
+        if def.turns > 0 {
+            match onlineturns::change(tx, player, def.turns, true)? {
+                Change::Saved(_) => {}
+                Change::Missing => return Ok(self.error(404, "NOT_FOUND", "Turn bank not found")),
+                Change::Invalid | Change::Insufficient => return Err(Fault::BadRow),
+            }
+        }
+        if def.item > 0 {
+            let Some(template_id) = family_reward_item(&def) else {
+                return Ok(self.error(500, "INVALID_REWARD", "Achievement reward has no item template"));
+            };
+            let tpl = tx.ask("SELECT id FROM item_templates WHERE id=$1::text", &[&template_id])?;
+            if tpl.get(0).is_none() {
+                let msg = format!("Item template {template_id} not found");
+                return Ok(self.error(500, "INVALID_REWARD", &msg));
+            }
+            rows::items::Item {
+                owner_id: player.to_string(),
+                template_id: template_id.to_string(),
+                rarity: "legendary".to_string(),
+                quantity: 1,
+                ..Default::default()
+            }.create(tx, &[rows::items::RARITY, rows::items::QUANTITY])?;
+        }
+
+        Ok(json(200, &object! { "success": true, "rewards": rewards_json(&def) }))
+    }
+
+    pub(super) fn title_get(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let player = self.player()?;
+        let rows = tx.ask("SELECT active_title FROM players WHERE id=$1::text", &[&player])?;
+        let active = match rows.get(0) {
+            Some(row) => rowbase::text(row, 0)?,
+            None => None,
+        };
+        Ok(json(200, &object! { "activeTitle": active }))
+    }
+
+    pub(super) fn title_set(&self, tx: &mut Tx<'_>, achievement_id: Option<&str>) -> Work<Done> {
+        let player = self.player()?;
+        if let Some(aid) = achievement_id {
+            let has_title = find_badge(aid).is_some_and(|d| !d.honor.is_empty());
+            if !has_title {
+                return Ok(self.error(400, "NO_TITLE_REWARD", "Achievement has no title reward"));
+            }
+            let unlocked = tx.ask(
+                "SELECT 1 FROM player_achievements WHERE player_id=$1::text AND achievement_id=$2::text",
+                &[&player, &aid],
+            )?;
+            if unlocked.get(0).is_none() {
+                return Ok(self.error(400, "NOT_UNLOCKED", "Achievement not unlocked"));
+            }
+        }
+        tx.ask("UPDATE players SET active_title=$2::text WHERE id=$1::text", &[&player, &achievement_id])?;
+        Ok(json(200, &object! { "activeTitle": achievement_id }))
+    }
+}

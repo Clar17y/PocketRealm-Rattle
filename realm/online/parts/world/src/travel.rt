@@ -1,0 +1,184 @@
+#![dialect(Rust)]
+
+//! zoneRoutesService.travelToZone. The road uses the departing zone except on departure from a town.
+use super::*;
+use onlineworks::Draw;
+
+
+fn road(rng: &mut Draw, cost: u32) -> Work<Vec<u32>> {
+    let mut hits = Vec::new();
+    let mut offset = 0u32;
+    while offset < cost {
+        let n = cost.saturating_sub(offset).min(600);
+        let (turns, last) = land::travel(n, rng.x).map_err(|_| Fault::BadRow)?;
+        hits.extend(turns.into_iter().map(|t| offset.saturating_add(t)));
+        rng.x = last;
+        rng.count = rng.count.saturating_add(u64::from(n));
+        offset = offset.saturating_add(n);
+    }
+    Ok(hits)
+}
+
+impl World {
+    fn snapshot(&self, tx: &mut Tx<'_>) -> Work<Json> {
+        let bank = tx.ask("SELECT current_turns,(extract(epoch FROM last_regen_at)*1000)::bigint
+            FROM turn_banks WHERE player_id=$1::text", &[&self.player])?;
+        let Some(row) = bank.get(0) else { return Ok(Json::Null) };
+        let last = rowbase::ms(row, 1)?.ok_or(Fault::BadRow)?;
+        Ok(object! { "currentTurns": f64::from(integer(row, 0)?), "timeToCapMs": Json::Null,
+            "lastRegenAt": onlineturns::iso(u64::try_from(last).map_err(|_| Fault::BadRow)?) })
+    }
+
+    fn arrive(&self, tx: &mut Tx<'_>, from: &str, dest: &Zone) -> Work<Vec<Json>> {
+        let town = dest.zone_type == "town";
+        let mut discovered = Vec::new();
+        if town {
+            let ids = self.discover_town(tx, &dest.id)?;
+            for row in &tx.ask("SELECT id,name FROM zones WHERE id=ANY($1::text[])", &[&ids])? {
+                discovered.push(object! { "id": string(row, 0)?, "name": string(row, 1)? });
+            }
+        }
+        tx.ask("UPDATE players SET current_zone_id=$2::text,last_travelled_from_zone_id=$3::text,
+            home_town_id=CASE WHEN $4::boolean THEN $2::text ELSE home_town_id END WHERE id=$1::text",
+            &[&self.player, &dest.id, &from, &town])?;
+        onlineprogress::track(tx, &self.player, "zone_travel", 1, &Default::default())?;
+        Ok(discovered)
+    }
+
+    pub(super) fn travel(&self, tx: &mut Tx<'_>, dest: &str) -> Work<Done> {
+        let player = tx.ask("SELECT current_zone_id,last_travelled_from_zone_id FROM players WHERE id=$1::text", &[&self.player])?;
+        let row = player.get(0).ok_or(Fault::BadRow)?;
+        let Some(from) = rowbase::text(row, 0)?.filter(|id| !id.is_empty()) else {
+            return Ok(self.error(400, "NO_CURRENT_ZONE", "Player has no current zone"));
+        };
+        if dest == from { return Ok(self.error(400, "ALREADY_IN_ZONE", "Already in this zone")); }
+        let hp = onlinepools::hp(tx, &self.player)?.ok_or(Fault::BadRow)?;
+        if hp.recovering || hp.current == 0 { return Ok(self.error(400, "IS_RECOVERING", "Cannot travel while recovering")); }
+        let free = rowbase::text(row, 1)?.as_deref() == Some(dest);
+        self.available(tx, |tx| self.depart(tx, &from, dest, free, hp))
+    }
+
+    fn depart(&self, tx: &mut Tx<'_>, from: &str, dest: &str, free: bool, hp: onlinepools::Hp) -> Work<Done> {
+        if let Err(error) = onlinebag::assert_not_over_encumbered(tx, &self.player)? {
+            return Ok(refused(&error, &self.request));
+        }
+        if !self.discovered(tx, dest)? { return Ok(self.error(400, "ZONE_NOT_DISCOVERED", "Zone not discovered")); }
+        let path = tx.ask("SELECT id FROM zone_connections WHERE from_zone_id=$1::text AND to_zone_id=$2::text", &[&from, &dest])?;
+        if path.is_empty() { return Ok(self.error(400, "NO_CONNECTION", "No path to that zone")); }
+        let origin = zone(tx, ZoneKey::Id(from))?.ok_or(Fault::BadRow)?;
+        let destination = zone(tx, ZoneKey::Id(dest))?.ok_or(Fault::BadRow)?;
+        let mut cost = 0;
+        let mut tax = Json::Null;
+        let mut live = Vec::new();
+        let mut spent = 0;
+        let mut kills = 0;
+        let mut families = Vec::new();
+        let mut refunded = 0;
+        let mut aborted = false;
+        let mut respawn = None;
+        let mut grants = onlinebag::Granted::default();
+        let mut events = Vec::new();
+        let mut pending = None;
+        if !free {
+            let town = origin.zone_type == "town";
+            let base = if town { destination.travel_cost } else { origin.travel_cost };
+            let discount = onlinetax::modifiers(tx, &self.player)?.travel_cost_reduction;
+            let fare = if discount > 0.0 { (f64::from(base) * (1.0 - discount)).round().max(1.0) as u32 }
+                else { u32::try_from(base).map_err(|_| Fault::BadRow)? };
+            let spend = match onlinetax::spend(tx, &self.player, fare)? {
+                Ok(s) => s, Err(error) => return Ok(refused(&error, &self.request)),
+            };
+            cost = spend.spent;
+            spent = cost;
+            tax = onlinetax::info(&spend.tax)?;
+            let hits = if town { Vec::new() } else { road(&mut tx.rng, fare)? };
+            if !hits.is_empty() {
+                let prepared = onlinefighters::prepare(tx, &self.player, None, hp.max)?;
+                let mut party = ambush::Party::new(prepared, hp, None);
+                let progress = onlineground::exploration(tx, &self.player, from)?;
+                let tiers = site::tiers(&origin)?;
+                let here = onlineevents::active(tx, Some(from))?;
+                let global = onlineevents::active(tx, None)?;
+                let context = ambush::Context { zone: &origin, progress: progress.percent, tiers: &tiers,
+                    selected: 0, tracking: None, here: &here, global: &global, guided: false, road: true };
+                for turn in hits {
+                    party.fight(tx, self, &context, turn, &mut events, &mut live)?;
+                    if let Some(stop) = party.stopped {
+                        aborted = true;
+                        spent = stop;
+                        refunded = rules::unused(fare, stop);
+                        if refunded > 0 { self.refund(tx, refunded)?; }
+                        break;
+                    }
+                }
+                party.save(tx, &self.player)?;
+                party.logs(tx, &self.player)?;
+                grants = party.granted;
+                kills = party.kills;
+                families = party.families;
+                pending = party.sessions.pop();
+                respawn = party.respawn;
+            }
+        }
+        let (id, name, kind, discovered) = if let Some(town) = &respawn {
+            let id = text(town, "townId")?;
+            let ids = self.discover_town(tx, id)?;
+            let mut zones = Vec::new();
+            for row in &tx.ask("SELECT id,name FROM zones WHERE id=ANY($1::text[])", &[&ids])? {
+                zones.push(object! { "id": string(row, 0)?, "name": string(row, 1)? });
+            }
+            (id, text(town, "townName")?, "town", zones)
+        } else if aborted {
+            (from, origin.name.as_str(), origin.zone_type.as_str(), Vec::new())
+        } else {
+            let discoveries = self.arrive(tx, from, &destination)?;
+            (dest, destination.name.as_str(), destination.zone_type.as_str(), discoveries)
+        };
+        if !free {
+            let mut keys = Vec::new();
+            if respawn.is_some() { keys.push("totalDeaths"); }
+            if spent > 0 { keys.push("totalTurnsSpent"); }
+            if kills > 0 { keys.extend(["totalKills", "totalUniqueMonsterKills", "totalBestiaryCompleted"]); }
+            if !discovered.is_empty() { keys.push("totalZonesDiscovered"); }
+            self.achievements(tx, spent, 0, u32::from(respawn.is_some()), &keys, &families, &mut live)?;
+        }
+        let mut updates = self.combat_updates(tx, kills, (!free && !aborted).then_some(&grants))?;
+        put(&mut updates, "currentZoneId", Json::from(id));
+        let mut body = object! {
+            "zone": object! { "id": id, "name": name, "zoneType": kind },
+            "turns": self.snapshot(tx)?, "travelCost": cost, "breadcrumbReturn": free, "events": events,
+            "aborted": aborted, "refundedTurns": refunded, "respawnedTo": respawn.clone(), "newDiscoveries": discovered,
+            "tax": tax, "stateUpdates": updates };
+        if let Some(id) = pending { put(&mut body, "pendingLootSessionId", Json::from(id)); }
+        let mut done = json(200, &body);
+        done.live = live;
+        Ok(done)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defeat_cannot_refund_tax_or_played_turns() {
+        assert_eq!(rules::unused(90, 50), 40);
+        assert_eq!(rules::unused(90, 90), 0);
+        assert_eq!(rules::unused(90, 91), 0);
+    }
+
+    #[test]
+    fn road_consumes_all_chances_before_a_fight() {
+        let mut stream = Draw { x: 27, count: 0 };
+        let mut direct = Draw { x: 27, count: 0 };
+        assert!(road(&mut stream, 0).unwrap().is_empty());
+        let hits = road(&mut stream, 1291).unwrap();
+        let expected: Vec<u32> = (1..=1291).filter(|_| {
+            direct.unit();
+            exploration::travel(wilds::draw(direct.x)) == 1
+        }).collect();
+        assert!(!hits.is_empty());
+        assert_eq!(hits, expected);
+        assert_eq!((stream.x, stream.count), (direct.x, direct.count));
+    }
+}

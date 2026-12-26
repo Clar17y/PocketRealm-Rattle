@@ -1,0 +1,13 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "ground_trial",
+    deps = [
+        "//realm/online/base:onlinebase",
+        "//realm/online/rows:rows",
+        "//realm/online/shared/ground:onlineground",
+        "//realm/online/works:onlineworks",
+        "//realm/storage/client:storageclient",
+        "@rattle//library/std",
+    ],
+)

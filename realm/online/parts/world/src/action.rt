@@ -1,0 +1,70 @@
+#![dialect(Rust)]
+
+use super::*;
+use onlineworks::Live;
+
+impl World {
+    pub(super) fn available(&self, tx: &mut Tx<'_>, run: impl FnOnce(&mut Tx<'_>) -> Work<Done>) -> Work<Done> {
+        let activity = onlineevents::check_activity(tx, &self.player)?;
+        let mut done = match activity.refusal {
+            Some(error) => refused(&error, &self.request),
+            None => run(tx)?,
+        };
+        if done.status >= 300 && activity.cleared_stale_site { done.save_refusal = true; }
+        Ok(done)
+    }
+
+    pub(super) fn achievements(&self, tx: &mut Tx<'_>, spent: u32, actions: u32, deaths: u32,
+        keys: &[&str], families: &[String], live: &mut Vec<Live>) -> Work<()> {
+        if spent > 0 || actions > 0 || deaths > 0 {
+            tx.ask("INSERT INTO player_stats(player_id,total_turns_spent,total_gathering_actions,total_deaths,updated_at)
+                VALUES ($1::text,$2::integer,$3::integer,$4::integer,timestamp 'epoch'+$5::bigint*interval '1 ms')
+                ON CONFLICT(player_id) DO UPDATE SET total_turns_spent=player_stats.total_turns_spent+excluded.total_turns_spent,
+                total_gathering_actions=player_stats.total_gathering_actions+excluded.total_gathering_actions,
+                total_deaths=player_stats.total_deaths+excluded.total_deaths,updated_at=excluded.updated_at",
+                &[&self.player, &spent, &actions, &deaths, &tx.now.to_string()])?;
+        }
+        if keys.is_empty() && families.is_empty() { return Ok(()); }
+        let mut awards = onlineprogress::check(tx, &self.player, keys, None)?;
+        for family in families { awards.extend(onlineprogress::check(tx, &self.player, &[], Some(family))?); }
+        if !awards.is_empty() { onlineprogress::emit(tx, &self.player, &awards, live)?; }
+        Ok(())
+    }
+}
+
+impl World {
+    pub(super) fn spend(&self, tx: &mut Tx<'_>, amount: u32) -> Work<Result<Json, Done>> {
+        use onlineturns::Change;
+        Ok(match onlineturns::change(tx, &self.player, amount, false)? {
+            Change::Invalid => Err(self.error(400, "INVALID_TURNS", "Turn spend amount must be a positive integer")),
+            Change::Missing => Err(self.error(404, "NOT_FOUND", "Turn bank not found")),
+            Change::Insufficient => Err(self.error(400, "INSUFFICIENT_TURNS", "Insufficient turns")),
+            Change::Saved(s) => Ok(object! { "previousTurns": s.previous, "spent": amount, "currentTurns": s.balance,
+                "lastRegenAt": onlineturns::iso(tx.now), "timeToCapMs": s.wait }),
+        })
+    }
+
+    pub(super) fn refund(&self, tx: &mut Tx<'_>, amount: u32) -> Work<Json> {
+        let onlineturns::Change::Saved(s) = onlineturns::change(tx, &self.player, amount, true)? else { return Err(Fault::BadRow) };
+        Ok(object! { "previousTurns": s.previous, "refunded": amount, "currentTurns": s.balance,
+            "lastRegenAt": onlineturns::iso(tx.now), "timeToCapMs": s.wait })
+    }
+
+    pub(super) fn combat_updates(&self, tx: &mut Tx<'_>, kills: u32, grants: Option<&onlinebag::Granted>) -> Work<Json> {
+        use onlinebag::Field;
+        let mut fields = vec![Field::Hp, Field::Resources];
+        if kills > 0 { fields.extend([Field::Skills, Field::CharacterProgression]); }
+        let mut data = onlinebag::updates(tx, &self.player, &fields)?;
+        if let Some(ids) = grants { onlinebag::merge_loot(tx, &self.player, ids, &mut data)?; }
+        Ok(data)
+    }
+}
+
+pub(super) fn xp(g: &onlinegrowth::Grant) -> Json {
+    object! { "skillType": g.skill_type.as_str(), "xpGained": g.xp_gained, "xpAfterEfficiency": g.boosted_xp_after_efficiency,
+        "efficiency": g.efficiency, "leveledUp": g.skill_leveled_up, "newLevel": g.new_level, "atDailyCap": g.at_daily_cap,
+        "newTotalXp": g.new_total_xp as f64, "newDailyXpGained": f64::from(g.new_daily_xp_gained), "characterXpGain": g.character_xp_gain,
+        "characterXpAfter": g.character_xp_after as f64, "characterLevelBefore": f64::from(g.character_level_before),
+        "characterLevelAfter": g.character_level_after, "attributePointsAfter": f64::from(g.attribute_points_after),
+        "characterLeveledUp": g.character_leveled_up }
+}

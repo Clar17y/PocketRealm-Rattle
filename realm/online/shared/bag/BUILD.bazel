@@ -3,9 +3,16 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 rattle_library(
     name = "onlinebag",
     deps = [
+        "//progression:progression",
         "//realm/api:api",
+        "//realm/foreign/openrattle/crypto",
         "//realm/json:json",
+        "//realm/online/parts:onlineparts",
+        "//realm/online/rows/common:rowbase",
         "//realm/online/rows:rows",
+        "//realm/online/shared/growth:onlinegrowth",
+        "//realm/online/shared/pools:onlinepools",
+        "//realm/online/turns:onlineturns",
         "//realm/online/works:onlineworks",
         "@rattle//library/std",
     ],

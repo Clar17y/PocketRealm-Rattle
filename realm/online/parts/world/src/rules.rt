@@ -1,0 +1,8 @@
+//! A defeat returns only the unplayed part of the simulation. Guild tax never increases the refund.
+#[total]
+pub fn unused(budget: u32, stop: u32) -> u32
+    ensures exact { result ≡ specs.unused budget stop }
+    ensures bound { result ≤ budget }
+{
+    budget.saturating_sub(stop)
+}

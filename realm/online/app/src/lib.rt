@@ -6,6 +6,7 @@ mod entry;
 mod messages;
 mod chat;
 mod passwords;
+mod schedule;
 #[cfg(test)]
 mod tests;
 
@@ -88,7 +89,10 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
         stopping: only.is_some() && env::var("REFERENCE_DRAINING").as_deref() == Ok("1"),
         visits: Default::default(),
     };
-    let _timer = if only.is_none() { Some(board.periodic(clock.clone(), |_board, _now| {})) } else { None };
+    let _timer = if only.is_none() {
+        let mut slots = schedule::Schedule::default();
+        Some(board.periodic(clock.clone(), move |board, now| slots.tick(board, now)))
+    } else { None };
     let (resume, ready) = mpsc::channel::<(Ticket, Instant, Admission, u16)>();
     let mut passwords = passwords::Pool::new(&source, &bell);
     let mut swept = Instant::now();
@@ -120,7 +124,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
             let route = route.unwrap_or_else(|error| Dispatch::Say(onlineparts::refused(&error, &id)));
             let (bell, own) = (bell.clone(), id.clone());
             let answer = match route {
-                Dispatch::Limited(answer) => answer,
+                Dispatch::Reply(answer) => answer,
                 Dispatch::Say(done) => answer(done, id, None),
                 Dispatch::Password(request) => {
                     if passwords.submit(ticket, since, own, request) { continue; }

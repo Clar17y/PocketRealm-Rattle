@@ -1,0 +1,41 @@
+//! Guild and expedition projections until the hall and rounds services supply them.
+
+use super::*;
+use views::value;
+
+const MEMBERSHIP: &str = "SELECT g.id, m.role, json_build_object('id', g.id, 'name', g.name, 'tag', g.tag, \
+    'description', g.description, 'leaderId', g.leader_id, 'leaderUsername', leader.username, \
+    'level', g.level, 'xp', g.xp::text, 'memberCount', (SELECT count(*) FROM guild_members WHERE guild_id = g.id), \
+    'maxMembers', 10 + g.level / 2, 'recruitmentMode', g.recruitment_mode, 'minLevelRequirement', g.min_level_requirement, \
+    'taxRate', g.tax_rate, 'specialization', g.specialization, 'renown', g.renown, 'seasonalRenown', g.seasonal_renown, \
+    'treasuryTurns', g.treasury_turns, 'treasuryCap', 200000 + g.level::bigint * 15000, \
+    'createdAt', to_char(g.created_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'))::text \
+    FROM guild_members m JOIN guilds g ON m.guild_id = g.id LEFT JOIN players leader ON leader.id = g.leader_id WHERE m.player_id = $1";
+
+const MEMBERS: &str = "SELECT json_build_object('playerId', m.player_id, 'username', p.username, 'characterLevel', p.character_level, \
+    'role', m.role, 'joinedAt', to_char(m.joined_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
+    'totalTurnsContributed', m.total_turns_contributed, 'weeklyTurnsContributed', m.weekly_turns_contributed, \
+    'lastActiveAt', to_char(m.last_active_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
+    'isActive', m.last_active_at > TIMESTAMP 'epoch' + $2::bigint * INTERVAL '1 ms' - INTERVAL '48 hours')::text \
+    FROM guild_members m JOIN players p ON p.id = m.player_id WHERE m.guild_id = $1 ORDER BY m.role, m.joined_at";
+
+const COOLDOWNS: &str = "WITH clock AS (SELECT TIMESTAMP 'epoch' + $3::bigint * INTERVAL '1 ms' AS stamp) \
+    SELECT json_build_object('weeklyCooldowns', (SELECT json_object_agg(t.tier, to_char(expires_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')) \
+    FROM generate_series(1,3) t(tier) LEFT JOIN expedition_cooldowns c ON c.tier = t.tier AND c.player_id = $1 AND c.expires_at > stamp), \
+    'betweenCooldown', (SELECT to_char(max(completed_at) + INTERVAL '18 hours', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') \
+    FROM guild_expeditions WHERE guild_id = $2 AND status IN ('completed','failed') AND completed_at > stamp - INTERVAL '18 hours'), \
+    'hasActiveExpedition', EXISTS (SELECT 1 FROM guild_expeditions WHERE guild_id = $2 AND status IN ('recruiting','in_progress')))::text \
+    FROM clock";
+
+pub fn read(tx: &mut Tx<'_>, id: &str) -> Work<(Json, Json)> {
+    let now = tx.now;
+    let membership = tx.ask(MEMBERSHIP, &[&id])?;
+    let Some(row) = membership.get(0) else {
+        return Ok((Json::Null, object! { "weeklyCooldowns": object! {}, "betweenCooldown": Json::Null, "hasActiveExpedition": false }));
+    };
+    let guild = text(row, 0)?;
+    let members = zones::list(tx.ask(MEMBERS, &[&guild, &now])?)?;
+    let cooldowns = tx.ask(COOLDOWNS, &[&id, &guild, &now])?;
+    Ok((object! { "guild": value(row, 2)?, "role": text(row, 1)?, "members": members },
+        value(cooldowns.get(0).ok_or(Fault::BadRow)?, 0)?))
+}

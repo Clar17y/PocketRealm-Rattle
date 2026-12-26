@@ -1,7 +1,22 @@
 #![dialect(Rust)]
 
-//! Active events and activity exclusions.
+//! Active events, lifecycle management, spawning scheduler and activity exclusions.
 //! Source locations below are relative to apps/api/src/services.
+
+pub mod manage;
+pub mod schedule;
+pub mod templates;
+
+pub use manage::{
+    MAX_ACTIVE_EVENTS, MAX_WORLD_EVENTS, MAX_ZONE_EVENTS, SYSTEM_PLAYER_ID, SpawnParams, SpawnRates,
+    all_active, by_id, cancel, check_expedition, clear_stale_site, expire_stale, spawn,
+    spawn_rate_modifiers, summaries, system_message, to_json,
+};
+pub use schedule::{
+    BOSS_INITIAL_WAIT_MS, BOSS_SPAWN_INTERVAL_MS, EVENT_RESPAWN_DELAY_MS, MAX_BOSS_ENCOUNTERS,
+    SPAWN_SLOT, check_and_spawn, check_and_spawn_boss, create_boss_encounter, resolve_target,
+    try_spawn_boss, try_spawn_world_wide, try_spawn_zone,
+};
 
 use onlineworks::{Fault, Tx, Work};
 use json::Json;
@@ -19,29 +34,141 @@ pub struct Modifiers {
 pub struct Effects { pub multipliers: Modifiers, pub badges: Vec<Json> }
 pub struct Lockout { pub cleared_stale_site: bool, pub refusal: Option<api::Refusal> }
 
-fn unfinished<T>(_name: &str) -> Work<T> { Err(Fault::BadRow) }
+use rows::{Record, world_events::WorldEvent};
 
-/// worldEventService.ts:61,71 None selects world-wide rows only. Newest first.
-pub fn active(_tx: &mut Tx<'_>, _zone: Option<&str>) -> Work<Vec<Event>> {
-    unfinished("active")
+/// worldEventService.ts:61,71. Expiry is settled by the scheduler, never by these reads.
+pub fn active(tx: &mut Tx<'_>, zone: Option<&str>) -> Work<Vec<Event>> {
+    let select = rows::world_events::TABLE.select()
+        + " WHERE status='active' AND zone_id IS NOT DISTINCT FROM $1::text ORDER BY started_at DESC";
+    let events = tx.ask(&select, &[&zone])?;
+    let zone_name = match zone {
+        Some(id) if events.len() > 0 => {
+            let zones = tx.ask("SELECT name FROM zones WHERE id=$1::text", &[&id])?;
+            zones.get(0).map(|row| rowbase::text(row, 0)).transpose()?.flatten()
+        }
+        _ => None,
+    };
+    events.iter().map(|row| Ok(Event { row: WorldEvent::read(row)?, zone_name: zone_name.clone() })).collect()
 }
 
-/// worldEventService.ts:114,171
-pub fn effects(_zone: &[Event], _world: &[Event], _family: Option<&str>, _resource: Option<&str>) -> Work<Effects> {
-    unfinished("effects")
+fn applies(row: &WorldEvent, family: Option<&str>, resource: Option<&str>) -> bool {
+    let target = row.target_family.as_deref().filter(|s| !s.is_empty());
+    let item = row.target_resource.as_deref().filter(|s| !s.is_empty());
+    if target.is_none() && item.is_none() { return true; }
+    if let (Some(a), Some(b)) = (target, family) { return a == b; }
+    item.is_some() && item == resource
 }
 
-/// expeditionLockoutService.ts:75 Clear stale sites before checking site then expedition. Preserve cleanup on refusal.
-pub fn check_activity(_tx: &mut Tx<'_>, _player: &str) -> Work<Lockout> {
-    unfinished("check_activity")
+impl Modifiers {
+    fn apply(&mut self, row: &WorldEvent) -> Work<()> {
+        let Some((kind, direction)) = row.effect_type.rsplit_once('_') else { return Ok(()) };
+        let multiplier = match direction {
+            "up" => 1.0 + row.effect_value,
+            "down" => (1.0 - row.effect_value).max(0.1),
+            _ => return Ok(()),
+        };
+        let field = match kind {
+            "damage" => &mut self.mob_damage,
+            "hp" => &mut self.mob_hp,
+            "spawn_rate" => &mut self.mob_spawn_rate,
+            "drop_rate" => &mut self.resource_drop_rate,
+            "yield" => &mut self.resource_yield,
+            _ => return Ok(()),
+        };
+        *field *= multiplier;
+        if field.is_finite() { Ok(()) } else { Err(Fault::BadRow) }
+    }
+}
+
+/// worldEventService.ts:114,171. Badge exclusions do not change the applied multipliers.
+pub fn effects(zone: &[Event], world: &[Event], family: Option<&str>, resource: Option<&str>) -> Work<Effects> {
+    let family = family.filter(|s| !s.is_empty());
+    let resource = resource.filter(|s| !s.is_empty());
+    let mut multipliers = Modifiers { mob_damage: 1.0, mob_hp: 1.0, mob_spawn_rate: 1.0, resource_drop_rate: 1.0, resource_yield: 1.0 };
+    let mut badges = Vec::new();
+    for (global, group) in [(false, zone), (true, world)] {
+        for event in group {
+            let row = &event.row;
+            if !applies(row, family, resource) { continue; }
+            multipliers.apply(row)?;
+            if (family.is_some() && row.kind == "resource") || (resource.is_some() && row.kind == "mob") { continue; }
+            badges.push(json::object! { "title": row.title.as_str(), "effectType": row.effect_type.as_str(),
+                "effectValue": row.effect_value, "isGlobal": global });
+        }
+    }
+    Ok(Effects { multipliers, badges })
+}
+
+/// expeditionLockoutService.ts:75. The caller holds the player and must preserve cleanup on a later refusal.
+pub fn check_activity(tx: &mut Tx<'_>, player: &str) -> Work<Lockout> {
+    let data = tx.ask("SELECT p.active_encounter_site_id,
+            EXISTS(SELECT 1 FROM encounter_sites s WHERE s.id=p.active_encounter_site_id
+                AND s.player_id=p.id AND s.zone_id=p.current_zone_id),
+            EXISTS(SELECT 1 FROM guild_expedition_members m JOIN guild_expeditions e ON e.id=m.expedition_id
+                WHERE m.player_id=p.id AND e.status='in_progress')
+        FROM players p WHERE p.id=$1::text", &[&player])?;
+    let mut result = Lockout { cleared_stale_site: false, refusal: None };
+    let Some(row) = data.get(0) else { return Ok(result) };
+    if let Some(site) = rowbase::text(row, 0)?.filter(|s| !s.is_empty()) {
+        if rowbase::flag(row, 1)? == Some(false) {
+            let cleared = tx.ask("UPDATE players SET active_encounter_site_id=NULL
+                WHERE id=$1::text AND active_encounter_site_id=$2::text RETURNING id", &[&player, &site])?;
+            result.cleared_stale_site = cleared.len() > 0;
+        }
+        if !result.cleared_stale_site {
+            result.refusal = Some(api::refusal(400, "ENCOUNTER_SITE_LOCKED",
+                "Cannot perform this action while in an active encounter site"));
+            return Ok(result);
+        }
+    }
+    if rowbase::flag(row, 2)? == Some(true) {
+        result.refusal = Some(api::refusal(400, "EXPEDITION_LOCKED", "Cannot perform this action while on an active expedition"));
+    }
+    Ok(result)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn event(kind: &str, effect: &str, value: f64, family: Option<&str>) -> Event {
+        Event { row: WorldEvent { kind: kind.into(), effect_type: effect.into(), effect_value: value,
+            target_family: family.map(String::from), ..Default::default() }, zone_name: None }
+    }
+
     #[test]
-    fn unfinished_calls_abort_the_transaction() {
-        assert!(matches!(unfinished::<()>("test"), Err(Fault::BadRow)));
+    fn targets_badge_order_and_minimum_per_factor() {
+        let zone = [event("mob", "hp_down", 2.0, Some("wolves")), event("resource", "yield_up", 0.5, None)];
+        let world = [event("mob", "hp_up", 1.0, None), event("mob", "hp_down", 1.0, Some("bears"))];
+        let applied = effects(&zone, &world, Some("wolves"), None).unwrap();
+        assert_eq!(applied.multipliers.mob_hp, 0.2);
+        assert_eq!(applied.multipliers.resource_yield, 1.5);
+        assert_eq!(applied.badges.len(), 2);
+        assert!(matches!(applied.badges[0].get("isGlobal"), Some(Json::Flag(false))));
+        assert!(matches!(applied.badges[1].get("isGlobal"), Some(Json::Flag(true))));
+        let general = effects(&zone, &world, None, None).unwrap();
+        assert_eq!(general.multipliers.mob_hp, 2.0);
+        let mut both = event("mob", "damage_up", 1.0, Some("wolves"));
+        both.row.target_resource = Some("ore".into());
+        assert!(!applies(&both.row, Some("bears"), Some("ore")));
+        assert!(applies(&both.row, None, Some("ore")));
+    }
+
+    #[test]
+    fn templates_cover_all_68_entries_and_spawn_rate_modifiers() {
+        let all = templates::all();
+        assert_eq!(all.len(), 68);
+        assert_eq!(all[0].title, "Bountiful Harvest");
+        assert_eq!(all[0].scope, "zone");
+        assert_eq!(all[14].title, "{target} Weakening");
+        assert_eq!(all[15].fixed_target, Some("Abominations"));
+        assert_eq!(all[67].title, "Scarcity");
+        assert_eq!(templates::pick_weighted(&[], 0), None);
+        assert_eq!(templates::pick_weighted(&[15, 38, 67], 0), Some(15));
+        assert_eq!(templates::pick_weighted(&[15, 38, 67], u32::MAX), Some(67));
+        let z = [event("mob", "spawn_rate_up", 0.5, Some("wolves")), event("mob", "spawn_rate_down", 0.3, None)];
+        let rates = spawn_rate_modifiers(&z, &[]).unwrap();
+        assert!((rates.global - 0.7).abs() < 1e-12);
+        assert!((rates.by_family["wolves"] - 1.5).abs() < 1e-12);
     }
 }

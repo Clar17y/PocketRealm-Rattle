@@ -1,0 +1,49 @@
+//! One periodic thread. Slots submit through the ordinary board, never through the door.
+//! Rounds supplies the due-row scans and reducers. Missed ticks require one scan, not a burst.
+
+use onlineworks::Board;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Slot { BossRounds, ExpeditionRounds, Roulette, Spawns, Cleanup }
+
+#[derive(Default)]
+pub struct Schedule { second: Option<u64>, minute: Option<u64>, hour: Option<u64> }
+
+fn reached(last: &mut Option<u64>, slot: u64) -> bool {
+    if last.is_some_and(|seen| slot <= seen) { return false; }
+    *last = Some(slot);
+    true
+}
+
+impl Schedule {
+    fn due(&mut self, now: u64, mut run: impl FnMut(Slot)) {
+        if reached(&mut self.second, now / 1000) {
+            run(Slot::BossRounds);
+            run(Slot::ExpeditionRounds);
+            run(Slot::Roulette);
+        }
+        if reached(&mut self.minute, now / 60_000) { run(Slot::Spawns); }
+        if reached(&mut self.hour, now / 3_600_000) { run(Slot::Cleanup); }
+    }
+
+    pub fn tick(&mut self, board: &Board, now: u64) {
+        self.due(now, |slot| submit(board, slot, now));
+    }
+}
+
+fn submit(_board: &Board, _slot: Slot, _now: u64) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missed_ticks_and_backwards_clock() {
+        let mut schedule = Schedule::default();
+        for (now, expected) in [(0, 5), (999, 0), (1000, 3), (120_000, 4), (0, 0), (3_600_000, 5)] {
+            let mut slots = Vec::new();
+            schedule.due(now, |slot| slots.push(slot));
+            assert_eq!(slots.len(), expected);
+        }
+    }
+}

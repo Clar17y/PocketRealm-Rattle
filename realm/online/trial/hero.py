@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import subprocess
 import sys
 
 from check import player, put, receipts, server, sql, turns
@@ -55,7 +56,9 @@ def concurrent(s):
     put(a, 1_000, 0, NOW)
     put(b, 1_000, 0, NOW)
     before = receipts()
-    jobs = [(a, i % 5 + 1) for i in range(60)] + [(b, 7)] * 8
+    jobs = [(a, i % 5 + 1) for i in range(60)]
+    for i in range(8):
+        jobs.insert(i * 8, (b, 7))
     with ThreadPoolExecutor(24) as pool:
         replies = [pool.submit(s.spend, who, cost) for who, cost in jobs]
         seen = {a: [], b: []}
@@ -63,13 +66,15 @@ def concurrent(s):
             status, body, _ = reply.result()
             assert status == 200 and body["spent"] == cost, body
             seen[who].append((body["previousTurns"], body["currentTurns"], cost))
+    # The normal GET below can enqueue its own last-active write on the first authenticated visit.
+    saved = receipts() - before
+    assert saved == len(jobs), (saved, len(jobs))
     for who, chain in seen.items():
         balance = 1_000
         for old, new, cost in sorted(chain, reverse=True):
             assert old == balance and old - new == cost
             balance = new
         assert balance == turns(who) == read(s, who, "turns")["currentTurns"]
-    assert receipts() == before + len(jobs)
     print("ok 60 and 8 concurrent debits, every receipt and both balances")
 
 
@@ -93,9 +98,115 @@ def recovery(s):
     print("ok one recovery, one refusal, all pools rested with one debit")
 
 
+def taxed_rest(s):
+    who = player(513)
+    put(who, 9, 0, NOW)
+    sql(f"""INSERT INTO guilds(id,name,tag,leader_id,tax_rate) VALUES('rest-guild','Rest guild','REST','{who}',10);
+        INSERT INTO guild_members(guild_id,player_id,role) VALUES('rest-guild','{who}','leader');
+        UPDATE players SET current_hp=0,current_stamina=1000,current_mana=1000,last_hp_regen_at={NOW}
+        WHERE id='{who}'""")
+    preview = read(s, who, "hp/rest/estimate?turns=10")
+    assert (preview["taxRate"], preview["effectiveTurns"], preview["healAmount"]) == (10, 9, 18), preview
+    for amount, reason in [(1, "INVALID_TURNS"), (10, "INSUFFICIENT_TURNS")]:
+        status, body, _ = s.ask("POST", "/api/v1/hp/rest", who, {"turns": amount})
+        assert status == 400 and body["error"]["code"] == reason, body
+    assert turns(who) == 9
+    assert sql(f"SELECT current_hp,current_stamina,current_mana FROM players WHERE id='{who}'") == [["0", "1000", "1000"]]
+    assert sql(f"SELECT count(*) FROM activity_logs WHERE player_id='{who}'") == [["0"]]
+    put(who, 10, 0, NOW)
+    status, body, _ = s.ask("POST", "/api/v1/hp/rest", who, {"turns": 10})
+    assert status == 200 and body["currentHp"] == 18 and body["turnsSpent"] == 10, body
+    assert body["tax"] == {"amount": 1, "rate": 10, "guildId": "rest-guild"}, body
+    assert turns(who) == 0
+    assert sql(f"""SELECT treasury_turns,total_turns_contributed,weekly_turns_contributed,turns_spent
+        FROM guilds g JOIN guild_members m ON m.guild_id=g.id JOIN activity_logs a ON a.player_id=m.player_id
+        WHERE m.player_id='{who}'""") == [["1", "1", "1", "10"]]
+    print("ok taxed rest, zero effective turns, insufficient gross turns, one debit and one credit")
+
+
+def tutorial(s):
+    who = player(515)
+    sql(f"""INSERT INTO zones(id,name,travel_cost) VALUES('trial-zone','Trial zone',1);
+        UPDATE players SET tutorial_step=12,current_zone_id='trial-zone' WHERE id='{who}';
+        INSERT INTO chat_activities(id,event_type,actor_player_id,scope,message,created_at)
+        VALUES('recent','achievement','{who}','zone','Earlier achievement',{NOW}-INTERVAL '1 second')""")
+    status, body, _ = s.ask("PATCH", "/api/v1/player/tutorial", who, {"step": 13})
+    assert status == 200 and body == {"tutorialStep": 13}, body
+    status, body, _ = s.ask("PATCH", "/api/v1/player/tutorial", who, {"step": 13})
+    assert status == 400 and body["error"]["code"] == "INVALID_STEP", body
+    assert sql(f"""SELECT tutorial_completed,achievement_id,activity_type FROM player_stats
+        JOIN player_achievements USING(player_id) JOIN activity_logs USING(player_id)
+        WHERE player_id='{who}'""") == [["1", "tutorial_complete", "achievement"]]
+    assert sql(f"SELECT id FROM chat_activities WHERE actor_player_id='{who}'") == [["recent"]]
+    assert sql("SELECT count(*) FROM chat_messages WHERE channel_id='zone:trial-zone'") == [["0"]]
+    print("ok tutorial unlock, duplicate refusal and zone announcement cooldown")
+
+
+def lowered_level(s):
+    who = player(517)
+    sql(f"""INSERT INTO player_skills(id,player_id,skill_type,level,xp,last_xp_reset_at)
+        VALUES('lowered','{who}','melee',20,0,{NOW})""")
+    def buy(node):
+        return s.ask("POST", "/api/v1/skillpoints/allocate", who, {"nodeId": node})[:2]
+
+    assert buy("melee_power_strike")[0] == 200
+    assert buy("melee_cleave")[0] == 200
+    sql("UPDATE player_skills SET level=1 WHERE id='lowered'")
+    for node, reason in [("melee_cleave", "ALREADY_ALLOCATED"), ("melee_iron_skin", "INSUFFICIENT_POINTS")]:
+        status, body = buy(node)
+        assert status == 400 and body["error"]["code"] == reason, body
+    sql(f"""INSERT INTO player_skills(id,player_id,skill_type,level,xp,last_xp_reset_at)
+        VALUES('other-skill','{who}','magic',16,0,{NOW})""")
+    status, body = buy("melee_iron_skin")
+    assert status == 200 and body["availablePoints"] == 0, body
+    assert body["allocations"] == {"melee_power_strike": 5, "melee_cleave": 10, "melee_iron_skin": 5}
+    print("ok lower level retains purchases, duplicate before insufficient points, old gate does not block a new choice")
+
+
+def equipment(s):
+    who = player(511)
+    sql(f"""INSERT INTO item_templates(id,name,item_type,base_stats,max_durability)
+        VALUES('test-gear','Trial gear','armor','{{"health":4}}',10);
+        INSERT INTO items(id,owner_id,template_id,current_durability,bonus_stats)
+        VALUES('worn','{who}','test-gear',NULL,'{{"health":3}}'),('broken','{who}','test-gear',0,'{{"health":8}}');
+        INSERT INTO player_equipment(player_id,slot,item_id)
+        VALUES('{who}','body','worn'),('{who}','feet','broken')""")
+    assert read(s, who, "hp")["maxHp"] == 107
+    sql("UPDATE items SET current_durability=0.5 WHERE id='broken'")
+    assert read(s, who, "hp")["maxHp"] == 119
+    assert sql("SELECT count(*) FROM items WHERE id='worn' AND current_durability IS NULL") == [["1"]]
+    print("ok template and bonus, missing durability, broken gear and a fractional repair")
+
+
+def shared_rules(s):
+    who = player(509)
+    sql(f"""UPDATE players SET character_level=20,character_xp=0,attribute_points=5 WHERE id='{who}';
+        INSERT INTO player_skills(id,player_id,skill_type,level,xp,daily_xp_gained,last_xp_reset_at)
+        VALUES('test-skill','{who}','melee',20,0,7000,{NOW}-INTERVAL '12 hours');
+        INSERT INTO shop_items(id,key,name,description,cost,category)
+        VALUES('test-shop','test-shop','Trial boost','Trial',1,'buff');
+        INSERT INTO player_buffs(id,player_id,buff_type,bonus_value,remaining_uses,shop_item_id)
+        VALUES('test-charge','{who}','xp_boost',0.25,1,'test-shop')""")
+    subprocess.run(["./bin/hero_trial"], check=True, timeout=60)
+    assert read(s, who, "player/buffs") == {"buffs": []}
+    skill = read(s, who, "player/skills")["skills"][0]
+    assert (skill["level"], skill["xp"], skill["dailyXpGained"]) == (3, 270, 254), skill
+    assert skill["lastXpResetAt"] == "2026-06-17T12:00:00.000Z"
+    profile = read(s, who, "player/attributes")
+    assert (profile["characterXp"], profile["characterLevel"], profile["attributePoints"]) == (81, 2, 6), profile
+    assert sql(f"SELECT current_hp,current_stamina,current_mana,recovery_cost,is_recovering FROM players WHERE id='{who}'") == [
+        ["0", "12", "0", "100", "t"]]
+    print("ok level 20 with zero XP, two low thresholds, one boosted grant, knockout and resource floor")
+
+
 if __name__ == "__main__":
     with server(str(Path(sys.argv[1]).absolute().with_name("standstill"))) as service:
         absence(service)
         expiry(service)
         concurrent(service)
         recovery(service)
+        taxed_rest(service)
+        tutorial(service)
+        lowered_level(service)
+        equipment(service)
+        shared_rules(service)

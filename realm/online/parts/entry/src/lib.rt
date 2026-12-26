@@ -6,10 +6,15 @@ mod identity;
 mod links;
 mod starter;
 mod views;
+mod profile;
+mod bootstrap;
+mod catalogue;
+mod zones;
+mod skills;
+mod guild;
 mod events;
 mod roll;
 pub use events::CatchUp;
-
 
 use api::{Input, Refusal, refusal};
 use api::routes::Route;

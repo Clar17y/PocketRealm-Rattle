@@ -1,0 +1,8 @@
+-- Time before the same player may send to the channel again, in milliseconds.
+from Prim.Native.Nat use ℕ
+
+abbrev pub world : ℕ
+world = 2000
+
+abbrev pub other : ℕ
+other = 1000

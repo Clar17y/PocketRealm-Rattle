@@ -4,6 +4,7 @@
 //! Source locations below are relative to apps/api/src/services.
 
 mod rules;
+pub use rules::elapsed;
 use progression as xp;
 use rows::{Record, player_skills};
 use rows::player_skills::PlayerSkill;

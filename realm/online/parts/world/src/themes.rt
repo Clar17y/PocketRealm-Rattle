@@ -1,0 +1,136 @@
+//! Expedition keys and the ordered action IDs from expeditionDefinitions. Stats and names live in raidfight.
+pub(super) const THEMES: [&str; 4] = ["spider_nest", "wolf_pack", "bandit_camp", "corrupted_grove"];
+
+pub(super) fn entry(theme: u32, member: u32) -> Option<(&'static str, &'static [(&'static str, bool)])> {
+    match (theme, member) {
+        (0, 0) => Some(("expCavernSpider", &[
+            ("boss_physical_attack", false), ("boss_physical_attack", false), ("boss_poison_spray", true),
+        ])),
+        (0, 1) => Some(("expWebweaver", &[
+            ("boss_physical_attack", false), ("boss_root", false), ("boss_physical_attack", false),
+        ])),
+        (0, 2) => Some(("expBroodguard", &[
+            ("boss_physical_attack", false), ("boss_poison_spray", true), ("boss_physical_attack", false),
+            ("boss_root", false),
+        ])),
+        (0, 3) => Some(("expSilkStalker", &[
+            ("boss_physical_attack", false), ("boss_impale", false), ("boss_physical_attack", false),
+            ("boss_fear_howl", true),
+        ])),
+        (0, 4) => Some(("expSpiderMatriarch", &[
+            ("boss_physical_attack", false), ("boss_poison_spray", true), ("boss_summon_adds", false),
+            ("boss_physical_attack", false), ("boss_frenzy", false), ("boss_physical_attack", false),
+        ])),
+        (0, 5) => Some(("expSpiderling", &[
+            ("boss_physical_attack", false), ("boss_physical_attack", false),
+        ])),
+        (0, 6) => Some(("expVenomousSpitter", &[
+            ("boss_magic_attack", false), ("boss_venom_cloud", true), ("boss_magic_attack", false),
+        ])),
+        (0, 7) => Some(("expBroodqueen", &[
+            ("boss_poison_spray", true), ("boss_physical_attack", false), ("boss_wither", true),
+            ("boss_physical_attack", false), ("boss_summon_adds", false), ("boss_physical_attack", false),
+            ("boss_physical_attack", false), ("boss_mark_for_death", false), ("boss_impale", false),
+            ("boss_poison_spray", true), ("boss_summon_adds", false), ("boss_cocoon_burst", true),
+            ("boss_frenzy", false), ("boss_impale", false), ("boss_poison_spray", true),
+            ("boss_death_bloom", true), ("boss_impale", false), ("boss_summon_adds", false),
+        ])),
+        (1, 0) => Some(("expTimberWolf", &[
+            ("boss_physical_attack", false), ("boss_physical_attack", false), ("boss_physical_attack", false),
+        ])),
+        (1, 1) => Some(("expSnarler", &[
+            ("boss_physical_attack", false), ("boss_smoke_bomb", true), ("boss_physical_attack", false),
+        ])),
+        (1, 2) => Some(("expDireWolfExp", &[
+            ("boss_physical_attack", false), ("boss_physical_attack", false), ("boss_rally", false),
+            ("boss_physical_attack", false), ("boss_earthquake", true),
+        ])),
+        (1, 3) => Some(("expShadowWolf", &[
+            ("boss_magic_attack", false), ("boss_fear_howl", true), ("boss_magic_attack", false),
+            ("boss_physical_attack", false),
+        ])),
+        (1, 4) => Some(("expPackAlphaExp", &[
+            ("boss_physical_attack", false), ("boss_rally", false), ("boss_physical_attack", false),
+            ("boss_impale", false), ("boss_summon_adds", false), ("boss_physical_attack", false),
+        ])),
+        (1, 5) => Some(("expFrenziedWolf", &[
+            ("boss_physical_attack", false), ("boss_physical_attack", false),
+        ])),
+        (1, 6) => Some(("expHowlingSpirit", &[
+            ("boss_magic_attack", false), ("boss_shadow_bleed", true), ("boss_magic_attack", false),
+        ])),
+        (1, 7) => Some(("expFenris", &[
+            ("boss_rally", false), ("boss_physical_attack", false), ("boss_physical_attack", false),
+            ("boss_physical_attack", false), ("boss_summon_adds", false), ("boss_physical_attack", false),
+            ("boss_mark_for_death", false), ("boss_physical_attack", false), ("boss_execution_strike", false),
+            ("boss_fear_howl", true), ("boss_summon_adds", false), ("boss_physical_attack", false),
+            ("boss_frenzy", false), ("boss_execution_strike", false), ("boss_fear_howl", true),
+            ("boss_terrifying_howl", true), ("boss_execution_strike", false), ("boss_physical_attack", false),
+        ])),
+        (2, 0) => Some(("expBanditThug", &[
+            ("boss_physical_attack", false), ("boss_physical_attack", false), ("boss_root", false),
+        ])),
+        (2, 1) => Some(("expBanditArcherExp", &[
+            ("boss_physical_attack", false), ("boss_physical_attack", false), ("boss_physical_attack", false),
+        ])),
+        (2, 2) => Some(("expBanditAssassin", &[
+            ("boss_physical_attack", false), ("boss_impale", false), ("boss_smoke_bomb", true),
+            ("boss_physical_attack", false),
+        ])),
+        (2, 3) => Some(("expBanditShaman", &[
+            ("boss_magic_attack", false), ("boss_weaken", true), ("boss_magic_attack", false),
+            ("boss_regenerate", false),
+        ])),
+        (2, 4) => Some(("expWarChief", &[
+            ("boss_physical_attack", false), ("boss_rally", false), ("boss_physical_attack", false),
+            ("boss_impale", false), ("boss_summon_adds", false), ("boss_shield_wall", false),
+        ])),
+        (2, 5) => Some(("expBanditGrunt", &[
+            ("boss_physical_attack", false), ("boss_physical_attack", false),
+        ])),
+        (2, 6) => Some(("expKnifeThrower", &[
+            ("boss_physical_attack", false), ("boss_throwing_knives", true), ("boss_physical_attack", false),
+        ])),
+        (2, 7) => Some(("expBanditKing", &[
+            ("boss_rally", false), ("boss_physical_attack", false), ("boss_smoke_bomb", true),
+            ("boss_physical_attack", false), ("boss_summon_adds", false), ("boss_physical_attack", false),
+            ("boss_mark_for_death", false), ("boss_physical_attack", false), ("boss_execution_strike", false),
+            ("boss_summon_adds", false), ("boss_shield_wall", false), ("boss_earthquake", true),
+            ("boss_frenzy", false), ("boss_execution_strike", false), ("boss_summon_adds", false),
+            ("boss_desperate_fury", true), ("boss_execution_strike", false), ("boss_physical_attack", false),
+        ])),
+        (3, 0) => Some(("expBlightedSapling", &[
+            ("boss_physical_attack", false), ("boss_physical_attack", false), ("boss_physical_attack", false),
+        ])),
+        (3, 1) => Some(("expFungalSpore", &[
+            ("boss_magic_attack", false), ("boss_poison_spray", true), ("boss_magic_attack", false),
+        ])),
+        (3, 2) => Some(("expCorruptedTreant", &[
+            ("boss_physical_attack", false), ("boss_earthquake", true), ("boss_bark_shield", false),
+            ("boss_regenerate", false),
+        ])),
+        (3, 3) => Some(("expBlightedDryad", &[
+            ("boss_magic_attack", false), ("boss_wither", true), ("boss_nature_curse", false),
+            ("boss_regenerate", false),
+        ])),
+        (3, 4) => Some(("expGroveWarden", &[
+            ("boss_earthquake", true), ("boss_physical_attack", false), ("boss_root", false),
+            ("boss_regenerate", false), ("boss_summon_adds", false), ("boss_physical_attack", false),
+        ])),
+        (3, 5) => Some(("expThornVine", &[
+            ("boss_physical_attack", false), ("boss_root", false),
+        ])),
+        (3, 6) => Some(("expBlightedSpore", &[
+            ("boss_magic_attack", false), ("boss_blight_cloud", true), ("boss_magic_attack", false),
+        ])),
+        (3, 7) => Some(("expRotHeart", &[
+            ("boss_wither", true), ("boss_magic_attack", false), ("boss_nature_curse", false),
+            ("boss_magic_attack", false), ("boss_summon_adds", false), ("boss_regenerate", false),
+            ("boss_blight_wave", true), ("boss_nature_curse", false), ("boss_magic_attack", false),
+            ("boss_magic_attack", false), ("boss_summon_adds", false), ("boss_regenerate", false),
+            ("boss_frenzy", false), ("boss_magic_attack", false), ("boss_blight_wave", true),
+            ("boss_death_bloom", true), ("boss_regenerate", false), ("boss_nature_curse", false),
+        ])),
+        _ => None,
+    }
+}

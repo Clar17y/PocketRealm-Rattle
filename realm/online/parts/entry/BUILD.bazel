@@ -4,6 +4,13 @@ rattle_library(
     name = "onlineentry",
     deps = [
         "//realm/api:api",
+        "//realm/online/shared/bag:onlinebag",
+        "//realm/online/shared/events:onlineevents",
+        "//realm/online/shared/gear:onlinegear",
+        "//realm/online/shared/pools:onlinepools",
+        "//realm/online/shared/growth:onlinegrowth",
+        "//realm/badges:badges",
+        "//realm/talents:talents",
         "//realm/worldevents:worldevents",
         "//realm/wilds:wilds",
         "//spawns:spawns",

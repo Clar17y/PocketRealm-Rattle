@@ -1,15 +1,330 @@
 #![dialect(Rust)]
 
-//! Guilds, tax, contracts, projects and upgrades.
+//! Guilds, tax, contracts, projects, upgrades and specialization.
 
-use api::routes::Route;
+mod core;
+mod defs;
+mod membership;
+mod works;
+
+use api::routes::{Method, Route};
 use api::{Input, Refusal};
+use core::SettingsPatch;
 use jwt::Claims;
-use onlineworks::Act;
+use onlinebase::Base;
+use onlineworks::{Act, Done, Fault, Mode, Root, Tx, Work};
+
+enum Action {
+    AdminTreasury(i32),
+    MyGuild,
+    Create { name: String, tag: String, description: Option<String> },
+    Search { query: Option<String>, page: i64 },
+    GetGuild(String),
+    UpdateSettings { id: String, patch: SettingsPatch },
+    Disband(String),
+    Join(String),
+    Leave(String),
+    Request(String),
+    ListRequests(String),
+    RespondRequest { id: String, request_id: String, accept: bool },
+    Kick { id: String, target_id: String },
+    Promote { id: String, target_id: String },
+    Demote { id: String, target_id: String },
+    Transfer { id: String, target_id: String },
+    Log { id: String, page: i64 },
+    GetUpgrades(String),
+    ActivateUpgrade { id: String, upgrade_key: String, tier: i32 },
+    GetContracts(String),
+    GetProjects(String),
+    StartProject { id: String, project_key: String },
+    ContributeTurns { id: String, project_id: String, amount: i32, source: String },
+    ContributeMaterials { id: String, project_id: String, template_id: String, quantity: i32 },
+    GetSpecialization(String),
+    SelectSpecialization { id: String, path: String },
+    RespecSpecialization { id: String, path: String },
+}
+
+struct Hall {
+    player: String,
+    players: Vec<String>,
+    request: String,
+    seed: u32,
+    action: Action,
+}
+
+fn whole_i32(value: f64) -> Result<i32, Refusal> {
+    if !value.is_finite() || value.fract() != 0.0 || value < f64::from(i32::MIN) || value > f64::from(i32::MAX) {
+        return Err(api::refusal(400, "VALIDATION_ERROR", "Invalid numeric value"));
+    }
+    Ok(value as i32)
+}
+
+fn whole_i64(value: f64) -> Result<i64, Refusal> {
+    if !value.is_finite() || value.fract() != 0.0 || value < 0.0 || value > 9_007_199_254_740_991.0 {
+        return Err(api::refusal(400, "VALIDATION_ERROR", "Invalid numeric value"));
+    }
+    Ok(value as i64)
+}
 
 /// The action behind a checked request, or None if the address belongs to another part.
-pub fn route(_route: &Route, _input: &Input, _claims: Option<&Claims>, _id: &str, _seed: u32)
+pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, seed: u32)
     -> Result<Option<Box<dyn Act + Send>>, Refusal>
 {
-    Ok(None)
+    let action = match (route.method, route.path, input) {
+        (Method::Post, "/api/v1/admin/guild/treasury", Input::Amount { amount }) =>
+            Action::AdminTreasury(whole_i32(*amount)?),
+        (Method::Get, "/api/v1/guild", Input::Empty) => Action::MyGuild,
+        (Method::Post, "/api/v1/guild", Input::FoundGuild { name, tag, description }) =>
+            Action::Create { name: name.clone(), tag: tag.clone(), description: description.clone().flatten() },
+        (Method::Get, "/api/v1/guild/search", Input::GuildSearch { search, page }) =>
+            Action::Search { query: search.clone(), page: whole_i64(*page)? },
+        (Method::Get, "/api/v1/guild/:id", Input::Id { id: gid }) => Action::GetGuild(gid.clone()),
+        (Method::Patch, "/api/v1/guild/:id", Input::ChangeGuild {
+            id: gid, recruitment_mode, min_level_requirement, tax_rate, description,
+        }) => Action::UpdateSettings {
+            id: gid.clone(),
+            patch: SettingsPatch {
+                recruitment_mode: recruitment_mode.clone(),
+                min_level_requirement: min_level_requirement.map(whole_i32).transpose()?,
+                tax_rate: tax_rate.map(whole_i32).transpose()?,
+                description: description.clone(),
+            },
+        },
+        (Method::Delete, "/api/v1/guild/:id", Input::Id { id: gid }) => Action::Disband(gid.clone()),
+        (Method::Post, "/api/v1/guild/:id/join", Input::Id { id: gid }) => Action::Join(gid.clone()),
+        (Method::Post, "/api/v1/guild/:id/leave", Input::Id { id: gid }) => Action::Leave(gid.clone()),
+        (Method::Post, "/api/v1/guild/:id/request", Input::Id { id: gid }) => Action::Request(gid.clone()),
+        (Method::Get, "/api/v1/guild/:id/requests", Input::Id { id: gid }) => Action::ListRequests(gid.clone()),
+        (Method::Post, "/api/v1/guild/:id/requests/:requestId/accept", Input::GuildRequest { id: gid, request_id }) =>
+            Action::RespondRequest { id: gid.clone(), request_id: request_id.clone(), accept: true },
+        (Method::Post, "/api/v1/guild/:id/requests/:requestId/reject", Input::GuildRequest { id: gid, request_id }) =>
+            Action::RespondRequest { id: gid.clone(), request_id: request_id.clone(), accept: false },
+        (Method::Post, "/api/v1/guild/:id/kick", Input::GuildTarget { id: gid, target_id }) =>
+            Action::Kick { id: gid.clone(), target_id: target_id.clone() },
+        (Method::Post, "/api/v1/guild/:id/promote", Input::GuildTarget { id: gid, target_id }) =>
+            Action::Promote { id: gid.clone(), target_id: target_id.clone() },
+        (Method::Post, "/api/v1/guild/:id/demote", Input::GuildTarget { id: gid, target_id }) =>
+            Action::Demote { id: gid.clone(), target_id: target_id.clone() },
+        (Method::Post, "/api/v1/guild/:id/transfer", Input::GuildTarget { id: gid, target_id }) =>
+            Action::Transfer { id: gid.clone(), target_id: target_id.clone() },
+        (Method::Get, "/api/v1/guild/:id/log", Input::GuildLog { id: gid, page }) =>
+            Action::Log { id: gid.clone(), page: whole_i64(*page)? },
+        (Method::Get, "/api/v1/guild/:id/upgrades", Input::Id { id: gid }) => Action::GetUpgrades(gid.clone()),
+        (Method::Post, "/api/v1/guild/:id/upgrades/activate", Input::Upgrade { id: gid, upgrade_key, tier }) =>
+            Action::ActivateUpgrade { id: gid.clone(), upgrade_key: upgrade_key.clone(), tier: whole_i32(*tier)? },
+        (Method::Get, "/api/v1/guild/:id/contracts", Input::Id { id: gid }) => Action::GetContracts(gid.clone()),
+        (Method::Get, "/api/v1/guild/:id/projects", Input::Id { id: gid }) => Action::GetProjects(gid.clone()),
+        (Method::Post, "/api/v1/guild/:id/projects/start", Input::Project { id: gid, project_key }) =>
+            Action::StartProject { id: gid.clone(), project_key: project_key.clone() },
+        (Method::Post, "/api/v1/guild/:id/projects/:projectId/contribute/turns",
+            Input::ContributeTurns { id: gid, project_id, amount, source }) =>
+            Action::ContributeTurns {
+                id: gid.clone(), project_id: project_id.clone(), amount: whole_i32(*amount)?, source: source.clone(),
+            },
+        (Method::Post, "/api/v1/guild/:id/projects/:projectId/contribute/materials",
+            Input::ContributeMaterials { id: gid, project_id, template_id, quantity }) =>
+            Action::ContributeMaterials {
+                id: gid.clone(), project_id: project_id.clone(), template_id: template_id.clone(),
+                quantity: whole_i32(*quantity)?,
+            },
+        (Method::Get, "/api/v1/guild/:id/specialization", Input::Id { id: gid }) =>
+            Action::GetSpecialization(gid.clone()),
+        (Method::Post, "/api/v1/guild/:id/specialization/select", Input::Path { id: gid, path }) =>
+            Action::SelectSpecialization { id: gid.clone(), path: path.clone() },
+        (Method::Post, "/api/v1/guild/:id/specialization/respec", Input::Path { id: gid, path }) =>
+            Action::RespecSpecialization { id: gid.clone(), path: path.clone() },
+        _ => return Ok(None),
+    };
+    let Some(sender) = claims else { return Ok(None) };
+    let mut players = match &action {
+        Action::Search { .. } | Action::GetGuild(_) => Vec::new(),
+        Action::Kick { target_id, .. } | Action::Promote { target_id, .. }
+            | Action::Demote { target_id, .. } | Action::Transfer { target_id, .. } => {
+            if target_id == &sender.player {
+                vec![sender.player.clone()]
+            } else {
+                vec![sender.player.clone(), target_id.clone()]
+            }
+        }
+        _ => vec![sender.player.clone()],
+    };
+    players.sort_unstable();
+    players.dedup();
+    Ok(Some(Box::new(Hall { player: sender.player.clone(), players, request: id.to_string(), seed, action })))
+}
+
+impl Hall {
+    fn target_guild(&self) -> Option<&str> {
+        match &self.action {
+            Action::UpdateSettings { id, .. } | Action::Disband(id) | Action::Join(id) | Action::Leave(id)
+                | Action::Request(id) | Action::RespondRequest { id, .. } | Action::Kick { id, .. }
+                | Action::Promote { id, .. } | Action::Demote { id, .. } | Action::Transfer { id, .. }
+                | Action::ActivateUpgrade { id, .. } | Action::GetContracts(id) | Action::StartProject { id, .. }
+                | Action::ContributeTurns { id, .. } | Action::ContributeMaterials { id, .. }
+                | Action::SelectSpecialization { id, .. } | Action::RespecSpecialization { id, .. } => Some(id.as_str()),
+            _ => None,
+        }
+    }
+}
+
+impl Act for Hall {
+    fn players(&self) -> &[String] { &self.players }
+
+    fn shared_keys(&self) -> Vec<String> {
+        if self.mode() != Mode::Write { return Vec::new(); }
+        match self.target_guild() {
+            Some(gid) => vec![format!("guild/{gid}")],
+            None => Vec::new(),
+        }
+    }
+
+    fn mode(&self) -> Mode {
+        match self.action {
+            Action::MyGuild | Action::Search { .. } | Action::GetGuild(_) | Action::ListRequests(_)
+                | Action::Log { .. } | Action::GetUpgrades(_) | Action::GetProjects(_)
+                | Action::GetSpecialization(_) => Mode::Snapshot,
+            _ => Mode::Write,
+        }
+    }
+
+    fn seed(&self) -> u32 { self.seed }
+
+    fn roster(&self, db: &mut Base, _roots: &[Root]) -> Work<Vec<String>> {
+        let mut ids = self.players.clone();
+        if let Action::RespondRequest { request_id, accept: true, .. } = &self.action {
+            let rows = db.ask("SELECT player_id FROM guild_join_requests WHERE id = $1::text", &[request_id])?;
+            if let Some(row) = rows.get(0) {
+                if let Some(pid) = row.get_text(0).map_err(|_| Fault::BadRow)? {
+                    ids.push(pid.to_string());
+                }
+            }
+        }
+        Ok(ids)
+    }
+
+    fn guilds(&self, db: &mut Base, ids: &[String]) -> Work<Vec<String>> {
+        if self.mode() != Mode::Write || matches!(self.action, Action::Create { .. }) {
+            return Ok(Vec::new());
+        }
+        let mut out = Vec::new();
+        if let Some(gid) = self.target_guild() {
+            out.push(gid.to_string());
+        }
+        if !ids.is_empty() {
+            let id_vec: Vec<String> = ids.to_vec();
+            let rows = db.ask("SELECT guild_id FROM guild_members WHERE player_id = ANY($1::text[])", &[&id_vec])?;
+            for row in &rows {
+                if let Some(gid) = row.get_text(0).map_err(|_| Fault::BadRow)? {
+                    out.push(gid.to_string());
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let req = self.request.as_str();
+        let me = self.player.as_str();
+        match &self.action {
+            Action::AdminTreasury(amount) => core::admin_grant_treasury(tx, req, me, *amount),
+            Action::MyGuild => core::get_my_guild(tx, me),
+            Action::Create { name, tag, description } =>
+                core::create_guild(tx, req, me, name, tag, description.as_deref()),
+            Action::Search { query, page } => core::search_guilds(tx, query.as_deref(), *page),
+            Action::GetGuild(gid) => core::get_guild(tx, req, gid),
+            Action::UpdateSettings { id, patch } => core::update_settings(tx, req, me, id, patch),
+            Action::Disband(gid) => core::disband_guild(tx, req, me, gid),
+            Action::Join(gid) => membership::join_guild(tx, req, me, gid),
+            Action::Leave(_) => membership::leave_guild(tx, req, me),
+            Action::Request(gid) => membership::request_join(tx, req, me, gid),
+            Action::ListRequests(gid) => membership::list_requests(tx, req, me, gid),
+            Action::RespondRequest { request_id, accept, .. } =>
+                membership::respond_request(tx, req, me, request_id, *accept),
+            Action::Kick { target_id, .. } => membership::kick_member(tx, req, me, target_id),
+            Action::Promote { target_id, .. } => membership::promote_member(tx, req, me, target_id),
+            Action::Demote { target_id, .. } => membership::demote_member(tx, req, me, target_id),
+            Action::Transfer { target_id, .. } => membership::transfer_leadership(tx, req, me, target_id),
+            Action::Log { id, page } => core::get_guild_log(tx, req, me, id, *page),
+            Action::GetUpgrades(gid) => works::get_upgrades(tx, req, me, gid),
+            Action::ActivateUpgrade { id, upgrade_key, tier } =>
+                works::activate_upgrade(tx, req, me, id, upgrade_key, *tier),
+            Action::GetContracts(gid) => works::get_contracts(tx, req, me, gid),
+            Action::GetProjects(gid) => works::get_projects(tx, req, me, gid),
+            Action::StartProject { id, project_key } => works::start_project(tx, req, me, id, project_key),
+            Action::ContributeTurns { id, project_id, amount, source } =>
+                works::contribute_turns(tx, req, me, id, project_id, *amount, source),
+            Action::ContributeMaterials { id, project_id, template_id, quantity } =>
+                works::contribute_materials(tx, req, me, id, project_id, template_id, *quantity),
+            Action::GetSpecialization(gid) => works::get_specialization(tx, req, me, gid),
+            Action::SelectSpecialization { id, path } => works::select_specialization(tx, req, me, id, path),
+            Action::RespecSpecialization { id, path } => works::respec_specialization(tx, req, me, id, path),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use api::{Call, Sender};
+    use json::{Json, object};
+
+    fn claims(player: &str, role: &str) -> Claims {
+        Claims {
+            account: "acc".to_string(),
+            player: player.to_string(),
+            username: "Tester".to_string(),
+            season: None,
+            role: role.to_string(),
+            name: None,
+        }
+    }
+
+    #[test]
+    fn all_twenty_eight_routes_dispatch() {
+        let user = claims("p1", "player");
+        let admin = claims("p1", "admin");
+        let gid = "11111111-1111-4111-8111-111111111111";
+        let tid = "22222222-2222-4222-8222-222222222222";
+        let cases: &[(Method, &str, Call, &Claims)] = &[
+            (Method::Post, "/api/v1/admin/guild/treasury", Call { sender: Sender::Admin, address: object! {}, query: object! {}, body: object! { "amount": 500u32 } }, &admin),
+            (Method::Get, "/api/v1/guild", Call { sender: Sender::Player, address: object! {}, query: object! {}, body: object! {} }, &user),
+            (Method::Post, "/api/v1/guild", Call { sender: Sender::Player, address: object! {}, query: object! {}, body: object! { "name": "Guild One", "tag": "G1" } }, &user),
+            (Method::Get, "/api/v1/guild/search", Call { sender: Sender::Player, address: object! {}, query: object! {}, body: object! {} }, &user),
+            (Method::Get, "/api/v1/guild/g1", Call { sender: Sender::Player, address: object! { "id": gid }, query: object! {}, body: object! {} }, &user),
+            (Method::Patch, "/api/v1/guild/g1", Call { sender: Sender::Player, address: object! { "id": gid }, query: object! {}, body: object! { "taxRate": 10u32 } }, &user),
+            (Method::Delete, "/api/v1/guild/g1", Call { sender: Sender::Player, address: object! { "id": gid }, query: object! {}, body: object! {} }, &user),
+            (Method::Post, "/api/v1/guild/g1/join", Call { sender: Sender::Player, address: object! { "id": gid }, query: object! {}, body: object! {} }, &user),
+            (Method::Post, "/api/v1/guild/g1/leave", Call { sender: Sender::Player, address: object! { "id": gid }, query: object! {}, body: object! {} }, &user),
+            (Method::Post, "/api/v1/guild/g1/request", Call { sender: Sender::Player, address: object! { "id": gid }, query: object! {}, body: object! {} }, &user),
+            (Method::Get, "/api/v1/guild/g1/requests", Call { sender: Sender::Player, address: object! { "id": gid }, query: object! {}, body: object! {} }, &user),
+            (Method::Post, "/api/v1/guild/g1/requests/r1/accept", Call { sender: Sender::Player, address: object! { "id": gid, "requestId": tid }, query: object! {}, body: object! {} }, &user),
+            (Method::Post, "/api/v1/guild/g1/requests/r1/reject", Call { sender: Sender::Player, address: object! { "id": gid, "requestId": tid }, query: object! {}, body: object! {} }, &user),
+            (Method::Post, "/api/v1/guild/g1/kick", Call { sender: Sender::Player, address: object! { "id": gid }, query: object! {}, body: object! { "targetId": tid } }, &user),
+            (Method::Post, "/api/v1/guild/g1/promote", Call { sender: Sender::Player, address: object! { "id": gid }, query: object! {}, body: object! { "targetId": tid } }, &user),
+            (Method::Post, "/api/v1/guild/g1/demote", Call { sender: Sender::Player, address: object! { "id": gid }, query: object! {}, body: object! { "targetId": tid } }, &user),
+            (Method::Post, "/api/v1/guild/g1/transfer", Call { sender: Sender::Player, address: object! { "id": gid }, query: object! {}, body: object! { "targetId": tid } }, &user),
+            (Method::Get, "/api/v1/guild/g1/log", Call { sender: Sender::Player, address: object! { "id": gid }, query: object! {}, body: object! {} }, &user),
+            (Method::Get, "/api/v1/guild/g1/upgrades", Call { sender: Sender::Player, address: object! { "id": gid }, query: object! {}, body: object! {} }, &user),
+            (Method::Post, "/api/v1/guild/g1/upgrades/activate", Call { sender: Sender::Player, address: object! { "id": gid }, query: object! {}, body: object! { "upgradeKey": "xp_boost", "tier": 1u32 } }, &user),
+            (Method::Get, "/api/v1/guild/g1/contracts", Call { sender: Sender::Player, address: object! { "id": gid }, query: object! {}, body: object! {} }, &user),
+            (Method::Get, "/api/v1/guild/g1/projects", Call { sender: Sender::Player, address: object! { "id": gid }, query: object! {}, body: object! {} }, &user),
+            (Method::Post, "/api/v1/guild/g1/projects/start", Call { sender: Sender::Player, address: object! { "id": gid }, query: object! {}, body: object! { "projectKey": "war_room" } }, &user),
+            (Method::Post, "/api/v1/guild/g1/projects/p1/contribute/turns", Call { sender: Sender::Player, address: object! { "id": gid, "projectId": tid }, query: object! {}, body: object! { "amount": 50u32 } }, &user),
+            (Method::Post, "/api/v1/guild/g1/projects/p1/contribute/materials", Call { sender: Sender::Player, address: object! { "id": gid, "projectId": tid }, query: object! {}, body: object! { "templateId": tid, "quantity": 5u32 } }, &user),
+            (Method::Get, "/api/v1/guild/g1/specialization", Call { sender: Sender::Player, address: object! { "id": gid }, query: object! {}, body: object! {} }, &user),
+            (Method::Post, "/api/v1/guild/g1/specialization/select", Call { sender: Sender::Player, address: object! { "id": gid }, query: object! {}, body: object! { "path": "warfare" } }, &user),
+            (Method::Post, "/api/v1/guild/g1/specialization/respec", Call { sender: Sender::Player, address: object! { "id": gid }, query: object! {}, body: object! { "path": "industry" } }, &user),
+        ];
+        assert_eq!(cases.len(), 28);
+        for (m, path, call, who) in cases {
+            let (found, _) = api::routes::find(*m, path).unwrap();
+            let input = api::routes::check(found, call).ok().unwrap();
+            let act = route(found, &input, Some(who), "req-1", 7).ok().unwrap();
+            assert!(act.is_some(), "missing dispatch for {path}");
+        }
+        let (other, _) = api::routes::find(Method::Get, "/api/v1/turns").unwrap();
+        let none = route(other, &Input::Empty, Some(&user), "req-1", 7).ok().unwrap();
+        assert!(none.is_none());
+        let _ = Json::Null;
+    }
 }

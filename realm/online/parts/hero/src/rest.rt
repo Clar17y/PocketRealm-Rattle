@@ -13,32 +13,14 @@ fn hp(value: Hp) -> Work<Json> {
     })
 }
 
-fn resource(value: Pool, full: bool) -> Work<Json> {
-    let mut result = object! { "current": value.current, "max": value.max, "regenPerSecond": value.regen_per_second };
-    if full {
-        append(&mut result, "regenPerRound", value.regen_per_round.into());
-        append(&mut result, "restHealPerTurn", value.rest_heal_per_turn.into());
-    } else {
-        append(&mut result, "lastRegenAt", date(value.last)?.into());
-    }
-    Ok(result)
+fn resource(value: Pool) -> Json {
+    object! { "current": value.current, "max": value.max, "regenPerSecond": value.regen_per_second,
+        "regenPerRound": value.regen_per_round, "restHealPerTurn": value.rest_heal_per_turn }
 }
 
-fn resources(value: Resources, full: bool) -> Work<Json> {
-    let mut result = object! { "stamina": resource(value.stamina, full)?, "mana": resource(value.mana, full)? };
-    if full {
-        append(&mut result, "lastStaminaRegenAt", date(value.stamina.last)?.into());
-        append(&mut result, "lastManaRegenAt", date(value.mana.last)?.into());
-    }
-    Ok(result)
-}
-
-pub(super) fn updates(tx: &mut Tx<'_>, player: &str, with_hp: bool) -> Work<Json> {
-    let mut result = Json::Object(Vec::new());
-    if with_hp { append(&mut result, "hp", hp(pools::hp(tx, player)?.ok_or(Fault::BadRow)?)?); }
-    let energy = pools::resources(tx, player, None)?.ok_or(Fault::BadRow)?;
-    append(&mut result, "resources", resources(energy, false)?);
-    Ok(result)
+fn resources(value: Resources) -> Work<Json> {
+    Ok(object! { "stamina": resource(value.stamina), "mana": resource(value.mana),
+        "lastStaminaRegenAt": date(value.stamina.last)?, "lastManaRegenAt": date(value.mana.last)? })
 }
 
 impl Hero {
@@ -49,7 +31,7 @@ impl Hero {
                 Some(state) => Ok(json(200, &hp(state)?)), None => Ok(self.missing()),
             },
             Action::Resources => return match pools::resources(tx, player, None)? {
-                Some(state) => Ok(json(200, &resources(state, true)?)), None => Ok(self.missing()),
+                Some(state) => Ok(json(200, &resources(state)?)), None => Ok(self.missing()),
             },
             Action::Estimate(kind, requested) => return self.estimate(tx, kind, requested),
             Action::Recover => {
@@ -63,12 +45,7 @@ impl Hero {
                 let value = match pools::rest(tx, player, kind, turns)? {
                     Ok(value) => value, Err(error) => return Ok(refused(&error, &self.request)),
                 };
-                let tax = match value.tax.rate.guild_id {
-                    Some(id) if value.tax.tax_amount > 0 => object! {
-                        "guildId": id, "rate": value.tax.rate.percent, "amount": value.tax.tax_amount
-                    },
-                    _ => Json::Null,
-                };
+                let tax = onlinetax::info(&value.tax)?;
                 let (label, details, mut body) = if kind == Kind::All {
                     let result = object! { "previousHp": value.previous, "healedAmount": value.healed,
                         "currentHp": f64::from(value.previous) + value.healed, "maxHp": value.max };
@@ -88,20 +65,19 @@ impl Hero {
         let bank = onlineturns::state(tx, player)?.ok_or(Fault::BadRow)?;
         append(&mut reply, "turnsSpent", spent.into());
         append(&mut reply, "turns", object! { "currentTurns": bank.turns, "timeToCapMs": bank.wait, "lastRegenAt": iso(bank.last) });
-        append(&mut reply, "stateUpdates", updates(tx, player, true)?);
+        append(&mut reply, "stateUpdates", updates(tx, player, &[Field::Hp, Field::Resources])?);
         log(tx, player, label, spent, &details)?;
         Ok(json(200, &reply))
     }
 
     fn estimate(&self, tx: &mut Tx<'_>, kind: Kind, requested: f64) -> Work<Done> {
         let (current, max, rate) = if kind == Kind::All {
-            let Some(h) = pools::hp(tx, &self.player)? else { return Ok(self.missing()) };
+            let Some((h, rate, exit)) = pools::hp_for_rest(tx, &self.player)? else { return Ok(self.missing()) };
             if h.recovering {
                 return Ok(json(200, &object! { "isRecovering": true, "recoveryCost": h.recovery_cost.map(f64::from),
-                    "recoveryExitHp": h.max / 4 }));
+                    "recoveryExitHp": exit }));
             }
-            let stats = growth::progression(tx, &self.player)?.ok_or(Fault::BadRow)?.attributes;
-            (h.current, h.max, 2.0 + f64::from(stats.vitality) * 0.2)
+            (h.current, h.max, rate)
         } else {
             let Some(r) = pools::resources(tx, &self.player, None)? else { return Ok(self.missing()) };
             let pool = if kind == Kind::Mana { r.mana } else { r.stamina };
