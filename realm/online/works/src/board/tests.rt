@@ -8,7 +8,8 @@ impl Act for Named {
     fn players(&self) -> &[String] { &self.0 }
 
     fn shared_keys(&self) -> Vec<String> {
-        if self.0.iter().any(|id| id == "alice" || id == "bob") { vec!["boss/a".to_string()] } else { Vec::new() }
+        if self.0.iter().any(|id| id == "alice" || id == "bob") { return vec!["boss/a".to_string()]; }
+        self.0.iter().filter(|id| id.starts_with("account/")).cloned().collect()
     }
 
     fn mode(&self) -> Mode { Mode::Write }
@@ -91,6 +92,25 @@ fn a_full_or_closed_board_takes_nothing() {
 }
 
 #[test]
+fn one_player_cannot_fill_the_board() {
+    let board = Board::new(Settings { each: 2, ..Settings::default() });
+    let ask = |players: &[&str]| {
+        let act = Named(players.iter().map(|name| name.to_string()).collect());
+        board.put_since(Instant::now(), Box::new(act), |_| {}).is_ok()
+    };
+    assert!(ask(&["a"]) && ask(&["a", "b"]) && !ask(&["a"]) && !ask(&["c", "a"]));
+    assert!(ask(&["b"]) && !ask(&["b"]) && ask(&["c"]));
+    // Whoever has a worker doesn't wait any more.
+    let _first = take(&board);
+    assert!(ask(&["a"]) && !ask(&["a"]));
+    assert!(ask(&["account/x"]) && ask(&["account/x"]) && !ask(&["account/x"]));
+    // The server's own actions and a boss for many players have only the common limit.
+    put(&board, &["a"]);
+    for _ in 0..3 { put(&board, &["alice"]); }
+    assert!(ask(&["bob"]));
+}
+
+#[test]
 fn a_resumed_request_cannot_start_a_fresh_wait() {
     let board = board(100);
     let since = Instant::now();
@@ -99,7 +119,7 @@ fn a_resumed_request_cannot_start_a_fresh_wait() {
     let (send, receive) = std::sync::mpsc::channel();
     board.put_since(since, Box::new(Named(vec!["old".to_string()])), move |result| send.send(result).unwrap()).unwrap();
     board.sweep();
-    assert_eq!(receive.try_recv().unwrap(), Err(Failure::Busy));
+    assert_eq!(receive.try_recv().unwrap(), Err(Failure::new(Why::Busy, "late", "")));
     board.close();
     assert!(take(&board).act.players() == ["new".to_string()]);
 }

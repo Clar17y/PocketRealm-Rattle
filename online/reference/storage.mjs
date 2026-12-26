@@ -142,6 +142,11 @@ export async function database(url, external = false) {
   }
   async function reset(world) {
     if (isLocalLab(url)) {
+      // A server under test may keep in tables of its own what the original keeps in Redis. Both start empty.
+      const own = await db.$queryRawUnsafe(`SELECT schemaname, tablename FROM pg_tables
+        WHERE schemaname NOT IN ('public', 'pg_catalog', 'information_schema') ORDER BY 1, 2`)
+      for (const t of own)
+        await db.$executeRawUnsafe('DELETE FROM ' + quoted(t.schemaname) + '.' + quoted(t.tablename))
       // Private lab only. Recreate the same physical scan order per suite so
       // unrelated earlier scenarios or autovacuum cannot reorder tied rows.
       const names = tables.map(t => 'public.' + quoted(t.name)).join(',')

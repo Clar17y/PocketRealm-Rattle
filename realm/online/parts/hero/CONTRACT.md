@@ -27,17 +27,23 @@ Every action uses the worker transaction and its fixed clock. None draws random 
 - Row, conversion and rule-domain failures abort the transaction. Domain refusals use the API error
   envelope. The worker owns serialization, receipt lookup after a lost commit and delivery of queued events.
 
-## Recording differences on the first integrated routes
+## Recording differences on the integrated server
 
+- Host edits that would exceed one billion character XP or 160 allocated plus unspent attribute
+  points return 400 before writing. The original permits these values. They would prevent later
+  progression or allocation under the online rule limits.
 - In recovery, the second rest spends on the remaining deficit and the second recovery sees
   `NOT_RECOVERING`. In versions, the grant, two rests, recovery and respec complete. These requests
   serialize on the player in place of the original's optimistic conflict responses.
-- The player tutorial records the unlock and chat rows. Socket delivery, including the opening presence
-  events, requires the live transport. Equipment and game bootstrap are separate routes.
-- The contention replay requires casino exchange to subtract 33 turns and add 33 gold before the reads.
-  Journey requires registration and login before the two profile reads. Missing actions in other parts
-  also affect inventory, combat, mining, training, travel, and the other host routes.
+- The player tutorial now matches the recording, including the personal event and zone messages.
+  The remaining player difference is the equipment list, owned by goods.
+- In contention the three casino exchanges return 404. The subsequent bank and profile therefore
+  show 33 more turns and 33 less gold than the recording.
+- In journey the first profile matches. Exploration returns 404, so the ambush supplies neither its
+  four melee XP nor its one character XP. The fight adds one character XP to zero and the final
+  profile reports one instead of two. Mining, training and the other host routes have separate owners.
 
 The closed database trial `trial/hero.py` checks bank limits, expiry, concurrent spends, recovery,
-equipment and the two XP grants in `trials`. Replay checks wire data, changed rows and messages.
+taxed rest, announcement cooldown, talent purchases after a level decrease, equipment and two XP grants.
+Replay checks wire data, changed rows and messages.
 These are integration checks. They do not establish a proof of SQL or transport behavior.

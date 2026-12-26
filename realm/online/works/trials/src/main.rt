@@ -22,7 +22,13 @@ impl Example {
 }
 
 impl Act for Example {
-    fn mode(&self) -> Mode { if self.name == "snapshot" { Mode::Snapshot } else { Mode::Write } }
+    fn mode(&self) -> Mode {
+        match self.name.as_str() {
+            "snapshot" => Mode::Snapshot,
+            "view" | "change" => Mode::View,
+            _ => Mode::Write,
+        }
+    }
     fn players(&self) -> &[String] { &self.players }
     fn seed(&self) -> u32 { 0 }
     fn shared_keys(&self) -> Vec<String> { vec!["slot/example".to_string()] }
@@ -51,7 +57,7 @@ impl Act for Example {
         let _ = tx.rng.unit();
         let _ = tx.rng.unit();
         println!("run {} {} {} {}", self.name, tx.now, tx.rng.x, tx.rng.count);
-        if self.name == "snapshot" {
+        if matches!(self.name.as_str(), "snapshot" | "view") {
             let a = tx.ask("SHOW transaction_isolation", &[])?;
             let b = tx.ask("SHOW transaction_read_only", &[])?;
             assert_eq!(a.get(0).unwrap().get_text(0).unwrap(), Some("repeatable read"));
@@ -62,6 +68,8 @@ impl Act for Example {
                     Root::Run("run".to_string()), Root::Wheel("wheel".to_string())]);
                 assert_eq!(tx.guilds, vec!["trial".to_string()]);
                 tx.ask("SELECT pg_advisory_xact_lock(88::bigint)", &[])?;
+            } else if self.name == "change" {
+                assert_eq!(tx.roots.is_empty(), attempt == 0);
             } else {
                 assert_eq!(tx.roots, vec![Root::Slot(42)]);
             }
@@ -80,7 +88,7 @@ impl Act for Example {
 
 fn report(result: Result<Done, Failure>) {
     match result {
-        Err(reason) => println!("error {reason:?}"),
+        Err(failure) => println!("error {:?} {} {}", failure.why, failure.state, failure.statement),
         Ok(done) => {
             let name = done.body.clone();
             done.deliver(|answer| {

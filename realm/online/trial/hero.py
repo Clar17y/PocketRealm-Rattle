@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from check import player, put, receipts, server, sql, turns
+from check import player, put, receipts, server, sql, token, turns
 
 NOW = "TIMESTAMP '2026-06-17 12:00:00'"
 THEN = "TIMESTAMP '2000-01-01'"
@@ -129,7 +129,9 @@ def tutorial(s):
     sql(f"""INSERT INTO zones(id,name,travel_cost) VALUES('trial-zone','Trial zone',1);
         UPDATE players SET tutorial_step=12,current_zone_id='trial-zone' WHERE id='{who}';
         INSERT INTO chat_activities(id,event_type,actor_player_id,scope,message,created_at)
-        VALUES('recent','achievement','{who}','zone','Earlier achievement',{NOW}-INTERVAL '1 second')""")
+        VALUES('recent','achievement','{who}','zone','Earlier achievement',{NOW}-INTERVAL '1 second');
+        INSERT INTO rattle.cooldowns(subject,until_ms)
+        VALUES('chat_activity:{who}:achievement',extract(epoch from {NOW})*1000+59000)""")
     status, body, _ = s.ask("PATCH", "/api/v1/player/tutorial", who, {"step": 13})
     assert status == 200 and body == {"tutorialStep": 13}, body
     status, body, _ = s.ask("PATCH", "/api/v1/player/tutorial", who, {"step": 13})
@@ -163,6 +165,24 @@ def lowered_level(s):
     print("ok lower level retains purchases, duplicate before insufficient points, old gate does not block a new choice")
 
 
+def host_limits(s):
+    who = player(519)
+    s.tokens[who] = token(who, role="admin")
+    path = "/api/v1/admin/player/"
+    before = read(s, who, "player/attributes")
+    for route, body in [("attributes", {"attributePoints": 200}),
+                        ("attributes", {"attributePoints": 1, "attributes": {"luck": 160}}),
+                        ("xp", {"amount": 2_000_000_000})]:
+        status, error, _ = s.ask("POST", path + route, who, body)
+        assert status == 400 and error["error"]["code"] == "VALIDATION_ERROR", error
+    assert read(s, who, "player/attributes") == before
+    assert sql(f"SELECT count(*) FROM activity_logs WHERE player_id='{who}'") == [["0"]]
+    assert s.ask("POST", path + "attributes", who, {"attributePoints": 160})[0] == 200
+    assert s.ask("POST", path + "level", who, {"level": 2})[0] == 400
+    assert read(s, who, "player/attributes")["attributePoints"] == 160
+    print("ok host XP and attribute limits, combined budget, refusal before changes or audit")
+
+
 def equipment(s):
     who = player(511)
     sql(f"""INSERT INTO item_templates(id,name,item_type,base_stats,max_durability)
@@ -186,7 +206,8 @@ def shared_rules(s):
         INSERT INTO shop_items(id,key,name,description,cost,category)
         VALUES('test-shop','test-shop','Trial boost','Trial',1,'buff');
         INSERT INTO player_buffs(id,player_id,buff_type,bonus_value,remaining_uses,shop_item_id)
-        VALUES('test-charge','{who}','xp_boost',0.25,1,'test-shop')""")
+        VALUES('test-charge','{who}','xp_boost',0.25,1,'test-shop'),
+              ('last-scroll','{who}','combat_damage',0.25,1,'test-shop')""")
     subprocess.run(["./bin/hero_trial"], check=True, timeout=60)
     assert read(s, who, "player/buffs") == {"buffs": []}
     skill = read(s, who, "player/skills")["skills"][0]
@@ -208,5 +229,6 @@ if __name__ == "__main__":
         taxed_rest(service)
         tutorial(service)
         lowered_level(service)
+        host_limits(service)
         equipment(service)
         shared_rules(service)

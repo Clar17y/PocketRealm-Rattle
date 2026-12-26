@@ -1,4 +1,5 @@
-//! gameBootstrapService. Read the mutable projections under a single player lock.
+//! gameBootstrapService. All projections come from one state of the database. The few rows that a first
+//! visit creates are looked for before they are written, so that an ordinary visit stays a read.
 
 use super::*;
 use onlineturns::iso;
