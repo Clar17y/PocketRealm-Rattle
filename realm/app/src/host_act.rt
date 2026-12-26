@@ -197,6 +197,7 @@ fn teleport(g: &mut Game, zone: u32) -> Outcome<u32> {
     w.pos = to;
     // The report of the last travel belongs to the place it led to.
     w.trip = None;
+    g.travels.hops.clear();
     g.wares.moved = false;
     g.patrol.rows[patrol::TRAVEL] = None;
     Ok(from.zone)
@@ -390,6 +391,21 @@ pub mod tests {
         let mut rich = g.clone();
         rich.field.stock[0] = 1_000_000;
         assert_eq!(refused(&rich, Deed::Item(1, 1), at), "STOCK_LIMIT");
+    }
+
+    #[test]
+    fn a_teleport_clears_all_hops_and_keeps_the_exploration_focus() {
+        let (mut g, at) = hunter("Hazel", NOW);
+        g.hero.turns = 1_000;
+        g.field.seed = 0;
+        let mut scout = act(&g, Action::Explore(100, journeys::aim(1, 35)), at);
+        // A free return to Forest Edge and a quiet walk to Millbrook.
+        scout.field.seed = 5;
+        let (home, _) = crate::travels::go(&scout, scout.version, 0, at).unwrap();
+        assert_eq!((world::zone(&home), home.travels.hops.len()), (0, 1));
+        let (back, from) = done(&home, Deed::Teleport(2), at);
+        assert_eq!((from, crate::travels::remembered(&back)), (0, 35));
+        assert!(back.travels.hops.is_empty() && back.world.as_ref().unwrap().trip.is_none());
     }
 
     #[test]

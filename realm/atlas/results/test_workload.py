@@ -34,7 +34,10 @@ def world_map(plan):
                      f'<input type="hidden" name="rev" value="{plan.rev}">'
                      f'<input type="hidden" name="destination" value="{target}">\n'
                      f'<button>{verb} {name}</button></form>')
-    parts.extend(f'<article id="place-{i}"></article>' for i in (0, 1, 2, 3, 4, 6, 7, 8, 9))
+    for i in (0, 1, 2, 3, 4, 6, 7, 8, 9):
+        way = (f'<form method="post" action="/play/travel"><input type="hidden" name="rev" value="{plan.rev}">'
+               f'<input type="hidden" name="route" value="{i}"></form>') if i < 5 else ""
+        parts.append(f'<article id="place-{i}">{way}</article>')
     return ("".join(parts) + stats(plan)).encode()
 
 
@@ -95,7 +98,7 @@ class Workload(unittest.TestCase):
         start, cycles, _ = bench.schedule()
         for verify, plan, render, markers in (
             (bench.verify_map, start, world_map, ("Home · Thornwall", "9 / 11 known", "You are here",
-             "z10 hidden-path", "place-4", "Free return", "400 turns", 'value="37"', 'value="8"')),
+             "z10 hidden-path", "place-4", "Free return", "400 turns", 'value="37"', 'value="8"', 'name="route" value="2"')),
             (bench.verify_log, cycles[0]["outward"], travel_log, ("Save 38", "63,600", "400 turns spent",
              "Thornwall → Haunted Marsh", "Ended at Haunted Marsh", "130 → 130", "+0 Melee XP", "No encounters")),
             (bench.verify_log, cycles[0]["return"], travel_log, ("Free travel", "0 turns spent", "Save 39")),

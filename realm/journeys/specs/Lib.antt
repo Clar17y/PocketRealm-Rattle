@@ -1,0 +1,174 @@
+from Prim.Native.Nat use ℕ, zero, suc, min, max, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌^◌
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, true, false
+from std.List use List, [], ◌∷◌
+from RattleIeee.Arithmetic use add, sub, mul, div, to_whole, toward_negative, toward_positive
+from RattleIeee.Compare use lt
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary64
+from RattleIntegers.Integer use pos
+from Rattle.core.specs.Numbers.F64.Plain use least
+from Rattle.core.specs.Numbers.Elementary.Models.Ops use from_bits, to_bits
+from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+from Rattle.curves.specs use cumulative_bits
+
+abbrev pub fp : ℕ → Float
+fp n = of_int binary64 (pos n)
+
+abbrev pub frac : ℕ → ℕ → Float
+frac n d = div binary64 (fp n) (fp d)
+
+-- 0 looks for nothing, 1 to 19 for family 0 to 18, 32 to 56 for resource 0 to 24.
+abbrev pub tracks : ℕ → Bool
+tracks focus = cond (ltb 0 focus) (ltb focus 20) false
+
+abbrev pub seeks : ℕ → Bool
+seeks focus = cond (ltb 31 focus) (ltb focus 57) false
+
+-- A journey passes its tier and its focus on in one word. Without a focus this
+-- is the tier itself.
+abbrev pub aim : ℕ → ℕ → ℕ
+aim tier focus = tier + 256 * focus
+
+-- The highest tier of the family up to the chosen one. Zero says that there is none.
+abbrev pub reach : ℕ → ℕ → List ℕ → ℕ
+reach _ best [] = best
+reach asked best (tier ∷ rest) = reach asked (cond (ltb asked tier) best (max best tier)) rest
+
+-- What a focus does to the chances of one turn.
+abbrev pub calm : ℕ → Float
+calm focus = cond (tracks focus) (frac 3 4) (fp 1)
+
+abbrev pub fewer : ℕ → Float
+fewer focus = cond (seeks focus) (frac 1 3) (fp 1)
+
+abbrev pub more : ℕ → Float
+more focus = cond (seeks focus) (fp 3) (fp 1)
+
+-- Tracking changes weights only while the family is among the candidates.
+abbrev pub pull : Bool → Bool → Float → Float
+pull tracked own weight = cond tracked (mul binary64 weight (cond own (fp 4) (frac 7 20))) weight
+
+abbrev pub first_share : ℕ → Float
+first_share count = cond (eqb count 2) (frac 13 20) (frac 1 2)
+
+abbrev pub full_share : ℕ → Float
+full_share count = cond (eqb count 2) (frac 17 20) (frac 4 5)
+
+abbrev pub share : ℕ → ℕ → ℕ → Float
+share count level required = cond (ltb count 2) (fp 1)
+    (add binary64 (first_share count)
+        (mul binary64 (sub binary64 (full_share count) (first_share count))
+            (least (frac (level - required) 10) (fp 1))))
+
+abbrev pub other_share : ℕ → Float → Float
+other_share count target = cond (ltb count 2) (fp 0) (div binary64 (sub binary64 (fp 1) target) (fp (count - 1)))
+
+-- The panel before a journey.
+abbrev pub ambushes : ℕ → ℕ → Float
+ambushes turns focus = mul binary64 (mul binary64 (fp turns) (frac 1 200)) (calm focus)
+
+abbrev pub sites : ℕ → ℕ → Float
+sites turns focus = mul binary64 (mul binary64 (mul binary64 (fp turns) (frac 3 2000)) (calm focus)) (fewer focus)
+
+abbrev pub places : ℕ → ℕ → Float
+places turns focus = mul binary64 (mul binary64 (fp turns) (frac 1 2000)) (more focus)
+
+-- The nearest multiple of 1 / scale, half up, from the exact value of a float.
+-- The bounds of the exponent hold for every number that a page shows.
+abbrev pub nearest : ℕ → ℕ → ℕ
+nearest bits scale =
+    let exponent = bits / 2 ^ 52 in
+    let places = 1075 - exponent in
+    cond (ltb 1011 exponent) (cond (ltb exponent 1075)
+        (((bits % 2 ^ 52 + 2 ^ 52) * scale + 2 ^ (places - 1)) / 2 ^ places) 0) 0
+
+-- Below one with decimals, from one on as a whole number.
+abbrev pub shown : Float → ℕ → ℕ
+shown value scale = nearest (to_bits value) (cond (lt value (fp 1)) scale 1)
+
+abbrev pub percent : Float → ℕ
+percent chance = min (nearest (to_bits (mul binary64 chance (fp 100))) 1) 99
+
+-- The chance of at least one hidden cache on the whole journey.
+abbrev pub cache : ℕ → ℕ
+cache turns = percent (from_bits (cumulative_bits turns (frac 1 5000)))
+
+-- A gathering place. The unit is what one action costs under the events.
+abbrev pub per_action : ℕ → ℕ → ℕ → ℕ
+per_action base level required = float_as_unsigned 32
+    (mul binary64 (fp (max base 1)) (add binary64 (fp 1) (mul binary64 (fp (level - required)) (frac 1 10))))
+
+abbrev pub batches : ℕ → ℕ → ℕ
+batches amount each = (amount + (each - 1)) / each
+
+abbrev pub actions : ℕ → ℕ → ℕ → ℕ → ℕ
+actions turns unit left each = min (turns / unit) (batches left each)
+
+abbrev pub harvest : ℕ → Float → ℕ
+harvest raw event = cond (lt (fp 1) event) (max 1 (float_as_unsigned 32 (mul binary64 (fp raw) event))) raw
+
+-- Quarters of what is left. Four quarters exhaust the place.
+abbrev pub suggested : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+suggested quarters unit left each available =
+    min (max unit (batches ((left * quarters + 3) / 4) each * unit)) available
+
+abbrev pub proposed : ℕ → ℕ → ℕ → ℕ → ℕ
+proposed unit left each available = max unit (min (batches left each * unit) available)
+
+-- Rest. Stamina and mana come back in whole points.
+abbrev pub healed : Bool → ℕ → ℕ → Float → ℕ → Float
+healed whole maximum current rate turns =
+    let amount = least (fp (maximum - current)) (mul binary64 rate (fp turns)) in
+    cond whole (to_whole toward_negative binary64 amount) amount
+
+abbrev pub needed : Float → Float → ℕ
+needed amount rate = float_as_unsigned 32 (to_whole toward_positive binary64 (div binary64 amount rate))
+
+abbrev pub after : ℕ → ℕ → Float → Float
+after maximum current amount = least (add binary64 (fp current) amount) (fp maximum)
+
+abbrev pub tens : ℕ → ℕ
+tens turns = (turns + 9) / 10 * 10
+
+abbrev pub rest_turns : ℕ → ℕ → Float → ℕ → ℕ
+rest_turns quarters missing rate available =
+    min (max 10 (tens (needed (mul binary64 (fp missing) (frac quarters 4)) rate))) available
+
+-- The map is a tree. Millbrook is its root.
+abbrev pub parent : ℕ → ℕ
+parent zone = cond (ltb zone 2) 0 (cond (ltb zone 4) 1 (cond (eqb zone 5) 3 (cond (ltb zone 7) 2
+    (cond (eqb zone 7) 6 (cond (ltb zone 10) 7 8)))))
+
+-- The neighbour of a zone on the way down to another one, or 11 if that is not below it.
+abbrev pub below : ℕ → ℕ → ℕ → ℕ
+below zero _ _ = 11
+below (suc n) from to = cond (eqb to 0) 11 (cond (eqb (parent to) from) to (below n from (parent to)))
+
+abbrev pub next : ℕ → ℕ → ℕ
+next from to = let down = below 6 from to in cond (eqb down 11) (parent from) down
+
+-- A row holds the living creatures, the time and the number of a find.
+abbrev pub Row : Type 0
+Row = ℕ × ℕ × ℕ
+
+abbrev pub newer : Row → Row → Bool
+newer a b = cond (eqb a.1 b.1) (ltb b.2 a.2) (ltb b.1 a.1)
+
+abbrev pub ahead : Bool → Row → Row → Bool
+ahead danger a b = cond danger (cond (eqb a.0 b.0) (newer a b) (ltb b.0 a.0)) (newer a b)
+
+abbrev pub before : Bool → List Row → Row → ℕ
+before _ [] _ = 0
+before danger (a ∷ rest) b = cond (ahead danger a b) 1 0 + before danger rest b
+
+abbrev pub pages : ℕ → ℕ
+pages total = max 1 ((total + 7) / 8)
+
+abbrev pub page : ℕ → ℕ → ℕ
+page asked total = min (max 1 asked) (pages total)
+
+-- Tiny, small, medium, large and huge, by the share of the largest place of its kind.
+abbrev pub size : ℕ → ℕ → ℕ
+size left most = cond (ltb most (4 * left)) (cond (ltb most (2 * left)) (cond (ltb (3 * most) (4 * left))
+    (cond (ltb (9 * most) (10 * left)) 4 3) 2) 1) 0

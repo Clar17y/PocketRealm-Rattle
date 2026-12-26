@@ -39,6 +39,8 @@ mod raid_store;
 mod deliveries;
 mod event_log;
 mod event_page;
+mod estimates;
+mod finds_page;
 mod calendar;
 mod friend_page;
 mod guild;
@@ -65,6 +67,7 @@ mod season_page;
 mod season_store;
 mod session;
 mod settings;
+mod travels;
 mod shared_files;
 mod sign_in;
 mod origin;
@@ -162,7 +165,7 @@ struct Plan {
     next: Game,
     bytes: Vec<u8>,
     page: String,
-    // A repair of nothing is shown and not saved.
+    // A repair of nothing and an estimate are shown and not saved.
     unchanged: bool,
     message: String,
     // The offer and tier of a journey that could change what a party shares.
@@ -209,7 +212,7 @@ impl Server {
             Action::Potion(_, true) => "/storage",
             Action::SellBatch(_) | Action::Potion(_, false) => "/inventory",
             Action::SalvageBatch(_) => "/salvage",
-            Action::Travel(id) if game.world.is_some() || *id > 1 => "/travel-log",
+            Action::Travel(id) | Action::Way(id) if game.world.is_some() || *id > 1 => "/travel-log",
             Action::WorldAbandon(_) => "/sites",
             Action::WorldSell(..) => "/inventory",
             Action::Room(_) | Action::WorldRoom(_) => "/room-log",
@@ -228,7 +231,10 @@ impl Server {
             Action::Trade(..) => "/vex",
             _ => "/",
         };
-        let (next, receipt) = game.change(version, action, time)?;
+        let (next, receipt) = match action {
+            Action::Way(destination) => travels::go(game, version, destination, time)?,
+            action => game.change(version, action, time)?,
+        };
         let destination;
         let target = match &receipt {
             state::Receipt::Produced(id, ..) => {
@@ -236,6 +242,11 @@ impl Server {
                 destination = format!("/recipes/{}", recipe.skill);
                 destination.as_str()
             }
+            state::Receipt::Estimate(draft) => {
+                destination = estimates::page(&next, *draft, time)?;
+                destination.as_str()
+            }
+            state::Receipt::Way(..) => if next.world.is_some() { "/travel-log" } else { "/" },
             state::Receipt::Site(true) => "/room-log",
             state::Receipt::Site(false) => "/site-fight",
             state::Receipt::Template(_, true) => "/templates",
@@ -245,22 +256,21 @@ impl Server {
             }
             _ => target,
         };
+        let unchanged = matches!(receipt, state::Receipt::Repaired(_, 0, _) | state::Receipt::RepairedAll(_, 0)
+            | state::Receipt::SoldBatch(0, _) | state::Receipt::Estimate(_));
         // Planning includes the full receipt. No game calculation or additional
         // read of the worker or save is required after accepting the charge.
         let bytes = next.encode();
-        // An expedition and a world boss can fill a save further. Afterwards an
-        // action may leave it too long, but never longer than before.
-        if bytes.len() > localsave::MAX_PAYLOAD_LEN && (game.raids.away || bytes.len() > game.encode().len()) {
+        if !unchanged && !game.fits(bytes.len()) {
             return Err("CAMPAIGN_LIMIT");
         }
         // The new world record links discoveries and historic encounters
         // across zones. Never publish a file the restart reader will refuse.
-        if next.world.is_some() || next.practice.is_some() || next.stats != attributes::starter()
+        if !unchanged && (next.world.is_some() || next.practice.is_some() || next.stats != attributes::starter()
             || next.talents != talents::EMPTY || game.talents != talents::EMPTY || !next.templates.items.is_empty()
-            || next.rack.first_craft != 0 || next.forge.changed != 0 || next.quests.is_some() || next.badges.is_some() || next.guide.is_some() || next.sites.is_some() || next.casino.changes() != 0 || next.settings.changes() != 0 || next.seasons.changes() != 0 || next.past.any() || bytes.starts_with(b"PR18 ") {
+            || next.rack.first_craft != 0 || next.forge.changed != 0 || next.quests.is_some() || next.badges.is_some() || next.guide.is_some() || next.sites.is_some() || next.casino.changes() != 0 || next.settings.changes() != 0 || next.seasons.changes() != 0 || next.past.any() || next.travels.used() || bytes.starts_with(b"PR18 ")) {
             Game::decode(&bytes, time).map_err(|_| "INVALID_STATE")?;
         }
-        let unchanged = matches!(receipt, state::Receipt::Repaired(_, 0, _) | state::Receipt::RepairedAll(_, 0) | state::Receipt::SoldBatch(0, _));
         let message = page::activity(&next, &receipt, time)?;
         let mut opened = None;
         let view = if target == "/casino" {
@@ -281,7 +291,7 @@ impl Server {
     }
 
     fn game_path(path: &str) -> bool {
-        badge_page::path(path) || bestiary_page::path(path) || smithy::path(path) || vex_page::path(path) || page::stash_letter(path).is_some() || scrap_page::path(path) || fight_page::path(path) || page::recipe_path(path) || page::template_path(path) || page::talent_tree(path).is_some() || matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/sites" | "/site-fight" | "/room-log" | "/equipment" | "/storage" | "/map" | "/travel-log" | "/character" | "/catalog" | "/weapons" | "/quests" | "/quest-shop" | "/events" | "/casino" | "/settings" | news::PATH)
+        badge_page::path(path) || bestiary_page::path(path) || finds_page::is_sites(path) || finds_page::is_places(path) || smithy::path(path) || vex_page::path(path) || page::stash_letter(path).is_some() || scrap_page::path(path) || fight_page::path(path) || page::recipe_path(path) || page::template_path(path) || page::talent_tree(path).is_some() || matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/site-fight" | "/room-log" | "/equipment" | "/storage" | "/map" | "/travel-log" | "/character" | "/catalog" | "/weapons" | "/quests" | "/quest-shop" | "/events" | "/casino" | "/settings" | news::PATH)
     }
 
     fn play(game: &mut Game, save: &Store, prior: Option<(&str, &[u8])>,
@@ -320,6 +330,7 @@ impl Server {
     fn status(code: &str) -> u16 {
         match code {
             "NOT_FOUND" | "NOT_A_PAGE" | "NODE_NOT_FOUND" | "SHOP_ITEM_NOT_FOUND" | "ZONE_NOT_FOUND" | "MOB_NOT_FOUND" => 404,
+            "INVALID_TRACKING_FAMILY" | "INVALID_PROSPECTING_RESOURCE" => 400,
             "SIGN_IN_REQUIRED" | "HOST_REQUIRED" | "FORBIDDEN" => 403,
             "GAME_PAUSED" => 423,
             "PLAYED_SINCE" | "NOTHING_TO_TAKE_BACK" | "NOTHING_TO_CHANGE" | "SIGNED_UP" | "SLOT_CONFLICT" | "EVENT_PAUSE" => 409,

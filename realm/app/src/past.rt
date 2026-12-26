@@ -209,7 +209,7 @@ pub fn validate(g: &Game) -> Outcome<()> {
 }
 
 /// Shortens a save that has become too long and returns it. What time has
-/// emptied goes first, then the oldest fights. Nothing else is given up, so
+/// emptied goes first, then earlier hops, then the oldest fights. Nothing else is given up, so
 /// whoever saves the result refuses it if it is still too long.
 pub fn fit(g: &mut Game, now: u64) -> Vec<u8> {
     let bytes = g.encode();
@@ -217,7 +217,13 @@ pub fn fit(g: &mut Game, now: u64) -> Vec<u8> {
     world::clear(g, now);
     let bytes = g.encode();
     if bytes.len() <= localsave::MAX_PAYLOAD_LEN { return bytes; }
-    trim(&mut g.past, bytes.len(), localsave::MAX_PAYLOAD_LEN);
+    let length = if g.travels.hops.is_empty() { bytes.len() } else {
+        g.travels.hops.clear();
+        let shorter = g.encode();
+        if shorter.len() <= localsave::MAX_PAYLOAD_LEN { return shorter; }
+        shorter.len()
+    };
+    trim(&mut g.past, length, localsave::MAX_PAYLOAD_LEN);
     g.encode()
 }
 

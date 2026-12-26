@@ -61,7 +61,7 @@ export const {zones, rows} = bind(
   section(seed, 'const explorationTiers =', 'const zonesWithFlavor') +
   section(seed, 'const pairs:', 'await p.zoneConnection.createMany'),
   {IDS, randomUUID:() => 'unused'}, 'zones, rows');
-const all = getAllMobTemplates();
+export const all = getAllMobTemplates();
 export const mobs = all.filter(m => !m.isExpeditionMob);
 export const resources = getAllResourceNodes();
 const keys = [null, ...defs.getAllMobPrefixes().map(p => p.key)];
@@ -72,6 +72,7 @@ assert.deepEqual(all.slice(0, mobs.length), mobs);
 assert.ok(all.slice(mobs.length).every(m => m.encounterWeight === 0));
 
 const {EXPLORATION_CONSTANTS, WORLD_EVENT_CONSTANTS, PREMIUM_CONSTANTS, ENCOUNTER_SITE_ROLE_CONSTANTS,
+  EXPLORATION_TRACKING_CONSTANTS, RESOURCE_PROSPECTING_CONSTANTS,
   TIER_BLEED_CONSTANTS, ZONE_EXPLORATION_CONSTANTS} = constants;
 const {simulateExploration, simulateTravelAmbushes, validateExplorationTurns, getScaledZoneExitChance} = bind(
   section(engine('exploration/probabilityModel'), 'export type ExplorationOutcomeType') +
@@ -92,11 +93,13 @@ const {calculateExplorationPercent, settle, rate, simulate} = bind(
   section(start, 'const spentTurns =', 'const explorationAfter =') +
   '}\nfunction rate(zone, undiscoveredNeighbors, explorationProgress) {\n' +
   section(start, 'const rawExitChance =', '// Pre-fetch connection thresholds') +
-  'return effectiveExitChance;\n}\nfunction simulate(effectiveExitChance, effectiveTurns, hasChampion, spawnRateMultiplier) {\n' +
-  'const prospectingResourceNodeId = null, isTutorialExplore = false;\n' +
+  'return effectiveExitChance;\n}\nfunction simulate(effectiveExitChance, effectiveTurns, hasChampion, spawnRateMultiplier,\n' +
+  'effectiveTrackingFamilyId, prospectingResourceNodeId) {\nconst isTutorialExplore = false;\n' +
+  section(start, 'if (effectiveTrackingFamilyId) {', 'const hasChampion =') +
   section(start, 'const hiddenCacheChance =', '// --- Process all outcome events ---') +
   'return outcomes;\n}',
-  {EXPLORATION_CONSTANTS, PREMIUM_CONSTANTS, getScaledZoneExitChance, simulateExploration,
+  {EXPLORATION_CONSTANTS, PREMIUM_CONSTANTS, EXPLORATION_TRACKING_CONSTANTS, RESOURCE_PROSPECTING_CONSTANTS,
+    getScaledZoneExitChance, simulateExploration,
     prisma:{playerZoneExploration:{upsert:({update}) => { updated += update.turnsExplored.increment; }}}},
   'calculateExplorationPercent, settle, rate, simulate');
 
@@ -124,13 +127,14 @@ export function exitRate(zone, progress, mask) {
   return rate(z, hidden, state(zone, progress).explorationProgress);
 }
 const bits = {ambush:1, encounter_site:2, resource_node:4, hidden_cache:8, zone_exit:16, event_discovery:32};
-export function roll(zone, progress, mask, champion, turns, seed, encounters = 1) {
+export function roll(zone, progress, mask, champion, turns, seed, encounters = 1, focus = {}) {
   if (!validateExplorationTurns(turns).valid) return 'INVALID_TURNS';
   const chance = exitRate(zone, progress, mask);
   reset(seed);
   const masks = Array(turns).fill(0);
   let last = 0;
-  for (const {turnOccurred:t, type} of simulate(chance, turns, !!champion, encounters)) {
+  for (const {turnOccurred:t, type} of simulate(chance, turns, !!champion, encounters,
+    focus.family ?? null, focus.resource ?? null)) {
     assert.ok(t >= 1 && t >= last && t <= turns && bits[type] > masks[t-1]);
     masks[t-1] |= bits[type];
     last = t;
@@ -149,14 +153,19 @@ export function roll(zone, progress, mask, champion, turns, seed, encounters = 1
 const {pickWeighted:generic} = bind(read('apps/api/src/utils/pickWeighted.ts'), {}, 'pickWeighted');
 const helpers = bind(section(service('exploration/helpers'), 'export function pickWeighted', 'function toEncounterSize'),
   {pickWeightedGeneric:generic}, 'pickWeighted, randomIntInclusive, getNodeSizeName');
+const prospecting = bind(section(service('resourceProspectingService'), 'export function calculateProspectingTargetShare',
+  'export async function buildProspectableResourceNodesByZone'), {RESOURCE_PROSPECTING_CONSTANTS},
+  'calculateProspectingTargetShare, applyProspectingResourceWeightBias');
+export const {calculateProspectingTargetShare} = prospecting;
 const {processExplorationOutcomes} = bind(
   section(service('explorationOutcomeService'), 'export async function processExplorationOutcomes'),
-  helpers, 'processExplorationOutcomes');
-export async function node(zone, seed) {
+  {...helpers, ...prospecting}, 'processExplorationOutcomes');
+export async function node(zone, seed, focus = {}) {
   reset(seed);
   const {pendingResources:[spot]} = await processExplorationOutcomes({
     resourceNodes:resources.filter(r => r.zoneId === zones[zone].id), hpState:{currentHp:125},
     combatPrep:{resources:{}, potionPool:[]}, undiscoveredNeighbors:[],
+    prospectingResourceNodeId:focus.resource ?? null, prospectingSkillLevel:focus.level ?? null,
   }, [{type:'resource_node', turnOccurred:1}]);
   assert.equal(used, 2);
   const id = resources.findIndex(r => r.id === spot.resourceNodeId);
@@ -165,8 +174,7 @@ export async function node(zone, seed) {
   return [id, spot.capacity, word];
 }
 
-// Use the original route bodies with no family tracking. Zone events are
-// optional.
+// Use the original route bodies. Family tracking and zone events are optional.
 // Keep even the expedition rows in the oracle's per-zone query.
 const routes = service('zoneRoutesService');
 const {explorePick, travelPick} = bind(
@@ -180,13 +188,13 @@ const {explorePick, travelPick} = bind(
   '\nfunction explorePick(ctx, pickWeighted) {\n' +
   'const {mobTemplates, selectedTier, explorationProgress, zoneTiers, spawnMods, zoneFamilies, computeZoneModifiers,\n' +
   'cachedZoneEvents, cachedWorldEvents} = ctx;\n' +
-  'const isTutorialExplore = false, trackingFamilyId = null;\n' +
+  'const isTutorialExplore = false, trackingFamilyId = ctx.trackingFamilyId ?? null;\n' +
   section(service('explorationOutcome/ambush'), 'let baseMob: MobTemplate;', 'const roleModifiedMob =') +
   'return [prefixedMob, mobRole];\n}\nfunction travelPick({mobTemplates, zoneTiers, explorationProgress}, pickWeighted) {\n' +
   section(routes, 'const tieredMobs =', 'let currentStamina =') +
   section(routes, 'const rawMob =', 'const roleModifiedMob =') +
   'return [prefixedMob, mobRole];\n}',
-  {...defs, ENCOUNTER_SITE_ROLE_CONSTANTS, filterAndWeightMobsByTier, selectTierWithBleedthrough,
+  {...defs, ENCOUNTER_SITE_ROLE_CONSTANTS, EXPLORATION_TRACKING_CONSTANTS, filterAndWeightMobsByTier, selectTierWithBleedthrough,
     toMobTemplate:m => m}, 'explorePick, travelPick');
 
 export function encounter(zone, progress, tier, seed, events) {

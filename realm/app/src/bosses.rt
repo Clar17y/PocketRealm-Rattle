@@ -877,6 +877,12 @@ pub mod tests {
 
     #[test]
     fn a_sighting_brings_the_boss_and_the_journey_together() {
+        for focus in [0, 35] { sighting(focus); }
+    }
+
+    // The pending command has to carry the family's or resource's code
+    // through both restarts, even if the discovery itself is unaffected.
+    fn sighting(focus: u32) {
         let (group, members, at) = hunters();
         let mut camp = Camp::new("sight", &group, &members);
         let mut ledger = camp.start(at).unwrap();
@@ -885,7 +891,7 @@ pub mod tests {
             let mut g = Game::decode(&members[0], at).unwrap();
             g.field.seed = seed;
             camp.members[0] = g.encode();
-            match ledger.prepare(&mut camp.files(), Command::Find(1, 2500, 1), at) {
+            match ledger.prepare(&mut camp.files(), Command::Find(1, 2500, journeys::aim(1, focus)), at) {
                 Ok(pair) => { found = Some(pair); break; }
                 Err(code) => assert_eq!(code, "INVALID_STATE"),
             }
@@ -899,6 +905,7 @@ pub mod tests {
         assert_eq!((f.mob, f.zone, f.finder, f.start, f.round), (WOLF, 2, 1, at, 0));
         let g = camp.game(1, at);
         assert_eq!((g.bosses.mark, g.bosses.changes(), world::sighted(&g)), (1, 0, Some(WOLF)));
+        assert_eq!(journeys::split(g.travels.aim).1, focus);
         // Only one boss at a time.
         assert!(ledger.prepare(&mut camp.files(), Command::Find(1, 100, 1), at).is_err());
         camp.close();

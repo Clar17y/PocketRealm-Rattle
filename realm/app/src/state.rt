@@ -86,6 +86,7 @@ pub struct Game {
     pub trades: crate::trades::Ledger,
     pub casino: crate::casino_log::Log,
     pub settings: crate::settings::Settings,
+    pub travels: crate::travels::Travels,
     pub past: crate::past::Past,
     pub seasons: crate::season_log::Log,
     pub quest_actions: u32,
@@ -181,6 +182,7 @@ impl Game {
             events:crate::event_log::Diary::new(),
             casino:crate::casino_log::Log::new(),
             settings:crate::settings::Settings::new(),
+            travels:crate::travels::Travels::new(),
             past:crate::past::Past::new(),
             seasons:crate::season_log::Log::new(),
             quest_actions:0,
@@ -221,9 +223,16 @@ impl Game {
         Ok(g)
     }
 
+    /// A boss or expedition can use the reserve. Other actions must
+    /// fit the ordinary limit or at least avoid growing a larger save.
+    pub fn fits(&self, length: usize) -> bool {
+        length <= localsave::MAX_PAYLOAD_LEN || (!self.raids.away && length <= self.encode().len())
+    }
+
     pub fn encode(&self) -> Vec<u8> {
         let mut text = String::new();
         if let Some(t) = &self.training { t.encode(&mut text); }
+        self.travels.encode(&mut text);
         crate::wares::encode(self, &mut text);
         self.past.encode(&mut text);
         if let Some(r) = &self.guide { r.encode(&mut text); }
@@ -329,6 +338,11 @@ impl Game {
             tag = fields.next();
             Some(fight)
         } else { None };
+        let travels = if tag == Some("PR53") {
+            let log = crate::travels::Travels::decode(&mut fields)?;
+            tag = fields.next();
+            log
+        } else { crate::travels::Travels::new() };
         let (wares, covers) = if tag == Some("PR52") {
             let record = crate::wares::decode(&mut fields)?;
             tag = fields.next();
@@ -707,6 +721,7 @@ impl Game {
             + events.own().is_some() as u64
             + casino.changes()
             + settings.changes()
+            + travels.changes()
             + past.orders as u64
             + seasons.changes()
             + wares.as_ref().map_or(0, |w| w.changes())
@@ -739,6 +754,7 @@ impl Game {
             trades,
             casino,
             settings,
+            travels,
             past,
             seasons,
             quest_prefix,
@@ -784,6 +800,7 @@ impl Game {
         game.bag.validate(&game)?;
         game.production.validate(&game, time)?;
         world_store::validate(&game, time)?;
+        crate::travels::validate(&game)?;
         ruins::validate(&game)?;
         crate::past::validate(&game)?;
         crate::quest_store::validate(&game, time)?;
@@ -904,6 +921,12 @@ impl Game {
         if code != 0 { return Err("REVISION_LIMIT"); }
         let mut bounded = self.projected(time)?;
         crate::event_log::settle(&mut bounded, time)?;
+        // A preview uses the projected clocks without settling an action
+        // or recording a guild contribution.
+        if let Action::Estimate(draft) = action {
+            crate::estimates::check(&bounded, draft, time)?;
+            return Ok((bounded, Receipt::Estimate(draft)));
+        }
         let claim = matches!(&action, Action::Claim(..));
         let boost = bounded.field.boost;
         let (mut next, receipt) = bounded.plan(version, action, time)?;
@@ -1173,6 +1196,7 @@ impl Game {
                 site::abandon(&mut next, id)?;
                 return Ok((next, Receipt::Abandoned(id)));
             }
+            Action::Estimate(_) | Action::Way(_) => return Err("INVALID_STATE"),
             Action::Explore(offer, tier) if location >= 2 => {
                 world::explore(&mut next, time, offer, tier, true)?;
                 return Ok((next, Receipt::WorldJourney));
@@ -1359,7 +1383,10 @@ pub enum Action {
     SellGear(u32),
     Room(u32),
     Abandon(u32),
+    /// The turns and the tier, which can hold a focus.
     Explore(u32, u32),
+    /// Only ask what an action would bring.
+    Estimate(crate::estimates::Draft),
     Fight(u32),
     SellLoot(u32, u32),
     Rest(u32, u32),
@@ -1367,6 +1394,8 @@ pub enum Action {
     /// A creature of the bestiary and one of its variants.
     TrainOn(u32, u32),
     Travel(u32),
+    /// A route submitted as one form and settled as individual Travel actions.
+    Way(u32),
     Gather(u32, u32),
     Sell(u32, u32),
     Craft(u32, u32),
@@ -1405,6 +1434,9 @@ pub enum Receipt {
     Allocated(u32, u32),
     WorldRoom,
     WorldTravel,
+    Estimate(crate::estimates::Draft),
+    /// A way of several hops to this zone, with the refusal that ended it early.
+    Way(u32, Option<&'static str>),
     WorldJourney,
     WorldHunt,
     WorldHarvest(u32, harvest::Yield, u32, u32),

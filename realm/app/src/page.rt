@@ -7,7 +7,9 @@ use crate::event_log::{self, Marks, REFUSED, STARTED};
 use crate::event_page;
 use crate::cargo::{self, in_town};
 use crate::gear::Item;
-use crate::{art, discipline, fight_page, forge_page, goods as cargo_goods, guide_page, guide_store, lore, news, patrol, patrol_log, production, production_page, profile, rack, raid_page, ruins, scrap, scrap_page, settings, site_fight, site_log, site_page, smithy, templates_page, training_page, wares, world};
+use crate::estimates::{self, Draft};
+use crate::finds_page::{self, Lair};
+use crate::{art, discipline, fight_page, forge_page, goods as cargo_goods, guide_page, guide_store, lore, news, patrol, patrol_log, production, production_page, profile, rack, raid_page, ruins, scrap, scrap_page, settings, site_fight, site_page, smithy, templates_page, training_page, travels, wares, world};
 use crate::journey::{Event, Journey};
 use crate::state::{Action, Game, Outcome, Receipt};
 use camp::View;
@@ -35,8 +37,19 @@ pub fn start(title: &str, tab: &str) -> String {
         return out;
     }
     out.push_str("\n<nav aria-label=\"Game\">");
-    for (path, label) in [("/", "Location"), ("/map", "Map"), ("/hunt", "Hunt"), ("/sites", "Sites"), ("/inventory", "Inventory"), ("/workshop", "Workshop"),
-                          ("/skills", "Skills"), ("/rest", "Rest"), ("/training", "Training"), ("/log", "Battle log")] {
+    for (path, label) in [
+        ("/", "Location"),
+        ("/map", "Map"),
+        ("/hunt", "Hunt"),
+        ("/sites", "Sites"),
+        ("/gathering", "Gathering"),
+        ("/inventory", "Inventory"),
+        ("/workshop", "Workshop"),
+        ("/skills", "Skills"),
+        ("/rest", "Rest"),
+        ("/training", "Training"),
+        ("/log", "Battle log"),
+    ] {
         let active = if tab == path { " aria-current=\"page\"" } else { "" };
         let _ = write!(out, r#"<a href="{}"{}>{}</a>"#, path, active, label);
     }
@@ -161,7 +174,7 @@ fn item(index: u32) -> (&'static str, &'static str) {
     }
 }
 
-fn skill(index: u32) -> (&'static str, &'static str) {
+pub fn skill(index: u32) -> (&'static str, &'static str) {
     match index {
         0 => ("mining", "Mining"), 1 => ("woodcutting", "Woodcutting"), 2 => ("foraging", "Foraging"),
         3 => ("refining", "Refining"), _ => ("alchemy", "Alchemy"),
@@ -240,7 +253,7 @@ pub const SIGHTING: &str = "Local sighting only.";
 const PACK_LOCK: &str = r#"<a href="/storage#backpack">Free up backpack space</a> to continue."#;
 
 // Zone artwork and captions come exclusively from the fixed atlas.
-fn scene(out: &mut String, zone: u32, caption: &str, title: &str, compact: bool) {
+pub fn scene(out: &mut String, zone: u32, caption: &str, title: &str, compact: bool) {
     let class = if compact { "hunt" } else if atlas::town(zone) { "settlement" } else { "wild" };
     let _ = write!(out, r#"<div class="scene landscape {}" style="--place:url(/{}.webp)"><div><small>{}</small><h1>{}</h1></div></div>"#,
         class, art::zone(zone), caption, title);
@@ -285,25 +298,46 @@ fn paths(out: &mut String, g: &Game, v: &View, blocked: bool, on_map: bool) {
         let _ = write!(out, r#"<div class="panel journey" id="route-{}"><img alt="" src="/{}.webp">
 <div><small>Travel · {}</small><h3>{}</h3><p>{}{}</p></div>"#, target, art::zone(target), cost,
             atlas::name(target), risk, if atlas::town(target) { " · Sets home" } else { "" });
-        if g.hero.recovery > 0 {
-            out.push_str(r#"<a class="primary" href="/rest">Visit camp to recover</a>"#);
-        } else if v.hp == 0 {
-            out.push_str(r#"<a class="primary" href="/rest">Rest before traveling</a>"#);
-        } else if blocked {
-            out.push_str(r#"<a class="primary" href="/storage#backpack">Free up backpack space</a>"#);
-        } else if g.version == u32::MAX {
-            out.push_str("<p>This save has reached its limit for changes.</p>");
-        } else if v.turns < fare as u64 {
-            let _ = write!(out, "<p>Need {} more turns</p>", fare as u64 - v.turns);
-        } else {
-            let verb = if target == 0 || (plan.breadcrumb && pos.zone != 0) { "Return to" } else { "Travel to" };
-            let _ = write!(out, r#"<form method="post" action="/play/travel">
-<input type="hidden" name="rev" value="{}"><input type="hidden" name="destination" value="{}">
-<button>{} {}</button></form>"#, g.version, target, verb, atlas::name(target));
-        }
+        let verb = if target == 0 || (plan.breadcrumb && pos.zone != 0) { "Return to" } else { "Travel to" };
+        departure(out, g, v, blocked, fare, "destination", target, &format!("{} {}", verb, atlas::name(target)));
         out.push_str("</div>");
     }
     out.push_str("</section>");
+}
+
+// The button that starts a trip, or why there is none. A longer way asks for
+// its next fare only.
+fn departure(out: &mut String, g: &Game, v: &View, blocked: bool, fare: u32, field: &str, target: u32, label: &str) {
+    if g.hero.recovery > 0 {
+        out.push_str(r#"<a class="primary" href="/rest">Visit camp to recover</a>"#);
+    } else if v.hp == 0 {
+        out.push_str(r#"<a class="primary" href="/rest">Rest before traveling</a>"#);
+    } else if blocked {
+        out.push_str(r#"<a class="primary" href="/storage#backpack">Free up backpack space</a>"#);
+    } else if g.version == u32::MAX {
+        out.push_str("<p>This save has reached its limit for changes.</p>");
+    } else if v.turns < fare as u64 {
+        let _ = write!(out, "<p>Need {} more turns</p>", fare as u64 - v.turns);
+    } else {
+        let _ = write!(out, r#"<form method="post" action="/play/travel">
+<input type="hidden" name="rev" value="{}"><input type="hidden" name="{}" value="{}">
+<button>{}</button></form>"#, g.version, field, target, label);
+    }
+}
+
+// How to reach a place that is not next to this one.
+fn distant(out: &mut String, g: &Game, v: &View, blocked: bool, id: u32) {
+    let pos = world::position(g);
+    let way = journeys::way(pos.zone, id);
+    let [first, .., _] = way.as_slice() else { return };
+    let Ok(plan) = atlas::plan_moved(pos, *first, true, u32::MAX) else { return };
+    let names: Vec<&str> = way.iter().take(way.len() - 1).map(|&zone| atlas::name(zone)).collect();
+    let boon = g.guild.boon();
+    let cost = boon.price(boon.fare(plan.fare));
+    let fare = if plan.breadcrumb { "Free return to the next place".to_string() } else { format!("{} turns next hop", cost) };
+    let _ = write!(out, "<p>{} hops via {}<br>{}. The way goes on after every arrival. It ends when you lose or flee from an ambush, or run out of turns.</p>",
+        way.len(), names.join(" → "), fare);
+    departure(out, g, v, blocked, cost, "route", id, &format!("Auto-travel to {} ({} hops)", atlas::name(id), way.len()));
 }
 
 fn world_map(out: &mut String, g: &Game, v: &View, blocked: bool) {
@@ -332,7 +366,7 @@ fn world_map(out: &mut String, g: &Game, v: &View, blocked: bool) {
             ("current", "/".to_string(), "You are here".to_string())
         } else if let Some(plan) = route {
             ("near", format!("#route-{}", id), if plan.breadcrumb { "Free return".to_string() }
-                else { format!("{} turns", plan.fare) })
+                else { format!("{} turns", g.guild.boon().price(g.guild.boon().fare(plan.fare))) })
         } else {
             ("known", format!("#place-{}", id), percent(id, world::progress(g, id)))
         };
@@ -354,6 +388,7 @@ fn world_map(out: &mut String, g: &Game, v: &View, blocked: bool) {
             first = false;
         }
         out.push_str("</p>");
+        distant(out, g, v, blocked, id);
         lore::place(out, g, atlas::name(id));
         out.push_str("</article>");
     }
@@ -417,7 +452,7 @@ fn wilderness(out: &mut String, g: &Game, v: &View, time: u64, space: &Capacity)
     let marks = event_page::around(g);
     event_page::active(out, &marks, false);
     paths(out, g, v, space.blocked != 0, false);
-    let _ = write!(out, r#"<div class="panel ledger" id="gather"><small>Gathering · {} turns available</small>
+    let _ = write!(out, r#"<div class="panel ledger" id="gather"><small>Gathering · {} turns available · <a href="/gathering">All gathering places</a></small>
 <p>Each action costs {} turns{}. Set a spending limit. Gathering stops when the node runs out. Resources decay over time.</p>"#,
         amount(v.turns), g.guild.boon().price(30), if marks.any() { " unless a world event changes it" } else { "" });
     tax_note(out, g, "Included in the cost of an action");
@@ -449,9 +484,29 @@ fn wilderness(out: &mut String, g: &Game, v: &View, time: u64, space: &Capacity)
     Ok(())
 }
 
+/// How many of its first places Forest Edge keeps for this character.
+pub fn forest_places(g: &Game) -> u32 { if g.origin.is_some() { 2 } else { 3 } }
+
+/// Why this character cannot gather a resource now, if that is so.
+pub fn withheld(g: &Game, v: &View, r: &roster::Resource, cost: u32, full: bool) -> Option<String> {
+    let stock = cargo::carried(g, cargo_goods::item(r.item));
+    if field::level(g.field.skills[r.skill as usize].xp) < r.level {
+        Some(format!(r#"<a href="/skills">Requires {} level {}</a>"#, skill(r.skill).1, r.level))
+    } else if v.turns < cost as u64 {
+        Some(format!("<strong>Need {} turns</strong>", cost))
+    } else if stock == field::MAX_STOCK {
+        Some(r#"<a href="/storage#backpack">Stack full</a>"#.to_string())
+    } else if full && stock == 0 {
+        Some(r#"<a href="/storage#backpack">Needs a free slot</a>"#.to_string())
+    } else if g.hero.recovery != 0 || g.version == u32::MAX {
+        Some(String::new())
+    } else {
+        None
+    }
+}
+
 fn forest_spots(out: &mut String, g: &Game, v: &View, time: u64, full: bool, marks: &Marks) -> Outcome<()> {
-    let initial = if g.origin.is_some() { 2 } else { 3 };
-    for node in 0..initial {
+    for node in 0..forest_places(g) {
         gathering_spot(out, g, v, node, roster::resource(node).ok_or("INVALID_NODE")?,
             field::available(&g.field, time, node)?, full, marks)?;
     }
@@ -473,7 +528,6 @@ fn gathering_spot(out: &mut String, g: &Game, v: &View, id: u32, r: roster::Reso
     let name = escape_html(t.name);
     let label = if id < 3 { name } else { format!("{} · Spot #{}", name, id) };
     let level = field::level(g.field.skills[r.skill as usize].xp);
-    let stock = cargo::carried(g, cargo_goods::item(r.item));
     let (cost, hint) = event_page::gathering(marks, r.item, &g.guild.boon());
     let _ = write!(out, r#"<div class="entry" id="spot-{}"><img alt="" src="/{}.webp">
 <div><h2>{}{}</h2><p>{} · Level {}"#, id, t.icon, label,
@@ -481,16 +535,10 @@ fn gathering_spot(out: &mut String, g: &Game, v: &View, id: u32, r: roster::Reso
     slowed(out, Some(&g.field.skills[r.skill as usize]), false);
     let _ = write!(out, "<br>{} remaining{}</p></div>", remaining, hint);
     if remaining == 0 {
-        out.push_str("<strong>Depleted</strong>");
-    } else if level < r.level {
-        let _ = write!(out, r#"<a href="/skills">Requires {} level {}</a>"#, skill(r.skill).1, r.level);
-    } else if v.turns < cost as u64 {
-        let _ = write!(out, "<strong>Need {} turns</strong>", cost);
-    } else if stock == field::MAX_STOCK {
-        out.push_str(r#"<a href="/storage#backpack">Stack full</a>"#);
-    } else if full && stock == 0 {
-        out.push_str(r#"<a href="/storage#backpack">Needs a free slot</a>"#);
-    } else if g.hero.recovery == 0 && g.version != u32::MAX {
+        out.push_str(if id < 3 { "<strong>Depleted</strong>" } else { "<strong>Expired</strong>" });
+    } else if let Some(why) = withheld(g, v, &r, cost, full) {
+        out.push_str(&why);
+    } else {
         let path = if r.zone == 1 { "/play/gather" } else { "/play/gather-world" };
         let _ = write!(out, r#"<form method="post" action="{}">
 <input type="hidden" name="rev" value="{}"><input type="hidden" name="node" value="{}">
@@ -2120,7 +2168,7 @@ fn talent_page(out: &mut String, g: &Game, v: &View, tree: usize) -> Outcome<()>
     Ok(())
 }
 
-fn rest(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {
+fn rest(out: &mut String, g: &Game, v: &View, time: u64, draft: Option<Draft>) -> Outcome<()> {
     let full = v.hp == v.max_hp && v.mana == v.max_mana && v.stamina == v.max_stamina;
     let title = if g.hero.recovery > 0 { "Recovery" } else if full { "Fully rested" } else { "Rest" };
     let _ = write!(out, r#"<section class="panel content"><small>{} · Camp</small><h1>{}</h1>"#, here(g), title);
@@ -2139,12 +2187,20 @@ fn rest(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {
             let _ = write!(out, r#"<a class="primary" href="/">Back to {}</a>"#, here(g));
         }
     } else {
-        tax_note(out, g, &format!("Of 100 turns you offer, {} restore your resources", g.guild.boon().left(100)));
-        let _ = write!(out, r#"<p>Rest all three pools together and pay for the one that needs the most turns, or focus on a single resource.</p>
+        tax_note(out, g, &format!("Of 100 turns you offer, {} restore your resources", guildworks::lowered(100, g.guild.tax())));
+        let _ = write!(out, r#"<p>Rest all three pools together and pay for the one that needs the most turns, or focus on a single resource. {} turns available.</p>
 <form method="post" action="/play/rest"><input type="hidden" name="rev" value="{}">
-<label>Recover<select name="pool"><option value="0">All resources</option><option value="1">Stamina only</option><option value="2">Mana only</option></select></label>
-<label>Turns to offer<input type="number" name="turns" min="1" max="95042" value="10" required></label>
-<button>Rest at camp</button></form>"#, g.version);
+<label>Recover<select name="pool">"#, amount(v.turns), g.version);
+        let (start, offers) = estimates::rest_turns(g, v, time)?;
+        let (pool, turns) = match draft { Some(Draft::Rest(pool, turns)) => (pool, turns), _ => (0, start) };
+        for (id, label) in ["All resources", "Stamina only", "Mana only"].into_iter().enumerate() {
+            let _ = write!(out, r#"<option value="{}"{}>{}</option>"#, id, if id as u32 == pool { " selected" } else { "" }, label);
+        }
+        let _ = write!(out, r#"</select></label>
+<label>Turns to offer<input type="number" name="turns" list="rest-turns" min="1" max="95042" value="{}" required></label>
+<button formaction="/play/estimate-rest">Estimate</button><button>Rest at camp</button></form>"#, turns);
+        if v.hp < v.max_hp { estimates::presets(out, "rest-turns", offers, estimates::QUARTERS); }
+        estimates::resting(out, g, pool, turns, time)?;
     }
     out.push_str("</section>");
     Ok(())
@@ -2417,23 +2473,24 @@ pub fn abandon(out: &mut String, rev: u32, id: u32, path: &str) {
 <button>Confirm abandonment of site #{}</button></form></details>"#, id, path, rev, id, id);
 }
 
-fn sites(out: &mut String, g: &Game, v: &View, time: u64, blocked: bool) -> Outcome<()> {
-    if in_town(g) {
-        out.push_str(r#"<p><a href="/map">Travel to the wilderness</a> to view local sites.</p>"#);
-        return Ok(());
-    }
-    let zone = world::zone(g);
-    let n = if zone == 1 {
-        g.journey.as_ref().map(|j| j.sites.len()).unwrap_or(0)
-    } else {
-        let w = g.world.as_ref().ok_or("INVALID_STATE")?;
-        w.sites.iter().filter(|s| s.zone == zone).count()
-    };
-    let _ = write!(out, r#"<section class="sites"><h2>Discovered sites · {}</h2>"#, n);
-    if n == 0 {
+// The sites of this zone, newest first.
+fn local_sites(out: &mut String, g: &Game, v: &View, time: u64, blocked: bool) -> Outcome<()> {
+    let mut list = finds_page::lairs(g, time)?;
+    list.retain(|l| world::current(g, l.zone));
+    let _ = write!(out, r#"<section class="sites"><h2>Discovered sites · {}</h2>"#, list.len());
+    if list.is_empty() {
         let _ = write!(out, r#"<p>No sites to visit. <a href="/explore">Explore {}</a> to discover one.</p></section>"#, here(g));
         return Ok(());
     }
+    let ready = site_rules(out, g, v, time, blocked);
+    let marks = event_page::around(g);
+    for l in list.iter().rev() { site_card(out, g, v, l, time, &marks, ready)?; }
+    out.push_str("</section>");
+    Ok(())
+}
+
+/// How fights in sites work, and whether this character can start one now.
+pub fn site_rules(out: &mut String, g: &Game, v: &View, time: u64, blocked: bool) -> bool {
     out.push_str("<p>By hand you choose your target and your combat template before every round, and pay when the fight ends. Only rooms fought automatically improve the chest.</p>");
     out.push_str("<p>Fight one room automatically. Each living opponent costs 50 turns at entry, even on defeat. You risk gold and a knockout. Clear the site to open its chest.</p>
 <p>Every 4 hours, one living opponent leaves in discovery order. Empty rooms are skipped. The room and price can change before you enter.</p>
@@ -2458,46 +2515,39 @@ fn sites(out: &mut String, g: &Game, v: &View, time: u64, blocked: bool) -> Outc
     } else {
         let _ = write!(out, r#"<p class="notice">{}</p>"#, locked);
     }
-    let marks = event_page::around(g);
-    if zone == 1 {
-        let j = g.journey.as_ref().ok_or("INVALID_STATE")?;
-        for den in j.sites.iter().rev() {
-            let plan = sitegate::plan(&den.site, den.status, den.at, time)?;
-            let s = &den.site;
-            let name = if den.id == 3 && g.origin.is_some() { "Small Vermin Nest" } else { family(s.family) };
-            let _ = write!(out, r#"<article class="panel site" id="site-{}"><small>{}</small>
-<h3>{} · Site #{}{}</h3>"#, den.id, site_size(s.size), name, den.id, event_page::badges(&marks, ENEMY, s.family));
-            site_rooms(out, &s.slots[..s.count as usize], den.status, &plan, &marks, by_hand(g, true, den.id))?;
-            site_actions(out, g, v, den.id, &plan, locked.is_empty());
-        }
-    } else if let Some(w) = &g.world {
-        for den in w.sites.iter().rev() {
-            if den.zone != zone { continue; }
-            let plan = sitegate::world_plan(&den.slots, den.status, den.at, time)?;
-            let f = roster::family(den.family).ok_or("INVALID_SITE")?;
-            let kind = match den.size { 0 => f.small, 1 => f.medium, _ => f.large };
-            let _ = write!(out, r#"<article class="panel site" id="site-{}"><small>Site #{} · {} occupants</small>
+    locked.is_empty()
+}
+
+/// A site in the zone of this character, with its rooms and what can be done.
+pub fn site_card(out: &mut String, g: &Game, v: &View, l: &Lair, time: u64, marks: &Marks, ready: bool) -> Outcome<()> {
+    let badges = event_page::badges(marks, ENEMY, l.family);
+    if l.forest {
+        let name = if l.id == 3 && g.origin.is_some() { "Small Vermin Nest" } else { family(l.family) };
+        let _ = write!(out, r#"<article class="panel site" id="site-{}"><small>{}</small>
+<h3>{} · Site #{}{}</h3>"#, l.id, site_size(l.size), name, l.id, badges);
+    } else {
+        let f = roster::family(l.family).ok_or("INVALID_SITE")?;
+        let kind = match l.size { 0 => f.small, 1 => f.medium, _ => f.large };
+        let _ = write!(out, r#"<article class="panel site" id="site-{}"><small>Site #{} · {} occupants</small>
 <div class="drop"><img alt="" src="/{}.webp"><h3>{} · {}{}</h3></div>"#,
-                den.id, den.id, den.slots.len(), f.icon, escape_html(f.name), escape_html(kind),
-                event_page::badges(&marks, ENEMY, den.family));
-            site_rooms(out, &den.slots, den.status, &plan, &marks, by_hand(g, false, den.id))?;
-            site_actions(out, g, v, den.id, &plan, locked.is_empty());
-        }
+            l.id, l.id, l.slots.len(), f.icon, escape_html(f.name), escape_html(kind), badges);
     }
-    out.push_str("</section>");
+    let _ = write!(out, "<p>{}</p>", finds_page::facts(l, time));
+    site_rooms(out, l.slots, l.status, &l.plan, marks, by_hand(g, l.forest, l.id))?;
+    site_actions(out, g, v, l.id, &l.plan, ready);
     Ok(())
 }
 
-fn sites_page(out: &mut String, g: &Game, v: &View, time: u64, blocked: bool) -> Outcome<()> {
+fn sites_page(out: &mut String, g: &Game, v: &View, path: &str, time: u64, blocked: bool) -> Outcome<()> {
     out.push_str("<section>");
     scene(out, world::zone(g), here(g), "Sites", true);
     out.push_str(r#"<div class="row tools"><a href="/explore">‹ Explore</a><a href="/equipment">Equipment</a><a href="/journey">Last journey</a><a href="/room-log">Room log ›</a></div>"#);
-    sites(out, g, v, time, blocked)?;
+    finds_page::sites(out, g, v, path, time, blocked)?;
     out.push_str("</section>");
     Ok(())
 }
 
-fn explore(out: &mut String, g: &Game, v: &View, time: u64, blocked: bool) -> Outcome<()> {
+fn explore(out: &mut String, g: &Game, v: &View, time: u64, blocked: bool, draft: Option<Draft>) -> Outcome<()> {
     let zone = world::zone(g);
     out.push_str("<section>");
     scene(out, zone, here(g), "Explore", true);
@@ -2559,17 +2609,29 @@ fn explore(out: &mut String, g: &Game, v: &View, time: u64, blocked: bool) -> Ou
         settings::start_button(out, g, v, "Spend 100 turns exploring", "Spend 100 turns exploring");
         out.push_str("</form>");
     } else if locked.is_empty() {
+        let (turns, aim) = match draft {
+            Some(Draft::Explore(turns, aim)) => (turns, aim),
+            _ => (v.turns.min(g.settings.get(accounts::EXPLORE_TURNS) as u64) as u32, journeys::aim(highest, travels::remembered(g))),
+        };
+        let (chosen, focus) = journeys::split(aim);
         let _ = write!(out, r#"<form method="post" action="/play/explore">
 <input type="hidden" name="rev" value="{}"><label>Tier<select name="tier">"#, g.version);
         for tier in 1..=highest {
-            let pick = if tier == highest { " selected" } else { "" };
-            let _ = write!(out, r#"<option value="{}"{}>Tier {}</option>"#, tier, pick, tier);
+            let pick = if tier == chosen { " selected" } else { "" };
+            let _ = write!(out, r#"<option value="{}"{}>Tier {} · {}</option>"#, tier, pick, tier, estimates::tier_name(tier));
         }
+        out.push_str(r#"</select></label><label>Focus<select name="focus">"#);
+        estimates::focus_field(out, g, chosen, focus);
+        let most = v.turns.min(2_500);
         let _ = write!(out, r#"</select></label>
-<label>Turns to offer<input type="number" name="turns" min="100" max="{}" value="{}" required></label>
-"#, v.turns.min(2_500), v.turns.min(g.settings.get(accounts::EXPLORE_TURNS) as u64));
+<label>Turns to offer<input type="number" name="turns" min="100" max="{}" value="{}" required list="explore-turns"></label>
+<button formaction="/play/estimate-explore">Estimate</button>
+"#, most, turns);
         settings::start_button(out, g, v, "Start journey", "Start journey");
         out.push_str("</form>");
+        estimates::presets(out, "explore-turns", [100, 500, 1_000, 2_500].map(|n: u64| n.min(most)), ["100", "500", "1K", "Max"]);
+        estimates::exploring(out, g, turns, aim)?;
+        estimates::focus_help(out, g, chosen, focus);
     } else {
         let _ = write!(out, r#"<p class="notice">{}</p>"#, locked);
     }
@@ -2586,7 +2648,7 @@ fn explore(out: &mut String, g: &Game, v: &View, time: u64, blocked: bool) -> Ou
     }
     if known & adjacent != adjacent { out.push_str("<p>At 100% all remaining paths open.</p>"); }
     out.push_str("</div></section>");
-    if g.journey.is_some() || zone != 1 { sites(out, g, v, time, blocked)?; }
+    if g.journey.is_some() || zone != 1 { local_sites(out, g, v, time, blocked)?; }
     out.push_str("</section>");
     Ok(())
 }
@@ -2637,7 +2699,7 @@ fn ambush_details(out: &mut String, fight: &patrol_log::Scene, weapon_skill: &st
     out.push_str("</div></details>");
 }
 
-fn discovery(out: &mut String, event: &Event, j: &Journey, local: bool,
+fn discovery(out: &mut String, event: &Event, j: &Journey, visible: &Game,
              replay: Option<&patrol_log::Scene>, skill: &str) {
     let [a, b, c, d, e, f] = event.data;
     let (icon, title) = match event.kind {
@@ -2658,10 +2720,10 @@ fn discovery(out: &mut String, event: &Event, j: &Journey, local: bool,
             if let Some(fight) = replay { ambush_details(out, fight, skill); }
         }
         2 => {
-            if !local {
+            if !world::current(visible, 1) {
                 let _ = write!(out, "<p>{} · Site #{} · Forest Edge", family(b), a);
-            } else if j.sites.iter().any(|den| den.id == a) {
-                let _ = write!(out, r#"<p><a href="/sites#site-{}">{} · Site #{}</a>"#, a, family(b), a);
+            } else if let Some(link) = finds_page::site_link(visible, a) {
+                let _ = write!(out, r#"<p><a href="{}">{} · Site #{}</a>"#, link, family(b), a);
             } else {
                 let _ = write!(out, "<p>{} · Site #{} · No longer listed", family(b), a);
             }
@@ -2735,8 +2797,8 @@ fn trip_event(out: &mut String, g: &Game, origin: u32, found: u32, event: &world
             let kind = match size { 0 => f.small, 1 => f.medium, _ => f.large };
             let mut detail = format!("{} · {} · Site #{} · {} members at discovery",
                 escape_html(f.name), escape_html(kind), id, occupants);
-            if world::current(g, origin) && g.world.as_ref().is_some_and(|w| w.sites.iter().any(|s| s.id == id)) {
-                let _ = write!(detail, r#" · <a href="/sites#site-{}">View site</a>"#, id);
+            if let Some(link) = finds_page::site_link(g, id).filter(|_| world::current(g, origin)) {
+                let _ = write!(detail, r#" · <a href="{}">View site</a>"#, link);
             }
             (turn, f.icon, "Site discovered", detail)
         }
@@ -2770,7 +2832,7 @@ fn taxed(out: &mut String, paid: u32, used: u32, rate: u32) {
     if paid > used { let _ = write!(out, "<p>Guild tax ({}%) · {} turns</p>", rate, amount((paid - used) as u64)); }
 }
 
-fn trip_log(out: &mut String, g: &Game, trip: &world::Trip, lane: usize) -> Outcome<()> {
+fn trip_log(out: &mut String, g: &Game, visible: &Game, trip: &world::Trip, lane: usize) -> Outcome<()> {
     let travel = lane == patrol::TRAVEL;
     let abort = trip.events.iter().find_map(|event| match *event {
         world::Event::Combat(_, _, _, _, code, _, _) if code != 1 => Some(code),
@@ -2787,12 +2849,13 @@ fn trip_log(out: &mut String, g: &Game, trip: &world::Trip, lane: usize) -> Outc
     } else {
         let _ = write!(out, "<h2>Tier {} · Exploration {} → {} / {} turns</h2>", trip.tier,
             amount(trip.before as u64), amount(trip.after as u64), amount(atlas::turns_to_explore(trip.from) as u64));
+        out.push_str(&travels::sought(g));
         let tier = land::unlocked(trip.from, trip.after);
         if tier > land::unlocked(trip.from, trip.before) {
             let _ = write!(out, "<p><b>Tier {} unlocked</b></p>", tier);
         } else if trip.after == atlas::turns_to_explore(trip.from) {
             out.push_str("<p>Fully explored</p>");
-        } else if tier > trip.tier {
+        } else if tier > trip.tier && !travels::lowered(g) {
             let _ = write!(out, "<p>Progress paused · Choose Tier {} to advance</p>", tier);
         }
     }
@@ -2833,7 +2896,7 @@ fn trip_log(out: &mut String, g: &Game, trip: &world::Trip, lane: usize) -> Outc
         let mut fights = scenes.iter();
         for event in told {
             let replay = if matches!(event, world::Event::Combat(..)) { fights.next() } else { None };
-            trip_event(out, g, trip.from, trip.found, event, replay, a.skill);
+            trip_event(out, visible, trip.from, trip.found, event, replay, a.skill);
         }
         out.push_str("</ol>");
     } else if trip.spent > 0 {
@@ -2843,18 +2906,43 @@ fn trip_log(out: &mut String, g: &Game, trip: &world::Trip, lane: usize) -> Outc
     Ok(())
 }
 
+// The hops of a longer way before the last one, which has the whole report.
+fn earlier_hops(out: &mut String, g: &Game, last: &world::Trip) {
+    let hops = &g.travels.hops;
+    let Some(first) = hops.first() else { return };
+    let _ = write!(out, r#"<section class="panel content"><small>Your way</small><h2>{} → {} · {} hops</h2><ol class="discoveries">"#,
+        atlas::name(first.from), atlas::name(last.to), hops.len() + 1);
+    for (i, h) in hops.iter().enumerate() {
+        let _ = write!(out, "<li><b>{} → {}</b><p>{} · Health {} → {} HP{}</p>", atlas::name(h.from),
+            atlas::name(hops.get(i + 1).map_or(last.from, |next| next.from)),
+            if h.spent == 0 { "Free travel".to_string() } else { format!("{} turns", amount(last.boon.price(h.spent) as u64)) }, h.start_hp, h.end_hp(),
+            if h.events.is_empty() { String::new() } else { format!(" · +{} combat XP · +{} character XP", h.skill_xp, h.character_xp) });
+        wares::show_cover(out, h.cover(), true);
+        for event in &h.events {
+            if let world::Event::Combat(turn, mob, prefix, elite, _, rounds, _) = *event {
+                let _ = write!(out, "<p>Turn {} · {}{} {} · Victory after {} round{}</p>", turn, if elite != 0 { "Elite " } else { "" },
+                    variant(prefix), escape_html(creature(mob).1), rounds, if rounds == 1 { "" } else { "s" });
+            }
+        }
+        rolled_items(out, &h.drops);
+        out.push_str("</li>");
+    }
+    out.push_str("</ol></section>");
+}
+
 fn travel_log(out: &mut String, g: &Game) -> Outcome<()> {
     if let Some(trip) = g.world.as_ref().and_then(|w| w.trip.as_ref()) {
-        trip_log(out, g, trip, patrol::TRAVEL)?;
+        earlier_hops(out, g, trip);
+        trip_log(out, g, g, trip, patrol::TRAVEL)?;
     } else {
         out.push_str(r#"<section class="panel content"><h1>Travel log</h1><p>No recorded trips yet. The travel log begins when you venture beyond Forest Edge.</p><a class="primary" href="/map">World map</a></section>"#);
     }
     Ok(())
 }
 
-fn journey(out: &mut String, g: &Game) -> Outcome<()> {
+fn journey(out: &mut String, g: &Game, visible: &Game) -> Outcome<()> {
     if let Some(trip) = g.world.as_ref().filter(|w| w.recent & 1 != 0).and_then(|w| w.journey.as_ref()) {
-        return trip_log(out, g, trip, patrol::WORLD);
+        return trip_log(out, g, visible, trip, patrol::WORLD);
     }
     out.push_str(r#"<section class="panel content"><small>Forest Edge · Last journey</small>"#);
     let j = match g.journey.as_ref().filter(|j| g.origin.is_none() || j.last.at != 0) {
@@ -2876,6 +2964,7 @@ fn journey(out: &mut String, g: &Game) -> Outcome<()> {
         let _ = write!(out, "<p>Journey ended in an ambush · {} turns refunded · Lost {} gold</p>",
             amount((r.turns() - r.spent) as u64), amount(r.lost as u64));
     }
+    out.push_str(&travels::sought(g));
     let _ = write!(out, "<p>Health {} → {} HP<br>Exploration {} → {} / 30,000 turns",
         r.start_hp, r.end_hp, amount(r.before as u64), amount(j.progress as u64));
     let highest = trail::unlocked(j.progress);
@@ -2883,7 +2972,7 @@ fn journey(out: &mut String, g: &Game) -> Outcome<()> {
         let _ = write!(out, "<br><b>Tier {} unlocked</b>", highest);
     } else if j.progress == 30_000 {
         out.push_str("<br>Fully explored");
-    } else if r.tier < highest {
+    } else if r.tier < highest && !travels::lowered(g) {
         let _ = write!(out, "<br>Progress paused · Choose Tier {} to advance", highest);
     }
     if j.exits != r.prior_exits {
@@ -2922,7 +3011,7 @@ fn journey(out: &mut String, g: &Game) -> Outcome<()> {
         let mut fights = scenes.iter();
         for event in told {
             let replay = if event.kind == 1 { fights.next() } else { None };
-            discovery(out, event, j, world::current(g, 1), replay, a.skill);
+            discovery(out, event, j, visible, replay, a.skill);
         }
         out.push_str("</ol>");
     }
@@ -3136,8 +3225,8 @@ pub fn onward(out: &mut String, g: &Game, zone: u32, id: u32, last: &str) {
         out.push_str(r#"<a class="primary" href="/rest">Recover at camp</a>"#);
     } else if !world::current(g, zone) {
         out.push_str(r#"<a class="primary" href="/map">World map</a>"#);
-    } else if site_log::listed(g, zone == 1, id) {
-        let _ = write!(out, r##"<a class="primary" href="/sites#site-{}">Return to site #{}</a>"##, id, id);
+    } else if let Some(link) = finds_page::site_link(g, id) {
+        let _ = write!(out, r##"<a class="primary" href="{}">Return to site #{}</a>"##, link, id);
     } else {
         out.push_str(r#"<a class="primary" href="/sites">View sites</a>"#);
     }
@@ -3388,7 +3477,7 @@ pub fn activity(g: &Game, receipt: &Receipt, at: u64) -> Outcome<String> {
         Receipt::WorldRoom | Receipt::Room | Receipt::Site(true) => "Fought a site room",
         Receipt::Site(false) => "Played a site round",
         Receipt::WorldJourney | Receipt::Explored => "Explored the wilderness",
-        Receipt::WorldTravel => "Travelled",
+        Receipt::WorldTravel | Receipt::Way(..) => "Travelled",
         Receipt::Training => "Trained",
         Receipt::Bet(_) => "Placed a bet",
         _ => {
@@ -3439,6 +3528,9 @@ fn notice(out: &mut String, receipt: Receipt, g: &Game, v: &View) {
             let Some((name, value, _, _)) = rows.get(id as usize) else { return };
             format!("+{} {} · New total {} · {} unspent", points, name, value, g.field.attributes)
         }
+        Receipt::Estimate(_) => return,
+        Receipt::Way(to, _) if world::zone(g) == to => return,
+        Receipt::Way(to, refused) => format!("The way to {} ended here. {}", atlas::name(to), refused.map_or("", |code| reason(code, "/play/travel"))),
         Receipt::WorldTravel | Receipt::WorldJourney | Receipt::WorldHunt | Receipt::WorldRoom => return,
         Receipt::WorldAbandon(id) => format!("Abandoned site #{} · No turns spent", id),
         Receipt::WorldSale(key, qty, earned) => format!("Sold {} × {} · +{} gold",
@@ -3586,6 +3678,8 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
     let title = match path {
         _ if badge_page::path(path) => "Achievements",
         _ if smithy::path(path) => "Forge",
+        _ if finds_page::is_sites(path) => "Sites",
+        _ if finds_page::is_places(path) => "Gathering",
         _ if crate::vex_page::path(path) => "Vex",
         _ if stash_letter(path).is_some() => "Storage",
         _ if recipe_path(path) => "Workshop recipes",
@@ -3602,7 +3696,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         "/character" => "Character",
         "/map" => "World map", "/travel-log" => "Travel log",
         "/equipment" => "Equipment", "/catalog" => "Gear catalog", "/storage" => "Storage",
-        "/sites" => "Sites", "/site-fight" => "Site fight", "/room-log" => "Room log",
+        "/site-fight" => "Site fight", "/room-log" => "Room log",
         "/explore" => "Explore", "/journey" => "Last journey",
         "/hunt" => "Hunt", "/encounter" => "Last encounter",
         "/rest" => "Rest", "/training" => "Training", "/log" => "Battle log",
@@ -3610,6 +3704,8 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
     };
     let tab = match path {
         _ if smithy::path(path) || recipe_path(path) => "/workshop",
+        _ if finds_page::is_sites(path) => "/sites",
+        _ if finds_page::is_places(path) => "/gathering",
         _ if tree.is_some() || template_path(path) => "/skills",
         "/character" => "/skills",
         "/travel-log" => "/map",
@@ -3636,6 +3732,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
     let (used, space) = cargo::occupancy(g, time);
     let blocked = space.blocked != 0;
     let pending = g.bag.pending.iter().filter(|s| pack::active(s.at, time)).count();
+    let draft = match &receipt { Some(Receipt::Estimate(draft)) => Some(*draft), _ => None };
     if let Some(r) = receipt { notice(&mut out, r, g, &v); }
     if template_path(path) {
         if let Some(step @ (4 | 5)) = guide_page::current(g) { guide(&mut out, g, path, step); }
@@ -3666,7 +3763,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         // Historical replay needs the original discovery and XP window dates.
         // The projected ages used by previews can be shorter after long gaps.
         "/travel-log" => travel_log(&mut out, saved)?,
-        "/journey" => journey(&mut out, saved)?,
+        "/journey" => journey(&mut out, saved, g)?,
         "/inventory" => inventory(&mut out, g, &v, &shop, used, space.slots)?,
         "/equipment" => equipment(&mut out, g, &v, used, space.slots)?,
         "/weapons" => weapons(&mut out, g, &space),
@@ -3682,14 +3779,15 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         "/quest-shop" => crate::scroll_page::render(&mut out, g, time)?,
         "/events" => event_page::render(&mut out, g, time),
         "/character" => character(&mut out, g, &v, time)?,
-        "/rest" => rest(&mut out, g, &v, time)?,
+        "/rest" => rest(&mut out, g, &v, time, draft)?,
         "/training" => training(&mut out, g, &v, time),
         "/log" => battle_log(&mut out, g)?,
         _ if scrap_page::path(path) => scrap_page::render(&mut out, g, &v, path)?,
         _ if fight_page::path(path) => fight_page::render(&mut out, g, path, time)?,
         "/hunt" => hunt(&mut out, g, &v, blocked)?,
-        "/explore" => explore(&mut out, g, &v, time, blocked)?,
-        "/sites" => sites_page(&mut out, g, &v, time, blocked)?,
+        "/explore" => explore(&mut out, g, &v, time, blocked, draft)?,
+        _ if finds_page::is_sites(path) => sites_page(&mut out, g, &v, path, time, blocked)?,
+        _ if finds_page::is_places(path) => finds_page::gathering(&mut out, g, &v, path, time, space.available == 0, draft)?,
         "/site-fight" => site_page::fight(&mut out, g, time)?,
         "/room-log" => room_log(&mut out, g)?,
         "/encounter" => encounter(&mut out, g)?,
@@ -3704,8 +3802,10 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
 
 // The page that offers an action, for a look at what is possible now.
 fn offered_on(path: &str) -> (&'static str, &'static str) {
-    let action = path.strip_prefix("/play/").unwrap_or("");
+    let name = path.strip_prefix("/play/").unwrap_or("");
+    let action = name.strip_prefix("estimate-").unwrap_or(name);
     match action.split('-').next().unwrap_or("") {
+        "gather" if action != name => ("/gathering", "Gathering"),
         _ if matches!(action, "use-stored" | "drink-stored") => ("/storage", "Storage"),
         "deposit" | "withdraw" | "discard" | "claim" => ("/storage", "Storage"),
         "use" | "drink" | "sell" => ("/inventory", "Inventory"),
@@ -3750,6 +3850,8 @@ pub fn reason(code: &str, path: &str) -> &'static str {
     // Expeditions share two codes with other parts of the game.
     let raid = path.starts_with("/play/expedition-");
     match code {
+        "INVALID_TRACKING_FAMILY" => "That mob family is not unlocked for tracking in this zone.",
+        "INVALID_PROSPECTING_RESOURCE" => "That resource cannot be prospected in this zone.",
         "INVALID_NAME" => r#"Use 3–32 letters (A–Z, a–z), numbers or underscores. <a href="/characters">Choose a name</a>."#,
         "REPORT_LIMIT" => "Twenty of your reports still wait for the host. Send another one when some of them are answered.",
         "REPORTS_FULL" => "There is no room for another report. Tell the host in another way.",
@@ -4970,7 +5072,7 @@ mod tests {
     }
 
     #[test]
-    fn every_map_shows_only_direct_routes_and_every_local_opponent() {
+    fn every_map_distinguishes_direct_and_longer_routes_and_shows_local_opponents() {
         for zone in 0..atlas::ZONE_COUNT {
             let home = if zone >= 7 { 7 } else { 0 };
             let g = mapped(zone, atlas::NO_RETURN, home);
@@ -4979,7 +5081,10 @@ mod tests {
             assert!(map.contains("11 / 11 known"));
             for id in 0..atlas::ZONE_COUNT {
                 let input = format!(r#"name="destination" value="{}""#, id);
-                assert_eq!(map.contains(input.as_str()), atlas::threshold(zone, id).is_some());
+                let direct = atlas::threshold(zone, id).is_some();
+                assert_eq!(map.contains(input.as_str()), direct);
+                let route = format!(r#"name="route" value="{}""#, id);
+                assert_eq!(map.contains(route.as_str()), id != zone && !direct);
             }
             for id in 0..roster::MOB_COUNT {
                 let input = format!(r#"name="mob" value="{}""#, id);

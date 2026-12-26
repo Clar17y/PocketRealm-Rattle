@@ -12,7 +12,7 @@ use crate::world;
 use localsave::Shared;
 use worldevents::{Event, Facts, NONE, World};
 
-/// A journey that finds an event.
+/// A journey that finds an event. The tier can hold a focus.
 pub struct Decision {
     pub actor: u32,
     pub turns: u32,
@@ -53,7 +53,8 @@ pub fn encode(group: &Circle, w: &World, d: Option<&Decision>) -> Vec<u8> {
     }
     if let Some(d) = d {
         out.push(d.actor as u8);
-        out.extend_from_slice(&d.turns.to_le_bytes());
+        // The focus takes the upper half of the turns, of which there are at most 2,500.
+        out.extend_from_slice(&(d.turns | d.tier >> 8 << 16).to_le_bytes());
         out.push(d.tier as u8);
         out.extend_from_slice(&d.at.to_le_bytes());
         out.extend_from_slice(&(d.before.len() as u32).to_le_bytes());
@@ -85,7 +86,7 @@ pub fn decode(group: &Circle, bytes: &[u8], now: u64) -> Outcome<(World, Option<
         if group.name(actor).is_err() || !worldevents::reached(&w, at) || at - w.checked >= 60_000 || size == 0
             || size > localsave::MAX_MEMBER_LEN { return Err(BAD_SAVE); }
         if at > now { return Err("CLOCK_RANGE"); }
-        Some(Decision { actor, turns, tier, at, before:input.take(size)?.to_vec() })
+        Some(Decision { actor, turns:turns & 0xFFFF, tier:tier | turns >> 16 << 8, at, before:input.take(size)?.to_vec() })
     } else { None };
     if !input.rest.is_empty() { return Err(BAD_SAVE); }
     Ok((w, decision))
@@ -218,7 +219,7 @@ pub mod tests {
     /// The record of a quiet land with this journey still open.
     pub fn pending(group: &Circle, d: &Decision) -> Vec<u8> { encode(group, &land(&[], 2, d.at), Some(d)) }
 
-    /// A journey in Deep Forest on which the first hunter finds an event.
+    /// A journey in Deep Forest that looks for Tin Ore. The first hunter finds an event.
     pub fn find(label: &str, group: &Circle, members: &mut [Vec<u8>], w: &World, at: u64) -> (Decision, World, Vec<u8>) {
         seek(label, group, members, None, w, at)
     }
@@ -229,7 +230,7 @@ pub mod tests {
         for seed in 1..2000 {
             let mut g = Game::decode(&members[0], at).unwrap();
             g.field.seed = seed;
-            let d = Decision { actor:1, turns:2500, tier:1, at, before:g.encode() };
+            let d = Decision { actor:1, turns:2500, tier:journeys::aim(1, 35), at, before:g.encode() };
             match settle(w, group, &ledger, &none.guilds, &d) {
                 Ok((after, c)) => {
                     none.close();
@@ -349,6 +350,8 @@ pub mod tests {
         for (at, fine) in [(at - 1, false), (at, true)] {
             let bytes = encode(&group, &late, Some(&Decision { actor:1, turns:100, tier:1, at, before:vec![7] }));
             assert_eq!(decode(&group, &bytes, at + 1).is_ok(), fine);
+            // Without a focus the record is the same as before.
+            assert!(bytes.windows(6).any(|b| b == [1, 100, 0, 0, 0, 1]));
         }
         let now = at + MINUTE;
         for (actor, at, size, fine) in [(1, at, 1, true), (3, at + MINUTE - 1, 1, true), (0, at, 1, false), (4, at, 1, false),

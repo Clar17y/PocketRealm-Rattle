@@ -1,0 +1,32 @@
+# Journeys and exploration focus
+
+Draft. The release build, proof totals and timings are open.
+
+The [comparison](../../checks/focus_replay.mjs) runs the [pinned sources](https://github.com/Clar17y/PocketRealm/tree/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31) through [the reference driver](../../checks/focus-reference.mjs) before asking the native probe. Both receive the same discoveries, kills, skill levels, turn offers, event weights and random words. The driver checks changed answers and a missing line. Its model supplies the database and time.
+
+| Recorded check | Coverage |
+|---|---|
+| [Pinned comparison](focus_replay.json) | 42,675 rows and 12 altered answers |
+| Focus | 4,320 choices, including 2,982 unknown families, 800 resources elsewhere, 18 dropped targets and 42 lower tiers |
+| Estimates | 7,503 explorations, 6,000 harvests and 6,000 rests |
+| Routes | 121 ordered pairs of zones checked against 33 possible maps |
+| Lists | 300 lists, including 146 with tied times and 247 requests beyond the end |
+| Draws | 738 journeys, 3,760 ambushes, 3,760 sites and 3,078 gathering places |
+
+The integrated HTTP campaign is open.
+
+## What the original does
+
+The [exploration preview](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/components/screens/Exploration.tsx#L151-L178) takes focus into account but ignores the current events and a Champion's cache bonus. The screen rounds the time left after guild tax down. The [journey](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/exploration/startRouteService.ts#L228-L266) rounds the guild's share down instead. The journey can therefore last one turn longer than the preview.
+
+The [gathering estimate](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/components/screens/Gathering.tsx#L181-L206) rounds each action's yield down before adding. The actual harvest rounds after adding. The estimate can be low. Both roundings are preserved.
+
+Tracking a family absent at the chosen tier can pause exploration. Below the family's first tier the server silently drops tracking. An expedition victory can unlock a family that never occurs in Forest Edge in the original. Here the family must belong to the zone. A [Bestiary Tome](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/questShopService.ts#L347-L370) counts as a discovery for tracking because it raises the kill count to at least one.
+
+## What a player will notice
+
+The [rules](../CONTRACT.md) describe the differences. Server-rendered forms use an Estimate button and keep the most recent effective focus for its zone. The lists omit empty finds without deleting them on a page read. Use skill and zone to select a resource. The original resource-name filter rejects names with spaces and misses the others.
+
+Auto-travel checks each fare and saves completed hops together. The original browser sends a request per hop. A free return stays available even with an empty turn bank. Earlier reports give way to usable items when a save is full. A save keeps a journeys record only for earlier hops, the latest focus or a tracked family still needed to replay template fights. Forest Edge and the rest of the map have separate reports. Each uses its own family when replaying ambushes and sites between fights.
+
+The [HTTP campaign](../../checks/focus_restart.py) compares a whole trip with its separate hops and interrupts the replacement of both complete and partial trips. It also checks for the same files after a shared discovery is interrupted. It uses temporary folders, a fixed clock and synthetic characters.

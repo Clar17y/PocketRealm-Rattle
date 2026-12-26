@@ -449,8 +449,10 @@ pub fn validate(g: &Game) -> Outcome<()> {
     }
     for (i, id) in REPORTED.into_iter().enumerate() {
         let covered: u64 = rows.iter().flatten().map(|(c, _)| c.list()[i] as u64).sum();
-        let rooms = if id == XP { w.room_xp as u64 } else { 0 };
-        if covered + rooms > w.spent(id) { return Err(BAD_SAVE); }
+        let extra = if id == XP {
+            w.room_xp as u64 + g.travels.hops.iter().map(|h| h.boosted as u64).sum::<u64>()
+        } else { 0 };
+        if covered + extra > w.spent(id) { return Err(BAD_SAVE); }
     }
     // Scrolls of this shop explain everything else in the record.
     if w.stock.spent == 0 {
@@ -474,6 +476,10 @@ fn times(n: u32, what: &str) -> String { format!("{} {}{}", n, what, if n == 1 {
 pub fn shown(out: &mut String, g: &Game, slot: usize) {
     let Some(Some((c, _))) = reports(g).get(slot).copied() else { return };
     let journey = matches!(slot, JOURNEY | TRAVEL | crate::profile::WORLD_JOURNEY);
+    show_cover(out, c, journey);
+}
+
+pub fn show_cover(out: &mut String, c: Cover, journey: bool) {
     let mut names = Vec::new();
     for (id, n) in REPORTED.into_iter().zip(c.list()) {
         let Some(p) = tokens::product(id).filter(|_| n != 0) else { continue };
@@ -693,8 +699,12 @@ mod tests {
     fn a_season_returns_knowledge_without_its_purse_or_buffs() {
         let season = paid(&paid(&paid(&funded(), TOME, Some(0)), XP, None), RECIPE, None);
         let base = Game::create(START, "Birch").unwrap();
+        let track = |g: &Game| crate::travels::seek(g, 1, journeys::aim(1, 1));
+        assert_eq!(track(&base), Err("INVALID_TRACKING_FAMILY"));
+        assert_eq!(track(&season), Ok((1, 1)));
         let action = Action::Season(crate::season_log::Step::Merge(1, Box::new(season.clone()), [0; 7]));
         let merged = act(&base, action, NOW);
+        assert_eq!(track(&merged), Ok((1, 1)));
         assert_eq!(known::of(&merged, 0), known::of(&season, 0));
         assert!(crate::quest_events::has_prefix_access(&merged));
         assert!(!merged.quest_prefix);
