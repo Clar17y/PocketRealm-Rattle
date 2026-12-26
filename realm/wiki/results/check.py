@@ -19,7 +19,7 @@ from realm.worldevents.results.check import SOURCES as PRIOR
 PROBES = ("wiki_replay",)
 # The footer of every page leads to the wiki, so the earlier path is recorded again.
 GAMES = ("arrival_compare", "wiki_read", "lore_read")
-CONTRACT = "6a8ac3c53f9d671660c87ae11aef7290aff8a89c"
+CONTRACT = "837c1a45111a83d3e7905a861e9de47299ed4a6a"
 ADDED = (
     *(f"realm/wiki/{path}" for path in LIBRARY if path != "specs/Lib.antt"),
     *(f"realm/wiki/src/{name}.rt" for name in ("combat", "goods", "growth", "missing", "paper", "war", "wild")),
