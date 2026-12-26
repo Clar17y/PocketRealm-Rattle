@@ -17,11 +17,10 @@ from random import Random
 import re
 from struct import pack
 import subprocess
-import sys
 from unittest.mock import patch
 
 import friend_restart as party
-from friend_restart import NOW, canonical, expect, named, require, world
+from friend_restart import NOW, expect, named, require, world
 from mail_restart import GROUP, root
 from boss_saves import BASE, Save, hunter, member_file, threshold
 from guild_restart import HALL, decode_hall, encode_hall, hall
@@ -42,6 +41,8 @@ RECRUITING, RUNNING = 1, 2
 NOBODY = 2**32 - 1
 HEAD = 13 + sum(1 + len(name) for name in PEOPLE)
 VERBS = ("launch", "join", "start", "round", "sweep", "abandon")
+# What a form carries beside the expedition and its place. All others carry a ticked box.
+MORE = dict(join={}, round={}, target={"choice": 1}, ally={"choice": 1})
 PLAIN = [[0, 0, 0, 0, 50, "-"]]
 # The original answers an empty tier with a server error. Both areas of the native
 # game share their refusals, so two of them differ from the original's expeditions.
@@ -263,7 +264,7 @@ class Story:
             fields = dict(rev=self.view(own)["id"] if own else 0, tier=1, confirm=1)
         else:
             place = v["wipes"] << 29 | v["room"] << 26 | (v["round"] if v["status"] == RUNNING else 0) if v["id"] else 0
-            fields = dict(rev=place, run=v["id"]) | (dict(confirm=1) if verb in ("start", "sweep", "abandon") else {})
+            fields = dict(rev=place, run=v["id"]) | MORE.get(verb, {"confirm": 1})
         return self.press(actor, verb, ("/play/expedition-" + verb,
                                         list(self.client(actor).fields(**(fields | changes)).items())))
 
@@ -442,7 +443,13 @@ def expedition(s, guild, wild):
             s.move()
         if chance(.05):
             s.supply()
+        # An officer asks for what cannot be done now.
+        early = ("round", "sweep", "target") if v["status"] == RECRUITING else ("join", "start", *["sweep"]*(v["round"] > 0))
+        if chance(.2):
+            s.forge(boss(), rng.choice(("launch", *early)), guild)
         if v["status"] == RECRUITING:
+            if not v["party"] and chance(.3):
+                s.forge(boss(), "start", guild)
             late = [a for a in s.members(guild) if a not in dict(v["party"])]
             for actor in rng.sample(late, min(2, len(late)) if chance(.1) else len(late)):
                 s.offer(actor, "join")
@@ -468,7 +475,7 @@ def expedition(s, guild, wild):
             if offers:
                 s.press(actor, verb, rng.choice(offers))
             if chance(.3):
-                s.forge(actor, "target", guild, choice=rng.choice((0, 1, 7, 64, 9999)))
+                s.forge(anybody(), "target", guild, choice=rng.choice((0, 1, 7, 64, 9999)))
             if chance(.3):
                 s.forge(actor, "ally", guild, choice=rng.choice((1, 6, 7)))
         if chance(.1):
@@ -487,6 +494,7 @@ def expedition(s, guild, wild):
             s.offer(boss(), "sweep")
         else:
             s.offer(boss(), "round")
+    s.forge(boss(), rng.choice(VERBS[1:]), guild)
     s.counts["ended by " + ("victory" if v["status"] == 3 else "recall" if recalled else "third wipe" if v["wipes"] == 3
                             else "too few members")] += 1
 
@@ -515,17 +523,20 @@ def campaign(app, original, number, strength, expeditions):
             for _ in range(rng.randint(2, 9)):
                 next(story, None)
             s.disband(2)
+            # There is no such tier and no such expedition.
+            s.forge(LEADERS[0], "launch", tier=4)
+            s.forge(LEADERS[0], "join", run=9_999)
         finally:
             s.close()
     return counts
 
 
 # Parties of three strengths, and how many expeditions each of their guilds plays.
-CAMPAIGNS = ((1, "mixed", 1), (2, "new", 1), (3, "old", 1))
+CAMPAIGNS = ((4, "old", 1), (52, "old", 1), (6, "new", 1), (2, "new", 1), (2, "mixed", 1))
 
 
-def run(binary, assets, campaigns=CAMPAIGNS):
-    app, counts, original = (binary.resolve(), assets.resolve()), Counter(), Original()
+def run(app, campaigns=CAMPAIGNS):
+    counts, original = Counter(), Original()
     try:
         for number, strength, expeditions in campaigns:
             counts += campaign(app, original, number, strength, expeditions)
@@ -536,6 +547,4 @@ def run(binary, assets, campaigns=CAMPAIGNS):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
-        sys.exit("usage: raid_campaign.py BINARY ASSETS")
-    print(canonical(run(Path(sys.argv[1]), Path(sys.argv[2]))))
+    raid_restart.main(run)

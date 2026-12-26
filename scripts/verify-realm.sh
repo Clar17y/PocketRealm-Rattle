@@ -278,6 +278,6 @@ check_probe raids raid_replay
 node realm/checks/raidfight_data.mjs
 node realm/checks/raid_art.mjs
 compare_probe raids raidfight raidfight_replay
-check_campaign raids raid_restart
+check_campaign raids raid_restart raid_campaign
 python3 -B -m unittest discover -s measure -p test_mutations.py
 printf 'PASS real application, saves, service outcomes and battle replays\n'

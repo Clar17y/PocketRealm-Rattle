@@ -63,6 +63,8 @@ const guildOf = id => Number(id.slice(6));
 
 // The campaign, and what only the native game counts: decisions and their marks.
 let people, word, now, revision, updated, history;
+// The expedition of the order. Somebody who changed the guild can be on two.
+let acting;
 const person = id => people[actorOf(id)-1];
 
 // The original's preparation reads its player from one place, so one at a time.
@@ -88,7 +90,7 @@ const brings = {
   async prepare(id,options) {
     const p = person(id), guildMods = await modifiers(id), {combatDamage,defenseBoost} = guildMods;
     // The native game keeps the same choice of equipment until the room ends.
-    p.dressed = {stats:p.stats,levels:p.skills,mask:p.gear.mask,broken:p.broken.includes(p.gear.main) ? p.gear.main : 0,
+    p.dressed[acting] = {stats:p.stats,levels:p.skills,mask:p.gear.mask,broken:p.broken.includes(p.gear.main) ? p.gear.main : 0,
       worn:p.gear.worn,bonus:[combatDamage,defenseBoost]};
     if (combatDamage || defenseBoost) counted.bonuses++;
     return alone(id,() => src.preparePlayerForCombat(id,{...options,preloaded:{...options.preloaded,guildMods}}));
@@ -202,7 +204,10 @@ async function decide(work,always = false) {
   return {code:'OK',changed,revision};
 }
 
-const call = (route,actor,params,body) => () => f.call(route,id(actor),params,body);
+const call = (route,actor,params,body) => () => {
+  acting = params.id;
+  return f.call(route,id(actor),params,body);
+};
 const row = number => rows.guildExpedition.find(e => e.native.id === number)?.id ?? '00000000-0000-4000-8000-000000000000';
 
 // Who is in which guild, and what each guild has. Its experience stays, but
@@ -230,7 +235,7 @@ const orders = {
     people = [];
     for (const [i,p] of order.people.entries()) {
       const playerId = id(i+1);
-      people.push({...p,gear:await kit(p.worn,p.broken),mark:0,steps:0,joined:0});
+      people.push({...p,gear:await kit(p.worn,p.broken),mark:0,steps:0,joined:0,dressed:{}});
       rows.player.push({id:playerId,username:`P${i}`,characterLevel:p.level,expeditionTokens:0,currentZoneId:'zone',isBot:false});
       rows.turnBank.push({playerId,currentTurns:p.turns[0],regenProgress:p.turns[1],lastRegenAt:new Date(p.turns[2])});
     }
@@ -271,6 +276,7 @@ const orders = {
   async tick() {
     const due = rows.guildExpedition.filter(e => time(e.nextRoundAt) && +e.nextRoundAt <= now).sort((a,b) => a.nextRoundAt-b.nextRoundAt);
     for (const e of due) {
+      acting = e.id;
       const answer = await decide(() => f.services.rounds.resolveDueExpeditionStep(e.id,null));
       assert.ok(answer.changed);
     }
@@ -372,7 +378,7 @@ function agree({record,created,names,characters,guilds}) {
           target:m.targetMobId === null ? NOBODY : number(theme,target.id,target.name),
           ally:m.healTargetPlayerId ? actorOf(m.healTargetPlayerId) : 0,turn:m.templateRound,signed:time(m.signedUpAt),
           threat:zero(m.threatValue),room:[Number(m.roomDamage),Number(m.roomHealing)],
-          total:[Number(m.totalDamage),Number(m.totalHealing)],active:m.activeEffects,kit:fighting ? person(m.playerId).dressed : null};
+          total:[Number(m.totalDamage),Number(m.totalHealing)],active:m.activeEffects,kit:fighting ? person(m.playerId).dressed[e.id] : null};
       }) : [],
       bouts:open ? e.roundSummaries ?? [] : [],
       tries:(e.expeditionAttemptLogs ?? []).map(a => ({room:a.roomReached,recalled:Number(a.abandoned === true),

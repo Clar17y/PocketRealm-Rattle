@@ -21,7 +21,8 @@ from struct import pack
 RAIDS = "expeditions.save"
 RESUMED = ("party",)
 PAGES = ("/expeditions", "/expeditions/history", "/expeditions/shop")
-LAUNCH, JOIN, START, BUY = ("/play/expedition-" + verb for verb in ("launch", "join", "start", "buy"))
+LAUNCH, JOIN, START, ROUND, SWEEP, ABANDON, BUY = (
+    "/play/expedition-" + verb for verb in ("launch", "join", "start", "round", "sweep", "abandon", "buy"))
 HEAD = 13 + sum(1 + len(name) for name in NAMES)
 # Alder leads the others, and the treasury pays for one launch.
 IRON = encode_hall(hall(level=10, treasury=60_000))
@@ -261,8 +262,7 @@ def solo(app):
         require(b"/expeditions" not in request(port, "/")[1], "legacy solo")
 
 
-def run(binary, assets):
-    app = binary.resolve(), assets.resolve()
+def run(app):
     solo(app)
     outsiders(app)
     shop(app)
@@ -278,17 +278,21 @@ def run(binary, assets):
                 record_sha256=sha256(final).hexdigest())
 
 
-if __name__ == "__main__":
+def main(run):
+    """Print the report of a check of expeditions. A failure shows only our own lines, since its text could hold a page or a save."""
     if len(sys.argv) != 3:
-        sys.exit("usage: raid_restart.py BINARY ASSETS")
+        sys.exit(f"usage: {Path(sys.argv[0]).name} BINARY ASSETS")
     try:
-        print(canonical(run(Path(sys.argv[1]), Path(sys.argv[2]))))
+        print(canonical(run(tuple(Path(arg).resolve(strict=True) for arg in sys.argv[1:]))))
     except Exception as exc:
-        # Messages of parsers and helpers may contain private bytes.
-        tb = exc.__traceback__
-        lines = []
+        lines, tb = [], exc.__traceback__
         while tb:
-            if tb.tb_frame.f_code.co_filename == __file__:
-                lines.append(str(tb.tb_lineno))
+            file = Path(tb.tb_frame.f_code.co_filename).stem
+            if file.startswith("raid_"):
+                lines.append(f"{file}:{tb.tb_lineno}")
             tb = tb.tb_next
-        sys.exit("raid_restart failed at lines " + ", ".join(lines))
+        sys.exit("failed at " + ", ".join(lines))
+
+
+if __name__ == "__main__":
+    main(run)
