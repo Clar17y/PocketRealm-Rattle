@@ -11,10 +11,15 @@ use onlineworks::{Act, Done, Fault, Live, Mode, Tx, Work};
 use rows::Record;
 use rows::mob_templates::MobTemplate as Mob;
 
+mod clear;
 mod history;
+mod rooms;
+mod rounds;
+mod session;
 mod journal;
 mod load;
 mod settle;
+mod sites;
 mod start;
 mod wild;
 
@@ -24,6 +29,10 @@ mod tests;
 struct Bottle { index: u32, id: String, name: String }
 
 enum Action {
+    Enter(String, bool),
+    Round(String, Option<f64>),
+    Sites(sites::Query),
+    Abandon(Option<String>, Option<String>),
     Logs(history::Query),
     Detail(String, bool),
     Start(String, Option<String>, Option<String>),
@@ -51,6 +60,15 @@ pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, se
         }),
         (Method::Get, "/api/v1/combat/logs/:id", Input::Id { id }) => Action::Detail(id.clone(), false),
         (Method::Get, "/api/v1/combat/logs/:id/fights", Input::Id { id }) => Action::Detail(id.clone(), true),
+        (Method::Get, "/api/v1/combat/sites", Input::Sites { zone_id, mob_family_id, sort, page, page_size }) =>
+            Action::Sites(sites::Query { zone: zone_id.clone(), family: mob_family_id.clone(),
+                danger: sort == "danger", page: *page, size: *page_size }),
+        (Method::Post, "/api/v1/combat/sites/abandon", Input::Abandon { zone_id }) => Action::Abandon(zone_id.clone(), None),
+        (Method::Post, "/api/v1/combat/sites/:id/abandon", Input::Id { id }) => Action::Abandon(None, Some(id.clone())),
+        (Method::Post, "/api/v1/combat/sites/:id/start-room", Input::Id { id }) => Action::Enter(id.clone(), true),
+        (Method::Post, "/api/v1/combat/sites/:id/auto-resolve", Input::Id { id }) => Action::Enter(id.clone(), false),
+        (Method::Post, "/api/v1/combat/sites/:id/round", Input::SiteRound { id, target_mob_slot, .. }) =>
+            Action::Round(id.clone(), *target_mob_slot),
         _ => return Ok(None),
     };
     let Some(sender) = claims else { return Ok(None); };
@@ -97,6 +115,10 @@ impl Act for Battle {
 
     fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
         match &self.action {
+            Action::Enter(id, manual) => self.enter(tx, id, *manual),
+            Action::Round(id, target) => self.advance(tx, id, *target),
+            Action::Sites(q) => sites::list(tx, &self.player, q),
+            Action::Abandon(zone, id) => sites::abandon(tx, &self.player, zone, id),
             Action::Logs(query) => history::list(tx, &self.player, query),
             Action::Detail(id, children) => self.detail(tx, id, *children),
             Action::Start(zone, mob, skill) => self.guarded(tx, |tx| self.start(tx, zone, mob.as_deref(), skill.as_deref())),

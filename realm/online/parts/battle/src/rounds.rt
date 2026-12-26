@@ -1,0 +1,154 @@
+#![dialect(Rust)]
+
+use super::*;
+use session::{Room, list, real, uint};
+use siteplay::{Fight, data};
+
+fn member(base: &Json, foe: u32) -> Work<&Json> {
+    list(base, "party")?.get(foe.checked_sub(1).ok_or(Fault::BadRow)? as usize).ok_or(Fault::BadRow)
+}
+
+fn player(f: &Fight) -> Json {
+    object! { "hp": f.hp, "maxHp": f.hero.stats.cap, "stamina": real(f.stamina), "maxStamina": f.hero.stamina,
+        "mana": real(f.mana), "maxMana": f.hero.mana, "activeEffects": Json::List(Vec::new()) }
+}
+
+fn action(kind: u32, mini: bool, magic: bool) -> String {
+    let key = match kind {
+        data::ATTACK => if magic { "magic_attack" } else { "physical_attack" },
+        data::ENRAGE => "enrage", data::FRENZY => "frenzy", data::ROOT => "root", data::SMOKE => "smoke_bomb",
+        data::WITHER => "wither", data::WEAKEN => "weaken", data::VENOM => "venom_strike", data::MAUL => "maul",
+        data::CRUSH => "crushing_blow", data::LANCE => "arcane_lance", data::DRAIN => "draining_strike",
+        data::FINISH => if magic { "arcane_spike" } else { "execution_strike" }, data::BACKSTAB => "backstab", _ => "pinned",
+    };
+    let tag = if kind <= data::FRENZY { "boss" } else if mini { "mini_boss" } else if kind < data::VENOM { "boss" } else { "elite" };
+    format!("{tag}_{key}")
+}
+
+impl Room {
+    pub fn initial(&self, start: bool) -> Work<Vec<Json>> {
+        let mut result = Vec::new();
+        for (m, foe) in list(&self.base, "party")?.iter().zip(&self.fight.foes) {
+            let mut entry = object! { "mobId": text(m, "mobId")?, "name": text(m, "name")?,
+                "prefix": m.get("prefix").cloned().unwrap_or(Json::Null), "role": text(m, "role")?,
+                "hp": if start { foe.hp } else { foe.cap }, "maxHp": foe.cap };
+            if !start { put(&mut entry, "slot", uint(m, "slot")?); }
+            result.push(entry);
+        }
+        Ok(result)
+    }
+
+    pub fn start_reply(&self) -> Work<Done> {
+        Ok(json(200, &object! { "currentRoom": uint(&self.base, "room")?, "totalRooms": uint(&self.base, "totalRooms")?,
+            "mobs": self.initial(true)?, "playerState": player(&self.fight), "roundNumber": self.fight.rounds,
+            "roundLogs": self.logs.clone() }))
+    }
+
+    fn states(&self, previous: &[u32]) -> Work<Vec<Json>> {
+        let mut result = Vec::new();
+        for ((m, foe), hp) in list(&self.base, "party")?.iter().zip(&self.fight.foes).zip(previous) {
+            if *hp == 0 { continue; }
+            let effects = foe.effects.iter().map(|a| object! { "name": a.name, "stat": a.stat,
+                "modifier": f64::from(a.gain) - f64::from(a.loss), "roundsRemaining": a.left }).collect::<Vec<_>>();
+            let mut item = object! { "slot": uint(m, "slot")?, "hp": foe.hp, "maxHp": foe.cap,
+                "alive": foe.hp != 0, "activeEffects": effects };
+            if self.fight.by_hand { put(&mut item, "role", text(m, "role")?); }
+            result.push(item);
+        }
+        Ok(result)
+    }
+
+    pub fn play(&mut self, tx: &mut Tx<'_>, plan: &[rotations::Slot], target: Option<f64>) -> Work<Json> {
+        let chosen = list(&self.base, "party")?.iter().position(|m| target.is_some() && session::number(m, "slot").ok() == target)
+            .map_or(0, |i| (i as u32).saturating_add(1));
+        let f = &mut self.fight;
+        let before = f.foes.iter().map(|m| m.hp).collect::<Vec<_>>();
+        let slot = siteplay::played(plan, f.rounds.saturating_add(1));
+        siteplay::round(f, &slot, chosen).map_err(|_| Fault::BadRow)?;
+        // The kernel exposes its cursor. Each strike or reply takes at most three draws.
+        for _ in 0..64 {
+            if tx.rng.x == f.seed { break; }
+            tx.rng.unit();
+        }
+        if tx.rng.x != f.seed { return Err(Fault::BadRow); }
+        let row = f.log.last().ok_or(Fault::BadRow)?;
+        if row.potion < data::NO_POTION {
+            let bottle = list(&self.base, "bottles")?.iter().find(|b| uint(b, "index").ok() == Some(row.potion))
+                .ok_or(Fault::BadRow)?;
+            self.consumed.push(text(bottle, "id")?.to_string());
+        }
+        let log = journal(&self.base, f, row, before.iter().filter(|hp| **hp > 0).count())?;
+        self.logs.push(log.clone());
+        let mut reply = object! { "roundNumber": f.rounds, "playerState": player(f) };
+        put(&mut reply, if f.by_hand { "roundLog" } else { "log" }, log);
+        put(&mut reply, "mobStates", self.states(&before)?);
+        Ok(reply)
+    }
+}
+
+fn journal(base: &Json, f: &Fight, row: &siteplay::Row, initial: usize) -> Work<Json> {
+    let id = text(base, "playerId")?;
+    let user = text(base, "username")?;
+    let a = rotations::action(row.action).ok_or(Fault::BadRow)?;
+    let mut attacks = Vec::new();
+    let mut defences = Vec::new();
+    if a.category == "defensive" {
+        defences.push(object! { "playerId": id, "username": user, "actionId": a.id, "actionLabel": a.name });
+    }
+    if let Some(s) = row.strikes.first() {
+        let m = member(base, s.foe)?;
+        let mut attack = object! { "entryType": "attack", "playerId": id, "username": user,
+            "actionId": a.id, "actionLabel": a.name, "targetMobId": text(m, "mobId")?, "targetMobName": text(m, "display")?,
+            "attackerHitScore": s.aim.score, "defenderAvoidScore": s.aim.avoid, "staminaCost": a.stamina, "manaCost": a.mana,
+            "hit": s.landed, "crit": s.critical };
+        if let Some(word) = s.aim.word {
+            put(&mut attack, "hitChance", real(s.aim.chance()));
+            put(&mut attack, "hitRollValue", real(wilds::draw(word)));
+        }
+        if s.landed {
+            put(&mut attack, "damageRoll", s.raw);
+            put(&mut attack, "totalDamage", s.damage);
+        }
+        if !s.landed || row.strikes.len() > 1 {
+            let mut cascade = Vec::new();
+            for jump in row.strikes.iter().skip(1) {
+                let target = member(base, jump.foe)?;
+                cascade.push(object! { "targetMobId": text(target, "mobId")?, "targetMobName": text(target, "display")?,
+                    "hit": jump.landed, "crit": jump.critical, "damageRoll": jump.raw, "totalDamage": jump.damage });
+            }
+            put(&mut attack, "splashCascade", cascade);
+        }
+        attacks.push(attack);
+    }
+    let mut moves = Vec::new();
+    for r in &row.replies {
+        let m = member(base, r.foe)?;
+        let mini = uint(m, "rank")? == 2;
+        let mut targets = Vec::new();
+        if r.result != 0 {
+            let mut target = object! { "playerId": id, "username": user, "damageTaken": r.damage,
+                "blocked": r.result == 1, "dodged": r.result == 2, "knockedOut": r.after == 0,
+                "mobHitScore": r.aim.score, "playerAvoidScore": r.aim.avoid };
+            if let Some(word) = r.aim.word {
+                put(&mut target, "hitChance", real(r.aim.chance()));
+                put(&mut target, "hitRollValue", real(wilds::draw(word)));
+            }
+            if r.result == 3 { put(&mut target, "damageRoll", r.raw); }
+            targets.push(target);
+        }
+        moves.push(object! { "mobId": text(m, "mobId")?, "mobName": text(m, "display")?,
+            "actionId": action(r.kind, mini, r.magic), "actionLabel": data::name(r.kind, mini, r.magic),
+            "targetMode": "single_target", "wasTelegraphed": r.kind == data::FINISH, "targets": targets });
+    }
+    let mut ticks = Vec::new();
+    for t in &row.ticks {
+        let target = if t.foe == 0 { id } else { text(member(base, t.foe)?, "mobId")? };
+        ticks.push(object! { "targetId": target, "effectName": t.name, "damage": t.damage });
+    }
+    let alive = f.foes.iter().filter(|m| m.hp > 0).count();
+    let outcome = object! { "mobsAlive": alive as f64, "mobsKilled": initial.saturating_sub(alive) as f64,
+        "playersAlive": u32::from(f.hp > 0), "playersKnockedOut": u32::from(f.hp == 0), "roomCleared": alive == 0, "wipe": f.hp == 0 };
+    let phases = object! { "playerAttacks": attacks, "defences": defences, "mobActions": moves, "healing": Json::List(Vec::new()),
+        "effectTicks": ticks, "outcome": outcome };
+    Ok(object! { "round": f.rounds, "roomIndex": 0u32, "phases": phases, "telegraphs": Json::List(Vec::new()) })
+}
