@@ -2,6 +2,8 @@
 
 use crate::{push_all, push_number, push_text};
 
+ghost { use Rattle.json.specs.Values as Values };
+
 /// Objects keep the order of their members. JavaScript puts names that are whole numbers first, in rising order.
 /// Whoever builds an object with such names has to do so too.
 #[total]
@@ -33,7 +35,7 @@ impl Json {
 
 #[total]
 pub fn push_value(out: &mut Vec<u8>, value: &Json)
-    ensures exact { out.new ≡ out.old ++ specs.values.written value.now }
+    ensures exact { out.new ≡ out.old ++ Values.written value.now }
 {
     match value {
         Json::Null => push_all(out, b"null"),

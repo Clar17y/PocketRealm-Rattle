@@ -107,5 +107,5 @@ stored version password salt cost =
 -- The stored text is one of this password, for some salt, with version a or b and a cost from 4 to 31.
 abbrev pub IsHash : (password text : List ℕ) → Type 0
 IsHash password text =
-    (version cost : ℕ) (salt : List ℕ) × (version ≡ 97 ⊎ version ≡ 98) × (4 ≤ cost × cost ≤ 31)
+    (version : ℕ) × (cost : ℕ) × (salt : List ℕ) × (version ≡ 97 ⊎ version ≡ 98) × (4 ≤ cost × cost ≤ 31)
       × (length salt ≡ 16 × AreBytes salt) × (text ≡ stored version password salt cost)

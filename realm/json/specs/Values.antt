@@ -4,8 +4,11 @@ from Prim.Native.Nat use ℕ
 from Rattle.core.specs.Numbers.F64 use to_bits
 from Rattle.json.specs use null, number, text
 from Rattle.json.types use
-    Flag, Json, Json-Object-pair-list, Json-Object-pair-list-cons, Json-Object-pair-list-nil, Json-Object-pair-make,
-    Json-list, Json-list-cons, Json-list-nil, List as Items, Null, Number, Object, Text
+    Flag, List as Items, Null, Number, Object, Text, tree-Json as Json,
+    tree-Json-Object-pair-list as Json-Object-pair-list,
+    tree-Json-Object-pair-list-cons as Json-Object-pair-list-cons,
+    tree-Json-Object-pair-list-nil as Json-Object-pair-list-nil, tree-Json-Object-pair-make as Json-Object-pair-make,
+    tree-Json-list as Json-list, tree-Json-list-cons as Json-list-cons, tree-Json-list-nil as Json-list-nil
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 

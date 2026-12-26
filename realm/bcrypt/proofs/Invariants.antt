@@ -31,13 +31,13 @@ expand = record {
           ≡ specs.expanded now.args.salt.now now.args.key.now now.args.state.old);
 }
 
-abbrev pub repeated {𝓁} : given.repeated-given {𝓁, _}
-repeated = record {
+abbrev pub repeated {𝓁} : (generics : _) → given.repeated-given {𝓁, _} generics
+repeated generics = record {
   loop-i = λ now.
       let i = now.i in
-      (now.i-end ≡ now.N) × i ≤ now.N × (length now.words ≡ now.N)
-      × (take i now.words ++ specs.repeated (now.N - i) i now.args.bytes.now
-          ≡ specs.repeated now.N 0 now.args.bytes.now);
+      (now.i-end ≡ generics.N) × i ≤ generics.N × (length now.words ≡ generics.N)
+      × (take i now.words ++ specs.repeated (generics.N - i) i now.args.bytes.now
+          ≡ specs.repeated generics.N 0 now.args.bytes.now);
 }
 
 abbrev pub final_state {𝓁} : given.final_state-given {𝓁, _}

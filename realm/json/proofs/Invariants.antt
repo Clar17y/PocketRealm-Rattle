@@ -9,12 +9,16 @@ use Rattle.json.specs as specs
 use Rattle.json.specs.Reading as Reading
 use Rattle.json.specs.Values as Values
 from Rattle.json.types use
-    Json, Json-Object-pair-list, Json-Object-pair-list-back, Json-Object-pair-list-cons, Json-Object-pair-list-nil,
-    Json-Object-pair-make, Json-list, Json-list-back, Json-list-cons, Json-list-nil, List as Items, Object
+    List as Items, Object, tree-Json as Json, tree-Json-Object-pair-list as Json-Object-pair-list,
+    tree-Json-Object-pair-list-back as Json-Object-pair-list-back,
+    tree-Json-Object-pair-list-cons as Json-Object-pair-list-cons,
+    tree-Json-Object-pair-list-nil as Json-Object-pair-list-nil, tree-Json-Object-pair-make as Json-Object-pair-make,
+    tree-Json-list as Json-list, tree-Json-list-back as Json-list-back, tree-Json-list-cons as Json-list-cons,
+    tree-Json-list-nil as Json-list-nil
 from RattleOwnership.References use MutValue, RefValue
 from native.List use length
 from std.Bool use false
-from std.List use List, ◌++◌, ◌∷◌
+from std.List use List, ◌++◌, [], ◌∷◌
 from std.Option use some
 from std.Path use ◌≡◌
 
@@ -59,11 +63,12 @@ tree-push_value = record {
       list_nodes rest + 1 ≤ nodes now.args.value.now
       × (now.out.old ++ Values.items now.is_first rest ++ [ 93 ]
           ≡ now.args.out.old ++ Values.written now.args.value.now);
-  loop-item-2 = λ now.
-      let rest = Json-Object-pair-list-back now.item-iterator in
+  loop-name = λ now.
+      let rest = Json-Object-pair-list-back now.name-iterator in
       pair_nodes rest + 1 ≤ nodes now.args.value.now
       × (now.out.old ++ Values.members now.is_first rest ++ [ 125 ]
           ≡ now.args.out.old ++ Values.written now.args.value.now);
+  loop-name-measure = λ now. length now.name-iterator;
 }
 
 -- ---- The reader
@@ -107,26 +112,26 @@ reader-read_object-size text _ = 3 * length text.now + 2
 
 abbrev pub reader-read_list {𝓁} : given.reader-read_list-given {𝓁, _}
 reader-read_list = record {
-  loop-text = λ now.
+  loop-rest = λ now.
       length now.text.now ≤ length now.args.text.now
       × ((fuel : ℕ)
-          → 2 * length now.args.text.now + 2 ≤ fuel
-          → (left : ℕ) × 2 * length now.text.now + 2 ≤ left
+          → 3 * length now.args.text.now + 2 ≤ fuel
+          → (left : ℕ) × 3 * length now.text.now + 2 ≤ left
               × (Reading.items fuel now.args.depth now.args.text.now
                   ≡ Reading.with (Reading.items left now.args.depth now.text.now)
                       (λ more. some (now.items ++ more.0, more.1))));
-  loop-text-measure = λ now. length now.text;
+  loop-rest-measure = λ now. length now.text;
 }
 
 abbrev pub reader-read_object {𝓁} : given.reader-read_object-given {𝓁, _}
 reader-read_object = record {
-  loop-text = λ now.
+  loop-rest = λ now.
       length now.text.now ≤ length now.args.text.now
       × ((fuel : ℕ)
-          → 2 * length now.args.text.now + 2 ≤ fuel
-          → (left : ℕ) × 2 * length now.text.now + 2 ≤ left
+          → 3 * length now.args.text.now + 2 ≤ fuel
+          → (left : ℕ) × 3 * length now.text.now + 2 ≤ left
               × (Reading.members fuel now.args.depth now.args.text.now
                   ≡ Reading.with (Reading.members left now.args.depth now.text.now)
                       (λ more. some (now.members ++ more.0, more.1))));
-  loop-text-measure = λ now. length now.text;
+  loop-rest-measure = λ now. length now.text;
 }

@@ -6,7 +6,8 @@ from Rattle.core.specs.Numbers.FloatText use binary64, float_of
 from Rattle.core.specs.Text.Str use is_utf8
 from Rattle.core.specs.Text.Utf8 use encode
 from Rattle.json.types use
-    Flag, Json, Json-Object-pair-list-back, Json-list-back, List as Items, Null, Number, Object, Text
+    Flag, List as Items, Null, Number, Object, Text, tree-Json as Json,
+    tree-Json-Object-pair-list-back as Json-Object-pair-list-back, tree-Json-list-back as Json-list-back
 from RattleOwnership.References use RefValue
 from native.Bool use eqb, leb, ltb
 from native.List use drop, length, take
@@ -145,6 +146,13 @@ content (suc fuel) (byte ∷ rest) =
 abbrev pub text : List ℕ → Read (List ℕ)
 text bytes = with (content (length bytes) bytes) (λ it. cond (is_utf8 it.0) (some it) none)
 
+-- A name, a colon and what `next` reads behind it.
+abbrev pub named : (next : List ℕ → Read Json) → List ℕ → Read (List ℕ × Json)
+named next bytes =
+    cond (starts [ 34 ] (trimmed bytes)) (with (text (drop 1 (trimmed bytes))) (λ name.
+      cond (starts [ 58 ] (trimmed name.1)) (with (next (drop 1 (trimmed name.1))) (λ it.
+        some ((name.0, it.0), it.1))) none)) none
+
 -- ---- Values. `depth` more lists and objects may stand around each other.
 
 abbrev mutual
@@ -162,8 +170,9 @@ abbrev mutual
 
   -- From behind the opening bracket.
   pub list : (fuel depth : ℕ) → List ℕ → Read Json
-  list _ zero _ = none
-  list fuel (suc depth) bytes =
+  list zero _ _ = none
+  list (suc _) zero _ = none
+  list (suc fuel) (suc depth) bytes =
       cond (starts [ 93 ] (trimmed bytes)) (some (Items (Json-list-back []), drop 1 (trimmed bytes)))
         (with (items fuel depth bytes) (λ it. some (Items (Json-list-back it.0), it.1)))
 
@@ -177,26 +186,24 @@ abbrev mutual
         (with (items fuel depth (drop 1 rest)) (λ more. some (it.0 ∷ more.0, more.1))) none))
 
   pub object : (fuel depth : ℕ) → List ℕ → Read Json
-  object _ zero _ = none
-  object fuel (suc depth) bytes =
+  object zero _ _ = none
+  object (suc _) zero _ = none
+  object (suc fuel) (suc depth) bytes =
       cond (starts [ 125 ] (trimmed bytes)) (some (Object (Json-Object-pair-list-back []), drop 1 (trimmed bytes)))
         (with (members fuel depth bytes) (λ it. some (Object (Json-Object-pair-list-back it.0), it.1)))
 
   pub members : (fuel depth : ℕ) → List ℕ → Read (List (List ℕ × Json))
   members zero _ _ = none
-  members (suc fuel) depth bytes = with (member fuel depth bytes) (λ it.
+  members (suc fuel) depth bytes = with (named (value fuel depth) bytes) (λ it.
     let rest = trimmed it.1 in
     cond (starts [ 125 ] rest) (some ([ it.0 ], drop 1 rest)) (
       cond (starts [ 44 ] rest)
         (with (members fuel depth (drop 1 rest)) (λ more. some (it.0 ∷ more.0, more.1))) none))
 
-  pub member : (fuel depth : ℕ) → List ℕ → Read (List ℕ × Json)
-  member fuel depth bytes =
-      cond (starts [ 34 ] (trimmed bytes)) (with (text (drop 1 (trimmed bytes))) (λ name.
-        cond (starts [ 58 ] (trimmed name.1)) (with (value fuel depth (drop 1 (trimmed name.1))) (λ it.
-          some ((name.0, it.0), it.1))) none)) none
+abbrev pub member : (fuel depth : ℕ) → List ℕ → Read (List ℕ × Json)
+member fuel depth = named (value fuel depth)
 
--- A bracket and an item each take one step more than their bytes, so this fuel never runs out.
+-- A bracket takes three steps: the value, what stands behind the bracket, and the first item. So this fuel is enough.
 abbrev pub read : List ℕ → Option Json
-read bytes = with (value (2 * length bytes + 1) 32 bytes) (λ it.
+read bytes = with (value (3 * length bytes + 1) 32 bytes) (λ it.
   elim (trimmed it.1) [ [] ↦ some it.0 | _ ∷ _ ↦ none ])

@@ -2,12 +2,15 @@
 
 use crate::tree::Json;
 
+ghost { use Rattle.json.specs.Reading as Reading };
+ghost { from Prim.Native.Nat use suc };
+
 /// The original's deepest answer has 11 levels.
 const DEEPEST: u32 = 32;
 
 #[total]
 fn trimmed(text: &[u8]) -> &[u8]
-    ensures exact { result.now ≡ specs.reading.trimmed text.now }
+    ensures exact { result.now ≡ Reading.trimmed text.now }
     ensures shorter { length result.now ≤ length text.now }
 {
     let mut text = text;
@@ -19,7 +22,7 @@ fn trimmed(text: &[u8]) -> &[u8]
 
 #[total]
 fn hex_value(byte: u8) -> Option<u32>
-    ensures exact { result ≡ specs.reading.hex_value byte }
+    ensures exact { result ≡ Reading.hex_value byte }
     ensures small { elim result [ Some it ↦ it < 16 | None ↦ ⊤ ] }
 {
     match byte {
@@ -33,7 +36,7 @@ fn hex_value(byte: u8) -> Option<u32>
 /// Four hexadecimal digits.
 #[total]
 fn read_unit(text: &[u8]) -> Option<(u32, &[u8])>
-    ensures exact { specs.reading.Gives result (specs.reading.unit text.now) }
+    ensures exact { Reading.Gives result (Reading.unit text.now) }
     ensures bounds { elim result [ Some it ↦ it.0 < 65536 × length it.1.now < length text.now | None ↦ ⊤ ] }
 {
     let [a, b, c, d, rest @ ..] = text else {
@@ -47,7 +50,7 @@ fn read_unit(text: &[u8]) -> Option<(u32, &[u8])>
 /// The letter after `\u`. One that takes two halves is written as two escapes, and a half alone is refused.
 #[total]
 fn push_letter<'a>(out: &mut Vec<u8>, text: &'a [u8]) -> Option<&'a [u8]>
-    ensures exact { specs.reading.Adds out.old out.new result (specs.reading.letter text.now) }
+    ensures exact { Reading.Adds out.old out.new result (Reading.letter text.now) }
     ensures shorter { elim result [ Some rest ↦ length rest.now < length text.now | None ↦ ⊤ ] }
 {
     let (unit, rest) = read_unit(text)?;
@@ -70,7 +73,7 @@ fn push_letter<'a>(out: &mut Vec<u8>, text: &'a [u8]) -> Option<&'a [u8]>
 
 #[total]
 fn push_escape<'a>(out: &mut Vec<u8>, text: &'a [u8]) -> Option<&'a [u8]>
-    ensures exact { specs.reading.Adds out.old out.new result (specs.reading.escape text.now) }
+    ensures exact { Reading.Adds out.old out.new result (Reading.escape text.now) }
     ensures shorter { elim result [ Some rest ↦ length rest.now < length text.now | None ↦ ⊤ ] }
 {
     let [kind, rest @ ..] = text else {
@@ -93,7 +96,7 @@ fn push_escape<'a>(out: &mut Vec<u8>, text: &'a [u8]) -> Option<&'a [u8]>
 /// From behind the first quote.
 #[total]
 fn read_text(text: &[u8]) -> Option<(String, &[u8])>
-    ensures exact { specs.reading.Gives result (specs.reading.text text.now) }
+    ensures exact { Reading.Gives result (Reading.text text.now) }
     ensures shorter { elim result [ Some it ↦ length it.1.now < length text.now | None ↦ ⊤ ] }
 {
     let mut text = text;
@@ -114,8 +117,8 @@ fn read_text(text: &[u8]) -> Option<(String, &[u8])>
 
 #[total]
 fn after_digits(text: &[u8]) -> &[u8]
-    ensures exact { result.now ≡ specs.reading.after_digits text.now }
-    ensures ascii { specs.reading.Passes text.now result.now }
+    ensures exact { result.now ≡ Reading.after_digits text.now }
+    ensures ascii { Reading.Passes text.now result.now }
 {
     let mut text = text;
     while let [b'0'..=b'9', rest @ ..] = text {
@@ -126,8 +129,8 @@ fn after_digits(text: &[u8]) -> &[u8]
 
 #[total]
 fn after_some_digits(text: &[u8]) -> Option<&[u8]>
-    ensures exact { specs.reading.Leaves result (specs.reading.after_some_digits text.now) }
-    ensures ascii { elim result [ Some rest ↦ specs.reading.Passes text.now rest.now | None ↦ ⊤ ] }
+    ensures exact { Reading.Leaves result (Reading.after_some_digits text.now) }
+    ensures ascii { elim result [ Some rest ↦ Reading.Passes text.now rest.now | None ↦ ⊤ ] }
     ensures shorter { elim result [ Some rest ↦ length rest.now < length text.now | None ↦ ⊤ ] }
 {
     match text {
@@ -138,8 +141,8 @@ fn after_some_digits(text: &[u8]) -> Option<&[u8]>
 
 #[total]
 fn after_number(text: &[u8]) -> Option<&[u8]>
-    ensures exact { specs.reading.Leaves result (specs.reading.after_number text.now) }
-    ensures ascii { elim result [ Some rest ↦ specs.reading.Passes text.now rest.now | None ↦ ⊤ ] }
+    ensures exact { Reading.Leaves result (Reading.after_number text.now) }
+    ensures ascii { elim result [ Some rest ↦ Reading.Passes text.now rest.now | None ↦ ⊤ ] }
     ensures shorter { elim result [ Some rest ↦ length rest.now < length text.now | None ↦ ⊤ ] }
 {
     let text = match text {
@@ -164,7 +167,7 @@ fn after_number(text: &[u8]) -> Option<&[u8]>
 /// The nearest float. A number that is too large for one becomes an infinity, as in JavaScript.
 #[total]
 fn read_number(text: &[u8]) -> Option<(Json, &[u8])>
-    ensures exact { specs.reading.Gives result (specs.reading.number text.now) }
+    ensures exact { Reading.Gives result (Reading.number text.now) }
     ensures shorter { elim result [ Some it ↦ length it.1.now < length text.now | None ↦ ⊤ ] }
 {
     let rest = after_number(text)?;
@@ -177,8 +180,8 @@ fn read_number(text: &[u8]) -> Option<(Json, &[u8])>
 #[total]
 fn read_list(text: &[u8], depth: u32) -> Option<(Json, &[u8])>
     ensures exact {
-        (fuel : ℕ) → 2 * length text.now + 2 ≤ fuel
-            → specs.reading.Gives result (specs.reading.list fuel (suc depth) text.now)
+        (fuel : ℕ) → 3 * length text.now + 3 ≤ fuel
+            → Reading.Gives result (Reading.list fuel (suc depth) text.now)
     }
     ensures shorter { elim result [ Some it ↦ length it.1.now < length text.now | None ↦ ⊤ ] }
 {
@@ -201,7 +204,7 @@ fn read_list(text: &[u8], depth: u32) -> Option<(Json, &[u8])>
 #[total]
 fn read_member(text: &[u8], depth: u32) -> Option<((String, Json), &[u8])>
     ensures exact {
-        (fuel : ℕ) → 2 * length text.now ≤ fuel → specs.reading.Gives result (specs.reading.member fuel depth text.now)
+        (fuel : ℕ) → 3 * length text.now ≤ fuel → Reading.Gives result (Reading.member fuel depth text.now)
     }
     ensures shorter { elim result [ Some it ↦ length it.1.now < length text.now | None ↦ ⊤ ] }
 {
@@ -220,8 +223,8 @@ fn read_member(text: &[u8], depth: u32) -> Option<((String, Json), &[u8])>
 #[total]
 fn read_object(text: &[u8], depth: u32) -> Option<(Json, &[u8])>
     ensures exact {
-        (fuel : ℕ) → 2 * length text.now + 2 ≤ fuel
-            → specs.reading.Gives result (specs.reading.object fuel (suc depth) text.now)
+        (fuel : ℕ) → 3 * length text.now + 3 ≤ fuel
+            → Reading.Gives result (Reading.object fuel (suc depth) text.now)
     }
     ensures shorter { elim result [ Some it ↦ length it.1.now < length text.now | None ↦ ⊤ ] }
 {
@@ -244,7 +247,7 @@ fn read_object(text: &[u8], depth: u32) -> Option<(Json, &[u8])>
 #[total]
 fn read_value(text: &[u8], depth: u32) -> Option<(Json, &[u8])>
     ensures exact {
-        (fuel : ℕ) → 2 * length text.now < fuel → specs.reading.Gives result (specs.reading.value fuel depth text.now)
+        (fuel : ℕ) → 3 * length text.now < fuel → Reading.Gives result (Reading.value fuel depth text.now)
     }
     ensures shorter { elim result [ Some it ↦ length it.1.now < length text.now | None ↦ ⊤ ] }
 {
@@ -265,7 +268,7 @@ fn read_value(text: &[u8], depth: u32) -> Option<(Json, &[u8])>
 /// The value, if the text is one JSON value with at most 32 lists and objects around each other.
 #[total]
 pub fn read(text: &[u8]) -> Option<Json>
-    ensures exact { result ≡ specs.reading.read text.now }
+    ensures exact { result ≡ Reading.read text.now }
 {
     let (value, rest) = read_value(text, DEEPEST)?;
     if trimmed(rest).is_empty() { Some(value) } else { None }
