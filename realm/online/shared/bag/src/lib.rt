@@ -3,8 +3,9 @@
 //! Items and partial state updates. Json values are the original wire objects.
 //! Source locations below are relative to apps/api/src/services.
 
+use json::{Json, object};
 use onlineworks::{Fault, Tx, Work};
-use json::Json;
+use rows::Record;
 
 pub struct Inventory { pub used_slots: u32, pub capacity: u32, pub available_slots: u32 }
 pub struct Stack { pub item_id: String, pub quantity: i32, pub created: bool }
@@ -30,9 +31,90 @@ pub enum Field { Skills, Hp, Resources, CharacterProgression, Gold, Buffs, Inven
 
 fn unfinished<T>(_name: &str) -> Work<T> { Err(Fault::BadRow) }
 
+fn rarity_rank(rarity: &str) -> u32 {
+    match rarity {
+        "uncommon" => 1,
+        "rare" => 2,
+        "epic" => 3,
+        "legendary" => 4,
+        _ => 0,
+    }
+}
+
+fn date(ms: i64) -> Work<String> {
+    Ok(onlineturns::iso(u64::try_from(ms).map_err(|_| Fault::BadRow)?))
+}
+
+fn is_premium(tx: &mut Tx<'_>, player: &str) -> Work<bool> {
+    let rows = tx.ask(
+        "SELECT a.is_premium, (extract(epoch FROM a.premium_expires_at) * 1000)::bigint \
+         FROM players p JOIN accounts a ON a.id = p.account_id WHERE p.id = $1::text",
+        &[&player],
+    )?;
+    let Some(row) = rows.get(0) else { return Ok(false) };
+    let expiry = rowbase::ms(row, 1)?.and_then(|n| u64::try_from(n).ok());
+    Ok(rowbase::flag(row, 0)? == Some(true) && expiry.is_some_and(|end| tx.now < end))
+}
+
+fn used_slots(tx: &mut Tx<'_>, player: &str) -> Work<u32> {
+    let rows = tx.ask(
+        "SELECT i.template_id, t.stackable FROM items i \
+         JOIN item_templates t ON t.id = i.template_id \
+         WHERE i.owner_id = $1::text AND i.in_stash = false \
+         AND NOT EXISTS (SELECT 1 FROM player_equipment e WHERE e.item_id = i.id)",
+        &[&player],
+    )?;
+    let mut seen_stackables: Vec<String> = Vec::new();
+    let mut count: u32 = 0;
+    for row in &rows {
+        let tid = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+        let stackable = rowbase::flag(row, 1)?.ok_or(Fault::BadRow)?;
+        if stackable {
+            if !seen_stackables.iter().any(|x| x == &tid) {
+                seen_stackables.push(tid);
+                count = count.saturating_add(1);
+            }
+        } else {
+            count = count.saturating_add(1);
+        }
+    }
+    Ok(count)
+}
+
 /// inventoryService.ts:194
-pub fn state(_tx: &mut Tx<'_>, _player: &str) -> Work<Inventory> {
-    unfinished("state")
+pub fn state(tx: &mut Tx<'_>, player: &str) -> Work<Inventory> {
+    let used = used_slots(tx, player)?;
+    let champion = u32::from(is_premium(tx, player)?);
+    let eq_rows = tx.ask(
+        "SELECT e.slot, i.rarity, i.bonus_stats::text, t.tier \
+         FROM player_equipment e \
+         JOIN items i ON i.id = e.item_id \
+         JOIN item_templates t ON t.id = i.template_id \
+         WHERE e.player_id = $1::text AND e.slot IN ('backpack', 'belt') AND e.item_id IS NOT NULL",
+        &[&player],
+    )?;
+    let mut backpack_tier: u32 = 0;
+    let mut backpack_rank: u32 = 0;
+    let mut belt_bonus: u32 = 0;
+    for row in &eq_rows {
+        let slot = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+        if slot == "backpack" {
+            let rarity = rowbase::text(row, 1)?.ok_or(Fault::BadRow)?;
+            let tier = rowbase::int(row, 3)?.ok_or(Fault::BadRow)?;
+            backpack_tier = u32::try_from(tier.max(0)).map_err(|_| Fault::BadRow)?.min(65_535);
+            backpack_rank = rarity_rank(&rarity);
+        } else if slot == "belt" {
+            if let Some(raw) = rowbase::text(row, 2)? {
+                if let Some(Json::Number(n)) = json::read(raw.as_bytes()).and_then(|j| j.get("inventorySlots").cloned()) {
+                    if n.is_finite() && n >= 0.0 {
+                        belt_bonus = (n as u32).min(8);
+                    }
+                }
+            }
+        }
+    }
+    let cap = inventory::capacity(backpack_tier, backpack_rank, belt_bonus, champion, used);
+    Ok(Inventory { used_slots: used, capacity: cap.slots, available_slots: cap.available })
 }
 
 /// inventoryService.ts:203
@@ -47,8 +129,46 @@ pub fn add_stackable(_tx: &mut Tx<'_>, _player: &str, _template: &str, _quantity
 }
 
 /// inventoryService.ts:184 Include stash in created_at,id order.
-pub fn consume(_tx: &mut Tx<'_>, _player: &str, _template: &str, _quantity: i32) -> Work<Result<Consumed, api::Refusal>> {
-    unfinished("consume")
+pub fn consume(tx: &mut Tx<'_>, player: &str, template: &str, quantity: i32) -> Work<Result<Consumed, api::Refusal>> {
+    if quantity <= 0 {
+        return Ok(Err(api::refusal(400, "INVALID_QUANTITY", "Quantity must be a positive integer")));
+    }
+    let rows = tx.ask(
+        "SELECT id, quantity FROM items WHERE owner_id = $1::text AND template_id = $2::text \
+         ORDER BY created_at ASC, id ASC FOR UPDATE",
+        &[&player, &template],
+    )?;
+    let mut stacks = Vec::with_capacity(rows.len());
+    let mut total: i64 = 0;
+    for row in &rows {
+        let id = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+        let qty = rowbase::int(row, 1)?.ok_or(Fault::BadRow)?;
+        if qty < 0 { return Err(Fault::BadRow); }
+        total = total.saturating_add(i64::from(qty));
+        stacks.push((id, qty));
+    }
+    if total < i64::from(quantity) {
+        return Ok(Err(api::refusal(400, "INSUFFICIENT_ITEMS", "Insufficient materials")));
+    }
+
+    let mut result = Consumed::default();
+    let mut remaining = quantity;
+    for (id, qty) in stacks {
+        if remaining <= 0 { break; }
+        if qty > remaining {
+            let next_qty = qty - remaining;
+            let upd = tx.ask("UPDATE items SET quantity = $2::integer WHERE id = $1::text", &[&id, &next_qty])?;
+            if upd.rows_affected() != Some(1) { return Err(Fault::BadRow); }
+            result.partially_consumed_ids.push(id);
+            remaining = 0;
+            break;
+        }
+        let del = tx.ask("DELETE FROM items WHERE id = $1::text", &[&id])?;
+        if del.rows_affected() != Some(1) { return Err(Fault::BadRow); }
+        result.fully_consumed_ids.push(id);
+        remaining -= qty;
+    }
+    Ok(Ok(result))
 }
 
 /// potionService.ts:81 One ID per dose. Exclude stash.
@@ -62,18 +182,105 @@ pub fn store_pending(_tx: &mut Tx<'_>, _player: &str, _items: &[Pending]) -> Wor
 }
 
 /// stateUpdateHelpers.ts:43
-pub fn item_dto(_item: &rows::items::Item, _template: &rows::item_templates::ItemTemplate, _slot: Option<&str>) -> Work<Json> {
-    unfinished("item_dto")
+pub fn item_dto(item: &rows::items::Item, template: &rows::item_templates::ItemTemplate, slot: Option<&str>) -> Work<Json> {
+    let bonus_stats = match &item.bonus_stats {
+        Some(raw) => json::read(raw.as_bytes()).ok_or(Fault::BadRow)?,
+        None => Json::Null,
+    };
+    let base_stats = json::read(template.base_stats.as_bytes()).ok_or(Fault::BadRow)?;
+    let max_dur = match item.max_durability {
+        Some(n) => Json::from(f64::from(n)),
+        None => Json::Null,
+    };
+    let sell_price = match template.sell_price {
+        Some(n) => Json::from(f64::from(n)),
+        None => Json::Null,
+    };
+    Ok(object! {
+        "id": item.id.as_str(),
+        "templateId": item.template_id.as_str(),
+        "ownerId": item.owner_id.as_str(),
+        "rarity": item.rarity.as_str(),
+        "currentDurability": item.current_durability,
+        "maxDurability": max_dur,
+        "quantity": f64::from(item.quantity),
+        "bonusStats": bonus_stats,
+        "createdAt": date(item.created_at)?,
+        "template": object! {
+            "id": template.id.as_str(),
+            "name": template.name.as_str(),
+            "itemType": template.item_type.as_str(),
+            "weightClass": template.weight_class.clone(),
+            "slot": template.slot.clone(),
+            "tier": f64::from(template.tier),
+            "baseStats": base_stats,
+            "requiredSkill": template.required_skill.clone(),
+            "requiredLevel": f64::from(template.required_level),
+            "maxDurability": f64::from(template.max_durability),
+            "stackable": template.stackable,
+            "sellPrice": sell_price,
+            "flavorText": template.flavor_text.clone(),
+        },
+        "equippedSlot": slot.map(String::from),
+    })
 }
 
 /// stateUpdateHelpers.ts:114 Slot pairs are item ID then slot.
-pub fn items(_tx: &mut Tx<'_>, _ids: &[String], _slots: Option<&[(String, String)]>) -> Work<Vec<Json>> {
-    unfinished("items")
+pub fn items(tx: &mut Tx<'_>, ids: &[String], slots: Option<&[(String, String)]>) -> Work<Vec<Json>> {
+    if ids.is_empty() { return Ok(Vec::new()); }
+    let id_vec: Vec<String> = ids.to_vec();
+    let i_sql = format!("{} WHERE id = ANY($1::text[])", rows::items::TABLE.select());
+    let i_rows = tx.ask(&i_sql, &[&id_vec])?;
+    let mut loaded_items = Vec::with_capacity(i_rows.len());
+    let mut template_ids = Vec::with_capacity(i_rows.len());
+    for row in &i_rows {
+        let item = rows::items::Item::read(row)?;
+        if !template_ids.iter().any(|t| t == &item.template_id) {
+            template_ids.push(item.template_id.clone());
+        }
+        loaded_items.push(item);
+    }
+
+    let t_sql = format!("{} WHERE id = ANY($1::text[])", rows::item_templates::TABLE.select());
+    let t_rows = tx.ask(&t_sql, &[&template_ids])?;
+    let mut templates = Vec::with_capacity(t_rows.len());
+    for row in &t_rows {
+        templates.push(rows::item_templates::ItemTemplate::read(row)?);
+    }
+
+    let auto_slots = if slots.is_none() {
+        let eq_rows = tx.ask(
+            "SELECT item_id, slot FROM player_equipment WHERE item_id = ANY($1::text[])",
+            &[&id_vec],
+        )?;
+        let mut pairs = Vec::with_capacity(eq_rows.len());
+        for row in &eq_rows {
+            if let (Some(iid), Some(sl)) = (rowbase::text(row, 0)?, rowbase::text(row, 1)?) {
+                pairs.push((iid, sl));
+            }
+        }
+        Some(pairs)
+    } else {
+        None
+    };
+    let slot_pairs = slots.or(auto_slots.as_deref()).unwrap_or(&[]);
+
+    let mut out = Vec::with_capacity(loaded_items.len());
+    for item in &loaded_items {
+        let template = templates.iter().find(|t| t.id == item.template_id).ok_or(Fault::BadRow)?;
+        let slot = slot_pairs.iter().find(|(iid, _)| iid == &item.id).map(|(_, s)| s.as_str());
+        out.push(item_dto(item, template, slot)?);
+    }
+    Ok(out)
 }
 
 /// stateUpdateHelpers.ts:248
-pub fn inventory_meta(_tx: &mut Tx<'_>, _player: &str) -> Work<Json> {
-    unfinished("inventory_meta")
+pub fn inventory_meta(tx: &mut Tx<'_>, player: &str) -> Work<Json> {
+    let inv = state(tx, player)?;
+    Ok(object! {
+        "inventoryCapacity": inv.capacity,
+        "inventoryUsedSlots": inv.used_slots,
+    })
 }
 
 /// stateUpdateHelpers.ts:278
@@ -82,8 +289,18 @@ pub fn equipment_map(_tx: &mut Tx<'_>, _player: &str) -> Work<Json> {
 }
 
 /// stateUpdateHelpers.ts:325
-pub fn material_totals(_tx: &mut Tx<'_>, _player: &str) -> Work<Json> {
-    unfinished("material_totals")
+pub fn material_totals(tx: &mut Tx<'_>, player: &str) -> Work<Json> {
+    let rows = tx.ask(
+        "SELECT template_id, sum(quantity)::bigint FROM items WHERE owner_id = $1::text GROUP BY template_id",
+        &[&player],
+    )?;
+    let mut fields = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let tid = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+        let sum = rowbase::big(row, 1)?.unwrap_or(0);
+        fields.push((tid, Json::from(sum as f64)));
+    }
+    Ok(Json::Object(fields))
 }
 
 /// stateUpdateHelpers.ts:372 (154,178,204,218,302) Only requested fields.
@@ -97,8 +314,21 @@ pub fn merge_loot(_tx: &mut Tx<'_>, _player: &str, _granted: &Granted, _updates:
 }
 
 /// stateUpdateHelpers.ts:477
-pub fn inventory_updates(_removed: &[String], _added: &[Json], _updated: &[Json], _used: u32, _totals: Option<&Json>) -> Work<Json> {
-    unfinished("inventory_updates")
+pub fn inventory_updates(removed: &[String], added: &[Json], updated: &[Json], used: u32, totals: Option<&Json>) -> Work<Json> {
+    let mut fields = vec![("inventoryUsedSlots".to_string(), Json::from(used))];
+    if !removed.is_empty() {
+        fields.push(("inventoryRemoved".to_string(), Json::List(removed.iter().map(|s| Json::from(s.as_str())).collect())));
+    }
+    if !added.is_empty() {
+        fields.push(("inventoryAdded".to_string(), Json::List(added.to_vec())));
+    }
+    if !updated.is_empty() {
+        fields.push(("inventoryUpdated".to_string(), Json::List(updated.to_vec())));
+    }
+    if let Some(t) = totals {
+        fields.push(("materialTotals".to_string(), t.clone()));
+    }
+    Ok(Json::Object(fields))
 }
 
 #[cfg(test)]
@@ -106,7 +336,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn unfinished_calls_abort_the_transaction() {
-        assert!(matches!(unfinished::<()>("test"), Err(Fault::BadRow)));
+    fn inventory_updates_omits_empty_lists() {
+        let minimal = inventory_updates(&[], &[], &[], 3, None).unwrap();
+        assert!(minimal == object! { "inventoryUsedSlots": 3u32 });
+        let with_removed = inventory_updates(&["a".to_string()], &[], &[], 2, Some(&object! { "t1": 5u32 })).unwrap();
+        assert!(with_removed == object! {
+            "inventoryUsedSlots": 2u32,
+            "inventoryRemoved": Json::List(vec![Json::from("a")]),
+            "materialTotals": object! { "t1": 5u32 },
+        });
     }
 }
