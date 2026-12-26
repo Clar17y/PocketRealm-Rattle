@@ -82,6 +82,7 @@ pub struct Game {
     pub trades: crate::trades::Ledger,
     pub casino: crate::casino_log::Log,
     pub settings: crate::settings::Settings,
+    pub seasons: crate::season_log::Log,
     pub quest_actions: u32,
     pub quest_prefix: bool,
     pub templates: crate::playbook::Library,
@@ -172,6 +173,7 @@ impl Game {
             events:crate::event_log::Diary::new(),
             casino:crate::casino_log::Log::new(),
             settings:crate::settings::Settings::new(),
+            seasons:crate::season_log::Log::new(),
             quest_actions:0,
             quest_prefix:false,
             bag:cargo::Bag::empty(),
@@ -212,6 +214,7 @@ impl Game {
     pub fn encode(&self) -> Vec<u8> {
         let mut text = String::new();
         if let Some(r) = &self.guide { r.encode(&mut text); }
+        self.seasons.encode(&self.deliveries.spares, &mut text);
         self.settings.encode(&mut text);
         if self.sites.is_none() {
             self.encode_older([Boon::NONE; 2], &mut text);
@@ -312,6 +315,11 @@ impl Game {
             tag = fields.next();
             Some(record)
         } else { None };
+        let (seasons, spares) = if tag == Some("PR38") {
+            let record = crate::season_log::Log::decode(&mut fields)?;
+            tag = fields.next();
+            record
+        } else { (crate::season_log::Log::new(), crate::deliveries::Spares::new()) };
         let settings = if tag == Some("PR36") {
             let choices = crate::settings::Settings::decode(&mut fields)?;
             tag = fields.next();
@@ -372,6 +380,7 @@ impl Game {
             list
         } else { crate::deliveries::Ledger::new() };
         deliveries.shields = shields;
+        deliveries.spares = spares;
         let paid = if tag == Some("PR25") {
             let awards = crate::attribute_awards::Paid::decode(&mut fields)?;
             tag = fields.next();
@@ -652,7 +661,7 @@ impl Game {
             + direct.count()
             + crafted
             + trips
-            + crate::scrolls::changes(&purchases, forge.changed)?
+            + crate::scrolls::changes(&purchases, forge.changed.checked_sub(seasons.forged).ok_or(BAD_SAVE)?)?
             + quest_actions as u64
             + badges.as_ref().map_or(0, |r| r.changes(named))
             + bosses.changes()
@@ -661,6 +670,7 @@ impl Game {
             + events.own().is_some() as u64
             + casino.changes()
             + settings.changes()
+            + seasons.changes()
             + pvp.count as u64
             + raids.steps as u64
             + sites.as_ref().map_or(0, |s| s.changes());
@@ -686,6 +696,7 @@ impl Game {
             trades,
             casino,
             settings,
+            seasons,
             quest_prefix,
             quest_actions,
             version:as_u32(x[0])?,
@@ -730,6 +741,7 @@ impl Game {
         ruins::validate(&game)?;
         crate::quest_store::validate(&game, time)?;
         crate::honors::validate(&game, time)?;
+        crate::season_log::validate(&game)?;
         crate::scrolls::validate(&game)?;
         // The older records were checked against the older state of each site.
         site_log::restore(&mut game, time)?;
@@ -886,6 +898,7 @@ impl Game {
         if next.gear.is_some() { site::open_rooms(&mut next); }
         world::sync(&mut next);
         crate::trades::settle(&mut next, time);
+        crate::season_log::settle(&mut next, time);
         attire::update(&mut next)?;
         crate::event_log::keep(&mut next);
         crate::quest_store::settle(self, &mut next, &receipt, time)?;
@@ -947,6 +960,11 @@ impl Game {
             Action::Arena(mark, effect) => {
                 let share = crate::pvp_log::apply(&mut next, mark, effect, time)?;
                 return Ok((next, Receipt::Arena(share)));
+            }
+            // What the seasons bring. Only the coordinator of a group does it.
+            Action::Season(step) => {
+                let goals = crate::season_log::apply(&mut next, step, time)?;
+                return Ok((next, Receipt::Season(goals)));
             }
             Action::Exchange(turns) => {
                 crate::casino_log::exchange(&mut next, current.turns, turns, time)?;
@@ -1208,6 +1226,7 @@ pub enum Action {
     Guild(guildhall::Act, u32),
     Arena(u32, crate::pvp_log::Effect),
     Raid(u32, crate::raid_log::Effect),
+    Season(crate::season_log::Step),
     Exchange(u32),
     Bet(casino::Bet, Option<crate::casino_log::Seat>),
     Scout(u32, u32, u32),
@@ -1273,6 +1292,8 @@ pub enum Receipt {
     /// What a challenge meant for this character, nothing for other actions.
     Arena(Option<crate::pvp_log::Share>),
     Raided,
+    /// The goals of achievements that it checks.
+    Season(u64),
     EventsStarted,
     Exchanged(u32),
     Bet(casino::Bet),

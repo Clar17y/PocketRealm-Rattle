@@ -30,7 +30,7 @@ pub fn age(now: u64, at: u64) -> String {
     else { format!("{}w ago", minutes / 10_080) }
 }
 
-fn timestamp(at: u64) -> String {
+pub fn timestamp(at: u64) -> String {
     let text = crate::api::iso(at);
     format!("{} {} UTC", &text[..10], &text[11..19])
 }
@@ -136,8 +136,12 @@ impl Mail<'_> {
         // What is already written stays readable, whoever it was for.
         let started = !body.is_empty();
         if to != 0 && !started && !friends.contains(&to) { return Err("NOT_FRIENDS"); }
-        let _ = write!(out, r#"<h2>Compose</h2><p>Sending costs <strong>{} gold</strong>. You have {} gold.</p>"#,
-            PRICE, g.field.gold);
+        let payer = match (self.group.seat(self.actor), self.group.members.get(self.actor as usize - 1)) {
+            (Some(_), Some(name)) => format!("Your Preseason character {} pays and has", escape_html(name)),
+            _ => "You have".to_string(),
+        };
+        let _ = write!(out, r#"<h2>Compose</h2><p>Sending costs <strong>{} gold</strong>. {} {} gold.</p>"#,
+            PRICE, payer, g.field.gold);
         if friends.is_empty() && !started {
             out.push_str(r#"<p>You can only send mail to accepted friends. <a href="/friends">Find a friend</a> to get started.</p>"#);
             return Ok(());
@@ -165,6 +169,8 @@ impl Mail<'_> {
     }
 }
 
+/// Everybody has the name of the character that they play. `g` is the
+/// permanent character, which pays.
 pub fn render(group: &Circle, post: &BoxState, actor: u32, g: &Game, path: &str, now: u64, notice: &str) -> Outcome<String> {
     let notice = if notice.is_empty() { String::new() } else {
         format!(r#"<p class="notice" role="status">{}</p>"#, escape_html(notice))
@@ -184,8 +190,8 @@ pub fn unsent(group: &Circle, post: &BoxState, actor: u32, g: &Game, now: u64, c
 }
 
 fn show(group: &Circle, post: &BoxState, actor: u32, g: &Game, path: &str, now: u64, notice: &str, letter: (u32, &str, &str)) -> Outcome<String> {
-    let owner = group.name(actor)?;
-    if !g.origin.as_ref().is_some_and(|o| o.name == owner) { return Err("NOT_FOUND"); }
+    group.name(actor)?;
+    if g.origin.as_ref().map(|o| &o.name) != group.members.get(actor as usize - 1) { return Err("NOT_FOUND"); }
     let (view, n) = route(path)?;
     let mail = Mail { group, post, actor, now };
     let (inbox, incoming) = post.page(actor, false, if view == "inbox" { n } else { 1 });
@@ -283,6 +289,16 @@ mod tests {
         for actor in [0, 1, 4] {
             assert_eq!(render(&group, &post, actor, &g, "/mail", NOW, ""), Err("NOT_FOUND"));
         }
+    }
+
+    #[test]
+    fn a_seasonal_character_lets_the_permanent_one_pay() {
+        let group = group();
+        let g = game("Ash", 25);
+        let seat = Some(crate::circle::Seat { name:"Moss".to_string(), since:NOW });
+        let show = |seats: &[Option<crate::circle::Seat>]| render(&group.shown(seats), &BoxState::new(NOW), 1, &g, "/mail/compose", NOW, "").unwrap();
+        assert!(show(&[seat, None, None]).contains("Your Preseason character Ash pays and has 25 gold."));
+        assert!(show(&[]).contains("You have 25 gold."));
     }
 
     #[test]

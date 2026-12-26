@@ -128,7 +128,10 @@ impl Calendar {
     /// The land after its first check, as soon as that is due.
     pub fn opening(&self, group: &Circle, facts: Facts, now: u64) -> Option<World> {
         if self.saved.is_some() || now.saturating_sub(self.since) < QUIET { return None; }
-        Some(worldevents::open(event_log::seed(&group.members.join(" ")), facts, now))
+        let mut names = group.members.join(" ");
+        // Each season has events of its own.
+        if group.season != 0 { names = format!("{} {}", names, group.season); }
+        Some(worldevents::open(event_log::seed(&names), facts, now))
     }
 
     /// Run the checks up to this moment and return the land if it has to be

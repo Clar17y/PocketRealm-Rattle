@@ -589,10 +589,11 @@ impl Ledger {
 
     /// The step that has waited longest. After a long stop an expedition takes
     /// one, and the next follows from then.
-    pub fn due(&self, hall: &Hall, now: u64) -> Option<Job> {
+    pub fn due(&self, hall: &Hall, now: u64, allow_start: bool) -> Option<Job> {
         if now < self.state.updated { return None; }
         if let Some(r) = self.state.runs.iter().find(|r| hall.guild(r.guild).is_none()) { return Some(Job::Forget(r.guild)); }
         self.state.runs.iter()
+            .filter(|r| allow_start || r.step.status == RUNNING)
             .filter(|r| raids::due(r.step.status, r.step.next, now) && self.waits(r.id, now).is_none())
             .min_by_key(|r| r.step.next).map(|r| Job::Step(r.id))
     }
@@ -860,7 +861,7 @@ pub mod tests {
             self.take(if step.status == RECRUITING { Command::Start(id, false) } else { Command::Round(id) })
         }
 
-        fn due(&self, at: u64) -> Option<Job> { self.ledger.due(&self.hall(), at) }
+        fn due(&self, at: u64) -> Option<Job> { self.ledger.due(&self.hall(), at, true) }
 
         // The next step of any expedition, as the clock takes it.
         fn tick(&mut self) {
@@ -927,6 +928,19 @@ pub mod tests {
         let result = (t.camp.group.clone(), t.ledger.state.clone());
         t.camp.close();
         result
+    }
+
+    #[test]
+    fn a_quiet_season_only_advances_running_expeditions() {
+        let mut t = Trip::new("quiet", 40);
+        let id = t.launch(1);
+        t.join(3, id);
+        let due = t.run(id).step.next;
+        assert_eq!(t.due(due), Some(Job::Step(id)));
+        assert_eq!(t.ledger.due(&t.hall(), due, false), None);
+        t.take(Command::Start(id, true));
+        assert_eq!(t.ledger.due(&t.hall(), t.run(id).step.next, false), Some(Job::Step(id)));
+        t.camp.close();
     }
 
     #[test]

@@ -19,6 +19,7 @@ pub const EXPIRED: &str = "Your session ended. Sign in again.";
 pub const REPLACED: &str = "You signed in somewhere else, which ended this session.";
 pub const CLOSED: &str = "You ended this session from another one.";
 pub const CHANGED: &str = "Your password changed. Sign in again.";
+pub const MOVED: &str = "You play another character now. Sign in again.";
 const UNKNOWN: &str = "Sign in to continue.";
 
 fn hex(bytes: &[u8]) -> String {
@@ -325,6 +326,9 @@ impl Sessions {
         member.guard = Guard { recovery:member.guard.recovery, ..Guard::default() };
         self.end(actor, CHANGED, |_| true).map(|_| ())
     }
+
+    /// This member plays another character, so no page of the old one goes on.
+    pub fn moved(&mut self, actor: u32) -> Outcome<()> { self.end(actor, MOVED, |_| true).map(|_| ()) }
 
     pub fn logout(&mut self, caller: Caller) -> Outcome<()> {
         let member = self.member_mut(caller.actor)?;

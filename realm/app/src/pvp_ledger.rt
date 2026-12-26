@@ -379,7 +379,8 @@ impl Ledger {
                 format!("/arena/spar/{}", target), Shown::Result),
             _ => return Err("NOT_FOUND"),
         };
-        let slot = target.checked_sub(1).map(|i| i as usize);
+        // Not every member has a character in a season.
+        let slot = target.checked_sub(1).filter(|_| files.group.present(target)).map(|i| i as usize);
         let other = slot.and_then(|i| files.members.get(i)).map(|b| Game::decode(b, now)).transpose()?;
         refusal(&self.state, files.group, what, g, other.as_ref(), files.away, now)?;
         let theirs = slot.and_then(|i| files.members.get(i)).ok_or("NOT_FOUND")?.clone();

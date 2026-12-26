@@ -1,40 +1,55 @@
-//! The signed-in owner is determined by the session before a character file
-//! is opened. Solo requests never enter this dispatcher.
-use crate::{account_page, art, boss_page, casino_log, casino_page, characters, event_page, expeditions, friend_page, guild_page, guide_page, page, pvp_ledger,
+//! One realm of a private group, and the way into it. The signed-in owner is
+//! determined by the session before a character file is opened. Solo requests
+//! never enter this dispatcher.
+use crate::{account_page, art, boss_page, casino_log, casino_page, characters, event_page, expeditions, friend_page, front_page, guild_page, guide_page, page, pvp_ledger,
     settings, site_fight, state, world, Plan, Server, HTML, JSON, TEXT};
 use crate::account_page::Door;
 use crate::boss_store::{Command, Fight};
 use crate::bosses::{self, Change, Files, Job, Ledger};
 use crate::calendar::{self, Calendar};
 use crate::casino_store::{self, Hall};
-use crate::circle::{Circle, member_key};
+use crate::circle::{Circle, Seat, member_key};
 use crate::guild::Guilds;
 use crate::guild_log::Tie;
 use crate::post_store::Mailbox;
-use crate::rankings::Summary;
+use crate::rankings::{self, Feats, Summary};
 use crate::reader::Form;
+use crate::realms::{Crowd, Realms};
+use crate::season_store::{NOTHING, Scores};
+use crate::session::Caller;
 use crate::shared_files::SharedFiles;
 use crate::sign_in::{Answer, Desk};
+use crate::season_log::Step;
 use crate::state::Outcome;
 use localhttp::{Client, PartyRequest, redirect_party, reply, reply_hints, reply_party};
 use localsave::{Shared, Store};
-use worldevents::{Facts, World};
+use worldevents::{Facts, NONE, World};
+
+/// What the clock still does in a realm.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Pace {
+    Live,
+    /// A season has ended. Nothing new appears, but a fight goes on.
+    Quiet,
+    /// Its first character has been merged.
+    Still,
+}
 
 pub struct Party {
-    group: Circle,
-    shared: SharedFiles,
-    desk: Desk,
-    mailbox: Mailbox,
-    bosses: Ledger,
-    arena: pvp_ledger::Ledger,
-    guilds: Guilds,
+    pub group: Circle,
+    pub shared: SharedFiles,
+    pub mailbox: Mailbox,
+    pub bosses: Ledger,
+    pub arena: pvp_ledger::Ledger,
+    pub guilds: Guilds,
     calendar: Calendar,
     casino: casino_store::Ledger,
     raids: expeditions::Ledger,
     // A command must build on the exact campaign last admitted. Reading
     // a different file with the same revision is not a fresh submission.
-    admitted: Vec<Vec<u8>>,
-    standings: Vec<Summary>,
+    pub admitted: Vec<Vec<u8>>,
+    pub standings: Vec<Summary>,
+    pub pace: Pace,
 }
 
 // Only server-generated tags are rewritten. All player text has already
@@ -52,6 +67,7 @@ fn member_page(html: &str, world: &str, name: &str, csrf: &str, unread: u32, ale
         ("mail", "Mail", badge.as_str()),
         ("arena", "Arena", alerts.as_str()),
         ("leaderboard", "Rankings", ""),
+        ("seasons", "Seasons", ""),
         ("bosses", "Bosses", boss.as_str()),
         ("guild", "Guild", ""),
         ("settings", "Settings", ""),
@@ -105,9 +121,8 @@ fn stop(stream: &mut Client, code: &'static str) -> Outcome<()> {
 }
 
 impl Party {
-    pub fn new(store: &Store, directory: &str, names: &[String], now: u64) -> Outcome<Self> {
-        let group = Circle::open(store, directory, names, now)?;
-        let mut shared = SharedFiles::open(store)?;
+    /// A realm whose interrupted decisions are complete.
+    pub fn open(store: &Store, group: Circle, mut shared: SharedFiles, now: u64, pace: Pace) -> Outcome<Self> {
         let (mut mailbox, letter) = Mailbox::open(&shared, &group, now)?;
         let (bosses, decision) = Ledger::open(&shared, &group, now)?;
         let (calendar, found) = Calendar::open(&shared, &group, now)?;
@@ -123,7 +138,6 @@ impl Party {
         ];
         if unfinished.iter().filter(|&&open| open).count() > 1 { return Err("SAVE_CONFLICT"); }
         let admitted = mailbox.resume(store, &group, &mut shared, letter, now)?;
-        let desk = Desk::open(&shared, &group)?;
         let mut games = Vec::with_capacity(admitted.len());
         for bytes in &admitted { games.push(state::Game::decode(bytes, now)?); }
         // No character shows an event that its land never kept.
@@ -136,7 +150,7 @@ impl Party {
         before.extend(contest.iter().flat_map(|d| d.what.actors().into_iter().zip(d.before.clone())));
         let guilds = Guilds::open(&shared, &group, &games, &before, now)?;
         let standings = games.iter().map(Summary::from_game).collect();
-        let mut party = Party { group, shared, desk, mailbox, bosses, arena, guilds, calendar, casino, raids, admitted, standings };
+        let mut party = Party { group, shared, mailbox, bosses, arena, guilds, calendar, casino, raids, admitted, standings, pace };
         let (mut files, bosses, calendar, raids) = party.parts(store);
         let mut changes = bosses.resume(&mut files, &games, decision)?;
         changes.extend(raids.resume(&mut files, &games, plan)?);
@@ -145,7 +159,6 @@ impl Party {
             members:&mut party.admitted, guilds:&mut party.guilds, away:false };
         changes.extend(party.arena.resume(&mut files, &games, contest)?);
         party.refresh(&changes);
-        party.jobs(store, now)?;
         Ok(party)
     }
 
@@ -163,6 +176,7 @@ impl Party {
     /// Everything the clock has made due, before anybody sees or changes
     /// anything. An error means the files are not what this process wrote.
     pub fn jobs(&mut self, store: &Store, now: u64) -> Outcome<()> {
+        if self.pace == Pace::Still { return Ok(()); }
         self.casino.seen = self.casino.seen.max(now);
         // Fights and positions change below or after this, so the checks that
         // were due before come first. The original looks for an event last.
@@ -170,30 +184,34 @@ impl Party {
         while let Some(job) = self.bosses.next_job(now) {
             // A boss without a place in its zone waits for the next search.
             if let Job::Spawn(_, zone, _) = job {
-                if !self.calendar.hosts(zone, now) { continue; }
+                if self.pace != Pace::Live || !self.calendar.hosts(zone, now) { continue; }
             }
             let (mut files, bosses, ..) = self.parts(store);
             let changes = bosses.run(&mut files, job, now)?;
             self.refresh(&changes);
         }
-        while let Some(job) = self.raids.due(&self.guilds.present.hall, now) {
+        while let Some(job) = self.raids.due(&self.guilds.present.hall, now, self.pace == Pace::Live) {
             let (mut files, _, _, raids) = self.parts(store);
             let changes = raids.run(&mut files, job, now)?;
             self.refresh(&changes);
         }
-        let first = self.calendar.opening(&self.group, self.facts(), now);
-        self.keep(store, first)?;
+        if self.pace == Pace::Live {
+            let first = self.calendar.opening(&self.group, self.facts(), now);
+            self.keep(store, first)?;
+        }
         self.advance(store, now)?;
         self.payments(store, now)
     }
 
     // The original asks where every character stands, also those who are away.
     fn facts(&self) -> Facts {
-        let zones = self.standings.iter().fold(0, |bits, player| bits | worldevents::bit(player.zone));
+        let zones = self.standings.iter().enumerate().filter(|(i, _)| self.group.present(*i as u32 + 1))
+            .fold(0, |bits, (_, player)| bits | worldevents::bit(player.zone));
         Facts { zones, ..bosses::facts(&self.bosses.state) }
     }
 
     fn advance(&mut self, store: &Store, now: u64) -> Outcome<()> {
+        if self.pace != Pace::Live { return Ok(()); }
         let facts = self.facts();
         let land = self.calendar.advance(facts, now);
         self.keep(store, land)
@@ -226,21 +244,22 @@ impl Party {
     // The table and what the others bet in its round.
     fn hall(&self, actor: u32) -> Hall {
         let table = self.casino.table.clone();
-        let crowd = self.group.members.iter().zip(&self.standings).enumerate()
-            .filter(|(i, (_, player))| *i as u32 + 1 != actor && table.number != 0 && player.chips.round == table.number)
-            .map(|(_, (name, player))| (name.clone(), player.chips.bets.clone())).collect();
+        let crowd = self.standings.iter().enumerate().map(|(i, player)| (i as u32 + 1, player))
+            .filter(|(id, player)| *id != actor && table.number != 0 && player.chips.round == table.number)
+            .filter_map(|(id, player)| Some((self.group.name(id).ok()?.to_string(), player.chips.bets.clone()))).collect();
         let paid = self.standings.iter().any(|player| player.chips.round == table.number && player.chips.paid());
         Hall { table, crowd, seen:self.casino.seen, paid, group:true }
     }
 
-    pub fn announce(&self) -> Outcome<()> { self.desk.announce(&self.group) }
-
-    fn friends(&mut self, save: &Store, actor: u32, path: &str, fields: Option<&str>,
-        time: u64, now: u64) -> Outcome<String> {
+    /// Friendships belong to a member, whatever character they play.
+    pub fn friends(&mut self, save: &Store, actor: u32, path: &str, fields: Option<&str>,
+        time: u64, crowd: &Crowd) -> Outcome<String> {
+        let mut view = self.group.shown(&crowd.seats);
+        let name = view.name(actor)?.to_string();
         let mut result = None;
         let mut notice = "";
         if let Some(body) = fields {
-            let values = characters::submitted(Some(self.group.name(actor)?), body)?;
+            let values = characters::submitted(Some(&name), body)?;
             let mut form = Form::new(values);
             let rev = form.word("rev=")?;
             let action = path.strip_prefix("/play/friend-").ok_or("INVALID_FORM")?;
@@ -252,7 +271,7 @@ impl Party {
                     || !query.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') {
                     return Err("INVALID_SEARCH");
                 }
-                result = Some(self.group.search(actor, query).unwrap_or(0));
+                result = Some(view.search(actor, query, &crowd.faces));
             } else {
                 let target = form.word("target=")?;
                 form.end()?;
@@ -266,26 +285,25 @@ impl Party {
                     _ => return Err("INVALID_FORM"),
                 };
                 self.group.change(save, actor, rev, op, target, time)?;
+                view = self.group.shown(&crowd.seats);
                 notice = receipt;
             }
-        } else if let Some(friend) = path.strip_prefix("/friends/") {
-            return self.profile(save, actor, friend, time, now);
         } else if path != "/friends" { return Err("NOT_FOUND"); }
-        let levels: Vec<u32> = self.standings.iter().map(|player| player.level).collect();
-        let html = friend_page::render(&self.group, actor, &levels, &self.desk.sessions.online(now), result, time, notice)?;
-        Ok(characters::scoped(html, Some(self.group.name(actor)?)))
+        let html = friend_page::render(&view, actor, &crowd.levels, &crowd.online, result, time, notice)?;
+        Ok(characters::scoped(html, Some(&name)))
     }
 
-    // Whoever is no friend gets the same refusal, before any file is read.
-    fn profile(&self, save: &Store, actor: u32, friend: &str, time: u64, now: u64) -> Outcome<String> {
-        let friend = state::number(friend).and_then(|n| u32::try_from(n).ok()).unwrap_or(0);
-        if !self.group.befriended(actor, friend) { return Err("NOT_FOUND"); }
-        let expected = &self.admitted[friend as usize - 1];
-        let raw = save.read_character(&member_key(friend)).map_err(|_| "SAVE_CONFLICT")?;
-        if raw.as_ref() != Some(expected) { return Err("SAVE_CONFLICT"); }
-        let g = state::Game::decode(expected, time)?;
-        let html = friend_page::profile(&self.group, actor, friend, &self.desk.sessions.online(now), &g)?;
-        Ok(characters::scoped(html, Some(self.group.name(actor)?)))
+    /// Letters belong to a member too. The permanent character pays for them.
+    pub fn letters(&mut self, save: &Store, actor: u32, path: &str, fields: Option<&str>,
+        time: u64, crowd: &Crowd, hints: &mut u32) -> Outcome<String> {
+        if fields.is_some() != path.starts_with("/play/mail-") { return Err("NOT_FOUND"); }
+        let (mut g, raw) = self.character(save, actor, time)?;
+        let before = g.version;
+        let view = self.group.shown(&crowd.seats);
+        if fields.is_some() && view.seat(actor).is_none() { guide_page::begin(&g, hints); }
+        let html = self.mailbox.visit(save, &self.group, &view, &mut self.shared, actor, &mut g, raw, path, fields, time)?;
+        if g.version != before { self.adopt(actor, &g); }
+        Ok(html)
     }
 
     // What a member does also counts for its guild.
@@ -299,30 +317,84 @@ impl Party {
         })
     }
 
-    fn member(&mut self, save: &Store, actor: u32, path: &str, fields: Option<&str>,
-        time: u64, now: u64, hints: &mut u32) -> Outcome<String> {
-        self.jobs(save, time)?;
-        if path == "/leaderboard" || path.starts_with("/leaderboard/") {
-            if fields.is_some() { return Err("NOT_FOUND"); }
-            // A send can be between its mailbox decision and member
-            // debit. Never mix that state with cached scores and unread counts.
-            for kind in [Shared::Encounters, Shared::Arena, Shared::Mail, Shared::Guilds, Shared::Expeditions] {
-                self.shared.intact(save, kind)?;
-            }
-            return crate::rankings::page(save, &self.group, actor, &self.admitted, &self.standings, &self.bosses.state.members,
-                &self.arena.state, &self.guilds.present.hall, path);
-        }
-        if path == "/friends" || path.starts_with("/friends/") || path.starts_with("/play/friend-") {
-            return self.friends(save, actor, path, fields, time, now);
-        }
-        let name = self.group.name(actor)?;
-        let key = member_key(actor);
-        let (mut g, raw) = characters::open_as(save, &key, name, time)?;
+    /// Whether every file that the rankings rely on is still the same.
+    pub fn intact(&self, save: &Store) -> Outcome<()> {
+        // A send can be between its mailbox decision and member
+        // debit. Never mix that state with cached scores and unread counts.
+        for kind in [Shared::Encounters, Shared::Arena, Shared::Mail, Shared::Guilds, Shared::Expeditions] { self.shared.intact(save, kind)?; }
+        rankings::intact(save, &self.group, &self.admitted)
+    }
+
+    /// What only the shared records know of everybody here.
+    pub fn feats(&self) -> Outcome<Vec<Feats>> {
+        (1..).zip(self.bosses.state.members.iter().zip(&self.standings))
+            .map(|(id, (boss, player))| Ok(Feats { damage:boss.damage, arena:self.arena.state.scores(id, player.level)? })).collect()
+    }
+
+    /// One number for each member and category: a score, or what a week counts.
+    pub fn scores(&self, by: fn(&Summary, usize, &Feats) -> Option<u64>) -> Outcome<Vec<Scores>> {
+        Ok(self.standings.iter().zip(self.feats()?).enumerate().map(|(i, (player, feats))| {
+            if !self.group.present(i as u32 + 1) { return NOTHING; }
+            rankings::BOARDS.map(|metric| by(player, metric, &feats))
+        }).collect())
+    }
+
+    /// A member has joined this season. Its unused place becomes a character.
+    pub fn seat(&mut self, save: &Store, actor: u32, seat: Seat, time: u64) -> Outcome<()> {
         let slot = actor as usize - 1;
-        if self.admitted[slot] != raw { return Err("SAVE_CONFLICT"); }
+        self.group.seats[slot] = Some(seat);
+        self.group.settle_seat(save, actor, time)?;
+        let (g, raw) = characters::open_as(save, &member_key(actor), self.group.name(actor)?, time)?;
+        self.group.check_member(actor, &g)?;
+        self.guilds.follow(actor, &g);
+        self.admitted[slot] = raw;
+        self.standings[slot] = Summary::from_game(&g);
+        Ok(())
+    }
+
+    /// The land as its characters see it. A season that has ended has no events.
+    fn land(&self) -> Option<World> {
+        self.calendar.land.map(|w| if self.pace == Pace::Live { w } else { World { events:[NONE; 4], ..w } })
+    }
+
+    /// A member's character exactly as this process last wrote or read it.
+    pub fn character(&self, save: &Store, actor: u32, time: u64) -> Outcome<(state::Game, Vec<u8>)> {
+        let (mut g, raw) = characters::open_as(save, &member_key(actor), self.group.name(actor)?, time)?;
+        if self.admitted.get(actor as usize - 1) != Some(&raw) { return Err("SAVE_CONFLICT"); }
         self.mailbox.check_member(&self.group, actor, &g).map_err(|_| "CHARACTER_UNAVAILABLE")?;
         if self.calendar.land.is_some_and(|w| !worldevents::reached(&w, time)) { return Err("CLOCK_RANGE"); }
-        g.events.join(self.calendar.land, self.bosses.zone());
+        g.events.join(self.land(), self.bosses.zone());
+        Ok((g, raw))
+    }
+
+    /// What a season brings to one character, in one write of its own file.
+    pub fn bring(&mut self, save: &Store, actor: u32, step: Step, time: u64) -> Outcome<()> {
+        let (g, raw) = self.character(save, actor, time)?;
+        let (next, _) = g.change(g.version, state::Action::Season(step), time)?;
+        let bytes = characters::admitted(&next, time, localsave::MAX_PAYLOAD_LEN)?;
+        characters::published(save.commit_character(&member_key(actor), Some(raw.as_slice()), &bytes))?;
+        self.adopt(actor, &next);
+        Ok(())
+    }
+
+    /// The achievements among these that a character does not have yet.
+    pub fn gift(&mut self, save: &Store, actor: u32, mut ids: Vec<u32>, time: u64) -> Outcome<()> {
+        let (g, _) = self.character(save, actor, time)?;
+        if let Some(r) = &g.badges { ids.retain(|id| r.book.at.get(*id as usize) == Some(&0)); }
+        if ids.is_empty() { Ok(()) } else { self.bring(save, actor, Step::Gifts(ids), time) }
+    }
+
+    fn adopt(&mut self, actor: u32, g: &state::Game) {
+        self.guilds.follow(actor, g);
+        self.admitted[actor as usize - 1] = g.encode();
+        self.standings[actor as usize - 1] = Summary::from_game(g);
+    }
+
+    /// The pages and actions of one character, after the jobs.
+    pub fn visit(&mut self, save: &Store, actor: u32, path: &str, fields: Option<&str>, time: u64, hints: &mut u32) -> Outcome<String> {
+        let key = member_key(actor);
+        let slot = actor as usize - 1;
+        let (mut g, raw) = self.character(save, actor, time)?;
         if fields.is_some() { guide_page::begin(&g, hints); }
         g.raids.away = self.raids.engaged(&self.guilds.present.hall, actor);
         if path == "/events" {
@@ -364,13 +436,10 @@ impl Party {
             return self.raids.page(&self.group, &self.guilds.present.hall, actor, &g, path, time);
         }
         let before = g.version;
-        let submit = path.starts_with("/play/mail-");
-        let response = if submit || path == "/mail" || path.starts_with("/mail/") {
-            if fields.is_some() != submit { return Err("NOT_FOUND"); }
-            self.mailbox.visit(save, &self.group, &mut self.shared, actor, &mut g, raw, path, fields, time)?
-        } else if path == "/guild" || path.starts_with("/guild/") || path.starts_with("/play/guild-") {
+        if path == "/guild" || path.starts_with("/guild/") || path.starts_with("/play/guild-") {
             return self.guild(save, actor, g, raw, path, fields, time);
-        } else if let Some(form) = fields {
+        }
+        let response = if let Some(form) = fields {
             if path.starts_with("/play/expedition-") {
                 let (mut files, _, _, raids) = self.parts(save);
                 let (html, changes) = raids.submit(&mut files, actor, &g, path, form, time)?;
@@ -416,11 +485,7 @@ impl Party {
             g.guild.tie = Some(self.guilds.tie(actor, time));
             Server::read(&g, path, time, time, *hints)?
         };
-        if g.version != before {
-            self.guilds.follow(actor, &g);
-            self.admitted[slot] = g.encode();
-            self.standings[slot] = Summary::from_game(&g);
-        }
+        if g.version != before { self.adopt(actor, &g); }
         if path == "/journey" || path == "/play/explore" { return Ok(self.sighting(actor, &g, response)); }
         let Some(f) = self.bosses.state.open() else { return Ok(response) };
         let news = if path == "/events" { boss_page::card(f, time)? }
@@ -428,11 +493,6 @@ impl Party {
             else { return Ok(response) };
         // Texts of players have no tags, so only the link itself matches.
         Ok(response.replace(&format!(">{}</a>", event_page::lair(f.zone)), &format!(">{}</a>", news)))
-    }
-
-    fn unsent(&self, save: &Store, actor: u32, form: &str, code: &str, time: u64) -> Outcome<String> {
-        let (g, _) = characters::open_as(save, &member_key(actor), self.group.name(actor)?, time)?;
-        self.mailbox.unsent(&self.group, actor, &g, form, code, time)
     }
 
     /// The pages and forms of the guilds. What a character pays for is one
@@ -492,19 +552,20 @@ impl Party {
     fn sighting(&self, actor: u32, g: &state::Game, html: String) -> String {
         let at = g.world.as_ref().and_then(|w| w.journey.as_ref()).map(|j| j.at);
         let Some(f) = self.bosses.state.fights.iter().find(|f| f.finder == actor && Some(f.start) == at) else { return html };
-        let Some(owner) = self.group.members.get(actor as usize - 1) else { return html };
+        let Ok(owner) = self.group.name(actor) else { return html };
         html.replace(page::SIGHTING, &format!(r#"<a href="/c/{}/bosses/{}">Everyone can fight it</a>"#, owner, f.id))
     }
+}
 
-    /// The random part of this game's address.
-    pub fn world(&self) -> &str { &self.desk.sessions.world }
+impl Realms {
+    pub fn announce(&self) -> Outcome<()> { self.desk.announce(&self.home.group) }
 
     /// The pages in front of the game. Only they work without a session.
     fn enter(&mut self, save: &Store, stream: &mut Client, door: Door, form: Option<&str>, agent: &str,
         time: u64, now: u64) -> Outcome<()> {
         let answer = match form {
             None => Answer::Page(200, account_page::door(door, "", false, "")),
-            Some(body) => match self.desk.door(save, &self.group, &mut self.shared, door, body, now) {
+            Some(body) => match self.desk.door(save, &self.home.group, &mut self.home.shared, door, body, now) {
                 Ok(answer) => answer,
                 Err(code) => return stop(stream, code),
             },
@@ -521,13 +582,30 @@ impl Party {
             let _ = reply(stream, 503, HTML, html.as_bytes());
             return Ok(());
         }
-        let caller = match self.desk.enter(save, &self.group, &mut self.shared, actor, password.as_deref(), agent, now) {
+        let caller = match self.desk.enter(save, &self.home.group, &mut self.home.shared, actor, password.as_deref(), agent, now) {
             Ok(caller) => caller,
             Err(code) => return stop(stream, code),
         };
-        // A redirect keeps the password out of a reloaded page.
+        self.welcome(stream, caller)
+    }
+
+    // What everybody can read: the front page and the rankings.
+    fn visitor(&self, save: &Store, stream: &mut Client, view: Option<&str>, time: u64) -> Outcome<()> {
+        let result = self.public(save, view.unwrap_or(""), time)
+            .map(|content| if view.is_some() { front_page::rankings(&content) } else { front_page::home(&content) });
+        let (status, html) = match result {
+            Ok(html) => (200, html),
+            Err(code) if fatal(code) => return stop(stream, code),
+            Err(code) => (Server::status(code), account_page::door(Door::SignIn, "This page could not be found.", true, "")),
+        };
+        let _ = reply(stream, status, HTML, html.as_bytes());
+        Ok(())
+    }
+
+    // A redirect keeps the password out of a reloaded page.
+    fn welcome(&mut self, stream: &mut Client, caller: Caller) -> Outcome<()> {
         let sessions = &self.desk.sessions;
-        let page = format!("/w/{}/c/{}/", sessions.world, self.group.name(actor)?);
+        let page = format!("/w/{}/c/{}/", sessions.world, self.name(caller.actor)?);
         if redirect_party(stream, &page, &sessions.world, Some(sessions.cookie(caller)?)).is_err() {
             self.desk.sessions.logout(caller)?;
         }
@@ -558,12 +636,11 @@ impl Party {
         if let Some(door) = Door::ALL.into_iter().find(|door| req.target == door.path()) {
             return self.enter(save, stream, door, req.post.then_some(req.body.as_str()), &received.agent, time, now);
         }
+        let view = req.target.strip_prefix("/rankings").filter(|rest| rest.is_empty() || rest.starts_with('/'));
+        if !req.post && view.is_some() { return self.visitor(save, stream, view, time); }
         let caller = match self.desk.sessions.caller(received.session.as_deref(), now) {
             Ok(caller) => caller,
-            Err("") if !req.post && req.target == home => {
-                let _ = reply(stream, 200, HTML, account_page::door(Door::SignIn, "", false, "").as_bytes());
-                return Ok(());
-            }
+            Err("") if !req.post && req.target == home => return self.visitor(save, stream, None, time),
             Err("") if req.target.starts_with("/w/") && !req.target.starts_with(&home) => {
                 denied(stream, "The game has restarted. Sign in again.");
                 return Ok(());
@@ -571,14 +648,18 @@ impl Party {
             Err(why) => { denied(stream, if why.is_empty() { "Sign in to continue." } else { why }); return Ok(()); }
         };
         let actor = caller.actor;
-        let owner = self.group.name(actor)?;
+        let owner = self.name(actor)?.to_string();
         let base = format!("{}c/{}", home, owner);
-        if !req.post && (req.target == home || req.target == base) {
+        // A page of the character that this member played before leads here too.
+        let other = req.target.strip_prefix(home.as_str()).and_then(|s| s.strip_prefix("c/"))
+            .is_some_and(|s| self.owns(actor, s.split('/').next().unwrap_or("")));
+        let path = req.target.strip_prefix(base.as_str()).filter(|s| s.starts_with('/'));
+        if !req.post && (req.target == home || req.target == base || (path.is_none() && other)) {
             let _ = redirect_party(stream, &format!("{}/", base), &self.desk.sessions.world, None);
             return Ok(());
         }
-        let Some(path) = req.target.strip_prefix(base.as_str()).filter(|s| s.starts_with('/')) else {
-            denied(stream, "That page belongs to another member.");
+        let Some(path) = path else {
+            denied(stream, if other { "You play another character now." } else { "That page belongs to another member." });
             return Ok(());
         };
         let fields = if req.post {
@@ -587,7 +668,7 @@ impl Party {
                 return Ok(());
             };
             if path == "/logout" {
-                if body.strip_prefix("player=") != Some(owner) {
+                if body.strip_prefix("player=") != Some(owner.as_str()) {
                     denied(stream, "This form belongs to another member.");
                     return Ok(());
                 }
@@ -602,38 +683,65 @@ impl Party {
         let mut hints = req.hints;
         let result = if !req.post && path.starts_with("/play/") {
             Err("NOT_A_PAGE")
-        } else if Desk::owns(path) {
-            match self.desk.account(save, &self.group, &mut self.shared, caller, path, fields, now) {
+        } else if Realms::turns(path) {
+            match self.turn(save, actor, path, fields, time) {
+                // The pages of the other character end here, as in the original.
                 Ok(None) => {
-                    let html = account_page::door(Door::SignIn, "Password updated. Please log in again.", false, owner);
+                    self.desk.sessions.moved(actor)?;
+                    let caller = self.desk.sessions.open(actor, &received.agent, now)?;
+                    return self.welcome(stream, caller);
+                }
+                Ok(Some(page)) => Ok(page),
+                Err(code) => Err(code),
+            }
+        } else if Desk::owns(path) {
+            match self.desk.account(save, &self.home.group, &mut self.home.shared, caller, path, fields, now) {
+                Ok(None) => {
+                    let name = self.home.group.name(actor)?;
+                    let html = account_page::door(Door::SignIn, "Password updated. Please log in again.", false, name);
                     let _ = reply_party(stream, 200, html.as_bytes(), &self.desk.sessions.world, Some(""));
                     return Ok(());
                 }
-                Ok(Some((status, html))) => Ok((status, characters::scoped(html, Some(owner)))),
+                Ok(Some((status, html))) => Ok((status, characters::scoped(html, Some(&owner)))),
                 Err(code) => Err(code),
             }
         } else {
-            guide_page::confirm(Some(owner), path, fields, &mut hints)
+            guide_page::confirm(Some(&owner), path, fields, &mut hints)
                 .and_then(|(page, fields)| self.member(save, actor, page, fields, time, now, &mut hints)).map(|html| (200, html))
         };
-        let name = self.group.name(actor)?;
         let (status, html) = match result {
             Ok((_, body)) if !req.post && path.starts_with("/api/") => {
                 let _ = reply(stream, 200, JSON, body.as_bytes());
                 return Ok(());
             }
-            Ok((status, body)) => (status, guide_page::frame(body, self.standings[actor as usize - 1].guide, path, Some(name))),
+            Ok((status, body)) => (status, guide_page::frame(body, self.playing(actor).standings[actor as usize - 1].guide, path, Some(&owner))),
             Err(code) if fatal(code) => return stop(stream, code),
             Err(code) => {
-                let letter = fields.filter(|_| path == "/play/mail-send").and_then(|form| self.unsent(save, actor, form, code, time).ok());
-                (Server::status(code), letter.unwrap_or_else(|| characters::scoped(page::error(code, path), Some(name))))
+                let letter = fields.filter(|_| path == "/play/mail-send").and_then(|form| self.unsent(save, actor, form, code, time, now).ok());
+                (Server::status(code), letter.unwrap_or_else(|| characters::scoped(page::error(code, path), Some(&owner))))
             }
         };
-        let body = member_page(&html, &self.desk.sessions.world, name, self.desk.sessions.csrf(caller)?,
-            self.mailbox.post.unread(actor), self.arena.state.alerts(actor).count(), self.bosses.state.open());
+        let body = member_page(&html, &self.desk.sessions.world, &owner, self.desk.sessions.csrf(caller)?,
+            self.home.mailbox.post.unread(actor), self.alerts(actor), self.fight(actor));
         let _ = if hints != req.hints && status == 200 { reply_hints(stream, body.as_bytes(), hints) }
             else { reply_party(stream, status, body.as_bytes(), &self.desk.sessions.world, None) };
         Ok(())
+    }
+}
+
+#[cfg(test)]
+impl Party {
+    /// The permanent realm of a group alone.
+    pub fn new(store: &Store, directory: &str, names: &[String], now: u64) -> Outcome<Self> {
+        let group = Circle::open(store, directory, names, now)?;
+        let mut party = Self::open(store, group, SharedFiles::open(store)?, now, Pace::Live)?;
+        party.jobs(store, now)?;
+        Ok(party)
+    }
+
+    fn member(&mut self, save: &Store, actor: u32, path: &str, fields: Option<&str>, time: u64, hints: &mut u32) -> Outcome<String> {
+        self.jobs(save, time)?;
+        self.visit(save, actor, path, fields, time, hints)
     }
 }
 
@@ -669,11 +777,11 @@ mod tests {
     }
 
     // The first member signs in over a real connection. Also return the reply.
-    fn sign_in(p: &mut Party, store: &Store, at: u64) -> (Outcome<()>, String) {
+    fn sign_in(p: &mut Realms, store: &Store, at: u64) -> (Outcome<()>, String) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let mut clients = Clients::new(listener, port, Some(p.world())).unwrap();
-        let form = format!("name={}&password={}", p.group.members[0], PASSWORD);
+        let form = format!("name={}&password={}", p.home.group.members[0], PASSWORD);
         let from = format!("Host: 127.0.0.1:{}\r\nOrigin: http://127.0.0.1:{}", port, port);
         let kind = format!("Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {}", form.len());
         let mut browser = TcpStream::connect(("127.0.0.1", port)).unwrap();
@@ -709,7 +817,7 @@ mod tests {
         // The round takes four writes: the decision, two members and the result.
         for written in [4, 0, 1, 2, 3] {
             let store = Store::open_party(&dir).unwrap();
-            let mut p = Party::new(&store, &dir, &[], due - 1).unwrap();
+            let mut p = Realms::new(&store, &dir, &[], due - 1).unwrap();
             assert!(disk(&dir) == before);
             // Each write needs a new name for its first copy. The names after
             // these writes are taken, as many as the store tries.
@@ -739,7 +847,7 @@ mod tests {
         }
         // A file that somebody replaced ends the game in the same way.
         let store = Store::open_party(&dir).unwrap();
-        let mut p = Party::new(&store, &dir, &[], due - 1).unwrap();
+        let mut p = Realms::new(&store, &dir, &[], due - 1).unwrap();
         fs::write(format!("{}/member-P01.save", dir), &members[0]).unwrap();
         let (result, reply) = sign_in(&mut p, &store, due - 1);
         assert!(result == Err("SAVE_CONFLICT") && reply.starts_with("HTTP/1.1 503 ") && reply.ends_with("SAVE_CONFLICT"));
@@ -756,7 +864,7 @@ mod tests {
     fn send(p: &mut Party, camp: &Camp, actor: u32, path: &str, more: &str, at: u64) -> Outcome<String> {
         let rev = state::Game::decode(&p.admitted[actor as usize - 1], at)?.version;
         let form = format!("player={}&rev={}{}", p.group.name(actor)?, rev, more);
-        p.member(&camp.store, actor, path, Some(&form), at, 0, &mut 0)
+        p.member(&camp.store, actor, path, Some(&form), at, &mut 0)
     }
 
     #[test]
@@ -773,7 +881,7 @@ mod tests {
         let camp = Camp::new("land", &group, &members);
         let mut p = Party::new(&camp.store, &camp.dir, &[], start).unwrap();
         for now in [start, at - 1] {
-            let html = p.member(&camp.store, 1, "/events", None, now, 0, &mut 0).unwrap();
+            let html = p.member(&camp.store, 1, "/events", None, now, &mut 0).unwrap();
             assert!(html.contains("land is still quiet") && !html.contains("events-start"));
             assert!(matches!(send(&mut p, &camp, 2, "/play/events-start", "", now), Err("NOT_FOUND")));
             assert_eq!(camp.store.read_shared(Shared::Events).unwrap(), None);
@@ -787,24 +895,24 @@ mod tests {
         assert_eq!(p.calendar.land, Party::new(&camp.store, &camp.dir, &[], at).unwrap().calendar.land);
         // Checks without a draw do not hold a clock that is set back.
         p.jobs(&camp.store, at + 20 * MINUTE).unwrap();
-        assert!(p.member(&camp.store, 1, "/events", None, at + MINUTE, 0, &mut 0).is_ok());
-        assert!(matches!(p.member(&camp.store, 1, "/events", None, at - 1, 0, &mut 0), Err("CLOCK_RANGE")));
+        assert!(p.member(&camp.store, 1, "/events", None, at + MINUTE, &mut 0).is_ok());
+        assert!(matches!(p.member(&camp.store, 1, "/events", None, at - 1, &mut 0), Err("CLOCK_RANGE")));
 
         // One member finds an event in an empty land, and the others see it.
         keep(&mut p, &camp, quiet);
         let html = send(&mut p, &camp, 1, "/play/explore", "&turns=2500&tier=1", at).unwrap();
         assert!(html.contains("You triggered a world event") && p.calendar.land == Some(after));
-        assert!(p.member(&camp.store, 3, "/events", None, at, 0, &mut 0).unwrap().contains("Active in Deep Forest"));
+        assert!(p.member(&camp.store, 3, "/events", None, at, &mut 0).unwrap().contains("Active in Deep Forest"));
         assert_eq!(camp.store.read_character("P01").unwrap().as_ref(), Some(&p.admitted[0]));
 
         // The find may come after the last check. If the clock is set back to
         // a moment between the two, everybody waits until it has caught up.
         keep(&mut p, &camp, World { checked:at - 30_000, ..after });
         let kept = camp.store.read_shared(Shared::Events).unwrap();
-        assert!(matches!(p.member(&camp.store, 2, "/", None, at - 1, 0, &mut 0), Err("CLOCK_RANGE")));
+        assert!(matches!(p.member(&camp.store, 2, "/", None, at - 1, &mut 0), Err("CLOCK_RANGE")));
         assert!(matches!(send(&mut p, &camp, 2, "/play/explore", "&turns=2500&tier=1", at - 1), Err("CLOCK_RANGE")));
         assert!(matches!(Calendar::open(&p.shared, &p.group, at - 1), Err("CLOCK_RANGE")));
-        assert!(p.member(&camp.store, 2, "/", None, at, 0, &mut 0).is_ok() && Calendar::open(&p.shared, &p.group, at).is_ok());
+        assert!(p.member(&camp.store, 2, "/", None, at, &mut 0).is_ok() && Calendar::open(&p.shared, &p.group, at).is_ok());
         assert_eq!(camp.store.read_shared(Shared::Events).unwrap(), kept);
         keep(&mut p, &camp, after);
 
@@ -830,13 +938,13 @@ mod tests {
         group.rows.push(friends::Edge { id:1, from:1, to:2, kind:friends::ACCEPTED, created:at, accepted:at });
         group.updated = at;
         let camp = Camp::new("letter", &group, &members);
-        let mut p = Party::new(&camp.store, &camp.dir, &[], at).unwrap();
+        let mut p = Realms::new(&camp.store, &camp.dir, &[], at).unwrap();
         let name = group.name(1).unwrap().to_string();
         let mut post = |to: u32, rev: u32, subject: &str, body: &str| {
             let form = format!("player={name}&rev={rev}&to={to}&subject={subject}&body={body}");
             match p.member(&camp.store, 1, "/play/mail-send", Some(&form), at, 0, &mut 0) {
                 Ok(html) => Ok(html),
-                Err(code) => Err((code, p.unsent(&camp.store, 1, &form, code, at))),
+                Err(code) => Err((code, p.unsent(&camp.store, 1, &form, code, at, 0))),
             }
         };
         let kept = |answer: Result<String, (&'static str, Outcome<String>)>, code: &str, parts: &[&str]| {
@@ -866,13 +974,13 @@ mod tests {
         let mut ledger = camp.start(at).unwrap();
         ledger.run(&mut camp.files(), Job::Spawn(BOSSES[0], 2, 7), at).unwrap();
         for actor in [1, 2] {
-            let (d, s) = ledger.prepare(&camp.files(), Command::Join(actor, true), at).unwrap();
+            let (d, s) = ledger.prepare(&mut camp.files(), Command::Join(actor, true), at).unwrap();
             ledger.commit(&mut camp.files(), &d, s).unwrap();
         }
         let mut p = Party::new(&camp.store, &camp.dir, &[], at).unwrap();
         let near = "A world boss is in Deep Forest.";
         let away = r#"<p class="notice"><a href="/c/Hazel/bosses">You are still signed up for round 1 against the world boss in Deep Forest. You fight on from anywhere and can lose health and gold.</a></p>"#;
-        let see = |p: &mut Party, actor: u32, path: &str| p.member(&camp.store, actor, path, None, at, 0, &mut 0).unwrap();
+        let see = |p: &mut Party, actor: u32, path: &str| p.member(&camp.store, actor, path, None, at, &mut 0).unwrap();
         for actor in [1, 2, 3] { assert!(see(&mut p, actor, "/").contains(near)); }
         for actor in [1, 3] { send(&mut p, &camp, actor, "/play/travel", "&destination=1", at).unwrap(); }
         for (actor, fights) in [(1, true), (2, false), (3, false)] {
@@ -889,21 +997,21 @@ mod tests {
         let friends = Edge { id:1, from:2, to:1, kind:friends::ACCEPTED, created:alone.created, accepted:alone.created };
         let group = Circle::fixture(&["Hazel", "Briar", "Cedar"], 2, vec![friends]);
         let camp = Camp::new("profile", &group, &members);
-        let mut p = Party::new(&camp.store, &camp.dir, &[], at).unwrap();
-        let open = |p: &mut Party, actor: u32, path: &str| p.member(&camp.store, actor, path, None, at, 0, &mut 0);
+        let mut r = Realms::new(&camp.store, &camp.dir, &[], at).unwrap();
+        let open = |r: &mut Realms, actor: u32, path: &str| r.member(&camp.store, actor, path, None, at, 0, &mut 0);
         let line = "<dt>Off hand</dt><dd>Common Wayfinder Buckler</dd>";
-        let html = open(&mut p, 1, "/friends/2").unwrap();
+        let html = open(&mut r, 1, "/friends/2").unwrap();
         assert!(html.contains(line) && html.contains("<h1>Briar</h1>") && html.contains(r#"href="/c/Hazel/friends""#));
-        send(&mut p, &camp, 2, "/play/unequip", "&slot=102", at).unwrap();
-        assert!(!open(&mut p, 1, "/friends/2").unwrap().contains(line));
+        send(&mut r.home, &camp, 2, "/play/unequip", "&slot=102", at).unwrap();
+        assert!(!open(&mut r, 1, "/friends/2").unwrap().contains(line));
         // Only the exact number of a friend opens one.
         for path in ["/friends/1", "/friends/3", "/friends/4", "/friends/0", "/friends/02", "/friends/", "/friends/2/", "/friends/4294967298"] {
-            assert!(matches!(open(&mut p, 1, path), Err("NOT_FOUND")), "{}", path);
+            assert!(matches!(open(&mut r, 1, path), Err("NOT_FOUND")), "{}", path);
         }
-        assert!(matches!(open(&mut p, 3, "/friends/2"), Err("NOT_FOUND")));
+        assert!(matches!(open(&mut r, 3, "/friends/2"), Err("NOT_FOUND")));
         // A file that something else has replaced is not shown.
-        assert_eq!(camp.store.commit_character(&member_key(2), Some(&p.admitted[1]), &members[1]), Ok(true));
-        assert!(matches!(open(&mut p, 1, "/friends/2"), Err("SAVE_CONFLICT")));
+        assert_eq!(camp.store.commit_character(&member_key(2), Some(&r.home.admitted[1]), &members[1]), Ok(true));
+        assert!(matches!(open(&mut r, 1, "/friends/2"), Err("SAVE_CONFLICT")));
         camp.close();
     }
 
@@ -919,7 +1027,7 @@ mod tests {
         let mut p = Party::new(&camp.store, &camp.dir, &[], at).unwrap();
         // What every page says about a site fight and an expedition of Cedar, Rowan and Aspen.
         let banners = |p: &mut Party| [3, 4, 5].map(|actor| {
-            let html = p.member(&camp.store, actor, "/", None, at, 0, &mut 0).unwrap();
+            let html = p.member(&camp.store, actor, "/", None, at, &mut 0).unwrap();
             ["A site fight is in progress", "You are on an expedition"].map(|text| html.contains(text))
         });
         assert_eq!(banners(&mut p), [[false, true], [true, false], [false, false]]);
@@ -1033,11 +1141,11 @@ mod tests {
             let mut p = Party::new(&camp.store, &camp.dir, &[], at).unwrap();
             assert_eq!(p.bosses.zone(), home);
             // The page of events shows the open fight.
-            let html = p.member(&camp.store, 1, "/events", None, at + MINUTE, 0, &mut 0).unwrap();
+            let html = p.member(&camp.store, 1, "/events", None, at + MINUTE, &mut 0).unwrap();
             for part in ["Active Boss Encounters", r#"href="/c/Hazel/bosses"><h3>"#, " (Lv.", "<span>HP</span><b>100%</b>",
                 "Round 0 — Waiting", "Next round: 14m"] { assert_eq!(html.contains(part), home != 0, "{part}"); }
             assert!(!html.contains("A world boss is in"));
-            let html = p.member(&camp.store, 1, "/", None, at + MINUTE, 0, &mut 0).unwrap();
+            let html = p.member(&camp.store, 1, "/", None, at + MINUTE, &mut 0).unwrap();
             assert_eq!(html.contains(&format!(r#"href="/c/Hazel/bosses">A world boss is in {}.<"#, atlas::name(zone))), home != 0);
             // A boss that has just appeared holds back the next event.
             let later = Party::new(&camp.store, &camp.dir, &[], at + 20 * MINUTE).unwrap().calendar.land.unwrap();
@@ -1061,13 +1169,13 @@ mod casino_tests {
     const CLOSED: Option<&str> = Some("BETTING_CLOSED");
 
     // Two members in town with gold, and the program that they play in.
-    struct Folder { dir: String, store: Store, party: Party }
+    struct Folder { dir: String, store: Store, party: Realms }
 
     impl Folder {
         fn new(test: &str) -> Self {
             let dir = folder(test);
             let store = Store::open_party(&dir).unwrap();
-            let party = Party::new(&store, &dir, &NAMES.map(String::from), NOW).unwrap();
+            let party = Realms::new(&store, &dir, &NAMES.map(String::from), NOW).unwrap();
             let mut f = Self { dir, store, party };
             for actor in [1, 2] {
                 f.play(actor, "/play/travel", "destination=0", NOW).unwrap();
@@ -1077,11 +1185,11 @@ mod casino_tests {
         }
 
         fn restart(&mut self, at: u64) {
-            self.party = Party::new(&self.store, &self.dir, &NAMES.map(String::from), at).unwrap();
+            self.party = Realms::new(&self.store, &self.dir, &NAMES.map(String::from), at).unwrap();
         }
 
         // Only the clock of a later request can read every save of these tests.
-        fn game(&self, actor: u32) -> Game { Game::decode(&self.party.admitted[actor as usize - 1], NOW + 86_400_000).unwrap() }
+        fn game(&self, actor: u32) -> Game { Game::decode(&self.party.home.admitted[actor as usize - 1], NOW + 86_400_000).unwrap() }
 
         fn form(&mut self, actor: u32, path: &str, rev: u32, values: &str, at: u64) -> Outcome<String> {
             let form = format!("player={}&rev={}&{}", NAMES[actor as usize - 1], rev, values);
@@ -1105,7 +1213,7 @@ mod casino_tests {
         fn supply(&mut self, actor: u32, at: u64, edit: impl Fn(&mut Game)) {
             let mut g = self.game(actor);
             edit(&mut g);
-            let old = &self.party.admitted[actor as usize - 1];
+            let old = &self.party.home.admitted[actor as usize - 1];
             assert!(self.store.commit_character(&member_key(actor), Some(old), &g.encode()).unwrap());
             self.restart(at);
         }

@@ -5,14 +5,16 @@
 //! Stores opaque snapshots (`1..=65536` bytes) in `realm.save` and independent
 //! character files. A party member's file may be one KiB longer. Parties may
 //! also have larger snapshots in
-//! `mail.save`, `encounters.save`, `events.save`, `arena.save`, `guilds.save`
-//! and `expeditions.save`, and small ones in `casino.save` and `accounts.save`.
+//! `mail.save`, `encounters.save`, `events.save`, `arena.save`, `guilds.save`,
+//! `expeditions.save` and `seasons.save`, and small ones in `casino.save` and `accounts.save`. Each
+//! season has the files of a party of its own in a folder inside, see
+//! [`Store::season`].
 //! A Linux exclusive `flock` protects the existing private directory for the
 //! lifetime of [`Store`].
 
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{ErrorKind, Read, Write};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::Mutex;
@@ -45,15 +47,17 @@ pub const MAX_ARENA_LEN: usize = 8_388_608;
 // 64 guilds × (500 log lines of 26 bytes + 6,000 for everything else), plus
 // 64 seats and one request of each member to each guild.
 pub const MAX_GUILD_LEN: usize = 1_500_000;
+// 64 seasons × at most 125,000 bytes. The application counts what they hold.
+pub const MAX_SEASONS_LEN: usize = 8_000_000;
 
 /// The optional files that all members of a private group share. A new kind
 /// needs a variant, its name and limit, and a place in `ALL`.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Shared { Mail, Encounters, Casino, Accounts, Events, Arena, Guilds, Expeditions }
+pub enum Shared { Mail, Encounters, Casino, Accounts, Events, Arena, Guilds, Expeditions, Seasons }
 
 impl Shared {
-    pub const ALL: [Shared; 8] = [Shared::Mail, Shared::Encounters, Shared::Casino, Shared::Accounts, Shared::Events,
-        Shared::Arena, Shared::Guilds, Shared::Expeditions];
+    pub const ALL: [Shared; 9] = [Shared::Mail, Shared::Encounters, Shared::Casino, Shared::Accounts, Shared::Events,
+        Shared::Arena, Shared::Guilds, Shared::Expeditions, Shared::Seasons];
 
     fn file(self) -> (&'static str, usize) {
         match self {
@@ -65,6 +69,7 @@ impl Shared {
             Shared::Arena => ("arena.save", MAX_ARENA_LEN),
             Shared::Guilds => ("guilds.save", MAX_GUILD_LEN),
             Shared::Expeditions => ("expeditions.save", MAX_EXPEDITION_LEN),
+            Shared::Seasons => ("seasons.save", MAX_SEASONS_LEN),
         }
     }
 }
@@ -154,6 +159,31 @@ impl Store {
             dir_path: PathBuf::from(directory),
             op_lock: Mutex::new(0),
         })
+    }
+
+    /// Opens the folder of one season as a party of its own, with its own lock.
+    /// If `create` is set and the folder is missing, this makes it, private and
+    /// durable, before any file goes in. Returns its path as well.
+    pub fn season(&self, number: u32, create: bool) -> Result<(Store, String), &'static str> {
+        if self.prefix != MEMBER_PREFIX {
+            return Err("a season requires a party store");
+        }
+        let path = self.dir_path.join(format!("season-{}", number));
+        if create {
+            match fs::DirBuilder::new().mode(0o700).create(&path) {
+                Ok(()) => {}
+                Err(err) if err.kind() == ErrorKind::AlreadyExists => {}
+                Err(_) => return Err("failed to create season directory"),
+            }
+            // An earlier attempt can have stopped before this.
+            self.dir_lock.sync_all().map_err(|_| "failed to sync season directory")?;
+        }
+        let meta = fs::symlink_metadata(&path).map_err(|_| "season directory does not exist")?;
+        if !meta.is_dir() || meta.mode() & 0o077 != 0 {
+            return Err("season path is not a private directory");
+        }
+        let name = path.to_str().ok_or("season path is not text")?.to_string();
+        Ok((Self::open_party(&name)?, name))
     }
 
     /// List structurally valid character files without opening their contents.
@@ -527,11 +557,11 @@ fn create_temp_file(dir_path: &Path, seq: &mut u64) -> Result<(PathBuf, File), &
 mod tests {
     use super::{
         MAX_ACCOUNT_LEN, MAX_CASINO_LEN, MAX_ENCOUNTER_LEN, MAX_EVENTS_LEN, MAX_MAIL_LEN, MAX_MEMBER_LEN, MAX_PAYLOAD_LEN,
-        Shared, Store,
+        MAX_SEASONS_LEN, Shared, Store,
         snapshots_match, temporary, valid_name, validate_file_len, validate_payload,
     };
     use std::fs;
-    use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, symlink};
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt, symlink};
     use std::process;
 
     #[test]
@@ -555,8 +585,9 @@ mod tests {
         assert_eq!(MAX_MAIL_LEN, 34_000_000);
         assert_eq!(MAX_ENCOUNTER_LEN, 16_777_216);
         assert_eq!(MAX_EVENTS_LEN, 70_000);
+        assert_eq!(MAX_SEASONS_LEN, 8_000_000);
         let buf = vec![0xABu8; MAX_MAIL_LEN + 1];
-        for limit in [MAX_PAYLOAD_LEN, MAX_MEMBER_LEN, MAX_MAIL_LEN, MAX_ENCOUNTER_LEN, MAX_CASINO_LEN, MAX_EVENTS_LEN] {
+        for limit in [MAX_PAYLOAD_LEN, MAX_MEMBER_LEN, MAX_MAIL_LEN, MAX_ENCOUNTER_LEN, MAX_CASINO_LEN, MAX_EVENTS_LEN, MAX_SEASONS_LEN] {
             assert!(validate_payload(&[], limit).is_err());
             assert!(validate_payload(&[1], limit).is_ok());
             assert!(validate_payload(&buf[..limit], limit).is_ok());
@@ -566,7 +597,7 @@ mod tests {
 
     #[test]
     fn file_len_bounds() {
-        for limit in [MAX_PAYLOAD_LEN, MAX_MEMBER_LEN, MAX_MAIL_LEN, MAX_ENCOUNTER_LEN, MAX_CASINO_LEN, MAX_EVENTS_LEN] {
+        for limit in [MAX_PAYLOAD_LEN, MAX_MEMBER_LEN, MAX_MAIL_LEN, MAX_ENCOUNTER_LEN, MAX_CASINO_LEN, MAX_EVENTS_LEN, MAX_SEASONS_LEN] {
             assert!(validate_file_len(0, limit).is_err());
             assert_eq!(validate_file_len(1, limit), Ok(1));
             assert_eq!(validate_file_len(limit as u64, limit), Ok(limit));
@@ -777,6 +808,49 @@ mod tests {
         // The events alone still mark the folder as a party's.
         assert!(Store::open(&dir).is_err());
         fs::remove_file(format!("{}/events.save", dir)).unwrap();
+        fs::remove_dir(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_season_has_its_own_private_folder_and_lock() {
+        let dir = encounter_dir("season");
+        let inner = format!("{}/season-3", dir);
+        {
+            let solo = Store::open(&dir).unwrap();
+            assert!(solo.season(3, true).is_err());
+            assert!(fs::metadata(&inner).is_err());
+        }
+        {
+            let party = Store::open_party(&dir).unwrap();
+            assert_eq!(party.commit(None, b"g"), Ok(true));
+            assert!(party.season(3, false).is_err());
+            let (season, path) = party.season(3, true).unwrap();
+            assert_eq!(path, inner);
+            assert_eq!(fs::metadata(&inner).unwrap().mode() & 0o777, 0o700);
+            // Opened twice at once, neither copy could trust what it last saw.
+            assert!(party.season(3, false).is_err());
+            assert_eq!(season.read(), Ok(None));
+            assert_eq!(season.commit_character("P01", None, b"s"), Ok(true));
+            assert_eq!(party.read_character("P01"), Ok(None));
+            assert_eq!(party.characters(), Ok(Vec::new()));
+            drop(season);
+            let again = party.season(3, true).unwrap().0;
+            assert_eq!(again.characters(), Ok(vec!["P01".to_string()]));
+            assert_eq!(party.commit_shared(Shared::Seasons, None, b"n", b"g", &[], &[]), Ok(true));
+            assert_eq!(party.commit_shared(Shared::Seasons, None, b"m", b"g", &[], &[]), Ok(false));
+            assert_eq!(again.read_shared(Shared::Seasons), Ok(None));
+            symlink(&inner, format!("{}/season-4", dir)).unwrap();
+            assert!(party.season(4, true).is_err());
+        }
+        // A folder that others can read is not used.
+        fs::set_permissions(&inner, fs::Permissions::from_mode(0o750)).unwrap();
+        assert!(Store::open_party(&dir).unwrap().season(3, true).is_err());
+        fs::remove_file(format!("{}/realm.save", dir)).unwrap();
+        assert!(Store::open(&dir).is_err());
+        fs::remove_file(format!("{}/seasons.save", dir)).unwrap();
+        fs::remove_file(format!("{}/season-4", dir)).unwrap();
+        fs::remove_file(format!("{}/member-P01.save", inner)).unwrap();
+        fs::remove_dir(&inner).unwrap();
         fs::remove_dir(&dir).unwrap();
     }
 

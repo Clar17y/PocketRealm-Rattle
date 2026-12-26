@@ -258,14 +258,15 @@ pub fn prestige(b: &mut Book, product: u32, now: u64) -> Result<u32, &'static st
 
 /// Metric 17 counts beaten world bosses, 18 Arena wins and 19 the best streak
 /// there. 20 to 23 follow the guild and 24 to 27 count casino play.
+/// 28 is graduation and 29 to 35 count weekly crowns by group of rankings.
 #[total]
 fn local(metric: u32) -> bool
     ensures exact { result ≡ specs.localMetric metric }
     ensures before_bosses { (14 < metric) × (metric < 17) → result ≡ false }
-    ensures after_guide { (28 < metric) × (metric < 36) → result ≡ false }
+    ensures crowns { (28 < metric) × (metric < 36) → result ≡ true }
     ensures in_range { result ≡ true → metric < 55 }
 {
-    metric < 15 || (metric >= 17 && metric < 29) || (metric >= 36 && metric < 55)
+    metric < 15 || (metric >= 17 && metric < 55)
 }
 
 /// A displayed counter can reach a threshold before its first subscription.

@@ -2048,28 +2048,24 @@ fn sightings(out: &mut String, g: &Game, mob: u32) {
     } else {
         g.world.as_ref().and_then(|w| w.entries.get(mob as usize))
     };
-    if let Some(entry) = record {
-        if entry.seen != 0 {
-            let mut total = 0u64;
-            for &kills in entry.kills.iter() { total += kills as u64; }
-            let _ = write!(out, "<details><summary>Previous encounters · {} kill{}</summary>",
-                amount(total), if total == 1 { "" } else { "s" });
-            for (i, &kills) in entry.kills.iter().enumerate() {
-                if entry.seen & (1u32 << i) != 0 {
-                    let _ = write!(out, "<p>{} · {} kill{}</p>", variant(i as u32),
-                        amount(kills as u64), if kills == 1 { "" } else { "s" });
-                }
-            }
-            if entry.injury.hp != 0 {
-                let _ = write!(out, "<p>Last wounded at {} / {} HP. It may heal before you meet again.</p>",
-                    entry.injury.hp, entry.injury.maximum);
-            }
-            out.push_str("</details>");
-            if let Some(m) = roster::mob(mob) { lore::creature(out, g, m.name, total); }
-            return;
-        }
+    // A season that is over can have added to what this character did itself.
+    let more = g.seasons.kills(mob as usize);
+    let seen = record.map_or(0, |entry| entry.seen) | more.map_or(0, |k| k.met());
+    if seen == 0 { out.push_str("<p>Not yet encountered · 0 kills</p>"); return; }
+    let count = |i: usize| record.map_or(0, |entry| entry.kills[i] as u64) + more.map_or(0, |k| k.count[i] as u64);
+    let total: u64 = (0..11).map(count).sum();
+    let _ = write!(out, "<details><summary>Previous encounters · {} kill{}</summary>",
+        amount(total), if total == 1 { "" } else { "s" });
+    for i in (0..11).filter(|i| seen & (1u32 << i) != 0) {
+        let kills = count(i);
+        let _ = write!(out, "<p>{} · {} kill{}</p>", variant(i as u32), amount(kills), if kills == 1 { "" } else { "s" });
     }
-    out.push_str("<p>Not yet encountered · 0 kills</p>");
+    if let Some(entry) = record.filter(|entry| entry.injury.hp != 0) {
+        let _ = write!(out, "<p>Last wounded at {} / {} HP. It may heal before you meet again.</p>",
+            entry.injury.hp, entry.injury.maximum);
+    }
+    out.push_str("</details>");
+    if let Some(m) = roster::mob(mob) { lore::creature(out, g, m.name, total); }
 }
 
 // Same order as direct::stock and tactics::Battle.consumed.
@@ -3252,6 +3248,7 @@ fn notice(out: &mut String, receipt: Receipt, g: &Game, v: &View) {
         // Their own pages show what happened.
         Receipt::Boss(_) => return,
         Receipt::Arena(_) => return,
+        Receipt::Season(_) => return,
         Receipt::Site(_) => return,
         Receipt::Guild(..) => return,
         Receipt::Exchanged(_) => return,
@@ -3679,6 +3676,12 @@ pub fn reason(code: &str, path: &str) -> &'static str {
         "FULL_HP" => "Your health is already full.",
         "STOCK_LIMIT" => "Your pack cannot hold that many items. Sell some in town first.",
         "GOLD_LIMIT" => "This would exceed the gold limit.",
+        "SEASON_ENDED" => r#"This season has ended. Your character is frozen pending merge. <a href="/seasons">See the season</a>."#,
+        "SEASON_STATE_UNAVAILABLE" => "Season state is temporarily unavailable. Please retry in a moment.",
+        "SEASON_CHARACTER_UNPLAYABLE" => r#"This seasonal character is no longer playable. <a href="/seasons">See the season</a>."#,
+        "NO_ACTIVE_SEASON" => r#"No active season. <a href="/seasons">See all seasons</a>."#,
+        "SEASON_CHARACTER_EXISTS" => r#"You already have a character for this season. <a href="/seasons">Switch to it</a>."#,
+        "USERNAME_TAKEN" => r#"Username already taken. <a href="/seasons">Choose another one</a>."#,
         "INVALID_BET" => r#"Choose a place on the board and bet 1 to 1,000 gold. <a href="/casino">Return to the casino</a>."#,
         "BETTING_CLOSED" => r#"Betting is closed for this round. <a href="/casino">Look at the table</a>."#,
         "NOT_ENOUGH_GOLD" => r#"You have less gold than this bet. <a href="/casino">Exchange turns or bet less</a>."#,

@@ -31,6 +31,7 @@ mod guild;
 mod guild_log;
 mod guild_page;
 mod guild_store;
+mod front_page;
 mod party;
 mod post;
 mod post_store;
@@ -41,7 +42,13 @@ mod pvp_page;
 mod pvp_store;
 mod rankings;
 mod rank_page;
+mod crown_page;
 mod reader;
+mod realms;
+mod season_host;
+mod season_log;
+mod season_page;
+mod season_store;
 mod session;
 mod settings;
 mod shared_files;
@@ -110,7 +117,7 @@ const JSON: &str = "application/json";
 
 enum Mode {
     Solo(Game),
-    Shared(party::Party),
+    Shared(realms::Realms),
 }
 
 struct Server {
@@ -218,7 +225,7 @@ impl Server {
         // across zones. Never publish a file the restart reader will refuse.
         if next.world.is_some() || next.practice.is_some() || next.stats != attributes::starter()
             || next.talents != talents::EMPTY || game.talents != talents::EMPTY || !next.templates.items.is_empty()
-            || next.rack.first_craft != 0 || next.forge.changed != 0 || next.quests.is_some() || next.badges.is_some() || next.guide.is_some() || next.sites.is_some() || next.casino.changes() != 0 || next.settings.changes() != 0 || bytes.starts_with(b"PR18 ") {
+            || next.rack.first_craft != 0 || next.forge.changed != 0 || next.quests.is_some() || next.badges.is_some() || next.guide.is_some() || next.sites.is_some() || next.casino.changes() != 0 || next.settings.changes() != 0 || next.seasons.changes() != 0 || bytes.starts_with(b"PR18 ") {
             Game::decode(&bytes, time).map_err(|_| "INVALID_STATE")?;
         }
         let unchanged = matches!(receipt, state::Receipt::Repaired(_, 0, _));
@@ -308,6 +315,12 @@ impl Server {
             "NO_CRAFTING_FACILITY" | "INSUFFICIENT_ITEMS" |
             "INVALID_ITEM_TYPE" | "COMBAT_ONLY" | "FULL_HP" |
             "INVALID_QUANTITY" | "PROGRESS_LIMIT" | "STOCK_LIMIT" => 400,
+            "NO_ACTIVE_SEASON" | "SEASON_NOT_UPCOMING" | "SEASON_NOT_BOOTSTRAPPED" | "SEASON_NOT_ACTIVE" |
+            "SEASON_NOT_ENDED" | "SEASON_CHARACTER_UNPLAYABLE" | "INVALID_SEASON" | "INVALID_REWARD" |
+            "SEASON_LIMIT" | "REWARD_LIMIT" => 400,
+            "ACTIVE_SEASON_EXISTS" | "SEASON_ALREADY_BOOTSTRAPPED" | "SEASON_CHARACTER_EXISTS" | "USERNAME_TAKEN" => 409,
+            "SEASON_ENDED" => 403,
+            "SEASON_STATE_UNAVAILABLE" => 503,
             "NAME_TAKEN" | "STALE_FORM" | "REVISION_LIMIT" | "SAVE_CONFLICT" | "TRAINING_COOLDOWN" => 409,
             "INVALID_FORM" | "INVALID_TURNS" | "UNKNOWN_TRAINING_CHOICE" |
             "NO_COMBAT_SESSION" | "ENCOUNTER_SITE_LOCKED" | "NO_HP" | "IS_RECOVERING" | "NOT_RECOVERING" | "RESOURCE_FULL" |
@@ -406,6 +419,12 @@ impl Server {
 
 fn run() -> Outcome<()> {
     let args: Vec<String> = env::args().collect();
+    if args.len() > 4 && args[2] == "--season" {
+        let fixed = if args[3] == "live" { None } else { Some(state::number(&args[3]).ok_or("INVALID_CLOCK")?) };
+        let save = Store::open_party(&args[1])?;
+        let answer = season_host::run(&save, &args[1], &args[4..], state::now(fixed)?).map_err(season_host::reason)?;
+        return io::stdout().write_all(answer.as_bytes()).map_err(|_| "CANNOT_PRINT_ANSWER");
+    }
     let shared = args.get(5).is_some_and(|v| v == "party");
     if args.len() < 3 || (!shared && args.len() > 6) || args.len() > 70 {
         return Err("usage: pocketrealm SAVE_DIRECTORY ASSETS [PORT] [live|EPOCH_MS] [fallen|wounded|champion|empty|party NAME NAME ...]");
@@ -426,7 +445,7 @@ fn run() -> Outcome<()> {
     let save = if shared { Store::open_party(&args[1])? } else { Store::open(&args[1])? };
     let now = state::now(fixed)?;
     let mode = if shared {
-        Mode::Shared(party::Party::new(&save, &args[1], &args[6..], now)?)
+        Mode::Shared(realms::Realms::new(&save, &args[1], &args[6..], now)?)
     } else { Mode::Solo(Game::open(&save, now, profile)?) };
     // A game that did not open may still need them for a repair.
     save.tidy();
