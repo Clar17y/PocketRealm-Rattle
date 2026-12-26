@@ -314,7 +314,7 @@ Survival talents use the weapon you hold. The talents of the other trees use the
 - Life leech and armour piercing work only in hunts, ambushes and the Arena.
 - Sniper's Mark can miss a world boss.",
         &[actions_of(None), actions_of(Some(0)), actions_of(Some(1)), actions_of(Some(2)), actions_of(Some(3)),
-          rounds(tactics::SICKNESS), format!("{}×", decimal(channeled())), times(tactics::rule(20).power)])
+          rounds(tactics::data::SICKNESS), format!("{}×", decimal(channeled())), times(tactics::rule(20).power)])
 }
 
 /// What an attack gains against a channeling opponent.
@@ -354,7 +354,7 @@ A pinned opponent can only defend in the next round. Afterwards it is immune for
 {}
 = Debuffs
 {}",
-        &[whole(tactics::BUFF_LIMIT as u64), idle(), rounds(tactics::SICKNESS), rounds(tactics::IMMUNITY), effects(false), effects(true)])
+        &[whole(tactics::data::BUFF_LIMIT as u64), idle(), rounds(tactics::data::SICKNESS), rounds(tactics::data::IMMUNITY), effects(false), effects(true)])
 }
 
 /// Effects of your actions that a fight in a group never reads.
