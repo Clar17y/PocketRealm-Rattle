@@ -84,6 +84,14 @@ tree-impl-PartialEq-for-Json-eq = record {
   loop-first-measure = λ now. length now.first;
 }
 
+abbrev pub tree-impl-Json-get {𝓁} : given.tree-impl-Json-get-given {𝓁, _}
+tree-impl-Json-get = record {
+  loop-other = λ now.
+      Values.lookup now.args.name.now (Values.pointed now.found) (Json-Object-pair-list-back now.other-iterator)
+        ≡ Values.get now.args.self.now now.args.name.now;
+  loop-other-measure = λ now. length now.other-iterator;
+}
+
 abbrev pub tree-push_value-size : MutValue (List ℕ) → RefValue Json → ℕ
 tree-push_value-size _ value = nodes value.now
 

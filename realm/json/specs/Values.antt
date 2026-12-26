@@ -17,6 +17,8 @@ from native.Nat use mul_right_comm, mul-le-mul_right, add-mul
 from Prim.Native.Nat use ◌*◌, ◌<◌, ◌+◌, ◌≤◌
 from std.Bool use ◌&&◌, Bool, cond, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from RattleOwnership.References use RefValue
 
 abbrev pub comma : (is_first : Bool) → List ℕ
 comma is_first = cond is_first [] [ 44 ]
@@ -42,6 +44,20 @@ abbrev mutual
 -- Structural comparison keeps member order, including repeated names.
 abbrev pub same_text : List ℕ → List ℕ → Bool
 same_text a b = elim (text_cmp a b) [ Less ↦ false | Equal ↦ true | Greater ↦ false ]
+
+-- Each matching member replaces the previous answer, including when its value is null.
+abbrev pub lookup : List ℕ → Option Json → Json-Object-pair-list → Option Json
+lookup _ found Json-Object-pair-list-nil = found
+lookup name found (Json-Object-pair-list-cons (Json-Object-pair-make key value) rest) =
+    lookup name (cond (same_text key name) (some value) found) rest
+
+abbrev pub get : Json → List ℕ → Option Json
+get (Object members) name = lookup name none members
+get _ _ = none
+
+abbrev pub pointed : Option (RefValue Json) → Option Json
+pointed (some value) = some value.now
+pointed none = none
 
 abbrev mutual
   pub same : Json → Json → Bool

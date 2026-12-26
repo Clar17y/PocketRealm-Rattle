@@ -86,7 +86,10 @@ impl PartialEq for Json {
 
 impl Json {
     /// The member of this name. If there are several, then the last one counts, as in `JSON.parse`.
-    pub fn get(&self, name: &str) -> Option<&Json> {
+    #[total]
+    pub fn get(&self, name: &str) -> Option<&Json>
+        ensures exact { Values.pointed result ≡ Values.get self.now name.now }
+    {
         let Json::Object(members) = self else {
             return None;
         };
