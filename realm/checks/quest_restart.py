@@ -258,6 +258,24 @@ def offers(board):
         yield "bonus", board["rows"][0]["id"]
 
 
+def moved(before, after):
+    """What an action brought to each quest. A new one started from zero."""
+    old = {row["id"]: row["progress"] for row in before["rows"]} if before else {}
+    return [row for row in (after["rows"] if after else []) if row["progress"] > old.get(row["id"], 0)]
+
+
+def announced(reply, board, prefix, rows):
+    """Only the reply names the quests that moved, with their titles on the board."""
+    titles = dict(re.findall(r'<h3 id="quest-(\d+)">([^<]*)</h3>', board))
+    lines = []
+    for row in rows:
+        link = f'<a href="{prefix}/quests">{titles[str(row["id"])]}</a>'
+        lines.append(f"Quest complete · {link}" if row["completed"] else f"Quest progress · {link} {row['progress']:,} / {row['target']:,}")
+    notice = r'<div class="notice">(Quest .*?)</div>'
+    check("moved quests", re.findall(notice, reply), ["<br>".join(lines)] if lines else [])
+    check("no news on a page that is only read", re.findall(notice, board), [])
+
+
 def inspect_board(response, name, rev, board, award=None):
     page = named.scoped(response, name, rev) if name else named.Page(ok(response))
     check("displayed revision", re.findall(r"<span>Save (\d+)</span>", page.html), [str(rev)])
@@ -320,11 +338,10 @@ def replay(binary, assets, save, steps, name=""):
                 reply = request(port, path, fields)
                 if e["op"] in VERBS:
                     inspect_board(reply, name, step.rev+1, e["board"], e["award"])
-                else:
-                    ok(reply)
                 compare_bytes(target.read_bytes(), step.raw)
             with named.untouched(save):
-                inspect_board(request(port, get), name, step.rev+1, e["board"])
+                board = inspect_board(request(port, get), name, step.rev+1, e["board"])
+            announced(ok(reply), board, prefix, moved(e["before"], e["board"]))
             retry = step.post
     last = steps[-1]
     with named.untouched(save), resume(binary, assets, save, last.event["at"]) as port:
@@ -408,6 +425,8 @@ def run(game, binary=None, assets=None):
     check("positive and negative sets", set(saves).isdisjoint(bad.values()), True)
     for raw in [*saves, *bad.values()]:
         check("bounded single record", len(raw) <= LIMIT and raw.endswith(b"\n") and raw.count(b"\n") == 1, True)
+    news = [row for s in steps if s.post for row in moved(s.event["before"], s.event["board"])]
+    check("quests that move and finish", {row["completed"] != 0 for row in news}, {False, True})
     for step in steps:
         if step.post and step.event["op"] in VERBS:
             check("action offered", (step.event["op"], step.event.get("id")) in offers(step.event["before"]), True)
