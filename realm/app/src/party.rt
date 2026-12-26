@@ -443,7 +443,6 @@ impl Party {
         let Ok(owner) = self.group.name(actor) else { return html };
         html.replace(page::SIGHTING, &format!(r#"<a href="/c/{}/bosses/{}">Everyone can fight it</a>"#, owner, f.id))
     }
-
 }
 
 impl Realms {

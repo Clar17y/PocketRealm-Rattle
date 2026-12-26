@@ -207,6 +207,7 @@ impl View<'_> {
             out.push_str(r#"<p>You must be in a town to scout or fight. <a href="/map">Open the map</a></p>"#);
         }
         let mut rows = opponents(self.state, self.all, self.actor, self.now)?;
+        // A season still lists the levels of characters that have come home.
         rows.retain(|&id| self.group.present(id));
         if rows.is_empty() {
             out.push_str("<p>No opponents in your rating bracket. Keep playing to attract challengers!</p>");
