@@ -3,6 +3,7 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 rattle_library(
     name = "onlineoffice",
     deps = [
+        "//progression:progression",
         "//realm/api:api",
         "//realm/casino:casino",
         "//realm/foreign/openrattle/crypto",
@@ -12,10 +13,12 @@ rattle_library(
         "//realm/online/parts:onlineparts",
         "//realm/online/rows:rows",
         "//realm/online/rows/common:rowbase",
+        "//realm/online/shared/progress:onlineprogress",
         "//realm/online/turns:onlineturns",
         "//realm/online/works:onlineworks",
         "//realm/seasons:seasons",
         "//realm/standings:standings",
+        "//roulette:roulette",
         "@rattle//library/std",
     ],
 )

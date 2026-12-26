@@ -316,3 +316,106 @@ pub fn redact_support_text(text: &str) -> String {
     let s = replace_session_hints(&s);
     replace_uuids(&s)
 }
+
+/// Canonical upper bounds (in ms) for API latency duration histograms; `None` is overflow.
+pub const HISTOGRAM_BOUNDS: [Option<u32>; 11] = [
+    Some(25), Some(50), Some(100), Some(200), Some(400),
+    Some(800), Some(1600), Some(3200), Some(6400), Some(12800), None,
+];
+
+/// Estimate a percentile (e.g. 50, 90, 95, 99) from a canonical 11-bucket histogram.
+pub fn estimate_percentile(counts: &[u64; 11], percentile: u32) -> u32 {
+    let mut total = 0u64;
+    for &c in counts {
+        total = total.saturating_add(c);
+    }
+    if total == 0 { return 0; }
+    let numerator = u128::from(percentile).saturating_mul(u128::from(total));
+    let ceil_rank = (numerator.saturating_add(99)) / 100;
+    let rank = (ceil_rank as u64).max(1).min(total);
+    let mut cumulative = 0u64;
+    let mut prev_finite = 0u32;
+    for idx in 0..11 {
+        let Some(&c) = counts.get(idx) else { break };
+        cumulative = cumulative.saturating_add(c);
+        let bound = HISTOGRAM_BOUNDS.get(idx).copied().flatten();
+        if let Some(b) = bound {
+            prev_finite = b;
+        }
+        if cumulative >= rank {
+            return bound.unwrap_or(prev_finite);
+        }
+    }
+    prev_finite
+}
+
+/// Choose the canonical histogram bucket index for a duration in milliseconds.
+pub fn histogram_bucket(duration_ms: u32) -> usize {
+    for (idx, bound) in HISTOGRAM_BOUNDS.iter().enumerate() {
+        match bound {
+            Some(upper) if duration_ms <= *upper => return idx,
+            None => return idx,
+            _ => {}
+        }
+    }
+    10
+}
+
+/// Classify an API method and normalized route into a bounded latency action label.
+pub fn classify_latency_action(method: &str, route: &str) -> Option<&'static str> {
+    if method == "OPTIONS" { return None; }
+    if matches!(route, "/health" | "/health/live" | "/health/ready") { return None; }
+    if route.starts_with("/api/v1/admin/analytics/latency") { return None; }
+    match (method, route) {
+        ("POST", "/api/v1/exploration/start") => Some("exploration.start"),
+        ("GET", "/api/v1/exploration/estimate") => Some("exploration.estimate"),
+        ("POST", "/api/v1/zones/travel") => Some("zones.travel"),
+        ("POST", "/api/v1/equipment/equip" | "/api/v1/equipment/init" | "/api/v1/equipment/unequip") => Some("equipment.change"),
+        ("POST", "/api/v1/combat/start") => Some("combat.start"),
+        ("GET", "/api/v1/combat/sites") => Some("combat.site"),
+        ("POST", "/api/v1/combat/sites/abandon" | "/api/v1/combat/sites/:id/abandon"
+            | "/api/v1/combat/sites/:id/auto-resolve" | "/api/v1/combat/sites/:id/round"
+            | "/api/v1/combat/sites/:id/start-room") => Some("combat.site"),
+        ("GET", "/api/v1/pvp/history" | "/api/v1/pvp/history/:id" | "/api/v1/pvp/ladder"
+            | "/api/v1/pvp/notifications" | "/api/v1/pvp/notifications/count"
+            | "/api/v1/pvp/notifications/scouts" | "/api/v1/pvp/notifications/scouts/count"
+            | "/api/v1/pvp/rating") => Some("pvp.action"),
+        ("POST", "/api/v1/pvp/challenge" | "/api/v1/pvp/notifications/read"
+            | "/api/v1/pvp/notifications/scouts/read" | "/api/v1/pvp/scout") => Some("pvp.action"),
+        ("GET", "/api/v1/gathering/nodes") | ("POST", "/api/v1/gathering/mine") => Some("gathering.action"),
+        ("GET", "/api/v1/crafting/recipes") => Some("crafting.action"),
+        ("POST", "/api/v1/crafting/craft" | "/api/v1/crafting/forge/reroll" | "/api/v1/crafting/forge/upgrade"
+            | "/api/v1/crafting/salvage" | "/api/v1/crafting/salvage/batch") => Some("crafting.action"),
+        ("GET", "/api/v1/inventory" | "/api/v1/inventory/loot/:id" | "/api/v1/inventory/stash") => Some("inventory.action"),
+        ("DELETE", "/api/v1/inventory/:id") => Some("inventory.action"),
+        ("POST", "/api/v1/inventory/loot/claim" | "/api/v1/inventory/repair" | "/api/v1/inventory/repair-equipped"
+            | "/api/v1/inventory/sell" | "/api/v1/inventory/sell/bulk" | "/api/v1/inventory/stash/deposit"
+            | "/api/v1/inventory/stash/deposit/batch" | "/api/v1/inventory/stash/withdraw"
+            | "/api/v1/inventory/stash/withdraw/batch" | "/api/v1/inventory/use") => Some("inventory.action"),
+        _ => None,
+    }
+}
+
+/// Duration in ms for a balance analytics period.
+pub fn balance_period_ms(period: &str) -> Option<i64> {
+    match period {
+        "1h" => Some(3_600_000),
+        "24h" => Some(86_400_000),
+        "7d" => Some(604_800_000),
+        "30d" => Some(2_592_000_000),
+        _ => None,
+    }
+}
+
+/// Duration in ms and series bucket size in seconds for a latency analytics period.
+pub fn latency_period(period: &str) -> Option<(i64, i64)> {
+    match period {
+        "1h" => Some((3_600_000, 60)),
+        "6h" => Some((21_600_000, 300)),
+        "24h" => Some((86_400_000, 900)),
+        "7d" => Some((604_800_000, 3_600)),
+        "30d" => Some((2_592_000_000, 21_600)),
+        _ => None,
+    }
+}
+

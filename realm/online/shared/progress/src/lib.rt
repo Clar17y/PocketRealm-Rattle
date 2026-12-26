@@ -3,8 +3,10 @@
 //! Quest and contract progress, achievement notifications and action logs.
 //! Source locations below are relative to apps/api/src/services.
 
+use onlineparts::encode;
 use onlineworks::{Fault, Tx, Work, Live};
 use json::Json;
+use rowbase::Record;
 
 #[derive(Default)]
 pub struct Metadata {
@@ -33,13 +35,30 @@ pub fn emit(_tx: &mut Tx<'_>, _player: &str, _achievements: &[Achievement], _liv
 }
 
 /// activityLogService.ts:22
-pub fn log(_tx: &mut Tx<'_>, _player: &str, _kind: &str, _turns: u32, _result: &Json) -> Work<rows::activity_logs::ActivityLog> {
-    unfinished("log")
+pub fn log(tx: &mut Tx<'_>, player: &str, kind: &str, turns: u32, result: &Json) -> Work<rows::activity_logs::ActivityLog> {
+    let row = rows::activity_logs::ActivityLog {
+        player_id: player.to_string(),
+        activity_type: kind.to_string(),
+        turns_spent: i32::try_from(turns).map_err(|_| Fault::BadRow)?,
+        result: encode(result),
+        ..Default::default()
+    };
+    row.create(tx, &[])
 }
 
 /// admin/adminAuditService.ts:4
-pub fn admin_audit(_tx: &mut Tx<'_>, _admin: &str, _action: &str, _details: &Json) -> Work<()> {
-    unfinished("admin_audit")
+pub fn admin_audit(tx: &mut Tx<'_>, admin: &str, action: &str, details: &Json) -> Work<()> {
+    let mut merged = Vec::new();
+    merged.push(("action".to_string(), Json::from(action)));
+    if let Json::Object(fields) = details {
+        for (key, value) in fields {
+            if key != "action" {
+                merged.push((key.clone(), value.clone()));
+            }
+        }
+    }
+    log(tx, admin, "admin_action", 0, &Json::Object(merged))?;
+    Ok(())
 }
 
 #[cfg(test)]

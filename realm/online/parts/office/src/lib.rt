@@ -2,8 +2,11 @@
 
 //! The casino, seasons, support tickets, premium grants and analytics.
 
+mod admin;
 mod pure;
 mod support;
+
+pub use admin::{flush_latency, record_latency};
 
 use api::routes::{Method, Route};
 use api::{Input, Refusal};
@@ -17,6 +20,10 @@ enum Action {
     CreateTicket(support::CreateTicket),
     PatchTicket(support::PatchTicket),
     ListTickets(support::ListTickets),
+    GrantPremium(admin::GrantPremium),
+    AnalyticsBalance(String),
+    AnalyticsLatency(admin::LatencyQuery),
+    AnalyticsLatencyActions(String),
 }
 
 struct Office {
@@ -30,6 +37,7 @@ struct Office {
 pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, seed: u32)
     -> Result<Option<Box<dyn Act + Send>>, Refusal>
 {
+    let mut players = Vec::new();
     let action = match (route.method, route.path, input) {
         (Method::Post, "/api/v1/support/tickets", Input::Ticket {
             privacy, category, area, title, description, expected_behavior, actual_behavior,
@@ -81,11 +89,36 @@ pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, se
                 ndjson: true,
             })
         }
+        (Method::Post, "/api/v1/admin/premium/grant", Input::Premium { player_id, days, reason }) => {
+            if let Some(sender) = claims {
+                players.push(sender.player.clone());
+                if player_id != &sender.player {
+                    players.push(player_id.clone());
+                }
+            }
+            Action::GrantPremium(admin::GrantPremium {
+                player_id: player_id.clone(),
+                days: *days as i32,
+                reason: reason.clone(),
+            })
+        }
+        (Method::Get, "/api/v1/admin/analytics/balance", Input::Period { period }) => {
+            Action::AnalyticsBalance(period.clone())
+        }
+        (Method::Get, "/api/v1/admin/analytics/latency", Input::Latency { period, action }) => {
+            Action::AnalyticsLatency(admin::LatencyQuery {
+                period: period.clone(),
+                action: action.clone(),
+            })
+        }
+        (Method::Get, "/api/v1/admin/analytics/latency/actions", Input::Period { period }) => {
+            Action::AnalyticsLatencyActions(period.clone())
+        }
         _ => return Ok(None),
     };
     Ok(Some(Box::new(Office {
         claims: claims.cloned(),
-        players: Vec::new(),
+        players,
         request: id.to_string(),
         seed,
         action,
@@ -113,8 +146,9 @@ impl Act for Office {
 
     fn mode(&self) -> Mode {
         match self.action {
-            Action::ListTickets(_) => Mode::One,
-            Action::CreateTicket(_) | Action::PatchTicket(_) => Mode::Write,
+            Action::ListTickets(_) | Action::AnalyticsLatencyActions(_) => Mode::One,
+            Action::AnalyticsBalance(_) | Action::AnalyticsLatency(_) => Mode::Snapshot,
+            Action::CreateTicket(_) | Action::PatchTicket(_) | Action::GrantPremium(_) => Mode::Write,
         }
     }
 
@@ -125,6 +159,10 @@ impl Act for Office {
             Action::CreateTicket(input) => self.create_ticket(tx, input),
             Action::PatchTicket(input) => self.patch_ticket(tx, input),
             Action::ListTickets(input) => self.list_tickets(tx, input),
+            Action::GrantPremium(input) => self.grant_premium(tx, input),
+            Action::AnalyticsBalance(period) => self.analytics_balance(tx, period),
+            Action::AnalyticsLatency(input) => self.analytics_latency(tx, input),
+            Action::AnalyticsLatencyActions(period) => self.analytics_latency_actions(tx, period),
         }
     }
 }
@@ -161,5 +199,14 @@ mod tests {
     #[test]
     fn formats_public_id() {
         assert_eq!(pure::public_id([0xda, 0xf5, 0x4c, 0x7d]), "SUP-DAF54C7D");
+    }
+
+    #[test]
+    fn estimates_percentiles_from_histogram() {
+        let counts = [3, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        assert_eq!(pure::estimate_percentile(&counts, 50), 25);
+        assert_eq!(pure::estimate_percentile(&counts, 90), 50);
+        assert_eq!(pure::estimate_percentile(&counts, 95), 50);
+        assert_eq!(pure::estimate_percentile(&counts, 99), 50);
     }
 }
