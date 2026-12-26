@@ -198,6 +198,46 @@ def batch(binary, assets):
             s["extra"][4] = 4
             commit(port, save, s, "withdraw", dict(item=18, quantity=4))
             storage(port, save, 24)
+    named(binary, assets)
+
+
+def chosen(page, action, item):
+    """What a browser sends for one checked box: every field of that form in the order of the page."""
+    fields, = [fields for path, fields in page.forms if path.endswith(action)]
+    form = [(a["name"], a["value"]) for a in fields if a.get("type") != "checkbox" or a["value"] == str(item)]
+    check(action + " box", ("item", str(item)) in form, True)
+    return form
+
+
+def named(binary, assets):
+    """The boxes of a named character count only after the fields that say whose they are. Move five Copper Ore to the
+    stash and back with the forms of the storage page, alone and in a private group."""
+    # These drivers build on this one.
+    import friend_restart as party
+    name, parse, parts = party.A, party.named.Page, party.player
+    outer, base = parts(party.campaign(name))
+    base = patch(base, {0: 2, 17: 0, 18: 1, 42: 5})
+
+    def move(file, get, post):
+        for revision, action, left in ((3, "/play/deposit-batch", 0), (4, "/play/withdraw-batch", 5)):
+            post(action, chosen(parse(get("/storage")), action, 1))
+            front, back = parts(file.read_bytes())
+            check(action, back, patch(base, {0: revision, 42: left}))
+            check(action + " stash", b" PR8 1 1 1 5 " in b" " + front, left == 0)
+        check("nothing else changed", front, outer)
+
+    with fixture(party.named.ROOT) as save:
+        file, home = party.named.sibling(save, name), f"/c/{name}"
+        file.write_bytes(outer + base)
+        with resume(binary, assets, save, NOW) as port:
+            move(file, lambda path: ok(request(port, home + path)), lambda path, form: ok(request(port, home + path, form)))
+    with fixture(party.world()) as save:
+        for other in party.NAMES:
+            party.member(save, other).write_bytes(outer + base if other == name else party.campaign(other))
+        with party.server((binary, assets), save) as live:
+            client = live.login(name, 2)
+            move(party.member(save, name), lambda path: party.expect(client.request(path), 200).decode(),
+                 lambda path, form: party.expect(client.request(path, form), 200))
 
 
 def champion(binary, assets):

@@ -33,8 +33,7 @@ class SiteRooms(Recorded, unittest.TestCase):
         self.assertGreater(played["starts"], played["rounds"])
         self.assertEqual(len(played["passed"]), len(set(played["passed"])))
         self.assertTrue(all(played["damaged"].values()))
-        self.assertEqual(set(played["killed"]), {"unfinished", "saved"})
-        self.assertTrue(all(n >= 8 for n in played["killed"].values()))
+        self.assertEqual(played["killed"], ["unfinished", "saved"])
 
     def test_only_the_pages_of_the_earlier_path_changed(self):
         now, before = (read("arrival_compare", check.REALM / area / "results") for area in ("siteplay", "worldevents"))

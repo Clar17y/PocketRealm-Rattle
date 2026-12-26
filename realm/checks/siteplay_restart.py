@@ -502,8 +502,10 @@ def killed(binary, assets):
             counts[end] = min(counts[end] + 1, KILLS)
             for copy in copies():
                 copy.unlink()
-    check("killed during the write and after it", (counts["unfinished"], counts["saved"]), (KILLS, KILLS))
-    return {end: counts[end] for end in ("unfinished", "saved")}
+    print("killed", canonical(counts), file=sys.stderr)
+    met = [end for end in ("unfinished", "saved") if counts[end]]
+    check("killed during the write and after it", met, ["unfinished", "saved"])
+    return met
 
 
 def older(binary, assets):

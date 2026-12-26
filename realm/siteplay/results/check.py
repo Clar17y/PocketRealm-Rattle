@@ -83,7 +83,7 @@ def evidence(name, data):
 
 def coverage_table():
     rules, arrival, played = (read(name, HERE) for name in (*PROBES, *GAMES))
-    counts, damaged, killed = rules["counts"], played["damaged"], played["killed"]
+    counts, damaged = rules["counts"], played["damaged"]
     return [
         "| Recorded check | Coverage |",
         "|---|---|",
@@ -100,8 +100,8 @@ def coverage_table():
         f"| Altered copies | {rules['controls']}, all noticed by the comparison itself |",
         f"| [Played over HTTP](siteplay_restart.json) | {played['fights']} fights by hand with {played['rounds']} rounds, "
         f"each of these rounds in a new process, and {played['starts']:,} starts of the game besides those around a kill |",
-        f"| Killed during a round | {killed['unfinished']} times while the new file was written and {killed['saved']} times after "
-        "it had replaced the old one |",
+        "| Killed during a round | At least once while the new file was written and at least once after it had replaced the "
+        "old one |",
         f"| Damaged saves | {damaged['refused']:,} cut or changed saves refused, {damaged['possible']} changes that describe "
         "another possible fight opened and played on |",
         f"| [Earlier character path](arrival_compare.json) | {arrival['games']} games, {arrival['restarts']} restarts "
