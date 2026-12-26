@@ -6,6 +6,7 @@ Pass elapsed and Unix milliseconds on every step. Elapsed time must advance
 even in a replay with frozen game time. Call Tick while quiet. Consume effects
 in order before the next input. Report lost streams and requests with Gone.
 
+- Stop ends all sessions and opens no other one. The clients come back by themselves.
 - handshake expects the raw query after the question mark. The HTTP layer
   owns origin policy, preflight, upgrade validation, content types and framing.
   It must wait long enough for a heartbeat on a held GET. Begin can reserve a

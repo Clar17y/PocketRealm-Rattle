@@ -36,8 +36,10 @@ pub struct Limits {
     pub clients: usize,
     /// Bytes of one body.
     pub body: usize,
-    /// For a whole request, and for taking a whole answer.
+    /// For a whole request, and between two parts of an answer that the client takes.
     pub patience: Duration,
+    /// For taking a whole answer.
+    pub whole: Duration,
     /// Between two requests.
     pub rest: Duration,
     /// Connections of one address, as the request limits see it.
@@ -49,7 +51,8 @@ pub struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Self {
-            clients: 4_096, body: 100 * 1024, patience: Duration::from_secs(10), rest: Duration::from_secs(75),
+            clients: 4_096, body: 100 * 1024, patience: Duration::from_secs(10), whole: Duration::from_secs(120),
+            rest: Duration::from_secs(75),
             address: 256, extra: 128 * 1024 * 1024,
         }
     }
@@ -60,9 +63,14 @@ impl Limits {
     pub fn streams(&self) -> usize { self.clients.saturating_sub(self.clients / 8) }
 }
 
-/// The request that an answer belongs to.
+/// The request that an answer belongs to, and the address that it counts for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Ticket { place: usize, turn: u64 }
+pub struct Ticket { place: usize, turn: u64, ip: u128 }
+
+impl Ticket {
+    /// No other request ever has the same.
+    pub fn number(&self) -> u64 { self.turn }
+}
 
 struct Client {
     stream: TcpStream,
@@ -90,6 +98,8 @@ struct Client {
     // What the system looks for.
     watched: u32,
     since: Instant,
+    // When its answer began.
+    begun: Instant,
 }
 
 struct Ring { answers: Mutex<Vec<(Ticket, Answer)>>, bell: OwnedFd }
@@ -191,11 +201,18 @@ impl Door {
 
     pub fn clients(&self) -> usize { self.count }
 
+    /// Somebody is sending a request or waits for the answer.
+    pub fn under_way(&self) -> bool {
+        self.clients.iter().flatten().any(|client| !client.upgraded && !client.draining
+            && (client.asked || client.incoming.is_some() || !client.bytes.is_empty()))
+    }
+
     /// Lets nobody else in. Those who are here get their answers, and then the connection ends.
+    /// Streams stay until somebody closes them.
     pub fn shut(&mut self) {
         self.listener = None;
-        for client in self.clients.iter_mut().flatten() { client.last = true; }
-        self.drop_where(|client, _, _| !client.asked && client.out.is_empty() && client.bytes.is_empty());
+        for client in self.clients.iter_mut().flatten() { client.last |= !client.upgraded; }
+        self.drop_where(|client, _, _| !client.upgraded && !client.asked && client.out.is_empty() && client.bytes.is_empty());
     }
 
     /// Waits at most this long for something to do, and does it. The new complete requests come back.
@@ -225,7 +242,10 @@ impl Door {
                 if client.draining { return waits >= Duration::from_secs(1); }
                 if client.out.is_empty() && client.bytes.is_empty() && client.incoming.is_none() {
                     waits >= limits.rest
-                } else { waits >= limits.patience }
+                } else {
+                    let answers = !client.out.is_empty() && !client.upgraded;
+                    waits >= limits.patience || (answers && now.saturating_duration_since(client.begun) >= limits.whole)
+                }
             });
         }
         requests
@@ -245,7 +265,7 @@ impl Door {
             self.policy.seat(client.address, None);
             if client.upgraded {
                 self.streams = self.streams.saturating_sub(1);
-                self.events.push(Event::Closed(Ticket { place, turn: client.turn }));
+                self.events.push(Event::Closed(client.ticket(place)));
             }
             self.free.push(place);
             self.count = self.count.saturating_sub(1);
@@ -307,7 +327,7 @@ impl Door {
             let client = Client {
                 stream, turn: self.turn, bytes: Vec::new(), from: 0, incoming: None, asked: false, last: false,
                 peer: peer.ip(), address: None, headers: None, upgraded: false, draining: false, kept: 0, charged: 0, batch: 0,
-                out: Vec::new(), sent: 0, watched: READABLE, since: Instant::now(),
+                out: Vec::new(), sent: 0, watched: READABLE, since: Instant::now(), begun: Instant::now(),
             };
             if let Some(slot) = self.clients.get_mut(place) { *slot = Some(client); }
             else { self.clients.push(Some(client)); }
@@ -318,16 +338,17 @@ impl Door {
     pub fn set_clock(&mut self, clock: Arc<Clock>) { self.policy.clock = clock; }
 
     /// Call only at a route's Limit guard. A refusal goes back through reply like any other answer.
+    /// It counts for the address of the request, also when the client has left meanwhile.
     pub fn limit(&mut self, ticket: Ticket, name: &'static str, most: u32, seconds: u32, message: &'static str) -> Option<Answer> {
-        let client = self.clients.get_mut(ticket.place)?.as_mut()?;
-        if client.turn != ticket.turn || !client.asked { return None; }
-        self.policy.limit(client.headers.as_mut()?, name, most, seconds, message)
+        let client = self.clients.get_mut(ticket.place).and_then(Option::as_mut)
+            .filter(|client| client.turn == ticket.turn && client.asked);
+        self.policy.limit(client.and_then(|client| client.headers.as_mut()), ticket.ip, name, most, seconds, message)
     }
 
     fn serve(&mut self, place: usize, what: u8, requests: &mut Vec<(Ticket, Request)>) {
         let Some(Some(client)) = self.clients.get_mut(place) else { return };
         if client.upgraded {
-            let ticket = Ticket { place, turn: client.turn };
+            let ticket = client.ticket(place);
             if !client.stream_event(what, ticket, &mut self.events) || !client.stream_watch(&self.watch, place, &mut self.held) {
                 self.leave(place);
             }
@@ -378,7 +399,7 @@ impl Door {
                     client.turn = turn;
                     client.asked = true;
                     client.charge(&mut self.held);
-                    requests.push((Ticket { place, turn }, request));
+                    requests.push((client.ticket(place), request));
                     return;
                 }
                 Err(status) => {
@@ -455,6 +476,8 @@ impl Door {
 }
 
 impl Client {
+    fn ticket(&self, place: usize) -> Ticket { Ticket { place, turn: self.turn, ip: self.address.unwrap_or(0) } }
+
     fn watch(&mut self, set: &Watch, place: usize, looks_for: u32) -> bool {
         if self.watched == looks_for { return true; }
         self.watched = looks_for;
@@ -511,7 +534,11 @@ impl Client {
             let part = rest.get(..WRITE_BATCH).unwrap_or(rest);
             match self.stream.write(part) {
                 Ok(0) => return false,
-                Ok(n) => self.sent = self.sent.saturating_add(n),
+                Ok(n) => {
+                    self.sent = self.sent.saturating_add(n);
+                    // It moves. The time of a request goes on behind a 100 Continue.
+                    if self.incoming.is_none() { self.since = Instant::now(); }
+                }
                 Err(e) => return matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted),
             }
             if self.sent < self.out.len() { return true; }
@@ -532,6 +559,7 @@ impl Client {
         };
         self.sent = 0;
         self.since = Instant::now();
+        self.begun = self.since;
     }
 
     fn reject(&mut self, status: u16, policy: &mut Policy, limits: &Limits) {
@@ -539,6 +567,7 @@ impl Client {
         self.draining = true;
         self.bytes = Vec::new();
         self.since = Instant::now();
+        self.begun = self.since;
         self.incoming = None;
         if status == 413 || status == 500 {
             if let Some(headers) = &self.headers {
@@ -576,6 +605,7 @@ impl Client {
             self.incoming = Some(Incoming { request: head.request, body });
             if head.expect {
                 self.out = b"HTTP/1.1 100 Continue\r\n\r\n".to_vec();
+                self.begun = Instant::now();
                 return Ok(Next::Write);
             }
         }
