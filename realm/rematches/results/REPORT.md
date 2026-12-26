@@ -4,23 +4,32 @@ Draft. Release build times, peak memory, total tests and fault counts remain ope
 
 [Player guide](../README.md) · [Contract](../../siteplay/CONTRACT.md#training-against-known-creatures-added-25-december-2026) · [Rules](../../siteplay/src/lib.rt) · [Page and report](../../app/src/training_page.rt) · [Saved record](../../app/src/training.rt) · [What a fighter brings](../../app/src/fighter.rt)
 
-Training runs the hunt rules without awarding loot or changing the character's pools. The save holds what the character brought, the creature and the first random word, and the game plays the fight again for each look at the report. So a report cannot claim more than the fight gives, and selling the equipment later leaves it as it was. Site rooms save the character in the same words.
+Training uses the hunt rules. It costs no turns, gives no loot and leaves the character's health, stamina and mana unchanged. The save records the fighter, the opponent and the seed before the first draw. The game uses them to replay the fight each time the player opens the report. Even if the player sells the equipment, the report stays the same. Site rooms use the same format for the fighter.
 
 ## Comparison with the original
 
 The [comparison](../../checks/training_replay.mjs) runs the pinned [route](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/routes/training.ts) and [service](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/trainingService.ts) with the same starting stats, plan and random words as the native probe. The service must write only the cooldown. Refused requests must use no draws and write nothing.
 
-The [existing record](training_replay.json) predates the joined build. It covers 1,177 creature and variant pairs, 1,328 fights, 26,772 rounds and 38 altered answers. The joined comparison, expedition checks and HTTP campaign results remain open.
+| Recorded check | Coverage |
+|---|---|
+| [Fights](training_replay.json) | 1,328 with 26,772 rounds, each with actions, damage, healing, effects, exact pools and draws |
+| Opponents and actions | All 1,177 creature and variant pairs and all 50 actions |
+| Admission and waiting | 39 cases of place, waiting time, bestiary and health, and 13 malformed requests that the rules refuse |
+| Original activity locks | 32 site refusals and 16 expedition refusals |
+| Altered copies | 38, all noticed by the comparison itself |
+| [Solo over HTTP](training_restart.json) | 21 fights with 434 rounds against 8 creatures in 15 variants, interleaved with 29 real hunts |
+| Interrupted saves | 24 stops during a solo write, with both the previous and new saves seen |
+| Damaged saves | 252 cut or changed records refused, 12 accepted records, including the unchanged control and other possible fights |
 
-The formal clauses specify the order of the town, cooldown, creature, variant and health checks and the waiting time. The season, site and expedition locks belong to the application. The fight is the [direct hunt](../../tactics/README.md) against a healthy creature with an empty bag. The comparison checks each round against the original engine.
+The [formal clauses](../../siteplay/specs/Lib.antt) specify the order of the town, cooldown, creature, variant and health checks and the waiting time. The application checks the season, then the site and expedition locks. The comparison exercises both locks together in the original, where the site takes precedence. For each fight it checks the rounds of a [direct hunt](../../tactics/README.md) against the original engine. The opponent starts at full health and the player brings no potions.
 
 ## HTTP campaign
 
-The [campaign](../../checks/training_restart.py) starts with a new character, who hunts the creatures of Forest Edge in turn until it has been knocked out and knows more than twelve opponents, each variant counted. After every knockout it also trains with the little health it has left. Then it trains against everything it knows.
+The [campaign](../../checks/training_restart.py) starts with a new character who hunts the creatures of Forest Edge in turn. After each knockout the player recovers and trains at low health. Back in town, the player trains against every opponent on the list, including each available variant.
 
-For these solo characters the campaign checks that only the report, revision and next random word change. Every third answer is lost on the way, and each old form is sent a second time. A save from before this version opens unchanged and trains after its next walk to town. Stopping the process during the request must leave either the previous save or the completed one.
+For this character the campaign checks that only the report, revision and random stream change. The client drops every third answer and repeats each submitted form. A character saved by an older version opens unchanged and can train after returning to town. The first fight also adds a weapon skill record if the old save lacks one. Stopping the process during a request must leave either the previous save or the completed one.
 
-In a group a permanent character and a seasonal character hunt and return to town. The game stops after the first character trains. On restart only that character has a new report and a cooldown. Both train at once when the minute ends. Repeating either form must fail. Once the season ends, its character can no longer train. A separate application test checks that the permanent character can train against creatures brought home from a season.
+In a group a permanent character and a seasonal character hunt and return to town. The game stops after the first character trains. On restart only that character has a new report and a cooldown. Both train at once when the minute ends. For a character with achievements enabled, the campaign also checks that the achievement record takes the time of the action while the counters stay unchanged. Repeating either form must fail. Once the season ends, its character can no longer train. A separate application test checks that the permanent character can train against creatures brought home from a season.
 
 ## Surprises in the original, kept
 
@@ -30,11 +39,11 @@ In a group a permanent character and a seasonal character hunt and return to tow
 
 ## Different here, on purpose
 
-- The original starts from the character's present health, but its [screen](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/components/screens/TrainingGrounds.tsx) plays the fight back from full health and calls the number of log lines the number of rounds. The report here shows the health and the rounds of the fight.
-- A character without any health can train there. Of 400 such fights its engine ended 312 in defeat, 69 in victory and 2 in a draw after one round. In the other 17 the first action healed. The game here asks for a rest first.
+- The original starts from the character's present health, stamina and mana. Its [screen](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/components/screens/TrainingGrounds.tsx) starts playback with all three full and counts log lines as rounds. The native report shows the actual starting values and round count.
+- A character without any health can train there. Of 400 such fights, 312 ended in defeat, 69 in victory and 2 in a draw after one round. In the other 17, the character healed in the first round. The game here asks for a rest first.
 - The fight uses up random words, so a hunt afterwards does not repeat its luck.
 - A variant that won an ambush counts as seen locally. Training offers it once the character has beaten the species. The borrowed practice fighter shares the same cooldown.
 
 ## Limits
 
-The comparison calls the original service with stand-ins for the database, Redis, authentication, the season guard, the plan and the numbers of the character. It does not run the web page. The native page groups choices by zone and shows a round history in place of timed playback. The cooldown page links to the report and reloads when the wait ends. The local form uses numeric identifiers and a revision. The cooldown refusal uses the game's conflict response. Timings of the two pages have not been recorded. A report plays at most 100 rounds again, as the report of a hunt does.
+The comparison calls the original service with stand-ins for the database, Redis, authentication, form validation, the season guard, the plan and the character's stats. It does not run the original web page. The native page groups choices by zone. A single request returns the result and a round history, so there is no timed playback to skip. The cooldown page links to the report and reloads when the wait ends. The local form uses numeric identifiers and a revision. A repeated fight during the cooldown returns HTTP 409 here and 429 in the original. Page timings remain open.

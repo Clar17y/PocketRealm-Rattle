@@ -38,12 +38,16 @@ def split(raw):
     return words[:start], words[start:end], words[end:]
 
 
-def only_the_report(before, after):
-    """Nothing but the report, the revision and the random stream may change."""
+def only_the_report(before, after, epoch):
+    """Check the fight time and the exact bookkeeping that accompanies the report."""
     outer, record, rest = split(after)
     older, _, old = split(before)
     old, new = older + old, outer + rest
     check("same length", len(new), len(old))
+    check("time of training", int(record[NAMES.index("at")]), epoch)
+    # honors::settle stamps every accepted change when achievements are enabled.
+    if "PR24" in old:
+        old[old.index("PR24") + 2] = str(epoch)
     changed = [(a, b) for a, b in zip(old, new) if a != b]
     check("two other words", len(changed), 2)
     check("one change", int(changed[0][1]), int(changed[0][0]) + 1)
@@ -107,7 +111,7 @@ def fight(player, epoch, mob, prefix):
             ok(player.post(TRAIN, form))
         else:
             lost(player, TRAIN, form)
-        only_the_report(before, player.file.read_bytes())
+        only_the_report(before, player.file.read_bytes(), epoch)
         player.refuse(TRAIN, form, 409, "STALE_FORM")
         form["rev"] = int(form["rev"]) + 1
         player.refuse(TRAIN, form, 409, "TRAINING_COOLDOWN")
@@ -311,14 +315,14 @@ def members(app):
         def send(seat, values):
             season.expect(seat.client.request(TRAIN, values), 200)
 
-        def verify(before, players, expected):
+        def verify(before, players, expected, epoch):
             check("only the trained characters changed", season.changed(before, save), set(paths[:expected]))
             current = season.files(save)
             for i, seat in enumerate(players):
                 seconds = seat.client.api("training/cooldown")["cooldownSeconds"]
                 check("individual wait", seconds, 60 if i < expected else 0)
                 if i < expected:
-                    only_the_report(before[paths[i]], current[paths[i]])
+                    only_the_report(before[paths[i]], current[paths[i]], epoch)
                     check("own report", "Training Complete" in seat.get("/log"), True)
 
         with server() as live:
@@ -335,9 +339,9 @@ def members(app):
             live.proc.wait()
         with server() as live:
             players = ready(live)
-            verify(before, players, 1)
+            verify(before, players, 1, NOW)
             send(players[1], form(players[1]))
-            verify(before, players, 2)
+            verify(before, players, 2, NOW)
 
         with season.clock(NOW + MINUTE), server() as live:
             players = ready(live)
@@ -351,7 +355,7 @@ def members(app):
 
             with ThreadPoolExecutor(max_workers=2) as workers:
                 list(workers.map(train, zip(players, forms)))
-            verify(before, players, 2)
+            verify(before, players, 2, NOW + MINUTE)
             with season.guard(save):
                 for seat, values in zip(players, forms):
                     season.expect(seat.client.request(TRAIN, values), 409, "STALE_FORM")
