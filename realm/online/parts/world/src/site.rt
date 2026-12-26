@@ -1,0 +1,181 @@
+#![dialect(Rust)]
+
+//! Use the rooms and role kernels on each family as stored in this zone.
+use super::*;
+use core::num::MaybeNan as F;
+use onlineground::{Mob, Status};
+use onlineworks::Draw;
+
+pub(super) struct Member {
+    pub id: String,
+    pub tier: u32,
+    pub role: String,
+}
+
+pub(super) struct Family {
+    pub id: String,
+    pub name: String,
+    pub weight: f64,
+    pub adjusted: f64,
+    low: u32,
+    high: u32,
+    small: String,
+    medium: String,
+    large: String,
+    pub members: Vec<Member>,
+}
+
+pub(super) struct Site {
+    pub turn: u32,
+    pub family: String,
+    pub name: String,
+    pub size: &'static str,
+    pub mobs: Vec<Mob>,
+}
+
+pub(super) fn pick<T>(rng: &mut Draw, options: &[T], weight: impl Fn(&T) -> f64) -> Option<usize> {
+    let weights: Vec<_> = options.iter().map(|o| F::new(weight(o).max(0.0))).collect();
+    let picked = spawns::pick(&weights, wilds::draw(wilds::next(rng.x)));
+    if picked.used == 0 { return None; }
+    rng.unit();
+    picked.index.checked_sub(1)
+}
+
+pub(super) fn prefix(rng: &mut Draw) -> Option<String> {
+    let key = match prefixes::roll(F::new(rng.unit())) {
+        1 => "weak", 2 => "frail", 3 => "tough", 4 => "gigantic", 5 => "swift",
+        6 => "ferocious", 7 => "shaman", 8 => "venomous", 9 => "ancient", 10 => "spectral", _ => return None,
+    };
+    Some(key.to_string())
+}
+
+pub(super) fn tiers(zone: &Zone) -> Work<Vec<(u32, f64)>> {
+    let Json::Object(entries) = raw(zone.exploration_tiers.as_deref())? else {
+        return Ok(vec![(1, 0.0), (2, 25.0), (3, 50.0), (4, 75.0)]);
+    };
+    let mut out = Vec::new();
+    for (key, value) in entries {
+        let Ok(tier) = key.parse::<u32>() else { continue };
+        if tier > 1_000_000 { return Err(Fault::BadRow); }
+        if let Json::Number(n) = value { out.push((tier, n)); }
+    }
+    out.sort_by_key(|pair| pair.0);
+    Ok(out)
+}
+
+pub(super) fn bleed(rng: &mut Draw, selected: u32, tiers: &[(u32, f64)]) -> u32 {
+    let high = tiers.last().map_or(0, |p| p.0);
+    if high == 0 { return selected; }
+    let low = tiers.first().map_or(high, |p| p.0);
+    spawns::displace(selected.min(1_000_000), low, high, F::new(rng.unit())).tier
+}
+
+fn size(key: &str, fallback: u32) -> u32 {
+    match key { "small" => 0, "medium" => 1, "large" => 2, _ => fallback }
+}
+
+pub(super) fn load(tx: &mut Tx<'_>, zone: &str) -> Work<Vec<Family>> {
+    let mut result = Vec::new();
+    let rows = tx.ask("SELECT z.mob_family_id,f.name,z.discovery_weight,z.min_size,z.max_size,
+            f.site_noun_small,f.site_noun_medium,f.site_noun_large
+        FROM zone_mob_families z JOIN mob_families f ON f.id=z.mob_family_id WHERE z.zone_id=$1::text", &[&zone])?;
+    for row in &rows {
+        let low = size(&string(row, 3)?, 0);
+        let high = size(&string(row, 4)?, 2);
+        let weight = f64::from(integer(row, 2)?);
+        result.push(Family { id: string(row, 0)?, name: string(row, 1)?, weight, adjusted: weight,
+            low: low.min(high), high: low.max(high), small: string(row, 5)?, medium: string(row, 6)?,
+            large: string(row, 7)?, members: Vec::new() });
+    }
+    for row in &tx.ask("SELECT f.mob_family_id,f.mob_template_id,f.role,m.exploration_tier
+        FROM mob_family_members f JOIN mob_templates m ON m.id=f.mob_template_id WHERE m.zone_id=$1::text", &[&zone])? {
+        let id = string(row, 0)?;
+        if let Some(family) = result.iter_mut().find(|f| f.id == id) {
+            family.members.push(Member { id: string(row, 1)?, role: string(row, 2)?,
+                tier: u32::try_from(integer(row, 3)?).map_err(|_| Fault::BadRow)? });
+        }
+    }
+    Ok(result)
+}
+
+// The room count is variable only on large sites. Every role draw precedes every member draw.
+pub(super) fn layout(rng: &mut Draw, size: u32) -> Work<Vec<(i32, &'static str)>> {
+    if size > 2 { return Err(Fault::BadRow); }
+    let count = if size == 2 { rng.unit() } else { 0.0 };
+    let a = rng.unit();
+    let b = if size > 0 { rng.unit() } else { 0.0 };
+    let c = if size == 2 { rng.unit() } else { 0.0 };
+    let d = if size == 2 && count >= 0.5 { rng.unit() } else { 0.0 };
+    let rooms = roles::layout(size, F::new(count), F::new(a), F::new(b), F::new(c), F::new(d));
+    let n = rooms.total as usize;
+    let last = match rooms.rooms { 1 => rooms.a, 2 => rooms.b, 3 => rooms.c, _ => rooms.d };
+    if n > 20 || last > rooms.total || last == 0 { return Err(Fault::BadRow); }
+    let early = n.saturating_sub(last as usize);
+    let rolls: Vec<_> = (0..n).map(|_| F::new(rng.unit())).collect();
+    let mini = if rooms.rooms >= 3 { rng.unit() } else { 0.0 };
+    let mut roles = vec![0u32; n];
+    let (pre, end) = roles.split_at_mut(early);
+    let (first, final_room) = rolls.split_at(early);
+    assignment::assign(rooms.rooms, F::new(0.1), F::new(0.35), F::new(mini), first, final_room, pre, end);
+    let mut codes = roles.into_iter();
+    let mut plan = Vec::new();
+    for (r, slots) in [(1, rooms.a), (2, rooms.b), (3, rooms.c), (4, rooms.d)] {
+        for _ in 0..slots {
+            let role = match codes.next().ok_or(Fault::BadRow)? { 0 => "trash", 1 => "elite", _ => "mini_boss" };
+            plan.push((r, role));
+        }
+    }
+    Ok(plan)
+}
+
+pub(super) fn member<'a>(rng: &mut Draw, pool: &[&'a Member], target: u32, role: &str) -> Work<&'a Member> {
+    let best = pool.iter().filter(|m| m.tier >= 1 && m.tier <= target).map(|m| m.tier).max();
+    let mut choices: Vec<_> = pool.iter().copied().filter(|m| best.is_none_or(|tier| m.tier == tier)).collect();
+    if choices.iter().any(|m| m.role == "trash") {
+        choices.retain(|m| m.role == "trash");
+    } else if role != "mini_boss" && choices.iter().any(|m| m.role == "elite") {
+        choices.retain(|m| m.role == "elite");
+    }
+    let index = (rng.unit() * choices.len() as f64) as usize;
+    choices.get(index).copied().ok_or(Fault::BadRow)
+}
+
+impl Family {
+    pub(super) fn build(&self, rng: &mut Draw, tier: u32, tiers: &[(u32, f64)], turn: u32) -> Work<Option<Site>> {
+        rng.unit();
+        let size = wilds::roll(self.low, self.high, rng.x);
+        let (label, name) = match size {
+            0 => ("small", format!("Small {} {}", self.name, self.small)),
+            1 => ("medium", format!("{} {}", self.name, self.medium)),
+            _ => ("large", format!("Large {} {}", self.name, self.large)),
+        };
+        let eligible: Vec<_> = self.members.iter().filter(|m| m.tier <= tier &&
+            matches!(m.role.as_str(), "trash" | "elite" | "mini_boss" | "boss")).collect();
+        if eligible.is_empty() || tier == 0 { return Ok(None); }
+        let mut mobs = Vec::new();
+        for (room, role) in layout(rng, size)? {
+            let target = bleed(rng, tier, tiers);
+            let m = member(rng, &eligible, target, role)?;
+            mobs.push(Mob { slot: mobs.len() as i32, template_id: m.id.clone(), prefix: prefix(rng),
+                role: role.into(), room, status: Status::Alive });
+        }
+        Ok(Some(Site { turn, family: self.id.clone(), name, size: label, mobs }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_member_still_takes_three_draws_per_slot() {
+        let mut rng = Draw { x: 0, count: 0 };
+        let family = Family { id: "f".into(), name: "Wolves".into(), low: 0, high: 0, small: "Den".into(),
+            medium: String::new(), large: String::new(), weight: 1.0, adjusted: 1.0,
+            members: vec![Member { id: "m".into(), role: "trash".into(), tier: 1 }] };
+        let site = family.build(&mut rng, 1, &[(1, 0.0)], 7).unwrap().unwrap();
+        assert_eq!(site.name, "Small Wolves Den");
+        assert!(site.mobs.iter().all(|m| m.room == 1 && m.template_id == "m"));
+        assert_eq!(rng.count, 2 + 4 * site.mobs.len() as u64);
+    }
+}

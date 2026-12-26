@@ -1,4 +1,5 @@
-//! Bootstrap projections until shared/bag owns the inventory and recipe views.
+//! Bootstrap returns complete item and template rows including stash, soulbound and season fields.
+//! The smaller item view for state updates omits them. Slot counts and totals come from shared/bag.
 //! Read recipes separately from templates. Joining first changes the order of equal levels.
 
 use super::*;
@@ -81,17 +82,9 @@ pub fn crafting(tx: &mut Tx<'_>, id: &str, current: &Option<String>, templates: 
     Ok(object! { "recipes": recipes, "zoneName": name, "zoneCraftingLevel": level })
 }
 
-fn number(item: &Json, name: &str) -> u32 {
-    match item.get(name) { Some(Json::Number(n)) if n.is_finite() => *n as u32, _ => 0 }
-}
-
 pub fn inventory(tx: &mut Tx<'_>, id: &str, templates: &Index) -> Work<(Json, Json)> {
-    let premium = onlinegrowth::premium(tx, id)?;
-    let mut totals = Vec::new();
-    for row in &tx.ask("SELECT template_id, sum(quantity) FROM items WHERE owner_id = $1 GROUP BY template_id", &[&id])? {
-        let n = row.get_i64(1).ok().flatten().ok_or(Fault::BadRow)?;
-        totals.push((text(row, 0)?, Json::from(n as f64)));
-    }
+    let state = onlinebag::state(tx, id)?;
+    let totals = onlinebag::material_totals(tx, id)?;
     let equipment = tx.ask("SELECT slot, item_id FROM player_equipment WHERE player_id = $1", &[&id])?;
     let mut slots = BTreeMap::new();
     for row in &equipment {
@@ -99,31 +92,15 @@ pub fn inventory(tx: &mut Tx<'_>, id: &str, templates: &Index) -> Work<(Json, Js
     }
     let mut items = Vec::new();
     let mut worn = BTreeMap::new();
-    let mut stacks = Vec::new();
-    let (mut used, mut belt, mut tier, mut rank) = (0u32, 0, 0, 0);
     for row in &tx.ask(ITEMS, &[&id])? {
         let (key, template) = (text(row, 0)?, text(row, 1)?);
         let t = templates.get(&template).ok_or(Fault::BadRow)?;
         let slot = slots.get(&key).map(String::as_str);
         let mut item = value(row, 3)?;
-        if let Some(place) = slot {
-            if place == "belt" { belt = item.get("bonusStats").map_or(0, |bonus| number(bonus, "inventorySlots")); }
-            if place == "backpack" {
-                tier = number(t, "tier");
-                if let Some(Json::Text(rarity)) = item.get("rarity") {
-                    rank = match rarity.as_str() { "uncommon" => 1, "rare" => 2, "epic" => 3, "legendary" => 4, _ => 0 };
-                }
-            }
-        }
         let Json::Object(fields) = &mut item else { return Err(Fault::BadRow) };
         fields.push(("template".to_string(), t.clone()));
         if slot.is_some() { worn.insert(key, Json::Object(fields.clone())); }
         if row.get_bool(2).ok().flatten() == Some(true) { continue; }
-        if slot.is_none() {
-            if matches!(t.get("stackable"), Some(Json::Flag(true))) {
-                if !stacks.contains(&template) { stacks.push(template); used = used.saturating_add(1); }
-            } else { used = used.saturating_add(1); }
-        }
         fields.push(("equippedSlot".to_string(), Json::from(slot)));
         if items.len() < 200 { items.push(item); }
     }
@@ -133,7 +110,6 @@ pub fn inventory(tx: &mut Tx<'_>, id: &str, templates: &Index) -> Work<(Json, Js
         let item = key.and_then(|key| worn.get(key)).cloned().unwrap_or(Json::Null);
         gear.push(object! { "playerId": id, "slot": text(row, 0)?, "itemId": key, "item": item });
     }
-    let cap = inventory::capacity(tier.min(65535), rank, belt.min(8), u32::from(premium), used);
-    let bag = object! { "items": items, "capacity": cap.slots, "usedSlots": used, "materialTotals": Json::Object(totals) };
+    let bag = object! { "items": items, "capacity": state.capacity, "usedSlots": state.used_slots, "materialTotals": totals };
     Ok((bag, object! { "equipment": gear }))
 }

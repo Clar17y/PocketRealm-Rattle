@@ -1,0 +1,23 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "onlinesettle",
+    deps = [
+        "//realm/badges:badges",
+        "//realm/guildworks:guildworks",
+        "//realm/json:json",
+        "//realm/online/base:onlinebase",
+        "//realm/online/rows/common:rowbase",
+        "//realm/online/shared/progress:onlineprogress",
+        "//realm/online/shared/tax:onlinetax",
+        "//realm/online/works:onlineworks",
+        "//realm/quests:quests",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "onlinesettle_test",
+    size = "small",
+    crate = ":onlinesettle",
+)

@@ -1,8 +1,10 @@
 """World transaction trials in the closed lab. Run world.py ground for the shared service."""
 import subprocess
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
-from check import player, sql
+from check import Proxy, player, put, receipts, server, sql, turns
 
 
 def ground():
@@ -31,12 +33,194 @@ def ground():
     assert sql(f"SELECT id,mobs->'mobs'->0->>'status' FROM encounter_sites WHERE player_id='{who}'") == [["den", "decayed"]]
     assert sql(f"SELECT recipe_id FROM player_recipes WHERE player_id='{who}'") == [["smith"]]
     assert sql(f"SELECT template_id,count(*) FROM items WHERE owner_id='{who}' GROUP BY 1 ORDER BY 1") == [
-        ["helm", "2"], ["sword", "1"]]
-    print("ground passed, three transactions")
+        ["helm", "2"], ["pelt", "1"], ["sword", "1"]]
+    assert sql(f"SELECT quantity FROM items WHERE owner_id='{who}' AND template_id='pelt'") == [["6"]]
+    print("ground passed, five transactions including an existing stack in a full bag")
+
+
+A, B = player(1), player(2)
+NOW = "TIMESTAMP '2026-06-17 12:00'"
+ZONE = player(210)
+NODE = player(211)
+
+
+def meadow():
+    sql(f"""
+        INSERT INTO zones(id,name,zone_type,travel_cost,turns_to_explore)
+        VALUES ('{ZONE}','Meadow','wild',10,20000);
+        INSERT INTO resource_nodes(id,zone_id,resource_type,skill_required,base_yield,discovery_chance)
+        VALUES ('{NODE}','{ZONE}','copper_ore','mining',1,0.1);
+        INSERT INTO item_templates(id,name,item_type,stackable) VALUES ('copper','Copper Ore','resource',true);
+    """)
+    for i, who in enumerate((A, B)):
+        put(who, 10000, last=NOW)
+        sql(f"""
+            UPDATE players SET current_zone_id='{ZONE}', tutorial_step=0, current_hp=50, is_recovering=false WHERE id='{who}';
+            INSERT INTO player_skills(id,player_id,skill_type,last_xp_reset_at)
+            VALUES ('miner{i}','{who}','mining',{NOW}) ON CONFLICT (player_id,skill_type) DO NOTHING;
+            INSERT INTO player_zone_discoveries(id,player_id,zone_id) VALUES ('seen{i}','{who}','{ZONE}');
+            INSERT INTO player_resource_nodes(id,player_id,resource_node_id,remaining_capacity,discovered_at)
+            VALUES ('{player(220 + i)}','{who}','{NODE}',100,{NOW} - interval '20 hours'),
+                ('{player(230 + i)}','{who}','{NODE}',13,{NOW} - interval '21 hours');
+        """)
+
+
+def together(one, request):
+    group = (A, A, B, B)
+    barrier = threading.Barrier(len(group), timeout=20)
+
+    def run(who):
+        barrier.wait()
+        status, data, _ = request(one, who)
+        assert status == 200, (status, data.get("error", {}).get("code"))
+        return data
+
+    with ThreadPoolExecutor(len(group)) as pool:
+        return list(pool.map(run, group))
+
+
+def nodes():
+    meadow()
+    with server("./standstill", WORKERS=4) as one:
+        pages = together(one, lambda s, p: s.ask("GET", "/api/v1/gathering/nodes?page=1&pageSize=1", p))
+        for i, page in enumerate(pages):
+            assert page["pagination"]["total"] == 1
+            item, = page["nodes"]
+            assert item["id"] == player(220 + i // 2) and item["remainingCapacity"] == 87 and item["weathered"]
+        assert sql("SELECT count(*),sum(remaining_capacity),sum(decayed_capacity) FROM player_resource_nodes") == [["2", "174", "26"]]
+        assert turns(A) == turns(B) == 10000
+        maps = together(one, lambda s, p: s.ask("GET", "/api/v1/zones", p))
+        assert all(m["currentZoneId"] == ZONE and len(m["zones"]) == 1 for m in maps)
+        for suffix, key, expected in (("", "mobs", 0), ("/bosses", "bosses", 0), ("/expeditions", "themes", 4)):
+            status, data, _ = one.ask("GET", "/api/v1/bestiary" + suffix, A)
+            assert status == 200 and len(data[key]) == expected, (key, status)
+        for p, ident in ((A, player(221)), (B, player(220))):
+            status, data, _ = one.ask("POST", "/api/v1/gathering/mine", p, {"playerNodeId": ident, "turns": 60})
+            assert status == 404 and data["error"]["code"] == "NOT_FOUND", status
+    print("Concurrent nodes and zones, isolation, bestiaries and single decay passed")
+
+
+def mining():
+    meadow()
+    with server("./standstill", WORKERS=4) as one:
+        # The first signed-in visit queues its own last-active write. Drain it before counting action receipts.
+        for who in (A, B):
+            assert one.ask("GET", "/api/v1/zones", who)[0] == 200
+        before = receipts()
+        results = together(one, lambda s, p: s.ask("POST", "/api/v1/gathering/mine", p,
+                           {"playerNodeId": player(220 if p == A else 221), "turns": 60}))
+        for who, pair in ((A, results[:2]), (B, results[2:])):
+            spent = sum(r["turns"]["spent"] for r in pair)
+            quantity = sum(r["results"]["totalYield"] for r in pair)
+            assert spent == 120 and turns(who) == 10000 - spent
+            assert sql(f"SELECT sum(quantity) FROM items WHERE template_id='copper' AND owner_id='{who}'") == [[str(quantity)]]
+            # Mining touches only the requested node. Its older sibling is weathered by the list route.
+            assert sql(f"""SELECT remaining_capacity,decayed_capacity FROM player_resource_nodes
+                           WHERE player_id='{who}' ORDER BY discovered_at DESC""") == [[str(87 - quantity), "13"], ["13", "0"]]
+        assert receipts() == before + 4, (before, receipts())
+    print("Concurrent mining debits, grants and remaining capacity passed")
+
+
+def lost():
+    meadow()
+    proxy = Proxy()
+    with server("./standstill", proxy.url, WORKERS=2) as one:
+        # Let the first visit commit before arming the proxy for the exploration itself.
+        assert one.ask("GET", "/api/v1/zones", A)[0] == 200
+        for index, plan in enumerate(("before", "after"), 1):
+            before = receipts()
+            probes = proxy.probes
+            proxy.plan = plan
+            status, data, _ = one.ask("POST", "/api/v1/exploration/start", A, {"zoneId": ZONE, "turns": 2500})
+            assert status == 200 and proxy.plan is None, (status, data.get("error", {}).get("code"), proxy.plan)
+            assert proxy.probes > probes, (plan, proxy.probes)
+            saved, balance = receipts() - before, turns(A)
+            assert (saved, balance) == (1, 10000 - 2500 * index), (plan, saved, balance, proxy.probes, data.get("turns"))
+            assert sql(f"SELECT count(*),sum(turns_spent) FROM activity_logs WHERE player_id='{A}' AND activity_type='exploration'") == [
+                [str(index), str(index * 2500)]]
+            assert sql(f"SELECT turns_explored FROM player_zone_explorations WHERE player_id='{A}' AND zone_id='{ZONE}'") == [
+                [str(index * 2500)]]
+            assert sql(f"SELECT count(*) FROM activity_logs WHERE id='{data['logId']}'") == [["1"]]
+            assert turns(B) == 10000
+            print(f"2500 turns, disconnect {plan} COMMIT, one debit, log and receipt")
+
+
+
+def journey():
+    """Check guided combat at the daily cap, then a paid road knockout and its recovery guard."""
+    meadow()
+    home, mouse = player(242), player(243)
+    sql(f"""
+        UPDATE zones SET name='Forest Edge' WHERE id='{ZONE}';
+        INSERT INTO zones(id,name,zone_type,travel_cost,is_starter) VALUES ('{home}','Haven','town',1,true);
+        INSERT INTO zone_connections(id,from_zone_id,to_zone_id) VALUES ('road','{ZONE}','{home}');
+        INSERT INTO player_zone_discoveries(id,player_id,zone_id) VALUES ('home','{A}','{home}');
+        UPDATE players SET tutorial_step=6,home_town_id='{home}',last_hp_regen_at={NOW},gold=100 WHERE id='{A}';
+        INSERT INTO player_skills(id,player_id,skill_type,daily_xp_gained,last_xp_reset_at)
+        VALUES ('blade','{A}','melee',7000,{NOW});
+        INSERT INTO mob_templates(id,name,zone_id,hp,accuracy,defence,evasion,damage_min,damage_max,xp_reward)
+        VALUES ('{mouse}','Field Mouse','{ZONE}',1,1,0,0,1,1,4);
+    """)
+    with server("./standstill", WORKERS=2) as one:
+        status, data, _ = one.ask("POST", "/api/v1/exploration/start", A, {"zoneId": ZONE, "turns": 2500},
+                                  headers={"x-request-id": player(4)})
+        assert status == 200, (status, data.get("error", {}).get("code"))
+        event, = data["events"]
+        assert (event["turn"], event["type"], event["details"]["mobName"]) == (50, "ambush_victory", "Field Mouse")
+        assert turns(A) == 9900 and data["turns"]["spent"] == 100
+        assert sql(f"SELECT xp,daily_xp_gained FROM player_skills WHERE player_id='{A}' AND skill_type='melee'") == [["0", "7000"]]
+        assert sql(f"SELECT turns_explored FROM player_zone_explorations WHERE player_id='{A}'") == [["100"]]
+        sql(f"""
+            UPDATE players SET tutorial_step=0,current_hp=1,last_hp_regen_at={NOW} WHERE id='{A}';
+            UPDATE mob_templates SET hp=1000,accuracy=100,level=30,damage_min=100,damage_max=100 WHERE id='{mouse}';
+        """)
+        # Seed 3 hits only the ninth turn of the ten-turn trip.
+        status, data, _ = one.ask("POST", "/api/v1/zones/travel", A, {"zoneId": home}, headers={"x-request-id": player(3)})
+        assert status == 200, (status, data.get("error", {}).get("code"))
+        event, = data["events"]
+        assert (event["turn"], event["type"], event["details"]["fleeResult"]["outcome"]) == (9, "ambush_defeat", "knockout")
+        assert data["aborted"] and data["refundedTurns"] == 1 and data["respawnedTo"]["townId"] == home
+        assert turns(A) == 9891
+        assert sql(f"""SELECT current_zone_id,current_hp,is_recovering,last_travelled_from_zone_id IS NULL
+                       FROM players WHERE id='{A}'""") == [[home, "0", "t", "t"]]
+        assert sql(f"SELECT total_turns_spent,total_deaths FROM player_stats WHERE player_id='{A}'") == [["109", "1"]]
+        status, data, _ = one.ask("POST", "/api/v1/zones/travel", A, {"zoneId": ZONE})
+        assert status == 400 and data["error"]["code"] == "IS_RECOVERING" and turns(A) == 9891
+    print("Guided exploration, daily limit, knockout, refund, respawn and recovery passed")
+
+
+
+def tax():
+    """Two guildmates mine concurrently. Gross debits and net exploration each contribute once."""
+    meadow()
+    sql(f"""
+        INSERT INTO guilds(id,name,tag,leader_id,tax_rate) VALUES ('miners','Miners','MINE','{A}',10);
+        INSERT INTO guild_members(guild_id,player_id) VALUES ('miners','{A}'),('miners','{B}');
+        INSERT INTO guild_contracts(id,guild_id,contract_key,target_value,week_started_at,expires_at)
+        VALUES ('g','miners','gather_actions',9,'2026-06-15','2026-06-22'),
+               ('e','miners','exploration_turns',125,'2026-06-15','2026-06-22');
+    """)
+    with server("./standstill", WORKERS=4) as one:
+        results = together(one, lambda s, p: s.ask("POST", "/api/v1/gathering/mine", p,
+                           {"playerNodeId": player(220 if p == A else 221), "turns": 70}))
+        for data in results:
+            assert data["turns"]["spent"] == 67 and data["results"]["actions"] == 2
+            assert data["tax"] == {"guildId": "miners", "rate": 10, "amount": 6}
+        assert turns(A) == turns(B) == 9866
+        status, data, _ = one.ask("POST", "/api/v1/exploration/start", A, {"zoneId": ZONE, "turns": 137})
+        assert status == 200 and data["turns"]["spent"] == 137 and data["tax"]["amount"] == 13, status
+        assert data["explorationProgress"]["turnsExplored"] == 124 and turns(A) == 9729
+        assert sql("SELECT treasury_turns FROM guilds WHERE id='miners'") == [["37"]]
+        assert sql("""SELECT total_turns_contributed,weekly_turns_contributed FROM guild_members
+                      WHERE guild_id='miners' ORDER BY player_id""") == [["25", "25"], ["12", "12"]]
+        contracts = sql("SELECT id,current_value FROM guild_contracts ORDER BY id")
+        assert contracts == [["e", "124"], ["g", "8"]], contracts
+        assert sql(f"SELECT total_turns_spent,total_gathering_actions FROM player_stats WHERE player_id='{A}'") == [["258", "4"]]
+    print("Shared treasury, contributions, contract counts, odd-turn exploration and mining tax passed")
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["ground"]:
-        ground()
-    else:
-        raise SystemExit("world.py ground")
+    trials = {"ground": ground, "nodes": nodes, "mining": mining, "lost": lost, "journey": journey, "tax": tax}
+    if len(sys.argv) != 2 or sys.argv[1] not in trials:
+        raise SystemExit("world.py ground|nodes|mining|lost|journey|tax")
+    trials[sys.argv[1]]()

@@ -15,9 +15,15 @@ pub(super) fn confirmation(tx: &mut Tx<'_>, account: &str) -> Work<()> {
     Ok(())
 }
 
+/// The same for every address.
+const SENT: &str = "If that email is verified with us, we've sent a reset link.";
+
 fn message(body: &str) -> Done { json(200, &object! { "message": body }) }
 
 impl Request {
+    /// The answer, if it must not depend on what the work finds, not even by its time.
+    pub fn known(&self) -> Option<Done> { matches!(&self.input, Input::Email { .. }).then(|| message(SENT)) }
+
     pub(super) fn verify(&self, tx: &mut Tx<'_>, token: &str) -> Work<Done> {
         let now = tx.now;
         let bad = || self.error(refusal(400, "INVALID_TOKEN", "Invalid or expired verification token"));
@@ -55,7 +61,7 @@ impl Request {
     }
 
     pub(super) fn forgot(&self, tx: &mut Tx<'_>, email: &str) -> Work<Done> {
-        let done = message("If that email is verified with us, we've sent a reset link.");
+        let done = message(SENT);
         let rows = tx.ask("SELECT id FROM accounts WHERE email = $1 AND email_verified FOR NO KEY UPDATE", &[&email])?;
         let Some(row) = rows.get(0) else { return Ok(done) };
         let account = text(row, 0)?;
