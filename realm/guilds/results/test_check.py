@@ -47,7 +47,9 @@ class Guilds(Recorded, unittest.TestCase):
             self.assertEqual(sum(reports[name]["coverage"].values()), reports[name]["rows"])
         # 41 groups play, somebody looks at all three lists at once, and each item is asked for once.
         whole = reports["guildhall_replay"]["coverage"]
-        self.assertEqual(sum(check.acts(whole)) + whole["lists"] // 3 + whole["materials"] + whole["other items"] + 41,
+        self.assertEqual(whole["refusals"], sum(n for name, n in whole.items() if name.endswith(" refused")))
+        self.assertEqual(whole["acts"], sum(n for name, n in whole.items() if name.isupper()))
+        self.assertEqual(whole["acts"] + whole["refusals"] + whole["lists"] // 3 + whole["materials"] + whole["other items"] + 41,
                          reports["guildhall_replay"]["rows"])
         self.assertEqual(whole["lists"] % 3, 0)
         # Every act also succeeds in these histories.

@@ -72,7 +72,7 @@ def verify_build(build, verify_sources=False):
 EXPECTED = {
     "guild_replay": "c42165464dfef0e80f1e3afcf5228ffe13b6d335aaa0a7d9ad24e7b50b7161aa",
     "guildworks_replay": "5a8b9cd9425bb5d2da48397f079ee24b906539aa5156527aeac348dc4a968652",
-    "guildhall_replay": "4f32ced8935d609d29b0df1bf7a20513d2576c13b94ba1380fb5aa00426e3fa6",
+    "guildhall_replay": "3faf87b1895ee71baf56f073bddfe347ad302d9b06cf37a49a54073452e3ede2",
     "guild_fight_replay": "384fd2b8ef50f96f00a7379b41a5da67493820caf27670a5845e3cf95fed4a8c",
     "guild_gather_replay": "781b6b48e70986cced32d1d6edef1ddef584eeedb64005b875d6d38fcddc89e1",
     "guild_restart": "94506a340289a69e11b0623796f8b40ded69e5e11ceb8f51d5881b5b4abf4623",
@@ -85,17 +85,9 @@ def evidence(name, data):
     require(fingerprint(data) == EXPECTED[name], name)
 
 
-def acts(coverage):
-    """How many acts the original allowed and how many it refused."""
-    done, refused = (sum(n for name, n in coverage.items() if name.removesuffix(" refused").isupper()
-                         and name.endswith("refused") == no) for no in (False, True))
-    return done, refused
-
-
 def coverage_table():
     rules, money, whole, fights, trips, played, storms = (read(name, HERE) for name in (*PROBES, *GAMES))
     calls, groups = money["coverage"], whole["coverage"]
-    done, refused = acts(groups)
     return [
         "| Recorded check | Coverage |",
         "|---|---|",
@@ -106,7 +98,7 @@ def coverage_table():
         f"| [Levels, upgrades, contracts and projects](guildworks_replay.json) | {calls['NEED']:,} levels, "
         f"{calls['BUY']:,} orders of an upgrade, {calls['BONUS']:,} bonuses, {calls['WEEK']:,} weekly draws and "
         f"{calls['START'] + calls['FUND'] + calls['ENDOW'] + calls['SUPPLY']:,} steps of projects |",
-        f"| [Whole groups](guildhall_replay.json) | {done:,} acts and {refused:,} refusals. After each one we compare all "
+        f"| [Whole groups](guildhall_replay.json) | {groups['acts']:,} acts and {groups['refusals']:,} refusals. After each one we compare all "
         "guilds, members, requests and new lines of the history |",
         f"| [Rankings](guildhall_replay.json) | {groups['lists']:,} lists for groups with up to 64 guilds, "
         f"{groups['tied lists']} of them with equal guilds and {groups['cut lists']} with more than 25 |",

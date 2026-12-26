@@ -608,7 +608,7 @@ WORLD_CONTROLS = {
         "floor-raised-cost": ("raised", ".ceil()", "", "exact"),
         "raise-by-tax": ("raised", "fp(cost) / kept(rate)", "fp(cost) + fp(cost) * percent(rate)", "exact"),
         "overfill-treasury": ("received", "(amount as u64).min(free) as u32", "amount", "exact full fits"),
-        "threshold-above": ("halved", "goal < fifth(middle)", "goal <= fifth(middle)", "exact"),
+        "threshold-above": ("halved", "goal < fifth(middle)", "goal <= fifth(middle)", "halved-requires-clause-between exact"),
         "forget-experience": ("gain", "xp.saturating_add(amount as u64)", "amount as u64", "level left unspent"),
         "long-activity": ("active", "< 172_800_000", "<= 172_800_000", "exact window"),
         "flat-tiers": ("strength", "5 * step(tier)", "5", "exact"),
@@ -1056,7 +1056,7 @@ def check_world():
         faults = {name: rule[:3] for name, rule in changes.items()}
 
         def expected(name):
-            goals = [field if field.startswith(("returns-", "loop-")) else "returns-clause-" + field
+            goals = [field if field.startswith(("returns-", "loop-")) or "-requires-" in field else "returns-clause-" + field
                      for field in changes[name][3].split()]
             if name == "prioritize-collected":
                 return goals, ["returns-clause-pending"]
@@ -1133,9 +1133,9 @@ def check_world():
                           "overfill-flask", "pool-in-debt", "round-stored-pool", "round-bonus-down",
                           "refuse-small-bonus",
                           "add-lower-tiers", "apothecary-needs-forge", "cheap-fortune", "floor-damage", "floor-raised-cost",
-                          "free-travel", "half-luck", "late-tier", "member-rerolls", "path-before-project", "raise-by-tax",
-                          "renown-before-treasury", "repeat-kind", "reroll-to-open-kind", "round-tax-up", "same-category",
-                          "scroll-first", "shuffle-from-front", "skip-apothecary", "sum-perks", "tax-on-top",
+                          "forget-experience", "free-travel", "half-luck", "kind-twice", "late-tier", "member-rerolls", "path-before-project", "raise-by-tax",
+                          "renown-after-reroll", "renown-before-treasury", "repeat-kind", "reroll-to-open-kind", "round-tax-up", "same-category",
+                          "scroll-first", "shuffle-from-front", "skip-apothecary", "sum-perks", "swap-kinds", "tax-on-top",
                           "threshold-above", "unlimited-scale", "unlimited-training", "wide-middle"}
             return goals, [] if name in no_example else goals
 

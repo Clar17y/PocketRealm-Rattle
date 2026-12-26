@@ -262,8 +262,7 @@ async function corpus(f, record) {
       }
     }
     record(i, [level, turns, now, verb, ...fields], code, ...shown(now));
-    const name = verb + (code ? ' refused' : '');
-    totals[name] = (totals[name] ?? 0) + 1;
+    for (const name of [code ? 'refusals' : 'acts', verb + (code ? ' refused' : '')]) totals[name] = (totals[name] ?? 0) + 1;
     // Experience of an expedition that waits for the next other award.
     if (db.rows('guild').some(g => g.xp >= guilds.calculateXpForLevel(g.level))) totals.waiting = (totals.waiting ?? 0) + 1;
     return code;
