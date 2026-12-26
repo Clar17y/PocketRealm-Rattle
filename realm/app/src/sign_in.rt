@@ -11,7 +11,9 @@ use localsave::Store;
 
 const MISMATCH: &str = "Passwords do not match.";
 const FORM: &str = "Fill in every field and try again.";
-const LOCK: &str = "Account temporarily locked, try again later";
+// Each refusal names the longest wait. The rest of the time would tell a
+// stranger when somebody else has tried this name.
+const LOCK: &str = "Account temporarily locked. You can try again in 15 minutes at the latest.";
 
 pub enum Answer {
     Page(u16, String),
@@ -81,8 +83,8 @@ impl Desk {
         let actor = find(group, &f.name);
         let refuse = |status: u16, message: &str| Ok(Answer::Page(status, account_page::door(kind, message, true, &f.name)));
         let limit = match kind {
-            Door::SignIn => Some((Try::SignIn, "Too many login attempts, please try again later")),
-            Door::Forgot => Some((Try::Recovery, "Too many password reset requests, please try again later")),
+            Door::SignIn => Some((Try::SignIn, "Too many login attempts. You can try again in 15 minutes at the latest.")),
+            Door::Forgot => Some((Try::Recovery, "Too many password reset requests. You can try again in an hour at the latest.")),
             // Nobody can guess 256 random bits. A limit would only let a stranger
             // keep the right code out. A wrong one costs a short comparison.
             Door::Register | Door::Reset => None,
@@ -215,6 +217,31 @@ mod tests {
             let f = fields(kind, &format!("name=Ash&code={sent}&password=+p&confirm=p+")).unwrap();
             assert_eq!((f.code.as_str(), f.password.as_str(), f.confirm.as_str()), (code, " p", "p "));
         }
+    }
+
+    #[test]
+    fn whoever_waits_as_long_as_the_answer_says_can_try_again() {
+        let group = Circle::fixture(&["Alder", "Briar"], 0, Vec::new());
+        let camp = Camp::new("wait", &group, &[]);
+        let mut desk = Desk::open(&camp.store, &group).unwrap();
+        let mut ask = |kind: Door, form: &str, at: u64| match desk.door(&camp.store, &group, kind, form, at).unwrap() {
+            Answer::Page(status, html) => (status, html),
+            Answer::Admit(..) => (0, String::new()),
+        };
+        let quarter = "You can try again in 15 minutes at the latest.";
+        for (kind, form, answers, longest, wait) in [
+            (Door::SignIn, "name=Briar&password=x", [401, 401, 401, 401, 401, 423, 423, 423, 423, 423, 429], quarter, 900_000),
+            (Door::SignIn, "name=Nobody&password=x", [401, 401, 401, 401, 401, 401, 401, 401, 401, 401, 429], quarter, 900_000),
+            (Door::Forgot, "name=Nobody", [200, 200, 200, 429, 429, 429, 429, 429, 429, 429, 429],
+             "You can try again in an hour at the latest.", 3_600_000)] {
+            for (i, want) in answers.into_iter().enumerate() {
+                let (status, html) = ask(kind, form, i as u64);
+                assert_eq!((status, html.contains(longest)), (want, matches!(want, 423 | 429)));
+                // Whichever refusal it was, this is late enough for both limits.
+                if want == 429 && i == 10 { assert_eq!(ask(kind, form, i as u64 + wait).0, answers[0]); }
+            }
+        }
+        camp.close();
     }
 
     // Every 401 for a known name costs one slow calculation.

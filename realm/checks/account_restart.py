@@ -41,8 +41,8 @@ COMMON = "That password is too common — please choose something less guessable
 MISMATCH = "Passwords do not match."
 WRONG = "Invalid credentials"
 FORM = "Fill in every field and try again."
-LOCK = "Account temporarily locked, try again later"
-BUSY = "Too many login attempts, please try again later"
+LOCK = "Account temporarily locked. You can try again in 15 minutes at the latest."
+BUSY = "Too many login attempts. You can try again in 15 minutes at the latest."
 ENDED = "You ended this session from another one."
 REPLACED = "You signed in somewhere else, which ended this session."
 CHANGED = "Your password changed. Sign in again."
@@ -356,7 +356,7 @@ def recovery(app):
                 a = play(live, A, new)
                 forgot(live, A)
                 third = issued(live)
-                told(live.submit("/forgot-password", name=A), 429, "Too many password reset requests, please try again later")
+                told(live.submit("/forgot-password", name=A), 429, "Too many password reset requests. You can try again in an hour at the latest.")
                 told(reset(third, "short"), 400, SHORT)
             # That code still worked. A new password ends it.
             last = fresh()
