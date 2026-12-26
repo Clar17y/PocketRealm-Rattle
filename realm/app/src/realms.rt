@@ -1164,6 +1164,7 @@ mod tests {
             assert_eq!(f.play(1, &format!("/play/expedition-{verb}"), "", BORN).err(), Some("SEASON_ENDED"));
         }
         assert_eq!(f.play(1, "/play/quest-open", "", BORN).err(), Some("SEASON_ENDED"));
+        assert_eq!(f.play(1, "/play/buy-scroll", "item=5", BORN).err(), Some("SEASON_ENDED"));
     }
 
     #[test]

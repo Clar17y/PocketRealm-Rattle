@@ -123,6 +123,7 @@ pub fn project(g: &mut Game, time: u64) -> Outcome<()> {
     let Some(b) = &mut g.quests else { return Ok(()) };
     quests::refresh(b, time, access)?;
     if g.purchases.spent != 0 { tokens::refresh(&mut g.purchases, time)?; }
+    if g.wares.stock.spent != 0 { shop::refresh(&mut g.wares.stock, time)?; }
     Ok(())
 }
 

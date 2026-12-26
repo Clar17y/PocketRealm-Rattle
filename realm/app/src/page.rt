@@ -5,7 +5,7 @@ use crate::event_log::{self, Marks, REFUSED, STARTED};
 use crate::event_page;
 use crate::cargo::{self, in_town};
 use crate::gear::Item;
-use crate::{art, discipline, forge_page, goods as cargo_goods, guide_page, guide_store, lore, news, patrol, patrol_log, production, production_page, rack, raid_page, ruins, settings, site_fight, site_log, site_page, smithy, templates_page, world};
+use crate::{art, discipline, forge_page, goods as cargo_goods, guide_page, guide_store, lore, news, patrol, patrol_log, production, production_page, profile, rack, raid_page, ruins, settings, site_fight, site_log, site_page, smithy, templates_page, wares, world};
 use crate::journey::{Event, Journey};
 use crate::state::{Action, Game, Outcome, Receipt};
 use camp::View;
@@ -276,7 +276,7 @@ fn paths(out: &mut String, g: &Game, v: &View, blocked: bool, on_map: bool) {
     if boon.fare(1_000) != 1_000 { out.push_str("<p>Your guild shortens every paid route.</p>"); }
     tax_note(out, g, "Included in every fare");
     for target in 0..atlas::ZONE_COUNT {
-        let Ok(plan) = atlas::plan(pos, target, true, u32::MAX) else { continue };
+        let Ok(plan) = atlas::plan_moved(pos, target, true, u32::MAX) else { continue };
         let fare = boon.price(boon.fare(plan.fare));
         let cost = if plan.breadcrumb { "Free return".to_string() } else { format!("{} turns", fare) };
         let risk = if plan.ambush_turns > 0 { "4% ambush chance per turn" } else { "Safe passage" };
@@ -325,7 +325,7 @@ fn world_map(out: &mut String, g: &Game, v: &View, blocked: bool) {
             }
             continue;
         }
-        let route = atlas::plan(pos, id, true, u32::MAX).ok();
+        let route = atlas::plan_moved(pos, id, true, u32::MAX).ok();
         let (class, link, status) = if id == pos.zone {
             ("current", "/".to_string(), "You are here".to_string())
         } else if let Some(plan) = route {
@@ -2043,22 +2043,23 @@ pub fn variant(code: u32) -> &'static str {
 }
 
 fn sightings(out: &mut String, g: &Game, mob: u32) {
-    let record = if mob < 11 {
-        g.hunt.as_ref().and_then(|h| h.entries.get(mob as usize))
-    } else {
-        g.world.as_ref().and_then(|w| w.entries.get(mob as usize))
-    };
-    // A season that is over can have added to what this character did itself.
-    let more = g.seasons.kills(mob as usize);
-    let seen = record.map_or(0, |entry| entry.seen) | more.map_or(0, |k| k.met());
-    if seen == 0 { out.push_str("<p>Not yet encountered · 0 kills</p>"); return; }
-    let count = |i: usize| record.map_or(0, |entry| entry.kills[i] as u64) + more.map_or(0, |k| k.count[i] as u64);
-    let total: u64 = (0..11).map(count).sum();
+    let record = crate::badge_events::entry(g, mob as usize);
+    let seen = record.map_or(0, |entry| entry.seen) | g.seasons.kills(mob as usize).map_or(0, |k| k.met());
+    let complete = wares::complete(g, mob);
+    if seen == 0 && !complete {
+        out.push_str("<p>Not yet encountered · 0 kills</p>");
+        return;
+    }
+    let (total, rows) = wares::kills(g, mob);
     let _ = write!(out, "<details><summary>Previous encounters · {} kill{}</summary>",
         amount(total), if total == 1 { "" } else { "s" });
-    for i in (0..11).filter(|i| seen & (1u32 << i) != 0) {
-        let kills = count(i);
-        let _ = write!(out, "<p>{} · {} kill{}</p>", variant(i as u32), amount(kills), if kills == 1 { "" } else { "s" });
+    if complete { out.push_str("<p>Completed by a Bestiary Tome</p>"); }
+    for (i, &kills) in rows.iter().enumerate() {
+        // A tome shows all variants, also those that you never met.
+        if seen & (1u32 << i) != 0 || (complete && i != 0) {
+            let _ = write!(out, "<p>{} · {} kill{}</p>", variant(i as u32),
+                amount(kills as u64), if kills == 1 { "" } else { "s" });
+        }
     }
     if let Some(entry) = record.filter(|entry| entry.injury.hp != 0) {
         let _ = write!(out, "<p>Last wounded at {} / {} HP. It may heal before you meet again.</p>",
@@ -2702,6 +2703,7 @@ fn trip_log(out: &mut String, g: &Game, trip: &world::Trip, lane: usize) -> Outc
         let _ = write!(out, r#"<p>New paths · <a href="/map">{}</a></p>"#, zone_names(trip.revealed));
     }
     event_page::active(out, &trip.marks, true);
+    wares::shown(out, g, if travel { profile::TRAVEL } else { profile::WORLD_JOURNEY });
     let scenes = journey_rewards(out, g, lane, a.skill, trip.skill_xp, trip.character_xp)?;
     rolled_drops(out, g, trip.at, &trip.drops);
     out.push_str(r#"</div><div class="continue">"#);
@@ -2785,6 +2787,7 @@ fn journey(out: &mut String, g: &Game) -> Outcome<()> {
         let _ = write!(out, "<p>At departure · {} · {} level {}</p>", a.weapon, a.skill, a.level);
     }
     event_page::active(out, &r.marks, true);
+    wares::shown(out, g, profile::JOURNEY);
     let scenes = journey_rewards(out, g, patrol::FOREST, a.skill, r.skill_xp, r.character_xp)?;
     let ambush_loot = r.drops.iter().any(|n| *n != 0);
     if ambush_loot {
@@ -2972,6 +2975,7 @@ fn room_log(out: &mut String, g: &Game) -> Outcome<()> {
     let _ = write!(out, "<p>Automatic battle · {} round{} · Spent {} turns<br>Rooms cleared automatically · {} · Elites defeated · {} · Mini-bosses defeated · {}</p>",
         fight.rounds, if fight.rounds == 1 { "" } else { "s" }, party.len() * 50, automatic, elites, minis);
     event_page::active(out, marks, true);
+    wares::shown(out, g, if remote.is_some() { profile::WORLD_ROOM } else { profile::ROOM });
     if fight.cleared == 1 {
         combat_rewards(out, a.skill, skill_xp, character_xp);
         if fight.hp == 0 {
@@ -3180,6 +3184,7 @@ fn encounter(out: &mut String, g: &Game) -> Outcome<()> {
         m.icon, result, name, event_page::badges(&last.marks, ENEMY, m.family), variant(last.prefix), m.level,
         if last.enemy != 0 { " · Returning foe" } else { "" },
         fight.rounds, if fight.rounds == 1 { "" } else { "s" }, first, dealt, taken);
+    wares::shown(out, g, if remote.is_some() { profile::WORLD_HUNT } else { profile::HUNT });
     match fight.outcome {
         1 => {
             if let Some(r) = record {
@@ -3481,7 +3486,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         "/skills" => skills(&mut out, g, time),
         _ if badge_page::path(path) => badge_page::render(&mut out, g, &v, path)?,
         "/quests" => crate::quest_page::render(&mut out, g, time),
-        "/quest-shop" => crate::scroll_page::render(&mut out, g)?,
+        "/quest-shop" => crate::scroll_page::render(&mut out, g, time)?,
         "/events" => event_page::render(&mut out, g, time),
         "/character" => character(&mut out, g, &v, time)?,
         "/rest" => rest(&mut out, g, &v, time)?,
@@ -3572,7 +3577,7 @@ pub fn reason(code: &str, path: &str) -> &'static str {
         "INCOMPLETE_DAILIES" => r#"Claim all three <a href="/quests">daily rewards</a> to unlock the bonus."#,
         "NO_ALTERNATIVES" => r#"No other quest is available for that slot. <a href="/quests">View your quests</a>."#,
         "NO_REROLLS" => r#"You used today’s free replacement. <a href="/quests">Check the board</a> again at 00:00 UTC."#,
-        "SHOP_ITEM_NOT_FOUND" => r#"That scroll is unavailable. Choose a scroll in the <a href="/quest-shop">token shop</a>."#,
+        "SHOP_ITEM_NOT_FOUND" => r#"Shop item not found. Choose a scroll in the <a href="/quest-shop">token shop</a>."#,
         "SELF_REQUEST" => "You can’t send yourself a friend request.",
         "SELF_BLOCK" => "You can’t block yourself.",
         // Whoever was blocked gets the same words as the one who did it.
@@ -3594,10 +3599,17 @@ pub fn reason(code: &str, path: &str) -> &'static str {
         "NOT_FRIENDS" => r#"You can only send mail to a current friend. <a href="/friends">Check your friends</a>."#,
         "INSUFFICIENT_GOLD" => r#"You don’t have enough gold. A letter in <a href="/mail">Mail</a> costs 25, and <a href="/vex">Vex</a> lists his prices."#,
         "INSUFFICIENT_TOKENS" if raid => "You need more expedition tokens. Every finished room pays some.",
-        "INSUFFICIENT_TOKENS" => r#"You need more quest tokens. <a href="/quests">Claim rewards</a> before returning to the <a href="/quest-shop">token shop</a>."#,
-        "WEEKLY_LIMIT_REACHED" => r#"You reached this scroll’s weekly limit. The <a href="/quest-shop">token shop</a> resets purchase counts Monday at 00:00 UTC."#,
-        "LIFETIME_LIMIT_REACHED" => r#"This character has bought the maximum number of these scrolls. <a href="/quest-shop">View other scrolls</a>."#,
-        "BUFF_ALREADY_ACTIVE" => r#"This scroll is already active. Use its remaining charges at the <a href="/forge">Forge</a> before buying another in the <a href="/quest-shop">token shop</a>."#,
+        "INSUFFICIENT_TOKENS" => r#"Not enough quest tokens. <a href="/quests">Claim rewards</a> before returning to the <a href="/quest-shop">token shop</a>."#,
+        "WEEKLY_LIMIT_REACHED" => r#"Weekly purchase limit reached. The <a href="/quest-shop">token shop</a> resets purchase counts Monday at 00:00 UTC."#,
+        "LIFETIME_LIMIT_REACHED" => r#"Lifetime purchase limit reached. <a href="/quest-shop">View other scrolls</a>."#,
+        "BUFF_ALREADY_ACTIVE" => r#"Buff already active. Use its remaining charges before buying another in the <a href="/quest-shop">token shop</a>."#,
+        "WINDOW_NOT_EXPIRED" => r#"XP efficiency window is still active. Wait twelve hours from the start of the most recent window. <a href="/quest-shop">Return to the token shop</a>."#,
+        "MISSING_TARGET_ZONE" => r#"Target zone required. <a href="/quest-shop">Choose a zone</a>."#,
+        "ZONE_NOT_DISCOVERED" if path == "/play/buy-scroll" => r#"Zone not discovered. <a href="/quest-shop">Choose a known zone</a>."#,
+        "ZONE_NOT_FOUND" => r#"Zone not found. Choose a zone in the <a href="/quest-shop">token shop</a>."#,
+        "MISSING_TARGET_MOB" => r#"Target mob template required. <a href="/quest-shop">Choose a monster</a>."#,
+        "MOB_NOT_FOUND" => r#"Mob template not found. Choose a monster in the <a href="/quest-shop">token shop</a>."#,
+        "NO_ELIGIBLE_RECIPES" => r#"No eligible recipes to learn. Train a <a href="/skills">crafting skill</a> before returning to the <a href="/quest-shop">token shop</a>."#,
         "INVALID_ATTRIBUTE" => r#"Choose an attribute on your <a href="/character">Character page</a>."#,
         "INVALID_POINTS" => r#"Choose a positive whole number of <a href="/character">attribute points</a>."#,
         "INSUFFICIENT_ATTRIBUTE_POINTS" => r#"You have fewer unspent points than requested. <a href="/character">Check your balance</a>."#,
@@ -4025,7 +4037,7 @@ mod tests {
                 level:0, form:styles::PLAIN, boon:crate::guild_log::Boon::NONE,
                 stats:attributes::starter(), mask:0, worn:[0;12], at:NOW, offered:100, spent:100, tier:1, before:0, prior_exits:0,
                 skill_xp:0, character_xp:0, lost:0, start_hp:125, end_hp:125,
-                drops:[0; 12], events:Vec::new(), marks:CALM, found:NOTED,
+                drops:[0; 12], events:Vec::new(), marks:CALM, found:NOTED, cover:crate::wares::BARE,
             },
         });
         g.hero.turns = 1000;
@@ -5057,7 +5069,7 @@ mod tests {
             after:0, revealed:0, skill_xp:2, character_xp:1, lost:3, start_hp:125, end_hp:1,
             events:vec![world::Event::Combat(30, 11, 0, 0, 3, 10, 1)],
             drops:vec![(goods::BASE, 2)], mask:0, worn:[0;12], stats:attributes::starter(),
-            marks:CALM, found:NOTED,
+            marks:CALM, found:NOTED, cover:crate::wares::BARE,
         };
         w.trip = Some(trip.clone());
         trip.to = 2;

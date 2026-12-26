@@ -281,8 +281,8 @@ mod tests {
         g.field.seed = 1234;
         let left = g.rack.items[1].id;
         let right = g.rack.items[2].id;
-        let protected = commit(&g, Action::BuyScroll(tokens::PROTECTION));
-        let both = commit(&protected, Action::BuyScroll(tokens::LUCK));
+        let protected = commit(&g, Action::BuyScroll(tokens::PROTECTION, None));
+        let both = commit(&protected, Action::BuyScroll(tokens::LUCK, None));
         assert_eq!(crate::scrolls::balance(&both), 0);
         assert_eq!(both.field.seed, g.field.seed);
         let prior = both.encode();
@@ -306,7 +306,7 @@ mod tests {
         g.field.seed = 1234;
         let left = g.rack.items[1];
         let right = g.rack.items[2].id;
-        let protected = commit(&g, Action::BuyScroll(tokens::PROTECTION));
+        let protected = commit(&g, Action::BuyScroll(tokens::PROTECTION, None));
         let kept = commit(&protected, Action::Forge(false,left.id,right));
         let actual = gear::lookup(&kept,left.id).unwrap();
         assert_eq!((actual.id,actual.kind,actual.code,actual.rarity), (left.id,left.kind,left.code,left.rarity));

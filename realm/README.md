@@ -62,7 +62,7 @@ In either town open **Workshop → Forge** to [upgrade an item or replace its bo
 
 Enable [achievement tracking](badges/README.md) from character creation or start it later. Six copper and four oak gathers unlock Prospector. The [order of the gathering tiers](badges/results/REPORT.md) follows the original game. You can also choose an earned title and collect the discovery reward. Some achievements pay [attribute points](rewards/README.md) to spend on your character. One of those points once [broke the character screen](rewards/results/REPORT.md). Defeat 5,000 enemies of one family to earn [its legendary item](gifts/README.md). You can [claim it with a full backpack](gifts/results/REPORT.md).
 
-[Open the quest board](quests/README.md) before you begin an adventure. It offers three daily objectives and one weekly. Claim completed rewards before their [UTC deadlines](quests/results/REPORT.md). [Spend tokens](tokens/README.md) on a talent reset or Forge scrolls. Check [when each charge is used](tokens/results/REPORT.md).
+[Open the quest board](quests/README.md) before you begin an adventure. It offers three daily objectives and one weekly. Claim completed rewards before their [UTC deadlines](quests/results/REPORT.md). [Spend quest tokens](shop/README.md) on scrolls, attribute and talent resets, instant travel, a Bestiary Tome or a recipe lesson. Check [when Forge charges are used](tokens/results/REPORT.md).
 
 [World events](worldevents/README.md) change enemies, encounters or gathering in one zone or everywhere for a few hours, also while the game is closed. A private group shares them. Look at them before you spend turns. [Drop events do nothing](worldevents/results/REPORT.md), as in the original.
 

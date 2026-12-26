@@ -56,12 +56,13 @@ pub struct Battle {
 /// of both defences.
 #[derive(Clone, Copy)]
 pub struct Might {
+    pub iron: bool,
     pub damage: MaybeNan<f64>,
     pub defence: MaybeNan<f64>,
 }
 
 /// Without a guild.
-pub fn alone() -> Might { Might { damage: fp(0), defence: fp(0) } }
+pub fn alone() -> Might { Might { iron: false, damage: fp(0), defence: fp(0) } }
 
 /// Power, pierce, leech and heal are percentages. Magic is the action's own
 /// damage type. Weapon attacks take theirs from the main hand.
@@ -477,7 +478,8 @@ fn player_stats(
         hero.dodge, hero.evasion, hero.crit_chance, hero.crit_damage);
     Ok(Stats {
         low: base.low, high: base.high, accuracy: base.accuracy,
-        defence: guildworks::boosted(hero.defence, might.defence),
+        defence: if might.iron { shop::guarded(guildworks::boosted(hero.defence, might.defence)) }
+            else { guildworks::boosted(hero.defence, might.defence) },
         magic_defence: guildworks::boosted(hero.magic_defence, might.defence),
         dodge: hero.dodge, evasion: hero.evasion,
         crit_chance: hero.crit_chance, crit_damage: hero.crit_damage, extra: might.damage,
@@ -787,7 +789,8 @@ pub fn hunt(
     Ok(battle)
 }
 
-/// As [`hunt`], against an enemy that zone events have changed.
+/// As [`hunt`], against an enemy that zone events have changed. An Iron Skin
+/// Scroll raises the player's physical defence.
 pub fn hunt_changed(
     s: &attributes::Stats, hp: u32, stamina: u32, mana: u32, melee: u32,
     mask: u32, worn: &[u32; 12], form: styles::Form, m: roster::Mob, prefix: u32,
@@ -809,7 +812,7 @@ pub fn ambush(
     ambush_changed(s, hp, stamina, mana, melee, mask, worn, form, m, prefix, elite, seed, slots, book, stock, might)
 }
 
-/// As [`ambush`], against an enemy that zone events have changed.
+/// As [`ambush`], with what [`hunt_changed`] adds.
 pub fn ambush_changed(
     s: &attributes::Stats, hp: u32, stamina: MaybeNan<f64>, mana: MaybeNan<f64>, melee: u32,
     mask: u32, worn: &[u32; 12], form: styles::Form, m: roster::Mob, prefix: u32,

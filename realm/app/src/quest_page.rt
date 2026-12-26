@@ -93,8 +93,9 @@ pub fn render(out: &mut String, g: &Game, now: u64) {
     let writable = g.version < u32::MAX;
     out.push_str(r#"<section class="quests"><div class="panel profile">"#);
     heading(out, g, "Quest board");
+    crate::scroll_page::active(out, g);
     out.push_str(r#"<p>Claim rewards before reset. Collected tokens carry over.</p>
-<p><a href="/quest-shop">Token shop</a> · Reset talents or buy scrolls for the Forge.</p>"#);
+<p><a href="/quest-shop">Token shop</a> · Buy scrolls for fights, gathering, crafting and travel.</p>"#);
     if !writable {
         out.push_str(r#"<p class="notice">This save has reached its limit for changes.</p>"#);
     }

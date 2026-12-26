@@ -261,6 +261,16 @@ pub mod tests {
         let read = Game::decode(&paid.encode(), at).unwrap();
         assert_eq!((read.granted, crate::scrolls::balance(&read)), (45, 25));
         assert_eq!(refused(&paid, Action::Guild(Act::Reroll { contract:0 }, 0), at), "WEEKLY_LIMIT_REACHED");
+        // The new stock and the guild spend the same grant in either order.
+        let boost = Action::BuyScroll(shop::XP, None);
+        let first = act(&g, boost.clone(), at);
+        let reroll = Action::Guild(Act::Reroll { contract:1 }, 0);
+        for mut spent in [act(&paid, boost, at), act(&first, reroll, at)] {
+            assert_eq!(crate::scrolls::balance(&spent), 0);
+            assert!(spent.encode().starts_with(b"PR52 "));
+            spent.granted -= 1;
+            assert!(Game::decode(&spent.encode(), at).is_err());
+        }
         camp.close();
     }
 

@@ -678,7 +678,8 @@ pub mod tests {
     #[test]
     fn a_purchase_of_an_earlier_week_leaves_a_member_open_to_attack() {
         let group = circle();
-        for (what, id) in [(Action::BuyScroll(tokens::LUCK), tokens::LUCK),
+        for (what, id) in [(Action::BuyScroll(tokens::LUCK, None), tokens::LUCK),
+            (Action::BuyScroll(shop::XP, None), shop::XP),
             (Action::Guild(guildhall::Act::Reroll { contract:1 }, 0), tokens::REROLL)] {
             let (mut members, first) = fighters(&group);
             let at = first + 7 * 24 * HOUR;
@@ -695,8 +696,10 @@ pub mod tests {
                 let late = quests::week(at) + days * 24 * HOUR - 1;
                 interrupt(&camp, &ledger.state, Command::Fight(1, 3), late);
                 camp.act(&mut ledger, 1, "fight", 3, late).unwrap();
-                let shop = camp.game(3, late).purchases;
-                assert_eq!((shop.week, shop.bought[id as usize], shop.current[id as usize]), (quests::week(late), 1, current));
+                let defender = camp.game(3, late);
+                let week = if id == shop::XP { defender.wares.stock.week } else { defender.purchases.week };
+                assert_eq!((week, crate::wares::counts(&defender, id)), (quests::week(late), (current, 1)));
+                if id == shop::XP { assert_eq!(crate::wares::uses(&defender, id), 100); }
             }
             camp.close();
         }

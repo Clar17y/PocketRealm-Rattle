@@ -4,6 +4,7 @@ use crate::state::{as_u32, number, Game, Outcome, BAD_SAVE};
 use crate::attire::{self, Worn, EMPTY};
 use crate::discipline::BLADE;
 use crate::event_log::{CALM, Marks, NOTED};
+use crate::wares::{BARE, Cover};
 use crate::guild_log::Boon;
 use attributes::Stats;
 use std::fmt::Write;
@@ -28,6 +29,7 @@ pub struct Profiles {
     pub boons: [Boon;LANES],
     pub marks: [Marks;7],
     pub found: [u32;2],
+    pub covers: [Cover;7],
 }
 
 fn values(s: Stats) -> [u32;6] {
@@ -141,13 +143,14 @@ pub fn encode(g: &Game, text: &mut String) {
         }
     }
     let first = crate::origin::initial_stats(g.origin.is_some());
-    if g.stats == first { return; }
-    text.push_str("PR11");
-    write_stats(text, g.stats);
     let mut mask = 0u32;
     for (i, row) in previous.iter().enumerate() {
         if row.is_some_and(|b| b.stats != first) { mask |= 1 << i; }
     }
+    // After a reset only the reports may still know another allocation.
+    if g.stats == first && mask == 0 { return; }
+    text.push_str("PR11");
+    write_stats(text, g.stats);
     let _ = write!(text, " {}", mask);
     for b in previous.iter().flatten() {
         if b.stats != first { write_stats(text, b.stats); }
@@ -159,14 +162,13 @@ fn field(fields: &mut std::str::Split<'_, char>) -> Outcome<u32> {
     as_u32(number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE)?)
 }
 
-fn read_stats(fields: &mut std::str::Split<'_, char>, named: bool) -> Outcome<Stats> {
+fn read_stats(fields: &mut std::str::Split<'_, char>, free: bool) -> Outcome<Stats> {
     let s = Stats {
         vitality:field(fields)?, strength:field(fields)?, dexterity:field(fields)?,
         intelligence:field(fields)?, luck:field(fields)?, evasion:field(fields)?,
     };
     // Check the actual funding and claim dates after assembling the game.
-    let valid = attributes::extended(&s, named, 56);
-    if !valid || s == crate::origin::initial_stats(named) { return Err(BAD_SAVE); }
+    if !attributes::extended(&s, free, 56) { return Err(BAD_SAVE); }
     Ok(s)
 }
 
@@ -198,16 +200,20 @@ impl Profiles {
     pub fn starter(named: bool) -> Self {
         let first = crate::origin::initial_stats(named);
         Profiles { current:first, past:[first;7], worn:[EMPTY;7], forms:[styles::PLAIN;7], boons:[Boon::NONE;LANES],
-            marks:[CALM;7], found:[NOTED;2] }
+            marks:[CALM;7], found:[NOTED;2], covers:[BARE;7] }
     }
 
-    pub fn decode(fields: &mut std::str::Split<'_, char>, named: bool) -> Outcome<Self> {
+    pub fn decode(fields: &mut std::str::Split<'_, char>, named: bool, respent: bool) -> Outcome<Self> {
         let mut p = Self::starter(named);
-        p.current = read_stats(fields, named)?;
+        let first = p.current;
+        let free = named || respent;
+        p.current = read_stats(fields, free)?;
         let mask = field(fields)?;
-        if mask >= 128 { return Err(BAD_SAVE); }
+        if mask >= 128 || (p.current == first && (mask == 0 || !respent)) { return Err(BAD_SAVE); }
         for (i,s) in p.past.iter_mut().enumerate() {
-            if mask & (1 << i) != 0 { *s = read_stats(fields, named)?; }
+            if mask & (1 << i) == 0 { continue; }
+            *s = read_stats(fields, free)?;
+            if *s == first { return Err(BAD_SAVE); }
         }
         Ok(p)
     }
@@ -219,8 +225,13 @@ fn precedes(a: Stats, b: Stats) -> bool {
     (0..6).all(|i| left[i] <= right[i])
 }
 
-fn ordered(a: &Input, b: &Input) -> bool {
-    precedes(a.stats,b.stats) && a.form.ranged <= b.form.ranged && a.form.magic <= b.form.magic
+// Attributes only grow from the last reset on, skill levels always do.
+fn grown(g: &Game, a: &Input, later: Stats) -> bool {
+    a.at <= g.wares.reset_at || precedes(a.stats, later)
+}
+
+fn ordered(g: &Game, a: &Input, b: &Input) -> bool {
+    grown(g, a, b.stats) && a.form.ranged <= b.form.ranged && a.form.magic <= b.form.magic
 }
 
 // An equal timestamp alone gives no ordering. Each pair of regional
@@ -258,7 +269,7 @@ fn departure(g: &Game, history: &[Option<Input>;7], index: usize, b: &Input, rol
     }
     let named = g.origin.is_some();
     let earned = g.paid.through(b.at);
-    if !attributes::extended(&b.stats, named, earned) { return Err(BAD_SAVE); }
+    if !attributes::extended(&b.stats, named || g.hero.respent, earned) { return Err(BAD_SAVE); }
     if named && attributes::allocated(&b.stats) > rewards::entitled(field::level(xp), earned) as u64 {
         return Err(BAD_SAVE);
     }
@@ -307,7 +318,7 @@ fn direct_reports(g: &Game, history: &[Option<Input>;7]) -> Outcome<()> {
     { return Err(BAD_SAVE); }
     let (older, newest) = if remote { (HUNT, WORLD_HUNT) } else { (WORLD_HUNT, HUNT) };
     if let (Some(a), Some(b)) = (history[older], history[newest]) {
-        if a.level > b.level || !ordered(&a, &b) { return Err(BAD_SAVE); }
+        if a.level > b.level || !ordered(g, &a, &b) { return Err(BAD_SAVE); }
     }
     for (index, record) in [(HUNT, &g.direct.forest), (WORLD_HUNT, &g.direct.world)] {
         let Some(r) = record else { continue };
@@ -390,7 +401,7 @@ fn opening_levels(g: &Game, history: &[Option<Input>;7], awards: &[[u32;3];7], t
 
 pub fn validate(g: &Game) -> Outcome<()> {
     // A starter without a PR11 record can still have an invalid unspent balance.
-    if !attributes::funded(&g.stats, g.field.attributes, g.origin.is_some(), g.hero.earned) {
+    if !attributes::funded(&g.stats, g.field.attributes, g.origin.is_some() || g.hero.respent, g.hero.earned) {
         return Err(BAD_SAVE);
     }
     if g.version == 0 && (g.stats != attributes::starter() || g.hero.earned != 0) {
@@ -414,7 +425,7 @@ pub fn validate(g: &Game) -> Outcome<()> {
     let trips = patrol_awards(g, &history)?;
     for (index, row) in history.iter().enumerate() {
         let Some(b) = row else { continue };
-        if !precedes(b.stats,g.stats) || b.form.ranged > g.hero.ranged || b.form.magic > g.hero.magic {
+        if !grown(g, b, g.stats) || b.form.ranged > g.hero.ranged || b.form.magic > g.hero.magic {
             return Err(BAD_SAVE);
         }
         let skill = departure(g, &history, index, b, &mut rolls)?;
@@ -435,11 +446,11 @@ pub fn validate(g: &Game) -> Outcome<()> {
             awards[index][skill as usize] = b.skill_xp;
         }
         character += b.character_xp as u64;
-        // Submissions can share a clock tick. Without a respec the two
-        // profiles must still be comparable, even if their order is unknown.
+        // Submissions can share a clock tick. Without a reset in between the
+        // two profiles must still be comparable, even if their order is unknown.
         for a in history.iter().flatten() {
-            if a.at < b.at && !ordered(a,b) { return Err(BAD_SAVE); }
-            if a.at == b.at && !ordered(a,b) && !ordered(b,a) { return Err(BAD_SAVE); }
+            if a.at < b.at && !ordered(g,a,b) { return Err(BAD_SAVE); }
+            if a.at == b.at && !ordered(g,a,b) && !ordered(g,b,a) { return Err(BAD_SAVE); }
         }
     }
     let mut totals = [0;3];

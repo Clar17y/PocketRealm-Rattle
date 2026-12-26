@@ -212,8 +212,11 @@ pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
             Ok((a[0], if path == "/play/achievement-title" { Action::Title(a[1]) } else { Action::Reward(a[1]) }))
         }
         "/play/buy-scroll" => {
-            let a = fields(text, &["rev", "item"])?;
-            Ok((a[0], Action::BuyScroll(a[1])))
+            // Only two products ask for a zone or a monster.
+            let names = ["rev", "item", "target"];
+            let count = if text.split('&').any(|pair| pair.starts_with("target=")) { 3 } else { 2 };
+            let a = fields(text, &names[..count])?;
+            Ok((a[0], Action::BuyScroll(a[1], a.get(2).copied())))
         }
         "/play/events-start" => Ok((fields(text, &["rev"])?[0], Action::EventsStart)),
         "/play/quest-open" => Ok((fields(text, &["rev"])?[0], Action::QuestOpen)),

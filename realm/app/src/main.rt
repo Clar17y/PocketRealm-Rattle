@@ -83,6 +83,7 @@ mod quest_store;
 mod quest_events;
 mod quest_page;
 mod scrolls;
+mod wares;
 mod scroll_page;
 mod playbook;
 mod direct;
@@ -205,7 +206,7 @@ impl Server {
             Action::Craft(_, _) => "/workshop",
             Action::QuestOpen | Action::QuestClaim(_) | Action::QuestReroll(_) | Action::QuestBonus(_) => "/quests",
             Action::Track | Action::Title(_) | Action::Reward(_) => "/achievements",
-            Action::BuyScroll(_) => "/quest-shop",
+            Action::BuyScroll(..) => "/quest-shop",
             Action::EventsStart => "/events",
             Action::Forge(..) => "/forge",
             Action::Trade(..) => "/vex",
@@ -292,7 +293,7 @@ impl Server {
 
     fn status(code: &str) -> u16 {
         match code {
-            "NOT_FOUND" | "NOT_A_PAGE" | "NODE_NOT_FOUND" | "SHOP_ITEM_NOT_FOUND" => 404,
+            "NOT_FOUND" | "NOT_A_PAGE" | "NODE_NOT_FOUND" | "SHOP_ITEM_NOT_FOUND" | "ZONE_NOT_FOUND" | "MOB_NOT_FOUND" => 404,
             "SIGN_IN_REQUIRED" | "HOST_REQUIRED" | "FORBIDDEN" => 403,
             "GAME_PAUSED" => 423,
             "PLAYED_SINCE" | "NOTHING_TO_TAKE_BACK" | "NOTHING_TO_CHANGE" | "SIGNED_UP" | "SLOT_CONFLICT" | "EVENT_PAUSE" => 409,
@@ -300,7 +301,8 @@ impl Server {
             "SELF_CHALLENGE" | "ARENA_LOCKED" | "ON_COOLDOWN" | "TARGET_INSUFFICIENT_LEVEL" | "OUT_OF_BRACKET" => 400,
             "SELF_REQUEST" | "SELF_BLOCK" | "BLOCKED" | "ALREADY_FRIENDS" | "ALREADY_PENDING" |
             "MAX_PENDING" | "MAX_FRIENDS" | "TARGET_MAX_FRIENDS" => 400,
-            "INSUFFICIENT_TOKENS" | "WEEKLY_LIMIT_REACHED" | "LIFETIME_LIMIT_REACHED" | "BUFF_ALREADY_ACTIVE" => 400,
+            "INSUFFICIENT_TOKENS" | "WEEKLY_LIMIT_REACHED" | "LIFETIME_LIMIT_REACHED" | "BUFF_ALREADY_ACTIVE" |
+            "WINDOW_NOT_EXPIRED" | "MISSING_TARGET_ZONE" | "MISSING_TARGET_MOB" | "NO_ELIGIBLE_RECIPES" => 400,
             "INVALID_TEMPLATE_NAME" | "TEMPLATE_LIMIT" | "EMPTY_TEMPLATE" | "ACTIVE_TEMPLATE" |
             "UNKNOWN_ACTION" | "ACTION_UNAVAILABLE" => 400,
             "ALREADY_ALLOCATED" | "INSUFFICIENT_POINTS" | "PREREQUISITE_NOT_MET" |
