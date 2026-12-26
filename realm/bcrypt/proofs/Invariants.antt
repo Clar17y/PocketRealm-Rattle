@@ -1,0 +1,57 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌-◌, ◌≤◌
+use Rattle.bcrypt.crate.given as given
+use Rattle.bcrypt.specs as specs
+from native.List use length, take
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub enciphered {𝓁} : given.enciphered-given {𝓁, _}
+enciphered = record {
+  loop-i = λ now.
+      let i = now.i in
+      (now.i-end ≡ 16) × i ≤ 16
+      × (specs.rounds (16 - i) i now.args.state.now (now.left, now.right)
+          ≡ specs.rounds 16 0 now.args.state.now now.args.block);
+}
+
+abbrev pub expand {𝓁} : given.expand-given {𝓁, _}
+expand = record {
+  loop-i = λ now.
+      let i = now.i in
+      (now.i-end ≡ 18) × i ≤ 18
+      × (specs.keyed (18 - i) i now.args.key.now now.state.old
+          ≡ specs.keyed 18 0 now.args.key.now now.args.state.old);
+  loop-i-2 = λ now.
+      let i = now.i in
+      (now.i-end ≡ 521) × i ≤ 521
+      × (specs.refilled (521 - i) i now.args.salt.now now.state.old now.block
+          ≡ specs.expanded now.args.salt.now now.args.key.now now.args.state.old);
+}
+
+abbrev pub repeated {𝓁} : given.repeated-given {𝓁, _}
+repeated = record {
+  loop-i = λ now.
+      let i = now.i in
+      (now.i-end ≡ now.N) × i ≤ now.N × (length now.words ≡ now.N)
+      × (take i now.words ++ specs.repeated (now.N - i) i now.args.bytes.now
+          ≡ specs.repeated now.N 0 now.args.bytes.now);
+}
+
+abbrev pub final_state {𝓁} : given.final_state-given {𝓁, _}
+final_state = record {
+  loop-_turn = λ now.
+      now._turn ≤ now._turn-end
+      × (specs.hardened (now._turn-end - now._turn) now.key now.salt now.state
+          ≡ specs.final_state now.args.password.now now.args.salt.now now.args.cost);
+}
+
+abbrev pub push_block {𝓁} : given.push_block-given {𝓁, _}
+push_block = record {
+  loop-_turn = λ now.
+      let i = now._turn in
+      (now._turn-end ≡ 64) × i ≤ 64
+      × (specs.often (64 - i) now.args.state.now now.block ≡ specs.often 64 now.args.state.now now.args.block);
+}
