@@ -1,6 +1,4 @@
 """Check recorded guild rules, the private games of a guild and their timings."""
-from hashlib import sha256
-import json
 from pathlib import Path
 import sys
 
@@ -8,15 +6,16 @@ HERE = Path(__file__).resolve().parent
 REALM = HERE.parents[1]
 sys.path[:0] = [str(REALM / "checks"), str(REALM.parent)]
 import guild_bench as bench
-from realm.accounts.results.check import SOURCES as PRIOR
 from realm.arrival.results.check import LIBRARY
+from realm.casino.results.check import figures, fingerprint
 from realm.field.results.check import digest, positive, read, require
 from realm.results import recorded
+from realm.siteplay.results.check import SOURCES as PRIOR
 from realm.wilds.results.check import exact
 
 PROBES = ("guild_replay", "guildworks_replay", "guildhall_replay", "guild_fight_replay", "guild_gather_replay")
 GAMES = ("guild_restart", "guild_stress")
-CONTRACT = "e2f2f54ade8376601ff5ccd2d7c0b1714bac73ac"
+CONTRACT = "c47dc34624e577875badc2971fbe38538f6cb7fd"
 BUILD, CRATE, TESTS, PROOFS, SPECS = LIBRARY[1:]
 PROBE = ("probe/BUILD.bazel", "probe/src/main.rt")
 ADDED = (
@@ -73,16 +72,12 @@ def verify_build(build, verify_sources=False):
 EXPECTED = {
     "guild_replay": "c42165464dfef0e80f1e3afcf5228ffe13b6d335aaa0a7d9ad24e7b50b7161aa",
     "guildworks_replay": "5a8b9cd9425bb5d2da48397f079ee24b906539aa5156527aeac348dc4a968652",
-    "guildhall_replay": "913260b202f8d10082c8363b6aa19ddb62e9c4c27aca5cce737ce0f0cf3c60ed",
+    "guildhall_replay": "4f32ced8935d609d29b0df1bf7a20513d2576c13b94ba1380fb5aa00426e3fa6",
     "guild_fight_replay": "384fd2b8ef50f96f00a7379b41a5da67493820caf27670a5845e3cf95fed4a8c",
     "guild_gather_replay": "781b6b48e70986cced32d1d6edef1ddef584eeedb64005b875d6d38fcddc89e1",
     "guild_restart": "30ab516ed84b87b4b43aa0996f54884584ed84be42296edd726dc4f036bf5e72",
     "guild_stress": "a9516327f51574377916430f494ee99c67a6ac37c37073fbbc992efff9ea3922",
 }
-
-
-def fingerprint(data):
-    return sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
 
 def evidence(name, data):
@@ -135,25 +130,6 @@ def statements():
     return [f"The game does not start with {played['parted']} combinations of files from different moments",
             f"The three comparisons of the guild rules noticed all {controls} answers that we changed on purpose.",
             f"including {whole['coverage']['TEACH']} awards of a guild expedition"]
-
-
-def figures(build):
-    """The numbers of the build record that the report states in a sentence."""
-    trial, final, full = *build["successful_builds"][-2:], build["verification"]
-    tree = "https://github.com/Clar17y/PocketRealm-Rattle/tree/"
-    return [
-        f"All {build['added_faults']} new deliberate faults were refused, {build['added_witnesses']} of them with",
-        f"Building the [game]({tree}{trial['revision']}) and its tests took {trial['wall_s']:,.2f} seconds with the "
-        f"existing compiler and cache and reached {trial['peak_kib']:,} KiB.",
-        f"Building the [measured revision]({tree}{final['revision']}) took {final['wall_s']:,.2f} seconds",
-        f"All {build['native_tests']} tests across {build['native_targets']} targets passed, "
-        f"including {build['app_tests']} application tests.",
-        f"the {build['binary_bytes']:,}-byte binary",
-        f"binds {build['source_count']} inputs",
-        f"into {full['parts']} parts",
-        f"They finished in {full['wall_s']:,.2f} seconds. Added together, the parts ran for {full['total_s']:,.2f} seconds. "
-        f"The largest process reached {full['peak_kib']:,} KiB. Together they rejected all {full['faults_refused']} deliberate",
-    ]
 
 
 def check_report(text, sentences):

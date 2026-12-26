@@ -49,7 +49,7 @@ We kept surprising rules where a player could rely on them. Changing the special
 | [Members and rights](guild_replay.json) | 2,594 calls for 12 kinds of acts, 1,152 of them to found a guild |
 | [Tax and prices](guildworks_replay.json) | 16,962 results of the three formulas at every rate |
 | [Levels, upgrades, contracts and projects](guildworks_replay.json) | 1,001 levels, 8,640 orders of an upgrade, 3,311 bonuses, 3,000 weekly draws and 2,912 steps of projects |
-| [Whole groups](guildhall_replay.json) | 5,461 acts and 10,866 refusals. After each one we compare all guilds, members, requests and new lines of the history |
+| [Whole groups](guildhall_replay.json) | 5,469 acts and 10,867 refusals. After each one we compare all guilds, members, requests and new lines of the history |
 | [Rankings](guildhall_replay.json) | 6,060 lists for groups with up to 64 guilds, 965 of them with equal guilds and 21 with more than 25 |
 | [Fights with bonuses](guild_fight_replay.json) | 2,464 fights against 107 enemies with 51 pairs of bonus damage and defence |
 | [Gathering with tax and bonuses](guild_gather_replay.json) | 16,419 orders at 25 kinds of places with 11 tax rates and 8 zone events |

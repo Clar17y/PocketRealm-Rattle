@@ -676,7 +676,8 @@ mod tests {
                 let mut g = camp.game(2, at);
                 g.guild.tie = Some(camp.guilds.tie(2, at));
                 let note = guildhall::Act::Note { kind:guildhall::EXPEDITION, facts:[1, 0, 0, 0] };
-                guild_log::enter(&mut g, &vec![note; guildhall::ledger::ENTRIES], at).unwrap();
+                // The first victory already takes one place.
+                guild_log::enter(&mut g, &vec![note; guildhall::ledger::ENTRIES - 1], at).unwrap();
                 g.version += 1;
                 camp.put(2, &g);
                 camp.guilds.follow(2, &g);

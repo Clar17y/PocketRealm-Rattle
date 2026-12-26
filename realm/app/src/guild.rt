@@ -458,17 +458,24 @@ pub mod tests {
         let mut camp = Camp::new("rooms");
         camp.guild(10);
         camp.raise(1);
-        for actor in 1..=3 { camp.act(actor, Action::Gather(0, 30)).unwrap(); }
+        for actor in 1..=3 { camp.act(actor, Action::Gather(0, 40)).unwrap(); }
         let boon = camp.game(2).guild.boon().only(false, &FIGHT);
         assert!(boon.fights() && boon.trained(100) > 100 && boon.tax == 0);
         let boons = |camp: &Camp, actor: u32| camp.game(actor).sites.map_or([Boon::NONE; 2], |log| log.boons());
         camp.act(2, Action::SiteStart(true, 3)).unwrap();
         assert_eq!(boons(&camp, 2), [boon, Boon::NONE]);
-        // The guild makes the player stronger in this room.
-        let room = camp.game(2).sites.unwrap().open.unwrap().room;
-        let alone = crate::site_log::Entry { boon:Boon::NONE, ..room.clone() }.fight().unwrap().hero.stats;
-        let armed = room.fight().unwrap().hero.stats;
-        assert!(armed.low > alone.low && armed.high > alone.high && armed.defence > alone.defence);
+        // The guild makes the player stronger in this room. Strength and an
+        // Alpha Pelt Chest are supplied, because small numbers would only be rounded.
+        let mut room = camp.game(2).sites.unwrap().open.unwrap().room;
+        (room.stats.strength, room.worn[3]) = (40, 34);
+        let force = |room: &crate::site_log::Entry| {
+            let fight = room.fight().unwrap();
+            let p = &fight.hero.stats;
+            [p.low, p.high, p.defence]
+        };
+        let armed = force(&room);
+        room.boon = Boon::NONE;
+        assert!(armed.iter().zip(force(&room)).all(|(with, without)| *with > without));
         // It stays so when the member leaves the guild before the end.
         assert_eq!(camp.decide(2, Act::Leave), 0);
         assert_eq!(camp.game(2).guild.boon(), Boon::NONE);
@@ -484,7 +491,10 @@ pub mod tests {
         for mask in [" 128 0 ", " 64 0 ", " 512 0 "] {
             assert!(Game::decode(text.replace(" 256 0 ", mask).as_bytes(), camp.now).is_err());
         }
-        // Its victories count for a contract, but teach the guild nothing.
+        // Its victories count for a contract, but teach the guild nothing. With
+        // one member less the upgrades help a little less.
+        let boon = camp.game(3).guild.boon().only(false, &FIGHT);
+        assert!(boon.fights() && boon != r.room.boon);
         camp.act(3, Action::Template(Edit::New("Strike".to_string(), rotations::plain(0)))).unwrap();
         let before = camp.guilds.present.hall.guilds[0].xp;
         assert!(matches!(camp.act(3, Action::Room(3)), Ok(Receipt::Site(true))));
