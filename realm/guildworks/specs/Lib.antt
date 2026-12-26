@@ -66,6 +66,33 @@ fifth n = n * n * n * n * n
 abbrev pub reach : ℕ → ℕ
 reach level = 10000000000 * (fifth level * (level * level * level * level))
 
+-- The same number by halving the range of candidates. Fuel counts the halvings.
+abbrev pub twice : ℕ → ℕ
+twice zero = 1
+twice (suc fuel) = 2 * twice fuel
+
+abbrev pub halved : ℕ → ℕ → ℕ → ℕ → ℕ
+halved zero low _ _ = low
+halved (suc fuel) low high goal =
+    cond (eqb (high - low) 1) low
+        (cond (ltb goal (fifth (low + (high - low) / 2)))
+            (halved fuel low (low + (high - low) / 2) goal)
+            (halved fuel (low + (high - low) / 2) high goal))
+
+-- One step after the other while the experience lasts. Fuel counts the levels
+-- still ahead. First the level, then what is left.
+abbrev pub risen : ℕ → ℕ → ℕ → ℕ → ℕ
+risen zero _ level _ = level
+risen (suc fuel) halvings level have =
+    cond (ltb have (halved halvings 0 25118865 (reach level))) level
+        (risen fuel halvings (level + 1) (have - halved halvings 0 25118865 (reach level)))
+
+abbrev pub spared : ℕ → ℕ → ℕ → ℕ → ℕ
+spared zero _ _ have = have
+spared (suc fuel) halvings level have =
+    cond (ltb have (halved halvings 0 25118865 (reach level))) have
+        (spared fuel halvings (level + 1) (have - halved halvings 0 25118865 (reach level)))
+
 -- ---- Bonuses. Effects: 0 skill experience, 1 gathering yield, 2 critical
 -- crafts, 3 damage, 4 defence, 5 travel cost, 6 repair cost. Upgrade kinds are
 -- the first five effects. A tier is named by its guild level.
@@ -189,6 +216,18 @@ free (suc fuel) used place = cond (has used (7 - fuel)) (free fuel used place)
 
 abbrev pub order : ℕ → List ℕ
 order seed = shuffled 7 seed (0 ∷ 1 ∷ 2 ∷ 3 ∷ 4 ∷ 5 ∷ 6 ∷ 7 ∷ [])
+
+-- The kinds of a week: the first one, the next of another category and the
+-- next one that is still free.
+abbrev pub head : List ℕ → ℕ
+head [] = 8
+head (kind ∷ _) = kind
+
+abbrev pub kind_two : List ℕ → ℕ
+kind_two kinds = second kinds (head kinds)
+
+abbrev pub kind_three : List ℕ → ℕ
+kind_three kinds = third kinds (head kinds) (second kinds (head kinds))
 
 -- ---- Projects, in the original's order: 0 Guild Forge, 1 War Room,
 -- 2 Scout Network, 3 Advanced Forge, 4 Barracks, 5 Cartographer's Lodge,

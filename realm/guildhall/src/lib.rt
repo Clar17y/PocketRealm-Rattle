@@ -714,9 +714,9 @@ impl Hall {
     fn draw(&mut self, guild: u32, player: u32, at: u64) {
         let seed = self.seed;
         let Some(g) = self.change(guild) else { return };
-        let (offers, next) = guildworks::weekly(seed, g.level);
+        let (a, b, c, next) = guildworks::weekly(seed, g.level);
         g.week = quests::week(at);
-        g.contracts = offers.iter().map(|offer| Contract { offer: *offer, count: 0, done: false }).collect();
+        g.contracts = [a, b, c].iter().map(|offer| Contract { offer: *offer, count: 0, done: false }).collect();
         g.note(Line { at, kind: DRAWN, who: player, facts: [3, 0, 0, 0] });
         self.seed = next;
     }
