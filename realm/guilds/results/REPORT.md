@@ -74,11 +74,11 @@ Tests and an independent review found five mistakes in our own code before anybo
 
 ## Proof coverage
 
-The proofs cover each single decision about members: which refusal comes first and exactly when an act is allowed. They cover the tax, both price formulas, what fits into the treasury, the experience curve, the 48 hours, all prices and strengths, the draws of a contract and the order of refusals when buying, building and choosing a specialization. The [formal rules](../../guildworks/specs/Lib.antt) state the arithmetic with the same rounding of binary64 numbers as the original.
+The proofs cover each single decision about members: which refusal comes first and exactly when an act is allowed. They cover the tax, both price formulas, what fits into the treasury, level and experience after an award, the 48 hours, all prices and strengths, which contracts a seed gives for a week or as a replacement, and the order of refusals when buying, building and choosing a specialization. The [formal rules](../../guildworks/specs/Lib.antt) state the arithmetic with the same rounding of binary64 numbers as the original.
 
 [`Hall`](../../guildhall/src/lib.rt), which applies an act to the state of all guilds, has no such clauses. That no member gets lost, that every line of the history is right and that the entries of several files add up to one guild rests on the unit tests, the comparison with the original and the private games. Nothing here proves the pages or the files.
 
-All 83 new deliberate faults were refused, 58 of them with a printed counterexample. For the other 25 the checker names the broken rule. The fault harness changes only free functions of a library, so it cannot put faults into `Hall`.
+All 85 new deliberate faults were refused, 56 of them with a printed counterexample. For the other 29 the checker names the broken rule. The fault harness changes only free functions of a library, so it cannot put faults into `Hall`.
 
 ## Limits
 
