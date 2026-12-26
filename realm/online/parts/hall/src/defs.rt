@@ -1,0 +1,439 @@
+//! Static guild definitions, material categories and wire DTO formatters.
+
+use json::{Json, object};
+use onlineworks::{Fault, Work};
+use rows::guild_contracts::GuildContract;
+use rows::guild_projects::GuildProject;
+use rows::guild_upgrades::GuildUpgrade;
+use rows::guilds::Guild;
+
+pub const TWO_HOURS_MS: i64 = 7_200_000;
+pub const WEEK_MS: i64 = 7 * 86_400_000;
+pub const PAGE_SIZE: i64 = 50;
+pub const CREATION_COST: u32 = 50_000;
+pub const JOIN_XP: u32 = 50;
+pub const RESPEC_COST: i32 = 500_000;
+pub const PER_PROJECT_TURN_CAP: i32 = 50_000;
+pub const PER_PROJECT_MATERIAL_CAP: i32 = 200;
+
+pub struct UpgradeTierDef {
+    pub level: i32,
+    pub effect_value: f64,
+    pub cost: i32,
+    pub duration_ms: i64,
+}
+
+pub struct UpgradeDef {
+    pub key: &'static str,
+    pub name: &'static str,
+    pub effect_type: &'static str,
+    pub tiers: &'static [UpgradeTierDef],
+}
+
+pub const UPGRADES: &[UpgradeDef] = &[
+    UpgradeDef {
+        key: "xp_boost",
+        name: "XP Boost",
+        effect_type: "xp_boost",
+        tiers: &[
+            UpgradeTierDef { level: 1, effect_value: 0.05, cost: 5_000, duration_ms: TWO_HOURS_MS },
+            UpgradeTierDef { level: 10, effect_value: 0.10, cost: 10_000, duration_ms: TWO_HOURS_MS },
+            UpgradeTierDef { level: 25, effect_value: 0.15, cost: 20_000, duration_ms: TWO_HOURS_MS },
+        ],
+    },
+    UpgradeDef {
+        key: "gathering_yield",
+        name: "Gathering Yield",
+        effect_type: "gathering_yield",
+        tiers: &[
+            UpgradeTierDef { level: 1, effect_value: 0.10, cost: 5_000, duration_ms: TWO_HOURS_MS },
+            UpgradeTierDef { level: 10, effect_value: 0.20, cost: 10_000, duration_ms: TWO_HOURS_MS },
+            UpgradeTierDef { level: 25, effect_value: 0.30, cost: 20_000, duration_ms: TWO_HOURS_MS },
+        ],
+    },
+    UpgradeDef {
+        key: "crafting_fortune",
+        name: "Crafting Fortune",
+        effect_type: "crafting_crit",
+        tiers: &[
+            UpgradeTierDef { level: 1, effect_value: 0.05, cost: 8_000, duration_ms: TWO_HOURS_MS },
+            UpgradeTierDef { level: 10, effect_value: 0.10, cost: 15_000, duration_ms: TWO_HOURS_MS },
+            UpgradeTierDef { level: 25, effect_value: 0.15, cost: 25_000, duration_ms: TWO_HOURS_MS },
+        ],
+    },
+    UpgradeDef {
+        key: "warriors_might",
+        name: "Warrior's Might",
+        effect_type: "combat_damage",
+        tiers: &[
+            UpgradeTierDef { level: 1, effect_value: 0.05, cost: 8_000, duration_ms: TWO_HOURS_MS },
+            UpgradeTierDef { level: 10, effect_value: 0.10, cost: 15_000, duration_ms: TWO_HOURS_MS },
+            UpgradeTierDef { level: 25, effect_value: 0.15, cost: 25_000, duration_ms: TWO_HOURS_MS },
+        ],
+    },
+    UpgradeDef {
+        key: "iron_skin",
+        name: "Iron Skin",
+        effect_type: "defense_boost",
+        tiers: &[
+            UpgradeTierDef { level: 1, effect_value: 0.05, cost: 5_000, duration_ms: TWO_HOURS_MS },
+            UpgradeTierDef { level: 10, effect_value: 0.10, cost: 10_000, duration_ms: TWO_HOURS_MS },
+            UpgradeTierDef { level: 25, effect_value: 0.15, cost: 20_000, duration_ms: TWO_HOURS_MS },
+        ],
+    },
+];
+
+pub fn find_upgrade(key: &str) -> Option<&'static UpgradeDef> {
+    UPGRADES.iter().find(|d| d.key == key)
+}
+
+pub const CONTRACT_KEYS: [&str; 8] = [
+    "kill_count",
+    "kill_family",
+    "boss_rounds",
+    "craft_items",
+    "craft_rare",
+    "gather_actions",
+    "exploration_turns",
+    "pvp_wins",
+];
+
+pub fn contract_name(key: &str) -> &str {
+    match key {
+        "kill_count" => "Mob Slayer",
+        "kill_family" => "Family Hunter",
+        "boss_rounds" => "Boss Challenger",
+        "craft_items" => "Master Crafter",
+        "craft_rare" => "Rare Artisan",
+        "gather_actions" => "Resource Gatherer",
+        "exploration_turns" => "Pathfinder",
+        "pvp_wins" => "Arena Champion",
+        _ => key,
+    }
+}
+
+pub struct ProjectDef {
+    pub index: u32,
+    pub key: &'static str,
+    pub name: &'static str,
+    pub description: &'static str,
+    pub level: i32,
+    pub prerequisites: &'static [&'static str],
+    pub material_costs: &'static [(&'static str, i32)],
+    pub member_turn_goal: i32,
+    pub perks: &'static [(&'static str, f64)],
+    pub guild_xp_reward: u32,
+}
+
+pub const PROJECTS: &[ProjectDef] = &[
+    ProjectDef {
+        index: 0,
+        key: "guild_forge",
+        name: "Guild Forge",
+        description: "A communal forge that improves crafting outcomes for all members.",
+        level: 1,
+        prerequisites: &[],
+        material_costs: &[("ore", 1_000), ("ingot", 500)],
+        member_turn_goal: 150_000,
+        perks: &[("craftingCrit", 0.05)],
+        guild_xp_reward: 500,
+    },
+    ProjectDef {
+        index: 1,
+        key: "war_room",
+        name: "War Room",
+        description: "A strategic planning center that sharpens combat skills.",
+        level: 1,
+        prerequisites: &[],
+        material_costs: &[("leather", 750), ("plank", 500)],
+        member_turn_goal: 150_000,
+        perks: &[("xpBoost", 0.05)],
+        guild_xp_reward: 500,
+    },
+    ProjectDef {
+        index: 2,
+        key: "scout_network",
+        name: "Scout Network",
+        description: "A network of scouts that reduces travel time across zones.",
+        level: 1,
+        prerequisites: &[],
+        material_costs: &[("herb", 500), ("plank", 750)],
+        member_turn_goal: 150_000,
+        perks: &[("travelCostReduction", 0.10)],
+        guild_xp_reward: 500,
+    },
+    ProjectDef {
+        index: 3,
+        key: "advanced_forge",
+        name: "Advanced Forge",
+        description: "An upgraded forge with superior tools and techniques.",
+        level: 2,
+        prerequisites: &["guild_forge"],
+        material_costs: &[("ore", 2_500), ("ingot", 1_000)],
+        member_turn_goal: 500_000,
+        perks: &[("craftingCrit", 0.10)],
+        guild_xp_reward: 1_000,
+    },
+    ProjectDef {
+        index: 4,
+        key: "barracks",
+        name: "Barracks",
+        description: "Training grounds that hone combat expertise.",
+        level: 2,
+        prerequisites: &["war_room"],
+        material_costs: &[("leather", 1_500), ("ingot", 1_000)],
+        member_turn_goal: 500_000,
+        perks: &[("xpBoost", 0.10)],
+        guild_xp_reward: 1_000,
+    },
+    ProjectDef {
+        index: 5,
+        key: "cartographers_lodge",
+        name: "Cartographer's Lodge",
+        description: "Expert mapmakers chart safer and faster travel routes.",
+        level: 2,
+        prerequisites: &["scout_network"],
+        material_costs: &[("plank", 1_250), ("herb", 1_000)],
+        member_turn_goal: 500_000,
+        perks: &[("travelCostReduction", 0.20)],
+        guild_xp_reward: 1_000,
+    },
+    ProjectDef {
+        index: 6,
+        key: "apothecary",
+        name: "Apothecary",
+        description: "An alchemical lab that reduces repair costs guild-wide.",
+        level: 2,
+        prerequisites: &[],
+        material_costs: &[("herb", 1_000), ("cloth", 750)],
+        member_turn_goal: 500_000,
+        perks: &[("repairCostReduction", 0.10)],
+        guild_xp_reward: 800,
+    },
+    ProjectDef {
+        index: 7,
+        key: "master_workshop",
+        name: "Master Workshop",
+        description: "The pinnacle of guild craftsmanship.",
+        level: 3,
+        prerequisites: &["advanced_forge", "apothecary"],
+        material_costs: &[("ore", 5_000), ("ingot", 2_500), ("herb", 1_500)],
+        member_turn_goal: 1_000_000,
+        perks: &[("craftingCrit", 0.15)],
+        guild_xp_reward: 2_000,
+    },
+    ProjectDef {
+        index: 8,
+        key: "raid_hall",
+        name: "Raid Hall",
+        description: "A war council chamber for elite combat coordination.",
+        level: 3,
+        prerequisites: &["barracks", "apothecary"],
+        material_costs: &[("leather", 2_500), ("ingot", 2_000), ("plank", 1_500)],
+        member_turn_goal: 1_000_000,
+        perks: &[("xpBoost", 0.15)],
+        guild_xp_reward: 2_000,
+    },
+    ProjectDef {
+        index: 9,
+        key: "explorers_guild",
+        name: "Explorer's Guild",
+        description: "Master explorers that command unmatched knowledge of the land.",
+        level: 3,
+        prerequisites: &["cartographers_lodge", "apothecary"],
+        material_costs: &[("plank", 2_500), ("herb", 2_000), ("cloth", 1_500)],
+        member_turn_goal: 1_000_000,
+        perks: &[("travelCostReduction", 0.30), ("gatheringYield", 0.15)],
+        guild_xp_reward: 2_000,
+    },
+];
+
+pub fn find_project(key: &str) -> Option<&'static ProjectDef> {
+    PROJECTS.iter().find(|d| d.key == key)
+}
+
+const MATERIAL_CATEGORIES: &[(&str, &[&str])] = &[
+    ("ore", &["Copper Ore", "Tin Ore", "Iron Ore", "Sandstone", "Dark Iron Ore", "Mithril Ore", "Ancient Ore"]),
+    ("ingot", &["Copper Ingot", "Tin Ingot", "Iron Ingot", "Cut Stone", "Dark Iron Ingot", "Mithril Ingot", "Ancient Ingot"]),
+    ("log", &["Oak Log", "Maple Log", "Fungal Wood", "Elderwood Log", "Willow Log", "Bogwood Log", "Crystal Wood", "Petrified Wood"]),
+    ("plank", &["Oak Plank", "Maple Plank", "Fungal Plank", "Elderwood Plank", "Willow Plank", "Bogwood Plank", "Crystal Plank", "Petrified Plank"]),
+    ("herb", &["Forest Sage", "Moonpetal", "Cave Moss", "Starbloom", "Glowcap Mushroom", "Windbloom", "Gravemoss", "Shimmer Fern", "Abyssal Kelp"]),
+    ("leather", &["Rat Leather", "Boar Leather", "Wolf Leather", "Bat Leather", "Warg Leather", "Croc Leather", "Naga Leather"]),
+    ("cloth", &["Silk Cloth", "Woven Cloth", "Fae Fabric", "Cursed Fabric", "Ethereal Cloth", "Spectral Fabric"]),
+];
+
+pub fn material_category(template_name: &str) -> Option<&'static str> {
+    for (category, names) in MATERIAL_CATEGORIES {
+        if names.contains(&template_name) {
+            return Some(category);
+        }
+    }
+    None
+}
+
+pub struct SpecTierDef {
+    pub tier: i32,
+    pub guild_level_gate: i32,
+    pub bonuses: &'static [(&'static str, f64)],
+}
+
+pub struct SpecDef {
+    pub path: &'static str,
+    pub name: &'static str,
+    pub description: &'static str,
+    pub tiers: &'static [SpecTierDef],
+}
+
+pub const SPECIALIZATIONS: &[SpecDef] = &[
+    SpecDef {
+        path: "warfare",
+        name: "Warfare",
+        description: "Focused on combat prowess and boss encounters.",
+        tiers: &[
+            SpecTierDef { tier: 1, guild_level_gate: 10, bonuses: &[("xpBoost", 0.05), ("combatDamage", 0.05)] },
+            SpecTierDef { tier: 2, guild_level_gate: 25, bonuses: &[("xpBoost", 0.10), ("combatDamage", 0.10)] },
+            SpecTierDef { tier: 3, guild_level_gate: 40, bonuses: &[("xpBoost", 0.15), ("combatDamage", 0.15), ("defenseBoost", 0.05)] },
+        ],
+    },
+    SpecDef {
+        path: "industry",
+        name: "Industry",
+        description: "Focused on crafting excellence and gathering efficiency.",
+        tiers: &[
+            SpecTierDef { tier: 1, guild_level_gate: 10, bonuses: &[("craftingCrit", 0.05), ("gatheringYield", 0.10)] },
+            SpecTierDef { tier: 2, guild_level_gate: 25, bonuses: &[("craftingCrit", 0.10), ("gatheringYield", 0.20), ("repairCostReduction", 0.10)] },
+            SpecTierDef { tier: 3, guild_level_gate: 40, bonuses: &[("craftingCrit", 0.15), ("gatheringYield", 0.30), ("repairCostReduction", 0.20)] },
+        ],
+    },
+    SpecDef {
+        path: "discovery",
+        name: "Discovery",
+        description: "Focused on exploration and resource acquisition.",
+        tiers: &[
+            SpecTierDef { tier: 1, guild_level_gate: 10, bonuses: &[("travelCostReduction", 0.10), ("gatheringYield", 0.15)] },
+            SpecTierDef { tier: 2, guild_level_gate: 25, bonuses: &[("travelCostReduction", 0.20), ("gatheringYield", 0.30)] },
+            SpecTierDef { tier: 3, guild_level_gate: 40, bonuses: &[("travelCostReduction", 0.30), ("gatheringYield", 0.50)] },
+        ],
+    },
+];
+
+pub fn find_spec(path: &str) -> Option<&'static SpecDef> {
+    SPECIALIZATIONS.iter().find(|s| s.path == path)
+}
+
+pub fn date(ms: i64) -> Work<String> {
+    Ok(onlineturns::iso(u64::try_from(ms).map_err(|_| Fault::BadRow)?))
+}
+
+pub fn guild_json(guild: &Guild, member_count: i64, leader_username: Option<&str>) -> Work<Json> {
+    let level_u32 = u32::try_from(guild.level.max(0)).map_err(|_| Fault::BadRow)?;
+    let max_members = guilds::room(level_u32);
+    let treasury_cap = guildworks::vault(level_u32);
+    let mut fields = vec![
+        ("id".to_string(), Json::from(guild.id.as_str())),
+        ("name".to_string(), Json::from(guild.name.as_str())),
+        ("tag".to_string(), Json::from(guild.tag.as_str())),
+        ("description".to_string(), Json::from(guild.description.clone())),
+        ("leaderId".to_string(), Json::from(guild.leader_id.as_str())),
+    ];
+    if let Some(name) = leader_username {
+        fields.push(("leaderUsername".to_string(), Json::from(name)));
+    }
+    fields.push(("level".to_string(), Json::from(f64::from(guild.level))));
+    fields.push(("xp".to_string(), Json::from(guild.xp.to_string())));
+    fields.push(("memberCount".to_string(), Json::from(member_count as f64)));
+    fields.push(("maxMembers".to_string(), Json::from(max_members)));
+    fields.push(("recruitmentMode".to_string(), Json::from(guild.recruitment_mode.as_str())));
+    fields.push(("minLevelRequirement".to_string(), Json::from(f64::from(guild.min_level_requirement))));
+    fields.push(("taxRate".to_string(), Json::from(f64::from(guild.tax_rate))));
+    fields.push(("specialization".to_string(), Json::from(guild.specialization.clone())));
+    fields.push(("renown".to_string(), Json::from(f64::from(guild.renown))));
+    fields.push(("seasonalRenown".to_string(), Json::from(f64::from(guild.seasonal_renown))));
+    fields.push(("treasuryTurns".to_string(), Json::from(f64::from(guild.treasury_turns))));
+    fields.push(("treasuryCap".to_string(), Json::from(treasury_cap)));
+    fields.push(("createdAt".to_string(), Json::from(date(guild.created_at)?)));
+    Ok(Json::Object(fields))
+}
+
+pub fn upgrade_json(row: &GuildUpgrade) -> Work<Json> {
+    let def = find_upgrade(&row.upgrade_type);
+    let tier_def = def.and_then(|d| d.tiers.iter().find(|t| t.level == row.tier));
+    let effect_type = def.map_or(row.upgrade_type.as_str(), |d| d.effect_type);
+    let effect_value = tier_def.map_or(0.0, |t| t.effect_value);
+    Ok(object! {
+        "id": row.id.as_str(),
+        "upgradeKey": row.upgrade_type.as_str(),
+        "tier": f64::from(row.tier),
+        "effectType": effect_type,
+        "effectValue": effect_value,
+        "activatedAt": date(row.activated_at)?,
+        "expiresAt": date(row.expires_at)?,
+        "activatedBy": row.activated_by.as_str(),
+    })
+}
+
+pub fn contract_json(row: &GuildContract) -> Work<Json> {
+    Ok(object! {
+        "id": row.id.as_str(),
+        "contractKey": row.contract_key.as_str(),
+        "name": contract_name(&row.contract_key),
+        "targetValue": f64::from(row.target_value),
+        "currentValue": f64::from(row.current_value),
+        "status": row.status.as_str(),
+        "rewardGuildXp": f64::from(row.reward_guild_xp),
+        "rewardTreasuryTurns": f64::from(row.reward_treasury_turns),
+        "rewardRenown": f64::from(row.reward_renown),
+        "weekStartedAt": date(row.week_started_at)?,
+        "expiresAt": date(row.expires_at)?,
+    })
+}
+
+pub fn parse_materials_map(raw: &str) -> Vec<(String, i32)> {
+    let Some(Json::Object(fields)) = json::read(raw.as_bytes()) else { return Vec::new() };
+    let mut out = Vec::new();
+    for (k, v) in fields {
+        if let Json::Number(n) = v {
+            if n.is_finite() && n.fract() == 0.0 && n >= 0.0 && n <= f64::from(i32::MAX) {
+                out.push((k, n as i32));
+            }
+        }
+    }
+    out
+}
+
+pub fn materials_map_json(entries: &[(String, i32)]) -> Json {
+    Json::Object(entries.iter().map(|(k, v)| (k.clone(), Json::from(f64::from(*v)))).collect())
+}
+
+pub fn project_json(row: &GuildProject, def: Option<&ProjectDef>) -> Work<Json> {
+    let costs = def.map_or(Vec::new(), |d| {
+        d.material_costs.iter().map(|(c, q)| object! { "category": *c, "quantity": f64::from(*q) }).collect()
+    });
+    let perks = def.map_or(Vec::new(), |d| {
+        d.perks.iter().map(|(e, v)| object! { "effectType": *e, "value": *v }).collect()
+    });
+    let progress = materials_map_json(&parse_materials_map(&row.materials_progress));
+    let completed = match row.completed_at {
+        Some(ts) => Json::from(date(ts)?),
+        None => Json::Null,
+    };
+    Ok(object! {
+        "id": row.id.as_str(),
+        "projectKey": row.project_key.as_str(),
+        "name": def.map_or(row.project_key.as_str(), |d| d.name),
+        "description": def.map_or("", |d| d.description),
+        "level": f64::from(def.map_or(0, |d| d.level)),
+        "status": row.status.as_str(),
+        "materialCosts": Json::List(costs),
+        "materialsProgress": progress,
+        "memberTurnGoal": f64::from(def.map_or(0, |d| d.member_turn_goal)),
+        "turnsContributed": f64::from(row.turns_contributed),
+        "perks": Json::List(perks),
+        "startedAt": date(row.started_at)?,
+        "completedAt": completed,
+    })
+}
+
+pub fn bonuses_json(bonuses: &[(&str, f64)]) -> Json {
+    Json::List(bonuses.iter().map(|(e, v)| object! { "effectType": *e, "value": *v }).collect())
+}
