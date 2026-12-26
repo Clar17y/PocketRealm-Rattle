@@ -3,8 +3,8 @@
 use crate::combat::step;
 use crate::goods::{NOW, RANKS};
 use crate::missing::journeys;
-use siteplay::data;
 use crate::paper::{F, decimal, fill, fp, percent, whole};
+use siteplay::data;
 
 const HOUR: u64 = 3_600_000;
 const SIZES: [&str; 3] = ["Small", "Medium", "Large"];

@@ -64,57 +64,59 @@ fn talents_range() -> (u32, u32) {
     (low, high)
 }
 
-pub fn damage_page() -> String {
-    let mut styles = String::new();
+/// What one point of each style's attribute adds to a value of a fighter.
+fn per_point(value: impl Fn(&damage::Player) -> u32) -> String {
+    let mut rows = String::new();
     for (i, (style, attribute)) in STYLES.iter().enumerate() {
         let i = i as u32;
-        let gain = hero(i, 1, 0, 1, 0, 0).attack.saturating_sub(hero(i, 1, 0, 0, 0, 0).attack);
-        styles.push_str(&format!("| {} | {} | {}\n", style, attribute, gain));
+        let gain = value(&hero(i, 1, 0, 1, 0, 0)).saturating_sub(value(&hero(i, 1, 0, 0, 0, 0)));
+        rows.push_str(&format!("\n| {} | {} | {}", style, attribute, gain));
     }
+    rows
+}
+
+pub fn damage_page() -> String {
     let base = hero(0, 0, 0, 0, 0, 0);
     let (low, high) = talents_range();
     let mut ranges = String::new();
     for total in [10u32, 25, 50, 100, 200] {
         let p = hero(0, total, 0, 0, 0, 0);
-        ranges.push_str(&format!("| {} | {}–{}\n", total, p.low, p.high));
+        ranges.push_str(&format!("\n| {} | {}–{}", total, p.low, p.high));
     }
     let half = halving();
     let mut curve = String::new();
     for d in [half / 4, half / 2, half, half * 2, half * 4] {
-        curve.push_str(&format!("| {} | {}\n", d, percent(reduction(d), 0)));
+        curve.push_str(&format!("\n| {} | {}", d, percent(reduction(d), 0)));
     }
     let floor = damage::strike(1, 1, 0, 0, 0, fp(1_000_000), fp(0), fp(0), fp(0), fp(0), fp(0), fp(1)).damage;
     fill("= Total attack
 > total attack = skill level + weapon power + attribute
 The attribute depends on the style of the attack:
-| Style | Attribute | Attack per point
-{}
+| Style | Attribute | Attack per point{}
 = Damage range
 > lowest = {} + total attack ÷ {}, rounded down
 > highest = {} + total attack ÷ {}, rounded down
 The roll is a whole number in this range, each as likely as the next.
-| Total attack | Range
-{}
+| Total attack | Range{}
 = Action
 The action scales the roll. Light Attack uses {}, Normal Attack {}, Heavy Attack {}, and talents range from {} to {}. [Combat Actions](combat/actions) lists them all.
 > scaled damage = roll × action, rounded down
 = Defence
 Physical attacks meet Defence, magic attacks meet Magic Defence. Every point helps a little less than the one before.
 > reduction = defence ÷ (defence + {})
-| Defence | Reduction
-{}
+| Defence | Reduction{}
 The same rule holds in every kind of fight.
 = Final damage
 > damage = scaled damage × (1 − reduction), rounded down, at least {}
 A [critical hit](combat/critical-hits) raises the scaled damage before the defence lowers it.
 = Who strikes first
 In hunts, ambushes and the Arena both sides roll a twenty-sided die once before the first round. You add 1 for every {} points of Evasion and win a tie. In the Arena the challenger wins it. The order stays the same for the whole fight. In all other fights the players go first in every round.",
-        &[styles.trim_end().to_string(),
+        &[per_point(|p| p.attack),
           whole(base.low as u64), whole(step(|n| hero(0, n, 0, 0, 0, 0).low) as u64),
           whole(base.high as u64), whole(step(|n| hero(0, n, 0, 0, 0, 0).high) as u64),
-          ranges.trim_end().to_string(),
+          ranges,
           times(tactics::rule(0).power), times(tactics::rule(1).power), times(tactics::rule(2).power), times(low), times(high),
-          whole(half as u64), curve.trim_end().to_string(), whole(floor as u64),
+          whole(half as u64), curve, whole(floor as u64),
           whole(step(|n| hero(0, 0, 0, 0, 0, n).speed) as u64)])
 }
 
@@ -138,24 +140,17 @@ fn reach(mode: u32, die: bool) -> (F, F) {
 }
 
 pub fn hit_page() -> String {
-    let mut styles = String::new();
-    for (i, (style, attribute)) in STYLES.iter().enumerate() {
-        let i = i as u32;
-        let gain = hero(i, 1, 0, 1, 0, 0).accuracy.saturating_sub(hero(i, 1, 0, 0, 0, 0).accuracy);
-        styles.push_str(&format!("| {} | {} | {}\n", style, attribute, gain));
-    }
     let mut modes = String::new();
     for (mode, name, die) in FIGHTS {
         let ((low, high), real) = (reach(mode, false), reach(mode, die));
         let p = accuracy::prepare(mode, fp(1), fp(0));
-        modes.push_str(&format!("| {} | {} | {} | {} | {} | {} | {}–{}\n", name, percent(low, 0), percent(high, 0),
+        modes.push_str(&format!("\n| {} | {} | {} | {} | {} | {} | {}–{}", name, percent(low, 0), percent(high, 0),
             decimal(p.ratio), decimal(p.exponent), if die { "Yes" } else { "No" }, percent(real.0, 1), percent(real.1, 1)));
     }
     let mut table = String::new();
     for avoid in [0u32, 10, 25, 50, 100] {
-        table.push_str(&format!("| {}", avoid));
+        table.push_str(&format!("\n| {}", avoid));
         for hit in [10u32, 25, 50, 100] { table.push_str(&format!(" | {}", percent(overall(curve(1, hit, avoid)), 0))); }
-        table.push('\n');
     }
     fill("= The curve
 > curve = 1 ÷ (1 + ((avoid score + bias) ÷ hit score) ^ exponent)
@@ -164,22 +159,19 @@ pub fn hit_page() -> String {
 In most fights an attack first rolls a twenty-sided die. A 1 always misses and a 20 always hits. For every other face the curve decides. In encounter sites and expeditions there is no die, and the curve decides alone.
 = Hit score
 > hit score = skill level ÷ {}, rounded down + accuracy of your equipment + attribute + accuracy of the action
-| Style | Attribute | Accuracy per point
-{}
+| Style | Attribute | Accuracy per point{}
 The hit score counts as at least 1.
 = Avoid score
 > avoid score = dodge of your equipment + Evasion
 An opponent uses its own evasion. The avoid score counts as at least 0.
 = Kinds of fights
-| Fight | Lowest | Highest | Bias | Exponent | Die | Real chance
-{}
+| Fight | Lowest | Highest | Bias | Exponent | Die | Real chance{}
 Your opponents follow the same rules. Only the moves of a world boss and the special moves of [elites](exploration/mob-roles) and expedition bosses never miss.
 = Hunting in numbers
 Your real chance with the die, for four hit scores:
-| Avoid score | Hit 10 | Hit 25 | Hit 50 | Hit 100
-{}",
-        &[whole(step(|n| hero(0, n, 0, 0, 0, 0).accuracy) as u64), styles.trim_end().to_string(),
-          modes.trim_end().to_string(), table.trim_end().to_string()])
+| Avoid score | Hit 10 | Hit 25 | Hit 50 | Hit 100{}",
+        &[whole(step(|n| hero(0, n, 0, 0, 0, 0).accuracy) as u64), per_point(|p| p.accuracy),
+          modes, table])
 }
 
 /// The first whole percentage that is no critical hit any more.
@@ -382,7 +374,7 @@ pub fn defence_page() -> String {
     let mut channels = String::new();
     for i in 0..COUNT {
         let Some(a) = action(i) else { continue };
-        if a.channeling { channels.push_str(&format!("{}- {}", if channels.is_empty() { "" } else { "\n" }, a.name)); }
+        if a.channeling { channels.push_str(&format!("\n- {}", a.name)); }
     }
     fill("= Defend
 Defend is free and lowers every hit you take in the round.
@@ -399,8 +391,7 @@ Costs {}. A magic attack misses you completely. Against a physical attack it is 
 | Buff or healing | No use | No use | No use
 Neither Counter nor Ward stops damage over time that already works on you.
 = Channeling
-These actions leave you open in their round:
-{}
+These actions leave you open in their round:{}
 A hit on a channeling target is worth more:
 > scaled damage = roll × action × {}, rounded down
 A critical hit and the defence follow afterwards. A monster is open in the round in which it casts a spell without damage.",
@@ -425,11 +416,10 @@ pub fn prefix_page() -> String {
     for k in 0..11u32 {
         let (name, text) = PREFIXES[k as usize];
         let s = prefixes::apply(k, 100, 100, 100, 100, 100, 100, 100, 100, 0);
-        let share = |n: u32| times(n);
         rows.push_str(&format!("\n| {} | {} | {} | {} | {} | {} | {} | {} | {}", name,
-            percent(fp(chances[k as usize]) / fp(10_000), 1), share(s.hp), share(s.accuracy), share(s.defence),
-            share(s.magic_defence), share(s.evasion), share(s.low), share(s.xp)));
-        if !text.is_empty() { about.push_str(&format!("{}- {}: {}", if about.is_empty() { "" } else { "\n" }, name, text)); }
+            percent(fp(chances[k as usize]) / fp(10_000), 1), times(s.hp), times(s.accuracy), times(s.defence),
+            times(s.magic_defence), times(s.evasion), times(s.low), times(s.xp)));
+        if !text.is_empty() { about.push_str(&format!("\n- {}: {}", name, text)); }
         let c = prefixes::schedule(k);
         if c.first > 0 {
             let cast = match k { 7 => "Shamanic Bolt", 8 => "Venom Spit", _ => "Spectral Burst" };
@@ -440,8 +430,7 @@ pub fn prefix_page() -> String {
 Each opponent of a hunt or an ambush and each one in a site draws its prefix at random. The table shows the chance and what the prefix does to the base values. Results are rounded down.
 | Prefix | Chance | HP | Accuracy | Defence | Magic Defence | Evasion | Damage | XP{}
 A prefix changes nothing about what an opponent [drops](items/drops). World bosses never have one.
-= What they are like
-{}
+= What they are like{}
 = Spells
 | Prefix | Spell | First round | Then every (rounds){}
 In these rounds the opponent casts instead of its normal attack. The spell does the damage of a normal attack, but as magic damage: Magic Defence and Ward help against it, Counter does not. All its other attacks stay physical, even those of a Shaman or a Spectral opponent.",
