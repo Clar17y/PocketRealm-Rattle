@@ -4,9 +4,9 @@ The lab runs the compiled [PocketRealm API at 49b2bb4e](https://github.com/Clar1
 It records HTTP replies, Socket.IO messages and changes across 87 PostgreSQL tables.
 Replay sends the saved requests to a test server and reports differences.
 
-In one full replay, the original matched the recordings exactly on 2,650
-of 2,685 steps across 55 suites. The [replay report](verification/README.md)
-explains the 35 differing steps and why the count varies. See the [route matrix](COVERAGE.md) for outcomes and the
+In one full replay, the original matched the recordings exactly on 2,648
+of 2,684 steps across 55 suites. The [replay report](verification/README.md)
+explains the 36 differing steps and why the count varies. See the [route matrix](COVERAGE.md) for outcomes and the
 [contract](CONTRACT.md) for scenario checks. The [speed tests](measurements/README.md)
 use a separate workload and random stream.
 
@@ -145,9 +145,11 @@ Row differences include the table and primary key. A simultaneous step gives its
 For later steps, `previousBatch` identifies the last multi-request group. The `bankWriters`
 and `interleave` fields identify additional database clients on the step itself.
 Replay continues after a differing answer, failed connection or mismatched row.
-A failed fixture, cache setup or observation stops that suite. The diagnostic
-names the suite, step (or opening), phase and number of steps still uncompared.
-This includes the current step until comparison finishes. A rejected row setup
+A failed setup, server startup, recording load or observation stops that suite.
+The diagnostic names the suite, step (or opening), phase and number of steps
+still uncompared. This includes the current step until comparison finishes.
+If the recording cannot be read, the count is `unknown`. A failure to count
+steps preserves the original setup or startup error. A rejected row setup
 lists the tables in the submitted changes and the available database codes and
 detail. For example, Prisma can report `P2010` and PostgreSQL `23505` with
 only the duplicate key columns and values. Other suites still run. A fixture or
@@ -209,13 +211,14 @@ Record all ordinary suites first, then make their recordings available before re
 only the files requested from each lab. Other files in the output may be older copies.
 Run the coverage check and replay after assembling the complete set.
 
-If a suite fails, the launcher copies out the completed suites and returns
-exit 2. It also copies the route and environment files and, for `--fresh`,
-the new starting snapshots when at least one suite finished. Use a new output
-directory for a refresh. Existing files for failed suites stay untouched and
-can belong to an older generation. Repeat any failed suites with the same
-starting pair before publishing. Both bank suites reject a source that failed
-earlier in the same run.
+If a suite fails, the launcher returns exit 2 and names the failed suites.
+A partial `record --fresh` **copies nothing** to the default directory.
+With `--output DIR` or without `--fresh`, the launcher copies completed suites
+and the route and environment files if any suite finished. A fresh run with
+explicit output also copies the new starting snapshots. Use an empty output
+directory because files for failed suites stay untouched. Retry failed suites
+with the same starting pair before publishing. Both bank suites reject a
+source that failed earlier in the same run.
 
 ### Concurrent state changes
 
@@ -251,7 +254,8 @@ These include a missed bank conflict in `rooms` or `spar`, a missed interleaving
 or abandonment in `rechecks`, an early treasury check in the delayed `guild` batch,
 and missing paired outcomes in `baglimits`, `craftlimits` or `recovery`.
 For those pairs the recorder requires one 200 and one specified 409, except
-for `recovery/resolve-twice`, which targets one 200 and one 500.
+for `recovery/resolve-twice`, which requires one 200, one 500 and
+a single 50-turn debit.
 Each attempt restores the starting rows, flushes Redis and restarts the original.
 Only the successful attempt is saved. Retry notices go to stderr. Ordinary
 assertions and setup failures stop the suite immediately. Replay never retries.

@@ -29,7 +29,9 @@ the resulting requests and setup rows without running the scenario code again.
 | [escapes](cases/escapes.mjs) | Observe both kinds of escape and a knockout. Meet a wounded opponent again, age the wound and verify full health and removal of the old row. |
 | [finale](cases/finale.mjs) | Rank seasonal characters, grant permanent rewards and reconcile each merge result with the character, archive, account view and final season status. |
 | [tavern](cases/tavern.mjs) | Link reactions to achievement and discovery announcements. Check a second read and an expired announcement for both a returning and a new listener. |
-| [guild](cases/guild.mjs) | A grant of 5,000 turns raises the treasury from 3,000 to 8,000. Check the undelayed race against its replies. In a separate batch delay Crafting Fortune by 250 ms and require both successes and a zero balance. |
+| [guild](cases/guild.mjs) | After disband, use a new guild. Grant 5,000 turns on top of 3,000 and delay Crafting Fortune by 250 ms. Require both successes and a zero balance. Record the upgrade deletion and reset to 3,000 before the final undelayed race. Check the balance against its replies. |
+| [expedition](cases/expedition.mjs) | Sign up fighters sequentially before combat. When the wipe reopens recruitment, race two signups, verify both members and abandon the expedition. |
+| [recovery](cases/recovery.mjs) | Resolve the same one-room site twice concurrently. Require one 200 and one 500 `INTERNAL_ERROR` and verify that the turn bank fell by exactly 50. |
 | [boss](cases/boss.mjs) | The final round kills a wounded boss, grants loot, closes the event and removes the boss from the active list. Race two signups on a separate encounter and verify the list is empty after cancellation. |
 | [combat](cases/combat.mjs) and [forage](cases/forage.mjs) | Remove starter discoveries before testing empty lists. Win with three attack skills and verify a defeat leaves a wounded creature in storage. |
 | [rechecks](cases/rechecks.mjs) | Require 409 `OUT_OF_BRACKET` after a rating change, 409 `CONCURRENT_MODIFICATION` after a round advance and 409 `ENCOUNTER_SITE_UNAVAILABLE` after abandonment. |
@@ -63,8 +65,10 @@ observations, even when the original itself leaves an inconsistent state.
   zero HP outside recovery. Actual knockout fixtures use zero HP and a
   recovery cost of one turn per maximum HP. The starting maximum is 104
   (100 base, five per vitality point at zero vitality, four from the buckler).
+  The Arena race resets both attackers to one HP and clears recovery costs.
   Guild XP measures progress **within** a level. The original subtracts each
-  level's cost, so a new level can start at zero XP.
+  level's cost, so a new level can start at zero XP. The last `guild` batch
+  removes an active upgrade before its normal expiry to repeat the purchase.
 * `inventory` and `craftlimits` stack non-stackable swords. `craftlimits`
   uses an unknown recipe skill and a missing material. `baglimits` adds
   slotless armour, a weapon with an unknown skill, an inert potion and ore

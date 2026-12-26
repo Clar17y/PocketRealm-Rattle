@@ -124,18 +124,23 @@ In `guild/guild-upgrade-treasury-race` two players reserve distinct 5,000-turn u
 against the same 5,000-turn treasury. Both returned 200. The resulting guild row held
 **−5,000 turns**. Treat this as an accounting defect when assessing intentional changes.
 
-In `guild/guild-admin-treasury-vs-upgrade-race`, the treasury starts at 3,000.
-The 8,000-turn Crafting Fortune upgrade reached `INSUFFICIENT_TREASURY` before
-the grant became visible. The successful grant left 8,000 turns. A successful
-upgrade is recorded separately in `guild/guild-grant-before-upgrade`.
-Starting the upgrade 250 ms later gave two 200 replies. The grant reported
-8,000 and the committed balance fell to zero.
+After disbanding the first guild, the suite uses a new guild for both grant
+cases. In `guild/guild-grant-before-upgrade`, the 5,000-turn grant raised the
+treasury from 3,000 to 8,000. Crafting Fortune started 250 ms later and spent
+all 8,000 turns. Both requests returned 200.
+
+The setup for `guild/guild-admin-treasury-vs-upgrade-race` deletes that upgrade
+and resets the treasury to 3,000. Without the delay, the upgrade returned
+400 `INSUFFICIENT_TREASURY` before the grant became visible. The grant left
+8,000 turns. If the grant commits first, the upgrade can succeed and leave
+zero. This race ends the suite, so neither outcome affects a later step.
 
 In `contention`, three simultaneous exchanges spent 10, 11 and 12 turns.
 The balance fell from 10,000 to 9,967.
 
 In `recovery/resolve-twice` one player sends **Auto-Resolve** for the same one-room site twice.
-The recorder targets one 200 and one 500 with a single 50-turn debit.
+The recorded replies were 500 and 200. The recorder checks that the bank fell
+by exactly 50 turns, from 10,000 to 9,950 in this recording.
 An earlier replay also saw both requests succeed and spend 100 turns together.
 The [transaction](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/encounterSiteCombatService.ts#L217)
 reads the site again, but neither locks it nor checks how many rows its delete removed.
@@ -150,10 +155,18 @@ in the resolution step. The refreshed `boss` suite signs up the fighters
 sequentially for the kill. It races the two signups on the second encounter,
 which is cancelled before combat.
 
+The expedition status endpoint orders members by signup time, but force-start
+and combat read members without an explicit sort (`services/expeditionService.ts:321,380`,
+`services/expeditionHelpers.ts:140-149` and `services/expeditionRoundService.ts:371,521`).
+Both fights use sequential signups. After the second party wipes, recruitment
+reopens. Two players race to sign up, then the leader abandons the expedition.
+Their order can still appear in the abandonment log.
+
 Exact matches vary by run. The [published replay](verification/README.md)
-matched 2,650 of 2,685 steps. Earlier controls on the previous cases matched
-2,639 and 2,633 of 2,668 steps. The refreshed recordings include the two
-sequential signups, the delayed upgrade and more bank attempts.
+matched 2,648 of 2,684 steps. Earlier controls on the previous cases matched
+2,639 and 2,633 of 2,668 steps. In the published replay, the undelayed
+grant committed first. Crafting Fortune succeeded and the treasury reached
+zero. The delayed case matched in full.
 
 Different schedules can give different replies or committed rows even with the same time
 and random draws. Two concurrent Arena challenges against the same defender can leave

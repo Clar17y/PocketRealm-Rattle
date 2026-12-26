@@ -11,16 +11,17 @@ to verify route coverage and each guard against the recordings.
 ## Competing writes
 
 The [simultaneous requests](COVERAGE.md#simultaneous-requests) include two
-successful guild upgrades against the same treasury. In a separate race, Crafting
-Fortune returned `INSUFFICIENT_TREASURY` and the admin grant succeeded.
-Delaying that upgrade by 250 ms in a third batch let both requests succeed.
+successful guild upgrades against the same treasury. In a new guild, the
+admin grant and Crafting Fortune upgrade both succeeded with a 250 ms delay
+before the upgrade. After the reset, the undelayed upgrade returned
+`INSUFFICIENT_TREASURY` and the admin grant succeeded.
 The duplicate activation in `membership` returned `UPGRADE_ALREADY_ACTIVE`.
 See [concurrency findings](FINDINGS.md#concurrency)
 for the resulting balances and the cost of resolving a room twice.
 
 The [turn-bank probes](README.md#concurrent-state-changes) reached 409
-`TURN_STATE_CHANGED` for all 26 operations in `versions`. Twelve operations also
-succeeded before the conflict, with 19 successful attempts in total. The recorder
+`TURN_STATE_CHANGED` for all 26 operations in `versions`. Eleven operations also
+succeeded before the conflict, with 15 successful attempts in total. The recorder
 kept every one of those replies and its writes. The same 26 operations
 returned 404 `NOT_FOUND` in `versions-missing`. The conflict also appears in
 `spar/contended-spar` and `rooms/concurrent-round-3`. Check the
