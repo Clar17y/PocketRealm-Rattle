@@ -13,7 +13,7 @@ from time import perf_counter_ns
 
 import arrival_restart as named
 from build_compare import NAMES
-from compare import check, instance, request, unchanged
+from compare import check, entries, instance, request, unchanged
 from hunt_bench import timed
 from hunt_compare import compare_bytes
 from journey_bench import CYCLES, GROUPS, WARMUPS, checked_binary
@@ -180,7 +180,7 @@ def group(binary, assets, number, root, cycles, result):
         def observe(response, mode, path, form, raw, changed=None):
             record(visits, mode, path, form, raw)
             responses.update(response[1])
-            check("campaign files", set(save.parent.glob("*.save")), set(expected))
+            check("campaign files", set(entries(save)), set(expected))
             if changed:
                 expected[changed] = raw
             for file, checkpoint in expected.items():

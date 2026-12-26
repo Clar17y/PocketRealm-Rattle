@@ -3,7 +3,7 @@ from pathlib import Path
 import re
 import sys
 
-from compare import canonical, check, request
+from compare import canonical, check, entries, request
 from lifecycle import HERO, NOW, fixture, ok, preserved, refused_start, reject
 from upgrade import play, resume
 from work_bench import skill, town, verify_receipt
@@ -15,7 +15,7 @@ SELL = "/play/sell-goods"
 
 
 def one_save(save):
-    check("only realm.save", [entry.name for entry in save.parent.glob("*.save")], ["realm.save"])
+    check("only realm.save", [entry.name for entry in entries(save)], ["realm.save"])
 
 
 def commit(port, save, state, path, message, **controls):

@@ -13,7 +13,7 @@ import sys
 from time import perf_counter_ns
 
 import arrival_restart as named
-from compare import check, instance, request, unchanged
+from compare import check, entries, instance, request, unchanged
 from gear_restart import EQUIP, REMOVE
 import gift_restart as gift
 from hunt_bench import timed
@@ -213,7 +213,7 @@ def group(binary, assets, number, root, cycles, result):
         def observe(response, mode, v, changed=None):
             record(visits, mode, v.path, v.form, v.raw)
             responses.update(response[1])
-            check("campaign files", set(save.parent.glob("*.save")), set(expected))
+            check("campaign files", set(entries(save)), set(expected))
             if changed:
                 expected[changed] = v.raw
             for path, raw in expected.items():
