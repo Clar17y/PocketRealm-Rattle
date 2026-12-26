@@ -153,13 +153,13 @@ pub fn render(group: &Circle, actor: u32, levels: &[u32], online: &[bool],
     let entries = contacts(group, actor, online)?;
     let (pending, mine) = friends::counts(&group.rows, actor);
     let mut out = page::start("Friends", "/friends");
-    let _ = write!(out, r#"<div class="friends-page">
-<div class="row tools"><h1>Friends</h1><span>Social revision {}</span><a href="/">Back to game</a></div>"#, group.revision);
+    out.push_str(r#"<div class="friends-page">
+<div class="row tools"><h1>Friends</h1><a href="/">Back to game</a></div>"#);
     if !message.is_empty() {
         let _ = write!(out, r#"<p class="notice" role="status">{}</p>"#, escape_html(message));
     }
     if group.revision == u32::MAX {
-        out.push_str("<p class=\"wear-alert\">Social revision limit reached. You can still search and view your lists, but changes are disabled.</p>");
+        out.push_str("<p class=\"wear-alert\">This group has reached its limit for changes. You can still search and view your lists.</p>");
     }
     let _ = write!(out, r#"<section class="panel friend-search"><h2>Find a player</h2>
 <p id="search-help">Enter part of a name to see the first match. Capitalization doesn’t matter.</p>
@@ -242,7 +242,7 @@ mod tests {
     fn empty_lists_and_search_are_private_and_ready_for_scoping() {
         let group = Circle::fixture(&["Ash", "Fir", "Oak"], 0, vec![]);
         let html = view(&group, 1, None);
-        assert!(html.contains("<h1>Friends</h1>") && html.contains("Social revision 0"));
+        assert!(html.contains("<h1>Friends</h1>") && !html.contains("revision"));
         for label in ["Friends (0)", "Incoming (0)", "Outgoing (0)", "Blocked (0)"] {
             assert!(html.contains(label));
         }
@@ -388,7 +388,7 @@ mod tests {
         assert!(!view(&group, 52, None).contains("friend-accept"));
         group.revision = u32::MAX;
         let locked = view(&group, 1, Some(53));
-        assert!(locked.contains("Social revision 4294967295") && locked.contains("changes are disabled"));
+        assert!(locked.contains("reached its limit for changes") && !locked.contains("revision"));
         assert!(locked.contains("friend-search") && locked.contains("Test_53"));
         assert_eq!(locked.matches("<form").count(), 1);
         assert!(!locked.contains("<details"));

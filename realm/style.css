@@ -233,7 +233,7 @@ legend {padding:0; margin-bottom:10px; color:var(--muted)}
 .hunt-round p {margin-bottom:6px}
 .hunt-round p:last-child {margin:12px 0 16px 18px; color:var(--ink); font-variant-numeric:tabular-nums}
 .hunt-round .rotation-alert {color:#ffb598}
-.foes {display:grid; gap:8px; margin:14px 0}
+.foes {display:grid; gap:8px; margin:14px 0; scroll-margin-top:14px}
 .foe {display:flex; align-items:center; gap:10px; padding:8px 10px; background:var(--panel); border:1px solid var(--edge); border-radius:8px}
 .foe input {flex:none; width:1.2rem; height:1.2rem; margin:0; accent-color:var(--accent); cursor:pointer}
 .foe img {flex:none; width:36px; height:36px; object-fit:contain; image-rendering:pixelated}
@@ -327,6 +327,8 @@ legend {padding:0; margin-bottom:10px; color:var(--muted)}
   overflow-wrap:anywhere; font-size:.95rem;
 }
 .player a {display:inline-block; padding:10px 0; font-weight:600; max-width:100%}
+main>.player {justify-content:flex-start}
+main>.player form {margin-left:auto}
 .buckler {display:flex; align-items:center; gap:10px; margin:8px 0; color:var(--muted); font-size:.88rem}
 .guide {
   margin:16px 0; padding:clamp(16px,2vw,24px); border-color:#917140;
@@ -514,6 +516,10 @@ legend {padding:0; margin-bottom:10px; color:var(--muted)}
 .quests article,.quest-bonus {padding:16px; font-size:.93rem}
 .quests article {display:flex; flex-direction:column; min-width:0}
 .quests article:has(progress[value="0"]) strong {color:var(--muted)}
+.quests .lair {display:block; padding:16px; color:inherit; font-size:.93rem; text-decoration:none}
+.quests .lair:hover {border-color:var(--accent)}
+.quests .lair h3 {margin:0; color:#ffb598}
+.quests .lair .pool {margin:10px 0}
 .quests h3 {margin-top:8px}
 .quests article>p {margin-bottom:14px}
 .quests progress {width:100%; height:12px; margin:6px 0 4px; accent-color:var(--accent)}
@@ -597,9 +603,10 @@ legend {padding:0; margin-bottom:10px; color:var(--muted)}
 .cargo form {align-items:end; gap:8px; max-width:100%}
 .cargo label {font-size:.82rem; min-width:0; flex:1 1 7.6rem; margin:0 0 5px}
 .cargo input[type=number] {margin:3px 0 0; font-size:1rem; width:8rem; max-width:100%; padding:10px}
-.batch>p {margin:0; border-top:1px solid var(--edge); padding:10px 0; text-align:right}
-.batch:not(:has(input:checked))>p button {display:none}
-.batch:not(:has(input:checked))>p::before {content:"Select items to move together"; font-size:.86rem; color:var(--muted)}
+.batch>:is(form,p) {margin:0; padding:10px 0; text-align:right}
+.batch>p {border-top:1px solid var(--edge)}
+.batch:not(:has(input:checked))>:is(form,p) button {display:none}
+.batch:not(:has(input:checked))>:is(form,p)::before {content:"Select items to move together"; font-size:.86rem; color:var(--muted)}
 .opponents {padding-left:2rem; margin:0 0 18px; font-variant-numeric:tabular-nums}
 .opponents b {color:var(--ink)}
 .discoveries {list-style:none; padding:0; margin-bottom:0}
@@ -746,6 +753,7 @@ footer span {color:var(--accent); margin:0 7px}
 .party-join,.friends-page {margin-inline:auto; overflow-wrap:anywhere}
 .party-join {max-width:29rem; background:linear-gradient(145deg,#312819,var(--surface) 55%)}
 .party-join label,.friends-page label {margin:0}
+.party-join label+label,.party-join label+button {margin-top:14px}
 .party-join input,.friends-page input {font-size:1rem; border-color:#93764a}
 .party-join label+p,.settings label+p {font-size:.9rem; margin:6px 0 14px}
 .party-join .doors {display:flex; flex-wrap:wrap; gap:4px 20px; margin:14px 0 0}
@@ -754,7 +762,7 @@ footer span {color:var(--accent); margin:0 7px}
 .settings {max-width:42rem; margin-inline:auto; overflow-wrap:anywhere}
 .settings form {margin-bottom:14px}
 .settings .badge-filters {grid-template-columns:1fr 1fr; margin-bottom:18px}
-.settings .badge-filters a:first-child {grid-column:auto}
+.settings .badge-filters a {grid-column:auto}
 .sessions {list-style:none; padding:0}
 .sessions li {display:flex; flex-wrap:wrap; align-items:center; gap:4px 14px; padding:12px 0; border-top:1px solid var(--edge)}
 .sessions li span {flex:1 1 14rem; color:var(--muted); font-size:.94rem}
@@ -881,8 +889,8 @@ footer span {color:var(--accent); margin:0 7px}
 .boss-page .panel li+li {border-top:1px solid var(--edge)}
 .boss-page li strong {color:var(--ink)}
 .boss-page .pool {margin:0}
-.boss-page .low {--bar:#e8b755}
-.boss-page .last {--bar:#ff4444}
+.boss-page .low,.lair .low {--bar:#e8b755}
+.boss-page .last,.lair .last {--bar:#ff4444}
 .boss-page .pools {display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-top:6px; font-size:.87rem}
 .boss-page .pools .track {height:8px; margin-top:3px}
 .boss-page .drop b {color:#d6d6e2}

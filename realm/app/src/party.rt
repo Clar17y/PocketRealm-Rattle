@@ -1,7 +1,7 @@
 //! The signed-in owner is determined by the session before a character file
 //! is opened. Solo requests never enter this dispatcher.
-use crate::{account_page, art, casino_log, casino_page, characters, expeditions, friend_page, guild_page, page, pvp_ledger, settings,
-    site_fight, state, world, Plan, Server, HTML, JSON, TEXT};
+use crate::{account_page, art, boss_page, casino_log, casino_page, characters, event_page, expeditions, friend_page, guild_page, page, pvp_ledger,
+    settings, site_fight, state, world, Plan, Server, HTML, JSON, TEXT};
 use crate::account_page::Door;
 use crate::boss_store::{Command, Fight};
 use crate::bosses::{self, Change, Files, Job, Ledger};
@@ -324,7 +324,10 @@ impl Party {
         if self.calendar.land.is_some_and(|w| !worldevents::reached(&w, time)) { return Err("CLOCK_RANGE"); }
         g.events.join(self.calendar.land, self.bosses.zone());
         g.raids.away = self.raids.engaged(&self.guilds.present.hall, actor);
-        if path == "/events" { self.shared.intact(save, Shared::Events)?; }
+        if path == "/events" {
+            self.shared.intact(save, Shared::Events)?;
+            self.shared.intact(save, Shared::Encounters)?;
+        }
         if path == "/bosses" || path.starts_with("/bosses/") {
             if fields.is_some() { return Err("NOT_FOUND"); }
             self.shared.intact(save, Shared::Encounters)?;
@@ -417,7 +420,17 @@ impl Party {
             self.standings[slot] = Summary::from_game(&g);
         }
         if path == "/journey" || path == "/play/explore" { return Ok(self.sighting(actor, &g, response)); }
-        Ok(response)
+        let Some(f) = self.bosses.state.open() else { return Ok(response) };
+        let news = if path == "/events" { boss_page::card(f, time)? }
+            else if f.place(actor).is_some() && crate::world::zone(&g) != f.zone { boss_page::away(f) }
+            else { return Ok(response) };
+        // Texts of players have no tags, so only the link itself matches.
+        Ok(response.replace(&format!(">{}</a>", event_page::lair(f.zone)), &format!(">{}</a>", news)))
+    }
+
+    fn unsent(&self, save: &Store, actor: u32, form: &str, code: &str, time: u64) -> Outcome<String> {
+        let (g, _) = characters::open_as(save, &member_key(actor), self.group.name(actor)?, time)?;
+        self.mailbox.unsent(&self.group, actor, &g, form, code, time)
     }
 
     /// The pages and forms of the guilds. What a character pays for is one
@@ -485,7 +498,7 @@ impl Party {
     pub fn world(&self) -> &str { &self.desk.sessions.world }
 
     /// The pages in front of the game. Only they work without a session.
-    fn enter(&mut self, save: &Store, stream: &mut Client, door: Door, form: Option<&str>,
+    fn enter(&mut self, save: &Store, stream: &mut Client, door: Door, form: Option<&str>, agent: &str,
         time: u64, now: u64) -> Outcome<()> {
         let answer = match form {
             None => Answer::Page(200, account_page::door(door, "", false, "")),
@@ -506,7 +519,7 @@ impl Party {
             let _ = reply(stream, 503, HTML, html.as_bytes());
             return Ok(());
         }
-        let caller = match self.desk.enter(save, &self.group, &mut self.shared, actor, password.as_deref(), now) {
+        let caller = match self.desk.enter(save, &self.group, &mut self.shared, actor, password.as_deref(), agent, now) {
             Ok(caller) => caller,
             Err(code) => return stop(stream, code),
         };
@@ -541,7 +554,7 @@ impl Party {
         let time = state::now(clock)?;
         let now = self.desk.sessions.now()?;
         if let Some(door) = Door::ALL.into_iter().find(|door| req.target == door.path()) {
-            return self.enter(save, stream, door, req.post.then_some(req.body.as_str()), time, now);
+            return self.enter(save, stream, door, req.post.then_some(req.body.as_str()), &received.agent, time, now);
         }
         let caller = match self.desk.sessions.caller(received.session.as_deref(), now) {
             Ok(caller) => caller,
@@ -584,7 +597,9 @@ impl Party {
             Some(body)
         } else { None };
 
-        let result = if Desk::owns(path) {
+        let result = if !req.post && path.starts_with("/play/") {
+            Err("NOT_A_PAGE")
+        } else if Desk::owns(path) {
             match self.desk.account(save, &self.group, &mut self.shared, caller, path, fields, now) {
                 Ok(None) => {
                     let html = account_page::door(Door::SignIn, "Password updated. Please log in again.", false, owner);
@@ -603,7 +618,10 @@ impl Party {
             }
             Ok(page) => page,
             Err(code) if fatal(code) => return stop(stream, code),
-            Err(code) => (Server::status(code), characters::scoped(page::error(code, path), Some(name))),
+            Err(code) => {
+                let letter = fields.filter(|_| path == "/play/mail-send").and_then(|form| self.unsent(save, actor, form, code, time).ok());
+                (Server::status(code), letter.unwrap_or_else(|| characters::scoped(page::error(code, path), Some(name))))
+            }
         };
         let body = member_page(&html, &self.desk.sessions.world, name, self.desk.sessions.csrf(caller)?,
             self.mailbox.post.unread(actor), self.arena.state.alerts(actor).count(), self.bosses.state.open());
@@ -796,6 +814,69 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_letter_keeps_its_text() {
+        let (mut group, mut members, at) = hunters();
+        let mut rich = state::Game::decode(&members[0], at).unwrap();
+        rich.field.gold = 50;
+        members[0] = rich.encode();
+        group.revision = 2;
+        group.rows.push(friends::Edge { id:1, from:1, to:2, kind:friends::ACCEPTED, created:at, accepted:at });
+        group.updated = at;
+        let camp = Camp::new("letter", &group, &members);
+        let mut p = Party::new(&camp.store, &camp.dir, &[], at).unwrap();
+        let name = group.name(1).unwrap().to_string();
+        let mut post = |to: u32, rev: u32, subject: &str, body: &str| {
+            let form = format!("player={name}&rev={rev}&to={to}&subject={subject}&body={body}");
+            match p.member(&camp.store, 1, "/play/mail-send", Some(&form), at, 0) {
+                Ok(html) => Ok(html),
+                Err(code) => Err((code, p.unsent(&camp.store, 1, &form, code, at))),
+            }
+        };
+        let kept = |answer: Result<String, (&'static str, Outcome<String>)>, code: &str, parts: &[&str]| {
+            let (reason, html) = answer.unwrap_err();
+            assert_eq!(reason, code);
+            let html = html.unwrap();
+            assert!(html.contains("This letter was not sent.") && html.contains(&format!("<small>{code}</small>")));
+            for part in parts { assert!(html.contains(part), "{code}: {part}"); }
+        };
+        let long = "x".repeat(1001);
+        kept(post(2, 0, "A+%3Cb%3E+%26", &long), "INVALID_LETTER", &[r#"value="A &lt;b&gt; &amp;""#, &format!(">{long}</textarea>"),
+            r#"<option value="2" selected>"#, r#"name="rev" value="0""#, "a message of up to 1,000."]);
+        kept(post(2, 0, "+", "One%0D%0A%3C%2Ftextarea%3E"), "INVALID_LETTER", &[">One\n&lt;/textarea&gt;</textarea>"]);
+        kept(post(3, 0, "Hi", "For+nobody"), "NOT_FRIENDS", &[">For nobody</textarea>", r#"<option value="2">"#]);
+        assert!(post(2, 0, "Hi", "Once").unwrap().contains("Mail sent"));
+        // A second press must not invite anybody to pay twice.
+        assert!(matches!(post(2, 0, "Hi+", "Once"), Err(("STALE_FORM", Err("STALE_FORM")))));
+        kept(post(2, 0, "Hi", "Another"), "STALE_FORM", &[">Another</textarea>", r#"name="rev" value="1""#, "another letter"]);
+        assert!(matches!(post(2, 1, "Hi", "%"), Err(("INVALID_FORM", Err("INVALID_FORM")))));
+        camp.close();
+    }
+
+    #[test]
+    fn a_fighter_who_leaves_the_zone_is_told_what_goes_on() {
+        let (group, members, at) = hunters();
+        let mut camp = Camp::new("away", &group, &members);
+        let mut ledger = camp.start(at).unwrap();
+        ledger.run(&mut camp.files(), Job::Spawn(BOSSES[0], 2, 7), at).unwrap();
+        for actor in [1, 2] {
+            let (d, s) = ledger.prepare(&camp.files(), Command::Join(actor, true), at).unwrap();
+            ledger.commit(&mut camp.files(), &d, s).unwrap();
+        }
+        let mut p = Party::new(&camp.store, &camp.dir, &[], at).unwrap();
+        let near = "A world boss is in Deep Forest.";
+        let away = r#"<p class="notice"><a href="/c/Hazel/bosses">You are still signed up for round 1 against the world boss in Deep Forest. You fight on from anywhere and can lose health and gold.</a></p>"#;
+        let see = |p: &mut Party, actor: u32, path: &str| p.member(&camp.store, actor, path, None, at, 0).unwrap();
+        for actor in [1, 2, 3] { assert!(see(&mut p, actor, "/").contains(near)); }
+        for actor in [1, 3] { send(&mut p, &camp, actor, "/play/travel", "&destination=1", at).unwrap(); }
+        for (actor, fights) in [(1, true), (2, false), (3, false)] {
+            let html = see(&mut p, actor, "/");
+            assert_eq!((html.contains(near), html.contains(away)), (!fights, fights));
+        }
+        assert!(see(&mut p, 1, "/bosses").contains("You fight on from anywhere. You must be in the boss zone to change that."));
+        camp.close();
+    }
+
+    #[test]
     fn a_profile_shows_what_the_friends_own_file_holds() {
         let (alone, members, at) = hunters();
         let friends = Edge { id:1, from:2, to:1, kind:friends::ACCEPTED, created:alone.created, accepted:alone.created };
@@ -942,7 +1023,15 @@ mod tests {
             let w = land(events, zone, at);
             Calendar::open(&camp.shared, &group, at).unwrap().0.keep(&mut camp.files(), w).unwrap();
             // Two events leave no room in the zone where the boss would appear.
-            assert_eq!(Party::new(&camp.store, &camp.dir, &[], at).unwrap().bosses.zone(), home);
+            let mut p = Party::new(&camp.store, &camp.dir, &[], at).unwrap();
+            assert_eq!(p.bosses.zone(), home);
+            // The page of events shows the open fight.
+            let html = p.member(&camp.store, 1, "/events", None, at + MINUTE, 0).unwrap();
+            for part in ["Active Boss Encounters", r#"href="/c/Hazel/bosses"><h3>"#, " (Lv.", "<span>HP</span><b>100%</b>",
+                "Round 0 — Waiting", "Next round: 14m"] { assert_eq!(html.contains(part), home != 0, "{part}"); }
+            assert!(!html.contains("A world boss is in"));
+            let html = p.member(&camp.store, 1, "/", None, at + MINUTE, 0).unwrap();
+            assert_eq!(html.contains(&format!(r#"href="/c/Hazel/bosses">A world boss is in {}.<"#, atlas::name(zone))), home != 0);
             // A boss that has just appeared holds back the next event.
             let later = Party::new(&camp.store, &camp.dir, &[], at + 20 * MINUTE).unwrap().calendar.land.unwrap();
             assert_eq!(later.events == w.events, home != 0);

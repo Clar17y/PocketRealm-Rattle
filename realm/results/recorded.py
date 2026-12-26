@@ -96,6 +96,14 @@ def verify_build(build, verify_sources, source_count, sources_required, probes, 
                 and record["binary_sha256"] == identities[name] and digest(record["result_sha256"]), name)
 
 
+def fingerprints(expected):
+    """Check whole results against fingerprints that do not depend on the capture hashes in the build record."""
+    def evidence(name, data):
+        require(name in expected, "unknown observation")
+        require(sha256(json.dumps(data, sort_keys=True).encode()).hexdigest() == expected[name], name)
+    return evidence
+
+
 def observations(build, directory, evidence):
     for name, record in build["observations"].items():
         raw = (directory / f"{name}.json").read_bytes()

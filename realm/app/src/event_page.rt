@@ -69,14 +69,27 @@ pub fn triggered(code: u32) -> String {
         told(worldevents::text(m.0).1, m))
 }
 
+/// How long something still takes, as the original writes it.
+pub fn remaining(left: u64) -> String {
+    match worldevents::clock(left) {
+        (0, minutes) => format!("{}m", minutes),
+        (hours, 0) => format!("{}h", hours),
+        (hours, minutes) => format!("{}h {}m", hours, minutes),
+    }
+}
+
+/// Where the party's boss is. On the page of events the fight takes its place.
+pub fn lair(zone: u32) -> String { format!("A world boss is in {}.", atlas::name(zone)) }
+
+/// Tell a party on the pages of the land where its boss is.
+pub fn boss(out: &mut String, g: &Game) {
+    if g.events.boss() == 0 { return; }
+    let _ = write!(out, r#"<p class="notice"><a href="/bosses">{}</a></p>"#, lair(g.events.boss()));
+}
+
 fn card(out: &mut String, e: &Event, now: u64) {
     let m = (e.template, e.target);
-    let (hours, minutes) = worldevents::clock(worldevents::left(*e, now));
-    let time = match (hours, minutes) {
-        (0, _) => format!("{}m", minutes),
-        (_, 0) => format!("{}h", hours),
-        _ => format!("{}h {}m", hours, minutes),
-    };
+    let time = remaining(worldevents::left(*e, now));
     let place = if e.zone == 0 { String::new() } else { format!("<p>{}</p>", atlas::name(e.zone)) };
     let _ = write!(out, r#"<article class="panel"><div class="row"><h3>{}</h3><small>{}{}</small></div>{}<p>{}</p>
 <div class="row"><b>{} {}</b><span>{}</span></div></article>"#, title(m), if e.zone == 0 { "Global · " } else { "" },
@@ -107,8 +120,7 @@ pub fn render(out: &mut String, g: &Game, now: u64) {
     let here = world::zone(g);
     let all = || w.events.iter().rev().filter(|e| e.zone != NONE.zone);
     if g.events.boss() != 0 {
-        let _ = write!(out, r#"<h2>Active Boss Encounters</h2><p class="panel"><a href="/bosses">A world boss is in {}.</a></p>"#,
-            atlas::name(g.events.boss()));
+        let _ = write!(out, r#"<h2>Active Boss Encounters</h2><a class="panel lair" href="/bosses">{}</a>"#, lair(g.events.boss()));
     } else if all().next().is_none() {
         out.push_str(r#"<p class="panel">No active world events right now. Explore to discover them!</p>"#);
     }
@@ -182,6 +194,11 @@ mod tests {
         assert!(!html.contains("Active in") && html.find("Wolves Uprising").unwrap() < html.find("Frenzy").unwrap());
         // In a party the boss has a page of its own.
         g.events.join(Some(World { checked:NOW, seed:1, events:[NONE; 4] }), 2);
+        for zone in [0, 1] {
+            (g.field.zone, g.field.previous) = (zone, 1 - zone);
+            let html = crate::page::render(&g, "/", NOW, None).unwrap();
+            assert!(html.contains(r#"<a href="/bosses">A world boss is in Deep Forest.</a>"#));
+        }
         let html = page(&g, NOW);
         assert!(html.contains("Active Boss Encounters") && html.contains("A world boss is in Deep Forest."));
         assert!(html.contains("Tip:") && !html.contains("No active world events"));

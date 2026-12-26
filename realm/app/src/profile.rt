@@ -2,6 +2,7 @@
 //! Never recalculate a saved result with the player's later allocation.
 use crate::state::{as_u32, number, Game, Outcome, BAD_SAVE};
 use crate::attire::{self, Worn, EMPTY};
+use crate::discipline::BLADE;
 use crate::event_log::{CALM, Marks, NOTED};
 use crate::guild_log::Boon;
 use attributes::Stats;
@@ -99,10 +100,10 @@ pub fn lanes(g: &Game, rooms: [Boon;2]) -> [Boon;LANES] {
 // the trip's own award, so inputs() recovers the exact opening level.
 pub fn remember_blade(g: &mut Game) {
     let history = inputs(g);
-    if let Some(b) = history.iter().flatten().find(|b| b.form.broken == 148) {
+    if let Some(b) = history.iter().flatten().find(|b| b.form.broken == BLADE) {
         g.practice = Some(crate::discipline::Practice::new(b.at));
         if let (Some(j), Some(trip)) = (&mut g.journey, history[JOURNEY]) {
-            if trip.form.broken == 148 { j.last.level = trip.level; }
+            if trip.form.broken == BLADE { j.last.level = trip.level; }
         }
     }
 }
@@ -268,7 +269,7 @@ fn departure(g: &Game, history: &[Option<Input>;7], index: usize, b: &Input, rol
     // grant or world drop where possible, otherwise require a craft.
     let broken = b.form.broken;
     let made = match broken {
-        0 | 148 => false,
+        0 | BLADE => false,
         4 => crate::world_store::snapshot(g, b.at, b.level, 8).is_err(),
         5..=36 => g.world.is_none() || !attire::plain_source(g, broken),
         _ => !styles::starter(broken),
@@ -360,7 +361,7 @@ fn opening_levels(g: &Game, history: &[Option<Input>;7], awards: &[[u32;3];7], t
         let direct = (index == HUNT && g.direct.forest.is_some())
             || (index == WORLD_HUNT && g.direct.world.is_some());
         let crafts = g.rack.first_craft != 0;
-        let geared = b.form.broken == 148 || (crafts && b.form.broken != 0) || b.worn.iter().any(|&code| {
+        let geared = b.form.broken == BLADE || (crafts && b.form.broken != 0) || b.worn.iter().any(|&code| {
             let (code, stone) = vex::split(code);
             stone || forge::forged(code) || crate::rack::delivered(code) || (crafts && code > wardrobe::COUNT)
         });
@@ -378,7 +379,7 @@ fn opening_levels(g: &Game, history: &[Option<Input>;7], awards: &[[u32;3];7], t
             if i == 0 && index == JOURNEY && g.journey.as_ref().is_some_and(|j| j.last.level == 0) {
                 // Later awards may inflate the inferred level. They cannot
                 // have unlocked the Blade for this departure.
-                if b.worn[0] == 148 && field::level(before[0]) < 30 { return Err(BAD_SAVE); }
+                if b.worn[0] == BLADE && field::level(before[0]) < 30 { return Err(BAD_SAVE); }
                 continue;
             }
             if levels[i] > field::level(before[i]) { return Err(BAD_SAVE); }

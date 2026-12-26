@@ -121,7 +121,7 @@ class Seat:
 
     def shown(self, page, action):
         """What a browser sends without a choice: the hidden fields of one form on a page."""
-        form = re.search(rf'<form method="post" action="[^"]*/play/{action}">.*?</form>', page, re.S)
+        form = re.search(rf'<form method="post" action="[^"]*/play/{action}(?:#\w+)?">.*?</form>', page, re.S)
         require(form, "form on the page")
         return dict(re.findall(r'<input type="hidden" name="(\w+)" value="([^"]*)">', form[0]))
 
@@ -689,7 +689,7 @@ def across_midnight(app, town):
 def acquainted(app, town):
     """The profile of a friend, the age of a request, a title on the ladder and the picture of the Arena."""
     plain = lambda html: re.sub(r"[0-9a-f]{32,64}", "", html)
-    social = lambda seat: int(re.search(r"Social revision (\d+)", seat.get("/friends"))[1])
+    social = lambda seat: int(re.search(r'friend-search">.*?name="rev" value="(\d+)"', seat.get("/friends"), re.S)[1])
     # Cedar is one point below level 25. A hunt brings it, and the level a title.
     outer, base = player(START[MEMBERS[2]])
     with root(town | {MEMBERS[2]: outer + patch(base, {22: 62_499, 23: 28})}) as save:

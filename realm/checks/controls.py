@@ -566,7 +566,8 @@ WORLD_CONTROLS = {
         "ignore-worn-armour": ("blow", "armour, fp(1)", "0, fp(1)", "exact"),
         "free-actions": ("refill", "(pool - fp(cost))", "pool", "exact"),
         "overfull-pool": ("refill", ".min(fp(cap))", "", "exact"),
-        "target-the-fallen": ("rank", "flag(alive)", "1", "dead"),
+        "target-the-fallen": ("rank", "flag(alive)", "1", "exact dead"),
+        "ignore-taunts": ("rank", "flag(taunting)", "0", "exact"),
     }),
     "guilds": (("within", "low <= n && n <= high", "n >= low && high >= n"), {
         "eleventh-seat": ("room", "10 + level / 2", "11 + level / 2", "exact"),

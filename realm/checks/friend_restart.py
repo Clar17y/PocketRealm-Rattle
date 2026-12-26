@@ -372,8 +372,8 @@ class Client:
         if social is None:
             require(re.findall(r"<span>Save (\d+)</span>", page.html) == [str(self.rev)], "game revision")
         else:
-            require(re.findall(r"Social revision (\d+)", page.html) == [str(social)], "social revision")
-            require(any(action == self.base+FRIEND+"search" for action, _ in page.forms), "search form")
+            require(page.values(self.base+FRIEND+"search", "rev") == [str(social)], "search form")
+            require("revision" not in page.html, "no word of the program")
         if saved:
             require('role="status"' in page.html, "action notice")
         for action, controls in page.forms:
@@ -596,14 +596,16 @@ def delivery(save, a, b, c):
     # Either participant can retire that request. Both outcomes converge here.
     change(save, a, "decline", 14, 14)
     with guard(save, save, world(16, (16, 1, 3, 1))):
-        a.action("send", 15, 3, abandon=True)
+        # Nothing has ever changed between these two, so their first page is still good.
+        a.action("send", 0, 3, abandon=True)
         deadline = monotonic()+5
         while save.read_bytes() == world(15):
             require(monotonic() < deadline, "unread action did not commit")
             sleep(.01)
         require(offered(c, c.friends(16), "accept", 16), "durable after lost reply")
     with guard(save):
-        expect(a.action("send", 15, 3), 409, "STALE_FORM")
+        for rev in (0, 15):
+            expect(a.action("send", rev, 3), 409, "STALE_FORM")
     change(save, c, "accept", 16, 16, (16, 1, 3, 2))
     records(save, FINAL, STRENGTH)
 

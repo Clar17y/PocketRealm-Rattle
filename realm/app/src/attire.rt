@@ -3,6 +3,7 @@
 use crate::state::{Game, Outcome, BAD_SAVE};
 use crate::guild_log::Boon;
 use crate::{forge_store, gear, rack};
+use crate::discipline::BLADE;
 use crate::event_log::{self, Marks};
 use core::num::MaybeNan;
 use core::num::casts::FloatCast;
@@ -57,7 +58,7 @@ pub fn validate(
     character: u32, at: u64,
 ) -> Outcome<(u32, u32)> {
     if legacy(worn, form) { return Ok((0, 0)); }
-    let blade = form.broken == 148;
+    let blade = form.broken == BLADE;
     if g.practice.is_none() && (styles::starter(smith::kind(worn[0]))
         || form.ranged != 1 || form.magic != 1 || (form.broken != 0 && !blade)) { return Err(BAD_SAVE); }
     let skill = styles::chosen(level, form, mask, worn, room).map_err(|_| BAD_SAVE)?;
@@ -66,7 +67,7 @@ pub fn validate(
     // chosen checks slot conflicts with the legacy mask and the weapon
     // skill, including a broken hand. It cannot tell where the item came from.
     let levels = outfit::Levels { character, melee:level, ranged:form.ranged, magic:form.magic };
-    if blade && !g.deliveries.active(148, at) { return Err(BAD_SAVE); }
+    if blade && !g.deliveries.active(BLADE, at) { return Err(BAD_SAVE); }
     if styles::starter(form.broken) && !plain_source(g, form.broken) { return Err(BAD_SAVE); }
     // Reserve every delivery once, including pieces absent at departure.
     let mut used = g.deliveries.len() + (form.broken > 4 && !blade) as u32;

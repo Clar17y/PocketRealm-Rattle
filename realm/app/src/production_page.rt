@@ -1,5 +1,5 @@
 //! Recipe cards and offers use the same projected game as the rest of the page.
-use crate::page::{Holdings, amount, catalog_stock, escape_html};
+use crate::page::{self, Holdings, amount, catalog_stock, escape_html};
 use crate::state::{Game, Outcome};
 use crate::{production, world};
 use std::fmt::Write;
@@ -140,6 +140,12 @@ pub fn render(out: &mut String, g: &Game, v: &camp::View, path: &str, time: u64,
         0 => out.push_str(r#"<p>No forge here. <a href="/map">Return to town</a> to craft.</p>"#),
         20 => out.push_str("<p>Millbrook forge · Recipes through level 20. Visit Thornwall for higher levels.</p>"),
         _ => out.push_str("<p>Thornwall forge · All recipe levels.</p>"),
+    }
+    if let Some(i) = selected {
+        let s = production::skill(g, i as u32);
+        let _ = write!(out, "<p>{} level {}", title, field::level(s.xp));
+        page::slowed(out, Some(&s), false);
+        out.push_str("</p>");
     }
     let _ = write!(out, r#"<div class="trades" id="trades" role="navigation" aria-label="Filter recipes">
 <a href="/recipes"{}>All {}</a>"#, if selected.is_none() { " aria-current=\"page\"" } else { "" }, artisan::COUNT);

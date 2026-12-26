@@ -113,6 +113,7 @@ def recovery(binary, assets):
         check("fallen profile", save.read_bytes(), encode(0, fallen, epoch=NOW))
         with preserved(save):
             check("recovery form", 'name="rev" value="0"' in ok(frame(port, "/rest")), True)
+            check("way to a character", '<a href="/characters">Create a character</a>' in ok(frame(port, "/")), True)
         reject(port, save, REST, dict(rev=0, pool=0, turns=1), 400, "IS_RECOVERING")
         receipt(frame(port, RECOVER, dict(rev=0)), 1, 125, 64_675)
         recovered = dict(HERO, turns=64_675, hp=31)
@@ -271,6 +272,7 @@ def training(binary, assets):
             check("first fight", save.read_bytes(), old)
             with preserved(save):
                 check("same replay", ok(request(port, "/log")), receipt_page)
+                check("other reports", "Only your last training fight is kept here." in receipt_page, True)
                 check("training reads", reads(port, initial), baseline)
                 cooldown(port, 60)
             reject(port, save, TRAIN, first, 409, "STALE_FORM")

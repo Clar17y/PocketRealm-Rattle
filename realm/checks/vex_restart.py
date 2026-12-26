@@ -767,8 +767,7 @@ def killed(app, source, report):
             with party.server(app, t.save, ("party",), t.names) as live:
                 client = live.login(trader.name, form["rev"] + done)
                 expect(client.request(TRADE, client.fields(**form)), *((409, "STALE_FORM") if done else (200,)))
-            for path in unfinished:
-                path.unlink()
+            # This start has also removed the unfinished file.
             verify(t.save, after)
     report["kills"] = aim.hits
     return after

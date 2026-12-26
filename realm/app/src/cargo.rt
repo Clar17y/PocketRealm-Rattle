@@ -411,7 +411,29 @@ pub fn credit(g: &mut Game, code: u32, quantity: u32) -> Outcome<()> {
     hunt::deposit(balances(g, code)?.0, quantity)
 }
 
+/// Everything that fits, with the oldest first. Whatever would lose a pick stays and waits.
+fn claim_all(g: &mut Game, time: u64) -> Outcome<Receipt> {
+    let mut taken = 0;
+    let mut reason = "LOOT_EXPIRED";
+    for session in g.bag.pending.clone() {
+        if !pack::active(session.at, time) { continue; }
+        let mut next = g.clone();
+        let picks: Vec<u32> = (0..session.items.len() as u32).collect();
+        match claim(&mut next, time, session.id, &picks) {
+            Ok(Receipt::Claimed(count, 0)) => {
+                *g = next;
+                taken += count;
+            }
+            Ok(_) => reason = "INVENTORY_FULL",
+            Err(code) => reason = code,
+        }
+    }
+    if taken == 0 { Err(reason) } else { Ok(Receipt::Claimed(taken, 0)) }
+}
+
+/// Sessions count from one. Zero stands for all of them.
 pub fn claim(g: &mut Game, time: u64, id: u32, picks: &[u32]) -> Outcome<Receipt> {
+    if id == 0 { return claim_all(g, time); }
     let i = g.bag.pending.iter().position(|s| s.id == id).ok_or("LOOT_EXPIRED")?;
     let session = g.bag.pending.remove(i);
     if !pack::active(session.at, time) { return Err("LOOT_EXPIRED"); }
@@ -730,6 +752,36 @@ mod tests {
             let text = format!("2 0 0 1 1 1700000000000 {}", suffix);
             assert!(Bag::decode(&mut text.split(' '), NOW).is_err());
         }
+    }
+
+    #[test]
+    fn everything_that_fits_can_be_claimed_at_once() {
+        let mut g = campaign(24);
+        let key = goods::BASE;
+        for (at, codes) in [(NOW - 600_000, &[1][..]), (NOW - 2, &[19, 20][..]), (NOW - 1, &[2, key][..]), (NOW, &[3][..])] {
+            let mut a = Awards::new(&g, NOW);
+            for &code in codes { assert!(!a.receive(&mut g, code, 1).unwrap()); }
+            a.flush(&mut g.bag, at).unwrap();
+        }
+        let rev = g.version;
+        let all = |g: &Game, at: u64| g.change(rev, crate::api::form("/play/claim-all", &format!("rev={rev}")).unwrap().1, at);
+        assert!(matches!(all(&g, NOW), Err("INVENTORY_FULL")));
+        for id in [1, 21, 41] { single(&mut g, NOW, true, 18 + id, 1).unwrap(); }
+        assert_eq!(capacity(&g, NOW).available, 3);
+        // Two slots go to the first session. The second needs two more and waits, and the third still fits.
+        let (next, receipt) = all(&g, NOW).unwrap();
+        assert!(matches!(receipt, Receipt::Claimed(3, 0)));
+        assert_eq!(next.bag.pending.iter().map(|s| s.items[0].code).collect::<Vec<u32>>(), [2]);
+        assert_eq!((gear::held(&next, 0), gear::held(&next, 1), carried(&next, 3), carried(&next, key)), (22, 1, 1, 0));
+        // A full stack holds back only its own session.
+        g.world.as_mut().unwrap().goods.carried[0] = field::MAX_STOCK;
+        g.bag.pending.retain(|s| s.id != 2);
+        let (next, receipt) = all(&g, NOW).unwrap();
+        assert!(matches!(receipt, Receipt::Claimed(1, 0)));
+        assert_eq!((next.bag.pending.len(), next.bag.pending[0].items.len(), carried(&next, 2)), (1, 2, 0));
+        g.bag.pending.retain(|s| s.id == 3);
+        assert!(matches!(all(&g, NOW), Err("STOCK_LIMIT")));
+        assert!(matches!(all(&g, NOW + 600_000), Err("LOOT_EXPIRED")));
     }
 
     #[test]

@@ -428,7 +428,7 @@ pub fn record(c: &mut Counters, before: &Game, after: &Game, receipt: &Receipt) 
 mod tests {
     use super::*;
     use crate::boss_log::tests::{act, hunter};
-    use crate::event_log::{Marks, tests::under};
+    use crate::event_log::{Marks, tests::{fullest, trained, under}};
     use crate::playbook::Edit;
     use worldevents::Mark;
 
@@ -569,9 +569,7 @@ mod tests {
         all.dedup();
         assert_eq!(all, [30, 31, 32, 33, 35, 36, 39, 40, 41, 43, 46, 49, 54, 58, 62]);
         let (mut far, at) = hunter("Hazel", NOW);
-        for skill in &mut far.field.skills {
-            *skill = field::Skill { xp:progression::threshold(5), window:0, reset_at:at, points:4 };
-        }
+        trained(&mut far, at);
         // Supplied spots, each with the number of its resource, and the exploration that found them.
         let w = far.world.as_mut().unwrap();
         for id in 3..6 { w.spots.push(world::Spot { id, resource:id, at, node:field::Node { remaining:100, decayed:0 } }); }
@@ -582,10 +580,7 @@ mod tests {
         // All three resources of Forest Edge, two of them where every character finds them, and of Deep Forest.
         for id in 0..6 {
             let (g, at) = match id { 0 | 1 => (&new, NOW), 2 => (&near, at), _ => (&far, at) };
-            let spot = if id != 2 { id } else {
-                let left = |s: &&crate::journey::Spot| field::available_one(s.node, s.at, at).unwrap();
-                g.journey.as_ref().unwrap().nodes.iter().filter(|s| s.kind == id).max_by_key(left).unwrap().id
-            };
+            let spot = if id == 2 { fullest(g, at, |kind| kind == 2) } else { id };
             let gather = |turns| if id < 3 { Action::Gather(spot, turns) } else { Action::WorldGather(spot, turns) };
             let pay = |g: &Game, turns: u32| {
                 let next = act(g, gather(turns), at);

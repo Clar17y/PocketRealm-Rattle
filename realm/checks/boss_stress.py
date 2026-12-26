@@ -41,12 +41,13 @@ def hardy():
 
 
 def again(app, save, now, kills):
-    """Start the game after so many kills. It finishes what was decided and ignores the file it was writing."""
+    """Start the game after so many kills. It finishes what was decided and removes the file it was writing."""
+    def unfinished():
+        return len(list(save.parent.glob(".realm.save.tmp.*")))
+
+    require(unfinished() <= kills, "one file for each kill")
     start(app, save, now)
-    unfinished = list(save.parent.glob(".realm.save.tmp.*"))
-    require(len(unfinished) <= kills, "nothing else is left behind")
-    for path in unfinished:
-        path.unlink()
+    require(not unfinished(), "nothing is left behind")
 
 
 def attempt(client, fields, killed=True, path=JOIN):

@@ -36,6 +36,8 @@ pub struct Request {
 pub struct PartyRequest {
     pub request: Request,
     pub session: Option<String>,
+    /// What the browser says about itself. It can be anything.
+    pub agent: String,
 }
 
 pub fn reply(client: &mut Client, status: u16, content_type: &str, body: &[u8]) -> io::Result<()> {
@@ -71,7 +73,7 @@ struct HeaderSet<'a> {
     has_content_encoding: bool,
     has_authorization: bool,
     has_referer: bool,
-    has_user_agent: bool,
+    agent: Option<&'a [u8]>,
     has_content_disposition: bool,
 }
 
@@ -90,6 +92,7 @@ struct Head {
     post: bool,
     target: String,
     session: Option<String>,
+    agent: String,
     length: usize,
 }
 
@@ -133,6 +136,7 @@ impl Incoming {
                 Ok(Some(PartyRequest {
                     request: Request { post: head.post, target: head.target, body },
                     session: head.session,
+                    agent: head.agent,
                 }))
             }
             head => {
@@ -143,11 +147,11 @@ impl Incoming {
     }
 
     // Memory for this request.
-    fn held(&self) -> usize { self.bytes.capacity() + self.head.as_ref().map_or(0, |h| h.target.capacity()) }
+    fn held(&self) -> usize { self.bytes.capacity() + self.head.as_ref().map_or(0, |h| h.target.capacity() + h.agent.capacity()) }
 }
 
 impl PartyRequest {
-    fn held(&self) -> usize { self.request.body.capacity() + self.request.target.capacity() }
+    fn held(&self) -> usize { self.request.body.capacity() + self.request.target.capacity() + self.agent.capacity() }
 }
 
 // Everything that a complete head decides. `extra` bytes came with its end.
@@ -164,7 +168,7 @@ fn read_head(head: &[u8], extra: usize, port: u16, world: Option<&str>) -> Resul
         has_content_encoding: false,
         has_authorization: false,
         has_referer: false,
-        has_user_agent: false,
+        agent: None,
         has_content_disposition: false,
     };
 
@@ -185,6 +189,7 @@ fn read_head(head: &[u8], extra: usize, port: u16, world: Option<&str>) -> Resul
         (Some(id), Some(value)) => parse_party_cookie(value, id)?,
         _ => None,
     };
+    let agent = headers.agent.and_then(|value| String::from_utf8(value.to_vec()).ok()).unwrap_or_default();
 
     if !post {
         match headers.content_length {
@@ -194,7 +199,7 @@ fn read_head(head: &[u8], extra: usize, port: u16, world: Option<&str>) -> Resul
         if extra > 0 {
             return Err(400);
         }
-        return Ok(Head { post, target, session, length: 0 });
+        return Ok(Head { post, target, session, agent, length: 0 });
     }
 
     let content_length = match headers.content_length {
@@ -218,7 +223,7 @@ fn read_head(head: &[u8], extra: usize, port: u16, world: Option<&str>) -> Resul
     if extra > content_length {
         return Err(400);
     }
-    Ok(Head { post, target, session, length: content_length })
+    Ok(Head { post, target, session, agent, length: content_length })
 }
 
 fn next_crlf_line(input: &[u8]) -> Result<(&[u8], Option<&[u8]>), u16> {
@@ -329,10 +334,10 @@ fn parse_header_line<'a>(
         }
         headers.has_referer = true;
     } else if eq_ignore_ascii_case(name, b"user-agent") {
-        if headers.has_user_agent {
+        if headers.agent.is_some() {
             return Err(400);
         }
-        headers.has_user_agent = true;
+        headers.agent = Some(value);
     } else if eq_ignore_ascii_case(name, b"content-disposition") {
         if headers.has_content_disposition {
             return Err(400);

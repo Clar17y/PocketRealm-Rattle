@@ -89,6 +89,7 @@ def migration(binary, assets):
             check("PR8 retained", b" PR8 " in save.read_bytes(), True)
             check("two ambushes", (x[5], w[-1]), (90, 0))
             first = ok(request(port, "/travel-log"))
+            check("place of arrival", "<small>Deep Forest · Travel log</small>" in first, True)
         with resume(binary, assets, save, NOW, (TRAVEL, form)) as port:
             check("paid log after lost reply", ok(request(port, "/travel-log")), first)
             reject(port, save, "/play/room", dict(rev=38, site=22), 400, "WRONG_ZONE")

@@ -41,13 +41,14 @@ COMMON = "That password is too common — please choose something less guessable
 MISMATCH = "Passwords do not match."
 WRONG = "Invalid credentials"
 FORM = "Fill in every field and try again."
-LOCK = "Account temporarily locked, try again later"
-BUSY = "Too many login attempts, please try again later"
+LOCK = "Account temporarily locked. You can try again in 15 minutes at the latest."
+BUSY = "Too many login attempts. You can try again in 15 minutes at the latest."
 ENDED = "You ended this session from another one."
 REPLACED = "You signed in somewhere else, which ended this session."
 CHANGED = "Your password changed. Sign in again."
 RESET = "Password reset successfully. Please log in with your new password."
 UPDATED = "Password updated. Please log in again."
+FIREFOX = "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0"
 DEFAULTS = dict(explore=100, rest=100, batch=0, health=1, confirm=2, forge=3)
 
 # Everything that must never appear in a reply or a file, and every reply.
@@ -85,9 +86,10 @@ def opens(record, password):
     return rounds == ROUNDS and pbkdf2_hmac("sha256", password.encode(), salt, rounds) == digest
 
 
-def play(live, name, password=party.PASSWORD, rev=1):
+def play(live, name, password=party.PASSWORD, rev=1, agent=None):
     """Sign in with any password and return the client."""
-    moved = live.submit("/login", name=name, password=password)
+    moved = party.frame(live.port, "/login", dict(name=name, password=password), timeout=party.SLOW,
+                        extra=(f"User-Agent: {agent}",) if agent else ())
     require(moved[0] == 303, "sign-in")
     scope, cookie = session(moved[1])
     client = party.Client(live.port, name, scope, cookie, rev)
@@ -126,9 +128,9 @@ def registration(app):
                     == party.LOGIN, "start page")
             code = live.codes[A]
             with party.guard(save):
-                # An unknown name, a foreign code and a wrong code get one answer.
+                # An unknown name, a foreign code and a code with a gap get one answer.
                 answers = {told(live.register(name, key), 400, NO_INVITE).replace(f'value="{name}"', "")
-                           for name, key in ((A, "0"*64), (B, code), ("Nobody", code))}
+                           for name, key in ((A, code[:32]+" "+code[32:]), (B, code), ("Nobody", code))}
                 require(len(answers) == 1, "one answer")
                 wrong_codes(live, lambda key: live.register(B, key), NO_INVITE)
                 for password, message in (("short", SHORT), ("a"*101, LONG), ("PASSWORD123", COMMON)):
@@ -159,6 +161,8 @@ def registration(app):
             told(party.frame(live.port, b.base+"/", cookie=b.cookie), 403, "The game has restarted. Sign in again.")
             again = live.login(B)
             require(live.scope != first and set(stored(save)) == {B}, "account after a restart")
+            # Whatever a terminal adds around a code when it is copied does not count.
+            live.codes[A] = f" \t{live.codes[A]} \r\n"
             told(again.request("/logout", again.fields()), 200, "Signed out.", "status")
             told(again.request("/"), 403, "Sign in to continue.")
             live.login(A)
@@ -231,12 +235,17 @@ def sessions(app):
     with fixture() as save, server(app, save) as live:
         secrets.update(live.seen)
         a = live.login(A)
-        browsers = [live.login(B) for _ in range(9)]
+        browsers = [live.login(B) for _ in range(7)]
+        browsers += [play(live, B, agent=agent) for agent in ("<b>Mine</b>/1.0 (Windows)", FIREFOX)]
         with party.guard(save):
             told(browsers[0].request("/"), 403, REPLACED)
             last = browsers[-1]
             page, others, _ = account(last)
-            require(len(others) == len(set(others)) == 7 and "This browser" in page.html, "session list")
+            require(len(others) == len(set(others)) == 7, "session list")
+            # A browser is named in the game's own words, never in those of its request.
+            names = re.findall(r"<li><b>([^<]*)</b> <span>(.*?)Signed in", page.html)
+            require(names == [("This browser", "Firefox on Linux · "), ("Windows", ""), *[("Another browser", "")]*6]
+                    and "Mine" not in page.html, "named sessions")
             # The list is ordered by last use, so this ends the browser before.
             page, left, reply = account(last, "/play/end-session", session=others[0])
             told(reply, 200, "Session ended.", "status")
@@ -258,7 +267,8 @@ def sessions(app):
                                          ("/play/password", dict(current="x"), 400)):
                 expect(last.request(path, dict(csrf=last.csrf, **fields)), status)
             expect(last.request("/play/end-sessions", dict(csrf=a.csrf, others=1)), 403)
-            expect(last.request("/play/password"), 404)
+            page = expect(last.request("/play/password"), 404, "NOT_A_PAGE").decode()
+            require(f'href="{last.base}/settings/account">Back to Account<' in page, "the way back")
             last.page(last.request("/"))
             a.page(a.request("/"))
 
@@ -351,7 +361,7 @@ def recovery(app):
                 a = play(live, A, new)
                 forgot(live, A)
                 third = issued(live)
-                told(live.submit("/forgot-password", name=A), 429, "Too many password reset requests, please try again later")
+                told(live.submit("/forgot-password", name=A), 429, "Too many password reset requests. You can try again in an hour at the latest.")
                 told(reset(third, "short"), 400, SHORT)
             # That code still worked. A new password ends it.
             last = fresh()

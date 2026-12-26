@@ -153,6 +153,18 @@ def long_idle(binary, assets):
                 recipes(port, range(1, 7) if recipe == 0 else range(7))
             one_save(save)
 
+    # Half of the 10,000 XP leave three quarters of the rate, for twelve hours after the first of them.
+    state = stocked()
+    for trade in state["work"]:
+        trade.update(window=5_000, reset_at=NOW)
+    with fixture(encode(state, "PR3")) as save, preserved(save):
+        for later, rates in ((43_199_999, ["75"]), (43_200_000, [])):
+            with resume(binary, assets, save, NOW + later) as port:
+                for path, count in (("/recipes/1", 1), ("/workshop", 2)):
+                    check("reduced XP rate", re.findall(r"XP rate (\d+)%", ok(request(port, path))), rates*count)
+                listed = re.findall(r"<h2>(?:Refining|Alchemy) · .*?XP rate (\d+)%", ok(request(port, "/skills")), re.S)
+                check("listed XP rate", listed, (rates or ["100"])*2)
+
 
 def malformed(binary, assets):
     with fixture(encode(stocked(), "PR3")) as save:

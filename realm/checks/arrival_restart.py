@@ -75,7 +75,8 @@ class Page(HTMLParser):
             check("nested form", self.controls, None)
             check("method", a["method"].lower(), "post")
             self.controls = []
-            self.forms.append((a["action"], self.controls))
+            # The part behind # names the place where the answer opens. A browser does not send it.
+            self.forms.append((a["action"].partition("#")[0], self.controls))
             self.named[a.get("id")] = self.controls
         # A browser sends all fields in the order of the page. A form has to come before the
         # controls that only name it, because its hidden fields are checked first.
@@ -209,6 +210,10 @@ def create_all(port, save):
         error(request(port, "/c/Missing/"), 404, "NOT_FOUND")
         for path in ("/c/ab/", "/c/A-B/", f"/c/{LONG}a/"):
             check(path, request(port, path)[0], 404)
+        # Enter in the address bar after an action asks for its page.
+        for path, back in ((CREATE, "/characters"), ("/play/fight", "/hunt"), ("/c/Missing/play/fight", "/c/Missing/hunt")):
+            error(request(port, path), 404, "NOT_A_PAGE")
+            check("way back from " + path, f'href="{back}">Back to ' in request(port, path)[1].decode(), True)
         for name in ("", "ab", LONG+"a", "A-B", "A B", "éxy", "a/b", "a.b", "a\\b"):
             error(request(port, CREATE, dict(name=name)), 400, "INVALID_NAME")
         for form in (dict(name=FIRST, rev=1), [("name", FIRST), ("name", SECOND)], dict(player=FIRST)):

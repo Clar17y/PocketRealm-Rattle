@@ -10,7 +10,7 @@ Everyone in a private game shares one boss at a time. **Each round you join cost
 4. Tick **Auto re-signup each round** if you want to pay another 200 turns after each round you survive. You can change this choice for free until the round starts, as long as you are in the boss's zone and not knocked out.
 5. The first round starts fifteen minutes after the boss appeared, the next ones five minutes apart. If nobody has signed up by then, the round starts as soon as somebody does. To fight together, sign up before the time on the page. While you wait for a round, the page loads itself again once a minute and right after the round.
 
-The game uses your equipment, skills and active [template](../rotations/README.md) as they are when the round starts. With auto re-signup your health, stamina, mana and threat carry over from one round to the next. If you sign up yourself, you start afresh. The boss can have at most 300 health for each player in the round in Deep Forest and 600 in the other two zones. It keeps its share of health when the number of players changes.
+The game uses your equipment, skills and active [template](../rotations/README.md) as they are when the round starts. Potions do nothing in these rounds, so a template that drinks one loses that turn. Once you have signed up, you fight on from anywhere and can still lose health and gold. With auto re-signup your health, stamina, mana and threat carry over from one round to the next. If you sign up yourself, you start afresh. The boss can have at most 300 health for each player in the round in Deep Forest and 600 in the other two zones. It keeps its share of health when the number of players changes.
 
 ## Win or lose
 

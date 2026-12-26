@@ -18,7 +18,12 @@ pub struct Circle {
     pub revision: u32,
     pub created: u64,
     pub updated: u64,
+    // Two players and the revision of the last change between them. Memory is
+    // enough, because no form outlives the session of its page.
+    touched: Vec<((u32, u32), u32)>,
 }
+
+fn pair(a: u32, b: u32) -> (u32, u32) { (a.min(b), a.max(b)) }
 
 // The slot is the account identity shared by relationships. A campaign
 // stores its own name, independently checking the roster on every open.
@@ -33,7 +38,7 @@ fn roster(names: &[String]) -> bool {
 impl Circle {
     #[cfg(test)]
     pub fn fixture(names: &[&str], revision: u32, rows: Vec<Edge>) -> Self {
-        Self { members:names.iter().map(|s| s.to_string()).collect(), rows, revision, created:FIRST, updated:FIRST }
+        Self { members:names.iter().map(|s| s.to_string()).collect(), rows, revision, created:FIRST, updated:FIRST, touched:Vec::new() }
     }
 
     // At most 2 directional blocks (30 bytes) or 1 accepted relationship
@@ -94,7 +99,7 @@ impl Circle {
         if !input.rest.is_empty() || !friends::valid(&rows, count as u32, revision, created, updated) {
             return Err(BAD_SAVE);
         }
-        Ok((Self { members, rows, revision, created, updated }, pending == 1))
+        Ok((Self { members, rows, revision, created, updated, touched:Vec::new() }, pending == 1))
     }
 
     pub fn open(store: &Store, path: &str, names: &[String], now: u64) -> Outcome<Self> {
@@ -111,7 +116,7 @@ impl Circle {
                 if fs::read_dir(path).map_err(|_| "PRIVATE_DIRECTORY")?.next().is_some() {
                     return Err("DIRECTORY_NOT_EMPTY");
                 }
-                let group = Self { members:names.to_vec(), rows:Vec::new(), revision:0, created:now, updated:now };
+                let group = Self { members:names.to_vec(), rows:Vec::new(), revision:0, created:now, updated:now, touched:Vec::new() };
                 if !store.commit(None, &group.encode(true))? { return Err("SAVE_CONFLICT"); }
                 (group, true)
             }
@@ -180,8 +185,20 @@ impl Circle {
         })
     }
 
+    // The other player of a form. Nobody, if it names a relation that has ended
+    // or that this player may not touch.
+    fn other(&self, actor: u32, op: u32, arg: u32) -> Option<u32> {
+        if op == friends::SEND || op == friends::BLOCK { return Some(arg); }
+        let row = self.rows.iter().find(|r| r.id == arg && friends::authority(op, r.kind, r.from == actor, r.to == actor))?;
+        Some(if row.from == actor { row.to } else { row.from })
+    }
+
+    /// As in the original, what others do among themselves never makes a page
+    /// of this player stale.
     pub fn change(&mut self, store: &Store, actor: u32, rev: u32, op: u32, arg: u32, now: u64) -> Outcome<u32> {
-        let (code, version) = revision::advance(self.revision, rev, 1);
+        let two = self.other(actor, op, arg).map(|other| pair(actor, other));
+        let fresh = rev <= self.revision && two.is_some_and(|two| self.touched.iter().all(|&(seen, at)| seen != two || at <= rev));
+        let (code, version) = revision::advance(self.revision, if fresh { self.revision } else { rev }, 1);
         if code == 1 { return Err("STALE_FORM"); }
         if code != 0 { return Err("REVISION_LIMIT"); }
         if now < self.updated { return Err("CLOCK_RANGE"); }
@@ -195,6 +212,10 @@ impl Circle {
         if !store.commit(Some(&self.encode(false)), &bytes).map_err(|_| "SAVE_UNCONFIRMED")? {
             return Err("SAVE_CONFLICT");
         }
+        if let Some(two) = two {
+            next.touched.retain(|t| t.0 != two);
+            next.touched.push((two, version));
+        }
         *self = next;
         Ok(id)
     }
@@ -203,10 +224,47 @@ impl Circle {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use friends::{ACCEPT, BLOCK, DECLINE, REMOVE, SEND, UNBLOCK};
+    use std::os::unix::fs::DirBuilderExt;
+
+    #[test]
+    fn only_a_change_between_its_two_players_makes_a_form_stale() {
+        const STALE: Outcome<u32> = Err("STALE_FORM");
+        const NONE: Outcome<u32> = Err("NOT_FOUND");
+        let dir = format!("/tmp/pocketrealm-circle-{}", std::process::id());
+        fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        let store = Store::open_party(&dir).unwrap();
+        let names = ["Ash", "Fir", "Oak", "Yew"].map(String::from);
+        let mut group = Circle::open(&store, &dir, &names, FIRST).unwrap();
+        let mut act = |actor, rev, op, arg| group.change(&store, actor, rev, op, arg, FIRST);
+        assert_eq!(act(1, 0, SEND, 2), Ok(1));
+        // Both of them have an old page of each other, but of nobody else.
+        for (actor, other) in [(1, 2), (2, 1)] {
+            for op in [SEND, BLOCK] { assert_eq!(act(actor, 0, op, other), STALE); }
+        }
+        assert_eq!(act(3, 0, SEND, 4), Ok(2));
+        assert_eq!(act(1, 1, SEND, 3), Ok(3));
+        assert_eq!(act(2, 1, ACCEPT, 1), Ok(1));
+        // The page showed a request, and now they are friends.
+        for op in [ACCEPT, DECLINE] { assert_eq!(act(2, 3, op, 1), STALE); }
+        assert_eq!(act(4, 2, DECLINE, 2), Ok(2));
+        // A relation of others looks like one that never was.
+        for (id, rev, answer) in [(1, 4, STALE), (77, 4, STALE), (1, 5, NONE), (77, 5, NONE)] { assert_eq!(act(4, rev, REMOVE, id), answer); }
+        assert_eq!(act(1, 4, REMOVE, 1), Ok(1));
+        assert_eq!(act(1, 4, REMOVE, 1), STALE);
+        assert_eq!(act(3, 3, ACCEPT, 3), Ok(3));
+        assert_eq!(act(3, 0, BLOCK, 2), Ok(8));
+        assert_eq!(act(4, 6, SEND, 1), Ok(9));
+        assert_eq!(act(3, 8, UNBLOCK, 8), Ok(8));
+        // No page can come from a later revision.
+        assert_eq!(act(3, 11, SEND, 2), STALE);
+        assert_eq!(group.revision, 10);
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn longest_names_and_every_directed_block_fit_one_snapshot() {
-        let mut g = Circle { members:Vec::new(), rows:Vec::new(), revision:0, created:FIRST, updated:FIRST };
+        let mut g = Circle::fixture(&[], 0, Vec::new());
         for i in 1..=64 {
             g.members.push(format!("Player_{:025}", i));
             for j in 1..=64 {

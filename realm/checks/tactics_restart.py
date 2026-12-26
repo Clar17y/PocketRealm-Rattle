@@ -280,6 +280,9 @@ def mixed(binary, assets, refusals):
         with resume(binary, assets, save, NOW) as port:
             submit(port, BUY, 37, node=36)
             rev = create(port, 38, MIXED)
+            page = ok(request(port, "/templates/1"))
+            check("spell without a staff", bool(re.search(r"Fire Bolt · \d+ mana · uses Magic", page)), True)
+            check("weapon attack", "Light Attack · 10 stamina · uses" in page, False)
             compare_bytes(save.read_bytes(), selected)
             attempt = fight_form(port, rev, MIXED)
             _, page = race(port, [attempt, attempt])
