@@ -71,7 +71,7 @@ The [comparison](../../checks/operations_replay.mjs) runs the pinned guard, sche
 
 We supplied the database rows, the clock, the roles and the texts. PostgreSQL did not run. The form token, the refusal of an outdated page, the way a crash is resumed and the serial numbers are ours, so there was nothing to compare them with.
 
-The [HTTP driver](../../checks/operations_restart.py) plays the host and three members, reads every page like a browser and compares the save folder before and after each decision. It kills the game around each file of a decision and starts it again. It also asks for the pages, downloads and forms of the desk as a stranger, as a member, with an old session of the host and with a member's session under the host's name. The answer is the same page each time, whether the member or the report exists or not. No code, cookie or form token that it has seen is in any file of the save folder or its copies.
+The [HTTP driver](../../checks/operations_restart.py) plays the host and three members, reads every page like a browser and compares the save folder before and after each decision. It kills the game around each file of a decision and starts it again. It also asks for the pages, downloads and forms of the desk as a stranger, as a member, with an old session of the host and with a member's session under the host's name. The answer is the same page each time, whether the member or the report exists or not. None of the codes, passwords, cookies and form tokens of the host and the member is in any file of the save folder or its copies, or on a page of the desk.
 
 The first run of this driver found what all application tests had missed. The game refused **Leave the desk**, **Mark all as read** and a member's report when they came from the real page. Our tests had written the report by hand, a little differently from the page, and had never sent the other two. Two refusals had the status 422 where the original answers 409. All five are repaired. The driver takes these forms from the page.
 
@@ -88,6 +88,6 @@ No proof covers the pages, the forms, the order of the writes, the replacement o
 - The desk changes permanent characters only. It can't help a character of a running season, and it has no page for the seasons themselves.
 - Guild treasuries and the waiting times of expeditions are not on the desk yet. A boss fight can't be ended.
 - A copy of the save folder is complete. It holds the members' letters and the salted check values of their passwords, because nobody could play on from it without them. No page of the desk shows either. Only the user who runs the game can open the files.
-- The export replaces addresses, tokens and passwords by the original's rules. No rule finds every private word, so read the file before you pass it on.
+- The export replaces addresses, tokens and passwords by the original's rules. As in the original, the summary and the page of a private report stay in it. No rule finds every private word, so read the file before you pass it on.
 - Nobody is locked out after wrong codes. A code has 256 random bits and changes with every start, so guessing it is hopeless.
 - We didn't measure what the desk costs. Each request is counted for the response times, and the counts are written once a minute.

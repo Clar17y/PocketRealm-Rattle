@@ -180,7 +180,7 @@ class Host:
         require("Set-Cookie" not in reply[1] and reply[1].get_content_type() == "text/html", "a page of the desk")
         page = Page(html)
         require(all(link in ("/characters", "/") or link.startswith(DESK) for link in page.links), "links of the desk")
-        require(SECRETS & set(re.findall(HEX, html)) <= {self.csrf}, "no credentials on a page")
+        require(not any(secret in html for secret in SECRETS - {self.csrf}), "no credentials on a page")
         return page
 
     def fields(self, path, action, **values):
@@ -262,6 +262,7 @@ def outsiders(app):
             stale = first.fields("", "pause")
         with party.server(app, save, RESUME) as live:
             a = live.login(A, 100)
+            SECRETS.update((party.PASSWORD, *old.seen, *live.seen, a.cookie.split("=")[1], a.csrf))
             require(live.host != old.host, "a code for each start")
             with guard(save):
                 door = Page(expect(frame(live.port, DESK), 200).decode())
@@ -294,7 +295,7 @@ def outsiders(app):
                 expect(frame(live.port, a.base+"/", cookie=name+"="+a.cookie.split("=")[1]), 403)
                 for path in ("/", "/reports", "/friends", "/settings"):
                     html = expect(a.request(path), 200).decode()
-                    require("/host" not in html and not SECRETS & set(re.findall(HEX, html)), "no way to the desk")
+                    require("/host" not in html and not any(secret in html for secret in SECRETS - {a.csrf}), "no way to the desk")
                 expect(a.request("/play/host-turns", a.fields(100, amount=5)), 404)
                 for path in ("/health", "/health/live", "/health/ready"):
                     require(expect(frame(live.port, path), 200) == b'{"status":"ok"}', "health without a session")
@@ -713,6 +714,7 @@ def reports(app):
                 rows = [json.loads(line) for line in lines]
                 require([row["id"] for row in rows] == ["SUP-00000001", "SUP-00000002"] and "hazel" not in lines[0], "without an address")
                 require("packs" not in lines[1] and not any(name in line for line in lines for name in NAMES), "nothing private outside")
+                require(rows[1]["title"] == "Too many wolves" and rows[1]["body"].startswith("Private report body withheld."), "only the summary")
             host.decide("/report/1", "report", "Your decision is saved", state=1, note="Which <one>?", flags="account, exploit")
             require("Needs information" in expect(a.request("/reports"), 200).decode() and
                     "Which" not in expect(a.request("/reports"), 200).decode(), "only the state")
@@ -772,8 +774,9 @@ def tokens(app):
         good = folder(save)
     # Only the desk gives them, so both files have to agree.
     raw = good[member(A)]
-    require(raw.startswith(b"PR39 1000 "), "the mark of the host")
-    for bad in (raw[10:], b"PR39 1001 "+raw[10:], b"PR39 0 "+raw[10:], b"PR39 01000 "+raw[10:], b"PR39 4294967295 "+raw[10:]):
+    require(raw.count(b"PR39 1000 ") == 1, "the mark of the host")
+    for mark in (b"", b"PR39 1001 ", b"PR39 0 ", b"PR39 01000 ", b"PR39 4294967295 "):
+        bad = raw.replace(b"PR39 1000 ", mark)
         with root(good | {member(A): bad}) as save:
             party.refused(app, save, RESUME)
 

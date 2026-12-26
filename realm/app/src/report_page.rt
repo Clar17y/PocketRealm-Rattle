@@ -32,7 +32,7 @@ pub fn mine(reports: &Reports, actor: u32, now: u64, notice: &str) -> String {
     let mut out = page::start("Report a problem", "/reports");
     out.push_str(r#"<section class="panel mail-page"><small>Help and support</small><h1>Report a problem</h1>"#);
     if !notice.is_empty() { let _ = write!(out, r#"<p role="status">{}</p>"#, notice); }
-    out.push_str("<p>Only the host of this group reads your report. Do not write a password into it.</p><form method=\"post\" action=\"/play/report-send\">");
+    out.push_str("<p>Only the host of this group can open your report. When the host exports reports to get help, your summary and page go along, and the rest only if you call it safe to discuss publicly. Never write a password into it.</p><form method=\"post\" action=\"/play/report-send\">");
     choice(&mut out, "Can this be discussed in public?", "privacy", &PRIVACY_WORDS, 2);
     choice(&mut out, "What is it about?", "category", &CATEGORY_WORDS, 0);
     choice(&mut out, "Part of the game", "area", &AREA_WORDS, 11);
@@ -121,7 +121,7 @@ pub fn one(v: &View, serial: u32, notice: &str) -> Outcome<String> {
 pub fn decisions(v: &View, text: &str, wrong: &str) -> String {
     let mut out = v.open("Several decisions at once", "");
     if !wrong.is_empty() { let _ = write!(out, r#"<p class="wear-alert" role="alert">{} Nothing has changed.</p>"#, escape_html(wrong)); }
-    out.push_str("<ol><li>Export the list of reports. It holds no names, and no text that a member did not call public.</li>
+    out.push_str("<ol><li>Export the list of reports. The game adds no names, and of a report that is not public it gives only the summary and the page. Read the list before you pass it on.</li>
 <li>Give it to somebody who sorts it, or to an assistant.</li><li>Paste the decisions here: one JSON object on each line, or one JSON list.</li></ol>");
     let _ = write!(out, r#"<p>Each needs an <b>id</b> and one of <b>status</b> ({}), <b>note</b>, <b>duplicateTicketIds</b> (a list) and <b>sensitivityFlags</b> (a list of {}). Everything is checked first and then changed together.</p>"#,
         STATES.join(", "), FLAGS.join(", "));

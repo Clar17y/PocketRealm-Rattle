@@ -99,7 +99,7 @@ impl Report {
     }
 
     /// One line for somebody outside of the group: no name, no note and no
-    /// address, and nothing that the member did not call public.
+    /// address. Of a report that is not public only the summary and the page.
     pub fn line(&self) -> String {
         let clean = |text: &str| String::from_utf8_lossy(&operations::redact::redact(text.as_bytes())).into_owned();
         let body = if operations::withheld(self.privacy) { WITHHELD.to_string() } else { self.body(clean) };
