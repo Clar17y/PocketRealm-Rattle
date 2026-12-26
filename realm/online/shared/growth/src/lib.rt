@@ -227,7 +227,7 @@ pub fn apply_combat(buffs: &CombatBuffs, min: f64, max: f64, defence: f64) -> Wo
     Ok((apply(min, buffs.damage)?, apply(max, buffs.damage)?, apply(defence, buffs.defence)?))
 }
 
-/// buffService.ts:167
+/// buffService.ts:167 Use the snapshot before consume_combat, including the final charge.
 pub fn badges(buffs: &CombatBuffs) -> Work<Vec<Json>> {
     let mut out = Vec::new();
     for (title, effect, charge) in [
