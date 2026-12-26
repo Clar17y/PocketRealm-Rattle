@@ -25,7 +25,7 @@ def tables():
     return names
 
 
-def load(names):
+def load(names, changes=()):
     def read(name):
         with gzip.open(RECORDINGS / (name + ".json.gz")) as file:
             return json.load(file)
@@ -36,6 +36,15 @@ def load(names):
         if change["before"] is not None or change["after"] is None:
             raise ValueError("expected inserts in players setup")
         data.setdefault(change["table"], []).append(change["after"])
+
+    for change in changes:
+        records = data.setdefault(change["table"], [])
+        if change["before"] is not None:
+            if change["before"] not in records:
+                raise ValueError("fixture missing prior row")
+            records.remove(change["before"])
+        if change["after"] is not None:
+            records.append(change["after"])
 
     # Restore cyclic account/player references together. Ordinary constraints are back on before the trial.
     columns = {}
