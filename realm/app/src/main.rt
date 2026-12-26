@@ -255,6 +255,10 @@ impl Server {
         Ok(characters::scoped(html, game.origin.as_ref().map(|o| o.name.as_str())))
     }
 
+    fn form_status(code: &str, path: &str) -> u16 {
+        if code == "NOT_IN_TOWN" && path == "/play/expedition-buy" { 400 } else { Self::status(code) }
+    }
+
     fn status(code: &str) -> u16 {
         match code {
             "NOT_FOUND" | "NODE_NOT_FOUND" | "SHOP_ITEM_NOT_FOUND" => 404,

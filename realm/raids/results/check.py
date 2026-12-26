@@ -15,7 +15,7 @@ from realm.results import recorded
 from realm.wilds.results.check import exact
 
 PROBES, GAMES = ("raid_replay", "raidfight_replay"), ("raid_restart", "raid_campaign")
-CONTRACT = "4ee15363e75c2294a3d906619d546749edd28238"
+CONTRACT = "2c02fcd26f03537a8f288d82bb0bd4bfea1bb7d9"
 CRATE = (*LIBRARY[1:], "proofs/Invariants.antt", "probe/BUILD.bazel", "probe/src/main.rt", "probe/proofs/Lib.antt")
 ADDED = (
     "realm/raids/CONTRACT.md", "realm/raidfight/src/data.rt",
