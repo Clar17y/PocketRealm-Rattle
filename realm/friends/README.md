@@ -21,8 +21,8 @@ In the directory that contains the built `play` launcher, run the following with
 1. The game chooses a local port. Open the address it prints in two separate browser profiles on this computer.
 2. Give each player only their own single-use invitation. They choose **New here? Create an account**, enter their name and the invitation, and pick a password. From then on they [sign in with name and password](../accounts/README.md).
 3. As Alder, open **Friends**. Enter **Briar** under **Find a player**, press **Search** and choose **Send request**. Part of the name works too.
-4. As Briar, open **Friends** and choose **Accept** under incoming requests. Then open **Friends** again as Alder. Both players can see the same friendship. Each keeps their own equipment, bank, travel and save.
-5. A player can cancel an outgoing request or decline a received one. Removing a friend allows a later request. Blocking removes any friendship or request between the two players. Unblocking does not recreate it.
+4. As Briar, open **Friends** and choose **Accept** under incoming requests. Then open **Friends** again as Alder. Both players can see the same friendship. Each keeps their own equipment, bank, travel and save. **Profile** shows a friend's level and what they wear, and nobody else can open it.
+5. A player can cancel an outgoing request or decline a received one. Both sides see how long ago it was sent. Removing a friend allows a later request. Blocking removes any friendship or request between the two players. Unblocking does not recreate it.
 
 The first launch accepts 2 to 64 names, each with 3 to 32 ASCII letters, digits or underscores. Names must be distinct even if capitalization differs. Each account has one character. **Sign out** ends your session immediately. If a form is out of date, open the page again from its link. Refreshing would only resend the old form. The list may have changed in another player's browser.
 

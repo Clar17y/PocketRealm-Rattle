@@ -1,0 +1,32 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "siteplay",
+    deps = [
+        "//actions:actions",
+        "//curves:curves",
+        "//damage:damage",
+        "//power:power",
+        "//prefixes:prefixes",
+        "//realm/arena:arena",
+        "//realm/attributes:attributes",
+        "//realm/dens:dens",
+        "//realm/outfit:outfit",
+        "//realm/roster:roster",
+        "//realm/rotations:rotations",
+        "//realm/styles:styles",
+        "//realm/tactics:tactics",
+        "//realm/talents:talents",
+        "//realm/wilds:wilds",
+        "//realm/worldevents:worldevents",
+        "//resources:resources",
+        "//support:support",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "siteplay_test",
+    size = "small",
+    crate = ":siteplay",
+)
