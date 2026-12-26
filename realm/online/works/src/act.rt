@@ -1,15 +1,68 @@
 //! One action from its first statement to a certain end.
 
-use onlinebase::{BEGIN, Base, COMMIT, ROLLBACK, Source, Trouble};
+use onlinebase::{BEGIN, Base, COMMIT, ROLLBACK, Rows, Source, ToParam, Trouble};
 use onlinedesk::{Next, Reply, Step, after};
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// What an action wants to say in the end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode { One, Snapshot, Write }
+
+/// Declaration order is lock order. Sort IDs by bytes within a kind.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Root { Slot(i64), Season(String), Boss(String), Run(String), Wheel(String) }
+
+#[derive(Default)]
+pub struct Locks { pub roots: Vec<Root>, pub due: bool }
+
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Target { Room(String), Socket(String), Revoke(String) }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Live { pub to: Target, pub event: String, pub json: String }
+
+/// A complete answer and the messages to send after it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Done {
     pub status: u16,
     pub body: String,
+    pub headers: Vec<(String, String)>,
+    pub live: Vec<Live>,
+    pub save_refusal: bool,
+}
+
+#[derive(Debug)]
+pub enum Fault { Db(Trouble), BadRow, Replan }
+
+impl From<Trouble> for Fault {
+    fn from(error: Trouble) -> Self { Self::Db(error) }
+}
+
+pub type Work<T> = Result<T, Fault>;
+
+pub struct Draw { pub x: u32, pub count: u64 }
+
+impl Draw {
+    pub fn unit(&mut self) -> f64 {
+        self.x = wilds::next(self.x);
+        self.count = self.count.saturating_add(1);
+        f64::from(self.x) / 4_294_967_296.0
+    }
+}
+
+pub struct Tx<'a> {
+    base: &'a mut Base,
+    pub now: u64,
+    pub rng: Draw,
+    pub roots: Vec<Root>,
+    pub players: Vec<String>,
+    pub guilds: Vec<String>,
+}
+
+impl Tx<'_> {
+    pub fn ask(&mut self, statement: &str, values: &[&dyn ToParam]) -> Work<Rows> {
+        Ok(self.base.ask(statement, values)?)
+    }
 }
 
 /// Why there is nothing to say.
@@ -26,14 +79,25 @@ pub enum Failure {
 /// One action. Everything that it does comes from the database, its own values and the time, so
 /// it can run again from the start after nothing of the first time is left.
 pub trait Act {
-    /// Whose actions may not overlap with this one, without anybody twice.
     fn players(&self) -> &[String];
+    fn shared_keys(&self) -> Vec<String> { Vec::new() }
+    fn mode(&self) -> Mode;
+    fn seed(&self) -> u32;
+    fn locks(&self, _db: &mut Base, _as_of: u64) -> Work<Locks> { Ok(Locks::default()) }
+    fn roster(&self, _db: &mut Base, _roots: &[Root]) -> Work<Vec<String>> { Ok(self.players().to_vec()) }
+    fn guilds(&self, _db: &mut Base, _ids: &[String]) -> Work<Vec<String>> { Ok(Vec::new()) }
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done>;
+}
 
-    /// Whether it changes anything. If not, it gets no transaction and holds nothing.
-    fn writes(&self) -> bool;
-
-    /// A status from 300 on says that nothing may change. `now` is in milliseconds.
-    fn run(&self, base: &mut Base, now: u64) -> Result<Done, Trouble>;
+fn run(act: &dyn Act, base: &mut Base, now: u64) -> Result<Done, Trouble> {
+    act.run(&mut Tx {
+        base, now, rng: Draw { x: act.seed(), count: 0 },
+        roots: Vec::new(), players: act.players().to_vec(), guilds: Vec::new(),
+    }).map_err(|fault| match fault {
+        Fault::Db(error) => error,
+        Fault::BadRow => Trouble::Refused(String::new()),
+        Fault::Replan => Trouble::Refused("40001".to_string()),
+    })
 }
 
 /// The milliseconds since 1970.
@@ -70,7 +134,7 @@ fn body(act: &dyn Act, base: &mut Base, clock: &Clock) -> Result<(Done, String),
     // Whoever has waited for a row sees only in the next statement what the others have saved.
     let held = base.ask(HOLD, &[&act.players().to_vec()])?;
     let number = held.get(0).and_then(|row| row.get_text(0).ok().flatten()).unwrap_or("").to_string();
-    Ok((act.run(base, clock())?, number))
+    Ok((run(act, base, clock())?, number))
 }
 
 // Ends a transaction that is still open. Without an answer the connection ends, and the transaction with it.
@@ -85,15 +149,15 @@ pub fn perform(act: &dyn Act, base: &mut Option<Base>, source: &Source, clock: &
         if base.is_none() { *base = source.connect().ok(); }
         let Some(open) = base.as_mut() else { return Err(Failure::Busy) };
         let (mut step, mut number) = (Step::Body, String::new());
-        let mut result = if act.writes() {
+        let mut result = if act.mode() == Mode::Write {
             body(act, open, clock).map(|(done, receipt)| { number = receipt; done })
         } else {
-            act.run(open, clock())
+            run(act, open, clock())
         };
         let mut said = reply(&result);
         if let Ok(done) = &result {
             // It changes nothing. Even if the end of it gets lost, nothing is saved.
-            if !act.writes() || done.status >= 300 {
+            if act.mode() != Mode::Write || (done.status >= 300 && !done.save_refusal) {
                 undo(base);
                 return result.map_err(|_| Failure::Broken);
             }

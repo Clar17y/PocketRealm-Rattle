@@ -7,5 +7,5 @@
 mod act;
 mod board;
 
-pub use act::{Act, Clock, Done, Failure};
+pub use act::{Act, Clock, Done, Draw, Failure, Fault, Live, Locks, Mode, Root, Target, Tx, Work};
 pub use board::{Board, Full, Pulse, Settings, Workers, start};

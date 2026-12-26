@@ -5,6 +5,7 @@ rattle_library(
     deps = [
         "//realm/online/base:onlinebase",
         "//realm/online/desk:onlinedesk",
+        "//realm/wilds:wilds",
         "@rattle//library/std",
     ],
 )
