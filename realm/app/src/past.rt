@@ -1,0 +1,562 @@
+//! PR51 keeps what a character has done: its last hundred fights, and how
+//! much gear it took apart. The list of fights gives way in a full save.
+use crate::state::{BAD_SAVE, Game, Outcome, as_u32, number};
+use crate::{badge_events, cargo, goods, ruins, world, world_store};
+use std::fmt::Write;
+
+const FIRST: u64 = 946_684_800_000;
+
+pub const CHOSEN: u32 = 1;
+pub const EXPLORING: u32 = 2;
+pub const ROAD: u32 = 3;
+pub const ROOM: u32 = 4;
+
+/// Instead of an item, a chest can teach the recipe with this number.
+pub const RECIPE: u32 = 0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Foe {
+    /// Creature, prefix and rank. An elite has rank one.
+    One(u32, u32, u32),
+    /// Kind of site, room, number of rooms and whether played by hand.
+    Room(u32, u32, u32, bool),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fight {
+    pub at: u64,
+    pub source: u32,
+    pub outcome: u32,
+    pub rounds: u32,
+    /// What a victory was worth. Repeated fights pay a character less.
+    pub xp: u32,
+    pub lost: u32,
+    pub foe: Foe,
+    /// What went into the backpack, with the numbers of the storage.
+    pub loot: Vec<(u32, u32)>,
+}
+
+impl Fight {
+    pub fn one(at: u64, source: u32, foe: (u32, u32, u32), f: &wilds::Fight, lost: u32, loot: Vec<(u32, u32)>) -> Self {
+        Fight { at, source, outcome:f.outcome, rounds:f.rounds, xp:if f.outcome == 1 { f.xp } else { 0 }, lost,
+            foe:Foe::One(foe.0, foe.1, foe.2), loot }
+    }
+
+    /// `kind` is the zone and the family of the site.
+    pub fn room(at: u64, kind: (u32, u32), room: (u32, u32), f: &chamber::Battle, lost: u32, loot: Vec<(u32, u32)>) -> Outcome<Self> {
+        let site = world_store::link(kind.0, kind.1).ok_or("INVALID_STATE")?;
+        let won = f.cleared == 1;
+        Ok(Fight { at, source:ROOM, outcome:if won { 1 } else { 2 }, rounds:f.rounds, xp:if won { f.xp } else { 0 }, lost,
+            foe:Foe::Room(site.id, room.0, room.1, false), loot })
+    }
+
+    pub fn zone(&self) -> Outcome<u32> {
+        match self.foe {
+            Foe::One(mob, _, _) => roster::mob(mob).map(|m| m.zone),
+            Foe::Room(site, ..) => roster::site(site).map(|s| s.zone),
+        }.ok_or("INVALID_STATE")
+    }
+
+    /// What the filters look at. Zones and creatures start at one, and a room has no creature.
+    pub fn facts(&self) -> Outcome<salvage::Facts> {
+        let foe = match self.foe { Foe::One(mob, _, _) => mob + 1, Foe::Room(..) => 0 };
+        Ok((self.outcome, self.source, self.zone()? + 1, foe))
+    }
+
+    // The newest record has its time, every other one the distance to the next newer.
+    fn encode(&self, text: &mut String, newer: u64) {
+        let _ = write!(text, " {} {} {} {} {} {}", if newer == 0 { self.at } else { newer - self.at },
+            self.source, self.outcome, self.rounds, self.xp, self.lost);
+        let _ = match self.foe {
+            Foe::One(mob, prefix, rank) => write!(text, " {} {} {}", mob, prefix, rank),
+            // Zero says that the game fought the room for the player.
+            Foe::Room(site, room, rooms, manual) => write!(text, " {} {} {} {}", site, room, rooms, manual as u32),
+        };
+        let _ = write!(text, " {}", self.loot.len());
+        for (key, amount) in &self.loot { let _ = write!(text, " {} {}", key, amount); }
+    }
+}
+
+#[derive(Clone)]
+pub struct Past {
+    pub orders: u32,
+    pub pieces: u32,
+    /// Lifetime Alpha Wolf Fangs and Spirit Essences returned, including those already spent.
+    pub trophies: [u64; 2],
+    /// The newest first.
+    pub fights: Vec<Fight>,
+}
+
+impl Past {
+    pub fn new() -> Self { Past { orders:0, pieces:0, trophies:[0; 2], fights:Vec::new() } }
+
+    pub fn any(&self) -> bool { self.orders != 0 || !self.fights.is_empty() }
+
+    pub fn add(&mut self, fight: Fight) {
+        self.fights.insert(0, fight);
+        self.fights.truncate(salvage::FIGHTS);
+    }
+
+    pub fn salvaged(&mut self, pieces: u32, back: &[(u32, u32)]) -> Outcome<()> {
+        self.pieces = self.pieces.checked_add(pieces).ok_or("PROGRESS_LIMIT")?;
+        self.orders += 1;
+        for &(key, amount) in back {
+            if let Some(i) = crate::boss_log::TROPHIES.iter().position(|&id| id == key) {
+                self.trophies[i] += amount as u64;
+            }
+        }
+        Ok(())
+    }
+
+    fn head(&self, fights: usize) -> String {
+        format!("PR51 {} {} {}", self.orders, self.pieces, fights)
+    }
+
+    pub fn encode(&self, text: &mut String) {
+        if !self.any() { return; }
+        text.push_str(&self.head(self.fights.len()));
+        let mut newer = 0;
+        for f in &self.fights {
+            f.encode(text, newer);
+            newer = f.at;
+        }
+        if self.trophies != [0; 2] {
+            let _ = write!(text, " T {} {}", self.trophies[0], self.trophies[1]);
+        }
+        text.push(' ');
+    }
+
+    pub fn decode(fields: &mut std::str::Split<'_, char>) -> Outcome<Self> {
+        let mut long = || number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE);
+        let mut p = Past { orders:as_u32(long()?)?, pieces:as_u32(long()?)?, ..Self::new() };
+        let count = long()?;
+        if count > salvage::FIGHTS as u64 { return Err(BAD_SAVE); }
+        let mut newer = 0;
+        for _ in 0..count {
+            let time = long()?;
+            if newer != 0 && time > newer { return Err(BAD_SAVE); }
+            let at = if newer == 0 { time } else { newer - time };
+            if at < FIRST { return Err(BAD_SAVE); }
+            newer = at;
+            let mut short = || as_u32(long()?);
+            let (source, outcome, rounds, xp, lost) = (short()?, short()?, short()?, short()?, short()?);
+            let (id, a, b) = (short()?, short()?, short()?);
+            let foe = if source == ROOM {
+                let mode = short()?;
+                if mode > 1 { return Err(BAD_SAVE); }
+                Foe::Room(id, a, b, mode == 1)
+            } else { Foe::One(id, a, b) };
+            let mut loot = Vec::new();
+            for _ in 0..short()? { loot.push((short()?, short()?)); }
+            p.fights.push(Fight { at, source, outcome, rounds, xp, lost, foe, loot });
+        }
+        if fields.clone().next() == Some("T") {
+            fields.next();
+            for n in &mut p.trophies { *n = number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE)?; }
+            // Recipes 187 to 190 each return two or three of exactly one kind.
+            let [fangs, essences] = p.trophies;
+            if p.trophies == [0; 2] || p.trophies.contains(&1)
+                || fangs.div_ceil(3) + essences.div_ceil(3) > p.pieces as u64 { return Err(BAD_SAVE); }
+        }
+        if !p.any() { return Err(BAD_SAVE); }
+        Ok(p)
+    }
+}
+
+// Creatures leave stacks. The last room of a site also has at most one piece
+// of equipment and at the end one recipe that was new.
+fn found(g: &Game, f: &Fight) -> bool {
+    let (mut pieces, last) = (0, matches!(f.foe, Foe::Room(_, room, rooms, _) if room == rooms));
+    for (i, &(key, amount)) in f.loot.iter().enumerate() {
+        if key == RECIPE {
+            if !last || i + 1 != f.loot.len() || !(1..=36).contains(&amount) || ruins::learned(g) & (1 << (amount - 1)) == 0 { return false; }
+            continue;
+        }
+        if !cargo::valid_drop(key, amount) || f.loot[..i].iter().any(|l| l.0 == key) { return false; }
+        if !goods::stackable(key) { pieces += 1; }
+    }
+    if matches!(f.foe, Foe::Room(..)) { f.loot.is_empty() || (last && pieces <= 1) } else { pieces == 0 }
+}
+
+pub fn validate(g: &Game) -> Outcome<()> {
+    let p = &g.past;
+    if (p.orders == 0) != (p.pieces == 0) || p.orders > p.pieces
+        || p.pieces as u64 > p.orders as u64 * salvage::BATCH as u64 { return Err(BAD_SAVE); }
+    if p.fights.is_empty() { return Ok(()); }
+    if g.hunt.is_none() || p.fights.iter().any(|f| f.at < g.origin.as_ref().map_or(FIRST, |o| o.created)) { return Err(BAD_SAVE); }
+    let mut wins = vec![[0u32; 11]; roster::MOB_COUNT as usize];
+    for f in &p.fights {
+        let manual = matches!(f.foe, Foe::Room(_, _, _, true));
+        if !salvage::sound(f.source, f.outcome, f.rounds, manual, f.xp, f.lost, f.loot.len() as u32) || f.lost > i32::MAX as u32
+            || !found(g, f) { return Err(BAD_SAVE); }
+        match f.foe {
+            Foe::One(mob, prefix, rank) => {
+                if mob >= roster::MOB_COUNT || prefix > 10 || rank > 1 || (rank == 1 && f.source == CHOSEN) { return Err(BAD_SAVE); }
+                let row = badge_events::entry(g, mob as usize).ok_or(BAD_SAVE)?;
+                let won = &mut wins[mob as usize][prefix as usize];
+                if f.outcome == 1 { *won += 1; }
+                if row.seen & (1 << prefix) == 0 || *won > row.kills[prefix as usize] { return Err(BAD_SAVE); }
+            }
+            Foe::Room(site, room, rooms, _) => {
+                let site = roster::site(site).ok_or(BAD_SAVE)?;
+                if room == 0 || room > rooms || rooms > 4 || !(site.min_size..=site.max_size).contains(&(rooms - 1).min(2)) {
+                    return Err(BAD_SAVE);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Shortens a save that has become too long and returns it. What time has
+/// emptied goes first, then the oldest fights. Nothing else is given up, so
+/// whoever saves the result refuses it if it is still too long.
+pub fn fit(g: &mut Game, now: u64) -> Vec<u8> {
+    let bytes = g.encode();
+    if bytes.len() <= localsave::MAX_PAYLOAD_LEN { return bytes; }
+    world::clear(g, now);
+    let bytes = g.encode();
+    if bytes.len() <= localsave::MAX_PAYLOAD_LEN { return bytes; }
+    trim(&mut g.past, bytes.len(), localsave::MAX_PAYLOAD_LEN);
+    g.encode()
+}
+
+fn trim(past: &mut Past, mut used: usize, limit: usize) {
+    let mut sizes = Vec::new();
+    let mut newer = 0;
+    let mut text = String::new();
+    for (i, f) in past.fights.iter().enumerate() {
+        text.clear();
+        f.encode(&mut text, newer);
+        newer = f.at;
+        // The tenth and hundredth fights also add one digit to the count.
+        let size = text.len() + matches!(i, 9 | 99) as usize;
+        sizes.push(size as u32);
+        used -= size;
+    }
+    past.fights.truncate(salvage::kept(limit.saturating_sub(used) as u32, &sizes) as usize);
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use crate::boss_log::tests::{act, crowd, hunter};
+    use crate::state::Action;
+    use localsave::MAX_PAYLOAD_LEN;
+
+    const NOW: u64 = 1_700_000_000_000;
+    const HOUR: u64 = 3_600_000;
+
+    /// The save without its list of fights, as earlier releases wrote it.
+    pub fn older(g: &Game) -> Vec<u8> {
+        let mut g = g.clone();
+        g.past = Past::new();
+        g.encode()
+    }
+
+    /// A defeat that needs no kill and leaves nothing.
+    pub fn defeat(at: u64, mob: u32) -> Fight {
+        Fight { at, source:CHOSEN, outcome:2, rounds:7, xp:0, lost:12, foe:Foe::One(mob, 0, 0), loot:Vec::new() }
+    }
+
+    // Source, opponent, victory and rounds, as the full report of an action names them.
+    type Told = (u32, Foe, bool, u32);
+
+    fn told(before: &Game, g: &Game, action: &Action, at: u64) -> Vec<Told> {
+        let trip = |t: &world::Trip, source: u32| {
+            assert_eq!(t.at, at);
+            let mut rows = Vec::new();
+            for e in &t.events {
+                if let world::Event::Combat(_, mob, prefix, elite, result, rounds, _) = *e {
+                    rows.push((source, Foe::One(mob, prefix, elite), result == 1, rounds));
+                }
+            }
+            rows.reverse();
+            rows
+        };
+        let hunted = |log: &crate::hunt::Log, f: &wilds::Fight| {
+            assert_eq!(log.at, at);
+            vec![(CHOSEN, Foe::One(log.mob, log.prefix, 0), f.outcome == 1, f.rounds)]
+        };
+        let w = g.world.as_ref().unwrap();
+        match action {
+            Action::Explore(..) if g.journey.as_ref().unwrap().last.at == at => {
+                let mut rows = Vec::new();
+                for e in g.journey.as_ref().unwrap().last.events.iter().filter(|e| e.kind == 1) {
+                    rows.push((EXPLORING, Foe::One(e.data[0], e.data[1], e.data[2]), e.data[3] == 1, e.data[4]));
+                }
+                rows.reverse();
+                rows
+            }
+            Action::Explore(..) => trip(w.journey.as_ref().unwrap(), EXPLORING),
+            Action::Travel(_) => w.trip.as_ref().filter(|t| t.at == at).map_or(Vec::new(), |t| trip(t, ROAD)),
+            Action::Fight(mob) if *mob < 11 => {
+                let log = &g.hunt.as_ref().unwrap().last;
+                hunted(log, &log.fight().unwrap())
+            }
+            Action::Fight(_) => {
+                let log = &w.hunt.as_ref().unwrap().input;
+                hunted(log, &w.hunt.as_ref().unwrap().fight().unwrap())
+            }
+            Action::Room(id) => {
+                let b = g.room.as_ref().unwrap().last.as_ref().unwrap();
+                let f = b.battle().unwrap();
+                let den = before.journey.as_ref().unwrap().sites.iter().find(|s| s.id == *id).unwrap();
+                let site = world_store::link(1, den.site.family).unwrap();
+                vec![(ROOM, Foe::Room(site.id, b.room, b.total, false), f.cleared == 1, f.rounds)]
+            }
+            Action::WorldRoom(_) => {
+                let b = &g.ruins.as_ref().unwrap().last;
+                let f = b.battle().unwrap();
+                let site = world_store::link(b.zone, b.family).unwrap();
+                vec![(ROOM, Foe::Room(site.id, b.room, b.total, false), f.cleared == 1, f.rounds)]
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn holds(g: &Game) -> Vec<u32> {
+        let mut all = Vec::new();
+        for key in 1..=cargo::STACKS { all.push(cargo::quantity(g, key, false).unwrap()); }
+        for key in 0..76 { all.push(cargo::quantity(g, goods::BASE + key, false).unwrap()); }
+        all
+    }
+
+    fn place(key: u32) -> Option<usize> {
+        if (1..=cargo::STACKS).contains(&key) { Some(key as usize - 1) }
+        else if (goods::BASE..goods::BASE + 76).contains(&key) { Some((cargo::STACKS + key - goods::BASE) as usize) }
+        else { None }
+    }
+
+    #[test]
+    fn every_fight_gets_one_record_that_agrees_with_its_report() {
+        let (mut g, mut at) = hunter("Hazel", NOW);
+        let mut kinds = [[0u32; 3]; 5];
+        for turn in 0..260usize {
+            at += HOUR;
+            let here = world::zone(&g);
+            let mobs: Vec<u32> = (0..roster::MOB_COUNT).filter(|&m| roster::mob(m).unwrap().zone == here).collect();
+            let near = g.journey.as_ref().unwrap().sites.last().map(|s| s.id);
+            let far = g.world.as_ref().unwrap().sites.iter().rfind(|s| s.zone == here).map(|s| s.id);
+            let action = if g.hero.recovery != 0 { Action::Rest(3, 0) }
+                else if here == 0 { Action::Travel(1) }
+                else {
+                    match (turn % 5, if here == 1 { near } else { far }) {
+                        (0, Some(id)) => if here == 1 { Action::Room(id) } else { Action::WorldRoom(id) },
+                        (0 | 2, _) => Action::Fight(mobs[turn / 5 % mobs.len()]),
+                        (1, _) => Action::Travel(3 - here),
+                        _ => Action::Explore(500, 1),
+                    }
+                };
+            // Include wounded departures as well as rested ones.
+            if turn % 3 == 0 && g.hero.recovery == 0 && !g.hero.cleared_at_zero {
+                g.hero.hp = 1;
+                g.hero.hp_at = at;
+            }
+            // Each step starts with an empty list, so that it shows only its own fights.
+            g.past = Past::new();
+            let Ok((next, _)) = g.change(g.version, action.clone(), at) else { continue };
+            let bytes = next.encode();
+            assert_eq!(Game::decode(&bytes, at).unwrap().encode(), bytes);
+            let rows: Vec<Told> = next.past.fights.iter().map(|f| (f.source, f.foe, f.outcome == 1, f.rounds)).collect();
+            assert_eq!(rows, told(&g, &next, &action, at));
+            assert_eq!(bytes.starts_with(b"PR51 0 0 "), !rows.is_empty());
+            for f in &next.past.fights {
+                assert_eq!(f.at, at);
+                assert!(if f.outcome == 1 { f.xp > 0 && f.lost == 0 } else { f.xp == 0 && f.loot.is_empty() });
+                kinds[f.source as usize][f.outcome as usize - 1] += 1;
+            }
+            // One fight of its own changes the backpack by its loot and the purse by its loss.
+            if matches!(action, Action::Fight(_) | Action::Room(_) | Action::WorldRoom(_)) {
+                let (before, after) = (holds(&g), holds(&next));
+                let f = &next.past.fights[0];
+                for (i, (old, new)) in before.iter().zip(&after).enumerate() {
+                    let gained: u32 = f.loot.iter().filter(|l| place(l.0) == Some(i)).map(|l| l.1).sum();
+                    assert_eq!(old + gained, *new);
+                }
+                if f.outcome != 1 { assert_eq!(next.field.gold + f.lost, g.field.gold); }
+            }
+            g = next;
+        }
+        // Every kind of fight was won and lost on the way.
+        for source in [CHOSEN, EXPLORING, ROAD, ROOM] { assert!(kinds[source as usize][0] > 0 && kinds[source as usize][1] > 0, "{source} {kinds:?}"); }
+    }
+
+    #[test]
+    fn a_character_without_a_fight_keeps_the_old_bytes() {
+        let g = Game::create(NOW, "Hazel").unwrap();
+        let next = act(&g, Action::Gather(0, 30), NOW);
+        assert!(!next.past.any() && next.encode() == older(&next));
+        let mut listed = next.clone();
+        listed.past.add(defeat(NOW, 0));
+        // The list is all that a record adds.
+        let (old, new) = (older(&listed), listed.encode());
+        assert!(new.ends_with(&old) && new.len() == old.len() + "PR51 0 0 1 1700000000000 1 2 7 0 12 0 0 0 0 ".len());
+        assert_eq!(&new[..new.len() - old.len()], b"PR51 0 0 1 1700000000000 1 2 7 0 12 0 0 0 0 ");
+    }
+
+    #[test]
+    fn a_damaged_list_is_refused() {
+        // Two hunts, a victory with loot after another fight.
+        let (mut g, mut at) = hunter("Hazel", NOW);
+        let mobs: Vec<u32> = (0..roster::MOB_COUNT).filter(|&m| roster::mob(m).unwrap().zone == 2).collect();
+        for turn in 0..200 {
+            at += HOUR;
+            let action = if g.hero.recovery != 0 { Action::Rest(3, 0) } else if world::zone(&g) != 2 { Action::Travel(world::zone(&g) + 1) }
+                else { Action::Fight(mobs[turn % mobs.len()]) };
+            g = act(&g, action, at);
+            let f = &g.past.fights;
+            if f.len() > 1 && f[0].source == CHOSEN && f[1].source == CHOSEN && f[0].outcome == 1 && f[0].loot.len() == 1 { break; }
+        }
+        g.past.fights.truncate(2);
+        g.past.salvaged(3, &[]).unwrap();
+        let text = String::from_utf8(g.encode()).unwrap();
+        let words: Vec<&str> = text.split(' ').collect();
+        let f = g.past.fights[0].clone();
+        let Foe::One(mob, prefix, _) = f.foe else { panic!("no opponent") };
+        let (time, foe, variant) = (at.to_string(), mob.to_string(), prefix.to_string());
+        assert_eq!((&words[..8], words[9], words[10], words[11], words[12], words[13]),
+            (&["PR51", "1", "3", "2", time.as_str(), "1", "1", words[7]][..], "0", foe.as_str(), variant.as_str(), "0", "1"));
+        assert_eq!(Game::decode(text.as_bytes(), at).unwrap().encode(), text.as_bytes());
+        let refuse = |changes: &[(usize, String)]| {
+            let mut copy: Vec<String> = words.iter().map(|w| w.to_string()).collect();
+            for (i, value) in changes { copy[*i] = value.clone(); }
+            assert!(Game::decode(copy.join(" ").as_bytes(), at).is_err(), "{:?}", changes);
+        };
+        let one = |i: usize, value: &str| refuse(&[(i, value.to_string())]);
+        // Orders without pieces, pieces without orders, and more than fifty in one.
+        for (i, value) in [(1, "0"), (2, "0"), (2, "51"), (1, "4"), (1, "01"), (2, "4294967296")] { one(i, value); }
+        refuse(&[(1, (g.version + 1).to_string()), (2, (g.version + 1).to_string())]);
+        // Another number of records, times from before the character or from tomorrow.
+        for (i, value) in [(3, "0"), (3, "1"), (3, "3"), (3, "101"), (4, "0"), (4, "1"), (4, "946684800000")] { one(i, value); }
+        one(4, &(at + 1).to_string());
+        // Source, outcome, rounds, experience and lost gold.
+        for (i, value) in [(5, "0"), (5, "4"), (5, "5"), (6, "0"), (6, "2"), (6, "3"), (6, "4"), (7, "0"), (7, "101"), (9, "1")] { one(i, value); }
+        // A creature nobody knows, a variant nobody met, and a rank that a chosen opponent never has.
+        for (i, value) in [(10, "107"), (10, "4294967295"), (11, "11"), (12, "1"), (12, "2")] { one(i, value); }
+        let row = badge_events::entry(&g, mob as usize).unwrap();
+        for never in (0..11).filter(|p| row.seen & (1 << p) == 0) { one(11, &never.to_string()); }
+        // Loot that is missing, doubled, unknown or no loot of a creature.
+        for (i, value) in [(13, "0"), (13, "2"), (14, "0"), (14, "19"), (14, "100000500"), (15, "0"), (15, "1000001")] { one(i, value); }
+        one(14, &goods::piece(29, 1).to_string());
+        // The second record has its distance from the first.
+        let second = 16;
+        assert_eq!(words[second], (at - g.past.fights[1].at).to_string());
+        for value in [at - NOW + 1, at, u64::MAX] { one(second, &value.to_string()); }
+        // More victories over a creature than the bestiary counts.
+        let kills = row.kills[prefix as usize];
+        let mut many = g.clone();
+        for _ in 0..kills { many.past.fights.push(Fight { at:many.past.fights[0].at, ..f.clone() }); }
+        many.past.fights.remove(1);
+        assert!(many.past.fights.len() as u32 == kills + 1 && kills < 99);
+        assert!(Game::decode(&many.encode(), at).is_err());
+        many.past.fights.pop();
+        assert!(Game::decode(&many.encode(), at).is_ok());
+    }
+
+    #[test]
+    fn a_room_belongs_to_its_site() {
+        let (mut g, at) = hunter("Hazel", NOW);
+        g.past = Past::new();
+        let site = (0..roster::SITE_COUNT).filter_map(roster::site).find(|s| s.max_size > s.min_size).unwrap();
+        let fight = |room, rooms, loot| Fight { at, source:ROOM, outcome:1, rounds:9, xp:120, lost:0, foe:Foe::Room(site.id, room, rooms, false), loot };
+        let valid = |f: Fight| { let mut g = g.clone(); g.past.add(f); Game::decode(&g.encode(), at).is_ok() };
+        let small = site.min_size + 1;
+        for (manual, rounds, accepted) in [(false, 100, true), (false, 101, false), (true, 1000, true), (true, 1001, false)] {
+            assert_eq!(valid(Fight { rounds, foe:Foe::Room(site.id, 1, small, manual), ..fight(1, small, vec![]) }), accepted);
+        }
+        for rooms in 0..6 {
+            let fits = rooms > 0 && rooms <= 4 && (site.min_size..=site.max_size).contains(&(rooms - 1).min(2));
+            assert_eq!(valid(fight(1, rooms, Vec::new())), fits, "{rooms}");
+        }
+        assert!(!valid(fight(0, small, Vec::new())) && !valid(fight(small + 1, small, Vec::new())));
+        // A chest opens in the last room. It holds stacks, one piece of gear and at the end one recipe.
+        let (ore, gear) = ((1, 5), (goods::piece(29, 2), 1));
+        assert!(valid(fight(small, small, vec![ore, gear])));
+        for loot in [vec![gear, (goods::piece(29, 3), 1)], vec![ore, ore], vec![(goods::piece(29, 2), 2)], vec![(RECIPE, 0)], vec![(RECIPE, 37)]] {
+            assert!(!valid(fight(small, small, loot)));
+        }
+        assert!(small == 1 || !valid(fight(1, small.max(2), vec![ore])));
+        for n in 0..36 {
+            let learned = ruins::learned(&g) & (1 << n) != 0;
+            assert_eq!(valid(fight(small, small, vec![ore, (RECIPE, n + 1)])), learned);
+            assert!(!valid(fight(small, small, vec![(RECIPE, n + 1), ore])));
+        }
+        // Nobody has two outcomes, and a room always has a winner.
+        for bad in [Fight { outcome:3, xp:0, ..fight(1, small, Vec::new()) }, Fight { outcome:2, ..fight(1, small, Vec::new()) },
+            Fight { lost:1, ..fight(1, small, Vec::new()) }, Fight { foe:Foe::Room(u32::MAX, 1, 1, false), ..fight(1, small, Vec::new()) }] { assert!(!valid(bad)); }
+    }
+
+    #[test]
+    fn the_list_keeps_the_last_hundred_fights() {
+        let (mut g, at) = hunter("Hazel", NOW);
+        let mob = (0..11).find(|&m| g.hunt.as_ref().unwrap().entries[m as usize].seen & 1 != 0).unwrap();
+        g.past = Past::new();
+        for n in 0..130 {
+            g.past.add(defeat(at + n, mob));
+            assert_eq!((g.past.fights.len() as u64, g.past.fights[0].at), ((n + 1).min(100), at + n));
+        }
+        assert_eq!(g.past.fights[99].at, at + 30);
+        let bytes = g.encode();
+        assert_eq!(Game::decode(&bytes, at + 129).unwrap().encode(), bytes);
+        assert!(matches!(Game::decode(&bytes, at + 128), Err("CLOCK_RANGE" | "INVALID_SAVE")));
+        let listed = bytes.len() - older(&g).len();
+        assert!(listed < 4_000, "{listed}");
+    }
+
+    #[test]
+    fn a_shorter_count_can_make_room_for_one_more_fight() {
+        let length = |past: &Past| {
+            let mut text = String::new();
+            past.encode(&mut text);
+            text.len()
+        };
+        for count in [9, 99] {
+            let mut past = Past::new();
+            for i in 0..count { past.add(defeat(NOW + i, 0)); }
+            let fits = length(&past);
+            past.fights.push(defeat(NOW, 0));
+            let used = length(&past);
+            trim(&mut past, used, fits);
+            assert_eq!((past.fights.len(), length(&past)), (count as usize, fits));
+        }
+    }
+
+    #[test]
+    fn a_full_save_gives_up_empty_places_and_then_the_oldest_fights() {
+        let (mut g, at) = hunter("Hazel", NOW);
+        let mob = (0..11).find(|&m| g.hunt.as_ref().unwrap().entries[m as usize].seen & 1 != 0).unwrap();
+        g.past = Past::new();
+        for n in 0..100 { g.past.add(defeat(at + n, mob)); }
+        let later = at + 100 * HOUR;
+        let choose = |g: &Game| g.change(g.version, Action::Settings([200, 100, 0, 1, 2, 3]), later).unwrap().0;
+        let sites = |g: &Game, time: u64| g.world.as_ref().unwrap().sites.iter().filter(|s| s.at == time).count();
+        // Sites that time has emptied make enough room. No fight is lost.
+        let full = crowd(&g, 1000, 0, at, later);
+        assert!(older(&full).len() > MAX_PAYLOAD_LEN);
+        let next = choose(&full);
+        assert!(sites(&next, at) == 0 && next.past.fights == g.past.fights && next.encode().len() < MAX_PAYLOAD_LEN);
+        // Sites with opponents stay, and so do as many of the newest fights as fit.
+        world::clear(&mut g, later);
+        let mut fresh = 0;
+        while older(&crowd(&g, 0, fresh + 10, at, later)).len() < MAX_PAYLOAD_LEN - 1_500 { fresh += 10; }
+        while older(&crowd(&g, 0, fresh + 1, at, later)).len() < MAX_PAYLOAD_LEN - 1_500 { fresh += 1; }
+        // A world with discoveries needs an exploration report at least as new as its sites.
+        let mut full = crowd(&g, 0, fresh, at, later);
+        full.past = Past::new();
+        let mut full = act(&full, Action::Explore(100, 1), later);
+        full.past = g.past.clone();
+        assert!(full.encode().len() > MAX_PAYLOAD_LEN && older(&full).len() < MAX_PAYLOAD_LEN);
+        let next = choose(&full);
+        let kept = next.past.fights.len();
+        assert!(kept > 0 && kept < 100 && next.past.fights[..] == g.past.fights[..kept]);
+        assert_eq!(sites(&next, later), sites(&full, later));
+        assert!(next.encode().len() <= MAX_PAYLOAD_LEN && Game::decode(&next.encode(), later).is_ok());
+        let mut more = next.clone();
+        more.past.fights = g.past.fights[..kept + 1].to_vec();
+        assert!(more.encode().len() > MAX_PAYLOAD_LEN);
+        // What is too long without the list stays too long, and the caller refuses it.
+        let next = choose(&crowd(&g, 0, fresh + 60, at, later));
+        assert!(next.past.fights.is_empty() && next.encode().len() > MAX_PAYLOAD_LEN);
+    }
+}

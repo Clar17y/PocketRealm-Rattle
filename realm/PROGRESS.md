@@ -2,7 +2,7 @@
 
 **You can start a character, play and resume a local campaign.** One native Rattle process serves the pages, applies the rules and writes the saves. The long-term goal includes the whole game, player accounts, shared world, multiplayer and operations. The original online game still uses TypeScript.
 
-[Play from source](README.md#build-and-launch) · [Original game inventory](../appmap/README.md) · [All 278 original HTTP handlers](../appmap/HANDLERS.md) · [Server entry point](app/src/main.rt)
+[Salvage, repairs, inventory and combat history](salvage/README.md) · [Play from source](README.md#build-and-launch) · [Original game inventory](../appmap/README.md) · [All 278 original HTTP handlers](../appmap/HANDLERS.md) · [Server entry point](app/src/main.rt)
 
 ## What you can play
 

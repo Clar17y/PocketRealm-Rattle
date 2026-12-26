@@ -27,7 +27,7 @@ from artisan_restart import PIN, birth
 from build_restart import player, split_outer
 from compare import BROWSER, ROOT, canonical, check, instance, request
 from gear_restart import EQUIP, FIGHT, REMOVE
-from hunt_compare import compare_bytes
+from hunt_compare import before_history, compare_bytes
 from hunt_restart import patch
 from lifecycle import NOW, RECOVER, error, fixture, frame, ok, preserved, refused_start, reject
 from outfit_restart import base_fields, rack, worn
@@ -352,8 +352,9 @@ def twin(raw, name=SECOND):
     """The same save of a character that skipped the guide after its guided exploration."""
     step, report = told(raw)
     own = mark(step, report)
-    check("own record", raw.startswith(own), True)
-    return renamed(mark(SKIPPED, report) + raw[len(own):], name)
+    newer, inner = split_outer(raw, 50)
+    check("own record", inner.startswith(own), True)
+    return renamed(newer + mark(SKIPPED, report) + inner[len(own):], name)
 
 
 # Page, form and the step that follows. Other deeds between them do not count.
@@ -649,7 +650,7 @@ def interrupted(binary, assets, start, post, counts):
                 sleep(wait/500)
                 proc.kill()
                 proc.wait(timeout=3)
-            done = target.read_bytes() == post.raw
+            done = before_history(target.read_bytes()) == post.raw
             if not done:
                 compare_bytes(target.read_bytes(), start)
             with resume(binary, assets, save, NOW) as port:

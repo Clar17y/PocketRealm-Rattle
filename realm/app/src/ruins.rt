@@ -4,6 +4,7 @@ use crate::guild_log::{self, Boon};
 use crate::state::{as_u32, number, Game, Outcome, BAD_SAVE};
 use crate::event_log::Marks;
 use crate::wares::{BARE, Cover};
+use crate::past::{self, Fight};
 use crate::world::{self, Found, World};
 use crate::{cargo, gear, goods, hunt, site, world_store};
 use std::fmt::Write;
@@ -106,6 +107,7 @@ pub fn play(g: &mut Game, id: u32, now: u64) -> Outcome<()> {
     site::after_battle(&mut g.hero, &mut g.gear, &mut g.rack, &f, now)?;
     g.field.seed = f.seed;
     let mut recipes = b.known;
+    let (mut lost, mut loot) = (0, Vec::new());
     if f.cleared == 1 {
         let h = g.hunt.as_mut().ok_or("INVALID_STATE")?;
         (b.skill_xp, b.character_xp) = crate::discipline::award(&mut g.field, h, &mut g.practice, now, f.xp,
@@ -123,11 +125,16 @@ pub fn play(g: &mut Game, id: u32, now: u64) -> Outcome<()> {
                 awards.receive(g, goods::piece(chest.gear, 1), 1)?;
             }
             awards.flush(&mut g.bag, now)?;
+            loot = awards.finds();
+            if chest.recipe != 0 { loot.push((past::RECIPE, chest.recipe)); }
         }
     } else {
         g.field.seed = wilds::next(f.seed);
-        hunt::apply_loss(&mut g.field, &mut g.hero, &b.flight(&f));
+        let loss = b.flight(&f);
+        hunt::apply_loss(&mut g.field, &mut g.hero, &loss);
+        lost = loss.lost;
     }
+    g.past.add(Fight::room(now, (b.zone, b.family), (b.room, b.total), &f, lost, loot)?);
     let w = g.world.as_mut().ok_or("INVALID_STATE")?;
     if b.complete != 0 { w.sites.remove(i); } else { w.sites[i].status = status; }
     g.ruins = Some(History { latest:true, recipes, last:b });

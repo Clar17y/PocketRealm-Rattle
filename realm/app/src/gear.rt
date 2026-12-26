@@ -159,23 +159,32 @@ fn grouped(q: &Equipment, stored: &[u32], forge: &Ledger, id: u32) -> bool {
         && forge.get(id).is_none()
 }
 
-// Each skipped ID accounts for an explicit exception, or the first selection.
+// Each skipped ID accounts for an explicit exception, or an earlier selection.
 fn representative(q: &Equipment, stock: &[u32;20], stored: &[u32], forge: &Ledger,
-    index: usize, except: u32) -> Option<u32> {
+    index: usize, except: &[u32]) -> Option<u32> {
     let mut id = index as u32 + 1;
     while granted(stock, id) {
-        if id != except && grouped(q, stored, forge, id) { return Some(id); }
+        if !except.contains(&id) && grouped(q, stored, forge, id) { return Some(id); }
         id += 20;
     }
     None
 }
 
-pub fn second_copy(g: &Game, id: u32) -> Outcome<u32> {
+/// The piece itself, or the nth other one that is alike in everything.
+pub fn copy(g: &Game, id: u32, n: u32) -> Outcome<u32> {
+    // A cargo number minus the stack offset must still name numbered gear.
+    // Otherwise a second lookup could mistake it for a pristine stack.
+    identity(id).ok_or("NOT_FOUND")?;
+    if n == 0 { return Ok(id); }
     let stock = &g.journey.as_ref().ok_or("NOT_FOUND")?.gear;
     let default = empty();
     let q = g.gear.as_ref().unwrap_or(&default);
     if !granted(stock, id) || !grouped(q, &g.bag.gear, &g.forge, id) { return Err("NOT_FOUND"); }
-    representative(q, stock, &g.bag.gear, &g.forge, bucket(id), id).ok_or("NOT_FOUND")
+    let mut found = vec![id];
+    for _ in 0..n {
+        found.push(representative(q, stock, &g.bag.gear, &g.forge, bucket(id), &found).ok_or("NOT_FOUND")?);
+    }
+    found.pop().ok_or("NOT_FOUND")
 }
 
 fn rows(q: &Equipment, stock: &[u32; 20], stored: &[u32], forge: &Ledger) -> Vec<Item> {
@@ -207,7 +216,7 @@ fn rows(q: &Equipment, stock: &[u32; 20], stored: &[u32], forge: &Ledger) -> Vec
     }
     for (i, &count) in copies.iter().enumerate() {
         if count == 0 { continue; }
-        if let Some(id) = representative(q, stock, stored, forge, i, 0) {
+        if let Some(id) = representative(q, stock, stored, forge, i, &[]) {
             out.push(pristine(id).row(false, count));
         }
     }
@@ -307,12 +316,31 @@ pub fn restore(g: &mut Game, id: u32, maximum: u32) -> Outcome<()> {
     Ok(())
 }
 
+fn repairable(item: &Item) -> Outcome<()> {
+    let limit = if raised(item) { 290 } else { 200 };
+    if item.maximum > limit || item.current > 100 * item.maximum { return Err("INVALID_STATE"); }
+    Ok(())
+}
+
+// A piece without any durability left is gone.
+fn repaired(g: &mut Game, item: &Item, maximum: u32) -> Outcome<()> {
+    if maximum != 0 { return restore(g, item.id, maximum); }
+    if item.id > LEGACY_MAX {
+        let i = g.rack.position(item.id)?;
+        g.rack.items.remove(i);
+    } else {
+        let q = g.gear.get_or_insert_with(empty);
+        q.record(Condition { id: item.id, current: 0, maximum: 0 });
+        if item.worn { q.slots[slot(item.id)] = 0; }
+    }
+    g.bag.unstore(item.id);
+    g.forge.remove(item.id);
+    Ok(())
+}
+
 pub fn repair(g: &mut Game, id: u32, now: u64) -> Outcome<Receipt> {
     let item = lookup(g, id)?;
-    let limit = if raised(&item) { 290 } else { 200 };
-    if item.maximum > limit || item.current > 100 * item.maximum {
-        return Err("INVALID_STATE");
-    }
+    repairable(&item)?;
     // A backpack is always full at zero. It never consumes a turn or draw.
     if item.current == 100 * item.maximum {
         return Ok(Receipt::Repaired(id, 0, item.maximum));
@@ -322,23 +350,42 @@ pub fn repair(g: &mut Game, id: u32, now: u64) -> Outcome<Receipt> {
     let seed = wilds::next(g.field.seed);
     let maximum = if raised(&item) { upkeep::crafted_repair(item.maximum, item.rarity, seed) }
         else { upkeep::repair(item.maximum, item.rarity, seed) };
-    if maximum != 0 {
-        restore(g, id, maximum)?;
-    } else {
-        if id > LEGACY_MAX {
-            let i = g.rack.position(id)?;
-            g.rack.items.remove(i);
-        } else {
-            let q = g.gear.get_or_insert_with(empty);
-            q.record(Condition { id, current: 0, maximum: 0 });
-            if item.worn { q.slots[slot(id)] = 0; }
-        }
-        g.bag.unstore(id);
-        g.forge.remove(id);
-    }
+    repaired(g, &item, maximum)?;
     g.hero = paid.player;
     g.field.seed = seed;
     Ok(Receipt::Repaired(id, paid.spent, maximum))
+}
+
+// Head, neck, chest, gloves, belt, legs, boots, both hands, ring, charm and backpack.
+const ORDER: [u32; 12] = [3, 10, 4, 7, 8, 5, 6, 1, 2, 9, 11, 12];
+
+fn condition(item: &Item) -> salvage::Worn {
+    (upkeep::cost(item.kind, item.current == 0), item.rarity, item.current, item.maximum)
+}
+
+/// Worn pieces with less than full durability, in the order of their repairs, and the price of all.
+pub fn damaged(g: &Game) -> (Vec<Item>, u32) {
+    let mut worn: Vec<Item> = list(g).into_iter().filter(|p| p.worn && salvage::damaged(condition(p))).collect();
+    worn.sort_by_key(|p| ORDER.iter().position(|&slot| slot == wardrobe::slot(p.kind)));
+    let bill: Vec<salvage::Worn> = worn.iter().map(condition).collect();
+    (worn, salvage::repairs(&bill) as u32)
+}
+
+/// The whole price comes first. Then each piece takes one draw.
+pub fn repair_all(g: &mut Game, now: u64) -> Outcome<Receipt> {
+    let (worn, cost) = damaged(g);
+    if cost == 0 { return Ok(Receipt::RepairedAll(Vec::new(), 0)); }
+    for item in &worn { repairable(item)?; }
+    g.hero = camp::charge(&g.hero, now, cost)?.player;
+    let bill: Vec<salvage::Worn> = worn.iter().map(condition).collect();
+    let (maxima, seed) = salvage::mend(g.field.seed, &bill);
+    g.field.seed = seed;
+    let mut done = Vec::new();
+    for (item, maximum) in worn.into_iter().zip(maxima) {
+        repaired(g, &item, maximum)?;
+        done.push((item, maximum));
+    }
+    Ok(Receipt::RepairedAll(done, cost))
 }
 
 pub fn discard(g: &mut Game, id: u32) -> Outcome<()> {
@@ -479,5 +526,61 @@ mod tests {
         assert_eq!(q.slots[3], 16);
         assert_eq!(q.edits.len(), 4);
         assert!(validate(&q, &[1; 20], 8, &Trades::new()).is_ok());
+    }
+
+    // Supplied pieces that already have some wear. The orders are played.
+    #[test]
+    fn one_order_repairs_like_single_repairs_from_head_to_ring() {
+        use crate::boss_log::tests::act;
+        use crate::state::{Action, Receipt};
+        let at = 1_700_000_000_000;
+        let mut g = crate::state::Game::create(at, "Hazel").unwrap();
+        for skill in &mut g.production.skills {
+            *skill = Some(field::Skill { xp:progression::threshold(10), window:0, reset_at:at, points:9 });
+        }
+        let mut kept = [0; 2];
+        // Weapon, head, chest, ring and backpack, with their maxima and what is left in hundredths.
+        for (kind, maximum, current) in [(37, 70, 0), (55, 4, 100), (56, 80, 4_500), (121, 2, 0), (139, 0, 0)] {
+            super::rack::crafted(&mut g.rack, smith::Roll { code:0xff00 | kind, rarity:1, maximum, next:0, draws:0 }).unwrap();
+            let item = g.rack.items.last_mut().unwrap();
+            item.current = current;
+            item.worn = true;
+        }
+        let (worn, bill) = super::damaged(&g);
+        assert_eq!(worn.iter().map(|p| p.kind).collect::<Vec<u32>>(), [55, 56, 37, 121]);
+        // Two damaged and two broken pieces of the first tier.
+        assert_eq!(bill, 50 + 50 + 75 + 75);
+        for seed in 0..60u32 {
+            g.field.seed = seed.wrapping_mul(2_654_435_761);
+            let mut one = g.clone();
+            let mut spent = 0;
+            for p in &worn {
+                let (next, receipt) = one.change(one.version, Action::Repair(p.id), at).unwrap();
+                let Receipt::Repaired(_, cost, _) = receipt else { panic!("no repair") };
+                spent += cost;
+                one = next;
+            }
+            let all = act(&g, Action::RepairAll, at);
+            let rows = |g: &crate::state::Game| g.rack.items.iter().map(|p| (p.id, p.current, p.maximum, p.worn)).collect::<Vec<_>>();
+            assert_eq!((rows(&all), all.field.seed, spent), (rows(&one), one.field.seed, bill));
+            assert_eq!((all.hero.turns, all.version), (one.hero.turns, g.version + 1));
+            let Ok((_, Receipt::RepairedAll(done, cost))) = g.change(g.version, Action::RepairAll, at) else { panic!("no repair") };
+            assert_eq!((done.len(), cost), (4, bill));
+            for (piece, maximum) in done {
+                kept[(maximum == 0) as usize] += 1;
+                assert_eq!(all.rack.items.iter().any(|p| p.id == piece.id), maximum != 0);
+            }
+            // Everything is whole now, so another order costs nothing.
+            assert!(matches!(all.change(all.version, Action::RepairAll, at), Ok((_, Receipt::RepairedAll(rest, 0))) if rest.is_empty()));
+        }
+        assert!(kept[0] > 100 && kept[1] > 20, "{kept:?}");
+        // One turn too few repairs nothing. A knockout does not matter.
+        g.hero.turn_at = at;
+        g.hero.turns = bill as u64 - 1;
+        assert_eq!(g.change(g.version, Action::RepairAll, at).err(), Some("INSUFFICIENT_TURNS"));
+        g.hero.turns += 1;
+        g.hero.hp = 0;
+        g.hero.recovery = 100;
+        assert_eq!(act(&g, Action::RepairAll, at).hero.turns, 0);
     }
 }

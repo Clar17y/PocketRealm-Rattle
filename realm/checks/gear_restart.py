@@ -7,6 +7,7 @@ from threading import Barrier
 from time import monotonic, sleep
 
 from compare import canonical, check, request
+from hunt_compare import before_history
 from gear_compare import encode
 from hunt_restart import patch
 from lifecycle import NOW, fixture, frame, ok, preserved, refused_start, reject
@@ -36,7 +37,7 @@ def dressed(edits=()):
 
 
 def fields(save):
-    tag, *x = save.read_bytes().split()
+    tag, *x = before_history(save.read_bytes()).split()
     check("current format", tag, b"PR7")
     return list(map(int, x))
 

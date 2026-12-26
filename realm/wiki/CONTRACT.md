@@ -44,7 +44,7 @@ A number that the native game also uses is computed for the page by the native c
 | items/inventory | `inventory::capacity`, `pack::active` | play |
 | crafting/crits | `craft::crit`, `smith::roll`, `smith::factor`, `artisan::recipe` | play |
 | crafting/gathering | `harvest::gather_with_luck`, `harvest::gather_under`, `rolls::gem`, `roster::resource` | play |
-| crafting/salvage | the stand-in `salvage` | not in the native game |
+| crafting/salvage | `salvage::returns`, `salvage::cost`, `salvage::BATCH` | play |
 | exploration/encounter-sites | `sitegate::fresh`, `roles::layout`, `chests::lookup`, `chests::rewards`, `roster::mob`, `siteplay` | play |
 | exploration/mob-roles | `roles::elite`, `roles::plan`, `arena::opponent`, `roster::mob`, `siteplay` | play |
 | exploration/probability | `exploration::rates`, `exploration::preview`, `worldevents::effect`, `worldevents::lifetime`, the stand-in `journeys` | play |
@@ -57,7 +57,7 @@ A number in a formula is shown with all its digits, up to five decimals. The ori
 ## Changes and their reasons
 
 1. **Corrections.** Where the page of the original contradicts the pinned code, the native page says what the code and the native game do. Every such statement is listed in the report with its source line. No rule of the game changes for the sake of a page.
-2. **Parts that are missing.** A page about a part that cannot be played yet says so in its first lines and describes the original's rule. This holds for salvage and looking for a mob family or a resource while exploring. The rule of a missing part stands in one module of stand-ins with the name and signature of its later kernel. The comparison fails as soon as the tree holds both.
+2. **Parts that are missing.** A page about a part that cannot be played yet says so in its first lines and describes the original's rule. This holds for looking for a mob family or a resource while exploring. The rule of a missing part stands in one module of stand-ins with the name and signature of its later kernel. The comparison fails as soon as the tree holds both.
 3. **Champion status.** The local game sells nothing. The pages name the Champion values only where the native rules use them and say that a local character cannot buy the status.
 4. **Constant names.** A player does not need `ACCURACY_PER_STRENGTH`. The tables of constants at the end of most pages repeat the text above them. A native page keeps each number once, in the table where it is explained.
 5. **Navigation.** The sidebar, its folding sections and the button of the phone layout need JavaScript. They become one list of links in a `details` element.

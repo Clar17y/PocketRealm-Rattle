@@ -141,9 +141,10 @@ fn raw(b: &Log, battle: &tactics::Battle) -> Outcome<[u32;3]> {
 
 // Both callers have admitted and charged a private proposal and resolved
 // the prefix and injury rolls. They retain their own flee and journal rules.
+// The last part of the result is the accepted loot.
 pub fn resolve(
     g: &mut Game, v: &camp::View, now: u64, mob: u32, prefix: u32, enemy: u32, seed: u32,
-) -> Outcome<(Log, wilds::Fight)> {
+) -> Outcome<(Log, wilds::Fight, Vec<(u32, u32)>)> {
     let custom = !g.templates.items.is_empty();
     if custom && g.practice.is_none() {
         // Capture broken hands even for players who never claimed a weapon.
@@ -181,6 +182,7 @@ pub fn resolve(
     if b.cover.shield == 0 { attire::wear(&mut g.gear, &mut g.rack, f.player_hits, f.mob_hits, prefix != 0)?; }
     g.field.seed = f.seed;
     if f.outcome != 3 { world::pools(&mut g.hero, now, f.hp, f.stamina, f.mana); }
+    let mut loot = Vec::new();
     if f.outcome == 1 {
         let mut awards = cargo::Awards::new(g, now);
         if mob < 11 {
@@ -197,14 +199,16 @@ pub fn resolve(
         b.character_xp = character;
         g.hero.melee = field::level(h.melee.xp);
         awards.flush(&mut g.bag, now)?;
+        loot = awards.finds();
     }
     if mob < 11 { g.direct.forest = record; } else { g.direct.world = record; }
-    Ok((b, f))
+    Ok((b, f, loot))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::past::tests::older;
     use crate::playbook::Edit;
     use crate::state::Action;
     use rotations::plain;
@@ -245,7 +249,7 @@ mod tests {
         let g = change(&g, Action::Template(Edit::Set(1, vec![plain(34), plain(23), plain(1)])));
         assert!(g.practice.is_none() && g.encode().starts_with(b"PR16 "));
         let game = restart(&change(&g, Action::Fight(0)));
-        assert!(game.encode().starts_with(b"PR17 1 "));
+        assert!(older(&game).starts_with(b"PR17 1 "));
         assert_eq!(game.rack.next, 1);
         let mut stripped = game.clone();
         stripped.direct = History::new();
@@ -401,7 +405,7 @@ mod tests {
         g.shop = Some(workshop::new_shop(NOW));
         g.hero.stamina = 0;
         let mut ready = restart(&change(&g, Action::Fight(0)));
-        let original = ready.encode();
+        let original = older(&ready);
         assert!(original.starts_with(b"PR17 1 "));
         assert!(ready.world.is_none());
         // Synthetic carried and stashed rows. Later acquisition must not
@@ -414,7 +418,7 @@ mod tests {
             *stored = i as u32;
         }
         let mut ready = restart(&ready);
-        assert!(ready.encode().starts_with(b"PR18 "));
+        assert!(older(&ready).starts_with(b"PR18 "));
         assert!(ready.encode().ends_with(&original));
         ready.field.seed = START;
         let mut draw = restart(&change(&ready, Action::Fight(0)));

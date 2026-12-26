@@ -97,9 +97,9 @@ impl Open {
 fn calm(path: &str) -> bool {
     path.strip_prefix("/play/").is_some_and(|action| action.starts_with("template-") || action.starts_with("guild-") || matches!(action,
         "claim" | "deposit" | "withdraw" | "deposit-batch" | "withdraw-batch" | "discard" | "settings" | "use-stored" |
-        "use" | "sell-world" | "sell" | "sell-goods" | "sell-gear" | "sell-loot" | "allocate" | "talent" | "respec" |
+        "drink" | "drink-stored" | "use" | "sell-world" | "sell" | "sell-goods" | "sell-gear" | "sell-loot" | "allocate" | "talent" | "respec" |
         "achievement-start" | "achievement-title" | "achievement-claim" | "tutorial" | "starter-weapon" |
-        "equip" | "unequip" | "repair" | "arena-read" | "arena-dismiss" | "arena-spar"))
+        "equip" | "unequip" | "repair" | "repair-all" | "sell-batch" | "arena-read" | "arena-dismiss" | "arena-spar"))
 }
 
 fn number(text: &str) -> Outcome<u32> {

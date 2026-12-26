@@ -15,7 +15,7 @@ from build_restart import journal
 from compare import canonical, check, encode, instance, request, server
 from gear_compare import encode as campaign
 from gear_restart import EQUIP, FIGHT, JOURNEY, REMOVE, REPAIR, ROOM, hp
-from hunt_compare import compare_bytes
+from hunt_compare import before_history, compare_bytes
 from hunt_restart import patch
 from journey_bench import word
 from lifecycle import (HERO, NOW, RECOVER, REST, error, fixture, frame, ok,
@@ -218,7 +218,7 @@ def knockout(binary, assets):
             log = journal(submit(port, FIGHT, 39, mob=10))
             check("boar defeat", "Knocked out" in log and "Defend" in log, True)
             check("recovery cost", hp(port), (0, 125, 125))
-            raw = save.read_bytes()
+            raw = before_history(save.read_bytes())
             rows = [(*blade[:3], 0), starter(2, 2, 1)]
             check("default form, staff history", raw.startswith(practice() + rack(3, rows, {1: worn(43)})), True)
             fields = base_fields(raw)
@@ -428,9 +428,9 @@ def retained_pairs(binary, assets):
     with fixture(campaign(s)) as save:
         with resume(binary, assets, save, NOW) as port:
             submit(port, JOURNEY, 37, turns=100, tier=1)
-            check("first character award", save.read_bytes().split()[23], b"1")
+            check("first character award", before_history(save.read_bytes()).split()[23], b"1")
             submit(port, ROOM, 38, site=22)
-            both = save.read_bytes()
+            both = before_history(save.read_bytes())
             check("cumulative character XP", both.split()[23], b"3")
     yield "combined character awards", both, patch(both, {22: 2})
 

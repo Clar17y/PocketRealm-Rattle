@@ -30,6 +30,13 @@ fn every_page_opens_and_every_link_leads_somewhere() {
 
 fn text(path: &str) -> String { read(&format!("/wiki/{}", path)).unwrap().body }
 
+#[test]
+fn salvage_is_available_in_town() {
+    let page = text("crafting/salvage");
+    assert!(!page.contains("cannot salvage"));
+    assert!(page.contains("In a town") && page.contains("60%") && page.contains("50 turns"));
+}
+
 // The page about world bosses describes a round in words. Ask the round itself.
 
 fn member(action: u32, hp: u32, threat: i64) -> Member {
