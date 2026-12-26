@@ -311,13 +311,13 @@ legend {padding:0; margin-bottom:10px; color:var(--muted)}
 .directory button {width:100%; margin-right:0}
 .directory ul {list-style:none; padding:0; margin:0}
 .directory li+li {margin-top:8px}
-.directory a {
+.directory li a {
   display:grid; grid-template-columns:36px minmax(0,1fr) auto; align-items:center;
   gap:12px; border:1px solid var(--edge); border-radius:8px; padding:10px 14px;
   text-decoration:none; font-weight:600; color:var(--ink); background:var(--panel);
 }
-.directory a::after {content:"›"; color:var(--accent); font:1.8rem Georgia,serif}
-.directory a:hover {border-color:var(--accent); background:#31291d}
+.directory li a::after {content:"›"; color:var(--accent); font:1.8rem Georgia,serif}
+.directory li a:hover {border-color:var(--accent); background:#31291d}
 .directory img,.buckler img {width:36px; height:36px; image-rendering:pixelated}
 .player {
   flex-wrap:wrap; gap:0 18px; margin-bottom:12px; color:var(--muted);
@@ -677,7 +677,7 @@ footer span {color:var(--accent); margin:0 7px}
   .layout {grid-template-columns:minmax(0,1fr)}
   .directory {grid-template-columns:minmax(0,1fr); gap:14px; margin-top:14px}
   .directory .panel {padding:18px}
-  .directory a {padding:10px; gap:8px}
+  .directory li a {padding:10px; gap:8px}
   .guide-actions button {margin-right:0; padding-inline:16px}
   .scene {height:clamp(240px,55vw,365px)}
   .choices {margin-top:13px; gap:12px}
@@ -946,7 +946,8 @@ footer span {color:var(--accent); margin:0 7px}
 .lore summary {width:fit-content; padding:6px 0; cursor:pointer; color:var(--accent); font-size:.9rem}
 .lore p {font-style:italic}
 
-/* The rule wiki. Wide tables scroll inside their own frame. */
+/* The rule wiki. Wide tables scroll inside their own frame. An edge glows while it hides columns:
+   two covers scroll with the table, the glow below them stays. */
 .wiki {display:grid; gap:18px; margin-top:12px}
 .wiki nav {display:block}
 .wiki nav h2 {font-size:1.02rem; margin:16px 0 4px}
@@ -959,7 +960,14 @@ footer span {color:var(--accent); margin:0 7px}
 .wiki article h3 {margin:22px 0 6px}
 .wiki article li {color:var(--muted); line-height:1.6; margin:5px 0}
 .wiki pre {white-space:pre-wrap; font-size:.92rem; margin:0 0 18px; padding:12px 14px; border:1px solid var(--edge); border-radius:8px; background:var(--panel)}
-.wiki .table {overflow-x:auto; margin:0 0 20px}
+.wiki .table {
+  overflow-x:auto; margin:0 0 20px;
+  background:
+    linear-gradient(90deg,var(--surface) 22px,transparent 44px) local,
+    linear-gradient(270deg,var(--surface) 22px,transparent 44px) local,
+    linear-gradient(90deg,#e8b75550,transparent 22px),
+    linear-gradient(270deg,#e8b75550,transparent 22px);
+}
 .wiki table {border-collapse:collapse; width:100%; font-size:.92rem}
 .wiki th,.wiki td {padding:8px 12px 8px 0; border-bottom:1px solid var(--edge); text-align:left; vertical-align:top; overflow-wrap:normal}
 .wiki th[scope=col] {color:var(--accent)}
