@@ -145,3 +145,9 @@ Two wishes from a play test. The rules above stay as they are.
 
 - The list of sessions names the browser and the system of each sign-in, as far as the request says so. The game chooses the words from its own short list. The text of the request is never shown, stored or logged. It is no proof either, because a browser can call itself anything.
 - The answer to a locked name and to too many attempts says how long this lasts at most: 15 minutes, or an hour for recovery codes. Everybody gets the same number. The exact rest would tell a stranger when somebody else has tried that name.
+
+## Controls added on 26 December 2026
+
+The [original settings page](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/components/screens/Settings.tsx#L752-L797) gives Item Flavour Text and Bestiary Lore separate switches. They control the descriptions in the inventory and the creature entries respectively. NPC Dialogue controls the townspeople as described in the [chat contract](../chat/CONTRACT.md), including their ordinary lines.
+
+The seven Notifications switches, in order, are PvP attacks, PvP scouts, Boss appeared, Boss defeated, Turn bank full, Expedition recruiting and Expedition finished. They apply to the private game's notices when the host's desk is present. There is no subscription or push service. All ten switches start on. Their numbers are 11 through 20 in PR36. The page saves all sixteen controls together and preserves settings without controls. A missing or invalid value refuses the whole form.
