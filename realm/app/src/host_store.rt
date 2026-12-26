@@ -411,7 +411,7 @@ mod tests {
         s.pending = Some(Decision { entry:Entry { reason:long, ..entry(1_002, 0, Deed::Event(17, 0, 8)) }, before:vec![0; localsave::MAX_EVENTS_LEN] });
         s.reports.written = 200;
         for serial in 1..=200 {
-            let mut r = Report { serial, updated:CREATED, duplicates:vec![1; 20], ..report(1, "Lost", CREATED) };
+            let mut r = Report { serial, updated:CREATED, duplicates:vec![1; 20], ..report(1, "Sword", CREATED) };
             r.texts[DESCRIPTION] = "\u{4e00}".repeat(3_493);
             s.reports.rows.push(r);
         }

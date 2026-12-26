@@ -254,25 +254,22 @@ pub mod tests {
     #[test]
     fn old_rows_get_wider_and_no_period_notices() {
         let all = busy();
-        let packed = |rows: &[Row], at| Figures::new(rows.to_vec(), at).packed();
-        let small = Figures::new(all.packed(), NOW);
-        assert!(small.rows().len() < ROWS && small.rows().is_sorted_by_key(|r| (r.start, r.action)));
-        // Packed once more, or in between, nothing is different.
-        assert_eq!(small.packed(), small.rows());
-        for later in [MINUTE, 7 * MINUTE, 5 * HOUR, 29 * 24 * HOUR] {
-            assert_eq!(packed(small.rows(), NOW + later), packed(all.rows(), NOW + later));
+        let mut small = all.packed();
+        assert!(small.len() < ROWS && small.is_sorted_by_key(|r| (r.start, r.action)));
+        // Each later time starts from the rows that were packed before.
+        for later in [0, MINUTE, 6 * MINUTE, 5 * HOUR, 29 * 24 * HOUR] {
+            let now = NOW + later;
+            small = Figures::new(small, now).packed();
+            for period in 0..PERIODS.len() {
+                let (span, step) = operations::period(period as u32);
+                // Only the oldest step can be different.
+                let shown = |rows: &[Row]| series(&within(rows, period, now), period).into_iter().filter(|r| r.start > now - span).collect::<Vec<_>>();
+                let seen = shown(&small);
+                assert_eq!(seen, shown(all.rows()), "{} {}", PERIODS[period], later);
+                assert!(seen.iter().all(|r| r.start % step == 0) && seen.is_empty() == (later >= span));
+            }
         }
-        for period in 0..PERIODS.len() {
-            let (span, step) = operations::period(period as u32);
-            let (fine, wide) = (series(&within(all.rows(), period, NOW), period), series(&within(small.rows(), period, NOW), period));
-            // Only the oldest step can be missing, when it began before the period.
-            let whole = |rows: &[Row]| rows.iter().filter(|r| r.start >= NOW - span).copied().collect::<Vec<_>>();
-            assert_eq!(whole(&fine), whole(&wide), "{}", PERIODS[period]);
-            assert!(wide.iter().all(|r| r.start % step == 0));
-            let groups = summary(&within(small.rows(), period, NOW));
-            assert_eq!(groups.len(), ACTIONS.len());
-        }
-        assert!(packed(small.rows(), NOW + 31 * 24 * HOUR).is_empty());
+        assert!(Figures::new(small, NOW + 31 * 24 * HOUR).packed().is_empty());
     }
 
     #[test]

@@ -976,12 +976,12 @@ mod tests {
         assert!(p.look(&camp.store, "/reports", at, 0).unwrap().contains(r#"<a href="/host/report/1">SUP-00000001</a>"#));
         assert!(p.look(&camp.store, "/report/1", at, 0).unwrap().contains("It was gone &lt;b&gt;"));
         let decide = |p: &mut Party, single: bool, body: &str| p.triage(&camp.store, single, &mut Form::new(body), at, 0);
-        let (status, html) = decide(&mut p, true, "report=1&state=1&note=Which+one%3F&duplicates=SUP-2&flags=harassment").unwrap();
+        let (status, html) = decide(&mut p, true, "report=1&state=1&note=Which+one%3F&duplicates=SUP-2&flags=exploit").unwrap();
         assert!(status == 200 && html.contains("Your decision is saved") && html.contains("Which one?") && html.contains("SUP-00000002"));
         assert_eq!(decide(&mut p, true, "report=3&state=1&note=&duplicates=&flags=").err(), Some("NOT_FOUND"));
         assert!(p.look(&camp.store, "/log", at, 0).unwrap().contains("Report SUP-00000001 changed from new to needs_info"));
         let mine = p.member(&camp.store, 2, "/reports", None, at, 0).unwrap();
-        assert!(mine.contains("Needs information") && !mine.contains("Which one") && !mine.contains("SUP-00000002") && !mine.contains("harassment"));
+        assert!(mine.contains("Needs information") && !mine.contains("Which one") && !mine.contains("SUP-00000002") && !mine.contains("exploit"));
 
         // One wrong line, and nothing of the list happens.
         let before = p.office.state.clone();
