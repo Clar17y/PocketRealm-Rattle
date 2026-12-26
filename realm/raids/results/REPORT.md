@@ -22,10 +22,17 @@ The comparisons run the pinned TypeScript with its database, clock and random dr
 
 | Recorded check | Coverage |
 |---|---|
-| [Decisions and rooms](raid_replay.json) | 15,404 rows: launch, sign-up, commands, clocks, wipes, tokens, prices and layouts |
+| [Decisions and rooms](raid_replay.json) | 15,404 rows, of which 6,528 are amounts regained at rest and 3,042 are layouts. The others are launch, sign-up, orders, clocks, wipes, tokens and prices |
 | [Rounds](raidfight_replay.json) | 13,160 cases with 20,294 rounds, 48,934 members and 170,304 log lines |
 | [Changed answers](raidfight_replay.json) | 1,149 single changed words, all noticed |
-| [Running game](raid_restart.json) | Pages, refusals and the shop over HTTP, 4 launches finished after an interruption, and 25 sets of damaged or foreign files, all refused |
+| [Whole expeditions](raid_campaign.json) | 10 expeditions of two guilds with 268 rounds, compared 354 times with the tables of the original services |
+| [Members on the move](raid_campaign.json) | 12 times somebody left, joined or got another rank, or a guild was disbanded |
+| [Refused orders](raid_campaign.json) | 256 orders for 23 reasons, the same as in the original |
+| [Interrupted orders](raid_campaign.json) | 41 starts from before, between and after the files of a decision |
+| [Changed records](raid_campaign.json) | 750 single changed bits, all noticed |
+| [Private games](raid_restart.json) | Pages, pictures, refusals and the shop, and 4 interrupted launches |
+| [Locked orders](raid_restart.json) | 14 orders outside a running expedition, all refused to its members |
+| [Damaged files](raid_restart.json) | 27 sets of damaged or foreign files, all refused |
 
 The rounds use all fifty actions, every kind of potion, every enemy pattern, summoned enemies, stacked effects, event rooms and rooms resolved at once, with skills of 1, 30, about 90 and 100 and eight sets of attributes.
 
@@ -37,7 +44,7 @@ We changed 55 single places in the two crates, 27 in `raids` and 28 in `raidfigh
 
 A [second script](../../checks/raid-world.mjs) lets the original's own services play whole expeditions in memory: sign-ups, the timer, rounds, instant rooms, wipes, rewards and lockouts. The [campaign](../../checks/raid_campaign.py) gives the native game the same orders over HTTP and stops it in the middle of many of them. After each order it reads the game's files. It holds every field of the shared record, every entry of the logs, and every member's turns, potions, tokens and waiting times against the original's tables.
 
-Two guilds play at the same time. ENDINGS Members leave, change guilds and get other ranks on the way. Somebody who joins the other guild fights on and can be on two expeditions at once.
+Two guilds play at the same time. 2 ended with a victory, 3 with a third wipe, 2 because an officer called them back and 3 for lack of members. Members leave, change guilds and get other ranks on the way. Somebody who joins the other guild fights on and can be on two expeditions at once.
 
 The first difference that this comparison showed was a fault of ours. The original stores only the rounds of an instant room and drops those of the rooms before it, and the game had kept them. It now does the same.
 
