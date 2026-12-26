@@ -52,6 +52,14 @@ A Recipe Scroll chooses evenly among the [advanced recipes](https://github.com/C
 
 So a player can now stand in a town that is not the home town. Allow that on the map and in the save only after such a purchase.
 
+## Native controls and older characters
+
+The catalogue ships with the game. The server renders it and the active effects together, so the [separate loading, error and empty states](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/components/screens/Quests.tsx#L335-L527) for a downloaded catalogue cannot occur. The shop keeps the category order, product names, descriptions and target prompts. It explains refusals on the card and asks for confirmation with the remaining balance because a purchase cannot be undone. After payment the receipt names the effect. A failed submission shows the reason and a way back. The quest board shows the same active effects. Purchases in the same millisecond appear in revision order.
+
+Every native character has a home, so the Hearthstone always has a destination. On early saves both travel products wait for the first hunt and exploration in Forest Edge. The wider map needs those two records to store a position. New characters already have them. The older two-zone record continues to describe town or wilderness for the original calculators. Only the wider map decides whether a return is free.
+
+The monster chooser follows the [discovery test](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/routes/bestiary.ts#L108). When it has no entries, explain that the player can defeat a monster first. A direct request still follows the purchase service. For a recipe lesson the native game uses one word from the adventure seed mixed with the purchase time, leaving both saved random streams unchanged. The original query has no explicit sort order, so the seed order fixes the draw for replay.
+
 ## The save
 
 PR52 sits inside PR53 (journeys) and PR55 (training), outside PR51 (salvage), PR50 (first steps), PR39 (host), PR38 (seasons) and older records. It appears with the first of these purchases, when a season brings home knowledge from a tome, or when Forge Protection was bought before a Forge Luck that is still active. Every other save keeps its bytes. It holds the week, the purchases of this week and in total, the remaining uses, the order of all active effects, the time of the last attribute reset, the recipes and monster entries from scrolls, a mark for a position reached by scroll, and for each kept report how many of its first fights or grants every effect covered. A report is replayed from the save, so nothing else may decide later what covered it.
