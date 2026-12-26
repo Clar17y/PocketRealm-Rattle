@@ -28,7 +28,7 @@ LAUNCH, JOIN, START, ROUND, SWEEP, ABANDON, BUY = (
     "/play/expedition-" + verb for verb in ("launch", "join", "start", "round", "sweep", "abandon", "buy"))
 # Alder leads the others, and the treasury pays for one launch.
 IRON = encode_hall(hall(level=10, treasury=60_000))
-FORGONE = b"A guild got nothing from a step of its expedition. No member's save has room for it.\n"
+FORGONE = b"A guild got nothing from a step of its expedition. None of its members has a readable save with room for it.\n"
 # What the original refuses to members of a running expedition, with the fields of each form.
 ELSEWHERE = {
     "travel": dict(destination=1), "explore": dict(turns=100, tier=1), "fight": dict(mob=1), "room": dict(site=1),

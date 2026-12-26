@@ -3524,7 +3524,7 @@ pub fn error(code: &str, path: &str) -> String {
         "ENCOUNTER_SITE_LOCKED" => r#"You can’t do this in the middle of a site fight. <a href="/site-fight">Return to the fight</a> and finish it, or abandon the site."#,
         "SITE_DECAYED" => "This site has expired. No opponents remain. Visit Sites to choose another.",
         "INVALID_TIER" => "Choose a tier unlocked in this area.",
-        "CAMPAIGN_LIMIT" => r#"Your save file is full. Abandon some <a href="/sites">sites</a> to make room, then try again. Sites where every opponent has left make room by themselves."#,
+        "CAMPAIGN_LIMIT" => r#"Your save file is full. Abandon some <a href="/sites">sites</a> to make room, then try again. Sites where every opponent has left make room by themselves. On an expedition you may have to wait until it has ended."#,
         "TARGET_SAVE_FULL" => r#"This player’s save file is full, so nobody can attack them at the moment. It cost you nothing. They can make room by abandoning old sites or shortening long templates. <a href="/arena">Choose another opponent</a>."#,
         "INVALID_MOB" => "Choose a creature from the local bestiary.",
         "INVALID_ZONE" => "Choose a destination from your current location.",

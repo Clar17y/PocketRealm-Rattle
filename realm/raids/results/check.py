@@ -94,8 +94,9 @@ def coverage_table():
         f"| [Rounds](raidfight_replay.json) | {rounds['cases']:,} cases with {rounds['rounds']:,} rounds, {rounds['members']:,} "
         f"members and {rounds['lines']:,} log lines |",
         f"| [Changed answers](raidfight_replay.json) | {rounds['changed_words']:,} single changed words, all noticed |",
-        f"| [Whole expeditions](raid_campaign.json) | {ended} expeditions of two guilds with {whole['rounds']} rounds, compared "
-        f"{whole['compared']} times with the tables of the original services |",
+        f"| [Whole expeditions](raid_campaign.json) | {whole['accepted launch']} expeditions of two guilds, {ended} of them until "
+        f"their end, with {whole['rounds']} rounds in all, compared {whole['compared']} times with the tables of the original "
+        "services |",
         f"| [Members on the move](raid_campaign.json) | {moves} times somebody left, joined or got another rank, or a guild was "
         "disbanded |",
         f"| [Refused orders](raid_campaign.json) | {refused} orders for {reasons} reasons, the same as in the original |",
@@ -103,7 +104,7 @@ def coverage_table():
         "of a decision |",
         f"| [Changed records](raid_campaign.json) | {whole['changed bits']} single changed bits, all noticed |",
         f"| [Private games](raid_restart.json) | Pages, pictures, refusals and the shop, and {game['recoveries']} interrupted "
-        "launches and starts |",
+        "decisions, the last one a recall |",
         f"| [Locked orders](raid_restart.json) | {game['locked']} orders outside a running expedition, all refused to its members |",
         f"| [Damaged files](raid_restart.json) | {game['damaged']} sets of damaged or foreign files, all refused |",
     ]

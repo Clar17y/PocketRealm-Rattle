@@ -26,7 +26,7 @@ The final boss ends the expedition. Everybody then receives the tokens of all ro
 
 After the end everyone who was signed up waits seven days before they can launch another expedition. They can still join one that somebody else launches. The guild waits eighteen hours. An officer can stop an expedition at any time with **Abandon**, with the same waits. If too few signed up in time, only the guild waits.
 
-If your save file is full, you can't launch an expedition or sign up for one. It never stops the expedition for the others. The guild gets no experience for a step only if none of its members has room left in their save.
+If your save file is full, you can't launch an expedition or sign up for one. It never stops the expedition for the others. The guild gets no experience for a step only if none of its members has a save that the game can read and that has room left.
 
 If you leave the guild on the way, you fight on and are paid, but you no longer see the expedition. If the guild is disbanded, its expedition is gone at once. Then nobody gets tokens and nobody has to wait.
 

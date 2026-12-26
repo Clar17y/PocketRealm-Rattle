@@ -82,18 +82,22 @@ fn arrive(theme: u32, frame: &Frame) -> Outcome<Vec<raidfight::Foe>> {
 // Who can carry what the guild pays and receives: whoever launches, or else
 // those of the party who are still in the guild and then its other members.
 fn carriers(state: &State, hall: &Hall, what: Command) -> Vec<u32> {
-    let id = match what {
-        Command::Launch(actor, _) => return vec![actor],
-        Command::Join(..) => return Vec::new(),
-        Command::Start(id, _) | Command::Round(id) | Command::Sweep(id) | Command::Abandon(id) => id,
-    };
-    let Some(r) = state.run(id) else { return Vec::new() };
+    if let Command::Launch(actor, _) = what { return vec![actor]; }
+    let Some(r) = stepped(what).and_then(|id| state.run(id)) else { return Vec::new() };
     let others = (1..=hall.seats.len() as u32).filter(|&actor| r.mate(actor).is_none());
     r.party.iter().map(|m| m.actor).chain(others).filter(|&actor| hall.seat(actor).guild == r.guild).collect()
 }
 
+// The expedition that goes a step further.
+fn stepped(what: Command) -> Option<u32> {
+    match what {
+        Command::Start(id, _) | Command::Round(id) | Command::Sweep(id) | Command::Abandon(id) => Some(id),
+        Command::Launch(..) | Command::Join(..) => None,
+    }
+}
+
 // A launch and a sign-up are actions of one member, who can make room.
-fn own(what: Command) -> bool { matches!(what, Command::Launch(..) | Command::Join(..)) }
+fn own(what: Command) -> bool { stepped(what).is_none() }
 
 /// The same record, files, guilds and decision always give the same result.
 pub fn settle(state: &State, group: &Circle, guilds: &Rc<Present>, d: &Decision) -> Outcome<Settled> {
@@ -434,7 +438,7 @@ impl Ledger {
     fn finish(&mut self, files: &mut Files, s: Settled, last: Vec<u8>) -> Outcome<Vec<Change>> {
         files.guilds.keep(files.store, files.members, &s.changes)?;
         if s.forgone {
-            let line = "A guild got nothing from a step of its expedition. No member's save has room for it.";
+            let line = "A guild got nothing from a step of its expedition. None of its members has a readable save with room for it.";
             let _ = terminal::tell(&mut io::stderr(), line.to_string());
         }
         publish(files, last)?;
@@ -547,9 +551,7 @@ impl Ledger {
         notice: &str) -> Outcome<(String, Vec<Change>)> {
         let (d, s) = self.prepare(files, what, now)?;
         // Nothing waits any more, and the page must not say so.
-        if let Command::Start(id, _) | Command::Round(id) | Command::Sweep(id) | Command::Abandon(id) = what {
-            self.held.retain(|h| h.run != id);
-        }
+        if let Some(id) = stepped(what) { self.held.retain(|h| h.run != id); }
         let after = s.changes.iter().find(|c| c.actor == actor).map_or(g, |c| &c.game);
         let html = self.view(&s.next, files.group, &s.guilds.hall, actor, after, "/expeditions", now, notice)?;
         Ok((html, self.commit(files, &d, s)?))
