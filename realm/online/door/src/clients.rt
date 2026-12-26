@@ -1,10 +1,11 @@
 //! The sockets of all clients in one thread.
 
-use crate::parse::{self, Head};
-use crate::{Answer, Method, Request};
-use connections::head_end;
+use crate::policy::{self, Clock, Policy};
+use crate::wire::{self, Headers};
+use onlinewords::Body;
+use crate::{Answer, Request};
 use std::io::{self, ErrorKind, Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::linux;
 use std::sync::{Arc, Mutex};
@@ -20,7 +21,17 @@ const BELL: u64 = u64::MAX - 1;
 /// Events of one look, and twelve bytes for each.
 const EVENTS: u32 = 256;
 const ROOM: usize = 12 * 256;
-const LONGEST_HEAD: usize = 16 * 1024;
+const STREAM_ROOM: usize = 256 * 1024;
+const WRITE_BATCH: usize = 64 * 1024;
+// Limit the extra storage for large bodies and slow readers across all connections.
+const EXTRA_ROOM: usize = 128 * 1024 * 1024;
+
+/// Drain after each look and after accepting an upgrade.
+pub enum Event { Bytes(Ticket, Vec<u8>), Closed(Ticket) }
+
+struct Incoming { request: Request, body: Body }
+
+enum Next { Read, Write, Ask(Request) }
 
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
@@ -50,10 +61,15 @@ struct Client {
     bytes: Vec<u8>,
     // Where the search for the end of the head goes on.
     from: usize,
-    head: Option<Head>,
+    incoming: Option<Incoming>,
+    peer: IpAddr,
+    headers: Option<Headers>,
+    upgraded: bool,
+    draining: bool,
+    charged: usize,
+    batch: u8,
     // The program has its request. `HEAD` gets no body.
     asked: bool,
-    short: bool,
     last: bool,
     out: Vec<u8>,
     sent: usize,
@@ -98,6 +114,10 @@ pub struct Door {
     count: usize,
     turn: u64,
     swept: Instant,
+    policy: Policy,
+    events: Vec<Event>,
+    paused: bool,
+    held: usize,
 }
 
 fn number(result: isize) -> io::Result<u32> { u32::try_from(result).map_err(|_| io::Error::from_raw_os_error((-result) as i32)) }
@@ -146,6 +166,7 @@ impl Door {
         Ok(Self {
             limits, watch, listener: Some(listener), bell: Bell(Arc::new(Ring { answers: Mutex::new(Vec::new()), bell })),
             clients: Vec::new(), free: Vec::new(), count: 0, turn: 0, swept: Instant::now(),
+            policy: Policy::new(), events: Vec::new(), paused: false, held: 0,
         })
     }
 
@@ -165,7 +186,8 @@ impl Door {
     /// Waits at most this long for something to do, and does it. The new complete requests come back.
     pub fn look(&mut self, millis: u32) -> Vec<(Ticket, Request)> {
         let mut found = [0u8; ROOM];
-        let n = self.watch.wait(&mut found, millis);
+        let wait = if self.events.is_empty() { millis.min(500) } else { 0 };
+        let n = self.watch.wait(&mut found, wait);
         let mut requests = Vec::new();
         for one in found.chunks_exact(12).take(n) {
             let [what, _, _, _, mark @ ..] = one else { continue };
@@ -177,9 +199,18 @@ impl Door {
         }
         if self.swept.elapsed() >= Duration::from_millis(500) {
             self.swept = Instant::now();
+            if self.paused {
+                if let Some(listener) = &self.listener {
+                    self.paused = self.watch.change(listener, READABLE, LISTENER).is_err();
+                }
+            }
             self.drop_where(|client, limits, now| {
                 let waits = now.saturating_duration_since(client.since);
-                if client.asked { false } else if client.out.is_empty() && client.bytes.is_empty() { waits >= limits.rest } else { waits >= limits.patience }
+                if client.asked { return false; }
+                if client.draining { return waits >= Duration::from_secs(1); }
+                if client.out.is_empty() && client.bytes.is_empty() && client.incoming.is_none() {
+                    waits >= limits.rest
+                } else { waits >= limits.patience }
             });
         }
         requests
@@ -188,15 +219,17 @@ impl Door {
     fn drop_where(&mut self, over: impl Fn(&Client, &Limits, Instant) -> bool) {
         let now = Instant::now();
         for place in 0..self.clients.len() {
-            if self.clients[place].as_ref().is_some_and(|client| over(client, &self.limits, now)) { self.leave(place); }
+            if self.clients.get(place).and_then(Option::as_ref).is_some_and(|client| over(client, &self.limits, now)) { self.leave(place); }
         }
     }
 
     // Closing the socket also takes it from the list.
     fn leave(&mut self, place: usize) {
-        if self.clients[place].take().is_some() {
+        if let Some(client) = self.clients.get_mut(place).and_then(Option::take) {
+            self.held = self.held.saturating_sub(client.charged);
+            if client.upgraded { self.events.push(Event::Closed(Ticket { place, turn: client.turn })); }
             self.free.push(place);
-            self.count -= 1;
+            self.count = self.count.saturating_sub(1);
         }
     }
 
@@ -204,10 +237,15 @@ impl Door {
         // The others of this look also have to get their turn.
         for _ in 0..64 {
             let Some(listener) = &self.listener else { return };
-            let stream = match listener.accept() {
-                Ok((stream, _)) => stream,
+            let (stream, peer) = match listener.accept() {
+                Ok(pair) => pair,
                 Err(e) if e.kind() == ErrorKind::Interrupted => continue,
-                Err(_) => return,
+                Err(e) if e.kind() == ErrorKind::WouldBlock => return,
+                Err(_) => {
+                    // In particular, no busy loop on descriptor exhaustion.
+                    self.paused = self.watch.change(listener, 0, LISTENER).is_ok();
+                    return;
+                },
             };
             // Nobody has read the request yet, so a client can safely ask again.
             if self.count >= self.limits.clients || stream.set_nonblocking(true).is_err() { continue; }
@@ -217,32 +255,48 @@ impl Door {
                 if place < self.clients.len() { self.free.push(place); }
                 continue;
             }
-            self.turn += 1;
             let client = Client {
-                stream, turn: self.turn, bytes: Vec::new(), from: 0, head: None, asked: false, short: false, last: false,
+                stream, turn: self.turn, bytes: Vec::new(), from: 0, incoming: None, asked: false, last: false,
+                peer: peer.ip(), headers: None, upgraded: false, draining: false, charged: 0, batch: 0,
                 out: Vec::new(), sent: 0, watched: READABLE, since: Instant::now(),
             };
-            if place < self.clients.len() { self.clients[place] = Some(client); } else { self.clients.push(Some(client)); }
-            self.count += 1;
+            if let Some(slot) = self.clients.get_mut(place) { *slot = Some(client); }
+            else { self.clients.push(Some(client)); }
+            self.count = self.count.saturating_add(1);
         }
     }
 
-    // Something has happened at this place. It may be about somebody who has just left.
-    fn serve(&mut self, place: usize, what: u8, requests: &mut Vec<(Ticket, Request)>) {
-        let Some(Some(client)) = self.clients.get_mut(place) else { return };
-        let going = if !client.out.is_empty() {
-            // Also after an error, which the attempt then finds.
-            client.send()
-        } else if client.asked {
-            // More than one request at a time, or it has gone. We find out with the answer.
-            if what & 0x18 != 0 { false } else { client.watch(&self.watch, place, 0) }
-        } else {
-            client.read()
-        };
-        if going { self.next(place, requests) } else { self.leave(place) }
+    pub fn set_clock(&mut self, clock: Arc<Clock>) { self.policy.clock = clock; }
+
+    /// Call only at a route's Limit guard. A refusal goes back through reply like any other answer.
+    pub fn limit(&mut self, ticket: Ticket, name: &'static str, most: u32, seconds: u32, message: &'static str) -> Option<Answer> {
+        let client = self.clients.get_mut(ticket.place)?.as_mut()?;
+        if client.turn != ticket.turn || !client.asked { return None; }
+        self.policy.limit(client.headers.as_mut()?, name, most, seconds, message)
     }
 
-    /// Sends an answer. If the client has gone, nothing happens.
+    fn serve(&mut self, place: usize, what: u8, requests: &mut Vec<(Ticket, Request)>) {
+        let Some(Some(client)) = self.clients.get_mut(place) else { return };
+        if client.upgraded {
+            let ticket = Ticket { place, turn: client.turn };
+            if !client.stream_event(what, ticket, &mut self.events) || !client.stream_watch(&self.watch, place, &mut self.held) {
+                self.leave(place);
+            }
+            return;
+        }
+        if client.asked {
+            if what & 0x18 != 0 || !client.watch(&self.watch, place, 0) { self.leave(place); }
+            return;
+        }
+        if client.draining && client.out.is_empty() {
+            if !client.discard() { self.leave(place); }
+            return;
+        }
+        client.batch = 0;
+        let going = if client.out.is_empty() { client.read() } else { client.flush() };
+        if going { self.next(place, requests); } else { self.leave(place); }
+    }
+
     pub fn reply(&mut self, ticket: Ticket, answer: Answer) -> Vec<(Ticket, Request)> {
         let mut requests = Vec::new();
         self.answer(ticket, answer, &mut requests);
@@ -253,46 +307,116 @@ impl Door {
         let Some(Some(client)) = self.clients.get_mut(ticket.place) else { return };
         if client.turn != ticket.turn || !client.asked { return; }
         client.asked = false;
-        client.out = answer.write(client.last, client.short);
-        client.sent = 0;
-        client.since = Instant::now();
-        if client.send() { self.next(ticket.place, requests) } else { self.leave(ticket.place) }
+        // Bytes following an offer are never reinterpreted as HTTP if the application refuses it.
+        client.draining = client.headers.as_ref().is_some_and(|headers| headers.key.is_some());
+        client.last |= client.draining;
+        client.respond(answer, &self.limits);
+        // Yield a busy pipeline to the next epoll batch even when the socket never blocks.
+        client.batch = client.batch.saturating_add(1);
+        if client.batch >= 4 || client.flush() { self.next(ticket.place, requests); } else { self.leave(ticket.place); }
     }
 
-    // What this client needs now: a look at the next request, or a place to write.
     fn next(&mut self, place: usize, requests: &mut Vec<(Ticket, Request)>) {
         let Some(Some(client)) = self.clients.get_mut(place) else { return };
-        if client.asked { return; }
-        if !client.out.is_empty() {
-            if !client.watch(&self.watch, place, WRITABLE) { self.leave(place); }
-            return;
-        }
-        match client.take(self.limits.body) {
-            Ok(None) => if !client.watch(&self.watch, place, READABLE) { self.leave(place); },
-            Ok(Some(request)) => {
-                self.turn += 1;
-                client.turn = self.turn;
-                client.asked = true;
-                requests.push((Ticket { place, turn: self.turn }, request));
+        let interest = if !client.out.is_empty() { WRITABLE } else if client.draining { READABLE } else {
+            match client.take(&mut self.policy, &self.limits) {
+                Ok(Next::Read) => READABLE,
+                Ok(Next::Write) => WRITABLE,
+                Ok(Next::Ask(request)) => {
+                    let Some(turn) = self.turn.checked_add(1) else { self.leave(place); return };
+                    self.turn = turn;
+                    client.turn = turn;
+                    client.asked = true;
+                    client.charge(&mut self.held);
+                    requests.push((Ticket { place, turn }, request));
+                    return;
+                }
+                Err(status) => {
+                    client.reject(status, &self.limits);
+                    WRITABLE
+                }
             }
-            Err(status) => {
-                client.last = true;
-                client.out = Answer { status, id: String::new(), later: None, body: String::from("{\"error\":{\"message\":\"Bad request\",\"code\":\"BAD_REQUEST\"}}") }.write(true, false);
-                client.sent = 0;
-                client.bytes.clear();
-                client.since = Instant::now();
-                if !client.send() || !client.watch(&self.watch, place, WRITABLE) { self.leave(place); }
-            }
+        };
+        if !client.charge(&mut self.held) || !client.watch(&self.watch, place, interest) { self.leave(place); }
+    }
+
+    pub fn events(&mut self) -> Vec<Event> { std::mem::take(&mut self.events) }
+
+    /// Queue the handshake before any frames. The first read may already include frames.
+    pub fn accept(&mut self, ticket: Ticket) -> bool {
+        let Some(Some(client)) = self.clients.get_mut(ticket.place) else { return false };
+        if client.turn != ticket.turn || !client.asked || client.last { return false; }
+        let Some(headers) = &client.headers else { return false };
+        let Some(key) = &headers.key else { return false };
+        client.out = wire::switching(key, &headers.origin);
+        client.headers = None;
+        client.since = Instant::now();
+        client.asked = false;
+        client.upgraded = true;
+        if !client.stream_watch(&self.watch, ticket.place, &mut self.held) {
+            self.leave(ticket.place);
+            return false;
         }
+        if !client.bytes.is_empty() { self.events.push(Event::Bytes(ticket, std::mem::take(&mut client.bytes))); }
+        true
+    }
+
+    /// A slow reader loses only its own stream.
+    pub fn send(&mut self, ticket: Ticket, bytes: &[u8]) -> bool {
+        let Some(Some(client)) = self.clients.get_mut(ticket.place) else { return false };
+        if client.turn != ticket.turn || !client.upgraded || client.last { return false; }
+        let pending = client.out.len().saturating_sub(client.sent);
+        if bytes.len() > STREAM_ROOM.saturating_sub(pending) {
+            self.leave(ticket.place);
+            return false;
+        }
+        if client.out.is_empty() { client.since = Instant::now(); }
+        if client.sent > 0 && client.out.len().saturating_add(bytes.len()) > STREAM_ROOM {
+            client.out = client.out.get(client.sent..).unwrap_or_default().to_vec();
+            client.sent = 0;
+        }
+        client.out.extend_from_slice(bytes);
+        if client.stream_watch(&self.watch, ticket.place, &mut self.held) { return true; }
+        self.leave(ticket.place);
+        false
+    }
+
+    pub fn close(&mut self, ticket: Ticket) {
+        let Some(Some(client)) = self.clients.get_mut(ticket.place) else { return };
+        if client.turn != ticket.turn || !client.upgraded { return; }
+        client.last = true;
+        if client.out.is_empty() || !client.stream_watch(&self.watch, ticket.place, &mut self.held) { self.leave(ticket.place); }
     }
 }
 
 impl Client {
-    // Whether the connection goes on.
     fn watch(&mut self, set: &Watch, place: usize, looks_for: u32) -> bool {
         if self.watched == looks_for { return true; }
         self.watched = looks_for;
         set.change(&self.stream, looks_for, place as u64).is_ok()
+    }
+
+    fn charge(&mut self, held: &mut usize) -> bool {
+        *held = held.saturating_sub(self.charged);
+        let body = self.incoming.as_ref().map_or(0, |part| part.request.body.len());
+        self.charged = self.out.len().saturating_add(body).saturating_sub(16 * 1024);
+        *held = held.saturating_add(self.charged);
+        *held <= EXTRA_ROOM
+    }
+
+    fn stream_watch(&mut self, set: &Watch, place: usize, held: &mut usize) -> bool {
+        if !self.charge(held) { return false; }
+        let read = if self.last { 0 } else { READABLE };
+        self.watch(set, place, if self.out.is_empty() { read } else { read | WRITABLE })
+    }
+
+    fn stream_event(&mut self, what: u8, ticket: Ticket, events: &mut Vec<Event>) -> bool {
+        if what & 0x18 != 0 { return false; }
+        if !self.last && what & 1 != 0 {
+            if !self.read() { return false; }
+            if !self.bytes.is_empty() { events.push(Event::Bytes(ticket, std::mem::take(&mut self.bytes))); }
+        }
+        what & 4 == 0 || self.flush()
     }
 
     fn read(&mut self) -> bool {
@@ -300,49 +424,100 @@ impl Client {
         match self.stream.read(&mut chunk) {
             Ok(0) => false,
             Ok(n) => {
-                if self.bytes.is_empty() { self.since = Instant::now(); }
-                self.bytes.extend_from_slice(&chunk[..n]);
+                if self.bytes.is_empty() && self.incoming.is_none() && self.out.is_empty() { self.since = Instant::now(); }
+                let Some(part) = chunk.get(..n) else { return false };
+                self.bytes.extend_from_slice(part);
                 true
             }
             Err(e) => matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted),
         }
     }
 
-    // Sends as much as the system takes now.
-    fn send(&mut self) -> bool {
-        while self.sent < self.out.len() {
-            match self.stream.write(&self.out[self.sent..]) {
+    // Avoid resetting the connection over an early error response while the peer is still sending.
+    fn discard(&mut self) -> bool {
+        match self.stream.read(&mut [0u8; 16 * 1024]) {
+            Ok(n) => n > 0,
+            Err(e) => matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted),
+        }
+    }
+
+    fn flush(&mut self) -> bool {
+        let Some(rest) = self.out.get(self.sent..) else { return false };
+        if !rest.is_empty() {
+            let part = rest.get(..WRITE_BATCH).unwrap_or(rest);
+            match self.stream.write(part) {
                 Ok(0) => return false,
-                Ok(n) => self.sent += n,
-                Err(e) if e.kind() == ErrorKind::Interrupted => {}
-                Err(e) => return e.kind() == ErrorKind::WouldBlock,
+                Ok(n) => self.sent = self.sent.saturating_add(n),
+                Err(e) => return matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted),
             }
+            if self.sent < self.out.len() { return true; }
         }
         self.out = Vec::new();
         self.sent = 0;
+        // Writing 100 Continue cannot reset the request deadline or close a last request.
+        if self.incoming.is_some() { return true; }
         self.since = Instant::now();
+        if self.draining { return self.stream.shutdown(Shutdown::Write).is_ok(); }
         !self.last
     }
 
-    // The next complete request from what has arrived.
-    fn take(&mut self, longest: usize) -> Result<Option<Request>, u16> {
-        if self.head.is_none() {
-            match head_end(&self.bytes, self.from) {
-                Ok(end) => {
-                    self.head = Some(parse::head(&self.bytes[..end - 4], longest)?);
-                    self.bytes.drain(..end);
-                    self.from = 0;
-                }
-                Err(_) if self.bytes.len() >= LONGEST_HEAD => return Err(431),
-                Err(from) => { self.from = from; return Ok(None); }
+    fn respond(&mut self, answer: Answer, limits: &Limits) {
+        self.out = match self.headers.take() {
+            Some(headers) => headers.write(&answer, self.last, limits.rest.as_secs()),
+            None => wire::broken(500),
+        };
+        self.sent = 0;
+        self.since = Instant::now();
+    }
+
+    fn reject(&mut self, status: u16, limits: &Limits) {
+        self.last = true;
+        self.draining = true;
+        self.bytes = Vec::new();
+        self.since = Instant::now();
+        self.incoming = None;
+        if status == 413 || status == 500 {
+            if let Some(headers) = &self.headers {
+                self.respond(policy::internal(&headers.id), limits);
+                return;
             }
         }
-        if !self.head.as_ref().is_some_and(|head| self.bytes.len() >= head.length) { return Ok(None); }
-        let Some(head) = self.head.take() else { return Ok(None) };
-        let rest = self.bytes.split_off(head.length);
-        let body = std::mem::replace(&mut self.bytes, rest);
-        if head.last { self.last = true; }
-        self.short = head.method == Method::Head;
-        Ok(Some(Request { method: head.method, path: head.path, query: head.query, token: head.token, id: head.id, json: head.json, body }))
+        self.out = wire::broken(status);
+    }
+
+    fn take(&mut self, policy: &mut Policy, limits: &Limits) -> Result<Next, u16> {
+        if self.incoming.is_none() {
+            let Some((mut head, end)) = onlinewords::scan(&self.bytes, &mut self.from)? else { return Ok(Next::Read) };
+            self.from = 0;
+            self.bytes = self.bytes.get(end..).ok_or(400u16)?.to_vec();
+            self.last |= head.last;
+            let (headers, early) = policy.begin(&mut head, self.peer);
+            let longest = if headers.polling { 1_000_000 } else { limits.body };
+            self.headers = Some(headers);
+            if let Some(answer) = early {
+                self.draining = head.length > 0 || head.chunked || head.request.upgrade;
+                self.last |= self.draining;
+                self.respond(answer, limits);
+                return Ok(Next::Write);
+            }
+            if head.encoded && policy::reads_json(&head.request) { return Err(500); }
+            let body = Body::new(&head, longest)?;
+            self.incoming = Some(Incoming { request: head.request, body });
+            if head.expect {
+                self.out = b"HTTP/1.1 100 Continue\r\n\r\n".to_vec();
+                return Ok(Next::Write);
+            }
+        }
+        let Some(current) = &mut self.incoming else { return Err(400) };
+        let (used, done) = current.body.feed(&self.bytes, &mut current.request.body)?;
+        if used > 0 { self.bytes = self.bytes.get(used..).ok_or(400u16)?.to_vec(); }
+        if !done { return Ok(Next::Read); }
+        let Some(mut complete) = self.incoming.take() else { return Err(400) };
+        if !policy::valid(&mut complete.request) {
+            let headers = self.headers.as_ref().ok_or(400u16)?;
+            self.respond(policy::internal(&headers.id), limits);
+            return Ok(Next::Write);
+        }
+        Ok(Next::Ask(complete.request))
     }
 }

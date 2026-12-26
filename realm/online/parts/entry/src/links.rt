@@ -1,0 +1,87 @@
+use super::*;
+use rows::{email_verification_tokens::EmailVerificationToken, password_reset_tokens::PasswordResetToken};
+
+fn link() -> Work<String> {
+    let raw = crypto::random::array::<32>().map_err(|_| Fault::BadRow)?;
+    Ok(digest(&jwt::hex(&raw)))
+}
+
+pub(super) fn confirmation(tx: &mut Tx<'_>, account: &str) -> Work<()> {
+    let now = tx.now;
+    tx.ask("DELETE FROM email_verification_tokens WHERE account_id = $1 OR \
+        expires_at < TIMESTAMP 'epoch' + $2::bigint * INTERVAL '1 ms'", &[&account, &now])?;
+    EmailVerificationToken { account_id: account.to_string(), token_hash: link()?,
+        expires_at: time(now.saturating_add(86_400_000))?, ..Default::default() }.create(tx, &[])?;
+    Ok(())
+}
+
+fn message(body: &str) -> Done { json(200, &object! { "message": body }) }
+
+impl Request {
+    pub(super) fn verify(&self, tx: &mut Tx<'_>, token: &str) -> Work<Done> {
+        let now = tx.now;
+        let bad = || self.error(refusal(400, "INVALID_TOKEN", "Invalid or expired verification token"));
+        let rows = tx.ask("SELECT a.id, a.premium_trial_claimed, v.id FROM accounts a \
+            JOIN email_verification_tokens v ON a.id = v.account_id WHERE v.token_hash = $1 \
+            AND v.expires_at >= TIMESTAMP 'epoch' + $2::bigint * INTERVAL '1 ms' FOR NO KEY UPDATE OF a",
+            &[&digest(token), &now])?;
+        let Some(row) = rows.get(0) else { return Ok(bad()) };
+        let grant = !row.get_bool(1).ok().flatten().ok_or(Fault::BadRow)?;
+        let removed = tx.ask("DELETE FROM email_verification_tokens WHERE id = $1", &[&text(row, 2)?])?;
+        if removed.rows_affected() != Some(1) { return Ok(bad()); }
+        tx.ask("UPDATE accounts SET email_verified = true, premium_trial_claimed = true, \
+            is_premium = is_premium OR $2::boolean, premium_expires_at = CASE WHEN $2 THEN \
+            greatest(premium_expires_at, TIMESTAMP 'epoch' + $3::bigint * INTERVAL '1 ms') + INTERVAL '3 days' \
+            ELSE premium_expires_at END WHERE id = $1", &[&text(row, 0)?, &grant, &now])?;
+        let body = if grant { "Email verified! You've been awarded 3 days of Champion." } else { "Email verified!" };
+        Ok(json(200, &object! { "message": body, "championTrialGranted": grant }))
+    }
+
+    pub(super) fn resend(&self, tx: &mut Tx<'_>, a: &Account) -> Work<Done> {
+        if a.email_verified { return Ok(self.error(refusal(400, "ALREADY_VERIFIED", "Email is already verified"))); }
+        confirmation(tx, &a.id)?;
+        Ok(message("Verification email sent"))
+    }
+
+    pub(super) fn change_email(&self, tx: &mut Tx<'_>, a: &Account, email: &str) -> Work<Done> {
+        let taken = || self.error(refusal(409, "EMAIL_TAKEN", "Email already in use"));
+        if a.email == email { return Ok(taken()); }
+        match tx.ask("UPDATE accounts SET email = $2, email_verified = false WHERE id = $1", &[&a.id, &email]) {
+            Err(Fault::Db(onlinebase::Trouble::Refused(code))) if code == "23505" => return Ok(taken()),
+            other => { other?; }
+        }
+        confirmation(tx, &a.id)?;
+        Ok(message("Email updated. Check your inbox to verify your new address."))
+    }
+
+    pub(super) fn forgot(&self, tx: &mut Tx<'_>, email: &str) -> Work<Done> {
+        let done = message("If that email is verified with us, we've sent a reset link.");
+        let rows = tx.ask("SELECT id FROM accounts WHERE email = $1 AND email_verified FOR NO KEY UPDATE", &[&email])?;
+        let Some(row) = rows.get(0) else { return Ok(done) };
+        let account = text(row, 0)?;
+        let key = format!("reset/{}", digest(&email.to_lowercase()));
+        if identity::count(tx, &key, 3_600_000)? > 3 { return Ok(done); }
+        let now = tx.now;
+        tx.ask("DELETE FROM password_reset_tokens WHERE account_id = $1 OR used_at IS NOT NULL OR \
+            expires_at < TIMESTAMP 'epoch' + $2::bigint * INTERVAL '1 ms'", &[&account, &now])?;
+        PasswordResetToken { account_id: account, token_hash: link()?, expires_at: time(now.saturating_add(3_600_000))?,
+            ..Default::default() }.create(tx, &[])?;
+        Ok(done)
+    }
+
+    pub(super) fn update_password(&self, tx: &mut Tx<'_>, a: &Account, token: Option<&str>) -> Work<Done> {
+        let (body, reason) = if let Some(token) = token {
+            let now = tx.now;
+            let used = tx.ask("UPDATE password_reset_tokens SET used_at = TIMESTAMP 'epoch' + $3::bigint * INTERVAL '1 ms' \
+                WHERE account_id = $1 AND token_hash = $2 AND used_at IS NULL AND \
+                expires_at >= TIMESTAMP 'epoch' + $3::bigint * INTERVAL '1 ms'", &[&a.id, &digest(token), &now])?;
+            if used.rows_affected() != Some(1) { return Ok(self.error(bad_reset())); }
+            ("Password reset successfully. Please log in with your new password.", "password_reset")
+        } else { ("Password updated. Please log in again.", "password_changed") };
+        tx.ask("UPDATE accounts SET password_hash = $2 WHERE id = $1", &[&a.id, &self.hash()?])?;
+        tx.ask("DELETE FROM refresh_tokens WHERE account_id = $1", &[&a.id])?;
+        let mut done = message(body);
+        done.live.push(revoke(&a.id, reason));
+        Ok(done)
+    }
+}

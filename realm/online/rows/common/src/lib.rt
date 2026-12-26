@@ -1,0 +1,164 @@
+#![dialect(Rust)]
+
+//! Database values in declaration order. SQL uses only generated identifiers.
+pub use onlinebase::{Row, Rows, ToParam};
+pub use onlineworks::{Fault, Tx, Work};
+pub mod pure;
+use pure::{in_range, valid_decimal};
+mod write;
+
+/// One transaction, also usable from the isolated database trial.
+pub trait Session {
+    fn now(&self) -> u64;
+    fn ask(&mut self, sql: &str, args: &[&dyn ToParam]) -> Work<Rows>;
+}
+
+impl Session for Tx<'_> {
+    fn now(&self) -> u64 { self.now }
+    fn ask(&mut self, sql: &str, args: &[&dyn ToParam]) -> Work<Rows> { self.ask(sql, args) }
+}
+
+pub type Arg = Option<String>;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Fill { Required, Uuid, Cuid, Now, Updated, Database }
+
+pub struct Column {
+    pub name: &'static str,
+    pub cast: &'static str,
+    pub key: usize,
+    pub fill: Fill,
+    pub definition: &'static str,
+}
+
+pub struct Table {
+    pub name: &'static str,
+    pub projection: &'static str,
+    pub columns: &'static [Column],
+    pub unique: &'static [&'static str],
+}
+
+impl Table {
+    pub fn select(&self) -> String { format!("SELECT {} FROM public.{}", self.projection, self.name) }
+    pub fn writable(&self) -> Vec<&'static str> {
+        self.columns.iter().filter(|c| c.key == 0).map(|c| c.name).collect()
+    }
+}
+
+pub trait Record: Sized {
+    fn table() -> &'static Table;
+    fn read(row: &Row) -> Work<Self>;
+    fn values(&self) -> Vec<Arg>;
+
+    /// Use every field, including explicit IDs and times.
+    fn insert(&self, t: &mut dyn Session) -> Work<Self> {
+        let rows = write::insert(t, Self::table(), self.values(), None)?;
+        Self::read(rows.get(0).ok_or(Fault::BadRow)?)
+    }
+
+    /// Supply required fields and the listed overrides. Fill the remaining defaults.
+    fn create(&self, t: &mut dyn Session, overrides: &[&str]) -> Work<Self> {
+        let rows = write::insert(t, Self::table(), self.values(), Some(overrides))?;
+        Self::read(rows.get(0).ok_or(Fault::BadRow)?)
+    }
+
+    fn patch(&self, t: &mut dyn Session, next: &Self, mask: &[&str], force: bool) -> Work<()> {
+        write::patch(t, Self::table(), self.values(), next.values(), mask, force)
+    }
+
+    fn delete(&self, t: &mut dyn Session) -> Work<()> {
+        write::delete(t, Self::table(), self.values())
+    }
+}
+
+pub fn text(r: &Row, i: usize) -> Work<Arg> {
+    Ok(r.get_text(i).map_err(|_| Fault::BadRow)?.map(String::from))
+}
+
+macro_rules! getter {
+    ($name:ident, $ty:ty, $get:ident) => {
+        pub fn $name(r: &Row, i: usize) -> Work<Option<$ty>> { r.$get(i).map_err(|_| Fault::BadRow) }
+    }
+}
+getter!(int, i32, get_i32);
+getter!(big, i64, get_i64);
+getter!(flag, bool, get_bool);
+getter!(array, Vec<Option<String>>, get_array);
+
+pub fn ms(r: &Row, i: usize) -> Work<Option<i64>> {
+    let value = big(r, i)?;
+    if value.is_some_and(|n| !in_range(n.unsigned_abs())) { return Err(Fault::BadRow); }
+    Ok(value)
+}
+
+pub fn real(r: &Row, i: usize) -> Work<Option<f64>> {
+    let value = r.get_f64(i).map_err(|_| Fault::BadRow)?;
+    if value.is_some_and(|n| !n.is_finite()) { return Err(Fault::BadRow); }
+    Ok(value)
+}
+
+pub fn decimal(r: &Row, i: usize) -> Work<Arg> {
+    let value = text(r, i)?;
+    if value.as_ref().is_some_and(|s| !valid_decimal(s)) { return Err(Fault::BadRow); }
+    Ok(value)
+}
+
+macro_rules! words {
+    ($name:ident, $($variant:ident => $word:literal,)+) => {
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        pub enum $name { $($variant,)+ }
+        impl $name {
+            pub fn parse(s: &str) -> Work<Self> {
+                match s { $($word => Ok(Self::$variant),)+ _ => Err(Fault::BadRow) }
+            }
+            pub fn label(&self) -> &'static str { match self { $(Self::$variant => $word,)+ } }
+        }
+        impl ToParam for $name { fn to_param(&self) -> Arg { Some(self.label().to_string()) } }
+    }
+}
+
+pub fn read_condition_type(r: &Row, i: usize) -> Work<Option<ConditionType>> {
+    text(r, i)?.as_deref().map(ConditionType::parse).transpose()
+}
+pub fn read_resource(r: &Row, i: usize) -> Work<Option<ResourceType>> {
+    text(r, i)?.as_deref().map(ResourceType::parse).transpose()
+}
+
+#[macro_export]
+macro_rules! cell {
+    (req $r:expr, $i:literal, $read:ident) => { $read($r, $i)?.ok_or(Fault::BadRow)? };
+    (opt $r:expr, $i:literal, $read:ident) => { $read($r, $i)? };
+}
+
+#[macro_export]
+macro_rules! table {
+    ($model:ident, $table:literal, $cols:literal, [$($unique:literal),*];
+     $($i:literal $field:ident $constant:ident: $ty:ty, $mode:ident $read:ident, $name:literal, $cast:literal,
+       $key:literal, $fill:ident, $def:literal;)+) => {
+        $(pub const $constant: &str = $name;)+
+        pub const COLUMNS: &str = $cols;
+        pub const TABLE: Table = Table {
+            name: $table, projection: COLUMNS, unique: &[$($unique,)*],
+            columns: &[$(Column { name: $name, cast: $cast, key: $key, fill: Fill::$fill, definition: $def },)+],
+        };
+
+        #[derive(Clone, Default)]
+        pub struct $model { $(pub $field: $ty,)+ }
+
+        impl Record for $model {
+            fn table() -> &'static Table { &TABLE }
+            fn read(row: &Row) -> Work<Self> {
+                if row.len() != TABLE.columns.len() { return Err(Fault::BadRow); }
+                Ok(Self { $($field: cell!($mode row, $i, $read),)+ })
+            }
+            fn values(&self) -> Vec<Arg> {
+                let mut values = Vec::new();
+                $(values.push(self.$field.to_param());)+
+                values
+            }
+        }
+    }
+}
+
+mod labels;
+pub use labels::*;

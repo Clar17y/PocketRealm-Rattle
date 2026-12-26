@@ -1,0 +1,15 @@
+#![dialect(Rust)]
+
+//! Bag, gear, stash, crafting, the forge and Vex.
+
+use api::routes::Route;
+use api::{Input, Refusal};
+use jwt::Claims;
+use onlineworks::Act;
+
+/// The action behind a checked request, or None if the address belongs to another part.
+pub fn route(_route: &Route, _input: &Input, _claims: Option<&Claims>, _id: &str, _seed: u32)
+    -> Result<Option<Box<dyn Act + Send>>, Refusal>
+{
+    Ok(None)
+}

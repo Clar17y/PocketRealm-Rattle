@@ -1,0 +1,114 @@
+//! Express middleware in order. The application owns guards after JSON parsing.
+
+use crate::wire::Headers;
+use crate::{Answer, Method, Request};
+use onlinelimits::Counters;
+use onlinewords::Head;
+use std::env;
+use std::net::IpAddr;
+use std::sync::Arc;
+use std::time::Instant;
+
+pub type Clock = dyn Fn() -> u64 + Send + Sync;
+
+pub struct Policy {
+    pub clock: Arc<Clock>,
+    origins: Vec<String>,
+    development: bool,
+    counters: Counters,
+}
+
+fn address(ip: IpAddr) -> u128 {
+    match ip {
+        IpAddr::V4(ip) => (0xffffu128 << 32) | u128::from(u32::from_be_bytes(ip.octets())),
+        IpAddr::V6(ip) => {
+            let bits = u128::from_be_bytes(ip.octets());
+            // express-rate-limit groups IPv6 at /56, except for IPv4-mapped addresses.
+            if bits >> 32 == 0xffff { bits } else { bits & (u128::MAX << 72) }
+        }
+    }
+}
+
+fn local(origin: &str) -> bool {
+    let Some((scheme, authority)) = origin.split_once("://") else { return false };
+    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") { return false; }
+    let Some(host) = authority.strip_suffix(":3002") else { return false };
+    if let Some(inner) = host.strip_prefix('[').and_then(|host| host.strip_suffix(']')) {
+        return matches!(inner.parse::<IpAddr>(), Ok(IpAddr::V6(_)));
+    }
+    !host.is_empty() && host.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'.' | b'_'))
+}
+
+fn new_id() -> Option<String> {
+    let random = u128::from_be_bytes(crypto::random::array::<16>().ok()?);
+    Some(format!("{:08x}-{:04x}-4{:03x}-{:04x}-{:012x}", random >> 96, random >> 80 & 0xffff,
+        random >> 64 & 0xfff, 0x8000 | (random >> 48 & 0x3fff), random & 0xffff_ffff_ffff))
+}
+
+impl Policy {
+    pub fn new() -> Self {
+        let allowed = env::var("CORS_ORIGINS").or_else(|_| env::var("CORS_ORIGIN"))
+            .unwrap_or_else(|_| "http://localhost:3002,http://127.0.0.1:3002".to_string());
+        let origins = allowed.split(',').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect();
+        let start = Instant::now();
+        Self {
+            origins, counters: Counters::new(16_384),
+            development: env::var("NODE_ENV").ok().as_deref() != Some("production"),
+            clock: Arc::new(move || start.elapsed().as_millis() as u64),
+        }
+    }
+
+    pub fn begin(&mut self, head: &mut Head, peer: IpAddr) -> (Headers, Option<Answer>) {
+        let ip = head.forwarded.as_deref().and_then(|s| s.parse().ok()).unwrap_or(peer);
+        let mut headers = Headers::new(head, address(ip));
+        if let Some(origin) = &headers.origin {
+            if !self.origins.contains(origin) && !(self.development && local(origin)) {
+                headers.denied = true;
+                return (headers, Some(internal("")));
+            }
+        }
+        let request = &mut head.request;
+        if request.method == Method::Options {
+            return (headers, Some(Answer { status: 204, body: String::new(), id: String::new(), later: None }));
+        }
+        if headers.polling { return (headers, None); }
+        if request.id.is_none() { request.id = new_id(); }
+        let Some(id) = &request.id else { return (headers, Some(internal(""))) };
+        headers.id = id.clone();
+        let path = request.path.as_str();
+        // The extra spend action belongs only to the database concurrency trial.
+        if (path == "/api/v1" || path.starts_with("/api/v1/")) &&
+            !matches!(path, "/api/v1/premium/webhook/stripe" | "/api/v1/turns/spend") {
+            let answer = self.limit(&mut headers, "api", 120, 60, "Too many requests, please try again later");
+            return (headers, answer);
+        }
+        (headers, None)
+    }
+
+    pub fn limit(&mut self, headers: &mut Headers, name: &'static str, most: u32, seconds: u32, message: &str) -> Option<Answer> {
+        let rate = self.counters.count((self.clock)(), headers.ip, name, most, seconds);
+        headers.rate = Some(rate);
+        if rate.allowed { return None; }
+        let body = format!("{{\"error\":\"{message}\",\"code\":\"RATE_LIMITED\"}}");
+        Some(Answer { status: 429, id: headers.id.clone(), later: Some(rate.reset), body })
+    }
+}
+
+pub fn reads_json(request: &Request) -> bool {
+    request.json && !request.path.starts_with("/socket.io/") &&
+        !(matches!(request.method, Method::Get | Method::Head) &&
+            matches!(request.path.as_str(), "/health" | "/health/live" | "/health/ready"))
+}
+
+/// express.json accepts an empty body, but never a JSON scalar.
+pub fn valid(request: &mut Request) -> bool {
+    if !reads_json(request) || request.body.is_empty() { return true; }
+    if let Some(rest) = request.body.strip_prefix(b"\xef\xbb\xbf") { request.body = rest.to_vec(); }
+    onlinewords::valid_json(&request.body)
+}
+
+pub fn internal(id: &str) -> Answer {
+    let suffix = if id.is_empty() { String::new() } else { format!(",\"requestId\":\"{id}\"") };
+    let body = format!("{{\"error\":{{\"message\":\"Internal server error\",\"code\":\"INTERNAL_ERROR\"{suffix}}}}}");
+    Answer { id: id.to_string(), status: 500, later: None, body }
+}

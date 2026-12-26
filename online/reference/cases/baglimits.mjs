@@ -1,18 +1,10 @@
+import { contractWeek, findShopItem, itemFixtures } from '../fixtures.mjs'
+
 export default async function ({ db, users, call, race, now }) {
   const { a, b, c } = users;
   const originZoneId = a.currentZoneId;
 
-  const findTemplate = (name) => db.itemTemplate.findFirstOrThrow({ where: { name, seasonId: null } });
-  const giveItem = (ownerId, templateId, data = {}) =>
-    db.item.create({
-      data: {
-        ownerId,
-        templateId,
-        rarity: 'common',
-        quantity: 1,
-        ...data,
-      },
-    });
+  const { findTemplate, giveItem } = itemFixtures(db, { seasonId: null })
 
   const [swordTpl, daggerTpl, healPotTpl] = await Promise.all([
     findTemplate('Wooden Sword'),
@@ -169,14 +161,9 @@ export default async function ({ db, users, call, race, now }) {
   });
 
   const shopList = await call('shop-list-for-limits', 'a', 'GET /shop');
-  const findShopItem = (key) => {
-    const item = shopList.items.find((i) => i.key === key);
-    if (!item) throw Error('Missing shop item ' + key);
-    return item;
-  };
-  const hearthstone = findShopItem('hearthstone');
-  const teleport = findShopItem('teleport_scroll');
-  const contractReroll = findShopItem('guild_contract_reroll');
+  const hearthstone = findShopItem(shopList, 'hearthstone');
+  const teleport = findShopItem(shopList, 'teleport_scroll');
+  const contractReroll = findShopItem(shopList, 'guild_contract_reroll');
 
   const bHomeTownId = b.homeTownId;
   await db.player.update({ where: { id: b.id }, data: { homeTownId: null } });
@@ -202,6 +189,7 @@ export default async function ({ db, users, call, race, now }) {
       members: { create: { playerId: a.id, role: 'leader' } },
     },
   });
+  // Synthetic full set to exhaust the reroll pool.
   const contractKeys = [
     'kill_count',
     'kill_family',
@@ -212,21 +200,18 @@ export default async function ({ db, users, call, race, now }) {
     'exploration_turns',
     'pvp_wins',
   ];
-  const contracts = await Promise.all(
-    contractKeys.map((contractKey) =>
-      db.guildContract.create({
-        data: {
-          guildId: guild.id,
-          contractKey,
-          targetValue: 1000,
-          weekStartedAt: now,
-          expiresAt: new Date(now.getTime() + 7 * 24 * 3600 * 1000),
-          rewardGuildXp: 500,
-          rewardTreasuryTurns: 5000,
-        },
-      }),
-    ),
-  );
+  const week = contractWeek(now);
+  const contracts = await db.guildContract.createManyAndReturn({
+    data: contractKeys.map((contractKey) => ({
+      guildId: guild.id,
+      contractKey,
+      targetValue: 1000,
+      ...week,
+      rewardGuildXp: 500,
+      rewardTreasuryTurns: 5000,
+    })),
+    select: { id: true },
+  });
   await call('shop-contract-none-available', 'a', `POST /shop/purchase/${contractReroll.id}`, {
     targetContractId: contracts[0].id,
   });

@@ -330,6 +330,14 @@ impl View<'_> {
         if self.inside {
             if now.hp > 0 { let _ = write!(out, " · {} HP left", amount(now.hp as u64)); }
             pools(out, now);
+            if let Some(t) = turn {
+                if t.exhausted { out.push_str(" · Exhausted → Defend"); }
+                if t.damage == 0 && rotations::action(t.action).is_some_and(|a| a.category == "offensive") {
+                    out.push_str(" · Miss");
+                }
+                if t.critical { out.push_str(" · Critical hit"); }
+                if t.targeted { let _ = write!(out, " · Targeted · Took {} damage", t.taken); }
+            }
         }
         out.push_str("</li>");
         Ok(())

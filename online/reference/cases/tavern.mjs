@@ -1,10 +1,9 @@
+import { createCopperNode } from '../fixtures.mjs'
+
 export default async function ({ db, users, call, now }) {
   const { a, b, c } = users
   const zoneId = a.currentZoneId
-  const copper = await db.resourceNode.findFirstOrThrow({ where: { zoneId, resourceType: 'Copper Ore' } })
-  const node = await db.playerResourceNode.create({ data: {
-    playerId: a.id, resourceNodeId: copper.id, remainingCapacity: 40,
-  } })
+  const node = await createCopperNode(db, zoneId, a.id, 40)
   await call('mine-for-achievement', 'a', 'POST /gathering/mine', { playerNodeId: node.id, turns: 60 })
 
   // Finishing a zone discovers its remaining neighbors even without an exit roll.

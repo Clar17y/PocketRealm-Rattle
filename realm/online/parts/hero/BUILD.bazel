@@ -1,0 +1,29 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "onlinehero",
+    deps = [
+        "//progression:progression",
+        "//realm/api:api",
+        "//realm/arrival:arrival",
+        "//realm/attributes:attributes",
+        "//realm/badges:badges",
+        "//realm/talents:talents",
+        "//realm/online/rows:rows",
+        "//realm/online/rows/common:rowbase",
+        "//realm/online/shared/growth:onlinegrowth",
+        "//realm/online/shared/pools:onlinepools",
+        "//realm/json:json",
+        "//realm/jwt:jwt",
+        "//realm/online/turns:onlineturns",
+        "//realm/online/parts:onlineparts",
+        "//realm/online/works:onlineworks",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "onlinehero_test",
+    size = "small",
+    crate = ":onlinehero",
+)

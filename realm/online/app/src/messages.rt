@@ -1,0 +1,141 @@
+//! Database work never runs on the socket thread. Only one scoped delivery is outstanding,
+//! so the rest of its batch and later commits cannot pass it.
+
+use crate::{Arc, Bell, Clock, Done, Door, Ticket, VecDeque, chat, mpsc};
+use json::{Json, object};
+use livebridge::Bridge;
+use onlinelive::{Effect, Input, Membership};
+use onlineworks::{Act, Board, Fault, Live, Mode, Target, Tx, Work};
+
+type Publish = mpsc::Sender<Vec<Live>>;
+
+pub fn send(publish: &Publish, bell: &Bell, batch: Vec<Live>) {
+    if !batch.is_empty() {
+        let _ = publish.send(batch);
+        bell.ring();
+    }
+}
+
+enum Read { Player(String), Zone(String), Guild(String) }
+
+impl Act for Read {
+    fn players(&self) -> &[String] { &[] }
+    fn mode(&self) -> Mode { Mode::One }
+    fn seed(&self) -> u32 { 0 }
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let rows = match self {
+            Self::Player(id) => {
+                let rows = tx.ask("SELECT p.current_zone_id, gm.guild_id FROM players p \
+                    LEFT JOIN guild_members gm ON gm.player_id = p.id WHERE p.id = $1", &[id])?;
+                let row = rows.get(0).ok_or(Fault::BadRow)?;
+                let zone = row.get_text(0).map_err(|_| Fault::BadRow)?;
+                let guild = row.get_text(1).map_err(|_| Fault::BadRow)?;
+                return Ok(onlineparts::json(200, &object! { "zone": zone, "guild": guild }));
+            }
+            Self::Zone(id) => tx.ask("SELECT id FROM players WHERE current_zone_id = $1", &[id])?,
+            Self::Guild(id) => tx.ask("SELECT player_id FROM guild_members WHERE guild_id = $1", &[id])?,
+        };
+        let mut ids = Vec::new();
+        for row in &rows {
+            ids.push(Json::from(row.get_text(0).ok().flatten().ok_or(Fault::BadRow)?));
+        }
+        Ok(onlineparts::json(200, &Json::List(ids)))
+    }
+}
+
+fn field(value: &Json, name: &str) -> Option<String> {
+    if let Some(Json::Text(s)) = value.get(name) { Some(s.clone()) } else { None }
+}
+
+fn delivery(event: Live) -> Option<Input> {
+    let value = json::read(event.json.as_bytes());
+    Some(match event.to {
+        Target::Socket(id) => Input::Direct(id, event.event, value?),
+        Target::Revoke(id) => {
+            let reason = value.and_then(|v| field(&v, "reason")).unwrap_or_else(|| "session_revoked".to_string());
+            Input::Revoke(id, reason)
+        }
+        Target::Room(room) => Input::Publish { room, name: event.event, value: value?, allowed: None },
+    })
+}
+
+fn scope(input: &Input) -> Option<Read> {
+    let Input::Publish { room, .. } = input else { return None };
+    if let Some(id) = room.strip_prefix("chat:zone:") { return Some(Read::Zone(id.to_string())); }
+    room.strip_prefix("chat:guild:").map(|id| Read::Guild(id.to_string()))
+}
+
+pub struct Messages {
+    events: mpsc::Receiver<Vec<Live>>,
+    batch: VecDeque<Live>,
+    waiting: bool,
+    answers: mpsc::Sender<Input>,
+    ready: mpsc::Receiver<Input>,
+    rates: chat::Rates,
+}
+
+impl Messages {
+    pub fn new(events: mpsc::Receiver<Vec<Live>>) -> Self {
+        let (answers, ready) = mpsc::channel();
+        Self { events, batch: VecDeque::new(), waiting: false, answers, ready, rates: Default::default() }
+    }
+
+    fn lookup(&self, board: &Board, bell: Bell, socket: String, serial: u64, player: String) {
+        let answers = self.answers.clone();
+        let id = socket.clone();
+        if board.put(Box::new(Read::Player(player)), move |result| {
+            let member = result.ok().and_then(|d| json::read(d.body.as_bytes()))
+                .map(|v| Membership { zone: field(&v, "zone"), guild: field(&v, "guild") });
+            let _ = answers.send(Input::Membership(id, serial, member));
+            bell.ring();
+        }).is_err() {
+            let _ = self.answers.send(Input::Membership(socket, serial, None));
+        }
+    }
+
+    fn next(&mut self, board: &Board, door: &Door) -> Option<Input> {
+        loop {
+            if let Ok(input) = self.ready.try_recv() {
+                if matches!(input, Input::Publish { .. }) { self.waiting = false; }
+                return Some(input);
+            }
+            if self.waiting { return None; }
+            if self.batch.is_empty() { self.batch = VecDeque::from(self.events.try_recv().ok()?); }
+            let Some(event) = self.batch.pop_front() else { continue };
+            let Some(mut input) = delivery(event) else { continue };
+            let Some(read) = scope(&input) else { return Some(input) };
+            let (answers, bell) = (self.answers.clone(), door.bell());
+            self.waiting = board.put(Box::new(read), move |result| {
+                if let Input::Publish { allowed, .. } = &mut input {
+                    if let Some(Json::List(ids)) = result.ok().and_then(|d| json::read(d.body.as_bytes())) {
+                        *allowed = Some(ids.into_iter().filter_map(|v| match v { Json::Text(s) => Some(s), _ => None }).collect());
+                    }
+                }
+                let _ = answers.send(input);
+                bell.ring();
+            }).is_ok();
+        }
+    }
+
+    pub fn drain(&mut self, live: &mut Bridge, door: &mut Door, requests: &mut VecDeque<(Ticket, onlinedoor::Request)>,
+                 board: &Board, publish: &Publish, clock: &Arc<Clock>) {
+        loop {
+            for job in std::mem::take(&mut live.jobs) {
+                match job {
+                    Effect::Lookup { socket, serial, player } => self.lookup(board, door.bell(), socket, serial, player),
+                    Effect::Chat { socket, actor, event, value } => {
+                        let bell = door.bell();
+                        let action = self.rates.action(socket, actor, event, value, clock());
+                        let publish = publish.clone();
+                        let _ = board.put(action, move |result| {
+                            if let Ok(done) = result { send(&publish, &bell, done.live); }
+                        });
+                    }
+                    _ => {}
+                }
+            }
+            let Some(input) = self.next(board, door) else { break };
+            live.apply(door, requests, clock(), input);
+        }
+    }
+}

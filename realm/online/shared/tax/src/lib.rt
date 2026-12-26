@@ -1,0 +1,107 @@
+#![dialect(Rust)]
+
+//! Turn debits, guild contributions and membership. Rates are percentages, bonuses are fractions.
+//! Source locations below are relative to apps/api/src/services.
+
+use onlineworks::{Fault, Tx, Work, Live};
+use json::Json;
+
+pub struct Rate { pub percent: u32, pub guild_id: Option<String> }
+
+pub struct Tax {
+    pub pre_tax_amount: u32,
+    pub tax_amount: u32,
+    pub post_tax_amount: u32,
+    pub rate: Rate,
+}
+
+pub struct Spend {
+    pub previous: u64,
+    pub spent: u32,
+    pub current: u64,
+    pub last: u64,
+    pub wait: Option<u64>,
+    pub tax: Tax,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Modifiers {
+    pub xp_boost: f64,
+    pub gathering_yield: f64,
+    pub crafting_crit: f64,
+    pub combat_damage: f64,
+    pub defense_boost: f64,
+    pub travel_cost_reduction: f64,
+    pub repair_cost_reduction: f64,
+}
+
+pub enum Role { Leader, Officer }
+pub struct Membership { pub member: rows::guild_members::GuildMember, pub guild: rows::guilds::Guild }
+pub struct Level { pub level: i32, pub xp: i64, pub leveled_up: bool }
+
+fn unfinished<T>(_name: &str) -> Work<T> { Err(Fault::BadRow) }
+
+/// guildTaxService.ts:21,33 Zero tax has no guild ID.
+pub fn rate(_tx: &mut Tx<'_>, _player: &str) -> Work<Rate> {
+    unfinished("rate")
+}
+
+/// guildTaxService.ts:37
+pub fn inflated_cost(_base: u32, _percent: u32) -> Work<u32> {
+    unfinished("inflated_cost")
+}
+
+/// guildTaxService.ts:42
+pub fn effective_turns(_turns: u32, _percent: u32) -> Work<u32> {
+    unfinished("effective_turns")
+}
+
+/// guildTaxService.ts:47 Null if the assessed tax is zero.
+pub fn info(_tax: &Tax) -> Work<Json> {
+    unfinished("info")
+}
+
+/// guildTaxService.ts:116 Credit only treasury space. Return the assessed tax on the gross debit.
+pub fn apply(_tx: &mut Tx<'_>, _player: &str, _turns: u32) -> Work<Tax> {
+    unfinished("apply")
+}
+
+/// guildTaxService.ts:61 Inflate, debit and credit. Zero cost only reads the bank.
+pub fn spend(_tx: &mut Tx<'_>, _player: &str, _base: u32) -> Work<Result<Spend, api::Refusal>> {
+    unfinished("spend")
+}
+
+/// guildUpgradeService.ts:228
+pub fn modifiers(_tx: &mut Tx<'_>, _player: &str) -> Work<Modifiers> {
+    unfinished("modifiers")
+}
+
+/// guildService.ts:233
+pub fn guild_id(_tx: &mut Tx<'_>, _player: &str) -> Work<Option<String>> {
+    unfinished("guild_id")
+}
+
+/// guildService.ts:411 Include level-up log and member achievement events.
+pub fn add_xp(_tx: &mut Tx<'_>, _guild: &str, _amount: u32, _live: &mut Vec<Live>) -> Work<Level> {
+    unfinished("add_xp")
+}
+
+/// guildService.ts:107
+pub fn add_log(_tx: &mut Tx<'_>, _guild: &str, _event: &str, _message: &str, _metadata: Option<&Json>) -> Work<()> {
+    unfinished("add_log")
+}
+
+/// guildService.ts:290
+pub fn require_role(_tx: &mut Tx<'_>, _player: &str, _minimum: Role) -> Work<Result<Membership, api::Refusal>> {
+    unfinished("require_role")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unfinished_calls_abort_the_transaction() {
+        assert!(matches!(unfinished::<()>("test"), Err(Fault::BadRow)));
+    }
+}

@@ -1,0 +1,19 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "livebridge",
+    deps = [
+        "//realm/foreign/openrattle/crypto",
+        "//realm/json:json",
+        "//realm/jwt:jwt",
+        "//realm/online/door:onlinedoor",
+        "//realm/online/live:onlinelive",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "livebridge_test",
+    size = "small",
+    crate = ":livebridge",
+)

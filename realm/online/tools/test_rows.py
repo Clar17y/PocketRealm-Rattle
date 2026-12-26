@@ -1,0 +1,40 @@
+"""Run with python -B -m unittest discover -s realm/online/tools."""
+import unittest
+
+import rows
+
+
+class Generator(unittest.TestCase):
+    def test_checked_in_bytes(self):
+        manifest = rows.MANIFEST.read_text(encoding="utf8")
+        first = rows.render(manifest)
+        self.assertEqual(first, rows.render(manifest))
+        for path, text in first.items():
+            self.assertEqual(path.read_bytes(), text.encode(), path.name)
+
+    def test_manifest(self):
+        tables, enums = rows.parse(rows.MANIFEST.read_text(encoding="utf8"))
+        self.assertEqual(len(tables), 77)
+        self.assertEqual(sum(len(t.columns) for t in tables), 730)
+        self.assertFalse(rows.SKIP.intersection(t.model for t in tables))
+        self.assertEqual(set(enums), {"ConditionType", "ResourceType"})
+        for t in tables:
+            fields = {c.name for c in t.columns}
+            self.assertEqual(len(fields), len(t.columns))
+            self.assertTrue(set(t.key) <= fields)
+            for key in t.unique:
+                self.assertTrue(set(key.split("+")) <= fields)
+
+    def test_unmapped_key_is_an_error(self):
+        manifest = rows.MANIFEST.read_text(encoding="utf8")
+        with self.assertRaises(ValueError):
+            rows.render(manifest.replace("Account accounts id", "Account accounts missing", 1))
+
+    def test_unknown_type_is_an_error(self):
+        manifest = rows.MANIFEST.read_text(encoding="utf8")
+        with self.assertRaises(ValueError):
+            rows.render(manifest.replace("id String uuid()", "id Unknown uuid()", 1))
+
+
+if __name__ == "__main__":
+    unittest.main()

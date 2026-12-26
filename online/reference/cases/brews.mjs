@@ -1,17 +1,18 @@
+import { createCopperNode, itemFixtures } from '../fixtures.mjs'
+
 export default async function ({ db, users, call }) {
   const { a } = users
   const playerId = a.id
   const zoneId = a.currentZoneId
   const mouse = await db.mobTemplate.findFirstOrThrow({ where: { zoneId, name: 'Field Mouse' } })
   const fight = (name, who) => call(name, who, 'POST /combat/start', { zoneId, mobTemplateId: mouse.id })
-  const template = name => db.itemTemplate.findFirstOrThrow({ where: { name } })
-  await db.playerSkill.updateMany({ where: { playerId: { in: [users.b.id, users.c.id] } }, data: { xp: 40000n } })
+  const { findTemplate } = itemFixtures(db)
 
   // Defend only while the five-round effect is live, then attack on expiry.
   for (const [who, effectName, actionId] of [
     ['b', 'Elixir of Power', 'use_elixir_of_power'], ['c', 'Resist Potion', 'use_resist_potion'],
   ]) {
-    const potion = await template(effectName)
+    const potion = await findTemplate(effectName)
     const stack = await db.item.create({ data: { ownerId: users[who].id, templateId: potion.id, quantity: 2 } })
     const slots = [{ sortOrder: 0, actionId }]
     for (let sortOrder = 1; sortOrder <= 15; sortOrder++) {
@@ -58,16 +59,13 @@ export default async function ({ db, users, call }) {
     }
   }
 
-  const copper = await db.resourceNode.findFirstOrThrow({ where: { zoneId, resourceType: 'Copper Ore' } })
-  const node = await db.playerResourceNode.create({ data: {
-    playerId, resourceNodeId: copper.id, remainingCapacity: 80,
-  } })
+  const node = await createCopperNode(db, zoneId, playerId, 80)
   await countdown(['gathering_yield', 'xp_boost'], i =>
     call('mine-' + i, 'a', 'POST /gathering/mine', { playerNodeId: node.id, turns: 90 }))
   await countdown(['combat_damage', 'combat_defence', 'durability_shield'], i => fight('fight-' + i, 'a'))
 
   await db.player.update({ where: { id: playerId }, data: { currentZoneId: a.homeTownId } })
-  const sword = await template('Wooden Sword')
+  const sword = await findTemplate('Wooden Sword')
   const recipe = await db.craftingRecipe.findFirstOrThrow({ where: { resultTemplateId: sword.id } })
   await db.item.create({ data: { ownerId: playerId, templateId: recipe.materials[0].templateId, quantity: 9 } })
   await countdown(['crafting_crit'], i =>

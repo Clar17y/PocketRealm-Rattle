@@ -1,6 +1,5 @@
-import { setTimeout as wait } from 'node:timers/promises'
-import { Clients } from './session.mjs'
-import { applyRows, delta, load } from './storage.mjs'
+import { Clients, connectAll } from './session.mjs'
+import { applyRows, delta, load, rowKey } from './storage.mjs'
 import { Comparator, differences, pointer } from './compare.mjs'
 import { applyCache, boundary, observe, takeMessages } from './observe.mjs'
 
@@ -27,9 +26,8 @@ export async function replaySteps({ suite, steps, opening }, store, users, clien
     const index = diff.path.match(/^\/[^/]+\/rows\/(\d+)/)?.[1]
     const row = lateRow ?? current?.rows[index]
     if (row) {
-      const { keys } = store.tables.find(t => t.name === row.table)
       entry.table = row.table
-      entry.primaryKey = Object.fromEntries(keys.map(k => [k, (row.before ?? row.after)[k]]))
+      entry.primaryKey = rowKey(store.tables, row)
     }
     console.log(JSON.stringify(entry))
     mismatches.push(entry)
@@ -43,10 +41,9 @@ export async function replaySteps({ suite, steps, opening }, store, users, clien
         report({ path: path + '/messages/' + pointer(who) + '/' + i, expected: { $absent: true }, actual: event })
   }
   try {
-    for (const key of Object.keys(users)) await clients.connect(key)
-    if (Object.keys(users).length) await wait(1250)
+    await connectAll(clients, users)
     for (const diff of differences(opening, takeMessages(clients), '/connect')) report(diff)
-    for (const step of steps) {
+    for (const [index, step] of steps.entries()) {
       const gap = await boundary(store, clients, after)
       late(gap.rows, gap.messages)
       let before = gap.after
@@ -57,7 +54,13 @@ export async function replaySteps({ suite, steps, opening }, store, users, clien
         changes = delta(before, independent)
       }
       if (changes?.length) {
-        const setup = await store.apply(changes, { capture: true })
+        let setup
+        try {
+          setup = await store.apply(changes, { capture: true })
+        } catch (cause) {
+          const detail = cause.meta?.message ?? cause.message
+          throw Error(`${suite}/${step.name}: fixture rejected, ${steps.length - index} steps not compared: ${detail}`, { cause })
+        }
         late(delta(before, setup.before), {})
         before = setup.after
       }

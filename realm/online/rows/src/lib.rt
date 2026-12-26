@@ -1,0 +1,11 @@
+#![dialect(Rust)]
+
+//! Public entry point for the generated tables and the startup check.
+mod catalog;
+mod generated;
+pub use catalog::check;
+pub use generated::*;
+pub use rowbase::{Column, ConditionType, Fault, Record, ResourceType, Session, Table, Tx, Work};
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,92 @@
+//! Check syntax only, before the route and its guards. No allocation of values or conversion of numbers.
+//! The application reads the values with realm/json, which has the same nesting and Unicode limits.
+
+fn space(mut text: &[u8]) -> &[u8] {
+    while let [b' ' | b'\t' | b'\r' | b'\n', rest @ ..] = text { text = rest; }
+    text
+}
+
+fn digits(mut text: &[u8]) -> Option<&[u8]> {
+    let [b'0'..=b'9', rest @ ..] = text else { return None };
+    text = rest;
+    while let [b'0'..=b'9', rest @ ..] = text { text = rest; }
+    Some(text)
+}
+
+fn number(text: &[u8]) -> Option<&[u8]> {
+    let text = text.strip_prefix(b"-").unwrap_or(text);
+    let text = match text {
+        [b'0', rest @ ..] => rest,
+        _ => digits(text)?,
+    };
+    let text = match text {
+        [b'.', rest @ ..] => digits(rest)?,
+        _ => text,
+    };
+    match text {
+        [b'e' | b'E', b'+' | b'-', rest @ ..] | [b'e' | b'E', rest @ ..] => digits(rest),
+        _ => Some(text),
+    }
+}
+
+fn unit(text: &[u8]) -> Option<(u16, &[u8])> {
+    let [_, _, _, _, rest @ ..] = text else { return None };
+    let hex = text.get(..4)?;
+    if !hex.iter().all(|c| c.is_ascii_hexdigit()) { return None; }
+    Some((u16::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok()?, rest))
+}
+
+fn string(text: &[u8]) -> Option<&[u8]> {
+    let mut text = text.strip_prefix(b"\"")?;
+    loop {
+        text = match text {
+            [b'"', rest @ ..] => return Some(rest),
+            [b'\\', b'u', rest @ ..] => {
+                let (code, more) = unit(rest)?;
+                match code {
+                    0xd800..=0xdbff => {
+                        let (low, rest) = unit(more.strip_prefix(b"\\u")?)?;
+                        if !(0xdc00..=0xdfff).contains(&low) { return None; }
+                        rest
+                    }
+                    0xdc00..=0xdfff => return None,
+                    _ => more,
+                }
+            }
+            [b'\\', b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't', rest @ ..] => rest,
+            [] | [0..=31 | b'\\', ..] => return None,
+            [_, rest @ ..] => rest,
+        };
+    }
+}
+
+fn value(text: &[u8], depth: u8) -> Option<&[u8]> {
+    let (end, rest) = match space(text) {
+        [b'{', rest @ ..] => (b'}', rest),
+        [b'[', rest @ ..] => (b']', rest),
+        [b't', b'r', b'u', b'e', rest @ ..] | [b'n', b'u', b'l', b'l', rest @ ..] |
+        [b'f', b'a', b'l', b's', b'e', rest @ ..] => return Some(rest),
+        text @ [b'"', ..] => return string(text),
+        text => return number(text),
+    };
+    let depth = depth.checked_sub(1)?;
+    let mut next = space(rest);
+    if let [byte, rest @ ..] = next {
+        if *byte == end { return Some(rest); }
+    }
+    loop {
+        if end == b'}' { next = space(string(next)?).strip_prefix(b":")?; }
+        next = match space(value(next, depth)?) {
+            [b',', rest @ ..] => space(rest),
+            [byte, rest @ ..] if *byte == end => return Some(rest),
+            _ => return None,
+        };
+    }
+}
+
+/// express.json in strict mode accepts only an object or array. An empty body is handled separately.
+pub fn valid_json(bytes: &[u8]) -> bool {
+    let text = space(bytes);
+    matches!(text, [b'{' | b'[', ..]) && std::str::from_utf8(text).is_ok() &&
+        value(text, 32).is_some_and(|rest| space(rest).is_empty())
+}

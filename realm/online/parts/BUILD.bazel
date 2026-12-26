@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "onlineparts",
+    deps = [
+        "//realm/api:api",
+        "//realm/json:json",
+        "//realm/online/works:onlineworks",
+        "@rattle//library/std",
+    ],
+)

@@ -1,23 +1,9 @@
-export default async function ({ db, users, call, missing }) {
-  const a = users.a;
-  const b = users.b;
-  const c = users.c;
+import { itemFixtures, levelXp } from '../fixtures.mjs'
 
-  const findTemplate = (name) => db.itemTemplate.findFirstOrThrow({ where: { name } });
-  const findRecipeByResult = async (name) => {
-    const tpl = await findTemplate(name);
-    return db.craftingRecipe.findFirstOrThrow({ where: { resultTemplateId: tpl.id } });
-  };
-  const giveItem = (ownerId, templateId, data = {}) =>
-    db.item.create({
-      data: {
-        ownerId,
-        templateId,
-        rarity: 'common',
-        quantity: 1,
-        ...data,
-      },
-    });
+export default async function ({ db, users, call, missing }) {
+  const { a, b, c } = users;
+
+  const { findTemplate, findRecipeByResult, giveItem } = itemFixtures(db)
 
   const [
     oakLogTpl,
@@ -87,7 +73,7 @@ export default async function ({ db, users, call, missing }) {
   await db.player.update({ where: { id: b.id }, data: { currentZoneId: b.homeTownId } });
   await db.playerSkill.update({
     where: { playerId_skillType: { playerId: b.id, skillType: 'refining' } },
-    data: { level: 30 },
+    data: { level: 30, xp: levelXp(30) },
   });
   await call('craft-forge-level-too-low', 'b', 'POST /crafting/craft', { recipeId: ancientIngotRecipe.id, quantity: 1 });
 
@@ -130,7 +116,7 @@ export default async function ({ db, users, call, missing }) {
   // and salvage cost zero, so an empty bank would not reach the refusal.
   await db.playerSkill.update({
     where: { playerId_skillType: { playerId: b.id, skillType: woodenSwordRecipe.skillType } },
-    data: { level: woodenSwordRecipe.requiredLevel },
+    data: { level: woodenSwordRecipe.requiredLevel, xp: levelXp(woodenSwordRecipe.requiredLevel) },
   })
   await call('forge-upgrade-no-turns', 'b', 'POST /crafting/forge/upgrade', {
     itemId: bSword1.id,

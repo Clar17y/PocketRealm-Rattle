@@ -1,0 +1,351 @@
+#![dialect(Rust)]
+
+//! Player progression, allocations and charges. Grants use actual XP and the stored level.
+//! Source locations below are relative to apps/api/src/services.
+
+mod rules;
+use progression as xp;
+use rows::{Record, player_skills};
+use rows::player_skills::PlayerSkill;
+use onlineworks::{Fault, Tx, Work};
+use json::Json;
+
+pub use attributes::Stats;
+
+pub struct Progression {
+    pub character_xp: i64,
+    pub character_level: i32,
+    pub attribute_points: i32,
+    pub attributes: Stats,
+}
+
+pub struct Grant {
+    pub skill_type: String,
+    pub xp_gained: u32,
+    pub xp_after_efficiency: u32,
+    pub efficiency: f64,
+    pub base_leveled_up: bool,
+    pub base_level: u32,
+    pub at_daily_cap: bool,
+    pub boosted_xp_after_efficiency: u32,
+    pub new_total_xp: i64,
+    pub new_daily_xp_gained: i32,
+    pub new_level: u32,
+    pub skill_leveled_up: bool,
+    pub character_xp_gain: u32,
+    pub character_xp_after: i64,
+    pub character_level_before: i32,
+    pub character_level_after: u32,
+    pub attribute_points_after: i32,
+    pub character_leveled_up: bool,
+    pub skill_points_gained: u32,
+}
+
+pub struct Points {
+    pub earned: i64,
+    pub spent: i64,
+    pub available: i64,
+    pub allocations: Json,
+    pub unlocked_actions: Vec<String>,
+}
+
+pub struct Buff {
+    pub id: String,
+    pub kind: String,
+    pub remaining_uses: i32,
+    pub bonus_value: f64,
+    pub shop_item_name: String,
+    pub created_at: i64,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Charge { pub bonus: f64, pub uses: i32 }
+
+#[derive(Clone, Copy, Default)]
+pub struct CombatBuffs { pub damage: Charge, pub defence: Charge, pub durability: Charge }
+
+/// attributesService.ts:16
+pub fn normalize(raw: &Json) -> Work<Stats> {
+    let value = |name: &str| -> Work<u32> {
+        match raw.get(name) {
+            Some(Json::Number(n)) if *n > u32::MAX as f64 => Err(Fault::BadRow),
+            Some(Json::Number(n)) if n.is_finite() => Ok(*n as u32),
+            _ => Ok(0),
+        }
+    };
+    Ok(Stats {
+        vitality: value("vitality")?, strength: value("strength")?, dexterity: value("dexterity")?,
+        intelligence: value("intelligence")?, luck: value("luck")?, evasion: value("evasion")?,
+    })
+}
+
+/// attributesService.ts:34
+pub fn progression(tx: &mut Tx<'_>, player: &str) -> Work<Option<Progression>> {
+    let result = tx.ask("SELECT character_xp,character_level,attribute_points,attributes::text
+        FROM players WHERE id=$1::text", &[&player])?;
+    let Some(row) = result.get(0) else { return Ok(None) };
+    let raw = rowbase::text(row, 3)?.ok_or(Fault::BadRow)?;
+    Ok(Some(Progression {
+        character_xp: rowbase::big(row, 0)?.ok_or(Fault::BadRow)?,
+        character_level: rowbase::int(row, 1)?.ok_or(Fault::BadRow)?,
+        attribute_points: rowbase::int(row, 2)?.ok_or(Fault::BadRow)?,
+        attributes: normalize(&json::read(raw.as_bytes()).ok_or(Fault::BadRow)?)?,
+    }))
+}
+
+/// combatStatsService.ts:21 Missing skill defaults to level one.
+pub fn skill_level(tx: &mut Tx<'_>, player: &str, skill: &str) -> Work<i32> {
+    let result = tx.ask("SELECT level FROM player_skills WHERE player_id=$1::text AND skill_type=$2::text", &[&player, &skill])?;
+    match result.get(0) {
+        Some(row) => rowbase::int(row, 0)?.ok_or(Fault::BadRow),
+        None => Ok(1),
+    }
+}
+
+/// skillPointService.ts:50 Write mode. The first lookup creates an empty allocation even before a later refusal.
+pub fn skill_points(tx: &mut Tx<'_>, player: &str) -> Work<Points> {
+    let levels = levels(tx, player)?;
+    let found = tx.ask("SELECT allocations::text FROM skill_point_allocations WHERE player_id=$1::text", &[&player])?;
+    let raw = if let Some(row) = found.get(0) {
+        rowbase::text(row, 0)?.ok_or(Fault::BadRow)?
+    } else {
+        let first = rows::skill_point_allocations::SkillPointAllocation { player_id: player.to_string(), ..Default::default() };
+        first.create(tx, &[])?.allocations
+    };
+    points(&levels, json::read(raw.as_bytes()).ok_or(Fault::BadRow)?)
+}
+
+/// xpService.ts:26 Consumes one XP buff per grant. None loads guild modifiers.
+pub fn grant_skill_xp(tx: &mut Tx<'_>, player: &str, skill: &str, raw: u32, guild_boost: Option<f64>) -> Work<Grant> {
+    let query = format!("{} WHERE player_id=$1::text AND skill_type=$2::text", player_skills::TABLE.select());
+    let found = tx.ask(&query, &[&player, &skill])?;
+    let before = PlayerSkill::read(found.get(0).ok_or(Fault::BadRow)?)?;
+    let p = progression(tx, player)?.ok_or(Fault::BadRow)?;
+    let guild = match guild_boost {
+        Some(value) => value,
+        None => onlinetax::modifiers(tx, player)?.xp_boost,
+    };
+    let shop = buff(tx, player, "xp_boost")?;
+    let (grant, reset) = award(&before, &p, raw, guild + shop.map_or(0.0, |b| b.bonus), tx.now)?;
+    let mut next = before.clone();
+    next.xp = grant.new_total_xp;
+    next.level = grant.new_level as i32;
+    next.daily_xp_gained = grant.new_daily_xp_gained;
+    if reset { next.last_xp_reset_at = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?; }
+    if shop.is_some() { consume_buff(tx, player, "xp_boost")?; }
+    before.patch(tx, &next, &[player_skills::XP, player_skills::LEVEL, player_skills::DAILY_XP_GAINED,
+        player_skills::LAST_XP_RESET_AT], true)?;
+    let saved = tx.ask("UPDATE players SET character_xp=$2::bigint,character_level=$3::integer,attribute_points=$4::integer
+        WHERE id=$1::text", &[&player, &grant.character_xp_after, &grant.character_level_after, &grant.attribute_points_after])?;
+    if saved.rows_affected() != Some(1) { return Err(Fault::BadRow); }
+    Ok(grant)
+}
+
+/// premiumEntitlement.ts:23 The account expiry must be strictly later than the transaction clock.
+pub fn premium(tx: &mut Tx<'_>, player: &str) -> Work<bool> {
+    let result = tx.ask("SELECT a.is_premium,(extract(epoch FROM a.premium_expires_at)*1000)::bigint
+        FROM players p JOIN accounts a ON a.id=p.account_id WHERE p.id=$1::text", &[&player])?;
+    let Some(row) = result.get(0) else { return Ok(false) };
+    let expiry = rowbase::ms(row, 1)?.and_then(|n| u64::try_from(n).ok());
+    Ok(rowbase::flag(row, 0)? == Some(true) && expiry.is_some_and(|end| tx.now < end))
+}
+
+/// buffService.ts:10 Oldest first.
+pub fn buffs(tx: &mut Tx<'_>, player: &str) -> Work<Vec<Buff>> {
+    let rows = tx.ask("SELECT b.id,b.buff_type,b.remaining_uses,b.bonus_value,s.name,(extract(epoch FROM b.created_at)*1000)::bigint
+        FROM player_buffs b JOIN shop_items s ON s.id=b.shop_item_id WHERE b.player_id=$1::text ORDER BY b.created_at", &[&player])?;
+    let mut out = Vec::new();
+    for row in &rows {
+        out.push(Buff {
+            id: rowbase::text(row, 0)?.ok_or(Fault::BadRow)?,
+            kind: rowbase::text(row, 1)?.ok_or(Fault::BadRow)?,
+            remaining_uses: rowbase::int(row, 2)?.ok_or(Fault::BadRow)?,
+            bonus_value: rowbase::real(row, 3)?.ok_or(Fault::BadRow)?,
+            shop_item_name: rowbase::text(row, 4)?.ok_or(Fault::BadRow)?,
+            created_at: rowbase::ms(row, 5)?.ok_or(Fault::BadRow)?,
+        });
+    }
+    Ok(out)
+}
+
+/// buffService.ts:27,35
+pub fn buff(tx: &mut Tx<'_>, player: &str, kind: &str) -> Work<Option<Charge>> {
+    let result = tx.ask("SELECT bonus_value,remaining_uses FROM player_buffs WHERE player_id=$1::text AND buff_type=$2::text",
+        &[&player, &kind])?;
+    let Some(row) = result.get(0) else { return Ok(None) };
+    Ok(Some(Charge { bonus: rowbase::real(row, 0)?.ok_or(Fault::BadRow)?, uses: rowbase::int(row, 1)?.ok_or(Fault::BadRow)? }))
+}
+
+/// buffService.ts:47,62,152 Zero if absent. Remove a spent charge at zero uses.
+pub fn consume_buff(tx: &mut Tx<'_>, player: &str, kind: &str) -> Work<f64> {
+    let Some(charge) = buff(tx, player, kind)? else { return Ok(0.0) };
+    let sql = if charge.uses <= 1 {
+        "DELETE FROM player_buffs WHERE player_id=$1::text AND buff_type=$2::text"
+    } else {
+        "UPDATE player_buffs SET remaining_uses=remaining_uses-1 WHERE player_id=$1::text AND buff_type=$2::text"
+    };
+    if tx.ask(sql, &[&player, &kind])?.rows_affected() != Some(1) { return Err(Fault::BadRow); }
+    Ok(charge.bonus)
+}
+
+/// buffService.ts:80,100
+pub fn combat_buffs(tx: &mut Tx<'_>, player: &str) -> Work<CombatBuffs> {
+    let mut result = CombatBuffs::default();
+    for b in buffs(tx, player)? {
+        let charge = Charge { uses: b.remaining_uses, bonus: b.bonus_value };
+        match b.kind.as_str() {
+            "combat_damage" => result.damage = charge,
+            "combat_defence" => result.defence = charge,
+            "durability_shield" => result.durability = charge,
+            _ => {}
+        }
+    }
+    Ok(result)
+}
+
+/// buffService.ts:116,141 Use positive counts per mob or positive bonuses per fight.
+pub fn consume_combat(tx: &mut Tx<'_>, player: &str, buffs: &mut CombatBuffs, per_mob: bool) -> Work<()> {
+    for (name, charge) in [("combat_damage", &mut buffs.damage), ("combat_defence", &mut buffs.defence),
+        ("durability_shield", &mut buffs.durability)] {
+        let active = if per_mob { charge.uses > 0 } else { charge.bonus > 0.0 };
+        if active {
+            consume_buff(tx, player, name)?;
+            charge.uses = charge.uses.saturating_sub(1);
+            if charge.uses <= 0 { charge.bonus = 0.0; }
+        }
+    }
+    Ok(())
+}
+
+/// buffService.ts:127
+pub fn apply_combat(buffs: &CombatBuffs, min: f64, max: f64, defence: f64) -> Work<(f64, f64, f64)> {
+    let apply = |v: f64, b: Charge| -> Work<f64> {
+        let result = if b.bonus > 0.0 { (v * (1.0 + b.bonus)).floor() } else { v };
+        if result.is_finite() { Ok(result) } else { Err(Fault::BadRow) }
+    };
+    Ok((apply(min, buffs.damage)?, apply(max, buffs.damage)?, apply(defence, buffs.defence)?))
+}
+
+/// buffService.ts:167
+pub fn badges(buffs: &CombatBuffs) -> Work<Vec<Json>> {
+    let mut out = Vec::new();
+    for (title, effect, charge) in [
+        ("Combat Power Scroll", "player_damage_up", buffs.damage),
+        ("Iron Skin Scroll", "player_defence_up", buffs.defence),
+        ("Durability Shield Scroll", "durability_shield", buffs.durability),
+    ] {
+        if charge.bonus > 0.0 {
+            out.push(json::object! { "title": title, "effectType": effect, "effectValue": charge.bonus,
+                "isGlobal": false, "appliedToThisMob": true });
+        }
+    }
+    Ok(out)
+}
+
+const SKILLS: [&str; 15] = [
+    "melee", "ranged", "magic", "mining", "foraging", "woodcutting", "refining", "tanning", "weaving",
+    "weaponsmithing", "armorsmithing", "leatherworking", "tailoring", "alchemy", "jewelcrafting",
+];
+
+/// Stored levels, in the order expected by talents. Missing skills earn no points.
+pub fn levels(tx: &mut Tx<'_>, player: &str) -> Work<[u32; 15]> {
+    let mut result = [1u32; 15];
+    let rows = tx.ask("SELECT skill_type,level FROM player_skills WHERE player_id=$1::text", &[&player])?;
+    for row in &rows {
+        let name = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+        let index = SKILLS.iter().position(|key| *key == name.as_str()).ok_or(Fault::BadRow)?;
+        let level = rowbase::int(row, 1)?.ok_or(Fault::BadRow)?;
+        if !(1..=100).contains(&level) { return Err(Fault::BadRow); }
+        *result.get_mut(index).ok_or(Fault::BadRow)? = level as u32;
+    }
+    Ok(result)
+}
+
+pub fn talent(id: &str) -> Option<(u32, talents::Node)> {
+    for index in 0..talents::COUNT {
+        if let Some(node) = talents::node(index) {
+            if node.id == id { return Some((index, node)); }
+        }
+    }
+    None
+}
+
+fn points(levels: &[u32; 15], raw: Json) -> Work<Points> {
+    let earned = i64::from(talents::earned(levels));
+    let mut spent = 0i64;
+    let mut unlocked_actions = Vec::new();
+    let allocations = match raw {
+        Json::Object(fields) if fields.iter().all(|(_, v)| matches!(v, Json::Number(_))) => fields,
+        _ => Vec::new(),
+    };
+    for (key, value) in &allocations {
+        if let Json::Number(n) = value {
+            spent = spent.checked_add(*n as i64).ok_or(Fault::BadRow)?;
+        }
+        if let Some((_, node)) = talent(key) {
+            if !node.action.is_empty() { unlocked_actions.push(node.action.to_string()); }
+        }
+    }
+    let available = earned.checked_sub(spent).ok_or(Fault::BadRow)?;
+    Ok(Points { earned, spent, available, allocations: Json::Object(allocations), unlocked_actions })
+}
+
+pub fn age(now: u64, last: i64) -> u64 {
+    if last < 0 { now.saturating_add(last.unsigned_abs()) } else { now.saturating_sub(last as u64) }
+}
+
+fn award(s: &PlayerSkill, p: &Progression, raw: u32, boost: f64, now: u64) -> Work<(Grant, bool)> {
+    let category = match s.skill_type.as_str() {
+        "mining" | "foraging" | "woodcutting" => 1,
+        "refining" | "tanning" | "weaving" => 2,
+        "weaponsmithing" | "armorsmithing" | "leatherworking" | "tailoring" | "alchemy" | "jewelcrafting" => 3,
+        _ => 0,
+    };
+    if !boost.is_finite() || s.xp < 0 || p.character_xp < 0 || s.daily_xp_gained < 0 || p.attribute_points < 0 {
+        return Err(Fault::BadRow);
+    }
+    let before = s.level as u32;
+    let rank = p.character_level as u32;
+    let elapsed = age(now, s.last_xp_reset_at);
+    let base = rules::base(category, s.xp as u64, before, s.daily_xp_gained as u32, raw, p.character_xp as u64,
+        rank, p.attribute_points as u32, elapsed, now).ok_or(Fault::BadRow)?;
+    // Guild scaling is fractional. Rounding it to whole percent before multiplication loses XP.
+    let boosted = guildworks::trained(base.base_gain, core::num::MaybeNan::new(boost), 0);
+    let own = xp::compute_character(boosted);
+    let total = s.xp.checked_add(i64::from(boosted)).ok_or(Fault::BadRow)?;
+    let character = p.character_xp.checked_add(i64::from(own)).ok_or(Fault::BadRow)?;
+    let level = xp::level_from_xp(total as u64);
+    let new_rank = xp::level_from_xp(character as u64);
+    let points = p.attribute_points.checked_add(new_rank.saturating_sub(rank) as i32).ok_or(Fault::BadRow)?;
+    Ok((Grant {
+        skill_type: s.skill_type.clone(), xp_gained: raw, xp_after_efficiency: base.base_gain,
+        efficiency: f64::from_bits(base.efficiency.to_bits()), base_leveled_up: base.base_level > before,
+        base_level: base.base_level, at_daily_cap: base.at_cap != 0, boosted_xp_after_efficiency: boosted,
+        new_total_xp: total, new_daily_xp_gained: i32::try_from(base.window_after).map_err(|_| Fault::BadRow)?,
+        new_level: level, skill_leveled_up: level > before, character_xp_gain: own, character_xp_after: character,
+        character_level_before: p.character_level, character_level_after: new_rank, attribute_points_after: points,
+        character_leveled_up: new_rank > rank, skill_points_gained: level.saturating_sub(before),
+    }, base.reset != 0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stored_rank_is_not_a_grant() {
+        let mut s = PlayerSkill { skill_type: "melee".to_string(), level: 20, daily_xp_gained: 7000, ..Default::default() };
+        let p = Progression { character_xp: 0, character_level: 20, attribute_points: 5, attributes: normalize(&Json::Null).unwrap() };
+        let (first, reset) = award(&s, &p, 80, 0.0, 43_200_000).unwrap();
+        assert!(reset && first.new_level == 2 && first.character_level_after == 1);
+        assert_eq!(first.attribute_points_after, 5);
+        assert_eq!(first.skill_points_gained, 0);
+        s.xp = first.new_total_xp;
+        s.level = first.new_level as i32;
+        let (second, _) = award(&s, &p, 152, 0.25, 43_200_000).unwrap();
+        assert_eq!(second.new_total_xp, 270);
+        assert_eq!(second.skill_points_gained, 1);
+        assert_eq!(second.new_daily_xp_gained, 152);
+        assert!(award(&s, &p, 152, 0.25, 43_199_999).unwrap().0.at_daily_cap);
+    }
+}

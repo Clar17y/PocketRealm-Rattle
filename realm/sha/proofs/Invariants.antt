@@ -1,0 +1,15 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌/◌
+use Rattle.sha.crate.given as given
+use Rattle.sha.specs as specs
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub absorb {𝓁} : given.absorb-given {𝓁, _}
+absorb = record {
+  loop-rest = λ now. specs.absorb (length now.rest.now / 64) now.state now.rest.now
+    ≡ specs.absorb (length now.args.message.now / 64) now.args.state now.args.message.now;
+  loop-rest-measure = λ now. length now.rest;
+}

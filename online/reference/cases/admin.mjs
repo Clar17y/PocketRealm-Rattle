@@ -249,6 +249,7 @@ export default async function ({ db, users, call, now, missing }) {
   await call('admin-guild-treasury-grant', 'd', 'POST /admin/guild/treasury', { amount: 5000 });
   await call('admin-expedition-fill-none', 'd', 'POST /admin/expedition/fill');
 
+  // Abbreviated cooldown history without the completed rooms.
   await db.guildExpedition.create({
     data: {
       guildId: guild.id,
@@ -263,6 +264,7 @@ export default async function ({ db, users, call, now, missing }) {
   });
   await call('admin-expedition-reset-cooldowns', 'd', 'POST /admin/expedition/reset-cooldowns');
 
+  // Recruitment only tests filling the party. Leave the room list empty.
   const recruitingExpedition = await db.guildExpedition.create({
     data: {
       guildId: guild.id,
@@ -287,6 +289,7 @@ export default async function ({ db, users, call, now, missing }) {
     },
   });
 
+  // Temporarily remove every stackable health potion from the bot supply pool.
   const potions = await db.itemTemplate.findMany({
     where: { itemType: 'consumable', name: { contains: 'Health Potion', mode: 'insensitive' }, stackable: true },
     select: { id: true },

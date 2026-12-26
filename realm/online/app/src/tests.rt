@@ -1,38 +1,16 @@
-use crate::json::{Value, find, object};
-use crate::token::player;
+use crate::entry::{Dispatch, health};
 
 #[test]
-fn json_is_read_as_javascript_does() {
-    let all = object(br#" {"a":1,"b":[true,null,{"c":"\u00e9\ud83d\ude00\n"}],"a":-2.5e1} "#).unwrap();
-    assert!(find(&all, "a") == Some(&Value::Number(-25.0)));
-    assert!(find(&all, "b") == Some(&Value::List(vec![Value::Bool(true), Value::Null, Value::Object(vec![("c".to_string(), Value::Text("\u{e9}\u{1f600}\n".to_string()))])])));
-    for bad in ["", "[]", "1", "{", "{\"a\":1,}", "{\"a\":01}", "{\"a\":1}x", "{\"a\":\"\\ud800\"}", "{a:1}", "{\"a\":+1}", "{\"a\":.5}", "{\"a\":\"\n\"}"] {
-        assert!(object(bad.as_bytes()).is_none(), "{bad}");
+fn probes_during_outages_and_shutdown() {
+    for (stopping, well, path, status, body) in [
+        (true, false, "/health/live", 200, "ok"),
+        (true, true, "/health/ready", 503, "shutting_down"),
+        (false, false, "/health/ready", 503, "error"),
+        (false, false, "/health", 200, "degraded"),
+        (true, true, "/health", 200, "ok"),
+    ] {
+        let Some(Dispatch::Say(done)) = health(path, stopping, well) else { panic!() };
+        assert_eq!(done.status, status);
+        assert_eq!(done.body, format!(r#"{{"status":"{body}"}}"#));
     }
-    assert!(object(format!("{{\"a\":{}1{}}}", "[".repeat(40), "]".repeat(40)).as_bytes()).is_none());
-}
-
-// {"alg":"HS256","typ":"JWT"} and {"playerId":"a","exp":2000000000}, without a signature. The key is a public one for tests.
-const TOKEN: &str = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJwbGF5ZXJJZCI6ImEiLCJleHAiOjIwMDAwMDAwMDB9.";
-const SECRET: &[u8] = b"reference-fixture-only-do-not-use-outside-lab";
-
-#[test]
-fn only_our_own_tokens_count() {
-    let sign = |text: &str| {
-        let tag = crypto::hmac::hmac_sha256(SECRET, text.as_bytes());
-        let digits = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-        let mut out = String::new();
-        for three in tag.chunks(3) {
-            let n = three.iter().fold(0u32, |n, b| n << 8 | u32::from(*b)) << (8 * (3 - three.len()));
-            for i in 0..=three.len() { out.push(digits[(n >> (18 - 6 * i)) as usize & 63] as char); }
-        }
-        format!("{text}.{out}")
-    };
-    let good = sign(TOKEN.trim_end_matches('.'));
-    assert!(player(&good, SECRET, 1_999_999_999) == Some("a".to_string()));
-    assert!(player(&good, SECRET, 2_000_000_000).is_none());
-    assert!(player(&good, b"another secret", 1).is_none());
-    assert!(player(TOKEN, SECRET, 1).is_none());
-    let none = sign("eyJhbGciOiJub25lIn0.eyJwbGF5ZXJJZCI6ImEifQ");
-    assert!(player(&none, SECRET, 1).is_none());
 }

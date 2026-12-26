@@ -1,0 +1,43 @@
+//! The caller handles the /socket.io/ path, CORS and the WebSocket HTTP handshake.
+
+use crate::{Input, Ticket};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Method { Get, Post, Other }
+
+fn field<'a>(query: &'a str, key: &str) -> Result<Option<&'a str>, u32> {
+    let mut found = None;
+    for pair in query.split('&') {
+        let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+        if name == key {
+            if found.is_some() { return Err(3); }
+            found = Some(value);
+        }
+    }
+    Ok(found)
+}
+
+/// Only the two clients' literal query keys and URL-safe session IDs are needed.
+pub fn handshake(
+    ticket: Ticket, method: Method, query: &str, upgrade: bool, body: Vec<u8>, fresh: Option<(String, String)>,
+) -> Result<Input, u32> {
+    let websocket = match field(query, "transport")? {
+        Some("websocket") => true,
+        Some("polling") => false,
+        _ => return Err(0),
+    };
+    if upgrade != websocket { return Err(3); }
+    if let Some(sid) = field(query, "sid")? {
+        if sid.is_empty() { return Err(1); }
+        return match (websocket, method) {
+            (true, Method::Get) => Ok(Input::Upgrade(ticket, sid.to_string())),
+            (false, Method::Get) => Ok(Input::Poll(ticket, sid.to_string())),
+            (false, Method::Post) => Ok(Input::Post(ticket, sid.to_string(), body)),
+            _ => Err(3),
+        };
+    }
+    if method != Method::Get { return Err(2); }
+    if field(query, "EIO")? != Some("4") { return Err(5); }
+    let (sid, socket) = fresh.ok_or(3u32)?;
+    Ok(Input::Open { ticket, websocket, sid, socket })
+}

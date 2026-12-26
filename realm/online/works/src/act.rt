@@ -1,15 +1,68 @@
 //! One action from its first statement to a certain end.
 
-use onlinebase::{BEGIN, Base, COMMIT, ROLLBACK, Source, Trouble};
+use onlinebase::{BEGIN, Base, COMMIT, ROLLBACK, Rows, SNAPSHOT, Source, ToParam, Trouble};
 use onlinedesk::{Next, Reply, Step, after};
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// What an action wants to say in the end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode { One, Snapshot, Write }
+
+/// Declaration order is lock order. Sort IDs by bytes within a kind.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Root { Slot(i64), Season(String), Boss(String), Run(String), Wheel(String) }
+
+#[derive(Default)]
+pub struct Locks { pub roots: Vec<Root>, pub due: bool }
+
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Target { Room(String), Socket(String), Revoke(String) }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Live { pub to: Target, pub event: String, pub json: String }
+
+/// A complete answer and the messages to send after it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Done {
     pub status: u16,
     pub body: String,
+    pub headers: Vec<(String, String)>,
+    pub live: Vec<Live>,
+    pub save_refusal: bool,
+}
+
+#[derive(Debug)]
+pub enum Fault { Db(Trouble), BadRow, Replan }
+
+impl From<Trouble> for Fault {
+    fn from(error: Trouble) -> Self { Self::Db(error) }
+}
+
+pub type Work<T> = Result<T, Fault>;
+
+pub struct Draw { pub x: u32, pub count: u64 }
+
+impl Draw {
+    pub fn unit(&mut self) -> f64 {
+        self.x = wilds::next(self.x);
+        self.count = self.count.saturating_add(1);
+        f64::from(self.x) / 4_294_967_296.0
+    }
+}
+
+pub struct Tx<'a> {
+    base: &'a mut Base,
+    pub now: u64,
+    pub rng: Draw,
+    pub roots: Vec<Root>,
+    pub players: Vec<String>,
+    pub guilds: Vec<String>,
+}
+
+impl Tx<'_> {
+    pub fn ask(&mut self, statement: &str, values: &[&dyn ToParam]) -> Work<Rows> {
+        Ok(self.base.ask(statement, values)?)
+    }
 }
 
 /// Why there is nothing to say.
@@ -26,121 +79,185 @@ pub enum Failure {
 /// One action. Everything that it does comes from the database, its own values and the time, so
 /// it can run again from the start after nothing of the first time is left.
 pub trait Act {
-    /// Whose actions may not overlap with this one, without anybody twice.
     fn players(&self) -> &[String];
-
-    /// Whether it changes anything. If not, it gets no transaction and holds nothing.
-    fn writes(&self) -> bool;
-
-    /// A status from 300 on says that nothing may change. `now` is in milliseconds.
-    fn run(&self, base: &mut Base, now: u64) -> Result<Done, Trouble>;
+    fn shared_keys(&self) -> Vec<String> { Vec::new() }
+    fn mode(&self) -> Mode;
+    fn seed(&self) -> u32;
+    fn locks(&self, _db: &mut Base, _as_of: u64) -> Work<Locks> { Ok(Locks::default()) }
+    fn roster(&self, _db: &mut Base, _roots: &[Root]) -> Work<Vec<String>> { Ok(self.players().to_vec()) }
+    fn guilds(&self, _db: &mut Base, _ids: &[String]) -> Work<Vec<String>> { Ok(Vec::new()) }
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done>;
 }
 
 /// The milliseconds since 1970.
 pub type Clock = dyn Fn() -> u64 + Send + Sync;
 
-// The rows of all players in one order, so that two actions never wait for each other in a circle, and then
-// their turn banks, which the original's own server changes without the player's row. Others can still write
-// rows that name these players. The receipt is visible only if all the rest is.
+// Both counts force the complete lock sets, including the case of no players.
+// Read data in later statements so a wait cannot leave us with a stale snapshot.
 const HOLD: &str = "WITH receipt AS (INSERT INTO rattle.receipts DEFAULT VALUES RETURNING action), \
-    held AS (SELECT id FROM players WHERE id = ANY ($1::text[]) ORDER BY id FOR NO KEY UPDATE), \
-    banks AS (SELECT player_id FROM turn_banks WHERE player_id IN (SELECT id FROM held) ORDER BY player_id FOR NO KEY UPDATE) \
-    SELECT action::text, (SELECT count(*) FROM banks) FROM receipt WHERE (SELECT count(*) FROM held) > 0";
-const WAIT: &str = "SELECT 1 FROM players WHERE id = ANY ($1::text[]) ORDER BY id FOR NO KEY UPDATE";
-const FIND: &str = "SELECT 1 FROM rattle.receipts WHERE action = $1::uuid";
-/// Seconds in which somebody looks for the end of an action.
-const SEARCH: u64 = 15;
+    held AS MATERIALIZED (SELECT id FROM players WHERE id = ANY ($1::text[]) ORDER BY id COLLATE \"C\" FOR NO KEY UPDATE), \
+    banks AS (SELECT player_id FROM turn_banks WHERE player_id IN (SELECT id FROM held) \
+        ORDER BY player_id COLLATE \"C\" FOR NO KEY UPDATE) \
+    SELECT action::text, (SELECT count(*) FROM held), (SELECT count(*) FROM banks) FROM receipt";
 
-fn reply<T>(result: &Result<T, Trouble>) -> Reply {
-    match result {
-        Ok(_) => Reply::Done,
-        Err(Trouble::Lost) => Reply::Lost,
-        Err(Trouble::Refused(code)) => match code.as_str() {
+const GUILDS: &str = "SELECT id FROM guilds WHERE id = ANY ($1::text[]) ORDER BY id COLLATE \"C\" FOR NO KEY UPDATE";
+const FIND: &str = "INSERT INTO rattle.receipts(action) VALUES ($1::uuid) \
+    ON CONFLICT(action) DO NOTHING RETURNING action::text";
+
+// Reserve the bigint advisory key space for slots. The two-int space stays independent.
+fn lock(base: &mut Base, root: &Root, due: bool) -> Work<bool> {
+    let (statement, id) = match root {
+        Root::Slot(key) => {
+            if due {
+                let rows = base.ask("SELECT pg_try_advisory_xact_lock($1::bigint)", &[key])?;
+                return rows.get(0).and_then(|row| row.get_bool(0).ok().flatten()).ok_or(Fault::BadRow);
+            }
+            base.ask("SELECT pg_advisory_xact_lock($1::bigint)", &[key])?;
+            return Ok(true);
+        }
+        Root::Season(id) => (if due {
+            "SELECT id FROM seasons WHERE id = $1::text FOR NO KEY UPDATE SKIP LOCKED"
+        } else { "SELECT id FROM seasons WHERE id = $1::text FOR NO KEY UPDATE" }, id),
+        Root::Boss(id) => (if due {
+            "SELECT id FROM boss_encounters WHERE id = $1::text FOR NO KEY UPDATE SKIP LOCKED"
+        } else { "SELECT id FROM boss_encounters WHERE id = $1::text FOR NO KEY UPDATE" }, id),
+        Root::Run(id) => (if due {
+            "SELECT id FROM guild_expeditions WHERE id = $1::text FOR NO KEY UPDATE SKIP LOCKED"
+        } else { "SELECT id FROM guild_expeditions WHERE id = $1::text FOR NO KEY UPDATE" }, id),
+        Root::Wheel(id) => (if due {
+            "SELECT id FROM roulette_rounds WHERE id = $1::text FOR NO KEY UPDATE SKIP LOCKED"
+        } else { "SELECT id FROM roulette_rounds WHERE id = $1::text FOR NO KEY UPDATE" }, id),
+    };
+    let rows = base.ask(statement, &[id])?;
+    // Regular actions decide what to say when a target is missing.
+    Ok(!due || !rows.is_empty())
+}
+
+fn sorted<T: Ord>(mut items: Vec<T>) -> Vec<T> {
+    items.sort_unstable();
+    items.dedup();
+    items
+}
+
+fn body(act: &dyn Act, base: &mut Base, clock: &Clock, seed: u32) -> Work<(Done, Option<String>)> {
+    let mut players = act.players().to_vec();
+    let mut roots = Vec::new();
+    let mut guilds = Vec::new();
+    let mut receipt = None;
+    match act.mode() {
+        Mode::One => {}
+        Mode::Snapshot => { base.ask(SNAPSHOT, &[])?; }
+        Mode::Write => {
+            base.ask(BEGIN, &[])?;
+            let plan = act.locks(base, clock())?;
+            roots = sorted(plan.roots);
+            for root in &roots {
+                if !lock(base, root, plan.due)? {
+                    return Ok((Done { status: 204, ..Done::default() }, None));
+                }
+            }
+            players.extend(act.roster(base, &roots)?);
+            players = sorted(players);
+            let held = base.ask(HOLD, &[&players])?;
+            let row = held.get(0).ok_or(Fault::BadRow)?;
+            let number = row.get_text(0).ok().flatten().filter(|id| !id.is_empty()).ok_or(Fault::BadRow)?;
+            receipt = Some(number.to_string());
+            guilds = sorted(act.guilds(base, &players)?);
+            if !guilds.is_empty() { base.ask(GUILDS, &[&guilds])?; }
+        }
+    }
+    let mut tx = Tx { base, now: clock(), rng: Draw { x: seed, count: 0 }, roots, players, guilds };
+    let mut done = act.run(&mut tx)?;
+    if receipt.is_none() || (done.status >= 300 && !done.save_refusal) {
+        done.live.clear();
+        receipt = None;
+    }
+    Ok((done, receipt))
+}
+
+fn reply(error: &Trouble) -> Reply {
+    match error {
+        Trouble::Lost => Reply::Lost,
+        Trouble::Refused(code) => match code.as_str() {
             "40001" | "40P01" => Reply::Clash,
-            // Waited too long for a row or for the whole statement.
             "55P03" | "57014" => Reply::Slow,
             _ => Reply::Refused,
         },
     }
 }
 
-// Everything before the COMMIT, and the number of the receipt.
-fn body(act: &dyn Act, base: &mut Base, clock: &Clock) -> Result<(Done, String), Trouble> {
-    base.ask(BEGIN, &[])?;
-    // Whoever has waited for a row sees only in the next statement what the others have saved.
-    let held = base.ask(HOLD, &[&act.players().to_vec()])?;
-    let number = held.get(0).and_then(|row| row.get_text(0).ok().flatten()).unwrap_or("").to_string();
-    Ok((act.run(base, clock())?, number))
-}
-
-// Ends a transaction that is still open. Without an answer the connection ends, and the transaction with it.
 fn undo(base: &mut Option<Base>) {
     if base.as_mut().is_some_and(|open| open.is_open() && open.ask(ROLLBACK, &[]).is_err()) { *base = None; }
 }
 
-/// Does it, on a new connection if the old one is lost. `base` is empty afterwards if there is none.
-pub fn perform(act: &dyn Act, base: &mut Option<Base>, source: &Source, clock: &Clock) -> Result<Done, Failure> {
-    let mut tries = 0;
-    loop {
-        if base.is_none() { *base = source.connect().ok(); }
-        let Some(open) = base.as_mut() else { return Err(Failure::Busy) };
-        let (mut step, mut number) = (Step::Body, String::new());
-        let mut result = if act.writes() {
-            body(act, open, clock).map(|(done, receipt)| { number = receipt; done })
-        } else {
-            act.run(open, clock())
-        };
-        let mut said = reply(&result);
-        if let Ok(done) = &result {
-            // It changes nothing. Even if the end of it gets lost, nothing is saved.
-            if !act.writes() || done.status >= 300 {
+pub fn perform(act: &dyn Act, base: &mut Option<Base>, source: &Source, clock: &Clock, since: Instant) -> Result<Done, Failure> {
+    let end = since.checked_add(Duration::from_secs(15)).ok_or(Failure::Busy)?;
+    let result = attempt(act, base, source, clock, end);
+    if base.as_ref().is_some_and(|open| !open.reusable(source)) { *base = None; }
+    result
+}
+
+fn attempt(act: &dyn Act, base: &mut Option<Base>, source: &Source, clock: &Clock, end: Instant) -> Result<Done, Failure> {
+    let seed = act.seed();
+    for tries in 0..3 {
+        if Instant::now() >= end { break; }
+        if base.is_none() { *base = source.before(end).ok(); }
+        let Some(open) = base.as_mut() else { continue };
+        open.until(end);
+        let (step, said, saved) = match body(act, open, clock, seed) {
+            Ok((done, None)) => {
                 undo(base);
-                return result.map_err(|_| Failure::Broken);
+                return Ok(done);
             }
-            // Nobody could find it again.
-            if number.is_empty() { result = Err(Trouble::Refused(String::new())); said = Reply::Refused; }
-        }
-        if result.is_ok() {
-            step = Step::Commit;
-            said = reply(&open.ask(COMMIT, &[]));
-        }
+            Ok((done, Some(number))) => match open.ask(COMMIT, &[]) {
+                Ok(_) => return Ok(done),
+                Err(error) => (Step::Commit, reply(&error), Some((done, number))),
+            },
+            Err(fault) => {
+                let said = match fault {
+                    Fault::Db(error) => reply(&error),
+                    Fault::Replan => Reply::Clash,
+                    Fault::BadRow => Reply::Refused,
+                };
+                (Step::Body, said, None)
+            }
+        };
         if said == Reply::Lost { *base = None; }
         undo(base);
         let mut next = after(step, said, tries);
-        if next == Next::Ask { next = settle(act, base, source, &number, tries); }
+        if next == Next::Ask {
+            let (done, number) = saved.ok_or(Failure::Unknown)?;
+            next = settle(source, &number, tries, end);
+            if next == Next::Saved { return Ok(done); }
+        }
         match next {
-            Next::Saved => return result.map_err(|_| Failure::Broken),
-            Next::Again => tries += 1,
-            Next::Busy => return Err(Failure::Busy),
-            Next::Broken | Next::Commit => return Err(Failure::Broken),
+            Next::Again => continue,
+            Next::Busy => break,
             Next::Ask => return Err(Failure::Unknown),
+            _ => return Err(Failure::Broken),
         }
     }
+    Err(Failure::Busy)
 }
 
-// Nobody has said how the COMMIT ended. The old transaction holds its rows until it is over, so whoever
-// gets them afterwards finds its receipt, or it will never be there.
-fn settle(act: &dyn Act, base: &mut Option<Base>, source: &Source, number: &str, tries: u32) -> Next {
-    let start = Instant::now();
+// The unique index waits for the first insertion even when there are no player rows.
+// Never commit the probe. A failed search can only lead to another search.
+fn settle(source: &Source, number: &str, tries: u32, end: Instant) -> Next {
     let mut pause = Duration::from_millis(20);
-    while start.elapsed() < Duration::from_secs(SEARCH) {
-        if base.is_none() { *base = source.connect().ok(); }
-        if let Some(open) = base.as_mut() {
-            let found = search(act, open, number);
-            let said = match &found { Ok(true) => Reply::Done, Ok(false) => Reply::Missing, Err(_) => reply(&found) };
-            if said == Reply::Lost { *base = None; }
-            undo(base);
+    while Instant::now() < end {
+        if let Ok(mut open) = source.before(end) {
+            let found = open.ask(BEGIN, &[]).and_then(|_| open.ask(FIND, &[&number]));
+            let said = match found {
+                Ok(rows) if rows.is_empty() => Reply::Done,
+                Ok(_) => Reply::Missing,
+                Err(error) => reply(&error),
+            };
+            undo(&mut Some(open));
             let next = after(Step::Receipt, said, tries);
             if next != Next::Ask { return next; }
         }
-        thread::sleep(pause);
+        thread::sleep(pause.min(end.saturating_duration_since(Instant::now())));
         pause = (pause * 2).min(Duration::from_secs(1));
     }
     Next::Ask
-}
-
-fn search(act: &dyn Act, base: &mut Base, number: &str) -> Result<bool, Trouble> {
-    base.ask(BEGIN, &[])?;
-    base.ask(WAIT, &[&act.players().to_vec()])?;
-    Ok(!base.ask(FIND, &[&number])?.is_empty())
 }

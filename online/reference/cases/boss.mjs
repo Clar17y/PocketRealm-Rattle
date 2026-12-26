@@ -1,17 +1,9 @@
-export default async function ({ db, users, call, race, now, missing }) {
-  const { a, b, c, d } = users;
+import { stateFixtures } from '../fixtures.mjs'
 
-  async function setTurns(player, currentTurns) {
-    await db.turnBank.update({ where: { playerId: player.id }, data: { currentTurns } });
-  }
+export default async function ({ db, users, call, refuse, race, now, missing }) {
+  const { a, c } = users;
 
-  async function setZone(player, zoneId) {
-    await db.player.update({ where: { id: player.id }, data: { currentZoneId: zoneId } });
-  }
-
-  async function setRecovering(player, isRecovering) {
-    await db.player.update({ where: { id: player.id }, data: { isRecovering } });
-  }
+  const { setTurns, setZone, setRecovering } = stateFixtures(db)
 
   // ── 1. Empty / missing baseline ──────────────────────────────────────────
 
@@ -82,30 +74,27 @@ export default async function ({ db, users, call, race, now, missing }) {
   // Force round 1 due so GET triggers checkAndResolveDueBossRounds
   await db.bossEncounter.update({
     where: { id: encounterId },
-    data: { nextRoundAt: new Date(now.getTime() - 60_000) },
+    data: { currentHp: 1, nextRoundAt: new Date(now.getTime() - 60_000) },
   });
   await call('boss-get-triggers-round-resolution', 'a', `GET /boss/${encounterId}`);
   await call('boss-history-after-round-a', 'a', 'GET /boss/history?page=1&pageSize=10');
 
-  // Defeated state -> ENCOUNTER_ENDED on signup, visible in active/history
-  await db.bossEncounter.update({
-    where: { id: encounterId },
-    data: {
-      status: 'defeated',
-      killedBy: a.id,
-      nextRoundAt: new Date(now.getTime() + 60_000),
-    },
-  });
-  await call('boss-signup-defeated-refusal', 'c', `POST /boss/${encounterId}/signup`, {});
-  await call('boss-active-recently-defeated', 'c', 'GET /boss/active');
+  const killed = await db.bossEncounter.findUniqueOrThrow({ where: { id: encounterId } })
+  const event = await db.worldEvent.findUniqueOrThrow({ where: { id: killed.eventId } })
+  if (killed.status !== 'defeated' || killed.currentHp !== 0 || !killed.killedBy ||
+      killed.nextRoundAt || !killed.rewardsByPlayer || event.status !== 'completed')
+    throw Error('The due round must kill the boss and complete the event')
+  await refuse(410, 'ENCOUNTER_ENDED', 'boss-signup-defeated-refusal', 'c', `POST /boss/${encounterId}/signup`, {});
+  const active = await call('boss-active-after-defeat', 'c', 'GET /boss/active');
+  if (active?.encounters?.length !== 0) throw Error('A killed boss must leave the active list')
   await call('boss-get-defeated-nonparticipant-c', 'c', `GET /boss/${encounterId}`);
   await call('boss-get-defeated-participant-a', 'a', `GET /boss/${encounterId}`);
 
-  // Expired state -> ENCOUNTER_ENDED on signup, absent from active
-  await db.bossEncounter.update({
-    where: { id: encounterId },
-    data: { status: 'expired', nextRoundAt: null },
+  // Expire a separate live encounter through the admin cancellation route.
+  const second = await call('boss-admin-spawn-again', 'd', 'POST /admin/boss/spawn', {
+    mobTemplateId: bossMob.id, zoneId: a.currentZoneId,
   });
-  await call('boss-signup-expired-refusal', 'c', `POST /boss/${encounterId}/signup`, {});
+  await call('boss-admin-cancel', 'd', `POST /admin/events/${second.event.id}/cancel`);
+  await refuse(410, 'ENCOUNTER_ENDED', 'boss-signup-expired-refusal', 'c', `POST /boss/${second.encounter.id}/signup`, {});
   await call('boss-active-after-expired', 'a', 'GET /boss/active');
 }

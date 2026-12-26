@@ -1,0 +1,132 @@
+#![dialect(Rust)]
+
+use super::*;
+use std::io::{ErrorKind, Read, Write};
+use std::net::{TcpListener, TcpStream};
+
+struct Server {
+    door: Door,
+    live: Bridge,
+}
+
+impl Server {
+    fn new() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let door = Door::open(listener, onlinedoor::Limits::default()).unwrap();
+        Self { door, live: Bridge::new(4, b"test".to_vec()) }
+    }
+
+    fn connect(&self, request: &[u8]) -> TcpStream {
+        let mut stream = TcpStream::connect(self.door.address().unwrap()).unwrap();
+        stream.write_all(request).unwrap();
+        stream.set_nonblocking(true).unwrap();
+        stream
+    }
+
+    fn step(&mut self) {
+        let mut requests = Requests::from(self.door.look(20));
+        self.live.pump(&mut self.door, &mut requests, 100_000);
+        while let Some((ticket, request)) = requests.pop_front() {
+            self.live.request(&mut self.door, &mut requests, 100_000, ticket, request);
+        }
+    }
+
+    fn read(&mut self, stream: &mut TcpStream, end: &[u8]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        let mut block = [0; 4096];
+        for _ in 0..100 {
+            self.step();
+            match stream.read(&mut block) {
+                Ok(0) => break,
+                Ok(n) => bytes.extend_from_slice(&block[..n]),
+                Err(e) if e.kind() == ErrorKind::WouldBlock => continue,
+                Err(_) => break,
+            }
+            if bytes.ends_with(end) { return bytes; }
+        }
+        panic!("incomplete reply")
+    }
+
+    fn upgrade(&self, query: &str, first: &str) -> TcpStream {
+        let offer = format!("GET /socket.io/?EIO=4&transport=websocket{query} HTTP/1.1\r\nhost: a\r\nconnection: Upgrade\r\n\
+            upgrade: websocket\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\nsec-websocket-version: 13\r\n\r\n");
+        let mut bytes = offer.into_bytes();
+        bytes.extend_from_slice(&masked(first));
+        self.connect(&bytes)
+    }
+}
+
+fn masked(text: &str) -> Vec<u8> {
+    let mut frame = vec![129];
+    if text.len() < 126 { frame.push(128 | text.len() as u8); }
+    else {
+        frame.push(254);
+        frame.extend_from_slice(&(text.len() as u16).to_be_bytes());
+    }
+    frame.extend_from_slice(&[0; 4]);
+    frame.extend_from_slice(text.as_bytes());
+    frame
+}
+
+fn auth() -> String {
+    let actor = jwt::Claims {
+        player: "p".into(), account: "a".into(), role: "player".into(),
+        username: "test".into(), season: None, name: None,
+    };
+    let token = String::from_utf8(jwt::issue(&actor, 100, 900, b"test")).unwrap();
+    format!("40{{\"token\":\"{token}\"}}")
+}
+
+#[test]
+fn first_frame_failed_write_and_reuse() {
+    let mut server = Server::new();
+    let mut peer = server.upgrade("", &auth());
+    let opening = server.read(&mut peer, b"\"}");
+    assert!(opening.starts_with(b"HTTP/1.1 101"));
+    let old = server.live.routes[0].1;
+    let Some(Effect::Lookup { socket, player, .. }) = server.live.jobs.pop() else { panic!("no lookup") };
+    assert_eq!(player, "p");
+    let large = Input::Direct(socket, "event".into(), json::Json::Text("z".repeat(262144)));
+    server.live.apply(&mut server.door, &mut Requests::new(), 100_000, large);
+    assert!(server.live.routes.is_empty() && server.live.hub.count() == 0);
+
+    let mut other = server.upgrade("", "40");
+    assert!(server.read(&mut other, b"Missing auth token\"}").starts_with(b"HTTP/1.1 101"));
+    assert!(!server.door.send(old, b"late"));
+    assert_eq!(server.live.hub.count(), 1);
+    drop(other);
+    for _ in 0..50 {
+        server.step();
+        if server.live.routes.is_empty() { break; }
+    }
+    assert!(server.live.routes.is_empty() && server.live.hub.count() == 0);
+}
+
+#[test]
+fn pipelined_login_and_upgrade_with_a_waiting_poll() {
+    let mut server = Server::new();
+    let mut http = server.connect(b"GET /socket.io/?EIO=4&transport=polling HTTP/1.1\r\nhost: a\r\n\r\n");
+    let opening = String::from_utf8(server.read(&mut http, b"1000000}")).unwrap();
+    assert!(opening.starts_with("HTTP/1.1 200") && opening.contains("text/plain"));
+    let sid = opening.split_once("\"sid\":\"").unwrap().1.split('"').next().unwrap();
+    let path = format!("/socket.io/?EIO=4&transport=polling&sid={sid}");
+    let poll = format!("GET {path} HTTP/1.1\r\nhost: a\r\n\r\n");
+    let body = auth();
+    let login = format!("POST {path} HTTP/1.1\r\nhost: a\r\ncontent-type: text/plain\r\n\
+        content-length: {}\r\n\r\n{body}{poll}{poll}", body.len());
+    http.write_all(login.as_bytes()).unwrap();
+    let reply = String::from_utf8(server.read(&mut http, b"\"}")).unwrap();
+    assert!(reply.contains("\r\n\r\nokHTTP/1.1 200") && reply.contains("\r\n\r\n40{\"sid\""));
+    let mut peer = server.upgrade(&format!("&sid={sid}"), "2probe");
+    assert!(server.read(&mut peer, b"\x81\x063probe").starts_with(b"HTTP/1.1 101"));
+    assert!(server.read(&mut http, b"\r\n\r\n6").starts_with(b"HTTP/1.1 200"));
+    let mut finish = masked("5");
+    finish.extend_from_slice(&[137, 129, 0, 0, 0, 0, 88]);
+    peer.write_all(&finish).unwrap();
+    assert_eq!(server.read(&mut peer, b"\x8a\x01X"), b"\x8a\x01X");
+    assert_eq!(server.live.routes.len(), 1);
+    server.live.apply(&mut server.door, &mut Requests::new(), 100_000, Input::Revoke("p".into(), "logout".into()));
+    let end = server.read(&mut peer, b"\x81\x0241\x88\x02\x03\xe8");
+    assert!(String::from_utf8_lossy(&end).contains("session:revoked"));
+    assert!(server.live.routes.is_empty() && server.live.hub.count() == 0);
+}

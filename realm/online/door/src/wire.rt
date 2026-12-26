@@ -1,0 +1,207 @@
+//! Response headers belong to the ticket, independent of which thread answers it.
+
+use crate::{Answer, Method};
+use onlinelimits::Rate;
+use onlinewords::{BASE64, Head};
+use std::time::SystemTime;
+
+const HELMET: &str = "content-security-policy: default-src 'self';base-uri 'self';font-src 'self' https: data:;\
+    form-action 'self';frame-ancestors 'self';img-src 'self' data:;object-src 'none';script-src 'self';\
+    script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests\r\n\
+    cross-origin-opener-policy: same-origin\r\n\
+    cross-origin-resource-policy: same-origin\r\n\
+    origin-agent-cluster: ?1\r\n\
+    referrer-policy: no-referrer\r\n\
+    strict-transport-security: max-age=15552000; includeSubDomains\r\n\
+    x-content-type-options: nosniff\r\n\
+    x-dns-prefetch-control: off\r\n\
+    x-download-options: noopen\r\n\
+    x-frame-options: SAMEORIGIN\r\n\
+    x-permitted-cross-domain-policies: none\r\n\
+    x-xss-protection: 0\r\n";
+
+fn reason(status: u16) -> &'static str {
+    match status {
+        200 => "OK",
+        201 => "Created",
+        202 => "Accepted",
+        204 => "No Content",
+        304 => "Not Modified",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        408 => "Request Timeout",
+        409 => "Conflict",
+        410 => "Gone",
+        411 => "Length Required",
+        413 => "Payload Too Large",
+        415 => "Unsupported Media Type",
+        417 => "Expectation Failed",
+        422 => "Unprocessable Entity",
+        423 => "Locked",
+        426 => "Upgrade Required",
+        429 => "Too Many Requests",
+        431 => "Request Header Fields Too Large",
+        500 => "Internal Server Error",
+        502 => "Bad Gateway",
+        503 => "Service Unavailable",
+        504 => "Gateway Timeout",
+        505 => "HTTP Version Not Supported",
+        _ => "Unknown",
+    }
+}
+
+fn date(seconds: u64) -> String {
+    let days = seconds / 86400;
+    let day = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"].get((days % 7) as usize).copied().unwrap_or("");
+    let mut left = days;
+    let mut year = 1970u32;
+    loop {
+        let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+        let feb = if leap { 29 } else { 28 };
+        if left < 337 + feb {
+            for (month, length) in [("Jan", 31), ("Feb", feb), ("Mar", 31), ("Apr", 30), ("May", 31), ("Jun", 30),
+                ("Jul", 31), ("Aug", 31), ("Sep", 30), ("Oct", 31), ("Nov", 30), ("Dec", 31)] {
+                if left < length {
+                    return format!("{day}, {:02} {month} {year} {:02}:{:02}:{:02} GMT",
+                        left.saturating_add(1), seconds / 3600 % 24, seconds / 60 % 60, seconds % 60);
+                }
+                left = left.saturating_sub(length);
+            }
+        }
+        if year == 9999 { return String::new(); }
+        left = left.saturating_sub(337 + feb);
+        year = year.saturating_add(1);
+    }
+}
+
+fn digest(bytes: &[u8]) -> String {
+    let mut encoded = Vec::new();
+    base64::push_base64(&mut encoded, &crypto::sha1::sha1(bytes), &BASE64);
+    String::from_utf8(encoded).unwrap_or_default()
+}
+
+pub fn switching(key: &str, origin: &Option<String>) -> Vec<u8> {
+    let accept = digest(format!("{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11").as_bytes());
+    let mut out = format!("HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\n\
+        sec-websocket-accept: {accept}=\r\n");
+    cors(&mut out, origin);
+    out.push_str("vary: Origin\r\n\r\n");
+    out.into_bytes()
+}
+
+fn cors(out: &mut String, origin: &Option<String>) {
+    if let Some(text) = origin { out.push_str(&format!("access-control-allow-origin: {text}\r\n")); }
+    out.push_str("access-control-allow-credentials: true\r\n");
+}
+
+fn cache(path: &str) -> Option<&'static str> {
+    match path {
+        "/api/v1/leaderboard/public-summary" => Some("public, max-age=900"),
+        "/api/v1/leaderboard/categories" | "/api/v1/seasons/archives" => Some("public, max-age=3600"),
+        "/api/v1/bestiary" => Some("private, max-age=300"),
+        "/api/v1/zones" => Some("private, max-age=60"),
+        _ if path.starts_with("/api/v1/leaderboard/") => Some("private, max-age=60"),
+        _ if path.starts_with("/api/v1/seasons/") && path.ends_with("/hall-of-fame") => Some("public, max-age=3600"),
+        _ => None,
+    }
+}
+
+pub struct Headers {
+    method: Method,
+    pub origin: Option<String>,
+    requested: Option<String>,
+    pub denied: bool,
+    pub id: String,
+    pub rate: Option<Rate>,
+    pub ip: u128,
+    pub key: Option<String>,
+    tags: Option<String>,
+    cache: Option<&'static str>,
+    pub polling: bool,
+    export: bool,
+}
+
+impl Headers {
+    pub fn new(head: &mut Head, ip: u128) -> Self {
+        let request = &head.request;
+        Self {
+            method: request.method, origin: head.origin.take(), requested: head.allow_headers.take(),
+            id: String::new(), rate: None, ip, key: head.key.take(), denied: false,
+            tags: if head.no_cache { None } else { head.tags.take() },
+            cache: cache(&request.path), polling: request.path.starts_with("/socket.io/"),
+            export: request.path == "/api/v1/support/tickets/export",
+        }
+    }
+
+    fn fresh(&self, tag: &str) -> bool {
+        matches!(self.method, Method::Get | Method::Head) && self.tags.as_ref().is_some_and(|tags| {
+            tags.split(',').any(|token| {
+                let token = token.trim();
+                token == "*" || token.strip_prefix("W/").unwrap_or(token) == tag
+            })
+        })
+    }
+
+    fn preflight(&self, out: &mut String) {
+        out.push_str("vary: Origin, Access-Control-Request-Headers\r\n\
+            access-control-allow-methods: GET,HEAD,PUT,PATCH,POST,DELETE\r\ncontent-length: 0\r\n");
+        if let Some(names) = &self.requested {
+            if !names.is_empty() { out.push_str(&format!("access-control-allow-headers: {names}\r\n")); }
+        }
+    }
+
+    fn standard(&self, out: &mut String, answer: &Answer, status: u16) {
+        if !self.id.is_empty() { out.push_str(&format!("x-request-id: {}\r\n", self.id)); }
+        if let Some(rate) = self.rate {
+            out.push_str(&format!("ratelimit-policy: {};w={}\r\nratelimit-limit: {}\r\nratelimit-remaining: {}\r\nratelimit-reset: {}\r\n",
+                rate.most, rate.seconds, rate.most, rate.remaining, rate.reset));
+        }
+        if let Some(seconds) = answer.later { out.push_str(&format!("retry-after: {seconds}\r\n")); }
+        if (200..300).contains(&answer.status) {
+            if let Some(value) = self.cache { out.push_str(&format!("cache-control: {value}\r\n")); }
+        }
+        if status == 204 || status == 304 { return; }
+        let kind = if self.polling && status == 200 {
+            if self.method == Method::Post { "text/html" } else { "text/plain; charset=UTF-8" }
+        } else if self.export && status == 200 { "application/x-ndjson; charset=utf-8" }
+        else { "application/json; charset=utf-8" };
+        out.push_str(&format!("content-type: {kind}\r\ncontent-length: {}\r\n", answer.body.len()));
+    }
+
+    pub fn write(&self, answer: &Answer, last: bool, rest: u64) -> Vec<u8> {
+        let mut status = answer.status;
+        let preflight = self.method == Method::Options && !self.denied;
+        let express = !self.polling || self.denied;
+        let mut fields = String::new();
+        if express { fields.push_str(HELMET); }
+        if !self.denied { cors(&mut fields, &self.origin); }
+        if preflight {
+            self.preflight(&mut fields);
+        } else {
+            let ndjson = self.export && status == 200;
+            if express && status != 204 && !ndjson {
+                let tag = format!("\"{:x}-{}\"", answer.body.len(), digest(answer.body.as_bytes()));
+                if (200..300).contains(&status) && self.fresh(&tag) { status = 304; }
+                fields.push_str(&format!("etag: W/{tag}\r\n"));
+            }
+            // The compression filter skips NDJSON and responses without an entity type.
+            if self.denied { fields.push_str("vary: Accept-Encoding\r\n"); }
+            else if !express || ndjson || matches!(status, 204 | 304) { fields.push_str("vary: Origin\r\n"); }
+            else { fields.push_str("vary: Origin, Accept-Encoding\r\n"); }
+            self.standard(&mut fields, answer, status);
+        }
+        let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let mut out = format!("HTTP/1.1 {status} {}\r\n{fields}date: {}\r\n", reason(status), date(now));
+        if last { out.push_str("connection: close\r\n\r\n"); }
+        else { out.push_str(&format!("connection: keep-alive\r\nkeep-alive: timeout={rest}\r\n\r\n")); }
+        if self.method != Method::Head && status != 304 && status != 204 { out.push_str(&answer.body); }
+        out.into_bytes()
+    }
+}
+
+pub fn broken(status: u16) -> Vec<u8> {
+    format!("HTTP/1.1 {status} {}\r\nconnection: close\r\ncontent-length: 0\r\n\r\n", reason(status)).into_bytes()
+}

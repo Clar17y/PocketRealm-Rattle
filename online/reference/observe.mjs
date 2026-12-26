@@ -58,8 +58,7 @@ async function contend(db, { playerId, clients }, send) {
 
 // Make the second read see a real committed change. Wait for a conflict on
 // this transaction's own row lock, never for a particular SQL string.
-async function interleave(db, clients, req) {
-  const change = req.interleave
+async function interleave(db, change, send) {
   let pending, finished = false
   try {
     await db.$transaction(async tx => {
@@ -69,7 +68,7 @@ async function interleave(db, clients, req) {
       }[change.kind]
       if (typeof sql !== 'string' || (await tx.$queryRawUnsafe(sql, change.lock)).length !== 1)
         throw Error('missing concurrency fixture')
-      pending = clients.play(req).finally(() => { finished = true })
+      pending = send().finally(() => { finished = true })
       pending.catch(() => {}) // awaited below, after releasing the lock
       const deadline = performance.now() + 2500
       while (!finished && performance.now() < deadline) {
@@ -112,14 +111,18 @@ export async function observe(clients, store, requests, before) {
   if (requests.length > 1 && requests.some(r => r.bankWriters)) throw Error('invalid bank contention fixture')
   const running = requests.map(async req => {
     if (req.delayMs) await wait(req.delayMs)
-    try {
-      if (req.interleave) return await interleave(store.db, clients, req)
-      if (req.bankWriters) return await contend(store.db, req.bankWriters, () => clients.play(req))
-      return await clients.play(req)
-    } catch (err) {
-      if (!clients.lenient) throw err
-      return { transportError: err.message }
+    // Only a failed client request can stand in for a candidate answer.
+    async function send() {
+      try {
+        return await clients.play(req)
+      } catch (err) {
+        if (!clients.lenient) throw err
+        return { transportError: err.message }
+      }
     }
+    if (req.interleave) return interleave(store.db, req.interleave, send)
+    if (req.bankWriters) return contend(store.db, req.bankWriters, send)
+    return send()
   })
   const settled = await Promise.allSettled(running)
   const failed = settled.find(r => r.status === 'rejected')
