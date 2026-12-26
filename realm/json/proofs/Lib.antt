@@ -11,11 +11,12 @@ use Rattle.core.specs.Numbers.F64 as F64
 use Rattle.core.specs.Numbers.FloatPlaces as Places
 use Rattle.json.crate.needs as needs
 from Rattle.json.crate.proofs.Digits use fits, has_room, narrow_result, other_result
-from Prim.Native.Nat use ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.json.specs.Reading as Reading
+from Prim.Native.Nat use ℕ, suc, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from native.List use length, replicate, take_of_length-le
-from std.List use append-nil, append_assoc, ◌++◌
+from std.List use List, [], ◌∷◌, append-nil, append_assoc, ◌++◌
 from std.Option use some
-from std.Path use ap, ap₂, sym, ◌∙◌, ◌≡◌
+from std.Path use refl, ap, ap₂, sym, ◌∙◌, ◌≡◌
 
 pub ruleset default_tactic = (with_elements, append-nil, append_assoc)
 
@@ -88,3 +89,21 @@ digits_of-returns-clause-exact known =
       (other_result (F64.to_bits known.args.value) known.in_ok-digits.field-0 found
           (λ none large. grind)
         ∙ (λ i. some (sym even i, place)))
+
+-- Passing two adjacent ASCII prefixes passes their concatenation.
+ascii_append : (xs ys : List ℕ) → Reading.AreAscii xs → Reading.AreAscii ys → Reading.AreAscii (xs ++ ys)
+ascii_append [] _ _ right = right
+ascii_append (_ ∷ xs) ys left right = (left.0, ascii_append xs ys left.1 right)
+
+passes_both : (xs ys zs : List ℕ) → Reading.Passes xs ys → Reading.Passes ys zs → Reading.Passes xs zs
+passes_both xs ys zs (a, left, first) (b, right, second) =
+    (a ++ b, ascii_append a b left right, grind only (first, second, append_assoc))
+
+passes_one : (b : ℕ) (xs : List ℕ) → b < 128 → Reading.Passes (b ∷ xs) xs
+passes_one b xs small = ([ b ], (small, grind only), refl)
+
+pub reader-after_digits-loop-text-preserved {𝓁} : needs.reader-after_digits-loop-text-preserved-goal {𝓁}
+reader-after_digits-loop-text-preserved known =
+    let step = passes_one known.element-text.value known.middle-rest.result.now (omega only known.if-text-le57.is) in
+    (grind (with_elements), passes_both known.args.text.now known.loop-text.text.now known.middle-rest.result.now
+      known.loop-text.invariant.1 (grind only (step, known.element-text.starts, known.middle-rest.ensures.rest)))
