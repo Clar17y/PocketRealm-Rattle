@@ -2,8 +2,6 @@
 
 Guild expeditions pay their members in tokens, and a shop offers 15 pieces of equipment for them. None can be bought. A purchase looks for an item template with the name of the piece, and none of the 15 names occurs anywhere else in the pinned source. When every other check has passed, the original answers with a server error: "expedition shop items must be seeded". The private game keeps this rule. Its shop page says so, and a refused purchase costs nothing.
 
-*Draft. It describes a local build that has not been released or measured.*
-
 [Player guide](../README.md) · [Guilds](../../guilds/results/REPORT.md) · [Contract](../CONTRACT.md) · [Decisions](../src/lib.rt) · [One round](../../raidfight/src/lib.rt) · [Shared record](../../app/src/raid_store.rt) · [Coordinator](../../app/src/expeditions.rt)
 
 ## A fight that nobody has to watch
@@ -38,7 +36,7 @@ The comparisons run the pinned TypeScript with its database, clock and random dr
 
 The rounds use all fifty actions, every kind of potion, every enemy pattern, summoned enemies, stacked effects, event rooms and rooms resolved at once, with skills of 1, 30, about 90 and 100 and eight sets of attributes.
 
-We changed 55 single places in the two crates, 27 in `raids` and 28 in `raidfight`. The compiler refused every change at the rule we had named for it.
+We changed 55 single places in the two crates, 27 in `raids` and 28 in `raidfight`. All 55 new deliberate faults were refused, 26 of them with a printed counterexample. For the other 29 the checker names the broken rule.
 
 **The comparison found two faults that every proof had passed.** The game logged a hit score of zero where the original never goes below one. It also kept the taunt of a member who had fallen before the round, which let the enemies attack somebody else. Both rules were missing from our contract. A third gap was in the comparison itself: it did not look at fields that a line of the log leaves empty, so 225 changed words went unnoticed. It now requires them to be zero.
 
@@ -83,8 +81,43 @@ A launch confirmation belongs to the guild on its page. On restart a pending lau
 
 An officer’s order applies only to the status, attempt, room and round shown. A standing participant can still use either target form in a later round of that room and attempt, even after leaving the guild. A room clear forgets the enemy and keeps the chosen ally.
 
+## Measured cost
+
+Guilds and their expeditions were released together. They share one program, one build and one full check.
+
+Building the [game](https://github.com/Clar17y/PocketRealm-Rattle/tree/c65a715b379b655b405d5c5bd4aaae0361b469ed) and its tests took 667.29 seconds with the existing compiler and cache and reached 17,726,736 KiB. Other work shared the machine at that time. The proofs of the rules, and all test programs but the application's, came from the cache. Building the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/da545891615a09c12830d26285053991fa18c864) took 8.79 seconds, almost entirely from the cache, and gave the same binary. Between the two only the number of attempts in one [stress test](../../checks/boss_stress.py) changed. All 1145 tests across 66 targets passed, including 499 application tests. The [build script](../../../scripts/build-realm.sh) confirmed that the 4,362,696-byte binary is the verified one and that the compiler listed no outstanding axioms. The [manifest](build.json) binds 1082 inputs and the four records above.
+
+We split the commands of the [full verification script](../../../scripts/verify-realm.sh) into 58 parts and ran up to 4 at once. They finished in 4,170.45 seconds. Added together, the parts ran for 16,453.71 seconds. The largest process reached 2,538,912 KiB. Together they rejected all 784 deliberate faults across the native game and repeated the checks of all earlier releases with the same executable. The comparison of the binaries, the use of the cache, the other builds, the conditions of the timings, the limit of 4 and the cost of each part come from logs that we do not publish.
+
+These figures leave out the time spent on investigation, test fixtures, review and repairs.
+
+[First run](timing.json) · [Repeat](repeat.json) · [Workload](../../checks/raid_bench.py) · [Recompute the tables](check.py)
+
+| Measurement | n per run | timing median | timing p95 | repeat median | repeat p95 |
+|---|---:|---:|---:|---:|---:|
+| Start of the game, 5 members (ms) | 20 | 7.0837 | 8.2818 | 6.8580 | 7.2319 |
+| Start of the game, 16 members (ms) | 20 | 7.8644 | 9.0916 | 7.8478 | 8.2116 |
+| Start of the game, 64 members (ms) | 20 | 14.5024 | 17.0942 | 14.3725 | 15.3001 |
+| Page of an expedition, 5 members (ms) | 100 | 0.5724 | 0.8192 | 0.5584 | 0.7892 |
+| Page of an expedition, 16 members (ms) | 320 | 0.5300 | 0.6604 | 0.5145 | 0.6259 |
+| Page of an expedition, 64 members (ms) | 1280 | 0.5255 | 0.6595 | 0.5193 | 0.6496 |
+| Paid sign-up, 5 members (ms) | 100 | 18.3048 | 23.3346 | 17.2222 | 20.9866 |
+| Paid sign-up, 16 members (ms) | 320 | 16.4395 | 20.9782 | 15.8482 | 18.8649 |
+| Paid sign-up, 64 members (ms) | 1280 | 18.6231 | 21.7329 | 18.6005 | 21.2301 |
+| Next round, 5 members (ms) | 20 | 8.3951 | 9.4675 | 7.8712 | 8.9769 |
+| Next round, 16 members (ms) | 20 | 7.7823 | 8.2152 | 7.3272 | 7.8250 |
+| Next round, 64 members (ms) | 20 | 10.0480 | 11.2076 | 10.0583 | 10.7252 |
+| Ten rounds of an earlier attempt, 5 members (ms) | 20 | 0.6345 | 0.7675 | 0.6230 | 0.7046 |
+| Ten rounds of an earlier attempt, 16 members (ms) | 20 | 0.6456 | 0.7397 | 0.6267 | 0.7423 |
+| Ten rounds of an earlier attempt, 64 members (ms) | 20 | 0.7018 | 0.8269 | 0.6549 | 0.7510 |
+| Calling everybody back, 5 members (ms) | 20 | 30.0742 | 31.7885 | 27.5461 | 29.2148 |
+| Calling everybody back, 16 members (ms) | 20 | 59.5435 | 62.2430 | 56.1946 | 60.5790 |
+| Calling everybody back, 64 members (ms) | 20 | 192.6183 | 211.7507 | 201.8731 | 217.9002 |
+
+We took these times with the second of the two builds. No other build or test used the machine then, and the game and its driver ran on processors 14 and 15. First everybody in a guild of 5, 16 or 64 members goes on expeditions until the shared record holds as much as it ever keeps. From there each run plays the same session 20 times. The game starts, every member opens the page and signs up, and the leader plays one round, opens ten rounds of an earlier attempt and calls everybody back, which writes the save of each member. These are local requests, one after another. They say nothing about a public server.
+
 ## Limits
 
 The proofs cover the rules named above. They do not cover a whole round, request handling, files or pages. All fights and characters here are made up, and no database of the original ran.
 
-A step that ends an expedition writes one file for each member who signed up, one after the other, and each must reach the disk before the next. Nobody else is served until that is done. The [benchmark](../../checks/raid_bench.py) measures this for 5, 16 and 64 members with a shared record that is as full as it can get. Its timings have not been recorded.
+A step that ends an expedition writes one file for each member who signed up, one after the other, and each must reach the disk before the next. Nobody else is served until that is done. The [benchmark](../../checks/raid_bench.py) measures this for 5, 16 and 64 members with a shared record that is as full as it can get. Its times are [below](#measured-cost).
