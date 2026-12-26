@@ -1,4 +1,4 @@
-from Prim.Native.Nat use ℕ, max, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌
+from Prim.Native.Nat use ℕ, max, min, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌
 from native.Bool use eqb, ltb
 from std.Bool use Bool, cond, true, false
 from std.List use List, [], ◌∷◌
@@ -140,3 +140,39 @@ page place = 1 + place / 8
 
 abbrev pub pages : ℕ → ℕ
 pages count = max 1 ((count + 7) / 8)
+
+-- Whether a value rises with the spare piece, and by how much it changes.
+abbrev pub change : ℕ → ℕ → Bool × ℕ
+change spare worn = cond (ltb spare worn) (false, worn - spare) (true, spare - worn)
+
+-- Price of one unit and number of units of one chosen stack or piece. Goods that stay
+-- have no price. A stack never holds more than a million units.
+abbrev pub Lot : Type 0
+Lot = ℕ × ℕ
+
+abbrev pub worth : Lot → ℕ
+worth lot = min lot.1 1000000 * lot.0
+
+abbrev pub sold : List Lot → ℕ
+sold [] = 0
+sold (lot ∷ rest) = cond (eqb (worth lot) 0) 0 1 + sold rest
+
+abbrev pub proceeds : List Lot → ℕ
+proceeds [] = 0
+proceeds (lot ∷ rest) = worth lot + proceeds rest
+
+-- 7 not between one and fifty numbers, 9 not in a town, 10 more gold than a purse holds.
+abbrev pub sale : ℕ → Bool → ℕ → ℕ
+sale chosen town purse =
+    cond (eqb chosen 0) 7 (cond (ltb 50 chosen) 7
+        (cond town (cond (ltb 2147483647 purse) 10 0) 9))
+
+-- Effect 1 gives health back, 0 is no potion and every other one works only in a fight.
+-- 2 no such item, 3 no potion, 11 only in a fight, 12 knocked out, 13 full health.
+abbrev pub thirst : Bool → ℕ → Bool → Bool → ℕ
+thirst found effect recovering hurt =
+    cond found (cond (eqb effect 0) 3 (cond (eqb effect 1)
+        (cond recovering 12 (cond hurt 0 13)) 11)) 2
+
+abbrev pub dose : ℕ → ℕ → ℕ → ℕ
+dose amount hp maximum = min amount (maximum - hp)

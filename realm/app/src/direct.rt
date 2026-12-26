@@ -199,6 +199,7 @@ pub fn resolve(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::past::tests::older;
     use crate::playbook::Edit;
     use crate::state::Action;
     use rotations::plain;
@@ -239,7 +240,7 @@ mod tests {
         let g = change(&g, Action::Template(Edit::Set(1, vec![plain(34), plain(23), plain(1)])));
         assert!(g.practice.is_none() && g.encode().starts_with(b"PR16 "));
         let game = restart(&change(&g, Action::Fight(0)));
-        assert!(game.encode().starts_with(b"PR17 1 "));
+        assert!(older(&game).starts_with(b"PR17 1 "));
         assert_eq!(game.rack.next, 1);
         let mut stripped = game.clone();
         stripped.direct = History::new();
@@ -395,7 +396,7 @@ mod tests {
         g.shop = Some(workshop::new_shop(NOW));
         g.hero.stamina = 0;
         let mut ready = restart(&change(&g, Action::Fight(0)));
-        let original = ready.encode();
+        let original = older(&ready);
         assert!(original.starts_with(b"PR17 1 "));
         assert!(ready.world.is_none());
         // Synthetic carried and stashed rows. Later acquisition must not
@@ -408,7 +409,7 @@ mod tests {
             *stored = i as u32;
         }
         let mut ready = restart(&ready);
-        assert!(ready.encode().starts_with(b"PR18 "));
+        assert!(older(&ready).starts_with(b"PR18 "));
         assert!(ready.encode().ends_with(&original));
         ready.field.seed = START;
         let mut draw = restart(&change(&ready, Action::Fight(0)));

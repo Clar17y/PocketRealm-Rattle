@@ -1003,7 +1003,7 @@ mod tests {
         let g = change(&g, Action::Template(Edit::Set(1, slots)));
         let fought = change(&g, Action::Fight(11));
         let bytes = fought.encode();
-        assert!(bytes.starts_with(b"PR17 3 "));
+        assert!(crate::past::tests::older(&fought).starts_with(b"PR17 3 "));
         let loaded = Game::decode(&bytes, NOW).unwrap();
         let w = loaded.world.as_ref().unwrap();
         let b = w.hunt.unwrap().input;

@@ -23,3 +23,9 @@ fitting-size _ _ sizes = length sizes.now
 
 abbrev pub ahead-size {𝓁} : given.ahead-size-type {𝓁}
 ahead-size _ rows _ = length rows.now
+
+abbrev pub sold-size {𝓁} : given.sold-size-type {𝓁}
+sold-size lots = length lots.now
+
+abbrev pub proceeds-size {𝓁} : given.proceeds-size-type {𝓁}
+proceeds-size lots = length lots.now

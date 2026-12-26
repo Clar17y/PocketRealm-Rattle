@@ -66,6 +66,8 @@ mod hunt;
 mod gear;
 mod rack;
 mod scrap;
+mod scrap_page;
+mod fight_page;
 mod attire;
 mod journey;
 mod site;
@@ -209,7 +211,7 @@ impl Server {
     }
 
     fn game_path(path: &str) -> bool {
-        badge_page::path(path) || smithy::path(path) || vex_page::path(path) || page::recipe_path(path) || page::template_path(path) || page::talent_tree(path).is_some() || matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/sites" | "/room-log" | "/equipment" | "/storage" | "/map" | "/travel-log" | "/character" | "/catalog" | "/weapons" | "/quests" | "/quest-shop" | "/events" | "/casino" | "/settings" | boss_guide::PATH)
+        badge_page::path(path) || smithy::path(path) || vex_page::path(path) || scrap_page::path(path) || fight_page::path(path) || page::recipe_path(path) || page::template_path(path) || page::talent_tree(path).is_some() || matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/sites" | "/room-log" | "/equipment" | "/storage" | "/map" | "/travel-log" | "/character" | "/catalog" | "/weapons" | "/quests" | "/quest-shop" | "/events" | "/casino" | "/settings" | boss_guide::PATH)
     }
 
     fn play(game: &mut Game, save: &Store, prior: Option<(&str, &[u8])>,

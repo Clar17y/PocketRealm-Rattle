@@ -518,4 +518,56 @@ mod tests {
         assert_eq!(q.edits.len(), 4);
         assert!(validate(&q, &[1; 20], 8, &Trades::new()).is_ok());
     }
+
+    // Supplied pieces that already have some wear. The orders are played.
+    #[test]
+    fn one_order_repairs_like_single_repairs_from_head_to_ring() {
+        use crate::boss_log::tests::act;
+        use crate::state::{Action, Receipt};
+        let (mut g, at) = crate::trades::tests::trader([0, 0]);
+        let mut kept = [0; 2];
+        // Weapon, head, chest, ring and backpack, with their maxima and what is left in hundredths.
+        for (kind, maximum, current) in [(37, 70, 0), (55, 4, 100), (56, 90, 4_500), (121, 2, 0), (139, 0, 0)] {
+            super::rack::crafted(&mut g.rack, smith::Roll { code:0xff00 | kind, rarity:1, maximum, next:0, draws:0 }).unwrap();
+            let item = g.rack.items.last_mut().unwrap();
+            item.current = current;
+            item.worn = true;
+        }
+        let (worn, bill) = super::damaged(&g);
+        assert_eq!(worn.iter().map(|p| p.kind).collect::<Vec<u32>>(), [55, 56, 37, 121]);
+        // Two damaged and two broken pieces of the first tier.
+        assert_eq!(bill, 50 + 50 + 75 + 75);
+        for seed in 0..60u32 {
+            g.field.seed = seed.wrapping_mul(2_654_435_761);
+            let mut one = g.clone();
+            let mut spent = 0;
+            for p in &worn {
+                let (next, receipt) = one.change(one.version, Action::Repair(p.id), at).unwrap();
+                let Receipt::Repaired(_, cost, _) = receipt else { panic!("no repair") };
+                spent += cost;
+                one = next;
+            }
+            let all = act(&g, Action::RepairAll, at);
+            let rows = |g: &crate::state::Game| g.rack.items.iter().map(|p| (p.id, p.current, p.maximum, p.worn)).collect::<Vec<_>>();
+            assert_eq!((rows(&all), all.field.seed, spent), (rows(&one), one.field.seed, bill));
+            assert_eq!((all.hero.turns, all.version), (one.hero.turns, g.version + 1));
+            let Ok((_, Receipt::RepairedAll(done, cost))) = g.change(g.version, Action::RepairAll, at) else { panic!("no repair") };
+            assert_eq!((done.len(), cost), (4, bill));
+            for (piece, maximum) in done {
+                kept[(maximum == 0) as usize] += 1;
+                assert_eq!(all.rack.items.iter().any(|p| p.id == piece.id), maximum != 0);
+            }
+            // Everything is whole now, so another order costs nothing.
+            assert!(matches!(all.change(all.version, Action::RepairAll, at), Ok((_, Receipt::RepairedAll(rest, 0))) if rest.is_empty()));
+        }
+        assert!(kept[0] > 100 && kept[1] > 20, "{kept:?}");
+        // One turn too few repairs nothing. A knockout does not matter.
+        g.hero.turn_at = at;
+        g.hero.turns = bill as u64 - 1;
+        assert_eq!(g.change(g.version, Action::RepairAll, at).err(), Some("INSUFFICIENT_TURNS"));
+        g.hero.turns += 1;
+        g.hero.hp = 0;
+        g.hero.recovery = 100;
+        assert_eq!(act(&g, Action::RepairAll, at).hero.turns, 0);
+    }
 }

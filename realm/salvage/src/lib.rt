@@ -1,6 +1,7 @@
-//! Rules for salvage, for the repair of everything worn and for the list of
-//! earlier fights. The caller supplies items, levels and records, and stores
-//! what these return in one step.
+//! Rules for salvage, for the repair of everything worn, for the list of
+//! earlier fights, for the sale of many things and for potions outside a fight.
+//! The caller supplies items, levels and records, and stores what these return
+//! in one step.
 
 #[cfg(test)]
 mod tests;
@@ -19,6 +20,8 @@ pub type Worn = (u32, u32, u32, u32);
 pub type Facts = (u32, u32, u32, u32);
 /// Age and experience. The newest record has the age zero.
 pub type Row = (u32, u32);
+/// Price of one unit and number of units. Goods that stay have no price.
+pub type Lot = (u32, u32);
 
 #[total]
 fn share(amount: u32) -> u32
@@ -93,6 +96,11 @@ fn refused(code: u32) -> Result<(), &'static str> {
         6 => "NOT_SALVAGEABLE",
         7 => "INVALID_FORM",
         8 => "NO_SALVAGEABLE_ITEMS",
+        9 => "NOT_IN_TOWN",
+        10 => "GOLD_LIMIT",
+        11 => "COMBAT_ONLY",
+        12 => "IS_RECOVERING",
+        13 => "FULL_HP",
         _ => "INVALID_STATE",
     })
 }
@@ -308,4 +316,97 @@ pub fn pages(count: usize) -> usize
     ensures last { 0 < count → result ≡ specs.page (count - 1) }
 {
     if count == 0 { 1 } else { page(count - 1) }
+}
+
+/// Whether a value rises with the spare piece, and by how much it changes.
+#[total]
+pub fn change(spare: u32, worn: u32) -> (bool, u32)
+    ensures exact { result ≡ specs.change spare worn }
+    ensures gain { result.0 ≡ true → spare ≡ worn + result.1 }
+    ensures loss { result.0 ≡ false → worn ≡ spare + result.1 }
+{
+    if spare < worn { (false, worn - spare) } else { (true, spare - worn) }
+}
+
+#[total]
+fn worth(lot: Lot) -> u64
+    ensures exact { result ≡ specs.worth lot }
+    ensures bound { result ≤ 4294967295000000 }
+{
+    let units = lot.1.min(1_000_000) as u64;
+    let price = lot.0 as u64;
+    prove! { units * price ≤ 4294967295000000 };
+    units * price
+}
+
+#[total]
+fn sold(lots: &[Lot]) -> u32
+    requires size { length lots.now ≤ 50 }
+    ensures exact { result ≡ specs.sold lots.now }
+    ensures bound { result ≤ length lots.now }
+{
+    match lots {
+        [] => 0,
+        [lot, rest @ ..] => (if worth(*lot) == 0 { 0 } else { 1 }) + sold(rest),
+    }
+}
+
+#[total]
+fn proceeds(lots: &[Lot]) -> u64
+    requires size { length lots.now ≤ 50 }
+    ensures exact { result ≡ specs.proceeds lots.now }
+    ensures bound { result ≤ 4294967295000000 * length lots.now }
+{
+    match lots {
+        [] => 0,
+        [lot, rest @ ..] => worth(*lot) + proceeds(rest),
+    }
+}
+
+#[total]
+fn barred(chosen: usize, town: bool, purse: u64) -> u32
+    ensures order { result ≡ specs.sale chosen town purse }
+    ensures admitted {
+        result ≡ 0 → (1 ≤ chosen) × (chosen ≤ 50) × (town ≡ true) × (purse ≤ 2147483647)
+    }
+{
+    if chosen == 0 || chosen > BATCH { 7 } else if !town { 9 }
+    else if purse > 2_147_483_647 { 10 } else { 0 }
+}
+
+/// Number of goods that a sale takes and the gold for them. It leaves out the others.
+#[total]
+pub fn sale(town: bool, gold: u32, lots: &[Lot]) -> Result<(u32, u64), &'static str> {
+    if lots.len() > BATCH { return Err("INVALID_FORM"); }
+    let earned = proceeds(lots);
+    refused(barred(lots.len(), town, gold as u64 + earned))?;
+    Ok((sold(lots), earned))
+}
+
+#[total]
+fn thirst(found: bool, effect: u32, recovering: bool, hurt: bool) -> u32
+    ensures order { result ≡ specs.thirst found effect recovering hurt }
+    ensures admitted {
+        result ≡ 0 ↔ ((found ≡ true) × (effect ≡ 1) × (recovering ≡ false) × (hurt ≡ true))
+    }
+{
+    if !found { 2 } else if effect == 0 { 3 } else if effect != 1 { 11 }
+    else if recovering { 12 } else if !hurt { 13 } else { 0 }
+}
+
+#[total]
+fn dose(amount: u32, hp: u32, maximum: u32) -> u32
+    ensures exact { result ≡ specs.dose amount hp maximum }
+    ensures within { hp ≤ maximum → hp + result ≤ maximum }
+    ensures useful { (0 < amount) × (hp < maximum) → 0 < result }
+{
+    amount.min(maximum.saturating_sub(hp))
+}
+
+/// The health that a potion gives back outside a fight. Effect 1 heals, 0 is no potion
+/// and every other one works only in a fight.
+#[total]
+pub fn drink(found: bool, effect: u32, recovering: bool, amount: u32, hp: u32, maximum: u32) -> Result<u32, &'static str> {
+    refused(thirst(found, effect, recovering, hp < maximum))?;
+    Ok(dose(amount, hp, maximum))
 }

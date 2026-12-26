@@ -133,7 +133,7 @@ pub fn page(out: &mut String, g: &Game) {
     choice(out, "batch", "Default to Max Quantity", "Fills in the largest batch when a recipe makes stackable items.", s.get(FULL_BATCH), &switch);
     choice(out, "health", "Low HP Warning", "Asks before a fight or journey below 25% health.", s.get(LOW_HP_WARNING), &switch);
     let rarities: Vec<(u32, &str)> = (0..).zip(RARITIES).collect();
-    choice(out, "confirm", "Confirm Before Discard / Sell", "Asks before you discard or sell gear of this rarity or better.", s.get(CONFIRM_RARITY), &rarities);
+    choice(out, "confirm", "Confirm Before Discard / Salvage / Sell", "Asks before you discard, salvage or sell gear of this rarity or better.", s.get(CONFIRM_RARITY), &rarities);
     choice(out, "forge", "Forge Destruction Confirmation", "Asks before you forge gear of this rarity or better.", s.get(FORGE_RARITY), &rarities);
     out.push_str("<button>Save settings</button></form></section>");
 }

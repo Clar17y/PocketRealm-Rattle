@@ -586,8 +586,12 @@ legend {padding:0; margin-bottom:10px; color:var(--muted)}
 .cargo label {font-size:.82rem; min-width:0; flex:1 1 7.6rem; margin:0 0 5px}
 .cargo input[type=number] {margin:3px 0 0; font-size:1rem; width:8rem; max-width:100%; padding:10px}
 .batch>form {border-top:1px solid var(--edge); padding:10px 0; text-align:right}
-.batch:not(:has(input:checked))>form button {display:none}
+.batch:not(:has(input:checked))>form :is(button,details) {display:none}
 .batch:not(:has(input:checked))>form::before {content:"Select items to move together"; font-size:.86rem; color:var(--muted)}
+.salvage .batch:not(:has(input:checked))>form::before {content:"Select items to salvage together"}
+.salvage .batch>form p {color:var(--muted)}
+.copies {display:flex; flex-wrap:wrap; gap:8px 16px}
+.copies label {display:flex; flex:none; align-items:center; gap:6px}
 .opponents {padding-left:2rem; margin:0 0 18px; font-variant-numeric:tabular-nums}
 .opponents b {color:var(--ink)}
 .discoveries {list-style:none; padding:0; margin-bottom:0}
@@ -840,6 +844,15 @@ footer span {color:var(--accent); margin:0 7px}
 .rank-page .rank-place span {display:block; font-size:1.25rem}
 .rank-page .rank-me {background:#413421; box-shadow:inset 3px 0 var(--accent)}
 .rank-page h3 {line-height:1.35; margin-bottom:2px}
+.fight {border-top:1px solid var(--edge)}
+.fight:first-child {border-top:0}
+.rank-page .fight summary {display:flex; align-items:center; gap:12px; padding:12px 4px; color:var(--ink)}
+.fight summary::after {content:"▾"; margin-left:auto; color:var(--accent)}
+.fight[open] summary::after {content:"▴"}
+.fight summary img {width:44px; height:44px; flex:none; image-rendering:pixelated}
+.fight small {display:block; color:var(--muted)}
+.fight summary b {color:#ffe3a1}
+.fight>:not(summary) {margin-left:60px}
 .rank-page .rank-score {text-align:right}
 .rank-page .rank-score strong {display:block; font-size:1rem; color:#ffe3a1}
 @media(max-width:560px) {

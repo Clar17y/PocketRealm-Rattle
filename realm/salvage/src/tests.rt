@@ -165,3 +165,55 @@ fn eight_fights_fill_a_page() {
     assert_eq!([0, 7, 8, 15, 16, 99].map(page), [1, 1, 2, 2, 3, 13]);
     assert_eq!([0, 1, 8, 9, 16, 17, 100].map(pages), [1, 1, 1, 2, 2, 3, 13]);
 }
+
+#[test]
+fn a_spare_piece_gains_or_loses() {
+    assert_eq!(change(7, 4), (true, 3));
+    assert_eq!(change(4, 7), (false, 3));
+    assert_eq!(change(5, 5), (true, 0));
+    assert_eq!(change(LAST, 0), (true, LAST));
+    assert_eq!(change(0, LAST), (false, LAST));
+}
+
+#[test]
+fn a_sale_leaves_out_what_has_no_price() {
+    let lots = [(2, 30), (0, 500), (120, 1), (7, 0), (1, 1_000_000)];
+    assert_eq!(sale(true, 5, &lots), Ok((3, 1_000_180)));
+    assert_eq!(sale(true, 5, &[(0, 9), (3, 0)]), Ok((0, 0)));
+    assert_eq!(sale(false, 5, &lots), Err("NOT_IN_TOWN"));
+}
+
+#[test]
+fn a_sale_holds_one_to_fifty_goods() {
+    let many = [(3, 2); 51];
+    assert_eq!(sale(false, 0, &[]), Err("INVALID_FORM"));
+    assert_eq!(sale(false, 0, &many), Err("INVALID_FORM"));
+    assert_eq!(sale(true, 0, &many[1..]), Ok((50, 300)));
+}
+
+#[test]
+fn a_purse_has_a_limit() {
+    let full = 2_147_483_647;
+    assert_eq!(sale(true, full - 6, &[(3, 2)]), Ok((1, 6)));
+    assert_eq!(sale(true, full - 5, &[(3, 2)]), Err("GOLD_LIMIT"));
+    assert_eq!(sale(true, full, &[(0, 2)]), Ok((0, 0)));
+    assert_eq!(sale(true, LAST, &[(LAST, LAST); 50]), Err("GOLD_LIMIT"));
+}
+
+#[test]
+fn a_potion_names_its_first_obstacle() {
+    assert_eq!(drink(false, 0, true, 50, 9, 9), Err("NOT_FOUND"));
+    assert_eq!(drink(true, 0, true, 50, 9, 9), Err("INVALID_ITEM_TYPE"));
+    assert_eq!(drink(true, 2, true, 50, 9, 9), Err("COMBAT_ONLY"));
+    assert_eq!(drink(true, 1, true, 50, 9, 9), Err("IS_RECOVERING"));
+    assert_eq!(drink(true, 1, false, 50, 9, 9), Err("FULL_HP"));
+    assert_eq!(drink(true, 1, false, 50, 10, 9), Err("FULL_HP"));
+}
+
+#[test]
+fn a_potion_never_heals_above_the_maximum() {
+    assert_eq!(drink(true, 1, false, 150, 1, 200), Ok(150));
+    assert_eq!(drink(true, 1, false, 150, 50, 200), Ok(150));
+    assert_eq!(drink(true, 1, false, 150, 51, 200), Ok(149));
+    assert_eq!(drink(true, 1, false, 400, 199, 200), Ok(1));
+}
