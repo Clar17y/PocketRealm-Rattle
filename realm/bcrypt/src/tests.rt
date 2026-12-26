@@ -14,12 +14,37 @@ const PUBLISHED: [(&str, &str); 8] = [
     ("U*U", "$2a$05$CCCCCCCCCCCCCCCCCCCCC.E5YPO9kmyuRGyh0XouQYb4YMJKvyOeW"),
 ];
 
+// The server's own bound for a password. It has to be enough for both functions, also one after the other.
+const LONGEST: usize = 1_048_576;
+
+fn signs_in(password: &str, stored: &[u8]) -> bool {
+    let password = password.as_bytes();
+    password.len() < LONGEST && matches(password, stored)
+}
+
+fn changed(old: &str, new: &str, stored: &[u8]) -> Option<Vec<u8>> {
+    let old = old.as_bytes();
+    if old.len() >= LONGEST || !matches(old, stored) { return None; }
+    let new = new.as_bytes();
+    if new.len() >= LONGEST { return None; }
+    Some(hash(new, &[7; 16], 4))
+}
+
 #[test]
 fn published_hashes_match() {
     for (password, stored) in PUBLISHED {
-        assert!(matches(password.as_bytes(), stored.as_bytes()), "{stored}");
-        assert!(!matches(format!("{password}x").as_bytes(), stored.as_bytes()));
+        assert!(signs_in(password, stored.as_bytes()));
+        assert!(!signs_in(&format!("{password}x"), stored.as_bytes()));
     }
+}
+
+#[test]
+fn a_new_password_replaces_the_old_one() {
+    let (old, stored) = PUBLISHED[7];
+    assert!(changed("U*V", "new", stored.as_bytes()).is_none());
+    let new = changed(old, "new", stored.as_bytes()).unwrap();
+    assert!(signs_in("new", &new));
+    assert!(!signs_in(old, &new));
 }
 
 #[test]
@@ -33,10 +58,17 @@ fn a_new_hash_matches_its_password_only() {
 
 #[test]
 fn only_72_bytes_count() {
-    let long = [b'x'; 100];
-    let stored = hash(&long[..72], &[1; 16], 4);
-    assert!(matches(&long, &stored));
-    assert!(!matches(&long[..71], &stored));
+    let stored = hash(&[b'x'; 72], &[1; 16], 4);
+    assert!(matches(&[b'x'; 100], &stored));
+    assert!(!matches(&[b'x'; 71], &stored));
+}
+
+#[test]
+fn a_zero_byte_does_not_end_the_password() {
+    let stored = hash(b"a\0b", &[7; 16], 4);
+    assert!(matches(b"a\0b", &stored));
+    assert!(!matches(b"a", &stored));
+    assert!(!matches(b"a\0c", &stored));
 }
 
 #[test]
@@ -50,9 +82,12 @@ fn what_is_no_hash_matches_nothing() {
         text.replace("$2b$04$", "$2b$03$"),
         text.replace("$2b$04$", "$2b$32$"),
         text.replace("$2b$04$", "$2x$04$"),
+        text.replace("$2b$04$", "$2y$04$"),
         text.replace("$2b$04$", "$2b$+4$"),
         format!("{}!{}", &text[..10], &text[11..]),
+        format!("{}B{}", &text[..28], &text[29..]),
+        format!("{}B", &text[..59]),
     ] {
-        assert!(!matches(b"a", other.as_bytes()), "{other}");
+        assert!(!matches(b"a", other.as_bytes()));
     }
 }

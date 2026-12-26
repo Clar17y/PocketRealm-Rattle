@@ -1,9 +1,9 @@
 #![dialect(Rust)]
 
-//! Real-database trial for onlineprogress (track, check, emit, log, admin_audit).
+//! Real-database trial for onlineprogress (track, count, check, achieve, emit, log, admin_audit).
 use json::{Json, object};
 use onlinebase::{Limits, Source};
-use onlineprogress::{Metadata, admin_audit, check, emit, log, track};
+use onlineprogress::{Metadata, achieve, admin_audit, check, count, emit, log, track};
 use onlineworks::{Act, Clock, Done, Fault, Mode, Settings, Tx, Work, start};
 use std::env;
 use std::process::ExitCode;
@@ -27,7 +27,7 @@ impl Act for Case {
         let mut live = Vec::new();
         match self.step {
             1 => {
-                // Step 1: track partial progress + prefix mismatch + prefix match + contract completion
+                // Step 1: track partial progress + prefix mismatch + prefix match
                 let none = track(tx, &self.player, "kill_count", 0, &Metadata::default())?;
                 assert!(none.is_empty());
 
@@ -45,7 +45,7 @@ impl Act for Case {
                 assert!(done[0].get("current") == Some(&Json::from(2.0)));
                 assert!(done[0].get("completed") == Some(&Json::from(true)));
 
-                // Complete guild contract + daily kill quest
+                // The daily quest completes. The guild's contract waits for the settlement
                 let kills = track(tx, &self.player, "kill_count", 5, &Metadata::default())?;
                 assert_eq!(kills.len(), 1);
                 assert!(kills[0].get("completed") == Some(&Json::from(true)));
@@ -57,7 +57,7 @@ impl Act for Case {
                 admin_audit(tx, &self.player, "grant_tokens", &object! { "amount": 50.0 })?;
             }
             2 => {
-                // Step 2: check + emit multiple achievements, verify 60s chat_activities cooldown
+                // Step 2: check + emit multiple achievements, only the first one speaks in the zone
                 let unlocked = check(tx, &self.player, &["totalCrafts", "totalRaresCrafted"], Some(&self.family_id))?;
                 assert_eq!(unlocked.len(), 3, "expected craft_total_1, craft_rare_1, family_vermin_500, got {:?}", unlocked);
                 assert_eq!(unlocked[0].id, "craft_total_1");
@@ -76,14 +76,20 @@ impl Act for Case {
                 assert!(repeat.is_empty());
             }
             3 => {
-                // Step 3: after 61 seconds, another achievement broadcasts chat_activity again
-                let unlocked = check(tx, &self.player, &["totalEpicsCrafted"], None)?;
-                assert_eq!(unlocked.len(), 1);
-                assert_eq!(unlocked[0].id, "craft_epic_1");
-                emit(tx, &self.player, &unlocked, &mut live)?;
+                // Step 3: exactly 60 seconds later the zone is still silent. The counters choose the achievements
+                achieve(tx, &self.player, &[("totalForgeUpgrades", 25), ("totalTurnsSpent", 7)], None, &[], &mut live)?;
+                assert_eq!(live.len(), 1);
+                assert!(live[0].event == "achievement_unlocked" && live[0].json.contains("craft_forge_25"));
+            }
+            4 => {
+                // Step 4: one millisecond later it speaks. Only the given keys and families are checked
+                let families = [self.family_id.clone()];
+                achieve(tx, &self.player, &[("totalDeaths", 1)], Some(&["totalEpicsCrafted"]), &families, &mut live)?;
                 assert_eq!(live.len(), 2);
-                assert_eq!(live[0].event, "achievement_unlocked");
+                assert!(live[0].event == "achievement_unlocked" && live[0].json.contains("craft_epic_1"));
                 assert_eq!(live[1].event, "chat:message");
+                count(tx, &self.player, &[("totalDeaths", 2), ("totalSalvages", 0)])?;
+                assert!(matches!(count(tx, &self.player, &[("peakGoldHeld", 1)]), Err(Fault::BadRow)));
             }
             _ => return Err(Fault::BadRow),
         }
@@ -99,7 +105,7 @@ fn run(address: &Address, player: String, family_id: String) -> Result<(), Strin
     let clock: Arc<Clock> = Arc::new(move || reader.load(Ordering::SeqCst));
     let (board, workers) = start(&source, Settings { workers: 1, ..Settings::default() }, clock);
 
-    for (step, now) in [(1, base_time), (2, base_time + 61_000), (3, base_time + 122_000)] {
+    for (step, now) in [(1, base_time), (2, base_time + 61_000), (3, base_time + 121_000), (4, base_time + 121_001)] {
         clock_ms.store(now, Ordering::SeqCst);
         let (tx, rx) = mpsc::channel();
         let act = Case { player: player.clone(), family_id: family_id.clone(), step };

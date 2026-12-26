@@ -2,8 +2,13 @@
 
 All operations use the caller's transaction. A write requires the player lock. Missing skills default
 to level one for a level lookup. A grant needs an existing skill. The first skill-point lookup can
-create the allocation. Buff lists use creation order. A charge decrements once and disappears at zero.
+create the allocation. It looks before it writes, so a `View` can call it. The points carry the levels
+they were counted from, and `points` counts again after a purchase without another read.
+Buff lists use creation order. A charge decrements once and disappears at zero.
 Premium requires both the account flag and an expiry strictly later than the transaction clock.
+Build combat badges from the pre-consumption snapshot, including the last charge. The mutable
+snapshot after consumption belongs to the next fight. Pass the loaded guild XP bonus to each
+grant in a sequence so the guild is read just once.
 
 Pass stored skill and character levels along with their actual XP to progression. Reject levels outside
 1 through 100 and XP, points, window or raw gains outside zero through one billion at the rule boundary.

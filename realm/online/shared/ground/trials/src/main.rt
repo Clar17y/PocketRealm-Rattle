@@ -39,6 +39,16 @@ impl Act for Visit {
                 }
             }
         }
+        if matches!(self.1, 1 | 2) {
+            let reward = chest(tx, &self.0, &Chest { family_id: "wolves".into(), total_rooms: 1,
+                auto_resolved_bonus_rooms: 0, zone_id: Some("glade".into()), available_slots: Some(u32::from(self.1 == 1)),
+                elites: 0, mini_bosses: 0 })?;
+            assert_eq!(reward.slots_consumed, u32::from(self.1 == 1));
+            assert_eq!(reward.granted.new_item_ids.len(), usize::from(self.1 == 1));
+            assert_eq!(reward.granted.updated_item_ids.len(), usize::from(self.1 == 2));
+            assert!(reward.overflow.is_empty());
+            return Ok(Done { status: 200, ..Default::default() });
+        }
         let closed = self.1 == 0;
         let result = chest(tx, &self.0, &Chest { family_id: if closed { "wolves" } else { "bears" }.into(),
             total_rooms: 1, auto_resolved_bonus_rooms: 0, zone_id: Some("glade".into()),
@@ -61,7 +71,7 @@ fn main() {
     let source = Source::new(&address, Limits::default()).unwrap();
     let clock = Arc::new(|| 1_781_697_600_000u64);
     let (board, workers) = onlineworks::start(&source, Settings { workers: 1, ..Settings::default() }, clock);
-    for seed in [0, 9, 205] {
+    for seed in [0, 9, 205, 1, 2] {
         let (send, receive) = mpsc::channel();
         let visit = Visit("49b2bb4e-beef-4000-8000-000000000001".into(), seed);
         board.put(Box::new(visit), move |result| { let _ = send.send(result); }).unwrap();

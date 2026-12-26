@@ -1,8 +1,164 @@
 """Disposable database exercises for the battle service and routes."""
+from concurrent.futures import ThreadPoolExecutor
+import json
 import subprocess
 import sys
+import time
 
-from check import player, sql
+from check import Proxy, Session, player, put, receipts, server, sql, turns, waits
+
+NOW = "TIMESTAMP '2026-06-17 12:00:00'"
+MOUSE = "49b2bb4e-feef-4000-8000-000000000100"
+ZONE = "49b2bb4e-feef-4000-8000-000000000101"
+
+
+def prepare():
+    # Exercise the server's first-write installation on a fresh database.
+    sql(f"""
+        INSERT INTO zones(id,name,travel_cost,zone_type) VALUES ('{ZONE}','Forest Edge',1,'wilderness'),('town','Millbrook',1,'town');
+        INSERT INTO mob_families(id,name,site_noun_small,site_noun_medium,site_noun_large)
+            VALUES ('rodents','Rodents','Nest','Nest','Nest');
+        INSERT INTO mob_templates(id,name,zone_id,hp,accuracy,defence,evasion,damage_min,damage_max,xp_reward)
+            VALUES ('{MOUSE}','Field Mouse','{ZONE}',8,8,1,2,1,3,4);
+    """)
+
+
+def site(i, size=1, power=40, rooms=1):
+    who, key = player(i), f"49b2bb4e-face-4000-8000-{i:012}"
+    put(who, 1000, 0, NOW)
+    mobs = [{"slot": j, "room": j // size + 1, "mobTemplateId": MOUSE, "role": "trash", "status": "alive", "prefix": None}
+            for j in range(size * rooms)]
+    sql(f"""
+        INSERT INTO player_skills(id,player_id,skill_type,last_xp_reset_at)
+            VALUES ('skill-{i}','{who}','melee',{NOW});
+        UPDATE players SET current_zone_id='{ZONE}',current_hp=100,current_stamina=100,current_mana=50,
+            attributes='{{"strength":{power}}}',last_hp_regen_at={NOW},last_stamina_regen_at={NOW},last_mana_regen_at={NOW}
+            WHERE id='{who}';
+        INSERT INTO encounter_sites(id,player_id,zone_id,mob_family_id,name,size,mobs,discovered_at,total_rooms)
+            VALUES ('{key}','{who}','{ZONE}','rodents','Nest','small','{json.dumps({"mobs": mobs})}',{NOW},{rooms});
+    """)
+    return who, "/api/v1/combat/sites/" + key + "/"
+
+
+def settled(who, n, logs=1):
+    assert turns(who) == 1000 - n * 50, turns(who)
+    assert sql(f"SELECT count(*),sum(turns_spent) FROM activity_logs WHERE player_id='{who}'") == [[str(logs), str(n * 50)]]
+    assert sql(f"SELECT count(*) FROM encounter_sites WHERE player_id='{who}'") == [["0"]]
+    assert sql(f"SELECT count(*) FROM rattle.room_fights WHERE player_id='{who}'") == [["0"]]
+    assert sql(f"SELECT active_encounter_site_id IS NULL FROM players WHERE id='{who}'") == [["t"]]
+    assert sql(f"SELECT sum(xp) FROM player_skills WHERE player_id='{who}'") == [[str(n * 4)]]
+
+
+def contest(s):
+    a, b = site(521), site(522)
+    with ThreadPoolExecutor(4) as pool:
+        futures = [pool.submit(s.ask, "POST", path + "auto-resolve", who, {}) for who, path in (a, b, a, b)]
+        answers = [r.result()[:2] for r in futures]
+    for i, (who, _) in enumerate((a, b)):
+        success, failure = sorted(answers[i::2], key=lambda result: result[0])
+        assert success[0] == 200 and success[1]["outcome"] == "site_cleared", success
+        assert failure[0] == 404 and failure[1]["error"]["code"] == "NOT_FOUND", failure
+        settled(who, 1)
+    print("two competing orders on each of two sites, two payments, two grants")
+
+
+def adjacent(s):
+    who, path = site(527, rooms=2)
+    holder = Session()
+    with ThreadPoolExecutor(2) as pool:
+        try:
+            holder.ask(f"BEGIN; SELECT id FROM encounter_sites WHERE player_id='{who}' FOR UPDATE;")
+            orders = [pool.submit(s.ask, "POST", path + "auto-resolve", who, {}) for _ in range(2)]
+            waits()
+            time.sleep(0.2)
+            assert not any(order.done() for order in orders)
+        finally:
+            holder.close()
+        success, refusal = sorted((order.result() for order in orders), key=lambda answer: answer[0])
+    assert success[0] == 200 and success[1]["outcome"] == "cleared", success
+    assert refusal[0] == 409 and refusal[1]["error"]["code"] == "ENCOUNTER_SITE_UNAVAILABLE", refusal
+    assert turns(who) == 950
+    assert sql(f"SELECT current_room FROM encounter_sites WHERE player_id='{who}'") == [["2"]]
+    assert sql(f"SELECT sum(xp) FROM player_skills WHERE player_id='{who}'") == [["4"]]
+    assert s.ask("POST", path + "auto-resolve", who, {})[1]["outcome"] == "site_cleared"
+    settled(who, 2, logs=2)
+    print("simultaneous orders settled only room one, a later order settled room two")
+
+
+def manual(s):
+    who, path = site(523, 2)
+    def post(action):
+        status, body, _ = s.ask("POST", path + action, who, {})
+        assert status == 200, (action, status, body)
+        return body
+    assert post("start-room")["roundNumber"] == 0
+    first = post("round")
+    assert first["outcome"] == "ongoing"
+    resumed = post("start-room")
+    assert resumed["roundLogs"] == [first["roundLog"]] and resumed["playerState"] == first["playerState"]
+    assert turns(who) == 1000
+    for _ in range(99):
+        result = post("round")
+        if result["outcome"] != "ongoing":
+            break
+    assert result["siteCleared"], result
+    status, body, _ = s.ask("POST", path + "round", who, {})
+    assert status == 400 and body["error"]["code"] == "NO_COMBAT_SESSION"
+    settled(who, 2)
+    print("manual resume, one terminal payment, retry refused")
+
+
+def lost(s, proxy):
+    for i, cut in enumerate(("before", "after", "late"), 524):
+        who, path = site(i, 5)
+        # The first authenticated request also schedules a last-active write.
+        # Let it commit before arming the proxy for the settlement.
+        assert s.ask("GET", "/api/v1/templates/active", who)[0] == 200
+        assert sql(f"SELECT last_active_at={NOW} FROM players WHERE id='{who}'") == [["t"]]
+        before = receipts()
+        proxy.plan = cut
+        status, body, _ = s.ask("POST", path + "auto-resolve", who, {})
+        assert proxy.plan is None and status == 200 and body["outcome"] == "site_cleared", (cut, status, body)
+        assert receipts() == before + 1
+        settled(who, 5)
+        print(cut, "COMMIT, one receipt, 250 turns spent, 20 XP granted")
+
+
+def plans(s):
+    who = player(528)
+    def ask(method, path, data=None, expected=200):
+        status, body, _ = s.ask(method, "/api/v1/" + path, who, data)
+        assert status == expected, (path, status, body)
+        return body
+    assert ask("GET", "templates/active")["slots"][0]["actionId"] == "light_attack"
+    slots = [{"actionId": "light_attack", "sortOrder": 0}]
+    first, second = [ask("POST", "templates", {"name": name, "slots": slots}, 201) for name in ("one", "two")]
+    assert first["isActive"] and not second["isActive"]
+    key = "templates/" + second["id"]
+    ask("DELETE", "templates/" + first["id"], expected=400)
+    ask("POST", key + "/activate", {})
+    ask("DELETE", "templates/" + first["id"])
+    assert ask("PATCH", key, {"slots": slots, "name": "new"})["name"] == "new"
+    assert len(ask("GET", "templates")["templates"]) == 1
+    sql(f"""UPDATE players SET current_zone_id='town',current_hp=100 WHERE id='{who}';
+        INSERT INTO player_bestiary(player_id,mob_template_id,kills,first_encountered_at) VALUES ('{who}','{MOUSE}',1,{NOW});""")
+    before = turns(who)
+    assert ask("GET", "training/cooldown")["cooldownSeconds"] == 0
+    assert ask("POST", "training/fight", {"mobTemplateId": MOUSE})["cooldownSeconds"] == 60
+    assert ask("GET", "training/cooldown")["cooldownSeconds"] == 60
+    assert ask("POST", "training/fight", {"mobTemplateId": MOUSE}, 429)["error"]["code"] == "TRAINING_COOLDOWN"
+    assert turns(who) == before
+    assert sql(f"SELECT current_hp FROM players WHERE id='{who}'") == [["100"]]
+    print("templates and practice including cooldown, no payment or persistent damage")
+
+
+def routes(names):
+    prepare()
+    proxy = Proxy()
+    with server("./standstill", proxy.url, WORKERS=4) as s:
+        for test in (contest, adjacent, manual, lost, plans):
+            if not names or test.__name__ in names:
+                test(s, proxy) if test is lost else test(s)
 
 
 def fighters(settle):
@@ -38,4 +194,7 @@ def fighters(settle):
 
 if __name__ == "__main__":
     assert sql("SELECT current_database()") == [["pocketrealm_parity"]]
-    fighters("settle" in sys.argv)
+    if "routes" in sys.argv:
+        routes(sys.argv[2:])
+    else:
+        fighters("settle" in sys.argv)

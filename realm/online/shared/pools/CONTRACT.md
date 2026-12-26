@@ -9,10 +9,13 @@ Use the evasion skill, defaulting to one. The independent resource rules support
 unrelated point totals, overfull pools and premium entitlement. Estimates use the projected rates.
 
 Setting all three values floors each at zero or above and stamps all three clocks together.
+Setting HP alone touches only that value and its clock, preserving even a pending recovery.
 Knockout sets health to zero and saves the cost from the maximum at that instant. Health stays down
 until recovery spends the stored cost without tax and restores a quarter of the current maximum.
 
 Resting all pools rejects recovery and charges for the longest heal. It reports the health gain.
 Single-pool rest updates just the selected pool and clock. A read of a full pool cannot by itself
-spend turns. Domain refusals precede writes. A positive guild rate needs the tax service for the
-late treasury credit. Propagate all worker faults so the bank and player changes roll back together.
+spend turns. Domain refusals precede writes. The returned bank and pool snapshots use the same
+rows as the debit. The guild's rate is read once. The result carries the assessed tax, and the caller
+settles it last, after logging the gross spend.
+Propagate all worker faults so the bank and player changes roll back together.

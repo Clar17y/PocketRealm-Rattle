@@ -7,12 +7,6 @@ use rows::{encounter_sites::EncounterSite, items::Item, player_resource_nodes::P
 
 const SHIELD: &str = "starter_wayfinder_buckler";
 
-pub(super) fn slots(tx: &mut Tx<'_>, player: &str) -> Work<()> {
-    tx.ask("INSERT INTO player_equipment(player_id, slot) SELECT $1, unnest(ARRAY['head','neck','chest','gloves',\
-        'belt','legs','boots','main_hand','off_hand','ring','charm','backpack']) ON CONFLICT DO NOTHING", &[&player])?;
-    Ok(())
-}
-
 fn equip(tx: &mut Tx<'_>, player: &str, durability: Option<i32>) -> Work<()> {
     TurnBank { player_id: player.to_string(), ..Default::default() }.create(tx, &[])?;
     let now = tx.now;
@@ -20,7 +14,7 @@ fn equip(tx: &mut Tx<'_>, player: &str, durability: Option<i32>) -> Work<()> {
         $1, skill, TIMESTAMP 'epoch' + $2::bigint * INTERVAL '1 ms' FROM unnest(ARRAY['melee','ranged','magic','mining',\
         'foraging','woodcutting','refining','tanning','weaving','weaponsmithing','armorsmithing','leatherworking',\
         'tailoring','alchemy','jewelcrafting']) AS skill", &[&player, &now])?;
-    slots(tx, player)?;
+    onlinegear::ensure_slots(tx, player)?;
     let item = Item { template_id: SHIELD.to_string(), owner_id: player.to_string(), max_durability: durability,
         current_durability: durability.map(f64::from), ..Default::default() }.create(tx, &[])?;
     tx.ask("UPDATE player_equipment SET item_id = $2 WHERE player_id = $1 AND slot = 'off_hand'", &[&player, &item.id])?;

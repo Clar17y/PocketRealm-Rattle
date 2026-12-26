@@ -1,7 +1,6 @@
 #![dialect(Rust)]
 
 use super::*;
-use onlineworks::{Live, Target};
 
 // Keep each checked field, SQL column and wire name together. Home town is nullable in storage.
 macro_rules! settings {
@@ -88,15 +87,8 @@ fn title(id: Option<&str>) -> (Option<&'static str>, Option<&'static str>) {
 impl Hero {
     pub(super) fn profile(&self, tx: &mut Tx<'_>) -> Work<Done> {
         match &self.action {
-            Action::Skills => Ok(json(200, &object! { "skills": skill::skills(tx, &self.player, true)? })),
-            Action::Buffs => {
-                let mut values = Vec::new();
-                for b in growth::buffs(tx, &self.player)? {
-                    values.push(object! { "id": b.id, "buffType": b.kind, "remainingUses": b.remaining_uses as f64,
-                        "bonusValue": b.bonus_value, "shopItemName": b.shop_item_name, "createdAt": date(b.created_at)? });
-                }
-                Ok(json(200, &object! { "buffs": values }))
-            }
+            Action::Skills => Ok(json(200, &object! { "skills": skill::skills(tx, &self.player)? })),
+            Action::Buffs => Ok(json(200, &updates(tx, &self.player, &[Field::Buffs])?)),
             Action::Attributes => {
                 let Some(p) = growth::progression(tx, &self.player)? else { return Ok(self.missing()) };
                 Ok(json(200, &progression(&p, true)))
@@ -119,13 +111,8 @@ impl Hero {
             "email": rowbase::text(a, 0)?, "role": rowbase::text(a, 1)?, "emailVerified": rowbase::flag(a, 2)?,
             "isPremium": rowbase::flag(a, 3)?, "premiumExpiresAt": rowbase::ms(a, 4)?.map(date).transpose()?
         };
-        if let Some(site) = &p.active_encounter_site_id {
-            let found = tx.ask("SELECT zone_id FROM encounter_sites WHERE id=$1::text AND player_id=$2::text", &[site, &p.id])?;
-            let valid = match found.get(0) { Some(row) => rowbase::text(row, 0)? == p.current_zone_id, None => false };
-            if !valid {
-                tx.ask("UPDATE players SET active_encounter_site_id=NULL WHERE id=$1::text", &[&p.id])?;
-                p.active_encounter_site_id = None;
-            }
+        if p.active_encounter_site_id.is_some() && onlineevents::clear_stale_site(tx, &p.id)? {
+            p.active_encounter_site_id = None;
         }
         let preferences = settings(&p);
         let (honor, style) = title(p.active_title.as_deref());
@@ -213,44 +200,7 @@ impl Hero {
         }
         tx.ask("UPDATE players SET tutorial_step=$2::integer WHERE id=$1::text", &[&p.id, &step])?;
         let mut done = json(200, &object! { "tutorialStep": step as f64 });
-        if step == 13 { graduate(tx, &p, &mut done.live)?; }
+        if step == 13 { onlineprogress::achieve(tx, &p.id, &[("tutorialCompleted", 1)], None, &[], &mut done.live)?; }
         Ok(done)
     }
-}
-
-// routes/player.ts and utils/routeHelpers.ts:119. The final step awards just this one achievement.
-fn graduate(tx: &mut Tx<'_>, p: &Player, live: &mut Vec<Live>) -> Work<()> {
-    let now = tx.now;
-    tx.ask("INSERT INTO player_stats(player_id,tutorial_completed,updated_at)
-        VALUES($1::text,1,TIMESTAMP 'epoch'+$2::bigint*INTERVAL '1 ms')
-        ON CONFLICT (player_id) DO UPDATE SET tutorial_completed=player_stats.tutorial_completed+1,updated_at=excluded.updated_at",
-        &[&p.id, &now])?;
-    let def = badges::definition(50).filter(|d| d.id == "tutorial_complete").ok_or(Fault::BadRow)?;
-    let inserted = tx.ask("INSERT INTO player_achievements(player_id,achievement_id,unlocked_at)
-        VALUES($1::text,$2::text,TIMESTAMP 'epoch'+$3::bigint*INTERVAL '1 ms') ON CONFLICT DO NOTHING RETURNING player_id",
-        &[&p.id, &def.id, &now])?;
-    if inserted.get(0).is_none() { return Ok(()); }
-    log(tx, &p.id, "achievement", 0, &object! { "achievementId": def.id, "title": def.title })?;
-    live.push(Live { to: Target::Room(p.id.clone()), event: "achievement_unlocked".to_string(),
-        json: encode(&object! { "id": def.id, "title": def.title, "category": def.category }) });
-    let Some(zone) = &p.current_zone_id else { return Ok(()) };
-    let system = "00000000-0000-0000-0000-000000000000";
-    let channel = format!("zone:{zone}");
-    let message = format!("{} earned the achievement {}.", p.username, def.title);
-    let chat = rows::chat_messages::ChatMessage {
-        channel_type: "zone".to_string(), channel_id: channel.clone(), player_id: system.to_string(), username: "System".to_string(),
-        message: message.clone(), message_type: "activity".to_string(), ..Default::default()
-    }.create(tx, &[rows::chat_messages::MESSAGE_TYPE])?;
-    rows::chat_activities::ChatActivity {
-        chat_message_id: Some(chat.id.clone()), event_type: "achievement".to_string(), scope: "zone".to_string(),
-        zone_id: Some(zone.clone()), actor_player_id: Some(p.id.clone()), actor_username: Some(p.username.clone()),
-        subject_name: Some(def.title.to_string()), message: message.clone(),
-        expires_at: Some(chat.created_at.checked_add(172_800_000).ok_or(Fault::BadRow)?), ..Default::default()
-    }.create(tx, &[])?;
-    live.push(Live { to: Target::Room(format!("chat:{channel}")), event: "chat:message".to_string(),
-        json: encode(&object! {
-            "id": chat.id, "channelType": "zone", "channelId": channel, "playerId": system, "username": "System",
-            "message": message, "messageType": "activity", "createdAt": date(chat.created_at)?
-        }) });
-    Ok(())
 }

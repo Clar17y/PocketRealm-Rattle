@@ -9,6 +9,6 @@ fn seed(id: &str) -> Option<u32> {
 
 // 17 June 2026, 12:00 UTC, as in the recordings of the original, and only on their database.
 fn main() -> ExitCode {
-    eprintln!("The clock stands still. This program is only for comparisons.");
+    onlineapp::say("The clock stands still. This program is only for comparisons.");
     onlineapp::run(Arc::new(|| 1_781_697_600_000), seed, Some("pocketrealm_parity"))
 }
