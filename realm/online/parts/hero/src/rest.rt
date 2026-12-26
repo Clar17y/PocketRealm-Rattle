@@ -1,0 +1,130 @@
+#![dialect(Rust)]
+
+//! Full views for the two GET routes and smaller snapshots returned with writes.
+use super::*;
+use pools::{Hp, Pool, Resources};
+
+pub(super) fn kind(name: &str) -> Kind { if name == "mana" { Kind::Mana } else { Kind::Stamina } }
+
+fn hp(value: Hp) -> Work<Json> {
+    Ok(object! {
+        "currentHp": value.current, "maxHp": value.max, "regenPerSecond": value.regen_per_second,
+        "lastHpRegenAt": date(value.last)?, "isRecovering": value.recovering, "recoveryCost": value.recovery_cost.map(f64::from)
+    })
+}
+
+fn resource(value: Pool, full: bool) -> Work<Json> {
+    let mut result = object! { "current": value.current, "max": value.max, "regenPerSecond": value.regen_per_second };
+    if full {
+        append(&mut result, "regenPerRound", value.regen_per_round.into());
+        append(&mut result, "restHealPerTurn", value.rest_heal_per_turn.into());
+    } else {
+        append(&mut result, "lastRegenAt", date(value.last)?.into());
+    }
+    Ok(result)
+}
+
+fn resources(value: Resources, full: bool) -> Work<Json> {
+    let mut result = object! { "stamina": resource(value.stamina, full)?, "mana": resource(value.mana, full)? };
+    if full {
+        append(&mut result, "lastStaminaRegenAt", date(value.stamina.last)?.into());
+        append(&mut result, "lastManaRegenAt", date(value.mana.last)?.into());
+    }
+    Ok(result)
+}
+
+pub(super) fn updates(tx: &mut Tx<'_>, player: &str, with_hp: bool) -> Work<Json> {
+    let mut result = Json::Object(Vec::new());
+    if with_hp { append(&mut result, "hp", hp(pools::hp(tx, player)?.ok_or(Fault::BadRow)?)?); }
+    let energy = pools::resources(tx, player, None)?.ok_or(Fault::BadRow)?;
+    append(&mut result, "resources", resources(energy, false)?);
+    Ok(result)
+}
+
+impl Hero {
+    pub(super) fn pools(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let player = &self.player;
+        let (label, spent, details, mut reply) = match self.action {
+            Action::Hp => return match pools::hp(tx, player)? {
+                Some(state) => Ok(json(200, &hp(state)?)), None => Ok(self.missing()),
+            },
+            Action::Resources => return match pools::resources(tx, player, None)? {
+                Some(state) => Ok(json(200, &resources(state, true)?)), None => Ok(self.missing()),
+            },
+            Action::Estimate(kind, requested) => return self.estimate(tx, kind, requested),
+            Action::Recover => {
+                let value = match pools::recover(tx, player)? {
+                    Ok(value) => value, Err(error) => return Ok(refused(&error, &self.request)),
+                };
+                let result = object! { "previousState": "recovering", "currentHp": value.current, "maxHp": value.max };
+                ("recovery", value.turns_spent, result.clone(), result)
+            }
+            Action::Rest(kind, turns) => {
+                let value = match pools::rest(tx, player, kind, turns)? {
+                    Ok(value) => value, Err(error) => return Ok(refused(&error, &self.request)),
+                };
+                let tax = match value.tax.rate.guild_id {
+                    Some(id) if value.tax.tax_amount > 0 => object! {
+                        "guildId": id, "rate": value.tax.rate.percent, "amount": value.tax.tax_amount
+                    },
+                    _ => Json::Null,
+                };
+                let (label, details, mut body) = if kind == Kind::All {
+                    let result = object! { "previousHp": value.previous, "healedAmount": value.healed,
+                        "currentHp": f64::from(value.previous) + value.healed, "maxHp": value.max };
+                    ("rest", result.clone(), result)
+                } else {
+                    let (label, name) = if kind == Kind::Mana { ("rest_mana", "mana") } else { ("rest_stamina", "stamina") };
+                    let result = object! { "type": name, "healedAmount": value.healed, "newValue": value.current, "max": value.max };
+                    let body = object! { "turnsUsed": value.turns_used, "healedAmount": value.healed,
+                        "previousValue": value.previous, "newValue": value.current, "max": value.max };
+                    (label, result, body)
+                };
+                append(&mut body, "tax", tax);
+                (label, value.tax.pre_tax_amount, details, body)
+            }
+            _ => return Err(Fault::BadRow),
+        };
+        let bank = onlineturns::state(tx, player)?.ok_or(Fault::BadRow)?;
+        append(&mut reply, "turnsSpent", spent.into());
+        append(&mut reply, "turns", object! { "currentTurns": bank.turns, "timeToCapMs": bank.wait, "lastRegenAt": iso(bank.last) });
+        append(&mut reply, "stateUpdates", updates(tx, player, true)?);
+        log(tx, player, label, spent, &details)?;
+        Ok(json(200, &reply))
+    }
+
+    fn estimate(&self, tx: &mut Tx<'_>, kind: Kind, requested: f64) -> Work<Done> {
+        let (current, max, rate) = if kind == Kind::All {
+            let Some(h) = pools::hp(tx, &self.player)? else { return Ok(self.missing()) };
+            if h.recovering {
+                return Ok(json(200, &object! { "isRecovering": true, "recoveryCost": h.recovery_cost.map(f64::from),
+                    "recoveryExitHp": h.max / 4 }));
+            }
+            let stats = growth::progression(tx, &self.player)?.ok_or(Fault::BadRow)?.attributes;
+            (h.current, h.max, 2.0 + f64::from(stats.vitality) * 0.2)
+        } else {
+            let Some(r) = pools::resources(tx, &self.player, None)? else { return Ok(self.missing()) };
+            let pool = if kind == Kind::Mana { r.mana } else { r.stamina };
+            (pool.current, pool.max, pool.rest_heal_per_turn)
+        };
+        let tax = pools::tax_rate(tx, &self.player)?;
+        let effective = (requested * (1.0 - f64::from(tax) / 100.0)).floor();
+        let amount = f64::from(max.saturating_sub(current)).min(rate * effective);
+        let amount = if kind == Kind::All { amount } else { amount.floor() };
+        if rate <= 0.0 { return Err(Fault::BadRow); }
+        let mut result = object! { "healPerTurn": rate, "turnsRequested": requested, "effectiveTurns": effective,
+            "turnsNeeded": (amount / rate).ceil().min(effective), "healAmount": amount, "taxRate": tax };
+        if kind == Kind::All {
+            append(&mut result, "isRecovering", false.into());
+            append(&mut result, "currentHp", current.into());
+            append(&mut result, "maxHp", max.into());
+            append(&mut result, "resultingHp", (f64::from(current) + amount).into());
+        } else {
+            append(&mut result, "type", Json::from(if kind == Kind::Mana { "mana" } else { "stamina" }));
+            append(&mut result, "current", current.into());
+            append(&mut result, "max", max.into());
+            append(&mut result, "resultingValue", (f64::from(current) + amount).into());
+        }
+        Ok(json(200, &result))
+    }
+}

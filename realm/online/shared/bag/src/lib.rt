@@ -1,0 +1,112 @@
+#![dialect(Rust)]
+
+//! Items and partial state updates. Json values are the original wire objects.
+//! Source locations below are relative to apps/api/src/services.
+
+use onlineworks::{Fault, Tx, Work};
+use json::Json;
+
+pub struct Inventory { pub used_slots: u32, pub capacity: u32, pub available_slots: u32 }
+pub struct Stack { pub item_id: String, pub quantity: i32, pub created: bool }
+
+#[derive(Default)]
+pub struct Consumed { pub fully_consumed_ids: Vec<String>, pub partially_consumed_ids: Vec<String> }
+
+#[derive(Default)]
+pub struct Granted { pub new_item_ids: Vec<String>, pub updated_item_ids: Vec<String> }
+
+pub struct Pending {
+    pub template_id: String,
+    pub template_name: String,
+    pub rarity: String,
+    pub quantity: i32,
+    pub bonus_stats: Option<Json>,
+    pub current_durability: Option<f64>,
+    pub max_durability: Option<f64>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Field { Skills, Hp, Resources, CharacterProgression, Gold, Buffs, InventoryUsedSlots, InventoryCapacity, MaterialTotals }
+
+fn unfinished<T>(_name: &str) -> Work<T> { Err(Fault::BadRow) }
+
+/// inventoryService.ts:194
+pub fn state(_tx: &mut Tx<'_>, _player: &str) -> Work<Inventory> {
+    unfinished("state")
+}
+
+/// inventoryService.ts:203
+pub fn assert_not_over_encumbered(_tx: &mut Tx<'_>, _player: &str) -> Work<Result<(), api::Refusal>> {
+    unfinished("assert_not_over_encumbered")
+}
+
+/// inventoryService.ts:82
+pub fn add_stackable(_tx: &mut Tx<'_>, _player: &str, _template: &str, _quantity: i32, _stash: bool)
+    -> Work<Result<Stack, api::Refusal>> {
+    unfinished("add_stackable")
+}
+
+/// inventoryService.ts:184 Include stash in created_at,id order.
+pub fn consume(_tx: &mut Tx<'_>, _player: &str, _template: &str, _quantity: i32) -> Work<Result<Consumed, api::Refusal>> {
+    unfinished("consume")
+}
+
+/// potionService.ts:81 One ID per dose. Exclude stash.
+pub fn deduct_potions(_tx: &mut Tx<'_>, _player: &str, _template_ids: &[String]) -> Work<Consumed> {
+    unfinished("deduct_potions")
+}
+
+/// pendingLootService.ts:47 Aggregate stackable overflow. Return the opaque session ID.
+pub fn store_pending(_tx: &mut Tx<'_>, _player: &str, _items: &[Pending]) -> Work<String> {
+    unfinished("store_pending")
+}
+
+/// stateUpdateHelpers.ts:43
+pub fn item_dto(_item: &rows::items::Item, _template: &rows::item_templates::ItemTemplate, _slot: Option<&str>) -> Work<Json> {
+    unfinished("item_dto")
+}
+
+/// stateUpdateHelpers.ts:114 Slot pairs are item ID then slot.
+pub fn items(_tx: &mut Tx<'_>, _ids: &[String], _slots: Option<&[(String, String)]>) -> Work<Vec<Json>> {
+    unfinished("items")
+}
+
+/// stateUpdateHelpers.ts:248
+pub fn inventory_meta(_tx: &mut Tx<'_>, _player: &str) -> Work<Json> {
+    unfinished("inventory_meta")
+}
+
+/// stateUpdateHelpers.ts:278
+pub fn equipment_map(_tx: &mut Tx<'_>, _player: &str) -> Work<Json> {
+    unfinished("equipment_map")
+}
+
+/// stateUpdateHelpers.ts:325
+pub fn material_totals(_tx: &mut Tx<'_>, _player: &str) -> Work<Json> {
+    unfinished("material_totals")
+}
+
+/// stateUpdateHelpers.ts:372 (154,178,204,218,302) Only requested fields.
+pub fn updates(_tx: &mut Tx<'_>, _player: &str, _fields: &[Field]) -> Work<Json> {
+    unfinished("updates")
+}
+
+/// stateUpdateHelpers.ts:442 New IDs take precedence over updated IDs.
+pub fn merge_loot(_tx: &mut Tx<'_>, _player: &str, _granted: &Granted, _updates: &mut Json) -> Work<()> {
+    unfinished("merge_loot")
+}
+
+/// stateUpdateHelpers.ts:477
+pub fn inventory_updates(_removed: &[String], _added: &[Json], _updated: &[Json], _used: u32, _totals: Option<&Json>) -> Work<Json> {
+    unfinished("inventory_updates")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unfinished_calls_abort_the_transaction() {
+        assert!(matches!(unfinished::<()>("test"), Err(Fault::BadRow)));
+    }
+}

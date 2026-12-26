@@ -1,0 +1,261 @@
+#![dialect(Rust)]
+
+//! Independent regenerated views and changes made while the worker holds the player and bank.
+//! Source locations below are relative to apps/api/src/services.
+
+mod rules;
+use onlinegrowth::age;
+use rows::{Record, players};
+use rows::players::Player;
+use onlineworks::{Fault, Tx, Work};
+
+#[derive(Clone, Copy)]
+pub struct Hp {
+    pub current: u32,
+    pub max: u32,
+    pub regen_per_second: f64,
+    pub last: i64,
+    pub recovering: bool,
+    pub recovery_cost: Option<i32>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Pool {
+    pub current: u32,
+    pub max: u32,
+    pub regen_per_round: f64,
+    pub regen_per_second: f64,
+    pub rest_heal_per_turn: f64,
+    pub last: i64,
+}
+
+#[derive(Clone, Copy)]
+pub struct Resources { pub stamina: Pool, pub mana: Pool }
+
+#[derive(Clone, Copy)]
+pub struct Levels { pub melee: i32, pub ranged: i32, pub magic: i32, pub evasion: i32 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Kind { All, Stamina, Mana }
+
+pub struct Rest {
+    pub previous: u32,
+    pub current: u32,
+    pub max: u32,
+    pub healed: f64,
+    pub turns_used: u32,
+    pub tax: onlinetax::Tax,
+}
+
+pub struct Recovery { pub current: u32, pub max: u32, pub turns_spent: u32 }
+
+/// hpService.ts:32
+pub fn hp(tx: &mut Tx<'_>, player: &str) -> Work<Option<Hp>> {
+    let Some(p) = load(tx, player)? else { return Ok(None) };
+    let pool = health(tx, &p)?;
+    Ok(Some(Hp {
+        current: pool.current, max: pool.maximum, regen_per_second: f64::from_bits(pool.passive.to_bits()),
+        last: p.last_hp_regen_at, recovering: p.is_recovering, recovery_cost: p.recovery_cost,
+    }))
+}
+
+/// resourceService.ts:64 None loads stored skills including evasion (default one).
+pub fn resources(tx: &mut Tx<'_>, player: &str, levels: Option<Levels>) -> Work<Option<Resources>> {
+    let Some(p) = load(tx, player)? else { return Ok(None) };
+    let (stamina, mana) = energy(tx, &p, levels)?;
+    Ok(Some(Resources { stamina: view(&stamina, p.last_stamina_regen_at), mana: view(&mana, p.last_mana_regen_at) }))
+}
+
+/// resourceService.ts:255 Stamp all three pools at tx.now.
+pub fn set_all(tx: &mut Tx<'_>, player: &str, hp: f64, stamina: f64, mana: f64) -> Work<()> {
+    let amount = |value: f64| -> Work<i32> {
+        if !value.is_finite() || value.floor() > i32::MAX as f64 { return Err(Fault::BadRow); }
+        Ok(value.max(0.0) as i32)
+    };
+    let now = tx.now;
+    let rows = tx.ask("UPDATE players SET current_hp=$2::integer,current_stamina=$3::integer,current_mana=$4::integer,
+        last_hp_regen_at=TIMESTAMP 'epoch'+$5::bigint*INTERVAL '1 ms',
+        last_stamina_regen_at=TIMESTAMP 'epoch'+$5::bigint*INTERVAL '1 ms',
+        last_mana_regen_at=TIMESTAMP 'epoch'+$5::bigint*INTERVAL '1 ms' WHERE id=$1::text",
+        &[&player, &amount(hp)?, &amount(stamina)?, &amount(mana)?, &now])?;
+    if rows.rows_affected() != Some(1) { return Err(Fault::BadRow); }
+    Ok(())
+}
+
+/// hpService.ts:299 Zero HP and set the cost without changing stamina or mana.
+pub fn enter_recovering(tx: &mut Tx<'_>, player: &str, max_hp: u32) -> Work<()> {
+    let now = tx.now;
+    if max_hp == 0 || max_hp > i32::MAX as u32 { return Err(Fault::BadRow); }
+    // One turn per point of maximum health at the instant of the knockout.
+    let rows = tx.ask("UPDATE players SET current_hp=0,last_hp_regen_at=TIMESTAMP 'epoch'+$2::bigint*INTERVAL '1 ms',
+        is_recovering=true,recovery_cost=$3::integer WHERE id=$1::text", &[&player, &now, &max_hp])?;
+    if rows.rows_affected() != Some(1) { return Err(Fault::BadRow); }
+    Ok(())
+}
+
+/// hpService.ts:79 and resourceService.ts:153,202 All reports HP healing and charges for the longest pool.
+pub fn rest(tx: &mut Tx<'_>, player: &str, kind: Kind, turns: u32) -> Work<Result<Rest, api::Refusal>> {
+    if turns == 0 { return Ok(Err(api::refusal(400, "INVALID_TURNS", "Turns must be a positive integer"))); }
+    let Some(p) = load(tx, player)? else { return Ok(Err(missing())) };
+    if kind == Kind::All && p.is_recovering {
+        return Ok(Err(api::refusal(400, "IS_RECOVERING", "Cannot rest while recovering. Spend recovery turns first.")));
+    }
+    let (stamina, mana) = energy(tx, &p, None)?;
+    let hp = if kind == Kind::All { Some(health(tx, &p)?) } else { None };
+    let percent = tax_rate(tx, player)?;
+    let effective = guildworks::lowered(turns, percent).min(95_042);
+    let (chosen, used, all) = match kind {
+        Kind::All => {
+            let hp = hp.ok_or(Fault::BadRow)?;
+            if hp.current >= hp.maximum && stamina.current >= stamina.maximum && mana.current >= mana.maximum {
+                return Ok(Err(api::refusal(400, "FULLY_RESTED", "Already fully rested")));
+            }
+            let h = heal(0, &hp, effective)?;
+            let s = heal(1, &stamina, effective)?;
+            let m = heal(2, &mana, effective)?;
+            (h, h.used.max(s.used).max(m.used), Some((s.value, m.value)))
+        }
+        _ => {
+            let (index, pool, full) = if kind == Kind::Stamina { (1, &stamina, "Stamina is already full") }
+                else { (2, &mana, "Mana is already full") };
+            if pool.current >= pool.maximum { return Ok(Err(api::refusal(400, "RESOURCE_FULL", full))); }
+            let one = heal(index, pool, effective)?;
+            (one, one.used, None)
+        }
+    };
+    let gross = guildworks::raised(used, percent);
+    if let Err(e) = debit(tx, player, gross)? { return Ok(Err(e)); }
+    let tax = if percent == 0 {
+        onlinetax::Tax { pre_tax_amount: gross, tax_amount: 0, post_tax_amount: gross, rate: onlinetax::Rate { percent, guild_id: None } }
+    } else {
+        onlinetax::apply(tx, player, gross)?
+    };
+    if let Some((s, m)) = all {
+        set_all(tx, player, f64::from(chosen.value), f64::from(s), f64::from(m))?;
+    } else {
+        let mut after = p.clone();
+        let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
+        let mask = if kind == Kind::Stamina {
+            after.current_stamina = chosen.value as i32;
+            after.last_stamina_regen_at = now;
+            [players::CURRENT_STAMINA, players::LAST_STAMINA_REGEN_AT]
+        } else {
+            after.current_mana = chosen.value as i32;
+            after.last_mana_regen_at = now;
+            [players::CURRENT_MANA, players::LAST_MANA_REGEN_AT]
+        };
+        p.patch(tx, &after, &mask, true)?;
+    }
+    Ok(Ok(Rest { previous: chosen.previous, current: chosen.value, max: chosen.max, healed: chosen.credit, turns_used: used, tax }))
+}
+
+/// hpService.ts:222 Spend the stored cost without tax.
+pub fn recover(tx: &mut Tx<'_>, player: &str) -> Work<Result<Recovery, api::Refusal>> {
+    let Some(p) = load(tx, player)? else { return Ok(Err(missing())) };
+    if !p.is_recovering { return Ok(Err(api::refusal(400, "NOT_RECOVERING", "Not in recovering state"))); }
+    let hp = health(tx, &p)?;
+    let turns_spent = p.recovery_cost.unwrap_or(0).max(0) as u32;
+    if let Err(e) = debit(tx, player, turns_spent)? { return Ok(Err(e)); }
+    let mut after = p.clone();
+    after.current_hp = hp.exit_hp as i32;
+    after.last_hp_regen_at = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
+    after.is_recovering = false;
+    after.recovery_cost = None;
+    p.patch(tx, &after, &[players::CURRENT_HP, players::LAST_HP_REGEN_AT, players::IS_RECOVERING, players::RECOVERY_COST], true)?;
+    Ok(Ok(Recovery { current: hp.exit_hp, max: hp.maximum, turns_spent }))
+}
+
+fn missing() -> api::Refusal { api::refusal(404, "NOT_FOUND", "Player not found") }
+
+fn load(tx: &mut Tx<'_>, player: &str) -> Work<Option<Player>> {
+    let sql = format!("{} WHERE id=$1::text", players::TABLE.select());
+    tx.ask(&sql, &[&player])?.get(0).map(Player::read).transpose()
+}
+
+fn health(tx: &mut Tx<'_>, p: &Player) -> Work<resources::Pool> {
+    let vitality = onlinegrowth::normalize(&json::read(p.attributes.as_bytes()).ok_or(Fault::BadRow)?)?.vitality;
+    let gear = onlinegear::stats(tx, &p.id)?.health;
+    if gear < 0.0 || gear > 137.0 || gear.floor() != gear { return Err(Fault::BadRow); }
+    rules::hp(vitality, gear as u32, p.current_hp.max(0) as u32, age(tx.now, p.last_hp_regen_at), p.is_recovering)
+        .ok_or(Fault::BadRow)
+}
+
+fn energy(tx: &mut Tx<'_>, p: &Player, levels: Option<Levels>) -> Work<(resources::Pool, resources::Pool)> {
+    let levels = if let Some(levels) = levels { levels } else {
+        let mut levels = Levels { melee: 1, ranged: 1, magic: 1, evasion: 1 };
+        let rows = tx.ask("SELECT skill_type,level FROM player_skills WHERE player_id=$1::text", &[&p.id])?;
+        for row in &rows {
+            let level = rowbase::int(row, 1)?.ok_or(Fault::BadRow)?;
+            match rowbase::text(row, 0)?.as_deref() {
+                Some("melee") => levels.melee = level,
+                Some("ranged") => levels.ranged = level,
+                Some("magic") => levels.magic = level,
+                Some("evasion") => levels.evasion = level,
+                _ => {}
+            }
+        }
+        levels
+    };
+    rules::energy(levels.melee as u32, levels.ranged as u32, levels.evasion as u32, levels.magic as u32,
+        p.current_stamina.max(0) as u32, p.current_mana.max(0) as u32,
+        age(tx.now, p.last_stamina_regen_at), age(tx.now, p.last_mana_regen_at)).ok_or(Fault::BadRow)
+}
+
+fn view(pool: &resources::Pool, last: i64) -> Pool {
+    Pool {
+        current: pool.current, max: pool.maximum, last,
+        regen_per_round: f64::from_bits(pool.combat.to_bits()),
+        regen_per_second: f64::from_bits(pool.passive.to_bits()),
+        rest_heal_per_turn: f64::from_bits(pool.per_turn.to_bits()),
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Heal { previous: u32, max: u32, used: u32, credit: f64, value: u32 }
+
+fn heal(kind: u32, pool: &resources::Pool, turns: u32) -> Work<Heal> {
+    let (previous, max) = (pool.current, pool.maximum);
+    if previous >= max { return Ok(Heal { previous, max, used: 0, credit: 0.0, value: previous }); }
+    let change = rules::heal(kind, pool.level, max, previous, turns).ok_or(Fault::BadRow)?;
+    Ok(Heal { previous, max, used: change.used, credit: f64::from_bits(change.credit.to_bits()),
+        value: f64::from_bits(change.restored.to_bits()) as u32 })
+}
+
+/// guildTaxService.ts:21. Read under the player lock. Only a positive rate needs the late treasury credit.
+pub fn tax_rate(tx: &mut Tx<'_>, player: &str) -> Work<u32> {
+    let rows = tx.ask("SELECT g.tax_rate FROM guild_members m JOIN guilds g ON g.id=m.guild_id
+        WHERE m.player_id=$1::text", &[&player])?;
+    let Some(row) = rows.get(0) else { return Ok(0) };
+    match rowbase::int(row, 0)? {
+        Some(rate @ 0..=20) => Ok(rate as u32),
+        _ => Err(Fault::BadRow),
+    }
+}
+
+pub fn debit(tx: &mut Tx<'_>, player: &str, amount: u32) -> Work<Result<(), api::Refusal>> {
+    use onlineturns::Change;
+    Ok(match onlineturns::change(tx, player, amount, false)? {
+        Change::Invalid => Err(api::refusal(400, "INVALID_TURNS", "Turn spend amount must be a positive integer")),
+        Change::Missing => Err(api::refusal(404, "NOT_FOUND", "Turn bank not found")),
+        Change::Insufficient => Err(api::refusal(400, "INSUFFICIENT_TURNS", "Insufficient turns")),
+        Change::Saved(_) => Ok(()),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn independent_caps_and_clocks() {
+        let hp = rules::hp(0, 4, 1000, 0, false).unwrap();
+        assert_eq!(hp.current, 104);
+        let down = rules::hp(0, 4, 0, u64::MAX, true).unwrap();
+        assert_eq!((down.current, down.exit_hp, down.recovery_cost), (0, 26, 104));
+        let (s, m) = rules::energy(20, 20, 1, 20, 0, 0, 0, u64::MAX).unwrap();
+        assert_eq!((s.maximum, m.maximum, m.current), (139, 110, 110));
+        assert_eq!(heal(1, &s, 10).unwrap().value, 89);
+        assert_eq!(heal(2, &m, 10).unwrap().used, 0);
+        assert!(rules::hp(161, 0, 0, 0, false).is_none());
+    }
+}
