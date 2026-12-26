@@ -25,6 +25,14 @@ fn character(tx: &mut Tx<'_>, a: &Account, id: Option<&str>) -> Work<Option<(Cla
         player: text(row, 0)?, username: text(row, 1)?, season }, active)))
 }
 
+#[total]
+fn lifetime(refresh: bool) -> u64
+    ensures access { refresh ≡ false → result ≡ specs.access }
+    ensures rotation { refresh ≡ true → result ≡ specs.refresh }
+{
+    if refresh { 2_592_000 } else { 900 }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Session { Register, Login, Refresh, Switch, Join }
 
@@ -41,13 +49,14 @@ impl Request {
                     &[&a.id, &now, &(kind == Session::Login), &who.player])?;
             }
         }
-        let access = String::from_utf8(jwt::issue(&who, now / 1000, 900, &self.key)).map_err(|_| Fault::BadRow)?;
+        let access = String::from_utf8(jwt::issue(&who, now / 1000, lifetime(false), &self.key)).map_err(|_| Fault::BadRow)?;
         who.name = Some(jwt::uuid(crypto::random::array::<16>().map_err(|_| Fault::BadRow)?));
-        let refresh = String::from_utf8(jwt::issue(&who, now / 1000, 2_592_000, &self.key)).map_err(|_| Fault::BadRow)?;
+        let refresh = String::from_utf8(jwt::issue(&who, now / 1000, lifetime(true), &self.key)).map_err(|_| Fault::BadRow)?;
         let all = matches!(kind, Session::Switch | Session::Join);
         tx.ask("DELETE FROM refresh_tokens WHERE account_id = $1 AND \
             ($2::boolean OR expires_at < TIMESTAMP 'epoch' + $3::bigint * INTERVAL '1 ms')", &[&a.id, &all, &now])?;
-        RefreshToken { account_id: a.id.clone(), token_hash: digest(&refresh), expires_at: time(now.saturating_add(2_592_000_000))?,
+        RefreshToken { account_id: a.id.clone(), token_hash: digest(&refresh),
+            expires_at: time(now.saturating_add(lifetime(true).saturating_mul(1000)))?,
             ..Default::default() }.create(tx, &[])?;
         let summary = object! { "id": who.player, "username": who.username };
         let body = match kind {

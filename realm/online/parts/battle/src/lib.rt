@@ -1,15 +1,114 @@
 #![dialect(Rust)]
 
 //! Fights in the wilds and in rooms, battle plans, loot and training.
-
-use api::routes::Route;
+use api::routes::{Method, Route};
 use api::{Input, Refusal};
+use json::{Json, object};
 use jwt::Claims;
-use onlineworks::Act;
+use onlinefighters as fighters;
+use onlineparts::{json, refused};
+use onlineworks::{Act, Done, Fault, Live, Mode, Tx, Work};
+use rows::Record;
+use rows::mob_templates::MobTemplate as Mob;
 
-/// The action behind a checked request, or None if the address belongs to another part.
-pub fn route(_route: &Route, _input: &Input, _claims: Option<&Claims>, _id: &str, _seed: u32)
+mod history;
+mod journal;
+mod load;
+mod settle;
+mod start;
+mod wild;
+
+#[cfg(test)]
+mod tests;
+
+struct Bottle { index: u32, id: String, name: String }
+
+enum Action {
+    Logs(history::Query),
+    Detail(String, bool),
+    Start(String, Option<String>, Option<String>),
+}
+
+struct Battle {
+    player: String,
+    username: String,
+    request: String,
+    seed: u32,
+    action: Action,
+}
+
+pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, seed: u32)
     -> Result<Option<Box<dyn Act + Send>>, Refusal>
 {
-    Ok(None)
+    let action = match (route.method, route.path, input) {
+        (Method::Post, "/api/v1/combat/start", Input::Fight { zone_id, mob_template_id, attack_skill }) =>
+            Action::Start(zone_id.clone(), mob_template_id.clone(), attack_skill.clone()),
+        (Method::Get, "/api/v1/combat/logs", Input::Logs {
+            page, page_size, outcome, source, zone_id, mob_template_id, sort, search,
+        }) => Action::Logs(history::Query {
+            page: *page, size: *page_size, outcome: outcome.clone(), source: source.clone(),
+            zone: zone_id.clone(), mob: mob_template_id.clone(), xp: sort == "xp", search: search.clone(),
+        }),
+        (Method::Get, "/api/v1/combat/logs/:id", Input::Id { id }) => Action::Detail(id.clone(), false),
+        (Method::Get, "/api/v1/combat/logs/:id/fights", Input::Id { id }) => Action::Detail(id.clone(), true),
+        _ => return Ok(None),
+    };
+    let Some(sender) = claims else { return Ok(None); };
+    Ok(Some(Box::new(Battle {
+        player: sender.player.clone(), username: sender.username.clone(), request: id.to_string(), seed, action,
+    })))
+}
+
+fn put(value: &mut Json, name: &str, field: impl Into<Json>) {
+    if let Json::Object(fields) = value {
+        if let Some((_, old)) = fields.iter_mut().find(|(key, _)| key == name) {
+            *old = field.into();
+        } else { fields.push((name.to_string(), field.into())); }
+    }
+}
+
+fn text<'a>(value: &'a Json, key: &str) -> Work<&'a str> {
+    match value.get(key) { Some(Json::Text(s)) => Ok(s), _ => Err(Fault::BadRow) }
+}
+
+fn parse(value: &str) -> Work<Json> { json::read(value.as_bytes()).ok_or(Fault::BadRow) }
+
+fn outcome(code: u32) -> &'static str {
+    match code { 1 => "victory", 2 => "defeat", _ => "draw" }
+}
+
+fn saved(mut done: Done) -> Done {
+    done.save_refusal = true;
+    done
+}
+
+impl Battle {
+    fn error(&self, status: u16, code: &'static str, message: &str) -> Done {
+        refused(&api::refusal(status, code, message), &self.request)
+    }
+}
+
+impl Act for Battle {
+    fn players(&self) -> &[String] { std::slice::from_ref(&self.player) }
+    fn mode(&self) -> Mode {
+        match self.action { Action::Logs(_) | Action::Detail(..) => Mode::Snapshot, _ => Mode::Write }
+    }
+    fn seed(&self) -> u32 { self.seed }
+
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        match &self.action {
+            Action::Logs(query) => history::list(tx, &self.player, query),
+            Action::Detail(id, children) => self.detail(tx, id, *children),
+            Action::Start(zone, mob, skill) => self.guarded(tx, |tx| self.start(tx, zone, mob.as_deref(), skill.as_deref())),
+        }
+    }
+}
+
+impl Battle {
+    fn guarded(&self, tx: &mut Tx<'_>, run: impl FnOnce(&mut Tx<'_>) -> Work<Done>) -> Work<Done> {
+        let gate = onlineevents::check_activity(tx, &self.player)?;
+        let mut done = if let Some(error) = gate.refusal { refused(&error, &self.request) } else { run(tx)? };
+        if gate.cleared_stale_site && done.status >= 400 { done.save_refusal = true; }
+        Ok(done)
+    }
 }

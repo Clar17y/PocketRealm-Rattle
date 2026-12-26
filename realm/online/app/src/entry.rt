@@ -23,7 +23,7 @@ pub struct Game {
 
 pub enum Dispatch {
     Say(Done),
-    Limited(Answer),
+    Reply(Answer),
     Password(onlineentry::Request),
     Do(Box<dyn Act + Send>, Option<u32>),
     Season(Season, Admission),
@@ -249,7 +249,7 @@ impl Game {
                 }
                 Guard::Limit(rule) => {
                     if let Some(answer) = door.limit(ticket, rule.name, rule.most, rule.seconds, rule.message) {
-                        return Ok(Dispatch::Limited(answer));
+                        return Ok(Dispatch::Reply(answer));
                     }
                 }
                 _ => {}
