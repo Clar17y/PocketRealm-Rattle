@@ -8,9 +8,11 @@ This is a draft. It describes a local build that has not been released or measur
 
 Every save already holds the victories for each creature and variant. Until now the achievements, the rankings and the quests each added them up for themselves. They now ask the same [function](../../app/src/known.rt) as the Bestiary, so a later source of knowledge, such as the Bestiary Tome, has one place to go. No save format changes, and there is no new record.
 
-The function returns three things: the victories over the creature, those over each variant, and the variants met. The original keeps the first two apart, and a tome can make them disagree.
+The function returns victories over the creature, victories over each variant and a record of variants met. The original keeps the two counts apart, and a tome can make them disagree.
 
-The third needs care. The original notes a variant when a hunt meets it, but not when an ambush is lost. The local saves mark both. Only characters with tracked achievements keep the exact marks, so the Bestiary reads those where they exist. "Mastered" on a creature's page and the achievement for it therefore always agree.
+The original records a variant even on a lost hunt. A lost ambush leaves no mark. Local saves mark both. The Bestiary uses the achievement record where it exists, so the page and the achievement use the same rule for "Mastered". If tracking began late, an earlier lost hunt may be missing.
+
+A returning seasonal character adds its victories and meetings to the permanent book. This can unlock assignments with variants without recording a local hunt. Tests open the quest board before and after a return and check that an invented local sighting still makes the save invalid.
 
 ## The server keeps the secret
 
@@ -24,9 +26,9 @@ The comparison and campaign totals are open until both records are available.
 
 The exact clauses cover the state of a tile, the seven limits of a creature's page, the four of a variant, the level of a zone, the frame of a drop, both sums of victories, the number of beaten creatures and the number of variants met. Each sum has a bound for every possible input count. The application combines the permanent and seasonal counts in 64 bits. Tests cover that addition.
 
-Not proved but compared with the original: the order of the list, names, descriptions and factors of the variants, and their spells. Tests cover the shared function and the pages.
+The [recorded comparison](bestiary_replay.json) checks the order of the list, names, descriptions and factors of the variants, and their spells. These rely on comparison and tests. The driver also rejects an altered answer and a truncated one.
 
-The deliberate fault results are open. Release timings and binary sizes are also open.
+The checker rejected all 20 [deliberate faults](../../checks/controls.py) for the expected clauses and accepted a rewrite with the same meaning. Release timings and binary sizes remain open.
 
 ## Read over HTTP
 

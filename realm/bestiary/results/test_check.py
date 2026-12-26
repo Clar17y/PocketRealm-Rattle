@@ -14,6 +14,10 @@ class Bestiary(unittest.TestCase):
         rules = read("bestiary_replay", check.HERE)
         self.assertFalse(rules["referenceOnly"])
         self.assertEqual(rules["rows"], sum(rules["counts"].values()))
+        replay = (check.HERE.parents[1] / "checks/bestiary_replay.mjs").read_text(encoding="utf8")
+        for digest in ("source_sha256", "input_sha256", "output_sha256"):
+            self.assertIn(f"{digest}: '{rules[digest]}'", replay)
+        self.assertEqual(rules["counts"]["VARIANT"], 10 * 9)
         for part in ("Accuracy", "Defence", "Behaviour", "Lore", "Effects"):
             self.assertTrue(rules["shown"][part] and rules["shown"][part + " hidden"], part)
         # One victory opens the page, so these are never hidden on it.
@@ -28,8 +32,13 @@ class Bestiary(unittest.TestCase):
         self.assertEqual((played["concurrent_members"], played["stale"], played["interrupted"]), (2, 3, 1))
         self.assertEqual(played["season_switches"], 2)
         self.assertEqual(set(played["tiles"]), {"beaten", "unknown", "locked"})
-        # Every list shows each of the 107 creatures once.
-        self.assertEqual(sum(played["tiles"].values()) % 107, 0)
+        # Every comparison reads all three tabs and counts 107 tiles.
+        self.assertTrue(all(played["tiles"].values()))
+        lists, extra = divmod(sum(played["tiles"].values()), 107)
+        self.assertEqual(extra, 0)
+        self.assertEqual(played["pages"], 3 * lists + played["opened"])
+        self.assertGreaterEqual(played["hidden"], 107)
+        self.assertRegex(played["saves_sha256"], r"^[0-9a-f]{64}$")
 
     def test_report_quotes_the_table(self):
         report = (check.HERE / "REPORT.md").read_text(encoding="utf8").splitlines()
