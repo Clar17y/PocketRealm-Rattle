@@ -121,7 +121,7 @@ impl Party {
     pub fn logs(&self, tx: &mut Tx<'_>, player: &str) -> Work<Vec<(usize, String)>> {
         let mut ids = Vec::new();
         for (index, record) in &self.history {
-            let log = onlineprogress::log(tx, player, "combat", 0, record)?;
+            let log = action::log(tx, player, "combat", 0, record)?;
             ids.push((*index, log.id));
         }
         Ok(ids)

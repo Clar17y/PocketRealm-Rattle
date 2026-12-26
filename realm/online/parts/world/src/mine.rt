@@ -51,7 +51,7 @@ impl World {
         Ok(data)
     }
 
-    pub(super) fn mine(&self, tx: &mut Tx<'_>, id: &str, offer: u32) -> Work<Done> {
+    pub(super) fn mine(&self, tx: &mut Tx<'_>, id: &str, offer: u32, dues: &mut Dues) -> Work<Done> {
         let player = self.player.as_str();
         let hp = onlinepools::hp(tx, player)?.ok_or(Fault::BadRow)?;
         if hp.recovering {
@@ -97,15 +97,15 @@ impl World {
         if tx.ask("SELECT id FROM players WHERE id=$1::text AND current_zone_id=$2::text", &[&player, &node.zone])?.is_empty() {
             return Ok(self.error(400, "WRONG_ZONE", "You must travel to this zone to gather this resource"));
         }
-        let rate = onlinetax::rate(tx, player)?.percent;
-        let turns = onlinetax::effective_turns(offer, rate)?;
+        let rate = onlinetax::rate(tx, player)?;
+        let turns = onlinetax::effective_turns(offer, rate.percent)?;
         let plan = events::gather(turns, left as u32, F::new(base * total), F::new(multiplier));
         let actions = plan.actions;
         if actions == 0 { return Ok(self.error(400, "INSUFFICIENT_TURNS", "Not enough turns after guild tax")); }
-        let actual = onlinetax::inflated_cost(u32::try_from(plan.spent).map_err(|_| Fault::BadRow)?, rate)?;
+        let actual = onlinetax::inflated_cost(u32::try_from(plan.spent).map_err(|_| Fault::BadRow)?, rate.percent)?;
         if !stackable { return Ok(self.error(400, "NOT_STACKABLE", "Template is not stackable")); }
         let spend = match self.spend(tx, actual)? { Ok(s) => s, Err(done) => return Ok(done) };
-        let tax = onlinetax::apply(tx, player, actual)?;
+        let tax = action::assess(rate, actual);
         node.save(tx, player, plan.remaining as i32, target)?;
         let quantity = i32::try_from(plan.quantity).map_err(|_| Fault::BadRow)?;
         let stack = onlinebag::add_stackable(tx, player, &resource, quantity, false)?.map_err(|_| Fault::BadRow)?;
@@ -130,7 +130,7 @@ impl World {
             "yieldMultiplier": scale, "totalYield": plan.quantity, "remainingCapacity": plan.remaining, "nodeDepleted": depleted,
             "itemTemplateId": resource.as_str(), "itemId": stack.item_id.as_str(), "xp": xp.clone() };
         if let Some((ref log, _)) = crit { put(&mut record, "gemCrit", log.clone()); }
-        let log = onlineprogress::log(tx, player, &node.skill, actual, &record)?;
+        let log = action::log(tx, player, &node.skill, actual, &record)?;
         let mut badges = Vec::new();
         let mut title = Json::Null;
         for event in here.iter().chain(&world).map(|e| &e.row) {
@@ -154,6 +154,8 @@ impl World {
         if !badges.is_empty() { put(&mut body, "activeEvents", Json::List(badges)); }
         if !quests.is_empty() { put(&mut body, "questProgress", Json::List(quests)); }
         let mut done = json(200, &body);
+        dues.tax = Some(tax);
+        dues.contracts.push(("gather_actions", actions));
         done.live = live;
         Ok(done)
     }

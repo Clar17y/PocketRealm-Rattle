@@ -12,6 +12,7 @@ use onlineworks::{Act, Done, Fault, Mode, Tx, Work};
 use rows::{Record, zones::Zone};
 
 mod action;
+use action::Dues;
 mod admin;
 mod bestiary;
 mod themes;
@@ -22,7 +23,6 @@ mod ambush;
 mod explore;
 mod journal;
 mod load;
-mod roll;
 mod rules;
 mod scheduler;
 mod site;
@@ -47,6 +47,20 @@ struct World {
     request: String,
     seed: u32,
     action: Action,
+}
+
+pub fn handles(route: &Route) -> bool {
+    match route.method {
+        Method::Get => matches!(route.path,
+            "/api/v1/zones" | "/api/v1/exploration/estimate" | "/api/v1/gathering/nodes" |
+            "/api/v1/bestiary" | "/api/v1/bestiary/bosses" | "/api/v1/bestiary/expeditions" |
+            "/api/v1/admin/mobs" | "/api/v1/admin/zones" | "/api/v1/admin/mob-families" | "/api/v1/admin/resource-nodes"),
+        Method::Post => matches!(route.path,
+            "/api/v1/zones/travel" | "/api/v1/exploration/start" | "/api/v1/gathering/mine" |
+            "/api/v1/admin/zones/discover-all" | "/api/v1/admin/zones/teleport" |
+            "/api/v1/admin/resource-nodes/spawn" | "/api/v1/admin/encounter/spawn"),
+        _ => false,
+    }
 }
 
 pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, seed: u32)
@@ -86,7 +100,7 @@ impl Act for World {
         if matches!(self.action, Action::Explore(_)) { vec!["events/spawn".into()] } else { Vec::new() }
     }
     fn locks(&self, _: &mut onlinebase::Base, _: u64) -> Work<onlineworks::Locks> {
-        let roots = if matches!(self.action, Action::Explore(_)) { vec![onlineworks::Root::Slot(-21)] } else { Vec::new() };
+        let roots = if matches!(self.action, Action::Explore(_)) { vec![onlineworks::Root::Slot(onlineevents::SPAWN_SLOT)] } else { Vec::new() };
         Ok(onlineworks::Locks { roots, due: false })
     }
     fn mode(&self) -> Mode {
@@ -98,16 +112,20 @@ impl Act for World {
     }
     fn seed(&self) -> u32 { self.seed }
     fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
-        match &self.action {
+        let mut dues = Dues::default();
+        let done = match &self.action {
             Action::Zones => self.zones(tx),
             Action::Bestiary(book) => book.run(tx, &self.player),
             Action::Admin(cmd) => cmd.run(tx, &self.player),
-            Action::Explore(req) => self.explore(tx, req),
+            Action::Explore(req) => self.explore(tx, req, &mut dues),
             Action::Nodes(q) => self.nodes(tx, q),
-            Action::Mine(id, turns) => self.available(tx, |tx| self.mine(tx, id, *turns)),
-            Action::Travel(dest) => self.travel(tx, dest),
+            Action::Mine(id, turns) => self.available(tx, |tx| self.mine(tx, id, *turns, &mut dues)),
+            Action::Travel(dest) => self.travel(tx, dest, &mut dues),
             Action::Estimate(turns, id) => self.estimate(tx, *turns, id.as_deref()),
-        }
+        }?;
+        // M1: onlinesettle::settle belongs here once the shared services return dues.
+        if done.status < 300 { dues.finish(tx, &self.player)?; }
+        Ok(done)
     }
 }
 
