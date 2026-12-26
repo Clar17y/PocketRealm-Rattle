@@ -90,8 +90,8 @@ def collect():
     return manifest, results, stats, races
 
 
-def check_coverage():
-    manifest, results, stats, races = collect()
+def check_coverage(collected):
+    manifest, results, stats, races = collected
     assert len(results) == len(set(manifest["included"])) == 238
     assert len(manifest["excluded"]) == 40
     assert not set(results).intersection(manifest["excluded"])
@@ -120,8 +120,8 @@ def check_coverage():
     return stats
 
 
-def matrix():
-    manifest, results, stats, races = collect()
+def matrix(collected):
+    manifest, results, stats, races = collected
     lines = [
         "# Recorded outcomes", "",
         f"PocketRealm `49b2bb4e` exposed {len(results) + len(manifest['excluded'])} Express routes. "
@@ -187,14 +187,15 @@ def main():
                 if missing:
                     print(route, *missing, sep=" | ")
     else:
-        page = matrix()
+        collected = collect()
+        page = matrix(collected)
         dest = HERE / "COVERAGE.md"
         if args.write:
             dest.write_text(page, encoding="utf-8", newline="\n")
         elif args.check:
             if dest.read_text(encoding="utf-8") != page:
                 raise SystemExit("matrix stale, regenerate COVERAGE.md")
-            stats = check_coverage()
+            stats = check_coverage(collected)
             print(f"{stats['observed']} routes, {stats['http']} HTTP requests, guard checks passed")
         else:
             print(page)

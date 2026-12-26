@@ -16,11 +16,10 @@ class IsolationTests(unittest.TestCase):
 
     @mock.patch.dict(os.environ, {}, clear=True)
     @mock.patch.object(sandbox, "_run")
-    def test_remote_context_refused_before_start(self, run):
+    def test_remote_context_refused(self, run):
         run.side_effect = ["remote", "ssh://example.invalid"]
         with self.assertRaisesRegex(RuntimeError, "local Docker"):
-            with sandbox.isolated():
-                self.fail("Unexpected container launch")
+            sandbox.local_docker()
         self.assertEqual(run.call_count, 2)
 
     @mock.patch.dict(os.environ, {}, clear=True)
@@ -29,28 +28,28 @@ class IsolationTests(unittest.TestCase):
         run.side_effect = ["local", "unix:///var/run/docker.sock"]
         self.assertEqual(sandbox.local_docker(), ("docker", "--context", "local"))
 
-    @mock.patch.object(sandbox, "local_docker", return_value=("docker",))
     @mock.patch.object(sandbox, "_run")
-    def test_partial_start_cleans_up_both_ids(self, run, docker):
-        pg, redis = "1" * 64, "2" * 64
-        run.side_effect = [pg, pg, redis, sandbox.CommandError("start failed"), redis, pg]
+    def test_failed_start_cleans_up_both_ids(self, run):
+        first, second = "1" * 64, "2" * 64
+        run.side_effect = [first, first, second, sandbox.CommandError("start failed"), second, first]
         with self.assertRaisesRegex(sandbox.CommandError, "start failed"):
-            with sandbox.isolated():
-                self.fail("Unexpected success")
+            with sandbox.container(("docker",), sandbox.PG_IMAGE, [], []) as cid:
+                with sandbox.container(("docker",), sandbox.REDIS_IMAGE, [], [],
+                                       network="container:" + cid):
+                    self.fail("Unexpected success")
         calls = [call.args for call in run.call_args_list]
-        for create in [calls[0], calls[2]]:
-            self.assertIn("--network=none", create)
+        for create, network in [(calls[0], "none"), (calls[2], "container:" + first)]:
+            self.assertEqual(create[create.index("--network") + 1], network)
             self.assertIn("--pull=never", create)
-            self.assertIn("--tmpfs", create)
         self.assertEqual(calls[-2:], [("docker", "rm", "--force", "--volumes", cid)
-                                      for cid in [redis, pg]])
+                                      for cid in [second, first]])
 
     @mock.patch.object(sandbox, "_run")
     def test_create_reply_lost_recovers_only_by_unique_label(self, run):
         cid = "b" * 64
         run.side_effect = [sandbox.CommandError("lost reply"), cid, cid]
         with self.assertRaisesRegex(sandbox.CommandError, "lost reply"):
-            with sandbox._container(("docker",), sandbox.REDIS_IMAGE, [], []):
+            with sandbox.container(("docker",), sandbox.REDIS_IMAGE, [], []):
                 self.fail("Missing create reply")
         create, lookup, remove = [call.args for call in run.call_args_list]
         label = create[create.index("--label") + 1]
@@ -61,19 +60,6 @@ class IsolationTests(unittest.TestCase):
     def test_never_remove_ambiguous_containers(self, run):
         run.side_effect = ["bad-id", "a" * 64 + "\n" + "b" * 64]
         with self.assertRaisesRegex(sandbox.CommandError, "Ambiguous ownership"):
-            with sandbox._container(("docker",), sandbox.PG_IMAGE, [], []):
+            with sandbox.container(("docker",), sandbox.PG_IMAGE, [], []):
                 self.fail("Unexpected start")
         self.assertEqual(run.call_count, 2)
-
-    @mock.patch.object(sandbox, "_run")
-    def test_unpause_on_exception_and_reject_unrelated_target(self, run):
-        services = sandbox.Services(("docker",), "one", "two")
-        with self.assertRaises(ValueError):
-            with services.unavailable("someone-else"):
-                self.fail("Paused an unrelated service")
-        with self.assertRaises(KeyboardInterrupt):
-            with services.unavailable("two"):
-                raise KeyboardInterrupt
-        self.assertEqual(run.call_args_list, [
-            mock.call("docker", "pause", "two"), mock.call("docker", "unpause", "two")
-        ])

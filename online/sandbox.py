@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import dataclass
-import json
 import os
 import re
 import shutil
@@ -48,17 +47,17 @@ def local_docker() -> tuple[str, ...]:
 
 
 @contextmanager
-def _container(docker: tuple[str, ...], image: str, options: list[str], command: list[str]):
+def container(docker: tuple[str, ...], image: str, options: list[str], command: list[str],
+              *, network: str = "none"):
     """Use a private label to recover ownership even if create loses its reply."""
-    token = uuid.uuid4().hex
-    label = f"pocketrealm.parity.run={token}"
+    label = "pocketrealm.reference.run=" + uuid.uuid4().hex
     cid = ""
     try:
-        cid = _run(*docker, "create", "--pull=never", "--network=none",
-                   "--name", f"pr-parity-{token}", "--label", label, *options, image, *command)
+        cid = _run(*docker, "create", "--pull=never", "--network", network, "--label", label,
+                   *options, image, *command, timeout=90)
         if not re.fullmatch("[a-f0-9]{64}", cid):
             raise CommandError("Docker did not return a full container ID")
-        _run(*docker, "start", cid, timeout=40)
+        _run(*docker, "start", cid, timeout=90)
         yield cid
     finally:
         # A stopped container also needs removing. Never match by name prefix.
@@ -67,7 +66,7 @@ def _container(docker: tuple[str, ...], image: str, options: list[str], command:
         if cid:
             if not re.fullmatch("[a-f0-9]{64}", cid):
                 raise CommandError(f"Ambiguous ownership, inspect label {label}")
-            _run(*docker, "rm", "--force", "--volumes", cid, timeout=40)
+            _run(*docker, "rm", "--force", "--volumes", cid, timeout=90)
 
 
 @dataclass(frozen=True)
@@ -89,11 +88,6 @@ class Services:
     def cache(self, *args: str) -> str:
         return _run(*self.docker, "exec", self.redis, "redis-cli", "-e", "--raw", *args)
 
-    def cache_value(self, *args: str) -> str | None:
-        # --raw gives the same empty line for a missing key and a corrupt empty value.
-        raw = _run(*self.docker, "exec", self.redis, "redis-cli", "-e", "--json", *args)
-        return json.loads(raw)
-
     def wait(self) -> None:
         deadline = time.monotonic() + 45
         while True:
@@ -110,31 +104,3 @@ class Services:
             if time.monotonic() >= deadline:
                 raise CommandError("PostgreSQL 16 and Redis 7 did not become ready")
             time.sleep(0.2)
-
-    @contextmanager
-    def unavailable(self, cid: str):
-        if cid not in (self.postgres, self.redis):
-            raise ValueError("Refusing an unrelated container")
-        _run(*self.docker, "pause", cid)
-        try:
-            yield
-        finally:
-            _run(*self.docker, "unpause", cid)
-
-
-@contextmanager
-def isolated():
-    """Only local sockets inside the containers. Both data directories are tmpfs."""
-    docker = local_docker()
-    pg_options = [
-        "--tmpfs", "/var/lib/postgresql/data:rw,nosuid,nodev,size=384m",
-        "-e", f"POSTGRES_DB={TARGET_DATABASE}", "-e", "POSTGRES_HOST_AUTH_METHOD=trust",
-    ]
-    redis_options = ["--tmpfs", "/data:rw,nosuid,nodev,size=64m"]
-    with _container(docker, PG_IMAGE, pg_options, ["-c", "listen_addresses="]) as pg:
-        with _container(docker, REDIS_IMAGE, redis_options,
-                        ["redis-server", "--bind", "127.0.0.1", "--appendonly", "no",
-                         "--save", ""]) as redis:
-            services = Services(docker, pg, redis)
-            services.wait()
-            yield services

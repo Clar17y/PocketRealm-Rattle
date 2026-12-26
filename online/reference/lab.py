@@ -7,16 +7,14 @@ from contextlib import contextmanager, ExitStack
 import io
 import json
 from pathlib import Path
-import re
 import subprocess
 import sys
 import tarfile
 import tempfile
-import uuid
 from urllib.parse import urlsplit
 
 from online.postgres import schema
-from online.sandbox import PG_IMAGE, REDIS_IMAGE, Services, local_docker, _run
+from online.sandbox import PG_IMAGE, REDIS_IMAGE, Services, container, local_docker, _run
 
 HERE = Path(__file__).resolve().parent
 IMAGE = f"pocketrealm-reference:{schema.PINNED_COMMIT[:8]}"
@@ -57,26 +55,6 @@ def compile_clock(docker):
     return base64.b64encode(output).decode("ascii")
 
 
-@contextmanager
-def container(docker, network, image, options, command):
-    label = "pocketrealm.reference.run=" + uuid.uuid4().hex
-    cid = ""
-    try:
-        cid = _run(*docker, "create", "--pull=never", "--network", network, "--label", label,
-                   *options, image, *command, timeout=90)
-        if not re.fullmatch("[0-9a-f]{64}", cid):
-            raise RuntimeError("Docker returned an invalid container ID")
-        _run(*docker, "start", cid, timeout=90)
-        yield cid
-    finally:
-        if not re.fullmatch("[0-9a-f]{64}", cid):
-            cid = _run(*docker, "ps", "-aq", "--no-trunc", "--filter", f"label={label}")
-        if cid:
-            if not re.fullmatch("[0-9a-f]{64}", cid):
-                raise RuntimeError(f"Ambiguous ownership for {label}")
-            _run(*docker, "rm", "--force", "--volumes", cid, timeout=90)
-
-
 def copy_code(docker, node, recordings=False):
     # A tar stream keeps host folders, package directories and credentials out of the lab.
     data = io.BytesIO()
@@ -99,17 +77,17 @@ def sandbox(docker, game):
     clock_env = ["-e", "REFERENCE_SECONDS=" + SECONDS, "-e", "CLOCK_BASE64=" + clock]
     unpack = 'echo "$CLOCK_BASE64" | base64 -d > /tmp/time.so; unset CLOCK_BASE64; '
     with ExitStack() as stack:
-        pg = stack.enter_context(container(docker, "none", PG_IMAGE, [
+        pg = stack.enter_context(container(docker, PG_IMAGE, [
             *clock_env, "--tmpfs", "/var/lib/postgresql/data:rw,nosuid,nodev,size=2g",
             "-e", f"POSTGRES_DB={schema.TARGET_DATABASE}", "-e", "POSTGRES_HOST_AUTH_METHOD=trust",
             "--entrypoint", "sh",
         ], ["-ec", unpack + "export LD_PRELOAD=/tmp/time.so; exec docker-entrypoint.sh postgres "
             "-c listen_addresses=127.0.0.1 -c timezone=UTC -c jit=off"]))
         loopback = "container:" + pg
-        redis = stack.enter_context(container(docker, loopback, REDIS_IMAGE, [
+        redis = stack.enter_context(container(docker, REDIS_IMAGE, [
             *clock_env, "--entrypoint", "sh", "--tmpfs", "/data:rw,nosuid,nodev,size=256m",
         ], ["-ec", unpack + "export LD_PRELOAD=/tmp/time.so; exec docker-entrypoint.sh redis-server "
-            "--bind 127.0.0.1 --save '' --appendonly no"]))
+            "--bind 127.0.0.1 --save '' --appendonly no"], network=loopback))
         service = Services(docker, pg, redis)
         try:
             service.wait()
@@ -123,7 +101,7 @@ def sandbox(docker, game):
         except Exception:
             print(_run(*docker, "logs", "--tail", "15", pg), file=sys.stderr)
             raise
-        node = stack.enter_context(container(docker, loopback, IMAGE, [
+        node = stack.enter_context(container(docker, IMAGE, [
             *clock_env, "-e", "DATABASE_URL=" + DATABASE, "-e", "DIRECT_DATABASE_URL=" + DATABASE,
             "-e", "REDIS_URL=redis://127.0.0.1:6379/0", "-e", "TZ=UTC",
             "-e", "NODE_ENV=production", "-e", "LOG_LEVEL=error",
@@ -131,7 +109,7 @@ def sandbox(docker, game):
             "-e", "RESEND_API_KEY=re_local_fixture", "-e", "EMAIL_FROM=no-reply@example.invalid",
             "-e", "APP_URL=http://127.0.0.1:3002", "-e", "ACTIVITY_WORKER_MODE=off",
             "-e", "PORT=4000", "--entrypoint", "sh",
-        ], ["-ec", unpack + "exec sleep infinity"]))
+        ], ["-ec", unpack + "exec sleep infinity"], network=loopback))
         yield node
 
 
@@ -148,7 +126,7 @@ def main():
         build(docker, opt.game)
         return
     if opt.action == "audit":
-        with container(docker, "none", IMAGE, ["--entrypoint", "sleep"], ["infinity"]) as node:
+        with container(docker, IMAGE, ["--entrypoint", "sleep"], ["infinity"]) as node:
             copy_code(docker, node)
             subprocess.run([*docker, "exec", "-i", node, "node", "reference/refusals.cjs"],
                            input=(HERE / "recordings/routes.json").read_bytes(), check=True)
@@ -165,7 +143,7 @@ def main():
         options = ["--entrypoint", "sleep"]
         if not network.startswith("container:"):
             options += ["--add-host", "host.docker.internal:host-gateway"]
-        context = container(docker, network, IMAGE, options, ["infinity"])
+        context = container(docker, IMAGE, options, ["infinity"], network=network)
     else:
         if opt.network:
             parser.error("--network requires an explicit target")

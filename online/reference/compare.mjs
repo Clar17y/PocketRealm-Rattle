@@ -138,18 +138,18 @@ export class Comparator {
         pair(row.after.id, actual.after.id)
         pair(row.after.public_id, actual.after.public_id)
       }
-      const before = row.after, after = actual.after
-      if (!before || !after) continue
-      if (row.table === 'accounts' && before.password_hash !== row.before?.password_hash) {
+      const recorded = row.after, observed = actual.after
+      if (!recorded || !observed) continue
+      if (row.table === 'accounts' && recorded.password_hash !== row.before?.password_hash) {
         const pass = step.requests[0].body?.newPassword ?? step.requests[0].body?.password
-        if (pass && typeof after.password_hash === 'string' &&
-            before.password_hash.slice(0, 7) === after.password_hash.slice(0, 7) &&
-            await bcrypt.compare(pass, after.password_hash))
-          this.bind(before.password_hash, after.password_hash)
+        if (pass && typeof observed.password_hash === 'string' &&
+            recorded.password_hash.slice(0, 7) === observed.password_hash.slice(0, 7) &&
+            await bcrypt.compare(pass, observed.password_hash))
+          this.bind(recorded.password_hash, observed.password_hash)
       }
       if (['email_verification_tokens', 'password_reset_tokens'].includes(row.table) &&
-          !row.before && /^[0-9a-f]{64}$/.test(after.token_hash))
-        this.bind(before.token_hash, after.token_hash)
+          !row.before && /^[0-9a-f]{64}$/.test(observed.token_hash))
+        this.bind(recorded.token_hash, observed.token_hash)
     }
     const expected = { responses: step.responses, messages: step.messages, rows: step.rows }
     const actual = translate({ ...result, rows: [...pairs, ...remaining] }, this.inverse)
