@@ -3,6 +3,7 @@
 These observations describe the [pinned server](https://github.com/Clar17y/PocketRealm/tree/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src).
 They are useful when deciding whether a difference is an intentional fix. The comparator
 does not convert failures to successes or assume a refusal rolled back a transaction.
+The comparison ends at the last suite check and skips Redis contents and key lifetimes.
 
 ## Mail and sparring
 
@@ -41,19 +42,96 @@ the successful path. The same fixture covers a block, recovery and insufficient 
 * `expedition/expedition-no-room-auto` returns `NO_ROOM` after clearing the next-round
   timestamp. `recovery/decayed` returns `NODE_DEPLETED` after removing the resource node.
 
+## What actions count towards a reward
+
+Source paths below are relative to `apps/api/src/` at the pinned revision.
+
+* **Guild tax.** At 10%, crafting one plank costs 6 turns and reports no tax.
+  Crafting three costs 17 and credits 1 turn. In `tax/mine-copper` a request for
+  70 spends 67 and credits 6. The service rounds down from the actual debit.
+  After moving the member's last activity back a week, the 137-turn exploration
+  raises both contribution counters from 12 to 25. The weekly total carries over.
+  The mouse fight costs 50 turns and adds guild XP without a treasury credit.
+  See `services/guildTaxService.ts:130-148`, `services/gatheringRouteService.ts:337-362`
+  and `services/combat/startRouteService.ts:209`.
+* **Personal quests.** In `questing`, the same two 500-turn explorations complete
+  targets of 800 and 1,000. Progress stops at each target. The chest quest advances
+  on explorations 2 and 7. Two batches of swords complete the 24-item daily quest,
+  but the weekly quest counts rare or better items and takes four batches. The
+  defender earns Arena win and damage credit. A claimed kill quest pays 5 tokens.
+  See `services/questService.ts:288-317`, `services/exploration/startRouteService.ts:458-463`,
+  `services/crafting/craftRouteService.ts:284-289` and `routes/pvp.ts:113-135`.
+* **Shared contracts.** In `contracts`, two members contribute one gathering action
+  each. Completion awards 50 guild XP, 125 treasury turns and 7 renown. The third
+  action leaves the completed counter at 2 and adds no second reward or log entry.
+  Boss signup alone gives credit for a round, before anyone fights.
+  See `services/guildContractService.ts:145-189` and `routes/boss.ts:243`.
+
+## Combat and expedition outcomes
+
+* In `bossfall`, both participants receive XP, an Alpha Wolf Fang trophy drop and
+  the first boss achievement, even though one dealt zero damage. A bystander sees
+  the defeat with `myRewards: null` and no reward map. The kill closes the world
+  event and announces it globally and locally. When both fighters fall in the
+  second encounter, the event stays active and the wolf waits at 299 HP.
+  See `services/bossEncounter/resolution.ts:439-472,474-531`,
+  `services/bossLootService.ts:107-147` and `routes/boss.ts:179-194`.
+* In `conquest`, the fixture reduces the enemies' HP to exercise every room.
+  Five clears award 43 base tokens per member. Completion adds another 43.
+  The per-room auto-resolve bonuses add 10 to each player's spendable balance
+  only. The shop therefore shows **96** while the membership row records **86**.
+  Guild XP reaches 225 and renown stays at 17. See
+  `services/expeditionRoundService.ts:684-706` and `services/expeditionLootService.ts:151-164`.
+* In `brews`, both potion rotations defend in rounds 2 through 5, then attack
+  in round 6. With an empty stack the first action falls back to defence and
+  the attack comes in round 2. The first successful forge spends luck but keeps
+  protection. Failure consumes the remaining luck and protection, saving the
+  sword. The next failure destroys it. See `services/combat/startRouteService.ts:210`,
+  `services/buffService.ts:50-73` and `routes/crafting/forge.ts:187,228-242,274-275`.
+* In `escapes`, the wounded escape leaves 1 HP, the clean escape leaves 15 and
+  the knockout costs 104 turns to recover. The first fight leaves the golem at
+  102 of 120 HP. The next fight opens at 102. Aging the later wound by two hours
+  removes the old row and the next golem starts at full health.
+  See `services/persistedMobService.ts:62-81` and `services/combat/startRouteService.ts:184-189,402-408`.
+
+## Season archives and tavern announcements
+
+* **A successful merge response can contain failures.** In `finale`, all three
+  ranked entrants receive permanent achievements and hall of fame entries.
+  The merge returns HTTP 200 with one merged player and two errors. Foreign keys
+  from `pvp_matches.attacker_id` and `roulette_bets.player_id` prevent deletion of
+  the fighter and bettor. Each failed transaction rolls back its archive. The
+  third character is archived and removed. The season remains `ended`.
+  See `services/seasonMergeService.ts:530-617`.
+* In `tavern`, the quest board comments on an achievement and the guard on a
+  newly discovered zone. Reading a reaction writes a row for that listener,
+  NPC and activity. An immediate repeat returns null. After expiry even a new
+  listener gets null and leaves no row. See `services/chatActivityService.ts:302-355`.
+
 ## Concurrency
 
 In `guild/guild-upgrade-treasury-race` two players reserve distinct 5,000-turn upgrades
 against the same 5,000-turn treasury. Both returned 200. The resulting guild row held
 **−5,000 turns**. Treat this as an accounting defect when assessing intentional changes.
 
+In `recovery/resolve-twice` one player sends **Auto-Resolve** for the same one-room site twice.
+The checked-in run returned 200 and 500, with one 50-turn debit. The first recording
+attempt returned two successes and charged twice for the same room.
+The [transaction](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/encounterSiteCombatService.ts#L217)
+reads the site again, but neither locks it nor checks how many rows its delete removed.
+Check the turn bank and the rewards together when comparing a different schedule.
+
 Different schedules can give different replies or committed rows even with the same time
 and random draws. Two concurrent Arena challenges against the same defender can leave
 different final ratings. A guild project contribution or the final postage charge may go
 to either caller. Concurrent roulette bets can appear in different orders. The matrix
-lists each batch and its captured outcome. A replay compares the complete responses,
+lists each batch and its captured outcome. A replay compares statuses, bodies, recorded headers,
 live deliveries and row changes and reports differences even if the original can also
 produce them. Do not discard a difference simply because the request was concurrent.
+
+One reply can vary without a second player. `unseeded/vex-no-catalogue` reads a catalogue
+with no items. The original looks up all items at the same time and names whichever lookup
+fails first, so the item in its error message differs between runs.
 
 In `rechecks`, the defender's rating moves between the challenge's admission check
 and its transactional recheck. The original returns 409 `OUT_OF_BRACKET`, distinct

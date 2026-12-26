@@ -2,11 +2,15 @@
 
 These are local end-to-end observations of PocketRealm at `49b2bb4e`. They measure mixed
 authenticated traffic to one server process. Each level uses a fresh process and dataset
-in each of three trials. The client, API, PostgreSQL 16.16 and Redis 7.4.12 shared one Docker
+in each of three trials. The client, API, PostgreSQL and Redis shared one Docker
 loopback namespace. The machine reported an AMD Ryzen 7 5700X3D and 16 logical CPUs,
 running Node 24.22.3 on WSL 2. The database was on tmpfs with PostgreSQL JIT off.
-The compiler jobs were idle. The run checked for compilers at level boundaries and at
-five-second intervals.
+The game clock was frozen at 2026-06-17 12:00 UTC. These timings used the earlier
+xorshift32 stream per request. The functional recordings now use the Rattle generator
+in [`determinism.cjs`](../determinism.cjs). The timing samples have not been rerun.
+
+The author observed PostgreSQL 16.16 and Redis 7.4.12 and found compiler jobs idle
+at level boundaries and at five-second checks. The files contain no record of these observations.
 
 ## Workload
 
@@ -90,12 +94,14 @@ The columns show p95 in milliseconds at each player count, including failed requ
 | `POST /api/v1/combat/start` | 141.46 | 496.78 | 3,802.16 | 36,923.13 |
 
 One exploration request at 100 players and one at 1,000 players returned 500.
-Both logged a Prisma write conflict or deadlock. No requests hit the 180-second deadline.
+The author saw a write conflict or deadlock in both server logs. Those logs were not saved.
+No requests hit the 180-second deadline.
 The profiles were run separately. Differences between them also include run-to-run variation.
 
 ## Earlier 20-second deadline
 
-The [initial run](20s) used the same HTTP sequence with a 20-second client deadline.
+The [initial run](20s) used an earlier version of `bench.mjs` with the same HTTP sequence.
+The author reports a 20-second client deadline. Those files lack the `timeoutMs` field.
 At 1,000 players the client timed out 5,915 times. There were also nine HTTP 500 responses,
 five fetch errors, two `ALREADY_IN_ZONE` and four `WRONG_ZONE` replies. A timed-out action
 may still complete on the server. The following request may therefore observe a different

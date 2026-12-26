@@ -22,20 +22,32 @@
     {
       "suite": "baglimits",
       "steps": 21,
-      "mismatchedSteps": 2,
-      "differences": 46
+      "mismatchedSteps": 1,
+      "differences": 24
     },
     {
       "suite": "boss",
       "steps": 28,
-      "mismatchedSteps": 9,
-      "differences": 48
+      "mismatchedSteps": 0,
+      "differences": 0
+    },
+    {
+      "suite": "bossfall",
+      "steps": 11,
+      "mismatchedSteps": 0,
+      "differences": 0
+    },
+    {
+      "suite": "brews",
+      "steps": 21,
+      "mismatchedSteps": 0,
+      "differences": 0
     },
     {
       "suite": "casino",
       "steps": 32,
-      "mismatchedSteps": 1,
-      "differences": 12
+      "mismatchedSteps": 2,
+      "differences": 18
     },
     {
       "suite": "catalog",
@@ -57,13 +69,25 @@
     },
     {
       "suite": "combat",
-      "steps": 56,
+      "steps": 55,
+      "mismatchedSteps": 0,
+      "differences": 0
+    },
+    {
+      "suite": "conquest",
+      "steps": 17,
       "mismatchedSteps": 0,
       "differences": 0
     },
     {
       "suite": "contention",
       "steps": 4,
+      "mismatchedSteps": 0,
+      "differences": 0
+    },
+    {
+      "suite": "contracts",
+      "steps": 10,
       "mismatchedSteps": 0,
       "differences": 0
     },
@@ -76,8 +100,8 @@
     {
       "suite": "craftlimits",
       "steps": 28,
-      "mismatchedSteps": 2,
-      "differences": 33
+      "mismatchedSteps": 1,
+      "differences": 14
     },
     {
       "suite": "degraded",
@@ -92,8 +116,20 @@
       "differences": 0
     },
     {
+      "suite": "escapes",
+      "steps": 5,
+      "mismatchedSteps": 0,
+      "differences": 0
+    },
+    {
       "suite": "expedition",
       "steps": 81,
+      "mismatchedSteps": 0,
+      "differences": 0
+    },
+    {
+      "suite": "finale",
+      "steps": 17,
       "mismatchedSteps": 0,
       "differences": 0
     },
@@ -106,8 +142,8 @@
     {
       "suite": "friends",
       "steps": 63,
-      "mismatchedSteps": 1,
-      "differences": 8
+      "mismatchedSteps": 3,
+      "differences": 13
     },
     {
       "suite": "gifts",
@@ -124,8 +160,8 @@
     {
       "suite": "guild",
       "steps": 107,
-      "mismatchedSteps": 2,
-      "differences": 32
+      "mismatchedSteps": 1,
+      "differences": 2
     },
     {
       "suite": "interruptions",
@@ -188,6 +224,12 @@
       "differences": 8
     },
     {
+      "suite": "questing",
+      "steps": 22,
+      "mismatchedSteps": 0,
+      "differences": 0
+    },
+    {
       "suite": "quests",
       "steps": 38,
       "mismatchedSteps": 0,
@@ -202,14 +244,14 @@
     {
       "suite": "recovery",
       "steps": 7,
-      "mismatchedSteps": 2,
-      "differences": 55
+      "mismatchedSteps": 4,
+      "differences": 94
     },
     {
       "suite": "rooms",
-      "steps": 16,
-      "mismatchedSteps": 2,
-      "differences": 25
+      "steps": 17,
+      "mismatchedSteps": 0,
+      "differences": 0
     },
     {
       "suite": "seasons",
@@ -242,6 +284,18 @@
       "differences": 0
     },
     {
+      "suite": "tavern",
+      "steps": 10,
+      "mismatchedSteps": 0,
+      "differences": 0
+    },
+    {
+      "suite": "tax",
+      "steps": 6,
+      "mismatchedSteps": 0,
+      "differences": 0
+    },
+    {
       "suite": "templates",
       "steps": 35,
       "mismatchedSteps": 0,
@@ -267,9 +321,9 @@
     },
     {
       "suite": "versions",
-      "steps": 26,
-      "mismatchedSteps": 0,
-      "differences": 0
+      "steps": 30,
+      "mismatchedSteps": 17,
+      "differences": 362
     },
     {
       "suite": "versions-missing",
