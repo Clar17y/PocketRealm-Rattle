@@ -84,6 +84,13 @@ pub fn card(f: &Fight, now: u64) -> Outcome<String> {
     Ok(out)
 }
 
+/// For somebody who has left the zone but not the fight, instead of the line
+/// that says where the boss is.
+pub fn away(f: &Fight) -> String {
+    format!("You are still signed up for round {} against the world boss in {}. You fight on from anywhere and can lose health and gold.",
+        f.round + 1, atlas::name(f.zone))
+}
+
 // Threat is kept in half points.
 fn points(halves: i64) -> String {
     let n = halves.unsigned_abs();
@@ -249,8 +256,8 @@ impl View<'_> {
             let aim = if place.is_some() { "change that" } else { "sign up" };
             // A fight that has ended never gets here.
             let _ = match bosses::refusal(code) {
-                "WRONG_ZONE" => write!(out, r#"<p>You must be in the boss zone to {}. The boss is in {} and you are in {}. <a href="/map">Open the map</a></p>"#,
-                    aim, atlas::name(f.zone), page::here(g)),
+                "WRONG_ZONE" => write!(out, r#"<p>{}You must be in the boss zone to {}. The boss is in {} and you are in {}. <a href="/map">Open the map</a></p>"#,
+                    if place.is_some() { "You fight on from anywhere. " } else { "" }, aim, atlas::name(f.zone), page::here(g)),
                 "IS_RECOVERING" => write!(out, r#"<p>You must recover before you can {}. <a href="/rest">Visit camp</a></p>"#, aim),
                 _ => write!(out, "<p>Signing up costs {} turns. You have {}.</p>", boss_log::PLACE, amount(g.view(now)?.turns)),
             };
@@ -863,7 +870,7 @@ mod tests {
         for (s, g, text) in [(&s, &poor, "Signing up costs 200 turns. You have 199."), (&s, &hurt, "You must recover before you can sign up."),
             (&s, &full, "This save has reached its limit for changes."),
             (&s, &away, "You must be in the boss zone to sign up. The boss is in Deep Forest and you are in Forest Edge."),
-            (&paid, &hurt, "You must recover before you can change that."), (&paid, &away, "You must be in the boss zone to change that.")] {
+            (&paid, &hurt, "You must recover before you can change that."), (&paid, &away, "<p>You fight on from anywhere. You must be in the boss zone to change that. The boss is in Deep Forest and you are in Forest Edge.")] {
             let html = render(&group, s, 1, g, "/bosses", at, None, None).unwrap();
             sound(&html);
             assert!(html.contains(text) && !html.contains("<form"), "{text}");

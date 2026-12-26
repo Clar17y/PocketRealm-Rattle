@@ -322,10 +322,12 @@ impl Party {
             self.standings[slot] = Summary::from_game(&g);
         }
         if path == "/journey" || path == "/play/explore" { return Ok(self.sighting(actor, &g, response)); }
-        match self.bosses.state.open().filter(|_| path == "/events") {
-            Some(f) => Ok(response.replace(&event_page::lair(f.zone), &boss_page::card(f, time)?)),
-            None => Ok(response),
-        }
+        let Some(f) = self.bosses.state.open() else { return Ok(response) };
+        let news = if path == "/events" { boss_page::card(f, time)? }
+            else if f.place(actor).is_some() && crate::world::zone(&g) != f.zone { boss_page::away(f) }
+            else { return Ok(response) };
+        // Texts of players have no tags, so only the link itself matches.
+        Ok(response.replace(&format!(">{}</a>", event_page::lair(f.zone)), &format!(">{}</a>", news)))
     }
 
     fn unsent(&self, save: &Store, actor: u32, form: &str, code: &str, time: u64) -> Outcome<String> {
@@ -686,6 +688,30 @@ mod tests {
         assert!(matches!(post(2, 0, "Hi+", "Once"), Err(("STALE_FORM", Err("STALE_FORM")))));
         kept(post(2, 0, "Hi", "Another"), "STALE_FORM", &[">Another</textarea>", r#"name="rev" value="1""#, "another letter"]);
         assert!(matches!(post(2, 1, "Hi", "%"), Err(("INVALID_FORM", Err("INVALID_FORM")))));
+        camp.close();
+    }
+
+    #[test]
+    fn a_fighter_who_leaves_the_zone_is_told_what_goes_on() {
+        let (group, members, at) = hunters();
+        let mut camp = Camp::new("away", &group, &members);
+        let mut ledger = camp.start(at).unwrap();
+        ledger.run(&mut camp.files(), Job::Spawn(BOSSES[0], 2, 7), at).unwrap();
+        for actor in [1, 2] {
+            let (d, s) = ledger.prepare(&camp.files(), Command::Join(actor, true), at).unwrap();
+            ledger.commit(&mut camp.files(), &d, s).unwrap();
+        }
+        let mut p = Party::new(&camp.store, &camp.dir, &[], at).unwrap();
+        let near = "A world boss is in Deep Forest.";
+        let away = r#"<p class="notice"><a href="/c/Hazel/bosses">You are still signed up for round 1 against the world boss in Deep Forest. You fight on from anywhere and can lose health and gold.</a></p>"#;
+        let see = |p: &mut Party, actor: u32, path: &str| p.member(&camp.store, actor, path, None, at, 0).unwrap();
+        for actor in [1, 2, 3] { assert!(see(&mut p, actor, "/").contains(near)); }
+        for actor in [1, 3] { send(&mut p, &camp, actor, "/play/travel", "&destination=1", at).unwrap(); }
+        for (actor, fights) in [(1, true), (2, false), (3, false)] {
+            let html = see(&mut p, actor, "/");
+            assert_eq!((html.contains(near), html.contains(away)), (!fights, fights));
+        }
+        assert!(see(&mut p, 1, "/bosses").contains("You fight on from anywhere. You must be in the boss zone to change that."));
         camp.close();
     }
 
