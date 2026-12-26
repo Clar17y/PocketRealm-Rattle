@@ -2,7 +2,8 @@
 
 All writes run with the actor and turn bank held. Database faults abort the action.
 Refusals that keep cleanup, allocation or lockout changes are marked for commit.
-Live messages leave with the action.
+Live messages leave with the action. What an action owes to the guild is settled once, as the last step of `run`.
+A refusal and a lost fight owe nothing. A cleared room counts its victims for the contracts without a point for the guild.
 
 ## Fights
 
