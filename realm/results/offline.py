@@ -99,9 +99,10 @@ class Recorded:
 
     def test_report_table_and_figures(self):
         check, build = self.check, self.build
+        lines, known = check.coverage_table(), check.statements()
         # The draft already states what does not depend on the build.
-        check.check_report((check.HERE / "REPORT.md").read_text(encoding="utf8"), check.statements())
-        lines, sentences = check.coverage_table(), check.statements() + check.figures(build)
+        check.recorded.check_report((check.HERE / "REPORT.md").read_text(encoding="utf8"), lines, known)
+        sentences = known + check.figures(build)
 
         def observe(text, build=build):
             with patch.object(Path, "read_text", return_value="\n".join(text)):

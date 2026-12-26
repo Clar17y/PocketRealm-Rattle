@@ -1,10 +1,11 @@
 """Play the Arena in a private Linux party. Run with python3 -B pvp_restart.py BINARY ASSETS.
 
 Three members scout, challenge, take revenge and spar over loopback HTTP with a
-fixed clock. Only the experience of their first levels is supplied. Ratings,
-records and prices are also computed here, apart from the game. Every decision
-is interrupted after each file. Never print responses, sessions, letters or
-save bytes.
+fixed clock. Only the experience of their first levels and the gold for one
+letter are supplied. Ratings, records and prices are also computed here, apart
+from the game. Every decision is interrupted after each file. A room by hand
+goes on after an attack and after a world boss. Never print responses,
+sessions, letters or save bytes.
 """
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -15,10 +16,13 @@ from pathlib import Path
 import re
 from struct import calcsize, pack, unpack_from
 import sys
+from tempfile import TemporaryFile
 from threading import Barrier
 from time import monotonic, sleep
+from traceback import extract_tb
 from unittest.mock import patch as replaced
 
+from boss_restart import RESUME, clock, root, start
 import friend_restart as party
 from friend_restart import A, B, C, NAMES, NOW, canonical, expect, fixture, frame, require, world
 from build_restart import player
@@ -26,6 +30,7 @@ from casino_restart import tabled
 from event_restart import events_file
 from hunt_restart import patch
 from lifecycle import HERO, encode, instance, request
+from mail_restart import mailbox, text_bytes
 from world_compare import prefix
 
 GROUP, MAIL, ARENA, BOSSES, EVENTS = "realm.save", "mail.save", "arena.save", "encounters.save", "events.save"
@@ -33,10 +38,12 @@ CASINO, ACCOUNTS = "casino.save", "accounts.save"
 MEMBERS = tuple(f"member-P{i:02}.save" for i in (1, 2, 3))
 HOUR = 3_600_000
 WEEK = 7 * 24 * HOUR
-LEVEL, XP = 12, 14_400
+# A letter costs so much gold. Nothing in the Arena takes or gives any.
+LEVEL, XP, GOLD = 12, 14_400, 25
 # Words of a campaign that a fight may change. The attacker pays turns and keeps
 # health, stamina and mana as they are after the fight, each with its clock.
 REVISION, HEALTH, CONDITION = 1, 6, 19
+PURSE = 22
 PAID = {REVISION, 2, 3, 4, *range(HEALTH, 12)}
 # Three challenges every six hours. Then every pair is free again.
 ROUNDS = 6
@@ -51,22 +58,12 @@ PLAY = "/play/arena-"
 
 
 def trained(name):
-    """An exact birth after its first saved action, with the experience of level twelve."""
+    """An exact birth after its first saved action, with the experience of level twelve and the price of one letter."""
     outer, base = player(party.campaign(name))
-    return outer + patch(base, {0: 2, 22: XP, 23: LEVEL + 4})
+    return outer + patch(base, {0: 2, 21: GOLD, 22: XP, 23: LEVEL + 4})
 
 
 START = {GROUP: FRIENDS, **{key: trained(name) for key, name in zip(MEMBERS, NAMES)}}
-
-
-@contextmanager
-def root(records):
-    """A folder with these files, in which everybody already has an account."""
-    with fixture() as save:
-        for name, raw in records.items():
-            save.with_name(name).write_bytes(raw)
-        save.with_name(ACCOUNTS).write_bytes(party.enrolled(records[GROUP]))
-        yield save
 
 
 def everything(save):
@@ -91,36 +88,51 @@ def guard(save):
 
 @contextmanager
 def server(app, save, at, args=party.PARTY):
-    with replaced.object(party, "NOW", at), party.server(app, save, args) as live:
+    with clock(at), party.server(app, save, args) as live:
         yield live
+
+
+def refused(app, save, at, reason):
+    """The game does not start, writes nothing and says why."""
+    with TemporaryFile() as log, replaced.object(party, "ERRORS", log), clock(at):
+        party.refused(app, save, RESUME)
+        log.seek(0)
+        require(log.read() == f"PocketRealm stopped. {reason}\n".encode(), "reason of a refused start")
 
 
 class Seat:
     """One signed-in member. The forms name the revision of the campaign on disk."""
 
     def __init__(self, live, save, name):
-        self.save, self.name, self.actor = save, name, NAMES.index(name) + 1
-        self.client = live.login(name, revision(files(save), self.actor))
+        self.name, self.actor = name, NAMES.index(name) + 1
+        self.file = save.with_name(MEMBERS[self.actor-1])
+        self.client = live.login(name, self.rev)
 
     @property
     def rev(self):
-        return revision(files(self.save), self.actor)
+        return int(player(self.file.read_bytes())[1].split()[REVISION])
 
     def get(self, path="/arena", status=200, code=None):
         return expect(self.client.request(path), status, code).decode()
 
-    def form(self, target, rev=None):
-        return self.client.fields(self.rev if rev is None else rev, target=target)
+    def form(self, target):
+        return self.client.fields(self.rev, target=target)
+
+    def shown(self, page, action):
+        """What a browser sends without a choice: the hidden fields of one form on a page."""
+        form = re.search(rf'<form method="post" action="[^"]*/play/{action}">.*?</form>', page, re.S)
+        require(form, "form on the page")
+        return dict(re.findall(r'<input type="hidden" name="(\w+)" value="([^"]*)">', form[0]))
+
+    def press(self, page, action, **choice):
+        """Send a form that the page shows."""
+        return expect(self.client.request("/play/" + action, self.shown(page, action) | choice), 200).decode()
 
     def post(self, op, form, status=200, code=None):
         return expect(self.client.request(PLAY + op, form), status, code).decode()
 
     def act(self, op, target, status=200, code=None):
         return self.post(op, self.form(target), status, code)
-
-
-def revision(state, actor):
-    return int(player(state[MEMBERS[actor-1]])[1].split()[1])
 
 
 def turns(page):
@@ -223,31 +235,32 @@ def recovered(app, before, after, record, order, at):
     for state in stops(before, after, record, order):
         with root(state) as save:
             # An hour passes before the restart. The decision keeps its own time.
-            with server(app, save, at + HOUR, ("party",)):
+            with server(app, save, at + HOUR, RESUME):
                 require(files(save) == after, "finished decision")
             with guard(save), server(app, save, at + HOUR):
                 pass
         count += 1
-    # A third version of a file, a missing one or a second unfinished decision stops the start.
+    # A letter that is being sent is finished in the same way.
+    mail, sender = before.get(MAIL, mailbox(0, (0,)*len(NAMES), ())), before[MEMBERS[0]]
+    letter = mail[:4] + b"\1" + mail[5:] + pack("<IBBQ", 2, 1, 2, at) + text_bytes("x") + text_bytes("y") + pack("<I", len(sender)) + sender
+    with root(before | {MAIL: letter}) as save:
+        start(app, save, at)
+        sent = files(save)
+        require(changed(before, sent) == {MEMBERS[0], MAIL} and sent[MAIL] != letter and
+                differences(sender, sent[MEMBERS[0]], 1) == {REVISION, PURSE}, "an unfinished letter alone")
+    # A third version of a file, a missing one or both decisions together stop the start.
     actor = order[0]
     other = next(key for key in MEMBERS if key not in order)
     outer, base = player(before[actor])
     spent = outer + patch(base, {0: int(base.split()[1]) + 1})
-    letter = b"PRM1\1" + pack("<QB", NOW, len(NAMES)) + b"".join(bytes([len(n)]) + n.encode() + pack("<I", 0) for n in NAMES)
-    letter += pack("<IQH", 0, NOW, 0) + pack("<IBBQ", 2, 1, 2, NOW) + pack("<H", 1) + b"x" + pack("<H", 1) + b"y"
-    letter += pack("<I", len(before[MEMBERS[0]])) + before[MEMBERS[0]]
     whole = before | {ARENA: record}
-    bad = [whole | {actor: spent}, {k: v for k, v in whole.items() if k != other},
-           whole | {ARENA: record[:-1]}, whole | {ARENA: record + b"\0"}, whole | {MAIL: letter}]
-    for state in bad:
+    bad = [(whole | {actor: spent}, "SAVE_CONFLICT"), ({k: v for k, v in whole.items() if k != other}, "NOT_FOUND"),
+           (whole | {ARENA: record[:-1]}, "INVALID_SAVE"), (whole | {ARENA: record + b"\0"}, "INVALID_SAVE"),
+           (whole | {MAIL: letter}, "SAVE_CONFLICT")]
+    for state, reason in bad:
         with root(state) as save:
-            party.refused(app, save, ("party",)) if at == NOW else later(app, save, at)
+            refused(app, save, at, reason)
     return count, len(bad)
-
-
-def later(app, save, at):
-    with replaced.object(party, "NOW", at):
-        party.refused(app, save, ("party",))
 
 
 def privacy(live, save, seat, other, form):
@@ -366,12 +379,11 @@ def play(app, before):
             step(save, (MEMBERS[1], MEMBERS[0]), 0, 2, 1, NOW + HOUR)
             require(turns(b.get()) == rich - 250 and "Revenge" in b.get("/arena/history"), "revenge")
             # Reading alerts is free and private.
-            shown = re.search(r'arena-read"><input type="hidden" name="csrf"[^>]*><input type="hidden" name="player"[^>]*>'
-                              r'<input type="hidden" name="rev" value="(\d+)"', b.get("/arena/alerts"))
-            require(shown, "alert form")
+            page = b.get("/arena/alerts")
+            require(int(b.shown(page, "arena-read")["first"]) == 2, "the oldest alert on the page")
             campaigns = [before[key] for key in MEMBERS]
             for _ in range(2):
-                b.post("read", b.client.fields(int(shown[1])))
+                b.press(page, "arena-read")
             before = files(save)
             require([before[key] for key in MEMBERS] == campaigns, "free reading")
             with guard(save):
@@ -472,9 +484,10 @@ def season(app, town):
                     left = int(re.search(r"You have (\d+) HP left", page)[1])
                     clean, limp = "escape relatively unscathed" in page, "limp away wounded" in page
                     require(int(words(after[MEMBERS[a-1]])[1][HEALTH]) == left, "health after a fight")
-                    # Knocked out attackers get away with 15 percent of their health or with one point.
-                    require(left == (15 if clean else 1 if limp else left) and not clean & limp and
-                            (score == .5 or (clean or limp) == (score == 0)), "defeat")
+                    # Beaten attackers get away with 15 percent of their health or with one point.
+                    require(clean + limp == (score == 0) or score == .5 and not (clean and limp), "one escape after a defeat")
+                    require(not clean or left == 15, "health after a clean escape")
+                    require(not limp or left == 1, "health after a narrow escape")
                     other = dict(Victory="Defeat!", Defeat="Victory!", Draw="Draw!")[end]
                     require(f"<h2>{other}</h2>" in theirs.get(f"/arena/fight/{mark}"), "the other side")
                     # Only a win against somebody else's attack unlocks a goal.
@@ -495,51 +508,86 @@ def season(app, town):
     return done, before, ends, sum(map(len, goals.values()))
 
 
-def two_decisions(app):
-    """A paid place at a world boss and a friendly fight. A start finishes either one and refuses both together."""
-    # The first boss can appear half a day after the party's birth.
-    at = NOW + 13 * HOUR
+def join(live, save, **choice):
+    c = Seat(live, save, C)
+    c.press(c.get("/bosses"), "boss-join", **choice)
 
-    def played(state, act):
-        with root(state) as save:
-            with server(app, save, at) as live:
-                act(live, save)
-            return everything(save)
 
-    def join(live, save):
-        c = Seat(live, save, C)
-        form = re.search(r'<form method="post" action="[^"]*/play/boss-join">.*?</form>', c.get("/bosses"), re.S)[0]
-        fields = dict(re.findall(r'<input type="hidden" name="(\w+)" value="([^"]*)">', form))
-        expect(c.client.request("/play/boss-join", fields), 200)
+def played(app, state, at, act=lambda live, save: None):
+    """All files after one visit."""
+    with root(state) as save:
+        with server(app, save, at) as live:
+            act(live, save)
+        return everything(save)
 
-    # Cedar has explored Forest Edge with a last quiet journey and walked on to Deep Forest.
+
+def beside_a_boss(app, at):
+    """Cedar has explored Forest Edge with a last quiet journey and walked on to Deep Forest, where a world boss appears."""
     outer, base = player(START[MEMBERS[2]])
     base = patch(base, {17: 1, 18: 0, 249: 30_000, 250: 3})
     leg = [NOW, 2500, 2500, 4, 27_500, 0, 0, 0, 0, 100, 100, *[0]*12, 1, 2500, 5, 3, 1, 0, 0, 0, 0]
     base = base.rstrip().rsplit(b" ", 1)[0] + b" " + " ".join(map(str, leg)).encode() + base[len(base.rstrip()):]
-    before = played(START | {MEMBERS[2]: outer + prefix(2, 1, 0, 15) + base}, lambda live, save: None)
-    require(before[BOSSES][HEAD+78:HEAD+89] == bytes.fromhex("01000000000000000e0200"), "a boss in the forest")
-    joined = played(before, join)
-    sparred = played(before, lambda live, save: Seat(live, save, A).act("spar", 2))
+    state = played(app, START | {MEMBERS[2]: outer + prefix(2, 1, 0, 15) + base}, at)
+    require(state[BOSSES][HEAD+78:HEAD+89] == bytes.fromhex("01000000000000000e0200"), "a boss in the forest")
+    return state
+
+
+def two_decisions(app, before, at):
+    """A paid place at a world boss and a friendly fight. A start finishes either one and refuses both together."""
+    joined = played(app, before, at, join)
+    sparred = played(app, before, at, lambda live, save: Seat(live, save, A).act("spar", 2))
     place = interrupted(before[BOSSES], at, (0, 3, 0, 0), [before[MEMBERS[2]]])
     spar = pending(before, 2, 1, 2, at)
     for records, after in (({BOSSES: place}, joined), ({ARENA: spar}, sparred)):
-        require(played(before | records, lambda live, save: None) == after, "one unfinished decision")
+        require(played(app, before | records, at) == after, "one unfinished decision")
     with root(before | {BOSSES: place, ARENA: spar}) as save:
-        later(app, save, at)
+        refused(app, save, at, "SAVE_CONFLICT")
+
+
+def knocked_out(app, wild, at):
+    """The boss knocks Cedar out between two rounds by hand. The room waits until Cedar has recovered."""
+    # What the page shows of the enemies and of the rounds, without the choice of a target.
+    room = lambda page: (re.search(r"<h1>(Round \d+)</h1>", page)[1], re.findall(r"\d+ / \d+ HP", page), page.count("<details"))
+    with root(wild) as save:
+        with server(app, save, at) as live:
+            c = Seat(live, save, C)
+            # A short search finds a site beside the boss.
+            expect(c.client.request("/play/explore", c.client.fields(c.rev, turns=100, tier=1)), 200)
+            c.press(c.get("/sites"), "site-start")
+            c.press(c.get("/site-fight"), "site-round", target=0)
+            opened = room(c.get("/site-fight"))
+            require(opened[0] == "Round 2", "open room")
+            join(live, save, auto=1)
+        # Cedar signs up again by itself. Every start plays the round that became due.
+        for hours in range(1, 25):
+            with server(app, save, at + hours * HOUR) as live:
+                c = Seat(live, save, C)
+                if "You were knocked out" not in c.get("/rest"):
+                    c.shown(c.get("/site-fight"), "site-round")
+                    continue
+                with guard(save):
+                    page = c.get("/site-fight")
+                    require("A world boss knocked you out." in page and room(page) == opened, "a waiting room")
+                    require(re.findall(r'action="[^"]*/play/([\w-]+)"', page) == ["abandon-world"], "only giving up is offered")
+                    for op, more in (("site-round", dict(target=0)), ("world-room", dict(site=3))):
+                        expect(c.client.request("/play/" + op, c.client.fields(c.rev, **more)), 400, "IS_RECOVERING")
+                expect(c.client.request("/play/recover", c.client.fields(c.rev)), 200)
+                page = c.get("/site-fight")
+                require("A world boss knocked you out." not in page and room(page) == opened, "the same room")
+                c.press(page, "site-round", target=0)
+                return hours
+    raise AssertionError("the boss knocks nobody out")
 
 
 def replaced_files(app, state, older, at):
     """An older file put back while the game runs stops it. Nothing is written over it."""
-    # Events begin after five minutes of a running clock, so this land is supplied. So are a round of the casino
-    # that nobody bet on and the gold for a letter. The boss comes by itself.
-    outer, base = player(state[MEMBERS[0]])
-    state = state | {EVENTS: events_file([NOW, 7, 0]), CASINO: tabled(1, NOW, 5, []), MEMBERS[0]: outer + patch(base, {21: 25})}
+    # Events begin after five minutes of a running clock, so this land is supplied. So is a round of the casino
+    # that nobody bet on. The boss comes by itself.
+    state = state | {EVENTS: events_file([NOW, 7, 0]), CASINO: tabled(1, NOW, 5, [])}
     older = older | {EVENTS: events_file([NOW, 7, 0])}
     fight = lambda a: (PLAY + "fight", a.form(2))
     # A letter does not touch the Arena. Even so it is not written beside a file that somebody replaced.
-    draft = lambda a: int(re.search(r'mail-send">.*?name="rev" value="(\d+)"', a.get("/mail/write/2"), re.S)[1])
-    letter = lambda a: ("/play/mail-send", a.client.fields(draft(a), to=2, subject="Hello", body="Hello"))
+    letter = lambda a: ("/play/mail-send", a.shown(a.get("/mail/write/2"), "mail-send") | dict(to=2, subject="Hello", body="Hello"))
     cases = [(fight, key) for key in (ARENA, *MEMBERS[:2], MAIL, BOSSES, EVENTS, CASINO, ACCOUNTS)] + [(letter, ARENA)]
     for act, key in cases:
         with root(state) as save, server(app, save, at) as live:
@@ -665,16 +713,26 @@ def damaged(app, state, at):
     cases.append(raw[:HEAD+9] + b"\xff" + raw[HEAD+10:])
     for spot in (LINES - 8, LINES, LINES + 4, LINES + 8, LINES + 12, LINES + 28):
         cases.append(raw[:spot] + bytes([raw[spot] ^ 1]) + raw[spot+1:])
-    folders = [state | {ARENA: bad} for bad in cases]
+    folders = [(state | {ARENA: bad}, "INVALID_SAVE") for bad in cases]
     # Neither side of a finished decision can be put back alone.
-    folders += [{k: v for k, v in state.items() if k != ARENA}, state | {MEMBERS[0]: START[MEMBERS[0]]}]
-    for folder in folders:
+    folders += [({k: v for k, v in state.items() if k != ARENA}, "SAVE_CONFLICT"),
+                (state | {MEMBERS[0]: START[MEMBERS[0]]}, "SAVE_CONFLICT")]
+    for folder, reason in folders:
         with root(folder) as save:
-            later(app, save, at)
-    # An earlier clock than the record is refused too.
+            refused(app, save, at, reason)
+    return len(folders)
+
+
+def turned_back(app, state, at):
+    """The game does not start with a clock before the last change of the shared record. Reading alerts changes nothing else."""
     with root(state) as save:
-        later(app, save, at - 1)
-    return len(folders) + 1
+        with server(app, save, at) as live:
+            b = Seat(live, save, B)
+            b.press(b.get("/arena/alerts"), "arena-read")
+        require(changed(state, files(save)) == {ARENA}, "read alerts")
+        refused(app, save, at - 1, "INVALID_SAVE")
+        with guard(save):
+            start(app, save, at)
 
 
 def compatibility(app, town):
@@ -697,8 +755,7 @@ def compatibility(app, town):
         a.act("fight", 3, 400, "TARGET_INSUFFICIENT_LEVEL")
 
 
-def run(binary, assets):
-    app = binary.resolve(), assets.resolve()
+def run(app):
     town = walk(app)
     compatibility(app, town)
     story, last = play(app, town)
@@ -706,31 +763,36 @@ def run(binary, assets):
     done = story + bouts
     totals = [recovered(app, *entry) for entry in done]
     broken = damaged(app, last, NOW + 6 * HOUR)
-    conflicts = replaced_files(app, last, story[1][1], NOW + 13 * HOUR)
-    two_decisions(app)
+    turned_back(app, last, NOW + 7 * HOUR)
+    # The first boss can appear half a day after the party's birth.
+    at = NOW + 13 * HOUR
+    conflicts = replaced_files(app, last, story[1][1], at)
+    wild = beside_a_boss(app, at)
+    two_decisions(app, wild, at)
+    hours = knocked_out(app, wild, at)
     room = in_a_room(app, town)
     social = acquainted(app, town)
     digest = sha256()
     for name, raw in [*sorted(last.items()), *sorted(final.items())]:
         digest.update(pack("<I", len(name)) + name.encode() + pack("<I", len(raw)) + raw)
     return dict(decisions=len(done), stops=sum(n for n, _ in totals), refusedStarts=sum(n for _, n in totals),
-                damaged=broken, conflicts=conflicts, rounds=ROUNDS, fights=len(bouts), victories=ends["Victory"], defeats=ends["Defeat"],
-                draws=ends["Draw"], cleanEscapes=ends["clean"], goals=goals, scouts=1, spars=1, races=1, lostReplies=1, roomRounds=room,
+                damaged=broken, earlierClocks=1, conflicts=conflicts, rounds=ROUNDS, fights=len(bouts),
+                victories=ends["Victory"], defeats=ends["Defeat"], draws=ends["Draw"], cleanEscapes=ends["clean"], goals=goals,
+                scouts=1, spars=1, races=1, lostReplies=1, roomRounds=room, knockedOutAfterHours=hours,
                 saves_sha256=digest.hexdigest(), **social)
 
 
-if __name__ == "__main__":
+def main(run, file):
+    """Print a driver's result. A failure shows only its line numbers and our own words. Other messages may hold private bytes."""
+    name = Path(file).stem
     if len(sys.argv) != 3:
-        raise SystemExit(__doc__)
+        sys.exit(f"usage: {name}.py BINARY ASSETS")
     try:
-        print(canonical(run(Path(sys.argv[1]), Path(sys.argv[2]))))
+        print(canonical(run(tuple(Path(arg).resolve() for arg in sys.argv[1:]))))
     except Exception as exc:
-        # Even parser and helper exception messages may contain private bytes.
-        tb = exc.__traceback__
-        lines = []
-        while tb:
-            if tb.tb_frame.f_code.co_filename == __file__:
-                lines.append(str(tb.tb_lineno))
-            tb = tb.tb_next
-        label = str(exc) if type(exc) is AssertionError else type(exc).__name__
-        sys.exit("pvp_restart failed at lines " + ", ".join(lines) + ": " + label)
+        lines = [str(frame.lineno) for frame in extract_tb(exc.__traceback__) if frame.filename == file]
+        sys.exit(f"{name} failed at lines {', '.join(lines)}: {exc if type(exc) is AssertionError else type(exc).__name__}")
+
+
+if __name__ == "__main__":
+    main(run, __file__)
