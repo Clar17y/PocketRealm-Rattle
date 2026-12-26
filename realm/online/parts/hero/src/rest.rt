@@ -31,7 +31,7 @@ fn changed(value: Pool) -> Work<Json> {
 impl Hero {
     pub(super) fn pools(&self, tx: &mut Tx<'_>) -> Work<Done> {
         let player = &self.player;
-        let (label, spent, details, mut reply, after) = match self.action {
+        let (label, spent, details, mut reply, after, tax) = match self.action {
             Action::Hp => return match pools::hp(tx, player)? {
                 Some(state) => Ok(json(200, &hp(state)?)), None => Ok(self.missing()),
             },
@@ -44,7 +44,8 @@ impl Hero {
                     Ok(value) => value, Err(error) => return Ok(refused(&error, &self.request)),
                 };
                 let result = object! { "previousState": "recovering", "currentHp": value.current, "maxHp": value.max };
-                ("recovery", value.turns_spent, result.clone(), result, value.after)
+                // Recovery never contributes to the guild.
+                ("recovery", value.turns_spent, result.clone(), result, value.after, None)
             }
             Action::Rest(kind, turns) => {
                 let value = match pools::rest(tx, player, kind, turns)? {
@@ -61,24 +62,19 @@ impl Hero {
                         "previousValue": value.previous, "newValue": value.current, "max": value.max };
                     (label, result, body)
                 };
-                (label, value.turns_spent, details, body, value.after)
+                (label, value.tax.pre_tax_amount, details, body, value.after, Some(value.tax))
             }
             _ => return Err(Fault::BadRow),
         };
         let bank = after.bank;
         append(&mut reply, "turnsSpent", spent.into());
         append(&mut reply, "turns", object! { "currentTurns": bank.turns, "timeToCapMs": bank.wait, "lastRegenAt": iso(bank.last) });
+        if let Some(tax) = &tax { append(&mut reply, "tax", onlinetax::info(tax)?); }
         let energy = object! { "stamina": changed(after.resources.stamina)?, "mana": changed(after.resources.mana)? };
         append(&mut reply, "stateUpdates", object! { "hp": hp(after.hp)?, "resources": energy });
         log(tx, player, label, spent, &details)?;
-        // Recovery never contributes to the guild.
-        let mut dues = onlinesettle::Dues::default();
-        if matches!(self.action, Action::Rest(..)) {
-            let tax = onlinetax::assess(onlinetax::rate(tx, player)?, spent);
-            append(&mut reply, "tax", onlinetax::info(&tax)?);
-            dues.tax = Some(tax);
-        }
         let mut done = json(200, &reply);
+        let dues = onlinesettle::Dues { tax, ..Default::default() };
         onlinesettle::settle(tx, player, &dues, &mut done.live)?;
         Ok(done)
     }
@@ -96,7 +92,7 @@ impl Hero {
             let pool = if kind == Kind::Mana { r.mana } else { r.stamina };
             (pool.current, pool.max, pool.rest_heal_per_turn)
         };
-        let tax = pools::tax_rate(tx, &self.player)?;
+        let tax = onlinetax::rate(tx, &self.player)?.percent;
         let effective = (requested * (1.0 - f64::from(tax) / 100.0)).floor();
         let amount = f64::from(max.saturating_sub(current)).min(rate * effective);
         let amount = if kind == Kind::All { amount } else { amount.floor() };
