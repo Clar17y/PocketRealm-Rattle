@@ -1,0 +1,135 @@
+//! One independent calculation per line, as a verb and decimal fields. A
+//! binary64 travels as its 64 bits.
+#![dialect(Rust)]
+
+use core::num::MaybeNan;
+use guildworks::{
+    F, Offer, TOP, active, advance, best, bonus, boosted, buying, changing, choosing, effort, endowing, funding,
+    gain, gift, goal, harvest, has, lowered, luck, need, price, prize, raised, received, reduced, reroll,
+    rerolling, rung, starting, strength, supplying, tax, threshold, trained, unlocked, vault, weekly,
+};
+use std::io::{self, BufWriter, Write};
+
+const BAD: &str = "INVALID_FORM";
+/// Any moment more than two days after zero.
+const NOW: u64 = 1_800_000_000_000;
+
+type Answer<T> = Result<T, &'static str>;
+
+fn word(raw: &str) -> Answer<u32> { raw.parse().map_err(|_| BAD) }
+
+fn wide(raw: &str) -> Answer<u64> { raw.parse().map_err(|_| BAD) }
+
+fn real(raw: &str) -> Answer<F> { Ok(MaybeNan::new(f64::from_bits(wide(raw)?))) }
+
+fn flag(raw: &str) -> Answer<bool> {
+    match raw {
+        "0" => Ok(false),
+        "1" => Ok(true),
+        _ => Err(BAD),
+    }
+}
+
+fn list(raw: &[&str]) -> Answer<Vec<u32>> { raw.iter().map(|x| word(x)).collect() }
+
+fn offered(o: &Offer) -> String { format!("{}\t{}\t{}\t{}\t{}", o.kind, o.target, o.xp, o.treasury, o.renown) }
+
+fn command(line: &str) -> Answer<String> {
+    let fields: Vec<&str> = line.split('\t').collect();
+    let code = match fields.as_slice() {
+        ["TAX", turns, rate] => tax(word(turns)?, word(rate)?),
+        ["RAISE", cost, rate] => raised(word(cost)?, word(rate)?),
+        ["LOWER", turns, rate] => lowered(word(turns)?, word(rate)?),
+        ["RECEIVE", amount, level, treasury] => received(word(amount)?, word(level)?, wide(treasury)?),
+        ["NEED", level] => {
+            let level = word(level)?;
+            if level > TOP { return Err(BAD); }
+            threshold(level)
+        }
+        ["BUY", kind, tier, role, own, level, treasury, running] => buying(
+            word(kind)?, word(tier)?, word(role)?, flag(own)?, word(level)?, wide(treasury)?, flag(running)?,
+        ),
+        ["PRICE", kind, tier] => price(word(kind)?, word(tier)?),
+        ["BOOST", value, extra] => boosted(word(value)?, real(extra)?),
+        ["REDUCE", cost, extra] => reduced(word(cost)?, real(extra)?),
+        ["TRAIN", xp, extra, scroll] => trained(word(xp)?, real(extra)?, word(scroll)?),
+        ["LUCK", extra, scroll] => luck(real(extra)?, word(scroll)?),
+        ["GOAL", kind, level] => goal(word(kind)?, word(level)?),
+        ["SPEND", role, found] => rerolling(word(role)?, flag(found)?),
+        ["START", project, role, own, running, built @ ..] => {
+            let (project, built) = (word(project)?, list(built)?);
+            starting(project, word(role)?, flag(own)?, flag(running)?, has(&built, project),
+                unlocked(&built, project))
+        }
+        ["FUND", amount, own, running, given, needed, mine] => funding(
+            word(amount)?, flag(own)?, flag(running)?, word(given)?, word(needed)?, word(mine)?,
+        ),
+        ["ENDOW", amount, own, running, project, given, needed, treasury] => endowing(
+            word(amount)?, flag(own)?, flag(running)?, word(project)?, word(given)?, word(needed)?,
+            wide(treasury)?,
+        ),
+        ["SUPPLY", amount, own, running, given, needed, mine] => supplying(
+            word(amount)?, flag(own)?, flag(running)?, word(given)?, word(needed)?, word(mine)?,
+        ),
+        ["CHOOSE", path, role, own, level, current] => {
+            choosing(word(path)?, word(role)?, flag(own)?, word(level)?, word(current)?)
+        }
+        ["CHANGE", path, role, own, current, treasury] => {
+            changing(word(path)?, word(role)?, flag(own)?, word(current)?, wide(treasury)?)
+        }
+        _ => return longer(&fields),
+    };
+    Ok(code.to_string())
+}
+
+/// Answers that are not one small number.
+fn longer(fields: &[&str]) -> Answer<String> {
+    Ok(match fields {
+        ["VAULT", level] => vault(word(level)?).to_string(),
+        ["GAIN", level, xp, amount] => {
+            let (level, xp) = gain(word(level)?, wide(xp)?, word(amount)?);
+            format!("{level}\t{xp}")
+        }
+        // Last seen this long ago, active members, tier, path, level, effect, projects.
+        ["BONUS", idle, members, tier, path, level, effect, built @ ..] => {
+            let effect = word(effect)?;
+            let extra = if active(NOW - wide(idle)?, NOW) {
+                bonus(strength(effect, word(tier)?), word(members)?, best(&list(built)?, effect),
+                    gift(word(path)?, rung(word(level)?), effect))
+            } else {
+                bonus(0, 0, 0, 0)
+            };
+            extra.to_bits().to_string()
+        }
+        ["HARVEST", extra, scroll] => harvest(real(extra)?, word(scroll)?).to_bits().to_string(),
+        ["WEEK", seed, level] => {
+            let (a, b, c, seed) = weekly(word(seed)?, word(level)?);
+            format!("{}\t{}\t{}\t{seed}", offered(&a), offered(&b), offered(&c))
+        }
+        ["REROLL", seed, level, used @ ..] => match reroll(word(seed)?, &list(used)?, word(level)?) {
+            Some((offer, seed)) => format!("{}\t{seed}", offered(&offer)),
+            None => return Err("NO_CONTRACTS_AVAILABLE"),
+        },
+        ["COUNT", count, amount, target] => {
+            let (count, done) = advance(word(count)?, word(amount)?, word(target)?);
+            format!("{count}\t{}", done as u32)
+        }
+        ["PROJECT", project] => {
+            let project = word(project)?;
+            let goods: Vec<String> = (0..7).map(|material| need(project, material).to_string()).collect();
+            format!("{}\t{}\t{}", effort(project), prize(project), goods.join("\t"))
+        }
+        _ => return Err(BAD),
+    })
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match command(&line?) {
+            Ok(answer) => writeln!(out, "OK\t{answer}")?,
+            Err(code) => writeln!(out, "ERR\t{code}")?,
+        }
+    }
+    out.flush()
+}

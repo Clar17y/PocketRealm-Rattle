@@ -1,0 +1,526 @@
+//! All open connections at once. The game asks for the next complete request,
+//! and no client that is silent or slow holds up the others.
+//!
+//! One thread does everything. Linux says which sockets have something new, no
+//! read and no write ever waits, and the proved rules of `connections` choose.
+
+use super::{Incoming, PartyRequest, REFUSED, reply};
+use connections::{Seat, Watched, crowded, over, pause, poll_set, shut};
+use std::io::{self, ErrorKind, Write};
+use std::net::{Shutdown, TcpListener, TcpStream};
+use std::os::fd::AsRawFd;
+use std::os::linux;
+use std::time::{Duration, Instant};
+
+// Whoever comes while the game is busy waits here. With the library's 128 places
+// everybody else would try again a second later, or even later than that.
+const BACKLOG: u32 = 4096;
+// New connections in one look, so that a flood of them can't keep the game from its requests.
+const NEWCOMERS: usize = 64;
+const EINTR: isize = -4;
+
+/// Everybody who is connected, except for whoever the game works for.
+pub struct Clients {
+    listener: TcpListener,
+    port: u16,
+    world: Option<String>,
+    began: Instant,
+    // How many requests have become complete.
+    turns: u64,
+    // Those that still send a request are in the order in which they came.
+    open: Vec<Client>,
+}
+
+/// One connection. It carries one request and one answer.
+pub struct Client {
+    stream: TcpStream,
+    began: Instant,
+    // Since when the program waits for this client.
+    since: u64,
+    state: State,
+}
+
+enum State {
+    Asking(Incoming),
+    // A complete request and its place in the order of all of them.
+    Ready(u64, PartyRequest),
+    Answering { bytes: Vec<u8>, sent: usize },
+    // The game has the request, or nothing is left to do.
+    Idle,
+}
+
+impl Clients {
+    /// `world` is the address of a party. Without one, sessions are ignored.
+    pub fn new(listener: TcpListener, port: u16, world: Option<&str>) -> io::Result<Self> {
+        listener.set_nonblocking(true)?;
+        // Linux takes a new length for a queue that is already open.
+        if linux::listen(listener.as_raw_fd() as u32, BACKLOG) < 0 { return Err(ErrorKind::Other.into()); }
+        Ok(Self { listener, port, world: world.map(|w| w.to_string()), began: Instant::now(), turns: 0, open: Vec::new() })
+    }
+
+    /// The next complete request, in the order in which they became complete,
+    /// or nothing after `limit`. The caller has other work then.
+    pub fn next(&mut self, limit: Option<Duration>) -> io::Result<Option<(Client, PartyRequest)>> {
+        let until = limit.map_or(u64::MAX, |l| self.now().saturating_add(l.as_millis() as u64));
+        loop {
+            self.look(until)?;
+            if let Some(i) = connections::next(&self.seats()) {
+                let mut client = self.open.remove(i);
+                if let State::Ready(_, request) = std::mem::replace(&mut client.state, State::Idle) {
+                    return Ok(Some((client, request)));
+                }
+            }
+            if self.now() >= until { return Ok(None); }
+        }
+    }
+
+    /// Takes a client back after the game has answered. What Linux did not take
+    /// at once goes out while the game works for others.
+    pub fn keep(&mut self, client: Client) {
+        if client.is_open() {
+            self.open.push(client);
+            self.make_room();
+        }
+    }
+
+    /// Before the program ends: answers that are on their way get the rest of
+    /// their time. Nobody else comes in.
+    pub fn finish(self) {
+        let Clients { listener, mut open, began, .. } = self;
+        drop(listener);
+        open.retain(|c| matches!(c.state, State::Answering { .. }));
+        while !open.is_empty() {
+            let now = millis(began);
+            let seats: Vec<Seat> = open.iter().map(|c| c.seat()).collect();
+            let watched: Vec<Watched> = open.iter().map(|c| c.watched()).collect();
+            let Ok(news) = wait(&watched, pause(&seats, now, u64::MAX)) else { return };
+            for (client, new) in open.iter_mut().zip(news) {
+                if new { let _ = client.send(); }
+                if over(client.seat(), now) { client.state = State::Idle; }
+            }
+            open.retain(|c| c.is_open());
+        }
+    }
+
+    fn now(&self) -> u64 { millis(self.began) }
+
+    fn seats(&self) -> Vec<Seat> { self.open.iter().map(|c| c.seat()).collect() }
+
+    // One look at everybody. It sleeps first if nobody has to act yet.
+    fn look(&mut self, until: u64) -> io::Result<()> {
+        // Whoever is over at this moment had nothing to read afterwards.
+        let now = self.now();
+        let mut watched = vec![Watched { socket: self.listener.as_raw_fd(), writes: false }];
+        watched.extend(self.open.iter().filter(|c| c.is_waiting()).map(|c| c.watched()));
+        let mut news = wait(&watched, pause(&self.seats(), now, until))?.into_iter();
+        let arrived = news.next() == Some(true);
+        for mut client in std::mem::take(&mut self.open) {
+            if client.is_waiting() {
+                if news.next() == Some(true) { self.advance(&mut client); }
+                if over(client.seat(), now) { client.dismiss(); }
+            }
+            if client.is_open() { self.open.push(client); }
+        }
+        if arrived { self.admit()?; }
+        Ok(())
+    }
+
+    // Takes what has arrived for a request, or sends more of an answer.
+    fn advance(&mut self, client: &mut Client) {
+        let State::Asking(request) = &mut client.state else {
+            let _ = client.send();
+            return;
+        };
+        match request.read(&mut client.stream, self.port, self.world.as_deref()) {
+            Ok(None) => {}
+            Ok(Some(request)) => {
+                self.turns += 1;
+                client.state = State::Ready(self.turns, request);
+            }
+            Err(status) => client.refuse(status),
+        }
+    }
+
+    fn admit(&mut self) -> io::Result<()> {
+        for _ in 0..NEWCOMERS {
+            if shut(&self.seats()) { return Ok(()); }
+            let stream = match self.listener.accept() {
+                Ok((stream, _)) => stream,
+                Err(e) if e.kind() == ErrorKind::WouldBlock => return Ok(()),
+                // This one left while it waited outside.
+                Err(e) if matches!(e.kind(), ErrorKind::ConnectionAborted | ErrorKind::Interrupted) => continue,
+                // Linux has no more files or memory for us. Others may give some back.
+                Err(e) if self.open.is_empty() => return Err(e),
+                Err(_) => {
+                    if let Some(i) = connections::longest(&self.seats()) { self.retire(i); }
+                    return Ok(());
+                }
+            };
+            if stream.set_nonblocking(true).is_err() { continue; }
+            let mut client = Client { stream, began: self.began, since: self.now(), state: State::Asking(Incoming::default()) };
+            self.advance(&mut client);
+            self.keep(client);
+        }
+        Ok(())
+    }
+
+    // Above the limits those leave that have kept the program waiting the longest.
+    fn make_room(&mut self) {
+        while crowded(&self.seats()) {
+            let Some(i) = connections::longest(&self.seats()) else { return };
+            self.retire(i);
+        }
+    }
+
+    // What has arrived counts first, so a complete request always stays.
+    fn retire(&mut self, i: usize) {
+        let mut client = self.open.remove(i);
+        self.advance(&mut client);
+        if client.is_waiting() { client.dismiss(); }
+        if matches!(client.state, State::Ready(..)) { self.open.insert(i, client); }
+    }
+}
+
+impl Client {
+    /// Whether something is left to do. After an answer, Linux has not taken all of it yet.
+    pub(super) fn is_open(&self) -> bool { !matches!(self.state, State::Idle) }
+
+    fn is_waiting(&self) -> bool { matches!(self.state, State::Asking(_) | State::Answering { .. }) }
+
+    // How the rules see this client.
+    fn seat(&self) -> Seat {
+        let (turn, held) = match &self.state {
+            State::Asking(request) => (0, request.held()),
+            State::Ready(turn, request) => (*turn, request.held()),
+            State::Answering { bytes, .. } => (0, bytes.capacity()),
+            State::Idle => (0, 0),
+        };
+        Seat { since: self.since, turn, held: held as u64 }
+    }
+
+    fn watched(&self) -> Watched {
+        Watched { socket: self.stream.as_raw_fd(), writes: matches!(self.state, State::Answering { .. }) }
+    }
+
+    /// Starts the answer. Linux usually takes all of it at once.
+    pub(super) fn answer(&mut self, write: impl FnOnce(&mut Vec<u8>) -> io::Result<()>) -> io::Result<()> {
+        let mut bytes = Vec::new();
+        write(&mut bytes)?;
+        self.since = millis(self.began);
+        self.state = State::Answering { bytes, sent: 0 };
+        self.send()
+    }
+
+    /// Ends the connection as it is.
+    pub(super) fn cut(&mut self) { self.state = State::Idle; }
+
+    // Sends until Linux takes no more for now. After an error nobody is there.
+    fn send(&mut self) -> io::Result<()> {
+        let State::Answering { bytes, sent } = &mut self.state else { return Ok(()) };
+        let mut end = Ok(());
+        while *sent < bytes.len() {
+            match self.stream.write(&bytes[*sent..]) {
+                Ok(0) => { end = Err(ErrorKind::WriteZero.into()); break; }
+                Ok(n) => *sent += n,
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                Err(e) if e.kind() == ErrorKind::WouldBlock => return Ok(()),
+                Err(e) => { end = Err(e); break; }
+            }
+        }
+        if end.is_ok() { let _ = self.stream.shutdown(Shutdown::Write); }
+        self.state = State::Idle;
+        end
+    }
+
+    fn refuse(&mut self, status: u16) { let _ = reply(self, status, "text/plain; charset=utf-8", REFUSED); }
+
+    // This client took too long, or somebody else needs the place.
+    fn dismiss(&mut self) {
+        if matches!(self.state, State::Asking(_)) { self.refuse(400); } else { self.cut(); }
+    }
+}
+
+fn millis(began: Instant) -> u64 { began.elapsed().as_millis() as u64 }
+
+// Sleeps for `millis` or until one of the sockets has something new, and says which.
+fn wait(watched: &[Watched], millis: u32) -> io::Result<Vec<bool>> {
+    let Some((first, more)) = watched.split_first() else { return Ok(Vec::new()) };
+    let (mut set, count) = poll_set(*first, more);
+    let found = linux::poll(&mut set, count, millis);
+    if found < 0 && found != EINTR { return Err(ErrorKind::Other.into()); }
+    // Errors and hang-ups count too. The next read or write finds out.
+    Ok(set.chunks_exact(8).map(|entry| found > 0 && (entry[6] != 0 || entry[7] != 0)).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::redirect_party;
+    use std::io::Read;
+    use std::lang::rust::native::thread;
+    use std::net::SocketAddr;
+
+    const TEXT: &str = "text/plain; charset=utf-8";
+    const WORLD: &str = "0123456789abcdef0123456789abcdef";
+    fn short() -> Duration { Duration::from_millis(60) }
+
+    fn open() -> (Clients, SocketAddr) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let to = listener.local_addr().unwrap();
+        (Clients::new(listener, to.port(), None).unwrap(), to)
+    }
+
+    fn head(to: SocketAddr, path: &str) -> String { format!("GET {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n", path, to.port()) }
+
+    fn send(to: SocketAddr, text: &str) -> TcpStream {
+        let mut stream = TcpStream::connect(to).unwrap();
+        stream.write_all(text.as_bytes()).unwrap();
+        stream
+    }
+
+    fn ask(to: SocketAddr, path: &str) -> TcpStream { send(to, &head(to, path)) }
+
+    // What a client gets until the program ends the connection.
+    fn received(stream: &mut TcpStream) -> String {
+        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut all = Vec::new();
+        let _ = stream.read_to_end(&mut all);
+        String::from_utf8(all).unwrap()
+    }
+
+    fn is_refused(stream: &mut TcpStream) -> bool {
+        let text = received(stream);
+        text.starts_with("HTTP/1.1 400 Bad Request\r\n") && text.ends_with("\r\n\r\nRequest refused")
+    }
+
+    // Nothing has come, and the connection is still open.
+    fn is_silent(stream: &mut TcpStream) -> bool {
+        stream.set_nonblocking(true).unwrap();
+        let silent = matches!(stream.read(&mut [0; 1]), Err(e) if e.kind() == ErrorKind::WouldBlock);
+        stream.set_nonblocking(false).unwrap();
+        silent
+    }
+
+    fn target(clients: &mut Clients, body: &[u8]) -> Option<String> {
+        let (mut client, received) = clients.next(Some(short())).unwrap()?;
+        reply(&mut client, 200, TEXT, body).unwrap();
+        clients.keep(client);
+        Some(received.request.target)
+    }
+
+    #[test]
+    fn requests_come_in_the_order_in_which_they_became_complete() {
+        let (mut clients, to) = open();
+        let text = head(to, "/first");
+        let (start, rest) = text.split_at(20);
+        let mut first = send(to, start);
+        assert_eq!(target(&mut clients, b""), None);
+        // Whoever was accepted later but is complete earlier goes first.
+        let mut second = ask(to, "/second");
+        assert_eq!(target(&mut clients, b"2"), Some("/second".to_string()));
+        // One look finds these three. The first connection goes first.
+        let _third = ask(to, "/third");
+        let _fourth = ask(to, "/fourth");
+        first.write_all(rest.as_bytes()).unwrap();
+        for path in ["/first", "/third", "/fourth"] {
+            assert_eq!(target(&mut clients, b"1"), Some(path.to_string()));
+        }
+        assert_eq!(target(&mut clients, b""), None);
+        assert!(clients.open.is_empty());
+        assert!(received(&mut first).ends_with("\r\n\r\n1") && received(&mut second).ends_with("\r\n\r\n2"));
+    }
+
+    #[test]
+    fn silent_and_slow_clients_wait_alone_for_three_seconds() {
+        let (mut clients, to) = open();
+        let start = Instant::now();
+        let mut silent: Vec<TcpStream> = (0..60).map(|_| TcpStream::connect(to).unwrap()).collect();
+        silent.push(send(to, "GET / HT"));
+        // The last one sends a byte now and then, and would need five seconds.
+        let text = head(to, "/slow");
+        let mut slow = TcpStream::connect(to).unwrap();
+        let mut bytes = text.bytes();
+        let mut worst = Duration::ZERO;
+        for _ in 0..28 {
+            slow.write_all(&[bytes.next().unwrap()]).unwrap();
+            let mut quick = ask(to, "/quick");
+            let asked = Instant::now();
+            assert_eq!(target(&mut clients, b"here"), Some("/quick".to_string()));
+            worst = worst.max(asked.elapsed());
+            assert!(received(&mut quick).ends_with("\r\n\r\nhere"));
+            while start.elapsed() < Duration::from_millis(2_900) && asked.elapsed() < Duration::from_millis(100) {
+                assert_eq!(target(&mut clients, b""), None);
+            }
+        }
+        assert!(worst < Duration::from_millis(500), "{worst:?}");
+        assert_eq!(clients.open.len(), 62);
+        for client in &mut silent { assert!(is_silent(client)); }
+        while start.elapsed() < Duration::from_millis(3_200) { assert_eq!(target(&mut clients, b""), None); }
+        assert!(clients.open.is_empty());
+        for client in &mut silent { assert!(is_refused(client)); }
+        assert!(is_refused(&mut slow));
+    }
+
+    #[test]
+    fn a_full_list_sends_away_whoever_waited_the_longest() {
+        let (mut clients, to) = open();
+        let mut silent = Vec::new();
+        for _ in 0..128 {
+            silent.push(TcpStream::connect(to).unwrap());
+            // Everybody comes at another time.
+            assert!(clients.next(Some(Duration::from_millis(2))).unwrap().is_none());
+        }
+        assert_eq!(clients.open.len(), 128);
+        silent.push(TcpStream::connect(to).unwrap());
+        assert_eq!(target(&mut clients, b""), None);
+        let mut asking = ask(to, "/");
+        assert_eq!(target(&mut clients, b"yes"), Some("/".to_string()));
+        assert!(received(&mut asking).ends_with("\r\n\r\nyes"));
+        assert!(is_refused(&mut silent[0]) && is_refused(&mut silent[1]));
+        for client in &mut silent[2..] { assert!(is_silent(client)); }
+        assert_eq!(clients.open.len(), 127);
+        // What has arrived in the meantime counts before the place does.
+        silent[2].write_all(head(to, "/late").as_bytes()).unwrap();
+        clients.retire(0);
+        assert_eq!(target(&mut clients, b"still"), Some("/late".to_string()));
+        assert!(received(&mut silent[2]).ends_with("\r\n\r\nstill"));
+    }
+
+    #[test]
+    fn complete_requests_keep_their_places_and_others_wait_outside() {
+        let (mut clients, to) = open();
+        let mut silent = TcpStream::connect(to).unwrap();
+        let mut deaf = ask(to, "/deaf");
+        assert_eq!(target(&mut clients, &large()), Some("/deaf".to_string()));
+        let mut asking: Vec<TcpStream> = (0..200).map(|i| ask(to, &format!("/{}", i))).collect();
+        let mut most = 0;
+        for i in 0..200 {
+            let (mut client, request) = clients.next(Some(short())).unwrap().unwrap();
+            most = most.max(clients.open.len());
+            assert_eq!(request.request.target, format!("/{}", i));
+            reply(&mut client, 200, TEXT, format!("{}", i).as_bytes()).unwrap();
+            clients.keep(client);
+        }
+        // Two wait for their clients and one is with the game.
+        assert_eq!(most, 2 + 63);
+        assert_eq!(target(&mut clients, b""), None);
+        for (i, client) in asking.iter_mut().enumerate() { assert!(received(client).ends_with(&format!("\r\n\r\n{}", i))); }
+        // Many requests take nobody's time away. One still asks, and the other gets all of its answer.
+        assert!(is_silent(&mut silent) && clients.open.len() == 2);
+        let other = thread::spawn(move || received(&mut deaf).len());
+        while clients.open.len() == 2 { assert_eq!(target(&mut clients, b""), None); }
+        assert!(other.join() > large().len());
+    }
+
+    // More than Linux takes for a client that does not read. Two of them fit under the common limit.
+    fn large() -> Vec<u8> { (0..7_000_000u32).map(|i| b'a' + (i % 23) as u8).collect() }
+
+    #[test]
+    fn a_client_that_reads_slowly_or_not_at_all_holds_up_nobody() {
+        let (mut clients, to) = open();
+        let body = large();
+        let mut deaf = ask(to, "/deaf");
+        assert_eq!(target(&mut clients, &body), Some("/deaf".to_string()));
+        let start = Instant::now();
+        let mut slow = ask(to, "/slow");
+        assert_eq!(target(&mut clients, &body), Some("/slow".to_string()));
+        assert_eq!(clients.open.len(), 2);
+        let mut all = Vec::new();
+        let mut some = vec![0; 1 << 20];
+        while start.elapsed() < Duration::from_millis(3_200) {
+            let mut quick = ask(to, "/quick");
+            let asked = Instant::now();
+            assert_eq!(target(&mut clients, b"here"), Some("/quick".to_string()));
+            assert!(asked.elapsed() < Duration::from_millis(500));
+            assert!(received(&mut quick).ends_with("\r\n\r\nhere"));
+            if all.len() < body.len() {
+                let n = slow.read(&mut some).unwrap();
+                all.extend_from_slice(&some[..n]);
+            }
+        }
+        // One has every byte, and the other lost the rest after three seconds.
+        let _ = slow.read_to_end(&mut all);
+        assert!(all.ends_with(&body) && all.len() > body.len());
+        assert!(clients.open.is_empty());
+        let mut part = Vec::new();
+        let _ = deaf.read_to_end(&mut part);
+        assert!(part.len() < body.len());
+    }
+
+    #[test]
+    fn half_closed_and_broken_connections_are_handled_once() {
+        let (mut clients, to) = open();
+        let mut done = ask(to, "/done");
+        done.shutdown(Shutdown::Write).unwrap();
+        let mut half = send(to, "POST / HTTP/1.1\r\nHost: 127");
+        half.shutdown(Shutdown::Write).unwrap();
+        // These two leave before the program looks for the first time.
+        drop(ask(to, "/gone"));
+        drop(send(to, "GET /never HTTP"));
+        assert_eq!(target(&mut clients, b"1"), Some("/done".to_string()));
+        let (mut client, received_) = clients.next(Some(short())).unwrap().unwrap();
+        assert_eq!(received_.request.target, "/gone");
+        // Linux takes the first answer for a client that has left, or reports the loss.
+        let _ = reply(&mut client, 200, TEXT, b"2");
+        clients.keep(client);
+        assert_eq!(target(&mut clients, b""), None);
+        assert!(clients.open.is_empty());
+        assert!(received(&mut done).ends_with("\r\n\r\n1") && is_refused(&mut half));
+    }
+
+    #[test]
+    fn a_session_needs_its_whole_first_answer() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let to = listener.local_addr().unwrap();
+        let mut clients = Clients::new(listener, to.port(), Some(WORLD)).unwrap();
+        let page = format!("/w/{}/", WORLD);
+        for (session, room, taken) in [("ab".repeat(32), true, true), ("ab".repeat(32), false, false), (String::new(), false, true)] {
+            let _asking = ask(to, "/");
+            let (mut client, _) = clients.next(Some(short())).unwrap().unwrap();
+            // Earlier bytes that nobody reads leave no room for the answer.
+            while !room && client.stream.write(&[0; 1 << 16]).is_ok() {}
+            assert_eq!(redirect_party(&mut client, &page, WORLD, Some(&session)).is_ok(), taken);
+            assert_eq!(client.is_open(), !room && taken);
+        }
+    }
+
+    #[test]
+    fn nothing_to_do_means_sleep_and_other_work_gets_its_turn() {
+        let (mut clients, to) = open();
+        let _silent: Vec<TcpStream> = (0..20).map(|_| TcpStream::connect(to).unwrap()).collect();
+        // A limit counts even while more silent clients come all the time.
+        for limit in [0, 1, 40, 300] {
+            let start = Instant::now();
+            let more = thread::spawn(move || (0..limit).map(|_| { std::thread::sleep(Duration::from_millis(1)); TcpStream::connect(to).unwrap() }).count());
+            assert!(clients.next(Some(Duration::from_millis(limit))).unwrap().is_none());
+            let time = start.elapsed();
+            assert!(time + Duration::from_millis(1) >= Duration::from_millis(limit) && time < Duration::from_millis(limit + 400), "{time:?}");
+            more.join();
+        }
+    }
+
+    #[test]
+    fn the_end_of_the_program_leaves_time_for_answers_on_their_way() {
+        let body = large();
+        for reads in [true, false] {
+            let (mut clients, to) = open();
+            let mut waiting = ask(to, "/");
+            let mut silent = TcpStream::connect(to).unwrap();
+            assert_eq!(target(&mut clients, &body), Some("/".to_string()));
+            let start = Instant::now();
+            let other = thread::spawn(move || {
+                let mut all = Vec::new();
+                if reads { let _ = waiting.read_to_end(&mut all); } else { std::thread::sleep(Duration::from_millis(3_300)); }
+                all.len()
+            });
+            clients.finish();
+            let time = start.elapsed();
+            let length = other.join();
+            if reads { assert!(length > body.len() && time < Duration::from_secs(2), "{time:?}"); }
+            else { assert!(time >= Duration::from_millis(2_990) && time < Duration::from_millis(3_300), "{time:?}"); }
+            // Whoever had not asked yet gets no answer, and nobody else comes in.
+            assert_eq!(received(&mut silent), "");
+            assert!(TcpStream::connect(to).is_err());
+        }
+    }
+}

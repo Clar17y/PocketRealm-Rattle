@@ -252,7 +252,7 @@ fn place_card(out: &mut String, g: &Game, v: &View, p: &Place, full: bool, asked
     let marks: Marks = g.events.here(r.zone)?;
     let item = roster::item(r.item).ok_or("INVALID_ITEM")?;
     let level = field::level(g.field.skills[r.skill as usize].xp);
-    let (unit, hint) = event_page::gathering(&marks, r.item);
+    let (unit, hint) = event_page::gathering(&marks, r.item, &g.guild.boon());
     let label = format!("{} {}", size(p), escape_html(item.name));
     let each = journeys::harvest(unit, unit, p.left, r.base_yield, level, r.level, marks.harvest(r.item)).each;
     let _ = write!(out, r#"<article class="panel site find"><small>{}{}</small><div class="drop"><img alt="" src="/{}.webp"><h3>{}{}</h3></div>
@@ -279,7 +279,7 @@ fn place_card(out: &mut String, g: &Game, v: &View, p: &Place, full: bool, asked
 <button formaction="/play/estimate-{}">Estimate</button><button aria-label="Gather {}">Gather</button></form>"#,
         path, g.version, p.id, key, unit, available, turns, path, label);
     estimates::presets(out, &format!("turns-{}", key), [1, 2, 3, 4].map(|n| journeys::suggested(n, unit, p.left, each, available)));
-    estimates::gathering(out, p, turns as u32, level, &marks);
+    estimates::gathering(out, p, turns as u32, level, &marks, unit, &hint);
     out.push_str("</article>");
     Ok(())
 }

@@ -105,11 +105,13 @@ pub struct Hall {
     pub seen: u64,
     /// Whether any save shows that the wheel has stopped.
     pub paid: bool,
+    /// Whether others can start a round.
+    pub group: bool,
 }
 
 impl Hall {
     /// A round that nobody has looked at yet.
-    pub fn new(table: Table) -> Self { Self { seen:table.started, table, crowd:Vec::new(), paid:false } }
+    pub fn new(table: Table) -> Self { Self { seen:table.started, table, crowd:Vec::new(), paid:false, group:false } }
 
     /// The own table of a solo character.
     pub fn alone(g: &Game, seen: u64) -> Self { Self { seen, paid:g.casino.chips().paid(), ..Self::new(g.casino.table()) } }

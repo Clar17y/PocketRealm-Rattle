@@ -5,6 +5,7 @@ from html.parser import HTMLParser
 import json
 import os
 from pathlib import Path
+import re
 import sys
 from threading import Barrier
 from time import monotonic, sleep
@@ -51,6 +52,11 @@ def untouched(save, except_name=None):
         check("temporary saves", list(save.parent.glob(".*.save.tmp.*")), [])
 
 
+def unguided(html):
+    """A page without the guide, which stands above every page of a new character."""
+    return re.sub(r'<section class="guide-bar".*?</section>', "", html, flags=re.S)
+
+
 class Page(HTMLParser):
     def __init__(self, html):
         super().__init__()
@@ -58,13 +64,15 @@ class Page(HTMLParser):
         self.links = []
         self.forms = []
         self.controls = None
+        self.named = {}
         self.feed(html)
         self.close()
         check("unclosed form", self.controls, None)
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
-        if tag == "a":
+        # Every page leads to the wiki, which belongs to no player.
+        if tag == "a" and a["href"] != "/wiki":
             self.links.append(a["href"])
         if tag in ("img", "link"):
             url = a["src" if tag == "img" else "href"]
@@ -73,9 +81,17 @@ class Page(HTMLParser):
             check("nested form", self.controls, None)
             check("method", a["method"].lower(), "post")
             self.controls = []
-            self.forms.append((a["action"], self.controls))
-        if self.controls is not None and "name" in a:
-            self.controls.append(a)
+            # The part behind # names the place where the answer opens. A browser does not send it.
+            self.forms.append((a["action"].partition("#")[0], self.controls))
+            self.named[a.get("id")] = self.controls
+        # A browser sends all fields in the order of the page. A form has to come before the
+        # controls that only name it, because its hidden fields are checked first.
+        controls = self.controls
+        if "form" in a:
+            check("form before its other controls", a["form"] in self.named, True)
+            controls = self.named[a["form"]]
+        if controls is not None and "name" in a:
+            controls.append(a)
 
     def handle_endtag(self, tag):
         if tag == "form":
@@ -200,6 +216,10 @@ def create_all(port, save):
         error(request(port, "/c/Missing/"), 404, "NOT_FOUND")
         for path in ("/c/ab/", "/c/A-B/", f"/c/{LONG}a/"):
             check(path, request(port, path)[0], 404)
+        # Enter in the address bar after an action asks for its page.
+        for path, back in ((CREATE, "/characters"), ("/play/fight", "/hunt"), ("/c/Missing/play/fight", "/c/Missing/hunt")):
+            error(request(port, path), 404, "NOT_A_PAGE")
+            check("way back from " + path, f'href="{back}">Back to ' in request(port, path)[1].decode(), True)
         for name in ("", "ab", LONG+"a", "A-B", "A B", "éxy", "a/b", "a.b", "a\\b"):
             error(request(port, CREATE, dict(name=name)), 400, "INVALID_NAME")
         for form in (dict(name=FIRST, rev=1), [("name", FIRST), ("name", SECOND)], dict(player=FIRST)):

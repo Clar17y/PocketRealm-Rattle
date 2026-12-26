@@ -3,15 +3,18 @@
 //! Exclusive, restart-safe local snapshot storage for PocketRealm.
 //!
 //! Stores opaque snapshots (`1..=65536` bytes) in `realm.save` and independent
-//! character or party member files. Parties may also have larger snapshots in
-//! `mail.save`, `encounters.save`, `events.save` and `arena.save`, and small
-//! ones in `casino.save` and `accounts.save`.
+//! character files. A party member's file may be two KiB longer. Parties may
+//! also have larger snapshots in
+//! `mail.save`, `encounters.save`, `events.save`, `arena.save`, `guilds.save`,
+//! `expeditions.save` and `seasons.save`, and small ones in `casino.save` and `accounts.save`. Each
+//! season has the files of a party of its own in a folder inside, see
+//! [`Store::season`].
 //! A Linux exclusive `flock` protects the existing private directory for the
 //! lifetime of [`Store`].
 
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{ErrorKind, Read, Write};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::Mutex;
@@ -21,11 +24,17 @@ const CHARACTER_PREFIX: &str = "character-";
 const MEMBER_PREFIX: &str = "member-";
 const CHARACTER_SUFFIX: &str = ".save";
 pub const MAX_PAYLOAD_LEN: usize = 65_536;
+// The file of a party member. The last two KiB are only for what a guild
+// expedition and a world boss do to everyone who has signed up, so that no full
+// file can stop the others.
+pub const MAX_MEMBER_LEN: usize = 67_584;
 // 64 members × (100 inbox + 50 sent) × (3 × 1,100 text bytes + 32 metadata)
 // plus room for the roster, header, prior campaign and pending draft.
 pub const MAX_MAIL_LEN: usize = 34_000_000;
 // Bounded history plus before and after snapshots for up to 64 members.
 pub const MAX_ENCOUNTER_LEN: usize = 16_777_216;
+// The same, with every guild's expedition.
+pub const MAX_EXPEDITION_LEN: usize = 16_777_216;
 // One round and the last two hundred numbers.
 pub const MAX_CASINO_LEN: usize = 1_024;
 // 64 members × (a name of 32 bytes, its length, a flag and 52 bytes for the
@@ -36,15 +45,20 @@ pub const MAX_EVENTS_LEN: usize = 70_000;
 // 8,000,000 bytes of fights, then scouting notices, the last attack of each
 // pair and two earlier campaigns.
 pub const MAX_ARENA_LEN: usize = 8_388_608;
+// 64 guilds × (500 log lines of 26 bytes + 6,000 for everything else), plus
+// 64 seats and one request of each member to each guild.
+pub const MAX_GUILD_LEN: usize = 1_500_000;
+// 64 seasons × at most 125,000 bytes. The application counts what they hold.
+pub const MAX_SEASONS_LEN: usize = 8_000_000;
 
 /// The optional files that all members of a private group share. A new kind
 /// needs a variant, its name and limit, and a place in `ALL`.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Shared { Mail, Encounters, Casino, Accounts, Events, Arena }
+pub enum Shared { Mail, Encounters, Casino, Accounts, Events, Arena, Guilds, Expeditions, Seasons }
 
 impl Shared {
-    pub const ALL: [Shared; 6] =
-        [Shared::Mail, Shared::Encounters, Shared::Casino, Shared::Accounts, Shared::Events, Shared::Arena];
+    pub const ALL: [Shared; 9] = [Shared::Mail, Shared::Encounters, Shared::Casino, Shared::Accounts, Shared::Events,
+        Shared::Arena, Shared::Guilds, Shared::Expeditions, Shared::Seasons];
 
     fn file(self) -> (&'static str, usize) {
         match self {
@@ -54,9 +68,13 @@ impl Shared {
             Shared::Accounts => ("accounts.save", MAX_ACCOUNT_LEN),
             Shared::Events => ("events.save", MAX_EVENTS_LEN),
             Shared::Arena => ("arena.save", MAX_ARENA_LEN),
+            Shared::Guilds => ("guilds.save", MAX_GUILD_LEN),
+            Shared::Expeditions => ("expeditions.save", MAX_EXPEDITION_LEN),
+            Shared::Seasons => ("seasons.save", MAX_SEASONS_LEN),
         }
     }
 }
+const TEMP_PREFIX: &str = ".realm.save.tmp.";
 const READ_CHUNK_LEN: usize = 4_096;
 const MAX_TEMP_ATTEMPTS: u32 = 1_024;
 
@@ -144,6 +162,31 @@ impl Store {
         })
     }
 
+    /// Opens the folder of one season as a party of its own, with its own lock.
+    /// If `create` is set and the folder is missing, this makes it, private and
+    /// durable, before any file goes in. Returns its path as well.
+    pub fn season(&self, number: u32, create: bool) -> Result<(Store, String), &'static str> {
+        if self.prefix != MEMBER_PREFIX {
+            return Err("a season requires a party store");
+        }
+        let path = self.dir_path.join(format!("season-{}", number));
+        if create {
+            match fs::DirBuilder::new().mode(0o700).create(&path) {
+                Ok(()) => {}
+                Err(err) if err.kind() == ErrorKind::AlreadyExists => {}
+                Err(_) => return Err("failed to create season directory"),
+            }
+            // An earlier attempt can have stopped before this.
+            self.dir_lock.sync_all().map_err(|_| "failed to sync season directory")?;
+        }
+        let meta = fs::symlink_metadata(&path).map_err(|_| "season directory does not exist")?;
+        if !meta.is_dir() || meta.mode() & 0o077 != 0 {
+            return Err("season path is not a private directory");
+        }
+        let name = path.to_str().ok_or("season path is not text")?.to_string();
+        Ok((Self::open_party(&name)?, name))
+    }
+
     /// List structurally valid character files without opening their contents.
     pub fn characters(&self) -> Result<Vec<String>, &'static str> {
         let _guard = self.op_lock.lock().map_err(|_| "store lock failed")?;
@@ -160,7 +203,7 @@ impl Store {
             // DirEntry::metadata inspects the directory entry without following links.
             let meta = entry.metadata().map_err(|_| "failed to inspect save file")?;
             if meta.is_file() && meta.nlink() == 1
-                && validate_file_len(meta.len(), MAX_PAYLOAD_LEN).is_ok()
+                && validate_file_len(meta.len(), self.limit(Some(name))).is_ok()
             {
                 names.push(String::from(name));
             }
@@ -178,6 +221,10 @@ impl Store {
         Ok(self.dir_path.join(&file))
     }
 
+    fn limit(&self, name: Option<&str>) -> usize {
+        if name.is_some() && self.prefix == MEMBER_PREFIX { MAX_MEMBER_LEN } else { MAX_PAYLOAD_LEN }
+    }
+
     /// Reads the current snapshot bytes, or `Ok(None)` only if `realm.save` is
     /// genuinely absent. Refuses symlinks, non-regular files, empty files, and
     /// oversized files without risky opens or unbounded reads.
@@ -192,7 +239,7 @@ impl Store {
     fn read_snapshot(&self, name: Option<&str>) -> Result<Option<Vec<u8>>, &'static str> {
         let path = self.snapshot_path(name)?;
         let _guard = self.op_lock.lock().map_err(|_| "store lock failed")?;
-        Self::read_locked(&path, self.requires_unique_file(name), MAX_PAYLOAD_LEN)
+        Self::read_locked(&path, self.requires_unique_file(name), self.limit(name))
     }
 
     fn shared_path(&self, kind: Shared) -> Result<PathBuf, &'static str> {
@@ -232,7 +279,7 @@ impl Store {
         }
         for &(key, bytes) in members {
             self.snapshot_path(Some(key))?;
-            validate_payload(bytes, MAX_PAYLOAD_LEN)?;
+            validate_payload(bytes, MAX_MEMBER_LEN)?;
         }
 
         let mut seq_guard = self.op_lock.lock().map_err(|_| "store lock failed")?;
@@ -245,7 +292,7 @@ impl Store {
             }
         }
         for &(key, bytes) in members {
-            if !Self::matches_locked(&self.snapshot_path(Some(key))?, true, MAX_PAYLOAD_LEN, Some(bytes))? {
+            if !Self::matches_locked(&self.snapshot_path(Some(key))?, true, MAX_MEMBER_LEN, Some(bytes))? {
                 return Ok(false);
             }
         }
@@ -305,6 +352,22 @@ impl Store {
         self.commit_snapshot(None, expected, next)
     }
 
+    /// Removes the files of writes that a crash has interrupted. Nothing ever
+    /// reads them, but each holds a copy of a save. The lock keeps every other
+    /// owner out, so nobody is still writing one. Whatever is not exactly such
+    /// a file stays, and one that cannot be removed does no harm.
+    pub fn tidy(&self) {
+        let Ok(entries) = fs::read_dir(&self.dir_path) else { return };
+        for entry in entries {
+            let Ok(entry) = entry else { continue };
+            if !entry.file_name().to_str().is_some_and(temporary) { continue; }
+            let path = entry.path();
+            if fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.nlink() == 1 && m.mode() & 0o777 == 0o600) {
+                let _ = fs::remove_file(&path);
+            }
+        }
+    }
+
     /// Uses the same byte comparison and durability rules as [`Store::commit`].
     pub fn commit_character(
         &self,
@@ -322,10 +385,10 @@ impl Store {
         next: &[u8],
     ) -> Result<bool, &'static str> {
         let path = self.snapshot_path(name)?;
-        validate_payload(next, MAX_PAYLOAD_LEN)?;
+        validate_payload(next, self.limit(name))?;
 
         let mut seq_guard = self.op_lock.lock().map_err(|_| "store lock failed")?;
-        if !Self::matches_locked(&path, self.requires_unique_file(name), MAX_PAYLOAD_LEN, expected)? {
+        if !Self::matches_locked(&path, self.requires_unique_file(name), self.limit(name), expected)? {
             return Ok(false);
         }
 
@@ -463,12 +526,19 @@ fn write_and_sync_temp(mut file: File, next: &[u8]) -> Result<(), &'static str> 
     Ok(())
 }
 
+// The names that `create_temp_file` gives.
+fn temporary(name: &str) -> bool {
+    let number = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    name.strip_prefix(TEMP_PREFIX).and_then(|rest| rest.split_once('.'))
+        .is_some_and(|(pid, attempt)| number(pid) && number(attempt))
+}
+
 fn create_temp_file(dir_path: &Path, seq: &mut u64) -> Result<(PathBuf, File), &'static str> {
     let pid = process::id();
     for _ in 0..MAX_TEMP_ATTEMPTS {
         let attempt = *seq;
         *seq = seq.wrapping_add(1);
-        let name = format!(".realm.save.tmp.{}.{}", pid, attempt);
+        let name = format!("{}{}.{}", TEMP_PREFIX, pid, attempt);
         let candidate = dir_path.join(&name);
         match OpenOptions::new()
             .write(true)
@@ -487,11 +557,12 @@ fn create_temp_file(dir_path: &Path, seq: &mut u64) -> Result<(PathBuf, File), &
 #[cfg(test)]
 mod tests {
     use super::{
-        MAX_ACCOUNT_LEN, MAX_CASINO_LEN, MAX_ENCOUNTER_LEN, MAX_EVENTS_LEN, MAX_MAIL_LEN, MAX_PAYLOAD_LEN, Shared, Store,
-        snapshots_match, valid_name, validate_file_len, validate_payload,
+        MAX_ACCOUNT_LEN, MAX_CASINO_LEN, MAX_ENCOUNTER_LEN, MAX_EVENTS_LEN, MAX_MAIL_LEN, MAX_MEMBER_LEN, MAX_PAYLOAD_LEN,
+        MAX_SEASONS_LEN, Shared, Store,
+        snapshots_match, temporary, valid_name, validate_file_len, validate_payload,
     };
     use std::fs;
-    use std::os::unix::fs::{DirBuilderExt, MetadataExt, symlink};
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt, symlink};
     use std::process;
 
     #[test]
@@ -511,12 +582,13 @@ mod tests {
 
     #[test]
     fn payload_bounds() {
-        assert_eq!(MAX_PAYLOAD_LEN, 65_536);
+        assert_eq!((MAX_PAYLOAD_LEN, MAX_MEMBER_LEN), (65_536, 67_584));
         assert_eq!(MAX_MAIL_LEN, 34_000_000);
         assert_eq!(MAX_ENCOUNTER_LEN, 16_777_216);
         assert_eq!(MAX_EVENTS_LEN, 70_000);
+        assert_eq!(MAX_SEASONS_LEN, 8_000_000);
         let buf = vec![0xABu8; MAX_MAIL_LEN + 1];
-        for limit in [MAX_PAYLOAD_LEN, MAX_MAIL_LEN, MAX_ENCOUNTER_LEN, MAX_CASINO_LEN, MAX_EVENTS_LEN] {
+        for limit in [MAX_PAYLOAD_LEN, MAX_MEMBER_LEN, MAX_MAIL_LEN, MAX_ENCOUNTER_LEN, MAX_CASINO_LEN, MAX_EVENTS_LEN, MAX_SEASONS_LEN] {
             assert!(validate_payload(&[], limit).is_err());
             assert!(validate_payload(&[1], limit).is_ok());
             assert!(validate_payload(&buf[..limit], limit).is_ok());
@@ -526,12 +598,39 @@ mod tests {
 
     #[test]
     fn file_len_bounds() {
-        for limit in [MAX_PAYLOAD_LEN, MAX_MAIL_LEN, MAX_ENCOUNTER_LEN, MAX_CASINO_LEN, MAX_EVENTS_LEN] {
+        for limit in [MAX_PAYLOAD_LEN, MAX_MEMBER_LEN, MAX_MAIL_LEN, MAX_ENCOUNTER_LEN, MAX_CASINO_LEN, MAX_EVENTS_LEN, MAX_SEASONS_LEN] {
             assert!(validate_file_len(0, limit).is_err());
             assert_eq!(validate_file_len(1, limit), Ok(1));
             assert_eq!(validate_file_len(limit as u64, limit), Ok(limit));
             assert!(validate_file_len((limit as u64) + 1, limit).is_err());
         }
+    }
+
+    // The group's record and a character of its own keep the shorter limit.
+    #[test]
+    fn only_the_file_of_a_member_can_be_longer() {
+        let dir = encounter_dir("member");
+        let large = vec![1u8; MAX_MEMBER_LEN + 1];
+        {
+            let party = Store::open_party(&dir).unwrap();
+            assert!(party.commit(None, &large[..MAX_PAYLOAD_LEN + 1]).is_err());
+            assert_eq!(party.commit(None, b"g"), Ok(true));
+            assert!(party.commit_character("P01", None, &large).is_err());
+            let full = &large[..MAX_MEMBER_LEN];
+            assert_eq!(party.commit_character("P01", None, full), Ok(true));
+            assert_eq!(party.read_character("P01"), Ok(Some(full.to_vec())));
+            assert_eq!(party.characters(), Ok(vec!["P01".to_string()]));
+            assert_eq!(party.commit_mail(None, b"p", b"g", Some(("P01", full))), Ok(true));
+            assert_eq!(party.commit_character("P01", Some(full), b"a"), Ok(true));
+        }
+        for name in ["realm.save", "mail.save", "member-P01.save"] { fs::remove_file(format!("{}/{}", dir, name)).unwrap(); }
+        {
+            let solo = Store::open(&dir).unwrap();
+            assert!(solo.commit_character("Rowan", None, &large[..MAX_PAYLOAD_LEN + 1]).is_err());
+            assert_eq!(solo.commit_character("Rowan", None, &large[..MAX_PAYLOAD_LEN]), Ok(true));
+        }
+        fs::remove_file(format!("{}/character-Rowan.save", dir)).unwrap();
+        fs::remove_dir(&dir).unwrap();
     }
 
     #[test]
@@ -555,8 +654,8 @@ mod tests {
             assert!(party.commit_mail(None, b"p", b"g", Some(("../x", b"a"))).is_err());
             assert!(party.commit_mail(None, b"", b"g", member).is_err());
             assert!(party.commit_mail(Some(b""), b"p", b"g", member).is_err());
-            let large = vec![1u8; MAX_PAYLOAD_LEN + 1];
-            assert!(party.commit_mail(None, b"p", &large, member).is_err());
+            let large = vec![1u8; MAX_MEMBER_LEN + 1];
+            assert!(party.commit_mail(None, b"p", &large[..MAX_PAYLOAD_LEN + 1], member).is_err());
             assert!(party.commit_mail(None, b"p", b"g", Some(("P01", &large))).is_err());
             assert_eq!(party.commit_mail(None, &large, b"x", member), Ok(false));
             assert_eq!(party.read_mail(), Ok(None));
@@ -714,6 +813,49 @@ mod tests {
     }
 
     #[test]
+    fn a_season_has_its_own_private_folder_and_lock() {
+        let dir = encounter_dir("season");
+        let inner = format!("{}/season-3", dir);
+        {
+            let solo = Store::open(&dir).unwrap();
+            assert!(solo.season(3, true).is_err());
+            assert!(fs::metadata(&inner).is_err());
+        }
+        {
+            let party = Store::open_party(&dir).unwrap();
+            assert_eq!(party.commit(None, b"g"), Ok(true));
+            assert!(party.season(3, false).is_err());
+            let (season, path) = party.season(3, true).unwrap();
+            assert_eq!(path, inner);
+            assert_eq!(fs::metadata(&inner).unwrap().mode() & 0o777, 0o700);
+            // Opened twice at once, neither copy could trust what it last saw.
+            assert!(party.season(3, false).is_err());
+            assert_eq!(season.read(), Ok(None));
+            assert_eq!(season.commit_character("P01", None, b"s"), Ok(true));
+            assert_eq!(party.read_character("P01"), Ok(None));
+            assert_eq!(party.characters(), Ok(Vec::new()));
+            drop(season);
+            let again = party.season(3, true).unwrap().0;
+            assert_eq!(again.characters(), Ok(vec!["P01".to_string()]));
+            assert_eq!(party.commit_shared(Shared::Seasons, None, b"n", b"g", &[], &[]), Ok(true));
+            assert_eq!(party.commit_shared(Shared::Seasons, None, b"m", b"g", &[], &[]), Ok(false));
+            assert_eq!(again.read_shared(Shared::Seasons), Ok(None));
+            symlink(&inner, format!("{}/season-4", dir)).unwrap();
+            assert!(party.season(4, true).is_err());
+        }
+        // A folder that others can read is not used.
+        fs::set_permissions(&inner, fs::Permissions::from_mode(0o750)).unwrap();
+        assert!(Store::open_party(&dir).unwrap().season(3, true).is_err());
+        fs::remove_file(format!("{}/realm.save", dir)).unwrap();
+        assert!(Store::open(&dir).is_err());
+        fs::remove_file(format!("{}/seasons.save", dir)).unwrap();
+        fs::remove_file(format!("{}/season-4", dir)).unwrap();
+        fs::remove_file(format!("{}/member-P01.save", inner)).unwrap();
+        fs::remove_dir(&inner).unwrap();
+        fs::remove_dir(&dir).unwrap();
+    }
+
+    #[test]
     fn encounter_validates_the_entire_roster_and_each_payload_limit() {
         let dir = encounter_dir("bounds");
         let party = Store::open_party(&dir).unwrap();
@@ -746,10 +888,10 @@ mod tests {
         for bad in [&large[..0], &large[..]] {
             assert!(commit(&party, old, b"2", b"g", Some(bad), &members).is_err());
         }
-        for bad in [&large[..0], &large[..MAX_PAYLOAD_LEN + 1]] {
-            assert!(commit(&party, old, b"2", bad, Some(mail), &members).is_err());
+        for (group, member) in [(0, 0), (MAX_PAYLOAD_LEN + 1, MAX_MEMBER_LEN + 1)] {
+            assert!(commit(&party, old, b"2", &large[..group], Some(mail), &members).is_err());
             let mut invalid = members.clone();
-            invalid[63] = bad.to_vec();
+            invalid[63] = large[..member].to_vec();
             assert!(update(&invalid).is_err());
             // A stale earlier slot must not mask invalid input in the last slot.
             invalid[0][0] = 0;
@@ -848,6 +990,46 @@ mod tests {
         remove_test_members(&dir, members.len());
         fs::remove_file(format!("{}/realm.save", dir)).unwrap();
         fs::remove_file(format!("{}/mail.save", dir)).unwrap();
+        fs::remove_dir(&dir).unwrap();
+    }
+
+    #[test]
+    fn only_unfinished_files_of_the_game_are_removed() {
+        for name in [".realm.save.tmp.1.0", ".realm.save.tmp.4194304.18446744073709551615"] { assert!(temporary(name)); }
+        for name in ["realm.save", ".realm.save.tmp.", ".realm.save.tmp.1", ".realm.save.tmp.1.", ".realm.save.tmp..1",
+            ".realm.save.tmp.1.x", ".realm.save.tmp.1.0.bak", ".realm.save.tmp.-1.0", "x.realm.save.tmp.1.0"] { assert!(!temporary(name)); }
+        let dir = encounter_dir("tidy");
+        let path = |name: &str| format!("{}/{}", dir, name);
+        let put = |name: &str, mode: u32| {
+            fs::OpenOptions::new().write(true).create_new(true).mode(mode).open(path(name)).unwrap();
+        };
+        let party = Store::open_party(&dir).unwrap();
+        assert_eq!(party.commit(None, b"g"), Ok(true));
+        assert_eq!(party.commit_character("P01", None, b"a"), Ok(true));
+        // A full copy, an empty one and one of a much earlier run.
+        for name in [".realm.save.tmp.7.0", ".realm.save.tmp.7.1", ".realm.save.tmp.99999.12"] { put(name, 0o600); }
+        fs::write(path(".realm.save.tmp.7.0"), b"a letter").unwrap();
+        // These only look like them.
+        put(".realm.save.tmp.7.2", 0o400);
+        put("notes", 0o600);
+        fs::hard_link(path("notes"), path(".realm.save.tmp.7.3")).unwrap();
+        symlink(path("notes"), path(".realm.save.tmp.7.4")).unwrap();
+        fs::create_dir(path(".realm.save.tmp.7.5")).unwrap();
+        put(".realm.save.tmp.old", 0o600);
+        let mut kept = vec![".realm.save.tmp.7.2", ".realm.save.tmp.7.3", ".realm.save.tmp.7.4", ".realm.save.tmp.7.5",
+            ".realm.save.tmp.old", "member-P01.save", "notes", "realm.save"];
+        for _ in 0..2 {
+            party.tidy();
+            let mut left: Vec<String> = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+            left.sort();
+            assert_eq!(left, kept);
+        }
+        assert_eq!(party.read(), Ok(Some(b"g".to_vec())));
+        assert_eq!(party.read_character("P01"), Ok(Some(b"a".to_vec())));
+        drop(party);
+        fs::remove_dir(path(".realm.save.tmp.7.5")).unwrap();
+        kept.retain(|name| *name != ".realm.save.tmp.7.5");
+        for name in kept { fs::remove_file(path(name)).unwrap(); }
         fs::remove_dir(&dir).unwrap();
     }
 

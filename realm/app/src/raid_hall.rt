@@ -1,0 +1,45 @@
+//! What expeditions know about the guilds: what a guild adds in combat, and
+//! the lines about them in its log.
+use crate::guild_log::{DAMAGE, DEFENCE};
+use crate::raid_store::Bonus;
+use guildhall::{EXPEDITION, Hall};
+use guilds::OFFICER;
+
+/// A launch, with its tier.
+pub const LAUNCHED: u32 = EXPEDITION;
+/// Started by an officer or by the clock, with tier and members.
+pub const FORCED: u32 = EXPEDITION + 1;
+pub const STARTED: u32 = EXPEDITION + 2;
+/// Too few signed up: tier and members.
+pub const DESERTED: u32 = EXPEDITION + 3;
+/// Room and attempt.
+pub const WIPED: u32 = EXPEDITION + 4;
+/// Attempts.
+pub const FAILED: u32 = EXPEDITION + 5;
+/// Tier.
+pub const COMPLETED: u32 = EXPEDITION + 6;
+pub const ABANDONED: u32 = EXPEDITION + 7;
+
+/// A line of the guild's log in the words of the original.
+pub fn sentence(kind: u32, facts: [u32; 4]) -> Option<String> {
+    let [a, b, ..] = facts;
+    Some(match kind {
+        LAUNCHED => format!("Tier {} expedition launched", a),
+        FORCED => format!("Tier {} expedition force-started with {} members", a, b),
+        STARTED => format!("Tier {} expedition started with {} members", a, b),
+        DESERTED => format!("Tier {} expedition failed - not enough participants ({}/5)", a, b),
+        WIPED => format!("Expedition wipe in room {} (attempt {}/3)", a, b),
+        FAILED => format!("Expedition failed after {} attempts", a),
+        COMPLETED => format!("Tier {} expedition completed!", a),
+        ABANDONED => "Expedition abandoned by officer".to_string(),
+        _ => return None,
+    })
+}
+
+pub fn officer(hall: &Hall, actor: u32) -> bool { hall.seat(actor).role >= OFFICER }
+
+/// What this member gets from the guild now. A guild gives nothing to those
+/// who left it or were idle for two days.
+pub fn bonus(hall: &Hall, actor: u32, at: u64) -> Bonus {
+    [DAMAGE, DEFENCE].map(|effect| hall.bonus(actor, at, effect).value().to_bits())
+}

@@ -134,3 +134,10 @@ A security review and a play test of the finished feature showed that some of th
 - The limits of a session were given without saying that their clock stops while the computer sleeps.
 - *In each window of 15 minutes, strangers can cause five calculations for each name of the group.* A later review on the same day found that this left out the member's own sign-in, which allows up to nine. The rules for attempts and the lock were right and stay as they are.
 - *Goods without a rarity always ask.* That is true only when they are discarded. They have always been sold with a quantity and one click. The rule for gear was right, but the game did not follow it for gear that nobody had worn yet, and asked at every setting. The game is repaired.
+
+## Added on 25 December 2026
+
+Two wishes from a play test. The rules above stay as they are.
+
+- The list of sessions names the browser and the system of each sign-in, as far as the request says so. The game chooses the words from its own short list. The text of the request is never shown, stored or logged. It is no proof either, because a browser can call itself anything.
+- The answer to a locked name and to too many attempts says how long this lasts at most: 15 minutes, or an hour for recovery codes. Everybody gets the same number. The exact rest would tell a stranger when somebody else has tried that name.

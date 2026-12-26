@@ -1,10 +1,8 @@
 //! Rooms fought with the active template, at once or round by round. Work only
 //! on a revision-checked private Game. See realm/siteplay/CONTRACT.md.
-use crate::site_log::{self, End, Entry, Log, Open, Report, STEPS, fallen, place, recipe_bit};
+use crate::site_log::{self, End, Entry, Log, Open, Report, STEPS, fallen, occupants, place, recipe_bit, whole};
 use crate::state::{Action, Game, Outcome};
-use crate::{attire, cargo, direct, discipline, gear, goods, hunt, rack, ruins, world};
-use core::num::casts::FloatCast;
-use core::num::MaybeNan;
+use crate::{attire, cargo, direct, discipline, gear, goods, guild_log, hunt, rack, ruins, world};
 use siteplay::Fight;
 
 /// Without a template and this record, rooms stay in the older records.
@@ -16,16 +14,19 @@ pub fn current(g: &Game, now: u64) -> Option<&Open> {
         .filter(|o| !siteplay::expired(o.touched, now) && site_log::listed(g, o.room.forest(), o.room.id))
 }
 
-/// Where such a fight waits, the player can do little else.
-pub fn locked(g: &Game, now: u64) -> bool {
-    current(g, now).is_some_and(|o| siteplay::locked(true, o.room.zone, world::zone(g)))
+// Where such a fight waits, the player can do little else.
+fn waiting(g: &Game, now: u64) -> Option<&Open> {
+    current(g, now).filter(|o| siteplay::locked(true, o.room.zone, world::zone(g)))
 }
 
+pub fn locked(g: &Game, now: u64) -> bool { waiting(g, now).is_some() }
+
 pub fn refuses(g: &Game, action: &Action, now: u64) -> bool {
-    let other = |forest: bool, id: u32| current(g, now).is_some_and(|o| (o.room.forest(), o.room.id) != (forest, id));
+    let Some(open) = waiting(g, now) else { return false };
+    let other = |forest: bool, id: u32| (open.room.forest(), open.room.id) != (forest, id);
     // Every activity that the original refuses during a site fight. The Arena asks for the same
     // lock among its own checks. Both kinds of salvage join this list with their area.
-    locked(g, now) && match action {
+    match action {
         Action::Travel(_) | Action::Explore(..) | Action::Scout(..) | Action::Fight(_) | Action::Gather(..)
         | Action::WorldGather(..) | Action::Train(..) | Action::Craft(..) | Action::Forge(..) => true,
         Action::Room(id) => other(true, *id),
@@ -43,7 +44,7 @@ fn enter(g: &mut Game, forest: bool, id: u32, now: u64, by_hand: bool) -> Outcom
     let p = place(g, forest, id).ok_or("NOT_FOUND")?;
     let plan = sitegate::world_plan(p.slots, *p.status, p.at, now)?;
     siteplay::admit(recovering, heavy, v.hp, p.zone == here, plan.count)?;
-    let foes = plan.positions.iter().take(plan.count as usize).map(|&i| (i, p.slots[i as usize])).collect();
+    let foes = occupants(&plan, p.slots);
     let (zone, family, total) = (p.zone, p.family, p.slots.last().ok_or("INVALID_STATE")?.room);
     // Capture broken hands even for players who never claimed a weapon.
     g.practice.get_or_insert_with(|| discipline::Practice::new(now));
@@ -55,7 +56,8 @@ fn enter(g: &mut Game, forest: bool, id: u32, now: u64, by_hand: bool) -> Outcom
     if by_hand { slots.clear(); }
     Ok(Entry { at:now, id, zone, family, room:plan.room, total, stats:g.stats, worn:rack::worn(g),
         form:discipline::form(g), mask:gear::mask(g), level:g.hero.melee, hp:v.hp, stamina:v.stamina, mana:v.mana,
-        seed:g.field.seed, stock, foes, marks:g.events.here(zone)?, by_hand, slots, rounds:Vec::new() })
+        seed:g.field.seed, stock, foes, marks:g.events.here(zone)?, boon:g.guild.boon().only(false, &guild_log::FIGHT),
+        by_hand, slots, rounds:Vec::new() })
 }
 
 pub fn start(g: &mut Game, forest: bool, id: u32, now: u64) -> Outcome<()> {
@@ -71,7 +73,9 @@ pub fn start(g: &mut Game, forest: bool, id: u32, now: u64) -> Outcome<()> {
 
 /// Plays the next step of the active template. True when the room is over.
 pub fn step(g: &mut Game, target: u32, now: u64) -> Outcome<bool> {
-    let mut room = current(g, now).ok_or("NO_COMBAT_SESSION")?.room.clone();
+    let open = current(g, now);
+    siteplay::proceed(open.is_some(), g.hero.recovery != 0)?;
+    let mut room = open.ok_or("INVALID_STATE")?.room.clone();
     if target as usize > room.foes.len() { return Err("INVALID_FORM"); }
     let slot = siteplay::played(g.templates.current(), room.rounds.len() as u32 + 1);
     let index = match room.slots.iter().position(|s| *s == slot) {
@@ -148,7 +152,7 @@ fn settle(g: &mut Game, room: Entry, f: &Fight, now: u64) -> Outcome<()> {
     }
     let raw = r.room.shares(f, r.end.fresh)?;
     let h = g.hunt.as_mut().ok_or("INVALID_STATE")?;
-    (r.end.paid, _, _) = discipline::grants(&mut g.field, h, &mut g.practice, now, raw)?;
+    (r.end.paid, _, _) = discipline::grants(&mut g.field, h, &mut g.practice, now, raw, &r.room.boon)?;
     g.hero.melee = field::level(h.melee.xp);
     let chest = r.chest(f)?;
     if let Some(c) = &chest {
@@ -164,8 +168,7 @@ fn settle(g: &mut Game, room: Entry, f: &Fight, now: u64) -> Outcome<()> {
         if used != 0 { cargo::consume(g, key, used)?; }
     }
     attire::wear(&mut g.gear, &mut g.rack, f.player_hits, f.mob_hits, false)?;
-    let zero: MaybeNan<f64> = FloatCast::cast(0u32);
-    world::pools(&mut g.hero, now, f.hp, FloatCast::cast(f.stamina.max(zero)), FloatCast::cast(f.mana.max(zero)));
+    world::pools(&mut g.hero, now, f.hp, whole(f.stamina), whole(f.mana));
     g.hero.cleared_at_zero = f.outcome == 1 && f.hp == 0;
     if by_hand {
         r.end.evasion = g.stats.evasion;
@@ -184,6 +187,7 @@ fn settle(g: &mut Game, room: Entry, f: &Fight, now: u64) -> Outcome<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::boss_log::{BOSSES, Effect};
     use crate::boss_log::tests::{act, hunter};
     use crate::event_log::tests::under;
     use crate::page::render;
@@ -329,8 +333,13 @@ mod tests {
 
     #[test]
     fn missing_turns_end_a_fight_without_a_trace() {
+        let (potion, mut drunk) = (direct::potion_key(0), 0);
+        let drink = rotations::Slot { condition:1, threshold:90, then:6, ..plain(1) };
         for seed in 0..40 {
-            let mut g = act(&edge(seed), Action::SiteStart(true, 3), NOW);
+            let mut g = edge(seed);
+            cargo::credit(&mut g, potion, 2).unwrap();
+            let g = act(&g, Action::Template(Edit::New("Drink".to_string(), drink.clone())), NOW);
+            let mut g = act(&g, Action::SiteStart(true, 3), NOW);
             // One turn returns every second, and the fight takes a few.
             g.hero.turns = 0;
             g.hero.turn_at = NOW;
@@ -338,13 +347,18 @@ mod tests {
             assert!(last(&g).end.short && !locked(&g, at));
             assert_eq!((g.hero.turns, g.hero.hp, g.field.gold), (before.hero.turns, before.hero.hp, before.field.gold));
             assert_eq!(status(&g, true, 3), Some(sitegate::fresh()));
-            assert!(render(&g, "/room-log", at, None).unwrap().contains("Out of turns"));
+            // The bag still holds what the fight drank.
+            let page = render(&g, "/room-log", at, None).unwrap();
+            assert!(page.contains("Out of turns") && !page.contains("Potions consumed"));
+            assert_eq!(cargo::carried(&g, potion), 2);
+            drunk += last(&g).room.fight().unwrap().consumed[0];
             let mut hurt = before.clone();
             (hurt.hero.hp, hurt.hero.hp_at, hurt.hero.cleared_at_zero) = (0, at - 3_600_000, true);
             let healed = hurt.change(hurt.version, Action::SiteRound(0), at).unwrap().0;
             assert!(healed.hero.hp > 0 && healed.hero.hp_at == at && Game::decode(&healed.encode(), at).is_ok());
             assert!(matches!(g.change(g.version, Action::Room(3), at), Err("INSUFFICIENT_TURNS")));
         }
+        assert!(drunk > 0);
     }
 
     #[test]
@@ -359,7 +373,8 @@ mod tests {
             assert!(render(&g, path, NOW, None).unwrap().contains("/site-fight"));
         }
         let page = render(&g, "/site-fight", NOW, None).unwrap();
-        assert!(page.contains("Round 1") && page.contains("/play/site-round") && page.contains("/play/room"));
+        assert!(page.contains("Round 1") && page.contains("/play/site-round#fight\"") && page.contains("/play/room"));
+        assert_eq!(page.matches("id=\"fight\"").count(), 1);
         let same = act(&act(&g, Action::SiteRound(0), NOW), Action::SiteStart(true, 3), NOW);
         assert_eq!((current(&same, NOW).unwrap().room.rounds.len(), same.field.seed), (1, g.field.seed));
         assert!(!render(&same, "/site-fight", NOW, None).unwrap().contains("/play/room\""));
@@ -395,7 +410,6 @@ mod tests {
         assert!(auto.room.as_ref().is_none_or(|r| r.last.is_none()) && auto.encode().starts_with(b"PR35 "));
     }
 
-    // The first solo games have no name, no weapon levels and no achievements.
     #[test]
     fn the_longest_fight_ends_with_other_equipment_and_fewer_potions() {
         // A supplied veteran only defends and drinks.
@@ -433,6 +447,7 @@ mod tests {
         assert_eq!(before.rack.items[0].current - g.rack.items[0].current, 3 * f.mob_hits);
     }
 
+    // The first solo games have no name, no weapon levels and no achievements.
     #[test]
     fn a_character_from_the_first_versions_can_fight_by_hand() {
         let mut won = 0;
@@ -535,6 +550,40 @@ mod tests {
             if next.hero.recovery == 0 && world::zone(&next) == 2 { return (next, at, ids); }
         }
         panic!("no quiet journey");
+    }
+
+    // A world boss is the only thing that reaches a character in the middle of a room.
+    #[test]
+    fn a_knocked_out_character_recovers_before_the_next_round() {
+        let (base, at, ids) = camped();
+        let base = act(&base, Action::Boss(2, Effect::Join), at);
+        let (id, g) = ids.iter().find_map(|&id| {
+            let g = act(&act(&base, Action::SiteStart(false, id), at), Action::SiteRound(0), at);
+            current(&g, at).is_some().then_some((id, g))
+        }).unwrap();
+        let down = (0..200).map(|word| act(&g, Action::Boss(3, Effect::Rout(BOSSES[0], word << 24)), at)).find(|g| g.hero.recovery != 0).unwrap();
+        let open = |g: &Game| {
+            let mut text = String::new();
+            g.sites.as_ref().unwrap().encode(&mut text);
+            text
+        };
+        assert_eq!(open(&down), open(&g));
+        for (action, code) in [(Action::SiteRound(0), "IS_RECOVERING"), (Action::SiteRound(1), "IS_RECOVERING"),
+            (Action::SiteRound(99), "IS_RECOVERING"), (Action::WorldRoom(id), "IS_RECOVERING"),
+            (Action::WorldRoom(id + 1), "ENCOUNTER_SITE_LOCKED")] {
+            assert!(matches!(down.change(down.version, action, at), Err(e) if e == code), "{}", code);
+        }
+        let page = |g: &Game| render(g, "/site-fight", at, None).unwrap();
+        let waiting = page(&down);
+        assert!(waiting.contains("Recover at camp") && waiting.contains("/play/abandon-world") && waiting.contains("Round history"));
+        for control in ["/play/site-round", r#"name="target""#, "/play/world-room"] { assert!(!waiting.contains(control), "{}", control); }
+        assert!(page(&g).contains("/play/site-round") && !page(&g).contains("Recover at camp"));
+        // Giving up stays free, and after the recovery the same fight goes on.
+        assert!(current(&act(&down, Action::WorldAbandon(id), at), at).is_none());
+        let well = act(&down, Action::Rest(3, 0), at);
+        assert_eq!(open(&well), open(&g));
+        let next = act(&well, Action::SiteRound(0), at);
+        assert_eq!(current(&next, at).map_or_else(|| last(&next).room.rounds.len(), |o| o.room.rounds.len()), 2);
     }
 
     #[test]

@@ -50,9 +50,6 @@ const files = {
   challenge:[api+'services/pvp/challenge.ts', '2d51c8c87c864836bdb5ba2ac20e8d01d9f3eef3440edaa4afb21822d56799c0'],
   ratings:[api+'services/pvp/ratings.ts', '872050711a0802f97e74a674ab94ff7e5ea8dc10d46d0ae85462712b4fb5a60b'],
   scouting:[api+'services/pvp/scouting.ts', '7cf687001aaa834f1f16849865c6847f69086df641e3654219e493cfa4c9a9bc'],
-  history:[api+'services/pvp/history.ts', 'eee97c0f936652915f8e5efbf6e55bffe618211cd3624467ff7e08f0c64aef2b'],
-  notifications:[api+'services/pvp/notifications.ts',
-    '406782571b40d3d4a89b77cc34861d8b96e395d3eec0401517e54a3eb11f9c2e'],
   role:[api+'services/pvp/playerRole.ts', '2b908f848b6fed543ccc080fa81ebfe876e184e90968b77af03808ed91e82d08'],
   elo:[api+'services/eloService.ts', 'f6fbbabdf39197b1137a55f6c2d42b34eb228bcde8409f015faa2aca57597418'],
   builder:[api+'services/pvpCombatantBuilder.ts',
@@ -153,7 +150,7 @@ async function load(root) {
   try {
     const modules = {};
     for (const key of ['shared','actions','trees','hpCalculator','stamina','mana','elo','ratings','scouting',
-      'history','notifications','spar','challenge','helpers','flee','durability','lockout']) {
+      'spar','challenge','helpers','flee','durability','lockout']) {
       Object.assign(modules,await import(urls[key]));
     }
     const {fights} = await import(engineStub);
@@ -331,7 +328,7 @@ export async function reference(game = fileURLToPath(new URL('../../game/',impor
 
   // A group at one moment. Members are numbered from one. A match only needs
   // the fields that the services read.
-  function group({now,seed = 0,members,ratings = [],cooldowns = [],matches = [],scouts = [],friends = [],
+  function group({now,seed = 0,members,ratings = [],cooldowns = [],matches = [],friends = [],
     blocks = [],credit = false,last}) {
     const time = {now}, serial = {next:1};
     const {state,table,copy} = client(models,time,serial);
@@ -365,8 +362,7 @@ export async function reference(game = fileURLToPath(new URL('../../game/',impor
       pvpRating:table('pvpRating',ratings.map(r => ({...r})),row => ({player:profile(row.playerId)})),
       pvpCooldown:table('pvpCooldown',cooldowns.map(c => ({...c}))),
       pvpMatch:table('pvpMatch',matches.map(m => ({id:serial.next++,defenderRead:false,...m})),sides),
-      pvpScoutLog:table('pvpScoutLog',scouts.map(s => ({id:serial.next++,isRead:false,...s})),
-        row => ({scouter:profile(row.scouterId)})),
+      pvpScoutLog:table('pvpScoutLog'),
       friendship:table('friendship',friends.map(([senderId,receiverId],i) =>
         ({id:i+1,senderId,receiverId,status:'accepted'}))),
       encounterSite:table('encounterSite',[...people].filter(([,m]) => m.site)
@@ -446,10 +442,6 @@ export async function reference(game = fileURLToPath(new URL('../../game/',impor
           return src.runSpar(attackerId,named(attackerId).username,defenderId);
         });
       },
-      history:(id,page) => run(() => src.getHistory(id,page,10)),
-      detail:(id,match) => run(() => src.getMatchDetail(id,match)),
-      alerts:id => run(() => src.getNotifications(id)),
-      read:(id,matches) => run(() => src.markNotificationsRead(id,matches)),
     };
   }
 

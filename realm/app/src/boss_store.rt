@@ -547,7 +547,7 @@ impl State {
             let mut before = Vec::new();
             for actor in state.involved(what) {
                 let size = input.word()? as usize;
-                if group.name(actor).is_err() || size == 0 || size > localsave::MAX_PAYLOAD_LEN { return Err(BAD_SAVE); }
+                if group.name(actor).is_err() || size == 0 || size > localsave::MAX_MEMBER_LEN { return Err(BAD_SAVE); }
                 before.push((actor, input.take(size)?.to_vec()));
             }
             Some(Decision { at, what, before })
@@ -812,7 +812,7 @@ mod tests {
         f.past.last_mut().unwrap().hp = 1;
         for side in f.sides.iter_mut() { side.spoils = None; }
         for a in 1..=64 { f.queue.push(Place { actor:a, auto:true, now:stand(9, 2) }); }
-        let before = s.involved(Command::Round).iter().map(|&a| (a, vec![7; localsave::MAX_PAYLOAD_LEN])).collect();
+        let before = s.involved(Command::Round).iter().map(|&a| (a, vec![7; localsave::MAX_MEMBER_LEN])).collect();
         let bytes = s.encode(&g, Some(&Decision { at, what:Command::Round, before }));
         assert!(bytes.len() < localsave::MAX_ENCOUNTER_LEN * 3 / 4, "{}", bytes.len());
         assert!(State::decode(&g, &bytes, at).is_ok());

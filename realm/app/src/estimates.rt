@@ -5,7 +5,7 @@ use crate::event_log::Marks;
 use crate::finds_page::{self, Place};
 use crate::page::{amount, escape_html, skill};
 use crate::state::{Game, Outcome};
-use crate::{event_page, travels, world};
+use crate::{travels, world};
 use camp::View;
 use core::num::casts::FloatCast;
 use journeys::{F, Shown};
@@ -132,6 +132,7 @@ pub fn exploring(out: &mut String, g: &Game, turns: u32, aim: u32) -> Outcome<()
     let progress = world::progress(g, zone);
     let (asked, focus) = journeys::split(aim);
     let (own, tier) = travels::seek(g, zone, aim)?;
+    let turns = g.guild.boon().left(turns);
     let sight = journeys::outlook(turns, focus);
     let _ = write!(out, r#"<div class="estimate"><h3>Expected Results · {} turns · Tier {}{}{}</h3>
 <dl><div><dt>Ambushes</dt><dd>{}</dd></div><div><dt>Sites</dt><dd>{}</dd></div><div><dt>Resources</dt><dd>{}</dd></div><div><dt>Rare Find</dt><dd>{}%</dd></div></dl>"#,
@@ -147,9 +148,8 @@ pub fn exploring(out: &mut String, g: &Game, turns: u32, aim: u32) -> Outcome<()
     Ok(())
 }
 
-pub fn gathering(out: &mut String, p: &Place, turns: u32, level: u32, marks: &Marks) {
+pub fn gathering(out: &mut String, p: &Place, turns: u32, level: u32, marks: &Marks, unit: u32, hint: &str) {
     let r = &p.resource;
-    let (unit, hint) = event_page::gathering(marks, r.item);
     let h = journeys::harvest(turns, unit, p.left, r.base_yield, level, r.level, marks.harvest(r.item));
     let bonus = level.saturating_sub(r.level);
     let factor = if bonus == 0 { String::new() } else { format!(" x {}.{}", 1 + bonus / 10, bonus % 10) };
@@ -177,9 +177,9 @@ pub fn resting(out: &mut String, g: &Game, pool: u32, turns: u32, now: u64) -> O
             out.push_str(match i { 0 => "<p>HP is full — resting will still restore stamina &amp; mana</p>", 1 => "<p>Stamina is full</p>", _ => "<p>Mana is full</p>" });
             continue;
         }
-        let r = journeys::relief(i != 0, p.maximum, p.current, p.per_turn, turns);
+        let r = journeys::relief(i != 0, p.maximum, p.current, p.per_turn, guildworks::lowered(turns, g.guild.tax()));
         let _ = write!(out, "<p>{} Restored <b>+{}</b> · Result {} → {} · Turns Used {}</p>", name, whole(r.amount), p.current,
-            whole(r.result), r.turns);
+            whole(r.result), g.guild.boon().price(r.turns));
     }
     out.push_str("</div>");
     Ok(())

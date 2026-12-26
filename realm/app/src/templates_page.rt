@@ -1,6 +1,6 @@
 //! One character's combat templates. The preview spends nothing, and each
 //! step starts from the same projected pools as the Adventurer panel.
-use crate::page::{amount, escape_html, gear_form};
+use crate::page::{self, amount, escape_html, gear_form};
 use crate::playbook::Template;
 use crate::state::{Game, Outcome, number};
 use camp::View;
@@ -55,8 +55,24 @@ impl Locks {
     }
 }
 
+// Talent attacks keep the skill of their tree, whatever the hand holds.
+fn other_skill(g: &Game, index: u32) -> Option<&'static str> {
+    let a = action(index).filter(|a| a.category == "offensive")?;
+    let skill = match a.scaling { "melee" => "Melee", "ranged" => "Ranged", "magic" => "Magic", _ => return None };
+    (skill != page::weapon_skill(g)).then_some(skill)
+}
+
+/// As in the original, neither rounds against a world boss nor the Arena have
+/// potions. Only a private group has either.
+pub fn potion(index: u32) -> bool { action(index).is_some_and(|a| a.id.starts_with("use_")) }
+
+fn remark(g: &Game, index: u32) -> String {
+    if g.events.shared() && potion(index) { return " · does nothing in boss rounds or the Arena".to_string(); }
+    other_skill(g, index).map_or(String::new(), |skill| format!(" · uses {}", skill))
+}
+
 fn saved_action(out: &mut String, g: &Game, index: u32) {
-    out.push_str(&action_label(index));
+    let _ = write!(out, "{}{}", action_label(index), remark(g, index));
     if !available(index, &g.talents) {
         out.push_str(r#" <b class="rotation-alert">Locked</b>"#);
     }
@@ -86,6 +102,10 @@ fn choice(out: &mut String, g: &Game, v: &View, step: &[Slot]) -> Outcome<()> {
     let pick = rotations::choose(step, &g.talents, 1, [v.hp, v.stamina, v.mana],
         [v.max_hp, v.max_stamina, v.max_mana], Flags::default())?;
     let _ = write!(out, r#"<strong class="rotation-pick">{}</strong>"#, action_label(pick.actual));
+    if let Some(skill) = other_skill(g, pick.actual) {
+        let _ = write!(out, r#"<p>Uses {}. Your weapon attacks use {}.</p>"#, skill, page::weapon_skill(g));
+    }
+    if g.events.shared() && potion(pick.actual) { out.push_str("<p>Does nothing in rounds against a world boss or in the Arena.</p>"); }
     if pick.reason != 0 {
         let _ = write!(out, r#"<p class="rotation-alert">{} for {}.</p>"#, reason(pick.reason), action_label(pick.intended));
     }
@@ -146,6 +166,39 @@ fn preview(out: &mut String, g: &Game, v: &View, slots: &[Slot], edit_id: Option
     Ok(())
 }
 
+fn decimal(n: f64) -> String {
+    let cents = (n * 100.0).round() as u64;
+    let text = format!("{}.{:02}", amount(cents / 100), cents % 100);
+    text.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+// One pass through all steps at its worst, against what comes back in as many
+// rounds. The original calls the passes that a pool lasts rounds.
+fn cost(out: &mut String, g: &Game, v: &View, time: u64, slots: &[Slot]) -> Outcome<()> {
+    if slots.is_empty() { return Ok(()); }
+    let (mut stamina, mut mana) = (0u32, 0u32);
+    for slot in slots {
+        let a = action(slot.normal).ok_or("INVALID_STATE")?;
+        let (b, c) = action(slot.then).map_or((0, 0), |b| (b.stamina, b.mana));
+        stamina += a.stamina.max(b);
+        mana += a.mana.max(c);
+    }
+    let rounds = slots.len() as f64;
+    let _ = write!(out, r#"<div class="rotation-cost"><h3>Cost of one pass · {} step{}</h3>"#, slots.len(), if slots.len() == 1 { "" } else { "s" });
+    for (name, cost, pool, regained) in [("Stamina", stamina, v.stamina, camp::stamina_info(&g.hero, time)?.combat),
+                                         ("Mana", mana, v.mana, camp::mana_info(&g.hero, time)?.combat)] {
+        let regained = f64::from_bits(regained.to_bits()) * rounds;
+        let _ = write!(out, "<p>{} · Costs up to {}, {} comes back", name, amount(cost as u64), decimal(regained));
+        if cost as f64 > regained {
+            let passes = (pool as f64 / (cost as f64 - regained)).ceil() as u64;
+            let _ = write!(out, r#" · <b class="rotation-alert">Runs out after about {} pass{}</b>"#, amount(passes), if passes == 1 { "" } else { "es" });
+        } else if cost != 0 { out.push_str(" · <b>Sustainable</b>"); }
+        out.push_str("</p>");
+    }
+    out.push_str("</div>");
+    Ok(())
+}
+
 fn active_title<'a>(out: &mut String, g: &'a Game) -> &'a [Slot] {
     if let Some(item) = g.templates.get(g.templates.active) {
         let _ = write!(out, r#"<small>Active template</small><h2><a href="/templates/{}">{}</a></h2>"#,
@@ -185,10 +238,11 @@ pub fn hunt_preview(out: &mut String, g: &Game, v: &View) -> Outcome<()> {
     Ok(())
 }
 
-fn active(out: &mut String, g: &Game, v: &View) -> Outcome<()> {
+fn active(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {
     out.push_str(r#"<div class="panel rotation-active">"#);
     let slots = active_title(out, g);
     preview(out, g, v, slots, None, Locks::None)?;
+    cost(out, g, v, time, slots)?;
     out.push_str("</div>");
     Ok(())
 }
@@ -217,7 +271,7 @@ fn actions(out: &mut String, entries: &[(u32, String)], field: &str, label: &str
 
 fn slot_inputs(out: &mut String, g: &Game, slot: &Slot) {
     let entries: Vec<_> = (0..COUNT).filter(|&i| available(i, &g.talents))
-        .map(|i| (i, action_label(i))).collect();
+        .map(|i| (i, action_label(i) + &remark(g, i))).collect();
     actions(out, &entries, "normal", "Normal action", slot.normal);
     let open = if slot.condition == 0 { "" } else { " open" };
     let _ = write!(out, r#"<details class="rotation-condition"{}><summary>Conditional action · Optional</summary>
@@ -232,7 +286,7 @@ fn slot_inputs(out: &mut String, g: &Game, slot: &Slot) {
         option(out, i as u32, slot.resource, label);
     }
     let _ = write!(out, r#"</select></label><label>Threshold (%)<input type="number" name="threshold" min="0" max="100" required value="{}"></label></div>
-<label>Effect name<input name="effect" value="{}" placeholder="Required for named effects"></label>"#,
+<label>Effect name<input name="effect" value="{}" maxlength="64" placeholder="Required for named effects"></label>"#,
         slot.threshold, escape_html(&slot.effect));
     actions(out, &entries, "then", "Then use", slot.then);
     out.push_str("</details>");
@@ -288,7 +342,7 @@ fn library(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {
         out.push_str("<p>This save has no more template IDs.</p>");
     }
     out.push_str("</div>");
-    active(out, g, v)?;
+    active(out, g, v, time)?;
     if create { editor(out, g, "new", 0, None, &plain(0)); }
     Ok(())
 }
@@ -312,7 +366,7 @@ fn manage(out: &mut String, g: &Game, item: &Template) {
 
 enum Mode { Add, Replace(usize), Set }
 
-fn selected(out: &mut String, g: &Game, v: &View, item: &Template, mode: Mode) -> Outcome<()> {
+fn selected(out: &mut String, g: &Game, v: &View, time: u64, item: &Template, mode: Mode) -> Outcome<()> {
     let editable = g.version < u32::MAX;
     let current = item.id == g.templates.active;
     let locks = Locks::inspect(g, &item.slots);
@@ -349,12 +403,13 @@ fn selected(out: &mut String, g: &Game, v: &View, item: &Template, mode: Mode) -
     if tools.is_some() && locks == Locks::None { out.push_str(r##"<a href="#editor">Add a step ↓</a>"##); }
     out.push_str("</div>");
     preview(out, g, v, &item.slots, tools, locks)?;
+    cost(out, g, v, time, &item.slots)?;
     out.push_str("</div>");
     if tools.is_some() {
         if locks == Locks::None { editor(out, g, "add", item.id, None, &plain(0)); }
         manage(out, g, item);
     }
-    if !current { active(out, g, v)?; }
+    if !current { active(out, g, v, time)?; }
     Ok(())
 }
 
@@ -389,7 +444,9 @@ pub fn render(out: &mut String, g: &Game, v: &View, path: &str, time: u64) -> Ou
     } else {
         out.push_str("<small>Battle planning</small><h1>Combat templates</h1>");
     }
-    out.push_str(r#"<p>Save and preview for free. <a href="/hunt">Hunt</a>, <a href="/sites">site rooms</a> and ambushes during <a href="/explore">exploration</a> and <a href="/map">travel</a> use your active template. Training has its own choices.</p>
+    out.push_str(r#"<p>Save and preview for free. <a href="/hunt">Hunt</a>, <a href="/sites">site rooms</a> and ambushes during <a href="/explore">exploration</a> and <a href="/map">travel</a> use your active template."#);
+    if g.events.shared() { out.push_str(r#" So do rounds against a <a href="/bosses">world boss</a> and fights in the <a href="/arena">Arena</a>, but potions do nothing in either."#); }
+    out.push_str(r#" Training has its own choices.</p>
 <div class="rotation-pools">"#);
     for (icon, label, value, max) in [("hp", "HP", v.hp, v.max_hp), ("stamina", "Stamina", v.stamina, v.max_stamina),
                                      ("mana", "Mana", v.mana, v.max_mana)] {
@@ -404,7 +461,7 @@ pub fn render(out: &mut String, g: &Game, v: &View, path: &str, time: u64) -> Ou
     }
     out.push_str("</div>");
     match page {
-        Some((item, mode)) => selected(out, g, v, item, mode)?,
+        Some((item, mode)) => selected(out, g, v, time, item, mode)?,
         None => library(out, g, v, time)?,
     }
     out.push_str("</section>");
@@ -464,6 +521,44 @@ mod tests {
         let expired = page(&g, "/templates");
         assert!(expired.contains("20 / 5") && expired.contains(r#"href="/templates/20""#));
         assert!(!expired.contains("template-new"));
+    }
+
+    #[test]
+    fn an_attack_with_another_skill_than_the_weapon_says_so() {
+        use crate::state::Action;
+        let mut g = Game::create(NOW, "Rowan").unwrap();
+        g.field.skills[0].xp = progression::threshold(6);
+        for node in [0, 18] { g.talents = talents::buy(&g.talents, &crate::study::levels(&g), node).unwrap(); }
+        let slot = Slot { condition:2, resource:1, threshold:50, then:23, ..plain(12) };
+        apply(&mut g, Edit::New("Both".to_string(), slot));
+        let show = |g: &Game, skill: &str, weapon: &str, attack: &str| {
+            let html = page(g, "/templates/1");
+            assert_eq!(html.matches(&format!("{attack} · 15 stamina · uses {skill}")).count(), 3, "{attack}");
+            assert_eq!(html.matches(" · uses ").count(), 3);
+            let picked = format!("Uses {skill}. Your weapon attacks use {weapon}.");
+            assert_eq!(html.contains(&picked), skill == "Ranged");
+            assert!(html.contains("Light Attack · 10 stamina</option>"));
+        };
+        // Without a weapon the strike is at home. With a bow it is the shot.
+        show(&g, "Ranged", "Melee", "Aimed Shot");
+        let (g, _) = g.change(g.version, Action::Starter(1), NOW).unwrap();
+        let (g, _) = g.change(g.version, Action::Equip(crate::discipline::owned(&g).unwrap()), NOW).unwrap();
+        show(&g, "Melee", "Ranged", "Power Strike");
+    }
+
+    #[test]
+    fn a_member_learns_where_the_plan_counts_and_that_potions_do_not() {
+        let mut g = Game::create(NOW, "Rowan").unwrap();
+        apply(&mut g, Edit::New("Drinks".to_string(), Slot { condition:1, resource:0, threshold:50, then:0, ..plain(6) }));
+        assert_eq!((0..COUNT).filter(|&i| super::potion(i)).collect::<Vec<_>>(), [6, 7, 8, 9, 10, 11]);
+        let notes = ["So do rounds against a <a href=\"/bosses\">world boss</a> and fights in the <a href=\"/arena\">Arena</a>, but potions do nothing in either.",
+            "Use Health Potion · 5 stamina · does nothing in boss rounds or the Arena<br>", "Does nothing in rounds against a world boss or in the Arena."];
+        let alone = page(&g, "/templates/1");
+        g.events.join(None, 0);
+        let member = page(&g, "/templates/1");
+        for note in notes { assert!(member.contains(note) && !alone.contains(note), "{note}"); }
+        assert_eq!(member.matches("Potion · 5 stamina · does nothing in boss rounds or the Arena</option>").count(), 10);
+        assert!(member.contains("Light Attack · 10 stamina</option>"));
     }
 
     #[test]
@@ -532,6 +627,29 @@ mod tests {
         assert!(html.contains("Not enough stamina for Heavy Attack"));
         assert!(html.contains("Not enough mana for Ward"));
         assert!(html.contains(r#"<a href="/sites">site rooms</a> and ambushes"#) && html.contains("use your active template. Training"));
+    }
+
+    #[test]
+    fn a_pass_costs_its_dearest_choices() {
+        let mut g = Game::create(NOW, "Rowan").unwrap();
+        let costs = |g: &Game, slots: &[(u32, u32)]| {
+            let slots: Vec<Slot> = slots.iter().map(|&(normal, then)| Slot { condition:8, then, ..plain(normal) }).collect();
+            let mut out = String::new();
+            cost(&mut out, g, &camp::view(&g.hero, NOW).unwrap(), NOW, &slots).unwrap();
+            out
+        };
+        assert_eq!(costs(&g, &[]), "");
+        // Light Attack costs 10 stamina, Heavy Attack 35 and Ward 30 mana.
+        let one = costs(&g, &[(0, COUNT)]);
+        assert!(one.contains("<h3>Cost of one pass · 1 step</h3>"));
+        assert!(one.contains("<p>Stamina · Costs up to 10, 10.2 comes back · <b>Sustainable</b></p>"));
+        assert!(one.contains("<p>Mana · Costs up to 0, 5.15 comes back</p>"));
+        // 100 stamina lack 14.6 for each pass, 50 mana lack 19.7.
+        let two = costs(&g, &[(0, 2), (5, COUNT)]);
+        assert!(two.contains(r#"Costs up to 35, 20.4 comes back · <b class="rotation-alert">Runs out after about 7 passes</b>"#));
+        assert!(two.contains(r#"Costs up to 30, 10.3 comes back · <b class="rotation-alert">Runs out after about 3 passes</b>"#));
+        g.hero.stamina = 1;
+        assert!(costs(&g, &[(2, COUNT)]).contains(r#"Runs out after about 1 pass</b>"#));
     }
 
     #[test]

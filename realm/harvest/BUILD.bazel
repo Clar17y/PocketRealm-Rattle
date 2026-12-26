@@ -5,6 +5,7 @@ rattle_library(
     deps = [
         "//events:events",
         "//realm/field:field",
+        "//realm/guildworks:guildworks",
         "//realm/roster:roster",
         "//realm/wilds:wilds",
         "//rolls:rolls",

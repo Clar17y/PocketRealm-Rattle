@@ -1,6 +1,6 @@
 # A number that nobody can look up early
 
-Two copies of the same group game differed only in the hidden word that decides the round, and the two words stand for different numbers. Three players opened fifteen addresses each and sent forms that the game must refuse, at four moments before the wheel stopped. **All 222 replies were the same in both games**, apart from the random parts of addresses and forms.
+Two copies of the same group game differed only in the hidden word that decides the round, and the two words stand for different numbers. Three players opened sixteen addresses each and sent forms that the game must refuse, at four moments before the wheel stopped. **All 234 replies were the same in both games**, apart from the random parts of addresses and forms.
 
 [Player guide](../README.md) · [Contract](../CONTRACT.md) · [Native rules](../src/lib.rt) · [Character record](../../app/src/casino_log.rt) · [Shared table](../../app/src/casino_store.rt)
 
@@ -43,7 +43,8 @@ In the played games one character exchanges turns on 16 days until a million is 
 | [Comparison with the original](casino_replay.json) | 33,175 replies, 129 places, 23,865 payments, 231 paid rounds and 21 altered replies that were refused |
 | [Goals and rankings](casino_goals_replay.json) | 145 exchanges, 669 bets, 454 payments, 1,512 reads of a ranking and 16 altered replies that were refused |
 | [Every button](casino_restart.json) | 129 places played over HTTP, with payment, history and balance as the button says |
-| [Before the wheel stops](casino_restart.json) | 222 replies compared between two games with different numbers |
+| [Chips and waiting](casino_restart.json) | 48 pages of three players at 8 moments, with the chips of all saved bets and the time until the page loads again |
+| [Before the wheel stops](casino_restart.json) | 234 replies compared between two games with different numbers |
 | [Bets at the size limit](casino_restart.json) | 40 refused attempts at a new round, and equal replies for a short and a long word |
 | [Clock set back](casino_restart.json) | 3 earlier times after the number was shown, no bet accepted |
 | [Interrupted saves](casino_restart.json) | 4 states of the payments and 1 of an opened round, 1 lost reply and 1 race |
@@ -57,7 +58,7 @@ The [first comparison](../../checks/casino_replay.mjs) and the [second](../../ch
 
 The proofs cover the exchange, the clock, admission, silence before the wheel stops, payment, both histories, which goals a step checks, and who is ranked with which score. They do not cover request handling, pages or files. All 40 new deliberate faults were refused, 26 of them with a printed counterexample. For the other 14 the checker names the broken rule. Each was refused in the function that it changes. The [fault checks](../../checks/controls.py) also alter each failure log in four ways, and every altered copy was refused.
 
-Agents also played an earlier build through its pages. In three groups of three they placed random bets for 293 rounds, and they stopped the game by force about 73 times. The gold in the saves agreed with their own count. They found that the page forgot a prepared bet when betting closed, which it no longer does. These games are not among the recorded checks. They ended before the goals, quests and rankings were connected. Another agent tried those later. Alone it staked ten million gold in 1,003 rounds on all 129 places, and every balance matched its own count. It unlocked all ten goals and finished both quests. A second game had two players at one table, one of them in a window 390 pixels wide, and both saw the same rankings. These later games are not among the recorded checks either.
+Agents also played an earlier build through its pages. In three groups of three they placed random bets for 293 rounds, and they stopped the game by force about 73 times. The gold in the saves agreed with their own count. They found that the page forgot a prepared bet when betting closed, which it no longer does. These games are not among the recorded checks. They ended before the goals, quests and rankings were connected. Another agent tried those later. Alone it staked ten million gold in 1,003 rounds on all 129 places, and every balance matched its own count. It unlocked all ten goals and finished both quests. A second game had two players at one table, one of them in a window 390 pixels wide, and both saw the same rankings. Later, two players tried the board with chips and a running clock in such windows. The page closed betting in the same second as the game and kept the choice, and a waiting page showed a new round after three seconds. These later games are not among the recorded checks either.
 
 Rounds and saves in the recorded checks are synthetic. The times for groups of 2, 8 and 32 players are [below](#measured-cost).
 
@@ -65,8 +66,9 @@ Rounds and saves in the recorded checks are synthetic. The times for groups of 2
 
 - The first accepted bet starts a round. In the original any look at the table does, and so does a refused bet.
 - The page says when betting closes. The original's countdown "betting open" runs until the wheel stops, which is ten seconds too long.
-- The page reloads when the wheel stops and when the next round can start, not every three seconds. New bets of others appear only then, after your own bet or when you look again.
-- The board also offers the 60 pairs of neighbours, which the original accepts but does not show.
+- The page reloads when the wheel stops and when the next round can start, not every three seconds. New bets of others appear only then, after your own bet or when you look again. A page for waiting looks at an idle table every five seconds.
+- The buttons for 10, 50 and 100 gold bet at once. In the original they fill in the amount.
+- The corners are in a list, not on the crossings of the board. A second list offers the 60 pairs of neighbours, which the original accepts but does not show.
 - A payment waits if it would exceed the gold limit or if a full save has no empty sites or used-up gathering spots to drop. Until then the player cannot bet.
 - Your last fifty bets are part of the save. The original keeps them in the browser tab.
 - Achievements count only after tracking has been switched on, as everywhere in this game.

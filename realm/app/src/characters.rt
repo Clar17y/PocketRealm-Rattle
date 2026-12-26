@@ -17,6 +17,16 @@ pub fn published(result: Result<bool, &'static str>) -> Outcome<()> {
     if result.map_err(|_| "SAVE_UNCONFIRMED")? { Ok(()) } else { Err("SAVE_CONFLICT") }
 }
 
+/// A character as bytes that the next start accepts. The limit is what an
+/// action can fill, or the whole file for a step of an expedition and for the
+/// end of a round at a world boss.
+pub fn admitted(g: &Game, at: u64, limit: usize) -> Outcome<Vec<u8>> {
+    let bytes = g.encode();
+    if bytes.len() > limit { return Err("CAMPAIGN_LIMIT"); }
+    Game::decode(&bytes, at).map_err(|_| "INVALID_STATE")?;
+    Ok(bytes)
+}
+
 /// Split exactly one profile segment. The suffix retains its opening slash.
 pub fn split(target: &str) -> Outcome<(Option<&str>, &str)> {
     let Some(tail) = target.strip_prefix("/c/") else { return Ok((None, target)) };
@@ -35,9 +45,11 @@ pub fn submitted<'a>(name: Option<&str>, body: &'a str) -> Outcome<&'a str> {
 }
 
 /// Whether nothing in this save belongs to a group: no letter, no shared boss,
-/// no Arena fight and no casino round at a table that is kept elsewhere.
+/// no Arena fight, no guild, no expedition and no casino round at a table that
+/// is kept elsewhere.
 pub fn alone(g: &Game) -> bool {
-    g.posted == 0 && g.bosses.mark == 0 && g.pvp.mark == 0 && (g.casino.round == 0 || g.casino.results.is_some())
+    g.posted == 0 && g.bosses.mark == 0 && g.pvp.mark == 0 && g.raids.mark == 0 && !g.guild.any()
+        && (g.casino.round == 0 || g.casino.results.is_some())
 }
 
 pub fn open(save: &Store, name: &str, time: u64) -> Outcome<(Game, Vec<u8>)> {
@@ -87,7 +99,8 @@ pub fn scoped(html: String, name: Option<&str>) -> String {
         if let Some((before, path)) = tag.split_once("href=\"/") {
             out.push_str(before);
             out.push_str("href=\"");
-            if path.starts_with("characters\"") || path.starts_with("style.css\"") || path.starts_with("sword.webp\"") {
+            let shared = ["characters\"", "style.css\"", "sword.webp\"", "wiki\"", "wiki/", "manifest.json\""];
+            if shared.iter().any(|own| path.starts_with(own)) {
                 out.push('/');
             } else { out.push_str(&prefix); }
             out.push_str(path);

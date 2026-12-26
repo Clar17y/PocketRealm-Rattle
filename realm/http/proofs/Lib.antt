@@ -1,0 +1,21 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+use Rattle.localhttp.crate.needs as needs
+from RattleSpecs.SystemCalls use AreUnanswered
+from native.List use length
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- `connections` proves that its list has the form that Linux asks for. The slice of a vector has the same bytes.
+pub clients-wait-poll-found-requires-clause-buffer_1_not_empty {𝓁} :
+    needs.clients-wait-poll-found-requires-clause-buffer_1_not_empty-goal {𝓁}
+clients-wait-poll-found-requires-clause-buffer_1_not_empty known = known.poll_set-set.ensures.some
+
+pub clients-wait-poll-found-requires-clause-buffer_1 {𝓁} : needs.clients-wait-poll-found-requires-clause-buffer_1-goal {𝓁}
+clients-wait-poll-found-requires-clause-buffer_1 known =
+    ap length known.deref_mut.ensures.before ∙ known.poll_set-set.ensures.size
+
+pub clients-wait-poll-found-requires-clause-buffer_1_form {𝓁} :
+    needs.clients-wait-poll-found-requires-clause-buffer_1_form-goal {𝓁}
+clients-wait-poll-found-requires-clause-buffer_1_form known =
+    subst AreUnanswered (sym known.deref_mut.ensures.before) known.poll_set-set.ensures.form

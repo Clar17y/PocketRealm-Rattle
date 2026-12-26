@@ -1,0 +1,818 @@
+//! The party's shared record of guild expeditions: who signed up, where every
+//! expedition stands and what its rounds did. The rooms are not saved. The
+//! stored word draws them again. A pending decision adds the command and each
+//! file it reads, exactly as they were. A guild is only a number here.
+use crate::circle::Circle;
+use crate::reader::Reader;
+use crate::state::{BAD_SAVE, Outcome};
+use core::num::MaybeNan;
+use raidfight::{Active, Fighter, Foe, Line, NOBODY, OUTCOME, SUMMONED};
+use raids::{COMPLETED, FAILED, RECRUITING, RUNNING, Step};
+use rooms::Frame;
+
+/// Ended expeditions kept over all guilds.
+pub const RUNS: usize = 200;
+/// Rounds kept over all attempts.
+pub const ROUNDS: usize = 10_000;
+/// Log lines kept over all rounds. The outcome of a kept round always stays.
+pub const LINES: usize = 98_304;
+/// Copies of effects on one bearer. Every wound takes health each round, so
+/// nobody lives to carry this many.
+const COPIES: usize = 2_048;
+/// Above any real total.
+const TOTAL: u64 = 1 << 40;
+/// The clock of the game ends in 2100.
+pub const END: u64 = 4_102_444_800_000;
+
+#[derive(Clone)]
+pub struct State {
+    /// Counts every change. Zero until the first launch.
+    pub revision: u32,
+    pub updated: u64,
+    /// The last random word drawn.
+    pub seed: u32,
+    /// The decision that last changed each member's character.
+    pub marks: Vec<u32>,
+    /// In the order of their launches.
+    pub runs: Vec<Run>,
+}
+
+#[derive(Clone)]
+pub struct Run {
+    /// The number of the change that launched it.
+    pub id: u32,
+    pub guild: u32,
+    pub tier: u32,
+    pub theme: u32,
+    /// Who launched it, whether signed up or not.
+    pub by: u32,
+    pub start: u64,
+    /// The word before the first draw of the present rooms.
+    pub seed: u32,
+    pub step: Step,
+    /// Zero while it is open.
+    pub ended: u64,
+    /// Rounds fought in the present room.
+    pub round: u32,
+    /// Who is left in it, once a round was fought.
+    pub foes: Vec<Foe>,
+    /// The present attempt in sign-up order. Nobody is in an ended expedition.
+    pub party: Vec<Mate>,
+    /// The rounds of the present attempt.
+    pub bouts: Vec<Bout>,
+    /// The attempts that are over.
+    pub tries: Vec<Try>,
+}
+
+/// What a member wears, knows and gets from the guild at the start of a room.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Kit {
+    /// Vitality, strength, dexterity, intelligence, luck and evasion.
+    pub stats: [u32; 6],
+    /// Melee, ranged and magic levels.
+    pub levels: [u32; 3],
+    pub mask: u32,
+    /// A main hand that no longer works, or zero.
+    pub broken: u32,
+    pub worn: [u32; 12],
+    pub bonus: Bonus,
+}
+
+/// What a guild adds to damage and defence, as the bits of two numbers.
+pub type Bonus = [u64; 2];
+
+/// One member of the present attempt.
+#[derive(Clone)]
+pub struct Mate {
+    pub actor: u32,
+    pub signed: u64,
+    /// Health, stamina and mana at sign-up, all full. Rests go by these.
+    pub caps: [u32; 3],
+    pub pools: [u32; 3],
+    /// In half points. It can be negative.
+    pub threat: i64,
+    /// An enemy, or [`NOBODY`].
+    pub target: u32,
+    /// The actor whom healing goes to, or zero.
+    pub ally: u32,
+    /// The next step of the template.
+    pub turn: u32,
+    pub active: Vec<Active>,
+    /// Damage and healing in this room, and in the whole attempt.
+    pub room: (u64, i64),
+    pub total: (u64, i64),
+    /// Kept from the first round of a room to its last.
+    pub kit: Option<Kit>,
+}
+
+/// One finished round. The last line is its outcome.
+#[derive(Clone)]
+pub struct Bout {
+    pub at: u64,
+    pub room: u32,
+    pub round: u32,
+    pub log: Vec<Line>,
+}
+
+#[derive(Clone)]
+pub struct Try {
+    /// The room it ended in.
+    pub room: u32,
+    /// Called back by an officer.
+    pub recalled: bool,
+    /// Everyone's actor, damage and healing in sign-up order.
+    pub sides: Vec<(u32, u64, i64)>,
+    pub bouts: Vec<Bout>,
+}
+
+/// A change that may reach characters. Choices of a target do not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Command {
+    /// This member launches for its guild at this tier.
+    Launch(u32, u32),
+    /// This member takes a place in this expedition.
+    Join(u32, u32),
+    /// The sign-up ends, before its deadline if an officer wants it.
+    Start(u32, bool),
+    /// The next round, whoever asked for it.
+    Round(u32),
+    /// The whole room at once.
+    Sweep(u32),
+    Abandon(u32),
+}
+
+pub struct Decision {
+    pub at: u64,
+    pub what: Command,
+    /// The member of the guild whose save carries what the guild receives. Zero
+    /// for a sign-up, which brings the guild nothing.
+    pub carrier: u32,
+    /// The files of everyone in [`State::involved`].
+    pub before: Vec<(u32, Vec<u8>)>,
+}
+
+fn word(out: &mut Vec<u8>, value: u32) { out.extend_from_slice(&value.to_le_bytes()); }
+fn long(out: &mut Vec<u8>, value: u64) { out.extend_from_slice(&value.to_le_bytes()); }
+
+// Seven bits at a time. Log lines and effects are mostly small numbers.
+fn small(out: &mut Vec<u8>, mut value: u32) {
+    while value > 127 {
+        out.push(value as u8 | 128);
+        value >>= 7;
+    }
+    out.push(value as u8);
+}
+
+// One number has one form.
+fn compact(input: &mut Reader) -> Outcome<u32> {
+    let mut value = 0u64;
+    for shift in [0, 7, 14, 21, 28] {
+        let b = input.byte()?;
+        value |= ((b & 127) as u64) << shift;
+        if b > 127 { continue; }
+        return if (b == 0 && shift > 0) || value > u32::MAX as u64 { Err(BAD_SAVE) } else { Ok(value as u32) };
+    }
+    Err(BAD_SAVE)
+}
+
+fn effects(out: &mut Vec<u8>, active: &[Active]) {
+    small(out, active.len() as u32);
+    for a in active { for v in [a.origin, a.left, a.bite] { small(out, v); } }
+}
+
+fn read_effects(input: &mut Reader) -> Outcome<Vec<Active>> {
+    let mut active = Vec::new();
+    for _ in 0..compact(input)? {
+        active.push(Active { origin:compact(input)?, left:compact(input)?, bite:compact(input)? });
+    }
+    Ok(active)
+}
+
+// Only effects with a length of their own exist, and time only shortens them.
+fn lasting(active: &[Active]) -> bool {
+    active.len() <= COPIES && active.iter().all(|a| {
+        a.left > 0 && raidfight::nature(a.origin).is_some_and(|e| a.left <= e.duration)
+    })
+}
+
+fn distinct(actors: impl Iterator<Item = u32>, members: u32) -> bool {
+    let mut seen = 0u64;
+    for actor in actors {
+        if actor == 0 || actor > members || seen & (1 << (actor - 1)) != 0 { return false; }
+        seen |= 1 << (actor - 1);
+    }
+    true
+}
+
+impl Kit {
+    pub fn fighter(&self) -> Outcome<Fighter> {
+        let [vitality, strength, dexterity, intelligence, luck, evasion] = self.stats;
+        let stats = attributes::Stats { vitality, strength, dexterity, intelligence, luck, evasion };
+        let form = styles::Form { ranged:self.levels[1], magic:self.levels[2], broken:self.broken };
+        let [might, guard] = self.bonus.map(|bits| MaybeNan::new(f64::from_bits(bits)));
+        raidfight::fighter(&stats, self.levels[0], self.mask, &self.worn, form, might, guard)
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) {
+        for v in self.stats.iter().chain(&self.levels).chain(&[self.mask, self.broken]).chain(&self.worn) { small(out, *v); }
+        for v in self.bonus { long(out, v); }
+    }
+
+    fn decode(input: &mut Reader) -> Outcome<Self> {
+        let mut x = [0u32; 23];
+        for v in &mut x { *v = compact(input)?; }
+        let mut worn = [0u32; 12];
+        worn.copy_from_slice(&x[11..]);
+        Ok(Self { stats:[x[0], x[1], x[2], x[3], x[4], x[5]], levels:[x[6], x[7], x[8]], mask:x[9], broken:x[10], worn,
+            bonus:[input.long()?, input.long()?] })
+    }
+
+    fn valid(&self) -> bool {
+        self.levels.iter().all(|&n| (1..=100).contains(&n)) && fair(&self.bonus)
+            && self.fighter().is_ok_and(|f| f.stats.cap > 0)
+    }
+}
+
+// No guild more than doubles a member's strength.
+fn fair(bonus: &Bonus) -> bool { bonus.iter().all(|&bits| (0.0..=1.0).contains(&f64::from_bits(bits))) }
+
+impl Mate {
+    fn encode(&self, out: &mut Vec<u8>) {
+        out.push(self.actor as u8);
+        for v in self.caps.iter().chain(&self.pools).chain(&[self.target, self.ally, self.turn]) { small(out, *v); }
+        for v in [self.signed, self.threat as u64, self.room.0, self.room.1 as u64, self.total.0, self.total.1 as u64] {
+            long(out, v);
+        }
+        effects(out, &self.active);
+        out.push(self.kit.is_some() as u8);
+        if let Some(kit) = &self.kit { kit.encode(out); }
+    }
+
+    fn decode(input: &mut Reader) -> Outcome<Self> {
+        let actor = input.byte()? as u32;
+        let mut x = [0u32; 9];
+        for v in &mut x { *v = compact(input)?; }
+        let signed = input.long()?;
+        let threat = input.long()? as i64;
+        let room = (input.long()?, input.long()? as i64);
+        let total = (input.long()?, input.long()? as i64);
+        let active = read_effects(input)?;
+        let kit = match input.byte()? {
+            0 => None,
+            1 => Some(Kit::decode(input)?),
+            _ => return Err(BAD_SAVE),
+        };
+        Ok(Self { actor, signed, caps:[x[0], x[1], x[2]], pools:[x[3], x[4], x[5]], target:x[6], ally:x[7], turn:x[8],
+            threat, room, total, active, kit })
+    }
+
+    // Better equipment can lift somebody above the maxima of the sign-up, but
+    // never above what a round accepts.
+    fn valid(&self, members: u32) -> bool {
+        self.caps[0] > 0 && [self.caps, self.pools].iter().all(|p| p[0] <= 900 + outfit::MAX_HEALTH && p[1] <= 1_000 && p[2] <= 1_000)
+            && self.turn > 0 && self.turn < u32::MAX && self.ally <= members && self.threat.unsigned_abs() <= 1 << 32
+            && self.room.0 <= self.total.0 && self.total.0 <= TOTAL && self.room.1.unsigned_abs() <= TOTAL
+            && self.total.1.unsigned_abs() <= TOTAL && lasting(&self.active) && self.kit.as_ref().is_none_or(|k| k.valid())
+    }
+}
+
+impl Bout {
+    /// What the round came to: enemies left and fallen, members left and fallen.
+    pub fn outcome(&self) -> [u32; 4] {
+        self.log.last().map_or([0; 4], |l| [l.who, l.what, l.whom, l.amount])
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) {
+        long(out, self.at);
+        for v in [self.room, self.round, self.log.len() as u32] { small(out, v); }
+        for l in &self.log {
+            let fields = [l.who, l.what, l.whom, l.amount, l.rolled, l.word, l.score, l.avoid, l.mark];
+            let mut present = 0u32;
+            for (i, &v) in fields.iter().enumerate() { if v != 0 { present |= 1 << i; } }
+            small(out, l.kind + 16 * present);
+            for v in fields { if v != 0 { small(out, v); } }
+        }
+    }
+
+    fn decode(input: &mut Reader) -> Outcome<Self> {
+        let mut bout = Self { at:input.long()?, room:compact(input)?, round:compact(input)?, log:Vec::new() };
+        for _ in 0..compact(input)? {
+            let first = compact(input)?;
+            let present = first / 16;
+            if present >= 1 << 9 { return Err(BAD_SAVE); }
+            let mut x = [0u32; 9];
+            for (i, v) in x.iter_mut().enumerate() {
+                if present >> i & 1 == 0 { continue; }
+                *v = compact(input)?;
+                if *v == 0 { return Err(BAD_SAVE); }
+            }
+            bout.log.push(Line { kind:first % 16, who:x[0], what:x[1], whom:x[2], amount:x[3], rolled:x[4], word:x[5],
+                score:x[6], avoid:x[7], mark:x[8] });
+        }
+        Ok(bout)
+    }
+
+    fn valid(&self) -> bool {
+        self.round > 0 && self.log.last().is_some_and(|l| l.kind == OUTCOME)
+            && self.log.iter().filter(|l| l.kind == OUTCOME).count() == 1
+            && self.log.iter().all(|l| (1..=OUTCOME).contains(&l.kind))
+    }
+}
+
+// A later round has the next number in its room or is the first of the next room.
+fn ordered(bouts: &[Bout], rooms: u32, earliest: u64, latest: u64) -> bool {
+    let mut last: Option<&Bout> = None;
+    for b in bouts {
+        if !b.valid() || b.room >= rooms || b.at < earliest || b.at > latest { return false; }
+        let follows = last.is_none_or(|l| {
+            b.at >= l.at && ((b.room == l.room && b.round - 1 == l.round) || (b.room == l.room + 1 && b.round == 1))
+        });
+        if !follows { return false; }
+        last = Some(b);
+    }
+    true
+}
+
+fn read_bouts(input: &mut Reader) -> Outcome<Vec<Bout>> {
+    let mut bouts = Vec::new();
+    for _ in 0..input.short()? { bouts.push(Bout::decode(input)?); }
+    Ok(bouts)
+}
+
+fn write_bouts(out: &mut Vec<u8>, bouts: &[Bout]) {
+    out.extend_from_slice(&(bouts.len() as u16).to_le_bytes());
+    for b in bouts { b.encode(out); }
+}
+
+// The newest rounds stay whole, older ones keep their outcome and the oldest go.
+fn keep(bouts: &mut Vec<Bout>, rounds: &mut usize, lines: &mut usize) {
+    let gone = bouts.len().saturating_sub(*rounds);
+    bouts.drain(..gone);
+    *rounds -= bouts.len();
+    for b in bouts.iter_mut().rev() {
+        if b.log.len() <= *lines { *lines -= b.log.len(); continue; }
+        *lines = 0;
+        let end = b.log.len().saturating_sub(1);
+        b.log.drain(..end);
+    }
+}
+
+impl Run {
+    pub fn open(&self) -> bool { self.step.status == RECRUITING || self.step.status == RUNNING }
+
+    /// All rooms, and the last word that they took.
+    pub fn rooms(&self) -> (Vec<Frame>, u32) {
+        let none = (0, 0, 0);
+        let mut frames = [(0, 0, 0, none, none, none, none, none); 8];
+        let (count, last) = raids::generate(self.tier.max(1).min(3), self.seed, &mut frames);
+        (frames[..count as usize].to_vec(), last)
+    }
+
+    pub fn mate(&self, actor: u32) -> Option<&Mate> { self.party.iter().find(|m| m.actor == actor) }
+
+    fn encode(&self, out: &mut Vec<u8>) {
+        for v in [self.id, self.guild, self.seed] { word(out, v); }
+        for v in [self.tier, self.theme, self.by, self.step.status, self.step.room, self.step.wipes] { out.push(v as u8); }
+        for v in [self.start, self.step.next, self.ended] { long(out, v); }
+        small(out, self.round);
+        out.push(self.foes.len() as u8);
+        for f in &self.foes {
+            for v in [f.id, f.hp, f.phase] { small(out, v); }
+            effects(out, &f.active);
+        }
+        out.push(self.party.len() as u8);
+        for m in &self.party { m.encode(out); }
+        write_bouts(out, &self.bouts);
+        out.push(self.tries.len() as u8);
+        for t in &self.tries {
+            out.extend_from_slice(&[t.room as u8, t.recalled as u8, t.sides.len() as u8]);
+            for &(actor, dealt, healed) in &t.sides {
+                out.push(actor as u8);
+                long(out, dealt);
+                long(out, healed as u64);
+            }
+            write_bouts(out, &t.bouts);
+        }
+    }
+
+    fn decode(input: &mut Reader) -> Outcome<Self> {
+        let (id, guild, seed) = (input.word()?, input.word()?, input.word()?);
+        let mut x = [0u32; 6];
+        for v in &mut x { *v = input.byte()? as u32; }
+        let start = input.long()?;
+        let step = Step { status:x[3], room:x[4], wipes:x[5], next:input.long()? };
+        let mut run = Self { id, guild, tier:x[0], theme:x[1], by:x[2], start, seed, step, ended:input.long()?,
+            round:compact(input)?, foes:Vec::new(), party:Vec::new(), bouts:Vec::new(), tries:Vec::new() };
+        for _ in 0..input.byte()? {
+            let mut foe = raidfight::foe(run.theme, compact(input)?).map_err(|_| BAD_SAVE)?;
+            foe.hp = compact(input)?;
+            foe.phase = compact(input)?;
+            foe.active = read_effects(input)?;
+            run.foes.push(foe);
+        }
+        for _ in 0..input.byte()? { run.party.push(Mate::decode(input)?); }
+        run.bouts = read_bouts(input)?;
+        for _ in 0..input.byte()? {
+            let room = input.byte()? as u32;
+            let recalled = input.byte()?;
+            if recalled > 1 { return Err(BAD_SAVE); }
+            let mut sides = Vec::new();
+            for _ in 0..input.byte()? { sides.push((input.byte()? as u32, input.long()?, input.long()? as i64)); }
+            run.tries.push(Try { room, recalled:recalled == 1, sides, bouts:read_bouts(input)? });
+        }
+        Ok(run)
+    }
+
+    // The stored word must draw the room that these enemies stand in. Names of
+    // summoned ones carry their round, their place and one of two kinds.
+    fn populated(&self, frame: &Frame) -> bool {
+        let first = [frame.3, frame.4, frame.5, frame.6, frame.7];
+        let mut summoned = 0;
+        let mut last = None;
+        for f in &self.foes {
+            let (place, code) = (f.id / 8 % 8, f.id % 8);
+            let known = if f.id < SUMMONED {
+                place < frame.1 && first.get(place as usize).is_some_and(|m| m.0 == code)
+            } else {
+                summoned += 1;
+                f.id / SUMMONED <= self.round && place < 2 && (code == 5 || code == 6)
+            };
+            let healthy = raidfight::enemy(self.theme, f.id).is_some_and(|e| f.hp > 0 && f.hp <= e.cap);
+            if !known || !healthy || last.is_some_and(|id| id >= f.id) || !lasting(&f.active)
+                || !(1..=3).contains(&f.phase) || (f.phase > 1 && code != 7) { return false; }
+            last = Some(f.id);
+        }
+        summoned <= 8
+    }
+
+    // Whether the attempts, the clock and the present position tell one story.
+    fn valid(&self, members: u32, updated: u64) -> bool {
+        let s = &self.step;
+        let open = self.open();
+        if self.guild == 0 || !(1..=3).contains(&self.tier) || self.theme > 3 || self.by == 0 || self.by > members
+            || self.start > updated || !(RECRUITING..=FAILED).contains(&s.status) || s.wipes > 3
+            || (s.next == 0) == open || s.next > END + raids::LOCKOUT || (self.ended == 0) != open
+            || (!open && (self.ended < self.start || self.ended > updated)) { return false; }
+        let (frames, _) = self.rooms();
+        let Some(frame) = frames.get(s.room as usize) else { return false };
+        let rooms = frames.len() as u32;
+        let recalled = self.tries.last().is_some_and(|t| t.recalled);
+        let fighting = s.status == RUNNING && self.round > 0;
+        // Only the third wipe reaches three. Without one, an expedition that
+        // nobody recalled fails for want of members, before its first room.
+        let fine = match s.status {
+            RECRUITING => s.room == 0 && s.wipes < 3 && self.bouts.is_empty(),
+            RUNNING => s.wipes < 3 && !self.party.is_empty(),
+            COMPLETED => s.wipes < 3 && s.room + 1 == rooms && !recalled,
+            _ => if recalled { s.wipes < 3 } else { s.wipes == 3 || s.room == 0 },
+        };
+        let last = s.status == COMPLETED || recalled;
+        fine && self.tries.len() as u32 == s.wipes + last as u32
+            && ((!last && s.wipes < 3) || self.tries.last().is_some_and(|t| t.room == s.room))
+            && (open || (self.party.is_empty() && self.bouts.is_empty()))
+            && (fighting || self.round == 0) && self.foes.is_empty() != fighting
+            && self.party.iter().all(|m| m.kit.is_some() == fighting)
+            && (!fighting || (self.populated(frame) && self.party.iter().any(|m| m.pools[0] > 0)))
+            && distinct(self.party.iter().map(|m| m.actor), members)
+            && self.party.iter().all(|m| m.valid(members) && m.signed >= self.start && m.signed <= updated)
+            && ordered(&self.bouts, rooms, self.start, updated)
+            && self.bouts.last().is_none_or(|b| if fighting { (b.room, b.round) == (s.room, self.round) } else { b.room < s.room })
+            && self.tries.iter().enumerate().all(|(i, t)| {
+                t.room < rooms && (!t.recalled || i as u32 == s.wipes) && ordered(&t.bouts, rooms, self.start, updated)
+                    && distinct(t.sides.iter().map(|side| side.0), members)
+                    && t.sides.iter().all(|side| side.1 <= TOTAL && side.2.unsigned_abs() <= TOTAL)
+            })
+    }
+}
+
+impl State {
+    pub fn new(group: &Circle) -> Self {
+        Self { revision:0, updated:group.created, seed:wilds::next(!group.created as u32),
+            marks:vec![0; group.members.len()], runs:Vec::new() }
+    }
+
+    pub fn run(&self, id: u32) -> Option<&Run> { self.runs.iter().find(|r| r.id == id) }
+
+    pub fn open(&self, guild: u32) -> Option<&Run> { self.runs.iter().find(|r| r.guild == guild && r.open()) }
+
+    /// The newest expedition of a guild, over or not. Zero before its first.
+    pub fn latest(&self, guild: u32) -> u32 { self.runs.iter().rev().find(|r| r.guild == guild).map_or(0, |r| r.id) }
+
+    /// Those of one guild that are over, newest first.
+    pub fn past(&self, guild: u32) -> impl Iterator<Item = &Run> {
+        self.runs.iter().rev().filter(move |r| r.guild == guild && !r.open())
+    }
+
+    /// Everyone whose file a decision reads, each once.
+    pub fn involved(&self, what: Command, carrier: u32) -> Vec<u32> {
+        let mut all = match what {
+            Command::Launch(actor, _) | Command::Join(actor, _) => vec![actor],
+            Command::Start(..) => Vec::new(),
+            Command::Round(id) | Command::Sweep(id) | Command::Abandon(id) => {
+                self.run(id).map_or(Vec::new(), |r| r.party.iter().map(|m| m.actor).collect())
+            }
+        };
+        if carrier != 0 && !all.contains(&carrier) { all.push(carrier); }
+        all
+    }
+
+    /// Forget the oldest ended expeditions, rounds and log lines above the limits.
+    pub fn trim(&mut self) {
+        let mut spare = self.runs.iter().filter(|r| !r.open()).count().saturating_sub(RUNS);
+        self.runs.retain(|r| {
+            let gone = spare > 0 && !r.open();
+            if gone { spare -= 1; }
+            !gone
+        });
+        let (mut rounds, mut lines) = (ROUNDS, LINES);
+        for r in self.runs.iter_mut().rev() {
+            keep(&mut r.bouts, &mut rounds, &mut lines);
+            for t in r.tries.iter_mut().rev() { keep(&mut t.bouts, &mut rounds, &mut lines); }
+        }
+    }
+
+    fn valid(&self, group: &Circle, now: u64) -> bool {
+        // Before the first launch there is only one possible record.
+        if self.revision == 0 { return self.encode(group, None) == Self::new(group).encode(group, None); }
+        let members = group.members.len() as u32;
+        let mut last = (0, group.created);
+        for r in &self.runs {
+            if r.id <= last.0 || r.id > self.revision || r.start < last.1 || !r.valid(members, self.updated)
+                || r.party.iter().any(|m| self.marks[m.actor as usize - 1] <= r.id)
+                || (r.open() && self.open(r.guild).is_none_or(|first| first.id != r.id)) { return false; }
+            last = (r.id, r.start);
+        }
+        let bouts = || self.runs.iter().flat_map(|r| r.bouts.iter().chain(r.tries.iter().flat_map(|t| t.bouts.iter())));
+        self.updated >= group.created && self.updated <= now && self.marks.iter().all(|&m| m <= self.revision)
+            && self.runs.iter().filter(|r| !r.open()).count() <= RUNS && bouts().count() <= ROUNDS
+            && bouts().map(|b| b.log.len()).filter(|&n| n > 1).sum::<usize>() <= LINES
+    }
+
+    // Another world's record never fits, whatever its expeditions say.
+    fn header(group: &Circle) -> Vec<u8> {
+        let mut out = b"PRX1".to_vec();
+        long(&mut out, group.created);
+        out.push(group.members.len() as u8);
+        for name in &group.members {
+            out.push(name.len() as u8);
+            out.extend_from_slice(name.as_bytes());
+        }
+        out
+    }
+
+    pub fn encode(&self, group: &Circle, decision: Option<&Decision>) -> Vec<u8> {
+        let mut out = Self::header(group);
+        out.push(decision.is_some() as u8);
+        for v in [self.revision, self.seed] { word(&mut out, v); }
+        long(&mut out, self.updated);
+        for &m in &self.marks { word(&mut out, m); }
+        out.extend_from_slice(&(self.runs.len() as u16).to_le_bytes());
+        for r in &self.runs { r.encode(&mut out); }
+        if let Some(d) = decision {
+            long(&mut out, d.at);
+            let what = match d.what {
+                Command::Launch(actor, tier) => [0, actor, tier, 0],
+                Command::Join(actor, id) => [1, actor, id, 0],
+                Command::Start(id, early) => [2, id, early as u32, 0],
+                Command::Round(id) => [3, id, 0, 0],
+                Command::Sweep(id) => [4, id, 0, 0],
+                Command::Abandon(id) => [5, id, 0, 0],
+            };
+            for v in what { word(&mut out, v); }
+            out.push(d.carrier as u8);
+            for (_, bytes) in &d.before {
+                word(&mut out, bytes.len() as u32);
+                out.extend_from_slice(bytes);
+            }
+        }
+        out
+    }
+
+    // Absence is canonical for a party that has never launched an expedition.
+    pub fn decode(group: &Circle, bytes: &[u8], now: u64) -> Outcome<(Self, Option<Decision>)> {
+        if bytes.len() > localsave::MAX_EXPEDITION_LEN { return Err(BAD_SAVE); }
+        let mut input = Reader { rest:bytes };
+        let header = Self::header(group);
+        if input.take(header.len())? != header { return Err(BAD_SAVE); }
+        let pending = input.byte()?;
+        let mut state = Self::new(group);
+        state.revision = input.word()?;
+        state.seed = input.word()?;
+        state.updated = input.long()?;
+        for m in state.marks.iter_mut() { *m = input.word()?; }
+        for _ in 0..input.short()? { state.runs.push(Run::decode(&mut input)?); }
+        if pending > 1 || !state.valid(group, now) || (pending == 0 && state.revision == 0) { return Err(BAD_SAVE); }
+        let decision = if pending == 1 { Some(state.pending(group, &mut input, now)?) } else { None };
+        if !input.rest.is_empty() { return Err(BAD_SAVE); }
+        Ok((state, decision))
+    }
+
+    fn pending(&self, group: &Circle, input: &mut Reader, now: u64) -> Outcome<Decision> {
+        let at = input.long()?;
+        let what = match [input.word()?, input.word()?, input.word()?, input.word()?] {
+            [0, actor, tier, 0] => Command::Launch(actor, tier),
+            [1, actor, id, 0] => Command::Join(actor, id),
+            [2, id, early, 0] if early <= 1 => Command::Start(id, early == 1),
+            [3, id, 0, 0] => Command::Round(id),
+            [4, id, 0, 0] => Command::Sweep(id),
+            [5, id, 0, 0] => Command::Abandon(id),
+            _ => return Err(BAD_SAVE),
+        };
+        let carrier = input.byte()? as u32;
+        if at < self.updated || at > now { return Err(BAD_SAVE); }
+        let mut before = Vec::new();
+        for actor in self.involved(what, carrier) {
+            let size = input.word()? as usize;
+            if group.name(actor).is_err() || size == 0 || size > localsave::MAX_MEMBER_LEN { return Err(BAD_SAVE); }
+            before.push((actor, input.take(size)?.to_vec()));
+        }
+        Ok(Decision { at, what, carrier, before })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::expeditions::tests::sample;
+
+    #[test]
+    fn a_record_reads_back_exactly() {
+        let (g, s) = sample("exact");
+        let bytes = s.encode(&g, None);
+        let (back, decision) = State::decode(&g, &bytes, s.updated).unwrap();
+        assert!(decision.is_none() && back.encode(&g, None) == bytes);
+        assert!(State::decode(&g, &bytes, s.updated - 1).is_err());
+        for end in 0..bytes.len() { assert!(State::decode(&g, &bytes[..end], s.updated).is_err()); }
+        assert!(State::decode(&g, &[bytes.as_slice(), b"\0"].concat(), s.updated).is_err());
+        let other = Circle::fixture(&["Hazel", "Briar", "Cedar", "Rowan", "Aspen", "Lindem"], 0, Vec::new());
+        assert!(State::decode(&other, &bytes, s.updated).is_err());
+        // Nothing was launched yet, so there is nothing to keep.
+        let empty = State::new(&g);
+        assert!(State::decode(&g, &empty.encode(&g, None), g.created).is_err());
+    }
+
+    #[test]
+    fn a_pending_command_keeps_the_files_it_reads() {
+        let (g, s) = sample("pending");
+        let id = s.runs[1].id;
+        for (what, carrier, actors) in [(Command::Launch(1, 1), 1, vec![1]), (Command::Join(2, id), 0, vec![2]),
+            (Command::Start(id, true), 3, vec![3]), (Command::Round(id), 3, vec![4, 3]), (Command::Sweep(id), 5, vec![4, 3, 5]),
+            (Command::Abandon(id), 0, vec![4, 3])] {
+            assert_eq!(s.involved(what, carrier), actors);
+            let before: Vec<(u32, Vec<u8>)> = actors.iter().map(|&a| (a, vec![a as u8; 9])).collect();
+            let d = Decision { at:s.updated + 5, what, carrier, before:before.clone() };
+            let bytes = s.encode(&g, Some(&d));
+            let (back, found) = State::decode(&g, &bytes, d.at).unwrap();
+            let found = found.unwrap();
+            assert_eq!((found.at, found.what, found.carrier), (d.at, what, carrier));
+            assert!(found.before == before && back.encode(&g, Some(&found)) == bytes);
+            assert!(State::decode(&g, &bytes, d.at - 1).is_err());
+            assert!(State::decode(&g, &bytes[..bytes.len() - 1], d.at).is_err());
+        }
+    }
+
+    #[test]
+    fn changed_bytes_are_refused_or_kept_exactly() {
+        let (g, s) = sample("bytes");
+        let bytes = s.encode(&g, None);
+        let mut kept = 0;
+        for i in 0..bytes.len() {
+            for flip in [1u8, 0x10, 0x80] {
+                let mut bad = bytes.clone();
+                bad[i] ^= flip;
+                if let Ok((back, None)) = State::decode(&g, &bad, s.updated) {
+                    assert!(back.encode(&g, None) == bad, "byte {i}");
+                    kept += 1;
+                }
+            }
+        }
+        // The numbers in a log line have more than one plausible reading.
+        assert!(4 * kept < 9 * bytes.len(), "{kept} of {}", 3 * bytes.len());
+    }
+
+    #[test]
+    fn claims_that_disagree_are_refused() {
+        let (g, good) = sample("claims");
+        let accepted = |change: fn(&mut State)| {
+            let mut s = good.clone();
+            change(&mut s);
+            State::decode(&g, &s.encode(&g, None), good.updated).is_ok()
+        };
+        let refuse = |label: &str, change: fn(&mut State)| assert!(!accepted(change), "{label}");
+        fn gather(s: &mut State, guild: u32) {
+            let mut run = s.runs[1].clone();
+            run.id = s.revision;
+            run.guild = guild;
+            run.step.status = RECRUITING;
+            run.round = 0;
+            run.foes.clear();
+            run.party.clear();
+            run.bouts.clear();
+            s.runs.push(run);
+        }
+        fn poison(s: &mut State, left: u32) {
+            let origin = (0..200).find(|&o| raidfight::nature(o).is_some_and(|e| e.duration > 0)).unwrap();
+            s.runs[1].party[0].active.push(Active { origin, left, bite:1 });
+        }
+        assert!(accepted(|_| ()) && accepted(|s| gather(s, 2)) && accepted(|s| poison(s, 1)));
+        refuse("mark from the future", |s| s.marks[0] = s.revision + 1);
+        refuse("unpaid place", |s| s.marks[2] = s.runs[1].id);
+        refuse("order", |s| s.runs.reverse());
+        refuse("two open", |s| { let guild = s.runs[1].guild; gather(s, guild); });
+        refuse("tier", |s| s.runs[1].tier = 4);
+        refuse("theme", |s| s.runs[1].theme = 4);
+        refuse("launcher", |s| s.runs[1].by = 7);
+        refuse("status", |s| s.runs[1].step.status = RECRUITING);
+        refuse("no deadline", |s| s.runs[1].step.next = 0);
+        refuse("ended early", |s| s.runs[1].ended = s.updated);
+        refuse("never ended", |s| s.runs[0].ended = 0);
+        refuse("lost wipe", |s| s.runs[1].step.wipes = 1);
+        refuse("room", |s| s.runs[1].step.room = 1);
+        refuse("round", |s| s.runs[1].round += 1);
+        refuse("nobody left", |s| s.runs[1].foes.clear());
+        refuse("healthier enemy", |s| s.runs[1].foes[0].hp = 9_999);
+        refuse("phase", |s| s.runs[1].foes[0].phase = 2);
+        refuse("stranger among the enemies", |s| s.runs[1].foes[0].id = 7);
+        refuse("called from the future", |s| {
+            let foe = raidfight::foe(s.runs[1].theme, 3 * SUMMONED + 5).unwrap();
+            s.runs[1].foes.push(foe);
+        });
+        refuse("one person twice", |s| s.runs[1].party[1].actor = 4);
+        assert!(accepted(|s| s.runs[1].party[0].pools[0] = 1_037));
+        refuse("health", |s| s.runs[1].party[0].pools[0] = 1_038);
+        refuse("ally of nobody", |s| s.runs[1].party[0].ally = 7);
+        refuse("turn", |s| s.runs[1].party[0].turn = 0);
+        refuse("room above total", |s| s.runs[1].party[0].room.0 = s.runs[1].party[0].total.0 + 1);
+        refuse("signed before the launch", |s| s.runs[1].party[0].signed = s.runs[1].start - 1);
+        refuse("missing kit", |s| s.runs[1].party[0].kit = None);
+        refuse("level", |s| s.runs[1].party[0].kit.as_mut().unwrap().levels[0] = 101);
+        refuse("guild bonus", |s| s.runs[1].party[0].kit.as_mut().unwrap().bonus[0] = (-0.1f64).to_bits());
+        refuse("large guild bonus", |s| s.runs[1].party[0].kit.as_mut().unwrap().bonus[1] = 2.0f64.to_bits());
+        refuse("no number", |s| s.runs[1].party[0].kit.as_mut().unwrap().bonus[1] = f64::NAN.to_bits());
+        refuse("endless effect", |s| poison(s, 5_000));
+        refuse("everyone down", |s| for m in s.runs[1].party.iter_mut() { m.pools[0] = 0; });
+        refuse("missing round", |s| { s.runs[1].bouts.pop(); });
+        refuse("round order", |s| s.runs[1].bouts.reverse());
+        refuse("no outcome", |s| { s.runs[1].bouts[0].log.pop(); });
+        refuse("kind of line", |s| s.runs[1].bouts[0].log[0].kind = 13);
+        refuse("attempt of nobody", |s| s.runs[0].tries[0].sides[0].0 = 0);
+        refuse("not called back", |s| s.runs[0].tries[0].recalled = false);
+        refuse("someone in an ended expedition", |s| { let m = s.runs[1].party[0].clone(); s.runs[0].party.push(m); });
+    }
+
+    // All that can be kept, for a guild of 64 with the longest names and files.
+    #[test]
+    fn the_largest_record_fits_its_file() {
+        let (_, mut s) = sample("largest");
+        let names: Vec<String> = (10..74).map(|n| format!("{}{}", "x".repeat(30), n)).collect();
+        let names: Vec<&str> = names.iter().map(|name| name.as_str()).collect();
+        let (g, most) = (Circle::fixture(&names, 0, Vec::new()), u32::MAX);
+        let line = Line { kind:1, who:most, what:most, whom:most, amount:most, rolled:most, word:most, score:most, avoid:most, mark:most };
+        let bout = Bout { at:0, room:most, round:most, log:vec![line] };
+        let active = vec![Active { origin:most, left:most, bite:most }; COPIES];
+        let mut open = s.runs.pop().unwrap();
+        open.party = (1..=64).map(|actor| Mate { actor, active:active.clone(), ..open.party[0].clone() }).collect();
+        for foe in open.foes.iter_mut() { foe.active = active.clone(); }
+        open.tries = vec![Try { room:3, recalled:false, sides:vec![(1, 1, 1); 64], bouts:Vec::new() }; 3];
+        s.runs = vec![Run { party:Vec::new(), foes:Vec::new(), bouts:Vec::new(), ..open.clone() }; RUNS + 63];
+        open.bouts = vec![bout; ROUNDS];
+        open.bouts[0].log = vec![line; LINES];
+        let what = Command::Round(open.id);
+        s.runs.push(open);
+        s.marks = vec![most; 64];
+        let before = (1..=64).map(|a| (a, vec![7; localsave::MAX_MEMBER_LEN])).collect();
+        let size = s.encode(&g, Some(&Decision { at:s.updated, what, carrier:1, before })).len();
+        assert!(size > 10_000_000 && size <= localsave::MAX_EXPEDITION_LEN, "{} bytes", size);
+    }
+
+    // Old rounds lose their moves before they go, and ended expeditions go last.
+    #[test]
+    fn the_oldest_details_go_first() {
+        let (g, mut s) = sample("oldest");
+        let mut bout = s.runs[1].bouts[0].clone();
+        let outcome = *bout.log.last().unwrap();
+        let mut long = vec![bout.log[0]; LINES / 2];
+        long.push(outcome);
+        s.runs[0].tries[0].bouts[0].log = long.clone();
+        s.runs[1].bouts[1].log = long.clone();
+        s.trim();
+        assert_eq!(s.runs[1].bouts[1].log.len(), long.len());
+        assert_eq!(s.runs[0].tries[0].bouts[0].log.len(), 1);
+        assert!(State::decode(&g, &s.encode(&g, None), s.updated).is_ok());
+        let mut many = vec![s.runs[0].clone(); RUNS];
+        many.append(&mut s.runs);
+        s.runs = many;
+        s.trim();
+        assert_eq!((s.runs.len(), s.runs.iter().filter(|r| r.open()).count()), (RUNS + 1, 1));
+        bout.log = vec![bout.log[0]; 10];
+        bout.log.push(outcome);
+        let mut bouts = vec![bout; ROUNDS + 3];
+        for (i, b) in bouts.iter_mut().enumerate() { b.round = i as u32 + 1; }
+        s.runs.truncate(1);
+        s.runs[0].tries[0].bouts = bouts;
+        s.trim();
+        let kept = &s.runs[0].tries[0].bouts;
+        assert_eq!((kept.len(), kept[0].round, kept[0].log.len()), (ROUNDS, 4, 1));
+        assert!(State::decode(&g, &s.encode(&g, None), s.updated).is_ok());
+    }
+}

@@ -63,7 +63,7 @@ fn answer(line: &str) -> Reply<String> {
         "ROLL" => {
             let (focus, zone, progress, known) = (f.word()?, f.word()?, f.word()?, f.word()?);
             let (champion, turns, seed) = (f.word()? == 1, f.word()?, f.word()?);
-            let tape = land::roll_for(focus, &f.marks()?, zone, progress, known, champion, turns, seed)?;
+            let tape = land::roll_taxed(focus, &f.marks()?, zone, progress, known, champion, turns, 0, seed)?;
             let mut out = format!("{}\t{}", tape.seed, tape.used);
             numbers(&mut out, &tape.masks);
             out

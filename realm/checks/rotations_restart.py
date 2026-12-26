@@ -250,16 +250,18 @@ def refusals(binary, assets):
 
 
 def boundaries(binary, assets):
-    # Reach the exact request and revision limits together. The encoded
-    # name takes 64 UTF-16 units, beyond the browser's shorter input limit.
-    data = dict(rev=MAX_REV-1, name="🐉"*32, **slot(3, 4, then=0))
-    data["effect"] = "x" * (4096 - len(urlencode(data)))
-    check("request size", len(urlencode(data)), 4096)
+    # The longest texts of a form at the last revision. The encoded name
+    # takes 64 UTF-16 units, beyond the browser's shorter input limit.
+    data = dict(rev=MAX_REV-1, name="🐉"*32, **slot(3, 4, effect="火"*21+"x", then=0))
+    whole = data | dict(effect="")
+    whole["effect"] = "x" * (4096 - len(urlencode(whole)))
+    check("request size", len(urlencode(whole)), 4096)
     with fixture(revised(ROOT, MAX_REV-1)) as save:
         with resume(binary, assets, save, NOW) as port:
             with preserved(save):
-                large = data | dict(effect=data["effect"]+"x")
-                check("body limit", frame(port, POST+"new", large)[0], 413)
+                check("body limit", frame(port, POST+"new", whole | dict(effect=whole["effect"]+"x"))[0], 413)
+                for bad in (whole, data | dict(effect=data["effect"]+"x")):
+                    error(request(port, POST+"new", bad), 400, "INVALID_SLOT")
             screen(request(port, POST+"new", data), MAX_REV)
             row = record(1, data["name"], slot(3, 4, effect=data["effect"], then=0))
             compare_bytes(save.read_bytes(), library(2, 1, row) + revised(ROOT, MAX_REV))

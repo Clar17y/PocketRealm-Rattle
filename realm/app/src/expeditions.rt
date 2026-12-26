@@ -1,0 +1,1680 @@
+//! The party's guild expeditions. A sign-up, a round or an end can change
+//! several characters. Until all their files are written, the shared record
+//! keeps the decision with every file it read, so a restart can only finish it.
+use crate::bosses::{self, Change, Files};
+use crate::circle::Circle;
+use crate::guild_log::{self, Present, Tie};
+use crate::raid_hall;
+use crate::raid_log::Effect;
+use crate::raid_store::{Bonus, Bout, Command, Decision, END, Kit, Mate, Run, State, Try};
+use crate::reader::Form;
+use crate::shared_files::{SharedFiles, everyone};
+use crate::state::{Action, BAD_SAVE, Game, Outcome};
+use crate::{cargo, characters, direct, discipline, gear, rack, raid_page, site_log, terminal};
+use core::num::MaybeNan;
+use guildhall::{Act, Hall};
+use localsave::Shared;
+use raidfight::{Member, NOBODY, OUTCOME};
+use raids::{COMPLETED, FAILED, RECRUITING, RUNNING, Step};
+use rooms::Frame;
+use std::io;
+use std::rc::Rc;
+
+const MINUTE: u64 = 60_000;
+/// How long members can sign up.
+const WINDOW: u64 = 600_000;
+/// The clock starts an expedition with this many. An officer needs only one.
+pub const LEAST: u32 = 5;
+// More bytes than one step adds to a save together with its acts for the guild.
+// Whoever carries those has them free below what actions can fill.
+const ROOM: usize = 1_024;
+
+/// Everything a decision does, before any of it is written.
+pub struct Settled {
+    pub next: State,
+    pub changes: Vec<Change>,
+    /// The guilds after it.
+    pub guilds: Rc<Present>,
+    /// Whether the guild gets nothing because no member's save has room.
+    pub forgone: bool,
+}
+
+struct Settling {
+    mark: u32,
+    at: u64,
+    games: Vec<(u32, Game)>,
+    next: State,
+    effects: Vec<(u32, Effect)>,
+    guilds: Rc<Present>,
+    // What the guild pays and receives, in this order.
+    errands: Vec<Act>,
+}
+
+/// What the sign-up rules say to this member now, as numbered in the crate raids.
+pub fn registration(run: Option<&Run>, same: bool, actor: u32, g: &Game, at: u64) -> Outcome<u32> {
+    let turns = g.view(at)?.turns;
+    Ok(raids::signup(run.is_some(), run.map_or(0, |r| r.step.status), same, field::level(g.field.character_xp),
+        run.map_or(1, |r| r.tier), run.is_some_and(|r| r.mate(actor).is_some()), g.hero.recovery != 0, turns))
+}
+
+// Health, stamina and mana at sign-up. Unlike in combat, evasion counts here.
+fn maxima(g: &Game) -> Outcome<[u32; 3]> {
+    let form = discipline::form(g);
+    let health = outfit::rewarded_maximum(&g.stats, gear::mask(g), &rack::worn(g));
+    if health == 0 { return Err("INVALID_STATE"); }
+    let stamina = resources::read_pool(1, g.hero.melee.min(100), form.ranged.min(100), g.stats.evasion.min(160), 0, 0, 0, 0);
+    let mana = resources::read_pool(2, form.magic.min(100), 0, 0, 0, 0, 0, 0);
+    Ok([health, stamina.maximum, mana.maximum])
+}
+
+fn kit(g: &Game, bonus: Bonus) -> Kit {
+    let s = &g.stats;
+    let form = discipline::form(g);
+    Kit { stats:[s.vitality, s.strength, s.dexterity, s.intelligence, s.luck, s.evasion],
+        levels:[g.hero.melee, form.ranged, form.magic], mask:gear::mask(g), broken:form.broken, worn:rack::worn(g), bonus }
+}
+
+fn arrive(theme: u32, frame: &Frame) -> Outcome<Vec<raidfight::Foe>> {
+    [frame.3, frame.4, frame.5, frame.6, frame.7].iter().take(frame.1 as usize).enumerate()
+        .map(|(place, m)| raidfight::foe(theme, place as u32 * 8 + m.0)).collect()
+}
+
+// Who can carry what the guild pays and receives: whoever launches, or else
+// those of the party who are still in the guild and then its other members.
+fn carriers(state: &State, hall: &Hall, what: Command) -> Vec<u32> {
+    if let Command::Launch(actor, _) = what { return vec![actor]; }
+    let Some(r) = stepped(what).and_then(|id| state.run(id)) else { return Vec::new() };
+    let others = (1..=hall.seats.len() as u32).filter(|&actor| r.mate(actor).is_none());
+    r.party.iter().map(|m| m.actor).chain(others).filter(|&actor| hall.seat(actor).guild == r.guild).collect()
+}
+
+// The expedition that goes a step further.
+fn stepped(what: Command) -> Option<u32> {
+    match what {
+        Command::Start(id, _) | Command::Round(id) | Command::Sweep(id) | Command::Abandon(id) => Some(id),
+        Command::Launch(..) | Command::Join(..) => None,
+    }
+}
+
+// A launch and a sign-up are actions of one member, who can make room.
+fn own(what: Command) -> bool { stepped(what).is_none() }
+
+/// The same record, files, guilds and decision always give the same result.
+pub fn settle(state: &State, group: &Circle, guilds: &Rc<Present>, d: &Decision) -> Outcome<Settled> {
+    let mark = state.revision.checked_add(1).ok_or("REVISION_LIMIT")?;
+    let able = carriers(state, &guilds.hall, d.what);
+    let known = if d.carrier == 0 { able.is_empty() || !own(d.what) } else { able.contains(&d.carrier) };
+    if !known { return Err(BAD_SAVE); }
+    let mut s = Settling { mark, at:d.at, games:Vec::with_capacity(d.before.len()), next:state.clone(),
+        effects:Vec::new(), guilds:guilds.clone(), errands:Vec::new() };
+    s.next.revision = mark;
+    s.next.updated = d.at;
+    for (actor, bytes) in &d.before {
+        let g = Game::decode(bytes, d.at)?;
+        group.check_member(*actor, &g)?;
+        if g.raids.mark != state.marks[*actor as usize - 1] { return Err(BAD_SAVE); }
+        s.games.push((*actor, g));
+    }
+    match d.what {
+        Command::Launch(actor, tier) => s.launch(actor, tier)?,
+        Command::Join(actor, id) => s.with(id, |s, run| s.join(run, actor))?,
+        Command::Start(id, early) => s.with(id, |s, run| s.start(run, early))?,
+        Command::Round(id) => s.with(id, |s, run| s.fight(run, false))?,
+        Command::Sweep(id) => s.with(id, |s, run| s.fight(run, true))?,
+        Command::Abandon(id) => s.with(id, |s, run| s.abandon(run))?,
+    }
+    s.finish(d.carrier, if own(d.what) { localsave::MAX_PAYLOAD_LEN } else { localsave::MAX_MEMBER_LEN })
+}
+
+impl Settling {
+    fn game(&self, actor: u32) -> Outcome<&Game> {
+        self.games.iter().find(|(id, _)| *id == actor).map(|(_, g)| g).ok_or("INVALID_STATE")
+    }
+
+    fn effect(&mut self, actor: u32) -> &mut Effect {
+        let at = self.effects.iter().position(|e| e.0 == actor).unwrap_or(self.effects.len());
+        if at == self.effects.len() { self.effects.push((actor, Effect::default())); }
+        &mut self.effects[at].1
+    }
+
+    fn with(&mut self, id: u32, act: impl FnOnce(&mut Self, &mut Run) -> Outcome<()>) -> Outcome<()> {
+        let at = self.next.runs.iter().position(|r| r.id == id).ok_or("NOT_FOUND")?;
+        let mut run = self.next.runs.remove(at);
+        act(self, &mut run)?;
+        self.next.runs.insert(at, run);
+        Ok(())
+    }
+
+    fn note(&mut self, kind: u32, a: u32, b: u32) { self.errands.push(Act::Note { kind, facts:[a, b, 0, 0] }); }
+
+    // The theme takes the first word, the rooms the ones after it.
+    fn furnish(&mut self, run: &mut Run) {
+        run.seed = self.next.seed;
+        self.next.seed = run.rooms().1;
+    }
+
+    fn launch(&mut self, actor: u32, tier: u32) -> Outcome<()> {
+        let guild = self.guilds.hall.seat(actor).guild;
+        if guild == 0 || self.next.open(guild).is_some() || raids::themes(tier) == 0 { return Err("INVALID_STATE"); }
+        self.next.seed = wilds::next(self.next.seed);
+        let step = Step { status:RECRUITING, room:0, wipes:0, next:self.at + WINDOW };
+        let mut run = Run { id:self.mark, guild, tier, theme:raids::theme(self.next.seed), by:actor, start:self.at, seed:0,
+            step, ended:0, round:0, foes:Vec::new(), party:Vec::new(), bouts:Vec::new(), tries:Vec::new() };
+        self.furnish(&mut run);
+        self.next.runs.push(run);
+        self.errands.push(Act::Charge { amount:raids::cost(tier) });
+        self.note(raid_hall::LAUNCHED, tier, 0);
+        Ok(())
+    }
+
+    fn join(&mut self, run: &mut Run, actor: u32) -> Outcome<()> {
+        let g = self.game(actor)?;
+        allow(registration(Some(run), true, actor, g, self.at)?)?;
+        let caps = maxima(g)?;
+        run.party.push(Mate { actor, signed:self.at, caps, pools:caps, threat:0, target:NOBODY, ally:0, turn:1,
+            active:Vec::new(), room:(0, 0), total:(0, 0), kit:None });
+        self.effect(actor).joins = true;
+        Ok(())
+    }
+
+    fn start(&mut self, run: &mut Run, early: bool) -> Outcome<()> {
+        let count = run.party.len() as u32;
+        let ready = if early { count > 0 } else { raids::due(run.step.status, run.step.next, self.at) };
+        if run.step.status != RECRUITING || !ready { return Err("INVALID_STATE"); }
+        let kind = run.rooms().0.first().map_or(0, |f| f.0);
+        run.step = raids::window(if early { count.max(LEAST) } else { count }, kind, run.step.wipes, self.at.min(END));
+        let note = if run.step.status == FAILED {
+            run.ended = self.at;
+            run.party.clear();
+            raid_hall::DESERTED
+        } else if early { raid_hall::FORCED } else { raid_hall::STARTED };
+        self.note(note, run.tier, count);
+        Ok(())
+    }
+
+    // Equipment and bonuses are those of the first round of the room, the
+    // template and the potions those of this moment.
+    fn member(&self, party: &[Mate], m: &Mate) -> Outcome<Member> {
+        let g = self.game(m.actor)?;
+        Ok(Member { fighter:m.kit.as_ref().ok_or("INVALID_STATE")?.fighter()?, slots:g.templates.current().to_vec(),
+            stock:direct::stock(g), target:m.target, ally:party.iter().position(|a| a.actor == m.ally).map_or(NOBODY, |i| i as u32),
+            hp:m.pools[0], stamina:MaybeNan::new(m.pools[1] as f64), mana:MaybeNan::new(m.pools[2] as f64), threat:m.threat,
+            taunt:0, turn:m.turn, active:m.active.clone(), dealt:0, healed:0 })
+    }
+
+    fn fight(&mut self, run: &mut Run, whole: bool) -> Outcome<()> {
+        if run.step.status != RUNNING || (whole && run.round != 0) { return Err("INVALID_STATE"); }
+        let (frames, _) = run.rooms();
+        let frame = frames.get(run.step.room as usize).ok_or("INVALID_STATE")?;
+        if run.round == 0 {
+            for m in run.party.iter_mut() {
+                m.kit = Some(kit(self.game(m.actor)?, raid_hall::bonus(&self.guilds.hall, m.actor, self.at)));
+            }
+            run.foes = arrive(run.theme, frame)?;
+        }
+        let mut party = Vec::with_capacity(run.party.len());
+        for m in &run.party { party.push(self.member(&run.party, m)?); }
+        let stocks: Vec<[u32; 14]> = party.iter().map(|m| m.stock).collect();
+        let room = raidfight::Room { theme:run.theme, hazard:frame.2 != 0 };
+        let mut report = if whole { raidfight::sweep(&room, &mut run.foes, &mut party, self.next.seed)? }
+            else { raidfight::advance(&room, run.round + 1, &mut run.foes, &mut party, self.next.seed)? };
+        self.next.seed = report.seed;
+        // An instant room leaves only its own rounds in the log, as in the original.
+        if whole { run.bouts.clear(); }
+        let mut log = Vec::new();
+        for line in std::mem::take(&mut report.log) {
+            log.push(line);
+            if line.kind != OUTCOME { continue; }
+            run.round += 1;
+            run.bouts.push(Bout { at:self.at, room:run.step.room, round:run.round, log:std::mem::take(&mut log) });
+        }
+        for ((m, mut after), stock) in run.party.iter_mut().zip(party).zip(stocks) {
+            m.pools = [after.hp, site_log::whole(after.stamina), site_log::whole(after.mana)];
+            m.threat = after.threat;
+            m.turn = after.turn;
+            m.active = std::mem::take(&mut after.active);
+            for sum in [&mut m.room, &mut m.total] { *sum = (sum.0 + after.dealt, sum.1 + after.healed); }
+            if after.hp == 0 { m.target = NOBODY; }
+            for (i, (had, left)) in stock.iter().zip(&after.stock).enumerate() {
+                if had != left { self.effect(m.actor).potions[i] = had - left; }
+            }
+        }
+        if run.foes.is_empty() { self.clear(run, &frames, whole)?; }
+        else if whole || run.party.iter().all(|m| m.pools[0] == 0) { self.wipe(run); }
+        else { run.step.next = self.at + raids::interval(frame.0); }
+        Ok(())
+    }
+
+    fn clear(&mut self, run: &mut Run, frames: &[Frame], whole: bool) -> Outcome<()> {
+        let kinds: Vec<u32> = frames.iter().map(|f| f.0).collect();
+        let (room, rooms) = (run.step.room, kinds.len().min(8) as u32);
+        if room >= rooms { return Err("INVALID_STATE"); }
+        let tokens = raids::tokens(kinds[room as usize], run.tier);
+        let mut pay = tokens + if whole { raids::bonus(tokens) } else { 0 };
+        self.errands.push(Act::Teach { xp:raids::ROOM_EXPERIENCE });
+        run.step = raids::cleared(room, rooms, run.step.wipes, self.at.min(END));
+        let over = run.step.status == COMPLETED;
+        if over {
+            pay += raids::completion(&kinds[..rooms as usize], run.tier);
+            self.errands.push(Act::Teach { xp:raids::VICTORY_EXPERIENCE });
+            self.note(raid_hall::COMPLETED, run.tier, 0);
+        }
+        for m in run.party.iter_mut() {
+            self.effect(m.actor).tokens = pay;
+            for (i, percent) in raids::REST.into_iter().enumerate() { m.pools[i] = raids::rest(m.pools[i], m.caps[i], percent); }
+            m.threat = 0;
+            m.target = NOBODY;
+            m.active.clear();
+            m.room = (0, 0);
+            m.kit = None;
+        }
+        run.foes.clear();
+        run.round = 0;
+        if over { self.end(run, false); }
+        Ok(())
+    }
+
+    fn wipe(&mut self, run: &mut Run) {
+        let next = raids::wiped(run.step.room, run.step.wipes.min(2), self.at.min(END));
+        if next.status == FAILED {
+            self.note(raid_hall::FAILED, next.wipes, 0);
+            self.end(run, false);
+        } else {
+            self.note(raid_hall::WIPED, run.step.room + 1, next.wipes);
+            archive(run, false);
+            self.furnish(run);
+        }
+        run.step = next;
+    }
+
+    fn abandon(&mut self, run: &mut Run) -> Outcome<()> {
+        if !run.open() { return Err("INVALID_STATE"); }
+        self.end(run, true);
+        run.step = Step { status:FAILED, next:0, ..run.step };
+        self.note(raid_hall::ABANDONED, 0, 0);
+        Ok(())
+    }
+
+    // Everyone who is signed up now waits a week, however it went.
+    fn end(&mut self, run: &mut Run, recalled: bool) {
+        for m in &run.party { self.effect(m.actor).lock = Some((run.tier, self.at + raids::LOCKOUT)); }
+        archive(run, recalled);
+        run.ended = self.at;
+    }
+
+    // One decision changes a character once at most.
+    fn finish(mut self, carrier: u32, limit: usize) -> Outcome<Settled> {
+        let forgone = carrier == 0 && !self.errands.is_empty();
+        if carrier != 0 && !self.errands.is_empty() { self.effect(carrier); }
+        let mut changes = Vec::with_capacity(self.effects.len());
+        for (actor, effect) in std::mem::take(&mut self.effects) {
+            let mut g = self.game(actor)?.clone();
+            g.guild.tie = Some(Tie::new(actor, self.guilds.clone(), self.at));
+            let (mut game, _) = g.change(g.version, Action::Raid(self.mark, effect), self.at)?;
+            if actor == carrier { guild_log::enter(&mut game, &self.errands, self.at)?; }
+            if let Some(tie) = &game.guild.tie { self.guilds = tie.present.clone(); }
+            let bytes = characters::admitted(&game, self.at, limit)?;
+            self.next.marks[actor as usize - 1] = self.mark;
+            changes.push(Change { actor, bytes, game });
+        }
+        self.next.trim();
+        Ok(Settled { next:self.next, changes, guilds:self.guilds, forgone })
+    }
+}
+
+// The attempt is over and only its history stays.
+fn archive(run: &mut Run, recalled: bool) {
+    let sides = run.party.iter().map(|m| (m.actor, m.total.0, m.total.1)).collect();
+    run.tries.push(Try { room:run.step.room, recalled, sides, bouts:std::mem::take(&mut run.bouts) });
+    run.party.clear();
+    run.foes.clear();
+    run.round = 0;
+}
+
+fn allow(code: u32) -> Outcome<()> { if code == 0 { Ok(()) } else { Err(raids::reason(code)) } }
+
+// For orders about an expedition the second rule means another guild's.
+fn ordered(code: u32) -> Outcome<()> { if code == 2 { Err("NOT_IN_THIS_GUILD") } else { allow(code) } }
+
+/// Work that waits for the clock and for nobody's request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Job {
+    /// The next step of this expedition.
+    Step(u32),
+    /// This guild was disbanded, and with it go its expeditions.
+    Forget(u32),
+}
+
+/// A step that could not be saved, when the game tries it again, and the member
+/// whose save cannot be read now, or zero. Nobody else has to wait.
+struct Held { run: u32, until: u64, actor: u32, code: &'static str }
+
+/// The shared record in memory.
+pub struct Ledger {
+    pub state: State,
+    held: Vec<Held>,
+}
+
+// A record that a restart would accept, as bytes.
+fn admitted(group: &Circle, state: &State, d: Option<&Decision>) -> Outcome<Vec<u8>> {
+    let bytes = state.encode(group, d);
+    State::decode(group, &bytes, d.map_or(state.updated, |d| d.at)).map_err(|_| "INVALID_STATE")?;
+    Ok(bytes)
+}
+
+fn publish(files: &mut Files, bytes: Vec<u8>) -> Outcome<()> {
+    files.shared.publish(files.store, files.group, Shared::Expeditions, bytes, &everyone(files.members))
+}
+
+/// The place in an expedition that a form was made for: whether it has begun,
+/// attempt, room and round.
+pub fn position(run: &Run) -> u32 {
+    ((run.step.status == RUNNING) as u32) << 31 | run.step.wipes << 29 | run.step.room << 26 | run.round
+}
+
+impl Ledger {
+    pub fn open(shared: &SharedFiles, group: &Circle, now: u64) -> Outcome<(Self, Option<Decision>)> {
+        // There is no file until the first launch.
+        let (state, decision) = match shared.get(Shared::Expeditions) {
+            Some(bytes) => State::decode(group, bytes, now)?,
+            None => (State::new(group), None),
+        };
+        Ok((Self { state, held:Vec::new() }, decision))
+    }
+
+    /// Check every character against the record, then finish what was
+    /// interrupted. Each file must be exactly as before or after the decision.
+    pub fn resume(&mut self, files: &mut Files, games: &[Game], decision: Option<Decision>) -> Outcome<Vec<Change>> {
+        let guilds = &files.guilds.present;
+        if self.state.runs.iter().any(|r| r.guild > guilds.hall.last) { return Err("SAVE_CONFLICT"); }
+        let settled = match &decision {
+            Some(d) => Some(settle(&self.state, files.group, guilds, d)?),
+            None => None,
+        };
+        for (i, g) in games.iter().enumerate() {
+            let actor = i as u32 + 1;
+            let read = decision.as_ref().and_then(|d| d.before.iter().find(|(id, _)| *id == actor));
+            let known = match read {
+                None => g.raids.mark == self.state.marks[i],
+                Some((_, before)) => files.members[i] == *before || settled.as_ref().is_some_and(|s| {
+                    s.changes.iter().any(|c| c.actor == actor && c.bytes == files.members[i])
+                }),
+            };
+            if !known { return Err("SAVE_CONFLICT"); }
+        }
+        let Some(s) = settled else { return Ok(Vec::new()) };
+        let last = admitted(files.group, &s.next, None)?;
+        self.finish(files, s, last)
+    }
+
+    fn prepare(&self, files: &mut Files, what: Command, at: u64) -> Outcome<(Decision, Settled)> {
+        if at < self.state.updated { return Err("CLOCK_RANGE"); }
+        // Whoever launches carries it anyway. A step takes the first save that
+        // has room and can be read now.
+        let able = |bytes: &[u8]| bytes.len() + ROOM <= localsave::MAX_PAYLOAD_LEN && Game::decode(bytes, at).is_ok();
+        let carrier = carriers(&self.state, &files.guilds.present.hall, what).into_iter()
+            .find(|&actor| own(what) || able(&files.members[actor as usize - 1])).unwrap_or(0);
+        let before = self.state.involved(what, carrier).into_iter()
+            .map(|actor| (actor, files.members[actor as usize - 1].clone())).collect();
+        let d = Decision { at, what, carrier, before };
+        let s = files.guilds.settled(files.store, files.group, files.shared, files.members, at,
+            |guilds| settle(&self.state, files.group, guilds, &d))?;
+        Ok((d, s))
+    }
+
+    // Both records must be readable before the first is written. A decision
+    // that changes no character needs only the last.
+    fn commit(&mut self, files: &mut Files, d: &Decision, s: Settled) -> Outcome<Vec<Change>> {
+        let last = admitted(files.group, &s.next, None)?;
+        if !s.changes.is_empty() {
+            let first = admitted(files.group, &self.state, Some(d))?;
+            publish(files, first)?;
+        }
+        self.finish(files, s, last)
+    }
+
+    // A restart comes here too. A stop can repeat the line for the terminal, but
+    // never lose it, because the decision is still open when it is written.
+    fn finish(&mut self, files: &mut Files, s: Settled, last: Vec<u8>) -> Outcome<Vec<Change>> {
+        files.guilds.keep(files.store, files.members, &s.changes)?;
+        if s.forgone {
+            let line = "A guild got nothing from a step of its expedition. None of its members has a readable save with room for it.";
+            let _ = terminal::tell(&mut io::stderr(), line.to_string());
+        }
+        publish(files, last)?;
+        self.state = s.next;
+        Ok(s.changes)
+    }
+
+    // A change of the record alone.
+    fn noted(&self, at: u64, act: impl FnOnce(&mut State)) -> Outcome<State> {
+        if at < self.state.updated { return Err("CLOCK_RANGE"); }
+        let mut next = self.state.clone();
+        next.revision = next.revision.checked_add(1).ok_or("REVISION_LIMIT")?;
+        next.updated = at;
+        act(&mut next);
+        Ok(next)
+    }
+
+    /// Only a running expedition keeps its members from other work.
+    pub fn engaged(&self, hall: &Hall, actor: u32) -> bool {
+        self.state.runs.iter().any(|r| {
+            raids::engaged(r.step.status, r.mate(actor).is_some()) && hall.guild(r.guild).is_some()
+        })
+    }
+
+    // After the clock was set back, the game doesn't wait for the old time.
+    fn waits(&self, id: u32, now: u64) -> Option<&Held> {
+        self.held.iter().find(|h| h.run == id && now < h.until && h.until - now <= MINUTE)
+    }
+
+    pub fn page(&self, group: &Circle, hall: &Hall, actor: u32, g: &Game, path: &str, now: u64) -> Outcome<String> {
+        self.view(&self.state, group, hall, actor, g, path, now, "")
+    }
+
+    fn view(&self, state: &State, group: &Circle, hall: &Hall, actor: u32, g: &Game, path: &str, now: u64,
+        notice: &str) -> Outcome<String> {
+        let held = state.open(hall.seat(actor).guild).and_then(|r| self.waits(r.id, now)).map(|h| h.actor);
+        let html = raid_page::render(&raid_page::Scene { group, state, hall, actor, g, now, held }, path, notice)?;
+        Ok(characters::scoped(html, Some(group.name(actor)?)))
+    }
+
+    /// Everything a member can ask for. The form names what it was made for, so
+    /// it does nothing twice. The page is ready before anything is written.
+    pub fn submit(&mut self, files: &mut Files, actor: u32, g: &Game, path: &str, request: &str,
+        now: u64) -> Outcome<(String, Vec<Change>)> {
+        let mut form = Form::new(characters::submitted(Some(files.group.name(actor)?), request)?);
+        let verb = path.strip_prefix("/play/expedition-").ok_or("NOT_FOUND")?;
+        let revision = form.word("rev=")?;
+        let hall = &files.guilds.present.clone().hall;
+        let guild = hall.seat(actor).guild;
+        let officer = raid_hall::officer(hall, actor);
+        if verb == "launch" {
+            let tier = form.word("tier=")?;
+            confirmed(&mut form)?;
+            let ended = self.state.past(guild).next().map_or(0, |r| r.ended);
+            allow(raids::launch(tier, guild != 0, officer, self.state.open(guild).is_some(), g.raids.lock(tier), ended,
+                now, hall.guild(guild).map_or(0, |own| own.treasury)))?;
+            if revision != self.state.latest(guild) { return Err("STALE_FORM"); }
+            let notice = format!("Tier {} expedition launched · Spent {} turns of the treasury", tier,
+                crate::page::amount(raids::cost(tier) as u64));
+            return self.decide(files, actor, g, Command::Launch(actor, tier), now, &notice);
+        }
+        if verb == "buy" {
+            let item = form.word("item=")?;
+            form.end()?;
+            let (used, room) = cargo::occupancy(g, now);
+            // No item of the original has the name of a shop entry.
+            allow(raids::purchase(item, g.raids.tokens, cargo::in_town(g), used, room.slots, false))?;
+            return Err(if revision == g.version { "INVALID_STATE" } else { "STALE_FORM" });
+        }
+        let id = form.word("run=")?;
+        let run = self.state.run(id).filter(|r| hall.guild(r.guild).is_some());
+        let member = run.is_some_and(|r| r.guild == guild);
+        let status = run.map_or(0, |r| r.step.status);
+        let round = run.map_or(0, |r| r.round);
+        let order = |what: u32| ordered(raids::command(what, run.is_some(), member, officer, status, round));
+        let (what, notice) = match verb {
+            "join" => {
+                form.end()?;
+                allow(registration(run, member, actor, g, now)?)?;
+                (Command::Join(actor, id), format!("Signed up · Spent {} turns", raids::TURNS))
+            }
+            "start" => {
+                confirmed(&mut form)?;
+                ordered(raids::start(status, member, officer, run.map_or(0, |r| r.party.len() as u32)))?;
+                (Command::Start(id, true), "Expedition started".to_string())
+            }
+            "round" => {
+                form.end()?;
+                order(0)?;
+                (Command::Round(id), "Round resolved".to_string())
+            }
+            "sweep" => {
+                confirmed(&mut form)?;
+                order(1)?;
+                (Command::Sweep(id), "Room resolved".to_string())
+            }
+            "abandon" => {
+                confirmed(&mut form)?;
+                order(2)?;
+                (Command::Abandon(id), "Expedition abandoned".to_string())
+            }
+            "target" | "ally" => return self.choose(files, actor, g, verb, (id, revision), form, now),
+            _ => return Err("NOT_FOUND"),
+        };
+        if run.map(position) != Some(revision) { return Err("STALE_FORM"); }
+        self.decide(files, actor, g, what, now, &notice)
+    }
+
+    fn decide(&mut self, files: &mut Files, actor: u32, g: &Game, what: Command, now: u64,
+        notice: &str) -> Outcome<(String, Vec<Change>)> {
+        let (d, s) = self.prepare(files, what, now)?;
+        // Nothing waits any more, and the page must not say so.
+        if let Some(id) = stepped(what) { self.held.retain(|h| h.run != id); }
+        let after = s.changes.iter().find(|c| c.actor == actor).map_or(g, |c| &c.game);
+        let html = self.view(&s.next, files.group, &s.guilds.hall, actor, after, "/expeditions", now, notice)?;
+        Ok((html, self.commit(files, &d, s)?))
+    }
+
+    // Zero takes a choice back. A choice holds for the room, so another round
+    // does not spoil the form.
+    fn choose(&mut self, files: &mut Files, actor: u32, g: &Game, verb: &str, (id, revision): (u32, u32),
+        mut form: Form, now: u64) -> Outcome<(String, Vec<Change>)> {
+        let choice = form.word("choice=")?;
+        form.end()?;
+        let hall = &files.guilds.present.clone().hall;
+        let run = self.state.run(id).filter(|r| hall.guild(r.guild).is_some());
+        let me = run.and_then(|r| r.mate(actor));
+        let ready = raids::fighting(run.is_some(), run.map_or(0, |r| r.step.status), me.is_some(), me.is_some_and(|m| m.pools[0] > 0));
+        let (none, foe) = (choice == 0, choice.wrapping_sub(1));
+        let code = if verb == "target" {
+            raids::target(ready, none, run.is_some_and(|r| standing(r).iter().any(|f| f.0 == foe)))
+        } else {
+            let ally = run.and_then(|r| r.mate(choice));
+            raids::patient(ready, none, ally.is_some(), ally.is_some_and(|m| m.pools[0] > 0))
+        };
+        allow(code)?;
+        if run.map(|r| position(r) >> 26) != Some(revision >> 26) { return Err("STALE_FORM"); }
+        let next = self.noted(now, |next| {
+            for m in next.runs.iter_mut().filter(|r| r.id == id).flat_map(|r| r.party.iter_mut()).filter(|m| m.actor == actor) {
+                if verb == "target" { m.target = if none { NOBODY } else { foe }; } else { m.ally = choice; }
+            }
+        })?;
+        let html = self.view(&next, files.group, hall, actor, g, "/expeditions", now, "Target changed")?;
+        self.replace(files, next)?;
+        Ok((html, Vec::new()))
+    }
+
+    fn replace(&mut self, files: &mut Files, next: State) -> Outcome<()> {
+        let last = admitted(files.group, &next, None)?;
+        publish(files, last)?;
+        self.state = next;
+        Ok(())
+    }
+
+    /// The step that has waited longest. After a long stop an expedition takes
+    /// one, and the next follows from then.
+    pub fn due(&self, hall: &Hall, now: u64, allow_start: bool) -> Option<Job> {
+        if now < self.state.updated { return None; }
+        if let Some(r) = self.state.runs.iter().find(|r| hall.guild(r.guild).is_none()) { return Some(Job::Forget(r.guild)); }
+        self.state.runs.iter()
+            .filter(|r| allow_start || r.step.status == RUNNING)
+            .filter(|r| raids::due(r.step.status, r.step.next, now) && self.waits(r.id, now).is_none())
+            .min_by_key(|r| r.step.next).map(|r| Job::Step(r.id))
+    }
+
+    /// Only a file that is not as expected stops the game. A step that does
+    /// not fit is tried again later and changes nothing until then.
+    pub fn run(&mut self, files: &mut Files, job: Job, now: u64) -> Outcome<Vec<Change>> {
+        let id = match job {
+            Job::Step(id) => id,
+            Job::Forget(guild) => {
+                let next = self.noted(now, |next| next.runs.retain(|r| r.guild != guild))?;
+                self.replace(files, next)?;
+                return Ok(Vec::new());
+            }
+        };
+        let gathering = self.state.run(id).is_some_and(|r| r.step.status == RECRUITING);
+        let what = if gathering { Command::Start(id, false) } else { Command::Round(id) };
+        let result = self.prepare(files, what, now).and_then(|(d, s)| self.commit(files, &d, s));
+        let last = self.held.iter().position(|h| h.run == id).map(|i| self.held.remove(i));
+        match result {
+            Err(code) if !matches!(code, "SAVE_CONFLICT" | "SAVE_UNCONFIRMED") => {
+                // Once for each delay.
+                if last.is_none_or(|h| h.code != code || now.saturating_sub(h.until) >= MINUTE) {
+                    bosses::explain(files, "An expedition waits", code, now);
+                }
+                let party = self.state.run(id).map_or(&[][..], |r| &r.party[..]);
+                let actor = party.iter().map(|m| m.actor)
+                    .find(|&a| Game::decode(&files.members[a as usize - 1], now).is_err()).unwrap_or(0);
+                self.held.push(Held { run:id, until:now.saturating_add(MINUTE), actor, code });
+                Ok(Vec::new())
+            }
+            other => other,
+        }
+    }
+}
+
+/// What members of a running expedition cannot do. The original leaves their
+/// equipment, templates, potions, rest, trade and mail alone, and refuses rooms
+/// only on its page. The Arena asks for itself.
+pub fn locked(path: &str) -> bool {
+    matches!(path, "/play/explore" | "/play/fight" | "/play/room" | "/play/world-room" | "/play/site-start" | "/play/train"
+        | "/play/travel" | "/play/gather" | "/play/gather-world" | "/play/craft" | "/play/forge-upgrade" | "/play/forge-reroll")
+}
+
+// The original asks in a dialog. Here the form carries a box for it.
+fn confirmed(form: &mut Form) -> Outcome<()> {
+    if form.ticked("confirm=1")? { Ok(()) } else { Err("CONFIRMATION_REQUIRED") }
+}
+
+/// Everyone still standing against the party, with health: in a room that has
+/// not begun, everyone it will hold.
+pub fn standing(run: &Run) -> Vec<(u32, u32)> {
+    if run.round > 0 { return run.foes.iter().map(|f| (f.id, f.hp)).collect(); }
+    let (frames, _) = run.rooms();
+    let Some(frame) = frames.get(run.step.room as usize) else { return Vec::new() };
+    arrive(run.theme, frame).map_or(Vec::new(), |all| all.iter().map(|f| (f.id, f.hp)).collect())
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use crate::boss_log::tests::{act, hunter};
+    use crate::boss_store::Command as At;
+    use crate::bosses::tests::{Camp, complete, reach};
+    use crate::circle::member_key;
+    use crate::guild::Guilds;
+    use crate::guild_log::{DAMAGE, DEFENCE};
+    use crate::playbook::Edit;
+    use crate::pvp_ledger::tests::brimming;
+    use crate::shared_files::tests::seen;
+    use crate::{guild_store, world};
+    use guildhall::ledger::{Place, Stored};
+    use guildhall::{Guild, PASSED, UPGRADE};
+
+    const NAMES: [&str; 6] = ["Hazel", "Briar", "Cedar", "Rowan", "Aspen", "Linden"];
+    const GUILD: u32 = 1;
+    const DAY: u64 = 86_400_000;
+
+    fn found(name: &str, tag: &str) -> Act { Act::Found { name:name.to_string(), tag:tag.to_string(), text:String::new() } }
+
+    // Hazel leads a guild, Briar is its officer and Linden in no guild. Its
+    // level, treasury and running upgrades are supplied.
+    fn guilds(group: &Circle, at: u64) -> Vec<u8> {
+        let mut hall = Hall::new(6, 1);
+        hall.apply(1, at, &found("Iron Oath", "IO"));
+        for actor in 2..=5 { hall.apply(actor, at, &Act::Join { guild:GUILD }); }
+        hall.apply(1, at, &Act::Promote { player:2 });
+        let own = &mut hall.guilds[0];
+        (own.level, own.treasury) = (40, guildworks::vault(40));
+        for effect in [DAMAGE, DEFENCE] { own.upgrades[effect as usize] = (1, at + UPGRADE); }
+        guild_store::encode(group, &Stored { place:Place { revision:1, through:0 }, marks:vec![0; 6], hall })
+    }
+
+    // The walk to Deep Forest is played with a melee level of 20. The training
+    // after it is supplied. The template drinks a health potion every fourth round.
+    fn member(name: &str, born: u64, level: u32) -> (Game, u64) {
+        let (mut g, at) = hunter(name, born);
+        let melee = level.max(20).min(100);
+        g.hunt.as_mut().unwrap().melee = field::Skill { xp:progression::threshold(melee), window:0, reset_at:born, points:melee - 1 };
+        g.hero.melee = melee;
+        g.field.character_xp = progression::threshold(level.min(100));
+        let points = rewards::entitled(level, g.hero.earned);
+        g.stats = attributes::Stats { vitality:points / 2, strength:points - points / 2, dexterity:0, intelligence:0, luck:0, evasion:0 };
+        g.field.attributes = 0;
+        *cargo::balances(&mut g, direct::potion_key(0)).unwrap().0 = 3;
+        let g = act(&g, Action::Template(Edit::New("Raid".to_string(), rotations::plain(1))), at);
+        (act(&g, Action::Template(Edit::Add(1, rotations::plain(6))), at), at)
+    }
+
+    fn start(camp: &mut Camp, now: u64) -> Outcome<Ledger> {
+        camp.shared = seen(&camp.store);
+        let (mut ledger, decision) = Ledger::open(&camp.shared, &camp.group, now)?;
+        let games: Vec<Game> = (1..=camp.members.len() as u32).map(|actor| camp.game(actor, now)).collect();
+        let before: Vec<_> = decision.iter().flat_map(|d| d.before.clone()).collect();
+        camp.guilds = Guilds::open(&camp.shared, &camp.group, &games, &before, now)?;
+        ledger.resume(&mut camp.files(), &games, decision)?;
+        Ok(ledger)
+    }
+
+    // Every file must hold what the game believes.
+    fn check(camp: &Camp, ledger: &Ledger) {
+        assert_eq!(camp.shared.intact(&camp.store, Shared::Expeditions), Ok(()));
+        assert_eq!(camp.shared.get(Shared::Expeditions), Some(ledger.state.encode(&camp.group, None).as_slice()));
+        for (i, bytes) in camp.members.iter().enumerate() {
+            assert_eq!(camp.store.read_character(&member_key(i as u32 + 1)).unwrap().as_ref(), Some(bytes));
+        }
+    }
+
+    // Stop the game after each file in turn. The next start must reach the
+    // same files as a game that never stopped, and must refuse any other file.
+    fn interrupt(label: &str, state: &State, group: &Circle, members: &[Vec<u8>], hall: Option<&[u8]>, d: &Decision, s: &Settled) {
+        let mut done = members.to_vec();
+        for c in &s.changes { done[c.actor as usize - 1] = c.bytes.clone(); }
+        let pending = state.encode(group, Some(d));
+        let begin = |now: Vec<Vec<u8>>| {
+            let camp = Camp::with(&format!("{}-stop", label), group, &now, hall);
+            assert_eq!(camp.store.commit_party(Shared::Expeditions, None, &pending, &group.encode(false), &[], &now), Ok(true));
+            camp
+        };
+        for written in 0..=s.changes.len() {
+            let mut now = members.to_vec();
+            for c in &s.changes[..written] { now[c.actor as usize - 1] = c.bytes.clone(); }
+            let mut camp = begin(now);
+            let ledger = start(&mut camp, d.at + 1).unwrap();
+            assert!(camp.members == done);
+            assert!(ledger.state.encode(group, None) == s.next.encode(group, None));
+            assert!(camp.guilds.present.hall == s.guilds.hall && camp.guilds.present.last == s.guilds.last);
+            check(&camp, &ledger);
+            // A second start finds nothing to finish.
+            let last = camp.shared.get(Shared::Expeditions).map(|bytes| bytes.to_vec());
+            start(&mut camp, d.at + 1).unwrap();
+            assert!(camp.shared.get(Shared::Expeditions) == last.as_deref());
+            camp.close();
+        }
+        // An ordinary action after the interruption is not part of the
+        // decision, and neither is another decision about anybody else.
+        let read = |i: usize| d.before.iter().any(|(actor, _)| *actor as usize == i + 1);
+        for i in [(0..members.len()).find(|&i| read(i)), (0..members.len()).find(|&i| !read(i))].into_iter().flatten() {
+            let mut now = members.to_vec();
+            let mut g = Game::decode(&now[i], d.at).unwrap();
+            if read(i) {
+                g = act(&g, Action::Template(Edit::New("Other".to_string(), rotations::plain(0))), d.at);
+            } else {
+                g.version += 1;
+                g.raids.mark += 1;
+                g.raids.steps += 1;
+            }
+            now[i] = g.encode();
+            let mut camp = begin(now.clone());
+            assert!(start(&mut camp, d.at).is_err());
+            assert!(camp.store.read_shared(Shared::Expeditions).unwrap().as_ref() == Some(&pending));
+            for (i, bytes) in now.iter().enumerate() {
+                assert!(camp.store.read_character(&member_key(i as u32 + 1)).unwrap().as_ref() == Some(bytes));
+            }
+            camp.close();
+        }
+    }
+
+    // A party of six, its shared record and its clock.
+    struct Trip {
+        label: String,
+        camp: Camp,
+        ledger: Ledger,
+        at: u64,
+        // The kinds of decisions that were interrupted already, if any should be.
+        stopped: Option<Vec<(String, u32, usize)>>,
+    }
+
+    impl Trip {
+        fn new(label: &str, level: u32) -> Self {
+            let group = Circle::fixture(&NAMES, 0, Vec::new());
+            let (games, times): (Vec<Game>, Vec<u64>) = NAMES.iter().map(|name| member(name, group.created, level)).unzip();
+            let at = times.into_iter().max().unwrap();
+            let members: Vec<Vec<u8>> = games.iter().map(|g| g.encode()).collect();
+            let mut camp = Camp::with(label, &group, &members, Some(&guilds(&group, at)));
+            let ledger = start(&mut camp, at).unwrap();
+            assert!(camp.shared.get(Shared::Expeditions).is_none());
+            Self { label:label.to_string(), camp, ledger, at, stopped:None }
+        }
+
+        fn run(&self, id: u32) -> &Run { self.ledger.state.run(id).unwrap() }
+
+        fn file(&self) -> Option<Vec<u8>> { self.camp.shared.get(Shared::Expeditions).map(|bytes| bytes.to_vec()) }
+
+        fn hall(&self) -> Hall { self.camp.guilds.present.hall.clone() }
+
+        fn guild(&self) -> Guild { self.hall().guild(GUILD).unwrap().clone() }
+
+        // Change the guilds, by a form of theirs or as a supplied state.
+        fn alter(&mut self, change: impl FnOnce(&mut Hall)) {
+            let mut hall = self.hall();
+            change(&mut hall);
+            let d = self.camp.guilds.prepare(&self.camp.group, hall, self.at).unwrap();
+            let camp = &mut self.camp;
+            camp.guilds.commit(&camp.store, &camp.group, &mut camp.shared, &camp.members, d).unwrap();
+        }
+
+        fn decree(&mut self, actor: u32, act: Act) {
+            let at = self.at;
+            self.alter(|hall| {
+                assert_eq!(hall.verdict(actor, PASSED, at, &act), 0);
+                hall.apply(actor, at, &act);
+            });
+        }
+
+        // Take one decision and return the lines it adds to the guild's log.
+        // The first of each kind can meet every interruption.
+        fn take(&mut self, what: Command) -> Vec<(u32, u32, u32)> {
+            let seen = self.guild().log.len();
+            let (d, s) = self.ledger.prepare(&mut self.camp.files(), what, self.at).unwrap();
+            let verb = format!("{:?}", what).split('(').next().unwrap().to_string();
+            let kind = (verb, s.next.runs.last().unwrap().step.status, s.changes.len());
+            // Nothing outside the count of `reach` gets longer in a step.
+            for c in s.changes.iter().filter(|_| !own(what)) {
+                assert_eq!(reach(&self.camp.game(c.actor, self.at), None, true), reach(&c.game, None, true));
+            }
+            let fresh = self.stopped.as_ref().is_some_and(|all| !all.contains(&kind));
+            if fresh && !s.changes.is_empty() {
+                self.stopped.as_mut().unwrap().push(kind);
+                interrupt(&self.label, &self.ledger.state, &self.camp.group, &self.camp.members, self.camp.hall().as_deref(), &d, &s);
+            }
+            self.ledger.commit(&mut self.camp.files(), &d, s).unwrap();
+            check(&self.camp, &self.ledger);
+            self.guild().log[seen..].iter().map(|l| (l.kind, l.facts[0], l.facts[1])).collect()
+        }
+
+        fn launch(&mut self, officer: u32) -> u32 {
+            let treasury = self.guild().treasury;
+            assert_eq!(self.take(Command::Launch(officer, 1)), [(raid_hall::LAUNCHED, 1, 0)]);
+            assert_eq!(treasury - self.guild().treasury, 50_000);
+            self.ledger.state.latest(GUILD)
+        }
+
+        fn join(&mut self, actor: u32, id: u32) {
+            let left = self.turns(actor);
+            assert!(self.take(Command::Join(actor, id)).is_empty());
+            assert_eq!(left - self.turns(actor), 300);
+        }
+
+        fn turns(&self, actor: u32) -> u64 { self.camp.game(actor, self.at).view(self.at).unwrap().turns }
+
+        // The clock's next step, not a moment too early.
+        fn wait(&mut self, id: u32) -> Vec<(u32, u32, u32)> {
+            let step = self.run(id).step;
+            if step.next > self.at {
+                assert_eq!(self.due(step.next - 1), None);
+                self.at = step.next;
+            }
+            assert_eq!(self.due(self.at), Some(Job::Step(id)));
+            self.take(if step.status == RECRUITING { Command::Start(id, false) } else { Command::Round(id) })
+        }
+
+        fn due(&self, at: u64) -> Option<Job> { self.ledger.due(&self.hall(), at, true) }
+
+        // The next step of any expedition, as the clock takes it.
+        fn tick(&mut self) {
+            let next = self.ledger.state.runs.iter().filter(|r| r.open()).map(|r| r.step.next).min().unwrap();
+            self.at = self.at.max(next);
+            let Some(Job::Step(id)) = self.due(self.at) else { panic!("nothing is due") };
+            self.wait(id);
+        }
+
+        fn page(&self, actor: u32, path: &str) -> Outcome<String> {
+            self.ledger.page(&self.camp.group, &self.hall(), actor, &self.camp.game(actor, self.at), path, self.at)
+        }
+
+        fn submit(&mut self, actor: u32, verb: &str, form: &str) -> Outcome<String> {
+            self.send(actor, verb, &format!("player={}&{}", NAMES[actor as usize - 1], form))
+        }
+
+        // What a browser sends for the first button of this kind on a page,
+        // with its box ticked.
+        fn press(&mut self, actor: u32, path: &str, verb: &str) -> Outcome<String> {
+            let page = self.page(actor, path)?;
+            let (_, rest) = page.split_once(&format!("/play/expedition-{}\">", verb)).unwrap();
+            let (form, _) = rest.split_once("</form>").unwrap();
+            let part = |tag: &str, key: &str| tag.split_once(key).unwrap().1.split_once('"').unwrap().0.to_string();
+            let fields: Vec<String> = form.split("<input ").skip(1)
+                .map(|tag| format!("{}={}", part(tag, "name=\""), part(tag, "value=\""))).collect();
+            self.send(actor, verb, &fields.join("&"))
+        }
+
+        fn send(&mut self, actor: u32, verb: &str, body: &str) -> Outcome<String> {
+            let g = self.camp.game(actor, self.at);
+            let path = format!("/play/expedition-{}", verb);
+            let (html, _) = self.ledger.submit(&mut self.camp.files(), actor, &g, &path, body, self.at)?;
+            check(&self.camp, &self.ledger);
+            Ok(html)
+        }
+    }
+
+    /// A folder in which Cedar and Rowan are on an expedition. Rowan did this before it began.
+    pub fn departed(label: &str, before: impl Fn(&Game, u64) -> Game) -> (Camp, u64) {
+        let mut t = Trip::new(label, 20);
+        let g = before(&t.camp.game(4, t.at), t.at);
+        t.camp.put(4, g.encode());
+        let id = t.launch(1);
+        for actor in [3, 4] { t.join(actor, id); }
+        t.take(Command::Start(id, true));
+        (t.camp, t.at)
+    }
+
+    /// A record with an expedition that was called back and one in its second round.
+    pub fn sample(label: &str) -> (Circle, State) {
+        let mut t = Trip::new(label, 20);
+        let id = t.launch(1);
+        for actor in 1..=2 { t.join(actor, id); }
+        t.take(Command::Start(id, true));
+        t.take(Command::Round(id));
+        t.take(Command::Abandon(id));
+        t.at += DAY;
+        let id = t.launch(2);
+        for actor in [4, 3] { t.join(actor, id); }
+        t.take(Command::Start(id, true));
+        for _ in 0..2 { t.take(Command::Round(id)); }
+        assert_eq!(t.run(id).round, 2);
+        let result = (t.camp.group.clone(), t.ledger.state.clone());
+        t.camp.close();
+        result
+    }
+
+    #[test]
+    fn a_quiet_season_only_advances_running_expeditions() {
+        let mut t = Trip::new("quiet", 40);
+        let id = t.launch(1);
+        t.join(3, id);
+        let due = t.run(id).step.next;
+        assert_eq!(t.due(due), Some(Job::Step(id)));
+        assert_eq!(t.ledger.due(&t.hall(), due, false), None);
+        t.take(Command::Start(id, true));
+        assert_eq!(t.ledger.due(&t.hall(), t.run(id).step.next, false), Some(Job::Step(id)));
+        t.camp.close();
+    }
+
+    #[test]
+    fn a_whole_expedition_pays_everyone_once() {
+        let mut t = Trip::new("whole", 100);
+        t.stopped = Some(Vec::new());
+        let id = t.launch(1);
+        let first = t.guild().xp;
+        let mut owed = 0;
+        let mut joined = 0;
+        let mut rooms = 0;
+        while t.run(id).open() {
+            let run = t.run(id).clone();
+            let kind = run.rooms().0[run.step.room as usize].0;
+            if run.step.status == RECRUITING {
+                for actor in 1..=5 { t.join(actor, id); }
+                joined += 1;
+                assert_eq!(t.wait(id), [(raid_hall::STARTED, 1, 5)]);
+                continue;
+            }
+            // The second room at once, the others round by round.
+            let whole = run.step.room == 1 && run.round == 0;
+            let before = t.guild().xp;
+            let lines = if whole { t.take(Command::Sweep(id)) } else { t.wait(id) };
+            if t.run(id).step.status == COMPLETED { assert_eq!(lines, [(raid_hall::COMPLETED, 1, 0)]); }
+            if whole {
+                let bouts = &t.run(id).bouts;
+                assert!(!bouts.is_empty() && bouts.iter().all(|b| b.room == 1));
+            }
+            if t.guild().xp > before {
+                let pay = raids::tokens(kind, 1);
+                owed += pay + if whole { raids::bonus(pay) } else { 0 };
+                rooms += 1;
+            }
+        }
+        let run = t.run(id);
+        assert_eq!((run.step.status, run.tries.len()), (COMPLETED, run.step.wipes as usize + 1));
+        owed += run.rooms().0.iter().map(|f| raids::tokens(f.0, 1)).sum::<u32>();
+        // However many of its members fought, the guild learns once.
+        assert_eq!((t.guild().xp - first, t.guild().level), (25 * rooms + 100, 40));
+        for actor in 1..=5 {
+            let g = t.camp.game(actor, t.at);
+            assert_eq!((g.raids.tokens, g.raids.joined, g.raids.locks), (owed, joined, [t.at + raids::LOCKOUT, 0, 0]));
+            assert!(direct::stock(&g)[0] < 3);
+        }
+        assert_eq!(t.camp.game(6, t.at).raids.mark, 0);
+        // Joining, starting, clearing and completing were all interrupted.
+        assert!(t.stopped.as_ref().unwrap().len() >= 6, "{:?}", t.stopped);
+        assert_eq!(t.due(t.at + 30 * DAY), None);
+        assert!(t.ledger.prepare(&mut t.camp.files(), Command::Round(id), t.at).is_err());
+        t.camp.close();
+    }
+
+    #[test]
+    fn the_third_wipe_ends_it_and_costs_a_week() {
+        let mut t = Trip::new("wipes", 10);
+        t.stopped = Some(Vec::new());
+        let id = t.launch(2);
+        let mut notes = Vec::new();
+        while t.run(id).open() {
+            if t.run(id).step.status == RECRUITING {
+                t.join(3, id);
+                notes.extend(t.take(Command::Start(id, true)));
+                assert_eq!(t.run(id).step.next, t.at + raids::interval(t.run(id).rooms().0[0].0));
+            }
+            notes.extend(t.wait(id));
+        }
+        let run = t.run(id);
+        assert_eq!((run.step.status, run.step.wipes, run.step.next, run.tries.len()), (FAILED, 3, 0, 3));
+        assert!(run.tries.iter().all(|a| a.sides.len() == 1 && !a.recalled && a.bouts.last().unwrap().outcome()[2] == 0));
+        assert_eq!(notes.iter().filter(|&&n| n == (raid_hall::FORCED, 1, 1)).count(), 3);
+        assert_eq!(notes.last(), Some(&(raid_hall::FAILED, 3, 0)));
+        // The one who fought waits. The officer who launched does not.
+        let ended = run.ended;
+        assert_eq!(t.camp.game(3, t.at).raids.lock(1), ended + raids::LOCKOUT);
+        assert_eq!(t.camp.game(2, t.at).raids.lock(1), 0);
+        let form = |id: u32| format!("rev={}&tier=1&confirm=1", id);
+        assert_eq!(t.submit(2, "launch", &form(id)), Err("BETWEEN_COOLDOWN"));
+        t.at = ended + raids::PAUSE;
+        assert_eq!(t.submit(2, "launch", &form(id + 1)), Err("STALE_FORM"));
+        assert!(t.submit(2, "launch", &form(id)).unwrap().contains("Recruiting"));
+        t.camp.close();
+    }
+
+    // Rank needs no experience. The original asks only those who sign up for a level.
+    #[test]
+    fn an_officer_can_launch_on_the_first_day() {
+        let mut t = Trip::new("first", 10);
+        let newborn = Game::create(t.camp.group.created, NAMES[1]).unwrap();
+        t.camp.put(2, newborn.encode());
+        assert_eq!(t.submit(2, "join", "rev=0&run=1"), Err("NOT_FOUND"));
+        assert!(t.submit(2, "launch", "rev=0&tier=1&confirm=1").unwrap().contains("Level 10 Required"));
+        assert_eq!(t.submit(2, "join", "rev=0&run=1"), Err("LEVEL_TOO_LOW"));
+        assert_eq!(t.camp.game(2, t.at).raids.steps, 1);
+        assert!(start(&mut t.camp, t.at).is_ok());
+        t.camp.close();
+    }
+
+    #[test]
+    fn too_few_members_cost_nobody_a_lockout() {
+        let mut t = Trip::new("few", 10);
+        let id = t.launch(1);
+        for actor in 1..=4 { t.join(actor, id); }
+        assert_eq!(t.wait(id), [(raid_hall::DESERTED, 1, 4)]);
+        let run = t.run(id);
+        assert_eq!((run.step.status, run.tries.len(), run.party.len(), run.ended), (FAILED, 0, 0, t.at));
+        assert_eq!(t.camp.game(1, t.at).raids.lock(1), 0);
+        assert!(t.page(3, "/expeditions/history").unwrap().contains("Failed"));
+        t.camp.close();
+    }
+
+    #[test]
+    fn forms_follow_the_original_order_and_never_act_twice() {
+        let mut t = Trip::new("forms", 40);
+        assert_eq!(t.submit(3, "launch", "rev=0&tier=1&confirm=1"), Err("INSUFFICIENT_ROLE"));
+        assert_eq!(t.submit(6, "launch", "rev=0&tier=1&confirm=1"), Err("NOT_IN_GUILD"));
+        assert_eq!(t.submit(1, "launch", "rev=0&tier=1"), Err("CONFIRMATION_REQUIRED"));
+        assert_eq!(t.submit(1, "launch", "rev=0&tier=2&confirm=1"), Err("NO_THEMES"));
+        assert_eq!(t.submit(1, "launch", "rev=0&tier=4&confirm=1"), Err("INVALID_TIER"));
+        assert_eq!(t.submit(1, "join", "rev=0&run=1"), Err("NOT_FOUND"));
+        assert!(t.submit(1, "launch", "rev=0&tier=1&confirm=1").unwrap().contains("Recruiting"));
+        assert_eq!(t.submit(2, "launch", "rev=0&tier=1&confirm=1"), Err("ACTIVE_EXPEDITION_EXISTS"));
+        assert_eq!(t.submit(6, "join", "rev=0&run=1"), Err("WRONG_GUILD"));
+        assert_eq!(t.submit(1, "start", "rev=0&run=1&confirm=1"), Err("NO_PARTICIPANTS"));
+        assert!(t.submit(4, "join", "rev=0&run=1").unwrap().contains("Signed Up"));
+        assert_eq!(t.submit(4, "join", "rev=0&run=1"), Err("ALREADY_SIGNED_UP"));
+        assert!(!t.ledger.engaged(&t.hall(), 4));
+        assert_eq!(t.submit(4, "start", "rev=0&run=1&confirm=1"), Err("INSUFFICIENT_ROLE"));
+        assert!(t.submit(1, "start", "rev=0&run=1&confirm=1").unwrap().contains("Force Next Round"));
+        assert!(t.ledger.engaged(&t.hall(), 4) && !t.ledger.engaged(&t.hall(), 1));
+        // Whoever agreed to end the sign-up did not agree to end a running expedition.
+        assert_eq!(t.submit(1, "abandon", "rev=0&run=1&confirm=1"), Err("STALE_FORM"));
+        let first = position(t.run(1));
+        let on = |round: u32, more: &str| format!("rev={}&run=1{}", first + round, more);
+        // An enemy can be chosen before the first round, and only one that stands.
+        let foe = standing(t.run(1))[0].0;
+        let chosen = on(0, &format!("&choice={}", foe + 1));
+        assert_eq!(t.submit(4, "target", &on(0, "&choice=64")), Err("INVALID_TARGET"));
+        assert_eq!(t.submit(2, "target", &chosen), Err("NOT_A_MEMBER"));
+        assert!(t.submit(4, "target", &chosen).unwrap().contains("YOUR TARGET"));
+        assert!(t.submit(4, "ally", &on(0, "&choice=4")).unwrap().contains("HEAL TARGET"));
+        assert_eq!(t.submit(4, "ally", &on(0, "&choice=1")), Err("INVALID_HEAL_TARGET"));
+        assert_eq!((t.run(1).party[0].target, t.run(1).party[0].ally), (foe, 4));
+        // The same button again, after another officer or the clock was faster.
+        assert!(t.submit(2, "round", &on(0, "")).is_ok());
+        assert_eq!(t.submit(1, "round", &on(0, "")), Err("STALE_FORM"));
+        assert_eq!(t.submit(1, "sweep", &on(1, "&confirm=1")), Err("ROUND_IN_PROGRESS"));
+        assert_eq!(t.run(1).round, 1);
+        assert!(t.submit(4, "target", &on(0, "&choice=0")).is_ok());
+        assert_eq!(t.run(1).party[0].target, NOBODY);
+        assert_eq!(t.submit(1, "abandon", &on(1, "")), Err("CONFIRMATION_REQUIRED"));
+        assert!(t.submit(1, "abandon", &on(1, "&confirm=1")).is_ok());
+        assert_eq!(t.submit(1, "abandon", &on(1, "&confirm=1")), Err("NOT_ACTIVE"));
+        assert_eq!(t.submit(4, "buy", "rev=1&item=0"), Err("INSUFFICIENT_TOKENS"));
+        for form in ["", "rev=1", "rev=1&run=1&x=1", "run=1&rev=1"] {
+            assert_eq!(t.submit(1, "round", form), Err("INVALID_FORM"), "{form}");
+        }
+        assert_eq!(t.submit(1, "other", "rev=1&run=1"), Err("NOT_FOUND"));
+        t.camp.close();
+    }
+
+    #[test]
+    fn every_button_does_what_it_says() {
+        let mut t = Trip::new("buttons", 40);
+        let active = "/expeditions";
+        for (verb, text) in [("round", "Round resolved"), ("sweep", "Room resolved")] {
+            assert!(t.press(1, active, "launch").unwrap().contains("Tier 1 expedition launched"));
+            for actor in 1..=4 { assert!(t.press(actor, active, "join").unwrap().contains("Signed up")); }
+            assert!(t.press(2, active, "start").unwrap().contains("Expedition started"));
+            assert!(t.press(4, active, "target").unwrap().contains("YOUR TARGET"));
+            assert!(t.press(4, active, "ally").unwrap().contains("HEAL TARGET"));
+            assert!(t.press(2, active, verb).unwrap().contains(text));
+            assert!(t.press(1, active, "abandon").unwrap().contains("Expedition abandoned"));
+            t.at += 8 * DAY;
+        }
+        let mut g = t.camp.game(4, t.at);
+        g.raids.tokens = 80;
+        t.camp.put(4, g.encode());
+        assert_eq!(t.press(4, "/expeditions/shop", "buy"), Err("NOT_IN_TOWN"));
+        t.camp.close();
+    }
+
+    #[test]
+    fn every_refusal_is_a_page_and_none_stops_the_server() {
+        for code in (1..=31).filter(|code| ![20, 22].contains(code)) {
+            let reason = raids::reason(code);
+            assert!((400..=404).contains(&crate::Server::status(reason)), "{reason}");
+            let html = crate::page::error(reason, "/play/expedition-round");
+            for other in ["The action is unavailable", "/vex", "quest tokens"] { assert!(!html.contains(other), "{reason}"); }
+        }
+        // Other parts of the game keep their own words for the same codes.
+        assert!(crate::page::error("INVALID_TARGET", "/play/trade").contains("/vex"));
+        assert!(crate::page::error("INSUFFICIENT_TOKENS", "/play/buy-scroll").contains("quest tokens"));
+    }
+
+    #[test]
+    fn an_expedition_locks_real_forms_only() {
+        let known = |path: &str| !matches!(crate::api::form(path, ""), Err("NOT_FOUND"));
+        for verb in ["explore", "fight", "room", "world-room", "site-start", "train", "travel", "gather", "gather-world", "craft",
+            "forge-upgrade", "forge-reroll"] {
+            let path = format!("/play/{}", verb);
+            assert!(locked(&path) && known(&path), "{verb}");
+        }
+        // The original asks no world boss for an expedition.
+        for verb in ["rest", "equip", "sell", "talent", "allocate", "deposit", "use", "template-new", "site-round", "buy-scroll",
+            "boss-join"] {
+            assert!(!locked(&format!("/play/{}", verb)), "{verb}");
+        }
+        assert!(!known("/play/explores"));
+    }
+
+    // No template carries the name of a shop entry, so the last check of the
+    // original always refuses, and the tokens stay.
+    #[test]
+    fn a_purchase_costs_nothing_because_it_never_succeeds() {
+        let mut t = Trip::new("shop", 10);
+        let id = t.launch(1);
+        t.join(4, id);
+        let mut g = t.camp.game(4, t.at);
+        g.raids.tokens = 120;
+        t.camp.put(4, g.encode());
+        assert_eq!(t.submit(4, "buy", "rev=0&item=15"), Err("INVALID_ITEM"));
+        assert_eq!(t.submit(4, "buy", "rev=0&item=0"), Err("NOT_IN_TOWN"));
+        while !cargo::in_town(&t.camp.game(4, t.at)) {
+            let g = t.camp.game(4, t.at);
+            t.camp.play(4, if g.hero.recovery != 0 { Action::Rest(3, 0) } else { Action::Travel(world::zone(&g) - 1) }, t.at);
+        }
+        let version = t.camp.game(4, t.at).version;
+        assert_eq!(t.submit(4, "buy", &format!("rev={}&item=1", version)), Err("TEMPLATE_NOT_FOUND"));
+        assert!(t.page(4, "/expeditions/shop").unwrap().contains("120 Tokens"));
+        t.camp.close();
+    }
+
+    // One member's campaign can take no further change.
+    #[test]
+    fn a_step_that_cannot_be_saved_waits_and_changes_nothing() {
+        let mut t = Trip::new("full", 100);
+        let id = t.launch(1);
+        for actor in 1..=5 { t.join(actor, id); }
+        t.wait(id);
+        let mut g = t.camp.game(5, t.at);
+        g.version = u32::MAX;
+        t.camp.put(5, g.encode());
+        for _ in 0..200 {
+            t.at = t.at.max(t.run(id).step.next);
+            let before = (t.file(), t.camp.members.clone());
+            let job = t.due(t.at).unwrap();
+            let changes = t.ledger.run(&mut t.camp.files(), job, t.at).unwrap();
+            check(&t.camp, &t.ledger);
+            if t.ledger.held.is_empty() { continue; }
+            assert!(changes.is_empty() && before == (t.file(), t.camp.members.clone()));
+            assert_eq!((t.due(t.at + MINUTE - 1), t.due(t.at + MINUTE)), (None, Some(job)));
+            let html = t.page(1, "/expeditions").unwrap();
+            assert!(html.contains("The next step is delayed") && !html.contains("The save file of"));
+            t.camp.close();
+            return;
+        }
+        panic!("nobody had to wait");
+    }
+
+    // This member plays while the clock is ahead.
+    fn hurry(t: &mut Trip, actor: u32, late: u64) {
+        let g = act(&t.camp.game(actor, t.at), Action::Template(Edit::New("Late".to_string(), rotations::plain(0))), late);
+        t.camp.put(actor, g.encode());
+    }
+
+    // The clock was an hour ahead when Aspen last played, and then it was set right.
+    #[test]
+    fn a_save_from_a_later_time_holds_a_step_for_a_minute_and_is_named() {
+        let mut t = Trip::new("later", 40);
+        let id = t.launch(1);
+        for actor in [4, 5] { t.join(actor, id); }
+        t.take(Command::Start(id, true));
+        // First an officer ends the delay, then the clock.
+        for (round, officer) in [(1, true), (2, false)] {
+            t.at = t.run(id).step.next + 60 * MINUTE;
+            let (known, late) = (t.camp.members[4].clone(), t.at + 5 * MINUTE);
+            hurry(&mut t, 5, late);
+            let job = t.due(t.at).unwrap();
+            assert!(t.ledger.run(&mut t.camp.files(), job, t.at).unwrap().is_empty());
+            for actor in [1, 5] {
+                let html = raid_page::render(&raid_page::Scene { group:&t.camp.group, state:&t.ledger.state, hall:&t.hall(), actor,
+                    g:&t.camp.game(actor, late), now:t.at, held:t.ledger.waits(id, t.at).map(|h| h.actor) }, "/expeditions", "").unwrap();
+                assert!(html.contains("The next step is delayed. The save file of Aspen cannot be read right now."), "{actor}");
+            }
+            assert_eq!((t.due(t.at + MINUTE - 1), t.due(t.at + MINUTE)), (None, Some(job)));
+            // Set back once more, the game does not wait for the old time.
+            assert_eq!(t.due(t.at - 30 * MINUTE), Some(job));
+            t.camp.put(5, known);
+            // Nothing waits any more after a step that was saved.
+            if officer {
+                let html = t.press(1, "/expeditions", "round").unwrap();
+                assert!(html.contains("Round resolved") && !html.contains("is delayed"));
+            } else {
+                t.at += MINUTE;
+                let changed = t.ledger.run(&mut t.camp.files(), job, t.at).unwrap().len();
+                assert_eq!(changed, t.ledger.state.marks.iter().filter(|&&m| m == t.ledger.state.revision).count());
+            }
+            assert!(t.ledger.held.is_empty() && t.run(id).round == round);
+        }
+        t.camp.close();
+    }
+
+    fn fill(t: &mut Trip, actor: u32) {
+        let bytes = brimming(&t.camp.members[actor as usize - 1], t.at);
+        assert!(bytes.len() + 13 > localsave::MAX_PAYLOAD_LEN);
+        t.camp.put(actor, bytes);
+    }
+
+    fn clear_out(t: &mut Trip, actor: u32) {
+        let mut g = t.camp.game(actor, t.at);
+        g.templates.items.retain(|item| item.name != "Long");
+        g.version += 1;
+        t.camp.put(actor, g.encode());
+    }
+
+    // Everybody fills the save again right after signing up, as long as actions
+    // can make it. Every step still comes, also over a restart after each file.
+    #[test]
+    fn full_saves_stop_neither_a_step_nor_the_end() {
+        for (label, level, party, end) in [("full-won", 100, 5, COMPLETED), ("full-lost", 10, 1, FAILED), ("full-back", 40, 5, FAILED)] {
+            let mut t = Trip::new(label, level);
+            t.stopped = Some(Vec::new());
+            let id = t.launch(1);
+            for actor in 1..=5 { fill(&mut t, actor); }
+            let xp = t.guild().xp;
+            while t.run(id).open() {
+                if t.run(id).step.status == RECRUITING {
+                    for actor in 1..=party {
+                        // Who was never on an expedition needs more room than a full save has.
+                        let new = t.camp.game(actor, t.at).raids.mark == 0;
+                        assert!(!new || matches!(t.ledger.prepare(&mut t.camp.files(), Command::Join(actor, id), t.at), Err("CAMPAIGN_LIMIT")));
+                        clear_out(&mut t, actor);
+                        t.join(actor, id);
+                        fill(&mut t, actor);
+                    }
+                    assert_eq!(t.take(Command::Start(id, true)), []);
+                } else if label == "full-back" && t.run(id).round == 1 {
+                    assert!(t.press(1, "/expeditions", "abandon").unwrap().contains("Expedition abandoned"));
+                } else {
+                    assert_eq!(t.wait(id), []);
+                }
+            }
+            assert_eq!((t.run(id).step.status, t.guild().xp), (end, xp));
+            for actor in 1..=party {
+                let (size, g) = (t.camp.members[actor as usize - 1].len(), t.camp.game(actor, t.at));
+                assert!(size > localsave::MAX_PAYLOAD_LEN && size < localsave::MAX_PAYLOAD_LEN + 100, "{size}");
+                assert_eq!((g.raids.lock(1), g.raids.tokens > 0), (t.run(id).ended + raids::LOCKOUT, end == COMPLETED));
+            }
+            assert!(start(&mut t.camp, t.at).is_ok());
+            t.camp.close();
+        }
+    }
+
+    // The party has no room for what the guild gains, so the first other member
+    // keeps it whose save has room and can be read now. Without one the step
+    // goes on and only the guild gets nothing.
+    #[test]
+    fn whoever_has_room_carries_what_the_guild_gains() {
+        let mut t = Trip::new("room", 100);
+        let id = t.launch(1);
+        for actor in 3..=5 { t.join(actor, id); fill(&mut t, actor); }
+        assert_eq!(t.take(Command::Start(id, true)), [(raid_hall::FORCED, 1, 3)]);
+        let late = t.at + 60 * MINUTE;
+        for carrier in [1, 2, 0] {
+            match carrier {
+                2 => hurry(&mut t, 1, late),
+                0 => fill(&mut t, 2),
+                _ => {}
+            }
+            let gain = if carrier == 0 { 0 } else { raids::ROOM_EXPERIENCE as u64 };
+            let (room, xp, tokens) = (t.run(id).step.room, t.guild().xp, t.camp.game(3, t.at).raids.tokens);
+            let (d, s) = t.ledger.prepare(&mut t.camp.files(), Command::Sweep(id), t.at).unwrap();
+            assert_eq!((d.carrier, s.forgone), (carrier, carrier == 0));
+            t.take(Command::Sweep(id));
+            assert_eq!((t.run(id).step.room, t.guild().xp), (room + 1, xp + gain));
+            assert!(t.camp.game(3, t.at).raids.tokens > tokens);
+        }
+        assert!(start(&mut t.camp, late).is_ok());
+        t.camp.close();
+    }
+
+    // Rowan is on an expedition and fills her save after both payments. A boss
+    // beats her alone, others beat it later, and then the expedition goes on.
+    // Her save has every part that any of these can lengthen.
+    #[test]
+    fn a_full_save_also_takes_a_wipe_and_a_win_at_a_boss() {
+        const WOLF: u32 = crate::boss_log::BOSSES[0];
+        for seed in 1..40 {
+            let mut t = Trip::new("boss", 100);
+            let g = complete(&t.camp.game(4, t.at), t.at);
+            t.camp.put(4, g.encode());
+            let id = t.launch(1);
+            t.join(4, id);
+            t.take(Command::Start(id, true));
+            let mut boss = t.camp.start(t.at).unwrap();
+            boss.run(&mut t.camp.files(), bosses::Job::Spawn(WOLF, 2, seed), t.at).unwrap();
+            let sign = |t: &mut Trip, boss: &mut bosses::Ledger, actor: u32| {
+                let (d, s) = boss.prepare(&mut t.camp.files(), At::Join(actor, true), t.at)?;
+                boss.commit(&mut t.camp.files(), &d, s)
+            };
+            t.camp.wound(4, t.at);
+            fill(&mut t, 4);
+            assert!(matches!(sign(&mut t, &mut boss, 4), Err("CAMPAIGN_LIMIT")));
+            clear_out(&mut t, 4);
+            sign(&mut t, &mut boss, 4).unwrap();
+            fill(&mut t, 4);
+            t.wait(id);
+            let mut ends = 0;
+            while boss.state.open().is_some() {
+                t.at = t.at.max(boss.state.open().unwrap().deadline());
+                let (d, s) = boss.prepare(&mut t.camp.files(), At::Round, t.at).unwrap();
+                let f = s.next.fights.last().unwrap();
+                let fell = f.past.last().unwrap().alive == 0;
+                if ends == 0 && !fell {
+                    // Another round costs turns, and her save cannot take the payment.
+                    assert!(s.changes.is_empty() && f.queue.is_empty());
+                    break;
+                }
+                if fell || f.beaten() {
+                    ends += 1;
+                    assert!(t.run(id).open() && t.camp.members[3].len() + 13 > localsave::MAX_PAYLOAD_LEN);
+                    bosses::tests::interrupt("boss", &boss.state, &t.camp.group, &t.camp.members, t.camp.hall().as_deref(), &d, &s);
+                }
+                boss.commit(&mut t.camp.files(), &d, s).unwrap();
+                if fell { for actor in 1..=3 { sign(&mut t, &mut boss, actor).unwrap(); } }
+            }
+            if ends == 2 {
+                let (size, g) = (t.camp.members[3].len(), t.camp.game(4, t.at));
+                assert!(size > localsave::MAX_PAYLOAD_LEN);
+                assert_eq!((g.bosses.joined, g.bosses.wiped, g.bosses.wins), (1, 1, [1, 0]));
+                t.wait(id);
+                assert_eq!(t.camp.game(4, t.at).bosses.mark, g.bosses.mark);
+                assert!(start(&mut t.camp, t.at).is_ok() && t.camp.start(t.at).is_ok());
+                t.camp.close();
+                return;
+            }
+            t.camp.close();
+        }
+        panic!("she was never beaten in her first round");
+    }
+
+    // What one step can lengthen in a save, and what the last one can add for the guild.
+    #[test]
+    fn a_step_and_its_acts_for_the_guild_fit_in_a_kib() {
+        let t = Trip::new("kib", 10);
+        let g = complete(&t.camp.game(1, t.at), t.at);
+        let most = reach(&g, None, true) - reach(&g, None, false);
+        let mut carrier = g.clone();
+        carrier.guild.tie = Some(t.camp.guilds.tie(1, t.at));
+        let before = carrier.encode().len();
+        guild_log::enter(&mut carrier, &[Act::Teach { xp:raids::ROOM_EXPERIENCE }, Act::Teach { xp:raids::VICTORY_EXPERIENCE },
+            Act::Note { kind:raid_hall::COMPLETED, facts:[3, 64, 0, 0] }], t.at).unwrap();
+        // The serials of the three acts can be nine digits longer.
+        let acts = carrier.encode().len() - before + 27;
+        assert!(most + acts <= ROOM, "{} {}", most, acts);
+        t.camp.close();
+    }
+
+    #[test]
+    fn a_disbanded_guild_takes_its_expeditions_along() {
+        let mut t = Trip::new("gone", 40);
+        let id = t.launch(1);
+        t.join(4, id);
+        t.take(Command::Start(id, true));
+        assert!(t.ledger.engaged(&t.hall(), 4));
+        t.decree(1, Act::Close { guild:GUILD });
+        assert!(!t.ledger.engaged(&t.hall(), 4));
+        assert_eq!(t.submit(1, "round", "rev=0&run=1"), Err("NOT_FOUND"));
+        assert_eq!(t.due(t.at), Some(Job::Forget(GUILD)));
+        assert!(t.ledger.run(&mut t.camp.files(), Job::Forget(GUILD), t.at).unwrap().is_empty());
+        check(&t.camp, &t.ledger);
+        assert!(t.ledger.state.runs.is_empty());
+        assert_eq!(t.due(t.at), None);
+        assert!(start(&mut t.camp, t.at).is_ok());
+        t.camp.close();
+    }
+
+    // Those who left the guild fight on and are paid, but no longer give orders.
+    #[test]
+    fn a_guild_learns_from_a_party_that_has_left_it() {
+        let mut t = Trip::new("left", 100);
+        t.stopped = Some(Vec::new());
+        let id = t.launch(2);
+        for actor in [3, 4] { t.join(actor, id); }
+        t.take(Command::Start(id, true));
+        t.wait(id);
+        let bonus = |t: &Trip, i: usize| t.run(id).party[i].kit.as_ref().unwrap().bonus;
+        let full = [0.025f64.to_bits(); 2];
+        assert_eq!((bonus(&t, 0), bonus(&t, 1)), (full, full));
+        for actor in [3, 4] { t.decree(actor, Act::Leave); }
+        assert!(t.ledger.engaged(&t.hall(), 3));
+        assert_eq!(t.submit(3, "abandon", &format!("rev=1&run={}&confirm=1", id)), Err("NOT_IN_THIS_GUILD"));
+        let (first, before) = (t.guild().xp, t.camp.game(3, t.at).raids.tokens);
+        while t.guild().xp == first {
+            // The bonus of the first round stays for the whole room.
+            if t.run(id).step.room == 0 && t.run(id).round > 0 { assert_eq!(bonus(&t, 0), full); }
+            if t.run(id).step.status == RECRUITING { for actor in [3, 4] { t.decree(actor, Act::Join { guild:GUILD }); t.join(actor, id); } }
+            t.wait(id);
+        }
+        assert!(t.camp.game(3, t.at).raids.tokens > before);
+        // Nobody of the party is left, so the first member carries it.
+        let acts = |actor: u32| t.camp.game(actor, t.at).guild.journal.entries.len();
+        assert!(acts(1) > 0 && acts(3) + acts(4) == 0);
+        t.wait(id);
+        assert_eq!(bonus(&t, 0), [0; 2]);
+        t.camp.close();
+    }
+
+    #[test]
+    fn a_member_can_be_on_the_way_for_two_guilds() {
+        let mut t = Trip::new("both", 100);
+        let first = t.launch(1);
+        for actor in [3, 4] { t.join(actor, first); }
+        t.take(Command::Start(first, true));
+        t.decree(4, Act::Leave);
+        let at = t.at;
+        t.alter(|hall| {
+            hall.apply(4, at, &found("Dawn", "DW"));
+            hall.guilds[1].treasury = 50_000;
+        });
+        assert!(t.take(Command::Launch(4, 1)).is_empty());
+        let second = t.ledger.state.latest(2);
+        assert_eq!(t.hall().guild(2).unwrap().treasury, 0);
+        // Neither guild sees or joins what the other one does.
+        assert_eq!(t.page(4, &format!("/expeditions/{}/1", first)), Err("NOT_FOUND"));
+        assert_eq!(t.submit(3, "join", &format!("rev=0&run={}", second)), Err("WRONG_GUILD"));
+        assert!(t.page(3, "/expeditions").unwrap().contains("Mobs Remaining"));
+        assert!(t.page(4, "/expeditions").unwrap().contains("Recruiting"));
+        t.join(4, second);
+        t.take(Command::Start(second, true));
+        let taught = |t: &Trip| [1, 2].map(|id| t.hall().guild(id).unwrap().xp);
+        let before = taught(&t);
+        while t.run(first).open() || t.run(second).open() {
+            for (id, actor, guild) in [(first, 3, 1), (second, 4, 2)] {
+                if t.run(id).step.status == RECRUITING && t.run(id).party.is_empty() {
+                    assert_eq!(t.hall().seat(actor).guild, guild);
+                    t.join(actor, id);
+                    t.take(Command::Start(id, true));
+                }
+            }
+            if t.run(first).open() || t.run(second).open() { t.tick(); }
+        }
+        // Each guild learns from its own rooms and reads of its own end.
+        for (i, id) in [first, second].into_iter().enumerate() {
+            let run = t.run(id);
+            let rooms: u32 = run.tries.iter().map(|a| a.room).sum::<u32>() + (run.step.status == COMPLETED) as u32;
+            let prize = if run.step.status == COMPLETED { raids::VICTORY_EXPERIENCE } else { 0 };
+            assert_eq!(taught(&t)[i] - before[i], (rooms * raids::ROOM_EXPERIENCE + prize) as u64, "guild {}", i + 1);
+            let hall = t.hall();
+            let ends = hall.guild(i as u32 + 1).unwrap().log.iter().filter(|l| [raid_hall::FAILED, raid_hall::COMPLETED].contains(&l.kind)).count();
+            assert_eq!(ends, 1);
+        }
+        assert!(taught(&t)[0] > before[0]);
+        // The lockout comes from the last end that this member was there for.
+        let there = |id: u32| t.run(id).tries.last().unwrap().sides.iter().any(|side| side.0 == 4);
+        let ended = [first, second].into_iter().filter(|&id| there(id)).map(|id| t.run(id).ended).max().unwrap();
+        assert_eq!(t.camp.game(4, t.at).raids.lock(1), ended + raids::LOCKOUT);
+        assert!(start(&mut t.camp, t.at).is_ok());
+        t.camp.close();
+    }
+
+    #[test]
+    fn a_launch_needs_the_rank_and_the_treasury_of_this_moment() {
+        let mut t = Trip::new("means", 40);
+        t.alter(|hall| hall.guilds[0].treasury = 49_999);
+        assert_eq!(t.submit(1, "launch", "rev=0&tier=1&confirm=1"), Err("INSUFFICIENT_TREASURY"));
+        assert!(t.page(1, "/expeditions").unwrap().contains("The treasury holds 49,999 turns."));
+        t.alter(|hall| hall.guilds[0].treasury = 50_000);
+        assert!(t.submit(2, "launch", "rev=0&tier=1&confirm=1").unwrap().contains("Recruiting"));
+        assert_eq!(t.guild().treasury, 0);
+        t.decree(1, Act::Demote { player:2 });
+        t.decree(1, Act::Promote { player:3 });
+        assert_eq!(t.submit(2, "abandon", "rev=0&run=1&confirm=1"), Err("INSUFFICIENT_ROLE"));
+        assert!(t.submit(3, "abandon", "rev=0&run=1&confirm=1").is_ok());
+        // Nothing comes back.
+        assert_eq!(t.guild().treasury, 0);
+        t.camp.close();
+    }
+
+    // A launch and a recall leave three acts in the officer's campaign.
+    #[test]
+    fn a_full_campaign_gets_room_from_the_guild_file() {
+        let mut t = Trip::new("room", 40);
+        let (mut written, lines) = (0, t.guild().log.len());
+        for _ in 0..12 {
+            for recall in [false, true] {
+                let what = if recall { Command::Abandon(t.ledger.state.latest(GUILD)) } else { Command::Launch(1, 1) };
+                let (hall, file) = (t.hall(), t.camp.hall());
+                let (d, s) = t.ledger.prepare(&mut t.camp.files(), what, t.at).unwrap();
+                if t.camp.hall() != file {
+                    // Nobody sees that, and an interruption loses nothing.
+                    written += 1;
+                    assert!(t.hall() == hall);
+                    interrupt("room", &t.ledger.state, &t.camp.group, &t.camp.members, t.camp.hall().as_deref(), &d, &s);
+                }
+                t.ledger.commit(&mut t.camp.files(), &d, s).unwrap();
+                check(&t.camp, &t.ledger);
+            }
+            t.at += DAY;
+        }
+        assert_eq!((written, t.guild().log.len() - lines, t.guild().treasury), (1, 24, 200_000));
+        t.camp.close();
+    }
+
+    #[test]
+    fn an_expedition_of_a_guild_that_never_was_is_refused() {
+        let mut t = Trip::new("never", 40);
+        t.launch(1);
+        let mut state = t.ledger.state.clone();
+        state.runs[0].guild = 2;
+        let bytes = state.encode(&t.camp.group, None);
+        assert_eq!(t.camp.store.commit_party(Shared::Expeditions, t.camp.shared.get(Shared::Expeditions), &bytes,
+            &t.camp.group.encode(false), &[], &t.camp.members), Ok(true));
+        assert_eq!(start(&mut t.camp, t.at).err(), Some("SAVE_CONFLICT"));
+        t.camp.close();
+    }
+
+    #[test]
+    fn a_folder_with_two_unfinished_decisions_is_refused() {
+        for others in 0..4 {
+            let mut t = Trip::new("two", 40);
+            let (d, _) = t.ledger.prepare(&mut t.camp.files(), Command::Launch(1, 1), t.at).unwrap();
+            let bytes = t.ledger.state.encode(&t.camp.group, Some(&d));
+            publish(&mut t.camp.files(), bytes).unwrap();
+            let mine = t.camp.members[0].clone();
+            let boss = crate::boss_store::Decision { at:t.at, what:crate::boss_store::Command::Find(1, 100, 1),
+                before:vec![(1, mine.clone())] };
+            let event = crate::calendar::Decision { actor:1, turns:100, tier:1, at:t.at, before:mine };
+            for (kind, bytes) in [
+                (Shared::Encounters, crate::boss_store::State::new(&t.camp.group).encode(&t.camp.group, Some(&boss))),
+                (Shared::Events, crate::calendar::tests::pending(&t.camp.group, &event)),
+            ].into_iter().enumerate().filter(|(i, _)| others >> i & 1 == 1).map(|(_, file)| file) {
+                assert_eq!(t.camp.store.commit_party(kind, None, &bytes, &t.camp.group.encode(false), &[], &t.camp.members), Ok(true));
+            }
+            let party = crate::party::Party::new(&t.camp.store, &t.camp.dir, &NAMES.map(|n| n.to_string()), t.at);
+            assert_eq!(party.err(), (others != 0).then_some("SAVE_CONFLICT"), "{others}");
+            t.camp.close();
+        }
+    }
+
+    // Only the half minute of the original or the next step makes it load again.
+    #[test]
+    fn the_page_loads_again_while_a_step_is_on_its_way() {
+        let again = |html: &str| html.split_once(r#"<meta http-equiv="refresh" content=""#)
+            .map(|(_, rest)| rest.split_once(r#""></head>"#).unwrap().0.to_string());
+        let mut t = Trip::new("again", 40);
+        assert_eq!(again(&t.page(1, "/expeditions").unwrap()), None);
+        let id = t.launch(1);
+        t.join(1, id);
+        // Rowan can still choose, Hazel has chosen, and Linden is in no guild.
+        for (actor, seconds) in [(4, None), (1, Some("30".to_string())), (6, None)] {
+            assert_eq!(again(&t.page(actor, "/expeditions").unwrap()), seconds, "{actor}");
+        }
+        let html = t.submit(4, "join", &format!("rev=0&run={}", id)).unwrap();
+        assert_eq!(again(&html), Some("30;url=../expeditions".to_string()));
+        t.take(Command::Start(id, true));
+        let next = t.run(id).step.next;
+        for (left, seconds) in [(29_001, 30), (29_000, 30), (28_000, 29), (27_999, 29), (1_001, 3), (1_000, 2), (1, 2), (0, 30)] {
+            t.at = next - left;
+            // Those who only watch see the same.
+            for actor in [1, 3] { assert_eq!(again(&t.page(actor, "/expeditions").unwrap()), Some(seconds.to_string()), "{left}"); }
+        }
+        for path in ["/expeditions/1/1", "/expeditions/history", "/expeditions/shop"] {
+            assert_eq!(again(&t.page(1, path).unwrap()), None, "{path}");
+        }
+        t.take(Command::Abandon(id));
+        assert_eq!(again(&t.page(1, "/expeditions").unwrap()), None);
+        t.camp.close();
+    }
+
+    #[test]
+    fn a_room_shows_its_scenery_and_its_enemies() {
+        let mut t = Trip::new("scenes", 100);
+        let id = t.launch(1);
+        t.join(1, id);
+        assert!(!t.page(1, "/expeditions").unwrap().contains("expedition_"));
+        t.take(Command::Start(id, true));
+        for last in [false, true] {
+            let run = t.ledger.state.runs.last_mut().unwrap();
+            let kinds: Vec<u32> = run.rooms().0.iter().map(|f| f.0).collect();
+            if last { run.step.room = kinds.len() as u32 - 1; }
+            assert_eq!(kinds[run.step.room as usize] == 4, last);
+            let (theme, foes) = (run.theme, standing(run));
+            let html = t.page(1, "/expeditions").unwrap();
+            assert_eq!(html.matches("--place:url(/").count(), 1);
+            assert!(html.contains(&format!("--place:url(/{}.webp)", crate::art::dungeon(theme, last))));
+            assert!(html.contains(&format!("<small>Room {} / {} · ", if last { kinds.len() } else { 1 }, kinds.len())));
+            assert_eq!(html.matches("<h1>").count(), 1);
+            let known: Vec<String> = foes.iter().filter_map(|f| crate::art::foe(theme, f.0)).collect();
+            assert_eq!(html.matches(r#"<li><img alt="" src="/"#).count(), known.len());
+            for key in known { assert!(html.contains(&format!(r#"<li><img alt="" src="/{}.webp"><strong>"#, key)), "{key}"); }
+        }
+        t.camp.close();
+    }
+
+    #[test]
+    fn every_page_shows_only_the_guild_what_it_did() {
+        let mut t = Trip::new("pages", 40);
+        assert!(t.page(1, "/expeditions").unwrap().contains(r#"action="/c/Hazel/play/expedition-launch""#));
+        assert!(t.page(3, "/expeditions").unwrap().contains("Only officers and the guild leader"));
+        assert!(t.page(6, "/expeditions").unwrap().contains("Join a guild"));
+        let id = t.launch(1);
+        for actor in 1..=3 { t.join(actor, id); }
+        let page = t.page(4, "/expeditions").unwrap();
+        assert!(page.contains("Participants 3 / 5") && page.contains("Sign Up (300 turns)"));
+        t.take(Command::Start(id, true));
+        for _ in 0..3 { if t.run(id).step.status == RUNNING { t.take(Command::Round(id)); } }
+        let page = t.page(4, "/expeditions").unwrap();
+        for text in ["Mobs Remaining", "Contributions", "Round Log", "Enemy Actions", "% chance ("] {
+            assert!(page.contains(text), "{text}");
+        }
+        assert!(!page.contains("expedition-target"));
+        assert_eq!(t.page(6, "/expeditions/1/1"), Err("NOT_FOUND"));
+        assert_eq!(t.page(4, "/expeditions/1/2"), Err("NOT_FOUND"));
+        assert_eq!(t.page(4, "/expeditions/1/1/2"), Err("NOT_FOUND"));
+        assert_eq!(t.page(4, "/expeditions/1/1/1/1"), Err("NOT_FOUND"));
+        t.take(Command::Abandon(id));
+        assert!(t.page(4, "/expeditions").unwrap().contains("Only officers"));
+        assert!(t.page(1, "/expeditions").unwrap().contains("Weekly: until"));
+        assert!(t.page(4, "/expeditions/1/1").unwrap().contains("Reached room"));
+        assert!(t.page(4, "/expeditions/history").unwrap().contains("/expeditions/1/1"));
+        assert!(t.page(6, "/expeditions/shop").unwrap().contains("Vanguard Helm"));
+        t.camp.close();
+    }
+}

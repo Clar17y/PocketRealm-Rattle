@@ -70,7 +70,7 @@ impl Travels {
     pub fn decode(fields: &mut Split<'_, char>) -> Outcome<Self> {
         let mut n = || as_u32(word(fields.next())?);
         let (aim, count) = (n()?, n()?);
-        if aim == 0 && count == 0 { return Err(BAD_SAVE); }
+        if count > 6 || (aim == 0 && count == 0) { return Err(BAD_SAVE); }
         // Every push consumes words of the bounded file.
         let mut hops = Vec::new();
         for _ in 0..count {
@@ -116,6 +116,7 @@ pub fn sought(g: &Game) -> String {
 pub fn seek(g: &Game, zone: u32, aim: u32) -> Outcome<(u32, u32)> {
     let (tier, focus) = journeys::split(aim);
     if tier == 0 || tier > land::unlocked(zone, world::progress(g, zone)) { return Err("INVALID_TIER"); }
+    if crate::guide_store::special(g) { return Ok((0, tier)); }
     journeys::choose(focus, zone, tier, |mob| world::beaten(g, mob))
 }
 
@@ -146,12 +147,13 @@ pub fn validate(g: &Game) -> Outcome<()> {
     let custom = g.patrol.rows[patrol::TRAVEL].is_some();
     let next = t.hops.iter().skip(1).map(|h| (h.from, h.start_hp)).chain([(last.from, last.start_hp)]);
     for (i, ((h, &to), (from, health))) in t.hops.iter().zip(&way).zip(next).enumerate() {
-        let fare = atlas::cost(if atlas::town(h.from) { to } else { h.from });
-        let wrong = |&(key, n): &(u32, u32)| n == 0 || h.drops.iter().filter(|d| d.0 == key).count() != 1;
+        let fare = last.boon.fare(atlas::cost(if atlas::town(h.from) { to } else { h.from }));
+        let wrong = |&(key, n): &(u32, u32)| n == 0 || n > field::MAX_STOCK || h.drops.iter().filter(|d| d.0 == key).count() != 1;
         // Broken gear can lower the health between two hops.
         if from != to || !(h.spent == fare || (i == 0 && h.spent == 0)) || h.start_hp == 0
+            || h.start_hp > outfit::rewarded_maximum(&last.stats, last.mask, &last.worn)
             || (atlas::town(h.from) && !h.events.is_empty()) || h.drops.iter().any(wrong) || health > h.end_hp() { return Err(BAD_SAVE); }
-        world_store::course(&h.trip(to, last, world::progress(g, h.from)), true, custom)?;
+        world_store::course(&h.trip(to, last, world::progress(g, h.from)), true, custom, false)?;
     }
     Ok(())
 }
@@ -180,7 +182,7 @@ pub fn go(g: &Game, submitted: u32, destination: u32, now: u64) -> Outcome<(Game
         let from = world::zone(&game);
         let (next, receipt) = match game.change(version, Action::Travel(stop), now) {
             Ok(done) => done,
-            Err(code) if hops.is_empty() || matches!(code, "INVALID_STATE" | "INVALID_SAVE" | "CLOCK_RANGE") => return Err(code),
+            Err(code) if hops.is_empty() || matches!(code, "INVALID_STATE" | "INVALID_SAVE" | "CLOCK_RANGE" | crate::guild_log::FULL) => return Err(code),
             Err(code) => { refused = Some(code); break; }
         };
         hops.push(completed(&next, from, &receipt, now)?);
@@ -216,9 +218,26 @@ mod tests {
         assert_eq!(Game::decode(&raw, at).unwrap().encode(), raw);
     }
 
+    // The supplied hunter just arrived from Forest Edge. Remove the free
+    // return to exercise fights, fares and refunds on the first hop.
+    fn paid_departure() -> (Game, u64) {
+        let (mut g, at) = hunter("Hazel", NOW);
+        let w = g.world.as_mut().unwrap();
+        w.trip = None;
+        g.patrol.rows[patrol::TRAVEL] = None;
+        w.pos.known |= atlas::bit(4);
+        w.pos.previous = 4;
+        world::sync(&mut g);
+        g.hero.turns = 60_000;
+        g.hero.hp = g.view(at).unwrap().max_hp;
+        g.hero.hp_at = at;
+        reopened(&g, at);
+        (g, at)
+    }
+
     #[test]
     fn a_way_is_the_same_as_its_hops_one_by_one() {
-        let (start, at) = hunter("Hazel", NOW);
+        let (start, at) = paid_departure();
         assert_eq!(journeys::way(2, 0), [1, 0]);
         let (mut arrived, mut stopped, mut fallen, mut fights) = (0, 0, 0, 0);
         for seed in 0..120 {
@@ -240,7 +259,7 @@ mod tests {
 
     // Seeds whose first hop succeeds, so that a second one can be refused.
     fn walkers() -> (Vec<Game>, u64) {
-        let (start, at) = hunter("Hazel", NOW);
+        let (start, at) = paid_departure();
         let ready = (0..60).filter_map(|seed| {
             let mut g = start.clone();
             g.field.seed = seed;
@@ -256,7 +275,7 @@ mod tests {
         let g = &ready[0];
         assert_eq!(go(g, g.version - 1, 0, at).err(), Some("STALE_FORM"));
         assert_eq!(go(g, g.version, 9, at).err(), Some("ZONE_NOT_DISCOVERED"));
-        assert_eq!(go(g, g.version, 99, at).err(), Some("ZONE_NOT_DISCOVERED"));
+        assert_eq!(go(g, g.version, 99, at).err(), Some("INVALID_ZONE"));
         assert_eq!(go(g, g.version, 2, at).err(), Some("ALREADY_IN_ZONE"));
         let mut poor = g.clone();
         poor.hero.turns = 0;
@@ -315,7 +334,7 @@ mod tests {
         for mob in first..end {
             assert_eq!(explore(&g, roster::mob(mob).unwrap().family + 1).err(), Some("INVALID_TRACKING_FAMILY"));
         }
-        for wrong in [31, 32, 34, 38, 57, 255] { assert_eq!(explore(&g, wrong).err(), Some("INVALID_PROSPECTING_RESOURCE")); }
+        for wrong in [32, 34, 38, 57, 255] { assert_eq!(explore(&g, wrong).err(), Some("INVALID_PROSPECTING_RESOURCE")); }
         assert_eq!(g.change(g.version, Action::Explore(100, journeys::aim(255, 35)), at).err(), Some("INVALID_TIER"));
         while !world::beaten(&g, first) {
             g.hero.turns = 60_000;

@@ -2,6 +2,7 @@
 //! equipment contributes stats. Preserve that distinction in old reports.
 use crate::{gear, hunt, rack};
 use crate::attire::Worn;
+use crate::guild_log::Boon;
 use crate::state::{Game, Outcome, Receipt, BAD_SAVE, decode_skill, encode_skill, number};
 
 #[derive(Clone, Copy)]
@@ -49,12 +50,16 @@ pub fn claim(g: &mut Game, style: u32, now: u64) -> Outcome<Receipt> {
     Ok(Receipt::Starter(id))
 }
 
+/// The weapon among the achievement gifts. A character can wear it before
+/// choosing a first weapon.
+pub const BLADE: u32 = 148;
+
 pub fn form(g: &Game) -> styles::Form {
     if g.practice.is_none() {
         // The Blade can be issued without a training weapon. Earlier
         // campaigns still omit broken hands until practice begins.
-        if g.deliveries.any() && g.rack.items.iter().any(|item| item.worn && item.kind == 148 && item.current == 0) {
-            return styles::Form { broken:148, ..styles::PLAIN };
+        if g.deliveries.any() && g.rack.items.iter().any(|item| item.worn && item.kind == BLADE && item.current == 0) {
+            return styles::Form { broken:BLADE, ..styles::PLAIN };
         }
         return styles::PLAIN;
     }
@@ -93,14 +98,14 @@ pub fn total(g: &Game, skill: u32) -> u32 {
 // and character XP rounding apply to each call, including on a long trip.
 pub fn grants(
     zone: &mut field::Field, h: &mut hunt::Hunt, practice: &mut Option<Practice>,
-    now: u64, raw: [u32;3],
+    now: u64, raw: [u32;3], boon: &Boon,
 ) -> Outcome<([u32;3],u32,u32)> {
     let mut paid = [0;3];
     let mut total = 0;
     let mut character = 0;
     for (i, &xp) in raw.iter().enumerate() {
         if xp == 0 { continue; }
-        let (amount, gain) = award(zone, h, practice, now, xp, i as u32)?;
+        let (amount, gain) = award(zone, h, practice, now, xp, i as u32, boon)?;
         paid[i] = amount;
         total += amount;
         character += gain;
@@ -110,7 +115,7 @@ pub fn grants(
 
 pub fn award(
     zone: &mut field::Field, h: &mut hunt::Hunt, practice: &mut Option<Practice>,
-    now: u64, xp: u32, skill: u32,
+    now: u64, xp: u32, skill: u32, boon: &Boon,
 ) -> Outcome<(u32,u32)> {
     if xp > 1_000_000_000 { return Err("PROGRESS_LIMIT"); }
     let record = match skill {
@@ -119,7 +124,8 @@ pub fn award(
         2 => &mut practice.as_mut().ok_or("INVALID_STATE")?.magic,
         _ => return Err("INVALID_STATE"),
     };
-    let (next, updated, amount, character) = field::award(*zone, now, *record, field::level(record.xp), 0, xp)?;
+    let (next, updated, amount, character) = field::award_with(*zone, now, *record, field::level(record.xp), 0, xp,
+        boon.value(crate::guild_log::XP))?;
     *zone = next;
     *record = updated;
     Ok((amount, character))

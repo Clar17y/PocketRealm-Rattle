@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 
 from arrival_restart import Page, ROOT, sibling
+from build_restart import split_outer
 from compare import canonical, check, instance, request, server
 from event_restart import HOUR, header
 from gear_compare import encode as legacy
@@ -20,6 +21,8 @@ from world_restart import veteran
 
 NAME = "Ash"
 KEEP = 302_400_000
+# Enough kills during the write of a round, and as many right after it. A fast disk may give fewer of the first.
+KILLS = 8
 # Two occupants of each site have left by then, and the character has rested.
 LATER = NOW + 28_800_000
 COUNTS = Counter()
@@ -241,7 +244,7 @@ def several_rooms(binary, assets):
                 else:
                     wanted = "Site cleared", None
                 check(f"site {site} room {room}", (title, left), wanted)
-            record = player.file.read_bytes().split(b" PR")[0].split()
+            record = split_outer(player.file.read_bytes(), 35)[1].split(b" PR", 1)[0].split()
             check("new record", record[0] == b"PR35", any(order))
             if any(order):
                 # The record ends with the report: its time, short, enemies, complete, automatic rooms.
@@ -304,13 +307,14 @@ def damaged(binary, assets):
             enter(player, 9)
             for _ in range(2):
                 ok(player.post(ROUND, player.form(player.get("/site-fight"), ROUND, target=3)))
-        record, older = player.file.read_bytes().split(b" PR", 1)
+        newer, inner = split_outer(player.file.read_bytes(), 35)
+        record, older = inner.split(b" PR", 1)
         fields = record.decode().split(" ")
         names = layout(fields)
         check("every number has a name", len(names), len(fields))
 
         def write(words):
-            player.file.write_bytes(" ".join(words).encode() + b" PR" + older)
+            player.file.write_bytes(newer + " ".join(words).encode() + b" PR" + older)
 
         def refused(reason="INVALID_SAVE"):
             refused_start(binary, assets, player.file, LATER, reason)
@@ -329,21 +333,24 @@ def damaged(binary, assets):
                 if name.split()[-1] in ("at", "touched") and new > LATER:
                     refused("CLOCK_RANGE")
                     continue
+                opened = False
                 try:
                     with player.serve(LATER):
+                        opened = True
                         for path in ("/", "/sites", "/room-log"):
                             player.get(path)
                         page = player.get("/site-fight")
                         ok(player.post(ROUND, player.form(page, ROUND)))
-                    with player.serve(LATER):
-                        pass
                 except AssertionError as problem:
-                    if "game exited" not in str(problem):
+                    # Only the first start may refuse the file.
+                    if opened or "game exited" not in str(problem):
                         raise
                     refused()
-                else:
-                    check(f"{name} {old} to {new}", name in POSSIBLE, True)
-                    counts["possible"] += 1
+                    continue
+                with player.serve(LATER):
+                    pass
+                check(f"{name} {old} to {new}", name in POSSIBLE, True)
+                counts["possible"] += 1
     return counts
 
 
@@ -460,8 +467,8 @@ def leaving(binary, assets):
 
 
 def killed(binary, assets):
-    """The process dies at any moment of a round. The file is old or new."""
-    seen = set()
+    """The process dies while it writes a round and right after it. The next start goes on from the folder as it was left."""
+    counts, copies = Counter(), lambda: list(save.parent.glob(".*.tmp.*"))
     with fixture(ROOT) as save:
         player = Player(binary, assets, save, NAME)
         with player.serve():
@@ -472,22 +479,37 @@ def killed(binary, assets):
         with player.serve():
             ok(player.post(ROUND, form))
         after = player.file.read_bytes()
-        for delay in [0, .0005, .001, .002, .003, .005, .01, .05] * 3:
+        for attempt in range(120):
+            if min(counts["unfinished"], counts["saved"]) >= KILLS:
+                break
+            # Once one outcome has been seen often enough, every attempt is for the other one.
+            early = counts["saved"] >= KILLS or counts["unfinished"] < KILLS and attempt % 2 == 0
             player.file.write_bytes(before)
             with instance(binary, assets, save.parent, NOW) as (port, process):
                 frame(port, player.home + ROUND, form, abandon=True)
-                sleep(delay)
+                deadline = monotonic() + 5
+                while not (early and copies()) and player.file.read_bytes() == before:
+                    check("a write to interrupt", monotonic() < deadline, True)
                 process.kill()
                 process.wait()
-            # A dead process can leave its unfinished copy, which nobody reads.
-            for left in save.parent.glob(".*.tmp.*"):
-                left.unlink()
-            now = player.file.read_bytes()
+            now, left = player.file.read_bytes(), copies()
             check("old or new", now in (before, after), True)
-            seen.add(now == after)
-            with player.serve():
-                check("next round", f"<h1>Round {1 + (now == after)}</h1>" in player.get("/site-fight").html, True)
-    return sorted(seen)
+            # Nobody reads the unfinished copy that a dead process can leave. The lost round can be played once more.
+            # These starts are not counted, because their number depends on the machine.
+            with server(binary, assets, save.parent, NOW) as player.port:
+                page = ok(request(player.port, player.home + "/site-fight"))
+                check("next round", f"<h1>Round {1 + (now == after)}</h1>" in page, True)
+                if now == before:
+                    ok(player.post(ROUND, form))
+            check("the same round", player.file.read_bytes(), after)
+            end = "saved" if now == after else "unfinished" if left else "not begun"
+            counts[end] += 1
+            for copy in copies():
+                copy.unlink()
+    print("killed", canonical(counts), file=sys.stderr)
+    met = [end for end in ("unfinished", "saved") if counts[end]]
+    check("killed during the write and after it", met, ["unfinished", "saved"])
+    return met
 
 
 def older(binary, assets):
@@ -505,12 +527,12 @@ def older(binary, assets):
             form = player.form(page, START, 3)
             page = Page(ok(player.post(START, form)))
             ok(player.post(ROUND, player.form(page, ROUND)))
-        middle = save.read_bytes()
+        newer, middle = split_outer(save.read_bytes(), 35)
         check("record", middle.startswith(b"PR35 0 0 "), True)
         for old, new in ((b" 0 0 1 ", b" 0 0 2 "), (b"PR35 0 0", b"PR35 1 0"), (b"PR35 ", b"PR35 PR35 ")):
             with TemporaryDirectory() as directory:
                 copy = Path(directory).resolve() / "realm.save"
-                copy.write_bytes(middle.replace(old, new, 1))
+                copy.write_bytes(newer + middle.replace(old, new, 1))
                 refused_start(binary, assets, copy, NOW, "INVALID_SAVE")
         with player.serve():
             for _ in range(200):
@@ -521,7 +543,7 @@ def older(binary, assets):
             report = player.get("/room-log").html
             check("second room", "<h1>Site cleared</h1>" in report and "Room 2 of 2" in report, True)
             check("site gone", 'id="site-3"' in player.get("/sites").html, False)
-        words = save.read_bytes().split()
+        words = split_outer(save.read_bytes(), 35)[1].split()
         check("still the older part", b"PR6" in words and words[0] == b"PR35", True)
         with player.serve():
             check("report", player.get("/room-log").html, report)
@@ -534,11 +556,10 @@ def run(binary, assets):
     under_events(binary, assets)
     templates(binary, assets)
     leaving(binary, assets)
-    # How often the round was already saved depends on the machine.
-    print("killed with the round saved:", killed(binary, assets), file=sys.stderr)
+    kills = killed(binary, assets)
     older(binary, assets)
     numbers = damaged(binary, assets)
-    return dict(ends=results, damaged=numbers, **COUNTS, passed=[
+    return dict(ends=results, killed=kills, damaged=numbers, **COUNTS, passed=[
         "round_restarts", "lost_responses", "stale_forms", "locks", "wider_map", "several_rooms", "world_events", "templates",
         "automatic", "expiry", "abandon", "older_save", "damage"])
 
