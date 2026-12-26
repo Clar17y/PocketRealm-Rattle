@@ -199,21 +199,24 @@ pub fn fit(g: &mut Game, now: u64) -> Vec<u8> {
     world::clear(g, now);
     let bytes = g.encode();
     if bytes.len() <= localsave::MAX_PAYLOAD_LEN { return bytes; }
-    let mut fights = std::mem::take(&mut g.past.fights);
-    let mut own = String::new();
-    g.past.encode(&mut own);
-    let used = g.encode().len() - own.len() + g.past.head(fights.len()).len() + 1;
+    trim(&mut g.past, bytes.len(), localsave::MAX_PAYLOAD_LEN);
+    g.encode()
+}
+
+fn trim(past: &mut Past, mut used: usize, limit: usize) {
     let mut sizes = Vec::new();
     let mut newer = 0;
-    for f in &fights {
-        let mut text = String::new();
+    let mut text = String::new();
+    for (i, f) in past.fights.iter().enumerate() {
+        text.clear();
         f.encode(&mut text, newer);
         newer = f.at;
-        sizes.push(text.len() as u32);
+        // The tenth and hundredth fights also add one digit to the count.
+        let size = text.len() + matches!(i, 9 | 99) as usize;
+        sizes.push(size as u32);
+        used -= size;
     }
-    fights.truncate(salvage::kept(localsave::MAX_PAYLOAD_LEN.saturating_sub(used) as u32, &sizes) as usize);
-    g.past.fights = fights;
-    g.encode()
+    past.fights.truncate(salvage::kept(limit.saturating_sub(used) as u32, &sizes) as usize);
 }
 
 #[cfg(test)]
@@ -315,18 +318,23 @@ pub mod tests {
             at += HOUR;
             let here = world::zone(&g);
             let mobs: Vec<u32> = (0..roster::MOB_COUNT).filter(|&m| roster::mob(m).unwrap().zone == here).collect();
-            let near = g.journey.as_ref().unwrap().sites.first().map(|s| s.id);
-            let far = g.world.as_ref().unwrap().sites.iter().find(|s| s.zone == here).map(|s| s.id);
+            let near = g.journey.as_ref().unwrap().sites.last().map(|s| s.id);
+            let far = g.world.as_ref().unwrap().sites.iter().rfind(|s| s.zone == here).map(|s| s.id);
             let action = if g.hero.recovery != 0 { Action::Rest(3, 0) }
                 else if here == 0 { Action::Travel(1) }
                 else {
                     match (turn % 5, if here == 1 { near } else { far }) {
                         (0, Some(id)) => if here == 1 { Action::Room(id) } else { Action::WorldRoom(id) },
-                        (0 | 1, _) => Action::Fight(mobs[turn / 5 % mobs.len()]),
-                        (4, _) => Action::Travel(3 - here),
-                        _ => Action::Explore(100, 1),
+                        (0 | 2, _) => Action::Fight(mobs[turn / 5 % mobs.len()]),
+                        (1, _) => Action::Travel(3 - here),
+                        _ => Action::Explore(500, 1),
                     }
                 };
+            // Include wounded departures as well as rested ones.
+            if turn % 3 == 0 && g.hero.recovery == 0 && !g.hero.cleared_at_zero {
+                g.hero.hp = 1;
+                g.hero.hp_at = at;
+            }
             // Each step starts with an empty list, so that it shows only its own fights.
             g.past = Past::new();
             let Ok((next, _)) = g.change(g.version, action.clone(), at) else { continue };
@@ -359,7 +367,7 @@ pub mod tests {
     #[test]
     fn a_character_without_a_fight_keeps_the_old_bytes() {
         let g = Game::create(NOW, "Hazel").unwrap();
-        let next = act(&g, Action::Gather(0, 5), NOW);
+        let next = act(&g, Action::Gather(0, 30), NOW);
         assert!(!next.past.any() && next.encode() == older(&next));
         let mut listed = next.clone();
         listed.past.add(defeat(NOW, 0));
@@ -479,6 +487,24 @@ pub mod tests {
     }
 
     #[test]
+    fn a_shorter_count_can_make_room_for_one_more_fight() {
+        let length = |past: &Past| {
+            let mut text = String::new();
+            past.encode(&mut text);
+            text.len()
+        };
+        for count in [9, 99] {
+            let mut past = Past::new();
+            for i in 0..count { past.add(defeat(NOW + i, 0)); }
+            let fits = length(&past);
+            past.fights.push(defeat(NOW, 0));
+            let used = length(&past);
+            trim(&mut past, used, fits);
+            assert_eq!((past.fights.len(), length(&past)), (count as usize, fits));
+        }
+    }
+
+    #[test]
     fn a_full_save_gives_up_empty_places_and_then_the_oldest_fights() {
         let (mut g, at) = hunter("Hazel", NOW);
         let mob = (0..11).find(|&m| g.hunt.as_ref().unwrap().entries[m as usize].seen & 1 != 0).unwrap();
@@ -493,8 +519,10 @@ pub mod tests {
         let next = choose(&full);
         assert!(sites(&next, at) == 0 && next.past.fights == g.past.fights && next.encode().len() < MAX_PAYLOAD_LEN);
         // Sites with opponents stay, and so do as many of the newest fights as fit.
+        world::clear(&mut g, later);
         let mut fresh = 0;
         while older(&crowd(&g, 0, fresh + 10, at, later)).len() < MAX_PAYLOAD_LEN - 1_500 { fresh += 10; }
+        while older(&crowd(&g, 0, fresh + 1, at, later)).len() < MAX_PAYLOAD_LEN - 1_500 { fresh += 1; }
         let full = crowd(&g, 0, fresh, at, later);
         assert!(full.encode().len() > MAX_PAYLOAD_LEN && older(&full).len() < MAX_PAYLOAD_LEN);
         let next = choose(&full);

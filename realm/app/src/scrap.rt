@@ -254,6 +254,23 @@ mod tests {
         }
     }
 
+    #[test]
+    fn sprite_and_lich_dust_return_to_their_own_stacks() {
+        let (mut g, at) = trader([0, 0]);
+        let ring = goods::piece(12, 1);
+        let charm = goods::piece(32, 1);
+        *cargo::balances(&mut g, ring).unwrap().1 = 1;
+        *cargo::balances(&mut g, charm).unwrap().0 = 1;
+        let dust = |g: &Game| [100_000_032, 100_000_054].map(|key|
+            (quantity(g, key, false).unwrap(), quantity(g, key, true).unwrap()));
+        let [(a, b), (c, d)] = dust(&g);
+        let order = Action::SalvageBatch(vec![smithy::pristine(ring, true), charm]);
+        let next = act(&g, order, at);
+        // The recipes use eight Sprite Dust and four Lich Dust.
+        assert_eq!(dust(&next), [(a, b + 4), (c + 2, d)]);
+        assert_eq!(dust(&Game::decode(&next.encode(), at).unwrap()), dust(&next));
+    }
+
     // The amounts come straight from the recipe, for every relic of the wide world in all its rarities.
     #[test]
     fn every_relic_returns_three_fifths_of_its_recipe() {
@@ -278,7 +295,10 @@ mod tests {
         // A Wooden Sword needs weaponsmithing 1 and three oak planks.
         let sword = STACKS + crate::rack::crafted(&mut g.rack, smith::Roll { code:0xff00 | 37, rarity:1, maximum:70, next:0, draws:0 }).unwrap();
         for (level, price) in [(1, 50), (2, 40), (5, 10), (6, 0), (30, 0)] {
-            g.production.skills[2] = Some(field::Skill { xp:progression::threshold(level), window:0, reset_at:at, points:level - 1 });
+            // The first sword already earned experience, even at level one.
+            assert!(level <= 100);
+            g.production.skills[2] = Some(field::Skill { xp:progression::threshold(level).max(15), window:0,
+                reset_at:g.hero.turn_at, points:level - 1 });
             let (next, _, cost, back) = salvaged(&g, Action::Salvage(sword), at);
             assert_eq!((cost, &back[..]), (price, &[(8, 1)][..]));
             let clock = |g: &Game| (g.hero.turns, g.hero.carry, g.hero.turn_at);

@@ -6,6 +6,8 @@ In town, open **Equipment** to compare a spare piece with the one you wear. The 
 
 Open **Salvage** from Equipment. Pick up to fifty pieces from your backpack and stash. Each row shows the return per piece. You get 60% of each ingredient rounded down, with at least one ingredient per piece. Materials go back to the same place. A full backpack can become overloaded.
 
+Dust comes back like any other ingredient. A Sprite Dust Ring returns four Sprite Dust. The Ancient Charm returns two Lich Dust.
+
 Each piece costs 50 turns before guild tax. Knowing the recipe saves 10 turns per crafting level above its requirement, down to zero. A batch pays tax once. The total on a group covers all its rows. Untick a box to leave a piece out. A confirmation can appear for the whole group when it contains gear at or above your chosen rarity. The receipt shows what you actually spent and recovered.
 
 Take off worn pieces first. Soulbound gear and gear without a recipe cannot be salvaged. Finish a site fight or expedition first. Scrapper needs 50 pieces and Recycler needs 500.

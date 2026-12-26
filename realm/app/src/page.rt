@@ -907,7 +907,6 @@ fn equip_option(out: &mut String, g: &Game, p: relics::Piece, key: u32, previous
         let place = if g.bag.stowed(previous) { "stash" } else { "backpack" };
         let _ = write!(out, "<p>Returns #{} to your {}.</p>", previous, place);
     }
-    compare_gear(out, g, key, previous);
     let label = if counted { format!("Equip one · {}", cargo_goods::label(key)) } else { format!("Equip #{}", key) };
     gear_form(out, g.version, "/play/equip", "item", key, &label);
 }
@@ -977,6 +976,7 @@ fn gear_card(out: &mut String, g: &Game, v: &View, piece: Item, previous: u32) {
         let _ = write!(out, "<p>{} pristine copies · Actions apply to #{} only.</p>", amount(piece.copies as u64), piece.id);
     }
     gear_details(out, g, piece, p);
+    if !piece.worn { compare_gear(out, g, piece.id, previous); }
     lore::item(out, g, p.name);
     if g.version != u32::MAX {
         if g.hero.recovery != 0 {
@@ -1035,15 +1035,18 @@ fn pristine_cards(out: &mut String, g: &Game, v: &View, worn: &[u32; 12], stored
                 }
                 let _ = write!(out, r#"<div class="drop"><img alt="" src="/{}.webp">{} × {}</div>"#,
                     escape_html(p.icon), amount(count as u64), item_label(key));
+                compare_gear(out, g, smithy::pristine(key, true), worn[(wardrobe::slot(kind) - 1) as usize]);
             } else {
                 gear_header(out, p, rarity, key);
                 let _ = write!(out, "<p>Pristine × {} · One copy per action.</p><p>Requires {} {}<br>Durability <b>{}.00 / {}</b></p>",
                     amount(count as u64), requirement(kind), p.required, p.durability, p.durability);
                 template_stats(out, p, false);
+                let previous = worn[(wardrobe::slot(kind) - 1) as usize];
+                compare_gear(out, g, key, previous);
                 lore::item(out, g, p.name);
                 if g.version != u32::MAX {
                     if g.hero.recovery == 0 {
-                        equip_option(out, g, p, key, worn[(wardrobe::slot(kind) - 1) as usize]);
+                        equip_option(out, g, p, key, previous);
                     }
                     let price = upkeep::price(kind, rarity, p.durability * 100, p.durability);
                     sale_option(out, g, key, price, false, rarity);

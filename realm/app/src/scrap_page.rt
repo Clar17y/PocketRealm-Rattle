@@ -176,11 +176,12 @@ mod tests {
     use crate::goods;
     use crate::page::render;
     use crate::state::{Action, Game};
-    use crate::trades::tests::trader;
 
     // In town with pieces that nobody has worn yet: kind, rarity, carried and stored.
     fn supplied(rows: &[(u32, u32, u32, u32)]) -> (Game, u64) {
-        let (mut g, at) = trader([0, 0]);
+        let at = 1_700_000_000_000;
+        let g = Game::create(at, "Hazel").unwrap();
+        let mut g = crate::boss_log::tests::act(&g, Action::Travel(0), at);
         for &(kind, rarity, carried, stored) in rows {
             let (held, kept) = g.world.as_mut().unwrap().goods.balances(goods::piece(kind, rarity)).unwrap();
             *held = carried;
@@ -196,6 +197,8 @@ mod tests {
             let g = g.change(g.version, Action::Settings([200, 100, 0, 1, threshold, 3]), at).unwrap().0;
             let asked = |rarity: u32| threshold != 0 && rarity >= threshold;
             let cards = render(&g, "/equipment", at, None).unwrap();
+            // All three pieces can be compared, even the stashed one above the owner's level.
+            assert_eq!(cards.matches("Compared with equipped gear").count(), 3);
             assert_eq!(cards.matches(r#"action="/play/salvage""#).count(), 2);
             assert_eq!(cards.matches("<button>Confirm salvage · 50 turns</button>").count(), asked(1) as usize + asked(3) as usize);
             assert_eq!(cards.matches("<button>Salvage · 50 turns</button>").count(), 2 - asked(1) as usize - asked(3) as usize);

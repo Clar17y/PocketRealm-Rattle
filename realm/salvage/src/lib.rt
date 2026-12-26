@@ -108,7 +108,10 @@ fn refused(code: u32) -> Result<(), &'static str> {
 /// Admission of one piece. The reason is ignored if there is no such item.
 #[total]
 pub fn single(facility: bool, found: bool, why: u32) -> Result<(), &'static str> {
-    refused(first(facility, found, why))
+    let code = first(facility, found, why);
+    // The remaining codes belong to batches, sales and potions.
+    if code > 6 { return Err("INVALID_STATE"); }
+    refused(code)
 }
 
 #[total]
