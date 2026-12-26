@@ -58,8 +58,8 @@ def verify_build(build, verify_sources=False):
 
 # Fingerprints of whole results, independent of the capture hashes in the build record.
 EXPECTED = {
-    "season_replay": "",
-    "season_restart": "",
+    "season_replay": "a5f43a7623ba82f1f5e20274dc0030d364b40d7154551874f9c0555e8db4308f",
+    "season_restart": "dda1a5e761ab9cbd9b2bcda4959a494e3faf801cd38565b81b75edf4a6d0b51a",
 }
 
 
@@ -91,7 +91,7 @@ def coverage_table():
 
 def statements():
     """Recorded results that the report states in a sentence."""
-    return [f"All {read('season_restart', HERE)['stops']} ended with the same files as a step without a stop."]
+    return [f"All {read('season_restart', HERE)['stops']} interrupted steps ended with the same files as a step without a stop."]
 
 
 def observations(build):

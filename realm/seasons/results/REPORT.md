@@ -18,9 +18,9 @@ One small file next to it lists all seasons. It holds who plays which character,
 
 Weekly crowns, rewards and the way home change several files, up to one for each member. The game has no undo record for that. Each step is a row of writes in a fixed order, and what a write adds to a character is noted in the same file. So a step that was cut off can simply run again, and gives nothing twice.
 
-The [campaign](../../checks/season_restart.py) kills the game after each file that a step of the host puts in place, then starts it again. All 45 ended with the same files as a step without a stop. A member's join is stopped in the same way between its two files. A stop inside a write or a loss of power is not simulated.
+The [campaign](../../checks/season_restart.py) kills the game after each file that a step of the host puts in place, and a member's join between its two files. Then it starts the game again. All 45 interrupted steps ended with the same files as a step without a stop. A stop inside a write or a loss of power is not simulated.
 
-While writing this check we found a case that we had missed. A stop in the very first write of a new season left a temporary file. The game then took the folder for somebody else's and refused to prepare that season forever. Now it goes on.
+While writing this check we found a case that we had missed. A stop in the very first write of a new season left a temporary file. The game then took the folder for somebody else's and refused to prepare that season forever. Now it goes on, and the campaign prepares a season with such a file in its folder.
 
 ## Two full stores do not hold up the group
 
@@ -30,7 +30,16 @@ A reward for the hall of fame waits in the same way. Once the save has room agai
 
 ## How we tested this
 
-TABLE
+| Recorded check | Coverage |
+|---|---|
+| [Comparison with the original](season_replay.json) | 2,344 cases, and 12 altered answers that were refused |
+| [Weekly crowns](season_replay.json) | 405 sets of gains, 90 of them with a tie that the limit of five cuts, and 315 times of a week |
+| [Coming home](season_replay.json) | 200 merges, and 40 at a limit |
+| [Order and places](season_replay.json) | 300 pairs of names, 123 pages of collectors and 68 rewards |
+| [A season played over HTTP](season_restart.json) | 22 steps of the host with 28 crowns, 2 merged characters and 3 seasons |
+| [Interrupted steps](season_restart.json) | 45 stops, one after each file, all finished |
+| [Refused steps](season_restart.json) | 32, each without a changed file |
+| [Refused starts](season_restart.json) | 22 folders with a changed, missing or foreign file |
 
 The [comparison](../../checks/season_replay.mjs) runs the pinned services with members held in memory. Expected answers are fixed before the native program starts. The [campaign](../../checks/season_restart.py) is the host at the command line and three members over HTTP, with a fixed clock. It keeps a season file of its own and compares every byte after every step. It also sends stale and foreign forms, uses the address of a character that is not played, and asks for pages without signing in. Experience, mined ore and gold are supplied between two starts. Members and clocks in all checks are synthetic.
 

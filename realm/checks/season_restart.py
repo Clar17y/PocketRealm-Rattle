@@ -377,11 +377,9 @@ def planned(story):
     require(story.state == before | {SEASONS: book.encode()} | births, "an empty realm with the same members")
     after, story.state = story.state, before | {inside(1, "notes"): b"kept"}
     story.refuse(NOW, ("prepare", 1, "DIRECTORY_NOT_EMPTY"))
-    rest = {inside(1, ".realm.save.tmp.7.0"): b"PR"}
-    story.state = before | rest
+    story.state = before | {inside(1, ".realm.save.tmp.7.0"): b"PR"}
     host(NOW, "prepare", 1, said="Season bootstrapped\n", wrote=[*births, inside(1, GROUP), SEASONS])
-    require(story.state == after | rest, "the same realm in a folder that was there")
-    story.state = after
+    require(story.state == after, "the same realm in a folder that was there")
     story.refuse(NOW, ("prepare", 1, "Season already bootstrapped"))
     s.status, s.activated = ACTIVE, NOW
     book.write(NOW)
