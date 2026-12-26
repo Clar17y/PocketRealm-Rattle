@@ -45,7 +45,7 @@ A number that the native game also uses is computed for the page by the native c
 | crafting/crits | `craft::crit`, `smith::roll`, `smith::factor`, `artisan::recipe` | play |
 | crafting/gathering | `harvest::gather_with_luck`, `harvest::gather_under`, `rolls::gem`, `roster::resource` | play |
 | crafting/salvage | the stand-in `salvage` | not in the native game |
-| exploration/encounter-sites | `sitegate::fresh`, `roles::layout`, `chests::lookup`, `chests::rewards`, `siteplay` | play |
+| exploration/encounter-sites | `sitegate::fresh`, `roles::layout`, `chests::lookup`, `chests::rewards`, `roster::mob`, `siteplay` | play |
 | exploration/mob-roles | `roles::elite`, `roles::plan`, `arena::opponent`, `roster::mob`, `siteplay` | play |
 | exploration/probability | `exploration::rates`, `exploration::preview`, `worldevents::effect`, `worldevents::lifetime`, the stand-in `journeys` | play |
 | exploration/rooms | `roles::layout`, `roles::plan`, `chests::lookup` | play |
