@@ -20,7 +20,7 @@ def coverage_table():
         f"| Dialogue | {verbs['LINES']} lists, {verbs['LOOK']:,} visits and reloads, {verbs['ACT']} answers |",
         f"| [HTTP](chat_restart.json) | {play['channels']} channels outside a guild and {play['departed']} members who left a guild |",
         f"| Townspeople | {play['solo_pages']} page visits alone and {play['group_pages']} in a group |",
-        f"| Recovery | {play['interrupted']} interrupted disband, {play['damaged']} damaged files refused |",
+        f"| Recovery | {play['retries']} interrupted sends, {play['interrupted']} interrupted disband, {play['damaged']} damaged files refused |",
     ]
 
 

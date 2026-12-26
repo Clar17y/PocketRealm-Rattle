@@ -13,6 +13,7 @@ import subprocess
 import sys
 from typing import NamedTuple
 
+from chat_records import ZONES, announcements
 from friend_restart import NOW, campaign, canonical, require, world
 from outfit_restart import rack, tracked
 from styles_restart import starter
@@ -444,6 +445,25 @@ class Original:
         require(failed or code == 0, "the original's last answer")
 
 
+def news(at, f):
+    """Notices from the original's spawn, find or round result, in arrival order."""
+    boss = {WOLF: "Alpha Wolf", SPIRIT: "Ancient Spirit"}[f["mob"]]
+    zone, scope = ZONES[f["zone"]], f["zone"] + 1
+    if not f["past"]:
+        if f["finder"]:
+            return [(at, 0, f"A boss has appeared in {zone}: {boss} Awakens!"),
+                    (at, scope, f"{boss} has awakened! Rally adventurers to defeat it.")]
+        return [(at, 0, f"A boss has appeared in {zone}: {boss}!"),
+                (at, scope, f"A boss has appeared: {boss}! Sign up for the raid!")]
+    last = f["past"][-1]
+    if not last["alive"]:
+        return [(at, 0, f"The raid against {boss} in {zone} has been wiped!"),
+                (at, scope, f"The raid against {boss} has been wiped! The boss is weakened...")]
+    if beaten(f):
+        return [(at, where, (4, f["killer"] or 0, f["mob"], place)) for where, place in ((0, scope), (scope, 0))]
+    return [(at, scope, f"Boss round {f['round']}: {last['dealt']} damage dealt to {boss} ({last['percent']}% HP remaining)")]
+
+
 class Step(NamedTuple):
     """One decision, with all files around it and the members it changes in writing order."""
     at: int
@@ -452,6 +472,7 @@ class Step(NamedTuple):
     after: dict
     record: dict
     changed: list
+    news: list
 
     def pending(self):
         reads = [self.before[member_file(actor)] for actor in involved(self.record, self.command)]
@@ -481,6 +502,10 @@ class Party:
             files[BOSS_FILE] = encode(self.record)
         return files
 
+    def announced(self):
+        """Chat follows the durable boss decision in a separate write."""
+        return self.files() | announcements([row for step in self.steps for row in step.news], self.names)
+
     def save(self, actor):
         return self.saves[actor-1]
 
@@ -505,7 +530,8 @@ class Party:
         for actor in changed:
             self.record["standings"][actor-1][0] = self.record["revision"]
         trim(self.record)
-        done = Step(at, command, before, self.files(), record, changed)
+        notices = [] if command and command[0] == 0 else news(at, self.fight())
+        done = Step(at, command, before, self.files(), record, changed, notices)
         self.steps.append(done)
         return done
 

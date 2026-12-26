@@ -15,6 +15,7 @@ from struct import pack
 from unittest.mock import patch
 
 import friend_restart as party
+from chat_records import announcements
 from friend_restart import NOW, expect, guard, named, require
 from mail_restart import Letter, mailbox, root as folder, verify
 from rotations_restart import library, record, slot
@@ -75,7 +76,7 @@ class Game:
         self.clients = {}
 
     def check(self):
-        verify(self.save, self.party.files())
+        verify(self.save, self.party.announced())
 
     def put(self):
         """Write what no game did, such as a seed with a certain future."""
@@ -609,9 +610,12 @@ LIVE = (explorer, errands)
 
 def outcome(steps, i):
     """What a start leaves behind that has to finish this decision. It goes on with work that is due by itself."""
+    # The interrupted step has no announcement. Only new work on restart has one.
+    rows = []
     while i+1 < len(steps) and steps[i+1].at == steps[i].at and steps[i+1].command in ((), (1, 0, 0, 0)):
         i += 1
-    return steps[i].after
+        rows.extend(steps[i].news)
+    return steps[i].after | announcements(rows, steps[i].record["names"])
 
 
 def start(app, save, now):

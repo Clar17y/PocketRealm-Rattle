@@ -2,10 +2,8 @@
 from concurrent.futures import ThreadPoolExecutor
 from html import escape
 from pathlib import Path
-from struct import pack
 import sys
 from threading import Barrier
-from time import monotonic
 from unittest.mock import patch
 
 import friend_restart as party
@@ -13,13 +11,14 @@ import guild_restart as guild
 from account_restart import DEFAULTS
 from arrival_restart import Page, sibling
 from boss_saves import hunter, section
+from chat_records import CHAT as FILE, announcements
 from world_compare import TRACKS, prefix
 from compare import canonical, instance, request
+from controlled import controlled
 from friend_restart import A, B, C, NAMES, NOW, expect, guard, require
 from lifecycle import fixture, ok
-from season_restart import Seat, run, watched
+from season_restart import Seat, run
 
-FILE = "chat.save"
 SEND = "/play/chat-send"
 KINDS = ("world", "zone", "guild", "casino")
 
@@ -114,18 +113,33 @@ def conversation(app):
 
 def full():
     # An independent older file with a full page of system notices.
-    header = b"PRT1" + pack("<QB", NOW, len(NAMES))
-    for name in NAMES:
-        header += bytes([len(name)]) + name.encode()
-    # The first member also earned Monster Hunter in Forest Edge.
-    members = bytes(64) + pack("<Q", NOW) + bytes(72*(len(NAMES)-1))
-    header += pack("<IQ", 51, NOW) + members + pack("<I", 51)
-    rows = []
-    for i in range(1, 51):
-        text = f"notice-{i:02}".encode()
-        rows.append(pack("<IQBIBH", i, NOW, 0, 0, 1, len(text)) + text)
-    rows.append(pack("<IQBIBBBIBBB", 51, NOW, 1, 2, 2, 3, 1, 0, 0, 0, 0))
-    return header + b"".join(rows)
+    rows = [(NOW, 0, f"notice-{i:02}") for i in range(1, 51)]
+    return announcements(rows + [(NOW, 2, (3, 1, 0, 0))])[FILE]
+
+
+def retry(app):
+    """Lose the connection on each side of the rename, then retry the very same revision."""
+    with controlled(app[0]) as (command, hand):
+        hand.clock(NOW)
+        for written in (0, 1):
+            with guild.root(guild.group()) as save:
+                with party.server((command, app[1]), save) as live:
+                    a = live.login(A, 2)
+                    first = form(a, 0, "one-copy")
+                    hand.stop(written)
+                    a.request(SEND, first, abandon=True)
+                    require(live.proc.wait(timeout=10) != 0, "interrupted send")
+                require(save.with_name(FILE).exists() == bool(written), "atomic publication")
+                # A stopped writer can leave an unfinished file until the next start.
+                with party.server(app, save, known=NAMES) as live:
+                    a = live.login(A, 2)
+                    require(view(a).html.count("one-copy") == written, "before retry")
+                    with (guard(save) if written else guild.writes(save, FILE)):
+                        html = send(a, {**first, "csrf": a.csrf})
+                    require(html.count("one-copy") == 1, "exactly once")
+                    with guard(save):
+                        send(a, form(a, 0, "too-soon"), 429)
+    return dict(retries=2)
 
 
 def interrupted(app):
@@ -159,29 +173,19 @@ def interrupted(app):
             expect(a.request("/play/guild-disband", order), 200)
             after = guild.contents(save)
             require(before[FILE] != after[FILE] and b"members-only" not in after[FILE], "cleanup")
-        # Kill after the guild decision and before the optional chat cleanup.
-        # If both writes arrived before the signal, repeat from the same fixture.
-        for _ in range(12):
-            with guild.root(before) as copy:
-                with party.server(app, copy) as live:
-                    a = live.login(A, 2)
-                    order = guild.fields(a, guild.look(a, "/guild/settings"), "disband", guild=1)
-                    with watched(copy) as read:
-                        a.request("/play/guild-disband", order, abandon=True)
-                        end = monotonic() + 10
-                        while not read(.02):
-                            require(monotonic() < end, "guild decision")
-                        live.proc.kill()
-                        live.proc.wait(timeout=10)
-                if copy.with_name(FILE).read_bytes() != before[FILE]:
-                    continue
-                require(copy.with_name(guild.HALL).read_bytes() == after[guild.HALL], "first write durable")
-                with party.server(app, copy) as live:
-                    expect(live.login(A, 2).request("/chat/guild"), 403, "CHANNEL_CLOSED")
-                    require(guild.contents(copy) == after, "same files after recovery")
-                break
-        else:
-            raise AssertionError("did not interrupt between writes")
+        # Stop at the first successful replacement, before chat cleanup.
+        with guild.root(before) as copy, controlled(app[0]) as (command, hand):
+            hand.clock(NOW)
+            with party.server((command, app[1]), copy) as live:
+                a = live.login(A, 2)
+                order = guild.fields(a, guild.look(a, "/guild/settings"), "disband", guild=1)
+                hand.stop(1)
+                a.request("/play/guild-disband", order, abandon=True)
+                require(live.proc.wait(timeout=10) != 0, "interrupted guild decision")
+            require(guild.contents(copy) == before | {guild.HALL: after[guild.HALL]}, "only the guild write")
+            with party.server(app, copy) as live:
+                expect(live.login(A, 2).request("/chat/guild"), 403, "CHANNEL_CLOSED")
+                require(guild.contents(copy) == after, "same files after recovery")
     return dict(history=50, departed=2, interrupted=1)
 
 
@@ -263,10 +267,33 @@ def alone(app):
     return dict(solo=True, solo_pages=pages)
 
 
+def timed(app):
+    """One visit on a moving clock. Compare only the banner, never the changing page clock."""
+    with fixture() as save, controlled(app[0]) as (command, hand):
+        hand.clock(NOW)
+        with instance(command, app[1], save.parent, "live") as (port, _):
+            def line(delta):
+                hand.clock(NOW + delta)
+                page = ok(request(port, "/quests"))
+                return page.split('class="remark">')[1].split("</p>")[0]
+
+            greeting = line(0)
+            with guard(save):
+                require(line(9_999) == greeting, "greeting stays")
+                idle = line(10_000)
+                require(idle != greeting and line(29_999) == idle, "idle starts")
+                require(line(30_000) != idle, "new idle line")
+                farewell = line(60_000)
+                require(farewell != idle and line(179_999) == farewell, "farewell stays")
+                require(line(299_999) not in (greeting, farewell), "new visit after two minutes")
+    return dict(timed=True)
+
+
 if __name__ == "__main__":
     try:
         app = tuple(Path(p).resolve() for p in sys.argv[1:])
-        print(canonical({**conversation(app), **interrupted(app), **seasonal(app), **towns(app), **alone(app)}))
+        print(canonical({**conversation(app), **retry(app), **interrupted(app), **seasonal(app),
+                         **towns(app), **alone(app), **timed(app)}))
     except Exception as exc:
         tb, lines = exc.__traceback__, []
         while tb:

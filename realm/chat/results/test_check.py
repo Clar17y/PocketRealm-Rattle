@@ -29,7 +29,8 @@ class Chat(unittest.TestCase):
         self.assertEqual((played["departed"], played["channels"]), (2, 3))
         self.assertEqual(played["realms"], 2)
         self.assertEqual((played["solo_pages"], played["group_pages"]), (32, 32))
-        self.assertTrue(played["solo"] and played["interrupted"] and played["damaged"])
+        self.assertEqual((played["retries"], played["interrupted"], played["damaged"]), (2, 1, 5))
+        self.assertTrue(played["solo"] and played["timed"])
 
     def test_report_quotes_the_records(self):
         lines = (check.HERE / "REPORT.md").read_text(encoding="utf8").splitlines()

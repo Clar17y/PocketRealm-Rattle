@@ -22,6 +22,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
 from boss_restart import RESUME, clock
+from chat_records import CHAT, announcements
 import friend_restart as party
 from friend_restart import A, B, C, NAMES, NOW, campaign, expect, frame, player, require
 from hunt_restart import patch
@@ -192,11 +193,27 @@ class Book:
 
     def new_week(self, state, at):
         """The first start of a week."""
-        self.week, self.crowned = MONDAY + (at-MONDAY)//WEEK*WEEK, self.home.week([scores(state[name]) for name in MEMBERS], at)
+        self.notices = {}
+        def award(tally, scores, folder=""):
+            old = [tally.groups(i) for i in range(len(NAMES))]
+            count = tally.week(scores, at)
+            for i, name in enumerate(MEMBERS):
+                # Everyone earns these crowns in Forest Edge. Only the first
+                # new achievement escapes the one-minute wait.
+                new = tally.groups(i)
+                first = next((131 + 3*g + n for g in range(7) for n, limit in enumerate((1, 3, 10))
+                              if old[i][g] < limit <= new[g]), None)
+                if first is not None:
+                    self.notices[folder + name] = (folder + CHAT, (at, 2, (3, i+1, first, 0)))
+            return count
+        self.week = MONDAY + (at-MONDAY)//WEEK*WEEK
+        self.crowned = award(self.home, [scores(state[name]) for name in MEMBERS])
         for number, s in enumerate(self.seasons, 1):
             if s.status == ACTIVE:
-                self.crowned += s.tally.week([scores(state[inside(number, name)]) if seat else {}
-                                              for name, seat in zip(MEMBERS, s.seats)], at)
+                self.crowned += award(s.tally, [scores(state[inside(number, name)]) if seat else {}
+                                                for name, seat in zip(MEMBERS, s.seats)], inside(number, ""))
+        if self.crowned:
+            self.notices[SEASONS] = (CHAT, (at, 0, f"Weekly crowns awarded! {self.crowned} crowns earned this week."))
         self.write(at)
 
     def merge(self, number, i, state, at):
@@ -251,6 +268,7 @@ class Story:
 
     def __init__(self, app):
         self.app, self.book, self.steps, self.stops, self.refusals = app, Book(), 0, 0, 0
+        self.streams = {}
         self.state = {GROUP: party.world(), **{key: campaign(name) for key, name in zip(MEMBERS, NAMES)}}
 
     def start(self, save, at):
@@ -266,11 +284,33 @@ class Story:
             self.start(save, at)
         self.stops += 1
 
+    def news(self, writes):
+        """A restart announces only awards whose character files still need writing."""
+        streams = {path: list(rows) for path, rows in self.streams.items()}
+        for path in writes:
+            if path in self.book.notices:
+                channel, row = self.book.notices[path]
+                streams.setdefault(channel, []).append(row)
+        return streams
+
+    @staticmethod
+    def chats(streams):
+        return {path: announcements(rows)[CHAT] for path, rows in streams.items()}
+
     def host(self, at, *step, said, wrote):
+        weekly = step == ("list",) and self.book.crowned
+        if weekly:
+            streams = self.news(wrote)
+            changes = {name for name, _ in self.book.notices.values()}
+            # Local news precedes the permanent realm, which holds World.
+            wrote = wrote + sorted(changes, reverse=True)
         with root(self.state) as save:
             require(run(self.app, save, at, *step) == (0, said, "", wrote), "answer and files of a step")
             after = files(save)
             later = self.start(save, at)
+        if weekly:
+            require({k: v for k, v in after.items() if k.split("/")[-1] == CHAT} == self.chats(streams),
+                    "weekly news in both realms")
         require(after[SEASONS] == self.book.encode(), "season file")
         # A new folder stands for all files in it.
         require({k for k in after if after[k] != self.state.get(k)} == {k for k in after if {k, k.split("/")[0]} & set(wrote)}, "changed files")
@@ -279,10 +319,20 @@ class Story:
                 with root(self.state) as save:
                     # On a busy machine a second file can be there before the game ends.
                     if len(run(self.app, save, at, *step, stop=k)[3]) == k:
-                        self.finish(save, at, later, *step)
+                        expected = later
+                        if weekly:
+                            # The crown decision is durable from the first write.
+                            # The optional news may be lost up to its own replacement.
+                            recovered = self.news(wrote[k:])
+                            for path in changes.intersection(wrote[:k]):
+                                recovered[path] = streams[path]
+                            expected = {key: data for key, data in later.items() if key not in changes} | self.chats(recovered)
+                        self.finish(save, at, expected, *step)
                         break
             else:
                 raise AssertionError("no stop between two files")
+        if weekly:
+            self.streams = streams
         self.state = after
         self.steps += 1
 
@@ -652,7 +702,7 @@ def missed(story):
     state[MEMBERS[2]] = supplied(state[MEMBERS[2]], 900, 700, 0)
     kept, raw = book.encode(), dict(state)
     with root(state) as save:
-        require(run(story.app, save, LATE + 2*WEEK - 1, "list")[3] == [SEASONS, MEMBERS[2]], "crowns after nearly two weeks")
+        require(run(story.app, save, LATE + 2*WEEK - 1, "list")[3] == [SEASONS, MEMBERS[2], CHAT], "crowns after nearly two weeks")
     require(book.encode() == kept and state == raw, "a look aside")
     book.new_week(state, LATE + 2*WEEK)
     require(book.crowned == 0, "nothing after two weeks")
