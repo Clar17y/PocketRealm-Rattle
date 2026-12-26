@@ -7,7 +7,7 @@ Whoever starts the game runs it. As the host you have a desk of your own: you ca
 ## Open the desk
 
 1. The terminal in which you started the game shows a line with `Host` and 64 characters after the invitations. It is new after every start.
-2. Open the address of the game with `/host` at the end, such as `http://127.0.0.1:39391/host`, and paste the 64 characters.
+2. Open the address that the game printed with `host` at the end, such as `http://127.0.0.1:PORT/host`, and paste the 64 characters.
 3. Choose **Leave the desk** when you are done.
 
 Only one browser holds the desk. Entering the code again moves it there. The desk is no character: if you play too, sign in with your name as everybody does, best in another browser profile. Never show the code to anybody. It opens every character of the group.
