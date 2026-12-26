@@ -1,0 +1,15 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "onlinelimits",
+    deps = [
+        "//realm/accounts:accounts",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "onlinelimits_test",
+    size = "small",
+    crate = ":onlinelimits",
+)
