@@ -95,6 +95,10 @@ class ArtTests(unittest.TestCase):
             self.assertNotIn(key, assets.IMAGES)
         self.assertEqual(ART.count('if matches!(key, "arena" | "guild") { return true; }'), 1)
 
+    def test_casino_picture(self):
+        self.assertEqual(assets.ALL_IMAGES["casino"], "screens/screen_casino")
+        self.assertEqual(ART.count('if matches!(key, "casino") { return true; }'), 1)
+
     def test_aliases_and_family_fallbacks(self):
         images = assets.IMAGES
         for key in ("rat", "wolf", "spider"):

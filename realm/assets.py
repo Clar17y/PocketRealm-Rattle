@@ -112,7 +112,7 @@ def _with_materials(images, data):
 
 
 ALL_IMAGES = _with_materials(GEAR_IMAGES, (ROOT / "realm/artisan/src/data.rt").read_text(encoding="utf-8"))
-ALL_IMAGES.update({key: f"screens/screen_{key}" for key in ("arena", "guild")})
+ALL_IMAGES.update({key: f"screens/screen_{key}" for key in ("arena", "guild", "casino")})
 
 # The original has no picture of these enemies of an expedition.
 UNSEEN = {"spiderling", "frenzied_wolf", "bandit_grunt", "thorn_vine"}

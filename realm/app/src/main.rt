@@ -221,9 +221,9 @@ impl Server {
         let view = if target == "/casino" {
             if next.casino.round > hall.table.number { opened = Some(hall.table.next(next.casino.word, time)?); }
             let fresh = opened.clone().map(Hall::new);
-            casino_page::render(&next, fresh.as_ref().unwrap_or(hall), time, Some((game, &receipt)))?
+            casino_page::render(&next, fresh.as_ref().unwrap_or(hall), time, casino_page::View::Reply(game, &receipt))?
         } else { page::render(&next, target, time, Some(receipt))? };
-        let page = characters::scoped(honors::notify(game, &next, view), name);
+        let page = characters::scoped(honors::notify(game, &next, quest_page::notify(game, &next, view)), name);
         Ok(Plan { next, bytes, page, unchanged, scouted, opened })
     }
 
@@ -246,7 +246,7 @@ impl Server {
         if path.starts_with("/api/") { return api::read(game, path, time); }
         if !Self::game_path(path) { return Err("NOT_FOUND"); }
         let html = match path {
-            "/casino" => casino_page::render(game, &Hall::alone(game, seen), time, None)?,
+            "/casino" => casino_page::render(game, &Hall::alone(game, seen), time, casino_page::View::Table)?,
             // Nobody survives a round alone. A party passes its own record.
             boss_guide::PATH => boss_guide::render(game, [0; 2]),
             _ => page::render(game, path, time, None)?,

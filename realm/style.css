@@ -42,7 +42,9 @@ small,legend {text-transform:uppercase; letter-spacing:.14em}
 .landscape h1 {text-wrap:balance}
 .scene.hunt {height:clamp(140px,17vw,208px); padding:clamp(17px,3vw,32px)}
 .scene.hunt small {font-size:.74rem}
-.scene.workshop {height:clamp(164px,21vw,252px); background-image:linear-gradient(10deg,#150f08fa,transparent 78%),url(/workshop.webp)}
+.scene.workshop,.scene.casino {height:clamp(164px,21vw,252px)}
+.scene.workshop {background-image:linear-gradient(10deg,#150f08fa,transparent 78%),url(/workshop.webp)}
+.scene.casino {justify-content:space-between; margin-bottom:16px; background-image:linear-gradient(10deg,#150f08fa,transparent 78%),url(/casino.webp); background-position:50% 60%}
 .scene.guild {height:clamp(190px,27vw,300px); margin-bottom:16px; background-image:linear-gradient(10deg,#150f08f5 6%,#150f0880 38%,transparent 70%),url(/guild.webp); background-position:50% 74%}
 .scene h1 {font-size:clamp(3.1rem,6vw,4.8rem); margin:0; letter-spacing:-.04em}
 .scene small,.arena small {color:#ffda89; font-size:.82rem}
@@ -646,8 +648,8 @@ legend {padding:0; margin-bottom:10px; color:var(--muted)}
 .rotation-tools {margin-top:6px; gap:4px 10px; font-size:.9rem}
 .rotation-tools a {padding:10px 0}
 .rotation-tools .abandon {margin:0; border:0}
-.rotation-tools button {margin:0; padding:9px 12px; background:var(--panel); box-shadow:none; color:var(--accent); border-color:#826438; font-size:inherit}
-.rotation-tools button:hover {background:#392d1f; border-color:var(--accent)}
+.rotation-tools button,.stakes button {margin:0; padding:9px 12px; background:var(--panel); box-shadow:none; color:var(--accent); border-color:#826438; font-size:inherit}
+.rotation-tools button:hover,.stakes button:hover {background:#392d1f; border-color:var(--accent)}
 .rotation-editor {scroll-margin-top:14px}
 .rotation-editor form,.rotation-manage>form {margin-top:16px}
 .rotations label {margin-bottom:14px; min-width:0}
@@ -909,12 +911,13 @@ footer span {color:var(--accent); margin:0 7px}
 .casino-page {max-width:52rem; margin-inline:auto; overflow-wrap:anywhere; font-variant-numeric:tabular-nums}
 .casino-page .panel {padding:clamp(14px,3vw,24px); margin-bottom:16px}
 .casino-page .row {gap:8px 14px; align-items:end}
-.casino-page>.row {align-items:baseline; margin-bottom:12px}
+.casino-page .row>* {margin-bottom:0}
+.casino-page .stakes {display:flex; flex-wrap:wrap; gap:8px}
 .casino-page small {font-size:.84rem; letter-spacing:0; text-transform:none; color:var(--muted)}
 .casino-page button:disabled {opacity:.45; cursor:not-allowed}
 .casino-page fieldset {border:0; margin:0; padding:8px 0}
 .casino-page legend {padding:0 0 6px}
-.casino-page fieldset:disabled {opacity:.45}
+.casino-page fieldset:disabled :is(legend,span) {opacity:.45}
 .casino-page .board {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px}
 .casino-page .even {grid-template-columns:repeat(4,minmax(0,1fr))}
 .casino-page .spots {grid-template-columns:repeat(auto-fill,minmax(6.5rem,1fr))}
@@ -926,13 +929,66 @@ footer span {color:var(--accent); margin:0 7px}
 .casino-page .red span,.casino-page li.red,.casino-page b.red {background:#9d2b25; color:#fff}
 .casino-page .black span,.casino-page li.black,.casino-page b.black {background:#16130f; color:#fff}
 .casino-page .green span,.casino-page li.green,.casino-page b.green {background:#1d6b3c; color:#fff}
-.casino-page .board input:checked+span {outline:3px solid var(--accent); outline-offset:-1px}
+.casino-page .board input:checked+span,.casino-page .board .won span {opacity:1; outline:3px solid var(--accent); outline-offset:-1px}
+.casino-page .board .won span {animation:glow .8s ease-in-out infinite alternate}
 .casino-page .board input:focus-visible+span {outline:3px solid #fff; outline-offset:1px}
+.casino-page .inside {display:contents}
+/* The numbers of a color, half, dozen or column light up under the pointer, or else when it is chosen. */
+form:has(.outside>[value="37"]:hover) .inside .red span,
+form:not(:has(.outside>:hover)):has(.outside>[value="37"]:checked) .inside .red span,
+form:has(.outside>[value="38"]:hover) .inside .black span,
+form:not(:has(.outside>:hover)):has(.outside>[value="38"]:checked) .inside .black span,
+form:has(.outside>[value="39"]:hover) .inside :nth-child(odd) span,
+form:not(:has(.outside>:hover)):has(.outside>[value="39"]:checked) .inside :nth-child(odd) span,
+form:has(.outside>[value="40"]:hover) .inside :nth-child(even) span,
+form:not(:has(.outside>:hover)):has(.outside>[value="40"]:checked) .inside :nth-child(even) span,
+form:has(.outside>[value="41"]:hover) .inside :nth-child(-n+12) span,
+form:not(:has(.outside>:hover)):has(.outside>[value="41"]:checked) .inside :nth-child(-n+12) span,
+form:has(.outside>[value="42"]:hover) .inside :nth-child(n+13):nth-child(-n+24) span,
+form:not(:has(.outside>:hover)):has(.outside>[value="42"]:checked) .inside :nth-child(n+13):nth-child(-n+24) span,
+form:has(.outside>[value="43"]:hover) .inside :nth-child(n+25) span,
+form:not(:has(.outside>:hover)):has(.outside>[value="43"]:checked) .inside :nth-child(n+25) span,
+form:has(.outside>[value="44"]:hover) .inside :nth-child(3n+1) span,
+form:not(:has(.outside>:hover)):has(.outside>[value="44"]:checked) .inside :nth-child(3n+1) span,
+form:has(.outside>[value="45"]:hover) .inside :nth-child(3n+2) span,
+form:not(:has(.outside>:hover)):has(.outside>[value="45"]:checked) .inside :nth-child(3n+2) span,
+form:has(.outside>[value="46"]:hover) .inside :nth-child(3n) span,
+form:not(:has(.outside>:hover)):has(.outside>[value="46"]:checked) .inside :nth-child(3n) span {filter:brightness(1.45); box-shadow:inset 0 0 0 2px #e8b755b3}
+.casino-page .chips {position:absolute; z-index:1; left:80%; top:50%; translate:-50% -50%; display:grid; pointer-events:none}
+.casino-page .even .chips {left:86%}
+.casino-page .chips.above {left:50%; top:-2px}
+.casino-page .chips.beside {left:calc(100% + 2px)}
+.casino-page .chips.below {left:50%; top:calc(100% + 2px)}
+.casino-page .chips.corner {left:calc(100% + 2px); top:calc(100% + 2px)}
+.casino-page .chips i {grid-area:1/1; width:20px; height:20px; border:2px solid #b8960c; border-radius:50%; background:radial-gradient(#e8c84a 34%,#b8960c 38% 42%,#d4af37 46%); box-shadow:0 1px 2px #0009}
+.casino-page .chips .other {border-color:#6b7280; background:radial-gradient(#b0b8c4 34%,#6b7280 38% 42%,#9ca3af 46%)}
+.casino-page .chips i+i {translate:0 -3px}
+.casino-page .chips i+i+i {translate:0 -6px}
+.casino-page .chips u {position:absolute; left:14px; top:-12px; padding:2px 4px; border-radius:8px; background:#000c; color:#fff; font:700 .7rem/1 system-ui,sans-serif; text-decoration:none}
 .casino-page summary {width:fit-content; padding:10px 0; cursor:pointer; color:var(--accent)}
-.casino-page .landed {width:fit-content; padding:8px 18px; border-radius:8px; font-size:1.5rem; font-weight:700; color:#fff}
-.casino-page .landed.red {background:#9d2b25}
-.casino-page .landed.black {background:#16130f; outline:1px solid var(--edge)}
-.casino-page .landed.green {background:#1d6b3c}
+.casino-page #news,.casino-page #exchange {scroll-margin-top:12px}
+.casino-page .disc {position:relative; display:inline-grid; place-items:center; width:64px; height:64px; margin-right:8px; border:4px solid #4d8a5c; border-radius:50%; color:#fff; font-size:1.5rem}
+.casino-page .disc:is(.red,.black,.green) {border-color:var(--accent)}
+.casino-page .disc.spin {border-color:var(--edge)}
+.casino-page .spin::after {content:""; position:absolute; inset:-4px; border:4px solid transparent; border-top-color:var(--accent); border-radius:50%; animation:spin 1s linear infinite}
+.casino-page .clock i {display:none}
+.casino-page .clock::before {counter-reset:second var(--second); content:counter(second); animation:second 65s steps(65) calc(var(--left) - 65s) both}
+.casino-page .turn,.casino-page .pay {display:grid}
+.casino-page .turn>*,.casino-page .pay>* {grid-area:1/1; min-width:0}
+.casino-page .pay {margin-inline:-4px; padding:10px 4px; background:var(--surface)}
+.casino-page .pay>div {display:flex; flex-wrap:wrap; align-items:end; gap:12px 20px}
+.casino-page .board:enabled~.pay {position:sticky; bottom:0; z-index:2}
+.casino-page .till {animation:leave 1ms var(--left) forwards}
+.casino-page .after {visibility:hidden; align-self:center; animation:come 1ms var(--left) forwards}
+.casino-page [style] .board :is(legend,span) {animation:shut 1ms var(--left) forwards}
+@property --second {syntax:"<integer>"; inherits:false; initial-value:0}
+@keyframes second {from {--second:65} to {--second:0}}
+@keyframes leave {to {visibility:hidden}}
+@keyframes come {to {visibility:visible}}
+@keyframes shut {to {opacity:.45}}
+@keyframes spin {to {rotate:1turn}}
+@keyframes glow {to {outline-color:#e8b75559}}
+@media (prefers-reduced-motion:reduce) {.casino-page .spin::after,.casino-page .board .won span {animation:none}}
 .casino-page ul,.casino-page ol {margin:0; padding:0; list-style:none}
 .casino-page ul li {padding:7px 0; font-size:.94rem; color:var(--muted)}
 .casino-page ul li+li {border-top:1px solid var(--edge)}

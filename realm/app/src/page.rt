@@ -13,6 +13,15 @@ use inventory::Capacity;
 use std::fmt::Write;
 use worldevents::{ENEMY, RESOURCE};
 
+/// Where a page shows what an action brought. Without it, that comes first.
+pub const NEWS: &str = r#"<div id="news">"#;
+
+/// Adds a message to the news of a page.
+pub fn news(html: String, message: &str) -> String {
+    let place = if html.contains(NEWS) { NEWS } else { r#"<main class="wrap">"# };
+    html.replacen(place, &format!("{}{}", place, message), 1)
+}
+
 pub fn start(title: &str, tab: &str) -> String {
     let mut out = format!(r#"<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">

@@ -143,9 +143,10 @@ pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
             let a = fields(text, &["rev", "turns"])?;
             Ok((a[0], Action::Exchange(a[1])))
         }
-        // The server adds the table.
+        // The server adds the table. A button with a stake also sends the field beside it.
         "/play/casino-bet" => {
-            let a = fields(text, &["rev", "place", "amount"])?;
+            let stake = text.split('&').any(|field| field.starts_with("stake="));
+            let a = fields(text, if stake { &["rev", "place", "stake", "amount"] } else { &["rev", "place", "amount"] })?;
             Ok((a[0], Action::Bet((a[1], a[2]), None)))
         }
         "/play/use-stored" => {

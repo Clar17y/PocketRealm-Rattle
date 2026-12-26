@@ -170,7 +170,8 @@ pub fn pay(g: &mut Game, payout: u32) {
 
 /// The goals for gold that were unlocked since the wheel stopped in the last
 /// paid round. Its own payment does that later if it had to wait for room, and
-/// an exchange can do it after any round.
+/// an exchange can do it after any round. If the clock was set back into the
+/// paid round, an exchange counts as earlier, and only its own notice names it.
 pub fn fresh(g: &Game) -> Vec<&'static str> {
     let Some(r) = &g.badges else { return Vec::new() };
     if g.casino.round == 0 || !g.casino.bets.is_empty() { return Vec::new(); }
@@ -228,9 +229,7 @@ pub fn notify(before: &Game, after: &Game, html: String) -> String {
         }
     }
     if names.is_empty() { return html; }
-    let main = r#"<main class="wrap">"#;
-    html.replacen(main, &format!(r#"{}<div class="notice" role="status">Achievement unlocked · <a href="/achievements">{}</a></div>"#,
-        main, names.join(" · ")), 1)
+    crate::page::news(html, &format!(r#"<div class="notice" role="status">Achievement unlocked · <a href="/achievements">{}</a></div>"#, names.join(" · ")))
 }
 
 pub fn check_clock(g: &Game, now: u64) -> Outcome<()> {
