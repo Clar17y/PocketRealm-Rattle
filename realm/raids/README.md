@@ -14,7 +14,7 @@ Leave the page open and it shows by itself what happens. It loads again every 30
 
 The game uses your equipment, skills and guild bonuses as they are when a room starts, and your active [template](../rotations/README.md) and potions as they are in each round. A template with a taunt keeps enemies away from the others. If somebody has nothing to attack with, they defend.
 
-While the expedition is under way you cannot fight elsewhere, explore, gather, craft, forge, train, travel, or challenge and scout anybody in the [Arena](../pvp/README.md). If you still have a [fight by hand](../siteplay/README.md) open in a site, you can finish it first. You can still change equipment and templates, rest, trade, write mail, shop for scrolls and spar with a friend. A line above your character's pages reminds you. Others can still attack you in the Arena. During the sign-up nothing is locked.
+While the expedition is under way you cannot fight elsewhere, explore, gather, craft, forge, train, travel, or challenge and scout anybody in the [Arena](../pvp/README.md). If you still have a [fight by hand](../siteplay/README.md) open in a site, you can finish it first. You can still change equipment and templates, rest, trade, write mail, shop for scrolls, spar with a friend and sign up for a [world boss](../encounters/README.md). A line above your character's pages reminds you. Others can still attack you in the Arena. During the sign-up nothing is locked.
 
 ## Win, wipe or stop
 
@@ -24,7 +24,9 @@ If **nobody** is left standing, the attempt is over. The first two times the exp
 
 The final boss ends the expedition. Everybody then receives the tokens of all rooms once more, and the guild another 100 experience.
 
-After the end everyone who was signed up waits seven days before they can launch another expedition. They can still join one that somebody else launches. The guild waits eighteen hours. An officer can stop an expedition at any time with **Abandon**, with the same waits.
+After the end everyone who was signed up waits seven days before they can launch another expedition. They can still join one that somebody else launches. The guild waits eighteen hours. An officer can stop an expedition at any time with **Abandon**, with the same waits. If too few signed up in time, only the guild waits.
+
+A full save file doesn't stop anybody. Only if no member of the guild has room left in theirs, the guild gets no experience for that step.
 
 If you leave the guild on the way, you fight on and are paid, but you no longer see the expedition. If the guild is disbanded, its expedition is gone at once. Then nobody gets tokens and nobody has to wait.
 

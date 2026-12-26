@@ -342,7 +342,7 @@ WORLD_CONTROLS = {
         "wait-past-deadline": ("due", "at <= now", "at < now", "exact"),
         "hurry-mini-boss": ("interval", "kind == 2 || kind == 4", "kind == 4", "exact"),
         "start-with-four": ("window", "count < 5", "count < 4", "exact"),
-        "skip-final-room": ("cleared", "next: now + 300_000", "next: now", "exact"),
+        "pay-at-a-stopped-clock": ("cleared", "next: now + 300_000", "next: now", "exact once"),
         "fourth-attempt": ("wiped", "wipes + 1 < 3", "wipes + 1 < 4", "exact"),
         "rest-without-gain": ("rest", "portion(cap, percent) as u64", "0u64", "exact"),
         "double-second-tier": ("tokens", "tier == 2 { 2 }", "tier == 2 { 3 }", "exact"),
@@ -678,7 +678,8 @@ WORLD_CONTROLS = {
         "round-bonus-down": ("boosted", ".round()", "", "exact"),
         "refuse-small-bonus": ("boosted", "fp(0) < by", "fp(1) < by", "exact"),
         "late-pattern": ("position", "round.saturating_sub(1)", "round", "exact"),
-        "rank-the-fallen": ("rank", "flag(alive)", "1", "dead"),
+        "rank-the-fallen": ("rank", "flag(alive)", "1", "exact dead"),
+        "ignore-taunts": ("rank", "flag(taunting)", "0", "exact"),
     }),
     "bossloot": (("base", "tier == 3", "3 == tier"), {
         "reward-lost-health": ("score", "- fp(lost)", "+ fp(lost)", "exact"),

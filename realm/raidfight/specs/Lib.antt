@@ -1,4 +1,5 @@
 from Prim.Native.Nat use ℕ, zero, suc, min, max, ◌+◌, ◌-◌, ◌*◌, ◌%◌
+from RattleIntegers.Integer use pos, ℤ, ◌+ℤ◌
 from native.Bool use eqb
 from std.Bool use Bool, cond
 from RattleIeee.Arithmetic use add, sub, mul, div, to_whole, ties_away
@@ -6,9 +7,11 @@ from RattleIeee.Compare use lt
 from RattleIeee.Float use Float, binary64
 from Rattle.core.specs.Numbers.F64.Plain use least, greatest
 from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+from Rattle.core.specs.Numbers.Unsigned use saturated
 use Rattle.curves.specs as C
 use Rattle.damage.specs as D
 use Rattle.tactics.specs as T
+use Rattle.threat.specs as P
 use Rattle.wilds.specs as W
 
 -- The stream advances once before every draw.
@@ -119,3 +122,9 @@ boosted value by =
 -- Every pattern starts again after its last step.
 abbrev pub position : ℕ → ℕ → ℕ
 position round count = (round - 1) % count
+
+-- Whom an enemy attacks: the highest rank. A taunt adds more than any threat can, and
+-- the fallen have none. Threat can be negative, so it counts from a ground of 2^33.
+abbrev pub rank : ℤ → Bool → Bool → ℕ
+rank threat taunting alive =
+    P.priority (saturated 17179869184 (threat +ℤ pos 8589934592)) (cond taunting 1 0) (cond alive 1 0)

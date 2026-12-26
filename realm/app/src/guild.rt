@@ -73,15 +73,16 @@ impl Guilds {
         }
     }
 
-    /// Write the campaigns of a decision in its order and follow them. After a
-    /// restart some of them can already be written.
+    /// Write the campaigns of a decision in its order and follow each one that
+    /// is written. After a restart some of them can already be.
     pub fn keep(&mut self, store: &Store, members: &mut [Vec<u8>], changes: &[Change]) -> Outcome<()> {
         for c in changes {
             let before = &mut members[c.actor as usize - 1];
+            if *before != c.bytes {
+                characters::published(store.commit_character(&member_key(c.actor), Some(before), &c.bytes))?;
+                before.clone_from(&c.bytes);
+            }
             self.follow(c.actor, &c.game);
-            if *before == c.bytes { continue; }
-            characters::published(store.commit_character(&member_key(c.actor), Some(before), &c.bytes))?;
-            before.clone_from(&c.bytes);
         }
         Ok(())
     }
@@ -356,6 +357,31 @@ pub mod tests {
         camp.close();
     }
 
+    // Of two files the second one was changed by somebody else.
+    #[test]
+    fn only_a_written_campaign_counts() {
+        let mut camp = Camp::new("refused");
+        camp.guild(5);
+        let mut last = camp.guilds.present.clone();
+        let changes: Vec<Change> = [2, 3].map(|actor| {
+            let mut g = camp.game(actor);
+            g.guild.tie = Some(Tie::new(actor, last.clone(), camp.now));
+            let (game, _) = g.change(g.version, Action::Gather(0, 100), camp.now).unwrap();
+            last = game.guild.tie.as_ref().unwrap().present.clone();
+            Change { actor, bytes:game.encode(), game }
+        }).into();
+        let (own, start, mut members) = (camp.members[2].clone(), camp.guilds.present.last, camp.members.clone());
+        assert_eq!(camp.store.commit_character(&member_key(3), Some(&own), b"foreign"), Ok(true));
+        assert_eq!(camp.guilds.keep(&camp.store, &mut members, &changes), Err("SAVE_CONFLICT"));
+        assert!(camp.guilds.present.last == start + 1 && members[1] == changes[0].bytes && members[2] == own);
+        assert_eq!(camp.store.commit_character(&member_key(3), Some(b"foreign"), &own), Ok(true));
+        assert_eq!(camp.guilds.keep(&camp.store, &mut members, &changes), Ok(()));
+        assert!(camp.guilds.present.last == start + 2 && members[2] == changes[1].bytes);
+        camp.members = members;
+        assert!(camp.reopen().unwrap().present.hall == camp.guilds.present.hall);
+        camp.close();
+    }
+
     #[test]
     fn a_decision_enters_several_acts_in_order() {
         let mut camp = Camp::new("errands");
@@ -406,7 +432,7 @@ pub mod tests {
     }
 
     // The board of a week, with tokens that nobody could collect so fast.
-    fn funded(g: Game, start: u64, tokens: u32) -> Game {
+    pub fn funded(g: Game, start: u64, tokens: u32) -> Game {
         let (mut g, _) = g.change(g.version, Action::QuestOpen, start).unwrap();
         for day in 1..=7 { g = g.projected(start + day * 86_400_000).unwrap(); }
         let board = g.quests.as_mut().unwrap();

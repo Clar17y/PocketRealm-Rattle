@@ -238,7 +238,9 @@ for (const name of ['exhausted stamina','exhausted mana','exhausted stamina_and_
 const summary = {revision,compared,cases:cases.length,rounds:expected.reduce((n,e) => n+e.rounds,0),
   members:cases.reduce((n,c) => n+c.members.length,0),lines:expected.reduce((n,e) => n+e.logs.reduce((m,l) =>
     m+Object.values(l.phases).reduce((k,p) => k+(p.length ?? 1),0)+l.telegraphs.length,0),0),
-  seen:Object.fromEntries(Object.entries(seen).sort(([a],[b]) => a < b ? -1 : 1))};
+  seen:Object.fromEntries(Object.entries(seen).sort(([a],[b]) => a < b ? -1 : 1)),
+  supplied:'Draws, what a member brings into a room with guild bonuses, potions and Evasion as 1 for stamina, the loop of a '+
+    'room fought at once, and what the database keeps of pools and taunts after a round.'};
 if (compared) {
   const input = expected.map(e => e.request).join('\n')+'\n';
   const run = spawnSync(positionals[0],{input,encoding:'utf8',maxBuffer:2**30});

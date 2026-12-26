@@ -23,7 +23,7 @@ const BOSSES: usize = 17;
 const ARENA_WINS: usize = 18;
 const ARENA_STREAK: usize = 19;
 /// Guild level, finished contracts, turns given and member count.
-const GUILD: [usize; 4] = [21, 20, 23, 22];
+pub const GUILD: [usize; 4] = [21, 20, 23, 22];
 const GOLD: usize = 24;
 const BETS: usize = 25;
 const WAGERED: usize = 26;

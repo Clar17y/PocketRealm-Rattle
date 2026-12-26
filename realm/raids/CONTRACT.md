@@ -45,13 +45,13 @@ Tier 1 has three trash rooms, one elite room and the final boss. Tier 2 adds a m
 
 Rounds follow every 120 seconds, or 180 seconds against a mini boss or final boss. An officer may resolve the next round now. A party of up to 64 is resolved in sign-up order against up to 5 enemies and 8 summoned ones.
 
-Everyone standing chooses an action from the active template, with the pools carried from the last round compared with the maxima taken at the start of the room. Equipment, attributes and guild bonuses are read once per room. Template, actions and potions are read every round. An unaffordable action becomes Defend. A frightened or rooted member defends. Every action named in the template counts as unlocked, as in the original.
+Everyone standing chooses an action from the active template, with the pools carried from the last round compared with the maxima taken at the start of the room. Equipment, attributes and guild bonuses are read once per room. Template, actions and potions are read every round. The maximum of stamina at sign-up counts the Evasion attribute. In the rooms it counts Evasion as one, because the original looks for a skill of that name there and finds none. An unaffordable action becomes Defend. A frightened or rooted member defends. Every action named in the template counts as unlocked, as in the original.
 
 The order inside a round is fixed: taunts, stances, attacks member by member, the phase of the boss, heals, buffs, potions, actions that replace a refused potion, enemy actions in order, summoned enemies, the hazard of an event room, the cost of every action with regeneration, damage over time on enemies, damage over time on members, the end of taunts. Draws are taken in that order and only where the original takes them: hit, damage and critical for each enemy attacked, hit and damage for each member attacked, where most special attacks skip the hit, and for a summon one draw without effect and one for each enemy called.
 
 - An attack hits its chosen enemy while that enemy stands, otherwise the enemy with the least health, the first of equals. Area attacks hit every living enemy.
 - A hit needs a draw below the expedition curve, between one in five and nineteen in twenty. Critical hits start at one in twenty for half as much again.
-- An enemy attacks the living taunter or else the member with the most threat, the first of equals. Threat is one per damage and a half per health restored. A taunt adds 500.
+- An enemy attacks a living member who taunts before all others, then the one with the most threat, the first of equals. A hit gives one threat per damage and a heal a half per health restored. A potion gives none, and neither does the damage of wounds. A taunt adds 500.
 - Counter avoids physical attacks, Ward magical ones, Defend takes away 35 percent, and a channelled action takes half as much again.
 - A heal without a living chosen ally goes to the one with the least health. Health above the snapshot's maximum falls to it, and the threat falls with it.
 - One potion per member at most, then three rounds without another. A refused potion uses the other action of its condition if there is one, pays its cost and regenerates twice.
@@ -92,7 +92,7 @@ The shop sells three sets of five epic soulbound pieces for 60 to 120 tokens. A 
 
 ## Findings that stay as they are
 
-No enemy of an expedition has a drop table, so rooms give no items. No item template carries the name of a shop entry, so every purchase in the original ends at its last check. Recovery of a knocked out member is never possible, because rooms and wipes both end the knockout first. It is left out. The bestiary of expeditions counts under one name and reads under another. Set bonuses exist only as text. Several effects change nothing in a raid: attack buffs, weakening, reduced evasion, life leech, execution and armour piercing. The draw for a third summoned enemy never matters, because each kind comes once. A summoned enemy that still stands counts as killed in the summary of a round.
+No enemy of an expedition has a drop table, so rooms give no items. No item template carries the name of a shop entry, so every purchase in the original ends at its last check. Recovery of a knocked out member is never possible, because rooms and wipes both end the knockout first. It is left out. The bestiary of expeditions counts under one name and reads under another. Set bonuses exist only as text. Several effects change nothing in a raid: attack buffs, weakening, reduced evasion, life leech, execution and armour piercing. Regeneration costs its mana and the action of the round and heals nobody, because a round of an expedition never carries out healing over time. The draw for a third summoned enemy never matters, because each kind comes once. A summoned enemy that still stands counts as killed in the summary of a round.
 
 ## Left out
 
@@ -102,7 +102,7 @@ Push notifications, invitations by link, bots, administrator commands and the pu
 
 Run the original services with their database, clock and draws replaced, and compare every decision, refusal and transition, including equal clocks, one unit on either side of each limit, one to 64 members, all kinds of rooms and three wipes. Compare every generated layout for the same draws. Compare whole rounds of the original resolver with real equipment, attributes, talents, all 50 actions, all potions, all enemy patterns, all phases, summons, area attacks, stacked effects, falling health, event rooms and instant rooms, in state, contribution, potion use and the order of what happened. Expected values come only from the original.
 
-Prove every formula and decision against its rule. Prove that a stopped clock pays nothing twice at the level of decisions. Change important rules on purpose and show that the named clause refuses each change. Keep what is proved, what was compared and what is assumed apart. The database's handling of fractions is an assumption until it is observed.
+Prove the decisions outside combat, the amounts of damage, healing, pools and bonuses, and whom an enemy attacks against their rules. Prove that a stopped clock pays nothing twice: the step after a start, a cleared room or a wipe is not due at the same moment, and the time to the next round is never zero. The other choices inside a round are compared only: conditions, whom a member hits, how threat grows, the end of a taunt, the strongest potion, cures and the order of it all. Change important rules on purpose and show that the named clause refuses each change. Keep what is proved, what was compared and what is assumed apart. The database's handling of fractions is an assumption until it is observed.
 
 ## Additions
 
@@ -132,3 +132,12 @@ The [Arena](../pvp/CONTRACT.md) and the [fights in sites](../siteplay/CONTRACT.m
 - Without such a fight, a running expedition refuses every room of a site, at once and by hand. The original's server does not ask. Its page does, and for the whole guild as soon as an expedition recruits. Here the game refuses rooms to those who are on the running expedition and to nobody else.
 - A challenge or a scouting is refused before any other reason except the site fight. A friendly spar is not refused.
 - Of the token shop, only the Teleport Scroll and the Hearthstone are refused, as in the original. This replaces "a quest shop purchase" above. This version sells neither, so nothing in that shop is refused yet.
+
+**26 December 2026, full saves and orders that come late**
+
+- An action that needs more than 64 KiB for a save is refused, also a launch and a sign-up. The file of a member of a party has room for one KiB more, which only the steps of an expedition may use. All of them together add less to a save, so a full save stops neither a step nor the end, and an officer can always abandon. Compute the longest possible addition from the fields themselves and check it against this KiB. Whoever comes back with a longer save can make it shorter step by step.
+- What the guild gains from a step never uses that KiB. It goes into the first save of the party, or else of the guild, with a KiB free below the 64. If no save has that room, the step goes on, the guild gets nothing and the terminal says so.
+- A step that cannot be saved is tried again a minute later. If the reason is a save of the party that cannot be read at that moment, the page names its owner and the terminal gives the reason. The usual cause is a clock that was set back. After that nothing waits for the old time.
+- An order counts for the state in which its form was made: sign-up or under way, attempt, room and round. To abandon a sign-up does not abandon the expedition that has started since.
+- A member of a running expedition can sign up for a world boss and fight there. The original doesn't refuse it either.
+- A new step of a combat template takes the name of an effect up to 64 bytes. The original takes any length, and then a few forms fill a whole save. Older saves keep their templates.

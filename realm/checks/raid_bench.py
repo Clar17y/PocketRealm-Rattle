@@ -27,6 +27,7 @@ REPEATS = 20
 LEVEL = 108  # A guild needs this level for 64 members.
 PRICE = 50_000
 WEEK = 604_800_000
+BEGUN = 1 << 31  # In the place of a form while the expedition is under way.
 GUARD = library(2, 1, record(1, "Guard", slot(3)))
 
 
@@ -67,8 +68,8 @@ def filled(app, names):
                     place = attempt << 29
                     for client in (leader, *others):
                         ask(client, JOIN, client.fields(place, run=runs[-1]))
-                    for order in (START, SWEEP):
-                        ask(leader, order, leader.fields(place, run=runs[-1], confirm=1))
+                    for order, begun in ((START, 0), (SWEEP, BEGUN)):
+                        ask(leader, order, leader.fields(begun | place, run=runs[-1], confirm=1))
             now += WEEK
 
 
@@ -95,9 +96,9 @@ def measure(app, n):
                     order("signup", client, JOIN, client.fields(0, run=run))
                 leader = clients[0]
                 ask(leader, START, leader.fields(0, run=run, confirm=1))
-                order("round", leader, ROUND, leader.fields(0, run=run))
+                order("round", leader, ROUND, leader.fields(BEGUN, run=run))
                 require(order("log", leader, f"/expeditions/{last}/3").count(b"</details>") == 10, "a full page")
-                order("recall", leader, ABANDON, leader.fields(1, run=run, confirm=1))
+                order("recall", leader, ABANDON, leader.fields(BEGUN | 1, run=run, confirm=1))
             digest = sha256()
             for name, raw in sorted(contents(save).items()):
                 digest.update(name.encode() + raw)

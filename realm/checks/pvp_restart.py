@@ -641,8 +641,18 @@ def in_a_room(app, town):
     return rounds
 
 
+def credited(raw, tokens):
+    """The same campaign with quest tokens from an earlier day. Such a payment has a revision of its own."""
+    outer, base = player(raw)
+    outer = outer.split(b" ")
+    board = outer.index(b"PR22")
+    for place, more in ((2, 1), (5, tokens), (6, tokens)):
+        outer[board + place] = b"%d" % (int(outer[board + place]) + more)
+    return b" ".join(outer) + patch(base, {0: int(base.split()[REVISION]) + 1})
+
+
 def across_midnight(app, town):
-    """A defense counts on the board of its day. Brook opened one on the first day and has done nothing since."""
+    """A defense counts on the board of its day. Brook opened one, bought a scroll a week before and has done nothing since."""
     def assignments(seat):
         rows = re.findall(r'<h3 id="quest-\d+">([^<]+)</h3>.*?<span>([\d,]+) / ([\d,]+)</span>', seat.get("/quests"), re.S)
         require(len(rows) == 4, "four assignments")
@@ -652,7 +662,15 @@ def across_midnight(app, town):
         with server(app, save, NOW) as live:
             b = Seat(live, save, B)
             expect(b.client.request("/play/quest-open", b.client.fields(b.rev)), 200)
-        for day in range(1, 21):
+        with server(app, save, NOW + DAY) as live:
+            Seat(live, save, A).act("fight", 2)
+        town = files(save)
+    # A scroll of luck costs 35 tokens. The first attack after it comes on the next Monday.
+    with root(town | {MEMBERS[1]: credited(town[MEMBERS[1]], 35)}) as save:
+        with server(app, save, NOW + DAY) as live:
+            b = Seat(live, save, B)
+            expect(b.client.request("/play/buy-scroll", b.client.fields(b.rev, item=3)), 200)
+        for day in range(6, 27):
             # The last moment of a day. The game starts again an hour later, on the next one.
             at, before = NOW - NOW % DAY + (day + 1) * DAY - 1, files(save)
             with server(app, save, at) as live:

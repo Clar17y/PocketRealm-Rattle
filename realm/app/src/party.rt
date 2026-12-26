@@ -442,9 +442,7 @@ impl Party {
                 g.guild.tie = Some(Tie::new(actor, guilds.clone(), time));
                 g.change(order.revision, action.clone(), time)
             })?;
-            let bytes = next.encode();
-            if bytes.len() > localsave::MAX_PAYLOAD_LEN { return Err("CAMPAIGN_LIMIT"); }
-            state::Game::decode(&bytes, time).map_err(|_| "INVALID_STATE")?;
+            let bytes = characters::admitted(&next, time, localsave::MAX_PAYLOAD_LEN)?;
             let view = guild_page::View { revision:self.guilds.revision(), ..view };
             let html = guild_page::render(&view, &next, order.page, Some(&guild_page::notice(&next, actor, &receipt)?))?;
             let html = characters::scoped(crate::honors::notify(&g, &next, html), Some(name));
@@ -850,6 +848,38 @@ mod tests {
         }
         assert_eq!(refusal(5, explore.0, explore.1), None);
         assert_eq!(banners(&mut p), [[false, true], [false, true], [false, false]]);
+        camp.close();
+    }
+
+    // Rowan is on an expedition and Aspen is not. Both saves are longer than
+    // actions can make them, as the end of an expedition can leave them.
+    #[test]
+    fn a_save_beyond_the_limit_can_get_shorter_after_the_expedition() {
+        let (mut camp, at) = expeditions::tests::departed("beyond", |g, _| g.clone());
+        let mut long = 0;
+        for actor in [4, 5] {
+            let mut g = state::Game::decode(&pvp_ledger::tests::brimming(&camp.members[actor as usize - 1], at), at).unwrap();
+            let (book, last) = (g.talents, g.templates.items.last().unwrap().clone());
+            let mut slots = vec![rotations::Slot { effect:"x".repeat(30), ..last.slots[0].clone() }; 4];
+            slots.extend(last.slots);
+            long = last.id;
+            g.templates.apply(crate::playbook::Edit::Set(long, slots), &book, false, at).unwrap();
+            g.version += 1;
+            camp.put(actor, g.encode());
+        }
+        let mut p = Party::new(&camp.store, &camp.dir, &[], at).unwrap();
+        let mut change = |actor: u32, verb: &str, more: &str| {
+            let before = p.admitted[actor as usize - 1].len();
+            let result = send(&mut p, &camp, actor, &format!("/play/template-{}", verb), &format!("&id={}{}", long, more), at);
+            let after = p.admitted[actor as usize - 1].len();
+            assert!(before > localsave::MAX_PAYLOAD_LEN && (after < before) == result.is_ok());
+            result.map(|_| after > localsave::MAX_PAYLOAD_LEN)
+        };
+        for actor in [4, 5] {
+            assert_eq!(change(actor, "add", "&normal=0&condition=0&resource=0&threshold=0&effect=&then=50"), Err("CAMPAIGN_LIMIT"));
+            assert_eq!(change(actor, "remove", "&at=0"), if actor == 5 { Ok(true) } else { Err("CAMPAIGN_LIMIT") });
+            assert_eq!(change(actor, "remove", "&at=9"), Ok(false));
+        }
         camp.close();
     }
 

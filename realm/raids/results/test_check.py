@@ -10,6 +10,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 with patch("subprocess.Popen", side_effect=AssertionError("offline import")):
     from realm.raids.results import check
+from controls import WORLD_CONTROLS
 from realm.field.results.check import read
 from realm.results.offline import Recorded
 
@@ -56,6 +57,11 @@ class Expeditions(Recorded, unittest.TestCase):
         # After the last expedition of both guilds, 150 bits of the record are changed one by one.
         self.assertEqual(whole["changed bits"], 150 * sum(runs for *_, runs in check.campaign.CAMPAIGNS))
         self.assertEqual(whole["guild disband"], len(check.campaign.CAMPAIGNS))
+
+    def test_changed_rules(self):
+        rules, rounds = (len(WORLD_CONTROLS[area][1]) for area in ("raids", "raidfight"))
+        sentence = f"We changed {rules + rounds} single places in the two crates, {rules} in `raids` and {rounds} in `raidfight`."
+        self.assertEqual((check.HERE / "REPORT.md").read_text(encoding="utf8").count(sentence), 1)
 
 
 class Timings(unittest.TestCase):

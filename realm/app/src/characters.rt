@@ -17,6 +17,15 @@ pub fn published(result: Result<bool, &'static str>) -> Outcome<()> {
     if result.map_err(|_| "SAVE_UNCONFIRMED")? { Ok(()) } else { Err("SAVE_CONFLICT") }
 }
 
+/// A character as bytes that the next start accepts. The limit is what an
+/// action can fill, or the whole file for a step of an expedition.
+pub fn admitted(g: &Game, at: u64, limit: usize) -> Outcome<Vec<u8>> {
+    let bytes = g.encode();
+    if bytes.len() > limit { return Err("CAMPAIGN_LIMIT"); }
+    Game::decode(&bytes, at).map_err(|_| "INVALID_STATE")?;
+    Ok(bytes)
+}
+
 /// Split exactly one profile segment. The suffix retains its opening slash.
 pub fn split(target: &str) -> Outcome<(Option<&str>, &str)> {
     let Some(tail) = target.strip_prefix("/c/") else { return Ok((None, target)) };

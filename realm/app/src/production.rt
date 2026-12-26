@@ -497,6 +497,6 @@ mod tests {
         ] {
             assert!(Game::decode(format!("PR18 {} {}",head,inner).as_bytes(),NOW).is_err());
         }
-        assert!(Game::decode(&vec![0;localsave::MAX_PAYLOAD_LEN+1], NOW).is_err());
+        assert!(Game::decode(&vec![0;localsave::MAX_MEMBER_LEN+1], NOW).is_err());
     }
 }

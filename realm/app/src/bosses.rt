@@ -35,6 +35,21 @@ pub struct Files<'a> {
     pub guilds: &'a mut Guilds,
 }
 
+/// Say in the terminal why something waits, and whose save can be the reason.
+/// A closed or paused terminal must not stop the game.
+pub fn explain(files: &Files, what: &str, code: &str, now: u64) {
+    let mut out = io::stderr();
+    let _ = terminal::tell(&mut out, format!("{}. {}", what, code));
+    for (i, bytes) in files.members.iter().enumerate() {
+        let name = files.group.name(i as u32 + 1).unwrap_or_default();
+        if let Err(code) = Game::decode(bytes, now) {
+            let _ = terminal::tell(&mut out, format!("The save of {} cannot be read now. {}", name, code));
+        } else if bytes.len() > localsave::MAX_PAYLOAD_LEN / 10 * 9 {
+            let _ = terminal::tell(&mut out, format!("The save of {} is almost full.", name));
+        }
+    }
+}
+
 /// One character after a decision.
 pub struct Change {
     pub actor: u32,
@@ -134,9 +149,7 @@ impl Settling {
         g.guild.tie = Some(Tie { actor, present:self.guild.clone(), boon });
         g.guild.work = work;
         let (game, receipt) = g.change(g.version, action, self.at)?;
-        let bytes = game.encode();
-        if bytes.len() > localsave::MAX_PAYLOAD_LEN { return Err("CAMPAIGN_LIMIT"); }
-        Game::decode(&bytes, self.at).map_err(|_| "INVALID_STATE")?;
+        let bytes = characters::admitted(&game, self.at, localsave::MAX_PAYLOAD_LEN)?;
         if game.bosses.mark != self.mark { return Err("INVALID_STATE"); }
         self.next.members[actor as usize - 1].mark = self.mark;
         if let Some(tie) = &game.guild.tie { self.guild = tie.present.clone(); }
@@ -436,19 +449,7 @@ impl Ledger {
         match result {
             Err(code) if !matches!(code, "SAVE_CONFLICT" | "SAVE_UNCONFIRMED") => {
                 // Whoever runs the game can see the reason, once for each delay.
-                // A closed or paused terminal must not stop the game.
-                if code != self.delay || now.saturating_sub(self.held) >= MINUTE {
-                    let mut out = io::stderr();
-                    let _ = terminal::tell(&mut out, format!("A world boss waits. {}", code));
-                    for (i, bytes) in files.members.iter().enumerate() {
-                        let name = files.group.name(i as u32 + 1).unwrap_or_default();
-                        if let Err(code) = Game::decode(bytes, now) {
-                            let _ = terminal::tell(&mut out, format!("The save of {} cannot be read now. {}", name, code));
-                        } else if bytes.len() > localsave::MAX_PAYLOAD_LEN / 10 * 9 {
-                            let _ = terminal::tell(&mut out, format!("The save of {} is almost full.", name));
-                        }
-                    }
-                }
+                if code != self.delay || now.saturating_sub(self.held) >= MINUTE { explain(files, "A world boss waits", code, now); }
                 self.held = now.saturating_add(MINUTE);
                 self.delay = code;
                 Ok(Vec::new())

@@ -89,8 +89,8 @@ def coverage_table():
     return [
         "| Recorded check | Coverage |",
         "|---|---|",
-        f"| [Decisions and rooms](raid_replay.json) | {rules['rows']:,} rows: launch, sign-up, orders, clocks, wipes, tokens, "
-        "prices and layouts |",
+        f"| [Decisions and rooms](raid_replay.json) | {rules['rows']:,} rows, of which {rules['REST']:,} are amounts regained at rest and "
+        f"{rules['ROOMS']:,} are layouts. The others are launch, sign-up, orders, clocks, wipes, tokens and prices |",
         f"| [Rounds](raidfight_replay.json) | {rounds['cases']:,} cases with {rounds['rounds']:,} rounds, {rounds['members']:,} "
         f"members and {rounds['lines']:,} log lines |",
         f"| [Changed answers](raidfight_replay.json) | {rounds['changed_words']:,} single changed words, all noticed |",
@@ -117,15 +117,9 @@ def statements():
             f"called them back and {ends['too few members']} for lack of members."]
 
 
-def check_report(text, sentences):
-    recorded.check_table(text.splitlines(), coverage_table(), "coverage")
-    for sentence in sentences:
-        require(text.count(sentence) == 1, f"stale figure: {sentence}")
-
-
 def observations(build):
     recorded.observations(build, HERE, evidence)
-    check_report((HERE / "REPORT.md").read_text(encoding="utf8"), statements() + figures(build))
+    recorded.check_report((HERE / "REPORT.md").read_text(encoding="utf8"), coverage_table(), statements() + figures(build))
 
 
 if __name__ == "__main__":

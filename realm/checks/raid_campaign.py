@@ -23,7 +23,7 @@ import friend_restart as party
 from friend_restart import NOW, expect, named, require, world
 from mail_restart import GROUP, root
 from boss_saves import BASE, Save, hunter, member_file, threshold
-from guild_restart import HALL, decode_hall, encode_hall, hall
+from guild_restart import HALL, decode_hall, encode_hall, fields as button, hall
 import raid_restart
 from raid_restart import FIRST, RAIDS, RESUMED
 from rotations_restart import library, record, slot
@@ -149,7 +149,7 @@ class Story:
         self.app, self.original, self.save, self.rng, self.counts = app, original, save, rng, counts
         self.now, self.clients, self.serving = NOW, {}, None
         self.seats = [dict(guild=guild, role=ROLES[rank], active=NOW if guild else 0) for guild, rank in SEATS]
-        self.guilds = [dict(level=LEVEL, treasury=MEANS, upgrades=[[0, 0]]*5) for _ in LEADERS]
+        self.guilds = [dict(level=LEVEL, treasury=MEANS, upgrades=[[0, 0] for _ in range(5)]) for _ in LEADERS]
         original.ask("open", people=[told(s) for s in people], seats=self.seats, guilds=self.guilds, seed=FIRST, now=NOW)
 
     def chance(self, p):
@@ -201,20 +201,23 @@ class Story:
         lines = [(unescape(text), at) for text, at in reversed(lines) if "xpedition" in text]
         return dict(treasury=treasury, xp=xp, lines=lines, whole="/guild/log/2" not in log)
 
-    def agree(self, raw=None):
-        """Every field of the files is what the original has in its tables."""
-        if raw is None and not self.path(RAIDS).exists():
+    def people(self):
+        """What an expedition changes in each character."""
+        return [dict(log=s.parts.get("PR34") or [0]*7, stock=told(s)["stock"], turns=s.base[1:4])
+                for s in map(self.character, EVERYONE)]
+
+    def same(self, record, characters, guilds=()):
+        """Whether every field is what the original has in its tables."""
+        return self.original.ask("agree", record=b64encode(record).decode(), created=NOW, names=PEOPLE,
+                                 characters=characters, guilds=guilds)["code"] == "OK"
+
+    def agree(self):
+        if not self.path(RAIDS).exists():
             require(not any(v["id"] for v in self.original.views), "no record before the first launch")
-            return True
-        people = [self.character(i) for i in EVERYONE]
-        answer = self.original.ask(
-            "agree", record=b64encode(raw or self.path(RAIDS).read_bytes()).decode(), created=NOW, names=PEOPLE,
-            characters=[dict(log=s.parts.get("PR34") or [0]*7, stock=told(s)["stock"], turns=s.base[1:4]) for s in people],
-            guilds=[self.chronicle(LEADERS[i]) for i in range(len(self.guilds))] if raw is None else [])
-        if raw is None:
-            require(answer["code"] == "OK", "files as the original's tables")
-            self.counts["compared"] += 1
-        return answer["code"] == "OK"
+            return
+        guilds = [self.chronicle(LEADERS[i]) for i in range(len(self.guilds))]
+        require(self.same(self.path(RAIDS).read_bytes(), self.people(), guilds), "files as the original's tables")
+        self.counts["compared"] += 1
 
     def forms(self, actor, verb):
         """The forms with this purpose, exactly as this member's page draws them."""
@@ -263,7 +266,8 @@ class Story:
         if verb == "launch":
             fields = dict(rev=self.view(own)["id"] if own else 0, tier=1, confirm=1)
         else:
-            place = v["wipes"] << 29 | v["room"] << 26 | (v["round"] if v["status"] == RUNNING else 0) if v["id"] else 0
+            begun = v["status"] == RUNNING
+            place = begun << 31 | v["wipes"] << 29 | v["room"] << 26 | (v["round"] if begun else 0) if v["id"] else 0
             fields = dict(rev=place, run=v["id"]) | MORE.get(verb, {"confirm": 1})
         return self.press(actor, verb, ("/play/expedition-" + verb,
                                         list(self.client(actor).fields(**(fields | changes)).items())))
@@ -319,11 +323,7 @@ class Story:
         """Press a button of the guild's pages, and tell the original who is where now."""
         client = self.client(actor)
         page = named.Page(expect(client.request(path), 200).decode())
-        found = [[(c["name"], c["value"]) for c in controls] for target, controls in page.forms
-                 if target == client.base + "/play/guild-" + verb
-                 and chosen.items() <= {c["name"]: int(c["value"]) for c in controls if c["name"] in chosen}.items()]
-        require(len(found) == 1, "one button")
-        expect(client.request("/play/guild-" + verb, found[0]), 200)
+        expect(client.request("/play/guild-" + verb, button(client, page, verb, confirm=1, **chosen)), 200)
         self.counts["guild " + verb] += 1
 
     def move(self):
@@ -407,11 +407,11 @@ class Story:
 
     def control(self, tries):
         """Change single bits of the record. The comparison must notice every one."""
-        raw = self.path(RAIDS).read_bytes()
+        raw, people = self.path(RAIDS).read_bytes(), self.people()
         for at in self.rng.sample(range(len(raw)), min(tries, len(raw))):
             wrong = bytearray(raw)
             wrong[at] ^= 1 << self.rng.randrange(8)
-            require(not self.agree(bytes(wrong)), "a changed bit is noticed")
+            require(not self.same(wrong, people), "a changed bit is noticed")
             self.counts["changed bits"] += 1
         self.agree()
 
@@ -537,11 +537,12 @@ CAMPAIGNS = ((4, "old", 1), (52, "old", 1), (6, "new", 1), (2, "new", 1), (2, "m
 
 def run(app, campaigns=CAMPAIGNS):
     counts, original = Counter(), Original()
-    try:
-        for number, strength, expeditions in campaigns:
-            counts += campaign(app, original, number, strength, expeditions)
-    finally:
-        original.proc.kill()
+    with original.proc:
+        try:
+            for number, strength, expeditions in campaigns:
+                counts += campaign(app, original, number, strength, expeditions)
+        finally:
+            original.proc.kill()
     seen = original.answer["counted"]
     return dict(sorted(counts.items()), campaigns=len(campaigns), rounds=seen["rounds"], bonuses=seen["bonuses"])
 

@@ -623,7 +623,7 @@ impl State {
         let mut before = Vec::new();
         for actor in self.involved(what, carrier) {
             let size = input.word()? as usize;
-            if group.name(actor).is_err() || size == 0 || size > localsave::MAX_PAYLOAD_LEN { return Err(BAD_SAVE); }
+            if group.name(actor).is_err() || size == 0 || size > localsave::MAX_MEMBER_LEN { return Err(BAD_SAVE); }
             before.push((actor, input.take(size)?.to_vec()));
         }
         Ok(Decision { at, what, carrier, before })
@@ -758,6 +758,31 @@ mod tests {
         refuse("attempt of nobody", |s| s.runs[0].tries[0].sides[0].0 = 0);
         refuse("not called back", |s| s.runs[0].tries[0].recalled = false);
         refuse("someone in an ended expedition", |s| { let m = s.runs[1].party[0].clone(); s.runs[0].party.push(m); });
+    }
+
+    // All that can be kept, for a guild of 64 with the longest names and files.
+    #[test]
+    fn the_largest_record_fits_its_file() {
+        let (_, mut s) = sample("largest");
+        let names: Vec<String> = (10..74).map(|n| format!("{}{}", "x".repeat(30), n)).collect();
+        let names: Vec<&str> = names.iter().map(|name| name.as_str()).collect();
+        let (g, most) = (Circle::fixture(&names, 0, Vec::new()), u32::MAX);
+        let line = Line { kind:1, who:most, what:most, whom:most, amount:most, rolled:most, word:most, score:most, avoid:most, mark:most };
+        let bout = Bout { at:0, room:most, round:most, log:vec![line] };
+        let active = vec![Active { origin:most, left:most, bite:most }; COPIES];
+        let mut open = s.runs.pop().unwrap();
+        open.party = (1..=64).map(|actor| Mate { actor, active:active.clone(), ..open.party[0].clone() }).collect();
+        for foe in open.foes.iter_mut() { foe.active = active.clone(); }
+        open.tries = vec![Try { room:3, recalled:false, sides:vec![(1, 1, 1); 64], bouts:Vec::new() }; 3];
+        s.runs = vec![Run { party:Vec::new(), foes:Vec::new(), bouts:Vec::new(), ..open.clone() }; RUNS + 63];
+        open.bouts = vec![bout; ROUNDS];
+        open.bouts[0].log = vec![line; LINES];
+        let what = Command::Round(open.id);
+        s.runs.push(open);
+        s.marks = vec![most; 64];
+        let before = (1..=64).map(|a| (a, vec![7; localsave::MAX_MEMBER_LEN])).collect();
+        let size = s.encode(&g, Some(&Decision { at:s.updated, what, carrier:1, before })).len();
+        assert!(size > 10_000_000 && size <= localsave::MAX_EXPEDITION_LEN, "{} bytes", size);
     }
 
     // Old rounds lose their moves before they go, and ended expeditions go last.

@@ -2,8 +2,9 @@
 //! that resolves at once. The caller schedules the rounds, keeps the positions
 //! and reads every template and potion again before each round. Equipment,
 //! attributes and guild bonuses are read once for a whole room.
-//! Every amount has an exact specification. Who acts on whom, and in what
-//! order, needs the comparison with the original resolver.
+//! Damage, healing, pools, bonuses and whom an enemy attacks have exact
+//! specifications. Conditions, whom a member hits, how threat grows, cures and
+//! the order of it all need the comparison with the original resolver.
 use core::num::MaybeNan;
 use core::num::casts::FloatCast;
 use rotations::{COUNT, Slot};
@@ -392,6 +393,7 @@ fn position(round: u32, count: u32) -> u32
 // Taunt outranks any threat, and the first of equals wins.
 #[total]
 fn rank(threat: i64, taunting: bool, alive: bool) -> u64
+    ensures exact { result ≡ specs.rank threat taunting alive }
     ensures dead { alive ≡ false → result ≡ 0 }
     ensures living { alive ≡ true → 0 < result }
 {

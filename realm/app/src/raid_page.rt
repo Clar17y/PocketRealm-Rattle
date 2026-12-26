@@ -32,7 +32,7 @@ pub struct Scene<'a> {
     pub g: &'a Game,
     pub now: u64,
     /// The next step of the guild's expedition could not be saved yet.
-    pub held: bool,
+    pub held: Option<u32>,
 }
 
 /// One attempt of an expedition, over or not. People are their places in it.
@@ -268,8 +268,10 @@ impl Scene<'_> {
     }
 
     fn next(&self, out: &mut String, run: &Run, label: &str) {
-        if self.held {
-            out.push_str(r#"<p class="wear-alert">The next step is delayed. The game will try again soon.</p>"#);
+        if let Some(actor) = self.held {
+            out.push_str(r#"<p class="wear-alert">The next step is delayed. "#);
+            if let Ok(name) = self.group.name(actor) { let _ = write!(out, "The save file of {} cannot be read right now. ", name); }
+            out.push_str("The game will try again soon.</p>");
         } else if run.step.next > self.now {
             let _ = write!(out, "<p>{} {}</p>", label, wait(run.step.next, self.now));
         } else {
@@ -489,7 +491,7 @@ impl Scene<'_> {
 /// comes first.
 pub fn banner(out: &mut String, g: &Game, now: u64) {
     if g.raids.away && !site_fight::locked(g, now) {
-        out.push_str(r#"<div class="notice"><a href="/expeditions">You are on an expedition</a> · Travel, fights, journeys, gathering, crafting and training have to wait until it ends.</div>"#);
+        out.push_str(r#"<div class="notice"><a href="/expeditions">You are on an expedition</a> · Travel, fights, journeys, gathering, crafting and training have to wait until it ends. You can still sign up for a world boss.</div>"#);
     }
 }
 

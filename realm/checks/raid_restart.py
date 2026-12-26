@@ -16,7 +16,7 @@ from guild_restart import HALL, contents, encode_hall, group, hall, play, writes
 from hunt_restart import patch
 from lifecycle import HERO, encode, instance, request
 from mail_restart import ALDER, BRIAR, CEDAR, REPLY, deny, files, interrupted, root, verify
-from pvp_restart import ARENA, FRIENDS, GROUP, MAIL
+from pvp_restart import ARENA, FRIENDS, GROUP, MAIL, refused
 from struct import pack
 
 RAIDS = "expeditions.save"
@@ -72,14 +72,6 @@ def raider(raw, mark=1, joined=0, tokens=0, town=False):
 def fresh():
     """Three members who never sent a letter, met a boss or saw an expedition."""
     return files(0)
-
-
-def refused(app, records, label):
-    try:
-        with root(records) as save:
-            party.refused(app, save, RESUMED)
-    except Exception:
-        raise SystemExit(f"raid_restart started with {label}") from None
 
 
 @contextmanager
@@ -175,7 +167,8 @@ def recover(app, before):
             with guard(save), party.server(app, save, RESUMED) as again:
                 again.login(A, rev+1)
     # Any other file means that somebody else changed it.
-    refused(app, before | {ALDER: raider(before[ALDER], joined=1), RAIDS: pending}, "a foreign file")
+    with root(before | {ALDER: raider(before[ALDER], joined=1), RAIDS: pending}) as save:
+        refused(app, save, NOW, "SAVE_CONFLICT")
     return after[RAIDS]
 
 
@@ -256,45 +249,48 @@ def away(app):
     return len(ELSEWHERE)
 
 
-def damaged():
+def damaged(app):
+    """The game starts with each whole set of files and refuses each damaged one, for the reason named here."""
     base = fresh() | {HALL: IRON}
     alder = base[ALDER]
     good = record(1, marks=(1, 0, 0))
-    paid = {ALDER: raider(alder)}
-    cases = {
-        "another kind of file": record(1, marks=(1, 0, 0), magic=b"PRE1"),
-        "another party": record(1, marks=(1, 0, 0), names=("Alder", "Briar", "Cedas")),
-        "a missing member": record(1, marks=(1, 0), names=NAMES[:2]),
-        "no launch": record(),
-        "a mark from the future": record(1, marks=(2, 0, 0)),
-        "a change from the future": record(1, updated=NOW+1, marks=(1, 0, 0)),
-        "a change before the party": record(1, updated=NOW-1, marks=(1, 0, 0)),
-        "half a record": good[:-1],
-        "more than a record": good + b"\0",
-        "an unknown state": good[:-31] + b"\2" + good[-30:],
-        "marks of nobody": record(1, marks=(0, 1, 0)),
-    }
-    for label, raw in cases.items():
-        yield label, base | paid | {RAIDS: raw}
-    yield "a mark without a record", base | paid
-    yield "a record without its mark", base | {RAIDS: good}
-    for label, pending in {
-        "a decision from the future": launch(alder, at=NOW+1),
-        "a decision of nobody": launch(alder, actor=4, carrier=4),
-        "a decision about nothing": launch(b""),
-        "a decision without a theme": launch(alder, tier=2),
-        "a decision with something in the place of nothing": launch(alder)[:20] + b"\1" + launch(alder)[21:],
-        "a decision that another member carries": launch(alder, carrier=2, more=pack("<I", len(base[BRIAR])) + base[BRIAR]),
-        "half a decision": launch(alder)[:-1],
-        "more than a decision": launch(alder) + b"\0",
-        "another decision": pack("<Q4IB", NOW, 6, 1, 0, 0, 0),
-        "a start of nothing": pack("<Q4IB", NOW, 2, 1, 1, 0, 0),
-    }.items():
-        yield label, base | {RAIDS: record(pending=pending)}
-    yield "a decision of a member without a guild", fresh() | {RAIDS: record(pending=launch(alder))}
-    # A letter was being paid for at the same moment. One of the two is wrong.
+    paid = base | {ALDER: raider(alder), RAIDS: good}
+    # A letter was being paid for at the same moment. One of the two decisions is wrong.
     letter = interrupted(REPLY, False) | {HALL: IRON}
-    yield "two open decisions", letter | {RAIDS: record(pending=launch(letter[ALDER]))}
+    order = launch(alder)
+    for whole in (paid, base | {RAIDS: record(pending=order)}, letter):
+        with playing(app, whole):
+            pass
+    bad = [(paid | {RAIDS: raw}, "INVALID_SAVE") for raw in (
+        record(1, marks=(1, 0, 0), magic=b"PRE1"),
+        record(1, marks=(1, 0, 0), names=("Alder", "Briar", "Cedas")),
+        record(1, marks=(1, 0), names=NAMES[:2]),
+        # Nothing has happened, or it happens later or before the party began.
+        record(), record(1, marks=(2, 0, 0)),
+        record(1, updated=NOW+1, marks=(1, 0, 0)), record(1, updated=NOW-1, marks=(1, 0, 0)),
+        good[:-1], good + b"\0", good[:-31] + b"\2" + good[-30:])]
+    # A mark in one file and none in the other.
+    bad += [(files, "SAVE_CONFLICT") for files in (
+        paid | {RAIDS: record(1, marks=(0, 1, 0))}, base | {ALDER: paid[ALDER]}, base | {RAIDS: good})]
+    bad += [(base | {RAIDS: record(pending=pending)}, reason) for pending, reason in (
+        (launch(alder, at=NOW+1), "INVALID_SAVE"),
+        (launch(alder, actor=4, carrier=4), "INVALID_SAVE"),
+        (launch(b""), "INVALID_SAVE"),
+        # No theme belongs to the second tier.
+        (launch(alder, tier=2), "INVALID_STATE"),
+        (order[:20] + b"\1" + order[21:], "INVALID_SAVE"),
+        # Another member carries it.
+        (launch(alder, carrier=2, more=pack("<I", len(base[BRIAR])) + base[BRIAR]), "INVALID_SAVE"),
+        (order[:-1], "INVALID_SAVE"), (order + b"\0", "INVALID_SAVE"),
+        # An order that does not exist, and the start of an expedition that does not.
+        (pack("<Q4IB", NOW, 6, 1, 0, 0, 0), "INVALID_SAVE"), (pack("<Q4IB", NOW, 2, 1, 1, 0, 0), "NOT_FOUND"))]
+    # Without a guild, and beside the letter.
+    bad += [(fresh() | {RAIDS: record(pending=order)}, "INVALID_STATE"),
+            (letter | {RAIDS: record(pending=launch(letter[ALDER]))}, "SAVE_CONFLICT")]
+    for state, reason in bad:
+        with root(state) as save:
+            refused(app, save, NOW, reason)
+    return len(bad)
 
 
 # A file that somebody replaced stops the game before it writes or shows it.
@@ -327,11 +323,9 @@ def run(app):
     require(recover(app, files(2)) == final, "one result for every party")
     scenery(app)
     locked = away(app)
-    bad = list(damaged())
-    for label, records in bad:
-        refused(app, records, label)
+    bad = damaged(app)
     conflict(app)
-    return dict(players=len(NAMES), pages=len(PAGES), recoveries=4, locked=locked, damaged=len(bad)+2, conflicts=1,
+    return dict(players=len(NAMES), pages=len(PAGES), recoveries=4, locked=locked, damaged=bad+2, conflicts=1,
                 record_sha256=sha256(final).hexdigest())
 
 

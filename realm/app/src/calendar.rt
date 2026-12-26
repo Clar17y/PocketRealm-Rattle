@@ -83,7 +83,7 @@ fn decode(group: &Circle, bytes: &[u8], now: u64) -> Outcome<(World, Option<Deci
         let size = input.word()? as usize;
         // The land was brought up to date just before.
         if group.name(actor).is_err() || !worldevents::reached(&w, at) || at - w.checked >= 60_000 || size == 0
-            || size > localsave::MAX_PAYLOAD_LEN { return Err(BAD_SAVE); }
+            || size > localsave::MAX_MEMBER_LEN { return Err(BAD_SAVE); }
         if at > now { return Err("CLOCK_RANGE"); }
         Some(Decision { actor, turns, tier, at, before:input.take(size)?.to_vec() })
     } else { None };
@@ -343,10 +343,17 @@ pub mod tests {
         }
         let now = at + MINUTE;
         for (actor, at, size, fine) in [(1, at, 1, true), (3, at + MINUTE - 1, 1, true), (0, at, 1, false), (4, at, 1, false),
-            (1, at - 1, 1, false), (1, at + MINUTE, 1, false), (1, at, 0, false), (1, at, localsave::MAX_PAYLOAD_LEN + 1, false)] {
+            (1, at - 1, 1, false), (1, at + MINUTE, 1, false), (1, at, 0, false), (1, at, localsave::MAX_MEMBER_LEN, true),
+            (1, at, localsave::MAX_MEMBER_LEN + 1, false)] {
             let bytes = encode(&group, &w, Some(&Decision { actor, turns:100, tier:1, at, before:vec![7; size] }));
             assert_eq!(decode(&group, &bytes, now).is_ok(), fine, "{actor} {at} {size}");
         }
+        // The longest names and all four events beside the longest file.
+        let names: Vec<String> = (10..74).map(|n| format!("{}{}", "x".repeat(30), n)).collect();
+        let names: Vec<&str> = names.iter().map(|name| name.as_str()).collect();
+        let d = Decision { actor:64, turns:100, tier:1, at, before:vec![7; localsave::MAX_MEMBER_LEN] };
+        let whole = World { events:[w.events[0]; 4], ..w };
+        assert!(encode(&Circle::fixture(&names, 64, Vec::new()), &whole, Some(&d)).len() <= localsave::MAX_EVENTS_LEN);
     }
 
     #[test]

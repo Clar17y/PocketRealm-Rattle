@@ -300,7 +300,7 @@ impl Game {
     }
 
     pub fn decode(raw: &[u8], time: u64) -> Outcome<Game> {
-        if raw.len() > localsave::MAX_PAYLOAD_LEN { return Err(BAD_SAVE); }
+        if raw.len() > localsave::MAX_MEMBER_LEN { return Err(BAD_SAVE); }
         let text = std::str::from_utf8(raw).map_err(|_| BAD_SAVE)?;
         let mut fields = text.trim_end().split(' ');
         let mut tag = fields.next();
@@ -769,7 +769,6 @@ impl Game {
         crate::honors::check_clock(self, time)?;
         let mut copy = self.clone();
         crate::quest_store::project(&mut copy, time)?;
-        if copy.purchases.spent != 0 { tokens::refresh(&mut copy.purchases, time)?; }
         let p = &mut copy.hero;
         p.turn_at = kernel_stamp(p.turn_at, time)?;
         p.hp_at = kernel_stamp(p.hp_at, time)?;

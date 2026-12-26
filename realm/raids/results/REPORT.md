@@ -14,11 +14,11 @@ One step can concern everybody. When an expedition ends, the campaigns of all wh
 
 The crate `raids` holds every decision outside combat: launch, sign-up, early start, orders of officers, choice of a target, deadlines, wipes, tokens, prices, the theme and the rooms. The crate `raidfight` resolves one round for a real party, or a whole room at once. Neither knows what a guild is. Both use the kernels that earlier studies proved, for damage, hit chances, healing, pools, equipment, templates and the order of the rooms. No existing kernel changed. The [contract](../CONTRACT.md) lists for each original function what was already covered.
 
-Every formula and every decision is proved against its rule. The loop over members and enemies is composed from proved parts, and the comparison with the original covers the composition. Whether the application calls the rules in the right place is not proved. The checks below observe it.
+The decisions outside combat are proved against their rules, and so are the amounts of damage, healing, pools and bonuses in a round and whom an enemy attacks. A step that was just played is never due again at the same moment, so a stopped clock pays nothing twice. The rest of a round is compared with the original but not proved: conditions, whom a member hits, how threat grows, when a taunt ends, the strongest potion, cures and the order of it all. Whether the application calls the rules in the right place is not proved either. The checks below observe it.
 
 ## What was compared
 
-The comparisons run the pinned TypeScript with its database, clock and random draws replaced. Expected values never come from the native program.
+The comparisons run the pinned TypeScript with its database, clock and random draws replaced. Expected values never come from the native program. For single rounds we wrote the code around the original's resolver ourselves: what a member brings, the loop of a room resolved at once, and what is stored after a round. The whole expeditions below use the original's own services for this.
 
 | Recorded check | Coverage |
 |---|---|
@@ -27,9 +27,9 @@ The comparisons run the pinned TypeScript with its database, clock and random dr
 | [Changed answers](raidfight_replay.json) | 1,149 single changed words, all noticed |
 | [Running game](raid_restart.json) | Pages, refusals and the shop over HTTP, 4 launches finished after an interruption, and 25 sets of damaged or foreign files, all refused |
 
-The rounds use all fifty actions, every kind of potion, every enemy pattern, summoned enemies, stacked effects, event rooms and rooms resolved at once, with characters of all levels.
+The rounds use all fifty actions, every kind of potion, every enemy pattern, summoned enemies, stacked effects, event rooms and rooms resolved at once, with skills of 1, 30, about 90 and 100 and eight sets of attributes.
 
-We changed 54 single places in the two crates, 27 in each. The compiler refused every change at the rule we had named for it.
+We changed 55 single places in the two crates, 27 in `raids` and 28 in `raidfight`. The compiler refused every change at the rule we had named for it.
 
 **The comparison found two faults that every proof had passed.** The game logged a hit score of zero where the original never goes below one. It also kept the taunt of a member who had fallen before the round, which let the enemies attack somebody else. Both rules were missing from our contract. A third gap was in the comparison itself: it did not look at fields that a line of the log leaves empty, so 225 changed words went unnoticed. It now requires them to be zero.
 
@@ -55,15 +55,19 @@ We kept these and say so in the game where a player would notice.
 - Expeditions add experience to the guild without raising its level. The next experience from anything else does that.
 - A round against the clock forgets a taunt, and the threat it gave stays. A room resolved at once keeps both.
 - Below a quarter of its health a boss changes its pattern every round when a room is resolved at once, and only once when it is not.
-- Several effects change nothing in an expedition, among them attack buffs, life leech and armour piercing.
+- Several effects change nothing in an expedition, among them attack buffs, life leech and armour piercing. Regeneration costs its 30 mana and heals nobody.
+- Evasion raises a member's stamina at sign-up but not in the rooms. There the original looks for a skill of that name, and no such skill exists.
 - An early start needs one member. The clock needs five.
+- A member of a running expedition can still fight a world boss.
 
 ## What differs here
 
 The original stops members of a running expedition from entering the rooms of a site only on its page. Here the order itself is refused, but a fight that was already open can be finished. Its members read above their characters' pages that they are on an expedition. The original shows this on the screens of the locked actions, and to the whole guild. Members act in the order in which they signed up, where the original leaves the order to its database. The snapshot of equipment lasts as long as the room and does not run out after two hours. The original stores stamina and mana in whole-number columns after a round. We drop the fraction there, and we have not observed what its database does with one. Two refusals that the original answers with a server error are ordinary refusals. Somebody who signs up for the expedition of another guild is refused for the same reason, with status 403 instead of 400. The dialogs of the original are boxes to tick, and its switch for automatic rounds is left out because it needs a script. The game keeps 200 ended expeditions, 10,000 rounds and 98,304 lines of their logs. If nobody is left in the guild when an expedition ends, the guild receives nothing.
 
+A save file has a limit, and the original has none. A full save refuses a launch and a sign-up, but it never stops the others: each step of an expedition may use one KiB more, and all steps together add less. What the guild gains needs a member's save with room. Without one the expedition goes on and the guild gets nothing. An order counts only for the state that its page showed, so a late **Abandon** from the sign-up does not end an expedition that has started.
+
 ## Limits
 
-The proofs cover formulas and decisions. They do not cover request handling, files or pages. All fights and characters here are made up, and no database of the original ran.
+The proofs cover the rules named above. They do not cover a whole round, request handling, files or pages. All fights and characters here are made up, and no database of the original ran.
 
 A step that ends an expedition writes one file for each member who signed up, one after the other, and each must reach the disk before the next. Nobody else is served until that is done. The [benchmark](../../checks/raid_bench.py) measures this for 5, 16 and 64 members with a shared record that is as full as it can get. Its timings have not been recorded.
