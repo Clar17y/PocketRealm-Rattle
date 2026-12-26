@@ -1,0 +1,64 @@
+#![dialect(Rust)]
+
+//! Run the shared service through the real transaction worker on the disposable database.
+use onlinebase::{Limits, Source};
+use onlinefighters as fighters;
+use onlineworks::{Act, Done, Mode, Settings, Tx, Work, start};
+use std::{env, sync::{Arc, mpsc}, time::Duration};
+use storageclient::Address;
+
+struct Trial { players: Vec<String>, settle: bool }
+
+impl Act for Trial {
+    fn players(&self) -> &[String] { &self.players }
+    fn mode(&self) -> Mode { Mode::Write }
+    fn seed(&self) -> u32 { 0 }
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let player = self.players.first().unwrap().as_str();
+        let hand = fighters::main_hand(tx, player)?;
+        assert_eq!(hand.as_deref(), Some("magic"));
+        let default = fighters::active_template(tx, player)?;
+        assert_eq!(default.first().unwrap().action_id, "light_attack");
+        tx.ask("UPDATE combat_templates SET is_active=true WHERE id='plan'", &[])?;
+        let slots = fighters::active_template(tx, player)?;
+        assert_eq!(slots.first().unwrap().action_id, "defend");
+        let potions = fighters::potions(tx, player, 103, &slots)?;
+        assert_eq!(potions.len(), 2);
+        assert!(matches!(potions.first().unwrap().get("healAmount"), Some(json::Json::Number(n)) if *n == 25.0));
+        let scaling = fighters::scaling(tx, player, Some(0.1))?;
+        assert_eq!((scaling.levels.melee, scaling.levels.magic, scaling.weapon_power.magic), (1.0, 2.0, 5.0));
+        fighters::bestiary(tx, player, "mouse", None)?;
+        fighters::bestiary(tx, player, "mouse", Some("Fierce"))?;
+        if self.settle {
+            let prepared = fighters::prepare(tx, player, Some("ranged"), 103)?;
+            assert_eq!(prepared.attack_skill, "magic");
+            let fighter = fighters::combatant(player, "Trial", &json::object! {}, &prepared)?;
+            let actions = fighter.get("actionDefinitions").unwrap();
+            assert!(actions.get("defend").is_some() && actions.get("power_strike").is_none());
+            let result = fighters::victory(tx, player, &fighters::Victory {
+                mob_id: "mouse".into(), level: 1, drop_multiplier: 1.0, xp_reward: 12, prefix: Some("Fierce".into()),
+                attack_skill: prepared.attack_skill, damage: None, cost: None, guild_xp_boost: None, include_bestiary: true,
+            }, &mut Vec::new())?;
+            assert_eq!(result.xp.len(), 1);
+            assert_eq!(result.granted.updated_item_ids, ["potion"]);
+            assert_eq!(result.granted.new_item_ids.len(), 1);
+            assert_eq!(result.loot.len(), 2);
+        }
+        Ok(Done { status: 200, ..Done::default() })
+    }
+}
+
+fn main() {
+    let address = Address::read(&env::var("DATABASE_URL").unwrap()).unwrap();
+    assert_eq!(address.database, "pocketrealm_parity");
+    let source = Source::new(&address, Limits { kept: 0, ..Limits::default() }).unwrap();
+    let (board, workers) = start(&source, Settings { workers: 1, ..Settings::default() }, Arc::new(|| 1_781_697_600_000));
+    let (send, receive) = mpsc::channel();
+    let players = vec!["49b2bb4e-beef-4000-8000-000000000001".into()];
+    let settle = env::args().nth(1).as_deref() == Some("settle");
+    board.put(Box::new(Trial { players, settle }), move |result| { send.send(result).unwrap(); }).unwrap();
+    let result = receive.recv_timeout(Duration::from_secs(30)).unwrap().unwrap();
+    assert_eq!(result.status, 200);
+    board.close();
+    workers.join();
+}

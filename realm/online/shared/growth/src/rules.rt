@@ -1,9 +1,17 @@
 //! The daily window counts the base gain before any boost.
 
 #[total]
+pub fn elapsed(age: u64) -> u64
+    ensures exact { result ≡ specs.elapsed age }
+    ensures bounded { result ≤ 31536000999 }
+{
+    if age > 31_536_000_999 { 31_536_000_999 } else { age }
+}
+
+#[total]
 pub fn base(
     category: u32, skill: u64, level: u32, window: u32, raw: u32, character: u64,
-    rank: u32, points: u32, elapsed: u64, now: u64,
+    rank: u32, points: u32, since: u64, now: u64,
 ) -> Option<progression::Grant> {
     if category > 3 || level == 0 || level > 100 || rank == 0 || rank > 100
         || skill > 1_000_000_000 || character > 1_000_000_000 || window > 1_000_000_000
@@ -11,7 +19,7 @@ pub fn base(
     {
         return None;
     }
-    let age = if elapsed > 31_536_000_999 { 31_536_000_999 } else { elapsed };
+    let age = elapsed(since);
     Some(progression::grant(category, skill as u32, level, window, raw, 0, 0, character as u32,
         rank, points, 0, age, ((now / 3_600_000) % 24) as u32))
 }

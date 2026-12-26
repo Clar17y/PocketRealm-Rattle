@@ -1,0 +1,151 @@
+#![dialect(Rust)]
+
+//! zoneRoutesService.listZones and the discovery writes shared with town arrivals.
+use super::*;
+use rows::zone_connections::ZoneConnection;
+use std::collections::{HashMap, HashSet};
+
+fn gathering_skill(skill: &str) -> &str {
+    match skill { "woodcutting" | "foraging" => skill, _ => "mining" }
+}
+
+fn prospects(tx: &mut Tx<'_>, ids: &Vec<String>) -> Work<HashMap<String, Vec<Json>>> {
+    let mut result = HashMap::<String, Vec<Json>>::new();
+    if ids.is_empty() { return Ok(result); }
+    let nodes = tx.ask("SELECT zone_id,id,resource_type,skill_required,level_required FROM resource_nodes
+        WHERE zone_id=ANY($1::text[]) ORDER BY level_required,resource_type", &[ids])?;
+    for row in &nodes {
+        let skill = string(row, 3)?;
+        result.entry(string(row, 0)?).or_default().push(object! {
+            "resourceNodeId": string(row, 1)?, "resourceType": string(row, 2)?, "skillRequired": gathering_skill(&skill),
+            "levelRequired": f64::from(integer(row, 4)?) });
+    }
+    Ok(result)
+}
+
+fn tracks(tx: &mut Tx<'_>, player: &str, ids: &Vec<String>) -> Work<HashMap<String, Vec<Json>>> {
+    let mut result = HashMap::<String, Vec<Json>>::new();
+    if ids.is_empty() { return Ok(result); }
+    // A kill unlocks the pair. The lowest tier includes members the player has never met.
+    let families = tx.ask("SELECT m.zone_id,f.id,f.name,min(m.exploration_tier)
+        FROM mob_family_members fm JOIN mob_templates m ON m.id=fm.mob_template_id JOIN mob_families f ON f.id=fm.mob_family_id
+        LEFT JOIN player_bestiary b ON b.mob_template_id=m.id AND b.player_id=$1::text
+        WHERE m.zone_id=ANY($2::text[]) GROUP BY m.zone_id,f.id,f.name HAVING bool_or(b.kills>0) ORDER BY f.name",
+        &[&player, ids])?;
+    for row in &families {
+        result.entry(string(row, 0)?).or_default().push(object! {
+            "mobFamilyId": string(row, 1)?, "name": string(row, 2)?, "minTier": f64::from(integer(row, 3)?) });
+    }
+    Ok(result)
+}
+
+fn links(connections: &[ZoneConnection], known: &HashSet<String>) -> (Vec<Json>, Vec<Json>) {
+    let mut paths = Vec::new();
+    let mut hints = Vec::new();
+    let mut seen = HashSet::new();
+    for c in connections {
+        if !known.contains(&c.from_zone_id) { continue; }
+        let from = c.from_zone_id.as_str();
+        let to = c.to_zone_id.as_str();
+        if known.contains(to) {
+            paths.push(object! { "fromId": from, "toId": to, "explorationThreshold": c.exploration_threshold });
+        } else if seen.insert(to) {
+            hints.push(object! { "id": to, "name": "???", "explorationThreshold": c.exploration_threshold,
+                "fromZoneId": from, "discovered": false });
+        }
+    }
+    (paths, hints)
+}
+
+fn summary(z: &Zone, known: bool, turns: i32) -> Work<Json> {
+    let visible = |s: &Option<String>| if known { s.clone() } else { None };
+    let mut result = object! { "id": z.id.as_str(), "name": if known { z.name.as_str() } else { "???" },
+        "description": visible(&z.description), "difficulty": if known { f64::from(z.difficulty) } else { 0.0 },
+        "travelCost": if known { f64::from(z.travel_cost) } else { 0.0 }, "isStarter": z.is_starter,
+        "discovered": known, "zoneType": z.zone_type.as_str(), "zoneExitChance": z.zone_exit_chance.filter(|_| known),
+        "maxCraftingLevel": z.max_crafting_level.filter(|_| known).map(f64::from), "arrivalText": visible(&z.arrival_text),
+        "ambientTexts": raw(visible(&z.ambient_texts).as_deref())?, "environmentalTexts": raw(visible(&z.environmental_texts).as_deref())? };
+    let exploration = if z.zone_type == "town" { Json::Null } else {
+        object! { "turnsExplored": f64::from(turns), "turnsToExplore": z.turns_to_explore.map(f64::from),
+            "percent": onlineground::percent(turns, z.turns_to_explore), "tiers": raw(z.exploration_tiers.as_deref())? }
+    };
+    append(&mut result, "exploration", exploration);
+    Ok(result)
+}
+
+impl World {
+    pub(super) fn discover_town(&self, tx: &mut Tx<'_>, town: &str) -> Work<Vec<String>> {
+        let mut ids = vec![town.to_string()];
+        for row in &tx.ask("SELECT to_zone_id FROM zone_connections WHERE from_zone_id=$1::text", &[&town])? {
+            let id = string(row, 0)?;
+            if !ids.contains(&id) { ids.push(id); }
+        }
+        tx.ask("INSERT INTO player_zone_discoveries(id,player_id,zone_id,discovered_at)
+            SELECT gen_random_uuid()::text,$1::text,id,timestamp 'epoch'+$3::bigint*interval '1 ms' FROM unnest($2::text[]) AS u(id)
+            ON CONFLICT DO NOTHING", &[&self.player, &ids, &tx.now.to_string()])?;
+        Ok(ids)
+    }
+
+    pub(super) fn zones(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let player = tx.ask("SELECT current_zone_id,
+            COALESCE((SELECT id FROM zones WHERE id=p.home_town_id AND is_starter AND season_id IS NOT DISTINCT FROM p.season_id),
+                     (SELECT id FROM zones WHERE is_starter AND season_id IS NOT DISTINCT FROM p.season_id LIMIT 1))
+            FROM players p WHERE id=$1::text", &[&self.player])?;
+        let row = player.get(0).ok_or(Fault::BadRow)?;
+        let mut current = rowbase::text(row, 0)?;
+        if let Some(starter) = rowbase::text(row, 1)? { self.discover_town(tx, &starter)?; }
+        let sql = rows::zones::TABLE.select() + " ORDER BY is_starter DESC,difficulty,name";
+        let all = tx.ask(&sql, &[])?.iter().map(Zone::read).collect::<Work<Vec<_>>>()?;
+        if all.is_empty() { return Ok(self.error(500, "NO_ZONES_CONFIGURED", "No zones configured. Run database seed.")); }
+        let mut known = HashSet::new();
+        for row in &tx.ask("SELECT zone_id FROM player_zone_discoveries WHERE player_id=$1::text", &[&self.player])? {
+            known.insert(string(row, 0)?);
+        }
+        let mut explored = HashMap::new();
+        for row in &tx.ask("SELECT zone_id,turns_explored FROM player_zone_explorations WHERE player_id=$1::text", &[&self.player])? {
+            explored.insert(string(row, 0)?, integer(row, 1)?);
+        }
+        let wild: Vec<_> = all.iter().filter(|z| z.zone_type == "wild" && known.contains(&z.id)).map(|z| z.id.clone()).collect();
+        let mut families = tracks(tx, &self.player, &wild)?;
+        let mut nodes = prospects(tx, &wild)?;
+        if current.as_deref().unwrap_or_default().is_empty() {
+            let starters = tx.ask("SELECT id FROM zones WHERE is_starter LIMIT 1", &[])?;
+            if let Some(first) = starters.get(0) {
+                current = Some(string(first, 0)?);
+                tx.ask("UPDATE players SET current_zone_id=$2::text,home_town_id=$2::text WHERE id=$1::text", &[&self.player, &current])?;
+            }
+        }
+        let rows = tx.ask(&rows::zone_connections::TABLE.select(), &[])?;
+        let connections = rows.iter().map(ZoneConnection::read).collect::<Work<Vec<_>>>()?;
+        let (paths, hints) = links(&connections, &known);
+        let mut zones = Vec::new();
+        for z in all {
+            let discovered = known.contains(&z.id);
+            let mut data = summary(&z, discovered, explored.get(&z.id).copied().unwrap_or(0))?;
+            if discovered && z.zone_type == "wild" {
+                append(&mut data, "trackableMobFamilies", Json::List(families.remove(&z.id).unwrap_or_default()));
+                append(&mut data, "prospectableResourceNodes", Json::List(nodes.remove(&z.id).unwrap_or_default()));
+            }
+            zones.push(data);
+        }
+        let mut done = json(200, &object! { "zones": zones, "connections": paths, "undiscoveredZones": hints, "currentZoneId": current });
+        done.headers.push(("Cache-Control".into(), "private, max-age=60".into()));
+        Ok(done)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hints_keep_the_first_discovered_source() {
+        let edge = |from: &str, to: &str| ZoneConnection {
+            from_zone_id: from.into(), to_zone_id: to.into(), ..Default::default()
+        };
+        let (paths, hints) = links(&[edge("c","a"), edge("a","b"), edge("b","c"), edge("a","c")],
+            &HashSet::from(["a".to_string(), "b".to_string()]));
+        assert_eq!((paths.len(), hints.len()), (1, 1));
+        assert!(hints[0].get("fromZoneId") == Some(&Json::from("b")));
+    }
+}

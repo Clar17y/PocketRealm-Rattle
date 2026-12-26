@@ -1,16 +1,24 @@
 //! Random bytes as text.
 
-fn push_hex(out: &mut String, bytes: &[u8]) {
-    for &byte in bytes {
-        for half in [byte / 16, byte % 16] {
-            out.push((if half < 10 { b'0' + half } else { b'a' - 10 + half }) as char);
-        }
-    }
+#[total]
+fn digit(half: u8) -> char
+    requires { half < 16 }
+{
+    (if half < 10 { b'0' + half } else { b'a' - 10 + half }) as char
 }
 
+#[total]
+fn push_byte(out: &mut String, byte: u8) {
+    out.push(digit(byte / 16));
+    out.push(digit(byte % 16));
+}
+
+#[total]
 pub fn hex(bytes: &[u8]) -> String {
     let mut out = String::new();
-    push_hex(&mut out, bytes);
+    for &byte in bytes {
+        push_byte(&mut out, byte);
+    }
     out
 }
 
@@ -20,11 +28,11 @@ pub fn uuid(random: [u8; 16]) -> String {
     bytes[6] = 64 + bytes[6] % 16;
     bytes[8] = 128 + bytes[8] % 64;
     let mut out = String::new();
-    for (start, end) in [(0, 4), (4, 6), (6, 8), (8, 10), (10, 16)] {
-        if start > 0 {
+    for (i, byte) in bytes.into_iter().enumerate() {
+        if matches!(i, 4 | 6 | 8 | 10) {
             out.push('-');
         }
-        push_hex(&mut out, &bytes[start..end]);
+        push_byte(&mut out, byte);
     }
     out
 }

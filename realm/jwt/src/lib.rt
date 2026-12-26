@@ -5,6 +5,7 @@ mod names;
 mod tests;
 
 use accounts::same;
+use core::num::casts::FloatCast;
 use base64::{URL, push_base64, read_base64};
 use digest::hmac;
 use json::{Json, push_value};
@@ -56,8 +57,21 @@ pub struct Claims {
     pub name: Option<String>,
 }
 
-/// Times are whole seconds since 1970.
-pub fn issue(claims: &Claims, now: u64, lifetime: u64, key: &[u8]) -> Vec<u8> {
+#[total]
+fn seconds(n: u64) -> f64
+    ensures exact { result ≡ specs.seconds n }
+{
+    let rounded: core::num::MaybeNan<f64> = FloatCast::cast(n);
+    f64::from_bits(rounded.to_bits())
+}
+
+/// Times are whole seconds since 1970. An unrepresentable expiry or oversized input yields no token.
+#[total]
+pub fn issue(claims: &Claims, now: u64, lifetime: u64, key: &[u8]) -> Vec<u8>
+    ensures exact { result ≡ specs.issued claims.now now lifetime key.now }
+{
+    let Some(end) = now.checked_add(lifetime) else { return Vec::new(); };
+    if key.len() as u64 >= 1 << 50 { return Vec::new(); }
     let text = |value: &String| Json::Text(value.clone());
     let mut members = vec![
         (String::from("accountId"), text(&claims.account)),
@@ -65,36 +79,63 @@ pub fn issue(claims: &Claims, now: u64, lifetime: u64, key: &[u8]) -> Vec<u8> {
         (String::from("username"), text(&claims.username)),
         (String::from("seasonId"), claims.season.as_ref().map_or(Json::Null, text)),
         (String::from("role"), text(&claims.role)),
-        (String::from("iat"), Json::Number(now as f64)),
-        (String::from("exp"), Json::Number((now + lifetime) as f64)),
+        (String::from("iat"), Json::Number(seconds(now))),
+        (String::from("exp"), Json::Number(seconds(end))),
     ];
     if let Some(name) = &claims.name {
         members.push((String::from("jti"), text(name)));
     }
     let mut payload = Vec::new();
     push_value(&mut payload, &Json::Object(members));
+    if payload.len() as u64 >= 1 << 50 { return Vec::new(); }
     signed(&payload, key)
 }
 
-/// The claims of a token that this key has signed, until its time is over.
-pub fn check(token: &[u8], now: u64, key: &[u8]) -> Option<Claims> {
-    let payload = json::read(&payload(token, key)?)?;
-    let text = |name: &str| match payload.get(name) {
+#[total]
+fn field(payload: &Json, name: &str) -> Option<String>
+    ensures exact { result ≡ specs.field payload.now name.now }
+{
+    match payload.get(name) {
         Some(Json::Text(text)) => Some(text.clone()),
         _ => None,
-    };
+    }
+}
+
+#[total]
+fn claims_of(payload: &Json, now: u64) -> Option<Claims>
+    ensures exact { result ≡ specs.claims_of payload.now now }
+{
     let Some(Json::Number(end)) = payload.get("exp") else {
         return None;
     };
-    if now as f64 >= *end {
+    if seconds(now) >= *end {
         return None;
     }
     Some(Claims {
-        account: text("accountId")?,
-        player: text("playerId")?,
-        username: text("username")?,
-        season: text("seasonId"),
-        role: text("role")?,
-        name: text("jti"),
+        account: field(payload, "accountId")?,
+        player: field(payload, "playerId")?,
+        username: field(payload, "username")?,
+        season: field(payload, "seasonId"),
+        role: field(payload, "role")?,
+        name: field(payload, "jti"),
     })
+}
+
+/// The claims of a token that this key has signed, until its time is over.
+#[total]
+pub fn check(token: &[u8], now: u64, key: &[u8]) -> Option<Claims>
+    ensures sound {
+        elim result [
+          | Some it ↦ (bytes : List ℕ) × (token.now ≡ specs.signed key.now bytes) × (specs.checked bytes now ≡ Some it)
+          | None ↦ ⊤
+        ]
+    }
+    ensures complete {
+        length token.now < 2 ^ 50 → length key.now < 2 ^ 50 →
+        (bytes : List ℕ) → Bytes.AreBytes bytes → token.now ≡ specs.signed key.now bytes → result ≡ specs.checked bytes now
+    }
+{
+    if token.len() as u64 >= 1 << 50 || key.len() as u64 >= 1 << 50 { return None; }
+    let payload = json::read(&payload(token, key)?)?;
+    claims_of(&payload, now)
 }

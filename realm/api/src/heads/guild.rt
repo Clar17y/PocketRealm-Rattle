@@ -30,11 +30,11 @@ pub fn get_search(call: &Call) -> Checked {
     Ok(Input::GuildSearch { search, page })
 }
 
-pub fn delete_id(call: &Call) -> Checked {
+pub fn delete_guild_id(call: &Call) -> Checked {
     super::raw_id(call)
 }
 
-pub fn get_id(call: &Call) -> Checked {
+pub fn get_guild_id(call: &Call) -> Checked {
     super::raw_id(call)
 }
 

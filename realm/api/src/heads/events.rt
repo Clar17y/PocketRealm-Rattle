@@ -13,6 +13,6 @@ pub fn get_zone_zone_id(call: &Call) -> Checked {
     Ok(Input::Zone { zone_id })
 }
 
-pub fn get_id(call: &Call) -> Checked {
+pub fn get_events_id(call: &Call) -> Checked {
     super::checked_id(call)
 }
