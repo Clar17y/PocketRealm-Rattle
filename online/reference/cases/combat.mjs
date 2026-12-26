@@ -1,6 +1,9 @@
+import { lockInExpedition, stateFixtures } from '../fixtures.mjs'
+
 export default async function ({ db, users, call, now, missing }) {
   const { a, b, c } = users
 
+  const { setTurns } = stateFixtures(db)
   const zoneId = a.currentZoneId
   const townId = a.homeTownId
   const mouse = await db.mobTemplate.findFirstOrThrow({ where: { zoneId, name: 'Field Mouse' } })
@@ -41,16 +44,15 @@ export default async function ({ db, users, call, now, missing }) {
   await call('start-zero-hp', 'a', 'POST /combat/start', { zoneId, mobTemplateId: mouse.id })
   await db.player.update({ where: { id: a.id }, data: { currentHp: 200, lastHpRegenAt: now } })
 
-  const clutter = await db.item.createMany({
+  await db.item.createMany({
     data: Array.from({ length: 25 }, () => ({ ownerId: a.id, templateId: nonStackItem.id, inStash: false })),
   })
-  void clutter
   await call('start-over-encumbered', 'a', 'POST /combat/start', { zoneId, mobTemplateId: mouse.id })
   await db.item.deleteMany({ where: { ownerId: a.id, templateId: nonStackItem.id, inStash: false } })
 
-  await db.turnBank.update({ where: { playerId: a.id }, data: { currentTurns: 10, lastRegenAt: now } })
+  await setTurns(a, 10, { lastRegenAt: now })
   await call('start-insufficient-turns', 'a', 'POST /combat/start', { zoneId, mobTemplateId: mouse.id })
-  await db.turnBank.update({ where: { playerId: a.id }, data: { currentTurns: 10000, lastRegenAt: now } })
+  await setTurns(a, 10000, { lastRegenAt: now })
 
   const lockSite = await makeSite(a.id, [
     { slot: 1, mobTemplateId: mouse.id, role: 'trash', prefix: null, status: 'alive', room: 1 },
@@ -60,13 +62,7 @@ export default async function ({ db, users, call, now, missing }) {
   await db.player.update({ where: { id: a.id }, data: { activeEncounterSiteId: null } })
   await db.encounterSite.delete({ where: { id: lockSite.id } })
 
-  const guild = await db.guild.create({ data: { name: 'LockGuild', tag: 'LOCK', leaderId: b.id } })
-  const expedition = await db.guildExpedition.create({
-    data: { guildId: guild.id, tier: 1, status: 'in_progress', totalRooms: 1, roomDefinitions: [], launchedBy: b.id },
-  })
-  await db.guildExpeditionMember.create({
-    data: { expeditionId: expedition.id, playerId: b.id, currentHp: 100, currentStamina: 100, currentMana: 50, maxHp: 100, maxStamina: 100, maxMana: 50 },
-  })
+  const guild = await lockInExpedition(db, b.id, 'LockGuild', 'LOCK')
   await call('start-expedition-locked', 'b', 'POST /combat/start', { zoneId, mobTemplateId: mouse.id })
   await db.guild.delete({ where: { id: guild.id } })
 
@@ -90,10 +86,10 @@ export default async function ({ db, users, call, now, missing }) {
   await call('sites-empty', 'a', 'GET /combat/sites')
   await call('sites-invalid-query', 'a', 'GET /combat/sites?sort=invalid')
 
-  const decayedSite = await makeSite(a.id, [
+  await makeSite(a.id, [
     { slot: 1, mobTemplateId: mouse.id, role: 'trash', prefix: null, status: 'alive', room: 1 },
   ], { name: 'Decayed Den', discoveredAt: new Date(now.getTime() - 10 * 3600 * 1000) })
-  const siteA1 = await makeSite(a.id, [
+  await makeSite(a.id, [
     { slot: 1, mobTemplateId: mouse.id, role: 'trash', prefix: null, status: 'alive', room: 1 },
     { slot: 2, mobTemplateId: mouse.id, role: 'elite', prefix: null, status: 'alive', room: 2 },
   ], { name: 'Multi Room Burrow', size: 'medium', totalRooms: 2 })
@@ -108,8 +104,6 @@ export default async function ({ db, users, call, now, missing }) {
   await call('site-abandon-missing', 'a', `POST /combat/sites/${missing}/abandon`)
   await call('sites-abandon-zone', 'a', 'POST /combat/sites/abandon', { zoneId })
   await call('sites-abandon-all', 'a', 'POST /combat/sites/abandon', {})
-  void decayedSite
-  void siteA1
 
   // ── Auto-resolve: POST /combat/sites/:id/auto-resolve ──────────────────────
   await call('auto-resolve-not-found', 'a', `POST /combat/sites/${missing}/auto-resolve`)
@@ -135,9 +129,9 @@ export default async function ({ db, users, call, now, missing }) {
   await call('auto-resolve-zero-hp', 'a', `POST /combat/sites/${autoSite.id}/auto-resolve`)
   await db.player.update({ where: { id: a.id }, data: { currentHp: 200, lastHpRegenAt: now } })
 
-  await db.turnBank.update({ where: { playerId: a.id }, data: { currentTurns: 10, lastRegenAt: now } })
+  await setTurns(a, 10, { lastRegenAt: now })
   await call('auto-resolve-insufficient-turns', 'a', `POST /combat/sites/${autoSite.id}/auto-resolve`)
-  await db.turnBank.update({ where: { playerId: a.id }, data: { currentTurns: 10000, lastRegenAt: now } })
+  await setTurns(a, 10000, { lastRegenAt: now })
 
   const excess = await db.item.createManyAndReturn({
     data: Array.from({ length: 25 }, () => ({ ownerId: a.id, templateId: nonStackItem.id })),

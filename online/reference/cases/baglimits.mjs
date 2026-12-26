@@ -1,18 +1,10 @@
+import { findShopItem, itemFixtures } from '../fixtures.mjs'
+
 export default async function ({ db, users, call, race, now }) {
   const { a, b, c } = users;
   const originZoneId = a.currentZoneId;
 
-  const findTemplate = (name) => db.itemTemplate.findFirstOrThrow({ where: { name, seasonId: null } });
-  const giveItem = (ownerId, templateId, data = {}) =>
-    db.item.create({
-      data: {
-        ownerId,
-        templateId,
-        rarity: 'common',
-        quantity: 1,
-        ...data,
-      },
-    });
+  const { findTemplate, giveItem } = itemFixtures(db, { seasonId: null })
 
   const [swordTpl, daggerTpl, healPotTpl] = await Promise.all([
     findTemplate('Wooden Sword'),
@@ -169,14 +161,9 @@ export default async function ({ db, users, call, race, now }) {
   });
 
   const shopList = await call('shop-list-for-limits', 'a', 'GET /shop');
-  const findShopItem = (key) => {
-    const item = shopList.items.find((i) => i.key === key);
-    if (!item) throw Error('Missing shop item ' + key);
-    return item;
-  };
-  const hearthstone = findShopItem('hearthstone');
-  const teleport = findShopItem('teleport_scroll');
-  const contractReroll = findShopItem('guild_contract_reroll');
+  const hearthstone = findShopItem(shopList, 'hearthstone');
+  const teleport = findShopItem(shopList, 'teleport_scroll');
+  const contractReroll = findShopItem(shopList, 'guild_contract_reroll');
 
   const bHomeTownId = b.homeTownId;
   await db.player.update({ where: { id: b.id }, data: { homeTownId: null } });

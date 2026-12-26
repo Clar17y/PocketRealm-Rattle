@@ -1,21 +1,9 @@
+import { stateFixtures } from '../fixtures.mjs'
+
 export default async function ({ db, users, call, race, now, missing }) {
   const { a, b, c, d } = users;
 
-  async function setTurns(player, currentTurns) {
-    await db.turnBank.update({ where: { playerId: player.id }, data: { currentTurns } });
-  }
-
-  async function setLevel(player, characterLevel) {
-    await db.player.update({ where: { id: player.id }, data: { characterLevel } });
-  }
-
-  async function setGuildTreasury(guildId, treasuryTurns) {
-    await db.guild.update({ where: { id: guildId }, data: { treasuryTurns } });
-  }
-
-  async function setGuildLevel(guildId, level) {
-    await db.guild.update({ where: { id: guildId }, data: { level } });
-  }
+  const { setTurns, setLevel, setGuildTreasury, setGuildLevel } = stateFixtures(db)
 
   // ── 1. Guild creation, search, get ───────────────────────────────────────
 

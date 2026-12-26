@@ -1,5 +1,8 @@
+import { lockInExpedition, stateFixtures } from '../fixtures.mjs'
+
 export default async function ({ db, users, call, now, missing }) {
   const { a, b, c } = users
+  const { setTurns } = stateFixtures(db)
   const zoneId = a.currentZoneId
   const townId = a.homeTownId
 
@@ -24,7 +27,7 @@ export default async function ({ db, users, call, now, missing }) {
   // ── Gathering: GET /gathering/nodes & POST /gathering/mine ─────────────────
   await call('nodes-empty', 'a', 'GET /gathering/nodes')
 
-  const weatheredNode = await makeNode(a.id, copperTemplate.id, 30, new Date(now.getTime() - 10 * 3600 * 1000))
+  await makeNode(a.id, copperTemplate.id, 30, new Date(now.getTime() - 10 * 3600 * 1000))
   const activeNode = await makeNode(a.id, copperTemplate.id, 20)
   const depletedNode = await makeNode(a.id, copperTemplate.id, 2, new Date(now.getTime() - 10 * 3600 * 1000))
   const wrongZoneNode = await makeNode(a.id, deepForestNode.id, 20)
@@ -51,9 +54,9 @@ export default async function ({ db, users, call, now, missing }) {
   await call('mine-over-encumbered', 'a', 'POST /gathering/mine', { playerNodeId: activeNode.id, turns: 30 })
   await db.item.deleteMany({ where: { ownerId: a.id, templateId: nonStackItem.id, inStash: false } })
 
-  await db.turnBank.update({ where: { playerId: a.id }, data: { currentTurns: 10, lastRegenAt: now } })
+  await setTurns(a, 10, { lastRegenAt: now })
   await call('mine-insufficient-turns', 'a', 'POST /gathering/mine', { playerNodeId: activeNode.id, turns: 30 })
-  await db.turnBank.update({ where: { playerId: a.id }, data: { currentTurns: 10000, lastRegenAt: now } })
+  await setTurns(a, 10000, { lastRegenAt: now })
 
   const lockSite = await db.encounterSite.create({
     data: {
@@ -70,19 +73,12 @@ export default async function ({ db, users, call, now, missing }) {
   await call('mine-encounter-locked', 'a', 'POST /gathering/mine', { playerNodeId: activeNode.id, turns: 30 })
   await db.player.update({ where: { id: a.id }, data: { activeEncounterSiteId: null } })
 
-  const guild = await db.guild.create({ data: { name: 'ForageGuild', tag: 'FORG', leaderId: b.id } })
-  const expedition = await db.guildExpedition.create({
-    data: { guildId: guild.id, tier: 1, status: 'in_progress', totalRooms: 1, roomDefinitions: [], launchedBy: b.id },
-  })
-  await db.guildExpeditionMember.create({
-    data: { expeditionId: expedition.id, playerId: b.id, currentHp: 100, currentStamina: 100, currentMana: 50, maxHp: 100, maxStamina: 100, maxMana: 50 },
-  })
+  const guild = await lockInExpedition(db, b.id, 'ForageGuild', 'FORG')
   const bNode = await makeNode(b.id, copperTemplate.id, 20)
   await call('mine-expedition-locked', 'b', 'POST /gathering/mine', { playerNodeId: bNode.id, turns: 30 })
 
   await call('mine-partial', 'a', 'POST /gathering/mine', { playerNodeId: activeNode.id, turns: 60 })
   await call('mine-deplete', 'a', 'POST /gathering/mine', { playerNodeId: activeNode.id, turns: 300 })
-  void weatheredNode
 
   // ── HP: GET /hp, /hp/rest/estimate, POST /hp/rest, /hp/recover ────────────
   await call('hp-healthy', 'c', 'GET /hp')
@@ -96,9 +92,9 @@ export default async function ({ db, users, call, now, missing }) {
   await db.player.update({ where: { id: c.id }, data: { currentHp: 10, lastHpRegenAt: now } })
   await call('hp-estimate-damaged', 'c', 'GET /hp/rest/estimate?turns=10')
 
-  await db.turnBank.update({ where: { playerId: c.id }, data: { currentTurns: 0, lastRegenAt: now } })
+  await setTurns(c, 0, { lastRegenAt: now })
   await call('hp-rest-insufficient-turns', 'c', 'POST /hp/rest', { turns: 10 })
-  await db.turnBank.update({ where: { playerId: c.id }, data: { currentTurns: 10000, lastRegenAt: now } })
+  await setTurns(c, 10000, { lastRegenAt: now })
 
   await call('hp-rest-success', 'c', 'POST /hp/rest', { turns: 10 })
 
@@ -107,9 +103,9 @@ export default async function ({ db, users, call, now, missing }) {
   await call('hp-estimate-recovering', 'c', 'GET /hp/rest/estimate?turns=100')
   await call('hp-rest-while-recovering', 'c', 'POST /hp/rest', { turns: 10 })
 
-  await db.turnBank.update({ where: { playerId: c.id }, data: { currentTurns: 10, lastRegenAt: now } })
+  await setTurns(c, 10, { lastRegenAt: now })
   await call('hp-recover-insufficient-turns', 'c', 'POST /hp/recover', {})
-  await db.turnBank.update({ where: { playerId: c.id }, data: { currentTurns: 10000, lastRegenAt: now } })
+  await setTurns(c, 10000, { lastRegenAt: now })
 
   await call('hp-recover-success', 'c', 'POST /hp/recover', {})
 
@@ -124,9 +120,9 @@ export default async function ({ db, users, call, now, missing }) {
     where: { id: c.id },
     data: { currentStamina: 0, lastStaminaRegenAt: now, currentMana: 0, lastManaRegenAt: now },
   })
-  await db.turnBank.update({ where: { playerId: c.id }, data: { currentTurns: 0, lastRegenAt: now } })
+  await setTurns(c, 0, { lastRegenAt: now })
   await call('resources-rest-insufficient-turns', 'c', 'POST /resources/rest', { type: 'stamina', turns: 10 })
-  await db.turnBank.update({ where: { playerId: c.id }, data: { currentTurns: 10000, lastRegenAt: now } })
+  await setTurns(c, 10000, { lastRegenAt: now })
 
   await call('resources-rest-stamina', 'c', 'POST /resources/rest', { type: 'stamina', turns: 10 })
   await call('resources-rest-mana', 'c', 'POST /resources/rest', { type: 'mana', turns: 10 })

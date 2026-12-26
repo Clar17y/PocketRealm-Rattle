@@ -1,3 +1,5 @@
+import { lockInExpedition } from '../fixtures.mjs'
+
 export default async function ({ db, users, call, race, now, missing }) {
   const { a, b, c, d } = users
 
@@ -60,14 +62,7 @@ export default async function ({ db, users, call, race, now, missing }) {
   })
   await db.encounterSite.delete({ where: { id: site.id } })
 
-  const guild = await db.guild.create({ data: { name: 'Patrol', tag: 'PAT', leaderId: a.id } })
-  const group = await db.guildExpedition.create({ data: {
-    guildId: guild.id, tier: 1, status: 'in_progress', totalRooms: 1, roomDefinitions: [], launchedBy: a.id,
-  } })
-  await db.guildExpeditionMember.create({ data: {
-    expeditionId: group.id, playerId: a.id, currentHp: 100, currentStamina: 100, currentMana: 50,
-    maxHp: 100, maxStamina: 100, maxMana: 50,
-  } })
+  const guild = await lockInExpedition(db, a.id, 'Patrol', 'PAT')
   await call('scout-on-expedition', 'a', 'POST /pvp/scout', { targetId: b.id })
   await call('challenge-on-expedition', 'a', 'POST /pvp/challenge', { targetId: b.id })
   await db.guild.delete({ where: { id: guild.id } })

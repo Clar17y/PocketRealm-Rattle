@@ -1,40 +1,9 @@
+import { cleanupSyntheticAccounts, createSyntheticAccounts, stateFixtures } from '../fixtures.mjs'
+
 export default async function ({ db, users, call, race, missing }) {
   const { a, b, c, d } = users;
 
-  async function setGold(player, gold) {
-    await db.player.update({ where: { id: player.id }, data: { gold } });
-  }
-
-  async function setTurns(player, currentTurns) {
-    await db.turnBank.update({ where: { playerId: player.id }, data: { currentTurns } });
-  }
-
-  async function setRecovering(player, isRecovering) {
-    await db.player.update({ where: { id: player.id }, data: { isRecovering } });
-  }
-
-  async function createSyntheticAccounts(prefix, count) {
-    const accounts = [];
-    for (let i = 0; i < count; i += 1) {
-      const account = await db.account.create({
-        data: {
-          email: `${prefix}-${i}@parity.local`,
-          passwordHash: 'synthetic-parity-hash',
-          emailVerified: true,
-        },
-        select: { id: true },
-      });
-      accounts.push(account);
-    }
-    return accounts;
-  }
-
-  async function cleanupSyntheticAccounts(accounts) {
-    if (accounts.length === 0) return;
-    await db.account.deleteMany({
-      where: { id: { in: accounts.map((acc) => acc.id) } },
-    });
-  }
+  const { setGold, setTurns, setRecovering } = stateFixtures(db)
 
   // ── 1. Friend requests, search, accept/decline, caps ─────────────────────
 
@@ -99,7 +68,7 @@ export default async function ({ db, users, call, race, missing }) {
   await call('friends-profile-missing-refusal', 'a', `GET /friends/${missing}/profile`);
 
   // Pending cap (MAX_PENDING_REQUESTS = 20) and friend cap (MAX_FRIENDS = 50)
-  const capAccounts = await createSyntheticAccounts('cap-friend', 50);
+  const capAccounts = await createSyntheticAccounts(db, 'cap-friend', 50);
   try {
     await db.friendship.createMany({
       data: capAccounts.slice(0, 20).map((acc) => ({
@@ -123,7 +92,7 @@ export default async function ({ db, users, call, race, missing }) {
     await call('friends-request-max-friends-refusal', 'd', 'POST /friends/request', { targetId: c.id });
     await call('friends-request-target-max-friends-refusal', 'c', 'POST /friends/request', { targetId: d.id });
   } finally {
-    await cleanupSyntheticAccounts(capAccounts);
+    await cleanupSyntheticAccounts(db, capAccounts);
   }
 
   // ── 2. Sparring ──────────────────────────────────────────────────────────

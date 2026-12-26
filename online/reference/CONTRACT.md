@@ -1,6 +1,6 @@
 # Reference server acceptance criteria
 
-The source is PocketRealm 49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31.
+The [reference lab](README.md) runs PocketRealm at `49b2bb4e`.
 Only the disposable database, synthetic accounts and local test signing key belong here.
 The adapter exercises the original routes through HTTP and Socket.IO. It does not supply game outcomes.
 
@@ -10,7 +10,7 @@ The adapter exercises the original routes through HTTP and Socket.IO. It does no
 | Correct account and character | Register, duplicate, failed login, login, refresh, logout, revoked tokens, switch character, wrong role and frozen season | Status, JSON, socket recipients and changed rows at each boundary |
 | Refusals preserve the original side effects | Test missing or invalid auth separately from malformed inputs and domain checks. Keep writes even on unsuccessful responses. | Per-case before and after values across the whole public schema |
 | Record competing updates even when the original loses a write | Simultaneous mail and gift attempts, guild treasury, Arena, boss, expedition and roulette requests in overlapping batches | Ordered replies per sender, ordered events per recipient, one committed row delta per batch. Scheduling differences must remain visible. |
-| Replay is independent of the implementation | Recreate prerequisites from fixture rows. Rebind new opaque IDs consistently. Preserve stable IDs, arrays, error codes, balances and timestamps. | Clean journey replay plus intentional answer and row mutations, including missing and extra data |
+| Replay is independent of the implementation | Recreate prerequisites from fixture rows. Rebind new opaque IDs consistently. Preserve stable IDs, arrays, error codes, balances and timestamps. | [Journey fault injection](README.md#test-the-lab) and checks for missing and extra data |
 | Compare equivalent load | 1, 10, 100 and 1,000 authenticated actors on the same workload. Keep setup, warm-up, row scans and compilation outside timed intervals. | Samples, errors, throughput and latency percentiles with environment recorded separately |
 
 ## Scenario checks during recording
@@ -32,12 +32,10 @@ the resulting requests and setup rows without running the scenario code again.
 
 ## Interpreting the controls
 
-Compare each suite's route, status and error code combinations with the previous
-generation. Preserve competing requests and turn-bank conflicts even if a different
-schedule lets the original succeed. Inspect each replay difference in the
-[controls](verification/README.md), including later reads of contested state.
+Check each suite's route, status and error code combinations against the recordings.
+Inspect the [replay controls](verification/README.md) for competing requests,
+turn-bank conflicts and later reads of contested state. Apply the
+[observation limits](README.md#observation-limits) when interpreting a match.
 
-A route count cannot show refusal coverage. Distinguish middleware, validation and reachable
-state-dependent errors. Disclose unexercised paths, nondeterministic outcomes and measurement limits.
-Compare selected HTTP headers where recorded, live deliveries and committed row changes
-through the final suite check. Redis contents and key lifetimes are outside the comparison.
+Use the [refusal audit](REFUSALS.md) to distinguish middleware, validation and
+state-dependent errors. Report untested paths and outcomes that vary between runs.

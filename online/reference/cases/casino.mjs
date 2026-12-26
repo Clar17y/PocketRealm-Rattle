@@ -1,4 +1,4 @@
-export default async function ({ db, users, call, race, now, missing, emit }) {
+export default async function ({ db, users, call, race, now, emit }) {
   const { a, b } = users
 
   // Seed resolved roulette rounds so history & stats return non-empty data
@@ -111,5 +111,4 @@ export default async function ({ db, users, call, race, now, missing, emit }) {
 
   // 7. Re-read round to observe placed bets
   await call('roulette-round-after-bets', 'a', 'GET /casino/roulette/round')
-  void missing
 }

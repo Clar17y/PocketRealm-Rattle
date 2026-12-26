@@ -3,7 +3,7 @@
 These observations describe the [pinned server](https://github.com/Clar17y/PocketRealm/tree/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src).
 They are useful when deciding whether a difference is an intentional fix. The comparator
 does not convert failures to successes or assume a refusal rolled back a transaction.
-The comparison ends at the last suite check and skips Redis contents and key lifetimes.
+See the [observation limits](README.md#observation-limits) for what replay checks.
 
 ## Mail and sparring
 
@@ -115,8 +115,8 @@ against the same 5,000-turn treasury. Both returned 200. The resulting guild row
 **−5,000 turns**. Treat this as an accounting defect when assessing intentional changes.
 
 In `recovery/resolve-twice` one player sends **Auto-Resolve** for the same one-room site twice.
-The checked-in run returned 200 and 500, with one 50-turn debit. The first recording
-attempt returned two successes and charged twice for the same room.
+The recording shows 200 and 500 with one 50-turn debit. In the
+[second control](verification/README.md#second-control), both requests succeeded for a total of 100 turns.
 The [transaction](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/encounterSiteCombatService.ts#L217)
 reads the site again, but neither locks it nor checks how many rows its delete removed.
 Check the turn bank and the rewards together when comparing a different schedule.
@@ -124,10 +124,9 @@ Check the turn bank and the rewards together when comparing a different schedule
 Different schedules can give different replies or committed rows even with the same time
 and random draws. Two concurrent Arena challenges against the same defender can leave
 different final ratings. A guild project contribution or the final postage charge may go
-to either caller. Concurrent roulette bets can appear in different orders. The matrix
-lists each batch and its captured outcome. A replay compares statuses, bodies, recorded headers,
-live deliveries and row changes and reports differences even if the original can also
-produce them. Do not discard a difference simply because the request was concurrent.
+to either caller. Concurrent roulette bets can appear in different orders. The [matrix](COVERAGE.md#simultaneous-requests)
+lists each batch in request order. Inspect every difference, including later reads of
+the contested rows.
 
 One reply can vary without a second player. `unseeded/vex-no-catalogue` reads a catalogue
 with no items. The original looks up all items at the same time and names whichever lookup
@@ -140,20 +139,8 @@ reads produces 409 `CONCURRENT_MODIFICATION`. A concurrent abandonment after the
 initial site read produced 409 `ENCOUNTER_SITE_UNAVAILABLE`. Failing before the
 initial read instead produces 404.
 
-## Scope of refusal coverage
+## Interpreting refusals
 
-The driver discovers the mounted methods and routes from Express. It separately tests
-absent and invalid tokens, ordinary users on admin routes, ended and unavailable seasons,
-malformed paths and bodies, endpoint and global rate limits, and specific business states.
-The route matrix counts the literal outcomes. See the case JSON for distinct messages that
-share a code, such as validation errors.
-
-The [source scanner](refusals.cjs) is an additional checklist. See the [audit notes](REFUSALS.md). It traces literal errors
-through statically resolved calls in the original TypeScript. Some potential errors cannot
-be returned by the caller. For example, a Zod minimum rejects a nonpositive quantity
-before inventory or turn services run. A guild operation asks for one role threshold
-even though the helper handles both. The database rejects invalid item rarities. Some
-shared helper failures are caught, and missing built-in constants or exhausted conflict
-retries require conditions outside an ordinary request. This suite does not claim every
-such branch has executed. In particular, a 409 from one type of race is not evidence of
-every possible concurrent refusal on every route.
+The [refusal audit](REFUSALS.md) distinguishes observed responses from possible
+errors in the source. Check the individual recordings when different messages
+share a code. A 409 from one race only establishes the result for that schedule.

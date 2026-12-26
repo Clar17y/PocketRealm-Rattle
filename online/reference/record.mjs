@@ -1,14 +1,12 @@
-import { setTimeout as wait } from 'node:timers/promises'
-import { delta, save } from './storage.mjs'
-import { Clients, missing, now, original, request } from './session.mjs'
+import { delta, save, rowKey } from './storage.mjs'
+import { Clients, connectAll, missing, now, original, request } from './session.mjs'
 import { applyCache, boundary, observe, takeMessages } from './observe.mjs'
 
 export function rejectDrift(suite, name, tables, rows, messages) {
   if (rows.length) {
-    const { table, before, after } = rows[0]
-    const { keys } = tables.find(t => t.name === table)
-    const key = Object.fromEntries(keys.map(k => [k, (before ?? after)[k]]))
-    throw Error(`${suite}/${name}: late change in ${table} key ${JSON.stringify(key)}`)
+    const [row] = rows
+    const key = rowKey(tables, row)
+    throw Error(`${suite}/${name}: late change in ${row.table} key ${JSON.stringify(key)}`)
   }
   const [recipient] = Object.keys(messages)
   if (recipient) throw Error(`${suite}/${name}: late message to ${recipient}`)
@@ -84,8 +82,7 @@ export async function recordCases(suite, store, users, redis, clients, run) {
   const handshake = who => step('socket-' + who, [{ who, handshake: true }])
   const emit = (name, who, event, ...args) => step(name, [{ who, event, args }])
   try {
-    for (const key of Object.keys(users)) await clients.connect(key)
-    if (Object.keys(users).length) await wait(1250)
+    await connectAll(clients, users)
     prev = expected = await store.snapshot()
     const opening = takeMessages(clients)
     await run({ db, users, call, race, now, missing, emit, handshake, cache, store: caseStore })

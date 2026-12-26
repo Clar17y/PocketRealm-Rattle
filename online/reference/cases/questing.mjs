@@ -1,3 +1,5 @@
+import { createCopperNode, itemFixtures } from '../fixtures.mjs'
+
 export default async function ({ db, users, call, now }) {
   const { a, b, c } = users
   const playerId = a.id
@@ -54,10 +56,7 @@ export default async function ({ db, users, call, now }) {
       (await db.playerQuest.findUniqueOrThrow({ where: { id: kills.id } })).status !== 'claimed')
     throw Error('Claiming the completed kill quest did not award its tokens')
 
-  const copper = await db.resourceNode.findFirstOrThrow({ where: { zoneId, resourceType: 'Copper Ore' } })
-  const node = await db.playerResourceNode.create({ data: {
-    playerId, resourceNodeId: copper.id, remainingCapacity: 60,
-  } })
+  const node = await createCopperNode(db, zoneId, playerId, 60)
   await play('mine', { gather_resources: 2, weekly_gather: 2 }, name =>
     call(name, 'a', 'POST /gathering/mine', { playerNodeId: node.id, turns: 30 }))
 
@@ -91,8 +90,7 @@ export default async function ({ db, users, call, now }) {
     if (match?.winnerId !== playerId) throw Error(name + ' did not result in a defending win')
   })
 
-  const sword = await db.itemTemplate.findFirstOrThrow({ where: { name: 'Wooden Sword' } })
-  const recipe = await db.craftingRecipe.findFirstOrThrow({ where: { resultTemplateId: sword.id } })
+  const recipe = await itemFixtures(db).findRecipeByResult('Wooden Sword')
   await db.playerSkill.update({ where: { playerId_skillType: { playerId, skillType: recipe.skillType } },
     data: { level: 50, xp: 250000n } })
   await db.item.create({ data: { ownerId: playerId, templateId: recipe.materials[0].templateId, quantity: 1440 } })

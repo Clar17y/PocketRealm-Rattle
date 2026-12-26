@@ -12,12 +12,12 @@ announcement could arrive before or after the guild contract notification.
 A successful guild creation under contention could also leave a duplicate guild
 name in the next independent probe, stopping that suite.
 
-We gave the seasonal entrants distinct scores and the second miner the unrelated
-achievement in advance. Replay now reports the competing write and reconstructs
-the next bank probe's independent starting rows. We recorded `finale` and
-`contracts` again, replayed both and both bank suites, and kept the results
-for the other 51 suites. The repaired season, contract and missing-bank cases
-matched exactly.
+The fixtures now give the entrants distinct scores and the second miner the
+achievement in advance. Replay reports the competing write and restores the
+next probe's [starting rows](../README.md#concurrent-state-changes).
+We recorded `finale` and `contracts` again and replayed them alongside both bank
+suites. The other 51 results carry over from the first pass. The repaired
+season, contract and missing-bank cases matched exactly.
 
 That control had 315 field differences across 30 steps. Twelve were bank
 conflicts. Nine requests got through and three explorations that previously
@@ -31,7 +31,8 @@ requests. The empty catalogue named a different missing item.
 
 All 55 suites completed in a fresh run, with **2,633 of 2,664 steps matching
 exactly** after binding generated IDs and tokens. The strict comparison returned
-1 for 535 field differences across 31 steps. All nine new scenarios matched.
+exit code 1 for 535 field differences across 31 steps. All nine suites with
+[scenario checks](../CONTRACT.md#scenario-checks-during-recording) matched.
 There were no fixture errors.
 
 | Where | Steps | Fields | What differed |
@@ -47,8 +48,7 @@ The comparator preserves array order even where a query leaves it open.
 [Per-suite totals](summary.json) include exact matches. [Raw differences](original-v-original.jsonl.gz)
 contain the second control's JSON lines in lab group order. No differences were
 filtered out. A schedule can change both the reply and the accounting, so check
-the [recorded rows](../recordings/) before judging a candidate. The deliberately
-faulty journey is separate from both controls.
+the [recorded rows](../recordings/) before judging a candidate.
 
 ## Reproduce
 
@@ -56,11 +56,7 @@ faulty journey is separate from both controls.
 python -B -m online.reference.lab --game /path/to/PocketRealm replay > rerun.jsonl
 python -B -m online.reference.report --show guild/guild-upgrade-treasury-race
 python -B -m online.reference.report --show rooms/concurrent-round-3
-python -B -m online.reference.lab --game /path/to/PocketRealm test
 ```
 
-The negative control verifies the username in a real HTTP response and the HP value
-after a separate database write. It returns success only if the two deliberately changed
-values are the sole reported differences. The test also checks stable identities from
-the initial database and mid-run fixtures, immediate events on connection, socket
-replacement and rejection, and a PostgreSQL sequence advanced by a rolled-back insert.
+To verify that the comparator detects injected faults, run the separate
+[lab test](../README.md#test-the-lab).

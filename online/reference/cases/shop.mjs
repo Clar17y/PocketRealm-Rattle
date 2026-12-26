@@ -1,25 +1,11 @@
-export default async function ({ db, users, call, now, missing }) {
-  // --- Setup helpers ---
-  const findShopItem = (list, key) => {
-    const item = list.items.find(i => i.key === key)
-    if (!item) throw Error('Missing shop item ' + key)
-    return item
-  }
-  const findTemplate = async (name) =>
-    db.itemTemplate.findFirstOrThrow({ where: { name, seasonId: null } })
+import { findShopItem, itemFixtures } from '../fixtures.mjs'
 
-  const giveItem = async (playerId, templateName, quantity = 1, extra = {}) => {
-    const tpl = await findTemplate(templateName)
-    return db.item.create({
-      data: {
-        ownerId: playerId,
-        templateId: tpl.id,
-        rarity: 'common',
-        quantity,
-        maxDurability: tpl.maxDurability,
-        currentDurability: tpl.maxDurability,
-        ...extra,
-      },
+export default async function ({ db, users, call, now, missing }) {
+  const { findTemplate, giveItem: createItem } = itemFixtures(db, { seasonId: null })
+  async function giveItem(ownerId, name, quantity = 1, extra = {}) {
+    const template = await findTemplate(name)
+    return createItem(ownerId, template.id, {
+      quantity, maxDurability: template.maxDurability, currentDurability: template.maxDurability, ...extra,
     })
   }
 
@@ -195,8 +181,8 @@ export default async function ({ db, users, call, now, missing }) {
     targetContractId: contract.id,
   })
 
-  // Expedition lock & over-encumbered on user c
-  const exp = await db.guildExpedition.create({
+  // Expedition lock for user c
+  await db.guildExpedition.create({
     data: {
       guildId: guild.id,
       tier: 1,
@@ -217,9 +203,7 @@ export default async function ({ db, users, call, now, missing }) {
       },
     },
   })
-  if (exp) {
-    await call('shop-hearthstone-expedition', 'c', 'POST /shop/purchase/' + hearthstone.id, {})
-  }
+  await call('shop-hearthstone-expedition', 'c', 'POST /shop/purchase/' + hearthstone.id, {})
 
   // --- Shop: prestige category & lifetime limit ---
   await call('shop-title-questmaster', 'a', 'POST /shop/purchase/' + titleQuestmaster.id, {})

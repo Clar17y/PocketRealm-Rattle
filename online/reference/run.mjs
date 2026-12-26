@@ -1,7 +1,7 @@
 import { parseArgs } from 'node:util'
 import { readdirSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
-import { checkDatabase, proveTarget } from './target.mjs'
+import { checkDatabase, isLocalLab, proveTarget } from './target.mjs'
 
 async function main() {
   const { values, positionals, tokens } = parseArgs({
@@ -27,14 +27,13 @@ async function main() {
     const url = new URL(values.url)
     if (!/^https?:$/.test(url.protocol) || url.pathname !== '/' || url.search || url.hash || url.username || url.password)
       throw Error('expected an HTTP(S) origin and PostgreSQL URL')
-    if (values.redis && !/^rediss?:$/.test(new URL(values.redis).protocol))
+    if (!/^rediss?:$/.test(new URL(values.redis).protocol))
       throw Error('expected a Redis URL')
     for (const url of [values.url, dbUrl, values.redis]) {
       if (/(^|\.)(pocketrealm\.gg|onrender\.com|render\.com|neon\.tech|upstash\.io|upstash\.com|vercel\.app|vercel\.com)$/i
         .test(new URL(url).hostname.replace(/\.$/, ''))) throw Error('not a disposable parity endpoint')
     }
-  } else if (dbUrl !== 'postgresql://postgres@127.0.0.1:5432/pocketrealm_parity' ||
-             process.env.REDIS_URL !== 'redis://127.0.0.1:6379/0' || !process.env.CLOCK_BASE64) {
+  } else if (!isLocalLab(dbUrl) || process.env.REDIS_URL !== 'redis://127.0.0.1:6379/0') {
     throw Error('local actions require the disposable lab')
   }
   if (action !== 'bench' && (values['timeout-ms'] || values.live)) throw Error('benchmark options require bench')

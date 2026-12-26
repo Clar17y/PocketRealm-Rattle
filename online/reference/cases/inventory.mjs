@@ -1,21 +1,12 @@
+import { itemFixtures } from '../fixtures.mjs'
+
 export default async function ({ db, users, call, missing, now }) {
   let acquired = now.getTime() - 60000
-  const a = users.a;
-  const b = users.b;
-  const c = users.c;
+  const { a, b, c } = users;
 
-  const findTemplate = (name) => db.itemTemplate.findFirstOrThrow({ where: { name } });
-  const giveItem = (ownerId, templateId, data = {}) =>
-    db.item.create({
-      data: {
-        ownerId,
-        templateId,
-        createdAt: new Date(acquired++),
-        rarity: 'common',
-        quantity: 1,
-        ...data,
-      },
-    });
+  const { findTemplate, giveItem: createItem } = itemFixtures(db)
+  const giveItem = (ownerId, templateId, data) =>
+    createItem(ownerId, templateId, { createdAt: new Date(acquired++), ...data })
 
   const [
     swordTpl,

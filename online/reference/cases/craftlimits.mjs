@@ -1,22 +1,10 @@
+import { itemFixtures, lockInExpedition } from '../fixtures.mjs'
+
 export default async function ({ db, users, call, race, now, missing }) {
   const { a, b, c } = users;
   const townId = a.homeTownId;
 
-  const findTemplate = (name) => db.itemTemplate.findFirstOrThrow({ where: { name, seasonId: null } });
-  const findRecipeByResult = async (name) => {
-    const tpl = await findTemplate(name);
-    return db.craftingRecipe.findFirstOrThrow({ where: { resultTemplateId: tpl.id } });
-  };
-  const giveItem = (ownerId, templateId, data = {}) =>
-    db.item.create({
-      data: {
-        ownerId,
-        templateId,
-        rarity: 'common',
-        quantity: 1,
-        ...data,
-      },
-    });
+  const { findTemplate, findRecipeByResult, giveItem } = itemFixtures(db, { seasonId: null })
 
   const [oakPlankTpl, swordTpl, daggerTpl] = await Promise.all([
     findTemplate('Oak Plank'),
@@ -27,6 +15,14 @@ export default async function ({ db, users, call, race, now, missing }) {
     findRecipeByResult('Oak Plank'),
     findRecipeByResult('Wooden Sword'),
   ]);
+
+  async function callCraftingGate(suffix, actor, itemId, sacrificialItemId) {
+    await call('craft-' + suffix, actor, 'POST /crafting/craft', { recipeId: oakPlankRecipe.id, quantity: 1 })
+    await call('forge-upgrade-' + suffix, actor, 'POST /crafting/forge/upgrade', { itemId, sacrificialItemId })
+    await call('forge-reroll-' + suffix, actor, 'POST /crafting/forge/reroll', { itemId, sacrificialItemId })
+    await call('salvage-' + suffix, actor, 'POST /crafting/salvage', { itemId })
+    await call('salvage-batch-' + suffix, actor, 'POST /crafting/salvage/batch', { itemIds: [itemId] })
+  }
 
   // Put a, b, c in town (Millbrook) for crafting facility access
   await db.player.updateMany({
@@ -39,16 +35,7 @@ export default async function ({ db, users, call, race, now, missing }) {
   const aSacNoZone = await giveItem(a.id, swordTpl.id, { rarity: 'uncommon', currentDurability: 100, maxDurability: 100 });
   await db.player.update({ where: { id: a.id }, data: { currentZoneId: null } });
 
-  const noZoneCalls = [
-    ['craft-no-zone', 'POST /crafting/craft', { recipeId: oakPlankRecipe.id, quantity: 1 }],
-    ['forge-upgrade-no-zone', 'POST /crafting/forge/upgrade', { itemId: aSwordNoZone.id, sacrificialItemId: aSacNoZone.id }],
-    ['forge-reroll-no-zone', 'POST /crafting/forge/reroll', { itemId: aSwordNoZone.id, sacrificialItemId: aSacNoZone.id }],
-    ['salvage-no-zone', 'POST /crafting/salvage', { itemId: aSwordNoZone.id }],
-    ['salvage-batch-no-zone', 'POST /crafting/salvage/batch', { itemIds: [aSwordNoZone.id] }],
-  ];
-  for (const [slug, route, body] of noZoneCalls) {
-    await call(slug, 'a', route, body);
-  }
+  await callCraftingGate('no-zone', 'a', aSwordNoZone.id, aSacNoZone.id);
   await db.player.update({ where: { id: a.id }, data: { currentZoneId: townId } });
 
   // ── 2. ENCOUNTER_SITE_LOCKED across all 5 /crafting endpoints ────────────
@@ -67,40 +54,16 @@ export default async function ({ db, users, call, race, now, missing }) {
   });
   await db.player.update({ where: { id: a.id }, data: { activeEncounterSiteId: lockSite.id } });
 
-  const encounterLockCalls = [
-    ['craft-encounter-locked', 'POST /crafting/craft', { recipeId: oakPlankRecipe.id, quantity: 1 }],
-    ['forge-upgrade-encounter-locked', 'POST /crafting/forge/upgrade', { itemId: aSwordNoZone.id, sacrificialItemId: aSacNoZone.id }],
-    ['forge-reroll-encounter-locked', 'POST /crafting/forge/reroll', { itemId: aSwordNoZone.id, sacrificialItemId: aSacNoZone.id }],
-    ['salvage-encounter-locked', 'POST /crafting/salvage', { itemId: aSwordNoZone.id }],
-    ['salvage-batch-encounter-locked', 'POST /crafting/salvage/batch', { itemIds: [aSwordNoZone.id] }],
-  ];
-  for (const [slug, route, body] of encounterLockCalls) {
-    await call(slug, 'a', route, body);
-  }
+  await callCraftingGate('encounter-locked', 'a', aSwordNoZone.id, aSacNoZone.id);
   await db.player.update({ where: { id: a.id }, data: { activeEncounterSiteId: null } });
   await db.encounterSite.delete({ where: { id: lockSite.id } });
 
   // ── 3. EXPEDITION_LOCKED across all 5 /crafting endpoints ────────────────
   const bSwordExp = await giveItem(b.id, swordTpl.id, { rarity: 'uncommon', currentDurability: 100, maxDurability: 100 });
   const bSacExp = await giveItem(b.id, swordTpl.id, { rarity: 'uncommon', currentDurability: 100, maxDurability: 100 });
-  const guild = await db.guild.create({ data: { name: 'CraftLockGuild', tag: 'CLKG', leaderId: b.id } });
-  const expedition = await db.guildExpedition.create({
-    data: { guildId: guild.id, tier: 1, status: 'in_progress', totalRooms: 1, roomDefinitions: [], launchedBy: b.id },
-  });
-  await db.guildExpeditionMember.create({
-    data: { expeditionId: expedition.id, playerId: b.id, currentHp: 100, currentStamina: 100, currentMana: 50, maxHp: 100, maxStamina: 100, maxMana: 50 },
-  });
+  const guild = await lockInExpedition(db, b.id, 'CraftLockGuild', 'CLKG');
 
-  const expeditionLockCalls = [
-    ['craft-expedition-locked', 'POST /crafting/craft', { recipeId: oakPlankRecipe.id, quantity: 1 }],
-    ['forge-upgrade-expedition-locked', 'POST /crafting/forge/upgrade', { itemId: bSwordExp.id, sacrificialItemId: bSacExp.id }],
-    ['forge-reroll-expedition-locked', 'POST /crafting/forge/reroll', { itemId: bSwordExp.id, sacrificialItemId: bSacExp.id }],
-    ['salvage-expedition-locked', 'POST /crafting/salvage', { itemId: bSwordExp.id }],
-    ['salvage-batch-expedition-locked', 'POST /crafting/salvage/batch', { itemIds: [bSwordExp.id] }],
-  ];
-  for (const [slug, route, body] of expeditionLockCalls) {
-    await call(slug, 'b', route, body);
-  }
+  await callCraftingGate('expedition-locked', 'b', bSwordExp.id, bSacExp.id);
   await db.guild.delete({ where: { id: guild.id } });
 
   // ── 4. /crafting/craft: BACKPACK_FULL (multi-qty non-stackable) & INVALID_RECIPE ──

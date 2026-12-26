@@ -1,23 +1,9 @@
-export default async function ({ db, users, call, missing }) {
-  const a = users.a;
-  const b = users.b;
-  const c = users.c;
+import { itemFixtures } from '../fixtures.mjs'
 
-  const findTemplate = (name) => db.itemTemplate.findFirstOrThrow({ where: { name } });
-  const findRecipeByResult = async (name) => {
-    const tpl = await findTemplate(name);
-    return db.craftingRecipe.findFirstOrThrow({ where: { resultTemplateId: tpl.id } });
-  };
-  const giveItem = (ownerId, templateId, data = {}) =>
-    db.item.create({
-      data: {
-        ownerId,
-        templateId,
-        rarity: 'common',
-        quantity: 1,
-        ...data,
-      },
-    });
+export default async function ({ db, users, call, missing }) {
+  const { a, b, c } = users;
+
+  const { findTemplate, findRecipeByResult, giveItem } = itemFixtures(db)
 
   const [
     oakLogTpl,

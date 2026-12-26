@@ -1,3 +1,5 @@
+import { createCopperNode, itemFixtures } from '../fixtures.mjs'
+
 export default async function ({ db, users, call, now }) {
   const { a, b } = users
   const playerId = b.id
@@ -33,18 +35,14 @@ export default async function ({ db, users, call, now }) {
   await db.player.update({ where: { id: playerId }, data: {
     currentZoneId: b.homeTownId, lastTravelledFromZoneId: null,
   } })
-  const plank = await db.itemTemplate.findFirstOrThrow({ where: { name: 'Oak Plank' } })
-  const recipe = await db.craftingRecipe.findFirstOrThrow({ where: { resultTemplateId: plank.id } })
+  const recipe = await itemFixtures(db).findRecipeByResult('Oak Plank')
   await db.item.create({ data: { ownerId: playerId, templateId: recipe.materials[0].templateId, quantity: 8 } })
   await spend('craft-below-threshold', 'POST /crafting/craft', { recipeId: recipe.id, quantity: 1 }, 0)
   const { xp } = await guild()
   await spend('craft-three-planks', 'POST /crafting/craft', { recipeId: recipe.id, quantity: 3 }, 1)
   if ((await guild()).xp <= xp) throw Error('Crafting did not earn guild XP')
   await spend('leave-town', 'POST /zones/travel', { zoneId }, 5)
-  const copper = await db.resourceNode.findFirstOrThrow({ where: { zoneId, resourceType: 'Copper Ore' } })
-  const node = await db.playerResourceNode.create({ data: {
-    playerId, resourceNodeId: copper.id, remainingCapacity: 40,
-  } })
+  const node = await createCopperNode(db, zoneId, playerId, 40)
   await spend('mine-copper', 'POST /gathering/mine', { playerNodeId: node.id, turns: 70 }, 6)
   const mouse = await db.mobTemplate.findFirstOrThrow({ where: { zoneId, name: 'Field Mouse' } })
   const beforeFight = await guild()

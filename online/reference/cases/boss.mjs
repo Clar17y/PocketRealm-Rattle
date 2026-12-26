@@ -1,17 +1,9 @@
+import { stateFixtures } from '../fixtures.mjs'
+
 export default async function ({ db, users, call, race, now, missing }) {
-  const { a, b, c, d } = users;
+  const { a, c } = users;
 
-  async function setTurns(player, currentTurns) {
-    await db.turnBank.update({ where: { playerId: player.id }, data: { currentTurns } });
-  }
-
-  async function setZone(player, zoneId) {
-    await db.player.update({ where: { id: player.id }, data: { currentZoneId: zoneId } });
-  }
-
-  async function setRecovering(player, isRecovering) {
-    await db.player.update({ where: { id: player.id }, data: { isRecovering } });
-  }
+  const { setTurns, setZone, setRecovering } = stateFixtures(db)
 
   // ── 1. Empty / missing baseline ──────────────────────────────────────────
 

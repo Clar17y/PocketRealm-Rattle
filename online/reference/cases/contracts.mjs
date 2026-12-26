@@ -1,3 +1,5 @@
+import { itemFixtures } from '../fixtures.mjs'
+
 export default async function ({ db, users, call, now }) {
   const { a, b, c } = users
   const zoneId = a.currentZoneId
@@ -58,8 +60,7 @@ export default async function ({ db, users, call, now }) {
   await call('defend-arena', 'c', 'POST /pvp/challenge', { targetId: a.id })
 
   await db.player.update({ where: { id: a.id }, data: { currentZoneId: a.homeTownId } })
-  const sword = await db.itemTemplate.findFirstOrThrow({ where: { name: 'Wooden Sword' } })
-  const recipe = await db.craftingRecipe.findFirstOrThrow({ where: { resultTemplateId: sword.id } })
+  const recipe = await itemFixtures(db).findRecipeByResult('Wooden Sword')
   await db.playerSkill.update({ where: { playerId_skillType: { playerId: a.id, skillType: recipe.skillType } },
     data: { level: 50, xp: 250000n } })
   await db.item.create({ data: { ownerId: a.id, templateId: recipe.materials[0].templateId, quantity: 1440 } })

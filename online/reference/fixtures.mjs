@@ -113,3 +113,67 @@ export async function prepare(store, suite) {
   await store.apply(setup)
   return users
 }
+
+export async function createSyntheticAccounts(db, prefix, count) {
+  const accounts = []
+  for (let i = 0; i < count; i++) {
+    accounts.push(await db.account.create({
+      data: { email: `${prefix}-${i}@parity.local`, passwordHash: 'synthetic-parity-hash', emailVerified: true },
+      select: { id: true },
+    }))
+  }
+  return accounts
+}
+
+export async function cleanupSyntheticAccounts(db, accounts) {
+  if (accounts.length) await db.account.deleteMany({ where: { id: { in: accounts.map(a => a.id) } } })
+}
+
+export function stateFixtures(db) {
+  const player = ({ id }, data) => db.player.update({ where: { id }, data })
+  const guild = (id, data) => db.guild.update({ where: { id }, data })
+  return {
+    setTurns: ({ id }, currentTurns, extra = {}) =>
+      db.turnBank.update({ where: { playerId: id }, data: { currentTurns, ...extra } }),
+    setLevel: (user, characterLevel) => player(user, { characterLevel }),
+    setZone: (user, currentZoneId) => player(user, { currentZoneId }),
+    setRecovering: (user, isRecovering) => player(user, { isRecovering }),
+    setGold: (user, gold) => player(user, { gold }),
+    setGuildTreasury: (id, treasuryTurns) => guild(id, { treasuryTurns }),
+    setGuildLevel: (id, level) => guild(id, { level }),
+  }
+}
+
+export function itemFixtures(db, filter = {}) {
+  const findTemplate = name => db.itemTemplate.findFirstOrThrow({ where: { name, ...filter } })
+  async function findRecipeByResult(name) {
+    const template = await findTemplate(name)
+    return db.craftingRecipe.findFirstOrThrow({ where: { resultTemplateId: template.id } })
+  }
+  const giveItem = (ownerId, templateId, data = {}) =>
+    db.item.create({ data: { ownerId, templateId, rarity: 'common', quantity: 1, ...data } })
+  return { findTemplate, findRecipeByResult, giveItem }
+}
+
+export function findShopItem(list, key) {
+  const item = list.items.find(i => i.key === key)
+  if (!item) throw Error('Missing shop item ' + key)
+  return item
+}
+
+export async function lockInExpedition(db, playerId, name, tag) {
+  const guild = await db.guild.create({ data: { name, tag, leaderId: playerId } })
+  const expedition = await db.guildExpedition.create({ data: {
+    guildId: guild.id, tier: 1, status: 'in_progress', totalRooms: 1, roomDefinitions: [], launchedBy: playerId,
+  } })
+  await db.guildExpeditionMember.create({ data: {
+    expeditionId: expedition.id, playerId, currentHp: 100, currentStamina: 100, currentMana: 50,
+    maxHp: 100, maxStamina: 100, maxMana: 50,
+  } })
+  return guild
+}
+
+export async function createCopperNode(db, zoneId, playerId, remainingCapacity) {
+  const copper = await db.resourceNode.findFirstOrThrow({ where: { zoneId, resourceType: 'Copper Ore' } })
+  return db.playerResourceNode.create({ data: { playerId, resourceNodeId: copper.id, remainingCapacity } })
+}

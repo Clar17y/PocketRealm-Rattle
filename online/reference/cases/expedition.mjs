@@ -1,29 +1,9 @@
+import { stateFixtures } from '../fixtures.mjs'
+
 export default async function ({ db, users, call, race, now, missing }) {
   const { a, b, c, d } = users;
 
-  async function setTurns(player, currentTurns) {
-    await db.turnBank.update({ where: { playerId: player.id }, data: { currentTurns } });
-  }
-
-  async function setLevel(player, characterLevel) {
-    await db.player.update({ where: { id: player.id }, data: { characterLevel } });
-  }
-
-  async function setZone(player, zoneId) {
-    await db.player.update({ where: { id: player.id }, data: { currentZoneId: zoneId } });
-  }
-
-  async function setRecovering(player, isRecovering) {
-    await db.player.update({ where: { id: player.id }, data: { isRecovering } });
-  }
-
-  async function setTokens(player, expeditionTokens) {
-    await db.player.update({ where: { id: player.id }, data: { expeditionTokens } });
-  }
-
-  async function setGuildTreasury(guildId, treasuryTurns) {
-    await db.guild.update({ where: { id: guildId }, data: { treasuryTurns } });
-  }
+  const { setTurns, setLevel, setZone, setRecovering, setGuildTreasury } = stateFixtures(db)
 
   // ── 1. No-guild baseline & Expedition shop ───────────────────────────────
 
@@ -41,7 +21,7 @@ export default async function ({ db, users, call, race, now, missing }) {
     itemId: 'vanguard_gloves',
   });
 
-  await setTokens(a, 200);
+  await db.player.update({ where: { id: a.id }, data: { expeditionTokens: 200 } });
   await call('expedition-shop-not-in-town-refusal', 'a', 'POST /expedition/shop/purchase', {
     itemId: 'vanguard_gloves',
   });

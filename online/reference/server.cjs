@@ -19,6 +19,6 @@ async function start() {
     if (!process.env.DATABASE_URL.includes('@127.0.0.1:1/')) throw err
   })
   startRealtimeBridge(io)
-  server.listen(4000, '127.0.0.1', () => process.send?.('ready'))
+  server.listen(4000, '127.0.0.1')
 }
 start().catch(err => { console.error(err); process.exit(1) })

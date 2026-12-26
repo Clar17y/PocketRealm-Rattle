@@ -120,25 +120,10 @@ export default async function ({ db, users, call, now, missing }) {
 
   // --- Buffs ---
   await call('buffs-empty', 'a', 'GET /player/buffs')
-  let buffShopItem = await db.shopItem.findFirst({
+  const buffShopItem = await db.shopItem.findFirstOrThrow({
     where: { buffType: { not: null } },
     select: { id: true, buffType: true, buffValue: true, buffUses: true },
   })
-  if (!buffShopItem) {
-    buffShopItem = await db.shopItem.create({
-      data: {
-        key: 'test_combat_power_scroll',
-        name: 'Combat Power Scroll',
-        description: 'Boosts combat damage for testing.',
-        cost: 100,
-        category: 'buff',
-        buffType: 'combat_damage',
-        buffValue: 0.15,
-        buffUses: 5,
-      },
-      select: { id: true, buffType: true, buffValue: true, buffUses: true },
-    })
-  }
   await db.playerBuff.upsert({
     where: { playerId_buffType: { playerId: a.id, buffType: buffShopItem.buffType } },
     update: { remainingUses: buffShopItem.buffUses ?? 3, bonusValue: buffShopItem.buffValue ?? 0.15 },

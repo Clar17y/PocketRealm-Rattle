@@ -108,6 +108,12 @@ export async function http(base, req, bearer, timeoutMs = 20000) {
   }
 }
 
+export async function connectAll(clients, users) {
+  const keys = Object.keys(users)
+  for (const key of keys) await clients.connect(key)
+  if (keys.length) await wait(1250)
+}
+
 export class Clients {
   // A replay sets `lenient`: a server under test may refuse a connection. That is
   // a difference like any other, and everything else is still compared.
