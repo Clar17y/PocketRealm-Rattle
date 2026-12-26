@@ -39,14 +39,14 @@ class ArtTests(unittest.TestCase):
             self.assertEqual(len(icons), count)
             keys.update(icons)
         self.assertEqual(keys, set(assets.IMAGES))
-        self.assertEqual(len(keys), 296)
+        self.assertEqual(len(keys), 295)
         for key in keys:
             self.assertRegex(key, r"\A[a-z0-9_]+\Z")
 
     def test_equipment_catalog(self):
         source = (ROOT / "realm/wardrobe/src/data.rt").read_text(encoding="utf-8")
         items = assets._icons(source, "piece", 126, r'"', first=37)
-        self.assertEqual(len(assets.GEAR_IMAGES), 418)
+        self.assertEqual(len(assets.GEAR_IMAGES), 417)
         self.assertEqual(set(assets.IMAGES) | {key for _, key in items}, set(assets.GEAR_IMAGES))
         for _, key in items:
             self.assertEqual(assets.ALL_IMAGES[key], f"items/item_{key}-pixelated-128")
@@ -88,9 +88,12 @@ class ArtTests(unittest.TestCase):
                 assets._with_expeditions(before, data.replace(old, new))
         with self.assertRaises(ValueError):
             assets._with_expeditions({**before, "webweaver": "items/item_webweaver"}, data)
-    def test_arena_picture(self):
-        self.assertEqual(assets.ALL_IMAGES["arena"], "screens/screen_arena")
-        self.assertEqual(ART.count('if matches!(key, "arena") { return true; }'), 1)
+
+    def test_pictures_of_later_screens(self):
+        for key in ("arena", "guild"):
+            self.assertEqual(assets.ALL_IMAGES[key], f"screens/screen_{key}")
+            self.assertNotIn(key, assets.IMAGES)
+        self.assertEqual(ART.count('if matches!(key, "arena" | "guild") { return true; }'), 1)
 
     def test_aliases_and_family_fallbacks(self):
         images = assets.IMAGES

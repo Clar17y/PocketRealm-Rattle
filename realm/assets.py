@@ -20,7 +20,6 @@ EXTRAS = {
         "rat_hide_gloves", "spider_silk_belt", "boar_hide_boots", "boar_tusk_mace")},
     "training": "screens/screen_training",
     "workshop": "screens/screen_refining",
-    "guild": "screens/screen_guild",
     "alchemy": "skills/skill_alchemy-pixelated-128",
     "refining": "skills/skill_refining-pixelated-128",
     **{name: f"resources/resource_{name}-pixelated-128" for name in (
@@ -113,7 +112,7 @@ def _with_materials(images, data):
 
 
 ALL_IMAGES = _with_materials(GEAR_IMAGES, (ROOT / "realm/artisan/src/data.rt").read_text(encoding="utf-8"))
-ALL_IMAGES["arena"] = "screens/screen_arena"
+ALL_IMAGES.update({key: f"screens/screen_{key}" for key in ("arena", "guild")})
 
 # The original has no picture of these enemies of an expedition.
 UNSEEN = {"spiderling", "frenzied_wolf", "bandit_grunt", "thorn_vine"}
