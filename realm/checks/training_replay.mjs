@@ -65,7 +65,7 @@ const world = stub(`
   export const prisma = reads({
     player:['findUnique',() => ({username:'Player', currentZoneId:'here', activeEncounterSiteId:db.site ? 'site' : null})],
     encounterSite:['findFirst',() => ({zoneId:'here'})],
-    guildExpeditionMember:['findFirst',() => null],
+    guildExpeditionMember:['findFirst',() => db.away ? {expeditionId:'away'} : null],
     zone:['findUnique',() => ({zoneType:db.town ? 'town' : 'wild'})],
     playerBestiary:['findUnique',({where:{playerId_mobTemplateId:key}}) => db.met[key.mobTemplateId] ? key : null],
     playerBestiaryPrefix:['findUnique',({where:{playerId_mobTemplateId_prefix:key}}) =>
@@ -160,7 +160,7 @@ assert.deepEqual([mobs.length,prefixes.length,actions.length,potions.length],[10
 async function prepare(args) {
   const test = {gear:bare, profile:tank, levels:veteran, prefix:0, rotation:always(0), ...args};
   const r = await hunt({...test, hp:test.hp || (test.hp === 0 ? 1 : undefined)}), f = r.request.split('\t');
-  Object.assign(db,{site:false, town:true, ttl:-2, met:{[mobs[test.mob].id]:prefixes.slice(1)}, hp:test.hp ?? Number(f[6]),
+  Object.assign(db,{site:false, away:false, town:true, ttl:-2, met:{[mobs[test.mob].id]:prefixes.slice(1)}, hp:test.hp ?? Number(f[6]),
     cap:calculateMaxHp({vitalityLevel:test.profile[0],equipmentHealthBonus:test.gear.equipment.health})});
   const request = ['P',...f.slice(0,6),...f.slice(9,26),db.hp,...f.slice(7,9),...f.slice(26,28),f[29],...f.slice(30,34),
     test.rotation.length,...test.rotation.flat()].join('\t');
@@ -242,13 +242,14 @@ for (let n=0; n<400; n++) {
 
 // 5. Every combination of refusals. None of them writes or draws anything.
 const START = Date.UTC(2026,0,1), rat = code('Forest Rat');
-for (let n=0; n<32; n++) {
-  const [site,road,soon,stranger,unmet] = [16,8,4,2,1].map(bit => Boolean(n & bit));
+for (let n=0; n<64; n++) {
+  const [away,site,road,soon,stranger,unmet] = [32,16,8,4,2,1].map(bit => Boolean(n & bit));
   await prepare({mob:rat, seed:7});
-  Object.assign(db,{site, town:!road, ttl:soon ? 20 : -2, met:stranger ? {} : {[mobs[rat].id]:unmet ? [prefixes[1]] : prefixes}});
+  Object.assign(db,{site, away, town:!road, ttl:soon ? 20 : -2, met:stranger ? {} : {[mobs[rat].id]:unmet ? [prefixes[1]] : prefixes}});
   const {error, writes, used} = await train(rat,4,7);
   assert.deepEqual([Boolean(error),writes.length,used > 0],[n > 0,Number(!error),!error]);
   if (site) { assert.equal(error,'ENCOUNTER_SITE_LOCKED'); bump('lockedBySite'); continue; }
+  if (away) { assert.equal(error,'EXPEDITION_LOCKED'); bump('lockedByExpedition'); continue; }
   for (const health of [0,1]) {
     requests.push(['T',Number(!road),START,START+(soon ? 40_000 : 60_000),Number(!stranger),Number(!unmet),health].join('\t'));
     answers.push(error ? 'ERR\t'+error : health ? 'OK\t0' : 'ERR\tNO_HP');
@@ -273,7 +274,7 @@ for (const [at,value] of [[1,0],[7,0],[10,16],[24,0],[24,9999],[25,9999],[26,999
 refused.push(requests[0]+'\t0',fields.slice(0,-1).join('\t'),'P','T\t2\t0\t0\t1\t1\t1');
 
 for (const name of ['victory','defeat','draw','potionReplaced','potionWasted','exhausted','notLearned','interrupted','lastingEffect',
-  'healed','creatureFirst','withoutHealth_defeat','withoutHealthLonger','lockedBySite']) {
+  'healed','creatureFirst','withoutHealth_defeat','withoutHealthLonger','lockedBySite','lockedByExpedition']) {
   assert.ok(counts[name] > 0,'Missing coverage for '+name);
 }
 

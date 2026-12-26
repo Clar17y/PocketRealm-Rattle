@@ -58,6 +58,19 @@ pub fn entry(g: &Game, id: usize) -> Option<&hunt::Entry> {
     else { g.world.as_ref()?.entries.get(id) }
 }
 
+/// The bestiary shown to the player, including what returned from seasons.
+/// Keep the two records separate in storage and add counts in a wider type.
+pub fn sightings(g: &Game, id: usize) -> (u32, [u64; 11]) {
+    let own = entry(g, id);
+    let more = g.seasons.kills(id);
+    let seen = own.map_or(0, |row| row.seen) | more.map_or(0, |row| row.met());
+    let mut kills = [0; 11];
+    for (i, n) in kills.iter_mut().enumerate() {
+        *n = own.map_or(0, |row| row.kills[i] as u64) + more.map_or(0, |row| row.count[i] as u64);
+    }
+    (seen, kills)
+}
+
 fn latest(g: &Game, id: usize) -> Option<&hunt::Log> {
     if id < FOREST_MOBS {
         let log = &g.hunt.as_ref()?.last;

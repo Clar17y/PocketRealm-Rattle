@@ -1,12 +1,15 @@
 """Training against known creatures over HTTP, between real hunts, with a restart after every fight."""
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 import json
 from pathlib import Path
 import re
 import sys
 from time import sleep
 
-from arrival_restart import ROOT
+from arrival_restart import Page, ROOT
+import season_restart as season
 from compare import canonical, check, instance, request
 from event_restart import HOUR
 from lifecycle import NOW, fixture, frame, ok, preserved
@@ -112,7 +115,7 @@ def fight(player, epoch, mob, prefix):
         report = player.get("/log").html
         check("nothing earned", "You earned nothing and lost nothing." in report, True)
     with player.serve(epoch + MINUTE - 1):
-        check("same report", player.get("/log").html.split("<aside")[0], report.split("<aside")[0])
+        check("same report", player.get("/log").html.split("<aside")[0] == report.split("<aside")[0], True)
         check("last second", cooldown(player), 1)
         check("no forms yet", opponents(player), {})
         for action, fields in ((TRAIN, form), ("/play/train", form | STAND_IN)):
@@ -131,12 +134,12 @@ def known(binary, assets):
             create(player, 1)
             rev = player.form(player.get("/"), "/play/gather")
             rev = {k: rev[k] for k in ("player", "rev")}
-            check("away", "Return to town to train." in player.get("/training").html, True)
+            check("away", "You must be in a town to use the training grounds." in player.get("/training").html, True)
             player.refuse(TRAIN, rev | dict(mob=0, prefix=0), 403, "NOT_IN_TOWN")
             page = player.get("/map")
             ok(player.post("/play/travel", player.form(page, "/play/travel", destination=0)))
             rev["rev"] = int(rev["rev"]) + 1
-            check("nobody yet", "You have not beaten a creature yet." in player.get("/training").html, True)
+            check("nobody yet", "No mobs discovered yet." in player.get("/training").html, True)
             player.refuse(TRAIN, rev | dict(mob=0, prefix=0), 400, "MOB_NOT_IN_BESTIARY")
         epoch = forest(player, NOW)
         with player.serve(epoch):
@@ -172,7 +175,7 @@ def known(binary, assets):
             page = player.get("/map")
             ok(player.post("/play/travel", player.form(page, "/play/travel", destination=1)))
             ok(player.post("/play/fight", player.form(player.get("/hunt"), "/play/fight", mob=0)))
-            check("report on the road", player.get("/log").html.split("<aside")[0], report)
+            check("report on the road", player.get("/log").html.split("<aside")[0] == report, True)
     check("different ends", len(ENDS) > 1, True)
     return dict(creatures=len(foes), variants=sum(map(len, foes.values())))
 
@@ -194,7 +197,7 @@ def home(binary, assets, raw):
         with player.serve():
             for path in ("/", "/training", "/log", "/hunt"):
                 player.get(path)
-            check("opens unchanged", save.read_bytes(), raw)
+            check("opens unchanged", save.read_bytes() == raw, True)
             ok(player.post("/play/travel", player.form(player.get("/map"), "/play/travel", destination=0)))
             check("no new record", split(save.read_bytes())[1], [])
             check("known from its journeys", opponents(player), {0: [0], 4: [0]})
@@ -212,7 +215,7 @@ def older(binary, assets, raw):
         # The character had no weapon levels yet, so their record joins.
         check("records", [name in words for name in (b"PR55", b"PR13", b"PR6")], [True]*3)
         with player.serve(NOW + HOUR):
-            check("report", player.get("/log").html, report)
+            check("report", player.get("/log").html == report, True)
         return save.read_bytes()
 
 
@@ -266,6 +269,7 @@ def killed(binary, assets, raw):
             ok(player.post(TRAIN, form))
         after = save.read_bytes()
         for delay in [0, .0005, .001, .002, .003, .005, .01, .05] * 3:
+            COUNTS["kills"] += 1
             save.write_bytes(raw)
             with instance(binary, assets, save.parent, epoch) as (port, process):
                 frame(port, TRAIN, form, abandon=True)
@@ -283,16 +287,92 @@ def killed(binary, assets, raw):
     return sorted(seen)
 
 
+def members(app):
+    """One permanent and one seasonal character. Only their respective files change."""
+    names = season.NAMES[:2]
+    paths = [season.MEMBERS[0], season.inside(1, season.MEMBERS[1])]
+    with season.root(season.Story(app).state) as save:
+        for step in [("create", "Frost", "2023-11-14", "2023-12-14"), ("prepare", 1), ("activate", 1)]:
+            check("prepare season", season.run(app, save, NOW, *step)[0], 0)
+
+        def server():
+            return season.party.server(app, save, season.RESUME, known=season.NAMES)
+
+        def ready(live):
+            return [season.Seat(live, name) for name in names]
+
+        def form(seat):
+            page = Page(seat.get("/training"))
+            controls = next(fields for path, fields in page.forms if path == seat.client.base + TRAIN)
+            values = {c["name"]: c.get("value", "0") for c in controls}
+            check("ordered party form", list(values), ["csrf", "player", "rev", "mob", "prefix"])
+            return values
+
+        def send(seat, values):
+            season.expect(seat.client.request(TRAIN, values), 200)
+
+        def verify(before, players, expected):
+            check("only the trained characters changed", season.changed(before, save), set(paths[:expected]))
+            current = season.files(save)
+            for i, seat in enumerate(players):
+                seconds = seat.client.api("training/cooldown")["cooldownSeconds"]
+                check("individual wait", seconds, 60 if i < expected else 0)
+                if i < expected:
+                    only_the_report(before[paths[i]], current[paths[i]])
+                    check("own report", "Training Complete" in seat.get("/log"), True)
+
+        with server() as live:
+            players = ready(live)
+            players[1].turn("season-join", rev=1, name="Fern")
+            for seat in players:
+                seat.act("fight", mob=0)
+                seat.act("travel", destination=0)
+            before = season.files(save)
+            forms = list(map(form, players))
+            # Stop between two members' writes. Each training fight is a single replacement.
+            send(players[0], forms[0])
+            live.proc.kill()
+            live.proc.wait()
+        with server() as live:
+            players = ready(live)
+            verify(before, players, 1)
+            send(players[1], form(players[1]))
+            verify(before, players, 2)
+
+        with season.clock(NOW + MINUTE), server() as live:
+            players = ready(live)
+            before = season.files(save)
+            forms = list(map(form, players))
+            start = Barrier(2)
+
+            def train(pair):
+                start.wait(timeout=10)
+                send(*pair)
+
+            with ThreadPoolExecutor(max_workers=2) as workers:
+                list(workers.map(train, zip(players, forms)))
+            verify(before, players, 2)
+            with season.guard(save):
+                for seat, values in zip(players, forms):
+                    season.expect(seat.client.request(TRAIN, values), 409, "STALE_FORM")
+        check("end season", season.run(app, save, NOW + MINUTE, "end", 1)[0], 0)
+        with season.clock(NOW + 2*MINUTE), server() as live:
+            seat = season.Seat(live, names[1])
+            with season.guard(save):
+                seat.act("train-creature", 403, "SEASON_ENDED", mob=0, prefix=0)
+
+
 def run(binary, assets):
     foes = known(binary, assets)
     locked(binary, assets)
+    members((binary, assets))
     trained = older(binary, assets, home(binary, assets, rooms(binary, assets)))
     numbers = damaged(binary, assets, trained)
     # How often the fight was already saved depends on the machine.
-    print("killed with the fight saved:", killed(binary, assets, trained), file=sys.stderr)
+    check("both sides of the replacement", killed(binary, assets, trained), [False, True])
     return dict(ends=dict(sorted(ENDS.items())), **foes, damaged=numbers, **COUNTS, passed=[
         "restarts", "lost_responses", "stale_forms", "shared_minute", "refusals", "no_health", "site_fight", "nothing_else",
-        "older_save", "damage", "kill"])
+        "older_save", "damage", "kill", "two_members", "between_writes", "active_season", "ended_season"])
 
 
 if __name__ == "__main__":

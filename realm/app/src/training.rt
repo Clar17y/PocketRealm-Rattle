@@ -23,7 +23,7 @@ pub struct Training {
 /// A saved fight is checked against the same marks. They only grow, so a
 /// stricter list for new fights has to leave that check alone.
 fn met(g: &Game, mob: u32, prefix: u32) -> (bool, bool) {
-    let seen = badge_events::entry(g, mob as usize).map_or(0, |row| row.seen);
+    let (seen, _) = badge_events::sightings(g, mob as usize);
     (seen != 0, prefix == 0 || (prefix <= 10 && seen >> prefix & 1 != 0))
 }
 
@@ -66,6 +66,8 @@ impl Training {
     pub fn validate(&self, g: &Game) -> Outcome<()> {
         let mut levels = study::levels_at(g, self.at);
         levels[..3].copy_from_slice(&[self.hero.level, self.hero.form.ranged, self.hero.form.magic]);
+        // Both reports use the same cooldown, in either order.
+        if g.last.is_some_and(|b| siteplay::wait(b.at.min(self.at), b.at.max(self.at)) != 0) { return Err(BAD_SAVE); }
         if g.origin.as_ref().is_some_and(|o| self.at < o.created) || met(g, self.mob, self.prefix) != (true, true)
             || !talents::validate(&self.book, &levels) { return Err(BAD_SAVE); }
         self.hero.check(g, self.at, false)?;
@@ -163,6 +165,26 @@ pub mod tests {
         assert_eq!((other.cooldown(at + 60_000), other.field.seed), (60, own.field.seed));
         assert_eq!(refusal(&other, mob, prefix, at + 119_999), Some("TRAINING_COOLDOWN"));
         assert_eq!(refusal(&other, mob, prefix, at + 120_000), None);
+        let mut back = act(&other, Action::TrainOn(mob, prefix), at + 120_000);
+        for offset in [1, 60_000, 119_999] {
+            back.training.as_mut().unwrap().at = at + offset;
+            assert_eq!(Game::decode(&back.encode(), at + 120_000).err(), Some(BAD_SAVE));
+        }
+    }
+
+    #[test]
+    fn a_full_save_cannot_start_a_fight_or_its_cooldown() {
+        let (g, at) = home();
+        let slot = rotations::Slot { normal:2, condition:3, resource:0, threshold:0, effect:"x".to_string(), then:1 };
+        let mut g = act(&g, Action::Template(Edit::New("Long".to_string(), slot)), at);
+        let room = localsave::MAX_PAYLOAD_LEN - g.encode().len();
+        g.templates.items[0].slots[0].effect.push_str(&"x".repeat(room / 2));
+        let before = g.encode();
+        let g = Game::decode(&before, at).unwrap();
+        let form = format!("player=Hazel&rev={}&mob={}&prefix=0", g.version, known(&g)[0].0);
+        let hall = crate::casino_store::Hall::alone(&g, at);
+        assert_eq!(crate::Server::plan(&g, "/play/train-creature", &form, at, &hall, None).err(), Some("CAMPAIGN_LIMIT"));
+        assert!(g.encode() == before && g.cooldown(at) == 0 && g.training.is_none());
     }
 
     #[test]

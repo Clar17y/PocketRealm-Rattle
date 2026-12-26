@@ -1150,7 +1150,7 @@ pub mod tests {
     #[test]
     fn an_expedition_locks_real_forms_only() {
         let known = |path: &str| !matches!(crate::api::form(path, ""), Err("NOT_FOUND"));
-        for verb in ["explore", "fight", "room", "world-room", "site-start", "train", "travel", "gather", "gather-world", "craft",
+        for verb in ["explore", "fight", "room", "world-room", "site-start", "train", "train-creature", "travel", "gather", "gather-world", "craft",
             "forge-upgrade", "forge-reroll"] {
             let path = format!("/play/{}", verb);
             assert!(locked(&path) && known(&path), "{verb}");

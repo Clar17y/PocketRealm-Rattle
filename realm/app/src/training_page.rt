@@ -14,9 +14,9 @@ fn plural(n: usize) -> &'static str { if n == 1 { "" } else { "s" } }
 fn known(g: &Game) -> Vec<(roster::Mob, u32)> {
     let mut found = Vec::new();
     for id in 0..roster::MOB_COUNT {
-        let Some(row) = badge_events::entry(g, id as usize) else { continue };
-        if row.kills.iter().all(|&n| n == 0) { continue; }
-        if let Some(m) = roster::mob(id) { found.push((m, row.seen)); }
+        let (seen, kills) = badge_events::sightings(g, id as usize);
+        if kills.iter().all(|&n| n == 0) { continue; }
+        if let Some(m) = roster::mob(id) { found.push((m, seen)); }
     }
     found.sort_by_key(|(m, _)| (m.zone, m.name));
     found
@@ -46,10 +46,10 @@ fn opponent(out: &mut String, g: &Game, m: &roster::Mob, seen: u32) {
 
 /// True when there is somebody to train against.
 pub fn opponents(out: &mut String, g: &Game, v: &View) -> bool {
-    out.push_str("<h2>Known creatures</h2>");
+    out.push_str("<h2>Select Opponent</h2>");
     let known = known(g);
     if known.is_empty() {
-        out.push_str(r#"<p>You have not beaten a creature yet. <a href="/map">Explore the world</a> to find one.</p>"#);
+        out.push_str(r#"<p>No mobs discovered yet. <a href="/map">Explore the world to encounter enemies!</a></p>"#);
         return false;
     }
     if v.hp == 0 {
@@ -85,8 +85,8 @@ pub fn report(out: &mut String, t: &Training) -> Outcome<()> {
     let _ = write!(out, r#"<div class="opponent"><img alt="" src="/{}.webp"><div><h1>{}</h1>
 <h2>{}</h2><p>{} · Level {}</p></div></div>
 <p>{} round{} · {} acted first<br>{} damage dealt · {} damage taken</p>
-<div class="notice">Training is over. You earned nothing and lost nothing.</div>
-<div class="continue"><a class="primary" href="/training">Back to training</a><a href="/templates">Combat templates</a><a href="/equipment">Equipment</a></div>"#,
+<div class="notice"><strong>Training Complete — No rewards earned</strong><br>You earned nothing and lost nothing.</div>
+<div class="continue"><a class="primary" href="/training">Back to Training</a><a href="/templates">Combat templates</a><a href="/equipment">Equipment</a></div>"#,
         m.icon, match f.outcome { 1 => "Victory", 2 => "Defeat", _ => "Draw" }, name, variant(t.prefix), m.level,
         f.rounds, plural(f.rounds as usize), if f.first == 1 { "You" } else { name.as_str() }, dealt, taken);
     let _ = write!(out, r#"<h2>Combat summary</h2><p>Start → end of combat · {} level {} · {}<br>
@@ -95,7 +95,7 @@ Your HP {} → {} · Enemy HP {} → {}<br>Stamina {} → {} · Mana {} → {}</
         h.hp, f.hp, f.maximum, f.enemy, h.stamina, f.stamina, h.mana, f.mana);
     bonuses(out, h.level, h.form, h.mask, &h.worn)?;
     let _ = write!(out, r#"<p>Potions stay in your bag during training.</p></details>
-<small>Combat template · {} step{}</small><h2>Round history</h2><div class="log">"#, t.slots.len(), plural(t.slots.len()));
+<small>Combat template · {} step{}</small><h2>Training Replay</h2><div class="log">"#, t.slots.len(), plural(t.slots.len()));
     for (i, (row, step)) in f.log.iter().zip(&b.steps).enumerate() { hunt_round(out, i + 1, row, step, &name, a.skill); }
     out.push_str("</div>");
     Ok(())
@@ -147,6 +147,25 @@ mod tests {
     }
 
     #[test]
+    fn training_remembers_creatures_returned_from_a_season() {
+        use crate::guide_store::tests::pupil;
+        use crate::season_log::Step;
+        let (season, at) = home();
+        let g = pupil(Game::create(at, "Rowan").unwrap(), at);
+        let g = act(&g, Action::Tutorial(6), at);
+        let g = act(&g, Action::Travel(0), at);
+        assert!(known(&g).is_empty());
+        let merged = act(&g, Action::Season(Step::Merge(1, Box::new(season), [0; 7])), at);
+        let (mob, seen) = known(&merged).into_iter().max_by_key(|(m, _)| m.id).unwrap();
+        let prefix = seen.trailing_zeros();
+        assert!(page(&merged, "/training", at).contains(&escape_html(mob.name)));
+        let trained = act(&merged, Action::TrainOn(mob.id, prefix), at);
+        let raw = String::from_utf8(trained.encode()).unwrap();
+        assert!(raw.starts_with("PR55 ") && raw.contains(" PR50 6 0 PR38 "));
+        assert!(page(&trained, "/log", at).contains(&escape_html(mob.name)));
+    }
+
+    #[test]
     fn the_report_belongs_to_the_newer_training_fight() {
         let (g, at) = home();
         let (mob, prefix) = *met(&g).iter().find(|f| f.1 != 0 && known(&g).iter().any(|k| k.0.id == f.0)).unwrap();
@@ -157,7 +176,8 @@ mod tests {
         assert!(log.contains("You earned nothing and lost nothing."));
         assert_eq!(log.matches(r#"<details class="hunt-round"#).count(), fight.rounds as usize);
         // The list waits, comes back with the last variant chosen and keeps the zone open.
-        assert!(!page(&own, "/training", at + 59_999).contains("/play/train"));
+        let waiting = page(&own, "/training", at + 59_999);
+        assert!(!waiting.contains("/play/train") && waiting.contains(r#"http-equiv="refresh" content="1""#));
         let later = page(&own, "/training", at + 60_000);
         assert!(later.contains(&format!(r#"<option value="{}" selected>"#, prefix)) && later.contains(r#"<details class="hunt-loadout" open>"#));
         let other = act(&own, Action::Train(1, 1, 1), at + 60_000);
@@ -176,7 +196,7 @@ mod tests {
         let at = 1_700_000_000_000;
         let g = act(&Game::create(at, "Rowan").unwrap(), Action::Travel(0), at);
         let html = page(&g, "/training", at);
-        assert!(html.contains("You have not beaten a creature yet.") && html.contains(r#"action="/play/train""#));
+        assert!(html.contains("No mobs discovered yet.") && html.contains(r#"action="/play/train""#));
         assert!(!html.contains("/play/train-creature"));
         let (mut g, at) = home();
         (g.hero.hp, g.hero.hp_at, g.hero.cleared_at_zero) = (0, at, true);

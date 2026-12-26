@@ -2043,24 +2043,16 @@ pub fn variant(code: u32) -> &'static str {
 }
 
 fn sightings(out: &mut String, g: &Game, mob: u32) {
-    let record = if mob < 11 {
-        g.hunt.as_ref().and_then(|h| h.entries.get(mob as usize))
-    } else {
-        g.world.as_ref().and_then(|w| w.entries.get(mob as usize))
-    };
-    // A season that is over can have added to what this character did itself.
-    let more = g.seasons.kills(mob as usize);
-    let seen = record.map_or(0, |entry| entry.seen) | more.map_or(0, |k| k.met());
+    let (seen, counts) = crate::badge_events::sightings(g, mob as usize);
     if seen == 0 { out.push_str("<p>Not yet encountered · 0 kills</p>"); return; }
-    let count = |i: usize| record.map_or(0, |entry| entry.kills[i] as u64) + more.map_or(0, |k| k.count[i] as u64);
-    let total: u64 = (0..11).map(count).sum();
+    let total: u64 = counts.iter().sum();
     let _ = write!(out, "<details><summary>Previous encounters · {} kill{}</summary>",
         amount(total), if total == 1 { "" } else { "s" });
     for i in (0..11).filter(|i| seen & (1u32 << i) != 0) {
-        let kills = count(i);
+        let kills = counts[i];
         let _ = write!(out, "<p>{} · {} kill{}</p>", variant(i as u32), amount(kills), if kills == 1 { "" } else { "s" });
     }
-    if let Some(entry) = record.filter(|entry| entry.injury.hp != 0) {
+    if let Some(entry) = crate::badge_events::entry(g, mob as usize).filter(|entry| entry.injury.hp != 0) {
         let _ = write!(out, "<p>Last wounded at {} / {} HP. It may heal before you meet again.</p>",
             entry.injury.hp, entry.injury.maximum);
     }
@@ -2846,10 +2838,11 @@ fn action(code: u32) -> &'static str {
 }
 
 fn training(out: &mut String, g: &Game, v: &View, time: u64) {
-    let _ = write!(out, r#"<section class="panel content"><div class="arena"><small>{}</small><h1>Training grounds</h1></div>
-<p>Practice against foes you know, once a minute. Your health, turns and inventory stay untouched.</p>"#, here(g));
+    let _ = write!(out, r#"<section class="panel content"><div class="arena"><small>{}</small><h1>Training Grounds</h1></div>
+<p>Practice against known foes — no rewards, no risk</p>
+<p>Training fights grant no XP, loot, or gold. Your health, turns and inventory stay untouched.</p>"#, here(g));
     if !in_town(g) {
-        out.push_str(r#"<p>Return to town to train.</p><a class="primary" href="/map">World map</a></section>"#);
+        out.push_str(r#"<h2>Training Grounds Unavailable</h2><p>You must be in a town to use the training grounds.</p><a class="primary" href="/map">World map</a></section>"#);
         return;
     }
     if g.version == u32::MAX {
@@ -2858,7 +2851,8 @@ fn training(out: &mut String, g: &Game, v: &View, time: u64) {
     }
     let left = g.cooldown(time);
     if left != 0 {
-        let _ = write!(out, r#"<p class="notice">Your next bout is available in {} seconds.</p>
+        again(out, left, "/training", false);
+        let _ = write!(out, r#"<p class="notice"><strong>Cooldown</strong> · Your next bout is available in {} seconds.</p>
 <a class="primary" href="/log">View last battle</a> <a href="/training">Check cooldown</a></section>"#, left);
         return;
     }
@@ -3649,8 +3643,8 @@ pub fn reason(code: &str, path: &str) -> &'static str {
         "STALE_FORM" => "Something changed after this page was opened, so this time nothing was done. If you pressed the button twice, the first press may already have counted. Open the page again to see where things stand.",
         "TRAINING_COOLDOWN" => "Your fighter needs a moment. Check the training grounds again shortly.",
         "UNKNOWN_TRAINING_CHOICE" => "Choose an opponent and a combat action for each round.",
-        "MOB_NOT_IN_BESTIARY" => "You have not met this creature yet. Beat it in the wild first.",
-        "PREFIX_NOT_IN_BESTIARY" => "You have not met this variant yet.",
+        "MOB_NOT_IN_BESTIARY" => "You have not encountered this mob",
+        "PREFIX_NOT_IN_BESTIARY" => "You have not encountered this prefix variant",
         "IS_RECOVERING" => "Visit camp and recover before continuing.",
         "NO_HP" => "Rest or use a health potion before starting another fight.",
         "NOT_RECOVERING" => "You are already on your feet.",
