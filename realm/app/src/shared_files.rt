@@ -57,12 +57,19 @@ pub mod tests {
     /// The files of this folder, as a game that starts now sees them.
     pub fn seen(store: &Store) -> SharedFiles { SharedFiles::open(store).unwrap() }
 
+    /// A new folder under this name. Tests run at the same time, each on a
+    /// thread of its own, so a name only has to be free within its test.
+    pub fn folder(name: &str) -> String {
+        let dir = format!("/tmp/pocketrealm-{}-{}-{:?}", name, std::process::id(), std::thread::current().id());
+        fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        dir
+    }
+
     // Whichever file is written, each of the others can stop it.
     #[test]
     fn a_write_depends_on_every_other_file() {
         let group = Circle::fixture(&["Alder", "Briar"], 0, Vec::new());
-        let dir = format!("/tmp/pocketrealm-shared-{}", std::process::id());
-        fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        let dir = folder("shared");
         let store = Store::open_party(&dir).unwrap();
         let root = group.encode(false);
         assert_eq!(store.commit(None, &root), Ok(true));

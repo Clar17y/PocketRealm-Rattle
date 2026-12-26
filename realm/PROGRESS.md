@@ -8,7 +8,7 @@
 
 Try [creating a character](arrival/README.md), taking a starter weapon and learning a talent. Hunt a Field Mouse, check the battle log and reopen the same character after restarting the server. Each character has a separate save. In solo mode anyone who can reach the server can open those saves. The [private group mode](friends/README.md) uses separate accounts and campaigns.
 
-There are playable features in **25 of the 27 areas** in the [original screen switch](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/app/game/GameScreenRenderer.tsx). One original screen can cover several local pages. A row here means a player can do the listed actions. It makes no claim of complete parity. The links lead to the evidence from the release that introduced or extended each action.
+There are playable features in **26 of the 27 areas** in the [original screen switch](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/app/game/GameScreenRenderer.tsx). One original screen can cover several local pages. A row here means a player can do the listed actions. It makes no claim of complete parity. The links lead to the evidence from the release that introduced or extended each action.
 
 | Original area | What the local player can do | Evidence |
 |---|---|---|
@@ -25,6 +25,7 @@ There are playable features in **25 of the 27 areas** in the [original screen sw
 | `mail` | Send paid letters to accepted friends in a local group, read and answer them and delete your own copies. | [Letters and recovery](mail/results/REPORT.md) |
 | `leaderboard` | Compare levels, experience, skills, kills, boss damage, Arena records and casino results with the players of a local group or only with friends. | [Ranks and visibility](standings/results/REPORT.md) · [Boss damage](vex/results/REPORT.md) · [Casino](casino/results/REPORT.md) · [Arena](pvp/results/REPORT.md) |
 | `arena` | Scout and attack another member of a local group, also while that player is away. Both ratings change. Read alerts, watch the replay, take revenge, or fight a friend for practice. | [Fights between players](pvp/results/REPORT.md) |
+| `guild` | Found or join a guild in a local group. Members pay a tax into its treasury, work on contracts and projects, and go on expeditions of five rooms in timed rounds. The leader and the officers buy upgrades. The shop for the tokens they earn there has no goods yet, as in the original. | [Guilds](guilds/results/REPORT.md) · [Expeditions](raids/results/REPORT.md) |
 | `worldEvents` | See which events change enemies, encounters or gathering and how long they last, and find one while exploring. Fight one of two world bosses with a local group in timed rounds, collect the rewards and look back at your fights. | [Events](worldevents/results/REPORT.md) · [World bosses](encounters/results/REPORT.md) |
 | `vex` | Trade the trophies of a world boss and gold for a shield, more durability or a stone with four bonuses. | [Trades and their effects](vex/results/REPORT.md) |
 | `casino` | Trade turns for gold in a town and bet on one roulette wheel, alone or with a local group. See your last bets and the last numbers. | [Bets and payments](casino/results/REPORT.md) |
@@ -42,7 +43,6 @@ There are playable features in **25 of the 27 areas** in the [original screen sw
 
 | Original areas | Outstanding work |
 |---|---|
-| `guild` | Guilds and expeditions. |
 | `admin` | Administration. |
 
 ## Work beyond the screen list

@@ -524,7 +524,7 @@ impl State {
             if at < state.updated || at > now || what.actors().iter().any(|&a| group.name(a).is_err()) { return Err(BAD_SAVE); }
             let mut file = || -> Outcome<Vec<u8>> {
                 let size = input.word()? as usize;
-                if size == 0 || size > localsave::MAX_PAYLOAD_LEN { return Err(BAD_SAVE); }
+                if size == 0 || size > localsave::MAX_MEMBER_LEN { return Err(BAD_SAVE); }
                 Ok(input.take(size)?.to_vec())
             };
             Some(Decision { at, what, before:[file()?, file()?] })
@@ -696,7 +696,7 @@ pub mod tests {
         }
         state.trim();
         assert!(state.lost != 0 && state.attacks.len() == 4032 && state.notices.len() == 3200);
-        let full = vec![b'x'; localsave::MAX_PAYLOAD_LEN];
+        let full = vec![b'x'; localsave::MAX_MEMBER_LEN];
         let d = Decision { at:group.created, what:Command::Fight(1, 2), before:[full.clone(), full] };
         let size = state.encode(&group, Some(&d)).len();
         assert!(size > 8_000_000 && size <= localsave::MAX_ARENA_LEN, "{} bytes", size);

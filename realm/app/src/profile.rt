@@ -3,6 +3,7 @@
 use crate::state::{as_u32, number, Game, Outcome, BAD_SAVE};
 use crate::attire::{self, Worn, EMPTY};
 use crate::event_log::{CALM, Marks, NOTED};
+use crate::guild_log::Boon;
 use attributes::Stats;
 use std::fmt::Write;
 
@@ -13,12 +14,17 @@ pub const WORLD_HUNT: usize = 3;
 pub const TRAVEL: usize = 4;
 pub const WORLD_JOURNEY: usize = 5;
 pub const WORLD_ROOM: usize = 6;
+/// Rooms with a template keep everything but the guild's bonus in PR35.
+pub const OPEN_ROOM: usize = 7;
+pub const LAST_ROOM: usize = 8;
+pub const LANES: usize = 9;
 
 pub struct Profiles {
     pub current: Stats,
     pub past: [Stats;7],
     pub worn: [Worn;7],
     pub forms: [styles::Form;7],
+    pub boons: [Boon;LANES],
     pub marks: [Marks;7],
     pub found: [u32;2],
 }
@@ -39,19 +45,20 @@ struct Input {
     mask: u32,
     level: u32,
     form: styles::Form,
+    boon: Boon,
     skill_xp: u32,
     character_xp: u32,
 }
 
 fn inputs(g: &Game) -> [Option<Input>;7] {
     let w = g.world.as_ref();
-    let hunt = |b: &crate::hunt::Log| Input { at:b.at, stats:b.stats, worn:b.worn, mask:b.mask, level:b.level, form:b.form,
+    let hunt = |b: &crate::hunt::Log| Input { at:b.at, stats:b.stats, worn:b.worn, mask:b.mask, level:b.level, form:b.form, boon:b.boon,
                 skill_xp:b.skill_xp, character_xp:b.character_xp };
-    let trip = |t: &crate::world::Trip| Input { at:t.at, stats:t.stats, worn:t.worn, mask:t.mask, level:t.level, form:t.form,
+    let trip = |t: &crate::world::Trip| Input { at:t.at, stats:t.stats, worn:t.worn, mask:t.mask, level:t.level, form:t.form, boon:t.boon,
                 skill_xp:t.skill_xp, character_xp:t.character_xp };
     [
         g.hunt.as_ref().filter(|h| h.last.at != 0).map(|h| hunt(&h.last)),
-        g.room.as_ref().and_then(|r| r.last.as_ref()).map(|b| Input { at:b.at, stats:b.stats, worn:b.worn, mask:b.mask, level:b.level, form:b.form,
+        g.room.as_ref().and_then(|r| r.last.as_ref()).map(|b| Input { at:b.at, stats:b.stats, worn:b.worn, mask:b.mask, level:b.level, form:b.form, boon:b.boon,
                 skill_xp:b.skill_xp, character_xp:b.character_xp }),
         g.journey.as_ref().filter(|j| j.last.at != 0).map(|j| {
             let b = &j.last;
@@ -61,7 +68,7 @@ fn inputs(g: &Game) -> [Option<Input>;7] {
                 let xp = crate::discipline::total(g, 0);
                 field::level(xp.saturating_sub(b.skill_xp))
             } else { b.level };
-            Input { at:b.at, stats:b.stats, worn:b.worn, mask:b.mask, level, form:b.form,
+            Input { at:b.at, stats:b.stats, worn:b.worn, mask:b.mask, level, form:b.form, boon:b.boon,
                 skill_xp:b.skill_xp, character_xp:b.character_xp }
         }),
         w.and_then(|m| m.hunt.as_ref()).map(|h| hunt(&h.input)),
@@ -69,10 +76,21 @@ fn inputs(g: &Game) -> [Option<Input>;7] {
         w.and_then(|m| m.journey.as_ref()).map(trip),
         g.ruins.as_ref().map(|r| {
             let b = &r.last;
-            Input { at:b.at, stats:b.stats, worn:b.worn, mask:b.mask, level:b.level, form:b.form,
+            Input { at:b.at, stats:b.stats, worn:b.worn, mask:b.mask, level:b.level, form:b.form, boon:b.boon,
                 skill_xp:b.skill_xp, character_xp:b.character_xp }
         }),
     ]
+}
+
+/// The guild bonuses of every stored fight. PR33 holds them.
+pub fn boons(g: &Game) -> [Boon;LANES] { lanes(g, g.sites.as_ref().map_or([Boon::NONE; 2], |log| log.boons())) }
+
+/// A save is written without its rooms with a template, so they come apart.
+pub fn lanes(g: &Game, rooms: [Boon;2]) -> [Boon;LANES] {
+    let mut boons = [Boon::NONE; LANES];
+    for (boon, row) in boons.iter_mut().zip(inputs(g)) { *boon = row.map_or(Boon::NONE, |b| b.boon); }
+    boons[OPEN_ROOM..].copy_from_slice(&rooms);
+    boons
 }
 
 // PR12 stores only working gear. Start PR13 on the first departure
@@ -178,7 +196,7 @@ pub fn read_equipment(fields: &mut std::str::Split<'_, char>) -> Outcome<[Worn;7
 impl Profiles {
     pub fn starter(named: bool) -> Self {
         let first = crate::origin::initial_stats(named);
-        Profiles { current:first, past:[first;7], worn:[EMPTY;7], forms:[styles::PLAIN;7],
+        Profiles { current:first, past:[first;7], worn:[EMPTY;7], forms:[styles::PLAIN;7], boons:[Boon::NONE;LANES],
             marks:[CALM;7], found:[NOTED;2] }
     }
 

@@ -6,6 +6,9 @@ use crate::state::{Action, Outcome, number};
 use rotations::Slot;
 
 const INVALID: &str = "INVALID_FORM";
+/// The longest name of an effect in a new step, in bytes. The original takes
+/// any length, but here it fills a save file. Older saves keep what they have.
+const EFFECT: usize = 64;
 
 fn text(encoded: &str, invalid_value: &'static str) -> Outcome<String> {
     let result = decoded(encoded)?;
@@ -38,17 +41,17 @@ impl<'a> Form<'a> {
         let condition = self.number("condition")?;
         let resource = self.number("resource")?;
         let threshold = self.number("threshold")?;
-        let effect = text(self.read("effect")?, "INVALID_SLOT")?;
+        let mut effect = text(self.read("effect")?, "INVALID_SLOT")?;
         let then = self.number("then")?;
         // All controls submit even when their condition is not selected.
         // Discard inactive settings so the stored representation is unique.
-        if resource > 2 || threshold > 100 { return Err("INVALID_SLOT"); }
         let pool = matches!(condition, 1 | 2);
+        if !(3..=6).contains(&condition) { effect.clear(); }
+        if resource > 2 || threshold > 100 || effect.len() > EFFECT { return Err("INVALID_SLOT"); }
         Ok(Slot {
-            normal, condition, then,
+            normal, condition, effect, then,
             resource:if pool { resource } else { 0 },
             threshold:if pool { threshold } else { 0 },
-            effect:if (3..=6).contains(&condition) { effect } else { String::new() },
         })
     }
 }
@@ -90,6 +93,20 @@ mod tests {
         assert_eq!(text("%zz", "INVALID_TEMPLATE_NAME"), Err("INVALID_FORM"));
         for bad in ["rev=1&id=2&id=3", "rev=1", "rev=1&id=3&", "rev=1&id=04",
             "rev=0&rev=2&id=4", "rev=1&id=4294967296"] { assert!(parse("activate", bad).is_err()); }
+    }
+
+    #[test]
+    fn a_new_step_takes_the_name_of_an_effect_up_to_64_bytes() {
+        let step = |condition: u32, effect: &str| parse("add", &format!(
+            "rev=1&id=1&normal=0&condition={}&resource=0&threshold=0&effect={}&then=3", condition, effect));
+        for (text, bytes) in [("x".repeat(64), 64), ("%E7%81%AB".repeat(21) + "x", 64), ("x".repeat(65), 65), ("%E7%81%AB".repeat(22), 66)] {
+            match step(4, &text) {
+                Ok((1, Action::Template(Edit::Add(1, s)))) => assert_eq!((s.effect.len(), bytes), (64, 64)),
+                refused => assert!(bytes > 64 && matches!(refused, Err("INVALID_SLOT")), "{bytes}"),
+            }
+        }
+        // A long name from an older save is no obstacle to a step without one.
+        assert!(matches!(step(0, &"x".repeat(65)), Ok((1, Action::Template(Edit::Add(1, s)))) if s.effect.is_empty()));
     }
 
     #[test]

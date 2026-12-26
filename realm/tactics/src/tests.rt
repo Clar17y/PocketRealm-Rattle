@@ -1,6 +1,6 @@
 #![dialect(Rust)]
 
-use super::{Battle, ambush, cast, hunt, hunt_changed, pattern, threshold, F};
+use super::{Battle, alone, ambush, cast, hunt, hunt_changed, pattern, threshold, F};
 use rotations::{Slot, plain};
 
 // Unit tests supply all definitions independently of the simulated levels.
@@ -14,7 +14,7 @@ fn run(
 ) -> Battle {
     let form = styles::Form { ranged: level, magic: level, broken: 0 };
     hunt(&attributes::starter(), hp, stamina, mana, level, 0, &[0; 12], form,
-        mob, 0, 0, seed, slots, &ALL, stock).unwrap()
+        mob, 0, 0, seed, slots, &ALL, stock, alone()).unwrap()
 }
 
 fn actions(indices: &[u32]) -> Vec<Slot> {
@@ -126,7 +126,7 @@ fn stamina_exception_draw_strongest_stock_and_single_fallback() {
     assert_eq!(b.consumed, stock);
     assert_eq!(b.cost, [5, 0, 0]);
     let (draw, s, m) = ambush(&attributes::starter(), 125, F::new(0.0), F::new(0.0),
-        1, 0, &[0; 12], styles::PLAIN, 0, 0, 0, 44, &[plain(7)], &ALL, &stock).unwrap();
+        1, 0, &[0; 12], styles::PLAIN, 0, 0, 0, 44, &[plain(7)], &ALL, &stock, alone()).unwrap();
     assert_eq!(draw, b);
     assert_eq!((s.to_bits(), m.to_bits()), (103.0f64.to_bits(), 53.0f64.to_bits()));
     for (id, order) in [(6, vec![3, 2, 0]), (7, vec![11, 10, 1]), (8, vec![13, 8, 7, 6, 12])] {
@@ -236,7 +236,7 @@ fn strict_conditions_live_unlocks_and_named_effects() {
     assert_eq!(b.steps[..5].iter().map(|s| s.action).collect::<Vec<_>>(), [16, 47, 49, 29, 36]);
     let slot = Slot { condition: 2, then: 9, ..plain(12) };
     let locked = hunt(&attributes::starter(), 125, 100, 50, 1, 0, &[0; 12], styles::PLAIN,
-        0, 0, 0, 44, &[plain(12), slot], &talents::EMPTY, &NONE).unwrap();
+        0, 0, 0, 44, &[plain(12), slot], &talents::EMPTY, &NONE, alone()).unwrap();
     assert_eq!((locked.steps[0].intended, locked.steps[0].reason), (12, 4));
     assert_eq!((locked.steps[1].action, locked.steps[1].reason), (3, 6));
 }
@@ -249,7 +249,7 @@ fn all_ids_and_named_extreme_build() {
     let form = styles::Form { ranged: 40, magic: 60, broken: 42 };
     for id in 0..50 {
         let b = hunt(&s, 100, 100, 100, 40, 0, &[0; 12], form, 0, 0, 1, 44,
-            &[plain(id)], &ALL, &[1; 14]).unwrap();
+            &[plain(id)], &ALL, &[1; 14], alone()).unwrap();
         let step = b.steps[0];
         assert_eq!(step.intended, id);
         assert_eq!(step.action, if id == 9 { 3 } else { id });
@@ -274,14 +274,14 @@ fn merged_cast_order_and_untemplated_regression() {
         let player = || styles::prepare(&s, 130, 20, 15, &[0; 12], form, false).unwrap();
         let old = frontier::styled(player(), id, prefix, 100, 50, styles::levels(20, form), 0, id).unwrap();
         let b = hunt(&s, 130, 100, 50, 20, 15, &[0; 12], form, id, prefix,
-            0, id, &[], &talents::EMPTY, &NONE).unwrap();
+            0, id, &[], &talents::EMPTY, &NONE, alone()).unwrap();
         assert_eq!(b.fight, old, "mob {}", id);
 
         let (st, mp) = (F::new(10.25), F::new(0.875));
         let (elite, x, y) = frontier::styled_ambush(player(), id, prefix, 1, st, mp,
             styles::levels(20, form), id).unwrap();
         let (battle, a, b) = ambush(&s, 130, st, mp, 20, 15, &[0; 12], form, id, prefix,
-            1, id, &[plain(0)], &talents::EMPTY, &NONE).unwrap();
+            1, id, &[plain(0)], &talents::EMPTY, &NONE, alone()).unwrap();
         assert_eq!(battle.fight, elite, "elite mob {}", id);
         assert_eq!((a.to_bits(), b.to_bits()), (x.to_bits(), y.to_bits()), "elite mob {}", id);
     }
@@ -302,7 +302,7 @@ fn consecutive_ambushes_restart_slots_and_sickness_but_carry_pools_and_stock() {
         (14, 2, 14, 419_128_750, 103, 17, 35, 0x403c_3fff_ffff_fffa, 49.375),
     ] {
         let (b, s, m) = ambush(&attributes::starter(), hp, stamina, mana, 20, 0, &[0; 12],
-            form, 0, 0, 0, seed, &slots, &talents::EMPTY, &stock).unwrap();
+            form, 0, 0, 0, seed, &slots, &talents::EMPTY, &stock, alone()).unwrap();
         let f = &b.fight;
         assert_eq!((f.outcome, f.rounds, f.used, f.seed, f.hp), (1, rounds, used, end, health));
         assert_eq!((b.steps[0].intended, b.steps[0].potion), (7, potion));
@@ -320,7 +320,7 @@ fn consecutive_ambushes_restart_slots_and_sickness_but_carry_pools_and_stock() {
 fn elite_after_prefix_uses_promoted_hp_xp_and_original_rotation() {
     let form = styles::Form { ranged: 100, magic: 100, broken: 0 };
     let (b, s, m) = ambush(&attributes::starter(), 125, F::new(100.25), F::new(100.375),
-        100, 0, &[0; 12], form, 7, 8, 1, 44, &actions(&[30, 21, 43, 44]), &ALL, &NONE).unwrap();
+        100, 0, &[0; 12], form, 7, 8, 1, 44, &actions(&[30, 21, 43, 44]), &ALL, &NONE, alone()).unwrap();
     let f = &b.fight;
     assert_eq!((f.maximum, f.xp, f.outcome, f.rounds), (78, 63, 1, 2));
     assert_eq!((f.used, f.seed), (12, 3_733_619_656));
@@ -334,7 +334,7 @@ fn elite_after_prefix_uses_promoted_hp_xp_and_original_rotation() {
 fn fractional_first_slot_and_interrupted_costs() {
     let lost = |stamina, mana, slot, stock: &[u32; 14]| ambush(&attributes::starter(), 1,
         F::new(stamina), F::new(mana), 1, 0, &[0; 12], styles::PLAIN, 0, 0, 0, 1,
-        &[slot], &talents::EMPTY, stock).unwrap();
+        &[slot], &talents::EMPTY, stock, alone()).unwrap();
     for resource in [1, 2] {
         // Both exact percentages exceed 34%. Neither floored pool does.
         let slot = Slot { condition: 2, resource, threshold: 34, then: 2, ..plain(3) };
@@ -361,7 +361,7 @@ fn reject_corrupt_pools_encounters_slots_and_old_injuries() {
     let s = attributes::starter();
     let invalid = |st, mp, mob, prefix, elite, action| ambush(&s, 125, F::new(st), F::new(mp),
         1, 0, &[0; 12], styles::PLAIN, mob, prefix, elite, 44, &[plain(action)],
-        &talents::EMPTY, &NONE).is_err();
+        &talents::EMPTY, &NONE, alone()).is_err();
     for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -0.125] {
         assert!(invalid(bad, 0.0, 0, 0, 0, 0));
         assert!(invalid(0.0, bad, 0, 0, 1, 0));
@@ -372,13 +372,13 @@ fn reject_corrupt_pools_encounters_slots_and_old_injuries() {
         assert!(invalid(103.0, 53.0, mob, prefix, elite, action));
     }
     let direct = |enemy| hunt(&s, 1, 103, 53, 1, 0, &[0; 12], styles::PLAIN,
-        0, 0, enemy, 1, &[plain(0)], &talents::EMPTY, &NONE);
+        0, 0, enemy, 1, &[plain(0)], &talents::EMPTY, &NONE, alone());
     let old = direct(160).unwrap();
     assert_eq!((old.fight.maximum, old.fight.enemy), (12, 160));
     assert!(direct(161).is_err());
     // An event can leave a stronger one.
     let after = |enemy| hunt_changed(&s, 1, 103, 53, 1, 0, &[0; 12], styles::PLAIN,
-        roster::mob(0).unwrap(), 0, enemy, 1, &[plain(0)], &talents::EMPTY, &NONE);
+        roster::mob(0).unwrap(), 0, enemy, 1, &[plain(0)], &talents::EMPTY, &NONE, alone());
     assert_eq!(after(160).unwrap(), old);
     assert_eq!(after(787).unwrap().fight.enemy, 787);
     assert!(after(788).is_err());
@@ -394,7 +394,7 @@ fn rewarded_actions_use_their_own_attribute_even_with_a_broken_bow() {
         (2, 34, attributes::Stats { intelligence:160, ..zero }),
     ] {
         let b = hunt(&s, 1, 15, 15, 40, 0, &[0;12], form, 0, 0, 1, 44,
-            &[plain(action)], &ALL, &NONE).unwrap();
+            &[plain(action)], &ALL, &NONE, alone()).unwrap();
         assert_eq!((b.fight.first, b.fight.rounds, b.fight.hp, b.fight.enemy), (1, 1, 1, 0));
         assert_eq!((b.steps[0].action, b.cost[skill]), (action, 15));
         assert!(b.damage[skill] > 40);
@@ -409,17 +409,17 @@ fn rewarded_hp_threshold_is_strict_and_healing_uses_departure_vitality() {
     let slots = [Slot { condition:1, threshold:50, then:36, ..plain(2) }, plain(2)];
     for (hp, action, healed) in [(449, 36, 180), (450, 2, 0), (900, 2, 0)] {
         let b = hunt(&s, hp, 100, 100, 40, 0, &[0;12], form, 0, 0, 1, 44,
-            &slots, &ALL, &NONE).unwrap();
+            &slots, &ALL, &NONE, alone()).unwrap();
         assert_eq!((b.steps[0].action, b.steps[0].healed), (action, healed));
     }
     let (b, _, _) = ambush(&s, 449, F::new(0.0), F::new(19.875), 40, 0, &[0;12], form,
-        0, 0, 1, 44, &slots, &ALL, &NONE).unwrap();
+        0, 0, 1, 44, &slots, &ALL, &NONE, alone()).unwrap();
     assert_eq!((b.steps[0].intended, b.steps[0].action, b.steps[0].healed), (36, 3, 0));
     for bad in [attributes::Stats { luck:1, ..s }, attributes::Stats { strength:u32::MAX, ..s }] {
         assert!(hunt(&bad, 1, 100, 100, 40, 0, &[0;12], form, 0, 0, 1, 44,
-            &slots, &ALL, &NONE).is_err());
+            &slots, &ALL, &NONE, alone()).is_err());
         assert!(ambush(&bad, 1, F::new(0.0), F::new(0.0), 40, 0, &[0;12], form,
-            0, 0, 1, 44, &slots, &ALL, &NONE).is_err());
+            0, 0, 1, 44, &slots, &ALL, &NONE, alone()).is_err());
     }
 }
 
@@ -435,12 +435,12 @@ fn rewarded_light_template_matches_direct_and_automatic_fights() {
         let player = || styles::rewarded(&s, hp, 20, 0, &[0;12], form, false).unwrap();
         let direct = frontier::rewarded(player(), 1, 0, 100, 50, levels, 1, 2090).unwrap();
         let b = hunt(&s, hp, 100, 50, 20, 0, &[0;12], form, 1, 0, 1, 2090,
-            &[plain(0)], &talents::EMPTY, &NONE).unwrap();
+            &[plain(0)], &talents::EMPTY, &NONE, alone()).unwrap();
         assert_eq!(b.fight, direct);
         let (st, mp) = (F::new(9.875), F::new(0.25));
         let (elite, x, y) = frontier::rewarded_ambush(player(), 1, 0, 1, st, mp, levels, 2090).unwrap();
         let (battle, a, b) = ambush(&s, hp, st, mp, 20, 0, &[0;12], form, 1, 0, 1, 2090,
-            &[plain(0)], &talents::EMPTY, &NONE).unwrap();
+            &[plain(0)], &talents::EMPTY, &NONE, alone()).unwrap();
         assert_eq!(battle.steps[0].action, 3);
         assert_eq!(battle.fight, elite);
         assert_eq!((a.to_bits(), b.to_bits()), (x.to_bits(), y.to_bits()));

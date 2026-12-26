@@ -39,6 +39,8 @@ pub enum Effect {
     /// The whole party fell to this boss. The word decides who gets away.
     Rout(u32, u32),
     Win(u32, Prize),
+    /// Only the character's guild gains something.
+    Credit,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,6 +51,7 @@ pub enum Note {
     /// Boss, skill, experience after the window limit, the new level or zero
     /// if it stayed the same, and the recipe or zero.
     Won(u32, u32, u32, u32, u32),
+    Credited,
 }
 
 pub fn index(mob: u32) -> Option<usize> { BOSSES.iter().position(|&b| b == mob) }
@@ -122,6 +125,7 @@ pub fn apply(g: &mut Game, mark: u32, effect: Effect, now: u64) -> Outcome<Note>
             g.bosses.joined += 1;
             Note::Joined
         }
+        Effect::Credit => Note::Credited,
         Effect::Rout(mob, word) => {
             let note = flee(g, mob, word, now)?;
             g.bosses.wiped += 1;
@@ -163,8 +167,9 @@ fn collect(g: &mut Game, mob: u32, prize: &Prize, trophy: u32, now: u64) -> Outc
     // The weapon in hand when the boss falls decides the skill.
     let skill = styles::chosen(g.hero.melee, discipline::form(g), gear::mask(g), &rack::worn(g), true)?;
     let before = field::level(discipline::total(g, skill));
+    let boon = g.guild.boon();
     let h = g.hunt.as_mut().ok_or("INVALID_STATE")?;
-    let (xp, _) = discipline::award(&mut g.field, h, &mut g.practice, now, prize.xp, skill)?;
+    let (xp, _) = discipline::award(&mut g.field, h, &mut g.practice, now, prize.xp, skill, &boon)?;
     g.hero.melee = field::level(h.melee.xp);
     let after = field::level(discipline::total(g, skill));
     if prize.recipe != 0 {

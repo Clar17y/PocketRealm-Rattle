@@ -17,11 +17,20 @@ mod bosses;
 mod casino_log;
 mod casino_page;
 mod casino_store;
+mod expeditions;
+mod raid_hall;
+mod raid_log;
+mod raid_page;
+mod raid_store;
 mod deliveries;
 mod event_log;
 mod event_page;
 mod calendar;
 mod friend_page;
+mod guild;
+mod guild_log;
+mod guild_page;
+mod guild_store;
 mod party;
 mod post;
 mod post_store;
@@ -196,7 +205,11 @@ impl Server {
         // Planning includes the full receipt. No game calculation or additional
         // read of the worker or save is required after accepting the charge.
         let bytes = next.encode();
-        if bytes.len() > localsave::MAX_PAYLOAD_LEN { return Err("CAMPAIGN_LIMIT"); }
+        // An expedition and a world boss can fill a save further. Afterwards an
+        // action may leave it too long, but never longer than before.
+        if bytes.len() > localsave::MAX_PAYLOAD_LEN && (game.raids.away || bytes.len() > game.encode().len()) {
+            return Err("CAMPAIGN_LIMIT");
+        }
         // The new world record links discoveries and historic encounters
         // across zones. Never publish a file the restart reader will refuse.
         if next.world.is_some() || next.practice.is_some() || next.stats != attributes::starter()
@@ -255,6 +268,12 @@ impl Server {
             "UNKNOWN_ACTION" | "ACTION_UNAVAILABLE" => 400,
             "ALREADY_ALLOCATED" | "INSUFFICIENT_POINTS" | "PREREQUISITE_NOT_MET" |
             "SKILL_GATE_NOT_MET" | "NOTHING_TO_RESPEC" => 400,
+            "EXPEDITION_LOCKED" | "ACTIVE_EXPEDITION_EXISTS" | "WEEKLY_COOLDOWN" | "BETWEEN_COOLDOWN" |
+            "NOT_RECRUITING" | "ALREADY_SIGNED_UP" | "NO_PARTICIPANTS" | "NOT_ACTIVE" | "ROUND_IN_PROGRESS" |
+            "NOT_IN_PROGRESS" | "KNOCKED_OUT" | "INVALID_HEAL_TARGET" | "TARGET_KNOCKED_OUT" |
+            "CONFIRMATION_REQUIRED" | "NOT_A_MEMBER" => 400,
+            // The original answers these two with 500, which stops this server.
+            "NO_THEMES" | "TEMPLATE_NOT_FOUND" => 400,
             "SITE_DECAYED" | "LOOT_EXPIRED" | "ENCOUNTER_ENDED" => 410,
             "NOT_IN_TOWN" | "RECIPE_NOT_UNLOCKED" => 403,
             "INVALID_EXCHANGE" | "TARGET_REQUIRED" | "ITEM_STASHED" | "INVALID_TARGET" |
@@ -279,10 +298,10 @@ impl Server {
             "NAME_TAKEN" | "STALE_FORM" | "REVISION_LIMIT" | "SAVE_CONFLICT" | "TRAINING_COOLDOWN" => 409,
             "INVALID_FORM" | "INVALID_TURNS" | "UNKNOWN_TRAINING_CHOICE" |
             "NO_COMBAT_SESSION" | "ENCOUNTER_SITE_LOCKED" | "NO_HP" | "IS_RECOVERING" | "NOT_RECOVERING" | "RESOURCE_FULL" |
-            "INSUFFICIENT_TURNS" | "FULLY_RESTED" => 400,
+            "INSUFFICIENT_TURNS" | "TAXED_OFFER" | "MISSING_TARGET_CONTRACT" | "FULLY_RESTED" => 400,
             "CHARACTER_UNAVAILABLE" | "SAVE_UNCONFIRMED" | "CLOCK_RANGE" | "INVALID_STATE" => 503,
-            _ if code.bytes().all(|c| c.is_ascii_uppercase() || c == b'_') => 422,
-            _ => 500,
+            _ => guild_page::status(code)
+                .unwrap_or(if code.bytes().all(|c| c.is_ascii_uppercase() || c == b'_') { 422 } else { 500 }),
         }
     }
 

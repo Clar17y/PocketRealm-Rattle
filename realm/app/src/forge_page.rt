@@ -101,9 +101,9 @@ fn operation(out: &mut String, g: &Game, v: &View, target: &Choice, choices: &[C
     if reroll {
         let _ = write!(out, " · {} new roll{}", piece.rarity - 1, if piece.rarity == 2 { "" } else { "s" });
     } else {
-        let base = forge::quote(false, piece.rarity, 0, 0, 0, false, 0)?;
-        if terms.cost < base.cost {
-            let _ = write!(out, " · Discounted from {} turns", amount(base.cost as u64));
+        let base = g.guild.boon().price(forge::quote(false, piece.rarity, 0, 0, 0, false, 0)?.cost);
+        if terms.cost < base {
+            let _ = write!(out, " · Discounted from {} turns", amount(base as u64));
         }
         let _ = write!(out, "<p>Advance to <b>{}</b>, keep existing bonuses and add one roll.</p>
 <p>Luck · {} allocated + {} from working gear · +0.1 percentage points per point, up to +10.</p>",
