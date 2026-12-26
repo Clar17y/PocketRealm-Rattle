@@ -15,7 +15,7 @@ from realm.wilds.results.check import exact
 from realm.worldevents.results.check import SOURCES as EVENTS
 
 PROBES, GAMES = ("pvp_replay",), ("pvp_restart",)
-CONTRACT = "659e30774112f14a480203776fbc9896bf7dbf5e"
+CONTRACT = "b9ddf05558334074ca4074bd8dfca49253bb261f"
 # Everything that the last release was built from.
 PRIOR = tuple(dict.fromkeys((*TRADES, *EVENTS)))
 ADDED = (
@@ -28,6 +28,7 @@ ADDED = (
 SOURCES = (*PRIOR, *ADDED)
 MODES = {"start": "Start of the game", "ladder": "Arena with its ladder", "history": "First page of the fight history",
          "replay": "Replay of one fight", "challenge": "Challenge"}
+ENDS = ("Victories", "Defeats", "Draws")
 
 
 def validate(run):
@@ -65,8 +66,8 @@ def verify_build(build, verify_sources=False):
 
 # Fingerprints of whole results, independent of the capture hashes in the build record.
 EXPECTED = {
-    "pvp_replay": "7f444a3af9f9486534b84071754d0e259522845f0b19f7c2977683f45ae12819",
-    "pvp_restart": "5f71b28fece71804969bfbe1a86fef1e324471c6b42bbdf14dfa21e30222d724",
+    "pvp_replay": "f4f5a83fccc8766f0b27e9d6aa1aec4046ebeb079d9bc554649b8eaf3ed5419b",
+    "pvp_restart": "5ec031df182eb32dab54fcc6c296449c84c871bffb04242ae44e93b3ef28f247",
 }
 
 
@@ -80,38 +81,38 @@ def coverage_table():
     return [
         "| Recorded check | Coverage |",
         "|---|---|",
-        f"| [Comparison with the original](pvp_replay.json) | {rules['rows']:,} replies with {rules['fights']:,} fights and "
-        f"{rules['rounds']:,} rounds, and {len(rules['negativeControls'])} altered replies that were refused |",
+        f"| [Comparison with the original](pvp_replay.json) | {rules['rows'] - rules['invalid']:,} equal replies with "
+        f"{rules['fights']:,} fights and {rules['rounds']:,} rounds, and {len(rules['negativeControls'])} altered replies that "
+        "were refused |",
         f"| [Goods from Vex](pvp_replay.json) | {rules['traded']} of these fights, with both of his stones and both of his "
         "shields |",
         f"| [Refusals and prices](pvp_replay.json) | {rules['challenges']:,} challenges, {rules['scouts']} scoutings and "
         f"{rules['spars']} friendly fights, {rules['ladders']} ladders |",
+        f"| [Saved health, pools and wear](pvp_replay.json) | {sum(rules['saved' + end] for end in ENDS)} challenges: "
+        f"{rules['savedVictories']} victories, {rules['savedDefeats']} defeats and {rules['savedDraws']} draws |",
         f"| [Private games](pvp_restart.json) | {played['decisions']} decisions, {played['fights']} of them in rounds of three "
         "challenges |",
         f"| [Interrupted saves](pvp_restart.json) | {played['stops']} states between two files, all finished |",
-        f"| [Refused starts](pvp_restart.json) | {played['refusedStarts']} starts with a changed, missing or second unfinished "
-        f"file, and {played['damaged']} altered folders |",
+        f"| [Refused starts](pvp_restart.json) | {played['refusedStarts']} with a changed, missing or second unfinished file, "
+        f"{played['damaged']} with an altered folder and {played['earlierClocks']} with an earlier clock |",
         f"| [Files replaced while the game runs](pvp_restart.json) | {played['conflicts']} cases, each of which stops the "
         "game |",
         f"| [An attack during a room](pvp_restart.json) | {played['roomRounds']} rounds by hand, with one scouting, one attack "
         "and one friendly fight in between |",
+        f"| [A room under a world boss](pvp_restart.json) | Knocked out after {played['knockedOutAfterHours']} hours, and the same "
+        "round goes on after the recovery |",
     ]
 
 
 def statements():
     """Recorded results that the report states in a sentence."""
-    return [f"All {read('pvp_restart', HERE)['stops']} ended with the same files as an undisturbed game."]
-
-
-def check_report(text, sentences):
-    recorded.check_table(text.splitlines(), coverage_table(), "coverage")
-    for sentence in sentences:
-        require(text.count(sentence) == 1, f"stale figure: {sentence}")
+    return [f"All {read('pvp_restart', HERE)['stops']} ended with the same campaigns, letters and Arena record as an undisturbed "
+            "game."]
 
 
 def observations(build):
     recorded.observations(build, HERE, evidence)
-    check_report((HERE / "REPORT.md").read_text(encoding="utf8"), statements() + figures(build))
+    recorded.check_report((HERE / "REPORT.md").read_text(encoding="utf8"), coverage_table(), statements() + figures(build))
 
 
 if __name__ == "__main__":

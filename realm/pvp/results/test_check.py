@@ -13,9 +13,11 @@ with patch("subprocess.Popen", side_effect=AssertionError("offline import")):
 from realm.field.results.check import read
 from realm.results.offline import Recorded
 
-# Ten counts name one kind of row each. Fourteen rows ask which fights stay and how many pages they fill.
-KINDS = ("fights", "settled", "challenges", "clocks", "escapes", "scouts", "reports", "spars", "ladders", "invalid")
-KEPT = 14
+# Each count names one kind of row. Thirteen rows ask which fights stay and how many pages they fill, and one asks
+# about a first attack.
+KINDS = ("fights", "settled", "challenges", "clocks", "escapes", "scouts", "reports", "spars", "ladders", "invalid",
+         *("saved" + end for end in check.ENDS))
+OTHER = 14
 
 
 class Arena(Recorded, unittest.TestCase):
@@ -30,7 +32,9 @@ class Arena(Recorded, unittest.TestCase):
         self.assertTrue(all(rules[stream] in source for stream in ("input_sha256", "output_sha256")))
         self.assertEqual(len(set(rules["negativeControls"])), len(rules["negativeControls"]))
         self.assertTrue(all(rules[kind] > 0 for kind in KINDS) and all(n > 0 for n in rules["kinds"].values()))
-        self.assertEqual(sum(rules[kind] for kind in KINDS) + KEPT, rules["rows"])
+        self.assertEqual(sum(rules[kind] for kind in KINDS) + OTHER, rules["rows"])
+        # Whoever loses an own attack gets away.
+        self.assertGreaterEqual(rules["savedEscapes"], rules["savedDefeats"])
         self.assertEqual(rules["limitDraws"] + rules["knockoutDraws"], rules["draws"])
         self.assertEqual(rules["attackerFirst"] + rules["defenderFirst"], rules["fights"])
         for record in (rules, played):
