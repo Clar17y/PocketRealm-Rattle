@@ -31,6 +31,8 @@ pub fn is_blocked(tx: &mut Tx<'_>, blocker: &str, blocked: &str) -> Work<bool>
   minute, so the other announcement is dropped, as it would be within the 60 seconds.
 - `trial/receipts.sql` creates the table. An older installation gets it with its first activity. Rows whose time has
   passed have no effect and can be deleted at any time.
+- Whoever resets the game's tables for a comparison has to empty this table as well, like Redis for the original.
+  Otherwise the silence goes on, and with a clock that stands still it never ends.
 
 ## Checks
 
