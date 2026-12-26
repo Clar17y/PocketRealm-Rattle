@@ -117,22 +117,31 @@ fn build(tx: &mut Tx<'_>, player: &str, gear: onlinegear::Stats, attributes: onl
 
 /// combatOrchestrationService.ts:57. A missing allocation is created in this transaction.
 pub fn prepare(tx: &mut Tx<'_>, player: &str, requested_skill: Option<&str>, max_hp: u32) -> Work<Prepared> {
+    load(tx, player, requested_skill, Some(max_hp))
+}
+
+/// trainingService.ts. Town practice excludes potions and guild bonuses.
+pub fn practice(tx: &mut Tx<'_>, player: &str) -> Work<Prepared> {
+    load(tx, player, None, None)
+}
+
+fn load(tx: &mut Tx<'_>, player: &str, requested_skill: Option<&str>, field_hp: Option<u32>) -> Work<Prepared> {
     let hand = main_hand(tx, player)?;
     let attack_skill = hand.as_deref().or(requested_skill).unwrap_or("melee").to_string();
     let progression = onlinegrowth::progression(tx, player)?.ok_or(Fault::BadRow)?;
     let equipment = onlinegear::stats(tx, player)?;
-    let guild = onlinetax::modifiers(tx, player)?;
+    let guild = if field_hp.is_some() { onlinetax::modifiers(tx, player)? } else { Default::default() };
     let template = active_template(tx, player)?;
     let resources = onlinepools::resources(tx, player, None)?.ok_or(Fault::BadRow)?;
     let unlocked_actions = onlinegrowth::skill_points(tx, player)?.unlocked_actions;
-    let scaling = build(tx, player, equipment, progression.attributes, hand, Some(guild.combat_damage))?;
+    let scaling = build(tx, player, equipment, progression.attributes, hand, field_hp.map(|_| guild.combat_damage))?;
     let attack_level = match attack_skill.as_str() {
         "melee" => scaling.levels.melee,
         "ranged" => scaling.levels.ranged,
         "magic" => scaling.levels.magic,
         _ => return Err(Fault::BadRow),
     } as i32;
-    let potions = potions(tx, player, max_hp, &template)?;
+    let potions = match field_hp { Some(hp) => potions(tx, player, hp, &template)?, None => Vec::new() };
     Ok(Prepared { attack_skill, attack_level, progression, equipment, guild, scaling, template,
         potions, resources, unlocked_actions })
 }

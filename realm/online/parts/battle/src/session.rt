@@ -6,12 +6,6 @@ use super::*;
 use core::num::MaybeNan;
 use siteplay::{Active, Fight};
 
-pub(super) fn encode(value: &Json) -> Work<String> {
-    let mut bytes = Vec::new();
-    json::push_value(&mut bytes, value);
-    String::from_utf8(bytes).map_err(|_| Fault::BadRow)
-}
-
 pub(super) fn list<'a>(v: &'a Json, k: &str) -> Work<&'a [Json]> {
     match v.get(k) { Some(Json::List(a)) => Ok(a), _ => Err(Fault::BadRow) }
 }
@@ -74,8 +68,17 @@ impl Room {
         let [vitality, strength, dexterity, intelligence, luck, evasion] = array(&base, "attributes")?;
         let stats = attributes::Stats { vitality, strength, dexterity, intelligence, luck, evasion };
         let [melee, ranged, magic, broken] = array(&base, "skills")?;
-        let hero = siteplay::hero(&stats, uint(&base, "hp")?, melee, uint(&base, "mask")?, &array(&base, "worn")?,
+        let mut hero = siteplay::hero(&stats, uint(&base, "hp")?, melee, uint(&base, "mask")?, &array(&base, "worn")?,
             styles::Form { ranged, magic, broken }).map_err(|_| Fault::BadRow)?;
+        if base.get("guildDamage").is_some() {
+            let damage = MaybeNan::new(number(&base, "guildDamage")?);
+            let defence = MaybeNan::new(number(&base, "guildDefence")?);
+            let h = &mut hero.stats;
+            h.low = guildworks::boosted(h.low, damage);
+            h.high = guildworks::boosted(h.high, damage);
+            h.defence = guildworks::boosted(h.defence, defence);
+            h.magic_defence = guildworks::boosted(h.magic_defence, defence);
+        }
         let mut party = Vec::new();
         for member in list(&base, "party")? {
             party.push(dens::Slot { mob: uint(member, "mob")?, role: uint(member, "rank")?,
@@ -83,8 +86,15 @@ impl Room {
         }
         let mut marks = Vec::new();
         for mark in list(&base, "marks")? { marks.push((uint(mark, "kind")?, uint(mark, "target")?)); }
-        let fight = siteplay::open(hero, &marks, &party, uint(&base, "stamina")?, uint(&base, "mana")?,
+        let mut fight = siteplay::open(hero, &marks, &party, uint(&base, "stamina")?, uint(&base, "mana")?,
             &array(&base, "stock")?, seed, manual).map_err(|_| Fault::BadRow)?;
+        for (member, foe) in list(&base, "party")?.iter().zip(&mut fight.foes) {
+            if member.get("cap").is_some() {
+                foe.cap = uint(member, "cap")?;
+                foe.hp = foe.cap;
+                foe.xp = uint(member, "xp")?;
+            }
+        }
         Ok(Self { base, fight, logs: Vec::new(), consumed: Vec::new() })
     }
 
@@ -131,7 +141,7 @@ impl Room {
 
     pub fn save(&self, tx: &mut Tx<'_>, player: &str, id: &str) -> Work<()> {
         let expires = i64::try_from(tx.now.saturating_add(302_400_000)).map_err(|_| Fault::BadRow)?;
-        let state = encode(&self.snapshot())?;
+        let state = onlineparts::encode(&self.snapshot());
         tx.ask("INSERT INTO rattle.room_fights(player_id,site_id,expires_ms,state)
             VALUES($1::text,$2::text,$3::bigint,$4::text::jsonb)
             ON CONFLICT (player_id,site_id) DO UPDATE SET expires_ms=EXCLUDED.expires_ms,state=EXCLUDED.state",

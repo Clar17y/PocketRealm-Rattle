@@ -91,7 +91,7 @@ fn coded(kind: u32, rarity: &str, bonus: Option<String>) -> Work<u32> {
 pub(super) fn gear(tx: &mut Tx<'_>, player: &str, form: &mut styles::Form) -> Work<(u32, [u32; 12])> {
     let mut worn = [0u32; 12];
     let mut mask = 0u32;
-    for row in &tx.ask("SELECT e.slot,t.name,t.required_level,COALESCE(i.current_durability,t.max_durability)>0,
+    for row in &tx.ask("SELECT e.slot,t.name,t.required_level,COALESCE(i.current_durability,t.max_durability,1)>0,
         i.rarity,i.bonus_stats::text FROM player_equipment e JOIN items i ON i.id=e.item_id
         JOIN item_templates t ON i.template_id=t.id WHERE e.player_id=$1::text", &[&player])? {
         let position = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;

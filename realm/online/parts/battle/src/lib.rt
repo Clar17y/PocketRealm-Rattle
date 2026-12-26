@@ -13,15 +13,21 @@ use rows::mob_templates::MobTemplate as Mob;
 
 mod clear;
 mod history;
-mod rooms;
-mod rounds;
-mod session;
 mod journal;
 mod load;
+mod private;
+mod rooms;
+mod rounds;
+mod rules;
+mod session;
 mod settle;
 mod sites;
 mod start;
+mod templates;
+mod training;
 mod wild;
+
+use templates::Command;
 
 #[cfg(test)]
 mod tests;
@@ -29,6 +35,9 @@ mod tests;
 struct Bottle { index: u32, id: String, name: String }
 
 enum Action {
+    Template(Command),
+    Cooldown,
+    Train(String, Option<String>),
     Enter(String, bool),
     Round(String, Option<f64>),
     Sites(sites::Query),
@@ -44,6 +53,7 @@ struct Battle {
     request: String,
     seed: u32,
     action: Action,
+    order: Option<rooms::Order>,
 }
 
 pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, seed: u32)
@@ -69,11 +79,28 @@ pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, se
         (Method::Post, "/api/v1/combat/sites/:id/auto-resolve", Input::Id { id }) => Action::Enter(id.clone(), false),
         (Method::Post, "/api/v1/combat/sites/:id/round", Input::SiteRound { id, target_mob_slot, .. }) =>
             Action::Round(id.clone(), *target_mob_slot),
+        (Method::Get, "/api/v1/templates", Input::Empty) => Action::Template(Command::List),
+        (Method::Get, "/api/v1/templates/active", Input::Empty) => Action::Template(Command::Active),
+        (Method::Post, "/api/v1/templates", Input::CreateTemplate { name, slots }) => Action::Template(Command::Save {
+            id: None, name: Some(name.clone()), slots: Some(templates::convert(slots)?),
+        }),
+        (Method::Patch, "/api/v1/templates/:id", Input::EditTemplate { id, name, slots }) => Action::Template(Command::Save {
+            id: Some(id.clone()), name: name.clone(), slots: slots.as_deref().map(templates::convert).transpose()?,
+        }),
+        (Method::Delete, "/api/v1/templates/:id", Input::Id { id }) => Action::Template(Command::Delete(id.clone())),
+        (Method::Post, "/api/v1/templates/:id/activate", Input::Id { id }) => Action::Template(Command::Activate(id.clone())),
+        (Method::Get, "/api/v1/training/cooldown", Input::Empty) => Action::Cooldown,
+        (Method::Post, "/api/v1/training/fight", Input::Training { mob_template_id, prefix }) =>
+            Action::Train(mob_template_id.clone(), prefix.clone()),
         _ => return Ok(None),
     };
     let Some(sender) = claims else { return Ok(None); };
+    let order = match &action {
+        Action::Enter(id, false) | Action::Round(id, _) => Some(rooms::Order::admit(&sender.player, id)),
+        _ => None,
+    };
     Ok(Some(Box::new(Battle {
-        player: sender.player.clone(), username: sender.username.clone(), request: id.to_string(), seed, action,
+        player: sender.player.clone(), username: sender.username.clone(), request: id.to_string(), seed, action, order,
     })))
 }
 
@@ -109,12 +136,22 @@ impl Battle {
 impl Act for Battle {
     fn players(&self) -> &[String] { std::slice::from_ref(&self.player) }
     fn mode(&self) -> Mode {
-        match self.action { Action::Logs(_) | Action::Detail(..) => Mode::Snapshot, _ => Mode::Write }
+        match self.action {
+            Action::Logs(_) | Action::Detail(..) | Action::Cooldown |
+            Action::Template(Command::List | Command::Active) => Mode::Snapshot,
+            _ => Mode::Write,
+        }
     }
     fn seed(&self) -> u32 { self.seed }
 
     fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        if matches!(&self.action, Action::Enter(..) | Action::Round(..) | Action::Abandon(_, Some(_))) {
+            private::rooms(tx)?;
+        }
         match &self.action {
+            Action::Template(cmd) => self.template(tx, cmd),
+            Action::Cooldown => self.cooldown(tx),
+            Action::Train(mob, prefix) => self.guarded(tx, |tx| self.train(tx, mob, prefix.as_deref())),
             Action::Enter(id, manual) => self.enter(tx, id, *manual),
             Action::Round(id, target) => self.advance(tx, id, *target),
             Action::Sites(q) => sites::list(tx, &self.player, q),
