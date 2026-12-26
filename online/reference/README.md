@@ -302,6 +302,8 @@ It takes two quiet samples after a response and waits longer for sign-in, discon
 presence and asynchronous mail. Replay checks again before each setup and after the last
 step, allowing another 100 ms. Extra rows and messages appear under the preceding step's
 `late` path. Recording stops on drift before it can become fixture data.
+The first snapshot follows the server's start. Rows that a server writes while
+starting belong to the baseline and show only if a later step touches them.
 Timers beyond the final check, outgoing mail, Redis contents and key lifetimes are
 outside the comparison. The sign-in probe checks the database. It cannot establish
 whether the candidate uses the supplied Redis instance.

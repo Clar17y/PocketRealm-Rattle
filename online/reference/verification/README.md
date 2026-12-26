@@ -16,7 +16,12 @@ the turn-bank probes needed four fewer attempts.
 Since `cbffd3e1` the replay also compares the tables from before the first
 sockets connect with the tables after. The same 55 suites ran once more with
 that code. The original changed no row while connecting in any of them. That run
-matched 2,656 of 2,684 steps, 48 suites completely.
+matched 2,656 of 2,684 steps, 48 suites completely. Its output is not published
+here. The other 28 steps are 16 in `versions`, four in `recovery`, three in
+`baglimits`, two in `craftlimits` and one each in `guild`, `friends` and
+`contention`. In `friends` the other of two letters got the last postage. In
+`contention` three simultaneous exchanges of turns for gold took effect in
+another order.
 
 | Source of variation | Steps | Fields |
 | --- | ---: | ---: |
