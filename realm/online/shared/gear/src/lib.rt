@@ -3,6 +3,7 @@
 //! Equipped bonuses and wear. Hits are counted from the wearer's perspective.
 //! Source locations below are relative to apps/api/src/services.
 
+use json::Json;
 use onlineworks::{Fault, Tx, Work};
 
 #[derive(Clone, Copy, Default)]
@@ -34,8 +35,19 @@ pub struct Loss {
 fn unfinished<T>(_name: &str) -> Work<T> { Err(Fault::BadRow) }
 
 /// equipmentService.ts:62 Skip broken pieces. Sum numeric base and bonus stats in slot order.
-pub fn stats(_tx: &mut Tx<'_>, _player: &str) -> Work<Stats> {
-    unfinished("stats")
+pub fn stats(tx: &mut Tx<'_>, player: &str) -> Work<Stats> {
+    let rows = tx.ask("SELECT t.base_stats::text, i.bonus_stats::text
+        FROM player_equipment e JOIN items i ON i.id=e.item_id JOIN item_templates t ON t.id=i.template_id
+        WHERE e.player_id=$1::text AND COALESCE(i.current_durability,t.max_durability,1)>0", &[&player])?;
+    let mut stats = Stats::default();
+    for row in &rows {
+        for index in 0..2 {
+            if let Some(raw) = rowbase::text(row, index)? {
+                stats.add(&json::read(raw.as_bytes()).ok_or(Fault::BadRow)?)?;
+            }
+        }
+    }
+    Ok(stats)
 }
 
 /// equipmentService.ts:33 Create only missing slots.
@@ -48,12 +60,42 @@ pub fn degrade(_tx: &mut Tx<'_>, _player: &str, _landed: u32, _received: u32, _m
     unfinished("degrade")
 }
 
+impl Stats {
+    fn add(&mut self, source: &Json) -> Work<()> {
+        let sum = |value: &mut f64, field: &str| -> Work<()> {
+            if let Some(Json::Number(n)) = source.get(field) {
+                *value += *n;
+                if !value.is_finite() { return Err(Fault::BadRow); }
+            }
+            Ok(())
+        };
+        sum(&mut self.attack, "attack")?;
+        sum(&mut self.ranged_power, "rangedPower")?;
+        sum(&mut self.magic_power, "magicPower")?;
+        sum(&mut self.accuracy, "accuracy")?;
+        sum(&mut self.armor, "armor")?;
+        sum(&mut self.magic_defence, "magicDefence")?;
+        sum(&mut self.health, "health")?;
+        sum(&mut self.dodge, "dodge")?;
+        sum(&mut self.luck, "luck")?;
+        sum(&mut self.crit_chance, "critChance")?;
+        sum(&mut self.crit_damage, "critDamage")?;
+        sum(&mut self.inventory_slots, "inventorySlots")?;
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn unfinished_calls_abort_the_transaction() {
-        assert!(matches!(unfinished::<()>("test"), Err(Fault::BadRow)));
+    fn stats_from_the_actual_template() {
+        let mut stats = Stats::default();
+        stats.add(&json::object! { "attack": 4u32, "critChance": 0.03, "health": "9" }).unwrap();
+        stats.add(&json::object! { "health": 2u32, "attack": 1u32, "critChance": 0.02 }).unwrap();
+        assert_eq!(stats.attack, 5.0);
+        assert_eq!(stats.health, 2.0);
+        assert_eq!(stats.crit_chance, 0.05);
     }
 }
