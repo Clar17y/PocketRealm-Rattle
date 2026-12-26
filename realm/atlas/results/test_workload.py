@@ -42,7 +42,7 @@ def travel_log(plan):
     origin, target = PLACES[plan.previous], PLACES[plan.zone]
     free = "<p>Free travel · No ambushes</p>" if not plan.fare else ""
     paid = "<p>No encounters or discoveries this time.</p>" if plan.fare else ""
-    return (f"<small>{origin} · Travel log</small><h1>Arrived at {target}</h1>"
+    return (f"<small>{target} · Travel log</small><h1>Arrived at {target}</h1>"
             f"<h2>{origin} → {target}</h2>{free}"
             f"<p>{plan.fare} turns spent of {plan.fare} offered · Health 130 → 130 HP<br>"
             f"Ended at {target} · Melee level 100</p>"

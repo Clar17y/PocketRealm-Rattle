@@ -643,7 +643,7 @@ def in_a_room(app, town):
 def acquainted(app, town):
     """The profile of a friend, the age of a request, a title on the ladder and the picture of the Arena."""
     plain = lambda html: re.sub(r"[0-9a-f]{32,64}", "", html)
-    social = lambda seat: int(re.search(r"Social revision (\d+)", seat.get("/friends"))[1])
+    social = lambda seat: int(re.search(r'friend-search">.*?name="rev" value="(\d+)"', seat.get("/friends"), re.S)[1])
     # Cedar is one point below level 25. A hunt brings it, and the level a title.
     outer, base = player(START[MEMBERS[2]])
     with root(town | {MEMBERS[2]: outer + patch(base, {22: 62_499, 23: 28})}) as save:
