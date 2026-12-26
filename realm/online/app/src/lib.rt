@@ -124,7 +124,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
             let route = route.unwrap_or_else(|error| Dispatch::Say(onlineparts::refused(&error, &id)));
             let (bell, own) = (bell.clone(), id.clone());
             let answer = match route {
-                Dispatch::Limited(answer) => answer,
+                Dispatch::Reply(answer) => answer,
                 Dispatch::Say(done) => answer(done, id, None),
                 Dispatch::Password(request) => {
                     if passwords.submit(ticket, since, own, request) { continue; }

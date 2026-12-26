@@ -14,6 +14,14 @@ fn text<'a>(value: &'a Json, name: &str) -> Option<&'a str> {
     if let Json::Text(s) = value.get(name)? { Some(s) } else { None }
 }
 
+#[total]
+fn cooldown(world: bool) -> u64
+    ensures global { world ≡ true → result ≡ specs.world }
+    ensures other { world ≡ false → result ≡ specs.other }
+{
+    if world { 2000 } else { 1000 }
+}
+
 impl Rates {
     pub fn action(&mut self, socket: String, actor: Claims, event: String, value: Json, now: u64) -> Box<dyn Act + Send> {
         let mut limited = false;
@@ -22,7 +30,7 @@ impl Rates {
             let key = (actor.player.clone(), kind.to_string());
             if self.0.len() >= 65_536 { self.0.retain(|_, end| *end > now); }
             limited = self.0.len() >= 65_536 || self.0.get(&key).is_some_and(|end| *end > now);
-            if !limited { self.0.insert(key, now.saturating_add(if kind == "world" { 2000 } else { 1000 })); }
+            if !limited { self.0.insert(key, now.saturating_add(cooldown(kind == "world"))); }
         }
         Box::new(Chat { socket, actor, event, value, limited })
     }
