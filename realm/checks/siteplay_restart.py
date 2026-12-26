@@ -12,6 +12,7 @@ from time import monotonic, sleep
 from arrival_restart import Page, ROOT, sibling
 from build_restart import split_outer
 from compare import canonical, check, instance, request, server
+from controlled import controlled
 from event_restart import HOUR, header
 from gear_compare import encode as legacy
 from journey_restart import EXPLORE, OFFER, field
@@ -21,7 +22,7 @@ from world_restart import veteran
 
 NAME = "Ash"
 KEEP = 302_400_000
-# Enough kills during the write of a round, and as many right after it. A fast disk may give fewer of the first.
+# Kills during the write of a round, and as many right after it.
 KILLS = 8
 # Two occupants of each site have left by then, and the character has rested.
 LATER = NOW + 28_800_000
@@ -479,21 +480,24 @@ def killed(binary, assets):
         with player.serve():
             ok(player.post(ROUND, form))
         after = player.file.read_bytes()
-        for attempt in range(120):
-            if min(counts["unfinished"], counts["saved"]) >= KILLS:
-                break
-            # Once one outcome has been seen often enough, every attempt is for the other one.
-            early = counts["saved"] >= KILLS or counts["unfinished"] < KILLS and attempt % 2 == 0
+        def trial(command, hand=None, wrote=0):
             player.file.write_bytes(before)
-            with instance(binary, assets, save.parent, NOW) as (port, process):
-                frame(port, player.home + ROUND, form, abandon=True)
-                deadline = monotonic() + 5
-                while not (early and copies()) and player.file.read_bytes() == before:
-                    check("a write to interrupt", monotonic() < deadline, True)
-                process.kill()
-                process.wait()
+            with instance(command, assets, save.parent, NOW) as (port, process):
+                if hand:
+                    with hand.replacing(process, wrote):
+                        frame(port, player.home + ROUND, form, abandon=True)
+                else:
+                    frame(port, player.home + ROUND, form, abandon=True)
+                    deadline = monotonic() + 5
+                    while not copies() and player.file.read_bytes() == before:
+                        check("a write to interrupt", monotonic() < deadline, True)
+                    process.kill()
+                    process.wait()
             now, left = player.file.read_bytes(), copies()
             check("old or new", now in (before, after), True)
+            end = "saved" if now == after else "unfinished" if left else "not begun"
+            if hand:
+                check("interrupted at replacement", end, "saved" if wrote else "unfinished")
             # Nobody reads the unfinished copy that a dead process can leave. The lost round can be played once more.
             # These starts are not counted, because their number depends on the machine.
             with server(binary, assets, save.parent, NOW) as player.port:
@@ -502,12 +506,19 @@ def killed(binary, assets):
                 if now == before:
                     ok(player.post(ROUND, form))
             check("the same round", player.file.read_bytes(), after)
-            end = "saved" if now == after else "unfinished" if left else "not begun"
             counts[end] += 1
-            for copy in copies():
-                copy.unlink()
+            check("restart removed the unfinished file", len(copies()), 0)
+
+        # Race the write first. Catch any missing outcomes at the rename itself.
+        for _ in range(KILLS):
+            trial(binary)
+        with controlled(binary) as (command, hand):
+            hand.clock(NOW)
+            for wrote, end in enumerate(("unfinished", "saved")):
+                for _ in range(KILLS - counts[end]):
+                    trial(command, hand, wrote)
     print("killed", canonical(counts), file=sys.stderr)
-    met = [end for end in ("unfinished", "saved") if counts[end]]
+    met = [end for end in ("unfinished", "saved") if counts[end] >= KILLS]
     check("killed during the write and after it", met, ["unfinished", "saved"])
     return met
 

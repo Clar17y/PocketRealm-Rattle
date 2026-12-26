@@ -367,7 +367,7 @@ fn stored(pool: F) -> F
 }
 
 #[total]
-fn arrivals(present: u32) -> u32
+pub fn arrivals(present: u32) -> u32
     ensures exact { result ≡ specs.arrivals present }
     ensures bound { result ≤ 2 }
 {
