@@ -23,7 +23,7 @@ class Entrance:
     def invite(self):
         """Lines on the host's terminal. A member with an account gets no new invitation."""
         self.codes = {name: token_hex(32) for name in self.names if name not in self.registered}
-        return [f"Invite {name} {code}" for name, code in self.codes.items()]
+        return [*(f"Invite {name} {code}" for name, code in self.codes.items()), f"Host {token_hex(32)}"]
 
     def register(self, name):
         self.registered = {*self.registered, name}

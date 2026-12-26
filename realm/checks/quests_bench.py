@@ -14,7 +14,7 @@ from time import perf_counter_ns
 from urllib.parse import urlencode
 
 from arrival_restart import ROOT, Page, scoped, sibling
-from compare import check, instance, request, unchanged
+from compare import check, entries, instance, request, unchanged
 from hunt_bench import timed
 from hunt_compare import compare_bytes
 from journey_bench import CYCLES, GROUPS, WARMUPS, checked_binary, word
@@ -228,7 +228,7 @@ def group(binary, assets, number, root, cycles, result):
         previous = {p: p.stat() for p in expected}
 
         def files(changed=None):
-            check("campaign files", set(save.parent.iterdir()), set(expected))
+            check("campaign files", set(entries(save)), set(expected))
             for path, raw in expected.items():
                 if path != changed:
                     unchanged(path, previous[path])

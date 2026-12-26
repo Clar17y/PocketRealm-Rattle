@@ -1,7 +1,7 @@
 //! One realm of a private group, and the way into it. The signed-in owner is
 //! determined by the session before a character file is opened. Solo requests
 //! never enter this dispatcher.
-use crate::{account_page, art, boss_page, casino_log, casino_page, characters, event_page, expeditions, friend_page, front_page, guild_page, guide_page, page, pvp_ledger,
+use crate::{account_page, art, boss_page, casino_log, casino_page, characters, event_page, expeditions, figures, friend_page, front_page, guild_page, guide_page, host, page, pvp_ledger,
     settings, site_fight, state, world, Plan, Server, HTML, JSON, TEXT};
 use crate::account_page::Door;
 use crate::boss_store::{Command, Fight};
@@ -16,13 +16,14 @@ use crate::rankings::{self, Feats, Summary};
 use crate::reader::Form;
 use crate::realms::{Crowd, Realms};
 use crate::season_store::{NOTHING, Scores};
-use crate::session::Caller;
+use crate::session::{BANNED, Caller};
 use crate::shared_files::SharedFiles;
 use crate::sign_in::{Answer, Desk};
 use crate::season_log::Step;
 use crate::state::Outcome;
 use localhttp::{Client, PartyRequest, redirect_party, reply, reply_hints, reply_party};
 use localsave::{Shared, Store};
+use std::time::Instant;
 use worldevents::{Facts, NONE, World};
 
 /// What the clock still does in a realm.
@@ -42,7 +43,7 @@ pub struct Party {
     pub bosses: Ledger,
     pub arena: pvp_ledger::Ledger,
     pub guilds: Guilds,
-    calendar: Calendar,
+    pub calendar: Calendar,
     casino: casino_store::Ledger,
     raids: expeditions::Ledger,
     // A command must build on the exact campaign last admitted. Reading
@@ -55,22 +56,25 @@ pub struct Party {
 // Only server-generated tags are rewritten. All player text has already
 // been escaped. The public, random path separates cookies across local
 // games on the same host. It is never an authorization credential.
-fn member_page(html: &str, world: &str, name: &str, csrf: &str, unread: u32, alerts: usize, boss: Option<&Fight>) -> String {
+fn member_page(html: &str, world: &str, name: &str, csrf: &str, unread: u32, news: usize, alerts: usize, boss: Option<&Fight>) -> String {
     let base = format!("/w/{}/c/{}/", world, name);
     let prefix = format!("/c/{}/", name);
     let badge = if unread == 0 { String::new() }
         else if unread > 99 { " (99+)".to_string() } else { format!(" ({})", unread) };
-    let alerts = if alerts == 0 { String::new() } else { format!(" ({})", alerts) };
+    let counted = |n: usize| if n == 0 { String::new() } else { format!(" ({})", n) };
+    let (news, alerts) = (counted(news), counted(alerts));
     let boss = boss.and_then(|f| roster::mob(f.mob)).map_or(String::new(), |m| format!(" ({})", m.name));
     let links = [
         ("friends", "Friends", ""),
         ("mail", "Mail", badge.as_str()),
+        ("notices", "Notices", news.as_str()),
         ("arena", "Arena", alerts.as_str()),
         ("leaderboard", "Rankings", ""),
         ("seasons", "Seasons", ""),
         ("bosses", "Bosses", boss.as_str()),
         ("guild", "Guild", ""),
         ("settings", "Settings", ""),
+        ("reports", "Report", ""),
     ];
     let mut bar = r#"<div class="row player">"#.to_string();
     for (page, label, count) in links { bar.push_str(&format!(r#"<a href="{}{}">{}{}</a>"#, prefix, page, label, count)); }
@@ -109,11 +113,11 @@ fn denied(stream: &mut Client, why: &str) {
 // A conflicting snapshot, an uncertain write or a failure without a page of its
 // own needs a restart from disk, never a retry with what this process still
 // remembers.
-fn fatal(code: &str) -> bool {
+pub fn fatal(code: &str) -> bool {
     matches!(code, "SAVE_CONFLICT" | "SAVE_UNCONFIRMED") || Server::status(code) == 500
 }
 
-fn stop(stream: &mut Client, code: &'static str) -> Outcome<()> {
+pub fn stop(stream: &mut Client, code: &'static str) -> Outcome<()> {
     let known = matches!(code, "SAVE_CONFLICT" | "SAVE_UNCONFIRMED");
     let (status, safe) = if known { (503, code) } else { (500, "SAVE_FAILURE") };
     let _ = reply(stream, status, TEXT, safe.as_bytes());
@@ -122,7 +126,8 @@ fn stop(stream: &mut Client, code: &'static str) -> Outcome<()> {
 
 impl Party {
     /// A realm whose interrupted decisions are complete.
-    pub fn open(store: &Store, group: Circle, mut shared: SharedFiles, now: u64, pace: Pace) -> Outcome<Self> {
+    pub fn open(store: &Store, group: Circle, mut shared: SharedFiles, now: u64, pace: Pace,
+        office: Option<&mut host::Office>) -> Outcome<Self> {
         let (mut mailbox, letter) = Mailbox::open(&shared, &group, now)?;
         let (bosses, decision) = Ledger::open(&shared, &group, now)?;
         let (calendar, found) = Calendar::open(&shared, &group, now)?;
@@ -135,6 +140,7 @@ impl Party {
             found.is_some(),
             contest.is_some(),
             plan.is_some(),
+            office.as_ref().is_some_and(|o| o.state.pending.is_some()),
         ];
         if unfinished.iter().filter(|&&open| open).count() > 1 { return Err("SAVE_CONFLICT"); }
         let admitted = mailbox.resume(store, &group, &mut shared, letter, now)?;
@@ -159,11 +165,22 @@ impl Party {
             members:&mut party.admitted, guilds:&mut party.guilds, away:false };
         changes.extend(party.arena.resume(&mut files, &games, contest)?);
         party.refresh(&changes);
+        if let Some(office) = office {
+            let (mut files, bosses, calendar, _) = party.parts(store);
+            if let Some((actor, g)) = office.resume(&mut files, bosses, calendar)? {
+                let i = actor as usize - 1;
+                party.standings[i] = Summary::from_game(&g);
+                games[i] = g;
+            }
+            office.check(&games)?;
+        } else if games.iter().any(|g| g.granted != 0 || g.hero.champion_until != 0) {
+            return Err("SAVE_CONFLICT");
+        }
         Ok(party)
     }
 
     // What a shared decision reads and writes, and the records that make one.
-    fn parts<'a>(&'a mut self, store: &'a Store) -> (Files<'a>, &'a mut Ledger, &'a mut Calendar, &'a mut expeditions::Ledger) {
+    pub fn parts<'a>(&'a mut self, store: &'a Store) -> (Files<'a>, &'a mut Ledger, &'a mut Calendar, &'a mut expeditions::Ledger) {
         let files = Files { store, group:&self.group, shared:&mut self.shared, land:self.calendar.land, members:&mut self.admitted,
             guilds:&mut self.guilds };
         (files, &mut self.bosses, &mut self.calendar, &mut self.raids)
@@ -318,10 +335,10 @@ impl Party {
     }
 
     /// Whether every file that the rankings rely on is still the same.
-    pub fn intact(&self, save: &Store) -> Outcome<()> {
+    pub fn intact(&self, save: &Store, kinds: &[Shared]) -> Outcome<()> {
         // A send can be between its mailbox decision and member
         // debit. Never mix that state with cached scores and unread counts.
-        for kind in [Shared::Encounters, Shared::Arena, Shared::Mail, Shared::Guilds, Shared::Expeditions] { self.shared.intact(save, kind)?; }
+        for &kind in kinds { self.shared.intact(save, kind)?; }
         rankings::intact(save, &self.group, &self.admitted)
     }
 
@@ -564,6 +581,9 @@ impl Realms {
     fn enter(&mut self, save: &Store, stream: &mut Client, door: Door, form: Option<&str>, agent: &str,
         time: u64, now: u64) -> Outcome<()> {
         let answer = match form {
+            Some(_) if door != Door::SignIn && self.office.paused() => {
+                Answer::Page(423, account_page::door(door, "The host has paused the game. Try again when it continues.", true, ""))
+            }
             None => Answer::Page(200, account_page::door(door, "", false, "")),
             Some(body) => match self.desk.door(save, &self.home.group, &mut self.home.shared, door, body, now) {
                 Ok(answer) => answer,
@@ -574,6 +594,11 @@ impl Realms {
             Answer::Page(status, html) => { let _ = reply(stream, status, HTML, html.as_bytes()); return Ok(()); }
             Answer::Admit(actor, password) => (actor, password),
         };
+        // Only somebody with the right password or invitation gets this far.
+        if self.office.banned(actor) {
+            let _ = reply(stream, 403, HTML, account_page::door(door, BANNED, true, "").as_bytes());
+            return Ok(());
+        }
         // A campaign that does not open must not use up the invitation. What the
         // clock had made due may be stored all the same.
         if let Err(code) = self.member(save, actor, "/", None, time, now, &mut 0) {
@@ -614,6 +639,7 @@ impl Realms {
 
     pub fn serve(&mut self, save: &Store, assets: &str, clock: Option<u64>,
         stream: &mut Client, received: PartyRequest) -> Outcome<()> {
+        let began = Instant::now();
         let req = received.request;
         if !req.post && art::media(&req.target).is_some() {
             Server::asset(assets, &req.target, stream);
@@ -631,8 +657,18 @@ impl Realms {
                 return Ok(());
             }
         }
+        if !req.post && req.target.starts_with("/health") {
+            let mut health = std::mem::take(&mut self.health);
+            let answer = health.answer(&req.target, || self.healthy(save));
+            self.health = health;
+            if let Some((status, body)) = answer {
+                let _ = reply(stream, status, JSON, body.as_bytes());
+                return Ok(());
+            }
+        }
         let time = state::now(clock)?;
         let now = self.desk.sessions.now()?;
+        if host::owns(&req.target) { return self.host(save, stream, &req, received.host.as_deref(), time, now); }
         if let Some(door) = Door::ALL.into_iter().find(|door| req.target == door.path()) {
             return self.enter(save, stream, door, req.post.then_some(req.body.as_str()), &received.agent, time, now);
         }
@@ -681,7 +717,9 @@ impl Realms {
         } else { None };
 
         let mut hints = req.hints;
-        let result = if !req.post && path.starts_with("/play/") {
+        let result = if req.post && self.office.paused() {
+            Err("GAME_PAUSED")
+        } else if !req.post && path.starts_with("/play/") {
             Err("NOT_A_PAGE")
         } else if Realms::turns(path) {
             match self.turn(save, actor, path, fields, time) {
@@ -722,9 +760,13 @@ impl Realms {
             }
         };
         let body = member_page(&html, &self.desk.sessions.world, &owner, self.desk.sessions.csrf(caller)?,
-            self.home.mailbox.post.unread(actor), self.alerts(actor), self.fight(actor));
+            self.home.mailbox.post.unread(actor), self.unseen(actor, time), self.alerts(actor), self.fight(actor));
         let _ = if hints != req.hints && status == 200 { reply_hints(stream, body.as_bytes(), hints) }
             else { reply_party(stream, status, body.as_bytes(), &self.desk.sessions.world, None) };
+        if let Some(action) = figures::action(req.post, path) {
+            let online = self.desk.sessions.online(now).into_iter().filter(|&here| here).count();
+            self.office.figures.note(action, time, began.elapsed(), status, online);
+        }
         Ok(())
     }
 }
@@ -734,7 +776,9 @@ impl Party {
     /// The permanent realm of a group alone.
     pub fn new(store: &Store, directory: &str, names: &[String], now: u64) -> Outcome<Self> {
         let group = Circle::open(store, directory, names, now)?;
-        let mut party = Self::open(store, group, SharedFiles::open(store)?, now, Pace::Live)?;
+        let shared = SharedFiles::open(store)?;
+        let mut office = host::Office::open(&shared, &group, now)?;
+        let mut party = Self::open(store, group, shared, now, Pace::Live, Some(&mut office))?;
         party.jobs(store, now)?;
         Ok(party)
     }

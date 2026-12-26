@@ -1463,7 +1463,7 @@ fn storage_label(g: &Game, key: u32) -> String {
     if key > 18 && !cargo_goods::extra(key) { gear_label(g, key - 18) } else { item_label(key) }
 }
 
-fn rolled_item(key: u32) -> (&'static str, String) {
+pub fn rolled_item(key: u32) -> (&'static str, String) {
     if cargo_goods::extra(key) { return (cargo_goods::icon(key), item_label(key)); }
     if (19..=38).contains(&key) {
         let bucket = key - 19;
@@ -3253,7 +3253,7 @@ fn notice(out: &mut String, receipt: Receipt, g: &Game, v: &View) {
         Receipt::Guild(..) => return,
         Receipt::Exchanged(_) => return,
         Receipt::Bet(_) => return,
-        Receipt::Raided => return,
+        Receipt::Raided | Receipt::Host(_) => return,
         Receipt::EventsStarted => "World events started · No turns spent".to_string(),
         Receipt::Achievement(action, credited) => badge_page::receipt(action, credited),
         Receipt::Quest(action, award) => crate::quest_page::receipt(action, award),
@@ -3548,6 +3548,9 @@ pub fn reason(code: &str, path: &str) -> &'static str {
     let raid = path.starts_with("/play/expedition-");
     match code {
         "INVALID_NAME" => r#"Use 3–32 letters (A–Z, a–z), numbers or underscores. <a href="/characters">Choose a name</a>."#,
+        "REPORT_LIMIT" => "Twenty of your reports still wait for the host. Send another one when some of them are answered.",
+        "REPORTS_FULL" => "There is no room for another report. Tell the host in another way.",
+        "GAME_PAUSED" => "The host has paused the game. You can look around, and playing continues when the host does.",
         "NAME_TAKEN" => r#"That name is in use. <a href="/characters">Open the character or choose a different name</a>."#,
         "WRONG_CHARACTER" => r#"This form belongs to another character. <a href="/characters">Choose a character</a> and try again."#,
         "SAVE_UNCONFIRMED" => r#"The change may have been saved. <a href="/characters">Reopen your character</a> and check before trying again."#,

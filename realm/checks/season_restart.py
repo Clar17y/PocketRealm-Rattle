@@ -68,6 +68,9 @@ def root(files, accounts=PASSWORDS):
 def entries(save):
     found = {}
     for path in save.parent.rglob("*"):
+        # Daily copies include their own historic season folders.
+        if path.relative_to(save.parent).parts[0] == "copies" and path.name != "copies":
+            continue
         st = path.lstat()
         if path.is_dir():
             require(S_IMODE(st.st_mode) == 0o700, "private folder")

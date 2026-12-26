@@ -1,0 +1,392 @@
+//! The pages of the desk. Names are the only text of a member here, and only
+//! these pages show a private reason.
+use crate::boss_store::Fight;
+use crate::circle::Circle;
+use crate::event_page::{named, share};
+use crate::host_act::{self, Deed};
+use crate::host_items::{self, KINDS};
+use crate::host_store::{Entry, State};
+use crate::page::{self, amount, escape_html};
+use crate::post_page::{age, timestamp};
+use crate::rankings::Summary;
+use crate::report_page;
+use crate::report_store::{STATES, title};
+use crate::state::{Game, Outcome};
+use crate::{study, world};
+use std::fmt::Write as _;
+use worldevents::{Event, NONE, World};
+
+const ROWS: usize = 25;
+const DAY: u64 = 86_400_000;
+
+pub struct View<'a> {
+    pub group: &'a Circle,
+    pub state: &'a State,
+    pub players: &'a [Summary],
+    pub online: Vec<bool>,
+    pub csrf: &'a str,
+    pub now: u64,
+    pub land: Option<World>,
+    pub boss: Option<&'a Fight>,
+    pub copy: Option<&'a Result<String, &'static str>>,
+}
+
+fn alert(out: &mut String, text: &str) {
+    if !text.is_empty() { let _ = write!(out, r#"<p class="wear-alert" role="alert">{}</p>"#, escape_html(text)); }
+}
+
+/// The page in front of the desk.
+pub fn door(message: &str) -> String {
+    let mut out = page::start("Host desk", "/characters");
+    out.push_str(r#"<section class="panel party-join"><small>Host desk</small><h1>Are you the host?</h1>
+<p>The code is in the window in which this game was started, after the word Host. It changes with every start.</p>"#);
+    alert(&mut out, message);
+    out.push_str(r#"<form method="post" action="/host">
+<label>Host code<input type="password" name="code" required minlength="64" maxlength="64" pattern="[0-9a-f]{64}" autocomplete="off"></label>
+<button>Open the desk</button></form><p class="doors"><a href="/">Back to the game</a></p></section>"#);
+    page::finish(&mut out);
+    out
+}
+
+/// The one answer to everybody else. It is the same for every address.
+pub fn refusal() -> String {
+    let mut out = page::start("Host desk", "/characters");
+    out.push_str(r#"<section class="panel party-join"><small>Host desk</small><h1>Only the host can open this</h1>
+<p>Nothing has changed.</p><p class="doors"><a href="/host">Enter the host code</a> <a href="/">Back to the game</a></p></section>"#);
+    page::finish(&mut out);
+    out
+}
+
+pub fn error(code: &str) -> String {
+    let why = match code {
+        "STALE_FORM" => "Something changed at this desk after the page was opened, so nothing was done now. If you pressed the button twice, the first press counted. The log shows it.",
+        "INVALID_FORM" => "One of the values is outside its limits.",
+        "NOT_FOUND" => "There is no such page, member, item, zone or event.",
+        "GAME_PAUSED" => "The game is paused. Continue it first.",
+        "EVENTS_NOT_STARTED" => "The events of this land begin five minutes after its first start.",
+        "SLOT_CONFLICT" => "There is no room for that now. A zone holds two events or a boss with one event, and the land holds four events.",
+        "EVENT_PAUSE" => "An event for everybody or for one kind of enemy or resource needs half an hour after the last one.",
+        "QUEST_NOT_STARTED" => "This character has not opened the quests yet.",
+        "CHANGE_REFUSED" => "The save of this character cannot hold that. It explains everything the character has learned, claimed or bought, and this change contradicts it.",
+        "POINTS_SPENT" => "The attribute points of the higher levels are already spent, so the level cannot go down.",
+        "PROGRESS_LIMIT" | "STOCK_LIMIT" => "That is more than a save can hold.",
+        "NO_JOURNEY" => "This character has not explored Forest Edge yet. The first journey there has to come first.",
+        "IS_RECOVERING" => "This character has fallen and recovers at home first.",
+        "SIGNED_UP" => "This character is signed up for a shared fight.",
+        "ZONE_NOT_DISCOVERED" | "NO_CONNECTION" => "This character does not know that zone yet.",
+        "ALREADY_IN_ZONE" => "This character is already there.",
+        "REPORTS_FULL" => "There is no room for that text. Close some reports first.",
+        "NOTHING_TO_TAKE_BACK" => "There is nothing to take back.",
+        "PLAYED_SINCE" => "The member has played since that change, so it can no longer be taken back.",
+        "NOTHING_TO_CHANGE" => "That is already so.",
+        "CLOCK_RANGE" => "The clock of this computer is behind the last change. Correct it, or wait until it has passed that moment.",
+        "REVISION_LIMIT" => "This save has reached its last change.",
+        _ => "That is not possible now.",
+    };
+    let mut out = page::start("Host desk", "/characters");
+    let _ = write!(out, r#"<section class="panel party-join"><small>Host desk</small><h1>Nothing has changed</h1><p role="alert">{}</p>
+<p class="doors"><a href="/host">Back to the desk</a> <a href="/host/log">Log</a></p></section>"#, why);
+    page::finish(&mut out);
+    out
+}
+
+/// What an entry says, without the name of the member.
+pub fn words(e: &Entry) -> String {
+    match e.deed {
+        Deed::Turns(n) if n == e.effect => format!("{} turns given", amount(n as u64)),
+        Deed::Turns(n) => format!("{} of {} turns given, then the bank was full", amount(e.effect as u64), amount(n as u64)),
+        Deed::Level(n) => format!("Level set to {} (before: {})", n, e.effect),
+        Deed::Experience(n) => format!("{} experience given (now level {})", amount(n as u64), e.effect),
+        Deed::Skills(levels) => {
+            let set: Vec<String> = study::NAMES.iter().zip(levels).filter(|(_, n)| *n != 0).map(|(name, n)| format!("{} {}", name, n)).collect();
+            format!("Skills set: {}", set.join(", "))
+        }
+        Deed::Item(key, n) => format!("{} × {} given", amount(n as u64), page::rolled_item(key).1),
+        Deed::Champion(n) => format!("{} day{} of Champion time given", amount(n as u64), if n == 1 { "" } else { "s" }),
+        Deed::Zones => format!("All zones discovered ({} new)", e.effect),
+        Deed::Teleport(zone) => format!("Moved from {} to {}", atlas::name(e.effect), atlas::name(zone)),
+        Deed::Undo(serial) => format!("Entry {} taken back", serial),
+        Deed::Ban => "Banned".to_string(),
+        Deed::Unban => "No longer banned".to_string(),
+        Deed::Pause => "Game paused".to_string(),
+        Deed::Resume => "Game continued".to_string(),
+        Deed::Tokens(n) => format!("{} quest token{} given", amount(n as u64), if n == 1 { "" } else { "s" }),
+        Deed::Event(template, zone, target) => format!("World event started: {} ({})", named((template, target)), area(zone)),
+        Deed::End(template, zone, target) => format!("World event ended early: {} ({})", named((template, target)), area(zone)),
+        Deed::Boss(zone) => format!("{} called to {}", boss(zone), atlas::name(zone)),
+        Deed::Report(serial, from, to) if from == to => format!("Report {} updated", title(serial)),
+        Deed::Report(serial, from, to) => format!("Report {} changed from {} to {}", title(serial), STATES[from as usize], STATES[to as usize]),
+    }
+}
+
+fn area(zone: u32) -> &'static str { if zone == 0 { "everywhere" } else { atlas::name(zone) } }
+
+fn boss(zone: u32) -> &'static str { places::boss(zone).and_then(roster::mob).map_or("A boss", |m| m.name) }
+
+fn what(e: &Event) -> String {
+    escape_html(&format!("{} · {} {}", named((e.template, e.target)), share(e.template), worldevents::label(worldevents::effect(e.template).0).1))
+}
+
+fn code(e: &Event) -> u32 { e.template * 10_000 + e.zone * 100 + e.target }
+
+fn realm(v: &View, out: &mut String) {
+    out.push_str("<h2>World events</h2>");
+    let Some(land) = v.land else {
+        out.push_str("<p>The events of this land have not begun yet.</p>");
+        return;
+    };
+    let active: Vec<Event> = worldevents::active(land, v.now).events.into_iter().filter(|&e| e != NONE).collect();
+    if active.is_empty() { out.push_str("<p>No active events.</p>"); }
+    for e in &active {
+        let minutes = worldevents::left(*e, v.now).div_ceil(60_000);
+        let _ = write!(out, "<details><summary>{} ({}), {} h {} min left</summary>", what(e), area(e.zone), minutes / 60, minutes % 60);
+        v.form(out, "end", None, &format!(r#"<input type="hidden" name="event" value="{}">"#, code(e)), "End this event now");
+        out.push_str("</details>");
+    }
+    out.push_str("<p>Start an event:");
+    for zone in 0..atlas::ZONE_COUNT {
+        if zone == 0 || places::boss(zone).is_some() { let _ = write!(out, r#" <a href="/host/events/{}">{}</a>"#, zone, area(zone)); }
+    }
+    out.push_str("</p><h2>World boss</h2>");
+    if let Some(f) = v.boss {
+        let _ = write!(out, "<p>{} is in {}. Another boss can come when this one is beaten.</p>", boss(f.zone), atlas::name(f.zone));
+        return;
+    }
+    let mut fields = String::from(r#"<label>Boss<select name="zone">"#);
+    for zone in 0..atlas::ZONE_COUNT {
+        if places::boss(zone).is_some() { let _ = write!(fields, r#"<option value="{}">{} in {}</option>"#, zone, boss(zone), atlas::name(zone)); }
+    }
+    fields.push_str("</select></label>");
+    out.push_str("<p>No boss is here.</p><details><summary>Call a boss</summary>");
+    v.form(out, "boss", None, &fields, "Call this boss");
+    out.push_str("</details>");
+}
+
+/// The events that can start in this area now.
+pub fn events(v: &View, path: &str) -> Outcome<String> {
+    let zone: u32 = path.parse().ok().filter(|n: &u32| n.to_string() == path && *n < atlas::ZONE_COUNT).ok_or("NOT_FOUND")?;
+    let land = v.land.ok_or("EVENTS_NOT_STARTED")?;
+    let mut fields = String::new();
+    let (mut exist, mut free) = (0, 0);
+    for template in 0..worldevents::COUNT {
+        for target in 0..100 {
+            if !host_act::possible(template, zone, target) { continue; }
+            exist += 1;
+            let e = Event { template, zone, target, start:0 };
+            if worldevents::refusal(land, e, v.boss.map_or(0, |f| f.zone), v.now) != 0 { continue; }
+            free += 1;
+            let _ = write!(fields, r#"<option value="{}">{}</option>"#, code(&e), what(&e));
+        }
+    }
+    if exist == 0 { return Err("NOT_FOUND"); }
+    let mut out = v.open(&format!("Start an event ({})", area(zone)), "");
+    if free == 0 { out.push_str("<p>No event can start here now. The area is full, or the last event is less than half an hour old.</p>"); }
+    else {
+        let _ = write!(out, "<p>{} of {} can start now. An event in one zone lasts six hours, one that is everywhere four.</p>", free, exist);
+        v.form(&mut out, "event", None, &format!(r#"<label>Event<select name="event" size="12" required>{}</select></label>"#, fields), "Start this event");
+    }
+    out.push_str("</section>");
+    page::finish(&mut out);
+    Ok(out)
+}
+
+impl View<'_> {
+    pub fn open(&self, title: &str, notice: &str) -> String {
+        let mut out = page::start(title, "/characters");
+        let _ = write!(out, r#"<section class="panel host-page"><small>Host desk</small><h1>{}</h1><div class="row tools"><a href="/host">Group</a><a href="/host/reports">Reports</a><a href="/host/figures">Figures</a><a href="/host/times">Response times</a><a href="/host/log">Log</a>
+<form method="post" action="/host/leave"><input type="hidden" name="csrf" value="{}"><button>Leave the desk</button></form></div>"#, title, self.csrf);
+        if !notice.is_empty() { let _ = write!(out, r#"<p role="status">{}.</p>"#, escape_html(notice)); }
+        out
+    }
+
+    // The desk reads the fields in this order.
+    pub fn bare(&self, out: &mut String, action: &str, fields: &str, button: &str) {
+        let _ = write!(out, r#"<form method="post" action="/host/do/{}"><input type="hidden" name="csrf" value="{}"><input type="hidden" name="rev" value="{}">{}<button>{}</button></form>"#,
+            action, self.csrf, self.state.written, fields, button);
+    }
+
+    fn form(&self, out: &mut String, action: &str, player: Option<&str>, fields: &str, button: &str) {
+        let player = player.map_or(String::new(), |name| format!(r#"<input type="hidden" name="player" value="{}">"#, name));
+        self.bare(out, action, &format!(r#"{}{}<label>Private reason (optional)<input name="reason" maxlength="500" autocomplete="off"></label>"#, fields, player), button);
+    }
+
+    fn fold(&self, out: &mut String, title: &str, action: &str, player: &str, fields: &str, button: &str) {
+        let _ = write!(out, "<details><summary>{}</summary>", title);
+        self.form(out, action, Some(player), fields, button);
+        out.push_str("</details>");
+    }
+
+    fn entries<'b>(&self, out: &mut String, entries: impl Iterator<Item = (u64, &'b Entry)>) {
+        out.push_str(r#"<div class="scroll"><table><thead><tr><th scope="col">No.</th><th scope="col">When</th><th scope="col">Member</th><th scope="col">What</th><th scope="col">Private reason</th></tr></thead><tbody>"#);
+        for (serial, e) in entries {
+            let name = self.group.name(e.target).unwrap_or("Everyone");
+            let _ = write!(out, "<tr><td>{}</td><td><time>{}</time></td><td>{}</td><td>{}</td><td>{}</td></tr>",
+                serial, timestamp(e.at), name, escape_html(&words(e)), escape_html(&e.reason));
+        }
+        out.push_str("</tbody></table></div>");
+    }
+
+    // The newest entry first, with its number.
+    fn log(&self) -> impl Iterator<Item = (u64, &Entry)> {
+        let written = self.state.written;
+        self.state.log.iter().rev().enumerate().map(move |(i, e)| (written - i as u64, e))
+    }
+
+    fn champion(&self, actor: usize) -> String {
+        match self.state.seats[actor].champion {
+            0 => "Never".to_string(),
+            end if end <= self.now => format!("Ended {}", age(self.now, end)),
+            end => { let days = (end - self.now).div_ceil(DAY); format!("{} day{} left", amount(days), if days == 1 { "" } else { "s" }) }
+        }
+    }
+}
+
+pub fn overview(v: &View, notice: &str) -> String {
+    let mut out = v.open("Your group", notice);
+    match v.state.paused {
+        None => {
+            out.push_str("<p>The game is running.</p><details><summary>Pause the game</summary><p>Every page stays readable. Nobody can act, and shared fights, new bosses and events wait until you continue. Turns and health follow the clock as always.</p>");
+            v.form(&mut out, "pause", None, "", "Pause the game");
+            out.push_str("</details>");
+        }
+        Some(at) => {
+            let _ = write!(out, r#"<p class="wear-alert">Paused {} ({}).</p>"#, age(v.now, at).to_lowercase(), timestamp(at));
+            v.form(&mut out, "continue", None, "", "Continue the game");
+        }
+    }
+    out.push_str(r#"<h2>Members</h2><div class="scroll"><table><thead><tr><th scope="col">Name</th><th scope="col">Level</th><th scope="col">Zone</th><th scope="col">Seen</th><th scope="col">Champion time</th></tr></thead><tbody>"#);
+    for (i, name) in v.group.members.iter().enumerate() {
+        let banned = if v.state.seats[i].banned.is_some() { r#" <b class="wear-alert">Banned</b>"# } else { "" };
+        let _ = write!(out, r#"<tr><th scope="row"><a href="/host/member/{}">{}</a>{}</th><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>"#,
+            name, name, banned, v.players[i].level, atlas::name(v.players[i].zone), if v.online[i] { "Online" } else { "Away" }, v.champion(i));
+    }
+    out.push_str("</tbody></table></div>");
+    out.push_str(&report_page::count(&v.state.reports));
+    realm(v, &mut out);
+    let _ = match v.copy {
+        Some(Ok(date)) => write!(out, "<h2>Copies</h2><p>The newest copy of the save folder is from {}. The last {} stay in its folder <b>copies</b>.</p>", date, crate::copies::KEPT),
+        Some(Err(why)) => write!(out, r#"<h2>Copies</h2><p class="wear-alert">There is no copy of the save folder from today. The game tries again each hour. Reason: {}.</p>"#, why),
+        None => Ok(()),
+    };
+    out.push_str("<h2>Latest entries</h2>");
+    if v.state.written == 0 { out.push_str("<p>You have not changed anything yet.</p>"); }
+    else { v.entries(&mut out, v.log().take(10)); out.push_str(r#"<p><a href="/host/log">Whole log</a></p>"#); }
+    out.push_str("</section>");
+    page::finish(&mut out);
+    out
+}
+
+/// `path` is empty for the newest page or a slash and its number.
+pub fn log(v: &View, path: &str) -> Outcome<String> {
+    let pages = v.state.log.len().div_ceil(ROWS).max(1);
+    let number = match path.strip_prefix('/') {
+        None if path.is_empty() => 1,
+        Some(text) => text.parse::<usize>().ok().filter(|n| n.to_string() == text && *n > 0 && *n <= pages).ok_or("NOT_FOUND")?,
+        None => return Err("NOT_FOUND"),
+    };
+    let mut out = v.open("Log", "");
+    let _ = write!(out, "<p>Every change of yours, the newest first. {} in all. The newest {} stay here.</p>", amount(v.state.written), amount(crate::host_store::KEPT as u64));
+    v.entries(&mut out, v.log().skip((number - 1) * ROWS).take(ROWS));
+    page::pager(&mut out, "/host/log", number as u32, pages as u32);
+    out.push_str("</section>");
+    page::finish(&mut out);
+    Ok(out)
+}
+
+fn number(out: &mut String, label: &str, name: &str, low: u32, high: u32, value: &str) {
+    let _ = write!(out, r#"<label>{}<input type="number" name="{}" min="{}" max="{}" value="{}" required></label>"#, label, name, low, high, value);
+}
+
+fn facts(out: &mut String, g: &Game, now: u64) -> Outcome<()> {
+    let v = g.view(now)?;
+    let known: Vec<&str> = (0..atlas::ZONE_COUNT).filter(|&id| atlas::known(world::position(g).known, id)).map(atlas::name).collect();
+    let _ = write!(out, "<dl><dt>Level</dt><dd>{} with {} experience</dd><dt>Unspent attribute points</dt><dd>{}</dd><dt>Turns</dt><dd>{} of {}</dd><dt>Health</dt><dd>{} of {}</dd><dt>Gold</dt><dd>{}</dd><dt>Zone</dt><dd>{}</dd><dt>Known zones</dt><dd>{}</dd></dl>",
+        field::level(g.field.character_xp), amount(g.field.character_xp as u64), g.field.attributes, amount(v.turns), amount(v.cap), v.hp, v.max_hp,
+        amount(g.field.gold as u64), atlas::name(world::zone(g)), known.join(", "));
+    Ok(())
+}
+
+fn items(v: &View, out: &mut String, name: &str, search: Option<(&str, &str)>) {
+    let (text, kind) = search.unwrap_or(("", ""));
+    let _ = write!(out, r#"<details{}><summary>Give an item</summary><form method="post" action="/host/items"><input type="hidden" name="csrf" value="{}"><input type="hidden" name="player" value="{}">
+<label>Part of the name<input name="name" maxlength="50" value="{}" autocomplete="off"></label><label>Kind<select name="kind"><option value="">All types</option>"#,
+        if search.is_some() { " open" } else { "" }, v.csrf, name, escape_html(text));
+    for row in KINDS { let _ = write!(out, "<option{}>{}</option>", if row == kind { " selected" } else { "" }, row); }
+    out.push_str("</select></label><button>Search</button></form>");
+    let rows = host_items::search(text, kind);
+    if rows.is_empty() { out.push_str("<p role=\"status\">No item has that in its name.</p></details>"); return; }
+    let mut fields = format!(r#"<label>Item ({})<select name="item" size="8" required>"#, rows.len());
+    for r in &rows {
+        let slot = if r.slot.is_empty() { String::new() } else { format!(" ({})", r.slot) };
+        let _ = write!(fields, r#"<option value="{}">{} · {}{} · T{}</option>"#, r.key, escape_html(r.name), r.kind, slot, r.tier);
+    }
+    fields.push_str("</select></label><label>Rarity, for equipment only<select name=\"rarity\">");
+    for n in 1..=5 { let _ = write!(fields, r#"<option value="{}">{}</option>"#, n, page::grade(n)); }
+    fields.push_str("</select></label>");
+    number(&mut fields, "Quantity", "quantity", 1, 1000, "1");
+    v.form(out, "item", Some(name), &fields, "Give the item");
+    out.push_str("</details>");
+}
+
+/// Everything about one member. Without a readable character only the account
+/// can change.
+pub fn member(v: &View, actor: u32, g: Option<&Game>, search: Option<(&str, &str)>, notice: &str) -> Outcome<String> {
+    let name = v.group.name(actor)?;
+    let i = actor as usize - 1;
+    let mut out = v.open(name, notice);
+    let banned = v.state.seats[i].banned.as_ref();
+    if let Some((at, why)) = banned {
+        let _ = write!(out, r#"<p class="wear-alert">Banned since {}. {}</p>"#, timestamp(*at), escape_html(why));
+    }
+    if let Some(g) = g {
+        facts(&mut out, g, v.now)?;
+        let _ = write!(out, "<p>Champion time: {}.</p>", v.champion(i).to_lowercase());
+        let last = v.state.last.as_ref().filter(|(_, d)| d.entry.target == actor);
+        if let Some((serial, d)) = last {
+            let _ = write!(out, "<details><summary>Take back the last change</summary><p>{}. This works until {} plays on.</p>", escape_html(&words(&d.entry)), name);
+            v.form(&mut out, "undo", Some(name), &format!(r#"<input type="hidden" name="entry" value="{}">"#, serial), "Take it back");
+            out.push_str("</details>");
+        }
+        let one = |label: &str, field: &str, low: u32, high: u32, value: &str| {
+            let mut out = String::new();
+            number(&mut out, label, field, low, high, value);
+            out
+        };
+        v.fold(&mut out, "Give turns", "turns", name, &one("Turns", "amount", 1, 1_000_000, "10000"), "Give turns");
+        v.fold(&mut out, "Give experience", "experience", name, &one("Experience", "amount", 1, 1_000_000_000, "10000"), "Give experience");
+        v.fold(&mut out, "Set the level", "level", name, &one("Character level", "level", 1, 100, &field::level(g.field.character_xp).to_string()), "Set the level");
+        let mut fields = String::from(r#"<div class="grid">"#);
+        for (i, (skill, level)) in study::NAMES.iter().zip(study::levels(g)).enumerate() {
+            let _ = write!(fields, r#"<label>{} (now {})<input type="number" name="s{}" min="1" max="100"></label>"#, skill, level, i);
+        }
+        fields.push_str("</div>");
+        v.fold(&mut out, "Set skill levels", "skills", name, &fields, "Set the levels filled in");
+        items(v, &mut out, name, search);
+        v.fold(&mut out, "Give Champion time", "champion", name, &one("Days", "days", 1, 3650, "30"), "Give Champion time");
+        if g.quests.is_some() { v.fold(&mut out, "Give quest tokens", "tokens", name, &one("Quest tokens", "amount", 1, 100_000, "10"), "Give quest tokens"); }
+        v.fold(&mut out, "Discover all zones", "zones", name, "", "Discover all zones");
+        let known = world::position(g).known;
+        let mut fields = String::from(r#"<label>Zone<select name="zone">"#);
+        for id in (0..atlas::ZONE_COUNT).filter(|&id| id != world::zone(g) && atlas::known(known, id)) {
+            let _ = write!(fields, r#"<option value="{}">{}</option>"#, id, atlas::name(id));
+        }
+        fields.push_str("</select></label>");
+        v.fold(&mut out, "Move to a zone", "teleport", name, &fields, "Move");
+    } else {
+        out.push_str("<p class=\"wear-alert\">This character was last played later than the clock of this computer says. It cannot change until then.</p>");
+    }
+    if banned.is_some() { v.fold(&mut out, "Lift the ban", "unban", name, "", "Lift the ban"); }
+    else {
+        let _ = write!(out, "<details><summary>Ban</summary><p>{} is signed out at once and cannot sign in or use an invitation. The character, the letters and the place in a shared fight stay.</p>", name);
+        v.form(&mut out, "ban", Some(name), "", "Ban this member");
+        out.push_str("</details>");
+    }
+    let entries: Vec<_> = v.log().filter(|(_, e)| e.target == actor).collect();
+    if !entries.is_empty() {
+        out.push_str("<h2>What you changed here</h2>");
+        v.entries(&mut out, entries.into_iter());
+    }
+    out.push_str("</section>");
+    page::finish(&mut out);
+    Ok(out)
+}

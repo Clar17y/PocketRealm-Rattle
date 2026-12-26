@@ -13,7 +13,7 @@ from time import perf_counter_ns
 
 import arrival_restart as named
 from build_restart import player
-from compare import check, instance, request, unchanged
+from compare import check, entries, instance, request, unchanged
 from forge_bench import BONUS, OTHER, RESULT, SELECT, TARGET
 from forge_restart import UP, audit, newcomer
 from hunt_bench import timed
@@ -236,7 +236,7 @@ def group(binary, assets, number, root, cycles, result):
         def observe(response, mode, url, form, checkpoint, changed=None):
             record(visits, mode, url, form, checkpoint)
             responses.update(response[1])
-            check("campaign files", set(save.parent.iterdir()), set(expected))
+            check("campaign files", set(entries(save)), set(expected))
             for path, raw in expected.items():
                 if path == changed:
                     current = path.stat()

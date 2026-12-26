@@ -15,6 +15,7 @@ from time import perf_counter_ns
 
 import friend_restart as party
 from casino_restart import BET, GOLD, TABLE, clock, lands, pays, record, recorded, root, settled, tabled
+from compare import entries
 from friend_restart import NOW, expect, require
 from journey_bench import checked_binary
 
@@ -58,7 +59,7 @@ def forecast(n):
 
 def verify(save, files):
     # A start may bring a world boss, which changes no other file.
-    found = {path.name: path.read_bytes() for path in save.parent.iterdir()
+    found = {path.name: path.read_bytes() for path in entries(save)
              if path.name.endswith(".save") and path.name not in ("accounts.save", "encounters.save")}
     require(found == files, "forecast")
 

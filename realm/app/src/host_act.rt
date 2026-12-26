@@ -1,0 +1,477 @@
+//! What the host of a private group can do. A deed on one character follows
+//! from the save, the moment and the deed alone, so a decision that was
+//! interrupted always ends the same way.
+use crate::report_store::STATES;
+use crate::state::{Game, Outcome};
+use crate::{boss_log, cargo, goods, honors, hunt, patrol, world};
+use field::Skill;
+
+/// Everything the desk writes into its log. A new area of the game adds its
+/// deeds here, with their bytes in `host_store` and their words in `host_page`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Deed {
+    Turns(u32),
+    Level(u32),
+    Experience(u32),
+    /// A level for each skill in the order of `study::NAMES`. Zero leaves it.
+    Skills([u8; 15]),
+    /// An item and how many of it.
+    Item(u32, u32),
+    /// Days of Champion time.
+    Champion(u32),
+    /// Quest tokens.
+    Tokens(u32),
+    Zones,
+    Teleport(u32),
+    /// The number of the entry that is taken back.
+    Undo(u64),
+    Ban,
+    Unban,
+    Pause,
+    Resume,
+    /// A world event begins: its template, its zone or zero, and its target.
+    Event(u32, u32, u32),
+    /// The same event ends early.
+    End(u32, u32, u32),
+    /// A world boss appears in this zone.
+    Boss(u32),
+    /// A decision about a report: its number, and its state before and after.
+    Report(u32, u32, u32),
+}
+
+impl Deed {
+    /// Whether it changes the save of a character.
+    pub fn personal(self) -> bool { !matches!(self, Deed::Ban | Deed::Unban | Deed::Report(..)) && !self.shared() }
+
+    /// Whether it is about the whole group and not about one member.
+    pub fn shared(self) -> bool { self.worldly() || matches!(self, Deed::Pause | Deed::Resume) }
+
+    /// Whether it changes the events or the bosses of the land.
+    pub fn worldly(self) -> bool { matches!(self, Deed::Event(..) | Deed::End(..) | Deed::Boss(_)) }
+
+    /// Whether every number is inside the limits of the original.
+    pub fn valid(self) -> bool {
+        let (kind, n) = match self {
+            Deed::Turns(n) => (operations::TURNS, n),
+            Deed::Level(n) => (operations::LEVEL, n),
+            Deed::Champion(n) => (operations::DAYS, n),
+            Deed::Tokens(n) => (operations::TOKENS, n),
+            Deed::Item(_, n) => (operations::QUANTITY, n),
+            Deed::Experience(n) => return n > 0,
+            Deed::Skills(levels) => return levels != [0; 15] && levels.iter().all(|&n| n <= 100),
+            _ => return true,
+        };
+        operations::admits(kind, n as u64)
+    }
+
+    /// Whether the game has what it names.
+    pub fn known(self) -> bool {
+        match self {
+            Deed::Item(key, _) => grantable(key),
+            Deed::Teleport(zone) => zone < atlas::ZONE_COUNT,
+            Deed::Undo(serial) => serial > 0,
+            Deed::Report(serial, from, to) => serial > 0 && from.max(to) < STATES.len() as u32,
+            Deed::Event(template, zone, target) | Deed::End(template, zone, target) => possible(template, zone, target),
+            Deed::Boss(zone) => places::boss(zone).is_some(),
+            _ => true,
+        }
+    }
+}
+
+/// Whether this event is everywhere and not in one zone.
+pub fn everywhere(template: u32) -> bool { worldevents::lifetime(template) == 14_400_000 }
+
+/// Whether the event exists in this zone with this target.
+pub fn possible(template: u32, zone: u32, target: u32) -> bool {
+    everywhere(template) == (zone == 0) && worldevents::coherent(&[(template, target)], zone)
+}
+
+const PROGRESS: u32 = 1_000_000_000;
+// Where the talents keep the skills of the workshop and the later trades.
+const TRADES: [usize; 9] = [0, 2, 3, 4, 5, 6, 7, 1, 8];
+
+/// Whether the host can give this item. The two boss trophies count wins, so
+/// only a win brings one.
+pub fn grantable(key: u32) -> bool {
+    ((1..=38).contains(&key) || goods::extra(key)) && !boss_log::TROPHIES.contains(&key)
+}
+
+// The points of a skill rise with its levels and never exceed them.
+fn trained(s: Skill, level: u32) -> Outcome<Skill> {
+    if level < 1 || level > 100 { return Err("INVALID_FORM"); }
+    let xp = progression::threshold(level);
+    let points = s.points.saturating_add(operations::points(field::level(s.xp), level)).min(level - 1);
+    Ok(Skill { xp, window:s.window.min(xp), points, ..s })
+}
+
+fn train(g: &mut Game, index: usize, level: u32, created: u64) -> Outcome<()> {
+    let practice = g.practice.as_mut().ok_or("INVALID_STATE")?;
+    let shop = g.shop.as_mut().ok_or("INVALID_STATE")?;
+    let s = match index {
+        0 => &mut g.hunt.as_mut().ok_or("INVALID_STATE")?.melee,
+        1 => &mut practice.ranged,
+        2 => &mut practice.magic,
+        3 => &mut g.field.skills[0],
+        4 => &mut g.field.skills[2],
+        5 => &mut g.field.skills[1],
+        _ => match *TRADES.get(index - 6).ok_or("NOT_FOUND")? {
+            first @ (0 | 1) => &mut shop.skills[first],
+            later => {
+                // A trade without experience has no record.
+                let row = g.production.skills.get_mut(later - 2).ok_or("NOT_FOUND")?;
+                let s = row.unwrap_or(Skill { xp:0, window:0, reset_at:created, points:0 });
+                *row = if level > 1 { Some(trained(s, level)?) } else { None };
+                return Ok(());
+            }
+        },
+    };
+    *s = trained(*s, level)?;
+    Ok(())
+}
+
+fn skills(g: &mut Game, levels: &[u8; 15], created: u64, now: u64) -> Outcome<u32> {
+    let mut count = 0;
+    for (i, &level) in levels.iter().enumerate() {
+        if level == 0 { continue; }
+        train(g, i, level as u32, created)?;
+        count += 1;
+    }
+    let practice = g.practice.as_ref().ok_or("INVALID_STATE")?;
+    let hero = &mut g.hero;
+    hero.melee = field::level(g.hunt.as_ref().ok_or("INVALID_STATE")?.melee.xp);
+    hero.ranged = field::level(practice.ranged.xp);
+    hero.magic = field::level(practice.magic.xp);
+    // Lower skills hold less stamina and mana.
+    let full = camp::view(&camp::Player { stamina:0, mana:0, ..*hero }, now)?;
+    hero.stamina = hero.stamina.min(full.max_stamina);
+    hero.mana = hero.mana.min(full.max_mana);
+    Ok(count)
+}
+
+// The original asks for no free space, and equipment comes as single pieces.
+fn give(g: &mut Game, key: u32, quantity: u32) -> Outcome<()> {
+    // The forest's own equipment is counted with the first journey there.
+    if (19..=38).contains(&key) && !explored(g) { return Err("NO_JOURNEY"); }
+    if goods::world_key(key) { world::open(g)?; }
+    if key >= artisan::EXTRA { return hunt::deposit(cargo::balances(g, key)?.0, quantity); }
+    if goods::stackable(key) { return cargo::credit(g, key, quantity); }
+    for _ in 0..quantity { cargo::credit(g, key, 1)?; }
+    Ok(())
+}
+
+fn explored(g: &Game) -> bool { g.journey.as_ref().is_some_and(|j| j.last.at != 0) }
+
+// The report of the latest journey says which ways out of the forest it
+// found. The others were known before it.
+fn discover(g: &mut Game) -> Outcome<u32> {
+    if !explored(g) { return Err("NO_JOURNEY"); }
+    let before = world::open(g)?.pos.known;
+    let j = g.journey.as_mut().ok_or("INVALID_STATE")?;
+    let found = j.last.events.iter().filter(|e| e.kind == 5).fold(0, |bits, e| bits | e.data[0]);
+    j.last.prior_exits = 3 & !found;
+    j.exits = 3;
+    world::open(g)?.pos.known = atlas::ALL_KNOWN;
+    Ok((atlas::ALL_KNOWN & !before).count_ones())
+}
+
+// A town becomes the home, as after a journey on foot. In the wilderness the
+// save names the way back, so it leads to a neighbour that is known. Where the
+// only way comes from another town, that town becomes the home.
+fn arrival(from: atlas::Position, zone: u32) -> Outcome<atlas::Position> {
+    if atlas::town(zone) {
+        return Ok(atlas::Position { zone, previous:atlas::NO_RETURN, home:zone, known:atlas::reveal_town(from.known, zone) });
+    }
+    let towns = (0..atlas::ZONE_COUNT).filter(|&id| atlas::town(id));
+    std::iter::once(from.home).chain(towns).find_map(|home| {
+        (0..atlas::ZONE_COUNT).map(|previous| atlas::Position { zone, previous, home, ..from }).find(|p| atlas::valid(*p))
+    }).ok_or("NO_CONNECTION")
+}
+
+fn teleport(g: &mut Game, zone: u32) -> Outcome<u32> {
+    if g.hero.recovery != 0 { return Err("IS_RECOVERING"); }
+    let from = world::position(g);
+    if zone == from.zone { return Err("ALREADY_IN_ZONE"); }
+    if !atlas::known(from.known, zone) { return Err("ZONE_NOT_DISCOVERED"); }
+    let to = arrival(from, zone)?;
+    let w = world::open(g)?;
+    w.pos = to;
+    // The report of the last travel belongs to the place it led to.
+    w.trip = None;
+    g.patrol.rows[patrol::TRAVEL] = None;
+    Ok(from.zone)
+}
+
+/// Change the character and say what came of it: turns that fit, the level
+/// before, the level after, skills set, pieces given, zones found or the zone
+/// before.
+pub fn apply(g: &mut Game, deed: Deed, now: u64) -> Outcome<u32> {
+    let created = g.origin.as_ref().ok_or("NOT_FOUND")?.created;
+    if !deed.valid() { return Err("INVALID_FORM"); }
+    if !deed.known() { return Err("NOT_FOUND"); }
+    match deed {
+        Deed::Turns(amount) => {
+            // The bank holds less than the largest request.
+            let (player, added) = camp::refund(&g.hero, now, amount.min(camp::MAX_REQUEST_TURNS))?;
+            g.hero = player;
+            Ok(added)
+        }
+        Deed::Level(level) => {
+            if level > 100 { return Err("INVALID_FORM"); }
+            let current = field::level(g.field.character_xp);
+            g.field.attributes = operations::balance(current, level, g.field.attributes).ok_or("POINTS_SPENT")?;
+            g.field.character_xp = progression::threshold(level);
+            Ok(current)
+        }
+        Deed::Experience(amount) => {
+            let current = field::level(g.field.character_xp);
+            let total = operations::experience(g.field.character_xp, amount as u64)
+                .filter(|&xp| xp <= PROGRESS).ok_or("PROGRESS_LIMIT")?;
+            let level = field::level(total);
+            g.field.attributes = operations::balance(current, level, g.field.attributes).ok_or("PROGRESS_LIMIT")?;
+            g.field.character_xp = total;
+            Ok(level)
+        }
+        Deed::Skills(levels) => skills(g, &levels, created, now),
+        Deed::Item(key, quantity) => give(g, key, quantity).map(|_| quantity),
+        Deed::Champion(days) => {
+            g.hero.champion_until = extended(g.hero.champion_until, now, days as u64)?;
+            honors::support(g, now);
+            Ok(days)
+        }
+        Deed::Tokens(amount) => {
+            let earned = g.quests.as_ref().ok_or("QUEST_NOT_STARTED")?.tokens;
+            g.granted = g.granted.checked_add(amount).filter(|sum| sum.checked_add(earned).is_some()).ok_or("PROGRESS_LIMIT")?;
+            Ok(amount)
+        }
+        Deed::Zones => discover(g),
+        Deed::Teleport(zone) => teleport(g, zone),
+        // These change something else than one character.
+        Deed::Undo(_) | Deed::Ban | Deed::Unban | Deed::Pause | Deed::Resume
+            | Deed::Event(..) | Deed::End(..) | Deed::Boss(_) | Deed::Report(..) => Err("INVALID_STATE"),
+    }
+}
+
+/// The end of Champion time after a grant. It has to stay inside the calendar
+/// that a save can hold.
+fn extended(until: u64, now: u64, days: u64) -> Outcome<u64> {
+    if days < 1 || days > 3650 { return Err("INVALID_FORM"); }
+    if until > operations::TIME_END || now > operations::TIME_END { return Err("CLOCK_RANGE"); }
+    let end = operations::extended(until, now, days);
+    if end > operations::TIME_END { return Err("PROGRESS_LIMIT"); }
+    Ok(end)
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use crate::boss_log::tests::{act, hunter};
+    use crate::state::{Action, Receipt};
+    use crate::study;
+
+    const NOW: u64 = 1_700_000_000_000;
+    const DAY: u64 = 86_400_000;
+
+    fn fresh() -> Game { Game::create(NOW, "Alder").unwrap() }
+
+    // One deed as the desk does it. The save reads back as it was written.
+    fn done(g: &Game, deed: Deed, at: u64) -> (Game, u32) {
+        let (next, receipt) = g.change(g.version, Action::Host(deed), at).unwrap();
+        let bytes = next.encode();
+        let read = Game::decode(&bytes, at).unwrap_or_else(|code| panic!("{:?} {}", deed, code));
+        assert_eq!((read.encode(), next.version), (bytes, g.version + 1));
+        let Receipt::Host(note) = receipt else { panic!("{:?}", deed) };
+        (next, note)
+    }
+
+    fn refused(g: &Game, deed: Deed, at: u64) -> &'static str {
+        match g.change(g.version, Action::Host(deed), at) {
+            Err(code) => code,
+            Ok((next, _)) => Game::decode(&next.encode(), at).err().unwrap_or("allowed"),
+        }
+    }
+
+    #[test]
+    fn turns_fill_the_bank_and_no_more() {
+        let mut g = fresh();
+        g.hero.turns = 1_000;
+        let held = g.view(NOW).unwrap();
+        let (next, added) = done(&g, Deed::Turns(100), NOW);
+        assert_eq!((added, next.view(NOW).unwrap().turns), (100, held.turns + 100));
+        let (full, added) = done(&g, Deed::Turns(1_000_000), NOW);
+        assert_eq!((added as u64, full.view(NOW).unwrap().turns), (held.cap - held.turns, held.cap));
+        assert_eq!(done(&full, Deed::Turns(1), NOW).1, 0);
+        for n in [0, 1_000_001] { assert_eq!(refused(&g, Deed::Turns(n), NOW), "INVALID_FORM"); }
+        // Champion time raises the cap and the rate from the next look on.
+        let (paid, _) = done(&full, Deed::Champion(30), NOW);
+        let (more, added) = done(&paid, Deed::Turns(1_000_000), NOW);
+        assert_eq!((added as u64, more.view(NOW).unwrap().turns), (camp::CHAMPION_CAP - camp::FREE_CAP, camp::CHAMPION_CAP));
+    }
+
+    #[test]
+    fn a_level_keeps_exactly_its_points() {
+        let g = fresh();
+        let points = g.field.attributes;
+        let (high, before) = done(&g, Deed::Level(12), NOW);
+        assert_eq!((before, high.field.attributes, field::level(high.field.character_xp)), (1, points + 11, 12));
+        let (low, before) = done(&high, Deed::Level(3), NOW);
+        assert_eq!((before, low.field.attributes), (12, points + 2));
+        // The original pays the same levels again after each fall.
+        assert_eq!(done(&low, Deed::Level(12), NOW).0.field.attributes, points + 11);
+        let spent = act(&high, Action::Allocate(0, points + 10), NOW);
+        assert_eq!(refused(&spent, Deed::Level(3), NOW), "POINTS_SPENT");
+        assert_eq!(done(&spent, Deed::Level(11), NOW).0.field.attributes, 0);
+        for level in [0, 101, u32::MAX] { assert_eq!(refused(&g, Deed::Level(level), NOW), "INVALID_FORM"); }
+
+        let (more, level) = done(&g, Deed::Experience(progression::threshold(5)), NOW);
+        assert_eq!((level, more.field.attributes), (5, points + 4));
+        let (top, level) = done(&more, Deed::Experience(PROGRESS - more.field.character_xp), NOW);
+        assert_eq!((level, top.field.attributes), (100, points + 99));
+        for amount in [1, u32::MAX] { assert_eq!(refused(&top, Deed::Experience(amount), NOW), "PROGRESS_LIMIT"); }
+        assert_eq!(refused(&g, Deed::Experience(0), NOW), "INVALID_FORM");
+    }
+
+    #[test]
+    fn every_skill_takes_its_own_level() {
+        let mut levels = [0; 15];
+        for (i, n) in levels.iter_mut().enumerate() { *n = 30 + i as u8; }
+        for g in [fresh(), hunter("Hazel", NOW).0] {
+            let at = NOW + 400 * 3_600_000;
+            let (next, count) = done(&g, Deed::Skills(levels), at);
+            assert_eq!((study::levels(&next), count), (levels.map(u32::from), 15));
+            assert_eq!((next.hero.melee, next.hero.ranged, next.hero.magic), (30, 31, 32));
+            assert_eq!(talents::earned(&study::levels(&next)), talents::earned(&levels.map(u32::from)));
+        }
+        let g = fresh();
+        for i in 0..15 {
+            let mut one = [0; 15];
+            one[i] = 100;
+            let (next, count) = done(&g, Deed::Skills(one), NOW);
+            let mut expected = [1; 15];
+            expected[i] = 100;
+            assert_eq!((study::levels(&next), count), (expected, 1), "{}", study::NAMES[i]);
+            one[i] = 1;
+            let (back, _) = done(&next, Deed::Skills(one), NOW);
+            assert_eq!(study::levels(&back), [1; 15]);
+            let v = back.view(NOW).unwrap();
+            assert!(v.stamina <= v.max_stamina && v.mana <= v.max_mana);
+        }
+        assert_eq!(refused(&g, Deed::Skills([0; 15]), NOW), "INVALID_FORM");
+        assert_eq!(refused(&g, Deed::Skills([101; 15]), NOW), "INVALID_FORM");
+        // A learned talent keeps the skill it needs.
+        let mut wise = done(&g, Deed::Skills(levels), NOW).0;
+        for _ in 0..10 { wise = (0..200).find_map(|i| wise.change(wise.version, Action::Talent(i), NOW).ok()).unwrap().0; }
+        assert!(talents::spent(&wise.talents) > 5);
+        assert_eq!(refused(&wise, Deed::Skills([1; 15]), NOW), "INVALID_SAVE");
+    }
+
+    #[test]
+    fn every_item_reaches_the_pack() {
+        let (g, at) = hunter("Hazel", NOW);
+        let new = fresh();
+        let mut count = 0;
+        for key in (0..60).chain(goods::BASE - 1..goods::BASE + 300) {
+            if !grantable(key) {
+                assert_eq!(refused(&g, Deed::Item(key, 1), at), "NOT_FOUND");
+                continue;
+            }
+            count += 1;
+            let (next, given) = done(&g, Deed::Item(key, 3), at);
+            assert_eq!(given, 3);
+            if goods::stackable(key) { assert_eq!(cargo::carried(&next, key), cargo::carried(&g, key) + 3, "{}", key); }
+            // Only the forest's own equipment waits for the first journey there.
+            if (19..=38).contains(&key) { assert_eq!(refused(&new, Deed::Item(key, 1), NOW), "NO_JOURNEY"); }
+            else { done(&new, Deed::Item(key, 1), NOW); }
+        }
+        assert_eq!(count, 18 + 20 + 248 + 35 - 2);
+        for key in boss_log::TROPHIES { assert!(goods::extra(key) && !grantable(key)); }
+        done(&g, Deed::Item(goods::piece(36, 5), 1000), at);
+        for n in [0, 1001] { assert_eq!(refused(&g, Deed::Item(1, n), at), "INVALID_FORM"); }
+        let mut rich = g.clone();
+        rich.field.stock[0] = 1_000_000;
+        assert_eq!(refused(&rich, Deed::Item(1, 1), at), "STOCK_LIMIT");
+    }
+
+    #[test]
+    fn a_member_can_stand_in_every_known_zone() {
+        let (g, at) = hunter("Hazel", NOW);
+        let new = fresh();
+        for deed in [Deed::Zones, Deed::Teleport(2)] {
+            assert_eq!(refused(&new, deed, NOW), if deed == Deed::Zones { "NO_JOURNEY" } else { "ZONE_NOT_DISCOVERED" });
+        }
+        assert_eq!(world::position(&done(&new, Deed::Teleport(0), NOW).0).zone, 0);
+        let known = world::position(&g).known.count_ones();
+        let (all, found) = done(&g, Deed::Zones, at);
+        assert_eq!((world::position(&all).known, found), (atlas::ALL_KNOWN, 11 - known));
+        assert_eq!(done(&all, Deed::Zones, at).1, 0);
+        // The journey still tells what it found itself.
+        let exits = |g: &Game| { let j = g.journey.as_ref().unwrap(); j.exits & !j.last.prior_exits };
+        assert_eq!(exits(&all), exits(&g));
+        for from in 0..atlas::ZONE_COUNT {
+            let here = if world::zone(&all) == from { all.clone() } else { done(&all, Deed::Teleport(from), at).0 };
+            assert_eq!(refused(&here, Deed::Teleport(from), at), "ALREADY_IN_ZONE");
+            for zone in (0..atlas::ZONE_COUNT).filter(|&zone| zone != from) {
+                let (there, note) = done(&here, Deed::Teleport(zone), at);
+                let p = world::position(&there);
+                assert_eq!((p.zone, note), (zone, from));
+                if atlas::town(zone) { assert_eq!((p.home, p.previous), (zone, atlas::NO_RETURN)); }
+                // Only Thornwall leads to the caverns.
+                else { assert_eq!(p.home, if zone == atlas::CRYSTAL_CAVERNS { atlas::THORNWALL } else { world::position(&here).home }); }
+                // From there the member can walk on.
+                let next = if p.previous == atlas::NO_RETURN { (0..11).find(|&z| atlas::threshold(zone, z).is_some()).unwrap() } else { p.previous };
+                let mut rested = there.clone();
+                rested.hero.hp = 100;
+                rested.hero.hp_at = at;
+                act(&rested, Action::Travel(next), at);
+            }
+        }
+        for zone in [11, u32::MAX] { assert_eq!(refused(&all, Deed::Teleport(zone), at), "NOT_FOUND"); }
+        let mut down = all.clone();
+        down.hero.hp = 0;
+        down.hero.recovery = 40;
+        assert_eq!(refused(&down, Deed::Teleport(5), at), "IS_RECOVERING");
+    }
+
+    #[test]
+    fn champion_time_adds_up_and_brings_its_title() {
+        let title = honors::SUPPORT as usize;
+        assert_eq!(badges::definition(honors::SUPPORT).unwrap().id, "support_pocketrealm_title");
+        let g = fresh();
+        let (once, days) = done(&g, Deed::Champion(30), NOW);
+        assert_eq!((days, once.hero.champion_until), (30, NOW + 30 * DAY));
+        assert_eq!(done(&once, Deed::Champion(1), NOW + DAY).0.hero.champion_until, NOW + 31 * DAY);
+        assert_eq!(done(&once, Deed::Champion(1), NOW + 40 * DAY).0.hero.champion_until, NOW + 41 * DAY);
+        for days in [0, 3651] { assert_eq!(refused(&g, Deed::Champion(days), NOW), "INVALID_FORM"); }
+        let mut long = g.clone();
+        for _ in 0..7 { long = done(&long, Deed::Champion(3650), NOW).0; }
+        assert_eq!(refused(&long, Deed::Champion(3650), NOW), "PROGRESS_LIMIT");
+        // The end of a solo character is never in the future.
+        assert!(crate::characters::alone(&g) && !crate::characters::alone(&once));
+        let mut old = once.clone();
+        old.hero.champion_until = NOW;
+        assert!(Game::decode(&old.encode(), NOW).is_err());
+
+        // With a record of achievements the title comes at once, else with the record.
+        let tracked = act(&g, Action::Track, NOW);
+        assert_eq!(refused(&tracked, Deed::Champion(0), NOW), "INVALID_FORM");
+        let (tracked, _) = done(&tracked, Deed::Champion(1), NOW + 5);
+        assert_eq!(done(&tracked, Deed::Champion(1), NOW + 9).0.badges.unwrap().book.at[title], NOW + 5);
+        let later = act(&once, Action::Track, NOW + 5);
+        for g in [tracked, later] {
+            let r = g.badges.as_ref().unwrap();
+            assert_eq!((r.book.at[title], r.book.claimed[title]), (NOW + 5, false));
+            let g = act(&g, Action::Title(honors::SUPPORT), NOW + 6);
+            assert_eq!(g.badges.as_ref().unwrap().book.active, honors::SUPPORT);
+            assert_eq!(g.change(g.version, Action::Reward(honors::SUPPORT), NOW + 6).err(), Some("NO_REWARD"));
+            // Without Champion time nobody can have it.
+            let mut bare = g.clone();
+            bare.hero.champion_until = 0;
+            assert!(Game::decode(&bare.encode(), NOW + 6).is_err());
+            let mut early = g.clone();
+            early.badges.as_mut().unwrap().book.at[title] = NOW + 7;
+            assert!(Game::decode(&early.encode(), NOW + 7).is_err());
+            early.badges.as_mut().unwrap().book.at[title] = NOW + 6;
+            early.badges.as_mut().unwrap().book.claimed[title] = true;
+            assert!(Game::decode(&early.encode(), NOW + 7).is_err());
+        }
+    }
+}

@@ -113,6 +113,11 @@ def request(port, path, form=None):
         conn.close()
 
 
+def entries(save):
+    """What lies beside a save, except the folder with the copies of each day."""
+    return [path for path in save.parent.iterdir() if path.name != "copies"]
+
+
 def unchanged(save, previous):
     current = save.stat()
     if current.st_ino != previous.st_ino or current.st_mtime_ns != previous.st_mtime_ns:

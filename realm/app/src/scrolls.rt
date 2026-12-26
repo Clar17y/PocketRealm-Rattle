@@ -1,5 +1,6 @@
 //! A quest board retains gross awards. PR23 records actual purchases and
-//! the remaining uses of the two scrolls with active Forge effects.
+//! the remaining uses of the two scrolls with active Forge effects. PR39 is
+//! what the host of the group gave.
 use crate::state::{Game, Outcome, Receipt, BAD_SAVE, as_u32, number};
 use std::fmt::Write;
 use tokens::{LUCK, PROTECTION, REROLL, Stock, TALENT};
@@ -15,7 +16,7 @@ pub struct Purchase {
 }
 
 pub fn earned(g: &Game) -> u32 {
-    g.quests.as_ref().map_or(0, |b| b.tokens)
+    g.quests.as_ref().map_or(0, |b| b.tokens) + g.granted
 }
 
 pub fn spent(g: &Game) -> u32 {
@@ -40,7 +41,7 @@ pub fn offer(g: &Game, id: u32) -> Outcome<u32> {
 /// Pay for a product and return the tokens left. Its effect is up to the caller.
 pub fn pay(g: &mut Game, now: u64, id: u32) -> Outcome<u32> {
     let b = g.quests.as_ref().ok_or("INSUFFICIENT_TOKENS")?;
-    let remaining = b.tokens.checked_sub(crate::honors::spent_before(g, u64::MAX)).ok_or("INVALID_STATE")?;
+    let remaining = earned(g).checked_sub(crate::honors::spent_before(g, u64::MAX)).ok_or("INVALID_STATE")?;
     tokens::buy(&mut g.purchases, remaining, b.started, now, id)
 }
 
@@ -107,12 +108,14 @@ pub fn changes(s: &Stock, forge_changes: u32) -> Outcome<u64> {
 pub fn validate(g: &Game) -> Outcome<()> {
     let s = &g.purchases;
     let titles = crate::honors::spent_before(g, u64::MAX);
-    if s.spent == 0 && titles == 0 {
+    if s.spent == 0 && titles == 0 && g.granted == 0 {
         // PR33 holds the rerolls, so they could stand there without a payment.
         return if *s == tokens::EMPTY { Ok(()) } else { Err(BAD_SAVE) };
     }
     let b = g.quests.as_ref().ok_or(BAD_SAVE)?;
-    if !tokens::valid(s, b.tokens.checked_sub(titles).ok_or(BAD_SAVE)?, b.started, b.updated) {
+    // Only a character with a name has a host.
+    let all = b.tokens.checked_add(g.granted).filter(|_| g.granted == 0 || g.origin.is_some()).ok_or(BAD_SAVE)?;
+    if !tokens::valid(s, all.checked_sub(titles).ok_or(BAD_SAVE)?, b.started, b.updated) {
         return Err(BAD_SAVE);
     }
     // Current earnings cannot pay for an earlier week's purchase.
@@ -121,6 +124,6 @@ pub fn validate(g: &Game) -> Outcome<()> {
         let p = tokens::product(id).ok_or(BAD_SAVE)?;
         previous -= p.cost as u64 * s.current[id as usize] as u64;
     }
-    if previous > b.past as u64 { return Err(BAD_SAVE); }
+    if previous > b.past as u64 + g.granted as u64 { return Err(BAD_SAVE); }
     Ok(())
 }

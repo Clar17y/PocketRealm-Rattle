@@ -228,8 +228,10 @@ pub fn opening(own: &Book, started: u64, expected: &mut Book) {
 pub fn apply(g: &mut Game, step: Step, now: u64) -> Outcome<u64> {
     if g.origin.is_none() { return Err("INVALID_STATE"); }
     // The first step can start the record of achievements at the same revision.
-    if g.badges.is_none() { g.badges = Some(Record::new(g, now)); }
-    else { g.seasons.steps = g.seasons.steps.checked_add(1).ok_or("PROGRESS_LIMIT")?; }
+    if g.badges.is_none() {
+        g.badges = Some(Record::new(g, now));
+        if g.hero.champion_until != 0 { crate::honors::support(g, now); }
+    } else { g.seasons.steps = g.seasons.steps.checked_add(1).ok_or("PROGRESS_LIMIT")?; }
     match step {
         Step::Crowns(held) => {
             let mut mask = 0;

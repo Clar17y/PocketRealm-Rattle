@@ -14,7 +14,7 @@ from urllib.parse import urlencode
 
 from arrival_restart import FIRST as MINER, ROOT, scoped, sibling
 from build_restart import player
-from compare import check, instance, request, unchanged
+from compare import check, entries, instance, request, unchanged
 from forge_restart import UP, audit, newcomer
 from gear_restart import EQUIP, REMOVE
 from hunt_bench import timed
@@ -210,7 +210,7 @@ def group(binary, assets, number, root, cycles, result):
         previous = {path: path.stat() for path in expected}
 
         def files(changed=None):
-            check("campaign files", set(save.parent.iterdir()), set(expected))
+            check("campaign files", set(entries(save)), set(expected))
             for path, raw in expected.items():
                 if path == changed:
                     current = path.stat()

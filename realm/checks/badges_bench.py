@@ -14,7 +14,7 @@ from time import perf_counter_ns
 import arrival_restart as named
 from artisan_restart import birth
 from badge_restart import NONE, PAGE, envelope, update
-from compare import check, instance, request, unchanged
+from compare import check, entries, instance, request, unchanged
 from field_bench import NODES
 from hunt_bench import timed
 from hunt_compare import compare_bytes
@@ -190,7 +190,7 @@ def group(binary, assets, number, root, cycles, result):
         def observe(response, mode, v, changed=None):
             record(visits, mode, v.path, v.form, v.raw)
             responses.update(response[1])
-            check("campaign files", set(save.parent.iterdir()), set(expected))
+            check("campaign files", set(entries(save)), set(expected))
             if changed:
                 expected[changed] = v.raw
             for path, raw in expected.items():

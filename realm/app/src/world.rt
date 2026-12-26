@@ -159,6 +159,14 @@ fn map(g: &mut Game) -> Outcome<&mut World> {
     g.world.as_mut().ok_or("INVALID_STATE")
 }
 
+/// The world record, which the first travel beyond the forest starts. A legacy
+/// campaign without a journey cannot know an exit from the forest.
+pub fn open(g: &mut Game) -> Outcome<&mut World> {
+    if g.journey.is_none() || g.hunt.is_none() { return Err("ZONE_NOT_DISCOVERED"); }
+    let here = position(g);
+    Ok(g.world.get_or_insert_with(|| World::new(here)))
+}
+
 // Old calculators only require town/wilderness context. Keep their checked
 // invariants, while the complete breadcrumb and home live on the world map.
 pub fn sync(g: &mut Game) {
@@ -462,9 +470,7 @@ pub fn travel(g: &mut Game, destination: u32, now: u64) -> Outcome<()> {
     plan.fare = boon.fare(plan.fare);
     plan.ambush_turns = boon.fare(plan.ambush_turns);
     if v.turns < boon.price(plan.fare) as u64 { return Err("INSUFFICIENT_TURNS"); }
-    // A legacy campaign without a journey cannot know an exit from the forest.
-    if g.journey.is_none() || g.hunt.is_none() { return Err("ZONE_NOT_DISCOVERED"); }
-    if g.world.is_none() { g.world = Some(World::new(origin)); }
+    open(g)?;
     if plan.fare != 0 { guild_log::pay(g, now, boon.price(plan.fare))?; }
     let (turns, end) = land::travel(plan.ambush_turns, g.field.seed)?;
     g.field.seed = end;
