@@ -40,6 +40,13 @@ class Bestiary(unittest.TestCase):
         self.assertGreaterEqual(played["hidden"], 107)
         self.assertRegex(played["saves_sha256"], r"^[0-9a-f]{64}$")
 
+    def test_arrival_changed_only_the_http_replay(self):
+        before = read("arrival_compare", check.HERE.parents[1] / "wiki/results")
+        after = read("arrival_compare", check.HERE)
+        self.assertRegex(after["replay_sha256"], r"^[0-9a-f]{64}$")
+        self.assertNotEqual(before["replay_sha256"], after["replay_sha256"])
+        self.assertEqual(after, before | {"replay_sha256": after["replay_sha256"]})
+
     def test_report_quotes_the_table(self):
         report = (check.HERE / "REPORT.md").read_text(encoding="utf8").splitlines()
         table = check.coverage_table()

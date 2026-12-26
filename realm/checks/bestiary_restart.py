@@ -25,7 +25,7 @@ from artisan_restart import PIN
 from compare import ROOT, canonical, check, request
 import arrival_restart as named
 from boss_restart import clock, root
-from boss_saves import (COOLDOWN, EXPLORED, LAST_LEG, LEG, Save, blank, encode, fought as boss_fight, hunter,
+from boss_saves import (COOLDOWN, EXPLORED, LAST_LEG, LEG, Party, Save, blank, fought as boss_fight, hunter,
                         member_file, remembered, section)
 import friend_restart as party
 import season_restart as season
@@ -35,7 +35,7 @@ from lore_read import SILENT
 from upgrade import resume, server
 from world_compare import TRACKS, prefix
 
-GROUP, SHARED = "realm.save", "encounters.save"
+GROUP = "realm.save"
 LIST, BOSSES, PREFIXES = "/bestiary", "/bestiary/bosses", "/bestiary/prefixes"
 HUNT, FIGHT, EXPLORE, TRACK = "/hunt", "/play/fight", "/play/explore", "/play/achievement-start"
 NAMES = ("Alder", "Briar", "Cedar", "Dahlia", "Elder", "Fern", "Gorse", "Hazel")
@@ -413,9 +413,8 @@ def group(names, knowledge, **build):
             fights.append(boss_fight(len(fights) + 1, zone, NOW + boss * COOLDOWN, rounds))
     record = remembered(saves, fights) if fights else blank(names)
     require([row[1:3] for row in record["standings"]] == [list(k.survived) for k in knowledge], "survived rounds")
-    files = {GROUP: party.world(names=names), SHARED: encode(record)}
-    files.update({member_file(i): save.encode() for i, save in enumerate(saves, 1)})
-    return saves, files, record["updated"]
+    # No encounter file exists before the first world boss.
+    return saves, Party(None, saves, record).files(), record["updated"]
 
 
 def shelves(app, source, report):

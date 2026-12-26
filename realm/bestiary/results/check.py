@@ -21,8 +21,8 @@ def coverage_table():
         f"| [Served pages](bestiary_restart.json) | {played['pages']:,} checked, including {played['opened']:,} creature pages compared line by line |",
         f"| Tiles | {tiles['beaten']:,} beaten, {tiles['unknown']:,} unknown and {tiles['locked']:,} locked creatures |",
         f"| Pages that must not exist | {played['hidden']:,} of unbeaten creatures, all answered like an unknown address |",
-        f"| Real fights | {played['won']} won and {played['lost']} lost hunts and {played['ambushes']} ambushes, each followed by "
-        "a comparison |",
+        f"| Real fights | {played['won']} hunts won, {played['lost']} lost and {played['ambushes']} ambushes. "
+        "The campaign checks the book after hunts and journeys. |",
         f"| Interrupted play | {played['concurrent_members']} members, {played['stale']} stale requests refused, "
         f"{played['interrupted']} forced stop between hunts |",
         f"| Starts of the game | {played['starts']} |",

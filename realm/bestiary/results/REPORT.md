@@ -1,6 +1,6 @@
 # A Bestiary that shows only what was earned
 
-This is a draft. It describes a local build that has not been released or measured.
+This is a draft. The Bestiary kernel and probe have passed their proof build. The HTTP records are provisional until the joined game repeats them with proofs. Release measurements remain open.
 
 [Player guide](../README.md) · [Contract](../CONTRACT.md) · [Rules](../src/lib.rt) · [Order and texts](../src/guide.rt) · [Pages](../../app/src/bestiary_page.rt) · [Shared knowledge](../../app/src/known.rt)
 
@@ -22,7 +22,19 @@ The original sends the name and all values of an unbeaten creature as soon as it
 
 The [comparison](../../checks/bestiary_replay.mjs) runs the pinned route on the pinned creatures, items and drops. Victories, marks, explored turns and survived rounds are supplied. Its answer goes through the pinned mapping into the pinned screen, whose elements a small reader turns into plain function calls. The lines of that screen are the expected values. Only the database, the session, frames and icons are replaced.
 
-The comparison and campaign totals are open until both records are available.
+| Recorded check | Coverage |
+|---|---|
+| [Questions](bestiary_replay.json) | 2,849 to the native rules, each with the answer of the pinned screen |
+| Creatures | 2,703 questions about all 107, on both sides of every limit and of every tier |
+| Boss moves | 128 revealed, with up to nine survived rounds |
+| Lists | 40 sets of victories with the order of all tiles and both numbers of the heading |
+| Variants | 90 cards at every limit, with victories over one creature and over all |
+| [Served pages](bestiary_restart.json) | 1,039 checked, including 835 creature pages compared line by line |
+| Tiles | 983 beaten, 2,814 unknown and 3,479 locked creatures |
+| Pages that must not exist | 1,996 of unbeaten creatures, all answered like an unknown address |
+| Real fights | 31 hunts won, 4 lost and 6 ambushes. The campaign checks the book after hunts and journeys. |
+| Interrupted play | 2 members, 3 stale requests refused, 1 forced stop between hunts |
+| Starts of the game | 25 |
 
 The proved rules cover the state of a tile, seven fields on a creature's page, the three thresholds and countdown of a variant, the level of a zone, the frame of a drop, the number of beaten creatures and the number of variants met. The kernel also proves bounds on the sums of 11 form counts and 107 creature counts from a single source. The application combines permanent and seasonal counts and sums the resulting 64-bit counts for the variant cards. Tests cover those additions.
 
@@ -42,6 +54,8 @@ The [campaign](../../checks/bestiary_restart.py) compares the tiles, creature pa
 - **Two members** hunt at once. A repeated order and two stale orders after a forced stop must fail. A second hunt changes only its own book.
 
 The driver checks that reads preserve the save files. The Bestiary has no write of its own, so the forced stop falls between hunts.
+
+The [earlier character campaign](arrival_compare.json) visits the empty encounter page. Its link to Hunt now says “Go to Hunt” because the Bestiary has its own page. Only the HTTP replay digest differs from the [previous record](../../wiki/results/arrival_compare.json). The initial saves, original answers and game results agree.
 
 ## Surprises in the original, kept
 
