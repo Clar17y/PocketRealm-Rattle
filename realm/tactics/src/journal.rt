@@ -1,0 +1,83 @@
+//! An event references its round's Step for action IDs, successful
+//! applications and consumables. Store exact binary64 words for Eq replays.
+use super::{F, State, absorbed, fp};
+
+pub const MAX_EVENTS: usize = 801;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Recovery, Stance, Avoided, Miss, Hit, Spell, Potion, NoPotion, Sick, NoTarget,
+    Fall, Harm, Cure,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Check {
+    pub face: u32,
+    pub accuracy: i64,
+    pub dodge: u32,
+    pub evasion: u32,
+    pub chance: u64,
+    pub sample: u64,
+    pub raw: u32,
+    pub critical: bool,
+    pub multiplier: u64,
+    pub magic: bool,
+    pub defence: u32,
+    pub reduction: u32,
+}
+
+#[total]
+pub fn check(face: u32, accuracy: i64, dodge: u32, evasion: u32, chance: F, sample: F) -> Check {
+    Check {
+        face, accuracy, dodge, evasion, chance: chance.to_bits(), sample: sample.to_bits(),
+        raw: 0, critical: false, multiplier: 0, magic: false, defence: 0, reduction: 0,
+    }
+}
+
+impl Check {
+    #[total]
+    pub fn landed(self, raw: u32, critical: bool, bonus: F, magic: bool, defence: u32, armour: u32) -> Check {
+        let multiplier = if critical { (fp(3) / fp(2) + bonus).max(fp(0)) } else { fp(1) };
+        Check { raw, critical, multiplier: multiplier.to_bits(), magic, defence,
+            reduction: absorbed(raw, multiplier, armour), ..self }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Event {
+    pub round: u32,
+    pub kind: Kind,
+    pub enemy: bool,
+    pub check: Option<Check>,
+    pub damage: u32,
+    pub gain: u32,
+    pub tick: &'static str,
+    pub hp: [u32; 2],
+    pub stamina: u64,
+    pub mana: u64,
+}
+
+impl State {
+    pub(super) fn note(&mut self, kind: Kind, enemy: bool, check: Option<Check>,
+        damage: u32, gain: u32, tick: &'static str) {
+        if self.record {
+            self.events.push(Event {
+                round: self.round, kind, enemy, check, damage, gain, tick,
+                hp: [self.hp, self.enemy], stamina: self.stamina.to_bits(), mana: self.mana.to_bits(),
+            });
+        }
+    }
+
+    pub(super) fn action(&mut self, enemy: bool, attack: bool, spell: bool, check: Option<Check>,
+        damage: u32, gain: u32) {
+        if !self.record { return; }
+        let kind = if !attack {
+            if spell { Kind::Spell } else { Kind::Stance }
+        } else if check.is_none() { Kind::Avoided }
+        else if damage == 0 { Kind::Miss } else { Kind::Hit };
+        self.note(kind, enemy, check, damage, gain, "");
+        if damage > 0 && (self.hp == 0 || self.enemy == 0) {
+            self.note(Kind::Fall, enemy, None, 0, 0, "");
+        }
+    }
+}

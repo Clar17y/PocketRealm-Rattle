@@ -38,6 +38,7 @@ struct Power {
     low: u32,
     high: u32,
     accuracy: u32,
+    aim: i64,
 }
 
 /// A checked loadout. HP, stamina and mana are the maxima. The style is the
@@ -77,15 +78,7 @@ pub enum Kind {
     Cure,
 }
 
-/// The dice of one attack. The two extreme faces fix the sample.
-#[derive(Clone, Copy)]
-pub struct Check {
-    pub face: u32,
-    pub score: u32,
-    pub avoid: u32,
-    pub chance: MaybeNan<f64>,
-    pub sample: MaybeNan<f64>,
-}
+pub use tactics::Check;
 
 #[derive(Clone, Copy)]
 pub struct Applied {
@@ -101,6 +94,7 @@ pub struct Event {
     pub kind: Kind,
     pub defender: bool,
     pub action: u32,
+    pub choices: [u32; 2],
     pub exhausted: bool,
     pub pinned: bool,
     pub check: Option<Check>,
@@ -166,6 +160,7 @@ struct Guard {
     defence: u32,
     magic: u32,
     avoid: u32,
+    dodge: u32,
 }
 
 #[total]
@@ -192,7 +187,7 @@ fn power(skill: u32, l: &Loadout, g: &outfit::Stats) -> Result<Power, &'static s
     let p = damage::player(skill, 3, l.melee, l.form.ranged, l.form.magic,
         g.attack, g.ranged_power, g.magic_power, s.strength, s.dexterity, s.intelligence,
         g.accuracy, 0, 0, 0, 0, 0, 0, fp(0), fp(0));
-    Ok(Power { low: p.low, high: p.high, accuracy: p.accuracy })
+    Ok(Power { low: p.low, high: p.high, accuracy: p.accuracy, aim: p.accuracy as i64 })
 }
 
 /// Check one loadout. The caller has checked where its awards came from.
@@ -223,20 +218,25 @@ fn natural(n: i64) -> u32 {
 }
 
 // Sum signed changes before stopping at zero.
-fn changed(base: u32, active: &[Active], defender: bool, stat: &str) -> u32 {
+fn signed(base: u32, active: &[Active], defender: bool, stat: &str) -> i64 {
     let mut total = base as i64;
     for a in active {
         if a.defender == defender && a.effect.stat == stat {
             total = total.saturating_add(a.effect.modifier as i64);
         }
     }
-    natural(total)
+    total
+}
+
+fn changed(base: u32, active: &[Active], defender: bool, stat: &str) -> u32 {
+    natural(signed(base, active, defender, stat))
 }
 
 fn guard(f: &Fighter, active: &[Active], defender: bool) -> Guard {
     Guard {
         defence: changed(f.hero.defence, active, defender, "defence"),
         magic: changed(f.hero.magic_defence, active, defender, "magicDefence"),
+        dodge: f.hero.dodge,
         avoid: f.hero.dodge.saturating_add(changed(f.hero.evasion, active, defender, "evasion")),
     }
 }
@@ -245,18 +245,19 @@ fn guard(f: &Fighter, active: &[Active], defender: bool) -> Guard {
 fn boosted(base: Power, active: &[Active], defender: bool) -> Power {
     let low = changed(base.low, active, defender, "attack").max(1);
     let high = changed(base.high, active, defender, "attack").max(low);
-    let accuracy = changed(base.accuracy, active, defender, "accuracy");
+    let aim = signed(base.accuracy, active, defender, "accuracy");
+    let accuracy = natural(aim);
     let mut change = fp(0);
     for a in active {
         if a.defender != defender || a.effect.stat != "attackPercent" { continue; }
         let points = fp(a.effect.modifier.unsigned_abs()) / fp(100);
         change = if a.effect.modifier < 0 { change - points } else { change + points };
     }
-    if change == fp(0) { return Power { low, high, accuracy }; }
+    if change == fp(0) { return Power { low, high, accuracy, aim }; }
     let least: u32 = FloatCast::cast(fp(low) * (fp(1) + change));
     let most: u32 = FloatCast::cast(fp(high) * (fp(1) + change));
     let low = least.max(1);
-    Power { low, high: most.max(low), accuracy }
+    Power { low, high: most.max(low), accuracy, aim }
 }
 
 fn has(active: &[Active], defender: bool, stat: &str) -> bool {
@@ -354,7 +355,7 @@ fn choose(f: &Fighter, state: &State, defender: bool, round: u32) -> Result<Turn
 
 fn line(round: u32, kind: Kind, defender: bool) -> Event {
     Event {
-        round, kind, defender, action: COUNT, exhausted: false, pinned: false, check: None,
+        round, kind, defender, action: COUNT, choices: [COUNT; 2], exhausted: false, pinned: false, check: None,
         raw: 0, damage: 0, critical: false, magic: false, healed: 0, applied: None,
         hp: [0; 2], stamina: [fp(0); 2], mana: [fp(0); 2],
     }
@@ -396,7 +397,7 @@ fn act(
     let own = turns[me];
     let other = turns[foe];
     let mut e = Event {
-        action: own.id, exhausted: own.exhausted, pinned: own.pinned,
+        action: own.id, choices: [turns[0].id, turns[1].id], exhausted: own.exhausted, pinned: own.pinned,
         ..line(round, Kind::Stance, defender)
     };
     let effect = tactics::effect(own.id);
@@ -437,9 +438,12 @@ fn act(
         interaction.multiplier, other.id == DEFEND, f.hero.crit_chance, f.hero.crit_damage,
     ), state.seed);
     state.seed = blow.last;
-    e.check = Some(Check {
-        face: blow.face, score: power.accuracy.max(1), avoid: target.avoid,
-        chance: chance(power.accuracy, target.avoid), sample: blow.sample,
+    let dodge = shown[foe].dodge;
+    let c = tactics::check(blow.face, power.aim, dodge, target.avoid.saturating_sub(dodge),
+        chance(power.accuracy, target.avoid), blow.sample);
+    e.check = Some(if blow.damage == 0 { c } else {
+        c.landed(blow.raw, blow.critical == 1, f.hero.crit_damage, magic,
+            if magic { target.magic } else { target.defence }, armour)
     });
     e.kind = if blow.damage == 0 { Kind::Miss } else { Kind::Hit };
     e.raw = blow.raw;
@@ -458,7 +462,7 @@ fn act(
     note(state, e);
     let fallen = blow.damage > 0 && state.hp[foe] == 0;
     if fallen {
-        note(state, Event { action: own.id, exhausted: own.exhausted, pinned: own.pinned,
+        note(state, Event { action: own.id, choices: [turns[0].id, turns[1].id], exhausted: own.exhausted, pinned: own.pinned,
             ..line(round, Kind::Fall, defender) });
     }
     Ok(fallen)

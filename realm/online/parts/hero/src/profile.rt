@@ -1,0 +1,317 @@
+#![dialect(Rust)]
+
+use super::*;
+use onlineworks::{Live, Target};
+
+// Names and response fields follow routes/player.ts. Only checked settings are copied.
+#[derive(Default)]
+pub(super) struct Settings {
+    combat_log_speed_ms: Option<i32>,
+    exploration_speed_ms: Option<i32>,
+    auto_skip_known_combat: Option<bool>,
+    default_explore_turns: Option<i32>,
+    quick_rest_heal_percent: Option<i32>,
+    default_refining_max: Option<bool>,
+    low_hp_warning: Option<bool>,
+    confirm_rarity: Option<String>,
+    loot_reveal_rarity: Option<String>,
+    forge_confirm_rarity: Option<String>,
+    home_town_id: Option<String>,
+    show_npc_dialogue: Option<bool>,
+    show_item_flavour_text: Option<bool>,
+    show_bestiary_lore: Option<bool>,
+    notify_pvp_attack: Option<bool>,
+    notify_pvp_scout: Option<bool>,
+    notify_boss_appeared: Option<bool>,
+    notify_boss_killed: Option<bool>,
+    notify_turn_bank_full: Option<bool>,
+    notify_expedition_started: Option<bool>,
+    notify_expedition_finished: Option<bool>,
+}
+
+impl Settings {
+    pub(super) fn read(input: &Input) -> Self {
+        let mut settings = Self::default();
+        if let Input::Settings {
+            combat_log_speed_ms, exploration_speed_ms, auto_skip_known_combat, default_explore_turns,
+            quick_rest_heal_percent, default_refining_max, low_hp_warning, confirm_rarity,
+            loot_reveal_rarity, forge_confirm_rarity, home_town_id, show_npc_dialogue,
+            show_item_flavour_text, show_bestiary_lore, notify_pvp_attack, notify_pvp_scout,
+            notify_boss_appeared, notify_boss_killed, notify_turn_bank_full, notify_expedition_started,
+            notify_expedition_finished,
+        } = input {
+            settings.combat_log_speed_ms = combat_log_speed_ms.map(|n| n as i32);
+            settings.exploration_speed_ms = exploration_speed_ms.map(|n| n as i32);
+            settings.auto_skip_known_combat = auto_skip_known_combat.clone();
+            settings.default_explore_turns = default_explore_turns.map(|n| n as i32);
+            settings.quick_rest_heal_percent = quick_rest_heal_percent.map(|n| n as i32);
+            settings.default_refining_max = default_refining_max.clone();
+            settings.low_hp_warning = low_hp_warning.clone();
+            settings.confirm_rarity = confirm_rarity.clone();
+            settings.loot_reveal_rarity = loot_reveal_rarity.clone();
+            settings.forge_confirm_rarity = forge_confirm_rarity.clone();
+            settings.home_town_id = home_town_id.clone();
+            settings.show_npc_dialogue = show_npc_dialogue.clone();
+            settings.show_item_flavour_text = show_item_flavour_text.clone();
+            settings.show_bestiary_lore = show_bestiary_lore.clone();
+            settings.notify_pvp_attack = notify_pvp_attack.clone();
+            settings.notify_pvp_scout = notify_pvp_scout.clone();
+            settings.notify_boss_appeared = notify_boss_appeared.clone();
+            settings.notify_boss_killed = notify_boss_killed.clone();
+            settings.notify_turn_bank_full = notify_turn_bank_full.clone();
+            settings.notify_expedition_started = notify_expedition_started.clone();
+            settings.notify_expedition_finished = notify_expedition_finished.clone();
+        }
+        settings
+    }
+
+    fn apply(&self, p: &mut Player) {
+        if let Some(v) = self.combat_log_speed_ms { p.combat_log_speed_ms = v; }
+        if let Some(v) = self.exploration_speed_ms { p.exploration_speed_ms = v; }
+        if let Some(v) = self.auto_skip_known_combat { p.auto_skip_known_combat = v; }
+        if let Some(v) = self.default_explore_turns { p.default_explore_turns = v; }
+        if let Some(v) = self.quick_rest_heal_percent { p.quick_rest_heal_percent = v; }
+        if let Some(v) = self.default_refining_max { p.default_refining_max = v; }
+        if let Some(v) = self.low_hp_warning { p.low_hp_warning = v; }
+        if let Some(v) = &self.confirm_rarity { p.confirm_rarity = v.clone(); }
+        if let Some(v) = &self.loot_reveal_rarity { p.loot_reveal_rarity = v.clone(); }
+        if let Some(v) = &self.forge_confirm_rarity { p.forge_confirm_rarity = v.clone(); }
+        if let Some(v) = &self.home_town_id { p.home_town_id = Some(v.clone()); }
+        if let Some(v) = self.show_npc_dialogue { p.show_npc_dialogue = v; }
+        if let Some(v) = self.show_item_flavour_text { p.show_item_flavour_text = v; }
+        if let Some(v) = self.show_bestiary_lore { p.show_bestiary_lore = v; }
+        if let Some(v) = self.notify_pvp_attack { p.notify_pvp_attack = v; }
+        if let Some(v) = self.notify_pvp_scout { p.notify_pvp_scout = v; }
+        if let Some(v) = self.notify_boss_appeared { p.notify_boss_appeared = v; }
+        if let Some(v) = self.notify_boss_killed { p.notify_boss_killed = v; }
+        if let Some(v) = self.notify_turn_bank_full { p.notify_turn_bank_full = v; }
+        if let Some(v) = self.notify_expedition_started { p.notify_expedition_started = v; }
+        if let Some(v) = self.notify_expedition_finished { p.notify_expedition_finished = v; }
+    }
+}
+
+fn settings(p: &Player) -> Json {
+    object! {
+        "combatLogSpeedMs": p.combat_log_speed_ms as f64,
+        "explorationSpeedMs": p.exploration_speed_ms as f64,
+        "autoSkipKnownCombat": p.auto_skip_known_combat,
+        "defaultExploreTurns": p.default_explore_turns as f64,
+        "quickRestHealPercent": p.quick_rest_heal_percent as f64,
+        "defaultRefiningMax": p.default_refining_max,
+        "lowHpWarning": p.low_hp_warning,
+        "confirmRarity": p.confirm_rarity.clone(),
+        "lootRevealRarity": p.loot_reveal_rarity.clone(),
+        "forgeConfirmRarity": p.forge_confirm_rarity.clone(),
+        "homeTownId": p.home_town_id.clone(),
+        "showNpcDialogue": p.show_npc_dialogue,
+        "showItemFlavourText": p.show_item_flavour_text,
+        "showBestiaryLore": p.show_bestiary_lore,
+        "notifyPvpAttack": p.notify_pvp_attack,
+        "notifyPvpScout": p.notify_pvp_scout,
+        "notifyBossAppeared": p.notify_boss_appeared,
+        "notifyBossKilled": p.notify_boss_killed,
+        "notifyTurnBankFull": p.notify_turn_bank_full,
+        "notifyExpeditionStarted": p.notify_expedition_started,
+        "notifyExpeditionFinished": p.notify_expedition_finished,
+    }
+}
+
+pub(super) fn attributes(s: &growth::Stats) -> Json {
+    object! { "vitality": s.vitality, "strength": s.strength, "dexterity": s.dexterity,
+        "intelligence": s.intelligence, "luck": s.luck, "evasion": s.evasion }
+}
+
+pub(super) fn progression(p: &growth::Progression, with_stats: bool) -> Json {
+    let mut value = object! { "characterXp": p.character_xp as f64, "characterLevel": p.character_level as f64,
+        "attributePoints": p.attribute_points as f64 };
+    if with_stats { append(&mut value, "attributes", attributes(&p.attributes)); }
+    value
+}
+
+fn title(id: Option<&str>) -> (Option<&'static str>, Option<&'static str>) {
+    if let Some(id) = id {
+        for index in 0..badges::COUNT {
+            if let Some(def) = badges::definition(index) {
+                if def.id == id && !def.honor.is_empty() {
+                    return (Some(def.honor), if def.style.is_empty() { None } else { Some(def.style) });
+                }
+            }
+        }
+    }
+    (None, None)
+}
+
+impl Hero {
+    pub(super) fn profile(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        match &self.action {
+            Action::Skills => Ok(json(200, &object! { "skills": skill::skills(tx, &self.player, true)? })),
+            Action::Buffs => {
+                let mut values = Vec::new();
+                for b in growth::buffs(tx, &self.player)? {
+                    values.push(object! { "id": b.id, "buffType": b.kind, "remainingUses": b.remaining_uses as f64,
+                        "bonusValue": b.bonus_value, "shopItemName": b.shop_item_name, "createdAt": date(b.created_at)? });
+                }
+                Ok(json(200, &object! { "buffs": values }))
+            }
+            Action::Attributes => {
+                let Some(p) = growth::progression(tx, &self.player)? else { return Ok(self.missing()) };
+                Ok(json(200, &progression(&p, true)))
+            }
+            Action::Allocate(name, points) => self.allocate(tx, name, *points),
+            Action::Weapon(kind) => self.weapon(tx, kind),
+            Action::Tutorial(step) => self.tutorial(tx, *step),
+            Action::Settings(options) => self.settings(tx, options),
+            Action::Profile => self.page(tx),
+            _ => Err(Fault::BadRow),
+        }
+    }
+
+    fn page(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let Some(mut p) = load(tx, &self.player)? else { return Ok(self.missing()) };
+        let accounts = tx.ask("SELECT email,role,email_verified,is_premium,(extract(epoch FROM premium_expires_at)*1000)::bigint
+            FROM accounts WHERE id=$1::text", &[&p.account_id])?;
+        let a = accounts.get(0).ok_or(Fault::BadRow)?;
+        let account = object! {
+            "email": rowbase::text(a, 0)?, "role": rowbase::text(a, 1)?, "emailVerified": rowbase::flag(a, 2)?,
+            "isPremium": rowbase::flag(a, 3)?, "premiumExpiresAt": rowbase::ms(a, 4)?.map(date).transpose()?
+        };
+        if let Some(site) = &p.active_encounter_site_id {
+            let found = tx.ask("SELECT zone_id FROM encounter_sites WHERE id=$1::text AND player_id=$2::text", &[site, &p.id])?;
+            let valid = match found.get(0) { Some(row) => rowbase::text(row, 0)? == p.current_zone_id, None => false };
+            if !valid {
+                tx.ask("UPDATE players SET active_encounter_site_id=NULL WHERE id=$1::text", &[&p.id])?;
+                p.active_encounter_site_id = None;
+            }
+        }
+        let preferences = settings(&p);
+        let (honor, style) = title(p.active_title.as_deref());
+        let stats = growth::normalize(&json::read(p.attributes.as_bytes()).ok_or(Fault::BadRow)?)?;
+        let mut view = object! {
+            "id": p.id, "username": p.username, "accountId": p.account_id, "seasonId": p.season_id,
+            "createdAt": date(p.created_at)?, "lastActiveAt": p.last_active_at.map(date).transpose()?,
+            "characterXp": p.character_xp as f64, "characterLevel": p.character_level as f64,
+            "attributePoints": p.attribute_points as f64, "attributes": attributes(&stats),
+            "tutorialStep": p.tutorial_step as f64, "gold": p.gold as f64, "activeTitle": honor, "activeTitleStyle": style,
+            "activeEncounterSiteId": p.active_encounter_site_id, "account": account.clone()
+        };
+        if let Json::Object(fields) = &mut view {
+            if let Json::Object(items) = account { fields.extend(items); }
+            if let Json::Object(items) = preferences { fields.extend(items); }
+        }
+        Ok(json(200, &object! { "player": view }))
+    }
+
+    fn settings(&self, tx: &mut Tx<'_>, options: &Settings) -> Work<Done> {
+        let before = load(tx, &self.player)?.ok_or(Fault::BadRow)?;
+        if let Some(town) = &options.home_town_id {
+            if before.current_zone_id.as_ref() != Some(town) {
+                return Ok(self.error(400, "NOT_IN_ZONE", "Must be in the town to set it as home"));
+            }
+            let zones = tx.ask("SELECT zone_type FROM zones WHERE id=$1::text", &[town])?;
+            if rowbase::text(zones.get(0).ok_or(Fault::BadRow)?, 0)?.as_deref() != Some("town") {
+                return Ok(self.error(400, "NOT_A_TOWN", "Can only set a town as home"));
+            }
+        }
+        let mut after = before.clone();
+        options.apply(&mut after);
+        before.patch(tx, &after, &[
+            players::COMBAT_LOG_SPEED_MS, players::EXPLORATION_SPEED_MS, players::AUTO_SKIP_KNOWN_COMBAT,
+            players::DEFAULT_EXPLORE_TURNS, players::QUICK_REST_HEAL_PERCENT, players::DEFAULT_REFINING_MAX,
+            players::LOW_HP_WARNING, players::CONFIRM_RARITY, players::LOOT_REVEAL_RARITY,
+            players::FORGE_CONFIRM_RARITY, players::HOME_TOWN_ID, players::SHOW_NPC_DIALOGUE,
+            players::SHOW_ITEM_FLAVOUR_TEXT, players::SHOW_BESTIARY_LORE, players::NOTIFY_PVP_ATTACK,
+            players::NOTIFY_PVP_SCOUT, players::NOTIFY_BOSS_APPEARED, players::NOTIFY_BOSS_KILLED,
+            players::NOTIFY_TURN_BANK_FULL, players::NOTIFY_EXPEDITION_STARTED, players::NOTIFY_EXPEDITION_FINISHED,
+        ], false)?;
+        Ok(json(200, &settings(&after)))
+    }
+
+    fn allocate(&self, tx: &mut Tx<'_>, name: &str, points: u32) -> Work<Done> {
+        let Some(mut p) = growth::progression(tx, &self.player)? else { return Ok(self.missing()) };
+        if i64::from(p.attribute_points) < i64::from(points) {
+            return Ok(self.error(400, "INSUFFICIENT_ATTRIBUTE_POINTS", "Not enough unspent attribute points"));
+        }
+        let index = match name {
+            "vitality" => 0, "strength" => 1, "dexterity" => 2, "intelligence" => 3, "luck" => 4, "evasion" => 5,
+            _ => return Err(Fault::BadRow),
+        };
+        let (stats, balance) = attributes::rewarded(&p.attributes, p.attribute_points as u32, index, points, true, 56)
+            .map_err(|_| Fault::BadRow)?;
+        p.attributes = stats;
+        p.attribute_points = balance as i32;
+        tx.ask("UPDATE players SET attributes=$2::jsonb,attribute_points=$3::integer WHERE id=$1::text",
+            &[&self.player, &encode(&attributes(&stats)), &balance])?;
+        Ok(json(200, &progression(&p, true)))
+    }
+
+    fn weapon(&self, tx: &mut Tx<'_>, kind: &str) -> Work<Done> {
+        let id = match kind {
+            "melee" => "starter_training_sword", "ranged" => "starter_training_bow", "magic" => "starter_training_staff",
+            _ => return Err(Fault::BadRow),
+        };
+        let prior = tx.ask("SELECT id FROM items WHERE owner_id=$1::text
+            AND template_id IN ('starter_training_sword','starter_training_bow','starter_training_staff') LIMIT 1", &[&self.player])?;
+        if prior.get(0).is_some() { return Ok(self.error(400, "ALREADY_CLAIMED", "Starter weapon already claimed")); }
+        let found = tx.ask("SELECT max_durability FROM item_templates WHERE id=$1::text", &[&id])?;
+        let Some(row) = found.get(0) else { return Ok(self.error(500, "MISSING_TEMPLATE", "Starter weapon template missing")) };
+        let max = rowbase::int(row, 0)?;
+        let item = rows::items::Item {
+            owner_id: self.player.clone(), template_id: id.to_string(), current_durability: max.map(f64::from),
+            max_durability: max, ..Default::default()
+        }.create(tx, &[])?;
+        Ok(json(200, &object! { "success": true, "itemId": item.id, "weaponType": kind }))
+    }
+
+    fn tutorial(&self, tx: &mut Tx<'_>, step: i32) -> Work<Done> {
+        let Some(p) = load(tx, &self.player)? else { return Ok(self.missing()) };
+        let position = |n: i32| -> Work<u32> {
+            match n { -1 => Ok(arrival::SKIPPED), 0..=13 => Ok(n as u32), _ => Err(Fault::BadRow) }
+        };
+        match arrival::tutorial(position(p.tutorial_step)?, position(step)?) {
+            1 => return Ok(self.error(400, "INVALID_STEP", "Invalid tutorial step")),
+            2 => return Ok(self.error(400, "TUTORIAL_COMPLETE", "Tutorial already completed")),
+            _ => {}
+        }
+        tx.ask("UPDATE players SET tutorial_step=$2::integer WHERE id=$1::text", &[&p.id, &step])?;
+        let mut done = json(200, &object! { "tutorialStep": step as f64 });
+        if step == 13 { graduate(tx, &p, &mut done.live)?; }
+        Ok(done)
+    }
+}
+
+// routes/player.ts and utils/routeHelpers.ts:119. The final step awards just this one achievement.
+fn graduate(tx: &mut Tx<'_>, p: &Player, live: &mut Vec<Live>) -> Work<()> {
+    let now = tx.now;
+    tx.ask("INSERT INTO player_stats(player_id,tutorial_completed,updated_at)
+        VALUES($1::text,1,TIMESTAMP 'epoch'+$2::bigint*INTERVAL '1 ms')
+        ON CONFLICT (player_id) DO UPDATE SET tutorial_completed=player_stats.tutorial_completed+1,updated_at=excluded.updated_at",
+        &[&p.id, &now])?;
+    let def = badges::definition(50).filter(|d| d.id == "tutorial_complete").ok_or(Fault::BadRow)?;
+    let inserted = tx.ask("INSERT INTO player_achievements(player_id,achievement_id,unlocked_at)
+        VALUES($1::text,$2::text,TIMESTAMP 'epoch'+$3::bigint*INTERVAL '1 ms') ON CONFLICT DO NOTHING RETURNING player_id",
+        &[&p.id, &def.id, &now])?;
+    if inserted.get(0).is_none() { return Ok(()); }
+    log(tx, &p.id, "achievement", 0, &object! { "achievementId": def.id, "title": def.title })?;
+    live.push(Live { to: Target::Room(p.id.clone()), event: "achievement_unlocked".to_string(),
+        json: encode(&object! { "id": def.id, "title": def.title, "category": def.category }) });
+    let Some(zone) = &p.current_zone_id else { return Ok(()) };
+    let system = "00000000-0000-0000-0000-000000000000";
+    let channel = format!("zone:{zone}");
+    let message = format!("{} earned the achievement {}.", p.username, def.title);
+    let chat = rows::chat_messages::ChatMessage {
+        channel_type: "zone".to_string(), channel_id: channel.clone(), player_id: system.to_string(), username: "System".to_string(),
+        message: message.clone(), message_type: "activity".to_string(), ..Default::default()
+    }.create(tx, &[rows::chat_messages::MESSAGE_TYPE])?;
+    rows::chat_activities::ChatActivity {
+        chat_message_id: Some(chat.id.clone()), event_type: "achievement".to_string(), scope: "zone".to_string(),
+        zone_id: Some(zone.clone()), actor_player_id: Some(p.id.clone()), actor_username: Some(p.username.clone()),
+        subject_name: Some(def.title.to_string()), message: message.clone(),
+        expires_at: Some(chat.created_at.checked_add(172_800_000).ok_or(Fault::BadRow)?), ..Default::default()
+    }.create(tx, &[])?;
+    live.push(Live { to: Target::Room(format!("chat:{channel}")), event: "chat:message".to_string(),
+        json: encode(&object! {
+            "id": chat.id, "channelType": "zone", "channelId": channel, "playerId": system, "username": "System",
+            "message": message, "messageType": "activity", "createdAt": date(chat.created_at)?
+        }) });
+    Ok(())
+}

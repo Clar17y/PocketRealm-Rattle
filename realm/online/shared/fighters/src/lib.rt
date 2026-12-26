@@ -1,0 +1,108 @@
+#![dialect(Rust)]
+
+//! Combat preparation, log mapping and victory settlement.
+//! Source locations below are relative to apps/api/src/services.
+
+use onlineworks::{Fault, Tx, Work, Live};
+use json::Json;
+
+pub type Slot = rows::combat_template_slots::CombatTemplateSlot;
+
+#[derive(Clone, Copy)]
+pub struct BySkill { pub melee: f64, pub ranged: f64, pub magic: f64 }
+
+pub struct Scaling {
+    pub levels: BySkill,
+    pub attributes: onlinegrowth::Stats,
+    pub weapon_power: BySkill,
+    pub accuracy: f64,
+    pub required_skill: Option<String>,
+    pub guild_damage: Option<f64>,
+}
+
+pub struct Prepared {
+    pub attack_skill: String,
+    pub attack_level: i32,
+    pub progression: onlinegrowth::Progression,
+    pub equipment: onlinegear::Stats,
+    pub guild: onlinetax::Modifiers,
+    pub scaling: Scaling,
+    pub template: Vec<Slot>,
+    pub potions: Vec<Json>,
+    pub resources: onlinepools::Resources,
+    pub unlocked_actions: Vec<String>,
+}
+
+pub struct Victory {
+    pub mob_id: String,
+    pub level: i32,
+    pub drop_multiplier: f64,
+    pub xp_reward: i32,
+    pub prefix: Option<String>,
+    pub attack_skill: String,
+    pub damage: Option<BySkill>,
+    pub cost: Option<BySkill>,
+    pub guild_xp_boost: Option<f64>,
+    pub include_bestiary: bool,
+}
+
+pub struct Rewards {
+    pub loot: Vec<Json>,
+    pub overflow: Vec<onlinebag::Pending>,
+    pub pending_session: Option<String>,
+    pub granted: onlinebag::Granted,
+    pub xp: Vec<onlinegrowth::Grant>,
+    pub quest_progress: Vec<Json>,
+}
+
+fn unfinished<T>(_name: &str) -> Work<T> { Err(Fault::BadRow) }
+
+/// combatTemplateService.ts:102 Sorted by sort order. Supply the default when none is active.
+pub fn active_template(_tx: &mut Tx<'_>, _player: &str) -> Work<Vec<Slot>> {
+    unfinished("active_template")
+}
+
+/// combatStatsService.ts:12
+pub fn main_hand(_tx: &mut Tx<'_>, _player: &str) -> Work<Option<String>> {
+    unfinished("main_hand")
+}
+
+/// combatStatsService.ts:43
+pub fn scaling(_tx: &mut Tx<'_>, _player: &str, _guild_damage: Option<f64>) -> Work<Scaling> {
+    unfinished("scaling")
+}
+
+/// combatOrchestrationService.ts:57 Main hand wins. May create an allocation.
+pub fn prepare(_tx: &mut Tx<'_>, _player: &str, _requested_skill: Option<&str>, _max_hp: u32) -> Work<Prepared> {
+    unfinished("prepare")
+}
+
+/// combatOrchestrationService.ts:157 TemplateCombatant with filtered actions.
+pub fn combatant(_player: &str, _username: &str, _stats: &Json, _prepared: &Prepared) -> Work<Json> {
+    unfinished("combatant")
+}
+
+/// combatOrchestrationService.ts:196 Round both damage bounds and both defences.
+pub fn apply_guild(_stats: &mut Json, _modifiers: &onlinetax::Modifiers) -> Work<()> {
+    unfinished("apply_guild")
+}
+
+/// combatLogMapper.ts:32
+pub fn map_log(_entries: &[Json]) -> Work<Vec<Json>> {
+    unfinished("map_log")
+}
+
+/// combatOrchestrationService.ts:238 Roll loot before XP, bestiary, guild and quest writes.
+pub fn victory(_tx: &mut Tx<'_>, _player: &str, _victory: &Victory, _live: &mut Vec<Live>) -> Work<Rewards> {
+    unfinished("victory")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unfinished_calls_abort_the_transaction() {
+        assert!(matches!(unfinished::<()>("test"), Err(Fault::BadRow)));
+    }
+}

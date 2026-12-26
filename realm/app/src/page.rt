@@ -1,6 +1,7 @@
 //! Server-rendered pages. Escape character names and internal error labels.
 //! No raw request body, player-supplied markup or file path is echoed.
 use crate::badge_page;
+use crate::fight_log::hunt_round;
 use crate::event_log::{self, Marks, REFUSED, STARTED};
 use crate::event_page;
 use crate::cargo::{self, in_town};
@@ -2521,8 +2522,8 @@ fn ambush_details(out: &mut String, fight: &patrol_log::Scene, weapon_skill: &st
     }
     let name = escape_html(creature(fight.mob).1);
     out.push_str(r#"<div class="log">"#);
-    for (i, (row, step)) in b.fight.log.iter().zip(&b.steps).enumerate() {
-        hunt_round(out, i + 1, row, step, &name, weapon_skill);
+    for i in 0..b.steps.len() {
+        hunt_round(out, i, b, &name, weapon_skill);
     }
     out.push_str("</div></details>");
 }
@@ -3085,53 +3086,6 @@ Critical chance +{:.0}% · Critical damage +{:.0}%</p>"#,
     Ok(())
 }
 
-fn hunt_round(out: &mut String, number: usize, row: &wilds::Round, step: &tactics::Step,
-              name: &str, weapon_skill: &str) {
-    let choice = rotations::action(step.action);
-    let interrupted = if choice.is_some() && !step.executed { " (interrupted)" } else { "" };
-    let _ = write!(out, r#"<details class="hunt-round"><summary>Round {} · {}{} <span>{} HP · {} HP</span></summary>"#,
-        number, templates_page::action_label(step.action), interrupted, row.hp, row.enemy);
-    if step.reason != 0 {
-        let _ = write!(out, r#"<p class="rotation-alert">{} · Intended {}</p>"#,
-            templates_page::reason(step.reason), templates_page::action_label(step.intended));
-    }
-    if let Some(a) = choice {
-        let skill = match a.scaling {
-            "melee" => "Melee", "ranged" => "Ranged", "magic" => "Magic", _ => weapon_skill,
-        };
-        let _ = write!(out, "<p><b>You</b> · {}", skill);
-        if !step.executed {
-            out.push_str(" · Interrupted before acting");
-            if a.stamina != 0 || a.mana != 0 { out.push_str(" · Cost still paid"); }
-        } else {
-            let _ = write!(out, " · {} damage", row.player);
-        }
-        if step.potion < 14 {
-            let _ = write!(out, "<br>Consumed 1 × {}", potion_label(step.potion as usize));
-        } else if (6..=11).contains(&step.action) {
-            out.push_str("<br>No potion consumed");
-        }
-        out.push_str("</p>");
-    }
-    let _ = write!(out, "<p><b>{}</b> · {}", name, escape_html(step.mob_action));
-    if step.mob_executed {
-        let _ = write!(out, " · {} damage", row.mob);
-    } else {
-        out.push_str(" (skipped)");
-    }
-    out.push_str("</p>");
-    for effect in &step.effects {
-        if effect.name.is_empty() { continue; }
-        let _ = write!(out, "<p>{} → {}</p>", escape_html(effect.name), if effect.enemy { name } else { "You" });
-    }
-    for (target, healed, tick) in [("You", step.healed, step.player_tick), (name, step.enemy_healed, step.enemy_tick)] {
-        if healed > 0 { let _ = write!(out, "<p>{} · Restored {} HP</p>", target, healed); }
-        if tick > 0 { let _ = write!(out, "<p>{} · Took {} ongoing damage</p>", target, tick); }
-    }
-    let _ = write!(out, "<p>End of round · {} HP · {} stamina · {} mana<br>{} · {} HP</p></details>",
-        row.hp, row.stamina, row.mana, name, row.enemy);
-}
-
 fn encounter(out: &mut String, g: &Game) -> Outcome<()> {
     let remote = g.world.as_ref().filter(|w| w.recent & 2 != 0).and_then(|w| w.hunt.as_ref());
     let (last, record) = if let Some(h) = remote {
@@ -3224,7 +3178,7 @@ Your HP {} → {} · Enemy HP {} → {}<br>Stamina {} → {} · Mana {} → {}</
     out.push_str(r#"<h2>Round history</h2><div class="log">"#);
     for (i, row) in fight.log.iter().enumerate() {
         if let Some(b) = &battle {
-            hunt_round(out, i + 1, row, b.steps.get(i).ok_or("INVALID_STATE")?, &name, a.skill);
+            hunt_round(out, i, b, &name, a.skill);
             continue;
         }
         let player = if row.defend == 1 { "Defend" } else { "Light Attack" };
@@ -4872,17 +4826,19 @@ mod tests {
         let battle = tactics::hunt(&attributes::starter(), 50, 100, 100, 20, 0, &[0;12], form,
             25, 0, 0, 1, &[plain(30), plain(21), plain(43), plain(44)], &all, &[0;14], tactics::alone()).unwrap();
         let mut html = String::new();
-        for (i, row) in battle.fight.log.iter().enumerate() {
-            super::hunt_round(&mut html, i+1, row, &battle.steps[i], "Foe", "Melee");
+        for i in 0..battle.steps.len() {
+            super::hunt_round(&mut html, i, &battle, "Foe", "Melee");
         }
         assert!(html.contains("Flame Arrow · 20 stamina + 15 mana") && html.contains("<b>You</b> · Ranged"));
+        assert!(html.contains("Miss") && html.contains("% chance") && html.contains("sample"));
+        assert!(html.contains("raw") && html.contains("magic defence") && html.contains("HP · Foe"));
         assert!(html.contains("Burn → Foe") && html.contains("Foe · Took 5 ongoing damage"));
         assert!(html.contains("Foe · Restored 8 HP") && html.contains("Arcane Blast · 40 mana"));
         for (index, expected) in [(12, "Talent locked · Intended Power Strike"), (7, "No potion consumed")] {
             let loss = tactics::hunt(&attributes::starter(), 1, 0, 0, 1, 0, &[0;12], styles::PLAIN,
                 0, 0, 0, 1, &[plain(index)], &talents::EMPTY, &[1;14], tactics::alone()).unwrap();
             let mut log = String::new();
-            super::hunt_round(&mut log, 1, &loss.fight.log[0], &loss.steps[0], "Foe", "Melee");
+            super::hunt_round(&mut log, 0, &loss, "Foe", "Melee");
             assert!(log.contains(expected) && !log.contains("Consumed 1 ×"));
             if index == 7 {
                 assert!(log.contains("Interrupted before acting · Cost still paid"));

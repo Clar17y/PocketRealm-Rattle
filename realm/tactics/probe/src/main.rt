@@ -26,7 +26,40 @@ fn pool(fields: &mut std::str::Split<'_, char>) -> Result<f64, &'static str> {
     Ok(value)
 }
 
+// LOG appends the complete replay to the ordinary result. The fixed
+// catalogue has no tabs, pipes or newlines in action and effect names.
+fn events(out: &mut String, b: &tactics::Battle) {
+    use tactics::Kind::*;
+    for e in &b.events {
+        let s = &b.steps[e.round as usize - 1];
+        let _ = write!(out, "|{:?}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            e.kind, e.round, e.enemy as u32, s.action, s.mob_action, s.mob_attack as u32,
+            s.mob_channel as u32, (!e.enemy && s.exhausted) as u32,
+            (if e.enemy { s.mob_action == "Defend" } else { s.reason == 5 }) as u32,
+            e.hp[0], e.stamina, e.mana, e.hp[1], e.damage, e.gain, e.tick, s.potion);
+        if let Some(c) = e.check {
+            let _ = write!(out, "\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                c.face, c.accuracy, c.dodge, c.evasion, c.chance, c.sample,
+                c.raw, c.critical as u32, c.multiplier, c.magic as u32, c.defence, c.reduction);
+        }
+        if matches!(e.kind, Hit | Miss | Spell | Potion) {
+            for a in &s.effects {
+                if !a.name.is_empty() && a.caster_enemy == e.enemy {
+                    let _ = write!(out, "\t+\t{}\t{}\t{}\t{}", a.stat, a.modifier, a.duration, a.enemy as u32);
+                }
+            }
+            if !e.enemy && e.kind == Potion {
+                for name in s.cleansed.iter().filter(|n| !n.is_empty()) {
+                    let _ = write!(out, "\t-\t{}", name);
+                }
+            }
+        }
+    }
+}
+
 fn request(line: &str) -> Result<String, &'static str> {
+    let log = line.strip_prefix("LOG\t");
+    let line = log.unwrap_or(line);
     let (body, width, exact, guild) = match line.split_once('\t') {
         Some(("A14", body)) => (body, 14, true, false),
         Some(("P14", body)) => (body, 14, false, false),
@@ -137,6 +170,7 @@ fn request(line: &str) -> Result<String, &'static str> {
             s.intended, s.action, s.reason, s.executed as u32, potion,
             s.healed, s.enemy_healed, s.player_tick, s.enemy_tick);
     }
+    if log.is_some() { events(&mut out, &battle); }
     Ok(out)
 }
 

@@ -1,0 +1,60 @@
+#![dialect(Rust)]
+
+//! Chat writes and ordered messages to append to Done.live.
+//! Source locations below are relative to apps/api/src/services.
+
+use onlineworks::{Fault, Tx, Work, Live};
+use json::Json;
+
+pub struct Message { pub id: String, pub created_at: i64 }
+
+pub struct Activity {
+    pub event_type: String,
+    pub global: bool,
+    pub zone_id: Option<String>,
+    pub actor_player_id: Option<String>,
+    pub actor_username: Option<String>,
+    pub subject_name: Option<String>,
+    pub subject_rarity: Option<String>,
+    pub metadata: Json,
+}
+
+fn unfinished<T>(_name: &str) -> Work<T> { Err(Fault::BadRow) }
+
+/// systemMessageService.ts:9
+pub fn system(
+    _tx: &mut Tx<'_>,
+    _channel_type: &str,
+    _channel_id: &str,
+    _message: &str,
+    _activity: bool,
+    _live: &mut Vec<Live>,
+)
+    -> Work<Message> {
+    unfinished("system")
+}
+
+/// playerNotifier.ts:17 Push and Discord are out of scope. No socket emission.
+pub fn notify_player(_player: &str, _kind: &str, _payload: &Json) -> Work<()> {
+    unfinished("notify_player")
+}
+
+/// blockService.ts:14 Resolve player IDs to accounts. Direction matters.
+pub fn is_blocked(_tx: &mut Tx<'_>, _blocker: &str, _blocked: &str) -> Work<bool> {
+    unfinished("is_blocked")
+}
+
+/// chatActivityService.ts:167 Check cooldown before saving the message and activity.
+pub fn activity(_tx: &mut Tx<'_>, _activity: &Activity, _live: &mut Vec<Live>) -> Work<()> {
+    unfinished("activity")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unfinished_calls_abort_the_transaction() {
+        assert!(matches!(unfinished::<()>("test"), Err(Fault::BadRow)));
+    }
+}
