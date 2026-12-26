@@ -3,9 +3,14 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 rattle_library(
     name = "onlineprogress",
     deps = [
+        "//realm/badges:badges",
+        "//realm/guildworks:guildworks",
         "//realm/json:json",
+        "//realm/online/rows/common:rowbase",
         "//realm/online/rows:rows",
+        "//realm/online/turns:onlineturns",
         "//realm/online/works:onlineworks",
+        "//realm/quests:quests",
         "@rattle//library/std",
     ],
 )

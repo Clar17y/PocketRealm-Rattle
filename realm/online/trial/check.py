@@ -697,7 +697,8 @@ def input_edges(program):
             assert response.status == 500 and body["error"]["code"] == "INTERNAL_ERROR"
             assert body["error"]["requestId"] == response.headers["x-request-id"] != "not-a-uuid"
         with socket.create_connection(address, 5) as large:
-            large.sendall(b"POST /api/v1/admin/turns/grant HTTP/1.1\r\nHost: test\r\nContent-Type: application/json\r\nContent-Length: 102401\r\n\r\n" + b" " * 102401)
+            large.sendall(b"POST /api/v1/admin/turns/grant HTTP/1.1\r\nHost: test\r\n"
+                          b"Content-Type: application/json\r\nContent-Length: 102401\r\n\r\n" + b" " * 102401)
             response = http.client.HTTPResponse(large)
             response.begin()
             assert response.status == 500
@@ -936,6 +937,25 @@ def rotation(program):
         assert s.ask("POST", path, body=refresh)[0] == 401
 
 
+def stale_password(program):
+    """A comparison can finish while a password update holds the account lock."""
+    with newcomer(program, "StaleOwner") as (s, who, _, good), ThreadPoolExecutor(1) as pool:
+        holder = Session()
+        try:
+            holder.ask(f"""BEGIN; UPDATE accounts SET password_hash = 'replaced'
+                           WHERE id = (SELECT account_id FROM players WHERE id = '{who}');""")
+            pending = pool.submit(s.ask, "POST", "/api/v1/auth/login", None, good)
+            waits()
+            assert s.ask("GET", "/health/live", timeout=3)[0] == 200
+            holder.ask("COMMIT;")
+            status, body, _ = pending.result()
+            assert status == 401 and body["error"]["code"] == "INVALID_CREDENTIALS"
+            assert sql(f"""SELECT count(*) FROM refresh_tokens
+                           WHERE account_id = (SELECT account_id FROM players WHERE id = '{who}');""") == [["1"]]
+        finally:
+            holder.close()
+
+
 def lockout(program):
     with newcomer(program, "LockedOwner") as (s, who, _, good):
         path = "/api/v1/auth/login"
@@ -948,7 +968,7 @@ def lockout(program):
 
 
 TESTS = (health, rules, strangers, alone, lost, killed, gone, outage, limits, circle, mixed, farewell, crash, order, names, rounds,
-         empty, unique, refusal, shared, roster, repeat, timer, grant, admission, startup, probes, input_edges, session, rotation, lockout)
+         empty, unique, refusal, shared, roster, repeat, timer, grant, admission, startup, probes, input_edges, session, rotation, stale_password, lockout)
 
 
 def main() -> None:

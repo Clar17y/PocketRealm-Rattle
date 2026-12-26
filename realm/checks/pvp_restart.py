@@ -371,6 +371,12 @@ def play(app, before):
                 mine, theirs = a.get("/arena/fight/2"), b.get("/arena/fight/2")
                 require(len(re.findall(r"<li><b>R\d+</b>", mine)) > 1 and
                         re.findall(r"<li><b>R\d+</b>", mine) == re.findall(r"<li><b>R\d+</b>", theirs), "one replay")
+                for page in (mine, theirs):
+                    entries = re.findall(r"<li><b>R\d+</b>(.*?)</li>", page, re.S)
+                    require(all(f"<small>{name} · " in entry for entry in entries for name in (A, B)),
+                            "both resource snapshots on each entry")
+                    require(any(" · Cost " in entry and "% chance · sample " in entry and " raw" in entry
+                                and " absorbed · " in entry for entry in entries), "paid hit with defence")
                 require({"Victory!", "Defeat!"} == {re.search("Victory!|Defeat!", page)[0] for page in (mine, theirs)}, "two sides")
                 c.get("/arena/fight/2", 403, "FORBIDDEN")
                 a.get("/arena/fight/1", 404, "NOT_FOUND")

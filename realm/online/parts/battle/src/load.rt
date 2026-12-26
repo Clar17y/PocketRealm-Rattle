@@ -1,0 +1,171 @@
+#![dialect(Rust)]
+
+//! Keep database identifiers for settlement. Resolve only the catalog indices required by tactics.
+use super::*;
+use core::num::MaybeNan;
+use rows::{ConditionType as C, ResourceType as R};
+
+pub(super) const PREFIXES: [&str; 11] = [
+    "", "weak", "frail", "tough", "gigantic", "swift", "ferocious", "shaman", "venomous", "ancient", "spectral",
+];
+
+pub(super) fn display(name: &str, prefix: Option<&str>) -> String {
+    match prefix.and_then(|s| s.chars().next().map(|first| (first, s))) {
+        Some((first, s)) => format!("{}{} {name}", first.to_ascii_uppercase(), s.get(1..).unwrap_or("")),
+        None => name.to_string(),
+    }
+}
+
+pub(super) fn mob(row: &Mob, zone: &str, hp: f64, damage: f64) -> Work<roster::Mob> {
+    let mut m = (0..roster::MOB_COUNT).filter_map(roster::mob)
+        .find(|m| m.name == row.name && atlas::name(m.zone) == zone && m.boss == row.is_boss)
+        .ok_or(Fault::BadRow)?;
+    let scaled = |value: i32, multiplier: f64| -> Work<u32> {
+        let v = (f64::from(value) * multiplier.max(0.1)).round().max(1.0);
+        if !v.is_finite() || v > 1_000_000.0 { return Err(Fault::BadRow); }
+        Ok(v as u32)
+    };
+    m.hp = scaled(row.hp, hp)?;
+    m.low = scaled(row.damage_min, damage)?;
+    m.high = scaled(row.damage_max, damage)?;
+    m.accuracy = positive(row.accuracy)?;
+    m.defence = positive(row.defence)?;
+    m.magic_defence = positive(row.magic_defence)?;
+    m.evasion = positive(row.evasion)?;
+    m.level = positive(row.level)?;
+    m.magic = row.damage_type == "magic";
+    m.xp = positive(row.xp_reward)?;
+    if m.low > m.high { return Err(Fault::BadRow); }
+    Ok(m)
+}
+
+fn positive(value: i32) -> Work<u32> {
+    u32::try_from(value).map_err(|_| Fault::BadRow)
+}
+
+fn slot(row: &fighters::Slot) -> Work<rotations::Slot> {
+    let mut slot = rotations::plain(rotations::lookup(&row.action_id));
+    if let Some(kind) = row.condition_type {
+        slot.condition = match kind {
+            C::ResourceBelow => 1, C::ResourceAbove => 2, C::HasBuff => 3, C::HasDebuff => 4,
+            C::NoBuff => 5, C::NoDebuff => 6, C::AnyDebuff => 7, C::AnyMagicDot => 8,
+        };
+        if slot.condition <= 2 {
+            slot.resource = match row.resource.ok_or(Fault::BadRow)? { R::Hp => 0, R::Stamina => 1, R::Mana => 2 };
+            slot.threshold = positive(row.threshold.ok_or(Fault::BadRow)?)?;
+        } else if slot.condition <= 6 { slot.effect = row.effect_name.clone().ok_or(Fault::BadRow)?; }
+        slot.then = rotations::lookup(row.then_action_id.as_deref().ok_or(Fault::BadRow)?);
+    }
+    if !rotations::valid(&slot) { return Err(Fault::BadRow); }
+    Ok(slot)
+}
+
+fn book(unlocked: &[String]) -> Work<talents::Book> {
+    let mut result = talents::EMPTY;
+    for id in unlocked {
+        let index = rotations::action(rotations::lookup(id)).ok_or(Fault::BadRow)?.unlock;
+        if index < talents::COUNT {
+            *result.get_mut((index / 18) as usize).ok_or(Fault::BadRow)? |= 1u32 << (index % 18);
+        }
+    }
+    Ok(result)
+}
+
+fn coded(kind: u32, rarity: &str, bonus: Option<String>) -> Work<u32> {
+    let Some(raw) = bonus else { return Ok(kind); };
+    let Json::Object(fields) = parse(&raw)? else { return Err(Fault::BadRow); };
+    if fields.is_empty() { return Ok(kind); }
+    let keys = ["", "attack", "magicPower", "rangedPower", "armor", "health", "dodge", "accuracy", "luck",
+        "magicDefence", "critChance", "critDamage", "inventorySlots"];
+    let mut picks = [(0u32, 0u32); 4];
+    for (i, (name, value)) in fields.into_iter().enumerate() {
+        let key = keys.iter().position(|k| *k == name).ok_or(Fault::BadRow)? as u32;
+        let Json::Number(n) = value else { return Err(Fault::BadRow); };
+        let amount = if matches!(key, 10 | 11) { (n * 100.0).round() } else { n };
+        *picks.get_mut(i).ok_or(Fault::BadRow)? = (key, amount as u32);
+    }
+    let rarity = match rarity { "uncommon" => 2, "rare" => 3, "epic" => 4, "legendary" => 5, _ => return Err(Fault::BadRow) };
+    forge::encode(forge::Details { kind, rarity, picks }).ok_or(Fault::BadRow)
+}
+
+fn gear(tx: &mut Tx<'_>, player: &str, form: &mut styles::Form) -> Work<(u32, [u32; 12])> {
+    let mut worn = [0u32; 12];
+    let mut mask = 0u32;
+    for row in &tx.ask("SELECT e.slot,t.name,t.required_level,COALESCE(i.current_durability,t.max_durability)>0,
+        i.rarity,i.bonus_stats::text FROM player_equipment e JOIN items i ON i.id=e.item_id
+        JOIN item_templates t ON i.template_id=t.id WHERE e.player_id=$1::text", &[&player])? {
+        let position = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+        let working = rowbase::flag(row, 3)?.ok_or(Fault::BadRow)?;
+        if !working && position != "main_hand" { continue; }
+        let name = rowbase::text(row, 1)?.ok_or(Fault::BadRow)?;
+        let level = positive(rowbase::int(row, 2)?.ok_or(Fault::BadRow)?)?;
+        let piece = (1..=wardrobe::COUNT).filter_map(wardrobe::piece)
+            .find(|p| p.name == name && p.slot == position && p.required == level).ok_or(Fault::BadRow)?;
+        if !working { form.broken = piece.id; continue; }
+        let code = coded(piece.id, &rowbase::text(row, 4)?.ok_or(Fault::BadRow)?, rowbase::text(row, 5)?)?;
+        if (1..=4).contains(&code) {
+            mask |= 1u32 << code.saturating_sub(1);
+        } else {
+            let index = wardrobe::slot(piece.id).checked_sub(1).ok_or(Fault::BadRow)?;
+            *worn.get_mut(index as usize).ok_or(Fault::BadRow)? = code;
+        }
+    }
+    Ok((mask, worn))
+}
+
+fn stock(items: &[Json]) -> Work<([u32; 14], Vec<Bottle>)> {
+    let mut quantities = [0u32; 14];
+    let mut bottles = Vec::new();
+    for item in items {
+        let name = text(item, "name")?;
+        let id = text(item, "templateId")?;
+        let Some(Json::Number(heal)) = item.get("healAmount") else { return Err(Fault::BadRow); };
+        let action = match text(item, "potionType")? {
+            "hp" => 6, "stamina" => 7, "mana" => 8, "cleanse" => 9, "buff_defence" => 10, "buff_attack" => 11,
+            _ => return Err(Fault::BadRow),
+        };
+        let index = (0..14).find(|i| {
+            let (a, n, _) = tactics::draught(*i);
+            a == action && (a >= 9 || f64::from(n) == *heal)
+        }).ok_or(Fault::BadRow)?;
+        let count = quantities.get_mut(index as usize).ok_or(Fault::BadRow)?;
+        *count = count.checked_add(1).ok_or(Fault::BadRow)?;
+        if *count == 1 { bottles.push(Bottle { index, name: name.to_string(), id: id.to_string() }); }
+    }
+    Ok((quantities, bottles))
+}
+
+pub(super) struct ResultLog {
+    pub battle: tactics::Battle,
+    pub log: Vec<Json>,
+    pub used: Vec<Json>,
+    pub ids: Vec<String>,
+}
+
+pub(super) fn play(tx: &mut Tx<'_>, player: &str, username: &str, hp: onlinepools::Hp, prep: &fighters::Prepared,
+    mob: roster::Mob, name: &str, prefix: u32, remaining: u32) -> Work<ResultLog>
+{
+    let levels = prep.scaling.levels;
+    let mut form = styles::Form { ranged: levels.ranged as u32, magic: levels.magic as u32, broken: 0 };
+    let (mask, worn) = gear(tx, player, &mut form)?;
+    let plan = prep.template.iter().map(slot).collect::<Work<Vec<_>>>()?;
+    let book = book(&prep.unlocked_actions)?;
+    let (quantities, bottles) = stock(&prep.potions)?;
+    let might = tactics::Might { damage: MaybeNan::new(prep.guild.combat_damage), defence: MaybeNan::new(prep.guild.defense_boost) };
+    let battle = tactics::hunt_detail(&prep.progression.attributes, hp.current, prep.resources.stamina.current,
+        prep.resources.mana.current, levels.melee as u32, mask, &worn, form, mob, prefix, remaining, tx.rng.x,
+        &plan, &book, &quantities, might, true).map_err(|_| Fault::BadRow)?;
+    if battle.hp_cap != hp.max { return Err(Fault::BadRow); }
+    tx.rng.x = battle.fight.seed;
+    tx.rng.count = tx.rng.count.saturating_add(u64::from(battle.fight.used));
+    let log = journal::render(&battle, username, name, &bottles)?;
+    let mut used = Vec::new();
+    let mut ids = Vec::new();
+    for s in &battle.steps {
+        if s.potion >= 14 { continue; }
+        let bottle = bottles.iter().find(|b| b.index == s.potion).ok_or(Fault::BadRow)?;
+        used.push(object! { "templateId": bottle.id.clone(), "name": bottle.name.clone() });
+        ids.push(bottle.id.clone());
+    }
+    Ok(ResultLog { battle, log, used, ids })
+}

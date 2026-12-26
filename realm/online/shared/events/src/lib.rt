@@ -1,7 +1,22 @@
 #![dialect(Rust)]
 
-//! Active events and activity exclusions.
+//! Active events, lifecycle management, spawning scheduler and activity exclusions.
 //! Source locations below are relative to apps/api/src/services.
+
+pub mod manage;
+pub mod schedule;
+pub mod templates;
+
+pub use manage::{
+    MAX_ACTIVE_EVENTS, MAX_WORLD_EVENTS, MAX_ZONE_EVENTS, SYSTEM_PLAYER_ID, SpawnParams, SpawnRates,
+    all_active, by_id, cancel, check_expedition, clear_stale_site, expire_stale, spawn,
+    spawn_rate_modifiers, summaries, system_message, to_json,
+};
+pub use schedule::{
+    BOSS_INITIAL_WAIT_MS, BOSS_SPAWN_INTERVAL_MS, EVENT_RESPAWN_DELAY_MS, MAX_BOSS_ENCOUNTERS,
+    SPAWN_SLOT, check_and_spawn, check_and_spawn_boss, create_boss_encounter, resolve_target,
+    try_spawn_boss, try_spawn_world_wide, try_spawn_zone,
+};
 
 use onlineworks::{Fault, Tx, Work};
 use json::Json;
@@ -137,5 +152,23 @@ mod tests {
         both.row.target_resource = Some("ore".into());
         assert!(!applies(&both.row, Some("bears"), Some("ore")));
         assert!(applies(&both.row, None, Some("ore")));
+    }
+
+    #[test]
+    fn templates_cover_all_68_entries_and_spawn_rate_modifiers() {
+        let all = templates::all();
+        assert_eq!(all.len(), 68);
+        assert_eq!(all[0].title, "Bountiful Harvest");
+        assert_eq!(all[0].scope, "zone");
+        assert_eq!(all[14].title, "{target} Weakening");
+        assert_eq!(all[15].fixed_target, Some("Abominations"));
+        assert_eq!(all[67].title, "Scarcity");
+        assert_eq!(templates::pick_weighted(&[], 0), None);
+        assert_eq!(templates::pick_weighted(&[15, 38, 67], 0), Some(15));
+        assert_eq!(templates::pick_weighted(&[15, 38, 67], u32::MAX), Some(67));
+        let z = [event("mob", "spawn_rate_up", 0.5, Some("wolves")), event("mob", "spawn_rate_down", 0.3, None)];
+        let rates = spawn_rate_modifiers(&z, &[]).unwrap();
+        assert!((rates.global - 0.7).abs() < 1e-12);
+        assert!((rates.by_family["wolves"] - 1.5).abs() < 1e-12);
     }
 }

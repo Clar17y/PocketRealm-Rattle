@@ -1,0 +1,19 @@
+# Progression and temporary bonuses
+
+All operations use the caller's transaction. A write requires the player lock. Missing skills default
+to level one for a level lookup. A grant needs an existing skill. The first skill-point lookup can
+create the allocation. Buff lists use creation order. A charge decrements once and disappears at zero.
+Premium requires both the account flag and an expiry strictly later than the transaction clock.
+
+Pass stored skill and character levels along with their actual XP to progression. Reject levels outside
+1 through 100 and XP, points, window or raw gains outside zero through one billion at the rule boundary.
+The elapsed-time specification caps the age supplied to progression. UTC hour comes from the real clock.
+At twelve hours the daily count starts over and the saved reset time advances.
+
+The daily count includes the gain after efficiency. Guild and shop boosts add at most half of that gain.
+Recompute levels from actual totals, even for a seeded high level with zero XP. Only upward changes grant
+points. Save the charge, skill and character together. A supplied guild bonus is a fraction. An absent
+bonus for a guild member needs the guild modifiers service.
+
+The pure adapter specifies elapsed time and guards the input domain. Queries, JSON conversion, binary64
+conversion and persistence require integration tests.
