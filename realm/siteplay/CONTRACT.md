@@ -6,7 +6,9 @@ Let a player fight the rooms of an encounter site as in the original, either at 
 
 Refuse in the original order: unknown site, recovery, load, no health, wrong zone, no living enemy. Fight the first room that still has a living enemy. One enemy falls away every four hours in slot order, so a fight has exactly the enemies living when it began. It keeps the stats, equipment, levels, pools, attack style and carried potions of its start, and it brings potions only if the template active at the start uses one. World events of that moment change the health and damage of its enemies, after the trait and before the role. They count until the fight ends, even if the event is over sooner, and an event that begins later waits for the next fight. Experience stays the same. The price is 50 turns for each of these enemies. It is shown at the start and charged at the end. If the turns are short then, the fight is lost without cost or reward. Abandoning removes the site and is free, also during a fight. Resolving the same site automatically drops an open fight and begins again from the stored pools.
 
-While a fight is open and the player is in its zone, refuse exploring, hunting, gathering, travel, crafting, forging, salvage, training and player fights with `ENCOUNTER_SITE_LOCKED`. Rest, inventory, equipment, repairs, talents, attributes, templates, quests and mail stay open. A fight without a new round for 84 hours is gone.
+While a fight is open and the player is in its zone, refuse exploring, hunting, gathering, travel, crafting, forging, salvage, training and player fights with `ENCOUNTER_SITE_LOCKED`. Rest, inventory, equipment, repairs, talents, attributes, templates, quests and mail stay open. Salvage does not exist in the native game yet and joins the list with its own release. A fight without a new round for 84 hours is gone.
+
+A character who has signed up for a world boss can be knocked out in the middle of a room. The room then stays as it is. Refuse its next round with `IS_RECOVERING` until the character has recovered, and leave abandoning open.
 
 ## One round
 
@@ -18,7 +20,7 @@ A room ends when the last enemy or the player falls. A cleared room pays skill e
 
 ## Native adaptations
 
-A character has at most one open fight, as on the original screen. The save holds the start and, for every round, the slot played and the target, never a result. All states and log lines are computed again from it, so leaving, reloading or restarting in the middle of a room changes nothing. A manual fight reserves its own part of the random stream when it starts, so abandoning it does not bring the same luck back. It ends as a defeat after 1,000 rounds and can use at most 255 different slots. A refused start and a fight lost for missing turns leave no lock behind.
+A character has at most one open fight, as on the original screen. The save holds the start and, for every round, the slot played and the target, never a result. All states and log lines are computed again from it, so leaving, reloading or restarting in the middle of a room changes nothing. A manual fight reserves its own part of the random stream when it starts, so abandoning it does not bring the same luck back. It ends as a defeat after 1,000 rounds and can use at most 255 different slots. A refused start and a fight lost for missing turns leave no lock behind. The original asks about recovery only when a room starts, so a knocked out character can play on there.
 
 Before this version every room was decided in one action, so no save holds a half-fought room. A partly cleared site continues with its next room under these rules, its finished rooms count as automatic, and old reports keep the rules they were fought with.
 
