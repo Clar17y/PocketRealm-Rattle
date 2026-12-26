@@ -807,7 +807,7 @@ impl Game {
         crate::honors::check_clock(self, time)?;
         let mut copy = self.clone();
         crate::quest_store::project(&mut copy, time)?;
-        crate::wares::project(&mut copy, time)?;
+        copy.field.boost = crate::wares::uses(&copy, shop::XP);
         let p = &mut copy.hero;
         p.turn_at = kernel_stamp(p.turn_at, time)?;
         p.hp_at = kernel_stamp(p.hp_at, time)?;

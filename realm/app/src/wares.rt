@@ -124,13 +124,6 @@ fn standing(g: &Game) -> Vec<u32> {
 
 pub fn restore(g: &mut Game) { g.wares.order = standing(g); }
 
-/// Start the new week and let the scroll for experience act on every grant.
-pub fn project(g: &mut Game, now: u64) -> Outcome<()> {
-    if g.wares.stock.spent != 0 { shop::refresh(&mut g.wares.stock, now)?; }
-    g.field.boost = uses(g, XP);
-    Ok(())
-}
-
 pub fn bought(g: &mut Game, id: u32) { if uses(g, id) != 0 { g.wares.order.push(id); } }
 
 /// The yield bonus of one gathering in percent. This spends the charge.
@@ -650,15 +643,24 @@ mod tests {
 
     #[test]
     fn a_manual_room_pays_once_with_the_scroll_active_at_the_end() {
-        let mut g = funded();
-        // Supply a fresh nest. As in the room tests, fight the mouse by hand.
-        g.journey.as_mut().unwrap().sites[0].at = NOW;
+        // Compact Sunday's awards on Monday while the starter nest is still
+        // fresh. Its discovery time must equal the character's birth.
+        let at = quests::week(NOW);
+        let born = at - 3_600_000;
+        let first = skipped(Game::create(born, "Hazel").unwrap());
+        let mut g = act(&first, Action::QuestOpen, born);
+        crate::quest_store::project(&mut g, at).unwrap();
+        let board = g.quests.as_mut().unwrap();
+        board.tokens = 45;
+        board.past = 45;
+        g.quest_actions += 5;
+        g.version += 5;
         g.field.seed = 5;
-        let g = paid(&g, SHIELD, None);
-        let g = act(&g, Action::SiteStart(true, 3), NOW);
-        let mut g = paid(&g, XP, None);
+        let g = act(&g, Action::BuyScroll(SHIELD, None), at);
+        let g = act(&g, Action::SiteStart(true, 3), at);
+        let mut g = act(&g, Action::BuyScroll(XP, None), at);
         for _ in 0..siteplay::MANUAL_ROUNDS {
-            g = act(&g, Action::SiteRound(0), NOW);
+            g = act(&g, Action::SiteRound(0), at);
             if g.sites.as_ref().unwrap().open.is_none() { break; }
             assert_eq!(uses(&g, XP), 100);
         }
