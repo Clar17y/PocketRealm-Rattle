@@ -1,10 +1,8 @@
 //! Rooms fought with the active template, at once or round by round. Work only
 //! on a revision-checked private Game. See realm/siteplay/CONTRACT.md.
-use crate::site_log::{self, End, Entry, Log, Open, Report, STEPS, fallen, place, recipe_bit};
+use crate::site_log::{self, End, Entry, Log, Open, Report, STEPS, fallen, occupants, place, recipe_bit, whole};
 use crate::state::{Action, Game, Outcome};
 use crate::{attire, cargo, direct, discipline, gear, goods, hunt, rack, ruins, world};
-use core::num::casts::FloatCast;
-use core::num::MaybeNan;
 use siteplay::Fight;
 
 /// Without a template and this record, rooms stay in the older records.
@@ -43,7 +41,7 @@ fn enter(g: &mut Game, forest: bool, id: u32, now: u64, by_hand: bool) -> Outcom
     let p = place(g, forest, id).ok_or("NOT_FOUND")?;
     let plan = sitegate::world_plan(p.slots, *p.status, p.at, now)?;
     siteplay::admit(recovering, heavy, v.hp, p.zone == here, plan.count)?;
-    let foes = plan.positions.iter().take(plan.count as usize).map(|&i| (i, p.slots[i as usize])).collect();
+    let foes = occupants(&plan, p.slots);
     let (zone, family, total) = (p.zone, p.family, p.slots.last().ok_or("INVALID_STATE")?.room);
     // Capture broken hands even for players who never claimed a weapon.
     g.practice.get_or_insert_with(|| discipline::Practice::new(now));
@@ -164,8 +162,7 @@ fn settle(g: &mut Game, room: Entry, f: &Fight, now: u64) -> Outcome<()> {
         if used != 0 { cargo::consume(g, key, used)?; }
     }
     attire::wear(&mut g.gear, &mut g.rack, f.player_hits, f.mob_hits, false)?;
-    let zero: MaybeNan<f64> = FloatCast::cast(0u32);
-    world::pools(&mut g.hero, now, f.hp, FloatCast::cast(f.stamina.max(zero)), FloatCast::cast(f.mana.max(zero)));
+    world::pools(&mut g.hero, now, f.hp, whole(f.stamina), whole(f.mana));
     g.hero.cleared_at_zero = f.outcome == 1 && f.hp == 0;
     if by_hand {
         r.end.evasion = g.stats.evasion;
@@ -395,7 +392,6 @@ mod tests {
         assert!(auto.room.as_ref().is_none_or(|r| r.last.is_none()) && auto.encode().starts_with(b"PR35 "));
     }
 
-    // The first solo games have no name, no weapon levels and no achievements.
     #[test]
     fn the_longest_fight_ends_with_other_equipment_and_fewer_potions() {
         // A supplied veteran only defends and drinks.
@@ -433,6 +429,7 @@ mod tests {
         assert_eq!(before.rack.items[0].current - g.rack.items[0].current, 3 * f.mob_hits);
     }
 
+    // The first solo games have no name, no weapon levels and no achievements.
     #[test]
     fn a_character_from_the_first_versions_can_fight_by_hand() {
         let mut won = 0;

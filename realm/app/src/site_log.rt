@@ -6,6 +6,8 @@ use crate::event_log::Marks;
 use crate::playbook::{self, field as word};
 use crate::state::{BAD_SAVE, Game, Outcome, number};
 use crate::{attire, rack, world_store};
+use core::num::casts::FloatCast;
+use core::num::MaybeNan;
 use rotations::Slot;
 use sitegate::Status;
 use siteplay::Fight;
@@ -119,6 +121,14 @@ pub fn listed(g: &Game, forest: bool, id: u32) -> bool {
     if forest { g.journey.as_ref().is_some_and(|j| j.sites.iter().any(|d| d.id == id)) }
         else { g.world.as_ref().is_some_and(|w| w.sites.iter().any(|d| d.id == id)) }
 }
+
+/// The living enemies of a planned room with their places in the site.
+pub fn occupants(plan: &sitegate::Plan, slots: &[dens::Slot]) -> Vec<(u32, dens::Slot)> {
+    plan.positions.iter().take(plan.count as usize).map(|&i| (i, slots[i as usize])).collect()
+}
+
+/// A pool after a round, never below zero, as the pages and the save show it.
+pub fn whole(pool: MaybeNan<f64>) -> u32 { FloatCast::cast(pool) }
 
 pub fn remove(g: &mut Game, forest: bool, id: u32) {
     if forest {
@@ -404,9 +414,7 @@ pub fn restore(g: &mut Game, now: u64) -> Outcome<()> {
         // No other room of this site can be fought in the meantime.
         let p = place(g, o.room.forest(), o.room.id).ok_or(BAD_SAVE)?;
         let plan = sitegate::world_plan(p.slots, *p.status, p.at, o.room.at).map_err(|_| BAD_SAVE)?;
-        let foes: Vec<(u32, dens::Slot)> = plan.positions.iter().take(plan.count as usize)
-            .map(|&i| (i, p.slots[i as usize])).collect();
-        if p.zone != o.room.zone || plan.room != o.room.room || foes != o.room.foes
+        if p.zone != o.room.zone || plan.room != o.room.room || occupants(&plan, p.slots) != o.room.foes
             || p.slots.last().map(|s| s.room) != Some(o.room.total) { return Err(BAD_SAVE); }
     }
     g.sites = Some(log);
