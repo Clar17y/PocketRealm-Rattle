@@ -253,7 +253,7 @@ def left():
     who = player(690)
     key, before = guild("left", who, tax=10), receipts()
     answers = trial(act(owes(who, guild="settle-gone", turns=100)), act(owes(who, xp=5, contracts=[["zone_travel", 1]])))
-    assert answers == [{"failure": "Busy"}, {"failure": "Broken"}], answers
+    assert answers == [{"failure": "Busy replan"}, {"failure": "Broken row"}], answers
     assert numbers(key) == [1, 0, 0, 0] and receipts() == before
     print("ok another guild's tax and an unknown contract change nothing")
 
