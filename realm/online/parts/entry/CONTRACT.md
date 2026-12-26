@@ -17,8 +17,9 @@ has no mail service.
 - Wrong passwords for an existing account increment a private counter, even on refusal. Five
   failures block a correct login for the rest of the fifteen-minute window. A successful login
   clears the counter. Forgot-password has a separate three-per-hour counter and a neutral reply.
-- A refresh deletes a live digest and inserts its successor together. Reuse returns 401 and
-  leaves the successor usable. In the recordings malformed refresh JWTs return 500. Logout
+- Access lasts fifteen minutes and refresh lasts thirty days. The stored expiry is computed
+  from the same lifetime as the signed refresh token. A refresh deletes a live digest and
+  inserts its successor together. Reuse returns 401 and leaves the successor usable. In the recordings malformed refresh JWTs return 500. Logout
   is idempotent and a consumed logout token revokes the player's live session. Password changes
   and resets remove all refresh tokens for the account and revoke its live sessions. A used
   reset link cannot be used again. Verification consumes the link and grants at most one trial.
@@ -34,8 +35,9 @@ has no mail service.
 ## Checks
 
 The journey registration compares the public rows as well as the response. The first travel
-and subsequent exploration and combat belong to other parts. The auth suite covers account
+and subsequent exploration and combat belong to other parts. The final profile also differs
+when those actions have not run. The three other unseeded requests cover zones and Vex. The auth suite covers account
 responses including refusals. The unseeded fixture exercises the no-zone case. The bootstrap
 trial restores the recorded state immediately before the first page and compares the complete
-response. The session, rotation and lockout trials cover live revocation, competing refreshes,
-lost commit replies and expiration of a failure window.
+response. The session, rotation, stale_password and lockout trials cover live revocation,
+competing refreshes, lost commit replies, stale comparisons and expiration of a failure window.
