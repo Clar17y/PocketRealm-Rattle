@@ -284,6 +284,27 @@ pub fn bucket(duration: u64) -> u32
     else { 10 }
 }
 
+/// The upper limit of a histogram bucket. The open one has none and answers
+/// with the last limit, as in the original.
+#[total]
+pub fn limit(bucket: u32) -> u64
+    ensures own { bucket < 10 → specs.bucket result ≡ bucket }
+    ensures open { 10 ≤ bucket → result ≡ 12800 }
+{
+    match bucket {
+        0 => 25,
+        1 => 50,
+        2 => 100,
+        3 => 200,
+        4 => 400,
+        5 => 800,
+        6 => 1600,
+        7 => 3200,
+        8 => 6400,
+        _ => 12800,
+    }
+}
+
 /// The zero-based place of a one-based rank among `count` sorted values.
 #[total]
 pub fn slot(rank: u32, count: u32) -> u32
@@ -306,6 +327,81 @@ pub fn place(percent: u32, count: u32) -> u32
 {
     let rank = (percent as u64 * count as u64 + 99) / 100;
     slot(rank.min(count as u64) as u32, count)
+}
+
+/// This percentile of a histogram: the limit of the bucket that holds its
+/// place. Zero without any value.
+#[total]
+pub fn share(counts: &[u32; 11], percent: u32) -> u64
+    requires share { percent ≤ 100 }
+{
+    let mut all = 0u32;
+    for &n in counts { all = all.saturating_add(n); }
+    if all == 0 { return 0; }
+    let place = place(percent, all);
+    let mut seen = 0u32;
+    for i in 0..11 {
+        seen = seen.saturating_add(counts[i]);
+        if place < seen { return limit(i as u32); }
+    }
+    0
+}
+
+/// A quotient as a whole number, half of one rounded up.
+#[total]
+pub fn mean(total: u64, count: u64) -> u64
+    requires some { 1 ≤ count }
+    ensures exact { result ≡ specs.mean total count }
+{
+    let (whole, rest) = (total / count, total % count);
+    if rest >= count - rest { whole + 1 } else { whole }
+}
+
+/// A place between two neighbors of a sorted list, in tenths of a level.
+#[total]
+pub fn between(low: u32, high: u32, tenths: u32) -> u32
+    requires order { low ≤ high }
+    requires levels { high ≤ 100 }
+    requires part { tenths < 10 }
+    ensures exact { result ≡ 10 * low + tenths * (high - low) }
+    ensures inside { (10 * low ≤ result) × (result ≤ 10 * high) }
+{
+    10 * low + tenths * (high - low)
+}
+
+const HOUR: u64 = 3_600_000;
+
+/// A period of the report and the width of one step in its series: 1 h, 6 h,
+/// 24 h, 7 days and 30 days.
+#[total]
+pub fn period(kind: u32) -> (u64, u64)
+    ensures exact { result ≡ specs.period kind }
+{
+    match kind {
+        0 => (HOUR, 60_000),
+        1 => (6 * HOUR, 300_000),
+        2 => (24 * HOUR, 900_000),
+        3 => (168 * HOUR, HOUR),
+        _ => (720 * HOUR, 6 * HOUR),
+    }
+}
+
+/// The width of a kept row at this age. Every period that still shows the row
+/// has steps of a multiple of it.
+#[total]
+pub fn grain(age: u64) -> u64
+    ensures exact { result ≡ specs.grain age }
+    ensures hour { age < 3600000 → result ≡ 60000 }
+    ensures six { age < 21600000 → 300000 % result ≡ 0 }
+    ensures day { age < 86400000 → 900000 % result ≡ 0 }
+    ensures week { age < 604800000 → 3600000 % result ≡ 0 }
+    ensures month { 21600000 % result ≡ 0 }
+{
+    if age < HOUR { 60_000 }
+    else if age < 6 * HOUR { 300_000 }
+    else if age < 24 * HOUR { 900_000 }
+    else if age < 168 * HOUR { HOUR }
+    else { 6 * HOUR }
 }
 
 #[total]

@@ -3,7 +3,7 @@
 //! interrupted always ends the same way.
 use crate::report_store::STATES;
 use crate::state::{Game, Outcome};
-use crate::{boss_log, cargo, goods, honors, hunt, patrol, quest_store, world};
+use crate::{boss_log, cargo, goods, honors, hunt, patrol, world};
 use field::Skill;
 
 /// Everything the desk writes into its log. A new area of the game adds its
@@ -238,7 +238,11 @@ pub fn apply(g: &mut Game, deed: Deed, now: u64) -> Outcome<u32> {
             honors::support(g, now);
             Ok(days)
         }
-        Deed::Tokens(amount) => quest_store::give(g, amount).map(|_| amount),
+        Deed::Tokens(amount) => {
+            let earned = g.quests.as_ref().ok_or("QUEST_NOT_STARTED")?.tokens;
+            g.granted = g.granted.checked_add(amount).filter(|sum| sum.checked_add(earned).is_some()).ok_or("PROGRESS_LIMIT")?;
+            Ok(amount)
+        }
         Deed::Zones => discover(g),
         Deed::Teleport(zone) => teleport(g, zone),
         // These change something else than one character.

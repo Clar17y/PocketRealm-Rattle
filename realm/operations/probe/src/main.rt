@@ -56,6 +56,19 @@ fn command(line: &str) -> Result<String, &'static str> {
         ("TEXT", [field, length]) => operations::text(small(*field)?, *length) as u64,
         ("CLASS", [status]) => operations::class(small(*status)?) as u64,
         ("BUCKET", [duration]) => operations::bucket(*duration) as u64,
+        ("LIMIT", [bucket]) => operations::limit(small(*bucket)?),
+        ("SHARE", [percent, counts @ ..]) => {
+            if *percent > 100 || counts.len() != 11 { return Err("INVALID_FORM"); }
+            let mut row = [0; 11];
+            for (to, n) in row.iter_mut().zip(counts) { *to = small(*n)?; }
+            operations::share(&row, small(*percent)?)
+        }
+        ("MEAN", [total, count]) => {
+            if *count == 0 { return Err("INVALID_FORM"); }
+            operations::mean(*total, *count)
+        }
+        ("SPAN", [kind]) => operations::period(small(*kind)?).0,
+        ("STEP", [kind]) => operations::period(small(*kind)?).1,
         ("SLOT", [rank, count]) => {
             if *count == 0 { return Err("INVALID_FORM"); }
             operations::slot(small(*rank)?, small(*count)?) as u64

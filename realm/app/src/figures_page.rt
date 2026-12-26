@@ -1,0 +1,160 @@
+//! The group in numbers: how fast the game answers, how far everybody is and
+//! how full the save files are. Only the desk shows these pages.
+use crate::badge_events;
+use crate::figures::{self, ACTIONS, PERIODS, Row};
+use crate::host_page::View;
+use crate::page::{self, amount};
+use crate::state::{Game, Outcome};
+use crate::{study, world};
+use std::fmt::Write as _;
+
+const METRICS: [(&str, &str, u32); 4] = [("p95", "P95", 95), ("p99", "P99", 99), ("p50", "P50", 50), ("average", "Average", 0)];
+const WORDS: [&str; 5] = ["Last hour", "6 hours", "24 hours", "7 days", "30 days"];
+// The chart in tenths of its own units.
+const WIDTH: u64 = 6_400;
+const HEIGHT: u64 = 1_800;
+const EDGE: u64 = 240;
+
+fn tenths(n: u64) -> String { format!("{}.{}", n / 10, n % 10) }
+
+fn hundredths(n: u64) -> String { format!("{}.{:02}", n / 100, n % 100) }
+
+// One place in the address: the first of these without a name, else its own.
+fn chosen<'a>(part: Option<&str>, mut names: impl Iterator<Item = &'a str>) -> Outcome<usize> {
+    part.map_or(Some(0), |part| names.position(|name| name == part)).ok_or("NOT_FOUND")
+}
+
+fn link(out: &mut String, here: bool, label: &str, path: &str) {
+    let _ = if here { write!(out, "<b>{}</b>", label) } else { write!(out, r#"<a href="/host/times/{}">{}</a>"#, path, label) };
+}
+
+// The value of one step in hundredths of a millisecond, and who was online.
+// Without a group it is the slowest one, or the average of all requests.
+fn points(steps: &[Row], percent: u32) -> Vec<(u64, u64)> {
+    steps.chunk_by(|a, b| a.start == b.start).map(|step| {
+        let value = if percent > 0 { step.iter().map(|r| r.share(percent)).max().unwrap_or(0) * 100 }
+            else { operations::mean(step.iter().map(|r| r.spent).sum(), 10 * step.iter().map(Row::count).sum::<u64>().max(1)) };
+        (value, step.iter().map(|r| r.online as u64).max().unwrap_or(0))
+    }).collect()
+}
+
+fn line(out: &mut String, values: impl ExactSizeIterator<Item = u64>, color: &str, width: u32, dots: bool) -> u64 {
+    let (count, values) = (values.len() as u64, values.collect::<Vec<u64>>());
+    let top = values.iter().copied().max().unwrap_or(0).max(1);
+    let (mut path, mut marks) = (String::new(), String::new());
+    for (i, value) in values.into_iter().enumerate() {
+        let x = if count == 1 { WIDTH / 2 } else { EDGE + i as u64 * (WIDTH - 2 * EDGE) / (count - 1) };
+        // Values of hours still fit.
+        let y = HEIGHT - EDGE - (value as u128 * (HEIGHT - 2 * EDGE) as u128 / top as u128) as u64;
+        let _ = write!(path, "{} {} {} ", if i == 0 { "M" } else { "L" }, tenths(x), tenths(y));
+        if dots { let _ = write!(marks, r#"<circle cx="{}" cy="{}" r="3" fill="{}"/>"#, tenths(x), tenths(y), color); }
+    }
+    let _ = write!(out, r#"<path d="{}" fill="none" stroke="{}" stroke-width="{}"/>{}"#, path.trim_end(), color, width, marks);
+    top
+}
+
+/// `path` can name a period, a value for the chart and a group.
+pub fn times(v: &View, path: &str, rows: &[Row]) -> Outcome<String> {
+    let mut parts = path.split('/').skip(1);
+    if !path.is_empty() && !path.starts_with('/') { return Err("NOT_FOUND"); }
+    let period = chosen(parts.next(), PERIODS.into_iter())?;
+    let metric = chosen(parts.next(), METRICS.iter().map(|m| m.0))?;
+    let group = parts.next().map(|part| chosen(Some(part), ACTIONS.into_iter())).transpose()?;
+    if parts.next().is_some() { return Err("NOT_FOUND"); }
+    let all = figures::within(rows, period, v.now);
+    let mut present: Vec<usize> = all.iter().map(|r| r.action as usize).collect();
+    present.sort();
+    present.dedup();
+    let rows: Vec<Row> = all.into_iter().filter(|r| group.is_none_or(|g| g == r.action as usize)).collect();
+    let (code, label, percent) = METRICS[metric];
+    let end = group.map_or(String::new(), |g| format!("/{}", ACTIONS[g]));
+
+    let mut out = v.open("Response times", "");
+    out.push_str(r#"<p class="row tools">"#);
+    for (i, word) in WORDS.into_iter().enumerate() { link(&mut out, i == period, word, &format!("{}/{}", PERIODS[i], code)); }
+    out.push_str(r#"</p><p class="row tools">"#);
+    for (i, (code, word, _)) in METRICS.into_iter().enumerate() { link(&mut out, i == metric, word, &format!("{}/{}{}", PERIODS[period], code, end)); }
+    out.push_str(r#"</p><p class="row tools">"#);
+    link(&mut out, group.is_none(), "All groups", &format!("{}/{}", PERIODS[period], code));
+    for g in present { link(&mut out, group == Some(g), ACTIONS[g], &format!("{}/{}/{}", PERIODS[period], code, ACTIONS[g])); }
+    out.push_str("</p>");
+    if rows.is_empty() { out.push_str("<p>Nothing was measured in this period.</p>"); } else {
+        let points = points(&figures::series(&rows, period), percent);
+        let what = match group { Some(g) => ACTIONS[g], None if percent > 0 => "the slowest group in each step", None => "all groups together" };
+        let mut lines = String::new();
+        let most = line(&mut lines, points.iter().map(|p| p.1), "var(--muted)", 2, false);
+        let top = line(&mut lines, points.iter().map(|p| p.0), "var(--accent)", 3, true);
+        let _ = write!(out, r#"<figure class="times"><svg viewBox="0 0 640 180" role="img" aria-label="{} over time, {}">{}</svg>
+<figcaption>{} of {}. Highest point: {} ms. The thin line is the members online, at most {}.</figcaption></figure>"#, label, what, lines, label, what, hundredths(top), most);
+        out.push_str(r#"<div class="scroll"><table><thead><tr><th scope="col">Group</th><th scope="col">Requests</th><th scope="col">P50</th><th scope="col">P95</th><th scope="col">P99</th><th scope="col">Average</th><th scope="col">Errors</th></tr></thead><tbody>"#);
+        for r in figures::summary(&rows) {
+            let _ = write!(out, r#"<tr><th scope="row">{}</th><td>{}</td><td>{} ms</td><td>{} ms</td><td>{} ms</td><td>{} ms</td><td>{}%</td></tr>"#, ACTIONS[r.action as usize],
+                amount(r.count()), amount(r.share(50)), amount(r.share(95)), amount(r.share(99)), hundredths(r.mean()), hundredths(r.errors()));
+        }
+        out.push_str("</tbody></table></div>");
+    }
+    out.push_str("<p>P95 is the time in which 95 of 100 requests were answered. It is always the upper end of one of eleven ranges, from 25 ms to 12,800 ms. Errors are answers that refused something or failed. A form that a rule of the game refuses counts too.</p></section>");
+    page::finish(&mut out);
+    Ok(out)
+}
+
+fn skill(out: &mut String, name: &str, mut levels: Vec<u32>) {
+    levels.sort();
+    let last = levels.len() - 1;
+    let sum: u64 = levels.iter().map(|&n| n as u64).sum();
+    // As the database of the original does it: between two members, not one of them.
+    let at = |part: u32| {
+        let place = part as usize * last;
+        operations::between(levels[place / 10], levels[(place / 10 + 1).min(last)], (place % 10) as u32) as u64
+    };
+    let _ = write!(out, r#"<tr><th scope="row">{}</th><td>{}</td><td>{}</td><td>{}</td>"#, name,
+        tenths(operations::mean(10 * sum, levels.len() as u64)), tenths(at(5)), tenths(at(9)));
+    for least in [5, 10, 15, 20, 30] { let _ = write!(out, "<td>{}</td>", levels.iter().filter(|&&n| n >= least).count()); }
+    out.push_str("</tr>");
+}
+
+fn full(size: usize, limit: usize) -> String {
+    let share = format!("{} of {}", amount(size as u64), amount(limit as u64));
+    if size > limit / 10 * 9 { format!(r#"<b class="wear-alert">{}</b>"#, share) } else { share }
+}
+
+/// Everybody in one table. A character that the clock has not reached yet
+/// cannot be read. `files` has the name, the size and the limit of each file.
+pub fn members(v: &View, games: &[(Option<Game>, usize)], files: &[(&str, usize, usize)]) -> Outcome<String> {
+    let mut out = v.open("Figures", "");
+    out.push_str(r#"<h2>Members</h2><div class="scroll"><table><thead><tr><th scope="col">Name</th><th scope="col">Level</th><th scope="col">Turns</th><th scope="col">Turns spent</th><th scope="col">Fights won</th><th scope="col">Gathered</th><th scope="col">Crafted</th><th scope="col">Defeats</th><th scope="col">Zone</th><th scope="col">Guide</th><th scope="col">Save (bytes)</th></tr></thead><tbody>"#);
+    for (name, (g, size)) in v.group.members.iter().zip(games) {
+        let _ = write!(out, r#"<tr><th scope="row"><a href="/host/member/{}">{}</a></th>"#, name, name);
+        if let Some(g) = g {
+            let turns = g.view(v.now)?.turns;
+            let _ = write!(out, "<td>{}</td><td>{}</td>", field::level(g.field.character_xp), amount(turns));
+            let [spent, gathered, crafted, defeats] = match badge_events::totals(g) { Some(all) => all.map(amount), None => ["–"; 4].map(str::to_string) };
+            let _ = write!(out, "<td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td>",
+                spent, amount(badge_events::bestiary(g).unwrap_or(0)), gathered, crafted, defeats, atlas::name(world::zone(g)));
+            let guide = match g.origin.as_ref().map(|o| o.tutorial) {
+                None => "–".to_string(),
+                Some(0) => "Not started".to_string(),
+                Some(arrival::SKIPPED) => "Skipped".to_string(),
+                Some(n) => format!("Step {}", n),
+            };
+            let _ = write!(out, "<td>{}</td>", guide);
+        } else { out.push_str(r#"<td colspan="9">Played later than the clock of this computer says</td>"#); }
+        let _ = write!(out, "<td>{}</td></tr>", full(*size, localsave::MAX_PAYLOAD_LEN));
+    }
+    out.push_str("</tbody></table></div><p>Turns spent, gathering, crafting and defeats count from the moment a member started the record under Achievements.</p>");
+
+    let known: Vec<&Game> = games.iter().filter_map(|(g, _)| g.as_ref()).collect();
+    if !known.is_empty() {
+        out.push_str(r#"<h2>Skills</h2><div class="scroll"><table><thead><tr><th scope="col">Skill</th><th scope="col">Average</th><th scope="col">Median</th><th scope="col">P90</th><th scope="col">Lv 5+</th><th scope="col">Lv 10+</th><th scope="col">Lv 15+</th><th scope="col">Lv 20+</th><th scope="col">Lv 30+</th></tr></thead><tbody>"#);
+        skill(&mut out, "Character", known.iter().map(|g| field::level(g.field.character_xp)).collect());
+        let levels: Vec<_> = known.iter().map(|g| study::levels(g)).collect();
+        for (i, name) in study::NAMES.into_iter().enumerate() { skill(&mut out, name, levels.iter().map(|all| all[i]).collect()); }
+        out.push_str("</tbody></table></div><p>Lv 5+ says how many members have reached level 5.</p>");
+    }
+
+    out.push_str(r#"<h2>Files of the group</h2><div class="scroll"><table><thead><tr><th scope="col">File</th><th scope="col">Bytes</th></tr></thead><tbody>"#);
+    for (name, size, limit) in files { let _ = write!(out, r#"<tr><th scope="row">{}</th><td>{}</td></tr>"#, name, full(*size, *limit)); }
+    out.push_str("</tbody></table></div></section>");
+    page::finish(&mut out);
+    Ok(out)
+}

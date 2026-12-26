@@ -193,7 +193,7 @@ pub fn events(v: &View, path: &str) -> Outcome<String> {
 impl View<'_> {
     pub fn open(&self, title: &str, notice: &str) -> String {
         let mut out = page::start(title, "/characters");
-        let _ = write!(out, r#"<section class="panel host-page"><small>Host desk</small><h1>{}</h1><div class="row tools"><a href="/host">Group</a><a href="/host/reports">Reports</a><a href="/host/log">Log</a>
+        let _ = write!(out, r#"<section class="panel host-page"><small>Host desk</small><h1>{}</h1><div class="row tools"><a href="/host">Group</a><a href="/host/reports">Reports</a><a href="/host/figures">Figures</a><a href="/host/times">Response times</a><a href="/host/log">Log</a>
 <form method="post" action="/host/leave"><input type="hidden" name="csrf" value="{}"><button>Leave the desk</button></form></div>"#, title, self.csrf);
         if !notice.is_empty() { let _ = write!(out, r#"<p role="status">{}.</p>"#, escape_html(notice)); }
         out

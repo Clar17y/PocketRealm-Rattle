@@ -225,7 +225,8 @@ def snapshot(send, o, s, view):
     check("singleton site", re.findall(r'id="site-(\d+)"', sites), ["3"])
     check("one mouse", sites.count(o["sites"][0]["mobs"][0]["name"]), 1)
     check("site name", o["sites"][0]["name"] in sites, True)
-    check("room and abandon", re.findall(r'name="site" value="(\d+)"', sites), ["3", "3"])
+    check("site forms", re.findall(rf'action="{base}/play/([a-z-]+)"[^>]*>(?:(?!</form>)[\s\S])*?name="site" value="(\d+)"', sites),
+          [("room", "3"), ("site-start", "3"), ("abandon", "3")])
     check("empty journey", "<h1>No journeys yet</h1>" in page("/journey"), True)
     check("empty hunt", "<h1>No encounters yet</h1>" in page("/encounter"), True)
 

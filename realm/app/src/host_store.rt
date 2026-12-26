@@ -1,6 +1,7 @@
 //! The file of the desk: what the host decided for whom, and what came of it.
 //! A decision about another file is stored here before that file changes.
 use crate::circle::Circle;
+use crate::figures::{self, Row};
 use crate::host_act::Deed;
 use crate::reader::Reader;
 use crate::report_store::Reports;
@@ -67,6 +68,8 @@ pub struct State {
     pub last: Option<(u64, Decision)>,
     pub pending: Option<Decision>,
     pub reports: Reports,
+    /// The figures, as wide as `figures` packs them.
+    pub rows: Vec<Row>,
 }
 
 /// A private reason has at most 500 characters, counted like the original.
@@ -184,7 +187,7 @@ impl State {
     pub fn new(group: &Circle) -> Self {
         Self {
             updated:group.created, written:0, paused:None, seats:vec![Seat::default(); group.members.len()],
-            log:VecDeque::new(), last:None, pending:None, reports:Reports::default(),
+            log:VecDeque::new(), last:None, pending:None, reports:Reports::default(), rows:Vec::new(),
         }
     }
 
@@ -228,6 +231,7 @@ impl State {
         out.push(self.pending.is_some() as u8);
         if let Some(d) = &self.pending { put_decision(&mut out, d); }
         self.reports.encode(&mut out);
+        figures::encode(&self.rows, &mut out);
         out
     }
 
@@ -262,7 +266,7 @@ impl State {
         if count as u64 != written.min(KEPT as u64) { return Err(BAD_SAVE); }
         let mut log = VecDeque::with_capacity(count);
         for _ in 0..count { log.push_back(span.entry(&mut input)?); }
-        let mut state = Self { updated, written, paused, seats, log, last:None, pending:None, reports:Reports::default() };
+        let mut state = Self { updated, written, paused, seats, log, last:None, pending:None, reports:Reports::default(), rows:Vec::new() };
         if flag(&mut input)? {
             let serial = input.long()?;
             let d = Span { from:group.created, to:updated, members }.decision(&mut input)?;
@@ -278,6 +282,7 @@ impl State {
             state.pending = Some(d);
         }
         state.reports = Reports::decode(&mut input, members, group.created, updated)?;
+        state.rows = figures::decode(&mut input, members, group.created)?;
         if !input.rest.is_empty() { return Err(BAD_SAVE); }
         Ok(state)
     }
@@ -286,6 +291,7 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::report_store::{DESCRIPTION, Report, tests::report};
 
     const CREATED: u64 = 946_684_800_000;
     const NAMES: [&str; 3] = ["Hazel", "Briar", "Cedar"];
@@ -401,11 +407,18 @@ mod tests {
         assert_eq!((s.log.len(), s.written, s.first(), s.log[0].at), (KEPT, KEPT as u64 + 3, 4, CREATED + 3));
         for seat in &mut s.seats { seat.banned = Some((CREATED, long.clone())); }
         let d = Decision { entry:s.log.back().unwrap().clone(), before:vec![0; localsave::MAX_PAYLOAD_LEN] };
-        s.last = Some((s.written, d.clone()));
-        s.pending = Some(d);
+        s.last = Some((s.written, d));
+        s.pending = Some(Decision { entry:Entry { reason:long, ..entry(1_002, 0, Deed::Event(17, 0, 8)) }, before:vec![0; localsave::MAX_EVENTS_LEN] });
+        s.reports.written = 200;
+        for serial in 1..=200 {
+            let mut r = Report { serial, updated:CREATED, duplicates:vec![1; 20], ..report(1, "Lost", CREATED) };
+            r.texts[DESCRIPTION] = "\u{4e00}".repeat(3_493);
+            s.reports.rows.push(r);
+        }
+        s.rows = (0..figures::ROWS).map(|i| Row { start:CREATED + (i / 10) as u64 * 60_000, action:(i % 10) as u8, online:64, counts:[u32::MAX; 11], ..Row::default() }).collect();
         let bytes = s.encode(&group);
         assert_eq!(State::decode(&group, &bytes, CREATED + 2_000).unwrap(), s);
-        assert!(bytes.len() < localsave::MAX_OPERATIONS_LEN / 2, "{}", bytes.len());
+        assert!(bytes.len() + 5_000 < localsave::MAX_OPERATIONS_LEN, "{}", bytes.len());
         // An old change stays although its entry has left the log.
         s.last.as_mut().unwrap().0 = 3;
         assert_eq!(State::decode(&group, &s.encode(&group), CREATED + 2_000).unwrap().last.unwrap().0, 3);

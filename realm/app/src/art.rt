@@ -36,6 +36,8 @@ pub fn allowed(path: &str) -> bool {
         "explore" | "gold" | "xp" | "stamina" | "mana") {
         return true;
     }
+    // The list above belongs to the map. Pictures of later screens stand here.
+    if matches!(key, "arena") { return true; }
     for id in 0..atlas::ZONE_COUNT {
         if zone(id) == key { return true; }
     }

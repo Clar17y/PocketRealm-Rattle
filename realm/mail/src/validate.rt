@@ -83,7 +83,8 @@ pub fn valid(state: &BoxState, players: u32, created: u64, now: u64) -> bool {
     }
     if !clock(created, state.updated) || !clock(state.updated, now) { return false; }
     let n = state.letters.len();
-    if state.revision == 0 { return n == 0 && state.updated == created; }
+    if state.revision == 0 { return n == 0 && state.system == 0 && state.updated == created; }
+    if state.system > state.revision { return false; }
 
     let empty = Folder { since_first_visible: 0, total: 0, remaining: 0 };
     let mut sent = [empty; 65];
@@ -99,13 +100,14 @@ pub fn valid(state: &BoxState, players: u32, created: u64, now: u64) -> bool {
         latest = row.at;
         if row.sender == 0 || row.sender > players || row.sender > 64
             || row.recipient == 0 || row.recipient > players || row.recipient > 64
-            || row.sender == row.recipient || (!row.sent && !row.inbox) {
+            || row.sender == row.recipient || (!row.sent && !row.inbox)
+            || (row.system && (row.sent || row.id > state.system)) || (!row.system && row.id == state.system) {
             return false;
         }
         let a = row.sender as usize;
         let b = row.recipient as usize;
         prefix = prefix.saturating_add(1);
-        prefix = prefix.saturating_add(prior_delete(&mut sent[a], true, row.sent));
+        if !row.system { prefix = prefix.saturating_add(prior_delete(&mut sent[a], true, row.sent)); }
         prefix = prefix.saturating_add(prior_delete(&mut inbox[b], false, row.inbox));
         if prefix > row.id || sent[a].remaining > 50 || inbox[b].remaining > 100 { return false; }
         if !clean(row.subject.as_str(), 100) || !clean(row.body.as_str(), 1000) { return false; }
@@ -121,11 +123,11 @@ pub fn valid(state: &BoxState, players: u32, created: u64, now: u64) -> bool {
         if row.id > state.revision || row.sender > 64 || row.recipient > 64 { return false; }
         let a = row.sender as usize;
         let b = row.recipient as usize;
-        let outgoing = observe(&mut sent[a], true, row.sent);
+        let outgoing = if row.system { 0 } else { observe(&mut sent[a], true, row.sent) };
         let incoming = observe(&mut inbox[b], false, row.inbox);
         if sent[a].total >= 50 { full_sent = true; }
         if inbox[b].total >= 100 { full_inbox = true; }
-        if (!row.sent && outgoing == 0) || (!row.inbox && incoming == 0) {
+        if (!row.system && !row.sent && outgoing == 0) || (!row.inbox && incoming == 0) {
             optional_delete = true;
         }
         if row.read { required = required.saturating_add(1); }
@@ -136,11 +138,12 @@ pub fn valid(state: &BoxState, players: u32, created: u64, now: u64) -> bool {
     }
     // Extra actions can be earlier manual deletes in place of pruning,
     // or a vanished send. The latter also needs a delete on each side
-    // where no retained folder has enough sends to permit pruning.
+    // where no retained folder has enough sends to permit pruning. A letter
+    // from the game never had a sent copy.
     if required > state.revision { return false; }
     let spare = state.revision - required;
     let mut vanished = 1u32;
-    if !full_sent { vanished += 1; }
+    if !full_sent && state.system == 0 { vanished += 1; }
     if !full_inbox { vanished += 1; }
     spare == 0 || optional_delete || spare >= vanished
 }

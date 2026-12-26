@@ -109,6 +109,22 @@ fn figures_health_and_notices() {
     assert_eq!((place(0, 5), place(100, 5), place(100, u32::MAX)), (0, 4, u32::MAX - 1));
     assert_eq!(floor(3_599_999, 60_000), 3_540_000);
     assert_eq!(floor(59_999, 60_000), 0);
+    let mut counts = [0; 11];
+    assert_eq!(share(&counts, 50), 0);
+    counts[1] = 9;
+    counts[10] = 1;
+    assert_eq!((share(&counts, 0), share(&counts, 90), share(&counts, 91), share(&counts, 100)), (50, 50, 12_800, 12_800));
+    counts = [u32::MAX; 11];
+    assert_eq!((share(&counts, 1), share(&counts, 100)), (25, 25));
+    assert_eq!((mean(0, 1), mean(1, 2), mean(1, 3), mean(5, 3), mean(u64::MAX, 1), mean(u64::MAX, u64::MAX)), (0, 1, 0, 2, u64::MAX, 1));
+    assert_eq!((between(3, 3, 9), between(1, 100, 0), between(1, 100, 9), between(7, 8, 5)), (30, 10, 901, 75));
+    for kind in 0..5 {
+        let (span, step) = period(kind);
+        assert_eq!((grain(span - 1), step % grain(0), span % step), (step, 0, 0));
+        // A row that leaves a period takes the steps of the next one.
+        assert_eq!(grain(span), period(kind + 1).1);
+    }
+    assert_eq!(grain(u64::MAX), 21_600_000);
     assert_eq!(ready(false, true, true), 0);
     assert_eq!(ready(false, false, true), 1);
     assert_eq!(ready(false, true, false), 1);

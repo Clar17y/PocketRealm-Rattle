@@ -1,4 +1,4 @@
-from Prim.Native.Nat use ℕ, min, max, ◌+◌, ◌-◌, ◌*◌, ◌/◌
+from Prim.Native.Nat use ℕ, min, max, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌
 from native.Bool use eqb, ltb
 from std.Bool use Bool, cond, true, false
 
@@ -71,6 +71,18 @@ bucket d =
 
 abbrev pub slot : ℕ → ℕ → ℕ
 slot rank count = min (max rank 1) count - 1
+
+abbrev pub mean : ℕ → ℕ → ℕ
+mean total count = total / count + cond (ltb (2 * (total % count)) count) 0 1
+
+-- The length of a report period and the width of one step in its series.
+abbrev pub period : ℕ → ℕ × ℕ
+period kind = cond (eqb kind 0) (3600000, 60000) (cond (eqb kind 1) (21600000, 300000)
+    (cond (eqb kind 2) (86400000, 900000) (cond (eqb kind 3) (604800000, 3600000) (2592000000, 21600000))))
+
+abbrev pub grain : ℕ → ℕ
+grain age = cond (ltb age 3600000) 60000 (cond (ltb age 21600000) 300000
+    (cond (ltb age 86400000) 900000 (cond (ltb age 604800000) 3600000 21600000)))
 
 abbrev pub floor : ℕ → ℕ → ℕ
 floor time size = (time / size) * size

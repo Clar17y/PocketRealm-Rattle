@@ -77,9 +77,9 @@ All 40 new deliberate faults were refused, 35 of them with a printed counterexam
 
 Four areas were released together. They share one program, one build and one full check. The other three areas are the accounts, the casino and the zone events.
 
-Building the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/80ed18d1f6fd7140243eabeca406b9b73e2331a8) and its tests took 729.98 seconds with the existing compiler and cache and reached 10,742,664 KiB. Other builds were running on the same computer. A second build of the same revision took 22.57 seconds, mostly from the cache, and gave the same binary. All 916 tests across 59 targets passed, including 355 application tests. The [build script](../../../scripts/build-realm.sh) confirmed that the 3,147,248-byte binary is the verified one and that the compiler listed no outstanding axioms. The [manifest](build.json) binds 966 inputs and the records of all six comparisons and game runs above.
+Building the [game](https://github.com/Clar17y/PocketRealm-Rattle/tree/078a20c834fbecd4ee990aec7f3e1f1d50b0c900) and its tests took 296.51 seconds with the existing compiler and cache and reached 11,089,692 KiB. No other build ran at that time. Building the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/5532619652eabd4b50cf123b57d611c8b01245af) took 7.78 seconds, mostly from the cache, and gave the same binary. All 916 tests across 59 targets passed, including 355 application tests. The [build script](../../../scripts/build-realm.sh) confirmed that the 3,147,248-byte binary is the verified one and that the compiler listed no outstanding axioms. The [manifest](build.json) binds 966 inputs and the records of all six comparisons and game runs above.
 
-We split the commands of the [full verification script](../../../scripts/verify-realm.sh) into 51 parts and ran up to 3 at once. They finished in 2,792.84 seconds. Added together, the parts ran for 8,346.27 seconds. The largest process reached 2,505,732 KiB. Together they rejected all 559 deliberate faults across the native game and repeated the checks of all earlier releases with the same executable. The comparison of the two binaries, the use of the cache, the limit of 3 and the cost of each part come from logs that we do not publish.
+We split the commands of the [full verification script](../../../scripts/verify-realm.sh) into 51 parts and ran up to 4 at once. They finished in 2,634.65 seconds. Added together, the parts ran for 10,470.69 seconds. The largest process reached 2,558,284 KiB. Together they rejected all 559 deliberate faults across the native game and repeated the checks of all earlier releases with the same executable. The comparison of the two binaries, the use of the cache, the limit of 4 and the cost of each part come from logs that we do not publish.
 
 These figures leave out the time spent on investigation, test fixtures, review and repairs.
 
@@ -87,20 +87,20 @@ These figures leave out the time spent on investigation, test fixtures, review a
 
 | Measurement | n per run | timing median | timing p95 | repeat median | repeat p95 |
 |---|---:|---:|---:|---:|---:|
-| Vex's six offers, 2 members (ms) | 40 | 0.4604 | 0.5417 | 0.4830 | 0.5659 |
-| Vex's six offers, 8 members (ms) | 160 | 0.4011 | 0.5517 | 0.3958 | 0.5410 |
-| Vex's six offers, 32 members (ms) | 640 | 0.3888 | 0.4982 | 0.3896 | 0.4947 |
-| Boss pages, 2 members (ms) | 40 | 0.3575 | 0.4398 | 0.3547 | 0.4600 |
-| Boss pages, 8 members (ms) | 160 | 0.3486 | 0.4110 | 0.3553 | 0.4282 |
-| Boss pages, 32 members (ms) | 640 | 0.3444 | 0.4177 | 0.3464 | 0.4231 |
-| Boss Damage ranking, 2 members (ms) | 40 | 0.3423 | 0.4038 | 0.3524 | 0.4197 |
-| Boss Damage ranking, 8 members (ms) | 160 | 0.3890 | 0.4742 | 0.3962 | 0.4840 |
-| Boss Damage ranking, 32 members (ms) | 640 | 0.6153 | 0.7361 | 0.6144 | 0.7194 |
-| Trade, 2 members (ms) | 40 | 3.4350 | 4.1420 | 3.4710 | 3.9956 |
-| Trade, 8 members (ms) | 160 | 3.3445 | 3.8421 | 3.2850 | 4.0663 |
-| Trade, 32 members (ms) | 640 | 3.2733 | 3.8062 | 3.2242 | 3.8621 |
-| Start after the trades, 2 members (ms) | 20 | 2.2276 | 2.4186 | 2.2274 | 2.4052 |
-| Start after the trades, 8 members (ms) | 20 | 2.9387 | 3.1085 | 2.9621 | 3.2735 |
-| Start after the trades, 32 members (ms) | 20 | 5.7236 | 6.1928 | 5.6864 | 6.3198 |
+| Vex's six offers, 2 members (ms) | 40 | 0.4489 | 0.5643 | 0.4686 | 0.5750 |
+| Vex's six offers, 8 members (ms) | 160 | 0.3911 | 0.5529 | 0.3984 | 0.5399 |
+| Vex's six offers, 32 members (ms) | 640 | 0.3783 | 0.4790 | 0.3846 | 0.4864 |
+| Boss pages, 2 members (ms) | 40 | 0.3390 | 0.4140 | 0.3507 | 0.4446 |
+| Boss pages, 8 members (ms) | 160 | 0.3429 | 0.4227 | 0.3502 | 0.4310 |
+| Boss pages, 32 members (ms) | 640 | 0.3383 | 0.4122 | 0.3399 | 0.4213 |
+| Boss Damage ranking, 2 members (ms) | 40 | 0.3488 | 0.4500 | 0.3367 | 0.4182 |
+| Boss Damage ranking, 8 members (ms) | 160 | 0.3845 | 0.4587 | 0.3901 | 0.4718 |
+| Boss Damage ranking, 32 members (ms) | 640 | 0.6083 | 0.7138 | 0.6072 | 0.7207 |
+| Trade, 2 members (ms) | 40 | 3.3258 | 3.9109 | 3.1449 | 3.6189 |
+| Trade, 8 members (ms) | 160 | 3.1613 | 3.9293 | 3.0553 | 3.6802 |
+| Trade, 32 members (ms) | 640 | 3.0409 | 3.5097 | 3.0039 | 3.4779 |
+| Start after the trades, 2 members (ms) | 20 | 2.1723 | 2.3167 | 2.1655 | 2.3423 |
+| Start after the trades, 8 members (ms) | 20 | 2.9023 | 3.5601 | 2.9327 | 3.5692 |
+| Start after the trades, 32 members (ms) | 20 | 5.7129 | 6.1839 | 5.6655 | 6.3071 |
 
 In each run, each group size starts 20 times. Every member knows both bosses and carries twenty blades that could hold a Fangstone. Each of them opens the three pages and has a stone set in one blade. Then the game starts once more. This is measured from launching the program until it has printed its address and been stopped again. These are local requests, one after another. They say nothing about a public server.
