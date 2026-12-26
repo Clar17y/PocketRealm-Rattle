@@ -209,7 +209,7 @@ pub fn durability_page() -> String {
     // The share of its durability below which a piece loses value.
     let sound = (1..101u32).find(|&p| upkeep::price(kind, 5, full * p, full) == upkeep::price(kind, 5, full * 100, full)).unwrap_or(0);
     fill("= Wear
-Your weapon wears with every hit you land, everything else with every hit you take. One hit costs {} points of durability. Against opponents with a [prefix](combat/mob-prefixes) and against [elites](exploration/mob-roles) outside encounter sites it is {} times as much. In the [Arena](pvp/combat) every damage counts, also damage over time, for both sides. [World bosses](bosses/encounters) and [expeditions](bosses/expeditions) cost nothing.
+Your weapon wears with every hit you land, everything else with every hit you take. One hit costs {} points of durability. Outside encounter sites it is {} times as much against opponents with a [prefix](combat/mob-prefixes) and against [elites](exploration/mob-roles). In the [Arena](pvp/combat) every damage counts, also damage over time, for both sides. [World bosses](bosses/encounters) and [expeditions](bosses/expeditions) cost nothing.
 A warning appears when a piece falls to {}% of its maximum. At 0 it is broken and gives you nothing until it is repaired. During a fight, or one room of an encounter site, its values stay as they were at the start.
 = Repair
 A repair restores a piece completely, but its maximum shrinks a little every time. When the maximum reaches 0, the piece is gone.

@@ -27,6 +27,17 @@ export async function travels(o) {
   assert.match(chests, /\+ roleRewardBonus\.materialRollMultiplier\s+\)\s+\);/);
   const promoted = part(services + 'chestService.ts', 'getPromotedRoleRewardBonus', {ENCOUNTER_SITE_ROLE_CONSTANTS:R});
   const bonus = counts => { const b = promoted(counts); return ['+' + pct(b.materialRollMultiplier), '+' + n(b.signatureRolls)]; };
+  // The seed fills a database that only listens.
+  const rows = {};
+  const listen = name => ({createMany:async ({data}) => { rows[name] = data; }});
+  const base = {prisma:{zone:listen('zone'), zoneConnection:listen('path')}, IDS, ZONE_FLAVOR_TEXT:{}, Prisma:{}, warnUnmatched() {}, console:{log() {}}, randomUUID:() => ''};
+  await part(seeds + 'seed.ts', 'seedZones', base)();
+  await part(seeds + 'seed.ts', 'seedZoneConnections', base)();
+  o.zones = rows.zone;
+
+  // In a site the damage of an opponent is that of its kind, unless the prefix changes it.
+  const mobs = getAllMobTemplates(), tame = mobs.find(m => m.damageType === 'physical');
+  assert.deepEqual(c.getAllMobPrefixes().filter(p => e.applyMobPrefix(tame, p.key).damageType === 'magic').map(p => p.key), ['shaman', 'spectral']);
   const sites = [
     line('A hideout of one family with one to four rooms.', word(most)),
     line('price = living opponents', C.ENCOUNTER_TURN_COST),
@@ -34,6 +45,7 @@ export async function travels(o) {
     line('Two ways to fight', word(2)),
     line('Your template plays the room to its end', S.AUTO_RESOLVE_MAX_ROUNDS),
     line('While such a fight is open', fact(services + 'encounterSiteManualCombat.ts', /COMBAT_SESSION_TTL_SECONDS = (\d+) \* 60 \* 60;/)),
+    table(['Zone', 'Opponents'], o.zones.map(z => [z.name, mobs.filter(m => m.zoneId === z.id && m.damageType === 'magic' && !m.isExpeditionMob).map(m => m.name).join(', ')]).filter(row => row[1])),
     table(['Rooms', 'Chest', 'Rolls for materials', 'Recipe', 'Equipment'], Array.from({length:most}, (_, i) => i + 1).map(rooms => {
       const {min, max} = e.getChestMaterialRollRangeForRoomCount(rooms);
       return [rooms, chest(rooms), span(min, max), pct(e.getChestRecipeChanceForRoomCount(rooms), 1), pct(e.getChestAdvancedItemChanceForRoomCount(rooms), 1)];
@@ -64,7 +76,7 @@ export async function travels(o) {
 
   // Every member of every family with every prefix. The name decides as well.
   const moves = c.BOSS_ACTION_DEFINITIONS;
-  const families = new Map(getAllMobFamilies().map(f => [f.id, f.name])), templates = new Map(getAllMobTemplates().map(m => [m.id, m]));
+  const families = new Map(getAllMobFamilies().map(f => [f.id, f.name])), templates = new Map(mobs.map(m => [m.id, m]));
   const acts = (mob, familyName, prefix) => {
     const {name, damageType} = e.applyMobPrefix(mob, prefix);
     const list = role => roles.resolveEncounterRoleActionTemplate({role, damageType, familyName, mobName:name}).map(a => a.actionId);
@@ -185,13 +197,6 @@ export async function travels(o) {
     line('On the road all open tiers', newest.encounterWeight),
   ];
 
-  // The seed fills a database that only listens.
-  const rows = {};
-  const listen = name => ({createMany:async ({data}) => { rows[name] = data; }});
-  const base = {prisma:{zone:listen('zone'), zoneConnection:listen('path')}, IDS, ZONE_FLAVOR_TEXT:{}, Prisma:{}, warnUnmatched() {}, console:{log() {}}, randomUUID:() => ''};
-  await part(seeds + 'seed.ts', 'seedZones', base)();
-  await part(seeds + 'seed.ts', 'seedZoneConnections', base)();
-  o.zones = rows.zone;
   const wild = rows.zone.filter(z => z.zoneType === 'wild');
   for (const z of wild) assert.deepEqual(z.explorationTiers, Z.DEFAULT_TIERS);
   const start = rows.zone.filter(z => z.isStarter);

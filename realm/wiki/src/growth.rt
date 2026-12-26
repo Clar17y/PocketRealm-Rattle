@@ -21,7 +21,7 @@ Level 1 needs no experience. The highest level is {}. The lower base makes the f
 | Level | Total experience | To the next level{}
 = Character level
 > character experience = skill experience × {}, rounded down
-Every gain of a skill, after [efficiency](progression/efficiency), also counts for your character. The character uses the same table and also stops at level {}. Each character level gives one attribute point.",
+Every gain of a skill, after [efficiency](progression/efficiency), also counts for your character. The character uses the same table and also stops at level {}. Each new character level gives one attribute point.",
         &[whole((threshold(2) / 8) as u64), whole((threshold(10) / 100) as u64), whole(top_level() as u64), rows,
           percent(fp(progression::compute_character(1000)) / fp(1000), 0), whole(top_level() as u64)])
 }
@@ -85,7 +85,7 @@ pub fn talents_page() -> String {
     let start = talents::earned(&[1; 15]);
     let one = talents::earned(&[2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]);
     fill("= Earning points
-> talent points = {} at the start + {} for every level of every skill
+> talent points = {} at the start + {} each time a skill gains a level
 There are 15 skills. All at level {} would give {} points.
 = Buying talents
 A talent costs points. It can need other talents of its tree and a level of the tree's own skill.

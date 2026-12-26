@@ -45,7 +45,7 @@ const PAGES: [(usize, &str, &str, &str, &str); 34] = [
      "progression/efficiency progression/skill-points combat/damage"),
     (3, "efficiency", "Efficiency & Caps", "A skill learns less and less while you train it for a long time. After half a day it learns at full speed again.",
      "progression/xp-leveling progression/skill-points"),
-    (3, "skill-points", "Skill Points", "Every skill level gives a point. Points buy talents in four trees.",
+    (3, "skill-points", "Skill Points", "Every new skill level gives a point. Points buy talents in four trees.",
      "progression/xp-leveling progression/efficiency combat/actions"),
     (4, "turns", "Turns & Regeneration", "Turns pay for almost everything. They come back with time, up to a limit.",
      "resources/health resources/stamina resources/mana"),

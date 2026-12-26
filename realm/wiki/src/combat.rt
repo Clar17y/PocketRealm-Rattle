@@ -166,7 +166,7 @@ The hit score counts as at least 1.
 An opponent uses its own evasion. The avoid score counts as at least 0.
 = Kinds of fights
 | Fight | Lowest | Highest | Bias | Exponent | Die | Real chance{}
-Your opponents follow the same rules. Only the moves of a world boss and the special moves of [elites](exploration/mob-roles) and expedition bosses never miss.
+Your opponents follow the same rules. Only the moves of a world boss and the special moves of [elites and mini-bosses](exploration/mob-roles) and of expedition bosses never miss.
 = Hunting in numbers
 Your real chance with the die, for four hit scores:
 | Avoid score | Hit 10 | Hit 25 | Hit 50 | Hit 100{}",
@@ -432,7 +432,9 @@ Each opponent of a hunt or an ambush and each one in a site draws its prefix at 
 A prefix changes nothing about what an opponent [drops](items/drops). World bosses never have one.
 = What they are like{}
 = Spells
+In hunts and ambushes some prefixes bring a spell:
 | Prefix | Spell | First round | Then every (rounds){}
-In these rounds the opponent casts instead of its normal attack. The spell does the damage of a normal attack, but as magic damage: Magic Defence and Ward help against it, Counter does not. All its other attacks stay physical, even those of a Shaman or a Spectral opponent.",
+In these rounds the opponent casts instead of its normal attack. The spell does the damage of a normal attack, but as magic damage: Magic Defence and Ward help against it, Counter does not. Its normal attacks stay physical, even those of a Shaman or a Spectral opponent.
+In an [encounter site](exploration/encounter-sites) nobody casts these spells. There the normal attacks of a Shaman or a Spectral opponent are magic instead.",
         &[rows, about, spells])
 }

@@ -22,7 +22,7 @@ for (const name of missing) assert.ok(!existsSync(resolve(root, 'realm', name, '
 // Everything that is expected is ready before the native program starts.
 const {digest, pages, navigation} = await reference(game);
 const expected_sha256 = hash(JSON.stringify([navigation, [...pages]]));
-assert.equal(expected_sha256, 'b049afcead833c182c343afa5dba536f219afbcbb3a1231090b27fd817ee81eb', 'The expected pages have changed.');
+assert.equal(expected_sha256, 'b8ec43c2511008b34ae23c0983084b26e49aeab8444e47a003f7ceebb7b02101', 'The expected pages have changed.');
 const addresses = navigation.flatMap(s => s.pages.map(p => p.address));
 assert.deepEqual([...pages.keys()].sort(), ['', ...addresses].sort());
 const total = {lines:0, tables:0, rows:0, numbers:0};

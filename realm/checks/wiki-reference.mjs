@@ -266,7 +266,7 @@ function progress(o) {
   const skills = kinds.flatMap(k => k[1]).length;
   const gate = nodes => { const found = new Set(nodes.map(t => t.skillLevelGate?.level ?? 'None')); assert.equal(found.size, 1); return found.values().next().value; };
   const talents = [
-    line('Every skill level gives a point.', word(Object.keys(trees).length)),
+    line('Every new skill level gives a point.', word(Object.keys(trees).length)),
     line('talent points = ', H.STARTING_SKILL_POINTS, P.POINTS_PER_LEVEL),
     line('There are 15 skills.', skills, top, H.STARTING_SKILL_POINTS + skills * (top - 1) * P.POINTS_PER_LEVEL),
     table(['Tier', 'Points', 'Melee, Ranged or Magic level', 'Survival tree'], [1, 2, 3, 4, 5].map(tier => {

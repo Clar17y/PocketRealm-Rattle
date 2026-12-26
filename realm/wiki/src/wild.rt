@@ -297,6 +297,20 @@ fn promoted_from() -> u32 {
     (1..5u32).find(|&rooms| roles::plan(rooms.min(4), 4, 4, 0, 0, 0, fp(1)).active == 1).unwrap_or(0)
 }
 
+/// The opponents whose own attacks are magic in a site, by zone.
+fn casters() -> String {
+    let mut rows = String::new();
+    for zone in 0..atlas::ZONE_COUNT {
+        let (start, end) = roster::mob_range(zone);
+        let mut names: Vec<&str> = Vec::new();
+        for id in start..end {
+            if let Some(m) = roster::mob(id) { if m.magic { names.push(m.name); } }
+        }
+        if !names.is_empty() { rows.push_str(&format!("\n| {} | {}", atlas::name(zone), names.join(", "))); }
+    }
+    rows
+}
+
 /// Improvements of the chest for one elite or one mini-boss.
 fn bonus(elites: u32, bosses: u32) -> (F, u32) {
     let plain = reward(0, 0, 0);
@@ -333,6 +347,10 @@ While such a fight is open in your zone, you cannot explore, hunt, travel, gathe
 - [Effects](combat/buffs-debuffs) add up without a limit, on both sides.
 - The opponents never land a [critical hit](combat/critical-hits).
 - Your HP, stamina and mana stay as they are when a room ends.
+= Magic attacks
+Most opponents strike physically, and [Counter](combat/defensive-mechanics) stops their attacks. Some attack with magic, which only Ward stops: all with the prefix [Shaman or Spectral](combat/mob-prefixes) and these kinds:
+| Zone | Opponents{}
+In hunts and ambushes their normal attacks are physical.
 = Experience
 It comes when a room is cleared, for the opponents that fell in this fight. The skills that you used [share](progression/efficiency) it.
 = The chest
@@ -345,7 +363,7 @@ Each roll brings one find from the list of the family, mostly materials and some
 | Defeated a mini-boss | +{} | +{} | –
 If you fought only some of the rooms at once, the first bonus shrinks in the same proportion. The number of rolls is rounded up. The rolls for elites and mini-bosses never bring potions.",
         &[whole(price as u64), whole(weathering() as u64), whole(siteplay::AUTOMATIC_ROUNDS as u64),
-          whole(kept as u64), chests, whole(plain.signature as u64),
+          whole(kept as u64), casters(), chests, whole(plain.signature as u64),
           percent(quick.factor - plain.factor, 0), percent(quick.recipe / plain.recipe - fp(1), 0),
           percent(elite.0, 0), whole(elite.1 as u64), percent(boss.0, 0), whole(boss.1 as u64)])
 }
