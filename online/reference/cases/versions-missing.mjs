@@ -1,0 +1,4 @@
+import { withTurnBank } from './versions.mjs'
+
+// Exercise the same operations after losing precisely the acting player's bank.
+export default context => withTurnBank(context, 'missing')
