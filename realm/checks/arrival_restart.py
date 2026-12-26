@@ -58,6 +58,7 @@ class Page(HTMLParser):
         self.links = []
         self.forms = []
         self.controls = None
+        self.named = {}
         self.feed(html)
         self.close()
         check("unclosed form", self.controls, None)
@@ -74,8 +75,15 @@ class Page(HTMLParser):
             check("method", a["method"].lower(), "post")
             self.controls = []
             self.forms.append((a["action"], self.controls))
-        if self.controls is not None and "name" in a:
-            self.controls.append(a)
+            self.named[a.get("id")] = self.controls
+        # A browser sends all fields in the order of the page. A form has to come before the
+        # controls that only name it, because its hidden fields are checked first.
+        controls = self.controls
+        if "form" in a:
+            check("form before its other controls", a["form"] in self.named, True)
+            controls = self.named[a["form"]]
+        if controls is not None and "name" in a:
+            controls.append(a)
 
     def handle_endtag(self, tag):
         if tag == "form":
