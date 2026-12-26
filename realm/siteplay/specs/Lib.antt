@@ -21,6 +21,11 @@ gate recovering heavy health here living =
     cond recovering 1 (cond heavy 2 (cond (eqb health 0) 3
         (cond here (cond (eqb living 0) 5 0) 4)))
 
+-- Zero lets the next round by hand begin. Without an open fight there is none,
+-- and a character that has to recover first cannot go on.
+abbrev pub onward : Bool → Bool → ℕ
+onward fighting recovering = cond fighting (cond recovering 2 0) 1
+
 -- 0 goes on, 1 cleared, 2 defeated, 3 cleared and knocked out together.
 abbrev pub verdict : ℕ → ℕ → ℕ
 verdict living health =
@@ -136,6 +141,38 @@ range low high change =
     let bottom = max 1 low in
     let first = max 1 (float_as_unsigned 32 (mul binary64 (W.fp bottom) factor)) in
     (first, max first (float_as_unsigned 32 (mul binary64 (W.fp (max bottom high)) factor)))
+
+-- The setup and the special blow of an enemy. The first line that fits its
+-- species, trait and family decides. Ordinary enemies only attack.
+abbrev pub moves : ℕ → ℕ → ℕ → ℕ → Bool → ℕ × ℕ
+moves id family trait role magic =
+    let venom = cond (eqb trait 8) true (cond (eqb family 1) true (eqb id 37)) in
+    let claws = cond (eqb family 3) (cond (eqb id 62) false true) false in
+    let smoke = cond (eqb family 4) true (eqb family 9) in
+    let roots = cond (eqb family 5) true (cond (eqb family 10) true (eqb id 105)) in
+    let lance = cond (eqb family 6) true (cond (eqb family 7) true (cond (eqb family 15) true (eqb id 92))) in
+    cond (eqb role 0) (0, 0)
+        (cond venom (3, 7)
+            (cond claws (cond (eqb role 2) (cond magic 6 2) 2, 8)
+                (cond smoke (4, 13)
+                    (cond roots (3, 9)
+                        (cond lance (6, 10)
+                            (cond (eqb family 13) (5, cond magic 10 11)
+                                (cond magic (6, 10) (1, 9))))))))
+
+-- Percentages of the move and of the role. A move that only prepares has no
+-- force of its own.
+abbrev pub force : ℕ → ℕ → ℕ × ℕ
+force kind role =
+    let share = cond (eqb role 2) 145 150 in
+    cond (eqb kind 0) (100, 100)
+        (cond (eqb kind 7) (150, share)
+            (cond (eqb kind 8) (160, share)
+                (cond (eqb kind 9) (170, share)
+                    (cond (eqb kind 10) (165, share)
+                        (cond (eqb kind 11) (150, share)
+                            (cond (eqb kind 12) (210, 190)
+                                (cond (eqb kind 13) (170, share) (0, share))))))))
 
 -- An enemy never lands a critical hit. A channeling player takes half as much
 -- again, and Defend applies last.

@@ -487,6 +487,7 @@ WORLD_CONTROLS = {
         "fight-without-health": ("gate", "health == 0 { 3 }", "health == 1 { 3 }", "exact"),
         "zone-before-load": ("gate", "else if heavy { 2 } else if health == 0 { 3 }\n        else if !here { 4 }", "else if !here { 4 } else if heavy { 2 } else if health == 0 { 3 }", "exact"),
         "forget-knockout": ("verdict", "if by_hand && health == 0 { 3 } else { 1 }", "1", "returns-then-living-eq0-clause-manual"),
+        "play-while-recovering": ("onward", "recovering { 2 }", "recovering { 0 }", "exact"),
         "round-too-many": ("verdict", "rounds >= limit", "rounds > limit", "manual automatic"),
         "charge-one-enemy": ("price", "50 * living", "50 * living.min(1)", "exact"),
         "lose-fight-on-time": ("expired", "> KEEP", ">= KEEP", "exact"),
@@ -513,7 +514,8 @@ WORLD_CONTROLS = {
         "overfull-room-pool": ("refill", ".min(fp(cap))", "", "exact"),
         "overfull-drink": ("drunk", "fp(amount).min(fp(cap) - left)", "fp(amount)", "exact"),
         "wear-jump-once": ("wear", "jumped { 2 }", "jumped { 1 }", "exact"),
-        "weak-finisher": ("force", "(210, 190)", "(210, 150)", "finisher"),
+        "weak-finisher": ("force", "(210, 190)", "(210, 150)", "exact"),
+        "strong-venom": ("force", "(150, share)", "(500, share)", "exact"),
     }),
     "bossfight": (("strike", "face == 20", "20 == face"), {
         "late-enrage": ("pattern", "if step == 2 { (2, 0, 0, 0) } else if step == 3 { (0, 100, 0, 1) }", "if step == 3 { (2, 0, 0, 0) } else if step == 2 { (0, 100, 0, 1) }", "exact"),

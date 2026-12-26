@@ -7,6 +7,7 @@
 use core::num::MaybeNan;
 use core::num::casts::FloatCast;
 use rotations::{COUNT, Slot};
+use tactics::data::{BUFF_LIMIT, IMMUNITY};
 use tactics::{Effect, Rule};
 use wilds::next;
 use super::{F, DRAW, LOSS, OPEN, WIN, chance, fp, leads, mend, pay, potion, strike, tick, usable, verdict, wound};
@@ -17,7 +18,6 @@ const COUNTER: u32 = 4;
 const WARD: u32 = 5;
 const STAMINA_POTION: u32 = 7;
 
-const BUFFS: u32 = 3;
 const LOST: &str = "invalid effect";
 
 /// Everything about one member that a fight reads. A stored fight keeps both,
@@ -286,7 +286,7 @@ fn apply(active: &mut Vec<Active>, effect: Effect, caster: bool, damage: u32) ->
         }
         if a.effect.modifier >= 0 && a.effect.stat != "pinnedImmunity" { buffs = buffs.saturating_add(1); }
     }
-    if !effect.debuff && buffs >= BUFFS { return None; }
+    if !effect.debuff && buffs >= BUFF_LIMIT { return None; }
     active.push(value);
     applied
 }
@@ -296,7 +296,7 @@ fn expire(active: &mut Vec<Active>) {
         let pin = a.effect.stat == "pinned";
         if pin && a.left == 1 {
             a.effect = Effect {
-                name: "Pinned Immunity", stat: "pinnedImmunity", modifier: 0, duration: 2,
+                name: "Pinned Immunity", stat: "pinnedImmunity", modifier: 0, duration: IMMUNITY,
                 debuff: false, always: false, flat: 0, percent: 0, physical: false, heal: 0,
             };
         }
@@ -458,8 +458,8 @@ fn act(
     note(state, e);
     let fallen = blow.damage > 0 && state.hp[foe] == 0;
     if fallen {
-        note(state, Event { kind: Kind::Fall, action: own.id, exhausted: own.exhausted,
-            pinned: own.pinned, ..line(round, Kind::Fall, defender) });
+        note(state, Event { action: own.id, exhausted: own.exhausted, pinned: own.pinned,
+            ..line(round, Kind::Fall, defender) });
     }
     Ok(fallen)
 }

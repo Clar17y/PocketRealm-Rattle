@@ -9,7 +9,6 @@ use core::num::MaybeNan;
 use core::num::casts::FloatCast;
 use wilds::{draw, next, roll};
 
-ghost { use Rattle.arena.specs as A };
 ghost { use Rattle.damage.specs as D };
 ghost { use Rattle.wilds.specs as W };
 
@@ -56,6 +55,24 @@ pub fn admit(recovering: bool, heavy: bool, health: u32, here: bool, living: u32
         3 => Err("NO_HP"),
         4 => Err("WRONG_ZONE"),
         _ => Err("SITE_DECAYED"),
+    }
+}
+
+/// Zero lets the next round of a fight by hand begin.
+#[total]
+fn onward(fighting: bool, recovering: bool) -> u32
+    ensures exact { result ≡ specs.onward fighting recovering }
+{
+    if !fighting { 1 } else if recovering { 2 } else { 0 }
+}
+
+/// A world boss can knock the character out in the middle of a room. The
+/// fight then waits until the recovery is paid.
+pub fn proceed(fighting: bool, recovering: bool) -> Result<(), &'static str> {
+    match onward(fighting, recovering) {
+        0 => Ok(()),
+        1 => Err("NO_COMBAT_SESSION"),
+        _ => Err("IS_RECOVERING"),
     }
 }
 
@@ -243,11 +260,7 @@ fn range(low: u32, high: u32, change: F) -> (u32, u32)
 /// blow without force, which still hurts for one.
 #[total]
 fn force(kind: u32, role: u32) -> (u32, u32)
-    ensures attack { kind ≡ 0 → result ≡ (100, 100) }
-    ensures finisher { kind ≡ 12 → result ≡ (210, 190) }
-    ensures elite { role ≡ 1 → 7 ≤ kind → kind ≤ 11 → result.1 ≡ 150 }
-    ensures mini { role ≡ 2 → 7 ≤ kind → kind ≤ 11 → result.1 ≡ 145 }
-    ensures setup { (1 ≤ kind) × (kind ≤ 6) → result.0 ≡ 0 }
+    ensures exact { result ≡ specs.force kind role }
 {
     let share = if role == 2 { 145 } else { 150 };
     match kind {
@@ -259,14 +272,6 @@ fn force(kind: u32, role: u32) -> (u32, u32)
         data::FINISH => (210, 190),
         _ => (0, share),
     }
-}
-
-#[total]
-fn spike(raw: u32, percent: u32, share: u32) -> u32
-    ensures exact { result ≡ A.spike raw percent share }
-{
-    let factor = (fp(percent) / fp(100)) * (fp(share) / fp(100));
-    FloatCast::cast(fp(raw) * factor)
 }
 
 #[total]

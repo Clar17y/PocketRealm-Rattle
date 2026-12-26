@@ -3,13 +3,13 @@
 use core::num::MaybeNan;
 use dens::Slot as Place;
 use rotations::{COUNT, Slot};
+use tactics::data::{SICKNESS, potion};
 use tactics::{Effect, Rule, rule, scale};
 use wilds::{draw, next, roll};
 use super::{F, data, fp};
 
 const DEFEND: u32 = 3;
 const CLEANSE: u32 = 9;
-const SICKNESS: u32 = 4;
 /// Damage over time from a weapon attack or an enemy earns no experience.
 const NOBODY: u32 = 3;
 // An edited template can still name an action whose talent was reset. Site
@@ -242,22 +242,38 @@ fn flag(value: bool) -> u32
     if value { 1 } else { 0 }
 }
 
-fn choose(f: &Fight, slot: &Slot) -> tactics::Pick {
-    let met = if slot.condition == 1 || slot.condition == 2 {
+// Most slots have no condition. The first two ask for a pool and the others
+// for an effect.
+fn condition(f: &Fight, slot: &Slot) -> u32 {
+    if slot.condition == 0 { return 0; }
+    if slot.condition <= 2 {
         let (current, cap) = match slot.resource {
             0 => (fp(f.hp), f.hero.stats.cap),
             1 => (f.stamina, f.hero.stamina),
             _ => (f.mana, f.hero.mana),
         };
-        tactics::threshold(slot.condition, current, cap, slot.threshold)
-    } else {
-        let named = f.effects.iter().any(|a| a.name == slot.effect.as_str());
-        let buff = f.effects.iter().any(|a| a.name == slot.effect.as_str() && a.gain > 0);
-        actions::condition(slot.condition, 0, 0, 0, flag(named), flag(buff),
-            flag(f.effects.iter().any(weakens)), flag(f.effects.iter().any(poisons)))
-    };
-    tactics::pick(slot, &UNLOCKED, met, false, f.stamina, f.mana)
+        return tactics::threshold(slot.condition, current, cap, slot.threshold);
+    }
+    let mut named = false;
+    let mut buff = false;
+    let mut debuff = false;
+    let mut dot = false;
+    for a in &f.effects {
+        if a.name == slot.effect.as_str() {
+            named = true;
+            if a.gain > 0 { buff = true; }
+        }
+        if weakens(a) { debuff = true; }
+        if poisons(a) { dot = true; }
+    }
+    actions::condition(slot.condition, 0, 0, 0, flag(named), flag(buff), flag(debuff), flag(dot))
 }
+
+fn choose(f: &Fight, slot: &Slot) -> tactics::Pick {
+    tactics::pick(slot, &UNLOCKED, condition(f, slot), false, f.stamina, f.mana)
+}
+
+fn is_potion(action: u32) -> bool { action >= 6 && action <= 11 }
 
 fn sweeps(action: u32) -> bool {
     matches!(action, 14 | 18 | 25 | 28 | 37 | 40 | 46)
@@ -377,7 +393,7 @@ fn draught(f: &Fight, action: u32) -> u32 {
     let mut most = 0;
     let mut i = 0u32;
     for (&held, &used) in f.stock.iter().zip(f.consumed.iter()) {
-        let (kind, amount, _) = data::potion(i);
+        let (kind, amount, _) = potion(i);
         if kind == action && held > used && amount > most {
             best = i;
             most = amount;
@@ -446,7 +462,7 @@ fn answer(f: &mut Fight, row: &mut Row, shield: &Shield, round: u32) -> Vec<Acti
                         super::effective(foe.high, up, down), percent(&foe.effects));
                     let (power, share) = super::force(kind, foe.role);
                     reply.raw = roll(low, high, f.seed);
-                    let raw = super::spike(reply.raw, power, share);
+                    let raw = arena::spike(reply.raw, power, share);
                     let (stat, base) = if spell { ("magicDefence", hero.magic_defence) } else { ("defence", hero.defence) };
                     let (a, b) = shift(&f.effects, stat);
                     let (c, d) = shift(&fresh, stat);
@@ -516,12 +532,12 @@ pub fn round(f: &mut Fight, slot: &Slot, chosen: u32) -> Result<(), &'static str
     let mut paid = false;
     let mut brew: Vec<Active> = Vec::new();
     let mut cleansed: Option<Vec<&'static str>> = None;
-    if action >= 6 && action <= 11 {
+    if is_potion(action) {
         let index = draught(f, action);
         if index < data::NO_POTION {
             row.potion = index;
             if let Some(n) = f.consumed.get_mut(index as usize) { *n = n.saturating_add(1); }
-            let (_, amount, left) = data::potion(index);
+            let (_, amount, left) = potion(index);
             match action {
                 6 => {
                     let healed = support::heal(f.hero.stats.cap, amount, fp(0), f.hp, f.hero.stats.cap, 0, 0);
@@ -533,7 +549,7 @@ pub fn round(f: &mut Fight, slot: &Slot, chosen: u32) -> Result<(), &'static str
                     paid = true;
                 }
                 8 => { f.mana = super::drunk(f.mana, 0, amount, f.hero.mana); }
-                9 => {
+                CLEANSE => {
                     // One name covers all poison that a room can inflict, so the
                     // strongest group of the original is every one of them.
                     let mut names = Vec::new();
@@ -605,8 +621,7 @@ pub fn round(f: &mut Fight, slot: &Slot, chosen: u32) -> Result<(), &'static str
 
 /// Whether the template of the start brings potions into the room.
 pub fn carries(slots: &[Slot]) -> bool {
-    let drinks = |id: u32| id >= 6 && id <= 11;
-    slots.iter().any(|s| drinks(s.normal) || drinks(s.then))
+    slots.iter().any(|s| is_potion(s.normal) || is_potion(s.then))
 }
 
 /// The slot that a template plays in a round counted from one.
