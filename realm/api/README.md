@@ -1,0 +1,22 @@
+# Request checks
+
+`routes::find` matches the method and path and extracts the named address fields.
+Build a `Call` with those fields, the sender determined by the server, the query and the body.
+Pass the matched route and the call to `routes::check`. Keep the route alongside a successful `Input`
+so that the game knows which operation to run. On failure use the status and `Refusal::body(request_id)`.
+Do not log the input. It can contain credentials.
+
+The [238 routes](ROUTES.md) have one [table](src/routes.rt). Each row supplies both the public route
+metadata and a direct call to the field checker. This keeps the handler's panic guarantee visible to the prover.
+The caller still enforces limits and season checks that need a clock or stored state.
+
+## Verification
+
+The proof build ruled out panics during matching, validation and refusal construction.
+Test assertions and fixture helpers can panic so that a failed check fails the test.
+The [contract](CONTRACT.md) describes which decisions depend on the caller.
+
+The [recording comparison](../checks/api_replay.mjs) checks the methods, paths and guard order, compares the
+status and JSON of early refusals, and checks which requests continue. The [unit tests](src/tests.rt)
+also inspect parsed values, including nested objects, duplicate keys and numeric conversions.
+All 966 early refusals matched in the recorded requests. These checks sample agreement with the original implementation.
