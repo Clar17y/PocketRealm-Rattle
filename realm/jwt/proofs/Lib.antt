@@ -9,7 +9,7 @@ use Rattle.jwt.crate.needs as needs
 from Rattle.digest.specs use
     absorb, block_key, compress, constants, hmac, initial, masked, padding, sha256, slid, steps, sums, to_bytes, to_words
 from RattleDenotation.Sha256 use rounds
-from Rattle.jwt.specs use alphabet, header, start, signed
+from Rattle.jwt.specs use alphabet, header, start, signed, claim_bytes
 from native.Bool use eqb
 from native.List use length, get_elem?, get_or, take, drop, length-append, take_left, drop_left
 from std.Bool use Bool, cond, true, false, ◌&&◌
@@ -192,3 +192,13 @@ payload-returns-clause-complete known bytes small valid =
     let read = known.read_base64-payload.ensures.complete different bytes small got in
     let signed_again : known.deref-2.result.now ≡ known.args.token.now = grind (with_elements, valid, read) in
     grind (signed_again, read, same_self known.args.token.now)
+
+pub issue-returns-clause-exact {𝓁} : needs.issue-returns-clause-exact-goal {𝓁}
+issue-returns-clause-exact known =
+    let end = known.args.now + known.args.lifetime in
+    let actual : known.borrow-push_value.new ≡ claim_bytes known.args.claims.now known.args.now end =
+        elim known.after-match-name.branch [
+          | inl way ↦ grind (with_elements, way)
+          | inr way ↦ grind (with_elements, way)
+        ] in
+    grind (with_elements, actual)
