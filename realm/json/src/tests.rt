@@ -108,3 +108,10 @@ fn numbers_are_read_as_the_nearest_float() {
     assert_eq!(bits("-1e999"), f64::NEG_INFINITY.to_bits());
     assert_eq!(bits("1e-999"), 0);
 }
+
+#[test]
+fn whole_numbers_round_to_the_nearest_float() {
+    for value in [(1u64 << 53) - 1, 1 << 53, (1 << 53) + 1, (1 << 53) + 3, u64::MAX] {
+        assert!(Json::from(value) == Json::Number(value as f64));
+    }
+}
