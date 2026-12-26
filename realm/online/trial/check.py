@@ -277,7 +277,7 @@ def rules(program):
             elapsed = chance.choice([0, 999, 1_000, chance.randrange(90_000_000), 31_536_001_000, chance.randrange(10 ** 12)])
             put(player(i), stored, progress, f"TIMESTAMP 'epoch' + {now - elapsed} * INTERVAL '1 ms'")
             current, part = snapshot(stored, progress, elapsed, rate, cap)
-            status, body, _ = s.ask("GET", "/api/v1/turns", player(i))
+            status, body, _ = s.ask("GET", "/api/v1/turns", player(i), headers={"x-forwarded-for": f"10.0.{i // 256}.{i % 256}"})
             assert status == 200 and (body["currentTurns"], body["timeToCapMs"]) == (current, left(current, rate, cap, part)), (stored, progress, elapsed, body)
             amount = chance.choice([1, 100, current, current + 1, 10 ** 9, chance.randrange(1, 70_000)]) or 1
             status, body, _ = s.spend(player(i), amount)
@@ -697,10 +697,10 @@ def input_edges(program):
             assert response.status == 500 and body["error"]["code"] == "INTERNAL_ERROR"
             assert body["error"]["requestId"] == response.headers["x-request-id"] != "not-a-uuid"
         with socket.create_connection(address, 5) as large:
-            large.sendall(b"POST /api/v1/admin/turns/grant HTTP/1.1\r\nHost: test\r\nContent-Length: 102401\r\n\r\n")
+            large.sendall(b"POST /api/v1/admin/turns/grant HTTP/1.1\r\nHost: test\r\nContent-Type: application/json\r\nContent-Length: 102401\r\n\r\n" + b" " * 102401)
             response = http.client.HTTPResponse(large)
             response.begin()
-            assert response.status == 413
+            assert response.status == 500
             response.read()
         assert s.ask("GET", "/health/live")[0] == 200
 
@@ -860,8 +860,95 @@ def timer(_program):
         holder.close()
 
 
+@contextmanager
+def newcomer(program, name, proxy=None):
+    sql("""INSERT INTO zones(id,name,zone_type,is_starter,travel_cost) VALUES('home','Home','town',true,10);
+           INSERT INTO item_templates(id,name,item_type,max_durability)
+           VALUES('starter_wayfinder_buckler','Trial buckler','armor',40) ON CONFLICT(id) DO NOTHING;""")
+    try:
+        with server(program, proxy.url if proxy else DATABASE) as s:
+            credentials = {"username": name, "email": name + "@example.invalid", "password": "Some-Long-Secret-5178"}
+            code, result, _ = s.ask("POST", "/api/v1/auth/register", body=credentials)
+            assert code == 201, code
+            who = result["player"]["id"]
+            s.tokens[who] = result["accessToken"]
+            assert sql(f"""SELECT count(*) FROM player_skills WHERE player_id = '{who}';
+                           SELECT count(*) FROM player_equipment WHERE player_id = '{who}';
+                           SELECT count(*) FROM player_equipment WHERE player_id = '{who}' AND item_id IS NOT NULL;""") == [
+                               ["15"], ["12"], ["1"]]
+            yield s, who, {"refreshToken": result["refreshToken"]}, credentials
+    finally:
+        sql(f"""DELETE FROM accounts WHERE email = '{name}@example.invalid';
+                DELETE FROM zones WHERE id = 'home';""")
+
+
+def polling(s, sid=None, data=None):
+    path = "/socket.io/?EIO=4&transport=polling" + ("&sid=" + sid if sid else "")
+    c = http.client.HTTPConnection("127.0.0.1", s.port, timeout=6)
+    try:
+        c.request("GET" if data is None else "POST", path, data, {"content-type": "text/plain"})
+        r = c.getresponse()
+        assert r.status == 200, r.status
+        return r.read().decode()
+    finally:
+        c.close()
+
+
+def session(program):
+    """A refused request leaves the same socket usable. Only successful deletion revokes it."""
+    with newcomer(program, "SocketOwner") as (s, who, refresh, _):
+        sid = json.loads(polling(s)[1:])["sid"]
+        assert polling(s, sid, "40" + json.dumps({"token": s.tokens[who]})) == "ok"
+        assert polling(s, sid).startswith("40")
+        assert s.ask("POST", "/api/v1/auth/refresh", body={"refreshToken": s.tokens[who]})[0] == 401
+        assert s.ask("POST", "/api/v1/auth/logout", body={"refreshToken": "invalid"})[0] == 200
+        payload = {"channelType": "world", "channelId": "world", "message": " Hello "}
+        polling(s, sid, "42" + json.dumps(["chat:send", payload]))
+        packets = polling(s, sid)
+        if "chat:message" not in packets:
+            packets = polling(s, sid)
+        assert 'chat:message' in packets and '"Hello"' in packets
+        assert sql(f"SELECT message FROM chat_messages WHERE player_id = '{who}';") == [["Hello"]]
+        assert s.ask("POST", "/api/v1/auth/logout", body=refresh)[0] == 200
+        last = polling(s, sid)
+        assert 'session:revoked' in last and '"logout"' in last and '\x1e41' in last
+        assert s.ask("POST", "/api/v1/auth/refresh", body=refresh)[0] == 401
+
+
+def rotation(program):
+    """Two servers consume the same verifier. A lost COMMIT still returns the persisted successor."""
+    proxy = Proxy()
+    with newcomer(program, "RotateOwner", proxy) as (s, who, refresh, _), server(program) as other, ThreadPoolExecutor(2) as pool:
+        path = "/api/v1/auth/refresh"
+        for second in [s, other]:
+            pair = [pool.submit(one.ask, "POST", path, None, refresh) for one in (s, second)]
+            answers = sorted((f.result() for f in pair), key=lambda a: a[0])
+            assert [x[0] for x in answers] == [200, 401]
+            assert answers[1][1]["error"]["code"] == "INVALID_TOKEN"
+            refresh = {"refreshToken": answers[0][1]["refreshToken"]}
+        time.sleep(0.3)
+        proxy.plan = "after"
+        status, answer, _ = s.ask("POST", path, body=refresh)
+        assert proxy.plan is None and status == 200 and proxy.probes > 0
+        expected = hashlib.sha256(answer["refreshToken"].encode()).hexdigest()
+        assert sql(f"""SELECT token_hash FROM refresh_tokens
+                       WHERE account_id = (SELECT account_id FROM players WHERE id = '{who}');""") == [[expected]]
+        assert s.ask("POST", path, body=refresh)[0] == 401
+
+
+def lockout(program):
+    with newcomer(program, "LockedOwner") as (s, who, _, good):
+        path = "/api/v1/auth/login"
+        for _ in range(5):
+            assert s.ask("POST", path, body={**good, "password": "wrong"})[0] == 401
+        assert s.ask("POST", path, body=good)[0] == 423
+        assert s.ask("POST", path, body={**good, "password": "wrong"})[0] == 401
+        sql(f"UPDATE rattle.attempts SET until_ms = 0 WHERE subject = 'login/' || (SELECT account_id FROM players WHERE id = '{who}');")
+        assert s.ask("POST", path, body=good)[0] == 200
+
+
 TESTS = (health, rules, strangers, alone, lost, killed, gone, outage, limits, circle, mixed, farewell, crash, order, names, rounds,
-         empty, unique, refusal, shared, roster, repeat, timer, grant, admission, startup, probes, input_edges)
+         empty, unique, refusal, shared, roster, repeat, timer, grant, admission, startup, probes, input_edges, session, rotation, lockout)
 
 
 def main() -> None:

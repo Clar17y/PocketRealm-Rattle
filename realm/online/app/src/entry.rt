@@ -1,11 +1,11 @@
 //! Admission follows the guard list before asking the route about its fields.
 
 use api::{Call, Input, Refusal, Sender, refusal};
-use api::routes::{self, Guard, Limiter, Route};
+use api::routes::{self, Guard, Route};
 use json::{Json, object};
 use jwt::Claims;
 use onlineworks::{Act, Board, Done, Mode, Tx, Work};
-use onlinedoor::{Method, Request};
+use onlinedoor::{Answer, Door, Method, Request, Ticket};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -19,13 +19,21 @@ pub struct Game {
     pub seed: fn(&str) -> Option<u32>,
     pub trial: bool,
     pub visits: Visits,
-    pub limits: BTreeMap<(&'static str, String), (u64, u32)>,
 }
 
 pub enum Dispatch {
     Say(Done),
-    Do(Box<dyn Act + Send>),
+    Limited(Answer),
+    Password(onlineentry::Request),
+    Do(Box<dyn Act + Send>, Option<u32>),
     Season(Season, Admission),
+}
+
+impl Dispatch {
+    pub fn prepared(request: onlineentry::Request) -> Self {
+        let catch_up = request.catch_up();
+        Self::Do(Box::new(request), catch_up)
+    }
 }
 
 struct Visit { player: String, now: u64 }
@@ -181,20 +189,7 @@ impl Game {
         }).is_err() { forget(&self.visits, player, now); }
     }
 
-    // The original's per-route limits. Use a stable identity until the transport exposes the client address.
-    fn limited(&mut self, limit: &Limiter, claims: Option<&Claims>, now: u64) -> bool {
-        let key = (limit.name, claims.map_or_else(String::new, |c| c.player.clone()));
-        if self.limits.len() >= 65_536 {
-            self.limits.retain(|_, slot| slot.0 > now);
-            if self.limits.len() >= 65_536 && !self.limits.contains_key(&key) { return true; }
-        }
-        let slot = self.limits.entry(key).or_insert((0, 0));
-        if slot.0 <= now { *slot = (now.saturating_add(u64::from(limit.seconds).saturating_mul(1000)), 0); }
-        slot.1 = slot.1.saturating_add(1);
-        slot.1 > limit.most
-    }
-
-    pub fn route(&mut self, request: &Request, id: &str, now: u64) -> Result<Dispatch, Refusal> {
+    pub fn route(&mut self, request: &Request, id: &str, now: u64, door: &mut Door, ticket: Ticket) -> Result<Dispatch, Refusal> {
         let path = request.path.strip_suffix('/').unwrap_or(&request.path);
         let trial = self.trial && request.method == Method::Post && request.path == "/api/v1/turns/spend";
         let matched = if trial { routes::find(routes::Method::Get, "/api/v1/turns") }
@@ -225,20 +220,20 @@ impl Game {
         let call = Call { sender, address, query, body };
         if trial {
             signed_in(sender)?;
-            return Ok(Dispatch::Do(onlinehero::spend(&call, claims.as_ref().ok_or_else(internal)?, id, seed)?));
+            return Ok(Dispatch::Do(onlinehero::spend(&call, claims.as_ref().ok_or_else(internal)?, id, seed)?, None));
         }
-        self.advance(Admission { id: id.to_string(), route, call, claims, next: 0, seed }, now)
+        self.advance(Admission { id: id.to_string(), route, call, claims, next: 0, seed }, now, door, ticket)
     }
 
-    pub fn resume(&mut self, admission: Admission, status: u16, now: u64) -> Result<Dispatch, Refusal> {
+    pub fn resume(&mut self, admission: Admission, status: u16, now: u64, door: &mut Door, ticket: Ticket) -> Result<Dispatch, Refusal> {
         match status {
-            200 => self.advance(admission, now),
+            200 => self.advance(admission, now, door, ticket),
             403 => Err(refusal(403, "SEASON_ENDED", "This season has ended. Your character is frozen pending merge.")),
             _ => Err(refusal(503, "SEASON_STATE_UNAVAILABLE", "Season state is temporarily unavailable. Please retry in a moment.")),
         }
     }
 
-    fn advance(&mut self, mut a: Admission, now: u64) -> Result<Dispatch, Refusal> {
+    fn advance(&mut self, mut a: Admission, now: u64, door: &mut Door, ticket: Ticket) -> Result<Dispatch, Refusal> {
         while let Some(guard) = a.route.guards.get(a.next) {
             a.next = a.next.saturating_add(1);
             match guard {
@@ -252,21 +247,27 @@ impl Game {
                         return Ok(Dispatch::Season(Season(id), a));
                     }
                 }
-                Guard::Limit(limit) if self.limited(limit, a.claims.as_ref(), now) => {
-                    return Ok(Dispatch::Say(onlineparts::json(429, &object! { "error": limit.message, "code": "RATE_LIMITED" })));
+                Guard::Limit(rule) => {
+                    if let Some(answer) = door.limit(ticket, rule.name, rule.most, rule.seconds, rule.message) {
+                        return Ok(Dispatch::Limited(answer));
+                    }
                 }
                 _ => {}
             }
         }
         let input = routes::check(a.route, &a.call)?;
-        let parts: [Part; 10] = [
-            onlineawards::route, onlinebattle::route, onlineentry::route, onlinegoods::route,
+        if onlineentry::handles(a.route) {
+            let request = onlineentry::route(a.route, input, a.claims, a.id, a.seed, &self.secret, now)?;
+            return Ok(if request.password() { Dispatch::Password(request) } else { Dispatch::prepared(request) });
+        }
+        let parts: [Part; 9] = [
+            onlineawards::route, onlinebattle::route, onlinegoods::route,
             onlinehall::route, onlinehero::route, onlineoffice::route, onlinepeople::route,
             onlinerounds::route, onlineworld::route,
         ];
         for part in parts {
             if let Some(action) = part(a.route, &input, a.claims.as_ref(), &a.id, a.seed)? {
-                return Ok(Dispatch::Do(action));
+                return Ok(Dispatch::Do(action, None));
             }
         }
         Err(refusal(404, "NOT_FOUND", "Not found"))
