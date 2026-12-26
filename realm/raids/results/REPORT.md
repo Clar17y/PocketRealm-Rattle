@@ -2,15 +2,17 @@
 
 Guild expeditions pay their members in tokens, and a shop offers 15 pieces of equipment for them. None can be bought. A purchase looks for an item template with the name of the piece, and none of the 15 names occurs anywhere else in the pinned source. When every other check has passed, the original answers with a server error: "expedition shop items must be seeded". The private game keeps this rule. Its shop page says so, and a refused purchase costs nothing.
 
-*Draft. Guilds are not part of the game yet, so nobody can launch an expedition in it. The study of a finished release is still missing.*
+*Draft. It describes a local build that has not been released or measured.*
 
-[Player guide](../README.md) · [Contract](../CONTRACT.md) · [Decisions](../src/lib.rt) · [One round](../../raidfight/src/lib.rt) · [Shared record](../../app/src/raid_store.rt) · [Coordinator](../../app/src/expeditions.rt)
+[Player guide](../README.md) · [Guilds](../../guilds/results/REPORT.md) · [Contract](../CONTRACT.md) · [Decisions](../src/lib.rt) · [One round](../../raidfight/src/lib.rt) · [Shared record](../../app/src/raid_store.rt) · [Coordinator](../../app/src/expeditions.rt)
 
 ## A fight that nobody has to watch
 
 Up to 64 members sign up, and every two or three minutes a round takes their templates and potions as they are at that moment. A round can kill, clear a room, pay everyone, end the attempt or end the expedition. **All of that is one saved step.** In the original a crash between a round and what follows from it leaves the expedition without a next step.
 
-The crate `raids` holds every decision outside combat: launch, sign-up, early start, commands of officers, choice of a target, deadlines, wipes, tokens, prices, the theme and the rooms. The crate `raidfight` resolves one round for a real party, or a whole room at once. Neither knows what a guild is. Both use the kernels that earlier studies proved, for damage, hit chances, healing, pools, equipment, templates and the order of the rooms. No existing kernel changed. The [contract](../CONTRACT.md) lists for each original function what was already covered.
+One step can concern everybody. When an expedition ends, the campaigns of all who signed up change, and their guild gets experience and an entry in its history. The game first writes the shared record of the expeditions, with the unfinished step and all those campaigns as they were. Then it writes each campaign, and at last the finished record. What the guild gains or pays travels in the campaign of one member, as [every guild act](../../guilds/results/REPORT.md) does. If the game stops on the way, the next start works out the same step again and finishes it. It accepts each file only as it was before or after the step.
+
+The crate `raids` holds every decision outside combat: launch, sign-up, early start, orders of officers, choice of a target, deadlines, wipes, tokens, prices, the theme and the rooms. The crate `raidfight` resolves one round for a real party, or a whole room at once. Neither knows what a guild is. Both use the kernels that earlier studies proved, for damage, hit chances, healing, pools, equipment, templates and the order of the rooms. No existing kernel changed. The [contract](../CONTRACT.md) lists for each original function what was already covered.
 
 Every formula and every decision is proved against its rule. The loop over members and enemies is composed from proved parts, and the comparison with the original covers the composition. Whether the application calls the rules in the right place is not proved. The checks below observe it.
 
@@ -33,11 +35,13 @@ We changed 54 single places in the two crates, 27 in each. The compiler refused 
 
 ## Whole expeditions beside the original
 
-A [second script](../../checks/raid-world.mjs) lets the original's own services play whole expeditions in memory: sign-ups, the timer, rounds, instant rooms, wipes, rewards and lockouts. A private build of the application, in which one guild is given, took the same orders over HTTP and was killed in the middle of many of them. After each step the script reads the game's files and holds every field of the shared record, every entry of the logs, and every member's turns, potions, tokens and lockouts against the original's tables.
+A [second script](../../checks/raid-world.mjs) lets the original's own services play whole expeditions in memory: sign-ups, the timer, rounds, instant rooms, wipes, rewards and lockouts. The [campaign](../../checks/raid_campaign.py) gives the native game the same orders over HTTP and stops it in the middle of many of them. After each order it reads the game's files. It holds every field of the shared record, every entry of the logs, and every member's turns, potions, tokens and waiting times against the original's tables.
 
-64 expeditions agreed, among them victories, third wipes, desertions and recalls. The first difference was a fault of ours. The original stores only the rounds of an instant room and drops those of the rooms before it, and the game had kept them. It now does the same.
+Two guilds play at the same time. ENDINGS Members leave, change guilds and get other ranks on the way. Somebody who joins the other guild fights on and can be on two expeditions at once.
 
-That build had no proofs, so none of this counts as a recorded result. The script becomes one when guilds are part of the game.
+The first difference that this comparison showed was a fault of ours. The original stores only the rounds of an instant room and drops those of the rooms before it, and the game had kept them. It now does the same.
+
+The campaign also asks for what is not allowed, and compares the reason. After the last expedition it changes single bits of the finished record. The comparison noticed each of them.
 
 ## What the original does not do
 
@@ -54,8 +58,10 @@ We kept these and say so in the game where a player would notice.
 
 ## What differs here
 
-Members act in the order in which they signed up, where the original leaves the order to its database. The snapshot of equipment lasts as long as the room and does not run out after two hours. The original stores stamina and mana in whole-number columns after a round. We drop the fraction there, and we have not observed what its database does with one. Two refusals that the original answers with a server error are ordinary refusals. Somebody without a guild who tries to launch is refused for the same reason, with status 403 instead of 400. The dialogs of the original are boxes to tick, and its switch for automatic rounds is left out because it needs a script. The game keeps 200 ended expeditions, 10,000 rounds and 98,304 lines of their logs. If nobody is left in the guild when an expedition ends, the guild receives nothing.
+The original stops members of a running expedition from entering the rooms of a site only on its page. Here the order itself is refused, but a fight that was already open can be finished. Members act in the order in which they signed up, where the original leaves the order to its database. The snapshot of equipment lasts as long as the room and does not run out after two hours. The original stores stamina and mana in whole-number columns after a round. We drop the fraction there, and we have not observed what its database does with one. Two refusals that the original answers with a server error are ordinary refusals. Somebody without a guild who tries to launch is refused for the same reason, with status 403 instead of 400. The dialogs of the original are boxes to tick, and its switch for automatic rounds is left out because it needs a script. The game keeps 200 ended expeditions, 10,000 rounds and 98,304 lines of their logs. If nobody is left in the guild when an expedition ends, the guild receives nothing.
 
 ## Limits
 
 The proofs cover formulas and decisions. They do not cover request handling, files or pages. All fights and characters here are made up, and no database of the original ran.
+
+A step that ends an expedition writes one file for each member who signed up, one after the other, and each must reach the disk before the next. Nobody else is served until that is done. The [benchmark](../../checks/raid_bench.py) measures this for 5, 16 and 64 members with a shared record that is as full as it can get. Its timings have not been recorded.
