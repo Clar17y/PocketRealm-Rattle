@@ -23,6 +23,7 @@ import casino_restart as casino
 import friend_restart as party
 from arrival_restart import Page
 from compare import canonical
+from controlled import controlled
 from friend_restart import A, B, C, HEX, NAMES, expect, front, line, member, require, server, session
 from lifecycle import fixture
 
@@ -515,13 +516,13 @@ def storage(app):
     return len(damage)
 
 
-def interrupted(live, save, early):
-    """Kill the game while it replaces the account file, at the temporary file or right after the exchange."""
+def interrupted(live, save):
+    """Race the registration write, whether or not the exchange has already happened."""
     file = save.with_name("accounts.save")
     old = file.read_bytes()
     end = monotonic() + party.SLOW
     while monotonic() < end:
-        if early and any(n.startswith(".realm.save.tmp.") for n in os.listdir(save.parent)) or file.read_bytes() != old:
+        if any(n.startswith(".realm.save.tmp.") for n in os.listdir(save.parent)) or file.read_bytes() != old:
             live.proc.kill()
             live.proc.wait(timeout=5)
             return
@@ -538,24 +539,26 @@ def crashes(app):
             live.login(A)
             form = dict(name=B, code=live.codes[B], password=party.PASSWORD, confirm=party.PASSWORD)
             party.frame(live.port, "/register", form, abandon=True)
-            interrupted(live, save, True)
+            interrupted(live, save)
         with server(app, save, ("party",)) as live:
             secrets.update(live.seen)
             # The account exists, or there is a new invitation for it.
             live.login(B)
         file, current, seen = save.with_name("accounts.save"), party.PASSWORD, set()
-        for early in (True, False)*6:
-            with server(app, save, ("party",)) as live:
-                secrets.update(live.seen)
-                a, before, new = play(live, A, current), file.read_bytes(), fresh()
-                a.request("/play/password", dict(csrf=a.csrf, current=current, password=new, confirm=new), abandon=True)
-                interrupted(live, save, early)
-            changed = opens(stored(save)[A], new)
-            require(changed or file.read_bytes() == before, "old file or new password")
-            seen.add(changed)
-            current = new if changed else current
-            if len(seen) == 2:
-                break
+        with controlled(app[0]) as (command, hand):
+            hand.clock(party.NOW)
+            for wrote in (0, 1):
+                with server((command, app[1]), save, ("party",)) as live:
+                    secrets.update(live.seen)
+                    a, before, new = play(live, A, current), file.read_bytes(), fresh()
+                    with hand.replacing(live.proc, wrote):
+                        a.request("/play/password", dict(csrf=a.csrf, current=current, password=new, confirm=new), abandon=True)
+                record = stored(save)[A]
+                changed = opens(record, new)
+                require(changed == wrote and opens(record, current) != changed, "only the expected password")
+                require(changed or file.read_bytes() == before, "old file or new password")
+                seen.add(changed)
+                current = new if changed else current
         require(len(seen) == 2, "a crash before and after the exchange")
         with server(app, save, ("party",)) as live:
             secrets.update(live.seen)
