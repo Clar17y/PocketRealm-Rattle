@@ -7,7 +7,8 @@ The latter changes the bank and inserts the audit row together. Both use the sam
    Add the library dependency in `app/BUILD.bazel` and its function to the list in `app/src/entry.rt`.
    Match the method and route pattern. Return `Ok(None)` for another part's routes.
 2. Entry has already found the pattern, checked the token and guards in order, and called `api::routes::check`.
-   Copy only the needed fields, claims, request ID and seed into the action. Use `onlineparts::refused` with the request ID
+   Match the route with its checked `api::Input`. Copy only the needed fields, claims, request ID and seed
+   into the action. Use `onlineparts::refused` with the request ID
    or `onlineparts::json` with a complete JSON value. Never put a secret in an answer or log.
 3. Implement `onlineworks::Act`. Choose `One` for one SELECT, `Snapshot` for several consistent reads, and
    `Write` for any change, even on GET. List the known player IDs, possibly none. The board prefixes these with

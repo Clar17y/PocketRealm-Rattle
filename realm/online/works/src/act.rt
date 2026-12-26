@@ -92,8 +92,6 @@ pub trait Act {
 /// The milliseconds since 1970.
 pub type Clock = dyn Fn() -> u64 + Send + Sync;
 
-const BUDGET: Duration = Duration::from_secs(15);
-
 // Both counts force the complete lock sets, including the case of no players.
 // Read data in later statements so a wait cannot leave us with a stale snapshot.
 const HOLD: &str = "WITH receipt AS (INSERT INTO rattle.receipts DEFAULT VALUES RETURNING action), \
@@ -193,7 +191,7 @@ fn undo(base: &mut Option<Base>) {
 }
 
 pub fn perform(act: &dyn Act, base: &mut Option<Base>, source: &Source, clock: &Clock, since: Instant) -> Result<Done, Failure> {
-    let end = since.checked_add(BUDGET).ok_or(Failure::Busy)?;
+    let end = since.checked_add(Duration::from_secs(15)).ok_or(Failure::Busy)?;
     let result = attempt(act, base, source, clock, end);
     if base.as_ref().is_some_and(|open| !open.reusable(source)) { *base = None; }
     result

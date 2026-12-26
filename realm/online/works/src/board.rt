@@ -72,6 +72,12 @@ impl Board {
 
     /// Puts an action on the board. A worker calls `tell` exactly once with its result.
     pub fn put(&self, act: Box<dyn Act + Send>, tell: impl FnOnce(Result<Done, Failure>) + Send + 'static) -> Result<(), Full> {
+        self.put_since(Instant::now(), act, tell)
+    }
+
+    /// A request resumed after a database guard keeps the original admission time.
+    pub fn put_since(&self, since: Instant, act: Box<dyn Act + Send>,
+                     tell: impl FnOnce(Result<Done, Failure>) + Send + 'static) -> Result<(), Full> {
         let mut keys: Vec<u64> = act.players().iter().map(|player| number(&format!("p/{player}"))).collect();
         keys.extend(act.shared_keys().iter().map(|key| number(key)));
         keys.sort_unstable();
@@ -79,7 +85,7 @@ impl Board {
         let mut waiting = self.waiting.lock().unwrap();
         if !waiting.open || waiting.jobs.len() >= self.settings.places { return Err(Full); }
         waiting.keys.push(keys.clone());
-        waiting.jobs.push_back(Job { act, keys, since: Instant::now(), tell: Box::new(tell) });
+        waiting.jobs.push_back(Job { act, keys, since, tell: Box::new(tell) });
         drop(waiting);
         self.news.notify_one();
         Ok(())
@@ -120,9 +126,11 @@ impl Board {
     pub fn sweep(&self) {
         let mut late = Vec::new();
         let mut waiting = self.waiting.lock().unwrap();
-        while waiting.jobs.front().is_some_and(|job| job.since.elapsed() >= self.settings.patience) {
-            waiting.keys.remove(0);
-            late.extend(waiting.jobs.pop_front());
+        // Resumed requests can be older than jobs ahead of them.
+        let now = Instant::now();
+        while let Some(i) = waiting.jobs.iter().position(|job| now.saturating_duration_since(job.since) >= self.settings.patience) {
+            waiting.keys.remove(i);
+            late.extend(waiting.jobs.remove(i));
         }
         drop(waiting);
         // Somebody may have waited only for one of these.

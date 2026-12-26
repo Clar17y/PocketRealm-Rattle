@@ -2,8 +2,8 @@
 
 //! The first two original routes sharing the turn bank.
 use api::check::Fields;
-use api::routes::Route;
-use api::{Call, Refusal};
+use api::routes::{Method, Route};
+use api::{Call, Input, Refusal};
 use json::object;
 use onlineparts::{encode, json, refused};
 use onlineturns::{Change, iso};
@@ -19,19 +19,12 @@ struct Turns {
     action: Action,
 }
 
-fn amount(call: &Call, lowest: i32, highest: i32) -> Result<u32, Refusal> {
-    let mut fields = Fields::new(&call.body);
-    let value = fields.at("amount").whole().least(lowest).most(highest).get();
-    fields.end()?;
-    Ok(value as u32)
-}
-
-pub fn route(route: &Route, call: &Call, claims: Option<&Claims>, id: &str, seed: u32)
+pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, seed: u32)
     -> Result<Option<Box<dyn Act + Send>>, Refusal>
 {
-    let action = match route.path {
-        "/api/v1/turns" => Action::Read,
-        "/api/v1/admin/turns/grant" => Action::Grant(amount(call, 1, 1_000_000)?),
+    let action = match (route.method, route.path, input) {
+        (Method::Get, "/api/v1/turns", Input::Empty) => Action::Read,
+        (Method::Post, "/api/v1/admin/turns/grant", Input::Amount { amount }) => Action::Grant(*amount as u32),
         _ => return Ok(None),
     };
     let Some(sender) = claims else { return Ok(None) };
@@ -40,7 +33,10 @@ pub fn route(route: &Route, call: &Call, claims: Option<&Claims>, id: &str, seed
 
 /// Only the closed trials call the prototype's spend endpoint.
 pub fn spend(call: &Call, sender: &Claims, id: &str, seed: u32) -> Result<Box<dyn Act + Send>, Refusal> {
-    let action = Action::Spend(amount(call, 0, 1_000_000_000)?);
+    let mut fields = Fields::new(&call.body);
+    let amount = fields.at("amount").whole().least(0).most(1_000_000_000).get();
+    fields.end()?;
+    let action = Action::Spend(amount as u32);
     Ok(Box::new(Turns { player: sender.player.clone(), request: id.to_string(), seed, action }))
 }
 
@@ -94,9 +90,15 @@ mod tests {
 
     #[test]
     fn grants_are_positive_and_bounded() {
+        let (grant, _) = api::routes::find(Method::Post, "/api/v1/admin/turns/grant").unwrap();
         for n in [0, 1, 1_000_000, 1_000_001] {
             let call = Call { sender: Sender::Admin, address: Json::Null, query: Json::Null, body: object! { "amount": n as u32 } };
-            assert!(amount(&call, 1, 1_000_000).is_ok() == (n == 1 || n == 1_000_000));
+            let checked = api::routes::check(grant, &call);
+            if n == 1 || n == 1_000_000 {
+                assert!(matches!(checked, Ok(Input::Amount { amount }) if amount == n as f64));
+            } else {
+                assert!(matches!(checked, Err(error) if error.code == "VALIDATION_ERROR"));
+            }
         }
     }
 }

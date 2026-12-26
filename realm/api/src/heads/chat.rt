@@ -1,0 +1,34 @@
+use super::Checked;
+use crate::{Call, Input};
+use crate::check::Fields;
+
+const NPCS: &[&str] = &[
+    "millbrook-general-store", "millbrook-blacksmith", "millbrook-tavern", "millbrook-herbalist",
+    "millbrook-quest-board", "millbrook-gathering-guide", "millbrook-casino", "millbrook-guild-recruiter",
+    "thornwall-merchant", "wandering-merchant", "vex-collector", "mysterious-stranger", "town-guard",
+    "kessa-weaponsmithing", "kessa-armorsmithing", "kessa-refining", "rowan-mining", "rowan-woodcutting",
+    "rowan-foraging", "millbrook-artisan-leatherworking", "millbrook-artisan-tailoring",
+    "millbrook-artisan-weaving", "millbrook-artisan-tanning", "millbrook-jeweller", "thornwall-blacksmith",
+    "thornwall-weaponsmithing", "thornwall-armorsmithing", "thornwall-refining",
+    "thornwall-artisan-leatherworking", "thornwall-artisan-tailoring", "thornwall-artisan-weaving",
+    "thornwall-artisan-tanning", "thornwall-jeweller", "thornwall-herbalist", "thornwall-guard",
+];
+
+pub fn get_activity_npc_reaction(call: &Call) -> Checked {
+    let mut query = Fields::new(&call.query);
+    let npc_key = query.at("npcKey").text().least(1).most(64).get();
+    query.end().map_err(|_| crate::direct("VALIDATION_ERROR", "Invalid query"))?;
+    if !NPCS.contains(&npc_key.as_str()) {
+        return Err(crate::direct("UNKNOWN_NPC", "Unknown NPC"));
+    }
+    Ok(Input::Npc { npc_key })
+}
+
+pub fn get_history(call: &Call) -> Checked {
+    let mut query = Fields::new(&call.query);
+    let channel_type = query.at("channelType").one_of(&["world", "zone", "guild", "casino"]);
+    let channel_id = query.at("channelId").text().least(1).most(64).get();
+    let message_type = query.at("messageType").given().map(|it| it.one_of(&["player", "system", "activity", "non_activity"]));
+    query.end().map_err(|_| crate::direct("VALIDATION_ERROR", "Invalid query"))?;
+    Ok(Input::Chat { channel_type, channel_id, message_type })
+}

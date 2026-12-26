@@ -80,36 +80,37 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
         visits: Default::default(), limits: Default::default(),
     };
     let _timer = if only.is_none() { Some(board.periodic(clock.clone(), |_board, _now| {})) } else { None };
-    let (resume, ready) = mpsc::channel::<(Ticket, Admission, u16)>();
+    let (resume, ready) = mpsc::channel::<(Ticket, Instant, Admission, u16)>();
     let mut swept = Instant::now();
     let mut end: Option<Instant> = None;
     loop {
         let mut requests = VecDeque::from(door.look(200));
         loop {
             // A season read resumes at the next guard on this thread. Workers never wait for workers.
-            let (ticket, id, route) = if let Ok((ticket, admission, status)) = ready.try_recv() {
-                (ticket, admission.id.clone(), game.resume(admission, status, clock()))
+            let (ticket, since, id, route) = if let Ok((ticket, since, admission, status)) = ready.try_recv() {
+                (ticket, since, admission.id.clone(), game.resume(admission, status, clock()))
             } else if let Some((ticket, request)) = requests.pop_front() {
+                let since = Instant::now();
                 let id = request.id.clone().or_else(|| crypto::random::array::<16>().ok().map(jwt::uuid));
                 let Some(id) = id else {
                     requests.extend(door.reply(ticket, busy(String::new())));
                     continue;
                 };
                 let route = game.route(&request, &id, clock());
-                (ticket, id, route)
+                (ticket, since, id, route)
             } else { break };
             let route = route.unwrap_or_else(|error| Dispatch::Say(onlineparts::refused(&error, &id)));
             let (bell, own) = (bell.clone(), id.clone());
             let answer = match route {
                 Dispatch::Say(done) => answer(done, id, None),
                 Dispatch::Do(act) => {
-                    if board.put(act, move |result| tell(&bell, ticket, result, own)).is_ok() { continue; }
+                    if board.put_since(since, act, move |result| tell(&bell, ticket, result, own)).is_ok() { continue; }
                     busy(id)
                 }
                 Dispatch::Season(season, admission) => {
                     let resume = resume.clone();
-                    if board.put(Box::new(season), move |result| {
-                        let _ = resume.send((ticket, admission, result.map_or(503, |done| done.status)));
+                    if board.put_since(since, Box::new(season), move |result| {
+                        let _ = resume.send((ticket, since, admission, result.map_or(503, |done| done.status)));
                         bell.ring();
                     }).is_ok() { continue; }
                     busy(id)

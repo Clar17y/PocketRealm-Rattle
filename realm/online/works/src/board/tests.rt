@@ -91,6 +91,20 @@ fn a_full_or_closed_board_takes_nothing() {
 }
 
 #[test]
+fn a_resumed_request_cannot_start_a_fresh_wait() {
+    let board = board(100);
+    let since = Instant::now();
+    rest(120);
+    put(&board, &["new"]);
+    let (send, receive) = std::sync::mpsc::channel();
+    board.put_since(since, Box::new(Named(vec!["old".to_string()])), move |result| send.send(result).unwrap()).unwrap();
+    board.sweep();
+    assert_eq!(receive.try_recv().unwrap(), Err(Failure::Busy));
+    board.close();
+    assert!(take(&board).act.players() == ["new".to_string()]);
+}
+
+#[test]
 fn players_and_early_roots_have_distinct_keys() {
     let board = board(60_000);
     put(&board, &["alice"]);

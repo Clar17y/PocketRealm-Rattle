@@ -1,338 +1,101 @@
-//! The first lines of each route's function: its fields and their limits. Each line repeats one line of the original's
-//! schema. In the finished server the rules follow behind them. Here `Ok` means that the rules decide.
+//! Request fields grouped by route.
 
+use crate::{Call, Input, Refusal, check::Fields};
 use json::Json;
 
-use crate::check::{Field, Fields};
-use crate::text::{is_name, is_ticket, trimmed};
-use crate::{Call, Refusal};
-
-pub type Checked = Result<(), Refusal>;
+pub type Checked = Result<Input, Refusal>;
 
 const SKILLS: &[&str] = &["melee", "ranged", "magic"];
-const RARITIES: &[&str] = &["none", "common", "uncommon", "rare", "epic", "legendary"];
 
-/// The rules decide at once.
-pub fn nothing(_call: &Call) -> Checked {
-    Ok(())
+pub mod achievements;
+pub mod admin;
+pub mod auth;
+pub mod bestiary;
+pub mod boss;
+pub mod casino;
+pub mod chat;
+pub mod combat;
+pub mod crafting;
+pub mod equipment;
+pub mod events;
+pub mod expedition;
+pub mod friends;
+pub mod game;
+pub mod gathering;
+pub mod guild;
+pub mod health;
+pub mod hp;
+pub mod inventory;
+pub mod leaderboard;
+pub mod player;
+pub mod premium;
+pub mod pvp;
+pub mod quests;
+pub mod resources;
+pub mod seasons;
+pub mod shop;
+pub mod skillpoints;
+pub mod support;
+pub mod templates;
+pub mod training;
+pub mod travel;
+pub mod turns;
+pub mod vex;
+
+const ATTRIBUTES: &[&str] = &["vitality", "strength", "dexterity", "intelligence", "luck", "evasion"];
+
+fn string(value: &Json, key: &str) -> Option<String> {
+    match value.get(key) {
+        Some(Json::Text(text)) => Some(text.clone()),
+        _ => None,
+    }
 }
 
-// ---- Accounts, `services/authRouteService.ts` 32 to 71
-
-pub fn register(call: &Call) -> Checked {
-    let mut body = Fields::new(&call.body);
-    let _username = body.at("username").text().least(3).most(32).like(is_name, "Invalid").get();
-    let _email = body.at("email").text().email().get();
-    let _password = body.at("password").text().least(10).most(100).get();
-    body.end()
+/// Unconstrained path parameters are already strings from the router.
+fn address(call: &Call, key: &str) -> String {
+    string(&call.address, key).unwrap_or_default()
 }
 
-pub fn login(call: &Call) -> Checked {
-    let mut body = Fields::new(&call.body);
-    let _email = body.at("email").text().email().get();
-    let _password = body.at("password").text().get();
-    body.end()
+fn raw_id(call: &Call) -> Checked {
+    Ok(Input::Id { id: address(call, "id") })
 }
 
-pub fn refresh(call: &Call) -> Checked {
-    let mut body = Fields::new(&call.body);
-    let _token = body.at("refreshToken").text().least(1).get();
-    body.end()
+fn checked_id(call: &Call) -> Checked {
+    Ok(Input::Id { id: uuid(call)? })
 }
 
-pub fn verify_email(call: &Call) -> Checked {
-    let mut body = Fields::new(&call.body);
-    let _token = body.at("token").text().least(1).get();
-    body.end()
-}
-
-pub fn forgot_password(call: &Call) -> Checked {
-    let mut body = Fields::new(&call.body);
-    let _email = body.at("email").text().email().get();
-    body.end()
-}
-
-pub fn reset_password(call: &Call) -> Checked {
-    let mut body = Fields::new(&call.body);
-    let _token = body.at("token").text().least(1).get();
-    let _password = body.at("password").text().least(10).most(100).get();
-    body.end()
-}
-
-pub fn change_email(call: &Call) -> Checked {
-    let mut body = Fields::new(&call.body);
-    let _email = body.at("email").text().email().get();
-    let _password = body.at("password").text().get();
-    body.end()
-}
-
-pub fn change_password(call: &Call) -> Checked {
-    let mut body = Fields::new(&call.body);
-    let _current = body.at("currentPassword").text().get();
-    let _new = body.at("newPassword").text().least(10).most(100).get();
-    body.end()
-}
-
-pub fn join_season(call: &Call) -> Checked {
-    let mut body = Fields::new(&call.body);
-    let _username = body.at("username").text().least(3).most(32).like(is_name, "Invalid").get();
-    body.end()
-}
-
-// ---- Travel, exploration and combat
-
-/// `services/zoneRoutesService.ts` 167
-pub fn travel(call: &Call) -> Checked {
-    let mut body = Fields::new(&call.body);
-    let _zone = body.at("zoneId").text().uuid().get();
-    body.end()
-}
-
-/// `services/exploration/helpers.ts` 29
-pub fn estimate_exploration(call: &Call) -> Checked {
+fn pagination(call: &Call) -> Checked {
     let mut query = Fields::new(&call.query);
-    let _turns = query.at("turns").whole_from_text().get();
-    let _zone = query.at("zoneId").given().map(|it| it.text().uuid().get());
-    query.end()
+    let page = query.at("page").given().map(|it| it.coerced().least(1).get()).unwrap_or(1.0);
+    let page_size = query.at("pageSize").given().map(|it| it.coerced().least(1).most(50).get()).unwrap_or(10.0);
+    query.end()?;
+    Ok(Input::Pagination { page, page_size })
 }
 
-/// `services/exploration/helpers.ts` 34
-pub fn explore(call: &Call) -> Checked {
+fn target(call: &Call) -> Checked {
     let mut body = Fields::new(&call.body);
-    let _zone = body.at("zoneId").text().uuid().get();
-    let _turns = body.at("turns").whole().get();
-    let _tier = body.at("tier").given().map(|it| it.whole().least(1).get());
-    let family = body.at("trackingFamilyId").given().map(|it| it.text().uuid().get());
-    let node = body.at("prospectingResourceNodeId").given().map(|it| it.text().uuid().get());
-    let are_both = family.is_some_and(|it| !it.is_empty()) && node.is_some_and(|it| !it.is_empty());
-    body.refuse_if(are_both, "prospectingResourceNodeId", "Choose either mob tracking or resource prospecting.");
-    body.end()
+    let target_id = body.at("targetId").text().uuid().get();
+    body.end()?;
+    Ok(Input::Target { target_id })
 }
 
-/// `services/combat/helpers.ts` 20
-pub fn fight(call: &Call) -> Checked {
-    let mut body = Fields::new(&call.body);
-    let _zone = body.at("zoneId").text().uuid().get();
-    let _mob = body.at("mobTemplateId").given().map(|it| it.text().uuid().get());
-    let _skill = body.at("attackSkill").given().map(|it| it.one_of(SKILLS));
-    body.end()
-}
-
-// ---- The player, `routes/player.ts` 151 to 280
-
-pub fn spend_attribute_points(call: &Call) -> Checked {
-    let mut body = Fields::new(&call.body);
-    const NAMES: &[&str] = &["vitality", "strength", "dexterity", "intelligence", "luck", "evasion"];
-    let is_name = matches!(call.body.get("attribute"), Some(Json::Text(text)) if NAMES.contains(&text.as_str()));
-    body.refuse_if(!is_name, "attribute", "Invalid attribute type");
-    let _points = body.at("points").given().map_or(1, |it| it.whole().positive().get());
-    body.end()
-}
-
-pub fn change_settings(call: &Call) -> Checked {
-    let mut body = Fields::new(&call.body);
-    for name in ["combatLogSpeedMs", "explorationSpeedMs"] {
-        let _speed = body.at(name).given().map(|it| it.whole().least(100).most(1000).multiple_of(100).get());
-    }
-    let _skips = body.at("autoSkipKnownCombat").given().map(Field::flag);
-    let turns = body.at("defaultExploreTurns").given();
-    let _turns = turns.map(|it| it.whole().least(100).most(2500).multiple_of(10).get());
-    let _heals = body.at("quickRestHealPercent").given().map(|it| it.whole().least(25).most(100).multiple_of(25).get());
-    for name in ["defaultRefiningMax", "lowHpWarning"] {
-        let _flag = body.at(name).given().map(Field::flag);
-    }
-    for name in ["confirmRarity", "lootRevealRarity", "forgeConfirmRarity"] {
-        let _rarity = body.at(name).given().map(|it| it.one_of(RARITIES));
-    }
-    let _home = body.at("homeTownId").given().map(|it| it.text().uuid().get());
-    for name in [
-        "showNpcDialogue", "showItemFlavourText", "showBestiaryLore", "notifyPvpAttack", "notifyPvpScout",
-        "notifyBossAppeared", "notifyBossKilled", "notifyTurnBankFull", "notifyExpeditionStarted",
-        "notifyExpeditionFinished",
-    ] {
-        let _flag = body.at(name).given().map(Field::flag);
-    }
-    let is_empty = body.is_empty();
-    body.refuse_if(is_empty, "", "At least one setting required");
-    body.end()
-}
-
-pub fn advance_tutorial(call: &Call) -> Checked {
-    let mut body = Fields::new(&call.body);
-    let _step = body.at("step").whole().least(-1).most(13).get();
-    body.end()
-}
-
-pub fn claim_starter_weapon(call: &Call) -> Checked {
-    let mut body = Fields::new(&call.body);
-    let _weapon = body.at("weaponType").one_of(SKILLS);
-    body.end()
-}
-
-// ---- Combat templates, `routes/templates.ts` 24 to 63
-
-/// Returns whether there is a condition, and whether there is an action for it.
-fn read_slot(slot: &mut Fields) {
-    const KINDS: &[&str] = &[
-        "resource_below", "resource_above", "has_buff", "has_debuff", "no_buff", "no_debuff", "any_debuff",
-        "any_magic_dot",
-    ];
-    let _order = slot.at("sortOrder").whole().least(0).get();
-    let _action = slot.at("actionId").text().least(1).get();
-    let condition = slot.at("condition").given().map(|it| {
-        it.object(|condition| {
-            let kind = condition.at("type").one_of(KINDS);
-            let resource = condition.at("resource").given().map(|it| it.one_of(&["hp", "stamina", "mana"]));
-            let threshold = condition.at("threshold").given().map(|it| it.whole().least(0).most(100).get());
-            let effect = condition.at("effectName").given().map(|it| it.text().least(1).get());
-            let is_unclear = kind < 2 && (resource.is_none() || threshold.is_none());
-            condition.refuse_if(is_unclear, "", "resource and threshold are required for resource conditions");
-            let is_nameless = (2..6).contains(&kind) && effect.is_none();
-            condition.refuse_if(is_nameless, "", "effectName is required for buff/debuff conditions");
-        })
-    });
-    let action = slot.at("thenActionId").given().map(|it| it.text().least(1).get());
-    let has_action = action.is_some_and(|it| !it.is_empty());
-    let is_half = condition.is_some() != has_action;
-    slot.refuse_if(is_half, "", "condition and thenActionId must both be present or both absent");
-}
-
-pub fn create_template(call: &Call) -> Checked {
-    let mut body = Fields::new(&call.body);
-    let _name = body.at("name").text().least(1).most(64).get();
-    let _slots = body.at("slots").list(1, usize::MAX, |slot| slot.object(read_slot));
-    body.end()
-}
-
-pub fn change_template(call: &Call) -> Checked {
-    let mut body = Fields::new(&call.body);
-    let _name = body.at("name").given().map(|it| it.text().least(1).most(64).get());
-    let _slots = body.at("slots").given().map(|it| it.list(1, usize::MAX, |slot| slot.object(read_slot)));
-    body.end()
-}
-
-// ---- The casino, `routes/casino.ts` 31 to 52
-
-pub fn exchange_turns(call: &Call) -> Checked {
-    let mut body = Fields::new(&call.body);
-    let _turns = body.at("turns").whole().positive().get();
-    body.end()
-}
-
-pub fn bet(call: &Call) -> Checked {
-    let mut body = Fields::new(&call.body);
-    const KINDS: &[&str] = &["straight", "split", "red", "black", "odd", "even", "dozen", "column", "corner"];
-    let _kind = body.at("betType").one_of(KINDS);
-    let _value = body.at("betValue").text().get();
-    let _amount = body.at("amount").whole().positive().get();
-    body.end()
-}
-
-// ---- Guilds, `routes/guild.ts` 30 to 59 and 210 to 268
-
-pub fn found_guild(call: &Call) -> Checked {
-    let mut body = Fields::new(&call.body);
-    let _name = body.at("name").text().least(3).most(32).trim().get();
-    let _tag = body.at("tag").text().least(2).most(4).trim().get().to_uppercase();
-    let _description = body.at("description").given().map(|it| it.filled().map(|it| it.text().most(200).trim().get()));
-    body.end()
-}
-
-pub fn change_guild(call: &Call) -> Checked {
-    let mut body = Fields::new(&call.body);
-    let _mode = body.at("recruitmentMode").given().map(|it| it.one_of(&["open", "request_to_join", "closed"]));
-    let _level = body.at("minLevelRequirement").given().map(|it| it.whole().least(0).most(100).get());
-    let _tax = body.at("taxRate").given().map(|it| it.whole().least(0).most(20).get());
-    let _description = body.at("description").given().map(|it| it.filled().map(|it| it.text().most(200).trim().get()));
-    body.end()
-}
-
-pub fn contribute_turns(call: &Call) -> Checked {
-    let mut body = Fields::new(&call.body);
-    let _amount = body.at("amount").whole().positive().get();
-    let _source = body.at("source").given().map(|it| it.one_of(&["player", "guild"]));
-    body.end()
-}
-
-pub fn contribute_materials(call: &Call) -> Checked {
-    let mut body = Fields::new(&call.body);
-    let _template = body.at("templateId").text().uuid().get();
-    let _quantity = body.at("quantity").whole().positive().get();
-    body.end()
-}
-
-pub fn choose_path(call: &Call) -> Checked {
-    let mut body = Fields::new(&call.body);
-    let _path = body.at("path").one_of(&["warfare", "industry", "discovery"]);
-    body.end()
-}
-
-// ---- Support tickets, `routes/support.ts` and `services/supportTicketSchemas.ts`
-
-const STATUSES: &[&str] =
-    &["new", "needs_info", "duplicate", "accepted", "rejected", "security", "known_issue", "closed"];
-
-pub fn open_ticket(call: &Call) -> Checked {
-    const CATEGORIES: &[&str] = &["bug", "suggestion", "balance", "account", "security", "abuse", "other"];
-    const AREAS: &[&str] = &[
-        "combat", "exploration", "crafting", "inventory", "social", "guild", "casino", "payments", "auth", "mobile",
-        "performance", "other",
-    ];
-    let mut body = Fields::new(&call.body);
-    let _privacy = body.at("privacy").one_of(&["public_candidate", "private", "not_sure"]);
-    let _category = body.at("category").one_of(CATEGORIES);
-    let _area = body.at("area").one_of(AREAS);
-    let _title = body.at("title").text().trim().least(5).most(120).get();
-    let _description = body.at("description").text().trim().least(10).most(4000).get();
-    for (name, most) in [
-        ("expectedBehavior", 2000), ("actualBehavior", 2000), ("reproductionSteps", 3000), ("screen", 80),
-        ("appVersion", 80), ("apiVersion", 80), ("browser", 160), ("device", 160), ("requestId", 64),
-        ("sentryEventId", 64),
-    ] {
-        let _text = body.at(name).given().map(|it| it.text().trim().most(most).get());
-    }
-    let _attachments = body.at("attachments").given().map(|it| {
-        it.list(0, 5, |file| {
-            file.object(|file| {
-                let _name = file.at("name").text().most(160).get();
-                let _url = file.at("url").text().url().get();
-                let _type = file.at("contentType").given().map(|it| it.text().most(120).get());
-                let _size = file.at("sizeBytes").given().map(|it| it.whole().least(0).most(10_000_000).get());
-                file.nothing_else();
-            })
-        })
-    });
-    body.nothing_else();
-    body.end()
-}
-
-pub fn change_ticket(call: &Call) -> Checked {
-    const FLAGS: &[&str] = &["personal_data", "payment", "account", "security", "exploit", "harassment"];
+fn uuid(call: &Call) -> Result<String, Refusal> {
     let mut address = Fields::new(&call.address);
-    let _ticket = address.at("publicId").text().trim().like(is_ticket, "Invalid").get();
+    let id = address.at("id").text().uuid().get();
     address.end()?;
-    let mut body = Fields::new(&call.body);
-    let _status = body.at("status").given().map(|it| it.one_of(STATUSES));
-    let _note = body.at("note").given().map(|it| it.text().trim().most(2000).get());
-    let _issue = body.at("githubIssueUrl").given().map(|it| it.filled().map(|it| it.text().url().most(500).get()));
-    let _same = body.at("duplicateTicketIds").given().map(|it| it.list(0, 20, |id| id.text().trim().most(24).get()));
-    let _flags = body.at("sensitivityFlags").given().map(|it| it.list(0, 8, |flag| flag.one_of(FLAGS)));
-    let is_empty = body.is_empty();
-    body.nothing_else();
-    body.refuse_if(is_empty, "", "At least one update field is required");
-    body.end()
+    Ok(id)
 }
 
-pub fn list_tickets(call: &Call) -> Checked {
-    let mut query = Fields::new(&call.query);
-    let listed = query.at("status").given().map(|it| it.text().get()).unwrap_or(String::from("new"));
-    let statuses: Vec<&str> = listed.split(',').map(trimmed).filter(|name| !name.is_empty()).collect();
-    let unknown: Vec<&str> = statuses.iter().copied().filter(|name| !STATUSES.contains(name)).collect();
-    query.refuse_if(statuses.is_empty(), "status", "At least one support ticket status is required");
-    let problem = format!("Unsupported support ticket status: {}", unknown.join(", "));
-    query.refuse_if(!unknown.is_empty(), "status", &problem);
-    let _limit = query.at("limit").given().map(|it| it.whole_from_text().least(1).most(500).get());
-    let _after = query.at("createdAfter").given().map(|it| it.text().date_time().get());
-    query.nothing_else();
-    query.end()
+fn item(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let item_id = body.at("itemId").text().uuid().get();
+    body.end()?;
+    Ok(Input::Item { item_id })
+}
+
+fn item_batch(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let item_ids = body.at("itemIds").list(1, 50, |item| item.text().uuid().get());
+    body.end()?;
+    Ok(Input::Items { item_ids })
 }

@@ -3,6 +3,7 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 rattle_library(
     name = "api",
     deps = [
+        "//realm/accounts:accounts",
         "//realm/json:json",
         "@rattle//library/std",
     ],

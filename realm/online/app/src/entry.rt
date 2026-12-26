@@ -72,12 +72,12 @@ pub struct Admission {
     seed: u32,
 }
 
-fn decode(raw: &str) -> Option<String> {
+fn decode(raw: &str, form: bool) -> Option<String> {
     let mut out = Vec::new();
     let mut bytes = raw.bytes();
     while let Some(b) = bytes.next() {
         out.push(match b {
-            b'+' => b' ',
+            b'+' if form => b' ',
             b'%' => {
                 let a = (bytes.next()? as char).to_digit(16)?;
                 let b = (bytes.next()? as char).to_digit(16)?;
@@ -90,11 +90,32 @@ fn decode(raw: &str) -> Option<String> {
 }
 
 fn query(raw: &str) -> Option<Json> {
-    let pairs = raw.split('&').filter(|pair| !pair.is_empty()).map(|pair| {
+    let mut pairs = Vec::new();
+    let mut positions = BTreeMap::new();
+    for pair in raw.split('&').take(1000).filter(|pair| !pair.is_empty()) {
         let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
-        Some((decode(name)?, Json::Text(decode(value)?)))
-    });
-    Some(Json::Object(pairs.collect::<Option<Vec<_>>>()?))
+        let name = decode(name, true)?;
+        let value = Json::Text(decode(value, true)?);
+        if let Some(&place) = positions.get(&name) {
+            let (_, first): &mut (String, Json) = pairs.get_mut(place)?;
+            if let Json::List(items) = first { items.push(value); }
+            else { *first = Json::List(vec![std::mem::replace(first, Json::Null), value]); }
+        } else {
+            positions.insert(name.clone(), pairs.len());
+            pairs.push((name, value));
+        }
+    }
+    Some(Json::Object(pairs))
+}
+
+// Decode only captured segments, after matching. An escaped slash belongs to the parameter.
+fn address(mut params: Json) -> Option<Json> {
+    if let Json::Object(fields) = &mut params {
+        for (_, value) in fields {
+            if let Json::Text(raw) = value { *raw = decode(raw, false)?; }
+        }
+    }
+    Some(params)
 }
 
 fn method(method: Method) -> Option<routes::Method> {
@@ -171,9 +192,10 @@ impl Game {
     }
 
     pub fn route(&mut self, request: &Request, id: &str, now: u64) -> Result<Dispatch, Refusal> {
+        let path = request.path.strip_suffix('/').unwrap_or(&request.path);
         let trial = self.trial && request.method == Method::Post && request.path == "/api/v1/turns/spend";
         let matched = if trial { routes::find(routes::Method::Get, "/api/v1/turns") }
-            else { method(request.method).and_then(|m| routes::find(m, &request.path)) };
+            else { method(request.method).and_then(|m| routes::find(m, path)) };
         if let Some((route, _)) = &matched {
             if route.path.starts_with("/health") {
                 let well = self.board.connected() > 0 && self.board.beat().is_some_and(|beat| beat < Duration::from_secs(3));
@@ -186,7 +208,8 @@ impl Game {
                 _ => return Err(internal()),
             }
         };
-        let Some((route, address)) = matched else { return Ok(missing(request.method, &request.path)) };
+        let Some((route, params)) = matched else { return Ok(missing(request.method, &request.path)) };
+        let address = address(params).ok_or_else(internal)?;
         let seed = (self.seed)(id).ok_or_else(internal)?;
         let claims = request.token.as_ref().and_then(|raw| jwt::check(raw.as_bytes(), now / 1000, &self.secret));
         let sender = match &claims {
@@ -232,12 +255,28 @@ impl Game {
                 _ => {}
             }
         }
-        routes::check(a.route, &a.call)?;
+        let input = routes::check(a.route, &a.call)?;
         for part in [onlinehero::route] {
-            if let Some(action) = part(a.route, &a.call, a.claims.as_ref(), &a.id, a.seed)? {
+            if let Some(action) = part(a.route, &input, a.claims.as_ref(), &a.id, a.seed)? {
                 return Ok(Dispatch::Do(action));
             }
         }
         Err(refusal(404, "NOT_FOUND", "Not found"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decode_segments_after_matching_and_group_query_values() {
+        let (_, params) = routes::find(routes::Method::Get, "/api/v1/boss/a+b%2Fc").unwrap();
+        assert!(address(params) == Some(object! { "id": "a+b/c" }));
+        let expected = Json::List(vec![Json::from("x y"), Json::from("x+y"), Json::from("")]);
+        let fields = query("status=x+y&limit=5&%73tatus=x%2By&status").unwrap();
+        assert!(fields.get("status") == Some(&expected));
+        assert!(fields.get("limit") == Some(&Json::from("5")));
+        assert!(decode("%ff", false).is_none() && decode("a%0", true).is_none());
     }
 }
