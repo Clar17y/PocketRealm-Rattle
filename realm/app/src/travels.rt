@@ -145,6 +145,13 @@ pub fn validate(g: &Game) -> Outcome<()> {
     let known = w.pos.known & !last.revealed;
     if way.len() != t.hops.len() + 1 || last.offered == 0 || !atlas::known(known, first.from)
         || way.iter().any(|&zone| !atlas::known(known, zone)) { return Err(BAD_SAVE); }
+    // A later knockout can clear the breadcrumb but cannot change home.
+    // An interrupted final hop never sets its intended town as home.
+    let reached = t.hops.iter().map(|h| h.from).chain([last.from])
+        .chain((last.end == last.to).then_some(last.to));
+    if reached.filter(|&zone| atlas::town(zone)).last().is_some_and(|town| town != w.pos.home) {
+        return Err(BAD_SAVE);
+    }
     // The last report has a template log exactly if the whole way used templates.
     let custom = g.patrol.rows[patrol::TRAVEL].is_some();
     // Attributes stay fixed, but gear that was intact on departure may
@@ -244,6 +251,9 @@ mod tests {
         w.pos.previous = 4;
         world::sync(&mut g);
         g.hero.turns = 60_000;
+        // The hunter stopped an hour after reaching the forest. Start the
+        // balance at departure so the fare tests earn no intervening turns.
+        g.hero.turn_at = at;
         g.hero.hp = g.view(at).unwrap().max_hp;
         g.hero.hp_at = at;
         reopened(&g, at);
@@ -295,6 +305,16 @@ mod tests {
         let mut poor = g.clone();
         poor.hero.turns = 0;
         assert_eq!(go(&poor, poor.version, 0, at).err(), Some("INSUFFICIENT_TURNS"));
+        // The final available revision buys exactly one hop. A repeated
+        // form is stale even when the next revision cannot be issued.
+        let mut late = g.clone();
+        late.version = u32::MAX - 1;
+        let (last, receipt) = go(&late, late.version, 0, at).unwrap();
+        assert!(matches!(receipt, Receipt::Way(0, Some("REVISION_LIMIT"))));
+        assert_eq!((world::zone(&last), last.version), (1, u32::MAX));
+        assert_eq!(go(&last, late.version, 0, at).err(), Some("STALE_FORM"));
+        assert_eq!(go(&last, last.version, 0, at).err(), Some("REVISION_LIMIT"));
+        reopened(&last, at);
         // Exactly the first fare, and one turn less than the second one.
         for (more, stop) in [(0, 1), (49, 1), (50, 0)] {
             let mut g = g.clone();
@@ -320,7 +340,10 @@ mod tests {
         assert!(raw.starts_with("PR53 0 1 2 150 "));
         let edits: [fn(&mut Hop); 12] = [
             |h| h.from = 3, |h| h.from = 1, |h| h.spent += 1, |h| h.spent = 0, |h| h.start_hp = 0, |h| h.start_hp = 1,
-            |h| h.skill_xp += 1000, |h| h.character_xp += 1, |h| h.drops[0].1 = 0, |h| h.drops[0].1 += 1000,
+            // Each victory rounds down separately. Even a single combined
+            // grant cannot yield this much character experience.
+            |h| h.skill_xp += 1000, |h| h.character_xp = h.skill_xp * 3 / 10 + 1,
+            |h| h.drops[0].1 = 0, |h| h.drops[0].1 += 1000,
             |h| { let d = h.drops[0]; h.drops.push(d) }, |h| h.events.clear(),
         ];
         // A free return is a possible first hop, but it has no fights.

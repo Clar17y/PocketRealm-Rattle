@@ -332,7 +332,7 @@ WORLD_CONTROLS = {
         "track-an-absent-family": ("pull", "if !tracked { return weight; }", "", "exact plain"),
         "share-without-a-cap": ("share", ".min(fp(1))", "", "exact"),
         "share-for-every-level": ("share", "level.saturating_sub(required)", "level", "exact"),
-        "track-above-the-choice": ("reach", "if tier <= asked { best = best.max(tier); }", "best = best.max(tier);", "loop-tier"),
+        "track-above-the-choice": ("reach", "if tier <= asked { best = best.max(tier); }", "best = best.max(tier);", "loop-tier-preserved"),
         "forget-the-focus": ("split", "aim / 256", "0", "whole"),
         "round-estimates-down": ("nearest", "(scaled + half)", "scaled", "exact"),
         "promise-a-cache": ("percent", ".min(99)", "", "exact bound"),
@@ -1204,6 +1204,10 @@ def check_world():
             if name == "local-event-everywhere":
                 return goals, goals[:2]
             no_example = {"form-claims-deed", "keep-attribute-points", "boss-takes-no-place", "event-beside-boss", "third-in-zone", "boss-in-full-zone", "find-without-limits",
+                          "track-at-full-rate", "prospect-all-sites", "prospect-twice-the-places", "leave-other-families",
+                          "track-an-absent-family", "share-without-a-cap", "share-for-every-level", "track-above-the-choice",
+                          "round-estimates-down", "promise-a-cache", "warn-before-the-bonus", "rest-one-turn-short",
+                          "parts-of-a-mana-point", "odd-rest-turns", "mines-below-deep-forest", "quarter-is-small",
                           "rate-upside-down", "draw-while-resting", "second-everywhere", "event-off-the-minute",
                           "boss-without-damage", "drops-as-yield", "event-without-rest", "count-family-twice", "fifth-event",
                           "wrong-find", "swap-health-and-damage", "same-effect-twice", "forget-latest-boss",

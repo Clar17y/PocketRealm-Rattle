@@ -1116,7 +1116,7 @@ impl Game {
                 site::abandon(&mut next, id)?;
                 return Ok((next, Receipt::Abandoned(id)));
             }
-            Action::Estimate(_) => return Err("INVALID_STATE"),
+            Action::Estimate(_) | Action::Way(_) => return Err("INVALID_STATE"),
             Action::Explore(offer, tier) if location >= 2 => {
                 world::explore(&mut next, time, offer, tier, true)?;
                 return Ok((next, Receipt::WorldJourney));
@@ -1300,6 +1300,8 @@ pub enum Action {
     Rest(u32, u32),
     Train(u32, u32, u32),
     Travel(u32),
+    /// A route submitted as one form and settled as individual Travel actions.
+    Way(u32),
     Gather(u32, u32),
     Sell(u32, u32),
     Craft(u32, u32),

@@ -210,6 +210,12 @@ pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
             let a = fields(text, &["rev"])?;
             Ok((a[0], Action::Rest(3, 0)))
         }
+        // A way and a single hop have the same locks. A one-hop form
+        // must never pay for an unexpected route to a distant place.
+        "/play/travel" if text.split('&').any(|field| field.starts_with("route=")) => {
+            let a = fields(text, &["rev", "route"])?;
+            Ok((a[0], Action::Way(a[1])))
+        }
         "/play/travel" => {
             let a = fields(text, &["rev", "destination"])?;
             Ok((a[0], Action::Travel(a[1])))

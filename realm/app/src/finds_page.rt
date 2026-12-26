@@ -71,18 +71,29 @@ pub fn places(g: &Game, now: u64) -> Outcome<Vec<Place>> {
     Ok(found)
 }
 
-// The two maps number their finds independently.
-fn number(forest: bool, id: u32) -> u32 { id.saturating_mul(2).saturating_add(!forest as u32) }
+fn lair_row(l: &Lair) -> Row { (l.plan.live.count_ones(), l.at, l.id) }
 
-fn lair_row(l: &Lair) -> Row { (l.plan.live.count_ones(), l.at, number(l.forest, l.id)) }
+fn place_row(p: &Place) -> Row { (0, p.at, p.id) }
 
-fn place_row(p: &Place) -> Row { (0, p.at, number(p.forest, p.id)) }
+/// Reports link into the current list, after expired sites have been removed.
+/// Within a zone IDs increase in discovery order, even for tied times.
+pub fn site_link(g: &Game, id: u32) -> Option<String> {
+    let zone = world::zone(g);
+    let forest = g.journey.iter().filter(|_| zone == atlas::FOREST_EDGE).flat_map(|j| &j.sites).map(|s| s.id);
+    let world = g.world.iter().flat_map(|w| &w.sites).filter(|s| s.zone == zone).map(|s| s.id);
+    let mut ids = forest.chain(world).rev();
+    let newer = ids.position(|other| other == id)?;
+    if newer + ids.count() < journeys::ROWS { return Some(format!("/sites#site-{}", id)); }
+    Some(format!("/sites/{}/all/recent/{}#site-{}", zone, newer / journeys::ROWS + 1, id))
+}
 
-// The proved order, one comparison at a time.
-fn sort<T>(list: &mut [T], row: impl Fn(&T) -> Row, danger: bool) {
+// The two maps allocate full-width IDs independently. Break exact ties
+// separately so high identifiers cannot collide at the end of a campaign.
+fn sort<T>(list: &mut [T], row: impl Fn(&T) -> (Row, bool), danger: bool) {
     list.sort_by(|a, b| {
-        let (a, b) = (row(a), row(b));
+        let ((a, first), (b, second)) = (row(a), row(b));
         journeys::before(&[b], a, danger).cmp(&journeys::before(&[a], b, danger))
+            .then(first.cmp(&second))
     });
 }
 
@@ -204,7 +215,7 @@ pub fn sites(out: &mut String, g: &Game, v: &View, path: &str, now: u64, blocked
     let families = offers(all.iter().map(|l| l.family), family, family_name);
     let mut rows: Vec<Lair> = all.into_iter()
         .filter(|l| zone.is_none_or(|z| l.zone == z) && family.is_none_or(|f| l.family == f)).collect();
-    sort(&mut rows, lair_row, danger);
+    sort(&mut rows, |l| (lair_row(l), l.forest), danger);
     let _ = write!(out, r#"<section class="sites"><h2>Discovered sites · {}</h2>"#, rows.len());
     filter(out, "Zone", &zones.iter().map(|o| (List::Sites(o.0, family, danger), o.1)).collect::<Vec<_>>(), list);
     filter(out, "Family", &families.iter().map(|o| (List::Sites(zone, o.0, danger), o.1)).collect::<Vec<_>>(), list);
@@ -274,17 +285,19 @@ fn place_card(out: &mut String, g: &Game, v: &View, p: &Place, full: bool, asked
     // every action can put the last one beyond the player's balance.
     let cost = marks.price(r.item);
     let gross = |net: u64| g.guild.boon().price(net.min(95_040) as u32).min(available) as u64;
-    let full_cost = gross(journeys::proposed(cost, p.left, each, available));
-    let turns = asked.map_or(full_cost, |n| n as u64);
+    let full_cost = g.guild.boon().price(journeys::proposed(cost, p.left, each, 95_040) as u32);
+    let turns = asked.unwrap_or(full_cost.min(available));
+    let _ = write!(out, "<p>Turn Investment · {} turns to exhaust this place</p>", amount(full_cost as u64));
     let path = if p.forest { "gather" } else { "gather-world" };
-    let key = number(p.forest, p.id);
+    let key = 2 * p.id as u64 + !p.forest as u64;
     let _ = write!(out, r#"<form method="post" action="/play/{}">
 <input type="hidden" name="rev" value="{}"><input type="hidden" name="node" value="{}">
 <label>Turns to spend<input type="number" name="turns" list="turns-{}" min="{}" max="{}" value="{}" required></label>
 <button formaction="/play/estimate-{}">Estimate</button><button aria-label="Gather {}">Gather</button></form>"#,
         path, g.version, p.id, key, unit, available, turns, path, label);
-    estimates::presets(out, &format!("turns-{}", key), [1, 2, 3, 4].map(|n| gross(journeys::suggested(n, cost, p.left, each, available))));
-    estimates::gathering(out, p, turns as u32, level, &marks, g.guild.tax(), &hint);
+    let offers = [1, 2, 3, 4].map(|n| gross(journeys::suggested(n, cost, p.left, each, available)));
+    estimates::presets(out, &format!("turns-{}", key), offers, estimates::QUARTERS);
+    estimates::gathering(out, p, turns, level, &marks, g.guild.tax(), &hint);
     out.push_str("</article>");
     Ok(())
 }
@@ -294,7 +307,7 @@ pub fn gathering(out: &mut String, g: &Game, v: &View, path: &str, now: u64, ful
     let List::Places(skill, zone) = list else { return Err("NOT_FOUND") };
     let mut rows = places(g, now)?;
     rows.retain(|p| p.resource.skill == skill && zone.is_none_or(|z| p.resource.zone == z));
-    sort(&mut rows, place_row, false);
+    sort(&mut rows, |p| (place_row(p), p.forest), false);
     let (icon, name) = page::skill(skill);
     out.push_str(r#"<section class="sites">"#);
     page::scene(out, world::zone(g), page::here(g), "Gathering", true);
@@ -325,6 +338,16 @@ mod tests {
     use crate::state::{Action, Receipt};
 
     const NOW: u64 = 1_700_000_000_000;
+
+    #[test]
+    fn tied_times_keep_large_identifiers_and_both_maps_distinct() {
+        let mut rows = [((1, NOW, u32::MAX - 2), false), ((1, NOW, u32::MAX - 1), true), ((1, NOW, u32::MAX - 1), false)];
+        for danger in [false, true] {
+            sort(&mut rows, |r| *r, danger);
+            assert_eq!(rows.map(|(r, forest)| (r.2, forest)), [(u32::MAX - 1, false), (u32::MAX - 1, true), (u32::MAX - 2, false)]);
+            rows.reverse();
+        }
+    }
 
     #[test]
     fn every_view_has_one_address() {
@@ -366,6 +389,13 @@ mod tests {
             }
         }
         assert_eq!(cards(&read("/sites")), cards(&read("/sites/2/all/danger/1")));
+        let mut visible = g.clone();
+        world::clear(&mut visible, later);
+        for l in &local {
+            let link = site_link(&visible, l.id).unwrap();
+            let (path, anchor) = link.split_once('#').unwrap();
+            assert!(read(path).contains(&format!(r#"id="{}""#, anchor)));
+        }
         // Another family leaves nothing, and an undiscovered zone keeps its name.
         assert!(read("/sites/2/18/danger/1").contains("No encounter sites match these filters."));
         assert_eq!(render(&g, "/sites/9/all/danger/1", later, None).err(), Some("NOT_FOUND"));
@@ -390,6 +420,7 @@ mod tests {
         // 20 units at three for each action take seven actions.
         let html = read(&g, "/gathering");
         assert!(html.contains("Places · 2<") && html.contains(r#"value="210" required"#) && html.contains("Will exhaust node completely"));
+        assert!(html.contains("210 turns to exhaust this place"));
         assert!(html.contains("7 actions x 1 base x 3.0") && html.contains("20 / 100 remaining") && html.contains("Tiny Tin Ore"));
         let ask = |turns| g.change(g.version, Action::Estimate(Draft::Gather(false, id, turns)), at);
         assert_eq!((ask(0).err(), ask(95_041).err()), (Some("INVALID_TURNS"), Some("INVALID_TURNS")));

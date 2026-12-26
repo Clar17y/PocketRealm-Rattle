@@ -1045,6 +1045,43 @@ mod tests {
     }
 
     #[test]
+    fn a_seven_hop_report_keeps_the_town_reached_on_the_way() {
+        use crate::travels::Hop;
+        let mut g = Game::decode(campaign("PR5", false).as_bytes(), NOW).unwrap();
+        let j = g.journey.as_mut().unwrap();
+        j.exits = 3;
+        j.last.prior_exits = 3;
+        j.last.before = 20_000;
+        j.progress = 20_000;
+        let mut w = read(EMPTY).unwrap();
+        w.pos = atlas::Position { zone:5, previous:3, home:7, known:atlas::ALL_KNOWN };
+        w.trip = Some(Trip {
+            stats:attributes::starter(), worn:[0;12], form:styles::PLAIN, boon:Boon::NONE,
+            at:NOW, from:3, to:5, end:5, offered:150, spent:150, level:1, tier:0,
+            before:0, after:0, revealed:0, skill_xp:0, character_xp:0,
+            lost:0, start_hp:35, end_hp:35, mask:0, drops:Vec::new(), events:Vec::new(),
+            marks:event_log::CALM, found:event_log::NOTED,
+        });
+        g.world = Some(w);
+        // The first return is free. Thornwall charges the destination's fare.
+        for (from, spent) in [(10, 0), (8, 400), (7, 250), (6, 250), (2, 150), (1, 50)] {
+            g.travels.hops.push(Hop { from, spent, start_hp:35, skill_xp:0, character_xp:0,
+                drops:Vec::new(), events:Vec::new() });
+        }
+        let raw = g.encode();
+        assert_eq!(Game::decode(&raw, NOW).unwrap().encode(), raw);
+        let refused = |g: &Game| assert_eq!(Game::decode(&g.encode(), NOW).err(), Some(BAD_SAVE));
+        g.world.as_mut().unwrap().pos.home = 0;
+        refused(&g);
+        g.world.as_mut().unwrap().pos.home = 7;
+        g.travels.hops[2].spent = 0;
+        refused(&g);
+        g.travels.hops[2].spent = 250;
+        g.travels.hops[3].from = 9;
+        refused(&g);
+    }
+
+    #[test]
     fn preserve_inner_campaign_and_check_projection() {
         for tag in ["PR5", "PR6", "PR7"] {
             for stash in [false, true] {

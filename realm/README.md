@@ -40,6 +40,8 @@ The training roster contains a Forest Rat, a Forest Wolf and a Forest Spider. Ch
 
 At Forest Edge, [Hunt](wilds/README.md) spends 50 turns and uses your own resources. Fight one of eleven creatures, earn combat XP and loot, or risk losing gold and returning home injured. The [encounter results](wilds/results/REPORT.md) cover victories, defeats, draws and restarts.
 
+Use [Exploration Focus and auto-travel](journeys/README.md) to track a family, prospect for a resource, preview a turn offer or reach a distant site. Browse sites and gathering places across all known zones.
+
 [Exploration](trail/README.md) adds independently decaying gathering spots, encounter sites and hidden caches. Survive ambushes, advance through four tiers and [see what you keep if a journey ends early](trail/results/REPORT.md).
 
 Choose **Map** to see what you have discovered. [Visit the other nine locations](atlas/README.md) when you find their paths. Each wilderness has its own progress, enemies, sites and deposits. Check the [travel results](atlas/results/REPORT.md) for examples of a free return, an interrupted trip and a change of home town.

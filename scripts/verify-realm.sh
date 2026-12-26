@@ -80,6 +80,7 @@ tests=(
     //realm/siteplay:siteplay_test
     //realm/wiki:wiki_test
     //realm/tutorial:tutorial_test
+    //realm/journeys:journeys_test
     //realm/seasons:seasons_test
 )
 probes=(
@@ -138,6 +139,7 @@ probes=(
     //realm/siteplay/probe:probe
     //realm/wiki/probe:probe
     //realm/tutorial/probe:probe
+    //realm/journeys/probe:probe
     //realm/seasons/probe:probe
 )
 "${bazel_cmd[@]}" test --test_output=errors "${tests[@]}"
@@ -295,6 +297,8 @@ check_probe wiki wiki_replay
 check_campaign wiki arrival_compare wiki_read lore_read
 check_probe tutorial tutorial_replay
 check_campaign tutorial tutorial_restart
+check_probe journeys focus_replay
+check_campaign journeys focus_restart
 check_probe seasons season_replay
 check_campaign seasons season_restart
 python3 -B -m unittest discover -s measure -p test_mutations.py

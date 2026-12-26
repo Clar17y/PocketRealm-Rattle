@@ -114,7 +114,9 @@ def verify_map(response, plan):
         price = "Free return" if free else f"{fare} turns"
         verb = "Return to" if free else "Travel to"
         routes.append((price, NAMES[target], str(plan.rev), str(target), f"{verb} {NAMES[target]}"))
-    check("travel controls", page.count('action="/play/travel"'), len(routes))
+    distant = [str(i) for i in range(11) if KNOWN & (1 << i) and i != HOME and i not in FARES]
+    check("travel controls", page.count('action="/play/travel"'), len(routes) + len(distant))
+    check("auto-travel destinations", re.findall(r'name="route" value="(\d+)"', page), distant)
     check("routes", re.findall(
         r'<small>Travel · ([^<]+)</small><h3>([^<]+)</h3><p>Safe passage</p></div>'
         r'<form method="post" action="/play/travel">\s*'

@@ -57,13 +57,24 @@ pub fn share(part: u32, whole: u32) -> u64 {
     (200 * part + whole) / (2 * whole)
 }
 
-/// Turns that a field offers. Equal ones only once.
-pub fn presets(out: &mut String, id: &str, turns: [u64; 4]) {
-    let mut turns = turns.to_vec();
-    turns.dedup();
+pub const QUARTERS: [&str; 4] = ["25%", "50%", "75%", "Full"];
+
+/// Cap and rounding can give several presets the same number of turns.
+pub fn presets(out: &mut String, id: &str, turns: [u64; 4], labels: [&str; 4]) {
     let _ = write!(out, r#"<datalist id="{}">"#, id);
-    for n in turns { let _ = write!(out, r#"<option value="{}"></option>"#, n); }
+    for (i, n) in turns.into_iter().enumerate() {
+        if n == 0 || i > 0 && turns[i - 1] == n { continue; }
+        let names = labels[i..].iter().zip(&turns[i..]).take_while(|(_, t)| **t == n)
+            .map(|(&label, _)| label).collect::<Vec<_>>().join(" / ");
+        let _ = write!(out, r#"<option value="{}" label="{}"></option>"#, n, names);
+    }
     out.push_str("</datalist>");
+}
+
+fn tax_note(out: &mut String, turns: u32, rate: u32) {
+    if rate > 0 {
+        let _ = write!(out, "<p>{} effective ({}% tax)</p>", amount(turns as u64), rate);
+    }
 }
 
 fn expected(n: Shown, tenths: bool) -> String {
@@ -74,7 +85,7 @@ fn expected(n: Shown, tenths: bool) -> String {
     }
 }
 
-fn tier_name(tier: u32) -> &'static str {
+pub fn tier_name(tier: u32) -> &'static str {
     match tier { 1 => "Outskirts", 2 => "Interior", 3 => "Depths", _ => "Apex" }
 }
 
@@ -146,6 +157,7 @@ pub fn exploring(out: &mut String, g: &Game, turns: u32, aim: u32) -> Outcome<()
 <dl><div><dt>Ambushes</dt><dd>{}</dd></div><div><dt>Sites</dt><dd>{}</dd></div><div><dt>Resources</dt><dd>{}</dd></div><div><dt>Rare Find</dt><dd>{}%</dd></div></dl>"#,
         amount(turns as u64), asked, if focus == 0 { "" } else { " · " }, focus_name(focus), expected(sight.ambushes, true),
         expected(sight.sites, false), expected(sight.places, false), sight.cache);
+    tax_note(out, turns, g.guild.tax());
     if let Some(why) = paused(own, asked, tier) {
         let _ = write!(out, "<p>{}</p>", why);
     } else if asked < land::unlocked(zone, progress) {
@@ -158,11 +170,13 @@ pub fn exploring(out: &mut String, g: &Game, turns: u32, aim: u32) -> Outcome<()
 
 pub fn gathering(out: &mut String, p: &Place, turns: u32, level: u32, marks: &Marks, tax: u32, hint: &str) {
     let r = &p.resource;
-    let h = journeys::harvest(guildworks::lowered(turns, tax), marks.price(r.item), p.left, r.base_yield, level, r.level, marks.harvest(r.item));
+    let effective = guildworks::lowered(turns, tax);
+    let h = journeys::harvest(effective, marks.price(r.item), p.left, r.base_yield, level, r.level, marks.harvest(r.item));
     let bonus = level.saturating_sub(r.level);
     let factor = if bonus == 0 { String::new() } else { format!(" x {}.{}", 1 + bonus / 10, bonus % 10) };
     let _ = write!(out, r#"<div class="estimate"><h4>Estimated Yield · {} turns</h4><p><b>{}</b> · {} action{} x {} base{}{}</p>"#,
         amount(turns as u64), h.quantity, h.actions, if h.actions == 1 { "" } else { "s" }, r.base_yield, factor, hint);
+    tax_note(out, effective, tax);
     if h.exhausts { out.push_str("<p>WARNING: Will exhaust node completely</p>"); }
     out.push_str("</div>");
 }
@@ -178,6 +192,8 @@ pub fn rest_turns(g: &Game, v: &View, now: u64) -> Outcome<(u32, [u64; 4])> {
 pub fn resting(out: &mut String, g: &Game, pool: u32, turns: u32, now: u64) -> Outcome<()> {
     let whole = |x: F| -> u32 { FloatCast::cast(x) };
     let _ = write!(out, r#"<div class="estimate"><h3>Expected after {} turns</h3>"#, amount(turns as u64));
+    let effective = guildworks::lowered(turns, g.guild.tax());
+    tax_note(out, effective, g.guild.tax());
     let pools = [("HP", camp::hp_info(&g.hero, now)?), ("Stamina", camp::stamina_info(&g.hero, now)?), ("Mana", camp::mana_info(&g.hero, now)?)];
     for (i, (name, p)) in (0..).zip(pools) {
         if pool != 0 && pool != i { continue; }
@@ -185,7 +201,7 @@ pub fn resting(out: &mut String, g: &Game, pool: u32, turns: u32, now: u64) -> O
             out.push_str(match i { 0 => "<p>HP is full — resting will still restore stamina &amp; mana</p>", 1 => "<p>Stamina is full</p>", _ => "<p>Mana is full</p>" });
             continue;
         }
-        let r = journeys::relief(i != 0, p.maximum, p.current, p.per_turn, guildworks::lowered(turns, g.guild.tax()));
+        let r = journeys::relief(i != 0, p.maximum, p.current, p.per_turn, effective);
         let _ = write!(out, "<p>{} Restored <b>+{}</b> · Result {} → {} · Turns Used {}</p>", name, whole(r.amount), p.current,
             whole(r.result), r.turns);
     }
@@ -201,6 +217,14 @@ mod tests {
     use crate::state::{Action, Receipt};
 
     const NOW: u64 = 1_700_000_000_000;
+
+    #[test]
+    fn repeated_presets_share_one_offer_and_keep_their_labels() {
+        let mut html = String::new();
+        presets(&mut html, "rest-turns", [10, 20, 20, 20], QUARTERS);
+        assert_eq!(html.matches("<option ").count(), 2);
+        assert!(html.contains(r#"value="20" label="50% / 75% / Full""#));
+    }
 
     #[test]
     fn an_estimate_answers_with_its_own_values_and_changes_nothing() {
@@ -219,7 +243,7 @@ mod tests {
         for text in ["<dt>Ambushes</dt><dd>~10<", "<dt>Sites</dt><dd>~1<", "<dt>Resources</dt><dd>~3<", "<dt>Rare Find</dt><dd>33%<",
             r#"<option value="35" selected>"#, r#"value="2000" required"#] { assert!(html.contains(text), "{text}"); }
         let plain = render(&g, "/explore", at, None).unwrap();
-        for text in [r#"<option value="0" selected>None<"#, "<dt>Ambushes</dt><dd>~", "Prospect Maple Log · Gathering locked until Woodcutting 5"] {
+        for text in [r#"<option value="0" selected>None<"#, "<dt>Ambushes</dt><dd>0.5<", "Prospect Maple Log · Gathering locked until Woodcutting 5"] {
             assert!(plain.contains(text), "{text}");
         }
         assert!(plain.contains("Discover a mob family in this zone before you can track it.") && !plain.contains(">Track "));
