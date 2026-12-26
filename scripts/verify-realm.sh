@@ -76,6 +76,7 @@ tests=(
     //realm/accounts:accounts_test
     //realm/vex:vex_test
     //realm/worldevents:worldevents_test
+    //realm/connections:connections_test
     //realm/siteplay:siteplay_test
 )
 probes=(
@@ -275,6 +276,7 @@ check_campaign vex vex_restart
 node realm/checks/event_data.mjs
 check_probe worldevents event_replay event_effects
 check_campaign worldevents event_restart
+check_campaign connections connection_stress
 check_probe pvp pvp_replay
 check_campaign pvp pvp_restart
 check_probe raids raid_replay

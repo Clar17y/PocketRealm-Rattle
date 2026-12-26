@@ -40,7 +40,7 @@ We made two further checks by hand. They have no script or record in this reposi
 An independent review of this release raised four limits. None of them is repaired here.
 
 * **Another member's local server can take a session.** Browsers do not separate cookies by port. They send the game's cookie to any port on `127.0.0.1` when the address starts with the game's own path, and every member knows that path. If a player opens a page that another member serves on this computer, in the same browser profile, that member can receive the cookie and play as them. The isolation above assumes that nobody does this.
-* **One slow connection holds up everyone.** The server answers one request at a time. Each read has a three-second limit, but the whole request has none.
+* **One slow connection holds up everyone.** The server answers one request at a time. Each read has a three-second limit, but the whole request has none. This was [repaired later](../../connections/README.md).
 * **The very first write cannot be resumed.** If the process dies before its first file is in place, the next start may refuse the directory. Nobody has played in it by then. The later steps of creating a world can be resumed.
 * **Two errors link to the solo character list.** It refuses a party member, but their session stays valid. After a form for another character, the menu on the same page still works. If the character's own file cannot be opened, only **Friends** and **Sign out** work until the host repairs it.
 

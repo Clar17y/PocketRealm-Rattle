@@ -749,6 +749,34 @@ WORLD_CONTROLS = {
         "heal-over-maximum": ("mend", "cap.min(h.0 + amount.saturating_sub(h.1))", "h.0 + amount.saturating_sub(h.1)", "exact bound"),
         "last-side-wins-double-knockout": ("verdict", "if theirs == 0 { DRAW } else { LOSS }", "LOSS", "exact"),
     }),
+    "connections": (("missing", "end.saturating_sub(have).min(CHUNK)", "CHUNK.min(end.saturating_sub(have))"), {
+        "one-millisecond-more": ("over", ">= PATIENCE", "> PATIENCE", "exact"),
+        "hurry-the-game": ("over", "seat.turn == 0 && ", "", "exact"),
+        "sleep-beside-a-request": ("left", "else { 0 }", "else { PATIENCE }", "exact"),
+        "sleep-past-a-client": ("pause", "left(*seat, now).min(pause(rest, now, until) as u64) as u32",
+                                "pause(rest, now, until)", "exact timely late busy"),
+        "sleep-past-the-look": ("pause", "until.saturating_sub(now).min(LONGEST) as u32", "LONGEST as u32", "exact look"),
+        "look-every-millisecond": ("pause", "until.saturating_sub(now).min(LONGEST)", "until.saturating_sub(now).min(1)", "exact"),
+        "drop-a-complete-request": ("key", "if seat.turn == 0 { Some(seat.since) } else { None }", "Some(seat.since)", "exact"),
+        "drop-the-newest": ("least", "k < mine", "k > mine", "least"),
+        "look-at-the-first-only": ("least", "Some((i, k)) => Some((i + 1, k)),", "Some(_) => None,", "none"),
+        "one-place-off": ("least", "Some((i, k)) => Some((i + 1, k)),", "Some((i, k)) => Some((i, k)),", "own"),
+        "confuse-the-lists": ("longest", "least(seats, true)", "least(seats, false)", "waiting first none"),
+        "last-come-first": ("next", "least(seats, false)", "least(seats, true)", "complete none"),
+        "one-place-more": ("crowded", "seats.len() > PLACES", "seats.len() > PLACES + 1", "exact"),
+        "forget-the-bytes": ("crowded", " || total(seats) > HELD", "", "exact"),
+        "largest-for-all": ("total", "seat.held.saturating_add(total(rest))", "seat.held.max(total(rest))", "exact"),
+        "read-the-next-request": ("missing", "end.saturating_sub(have).min(CHUNK)", "CHUNK", "inside complete"),
+        "read-all-at-once": ("missing", ".min(CHUNK)", "", "chunk"),
+        "end-without-a-blank-line": ("head_end", " && bytes[i + 3] == b'\\n'", "", "returns-then-bytes-eq13-clause-found"),
+        "cut-the-blank-line": ("head_end", "Ok(i + 4)", "Ok(i + 3)", "returns-then-bytes-eq10-clause-found"),
+        "skip-a-byte": ("head_end", "let mut i = from;", "let mut i = from.saturating_add(1);", "loop-i-init"),
+        "look-at-every-second-byte": ("head_end", "i += 1;", "i = i.saturating_add(2);", "loop-i-preserved"),
+        "shut-too-late": ("shut", ">= QUEUE", "> QUEUE", "exact"),
+        "shut-out-the-newcomer": ("complete", "if seat.turn == 0 { complete(rest) } else { complete(rest).saturating_add(1) }",
+                                  "complete(rest).saturating_add(1)", "exact"),
+        "one-entry-too-many": ("poll_set", "(set, count)", "(set, count + 1)", "size"),
+    }),
     "worldevents": (("resting", "now.saturating_sub(last) <= 1_800_000", "1_800_000 >= now.saturating_sub(last)"), {
         "short-zone-event": ("lifetime", "21_600_000", "14_400_000", "exact"),
         "end-a-moment-late": ("left", "now.saturating_sub(e.start)", "now.saturating_sub(e.start).saturating_sub(1)",
@@ -1136,7 +1164,12 @@ def check_world():
                           "forget-experience", "free-travel", "half-luck", "kind-twice", "late-tier", "member-rerolls", "path-before-project", "raise-by-tax",
                           "renown-after-reroll", "renown-before-treasury", "repeat-kind", "reroll-to-open-kind", "round-tax-up", "same-category",
                           "scroll-first", "shuffle-from-front", "skip-apothecary", "sum-perks", "swap-kinds", "tax-on-top",
-                          "threshold-above", "unlimited-scale", "unlimited-training", "wide-middle"}
+                          "threshold-above", "unlimited-scale", "unlimited-training", "wide-middle",
+                          "sleep-past-a-client", "sleep-past-the-look", "look-every-millisecond", "drop-the-newest",
+                          "look-at-the-first-only", "one-place-off", "confuse-the-lists", "last-come-first",
+                          "one-place-more", "forget-the-bytes", "largest-for-all", "read-the-next-request",
+                          "read-all-at-once", "end-without-a-blank-line", "cut-the-blank-line", "skip-a-byte",
+                          "look-at-every-second-byte", "shut-too-late", "shut-out-the-newcomer", "one-entry-too-many"}
             return goals, [] if name in no_example else goals
 
         verify("realm/" + target, target, faults, alternate, expected)

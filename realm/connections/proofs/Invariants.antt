@@ -1,0 +1,33 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.connections.crate.given as given
+use Rattle.connections.specs as S
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌, ◌<◌
+from native.List use length
+from Prim.Native.Nat use ◌*◌
+from RattleSpecs.SystemCalls use AreUnanswered
+from std.Path use ◌≡◌
+
+abbrev pub pause-size {𝓁} : given.pause-size-type {𝓁}
+pause-size seats _ _ = length seats.now
+
+abbrev pub least-size {𝓁} : given.least-size-type {𝓁}
+least-size seats _ = length seats.now
+
+abbrev pub complete-size {𝓁} : given.complete-size-type {𝓁}
+complete-size seats = length seats.now
+
+abbrev pub total-size {𝓁} : given.total-size-type {𝓁}
+total-size seats = length seats.now
+
+abbrev pub head_end {𝓁} : given.head_end-given {𝓁, _}
+head_end = record {
+  loop-i = λ now. (now.from ≤ now.i)
+    × ((j : ℕ) → now.from ≤ j → j < now.i → (j + 3 < length now.bytes.now) × (¬ (S.Blank now.bytes.now j)));
+  loop-i-measure = λ now. length now.bytes - now.i;
+}
+
+abbrev pub poll_set {𝓁} : given.poll_set-given {𝓁, _}
+poll_set = record {
+  loop-who = λ now. (0 < now.count) × (now.count ≤ 256) × (length now.set ≡ now.count * 8) × AreUnanswered now.set;
+}

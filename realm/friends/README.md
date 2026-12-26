@@ -8,7 +8,7 @@ Two people can play separate characters on the same machine, send each other a r
 
 Open only the game in the browser profile where you play. Browsers do not separate cookies by port, so another program that serves a page on this computer could collect your session if you opened it there. If every page answers **Request refused**, check that you opened the printed address and not `localhost`. Otherwise another program may have set a cookie the game does not accept. Clear the cookies for this address and sign in again.
 
-The game also answers one request at a time. A stuck local connection can hold up everyone.
+The game answers one request at a time, but a connection that is stuck or slow [holds up nobody](../connections/README.md).
 
 ## Start a group
 
