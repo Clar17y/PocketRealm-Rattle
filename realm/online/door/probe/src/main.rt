@@ -1,0 +1,47 @@
+#![dialect(Rust)]
+
+//! Exercise the middleware with recorded requests whose earlier guards passed or need no route limiter.
+//! No game state. A 200 means that the request passed all the counters.
+
+use api::routes::{Guard, Method, find};
+use onlinedoor::{Answer, Door, Limits, Request, Ticket};
+use std::collections::VecDeque;
+use std::net::TcpListener;
+use std::sync::Arc;
+
+fn check(door: &mut Door, ticket: Ticket, request: Request) -> Answer {
+    use onlinedoor::Method as Verb;
+    let method = match request.method {
+        Verb::Get | Verb::Head => Method::Get,
+        Verb::Post => Method::Post,
+        Verb::Put => Method::Put,
+        Verb::Patch => Method::Patch,
+        Verb::Delete => Method::Delete,
+        Verb::Options => return Answer { status: 405, body: String::new(), id: String::new(), later: None },
+    };
+    let mut status = 404;
+    if let Some((route, _)) = find(method, &request.path) {
+        for guard in route.guards {
+            if let Guard::Limit(rule) = guard {
+                if let Some(answer) = door.limit(ticket, rule.name, rule.most, rule.seconds, rule.message) { return answer; }
+            }
+        }
+        status = 200;
+    }
+    Answer { status, body: "{}".to_string(), id: request.id.unwrap_or_default(), later: None }
+}
+
+fn main() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut door = Door::open(listener, Limits::default()).unwrap();
+    door.set_clock(Arc::new(|| 1_781_697_600_000));
+    let address = door.address().unwrap();
+    println!("Listening on {address}.");
+    loop {
+        let mut requests = VecDeque::from(door.look(500));
+        while let Some((ticket, request)) = requests.pop_front() {
+            let answer = check(&mut door, ticket, request);
+            requests.extend(door.reply(ticket, answer));
+        }
+    }
+}

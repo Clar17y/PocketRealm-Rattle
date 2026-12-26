@@ -3,7 +3,10 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 rattle_library(
     name = "onlinedoor",
     deps = [
-        "//realm/connections:connections",
+        "//realm/base64:base64",
+        "//realm/foreign/openrattle/crypto",
+        "//realm/online/limits:onlinelimits",
+        "//realm/online/words:onlinewords",
         "@rattle//library/std",
     ],
 )
