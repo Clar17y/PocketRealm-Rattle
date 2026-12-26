@@ -605,17 +605,28 @@ def rooms(app):
     goals = [[0, 2000, 500, 5000, 50, 0, 0], [5, 10_000, 500, 5000, 50, 0, 0], [6, 500_000, 500, 5000, 50, 0, 0]]
     # Its third tier of Warfare gives 15% experience and damage.
     warriors = hall(level=40, path=1, week=MONDAY, contracts=goals)
+    # Five opponents in Deep Forest teach enough to show it.
+    first = group()
+    first[BRIAR] = hunter(B, 2, stats=(50, 50, 0, 0, 0, 0), turns=20_000).encode()
+    with root(first) as save:
+        with party.server(app, save) as live:
+            play(live.login(B, 100), "explore", tier=1, turns=2500)
+        found = contents(save)
+
+    def told(client):
+        """The report without the links and the token of this login."""
+        return look(client, "/room-log").html.replace(client.base, "").replace(client.csrf, "")
 
     def fight(state, way):
         """What the room teaches, and how many it held."""
-        with root(group(state)) as save:
+        with root(group(state) | found) as save:
             with party.server(app, save) as live:
-                b = live.login(B, 2)
+                b = live.login(B, 101)
                 if way == "template":
                     play(b, "template-new", name="Heavy", normal=1, condition=0, resource=1, threshold=50, effect="", then=50)
-                    spent = play(b, "room", site=3)
+                    spent = play(b, "world-room", site=5)
                 else:
-                    spent = play(b, "site-start", map=0, site=3)
+                    spent = play(b, "site-start", map=1, site=5)
                     if way == "leave" and state:
                         with writes(save, HALL):
                             press(b, "/guild/members", "leave", "You left the guild", guild=1)
@@ -624,14 +635,14 @@ def rooms(app):
                 while "No fight in progress" not in look(b, "/site-fight").html:
                     with writes(save, BRIAR):
                         spent += play(b, "site-round", target=0)
-                report = look(b, "/room-log").html
-                require("Site cleared" in report and ("Fought by hand" in report) == (way != "template"), "a whole room")
+                report = told(b)
+                require("Room 1 cleared" in report and ("Fought by hand" in report) == (way != "template"), "a whole room")
                 if state:
                     a = live.login(A, 2)
                     require(f"{0 if way == 'leave' else spent//50} / 2,000" in look(a, "/guild/contracts").html, "victories for the contract")
                     require("<span>Guild XP</span><span>0 / " in look(a).html, "no guild experience")
             with guard(save), party.server(app, save, ("party",)) as live:
-                require(look(live.login(B, b.rev), "/room-log").html == report, "report after a restart")
+                require(told(live.login(B, b.rev)) == report, "report after a restart")
             return int(re.search(r"\+(\d+) Melee XP", report)[1]), spent//50
 
     for way in ("stay", "leave", "template"):
