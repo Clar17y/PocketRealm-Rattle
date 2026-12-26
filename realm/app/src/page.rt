@@ -1588,15 +1588,20 @@ fn storage_section(out: &mut String, g: &Game, v: &View, stored: bool, full: boo
     // Keep each batch within the repeated-field limit, in visible order.
     for (index, group) in rows.chunks(50).enumerate() {
         let batch = format!("{}-{}", id, index);
+        let mut list = String::new();
         let mut selectable = false;
-        out.push_str(r#"<div class="batch">"#);
         for row in group {
-            if storage_row(out, g, v, row, stored, full, &batch) { selectable = true; }
+            if storage_row(&mut list, g, v, row, stored, full, &batch) { selectable = true; }
         }
+        out.push_str(r#"<div class="batch">"#);
+        // A browser sends the fields in the order of the page, and the character
+        // has to come first. So the form stands before the boxes that belong to it.
         if selectable {
             let _ = write!(out, r#"<form id="{}" method="post" action="{}">
-<input type="hidden" name="rev" value="{}"><button>{} selected</button></form>"#, batch, path, g.version, verb);
+<input type="hidden" name="rev" value="{}"></form>"#, batch, path, g.version);
+            let _ = write!(list, r#"<p><button form="{}">{} selected</button></p>"#, batch, verb);
         }
+        out.push_str(&list);
         out.push_str("</div>");
     }
     out.push_str("</section>");
@@ -4810,6 +4815,24 @@ mod tests {
         assert!(!work.contains("Craft Oak Plank"));
         g.field.stock[0] = 1;
         assert!(!render(&g, "/workshop", NOW, None).unwrap().contains("/play/craft"));
+    }
+
+    // A browser sends the fields of a form in the order of the page, also those
+    // that stand outside of it. The character and the revision have to be first.
+    #[test]
+    fn a_batch_names_its_character_before_the_selected_items() {
+        let mut g = with_gloves(3);
+        g.bag.gear.push(1);
+        let page = crate::characters::scoped(render(&g, "/storage", NOW, None).unwrap(), Some("Hazel"));
+        for (id, path) in [("backpack-0", "deposit-batch"), ("stash-0", "withdraw-batch")] {
+            let (before, rest) = page.split_once(&format!(r#"<form id="{}""#, id)).unwrap();
+            let (form, after) = rest.split_once("</form>").unwrap();
+            let names: Vec<&str> = form.split(r#" name=""#).skip(1).filter_map(|field| field.split('"').next()).collect();
+            assert!(form.contains(path) && names == ["player", "rev"]);
+            let own = format!(r#"form="{}""#, id);
+            assert!(!before.contains(&own) && after.contains(&format!("{} name=\"item\"", own))
+                && after.contains(&format!("<button {}>", own)));
+        }
     }
 
     #[test]
