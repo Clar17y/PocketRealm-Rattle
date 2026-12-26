@@ -43,6 +43,8 @@ The first difference that this comparison showed was a fault of ours. The origin
 
 The campaign also asks for what is not allowed, and compares the reason. After the last expedition it changes single bits of the finished record. The comparison noticed each of them.
 
+A running expedition keeps its members from fights, rooms, journeys, gathering, crafting, forging, training and the Arena. The original asks for this in each of these services, except for rooms. A check of the running game restarts it during an expedition, sends every such order for one member and finds all of them refused. The others can still attack this member, and a friend can still ask for a spar.
+
 ## What the original does not do
 
 We kept these and say so in the game where a player would notice.
@@ -58,7 +60,7 @@ We kept these and say so in the game where a player would notice.
 
 ## What differs here
 
-The original stops members of a running expedition from entering the rooms of a site only on its page. Here the order itself is refused, but a fight that was already open can be finished. Members act in the order in which they signed up, where the original leaves the order to its database. The snapshot of equipment lasts as long as the room and does not run out after two hours. The original stores stamina and mana in whole-number columns after a round. We drop the fraction there, and we have not observed what its database does with one. Two refusals that the original answers with a server error are ordinary refusals. Somebody without a guild who tries to launch is refused for the same reason, with status 403 instead of 400. The dialogs of the original are boxes to tick, and its switch for automatic rounds is left out because it needs a script. The game keeps 200 ended expeditions, 10,000 rounds and 98,304 lines of their logs. If nobody is left in the guild when an expedition ends, the guild receives nothing.
+The original stops members of a running expedition from entering the rooms of a site only on its page. Here the order itself is refused, but a fight that was already open can be finished. Its members read above their characters' pages that they are on an expedition. The original shows this on the screens of the locked actions, and to the whole guild. Members act in the order in which they signed up, where the original leaves the order to its database. The snapshot of equipment lasts as long as the room and does not run out after two hours. The original stores stamina and mana in whole-number columns after a round. We drop the fraction there, and we have not observed what its database does with one. Two refusals that the original answers with a server error are ordinary refusals. Somebody who signs up for the expedition of another guild is refused for the same reason, with status 403 instead of 400. The dialogs of the original are boxes to tick, and its switch for automatic rounds is left out because it needs a script. The game keeps 200 ended expeditions, 10,000 rounds and 98,304 lines of their logs. If nobody is left in the guild when an expedition ends, the guild receives nothing.
 
 ## Limits
 

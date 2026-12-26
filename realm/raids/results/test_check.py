@@ -41,6 +41,8 @@ class Expeditions(Recorded, unittest.TestCase):
         kinds = {kind: sum(name.startswith(kind + " ") for name in rounds["seen"]) for kind in ("attack", "enemy", "phase", "exhausted")}
         self.assertEqual(kinds, dict(attack=30, enemy=29, phase=4, exhausted=3))
         self.assertRegex(game.pop("record_sha256"), "^[0-9a-f]{64}$")
+        # Twelve orders of the campaign and two of the Arena.
+        self.assertEqual(game["locked"], 14)
         self.assertTrue(all(type(n) is int and n > 0 for n in (*rows.values(), *rounds["seen"].values(), *game.values())))
 
     def test_whole_expeditions(self):

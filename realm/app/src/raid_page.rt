@@ -7,7 +7,7 @@ use crate::page::{self, amount, escape_html, pager};
 use crate::raid_hall;
 use crate::raid_store::{Bout, Run, State};
 use crate::state::{Game, Outcome};
-use crate::{api, art, direct, goods};
+use crate::{api, art, direct, goods, site_fight};
 use raidfight::{ANNOUNCED, ATTACK, BLOCKED, CURED, DODGED, ENEMY_WOUND, EVERYONE, FELLED, HELP, Line, MOVE, PINNED,
     POTION, STANCE, STRUCK, TIRED, WARNING, WOUND};
 use guildhall::Hall;
@@ -481,6 +481,15 @@ impl Scene<'_> {
             }
             out.push_str("</ul></section>");
         }
+    }
+}
+
+/// Shown above a character's own pages while a running expedition keeps this
+/// member from other actions. As in the original, an open fight in a site
+/// comes first.
+pub fn banner(out: &mut String, g: &Game, now: u64) {
+    if g.raids.away && !site_fight::locked(g, now) {
+        out.push_str(r#"<div class="notice"><a href="/expeditions">You are on an expedition</a> · Travel, fights, journeys, gathering, crafting and training have to wait until it ends.</div>"#);
     }
 }
 

@@ -14,7 +14,7 @@ Leave the page open and it shows by itself what happens. It loads again every 30
 
 The game uses your equipment, skills and guild bonuses as they are when a room starts, and your active [template](../rotations/README.md) and potions as they are in each round. A template with a taunt keeps enemies away from the others. If somebody has nothing to attack with, they defend.
 
-While the expedition is under way you cannot fight elsewhere, explore, gather, craft, forge, train, travel, or challenge and scout anybody in the [Arena](../pvp/README.md). If you still have a [fight by hand](../siteplay/README.md) open in a site, you can finish it first. You can still change equipment and templates, rest, trade, write mail, shop for scrolls and spar with a friend. During the sign-up nothing is locked.
+While the expedition is under way you cannot fight elsewhere, explore, gather, craft, forge, train, travel, or challenge and scout anybody in the [Arena](../pvp/README.md). If you still have a [fight by hand](../siteplay/README.md) open in a site, you can finish it first. You can still change equipment and templates, rest, trade, write mail, shop for scrolls and spar with a friend. A line above your character's pages reminds you. Others can still attack you in the Arena. During the sign-up nothing is locked.
 
 ## Win, wipe or stop
 

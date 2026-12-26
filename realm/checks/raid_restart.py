@@ -12,10 +12,11 @@ import sys
 import friend_restart as party
 from friend_restart import A, B, NAMES, NOW, canonical, expect, guard, require
 from build_restart import player
-from guild_restart import HALL, contents, encode_hall, group, hall
+from guild_restart import HALL, contents, encode_hall, group, hall, play, writes
 from hunt_restart import patch
 from lifecycle import HERO, encode, instance, request
-from mail_restart import ALDER, BRIAR, REPLY, deny, files, interrupted, root, verify
+from mail_restart import ALDER, BRIAR, CEDAR, REPLY, deny, files, interrupted, root, verify
+from pvp_restart import ARENA, FRIENDS, GROUP, MAIL
 from struct import pack
 
 RAIDS = "expeditions.save"
@@ -26,6 +27,14 @@ LAUNCH, JOIN, START, ROUND, SWEEP, ABANDON, BUY = (
 HEAD = 13 + sum(1 + len(name) for name in NAMES)
 # Alder leads the others, and the treasury pays for one launch.
 IRON = encode_hall(hall(level=10, treasury=60_000))
+# What the original refuses to members of a running expedition, with the fields of each form.
+ELSEWHERE = {
+    "travel": dict(destination=1), "explore": dict(turns=100, tier=1), "fight": dict(mob=1), "room": dict(site=1),
+    "world-room": dict(site=1), "site-start": dict(map=1, site=1), "train": dict(mob=1, odd=1, even=1),
+    "gather": dict(node=0, turns=30), "gather-world": dict(node=1, turns=30), "craft": dict(recipe=1, quantity=1),
+    "forge-upgrade": dict(item=1, sacrifice=0), "forge-reroll": dict(item=1, sacrifice=0),
+    "arena-fight": dict(target=3), "arena-scout": dict(target=3),
+}
 
 
 def following(word):
@@ -200,6 +209,53 @@ def scenery(app):
                 require("http-equiv" not in look(a, path).html, "a page to read")
 
 
+# Whoever is on a running expedition starts nothing else that takes turns. The
+# others can still attack this member, and a friend can still ask for a spar.
+def away(app):
+    with root(group(hall(level=10, treasury=60_000)) | {GROUP: FRIENDS}) as save:
+        def send(client, path, **fields):
+            rev = revision(save.with_name(f"member-P{NAMES.index(client.name)+1:02}.save").read_bytes())
+            return client.request("/play/"+path, client.fields(rev, **fields))
+
+        def order(client, path):
+            """Press the officer's button, which may ask for a tick."""
+            rev = look(client, "/expeditions").values(client.base+path, "rev")[0]
+            expect(client.request(path, client.fields(rev, run=1) | ({} if path == ROUND else {"confirm": 1})), 200)
+
+        def told(live, *members):
+            clients = [live.login(name, revision(contents(save)[file])) for name, file in zip(NAMES, (ALDER, BRIAR, CEDAR))]
+            shown = [client.name for client in clients if "You are on an expedition" in look(client, "/").html]
+            require(shown == list(members), "who is told")
+            return clients
+
+        with party.server(app, save, RESUMED) as live:
+            a, b, c = told(live)
+            for client in (a, b, c):
+                play(client, "travel", destination=0)
+            expect(a.request(LAUNCH, a.fields(0, tier=1, confirm=1)), 200)
+            for client in (a, b):
+                expect(client.request(JOIN, client.fields(0, run=1)), 200)
+            # A sign-up locks nothing.
+            expect(send(b, "arena-scout", target=3), 200)
+            order(a, START)
+        # The lock lies in the shared record, so a restart keeps it.
+        with party.server(app, save, RESUMED) as live:
+            a, b, c = told(live, *NAMES[:2])
+            with guard(save):
+                for path, fields in ELSEWHERE.items():
+                    deny(send(b, path, **fields), 400, "EXPEDITION_LOCKED")
+            with writes(save, ARENA, BRIAR, CEDAR):
+                expect(send(c, "arena-fight", target=2), 200)
+            with writes(save, ARENA, MAIL, ALDER):
+                expect(send(a, "arena-spar", target=2), 200)
+            order(a, ROUND)
+            order(a, ABANDON)
+            told(live)
+            for path in ("arena-fight", "travel"):
+                expect(send(b, path, **ELSEWHERE[path]), 200)
+    return len(ELSEWHERE)
+
+
 def damaged():
     base = fresh() | {HALL: IRON}
     alder = base[ALDER]
@@ -270,11 +326,12 @@ def run(app):
     final = recover(app, fresh())
     require(recover(app, files(2)) == final, "one result for every party")
     scenery(app)
+    locked = away(app)
     bad = list(damaged())
     for label, records in bad:
         refused(app, records, label)
     conflict(app)
-    return dict(players=len(NAMES), pages=len(PAGES), recoveries=4, damaged=len(bad)+2, conflicts=1,
+    return dict(players=len(NAMES), pages=len(PAGES), recoveries=4, locked=locked, damaged=len(bad)+2, conflicts=1,
                 record_sha256=sha256(final).hexdigest())
 
 

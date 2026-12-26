@@ -5,7 +5,7 @@ use crate::event_log::{self, Marks, REFUSED, STARTED};
 use crate::event_page;
 use crate::cargo::{self, in_town};
 use crate::gear::Item;
-use crate::{art, discipline, forge_page, goods as cargo_goods, patrol, patrol_log, production, production_page, rack, ruins, settings, site_fight, site_log, site_page, smithy, templates_page, world};
+use crate::{art, discipline, forge_page, goods as cargo_goods, patrol, patrol_log, production, production_page, rack, raid_page, ruins, settings, site_fight, site_log, site_page, smithy, templates_page, world};
 use crate::journey::{Event, Journey};
 use crate::state::{Action, Game, Outcome, Receipt};
 use camp::View;
@@ -3153,7 +3153,6 @@ fn notice(out: &mut String, receipt: Receipt, g: &Game, v: &View) {
         Receipt::Settings => "Settings saved".to_string(),
         // Their own pages show what happened.
         Receipt::Boss(_) => return,
-        Receipt::Guild(..) => return,
         Receipt::Arena(_) => return,
         Receipt::Site(_) => return,
         Receipt::Guild(..) => return,
@@ -3335,6 +3334,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         }
     }
     if path != "/site-fight" { site_page::banner(&mut out, g, time); }
+    raid_page::banner(&mut out, g, time);
     if blocked || pending != 0 {
         out.push_str(r#"<div class="notice pack-alert">"#);
         if blocked {

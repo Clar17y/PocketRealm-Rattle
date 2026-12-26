@@ -104,6 +104,7 @@ def coverage_table():
         f"| [Changed records](raid_campaign.json) | {whole['changed bits']} single changed bits, all noticed |",
         f"| [Private games](raid_restart.json) | Pages, pictures, refusals and the shop, and {game['recoveries']} interrupted "
         "launches |",
+        f"| [Locked orders](raid_restart.json) | {game['locked']} orders outside a running expedition, all refused to its members |",
         f"| [Damaged files](raid_restart.json) | {game['damaged']} sets of damaged or foreign files, all refused |",
     ]
 

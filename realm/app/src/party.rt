@@ -324,6 +324,7 @@ impl Party {
         self.mailbox.check_member(&self.group, actor, &g).map_err(|_| "CHARACTER_UNAVAILABLE")?;
         if self.calendar.land.is_some_and(|w| !worldevents::reached(&w, time)) { return Err("CLOCK_RANGE"); }
         g.events.join(self.calendar.land, self.bosses.zone());
+        g.raids.away = self.raids.engaged(&self.guilds.present.hall, actor);
         if path == "/events" { self.shared.intact(save, Shared::Events)?; }
         if path == "/bosses" || path.starts_with("/bosses/") {
             if fields.is_some() { return Err("NOT_FOUND"); }
@@ -335,9 +336,8 @@ impl Party {
             if fields.is_some() != bout { return Err("NOT_FOUND"); }
             self.shared.intact(save, Shared::Arena)?;
             let Some(form) = fields else { return self.arena.page(&self.group, actor, &g, &self.standings, path, time); };
-            let away = self.raids.engaged(&self.guilds.present.hall, actor);
             let mut files = pvp_ledger::Files { store:save, group:&self.group, shared:&mut self.shared, mailbox:&mut self.mailbox,
-                members:&mut self.admitted, guilds:&mut self.guilds, away };
+                members:&mut self.admitted, guilds:&mut self.guilds, away:g.raids.away };
             let (html, changes) = self.arena.submit(&mut files, actor, &g, &self.standings, path, form, time)?;
             self.refresh(&changes);
             return Ok(html);
@@ -373,9 +373,7 @@ impl Party {
                 return Ok(html);
             }
             // An open fight in a site has a lock of its own, which the original asks for first.
-            if expeditions::locked(path) && !site_fight::locked(&g, time) && self.raids.engaged(&self.guilds.present.hall, actor) {
-                return Err("EXPEDITION_LOCKED");
-            }
+            if g.raids.away && expeditions::locked(path) && !site_fight::locked(&g, time) { return Err("EXPEDITION_LOCKED"); }
             if path == "/play/boss-join" {
                 let (mut files, bosses, ..) = self.parts(save);
                 let (html, changes) = bosses.join(&mut files, actor, &g, form, time)?;
@@ -828,6 +826,12 @@ mod tests {
         let rowan = sites(&camp.game(4, at));
         let start = format!("&map=1&site={}", rowan[1]);
         let mut p = Party::new(&camp.store, &camp.dir, &[], at).unwrap();
+        // What every page says about a site fight and an expedition of Cedar, Rowan and Aspen.
+        let banners = |p: &mut Party| [3, 4, 5].map(|actor| {
+            let html = p.member(&camp.store, actor, "/", None, at, 0).unwrap();
+            ["A site fight is in progress", "You are on an expedition"].map(|text| html.contains(text))
+        });
+        assert_eq!(banners(&mut p), [[false, true], [true, false], [false, false]]);
         let mut refusal = |actor: u32, path: &str, more: &str| send(&mut p, &camp, actor, path, more, at).err();
         let explore = ("/play/explore", "&turns=2500&tier=1");
         // Cedar is only on the expedition. The shop and a friendly fight stay open.
@@ -845,6 +849,7 @@ mod tests {
             assert_eq!(refusal(4, path, more), Some("EXPEDITION_LOCKED"), "{path}");
         }
         assert_eq!(refusal(5, explore.0, explore.1), None);
+        assert_eq!(banners(&mut p), [[false, true], [false, true], [false, false]]);
         camp.close();
     }
 
