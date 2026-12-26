@@ -17,7 +17,7 @@ Choose **Raise** under an attribute and select how many points to spend. Check t
 | Dexterity | Improves attack and accuracy with Ranged, including [Kessa’s bow](../styles/README.md). |
 | Intelligence | Improves attack and accuracy with Magic, including [Kessa’s staff](../styles/README.md). |
 
-Check **Combat & health** to see your current stats with working [gear](../outfit/README.md). If you are knocked out, the cost to recover stays at the amount recorded at defeat. Your HP on return uses the new maximum. [Training](../siteplay/README.md#try-your-build-for-free) shows what a change does without spending turns.
+Check **Combat & health** to see your current stats with working [gear](../outfit/README.md). If you are knocked out, the cost to recover stays at the amount recorded at defeat. Your HP on return uses the new maximum. [Training](../rematches/README.md) shows what a change does without spending turns.
 
 ## Saves and replays
 
