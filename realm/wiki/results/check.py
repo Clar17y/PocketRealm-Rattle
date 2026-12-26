@@ -17,7 +17,7 @@ from realm.wilds.results.check import exact
 PROBES = ("wiki_replay",)
 # The footer of every page leads to the wiki, so the earlier path is recorded again.
 GAMES = ("arrival_compare", "wiki_read", "lore_read")
-CONTRACT = "8f9aa578b60ed787ec5d965ef8ddbf973b8a85ec"
+CONTRACT = "93482ac66cef828653cbbb57ca78a2ca232794d6"
 ADDED = (
     *(f"realm/wiki/{path}" for path in LIBRARY if path != "specs/Lib.antt"),
     *(f"realm/wiki/src/{name}.rt" for name in ("combat", "goods", "growth", "missing", "paper", "war", "wild")),

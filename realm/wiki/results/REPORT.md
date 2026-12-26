@@ -8,7 +8,7 @@ The original explains its rules on 34 wiki pages. Their tables come from the con
 
 A number that the game also uses comes from the same constant or function that the game calls. Where the game only has a decision, the page asks the decision. It finds the level that opens a tier by asking about each level, for example. If a rule changes, its page changes too.
 
-Three parts of the game are not here yet: salvaging, choosing what to look for while exploring, and guild expeditions. Their numbers stand in [one module](../src/missing.rt), and the pages about them say that the part is missing. The comparison with the original refuses to run as soon as the tree holds both the real part and its stand-in.
+Two parts of the game are still missing. You cannot salvage or choose what to look for while exploring. Their numbers stand in [one module](../src/missing.rt), and the pages about them say that the part is missing. The comparison with the original refuses to run as soon as the tree holds both the real part and its stand-in.
 
 The pages need no script, no session and no character. The same address gives the same page to everybody.
 
