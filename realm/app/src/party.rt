@@ -98,9 +98,13 @@ fn fatal(code: &str) -> bool {
     matches!(code, "SAVE_CONFLICT" | "SAVE_UNCONFIRMED") || Server::status(code) == 500
 }
 
-fn refusal_status(code: &str, path: &str) -> u16 {
-    if code == "NOT_IN_GUILD" && guild_page::private_read(path) { return 403; }
-    Server::status(code)
+// Two refusals have another status on these pages, as in the original.
+pub fn refusal_status(code: &str, path: &str) -> u16 {
+    match code {
+        "NOT_IN_GUILD" if guild_page::private_read(path) => 403,
+        "NOT_IN_TOWN" if path == "/play/expedition-buy" => 400,
+        _ => Server::status(code),
+    }
 }
 
 fn stop(stream: &mut TcpStream, code: &'static str) -> Outcome<()> {

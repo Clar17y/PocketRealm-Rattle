@@ -49,6 +49,7 @@ class Expeditions(Recorded, unittest.TestCase):
     def test_whole_expeditions(self):
         whole = read("raid_campaign", check.HERE)
         self.assertTrue(all(type(n) is int and n > 0 for n in whole.values()))
+        self.assertEqual(whole["keys"], 343)
         named = lambda kind: {name.removeprefix(kind + " ") for name in whole if name.startswith(kind + " ")}
         self.assertEqual((named("ended by"), named("guild")), (ENDINGS, MOVES))
         # Every order is also accepted, and refused for every reason but one. Members who recover are in the comparison of the rules.
@@ -57,6 +58,7 @@ class Expeditions(Recorded, unittest.TestCase):
         # After the last expedition of both guilds, 150 bits of the record are changed one by one.
         self.assertEqual(whole["changed bits"], 150 * sum(runs for *_, runs in check.campaign.CAMPAIGNS))
         self.assertEqual(whole["guild disband"], len(check.campaign.CAMPAIGNS))
+        self.assertEqual(whole["kit controls"], len(check.campaign.CAMPAIGNS))
 
     def test_changed_rules(self):
         rules, rounds = (len(WORLD_CONTROLS[area][1]) for area in ("raids", "raidfight"))
