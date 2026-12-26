@@ -17,6 +17,7 @@ from Rattle.json.crate.invariants use nodes, list_nodes, pair_nodes
 from Rattle.json.types use tree-Json as Json, tree-Json-list-back as items_back, tree-Json-Object-pair-list-back as members_back
 from native.List use get_elem?, length, replicate, take_of_length-le
 from std.List use List, [], ◌∷◌, append-nil, append_assoc, ◌++◌
+from Rattle.core.specs.Lemmas.Text.Str use test_in, test_out
 from RattleOwnership.References use RefValue
 from std.Option use Option, none, some
 from std.Path use refl, ap, ap₂, sym, ◌∙◌, ◌≡◌
@@ -235,3 +236,71 @@ pub reader-push_letter-returns-clause-exact {𝓁}
 reader-push_letter-returns-clause-exact known =
     let valid = (known.from_u32.ensures.value known.in_ok-from_u32.field-0).0 known.in_ok-from_u32.is in
     (known.as_bytes.result.now, grind (with_elements, valid), grind (with_elements))
+
+-- Appending the next decoded piece preserves the unread suffix.
+abbrev prepend : {A : Type 0} → List A → Reading.Read (List A) → Reading.Read (List A)
+prepend front result = Reading.with result (λ it. some (front ++ it.0, it.1))
+
+prepend_empty : {A : Type 0} (result : Reading.Read (List A)) → prepend [] result ≡ result
+prepend_empty none = refl
+prepend_empty (some _) = refl
+
+prepend_twice : {A : Type 0} (a b : List A) (result : Reading.Read (List A))
+    → prepend a (prepend b result) ≡ prepend (a ++ b) result
+prepend_twice _ _ none = refl
+prepend_twice a b (some (xs, rest)) = grind only (append_assoc a b xs)
+
+pub reader-read_text-returns-in_err-ok-clause-exact {𝓁}
+    : needs.reader-read_text-returns-in_err-ok-clause-exact-goal {𝓁}
+reader-read_text-returns-in_err-ok-clause-exact known =
+    let inv = known.loop-text.invariant in
+    let fuel = inv.1 in
+    let step = positive_fuel fuel (omega only (inv.2, known.if-len-ge1.is)) in
+    let current = rw step at inv.3 in
+    grind (with_elements, append-nil, current, test_in, test_out)
+
+pub reader-read_text-returns-in_34-clause-exact {𝓁}
+    : needs.reader-read_text-returns-in_34-clause-exact-goal {𝓁}
+reader-read_text-returns-in_34-clause-exact known =
+    let inv = known.loop-text.invariant in
+    let fuel = inv.1 in
+    let step = positive_fuel fuel (omega only (inv.2, known.if-len-ge1.is)) in
+    let current = rw step at inv.3 in
+    grind (with_elements, append-nil, current, test_in, test_out)
+
+pub reader-read_text-returns-in_err-text-clause-exact {𝓁}
+    : needs.reader-read_text-returns-in_err-text-clause-exact-goal {𝓁}
+reader-read_text-returns-in_err-text-clause-exact known =
+    let inv = known.loop-text.invariant in
+    let fuel = inv.1 in
+    let step = positive_fuel fuel (omega only (inv.2, known.if-len-ge1.is)) in
+    let current = rw step at inv.3 in
+    grind (with_elements, append-nil, current)
+
+pub reader-read_text-returns-then-byte-le31-clause-exact {𝓁}
+    : needs.reader-read_text-returns-then-byte-le31-clause-exact-goal {𝓁}
+reader-read_text-returns-then-byte-le31-clause-exact known =
+    let inv = known.loop-text.invariant in
+    let fuel = inv.1 in
+    let step = positive_fuel fuel (omega only (inv.2, known.if-len-ge1.is)) in
+    let current = rw step at inv.3 in
+    grind (with_elements, append-nil, current)
+
+pub reader-read_text-loop-text-preserved {𝓁}
+    : needs.reader-read_text-loop-text-preserved-goal {𝓁}
+reader-read_text-loop-text-preserved known =
+    let inv = known.loop-text.invariant in
+    let fuel = inv.1 in
+    let step = positive_fuel fuel (omega only (inv.2, known.if-len-ge1.is)) in
+    let current = rw step at inv.3 in
+    (grind, fuel - 1, grind, elim known.after-match-byte.branch [
+      inl way ↦
+        let added = rw way.in_ok-text.is at way.push_escape-text.ensures.exact in
+        let join = prepend_twice known.loop-text.bytes added.0
+          (Reading.content (fuel - 1) way.in_ok-text.field-0.now) in
+        grind (current, join, added, way)
+    | inr way ↦
+        let join = prepend_twice known.loop-text.bytes [ known.element-text.value ]
+          (Reading.content (fuel - 1) known.middle-rest.result.now) in
+        grind (current, join, way)
+    ])
