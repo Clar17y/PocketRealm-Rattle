@@ -224,6 +224,9 @@ pub mod tests {
         camp.guild(10);
         let at = camp.now;
         let ready = act(&pupil(camp.game(2), at), Action::Tutorial(6), at);
+        let before = ready.encode();
+        assert_eq!(refused(&ready, Action::Explore(99, 1), at), "INVALID_TURNS");
+        assert!(ready.encode() == before && special(&ready));
         let walked = act(&ready, Action::Explore(2_500, 1), at);
         let report = &walked.journey.as_ref().unwrap().last;
         assert_eq!((report.offered, report.turns()), (100, 100));

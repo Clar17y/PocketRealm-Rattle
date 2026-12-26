@@ -416,6 +416,12 @@ mod tests {
         let paid = bring(&changed, Step::Crowns([0, 1, 0, 0, 0, 0, 0]), NOW + 1).unwrap();
         let text = String::from_utf8(paid.encode()).unwrap();
         assert!(text.starts_with("PR50 6 0 PR38 0 1 ") && text.contains(" PR36 1 4 110 "));
+        let bytes = crate::pvp_ledger::tests::brimming(text.as_bytes(), NOW + 1);
+        let full = Game::decode(&bytes, NOW + 1).unwrap();
+        assert!(full.encode() == bytes && localsave::MAX_PAYLOAD_LEN - bytes.len() < 13);
+        let (next, _) = full.change(full.version, Action::Season(Step::Gifts(vec![10])), NOW + 2).unwrap();
+        assert_eq!(crate::characters::admitted(&next, NOW + 2, localsave::MAX_PAYLOAD_LEN).err(), Some("CAMPAIGN_LIMIT"));
+        assert!(full.encode() == bytes);
     }
 
     #[test]
