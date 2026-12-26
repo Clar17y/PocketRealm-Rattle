@@ -5,6 +5,8 @@ import {createHash} from 'node:crypto';
 import {parseArgs} from 'node:util';
 import {revision} from '../../inventory/pinned.mjs';
 import {dropped, fixture, source_sha256, SYSTEM} from './chat-reference.mjs';
+import {heard, OCCASIONS} from './people_data.mjs';
+import {bubble} from './people-reference.mjs';
 
 const first = 946684800000, DAYS = 172800000;
 const [W,Z,G,C] = [0,1,2,3];
@@ -99,16 +101,24 @@ export async function corpus(game) {
   }
   for (const n of [1,63]) record(['CROWNED',n],['OK',hex(f.crowned(n))]);
 
-  // Whom any activity at all concerns, and on which page they stand.
-  const people = Object.keys(f.people.NPC_DIALOGUE);
-  const listens = new Set(people.filter(key => f.words.CHAT_ACTIVITY_EVENT_TYPES.some(eventType =>
-    SKILLS.some(skillType => f.words.getNpcActivityRelevance(key,{eventType,metadata:{skillType}}).relevant))));
-  assert.deepEqual([people.length,listens.size],[35,23]);
-  for (const key of people) record(['PERSON',key],['OK',listens.has(key) ? hex(f.people.getNpcName(key)) : '-']);
+  // Who speaks at all, with every line for the occasions of their pages, whom
+  // any activity concerns, and on which page they stand.
+  const {people,found} = await heard(game), keys = Object.keys(people);
+  const listens = keys.filter(key => f.words.CHAT_ACTIVITY_EVENT_TYPES.some(eventType =>
+    SKILLS.some(skillType => f.words.getNpcActivityRelevance(key,{eventType,metadata:{skillType}}).relevant)));
+  assert.deepEqual([keys.length,found.size,listens.length],[35,31,23]);
+  for (const key of keys) {
+    record(['PERSON',key],['OK',found.has(key) ? hex(f.people.getNpcName(key)) : '-',Number(listens.includes(key))]);
+    OCCASIONS.forEach((name,occasion) => {
+      record(['LINES',key,occasion],['OK',...found.get(key)?.has(name) ? people[key].lines[name].map(hex) : []]);
+    });
+  }
+  const spots = ['mining','woodcutting','foraging'];
   for (const [zone,town] of [['Millbrook',1],['Thornwall',1],['Deep Mines',0]]) {
-    for (const [page,skill] of [...SKILLS.map(skill => ['craft',skill]),['forge'],['pack'],['map'],['quests']]) {
-      const key = f.stands[page](skill,zone,town);
-      record(['KEEPER',skill ? SKILLS.indexOf(skill) : page,town,Number(zone === 'Thornwall')],['OK',listens.has(key) ? key : '-']);
+    for (const [page,skill] of [...SKILLS.map(skill => ['craft',skill]),...spots.map(skill => ['gathering',skill]),
+      ['forge'],['pack'],['map'],['quests'],['casino'],['trophies'],['guild']]) {
+      record(['KEEPER',page,skill ? (page === 'craft' ? SKILLS : spots).indexOf(skill) : 0,town,Number(zone === 'Thornwall')],
+        ['OK',f.stands[page](skill,zone,town) ?? '-']);
     }
   }
 
@@ -382,7 +392,7 @@ export async function corpus(game) {
   // Everybody whom the original gives a line, with a page or without, until
   // they have nothing more to say to each of the members.
   await start('people',3);
-  for (const key of people) assert.equal(await react(1,key),null);
+  for (const key of keys) assert.equal(await react(1,key),null);
   for (const skill of SKILLS) {
     pass(60001);
     assert.equal((await craft(1,skill + ' piece',skill === 'tanning' ? 'legendary' : 'rare',skill)).length,1);
@@ -392,7 +402,7 @@ export async function corpus(game) {
   await discover(3,'Deep Mines');
   await defeat(5,'Bog Hydra',2);
   await defeat(6,'Lost Shade',0);
-  for (const n of [1,2,3]) for (const key of people) while (await react(n,key));
+  for (const n of [1,2,3]) for (const key of keys) while (await react(n,key));
   // The newest comes first, and another member's news leave the craftsmen cold.
   await craft(2,'Onyx Blade','epic');
   pass(60001);
@@ -473,10 +483,69 @@ export async function corpus(game) {
     else if (choice < 20) { if (guild[n]) await history(n,G,guild[n],draw(5)); }
     else if (choice < 21) await craft(n,'Piece ' + step % 40,RARITIES[1 + draw(4)],SKILLS[draw(9)]);
     else if (choice < 22) await discover(n,PLACES[draw(11)]);
-    else await react(n,[...listens][draw(23)]);
+    else await react(n,listens[draw(23)]);
     if (step % 100 === 99) { await views(n); state(); }
   }
   w.close();
+
+  // The speech bubbles. The original takes a new line when its moment comes,
+  // the local game when somebody looks. So here somebody looks at each moment.
+  now = first;
+  const b = await bubble(game,now);
+  let who, lot;
+  const chance = () => b.lot(lot = draw(65536) * 65536 + draw(65536));
+  function tab() { b.tab(); record(['START',1,now],['OK']); }
+  function look(remark = null) { record(['LOOK',who,now,lot,optional(remark)],['OK',hex(b.line())]); }
+  async function visit(key,remark = null) { who = key; chance(); await b.open(key,remark); look(remark); }
+  async function wait(ms) {
+    const end = now + ms;
+    do {
+      chance();
+      await b.at(now = Math.min(end,b.next()));
+      look();
+    } while (now < end);
+  }
+  async function act(kind) { chance(); await b.act(kind); record(['ACT',who,OCCASIONS.indexOf(kind),now],['OK']); look(); }
+  // Whoever goes straight to somebody else has left as well.
+  function leave(told) { b.leave(); if (told) record(['LEAVE'],['OK']); }
+  sessions.push({name:'visits',players:1,rows:inputs.length});
+  const residents = [...found.keys()].filter(key => found.get(key).has('greeting'));
+  assert.equal(residents.length,30);
+  const answers = key => [...found.get(key)].filter(name => name === 'buy' || name === 'sell');
+  async function stay(key,steps) {
+    await visit(key,draw(6) ? null : 'A remark for ' + key);
+    for (let step = 0; step < steps; step++) {
+      const kinds = answers(key);
+      if (kinds.length && draw(5) < 2) await act(kinds[draw(kinds.length)]);
+      else await wait([1,4000,9999,10000,10001,20000,50000,60000,119999][draw(9)]);
+    }
+  }
+  // Long enough to hear everything at least once and then some of it again.
+  for (const key of residents) {
+    tab();
+    for (let i = 0; i < 10; i++) { await stay(key,2 + draw(4)); leave(true); }
+  }
+  tab();
+  for (let i = 0; i < 60; i++) { await stay(residents[i * 7 % 30],1 + draw(3)); leave(draw(2)); }
+  // Two moments at once: idle talk follows the farewell and is what remains.
+  tab();
+  await visit('millbrook-casino');
+  await wait(50000);
+  await act('sell');
+  await wait(10000);
+  leave(true);
+  tab();
+  await visit('millbrook-casino');
+  await wait(60000);
+  await act('buy');
+  await wait(119999);
+  leave(true);
+  const tales = people['mysterious-stranger'].lines.idle.length;
+  for (const n of [...Array(20).keys(),...Array(tales + 1).keys().map(i => 20 * i + 20),4294967280,4294967295]) {
+    const line = b.stranger(n);
+    record(['STRANGER',n],['OK',line === null ? '-' : hex(line)]);
+  }
+  b.close();
   for (const s of sessions) s.rows = (sessions[sessions.indexOf(s) + 1]?.rows ?? inputs.length) - s.rows;
   return {inputs,outputs,coverage:{sessions,verbs,results}};
 }
@@ -514,7 +583,12 @@ function controls(inputs,outputs,expected) {
   change('waitIgnored',outputs.findIndex((s,i) => inputs[i].startsWith('ACTIVITY\t') && s.startsWith('OK\t0\t')),'OK\t1\t1');
   change('silentPerson',outputs.findIndex((s,i) => inputs[i].startsWith('REACT\t') && s !== 'OK\t0'),'OK\t0');
   change('strangersCraft',outputs.findIndex((s,i) => inputs[i].startsWith('REACT\tkessa-armorsmithing\t2\t') && s === 'OK\t0'),'OK\t1\t00');
-  change('otherTown',outputs.findIndex((s,i) => inputs[i] === 'KEEPER\tmap\t1\t1'),'OK\ttown-guard');
+  change('otherTown',outputs.findIndex((s,i) => inputs[i] === 'KEEPER\tmap\t0\t1\t1'),'OK\ttown-guard');
+  const talk = inputs.findIndex((s,i) => s.startsWith('LOOK\t') && inputs[i - 1].startsWith('LOOK\t') && outputs[i] !== outputs[i - 1]);
+  change('sameLineAgain',talk,outputs[talk - 1]);
+  const table = inputs.findIndex(s => s.startsWith('LINES\t'));
+  change('lostLine',table,outputs[table].split('\t').slice(0,-1).join('\t'));
+  change('shyStranger',inputs.indexOf('STRANGER\t20'),'OK\t-');
   change('lostPin',outputs.findIndex((s,i) => inputs[i] === 'PINNED\t0\t0' && s !== 'OK'),'OK');
   change('wrongDrop',outputs.findIndex((s,i) => inputs[i].startsWith('PICK\t') && s === 'OK\t2'),'OK\t3');
   const state = inputs.findLastIndex(s => s.startsWith('STATE\t'));

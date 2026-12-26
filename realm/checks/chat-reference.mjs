@@ -5,6 +5,8 @@ import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {database, pinned, revision, shared, stub} from '../../inventory/pinned.mjs';
+import {table} from './people_data.mjs';
+import {sources} from './people-reference.mjs';
 
 const files = {
   shared,
@@ -22,8 +24,7 @@ const files = {
     '05ce66c773618c2416e998e4446905828a0d1daaac22f88e7b2e0c6787266da5'],
   types:['packages/shared/src/types/chat.types.ts',
     '08ee495594f0da4c2ab0ffc74407b9683d03cd0537b4687a1172aa13cdbb82dc'],
-  people:['packages/shared/src/constants/npcDialogue.ts',
-    'e69779ca6c75dbe0fed97109c269946c5ba03d36a2fa6169555144b4bf507192'],
+  people:table,
 };
 // Only the seeds of the monsters' drops, to see what a fight can find.
 const seeds = {
@@ -57,8 +58,16 @@ const quoted = {
     'ac4f4a75e48bc91ac23711dbc4633c8333b82d6cacba78b9a77c9db403f96527'],
   quests:['apps/web/src/components/screens/Quests.tsx',
     '30fd26987414f8a747720d681c7b4abd07378d9a46195caf7af97759120b6216'],
+  gathering:['apps/web/src/components/screens/Gathering.tsx',
+    '3c16f0a7f371cd412640d6545f8fc7659474f3d9325cbe2d7c532170232181bd'],
+  casino:['apps/web/src/components/screens/Casino.tsx',
+    '9e554c8a8448364c8a2866e599bbf6ded11a10e6a8084eef6cac6376f1fcd7f1'],
+  trophies:['apps/web/src/components/screens/VexScreen.tsx',
+    '76d008653d147c29e7ec054d3652605a406f9c70175175c44459899da180cfdf'],
+  guild:['apps/web/src/components/screens/GuildScreen.tsx',
+    '8e0360da804a8b9bb7dd794e7c8e67bd7eea30174b9145f03ed6a569e09631fb'],
 };
-export const source_sha256 = createHash('sha256').update(JSON.stringify({files,seeds,quoted})).digest('hex');
+export const source_sha256 = createHash('sha256').update(JSON.stringify({files,seeds,quoted,sources})).digest('hex');
 
 const redisStub = stub('export const redis = {};');
 const socketStub = stub('export const io = {current:null}; export function getIo() { return io.current; }');
@@ -94,8 +103,8 @@ function excerpts(game) {
   };
 }
 
-// Who stands on which page. Each skill, the forge and the map look at the
-// name of the zone, the pack and the map also at whether it is a town.
+// Who stands on which page. Each craft, the forge and the map look at the
+// name of the zone, the pack, the map and the casino at whether it is a town.
 function stands({says,value}) {
   const crafts = value('crafting','CRAFTING_NPC_MAP: Record<string, Record<string, NpcKey>>')();
   const guards = value('map','GUARD_NPC_MAP: Record<string, NpcKey>')();
@@ -107,12 +116,35 @@ function stands({says,value}) {
   says('map','{isInTown && <NpcDialogueBanner npcKey={guardNpcKey}');
   says('pack','{isInTown && <NpcDialogueBanner npcKey="millbrook-general-store"');
   says('quests','<NpcDialogueBanner npcKey="millbrook-quest-board"');
+  const gatherers = value('gathering','GATHERING_NPC_MAP: Record<string, NpcKey>')();
+  says('gathering','{npcKey && <NpcDialogueBanner npcKey={npcKey}');
+  says('casino','if (!isInTown) {\n    return (');
+  says('casino','<NpcDialogueBanner npcKey="millbrook-casino"');
+  says('trophies',"const VEX_NPC_KEY: NpcKey = 'vex-collector';");
+  says('trophies','<NpcDialogueBanner npcKey={VEX_NPC_KEY}');
+  says('guild','<NpcDialogueBanner npcKey="millbrook-guild-recruiter"');
+  // What they answer, and when. The page of a craft does not wait for the server.
+  says('crafting',"onCraft(selectedRecipe.id, quantity);\n              triggerDialogueEvent('buy');");
+  says('forge',"await onUpgrade(selected.id, selectedUpgradeSacrificeId);\n      triggerDialogueEvent('buy');");
+  says('forge',"await onReroll(selected.id, selectedRerollSacrificeId);\n      triggerDialogueEvent('buy');");
+  says('pack',"await onSell(itemId); triggerDialogueEvent('sell');");
+  says('quests',"await onClaimReward(questId);\n      triggerDialogueEvent('sell');");
+  says('quests',"await onClaimBonus();\n      triggerDialogueEvent('sell');");
+  says('quests',"await onReroll(questId);\n      triggerDialogueEvent('buy');");
+  says('trophies',"onStateUpdates?.(response.data.stateUpdates);\n    }\n    triggerDialogueEvent('buy');");
+  says('casino',"if (myWinnings > 0) {");
+  says('casino',"triggerDialogueEvent('buy');\n      const timer");
+  says('casino',"if (myBets.length > 0) {\n        triggerDialogueEvent('sell');");
   return {
     craft:(skill,zone) => crafts[skill][zone.toLowerCase()] ?? crafts[skill].millbrook,
     forge:(_,zone) => forge(zone),
     map:(_,zone,town) => town ? guards[zone.toLowerCase()] ?? guards.millbrook : null,
     pack:(_,zone,town) => town ? 'millbrook-general-store' : null,
     quests:() => 'millbrook-quest-board',
+    gathering:skill => gatherers[skill],
+    casino:(_,zone,town) => town ? 'millbrook-casino' : null,
+    trophies:() => 'vex-collector',
+    guild:() => 'millbrook-guild-recruiter',
   };
 }
 
