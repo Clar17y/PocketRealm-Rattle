@@ -1,7 +1,5 @@
 """Check the recorded comparison of the rule wiki, the games that show it and the report."""
 import argparse
-from hashlib import sha256
-import json
 from pathlib import Path
 import re
 import sys
@@ -10,16 +8,16 @@ HERE = Path(__file__).resolve().parent
 REALM = HERE.parents[1]
 sys.path.insert(0, str(REALM.parent))
 from realm.arrival.results.check import LIBRARY
-from realm.casino.results.check import figures
+from realm.casino.results.check import figures, fingerprint
 from realm.field.results.check import read, require
 from realm.results import recorded
+from realm.siteplay.results.check import SOURCES as PRIOR
 from realm.wilds.results.check import exact
-from realm.worldevents.results.check import SOURCES as PRIOR
 
 PROBES = ("wiki_replay",)
 # The footer of every page leads to the wiki, so the earlier path is recorded again.
 GAMES = ("arrival_compare", "wiki_read", "lore_read")
-CONTRACT = "837c1a45111a83d3e7905a861e9de47299ed4a6a"
+CONTRACT = "8f9aa578b60ed787ec5d965ef8ddbf973b8a85ec"
 ADDED = (
     *(f"realm/wiki/{path}" for path in LIBRARY if path != "specs/Lib.antt"),
     *(f"realm/wiki/src/{name}.rt" for name in ("combat", "goods", "growth", "missing", "paper", "war", "wild")),
@@ -44,15 +42,11 @@ def verify_build(build, verify_sources=False):
 
 # Fingerprints of whole results, independent of the capture hashes in the build record.
 EXPECTED = {
-    "wiki_replay": "9369deabcf2c4c7a6fcb46066aed124e265f9a8ab61e43e907620a2aaec8f0f3",
-    "arrival_compare": "fdc37be70ea42c0abf42347e1d1eee60023354fcda07a21ad5a5fd3c76d1a058",
-    "wiki_read": "59636af6bb1328a8d06c69a1f50b58c25509b7e9977efe728262dca37eeb495f",
-    "lore_read": "",
+    "wiki_replay": "2c87cd3c4ac1e0bfb4d43043bff78466ef72d367cb42bfd2d6381fd8207a8034",
+    "arrival_compare": "4aad75c67f172007607c6d3f1583230320d1fba3777520ac6435e7fa74fcf088",
+    "wiki_read": "1bc911c1e296b20c892aa85d27507dc9df06856365436e52bd76492fbdc12935",
+    "lore_read": "47da3cca992397023fc679f6cb123d23bfb62d99b1d397074e2c30bff760a70a",
 }
-
-
-def fingerprint(data):
-    return sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
 
 def evidence(name, data):
@@ -78,24 +72,16 @@ def coverage_table():
     ]
 
 
-def statements(text):
-    """Recorded results that the report states in a sentence, and its own count of wrong statements."""
+def statements():
+    """Recorded results that the report states in a sentence."""
     pages, opened = read("wiki_replay", HERE), read("wiki_read", HERE)
-    wrong = sum(map(bool, map(STATEMENT.fullmatch, text.splitlines())))
-    return [f"# The original wiki contradicts its own game in {wrong} places\n",
-            f"All {pages['total']['numbers']:,} numbers agree.",
+    return [f"All {pages['total']['numbers']:,} numbers agree.",
             f"All pages together have {opened['bytes']:,} bytes, the largest {opened['largestPage']:,}."]
-
-
-def check_report(text, sentences):
-    recorded.check_table(text.splitlines(), coverage_table(), "coverage")
-    for sentence in (*statements(text), *sentences):
-        require(text.count(sentence) == 1, f"stale figure: {sentence}")
 
 
 def observations(build):
     recorded.observations(build, HERE, evidence)
-    check_report((HERE / "REPORT.md").read_text(encoding="utf8"), figures(build))
+    recorded.check_report((HERE / "REPORT.md").read_text(encoding="utf8"), coverage_table(), statements() + figures(build))
 
 
 if __name__ == "__main__":
