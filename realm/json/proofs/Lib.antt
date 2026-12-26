@@ -222,3 +222,16 @@ pub reader-read_value-returns-clause-exact {𝓁}
     : needs.reader-read_value-returns-clause-exact-goal {𝓁}
 reader-read_value-returns-clause-exact known =
     λ fuel enough. rw (positive_fuel fuel (omega only enough)) (grind (with_elements))
+
+pub reader-push_letter-returns-in_err-from_u32-clause-exact {𝓁}
+    : needs.reader-push_letter-returns-in_err-from_u32-clause-exact-goal {𝓁}
+reader-push_letter-returns-in_err-from_u32-clause-exact known =
+    let code = known.if-unit-eq54.value-field-0 in
+    let test = (known.from_u32.ensures.value code).1 in
+    grind (with_elements, test)
+
+pub reader-push_letter-returns-clause-exact {𝓁}
+    : needs.reader-push_letter-returns-clause-exact-goal {𝓁}
+reader-push_letter-returns-clause-exact known =
+    let valid = (known.from_u32.ensures.value known.in_ok-from_u32.field-0).0 known.in_ok-from_u32.is in
+    (known.as_bytes.result.now, grind (with_elements, valid), grind (with_elements))
