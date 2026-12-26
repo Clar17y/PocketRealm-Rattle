@@ -148,7 +148,9 @@ impl Circle {
             }
             None => {
                 if !roster(names) { return Err("INVALID_ROSTER"); }
-                if fs::read_dir(path).map_err(|_| "PRIVATE_DIRECTORY")?.next().is_some() {
+                // Nobody can choose another folder for a season. A stop in its first write leaves a temporary file.
+                let unfinished = |entry: fs::DirEntry| season != 0 && entry.file_name().to_string_lossy().starts_with(".realm.save.tmp.");
+                if !fs::read_dir(path).map_err(|_| "PRIVATE_DIRECTORY")?.all(|entry| entry.is_ok_and(unfinished)) {
                     return Err("DIRECTORY_NOT_EMPTY");
                 }
                 let group = Self { members:names.to_vec(), rows:Vec::new(), revision:0, created:now, updated:now, season, seats:Vec::new() };

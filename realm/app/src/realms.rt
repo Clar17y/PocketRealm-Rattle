@@ -873,18 +873,30 @@ mod tests {
         let planned = file(&f.disk(), "seasons.save");
         f.host(|r, s| r.prepare(s, 1, BORN)).unwrap();
         let ready = f.disk();
+        // A start before the season is prepared also takes the first values of the week.
+        let born = |f: &Folder| ready.iter().all(|file| file.0 == "seasons.save" || f.disk().contains(file));
         // The folder is there, but not complete, and the plan does not know of it.
         let birth = f.host(|_, s| {
             let (store, path) = s.season(1, false)?;
             Circle::open_season(&store, &path, &[], BORN, 1, Vec::new())
         }).unwrap().encode(true);
-        let mut half = replaced(&replaced(&ready, "seasons.save", planned), "season-1/realm.save", birth);
+        let mut half = replaced(&replaced(&ready, "seasons.save", planned.clone()), "season-1/realm.save", birth);
         half.retain(|file| file.0 != "season-1/member-P03.save");
         f.restore(&half);
         f.open(BORN + 1).unwrap();
         f.host(|r, s| r.prepare(s, 1, BORN + 1)).unwrap();
         assert_eq!(f.realms().seasons.book.seasons[0].prepared, BORN);
-        assert!(f.disk().iter().zip(&ready).all(|(new, old)| new == old || new.0 == "seasons.save"));
+        assert!(born(&f));
+        // A stop in the first write leaves a temporary file. A folder with anything else is not ours.
+        for (name, code) in [(".realm.save.tmp.7.0", None), ("notes", Some("DIRECTORY_NOT_EMPTY"))] {
+            let mut early = replaced(&ready, "seasons.save", planned.clone());
+            early.retain(|file| !file.0.starts_with("season-1/"));
+            early.push((format!("season-1/{}", name), b"x".to_vec()));
+            f.restore(&early);
+            f.open(BORN).unwrap();
+            assert_eq!(f.host(|r, s| r.prepare(s, 1, BORN)).err(), code);
+            assert_eq!(born(&f), code.is_none());
+        }
         f.restore(&ready);
         f.open(BORN).unwrap();
         f.host(|r, s| r.activate(s, 1, BORN)).unwrap();
