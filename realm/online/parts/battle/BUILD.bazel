@@ -1,11 +1,43 @@
-load("@rattle//bazel:rules.bzl", "rattle_library")
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 rattle_library(
     name = "onlinebattle",
     deps = [
+        "//escape:escape",
+        "//prefixes:prefixes",
         "//realm/api:api",
+        "//realm/atlas:atlas",
+        "//realm/forge:forge",
+        "//realm/frontier:frontier",
+        "//realm/json:json",
         "//realm/jwt:jwt",
+        "//realm/online/parts:onlineparts",
+        "//realm/online/rows/common:rowbase",
+        "//realm/online/rows:rows",
+        "//realm/online/shared/bag:onlinebag",
+        "//realm/online/shared/events:onlineevents",
+        "//realm/online/shared/fighters:onlinefighters",
+        "//realm/online/shared/gear:onlinegear",
+        "//realm/online/shared/ground:onlineground",
+        "//realm/online/shared/growth:onlinegrowth",
+        "//realm/online/shared/news:onlinenews",
+        "//realm/online/shared/pools:onlinepools",
+        "//realm/online/shared/progress:onlineprogress",
+        "//realm/online/turns:onlineturns",
         "//realm/online/works:onlineworks",
+        "//realm/roster:roster",
+        "//realm/rotations:rotations",
+        "//realm/styles:styles",
+        "//realm/tactics:tactics",
+        "//realm/talents:talents",
+        "//realm/wardrobe:wardrobe",
+        "//realm/wilds:wilds",
         "@rattle//library/std",
     ],
+)
+
+rattle_test(
+    name = "onlinebattle_test",
+    size = "small",
+    crate = ":onlinebattle",
 )

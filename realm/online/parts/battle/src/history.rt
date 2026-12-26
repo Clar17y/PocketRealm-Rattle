@@ -1,0 +1,135 @@
+#![dialect(Rust)]
+
+use super::*;
+
+pub(super) struct Query {
+    pub page: f64, pub size: f64, pub outcome: Option<String>, pub source: Option<String>,
+    pub zone: Option<String>, pub mob: Option<String>, pub xp: bool, pub search: Option<String>,
+}
+
+const WHERE: &str = "FROM activity_logs WHERE player_id=$1::text AND activity_type='combat'
+    AND COALESCE(result->>'source','')<>'encounter_site_fight'
+    AND ($2::text IS NULL OR result->>'outcome'=$2::text
+      OR ($2='victory' AND result->>'outcome' IN ('cleared','site_cleared'))
+      OR ($2='defeat' AND result->>'outcome'='defeated'))
+    AND ($3::text IS NULL OR result->>'source'=$3)
+    AND ($4::text IS NULL OR result->>'zoneId'=$4)
+    AND ($5::text IS NULL OR result->>'mobTemplateId'=$5)
+    AND ($6::text IS NULL OR result->>'zoneName' ILIKE $6 OR result->>'mobName' ILIKE $6 OR result->>'mobDisplayName' ILIKE $6)";
+
+const LIST: &str = "SELECT id,(extract(epoch FROM created_at)*1000)::bigint,result->>'zoneId',result->>'zoneName',
+    result->>'mobTemplateId',result->>'mobName',COALESCE(result->>'mobDisplayName',result->>'mobName'),result->>'outcome',
+    COALESCE(NULLIF(result->>'source',''),CASE WHEN COALESCE(result->>'encounterSiteId','')<>''
+        THEN 'encounter_site' ELSE 'zone_combat' END),
+    COALESCE(NULLIF(result->'rewards'->>'xp','')::integer,0),
+    COALESCE(NULLIF(result->>'roundsResolved','')::integer,
+        (SELECT max(CASE WHEN jsonb_typeof(e->'round')='number' THEN (e->>'round')::integer ELSE 0 END)
+        FROM jsonb_array_elements(COALESCE(result->'log','[]'::jsonb)) e),0),
+    COALESCE((result->>'fightCount')::integer,1),result->>'encounterSiteId',result->>'mobFamilyName',result->>'siteName',
+    (result->>'room')::integer,(result->>'totalRooms')::integer,result->>'mode'";
+
+fn date(row: &rowbase::Row) -> Work<String> {
+    let millis = rowbase::ms(row, 1)?.ok_or(Fault::BadRow)?;
+    Ok(onlineturns::iso(u64::try_from(millis).map_err(|_| Fault::BadRow)?))
+}
+
+fn filters(tx: &mut Tx<'_>, player: &str, key: &str, name: &str) -> Work<Vec<Json>> {
+    let mut values = Vec::new();
+    for row in &tx.ask("SELECT DISTINCT result->>$2::text,result->>$3::text FROM activity_logs
+        WHERE player_id=$1::text AND activity_type='combat' AND COALESCE(result->>'source','')<>'encounter_site_fight'
+        ORDER BY 2 ASC", &[&player, &key, &name])? {
+        if let (Some(id), Some(name)) = (rowbase::text(row, 0)?, rowbase::text(row, 1)?) {
+            if !id.is_empty() && !name.is_empty() { values.push(object! { "id": id, "name": name }); }
+        }
+    }
+    Ok(values)
+}
+
+pub(super) fn pagination(page: f64, size: f64, total: f64) -> Json {
+    let pages = (total / size.max(1.0)).ceil().max(1.0);
+    object! { "page": page, "pageSize": size, "total": total, "totalPages": pages, "hasNext": page < pages, "hasPrevious": page > 1.0 }
+}
+
+pub(super) fn list(tx: &mut Tx<'_>, player: &str, q: &Query) -> Work<Done> {
+    let search = q.search.as_ref().map(|s| format!("%{s}%"));
+    let size = q.size as i64;
+    let offset = (q.page as i64).saturating_sub(1).saturating_mul(size);
+    let args: [&dyn rowbase::ToParam; 9] = [&player, &q.outcome, &q.source, &q.zone, &q.mob, &search, &q.xp, &size, &offset];
+    let count = tx.ask(&format!("SELECT count(*) {WHERE}"), args.get(..6).ok_or(Fault::BadRow)?)?;
+    let total = rowbase::big(count.get(0).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)?;
+    let sql = format!("{LIST} {WHERE} ORDER BY CASE WHEN $7::boolean THEN COALESCE(NULLIF(result->'rewards'->>'xp','')::integer,0)
+        END DESC,created_at DESC LIMIT $8::bigint OFFSET $9::bigint");
+    let mut logs = Vec::new();
+    for row in &tx.ask(&sql, &args)? {
+        let field = |i| rowbase::text(row, i);
+        let number = |i| rowbase::int(row, i).map(|v| v.map(f64::from));
+        logs.push(object! {
+            "logId": field(0)?, "createdAt": date(row)?, "zoneId": field(2)?, "zoneName": field(3)?,
+            "mobTemplateId": field(4)?, "mobName": field(5)?, "mobDisplayName": field(6)?, "outcome": field(7)?,
+            "source": field(8)?, "xpGained": number(9)?, "roundCount": number(10)?, "fightCount": number(11)?,
+            "encounterSiteId": field(12)?, "mobFamilyName": field(13)?, "siteName": field(14)?,
+            "siteRoom": number(15)?, "siteTotalRooms": number(16)?, "siteMode": field(17)?,
+        });
+    }
+    Ok(json(200, &object! { "logs": logs, "pagination": pagination(q.page, q.size, total as f64),
+        "filters": object! { "zones": filters(tx, player, "zoneId", "zoneName")?,
+            "mobs": filters(tx, player, "mobTemplateId", "mobName")? } }))
+}
+
+fn fights(tx: &mut Tx<'_>, player: &str, id: &str) -> Work<Done> {
+    let mut values = Vec::new();
+    for r in &tx.ask("SELECT id,(extract(epoch FROM created_at)*1000)::bigint,result->>'mobTemplateId',result->>'mobName',
+        COALESCE(result->>'mobDisplayName',result->>'mobName'),result->>'mobPrefix',result->>'outcome',(result->>'room')::integer,
+        COALESCE(NULLIF(result->'rewards'->>'xp','')::integer,0) FROM activity_logs WHERE player_id=$1::text
+        AND activity_type='combat' AND result->>'source'='encounter_site_fight' AND result->>'summaryLogId'=$2::text
+        ORDER BY created_at", &[&player, &id])? {
+        values.push(object! { "logId": rowbase::text(r, 0)?, "createdAt": date(r)?, "mobTemplateId": rowbase::text(r, 2)?,
+            "mobName": rowbase::text(r, 3)?, "mobDisplayName": rowbase::text(r, 4)?, "mobPrefix": rowbase::text(r, 5)?,
+            "outcome": rowbase::text(r, 6)?, "room": rowbase::int(r, 7)?.map(f64::from),
+            "xpGained": rowbase::int(r, 8)?.map(f64::from) });
+    }
+    Ok(json(200, &object! { "summaryLogId": id, "fights": values }))
+}
+
+fn field<'a>(value: &'a mut Json, name: &str) -> Option<&'a mut Json> {
+    let Json::Object(fields) = value else { return None; };
+    fields.iter_mut().find(|(k, _)| k == name).map(|(_, v)| v)
+}
+
+fn enrich(tx: &mut Tx<'_>, reward: &mut Json) -> Work<()> {
+    let Some(Json::List(items)) = field(reward, "loot") else { return Ok(()); };
+    items.retain(|v| {
+        matches!(v.get("itemTemplateId"), Some(Json::Text(s)) if !s.is_empty())
+            && matches!(v.get("quantity"), Some(Json::Number(n)) if *n >= 1.0 && n.fract() == 0.0)
+            && matches!(v.get("itemName"), None | Some(Json::Text(_) | Json::Null))
+            && v.get("rarity").is_none_or(|_| matches!(text(v, "rarity"), Ok("common" | "uncommon" | "rare" | "epic" | "legendary")))
+    });
+    for item in items.iter_mut() {
+        if let Json::Object(fields) = item {
+            fields.retain(|(k, _)| matches!(k.as_str(), "itemTemplateId" | "quantity" | "itemName" | "rarity"));
+        }
+    }
+    settle::names(tx, items)
+}
+
+impl Battle {
+    pub(super) fn detail(&self, tx: &mut Tx<'_>, id: &str, children: bool) -> Work<Done> {
+        let rows = tx.ask("SELECT result::text,(extract(epoch FROM created_at)*1000)::bigint FROM activity_logs
+            WHERE player_id=$1::text AND id=$2::text AND activity_type='combat'", &[&self.player, &id])?;
+        let Some(row) = rows.get(0) else { return Ok(self.error(404, "NOT_FOUND", "Combat log not found")); };
+        let mut combat = parse(&rowbase::text(row, 0)?.ok_or(Fault::BadRow)?)?;
+        if children {
+            if !matches!(text(&combat, "source"), Ok("encounter_site")) {
+                return Ok(self.error(400, "INVALID_SOURCE", "Not an encounter site summary log"));
+            }
+            return fights(tx, &self.player, id);
+        }
+        if let Some(rewards) = field(&mut combat, "rewards") {
+            enrich(tx, rewards)?;
+            if let Some(site) = field(rewards, "siteCompletion") { enrich(tx, site)?; }
+        }
+        if let Some(chest) = field(&mut combat, "chestReward") { enrich(tx, chest)?; }
+        if let Some(Json::List(log)) = field(&mut combat, "log") { *log = fighters::map_log(log)?; }
+        Ok(json(200, &object! { "logId": id, "createdAt": date(row)?, "combat": combat }))
+    }
+}

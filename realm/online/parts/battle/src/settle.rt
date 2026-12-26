@@ -1,0 +1,133 @@
+#![dialect(Rust)]
+
+use super::*;
+
+pub(super) fn by_skill([melee, ranged, magic]: [u32; 3]) -> fighters::BySkill {
+    fighters::BySkill { melee: melee.into(), ranged: ranged.into(), magic: magic.into() }
+}
+
+pub(super) fn xp(g: &onlinegrowth::Grant) -> Json {
+    object! {
+        "skillType": g.skill_type.clone(), "xpGained": g.xp_gained, "xpAfterEfficiency": g.boosted_xp_after_efficiency,
+        "efficiency": g.efficiency, "leveledUp": g.skill_leveled_up, "newLevel": g.new_level, "atDailyCap": g.at_daily_cap,
+        "newTotalXp": g.new_total_xp as f64, "newDailyXpGained": f64::from(g.new_daily_xp_gained),
+        "characterXpGain": g.character_xp_gain, "characterXpAfter": g.character_xp_after as f64,
+        "characterLevelBefore": f64::from(g.character_level_before), "characterLevelAfter": g.character_level_after,
+        "attributePointsAfter": f64::from(g.attribute_points_after), "characterLeveledUp": g.character_leveled_up
+    }
+}
+
+pub(super) fn loss(l: &onlinegear::Loss) -> Json {
+    object! { "itemId": l.item_id.clone(), "amount": l.amount, "itemName": l.item_name.clone(),
+        "newDurability": l.new_durability, "maxDurability": l.max_durability, "isBroken": l.is_broken,
+        "crossedWarningThreshold": l.crossed_warning_threshold }
+}
+
+pub(super) fn names(tx: &mut Tx<'_>, drops: &mut [Json]) -> Work<()> {
+    for drop in drops {
+        if matches!(drop.get("itemName"), Some(Json::Text(s)) if !s.is_empty()) { continue; }
+        let id = text(drop, "itemTemplateId")?;
+        let rows = tx.ask("SELECT name FROM item_templates WHERE id=$1::text", &[&id])?;
+        let name = match rows.get(0) { Some(row) => rowbase::text(row, 0)?, None => None };
+        put(drop, "itemName", name);
+    }
+    Ok(())
+}
+
+impl Battle {
+    pub(super) fn broadcast(&self, tx: &mut Tx<'_>, zone: &str, loot: &[Json], live: &mut Vec<Live>) -> Work<()> {
+        let mut best = None;
+        let mut rank = 0;
+        for drop in loot {
+            if !matches!(drop.get("itemName"), Some(Json::Text(s)) if !s.is_empty()) { continue; }
+            let rarity = match text(drop, "rarity")? { "rare" => 1, "epic" => 2, "legendary" => 3, _ => 0 };
+            if rarity > rank { rank = rarity; best = Some(drop); }
+        }
+        if let Some(drop) = best {
+            onlinenews::activity(tx, &onlinenews::Activity {
+                event_type: "rare_loot".into(), global: false, zone_id: Some(zone.into()),
+                actor_player_id: Some(self.player.clone()), actor_username: Some(self.username.clone()),
+                subject_name: Some(text(drop, "itemName")?.to_string()), subject_rarity: Some(text(drop, "rarity")?.to_string()),
+                metadata: object! { "itemTemplateId": text(drop, "itemTemplateId")?,
+                    "quantity": drop.get("quantity").ok_or(Fault::BadRow)?.clone() },
+            }, live)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn achievements(&self, tx: &mut Tx<'_>, turns: u32, keys: &[&str], family: Option<&str>,
+        live: &mut Vec<Live>) -> Work<()>
+    {
+        let deaths = u32::from(keys.contains(&"totalDeaths"));
+        if turns > 0 || deaths > 0 {
+            let now = tx.now;
+            tx.ask("INSERT INTO player_stats(player_id,total_turns_spent,total_deaths,updated_at)
+                VALUES($1::text,$2::integer,$3::integer,timestamp 'epoch'+$4::bigint*interval '1 ms')
+                ON CONFLICT(player_id) DO UPDATE SET total_turns_spent=player_stats.total_turns_spent+EXCLUDED.total_turns_spent,
+                total_deaths=player_stats.total_deaths+EXCLUDED.total_deaths,updated_at=EXCLUDED.updated_at",
+                &[&self.player, &turns, &deaths, &now])?;
+        }
+        let mut earned = onlineprogress::check(tx, &self.player, keys, None)?;
+        if let Some(id) = family { earned.extend(onlineprogress::check(tx, &self.player, &[], Some(id))?); }
+        if !earned.is_empty() { onlineprogress::emit(tx, &self.player, &earned, live)?; }
+        Ok(())
+    }
+
+    pub(super) fn defeat(&self, tx: &mut Tx<'_>, evasion: u32, level: u32, max_hp: u32,
+        live: &mut Vec<Live>) -> Work<(Json, Option<Json>)>
+    {
+        let rows = tx.ask("SELECT gold,home_town_id FROM players WHERE id=$1::text", &[&self.player])?;
+        let row = rows.get(0).ok_or(Fault::BadRow)?;
+        let gold = rowbase::int(row, 0)?.ok_or(Fault::BadRow)?.max(0) as u32;
+        tx.rng.unit();
+        let f = escape::defeat(evasion, level, max_hp, gold, wilds::draw(tx.rng.x));
+        if f.lost > 0 { tx.ask("UPDATE players SET gold=gold-$2::integer WHERE id=$1::text", &[&self.player, &f.lost])?; }
+        let mut town = None;
+        if f.outcome == 0 {
+            onlinepools::enter_recovering(tx, &self.player, max_hp)?;
+            let home = rowbase::text(row, 1)?;
+            let zones = tx.ask("SELECT id,name FROM zones WHERE id=$1::text OR ($1::text IS NULL AND is_starter) LIMIT 1", &[&home])?;
+            let zone = zones.get(0).ok_or(Fault::BadRow)?;
+            let id = rowbase::text(zone, 0)?.ok_or(Fault::BadRow)?;
+            tx.ask("UPDATE players SET current_zone_id=$2::text,last_travelled_from_zone_id=NULL WHERE id=$1::text",
+                &[&self.player, &id])?;
+            town = Some(object! { "townId": id, "townName": rowbase::text(zone, 1)? });
+            self.achievements(tx, 0, &["totalDeaths"], None, live)?;
+        } else {
+            let now = tx.now;
+            tx.ask("UPDATE players SET current_hp=$2::integer,last_hp_regen_at=timestamp 'epoch'+$3::bigint*interval '1 ms'
+                WHERE id=$1::text", &[&self.player, &f.hp, &now])?;
+        }
+        let kind = match f.outcome { 0 => "knockout", 1 => "wounded_escape", _ => "clean_escape" };
+        Ok((object! { "outcome": kind, "remainingHp": f.hp, "goldLost": f.lost, "isRecovering": f.outcome == 0,
+            "recoveryCost": (f.outcome == 0).then_some(f.cost) }, town))
+    }
+
+    pub(super) fn sight(&self, tx: &mut Tx<'_>, mob: &str, prefix: Option<&str>, win: bool) -> Work<()> {
+        if win { return fighters::bestiary(tx, &self.player, mob, prefix); }
+        let now = tx.now;
+        tx.ask("INSERT INTO player_bestiary(player_id,mob_template_id,kills,first_encountered_at)
+            VALUES($1::text,$2::text,0,timestamp 'epoch'+$3::bigint*interval '1 ms') ON CONFLICT DO NOTHING",
+            &[&self.player, &mob, &now])?;
+        if let Some(name) = prefix {
+            tx.ask("INSERT INTO player_bestiary_prefixes(player_id,mob_template_id,prefix,kills,first_seen_at)
+                VALUES($1::text,$2::text,$3::text,0,timestamp 'epoch'+$4::bigint*interval '1 ms') ON CONFLICT DO NOTHING",
+                &[&self.player, &mob, &name, &now])?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn updates(&self, tx: &mut Tx<'_>, wear: &[onlinegear::Loss], potions: onlinebag::Consumed) -> Work<Json> {
+        use onlinebag::Field::*;
+        let mut updates = onlinebag::updates(tx, &self.player, &[Hp, Skills, Resources, CharacterProgression, Buffs])?;
+        let mut ids = Vec::new();
+        for id in wear.iter().map(|l| &l.item_id).chain(potions.partially_consumed_ids.iter()) {
+            if !ids.contains(id) { ids.push(id.clone()); }
+        }
+        let items = onlinebag::items(tx, &ids, None)?;
+        if !potions.fully_consumed_ids.is_empty() { put(&mut updates, "inventoryRemoved", potions.fully_consumed_ids); }
+        if !items.is_empty() { put(&mut updates, "inventoryUpdated", items); }
+        put(&mut updates, "materialTotals", onlinebag::material_totals(tx, &self.player)?);
+        Ok(updates)
+    }
+}
