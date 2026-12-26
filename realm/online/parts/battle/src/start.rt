@@ -125,6 +125,9 @@ impl Battle {
         };
         if !active.is_empty() { put(&mut reply, "activeEvents", active); }
         if !progress_updates.is_empty() { put(&mut reply, "questProgress", progress_updates); }
+        let mut dues = onlinesettle::Dues::default();
+        if win { dues.kill(); }
+        onlinesettle::settle(tx, player, &dues, &mut live)?;
         let mut done = json(200, &reply);
         done.live = live;
         Ok(done)

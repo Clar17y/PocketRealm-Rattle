@@ -1,0 +1,15 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "newspure",
+    deps = [
+        "//realm/badges:badges",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "newspure_test",
+    size = "small",
+    crate = ":newspure",
+)

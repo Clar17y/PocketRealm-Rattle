@@ -1,0 +1,244 @@
+#![dialect(Rust)]
+
+//! The last step of an action: everything that it owes to a guild. See CONTRACT.md for the order of the rows.
+//! Source locations below are relative to apps/api/src/services.
+
+mod book;
+
+use book::{Book, Contract, Sums};
+use onlinebase::{Row, Rows};
+use onlineprogress::Achievement;
+use onlineworks::{Fault, Live, Tx, Work};
+use std::collections::BTreeSet;
+
+/// What one player's action owes to the guild. Collect it while the action runs and settle it once at the end.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Dues {
+    /// The assessed tax of the debit, from `onlinetax::spend` or `onlinetax::assess`.
+    pub tax: Option<onlinetax::Tax>,
+    pub xp: u32,
+    /// One entry for every call of trackProgress in the original, in its order. Never add entries up, because a
+    /// contract stops counting at the entry that finishes it.
+    pub contracts: Vec<(&'static str, u32)>,
+    /// The player has just become a member.
+    pub joined: bool,
+}
+
+impl Dues {
+    /// combatOrchestrationService.ts:258. Once for every victory over a monster outside of a site.
+    pub fn kill(&mut self) {
+        self.xp = self.xp.saturating_add(1);
+        self.contracts.extend([("kill_count", 1), ("kill_family", 1)]);
+    }
+
+    fn paid(&self) -> Option<&onlinetax::Tax> { self.tax.as_ref().filter(|tax| tax.tax_amount > 0) }
+
+    fn is_empty(&self) -> bool {
+        self.paid().is_none() && self.xp == 0 && !self.joined && self.contracts.iter().all(|(_, amount)| *amount == 0)
+    }
+}
+
+struct Member<'a> { player: &'a str, dues: &'a Dues, credit: u32 }
+
+// The guild comes last in the lock order. The contracts are read after its lock, so nobody else can count meanwhile.
+const HOLD: &str = "SELECT m.player_id,g.id,g.level,g.xp,g.treasury_turns,g.renown \
+    FROM guild_members m JOIN guilds g ON g.id=m.guild_id WHERE m.player_id=ANY($1::text[]) \
+    ORDER BY g.id COLLATE \"C\",m.player_id COLLATE \"C\" FOR NO KEY UPDATE OF g";
+
+const CONTRACTS: &str = "SELECT guild_id,id,contract_key,target_value,current_value,reward_guild_xp,\
+    reward_treasury_turns,reward_renown FROM guild_contracts \
+    WHERE guild_id=ANY($1::text[]) AND contract_key=ANY($2::text[]) AND status='active' \
+    AND week_started_at>=(TIMESTAMP 'epoch'+($3::bigint/86400000)*INTERVAL '1 day'+($3::bigint%86400000)*INTERVAL '1 ms') \
+    AND expires_at>(TIMESTAMP 'epoch'+($4::bigint/86400000)*INTERVAL '1 day'+($4::bigint%86400000)*INTERVAL '1 ms') \
+    ORDER BY ctid";
+
+// All members of all guilds at once. The names of the statistics are those of the original.
+const UNLOCK: &str = "INSERT INTO player_achievements (player_id,achievement_id,unlocked_at) \
+    SELECT m.player_id,d.id,\
+    TIMESTAMP 'epoch'+($5::bigint/86400000)*INTERVAL '1 day'+($5::bigint%86400000)*INTERVAL '1 ms' \
+    FROM unnest($1::text[],$2::text[],$3::text[],$4::text[]) WITH ORDINALITY AS d(guild,id,stat,goal,place) \
+    JOIN guilds g ON g.id=d.guild JOIN guild_members m ON m.guild_id=d.guild \
+    WHERE CASE d.stat WHEN 'guildLevel' THEN g.level::bigint \
+    WHEN 'guildTurnsContributed' THEN m.total_turns_contributed::bigint \
+    WHEN 'guildContractsCompleted' THEN (SELECT count(*) FROM guild_contracts c WHERE c.guild_id=d.guild AND c.status='completed') \
+    WHEN 'guildMemberCount' THEN (SELECT count(*) FROM guild_members n WHERE n.guild_id=d.guild) END>=d.goal::bigint \
+    ORDER BY d.guild COLLATE \"C\",m.player_id COLLATE \"C\",d.place \
+    ON CONFLICT (player_id,achievement_id) DO NOTHING RETURNING player_id,achievement_id";
+
+fn word(row: &Row, place: usize) -> Work<String> { rowbase::text(row, place)?.ok_or(Fault::BadRow) }
+
+fn number(row: &Row, place: usize) -> Work<i32> { rowbase::int(row, place)?.ok_or(Fault::BadRow) }
+
+/// Write what one player owes. This is the last call of `run`, after pools, bank, log and the player's own unlocks.
+pub fn settle(tx: &mut Tx<'_>, player: &str, dues: &Dues, live: &mut Vec<Live>) -> Work<()> {
+    settle_all(tx, &[(player, dues)], live)
+}
+
+/// The same for several players of one action. Experience counts once per guild, with the largest amount that one of
+/// its players owes, as in a round against a boss. Taxes and contracts count for every player in the given order.
+pub fn settle_all(tx: &mut Tx<'_>, dues: &[(&str, &Dues)], live: &mut Vec<Live>) -> Work<()> {
+    let owed: Vec<(&str, &Dues)> = dues.iter().copied().filter(|(_, dues)| !dues.is_empty()).collect();
+    if owed.is_empty() { return Ok(()); }
+    let mut books = hold(tx, &owed)?;
+    contracts(tx, &owed, &mut books)?;
+    for (book, members) in &mut books {
+        let before = book.sums.clone();
+        for member in members.iter_mut() {
+            if let Some(tax) = member.dues.paid() { member.credit = book.collect(tax.tax_amount); }
+        }
+        let xp = members.iter().map(|member| member.dues.xp).max().unwrap_or(0);
+        if xp > 0 { book.award(xp)?; }
+        for (kind, amount) in members.iter().flat_map(|member| &member.dues.contracts) {
+            if *amount > 0 { book.count(kind, *amount)?; }
+        }
+        write(tx, book, members, &before)?;
+    }
+    unlock(tx, &books, live)
+}
+
+// A tax for a guild that the player has left meanwhile starts the action over. The next attempt reads the new rate.
+fn hold<'a>(tx: &mut Tx<'_>, owed: &[(&'a str, &'a Dues)]) -> Work<Vec<(Book, Vec<Member<'a>>)>> {
+    let players: Vec<String> = owed.iter().map(|(player, _)| player.to_string()).collect();
+    let mut books: Vec<(Book, Vec<Member<'a>>)> = Vec::new();
+    let mut guilds = Vec::new();
+    for row in &tx.ask(HOLD, &[&players])? {
+        let (player, guild) = (word(row, 0)?, word(row, 1)?);
+        if !books.last().is_some_and(|(book, _)| book.id == guild) {
+            let sums = Sums {
+                level: u32::try_from(number(row, 2)?).map_err(|_| Fault::BadRow)?,
+                xp: rowbase::big(row, 3)?.and_then(|xp| u64::try_from(xp).ok()).ok_or(Fault::BadRow)?,
+                treasury: i64::from(number(row, 4)?),
+                renown: i64::from(number(row, 5)?),
+            };
+            books.push((Book::new(guild.clone(), sums), Vec::new()));
+        }
+        guilds.push((player, guild));
+    }
+    for &(player, dues) in owed {
+        let guild = guilds.iter().find(|(member, _)| member == player).map(|(_, guild)| guild);
+        if dues.paid().is_some_and(|tax| tax.rate.guild_id.as_ref() != guild) { return Err(Fault::Replan); }
+        if let Some((_, members)) = books.iter_mut().find(|(book, _)| Some(&book.id) == guild) {
+            members.push(Member { player, dues, credit: 0 });
+        }
+    }
+    Ok(books)
+}
+
+fn contracts(tx: &mut Tx<'_>, owed: &[(&str, &Dues)], books: &mut [(Book, Vec<Member<'_>>)]) -> Work<()> {
+    let kinds: BTreeSet<&str> = owed.iter().flat_map(|(_, dues)| &dues.contracts).map(|(kind, _)| *kind).collect();
+    if kinds.iter().any(|kind| book::title(kind).is_none()) { return Err(Fault::BadRow); }
+    if kinds.is_empty() || books.is_empty() { return Ok(()); }
+    let kinds: Vec<String> = kinds.into_iter().map(String::from).collect();
+    let guilds: Vec<String> = books.iter().map(|(book, _)| book.id.clone()).collect();
+    let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
+    let week = i64::try_from(quests::week(tx.now)).map_err(|_| Fault::BadRow)?;
+    for row in &tx.ask(CONTRACTS, &[&guilds, &kinds, &week, &now])? {
+        let guild = word(row, 0)?;
+        let contract = Contract {
+            id: word(row, 1)?, key: word(row, 2)?, target: number(row, 3)?, current: number(row, 4)?,
+            xp: number(row, 5)?, treasury: number(row, 6)?, renown: number(row, 7)?, completed: false,
+        };
+        let (book, _) = books.iter_mut().find(|(book, _)| book.id == guild).ok_or(Fault::BadRow)?;
+        book.contracts.push(contract);
+    }
+    Ok(())
+}
+
+fn small<T: TryInto<i32>>(value: T) -> Work<i32> { value.try_into().map_err(|_| Fault::BadRow) }
+
+fn one(rows: Rows) -> Work<()> { if rows.rows_affected() == Some(1) { Ok(()) } else { Err(Fault::BadRow) } }
+
+// Every row once: the guild, its members, its contracts, its log.
+fn write(tx: &mut Tx<'_>, book: &Book, members: &[Member<'_>], before: &Sums) -> Work<()> {
+    let Sums { level, xp, treasury, renown } = &book.sums;
+    if book.sums != *before {
+        let xp = i64::try_from(*xp).map_err(|_| Fault::BadRow)?;
+        one(tx.ask(
+            "UPDATE guilds SET level=$2::integer,xp=$3::bigint,treasury_turns=$4::integer,renown=$5::integer WHERE id=$1::text",
+            &[&book.id, &small(*level)?, &xp, &small(*treasury)?, &small(*renown)?],
+        )?)?;
+    }
+    let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
+    for member in members.iter().filter(|member| member.credit > 0) {
+        let changed = tx.ask(
+            "UPDATE guild_members SET total_turns_contributed=total_turns_contributed+$3::integer,\
+             weekly_turns_contributed=weekly_turns_contributed+$3::integer,last_active_at=TIMESTAMP 'epoch'\
+             +($4::bigint/86400000)*INTERVAL '1 day'+($4::bigint%86400000)*INTERVAL '1 ms' \
+             WHERE guild_id=$1::text AND player_id=$2::text",
+            &[&book.id, &member.player, &small(member.credit)?, &now],
+        )?;
+        // The member was removed while this action waited for the guild.
+        if changed.rows_affected() != Some(1) { return Err(Fault::Replan); }
+    }
+    for contract in book.changed.iter().filter_map(|place| book.contracts.get(*place)) {
+        let status = if contract.completed { "completed" } else { "active" };
+        one(tx.ask("UPDATE guild_contracts SET current_value=$2::integer,status=$3::text WHERE id=$1::text",
+            &[&contract.id, &contract.current, &status])?)?;
+    }
+    for line in &book.log { onlinetax::add_log(tx, &book.id, line.event, &line.text, line.metadata.as_ref())?; }
+    Ok(())
+}
+
+/// guildService.ts:452. PostgreSQL returns the new rows in the order of their insertion, member by member.
+fn unlock(tx: &mut Tx<'_>, books: &[(Book, Vec<Member<'_>>)], live: &mut Vec<Live>) -> Work<()> {
+    let (mut guilds, mut ids, mut stats, mut goals) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut known = Vec::new();
+    for (book, members) in books {
+        for stat in book.stats(members.iter().any(|member| member.dues.joined)) {
+            let metric = onlineprogress::stat_metric(stat).ok_or(Fault::BadRow)?;
+            for badge in (0..badges::COUNT).filter_map(badges::definition).filter(|badge| badge.metric == metric) {
+                guilds.push(book.id.clone());
+                ids.push(badge.id.to_string());
+                stats.push(stat.to_string());
+                goals.push(badge.threshold.to_string());
+                known.push(badge);
+            }
+        }
+    }
+    if known.is_empty() { return Ok(()); }
+    let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
+    let mut unlocked: Vec<(String, Vec<Achievement>)> = Vec::new();
+    for row in &tx.ask(UNLOCK, &[&guilds, &ids, &stats, &goals, &now])? {
+        let (player, id) = (word(row, 0)?, word(row, 1)?);
+        let badge = known.iter().find(|badge| badge.id == id).ok_or(Fault::BadRow)?;
+        let item = Achievement { id, title: badge.title.to_string(), category: badge.category.to_string() };
+        if !unlocked.last().is_some_and(|(last, _)| *last == player) { unlocked.push((player, Vec::new())); }
+        if let Some((_, items)) = unlocked.last_mut() { items.push(item); }
+    }
+    onlineprogress::announce(tx, &unlocked, live)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dues_without_an_amount_need_no_guild() {
+        let rate = onlinetax::Rate { percent: 10, guild_id: Some("g".to_string()) };
+        let small = Dues { tax: Some(onlinetax::assess(rate.clone(), 9)), contracts: vec![("pvp_wins", 0)], ..Dues::default() };
+        assert!(Dues::default().is_empty() && small.is_empty());
+        assert!(!Dues { tax: Some(onlinetax::assess(rate, 10)), ..Dues::default() }.is_empty());
+        assert!(!Dues { joined: true, ..Dues::default() }.is_empty());
+    }
+
+    #[test]
+    fn victories_stay_apart() {
+        let mut dues = Dues::default();
+        dues.kill();
+        dues.kill();
+        assert_eq!(dues.xp, 2);
+        assert_eq!(dues.contracts, [("kill_count", 1), ("kill_family", 1), ("kill_count", 1), ("kill_family", 1)]);
+        assert!(dues.contracts.iter().all(|(kind, _)| book::title(kind).is_some()));
+    }
+
+    #[test]
+    fn every_guild_statistic_has_badges() {
+        for (stat, goals) in [("guildLevel", [5, 15, 30]), ("guildContractsCompleted", [1, 10, 50]),
+            ("guildTurnsContributed", [10_000, 100_000, 500_000]), ("guildMemberCount", [5, 15, 30])] {
+            let metric = onlineprogress::stat_metric(stat).unwrap();
+            let found: Vec<u32> = (0..badges::COUNT).filter_map(badges::definition)
+                .filter(|badge| badge.metric == metric).map(|badge| badge.threshold).collect();
+            assert_eq!(found, goals, "{stat}");
+        }
+    }
+}

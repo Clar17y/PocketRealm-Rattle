@@ -4,6 +4,11 @@ rattle_library(
     name = "onlinenews",
     deps = [
         "//realm/json:json",
+        "//realm/online/parts:onlineparts",
+        "//realm/online/rows/common:rowbase",
+        "//realm/online/rows:rows",
+        "//realm/online/shared/news/pure:newspure",
+        "//realm/online/turns:onlineturns",
         "//realm/online/works:onlineworks",
         "@rattle//library/std",
     ],

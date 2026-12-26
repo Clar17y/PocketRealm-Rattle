@@ -121,7 +121,7 @@ impl Party {
     pub fn logs(&self, tx: &mut Tx<'_>, player: &str) -> Work<Vec<(usize, String)>> {
         let mut ids = Vec::new();
         for (index, record) in &self.history {
-            let log = onlineprogress::log(tx, player, "combat", 0, record)?;
+            let log = action::log(tx, player, "combat", 0, record)?;
             ids.push((*index, log.id));
         }
         Ok(ids)
@@ -197,8 +197,9 @@ impl Party {
         let win = fight.outcome == 1;
         let outcome = match fight.outcome { 1 => "victory", 2 => "defeat", _ => "draw" };
         let mut details = object! { "mobName": mob.name.as_str(), "mobDisplayName": name.as_str(), "outcome": outcome,
-            "playerMaxHp": result.battle.hp_cap, "mobMaxHp": fight.maximum, "log": result.log.clone(), "durabilityLost": wear.clone() };
+            "playerMaxHp": result.battle.hp_cap, "mobMaxHp": fight.maximum, "durabilityLost": wear.clone() };
         if area.road {
+            put(&mut details, "log", result.log.clone());
             put(&mut details, "mobRole", if elite == 1 { "elite" } else { "trash" });
         } else {
             put(&mut details, "mobTemplateId", mob.id.as_str());
