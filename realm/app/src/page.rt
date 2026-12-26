@@ -2808,7 +2808,9 @@ fn training(out: &mut String, g: &Game, time: u64) {
 fn battle_log(out: &mut String, g: &Game) -> Outcome<()> {
     out.push_str(r#"<section class="panel content"><small>Training · Last battle</small>
 <p>Only your last training fight is kept here. Every other kind of fight has its own report:</p>
-<div class="row tools"><a href="/encounter">Last hunt</a><a href="/room-log">Room log</a><a href="/journey">Last journey</a><a href="/travel-log">Travel log</a></div>"#);
+<div class="row tools"><a href="/encounter">Last hunt</a><a href="/room-log">Room log</a><a href="/journey">Last journey</a><a href="/travel-log">Travel log</a>"#);
+    if g.events.shared() { out.push_str(r#"<a href="/bosses/history">Boss history</a><a href="/arena/history">Arena history</a>"#); }
+    out.push_str("</div>");
     let bout = match g.last {
         Some(b) => b,
         None => {
@@ -4393,6 +4395,22 @@ mod tests {
     }
 
     #[test]
+    fn a_site_stays_listed_until_its_fight_ends() {
+        use crate::boss_log::tests::{act, crowd, hunter};
+        const DAY: u64 = 86_400_000;
+        let (g, at) = hunter("Hazel", NOW);
+        let g = crowd(&act(&g, Action::Explore(100, 1), at), 1, 0, at, at);
+        let id = g.world.as_ref().unwrap().sites.last().unwrap().id;
+        let busy = act(&act(&g, Action::SiteStart(false, id), at), Action::SiteRound(0), at + 3 * DAY);
+        // Everybody else has left by then.
+        for (g, fights) in [(&g, false), (&busy, true)] {
+            let html = render(g, "/sites", at + 5 * DAY, None).unwrap();
+            for part in [&format!(r#"id="site-{}""#, id), "<p>All other opponents have left.</p>",
+                r#"<a href="/site-fight">Return to it</a>"#] { assert_eq!(html.contains(part), fights, "{part}"); }
+        }
+    }
+
+    #[test]
     fn a_trained_skill_shows_what_it_still_earns() {
         let day = NOW + 43_200_000;
         let mut g = mapped(1, 0, 0);
@@ -4419,10 +4437,12 @@ mod tests {
     }
 
     #[test]
-    fn only_a_member_is_told_that_nothing_counts_yet() {
+    fn only_a_member_is_told_what_a_group_adds() {
         let line = "Your achievements are not counted yet.";
         let alone = Game::create(NOW, "Ash").unwrap();
         assert!(!render(&alone, "/", NOW, None).unwrap().contains(line));
+        let reports = r#"<a href="/bosses/history">Boss history</a><a href="/arena/history">Arena history</a></div>"#;
+        assert!(!render(&alone, "/log", NOW, None).unwrap().contains("history"));
         let mut member = alone.clone();
         member.events.join(None, 0);
         let (mut town, _) = member.change(member.version, Action::Travel(0), NOW).unwrap();
@@ -4430,6 +4450,7 @@ mod tests {
         for g in [&member, &town] {
             assert_eq!(render(g, "/", NOW, None).unwrap().matches(line).count(), 1);
             assert!(!render(g, "/hunt", NOW, None).unwrap().contains(line));
+            assert!(render(g, "/log", NOW, None).unwrap().contains(reports));
             let (mut counted, _) = g.change(g.version, Action::Track, NOW).unwrap();
             counted.events.join(None, 0);
             assert!(!render(&counted, "/", NOW, None).unwrap().contains(line));

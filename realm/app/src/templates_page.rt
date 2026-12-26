@@ -62,12 +62,12 @@ fn other_skill(g: &Game, index: u32) -> Option<&'static str> {
     (skill != page::weapon_skill(g)).then_some(skill)
 }
 
-/// As in the original, the rounds against a world boss have no potions. Only
-/// a private group meets one.
+/// As in the original, neither rounds against a world boss nor the Arena have
+/// potions. Only a private group has either.
 pub fn potion(index: u32) -> bool { action(index).is_some_and(|a| a.id.starts_with("use_")) }
 
 fn remark(g: &Game, index: u32) -> String {
-    if g.events.shared() && potion(index) { return " · does nothing in boss rounds".to_string(); }
+    if g.events.shared() && potion(index) { return " · does nothing in boss rounds or the Arena".to_string(); }
     other_skill(g, index).map_or(String::new(), |skill| format!(" · uses {}", skill))
 }
 
@@ -105,7 +105,7 @@ fn choice(out: &mut String, g: &Game, v: &View, step: &[Slot]) -> Outcome<()> {
     if let Some(skill) = other_skill(g, pick.actual) {
         let _ = write!(out, r#"<p>Uses {}. Your weapon attacks use {}.</p>"#, skill, page::weapon_skill(g));
     }
-    if g.events.shared() && potion(pick.actual) { out.push_str("<p>Does nothing in rounds against a world boss.</p>"); }
+    if g.events.shared() && potion(pick.actual) { out.push_str("<p>Does nothing in rounds against a world boss or in the Arena.</p>"); }
     if pick.reason != 0 {
         let _ = write!(out, r#"<p class="rotation-alert">{} for {}.</p>"#, reason(pick.reason), action_label(pick.intended));
     }
@@ -410,7 +410,7 @@ pub fn render(out: &mut String, g: &Game, v: &View, path: &str, time: u64) -> Ou
         out.push_str("<small>Battle planning</small><h1>Combat templates</h1>");
     }
     out.push_str(r#"<p>Save and preview for free. <a href="/hunt">Hunt</a>, <a href="/sites">site rooms</a> and ambushes during <a href="/explore">exploration</a> and <a href="/map">travel</a> use your active template."#);
-    if g.events.shared() { out.push_str(r#" So do rounds against a <a href="/bosses">world boss</a>, but potions do nothing there."#); }
+    if g.events.shared() { out.push_str(r#" So do rounds against a <a href="/bosses">world boss</a> and fights in the <a href="/arena">Arena</a>, but potions do nothing in either."#); }
     out.push_str(r#" Training has its own choices.</p>
 <div class="rotation-pools">"#);
     for (icon, label, value, max) in [("hp", "HP", v.hp, v.max_hp), ("stamina", "Stamina", v.stamina, v.max_stamina),
@@ -516,13 +516,13 @@ mod tests {
         let mut g = Game::create(NOW, "Rowan").unwrap();
         apply(&mut g, Edit::New("Drinks".to_string(), Slot { condition:1, resource:0, threshold:50, then:0, ..plain(6) }));
         assert_eq!((0..COUNT).filter(|&i| super::potion(i)).collect::<Vec<_>>(), [6, 7, 8, 9, 10, 11]);
-        let notes = ["So do rounds against a <a href=\"/bosses\">world boss</a>, but potions do nothing there.",
-            "Use Health Potion · 5 stamina · does nothing in boss rounds<br>", "Does nothing in rounds against a world boss."];
+        let notes = ["So do rounds against a <a href=\"/bosses\">world boss</a> and fights in the <a href=\"/arena\">Arena</a>, but potions do nothing in either.",
+            "Use Health Potion · 5 stamina · does nothing in boss rounds or the Arena<br>", "Does nothing in rounds against a world boss or in the Arena."];
         let alone = page(&g, "/templates/1");
         g.events.join(None, 0);
         let member = page(&g, "/templates/1");
         for note in notes { assert!(member.contains(note) && !alone.contains(note), "{note}"); }
-        assert_eq!(member.matches("Potion · 5 stamina · does nothing in boss rounds</option>").count(), 10);
+        assert_eq!(member.matches("Potion · 5 stamina · does nothing in boss rounds or the Arena</option>").count(), 10);
         assert!(member.contains("Light Attack · 10 stamina</option>"));
     }
 
