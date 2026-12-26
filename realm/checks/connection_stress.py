@@ -9,7 +9,8 @@ run.
 
 --answers only prints a digest of every byte of many answers, for a comparison of two
 programs. --times prints how long the page of an ordinary player takes beside each crowd,
-how late a round starts, and what an idle game costs. These numbers differ from run to run.
+how often a player who hesitates loses the place, how late a round starts, and what an idle
+game costs. These numbers differ from run to run.
 """
 from collections import Counter
 from contextlib import contextmanager
@@ -30,6 +31,7 @@ import subprocess
 import sys
 from time import monotonic, perf_counter, sleep, time_ns
 from traceback import extract_tb
+from unittest.mock import patch as replaced
 from urllib.parse import urlencode
 
 import friend_restart as party
@@ -45,11 +47,15 @@ from mail_restart import verify
 KINDS = ("silent", "slow", "half", "deaf", "hasty")
 # More than the places of the program, so that every crowd also fills them.
 CROWD, PLACES, PAGES = 150, 128, 25
+# So often a player asks at most when the crowd takes the place before the request is there.
+TRIES = 20
 PATIENCE = 3
 # A page or a round that waits for somebody else takes three seconds. This leaves room for a busy machine.
 SOON = 1.5
 REFUSED = re.compile(rb"HTTP/1\.1 400 Bad Request\r\n[^\0]+\r\n\r\nRequest refused")
 SIZES, SAMPLES, SPENT, NEVER = (0, 1, 10, 60, 120, 400), 30, 20, 60
+# Milliseconds between a connection and its request.
+GAPS = (0, 5, 20, 50, 200)
 
 
 # ---- A crowd is a process of its own, so that it takes no time from the client that measures.
@@ -151,16 +157,30 @@ def crowd(kind, size, port, path):
 
 @contextmanager
 def beside(kind, size, port, app):
-    """Do something while this crowd is there. Whoever is refused gets exactly the usual text."""
+    """Do something while this crowd is there. Whoever is refused gets exactly the usual text.
+
+    A crowd that comes back all the time also takes the place of a player who sends too long after connecting.
+    Nothing has happened then, and the player asks again. An answer may take its time on a busy machine.
+    """
+    seen, frame = dict(again=0), party.frame
     if not size:
-        yield {}
+        yield seen
         return
-    seen = {}
+
+    def insist(*args, **options):
+        for _ in range(TRIES):
+            status, headers, body = frame(*args, **{"timeout": NEVER, **options})
+            if (status, body) != (400, b"Request refused"):
+                break
+            seen["again"] += 1
+        return status, headers, body
+
     proc = subprocess.Popen([sys.executable, "-B", __file__, "--crowd", kind, str(size), str(port), picture(app)],
                             env={}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     try:
         require(proc.stdout.readline() == "ready\n", "the crowd is there")
-        yield seen
+        with replaced.object(party, "frame", insist):
+            yield seen
     finally:
         try:
             seen.update(json.loads(proc.communicate(timeout=30)[0]))
@@ -440,6 +460,20 @@ def page_times(client):
     return samples
 
 
+def hesitant(app):
+    """How many pages get no answer when their request comes so long after its connection, beside the crowd that changes fastest."""
+    found = {}
+    with fixture() as save, solo(*app, save.parent, NOW) as port, beside("hasty", CROWD, port, app):
+        for gap in GAPS:
+            found[gap] = 0
+            for _ in range(SAMPLES):
+                sock = connect(port)
+                sleep(gap / 1000)
+                sock.sendall(head(port, "GET", "/"))
+                found[gap] += not rest(sock).startswith(b"HTTP/1.1 200 OK\r\n")
+    return found
+
+
 def times(app):
     digest = checked_binary(app[0])
     found = dict(binary_sha256=digest, crowds={}, late_rounds={})
@@ -451,10 +485,11 @@ def times(app):
                 with beside(kind, size, live.port, app) as seen:
                     samples = page_times(client)
             table[size] = dict(median=round(median(samples), 1), longest=round(max(samples), 1), pages=len(samples),
-                               connections=seen.get("came", 0)) if samples else f"over {NEVER} s"
+                               refused=seen["again"], connections=seen.get("came", 0)) if samples else f"over {NEVER} s"
             # A larger crowd only takes longer.
             if not samples or samples[0] > 1000 * SPENT:
                 break
+    found["refused_after_ms"] = hesitant(app)
     with Original() as source:
         for kind, size in ((KINDS[0], 0), *((kind, 60) for kind in KINDS)):
             found["late_rounds"][f"{size} {kind}"] = late(app, source, kind, size)
@@ -481,8 +516,10 @@ def main(args):
     try:
         print(canonical(modes.get(args[-1], run)(tuple(Path(arg).resolve(strict=True) for arg in args[:2]))))
     except Exception as exc:
-        # Only our own lines, since a message could hold a page or a save.
-        sys.exit("failed at lines " + ", ".join(str(f.lineno) for f in extract_tb(exc.__traceback__) if f.filename == __file__))
+        # Only lines of the checks, since a message could hold a page or a save.
+        lines = [(Path(f.filename).resolve(), f.lineno) for f in extract_tb(exc.__traceback__)]
+        lines = [f"{file.stem}:{line}" for file, line in lines if file.parent == Path(__file__).resolve().parent]
+        sys.exit(f"{type(exc).__name__} at {', '.join(lines)}")
 
 
 if __name__ == "__main__":
