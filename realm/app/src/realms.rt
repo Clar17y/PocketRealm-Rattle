@@ -592,9 +592,11 @@ mod tests {
             self.play(actor, "/play/gather", &format!("node=0&turns={}", turns), at)
         }
 
-        // The spots of Forest Edge are full again after a way to the town.
-        fn return_to_forest(&mut self, actor: u32, at: u64) {
-            for zone in 0..2 { self.play(actor, "/play/travel", &format!("destination={}", zone), at).unwrap(); }
+        // The first spots are empty after a few days. Whoever has two pieces of
+        // ore can still earn something in the town.
+        fn smelt(&mut self, actor: u32, at: u64) {
+            self.play(actor, "/play/travel", "destination=0", at).unwrap();
+            self.play(actor, "/play/craft", "recipe=0&quantity=1", at).unwrap();
         }
 
         fn turn(&mut self, actor: u32, path: &str, values: &str, at: u64) -> Outcome<Option<(u16, String)>> {
@@ -826,7 +828,7 @@ mod tests {
         assert_eq!((f.realms().seasons.book.week, f.realms().seasons.book.crowned), (BORN - HOUR, 0));
         f.season("Winter", BORN + QUIET);
         f.join(1, 1, "Moss", BORN + QUIET).unwrap();
-        f.gather(1, 30, BORN + HOUR).unwrap();
+        f.gather(1, 60, BORN + HOUR).unwrap();
         f.gather(2, 60, BORN + HOUR).unwrap();
         f.gather(3, 30, BORN + HOUR).unwrap();
         // The season has no values before the first Monday with it.
@@ -843,19 +845,20 @@ mod tests {
         let book = f.game(0, 2).badges.unwrap().book;
         assert_eq!((book.at[137], book.at[138], book.at[146], book.at[147]), (monday, 0, monday, monday));
         // In the second week the season takes part. An absent gain wins nothing.
-        f.return_to_forest(1, monday + HOUR);
-        f.gather(1, 30, monday + HOUR).unwrap();
+        f.smelt(1, monday + HOUR);
+        // Refining, and the same three boards of progress.
+        let refined = [0, 0, 0, 1, 0, 3, 0];
         let done = f.files();
         f.open(monday + HOUR).unwrap();
         assert!(f.files() == done);
         f.see(1, "/", monday + WEEK);
-        assert_eq!((f.game(1, 1).seasons.crowns, f.game(0, 2).seasons.crowns), ([0, 0, 1, 0, 0, 3, 0], first));
+        assert_eq!((f.game(1, 1).seasons.crowns, f.game(0, 2).seasons.crowns), (refined, first));
         // After the merge they stand with those of the permanent character.
         f.host(|r, s| r.end(s, 1, monday + WEEK)).unwrap();
         f.host(|r, s| r.merge(s, 1, monday + WEEK)).unwrap();
-        assert_eq!((f.game(0, 1).seasons.crowns, f.realms().seasons.book.home.groups(1)), ([0, 0, 1, 0, 0, 3, 0], [0, 0, 1, 0, 0, 3, 0]));
+        assert_eq!((f.game(0, 1).seasons.crowns, f.realms().seasons.book.home.groups(1)), (refined, refined));
         // Three weeks without a visit end in one run without a prize.
-        f.gather(2, 60, monday + WEEK + 1).unwrap();
+        f.smelt(2, monday + WEEK + 1);
         f.open(monday + 4 * WEEK).unwrap();
         assert_eq!((f.game(0, 2).seasons.crowns, f.realms().seasons.book.crowned), (first, 0));
         assert_eq!(f.realms().seasons.book.week, monday + 4 * WEEK);

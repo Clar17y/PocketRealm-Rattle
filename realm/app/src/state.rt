@@ -902,6 +902,7 @@ impl Game {
             Action::Arena(mark, effect) => {
                 let share = crate::pvp_log::apply(&mut next, mark, effect, time)?;
                 return Ok((next, Receipt::Arena(share)));
+            }
             // What the seasons bring. Only the coordinator of a group does it.
             Action::Season(step) => {
                 let goals = crate::season_log::apply(&mut next, step, time)?;

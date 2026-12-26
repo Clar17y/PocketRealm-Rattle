@@ -464,7 +464,7 @@ mod tests {
             for (from, stash) in [(&taken, false), (&next, true)] {
                 let gone = act(from, Action::Discard(id + GEAR, 1, stash), NOW + 1);
                 assert_eq!((gone.rack.items.len(), gone.deliveries.spares.count(), gone.deliveries.spares.gone()), (1, 1, 1));
-                assert_eq!(act(&gone, Action::Gather(0, 30), NOW + 2).rack.items.len(), 1);
+                assert_eq!(act(&gone, Action::Travel(1), NOW + 2).rack.items.len(), 1);
             }
             // The first one can go as well.
             let bare = act(&act(&taken, Action::Remove(102), NOW), Action::Discard(old.id + GEAR, 1, false), NOW + 1);

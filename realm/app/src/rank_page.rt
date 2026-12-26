@@ -220,6 +220,7 @@ pub fn render(group: &Circle, actor: u32, all: &[Summary], scores: &[Option<u64>
 mod tests {
     use super::*;
     use crate::circle::Seat;
+    use crate::rankings::Feats;
     use friends::{ACCEPTED, BLOCKED, Edge, PENDING};
 
     fn players(n: usize) -> (Circle, Vec<Summary>) {
@@ -412,14 +413,6 @@ mod tests {
         assert_eq!(route("/leaderboard/skill_magic/friends/me/realm/2"),
             Ok(Route { weekly: false, metric: 5, scope: "friends", window: "me", realm: Some(2) }));
         assert_eq!(route("/weekly"), Ok(Route { weekly: true, metric: 0, scope: "party", window: "top", realm: None }));
-        // A visitor gets the best of everybody, whoever has blocked whom.
-        let open = see(0, "/leaderboard/skill_magic/party/top");
-        assert!(open.contains(r#"data-total="2" data-rank="0""#) && open.contains("Moss") && !open.contains("Unranked") && !open.contains("You"));
-        assert!(open.contains(r#"aria-label="Realm""#) && open.contains("Category · ") && !open.contains("Friends") && !open.contains("/me"));
-        assert!(see(0, "/leaderboard/total_kills/party/top").contains("No rankings available yet."));
-        for path in ["/leaderboard/skill_magic/party/me", "/weekly/skill_magic/friends/top"] {
-            assert_eq!(show(&group, 0, &all, &dealt(&[0; 3]), path, &choice).err(), Some("NOT_FOUND"));
-        }
         for bad in ["/leaderboard/realm/", "/leaderboard/realm/-1", "/weekly/realm/4294967296", "/weekly/"] { assert_eq!(route(bad), Err("NOT_FOUND")); }
         group.season = 2;
         group.seats = vec![Some(Seat { name: "Moss".to_string(), since: 9 }), None, Some(Seat { name: "Ivy".to_string(), since: 9 })];
@@ -432,6 +425,14 @@ mod tests {
         assert!(party.contains(r#"href="/leaderboard/total_kills/party/me/realm/2""#) && party.contains(r#"href="/leaderboard/skill_magic/friends/me/realm/2""#));
         let absent = see(2, "/leaderboard/skill_magic/friends/me");
         assert!(absent.contains("You have no character in this realm.") && absent.contains(r#"data-total="0""#));
+        // A visitor gets the best of everybody, whoever has blocked whom.
+        let open = see(0, "/leaderboard/skill_magic/party/top");
+        assert!(open.contains(r#"data-total="2" data-rank="0""#) && open.contains("Moss") && !open.contains("Unranked") && !open.contains("You"));
+        assert!(open.contains(r#"aria-label="Realm""#) && open.contains("Category · ") && !open.contains("Friends") && !open.contains("/me"));
+        assert!(see(0, "/leaderboard/total_kills/party/top").contains("No rankings available yet."));
+        for path in ["/leaderboard/skill_magic/party/me", "/weekly/skill_magic/friends/top"] {
+            assert_eq!(show(&group, 0, &all, &dealt(&[0; 3]), path, &choice).err(), Some("NOT_FOUND"));
+        }
         // The crowns stand beside the score, and only where there are some.
         assert_eq!(party.matches(r#"aria-label="4 crowns""#).count(), 1);
         assert_eq!(party.matches(r#"class="crowns""#).count(), 1);

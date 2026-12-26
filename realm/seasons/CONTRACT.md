@@ -154,3 +154,17 @@ The text above stays as it was. Where this section says something else, this sec
 - End of a season: a boss fight that has begun goes on only until the first seasonal character of that season is merged. From then on nothing happens in that realm any more. In the original the merge deletes the character, so a later reward has nobody to go to.
 - Crowns after a merge: the original stores the realm of each crown, but no page and no route reads it. A board counts all crowns of a character in its category. So merged crowns count for the permanent character there, and here the counts hold no realm.
 - Weekly crowns: a group that has no season file yet takes its first weekly values after the game has run for five minutes. A short look into an older campaign leaves its folder as it was.
+
+## Change of 26 December 2026: the Arena
+
+The text above stays as it was. This section adds what the [Arena](../pvp/CONTRACT.md) means for a season. Rooms of sites belong to one character and need nothing here.
+
+**An Arena of its own.** The seasonal realm has its own ratings, fights, scouting reports and alerts. They end with the season. The four Arena boards rank its characters and count for weekly crowns and for reward tiers, as in the original. A member without a character in this realm, or whose character has been merged, is no opponent and stands on no board. A challenge or a scouting of such a member is refused with `NOT_FOUND`.
+
+**After the end.** Challenge and scouting are refused with `SEASON_ENDED`. Reading fights and alerts stays possible.
+
+**Friendly fights** stay with the permanent characters, also when the friend plays a season at that moment. A seasonal character sees no link to them, and the address answers `NOT_FOUND`.
+
+**Profile of a friend.** It shows the character that the friend plays now, as in the original.
+
+16. *Finding.* The route for a friendly fight looks for a friendship with the number of the character. Friendships hold numbers of accounts, and a seasonal character never has the number of its account. So the original answers every such request with `NOT_FOUND` and still shows the button. Kept without the button.
