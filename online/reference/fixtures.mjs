@@ -1,0 +1,115 @@
+import { execFileSync } from 'node:child_process'
+import { setTimeout as wait } from 'node:timers/promises'
+import assert from 'node:assert/strict'
+import { isDeepStrictEqual } from 'node:util'
+import { delta, load, save } from './storage.mjs'
+import { http, original, password, request, serve } from './session.mjs'
+
+// Two migrations install seven templates and five recipes on an empty cluster.
+// Compare every field, binding only the SQL-generated UUIDs via backpack names.
+export function pristine(state) {
+  if (Object.keys(state).length === 0) return true
+  const canonical = data => {
+    const templates = Object.values(data.item_templates ?? {})
+    const names = new Map(templates.map(t => [t.id, t.name]))
+    const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/
+    const list = (table, transform) => Object.values(data[table] ?? {}).map(transform)
+      .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))
+    return {
+      tables: Object.keys(data).sort(),
+      gear: list('item_templates', t => ({ ...t, id: uuid.test(t.id) ? t.name : t.id })),
+      recipes: list('crafting_recipes', r => ({ ...r, id: uuid.test(r.id) ? null : r.id,
+        result_template_id: names.get(r.result_template_id) })),
+    }
+  }
+  return isDeepStrictEqual(canonical(state), canonical(load('migrated.json.gz')))
+}
+
+export async function seedWorld(store) {
+  assert.ok(pristine(await store.snapshot()), 'seed requires a fresh database')
+  execFileSync(process.execPath, ['-r', './reference/determinism.cjs', '-r', 'tsx/cjs',
+    'packages/database/prisma/seed.ts'], {
+    stdio: 'inherit', env: { ...process.env, LD_PRELOAD: '/tmp/time.so', REFERENCE_SEED: '1' },
+  })
+  save('world.json.gz', await store.snapshot())
+}
+
+export async function registerFixtures(store) {
+  const before = load('world.json.gz')
+  await store.apply(delta(await store.snapshot(), before))
+  const users = {}
+  const close = await serve()
+  try {
+    for (const [key, username] of Object.entries({ a: 'AmberOak', b: 'BirchLeaf', c: 'CedarFox', d: 'DeltaAdmin' })) {
+      const email = key + '@example.invalid'
+      const res = await http(original, request('seed-' + key, null, 'POST /auth/register', {
+        username, email, password,
+      }))
+      assert.equal(res.status, 201, JSON.stringify(res.json?.error))
+      const id = res.json.player.id
+      const role = key === 'd' ? 'admin' : 'player'
+      const player = await store.db.player.update({
+        where: { id },
+        data: {
+          characterLevel: 20, gold: 20000, tutorialStep: -1,
+          turnBank: { update: { currentTurns: 10000 } },
+          skills: { updateMany: { where: {}, data: { level: 20 } } },
+          account: { update: { role, emailVerified: true } },
+        },
+        select: { id: true, username: true, accountId: true, currentZoneId: true, homeTownId: true },
+      })
+      users[key] = { ...player, email, role }
+    }
+    await wait(150)
+    const accountId = { in: Object.values(users).map(u => u.accountId) }
+    await store.db.refreshToken.deleteMany({ where: { accountId } })
+    await store.db.emailVerificationToken.deleteMany({ where: { accountId } })
+    save('players.json.gz', { users, setup: delta(before, await store.snapshot()) })
+  } finally {
+    await close()
+  }
+}
+
+export async function prepare(store, suite) {
+  const world = load('world.json.gz')
+  assert.ok(world.zones && world.players && !world.steps, 'invalid world fixture')
+  await store.reset(suite === 'unseeded' ? {} : world)
+  if (['journey', 'degraded', 'draining'].includes(suite)) return {}
+  const { users, setup } = load('players.json.gz')
+  if (suite === 'unseeded') {
+    const a = users.a
+    const bare = setup.filter(({ table, after }) =>
+      (table === 'accounts' && after.id === a.accountId) ||
+      (table === 'players' && after.id === a.id) ||
+      (['turn_banks', 'player_skills'].includes(table) && after.player_id === a.id))
+    const player = bare.find(r => r.table === 'players').after
+    player.current_zone_id = player.last_travelled_from_zone_id = player.home_town_id = null
+    await store.apply(bare)
+    return { a }
+  }
+  // The original spar validator looks up the player ID in the account columns.
+  // Keep the normal failure, and separately exercise its aligned-ID data path.
+  if (suite === 'spar') {
+    for (const key of ['a', 'b']) {
+      const user = users[key]
+      const old = user.accountId
+      for (const row of setup) {
+        if (row.table === 'accounts' && row.after.id === old) row.after.id = user.id
+        if (row.table === 'players' && row.after.account_id === old) row.after.account_id = user.id
+      }
+      user.accountId = user.id
+    }
+  }
+  if (suite === 'guards') {
+    const season = {
+      id: '49b2bb4e-eeee-4000-8000-000000000001', name: 'Closed for testing', status: 'ended',
+      starts_at: '2026-03-01T12:00:00', ends_at: '2026-06-01T12:00:00', constant_overrides: null,
+      features: [], created_at: '2026-02-01T12:00:00',
+    }
+    setup.unshift({ table: 'seasons', before: null, after: season })
+    users.c.seasonId = season.id
+    setup.find(row => row.table === 'players' && row.after.id === users.c.id).after.season_id = season.id
+  }
+  await store.apply(setup)
+  return users
+}
