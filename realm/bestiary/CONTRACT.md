@@ -55,7 +55,9 @@ One sentence below the list stands for the 32 expedition creatures. The original
 
 The Hunt page still lists the creatures of the present zone with level and base health before the first victory. There the player chooses an opponent, which no screen of the original offers.
 
-The descriptions of the creatures belong to a separate increment for all descriptions. This one decides when each part appears and shows the sentence that the original has for a creature without a description.
+Read the descriptions from the [shared texts](../wiki/CONTRACT.md). With Bestiary Lore on, show Appearance, Behaviour and Lore separately, with the victory requirement for each locked section. With it off, show only the appearance. The original [falls back](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/routes/bestiary.ts#L118) to the zone when no description exists.
+
+In a season use that character's own knowledge. When it comes home, include the [returned victories and marks](../seasons/CONTRACT.md) alongside the permanent character's. A victory also establishes a meeting. Keep the counts wide enough to add both sources. This page adds no record or action. Test interruptions between hunts, since no page read writes a file.
 
 ## Outside this increment
 
