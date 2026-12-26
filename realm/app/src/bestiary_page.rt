@@ -1,0 +1,338 @@
+//! The Bestiary: every creature of the wild with what victories have revealed,
+//! the world bosses and the ten variants. Reading it changes nothing.
+use crate::boss_guide;
+use crate::boss_log;
+use crate::known::{self, Known};
+use crate::page::{self, amount, escape_html, grade, variant};
+use crate::state::{Game, Outcome};
+use crate::world;
+use bestiary::{ACCURACY, DEFENCE, DROPS, VARIANTS};
+use std::fmt::Write;
+
+pub const PATH: &str = "/bestiary";
+const BOSSES: &str = "/bestiary/bosses";
+const PREFIXES: &str = "/bestiary/prefixes";
+
+/// Route unknown numbers here too. Otherwise solo games serve an asset error
+/// for a missing creature and a different page for one that is still hidden.
+fn creature(path: &str) -> Option<u32> {
+    let text = path.strip_prefix("/bestiary/")?;
+    let id = text.parse::<u32>().ok()?;
+    (id.to_string() == text).then_some(id)
+}
+
+pub fn path(path: &str) -> bool {
+    matches!(path, PATH | BOSSES | PREFIXES) || creature(path).is_some()
+}
+
+/// The way from another page to a creature that has been beaten.
+pub fn link(out: &mut String, g: &Game, mob: u32) {
+    if known::of(g, mob).kills > 0 {
+        let _ = write!(out, r#"<p><a href="{}/{}">Bestiary entry ›</a></p>"#, PATH, mob);
+    }
+}
+
+fn list(out: &mut String, g: &Game, kills: &[u64; 107]) {
+    out.push_str(r#"<div class="beasts">"#);
+    for id in bestiary::list(kills) {
+        let Some(m) = roster::mob(id) else { continue };
+        let (won, open) = (kills[id as usize], land::unlocked(m.zone, world::progress(g, m.zone)));
+        let _ = match bestiary::entry(won, m.tier, open) {
+            bestiary::BEATEN => write!(out, r#"<a class="panel" href="{}/{}"><img loading="lazy" alt="" src="/{}.webp"><span>{}</span> <b>x{}</b></a>"#,
+                PATH, id, m.icon, escape_html(m.name), amount(won)),
+            bestiary::LOCKED => write!(out, r#"<div class="panel unknown">Locked — {}</div>"#, bestiary::tier(m.tier)),
+            _ => write!(out, r#"<div class="panel unknown">???</div>"#),
+        };
+    }
+    let _ = write!(out, "</div><p>{} more creatures live only on guild expeditions. Victories over them do not count here, so they stay unknown.</p>",
+        bestiary::EXPEDITION);
+}
+
+fn value(out: &mut String, label: &str, shown: Option<u32>, needed: u64) {
+    let _ = match shown {
+        Some(n) => write!(out, "<p>{}: <b>{}</b></p>", label, n),
+        None => write!(out, "<p>{}: ??? (Defeat {}+ times)</p>", label, needed),
+    };
+}
+
+fn drops(out: &mut String, m: &roster::Mob) {
+    for slot in 0..m.drops {
+        let Some(l) = roster::loot(m.id, slot) else { continue };
+        let Some(item) = roster::item(l.item) else { continue };
+        let grade = grade(bestiary::rarity(item.tier));
+        let units = if l.low == l.high { l.low.to_string() } else { format!("{}–{}", l.low, l.high) };
+        let _ = write!(out, r#"<div class="drop"><img class="honor {}" alt="" src="/{}.webp"><span><b>{}</b> × {}<br>{}% drop rate · {}</span></div>"#,
+            grade.to_lowercase(), item.icon, escape_html(item.name), units, l.chance_percent, grade);
+    }
+}
+
+fn entry(out: &mut String, g: &Game, m: &roster::Mob, k: &Known, survived: [u32; 2]) {
+    let facts = bestiary::facts(k.kills);
+    let _ = write!(out, r#"<div class="row tools"><a href="{}">‹ Bestiary</a></div><article class="panel content beast">
+<div class="opponent"><img alt="" src="/{}.webp"><div><h1>{}</h1><p>Zone level {}</p><p>Defeated {} time{}</p><p><span class="pill">{}</span></p></div></div>"#,
+        PATH, m.icon, escape_html(m.name), bestiary::level(atlas::difficulty(m.zone)), amount(k.kills),
+        if k.kills == 1 { "" } else { "s" }, bestiary::tier(m.tier));
+    if !crate::lore::bestiary(out, g, m.name, facts) {
+        let _ = write!(out, "<p>A creature found in {}.</p>", atlas::name(m.zone));
+    }
+    let _ = write!(out, "<h2>Stats{}</h2>", if facts.defence { "" } else { " <small>(Partial)</small>" });
+    value(out, "HP", facts.health.then_some(m.hp), 1);
+    value(out, "Accuracy", facts.accuracy.then_some(m.accuracy), ACCURACY);
+    value(out, "Defence", facts.defence.then_some(m.defence), DEFENCE);
+    let _ = write!(out, "<h2>Found In</h2><p>{}</p><h2>Known Drops</h2>", atlas::name(m.zone));
+    if facts.drops { drops(out, m); } else { let _ = write!(out, "<p>??? (Defeat {}+ times)</p>", DROPS); }
+    if let Some(boss) = boss_log::index(m.id) {
+        let _ = write!(out, "<h2>Boss Rotation ({}/{} revealed)</h2><p>Survive rounds against the <a href=\"{}\">world boss</a> to reveal its moves.",
+            survived[boss], vex::ROUNDS, BOSSES);
+        boss_guide::moves(out, boss as u32, survived[boss]);
+        out.push_str("</p>");
+    }
+    out.push_str(r#"<h2>Prefix Variants</h2><ul class="variants">"#);
+    let forms: [bool; 10] = std::array::from_fn(|i| k.met & (2 << i) != 0);
+    for (i, &met) in forms.iter().enumerate() {
+        let _ = write!(out, r#"<li class="pill">{}</li>"#, if met { variant(i as u32 + 1) } else { "???" });
+    }
+    let met = bestiary::met(&forms);
+    let _ = write!(out, "</ul><p>{}/{}{}</p></article>", met, VARIANTS, if met == VARIANTS { " <b>Mastered</b>" } else { "" });
+}
+
+fn variants(out: &mut String, all: &[Known; 107]) {
+    let mut revealed = false;
+    out.push_str(r#"<div class="pieces">"#);
+    for k in 1..=VARIANTS {
+        let kills = all.iter().map(|row| row.each[k as usize]).sum();
+        let (known, Some(t)) = (bestiary::variant(kills), bestiary::traits(k)) else { continue };
+        if !known.name {
+            out.push_str(r#"<article class="panel unknown"><h2>???</h2><p>Encounter this prefix to learn about it.</p></article>"#);
+            continue;
+        }
+        let _ = write!(out, r#"<article class="panel"><h2>{} <small>{} defeated</small></h2><p>{}</p>"#, variant(k), amount(kills), t.about);
+        if known.effects {
+            revealed = true;
+            out.push_str("<p>");
+            for (label, factor) in &t.effects {
+                let _ = write!(out, r#"<span class="pill">{} {}</span> "#, label, bestiary::times(*factor));
+            }
+            out.push_str("</p>");
+        } else {
+            let _ = write!(out, "<p>Defeat {} more to reveal effects.</p>", known.missing);
+        }
+        if let Some(s) = t.spell.filter(|_| known.spell) {
+            let _ = write!(out, "<p>Casts <b>{}</b> starting round {}, every {} rounds ({} damage)</p>",
+                s.name, s.first, s.gap, bestiary::times(s.damage));
+        }
+        out.push_str("</article>");
+    }
+    out.push_str("</div>");
+    if revealed {
+        out.push_str("<p>LOOT would raise the quality of equipment that a creature drops. No creature drops equipment, so it changes nothing.</p>");
+    }
+}
+
+/// `survived` holds the latest round survived against each world boss. An
+/// unbeaten creature is as unknown as an address that does not exist.
+pub fn render(g: &Game, path: &str, survived: [u32; 2]) -> Outcome<String> {
+    let mob = match creature(path) {
+        Some(id) => Some(roster::mob(id).ok_or("NOT_FOUND")?),
+        None => None,
+    };
+    let title = mob.as_ref().map_or("Bestiary", |m| m.name);
+    let mut out = page::start(&escape_html(title), "/hunt");
+    page::player_bar(&mut out, g, path);
+    out.push_str("<section>");
+    if let Some(m) = mob {
+        let k = known::of(g, m.id);
+        if k.kills == 0 { return Err("NOT_FOUND"); }
+        entry(&mut out, g, &m, &k, survived);
+    } else {
+        let all = known::all(g);
+        let kills = all.map(|k| k.kills);
+        out.push_str(r#"<div class="row tools"><a href="/hunt">‹ Hunt</a></div><h1>Bestiary</h1><nav class="tabs" aria-label="Bestiary">"#);
+        let monsters = format!("Monsters {}/{}", bestiary::beaten(&kills), roster::MOB_COUNT + bestiary::EXPEDITION);
+        for (tab, label) in [(PATH, monsters.as_str()), (BOSSES, "World Bosses"), (PREFIXES, "Prefixes")] {
+            let here = if tab == path { r#" aria-current="page""# } else { "" };
+            let _ = write!(out, r#"<a href="{}"{}>{}</a>"#, tab, here, label);
+        }
+        out.push_str("</nav>");
+        match path {
+            PATH => list(&mut out, g, &kills),
+            BOSSES => boss_guide::show(&mut out, g),
+            PREFIXES => variants(&mut out, &all),
+            _ => return Err("NOT_FOUND"),
+        }
+    }
+    let _ = write!(out, r#"<div class="meta"><span>Save {}</span></div></section>"#, g.version);
+    page::finish(&mut out);
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::boss_log::tests::hunter;
+
+    const NOW: u64 = 1_700_000_000_000;
+
+    fn won(g: &mut Game, mob: usize, form: usize, kills: u32) {
+        let row = if mob < 11 { &mut g.hunt.as_mut().unwrap().entries[mob] } else { &mut g.world.as_mut().unwrap().entries[mob] };
+        row.kills[form] = kills;
+        row.seen |= 1 << form;
+    }
+
+    fn show(g: &Game, path: &str) -> String { render(g, path, [0; 2]).unwrap() }
+
+    #[test]
+    fn an_untouched_list_counts_everything_and_names_nothing() {
+        let g = Game::create(NOW, "Hazel").unwrap();
+        let html = show(&g, PATH);
+        assert!(html.contains(r#"<a href="/bestiary" aria-current="page">Monsters 0/139</a>"#));
+        assert_eq!(html.matches("panel unknown").count(), 107);
+        // The first tier of every zone is open from the start.
+        let first = (0..107).filter_map(roster::mob).filter(|m| m.tier == 1).count();
+        assert_eq!(html.matches(">???<").count(), first);
+        assert!(html.contains(">Locked — Interior<") && html.contains(">Locked — Apex<"));
+        for m in (0..107).filter_map(roster::mob) {
+            assert!(!html.contains(m.name) && !html.contains(m.icon), "{}", m.name);
+            assert_eq!(render(&g, &format!("/bestiary/{}", m.id), [4; 2]), Err("NOT_FOUND"));
+        }
+    }
+
+    #[test]
+    fn beaten_creatures_lead_the_list_even_behind_a_closed_tier() {
+        let (mut g, _) = hunter("Hazel", NOW);
+        for mob in 0..11 { g.hunt.as_mut().unwrap().entries[mob].kills = [0; 11]; }
+        won(&mut g, 106, 0, 1_234);
+        won(&mut g, 0, 3, 1);
+        let html = show(&g, PATH);
+        assert!(html.contains("Monsters 2/139") && html.matches("panel unknown").count() == 105);
+        let rat = html.find(r#"<a class="panel" href="/bestiary/0"><img loading="lazy" alt="" src="/rat.webp"><span>Forest Rat</span> <b>x1</b></a>"#).unwrap();
+        let horror = html.find(r#"<a class="panel" href="/bestiary/106">"#).unwrap();
+        assert!(rat < horror && horror < html.find("panel unknown").unwrap() && html.contains("<b>x1,234</b>"));
+    }
+
+    #[test]
+    fn an_exploration_opens_the_tiers_of_its_zone_only() {
+        let (mut g, _) = hunter("Hazel", NOW);
+        g.world.as_mut().unwrap().progress = [0; 11];
+        let locked = |g: &Game| show(g, PATH).matches(">Locked").count();
+        let before = locked(&g);
+        let full = atlas::turns_to_explore(5);
+        g.world.as_mut().unwrap().progress[5] = full / 4 - 1;
+        assert_eq!(locked(&g), before);
+        g.world.as_mut().unwrap().progress[5] = full;
+        let hidden = (0..107).filter_map(roster::mob).filter(|m| m.zone == 5 && m.tier > 1).count();
+        assert!(hidden > 0 && locked(&g) == before - hidden);
+    }
+
+    #[test]
+    fn a_creature_reveals_each_part_at_its_own_victory() {
+        let (mut g, _) = hunter("Hazel", NOW);
+        let page = |g: &mut Game, kills| { won(g, 14, 0, kills); show(g, "/bestiary/14") };
+        let one = page(&mut g, 1);
+        for text in ["<h1>Alpha Wolf</h1><p>Zone level 10</p><p>Defeated 1 time</p>", ">Apex</span>", "A creature found in Deep Forest.",
+            "<small>(Partial)</small>", "HP: <b>65</b>", "Accuracy: ??? (Defeat 5+ times)", "Defence: ??? (Defeat 10+ times)",
+            "<h2>Known Drops</h2><p>??? (Defeat 3+ times)</p>", "<p>0/10</p>"] { assert!(one.contains(text), "{text}"); }
+        assert!(!one.contains("Wolf Pelt") && !one.contains("<b>16</b>") && !one.contains("Enrage"));
+        assert!(!page(&mut g, 2).contains("Wolf Pelt") && !page(&mut g, 4).contains("Accuracy: <b>"));
+        let three = page(&mut g, 3);
+        assert!(three.contains(r#"<img class="honor uncommon" alt="" src="/wolf_pelt.webp"><span><b>Wolf Pelt</b> × 3–4<br>75% drop rate · Uncommon</span>"#));
+        assert!(three.contains("<b>Health Potion</b> × 1<br>12% drop rate") && three.matches(r#"class="drop""#).count() == 4);
+        assert!(page(&mut g, 5).contains("Accuracy: <b>16</b>") && !page(&mut g, 9).contains("Defence: <b>"));
+        let ten = page(&mut g, 10);
+        assert!(ten.contains("Defence: <b>16</b>") && !ten.contains("Partial") && ten.contains("Defeated 10 times"));
+    }
+
+    #[test]
+    fn variants_are_named_once_met_and_all_ten_make_a_master() {
+        let (mut g, _) = hunter("Hazel", NOW);
+        won(&mut g, 20, 0, 1);
+        g.world.as_mut().unwrap().entries[20].seen = 1 | 1 << 2 | 1 << 10;
+        let some = show(&g, "/bestiary/20");
+        assert!(some.contains(r#"<li class="pill">???</li><li class="pill">Frail</li>"#) && some.contains(r#"<li class="pill">Spectral</li></ul><p>2/10</p>"#));
+        g.world.as_mut().unwrap().entries[20].seen = known::VARIANTS;
+        let all = show(&g, "/bestiary/20");
+        assert!(all.contains("10/10 <b>Mastered</b>") && !all.contains("???</li>") && !all.contains("Boss Rotation"));
+    }
+
+    #[test]
+    fn survived_rounds_reveal_moves_on_the_page_of_the_creature() {
+        let (mut g, _) = hunter("Hazel", NOW);
+        g.bosses.wins = [5, 0];
+        // A victory over the world boss does not open the page of the creature.
+        assert_eq!(render(&g, "/bestiary/14", [4, 4]), Err("NOT_FOUND"));
+        won(&mut g, 14, 3, 1);
+        for (survived, hidden) in [(0, 4), (2, 2), (4, 0), (7, 0)] {
+            let html = render(&g, "/bestiary/14", [survived, 1]).unwrap();
+            let moves = &html[html.find(&format!("Boss Rotation ({}/4 revealed)", survived)).unwrap()..];
+            assert_eq!(moves[..moves.find("</p>").unwrap()].matches(" ???").count(), hidden);
+        }
+        won(&mut g, 26, 0, 1);
+        assert!(render(&g, "/bestiary/26", [0, 3]).unwrap().contains(r#"R3 <span class="wear-alert">Arcane Storm</span> (AoE)<br>R4 ???"#));
+    }
+
+    #[test]
+    fn victories_over_a_variant_add_up_among_creatures() {
+        let (mut g, _) = hunter("Hazel", NOW);
+        for row in g.hunt.as_mut().unwrap().entries.iter_mut() { *row = crate::hunt::empty(); }
+        won(&mut g, 0, 7, 1);
+        won(&mut g, 90, 7, 1);
+        won(&mut g, 90, 8, 1);
+        g.world.as_mut().unwrap().entries[50].seen = 1 << 1;
+        let html = show(&g, PREFIXES);
+        assert!(html.contains("<h2>Shaman <small>2 defeated</small></h2>") && html.contains("Defeat 1 more to reveal effects."));
+        assert!(html.contains("Venomous <small>1 defeated") && html.contains("Defeat 2 more to reveal effects."));
+        // A meeting without a victory reveals nothing here.
+        assert!(!html.contains("Weak") && html.matches("Encounter this prefix").count() == 8 && !html.contains("LOOT"));
+        won(&mut g, 90, 7, 8);
+        let nine = show(&g, PREFIXES);
+        assert!(nine.contains(r#"<span class="pill">ACC 0.8x</span>"#) && nine.contains("LOOT 1.3x") && !nine.contains("Casts"));
+        won(&mut g, 90, 7, 9);
+        assert!(show(&g, PREFIXES).contains("Casts <b>Shamanic Bolt</b> starting round 3, every 3 rounds (1.2x damage)"));
+    }
+
+    #[test]
+    fn the_book_needs_no_save_space_and_rejects_inconsistent_knowledge() {
+        let (g, at) = hunter("Hazel", NOW);
+        let old = g.encode();
+        let mut loaded = Game::decode(&old, at).unwrap();
+        let expected = show(&loaded, PATH);
+        assert_eq!(loaded.encode(), old);
+        let bytes = crate::pvp_ledger::tests::brimming(&old, at);
+        let full = Game::decode(&bytes, at).unwrap();
+        assert!(localsave::MAX_PAYLOAD_LEN - bytes.len() < 13);
+        // Filling the save creates a template and advances its revision.
+        let expected = expected.replace(&format!("Save {}", loaded.version), &format!("Save {}", full.version));
+        assert!(show(&full, PATH) == expected);
+        show(&full, PREFIXES);
+        assert_eq!(full.encode(), bytes);
+        assert_eq!(Game::decode(&old[..old.len()/2], at).err(), Some("INVALID_SAVE"));
+        let row = &mut loaded.hunt.as_mut().unwrap().entries[0];
+        row.seen = 0;
+        row.kills[7] = 1;
+        assert_eq!(Game::decode(&loaded.encode(), at).err(), Some("INVALID_SAVE"));
+    }
+
+    #[test]
+    fn only_one_spelling_opens_a_page() {
+        for good in ["/bestiary", "/bestiary/bosses", "/bestiary/prefixes", "/bestiary/0", "/bestiary/106"] { assert!(path(good), "{good}"); }
+        let g = Game::create(NOW, "Hazel").unwrap();
+        for missing in ["/bestiary/0", "/bestiary/107", "/bestiary/4294967295"] {
+            assert!(crate::Server::game_path(missing));
+            assert_eq!(render(&g, missing, [0; 2]), Err("NOT_FOUND"));
+        }
+        for bad in ["/bestiary/", "/bestiary/014", "/bestiary/+14", "/bestiary/-1", "/bestiary/14/", "/bestiary/4294967310",
+            "/bestiary/14?x", "/bestiary/Alpha", "/bestiary/bosses/1", "/bestiary1"] { assert!(!path(bad), "{bad}"); }
+    }
+
+    #[test]
+    fn hunting_links_to_what_has_been_beaten() {
+        let (mut g, _) = hunter("Hazel", NOW);
+        let mut out = String::new();
+        g.world.as_mut().unwrap().entries[14].seen = 1;
+        link(&mut out, &g, 14);
+        assert!(out.is_empty());
+        won(&mut g, 14, 1, 1);
+        link(&mut out, &g, 14);
+        assert_eq!(out, r#"<p><a href="/bestiary/14">Bestiary entry ›</a></p>"#);
+    }
+}

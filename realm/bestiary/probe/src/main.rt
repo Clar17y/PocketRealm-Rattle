@@ -1,0 +1,93 @@
+//! One independent decimal TSV request and response per line.
+#![dialect(Rust)]
+
+use std::io::{self, BufWriter, Write};
+
+/// What the list and the page tell about one creature, and nothing else.
+fn creature(id: u32, turns: u32, kills: u64, met: u32, survived: u32) -> Result<String, &'static str> {
+    let m = roster::mob(id).ok_or("NOT_FOUND")?;
+    let status = bestiary::entry(kills, m.tier, land::unlocked(m.zone, turns));
+    if status == bestiary::UNKNOWN { return Ok(format!("OK\t{}", status)); }
+    if status == bestiary::LOCKED { return Ok(format!("OK\t{}\t{}", status, bestiary::tier(m.tier))); }
+    let f = bestiary::facts(kills);
+    let show = |open: bool, value: u32| if open { value.to_string() } else { "-".to_string() };
+    let mut text = format!("OK\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", status, bestiary::tier(m.tier), m.name,
+        bestiary::level(atlas::difficulty(m.zone)), kills, atlas::name(m.zone), show(f.health, m.hp),
+        show(f.accuracy, m.accuracy), show(f.defence, m.defence), f.appearance as u32, f.behaviour as u32, f.lore as u32);
+    let forms: [bool; 10] = std::array::from_fn(|i| met & (2 << i) != 0);
+    text += &format!("\t{}\t{}", bestiary::met(&forms), if f.drops { m.drops } else { 0 });
+    if f.drops {
+        for slot in 0..m.drops {
+            let l = roster::loot(id, slot).ok_or("INVALID_LOOT")?;
+            let item = roster::item(l.item).ok_or("INVALID_ITEM")?;
+            text += &format!("\t{}\t{}\t{}\t{}\t{}", item.name, bestiary::rarity(item.tier), l.chance_percent, l.low, l.high);
+        }
+    }
+    if let Some(boss) = [14, 26].iter().position(|&b| b == id) {
+        text += &format!("\t{}\t{}", survived, vex::ROUNDS);
+        for a in (1..=vex::ROUNDS).filter(|&r| vex::shown(r, survived)).filter_map(|r| vex::action(boss as u32, r)) {
+            text += &format!("\t{}\t{}\t{}", a.name, a.area as u32, a.telegraphed as u32);
+        }
+    }
+    Ok(text)
+}
+
+fn variant(k: u32, kills: u64) -> Result<String, &'static str> {
+    let t = bestiary::traits(k).ok_or("NOT_FOUND")?;
+    let v = bestiary::variant(kills);
+    if !v.name { return Ok("OK\t0".to_string()); }
+    let mut text = format!("OK\t1\t{}\t{}", v.missing, t.about);
+    if v.effects {
+        for (label, factor) in &t.effects { text += &format!("\t{} {}", label, bestiary::times(*factor)); }
+    }
+    if let Some(s) = t.spell.filter(|_| v.spell) {
+        text += &format!("\tCasts {} starting round {}, every {} rounds ({} damage)", s.name, s.first, s.gap, bestiary::times(s.damage));
+    }
+    Ok(text)
+}
+
+fn all<const N: usize>(fields: &[u64]) -> Result<[u64; N], &'static str> {
+    fields.try_into().map_err(|_| "INVALID_FORM")
+}
+
+fn narrow<const N: usize>(fields: &[u64]) -> Result<[u32; N], &'static str> {
+    let wide = all::<N>(fields)?;
+    if wide.iter().any(|&n| n > u32::MAX as u64) { return Err("INVALID_FORM"); }
+    Ok(wide.map(|n| n as u32))
+}
+
+fn request(line: &str) -> Result<String, &'static str> {
+    let (op, text) = line.split_once('\t').ok_or("INVALID_FORM")?;
+    let fields: Vec<u64> = text.split('\t').map(|f| f.parse().map_err(|_| "INVALID_FORM")).collect::<Result<_, _>>()?;
+    match op {
+        "LIST" => {
+            let kills = all::<107>(&fields)?;
+            let ids: Vec<String> = bestiary::list(&kills).iter().map(|id| id.to_string()).collect();
+            Ok(format!("OK\t{}\t{}\t{}", bestiary::beaten(&kills), roster::MOB_COUNT + bestiary::EXPEDITION, ids.join("\t")))
+        }
+        "CREATURE" => {
+            let [id, turns, kills, met, survived] = all::<5>(&fields)?;
+            let [id, turns, met, survived] = narrow(&[id, turns, met, survived])?;
+            creature(id, turns, kills, met, survived)
+        }
+        "VARIANT" => {
+            let [k, kills] = all::<2>(&fields)?;
+            let [k] = narrow(&[k])?;
+            variant(k, kills)
+        }
+        "AMONG" => Ok(format!("OK\t{}", bestiary::among(&narrow::<107>(&fields)?))),
+        _ => Err("INVALID_FORM"),
+    }
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match request(&line?) {
+            Ok(row) => writeln!(out, "{}", row)?,
+            Err(code) => writeln!(out, "ERR\t{}", code)?,
+        }
+        out.flush()?;
+    }
+    Ok(())
+}

@@ -77,6 +77,7 @@ tests=(
     //realm/digest:digest_test
     //realm/accounts:accounts_test
     //realm/vex:vex_test
+    //realm/bestiary:bestiary_test
     //realm/worldevents:worldevents_test
     //realm/connections:connections_test
     //realm/siteplay:siteplay_test
@@ -139,6 +140,7 @@ probes=(
     //realm/digest/probe:probe
     //realm/accounts/probe:probe
     //realm/vex/probe:probe
+    //realm/bestiary/probe:probe
     //realm/worldevents/probe:probe
     //realm/siteplay/probe:probe
     //realm/wiki/probe:probe
@@ -289,6 +291,9 @@ compare_probe vex forge vex_forge
 compare_probe vex rewards reward_replay
 compare_probe vex bossfight bossfight_replay
 check_campaign vex vex_restart
+check_probe bestiary bestiary_replay
+# The empty encounter page now labels the link to Hunt separately from the Bestiary.
+check_campaign bestiary bestiary_restart arrival_compare
 node realm/checks/event_data.mjs
 check_probe worldevents event_replay event_effects
 check_campaign worldevents event_restart
@@ -301,8 +306,7 @@ node realm/checks/raid_art.mjs
 compare_probe raids raidfight raidfight_replay
 check_campaign raids raid_restart raid_campaign
 check_probe wiki wiki_replay
-# The wiki records the first character path with the guide and the shared page header.
-check_campaign wiki arrival_compare wiki_read lore_read
+check_campaign wiki wiki_read lore_read
 check_probe tutorial tutorial_replay
 check_campaign tutorial tutorial_restart
 check_probe seasons season_replay

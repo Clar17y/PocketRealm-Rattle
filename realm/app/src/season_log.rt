@@ -2,7 +2,7 @@
 //! achievements of a reward and everything that a seasonal character left when
 //! it was merged. The other records explain what a character did itself. What
 //! came from elsewhere is only counted here, so none of them has to lie.
-use crate::badge_events::{self, PREFIXES};
+use crate::known::{self, VARIANTS};
 use crate::deliveries::Spares;
 use crate::honors::{PRESTIGE, Record};
 use crate::state::{BAD_SAVE, Game, Outcome, as_u32, number};
@@ -182,7 +182,7 @@ impl Log {
             let mut k = Kills { mob:as_u32(word()?)?, seen:as_u32(word()?)?, count:[0; 11] };
             let beaten = as_u32(word()?)?;
             if k.mob >= roster::MOB_COUNT || log.kills.last().is_some_and(|last| k.mob <= last.mob)
-                || k.seen & !PREFIXES != 0 || beaten >= 1 << 11 || (k.seen == 0 && beaten == 0) { return Err(BAD_SAVE); }
+                || k.seen & !VARIANTS != 0 || beaten >= 1 << 11 || (k.seen == 0 && beaten == 0) { return Err(BAD_SAVE); }
             for (i, n) in k.count.iter_mut().enumerate() {
                 if beaten & (1 << i) == 0 { continue; }
                 *n = as_u32(word()?)?;
@@ -327,9 +327,9 @@ fn achievements(g: &mut Game, theirs: &Book) -> Outcome<()> {
 fn bestiary(g: &mut Game, s: &Game) -> Outcome<()> {
     for mob in 0..roster::MOB_COUNT {
         let mut row = Kills { mob, seen:s.badges.as_ref().map_or(0, |r| r.counters.seen[mob as usize]), count:[0; 11] };
-        if let Some(entry) = badge_events::entry(s, mob as usize) { row.count = entry.kills; }
+        if let Some(entry) = known::row(s, mob) { row.count = entry.kills; }
         if row.met() == 0 { continue; }
-        let own = badge_events::entry(g, mob as usize).map_or(0, badge_events::total) + g.seasons.kills(mob as usize).map_or(0, Kills::total);
+        let own = known::victories(g, mob, 0).kills;
         if !seasons::add(own, row.total(), COLUMN).fits { return Err("PROGRESS_LIMIT"); }
         match g.seasons.kills.binary_search_by_key(&mob, |k| k.mob) {
             Ok(i) => {
@@ -442,7 +442,7 @@ mod tests {
         assert_eq!((next.hero.melee, melee.points), (field::level(melee.xp), field::level(melee.xp) - 1));
         assert!(next.hero.melee >= 20);
         // A bestiary counts both, and the page shows it.
-        let kills = |g: &Game| badge_events::bestiary(g).unwrap_or(0);
+        let kills = |g: &Game| crate::badge_events::bestiary(g).unwrap_or(0);
         assert!(kills(&s) > 0 && kills(&next) == kills(&g) + kills(&s));
         let known = |g: &Game| crate::page::render(g, "/hunt", at, None).unwrap().matches("Previous encounters").count();
         assert!(known(&next) > known(&g));
@@ -457,6 +457,45 @@ mod tests {
         assert_eq!((twice.seasons.merged(), kills(&twice), twice.deliveries.spares.count()), (1 | 1 << 63, kills(&next) + kills(&s), 2));
         let later = act(&twice, Action::Explore(100, 1), at + 2);
         assert_eq!(later.seasons.merged(), twice.seasons.merged());
+    }
+
+    #[test]
+    fn returned_variants_open_the_book_without_changing_the_hunt_record() {
+        let mut s = born("Moss");
+        let row = &mut s.hunt.as_mut().unwrap().entries[0];
+        row.seen = 1 << 7;
+        row.kills[7] = 9;
+        let mut g = born("Hazel");
+        let row = &mut g.hunt.as_mut().unwrap().entries[0];
+        row.seen = 1 << 7;
+        row.kills[7] = 1;
+        let next = home(&g, 1, &s, 0, NOW + 1).unwrap();
+        let k = known::of(&next, 0);
+        assert_eq!((k.kills, k.each[7], k.met), (10, 10, 1 << 7));
+        assert_eq!(known::row(&next, 0).unwrap().kills[7], 1);
+        let show = |path| crate::bestiary_page::render(&next, path, [0; 2]).unwrap();
+        assert!(show("/bestiary/0").contains("Defeated 10 times"));
+        assert!(show("/bestiary/prefixes").contains("Shamanic Bolt"));
+        assert!(crate::quest_events::has_prefix_access(&next));
+    }
+
+    #[test]
+    fn a_returned_variant_unlocks_quests_without_a_local_sighting() {
+        let mut s = born("Moss");
+        let row = &mut s.hunt.as_mut().unwrap().entries[0];
+        row.seen = 1 << 7;
+        row.kills[7] = 1;
+        let g = born("Hazel");
+        for before in [true, false] {
+            let start = if before { act(&g, Action::QuestOpen, NOW) } else { g.clone() };
+            assert!(!crate::quest_events::has_prefix_access(&start));
+            let merged = home(&start, 1, &s, 0, NOW + 1).unwrap();
+            let mut next = if before { merged } else { act(&merged, Action::QuestOpen, NOW + 1) };
+            assert!(crate::quest_events::access(&next).prefixed && !next.quest_prefix);
+            assert_eq!(known::of(&next, 0).met, 1 << 7);
+            next.quest_prefix = true;
+            assert_eq!(Game::decode(&next.encode(), NOW + 1).err(), Some(BAD_SAVE));
+        }
     }
 
     #[test]

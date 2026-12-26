@@ -1,7 +1,7 @@
 //! PR51 keeps what a character has done: its last hundred fights, and how
 //! much gear it took apart. The list of fights gives way in a full save.
 use crate::state::{BAD_SAVE, Game, Outcome, as_u32, number};
-use crate::{badge_events, cargo, goods, ruins, world, world_store};
+use crate::{cargo, goods, known, ruins, world, world_store};
 use std::fmt::Write;
 
 const FIRST: u64 = 946_684_800_000;
@@ -192,7 +192,7 @@ pub fn validate(g: &Game) -> Outcome<()> {
         match f.foe {
             Foe::One(mob, prefix, rank) => {
                 if mob >= roster::MOB_COUNT || prefix > 10 || rank > 1 || (rank == 1 && f.source == CHOSEN) { return Err(BAD_SAVE); }
-                let row = badge_events::entry(g, mob as usize).ok_or(BAD_SAVE)?;
+                let row = known::row(g, mob).ok_or(BAD_SAVE)?;
                 let won = &mut wins[mob as usize][prefix as usize];
                 if f.outcome == 1 { *won += 1; }
                 if row.seen & (1 << prefix) == 0 || *won > row.kills[prefix as usize] { return Err(BAD_SAVE); }
@@ -434,7 +434,7 @@ pub mod tests {
         for (i, value) in [(5, "0"), (5, "4"), (5, "5"), (6, "0"), (6, "2"), (6, "3"), (6, "4"), (7, "0"), (7, "101"), (9, "1")] { one(i, value); }
         // A creature nobody knows, a variant nobody met, and a rank that a chosen opponent never has.
         for (i, value) in [(10, "107"), (10, "4294967295"), (11, "11"), (12, "1"), (12, "2")] { one(i, value); }
-        let row = badge_events::entry(&g, mob as usize).unwrap();
+        let row = known::row(&g, mob).unwrap();
         for never in (0..11).filter(|p| row.seen & (1 << p) == 0) { one(11, &never.to_string()); }
         // Loot that is missing, doubled, unknown or no loot of a creature.
         for (i, value) in [(13, "0"), (13, "2"), (14, "0"), (14, "19"), (14, "100000500"), (15, "0"), (15, "1000001")] { one(i, value); }

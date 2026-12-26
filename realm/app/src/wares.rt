@@ -5,7 +5,7 @@ use crate::playbook::field;
 use crate::profile::{JOURNEY, ROOM, TRAVEL, WORLD_ROOM};
 use crate::scrolls::Purchase;
 use crate::state::{BAD_SAVE, Game, Outcome, Receipt, number};
-use crate::{badge_events, cargo, honors, production, ruins, world};
+use crate::{cargo, honors, known, production, ruins, world};
 use shop::{ATTRIBUTES, EFFICIENCY, FORTUNE, HEARTHSTONE, POWER, RECIPE, SHIELD, SKIN, Stock, TELEPORT, TOME, XP, YIELD};
 use std::fmt::Write;
 use std::str::Split;
@@ -168,42 +168,25 @@ pub fn settle(g: &mut Game, before: u32, receipt: &Receipt) -> Outcome<()> {
     Ok(())
 }
 
-// Before any tome, the total is the sum of the plain and variant wins.
-// When checking seasonal knowledge, only wins brought home can justify it.
-fn wins(g: &Game, mob: u32, local: bool) -> [u64; 11] {
-    let mut rows = [0u64; 11];
-    if local {
-        if let Some(e) = badge_events::entry(g, mob as usize) { rows = e.kills.map(u64::from); }
-    }
-    if let Some(more) = g.seasons.kills(mob as usize) {
-        for (n, extra) in rows.iter_mut().zip(more.count) { *n += extra as u64; }
-    }
-    rows
-}
-
 fn studied(rows: &[Study], mob: u32) -> Option<&Study> {
     rows.binary_search_by_key(&mob, |s| s.mob).ok().map(|i| &rows[i])
 }
 
-/// The bestiary keeps the total apart from the plain form and its ten variants.
 /// A tome raises the total and the variant columns independently.
-pub fn kills(g: &Game, mob: u32) -> (u64, [u64; 11]) {
-    let mut rows = wins(g, mob, true);
-    let mut total: u64 = rows.iter().sum();
+pub fn add_studies(g: &Game, mob: u32, row: &mut known::Known) {
     for studies in [&g.wares.studies, &g.wares.inherited] {
         if let Some(s) = studied(studies, mob) {
-            total += s.met as u64;
-            for (n, more) in rows[1..].iter_mut().zip(s.variants) { *n += more as u64; }
+            row.kills += s.met as u64;
+            row.met |= known::VARIANTS;
+            for (n, more) in row.each[1..].iter_mut().zip(s.variants) { *n += more as u64; }
         }
     }
-    (total, rows)
 }
 
-/// A tome completed the entry of this monster.
-pub fn complete(g: &Game, mob: u32) -> bool { studied(&g.wares.studies, mob).is_some() || studied(&g.wares.inherited, mob).is_some() }
+pub fn studied_here(g: &Game) -> bool { !g.wares.studies.is_empty() }
 
 /// A tome completed any entry.
-pub fn any_complete(g: &Game) -> bool { !g.wares.studies.is_empty() || !g.wares.inherited.is_empty() }
+pub fn any_complete(g: &Game) -> bool { studied_here(g) || !g.wares.inherited.is_empty() }
 
 /// PR38 carries actual wins. The original also adds each bonus from a tome
 /// to its own column, independently of the creature's total.
@@ -222,7 +205,7 @@ pub fn inherit(g: &mut Game, from: &Game) {
 
 fn study(g: &mut Game, mob: u32) -> Outcome<u32> {
     if roster::mob(mob).is_none() { return Err("MOB_NOT_FOUND"); }
-    let (total, rows) = kills(g, mob);
+    let known::Known { kills:total, each:rows, .. } = known::of(g, mob);
     let met = shop::missing(u32::try_from(total).unwrap_or(u32::MAX), MET);
     let mut variants = [0; 10];
     for (more, &n) in variants.iter_mut().zip(&rows[1..]) { *more = shop::missing(u32::try_from(n).unwrap_or(u32::MAX), STUDIED); }
@@ -420,7 +403,8 @@ pub fn decode(fields: &mut Split<'_, char>) -> Outcome<(Wares, [Cover; 7])> {
 
 // A tome raised each count to its goal at the time, and counts only grow.
 fn plausible(g: &Game, s: &Study, local: bool) -> bool {
-    let mut rows = wins(g, s.mob, local);
+    let mut rows = if local { known::victories(g, s.mob, 0).each }
+        else { g.seasons.kills(s.mob as usize).map_or([0; 11], |r| r.count.map(u64::from)) };
     // A later local tome may repeat knowledge received from a season.
     let copies = if local { 1 } else { g.seasons.merged().count_ones() };
     if local {
@@ -590,7 +574,10 @@ mod tests {
         assert_eq!((reset.stats.vitality, reset.field.attributes), (0, 5));
         assert_eq!(reset.hero.hp, before.hero.hp);
         let g = paid(&reset, TOME, Some(106));
-        let (total, rows) = kills(&g, 106);
+        let known::Known { kills:total, each:rows, met } = known::of(&g, 106);
+        assert_eq!(met, known::VARIANTS);
+        let page = crate::bestiary_page::render(&g, "/bestiary/106", [0; 2]).unwrap();
+        assert!(page.contains("Defeated 1 time") && page.contains("Mastered"));
         assert_eq!((total, rows[0]), (1, 0));
         assert_eq!(&rows[1..], &[10;10]);
         assert!(g.quest_prefix);
@@ -689,7 +676,9 @@ mod tests {
         let base = Game::create(START, "Birch").unwrap();
         let action = Action::Season(crate::season_log::Step::Merge(1, Box::new(season.clone()), [0; 7]));
         let merged = act(&base, action, NOW);
-        assert_eq!(kills(&merged, 0), kills(&season, 0));
+        assert_eq!(known::of(&merged, 0), known::of(&season, 0));
+        assert!(crate::quest_events::has_prefix_access(&merged));
+        assert!(!merged.quest_prefix);
         assert_eq!(ruins::learned(&merged), ruins::learned(&season));
         assert_eq!(uses(&merged, XP), 0);
         assert_eq!(crate::scrolls::spent(&merged), 0);
