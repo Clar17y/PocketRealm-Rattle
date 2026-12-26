@@ -10,10 +10,13 @@ Every other creature shows **???**, or **Locked** with the name of its tier. The
 
 | Victories over a creature | Its page shows |
 |---|---|
-| 1 | Health, zone, tier and the variants you have met |
+| 1 | Appearance, health, zone, tier and the variants you have met |
 | 3 | Everything it drops, with quantity and chance |
 | 5 | Accuracy |
-| 10 | Defence |
+| 10 | Defence and behaviour |
+| 25 | Lore |
+
+Turn off **Bestiary Lore** in Settings to keep just the appearance in the description.
 
 **Zone level** is the same for every creature of a zone. The level a creature fights at is on the Hunt page.
 
@@ -42,7 +45,7 @@ A creature whose ten variants you have all met is **Mastered**. Meeting is enoug
 
 ## Saves and reproduction
 
-The Bestiary reads the victories that your save already holds, also those from before this version. It adds nothing to a save, and an older version still opens it.
+The Bestiary reads the victories that your save already holds, also those from before this version. It adds no record. A season character keeps a separate book. When that character comes home, the permanent book includes the returned victories and variants.
 
 For fresh comparisons, follow the [Linux setup](../../README.md#reproduce-from-source).
 

@@ -770,7 +770,7 @@ def together(binary, assets, pupil, twelve, texts, counts):
 # The newest entry has its own number above the hints, the news count starts at bit 24.
 NEWS, SEEN = 24, 22 << 24
 MARKS = {"/storage": (1, "Town Stash"), "/talents": (3, "Skill Tree"), "/templates": (4, "Combat Templates"),
-         "/achievements": (6, "Achievements"), "/hunt": (7, "Bestiary"), "/equipment": (8, "Equipment"),
+         "/achievements": (6, "Achievements"), "/bestiary": (7, "Bestiary"), "/equipment": (8, "Equipment"),
          "/quests": (9, "Quests & Shop"), "/training": (10, "Training Grounds"), "/map": (11, "Zone Map"),
          "/sites": (12, "Encounter Sites"), "/forge": (0, "The Forge"), "/casino": (13, "Casino")}
 

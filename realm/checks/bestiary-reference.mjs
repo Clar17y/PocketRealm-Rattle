@@ -222,8 +222,7 @@ export async function fixture(game = fileURLToPath(new URL('../../game/', import
   const place = m => zones.indexOf(m.zone);
 
   // One answer of the route. `marks` holds [creature, variant from one, victories].
-  // A plain creature has no description, as when its seed has none.
-  async function ask({kills = {}, marks = [], turns = {}, survived = {}, plain = false}) {
+  async function ask({kills = {}, marks = [], turns = {}, survived = {}}) {
     const id = n => wild[n]?.id ?? assert.fail('creature ' + n);
     const own = rows => ({findMany({where, select}) {
       assert.deepEqual(where, {playerId: PLAYER});
@@ -235,7 +234,7 @@ export async function fixture(game = fileURLToPath(new URL('../../game/', import
         assert.ok(take >= templates.length);
         // The order of zones depends on the installation. This is the order of the map.
         const rows = templates.toSorted((a, b) => place(a) - place(b) || (a.name < b.name ? -1 : 1));
-        return plain ? rows.map(m => ({...m, flavorAppearance: null, flavorBehavior: null, flavorLore: null})) : rows;
+        return rows;
       }},
       playerBestiary: own(Object.entries(kills).map(([n, k]) => ({mobTemplateId: id(n), kills: k}))),
       playerBestiaryPrefix: own(marks.map(([n, k, won]) => ({mobTemplateId: id(n), prefix: prefixes[k - 1], kills: won}))),

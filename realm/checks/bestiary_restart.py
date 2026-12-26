@@ -8,7 +8,9 @@ themselves. Never print responses, sessions or save bytes.
 """
 import argparse
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from threading import Barrier
 from hashlib import sha256
 from html import unescape
 import json
@@ -27,6 +29,7 @@ from boss_saves import EXPLORED, LAST_LEG, LEG, blank, encode, hunter, member_fi
 import friend_restart as party
 from friend_restart import NOW, expect, guard, require
 from lifecycle import fixture
+from lore_read import SILENT
 from upgrade import resume, server
 from world_compare import TRACKS, prefix
 
@@ -69,7 +72,8 @@ class Original:
 
 class Knowledge:
     """What one character knows: marks and victories by form for each creature."""
-    def __init__(self, turns=None, survived=(0, 0)):
+    def __init__(self, turns=None, survived=(0, 0), lore=True):
+        self.lore = lore
         self.rows = {mob: [0, [0]*11] for mob in range(CREATURES)}
         self.turns, self.survived = turns or {}, survived
 
@@ -82,7 +86,7 @@ class Knowledge:
 
     def ask(self, source):
         """The same as rows of the original, which has none for the plain form."""
-        return source.ask("show", kills={mob: self.kills(mob) for mob in self.rows},
+        return source.ask("show", lore=self.lore, kills={mob: self.kills(mob) for mob in self.rows},
                           marks=[[mob, k, kills[k]] for mob, (met, kills) in self.rows.items() for k in VARIANTS if met >> k & 1],
                           turns=self.turns, survived={WOLF: self.survived[0], SPIRIT: self.survived[1]})
 
@@ -147,7 +151,10 @@ def expected(page):
 def opened(html, page):
     """One creature: its lines, pictures, frames and the move that stands out."""
     body = html.split('<article class="panel content beast">', 1)[1].split("</article>", 1)[0]
-    require(flat(body) == expected(page), "page of a creature")
+    actual, wanted = flat(body), expected(page)
+    if actual != wanted:
+        first = next((i for i, (a, b) in enumerate(zip(actual, wanted)) if a != b), min(len(actual), len(wanted)))
+        raise AssertionError(f"creature {wanted[0]}, line {first}, lengths {len(actual)} vs {len(wanted)}")
     names = [page["picture"], *(d["picture"] for d in page["drops"])]
     require(pictures(body) == [PICTURES.get(n, n) for n in names], "pictures")
     frames = re.findall(r'<img class="honor (\w+)"', body)
@@ -201,6 +208,8 @@ def scholar(name, knowledge, *, revision=1_000_000_000, seed=1, **build):
         at = FOREST + ROW*mob + 3
         save.base[at:at+12] = [met, *kills]
     entries = [(mob, 0, 0, 0, met, *kills) for mob, (met, kills) in knowledge.rows.items() if mob > 10 and met]
+    if not knowledge.lore:
+        save.parts["PR36"] = section(SILENT)
     turns = knowledge.turns
     save.parts["PR9"] = section(prefix(2, 1, 0, 2047, progress=[turns.get(zone, 0) for zone in TRACKS], entries=entries))
     # The last journey through Forest Edge was quiet. Both ways out were already known.
@@ -395,6 +404,7 @@ def shelves(app, source, report):
     """Eight members of a group know very different things. One of them hunts."""
     random = Random(49)
     knowledge = [library(random, source.full) for _ in NAMES]
+    knowledge[-1].lore = False
     saves, files = group(NAMES, knowledge, **VETERAN)
 
     def visit(live, i, mobs=range(CREATURES)):
@@ -436,12 +446,72 @@ def shelves(app, source, report):
         return {path.name: path.read_bytes() for path in save.parent.glob("*.save") if path.name != "accounts.save"}
 
 
+def interrupted(app, source, report):
+    """Race a repeated order with another member. Kill between two committed hunts."""
+    names = NAMES[:2]
+    books = [Knowledge({1: source.full[1], 2: source.full[2]}) for _ in names]
+    saves, files = group(names, books, **VETERAN)
+    rev, prey = saves[0].base[0], 11
+
+    def commit(i, reply):
+        form, won = fought(expect(reply, 200).decode(), source, prey)
+        require(won, "a veteran wins")
+        books[i].add(prey, form, 1)
+        report["won"] += 1
+
+    def verify(client, i):
+        client.page(client.request(LIST))
+        def read(path):
+            status, _, body = client.request(path)
+            return status, body.decode()
+        compare(read, books[i], source, report, (prey, WOLF))
+
+    with root(files) as save, clock(NOW):
+        with party.server(app, save, ("party",), names) as live:
+            clients = [live.login(name, rev) for name in names]
+            barrier = Barrier(3, timeout=10)
+
+            def fight(i):
+                client = clients[i]
+                barrier.wait()
+                return client.request(FIGHT, client.fields(rev, mob=prey))
+
+            with ThreadPoolExecutor(3) as pool:
+                a, b, other = pool.map(fight, (0, 0, 1))
+            winner, stale = sorted([a, b], key=lambda r: r[0])
+            expect(stale, 409, "STALE_FORM")
+            commit(0, winner)
+            commit(1, other)
+            with guard(save):
+                for i, client in enumerate(clients):
+                    client.rev += 1
+                    verify(client, i)
+            before = party.snapshot(save)
+            live.proc.kill()
+            live.proc.wait(timeout=5)
+        with party.server(app, save, ("party",), names) as live:
+            clients = [live.login(name, rev + 1) for name in names]
+            with guard(save):
+                for i, client in enumerate(clients):
+                    expect(client.request(FIGHT, client.fields(rev, mob=prey)), 409, "STALE_FORM")
+                    verify(client, i)
+            require(before == party.snapshot(save), "a restart preserved both victories")
+            client = clients[0]
+            commit(0, client.request(FIGHT, client.fields(client.rev, mob=prey)))
+            client.rev += 1
+            with guard(save):
+                verify(client, 0)
+                verify(clients[1], 1)
+        report.update(starts=2, stale=3, interrupted=1, concurrent_members=2)
+        return {path.name: row[2] for path, row in party.saves(save).items()}
+
+
 def run(app, game):
     source = Original(game)
     report = Counter()
     report["tiles"] = Counter()
     digest = sha256()
-    for story in (beginner, hunting, lost, ambushed, shelves):
+    for story in (beginner, hunting, lost, ambushed, shelves, interrupted):
         for name, raw in sorted(story(app, source, report).items()):
             digest.update(name.encode() + pack("<I", len(raw)) + raw)
     return dict(report, revision=PIN, source_sha256=source.source, saves_sha256=digest.hexdigest(), http=True)

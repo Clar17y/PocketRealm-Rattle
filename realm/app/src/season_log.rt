@@ -451,6 +451,26 @@ mod tests {
     }
 
     #[test]
+    fn returned_variants_open_the_book_without_changing_the_hunt_record() {
+        let mut s = born("Moss");
+        let row = &mut s.hunt.as_mut().unwrap().entries[0];
+        row.seen = 1 << 7;
+        row.kills[7] = 9;
+        let mut g = born("Hazel");
+        let row = &mut g.hunt.as_mut().unwrap().entries[0];
+        row.seen = 1 << 7;
+        row.kills[7] = 1;
+        let next = home(&g, 1, &s, 0, NOW + 1).unwrap();
+        let k = known::of(&next, 0);
+        assert_eq!((k.kills, k.each[7], k.met), (10, 10, 1 << 7));
+        assert_eq!(known::row(&next, 0).unwrap().kills[7], 1);
+        let show = |path| crate::bestiary_page::render(&next, path, [0; 2]).unwrap();
+        assert!(show("/bestiary/0").contains("Defeated 10 times"));
+        assert!(show("/bestiary/prefixes").contains("Shamanic Bolt"));
+        assert!(crate::quest_events::has_prefix_access(&next));
+    }
+
+    #[test]
     fn a_returned_off_hand_is_an_ordinary_piece() {
         let mut s = born("Moss");
         let old = *s.rack.holding(1).unwrap();

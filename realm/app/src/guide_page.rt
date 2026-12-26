@@ -256,8 +256,9 @@ const HINTS: [(&str, &str); 14] = [
     ("Achievements", "<p>Earn achievements by reaching milestones in combat, crafting, gathering, exploration, and more. Some grant rewards like turns, attribute points, or gear.</p>
 <p>Many achievements form <b>chains</b> with multiple tiers. Complete one tier to unlock the next.</p>
 <p><b>Titles:</b> Some achievements unlock titles you can equip. Set your active title from any completed achievement that offers one.</p>"),
-    ("Bestiary", "<p>The Bestiary tracks every monster of your region. Each entry shows its base stats and what you have met so far.</p>
-<p><b>Prefixes</b> are variant modifiers that make mobs stronger with unique abilities.</p>"),
+    ("Bestiary", "<p>The Bestiary tracks every monster you've encountered. Discover new mobs by exploring different zones and tiers.</p>
+<p>Each entry shows the mob's stats, drops, and which zones it appears in. <b>Prefixes</b> are variant modifiers that make mobs stronger with unique abilities.</p>
+<p><b>Tip:</b> Fight boss encounters to progressively reveal their attack rotation in the Bestiary.</p>"),
     ("Equipment", "<p>Equip gear across <b>11 slots</b>: head, neck, chest, gloves, belt, legs, boots, main hand, off hand, ring, and charm. A backpack has a slot of its own.</p>
 <p>Equipment has <b>durability</b> that degrades per hit. Weapons lose durability when you attack; armour loses durability when you take hits. Broken gear gives no bonuses.</p>
 <p><b>Tip:</b> Repair your gear after long sessions to keep it in shape. Craft or find a backpack to increase carrying capacity.</p>"),
@@ -317,7 +318,7 @@ fn due(g: &Game, path: &str, time: u64) -> u32 {
         return if path == "/storage" { 1 << OVERFLOW } else { 0 };
     }
     let own = match path {
-        "/storage" => STASH, "/hunt" => BESTIARY, "/equipment" => GEAR, "/quests" | "/quest-shop" => QUESTS,
+        "/storage" => STASH, crate::bestiary_page::PATH => BESTIARY, "/equipment" => GEAR, "/quests" | "/quest-shop" => QUESTS,
         "/training" => TRAINING, "/map" => ZONES, "/sites" => SITES, "/casino" if in_town(g) => CASINO,
         _ if smithy::path(path) => FORGE,
         _ if badge_page::path(path) => BADGES,
@@ -552,9 +553,11 @@ mod tests {
         let g = act(&Game::create(NOW, "Rowan_01").unwrap(), Action::Tutorial(14), NOW);
         let titles = ["The Forge", "Town Stash", "", "Skill Tree", "Combat Templates", "", "Achievements", "Bestiary",
             "Equipment", "Quests &amp; Shop", "Training Grounds", "Zone Map", "Encounter Sites"];
-        for (id, path) in [(0, "/forge"), (1, "/storage"), (3, "/talents/magic"), (4, "/templates"), (6, "/achievements"), (7, "/hunt"),
+        for (id, path) in [(0, "/forge"), (1, "/storage"), (3, "/talents/magic"), (4, "/templates"), (6, "/achievements"), (7, "/bestiary"),
             (8, "/equipment"), (9, "/quests"), (9, "/quest-shop"), (10, "/training"), (11, "/map"), (12, "/sites")] {
-            let page = shown(&g, path, NOW);
+            let page = if path == crate::bestiary_page::PATH {
+                crate::bestiary_page::render(&g, path, [0; 2]).unwrap()
+            } else { shown(&g, path, NOW) };
             let first = hints(page.clone(), &g, path, NOW, 0);
             assert_eq!(first.matches("New here?").count(), 1);
             assert!(first.contains(&format!("<h2>{}</h2>", titles[id])), "{path}");

@@ -47,11 +47,6 @@ fn list(out: &mut String, g: &Game, kills: &[u64; 107]) {
         bestiary::EXPEDITION);
 }
 
-// The descriptions of the original belong here. Without one it says this.
-fn description(out: &mut String, m: &roster::Mob) {
-    let _ = write!(out, "<p>A creature found in {}.</p>", atlas::name(m.zone));
-}
-
 fn value(out: &mut String, label: &str, shown: Option<u32>, needed: u64) {
     let _ = match shown {
         Some(n) => write!(out, "<p>{}: <b>{}</b></p>", label, n),
@@ -70,13 +65,15 @@ fn drops(out: &mut String, m: &roster::Mob) {
     }
 }
 
-fn entry(out: &mut String, m: &roster::Mob, k: &Known, survived: [u32; 2]) {
+fn entry(out: &mut String, g: &Game, m: &roster::Mob, k: &Known, survived: [u32; 2]) {
     let facts = bestiary::facts(k.kills);
     let _ = write!(out, r#"<div class="row tools"><a href="{}">‹ Bestiary</a></div><article class="panel content beast">
 <div class="opponent"><img alt="" src="/{}.webp"><div><h1>{}</h1><p>Zone level {}</p><p>Defeated {} time{}</p><p><span class="pill">{}</span></p></div></div>"#,
         PATH, m.icon, escape_html(m.name), bestiary::level(atlas::difficulty(m.zone)), amount(k.kills),
         if k.kills == 1 { "" } else { "s" }, bestiary::tier(m.tier));
-    description(out, m);
+    if !crate::lore::bestiary(out, g, m.name, facts) {
+        let _ = write!(out, "<p>A creature found in {}.</p>", atlas::name(m.zone));
+    }
     let _ = write!(out, "<h2>Stats{}</h2>", if facts.defence { "" } else { " <small>(Partial)</small>" });
     value(out, "HP", facts.health.then_some(m.hp), 1);
     value(out, "Accuracy", facts.accuracy.then_some(m.accuracy), ACCURACY);
@@ -134,18 +131,19 @@ fn variants(out: &mut String, all: &[Known; 107]) {
 /// `survived` holds the latest round survived against each world boss. An
 /// unbeaten creature is as unknown as an address that does not exist.
 pub fn render(g: &Game, path: &str, survived: [u32; 2]) -> Outcome<String> {
-    let all = known::all(g);
-    let mut out;
-    if let Some(m) = creature(path).and_then(roster::mob) {
-        let k = &all[m.id as usize];
+    let mob = creature(path).and_then(roster::mob);
+    let title = mob.as_ref().map_or("Bestiary", |m| m.name);
+    let mut out = page::start(&escape_html(title), "/hunt");
+    page::player_bar(&mut out, g, path);
+    out.push_str("<section>");
+    if let Some(m) = mob {
+        let k = known::of(g, m.id);
         if k.kills == 0 { return Err("NOT_FOUND"); }
-        out = page::start(&escape_html(m.name), "/hunt");
-        out.push_str("<section>");
-        entry(&mut out, &m, k, survived);
+        entry(&mut out, g, &m, &k, survived);
     } else {
+        let all = known::all(g);
         let kills = all.map(|k| k.kills);
-        out = page::start("Bestiary", "/hunt");
-        out.push_str(r#"<section><div class="row tools"><a href="/hunt">‹ Hunt</a></div><h1>Bestiary</h1><nav class="tabs" aria-label="Bestiary">"#);
+        out.push_str(r#"<div class="row tools"><a href="/hunt">‹ Hunt</a></div><h1>Bestiary</h1><nav class="tabs" aria-label="Bestiary">"#);
         let monsters = format!("Monsters {}/{}", bestiary::beaten(&kills), roster::MOB_COUNT + bestiary::EXPEDITION);
         for (tab, label) in [(PATH, monsters.as_str()), (BOSSES, "World Bosses"), (PREFIXES, "Prefixes")] {
             let here = if tab == path { r#" aria-current="page""# } else { "" };
@@ -159,7 +157,7 @@ pub fn render(g: &Game, path: &str, survived: [u32; 2]) -> Outcome<String> {
             _ => return Err("NOT_FOUND"),
         }
     }
-    out.push_str("</section>");
+    let _ = write!(out, r#"<div class="meta"><span>Save {}</span></div></section>"#, g.version);
     page::finish(&mut out);
     Ok(out)
 }
@@ -286,6 +284,26 @@ mod tests {
         assert!(nine.contains(r#"<span class="pill">ACC 0.8x</span>"#) && nine.contains("LOOT 1.3x") && !nine.contains("Casts"));
         won(&mut g, 90, 7, 9);
         assert!(show(&g, PREFIXES).contains("Casts <b>Shamanic Bolt</b> starting round 3, every 3 rounds (1.2x damage)"));
+    }
+
+    #[test]
+    fn the_book_needs_no_save_space_and_rejects_inconsistent_knowledge() {
+        let (g, at) = hunter("Hazel", NOW);
+        let old = g.encode();
+        let mut loaded = Game::decode(&old, at).unwrap();
+        let expected = show(&loaded, PATH);
+        assert_eq!(loaded.encode(), old);
+        let full = crate::boss_log::tests::crowd(&loaded, 0, 1300, at, at);
+        let bytes = full.encode();
+        assert!(bytes.len() > localsave::MAX_PAYLOAD_LEN);
+        assert_eq!(show(&full, PATH), expected);
+        show(&full, PREFIXES);
+        assert_eq!(full.encode(), bytes);
+        assert_eq!(Game::decode(&old[..old.len()-2], at).err(), Some("INVALID_SAVE"));
+        let row = &mut loaded.hunt.as_mut().unwrap().entries[0];
+        row.seen = 0;
+        row.kills[7] = 1;
+        assert_eq!(Game::decode(&loaded.encode(), at).err(), Some("INVALID_SAVE"));
     }
 
     #[test]

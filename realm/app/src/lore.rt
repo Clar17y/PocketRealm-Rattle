@@ -32,6 +32,14 @@ pub fn creature(out: &mut String, g: &Game, name: &str, kills: u64) {
     if let Some(texts) = TEXTS.get() { texts.creature(out, name, kills, g.settings.get(CREATURE_LORE) != 0); }
 }
 
+/// On the Bestiary page the three sections can be opened independently.
+pub fn bestiary(out: &mut String, g: &Game, name: &str, facts: bestiary::Facts) -> bool {
+    let Some(texts) = TEXTS.get() else { return false };
+    let start = out.len();
+    texts.sections(out, name, facts, g.settings.get(CREATURE_LORE) != 0, true);
+    out.len() != start
+}
+
 /// The original draws a mood each time the player selects the place. Here
 /// every change of the save moves on to the next one.
 pub fn place(out: &mut String, g: &Game, name: &str) {
@@ -65,17 +73,29 @@ impl Texts {
     }
 
     fn creature(&self, out: &mut String, name: &str, kills: u64, lore: bool) {
-        if kills == 0 { return; }
+        self.sections(out, name, bestiary::facts(kills), lore, false);
+    }
+
+    fn sections(&self, out: &mut String, name: &str, facts: bestiary::Facts, lore: bool, separate: bool) {
+        if !facts.appearance { return; }
         let mut parts = String::new();
-        for (kind, title, need) in [("appearance", "Appearance", 1), ("behavior", "Behaviour", 10), ("lore", "Lore", 25)] {
+        for (kind, title, visible, need) in [
+            ("appearance", "Appearance", facts.appearance, 1),
+            ("behavior", "Behaviour", facts.behaviour, bestiary::BEHAVIOUR),
+            ("lore", "Lore", facts.lore, bestiary::LORE),
+        ] {
             let found = self.all(kind, name);
             let Some(text) = found.first() else { continue };
             if !lore {
                 out.push_str(&paragraph(text));
                 return;
             }
-            let text = if kills < need { format!("??? (Defeat {}+)", need) } else { escape_html(text) };
-            let _ = write!(parts, "<p><b>{}</b> {}</p>", title, text);
+            let text = if visible { escape_html(text) } else { format!("??? (Defeat {}+)", need) };
+            if separate {
+                fold(out, title, &format!("<p>{}</p>", text));
+            } else {
+                let _ = write!(parts, "<p><b>{}</b> {}</p>", title, text);
+            }
         }
         if !parts.is_empty() { fold(out, "Description", &parts); }
     }

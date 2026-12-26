@@ -25,6 +25,7 @@ class Bestiary(unittest.TestCase):
         self.assertEqual([played[key] for key in ("revision", "source_sha256")],
                          [rules[key] for key in ("revision", "source_sha256")])
         self.assertTrue(all(played[key] for key in ("won", "lost", "ambushes", "hidden", "opened", "starts")))
+        self.assertEqual((played["concurrent_members"], played["stale"], played["interrupted"]), (2, 3, 1))
         self.assertEqual(set(played["tiles"]), {"beaten", "unknown", "locked"})
         # Every list shows each of the 107 creatures once.
         self.assertEqual(sum(played["tiles"].values()) % 107, 0)
