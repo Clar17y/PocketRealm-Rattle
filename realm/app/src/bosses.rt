@@ -348,7 +348,7 @@ impl Ledger {
 
     fn view(&self, state: &State, group: &Circle, actor: u32, g: &Game, path: &str, now: u64,
         notice: Option<&str>) -> Outcome<String> {
-        let delay = if self.waits(now) { Some(self.delay) } else { None };
+        let delay = if self.held_back(now) { Some(self.delay) } else { None };
         let html = boss_page::render(group, state, actor, g, path, now, notice, delay)?;
         Ok(characters::scoped(html, Some(group.name(actor)?)))
     }
@@ -379,12 +379,12 @@ impl Ledger {
 
     /// Whether a result was held back within the last minute. After the
     /// clock was set back, the game doesn't wait for the old time.
-    fn waits(&self, now: u64) -> bool { now < self.held && self.held - now <= MINUTE }
+    fn held_back(&self, now: u64) -> bool { now < self.held && self.held - now <= MINUTE }
 
     /// A round starts as soon as it is due. At most once a minute the game
     /// looks for a new boss, and at most every twelve hours it draws a zone.
     pub fn next_job(&mut self, now: u64) -> Option<Job> {
-        if now < self.state.updated || self.waits(now) { return None; }
+        if now < self.state.updated || self.held_back(now) { return None; }
         let open = self.state.open();
         if open.is_some_and(|f| encounters::due(!f.queue.is_empty(), f.deadline(), now)) { return Some(Job::Round); }
         if now.saturating_sub(self.looked) < MINUTE { return None; }
@@ -396,7 +396,7 @@ impl Ledger {
         let word = wilds::next(self.state.seed.wrapping_add(now as u32));
         let zone = WILD[wilds::roll(0, 8, word) as usize];
         // The original draws once more to choose among the zone's bosses. No
-        // zone has more than one.
+        // zone has more than one, so only the word after that draw counts.
         places::boss(zone).map(|mob| Job::Spawn(mob, zone, wilds::next(word)))
     }
 
@@ -812,7 +812,7 @@ pub mod tests {
         ledger.run(&mut camp.files(), Job::Round, later + MINUTE).unwrap();
         assert_eq!(ledger.state.open().unwrap().round, 1);
         // The old notice does not come back with the old time.
-        assert!(!ledger.waits(due + 1));
+        assert!(!ledger.held_back(due + 1));
         camp.check(&ledger);
         camp.close();
     }
