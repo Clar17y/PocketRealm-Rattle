@@ -10,7 +10,7 @@ import friend_restart as party
 import guild_restart as guild
 from account_restart import DEFAULTS
 from arrival_restart import Page, sibling
-from boss_saves import hunter, section
+from boss_saves import BOSS_FILE, decode as encounters, hunter, news, section
 from chat_records import CHAT as FILE, announcements
 from world_compare import TRACKS, prefix
 from compare import canonical, instance, request
@@ -100,11 +100,23 @@ def conversation(app):
             saved = file.read_bytes()
         for delta, status in ((0, 429), (2000, 429), (2001, 200)):
             with patch.object(party, "NOW", NOW + delta), party.server(app, save) as live:
+                # This restart draws a boss before the first request. Both
+                # notices belong to startup, independently of the refused send.
+                if delta == 2000:
+                    fight, = encounters(save.with_name(BOSS_FILE).read_bytes())[0]["fights"]
+                    require(fight["start"] == NOW + delta and not fight["past"], "scheduled boss")
+                    saved = file.read_bytes()
+                    for _, _, notice in news(NOW + delta, fight):
+                        require(saved.count(notice.encode()) == 1, "one boss notice per channel")
                 a = live.login(A, 4)
                 require(view(a, 3).html.count("at-table-") == 2, "both members once")
                 require("Captain Fen Darrow" not in expect(a.request("/map"), 200).decode(), "preference on restart")
-                send(a, form(a, 0, "\U0001f4ec"*100), status)
-                require((file.read_bytes() == saved) == (status != 200), "durable wait")
+                require(file.read_bytes() == saved, "restart preserves chat")
+                fields = form(a, 0, "\U0001f4ec"*100)
+                with (guard(save) if status == 429 else guild.writes(save, FILE)):
+                    html = send(a, fields, status)
+                if status == 200:
+                    require(fields["text"] in html and file.read_bytes() != saved, "durable send")
         for bad in (b"", saved[:12], saved[:-1], b"X"+saved[1:], saved+b"x"):
             file.write_bytes(bad)
             party.refused(app, save)
