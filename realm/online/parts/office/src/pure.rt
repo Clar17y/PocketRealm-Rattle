@@ -419,3 +419,130 @@ pub fn latency_period(period: &str) -> Option<(i64, i64)> {
     }
 }
 
+/// Decoded roulette bet fields ready for `roulette::validate` and `roulette::settle`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParsedBet {
+    pub kind: u32,
+    pub shape: u32,
+    pub a: u32,
+    pub b: u32,
+    pub c: u32,
+    pub d: u32,
+}
+
+fn parse_roulette_num(raw: &str) -> Option<u32> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() { return None; }
+    let mut val = 0u32;
+    let mut digits = 0usize;
+    for byte in trimmed.bytes() {
+        if !byte.is_ascii_digit() { return None; }
+        val = val.saturating_mul(10).saturating_add(u32::from(byte.saturating_sub(b'0')));
+        digits = digits.saturating_add(1);
+        if val > 37 { val = 37; }
+    }
+    if digits == 0 { None } else { Some(val) }
+}
+
+fn parse_straight_js(raw: &str) -> Option<u32> {
+    let trimmed = raw.trim_start();
+    let mut val = 0u32;
+    let mut digits = 0usize;
+    for byte in trimmed.bytes() {
+        if !byte.is_ascii_digit() { break; }
+        val = val.saturating_mul(10).saturating_add(u32::from(byte.saturating_sub(b'0')));
+        digits = digits.saturating_add(1);
+        if val > 37 { val = 37; }
+    }
+    if digits == 0 { None } else { Some(val) }
+}
+
+/// Parse a roulette bet type + value into the kernel representation.
+pub fn parse_roulette_bet(bet_type: &str, bet_value: &str) -> ParsedBet {
+    match bet_type {
+        "straight" => match parse_straight_js(bet_value) {
+            Some(n) => ParsedBet { kind: 0, shape: 1, a: n.min(37), b: 0, c: 0, d: 0 },
+            None => ParsedBet { kind: 0, shape: 1, a: 37, b: 0, c: 0, d: 0 },
+        },
+        "split" => {
+            let parts: Vec<&str> = bet_value.split(',').collect();
+            if parts.len() != 2 {
+                return ParsedBet { kind: 1, shape: 0, a: 0, b: 0, c: 0, d: 0 };
+            }
+            let (Some(a), Some(b)) = (parts.first().and_then(|s| parse_roulette_num(s)),
+                                      parts.get(1).and_then(|s| parse_roulette_num(s))) else {
+                return ParsedBet { kind: 1, shape: 0, a: 0, b: 0, c: 0, d: 0 };
+            };
+            ParsedBet { kind: 1, shape: 1, a: a.min(37), b: b.min(37), c: 0, d: 0 }
+        }
+        "red" => ParsedBet { kind: 2, shape: 1, a: 0, b: 0, c: 0, d: 0 },
+        "black" => ParsedBet { kind: 3, shape: 1, a: 0, b: 0, c: 0, d: 0 },
+        "odd" => ParsedBet { kind: 4, shape: 1, a: 0, b: 0, c: 0, d: 0 },
+        "even" => ParsedBet { kind: 5, shape: 1, a: 0, b: 0, c: 0, d: 0 },
+        "dozen" => {
+            let band = match bet_value { "1-12" => 1, "13-24" => 2, "25-36" => 3, _ => 0 };
+            ParsedBet { kind: 6, shape: 1, a: band, b: 0, c: 0, d: 0 }
+        }
+        "column" => {
+            let col = match bet_value { "col1" => 1, "col2" => 2, "col3" => 3, _ => 0 };
+            ParsedBet { kind: 7, shape: 1, a: col, b: 0, c: 0, d: 0 }
+        }
+        "corner" => {
+            let parts: Vec<&str> = bet_value.split(',').collect();
+            if parts.len() != 4 {
+                return ParsedBet { kind: 8, shape: 0, a: 0, b: 0, c: 0, d: 0 };
+            }
+            let (Some(a), Some(b), Some(c), Some(d)) = (
+                parts.first().and_then(|s| parse_roulette_num(s)),
+                parts.get(1).and_then(|s| parse_roulette_num(s)),
+                parts.get(2).and_then(|s| parse_roulette_num(s)),
+                parts.get(3).and_then(|s| parse_roulette_num(s)),
+            ) else {
+                return ParsedBet { kind: 8, shape: 0, a: 0, b: 0, c: 0, d: 0 };
+            };
+            ParsedBet { kind: 8, shape: 1, a: a.min(37), b: b.min(37), c: c.min(37), d: d.min(37) }
+        }
+        _ => ParsedBet { kind: 9, shape: 0, a: 0, b: 0, c: 0, d: 0 },
+    }
+}
+
+/// Validate a roulette bet using the proved `roulette::validate` kernel, returning the original message on refusal.
+pub fn validate_roulette_bet(bet_type: &str, bet_value: &str, amount: u32) -> Result<ParsedBet, &'static str> {
+    let parsed = parse_roulette_bet(bet_type, bet_value);
+    let capped = amount.min(1001);
+    let reason = roulette::validate(parsed.kind, capped, 1, parsed.shape, parsed.a, parsed.b, parsed.c, parsed.d);
+    match reason {
+        0 => Ok(parsed),
+        1 => Err("Minimum bet is 1"),
+        2 => Err("Maximum bet is 1000"),
+        3 => Err("Number must be 0-36"),
+        4 => Err("Split requires two numbers"),
+        5 => Err("Numbers must be adjacent"),
+        6 => Err("Invalid dozen"),
+        7 => Err("Invalid column"),
+        8 => Err("Corner bet requires 4 numbers"),
+        9 => Err("Invalid corner position"),
+        _ => Err("Invalid bet type"),
+    }
+}
+
+/// Settle one roulette bet using the proved `roulette::settle` kernel.
+pub fn settle_roulette_bet(bet_type: &str, bet_value: &str, amount: u32, spin_result: u32) -> (bool, u32) {
+    let parsed = parse_roulette_bet(bet_type, bet_value);
+    let settled = roulette::settle(
+        parsed.kind, amount.min(1001), 1, parsed.shape,
+        parsed.a, parsed.b, parsed.c, parsed.d, spin_result.min(36),
+    );
+    (settled.won == 1, settled.payout)
+}
+
+/// Name of the roulette color using the proved `roulette::color` kernel.
+pub fn roulette_color_name(n: u32) -> &'static str {
+    match roulette::color(n) {
+        1 => "red",
+        2 => "black",
+        _ => "green",
+    }
+}
+
+

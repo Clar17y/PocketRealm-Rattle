@@ -3,18 +3,21 @@
 //! The casino, seasons, support tickets, premium grants and analytics.
 
 mod admin;
+mod casino;
 mod pure;
 mod support;
 
 pub use admin::{flush_latency, record_latency};
+pub use casino::due_roulette;
 
 use api::routes::{Method, Route};
 use api::{Input, Refusal};
 use json::{Json, object};
 use jwt::Claims;
+use onlinebase::Base;
 use onlineparts::{encode, json, refused};
 use onlineturns::iso;
-use onlineworks::{Act, Done, Fault, Mode, Tx, Work};
+use onlineworks::{Act, Done, Fault, Locks, Mode, Root, Tx, Work};
 
 enum Action {
     CreateTicket(support::CreateTicket),
@@ -24,6 +27,11 @@ enum Action {
     AnalyticsBalance(String),
     AnalyticsLatency(admin::LatencyQuery),
     AnalyticsLatencyActions(String),
+    CasinoExchange(u32),
+    RouletteRound,
+    RouletteBet(casino::PlaceBet),
+    RouletteHistory,
+    RouletteStats,
 }
 
 struct Office {
@@ -114,6 +122,27 @@ pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, se
         (Method::Get, "/api/v1/admin/analytics/latency/actions", Input::Period { period }) => {
             Action::AnalyticsLatencyActions(period.clone())
         }
+        (Method::Post, "/api/v1/casino/exchange", Input::Turns { turns }) => {
+            if let Some(sender) = claims {
+                players.push(sender.player.clone());
+            }
+            let amount = if *turns > f64::from(u32::MAX) { u32::MAX } else { *turns as u32 };
+            Action::CasinoExchange(amount)
+        }
+        (Method::Get, "/api/v1/casino/roulette/round", Input::Empty) => Action::RouletteRound,
+        (Method::Post, "/api/v1/casino/roulette/bet", Input::Bet { bet_type, bet_value, amount }) => {
+            if let Some(sender) = claims {
+                players.push(sender.player.clone());
+            }
+            let stake = if *amount > f64::from(u32::MAX) { u32::MAX } else { *amount as u32 };
+            Action::RouletteBet(casino::PlaceBet {
+                bet_type: bet_type.clone(),
+                bet_value: bet_value.clone(),
+                amount: stake,
+            })
+        }
+        (Method::Get, "/api/v1/casino/roulette/history", Input::Empty) => Action::RouletteHistory,
+        (Method::Get, "/api/v1/casino/roulette/stats", Input::Empty) => Action::RouletteStats,
         _ => return Ok(None),
     };
     Ok(Some(Box::new(Office {
@@ -144,15 +173,44 @@ impl Office {
 impl Act for Office {
     fn players(&self) -> &[String] { &self.players }
 
+    fn shared_keys(&self) -> Vec<String> {
+        match self.action {
+            Action::RouletteRound | Action::RouletteBet(_) => vec!["wheel/roulette".to_string()],
+            _ => Vec::new(),
+        }
+    }
+
     fn mode(&self) -> Mode {
         match self.action {
-            Action::ListTickets(_) | Action::AnalyticsLatencyActions(_) => Mode::One,
+            Action::ListTickets(_)
+            | Action::AnalyticsLatencyActions(_)
+            | Action::RouletteHistory
+            | Action::RouletteStats => Mode::One,
             Action::AnalyticsBalance(_) | Action::AnalyticsLatency(_) => Mode::Snapshot,
-            Action::CreateTicket(_) | Action::PatchTicket(_) | Action::GrantPremium(_) => Mode::Write,
+            Action::CreateTicket(_)
+            | Action::PatchTicket(_)
+            | Action::GrantPremium(_)
+            | Action::CasinoExchange(_)
+            | Action::RouletteRound
+            | Action::RouletteBet(_) => Mode::Write,
         }
     }
 
     fn seed(&self) -> u32 { self.seed }
+
+    fn locks(&self, db: &mut Base, _as_of: u64) -> Work<Locks> {
+        match self.action {
+            Action::RouletteRound | Action::RouletteBet(_) => casino::wheel_locks(db, false),
+            _ => Ok(Locks::default()),
+        }
+    }
+
+    fn roster(&self, db: &mut Base, roots: &[Root]) -> Work<Vec<String>> {
+        match self.action {
+            Action::RouletteRound | Action::RouletteBet(_) => casino::wheel_roster(db, roots, &self.players),
+            _ => Ok(self.players.clone()),
+        }
+    }
 
     fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
         match &self.action {
@@ -163,6 +221,11 @@ impl Act for Office {
             Action::AnalyticsBalance(period) => self.analytics_balance(tx, period),
             Action::AnalyticsLatency(input) => self.analytics_latency(tx, input),
             Action::AnalyticsLatencyActions(period) => self.analytics_latency_actions(tx, period),
+            Action::CasinoExchange(turns) => self.casino_exchange(tx, *turns),
+            Action::RouletteRound => self.roulette_round(tx),
+            Action::RouletteBet(input) => self.roulette_bet(tx, input),
+            Action::RouletteHistory => self.roulette_history(tx),
+            Action::RouletteStats => self.roulette_stats(tx),
         }
     }
 }
@@ -208,5 +271,22 @@ mod tests {
         assert_eq!(pure::estimate_percentile(&counts, 90), 50);
         assert_eq!(pure::estimate_percentile(&counts, 95), 50);
         assert_eq!(pure::estimate_percentile(&counts, 99), 50);
+    }
+
+    #[test]
+    fn validates_and_settles_roulette_bets() {
+        assert!(pure::validate_roulette_bet("red", "red", 100).is_ok());
+        assert_eq!(pure::validate_roulette_bet("red", "red", 1001).unwrap_err(), "Maximum bet is 1000");
+        assert_eq!(pure::validate_roulette_bet("straight", "37", 10).unwrap_err(), "Number must be 0-36");
+        assert_eq!(pure::validate_roulette_bet("split", "1,5", 10).unwrap_err(), "Numbers must be adjacent");
+        assert_eq!(pure::validate_roulette_bet("dozen", "1-6", 10).unwrap_err(), "Invalid dozen");
+        assert_eq!(pure::validate_roulette_bet("column", "col4", 10).unwrap_err(), "Invalid column");
+        assert_eq!(pure::validate_roulette_bet("corner", "1,2,3,4", 10).unwrap_err(), "Invalid corner position");
+        assert!(pure::validate_roulette_bet("corner", "1,2,4,5", 50).is_ok());
+        assert_eq!(pure::settle_roulette_bet("red", "red", 10, 33), (false, 0));
+        assert_eq!(pure::settle_roulette_bet("black", "black", 10, 33), (true, 20));
+        assert_eq!(pure::settle_roulette_bet("straight", "17", 25, 17), (true, 900));
+        assert_eq!(pure::roulette_color_name(33), "black");
+        assert_eq!(pure::roulette_color_name(0), "green");
     }
 }
