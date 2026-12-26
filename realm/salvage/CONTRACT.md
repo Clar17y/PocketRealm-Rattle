@@ -65,6 +65,10 @@ Keep the last 100 records. The oldest goes first. If a save would grow beyond it
 
 Save the number of salvage orders and of salvaged pieces with the list. A character without a fight and without a salvage since the update keeps the old bytes. The first of either starts the new part of the save. The last fight of an older save stays on its own page and does not enter the list.
 
+A [site chest](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/chestService.ts#L498-L515) can give gear without spending any boss trophies. The [four recipes](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/database/prisma/seed-data/recipes.ts#L299-L303) return either two or three Alpha Wolf Fangs or Spirit Essences per piece. Count those returns even when the piece came from crafting. The game keeps no record of the trophies spent on crafts.
+
+When either total is positive, append `T`, the lifetime fangs returned and the lifetime essences returned after the fights in PR51. Each total must be zero or at least two. Divide each by three and round up. The sum of these minimum piece counts cannot exceed the number salvaged. Keep the totals when the oldest fights give way. In the check for [Vex](../vex/CONTRACT.md), held and spent trophies of each kind can now exceed four per victory by at most the recorded returns of that kind.
+
 A record that no fight could have written makes the save invalid: an unknown opponent, a room that its site does not have, experience or loot without a victory, lost gold with one, more rounds than the mode allows, or times out of order. A fight in the future means that the clock was set back and stops the start with `CLOCK_RANGE`. The counts have to agree with each other and with the number of accepted actions.
 
 ## Achievements
