@@ -109,6 +109,13 @@ def check_table(report, lines, label):
     require(report[start:start + len(lines)] == lines, f"stale {label}")
 
 
+def check_report(text, table, sentences):
+    """The report has the table of its checks and says each recorded figure once."""
+    check_table(text.splitlines(), table, "coverage")
+    for sentence in sentences:
+        require(text.count(sentence) == 1, f"stale figure: {sentence}")
+
+
 def report(directory, description, table, verify_build, observations):
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--timings", type=Path, default=directory, help="Directory with timing.json and repeat.json")

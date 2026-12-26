@@ -60,7 +60,7 @@ pub fn validate(
     if g.practice.is_none() && (styles::starter(smith::kind(worn[0]))
         || form.ranged != 1 || form.magic != 1 || (form.broken != 0 && !blade)) { return Err(BAD_SAVE); }
     let skill = styles::chosen(level, form, mask, worn, room).map_err(|_| BAD_SAVE)?;
-    if g.rack.next == 1 && !g.direct.any() && !g.patrol.any()
+    if g.rack.next == 1 && !g.direct.any() && !g.patrol.any() && g.sites.is_none()
         && !worn.iter().any(|&code| forge::forged(code)) { return Err(BAD_SAVE); }
     // chosen checks slot conflicts with the legacy mask and the weapon
     // skill, including a broken hand. It cannot tell where the item came from.
@@ -186,12 +186,19 @@ pub fn battle(
     arena::styled(p, stamina, mana, styles::levels(level,form), seed, party)
 }
 
+/// The wear rules take 500 hits at once. A long fight can have more, and every
+/// hit costs the same.
 pub fn wear(
     gear: &mut Option<gear::Equipment>, rack: &mut rack::Rack,
-    player: u32, enemy: u32, enhanced: bool,
+    mut player: u32, mut enemy: u32, enhanced: bool,
 ) -> Outcome<()> {
-    if let Some(q) = gear { gear::degrade(q, player, enemy, enhanced)?; }
-    rack::degrade(rack, player, enemy, enhanced)
+    loop {
+        let (dealt, taken) = (player.min(500), enemy.min(500));
+        if let Some(q) = gear { gear::degrade(q, dealt, taken, enhanced)?; }
+        rack::degrade(rack, dealt, taken, enhanced)?;
+        (player, enemy) = (player - dealt, enemy - taken);
+        if player == 0 && enemy == 0 { return Ok(()); }
+    }
 }
 
 #[cfg(test)]

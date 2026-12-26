@@ -26,11 +26,16 @@ mod party;
 mod post;
 mod post_store;
 mod post_page;
+mod pvp_ledger;
+mod pvp_log;
+mod pvp_page;
+mod pvp_store;
 mod rankings;
 mod rank_page;
 mod reader;
 mod session;
 mod settings;
+mod shared_files;
 mod sign_in;
 mod origin;
 mod study;
@@ -67,6 +72,9 @@ mod rack;
 mod attire;
 mod journey;
 mod site;
+mod site_fight;
+mod site_log;
+mod site_page;
 mod ruins;
 mod journal_store;
 mod page;
@@ -176,6 +184,8 @@ impl Server {
                 destination = format!("/recipes/{}", recipe.skill);
                 destination.as_str()
             }
+            state::Receipt::Site(true) => "/room-log",
+            state::Receipt::Site(false) => "/site-fight",
             state::Receipt::Template(_, true) => "/templates",
             state::Receipt::Template(id, false) => {
                 destination = format!("/templates/{}", id);
@@ -191,7 +201,7 @@ impl Server {
         // across zones. Never publish a file the restart reader will refuse.
         if next.world.is_some() || next.practice.is_some() || next.stats != attributes::starter()
             || next.talents != talents::EMPTY || game.talents != talents::EMPTY || !next.templates.items.is_empty()
-            || next.rack.first_craft != 0 || next.forge.changed != 0 || next.quests.is_some() || next.badges.is_some() || next.casino.changes() != 0 || next.settings.changes() != 0 || bytes.starts_with(b"PR18 ") {
+            || next.rack.first_craft != 0 || next.forge.changed != 0 || next.quests.is_some() || next.badges.is_some() || next.sites.is_some() || next.casino.changes() != 0 || next.settings.changes() != 0 || bytes.starts_with(b"PR18 ") {
             Game::decode(&bytes, time).map_err(|_| "INVALID_STATE")?;
         }
         let unchanged = matches!(receipt, state::Receipt::Repaired(_, 0, _));
@@ -206,7 +216,7 @@ impl Server {
     }
 
     fn game_path(path: &str) -> bool {
-        badge_page::path(path) || smithy::path(path) || vex_page::path(path) || page::recipe_path(path) || page::template_path(path) || page::talent_tree(path).is_some() || matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/sites" | "/room-log" | "/equipment" | "/storage" | "/map" | "/travel-log" | "/character" | "/catalog" | "/weapons" | "/quests" | "/quest-shop" | "/events" | "/casino" | "/settings" | boss_guide::PATH)
+        badge_page::path(path) || smithy::path(path) || vex_page::path(path) || page::recipe_path(path) || page::template_path(path) || page::talent_tree(path).is_some() || matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/sites" | "/site-fight" | "/room-log" | "/equipment" | "/storage" | "/map" | "/travel-log" | "/character" | "/catalog" | "/weapons" | "/quests" | "/quest-shop" | "/events" | "/casino" | "/settings" | boss_guide::PATH)
     }
 
     fn play(game: &mut Game, save: &Store, prior: Option<(&str, &[u8])>,
@@ -235,8 +245,9 @@ impl Server {
     fn status(code: &str) -> u16 {
         match code {
             "NOT_FOUND" | "NODE_NOT_FOUND" | "SHOP_ITEM_NOT_FOUND" => 404,
-            "SIGN_IN_REQUIRED" => 403,
+            "SIGN_IN_REQUIRED" | "FORBIDDEN" => 403,
             "SELF_MAIL" | "NOT_FRIENDS" | "INSUFFICIENT_GOLD" | "INVALID_LETTER" => 400,
+            "SELF_CHALLENGE" | "ARENA_LOCKED" | "ON_COOLDOWN" | "TARGET_INSUFFICIENT_LEVEL" | "OUT_OF_BRACKET" => 400,
             "SELF_REQUEST" | "SELF_BLOCK" | "BLOCKED" | "ALREADY_FRIENDS" | "ALREADY_PENDING" |
             "MAX_PENDING" | "MAX_FRIENDS" | "TARGET_MAX_FRIENDS" => 400,
             "INSUFFICIENT_TOKENS" | "WEEKLY_LIMIT_REACHED" | "LIFETIME_LIMIT_REACHED" | "BUFF_ALREADY_ACTIVE" => 400,
@@ -259,7 +270,7 @@ impl Server {
             "INVENTORY_FULL" | "OVER_ENCUMBERED" | "ALREADY_STASHED" | "NOT_STASHED" | "ITEM_IN_STASH" |
             "ITEM_EQUIPPED" | "INSUFFICIENT_LEVEL" | "INVALID_SLOT" | "NOT_SELLABLE" |
             "ZONE_NOT_DISCOVERED" | "NO_CONNECTION" | "TIER_LOCKED" |
-            "CAMPAIGN_LIMIT" | "INVALID_TIER" | "WRONG_ZONE" | "INVALID_MOB" | "ALREADY_IN_ZONE" | "INVALID_ZONE" |
+            "CAMPAIGN_LIMIT" | "TARGET_SAVE_FULL" | "INVALID_TIER" | "WRONG_ZONE" | "INVALID_MOB" | "ALREADY_IN_ZONE" | "INVALID_ZONE" |
             "INVALID_BET" | "BETTING_CLOSED" | "NOT_ENOUGH_GOLD" | "BET_LIMIT" | "PAYMENT_WAITING" |
             "GOLD_LIMIT" | "INVALID_ITEM" | "INVALID_NODE" | "NODE_DEPLETED" |
             "NO_CRAFTING_FACILITY" | "INSUFFICIENT_ITEMS" |
@@ -267,7 +278,7 @@ impl Server {
             "INVALID_QUANTITY" | "PROGRESS_LIMIT" | "STOCK_LIMIT" => 400,
             "NAME_TAKEN" | "STALE_FORM" | "REVISION_LIMIT" | "SAVE_CONFLICT" | "TRAINING_COOLDOWN" => 409,
             "INVALID_FORM" | "INVALID_TURNS" | "UNKNOWN_TRAINING_CHOICE" |
-            "NO_HP" | "IS_RECOVERING" | "NOT_RECOVERING" | "RESOURCE_FULL" |
+            "NO_COMBAT_SESSION" | "ENCOUNTER_SITE_LOCKED" | "NO_HP" | "IS_RECOVERING" | "NOT_RECOVERING" | "RESOURCE_FULL" |
             "INSUFFICIENT_TURNS" | "FULLY_RESTED" => 400,
             "CHARACTER_UNAVAILABLE" | "SAVE_UNCONFIRMED" | "CLOCK_RANGE" | "INVALID_STATE" => 503,
             _ if code.bytes().all(|c| c.is_ascii_uppercase() || c == b'_') => 422,

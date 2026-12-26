@@ -12,7 +12,7 @@ Your active combat template now works on solo exploration and paid wilderness tr
 4. Open the journey report. Look for an **Ambush**, then expand the rounds to see action choices, costs and remaining resources. Compare the XP on individual fights with the total. An action that consumed the last eligible potion in one fight may fall back to Defend in the next.
 5. Once you [discover another region](../atlas/README.md), compare the Travel log. Travelling back along the previous route is free and safe. Paid departures from town are also safe. A paid departure from the wilderness can include ambushes.
 
-You can change your template after a trip. Earlier results keep the choices and skill points from departure. A weapon can finish broken without changing the battle that broke it. A character with no saved rotation continues to fight automatically. Site rooms and the dedicated training screen still use their own combat choices.
+You can change your template after a trip. Earlier results keep the choices and skill points from departure. A weapon can finish broken without changing the battle that broke it. A character with no saved rotation continues to fight automatically. [Site rooms](../siteplay/README.md) use the active template too. The training screen still has its own combat choices.
 
 ## Saves and reproduction
 

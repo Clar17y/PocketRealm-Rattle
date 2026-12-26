@@ -1,6 +1,7 @@
 //! The signed-in owner is determined by the session before a character file
 //! is opened. Solo requests never enter this dispatcher.
-use crate::{account_page, art, casino_log, casino_page, characters, friend_page, page, settings, state, world, Server, HTML, JSON, TEXT};
+use crate::{account_page, art, casino_log, casino_page, characters, friend_page, page, pvp_ledger, settings, state, world, Server, HTML,
+    JSON, TEXT};
 use crate::account_page::Door;
 use crate::boss_store::{Command, Fight};
 use crate::bosses::{self, Change, Files, Job, Ledger};
@@ -10,6 +11,7 @@ use crate::circle::{Circle, member_key};
 use crate::post_store::Mailbox;
 use crate::rankings::Summary;
 use crate::reader::Form;
+use crate::shared_files::SharedFiles;
 use crate::sign_in::{Answer, Desk};
 use crate::state::Outcome;
 use localhttp::{receive_party, redirect_party, reply, reply_party};
@@ -19,9 +21,11 @@ use worldevents::{Facts, World};
 
 pub struct Party {
     group: Circle,
+    shared: SharedFiles,
     desk: Desk,
     mailbox: Mailbox,
     bosses: Ledger,
+    arena: pvp_ledger::Ledger,
     calendar: Calendar,
     casino: casino_store::Ledger,
     // A command must build on the exact campaign last admitted. Reading
@@ -33,15 +37,25 @@ pub struct Party {
 // Only server-generated tags are rewritten. All player text has already
 // been escaped. The public, random path separates cookies across local
 // games on the same host. It is never an authorization credential.
-fn member_page(html: &str, world: &str, name: &str, csrf: &str, unread: u32, boss: Option<&Fight>) -> String {
+fn member_page(html: &str, world: &str, name: &str, csrf: &str, unread: u32, alerts: usize, boss: Option<&Fight>) -> String {
     let base = format!("/w/{}/c/{}/", world, name);
     let prefix = format!("/c/{}/", name);
     let badge = if unread == 0 { String::new() }
         else if unread > 99 { " (99+)".to_string() } else { format!(" ({})", unread) };
+    let alerts = if alerts == 0 { String::new() } else { format!(" ({})", alerts) };
     let boss = boss.and_then(|f| roster::mob(f.mob)).map_or(String::new(), |m| format!(" ({})", m.name));
-    let bar = format!(r#"<div class="row player"><a href="{}friends">Friends</a><a href="{}mail">Mail{}</a><a href="{}leaderboard">Rankings</a><a href="{}bosses">Bosses{}</a><a href="{}settings">Settings</a>
-<form method="post" action="{}logout"><input type="hidden" name="player" value="{}"><button>Sign out · {}</button></form></div>"#,
-        prefix, prefix, badge, prefix, prefix, boss, prefix, prefix, name, name);
+    let links = [
+        ("friends", "Friends", ""),
+        ("mail", "Mail", badge.as_str()),
+        ("arena", "Arena", alerts.as_str()),
+        ("leaderboard", "Rankings", ""),
+        ("bosses", "Bosses", boss.as_str()),
+        ("settings", "Settings", ""),
+    ];
+    let mut bar = r#"<div class="row player">"#.to_string();
+    for (page, label, count) in links { bar.push_str(&format!(r#"<a href="{}{}">{}{}</a>"#, prefix, page, label, count)); }
+    bar.push_str(&format!(r#"
+<form method="post" action="{}logout"><input type="hidden" name="player" value="{}"><button>Sign out · {}</button></form></div>"#, prefix, name, name));
     let switch = format!(r#"<a href="{}settings">Settings</a><a href="/characters">Characters</a>"#, prefix);
     let html = &html.replace(settings::TITLE, &format!("{}{}", settings::TITLE, account_page::tabs(&prefix, false)));
     let mut out = if html.contains(&switch) {
@@ -86,33 +100,41 @@ fn stop(stream: &mut TcpStream, code: &'static str) -> Outcome<()> {
     Err(code)
 }
 
-// What a shared decision reads and writes.
-fn files<'a>(store: &'a Store, group: &'a Circle, mailbox: &Mailbox, calendar: &Calendar, members: &'a mut Vec<Vec<u8>>) -> Files<'a> {
-    Files { store, group, mail:mailbox.stable(group), events:calendar.stable().map(|b| b.to_vec()), land:calendar.land, members }
-}
-
 impl Party {
     pub fn new(store: &Store, directory: &str, names: &[String], now: u64) -> Outcome<Self> {
         let group = Circle::open(store, directory, names, now)?;
-        let (mut bosses, decision) = Ledger::open(store, &group, now)?;
-        let (mut calendar, found) = Calendar::open(store, &group, now)?;
-        if decision.is_some() && found.is_some() { return Err("SAVE_CONFLICT"); }
-        let (mailbox, mut admitted) = Mailbox::load(store, &group, now, decision.is_some() || found.is_some())?;
-        let desk = Desk::open(store, &group)?;
+        let mut shared = SharedFiles::open(store)?;
+        let (mut mailbox, letter) = Mailbox::open(&shared, &group, now)?;
+        let (mut bosses, decision) = Ledger::open(&shared, &group, now)?;
+        let (mut calendar, found) = Calendar::open(&shared, &group, now)?;
+        let (mut arena, contest) = pvp_ledger::Ledger::open(&shared, &group, now)?;
+        // A write names every shared file, so at most one decision can be unfinished.
+        let unfinished = [
+            letter.is_some(),
+            decision.is_some(),
+            found.is_some(),
+            contest.is_some(),
+        ];
+        if unfinished.iter().filter(|&&open| open).count() > 1 { return Err("SAVE_CONFLICT"); }
+        let mut admitted = mailbox.resume(store, &group, &mut shared, letter, now)?;
+        let desk = Desk::open(&shared, &group)?;
         let mut games = Vec::with_capacity(admitted.len());
         for bytes in &admitted { games.push(state::Game::decode(bytes, now)?); }
         // No character shows an event that its land never kept.
         if calendar.land.is_none() && games.iter().any(|g| g.events.kept) { return Err("SAVE_CONFLICT"); }
-        let casino = casino_store::Ledger::open(store, &group, &games, now)?;
-        let changes = bosses.resume(&mut files(store, &group, &mailbox, &calendar, &mut admitted), &games, decision)?;
+        let casino = casino_store::Ledger::open(&shared, &group, &games, now)?;
+        let mut files = Files { store, group:&group, shared:&mut shared, land:calendar.land, members:&mut admitted };
+        let mut changes = bosses.resume(&mut files, &games, decision)?;
+        let mut files = pvp_ledger::Files { store, group:&group, shared:&mut shared, mailbox:&mut mailbox, members:&mut admitted, away:false };
+        changes.extend(arena.resume(&mut files, &games, contest)?);
         if let Some(d) = found {
             let i = d.actor as usize - 1;
-            let mut files = files(store, &group, &mailbox, &calendar, &mut admitted);
+            let mut files = Files { store, group:&group, shared:&mut shared, land:calendar.land, members:&mut admitted };
             calendar.resume(&mut files, &bosses, d)?;
             games[i] = state::Game::decode(&admitted[i], now)?;
         }
         let standings = games.iter().map(Summary::from_game).collect();
-        let mut party = Party { group, desk, mailbox, bosses, calendar, casino, admitted, standings };
+        let mut party = Party { group, shared, desk, mailbox, bosses, arena, calendar, casino, admitted, standings };
         party.refresh(&changes);
         party.jobs(store, now)?;
         Ok(party)
@@ -134,7 +156,7 @@ impl Party {
             if let Job::Spawn(_, zone, _) = job {
                 if !self.calendar.hosts(zone, now) { continue; }
             }
-            let mut files = files(store, &self.group, &self.mailbox, &self.calendar, &mut self.admitted);
+            let mut files = Files { store, group:&self.group, shared:&mut self.shared, land:self.calendar.land, members:&mut self.admitted };
             let changes = self.bosses.run(&mut files, job, now)?;
             self.refresh(&changes);
         }
@@ -158,8 +180,8 @@ impl Party {
 
     fn keep(&mut self, store: &Store, land: Option<World>) -> Outcome<()> {
         let Some(land) = land else { return Ok(()) };
-        let files = files(store, &self.group, &self.mailbox, &self.calendar, &mut self.admitted);
-        self.calendar.keep(&files, &self.bosses, land)
+        let mut files = Files { store, group:&self.group, shared:&mut self.shared, land:self.calendar.land, members:&mut self.admitted };
+        self.calendar.keep(&mut files, land)
     }
 
     // Each player's own file is enough to pay a finished casino round, so an
@@ -225,9 +247,23 @@ impl Party {
                 self.group.change(save, actor, rev, op, target, time)?;
                 notice = receipt;
             }
+        } else if let Some(friend) = path.strip_prefix("/friends/") {
+            return self.profile(save, actor, friend, time, now);
         } else if path != "/friends" { return Err("NOT_FOUND"); }
         let levels: Vec<u32> = self.standings.iter().map(|player| player.level).collect();
-        let html = friend_page::render(&self.group, actor, &levels, &self.desk.sessions.online(now), result, notice)?;
+        let html = friend_page::render(&self.group, actor, &levels, &self.desk.sessions.online(now), result, time, notice)?;
+        Ok(characters::scoped(html, Some(self.group.name(actor)?)))
+    }
+
+    // Whoever is no friend gets the same refusal, before any file is read.
+    fn profile(&self, save: &Store, actor: u32, friend: &str, time: u64, now: u64) -> Outcome<String> {
+        let friend = state::number(friend).and_then(|n| u32::try_from(n).ok()).unwrap_or(0);
+        if !self.group.befriended(actor, friend) { return Err("NOT_FOUND"); }
+        let expected = &self.admitted[friend as usize - 1];
+        let raw = save.read_character(&member_key(friend)).map_err(|_| "SAVE_CONFLICT")?;
+        if raw.as_ref() != Some(expected) { return Err("SAVE_CONFLICT"); }
+        let g = state::Game::decode(expected, time)?;
+        let html = friend_page::profile(&self.group, actor, friend, &self.desk.sessions.online(now), &g)?;
         Ok(characters::scoped(html, Some(self.group.name(actor)?)))
     }
 
@@ -236,13 +272,13 @@ impl Party {
         self.jobs(save, time)?;
         if path == "/leaderboard" || path.starts_with("/leaderboard/") {
             if fields.is_some() { return Err("NOT_FOUND"); }
-            self.bosses.intact(save)?;
             // A send can be between its mailbox decision and member
             // debit. Never mix that state with cached scores and unread counts.
-            characters::unchanged(save, Shared::Mail, self.mailbox.stable(&self.group).as_deref())?;
-            return crate::rankings::page(save, &self.group, actor, &self.admitted, &self.standings, &self.bosses.state.members, path);
+            for kind in [Shared::Encounters, Shared::Arena, Shared::Mail] { self.shared.intact(save, kind)?; }
+            return crate::rankings::page(save, &self.group, actor, &self.admitted, &self.standings, &self.bosses.state.members,
+                &self.arena.state, path);
         }
-        if path == "/friends" || path.starts_with("/play/friend-") {
+        if path == "/friends" || path.starts_with("/friends/") || path.starts_with("/play/friend-") {
             return self.friends(save, actor, path, fields, time, now);
         }
         let name = self.group.name(actor)?;
@@ -253,32 +289,44 @@ impl Party {
         self.mailbox.check_member(&self.group, actor, &g).map_err(|_| "CHARACTER_UNAVAILABLE")?;
         if self.calendar.land.is_some_and(|w| !worldevents::reached(&w, time)) { return Err("CLOCK_RANGE"); }
         g.events.join(self.calendar.land, self.bosses.zone());
-        if path == "/events" { self.calendar.intact(save)?; }
+        if path == "/events" { self.shared.intact(save, Shared::Events)?; }
         if path == "/bosses" || path.starts_with("/bosses/") {
             if fields.is_some() { return Err("NOT_FOUND"); }
-            self.bosses.intact(save)?;
+            self.shared.intact(save, Shared::Encounters)?;
             return self.bosses.page(&self.group, actor, &g, path, time);
+        }
+        let bout = path.starts_with("/play/arena-");
+        if bout || path == "/arena" || path.starts_with("/arena/") {
+            if fields.is_some() != bout { return Err("NOT_FOUND"); }
+            self.shared.intact(save, Shared::Arena)?;
+            let Some(form) = fields else { return self.arena.page(&self.group, actor, &g, &self.standings, path, time); };
+            // Nobody is away yet. Guild expeditions will answer this.
+            let mut files = pvp_ledger::Files { store:save, group:&self.group, shared:&mut self.shared, mailbox:&mut self.mailbox,
+                members:&mut self.admitted, away:false };
+            let (html, changes) = self.arena.submit(&mut files, actor, &g, &self.standings, path, form, time)?;
+            self.refresh(&changes);
+            return Ok(html);
         }
         if path == crate::boss_guide::PATH {
             if fields.is_some() { return Err("NOT_FOUND"); }
-            self.bosses.intact(save)?;
+            self.shared.intact(save, Shared::Encounters)?;
             let html = crate::boss_guide::render(&g, self.bosses.state.members[slot].seen);
             return Ok(characters::scoped(html, Some(name)));
         }
         if path == "/casino" {
             if fields.is_some() { return Err("NOT_FOUND"); }
-            self.casino.intact(save)?;
+            self.shared.intact(save, Shared::Casino)?;
             return Ok(characters::scoped(casino_page::render(&g, &self.hall(actor), time, None)?, Some(name)));
         }
         let before = g.version;
         let submit = path.starts_with("/play/mail-");
         let response = if submit || path == "/mail" || path.starts_with("/mail/") {
             if fields.is_some() != submit { return Err("NOT_FOUND"); }
-            self.mailbox.visit(save, &self.group, actor, &mut g, raw, path, fields, time)?
+            self.mailbox.visit(save, &self.group, &mut self.shared, actor, &mut g, raw, path, fields, time)?
         } else if let Some(form) = fields {
             let hall = self.hall(actor);
             if path == "/play/boss-join" {
-                let mut files = files(save, &self.group, &self.mailbox, &self.calendar, &mut self.admitted);
+                let mut files = Files { store:save, group:&self.group, shared:&mut self.shared, land:self.calendar.land, members:&mut self.admitted };
                 let (html, changes) = self.bosses.join(&mut files, actor, &g, form, time)?;
                 self.refresh(&changes);
                 return Ok(html);
@@ -288,28 +336,25 @@ impl Party {
                 // This journey found an event, so both files belong together.
                 let (turns, tier) = plan.scouted.ok_or("INVALID_STATE")?;
                 let d = calendar::Decision { actor, turns, tier, at:time, before:raw };
-                let mut files = files(save, &self.group, &self.mailbox, &self.calendar, &mut self.admitted);
+                let mut files = Files { store:save, group:&self.group, shared:&mut self.shared, land:self.calendar.land, members:&mut self.admitted };
                 self.calendar.find(&mut files, &self.bosses, d, &plan.bytes)?;
                 g = plan.next;
                 plan.page
             } else if plan.next.bosses.mark != g.bosses.mark {
                 // This journey met a boss, so both files belong together.
                 let (turns, tier) = plan.scouted.ok_or("INVALID_STATE")?;
-                let mut files = files(save, &self.group, &self.mailbox, &self.calendar, &mut self.admitted);
+                let mut files = Files { store:save, group:&self.group, shared:&mut self.shared, land:self.calendar.land, members:&mut self.admitted };
                 let (d, s) = self.bosses.prepare(&files, Command::Find(actor, turns, tier), time)?;
                 if s.changes.len() != 1 || s.changes[0].bytes != plan.bytes { return Err("INVALID_STATE"); }
                 self.bosses.commit(&mut files, &d, s)?;
                 g = plan.next;
                 plan.page
             } else {
-                if path == "/play/casino-bet" { self.casino.intact(save)?; }
+                if path == "/play/casino-bet" { self.shared.intact(save, Shared::Casino)?; }
                 if let Some(table) = &plan.opened {
                     // The round is saved before its first bet. Neither file
                     // needs the other afterwards.
-                    let mail = self.mailbox.stable(&self.group);
-                    let others = [(Shared::Mail, mail.as_deref()), (Shared::Encounters, self.bosses.stable()),
-                        (Shared::Events, self.calendar.stable())];
-                    self.casino.publish(save, &self.group, &others, (&key, &raw), table.clone())?;
+                    self.casino.publish(save, &self.group, &mut self.shared, (actor, &raw), table.clone())?;
                 }
                 plan.keep(&mut g, save, Some((&key, &raw)))?
             }
@@ -336,7 +381,7 @@ impl Party {
         time: u64, now: u64) -> Outcome<()> {
         let answer = match form {
             None => Answer::Page(200, account_page::door(door, "", false, "")),
-            Some(body) => match self.desk.door(save, &self.group, door, body, now) {
+            Some(body) => match self.desk.door(save, &self.group, &mut self.shared, door, body, now) {
                 Ok(answer) => answer,
                 Err(code) => return stop(stream, code),
             },
@@ -353,7 +398,7 @@ impl Party {
             let _ = reply(stream, 503, HTML, html.as_bytes());
             return Ok(());
         }
-        let caller = match self.desk.enter(save, &self.group, actor, password.as_deref(), now) {
+        let caller = match self.desk.enter(save, &self.group, &mut self.shared, actor, password.as_deref(), now) {
             Ok(caller) => caller,
             Err(code) => return stop(stream, code),
         };
@@ -433,7 +478,7 @@ impl Party {
         } else { None };
 
         let result = if Desk::owns(path) {
-            match self.desk.account(save, &self.group, caller, path, fields, now) {
+            match self.desk.account(save, &self.group, &mut self.shared, caller, path, fields, now) {
                 Ok(None) => {
                     let html = account_page::door(Door::SignIn, "Password updated. Please log in again.", false, owner);
                     let _ = reply_party(stream, 200, html.as_bytes(), &self.desk.sessions.world, Some(""));
@@ -454,7 +499,7 @@ impl Party {
             Err(code) => (Server::status(code), characters::scoped(page::error(code, path), Some(name))),
         };
         let body = member_page(&html, &self.desk.sessions.world, name, self.desk.sessions.csrf(caller)?,
-            self.mailbox.post.unread(actor), self.bosses.state.open());
+            self.mailbox.post.unread(actor), self.arena.state.alerts(actor).count(), self.bosses.state.open());
         let _ = reply_party(stream, status, body.as_bytes(), &self.desk.sessions.world, None);
         Ok(())
     }
@@ -468,6 +513,9 @@ mod tests {
     use crate::bosses::tests::{Camp, hunters};
     use crate::circle::member_key;
     use crate::event_log::tests::land;
+    use crate::post_store::Draft;
+    use crate::{boss_store, pvp_store};
+    use friends::Edge;
     use std::fs;
     use std::io::{Read, Write};
     use std::net::TcpListener;
@@ -563,6 +611,12 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
+    // The land is supplied instead of played.
+    fn keep(p: &mut Party, camp: &Camp, w: World) {
+        let mut files = Files { store:&camp.store, group:&p.group, shared:&mut p.shared, land:p.calendar.land, members:&mut p.admitted };
+        p.calendar.keep(&mut files, w).unwrap();
+    }
+
     // A member's form as the page sends it.
     fn send(p: &mut Party, camp: &Camp, actor: u32, path: &str, more: &str, at: u64) -> Outcome<String> {
         let rev = state::Game::decode(&p.admitted[actor as usize - 1], at)?.version;
@@ -574,7 +628,7 @@ mod tests {
     fn a_party_lives_in_one_land() {
         let (group, mut members, mut start) = hunters();
         let search = Camp::new("search", &group, &members);
-        while Ledger::open(&search.store, &group, start).unwrap().0.next_job(start).is_some() { start += MINUTE; }
+        while Ledger::open(&search.shared, &group, start).unwrap().0.next_job(start).is_some() { start += MINUTE; }
         search.close();
         let at = start + 5 * MINUTE;
         let quiet = land(&[], 2, at);
@@ -602,8 +656,7 @@ mod tests {
         assert!(matches!(p.member(&camp.store, 1, "/events", None, at - 1, 0), Err("CLOCK_RANGE")));
 
         // One member finds an event in an empty land, and the others see it.
-        let shared = files(&camp.store, &p.group, &p.mailbox, &p.calendar, &mut p.admitted);
-        p.calendar.keep(&shared, &p.bosses, quiet).unwrap();
+        keep(&mut p, &camp, quiet);
         let html = send(&mut p, &camp, 1, "/play/explore", "&turns=2500&tier=1", at).unwrap();
         assert!(html.contains("You triggered a world event") && p.calendar.land == Some(after));
         assert!(p.member(&camp.store, 3, "/events", None, at, 0).unwrap().contains("Active in Deep Forest"));
@@ -611,22 +664,20 @@ mod tests {
 
         // The find may come after the last check. If the clock is set back to
         // a moment between the two, everybody waits until it has caught up.
-        let shared = files(&camp.store, &p.group, &p.mailbox, &p.calendar, &mut p.admitted);
-        p.calendar.keep(&shared, &p.bosses, World { checked:at - 30_000, ..after }).unwrap();
+        keep(&mut p, &camp, World { checked:at - 30_000, ..after });
         let kept = camp.store.read_shared(Shared::Events).unwrap();
         assert!(matches!(p.member(&camp.store, 2, "/", None, at - 1, 0), Err("CLOCK_RANGE")));
         assert!(matches!(send(&mut p, &camp, 2, "/play/explore", "&turns=2500&tier=1", at - 1), Err("CLOCK_RANGE")));
-        assert!(matches!(Calendar::open(&camp.store, &p.group, at - 1), Err("CLOCK_RANGE")));
-        assert!(p.member(&camp.store, 2, "/", None, at, 0).is_ok() && Calendar::open(&camp.store, &p.group, at).is_ok());
+        assert!(matches!(Calendar::open(&p.shared, &p.group, at - 1), Err("CLOCK_RANGE")));
+        assert!(p.member(&camp.store, 2, "/", None, at, 0).is_ok() && Calendar::open(&p.shared, &p.group, at).is_ok());
         assert_eq!(camp.store.read_shared(Shared::Events).unwrap(), kept);
-        let shared = files(&camp.store, &p.group, &p.mailbox, &p.calendar, &mut p.admitted);
-        p.calendar.keep(&shared, &p.bosses, after).unwrap();
+        keep(&mut p, &camp, after);
 
         // A restart reads the same land and works out what it missed.
         assert_eq!(Party::new(&camp.store, &camp.dir, &[], at).unwrap().calendar.land, Some(after));
-        let later = Party::new(&camp.store, &camp.dir, &[], at + 5 * HOUR + 1).unwrap().calendar;
-        assert_eq!(later.land.unwrap().checked, at + 5 * HOUR);
-        assert!(later.stable() == camp.store.read_shared(Shared::Events).unwrap().as_deref());
+        let later = Party::new(&camp.store, &camp.dir, &[], at + 5 * HOUR + 1).unwrap();
+        assert_eq!(later.calendar.land.unwrap().checked, at + 5 * HOUR);
+        assert_eq!(later.shared.intact(&camp.store, Shared::Events), Ok(()));
         assert!(Party::new(&camp.store, &camp.dir, &[], at + 4 * HOUR).is_err());
         // The finder's report shows that there were events.
         fs::remove_file(format!("{}/events.save", camp.dir)).unwrap();
@@ -635,19 +686,82 @@ mod tests {
     }
 
     #[test]
+    fn a_profile_shows_what_the_friends_own_file_holds() {
+        let (alone, members, at) = hunters();
+        let friends = Edge { id:1, from:2, to:1, kind:friends::ACCEPTED, created:alone.created, accepted:alone.created };
+        let group = Circle::fixture(&["Hazel", "Briar", "Cedar"], 2, vec![friends]);
+        let camp = Camp::new("profile", &group, &members);
+        let mut p = Party::new(&camp.store, &camp.dir, &[], at).unwrap();
+        let open = |p: &mut Party, actor: u32, path: &str| p.member(&camp.store, actor, path, None, at, 0);
+        let line = "<dt>Off hand</dt><dd>Common Wayfinder Buckler</dd>";
+        let html = open(&mut p, 1, "/friends/2").unwrap();
+        assert!(html.contains(line) && html.contains("<h1>Briar</h1>") && html.contains(r#"href="/c/Hazel/friends""#));
+        send(&mut p, &camp, 2, "/play/unequip", "&slot=102", at).unwrap();
+        assert!(!open(&mut p, 1, "/friends/2").unwrap().contains(line));
+        // Only the exact number of a friend opens one.
+        for path in ["/friends/1", "/friends/3", "/friends/4", "/friends/0", "/friends/02", "/friends/", "/friends/2/", "/friends/4294967298"] {
+            assert!(matches!(open(&mut p, 1, path), Err("NOT_FOUND")), "{}", path);
+        }
+        assert!(matches!(open(&mut p, 3, "/friends/2"), Err("NOT_FOUND")));
+        // A file that something else has replaced is not shown.
+        assert_eq!(camp.store.commit_character(&member_key(2), Some(&p.admitted[1]), &members[1]), Ok(true));
+        assert!(matches!(open(&mut p, 1, "/friends/2"), Err("SAVE_CONFLICT")));
+        camp.close();
+    }
+
+    // Each unfinished decision is finished alone. Of several, none is trusted.
+    #[test]
+    fn several_unfinished_decisions_stop_the_game() {
+        let (alone, mut members, at) = hunters();
+        let friends = Edge { id:1, from:2, to:1, kind:friends::ACCEPTED, created:alone.created, accepted:alone.created };
+        let group = Circle::fixture(&["Hazel", "Briar", "Cedar"], 2, vec![friends]);
+        // The letter needs a stamp.
+        let mut g = state::Game::decode(&members[0], at).unwrap();
+        g.field.gold += mail::PRICE;
+        members[0] = g.encode();
+        let w = land(&[(8, 0)], 2, at);
+        let (journey, _, _) = calendar::tests::find("several", &group, &mut members, &w, at);
+        let mut bosses = boss_store::State::new(&group);
+        (bosses.revision, bosses.updated) = (1, at);
+        bosses.begin(crate::boss_log::BOSSES[0], 2, 0, at);
+        let join = boss_store::Decision { at, what:Command::Join(1, false), before:vec![(1, members[0].clone())] };
+        let spar = pvp_store::Decision { at, what:pvp_store::Command::Spar(1, 2, 0), before:[members[0].clone(), members[1].clone()] };
+        let draft = Draft { social:group.revision, actor:1, target:2, at, subject:"Hello".to_string(), body:"A letter.".to_string(),
+            before:members[0].clone() };
+        let records = [(Shared::Mail, Mailbox::new(&group).encode(&group, Some(&draft))),
+            (Shared::Encounters, bosses.encode(&group, Some(&join))),
+            (Shared::Events, calendar::encode(&group, &w, Some(&journey))),
+            (Shared::Arena, pvp_store::State::new(&group).encode(&group, Some(&spar)))];
+        for bits in 1..16u32 {
+            let camp = Camp::new("several", &group, &members);
+            for (i, (kind, bytes)) in records.iter().enumerate() {
+                if bits >> i & 1 != 0 { assert_eq!(camp.store.commit_party(*kind, None, bytes, &group.encode(false), &[], &members), Ok(true)); }
+            }
+            let disk = || Shared::ALL.map(|kind| camp.store.read_shared(kind).unwrap());
+            let (before, one) = (disk(), bits.count_ones() == 1);
+            assert_eq!(Party::new(&camp.store, &camp.dir, &[], at).err(), if one { None } else { Some("SAVE_CONFLICT") }, "{}", bits);
+            assert_eq!(disk() != before, one);
+            for (i, bytes) in members.iter().enumerate() {
+                let same = camp.store.read_character(&member_key(i as u32 + 1)).unwrap().as_ref() == Some(bytes);
+                assert_eq!(same, !one || i != 0);
+            }
+            camp.close();
+        }
+    }
+
+    #[test]
     fn a_boss_and_the_events_know_of_each_other() {
         let (group, members, mut at) = hunters();
         let search = Camp::new("lair", &group, &members);
         let zone = loop {
             at += MINUTE;
-            if let Some(Job::Spawn(_, zone, _)) = Ledger::open(&search.store, &group, at).unwrap().0.next_job(at) { break zone; }
+            if let Some(Job::Spawn(_, zone, _)) = Ledger::open(&search.shared, &group, at).unwrap().0.next_job(at) { break zone; }
         };
         search.close();
         for (events, home) in [(&[(6, 0), (8, 0)][..], 0), (&[(8, 0)][..], zone)] {
             let mut camp = Camp::new("lair", &group, &members);
-            let ledger = Ledger::open(&camp.store, &group, at).unwrap().0;
             let w = land(events, zone, at);
-            Calendar::open(&camp.store, &group, at).unwrap().0.keep(&camp.files(), &ledger, w).unwrap();
+            Calendar::open(&camp.shared, &group, at).unwrap().0.keep(&mut camp.files(), w).unwrap();
             // Two events leave no room in the zone where the boss would appear.
             assert_eq!(Party::new(&camp.store, &camp.dir, &[], at).unwrap().bosses.zone(), home);
             // A boss that has just appeared holds back the next event.
