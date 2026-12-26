@@ -128,7 +128,12 @@ pub fn settle(state: &State, group: &Circle, guilds: &Rc<Present>, d: &Decision)
     }
     match d.what {
         Command::Launch(actor, tier) => s.launch(actor, tier)?,
-        Command::Join(actor, id) => s.with(id, |s, run| s.join(run, actor))?,
+        Command::Join(actor, id) => {
+            let run = state.run(id);
+            let same = run.is_some_and(|r| r.guild == d.guild);
+            allow(registration(run, same, actor, s.game(actor)?, d.at)?).map_err(|_| "SAVE_CONFLICT")?;
+            s.with(id, |s, run| s.join(run, actor))?;
+        }
         Command::Start(id, early) => s.with(id, |s, run| s.start(run, early))?,
         Command::Round(id) => s.with(id, |s, run| s.fight(run, false))?,
         Command::Sweep(id) => s.with(id, |s, run| s.fight(run, true))?,
@@ -179,10 +184,7 @@ impl Settling {
     }
 
     fn join(&mut self, run: &mut Run, actor: u32) -> Outcome<()> {
-        let g = self.game(actor)?;
-        let same = self.guilds.hall.seat(actor).guild == run.guild;
-        allow(registration(Some(run), same, actor, g, self.at)?).map_err(|_| "SAVE_CONFLICT")?;
-        let caps = maxima(g)?;
+        let caps = maxima(self.game(actor)?)?;
         run.party.push(Mate { actor, signed:self.at, caps, pools:caps, threat:0, target:NOBODY, ally:0, turn:1,
             active:Vec::new(), room:(0, 0), total:(0, 0), kit:None });
         self.effect(actor).joins = true;

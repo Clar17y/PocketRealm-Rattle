@@ -234,10 +234,24 @@ def scenery(app):
                 require(body == (app[1] / f"{name}.webp").read_bytes(), "picture")
             for path in (f"/expeditions/{run}/1", *PAGES[1:]):
                 require("http-equiv" not in look(a, path).html, "a page to read")
+    # The tier changes but the theme is still one of the first tier.
+    changed = bytearray(launched[RAIDS])
+    changed[head() + 17 + 4*len(NAMES) + 2 + 12] = 3
+    with root(launched | {RAIDS: bytes(changed)}) as save:
+        refused(app, save, NOW, "INVALID_SAVE")
+    # A matching decision number without a paid place.
+    unpaid = signed[BRIAR].replace(b"PR34 3 1 1 ", b"PR34 3 1 0 ", 1)
+    require(unpaid != signed[BRIAR], "one paid place")
+    with root(signed | {BRIAR: unpaid}) as save:
+        refused(app, save, NOW, "SAVE_CONFLICT")
+    # A pending sign-up requires both a seat in the guild and a real expedition.
     outsider = hall(level=10, treasury=60_000)
     outsider["seats"][1] = [0]*9
     pending = decided((1, 2, 1, 1), launched[BRIAR], carrier=0)
     with root(launched | {HALL: encode_hall(outsider), RAIDS: reopened(launched[RAIDS], pending)}) as save:
+        refused(app, save, NOW, "SAVE_CONFLICT")
+    missing = decided((1, 2, 2, 1), launched[BRIAR], carrier=0)
+    with root(launched | {RAIDS: reopened(launched[RAIDS], missing)}) as save:
         refused(app, save, NOW, "SAVE_CONFLICT")
     return signed
 
@@ -390,7 +404,7 @@ def run(app):
     locked = away(app)
     bad = damaged(app)
     conflict(app)
-    return dict(players=len(NAMES), pages=len(PAGES), recoveries=5, locked=locked, damaged=bad+3, conflicts=1,
+    return dict(players=len(NAMES), pages=len(PAGES), recoveries=5, locked=locked, damaged=bad+6, conflicts=1,
                 record_sha256=sha256(final).hexdigest())
 
 
