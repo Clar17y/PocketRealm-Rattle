@@ -304,3 +304,52 @@ reader-read_text-loop-text-preserved known =
           (Reading.content (fuel - 1) known.middle-rest.result.now) in
         grind (current, join, way)
     ])
+
+pub reader-read_list-loop-rest-init {𝓁}
+    : needs.reader-read_list-loop-rest-init-goal {𝓁}
+reader-read_list-loop-rest-init known =
+    (grind, λ fuel enough.
+      (fuel, enough, rw known.new-items.ensures.value
+        (sym (prepend_empty (Reading.items fuel known.args.depth known.args.text.now)))))
+
+pub reader-read_list-returns-in_err-item-clause-exact {𝓁}
+    : needs.reader-read_list-returns-in_err-item-clause-exact-goal {𝓁}
+reader-read_list-returns-in_err-item-clause-exact known =
+    λ fuel enough.
+      let inv = known.loop-rest.invariant.1 (fuel - 1) (omega only enough) in
+      let step = positive_fuel inv.0 (omega only inv.1) in
+      let current = rw step at inv.2 in
+      let part = known.read_value-item.ensures.exact (inv.0 - 1) (omega only inv.1) in
+      rw (positive_fuel fuel (omega only enough)) (grind (with_elements, current, part))
+
+pub reader-read_list-returns-then-trimmed-eq93-2-clause-exact {𝓁}
+    : needs.reader-read_list-returns-then-trimmed-eq93-2-clause-exact-goal {𝓁}
+reader-read_list-returns-then-trimmed-eq93-2-clause-exact known =
+    λ fuel enough.
+      let inv = known.loop-rest.invariant.1 (fuel - 1) (omega only enough) in
+      let step = positive_fuel inv.0 (omega only inv.1) in
+      let current = rw step at inv.2 in
+      let part = known.read_value-item.ensures.exact (inv.0 - 1) (omega only inv.1) in
+      rw (positive_fuel fuel (omega only enough)) (grind (with_elements, current, part))
+
+pub reader-read_list-returns-else-len-ge1-clause-exact {𝓁}
+    : needs.reader-read_list-returns-else-len-ge1-clause-exact-goal {𝓁}
+reader-read_list-returns-else-len-ge1-clause-exact known =
+    λ fuel enough.
+      let inv = known.loop-rest.invariant.1 (fuel - 1) (omega only enough) in
+      let step = positive_fuel inv.0 (omega only inv.1) in
+      let current = rw step at inv.2 in
+      let part = known.read_value-item.ensures.exact (inv.0 - 1) (omega only inv.1) in
+      rw (positive_fuel fuel (omega only enough)) (grind (with_elements, current, part))
+
+pub reader-read_list-loop-rest-preserved {𝓁}
+    : needs.reader-read_list-loop-rest-preserved-goal {𝓁}
+reader-read_list-loop-rest-preserved known =
+    (grind, λ fuel enough.
+      let inv = known.loop-rest.invariant.1 fuel enough in
+      let step = positive_fuel inv.0 (omega only inv.1) in
+      let current = rw step at inv.2 in
+      let part = known.read_value-item.ensures.exact (inv.0 - 1) (omega only inv.1) in
+      let join = prepend_twice known.loop-rest.items [ known.in_ok-item.field-0.0 ]
+        (Reading.items (inv.0 - 1) known.args.depth known.middle-rest-then-trimmed-eq44.result.now) in
+      (inv.0 - 1, grind (inv.1), grind (with_elements, current, part, join)))
