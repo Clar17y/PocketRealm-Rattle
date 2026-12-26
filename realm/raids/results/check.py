@@ -15,7 +15,7 @@ from realm.results import recorded
 from realm.wilds.results.check import exact
 
 PROBES, GAMES = ("raid_replay", "raidfight_replay"), ("raid_restart", "raid_campaign")
-CONTRACT = "8b890e0362491bdb92a4f16d8524e4442f7db6b0"
+CONTRACT = "4ee15363e75c2294a3d906619d546749edd28238"
 CRATE = (*LIBRARY[1:], "proofs/Invariants.antt", "probe/BUILD.bazel", "probe/src/main.rt", "probe/proofs/Lib.antt")
 ADDED = (
     "realm/raids/CONTRACT.md", "realm/raidfight/src/data.rt",
@@ -67,7 +67,7 @@ def verify_build(build, verify_sources=False):
 EXPECTED = {
     "raid_replay": "d2a46b4e3f60ca2889e0da531b2f8f7e0351f3af892e7dd5c9ce10bc0546510e",
     "raidfight_replay": "959f27ca749ed9257b2aef63eb6ec57a95955463b502fd019483fcab55ef3c6e",
-    "raid_restart": "f90b8386c16412e6abdc111084ef2250497ab541425d652e703bd5acc4704741",
+    "raid_restart": "d1d02cf427d7c7f4f759b42db2f02ff78ffa8b57260413ca50e49b1d1e6863c2",
     "raid_campaign": "76d9a9a542f40158174c275d7b3bfe5f77a26d80e1ac892dcf9890dd77f8ed3a",
 }
 
@@ -94,8 +94,9 @@ def coverage_table():
         f"| [Rounds](raidfight_replay.json) | {rounds['cases']:,} cases with {rounds['rounds']:,} rounds, {rounds['members']:,} "
         f"members and {rounds['lines']:,} log lines |",
         f"| [Changed answers](raidfight_replay.json) | {rounds['changed_words']:,} single changed words, all noticed |",
-        f"| [Whole expeditions](raid_campaign.json) | {ended} expeditions of two guilds with {whole['rounds']} rounds, compared "
-        f"{whole['compared']} times with the tables of the original services |",
+        f"| [Whole expeditions](raid_campaign.json) | {whole['accepted launch']} expeditions of two guilds, {ended} of them until "
+        f"their end, with {whole['rounds']} rounds in all, compared {whole['compared']} times with the tables of the original "
+        "services |",
         f"| [Members on the move](raid_campaign.json) | {moves} times somebody left, joined or got another rank, or a guild was "
         "disbanded |",
         f"| [Refused orders](raid_campaign.json) | {refused} orders for {reasons} reasons, the same as in the original |",
@@ -103,7 +104,7 @@ def coverage_table():
         "of a decision |",
         f"| [Changed records](raid_campaign.json) | {whole['changed bits']} single changed bits, all noticed |",
         f"| [Private games](raid_restart.json) | Pages, pictures, refusals and the shop, and {game['recoveries']} interrupted "
-        "launches |",
+        "decisions, the last one a recall |",
         f"| [Locked orders](raid_restart.json) | {game['locked']} orders outside a running expedition, all refused to its members |",
         f"| [Damaged files](raid_restart.json) | {game['damaged']} sets of damaged or foreign files, all refused |",
     ]

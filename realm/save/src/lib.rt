@@ -3,7 +3,7 @@
 //! Exclusive, restart-safe local snapshot storage for PocketRealm.
 //!
 //! Stores opaque snapshots (`1..=65536` bytes) in `realm.save` and independent
-//! character files. A party member's file may be one KiB longer. Parties may
+//! character files. A party member's file may be two KiB longer. Parties may
 //! also have larger snapshots in
 //! `mail.save`, `encounters.save`, `events.save`, `arena.save`, `guilds.save`,
 //! `expeditions.save` and `seasons.save`, and small ones in `casino.save` and `accounts.save`. Each
@@ -24,9 +24,10 @@ const CHARACTER_PREFIX: &str = "character-";
 const MEMBER_PREFIX: &str = "member-";
 const CHARACTER_SUFFIX: &str = ".save";
 pub const MAX_PAYLOAD_LEN: usize = 65_536;
-// The file of a party member. The last KiB is only for what a guild expedition
-// does to everyone who has signed up, so that no full file can stop it.
-pub const MAX_MEMBER_LEN: usize = 66_560;
+// The file of a party member. The last two KiB are only for what a guild
+// expedition and a world boss do to everyone who has signed up, so that no full
+// file can stop the others.
+pub const MAX_MEMBER_LEN: usize = 67_584;
 // 64 members × (100 inbox + 50 sent) × (3 × 1,100 text bytes + 32 metadata)
 // plus room for the roster, header, prior campaign and pending draft.
 pub const MAX_MAIL_LEN: usize = 34_000_000;
@@ -581,7 +582,7 @@ mod tests {
 
     #[test]
     fn payload_bounds() {
-        assert_eq!((MAX_PAYLOAD_LEN, MAX_MEMBER_LEN), (65_536, 66_560));
+        assert_eq!((MAX_PAYLOAD_LEN, MAX_MEMBER_LEN), (65_536, 67_584));
         assert_eq!(MAX_MAIL_LEN, 34_000_000);
         assert_eq!(MAX_ENCOUNTER_LEN, 16_777_216);
         assert_eq!(MAX_EVENTS_LEN, 70_000);

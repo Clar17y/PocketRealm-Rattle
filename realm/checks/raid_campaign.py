@@ -15,7 +15,6 @@ import json
 from pathlib import Path
 from random import Random
 import re
-from struct import pack
 import subprocess
 from unittest.mock import patch
 
@@ -39,7 +38,6 @@ MEANS = 2*PRICE
 MINUTE, WEEK, PAUSE = 60_000, 604_800_000, 64_800_000
 RECRUITING, RUNNING = 1, 2
 NOBODY = 2**32 - 1
-HEAD = 13 + sum(1 + len(name) for name in PEOPLE)
 VERBS = ("launch", "join", "start", "round", "sweep", "abandon")
 # What a form carries beside the expedition and its place. All others carry a ticked box.
 MORE = dict(join={}, round={}, target={"choice": 1}, ally={"choice": 1})
@@ -305,13 +303,12 @@ class Story:
         involved = [*involved, *[carrier] * (carrier not in (0, *involved))]
         old = before.get(RAIDS) or raid_restart.record(marks=[0]*len(PEOPLE), names=PEOPLE)
         reads = [before[member_file(actor)] for actor in involved]
-        pending = [old[:HEAD], b"\1", old[HEAD+1:], pack("<Q4IB", self.now, *command, carrier),
-                   *(part for raw in reads for part in (pack("<I", len(raw)), raw))]
+        pending = raid_restart.reopened(old, raid_restart.decided(command, *reads, at=self.now, carrier=carrier), PEOPLE)
         # Room in the guild file is made before anything is decided.
         before = before | {HALL: after[HALL]}
         changed = [name for name in map(member_file, EVERYONE) if after[name] != before[name]]
         for written in sorted({0, self.rng.randint(0, len(changed)), len(changed)}):
-            for name, raw in (before | {name: after[name] for name in changed[:written]} | {RAIDS: b"".join(pending)}).items():
+            for name, raw in (before | {name: after[name] for name in changed[:written]} | {RAIDS: pending}).items():
                 self.path(name).write_bytes(raw)
             self.open()
             self.close()

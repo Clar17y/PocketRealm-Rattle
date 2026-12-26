@@ -254,10 +254,11 @@ pub fn settle(before: &Game, next: &mut Game, receipt: &Receipt, now: u64) -> Ou
     let Some(tie) = &next.guild.tie else {
         return if act.is_some() { Err("INVALID_STATE") } else { Ok(()) };
     };
+    if next.version == before.version { return Ok(()); }
     let seat = tie.present.hall.seat(tie.actor);
-    let (seated, stranger) = (seat.guild != 0, seat.guild == 0 && seat.peaks == [0; 4] && !next.guild.any());
+    let seated = seat.guild != 0;
     // Who has never been in a guild keeps a save that older versions can open.
-    if next.version == before.version || (act.is_none() && stranger) { return Ok(()); }
+    if act.is_none() && !seated && seat.peaks == [0; 4] && !next.guild.any() { return Ok(()); }
     if act.is_none() && seated {
         achieved(before, next, receipt, &mut work)?;
         if work != Work::default() { act = Some(Act::Work(work)); }

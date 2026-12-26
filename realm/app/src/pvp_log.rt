@@ -90,8 +90,9 @@ pub fn apply(g: &mut Game, mark: u32, effect: Effect, now: u64) -> Outcome<Optio
 }
 
 /// The member who is attacked, perhaps while away. Only wear, the record,
-/// the assignments of the day and the guild's contract change. No clock
-/// moves, and nothing else expires.
+/// the assignments of the day, what the shop counts for the week, the guild's
+/// contract and the achievements change. No clock moves, and nothing else
+/// expires.
 pub fn defend(g: &Game, mark: u32, share: Share, now: u64) -> Outcome<Game> {
     let (code, version) = revision::advance(g.version, g.version, 1);
     if code != 0 { return Err("REVISION_LIMIT"); }

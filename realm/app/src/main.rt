@@ -216,8 +216,8 @@ impl Server {
         // Planning includes the full receipt. No game calculation or additional
         // read of the worker or save is required after accepting the charge.
         let bytes = next.encode();
-        // An expedition can fill a save further. Afterwards an action may leave
-        // it too long, but never longer than before.
+        // An expedition and a world boss can fill a save further. Afterwards an
+        // action may leave it too long, but never longer than before.
         if bytes.len() > localsave::MAX_PAYLOAD_LEN && (game.raids.away || bytes.len() > game.encode().len()) {
             return Err("CAMPAIGN_LIMIT");
         }

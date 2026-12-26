@@ -16,7 +16,7 @@ The [campaign](../../checks/pvp_restart.py) builds each of these states itself a
 
 A player can stop in the middle of [a fight in a site](../../siteplay/README.md) and come back days later. During that time this player can attack nobody, and hears so before any other reason. Others can still attack. The campaign attacks a member who has a room open. The page of the room stays the same, a form for the next round that was open before the attack is refused as out of date, and the room is then played to its end after a restart.
 
-A program test stops the game at each file of such an attack. It also attacks a member whose save is full. The save then gives up empty sites, but keeps the one with the open room. If that is not enough, the attack is refused and costs nothing. A save holds at most 65,536 bytes, and no space is kept free for the Arena yet.
+A program test stops the game at each file of such an attack. It also attacks a member whose save is full. The save then gives up empty sites, but keeps the one with the open room. If that is not enough, the attack is refused and costs nothing. An action can fill a save up to 65,536 bytes, and no space is kept free for the Arena yet.
 
 Apart from an attack, only a world boss can reach a player in the middle of a room. The campaign lets one knock such a member out. The [report on rooms](../../siteplay/results/REPORT.md#a-world-boss-in-the-middle-of-a-room) tells what happens to the room.
 

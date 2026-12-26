@@ -25,12 +25,12 @@ The comparisons run the pinned TypeScript with its database, clock and random dr
 | [Decisions and rooms](raid_replay.json) | 15,404 rows, of which 6,528 are amounts regained at rest and 3,042 are layouts. The others are launch, sign-up, orders, clocks, wipes, tokens and prices |
 | [Rounds](raidfight_replay.json) | 13,160 cases with 20,294 rounds, 48,934 members and 170,304 log lines |
 | [Changed answers](raidfight_replay.json) | 1,149 single changed words, all noticed |
-| [Whole expeditions](raid_campaign.json) | 10 expeditions of two guilds with 268 rounds, compared 354 times with the tables of the original services |
+| [Whole expeditions](raid_campaign.json) | 14 expeditions of two guilds, 10 of them until their end, with 268 rounds in all, compared 354 times with the tables of the original services |
 | [Members on the move](raid_campaign.json) | 12 times somebody left, joined or got another rank, or a guild was disbanded |
 | [Refused orders](raid_campaign.json) | 256 orders for 23 reasons, the same as in the original |
 | [Interrupted orders](raid_campaign.json) | 41 starts from before, between and after the files of a decision |
 | [Changed records](raid_campaign.json) | 750 single changed bits, all noticed |
-| [Private games](raid_restart.json) | Pages, pictures, refusals and the shop, and 4 interrupted launches |
+| [Private games](raid_restart.json) | Pages, pictures, refusals and the shop, and 5 interrupted decisions, the last one a recall |
 | [Locked orders](raid_restart.json) | 14 orders outside a running expedition, all refused to its members |
 | [Damaged files](raid_restart.json) | 27 sets of damaged or foreign files, all refused |
 
@@ -71,7 +71,7 @@ We kept these and say so in the game where a player would notice.
 
 The original stops members of a running expedition from entering the rooms of a site only on its page. Here the order itself is refused, but a fight that was already open can be finished. Its members read above their characters' pages that they are on an expedition. The original shows this on the screens of the locked actions, and to the whole guild. Members act in the order in which they signed up, where the original leaves the order to its database. The snapshot of equipment lasts as long as the room and does not run out after two hours. The original stores stamina and mana in whole-number columns after a round. We drop the fraction there, and we have not observed what its database does with one. Two refusals that the original answers with a server error are ordinary refusals. Somebody who signs up for the expedition of another guild is refused for the same reason, with status 403 instead of 400. The dialogs of the original are boxes to tick, and its switch for automatic rounds is left out because it needs a script. The game keeps 200 ended expeditions, 10,000 rounds and 98,304 lines of their logs. If nobody is left in the guild when an expedition ends, the guild receives nothing.
 
-A save file has a limit, and the original has none. A full save refuses a launch and a sign-up, but it never stops the others: each step of an expedition may use one KiB more, and all steps together add less. What the guild gains needs a member's save with room. Without one the expedition goes on and the guild gets nothing. An order counts only for the state that its page showed, so a late **Abandon** from the sign-up does not end an expedition that has started.
+A save file has a limit, and the original has none. A full save refuses a launch and a sign-up, but it never stops the others. The steps of an expedition may use two KiB more, and so may a defeat or a victory at a [world boss](../../encounters/README.md), because a member can fight there during an expedition. Together they add less, as a test computes from the fields of a save. What the guild gains needs a member's save that can be read and has room. Without one the expedition goes on and the guild gets nothing. An order counts only for the state that its page showed, so a late **Abandon** from the sign-up does not end an expedition that has started.
 
 ## Limits
 

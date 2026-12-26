@@ -8,6 +8,8 @@ from hashlib import sha256
 from pathlib import Path
 import re
 import sys
+from tempfile import TemporaryFile
+from unittest.mock import patch as replaced
 
 import friend_restart as party
 from friend_restart import A, B, NAMES, NOW, canonical, expect, guard, require
@@ -24,9 +26,9 @@ RESUMED = ("party",)
 PAGES = ("/expeditions", "/expeditions/history", "/expeditions/shop")
 LAUNCH, JOIN, START, ROUND, SWEEP, ABANDON, BUY = (
     "/play/expedition-" + verb for verb in ("launch", "join", "start", "round", "sweep", "abandon", "buy"))
-HEAD = 13 + sum(1 + len(name) for name in NAMES)
 # Alder leads the others, and the treasury pays for one launch.
 IRON = encode_hall(hall(level=10, treasury=60_000))
+FORGONE = b"A guild got nothing from a step of its expedition. None of its members has a readable save with room for it.\n"
 # What the original refuses to members of a running expedition, with the fields of each form.
 ELSEWHERE = {
     "travel": dict(destination=1), "explore": dict(turns=100, tier=1), "fight": dict(mob=1), "room": dict(site=1),
@@ -53,9 +55,24 @@ def record(revision=0, seed=FIRST, updated=NOW, marks=(0, 0, 0), pending=b"", na
     return raw + pack(f"<{len(marks)}I", *marks) + pack("<H", 0) + pending
 
 
-def launch(before, at=NOW, actor=1, tier=1, carrier=1, more=b""):
-    """The decision to launch, with the one file that it reads."""
-    return pack("<Q4IBI", at, 0, actor, tier, 0, carrier, len(before)) + before + more
+def head(names=NAMES):
+    """Where a shared record says whether a decision is open."""
+    return 13 + sum(1 + len(name) for name in names)
+
+
+def decided(command, *reads, at=NOW, carrier=1):
+    """An open decision, with the files that it reads."""
+    return pack("<Q4IB", at, *command, carrier) + b"".join(pack("<I", len(raw)) + raw for raw in reads)
+
+
+def reopened(raw, pending, names=NAMES):
+    """A shared record as it was before this decision ended."""
+    flag = head(names)
+    return raw[:flag] + b"\1" + raw[flag+1:] + pending
+
+
+def launch(*reads, actor=1, tier=1, **rest):
+    return decided((0, actor, tier, 0), *reads, **rest)
 
 
 def revision(raw):
@@ -153,7 +170,7 @@ def recover(app, before):
     after = {name: after[name] for name in (*before, RAIDS)}
     # The guild's payment lies in the officer's save, which is otherwise the same.
     require(player(after[ALDER])[1] == patch(player(before[ALDER])[1], {0: rev+1}), "nothing else for the officer")
-    word, drawn = int.from_bytes(after[RAIDS][HEAD+5:HEAD+9], "little"), FIRST
+    word, drawn = int.from_bytes(after[RAIDS][head()+5:head()+9], "little"), FIRST
     for _ in range(64):
         drawn = following(drawn)
         if drawn == word:
@@ -173,6 +190,21 @@ def recover(app, before):
     return after[RAIDS]
 
 
+# No save had room for what the guild gets when its officer called everybody
+# back, and then the game stopped. The next start ends that step and says it in
+# the terminal once.
+def unheard(app, before):
+    order = decided((5, 1, 0, 0), before[ALDER], before[BRIAR], carrier=0)
+    with root(before | {RAIDS: reopened(before[RAIDS], order)}) as save:
+        for lines in (FORGONE, b""):
+            with TemporaryFile() as log, replaced.object(party, "ERRORS", log):
+                with party.server(app, save, RESUMED) as live:
+                    client = live.login(A, revision(contents(save)[ALDER]))
+                    look(client, "/expeditions/history", "Tier 1 · Failed")
+                log.seek(0)
+                require(log.read() == lines, "lines in the terminal")
+
+
 # The page loads itself again unless somebody can still sign up. A running
 # expedition shows pictures, and the game serves every one of them.
 def scenery(app):
@@ -188,6 +220,7 @@ def scenery(app):
             html = expect(client.request(JOIN, client.fields(0, run=run)), 200).decode()
             require(';url=../expeditions"></head>' in html and "Signed Up" in html, "the page behind the form")
             require(again in look(client, "/expeditions", "Signed Up").html, "nothing left to choose")
+        signed = contents(save)
         expect(a.request(START, a.fields(0, run=run, confirm=1)), 200)
         with guard(save):
             shown = set()
@@ -201,6 +234,7 @@ def scenery(app):
                 require(body == (app[1] / f"{name}.webp").read_bytes(), "picture")
             for path in (f"/expeditions/{run}/1", *PAGES[1:]):
                 require("http-equiv" not in look(a, path).html, "a page to read")
+    return signed
 
 
 # Whoever is on a running expedition starts nothing else that takes turns. The
@@ -281,10 +315,10 @@ def damaged(app):
         (launch(alder, tier=2), "INVALID_STATE"),
         (order[:20] + b"\1" + order[21:], "INVALID_SAVE"),
         # Another member carries it.
-        (launch(alder, carrier=2, more=pack("<I", len(base[BRIAR])) + base[BRIAR]), "INVALID_SAVE"),
+        (launch(alder, base[BRIAR], carrier=2), "INVALID_SAVE"),
         (order[:-1], "INVALID_SAVE"), (order + b"\0", "INVALID_SAVE"),
         # An order that does not exist, and the start of an expedition that does not.
-        (pack("<Q4IB", NOW, 6, 1, 0, 0, 0), "INVALID_SAVE"), (pack("<Q4IB", NOW, 2, 1, 1, 0, 0), "NOT_FOUND"))]
+        (decided((6, 1, 0, 0), carrier=0), "INVALID_SAVE"), (decided((2, 1, 1, 0), carrier=0), "NOT_FOUND"))]
     # Without a guild, and beside the letter.
     bad += [(fresh() | {RAIDS: record(pending=order)}, "INVALID_STATE"),
             (letter | {RAIDS: record(pending=launch(letter[ALDER]))}, "SAVE_CONFLICT")]
@@ -322,11 +356,11 @@ def run(app):
     # With and without letters. The mailbox has no open decision of its own here.
     final = recover(app, fresh())
     require(recover(app, files(2)) == final, "one result for every party")
-    scenery(app)
+    unheard(app, scenery(app))
     locked = away(app)
     bad = damaged(app)
     conflict(app)
-    return dict(players=len(NAMES), pages=len(PAGES), recoveries=4, locked=locked, damaged=bad+2, conflicts=1,
+    return dict(players=len(NAMES), pages=len(PAGES), recoveries=5, locked=locked, damaged=bad+2, conflicts=1,
                 record_sha256=sha256(final).hexdigest())
 
 
