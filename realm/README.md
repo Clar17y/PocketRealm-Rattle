@@ -2,7 +2,7 @@
 
 **One Rattle executable now serves a playable part of PocketRealm.** [Create a character at Forest Edge](arrival/README.md) or keep playing your existing campaign. Choose a weapon, gather supplies, fight for loot and [visit Millbrook](field/README.md) to process or sell what you found. Close the program, start it again with the same save directory and continue.
 
-[Migration progress by screen](PROGRESS.md) · [Hunt with a template](tactics/README.md) · [Combat templates](rotations/README.md) · [Talents](talents/README.md) · [New characters](arrival/README.md) · [First-day results](arrival/results/REPORT.md) · [Combat styles](styles/README.md) · [Character](attributes/README.md) · [World map](atlas/README.md) · [Storage and claims](pack/README.md) · [Equipment](outfit/README.md) · [Site battles](vault/README.md) · [Explore Forest Edge](trail/README.md) · [Hunting and bestiary](wilds/README.md) · [Workshop and potions](artisan/README.md) · [Forest Edge results](field/results/REPORT.md) · [First campaign results](results/REPORT.md) · [Game contract](CONTRACT.md) · [Server](app/src/main.rt) · [Saved state](app/src/state.rt) · [Original application map](../appmap/README.md)
+[Migration progress by screen](PROGRESS.md) · [Hunt with a template](tactics/README.md) · [Combat templates](rotations/README.md) · [Talents](talents/README.md) · [New characters](arrival/README.md) · [First steps](tutorial/README.md) · [First-day results](arrival/results/REPORT.md) · [Combat styles](styles/README.md) · [Character](attributes/README.md) · [World map](atlas/README.md) · [Storage and claims](pack/README.md) · [Equipment](outfit/README.md) · [Site battles](vault/README.md) · [Explore Forest Edge](trail/README.md) · [Hunting and bestiary](wilds/README.md) · [Workshop and potions](artisan/README.md) · [Forest Edge results](field/results/REPORT.md) · [First campaign results](results/REPORT.md) · [Game contract](CONTRACT.md) · [Server](app/src/main.rt) · [Saved state](app/src/state.rt) · [Original application map](../appmap/README.md)
 
 ## Build and launch
 
@@ -30,7 +30,7 @@ Take the trophies of a boss to [Vex](vex/README.md). He makes a shield from them
 
 ## First visit
 
-**Characters → Create character** starts you at Forest Edge with the Wayfinder Buckler, five unspent points and a one-mouse encounter. Follow the [first-day guide](arrival/README.md) or skip it to play freely.
+**Characters → Create character** starts you at Forest Edge with the Wayfinder Buckler, five unspent points and a one-mouse encounter. Follow [the guide through your first steps](tutorial/README.md) or skip it to play freely.
 
 **Existing adventurer** keeps the original campaign. On a new installation this is a synthetic adventurer in Millbrook who needs recovery. The original free-account grant of 86,400 displays as 64,800. Recovery costs 125 turns and restores 31 HP. Resting applies the same turn offer to all three pools and charges the largest actual cost. Refresh to see passive regeneration.
 

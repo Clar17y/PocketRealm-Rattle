@@ -34,12 +34,13 @@ Every later exploration is an ordinary one with its own luck.
 
 The guide tells you what is in the way and links to the page that helps.
 
+- **Still in a site fight?** Return to it and finish it, or abandon the site. Until then you cannot explore, gather, craft or travel.
 - **Knocked out?** Recover at camp, then leave town.
 - **Site gone?** Explore until you find another one.
 - **No logs left?** Return to Forest Edge and gather more. Two make a plank.
 - **Already in a town at the travel step?** Step outside and come back. The step counts a journey that ends in a town.
 
-A lost room and a site that you give up do not count, so you can try again. For now, rooms of a site use Light Attack. Your template works in hunts and in ambushes.
+A lost room and a site that you give up do not count, so you can try again. [An automatic fight](../siteplay/README.md) follows the template that you saved. Fight by hand if you want to choose each target yourself.
 
 ## Finish or skip
 

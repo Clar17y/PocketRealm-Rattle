@@ -27,7 +27,7 @@ Follow the links on a locked talent to find its prerequisites. When two are list
 
 **Reset all talents** clears every tree. Confirming costs **50,000 turns** and returns every point you invested. From a full free bank this leaves 14,800 turns. Your skills, attributes and inventory stay intact. A reset is unavailable if the character has no investments or cannot pay.
 
-The guide lets you learn a talent, save a combat template and continue to attribute points. You can skip the guide and play normally. Both new and existing characters can use the talent screens. Each file stores its own choices in a `PR15` record. Back up the save directory before upgrading. Older executables cannot open that record.
+[The guide](../tutorial/README.md) lets you learn a talent, save a combat template and go on with your first steps. You can skip the guide and play normally. Both new and existing characters can use the talent screens. Each file stores its own choices in a `PR15` record. Back up the save directory before upgrading. Older executables cannot open that record.
 
 ## Reproduce
 
