@@ -1016,7 +1016,8 @@ def check_world():
                           "keep-62-bets", "accept-short-history", "accept-foreign-word", "check-wrong-round", "list-zero",
                           "bucket-edge", "percentile-rounds-down", "rewrite-closing-time", "touch-same-state",
                           "host-fills-a-fifth-place", "host-beside-boss", "host-without-rest", "host-starts-the-refused",
-                          "end-moves-clock"}
+                          "end-moves-clock", "keep-points-of-lost-levels", "lower-with-spent-points", "levels-without-tenths",
+                          "uneven-rows"}
             return goals, [] if name in no_example else goals
 
         verify("realm/" + target, target, faults, alternate, expected)
