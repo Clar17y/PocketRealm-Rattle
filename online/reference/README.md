@@ -212,6 +212,7 @@ only the files requested from each lab. Other files in the output may be older c
 Run the coverage check and replay after assembling the complete set.
 
 If a suite fails, the launcher returns exit 2 and names the failed suites.
+If the run fails before its first suite, it copies nothing.
 A partial `record --fresh` **copies nothing** to the default directory.
 With `--output DIR` or without `--fresh`, the launcher copies completed suites
 and the route and environment files if any suite finished. A fresh run with
@@ -254,8 +255,8 @@ These include a missed bank conflict in `rooms` or `spar`, a missed interleaving
 or abandonment in `rechecks`, an early treasury check in the delayed `guild` batch,
 and missing paired outcomes in `baglimits`, `craftlimits` or `recovery`.
 For those pairs the recorder requires one 200 and one specified 409, except
-for `recovery/resolve-twice`, which requires one 200, one 500 and
-a single 50-turn debit.
+for `recovery/resolve-twice`, which requires one 200 and one 500. That suite
+then stops without a retry unless the bank fell by exactly 50 turns.
 Each attempt restores the starting rows, flushes Redis and restarts the original.
 Only the successful attempt is saved. Retry notices go to stderr. Ordinary
 assertions and setup failures stop the suite immediately. Replay never retries.

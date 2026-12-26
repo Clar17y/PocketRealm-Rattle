@@ -236,10 +236,15 @@ def recording_files(docker, node, args, output, partial):
     failure = None
     if partial:
         # The container also holds old recordings. Trust only this run's manifest.
-        completed = _run(*docker, "exec", node, "cat", "/tmp/recorded-suites").splitlines()
+        # The client creates it right before the first suite.
+        try:
+            completed = _run(*docker, "exec", node, "cat", "/tmp/recorded-suites").splitlines()
+        except CommandError as cause:
+            raise CommandError("record failed (client exit 2), copied nothing: "
+                               f"no list of completed suites ({cause})") from cause
         allowed = {p.stem for p in (HERE / "cases").glob("*.mjs")}
         requested = allowed if fresh or not args else args
-        if not set(completed) <= allowed or not set(completed) <= set(requested):
+        if not set(completed) <= allowed & set(requested):
             raise CommandError("invalid list of completed recordings")
         missing = sorted(Counter(requested) - Counter(completed))
         failure = "record failed (client exit 2)"

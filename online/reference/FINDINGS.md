@@ -69,7 +69,8 @@ Source paths below are relative to `apps/api/src/` at the pinned revision.
   action leaves the completed counter at 2 and adds no second reward or log entry.
   Boss signup alone gives credit for a round, before anyone fights.
   Both members can unlock Contract Worker at the same time. Their personal
-  and zone [notifications can arrive in either order](verification/README.md#concurrent-notifications).
+  and zone notifications can arrive in either order. A replay of the previous
+  recordings at `e38dde0c` received them in reverse.
   See `services/guildContractService.ts:145-189` and `routes/boss.ts:243`.
 
 ## Combat and expedition outcomes
