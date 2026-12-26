@@ -174,14 +174,15 @@ mod tests {
 
     #[test]
     fn a_share_is_rounded_as_the_original_does() {
-        for (hp, cap, share) in [(1, 1, 100), (29, 200, 15), (1, 3, 33), (2, 3, 67), (1, 200, 1), (1, 201, 0), (0, 5, 0), (1_999, 2_000, 100)] {
+        // In binary64 (29 / 200) * 100 is just below 14.5.
+        for (hp, cap, share) in [(1, 1, 100), (29, 200, 14), (1, 3, 33), (2, 3, 67), (1, 200, 1), (1, 201, 0), (0, 5, 0), (1_999, 2_000, 100)] {
             assert_eq!(percent(hp, cap), share, "{} of {}", hp, cap);
         }
     }
 
     #[test]
     fn the_land_says_once_what_is_different() {
-        // One event in the Deep Forest and one everywhere, both an hour old.
+        // The event in the Deep Forest started an hour before the world event.
         let full = Some(land(&[(0, 0), (15, 0)], 2, NOW));
         let first = begun(None, full);
         let heard = texts(&first);
@@ -195,7 +196,7 @@ mod tests {
         assert_eq!(over.iter().map(|t| (t.0, t.1)).collect::<Vec<_>>(), [(WORLD, 0), (ZONE, 3), (WORLD, 0)]);
         assert!(over[0].2.starts_with("Event ended: ") && over[0].2.ends_with(" in Deep Forest") && over[2].2.ends_with(" in the world"));
         // The chat has changed since the shorter one ended, then since both did.
-        let ends = [15, 0].map(|template| NOW - HOUR + worldevents::lifetime(template));
+        let ends = [NOW - HOUR + worldevents::lifetime(15), NOW - 2 * HOUR + worldevents::lifetime(0)];
         assert_eq!([ends[0] - 1, ends[0], ends[1] - 1, ends[1]].map(|told| ended(full, quiet, told).len()), [3, 2, 2, 0]);
     }
 

@@ -178,7 +178,7 @@ mod tests {
     fn deed(event: u32, actor: u32, subject: u32) -> Deed { Deed { event, actor, subject, rarity:0, craft:0, place:0 } }
 
     // The first weapon of the smiths, at its finest.
-    fn sword() -> Deed { Deed { rarity:5, craft:4, ..deed(CRAFT, 2, 1) } }
+    fn sword() -> Deed { Deed { rarity:5, craft:4, ..deed(CRAFT, 2, 37) } }
 
     fn lair() -> u32 { (0..atlas::ZONE_COUNT).find(|&zone| places::boss(zone) == Some(WOLF)).unwrap() + 1 }
 
@@ -199,7 +199,7 @@ mod tests {
     fn a_chat_returns_exactly_and_damage_is_refused() {
         let (group, room) = (group(), talked());
         let bytes = encode(&group, &room);
-        assert_eq!(decode(&group, &bytes).as_ref(), Ok(&room));
+        assert!(decode(&group, &bytes).is_ok_and(|decoded| decoded == room));
         for cut in 0..bytes.len() { assert_eq!(decode(&group, &bytes[..cut]), Err(BAD_SAVE), "{}", cut); }
         for more in [&[0u8][..], &bytes[bytes.len() - 23..]] {
             assert_eq!(decode(&group, &[&bytes, more].concat()), Err(BAD_SAVE));
