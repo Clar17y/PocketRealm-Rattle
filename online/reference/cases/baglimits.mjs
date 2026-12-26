@@ -200,20 +200,18 @@ export default async function ({ db, users, call, race, now }) {
     'exploration_turns',
     'pvp_wins',
   ];
-  const contracts = await Promise.all(
-    contractKeys.map((contractKey) =>
-      db.guildContract.create({
-        data: {
-          guildId: guild.id,
-          contractKey,
-          targetValue: 1000,
-          ...contractWeek(now),
-          rewardGuildXp: 500,
-          rewardTreasuryTurns: 5000,
-        },
-      }),
-    ),
-  );
+  const week = contractWeek(now);
+  const contracts = await db.guildContract.createManyAndReturn({
+    data: contractKeys.map((contractKey) => ({
+      guildId: guild.id,
+      contractKey,
+      targetValue: 1000,
+      ...week,
+      rewardGuildXp: 500,
+      rewardTreasuryTurns: 5000,
+    })),
+    select: { id: true },
+  });
   await call('shop-contract-none-available', 'a', `POST /shop/purchase/${contractReroll.id}`, {
     targetContractId: contracts[0].id,
   });

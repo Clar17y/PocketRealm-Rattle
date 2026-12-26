@@ -1,4 +1,4 @@
-import { contractWeek, itemFixtures } from '../fixtures.mjs'
+import { contractWeek, itemFixtures, levelXp } from '../fixtures.mjs'
 
 export default async function ({ db, users, call, now }) {
   const { a, b, c } = users
@@ -59,7 +59,7 @@ export default async function ({ db, users, call, now }) {
   await db.player.update({ where: { id: a.id }, data: { currentZoneId: a.homeTownId } })
   const recipe = await itemFixtures(db).findRecipeByResult('Wooden Sword')
   await db.playerSkill.update({ where: { playerId_skillType: { playerId: a.id, skillType: recipe.skillType } },
-    data: { level: 50, xp: 250000n } })
+    data: { level: 50, xp: levelXp(50) } })
   await db.item.create({ data: { ownerId: a.id, templateId: recipe.materials[0].templateId, quantity: 1440 } })
   for (let i = 1; i <= 40; i++) {
     const result = await call('craft-for-rarity-' + i, 'a', 'POST /crafting/craft', { recipeId: recipe.id, quantity: 12 })

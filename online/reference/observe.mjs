@@ -58,8 +58,7 @@ async function contend(db, { playerId, clients }, send) {
 
 // Make the second read see a real committed change. Wait for a conflict on
 // this transaction's own row lock, never for a particular SQL string.
-async function interleave(db, req, send) {
-  const change = req.interleave
+async function interleave(db, change, send) {
   let pending, finished = false
   try {
     await db.$transaction(async tx => {
@@ -121,7 +120,7 @@ export async function observe(clients, store, requests, before) {
         return { transportError: err.message }
       }
     }
-    if (req.interleave) return interleave(store.db, req, send)
+    if (req.interleave) return interleave(store.db, req.interleave, send)
     if (req.bankWriters) return contend(store.db, req.bankWriters, send)
     return send()
   })

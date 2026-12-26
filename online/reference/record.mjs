@@ -67,7 +67,8 @@ export async function recordCases(suite, store, users, redis, clients, run) {
       result.rows.length, Object.keys(result.messages).length)
     if (expectedReply) {
       const [reply] = result.responses
-      const actual = reply.status + ' ' + reply.json?.error?.code
+      const code = reply.json?.error?.code
+      const actual = code == null ? String(reply.status) : reply.status + ' ' + code
       if (actual !== expectedReply) throw Error(`${suite}/${name}: expected ${expectedReply}, got ${actual}`)
     }
     return result.responses.map(r => r?.json)

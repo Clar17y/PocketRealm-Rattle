@@ -1,4 +1,4 @@
-import { stateFixtures } from '../fixtures.mjs'
+import { cleanupSyntheticAccounts, createSyntheticAccounts, levelXp, stateFixtures } from '../fixtures.mjs'
 
 export default async function ({ db, users, call, refuse, now, missing }) {
   const { a, b, c, d } = users;
@@ -140,33 +140,24 @@ export default async function ({ db, users, call, refuse, now, missing }) {
   await db.guildJoinRequest.update({ where: { id: reqD2.id }, data: { status: 'pending' } });
 
   // Fill g1 to maxMembers (level 1 => 10 members; currently has a + b = 2, need 8 more)
-  const fillerAccounts = [];
+  const fillerAccounts = await createSyntheticAccounts(db, 'guild-fill', 8);
   const fillerPlayers = [];
   try {
-    for (let i = 0; i < 8; i += 1) {
-      const acc = await db.account.create({
-        data: {
-          email: `guild-fill-${i}@parity.local`,
-          passwordHash: 'synthetic-parity-hash',
-          emailVerified: true,
-        },
-        select: { id: true },
-      });
-      fillerAccounts.push(acc);
+    for (const [i, acc] of fillerAccounts.entries()) {
       const pl = await db.player.create({
         data: {
           username: `GuildFill${i}`,
           accountId: acc.id,
-          characterLevel: 20, characterXp: 40000n,
+          characterLevel: 20, characterXp: levelXp(20),
           tutorialStep: -1,
         },
         select: { id: true },
       });
       fillerPlayers.push(pl);
-      await db.guildMember.create({
-        data: { guildId: g1, playerId: pl.id, role: 'member' },
-      });
     }
+    await db.guildMember.createMany({
+      data: fillerPlayers.map((pl) => ({ guildId: g1, playerId: pl.id, role: 'member' })),
+    });
 
     await refuse(400, 'GUILD_FULL', 'membership-accept-guild-full-refusal', 'a', `POST /guild/${g1}/requests/${reqD2.id}/accept`);
     await refuse(400, 'GUILD_FULL', 'membership-request-guild-full-refusal', 'd', `POST /guild/${g1}/request`);
@@ -178,9 +169,7 @@ export default async function ({ db, users, call, refuse, now, missing }) {
       await db.guildMember.deleteMany({ where: { playerId: { in: fillerPlayers.map((p) => p.id) } } });
       await db.player.deleteMany({ where: { id: { in: fillerPlayers.map((p) => p.id) } } });
     }
-    if (fillerAccounts.length > 0) {
-      await db.account.deleteMany({ where: { id: { in: fillerAccounts.map((acc) => acc.id) } } });
-    }
+    await cleanupSyntheticAccounts(db, fillerAccounts);
   }
 
   // ── 5. Specialization respec when none ───────────────────────────────────

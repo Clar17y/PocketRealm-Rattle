@@ -3,12 +3,7 @@ import { lockInExpedition, stateFixtures } from '../fixtures.mjs'
 export default async function ({ db, users, call, race, now, missing }) {
   const { a, b, c, d } = users
 
-  const { setLevel } = stateFixtures(db)
-  const restoreTurns = (playerId, currentTurns = 10000) =>
-    db.turnBank.update({
-      where: { playerId },
-      data: { currentTurns, regenProgress: 0, lastRegenAt: now },
-    })
+  const { setLevel, setTurns } = stateFixtures(db)
 
   // 1. Not-in-town refusals while players start in Forest Edge
   await call('scout-not-in-town', 'a', 'POST /pvp/scout', { targetId: b.id })
@@ -111,10 +106,10 @@ export default async function ({ db, users, call, race, now, missing }) {
     data: { rating: 1000, bestRating: 1000 },
   })
 
-  await restoreTurns(a.id, 50)
+  await setTurns(a, 50, { regenProgress: 0, lastRegenAt: now })
   await call('scout-insufficient-turns', 'a', 'POST /pvp/scout', { targetId: b.id })
   await call('challenge-insufficient-turns', 'a', 'POST /pvp/challenge', { targetId: b.id })
-  await restoreTurns(a.id, 10000)
+  await setTurns(a, 10000, { regenProgress: 0, lastRegenAt: now })
 
   // 6. Scouting & scout notifications
   await call('scout-b', 'a', 'POST /pvp/scout', { targetId: b.id })
