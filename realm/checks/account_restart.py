@@ -128,9 +128,9 @@ def registration(app):
                     == party.LOGIN, "start page")
             code = live.codes[A]
             with party.guard(save):
-                # An unknown name, a foreign code and a wrong code get one answer.
+                # An unknown name, a foreign code and a code with a gap get one answer.
                 answers = {told(live.register(name, key), 400, NO_INVITE).replace(f'value="{name}"', "")
-                           for name, key in ((A, "0"*64), (B, code), ("Nobody", code))}
+                           for name, key in ((A, code[:32]+" "+code[32:]), (B, code), ("Nobody", code))}
                 require(len(answers) == 1, "one answer")
                 wrong_codes(live, lambda key: live.register(B, key), NO_INVITE)
                 for password, message in (("short", SHORT), ("a"*101, LONG), ("PASSWORD123", COMMON)):
@@ -161,10 +161,8 @@ def registration(app):
             told(party.frame(live.port, b.base+"/", cookie=b.cookie), 403, "The game has restarted. Sign in again.")
             again = live.login(B)
             require(live.scope != first and set(stored(save)) == {B}, "account after a restart")
-            # Whatever a terminal adds around a code when it is copied does not count, unlike a gap in it.
-            code = live.codes[A]
-            told(live.register(A, code[:32]+" "+code[32:]), 400, NO_INVITE)
-            live.codes[A] = f" \t{code} \r\n"
+            # Whatever a terminal adds around a code when it is copied does not count.
+            live.codes[A] = f" \t{live.codes[A]} \r\n"
             told(again.request("/logout", again.fields()), 200, "Signed out.", "status")
             told(again.request("/"), 403, "Sign in to continue.")
             live.login(A)

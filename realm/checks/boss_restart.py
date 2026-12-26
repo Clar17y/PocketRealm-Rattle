@@ -591,7 +591,7 @@ def errands(app, source):
             game.errand(1, "/play/unequip", slot=101)
             game.errand(3, "/play/travel", destination=1)
             game.home(1, 3)
-            says(game.read(1, "/templates").replace("/c/Alder", ""), "plan")
+            says(game.read(1, "/templates").replace(game.client(1).base, ""), "plan")
         with game.at(deadline(f)):
             require(p.save(1).view()["worn"] == [136] and [r[0] for r in f["past"][0]["rows"]] == [1, 2, 3], "all three fight")
             game.show(1, 3)
