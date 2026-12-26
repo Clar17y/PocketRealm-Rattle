@@ -494,7 +494,8 @@ export async function corpus(game) {
   const b = await bubble(game,now);
   let who, lot;
   const chance = () => b.lot(lot = draw(65536) * 65536 + draw(65536));
-  function tab() { b.tab(); record(['START',1,now],['OK']); }
+  // One visitor needs a fresh tab. The probe resets it with a new private group.
+  function tab() { b.tab(); record(['START',2,now],['OK']); }
   function look(remark = null) { record(['LOOK',who,now,lot,optional(remark)],['OK',hex(b.line())]); }
   async function visit(key,remark = null) { who = key; chance(); await b.open(key,remark); look(remark); }
   async function wait(ms) {
@@ -609,7 +610,7 @@ async function replay() {
   const hashes = {source_sha256,input_sha256:hash(requests),output_sha256:hash(expected)};
   assert.deepEqual(hashes,{
     source_sha256:'5bdf40e20fbe69054a89c2d0e6f538085d72012ed98a99f808bd4f59a570387a',
-    input_sha256:'913b4d451ff32216720043c6be9074d006d18c7cc1ebe54b619df1308804a720',
+    input_sha256:'b1292c8411290c9761617287990ebf94fb9eff1a3e59f6819c4a5dc2b10aed58',
     output_sha256:'12be7f0e897a3024439244eda1c89a0adee4e35102355e742a7a8f38ab631a32',
   });
   if (positionals.length) {

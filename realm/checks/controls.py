@@ -1232,6 +1232,7 @@ def check_world():
                           "boss-without-damage", "drops-as-yield", "event-without-rest", "count-family-twice", "fifth-event",
                           "wrong-find", "swap-health-and-damage", "same-effect-twice", "forget-latest-boss",
                           "keep-ordinary-health", "find-before-the-last", "forget-late-find", "name-last-drop", "praise-a-stranger", "passerby-reacts",
+                          "skip-unheard", "repeat-heard", "same-draw", "never-rotate-again",
                           "nine-opponents", "draw-as-defeat", "steep-odds", "round-loss-up", "double-factor", "knock-out-attacker",
                           "late-clean-escape", "tenth-of-health", "defender-leads-ties", "same-initiative-word", "overdraw-any-pool", "swap-saved-pools",
                           "wear-by-the-other-hits",
