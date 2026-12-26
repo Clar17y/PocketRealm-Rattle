@@ -353,8 +353,8 @@ legend {padding:0; margin-bottom:10px; color:var(--muted)}
 .news h2 {margin:22px 0 4px; font-size:1.15rem; color:#ffe3a1}
 .news p {margin:0; max-width:44rem}
 .feature ul {margin:8px 0; padding-left:1.2rem; color:var(--muted); font-size:.95rem}
-nav a.guide-next {color:#ffe3a1; border-color:#ffe3a1}
-nav a.guide-next::before {content:"✦"; display:block; height:0; font-size:.7rem; line-height:0; text-align:center}
+nav a.guide-next {position:relative; color:#ffe3a1; border-color:#ffe3a1}
+nav a.guide-next::before {content:"✦"; position:absolute; bottom:calc(50% + .6rem); width:100%; font-size:.7rem; line-height:1; text-align:center}
 .spoken {position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap}
 .equipment {font-variant-numeric:tabular-nums}
 .equipment>h2 {margin:24px 0 14px; color:#ffe3a1; scroll-margin-top:16px}
