@@ -1,0 +1,99 @@
+use crate::parse::{head, is_uuid};
+use crate::{Answer, Bell, Door, Limits, Method, Request, Ticket};
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::mpsc::{Receiver, channel};
+use std::thread;
+use std::time::Duration;
+
+#[test]
+fn heads_say_one_thing() {
+    let good = head(b"PATCH /api/v1/x?y=1 HTTP/1.1\r\nHost: a\r\nContent-Length: 7\r\ncontent-type: application/json; charset=utf-8\r\nAuthorization: Bearer abc\r\nx-request-id: 00000000-0000-4000-8000-000000000001", 10).ok().unwrap();
+    assert!(good.method == Method::Patch && good.path == "/api/v1/x" && good.query == "y=1" && good.length == 7 && good.json && !good.last);
+    assert!(good.token.as_deref() == Some("abc") && good.id.is_some_and(|id| is_uuid(&id)));
+    assert!(head(b"GET / HTTP/1.1\r\nHost: a\r\nConnection: Close", 0).is_ok_and(|h| h.last));
+    assert!(head(b"GET / HTTP/1.0", 0).is_ok_and(|h| h.last));
+    for (text, status) in [("GET / HTTP/1.1", 400), ("GET /  HTTP/1.1\r\nhost: a", 400), ("GET x HTTP/1.1\r\nhost: a", 400), ("BREW / HTTP/1.1\r\nhost: a", 405),
+        ("GET / HTTP/2\r\nhost: a", 505), ("GET / HTTP/1.1\nhost: a", 400), ("GET / HTTP/1.1\r\nhost: a\r\nhost: b", 400), ("GET / HTTP/1.1\r\nhost : a", 400),
+        ("GET / HTTP/1.1\r\nhost: a\r\n folded: b", 400), ("POST / HTTP/1.1\r\nhost: a\r\ncontent-length: 11", 413), ("POST / HTTP/1.1\r\nhost: a\r\ncontent-length: +1", 413),
+        ("POST / HTTP/1.1\r\nhost: a\r\ncontent-length: 1\r\ncontent-length: 1", 400), ("POST / HTTP/1.1\r\nhost: a\r\ntransfer-encoding: chunked", 411)] {
+        assert!(head(text.as_bytes(), 10).err() == Some(status), "{text}");
+    }
+}
+
+fn answer(body: &str) -> Answer { Answer { status: 200, id: String::new(), later: None, body: body.to_string() } }
+
+// A door in its own thread. The requests come out, and the bell takes the answers.
+fn open(limits: Limits) -> (std::net::SocketAddr, Bell, Receiver<(Ticket, Request)>) {
+    let mut door = Door::open(TcpListener::bind("127.0.0.1:0").unwrap(), limits).unwrap();
+    let (address, bell) = (door.address().unwrap(), door.bell());
+    let (to, from) = channel();
+    thread::spawn(move || loop { for one in door.look(100) { if to.send(one).is_err() { return; } } });
+    (address, bell, from)
+}
+
+fn read(stream: &mut TcpStream, until: &str) -> String {
+    let mut all = Vec::new();
+    let mut one = [0];
+    while !all.ends_with(until.as_bytes()) { if stream.read(&mut one).unwrap() == 0 { break; } all.push(one[0]); }
+    String::from_utf8(all).unwrap()
+}
+
+#[test]
+fn one_connection_has_many_requests_in_order() {
+    let (address, bell, requests) = open(Limits::default());
+    let mut stream = TcpStream::connect(address).unwrap();
+    // Two requests at once, and a third in pieces.
+    stream.write_all(b"GET /1 HTTP/1.1\r\nhost: a\r\n\r\nPOST /2 HTTP/1.1\r\nhost: a\r\ncontent-length: 2\r\n\r\nhi").unwrap();
+    let (first, request) = requests.recv().unwrap();
+    assert!(request.path == "/1");
+    assert!(requests.recv_timeout(Duration::from_millis(100)).is_err());
+    bell.answer(first, answer("one"));
+    assert!(read(&mut stream, "one").starts_with("HTTP/1.1 200 OK\r\n"));
+    let (second, request) = requests.recv().unwrap();
+    assert!(request.path == "/2" && request.body == b"hi");
+    // An answer to an old request changes nothing.
+    bell.answer(first, answer("late"));
+    bell.answer(second, answer("two"));
+    assert!(!read(&mut stream, "two").contains("late"));
+    for piece in ["GET /3 HT", "TP/1.1\r\nhost: a\r\nconnection: close\r\n\r", "\n"] {
+        stream.write_all(piece.as_bytes()).unwrap();
+        thread::sleep(Duration::from_millis(20));
+    }
+    let (third, request) = requests.recv().unwrap();
+    assert!(request.path == "/3");
+    bell.answer(third, answer("three"));
+    let end = read(&mut stream, "nothing");
+    assert!(end.contains("connection: close") && end.ends_with("three"));
+}
+
+#[test]
+fn a_silent_client_leaves_and_a_waiting_one_stays() {
+    let (address, bell, requests) = open(Limits { patience: Duration::from_millis(300), rest: Duration::from_millis(300), clients: 2, ..Limits::default() });
+    let mut waiting = TcpStream::connect(address).unwrap();
+    waiting.write_all(b"GET /slow HTTP/1.1\r\nhost: a\r\n\r\n").unwrap();
+    let (ticket, _) = requests.recv().unwrap();
+    let mut silent = TcpStream::connect(address).unwrap();
+    silent.write_all(b"GET /half").unwrap();
+    thread::sleep(Duration::from_millis(50));
+    // There is no third place.
+    let mut third = TcpStream::connect(address).unwrap();
+    assert!(third.read(&mut [0]).map_or(true, |n| n == 0));
+    assert!(silent.read(&mut [0]).map_or(true, |n| n == 0));
+    thread::sleep(Duration::from_millis(500));
+    bell.answer(ticket, answer("patience"));
+    assert!(read(&mut waiting, "patience").ends_with("patience"));
+}
+
+#[test]
+fn a_long_answer_waits_for_a_slow_reader() {
+    let (address, bell, requests) = open(Limits::default());
+    let mut stream = TcpStream::connect(address).unwrap();
+    stream.write_all(b"GET /long HTTP/1.1\r\nhost: a\r\nconnection: close\r\n\r\n").unwrap();
+    let (ticket, _) = requests.recv().unwrap();
+    bell.answer(ticket, answer(&"x".repeat(8 << 20)));
+    thread::sleep(Duration::from_millis(200));
+    let mut all = Vec::new();
+    stream.read_to_end(&mut all).unwrap();
+    assert!(all.len() > 8 << 20 && all.ends_with(b"xxxx"));
+}

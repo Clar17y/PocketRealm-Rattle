@@ -1,0 +1,18 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "onlineturns",
+    deps = [
+        "//bank:bank",
+        "//realm/online/base:onlinebase",
+        "//realm/online/works:onlineworks",
+        "//regen:regen",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "onlineturns_test",
+    size = "small",
+    crate = ":onlineturns",
+)

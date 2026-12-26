@@ -1,0 +1,128 @@
+#![dialect(Rust)]
+
+//! One connection of one worker to the PostgreSQL that has the original's tables.
+//! The package that speaks to it is not ours. This says for each failure whether
+//! the statement has certainly done nothing.
+
+use postgres::{Config, Connection, Error, Options, Tls, TxStatus};
+pub use postgres::{Row, Rows, ToParam};
+use std::sync::Arc;
+use std::time::Duration;
+use storageclient::Address;
+
+/// What went wrong.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Trouble {
+    /// The database has refused the statement with this code, or it never got there and the
+    /// text is empty. The statement has certainly done nothing, and the connection still works.
+    Refused(String),
+    /// There is no complete answer, so nobody knows what the statement did. The connection is over.
+    Lost,
+}
+
+/// How long the database works for us before it stops by itself, in milliseconds.
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    pub statement: u32,
+    /// Waiting for a row that another transaction holds.
+    pub lock: u32,
+    /// A transaction in which we say nothing.
+    pub idle: u32,
+    /// Statements that a connection keeps prepared. Zero behind a service that shares connections.
+    pub kept: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self { Self { statement: 5_000, lock: 3_000, idle: 5_000, kept: 64 } }
+}
+
+/// Where new connections come from.
+#[derive(Clone)]
+pub struct Source { config: Config, options: Options, limits: Limits }
+
+/// One connection. Dropping it ends it, and the database rolls back what is open.
+pub struct Base(Connection);
+
+pub const BEGIN: &str = "BEGIN ISOLATION LEVEL READ COMMITTED, READ WRITE";
+pub const COMMIT: &str = "COMMIT";
+pub const ROLLBACK: &str = "ROLLBACK";
+
+impl Source {
+    /// `None` for an address that needs encryption but has no usable list of authorities.
+    pub fn new(address: &Address, limits: Limits) -> Option<Self> {
+        let mut config = Config::new(&address.host, address.port, &address.user)
+            .password(&address.password).database(&address.database);
+        if address.secure {
+            let trusted = Arc::new(roots(&address.authorities)?);
+            config.tls = Some(Tls { require_channel_binding: address.bound, ..Tls::new(trusted) });
+        }
+        let options = Options {
+            connect_timeout: Duration::from_secs(5),
+            // Longer than the database gives a statement, so that its own words arrive.
+            timeout: Duration::from_millis(u64::from(limits.statement) + 3_000),
+            max_message: 4 << 20,
+            max_result_bytes: 16 << 20,
+            max_rows: 100_000,
+            max_statements: limits.kept,
+            ..Options::default()
+        };
+        Some(Self { config, options, limits })
+    }
+
+    /// Fails after a limited time.
+    pub fn connect(&self) -> Result<Base, Trouble> {
+        let mut base = Base(Connection::connect(&self.config, &self.options).map_err(trouble)?);
+        let Limits { statement, lock, idle, .. } = self.limits;
+        base.ask("SELECT set_config('statement_timeout', $1::text, false), set_config('lock_timeout', $2::text, false), \
+            set_config('idle_in_transaction_session_timeout', $3::text, false)",
+            &[&statement.to_string(), &lock.to_string(), &idle.to_string()])?;
+        Ok(base)
+    }
+}
+
+// A system's file also has certificates of a kind that the package does not know.
+fn roots(file: &str) -> Option<postgres::Roots> {
+    let mut found = postgres::Roots::new();
+    for part in std::fs::read_to_string(file).ok()?.split("-----BEGIN CERTIFICATE-----").skip(1) {
+        let (text, _) = part.split_once("-----END CERTIFICATE-----")?;
+        let _ = found.add_der(&postgres::base64::decode(&text.split_whitespace().collect::<String>())?);
+    }
+    if found.is_empty() { None } else { Some(found) }
+}
+
+// Only a statement that certainly did nothing counts as refused.
+fn trouble(error: Error) -> Trouble {
+    match error {
+        // Even an error that leaves the connection open can say that it does not know: a service in
+        // between has lost the database (08), or the end of the statement is unknown (40003).
+        Error::Server(error) if error.is_fatal() || error.sqlstate.starts_with("08") || error.sqlstate == "40003" => Trouble::Lost,
+        Error::Server(error) => Trouble::Refused(error.sqlstate),
+        // This never left the program.
+        Error::BadRequest(_) => Trouble::Refused(String::new()),
+        _ => Trouble::Lost,
+    }
+}
+
+impl Base {
+    /// Sends one statement and waits a limited time for its answer. The values travel as text
+    /// beside the statement, never inside it.
+    pub fn ask(&mut self, statement: &str, values: &[&dyn ToParam]) -> Result<Rows, Trouble> {
+        let connection = &mut self.0;
+        let open = connection.tx_status() != TxStatus::Idle;
+        // Without a transaction the answer is COMMIT too, whatever has become of the changes.
+        if statement == COMMIT && !open { return Err(Trouble::Lost); }
+        let rows = connection.query(statement, values).map_err(trouble)?;
+        // Nothing else begins or ends a transaction.
+        let expected = match statement { BEGIN => true, COMMIT | ROLLBACK => false, _ => open };
+        if (connection.tx_status() != TxStatus::Idle) != expected { return Err(Trouble::Lost); }
+        // The database says ROLLBACK to a COMMIT after a refused statement.
+        if statement == COMMIT && rows.tag() != COMMIT { return Err(Trouble::Refused(String::new())); }
+        Ok(rows)
+    }
+
+    /// Whether a transaction is open.
+    pub fn is_open(&self) -> bool { self.0.tx_status() != TxStatus::Idle }
+
+    /// The process that serves this connection in the database.
+    pub fn process(&self) -> Option<i32> { self.0.backend_pid() }
+}

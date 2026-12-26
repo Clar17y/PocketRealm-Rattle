@@ -1,0 +1,655 @@
+"""Ask the running server what many players at once would ask, and the database what became of it.
+
+    check.py SERVER [NAME...]
+
+Only for the closed box: DATABASE_URL names a PostgreSQL that nobody needs, with the original's tables,
+`receipts.sql` and `players.sql`. PSQL is the command for its shell. SERVER is the program.
+"""
+from __future__ import annotations
+
+import base64
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+import hashlib
+import hmac
+import http.client
+import json
+import os
+import random
+import shlex
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+from urllib.parse import urlsplit, urlunsplit
+
+SECRET = "reference-fixture-only-do-not-use-outside-lab"
+DATABASE = os.environ["DATABASE_URL"]
+PSQL = [*shlex.split(os.environ.get("PSQL", "psql")), "-X", "-qAt", "-v", "ON_ERROR_STOP=1", "-d", DATABASE]
+
+
+def player(i: int) -> str:
+    return f"49b2bb4e-beef-4000-8000-{i:012}"
+
+
+def token(who: str, secret: str = SECRET, **more) -> str:
+    def part(value) -> str:
+        raw = value if isinstance(value, bytes) else json.dumps(value, separators=(",", ":")).encode()
+        return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+    text = part({"alg": "HS256", "typ": "JWT"}) + "." + part({
+        "accountId": "account", "playerId": who, "username": "Trial", "seasonId": None, "role": "player",
+        "iat": 1_781_697_600, "exp": 4_000_000_000, **more})
+    return text + "." + part(hmac.new(secret.encode(), text.encode(), hashlib.sha256).digest())
+
+
+def sql(text: str) -> list[list[str]]:
+    done = subprocess.run([*PSQL, "-F", "\t"], input=text.encode(), capture_output=True, timeout=60)
+    if done.returncode:
+        # Without the command, which has the password.
+        raise RuntimeError(done.stderr.decode())
+    return [line.split("\t") for line in done.stdout.decode().splitlines()]
+
+
+class Session:
+    """A connection of somebody else, who can hold rows."""
+
+    def __init__(self):
+        self.shell = subprocess.Popen([*PSQL], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+
+    def send(self, text: str) -> None:
+        self.shell.stdin.write(text + "\n")
+        self.shell.stdin.flush()
+
+    def ask(self, text: str) -> list[str]:
+        self.send(text + "\n\\echo .")
+        lines = []
+        while (line := self.shell.stdout.readline().rstrip("\n")) != ".":
+            if not line and self.shell.poll() is not None:
+                raise RuntimeError(lines)
+            lines.append(line)
+        return lines
+
+    def close(self) -> None:
+        self.shell.stdin.close()
+        self.shell.wait(10)
+
+
+class Proxy:
+    """Stands between the server and the database and cuts one connection at its COMMIT, or all of them."""
+
+    def __init__(self):
+        self.to = urlsplit(DATABASE)
+        self.listener = socket.create_server(("127.0.0.1", 0), backlog=64)
+        self.plan, self.open = None, []
+        self.lock = threading.Lock()
+        threading.Thread(target=self.enter, daemon=True).start()
+
+    @property
+    def url(self) -> str:
+        port = self.listener.getsockname()[1]
+        return urlunsplit(self.to._replace(netloc=f"{self.to.username}:{self.to.password}@127.0.0.1:{port}"))
+
+    def enter(self) -> None:
+        while True:
+            near, _ = self.listener.accept()
+            if self.plan == "closed":
+                near.close()
+                continue
+            far = socket.create_connection((self.to.hostname, self.to.port))
+            with self.lock:
+                self.open += [near, far]
+            threading.Thread(target=self.up, args=(near, far), daemon=True).start()
+            threading.Thread(target=self.down, args=(far, near), daemon=True).start()
+
+    def up(self, near, far) -> None:
+        while data := self.read(near):
+            plan = None
+            if b"COMMIT\0" in data:
+                with self.lock:
+                    if self.plan in ("before", "after", "late", "gone"):
+                        plan, self.plan = self.plan, "closed" if self.plan == "gone" else None
+            if not plan:
+                self.write(far, data)
+                continue
+            self.cut(near)
+            if plan == "late":
+                time.sleep(1.5)
+            if plan != "before":
+                self.write(far, data)
+                time.sleep(0.3)
+            if plan == "gone":
+                self.cut(*self.open)
+            break
+        self.cut(near, far)
+
+    def down(self, far, near) -> None:
+        while data := self.read(far):
+            self.write(near, data)
+        self.cut(near, far)
+
+    @staticmethod
+    def read(stream) -> bytes:
+        try:
+            return stream.recv(65536)
+        except OSError:
+            return b""
+
+    @staticmethod
+    def write(stream, data) -> None:
+        try:
+            stream.sendall(data)
+        except OSError:
+            pass
+
+    @staticmethod
+    def cut(*streams) -> None:
+        for stream in streams:
+            try:
+                stream.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+
+class Server:
+    def __init__(self, program: str, url: str = DATABASE, **settings):
+        env = {"PATH": "/usr/bin:/bin", "DATABASE_URL": url, "JWT_SECRET": SECRET, "PORT": "0", **{k: str(v) for k, v in settings.items()}}
+        self.process = subprocess.Popen([program], env=env, stdout=subprocess.PIPE, text=True)
+        self.port = int(self.process.stdout.readline().rsplit(":", 1)[1].rstrip(".\n"))
+        self.tokens = {}
+
+    def ask(self, method: str, path: str, who: str | None = None, body=None, timeout: float = 60, headers=()):
+        """The status, the JSON and the seconds that it took."""
+        start = time.monotonic()
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
+        sent = dict(headers)
+        if who:
+            sent["authorization"] = "Bearer " + self.tokens.setdefault(who, token(who))
+        if body is not None:
+            sent["content-type"] = "application/json"
+        connection.request(method, path, None if body is None else json.dumps(body), sent)
+        answer = connection.getresponse()
+        text = answer.read()
+        self.headers = answer.headers
+        connection.close()
+        return answer.status, json.loads(text) if text else None, time.monotonic() - start
+
+    def spend(self, who: str, amount: int, **more):
+        return self.ask("POST", "/api/v1/turns/spend", who, {"amount": amount}, **more)
+
+    def ready(self, wanted: int = 200, seconds: float = 15) -> float:
+        start = time.monotonic()
+        while time.monotonic() < start + seconds:
+            if self.ask("GET", "/health/ready")[0] == wanted:
+                return time.monotonic() - start
+            time.sleep(0.02)
+        raise AssertionError(f"/health/ready is not {wanted}")
+
+    def stop(self) -> int:
+        if self.process.poll() is None:
+            self.process.send_signal(signal.SIGTERM)
+        return self.process.wait(40)
+
+
+@contextmanager
+def server(program: str, url: str = DATABASE, **settings):
+    one = Server(program, url, **settings)
+    try:
+        one.ready()
+        yield one
+        assert one.stop() == 0, "the server did not stop cleanly"
+    finally:
+        if one.process.poll() is None:
+            one.process.kill()
+
+
+def put(who: str, turns: int, progress: int = 0, last: str = "now() AT TIME ZONE 'UTC'") -> None:
+    sql(f"UPDATE turn_banks SET current_turns = {turns}, regen_progress = {progress}, last_regen_at = {last} WHERE player_id = '{who}';")
+
+
+def turns(who: str) -> int:
+    return int(sql(f"SELECT current_turns FROM turn_banks WHERE player_id = '{who}';")[0][0])
+
+
+def receipts() -> int:
+    return int(sql("SELECT count(*) FROM rattle.receipts;")[0][0])
+
+
+def waits(who_waits: int = 1) -> None:
+    """Until so many sessions wait for a lock."""
+    for _ in range(500):
+        if int(sql("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock';")[0][0]) >= who_waits:
+            return
+        time.sleep(0.01)
+    raise AssertionError("nobody waits")
+
+
+# The original's rule, written again from its TypeScript.
+def snapshot(stored, progress, elapsed_ms, rate, cap):
+    if stored >= cap:
+        return cap, 0
+    total = min(stored * 100 + progress + elapsed_ms // 1000 * rate, cap * 100)
+    whole = total // 100
+    return whole, 0 if whole >= cap else total - whole * 100
+
+
+def left(current, rate, cap, progress):
+    return None if current >= cap else -(-(cap * 100 - current * 100 - progress) // rate) * 1000
+
+
+def health(program):
+    with server(program) as s:
+        assert s.ask("GET", "/health/live")[:2] == (200, {"status": "ok"})
+        assert s.ask("GET", "/health/ready")[:2] == (200, {"status": "ok"})
+        assert s.ask("GET", "/nothing")[0] == 404
+        status, body, _ = s.ask("GET", "/api/v1/turns", headers={"x-request-id": "00000000-0000-4000-8000-0000000000ab"})
+        assert (status, body["error"]["code"], body["error"]["requestId"]) == (401, "UNAUTHORIZED", "00000000-0000-4000-8000-0000000000ab")
+        for bad in (token(player(1), "x" * 40), token(player(1), exp=1), "a.b.c", ""):
+            assert s.ask("GET", "/api/v1/turns", headers={"authorization": "Bearer " + bad})[1]["error"]["code"] in ("INVALID_TOKEN", "UNAUTHORIZED")
+        assert s.ask("GET", "/api/v1/turns", "nobody")[1]["error"]["code"] == "NOT_FOUND"
+        assert s.spend("nobody", 1)[1]["error"]["code"] == "NOT_FOUND"
+        for bad in ({}, {"amount": 1.5}, {"amount": "1"}, {"amount": -1}, []):
+            assert s.ask("POST", "/api/v1/turns/spend", player(1), bad)[1]["error"]["code"] == "VALIDATION_ERROR"
+
+
+def rules(program):
+    """The answers and the rows are those of the original's rule, with a clock that stands still."""
+    now, chance = 1_781_697_600_000, random.Random(7)
+    program = os.path.join(os.path.dirname(program), "standstill")
+    # Nobody can start it by accident where people play.
+    elsewhere = urlunsplit(urlsplit(DATABASE)._replace(path="/postgres"))
+    refused = subprocess.run([program], env={"DATABASE_URL": elsewhere, "JWT_SECRET": SECRET, "PORT": "0"}, capture_output=True, timeout=10)
+    assert refused.returncode == 2 and b"database of this name" in refused.stderr, refused
+    with server(program) as s:
+        for round_ in range(300):
+            i = chance.randrange(1, 1001)
+            rate, cap = (110, 95_040) if i % 2 == 0 else (100, 64_800)
+            stored = chance.choice([0, 9, chance.randrange(cap), cap - 1, cap, cap + 1, 95_040, 200_000])
+            progress = chance.choice([0, 99, chance.randrange(100)])
+            elapsed = chance.choice([0, 999, 1_000, chance.randrange(90_000_000), 31_536_001_000, chance.randrange(10 ** 12)])
+            put(player(i), stored, progress, f"TIMESTAMP 'epoch' + {now - elapsed} * INTERVAL '1 ms'")
+            current, part = snapshot(stored, progress, elapsed, rate, cap)
+            status, body, _ = s.ask("GET", "/api/v1/turns", player(i))
+            assert status == 200 and (body["currentTurns"], body["timeToCapMs"]) == (current, left(current, rate, cap, part)), (stored, progress, elapsed, body)
+            amount = chance.choice([1, 100, current, current + 1, 10 ** 9, chance.randrange(1, 70_000)]) or 1
+            status, body, _ = s.spend(player(i), amount)
+            after = sql(f"SELECT current_turns, regen_progress, (extract(epoch FROM last_regen_at) * 1000)::bigint FROM turn_banks WHERE player_id = '{player(i)}';")[0]
+            if amount > current:
+                assert (status, body["error"]["code"]) == (400, "INSUFFICIENT_TURNS")
+                assert after == [str(stored), str(progress), str(now - elapsed)]
+                continue
+            free = snapshot(0, progress, elapsed, rate, 2 ** 53)[1]
+            assert status == 200 and body == {"previousTurns": current, "spent": amount, "currentTurns": current - amount,
+                                              "lastRegenAt": "2026-06-17T12:00:00.000Z", "timeToCapMs": left(current - amount, rate, cap, free)}, body
+            assert after == [str(current - amount), str(free), str(now)], (after, free)
+
+
+def strangers(program):
+    """Nobody waits for another player, not even if that one sends more requests than there are workers."""
+    a, b = player(11), player(13)
+    put(a, 1000), put(b, 1000)
+    with server(program, WORKERS=4) as s, ThreadPoolExecutor(32) as pool:
+        holder = Session()
+        holder.ask(f"BEGIN; SELECT 1 FROM players WHERE id = '{a}' FOR NO KEY UPDATE;")
+        blocked = [pool.submit(s.spend, a, 1) for _ in range(20)]
+        waits()
+        time.sleep(0.2)
+        others = [s.spend(b, 1) for _ in range(50)]
+        slowest = max(seconds for _, _, seconds in others)
+        assert all(status == 200 for status, _, _ in others) and slowest < 1, slowest
+        assert not any(one.done() for one in blocked)
+        reads = s.ask("GET", "/api/v1/turns", b)[2]
+        holder.ask("COMMIT;")
+        assert [one.result()[0] for one in blocked] == [200] * 20
+        assert max(one.result()[2] for one in blocked) > 0.2
+        holder.close()
+        print(f"  while one player waited, 50 actions of another took at most {slowest * 1000:.0f} ms, a read {reads * 1000:.0f} ms")
+    assert turns(a) in range(980, 990) and turns(b) in range(950, 960)
+
+
+def alone(program):
+    """Two actions of one player follow each other, also through two servers."""
+    a = player(21)
+    with server(program) as s, server(program) as t, ThreadPoolExecutor(32) as pool:
+        for round_ in range(40):
+            put(a, 9, 0, "now() AT TIME ZONE 'UTC' + INTERVAL '1 hour'")
+            both = [pool.submit(one.spend, a, 7) for one in ((s, s), (s, t))[round_ % 2]]
+            answers = sorted(one.result()[0] for one in both)
+            assert answers == [200, 400], answers
+            assert turns(a) == 2
+        # Nobody gets turns back while the last change lies in the future.
+        put(a, 5000, 0, "now() AT TIME ZONE 'UTC' + INTERVAL '1 hour'")
+        before = receipts()
+        many = [pool.submit((s, t)[i % 2].spend, a, 1 + i % 3) for i in range(300)]
+        spent = sum(one.result()[1]["spent"] for one in many)
+        # The first action has set the clock back to the present. Since then there is one turn for each second.
+        assert 5000 - spent <= turns(a) <= 5000 - spent + 60, (spent, turns(a))
+        assert receipts() == before + 300
+        totals = sorted((one.result()[1]["previousTurns"], one.result()[1]["currentTurns"]) for one in many)
+        assert all(low[0] >= low[1] for low in totals) and len({low[0] for low in totals}) > 250
+
+
+def lost(program):
+    """The connection breaks at the COMMIT: before it arrives, after it, and long before it is over."""
+    a, proxy = player(31), Proxy()
+    with server(program, proxy.url, WORKERS=2) as s:
+        for plan in ("before", "after", "late"):
+            for amount in (3, 5):
+                put(a, 1000)
+                before = receipts()
+                proxy.plan = plan
+                status, body, seconds = s.spend(a, amount)
+                assert proxy.plan is None, "no connection was cut"
+                assert status == 200 and body["spent"] == amount, body
+                assert body["currentTurns"] == body["previousTurns"] - amount
+                assert 1000 - amount <= turns(a) <= 1000 - amount + 5 and receipts() == before + 1, (plan, turns(a), receipts() - before)
+            print(f"  cut {plan} the COMMIT: one action, one receipt, {seconds * 1000:.0f} ms")
+
+
+def killed(program):
+    """The database ends the connection while it works on the COMMIT, which then has never happened."""
+    a = player(41)
+    sql("""CREATE FUNCTION rattle.slow() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(1.5); RETURN NULL; END $$;
+        CREATE CONSTRAINT TRIGGER slow AFTER UPDATE ON turn_banks DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+        WHEN (NEW.player_id = '49b2bb4e-beef-4000-8000-000000000041' AND NEW.current_turns < 900) EXECUTE FUNCTION rattle.slow();""")
+    try:
+        with server(program, WORKERS=2) as s, ThreadPoolExecutor(2) as pool:
+            put(a, 1000)
+            before = receipts()
+            answer = pool.submit(s.spend, a, 200)
+            for _ in range(500):
+                found = sql("SELECT pid FROM pg_stat_activity WHERE query = 'COMMIT' AND wait_event = 'PgSleep';")
+                if found:
+                    break
+                time.sleep(0.01)
+            assert sql(f"SELECT pg_terminate_backend({found[0][0]});") == [["t"]]
+            status, body, seconds = answer.result()
+            assert status == 200 and body["spent"] == 200, body
+            assert 800 <= turns(a) <= 805 and receipts() == before + 1
+            print(f"  killed inside the COMMIT: undone, done again, {seconds * 1000:.0f} ms")
+    finally:
+        sql("DROP TRIGGER slow ON turn_banks; DROP FUNCTION rattle.slow();")
+
+
+def gone(program):
+    """The database vanishes at the COMMIT and comes back. Nobody is told anything wrong."""
+    a, proxy = player(51), Proxy()
+    with server(program, proxy.url, WORKERS=2) as s, ThreadPoolExecutor(2) as pool:
+        put(a, 1000)
+        proxy.plan = "gone"
+        answer = pool.submit(s.spend, a, 10)
+        time.sleep(1.5)
+        assert not answer.done()
+        proxy.plan = None
+        status, body, seconds = answer.result()
+        assert status == 200 and body["spent"] == 10 and 990 <= turns(a) <= 995
+        print(f"  away for 1.5 s: found the receipt after {seconds * 1000:.0f} ms")
+        proxy.plan = "gone"
+        status, body, seconds = s.spend(a, 10)
+        assert (status, body["error"]["code"]) == (500, "RESULT_UNKNOWN") and seconds > 14, (status, body, seconds)
+        print(f"  away for good: the answer after {seconds:.0f} s is that the result is unknown")
+        s.ready(503)
+        proxy.plan = None
+        print(f"  ready again {s.ready() * 1000:.0f} ms after it came back")
+
+
+def outage(program):
+    """All connections end while many play. Actions that had not begun wait for the new connections."""
+    with server(program, WORKERS=4) as s, ThreadPoolExecutor(40) as pool:
+        for i in range(100, 140):
+            put(player(i), 1000)
+        before, done = receipts(), []
+
+        def play(i):
+            for _ in range(25):
+                done.append((i, s.spend(player(i), 1)[0]))
+        running = [pool.submit(play, i) for i in range(100, 140)]
+        killed = 0
+        for _ in range(5):
+            time.sleep(0.1)
+            killed += len(sql("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND backend_type = 'client backend';"))
+        for one in running:
+            one.result()
+        good = sum(status == 200 for _, status in done)
+        assert receipts() == before + good, (receipts() - before, good)
+        for i in range(100, 140):
+            mine = sum(status == 200 for who, status in done if who == i)
+            assert 1000 - mine <= turns(player(i)) <= 1000 - mine + 30, (i, mine, turns(player(i)))
+        print(f"  {killed} connections ended, {good} of {len(done)} actions saved and all counted right")
+
+
+def limits(program):
+    """A row that is held for too long, and more actions than there are places."""
+    a, b = player(61), player(63)
+    put(a, 1000), put(b, 1000)
+    with server(program, WORKERS=1, PLACES=4) as s, ThreadPoolExecutor(16) as pool:
+        holder = Session()
+        holder.ask(f"BEGIN; SELECT 1 FROM players WHERE id = '{a}' FOR NO KEY UPDATE;")
+        first = pool.submit(s.spend, a, 1)
+        waits()
+        more = [pool.submit(s.spend, b, 1) for _ in range(12)]
+        status, body, seconds = first.result()
+        assert (status, body["error"]["code"]) == (503, "BUSY") and 2.9 < seconds < 4, (status, body, seconds)
+        answers = [one.result() for one in more]
+        assert sorted(one[0] for one in answers) == [200] * 4 + [503] * 8, answers
+        assert max(one[2] for one in answers if one[0] == 503) < 1
+        holder.ask("COMMIT;")
+        holder.close()
+        assert s.spend(a, 1)[0] == 200
+
+
+def circle(program):
+    """Two transactions wait for each other. The database undoes one, and the server does it again."""
+    a = player(71)
+    put(a, 1000)
+    with server(program) as s, ThreadPoolExecutor(2) as pool:
+        other = Session()
+        other.ask(f"BEGIN; UPDATE turn_banks SET current_turns = current_turns WHERE player_id = '{a}';")
+        answer = pool.submit(s.spend, a, 1)
+        waits()
+        other.ask(f"SELECT 1 FROM players WHERE id = '{a}' FOR UPDATE;")
+        other.ask("COMMIT;")
+        status, body, seconds = answer.result()
+        assert status == 200 and seconds > 0.9 and 999 <= turns(a) <= 1005, (status, body, seconds)
+        other.close()
+        print(f"  a circle of two: done again after {seconds * 1000:.0f} ms")
+
+
+def mixed(program):
+    """The original's own server changes a turn bank without the player's row. Neither change gets lost."""
+    a = player(91)
+    with server(program) as s, ThreadPoolExecutor(1) as pool:
+        for amount in (100, 300):
+            put(a, 1000)
+            original = Session()
+            original.ask(f"BEGIN; UPDATE turn_banks SET current_turns = current_turns - {amount} WHERE player_id = '{a}' AND current_turns = 1000;")
+            answer = pool.submit(s.spend, a, 5)
+            waits()
+            original.ask("COMMIT;")
+            status, body, _ = answer.result()
+            original.close()
+            assert status == 200 and 0 <= body["previousTurns"] - (1000 - amount) <= 5, body
+            assert turns(a) == body["currentTurns"] == body["previousTurns"] - 5
+
+
+def farewell(program):
+    """After the signal to stop everybody who has asked still gets the answer."""
+    for i in range(200, 240):
+        put(player(i), 1000)
+    before = receipts()
+    s = Server(program, WORKERS=2)
+    s.ready()
+    holder = Session()
+    holder.ask(f"BEGIN; SELECT 1 FROM players WHERE id = '{player(200)}' FOR NO KEY UPDATE;")
+    with ThreadPoolExecutor(40) as pool:
+        asked = [pool.submit(s.spend, player(i), 1) for i in range(200, 240)]
+        waits()
+        s.process.send_signal(signal.SIGTERM)
+        time.sleep(0.3)
+        try:
+            s.ask("GET", "/health/ready")
+            raise AssertionError("somebody new came in")
+        except ConnectionRefusedError:
+            pass
+        holder.ask("COMMIT;")
+        assert [one.result()[0] for one in asked] == [200] * 40
+    assert s.process.wait(10) == 0 and receipts() == before + 40
+    # Most workers have nothing to do, and one action waits for another one of the same player.
+    s = Server(program, WORKERS=4)
+    s.ready()
+    holder.ask(f"BEGIN; SELECT 1 FROM players WHERE id = '{player(200)}' FOR NO KEY UPDATE;")
+    with ThreadPoolExecutor(2) as pool:
+        asked = [pool.submit(s.spend, player(200), 1) for _ in range(2)]
+        waits()
+        time.sleep(0.2)
+        s.process.send_signal(signal.SIGTERM)
+        time.sleep(0.3)
+        holder.ask("COMMIT;")
+        assert [one.result()[0] for one in asked] == [200] * 2
+    assert s.process.wait(5) == 0 and receipts() == before + 42
+    holder.close()
+
+
+def crash(program):
+    """The server vanishes while many play. Whatever a player was told is saved, and nothing is saved by halves."""
+    for i in range(300, 340):
+        put(player(i), 1000)
+    before, told = receipts(), []
+    s = Server(program, WORKERS=4)
+    s.ready()
+
+    def play(i):
+        try:
+            while s.spend(player(i), 1)[0] == 200:
+                told.append(i)
+        except (OSError, http.client.HTTPException):
+            pass
+    with ThreadPoolExecutor(40) as pool:
+        running = [pool.submit(play, i) for i in range(300, 340)]
+        time.sleep(1)
+        s.process.kill()
+        s.process.wait()
+        for one in running:
+            one.result()
+    while int(sql("SELECT count(*) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND backend_type = 'client backend';")[0][0]):
+        time.sleep(0.02)
+    saved = receipts() - before
+    # Each worker can have had one action whose answer nobody got.
+    assert len(told) <= saved <= len(told) + 4, (len(told), saved)
+    spent = sum(1000 - turns(player(i)) for i in range(300, 340))
+    # Everybody gets about a turn for each second.
+    assert saved - 40 * 4 <= spent <= saved, (saved, spent)
+    with server(program) as again:
+        assert again.spend(player(300), 1)[0] == 200
+    print(f"  killed in the middle: {len(told)} answers, {saved} actions saved")
+
+
+def order(_program):
+    """Why the rows are locked first and read by the next statement. No server takes part in this and the next two."""
+    a = player(81)
+    joined = f"SELECT t.current_turns FROM players p JOIN turn_banks t ON t.player_id = p.id WHERE p.id = '{a}' FOR NO KEY UPDATE OF p;"
+    alone_ = f"SELECT 1 FROM players WHERE id = '{a}' FOR NO KEY UPDATE; SELECT current_turns FROM turn_banks WHERE player_id = '{a}';"
+    seen = []
+    for text in (joined, alone_):
+        put(a, 9)
+        first, second = Session(), Session()
+        first.ask(f"BEGIN; SELECT 1 FROM players WHERE id = '{a}' FOR NO KEY UPDATE; UPDATE turn_banks SET current_turns = 2 WHERE player_id = '{a}';")
+        second.send("BEGIN;\n" + text + "\n\\echo .")
+        waits()
+        first.ask("COMMIT;")
+        lines = []
+        while (line := second.shell.stdout.readline().rstrip("\n")) != ".":
+            lines.append(line)
+        seen.append(lines[-1])
+        second.ask("ROLLBACK;")
+        first.close(), second.close()
+    # One statement for both would spend the same turns twice.
+    assert seen == ["9", "2"], seen
+    print("  after waiting, a joined statement still sees 9 turns, and a second statement sees the 2 that are left")
+
+
+def names(_program):
+    """FOR NO KEY UPDATE lets others write rows that name the player. FOR UPDATE makes them wait."""
+    a = player(83)
+    took = {}
+    for kind in ("FOR NO KEY UPDATE", "FOR UPDATE"):
+        holder = Session()
+        holder.ask(f"BEGIN; SELECT 1 FROM players WHERE id = '{a}' {kind};")
+        with ThreadPoolExecutor(1) as pool:
+            other = pool.submit(sql, f"INSERT INTO activity_logs (id, player_id, activity_type, turns_spent, result) VALUES ('{kind}', '{a}', 'trial', 0, 'null');")
+            time.sleep(0.5)
+            took[kind] = other.done()
+            holder.ask("COMMIT;")
+            other.result()
+        holder.close()
+    sql("DELETE FROM activity_logs;")
+    assert took == {"FOR NO KEY UPDATE": True, "FOR UPDATE": False}, took
+    print("  a new row that names a held player waits only behind FOR UPDATE")
+
+
+def rounds(_program):
+    """Work by the clock: whoever takes a due round moves it on in the same transaction, so nobody else finds it."""
+    sql("""SET session_replication_role = replica;
+        INSERT INTO boss_encounters (id, event_id, mob_template_id, current_hp, max_hp, base_hp, status, round_number, next_round_at)
+        SELECT 'boss-' || i, 'event-' || i, 'mob', 1000, 1000, 1000, 'in_progress', 0, TIMESTAMP '2026-06-17 12:00' FROM generate_series(1, 3) i;""")
+    take = """WITH due AS (SELECT id FROM boss_encounters WHERE status = 'in_progress' AND next_round_at <= TIMESTAMP '2026-06-17 12:00'
+            ORDER BY next_round_at, id LIMIT 1 FOR NO KEY UPDATE SKIP LOCKED)
+        UPDATE boss_encounters b SET round_number = round_number + 1, current_hp = current_hp - 10, next_round_at = next_round_at + INTERVAL '5 min'
+        FROM due WHERE b.id = due.id RETURNING b.id;"""
+    try:
+        # One takes a round and dies before its COMMIT.
+        victim = Session()
+        victim.ask("BEGIN;")
+        mine = victim.ask(take)
+        others = Session()
+        found = [others.ask(take) for _ in range(3)]
+        assert mine == ["boss-1"] and found == [["boss-2"], ["boss-3"], []], (mine, found)
+        victim.shell.kill()
+        victim.shell.wait()
+        deadline = time.monotonic() + 10
+        while (again := others.ask(take)) == [] and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert again == ["boss-1"], again
+        others.close()
+        sql("UPDATE boss_encounters SET next_round_at = TIMESTAMP '2026-06-17 11:00', round_number = 0, current_hp = 1000;")
+        # Eight at once, until nothing is due.
+        def work(_):
+            session, n = Session(), 0
+            for _ in range(20):
+                n += len(session.ask(take))
+            session.close()
+            return n
+        with ThreadPoolExecutor(8) as pool:
+            done = sum(pool.map(work, range(8)))
+        rows = sql("SELECT round_number, current_hp, next_round_at FROM boss_encounters ORDER BY id;")
+        # 11:00 to 12:00 are thirteen rounds of five minutes for each of the three.
+        assert done == 39 and rows == [["13", "870", "2026-06-17 12:05:00"]] * 3, (done, rows)
+        print("  8 workers did the 39 due rounds of 3 bosses once each, and one that died gave its round back")
+    finally:
+        sql("DELETE FROM boss_encounters;")
+
+
+TESTS = (health, rules, strangers, alone, lost, killed, gone, outage, limits, circle, mixed, farewell, crash, order, names, rounds)
+
+
+def main() -> None:
+    program, *names = sys.argv[1:]
+    failed = 0
+    for test in TESTS:
+        if names and test.__name__ not in names:
+            continue
+        start = time.monotonic()
+        try:
+            test(program)
+            print(f"ok {test.__name__} ({time.monotonic() - start:.1f} s)", flush=True)
+        except Exception as error:
+            failed += 1
+            import traceback
+            traceback.print_exc()
+            print(f"FAILED {test.__name__}: {error!r}", flush=True)
+    sys.exit(bool(failed))
+
+
+if __name__ == "__main__":
+    main()

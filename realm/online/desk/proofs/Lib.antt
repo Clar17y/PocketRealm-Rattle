@@ -1,0 +1,50 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Order
+
+pub from Rattle.core.specs.Lemmas.Auto use with_elements as default_tactic
+use Rattle.onlinedesk.crate.needs as needs
+use Rattle.onlinedesk.specs as S
+from Rattle.onlinedesk.crate.proofs.Order use chosen_at, first_at, idle_at, order_at
+from std.Path use ◌≡◌
+
+pub pick-returns-then-free-clause-chosen {𝓁} : needs.pick-returns-then-free-clause-chosen-goal {𝓁}
+pick-returns-then-free-clause-chosen known keys is =
+    let here : known.loop-rest.i ≡ S.pick known.args.waiting.now known.args.busy.now = grind default_tactic in
+    chosen_at known.args.waiting.now known.args.busy.now known.loop-rest.i here keys is
+
+pub pick-returns-then-free-clause-first {𝓁} : needs.pick-returns-then-free-clause-first-goal {𝓁}
+pick-returns-then-free-clause-first known i keys under is =
+    let here : known.loop-rest.i ≡ S.pick known.args.waiting.now known.args.busy.now = grind default_tactic in
+    first_at known.args.waiting.now known.args.busy.now known.loop-rest.i here i keys under is
+
+pub pick-returns-then-free-clause-idle {𝓁} : needs.pick-returns-then-free-clause-idle-goal {𝓁}
+pick-returns-then-free-clause-idle known keys is =
+    let here : known.loop-rest.i ≡ S.pick known.args.waiting.now known.args.busy.now = grind default_tactic in
+    idle_at known.args.waiting.now known.args.busy.now known.loop-rest.i here keys is
+
+pub pick-returns-then-free-clause-order {𝓁} : needs.pick-returns-then-free-clause-order-goal {𝓁}
+pick-returns-then-free-clause-order known i older keys under was is =
+    let here : known.loop-rest.i ≡ S.pick known.args.waiting.now known.args.busy.now = grind default_tactic in
+    order_at known.args.waiting.now known.args.busy.now known.loop-rest.i here i older keys under was is
+
+pub pick-returns-clause-chosen {𝓁} : needs.pick-returns-clause-chosen-goal {𝓁}
+pick-returns-clause-chosen known keys is =
+    let here : known.loop-rest.i ≡ S.pick known.args.waiting.now known.args.busy.now = grind default_tactic in
+    chosen_at known.args.waiting.now known.args.busy.now known.loop-rest.i here keys is
+
+pub pick-returns-clause-first {𝓁} : needs.pick-returns-clause-first-goal {𝓁}
+pick-returns-clause-first known i keys under is =
+    let here : known.loop-rest.i ≡ S.pick known.args.waiting.now known.args.busy.now = grind default_tactic in
+    first_at known.args.waiting.now known.args.busy.now known.loop-rest.i here i keys under is
+
+pub pick-returns-clause-idle {𝓁} : needs.pick-returns-clause-idle-goal {𝓁}
+pick-returns-clause-idle known keys is =
+    let here : known.loop-rest.i ≡ S.pick known.args.waiting.now known.args.busy.now = grind default_tactic in
+    idle_at known.args.waiting.now known.args.busy.now known.loop-rest.i here keys is
+
+pub pick-returns-clause-order {𝓁} : needs.pick-returns-clause-order-goal {𝓁}
+pick-returns-clause-order known i older keys under was is =
+    let here : known.loop-rest.i ≡ S.pick known.args.waiting.now known.args.busy.now = grind default_tactic in
+    order_at known.args.waiting.now known.args.busy.now known.loop-rest.i here i older keys under was is

@@ -1,0 +1,86 @@
+use super::*;
+use onlinebase::Trouble;
+
+/// An action that nobody runs here.
+struct Named(Vec<String>);
+
+impl Act for Named {
+    fn players(&self) -> &[String] { &self.0 }
+
+    fn writes(&self) -> bool { true }
+
+    fn run(&self, _: &mut Base, _: u64) -> Result<Done, Trouble> { Err(Trouble::Lost) }
+}
+
+fn board(patience: u64) -> Arc<Board> { Arc::new(Board::new(Settings { patience: Duration::from_millis(patience), ..Settings::default() })) }
+
+fn put(board: &Board, players: &[&str]) {
+    let act = Named(players.iter().map(|name| name.to_string()).collect());
+    assert!(board.put(Box::new(act), |_| {}).is_ok());
+}
+
+fn take(board: &Board) -> Job { board.take().unwrap() }
+
+fn rest(millis: u64) { thread::sleep(Duration::from_millis(millis)); }
+
+#[test]
+fn nobody_is_overtaken_by_the_same_player() {
+    let board = board(60_000);
+    put(&board, &["a"]);
+    let first = take(&board);
+    for players in [&["a", "b"][..], &["b"], &["c"]] { put(&board, players); }
+    // One waits for a, and the next one for its turn with b.
+    assert!(take(&board).act.players() == ["c".to_string()]);
+    board.done(&first.keys);
+    let both = take(&board);
+    assert!(both.act.players().len() == 2);
+    board.done(&both.keys);
+    assert!(take(&board).act.players() == ["b".to_string()]);
+}
+
+#[test]
+fn nobody_sleeps_through_the_end() {
+    let board = board(60_000);
+    put(&board, &["a"]);
+    let first = take(&board);
+    put(&board, &["a"]);
+    let others: Vec<_> = (0..3).map(|_| {
+        let board = board.clone();
+        thread::spawn(move || while let Some(job) = board.take() { board.done(&job.keys); })
+    }).collect();
+    rest(200);
+    board.close();
+    rest(200);
+    assert!(!others.iter().any(|other| other.is_finished()));
+    board.done(&first.keys);
+    rest(1_000);
+    assert!(others.iter().all(|other| other.is_finished()));
+}
+
+#[test]
+fn whoever_was_behind_a_late_action_can_go() {
+    let board = board(2_000);
+    put(&board, &["a"]);
+    let _first = take(&board);
+    put(&board, &["a", "b"]);
+    rest(1_500);
+    put(&board, &["b"]);
+    let sleeper = board.clone();
+    let other = thread::spawn(move || take(&sleeper).act.players().len());
+    rest(600);
+    assert!(!other.is_finished());
+    board.sweep();
+    rest(500);
+    assert!(other.is_finished() && other.join().unwrap() == 1);
+}
+
+#[test]
+fn a_full_or_closed_board_takes_nothing() {
+    let board = Board::new(Settings { places: 1, ..Settings::default() });
+    put(&board, &["a"]);
+    assert!(board.put(Box::new(Named(vec!["b".to_string()])), |_| {}) == Err(Full));
+    let _ = take(&board);
+    board.close();
+    assert!(board.put(Box::new(Named(vec!["b".to_string()])), |_| {}) == Err(Full));
+    assert!(board.take().is_none());
+}

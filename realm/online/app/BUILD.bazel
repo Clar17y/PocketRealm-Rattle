@@ -1,0 +1,40 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "onlineapp",
+    deps = [
+        "//realm/foreign/openrattle/crypto",
+        "//realm/online/base:onlinebase",
+        "//realm/online/door:onlinedoor",
+        "//realm/online/turns:onlineturns",
+        "//realm/online/works:onlineworks",
+        "//realm/storage/client:storageclient",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "onlineapp_test",
+    size = "small",
+    crate = ":onlineapp",
+)
+
+# The server.
+rattle_binary(
+    name = "online",
+    root = "src/main.rt",
+    deps = [
+        ":onlineapp",
+        "@rattle//library/std",
+    ],
+)
+
+# The same with a clock that stands still, to compare it with the original. Nobody may play on it.
+rattle_binary(
+    name = "standstill",
+    root = "src/standstill.rt",
+    deps = [
+        ":onlineapp",
+        "@rattle//library/std",
+    ],
+)
