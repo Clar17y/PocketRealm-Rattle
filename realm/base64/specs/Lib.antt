@@ -1,0 +1,26 @@
+-- Section 4 of RFC 4648 without padding, for any alphabet of 64 letters.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌
+from native.List use get_elem?, get_or
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+abbrev pub letter : (letters : List ℕ) (value : ℕ) → ℕ
+letter letters value = get_or letters (value % 64) 0
+
+abbrev pub written : (letters : List ℕ) → List ℕ → List ℕ
+written letters (a ∷ b ∷ c ∷ rest) =
+    letter letters (a / 4) ∷ letter letters (a % 4 * 16 + b / 16) ∷ letter letters (b % 16 * 4 + c / 64)
+      ∷ letter letters c ∷ written letters rest
+written letters (a ∷ b ∷ []) =
+    letter letters (a / 4) ∷ letter letters (a % 4 * 16 + b / 16) ∷ letter letters (b % 16 * 4) ∷ []
+written letters (a ∷ []) = letter letters (a / 4) ∷ letter letters (a % 4 * 16) ∷ []
+written _ [] = []
+
+abbrev pub AreDifferent : (letters : List ℕ) → Type 0
+AreDifferent letters =
+    (i j letter : ℕ) → get_elem? letters i ≡ some letter → get_elem? letters j ≡ some letter → i ≡ j
+
+abbrev pub AreBytes : List ℕ → Type 0
+AreBytes bytes = (i byte : ℕ) → get_elem? bytes i ≡ some byte → byte < 256

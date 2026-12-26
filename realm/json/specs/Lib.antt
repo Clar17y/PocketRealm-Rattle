@@ -1,5 +1,8 @@
 -- JSON text as ECMA-262's `JSON.stringify` writes it.
 
+pub mod Reading
+pub mod Values
+
 from Prim.Native.Nat use max, min, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
 from Rattle.core.specs.Numbers.Decimal use of_natural
 from Rattle.core.specs.Numbers.FloatDigits use first_place, least_at, most_at, scale, unit
