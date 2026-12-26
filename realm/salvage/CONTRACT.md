@@ -65,7 +65,7 @@ Keep the last 100 records. The oldest goes first. If a save would grow beyond it
 
 Save the number of salvage orders and of salvaged pieces with the list. A character without a fight and without a salvage since the update keeps the old bytes. The first of either starts the new part of the save. The last fight of an older save stays on its own page and does not enter the list.
 
-A record that no fight could have written makes the save invalid: an unknown opponent, a room that its site does not have, experience or loot without a victory, lost gold with one, more than 100 rounds, or times out of order. A fight in the future means that the clock was set back and stops the start with `CLOCK_RANGE`. The counts have to agree with each other and with the number of accepted actions.
+A record that no fight could have written makes the save invalid: an unknown opponent, a room that its site does not have, experience or loot without a victory, lost gold with one, more rounds than the mode allows, or times out of order. A fight in the future means that the clock was set back and stops the start with `CLOCK_RANGE`. The counts have to agree with each other and with the number of accepted actions.
 
 ## Achievements
 
@@ -81,11 +81,13 @@ Two achievements count salvaged pieces: [Scrapper](https://github.com/Clar17y/Po
 
 This edition has no scripts, so the price of a selection appears only after the order. The page shows every single price and the price of the whole group.
 
-## Outside this increment
+## Joined rules, 26 December
 
-A fight that stays open inside a site and an expedition of a guild do not exist here yet. The part of the game that adds one of them must refuse salvage while it lasts, one piece as well as a batch and before all other rules, first with `ENCOUNTER_SITE_LOCKED` and then with `EXPEDITION_LOCKED`. Repairs stay possible there, as in the original. So far only the two shields of Vex are soulbound. Expeditions and seasons will add more.
+Both salvage orders require an active season in seasonal play. Check for an open site fight before a guild expedition, then check the facility and the items. The errors are `ENCOUNTER_SITE_LOCKED` and `EXPEDITION_LOCKED`. Neither lock affects repairs. Exclude all soulbound gear, including rewards brought back from a season. The local edition omits the online request limit.
 
-The original adds the guild tax to the price of a salvage, once for the whole order. Guilds do not exist here yet, so whoever adds them has to charge it for both orders. Leave out the check for an active season and the limit of twenty requests a minute. They belong to seasons or need an online service.
+[Guild tax](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/guildTaxService.ts#L57-L108) applies once to the entire salvage order. Divide its cost by the fraction left after tax and round up. Charge that many turns and record the guild share in the same save. Zero stays free.
+
+PR51 wraps PR50 and sits inside PR52 when present. Keep the resolution mode in each room record. The [manual fight](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/encounterSiteManualCombat.ts#L541-L629) enters history once on settlement, never on intermediate rounds or if payment fails. The native site rules allow 1,000 rounds by hand. Automatic fights still stop at 100. If space runs out, drop expired places first, then earlier journey hops if present, then the oldest fights.
 
 ## Added on 25 December
 

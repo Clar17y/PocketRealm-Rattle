@@ -91,10 +91,10 @@ drawn word (w ∷ rest) = drawn (cond (damaged w) (step word) word) rest
 -- What a saved fight may claim. Sources are 1 a chosen fight, 2 an ambush while exploring,
 -- 3 an ambush on the road and 4 a room of a site. Outcomes are 1 victory, 2 defeat and
 -- 3 nobody won. Loot is the number of different finds.
-abbrev pub sound : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Bool
-sound source outcome rounds xp lost loot =
+abbrev pub sound : ℕ → ℕ → ℕ → Bool → ℕ → ℕ → ℕ → Bool
+sound source outcome rounds manual xp lost loot =
     cond (eqb source 0) false (cond (ltb 4 source) false
-    (cond (eqb rounds 0) false (cond (ltb 100 rounds) false
+    (cond (eqb rounds 0) false (cond (ltb (cond manual (cond (eqb source 4) 1000 100) 100) rounds) false
     (cond (eqb outcome 1) (eqb lost 0)
     (cond (ltb 0 (xp + loot)) false
     (cond (eqb outcome 2) true
