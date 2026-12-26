@@ -39,7 +39,7 @@ impl Guilds {
         };
         let mut logs: Vec<_> = games.iter().map(|g| g.guild.clone()).collect();
         for (actor, bytes) in before {
-            *logs.get_mut(*actor as usize - 1).ok_or(BAD_SAVE)? = Game::decode(bytes, now)?.guild;
+            *logs.get_mut((*actor as usize).wrapping_sub(1)).ok_or(BAD_SAVE)? = Game::decode(bytes, now)?.guild;
         }
         let rows: Vec<&Journal> = logs.iter().map(|log| &log.journal).collect();
         let (hall, last) = stored.present(&rows).ok_or(BAD_SAVE)?;
@@ -106,7 +106,7 @@ pub mod tests {
     use crate::playbook::Edit;
     use crate::shared_files::tests::seen;
     use crate::state::{Action, Receipt};
-    use guildhall::{Act, Built, UPGRADE};
+    use guildhall::{Act, Built, Project, Share, UPGRADE};
     use guilds::{MEMBER, OFFICER, OPEN};
     use std::fs;
     use std::os::unix::fs::DirBuilderExt;
@@ -448,6 +448,57 @@ pub mod tests {
         assert_eq!(owned(&camp), 0);
         let project = |camp: &Camp| camp.guilds.present.hall.guilds[0].project.clone().unwrap();
         assert_eq!((project(&camp).goods[0], project(&camp).share(2).unwrap().goods[0]), (ore, ore));
+        assert!(camp.file() == file && camp.reopen().unwrap().present.hall == camp.guilds.present.hall);
+        camp.close();
+    }
+
+    // Older versions can open these saves, whatever the others do with guilds.
+    #[test]
+    fn who_was_never_in_a_guild_stores_nothing_about_guilds() {
+        let mut camp = Camp::new("stranger");
+        let plain = |camp: &Camp| !camp.members[2].starts_with(b"PR33 ");
+        let act = Act::Found { name:"Iron Oath".to_string(), tag:"IO".to_string(), text:String::new() };
+        camp.act(1, Action::Guild(act, 0)).unwrap();
+        camp.act(3, Action::Gather(0, 30)).unwrap();
+        // A decision writes the guild file, and more ordinary actions follow.
+        assert_eq!(camp.decide(1, Act::Settle { guild:1, mode:OPEN, minimum:0, tax:0, text:String::new() }), 0);
+        camp.act(3, Action::Gather(0, 30)).unwrap();
+        assert!(camp.file().is_some() && plain(&camp));
+        assert!(camp.reopen().unwrap().present.hall == camp.guilds.present.hall);
+        // Joining writes only the guild file. The next own action remembers it, even after leaving.
+        for act in [Act::Join { guild:1 }, Act::Leave] { assert_eq!(camp.decide(3, act), 0); }
+        assert!(plain(&camp));
+        camp.act(3, Action::Gather(0, 30)).unwrap();
+        assert!(!plain(&camp));
+        // Two members, and no new level while this one was there.
+        assert_eq!(camp.game(3).guild.peaks, [0, 0, 0, 2]);
+        assert!(camp.reopen().unwrap().present.hall == camp.guilds.present.hall);
+        camp.close();
+    }
+
+    // A page offers at most what the project still needs. A form made by hand
+    // can offer more, and the project takes only the rest.
+    #[test]
+    fn a_gift_larger_than_the_need_is_clipped() {
+        let group = Circle::fixture(&NAMES, 0, Vec::new());
+        let now = group.created;
+        let mut games: Vec<Game> = NAMES.iter().map(|name| veteran(Game::create(now, name).unwrap())).collect();
+        *crate::cargo::balances(&mut games[1], 3).unwrap().0 = 60;
+        let mut camp = Camp::of("clipped", group, games, now);
+        camp.guild(0);
+        let share = |player: u32, turns: u32, herbs: u32| Share { player, turns, goods:[0, 0, 0, 0, herbs, 0, 0] };
+        camp.supply(|hall| hall.guilds[0].project = Some(Project { key:2, started:now, turns:140_000,
+            goods:[0, 0, 0, 0, 450, 0, 0], shares:vec![share(1, 50_000, 200), share(2, 40_000, 50), share(3, 50_000, 200)] }));
+        let turns = |camp: &Camp| camp.game(2).view(camp.now).unwrap().turns;
+        let (file, bank) = (camp.file(), turns(&camp));
+        let gift = Action::Guild(Act::Turns { project:2, amount:60_000 }, 0);
+        assert!(matches!(camp.act(2, gift), Ok(Receipt::Guild(_, 10_000))));
+        let gift = Action::Guild(Act::Goods { project:2, material:4, amount:201 }, 3);
+        assert!(matches!(camp.act(2, gift), Ok(Receipt::Guild(_, 50))));
+        assert_eq!((bank - turns(&camp), crate::production::stack(&camp.game(2), 3).carried), (10_000, 10));
+        let project = camp.guilds.present.hall.guilds[0].project.clone().unwrap();
+        assert_eq!((project.turns, project.goods[4]), (150_000, 500));
+        assert!(project.share(2) == Some(&share(2, 50_000, 100)));
         assert!(camp.file() == file && camp.reopen().unwrap().present.hall == camp.guilds.present.hall);
         camp.close();
     }

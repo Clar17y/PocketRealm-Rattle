@@ -230,14 +230,16 @@ pub fn enter(g: &mut Game, acts: &[Act], now: u64) -> Outcome<()> {
     let tie = g.guild.tie.clone().ok_or("INVALID_STATE")?;
     let (actor, place) = (tie.actor, tie.present.place);
     let (mut present, mut journal) = (tie.present, g.guild.journal.with(place, None));
-    for act in acts {
-        if !journal.open(place) { return Err(FULL); }
-        if !act.paid() || present.hall.verdict(actor, PASSED, now, act) != 0 { return Err("INVALID_STATE"); }
-        let serial = present.last.checked_add(1).ok_or("REVISION_LIMIT")?;
-        let mut hall = present.hall.clone();
-        hall.apply(actor, now, act);
-        present = Rc::new(Present { hall, last:serial, place });
-        journal = journal.with(place, Some(Entry { serial, at:now, act:act.clone() }));
+    if !acts.is_empty() {
+        let (mut hall, mut last) = (present.hall.clone(), present.last);
+        for act in acts {
+            if !journal.open(place) { return Err(FULL); }
+            if !act.paid() || hall.verdict(actor, PASSED, now, act) != 0 { return Err("INVALID_STATE"); }
+            last = last.checked_add(1).ok_or("REVISION_LIMIT")?;
+            hall.apply(actor, now, act);
+            journal = journal.with(place, Some(Entry { serial:last, at:now, act:act.clone() }));
+        }
+        present = Rc::new(Present { hall, last, place });
     }
     g.guild.journal = journal;
     g.guild.seen(&present.hall, actor);
@@ -249,10 +251,13 @@ pub fn enter(g: &mut Game, acts: &[Act], now: u64) -> Outcome<()> {
 pub fn settle(before: &Game, next: &mut Game, receipt: &Receipt, now: u64) -> Outcome<()> {
     let mut work = std::mem::take(&mut next.guild.work);
     let mut act = next.guild.act.take();
-    let Some(seated) = next.guild.tie.as_ref().map(|tie| tie.present.hall.seat(tie.actor).guild != 0) else {
+    let Some(tie) = &next.guild.tie else {
         return if act.is_some() { Err("INVALID_STATE") } else { Ok(()) };
     };
-    if next.version == before.version { return Ok(()); }
+    let seat = tie.present.hall.seat(tie.actor);
+    let (seated, stranger) = (seat.guild != 0, seat.guild == 0 && seat.peaks == [0; 4] && !next.guild.any());
+    // Who has never been in a guild keeps a save that older versions can open.
+    if next.version == before.version || (act.is_none() && stranger) { return Ok(()); }
     if act.is_none() && seated {
         achieved(before, next, receipt, &mut work)?;
         if work != Work::default() { act = Some(Act::Work(work)); }
@@ -267,7 +272,7 @@ pub fn facts(g: &Game, now: u64) -> Outcome<Facts> {
 
 /// An act that the character itself pays for. Work is never an action of its
 /// own, and what changes only guild property writes only the guild file.
-pub fn perform(g: &mut Game, act: Act, item: u32, now: u64) -> Outcome<Receipt> {
+pub fn perform(g: &mut Game, mut act: Act, item: u32, now: u64) -> Outcome<Receipt> {
     let tie = g.guild.tie.clone().ok_or("INVALID_STATE")?;
     let hall = &tie.present.hall;
     // The shop asks for the price before anything else.
@@ -280,7 +285,8 @@ pub fn perform(g: &mut Game, act: Act, item: u32, now: u64) -> Outcome<Receipt> 
     let code = hall.verdict(tie.actor, me, now, &act);
     if code != 0 { return Err(crate::guild_page::refusal(code, &act)); }
     let project = hall.own(tie.actor).and_then(|guild| guild.project.as_ref());
-    let paid = match &act {
+    // A gift is stored as the part of it that the project still needs.
+    let paid = match &mut act {
         Act::Found { .. } => {
             let price = guilds::PRICE as u32;
             g.hero = camp::charge(&g.hero, now, price)?.player;
@@ -288,9 +294,9 @@ pub fn perform(g: &mut Game, act: Act, item: u32, now: u64) -> Outcome<Receipt> 
         }
         Act::Turns { project:key, amount } => {
             let given = project.ok_or("INVALID_STATE")?.turns;
-            let part = guildworks::clipped(*amount, given, guildworks::effort(*key));
-            g.hero = camp::charge(&g.hero, now, part)?.player;
-            part
+            *amount = guildworks::clipped(*amount, given, guildworks::effort(*key));
+            g.hero = camp::charge(&g.hero, now, *amount)?.player;
+            *amount
         }
         Act::Reroll { .. } => {
             let before = g.purchases.spent;
@@ -299,11 +305,11 @@ pub fn perform(g: &mut Game, act: Act, item: u32, now: u64) -> Outcome<Receipt> 
         }
         Act::Goods { project:key, material, amount } => {
             let given = project.ok_or("INVALID_STATE")?.goods[*material as usize];
-            let part = guildworks::clipped(*amount, given, guildworks::need(*key, *material));
-            let left = artisan::consume(production::stack(g, item), part)?;
+            *amount = guildworks::clipped(*amount, given, guildworks::need(*key, *material));
+            let left = artisan::consume(production::stack(g, item), *amount)?;
             let (carried, stored) = cargo::balances(g, item)?;
             (*carried, *stored) = (left.carried, left.stored);
-            part
+            *amount
         }
         _ => return Err("INVALID_STATE"),
     };

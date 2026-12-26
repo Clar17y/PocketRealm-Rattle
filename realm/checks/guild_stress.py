@@ -28,6 +28,7 @@ ORES = 10_000
 STORMS, PRESSES = 24, 6
 # So many games have to die between the two files, and some before and after them.
 CAUGHT, TRIES = 6, 500
+MOVES = 8, 9  # A promotion and a demotion in the history of a guild.
 
 
 def crowd():
@@ -98,8 +99,8 @@ def craft(client, killed):
 
 
 def lead(client, role, killed):
-    """Change one role back and forth. Returns the last answered one."""
-    for _ in range(PRESSES):
+    """Change one role back and forth. Returns how many changes were answered."""
+    for done in range(PRESSES):
         action = "demote" if role == 2 else "promote"
         # A guild file that was written for another reason makes this page old.
         while True:
@@ -107,15 +108,15 @@ def lead(client, role, killed):
                 form = fields(client, look(client, "/guild/members"), action, target=OFFICER+1)
             except (OSError, HTTPException):
                 require(killed, "every page is answered")
-                return role
+                return done
             reply = attempt(client, "/play/guild-"+action, form, killed)
             if not reply:
-                return role
+                return done
             if reply[0] == 200:
                 break
             expect(reply, 409, "STALE_FORM")
         role = 3 - role
-    return role
+    return PRESSES
 
 
 def watch(client, killed):
@@ -132,7 +133,7 @@ def watch(client, killed):
 def siege(app, rng):
     """Storms of requests from everybody, most of them on a game that dies."""
     with root(crowd()) as save:
-        before, role, span = [0]*len(NAMES), 1, 0
+        before, role, moved, span = [0]*len(NAMES), 1, 0, 0
         # The first storm only shows how long one takes.
         for last in [True] + [False]*STORMS + [True]:
             with party.server(app, save, ("party",), NAMES) as live:
@@ -149,10 +150,13 @@ def siege(app, rng):
                 span = span or perf_counter() - began
             tidy(save)
             records = contents(save)
-            count, now = batches(records), decode_hall(records[HALL])["seats"][OFFICER][1]
+            count, state = batches(records), decode_hall(records[HALL])
+            now, moves = state["seats"][OFFICER][1], sum(line[1] in MOVES for line in state["guilds"][0]["log"])
             require(all(old+n <= new <= old+n+(not last) for old, n, new in zip(before, done, count)), "an answer is a promise")
-            require(answered == now or not last, "the last role")
-            before, role = count, now
+            # The history has one line for each change of the role.
+            require(answered <= moves-moved <= answered+(not last), "an answered role is stored")
+            require(now == (3-role if (moves-moved) % 2 else role), "the role after the last change")
+            before, role, moved = count, now, moves
         with guard(save), party.server(app, save, ("party",), NAMES) as live:
             clients = [live.login(name, rev) for name, rev in zip(NAMES, revisions(contents(save)))]
             require(audit(save, clients) == (before, role), "the same guild for everybody")

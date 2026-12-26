@@ -201,7 +201,6 @@ effort project = cond (ltb project 3) 150000 (cond (ltb project 7) 500000 100000
 abbrev pub prize : ℕ → ℕ
 prize project = cond (ltb project 3) 500 (cond (ltb project 6) 1000 (cond (eqb project 6) 800 2000))
 
--- Materials: 0 ore, 1 ingot, 2 log, 3 plank, 4 herb, 5 leather, 6 cloth.
 abbrev pub need : ℕ → ℕ → ℕ
 need project material =
     cond (eqb project 0) (cond (eqb material 0) 1000 (cond (eqb material 1) 500 0))

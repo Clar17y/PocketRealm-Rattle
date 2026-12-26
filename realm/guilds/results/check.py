@@ -75,7 +75,7 @@ EXPECTED = {
     "guildhall_replay": "4f32ced8935d609d29b0df1bf7a20513d2576c13b94ba1380fb5aa00426e3fa6",
     "guild_fight_replay": "384fd2b8ef50f96f00a7379b41a5da67493820caf27670a5845e3cf95fed4a8c",
     "guild_gather_replay": "781b6b48e70986cced32d1d6edef1ddef584eeedb64005b875d6d38fcddc89e1",
-    "guild_restart": "c75ee510b076613f74c0a7b0161e8ee0539c051d1c166538ce28ac39f5be42ab",
+    "guild_restart": "94506a340289a69e11b0623796f8b40ded69e5e11ceb8f51d5881b5b4abf4623",
     "guild_stress": "a9516327f51574377916430f494ee99c67a6ac37c37073fbbc992efff9ea3922",
 }
 
@@ -111,12 +111,13 @@ def coverage_table():
         f"| [Rankings](guildhall_replay.json) | {groups['lists']:,} lists for groups with up to 64 guilds, "
         f"{groups['tied lists']} of them with equal guilds and {groups['cut lists']} with more than 25 |",
         f"| [Fights with bonuses](guild_fight_replay.json) | {fights['rows']:,} fights against {fights['foes']} enemies with "
-        f"{fights['shares']} pairs of bonus damage and defence |",
+        f"{fights['shares']} strengths of bonus damage and defence |",
         f"| [Gathering with tax and bonuses](guild_gather_replay.json) | {trips['rows']:,} orders at {trips['nodes']} kinds "
         f"of places with {len(trips['taxes'])} tax rates and {trips['events']} zone events |",
-        f"| [Private games](guild_restart.json) | {played['campaigns']} campaigns with restarts, {played['races']} race of "
+        f"| [Private games](guild_restart.json) | {played['campaigns']} campaigns, most of them with a restart, {played['races']} race of "
         f"two decisions, {played['lostReplies']} lost reply and {played['conflicts']} files replaced by somebody else |",
-        f"| [Refusals](guild_restart.json) | {played['refusals']} different ones, among them every reason of the guild pages |",
+        f"| [Refusals](guild_restart.json) | {played['refusals']} named ones, many of them for forms that no page "
+        "offers, among them every reason of the guild pages |",
         f"| [Damaged files](guild_restart.json) | {played['damaged']} altered guild files, all refused |",
         f"| [Many at once](guild_stress.json) | {storms['storms']} storms of requests from {storms['members']} members and at "
         f"least {storms['kills_between_files']} forced stops between two files |",
@@ -127,20 +128,17 @@ def statements():
     """Recorded results that the report states in a sentence."""
     rules, money, whole, played = (read(name, HERE) for name in (*PROBES[:3], "guild_restart"))
     controls = sum(len(report["negativeControls"]) for report in (rules, money, whole))
+    groups = whole["coverage"]
     return [f"The game does not start with {played['parted']} combinations of files from different moments",
-            f"The three comparisons of the guild rules noticed all {controls} answers that we changed on purpose.",
-            f"including {whole['coverage']['TEACH']} awards of a guild expedition"]
-
-
-def check_report(text, sentences):
-    recorded.check_table(text.splitlines(), coverage_table(), "coverage")
-    for sentence in sentences:
-        require(text.count(sentence) == 1, f"stale figure: {sentence}")
+            f"In {controls} places we changed an expected answer on purpose, and the three comparisons of the guild rules reported each one.",
+            f"including {groups['TEACH']} awards of a guild expedition",
+            f"only {groups['DEMOTE']} demotion, {groups['CHANGE']} change of specialization, {groups['REMOVE']} removals and "
+            f"{groups['HAND']} handovers were accepted"]
 
 
 def observations(build):
     recorded.observations(build, HERE, evidence)
-    check_report((HERE / "REPORT.md").read_text(encoding="utf8"), statements() + figures(build))
+    recorded.check_report((HERE / "REPORT.md").read_text(encoding="utf8"), coverage_table(), statements() + figures(build))
 
 
 if __name__ == "__main__":
