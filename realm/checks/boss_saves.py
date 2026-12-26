@@ -445,6 +445,16 @@ class Original:
         require(failed or code == 0, "the original's last answer")
 
 
+def scheduled(save):
+    """Notices in campaigns where nobody joins or discovers a boss."""
+    path = save.with_name(BOSS_FILE)
+    if not path.exists():
+        return []
+    fight, = decode(path.read_bytes())[0]["fights"]
+    require(not fight["finder"] and not fight["past"], "only a scheduled boss")
+    return news(fight["start"], fight)
+
+
 def news(at, f):
     """Notices from the original's spawn, find or round result, in arrival order."""
     boss = {WOLF: "Alpha Wolf", SPIRIT: "Ancient Spirit"}[f["mob"]]

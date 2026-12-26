@@ -25,6 +25,7 @@ import patrol_restart as patrol
 from arrival_restart import BUCKLER, CREATE, FIRST, ROOT as ROOT_SAVE, SECOND, Page, scoped, sibling, unread, untouched
 from artisan_restart import PIN, birth
 from build_restart import player, split_outer
+from chat_records import announcements
 from compare import BROWSER, ROOT, canonical, check, instance, request
 from gear_restart import EQUIP, FIGHT, REMOVE
 from hunt_compare import compare_bytes
@@ -714,9 +715,9 @@ def together(binary, assets, pupil, twelve, texts, counts):
         for name, raw in starts.items():
             files[name].write_bytes(raw)
 
-        def act(client, path, expected, **fields):
+        def act(client, path, expected, *, added=None, **fields):
             form = client.fields(client.rev, **fields)
-            with party.guard(save, files[client.name], expected):
+            with party.guard(save, files[client.name], expected, added=added):
                 reply = client.request(path, form)
                 client.rev += 1
                 client.page(reply)
@@ -750,7 +751,9 @@ def together(binary, assets, pupil, twelve, texts, counts):
             c.rev += 1
             raw = files[party.C].read_bytes()
             check("tracked", raw.count(b"PR24 "), 1)
-            act(c, GUIDE, graduated(advanced(raw, FINISHED)), step=FINISHED)
+            # Cedar finishes in Millbrook and is the only member tracking achievements.
+            news = announcements([(NOW, 1, (3, 3, GRADUATE, 0))])
+            act(c, GUIDE, graduated(advanced(raw, FINISHED)), step=FINISHED, added=news)
             act(a, GUIDE, advanced(files[party.A].read_bytes(), SKIPPED), step=SKIPPED)
             with party.guard(save):
                 shared(b, texts, 7, *pages)

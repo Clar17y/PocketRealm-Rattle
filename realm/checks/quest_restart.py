@@ -323,8 +323,9 @@ def replay(binary, assets, save, steps, name=""):
                 if retry:
                     error(request(port, *retry), 409, "STALE_FORM")
                 get = prefix + "/quests"
-                first = inspect_board(request(port, get), name, step.rev, e["before"])
                 menu(port, prefix, e["before"])
+                # Compare the same visit. Leaving for the menu rotates the greeting.
+                first = inspect_board(request(port, get), name, step.rev, e["before"])
                 for path, form, status, code in step.denials:
                     error(request(port, path, form), status, code)
                 if name and e["op"] in VERBS:
@@ -334,7 +335,7 @@ def replay(binary, assets, save, steps, name=""):
                     error(request(port, scope(other)+suffix, form), 400, "WRONG_CHARACTER")
                     error(request(port, suffix, form), 400, "INVALID_FORM")
                     error(request(port, path, dict(list(form.items())[1:])), 400, "WRONG_CHARACTER")
-                check("stable projection after refusals", ok(request(port, get)), first)
+                check("stable projection after refusals", ok(request(port, get)) == first, True)
             if not step.post:
                 continue
             with named.untouched(save, name) if name else nullcontext():

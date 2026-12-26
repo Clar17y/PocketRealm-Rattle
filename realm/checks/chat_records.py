@@ -1,12 +1,28 @@
 """Expected chat.save bytes for campaigns in which only the game speaks."""
 from collections import Counter
+from html import unescape
+import json
+from pathlib import Path
+import re
 from struct import pack
 
-from friend_restart import NAMES, NOW
+from friend_restart import NAMES, NOW, require
 
 CHAT = "chat.save"
 ZONES = ("Millbrook", "Forest Edge", "Deep Forest", "Cave Entrance", "Ancient Grove", "Deep Mines",
          "Whispering Plains", "Thornwall", "Haunted Marsh", "Crystal Caverns", "Sunken Ruins")
+
+
+def forest_home(body):
+    """Compare private pages across visits. Only Rowan's greeting may rotate."""
+    html = body.decode()
+    line, = re.findall(r'<p class="remark"><strong>Rowan Delk</strong> <bdi>“([^<]*)”</bdi></p>', html)
+    source = (Path(__file__).resolve().parents[1] / "chat/words/src/lines.rt").read_text(encoding="utf8")
+    # The generated lists are checked against the original by people_data.mjs.
+    greetings = re.findall(r'\(2[456], 0\) => &(\[.*?\]),', source, re.S)
+    quoted = json.dumps(unescape(line)) + ","
+    require(any(quoted in map(str.strip, group.splitlines()) for group in greetings), "a greeting of the gathering guide")
+    return html.replace(f"<bdi>“{line}”</bdi>", "<bdi></bdi>", 1).encode()
 
 
 def announcements(rows, names=NAMES, created=NOW):

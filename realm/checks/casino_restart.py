@@ -16,7 +16,9 @@ from unittest.mock import patch as replaced
 
 import friend_restart as party
 import rotations_restart as rotations
+from boss_saves import scheduled
 from build_restart import player, split_outer
+from chat_records import announcements
 from compare import canonical, instance, request
 from friend_restart import A, B, C, NAMES, PARTY, expect, fixture, require
 from hunt_restart import patch
@@ -381,7 +383,8 @@ def everywhere(app):
             with replaced.dict(WINS, {place: (numbers, 36 // len(numbers)) for place, numbers in buttons.items()}):
                 after = {name: settled(state[name]) for name in MEMBERS}
                 with clock(at+60_000), party.server(app, save, ("party",)) as live:
-                    require(files(save) == state | after, "payments as the buttons say")
+                    # A restart can also spawn a boss. Both notices are independent of the wheel.
+                    require(files(save) == state | after | announcements(scheduled(save)), "payments as the buttons say")
                     for name, member, rev in zip(NAMES, MEMBERS, revs):
                         html = see(live.login(name, rev))
                         rows = re.findall(r"<li>([^<·]*) · ([\d,]+) g · <strong>([+-][\d,]+) g</strong> <small>Spin #(\d+): (\d+) ", html)
