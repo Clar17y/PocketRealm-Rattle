@@ -1,19 +1,21 @@
 # Salvage and inventory checks (draft)
 
-The table describes the stored records. The joined application build, proofs, new comparisons, deliberate faults and repeat campaigns remain open.
+The table describes the stored records. The comparison passed against the proved probe. The joined application tests, deliberate faults and repeat campaigns remain open.
 
 | Recorded check | Coverage |
 |---|---|
-| [Comparison](salvage_replay.json) | 7,403 requests and 24 altered answers |
+| [Comparison](salvage_replay.json) | 7,526 requests and 29 altered answers |
 | Salvage | 162 kinds of gear, 137 recipes, 3,059 singles and 618 batches |
 | Repair | 3,096 requests, 11,575 pieces repaired and 1,050 destroyed |
 | Combat history | 630 lists with 1,827 entries |
-| Additional inventory and text cases | Open |
+| Additional inventory and text cases | 123 |
 | HTTP restart | Open |
 
 ## What the comparison measures
 
-The [driver](../../checks/salvage_replay.mjs) runs the pinned TypeScript routes and services with in-memory tables, fixed clocks and matching draws. The turn bank subtracts supplied costs. The database adapter evaluates the known history filters and sort orders without PostgreSQL. The original leaves repair order unspecified. The native game follows the order in which the original creates the slots.
+The [driver](../../checks/salvage_replay.mjs) runs the pinned TypeScript routes and services with in-memory tables, fixed clocks and matching draws. The turn bank subtracts supplied costs. The database adapter evaluates the known history filters and sort orders without PostgreSQL. For earlier campaigns the [history reader](../../checks/hunt_compare.py) checks the structure of the optional PR51 fight list and compares the older records byte for byte. This projection accepts no salvage orders. The [salvage campaign](../../checks/salvage_restart.py) checks the new record itself.
+
+The original leaves repair order unspecified. The native game follows the order in which the original creates the slots.
 
 ## What players notice
 
