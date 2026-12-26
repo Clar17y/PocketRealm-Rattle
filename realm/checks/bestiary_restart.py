@@ -313,7 +313,8 @@ def hunting(app, source, report):
 
 def lost(app, source, report):
     """A beginner falls to a variant. The hunt notes it, but only a victory opens the page."""
-    seed = next(n for n in range(1, 1000) if (n * 1664525 + 1013904223) % 2**32 / 2**32 >= 100/156)
+    # The first draw is 109.38 out of 156, in the Weak variant's [100, 115) band.
+    seed = 1200
     files = {}
     for tracked in (False, True):
         for won in (0, 1):
@@ -341,7 +342,7 @@ def ambushed(app, source, report):
         for mob, (_, zone) in enumerate(source.creatures):
             if zone == 2:
                 knowledge.add(mob, 0, 1)
-        player = Player(app, source, report, NAMES[5 + tracked], knowledge, seed=seed)
+        player = Player(app, source, report, NAMES[5 + tracked], knowledge, seed=seed, turns=LEG)
         with player.folder():
             with player.playing():
                 if tracked:
