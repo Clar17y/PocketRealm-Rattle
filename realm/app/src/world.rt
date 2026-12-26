@@ -4,6 +4,7 @@ use crate::goods::Goods;
 use crate::event_log::{CALM, Diary, Marks, NOTED};
 use crate::patrol::{self, Party};
 use crate::state::{Action, Game, Outcome, Receipt};
+use crate::wares::{self, BARE, Cover};
 use crate::{cargo, gear, goods, hunt};
 
 #[derive(Clone)]
@@ -67,6 +68,7 @@ pub struct Trip {
     pub marks: Marks,
     /// What became of an ordinary event on the way.
     pub found: u32,
+    pub cover: Cover,
 }
 
 #[derive(Clone, Copy)]
@@ -136,7 +138,7 @@ pub fn progress(g: &Game, id: u32) -> u32 {
 }
 
 impl World {
-    fn new(pos: atlas::Position) -> Self {
+    pub fn new(pos: atlas::Position) -> Self {
         Self {
             pos, progress:[0;11], next_id:3, spots:Vec::new(), sites:Vec::new(),
             entries:vec![hunt::empty();roster::MOB_COUNT as usize], goods:Goods::empty(),
@@ -162,7 +164,10 @@ pub fn sync(g: &mut Game) {
         if let Some(j) = &g.journey { w.pos.known |= j.exits << 2; }
         // A boss that beats the whole party leaves everyone where they fell.
         if g.hero.recovery == 0 { g.bosses.down = false; }
-        else if !g.bosses.down { w.pos = atlas::respawn(w.pos); }
+        else if !g.bosses.down {
+            w.pos = atlas::respawn(w.pos);
+            g.wares.moved = false;
+        }
         g.field.zone = if atlas::town(w.pos.zone) { 0 } else { 1 };
         g.field.previous = if w.pos.previous == atlas::NO_RETURN { field::NO_RETURN }
             else { 1 - g.field.zone };
@@ -191,8 +196,9 @@ pub fn gather(g: &mut Game, time: u64, id: u32, offer: u32) -> Outcome<Receipt> 
     let skill = g.field.skills[index];
     let level = field::level(skill.xp);
     let event = g.events.here(here)?.harvest(resource.item);
+    let scroll = wares::harvest(g);
     let result = harvest::gather_under(spot.resource, here, spot.node, spot.at, time, offer,
-        level, g.hero.champion_until > time, g.field.seed, crate::attire::luck(g)?, event)?;
+        level, g.hero.champion_until > time, g.field.seed, crate::attire::luck(g)?, event, scroll)?;
     g.hero = camp::charge(&g.hero, time, result.spent)?.player;
     // harvest::batch_xp bounds this before constructing the result.
     if result.raw_xp > 6_000 { return Err("INVALID_STATE"); }
@@ -326,9 +332,15 @@ impl Party {
             land::ambush_under(self.marks.all(), r.from, r.before, r.tier, g.field.seed)?
         };
         entry(g, mob)?.seen |= 1 << prefix;
-        let (f, grants) = self.fight(&r.stats, r.mask, &r.worn, r.form, mob, prefix, elite, word)
+        // The scrolls for combat count hunts and ambushes on a journey, not
+        // the enemies on the road.
+        let cover = if travel { BARE } else { wares::fight(g) };
+        r.cover.add(cover);
+        let (f, grants) = self.fight(&r.stats, r.mask, &r.worn, r.form, mob, prefix, elite, word, cover.iron != 0)
             .map_err(|_| "INVALID_STATE")?;
-        crate::attire::wear(&mut g.gear, &mut g.rack, f.player_hits, f.mob_hits, prefix != 0 || elite != 0)?;
+        if cover.shield == 0 {
+            crate::attire::wear(&mut g.gear, &mut g.rack, f.player_hits, f.mob_hits, prefix != 0 || elite != 0)?;
+        }
         let result = if f.outcome == 1 {
             loot(g, mob, prefix, &f, &mut self.awards, &mut r.drops)?;
             let h = g.hunt.as_mut().ok_or("INVALID_STATE")?;
@@ -361,6 +373,7 @@ impl Trip {
             stats:g.stats, worn:crate::rack::worn(g), form:crate::discipline::form(g), at:time, from, to, end:to, offered, spent:offered, level:g.hero.melee, tier, before,
             after:before, revealed:0, skill_xp:0, character_xp:0, lost:0, start_hp:v.hp,
             end_hp:v.hp, events:Vec::new(), drops:Vec::new(), mask:gear::mask(g), marks:CALM, found:NOTED,
+            cover:BARE,
         }
     }
 
@@ -439,7 +452,7 @@ impl Trip {
 pub fn travel(g: &mut Game, destination: u32, now: u64) -> Outcome<()> {
     let v = ready(g, now)?;
     let origin = position(g);
-    let plan = atlas::plan(origin, destination, true, v.turns as u32)?;
+    let plan = atlas::plan_moved(origin, destination, true, v.turns as u32)?;
     // A legacy campaign without a journey cannot know an exit from the forest.
     if g.journey.is_none() || g.hunt.is_none() { return Err("ZONE_NOT_DISCOVERED"); }
     if g.world.is_none() { g.world = Some(World::new(origin)); }
@@ -460,6 +473,7 @@ pub fn travel(g: &mut Game, destination: u32, now: u64) -> Outcome<()> {
     // Enemies on the road show the events of the zone and ignore them.
     if !r.events.is_empty() { r.marks = g.events.here(origin.zone)?; }
     party.finish(g, now, patrol::TRAVEL, !r.events.is_empty())?.flush(&mut g.bag, now)?;
+    g.wares.moved = false;
     let w = map(g)?;
     w.pos = arrival;
     r.end = arrival.zone;

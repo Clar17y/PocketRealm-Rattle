@@ -33,6 +33,9 @@ pub const RECIPE: u32 = 14;
 pub const ITEMS: [u32; 12] = [0, 2, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
 pub const COUNT: usize = 12;
 
+/// Percent that one XP Boost adds to a grant and one Gathering Yield to a gather.
+pub const XP_PERCENT: u32 = 10;
+pub const YIELD_PERCENT: u32 = 15;
 /// Crafting Fortune in points of luck, 0.10 / 0.002.
 pub const LUCK: u32 = 50;
 

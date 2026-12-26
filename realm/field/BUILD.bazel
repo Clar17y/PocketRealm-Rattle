@@ -5,6 +5,7 @@ rattle_library(
     deps = [
         "//events:events",
         "//progression:progression",
+        "//realm/shop:shop",
         "//rolls:rolls",
         "//sales:sales",
         "@rattle//library/std",

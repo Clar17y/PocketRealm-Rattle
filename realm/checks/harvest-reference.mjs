@@ -118,7 +118,8 @@ const {calculateNodeDecay, mineResourceNode, calculateGemCritChance, xpForLevel,
     getSkillLevel:(_,skill) => { assert.equal(skill, current.skill); return current.level; },
     getActiveEventsForZone:() => [], getActiveWorldWideEvents:() => [], computeEventSummaries:() => [],
     computeZoneModifiers:() => ({resourceYieldMultiplier:current.event}), getPlayerGuildModifiers:() => ({gatheringYield:0}),
-    getBuffValue:() => 0, getHasActivePremiumEntitlement:() => current.champion,
+    getBuffValue:() => current.scroll, consumeBuffStandalone:() => { current.scrolls++; },
+    getHasActivePremiumEntitlement:() => current.champion,
     getPlayerTaxRateTx:() => ({taxRate:0}), spendPlayerTurnsTx:(_tx,_id,spent) => ({spent}),
     applyGuildTaxTx:noop, addStackableItemTx:(_tx,_id,itemId) => ({itemId,created:true}),
     grantSkillXp:noop, trackProgress:noop, getEquipmentStats:() => ({luck:current.luck})},
@@ -143,7 +144,8 @@ export function available(...args) {
   const d = deposit(...args);
   return typeof d === 'string' ? d : [d.decay.effectiveCapacity];
 }
-export async function gather(id, remaining, decayed, at, time, zone, offer, level, champion, seed, luck=0, event=1) {
+export async function gather(id, remaining, decayed, at, time, zone, offer, level, champion, seed, luck=0, event=1,
+    scroll=0) {
   const d = deposit(id, remaining, decayed, at, time);
   if (typeof d === 'string') return d;
   const n = d.row.resourceNode;
@@ -152,7 +154,7 @@ export async function gather(id, remaining, decayed, at, time, zone, offer, leve
     if (offer > 95040) return 'INVALID_TURNS';
   }
   now = time;
-  current = {level, champion:!!champion, skill:n.skillRequired, luck, event};
+  current = {level, champion:!!champion, skill:n.skillRequired, luck, event, scroll, scrolls:0};
   let saved;
   prisma.player = {findUnique:() => ({currentZoneId:zones[zone]?.id})};
   prisma.playerResourceNode = {
@@ -165,7 +167,7 @@ export async function gather(id, remaining, decayed, at, time, zone, offer, leve
     const r = await mineResourceNode({player:{playerId:'player'},body:{playerNodeId:'node',turns:offer}});
     assert.equal(r.resourceTemplateId, material(n.resourceType));
     if (r.gemCrit) assert.equal(r.gemCrit.itemTemplateId, material(gemName(n)));
-    assert.equal(used, r.actions);
+    assert.deepEqual([used, current.scrolls], [r.actions, Number(scroll > 0)]);
     // An event can yield more than the deposit holds. Then it is gone.
     const left = Math.max(0, r.newCapacity);
     assert.deepEqual(saved, left ? {remainingCapacity:left, decayedCapacity:r.decay.targetDecay} : null);
@@ -173,7 +175,7 @@ export async function gather(id, remaining, decayed, at, time, zone, offer, leve
       r.gemCrit?.gemsFound ?? 0, r.rawXp, word];
   } catch (e) {
     if (!(e instanceof AppError)) throw e;
-    assert.equal(used, 0);
+    assert.deepEqual([used, current.scrolls], [0, 0]);
     return e.code;
   }
 }

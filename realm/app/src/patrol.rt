@@ -96,18 +96,18 @@ impl Party {
 
     pub fn fight(
         &mut self, stats: &attributes::Stats, mask: u32, worn: &attire::Worn, form: styles::Form,
-        mob: u32, prefix: u32, elite: u32, seed: u32,
+        mob: u32, prefix: u32, elite: u32, seed: u32, iron: bool,
     ) -> Outcome<(wilds::Fight, [u32;3])> {
         let (fight, stamina, mana, grants) = if let Some(r) = &mut self.record {
             let (b, energy, magic) = tactics::ambush_changed(stats, self.hp, self.stamina, self.mana,
-                self.level, mask, worn, form, self.marks.creature(mob)?, prefix, elite, seed, &r.slots, &r.book, &self.remaining)?;
+                self.level, mask, worn, form, self.marks.creature(mob)?, prefix, elite, seed, &r.slots, &r.book, &self.remaining, iron)?;
             let raw = shares(self.level, form, mask, worn, &b)?;
             deplete(&mut self.remaining, b.consumed).ok_or("INVALID_STATE")?;
             r.fights.push(Leg { seed, paid:[0;3] });
             (b.fight, energy, magic, raw)
         } else {
             let (f, energy, magic) = attire::ambush(stats, self.marks, mob, prefix, elite, self.hp,
-                self.stamina, self.mana, self.level, seed, mask, worn, form)?;
+                self.stamina, self.mana, self.level, seed, mask, worn, form, iron)?;
             let mut raw = [0;3];
             if f.outcome == 1 {
                 let skill = styles::chosen(self.level, form, mask, worn, false)?;
@@ -226,7 +226,7 @@ mod tests {
         // the pinned three-skill direct hunt. No returning injury.
         let mut trial = g.clone();
         let mut party = Party::depart(&mut trial, &g.view(NOW).unwrap(), NOW).unwrap();
-        let (f, raw) = party.fight(&g.stats, 0, &[0;12], styles::PLAIN, 0, 0, 0, 44).unwrap();
+        let (f, raw) = party.fight(&g.stats, 0, &[0;12], styles::PLAIN, 0, 0, 0, 44, false).unwrap();
         assert_eq!((f.outcome, f.seed, raw), (1, 2_349_403_270, [1,4,1]));
         // Expired, half-used and exhausted windows on the same victory.
         let mut h = hunt::Hunt::new(NOW-43_200_000);
@@ -369,7 +369,7 @@ mod tests {
         // the service writes the final integer pool.
         let v = g.view(NOW).unwrap();
         let mut party = Party::depart(&mut g, &v, NOW).unwrap();
-        let (f, _) = party.fight(&g.stats, 0, &[0;12], styles::PLAIN, 0, 0, 0, 1).unwrap();
+        let (f, _) = party.fight(&g.stats, 0, &[0;12], styles::PLAIN, 0, 0, 0, 1, false).unwrap();
         assert_eq!((f.outcome,f.seed), (2,1_587_069_247));
         party.finish(&mut g, NOW, FOREST, true).unwrap();
         assert_eq!((g.hero.stamina,direct::stock(&g)[1]), (0,1));
@@ -428,14 +428,14 @@ mod tests {
         g.journey.as_mut().unwrap().gear[0] = free;
         let v = g.view(NOW).unwrap();
         let mut party = Party::depart(&mut g, &v, NOW).unwrap();
-        let (first, _) = party.fight(&g.stats, 0, &[0;12], styles::PLAIN, 0, 0, 0, 44).unwrap();
+        let (first, _) = party.fight(&g.stats, 0, &[0;12], styles::PLAIN, 0, 0, 0, 44, false).unwrap();
         assert_eq!((first.outcome,party.remaining[0]), (1,0));
         // Synthetic victory drops. The old stack still merges until the
         // single trip debit, while a different item must be deferred.
         assert!(party.awards.receive(&mut g, 9, 1).unwrap());
         assert!(!party.awards.receive(&mut g, 1, 1).unwrap());
         party.awards.flush(&mut g.bag, NOW).unwrap();
-        let (second, _) = party.fight(&g.stats, 0, &[0;12], styles::PLAIN, 0, 0, 0, 44).unwrap();
+        let (second, _) = party.fight(&g.stats, 0, &[0;12], styles::PLAIN, 0, 0, 0, 44, false).unwrap();
         assert_eq!(second.log[0].defend, 1);
         party.finish(&mut g, NOW, FOREST, true).unwrap();
         assert_eq!((row(&g, FOREST).stock[0], direct::stock(&g)[0], g.bag.stored[8]), (1,1,2));

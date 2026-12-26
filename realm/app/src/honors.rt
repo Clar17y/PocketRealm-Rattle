@@ -106,7 +106,7 @@ pub fn buy(g: &mut Game, id: u32, now: u64) -> Outcome<Receipt> {
     badges::prestige(&mut r.book, id, now)?;
     r.used()?;
     let spent = tokens::product(id).ok_or("SHOP_ITEM_NOT_FOUND")?.cost;
-    Ok(Receipt::Purchase(crate::scrolls::Purchase { id, spent, balance, refunded:0 }))
+    Ok(Receipt::Purchase(crate::scrolls::Purchase { id, spent, balance, detail:0 }))
 }
 
 pub fn apply(g: &mut Game, action: Action, now: u64) -> Outcome<Receipt> {

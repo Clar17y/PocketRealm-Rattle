@@ -5,6 +5,7 @@
 //! Prefix the request with P14 and a tab for 14 stocks and an OK14 reply.
 //! A14, stamina bits, mana bits and elite replace P14 for a fresh ambush.
 //! OKA14 adds the two final binary64 words before the usual payload.
+//! IRON and a tab in front of either puts the player under an Iron Skin Scroll.
 //! Each mode uses its stock count as the no-potion sentinel.
 #![dialect(Rust)]
 
@@ -25,6 +26,10 @@ fn pool(fields: &mut std::str::Split<'_, char>) -> Result<f64, &'static str> {
 }
 
 fn request(line: &str) -> Result<String, &'static str> {
+    let (line, iron) = match line.split_once('\t') {
+        Some(("IRON", rest)) => (rest, true),
+        _ => (line, false),
+    };
     let (body, width, exact) = match line.split_once('\t') {
         Some(("A14", body)) => (body, 14, true),
         Some(("P14", body)) => (body, 14, false),
@@ -94,12 +99,21 @@ fn request(line: &str) -> Result<String, &'static str> {
         if s.floor() != stamina as f64 || m.floor() != mana as f64 {
             return Err("pool floor mismatch");
         }
-        let (battle, end_s, end_m) = tactics::ambush(&stats, hp, MaybeNan::new(s), MaybeNan::new(m),
-            melee, mask, &worn, form, mob, prefix, elite, seed, &slots, &book, &stock)?;
+        let (s, m) = (MaybeNan::new(s), MaybeNan::new(m));
+        let (battle, end_s, end_m) = if iron {
+            tactics::ambush_changed(&stats, hp, s, m, melee, mask, &worn, form,
+                roster::mob(mob).ok_or("invalid encounter")?, prefix, elite, seed, &slots, &book, &stock, true)?
+        } else {
+            tactics::ambush(&stats, hp, s, m, melee, mask, &worn, form, mob, prefix, elite, seed, &slots, &book, &stock)?
+        };
         (battle, format!("OKA14\t{}\t{}", end_s.to_bits(), end_m.to_bits()))
     } else {
-        let battle = tactics::hunt(&stats, hp, stamina, mana, melee, mask, &worn, form,
-            mob, prefix, enemy, seed, &slots, &book, &stock)?;
+        let battle = if iron {
+            tactics::hunt_changed(&stats, hp, stamina, mana, melee, mask, &worn, form,
+                roster::mob(mob).ok_or("invalid encounter")?, prefix, enemy, seed, &slots, &book, &stock, true)?
+        } else {
+            tactics::hunt(&stats, hp, stamina, mana, melee, mask, &worn, form, mob, prefix, enemy, seed, &slots, &book, &stock)?
+        };
         (battle, String::from(if width == 14 { "OK14" } else { "OK" }))
     };
     let f = &battle.fight;

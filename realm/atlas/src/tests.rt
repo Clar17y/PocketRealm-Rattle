@@ -1,6 +1,6 @@
 use super::{
     Position, ALL_KNOWN, NO_RETURN, ZONE_COUNT, bit, cost, defeat, eligible, exit,
-    exit_chance, finish_exits, known, neighbors, plan, reveal_town, start, threshold,
+    exit_chance, finish_exits, known, neighbors, plan, plan_moved, possible, reveal_town, start, threshold,
     town, valid, valid_known,
 };
 
@@ -124,4 +124,31 @@ fn trigger_selection_and_completion_are_separate() {
     assert_eq!(finish_exits(2, 44_998, 44_999, 7), 7);
     assert_eq!(finish_exits(7, 0, 1, 199), 199);
     assert_eq!(exit(11, u32::MAX, 3, 0), (3, 0));
+}
+
+#[test]
+fn a_scroll_brings_the_character_to_a_town_that_is_not_home() {
+    let p = Position { zone:7, previous:6, home:0, known:ALL_KNOWN };
+    assert!(possible(p) && !valid(p));
+    assert_eq!(plan(p, 6, true, 600), Err("INVALID_STATE"));
+    // The free way back still counts, the town left behind stays a guest's town.
+    let back = plan_moved(p, 6, true, 0).unwrap();
+    assert!(back.breadcrumb && possible(back.arrival) && !valid(back.arrival));
+    assert_eq!(back.arrival, Position { zone:6, previous:7, ..p });
+    // Only walking in makes a town the home.
+    let there = plan_moved(back.arrival, 7, true, 0).unwrap();
+    assert_eq!(there.arrival, Position { home:7, ..p });
+    assert!(valid(there.arrival));
+    for bad in [
+        Position { home:6, ..p }, Position { zone:11, ..p }, Position { previous:0, ..p },
+        Position { known:1 | 2, previous:NO_RETURN, ..p }, Position { zone:0, previous:NO_RETURN, home:7, known:3 },
+    ] {
+        assert!(!possible(bad) && !valid(bad));
+        assert_eq!(plan_moved(bad, 6, true, 600), Err("INVALID_STATE"));
+    }
+    // Whoever walks is judged as before.
+    for target in 0..ZONE_COUNT {
+        let q = Position { zone:0, previous:NO_RETURN, home:0, known:ALL_KNOWN };
+        assert_eq!(plan(q, target, true, 600), plan_moved(q, target, true, 600));
+    }
 }

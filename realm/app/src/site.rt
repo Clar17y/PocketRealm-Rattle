@@ -4,6 +4,7 @@ use crate::event_log::Marks;
 use crate::hunt;
 use crate::journey::Journey;
 use crate::state::{as_u32, Game, Outcome, BAD_SAVE};
+use crate::wares::{BARE, Cover};
 use std::fmt::Write;
 
 pub const WORDS: usize = 33;
@@ -40,6 +41,7 @@ pub struct Attempt {
     pub skill_xp: u32,
     pub character_xp: u32,
     pub marks: Marks,
+    pub cover: Cover,
 }
 
 impl Attempt {
@@ -82,7 +84,7 @@ impl Rooms {
                        b.known, b.skill_xp, b.character_xp);
     }
 
-    pub fn decode(x: &[u64; WORDS], now: u64, mask: u32, stats: attributes::Stats, worn: crate::attire::Worn, form: styles::Form, marks: Marks) -> Outcome<Rooms> {
+    pub fn decode(x: &[u64; WORDS], now: u64, mask: u32, stats: attributes::Stats, worn: crate::attire::Worn, form: styles::Form, marks: Marks, cover: Cover) -> Outcome<Rooms> {
         let recipes = as_u32(x[0])?;
         if recipes > 15 { return Err(BAD_SAVE); }
         if x[1] == 0 {
@@ -110,13 +112,13 @@ impl Rooms {
             stats, worn, form, mask, at:x[1], id:as_u32(x[2])?, room, total, hp:as_u32(x[5])?, stamina:as_u32(x[6])?,
             mana:as_u32(x[7])?, level:as_u32(x[8])?, seed:as_u32(x[9])?, gold:as_u32(x[10])?,
             party, complete:as_u32(x[27])?, automatic:as_u32(x[28])?, elites:as_u32(x[29])?,
-            known:as_u32(x[30])?, skill_xp:as_u32(x[31])?, character_xp:as_u32(x[32])?, marks,
+            known:as_u32(x[30])?, skill_xp:as_u32(x[31])?, character_xp:as_u32(x[32])?, marks, cover,
         };
         if (mask & 8 != 0 && b.level < 8) || b.known > 15 || b.complete > 1 || b.automatic > room
             || b.elites > if total == 1 { 4 } else { 10 }
         { return Err(BAD_SAVE); }
         let f = b.battle().map_err(|_| BAD_SAVE)?;
-        if b.skill_xp > f.xp || b.character_xp != b.skill_xp * 3 / 10
+        if b.skill_xp > cover.most(f.xp) || cover.xp > f.cleared || b.character_xp != b.skill_xp * 3 / 10
             || b.complete != (f.cleared == 1 && room == total) as u32
             || b.automatic < f.cleared || b.automatic >= room + f.cleared
         { return Err(BAD_SAVE); }
@@ -206,7 +208,7 @@ pub fn play(g: &mut Game, id: u32, now: u64) -> Outcome<()> {
         stats:g.stats, worn, form, mask, at:now, id, room:p.room, total:den.site.size + 1,
         hp:v.hp, stamina:v.stamina, mana:v.mana, level:g.hero.melee,
         seed:g.field.seed, gold:g.field.gold, party, complete:0, automatic:0,
-        elites:0, known, skill_xp:0, character_xp:0, marks,
+        elites:0, known, skill_xp:0, character_xp:0, marks, cover:BARE,
     };
     let f = b.battle()?;
     after_battle(&mut g.hero, &mut g.gear, &mut g.rack, &f, now)?;

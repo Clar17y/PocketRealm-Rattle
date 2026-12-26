@@ -31,7 +31,8 @@ pub fn any_sighting(g: &Game) -> bool {
 }
 
 pub fn has_prefix_access(g: &Game) -> bool {
-    if g.quest_prefix { return true; }
+    // A tome writes a row for every variant as well.
+    if g.quest_prefix || crate::wares::any_complete(g) { return true; }
     // combat/startRouteService records even a direct defeat. Ambushes
     // only record victories, though the local seen mask covers both.
     // The journal retains just the last direct report on each map.

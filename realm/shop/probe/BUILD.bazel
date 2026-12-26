@@ -5,6 +5,9 @@ rattle_binary(
     deps = [
         "//realm/atlas:atlas",
         "//realm/attributes:attributes",
+        "//realm/field:field",
+        "//realm/harvest:harvest",
+        "//realm/progression:progression",
         "//realm/quests:quests",
         "//realm/shop:shop",
         "//realm/tokens:tokens",

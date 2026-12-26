@@ -378,7 +378,7 @@ fn reject_corrupt_pools_encounters_slots_and_old_injuries() {
     assert!(direct(161).is_err());
     // An event can leave a stronger one.
     let after = |enemy| hunt_changed(&s, 1, 103, 53, 1, 0, &[0; 12], styles::PLAIN,
-        roster::mob(0).unwrap(), 0, enemy, 1, &[plain(0)], &talents::EMPTY, &NONE);
+        roster::mob(0).unwrap(), 0, enemy, 1, &[plain(0)], &talents::EMPTY, &NONE, false);
     assert_eq!(after(160).unwrap(), old);
     assert_eq!(after(787).unwrap().fight.enemy, 787);
     assert!(after(788).is_err());
@@ -445,4 +445,28 @@ fn rewarded_light_template_matches_direct_and_automatic_fights() {
         assert_eq!(battle.fight, elite);
         assert_eq!((a.to_bits(), b.to_bits()), (x.to_bits(), y.to_bits()));
     }
+}
+
+#[test]
+fn iron_skin_never_hurts_and_shows_under_heavy_armour() {
+    let s = attributes::Stats { vitality:40, ..attributes::starter() };
+    let mut worn = [0; 12];
+    let mut longer = 0;
+    // No armour, the Ethereal Robes, a Spectral Robe and a Mithril Warplate.
+    for chest in [0, 36, 0xff00 | 116, 0xff00 | 104] {
+        worn[3] = chest;
+        let hero = styles::rewarded(&s, 300, 1, 0, &worn, styles::PLAIN, false).unwrap();
+        for mob in [0, 3, 14, 78, 82, 101] {
+            let m = roster::mob(mob).unwrap();
+            let fight = |iron| hunt_changed(&s, 300, 103, 53, 1, 0, &worn, styles::PLAIN, m, 0, 0, 90 + mob,
+                &[plain(0)], &talents::EMPTY, &NONE, iron).unwrap();
+            let (usual, iron) = (fight(false), fight(true));
+            assert!(iron.fight.hp >= usual.fight.hp && iron.fight.rounds >= usual.fight.rounds);
+            // Ten percent of less than ten points round down to nothing.
+            if hero.defence < 10 { assert_eq!(usual, iron); }
+            if iron.fight.rounds > usual.fight.rounds { longer += 1; }
+        }
+    }
+    // The difference is small. Only the warplate survives more rounds.
+    assert_eq!(longer, 3);
 }
