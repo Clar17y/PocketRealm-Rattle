@@ -1,0 +1,36 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+use Rattle.base64.crate.given as given
+use Rattle.base64.specs as specs
+from native.List use get_elem?, length
+from std.List use List, ◌++◌
+from std.Logic use ◌≢◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+abbrev pub push_base64 {𝓁} : given.push_base64-given {𝓁, _}
+push_base64 = record {
+  loop-rest = λ now. now.out.old ++ specs.written now.args.letters.now now.rest.now
+    ≡ now.args.out.old ++ specs.written now.args.letters.now now.args.bytes.now;
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub value {𝓁} : given.value-given {𝓁, _}
+value = record {
+  loop-i = λ now. (now.i-end ≡ 64) × now.i ≤ 64
+    × ((i : ℕ) → i < now.i → get_elem? now.args.letters.now i ≢ some now.args.letter);
+}
+
+abbrev pub read_base64 {𝓁} : given.read_base64-given {𝓁, _}
+read_base64 = record {
+  loop-rest = λ now.
+      specs.AreDifferent now.args.letters.now
+      → (all : List ℕ)
+      → specs.AreBytes all
+      → specs.written now.args.letters.now all ≡ now.args.text.now
+      → (more : List ℕ) × (all ≡ now.bytes ++ more) × specs.AreBytes more
+          × (specs.written now.args.letters.now more ≡ now.rest.now);
+  loop-rest-measure = λ now. length now.rest;
+}
