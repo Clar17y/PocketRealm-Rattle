@@ -37,6 +37,22 @@ The shared scheduler expires stale events and spawns new ones. Its due boss hook
 resolver and a locked roster. A recent system spawn proves that the scheduler ran. Without a shared clock
 for unsuccessful attempts, a tick that spawned nothing can still repeat its draw on the next request.
 World collects tax, kill XP and contract counts for final settlement. Until the shared settlement service
-is available, tax is credited last through the tax service. Victory and quest tracking still credit their
-own XP and contracts internally. The live transaction is atomic across logging and grants, including
+is available, tax takes the guild lock at the end of the action. Gathering and exploration count their
+contracts under that lock. Victory still credits its own XP and kill contracts internally. The live transaction is atomic across logging and grants, including
 failures for which the original has separate transactions. The board serializes concurrent spends instead of a 409.
+
+## Recorded differences
+
+The travel and forage series match in full. Exploration stores full combat journals in combat records only.
+The journey fight that follows exploration differs in the last decimal place of two hit rolls in battle history.
+The battle service writes its own journal without the precision conversion used for world activity logs.
+
+New items in ambush and cache updates follow grant order. The original fetchItemDTOs query has no order.
+In the second and third questing explorations the recorded order differs, including a cache gem before two
+earlier combat drops. Both sets of template IDs and quantities match. The comparison binds the new item IDs
+by array position, so the same permutations appear in its row comparisons.
+
+The tax series starts with two missing crafting actions. Their debits, materials, XP, achievements and
+contributions affect later travel, mining and exploration. Questing also includes battle room prefix and
+journal differences and unavailable Arena and crafting routes. These differences describe the integrated
+server used for this comparison and need checking again as the other parts arrive.

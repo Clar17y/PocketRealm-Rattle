@@ -113,7 +113,7 @@ impl Act for World {
     fn seed(&self) -> u32 { self.seed }
     fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
         let mut dues = Dues::default();
-        let done = match &self.action {
+        let mut done = match &self.action {
             Action::Zones => self.zones(tx),
             Action::Bestiary(book) => book.run(tx, &self.player),
             Action::Admin(cmd) => cmd.run(tx, &self.player),
@@ -124,7 +124,7 @@ impl Act for World {
             Action::Estimate(turns, id) => self.estimate(tx, *turns, id.as_deref()),
         }?;
         // M1: onlinesettle::settle belongs here once the shared services return dues.
-        if done.status < 300 { dues.finish(tx, &self.player)?; }
+        if done.status < 300 { dues.finish(tx, &self.player, &mut done)?; }
         Ok(done)
     }
 }
