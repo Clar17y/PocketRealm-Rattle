@@ -945,6 +945,7 @@ footer span {color:var(--accent); margin:0 7px}
 /* The desk of the host is made of tables and folded forms. */
 .host-page {overflow-wrap:anywhere; font-variant-numeric:tabular-nums}
 .host-page h2 {margin:30px 0 8px; color:#ffe3a1}
+.host-page .mail-page {margin-inline:0}
 .host-page .tools {justify-content:start; gap:4px 20px}
 .host-page .tools form {margin:0 0 0 auto}
 .host-page details {border-top:1px solid var(--edge)}

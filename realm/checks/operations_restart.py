@@ -45,6 +45,8 @@ KINDS = dict(turns=1, level=2, experience=3, skills=4, item=5, champion=6, zones
 GROUPS = ("combat.site", "combat.start", "crafting.action", "equipment.change", "exploration.estimate", "exploration.start",
           "gathering.action", "inventory.action", "pvp.action", "zones.travel")
 MINUTE = 60_000
+# Four events with hours to go. Nothing else can begin.
+BUSY = [NOW, 7, 4, *(n for zone in (1, 3) for template in (0, 1) for n in (template, zone, 0, NOW - HOUR))]
 
 
 def member(name):
@@ -668,7 +670,7 @@ def notices(app):
             require({key for key in after if after[key] != before.get(key)} == {FILE}, "one write")
             told(b, 1)
         with party.server(app, save, RESUME) as live:
-            page = told(live.login(A, 100), 0)
+            page = told(live.login(A, 101), 0)
             require(boss in page.html and "/play/notices-read" not in page.html, "still there and read")
             told(live.login(B, 100), 1)
             require(folder(save) == after, "reading a page writes nothing")
@@ -702,7 +704,7 @@ def reports(app):
                                dict(texts, title="a"*121), dict(texts, description="a"*4001), dict(texts, area=12)):
                     send(a, 400, **values)
                 html = expect(b.request("/reports"), 200).decode()
-                require("sword" not in html and "SUP-00000001" not in html, "nothing about others")
+                require("Lost my" not in html and "SUP-00000001" not in html, "nothing about others")
                 expect(b.request("/report/1"), 404)
                 page = host.page("/reports")
                 require(DESK+"/report/1" in page.links and DESK+"/report/2" in page.links, "the list")
@@ -786,7 +788,7 @@ def figures(held, hand):
     def table(page):
         rows = re.findall(r'<tr><th scope="row">([a-z.]+)</th><td>(\d+)</td>.*?<td>([\d.]+)%</td></tr>', page.html)
         return {name: (int(count), share) for name, count, share in rows}
-    with root(camp()) as save, replaced.object(party, "NOW", "live"):
+    with root(camp(**{EVENTS: events_file(BUSY)})) as save, replaced.object(party, "NOW", "live"):
         hand.clock(NOW)
         with party.server(held, save, RESUME) as live:
             host, a, b = Host(live), live.login(A, 100), live.login(B, 100)
@@ -814,17 +816,15 @@ def figures(held, hand):
             page = host.page("/figures").html
             require(all(f"{len(raw):,} of " in page for _, _, raw in party.snapshot(save).values()), "the size of each file")
             require(all(name in page for name in NAMES) and "Mining" in page, "everybody")
-            # The land may begin an event meanwhile, but the desk has nothing new to keep.
-            before = folder(save)[FILE]
-            hand.clock(first + 2*MINUTE)
-            host.page()
-            require(folder(save)[FILE] == before, "no write without a new answer")
+            with guard(save):
+                hand.clock(first + 2*MINUTE)
+                host.page()
             expect(a.request("/sites"), 200)
             hand.clock(first + 3*MINUTE)
             hand.stop(0)
             require(killed(live, hand, host.request), "killed before the next write")
         hand.stop()
-        require(any(FILE in path.name for path in save.parent.glob(".*.tmp.*")), "in the middle of its own file")
+        require([path.read_bytes()[:4] for path in save.parent.glob(".*.tmp.*")] == [b"PRO1"], "in the middle of its own file")
         require(counted(save) == want and remains(save, 1), "one minute lost")
         hand.clock(NOW + 2*HOUR)
         with party.server(held, save, RESUME) as live:
