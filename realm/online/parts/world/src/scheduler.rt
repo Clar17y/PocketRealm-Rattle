@@ -1,138 +1,23 @@
 #![dialect(Rust)]
 
-//! Exploration uses the same scheduler slot and spawn order as login.
-use crate::roll;
-use json::{Json, object};
-use onlineparts::encode;
-use onlineworks::{Done, Fault, Live, Target, Tx, Work};
-use rows::{Record, boss_encounters::BossEncounter, chat_messages::ChatMessage, world_events::WorldEvent};
+//! Player discoveries bypass the ambient spawn caps only for bosses.
+use super::*;
+use onlineevents::{templates, system_message, spawn, SpawnParams};
+use rows::world_events::WorldEvent;
 
-fn text(row: &rowbase::Row, i: usize) -> Work<String> { rowbase::text(row, i)?.ok_or(Fault::BadRow) }
-fn time(now: u64) -> Work<i64> { i64::try_from(now).map_err(|_| Fault::BadRow) }
-
-pub fn catch_up(tx: &mut Tx<'_>) -> Work<Done> {
+/// eventSchedulerService.ts:380. A system spawn proves that the scheduler ran in the last minute,
+/// even if its boss attempt found no candidates. Expiration still runs on every request.
+pub fn catch_up(tx: &mut Tx<'_>, done: &mut Done) -> Work<()> {
     let now = tx.now;
-    let mut done = Done { status: 204, ..Done::default() };
-    let wild = tx.ask("SELECT id, name FROM zones WHERE zone_type = 'wild' ORDER BY is_starter DESC, difficulty, name", &[])?;
-    if wild.is_empty() { return Ok(done); }
-    let mut zones = Vec::new();
-    for row in &wild { zones.push((text(row, 0)?, text(row, 1)?)); }
-    let recent = tx.ask("SELECT 1 FROM boss_encounters b JOIN world_events e ON e.id = b.event_id \
-        WHERE b.status IN ('waiting','in_progress') OR e.started_at >= TIMESTAMP 'epoch' + $1::bigint * INTERVAL '1 ms' \
-        - INTERVAL '12 hours' LIMIT 1", &[&now])?;
-    if recent.is_empty() && boss(tx, &mut done, &zones)? { return Ok(done); }
-    let blocked = tx.ask("SELECT 1 FROM world_events WHERE started_at >= TIMESTAMP 'epoch' + $1::bigint * INTERVAL '1 ms' \
-        - INTERVAL '30 minutes' UNION ALL SELECT 1 FROM world_events WHERE status = 'active' AND type <> 'boss' \
-        HAVING count(*) >= 4", &[&now])?;
-    if blocked.is_empty() { ambient(tx, &mut done, &zones)?; }
-    Ok(done)
-}
-
-fn pick<'a, T>(tx: &mut Tx<'_>, options: &'a [T]) -> Work<&'a T> {
-    let last = u32::try_from(options.len().checked_sub(1).ok_or(Fault::BadRow)?).map_err(|_| Fault::BadRow)?;
-    tx.rng.unit();
-    options.get(wilds::roll(0, last, tx.rng.x) as usize).ok_or(Fault::BadRow)
-}
-
-fn announce(tx: &mut Tx<'_>, done: &mut Done, zone: Option<&str>, body: String) -> Work<()> {
-    let channel = zone.map_or_else(|| "world".to_string(), |id| format!("zone:{id}"));
-    let kind = if zone.is_some() { "zone" } else { "world" };
-    let row = ChatMessage { channel_type: kind.to_string(), channel_id: channel.clone(),
-        player_id: "00000000-0000-0000-0000-000000000000".to_string(), username: "System".to_string(),
-        message: body.chars().take(200).collect(), message_type: "system".to_string(), ..Default::default() }
-        .create(tx, &["message_type"])?;
-    let value = object! { "id": row.id, "channelType": kind, "channelId": channel.as_str(), "playerId": row.player_id,
-        "username": row.username, "message": body, "messageType": "system", "createdAt": onlineturns::iso(tx.now) };
-    done.live.push(Live { to: Target::Room(format!("chat:{channel}")), event: "chat:message".to_string(), json: encode(&value) });
-    Ok(())
-}
-
-fn boss(tx: &mut Tx<'_>, done: &mut Done, zones: &[(String, String)]) -> Work<bool> {
-    let (id, zone) = pick(tx, zones)?;
-    let rows = tx.ask("SELECT id, name, coalesce(boss_base_hp, hp) FROM mob_templates WHERE is_boss AND id IN \
-        (SELECT m.mob_template_id FROM mob_family_members m JOIN zone_mob_families z USING (mob_family_id) WHERE z.zone_id = $1)",
-        &[id])?;
-    let mut options = Vec::new();
-    for row in &rows { options.push((text(row, 0)?, text(row, 1)?, row.get_i32(2).ok().flatten().ok_or(Fault::BadRow)?)); }
-    if options.is_empty() { return Ok(false); }
-    let (mob, name, hp) = pick(tx, &options)?;
-    if !tx.ask("SELECT 1 FROM world_events WHERE zone_id = $1 AND status = 'active' \
-        HAVING count(*) >= 2 OR bool_or(effect_type = 'damage_up')", &[id])?.is_empty() { return Ok(false); }
-    let event = WorldEvent { kind: "boss".to_string(), zone_id: Some(id.clone()), title: format!("{name} Appears"),
-        description: format!("A fearsome {name} has been spotted in {zone}!"), effect_type: "damage_up".to_string(),
-        ..Default::default() }.create(tx, &[])?;
-    BossEncounter { event_id: event.id, mob_template_id: mob.clone(), current_hp: *hp, max_hp: *hp, base_hp: *hp,
-        next_round_at: Some(time(tx.now.saturating_add(900_000))?), ..Default::default() }.create(tx, &[])?;
-    announce(tx, done, None, format!("A boss has appeared in {zone}: {name}!"))?;
-    announce(tx, done, Some(id), format!("A boss has appeared: {name}! Sign up for the raid!"))?;
-    Ok(true)
-}
-
-fn ambient(tx: &mut Tx<'_>, done: &mut Done, zones: &[(String, String)]) -> Work<()> {
-    let world = tx.rng.unit() < 0.5;
-    let mut occupied = Vec::new();
-    for r in &tx.ask("SELECT zone_id, effect_type FROM world_events WHERE status = 'active'", &[])? {
-        if let Some(id) = r.get_text(0).map_err(|_| Fault::BadRow)? { occupied.push((id.to_string(), text(r, 1)?)); }
-        else if world { return Ok(()); }
+    let recent = tx.ask("SELECT 1 FROM world_events WHERE created_by='system'
+        AND started_at > timestamp 'epoch' + $1::bigint * interval '1 ms' - interval '1 minute'
+        AND started_at <= timestamp 'epoch' + $1::bigint * interval '1 ms' LIMIT 1", &[&now])?;
+    if !recent.is_empty() {
+        onlineevents::expire_stale(tx, &mut done.live)?;
+        return Ok(());
     }
-    let mut effects = Vec::new();
-    let (zone, name) = if world { (None, String::new()) } else {
-        let free: Vec<_> = zones.iter().filter(|(id, _)| !occupied.iter().any(|(z, _)| z == id)).cloned().collect();
-        let (id, name) = pick(tx, if free.is_empty() { zones } else { &free })?;
-        for (z, effect) in occupied { if z == *id { effects.push(effect); } }
-        if effects.len() >= 2 { return Ok(()); }
-        (Some(id.clone()), name.clone())
-    };
-    let mut relevant = Vec::new();
-    if world {
-        let rows = tx.ask("WITH here AS (SELECT DISTINCT z.id FROM players p JOIN zones z ON p.current_zone_id = z.id \
-            WHERE z.zone_type = 'wild') SELECT f.name FROM mob_families f JOIN zone_mob_families m ON m.mob_family_id = f.id \
-            JOIN here h ON h.id = m.zone_id UNION SELECT r.resource_type FROM resource_nodes r JOIN here h ON h.id = r.zone_id", &[])?;
-        for row in &rows { relevant.push(text(row, 0)?); }
-    }
-    let range = if world { 15..worldevents::COUNT } else { 0..15 };
-    let eligible: Vec<u32> = range.filter(|&i| {
-        !effects.iter().any(|s| s == roll::effect(i)) &&
-            (relevant.is_empty() || roll::fixed(i).is_none_or(|t| relevant.iter().any(|v| v.eq_ignore_ascii_case(t))))
-    }).collect();
-    if eligible.is_empty() { return Ok(()); }
-    tx.rng.unit();
-    let Some(i) = roll::select(&eligible, tx.rng.x) else { return Ok(()) };
-    let family = roll::family(i);
-    let mut event = WorldEvent { zone_id: zone, effect_type: roll::effect(i).to_string(),
-        kind: if (6..34).contains(&i) || family { "mob" } else { "resource" }.to_string(),
-        effect_value: f64::from(worldevents::effect(i).1) / 100.0,
-        expires_at: Some(time(tx.now.saturating_add(worldevents::lifetime(i)))?), ..Default::default() };
-    let mut target = String::new();
-    if world || family || matches!(i, 4 | 5) {
-        let rows = if family {
-            tx.ask("SELECT f.id, f.name FROM zone_mob_families m JOIN mob_families f ON f.id = m.mob_family_id \
-                WHERE $1::text IS NULL OR m.zone_id = $1", &[&event.zone_id])?
-        } else {
-            tx.ask("SELECT resource_type, resource_type FROM resource_nodes WHERE $1::text IS NULL OR zone_id = $1", &[&event.zone_id])?
-        };
-        let mut options = Vec::new();
-        for r in &rows {
-            let pair = (text(r, 0)?, text(r, 1)?);
-            if family || !options.contains(&pair) { options.push(pair); }
-        }
-        if options.is_empty() { return Ok(()); }
-        let (id, label) = if let Some(t) = roll::fixed(i) {
-            let Some(pair) = options.iter().find(|(_, s)| s.eq_ignore_ascii_case(t)) else { return Ok(()) };
-            pair
-        } else { pick(tx, &options)? };
-        target = label.clone();
-        if family { event.target_family = Some(id.clone()); } else { event.target_resource = Some(label.clone()); }
-    }
-    let (title, description) = worldevents::text(i);
-    event.title = title.replacen("{target}", &target, 1);
-    event.description = description.replace("{target}", &target);
-    event.create(tx, &[])?;
-    let summary = format!("{} \u{2014} {}", event.title, event.description);
-    if let Some(id) = event.zone_id {
-        announce(tx, done, None, format!("New event in {name}: {summary}"))?;
-        announce(tx, done, Some(&id), format!("New event: {summary}"))
-    } else { announce(tx, done, None, format!("World event: {summary}")) }
+    // Due rounds need a shared resolver with the roster locked before the player.
+    onlineevents::check_and_spawn(tx, &mut done.live, |_, _| Ok(()))
 }
 
 /// explorationOutcomeService.ts:295. Discovery rolls for a boss before choosing a zone-wide event.
@@ -145,16 +30,16 @@ pub fn discover(tx: &mut Tx<'_>, done: &mut Done, id: &str, name: &str, turn: u3
              WHERE z.zone_id=$1::text)", &[&id])?;
         if !mobs.is_empty() {
             let row = mobs.get((tx.rng.unit() * mobs.len() as f64) as usize).ok_or(Fault::BadRow)?;
-            let mob = text(row, 1)?;
+            let mob = string(row, 1)?;
             let hp = rowbase::int(row, 2)?.ok_or(Fault::BadRow)?;
             let title = format!("{mob} Awakens");
             let event = WorldEvent { kind: "boss".into(), zone_id: Some(id.into()), title: title.clone(),
                 description: format!("A powerful {mob} has appeared in {name}!"), effect_type: "damage_up".into(),
                 created_by: "player_discovery".into(), ..Default::default() }.create(tx, &["created_by"])?;
-            let raid = BossEncounter { event_id: event.id.clone(), mob_template_id: text(row, 0)?, current_hp: hp, max_hp: hp,
-                base_hp: hp, next_round_at: Some(time(tx.now.saturating_add(900_000))?), ..Default::default() }.create(tx, &[])?;
-            announce(tx, done, None, format!("A boss has appeared in {name}: {title}!"))?;
-            announce(tx, done, Some(id), format!("{mob} has awakened! Rally adventurers to defeat it."))?;
+            let raid = onlineevents::create_boss_encounter(tx, &event.id, &string(row, 0)?, hp)?;
+            system_message(tx, "world", "world", &format!("A boss has appeared in {name}: {title}!"), false, &mut done.live)?;
+            system_message(tx, "zone", &format!("zone:{id}"),
+                &format!("{mob} has awakened! Rally adventurers to defeat it."), false, &mut done.live)?;
             let description = format!("You discovered a boss: **{title}** \u{2014} a powerful {mob} has appeared in {name}!");
             let details = object! { "eventId": event.id, "eventTitle": title, "bossEncounterId": raid.id, "bossMobName": mob };
             return Ok(Some(object! { "turn": turn, "type": "event_discovery", "description": description, "details": details }));
@@ -162,19 +47,17 @@ pub fn discover(tx: &mut Tx<'_>, done: &mut Done, id: &str, name: &str, turn: u3
     }
     tx.rng.unit();
     let i = worldevents::found(wilds::roll(0, 9, tx.rng.x));
-    let effect = roll::effect(i);
-    let blocked = tx.ask("SELECT 1 FROM world_events WHERE status='active' AND zone_id=$1::text
-        HAVING count(*)>=2 OR bool_or(effect_type=$2::text)
-        UNION ALL SELECT 1 FROM world_events WHERE status='active' AND type<>'boss' HAVING count(*)>=4", &[&id, &effect])?;
-    if !blocked.is_empty() { return Ok(None); }
-    let (title, description) = worldevents::text(i);
-    let event = WorldEvent { kind: if i < 4 { "resource" } else { "mob" }.into(), zone_id: Some(id.into()),
-        title: title.into(), description: description.into(), effect_type: effect.into(),
-        effect_value: f64::from(worldevents::effect(i).1) / 100.0,
-        expires_at: Some(time(tx.now.saturating_add(worldevents::lifetime(i)))?), created_by: "player_discovery".into(),
-        ..Default::default() }.create(tx, &["created_by"])?;
-    announce(tx, done, None, format!("New event in {name}: {title} \u{2014} {description}"))?;
-    let details = object! { "eventId": event.id, "eventTitle": title };
+    let template = templates::get(i as usize).ok_or(Fault::BadRow)?;
+    let Some(event) = spawn(tx, &SpawnParams {
+        kind: template.kind.into(), zone_id: Some(id.into()), title: template.title.into(),
+        description: template.description.into(), effect_type: template.effect_type.into(), effect_value: template.effect_value,
+        target_mob_id: None, target_family: None, target_resource: None,
+        duration_hours: Some(templates::duration_hours(template.index)), created_by: "player_discovery".into(),
+    })? else { return Ok(None) };
+    let title = event.row.title;
+    let description = event.row.description;
+    system_message(tx, "world", "world", &format!("New event in {name}: {title} \u{2014} {description}"), false, &mut done.live)?;
+    let details = object! { "eventId": event.row.id, "eventTitle": title.as_str() };
     let message = format!("You triggered a world event: **{title}** \u{2014} {description}");
     Ok(Some(object! { "turn": turn, "type": "event_discovery", "description": message, "details": details }))
 }

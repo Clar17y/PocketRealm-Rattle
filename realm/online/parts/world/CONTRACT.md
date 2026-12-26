@@ -9,6 +9,7 @@ The actor and the guards come from the authenticated route. The eight admin rout
   when leaving a town. Generate all road chances before choosing the first opponent.
 - The estimate applies the guild rate first. Exploration debits the gross offer and simulates the post-tax turns.
   The tutorial uses 100 turns and a single encounter at turn 50, preferring the Field Mouse without a selection draw.
+  A refusal after combat preparation retains newly created skill allocations and any scheduler changes.
   Ordinary exploration draws the six event channels in traversal order. A successful exit or event closes its channel.
   The second pass chooses enemies, rooms, resources, caches and exits in turn order. Open caches after combat.
 - Ambushes retain fractional stamina and mana, HP and the remaining potions. Stop on defeat and refund the unused
@@ -22,12 +23,20 @@ The actor and the guards come from the authenticated route. The eight admin rout
 - Admin reads project templates and connections. Teleport changes location only. Discover-all, teleport and spawns
   record their audit in the same transaction.
 
+An activity log records fractional numbers to 16 significant digits. Keep the full precision in responses.
+For the same player, a second request sees the balances and discoveries of the first. Recovery of a lost
+commit uses the worker receipt. The transaction trials check this on a 2,500-turn exploration.
+
 ## Integration limits
 
 The combat adapter resolves catalog identities for tactics, including spell and equipment data. Enemy pool membership,
 levels, stats and encounter weights come from rows. Unknown catalog identities fail the action. Stacked shop and guild
 combat bonuses can round differently because the kernel combines them before rounding. Travel overflow uses the
 fighter service's per-victory sessions and returns the last ID, while the original batches them at journey end.
-The scheduler uses the login spawn rules locally pending integration of the shared scheduler. It does not settle
-due boss rounds or expire stale events itself. The live transaction is atomic across logging and grants, including
+The shared scheduler expires stale events and spawns new ones. Its due boss hook still needs a shared
+resolver and a locked roster. A recent system spawn proves that the scheduler ran. Without a shared clock
+for unsuccessful attempts, a tick that spawned nothing can still repeat its draw on the next request.
+World collects tax, kill XP and contract counts for final settlement. Until the shared settlement service
+is available, tax is credited last through the tax service. Victory and quest tracking still credit their
+own XP and contracts internally. The live transaction is atomic across logging and grants, including
 failures for which the original has separate transactions. The board serializes concurrent spends instead of a 409.
