@@ -12,10 +12,17 @@ fn answer(line: &str) -> Option<String> {
     let fields: Vec<&str> = line.split('\t').collect();
     match fields[..] {
         ["HASH", password, salt, cost] => {
+            let password = bytes(password)?;
+            let cost: u32 = cost.parse().ok()?;
+            if password.len() as u64 >= 1 << 50 || cost > 31 { return None; }
             let salt = bytes(salt)?.try_into().ok()?;
-            String::from_utf8(bcrypt::hash(&bytes(password)?, &salt, cost.parse().ok()?)).ok()
+            String::from_utf8(bcrypt::hash(&password, &salt, cost)).ok()
         }
-        ["MATCH", password, stored] => Some(bcrypt::matches(&bytes(password)?, stored.as_bytes()).to_string()),
+        ["MATCH", password, stored] => {
+            let password = bytes(password)?;
+            if password.len() as u64 >= 1 << 50 { return None; }
+            Some(bcrypt::matches(&password, stored.as_bytes()).to_string())
+        }
         _ => None,
     }
 }

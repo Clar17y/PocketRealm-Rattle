@@ -10,14 +10,27 @@ Consume those as well as the requests returned by look. A stale answer is ignore
 The listener and all sockets are nonblocking. One epoll batch takes at most 256 events.
 Accept at most 64 peers per listener event. On resource failure pause the listener until
 the next sweep. A read takes up to 16 KiB and a write up to 64 KiB. The defaults are
-4,096 clients, 75 seconds of idle time and 10 seconds for a whole request or a queued
-answer. After four immediate replies a busy pipeline yields to epoll. The combined length
-of buffered responses and partial bodies above each connection's first 16 KiB is limited
-to 128 MiB. The peer exceeding it is dropped. This excludes allocator overhead, read and
+4,096 clients, 75 seconds of idle time, 10 seconds for a whole request and for each part
+of an answer that the client takes, and two minutes for a whole answer.
+After four immediate replies a busy pipeline yields to epoll. The combined length
+of buffered responses, partial bodies and unfinished live messages (Door::hold) above each
+connection's first 16 KiB is limited to 128 MiB. Beyond that the connection that holds most
+is dropped, whoever came last. This excludes allocator overhead, read and
 head buffers, dispatched work, events handed to the caller and the kernel's queues.
 Fragmentation and the interim 100 response do not renew the request deadline.
 Deadlines are checked every half second while look runs. The application owns the deadline
 for a dispatched request, including a long poll. shut stops admission and marks replies final.
+
+When all places are taken, a new peer gets that of the connection which has been quiet
+longest, also in the middle of a head or a body. A connection that waits for an answer, still
+reads one or is a stream keeps its place. If all are like that, the new peer is refused.
+At most seven eighths of the places become streams. One address has at most 256 connections
+(Limits::address, the setting PER_ADDRESS of the server). A connection counts for the address
+that the request limits see in its last request. The next one gets 429 RATE_LIMITED and ends.
+Door::shut closes the listener and every connection that has nothing to wait for. Streams stay until
+close, so that the live part can say goodbye. Door::under_way tells whether a request is still coming in
+or waits for its answer.
+A ticket keeps the address of its request, so Door::limit counts also for somebody who has left.
 
 See [onlinewords](../words/CONTRACT.md) for framing. A framing error gets a final HTTP
 status with zero length. After an early refusal, half-close the writer and drain unread

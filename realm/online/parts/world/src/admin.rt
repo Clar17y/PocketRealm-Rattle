@@ -103,6 +103,11 @@ fn zones(tx: &mut Tx<'_>) -> Work<Json> {
     Ok(object! { "zones": zones })
 }
 
+// The original sends a decimal as text without the zeros at its end.
+fn decimal(digits: &str) -> &str {
+    if digits.contains('.') { digits.trim_end_matches('0').trim_end_matches('.') } else { digits }
+}
+
 fn nodes(tx: &mut Tx<'_>, filter: Option<&str>) -> Work<Json> {
     let mut nodes = Vec::new();
     let query = rows::resource_nodes::TABLE.select() + " WHERE $1::text IS NULL OR zone_id=$1
@@ -113,7 +118,8 @@ fn nodes(tx: &mut Tx<'_>, filter: Option<&str>) -> Work<Json> {
         let n = ResourceNode::read(r)?;
         let name = names.get(&n.zone_id).ok_or(Fault::BadRow)?;
         nodes.push(object! { "id": n.id, "zoneId": n.zone_id, "resourceType": n.resource_type, "skillRequired": n.skill_required,
-            "levelRequired": f64::from(n.level_required), "baseYield": f64::from(n.base_yield), "discoveryChance": n.discovery_chance,
+            "levelRequired": f64::from(n.level_required), "baseYield": f64::from(n.base_yield),
+            "discoveryChance": decimal(&n.discovery_chance),
             "minCapacity": f64::from(n.min_capacity), "maxCapacity": f64::from(n.max_capacity),
             "discoveryWeight": f64::from(n.discovery_weight), "zone": object! { "name": name.as_str() } });
     }
@@ -170,4 +176,16 @@ fn encounter(tx: &mut Tx<'_>, player: &str, family: &str, zone: &str, size: &str
         "mobs": contents, "discoveredAt": onlineturns::iso(tx.now), "sourceLogId": Json::Null, "currentRoom": 1u32,
         "roomStrategy": Json::Null, "roomCarryState": Json::Null, "totalRooms": f64::from(rooms) };
     Ok(json(200, &object! { "success": true, "site": view }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decimals_lose_only_the_zeros_at_their_end() {
+        for (stored, sent) in [("0.2500", "0.25"), ("0.0000", "0"), ("1.0000", "1"), ("0.1005", "0.1005"), ("10", "10")] {
+            assert_eq!(decimal(stored), sent);
+        }
+    }
 }

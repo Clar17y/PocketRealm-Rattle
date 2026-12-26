@@ -176,7 +176,8 @@ pub fn head(bytes: &[u8]) -> Result<Head, u16> {
     }
     if (!host && !old) || (length && h.chunked) { return Err(400); }
     h.last |= old && !keep;
-    if websocket || change || version || h.key.is_some() {
+    // Some proxies send Connection: upgrade with every request. Without an offer it means nothing.
+    if websocket || version || h.key.is_some() {
         if !websocket || !change || !version || old || h.last || h.request.method != Method::Get ||
             h.length != 0 || h.chunked || h.expect || !h.key.as_deref().is_some_and(valid_key) { return Err(400); }
         h.request.upgrade = true;

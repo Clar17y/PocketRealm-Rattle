@@ -1,7 +1,6 @@
 #![dialect(Rust)]
 
 use super::*;
-use onlineworks::Live;
 
 impl World {
     pub(super) fn available(&self, tx: &mut Tx<'_>, run: impl FnOnce(&mut Tx<'_>) -> Work<Done>) -> Work<Done> {
@@ -14,25 +13,6 @@ impl World {
         Ok(done)
     }
 
-    pub(super) fn achievements(&self, tx: &mut Tx<'_>, spent: u32, actions: u32, deaths: u32,
-        keys: &[&str], families: &[String], live: &mut Vec<Live>) -> Work<()> {
-        if spent > 0 || actions > 0 || deaths > 0 {
-            tx.ask("INSERT INTO player_stats(player_id,total_turns_spent,total_gathering_actions,total_deaths,updated_at)
-                VALUES ($1::text,$2::integer,$3::integer,$4::integer,timestamp 'epoch'+$5::bigint*interval '1 ms')
-                ON CONFLICT(player_id) DO UPDATE SET total_turns_spent=player_stats.total_turns_spent+excluded.total_turns_spent,
-                total_gathering_actions=player_stats.total_gathering_actions+excluded.total_gathering_actions,
-                total_deaths=player_stats.total_deaths+excluded.total_deaths,updated_at=excluded.updated_at",
-                &[&self.player, &spent, &actions, &deaths, &tx.now.to_string()])?;
-        }
-        if keys.is_empty() && families.is_empty() { return Ok(()); }
-        let mut awards = onlineprogress::check(tx, &self.player, keys, None)?;
-        for family in families { awards.extend(onlineprogress::check(tx, &self.player, &[], Some(family))?); }
-        if !awards.is_empty() { onlineprogress::emit(tx, &self.player, &awards, live)?; }
-        Ok(())
-    }
-}
-
-impl World {
     pub(super) fn spend(&self, tx: &mut Tx<'_>, amount: u32) -> Work<Result<Json, Done>> {
         use onlineturns::Change;
         Ok(match onlineturns::change(tx, &self.player, amount, false)? {

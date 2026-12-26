@@ -17,12 +17,14 @@ pub struct Settings {
     pub workers: usize,
     /// Actions that may wait.
     pub places: usize,
+    /// Requests of one player or one account that may wait.
+    pub each: usize,
     /// How long one waits at most before the first statement.
     pub patience: Duration,
 }
 
 impl Default for Settings {
-    fn default() -> Self { Self { workers: 8, places: 2_048, patience: Duration::from_secs(8) } }
+    fn default() -> Self { Self { workers: 8, places: 2_048, each: 32, patience: Duration::from_secs(8) } }
 }
 
 /// What a worker is asked, and who gets the answer.
@@ -70,20 +72,31 @@ impl Board {
         }
     }
 
-    /// Puts an action on the board. A worker calls `tell` exactly once with its result.
+    /// Puts an action of the server itself on the board. A worker calls `tell` exactly once with its result.
     pub fn put(&self, act: Box<dyn Act + Send>, tell: impl FnOnce(Result<Done, Failure>) + Send + 'static) -> Result<(), Full> {
-        self.put_since(Instant::now(), act, tell)
+        self.place(Instant::now(), self.settings.places, act, tell)
     }
 
-    /// A request resumed after a database guard keeps the original admission time.
+    /// The same for a request. It keeps the time of its admission, also after a database guard, and
+    /// nobody can fill the board with requests of one player.
     pub fn put_since(&self, since: Instant, act: Box<dyn Act + Send>,
                      tell: impl FnOnce(Result<Done, Failure>) + Send + 'static) -> Result<(), Full> {
-        let mut keys: Vec<u64> = act.players().iter().map(|player| number(&format!("p/{player}"))).collect();
-        keys.extend(act.shared_keys().iter().map(|key| number(key)));
+        self.place(since, self.settings.each, act, tell)
+    }
+
+    fn place(&self, since: Instant, most: usize, act: Box<dyn Act + Send>,
+             tell: impl FnOnce(Result<Done, Failure>) + Send + 'static) -> Result<(), Full> {
+        let shared = act.shared_keys();
+        // Many players may wait for one boss, but only one person sends for a player or an account.
+        let mut own: Vec<u64> = act.players().iter().map(|player| number(&format!("p/{player}"))).collect();
+        own.extend(shared.iter().filter(|key| key.starts_with("account/")).map(|key| number(key)));
+        let mut keys = own.clone();
+        keys.extend(shared.iter().map(|key| number(key)));
         keys.sort_unstable();
         keys.dedup();
         let mut waiting = self.waiting.lock().unwrap();
-        if !waiting.open || waiting.jobs.len() >= self.settings.places { return Err(Full); }
+        if !waiting.open || waiting.jobs.len() >= self.settings.places
+            || own.iter().any(|key| waiting.keys.iter().filter(|keys| keys.contains(key)).count() >= most) { return Err(Full); }
         waiting.keys.push(keys.clone());
         waiting.jobs.push_back(Job { act, keys, since, tell: Box::new(tell) });
         drop(waiting);

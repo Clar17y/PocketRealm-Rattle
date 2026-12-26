@@ -6,6 +6,7 @@ Pass elapsed and Unix milliseconds on every step. Elapsed time must advance
 even in a replay with frozen game time. Call Tick while quiet. Consume effects
 in order before the next input. Report lost streams and requests with Gone.
 
+- Stop ends all sessions and opens no other one. The clients come back by themselves.
 - handshake expects the raw query after the question mark. The HTTP layer
   owns origin policy, preflight, upgrade validation, content types and framing.
   It must wait long enough for a heartbeat on a held GET. Begin can reserve a
@@ -26,14 +27,24 @@ in order before the next input. Report lost streams and requests with Gone.
 - Chat asks the application to rate check and save a validated message, or to
   confirm admin status and handle a pin command. The application supplies all
   IDs and persisted values. Return Direct errors or Publish after commit.
-  Scoped Publish must include authorized player IDs, otherwise nobody receives it.
-  Remove stale listeners on that list's authority. Boss and expedition events
+  The room of a zone or a guild needs members: ask Hub::players who listens there,
+  look up only them, and say for each whether he still belongs to it. Whoever does not
+  leaves the room. Somebody who came after the question gets nothing and stays. Without
+  members nobody receives it. Boss and expedition events
   use chat. Publish chat:pinned with null id to clear a pin.
 - Presence counts sockets and coalesces changes for one second. Revoke addresses
   an account or player. It detaches immediately, emits session:revoked before
   41, then closes. Pending terminal polling data expires after 20 seconds.
 
 Resource limits beyond the original are explicit. The caller bounds sessions.
+At most 256 sessions are without a sign-in. The oldest of them ends when another
+one opens, also when all places are taken. A player has at most 8 sessions. The
+ninth ends the oldest with 41, after which the original's client does not come back
+by itself. All sessions of a player together send at most 20 events within ten
+seconds, whatever they are. The next ones get chat:error RATE_LIMITED here and the
+application never sees them. The counts of all players begin again at the same time.
+A message or batch before the sign-in has at most 20 KiB. Held tells the caller how
+many bytes of an unfinished WebSocket message are kept here.
 The limit is 1,000,000 bytes per message or polling batch, 128 packets per
 polling batch or completed messages per WebSocket read, 16 waiting membership
 checks per socket, 16 KiB tokens, 256-byte channel and zone IDs and 256 cached

@@ -35,6 +35,8 @@ enum Action {
     Bestiary(bestiary::Book),
     Admin(admin::Command),
     Explore(explore::Request),
+    /// An exploration with wrong fields. The original looks for a lockout before it reads them.
+    Wrong(Refusal),
     Nodes(gathering::Query),
     Mine(String, u32),
     Travel(String),
@@ -81,6 +83,7 @@ pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, se
             zone: zone_id.clone(), turns: *turns, tier: *tier, tracking: tracking_family_id.clone(),
             prospect: prospecting_resource_node_id.clone(),
         }),
+        (Method::Post, "/api/v1/exploration/start", Input::Refused(error)) => Action::Wrong(error.clone()),
         (Method::Get, "/api/v1/bestiary", Input::Empty) => Action::Bestiary(bestiary::Book::Monsters),
         (Method::Get, "/api/v1/bestiary/bosses", Input::Empty) => Action::Bestiary(bestiary::Book::Bosses),
         (Method::Get, "/api/v1/bestiary/expeditions", Input::Empty) => Action::Bestiary(bestiary::Book::Expeditions),
@@ -107,6 +110,7 @@ impl Act for World {
         match self.action {
             Action::Estimate(..) | Action::Bestiary(_) => Mode::Snapshot,
             Action::Admin(ref cmd) if cmd.snapshot() => Mode::Snapshot,
+            Action::Zones | Action::Nodes(_) | Action::Wrong(_) => Mode::View,
             _ => Mode::Write,
         }
     }
@@ -118,6 +122,7 @@ impl Act for World {
             Action::Bestiary(book) => book.run(tx, &self.player),
             Action::Admin(cmd) => cmd.run(tx, &self.player),
             Action::Explore(req) => self.explore(tx, req, &mut dues),
+            Action::Wrong(error) => self.available(tx, |_| Ok(refused(error, &self.request))),
             Action::Nodes(q) => self.nodes(tx, q),
             Action::Mine(id, turns) => self.available(tx, |tx| self.mine(tx, id, *turns, &mut dues)),
             Action::Travel(dest) => self.travel(tx, dest, &mut dues),

@@ -1,7 +1,6 @@
 """Disposable database exercises for the battle service and routes."""
 from concurrent.futures import ThreadPoolExecutor
 import json
-from pathlib import Path
 import subprocess
 import sys
 import time
@@ -14,8 +13,7 @@ ZONE = "49b2bb4e-feef-4000-8000-000000000101"
 
 
 def prepare():
-    schema = Path.cwd().parent / "tree/realm/online/parts/battle/private.sql"
-    sql(schema.read_text())
+    # Exercise the server's first-write installation on a fresh database.
     sql(f"""
         INSERT INTO zones(id,name,travel_cost,zone_type) VALUES ('{ZONE}','Forest Edge',1,'wilderness'),('town','Millbrook',1,'town');
         INSERT INTO mob_families(id,name,site_noun_small,site_noun_medium,site_noun_large)
@@ -88,7 +86,7 @@ def adjacent(s):
 
 
 def manual(s):
-    who, path = site(523, 2, 0)
+    who, path = site(523, 2)
     def post(action):
         status, body, _ = s.ask("POST", path + action, who, {})
         assert status == 200, (action, status, body)
@@ -103,7 +101,7 @@ def manual(s):
         result = post("round")
         if result["outcome"] != "ongoing":
             break
-    assert result["siteCleared"]
+    assert result["siteCleared"], result
     status, body, _ = s.ask("POST", path + "round", who, {})
     assert status == 400 and body["error"]["code"] == "NO_COMBAT_SESSION"
     settled(who, 2)
