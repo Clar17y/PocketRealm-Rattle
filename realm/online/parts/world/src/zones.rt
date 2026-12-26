@@ -80,9 +80,14 @@ impl World {
             let id = string(row, 0)?;
             if !ids.contains(&id) { ids.push(id); }
         }
-        tx.ask("INSERT INTO player_zone_discoveries(id,player_id,zone_id,discovered_at)
-            SELECT gen_random_uuid()::text,$1::text,id,timestamp 'epoch'+$3::bigint*interval '1 ms' FROM unnest($2::text[]) AS u(id)
-            ON CONFLICT DO NOTHING", &[&self.player, &ids, &tx.now.to_string()])?;
+        let known = tx.ask("SELECT zone_id FROM player_zone_discoveries WHERE player_id=$1::text AND zone_id=ANY($2::text[])",
+            &[&self.player, &ids])?;
+        // The map is a page. It begins without the right to write, even to write nothing.
+        if known.len() < ids.len() {
+            tx.ask("INSERT INTO player_zone_discoveries(id,player_id,zone_id,discovered_at)
+                SELECT gen_random_uuid()::text,$1::text,id,timestamp 'epoch'+$3::bigint*interval '1 ms' FROM unnest($2::text[]) AS u(id)
+                ON CONFLICT DO NOTHING", &[&self.player, &ids, &tx.now.to_string()])?;
+        }
         Ok(ids)
     }
 
