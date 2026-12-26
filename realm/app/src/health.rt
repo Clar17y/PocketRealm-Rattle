@@ -1,9 +1,9 @@
 //! Three texts for whoever watches the server. They say nothing about players
 //! or files and need no session.
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-// Several questions within this time share one look at the files.
-const SHARED: Duration = Duration::from_secs(2);
+// Several questions within this many seconds share one look at the files.
+const SHARED: u64 = 2;
 
 #[derive(Default)]
 pub struct Health { last: Option<(Instant, bool)> }
@@ -16,7 +16,7 @@ impl Health {
         if target == "/health/live" { return Some((200, r#"{"status":"ok"}"#)); }
         if target != "/health" && target != "/health/ready" { return None; }
         let fine = match self.last {
-            Some((at, fine)) if at.elapsed() < SHARED => fine,
+            Some((at, fine)) if at.elapsed().as_secs() < SHARED => fine,
             _ => {
                 let fine = files();
                 self.last = Some((Instant::now(), fine));
@@ -35,6 +35,7 @@ impl Health {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     #[test]
     fn a_probe_sees_a_changed_folder_and_shares_one_look() {
@@ -44,7 +45,7 @@ mod tests {
             assert_eq!(health.answer("/health/live", || panic!("live touches nothing")), Some((200, r#"{"status":"ok"}"#)));
             assert_eq!(health.answer("/health", || fine), Some(whole));
             assert_eq!(health.answer("/health/ready", || !fine), Some(ready));
-            health.last = Some((Instant::now() - SHARED, fine));
+            health.last = Some((Instant::now() - Duration::from_secs(SHARED), fine));
             assert_eq!(health.answer("/health/ready", || true), Some((200, r#"{"status":"ok"}"#)));
         }
         for other in ["/healthy", "/health/", "/health/live/", "/", "/health/other"] { assert_eq!(Health::default().answer(other, || true), None); }
