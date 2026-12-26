@@ -14,6 +14,7 @@ import re
 from secrets import token_bytes, token_hex
 import select
 import socket
+from stat import S_ISREG
 from struct import pack
 import subprocess
 import sys
@@ -82,13 +83,30 @@ def corruptions():
     yield world(1, (1, 1, 2, 2))  # acceptance needs its own revision
 
 
+def unfinished(path):
+    """A copy that a running game is about to put in the place of a save. Only a killed game leaves one behind."""
+    return path.name.startswith(".realm.save.tmp.") and Path("/proc", path.name.split(".")[4]).exists()
+
+
 def snapshot(save):
-    files = {}
-    for path in save.parent.iterdir():
-        require(path.is_file() and not path.is_symlink(), "unexpected directory entry")
-        st = path.stat()
-        files[path] = (st.st_ino, st.st_mtime_ns, path.read_bytes())
-    return files
+    """Every file beside the save. An unfinished copy is none of them and can be gone before it is read,
+    so the folder is read again until the game has put it in its place."""
+    end = monotonic() + 30
+    while True:
+        files = {}
+        try:
+            for path in save.parent.iterdir():
+                if unfinished(path):
+                    break
+                st = path.lstat()
+                require(S_ISREG(st.st_mode), "unexpected directory entry")
+                files[path] = (st.st_ino, st.st_mtime_ns, path.read_bytes())
+            else:
+                return files
+        except FileNotFoundError:
+            pass
+        require(monotonic() < end, "a copy stays unfinished")
+        sleep(.001)
 
 
 def member(save, name, names=NAMES):
