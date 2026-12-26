@@ -1,0 +1,688 @@
+#![dialect(Rust)]
+
+//! Inventory listing, equipment equip/unequip, item deletion, consumables, pending loot, recipes and admin templates.
+
+use super::*;
+use rows::Record;
+
+impl Goods {
+    pub(super) fn inventory_list(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let p = &self.player;
+        let sql = format!(
+            "SELECT {JOINED_ITEM_COLS} \
+             FROM public.items i \
+             JOIN public.item_templates t ON t.id = i.template_id \
+             WHERE i.owner_id = $1::text AND NOT i.in_stash \
+             ORDER BY i.created_at DESC \
+             LIMIT 200"
+        );
+        let item_rows = tx.ask(&sql, &[&p])?;
+        let eq_rows = tx.ask(
+            "SELECT slot, item_id FROM public.player_equipment WHERE player_id = $1::text AND item_id IS NOT NULL",
+            &[&p],
+        )?;
+        let mut equipped_by_id: Vec<(String, String)> = Vec::new();
+        for row in &eq_rows {
+            if let (Some(slot), Some(iid)) = (rowbase::text(row, 0)?, rowbase::text(row, 1)?) {
+                equipped_by_id.push((iid, slot));
+            }
+        }
+        let inv = bag::state(tx, p)?;
+        let totals = bag::material_totals(tx, p)?;
+        let mut items = Vec::with_capacity(item_rows.len());
+        for row in &item_rows {
+            let (item, tpl) = read_joined(row, 0)?;
+            let slot = equipped_by_id.iter().find(|(iid, _)| iid == &item.id).map(|(_, s)| s.as_str());
+            items.push(raw_item_with_template(&item, &tpl, Some(slot))?);
+        }
+        Ok(json(200, &object! {
+            "items": Json::List(items),
+            "capacity": inv.capacity,
+            "usedSlots": inv.used_slots,
+            "materialTotals": totals,
+        }))
+    }
+
+    pub(super) fn player_equipment(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let p = &self.player;
+        gear::ensure_slots(tx, p)?;
+        let sql = format!(
+            "SELECT e.player_id, e.slot, e.item_id, {JOINED_ITEM_COLS} \
+             FROM public.player_equipment e \
+             LEFT JOIN public.items i ON i.id = e.item_id \
+             LEFT JOIN public.item_templates t ON t.id = i.template_id \
+             WHERE e.player_id = $1::text"
+        );
+        let rows = tx.ask(&sql, &[&p])?;
+        let mut equipment = Vec::with_capacity(rows.len());
+        for row in &rows {
+            let player_id = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+            let slot = rowbase::text(row, 1)?.ok_or(Fault::BadRow)?;
+            let item_id = rowbase::text(row, 2)?;
+            let item_json = if item_id.is_some() {
+                let (item, tpl) = read_joined(row, 3)?;
+                raw_item_with_template(&item, &tpl, None)?
+            } else {
+                Json::Null
+            };
+            equipment.push(object! {
+                "playerId": player_id,
+                "slot": slot,
+                "itemId": item_id,
+                "item": item_json,
+            });
+        }
+        Ok(json(200, &object! { "equipment": Json::List(equipment) }))
+    }
+
+    pub(super) fn equip_init(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        gear::ensure_slots(tx, &self.player)?;
+        Ok(json(200, &object! { "success": true }))
+    }
+
+    pub(super) fn equip(&self, tx: &mut Tx<'_>, item_id: &str, slot: &str) -> Work<Done> {
+        let p = &self.player;
+        if let Err(err) = assert_not_recovering(tx, p)? {
+            return Ok(self.fail(&err));
+        }
+
+        let Some((item, tpl)) = load_item_with_template(tx, item_id)? else {
+            return Ok(self.error(404, "NOT_FOUND", "Item not found"));
+        };
+        if item.owner_id != *p {
+            return Ok(self.error(404, "NOT_FOUND", "Item not found"));
+        }
+        if tpl.item_type != "weapon" && tpl.item_type != "armor" {
+            return Ok(self.error(400, "INVALID_ITEM_TYPE", "Only weapons/armor can be equipped"));
+        }
+        let Some(tpl_slot) = tpl.slot.as_deref() else {
+            return Ok(self.error(400, "NOT_EQUIPABLE", "Item is not equipable"));
+        };
+        if tpl_slot != slot {
+            return Ok(self.error(400, "INVALID_SLOT", &format!("Item must be equipped in slot {tpl_slot}")));
+        }
+        if item.quantity != 1 {
+            return Ok(self.error(400, "INVALID_STACK", "Cannot equip stacked items"));
+        }
+        if tpl.item_type == "armor" {
+            let p_rows = tx.ask("SELECT character_level FROM public.players WHERE id=$1::text", &[&p])?;
+            let Some(p_row) = p_rows.get(0) else {
+                return Ok(self.error(404, "NOT_FOUND", "Player not found"));
+            };
+            let level = rowbase::int(p_row, 0)?.ok_or(Fault::BadRow)?;
+            if level < tpl.required_level {
+                let msg = format!(
+                    "Insufficient character level to equip {} (requires level {})",
+                    tpl_slot, tpl.required_level
+                );
+                return Ok(self.error(400, "INSUFFICIENT_LEVEL", &msg));
+            }
+        } else if let Some(req_skill) = tpl.required_skill.as_deref() {
+            if !is_skill_type(req_skill) {
+                return Ok(self.error(400, "INVALID_TEMPLATE", "Item template has invalid requiredSkill"));
+            }
+            let level = growth::skill_level(tx, p, req_skill)?;
+            if level < tpl.required_level {
+                return Ok(self.error(400, "INSUFFICIENT_LEVEL", "Insufficient skill level to equip item"));
+            }
+        }
+
+        gear::ensure_slots(tx, p)?;
+
+        // Capture previously equipped item in target slot (swap detection).
+        let prev_sql = format!(
+            "SELECT {JOINED_ITEM_COLS} \
+             FROM public.player_equipment e \
+             JOIN public.items i ON i.id = e.item_id \
+             JOIN public.item_templates t ON t.id = i.template_id \
+             WHERE e.player_id = $1::text AND e.slot = $2::text"
+        );
+        let prev_rows = tx.ask(&prev_sql, &[&p, &slot])?;
+        let previous = match prev_rows.get(0) {
+            Some(row) => Some(read_joined(row, 0)?),
+            None => None,
+        };
+
+        tx.ask(
+            "UPDATE public.player_equipment SET item_id = NULL WHERE player_id = $1::text AND item_id = $2::text",
+            &[&p, &item_id],
+        )?;
+        tx.ask(
+            "UPDATE public.player_equipment SET item_id = $3::text WHERE player_id = $1::text AND slot = $2::text",
+            &[&p, &slot, &item_id],
+        )?;
+
+        let equipment = bag::equipment_map(tx, p)?;
+        let inv = bag::state(tx, p)?;
+        let mut updated = Vec::new();
+        if let Some(dto) = equipment.get(slot) {
+            if !matches!(dto, Json::Null) {
+                updated.push(dto.clone());
+            }
+        }
+        if let Some((prev_item, prev_tpl)) = previous {
+            if prev_item.id != item_id {
+                updated.push(bag::item_dto(&prev_item, &prev_tpl, None)?);
+            }
+        }
+        Ok(json(200, &object! {
+            "success": true,
+            "stateUpdates": object! {
+                "equipment": equipment,
+                "inventoryUpdated": Json::List(updated),
+                "inventoryCapacity": inv.capacity,
+                "inventoryUsedSlots": inv.used_slots,
+            },
+        }))
+    }
+
+    pub(super) fn unequip(&self, tx: &mut Tx<'_>, slot: &str) -> Work<Done> {
+        let p = &self.player;
+        if let Err(err) = assert_not_recovering(tx, p)? {
+            return Ok(self.fail(&err));
+        }
+        gear::ensure_slots(tx, p)?;
+
+        let prev_sql = format!(
+            "SELECT {JOINED_ITEM_COLS} \
+             FROM public.player_equipment e \
+             JOIN public.items i ON i.id = e.item_id \
+             JOIN public.item_templates t ON t.id = i.template_id \
+             WHERE e.player_id = $1::text AND e.slot = $2::text"
+        );
+        let prev_rows = tx.ask(&prev_sql, &[&p, &slot])?;
+        let unequipped = match prev_rows.get(0) {
+            Some(row) => Some(read_joined(row, 0)?),
+            None => None,
+        };
+
+        tx.ask(
+            "UPDATE public.player_equipment SET item_id = NULL WHERE player_id = $1::text AND slot = $2::text",
+            &[&p, &slot],
+        )?;
+
+        let equipment = bag::equipment_map(tx, p)?;
+        let inv = bag::state(tx, p)?;
+        let updated = match unequipped {
+            Some((item, tpl)) => vec![bag::item_dto(&item, &tpl, None)?],
+            None => Vec::new(),
+        };
+        Ok(json(200, &object! {
+            "success": true,
+            "stateUpdates": object! {
+                "equipment": equipment,
+                "inventoryUpdated": Json::List(updated),
+                "inventoryCapacity": inv.capacity,
+                "inventoryUsedSlots": inv.used_slots,
+            },
+        }))
+    }
+
+    pub(super) fn delete_item(&self, tx: &mut Tx<'_>, item_id: &str, quantity: Option<i32>) -> Work<Done> {
+        let p = &self.player;
+        let Some((item, tpl)) = load_item_with_template(tx, item_id)? else {
+            return Ok(self.error(404, "NOT_FOUND", "Item not found"));
+        };
+        if item.owner_id != *p {
+            return Ok(self.error(404, "NOT_FOUND", "Item not found"));
+        }
+        if is_equipped(tx, p, item_id)? {
+            return Ok(self.error(400, "ITEM_EQUIPPED", "Cannot perform this action on an equipped item"));
+        }
+
+        if tpl.stackable {
+            if let Some(q) = quantity {
+                if q < item.quantity {
+                    let rem = item.quantity.checked_sub(q).ok_or(Fault::BadRow)?;
+                    let res = tx.ask("UPDATE public.items SET quantity=$2::integer WHERE id=$1::text", &[&item.id, &rem])?;
+                    if res.rows_affected() != Some(1) { return Err(Fault::BadRow); }
+                    let inv = bag::state(tx, p)?;
+                    let updated = bag::items(tx, std::slice::from_ref(&item.id), None)?;
+                    let totals = bag::material_totals(tx, p)?;
+                    return Ok(json(200, &object! {
+                        "destroyed": false,
+                        "itemId": item.id,
+                        "remainingQuantity": f64::from(rem),
+                        "stateUpdates": object! {
+                            "inventoryUsedSlots": inv.used_slots,
+                            "inventoryUpdated": Json::List(updated),
+                            "materialTotals": totals,
+                        },
+                    }));
+                }
+            }
+        }
+
+        let res = tx.ask("DELETE FROM public.items WHERE id=$1::text", &[&item.id])?;
+        if res.rows_affected() != Some(1) { return Err(Fault::BadRow); }
+        let inv = bag::state(tx, p)?;
+        let totals = bag::material_totals(tx, p)?;
+        Ok(json(200, &object! {
+            "destroyed": true,
+            "itemId": item.id.clone(),
+            "stateUpdates": object! {
+                "inventoryRemoved": vec![item.id],
+                "inventoryUsedSlots": inv.used_slots,
+                "materialTotals": totals,
+            },
+        }))
+    }
+
+    pub(super) fn use_consumable(&self, tx: &mut Tx<'_>, item_id: &str) -> Work<Done> {
+        let p = &self.player;
+        let Some((item, tpl)) = load_item_with_template(tx, item_id)? else {
+            return Ok(self.error(404, "NOT_FOUND", "Item not found"));
+        };
+        if item.owner_id != *p {
+            return Ok(self.error(404, "NOT_FOUND", "Item not found"));
+        }
+        if tpl.item_type != "consumable" {
+            return Ok(self.error(400, "INVALID_ITEM_TYPE", "Item is not a consumable"));
+        }
+        let Some(raw_effect) = tpl.consumable_effect.as_deref() else {
+            return Ok(self.error(400, "NO_EFFECT", "This consumable has no usable effect yet"));
+        };
+        let Some(effect) = json::read(raw_effect.as_bytes()) else {
+            return Ok(self.error(400, "NO_EFFECT", "This consumable has no usable effect yet"));
+        };
+        let eff_type = match effect.get("type") {
+            Some(Json::Text(s)) => s.as_str(),
+            _ => return Ok(self.error(400, "NO_EFFECT", "This consumable has no usable effect yet")),
+        };
+        let eff_val = match effect.get("value") {
+            Some(Json::Number(n)) if n.is_finite() => *n,
+            _ => return Ok(self.error(400, "NO_EFFECT", "This consumable has no usable effect yet")),
+        };
+        match eff_type {
+            "restore_stamina" | "restore_mana" | "cleanse_magic_dot" | "buff_attack" | "buff_defence" => {
+                return Ok(self.error(400, "COMBAT_ONLY", "This potion can only be used in combat"));
+            }
+            "heal_flat" | "heal_percent" => {}
+            _ => return Ok(self.error(400, "NO_EFFECT", "This consumable has no usable effect yet")),
+        }
+
+        let Some(hp) = pools::hp(tx, p)? else {
+            return Ok(self.error(404, "NOT_FOUND", "Player not found"));
+        };
+        if hp.recovering {
+            return Ok(self.error(400, "IS_RECOVERING", "Cannot use potions while knocked out"));
+        }
+        if hp.current >= hp.max {
+            return Ok(self.error(400, "FULL_HP", "Already at full HP"));
+        }
+
+        let heal_amount = if eff_type == "heal_flat" {
+            eff_val
+        } else {
+            (f64::from(hp.max) * eff_val).floor()
+        };
+        let new_hp = (f64::from(hp.current) + heal_amount).min(f64::from(hp.max)) as i32;
+        let actual_healed = new_hp - (hp.current as i32);
+        let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
+        let res = tx.ask(
+            "UPDATE public.players SET current_hp=$2::integer, \
+                last_hp_regen_at=TIMESTAMP 'epoch' + $3::bigint * INTERVAL '1 ms' \
+             WHERE id=$1::text AND NOT is_recovering",
+            &[&p, &new_hp, &now],
+        )?;
+        if res.rows_affected() != Some(1) {
+            return Ok(self.error(409, "HP_STATE_CHANGED", "HP state changed; try again"));
+        }
+
+        let remaining_qty = if item.quantity > 1 {
+            let left = item.quantity - 1;
+            let u = tx.ask("UPDATE public.items SET quantity=$2::integer WHERE id=$1::text", &[&item.id, &left])?;
+            if u.rows_affected() != Some(1) { return Err(Fault::BadRow); }
+            Some(left)
+        } else {
+            let d = tx.ask("DELETE FROM public.items WHERE id=$1::text", &[&item.id])?;
+            if d.rows_affected() != Some(1) { return Err(Fault::BadRow); }
+            None
+        };
+
+        let fields = bag::updates(tx, p, &[bag::Field::Hp, bag::Field::Resources, bag::Field::Buffs])?;
+        let totals = bag::material_totals(tx, p)?;
+        let mut state_updates = object! {
+            "hp": fields.get("hp").cloned().unwrap_or(Json::Null),
+            "resources": fields.get("resources").cloned().unwrap_or(Json::Null),
+            "buffs": fields.get("buffs").cloned().unwrap_or(Json::Null),
+            "materialTotals": totals,
+        };
+        if remaining_qty.is_none() {
+            append(&mut state_updates, "inventoryRemoved", Json::from(vec![item.id.clone()]));
+        } else {
+            let updated = bag::items(tx, std::slice::from_ref(&item.id), None)?;
+            append(&mut state_updates, "inventoryUpdated", Json::List(updated));
+        }
+
+        Ok(json(200, &object! {
+            "itemName": tpl.name,
+            "previousHp": hp.current,
+            "currentHp": f64::from(new_hp),
+            "maxHp": hp.max,
+            "healedAmount": f64::from(actual_healed),
+            "remainingQuantity": remaining_qty.map(f64::from),
+            "stateUpdates": state_updates,
+        }))
+    }
+
+    pub(super) fn loot_get(&self, tx: &mut Tx<'_>, session_id: &str) -> Work<Done> {
+        let items = bag::get_pending(tx, &self.player, session_id)?.unwrap_or_default();
+        let list = items.into_iter().map(|it| {
+            object! {
+                "templateId": it.template_id,
+                "templateName": it.template_name,
+                "rarity": it.rarity,
+                "quantity": f64::from(it.quantity),
+                "bonusStats": it.bonus_stats.unwrap_or(Json::Null),
+                "currentDurability": it.current_durability,
+                "maxDurability": it.max_durability,
+            }
+        }).collect();
+        Ok(json(200, &object! { "items": Json::List(list) }))
+    }
+
+    pub(super) fn loot_claim(&self, tx: &mut Tx<'_>, session_id: &str, selected_indices: &[i32]) -> Work<Done> {
+        let p = &self.player;
+        let Some(pending) = bag::take_pending(tx, p, session_id)? else {
+            return Ok(self.error(404, "LOOT_EXPIRED", "Pending loot expired or already claimed"));
+        };
+        let inv = bag::state(tx, p)?;
+        let mut slots_used = inv.used_slots;
+        let mut unique: Vec<i32> = Vec::new();
+        for &idx in selected_indices {
+            if !unique.contains(&idx) {
+                unique.push(idx);
+            }
+        }
+        let mut claimed_ids: Vec<String> = Vec::new();
+        for idx in unique {
+            if idx < 0 || (idx as usize) >= pending.len() {
+                continue;
+            }
+            if slots_used >= inv.capacity {
+                break;
+            }
+            let loot = pending.get(idx as usize).ok_or(Fault::BadRow)?;
+            let bonus_str = loot.bonus_stats.as_ref().map(encode);
+            let max_dur = loot.max_durability.map(|v| v as i32);
+            let created = Item {
+                owner_id: p.clone(),
+                template_id: loot.template_id.clone(),
+                rarity: loot.rarity.clone(),
+                quantity: loot.quantity,
+                bonus_stats: bonus_str,
+                current_durability: loot.current_durability,
+                max_durability: max_dur,
+                ..Default::default()
+            }.create(tx, &[rows::items::RARITY, rows::items::QUANTITY])?;
+            claimed_ids.push(created.id);
+            slots_used = slots_used.saturating_add(1);
+        }
+        let added = bag::items(tx, &claimed_ids, None)?;
+        let inv_after = bag::state(tx, p)?;
+        let totals = bag::material_totals(tx, p)?;
+        Ok(json(200, &object! {
+            "success": true,
+            "stateUpdates": object! {
+                "inventoryAdded": Json::List(added),
+                "inventoryUsedSlots": inv_after.used_slots,
+                "materialTotals": totals,
+            },
+        }))
+    }
+
+    pub(super) fn crafting_recipes(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let p = &self.player;
+        let learned_rows = tx.ask(
+            "SELECT recipe_id FROM public.player_recipes WHERE player_id = $1::text",
+            &[&p],
+        )?;
+        let mut learned: Vec<String> = Vec::new();
+        for row in &learned_rows {
+            if let Some(rid) = rowbase::text(row, 0)? {
+                learned.push(rid);
+            }
+        }
+        let zone_rows = tx.ask(
+            "SELECT z.name, z.max_crafting_level \
+             FROM public.players p JOIN public.zones z ON z.id = p.current_zone_id \
+             WHERE p.id = $1::text",
+            &[&p],
+        )?;
+        let (zone_name, zone_crafting_level) = match zone_rows.get(0) {
+            Some(row) => (rowbase::text(row, 0)?, rowbase::int(row, 1)?),
+            None => (None, Some(0)),
+        };
+
+        let recipe_rows = tx.ask(
+            "SELECT r.id, r.skill_type, r.required_level, r.is_advanced, r.soulbound, r.mob_family_id, \
+                    r.turn_cost, r.materials::text, r.xp_reward, \
+                    mf.name, mf.site_noun_large, \
+                    t.id, t.name, t.season_id, t.item_type, t.weight_class, t.set_id, t.slot, t.tier, \
+                    t.base_stats::text, t.required_skill, t.required_level, t.max_durability, t.stackable, \
+                    t.consumable_effect::text, t.sell_price, t.flavor_text \
+             FROM public.crafting_recipes r \
+             JOIN public.item_templates t ON t.id = r.result_template_id \
+             LEFT JOIN public.mob_families mf ON mf.id = r.mob_family_id \
+             ORDER BY r.required_level ASC",
+            &[],
+        )?;
+
+        struct ParsedRecipe {
+            id: String,
+            skill_type: String,
+            required_level: i32,
+            result_tpl: Json,
+            is_advanced: bool,
+            is_discovered: bool,
+            discovery_hint: Option<String>,
+            soulbound: bool,
+            mob_family_id: Option<String>,
+            turn_cost: i32,
+            materials: Vec<(String, i32)>,
+            xp_reward: i32,
+        }
+
+        let mut parsed: Vec<ParsedRecipe> = Vec::with_capacity(recipe_rows.len());
+        let mut all_mat_ids: Vec<String> = Vec::new();
+
+        for row in &recipe_rows {
+            let id = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+            let skill_type = rowbase::text(row, 1)?.ok_or(Fault::BadRow)?;
+            let required_level = rowbase::int(row, 2)?.ok_or(Fault::BadRow)?;
+            let is_advanced = rowbase::flag(row, 3)?.ok_or(Fault::BadRow)?;
+            let soulbound = rowbase::flag(row, 4)?.ok_or(Fault::BadRow)?;
+            let mob_family_id = rowbase::text(row, 5)?;
+            let turn_cost = rowbase::int(row, 6)?.ok_or(Fault::BadRow)?;
+            let mats_raw = rowbase::text(row, 7)?.ok_or(Fault::BadRow)?;
+            let xp_reward = rowbase::int(row, 8)?.ok_or(Fault::BadRow)?;
+            let mf_name = rowbase::text(row, 9)?;
+            let mf_noun = rowbase::text(row, 10)?;
+
+            let tpl = ItemTemplate {
+                id: rowbase::text(row, 11)?.ok_or(Fault::BadRow)?,
+                name: rowbase::text(row, 12)?.ok_or(Fault::BadRow)?,
+                season_id: rowbase::text(row, 13)?,
+                item_type: rowbase::text(row, 14)?.ok_or(Fault::BadRow)?,
+                weight_class: rowbase::text(row, 15)?,
+                set_id: rowbase::text(row, 16)?,
+                slot: rowbase::text(row, 17)?,
+                tier: rowbase::int(row, 18)?.ok_or(Fault::BadRow)?,
+                base_stats: rowbase::text(row, 19)?.ok_or(Fault::BadRow)?,
+                required_skill: rowbase::text(row, 20)?,
+                required_level: rowbase::int(row, 21)?.ok_or(Fault::BadRow)?,
+                max_durability: rowbase::int(row, 22)?.ok_or(Fault::BadRow)?,
+                stackable: rowbase::flag(row, 23)?.ok_or(Fault::BadRow)?,
+                consumable_effect: rowbase::text(row, 24)?,
+                sell_price: rowbase::int(row, 25)?,
+                flavor_text: rowbase::text(row, 26)?,
+            };
+
+            let is_discovered = !is_advanced || learned.iter().any(|r| r == &id);
+            let discovery_hint = if is_discovered {
+                None
+            } else {
+                Some(discovery_hint_text(mf_name.as_deref(), mf_noun.as_deref()))
+            };
+            let materials = parse_materials(&mats_raw)?;
+            for (tid, _) in &materials {
+                if !all_mat_ids.iter().any(|x| x == tid) {
+                    all_mat_ids.push(tid.clone());
+                }
+            }
+            parsed.push(ParsedRecipe {
+                id,
+                skill_type,
+                required_level,
+                result_tpl: raw_template(&tpl)?,
+                is_advanced,
+                is_discovered,
+                discovery_hint,
+                soulbound,
+                mob_family_id,
+                turn_cost,
+                materials,
+                xp_reward,
+            });
+        }
+
+        let mut mat_map: Vec<(String, Json)> = Vec::new();
+        if !all_mat_ids.is_empty() {
+            let trows = tx.ask(
+                "SELECT id, name, item_type, stackable FROM public.item_templates WHERE id = ANY($1::text[])",
+                &[&all_mat_ids],
+            )?;
+            for row in &trows {
+                let id = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+                let name = rowbase::text(row, 1)?.ok_or(Fault::BadRow)?;
+                let item_type = rowbase::text(row, 2)?.ok_or(Fault::BadRow)?;
+                let stackable = rowbase::flag(row, 3)?.ok_or(Fault::BadRow)?;
+                mat_map.push((id.clone(), object! {
+                    "id": id,
+                    "name": name,
+                    "itemType": item_type,
+                    "stackable": stackable,
+                }));
+            }
+        }
+
+        let mut recipes_json = Vec::with_capacity(parsed.len());
+        for r in parsed {
+            let mats_json: Vec<Json> = r.materials.iter().map(|(tid, qty)| {
+                object! { "templateId": tid.clone(), "quantity": f64::from(*qty) }
+            }).collect();
+            let mat_tpls: Vec<Json> = r.materials.iter()
+                .filter_map(|(tid, _)| mat_map.iter().find(|(k, _)| k == tid).map(|(_, v)| v.clone()))
+                .collect();
+            recipes_json.push(object! {
+                "id": r.id,
+                "skillType": r.skill_type,
+                "requiredLevel": f64::from(r.required_level),
+                "resultTemplate": r.result_tpl,
+                "isAdvanced": r.is_advanced,
+                "isDiscovered": r.is_discovered,
+                "discoveryHint": r.discovery_hint,
+                "soulbound": r.soulbound,
+                "mobFamilyId": r.mob_family_id,
+                "turnCost": f64::from(r.turn_cost),
+                "materials": Json::List(mats_json),
+                "materialTemplates": Json::List(mat_tpls),
+                "xpReward": f64::from(r.xp_reward),
+            });
+        }
+
+        Ok(json(200, &object! {
+            "recipes": Json::List(recipes_json),
+            "zoneCraftingLevel": zone_crafting_level.map(f64::from),
+            "zoneName": zone_name,
+        }))
+    }
+
+    pub(super) fn admin_templates(&self, tx: &mut Tx<'_>, search: Option<&str>, kind: Option<&str>) -> Work<Done> {
+        let rows = match (search, kind) {
+            (Some(s), Some(k)) => {
+                let pat = format!("%{}%", escape_like(s));
+                tx.ask(
+                    &format!("{} WHERE name ILIKE $1::text ESCAPE '\\' AND item_type = $2::text \
+                        ORDER BY item_type ASC, tier ASC, name ASC LIMIT 100", rows::item_templates::TABLE.select()),
+                    &[&pat, &k],
+                )?
+            }
+            (Some(s), None) => {
+                let pat = format!("%{}%", escape_like(s));
+                tx.ask(
+                    &format!("{} WHERE name ILIKE $1::text ESCAPE '\\' \
+                        ORDER BY item_type ASC, tier ASC, name ASC LIMIT 100", rows::item_templates::TABLE.select()),
+                    &[&pat],
+                )?
+            }
+            (None, Some(k)) => {
+                tx.ask(
+                    &format!("{} WHERE item_type = $1::text \
+                        ORDER BY item_type ASC, tier ASC, name ASC LIMIT 100", rows::item_templates::TABLE.select()),
+                    &[&k],
+                )?
+            }
+            (None, None) => {
+                tx.ask(
+                    &format!("{} ORDER BY item_type ASC, tier ASC, name ASC LIMIT 100", rows::item_templates::TABLE.select()),
+                    &[],
+                )?
+            }
+        };
+        let mut templates = Vec::with_capacity(rows.len());
+        for row in &rows {
+            let tpl = ItemTemplate::read(row)?;
+            templates.push(raw_template(&tpl)?);
+        }
+        Ok(json(200, &object! { "templates": Json::List(templates) }))
+    }
+}
+
+fn escape_like(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        if matches!(ch, '\\' | '%' | '_') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn singular_family(name: &str) -> String {
+    let trimmed = name.trim();
+    if let Some(stem) = trimmed.strip_suffix("ies") {
+        format!("{stem}y")
+    } else if trimmed.ends_with('s') && !trimmed.ends_with("ss") {
+        trimmed[..trimmed.len() - 1].to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn discovery_hint_text(family_name: Option<&str>, site_noun_large: Option<&str>) -> String {
+    match (family_name, site_noun_large) {
+        (Some(name), Some(noun)) => {
+            format!("A unique drop from a large {} {}!", singular_family(name).to_ascii_lowercase(), noun.to_ascii_lowercase())
+        }
+        _ => "A unique drop from a large encounter site.".to_string(),
+    }
+}
+
+pub(super) fn parse_materials(raw: &str) -> Work<Vec<(String, i32)>> {
+    let Some(Json::List(entries)) = json::read(raw.as_bytes()) else {
+        return Err(Fault::BadRow);
+    };
+    let mut out = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let Some(Json::Text(tid)) = entry.get("templateId") else { return Err(Fault::BadRow) };
+        let Some(Json::Number(q)) = entry.get("quantity") else { return Err(Fault::BadRow) };
+        if !q.is_finite() || q.fract() != 0.0 || *q <= 0.0 || *q > f64::from(i32::MAX) {
+            return Err(Fault::BadRow);
+        }
+        out.push((tid.clone(), *q as i32));
+    }
+    Ok(out)
+}

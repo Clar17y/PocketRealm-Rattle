@@ -3,8 +3,11 @@
 //! Turn debits, guild contributions and membership. Rates are percentages, bonuses are fractions.
 //! Source locations below are relative to apps/api/src/services.
 
-use onlineworks::{Fault, Tx, Work, Live};
-use json::Json;
+use json::{Json, object};
+use onlineparts::encode;
+use onlineturns::Change;
+use onlineworks::{Fault, Live, Tx, Work};
+use rows::Record;
 
 pub struct Rate { pub percent: u32, pub guild_id: Option<String> }
 
@@ -39,46 +42,322 @@ pub enum Role { Leader, Officer }
 pub struct Membership { pub member: rows::guild_members::GuildMember, pub guild: rows::guilds::Guild }
 pub struct Level { pub level: i32, pub xp: i64, pub leveled_up: bool }
 
+const BOOST_ELIGIBILITY_WINDOW_MS: u64 = 48 * 60 * 60 * 1000;
+
 fn unfinished<T>(_name: &str) -> Work<T> { Err(Fault::BadRow) }
 
+fn no_tax(amount: u32) -> Tax {
+    Tax {
+        pre_tax_amount: amount,
+        tax_amount: 0,
+        post_tax_amount: amount,
+        rate: Rate { percent: 0, guild_id: None },
+    }
+}
+
 /// guildTaxService.ts:21,33 Zero tax has no guild ID.
-pub fn rate(_tx: &mut Tx<'_>, _player: &str) -> Work<Rate> {
-    unfinished("rate")
+pub fn rate(tx: &mut Tx<'_>, player: &str) -> Work<Rate> {
+    let rows = tx.ask(
+        "SELECT g.id, g.tax_rate FROM public.guild_members m \
+         JOIN public.guilds g ON g.id = m.guild_id WHERE m.player_id = $1::text",
+        &[&player],
+    )?;
+    let Some(row) = rows.get(0) else {
+        return Ok(Rate { percent: 0, guild_id: None });
+    };
+    let guild_id = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+    let tax_rate = rowbase::int(row, 1)?.ok_or(Fault::BadRow)?;
+    if tax_rate == 0 {
+        return Ok(Rate { percent: 0, guild_id: None });
+    }
+    if !(0..=20).contains(&tax_rate) {
+        return Err(Fault::BadRow);
+    }
+    Ok(Rate { percent: tax_rate as u32, guild_id: Some(guild_id) })
 }
 
 /// guildTaxService.ts:37
-pub fn inflated_cost(_base: u32, _percent: u32) -> Work<u32> {
-    unfinished("inflated_cost")
+pub fn inflated_cost(base: u32, percent: u32) -> Work<u32> {
+    if percent == 0 {
+        return Ok(base);
+    }
+    if percent > 99 {
+        return Err(Fault::BadRow);
+    }
+    Ok(guildworks::raised(base, percent))
 }
 
 /// guildTaxService.ts:42
-pub fn effective_turns(_turns: u32, _percent: u32) -> Work<u32> {
-    unfinished("effective_turns")
+pub fn effective_turns(turns: u32, percent: u32) -> Work<u32> {
+    if percent == 0 {
+        return Ok(turns);
+    }
+    if percent > 99 {
+        return Err(Fault::BadRow);
+    }
+    Ok(guildworks::lowered(turns, percent))
 }
 
 /// guildTaxService.ts:47 Null if the assessed tax is zero.
-pub fn info(_tax: &Tax) -> Work<Json> {
-    unfinished("info")
+pub fn info(tax: &Tax) -> Work<Json> {
+    match &tax.rate.guild_id {
+        Some(id) if tax.tax_amount > 0 => Ok(object! {
+            "rate": tax.rate.percent,
+            "amount": tax.tax_amount,
+            "guildId": id.clone(),
+        }),
+        _ => Ok(Json::Null),
+    }
 }
 
 /// guildTaxService.ts:116 Credit only treasury space. Return the assessed tax on the gross debit.
-pub fn apply(_tx: &mut Tx<'_>, _player: &str, _turns: u32) -> Work<Tax> {
-    unfinished("apply")
+pub fn apply(tx: &mut Tx<'_>, player: &str, turns: u32) -> Work<Tax> {
+    let rows = tx.ask(
+        "SELECT g.id, g.tax_rate, g.treasury_turns, g.level \
+         FROM public.guild_members m \
+         JOIN public.guilds g ON g.id = m.guild_id \
+         WHERE m.player_id = $1::text",
+        &[&player],
+    )?;
+    let Some(row) = rows.get(0) else {
+        return Ok(no_tax(turns));
+    };
+    let guild_id = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+    let tax_rate = rowbase::int(row, 1)?.ok_or(Fault::BadRow)?;
+    if tax_rate == 0 {
+        return Ok(no_tax(turns));
+    }
+    if !(0..=20).contains(&tax_rate) {
+        return Err(Fault::BadRow);
+    }
+    let treasury = rowbase::int(row, 2)?.ok_or(Fault::BadRow)?;
+    let level = rowbase::int(row, 3)?.ok_or(Fault::BadRow)?;
+    let rate_u32 = tax_rate as u32;
+    let tax_amount = guildworks::tax(turns, rate_u32);
+    let post_tax_amount = turns.saturating_sub(tax_amount);
+    if tax_amount > 0 {
+        let cap = guildworks::vault(level.max(0) as u32);
+        let actual_tax = guildworks::received(tax_amount, level.max(0) as u32, treasury.max(0) as u64);
+        let _ = cap;
+        if actual_tax > 0 {
+            let delta = i32::try_from(actual_tax).map_err(|_| Fault::BadRow)?;
+            let g_res = tx.ask(
+                "UPDATE public.guilds SET treasury_turns = treasury_turns + $2::integer WHERE id = $1::text",
+                &[&guild_id, &delta],
+            )?;
+            if g_res.rows_affected() != Some(1) {
+                return Err(Fault::BadRow);
+            }
+            let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
+            let m_res = tx.ask(
+                "UPDATE public.guild_members SET \
+                    total_turns_contributed = total_turns_contributed + $3::integer, \
+                    weekly_turns_contributed = weekly_turns_contributed + $3::integer, \
+                    last_active_at = TIMESTAMP 'epoch' + $4::bigint * INTERVAL '1 ms' \
+                 WHERE guild_id = $1::text AND player_id = $2::text",
+                &[&guild_id, &player, &delta, &now],
+            )?;
+            if m_res.rows_affected() != Some(1) {
+                return Err(Fault::BadRow);
+            }
+        }
+    }
+    Ok(Tax {
+        pre_tax_amount: turns,
+        tax_amount,
+        post_tax_amount,
+        rate: Rate { percent: rate_u32, guild_id: Some(guild_id) },
+    })
 }
 
 /// guildTaxService.ts:61 Inflate, debit and credit. Zero cost only reads the bank.
-pub fn spend(_tx: &mut Tx<'_>, _player: &str, _base: u32) -> Work<Result<Spend, api::Refusal>> {
-    unfinished("spend")
+pub fn spend(tx: &mut Tx<'_>, player: &str, base: u32) -> Work<Result<Spend, api::Refusal>> {
+    if base == 0 {
+        let Some(bank) = onlineturns::state(tx, player)? else {
+            return Ok(Err(api::refusal(404, "NOT_FOUND", "Turn bank not found")));
+        };
+        return Ok(Ok(Spend {
+            previous: bank.turns,
+            spent: 0,
+            current: bank.turns,
+            last: bank.last,
+            wait: bank.wait,
+            tax: no_tax(0),
+        }));
+    }
+    let r = rate(tx, player)?;
+    let actual_cost = inflated_cost(base, r.percent)?;
+    let step = match onlineturns::change(tx, player, actual_cost, false)? {
+        Change::Invalid => return Ok(Err(api::refusal(400, "INVALID_TURNS", "Turn spend amount must be a positive integer"))),
+        Change::Missing => return Ok(Err(api::refusal(404, "NOT_FOUND", "Turn bank not found"))),
+        Change::Insufficient => return Ok(Err(api::refusal(400, "INSUFFICIENT_TURNS", "Insufficient turns"))),
+        Change::Saved(step) => step,
+    };
+    let tax_res = apply(tx, player, actual_cost)?;
+    Ok(Ok(Spend {
+        previous: step.previous,
+        spent: actual_cost,
+        current: step.balance,
+        last: tx.now,
+        wait: step.wait,
+        tax: tax_res,
+    }))
+}
+
+fn is_active_within_window(now: u64, last_active_ms: i64) -> bool {
+    if last_active_ms < 0 {
+        return false;
+    }
+    let cutoff = now.saturating_sub(BOOST_ELIGIBILITY_WINDOW_MS);
+    (last_active_ms as u64) > cutoff
+}
+
+fn upgrade_value(key: &str, tier: i32) -> Option<(&'static str, f64)> {
+    match (key, tier) {
+        ("xp_boost", 1) => Some(("xp_boost", 0.05)),
+        ("xp_boost", 10) => Some(("xp_boost", 0.10)),
+        ("xp_boost", 25) => Some(("xp_boost", 0.15)),
+        ("gathering_yield", 1) => Some(("gathering_yield", 0.10)),
+        ("gathering_yield", 10) => Some(("gathering_yield", 0.20)),
+        ("gathering_yield", 25) => Some(("gathering_yield", 0.30)),
+        ("crafting_fortune", 1) => Some(("crafting_crit", 0.05)),
+        ("crafting_fortune", 10) => Some(("crafting_crit", 0.10)),
+        ("crafting_fortune", 25) => Some(("crafting_crit", 0.15)),
+        ("warriors_might", 1) => Some(("combat_damage", 0.05)),
+        ("warriors_might", 10) => Some(("combat_damage", 0.10)),
+        ("warriors_might", 25) => Some(("combat_damage", 0.15)),
+        ("iron_skin", 1) => Some(("defense_boost", 0.05)),
+        ("iron_skin", 10) => Some(("defense_boost", 0.10)),
+        ("iron_skin", 25) => Some(("defense_boost", 0.15)),
+        _ => None,
+    }
 }
 
 /// guildUpgradeService.ts:228
-pub fn modifiers(_tx: &mut Tx<'_>, _player: &str) -> Work<Modifiers> {
-    unfinished("modifiers")
+pub fn modifiers(tx: &mut Tx<'_>, player: &str) -> Work<Modifiers> {
+    let mem_rows = tx.ask(
+        "SELECT guild_id, (extract(epoch from last_active_at)*1000)::bigint \
+         FROM public.guild_members WHERE player_id = $1::text",
+        &[&player],
+    )?;
+    let Some(mem_row) = mem_rows.get(0) else {
+        return Ok(Modifiers::default());
+    };
+    let guild_id = rowbase::text(mem_row, 0)?.ok_or(Fault::BadRow)?;
+    let last_active = rowbase::ms(mem_row, 1)?.ok_or(Fault::BadRow)?;
+    if !is_active_within_window(tx.now, last_active) {
+        return Ok(Modifiers::default());
+    }
+
+    let now_i64 = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
+    let mut mods = Modifiers::default();
+
+    let upgrades = tx.ask(
+        "SELECT upgrade_type, tier FROM public.guild_upgrades \
+         WHERE guild_id = $1::text AND expires_at > TIMESTAMP 'epoch' + $2::bigint * INTERVAL '1 ms'",
+        &[&guild_id, &now_i64],
+    )?;
+    if !upgrades.is_empty() {
+        let members = tx.ask(
+            "SELECT (extract(epoch from last_active_at)*1000)::bigint \
+             FROM public.guild_members WHERE guild_id = $1::text",
+            &[&guild_id],
+        )?;
+        let mut active_count: u32 = 0;
+        for row in &members {
+            let ts = rowbase::ms(row, 0)?.ok_or(Fault::BadRow)?;
+            if is_active_within_window(tx.now, ts) {
+                active_count = active_count.saturating_add(1);
+            }
+        }
+        let scale = (f64::from(active_count) * 0.10).min(1.0);
+        for row in &upgrades {
+            let key = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+            let tier = rowbase::int(row, 1)?.ok_or(Fault::BadRow)?;
+            if let Some((effect, val)) = upgrade_value(&key, tier) {
+                let scaled = val * scale;
+                match effect {
+                    "xp_boost" => mods.xp_boost += scaled,
+                    "gathering_yield" => mods.gathering_yield += scaled,
+                    "crafting_crit" => mods.crafting_crit += scaled,
+                    "combat_damage" => mods.combat_damage += scaled,
+                    "defense_boost" => mods.defense_boost += scaled,
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    // Permanent project perks (highest per effectType wins, then added to mods).
+    let projects = tx.ask(
+        "SELECT project_key FROM public.guild_projects WHERE guild_id = $1::text AND status = 'completed'",
+        &[&guild_id],
+    )?;
+    let mut p_xp = 0.0f64;
+    let mut p_gather = 0.0f64;
+    let mut p_craft = 0.0f64;
+    let mut p_travel = 0.0f64;
+    let mut p_repair = 0.0f64;
+    for row in &projects {
+        let key = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+        match key.as_str() {
+            "guild_forge" => p_craft = p_craft.max(0.05),
+            "war_room" => p_xp = p_xp.max(0.05),
+            "scout_network" => p_travel = p_travel.max(0.10),
+            "advanced_forge" => p_craft = p_craft.max(0.10),
+            "barracks" => p_xp = p_xp.max(0.10),
+            "cartographers_lodge" => p_travel = p_travel.max(0.20),
+            "apothecary" => p_repair = p_repair.max(0.10),
+            "master_workshop" => p_craft = p_craft.max(0.15),
+            "raid_hall" => p_xp = p_xp.max(0.15),
+            "explorers_guild" => {
+                p_travel = p_travel.max(0.30);
+                p_gather = p_gather.max(0.15);
+            }
+            _ => {}
+        }
+    }
+    mods.xp_boost += p_xp;
+    mods.gathering_yield += p_gather;
+    mods.crafting_crit += p_craft;
+    mods.travel_cost_reduction += p_travel;
+    mods.repair_cost_reduction += p_repair;
+
+    // Specialization bonuses (additive on top).
+    let guild_rows = tx.ask(
+        "SELECT specialization, level FROM public.guilds WHERE id = $1::text",
+        &[&guild_id],
+    )?;
+    if let Some(grow) = guild_rows.get(0) {
+        let spec = rowbase::text(grow, 0)?;
+        let level = rowbase::int(grow, 1)?.ok_or(Fault::BadRow)?;
+        if let Some(path) = spec.as_deref() {
+            let tier = if level >= 40 { 3 } else if level >= 25 { 2 } else if level >= 10 { 1 } else { 0 };
+            match (path, tier) {
+                ("warfare", 1) => { mods.xp_boost += 0.05; mods.combat_damage += 0.05; }
+                ("warfare", 2) => { mods.xp_boost += 0.10; mods.combat_damage += 0.10; }
+                ("warfare", 3) => { mods.xp_boost += 0.15; mods.combat_damage += 0.15; mods.defense_boost += 0.05; }
+                ("industry", 1) => { mods.crafting_crit += 0.05; mods.gathering_yield += 0.10; }
+                ("industry", 2) => { mods.crafting_crit += 0.10; mods.gathering_yield += 0.20; mods.repair_cost_reduction += 0.10; }
+                ("industry", 3) => { mods.crafting_crit += 0.15; mods.gathering_yield += 0.30; mods.repair_cost_reduction += 0.20; }
+                ("discovery", 1) => { mods.travel_cost_reduction += 0.10; mods.gathering_yield += 0.15; }
+                ("discovery", 2) => { mods.travel_cost_reduction += 0.20; mods.gathering_yield += 0.30; }
+                ("discovery", 3) => { mods.travel_cost_reduction += 0.30; mods.gathering_yield += 0.50; }
+                _ => {}
+            }
+        }
+    }
+
+    Ok(mods)
 }
 
 /// guildService.ts:233
-pub fn guild_id(_tx: &mut Tx<'_>, _player: &str) -> Work<Option<String>> {
-    unfinished("guild_id")
+pub fn guild_id(tx: &mut Tx<'_>, player: &str) -> Work<Option<String>> {
+    let rows = tx.ask("SELECT guild_id FROM public.guild_members WHERE player_id = $1::text", &[&player])?;
+    match rows.get(0) {
+        Some(row) => rowbase::text(row, 0),
+        None => Ok(None),
+    }
 }
 
 /// guildService.ts:411 Include level-up log and member achievement events.
@@ -87,8 +366,16 @@ pub fn add_xp(_tx: &mut Tx<'_>, _guild: &str, _amount: u32, _live: &mut Vec<Live
 }
 
 /// guildService.ts:107
-pub fn add_log(_tx: &mut Tx<'_>, _guild: &str, _event: &str, _message: &str, _metadata: Option<&Json>) -> Work<()> {
-    unfinished("add_log")
+pub fn add_log(tx: &mut Tx<'_>, guild: &str, event: &str, message: &str, metadata: Option<&Json>) -> Work<()> {
+    let row = rows::guild_logs::GuildLog {
+        guild_id: guild.to_string(),
+        event_type: event.to_string(),
+        message: message.to_string(),
+        metadata: metadata.map(encode),
+        ..Default::default()
+    };
+    row.create(tx, &[])?;
+    Ok(())
 }
 
 /// guildService.ts:290
@@ -101,7 +388,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn unfinished_calls_abort_the_transaction() {
-        assert!(matches!(unfinished::<()>("test"), Err(Fault::BadRow)));
+    fn tax_math_matches_guildworks() {
+        assert_eq!(inflated_cost(100, 0).unwrap(), 100);
+        assert_eq!(inflated_cost(100, 10).unwrap(), 112);
+        assert_eq!(effective_turns(100, 10).unwrap(), 90);
+        let t = Tax {
+            pre_tax_amount: 100,
+            tax_amount: 10,
+            post_tax_amount: 90,
+            rate: Rate { percent: 10, guild_id: Some("g1".to_string()) },
+        };
+        let j = info(&t).unwrap();
+        assert!(j.get("amount") == Some(&Json::Number(10.0)));
     }
 }
