@@ -2,22 +2,24 @@
 
 #![dialect(Rust)]
 
+use connections::{CHUNK, head_end, missing};
 use std::io::{self, Error, ErrorKind, Read, Write};
-use std::net::{Shutdown, TcpStream};
-use std::time::{Duration, Instant};
 
 #[cfg(test)]
+mod before;
+mod clients;
+#[cfg(test)]
 mod tests;
+
+pub use clients::{Client, Clients};
 
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_BODY_BYTES: usize = 4 * 1024;
 // One BMP code unit can take nine form bytes, plus routing and CSRF.
 const MAX_MAIL_BODY: usize = 12 * 1024;
 const MAX_HEADERS: usize = 64;
-const READ_CHUNK_BYTES: usize = 1024;
-// The game answers one request at a time. A client that sends or reads its
-// bytes slowly must not hold up everybody else for longer than this.
-const SECONDS: u64 = 3;
+// The answer to everything that never reaches the game.
+const REFUSED: &[u8] = b"Request refused";
 // The browser may keep a session cookie for as long as the longest session.
 const COOKIE_SECONDS: usize = 30 * 24 * 3600;
 
@@ -36,74 +38,22 @@ pub struct PartyRequest {
     pub session: Option<String>,
 }
 
-/// One deadline for a whole request or a whole reply, not for each piece.
-struct Timed<'a> { stream: &'a mut TcpStream, end: Instant }
-
-impl<'a> Timed<'a> {
-    fn new(stream: &'a mut TcpStream) -> Self { Self { stream, end:Instant::now() + Duration::from_secs(SECONDS) } }
-
-    // Never zero, which would mean no limit at all.
-    fn left(&self) -> io::Result<Option<Duration>> {
-        let left = self.end.saturating_duration_since(Instant::now());
-        if left.is_zero() { Err(ErrorKind::TimedOut.into()) } else { Ok(Some(left)) }
-    }
+pub fn reply(client: &mut Client, status: u16, content_type: &str, body: &[u8]) -> io::Result<()> {
+    client.answer(|out| reply_to(out, status, content_type, body))
 }
 
-impl Read for Timed<'_> {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        self.stream.set_read_timeout(self.left()?)?;
-        self.stream.read(buf)
-    }
-}
-
-impl Write for Timed<'_> {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.stream.set_write_timeout(self.left()?)?;
-        self.stream.write(buf)
-    }
-    fn flush(&mut self) -> io::Result<()> { self.stream.flush() }
-}
-
-pub fn receive(stream: &mut TcpStream, port: u16) -> Result<Request, u16> {
-    receive_from(&mut Timed::new(stream), port)
-}
-
-pub fn receive_party(stream: &mut TcpStream, port: u16, world: &str) -> Result<PartyRequest, u16> {
-    read_request(&mut Timed::new(stream), port, Some(world))
-}
-
-pub fn reply(
-    stream: &mut TcpStream,
-    status: u16,
-    content_type: &str,
-    body: &[u8],
-) -> std::io::Result<()> {
-    reply_to(&mut Timed::new(stream), status, content_type, body)?;
-    let _ = stream.shutdown(Shutdown::Write);
-    Ok(())
-}
-
-pub fn reply_party(
-    stream: &mut TcpStream,
-    status: u16,
-    body: &[u8],
-    world: &str,
-    session: Option<&str>,
-) -> std::io::Result<()> {
-    reply_party_to(&mut Timed::new(stream), status, body, world, session)?;
-    let _ = stream.shutdown(Shutdown::Write);
-    Ok(())
+pub fn reply_party(client: &mut Client, status: u16, body: &[u8], world: &str, session: Option<&str>) -> io::Result<()> {
+    client.answer(|out| reply_party_to(out, status, body, world, session))
 }
 
 /// Send a browser on after a form. The target is one of the party's own pages.
-pub fn redirect_party(
-    stream: &mut TcpStream,
-    target: &str,
-    world: &str,
-    session: Option<&str>,
-) -> std::io::Result<()> {
-    redirect_party_to(&mut Timed::new(stream), target, world, session)?;
-    let _ = stream.shutdown(Shutdown::Write);
+pub fn redirect_party(client: &mut Client, target: &str, world: &str, session: Option<&str>) -> io::Result<()> {
+    client.answer(|out| redirect_party_to(out, target, world, session))?;
+    // The caller ends a session whose cookie may never arrive.
+    if session.is_some_and(|s| !s.is_empty()) && !client.is_answered() {
+        client.cut();
+        return Err(ErrorKind::WouldBlock.into());
+    }
     Ok(())
 }
 
@@ -125,26 +75,83 @@ struct HeaderSet<'a> {
     has_content_disposition: bool,
 }
 
-fn receive_from<R: Read>(reader: &mut R, port: u16) -> Result<Request, u16> {
-    Ok(read_request(reader, port, None)?.request)
+/// A request as far as it has arrived.
+#[derive(Default)]
+struct Incoming {
+    // The head and whatever came with it, later only the body.
+    bytes: Vec<u8>,
+    // Where the search for the end of the head goes on.
+    from: usize,
+    // What the head says, once it is complete.
+    head: Option<Head>,
 }
 
-fn read_request<R: Read>(
-    reader: &mut R,
-    port: u16,
-    world: Option<&str>,
-) -> Result<PartyRequest, u16> {
-    if port == 0 {
-        return Err(400);
-    }
-    if let Some(id) = world {
-        if !is_lower_hex(id.as_bytes(), 32) {
-            return Err(400);
+struct Head {
+    post: bool,
+    target: String,
+    session: Option<String>,
+    length: usize,
+}
+
+impl Incoming {
+    /// Reads until the request is complete or refused, or until nothing more
+    /// has arrived yet.
+    fn read(&mut self, from: &mut impl Read, port: u16, world: Option<&str>) -> Result<Option<PartyRequest>, u16> {
+        if port == 0 || world.is_some_and(|id| !is_lower_hex(id.as_bytes(), 32)) { return Err(400); }
+        let mut chunk = [0u8; CHUNK];
+        loop {
+            let end = self.head.as_ref().map_or(MAX_HEADER_BYTES, |h| h.length);
+            match from.read(&mut chunk[..missing(self.bytes.len(), end)]) {
+                Ok(n) => if let Some(request) = self.take(&chunk[..n], port, world)? { return Ok(Some(request)); },
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                Err(e) if e.kind() == ErrorKind::WouldBlock => return Ok(None),
+                Err(_) => return Err(400),
+            }
         }
     }
 
-    let (buf, header_end) = read_header_block(reader)?;
-    let head = &buf[..header_end - 4];
+    // Adds what has arrived. No bytes mean that the client sends no more.
+    fn take(&mut self, piece: &[u8], port: u16, world: Option<&str>) -> Result<Option<PartyRequest>, u16> {
+        if piece.is_empty() { return Err(400); }
+        self.bytes.extend_from_slice(piece);
+        if self.head.is_none() {
+            match head_end(&self.bytes, self.from) {
+                Ok(end) => {
+                    self.head = Some(read_head(&self.bytes[..end - 4], self.bytes.len() - end, port, world)?);
+                    self.bytes.drain(..end);
+                }
+                Err(_) if self.bytes.len() >= MAX_HEADER_BYTES => return Err(431),
+                Err(from) => {
+                    self.from = from;
+                    return Ok(None);
+                }
+            }
+        }
+        match self.head.take() {
+            Some(head) if missing(self.bytes.len(), head.length) == 0 => {
+                let body = String::from_utf8(std::mem::take(&mut self.bytes)).map_err(|_| 400u16)?;
+                Ok(Some(PartyRequest {
+                    request: Request { post: head.post, target: head.target, body },
+                    session: head.session,
+                }))
+            }
+            head => {
+                self.head = head;
+                Ok(None)
+            }
+        }
+    }
+
+    // Memory for this request.
+    fn held(&self) -> usize { self.bytes.capacity() + self.head.as_ref().map_or(0, |h| h.target.capacity()) }
+}
+
+impl PartyRequest {
+    fn held(&self) -> usize { self.request.body.capacity() + self.request.target.capacity() }
+}
+
+// Everything that a complete head decides. `extra` bytes came with its end.
+fn read_head(head: &[u8], extra: usize, port: u16, world: Option<&str>) -> Result<Head, u16> {
     let (request_line, mut rest) = next_crlf_line(head)?;
     let (post, target) = parse_request_line(request_line)?;
 
@@ -179,19 +186,15 @@ fn read_request<R: Read>(
         _ => None,
     };
 
-    let leftover = &buf[header_end..];
     if !post {
         match headers.content_length {
             None | Some(ParsedLength::Value(0)) => {}
             Some(ParsedLength::Value(_)) | Some(ParsedLength::Oversized) => return Err(400),
         }
-        if !leftover.is_empty() {
+        if extra > 0 {
             return Err(400);
         }
-        return Ok(PartyRequest {
-            request: Request { post, target, body: String::new() },
-            session,
-        });
+        return Ok(Head { post, target, session, length: 0 });
     }
 
     let content_length = match headers.content_length {
@@ -212,77 +215,10 @@ fn read_request<R: Read>(
         _ => return Err(415),
     }
 
-    if leftover.len() > content_length {
+    if extra > content_length {
         return Err(400);
     }
-
-    let mut body_bytes = Vec::with_capacity(content_length);
-    body_bytes.extend_from_slice(leftover);
-    read_exact_body(reader, &mut body_bytes, content_length)?;
-
-    let body = String::from_utf8(body_bytes).map_err(|_| 400u16)?;
-    Ok(PartyRequest {
-        request: Request { post, target, body },
-        session,
-    })
-}
-
-fn read_header_block<R: Read>(reader: &mut R) -> Result<(Vec<u8>, usize), u16> {
-    let mut buf = Vec::new();
-    let mut chunk = [0u8; READ_CHUNK_BYTES];
-    let mut scan_from = 0usize;
-
-    loop {
-        let search_len = buf.len().min(MAX_HEADER_BYTES);
-        if let Some(rel) = find_crlf_crlf(&buf[scan_from..search_len]) {
-            return Ok((buf, scan_from + rel + 4));
-        }
-        if buf.len() >= MAX_HEADER_BYTES {
-            return Err(431);
-        }
-        scan_from = search_len.saturating_sub(3);
-
-        let to_read = (MAX_HEADER_BYTES - buf.len()).min(chunk.len());
-        match reader.read(&mut chunk[..to_read]) {
-            Ok(0) => return Err(400),
-            Ok(n) => buf.extend_from_slice(&chunk[..n]),
-            Err(err) if err.kind() == ErrorKind::Interrupted => continue,
-            Err(_) => return Err(400),
-        }
-    }
-}
-
-fn read_exact_body<R: Read>(
-    reader: &mut R,
-    body: &mut Vec<u8>,
-    expected: usize,
-) -> Result<(), u16> {
-    let mut chunk = [0u8; READ_CHUNK_BYTES];
-    while body.len() < expected {
-        let to_read = (expected - body.len()).min(chunk.len());
-        match reader.read(&mut chunk[..to_read]) {
-            Ok(0) => return Err(400),
-            Ok(n) => body.extend_from_slice(&chunk[..n]),
-            Err(err) if err.kind() == ErrorKind::Interrupted => continue,
-            Err(_) => return Err(400),
-        }
-    }
-    Ok(())
-}
-
-fn find_crlf_crlf(bytes: &[u8]) -> Option<usize> {
-    let mut i = 0usize;
-    while i + 4 <= bytes.len() {
-        if bytes[i] == b'\r'
-            && bytes[i + 1] == b'\n'
-            && bytes[i + 2] == b'\r'
-            && bytes[i + 3] == b'\n'
-        {
-            return Some(i);
-        }
-        i += 1;
-    }
-    None
+    Ok(Head { post, target, session, length: content_length })
 }
 
 fn next_crlf_line(input: &[u8]) -> Result<(&[u8], Option<&[u8]>), u16> {

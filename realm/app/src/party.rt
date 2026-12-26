@@ -14,9 +14,8 @@ use crate::reader::Form;
 use crate::shared_files::SharedFiles;
 use crate::sign_in::{Answer, Desk};
 use crate::state::Outcome;
-use localhttp::{receive_party, redirect_party, reply, reply_party};
+use localhttp::{Client, PartyRequest, redirect_party, reply, reply_party};
 use localsave::{Shared, Store};
-use std::net::TcpStream;
 use worldevents::{Facts, World};
 
 pub struct Party {
@@ -82,7 +81,7 @@ fn member_page(html: &str, world: &str, name: &str, csrf: &str, unread: u32, ale
     page
 }
 
-fn denied(stream: &mut TcpStream, why: &str) {
+fn denied(stream: &mut Client, why: &str) {
     let _ = reply(stream, 403, HTML, account_page::door(Door::SignIn, why, true, "").as_bytes());
 }
 
@@ -93,7 +92,7 @@ fn fatal(code: &str) -> bool {
     matches!(code, "SAVE_CONFLICT" | "SAVE_UNCONFIRMED") || Server::status(code) == 500
 }
 
-fn stop(stream: &mut TcpStream, code: &'static str) -> Outcome<()> {
+fn stop(stream: &mut Client, code: &'static str) -> Outcome<()> {
     let known = matches!(code, "SAVE_CONFLICT" | "SAVE_UNCONFIRMED");
     let (status, safe) = if known { (503, code) } else { (500, "SAVE_FAILURE") };
     let _ = reply(stream, status, TEXT, safe.as_bytes());
@@ -376,8 +375,11 @@ impl Party {
         html.replace(page::SIGHTING, &format!(r#"<a href="/c/{}/bosses/{}">Everyone can fight it</a>"#, owner, f.id))
     }
 
+    /// The random part of this game's address.
+    pub fn world(&self) -> &str { &self.desk.sessions.world }
+
     /// The pages in front of the game. Only they work without a session.
-    fn enter(&mut self, save: &Store, stream: &mut TcpStream, door: Door, form: Option<&str>,
+    fn enter(&mut self, save: &Store, stream: &mut Client, door: Door, form: Option<&str>,
         time: u64, now: u64) -> Outcome<()> {
         let answer = match form {
             None => Answer::Page(200, account_page::door(door, "", false, "")),
@@ -412,14 +414,7 @@ impl Party {
     }
 
     pub fn serve(&mut self, save: &Store, assets: &str, clock: Option<u64>,
-        stream: &mut TcpStream, port: u16) -> Outcome<()> {
-        let received = match receive_party(stream, port, &self.desk.sessions.world) {
-            Ok(value) => value,
-            Err(status) => {
-                let _ = reply(stream, status, TEXT, b"Request refused");
-                return Ok(());
-            }
-        };
+        stream: &mut Client, received: PartyRequest) -> Outcome<()> {
         let req = received.request;
         if !req.post && (req.target == "/style.css" || art::allowed(&req.target)) {
             Server::asset(assets, &req.target, stream);
@@ -516,9 +511,10 @@ mod tests {
     use crate::post_store::Draft;
     use crate::{boss_store, pvp_store};
     use friends::Edge;
+    use localhttp::Clients;
     use std::fs;
     use std::io::{Read, Write};
-    use std::net::TcpListener;
+    use std::net::{TcpListener, TcpStream};
 
     const MINUTE: u64 = 60_000;
     const HOUR: u64 = 60 * MINUTE;
@@ -539,14 +535,16 @@ mod tests {
     fn sign_in(p: &mut Party, store: &Store, at: u64) -> (Outcome<()>, String) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
+        let mut clients = Clients::new(listener, port, Some(p.world())).unwrap();
         let form = format!("name={}&password={}", p.group.members[0], PASSWORD);
         let from = format!("Host: 127.0.0.1:{}\r\nOrigin: http://127.0.0.1:{}", port, port);
         let kind = format!("Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {}", form.len());
         let mut browser = TcpStream::connect(("127.0.0.1", port)).unwrap();
         browser.write_all(format!("POST /login HTTP/1.1\r\n{}\r\n{}\r\n\r\n{}", from, kind, form).as_bytes()).unwrap();
-        let (mut stream, _) = listener.accept().unwrap();
-        let result = p.serve(store, "", Some(at), &mut stream, port);
-        drop(stream);
+        let (mut client, received) = clients.next(None).unwrap().unwrap();
+        let result = p.serve(store, "", Some(at), &mut client, received);
+        clients.keep(client);
+        clients.finish();
         let mut reply = String::new();
         browser.read_to_string(&mut reply).unwrap();
         (result, reply)

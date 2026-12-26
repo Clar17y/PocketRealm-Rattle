@@ -81,14 +81,13 @@ mod page;
 mod state;
 
 use casino_store::{Hall, Table, Watch};
-use localhttp::{receive, reply};
+use localhttp::{Client, Clients, PartyRequest, reply};
 use localsave::Store;
 use state::{Action, Game, Outcome};
 use std::env;
 use std::fs;
-use std::io::{self, ErrorKind, Write};
-use std::net::{TcpListener, TcpStream};
-use std::os::fd::OwnedFd;
+use std::io::{self, Write};
+use std::net::TcpListener;
 use std::time::Duration;
 
 const HTML: &str = "text/html; charset=utf-8";
@@ -286,7 +285,7 @@ impl Server {
         }
     }
 
-    fn asset(assets: &str, path: &str, stream: &mut TcpStream) {
+    fn asset(assets: &str, path: &str, stream: &mut Client) {
         // Match the complete local path before touching the filesystem.
         let media = match path {
             "/style.css" => "text/css; charset=utf-8",
@@ -299,18 +298,28 @@ impl Server {
         }
     }
 
-    fn serve(&mut self, stream: &mut TcpStream, port: u16) -> Outcome<()> {
+    // One request after the other. A connection that is silent or slow holds up nobody.
+    fn attend(&mut self, clients: &mut Clients) -> Outcome<()> {
+        // Without requests a party still looks at the clock every second.
+        let look = matches!(self.mode, Mode::Shared(_)).then_some(Duration::from_secs(1));
+        loop {
+            let next = clients.next(look).map_err(|_| "ACCEPT_FAILED")?;
+            // Shared work waits for nobody's request, and no request can hold it up.
+            if let Mode::Shared(party) = &mut self.mode { party.jobs(&self.save, state::now(self.clock)?)?; }
+            if let Some((mut client, received)) = next {
+                let served = self.serve(&mut client, received);
+                clients.keep(client);
+                served?;
+            }
+        }
+    }
+
+    fn serve(&mut self, stream: &mut Client, received: PartyRequest) -> Outcome<()> {
         let game = match &mut self.mode {
             Mode::Solo(game) => game,
-            Mode::Shared(party) => return party.serve(&self.save, &self.assets, self.clock, stream, port),
+            Mode::Shared(party) => return party.serve(&self.save, &self.assets, self.clock, stream, received),
         };
-        let req = match receive(stream, port) {
-            Ok(r) => r,
-            Err(status) => {
-                let _ = reply(stream, status, TEXT, b"Request refused");
-                return Ok(());
-            }
-        };
+        let req = received.request;
         let (name, path) = match characters::split(&req.target) {
             Ok(scope) => scope,
             Err(_) => {
@@ -377,23 +386,15 @@ fn run() -> Outcome<()> {
     // Unlike println!, this gives a reason instead of a panic.
     let mut terminal = io::stdout();
     writeln!(terminal, "http://127.0.0.1:{}/", bound).and_then(|_| terminal.flush()).map_err(|_| "CANNOT_PRINT_ADDRESS")?;
-    if let Mode::Shared(party) = &server.mode {
+    let world = if let Mode::Shared(party) = &server.mode {
         party.announce()?;
-        // Without requests the party still looks at the clock every second.
-        // The timeout belongs to the socket, so it stays when this copy closes.
-        listener.try_clone().and_then(|copy| TcpStream::from(OwnedFd::from(copy)).set_read_timeout(Some(Duration::from_secs(1))))
-            .map_err(|_| "ACCEPT_FAILED")?;
-    }
-    loop {
-        let accepted = listener.accept();
-        // Shared work waits for nobody's request, and no request can hold it up.
-        if let Mode::Shared(party) = &mut server.mode { party.jobs(&server.save, state::now(fixed)?)?; }
-        match accepted {
-            Ok((mut stream, _)) => server.serve(&mut stream, bound)?,
-            Err(e) if shared && e.kind() == ErrorKind::WouldBlock => {}
-            Err(_) => return Err("ACCEPT_FAILED"),
-        }
-    }
+        Some(party.world())
+    } else { None };
+    let mut clients = Clients::new(listener, bound, world).map_err(|_| "ACCEPT_FAILED")?;
+    let end = server.attend(&mut clients);
+    // Answers that are on their way still get their time.
+    clients.finish();
+    end
 }
 
 fn main() {

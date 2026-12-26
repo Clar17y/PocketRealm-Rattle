@@ -30,7 +30,7 @@ WATCHER = 9
 ROUNDS, STORMS, CHANGES = 5, 4, 6
 # For a sign-up and for each round, so many games must die between two files, and some before and after.
 CAUGHT, TRIES = 6, 500
-# One request may hold the game for three seconds, and an idle game looks once a second.
+# An idle game looks once a second. The rest is room for a busy computer.
 LATE = 5000
 
 
@@ -327,7 +327,7 @@ def unattended(app, source):
         """Nobody asks for anything."""
 
     def unfinished(client, wait):
-        """A request that never ends holds the game for three seconds."""
+        """A request that never ends."""
         with socket.create_connection(("127.0.0.1", client.port), timeout=10) as sock:
             sock.sendall(wire(client, choice(f, 0, 1))[:-1])
             sock.recv(1)
