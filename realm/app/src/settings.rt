@@ -1,5 +1,5 @@
 //! The choices a player saves for their own pages. The record can hold all
-//! twenty settings of the original. The page offers the seven that change
+//! twenty settings of the original. The page offers those that change
 //! something in this edition. Without changes there is no record.
 use crate::page::escape_html;
 use crate::state::{BAD_SAVE, Game, Outcome, as_u32, word};
@@ -7,14 +7,32 @@ use camp::View;
 use accounts::{CONFIRM_RARITY, EXPLORE_TURNS, FORGE_RARITY, FULL_BATCH, LOW_HP_WARNING, Need, REST_PERCENT};
 use std::fmt::Write as _;
 
-/// Whether the townspeople say something. The rules of the accounts only know its number.
+/// Whether the townspeople say something, and whether items and creatures show
+/// their texts. The rules of the accounts only know the numbers.
 pub const NPC_DIALOGUE: u32 = 11;
+pub const ITEM_TEXTS: u32 = 12;
+pub const CREATURE_LORE: u32 = 13;
+/// The first of seven kinds of notices, each with a switch of its own.
+pub const NOTICES: u32 = 14;
+const NOTICE_TITLES: [&str; 7] = ["PvP attacks", "PvP scouts", "Boss appeared", "Boss defeated", "Turn bank full",
+    "Expedition recruiting", "Expedition finished"];
 
+pub const COUNT: usize = 16;
 /// The fields of the form, in its order.
-pub const OFFERED: [(u32, &str); 7] = [
+pub const OFFERED: [(u32, &str); COUNT] = [
     (EXPLORE_TURNS, "explore"), (REST_PERCENT, "rest"), (FULL_BATCH, "batch"),
-    (LOW_HP_WARNING, "health"), (CONFIRM_RARITY, "confirm"), (FORGE_RARITY, "forge"), (NPC_DIALOGUE, "people"),
+    (LOW_HP_WARNING, "health"), (CONFIRM_RARITY, "confirm"), (FORGE_RARITY, "forge"),
+    (NPC_DIALOGUE, "people"), (ITEM_TEXTS, "texts"), (CREATURE_LORE, "lore"),
+    (14, "attacks"), (15, "scouts"), (16, "bosses"), (17, "victories"), (18, "bank"), (19, "recruits"), (20, "expeditions"),
 ];
+/// One value for each field.
+pub type Choices = [u32; COUNT];
+#[cfg(test)]
+pub fn choices(values: [u32; 6]) -> Choices {
+    let mut all = OFFERED.map(|(id, _)| accounts::initial(id));
+    all[..6].copy_from_slice(&values);
+    all
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Settings([u32; accounts::SETTINGS as usize]);
@@ -30,6 +48,10 @@ impl Settings {
         id.checked_sub(1).and_then(|i| self.0.get(i as usize)).copied().unwrap_or(0)
     }
 
+    pub fn notices(&self) -> [bool; 7] {
+        std::array::from_fn(|i| self.get(NOTICES + i as u32) == 1)
+    }
+
     fn set(&mut self, id: u32, value: u32) -> bool {
         if !accounts::allowed(id, value) { return false; }
         match id.checked_sub(1).and_then(|i| self.0.get_mut(i as usize)) {
@@ -39,7 +61,7 @@ impl Settings {
     }
 
     /// All submitted values or none of them.
-    pub fn change(&self, values: [u32; 7]) -> Outcome<Self> {
+    pub fn change(&self, values: Choices) -> Outcome<Self> {
         let mut next = *self;
         for ((id, _), value) in OFFERED.into_iter().zip(values) {
             if !next.set(id, value) { return Err("INVALID_FORM"); }
@@ -110,11 +132,13 @@ pub fn quick_rest(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()
 }
 
 fn choice(out: &mut String, name: &str, title: &str, help: &str, value: u32, options: &[(u32, &str)]) {
-    let _ = write!(out, r#"<label>{}<select name="{}" aria-describedby="{}-help">"#, title, name, name);
+    let _ = write!(out, r#"<label>{}<select name="{}"{}>"#, title, name,
+        if help.is_empty() { String::new() } else { format!(r#" aria-describedby="{}-help""#, name) });
     for &(key, label) in options {
         let _ = write!(out, r#"<option value="{}"{}>{}</option>"#, key, if key == value { " selected" } else { "" }, label);
     }
-    let _ = write!(out, r#"</select></label><p id="{}-help">{}</p>"#, name, help);
+    out.push_str("</select></label>");
+    if !help.is_empty() { let _ = write!(out, r#"<p id="{}-help">{}</p>"#, name, help); }
 }
 
 pub fn page(out: &mut String, g: &Game) {
@@ -137,7 +161,14 @@ pub fn page(out: &mut String, g: &Game) {
     let rarities: Vec<(u32, &str)> = (0..6).map(|n| (n, if n == 0 { "Off" } else { crate::page::grade(n) })).collect();
     choice(out, "confirm", "Confirm Before Discard / Sell", "Asks before you discard or sell gear of this rarity or better.", s.get(CONFIRM_RARITY), &rarities);
     choice(out, "forge", "Forge Destruction Confirmation", "Asks before you forge gear of this rarity or better.", s.get(FORGE_RARITY), &rarities);
-    choice(out, "people", "NPC Dialogue", "Shows what the townspeople say on crafting and other pages.", s.get(NPC_DIALOGUE), &switch);
+    out.push_str("<h2>Lore &amp; Flavour</h2>");
+    choice(out, "people", "NPC Dialogue", "Show NPC dialogue banners on crafting, gathering, and other screens", s.get(NPC_DIALOGUE), &switch);
+    choice(out, "texts", "Item Flavour Text", "Show flavour text descriptions in your inventory", s.get(ITEM_TEXTS), &switch);
+    choice(out, "lore", "Bestiary Lore", "Show appearance, behaviour, and lore sections in bestiary entries", s.get(CREATURE_LORE), &switch);
+    out.push_str("<h2>Notifications</h2><p>What the page of notices in a private game tells you.</p>");
+    for (&(id, name), title) in OFFERED.iter().filter(|field| field.0 >= NOTICES).zip(NOTICE_TITLES) {
+        choice(out, name, title, "", s.get(id), &switch);
+    }
     out.push_str("<button>Save settings</button></form></section>");
 }
 
@@ -147,6 +178,8 @@ pub const TITLE: &str = "<h1>Settings</h1>";
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const FRESH: Choices = [100, 100, 0, 1, 2, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1];
 
     fn text(s: &Settings) -> String { let mut out = String::new(); s.encode(&mut out); out }
 
@@ -161,15 +194,17 @@ mod tests {
     fn only_changes_are_stored_and_every_record_has_one_form() {
         let fresh = Settings::new();
         assert_eq!((text(&fresh).as_str(), fresh.changes()), ("", 0));
-        assert_eq!(OFFERED.map(|(id, _)| fresh.get(id)), [100, 100, 0, 1, 2, 3, 1]);
-        let mine = fresh.change([2500, 25, 1, 0, 0, 5, 0]).unwrap();
-        assert_eq!((text(&mine).as_str(), mine.changes()), ("PR36 7 4 2500 5 25 6 1 7 0 8 0 10 5 11 0 ", 1));
+        assert_eq!(OFFERED.map(|(id, _)| fresh.get(id)), FRESH);
+        let mine = fresh.change([2500, 25, 1, 0, 0, 5, 0, 1, 0, 1, 1, 0, 1, 1, 1, 0]).unwrap();
+        assert_eq!((text(&mine).as_str(), mine.changes()), ("PR36 10 4 2500 5 25 6 1 7 0 8 0 10 5 11 0 13 0 16 0 20 0 ", 1));
         assert_eq!(read(&text(&mine)), Ok(mine));
-        assert_eq!(mine.change([100, 100, 0, 1, 2, 3, 1]), Ok(fresh));
+        assert_eq!(mine.change(FRESH), Ok(fresh));
         // Settings without a control here still survive a restart.
-        let other = read("PR36 2 1 300 20 0 ").unwrap();
-        assert_eq!((other.get(1), other.get(20), text(&other).as_str()), (300, 0, "PR36 2 1 300 20 0 "));
-        assert_eq!(text(&other.change([110, 100, 0, 1, 2, 3, 1]).unwrap()), "PR36 3 1 300 4 110 20 0 ");
+        let other = read("PR36 2 1 300 9 0 ").unwrap();
+        assert_eq!((other.get(1), other.get(9), text(&other).as_str()), (300, 0, "PR36 2 1 300 9 0 "));
+        let mut far = FRESH;
+        far[0] = 110;
+        assert_eq!(text(&other.change(far).unwrap()), "PR36 3 1 300 4 110 9 0 ");
         for raw in ["PR36 0 ", "PR36 1 4 100 ", "PR36 1 4 105 ", "PR36 1 4 2510 ", "PR36 2 7 0 4 200 ", "PR36 2 4 200 4 300 ",
                     "PR36 1 21 1 ", "PR36 1 0 1 ", "PR36 2 4 200 ", "PR36 1 4 200 5 25 ", "PR36 1 04 200 ", "PR36 21 4 200 "] {
             assert!(read(raw).is_err(), "{}", raw);
@@ -179,10 +214,32 @@ mod tests {
     #[test]
     fn one_bad_value_refuses_the_whole_form() {
         let fresh = Settings::new();
-        for bad in [[90, 100, 0, 1, 2, 3, 1], [105, 100, 0, 1, 2, 3, 1], [2510, 100, 0, 1, 2, 3, 1], [100, 30, 0, 1, 2, 3, 1],
-                    [100, 0, 0, 1, 2, 3, 1], [100, 100, 2, 1, 2, 3, 1], [100, 100, 0, 2, 2, 3, 1], [100, 100, 0, 1, 6, 3, 1],
-                    [100, 100, 0, 1, 2, 6, 1], [100, 100, 0, 1, 2, 3, 2]] {
-            assert_eq!(fresh.change(bad), Err("INVALID_FORM"));
+        for (field, value) in [(0, 90), (0, 105), (0, 2510), (1, 30), (1, 0), (4, 6), (5, 6)].into_iter()
+            .chain([2, 3].into_iter().chain(6..COUNT).map(|field| (field, 2))) {
+            let mut bad = FRESH;
+            bad[field] = value;
+            assert_eq!(fresh.change(bad), Err("INVALID_FORM"), "{}", OFFERED[field].1);
+        }
+    }
+
+    #[test]
+    fn every_offered_setting_has_one_control() {
+        let mut g = Game::create(1_700_000_000_000, "Hazel").unwrap();
+        // Each switch turned off alone, then none.
+        for off in 6..=COUNT {
+            let mut values = FRESH;
+            if let Some(value) = values.get_mut(off) { *value = 0; }
+            g.settings = Settings::new().change(values).unwrap();
+            let notices = crate::rankings::Summary::from_game(&g).notices;
+            assert_eq!(notices, std::array::from_fn(|i| i + 9 != off));
+            let mut out = String::new();
+            page(&mut out, &g);
+            for ((_, name), value) in OFFERED.into_iter().zip(values).skip(1) {
+                let (_, control) = out.split_once(&format!(r#"<select name="{}""#, name)).unwrap();
+                let (control, _) = control.split_once("</select>").unwrap();
+                assert!(control.contains(&format!(r#"<option value="{}" selected>"#, value)), "{} {}", off, name);
+            }
+            assert_eq!(out.matches("<select ").count(), COUNT - 1);
         }
     }
 }

@@ -411,7 +411,7 @@ mod tests {
     fn the_guide_wraps_crowns_and_settings() {
         let pupil = crate::guide_store::tests::pupil(Game::create(NOW, "Hazel").unwrap(), NOW);
         let guided = act(&pupil, Action::Tutorial(6), NOW);
-        let changed = act(&guided, Action::Settings([110, 100, 0, 1, 2, 3]), NOW);
+        let changed = act(&guided, Action::Settings(crate::settings::choices([110, 100, 0, 1, 2, 3])), NOW);
         let paid = bring(&changed, Step::Crowns([0, 1, 0, 0, 0, 0, 0]), NOW + 1).unwrap();
         let text = String::from_utf8(paid.encode()).unwrap();
         assert!(text.starts_with("PR50 6 0 PR38 0 1 ") && text.contains(" PR36 1 4 110 "));

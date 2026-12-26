@@ -110,7 +110,7 @@ use casino_store::{Hall, Table, Watch};
 use localhttp::{Client, Clients, PartyRequest, reply, reply_hints};
 use localsave::Store;
 use state::{Action, Game, Outcome};
-use townsfolk::Solo;
+use townsfolk::{Cue, Solo};
 use std::env;
 use std::fs;
 use std::io::{self, Write};
@@ -150,6 +150,8 @@ struct Plan {
     opened: Option<Table>,
     // What others in this zone may hear of, see chat_news::feat.
     feat: Option<(u32, chat::Deed)>,
+    target: String,
+    cue: Option<Cue>,
 }
 
 impl Plan {
@@ -239,6 +241,7 @@ impl Server {
             Game::decode(&bytes, time).map_err(|_| "INVALID_STATE")?;
         }
         let unchanged = matches!(receipt, state::Receipt::Repaired(_, 0, _));
+        let cue = Cue::of(&receipt);
         let feat = chat_news::feat(game, &next, &receipt);
         let mut opened = None;
         let view = if target == "/casino" {
@@ -248,7 +251,7 @@ impl Server {
         } else { page::render(&next, target, time, Some(receipt))? };
         // Only a page that was opened shows hints, the answer to a form does not.
         let page = Self::finish(honors::notify(game, &next, quest_page::notify(game, &next, view)), &next, target, time, u32::MAX);
-        Ok(Plan { next, bytes, page, unchanged, scouted, opened, feat })
+        Ok(Plan { next, bytes, page, unchanged, scouted, opened, feat, cue, target:target.to_string() })
     }
 
     /// Adds the guide, and the hints that this browser has not confirmed.
@@ -266,14 +269,14 @@ impl Server {
         path: &str, form: Option<&str>, time: u64, watch: &mut Watch, folk: &mut Solo, hints: &mut u32) -> Outcome<String> {
         let name = prior.map_or("", |p| p.0);
         let seen = watch.look(name, game.casino.begun, time);
-        let Some(fields) = form else { return Ok(folk.speak(name, game, path, time, Self::read(game, path, time, seen, *hints)?)) };
+        let Some(fields) = form else { return Ok(folk.speak(name, game, path, None, time, Self::read(game, path, time, seen, *hints)?)) };
         guide_page::begin(game, hints);
         if game.origin.is_some() != prior.is_some() { return Err("INVALID_STATE"); }
         let plan = Self::plan(game, path, fields, time, &Hall::alone(game, seen), None)?;
-        let (before, feat) = (honors::unlocked(game), plan.feat);
+        let (before, feat, cue, target) = (honors::unlocked(game), plan.feat, plan.cue, plan.target.clone());
         let html = plan.keep(game, save, prior)?;
         folk.witness(name, &before, game, feat, time);
-        Ok(html)
+        Ok(folk.speak(name, game, &target, cue, time, html))
     }
 
     fn read(saved: &Game, path: &str, time: u64, seen: u64, hints: u32) -> Outcome<String> {

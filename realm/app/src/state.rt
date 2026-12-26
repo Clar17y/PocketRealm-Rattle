@@ -1219,7 +1219,7 @@ impl Game {
 
 #[derive(Clone)]
 pub enum Action {
-    Settings([u32; 7]),
+    Settings(crate::settings::Choices),
     Post(u32),
     Boss(u32, crate::boss_log::Effect),
     /// The item is what the pieces for a project are taken from, or zero.

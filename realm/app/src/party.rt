@@ -22,6 +22,7 @@ use crate::shared_files::SharedFiles;
 use crate::sign_in::{Answer, Desk};
 use crate::season_log::Step;
 use crate::state::Outcome;
+use crate::townsfolk::{Cue, Scene};
 use localhttp::{Client, PartyRequest, redirect_party, reply, reply_hints, reply_party};
 use localsave::{Shared, Store};
 use worldevents::{Facts, NONE, World};
@@ -413,6 +414,11 @@ impl Party {
         self.update(actor as usize - 1, g);
     }
 
+    fn speak(&mut self, actor: u32, g: &state::Game, path: &str, cue: Option<Cue>, now: u64, html: String) -> String {
+        let table = &self.casino.table;
+        self.chat.speak(&self.group, actor, &Scene { g, path, cue, round:(table.number, table.started), now }, html)
+    }
+
     /// The pages and actions of one character, after the jobs.
     pub fn visit(&mut self, save: &Store, actor: u32, path: &str, fields: Option<&str>, time: u64, hints: &mut u32) -> Outcome<String> {
         let key = member_key(actor);
@@ -451,7 +457,8 @@ impl Party {
             self.shared.intact(save, Shared::Casino)?;
             let view = if path == casino_page::WAIT { casino_page::View::Wait } else { casino_page::View::Table };
             // Both views confirm hints on the table. The wait address belongs only to a group.
-            return Ok(Server::finish(casino_page::render(&g, &self.hall(actor), time, view)?, &g, "/casino", time, *hints));
+            let html = Server::finish(casino_page::render(&g, &self.hall(actor), time, view)?, &g, "/casino", time, *hints);
+            return Ok(self.speak(actor, &g, "/casino", None, time, html));
         }
         if path == "/expeditions" || path.starts_with("/expeditions/") {
             if fields.is_some() { return Err("NOT_FOUND"); }
@@ -460,7 +467,8 @@ impl Party {
         }
         let before = g.version;
         if path == "/guild" || path.starts_with("/guild/") || path.starts_with("/play/guild-") {
-            return self.guild(save, actor, g, raw, path, fields, time);
+            let html = self.guild(save, actor, &mut g, raw, path, fields, time)?;
+            return Ok(self.speak(actor, &g, "/guild", None, time, html));
         }
         let response = if let Some(form) = fields {
             if path.starts_with("/play/expedition-") {
@@ -478,7 +486,7 @@ impl Party {
                 return Ok(html);
             }
             let plan = self.plan(save, actor, &mut g, path, form, time)?;
-            let feat = plan.feat;
+            let (feat, cue, target) = (plan.feat, plan.cue, plan.target.clone());
             let html = if plan.next.events.world != g.events.world {
                 // This journey found an event, so both files belong together.
                 let (turns, tier) = plan.scouted.ok_or("INVALID_STATE")?;
@@ -509,10 +517,11 @@ impl Party {
                 plan.keep(&mut g, save, Some((&key, &raw)))?
             };
             self.chat.credit(actor, feat);
-            html
+            self.speak(actor, &g, &target, cue, time, html)
         } else {
             g.guild.tie = Some(self.guilds.tie(actor, time));
-            Server::read(&g, path, time, time, *hints)?
+            let html = Server::read(&g, path, time, time, *hints)?;
+            self.speak(actor, &g, path, None, time, html)
         };
         if g.version != before { self.adopt(actor, &g); }
         if path == "/journey" || path == "/play/explore" { return Ok(self.sighting(actor, &g, response)); }
@@ -526,7 +535,7 @@ impl Party {
 
     /// The pages and forms of the guilds. What a character pays for is one
     /// write of its own campaign, everything else one write of the guild file.
-    fn guild(&mut self, save: &Store, actor: u32, mut g: state::Game, raw: Vec<u8>, path: &str,
+    fn guild(&mut self, save: &Store, actor: u32, g: &mut state::Game, raw: Vec<u8>, path: &str,
         fields: Option<&str>, time: u64) -> Outcome<String> {
         self.shared.intact(save, Shared::Guilds)?;
         g.guild.tie = Some(self.guilds.tie(actor, time));
@@ -534,11 +543,11 @@ impl Party {
         let levels: Vec<u32> = self.standings.iter().map(|player| player.level).collect();
         let view = guild_page::View { group:&self.group, levels:&levels, actor, revision:self.guilds.revision(), now:time };
         let Some(body) = fields else {
-            return Ok(characters::scoped(guild_page::render(&view, &g, path, None)?, Some(name)));
+            return Ok(characters::scoped(guild_page::render(&view, g, path, None)?, Some(name)));
         };
         let body = characters::submitted(Some(name), body)?;
-        if path == guild_page::SEARCH { return Ok(characters::scoped(guild_page::search(&view, &g, body)?, Some(name))); }
-        let order = guild_page::submitted(&g, actor, path, body)?;
+        if path == guild_page::SEARCH { return Ok(characters::scoped(guild_page::search(&view, g, body)?, Some(name))); }
+        let order = guild_page::submitted(g, actor, path, body)?;
         let key = member_key(actor);
         if order.act.paid() {
             let action = state::Action::Guild(order.act, order.item);
@@ -549,7 +558,7 @@ impl Party {
             let bytes = characters::admitted(&next, time, localsave::MAX_PAYLOAD_LEN)?;
             let view = guild_page::View { revision:self.guilds.revision(), ..view };
             let html = guild_page::render(&view, &next, order.page, Some(&guild_page::notice(&next, actor, &receipt)?))?;
-            let html = characters::scoped(crate::honors::notify(&g, &next, html), Some(name));
+            let html = characters::scoped(crate::honors::notify(g, &next, html), Some(name));
             if !characters::commit(save, &key, Some(&raw), &bytes)? { return Err("SAVE_CONFLICT"); }
             let slot = actor as usize - 1;
             self.guilds.follow(actor, &next);
@@ -559,7 +568,7 @@ impl Party {
         }
         if order.revision != view.revision { return Err("STALE_FORM"); }
         let hall = &self.guilds.present.hall;
-        let me = guild_page::facts(&g, &order.act, time)?;
+        let me = guild_page::facts(g, &order.act, time)?;
         let code = hall.verdict(actor, me, time, &order.act);
         // Rule 18 closes the request of somebody who joined another guild.
         if code != 0 && code != 18 { return Err(guild_page::refusal(code, &order.act)); }
@@ -570,7 +579,7 @@ impl Party {
         let view = guild_page::View { revision:view.revision + 1, ..view };
         let html = if code == 0 {
             let notice = guild_page::done(&self.group, &order.act)?;
-            characters::scoped(guild_page::render(&view, &g, order.page, Some(&notice))?, Some(name))
+            characters::scoped(guild_page::render(&view, g, order.page, Some(&notice))?, Some(name))
         } else { String::new() };
         self.guilds.commit(save, &self.group, &mut self.shared, &self.admitted, decided)?;
         if code == 0 { Ok(html) } else { Err(guild_page::refusal(code, &order.act)) }

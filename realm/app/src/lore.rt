@@ -3,14 +3,11 @@
 //! larger. It is read once, before the first page. Until then no page shows
 //! any, so pages in unit tests have none.
 use crate::page::escape_html;
+use crate::settings::{ITEM_TEXTS, CREATURE_LORE};
 use crate::state::{Game, Outcome};
 use std::fmt::Write as _;
 use std::fs;
 use std::sync::OnceLock;
-
-/// Two choices of the player. The rules of the accounts only know their numbers.
-const ITEM_TEXTS: u32 = 12;
-const CREATURE_LORE: u32 = 13;
 
 /// Kind, name and text of each line. Only the moods of a place have several.
 struct Texts(Vec<[String; 3]>);

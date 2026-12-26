@@ -6,6 +6,8 @@
 
 ## What you can play
 
+[Chat](chat/README.md) runs alongside the game screens. A private group shares World and Casino across seasons. Zone and Guild follow the active character. Townspeople also speak in solo play. [Draft results](chat/results/REPORT.md).
+
 Try [creating a character](arrival/README.md), taking a starter weapon and learning a talent. Hunt a Field Mouse, check the battle log and reopen the same character after restarting the server. Each character has a separate save. In solo mode anyone who can reach the server can open those saves. The [private group mode](friends/README.md) uses separate accounts and campaigns.
 
 There are playable features in **26 of the 27 areas** in the [original screen switch](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/app/game/GameScreenRenderer.tsx). One original screen can cover several local pages. A row here means a player can do the listed actions. It makes no claim of complete parity. The links lead to the evidence from the release that introduced or extended each action.
@@ -36,7 +38,7 @@ There are playable features in **26 of the 27 areas** in the [original screen sw
 | `rest` | Spend turns to restore HP, stamina and mana or recover after a defeat. | [Rest and recovery](results/REPORT.md) |
 | `templates` | Save, edit, switch and preview conditional actions, and see how long a rotation lasts. Use the active template on hunts, exploration, travel, site rooms and in the Arena. | [Template editor](rotations/results/REPORT.md) · [Ambush behavior](ambushes/results/REPORT.md) |
 | `talentTree` | Buy from 68 talents across four trees and reset the allocation for 50,000 turns. | [Talents](talents/results/REPORT.md) |
-| `settings` | Sign in to a private game with a name and password, end other sessions, recover access through the host and choose when the game asks for confirmation. Six of the twenty original settings have an effect. | [Accounts and settings](accounts/results/REPORT.md) |
+| `settings` | Sign in to a private game with a name and password, end other sessions, recover access through the host and choose when the game asks for confirmation. The page also controls dialogue, descriptions and the seven kinds of private notices. | [Accounts and settings](accounts/results/REPORT.md) |
 | `training` | Practise against three enemies, pick alternating actions and replay the last simulation. | [Training](results/REPORT.md) |
 
 ## What still needs a player-facing implementation

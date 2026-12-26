@@ -5763,7 +5763,7 @@ mod tests {
 
     #[test]
     fn saved_settings_change_the_controls_they_name() {
-        let choose = |g: &Game, values: [u32; 7]| g.change(g.version, Action::Settings(values), NOW).unwrap();
+        let choose = |g: &Game, values| g.change(g.version, Action::Settings(crate::settings::choices(values)), NOW).unwrap();
         let mut wild = mapped(1, 0, 0);
         wild.hero.hp = 24;
         wild.hero.hp_at = NOW;
@@ -5774,28 +5774,28 @@ mod tests {
         assert!(camp.contains("<button>Rest 100%</button>") && camp.contains(r#"name="pool" value="0""#));
         assert!(hunt.contains("You have 24 of ") && hunt.contains("Continue anyway</button>"));
         assert!(trip.contains(r#"max="1000" value="100""#) && trip.contains("Continue anyway</button>"));
-        let (bold, receipt) = choose(&wild, [1_500, 50, 1, 0, 0, 0, 1]);
+        let (bold, receipt) = choose(&wild, [1_500, 50, 1, 0, 0, 0]);
         assert_eq!(bold.version, wild.version + 1);
         let saved = render(&bold, "/settings", NOW, Some(receipt)).unwrap();
         assert!(saved.contains("Settings saved") && saved.contains(r#"value="1500" required"#));
-        assert_eq!(saved.matches(" selected>").count(), 6);
+        assert_eq!(saved.matches(" selected>").count(), crate::settings::COUNT - 1);
         let [camp, hunt, trip] = pages(&bold);
         assert!(camp.contains("<button>Rest 50%</button>") && !hunt.contains("Continue anyway"));
         assert!(trip.contains(r#"max="1000" value="1000""#) && !trip.contains("Continue anyway"));
         // The choice belongs to the save. An old form cannot change it back.
-        let (kept, _) = choose(&legacy(), [2_500, 25, 1, 0, 5, 1, 0]);
+        let (kept, _) = choose(&legacy(), [2_500, 25, 1, 0, 5, 1]);
         let raw = kept.encode();
-        let record = "PR36 7 4 2500 5 25 6 1 7 0 8 5 10 1 11 0 ";
+        let record = "PR36 6 4 2500 5 25 6 1 7 0 8 5 10 1 ";
         assert!(raw.starts_with(format!("{}PR", record).as_bytes()));
         let again = Game::decode(&raw, NOW).unwrap();
         assert!(again.settings == kept.settings && again.encode() == raw);
-        assert!(!choose(&kept, [100, 100, 0, 1, 2, 3, 1]).0.encode().starts_with(b"PR36"));
+        assert!(!choose(&kept, [100, 100, 0, 1, 2, 3]).0.encode().starts_with(b"PR36"));
         for (other, valid) in [("", true), ("PR36 1 4 200 ", true), ("PR36 1 4 100 ", false), ("PR36 ", false),
                                ("PR36 1 4 200 PR36 1 4 200 ", false)] {
             let text = String::from_utf8(raw.clone()).unwrap().replacen(record, other, 1);
             assert_eq!(Game::decode(text.as_bytes(), NOW).is_ok(), valid, "{}", other);
         }
-        assert_eq!(kept.change(kept.version - 1, Action::Settings([100, 100, 0, 1, 2, 3, 1]), NOW).err(), Some("STALE_FORM"));
+        assert_eq!(kept.change(kept.version - 1, Action::Settings(crate::settings::choices([100, 100, 0, 1, 2, 3])), NOW).err(), Some("STALE_FORM"));
         // A quarter of the maximum is enough health.
         wild.hero.hp = camp::view(&wild.hero, NOW).unwrap().max_hp.div_ceil(4);
         assert!(!render(&wild, "/hunt", NOW, None).unwrap().contains("Continue anyway"));

@@ -1,9 +1,7 @@
 //! One channel of a party's chat. The view to write in never reloads, so it
 //! cannot lose what somebody types. The view to watch reloads by itself.
 use crate::chat_news;
-use crate::circle::Circle;
 use crate::page::{self, escape_html};
-use crate::rankings::Summary;
 use chat::{Body, Message, Pin, Room};
 use std::fmt::Write;
 
@@ -46,6 +44,7 @@ pub fn badge(count: u32) -> String {
 fn reason(code: &str) -> &'static str {
     match code {
         "STALE_FORM" => "This form was already used or is out of date. Your text is still here.",
+        "CHANNEL_CLOSED" => "You cannot read that chat channel.",
         "NOT_IN_CHANNEL" => "You are not in that channel.",
         "EMPTY_MESSAGE" => "Type a message first.",
         "MESSAGE_TOO_LONG" => "A message can have 200 characters at most.",
@@ -57,8 +56,7 @@ fn reason(code: &str) -> &'static str {
 }
 
 pub struct Page<'a> {
-    pub group: &'a Circle,
-    pub all: &'a [Summary],
+    pub players: &'a [(String, &'static str)],
     pub room: &'a Room,
     pub actor: u32,
     pub kind: u32,
@@ -73,7 +71,8 @@ pub struct Page<'a> {
 impl Page<'_> {
     fn player(&self, actor: u32) -> Option<(&str, &str)> {
         let i = actor.checked_sub(1)? as usize;
-        Some((self.group.members.get(i)?.as_str(), self.all.get(i)?.title))
+        let (name, title) = self.players.get(i)?;
+        Some((name, title))
     }
 
     // Every name and text stands in a frame of its own, so no writing
@@ -129,7 +128,7 @@ impl Page<'_> {
         }
         out.push_str("</nav>");
         if let Some(pin) = self.pin {
-            let _ = write!(out, r#"<details class="pin" open><summary>Pinned message</summary><p><bdi>{}</bdi> — <bdi>{}</bdi></p></details>"#,
+            let _ = write!(out, r#"<details class="pinned" open><summary>Pinned message</summary><p><bdi>{}</bdi> — <bdi>{}</bdi></p></details>"#,
                 escape_html(&pin.text), escape_html(&pin.by));
         }
         match &draft {

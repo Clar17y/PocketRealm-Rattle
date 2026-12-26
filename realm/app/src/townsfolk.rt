@@ -1,79 +1,153 @@
-//! What the townspeople say about recent achievements. They remember only as
-//! long as the program runs whom they have told what.
+//! What the townspeople say: their ordinary lines, answers to what a player
+//! does, and remarks about recent achievements. Only as long as the program
+//! runs is it known whom they have told what.
+use crate::casino_log::{self, SPIN};
 use crate::chat_news;
 use crate::honors::{self, Unlocked};
 use crate::page::escape_html;
 use crate::settings::NPC_DIALOGUE;
-use crate::state::{Game, number};
+use crate::state::{Action, Game, Receipt, number};
 use crate::{cargo, world};
-use chat::{ACHIEVEMENT, Body, Deed, Room, ZONE};
-use chatwords::{PEOPLE, Person, Place};
+use chat::{ACHIEVEMENT, BUY, Body, Deed, Room, SELL, ZONE};
+use chatwords::{PEOPLE, Person, Place, Visitor};
 
-/// A remark stays this long.
-const PATIENCE: u64 = 10_000;
-// Every page where somebody stands continues with this.
-const LAYOUT: &str = r#"<div class="layout">"#;
+// Every page where somebody stands goes on with one of these.
+const FRAMES: [&str; 3] = [r#"<div class="layout">"#, r#"<div class="casino-page">"#, r#"<div class="guild-page">"#];
 
-#[derive(Clone, Default)]
-struct Talk {
-    // Every activity that this person has mentioned and that still exists.
-    said: Vec<u32>,
-    // The latest of them, and since when it is said.
-    now: Option<(u32, u64)>,
+/// What a player has just done, if somebody has something to say about it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Cue {
+    Answer(u32),
+    /// Mining, woodcutting or foraging.
+    Gathered(u32),
+    Journey,
 }
 
-/// What the townspeople have told one player.
-#[derive(Clone)]
-pub struct Memory(Vec<Talk>);
-
-impl Memory {
-    pub fn new() -> Self { Self(vec![Talk::default(); PEOPLE.len()]) }
-
-    // What this person says to the player now. Who comes back within ten
-    // seconds hears it again, and nobody hears it later.
-    fn hear(&mut self, room: &Room, who: usize, actor: u32, now: u64) -> Option<u32> {
-        let role = PEOPLE.get(who)?.role;
-        let talk = self.0.get_mut(who)?;
-        if let Some((id, since)) = talk.now {
-            if now.checked_sub(since).is_some_and(|past| past < PATIENCE) && room.get(id).is_some() { return Some(id); }
-        }
-        let oldest = room.messages.first().map_or(0, |m| m.id);
-        talk.said.retain(|&id| id >= oldest);
-        let id = room.react(role, actor, &talk.said, now)?;
-        talk.said.push(id);
-        talk.now = Some((id, now));
-        Some(id)
+impl Cue {
+    pub fn of(receipt: &Receipt) -> Option<Self> {
+        Some(match receipt {
+            Receipt::Produced(..) | Receipt::Workshop(Action::Craft(..), _) | Receipt::Forged(_) | Receipt::Traded(_) | Receipt::Quest(Action::QuestReroll(_), _) => Self::Answer(BUY),
+            Receipt::Sale(..) | Receipt::LootSale(..) | Receipt::WorldSale(..) | Receipt::Workshop(Action::SellGoods(..), _)
+                | Receipt::Quest(Action::QuestClaim(_) | Action::QuestBonus(_), _) => Self::Answer(SELL),
+            Receipt::Gather(id, _) | Receipt::WorldHarvest(id, ..) => Self::Gathered(roster::resource(*id)?.skill),
+            Receipt::Explored | Receipt::WorldJourney => Self::Journey,
+            _ => return None,
+        })
     }
 }
 
-/// Who stands on this page while the character is where it is.
-fn host(g: &Game, path: &str) -> Option<usize> {
+/// A page that a player is about to see.
+pub struct Scene<'a> {
+    pub g: &'a Game,
+    pub path: &'a str,
+    pub cue: Option<Cue>,
+    /// The number and start of the round at the casino table.
+    pub round: (u32, u64),
+    pub now: u64,
+}
+
+/// What the townspeople have told one player.
+pub struct Memory {
+    // For each of them, every activity they have mentioned that still exists.
+    said: Vec<Vec<u32>>,
+    visitor: Visitor,
+    gathered: [Option<u32>; atlas::ZONE_COUNT as usize],
+    // Whether somebody stands on the page of this request.
+    met: bool,
+}
+
+impl Memory {
+    pub fn new() -> Self { Self { said:vec![Vec::new(); PEOPLE.len()], visitor:Visitor::new(), gathered:[None; atlas::ZONE_COUNT as usize], met:false } }
+
+    /// After every answered request. A page without anybody ends the visit.
+    /// What scripts read and the view that reloads itself are no such pages.
+    pub fn part(&mut self, path: &str) {
+        if !std::mem::take(&mut self.met) && !path.starts_with("/api/") && !path.ends_with("/watch") { self.visitor.leave(); }
+    }
+}
+
+/// Who stands on this page while the character is where it is. Rowan talks
+/// about what was gathered last, or else about the first resource there.
+fn host(g: &Game, path: &str, gathered: Option<u32>) -> Option<usize> {
+    let (zone, town) = (world::zone(g), cargo::in_town(g));
     let place = match path {
+        "/" if !town => Place::Gathering(match gathered {
+            Some(skill) => skill,
+            None => roster::resource(roster::resource_range(zone).0)?.skill,
+        }),
         // The first workshop refines.
         "/workshop" => Place::Craft(0),
         "/inventory" => Place::Pack,
         "/map" => Place::Map,
         "/quests" => Place::Quests,
+        "/casino" => Place::Casino,
         _ if crate::smithy::path(path) => Place::Forge,
+        _ if crate::vex_page::path(path) => Place::Trophies,
+        _ if path == "/guild" || path.starts_with("/guild/") => Place::Guild,
         _ => Place::Craft(number(path.strip_prefix("/recipes/")?)?.try_into().ok()?),
     };
-    chatwords::keeper(place, cargo::in_town(g), world::zone(g) == atlas::THORNWALL)
+    chatwords::keeper(place, town, zone == atlas::THORNWALL)
 }
 
-/// The page with the remark of whoever stands there. `names` are the players'.
-pub fn speak(memory: &mut Memory, room: &Room, names: &[String], actor: u32, g: &Game, path: &str, now: u64, html: String) -> String {
+// A number that looks like chance and is the same in the same moment.
+fn chance(now: u64) -> u32 {
+    let x = (now ^ (now >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    let x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    (x >> 32) as u32
+}
+
+// The dealer is pleased with a win. Otherwise he consoles whoever has lost
+// lately, even after a round without them. A payment that is due counts.
+fn verdict(g: &Game, round: u32, now: u64) -> Option<u32> {
+    let paid = casino_log::settled(g, now);
+    let log = &paid.as_ref().map_or(g, |(g, _)| g).casino;
+    if log.round == round && log.won() { return Some(BUY); }
+    log.past.iter().any(|p| casino::pays((p.2, p.3), p.1) < p.3).then_some(SELL)
+}
+
+// What this role says about the newest achievement it has not mentioned yet.
+fn remark<'a>(said: &mut Vec<u32>, role: u32, room: &Room, name: impl FnOnce(u32) -> &'a str, actor: u32, now: u64) -> Option<String> {
+    if role == 0 { return None; }
+    said.retain(|&id| room.messages.binary_search_by_key(&id, |m| m.id).is_ok());
+    let id = room.react(role, actor, said, now)?;
+    said.push(id);
+    let m = room.get(id)?;
+    let Body::Activity(d) = &m.body else { return None };
+    let (subject, _) = chat_news::subject(d, m.scope)?;
+    Some(chatwords::remark(role, d, name(d.actor), subject))
+}
+
+fn insert(mut html: String, words: &str) -> String {
+    if let Some(at) = FRAMES.iter().find_map(|frame| html.find(frame)) { html.insert_str(at, words); }
+    html
+}
+
+/// Look up a name only when the townsperson has a remark to make.
+pub fn speak<'a>(memory: &mut Memory, room: &Room, name: impl FnOnce(u32) -> &'a str, actor: u32, scene: &Scene, html: String) -> String {
+    let &Scene { g, path, cue, round, now } = scene;
+    let lot = chance(now);
+    let zone = world::zone(g) as usize;
+    match cue {
+        Some(Cue::Gathered(skill)) => memory.gathered[zone] = Some(skill),
+        // The original's stranger does not look at the setting.
+        Some(Cue::Journey) => {
+            let Some(line) = chatwords::stranger(lot) else { return html };
+            return insert(html, &format!(r#"<p class="remark"><span aria-hidden="true">👁</span> <em>{}</em></p>"#, escape_html(line)));
+        }
+        _ => {}
+    }
     if g.settings.get(NPC_DIALOGUE) == 0 { return html; }
-    let Some(who) = host(g, path) else { return html };
-    let said = memory.hear(room, who, actor, now).and_then(|id| room.get(id)).and_then(|m| match &m.body {
-        Body::Activity(d) => Some((d, chat_news::subject(d, m.scope)?.0)),
-        _ => None,
-    });
-    let Some((d, subject)) = said else { return html };
-    let Person { name, role, .. } = &PEOPLE[who];
-    let actor = d.actor.checked_sub(1).and_then(|i| names.get(i as usize)).map_or("", |s| s.as_str());
-    let remark = format!(r#"<p class="remark"><strong>{}</strong> <bdi>“{}”</bdi></p>{}"#,
-        escape_html(name), escape_html(&chatwords::remark(*role, d, actor, subject)), LAYOUT);
-    html.replacen(LAYOUT, &remark, 1)
+    let Some(who) = host(g, path, memory.gathered[zone]) else { return html };
+    memory.met = true;
+    let Memory { said, visitor, .. } = memory;
+    if let Some(Cue::Answer(answer)) = cue { visitor.act(who, answer, now); }
+    let stop = round.1 + SPIN as u64;
+    if path == "/casino" && round.0 != 0 && visitor.awaits(who, stop, now) {
+        if let Some(answer) = verdict(g, round.0, now) { visitor.witness(answer, stop); }
+    }
+    let Person { name:keeper, role, .. } = &PEOPLE[who];
+    let line = visitor.look(who, now, lot, || remark(&mut said[who], *role, room, name, actor, now));
+    insert(html, &format!(r#"<p class="remark"><strong>{}</strong> <bdi>“{}”</bdi></p>"#, escape_html(keeper), escape_html(line)))
 }
 
 /// A character without company. Nobody else hears of its deeds, and nothing
@@ -106,9 +180,74 @@ impl Solo {
         }
     }
 
-    pub fn speak(&mut self, name: &str, g: &Game, path: &str, now: u64, html: String) -> String {
+    pub fn speak(&mut self, name: &str, g: &Game, path: &str, cue: Option<Cue>, now: u64, html: String) -> String {
         let you = if name.is_empty() { "You" } else { name };
         let l = self.of(name, now);
-        speak(&mut l.memory, &l.room, &[you.to_string()], 1, g, path, now, html)
+        let scene = Scene { g, path, cue, round:(g.casino.round, g.casino.begun), now };
+        let html = speak(&mut l.memory, &l.room, |_| you, 1, &scene, html);
+        l.memory.part(path);
+        html
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOW: u64 = 1_700_000_000_000;
+    const FRAME: &str = r#"<div class="layout"></div>"#;
+
+    #[test]
+    fn townsfolk_follow_the_page_and_the_town() {
+        let mut g = Game::create(NOW, "Alder").unwrap();
+        for skill in 0..3 {
+            assert_eq!(host(&g, "/", Some(skill)), Some(24 + skill as usize));
+        }
+        for page in ["/inventory", "/map", "/casino"] { assert_eq!(host(&g, page, None), None); }
+        for (page, who) in [("/quests", 22), ("/vex", 29), ("/guild", 28), ("/guild/members", 28)] {
+            assert_eq!(host(&g, page, None), Some(who));
+        }
+        for (zone, offset) in [(1, 0), (0, 0), (atlas::THORNWALL, 9)] {
+            g.field.zone = zone;
+            for skill in 0..9 {
+                assert_eq!(host(&g, &format!("/recipes/{}", skill), None), Some(offset + skill));
+            }
+            assert_eq!(host(&g, "/forge", None), Some(if offset == 0 { 18 } else { 19 }));
+        }
+        g.field.zone = 0;
+        for (page, who) in [("/inventory", 20), ("/map", 21), ("/casino", 27)] {
+            assert_eq!(host(&g, page, None), Some(who));
+        }
+    }
+
+    #[test]
+    fn townsfolk_remember_an_achievement_for_one_visitor_only() {
+        let g = Game::create(NOW, "Alder").unwrap();
+        let mut solo = Solo::default();
+        let deed = Deed { event:ACHIEVEMENT, actor:1, subject:0, rarity:0, craft:0, place:0 };
+        let room = &mut solo.of("Alder", NOW).room;
+        assert_eq!(room.activity(deed, ZONE, 2, NOW), Ok(true));
+        let mut read = |name, path, time| solo.speak(name, &g, path, None, NOW + time, FRAME.into());
+        let first = read("Alder", "/quests", 0);
+        assert!(first.contains("Alder earned") && first.contains("Aldric Voss"));
+        assert!(!read("Briar", "/quests", 0).contains("Alder earned"));
+        read("Alder", "/chat/world/watch", 1);
+        assert_eq!(read("Alder", "/quests", 9_999), first);
+        assert!(!read("Alder", "/quests", 10_000).contains("Alder earned"));
+        read("Alder", "/settings", 10_001);
+        assert!(!read("Alder", "/quests", 10_002).contains("Alder earned"));
+    }
+
+    #[test]
+    fn turning_dialogue_off_leaves_the_stranger() {
+        let mut g = Game::create(NOW, "Alder").unwrap();
+        let mut choices = crate::settings::choices([100, 100, 0, 1, 2, 3]);
+        choices[6] = 0;
+        g.settings = g.settings.change(choices).unwrap();
+        let mut solo = Solo::default();
+        let now = (NOW..NOW + 1000).find(|&at| chance(at) % 20 == 0).unwrap();
+        assert_eq!(solo.speak("Alder", &g, "/quests", None, now, FRAME.into()), FRAME);
+        let page = solo.speak("Alder", &g, "/journey", Some(Cue::Journey), now, FRAME.into());
+        assert!(page.contains("remark"));
     }
 }
