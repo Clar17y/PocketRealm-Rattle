@@ -14,12 +14,22 @@ The [original screen](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f59
 
 The world map keeps the real way back. A scroll to the present zone, or to a place with no road back, leaves no free return. The older two-zone record still needs a town as the previous location in the wild, so only the world map decides the next fare. Characters from very early saves must first hunt and explore to open that map.
 
+Every native character begins with a home town, so the Hearthstone always has a destination. The catalogue ships with the game and the server renders the whole page at once. There is no separate wait for the list of products or for the list of active effects. The guild page handles contract selection and rerolls.
+
+After the last shield charge, the original can still name the shield on a later ambush that caused no wear. The native journey report counts only fights that spent a charge.
+
 ## Saving and replay
 
 The debit and its effect share a single revision and file replacement. PR52 holds the remaining uses and the number of fights and grants covered at the start of each retained report. A report uses the guild bonus it recorded at the time. A tome raises the base kill count separately from individual variants. This matters when a seasonal character returns home.
 
-The [comparison](../../checks/shop_replay.mjs) uses the original services with an in-memory database and supplied clocks and draws. The [HTTP campaign](../../checks/shop_restart.py) uses private save folders and supplied quest histories. Its interruption is between completed character writes. It does not simulate physical disk failure.
+The [comparison](../../checks/shop_replay.mjs) uses the original services with an in-memory database and supplied clocks and draws. It repeats each fight without scrolls, then with Combat Power alone and with both Combat Power and Iron Skin. It compares the latter two runs with the native combat program. Changing a reply must fail both the shop and combat comparisons.
+
+The [HTTP campaign](../../checks/shop_restart.py) uses private save folders and supplied quest histories. It compares the bytes saved after a normal purchase with those left by two simultaneous submissions and by a purchase whose reply the client never reads. It stops the server between purchases and on either side of the file replacement. Before replacement the old save must survive and the temporary file must contain the full purchase. After replacement the repeated form must be stale. Both paths must end with exactly one debit and one effect. This does not simulate physical disk failure.
+
+## Recorded checks
+
+The [original comparison](shop_replay.json) passed. Combat Power alone left every fight unchanged. Adding Iron Skin changed some fight records. The shop proofs also refused the deliberate faults.
 
 ## Evidence still open
 
-Proved builds, the pinned comparison, deliberate faults, repeated campaign and earlier campaigns remain open until their records are available.
+The proved application, repeated HTTP campaign and earlier campaigns remain open. Release build and timing figures are also open.

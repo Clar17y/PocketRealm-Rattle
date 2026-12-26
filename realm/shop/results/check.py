@@ -17,8 +17,10 @@ def coverage_table():
         f"{counts['BUY']} purchases and refusals, {counts['CHARGE']} uses and {counts['GRANT']} grants |",
         f"| Combat | {replay['combat']['cases']} fights with {replay['draws']:,} draws, "
         f"{replay['changed']} fights changed by Iron Skin |",
+        f"| Altered replies | {len(replay['negativeControls'])} rejected by the comparison |",
         f"| [Private games](shop_restart.json) | {http['purchases']} purchases, "
         f"{http['kills']} interruptions and {http['simultaneousMembers']} members buying concurrently |",
+        f"| Last shield charge | {http['shielded']} of {http['ambushes']} ambushes covered on one journey |",
     ]
 
 

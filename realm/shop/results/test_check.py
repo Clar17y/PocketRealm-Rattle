@@ -12,12 +12,18 @@ from realm.shop.results import check
 class Shop(unittest.TestCase):
     def test_original_and_probes(self):
         record = read("shop_replay", check.HERE)
+        self.assertEqual(record["revision"], "49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31")
+        self.assertRegex(record["source_sha256"], r"^[0-9a-f]{64}$")
         self.assertTrue(record["compared"])
         self.assertEqual(record["negativeControls"], ["rules", "combat"])
         counts = record["coverage"]
         self.assertEqual(set(counts), set("BUY CHARGE ORDER RESET TOME RECIPE MOVE WALK WINDOW GRANT NODE EDGE LUCK SKIN".split()))
         self.assertGreater(min(counts.values()), 0)
         self.assertEqual(sum(counts.values()), record["rules"]["cases"])
+        self.assertEqual(counts["ORDER"], 8)
+        self.assertEqual(counts["NODE"], counts["EDGE"])
+        self.assertEqual(record["combat"]["cases"], 4 * 6 * 2)
+        self.assertGreater(record["draws"], 0)
         self.assertGreater(record["changed"], 0)
         self.assertLessEqual(2 * record["changed"], record["combat"]["cases"])
         for key in ("rules", "combat"):
@@ -27,11 +33,14 @@ class Shop(unittest.TestCase):
     def test_restart(self):
         record = read("shop_restart", check.HERE)
         self.assertTrue(record["staleAfterRestart"] and record["repeated"])
+        self.assertTrue(record["lostReply"] and record["simultaneousRetry"])
+        self.assertTrue(record["stoppedBeforeReplace"] and record["stoppedAfterReplace"])
+        self.assertEqual(record["products"], list(range(15)))
         self.assertGreaterEqual(record["simultaneousMembers"], 2)
-        self.assertGreater(record["kills"], 0)
+        self.assertEqual(record["kills"], 3 + 2)
         self.assertEqual(record["shielded"], 1)
         self.assertGreater(record["ambushes"], record["shielded"])
-        self.assertGreaterEqual(record["purchases"], 15)
+        self.assertEqual(record["purchases"], len(record["products"]) + 5 + 4 + 2 + record["simultaneousMembers"])
         self.assertRegex(record["saves_sha256"], r"^[0-9a-f]{64}$")
 
     def test_report_quotes_the_table(self):

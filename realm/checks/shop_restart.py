@@ -1,7 +1,9 @@
 """Play shop purchases in disposable solo and party folders. No live accounts."""
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
+from http.client import HTTPException
 from pathlib import Path
+import signal
 import sys
 from threading import Barrier
 from unittest.mock import patch as replace
@@ -13,8 +15,10 @@ import journey_restart as journey
 import token_restart as tokens
 from build_restart import player
 from compare import canonical, check, instance, request
+from controlled import controlled
 from hunt_restart import patch
 from lifecycle import error, fixture, ok, preserved, refused_start, reject
+from talents_restart import race
 from token_restart import BUY, SHOP
 from work_bench import town
 
@@ -201,7 +205,33 @@ def batches(app, state, digest):
             digest.update(save.read_bytes())
 
 
-def limits(app, plan):
+def interrupted(app, raw, paid, at, post):
+    # The price and the effect share one replacement. Stop on each side of
+    # it before any reply, then try the very same form with a fresh process.
+    for replaced in (0, 1):
+        with fixture(raw) as save, controlled(app[0]) as (program, hand):
+            hand.clock(at)
+            with instance(program, app[1], save.parent, at) as (port, proc):
+                hand.stop(replaced)
+                try:
+                    request(port, *post)
+                except (OSError, HTTPException):
+                    check("stopped at replacement", proc.wait(timeout=10), -signal.SIGKILL & 255)
+                else:
+                    raise AssertionError("reply before interruption")
+            check("published purchase", save.read_bytes() == (paid if replaced else raw), True)
+            parts = list(save.parent.glob(".realm.save.tmp.*"))
+            check("unpublished purchase", len(parts), 1 - replaced)
+            if parts:
+                check("complete temporary file", parts[0].read_bytes() == paid, True)
+            with tokens.resume(*app, save, at) as port:
+                if not replaced:
+                    ok(request(port, *post))
+                reject(port, save, *post, 409, "STALE_FORM")
+                check("one debit after interruption", save.read_bytes() == paid, True)
+
+
+def limits(app, plan, digest):
     # The older quest fixture has a full set of unexpired dens. A new PR52
     # would exceed the file limit, even though the character can pay.
     event = plan["events"][-1]
@@ -211,18 +241,34 @@ def limits(app, plan):
     # Also try the exact price on a short legacy save without a name.
     state = plan["initial"]
     raw = tokens.envelope(state, patch(tokens.packed(tokens.town()), {0: REV, 22: 67600, 23: 25}))
+    post = BUY, dict(rev=REV, item=5)
     with fixture(raw) as save:
         with tokens.resume(*app, save, at) as port:
             reject(port, save, BUY, dict(rev=REV, item=7), 400, "INSUFFICIENT_TOKENS")
-            ok(request(port, BUY, dict(rev=REV, item=5)))
-            check("exact balance", stock(save.read_bytes())[1], 25)
-        good = save.read_bytes().split()
+            ok(request(port, *post))
+            paid = save.read_bytes()
+            data = stock(paid)
+            check("exact balance and uses", (data[1], data[8:11]), (25, [1, 1, 100]))
+            digest.update(paid)
+        good = paid.split()
         offset = good.index(b"PR52")
         for index, value in [(2, b"24"), (11, b"101")]:
             bad = good.copy()
             bad[offset+index] = value
             save.write_bytes(b" ".join(bad)+b"\n")
             refused_start(*app, save, at, "INVALID_SAVE")
+    interrupted(app, raw, paid, at, post)
+    # Compare the whole file with one ordinary purchase, including after
+    # losing the response or submitting the last 25 tokens from two tabs.
+    for lose_reply in (False, True):
+        with fixture(raw) as save:
+            with tokens.resume(*app, save, at) as port:
+                if lose_reply:
+                    named.unread(port, *post, save)
+                else:
+                    race(port, [post, post])
+            with tokens.resume(*app, save, at, post):
+                check("one durable debit and effect", save.read_bytes() == paid, True)
 
 
 def together(app, state, digest):
@@ -264,7 +310,7 @@ def run(app):
             return case(app, *args)
         except Exception as exc:
             failures.append(exc)
-    play(limits, plans["exact"])
+    play(limits, plans["exact"], digest)
     for orders in groups:
         play(solo, state, orders, digest)
     play(batches, state, digest)
@@ -272,9 +318,15 @@ def run(app):
     play(together, state, digest)
     if failures:
         raise ExceptionGroup("shop campaigns", failures)
-    return dict(purchases=sum(map(len, groups))+9, kills=len(groups), simultaneousMembers=2,
+    # Five exact-price purchases, four in batches, two before exploring
+    # and one for each member, in addition to the catalogue.
+    products = sorted(item for group in groups for item in group)
+    check("catalogue", products, sorted(COST))
+    return dict(purchases=len(products)+5+4+2+2, products=products, kills=len(groups)+2, simultaneousMembers=2,
+                stoppedBeforeReplace=True, stoppedAfterReplace=True,
                 ambushes=fights, shielded=1,
-                repeated=True, staleAfterRestart=True, saves_sha256=digest.hexdigest())
+                repeated=True, staleAfterRestart=True, lostReply=True, simultaneousRetry=True,
+                saves_sha256=digest.hexdigest())
 
 
 if __name__ == "__main__":
