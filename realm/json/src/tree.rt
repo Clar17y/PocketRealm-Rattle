@@ -1,0 +1,71 @@
+//! A JSON value, and its text as `JSON.stringify` writes it.
+
+use crate::{push_all, push_number, push_text};
+
+/// Objects keep the order of their members. JavaScript puts names that are whole numbers first, in rising order.
+/// Whoever builds an object with such names has to do so too.
+#[total]
+#[derive(Clone, Drop, PartialEq)]
+pub enum Json {
+    Null,
+    Flag(bool),
+    Number(f64),
+    Text(String),
+    List(Vec<Json>),
+    Object(Vec<(String, Json)>),
+}
+
+impl Json {
+    /// The member of this name. If there are several, then the last one counts, as in `JSON.parse`.
+    pub fn get(&self, name: &str) -> Option<&Json> {
+        let Json::Object(members) = self else {
+            return None;
+        };
+        let mut found = None;
+        for (other, value) in members {
+            if other.as_str() == name {
+                found = Some(value);
+            }
+        }
+        found
+    }
+}
+
+#[total]
+pub fn push_value(out: &mut Vec<u8>, value: &Json)
+    ensures exact { out.new ≡ out.old ++ specs.values.written value.now }
+{
+    match value {
+        Json::Null => push_all(out, b"null"),
+        Json::Flag(true) => push_all(out, b"true"),
+        Json::Flag(false) => push_all(out, b"false"),
+        Json::Number(number) => push_number(out, *number),
+        Json::Text(text) => push_text(out, text),
+        Json::List(items) => {
+            out.push(b'[');
+            let mut is_first = true;
+            for item in items {
+                if !is_first {
+                    out.push(b',');
+                }
+                push_value(out, item);
+                is_first = false;
+            }
+            out.push(b']');
+        }
+        Json::Object(members) => {
+            out.push(b'{');
+            let mut is_first = true;
+            for (name, item) in members {
+                if !is_first {
+                    out.push(b',');
+                }
+                push_text(out, name);
+                out.push(b':');
+                push_value(out, item);
+                is_first = false;
+            }
+            out.push(b'}');
+        }
+    }
+}

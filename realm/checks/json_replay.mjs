@@ -1,7 +1,8 @@
-// Node 24. node realm/checks/json_replay.mjs (PROBE | --reference-only) [COUNT]
-// Compare the native JSON text with the one that Node writes and reads.
+// Node 24. node realm/checks/json_replay.mjs (PROBE | --reference-only) [COUNT] [FILE]
+// Compare the native JSON text with the one that Node writes and reads. FILE may hold one more JSON text on each line.
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
+import {readFileSync} from 'node:fs';
 
 const count = Number(process.argv[3] ?? 200000);
 const view = new DataView(new ArrayBuffer(8));
@@ -63,18 +64,92 @@ function* texts() {
   }
 }
 
+
+const blanks = () => ' \t\n\r'.slice(0, below(5)).slice(below(3));
+const digits = n => Array.from({length: n}, () => below(10)).join('');
+
+function numberText() {
+  const whole = below(4) ? String(below(9) + 1) + digits(below(below(4) ? 6 : 40)) : '0';
+  const part = below(2) ? '.' + digits(below(below(4) ? 6 : 40) + 1) : '';
+  const power = below(4) ? '' : 'eE'[below(2)] + ['', '+', '-'][below(3)] + digits(below(3) + 1);
+  return (below(3) ? '' : '-') + whole + part + power;
+}
+
+function stringText() {
+  let text = '"';
+  for (let n = below(12); n > 0; n--) {
+    const code = [below(0x20), below(0x80), 34, 92, below(0x800), below(0x10000), 0x10000 + below(0x100000)][below(7)];
+    const letter = String.fromCodePoint(code);
+    if (code < 32 || code === 34 || code === 92 || !letter.isWellFormed() || below(4) === 0) {
+      const short = {8: 'b', 9: 't', 10: 'n', 12: 'f', 13: 'r', 34: '"', 47: '/', 92: '\\'}[code];
+      text += short && below(2) ? '\\' + short : letter.split('').map(half => '\\u' + half.charCodeAt(0).toString(16).padStart(4, '0')).join('');
+    } else text += letter;
+  }
+  return text + '"';
+}
+
+// No name is a whole number, and no single change makes two names equal. JavaScript would move or drop such members.
+function valueText(depth) {
+  const items = depth && below(3) ? below(5) : 0;
+  const around = text => blanks() + text + blanks();
+  const list = one => Array.from({length: items}, (_, i) => around(one(i))).join(',') || blanks();
+  switch (below(depth ? 7 : 5)) {
+    case 0: return numberText();
+    case 1: return stringText();
+    case 2: return ['true', 'false', 'null'][below(3)];
+    case 3: return '[' + list(() => valueText(depth - 1)) + ']';
+    case 4: return '{' + list(i => `"${'abcdefgh'[i].repeat(2)}"` + around(':') + valueText(depth - 1)) + '}';
+    case 5: return '[' + list(() => valueText(depth - 1)) + ']';
+    default: return '{' + list(i => `"${'stuvwxyz'[i].repeat(2)}"` + around(':') + valueText(depth - 1)) + '}';
+  }
+}
+
+const marks = Buffer.from('{}[],:"\\0eE+-.tfnu \n');
+function* readings() {
+  for (let i = 0; i < count / 4; i++) {
+    yield Buffer.from(numberText());
+    const text = Buffer.from(blanks() + valueText(5) + blanks());
+    yield text;
+    if (!text.length) continue;
+    // One byte too few, too many or another.
+    const at = below(text.length), byte = below(2) ? below(256) : marks[below(marks.length)];
+    yield Buffer.concat([text.subarray(0, at), text.subarray(at + 1)]);
+    yield Buffer.concat([text.subarray(0, at), Buffer.from([byte]), text.subarray(at)]);
+    yield Buffer.concat([text.subarray(0, at), Buffer.from([byte]), text.subarray(at + 1)]);
+  }
+}
+
+// Node accepts half of a surrogate pair, which is no text in UTF-8. We refuse it.
+const utf8 = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true});
+function again(bytes) {
+  try {
+    const value = JSON.parse(utf8.decode(bytes), (name, item) => {
+      if (!name.isWellFormed() || typeof item === 'string' && !item.isWellFormed()) throw new Error('half a letter');
+      return item;
+    });
+    return JSON.stringify(value);
+  } catch {
+    return null;
+  }
+}
+
 const hex = text => Buffer.from(text).toString('hex');
 const inputs = [], outputs = [], coverage = {};
 const add = (kind, raw, answer) => {
   coverage[kind.toLowerCase()] = (coverage[kind.toLowerCase()] ?? 0) + 1;
   inputs.push(`${kind}\t${raw}`);
-  outputs.push(`OK\t${hex(answer)}`);
+  outputs.push(answer === null ? 'ERR' : `OK\t${hex(answer)}`);
 };
 for (const [value, answer] of published) assert.equal(JSON.stringify(value), answer);
 for (const value of numbers()) add('NUMBER', bits(value).toString(16).padStart(16, '0'), JSON.stringify(value));
 for (const value of texts()) add('TEXT', hex(value), JSON.stringify(value));
+for (const bytes of readings()) add('READ', bytes.toString('hex'), again(bytes));
+const refused = outputs.filter(answer => answer === 'ERR').length;
+if (process.argv[4]) {
+  for (const line of readFileSync(process.argv[4], 'utf8').split('\n').filter(Boolean)) add('READ', hex(line), again(Buffer.from(line)));
+}
 
-const report = {node: process.version, cases: inputs.length, coverage};
+const report = {node: process.version, cases: inputs.length, coverage, refused};
 if (process.argv[2] !== '--reference-only') {
   const run = spawnSync(process.argv[2], {input: inputs.join('\n') + '\n', maxBuffer: 2 ** 31 - 1});
   assert.equal(run.status, 0, String(run.stderr));

@@ -1,13 +1,19 @@
-//! JSON text as `JSON.stringify` writes it, against `specs/Lib.antt`.
+//! JSON values: read after RFC 8259, written as `JSON.stringify` does. The rules are in `specs/Lib.antt`.
 
+mod build;
+mod reader;
 #[cfg(test)]
 mod tests;
+mod tree;
 
 ghost { use Rattle.core.specs.Numbers.F64 as F64 };
 ghost { use Rattle.core.specs.Numbers.FloatPlaces as Places };
 ghost { from native.List use replicate };
 
 use core::str::print_float::{MOST_DIGITS, Magnitude, ONES, f64_digits};
+
+pub use reader::read;
+pub use tree::{Json, push_value};
 
 /// The whole number of digits of this place that is nearest to the float. A tie goes to the even one.
 #[total]

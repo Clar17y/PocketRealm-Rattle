@@ -1,11 +1,21 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌≤◌
 from Rattle.core.specs.Numbers.Decimal use AreDigits, value_after
 use Rattle.core.specs.Numbers.FloatPlaces as Places
 use Rattle.json.crate.given as given
 use Rattle.json.specs as specs
-from std.List use ◌++◌, ◌∷◌
+use Rattle.json.specs.Reading as Reading
+use Rattle.json.specs.Values as Values
+from Rattle.json.types use
+    Json, Json-Object-pair-list, Json-Object-pair-list-back, Json-Object-pair-list-cons, Json-Object-pair-list-nil,
+    Json-Object-pair-make, Json-list, Json-list-back, Json-list-cons, Json-list-nil, List as Items, Object
+from RattleOwnership.References use MutValue, RefValue
+from native.List use length
+from std.Bool use false
+from std.List use List, ◌++◌, ◌∷◌
+from std.Option use some
 from std.Path use ◌≡◌
 
 abbrev pub rounded {𝓁} : given.rounded-given {𝓁, _}
@@ -18,4 +28,105 @@ abbrev pub push_text {𝓁} : given.push_text-given {𝓁, _}
 push_text = record {
   loop-byte = λ now. now.out.old ++ specs.all_escaped now.byte-iterator
     ≡ now.args.out.old ++ 34 ∷ specs.all_escaped now.args.text.now;
+}
+
+-- ---- A value is larger than each part of it.
+
+abbrev mutual
+  pub nodes : Json → ℕ
+  nodes (Items it) = list_nodes it + 1
+  nodes (Object it) = pair_nodes it + 1
+  nodes _ = 1
+
+  pub list_nodes : Json-list → ℕ
+  list_nodes Json-list-nil = 0
+  list_nodes (Json-list-cons it rest) = nodes it + list_nodes rest
+
+  pub pair_nodes : Json-Object-pair-list → ℕ
+  pair_nodes Json-Object-pair-list-nil = 0
+  pair_nodes (Json-Object-pair-list-cons (Json-Object-pair-make _ it) rest) = nodes it + pair_nodes rest
+
+abbrev pub tree-Json-impl-Drop-drop-size : Json → ℕ
+tree-Json-impl-Drop-drop-size = nodes
+
+abbrev pub tree-push_value-size : MutValue (List ℕ) → RefValue Json → ℕ
+tree-push_value-size _ value = nodes value.now
+
+abbrev pub tree-push_value {𝓁} : given.tree-push_value-given {𝓁, _}
+tree-push_value = record {
+  loop-item = λ now.
+      let rest = Json-list-back now.item-iterator in
+      list_nodes rest + 1 ≤ nodes now.args.value.now
+      × (now.out.old ++ Values.items now.is_first rest ++ [ 93 ]
+          ≡ now.args.out.old ++ Values.written now.args.value.now);
+  loop-item-2 = λ now.
+      let rest = Json-Object-pair-list-back now.item-iterator in
+      pair_nodes rest + 1 ≤ nodes now.args.value.now
+      × (now.out.old ++ Values.members now.is_first rest ++ [ 125 ]
+          ≡ now.args.out.old ++ Values.written now.args.value.now);
+}
+
+-- ---- The reader
+
+abbrev pub reader-trimmed {𝓁} : given.reader-trimmed-given {𝓁, _}
+reader-trimmed = record {
+  loop-text = λ now. (Reading.trimmed now.text.now ≡ Reading.trimmed now.args.text.now)
+    × length now.text.now ≤ length now.args.text.now;
+  loop-text-measure = λ now. length now.text;
+}
+
+abbrev pub reader-after_digits {𝓁} : given.reader-after_digits-given {𝓁, _}
+reader-after_digits = record {
+  loop-text = λ now. (Reading.after_digits now.text.now ≡ Reading.after_digits now.args.text.now)
+    × Reading.Passes now.args.text.now now.text.now;
+  loop-text-measure = λ now. length now.text;
+}
+
+abbrev pub reader-read_text {𝓁} : given.reader-read_text-given {𝓁, _}
+reader-read_text = record {
+  loop-text = λ now.
+      length now.text.now ≤ length now.args.text.now
+      × (fuel : ℕ) × length now.text.now ≤ fuel
+      × (Reading.content (length now.args.text.now) now.args.text.now
+          ≡ Reading.with (Reading.content fuel now.text.now) (λ more. some (now.bytes ++ more.0, more.1)));
+  loop-text-measure = λ now. length now.text;
+}
+
+-- What a reader takes first, and what the calls that it makes take after the same bytes.
+abbrev pub reader-read_value-size : RefValue (List ℕ) → ℕ → ℕ
+reader-read_value-size text _ = 3 * length text.now
+
+abbrev pub reader-read_member-size : RefValue (List ℕ) → ℕ → ℕ
+reader-read_member-size text _ = 3 * length text.now + 1
+
+abbrev pub reader-read_list-size : RefValue (List ℕ) → ℕ → ℕ
+reader-read_list-size text _ = 3 * length text.now + 2
+
+abbrev pub reader-read_object-size : RefValue (List ℕ) → ℕ → ℕ
+reader-read_object-size text _ = 3 * length text.now + 2
+
+abbrev pub reader-read_list {𝓁} : given.reader-read_list-given {𝓁, _}
+reader-read_list = record {
+  loop-text = λ now.
+      length now.text.now ≤ length now.args.text.now
+      × ((fuel : ℕ)
+          → 2 * length now.args.text.now + 2 ≤ fuel
+          → (left : ℕ) × 2 * length now.text.now + 2 ≤ left
+              × (Reading.items fuel now.args.depth now.args.text.now
+                  ≡ Reading.with (Reading.items left now.args.depth now.text.now)
+                      (λ more. some (now.items ++ more.0, more.1))));
+  loop-text-measure = λ now. length now.text;
+}
+
+abbrev pub reader-read_object {𝓁} : given.reader-read_object-given {𝓁, _}
+reader-read_object = record {
+  loop-text = λ now.
+      length now.text.now ≤ length now.args.text.now
+      × ((fuel : ℕ)
+          → 2 * length now.args.text.now + 2 ≤ fuel
+          → (left : ℕ) × 2 * length now.text.now + 2 ≤ left
+              × (Reading.members fuel now.args.depth now.args.text.now
+                  ≡ Reading.with (Reading.members left now.args.depth now.text.now)
+                      (λ more. some (now.members ++ more.0, more.1))));
+  loop-text-measure = λ now. length now.text;
 }
