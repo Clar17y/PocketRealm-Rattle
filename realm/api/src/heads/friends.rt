@@ -81,7 +81,7 @@ pub fn post_requests_id_decline(call: &Call) -> Checked {
     super::raw_id(call)
 }
 
-pub fn delete_id(call: &Call) -> Checked {
+pub fn delete_friends_id(call: &Call) -> Checked {
     super::raw_id(call)
 }
 

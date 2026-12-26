@@ -2,15 +2,15 @@ use super::Checked;
 use crate::{Call, Input};
 use crate::check::Fields;
 
-pub fn get_active(_call: &Call) -> Checked {
+pub fn get_boss_active(_call: &Call) -> Checked {
     Ok(Input::Empty)
 }
 
-pub fn get_history(call: &Call) -> Checked {
+pub fn get_boss_history(call: &Call) -> Checked {
     super::pagination(call)
 }
 
-pub fn get_id(call: &Call) -> Checked {
+pub fn get_boss_id(call: &Call) -> Checked {
     super::checked_id(call)
 }
 
@@ -22,7 +22,7 @@ pub fn get_id_round_num(call: &Call) -> Checked {
     Ok(Input::BossRound { id, num })
 }
 
-pub fn post_id_signup(call: &Call) -> Checked {
+pub fn post_boss_id_signup(call: &Call) -> Checked {
     let mut address = Fields::new(&call.address);
     let id = address.at("id").text().uuid().get();
     address.end().map_err(|_| signup_error())?;
