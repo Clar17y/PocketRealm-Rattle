@@ -53,7 +53,7 @@ We kept surprising rules where a player could rely on them. Changing the special
 | [Rankings](guildhall_replay.json) | 6,060 lists for groups with up to 64 guilds, 965 of them with equal guilds and 21 with more than 25 |
 | [Fights with bonuses](guild_fight_replay.json) | 2,464 fights against 107 enemies with 51 pairs of bonus damage and defence |
 | [Gathering with tax and bonuses](guild_gather_replay.json) | 16,419 orders at 25 kinds of places with 11 tax rates and 8 zone events |
-| [Private games](guild_restart.json) | 10 campaigns with restarts, 1 race of two decisions, 1 lost reply and 3 files replaced by somebody else |
+| [Private games](guild_restart.json) | 12 campaigns with restarts, 1 race of two decisions, 1 lost reply and 3 files replaced by somebody else |
 | [Refusals](guild_restart.json) | 60 different ones, among them every reason of the guild pages |
 | [Damaged files](guild_restart.json) | 33 altered guild files, all refused |
 | [Many at once](guild_stress.json) | 26 storms of requests from 8 members and at least 6 forced stops between two files |
@@ -62,7 +62,7 @@ The [reference script](../../checks/guild-reference.mjs) runs the pinned origina
 
 The [comparison of whole groups](../../checks/guildhall_replay.mjs) lets the original and the native state play the same random histories, including 678 awards of a guild expedition. The expeditions themselves are not part of this version.
 
-In the [private games](../../checks/guild_restart.py) two or three players use the buttons of the real pages. They found a guild with exactly 50,000 turns, and one turn less is refused. A single victory completes a contract although the treasury is full. The last three herbs complete a project, which makes a journey cheaper for as long as its member is active. An upgrade helps until the last millisecond of its two hours. A member who leaves the guild in the middle of a room by hand still learns 15% more from it, as at its start. Each reason that the guild pages have for a refusal is seen at least once, and no refusal changes a file, except that accepting somebody who has joined another guild closes the request. Most of the guilds, contracts and stocks in these games are supplied.
+In the [private games](../../checks/guild_restart.py) two or three players use the buttons of the real pages. They found a guild with exactly 50,000 turns, and one turn less is refused. A single victory completes a contract although the treasury is full. The last three herbs complete a project, which makes a journey cheaper for as long as its member is active. An upgrade helps until the last millisecond of its two hours. A room with five opponents teaches 84 points of experience without a guild and 96 with 15% more, by hand and with a template. A member who leaves the guild before the last round still gets the 96, because the bonus of the start counts. In the Arena only the win of a defender moves the contract. The check opens the game from every state that a stop between two files of the completing fight can leave. Each time it ends with the same files as an undisturbed game, so the guild gets its reward exactly once. Each reason that the guild pages have for a refusal is seen at least once, and no refusal changes a file, except that accepting somebody who has joined another guild closes the request. Most of the guilds, contracts and stocks in these games are supplied.
 
 The tests found four mistakes in our own code before anybody could play it:
 

@@ -29,8 +29,8 @@ ADDED = (
     *(f"realm/checks/{name}.py" for name in (*GAMES, "guild_bench")),
 )
 SOURCES = (*PRIOR, *ADDED)
-MODES = {"page": "Guild page", "trip": "Taxed journey", "plain_trip": "Same journey without a guild",
-         "decision": "Promotion that stores everybody's journey", "start": "Start with a journey of every member",
+MODES = {"page": "Guild page", "trip": "Gathering trip with tax", "plain_trip": "Same trip without a guild",
+         "decision": "Promotion that stores everybody's trip", "start": "Start with a trip of every member",
          "plain_start": "Start without a guild"}
 
 
@@ -42,7 +42,7 @@ def validate(run):
     for size, n in zip(run["sizes"], bench.SIZES):
         require(isinstance(size, dict) and set(size) == {"members", "saves_sha256", "counts", "samples_ns"}
                 and digest(size["saves_sha256"]), "size shape")
-        # In each repeat every member opens the page and makes both journeys once. The rest happens once.
+        # In each repeat every member opens the page and makes both trips once. The rest happens once.
         counts = dict.fromkeys(MODES, bench.REPEATS) | dict.fromkeys(("page", "trip", "plain_trip"), bench.REPEATS * n)
         exact([size["members"], size["counts"]], [n, counts], "sample counts")
         require(isinstance(size["samples_ns"], dict) and set(size["samples_ns"]) == set(MODES), "samples")
@@ -75,7 +75,7 @@ EXPECTED = {
     "guildhall_replay": "4f32ced8935d609d29b0df1bf7a20513d2576c13b94ba1380fb5aa00426e3fa6",
     "guild_fight_replay": "384fd2b8ef50f96f00a7379b41a5da67493820caf27670a5845e3cf95fed4a8c",
     "guild_gather_replay": "781b6b48e70986cced32d1d6edef1ddef584eeedb64005b875d6d38fcddc89e1",
-    "guild_restart": "30ab516ed84b87b4b43aa0996f54884584ed84be42296edd726dc4f036bf5e72",
+    "guild_restart": "c75ee510b076613f74c0a7b0161e8ee0539c051d1c166538ce28ac39f5be42ab",
     "guild_stress": "a9516327f51574377916430f494ee99c67a6ac37c37073fbbc992efff9ea3922",
 }
 
