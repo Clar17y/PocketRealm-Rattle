@@ -36,7 +36,7 @@ The [campaign](../../checks/bestiary_restart.py) compares each served page line 
 - **A veteran alone** beats the same creature until all its limits are passed, with a comparison after every fight, then restarts and begins to track achievements.
 - **A beginner alone** loses hunts and an ambush to variants, with and without tracked achievements.
 - **A group of eight** knows very different things in all nine zones. Its counts lie on both sides of every limit and reach the largest number a save can hold. One member hunts, and only that file changes.
-
+- **One member** has defeated a Shaman Alpha Wolf ten times. A fresh seasonal character sees an empty book. Switching back restores the permanent character's entry and spell.
 - **Two members** hunt at once. A repeated order and two stale orders after a forced stop must fail. A second hunt changes only its own book.
 
 The driver checks that reads preserve the save files. The Bestiary has no write of its own, so the forced stop falls between hunts.

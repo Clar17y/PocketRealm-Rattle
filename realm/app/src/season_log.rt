@@ -477,6 +477,25 @@ mod tests {
     }
 
     #[test]
+    fn a_returned_variant_unlocks_quests_without_a_local_sighting() {
+        let mut s = born("Moss");
+        let row = &mut s.hunt.as_mut().unwrap().entries[0];
+        row.seen = 1 << 7;
+        row.kills[7] = 1;
+        let g = born("Hazel");
+        for before in [true, false] {
+            let start = if before { act(&g, Action::QuestOpen, NOW) } else { g.clone() };
+            assert!(!crate::quest_events::has_prefix_access(&start));
+            let merged = home(&start, 1, &s, 0, NOW + 1).unwrap();
+            let mut next = if before { merged } else { act(&merged, Action::QuestOpen, NOW + 1) };
+            assert!(crate::quest_events::access(&next).prefixed && !next.quest_prefix);
+            assert_eq!(known::of(&next, 0).met, 1 << 7);
+            next.quest_prefix = true;
+            assert_eq!(Game::decode(&next.encode(), NOW + 1).err(), Some(BAD_SAVE));
+        }
+    }
+
+    #[test]
     fn a_returned_off_hand_is_an_ordinary_piece() {
         let mut s = born("Moss");
         let old = *s.rack.holding(1).unwrap();

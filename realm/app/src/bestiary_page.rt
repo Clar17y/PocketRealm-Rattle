@@ -293,13 +293,15 @@ mod tests {
         let mut loaded = Game::decode(&old, at).unwrap();
         let expected = show(&loaded, PATH);
         assert_eq!(loaded.encode(), old);
-        let full = crate::boss_log::tests::crowd(&loaded, 0, 1300, at, at);
-        let bytes = full.encode();
-        assert!(bytes.len() > localsave::MAX_PAYLOAD_LEN);
-        assert_eq!(show(&full, PATH), expected);
+        let bytes = crate::pvp_ledger::tests::brimming(&old, at);
+        let full = Game::decode(&bytes, at).unwrap();
+        assert!(localsave::MAX_PAYLOAD_LEN - bytes.len() < 13);
+        // Filling the save creates a template and advances its revision.
+        let expected = expected.replace(&format!("Save {}", loaded.version), &format!("Save {}", full.version));
+        assert!(show(&full, PATH) == expected);
         show(&full, PREFIXES);
         assert_eq!(full.encode(), bytes);
-        assert_eq!(Game::decode(&old[..old.len()-2], at).err(), Some("INVALID_SAVE"));
+        assert_eq!(Game::decode(&old[..old.len()/2], at).err(), Some("INVALID_SAVE"));
         let row = &mut loaded.hunt.as_mut().unwrap().entries[0];
         row.seen = 0;
         row.kills[7] = 1;

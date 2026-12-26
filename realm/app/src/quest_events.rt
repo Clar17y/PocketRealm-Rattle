@@ -28,18 +28,18 @@ pub fn any_sighting(g: &Game) -> bool {
         || g.world.as_ref().is_some_and(|w| w.entries.iter().any(|e| e.seen & !1 != 0))
 }
 
+// PR22 remembers only the character's own encounters. A season can
+// unlock assignments without adding a sighting to either local map.
+pub fn local_prefix(g: &Game) -> bool {
+    g.quest_prefix || crate::badge_events::initial(g).seen.iter().any(|&mask| mask != 0)
+}
+
 pub fn has_prefix_access(g: &Game) -> bool {
     if g.quest_prefix { return true; }
-    // combat/startRouteService records even a direct defeat. Ambushes
-    // only record victories, though the local seen mask covers both.
-    // The journal retains just the last direct report on each map.
-    // Before any expeditions, all Forest sightings were direct.
-    let direct_only = g.world.is_none() && !g.journey.as_ref().is_some_and(|j| j.last.at != 0);
-    let forest = g.hunt.as_ref().is_some_and(|h| {
-        h.last.prefix != 0 || (direct_only && h.last.at != 0 && h.entries.iter().any(|e| e.seen & !1 != 0))
-    });
-    forest || g.world.as_ref().and_then(|w| w.hunt.as_ref()).is_some_and(|b| b.input.prefix != 0)
-        || known::all(g).iter().any(|k| k.each[1..].iter().any(|&n| n != 0))
+    // A return starts achievement tracking. Until tracking begins, only
+    // confirmed encounters count, since the maps also mark lost ambushes.
+    if g.badges.is_none() { return local_prefix(g); }
+    (0..roster::MOB_COUNT).any(|id| known::of(g, id).met != 0)
 }
 
 pub fn access(g: &Game) -> quests::Access {

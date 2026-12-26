@@ -27,6 +27,7 @@ import arrival_restart as named
 from boss_restart import clock, root
 from boss_saves import EXPLORED, LAST_LEG, LEG, blank, encode, hunter, member_file, section
 import friend_restart as party
+import season_restart as season
 from friend_restart import NOW, expect, guard, require
 from lifecycle import fixture
 from lore_read import SILENT
@@ -361,6 +362,7 @@ def ambushed(app, source, report):
         old, events, surprise = journey(seed, False)
         if surprise:
             break
+    require(surprise, "a lost ambush against a variant")
     new, same, _ = journey(seed, True)
     require(events == same, "the same journey")
     for mob, form in surprise:
@@ -432,6 +434,7 @@ def shelves(app, source, report):
             form, won = fought(html, source, prey)
             require(won, "a veteran wins")
             knowledge[0].add(prey, form, won)
+            report["won"] += 1
             client.rev += 1
             after = party.snapshot(save)
             path = save.with_name(member_file(1))
@@ -444,6 +447,34 @@ def shelves(app, source, report):
             visit(live, 0)
         report["starts"] += 3
         return {path.name: path.read_bytes() for path in save.parent.glob("*.save") if path.name != "accounts.save"}
+
+
+def seasonal(app, source, report):
+    """The same member switches from a known creature to a fresh book and back."""
+    state = season.Story(app).state
+    book = Knowledge({1: source.full[1], 2: source.full[2]})
+    book.add(WOLF, 7, 10)
+    state[season.MEMBERS[0]] = scholar(season.A, book).encode()
+    with season.root(state) as save, clock(NOW):
+        for step in (("create", "Frost", "2023-11-14", "2023-12-14T18:00"), ("prepare", 1), ("activate", 1)):
+            require(season.run(app, save, NOW, *step)[0] == 0, "start a season")
+        with party.server(app, save, season.RESUME, known=season.NAMES) as live:
+            seat = season.Seat(live, season.A)
+
+            def read(path):
+                status, _, body = seat.client.request(path)
+                return status, body.decode()
+
+            for knowledge in (book, Knowledge(), book):
+                if knowledge is not book:
+                    seat.turn("season-join", rev=1, name="Moss")
+                elif seat.name != season.A:
+                    seat.turn("season-switch", rev=1, season=0)
+                with season.guard(save):
+                    compare(read, knowledge, source, report, (WOLF,))
+        report["starts"] += 1
+        report["season_switches"] = 2
+        return season.files(save)
 
 
 def interrupted(app, source, report):
@@ -511,7 +542,7 @@ def run(app, game):
     report = Counter()
     report["tiles"] = Counter()
     digest = sha256()
-    for story in (beginner, hunting, lost, ambushed, shelves, interrupted):
+    for story in (beginner, hunting, lost, ambushed, shelves, seasonal, interrupted):
         for name, raw in sorted(story(app, source, report).items()):
             digest.update(name.encode() + pack("<I", len(raw)) + raw)
     return dict(report, revision=PIN, source_sha256=source.source, saves_sha256=digest.hexdigest(), http=True)
