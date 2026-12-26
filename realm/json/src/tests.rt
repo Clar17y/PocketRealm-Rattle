@@ -115,3 +115,15 @@ fn whole_numbers_round_to_the_nearest_float() {
         assert!(Json::from(value) == Json::Number(value as f64));
     }
 }
+
+#[test]
+fn cloning_preserves_nested_values_and_equality_uses_member_order() {
+    let original = read(br#"{"a":[true,null,"x",{}],"a":0}"#).unwrap();
+    let copy = original.clone();
+    assert!(copy == original);
+    assert!(copy == read(br#"{"a":[true,null,"x",{}],"a":-0}"#).unwrap());
+    assert!(copy != read(br#"{"a":0,"a":[true,null,"x",{}]}"#).unwrap());
+    assert!(copy != read(br#"{"a":[true,null,"x"],"a":0}"#).unwrap());
+    let nan = Json::List(vec![Json::Number(f64::NAN)]);
+    assert!(nan != nan.clone());
+}

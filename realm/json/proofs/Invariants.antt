@@ -53,8 +53,19 @@ abbrev mutual
 abbrev pub tree-Json-impl-Drop-drop-size : Json → ℕ
 tree-Json-impl-Drop-drop-size = nodes
 
-abbrev pub tree-Json-impl-Clone-clone-size : RefValue Json → ℕ
-tree-Json-impl-Clone-clone-size value = nodes value.now
+abbrev pub tree-impl-Clone-for-Json-clone-size : RefValue Json → ℕ
+tree-impl-Clone-for-Json-clone-size value = nodes value.now
+
+abbrev pub tree-impl-Clone-for-Json-clone {𝓁} : given.tree-impl-Clone-for-Json-clone-given {𝓁, _}
+tree-impl-Clone-for-Json-clone = record {
+  loop-item = λ now.
+      list_nodes (Json-list-back now.item-iterator) + 1 ≤ nodes now.args.self.now
+      × (Items (Json-list-back (now.copies ++ now.item-iterator)) ≡ now.args.self.now);
+  loop-name = λ now.
+      pair_nodes (Json-Object-pair-list-back now.name-iterator) + 1 ≤ nodes now.args.self.now
+      × (Object (Json-Object-pair-list-back (now.copies ++ now.name-iterator)) ≡ now.args.self.now);
+  loop-name-measure = λ now. length now.name-iterator;
+}
 
 abbrev pub tree-Json-impl-PartialEq-eq-size : RefValue Json → RefValue Json → ℕ
 tree-Json-impl-PartialEq-eq-size left _ = nodes left.now

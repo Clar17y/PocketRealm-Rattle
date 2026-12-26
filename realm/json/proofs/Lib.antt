@@ -448,3 +448,19 @@ reader-read_number-returns-clause-exact known =
     let parsed = (known.parse.ensures.value known.in_ok-value.field-0).0
       (grind only (known.ok-value.ensures.value, known.in_ok-value.is)) in
     grind only (parsed, slice, bytes, known.after_number-rest.ensures.exact, known.in_ok-rest.is)
+
+pub tree-impl-Clone-for-Json-clone-loop-item-preserved {𝓁}
+    : needs.tree-impl-Clone-for-Json-clone-loop-item-preserved-goal {𝓁}
+tree-impl-Clone-for-Json-clone-loop-item-preserved known =
+    let same : known.clone-in-List.result ≡ known.in-Some.field-0.now = grind in
+    let joined : known.borrow-push.new ++ known.borrow-next.new
+        ≡ known.loop-item.copies ++ known.loop-item.item-iterator = grind (append_assoc, same) in
+    (grind (with_elements), grind only (joined, known.loop-item.invariant))
+
+pub tree-impl-Clone-for-Json-clone-loop-name-preserved {𝓁}
+    : needs.tree-impl-Clone-for-Json-clone-loop-name-preserved-goal {𝓁}
+tree-impl-Clone-for-Json-clone-loop-name-preserved known =
+    let same : known.clone-in-Object-2.result ≡ known.in-Some-next.field-0.now.1 = grind in
+    let joined : known.borrow-push-in-Object.new ++ known.borrow-next-in-Object.new
+        ≡ known.loop-name.copies ++ known.loop-name.name-iterator = grind (append_assoc, same) in
+    (grind (with_elements), grind only (joined, known.loop-name.invariant))

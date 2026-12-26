@@ -7,7 +7,7 @@ ghost { use Rattle.json.specs.Values as Values };
 /// Objects keep the order of their members. JavaScript puts names that are whole numbers first, in rising order.
 /// Whoever builds an object with such names has to do so too.
 #[total]
-#[derive(Clone, Drop, PartialEq)]
+#[derive(Drop, PartialEq)]
 pub enum Json {
     Null,
     Flag(bool),
@@ -15,6 +15,35 @@ pub enum Json {
     Text(String),
     List(Vec<Json>),
     Object(Vec<(String, Json)>),
+}
+
+// Recurse on the actual children so each call has a smaller tree.
+impl Clone for Json {
+    ghost is_clone = { λ a b. a ≡ b };
+
+    #[total]
+    fn clone(&self) -> Json {
+        match self {
+            Json::Null => Json::Null,
+            Json::Flag(value) => Json::Flag(*value),
+            Json::Number(value) => Json::Number(*value),
+            Json::Text(value) => Json::Text(value.clone()),
+            Json::List(items) => {
+                let mut copies = Vec::with_capacity(items.len());
+                for item in items {
+                    copies.push(item.clone());
+                }
+                Json::List(copies)
+            }
+            Json::Object(members) => {
+                let mut copies = Vec::with_capacity(members.len());
+                for (name, item) in members {
+                    copies.push((name.clone(), item.clone()));
+                }
+                Json::Object(copies)
+            }
+        }
+    }
 }
 
 impl Json {
