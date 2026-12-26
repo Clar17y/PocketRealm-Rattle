@@ -7,7 +7,7 @@ ghost { use Rattle.json.specs.Values as Values };
 /// Objects keep the order of their members. JavaScript puts names that are whole numbers first, in rising order.
 /// Whoever builds an object with such names has to do so too.
 #[total]
-#[derive(Clone, Drop, PartialEq)]
+#[derive(Drop)]
 pub enum Json {
     Null,
     Flag(bool),
@@ -17,9 +17,79 @@ pub enum Json {
     Object(Vec<(String, Json)>),
 }
 
+// Recurse on the actual children so each call has a smaller tree.
+impl Clone for Json {
+    ghost is_clone = { λ a b. a ≡ b };
+
+    #[total]
+    fn clone(&self) -> Json {
+        match self {
+            Json::Null => Json::Null,
+            Json::Flag(value) => Json::Flag(*value),
+            Json::Number(value) => Json::Number(*value),
+            Json::Text(value) => Json::Text(value.clone()),
+            Json::List(items) => {
+                let mut copies = Vec::with_capacity(items.len());
+                for item in items {
+                    copies.push(item.clone());
+                }
+                Json::List(copies)
+            }
+            Json::Object(members) => {
+                let mut copies = Vec::with_capacity(members.len());
+                for (name, item) in members {
+                    copies.push((name.clone(), item.clone()));
+                }
+                Json::Object(copies)
+            }
+        }
+    }
+}
+
+impl PartialEq for Json {
+    ghost eq = { Values.same };
+    ghost laws = { Values.laws };
+
+    #[total]
+    fn eq(&self, other: &Json) -> bool {
+        match (self, other) {
+            (Json::Null, Json::Null) => true,
+            (Json::Flag(a), Json::Flag(b)) => a == b,
+            (Json::Number(a), Json::Number(b)) => a == b,
+            (Json::Text(a), Json::Text(b)) => a == b,
+            (Json::List(a), Json::List(b)) => {
+                let mut left = a.as_slice();
+                let mut right = b.as_slice();
+                while let [x, xs @ ..] = left {
+                    let [y, ys @ ..] = right else { return false };
+                    if !x.eq(y) { return false; }
+                    left = xs;
+                    right = ys;
+                }
+                right.is_empty()
+            }
+            (Json::Object(a), Json::Object(b)) => {
+                let mut first = a.as_slice();
+                let mut second = b.as_slice();
+                while let [(name, x), xs @ ..] = first {
+                    let [(key, y), ys @ ..] = second else { return false };
+                    if name != key || !x.eq(y) { return false; }
+                    first = xs;
+                    second = ys;
+                }
+                second.is_empty()
+            }
+            _ => false,
+        }
+    }
+}
+
 impl Json {
     /// The member of this name. If there are several, then the last one counts, as in `JSON.parse`.
-    pub fn get(&self, name: &str) -> Option<&Json> {
+    #[total]
+    pub fn get(&self, name: &str) -> Option<&Json>
+        ensures exact { Values.pointed result ≡ Values.get self.now name.now }
+    {
         let Json::Object(members) = self else {
             return None;
         };

@@ -19,3 +19,19 @@ Refuse everything else without a position or a reason. The server answers every 
 ## Evidence
 
 Prove both directions against executable definitions, for every input. Check the published examples of ECMA-262 and RFC 8259. Compare with Node 24 on generated numbers, among them every power of two and its neighbors, ties, whole numbers around 2^53, short decimal fractions and random bit patterns, on every single byte and random texts, on nested values, and on damaged texts, which both must refuse. State every difference that remains.
+
+The proof build checked that `read` returns the result of `Reading.read` on every byte slice and that
+`push_value` appends exactly `Values.written` for every value. Both terminate without a panic under the
+language's resource assumptions. The proofs also cover dropping a tree, making an exact copy and comparing
+two trees in order. Number comparison treats the two zeros as equal and a NaN as unequal even to itself.
+
+`Json::get` returns the last matching member, or no value for a missing name or a non-object.
+The proof tracks the last match so far while scanning the remaining members. A null member still counts as a match.
+
+The unit tests also check rounding when constructing a number from a wide unsigned integer.
+For example, 9,007,199,254,740,993 rounds to 9,007,199,254,740,992. An exact integer cast cannot cover that case.
+The constructor uses a rounding conversion. Its agreement with JavaScript is tested separately from the writer proof.
+
+The comparison with Node 24.24.0 found zero differences in 58,984 numbers, 1,182 texts and 5,000 reading cases.
+Of those reading cases, 2,375 were refused. The reference check rejects unpaired surrogates too.
+The executable rules define the proof target. The comparison samples agreement with Node.

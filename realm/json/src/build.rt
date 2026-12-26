@@ -1,6 +1,7 @@
 //! JSON from Rattle's own values.
 
 use crate::tree::Json;
+use core::num::casts::FloatCast;
 
 /// An object with its names and values in this order.
 #[macro_export]
@@ -25,7 +26,8 @@ impl From<f64> for Json {
 /// Above 2^53 the nearest float, as with JavaScript's `Number`.
 impl From<u64> for Json {
     fn from(value: u64) -> Json {
-        Json::Number(value as f64)
+        let rounded: core::num::MaybeNan<f64> = FloatCast::cast(value);
+        Json::Number(f64::from_bits(rounded.to_bits()))
     }
 }
 
