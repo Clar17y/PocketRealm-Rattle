@@ -56,3 +56,4 @@ measure_campaign vex vex_bench
 measure_campaign worldevents event_bench
 measure_campaign pvp pvp_bench
 measure_campaign siteplay siteplay_bench
+measure_campaign seasons season_bench

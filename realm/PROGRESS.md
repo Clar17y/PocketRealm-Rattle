@@ -12,7 +12,7 @@ There are playable features in **25 of the 27 areas** in the [original screen sw
 
 | Original area | What the local player can do | Evidence |
 |---|---|---|
-| `home` | Choose a named character, inspect resources and continue a saved game. | [Creation and recovery](arrival/results/REPORT.md) |
+| `home` | Choose a named character, inspect resources and continue a saved game. Join a season of a local group with a second character and switch between both. | [Creation and recovery](arrival/results/REPORT.md) · [Seasons](seasons/results/REPORT.md) |
 | `explore` | Unlock paths, uncover deposits and caches, survive ambushes and enter sites. | [Exploration](trail/results/REPORT.md) · [Ambushes](ambushes/results/REPORT.md) · [Rooms](vault/results/REPORT.md) |
 | `inventory` | Move goods to storage, claim rewards, sell supplies and use health potions. | [Storage](pack/results/REPORT.md) |
 | `equipment` | Browse 162 gear templates, equip available items, repair them and see their effects. | [Gear](outfit/results/REPORT.md) · [Crafted pieces](smith/results/REPORT.md) · [Starter weapons](styles/results/REPORT.md) · [Family rewards](gifts/results/REPORT.md) · [Shields and boss stones](vex/results/REPORT.md) |
@@ -23,7 +23,7 @@ There are playable features in **25 of the 27 areas** in the [original screen sw
 | `achievements` | Track progress, uncover lore, claim attribute points, legendary family gear and the discovery turn award, and equip or clear a title. | [Awards and titles](badges/results/REPORT.md) · [Attribute points](rewards/results/REPORT.md) · [Family gear](gifts/results/REPORT.md) |
 | `friends` | Join a local group, search for a player, accept or cancel requests and manage friends and blocks. See what a friend wears. | [Private accounts](friends/results/REPORT.md) · [Profile](pvp/results/REPORT.md) |
 | `mail` | Send paid letters to accepted friends in a local group, read and answer them and delete your own copies. | [Letters and recovery](mail/results/REPORT.md) |
-| `leaderboard` | Compare levels, experience, skills, kills, boss damage, Arena records and casino results with the players of a local group or only with friends. | [Ranks and visibility](standings/results/REPORT.md) · [Boss damage](vex/results/REPORT.md) · [Casino](casino/results/REPORT.md) · [Arena](pvp/results/REPORT.md) |
+| `leaderboard` | Compare levels, experience, skills, kills, boss damage, Arena records and casino results with the players of a local group or only with friends. See the gains of the week, win crowns and look up past winners. | [Ranks and visibility](standings/results/REPORT.md) · [Boss damage](vex/results/REPORT.md) · [Casino](casino/results/REPORT.md) · [Arena](pvp/results/REPORT.md) · [Crowns](seasons/results/REPORT.md) |
 | `arena` | Scout and attack another member of a local group, also while that player is away. Both ratings change. Read alerts, watch the replay, take revenge, or fight a friend for practice. | [Fights between players](pvp/results/REPORT.md) |
 | `worldEvents` | See which events change enemies, encounters or gathering and how long they last, and find one while exploring. Fight one of two world bosses with a local group in timed rounds, collect the rewards and look back at your fights. | [Events](worldevents/results/REPORT.md) · [World bosses](encounters/results/REPORT.md) |
 | `vex` | Trade the trophies of a world boss and gold for a shield, more durability or a stone with four bonuses. | [Trades and their effects](vex/results/REPORT.md) |
