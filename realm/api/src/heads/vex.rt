@@ -1,10 +1,23 @@
 use super::Checked;
-use crate::Call;
+use crate::{Call, Input};
+use crate::check::Fields;
 
 pub fn get_exchanges(_call: &Call) -> Checked {
-    Ok(())
+    Ok(Input::Empty)
 }
 
-pub fn post_exchanges_exchange_key_purchase(_call: &Call) -> Checked {
-    Ok(())
+pub fn post_exchanges_exchange_key_purchase(call: &Call) -> Checked {
+    let mut address = Fields::new(&call.address);
+    let exchange_key = address.at("exchangeKey").text().least(1).get();
+    address.end()?;
+    let mut body = Fields::new(&call.body);
+    let target_item_id = body.at("targetItemId").given().map(|it| it.text().uuid().get());
+    body.end()?;
+    const EXCHANGES: &[&str] = &[
+        "wayfarer_aegis", "spiritbound_aegis", "vex_temper_tier_1_3", "vex_temper_tier_4_5", "fangstone", "spiritstone",
+    ];
+    if !EXCHANGES.contains(&exchange_key.as_str()) {
+        return Err(crate::refusal(400, "INVALID_EXCHANGE", "Invalid Vex exchange"));
+    }
+    Ok(Input::Vex { exchange_key, target_item_id })
 }

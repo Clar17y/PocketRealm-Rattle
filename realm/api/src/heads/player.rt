@@ -1,78 +1,87 @@
 use super::Checked;
-use crate::Call;
-use json::Json;
-use crate::check::{Field, Fields};
-use super::SKILLS;
+use crate::{Call, Input};
+use crate::check::Fields;
 
-const RARITIES: &[&str] = &["none", "common", "uncommon", "rare", "epic", "legendary"];
+const RARITIES: &[&str] = &[
+    "none", "common", "uncommon", "rare", "epic", "legendary",
+];
 
-// ---- The player, `routes/player.ts` 151 to 280
+pub fn get_player(_call: &Call) -> Checked {
+    Ok(Input::Empty)
+}
+
+pub fn get_attributes(_call: &Call) -> Checked {
+    Ok(Input::Empty)
+}
 
 pub fn spend_attribute_points(call: &Call) -> Checked {
     let mut body = Fields::new(&call.body);
-    const NAMES: &[&str] = &["vitality", "strength", "dexterity", "intelligence", "luck", "evasion"];
-    let is_name = matches!(call.body.get("attribute"), Some(Json::Text(text)) if NAMES.contains(&text.as_str()));
-    body.refuse_if(!is_name, "attribute", "Invalid attribute type");
-    let _points = body.at("points").given().map_or(1, |it| it.whole().positive().get());
-    body.end()
+    let attribute = body.at("attribute").attribute(super::ATTRIBUTES);
+    let points = body.at("points").given().map(|it| it.whole().positive().get()).unwrap_or(1.0);
+    body.end()?;
+    Ok(Input::Spend { attribute, points })
+}
+
+pub fn get_buffs(_call: &Call) -> Checked {
+    Ok(Input::Empty)
+}
+
+pub fn get_equipment(_call: &Call) -> Checked {
+    Ok(Input::Empty)
 }
 
 pub fn change_settings(call: &Call) -> Checked {
     let mut body = Fields::new(&call.body);
-    for name in ["combatLogSpeedMs", "explorationSpeedMs"] {
-        let _speed = body.at(name).given().map(|it| it.whole().least(100).most(1000).multiple_of(100).get());
-    }
-    let _skips = body.at("autoSkipKnownCombat").given().map(Field::flag);
-    let turns = body.at("defaultExploreTurns").given();
-    let _turns = turns.map(|it| it.whole().least(100).most(2500).multiple_of(10).get());
-    let _heals = body.at("quickRestHealPercent").given().map(|it| it.whole().least(25).most(100).multiple_of(25).get());
-    for name in ["defaultRefiningMax", "lowHpWarning"] {
-        let _flag = body.at(name).given().map(Field::flag);
-    }
-    for name in ["confirmRarity", "lootRevealRarity", "forgeConfirmRarity"] {
-        let _rarity = body.at(name).given().map(|it| it.one_of(RARITIES));
-    }
-    let _home = body.at("homeTownId").given().map(|it| it.text().uuid().get());
-    for name in [
-        "showNpcDialogue", "showItemFlavourText", "showBestiaryLore", "notifyPvpAttack", "notifyPvpScout",
-        "notifyBossAppeared", "notifyBossKilled", "notifyTurnBankFull", "notifyExpeditionStarted",
-        "notifyExpeditionFinished",
-    ] {
-        let _flag = body.at(name).given().map(Field::flag);
-    }
-    let is_empty = body.is_empty();
-    body.refuse_if(is_empty, "", "At least one setting required");
-    body.end()
+    let combat_log_speed_ms = body.at("combatLogSpeedMs").given().map(|it| it.whole().least(100).most(1000).multiple_of(100).get());
+    let exploration_speed_ms = body.at("explorationSpeedMs").given()
+        .map(|it| it.whole().least(100).most(1000).multiple_of(100).get());
+    let auto_skip_known_combat = body.at("autoSkipKnownCombat").given().map(|it| it.flag());
+    let default_explore_turns = body.at("defaultExploreTurns").given()
+        .map(|it| it.whole().least(100).most(2500).multiple_of(10).get());
+    let quick_rest_heal_percent = body.at("quickRestHealPercent").given()
+        .map(|it| it.whole().least(25).most(100).multiple_of(25).get());
+    let default_refining_max = body.at("defaultRefiningMax").given().map(|it| it.flag());
+    let low_hp_warning = body.at("lowHpWarning").given().map(|it| it.flag());
+    let confirm_rarity = body.at("confirmRarity").given().map(|it| it.one_of(RARITIES));
+    let loot_reveal_rarity = body.at("lootRevealRarity").given().map(|it| it.one_of(RARITIES));
+    let forge_confirm_rarity = body.at("forgeConfirmRarity").given().map(|it| it.one_of(RARITIES));
+    let home_town_id = body.at("homeTownId").given().map(|it| it.text().uuid().get());
+    let show_npc_dialogue = body.at("showNpcDialogue").given().map(|it| it.flag());
+    let show_item_flavour_text = body.at("showItemFlavourText").given().map(|it| it.flag());
+    let show_bestiary_lore = body.at("showBestiaryLore").given().map(|it| it.flag());
+    let notify_pvp_attack = body.at("notifyPvpAttack").given().map(|it| it.flag());
+    let notify_pvp_scout = body.at("notifyPvpScout").given().map(|it| it.flag());
+    let notify_boss_appeared = body.at("notifyBossAppeared").given().map(|it| it.flag());
+    let notify_boss_killed = body.at("notifyBossKilled").given().map(|it| it.flag());
+    let notify_turn_bank_full = body.at("notifyTurnBankFull").given().map(|it| it.flag());
+    let notify_expedition_started = body.at("notifyExpeditionStarted").given().map(|it| it.flag());
+    let notify_expedition_finished = body.at("notifyExpeditionFinished").given().map(|it| it.flag());
+    let empty = body.is_empty();
+    body.refuse_if(empty, "", "At least one setting required");
+    body.end()?;
+    Ok(Input::Settings {
+        combat_log_speed_ms, exploration_speed_ms, auto_skip_known_combat, default_explore_turns,
+        quick_rest_heal_percent, default_refining_max, low_hp_warning, confirm_rarity, loot_reveal_rarity,
+        forge_confirm_rarity, home_town_id, show_npc_dialogue, show_item_flavour_text, show_bestiary_lore,
+        notify_pvp_attack, notify_pvp_scout, notify_boss_appeared, notify_boss_killed, notify_turn_bank_full,
+        notify_expedition_started, notify_expedition_finished,
+    })
 }
 
-pub fn advance_tutorial(call: &Call) -> Checked {
-    let mut body = Fields::new(&call.body);
-    let _step = body.at("step").whole().least(-1).most(13).get();
-    body.end()
+pub fn get_skills(_call: &Call) -> Checked {
+    Ok(Input::Empty)
 }
 
 pub fn claim_starter_weapon(call: &Call) -> Checked {
     let mut body = Fields::new(&call.body);
-    let _weapon = body.at("weaponType").one_of(SKILLS);
-    body.end()
+    let weapon_type = body.at("weaponType").one_of(super::SKILLS);
+    body.end()?;
+    Ok(Input::Weapon { weapon_type })
 }
 
-pub fn get_player(_call: &Call) -> Checked {
-    Ok(())
-}
-
-pub fn get_attributes(_call: &Call) -> Checked {
-    Ok(())
-}
-
-pub fn get_buffs(_call: &Call) -> Checked {
-    Ok(())
-}
-
-pub fn get_equipment(_call: &Call) -> Checked {
-    Ok(())
-}
-
-pub fn get_skills(_call: &Call) -> Checked {
-    Ok(())
+pub fn advance_tutorial(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let step = body.at("step").whole().least(-1).most(13).get();
+    body.end()?;
+    Ok(Input::Tutorial { step })
 }

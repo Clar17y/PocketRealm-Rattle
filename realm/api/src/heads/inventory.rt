@@ -1,58 +1,78 @@
 use super::Checked;
-use crate::Call;
+use crate::{Call, Input};
+use crate::check::Fields;
 
 pub fn get_inventory(_call: &Call) -> Checked {
-    Ok(())
+    Ok(Input::Empty)
 }
 
-pub fn post_loot_claim(_call: &Call) -> Checked {
-    Ok(())
+pub fn post_loot_claim(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let session_id = body.at("sessionId").text().uuid().get();
+    let selected_indices = body.at("selectedIndices").list(0, usize::MAX, |item| item.whole().least(0).get());
+    body.end()?;
+    Ok(Input::Loot { session_id, selected_indices })
 }
 
-pub fn get_loot_session_id(_call: &Call) -> Checked {
-    Ok(())
+pub fn get_loot_session_id(call: &Call) -> Checked {
+    let mut address = Fields::new(&call.address);
+    let session_id = address.at("sessionId").text().uuid().get();
+    address.end()?;
+    Ok(Input::Session { session_id })
 }
 
-pub fn post_repair(_call: &Call) -> Checked {
-    Ok(())
+pub fn post_repair(call: &Call) -> Checked {
+    super::item(call)
 }
 
 pub fn post_repair_equipped(_call: &Call) -> Checked {
-    Ok(())
+    Ok(Input::Empty)
 }
 
-pub fn post_sell(_call: &Call) -> Checked {
-    Ok(())
+pub fn post_sell(call: &Call) -> Checked {
+    stack(call)
 }
 
-pub fn post_sell_bulk(_call: &Call) -> Checked {
-    Ok(())
+fn stack(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let item_id = body.at("itemId").text().uuid().get();
+    let quantity = body.at("quantity").given().map(|it| it.coerced().positive().get());
+    body.end()?;
+    Ok(Input::Stack { item_id, quantity })
+}
+
+pub fn post_sell_bulk(call: &Call) -> Checked {
+    super::item_batch(call)
 }
 
 pub fn get_stash(_call: &Call) -> Checked {
-    Ok(())
+    Ok(Input::Empty)
 }
 
-pub fn post_stash_deposit(_call: &Call) -> Checked {
-    Ok(())
+pub fn post_stash_deposit(call: &Call) -> Checked {
+    stack(call)
 }
 
-pub fn post_stash_deposit_batch(_call: &Call) -> Checked {
-    Ok(())
+pub fn post_stash_deposit_batch(call: &Call) -> Checked {
+    super::item_batch(call)
 }
 
-pub fn post_stash_withdraw(_call: &Call) -> Checked {
-    Ok(())
+pub fn post_stash_withdraw(call: &Call) -> Checked {
+    stack(call)
 }
 
-pub fn post_stash_withdraw_batch(_call: &Call) -> Checked {
-    Ok(())
+pub fn post_stash_withdraw_batch(call: &Call) -> Checked {
+    super::item_batch(call)
 }
 
-pub fn post_use(_call: &Call) -> Checked {
-    Ok(())
+pub fn post_use(call: &Call) -> Checked {
+    super::item(call)
 }
 
-pub fn delete_id(_call: &Call) -> Checked {
-    Ok(())
+pub fn delete_id(call: &Call) -> Checked {
+    let id = super::uuid(call)?;
+    let mut query = Fields::new(&call.query);
+    let quantity = query.at("quantity").given().map(|it| it.coerced().positive().get());
+    query.end()?;
+    Ok(Input::Discard { id, quantity })
 }

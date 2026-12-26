@@ -1,6 +1,6 @@
 use super::Checked;
-use crate::Call;
+use crate::{Call, Input};
 
 pub fn get_turns(_call: &Call) -> Checked {
-    Ok(())
+    Ok(Input::Empty)
 }

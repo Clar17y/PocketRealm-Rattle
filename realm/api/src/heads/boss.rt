@@ -1,22 +1,38 @@
 use super::Checked;
-use crate::Call;
+use crate::{Call, Input};
+use crate::check::Fields;
 
 pub fn get_active(_call: &Call) -> Checked {
-    Ok(())
+    Ok(Input::Empty)
 }
 
-pub fn get_history(_call: &Call) -> Checked {
-    Ok(())
+pub fn get_history(call: &Call) -> Checked {
+    super::pagination(call)
 }
 
-pub fn get_id(_call: &Call) -> Checked {
-    Ok(())
+pub fn get_id(call: &Call) -> Checked {
+    super::checked_id(call)
 }
 
-pub fn get_id_round_num(_call: &Call) -> Checked {
-    Ok(())
+pub fn get_id_round_num(call: &Call) -> Checked {
+    let mut address = Fields::new(&call.address);
+    let id = address.at("id").text().uuid().get();
+    let num = address.at("num").coerced().least(1).get();
+    address.end()?;
+    Ok(Input::BossRound { id, num })
 }
 
-pub fn post_id_signup(_call: &Call) -> Checked {
-    Ok(())
+pub fn post_id_signup(call: &Call) -> Checked {
+    let mut address = Fields::new(&call.address);
+    let id = address.at("id").text().uuid().get();
+    address.end().map_err(|_| signup_error())?;
+    let mut body = Fields::new(&call.body);
+    let auto_sign_up = body.at("autoSignUp").given().map(|it| it.flag()).unwrap_or(false);
+    body.end().map_err(|_| signup_error())?;
+    Ok(Input::Signup { id, auto_sign_up })
+}
+
+// The sign-up handler catches even the schema exception.
+fn signup_error() -> crate::Refusal {
+    crate::refusal(500, "BOSS_SIGNUP_FAILED", "Failed to sign up for boss round")
 }

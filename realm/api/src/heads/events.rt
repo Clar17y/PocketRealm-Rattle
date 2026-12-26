@@ -1,14 +1,18 @@
 use super::Checked;
-use crate::Call;
+use crate::{Call, Input};
+use crate::check::Fields;
 
 pub fn get_events(_call: &Call) -> Checked {
-    Ok(())
+    Ok(Input::Empty)
 }
 
-pub fn get_zone_zone_id(_call: &Call) -> Checked {
-    Ok(())
+pub fn get_zone_zone_id(call: &Call) -> Checked {
+    let mut address = Fields::new(&call.address);
+    let zone_id = address.at("zoneId").text().uuid().get();
+    address.end()?;
+    Ok(Input::Zone { zone_id })
 }
 
-pub fn get_id(_call: &Call) -> Checked {
-    Ok(())
+pub fn get_id(call: &Call) -> Checked {
+    super::checked_id(call)
 }

@@ -1,14 +1,18 @@
 use super::Checked;
-use crate::Call;
+use crate::{Call, Input};
+use crate::check::Fields;
 
 pub fn get_skillpoints(_call: &Call) -> Checked {
-    Ok(())
+    Ok(Input::Empty)
 }
 
-pub fn post_allocate(_call: &Call) -> Checked {
-    Ok(())
+pub fn post_allocate(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let node_id = body.at("nodeId").text().least(1).get();
+    body.end()?;
+    Ok(Input::Allocate { node_id })
 }
 
 pub fn post_respec(_call: &Call) -> Checked {
-    Ok(())
+    Ok(Input::Empty)
 }

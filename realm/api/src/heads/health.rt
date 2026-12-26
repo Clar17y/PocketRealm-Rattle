@@ -1,14 +1,14 @@
 use super::Checked;
-use crate::Call;
+use crate::{Call, Input};
 
 pub fn get_health(_call: &Call) -> Checked {
-    Ok(())
+    Ok(Input::Empty)
 }
 
 pub fn get_live(_call: &Call) -> Checked {
-    Ok(())
+    Ok(Input::Empty)
 }
 
 pub fn get_ready(_call: &Call) -> Checked {
-    Ok(())
+    Ok(Input::Empty)
 }

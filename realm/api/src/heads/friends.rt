@@ -1,78 +1,94 @@
 use super::Checked;
-use crate::Call;
+use crate::{Call, Input};
+use crate::check::Fields;
 
 pub fn get_friends(_call: &Call) -> Checked {
-    Ok(())
+    Ok(Input::Empty)
 }
 
 pub fn get_block(_call: &Call) -> Checked {
-    Ok(())
+    Ok(Input::Empty)
 }
 
-pub fn post_block(_call: &Call) -> Checked {
-    Ok(())
+pub fn post_block(call: &Call) -> Checked {
+    super::target(call)
 }
 
-pub fn delete_block_id(_call: &Call) -> Checked {
-    Ok(())
+pub fn delete_block_id(call: &Call) -> Checked {
+    super::raw_id(call)
 }
 
-pub fn post_mail(_call: &Call) -> Checked {
-    Ok(())
+pub fn post_mail(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let recipient_id = body.at("recipientId").text().uuid().get();
+    let subject = body.at("subject").text().least(1).most(100).get();
+    let message = body.at("body").text().least(1).most(1000).get();
+    body.end()?;
+    Ok(Input::Mail { recipient_id, subject, message })
 }
 
-pub fn get_mail_inbox(_call: &Call) -> Checked {
-    Ok(())
+pub fn get_mail_inbox(call: &Call) -> Checked {
+    mail_page(call)
 }
 
-pub fn get_mail_sent(_call: &Call) -> Checked {
-    Ok(())
+fn mail_page(call: &Call) -> Checked {
+    let mut query = Fields::new(&call.query);
+    let page = query.at("page").given().map(|it| it.coerced().least(1).get()).unwrap_or(1.0);
+    query.end()?;
+    Ok(Input::Page { page })
+}
+
+pub fn get_mail_sent(call: &Call) -> Checked {
+    mail_page(call)
 }
 
 pub fn get_mail_unread_count(_call: &Call) -> Checked {
-    Ok(())
+    Ok(Input::Empty)
 }
 
-pub fn delete_mail_id(_call: &Call) -> Checked {
-    Ok(())
+pub fn delete_mail_id(call: &Call) -> Checked {
+    super::raw_id(call)
 }
 
-pub fn get_mail_id(_call: &Call) -> Checked {
-    Ok(())
+pub fn get_mail_id(call: &Call) -> Checked {
+    super::raw_id(call)
 }
 
-pub fn post_request(_call: &Call) -> Checked {
-    Ok(())
+pub fn post_request(call: &Call) -> Checked {
+    super::target(call)
 }
 
-pub fn post_request_search(_call: &Call) -> Checked {
-    Ok(())
+pub fn post_request_search(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let username = body.at("username").text().least(1).most(32).get();
+    body.end()?;
+    Ok(Input::Username { username })
 }
 
 pub fn get_requests_incoming(_call: &Call) -> Checked {
-    Ok(())
+    Ok(Input::Empty)
 }
 
 pub fn get_requests_outgoing(_call: &Call) -> Checked {
-    Ok(())
+    Ok(Input::Empty)
 }
 
-pub fn post_requests_id_accept(_call: &Call) -> Checked {
-    Ok(())
+pub fn post_requests_id_accept(call: &Call) -> Checked {
+    super::raw_id(call)
 }
 
-pub fn post_requests_id_decline(_call: &Call) -> Checked {
-    Ok(())
+pub fn post_requests_id_decline(call: &Call) -> Checked {
+    super::raw_id(call)
 }
 
-pub fn delete_id(_call: &Call) -> Checked {
-    Ok(())
+pub fn delete_id(call: &Call) -> Checked {
+    super::raw_id(call)
 }
 
-pub fn get_id_profile(_call: &Call) -> Checked {
-    Ok(())
+pub fn get_id_profile(call: &Call) -> Checked {
+    super::raw_id(call)
 }
 
-pub fn post_id_spar(_call: &Call) -> Checked {
-    Ok(())
+pub fn post_id_spar(call: &Call) -> Checked {
+    super::raw_id(call)
 }

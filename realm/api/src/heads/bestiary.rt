@@ -1,14 +1,14 @@
 use super::Checked;
-use crate::Call;
+use crate::{Call, Input};
 
 pub fn get_bestiary(_call: &Call) -> Checked {
-    Ok(())
+    Ok(Input::Empty)
 }
 
 pub fn get_bosses(_call: &Call) -> Checked {
-    Ok(())
+    Ok(Input::Empty)
 }
 
 pub fn get_expeditions(_call: &Call) -> Checked {
-    Ok(())
+    Ok(Input::Empty)
 }

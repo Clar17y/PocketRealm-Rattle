@@ -1,10 +1,28 @@
 use super::Checked;
-use crate::Call;
+use crate::{Call, Input};
+use crate::check::Fields;
 
-pub fn post_mine(_call: &Call) -> Checked {
-    Ok(())
+pub fn post_mine(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let player_node_id = body.at("playerNodeId").text().uuid().get();
+    let turns = body.at("turns").whole().positive().get();
+    body.end()?;
+    Ok(Input::Mine { player_node_id, turns })
 }
 
-pub fn get_nodes(_call: &Call) -> Checked {
-    Ok(())
+pub fn get_nodes(call: &Call) -> Checked {
+    let mut query = Fields::new(&call.query);
+    let zone_id = query.at("zoneId").given().map(|it| it.text().uuid().get());
+    let resource_type = query.at("resourceType").given()
+        .map(|it| it.text().trim().lower().like(crate::text::is_name, "Invalid").most(32).get());
+    let skill_required = query.at("skillRequired").given()
+        .map(|it| it.text().trim().lower().like(is_gathering_skill, "Invalid gathering skill").get());
+    let page = query.at("page").given().map(|it| it.coerced().least(1).get()).unwrap_or(1.0);
+    let page_size = query.at("pageSize").given().map(|it| it.coerced().least(1).most(50).get()).unwrap_or(10.0);
+    query.end()?;
+    Ok(Input::Nodes { zone_id, resource_type, skill_required, page, page_size })
+}
+
+fn is_gathering_skill(name: &str) -> bool {
+    matches!(name, "mining" | "foraging" | "woodcutting")
 }

@@ -1,32 +1,31 @@
 use super::Checked;
-use crate::Call;
+use crate::{Call, Input};
 use crate::check::Fields;
-
-// ---- The casino, `routes/casino.ts` 31 to 52
 
 pub fn exchange_turns(call: &Call) -> Checked {
     let mut body = Fields::new(&call.body);
-    let _turns = body.at("turns").whole().positive().get();
-    body.end()
+    let turns = body.at("turns").whole().positive().get();
+    body.end()?;
+    Ok(Input::Turns { turns })
 }
 
 pub fn bet(call: &Call) -> Checked {
     let mut body = Fields::new(&call.body);
-    const KINDS: &[&str] = &["straight", "split", "red", "black", "odd", "even", "dozen", "column", "corner"];
-    let _kind = body.at("betType").one_of(KINDS);
-    let _value = body.at("betValue").text().get();
-    let _amount = body.at("amount").whole().positive().get();
-    body.end()
+    let bet_type = body.at("betType").one_of(&["straight", "split", "red", "black", "odd", "even", "dozen", "column", "corner"]);
+    let bet_value = body.at("betValue").text().get();
+    let amount = body.at("amount").whole().positive().get();
+    body.end()?;
+    Ok(Input::Bet { bet_type, bet_value, amount })
 }
 
 pub fn get_roulette_history(_call: &Call) -> Checked {
-    Ok(())
+    Ok(Input::Empty)
 }
 
 pub fn get_roulette_round(_call: &Call) -> Checked {
-    Ok(())
+    Ok(Input::Empty)
 }
 
 pub fn get_roulette_stats(_call: &Call) -> Checked {
-    Ok(())
+    Ok(Input::Empty)
 }
