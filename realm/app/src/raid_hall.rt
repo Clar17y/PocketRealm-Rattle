@@ -38,8 +38,8 @@ pub fn sentence(kind: u32, facts: [u32; 4]) -> Option<String> {
 
 pub fn officer(hall: &Hall, actor: u32) -> bool { hall.seat(actor).role >= OFFICER }
 
-/// What this member gets from its guild now. Nobody gets anything from a
-/// guild that he left or where he has been idle for two days.
+/// What this member gets from the guild now. A guild gives nothing to those
+/// who left it or were idle for two days.
 pub fn bonus(hall: &Hall, actor: u32, at: u64) -> Bonus {
     [DAMAGE, DEFENCE].map(|effect| hall.bonus(actor, at, effect).value().to_bits())
 }

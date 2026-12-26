@@ -675,7 +675,7 @@ WORLD_CONTROLS = {
         "round-bonus-down": ("boosted", ".round()", "", "exact"),
         "refuse-small-bonus": ("boosted", "fp(0) < by", "fp(1) < by", "exact"),
         "late-pattern": ("position", "round.saturating_sub(1)", "round", "exact"),
-        "strike-the-fallen": ("rank", "flag(alive)", "1", "dead"),
+        "rank-the-fallen": ("rank", "flag(alive)", "1", "dead"),
     }),
     "bossloot": (("base", "tier == 3", "3 == tier"), {
         "reward-lost-health": ("score", "- fp(lost)", "+ fp(lost)", "exact"),
