@@ -125,7 +125,7 @@ fn flag(value: bool) -> u32
 }
 
 #[total]
-fn pattern(boss: u32, round: u32) -> (u32, u32, u32, u32)
+pub fn pattern(boss: u32, round: u32) -> (u32, u32, u32, u32)
     ensures exact { result ≡ specs.move boss round }
     ensures kinds { result.0 ≤ 5 }
 {

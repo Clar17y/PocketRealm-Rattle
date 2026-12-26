@@ -261,7 +261,7 @@ fn continuation(seed: u32, tier: u32) -> (Tape, u32, u32)
 }
 
 #[total]
-fn factor(champion: bool) -> u64
+pub fn factor(champion: bool) -> u64
     ensures exact { result ≡ specs.factor champion }
 {
     if champion { 0x3ff1_9999_9999_999a } else { 0x3ff0_0000_0000_0000 }

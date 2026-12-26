@@ -61,6 +61,12 @@ fn fp(n: u32) -> MaybeNan<f64> {
     FloatCast::cast(n)
 }
 
+/// Chance of a hidden cache on each turn of a Champion.
+#[total]
+pub fn champion_cache() -> MaybeNan<f64> {
+    (fp(1) / fp(5_000)) * (fp(11) / fp(10))
+}
+
 pub fn roll(
     zone: u32, progress: u32, known: u32, champion: bool, turns: u32, seed: u32,
 ) -> Result<Tape, &'static str> {
@@ -88,7 +94,7 @@ pub fn roll_taxed(
     // A hidden neighbor keeps the slot active even below its discovery gate.
     let base = atlas::exit_base(zone, known);
     let percent = atlas::percent(zone, progress);
-    let cache = (fp(1) / fp(5_000)) * (fp(11) / fp(10));
+    let cache = champion_cache();
     let present = if champion { 1 } else { 0 };
     let n = turns as usize;
     let mut draws: Vec<MaybeNan<f64>> = Vec::with_capacity(6 * n);

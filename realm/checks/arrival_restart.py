@@ -65,7 +65,8 @@ class Page(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
-        if tag == "a":
+        # Every page leads to the wiki, which belongs to no player.
+        if tag == "a" and a["href"] != "/wiki":
             self.links.append(a["href"])
         if tag in ("img", "link"):
             url = a["src" if tag == "img" else "href"]

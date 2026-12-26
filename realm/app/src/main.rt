@@ -86,8 +86,10 @@ mod site_log;
 mod site_page;
 mod ruins;
 mod journal_store;
+mod lore;
 mod page;
 mod state;
+mod wiki_page;
 
 use casino_store::{Hall, Table, Watch};
 use localhttp::{Client, Clients, PartyRequest, reply};
@@ -339,6 +341,12 @@ impl Server {
             Mode::Shared(party) => return party.serve(&self.save, &self.assets, self.clock, stream, received),
         };
         let req = received.request;
+        if !req.post {
+            if let Some((status, html)) = wiki_page::answer(&req.target, "/characters") {
+                let _ = reply(stream, status, HTML, html.as_bytes());
+                return Ok(());
+            }
+        }
         let (name, path) = match characters::split(&req.target) {
             Ok(scope) => scope,
             Err(_) => {
@@ -393,6 +401,7 @@ fn run() -> Outcome<()> {
     if !fs::metadata(format!("{}/style.css", assets)).map_err(|_| "MISSING_ASSETS")?.is_file() {
         return Err("MISSING_ASSETS");
     }
+    lore::load(&assets)?;
     let addr = format!("127.0.0.1:{}", port);
     let listener = TcpListener::bind(addr.as_str()).map_err(|_| "BIND_FAILED")?;
     let bound = listener.local_addr().map_err(|_| "LOCAL_ADDRESS_FAILED")?.port();

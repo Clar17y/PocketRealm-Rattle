@@ -78,6 +78,7 @@ tests=(
     //realm/worldevents:worldevents_test
     //realm/connections:connections_test
     //realm/siteplay:siteplay_test
+    //realm/wiki:wiki_test
 )
 probes=(
     //realm/save/probe:probe
@@ -133,6 +134,7 @@ probes=(
     //realm/vex/probe:probe
     //realm/worldevents/probe:probe
     //realm/siteplay/probe:probe
+    //realm/wiki/probe:probe
 )
 "${bazel_cmd[@]}" test --test_output=errors "${tests[@]}"
 "${bazel_cmd[@]}" build --remote_download_regex='.*[.]verdict([.]axioms)?$' "${probes[@]}"
@@ -248,7 +250,7 @@ check_campaign gifts gift_restart
 check_probe mail mail_replay
 check_campaign mail mail_restart mail_stress
 check_probe siteplay siteplay_replay
-check_campaign siteplay arrival_compare siteplay_restart
+check_campaign siteplay siteplay_restart
 check_probe standings rank_replay
 check_campaign standings rank_restart
 check_probe casino casino_replay casino_goals_replay
@@ -284,5 +286,8 @@ node realm/checks/raidfight_data.mjs
 node realm/checks/raid_art.mjs
 compare_probe raids raidfight raidfight_replay
 check_campaign raids raid_restart raid_campaign
+check_probe wiki wiki_replay
+# Every page has a link to the wiki now, and cards have descriptions, so the wiki records the earlier path again.
+check_campaign wiki arrival_compare wiki_read lore_read
 python3 -B -m unittest discover -s measure -p test_mutations.py
 printf 'PASS real application, saves, service outcomes and battle replays\n'

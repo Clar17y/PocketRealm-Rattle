@@ -532,6 +532,12 @@ impl Party {
             let _ = redirect_party(stream, &home, &self.desk.sessions.world, None);
             return Ok(());
         }
+        if !req.post {
+            if let Some((status, html)) = crate::wiki_page::answer(&req.target, "/") {
+                let _ = reply(stream, status, crate::HTML, html.as_bytes());
+                return Ok(());
+            }
+        }
         let time = state::now(clock)?;
         let now = self.desk.sessions.now()?;
         if let Some(door) = Door::ALL.into_iter().find(|door| req.target == door.path()) {

@@ -19,7 +19,7 @@ mod tests;
 
 pub use round::{
     Active, Fight, Foe, Hero, Mark, REFUSED, REPLACED, ROOTED, Reply, Row, Strike, Tick,
-    carries, hero, open, played, resolve, round,
+    carries, casts, hero, open, played, resolve, round,
 };
 
 type F = MaybeNan<f64>;
@@ -206,8 +206,9 @@ fn settles(landed: bool, always: bool, health: u32) -> bool
     health != 0 && (landed || always)
 }
 
+/// 0 attack, 1 preparation, 2 special blow, 3 finishing blow.
 #[total]
-fn phase(role: u32, round: u32) -> u32
+pub fn phase(role: u32, round: u32) -> u32
     ensures exact { result ≡ specs.phase role round }
     ensures ordinary { role ≡ 0 → result ≡ 0 }
 {
@@ -278,7 +279,7 @@ fn moves(id: u32, family: u32, prefix: u32, role: u32, magic: bool) -> (u32, u32
 /// Percentages of the move and of the role. Moves that only prepare keep a
 /// blow without force, which still hurts for one.
 #[total]
-fn force(kind: u32, role: u32) -> (u32, u32)
+pub fn force(kind: u32, role: u32) -> (u32, u32)
     ensures exact { result ≡ specs.force kind role }
 {
     let share = if role == 2 { 145 } else { 150 };
@@ -304,8 +305,9 @@ fn hurt(raw: u32, armour: u32, exposed: bool, guard: bool) -> u32
     if guard { wilds::guarded(full) } else { full }
 }
 
+/// Health of an enemy after its Drain.
 #[total]
-fn leech(health: u32, cap: u32, damage: u32) -> u32
+pub fn leech(health: u32, cap: u32, damage: u32) -> u32
     ensures exact { result ≡ specs.leech health cap damage }
     ensures bound { health ≤ cap → result ≤ cap }
 {

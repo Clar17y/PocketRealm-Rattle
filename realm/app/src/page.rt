@@ -5,7 +5,7 @@ use crate::event_log::{self, Marks, REFUSED, STARTED};
 use crate::event_page;
 use crate::cargo::{self, in_town};
 use crate::gear::Item;
-use crate::{art, discipline, forge_page, goods as cargo_goods, patrol, patrol_log, production, production_page, rack, raid_page, ruins, settings, site_fight, site_log, site_page, smithy, templates_page, world};
+use crate::{art, discipline, forge_page, goods as cargo_goods, lore, patrol, patrol_log, production, production_page, rack, raid_page, ruins, settings, site_fight, site_log, site_page, smithy, templates_page, world};
 use crate::journey::{Event, Journey};
 use crate::state::{Action, Game, Outcome, Receipt};
 use camp::View;
@@ -43,7 +43,7 @@ pub fn start(title: &str, tab: &str) -> String {
 }
 
 pub fn finish(out: &mut String) {
-    out.push_str(r#"</main><footer class="wrap">PocketRealm <span>✦</span> Rattle edition · Local game</footer></body></html>"#);
+    out.push_str(r#"</main><footer class="wrap">PocketRealm <span>✦</span> Rattle edition · Local game · <a href="/wiki">Wiki</a></footer></body></html>"#);
 }
 
 /// Whole seconds until a page should load again: a second after the next step,
@@ -100,6 +100,7 @@ pub fn characters(names: &[String]) -> String {
     out.push_str(r#"<div class="directory">
 <section class="panel profile"><h2>New adventurer</h2>
 <p>Start at Forest Edge with a Wayfinder Buckler and five attribute points. Each character has a separate save.</p>
+<p>The <a href="/wiki">Game Wiki</a> explains all rules.</p>
 <form method="post" action="/play/create">
 <label for="name">Character name</label>
 <input type="text" id="name" name="name" required minlength="3" maxlength="32" pattern="[A-Za-z0-9_]{3,32}" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="name-help">
@@ -341,7 +342,9 @@ fn world_map(out: &mut String, g: &Game, v: &View, blocked: bool) {
             out.push_str(atlas::name(other));
             first = false;
         }
-        out.push_str("</p></article>");
+        out.push_str("</p>");
+        lore::place(out, g, atlas::name(id));
+        out.push_str("</article>");
     }
     out.push_str("</section></section>");
 }
@@ -927,6 +930,7 @@ fn gear_card(out: &mut String, g: &Game, v: &View, piece: Item, previous: u32) {
         let _ = write!(out, "<p>{} pristine copies · Actions apply to #{} only.</p>", amount(piece.copies as u64), piece.id);
     }
     gear_details(out, g, piece, p);
+    lore::item(out, g, p.name);
     if g.version != u32::MAX {
         if g.hero.recovery != 0 {
             out.push_str(r#"<p><a href="/rest">Recover at camp</a> to change equipment.</p>"#);
@@ -964,6 +968,7 @@ fn pristine_cards(out: &mut String, g: &Game, worn: &[u32; 12], stored: bool) ->
                 let _ = write!(out, "<p>Pristine × {} · One copy per action.</p><p>Requires {} {}<br>Durability <b>{}.00 / {}</b></p>",
                     amount(count as u64), requirement(kind), p.required, p.durability, p.durability);
                 template_stats(out, p, false);
+                lore::item(out, g, p.name);
                 if g.version != u32::MAX {
                     if g.hero.recovery == 0 {
                         equip_option(out, g, p, key, worn[(wardrobe::slot(kind) - 1) as usize]);
@@ -1313,7 +1318,9 @@ fn inventory(out: &mut String, g: &Game, v: &View, shop: &workshop::Shop, used: 
                 if sale > 0 { let _ = write!(out, " · {} gold each", sale); }
                 let _ = write!(out, r#" · <a href="/equipment#gear-{}">Manage equipment</a> · <a href="/storage#backpack">Manage in storage</a>"#, key);
             }
-            out.push_str("</p></div>");
+            out.push_str("</p>");
+            if cargo_goods::rarity(key).is_none() { lore::item(out, g, &cargo_goods::label(key)); }
+            out.push_str("</div>");
             sell_form(out, g, key, count, price, &label, "/play/sell-world");
             out.push_str("</div>");
         }
@@ -1367,6 +1374,7 @@ fn stacks(out: &mut String, g: &Game, v: &View, stock: &[u32], kind: Stock) {
         } else if crafted && index == 3 {
             out.push_str("<p>Combat only</p>");
         }
+        lore::item(out, g, name);
         out.push_str("</div>");
         sell_form(out, g, index, count, price, name, path);
         out.push_str("</div>");
@@ -1994,6 +2002,7 @@ fn sightings(out: &mut String, g: &Game, mob: u32) {
                     entry.injury.hp, entry.injury.maximum);
             }
             out.push_str("</details>");
+            if let Some(m) = roster::mob(mob) { lore::creature(out, g, m.name, total); }
             return;
         }
     }
@@ -3434,6 +3443,7 @@ fn offered_on(path: &str) -> (&'static str, &'static str) {
         "settings" => ("/settings", "Settings"),
         "password" | "end" => ("/settings/account", "Account"),
         "create" => ("/characters", "Characters"),
+        _ if path.starts_with("/wiki/") => ("/wiki", "the wiki"),
         _ => ("/", "location"),
     }
 }
@@ -3441,7 +3451,9 @@ fn offered_on(path: &str) -> (&'static str, &'static str) {
 const STANDING: &str = r#"Choose somebody who is still standing. <a href="/expeditions">Look again</a>."#;
 
 pub fn error(code: &str, path: &str) -> String {
-    let mut out = start("Action unavailable", "");
+    // A reader of the wiki may have no character, so the game's pages stay out.
+    let wiki = path.starts_with("/wiki/");
+    let mut out = start("Action unavailable", if wiki { "/characters" } else { "" });
     // Expeditions share two codes with other parts of the game.
     let raid = path.starts_with("/play/expedition-");
     let reason = match code {
@@ -3586,7 +3598,7 @@ pub fn error(code: &str, path: &str) -> String {
     let (page, title) = offered_on(path);
     let _ = write!(out, r#"<section class="panel content"><h1>Action unavailable</h1><p>{}</p>
 <a class="primary" href="{}">Back to {}</a>"#, reason, page, title);
-    if page != "/" { out.push_str(r#" <a href="/">Current location</a>"#); }
+    if page != "/" && !wiki { out.push_str(r#" <a href="/">Current location</a>"#); }
     let _ = write!(out, "<p>Code: <small>{}</small></p></section>", escape_html(code));
     finish(&mut out);
     out
