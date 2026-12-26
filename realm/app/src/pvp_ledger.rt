@@ -12,7 +12,7 @@ use crate::rankings::Summary;
 use crate::reader::Form;
 use crate::shared_files::SharedFiles;
 use crate::state::{Action, BAD_SAVE, Game, Outcome, as_u32};
-use crate::{characters, discipline, gear, rack, site_fight, world};
+use crate::{characters, discipline, gear, quest_page, rack, site_fight, world};
 use core::num::casts::FloatCast;
 use localsave::{Shared, Store};
 use pvp::{Challenge, Loadout};
@@ -364,7 +364,8 @@ impl Ledger {
         let d = Decision { at:now, what, before:[files.members[actor as usize - 1].clone(), theirs] };
         let s = settle(&self.state, files.group, &d)?;
         let after = s.changes.iter().find(|c| c.actor == actor).ok_or("INVALID_STATE")?;
-        let html = Self::view(&s.next, files.group, actor, &after.game, all, &page, now, shown)?;
+        let html = pvp_page::render(files.group, &s.next, actor, &after.game, all, &page, now, shown)?;
+        let html = characters::scoped(quest_page::notify(g, &after.game, html), Some(files.group.name(actor)?));
         Ok((html, self.commit(files, &d, s)?))
     }
 
@@ -769,6 +770,29 @@ mod tests {
         // Six hours later the first attacker may come again.
         camp.act(&mut ledger, 1, "fight", 2, at + 6 * HOUR).unwrap();
         camp.check(&ledger, at + 6 * HOUR);
+        camp.close();
+    }
+
+    #[test]
+    fn a_lost_attack_names_the_assignment_that_it_moved() {
+        let group = circle();
+        let (members, at) = fighters(&group);
+        let mut camp = Camp::new("quest", &group, &members, &Mailbox::new(&group), None);
+        let mut ledger = camp.start(at).unwrap();
+        // The first decision makes the assignments of the Arena possible.
+        camp.act(&mut ledger, 1, "scout", 2, at).unwrap();
+        let mut g = act(&camp.game(1, at), Action::QuestOpen, at);
+        let access = crate::quest_events::access(&g);
+        g.quests = (0..500).find_map(|seed| quests::open(seed, at, access).ok().filter(|b| b.rows[0].kind == 8));
+        world::pools(&mut g.hero, at, 60, 0, 0);
+        camp.put(1, &g);
+        assert!(!camp.act(&mut ledger, 1, "scout", 2, at).unwrap().contains("Quest progress"));
+        let html = camp.act(&mut ledger, 1, "fight", 2, at).unwrap();
+        let row = camp.game(1, at).quests.unwrap().rows[0];
+        assert!(0 < row.progress && row.progress < row.target, "{} of {}", row.progress, row.target);
+        assert!(html.contains(&format!(r#"<div class="notice">Quest progress · <a href="/c/Hazel/quests">{}</a> {} / "#,
+            quests::title(8), crate::page::amount(row.progress as u64))));
+        camp.check(&ledger, at);
         camp.close();
     }
 
