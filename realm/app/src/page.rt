@@ -417,8 +417,10 @@ fn gathering_spot(out: &mut String, g: &Game, v: &View, id: u32, r: roster::Reso
     let stock = cargo::carried(g, cargo_goods::item(r.item));
     let (cost, hint) = event_page::gathering(marks, r.item);
     let _ = write!(out, r#"<div class="entry" id="spot-{}"><img alt="" src="/{}.webp">
-<div><h2>{}{}</h2><p>{} · Level {}<br>{} remaining{}</p></div>"#, id, t.icon, label,
-        event_page::badges(marks, RESOURCE, r.item), skill(r.skill).1, level, remaining, hint);
+<div><h2>{}{}</h2><p>{} · Level {}"#, id, t.icon, label,
+        event_page::badges(marks, RESOURCE, r.item), skill(r.skill).1, level);
+    slowed(out, Some(&g.field.skills[r.skill as usize]), false);
+    let _ = write!(out, "<br>{} remaining{}</p></div>", remaining, hint);
     if remaining == 0 {
         out.push_str("<strong>Depleted</strong>");
     } else if level < r.level {
@@ -463,8 +465,10 @@ fn workshop_page(out: &mut String, g: &Game, v: &View, shop: &workshop::Shop, ti
     }
     for slot in 0..2 {
         let (icon, trade) = skill(3 + slot);
-        let _ = write!(out, r#"<section class="panel ledger recipes"><h2><img alt="" src="/{}.webp">{} <small>Level {}</small></h2>"#,
+        let _ = write!(out, r#"<section class="panel ledger recipes"><h2><img alt="" src="/{}.webp">{} <small>Level {}"#,
             icon, trade, field::level(shop.skills[slot as usize].xp));
+        slowed(out, Some(&shop.skills[slot as usize]), false);
+        out.push_str("</small></h2>");
         for recipe in 0..7 {
             if workshop::skill(recipe) != slot { continue; }
             let (art, name) = goods(recipe);
@@ -981,9 +985,18 @@ fn display_attack(g: &Game, mut form: styles::Form, mask: u32, worn: &[u32;12], 
 
 fn preview(out: &mut String, g: &Game, activity: &str, room: bool) {
     let a = current_attack(g, room);
-    let _ = write!(out, r#"<p>{} · <b>{} level {}</b> · <a href="/equipment">{}</a></p>"#,
+    let _ = write!(out, r#"<p>{} · <b>{} level {}</b> · <a href="/equipment">{}</a>"#,
         activity, a.skill, a.level, a.weapon);
+    slowed(out, match a.skill {
+        "Ranged" => g.practice.as_ref().map(|p| &p.ranged),
+        "Magic" => g.practice.as_ref().map(|p| &p.magic),
+        _ => g.hunt.as_ref().map(|h| &h.melee),
+    }, true);
+    out.push_str("</p>");
 }
+
+/// The skill of weapon attacks.
+pub fn weapon_skill(g: &Game) -> &'static str { current_attack(g, false).skill }
 
 fn combat_stats(out: &mut String, g: &Game, v: &View) -> Outcome<()> {
     let mask = crate::gear::mask(g);
@@ -1736,22 +1749,34 @@ fn character(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {
     Ok(())
 }
 
+// The share of its XP that a skill still earns, in percent and rounded as in the original.
+fn xp_rate(s: &field::Skill, combat: bool) -> u32 {
+    progression::compute_gain(100, progression::compute_efficiency(s.window, if combat { 7_000 } else { 10_000 }))
+}
+
+/// Say it where the skill is used, once it earns less.
+pub fn slowed(out: &mut String, s: Option<&field::Skill>, combat: bool) {
+    let rate = s.map_or(100, |s| xp_rate(s, combat));
+    if rate < 100 { let _ = write!(out, r#" · <a href="/skills">XP rate {}%</a>"#, rate); }
+}
+
 fn skills(out: &mut String, g: &Game) {
     let f = &g.field;
     let _ = write!(out, r#"<section class="panel content ledger"><small>Adventurer · Level {}</small><h1>Skills</h1>"#, field::level(f.character_xp));
     character_progress(out, g);
     out.push_str(r#"<p>All four trees share your 5 starting talent points. Each skill level gained adds one more. Learning talents leaves each skill’s own points untouched.</p>
+<p>A skill’s XP rate falls while you train it and is back at 100% twelve hours after its first XP. Take a break or train other skills.</p>
 <p><a href="/character">Character attributes ›</a></p>"#);
     for index in 0..3 {
         let s = f.skills[index as usize];
         let (icon, name) = skill(index);
-        skill_row(out, icon, name, field::level(s.xp), s.xp, s.points);
+        skill_row(out, icon, name, field::level(s.xp), s.xp, s.points, xp_rate(&s, false));
     }
     out.push_str(r#"<h2>Processing &amp; crafting</h2><p><a href="/recipes">Browse all recipes</a> · <a href="/equipment">Manage equipment</a></p>"#);
     for (index, (path, name)) in production_page::TRADES.iter().enumerate() {
         let s = production::skill(g, index as u32);
         let _ = write!(out, r#"<a class="trade" href="{}">"#, path);
-        skill_row(out, artisan::skill(index as u32), name, field::level(s.xp), s.xp, s.points);
+        skill_row(out, artisan::skill(index as u32), name, field::level(s.xp), s.xp, s.points, xp_rate(&s, false));
         out.push_str("</a>");
     }
     out.push_str(r#"<h2>Combat skills</h2><p>Weapons set the skill for weapon attacks. In hunts and ambushes, your <a href="/templates">active template</a> can earn XP for multiple skills based on damage and resource costs. Each skill has its own XP and points.</p>"#);
@@ -1765,16 +1790,16 @@ fn skills(out: &mut String, g: &Game) {
         ("oak_shortbow", "Ranged", g.hero.ranged, g.practice.as_ref().map(|p| &p.ranged)),
         ("oak_staff", "Magic", g.hero.magic, g.practice.as_ref().map(|p| &p.magic)),
     ] {
-        let (xp, points) = skill.map(|s| (s.xp, s.points)).unwrap_or((0, 0));
-        skill_row(out, icon, name, level, xp, points);
+        let (xp, points, rate) = skill.map(|s| (s.xp, s.points, xp_rate(s, true))).unwrap_or((0, 0, 100));
+        skill_row(out, icon, name, level, xp, points, rate);
     }
     out.push_str("</section>");
 }
 
-fn skill_row(out: &mut String, icon: &str, name: &str, level: u32, xp: u32, points: u32) {
+fn skill_row(out: &mut String, icon: &str, name: &str, level: u32, xp: u32, points: u32, rate: u32) {
     let _ = write!(out, r#"<div class="entry"><img alt="" src="/{}.webp"><div><h2>{} · Level {}</h2>
-<p>{} XP · {} skill point{}{}</p></div></div>"#, icon, name, level, amount(xp as u64), amount(points as u64),
-        if points == 1 { "" } else { "s" }, if level == 100 { " · Maximum level reached" } else { "" });
+<p>{} XP · {} skill point{}{} · XP rate {}%</p></div></div>"#, icon, name, level, amount(xp as u64), amount(points as u64),
+        if points == 1 { "" } else { "s" }, if level == 100 { " · Maximum level reached" } else { "" }, rate);
 }
 
 const TREES: [(&str, &str, &str); 4] = [
@@ -3232,12 +3257,25 @@ pub fn recipe_path(path: &str) -> bool {
     path == "/recipes" || path.starts_with("/recipes/")
 }
 
+// What a skill earned in a window that is over no longer counts. The next award forgets it for good.
+fn open_windows(g: &mut Game, now: u64) {
+    let mut skills: Vec<&mut field::Skill> = g.field.skills.iter_mut().collect();
+    if let Some(shop) = &mut g.shop { skills.extend(shop.skills.iter_mut()); }
+    skills.extend(g.production.skills.iter_mut().flatten());
+    if let Some(p) = &mut g.practice { skills.extend([&mut p.ranged, &mut p.magic]); }
+    if let Some(h) = &mut g.hunt { skills.push(&mut h.melee); }
+    for s in skills {
+        if progression::compute_reset(s.reset_at, now) == 1 { s.window = 0; }
+    }
+}
+
 pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> Outcome<String> {
     // All previews, including the largest affordable batch, must see the
     // same bounded ages as submission. This copy is never written to disk.
     let mut local = saved.projected(time)?;
     event_log::settle(&mut local, time)?;
     world::clear(&mut local, time);
+    open_windows(&mut local, time);
     let g = &local;
     let tree = talent_tree(path);
     let title = match path {
@@ -4299,6 +4337,32 @@ mod tests {
                 world::clear(&mut g, NOW + 20 * 365 * 86_400_000);
                 assert!(g.world.unwrap().spots.is_empty(), "resource {resource}");
             }
+        }
+    }
+
+    #[test]
+    fn a_trained_skill_shows_what_it_still_earns() {
+        let day = NOW + 43_200_000;
+        let mut g = mapped(1, 0, 0);
+        g.field.skills[0].window = 5_000;
+        g.hunt.as_mut().unwrap().melee.window = 3_500;
+        g.shop.as_mut().unwrap().skills[1].window = 10_000;
+        for s in &mut g.field.skills { s.reset_at = NOW; }
+        let skills = render(&g, "/skills", day - 1, None).unwrap();
+        // Mining, Melee and both kinds of weapon attack
+        assert_eq!((skills.matches("XP rate 75%").count(), skills.matches("XP rate 0%").count()), (4, 1));
+        assert_eq!(skills.matches(" · XP rate ").count(), 15);
+        let rested = render(&g, "/skills", day, None).unwrap();
+        assert_eq!(rested.matches("XP rate 100%").count(), 15);
+        for (path, slow) in [("/", "Mining · Level 1 · <a href=\"/skills\">XP rate 75%</a><br>"),
+            ("/hunt", "</a> · <a href=\"/skills\">XP rate 75%</a></p>"), ("/workshop", "Level 1 · <a href=\"/skills\">XP rate 0%</a></small>"),
+            ("/recipes/1", "Alchemy level 1 · <a href=\"/skills\">XP rate 0%</a></p>")] {
+            assert_eq!(render(&g, path, day - 1, None).unwrap().matches(slow).count(), 1, "{path}");
+            assert!(!render(&g, path, day, None).unwrap().contains("XP rate"), "{path}");
+        }
+        for (window, rate) in [(707, 100), (708, 99), (9_999, 0)] {
+            g.field.skills[0].window = window;
+            assert_eq!(super::xp_rate(&g.field.skills[0], false), rate);
         }
     }
 

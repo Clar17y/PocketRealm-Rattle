@@ -1,6 +1,6 @@
 //! One character's combat templates. The preview spends nothing, and each
 //! step starts from the same projected pools as the Adventurer panel.
-use crate::page::{amount, escape_html, gear_form};
+use crate::page::{self, amount, escape_html, gear_form};
 use crate::playbook::Template;
 use crate::state::{Game, Outcome, number};
 use camp::View;
@@ -55,8 +55,16 @@ impl Locks {
     }
 }
 
+// Talent attacks keep the skill of their tree, whatever the hand holds.
+fn other_skill(g: &Game, index: u32) -> Option<&'static str> {
+    let a = action(index).filter(|a| a.category == "offensive")?;
+    let skill = match a.scaling { "melee" => "Melee", "ranged" => "Ranged", "magic" => "Magic", _ => return None };
+    (skill != page::weapon_skill(g)).then_some(skill)
+}
+
 fn saved_action(out: &mut String, g: &Game, index: u32) {
     out.push_str(&action_label(index));
+    if let Some(skill) = other_skill(g, index) { let _ = write!(out, " · uses {}", skill); }
     if !available(index, &g.talents) {
         out.push_str(r#" <b class="rotation-alert">Locked</b>"#);
     }
@@ -86,6 +94,9 @@ fn choice(out: &mut String, g: &Game, v: &View, step: &[Slot]) -> Outcome<()> {
     let pick = rotations::choose(step, &g.talents, 1, [v.hp, v.stamina, v.mana],
         [v.max_hp, v.max_stamina, v.max_mana], Flags::default())?;
     let _ = write!(out, r#"<strong class="rotation-pick">{}</strong>"#, action_label(pick.actual));
+    if let Some(skill) = other_skill(g, pick.actual) {
+        let _ = write!(out, r#"<p>Uses {}. Your weapon attacks use {}.</p>"#, skill, page::weapon_skill(g));
+    }
     if pick.reason != 0 {
         let _ = write!(out, r#"<p class="rotation-alert">{} for {}.</p>"#, reason(pick.reason), action_label(pick.intended));
     }
@@ -217,7 +228,7 @@ fn actions(out: &mut String, entries: &[(u32, String)], field: &str, label: &str
 
 fn slot_inputs(out: &mut String, g: &Game, slot: &Slot) {
     let entries: Vec<_> = (0..COUNT).filter(|&i| available(i, &g.talents))
-        .map(|i| (i, action_label(i))).collect();
+        .map(|i| (i, action_label(i) + &other_skill(g, i).map_or(String::new(), |skill| format!(" · uses {}", skill)))).collect();
     actions(out, &entries, "normal", "Normal action", slot.normal);
     let open = if slot.condition == 0 { "" } else { " open" };
     let _ = write!(out, r#"<details class="rotation-condition"{}><summary>Conditional action · Optional</summary>
@@ -464,6 +475,29 @@ mod tests {
         let expired = page(&g, "/templates");
         assert!(expired.contains("20 / 5") && expired.contains(r#"href="/templates/20""#));
         assert!(!expired.contains("template-new"));
+    }
+
+    #[test]
+    fn an_attack_with_another_skill_than_the_weapon_says_so() {
+        use crate::state::Action;
+        let mut g = Game::create(NOW, "Rowan").unwrap();
+        g.field.skills[0].xp = progression::threshold(6);
+        for node in [0, 18] { g.talents = talents::buy(&g.talents, &crate::study::levels(&g), node).unwrap(); }
+        let slot = Slot { condition:2, resource:1, threshold:50, then:23, ..plain(12) };
+        apply(&mut g, Edit::New("Both".to_string(), slot));
+        let show = |g: &Game, skill: &str, weapon: &str, attack: &str| {
+            let html = page(g, "/templates/1");
+            assert_eq!(html.matches(&format!("{attack} · 15 stamina · uses {skill}")).count(), 3, "{attack}");
+            assert_eq!(html.matches(" · uses ").count(), 3);
+            let picked = format!("Uses {skill}. Your weapon attacks use {weapon}.");
+            assert_eq!(html.contains(&picked), skill == "Ranged");
+            assert!(html.contains("Light Attack · 10 stamina</option>"));
+        };
+        // Without a weapon the strike is at home. With a bow it is the shot.
+        show(&g, "Ranged", "Melee", "Aimed Shot");
+        let (g, _) = g.change(g.version, Action::Starter(1), NOW).unwrap();
+        let (g, _) = g.change(g.version, Action::Equip(crate::discipline::owned(&g).unwrap()), NOW).unwrap();
+        show(&g, "Melee", "Ranged", "Power Strike");
     }
 
     #[test]
