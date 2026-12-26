@@ -14,7 +14,7 @@ from realm.wilds.results.check import exact
 
 PROBES, GAMES = ("training_replay",), ("training_restart",)
 # The rules are part of the site rooms, and so is their contract.
-CONTRACT = "4f8842604289ee973b4a5909ddce353b14769f8e"
+CONTRACT = "2355888fffa022090c59d038c2c96824654b94b2"
 PRIOR = (
     *ROOMS,
     *(f"realm/app/src/{name}.rt" for name in ("expeditions", "guild", "guide_page", "realms", "season_log")),

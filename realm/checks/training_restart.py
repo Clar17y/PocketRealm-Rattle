@@ -11,8 +11,9 @@ from time import sleep
 from arrival_restart import Page, ROOT
 import season_restart as season
 from compare import canonical, check, instance, request
+from controlled import controlled
 from event_restart import HOUR
-from lifecycle import NOW, fixture, frame, ok, preserved
+from lifecycle import NOW, fixture, frame, ok, preserved, refused_start
 from site_restart import rooms
 from siteplay_restart import NAME, Player, create, enter, lost
 
@@ -48,10 +49,13 @@ def only_the_report(before, after, epoch):
     # honors::settle stamps every accepted change when achievements are enabled.
     if "PR24" in old:
         old[old.index("PR24") + 2] = str(epoch)
-    changed = [(a, b) for a, b in zip(old, new) if a != b]
-    check("two other words", len(changed), 2)
-    check("one change", int(changed[0][1]), int(changed[0][0]) + 1)
-    check("the stream moved on from here", changed[1][0], record[NAMES.index("seed")])
+    # PR2 through PR7 hold the revision and the random stream in the same places.
+    base = next(i for i, word in enumerate(old) if re.fullmatch(r"PR[2-7]", word))
+    # The decoder numbers these x[0] and x[20], starting just after the tag.
+    rev, seed = base + 1, base + 21
+    check("only revision and seed", [i for i, (a, b) in enumerate(zip(old, new)) if a != b], [rev, seed])
+    check("one change", int(new[rev]), int(old[rev]) + 1)
+    check("the stream moved on from here", old[seed], record[NAMES.index("seed")])
 
 
 def cooldown(player):
@@ -233,32 +237,42 @@ def damaged(binary, assets, raw):
     with fixture(raw) as save:
         player = Player(binary, assets, save, "")
 
-        def opens(words):
+        def refuse(words, reason="INVALID_SAVE"):
             save.write_bytes(" ".join(outer + words + rest).encode())
-            try:
-                with player.serve(at):
-                    for path in ("/", "/training", "/log"):
-                        player.get(path)
-            except AssertionError as problem:
-                if "game exited" not in str(problem):
-                    raise
-                counts["refused"] += 1
-                return False
-            counts["possible"] += 1
-            return True
+            refused_start(binary, assets, save, at, reason)
+            counts["refused"] += 1
 
         for i, (name, old) in enumerate(zip(names, record)):
-            check(f"cut before {name}", opens(record[:i]), False)
+            refuse(record[:i])
             for new in ("", "0" + old, "-1", "4294967296"):
-                check(f"{name} {old} to {new or 'nothing'}", opens([*record[:i], new, *record[i + 1:]]), False)
+                refuse([*record[:i], new, *record[i + 1:]])
             if not old.isdigit():
                 continue
             for new in {int(old) + 1, max(int(old) - 1, 0)} - {int(old)}:
-                if opens([*record[:i], str(new), *record[i + 1:]]):
-                    check(f"{name} {old} to {new}", name in POSSIBLE, True)
-        for words in (record + record, record[:1] + record):
-            check("two records", opens(words), False)
-        check("the record itself", opens(record), True)
+                words = [*record[:i], str(new), *record[i + 1:]]
+                if name == "at" and new > at:
+                    refuse(words, "CLOCK_RANGE")
+                    continue
+                if name not in POSSIBLE:
+                    refuse(words)
+                    continue
+                save.write_bytes(" ".join(outer + words + rest).encode())
+                try:
+                    with player.serve(at):
+                        for path in ("/", "/training", "/log"):
+                            player.get(path)
+                except AssertionError as problem:
+                    if "game exited" not in str(problem):
+                        raise
+                    refuse(words)
+                    continue
+                counts["possible"] += 1
+        refuse(record + record)
+        refuse(record[:1] + record)
+        save.write_bytes(raw)
+        with player.serve(at):
+            player.get("/log")
+        counts["possible"] += 1
     return counts
 
 
@@ -272,22 +286,46 @@ def killed(binary, assets, raw):
             form = player.form(player.get("/training"), TRAIN)
             ok(player.post(TRAIN, form))
         after = save.read_bytes()
-        for delay in [0, .0005, .001, .002, .003, .005, .01, .05] * 3:
+
+        def trial(command, delay=0, hand=None, wrote=0):
             COUNTS["kills"] += 1
             save.write_bytes(raw)
-            with instance(binary, assets, save.parent, epoch) as (port, process):
-                frame(port, TRAIN, form, abandon=True)
-                sleep(delay)
-                process.kill()
-                process.wait()
-            # A dead process can leave its unfinished copy, which nobody reads.
-            for left in save.parent.glob(".*.tmp.*"):
-                left.unlink()
+            with instance(command, assets, save.parent, epoch) as (port, process):
+                if hand:
+                    with hand.replacing(process, wrote):
+                        frame(port, TRAIN, form, abandon=True)
+                else:
+                    frame(port, TRAIN, form, abandon=True)
+                    sleep(delay)
+                    process.kill()
+                    process.wait()
             now = save.read_bytes()
             check("old or new", now in (raw, after), True)
+            if hand:
+                check("saved at replacement", now == after, bool(wrote))
+                copies = list(save.parent.glob(".realm.save.tmp.*"))
+                check("unfinished copy", len(copies), 1 - wrote)
+                if copies:
+                    check("complete fight ready to replace", copies[0].read_bytes() == after, True)
             seen.add(now == after)
+            # Restart in the folder as the dead process left it and retry the original form.
             with player.serve(epoch):
                 check("trained once or not at all", cooldown(player), 60*(now == after))
+                if now == after:
+                    player.refuse(TRAIN, form, 409, "STALE_FORM")
+                else:
+                    ok(player.post(TRAIN, form))
+                check("same fight after retry", save.read_bytes() == after, True)
+                check("same wait after retry", cooldown(player), 60)
+
+        # Replace the first and last timed stops with exact stops on either side of the rename.
+        delays = [0, .0005, .001, .002, .003, .005, .01, .05] * 3
+        for delay in delays[1:-1]:
+            trial(binary, delay)
+        with controlled(binary) as (command, hand):
+            hand.clock(epoch)
+            for wrote in (0, 1):
+                trial(command, hand=hand, wrote=wrote)
     return sorted(seen)
 
 
