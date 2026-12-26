@@ -1,0 +1,78 @@
+#![never_panics]
+
+//! One fixed window for each IP and limiter name. The caller walks the guards in route order.
+
+use accounts::{Limit, Window, admit};
+use std::collections::{BTreeMap, VecDeque};
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rate {
+    pub most: u32,
+    pub seconds: u32,
+    pub remaining: u32,
+    pub reset: u32,
+    pub allowed: bool,
+}
+
+#[total]
+fn remaining(most: u32, count: u32) -> u32
+    ensures exact { result ≡ specs.remaining most count }
+{
+    most.saturating_sub(count)
+}
+
+#[total]
+fn seconds(ms: u32) -> u32
+    ensures exact { result ≡ specs.seconds ms }
+{
+    ((ms as u64 + 999) / 1000) as u32
+}
+
+#[derive(Drop)]
+struct Group {
+    name: &'static str,
+    windows: BTreeMap<u128, Window>,
+    order: VecDeque<(u128, u64)>,
+}
+
+#[derive(Drop)]
+pub struct Counters {
+    groups: Vec<Group>,
+    capacity: usize,
+}
+
+impl Counters {
+    /// Maximum number of distinct addresses per group.
+    pub fn new(capacity: usize) -> Self { Self { groups: Vec::new(), capacity } }
+
+    pub fn count(&mut self, now: u64, ip: u128, name: &'static str, most: u32, span: u32) -> Rate {
+        let full = Rate { most, seconds: span, remaining: 0, reset: 1, allowed: false };
+        if !self.groups.iter().any(|group| group.name == name) {
+            if self.groups.len() >= 16 { return full; }
+            self.groups.push(Group { name, windows: BTreeMap::new(), order: VecDeque::new() });
+        }
+        let Some(group) = self.groups.iter_mut().find(|group| group.name == name) else { return full };
+        let limit = Limit { most, span: u64::from(span).saturating_mul(1000) };
+        // Remove up to two expired starts for each new one. A renewal behind another
+        // expired start leaves its old place in the queue, never a second live window.
+        for _ in 0..2 {
+            let Some((first, since)) = group.order.front().copied() else { break };
+            if now.saturating_sub(since) < limit.span { break; }
+            group.order.pop_front();
+            if group.windows.get(&first).is_some_and(|w| w.since == since) { group.windows.remove(&first); }
+        }
+        let old = group.windows.get(&ip).copied().unwrap_or(Window { count: 0, since: 0 });
+        if old.count == 0 && group.windows.len() >= self.capacity { return full; }
+        let (next, allowed) = admit(old, now, limit);
+        if next.count == 1 {
+            group.order.push_back((ip, now));
+        }
+        group.windows.insert(ip, next);
+        let left = limit.span.saturating_sub(now.saturating_sub(next.since));
+        let reset = seconds(u32::try_from(left).unwrap_or(u32::MAX));
+        Rate { most, seconds: span, remaining: remaining(most, next.count), reset, allowed }
+    }
+}

@@ -1,0 +1,92 @@
+#![dialect(Rust)]
+
+use crate::{Body, Method, head, scan};
+
+#[test]
+fn methods_and_head_boundaries()
+    panics_only_if { ⊤ }
+{
+    for verb in ["GET", "POST", "HEAD", "PATCH", "DELETE", "PUT", "OPTIONS"] {
+        let text = format!("{verb} /path?x=1 HTTP/1.1\r\nhost: a\r\nconnection: close\r\n\r\nmore");
+        let end = text.len() - 4;
+        for split in 0..end {
+            let mut from = 0;
+            assert!(scan(&text.as_bytes()[..split], &mut from).unwrap().is_none());
+            let (h, used) = scan(text.as_bytes(), &mut from).unwrap().unwrap();
+            assert!(used == end && h.last && h.request.path == "/path" && h.request.query == "x=1");
+        }
+    }
+    let h = head(b"PATCH / HTTP/1.1\r\nHost: a\r\nContent-Length: 7\r\ncontent-type: application/json; charset=utf-8\r\n\
+        Authorization: Bearer abc\r\nx-request-id: 00000000-0000-4000-8000-000000000001").unwrap();
+    assert!(h.request.method == Method::Patch && h.length == 7 && h.request.json && !h.last);
+    assert!(h.request.token.as_deref() == Some("abc") && h.request.id.is_some());
+    assert!(Body::new(&h, 6).err() == Some(413));
+    assert!(head(b"GET / HTTP/1.0").unwrap().last);
+    assert!(scan(&vec![b'x'; 16384], &mut 0).err() == Some(431));
+    let large = format!("GET / HTTP/1.1\r\nhost: a\r\nx: {}\r\n\r\n", "a".repeat(16384));
+    assert!(scan(large.as_bytes(), &mut 0).err() == Some(431));
+}
+
+#[test]
+fn no_ambiguous_heads()
+    panics_only_if { ⊤ }
+{
+    for line in ["GET / HTTP/1.1", "GET / HTTP/1.1\nhost: a", "GET / HTTP/1.1\r\nhost : a", "GET /a\tb HTTP/1.1\r\nhost: a",
+        "BREW / HTTP/1.1\r\nhost: a", "GET  / HTTP/1.1\r\nhost: a", "GET / HTTP/2\r\nhost: a", "GET x HTTP/1.1\r\nhost: a"] {
+        assert!(head(line.as_bytes()).is_err(), "{line}");
+    }
+    for extra in ["host: b", "content-length: +1", "transfer-encoding: chunked\r\ncontent-length: 2",
+        "transfer-encoding: gzip, chunked", "transfer-encoding: chunked\r\ntransfer-encoding: chunked",
+        "content-length: 1\r\ncontent-length: 1", " folded: b", "x: bad\r", "x: a\nb: c", "x: \0",
+        "expect: other", "upgrade: websocket", "connection: upgrade\r\nupgrade: websocket\r\nsec-websocket-key: invalid"] {
+        let text = format!("GET / HTTP/1.1\r\nhost: a\r\n{extra}");
+        assert!(head(text.as_bytes()).is_err(), "{extra}");
+    }
+}
+
+#[test]
+fn split_at_every_byte_and_leave_the_pipeline()
+    panics_only_if { ⊤ }
+{
+    for (field, wire) in [("Content-Length: 5", "hello"), ("Transfer-Encoding: chunked", "2;x=a\r\nhe\r\n3\r\nllo\r\n0\r\nX: y\r\n\r\n")] {
+        let h = head(format!("POST / HTTP/1.1\r\nhost: a\r\n{field}").as_bytes()).unwrap();
+        for split in 0..=wire.len() {
+            let mut body = Body::new(&h, 5).unwrap();
+            let mut out = Vec::new();
+            let text = format!("{wire}GET / HTTP/1.1");
+            assert!(body.feed(&text.as_bytes()[..split], &mut out) == Ok((split, split == wire.len())));
+            assert!(body.feed(&text.as_bytes()[split..], &mut out) == Ok((wire.len() - split, true)));
+            assert!(out == b"hello");
+        }
+    }
+}
+
+#[test]
+fn malicious_chunks()
+    panics_only_if { ⊤ }
+{
+    let h = head(b"POST / HTTP/1.1\r\nhost: a\r\ntransfer-encoding: chunked").unwrap();
+    for bad in ["-1\r\n", "+1\r\n", "0x1\r\n", "ffffffffffffffffffff\r\n", "6\r\n", "5\r\nhello\r\n1\r\n",
+        "1\nx\r\n", "1\r\nx!!", "0\r\ncontent-length: 1\r\n\r\n", "0\r\n bad: x\r\n\r\n", "1;bad\rx\r\n"] {
+        let mut body = Body::new(&h, 5).unwrap();
+        assert!(body.feed(bad.as_bytes(), &mut Vec::new()).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn strict_json_before_routing()
+    panics_only_if { ⊤ }
+{
+    use crate::valid_json;
+    for good in [r#" {"a":[null,true,false,-1.01e+20,"\ud83c\udf0d"],"b":{}} "#, "[]", "[0,-0,0e0]", r#"["\t\n\""]"#] {
+        assert!(valid_json(good.as_bytes()), "{good}");
+    }
+    for bad in ["null", "1", " ", "[1.]", "[01]", "[+1]", "[-]", "[0x10]", "[1e]", "[]x", "[[]", "[1,]", "{,}", "{1:2}",
+        r#"{"a" 3}"#, r#"["\u-000"]"#, r#"["\ud800"]"#, r#"["\udfff"]"#, r#"["\x"]"#, "[\"\n\"]"] {
+        assert!(!valid_json(bad.as_bytes()), "{bad}");
+    }
+    for depth in [32, 33] {
+        let text = format!("{}{}", "[".repeat(depth), "]".repeat(depth));
+        assert!(valid_json(text.as_bytes()) == (depth == 32));
+    }
+}

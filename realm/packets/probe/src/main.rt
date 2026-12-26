@@ -1,0 +1,19 @@
+#![dialect(Rust)]
+
+use std::io::{self, BufWriter, Write};
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match packets::read_packets(line?.as_bytes()) {
+            Some(packets) => {
+                let mut bytes = Vec::new();
+                packets::push_packets(&mut bytes, &packets);
+                out.write_all(&bytes)?;
+                writeln!(out)?;
+            }
+            None => writeln!(out, "ERR")?,
+        }
+    }
+    out.flush()
+}
