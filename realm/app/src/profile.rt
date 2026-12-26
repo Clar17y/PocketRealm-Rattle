@@ -378,7 +378,7 @@ pub fn validate(g: &Game) -> Outcome<()> {
         return Err(BAD_SAVE);
     }
     if g.practice.is_some() {
-        if g.version == 0 || (g.rack.next < 2 && !g.direct.any() && !g.patrol.any()) { return Err(BAD_SAVE); }
+        if g.version == 0 || (g.rack.next < 2 && !g.direct.any() && !g.patrol.any() && g.sites.is_none()) { return Err(BAD_SAVE); }
         if let Some(j) = &g.journey {
             let r = &j.last;
             if r.level > g.hero.melee || (r.level == 0 &&

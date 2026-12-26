@@ -112,6 +112,7 @@ def _with_materials(images, data):
 
 
 ALL_IMAGES = _with_materials(GEAR_IMAGES, (ROOT / "realm/artisan/src/data.rt").read_text(encoding="utf-8"))
+ALL_IMAGES["arena"] = "screens/screen_arena"
 
 
 # The two sizes that a browser asks for before it installs the game as an app.
