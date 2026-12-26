@@ -298,7 +298,7 @@ pub fn get_guild_log(tx: &mut Tx<'_>, req_id: &str, player: &str, guild_id: &str
     }
     let offset = page.saturating_sub(1).saturating_mul(PAGE_SIZE);
     let sql = format!(
-        "{} WHERE guild_id = $1::text ORDER BY created_at DESC LIMIT $2::bigint OFFSET $3::bigint",
+        "{} WHERE guild_id = $1::text ORDER BY created_at DESC, ctid DESC LIMIT $2::bigint OFFSET $3::bigint",
         guild_logs::TABLE.select()
     );
     let rows = tx.ask(&sql, &[&guild_id, &PAGE_SIZE, &offset])?;
