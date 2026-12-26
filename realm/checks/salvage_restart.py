@@ -11,6 +11,7 @@ from arrival_restart import Page
 from boss_restart import root
 from boss_stress import Aim, attempt, dying
 from compare import canonical, check, request
+from controlled import controlled
 import friend_restart as party
 from friend_restart import NAMES, expect, guard, require
 from gear_compare import encode
@@ -198,10 +199,33 @@ def season(app, digest):
             digest.update(away.read_bytes())
 
 
+def trophies(app, digest, files):
+    # Two Alpha Pelt Chests from sites, with no boss wins, pay for one shield.
+    stock = key(34)
+    gear = Piece(stock, 34, 120, 12000, copies=2)
+    player = Member(NAMES[0], zone=0, gold=750, pieces=(gear,))
+    with root(files | {"member-P01.save": player.encode()}) as save:
+        member = save.with_name("member-P01.save")
+        with party.server(app, save, ("party",)) as live:
+            c = live.login(NAMES[0], 100)
+            form = list(c.fields(100).items()) + [("item", stock)] * 2
+            expect(c.request(BATCH, form), 200)
+            require(head(member, 1, 2)[4:7] == [b"T", b"4", b"0"], "four fangs from two pieces")
+        with party.server(app, save, ("party",)) as live:
+            c = live.login(NAMES[0], 101)
+            expect(c.request("/play/trade", c.fields(101, offer=0, item=0)), 200)
+        with party.server(app, save, ("party",)) as live, guard(save):
+            c = live.login(NAMES[0], 102)
+            expect(c.request("/play/trade", c.fields(101, offer=0, item=0)), 409, "STALE_FORM")
+            require(head(member, 1, 2)[4:7] == [b"T", b"4", b"0"], "spent fangs stay accounted for")
+            digest.update(member.read_bytes())
+
+
 def group(app, digest):
     files = {"realm.save": party.world()}
     for i, name in enumerate(NAMES, 1):
         files[f"member-P{i:02}.save"] = supplied(name)
+    trophies(app, digest, files)
     path = lambda save, i: save.with_name(f"member-P{i:02}.save")
     fields = dict(rev=100, item=GEAR)
     with root(files) as save:
@@ -231,17 +255,21 @@ def group(app, digest):
     # The only write is a compare-and-replace. Interrupt it before, between
     # the temporary write and replacement, and after the replacement.
     aim = Aim(Random(51))
-    while aim.missing():
+
+    def trial(binary, hand=None):
         with root(files) as save:
-            with party.server(app, save, ("party",)) as live:
+            with party.server((binary, app[1]), save, ("party",)) as live:
                 c = live.login(NAMES[0], 100)
-                with dying(live.proc, aim.delay()):
+                with hand.replacing(live.proc, 0) if hand else dying(live.proc, aim.delay()):
                     reply = attempt(c, fields, path=SINGLE)
             actual = path(save, 1).read_bytes()
             done = actual == expected
             require(done or actual == files["member-P01.save"], "atomic replacement")
             require(done or not reply, "an acknowledged order must survive")
             pending = list(save.parent.glob(".realm.save.tmp.*"))
+            require(len(pending) <= (not done), "at most one unfinished replacement")
+            if hand:
+                require(pending and pending[0].read_bytes() == expected, "complete salvage ready to replace the save")
             aim.saw("after" if done else "between" if pending else "before")
             with party.server(app, save, ("party",)) as live:
                 c = live.login(NAMES[0], 100 + done)
@@ -249,6 +277,17 @@ def group(app, digest):
                 with guard(save):
                     expect(c.request(SINGLE, c.fields(**fields)), 409, "STALE_FORM")
                 require(path(save, 1).read_bytes() == expected, "same decision after retry")
+            require(not list(save.parent.glob(".realm.save.tmp.*")), "restart removed the unfinished save")
+
+    # A timer can miss the short interval between the write and the rename.
+    with controlled(app[0]) as (command, hand):
+        hand.clock(NOW)
+        trial(command, hand)
+        while aim.missing():
+            if aim.seen["before"] and aim.seen["after"]:
+                trial(command, hand)
+            else:
+                trial(app[0])
     return aim.hits
 
 
@@ -259,7 +298,7 @@ def run(app):
     season(app, digest)
     hits = group(app, digest)
     return dict(revision=PIN, http=True, members=3, raced=3, damaged=4,
-                interrupted=hits, sources=[1, 2, 3, 4], manual=True, season=True, full=True,
+                interrupted=hits, sources=[1, 2, 3, 4], manual=True, season=True, full=True, trophies=True,
                 saves_sha256=digest.hexdigest())
 
 

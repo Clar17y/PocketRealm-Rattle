@@ -141,7 +141,7 @@ pub fn progress(g: &Game, id: u32) -> u32 {
 }
 
 impl World {
-    fn new(pos: atlas::Position) -> Self {
+    pub(crate) fn new(pos: atlas::Position) -> Self {
         Self {
             pos, progress:[0;11], next_id:3, spots:Vec::new(), sites:Vec::new(),
             entries:vec![hunt::empty();roster::MOB_COUNT as usize], goods:Goods::empty(),

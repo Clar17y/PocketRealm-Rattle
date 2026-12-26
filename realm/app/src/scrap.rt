@@ -119,7 +119,7 @@ fn take(g: &mut Game, now: u64, pieces: Vec<Offer>, turns: u32) -> Outcome<Recei
             *total += n;
         }
     }
-    g.past.salvaged(pieces.len() as u32)?;
+    g.past.salvaged(pieces.len() as u32, &back)?;
     Ok(Receipt::Salvaged(pieces.iter().map(|o| o.choice.piece).collect(), turns, back))
 }
 
@@ -267,6 +267,29 @@ mod tests {
         let mixed = Action::SalvageBatch(vec![key, key + STACKS]);
         let next = act(&g, mixed, at);
         assert_eq!((next.past.pieces, goods::count(&next, stock, true)), (1, 1));
+    }
+
+    #[test]
+    fn returns_from_site_gear_still_explain_trophies_spent_at_vex() {
+        let (mut g, at) = trader([0, 0]);
+        let mut items = Vec::new();
+        for kind in 33..=36 {
+            let stock = goods::piece(kind, 1);
+            *cargo::balances(&mut g, stock).unwrap().1 = 1;
+            items.push(smithy::pristine(stock, true));
+        }
+        let back = act(&g, Action::SalvageBatch(items), at);
+        assert_eq!(back.past.trophies, [5, 5]);
+        let traded = act(&back, Action::Trade(0, 0), at);
+        let owned = |g: &Game| crate::boss_log::TROPHIES.map(|key| crate::trades::owned(g, key));
+        assert_eq!((owned(&back), owned(&traded)), ([5, 5], [1, 5]));
+        let text = String::from_utf8(traded.encode()).unwrap();
+        assert_eq!(text.matches(" T 5 5 ").count(), 1);
+        for false_record in [" ", " T 0 0 ", " T 4 5 ", " T 5 4 ", " T 5 7 ", " T 1 5 ",
+            " T 5 1 ", " T 5 ", " T 18446744073709551615 18446744073709551615 "] {
+            let bad = text.replace(" T 5 5 ", false_record);
+            assert!(matches!(Game::decode(bad.as_bytes(), at), Err("INVALID_SAVE")));
+        }
     }
 
     #[test]

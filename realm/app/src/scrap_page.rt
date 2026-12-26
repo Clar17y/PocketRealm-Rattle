@@ -182,12 +182,14 @@ mod tests {
         let at = 1_700_000_000_000;
         let g = Game::create(at, "Hazel").unwrap();
         let mut g = crate::boss_log::tests::act(&g, Action::Travel(0), at);
+        // The first walk to town uses only the local map. Supply the world drops separately.
+        g.world = Some(crate::world::World::new(crate::world::position(&g)));
         for &(kind, rarity, carried, stored) in rows {
             let (held, kept) = g.world.as_mut().unwrap().goods.balances(goods::piece(kind, rarity)).unwrap();
             *held = carried;
             *kept = stored;
         }
-        (g, at)
+        (Game::decode(&g.encode(), at).unwrap(), at)
     }
 
     #[test]

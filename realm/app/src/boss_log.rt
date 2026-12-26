@@ -112,7 +112,9 @@ pub fn validate(g: &Game) -> Outcome<()> {
     let (_, fangs, essences) = vex::paid(&g.trades.bought);
     for (i, paid) in [fangs, essences].into_iter().enumerate() {
         let row = &g.production.stock[production::index(TROPHIES[i]).ok_or(BAD_SAVE)?];
-        if !vex::earned(row.carried as u64 + row.stored as u64 + paid, log.wins[i]) { return Err(BAD_SAVE); }
+        // A chest can give the equipment itself. Taking it apart returns trophies without a win.
+        let total = row.carried as u64 + row.stored as u64 + paid;
+        if !vex::earned(total.saturating_sub(g.past.trophies[i]), log.wins[i]) { return Err(BAD_SAVE); }
     }
     Ok(())
 }

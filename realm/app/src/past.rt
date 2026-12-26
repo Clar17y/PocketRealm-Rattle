@@ -81,12 +81,14 @@ impl Fight {
 pub struct Past {
     pub orders: u32,
     pub pieces: u32,
+    /// Lifetime Alpha Wolf Fangs and Spirit Essences returned, including those already spent.
+    pub trophies: [u64; 2],
     /// The newest first.
     pub fights: Vec<Fight>,
 }
 
 impl Past {
-    pub fn new() -> Self { Past { orders:0, pieces:0, fights:Vec::new() } }
+    pub fn new() -> Self { Past { orders:0, pieces:0, trophies:[0; 2], fights:Vec::new() } }
 
     pub fn any(&self) -> bool { self.orders != 0 || !self.fights.is_empty() }
 
@@ -95,9 +97,14 @@ impl Past {
         self.fights.truncate(salvage::FIGHTS);
     }
 
-    pub fn salvaged(&mut self, pieces: u32) -> Outcome<()> {
-        self.orders += 1;
+    pub fn salvaged(&mut self, pieces: u32, back: &[(u32, u32)]) -> Outcome<()> {
         self.pieces = self.pieces.checked_add(pieces).ok_or("PROGRESS_LIMIT")?;
+        self.orders += 1;
+        for &(key, amount) in back {
+            if let Some(i) = crate::boss_log::TROPHIES.iter().position(|&id| id == key) {
+                self.trophies[i] += amount as u64;
+            }
+        }
         Ok(())
     }
 
@@ -113,12 +120,15 @@ impl Past {
             f.encode(text, newer);
             newer = f.at;
         }
+        if self.trophies != [0; 2] {
+            let _ = write!(text, " T {} {}", self.trophies[0], self.trophies[1]);
+        }
         text.push(' ');
     }
 
     pub fn decode(fields: &mut std::str::Split<'_, char>) -> Outcome<Self> {
         let mut long = || number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE);
-        let mut p = Past { orders:as_u32(long()?)?, pieces:as_u32(long()?)?, fights:Vec::new() };
+        let mut p = Past { orders:as_u32(long()?)?, pieces:as_u32(long()?)?, ..Self::new() };
         let count = long()?;
         if count > salvage::FIGHTS as u64 { return Err(BAD_SAVE); }
         let mut newer = 0;
@@ -139,6 +149,14 @@ impl Past {
             let mut loot = Vec::new();
             for _ in 0..short()? { loot.push((short()?, short()?)); }
             p.fights.push(Fight { at, source, outcome, rounds, xp, lost, foe, loot });
+        }
+        if fields.clone().next() == Some("T") {
+            fields.next();
+            for n in &mut p.trophies { *n = number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE)?; }
+            // Recipes 187 to 190 each return two or three of exactly one kind.
+            let [fangs, essences] = p.trophies;
+            if p.trophies == [0; 2] || p.trophies.contains(&1)
+                || fangs.div_ceil(3) + essences.div_ceil(3) > p.pieces as u64 { return Err(BAD_SAVE); }
         }
         if !p.any() { return Err(BAD_SAVE); }
         Ok(p)
@@ -391,7 +409,7 @@ pub mod tests {
             if f.len() > 1 && f[0].source == CHOSEN && f[1].source == CHOSEN && f[0].outcome == 1 && f[0].loot.len() == 1 { break; }
         }
         g.past.fights.truncate(2);
-        g.past.salvaged(3).unwrap();
+        g.past.salvaged(3, &[]).unwrap();
         let text = String::from_utf8(g.encode()).unwrap();
         let words: Vec<&str> = text.split(' ').collect();
         let f = g.past.fights[0].clone();
@@ -523,7 +541,11 @@ pub mod tests {
         let mut fresh = 0;
         while older(&crowd(&g, 0, fresh + 10, at, later)).len() < MAX_PAYLOAD_LEN - 1_500 { fresh += 10; }
         while older(&crowd(&g, 0, fresh + 1, at, later)).len() < MAX_PAYLOAD_LEN - 1_500 { fresh += 1; }
-        let full = crowd(&g, 0, fresh, at, later);
+        // A world with discoveries needs an exploration report at least as new as its sites.
+        let mut full = crowd(&g, 0, fresh, at, later);
+        full.past = Past::new();
+        let mut full = act(&full, Action::Explore(100, 1), later);
+        full.past = g.past.clone();
         assert!(full.encode().len() > MAX_PAYLOAD_LEN && older(&full).len() < MAX_PAYLOAD_LEN);
         let next = choose(&full);
         let kept = next.past.fights.len();

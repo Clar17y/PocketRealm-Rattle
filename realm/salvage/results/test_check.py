@@ -27,7 +27,7 @@ class Salvage(unittest.TestCase):
         self.assertTrue(c["http"] and c["interrupted"] and c["damaged"])
         self.assertEqual((c["members"], c["raced"], c["damaged"]), (3, 3, 4))
         self.assertEqual(c["sources"], [1, 2, 3, 4])
-        self.assertTrue(c["manual"] and c["season"] and c["full"])
+        self.assertTrue(c["manual"] and c["season"] and c["full"] and c["trophies"])
         self.assertRegex(c["saves_sha256"], r"^[0-9a-f]{64}$")
 
     def test_table(self):
