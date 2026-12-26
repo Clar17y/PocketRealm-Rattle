@@ -5,6 +5,8 @@ rattle_binary(
     whole_program = True,
     o3 = True,
     fallback = False,
+    # The static in lore.rt calls the library.
+    const_eval = True,
     deps = [
         "//escape:escape",
         "//events:events",
@@ -79,6 +81,7 @@ rattle_test(
     name = "pocketrealm_test",
     # Seconds for each test. On a busy computer the durable writes of a whole fight need more than a minute.
     args = ["240"],
+    const_eval = True,
     crate = ":pocketrealm",
     size = "medium",
 )
