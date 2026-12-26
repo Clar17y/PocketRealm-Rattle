@@ -1,9 +1,0 @@
-from Prim.Native.Nat use ℕ
-from native.Bool use eqb
-from std.Bool use cond
-
-abbrev pub action : ℕ → ℕ → ℕ
-action attempt outcome =
-    cond (eqb outcome 0) 0
-        (cond (eqb outcome 1) (cond (eqb attempt 3) 2 1)
-            (cond (eqb outcome 2) 3 4))

@@ -1,6 +1,6 @@
 # PocketRealm in Rattle
 
-**[Test the online backend](online/README.md)** with the original PostgreSQL schema, Redis login counters, concurrent turn updates and native HTTP health checks. These tests use disposable services and leave local campaigns unchanged.
+**[The original's online behaviour, recorded](online/README.md).** A yardstick for a Rattle server on the original's PostgreSQL tables: answers, live messages, changed rows and speed of 238 routes.
 
 **[Play the native game](realm/README.md)** · [What runs in Rattle today](realm/PROGRESS.md) · [Measurements and limitations](realm/results/REPORT.md) · [Application source](realm/app/src/main.rt)
 
