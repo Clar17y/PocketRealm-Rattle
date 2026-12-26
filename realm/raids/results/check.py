@@ -67,8 +67,8 @@ def verify_build(build, verify_sources=False):
 EXPECTED = {
     "raid_replay": "d2a46b4e3f60ca2889e0da531b2f8f7e0351f3af892e7dd5c9ce10bc0546510e",
     "raidfight_replay": "959f27ca749ed9257b2aef63eb6ec57a95955463b502fd019483fcab55ef3c6e",
-    "raid_restart": "d1d02cf427d7c7f4f759b42db2f02ff78ffa8b57260413ca50e49b1d1e6863c2",
-    "raid_campaign": "76d9a9a542f40158174c275d7b3bfe5f77a26d80e1ac892dcf9890dd77f8ed3a",
+    "raid_restart": "393d24baff70fdee88b6c4a98ec59bca51ed82edea95c00af5a846173819d95b",
+    "raid_campaign": "22d714184208a880b1f2dff9e84f5c08c3389af131d8b32b2a35bf7866105af2",
 }
 
 
@@ -103,6 +103,8 @@ def coverage_table():
         f"| [Interrupted orders](raid_campaign.json) | {whole['interruptions']} starts from before, between and after the files "
         "of a decision |",
         f"| [Changed records](raid_campaign.json) | {whole['changed bits']} single changed bits, all noticed |",
+        f"| [Combat kits](raid_campaign.json) | {whole['kit controls']} invalid kit flags, all rejected |",
+        f"| [Action names](raid_campaign.json) | {whole['keys']} action labels given their usual names before comparison |",
         f"| [Private games](raid_restart.json) | Pages, pictures, refusals and the shop, and {game['recoveries']} interrupted "
         "decisions, the last one a recall |",
         f"| [Locked orders](raid_restart.json) | {game['locked']} orders outside a running expedition, all refused to its members |",

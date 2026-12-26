@@ -30,9 +30,11 @@ The comparisons run the pinned TypeScript with its database, clock and random dr
 | [Refused orders](raid_campaign.json) | 256 orders for 23 reasons, the same as in the original |
 | [Interrupted orders](raid_campaign.json) | 41 starts from before, between and after the files of a decision |
 | [Changed records](raid_campaign.json) | 750 single changed bits, all noticed |
+| [Combat kits](raid_campaign.json) | 5 invalid kit flags, all rejected |
+| [Action names](raid_campaign.json) | 343 action labels given their usual names before comparison |
 | [Private games](raid_restart.json) | Pages, pictures, refusals and the shop, and 5 interrupted decisions, the last one a recall |
 | [Locked orders](raid_restart.json) | 14 orders outside a running expedition, all refused to its members |
-| [Damaged files](raid_restart.json) | 27 sets of damaged or foreign files, all refused |
+| [Damaged files](raid_restart.json) | 33 sets of damaged or foreign files, all refused |
 
 The rounds use all fifty actions, every kind of potion, every enemy pattern, summoned enemies, stacked effects, event rooms and rooms resolved at once, with skills of 1, 30, about 90 and 100 and eight sets of attributes.
 
@@ -51,6 +53,8 @@ The first difference that this comparison showed was a fault of ours. The origin
 The original looks up action names in the first fighter’s list. If a later fighter uses an action missing from that list, the log can say “power strike” where the game says “Power Strike”. The comparison gives those labels their usual names before comparing the log and counts each change in `keys`. It also changes a combat kit flag from 1 to 3 to check that the reader rejects it.
 
 The campaign also asks for what is not allowed, and compares the reason. After the last expedition it changes single bits of the finished record. The comparison noticed each of them.
+
+The restart campaign tries an old launch confirmation after its owner changes guilds. Neither treasury changes. It also tries all 15 purchases with enough tokens outside town. Each returns HTTP 400, as in the original, and costs nothing.
 
 A running expedition keeps its members from fights, rooms, journeys, gathering, crafting, forging, training and the Arena. The original asks for this in each of these services, except for rooms. A check of the running game restarts it during an expedition, sends every such order for one member and finds all of them refused. The others can still attack this member, and a friend can still ask for a spar.
 

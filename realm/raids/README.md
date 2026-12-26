@@ -4,11 +4,11 @@
 
 An expedition leads members of one guild through four rooms of enemies to a final boss. **Signing up costs 300 turns, again for every attempt.** The game plays the rounds for you, so nobody has to be online when one starts.
 
-1. An officer or the guild leader, also of level 10 or higher, opens **Guild**, then **Expeditions**, and launches one. It costs the guild treasury 50,000 turns, whatever happens next. The game picks one of four dungeons.
+1. An officer or the guild leader opens **Guild**, then **Expeditions**. The page offers **Launch** from level 10. Your confirmation works only for the guild that showed it. A launch costs the guild treasury 50,000 turns, whatever happens next. The game picks one of four dungeons.
 2. Members of character level 10 or higher choose **Sign Up (300 turns)** within ten minutes. You join with full health, stamina and mana. You cannot take it back.
 3. With five members or more the expedition starts by itself after ten minutes. An officer can start it earlier with at least one. If the time runs out with fewer than five, it ends and no turns are returned.
 4. A round follows every two minutes, against the final boss every three. Choose an enemy with **Target** and somebody for your heals with **Heal Target**, or leave both to the game. These buttons work across rounds of the same room and attempt. After you clear a room, the game forgets your enemy and keeps your choice of ally.
-5. An officer can play the next round at once with **Force Next Round**. Before the first round of a room, **Auto-Resolve** plays the whole room at once.
+5. An officer can play the next round at once with **Force Next Round**. Before the first round of a room, **Auto-Resolve** plays the whole room at once. An officer’s orders expire when the round, room, attempt or status changes.
 
 Leave the page open and it shows by itself what happens. It loads again every 30 seconds and right after each round. While you can still sign up it stands still, so that it does not interrupt you.
 
@@ -46,7 +46,7 @@ Expeditions of the second and third tier have no dungeons yet either.
 
 ## Backups
 
-After the first expedition, back up the entire stopped party directory. It then also holds `expeditions.save`. Older versions of the game can't open a character who has signed up. If the game stopped during a round, start the same version once more before you update, so it can finish the round. Never remove `expeditions.save` to get past a refusal at startup. The game keeps the 200 expeditions that finished most recently and the details of the latest rounds. A launch confirmation works only for the guild that showed it. An interrupted launch or sign-up must still satisfy the rules at the time of the order.
+After the first expedition, back up the entire stopped party directory. It then also holds `expeditions.save`. Older versions of the game can't open a character who has signed up. If the game stopped during a round, start the same version once more before you update, so it can finish the round. Never remove `expeditions.save` to get past a refusal at startup. The game keeps the 200 expeditions that finished most recently and the details of the latest rounds. An interrupted launch or sign-up must still satisfy the rules at the time of the order.
 
 If the game was stopped when a step was due, it takes that one step at the next start, and the following ones count from then.
 
