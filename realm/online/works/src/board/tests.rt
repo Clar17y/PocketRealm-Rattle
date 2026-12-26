@@ -1,5 +1,5 @@
 use super::*;
-use onlinebase::Trouble;
+use crate::{Mode, Tx, Work, Fault};
 
 /// An action that nobody runs here.
 struct Named(Vec<String>);
@@ -7,9 +7,10 @@ struct Named(Vec<String>);
 impl Act for Named {
     fn players(&self) -> &[String] { &self.0 }
 
-    fn writes(&self) -> bool { true }
+    fn mode(&self) -> Mode { Mode::Write }
+    fn seed(&self) -> u32 { 0 }
 
-    fn run(&self, _: &mut Base, _: u64) -> Result<Done, Trouble> { Err(Trouble::Lost) }
+    fn run(&self, _: &mut Tx<'_>) -> Work<Done> { Err(Fault::BadRow) }
 }
 
 fn board(patience: u64) -> Arc<Board> { Arc::new(Board::new(Settings { patience: Duration::from_millis(patience), ..Settings::default() })) }

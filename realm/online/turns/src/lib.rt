@@ -3,8 +3,8 @@
 //! The turn bank on the original's tables: one action that only reads and one
 //! that writes. The proved rules `regen` and `bank` do the arithmetic.
 
-use onlinebase::{Base, Row, Trouble};
-use onlineworks::{Act, Done};
+use onlinebase::Row;
+use onlineworks::{Act, Done, Fault, Mode, Tx, Work};
 
 #[cfg(test)]
 mod tests;
@@ -32,11 +32,11 @@ const READ: &str = "SELECT t.current_turns, t.regen_progress, (extract(epoch FRO
 const WRITE: &str = "UPDATE turn_banks SET current_turns = $2::integer, regen_progress = $3::integer, \
     last_regen_at = TIMESTAMP 'epoch' + $4::bigint * INTERVAL '1 ms' WHERE player_id = $1::text";
 
-fn broken() -> Trouble { Trouble::Refused(String::new()) }
+fn broken() -> Fault { Fault::BadRow }
 
-fn count(row: &Row, i: usize) -> Result<u64, Trouble> { row.get_i64(i).ok().flatten().and_then(|n| u64::try_from(n).ok()).ok_or_else(broken) }
+fn count(row: &Row, i: usize) -> Work<u64> { row.get_i64(i).ok().flatten().and_then(|n| u64::try_from(n).ok()).ok_or_else(broken) }
 
-fn read(base: &mut Base, player: &str, now: u64) -> Result<Option<Bank>, Trouble> {
+fn read(base: &mut Tx<'_>, player: &str, now: u64) -> Work<Option<Bank>> {
     let rows = base.ask(READ, &[&player])?;
     let Some(row) = rows.get(0) else { return Ok(None) };
     let until = row.get_i64(4).map_err(|_| broken())?.unwrap_or(0);
@@ -72,30 +72,34 @@ pub fn iso(millis: u64) -> String {
 
 fn wait(wait: Option<u64>) -> String { wait.map_or_else(|| "null".to_string(), |millis| millis.to_string()) }
 
-fn refused(status: u16, message: &str, code: &str) -> Result<Done, Trouble> {
-    Ok(Done { status, body: format!("{{\"error\":{{\"message\":\"{message}\",\"code\":\"{code}\"") })
+fn refused(status: u16, message: &str, code: &str) -> Work<Done> {
+    Ok(Done { status, body: format!("{{\"error\":{{\"message\":\"{message}\",\"code\":\"{code}\""), ..Done::default() })
 }
 
 impl Act for Read {
     fn players(&self) -> &[String] { &self.0 }
 
-    fn writes(&self) -> bool { false }
+    fn mode(&self) -> Mode { Mode::One }
+    fn seed(&self) -> u32 { 0 }
 
-    fn run(&self, base: &mut Base, now: u64) -> Result<Done, Trouble> {
+    fn run(&self, base: &mut Tx<'_>) -> Work<Done> {
+        let now = base.now;
         let Some(bank) = read(base, &self.0[0], now)? else { return refused(404, "Turn bank not found", "NOT_FOUND") };
         if bank.carry > 99 { return Err(broken()); }
         let (stored, elapsed) = (bank.stored.min(FULL), known(now.saturating_sub(bank.last)));
         let (whole, _, left) = if bank.champion { regen::read_champion(stored, bank.carry, elapsed) } else { regen::read_free(stored, bank.carry, elapsed) };
-        Ok(Done { status: 200, body: format!("{{\"currentTurns\":{whole},\"timeToCapMs\":{},\"lastRegenAt\":\"{}\"}}", wait(left), iso(bank.last)) })
+        Ok(Done { status: 200, body: format!("{{\"currentTurns\":{whole},\"timeToCapMs\":{},\"lastRegenAt\":\"{}\"}}", wait(left), iso(bank.last)), ..Done::default() })
     }
 }
 
 impl Act for Spend {
     fn players(&self) -> &[String] { &self.player }
 
-    fn writes(&self) -> bool { true }
+    fn mode(&self) -> Mode { Mode::Write }
+    fn seed(&self) -> u32 { 0 }
 
-    fn run(&self, base: &mut Base, now: u64) -> Result<Done, Trouble> {
+    fn run(&self, base: &mut Tx<'_>) -> Work<Done> {
+        let now = base.now;
         let bank = read(base, &self.player[0], now)?;
         let Bank { stored, carry, last, champion } = bank.as_ref().map_or(Bank { stored: 0, carry: 0, last: now, champion: false }, |b| Bank { ..*b });
         if carry > 99 { return Err(broken()); }
@@ -112,6 +116,6 @@ impl Act for Spend {
         let changed = base.ask(WRITE, &[&self.player[0], &step.balance, &step.progress, &now])?;
         if changed.rows_affected() != Some(1) { return Err(broken()); }
         Ok(Done { status: 200, body: format!("{{\"previousTurns\":{},\"spent\":{},\"currentTurns\":{},\"lastRegenAt\":\"{}\",\"timeToCapMs\":{}}}",
-            step.previous, self.amount, step.balance, iso(now), wait(step.wait)) })
+            step.previous, self.amount, step.balance, iso(now), wait(step.wait)), ..Done::default() })
     }
 }

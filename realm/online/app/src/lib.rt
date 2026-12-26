@@ -96,7 +96,7 @@ fn tell(bell: &onlinedoor::Bell, ticket: Ticket, result: Result<Done, Failure>, 
 }
 
 // An error is written without its end, because only this place knows the number of the request.
-fn error(status: u16, message: &str, code: &str) -> Done { Done { status, body: format!("{{\"error\":{{\"message\":\"{message}\",\"code\":\"{code}\"") } }
+fn error(status: u16, message: &str, code: &str) -> Done { Done { status, body: format!("{{\"error\":{{\"message\":\"{message}\",\"code\":\"{code}\""), ..Done::default() } }
 
 fn answer(done: Done, id: String, later: Option<u32>) -> Answer {
     let body = if done.body.starts_with("{\"error\":") { format!("{},\"requestId\":\"{id}\"}}}}", done.body) } else { done.body };
@@ -111,7 +111,7 @@ struct Game { board: Arc<Board>, secret: Vec<u8>, clock: Arc<Clock>, stopping: b
 
 impl Game {
     fn route(&self, request: &Request) -> Route {
-        let say = |status, body: &str| Route::Say(Done { status, body: body.to_string() }, None);
+        let say = |status, body: &str| Route::Say(Done { status, body: body.to_string(), ..Done::default() }, None);
         match (request.method, request.path.as_str()) {
             (Method::Get | Method::Head, "/health/live") => say(200, "{\"status\":\"ok\"}"),
             (Method::Get | Method::Head, "/health/ready") => {
