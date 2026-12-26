@@ -17,9 +17,9 @@ const GATHERS: usize = 9;
 const UNIQUE: usize = 10;
 const BESTIARY: usize = 11;
 const TURNS: usize = 12;
-const DEATHS: usize = 13;
-const RECIPES: usize = 14;
-const BOSSES: usize = 17;
+pub const DEATHS: usize = 13;
+pub const RECIPES: usize = 14;
+pub const BOSSES: usize = 17;
 const ARENA_WINS: usize = 18;
 const ARENA_STREAK: usize = 19;
 /// Guild level, finished contracts, turns given and member count.
@@ -28,7 +28,7 @@ const GOLD: usize = 24;
 const BETS: usize = 25;
 const WAGERED: usize = 26;
 const EXCHANGED: usize = 27;
-const FAMILY: usize = 36;
+pub const FAMILY: usize = 36;
 pub const STORED: [usize; 7] = [CRAFTS, RARES, EPICS, UPGRADES, GATHERS, TURNS, DEATHS];
 
 const FOREST_MOBS: usize = 11;
