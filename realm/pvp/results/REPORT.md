@@ -54,7 +54,7 @@ The times for groups of 2, 8 and 32 members are [below](#measured-cost). We look
 - Alerts stay until a button puts away the fights that the page lists. The original clears all of them when the page opens. Notices that somebody scouted you stand beside them. The original sends those only to a phone.
 - Your last scouting report about a player stands on the ladder with its date. It is hidden while that player is not on your ladder, and gone after 50 newer scoutings of the same player.
 - An attack changes the defender's save. A form that was open there is refused as out of date and costs nothing.
-- Assignments for the Arena come to a quest board only after the first scouting, attack or defense.
+- Assignments for the Arena come to a quest board only after the first scouting, attack or defense. A defense does not count for them until the defender has done something else since midnight UTC. The original counts it as soon as the defender has opened the new board.
 - Each side keeps its last 100 fights, or fewer if very long rotations fill the record.
 - Players with the same rating always stand in the same order. The original leaves that open.
 - A player whose save is full can't be attacked.

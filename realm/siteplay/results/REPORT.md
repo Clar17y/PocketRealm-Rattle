@@ -125,4 +125,6 @@ We took these times with a build of the revision before, which gave the same bin
 
 ## Limits
 
+If a fight by hand is lost because turns are missing, its report lists the potions of the fight as consumed. They are still in the bag.
+
 The comparison calls the original services with stand-ins. It does not run their database, Redis or web page. Two recovery checks run side by side in the original, so which refusal wins there is a race. The native order is fixed. The deliberate faults change one rule at a time and do not cover mistakes in several places at once.
