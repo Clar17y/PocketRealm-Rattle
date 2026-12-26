@@ -9,7 +9,7 @@ See [sites across the map](../vault/README.md) for the later regions, including 
 3. Open the room log to inspect the player and enemy HP after each round. A successful room earns [combat skill](../styles/README.md) and character XP. A failed attempt keeps the kills without granting XP. The survivors return at full health on a retry.
 4. Clear the final room to open the site chest. It can contain family materials, potions, an advanced recipe or a piece of gear. Check [Storage](../pack/README.md) for items that did not fit. [Wear or repair your equipment](../kit/README.md). Learned recipes unlock [equipment orders](../smith/README.md) when you have the ingredients and training.
 
-The game offers automatic battles for a single adventurer. Manual round controls and shared activities are separate work. Once the final opponent has decayed the site cannot pay a chest. Use **Abandon site** to discard an unwanted listing without spending turns. This removes it permanently. There is a separate confirmation button.
+You fight alone, automatically or [round by round](../siteplay/README.md). Once the final opponent has decayed the site cannot pay a chest. Use **Abandon site** to discard an unwanted listing without spending turns. This removes it permanently. There is a separate confirmation button.
 
 ## Save history
 

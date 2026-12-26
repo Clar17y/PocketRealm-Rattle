@@ -8,19 +8,13 @@ use std::fmt::Write;
 
 /// The groups of the crown categories, by their number in the seasons.
 pub const GROUPS: [&str; 7] = ["PvP", "Combat", "Skills", "Crafting", "Gathering", "Progression", "Casino"];
-const ARENA: [&str; 4] = ["PvP Rating", "PvP Wins", "Best Rating", "Win Streak"];
 
 /// The label of a crown category.
-pub fn category(number: u32) -> &'static str {
-    match rankings::BOARDS.get(number as usize) {
-        Some(Some(metric)) => METRICS[*metric].1,
-        _ => ARENA.get(number as usize).copied().unwrap_or(""),
-    }
-}
+pub fn category(number: u32) -> &'static str { rankings::BOARDS.get(number as usize).map_or("", |&metric| METRICS[metric].1) }
 
 /// A score of a crown category. Only a casino profit can stand for a loss.
 pub fn score(number: u32, value: u64) -> String {
-    if rankings::BOARDS.get(number as usize) != Some(&Some(PROFIT)) { return amount(value); }
+    if rankings::BOARDS.get(number as usize) != Some(&PROFIT) { return amount(value); }
     let (loss, size) = casino::signed(value);
     format!("{}{}", if loss { "-" } else { "" }, amount(size))
 }
@@ -151,9 +145,4 @@ pub fn hall(book: &Book, wanted: Option<u32>) -> Result<String, &'static str> {
 }
 
 /// The original's name of a category, in addresses and for its order.
-pub fn slug(number: u32) -> &'static str {
-    match rankings::BOARDS.get(number as usize) {
-        Some(Some(metric)) => METRICS[*metric].0,
-        _ => ["pvp_rating", "pvp_wins", "pvp_best_rating", "pvp_win_streak"].get(number as usize).copied().unwrap_or(""),
-    }
-}
+pub fn slug(number: u32) -> &'static str { rankings::BOARDS.get(number as usize).map_or("", |&metric| METRICS[metric].0) }

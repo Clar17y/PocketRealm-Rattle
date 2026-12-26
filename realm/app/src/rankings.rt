@@ -1,19 +1,18 @@
 //! Public fields computed from the campaigns already admitted for this
 //! private party. Never trust a request to supply a player, score or rank.
 use crate::circle::{Circle, member_key};
-use crate::rank_page::{DAMAGE, KILLS, PROFIT, WAGERED};
+use crate::rank_page::{DAMAGE, KILLS, PROFIT, RATING, WAGERED};
 use crate::season_store::CATEGORIES;
 use crate::state::{Game, Outcome};
 use crate::study;
 use localsave::Store;
 
-/// The board of each crown category. The arena has none here yet.
-pub const BOARDS: [Option<usize>; CATEGORIES] = [None, None, None, None, Some(KILLS), Some(DAMAGE), Some(3), Some(4), Some(5),
-    Some(6), Some(9), Some(10), Some(11), Some(12), Some(13), Some(14), Some(15), Some(16), Some(7), Some(8),
-    Some(0), Some(1), Some(2), Some(PROFIT), Some(WAGERED)];
+/// The board of each crown category.
+pub const BOARDS: [usize; CATEGORIES] = [RATING, RATING + 1, RATING + 2, RATING + 3, KILLS, DAMAGE, 3, 4, 5,
+    6, 9, 10, 11, 12, 13, 14, 15, 16, 7, 8, 0, 1, 2, PROFIT, WAGERED];
 
 /// The crown category of a board.
-pub fn category(metric: usize) -> Option<usize> { BOARDS.iter().position(|board| *board == Some(metric)) }
+pub fn category(metric: usize) -> Option<usize> { BOARDS.iter().position(|&board| board == metric) }
 
 pub struct Summary {
     pub level: u32,
@@ -51,28 +50,36 @@ impl Summary {
             crowns:game.seasons.crowns, merged:game.seasons.merged() }
     }
 
-    /// The score on one board, if the character is on it. Boss damage is in the
-    /// party's record of its fights. A round can add to it without a change to
-    /// anyone's campaign.
-    pub fn score(&self, metric: usize, damage: u64) -> Option<u64> {
+    /// The score on one board, if the character is on it.
+    pub fn score(&self, metric: usize, feats: &Feats) -> Option<u64> {
         match metric {
-            DAMAGE => self.fought.then_some(damage),
+            DAMAGE => self.fought.then_some(feats.damage),
             PROFIT => self.casino.map(|c| c.0),
             WAGERED => self.casino.map(|c| c.1),
             KILLS => self.recorded.then_some(self.scores[KILLS]),
+            _ if metric >= RATING => feats.arena?.get(metric - RATING).map(|&n| n as u64),
             _ => self.scores.get(metric).copied(),
         }
     }
 
     /// What a week's gain is counted from. For a level it is the experience.
-    pub fn progress(&self, metric: usize, damage: u64) -> Option<u64> {
+    pub fn progress(&self, metric: usize, feats: &Feats) -> Option<u64> {
         match metric {
             0 => Some(self.scores[1]),
             2 => Some(self.skills.iter().sum()),
             3..=16 => Some(self.skills[metric - 3]),
-            _ => self.score(metric, damage),
+            _ => self.score(metric, feats),
         }
     }
+}
+
+/// The scores of one member that only the party's shared records hold.
+#[derive(Clone, Copy)]
+pub struct Feats {
+    /// A round can add to it without a change to anyone's campaign.
+    pub damage: u64,
+    /// The four boards of the Arena.
+    pub arena: Option<[u32; 4]>,
 }
 
 /// A changed or absent file must not leave an old score in the table.

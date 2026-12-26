@@ -13,7 +13,8 @@ pub const KILLS: usize = 17;
 pub const DAMAGE: usize = 18;
 pub const PROFIT: usize = 19;
 pub const WAGERED: usize = 20;
-pub const METRICS: [(&str, &str); 21] = [
+pub const RATING: usize = 21;
+pub const METRICS: [(&str, &str); 25] = [
     ("character_level", "Character Level"), ("character_xp", "Total XP"),
     ("total_skill_level", "Total Skill Level"),
     ("skill_melee", "Melee"), ("skill_ranged", "Ranged"), ("skill_magic", "Magic"),
@@ -23,6 +24,7 @@ pub const METRICS: [(&str, &str); 21] = [
     ("skill_leatherworking", "Leatherworking"), ("skill_tailoring", "Tailoring"),
     ("skill_alchemy", "Alchemy"), ("total_kills", "Total Kills"), ("boss_damage", "Boss Damage"),
     ("casino_profit", "Casino Profit"), ("casino_wagered", "Total Wagered"),
+    ("pvp_rating", "PvP Rating"), ("pvp_wins", "PvP Wins"), ("pvp_best_rating", "Best Rating"), ("pvp_win_streak", "Win Streak"),
 ];
 
 /// The board that an address asks for.
@@ -112,7 +114,14 @@ fn controls(out: &mut String, route: &Route, choice: &Choice, visitor: bool) {
     }
     let _ = write!(out, r#"<details><summary>Category · <strong>{}</strong></summary>
 <nav aria-label="Ranking category">"#, label);
-    for (group, start, end) in [("Progression", 0, 3), ("Skills", 3, KILLS), ("Combat", KILLS, PROFIT), ("Casino", PROFIT, METRICS.len())] {
+    let groups = [
+        ("PvP", RATING, METRICS.len()),
+        ("Progression", 0, 3),
+        ("Skills", 3, KILLS),
+        ("Combat", KILLS, PROFIT),
+        ("Casino", PROFIT, RATING),
+    ];
+    for (group, start, end) in groups {
         let _ = write!(out, "<div><small>{}</small>", group);
         for i in start..end {
             let (key, name) = METRICS[i];
@@ -155,6 +164,7 @@ fn open_board(out: &mut String, board: &Board, route: &Route, group: &Circle, ac
             _ if route.weekly => ("You have not gained anything here since the week began.", "Nobody in this view has gained anything since the week began."),
             DAMAGE => ("Pay for a place in a world boss fight. Even zero damage counts.", "No players in this view have joined a world boss fight yet."),
             PROFIT | WAGERED => ("Place a bet in the casino. It counts once the wheel has stopped.", "No players in this view have a finished bet yet."),
+            _ if metric >= RATING => ("Reach character level 10 to compete in the Arena.", "No players in this view have reached level 10 yet."),
             _ => ("Start a direct encounter to add a bestiary entry. Even an entry with zero kills counts.", "No players in this view have a bestiary entry yet."),
         };
         let _ = write!(out, "<p><strong>Unranked</strong> · {}</p>", way);
@@ -225,15 +235,17 @@ mod tests {
 
     fn alone() -> Choice { Choice { realms: vec![(0, "Preseason".to_string())], shown: 0, crowns: Vec::new() } }
 
-    fn show(group: &Circle, actor: u32, all: &[Summary], damage: &[u64], path: &str, choice: &Choice) -> Outcome<String> {
+    fn dealt(damage: &[u64]) -> Vec<Feats> { damage.iter().map(|&damage| Feats { damage, arena:None }).collect() }
+
+    fn show(group: &Circle, actor: u32, all: &[Summary], feats: &[Feats], path: &str, choice: &Choice) -> Outcome<String> {
         let route = route(path)?;
-        let scores: Vec<Option<u64>> = all.iter().zip(damage).map(|(player, damage)| player.score(route.metric, *damage)).collect();
+        let scores: Vec<Option<u64>> = all.iter().zip(feats).map(|(player, feats)| player.score(route.metric, feats)).collect();
         super::render(group, actor, all, &scores, &route, choice)
     }
 
-    // Only the last test looks at boss damage.
+    // Only the last tests look at the shared records.
     fn render(group: &Circle, actor: u32, all: &[Summary], path: &str) -> Outcome<String> {
-        show(group, actor, all, &vec![0; all.len()], path, &alone())
+        show(group, actor, all, &dealt(&vec![0; all.len()]), path, &alone())
     }
 
     #[test]
@@ -373,7 +385,7 @@ mod tests {
     fn boss_damage_comes_from_the_shared_record_and_needs_a_paid_place() {
         let (group, mut all) = players(3);
         let path = "/leaderboard/boss_damage/party/me";
-        let see = |all: &[Summary], actor| show(&group, actor, all, &[50, 0, 900], path, &alone()).unwrap();
+        let see = |all: &[Summary], actor| show(&group, actor, all, &dealt(&[50, 0, 900]), path, &alone()).unwrap();
         let empty = see(&all, 1);
         assert!(empty.contains(r#"data-total="0" data-rank="0" data-score="0""#) && !empty.contains("<article"));
         assert!(empty.contains("No players in this view have joined a world boss fight yet.") && !empty.contains("bestiary"));
@@ -388,9 +400,9 @@ mod tests {
         assert!(first.contains(r#"data-total="3" data-rank="1" data-score="900""#));
         assert!(first.contains(&format!(r#"<a href="{}" aria-current="page">Boss Damage</a>"#, path)));
         // Two hits in the same round can add up to more than an ordinary score.
-        let large = show(&group, 1, &all, &[u64::MAX, 0, 900], path, &alone()).unwrap();
+        let large = show(&group, 1, &all, &dealt(&[u64::MAX, 0, 900]), path, &alone()).unwrap();
         assert!(large.contains("18,446,744,073,709,551,615"));
-        assert_eq!(show(&group, 1, &all, &[50, 0], path, &alone()), Err("INVALID_STATE"));
+        assert_eq!(show(&group, 1, &all, &dealt(&[50, 0]), path, &alone()), Err("INVALID_STATE"));
     }
 
     #[test]
@@ -406,12 +418,12 @@ mod tests {
         assert!(open.contains(r#"aria-label="Realm""#) && open.contains("Category · ") && !open.contains("Friends") && !open.contains("/me"));
         assert!(see(0, "/leaderboard/total_kills/party/top").contains("No rankings available yet."));
         for path in ["/leaderboard/skill_magic/party/me", "/weekly/skill_magic/friends/top"] {
-            assert_eq!(show(&group, 0, &all, &[0; 3], path, &choice).err(), Some("NOT_FOUND"));
+            assert_eq!(show(&group, 0, &all, &dealt(&[0; 3]), path, &choice).err(), Some("NOT_FOUND"));
         }
         for bad in ["/leaderboard/realm/", "/leaderboard/realm/-1", "/weekly/realm/4294967296", "/weekly/"] { assert_eq!(route(bad), Err("NOT_FOUND")); }
         group.season = 2;
         group.seats = vec![Some(Seat { name: "Moss".to_string(), since: 9 }), None, Some(Seat { name: "Ivy".to_string(), since: 9 })];
-        let see = |actor, path| show(&group, actor, &all, &[0; 3], path, &choice).unwrap();
+        let see = |actor, path| show(&group, actor, &all, &dealt(&[0; 3]), path, &choice).unwrap();
         let party = see(1, "/leaderboard/skill_magic/party/me");
         assert!(party.contains(r#"data-total="2" data-rank="2""#) && party.contains("Moss") && party.contains("Ivy"));
         assert!(!party.contains(&group.members[1]));
@@ -428,5 +440,25 @@ mod tests {
         assert!(week.contains(r#"href="/weekly/total_kills/party/me/realm/2""#) && week.contains("You have not gained anything here"));
         // Without a season there is nothing to choose.
         assert!(!render(&group, 1, &all, "/leaderboard").unwrap().contains("realm/"));
+    }
+
+    #[test]
+    fn arena_boards_rank_whoever_can_compete() {
+        let (group, all) = players(4);
+        let rows: Vec<Feats> = [None, Some([1016, 3, 1031, 0]), Some([1000, 0, 1000, 0]), Some([984, 3, 1000, 2])]
+            .into_iter().map(|arena| Feats { damage:77, arena }).collect();
+        for (slug, label, order) in [("pvp_rating", "PvP Rating", [(2, 1016), (3, 1000), (4, 984)]), ("pvp_wins", "PvP Wins", [(4, 3), (2, 3), (3, 0)]),
+            ("pvp_best_rating", "Best Rating", [(2, 1031), (4, 1000), (3, 1000)]), ("pvp_win_streak", "Win Streak", [(4, 2), (3, 0), (2, 0)])] {
+            let path = format!("/leaderboard/{}/party/top", slug);
+            for (rank, (id, score)) in (1..).zip(order) {
+                let html = show(&group, id, &all, &rows, &path, &alone()).unwrap();
+                assert!(html.contains(&format!(r#"data-total="3" data-rank="{}" data-score="{}""#, rank, score)), "{} {}", slug, id);
+                assert!(html.contains(&format!(r#"<article data-place="{}" data-value="{}" class="rank-me">"#, rank, score)));
+                assert!(html.contains(r#"<small>PvP</small><a href="/leaderboard/pvp_rating/party/top""#));
+                assert!(html.contains(&format!(r#"<a href="{}" aria-current="page">{}</a>"#, path, label)) && !html.contains("77"));
+            }
+            assert!(show(&group, 1, &all, &rows, &path, &alone()).unwrap().contains("Reach character level 10 to compete in the Arena."));
+            assert!(render(&group, 1, &all, &path).unwrap().contains("No players in this view have reached level 10 yet."));
+        }
     }
 }

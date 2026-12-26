@@ -4,6 +4,7 @@
 //! and can always be repeated from here.
 use crate::circle::{Circle, Seat};
 use crate::reader::Reader;
+use crate::shared_files::SharedFiles;
 use crate::state::{BAD_SAVE, Outcome};
 use localsave::{Shared, Store};
 use seasons::{ACTIVE, ARCHIVED, ENDED, UPCOMING};
@@ -547,40 +548,29 @@ impl Book {
     }
 }
 
-/// The file as this process last wrote or read it.
+/// What this process last wrote to the season file or read from it.
 pub struct Ledger {
     pub book: Book,
-    raw: Option<Vec<u8>>,
 }
 
 impl Ledger {
-    pub fn open(store: &Store, group: &Circle, now: u64) -> Outcome<Self> {
-        let raw = store.read_shared(Shared::Seasons)?;
-        let book = match &raw {
+    pub fn open(shared: &SharedFiles, group: &Circle, now: u64) -> Outcome<Self> {
+        let book = match shared.get(Shared::Seasons) {
             Some(bytes) => Book::decode(group, bytes, now)?,
             None => Book::new(group.members.len()),
         };
-        Ok(Self { book, raw })
+        Ok(Self { book })
     }
-
-    /// Whether nothing else has replaced the file.
-    pub fn intact(&self, store: &Store) -> Outcome<()> {
-        crate::characters::unchanged(store, Shared::Seasons, self.raw.as_deref())
-    }
-
-    /// Whether this group has no season file yet.
-    pub fn absent(&self) -> bool { self.raw.is_none() }
 
     /// Replace the file by the next book. Nothing changes on a refusal.
-    pub fn publish(&mut self, store: &Store, group: &Circle, mut next: Book, now: u64) -> Outcome<()> {
+    pub fn publish(&mut self, store: &Store, group: &Circle, shared: &mut SharedFiles, mut next: Book, now: u64) -> Outcome<()> {
         if now < self.book.updated { return Err("CLOCK_RANGE"); }
         next.revision = self.book.revision.checked_add(1).ok_or("REVISION_LIMIT")?;
         next.updated = now;
         let bytes = next.encode(group);
         if bytes.len() > localsave::MAX_SEASONS_LEN || Book::decode(group, &bytes, now).as_ref() != Ok(&next) { return Err("INVALID_STATE"); }
-        crate::characters::published(store.commit_shared(Shared::Seasons, self.raw.as_deref(), &bytes, &group.encode(false), &[], &[]))?;
+        shared.publish(store, group, Shared::Seasons, bytes, &[])?;
         self.book = next;
-        self.raw = Some(bytes);
         Ok(())
     }
 }

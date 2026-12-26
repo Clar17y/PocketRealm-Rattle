@@ -2,16 +2,17 @@
 //! one character at a time. `seasons.save` says which one, and it decides every
 //! step of a season before anything else follows from it.
 use crate::boss_store::Fight;
-use crate::circle::{Circle, Face, Seat};
+use crate::circle::{Circle, Face, Seat, member_key};
 use crate::party::{Pace, Party};
 use crate::rankings::{self, Summary};
 use crate::reader::{Form, decoded};
 use crate::season_log::Step;
 use crate::season_store::{Book, CATEGORIES, Ledger, Row, Season, Tally, Tier};
+use crate::shared_files::SharedFiles;
 use crate::sign_in::Desk;
-use crate::state::Outcome;
-use crate::{Server, characters, crown_page, rank_page, season_page};
-use localsave::Store;
+use crate::state::{Game, Outcome};
+use crate::{Server, characters, crown_page, friend_page, rank_page, season_page};
+use localsave::{Shared, Store};
 use seasons::{ACTIVE, ARCHIVED, ENDED};
 
 /// How long a game runs before it takes the first weekly values of its group.
@@ -78,7 +79,7 @@ impl Open {
         let group = Circle::open_season(&store, &path, &[], now, number, s.seats.clone())?;
         if group.members != home.members { return Err("ROSTER_MISMATCH"); }
         if group.created != s.prepared { return Err("SAVE_CONFLICT"); }
-        let mut party = Party::open(&store, group, now, pace(s))?;
+        let mut party = Party::open(&store, group, SharedFiles::open(&store)?, now, pace(s))?;
         for (seat, row) in party.group.seats.iter_mut().zip(&s.rows) { if row.is_some() { *seat = None; } }
         Ok(Self { number, store, party })
     }
@@ -91,7 +92,7 @@ fn calm(path: &str) -> bool {
         "claim" | "deposit" | "withdraw" | "deposit-batch" | "withdraw-batch" | "discard" | "settings" | "use-stored" |
         "use" | "sell-world" | "sell" | "sell-goods" | "sell-gear" | "sell-loot" | "allocate" | "talent" | "respec" |
         "achievement-start" | "achievement-title" | "achievement-claim" | "tutorial" | "starter-weapon" |
-        "equip" | "unequip" | "repair"))
+        "equip" | "unequip" | "repair" | "arena-read" | "arena-dismiss" | "arena-spar"))
 }
 
 fn number(text: &str) -> Outcome<u32> {
@@ -102,13 +103,14 @@ impl Realms {
     /// Finish every interrupted step, then look at the clock.
     pub fn new(save: &Store, directory: &str, names: &[String], now: u64) -> Outcome<Self> {
         let group = Circle::open(save, directory, names, now)?;
-        let desk = Desk::open(save, &group)?;
-        let seasons = Ledger::open(save, &group, now)?;
+        let shared = SharedFiles::open(save)?;
+        let desk = Desk::open(&shared, &group)?;
+        let seasons = Ledger::open(&shared, &group, now)?;
         let mut open = Vec::new();
         for (i, s) in seasons.book.seasons.iter().enumerate() {
             if matches!(s.status, ACTIVE | ENDED) { open.push(Open::read(save, &group, i as u32 + 1, s, now)?); }
         }
-        let home = Party::open(save, group, now, Pace::Live)?;
+        let home = Party::open(save, group, shared, now, Pace::Live)?;
         let mut realms = Self { home, desk, seasons, open, since:now, owed:Some(now) };
         realms.returned(save, now)?;
         realms.jobs(save, now)?;
@@ -197,6 +199,9 @@ impl Realms {
     /// The boss that this member can fight now.
     pub fn fight(&self, actor: u32) -> Option<&Fight> { self.playing(actor).bosses.state.open() }
 
+    /// How many news of the Arena this member has not read.
+    pub fn alerts(&self, actor: u32) -> usize { self.playing(actor).arena.state.alerts(actor).len() }
+
     fn crowd(&self, now: u64) -> Crowd {
         let mut crowd = Crowd { seats:Vec::new(), levels:Vec::new(), online:self.desk.sessions.online(now), faces:Vec::new() };
         for actor in 1..=self.home.group.members.len() as u32 {
@@ -218,6 +223,10 @@ impl Realms {
     pub fn member(&mut self, save: &Store, actor: u32, path: &str, fields: Option<&str>, time: u64, now: u64) -> Outcome<String> {
         self.jobs(save, time)?;
         let below = |base: &str| path.strip_prefix(base).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+        if let Some(friend) = path.strip_prefix("/friends/") {
+            if fields.is_some() { return Err("NOT_FOUND"); }
+            return self.profile(save, actor, number(friend)?, time, now);
+        }
         if path == "/friends" || path.starts_with("/play/friend-") {
             let crowd = self.crowd(now);
             return self.home.friends(save, actor, path, fields, time, &crowd);
@@ -248,6 +257,21 @@ impl Realms {
         Ok(html.replacen(MAIN, &format!("{}{}", MAIN, characters::scoped(hint, Some(self.name(actor)?))), 1))
     }
 
+    // The character that a friend plays. Whoever is no friend gets the same
+    // refusal, before any file is read.
+    fn profile(&self, save: &Store, actor: u32, friend: u32, time: u64, now: u64) -> Outcome<String> {
+        if !self.home.group.befriended(actor, friend) { return Err("NOT_FOUND"); }
+        let playing = self.seasons.book.playing(friend);
+        let (store, party) = self.open.iter().find(|realm| realm.number == playing)
+            .map_or((save, &self.home), |realm| (&realm.store, &realm.party));
+        let expected = &party.admitted[friend as usize - 1];
+        let raw = store.read_character(&member_key(friend)).map_err(|_| "SAVE_CONFLICT")?;
+        if raw.as_ref() != Some(expected) { return Err("SAVE_CONFLICT"); }
+        let crowd = self.crowd(now);
+        let html = friend_page::profile(&self.home.group.shown(&crowd.seats), actor, friend, &crowd.online, &Game::decode(expected, time)?)?;
+        Ok(characters::scoped(html, Some(self.name(actor)?)))
+    }
+
     /// The rankings for somebody who has not signed in, starting with the
     /// board that the original shows first.
     pub fn public(&self, save: &Store, path: &str, time: u64) -> Outcome<String> {
@@ -259,9 +283,12 @@ impl Realms {
         Ok(html)
     }
 
+    // Whether nothing else has replaced the season file.
+    fn decided(&self, save: &Store) -> Outcome<()> { self.home.shared.intact(save, Shared::Seasons) }
+
     // A changed or absent file must not leave an old score in a table.
     fn intact(&self, save: &Store, number: u32) -> Outcome<()> {
-        self.seasons.intact(save)?;
+        self.decided(save)?;
         self.home.intact(save)?;
         match self.open.iter().find(|realm| realm.number == number) {
             Some(realm) => realm.party.intact(&realm.store),
@@ -279,7 +306,7 @@ impl Realms {
         let around = path == "/crowns/me" && actor != 0;
         if path == "/crowns" || around { return Ok(("Crowns", self.crowns(save, actor, around)?)); }
         let Some(rest) = path.strip_prefix("/hall-of-fame") else { return Ok(("Rankings", self.board(save, actor, path, time)?)) };
-        self.seasons.intact(save)?;
+        self.decided(save)?;
         let wanted = match rest.strip_prefix('/') {
             Some(season) => Some(number(season)?),
             None if rest.is_empty() => None,
@@ -290,7 +317,7 @@ impl Realms {
 
     // Characters of all realms share this table.
     fn crowns(&self, save: &Store, actor: u32, around: bool) -> Outcome<String> {
-        self.seasons.intact(save)?;
+        self.decided(save)?;
         let mut holders = Vec::new();
         let mut own = None;
         for (number, party) in std::iter::once((0, &self.home)).chain(self.open.iter().map(|realm| (realm.number, &realm.party))) {
@@ -323,13 +350,13 @@ impl Realms {
         let tally = self.tally(shown).ok_or("INVALID_STATE")?;
         let category = rankings::category(route.metric);
         let over = book.season(shown).ok().filter(|s| s.status == ENDED);
-        let rows = if route.weekly && over.is_none() { tally.gains(&party.scores(Summary::progress), time) }
+        let rows = if route.weekly && over.is_none() { tally.gains(&party.scores(Summary::progress)?, time) }
             else { over.map_or(Vec::new(), |s| s.finals.clone()) };
-        let scores = party.standings.iter().zip(party.damage()).enumerate().map(|(i, (player, damage))| {
+        let scores = party.standings.iter().zip(party.feats()?).enumerate().map(|(i, (player, feats))| {
             // The boards of a season that has ended are final, and its week is over.
             if over.is_some() && route.weekly { None }
             else if over.is_some() || route.weekly { rows.get(i).and_then(|row| row[category?]) }
-            else { player.score(route.metric, damage) }
+            else { player.score(route.metric, &feats) }
         }).collect::<Vec<Option<u64>>>();
         let crowns = category.map_or(Vec::new(), |c| tally.crowns.iter().map(|held| held[c]).collect());
         // Friends and blocks belong to the members of every realm.
@@ -338,7 +365,7 @@ impl Realms {
     }
 
     fn season(&self, save: &Store, actor: u32, path: &str, time: u64) -> Outcome<String> {
-        self.seasons.intact(save)?;
+        self.decided(save)?;
         if path == "/seasons" { return Ok(self.overview(actor, time, "", None)); }
         season_page::one(&self.seasons.book, number(&path["/seasons/".len()..])?)
     }
@@ -391,7 +418,7 @@ impl Realms {
     fn change<T>(&mut self, save: &Store, now: u64, step: impl FnOnce(&mut Book) -> Outcome<T>) -> Outcome<T> {
         let mut next = self.seasons.book.clone();
         let result = step(&mut next)?;
-        self.seasons.publish(save, &self.home.group, next, now)?;
+        self.seasons.publish(save, &self.home.group, &mut self.home.shared, next, now)?;
         Ok(result)
     }
 
@@ -401,19 +428,19 @@ impl Realms {
         let book = &self.seasons.book;
         let week = seasons::monday(now);
         if now < book.updated || !seasons::due(book.week, week) { return Ok(()); }
-        if self.seasons.absent() && now.saturating_sub(self.since) < QUIET { return Ok(()); }
+        if self.home.shared.get(Shared::Seasons).is_none() && now.saturating_sub(self.since) < QUIET { return Ok(()); }
         let mut next = book.clone();
-        let (tally, mut given) = book.home.week(&self.home.scores(Summary::progress), now);
+        let (tally, mut given) = book.home.week(&self.home.scores(Summary::progress)?, now);
         next.home = tally;
         if let Some((number, s)) = book.running() {
-            let rows = self.party(number).ok_or("INVALID_STATE")?.scores(Summary::progress);
+            let rows = self.party(number).ok_or("INVALID_STATE")?.scores(Summary::progress)?;
             let (tally, more) = s.tally.week(&rows, now);
             next.seasons[number as usize - 1].tally = tally;
             given += more;
         }
         next.week = week;
         next.crowned = given;
-        self.seasons.publish(save, &self.home.group, next, now)?;
+        self.seasons.publish(save, &self.home.group, &mut self.home.shared, next, now)?;
         self.owed = Some(now);
         Ok(())
     }
@@ -448,7 +475,7 @@ impl Realms {
         next.activate(number, now)?;
         // A realm that cannot be read never starts.
         let realm = Open::read(save, &self.home.group, number, next.season(number)?, now)?;
-        self.seasons.publish(save, &self.home.group, next, now)?;
+        self.seasons.publish(save, &self.home.group, &mut self.home.shared, next, now)?;
         self.open.push(realm);
         Ok(())
     }
@@ -456,7 +483,7 @@ impl Realms {
     /// Freeze every character. The boards of this moment are the final ones.
     pub fn end(&mut self, save: &Store, number: u32, now: u64) -> Outcome<()> {
         self.jobs(save, now)?;
-        let finals = self.party(number).map_or(Vec::new(), |party| party.scores(Summary::score));
+        let finals = self.party(number).map_or(Ok(Vec::new()), |party| party.scores(Summary::score))?;
         self.change(save, now, |book| book.end(number, &finals, now))?;
         let realm = self.open.iter_mut().find(|realm| realm.number == number).ok_or("INVALID_STATE")?;
         realm.party.pace = Pace::Quiet;
@@ -591,12 +618,14 @@ mod tests {
             n
         }
 
-        // Supplied progress of a permanent character, read by the next start.
-        fn supply(&mut self, actor: u32, at: u64, edit: impl Fn(&mut Game)) {
-            let mut g = self.game(0, actor);
+        // Supplied progress of a character in this realm, read by the next start.
+        fn supply(&mut self, number: u32, actor: u32, at: u64, edit: impl Fn(&mut Game)) {
+            let mut g = self.game(number, actor);
             edit(&mut g);
-            let old = self.realms().home.admitted[actor as usize - 1].clone();
-            assert!(self.store.as_ref().unwrap().commit_character(&member_key(actor), Some(&old), &g.encode()).unwrap());
+            let old = &self.realms().party(number).unwrap().admitted[actor as usize - 1];
+            let store = self.realms().open.iter().find(|realm| realm.number == number)
+                .map_or(self.store.as_ref().unwrap(), |realm| &realm.store);
+            assert!(store.commit_character(&member_key(actor), Some(old), &g.encode()).unwrap());
             self.open(at).unwrap();
         }
 
@@ -902,7 +931,7 @@ mod tests {
             f.play(actor, "/play/travel", "destination=0", BORN).unwrap();
             f.play(actor, "/play/casino-exchange", "turns=100", BORN).unwrap();
         }
-        f.supply(2, BORN, |g| g.field.gold = 2_147_483_647);
+        f.supply(0, 2, BORN, |g| g.field.gold = 2_147_483_647);
         f.host(|r, s| r.end(s, 1, BORN)).unwrap();
         let old = f.files();
         assert_eq!(f.host(|r, s| r.merge(s, 1, BORN)), Ok((2, vec![(2, "GOLD_LIMIT")])));
@@ -916,9 +945,76 @@ mod tests {
             assert!(f.realms().open[0].party.pace == Pace::Still);
             assert!(f.see(2, "/leaderboard", BORN).contains(r#"data-total="1""#));
         }
-        f.supply(2, BORN, |g| g.field.gold = 5);
+        f.supply(0, 2, BORN, |g| g.field.gold = 5);
         assert_eq!(f.host(|r, s| r.merge(s, 1, BORN)), Ok((1, Vec::new())));
         assert_eq!((f.realms().seasons.book.seasons[0].status, f.realms().name(2)), (ARCHIVED, Ok("Briar")));
+    }
+
+    #[test]
+    fn friends_are_the_characters_they_play() {
+        let mut f = Folder::new("friends");
+        for (actor, form) in [(2, "send player=Briar&rev=0&target=1"), (1, "accept player=Alder&rev=1&target=1")] {
+            let (action, body) = form.split_once(' ').unwrap();
+            f.host(|r, s| r.member(s, actor, &format!("/play/friend-{}", action), Some(body), BORN, BORN)).unwrap();
+        }
+        f.season("Winter", BORN);
+        f.join(2, 1, "Moss", BORN).unwrap();
+        f.play(2, "/play/unequip", "slot=102", BORN).unwrap();
+        let (buckler, spar) = ("<dt>Off hand</dt><dd>Common Wayfinder Buckler</dd>", r#"href="/c/Moss/arena/spar/1""#);
+        let html = f.see(1, "/friends/2", BORN);
+        assert!(html.contains("<h1>Moss</h1>") && !html.contains(buckler));
+        // Only permanent characters fight their friends.
+        let html = f.see(2, "/friends", BORN);
+        assert!(html.contains(r#"href="/c/Moss/mail/write/1""#) && !html.contains(spar));
+        assert_eq!(f.host(|r, s| r.member(s, 2, "/arena/spar/1", None, BORN, BORN)).err(), Some("NOT_FOUND"));
+        assert_eq!(f.play(2, "/play/arena-spar", "target=1", BORN).err(), Some("NOT_FOUND"));
+        assert!(f.see(1, "/arena/spar/2", BORN).contains("Briar"));
+        f.switch(2, 1, 0, BORN).unwrap();
+        let html = f.see(1, "/friends/2", BORN);
+        assert!(html.contains("<h1>Briar</h1>") && html.contains(buckler));
+        assert!(f.see(2, "/friends", BORN).contains(&spar.replace("Moss", "Briar")));
+        assert_eq!(f.host(|r, s| r.member(s, 3, "/friends/2", None, BORN, BORN)).err(), Some("NOT_FOUND"));
+    }
+
+    #[test]
+    fn a_season_has_an_arena_of_its_own() {
+        let mut f = Folder::new("arena");
+        f.gather(2, 30, BORN).unwrap();
+        f.season("Winter", BORN);
+        for (actor, name) in [(1, "Moss"), (2, "Fern")] {
+            f.join(actor, 1, name, BORN).unwrap();
+            f.play(actor, "/play/travel", "destination=0", BORN).unwrap();
+            f.supply(1, actor, BORN, |g| {
+                g.field.character_xp = progression::threshold(12);
+                g.field.attributes += 11;
+            });
+        }
+        let home = f.realms().home.admitted.clone();
+        assert!(f.see(1, "/arena", BORN).contains("Fern") && f.see(3, "/arena", BORN).contains("No opponents"));
+        // Cedar has no character here, and nobody hears of one.
+        for path in ["/play/arena-fight", "/play/arena-scout"] {
+            assert_eq!(f.play(1, path, "target=3", BORN).err(), Some("NOT_FOUND"));
+        }
+        f.play(1, "/play/arena-fight", "target=2", BORN).unwrap();
+        let names: Vec<String> = f.disk().into_iter().map(|file| file.0).collect();
+        assert!(names.contains(&"season-1/arena.save".to_string()) && !names.contains(&"arena.save".to_string()));
+        assert!(f.realms().home.admitted == home);
+        assert_eq!([1, 2, 3].map(|actor| f.realms().alerts(actor)), [0, 1, 0]);
+        let board = f.see(3, "/leaderboard/pvp_rating/party/top/realm/1", BORN);
+        assert!(board.contains(r#"data-total="2""#) && board.contains("Moss") && board.contains("Fern"));
+        // A frozen character still reads its news, but it fights no more.
+        f.host(|r, s| r.end(s, 1, BORN)).unwrap();
+        assert_eq!(f.play(2, "/play/arena-fight", "target=1", BORN).err(), Some("SEASON_ENDED"));
+        let read = "player=Fern&rev=1";
+        f.host(|r, s| r.member(s, 2, "/play/arena-read", Some(read), BORN, BORN)).unwrap();
+        assert_eq!(f.realms().alerts(2), 0);
+        // Whoever has come home is no opponent here any more.
+        f.supply(0, 2, BORN, |g| g.field.gold = 2_147_483_647);
+        f.supply(1, 2, BORN, |g| g.field.gold += 1);
+        assert!(f.see(2, "/arena/rankings", BORN).contains("Moss"));
+        assert_eq!(f.host(|r, s| r.merge(s, 1, BORN)), Ok((1, vec![(2, "GOLD_LIMIT")])));
+        let html = f.see(2, "/arena/rankings", BORN);
+        assert!(html.contains("Fern") && !html.contains("Moss") && !html.contains("Alder"));
     }
 
     #[test]
