@@ -304,6 +304,25 @@ pub mod tests {
     }
 
     #[test]
+    fn replay_checks_each_founding_against_the_earlier_ones() {
+        let found = |name: &str, tag: &str| Action::Guild(Act::Found {
+            name:name.to_string(), tag:tag.to_string(), text:String::new()
+        }, 0);
+        let mut first = Camp::new("first");
+        first.act(1, found("Iron Oath", "IO")).unwrap();
+        for (name, tag) in [("iron oath", "OX"), ("Other", "IO")] {
+            let mut fork = Camp::new("fork");
+            fork.act(1, found("Red Oak", "RO")).unwrap();
+            fork.act(2, found(name, tag)).unwrap();
+            assert!(fork.reopen().is_ok());
+            first.members[1].clone_from(&fork.members[1]);
+            assert!(first.reopen().is_err());
+            fork.close();
+        }
+        first.close();
+    }
+
+    #[test]
     fn no_file_can_go_back_alone() {
         let mut camp = Camp::new("older");
         camp.guild(5);
@@ -383,15 +402,36 @@ pub mod tests {
     }
 
     #[test]
+    fn a_launch_costs_the_price_of_its_tier_and_has_a_note() {
+        let mut camp = Camp::new("price");
+        camp.guild(0);
+        camp.supply(|hall| hall.guilds[0].treasury = 60_000);
+        let mut g = camp.game(1);
+        let note = Act::Note { kind:crate::raid_hall::LAUNCHED, facts:[1, 0, 0, 0] };
+        let debit = Act::Charge { amount:raids::cost(1) };
+        enter(&mut g, &[debit.clone(), note.clone()], camp.now).unwrap();
+        assert!(Game::decode(&g.encode(), camp.now).is_ok());
+        for acts in [vec![Act::Charge { amount:10_000 }, note.clone()],
+                     vec![Act::Charge { amount:raids::cost(2) }, note.clone()],
+                     vec![note.clone(), debit.clone()], vec![debit], vec![note]] {
+            let mut changed = g.clone();
+            let entries = &mut changed.guild.journal.entries;
+            entries.truncate(acts.len());
+            for (e, act) in entries.iter_mut().zip(acts) { e.act = act; }
+            assert!(Game::decode(&changed.encode(), camp.now).is_err());
+        }
+        camp.close();
+    }
+
+    #[test]
     fn a_decision_enters_several_acts_in_order() {
         let mut camp = Camp::new("errands");
         camp.guild(0);
         camp.supply(|hall| hall.guilds[0].treasury = 50_000);
         let file = camp.file();
         let note = Act::Note { kind:guildhall::EXPEDITION, facts:[1, 0, 0, 0] };
-        let mut errands = vec![Act::Charge { amount:50_000 }];
+        let mut errands = vec![Act::Charge { amount:50_000 }, note.clone()];
         errands.extend(vec![Act::Teach { xp:100 }; 4]);
-        errands.push(note.clone());
         // Two campaigns in one decision. The second one starts from the first.
         let trip = |g: Game| g.change(g.version, Action::Gather(0, 30), camp.now).unwrap().0;
         let mut first = trip(camp.game(2));
@@ -441,6 +481,43 @@ pub mod tests {
         g.quest_actions += awards;
         g.version += awards;
         g
+    }
+
+    pub fn officers(label: &str, seed: u32) -> Camp {
+        let group = Circle::fixture(&NAMES, 0, Vec::new());
+        let start = group.created;
+        let games = NAMES.iter().map(|name| funded(veteran(Game::create(start, name).unwrap()), start, 45)).collect();
+        let mut camp = Camp::of(label, group, games, start + 7 * 86_400_000);
+        camp.guild(0);
+        for actor in [2, 3] { assert_eq!(camp.decide(1, Act::Promote { player:actor }), 0); }
+        camp.supply(|hall| {
+            hall.seed = seed;
+            hall.guilds[0].level = 10;
+        });
+        camp
+    }
+
+    #[test]
+    fn retained_replacements_must_fit_the_paid_weeks() {
+        let mut camp = officers("weeks", 19);
+        assert_eq!(camp.decide(1, Act::Draw), 0);
+        let reroll = Action::Guild(Act::Reroll { contract:0 }, 0);
+        camp.act(1, reroll.clone()).unwrap();
+        let mut changed = camp.game(1);
+        changed.purchases.current[tokens::REROLL as usize] = 0;
+        assert!(Game::decode(&changed.encode(), camp.now).is_err());
+        camp.now += 604_800_000;
+        camp.act(1, reroll).unwrap();
+        let mut both = camp.game(1);
+        let entries = &mut both.guild.journal.entries;
+        assert_eq!(entries.len(), 2);
+        entries[0].at = entries[1].at;
+        assert!(Game::decode(&both.encode(), camp.now).is_err());
+        assert_eq!(camp.decide(1, Act::Draw), 0);
+        camp.act(1, Action::Travel(0)).unwrap();
+        assert!(camp.game(1).guild.journal.entries.is_empty());
+        assert!(camp.reopen().is_ok());
+        camp.close();
     }
 
     #[test]
@@ -518,6 +595,39 @@ pub mod tests {
 
     // A page offers at most what the project still needs. A form made by hand
     // can offer more, and the project takes only the rest.
+    #[test]
+    fn the_last_gift_before_the_start_still_leaves_a_writable_guild() {
+        let names = ["Hazel", "Briar", "Cedar", "Alder", "Elm", "Oak"];
+        for back in [1_000, 86_400_000] {
+            let group = Circle::fixture(&names, 0, Vec::new());
+            let now = group.created;
+            let games = names.iter().map(|name| veteran(Game::create(now, name).unwrap())).collect();
+            let mut camp = Camp::of("backwards", group, games, now);
+            camp.guild(0);
+            for actor in 4..=6 { assert_eq!(camp.decide(actor, Act::Join { guild:1 }), 0); }
+            let started = now + back;
+            camp.now = started;
+            assert_eq!(camp.decide(1, Act::Start { project:0 }), 0);
+            camp.supply(|hall| {
+                let p = hall.guilds[0].project.as_mut().unwrap();
+                p.turns = 100_000;
+                p.goods = [1_000, 500, 0, 0, 0, 0, 0];
+                for player in 1..=5 {
+                    let ingots = [200, 200, 100, 0, 0][player as usize - 1];
+                    p.shares.push(Share { player, turns:if player <= 2 { 50_000 } else { 0 },
+                        goods:[200, ingots, 0, 0, 0, 0, 0] });
+                }
+            });
+            camp.now = now;
+            camp.act(6, Action::Guild(Act::Turns { project:0, amount:50_000 }, 0)).unwrap();
+            camp.now = started + 1;
+            camp.guilds = camp.reopen().unwrap();
+            assert_eq!(camp.decide(1, Act::Settle { guild:1, mode:OPEN, minimum:0, tax:5, text:String::new() }), 0);
+            assert_eq!(camp.reopen().unwrap().present.hall.guilds[0].built[0].completed, started);
+            camp.close();
+        }
+    }
+
     #[test]
     fn a_gift_larger_than_the_need_is_clipped() {
         let group = Circle::fixture(&NAMES, 0, Vec::new());
