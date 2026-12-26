@@ -9,9 +9,8 @@ use crate::raid_log::Effect;
 use crate::raid_store::{Bonus, Bout, Command, Decision, END, Kit, Mate, Run, State, Try};
 use crate::reader::Form;
 use crate::shared_files::{SharedFiles, everyone};
-use crate::site_log::whole;
 use crate::state::{Action, BAD_SAVE, Game, Outcome};
-use crate::{cargo, characters, direct, discipline, gear, rack, raid_page};
+use crate::{cargo, characters, direct, discipline, gear, rack, raid_page, site_log};
 use core::num::MaybeNan;
 use guildhall::{Act, Hall};
 use localsave::Shared;
@@ -216,7 +215,7 @@ impl Settling {
             run.bouts.push(Bout { at:self.at, room:run.step.room, round:run.round, log:std::mem::take(&mut log) });
         }
         for ((m, mut after), stock) in run.party.iter_mut().zip(party).zip(stocks) {
-            m.pools = [after.hp, whole(after.stamina), whole(after.mana)];
+            m.pools = [after.hp, site_log::whole(after.stamina), site_log::whole(after.mana)];
             m.threat = after.threat;
             m.turn = after.turn;
             m.active = std::mem::take(&mut after.active);
