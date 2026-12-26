@@ -1,5 +1,5 @@
-//! Enemy moves of an encounter site and the carried potions. The comparison
-//! with the original checks every row.
+//! Enemy moves of an encounter site. The comparison with the original checks
+//! every row.
 use super::Active;
 
 pub const ATTACK: u32 = 0;
@@ -26,9 +26,7 @@ pub const NO_POTION: u32 = 14;
 /// Golem and Crystal Wisp match outside their families.
 #[total]
 pub fn moves(id: u32, family: u32, prefix: u32, role: u32, magic: bool) -> (u32, u32)
-    ensures ordinary { role ≡ 0 → result ≡ (0, 0) }
-    ensures setup { result.0 ≤ 6 }
-    ensures special { result.1 ≤ 13 }
+    ensures exact { result ≡ specs.moves id family prefix role magic }
 {
     if role == 0 { return (ATTACK, ATTACK); }
     if prefix == 8 || family == 1 || id == 37 { return (ROOT, VENOM); }
@@ -83,27 +81,5 @@ pub fn aftermath(kind: u32, mini: bool) -> Option<Active> {
             Some(venom)
         }
         _ => None,
-    }
-}
-
-/// Action, amount and duration, in the order of the carried stock.
-#[total]
-pub fn potion(index: u32) -> (u32, u32, u32) {
-    match index {
-        0 => (6, 50, 0), // Minor Health Potion
-        1 => (7, 75, 0), // Minor Stamina Potion
-        2 => (6, 150, 0), // Health Potion
-        3 => (6, 400, 0), // Greater Health Potion
-        4 => (10, 15, 5), // Resist Potion
-        5 => (11, 25, 5), // Elixir of Power
-        6 => (8, 45, 0), // Mana Potion
-        7 => (8, 65, 0), // Focused Mana Potion
-        8 => (8, 80, 0), // Greater Mana Potion
-        9 => (9, 1, 0), // Cleansing Potion
-        10 => (7, 100, 0), // Stamina Potion
-        11 => (7, 150, 0), // Greater Stamina Potion
-        12 => (8, 25, 0), // Minor Mana Potion
-        13 => (8, 100, 0), // Supreme Mana Potion
-        _ => (50, 0, 0),
     }
 }

@@ -4,7 +4,7 @@ import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {parseArgs} from 'node:util';
 import {revision} from '../../inventory/pinned.mjs';
-import {HOUR, START, reference} from './siteplay-reference.mjs';
+import {HOUR, START, kinds, reference} from './siteplay-reference.mjs';
 
 const {values, positionals} = parseArgs({allowPositionals:true, options:{
   game:{type:'string'}, 'reference-only':{type:'boolean'},
@@ -142,7 +142,7 @@ async function run(args) {
 }
 
 // What the original stored at the end, against the native settlement rules.
-function settle(r, {strategy = [], hours = 0, end = hours, manual = true}) {
+function settle(r, {strategy = [], hours = 0, end = hours, manual = true, stock = Array(14).fill(0)}) {
   if (!r.outcome) { assert.equal(r.log,null); return; }
   const now = new Date(START + (manual && r.seen.length > 1 ? end : hours)*HOUR);
   const {mobs:kept} = load.applyEncounterSiteDecayInMemory(r.first,new Date(START),now);
@@ -175,8 +175,7 @@ function settle(r, {strategy = [], hours = 0, end = hours, manual = true}) {
   assert.equal(r.session,0);
   assert.equal(Boolean(r.asked.flee),r.outcome === 2 || r.outcome === 3);
   if (r.outcome !== 2 && xp) assert.equal(r.answer.xpGrants.reduce((sum,g) => sum+g.xp,0),xp);
-  const held = r.bag.map((row,i) => row.quantity + r.consumed[i]);
-  for (const [i,n] of held.entries()) assert.ok(n >= r.consumed[i]);
+  assert.deepEqual(r.bag.map(row => row.quantity),stock.map((n,i) => n - r.consumed[i]));
 }
 
 // Every enemy family with all three roles in one room.
@@ -193,6 +192,12 @@ for (const [i,a] of actions.entries()) {
   }
 }
 assert.equal(executed.size,actions.length);
+
+// The same for a new character, whose numbers are the smallest.
+for (let n=0; n<60; n++) {
+  await run({gear:one([bare,old]), profile:one([plain,tank,quick]), levels:novice, manual:Boolean(n%2), stock:full, limit:40,
+    templates:[always(pick(3),one([0,...potions]),pick(12))], party:room(clans[n%clans.length],1+n%3)});
+}
 
 // 2. Both branches of every condition.
 const [heavy,defend] = [id('heavy_attack'),id('defend')];
@@ -308,9 +313,12 @@ for (let n=0; n<120; n++) {
   // The bag may lose potions during the fight. Only what is left is taken.
   const drink = id('use_hp_potion'), stock = Array(14).fill(0);
   stock[0] = 3;
-  const r = await play({...base, gear:wolf, profile:strong, hp:40, stock, party:[[code('Forest Rat'),0,1]], seed:5,
-    templates:[[[drink,0,0,0,50,'-'],[2,0,0,0,50,'-']]], before:(db,n) => { if (n === 1) db.bag[0].quantity = 0; }});
-  assert.ok(r.outcome && r.consumed[0] > 0 && r.bag[0].quantity === 0);
+  for (const left of [0,1,2,3,9]) {
+    const r = await play({...base, gear:bare, profile:tank, hp:40, stock, party:[[code('Forest Rat'),0,1]], seed:5,
+      templates:[[[drink,0,0,0,50,'-']]], before:(db,n) => { if (n === 1) db.bag[0].quantity = left; }});
+    assert.ok(r.outcome && r.consumed[0] > 1);
+    assert.equal(r.bag[0].quantity,Math.max(0,left - r.consumed[0]));
+  }
 }
 for (const manual of [true,false]) {
   // Missing turns are noticed only now. The fight is gone, nothing was paid.
@@ -347,12 +355,10 @@ for (const marked of [false,true]) for (const gone of [false,true]) for (const a
 }
 for (const [age,gone] of [[0,0],[84*HOUR,0],[84*HOUR+1,1],[999*HOUR,1]]) ask(['L',START,START+age,0,1,1],[gone,0]);
 ask(['L',START+5,START,0,1,1],[0,0]);
-const kinds = {attack:0, enrage:1, frenzy:2, root:3, smoke_bomb:4, wither:5, weaken:6, venom_strike:7, maul:8, crushing_blow:9,
-  arcane_lance:10, draining_strike:11, execution_strike:12, arcane_spike:12, backstab:13, pinned:14};
 for (const [key,label] of moves) {
   const [name,mini,magic] = key.split('\t');
-  const kind = kinds[name.replace(/^(mini_boss|boss|elite)_/,'').replace(/^(physical|magic)_attack$/,'attack')];
-  ask(['N',kind,mini,magic],[label]);
+  assert.ok(Object.hasOwn(kinds,name),name);
+  ask(['N',kinds[name],mini,magic],[label]);
 }
 for (const seed of [0,1,42,0x7fffffff,0xffffffff]) {
   let cursor = seed;

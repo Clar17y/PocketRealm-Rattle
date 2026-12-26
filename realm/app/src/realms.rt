@@ -200,7 +200,7 @@ impl Realms {
     pub fn fight(&self, actor: u32) -> Option<&Fight> { self.playing(actor).bosses.state.open() }
 
     /// How many news of the Arena this member has not read.
-    pub fn alerts(&self, actor: u32) -> usize { self.playing(actor).arena.state.alerts(actor).len() }
+    pub fn alerts(&self, actor: u32) -> usize { self.playing(actor).arena.state.alerts(actor).count() }
 
     fn crowd(&self, now: u64) -> Crowd {
         let mut crowd = Crowd { seats:Vec::new(), levels:Vec::new(), online:self.desk.sessions.online(now), faces:Vec::new() };
@@ -1008,7 +1008,7 @@ mod tests {
         // A frozen character still reads its news, but it fights no more.
         f.host(|r, s| r.end(s, 1, BORN)).unwrap();
         assert_eq!(f.play(2, "/play/arena-fight", "target=1", BORN).err(), Some("SEASON_ENDED"));
-        let read = "player=Fern&rev=1";
+        let read = "player=Fern&rev=1&first=1";
         f.host(|r, s| r.member(s, 2, "/play/arena-read", Some(read), BORN, BORN)).unwrap();
         assert_eq!(f.realms().alerts(2), 0);
         // Whoever has come home is no opponent here any more.

@@ -182,12 +182,6 @@ impl Match {
 
     pub fn side(&self, actor: u32) -> Option<usize> { self.actors.iter().position(|&a| a == actor) }
 
-    fn size(&self) -> usize {
-        let mut out = Vec::new();
-        self.encode(&mut out);
-        out.len()
-    }
-
     fn encode(&self, out: &mut Vec<u8>) {
         words(out, &[self.id]);
         out.extend_from_slice(&self.at.to_le_bytes());
@@ -314,49 +308,66 @@ impl State {
     }
 
     /// This member's fights, newest first, without those kept only for the other side.
-    pub fn history(&self, actor: u32) -> Vec<&Match> {
-        self.matches.iter().rev().filter(|m| m.side(actor).is_some()).take(FIGHTS as usize).collect()
+    pub fn history(&self, actor: u32) -> impl Iterator<Item = &Match> + '_ {
+        self.matches.iter().rev().filter(move |m| m.side(actor).is_some()).take(FIGHTS as usize)
     }
 
-    pub fn alerts(&self, actor: u32) -> Vec<&Match> {
-        self.history(actor).into_iter().filter(|m| m.actors[DEFENDER] == actor && !m.read).collect()
+    /// Those that this member has not seen yet.
+    pub fn alerts(&self, actor: u32) -> impl Iterator<Item = &Match> + '_ {
+        self.history(actor).filter(move |m| m.actors[DEFENDER] == actor && !m.read)
     }
 
     pub fn lookouts(&self, actor: u32) -> Vec<&Notice> {
         self.notices.iter().rev().filter(|n| n.to == actor && !n.read).collect()
     }
 
-    /// Forget what is above the limits. A fight stays while either side keeps
-    /// it. Very long rotations can use up the room before, and then the oldest
-    /// fights of the whole group go first.
-    pub fn trim(&mut self) {
+    // Whether each fight and each notice stays within the limits, and the
+    // newest fight that does not. A fight stays while either side keeps it.
+    // Very long rotations can use up the room before, and then the oldest
+    // fights of the whole group go first.
+    fn within(&self) -> (Vec<bool>, Vec<bool>, u32) {
         let mut newer = vec![0u32; self.members.len() + 1];
-        let mut keep = Vec::with_capacity(self.matches.len());
-        for m in self.matches.iter().rev() {
-            keep.push(m.actors.iter().any(|&a| pvp::kept(newer[a as usize])));
+        let mut fights = vec![false; self.matches.len()];
+        for (m, keep) in self.matches.iter().zip(&mut fights).rev() {
+            *keep = m.actors.iter().any(|&a| pvp::kept(newer[a as usize]));
             for &a in &m.actors { newer[a as usize] += 1; }
         }
-        self.matches.retain(|_| keep.pop() == Some(true));
-        let mut newer = vec![0u32; self.members.len() + 1];
-        let mut keep = Vec::with_capacity(self.notices.len());
-        for n in self.notices.iter().rev() {
-            keep.push(newer[n.to as usize] < NOTICES);
+        newer.fill(0);
+        let mut notices = vec![false; self.notices.len()];
+        for (n, keep) in self.notices.iter().zip(&mut notices).rev() {
+            *keep = newer[n.to as usize] < NOTICES;
             newer[n.to as usize] += 1;
         }
-        self.notices.retain(|_| keep.pop() == Some(true));
-        let mut sizes: Vec<(u32, usize)> = self.matches.iter().chain(&self.spars).map(|m| (m.id, m.size())).collect();
+        let mut bytes = Vec::new();
+        let mut sizes: Vec<(u32, usize)> = self.matches.iter().zip(&fights).filter(|(_, keep)| **keep).map(|(m, _)| m)
+            .chain(&self.spars).map(|m| {
+                bytes.clear();
+                m.encode(&mut bytes);
+                (m.id, bytes.len())
+            }).collect();
         sizes.sort_unstable();
         let mut room = ROOM;
+        let mut lost = self.lost;
         for &(id, size) in sizes.iter().rev() {
             if size > room {
-                self.lost = self.lost.max(id);
+                lost = lost.max(id);
                 break;
             }
             room -= size;
         }
-        let lost = self.lost;
-        self.matches.retain(|m| m.id > lost);
+        for (m, keep) in self.matches.iter().zip(&mut fights) { *keep &= m.id > lost; }
+        (fights, notices, lost)
+    }
+
+    /// Forget what is above the limits.
+    pub fn trim(&mut self) {
+        let (fights, notices, lost) = self.within();
+        let mut keep = fights.into_iter();
+        self.matches.retain(|_| keep.next() == Some(true));
+        let mut keep = notices.into_iter();
+        self.notices.retain(|_| keep.next() == Some(true));
         self.spars.retain(|m| m.id > lost);
+        self.lost = lost;
     }
 
     fn valid(&self, group: &Circle, now: u64, replay: bool) -> bool {
@@ -378,10 +389,8 @@ impl State {
         for (i, s) in self.spars.iter().enumerate() {
             if self.spars[..i].iter().any(|o| o.actors[0] == s.actors[0]) { return false; }
         }
-        let mut trimmed = self.clone();
-        trimmed.trim();
-        if trimmed.matches.len() != self.matches.len() || trimmed.notices.len() != self.notices.len()
-            || trimmed.spars.len() != self.spars.len() { return false; }
+        let (fights, notices, lost) = self.within();
+        if fights.contains(&false) || notices.contains(&false) || self.spars.iter().any(|m| m.id <= lost) { return false; }
         self.tables(players) && self.records()
             && (!replay || (self.matches.iter().all(|m| m.confirmed(false)) && self.spars.iter().all(|m| m.confirmed(true))))
     }
@@ -394,14 +403,15 @@ impl State {
                 || at < FIRST || at > self.updated { return false; }
             last = (a, b);
         }
-        let mut seen: Vec<(u32, u32)> = Vec::new();
+        let mut seen = vec![false; self.attacks.len()];
         for m in self.matches.iter().rev() {
-            let pair = (m.actors[0], m.actors[1]);
-            let at = self.attacked(pair.0, pair.1);
-            if at < m.at || (!seen.contains(&pair) && at != m.at) { return false; }
+            let [a, b] = m.actors;
+            let Ok(i) = self.pair(a, b) else { return false };
+            let at = self.attacks[i].2;
+            if at < m.at || (!seen[i] && at != m.at) { return false; }
             // Revenge needs an earlier attack in the other direction.
-            if m.revenge && self.attacked(pair.1, pair.0) == 0 { return false; }
-            seen.push(pair);
+            if m.revenge && self.pair(b, a).is_err() { return false; }
+            seen[i] = true;
         }
         true
     }
@@ -414,7 +424,7 @@ impl State {
             let s = &m.standing;
             let actor = i as u32 + 1;
             let total = s.wins as u64 + s.losses as u64 + s.draws as u64;
-            let mine = self.history(actor);
+            let mine: Vec<&Match> = self.history(actor).collect();
             let (held, most) = (mine.len() as u64, total.min(FIGHTS as u64));
             if m.mark > self.revision || total > self.revision as u64 || held > most || (held < most && self.lost == 0)
                 || mine.first().is_some_and(|f| f.id > m.mark) { return false; }
@@ -533,7 +543,7 @@ impl State {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use rotations::Slot;
 
@@ -550,7 +560,7 @@ mod tests {
     }
 
     // One more finished fight, entered as the coordinator does.
-    fn bout(state: &mut State, a: u32, b: u32, at: u64) { bout_with(state, a, b, at, &[]) }
+    pub fn bout(state: &mut State, a: u32, b: u32, at: u64) { bout_with(state, a, b, at, &[]) }
 
     fn bout_with(state: &mut State, a: u32, b: u32, at: u64, slots: &[Slot]) {
         let id = state.revision + 1;
@@ -601,7 +611,7 @@ mod tests {
         }
         assert!(accepted(&state, &group));
         for (i, n) in counts.iter().enumerate() {
-            assert_eq!(state.history(i as u32 + 1).len() as u32, (*n).min(FIGHTS));
+            assert_eq!(state.history(i as u32 + 1).count() as u32, (*n).min(FIGHTS));
         }
         assert!(state.matches.len() > 100 && state.matches.len() < 120);
         assert_eq!(state.matches[0].actors, [3, 1]);
@@ -639,7 +649,7 @@ mod tests {
         let kept = state.matches.len() as u32;
         assert!(kept > 60 && kept < 72 && state.spars.is_empty(), "{} fights", kept);
         assert_eq!((state.lost, state.matches[0].id), (state.revision - kept, state.revision - kept + 1));
-        for (actor, n) in [(1, kept), (2, kept), (3, 0)] { assert_eq!(state.history(actor).len() as u32, n); }
+        for (actor, n) in [(1, kept), (2, kept), (3, 0)] { assert_eq!(state.history(actor).count() as u32, n); }
         let s = *state.standing(1).unwrap();
         assert_eq!(s.wins + s.losses + s.draws, 73);
         assert!(accepted(&state, &group));
@@ -665,7 +675,7 @@ mod tests {
             let time = at(&state);
             bout(&mut state, 2, 3, time);
         }
-        assert_eq!((state.matches.len() as u32, state.history(3).len()), (kept + 3, 3));
+        assert_eq!((state.matches.len() as u32, state.history(3).count()), (kept + 3, 3));
         assert!(accepted(&state, &group));
     }
 
