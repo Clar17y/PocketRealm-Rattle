@@ -1,8 +1,8 @@
-import { lockInExpedition, stateFixtures } from '../fixtures.mjs'
+import { lockInExpedition, starterMaxHp, stateFixtures } from '../fixtures.mjs'
 
 export default async function ({ db, users, call, now, missing }) {
   const { a, b, c } = users
-  const { setTurns } = stateFixtures(db)
+  const { setTurns, setRecovering } = stateFixtures(db)
   const zoneId = a.currentZoneId
   const townId = a.homeTownId
 
@@ -44,9 +44,9 @@ export default async function ({ db, users, call, now, missing }) {
   await call('mine-invalid-turns', 'a', 'POST /gathering/mine', { playerNodeId: activeNode.id, turns: 1 })
   await call('mine-wrong-zone', 'a', 'POST /gathering/mine', { playerNodeId: wrongZoneNode.id, turns: 30 })
 
-  await db.player.update({ where: { id: a.id }, data: { isRecovering: true, recoveryCost: 50, currentHp: 0, lastHpRegenAt: now } })
+  await setRecovering(a, true)
   await call('mine-recovering', 'a', 'POST /gathering/mine', { playerNodeId: activeNode.id, turns: 30 })
-  await db.player.update({ where: { id: a.id }, data: { isRecovering: false, recoveryCost: null, currentHp: 200, lastHpRegenAt: now } })
+  await setRecovering(a, false)
 
   await db.item.createMany({
     data: Array.from({ length: 24 }, () => ({ ownerId: a.id, templateId: nonStackItem.id, inStash: false })),
@@ -86,7 +86,7 @@ export default async function ({ db, users, call, now, missing }) {
   await call('hp-healthy', 'c', 'GET /hp')
   await call('hp-estimate-healthy', 'c', 'GET /hp/rest/estimate?turns=100')
   await db.player.update({ where: { id: c.id }, data: {
-    currentHp: 1000, currentStamina: 1000, currentMana: 1000,
+    currentHp: starterMaxHp, currentStamina: 139, currentMana: 110,
   } })
   await call('hp-rest-fully-rested', 'c', 'POST /hp/rest', { turns: 10 })
   await call('hp-recover-not-recovering', 'c', 'POST /hp/recover', {})
@@ -100,7 +100,7 @@ export default async function ({ db, users, call, now, missing }) {
 
   await call('hp-rest-success', 'c', 'POST /hp/rest', { turns: 10 })
 
-  await db.player.update({ where: { id: c.id }, data: { isRecovering: true, recoveryCost: 50, currentHp: 0, lastHpRegenAt: now } })
+  await setRecovering(c, true)
   await call('hp-recovering-state', 'c', 'GET /hp')
   await call('hp-estimate-recovering', 'c', 'GET /hp/rest/estimate?turns=100')
   await call('hp-rest-while-recovering', 'c', 'POST /hp/rest', { turns: 10 })

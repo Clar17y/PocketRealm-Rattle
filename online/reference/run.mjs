@@ -1,5 +1,5 @@
 import { parseArgs } from 'node:util'
-import { readdirSync, writeFileSync } from 'node:fs'
+import { appendFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { checkDatabase, isLocalLab, proveTarget } from './target.mjs'
 
@@ -46,11 +46,11 @@ async function main() {
       if (!/^[a-z][a-z0-9-]*$/.test(suite) || !names.includes(suite)) throw Error('unknown suite ' + suite)
   }
   const { default: Redis } = await import('ioredis')
-  const { database } = await import('./storage.mjs')
+  const { database, load } = await import('./storage.mjs')
   const { http, request, original, serve } = await import('./session.mjs')
   const { seedWorld, registerFixtures, prepare, pristine } = await import('./fixtures.mjs')
-  const { record } = await import('./record.mjs')
-  const { replay } = await import('./replay.mjs')
+  const { record, recordWithRetries } = await import('./record.mjs')
+  const { replay, replayFailure } = await import('./replay.mjs')
   const base = values.url?.replace(/\/$/, '') ?? original
   const store = await database(dbUrl, external)
   const redis = new Redis(values.redis ?? process.env.REDIS_URL, { maxRetriesPerRequest: 2 })
@@ -77,20 +77,36 @@ async function main() {
       const { selfTest } = await import('./test.mjs')
       await selfTest(store, redis)
     } else {
+      const failed = new Set()
       for (const suite of suites) {
-        let close
+        async function attempt() {
+          let users
+          try {
+            users = await prepare(store, suite)
+            await redis.flushdb()
+          } catch (cause) {
+            if (action !== 'replay') throw cause
+            const { steps } = load(suite + '.json.gz')
+            throw replayFailure(suite, 'opening', steps.length, 'suite setup', cause)
+          }
+          const close = candidate ? null : await serve(false, suite)
+          try {
+            if (action === 'record') await record(suite, store, users, redis, failed)
+            else if ((await replay(suite, store, users, base, undefined, redis)).length) process.exitCode ||= 1
+          } finally {
+            if (close) await close()
+          }
+        }
         try {
-          const users = await prepare(store, suite)
-          await redis.flushdb()
-          if (!candidate) close = await serve(false, suite)
-          if (action === 'record') await record(suite, store, users, redis)
-          else if ((await replay(suite, store, users, base, undefined, redis)).length) process.exitCode ||= 1
+          if (action === 'record') {
+            await recordWithRetries(suite, attempt)
+            if (process.env.REFERENCE_LAUNCHER === '1') appendFileSync('/tmp/recorded-suites', suite + '\n')
+          } else await attempt()
         } catch (err) {
-          // Each suite starts from a fresh fixture, so the others still count.
+          // Independent suites still count. Never derive a probe from a stale recording.
+          failed.add(suite)
           console.error('FAILED', suite, err)
           process.exitCode = 2
-        } finally {
-          if (close) await close()
         }
       }
     }

@@ -1,6 +1,6 @@
 import { stateFixtures } from '../fixtures.mjs'
 
-export default async function ({ db, users, call, race, now, missing }) {
+export default async function ({ db, users, call, race, missedRace, now, missing }) {
   const { a, b, c, d } = users;
 
   const { setTurns, setLevel, setGuildTreasury, setGuildLevel } = stateFixtures(db)
@@ -23,7 +23,7 @@ export default async function ({ db, users, call, race, now, missing }) {
   await setLevel(c, 20);
   await setTurns(c, 10000);
 
-  await setTurns(a, 100000);
+  await setTurns(a, 60000);
   const created = await call('guild-create-a', 'a', 'POST /guild', {
     name: 'Parity Vanguard',
     tag: 'PVG',
@@ -194,18 +194,24 @@ export default async function ({ db, users, call, race, now, missing }) {
   });
 
   // The grant brings the treasury to the exact cost of Crafting Fortune.
-  await setGuildTreasury(guildId, 3000);
-  const [grant, upgrade] = await race('guild-admin-treasury-vs-upgrade-race', [
-    ['d', 'POST /admin/guild/treasury', { amount: 5000 }],
-    ['a', `POST /guild/${guildId}/upgrades/activate`, { upgradeKey: 'crafting_fortune', tier: 1 }],
-  ]);
-  const activated = upgrade?.upgradeKey === 'crafting_fortune'
-  if (!grant?.success || grant.treasuryTurns !== 8000 ||
-      (!activated && upgrade?.error?.code !== 'INSUFFICIENT_TREASURY'))
-    throw Error('Unexpected replies to the treasury grant and upgrade')
-  const saved = await db.guild.findUniqueOrThrow({ where: { id: guildId } })
-  if (saved.treasuryTurns !== (activated ? 0 : 8000))
-    throw Error('Treasury does not match the grant and upgrade replies')
+  for (const [name, delayMs] of [['guild-admin-treasury-vs-upgrade-race', 0], ['guild-grant-before-upgrade', 250]]) {
+    await setGuildTreasury(guildId, 3000)
+    const [grant, upgrade] = await race(name, [
+      ['d', 'POST /admin/guild/treasury', { amount: 5000 }],
+      ['a', 'POST /guild/' + guildId + '/upgrades/activate', { upgradeKey: 'crafting_fortune', tier: 1 }, delayMs],
+    ])
+    const activated = upgrade?.upgradeKey === 'crafting_fortune'
+    if (delayMs && upgrade?.error?.code === 'INSUFFICIENT_TREASURY')
+      missedRace(name + ': the upgrade arrived before the grant')
+    if (!grant?.success || grant.treasuryTurns !== 8000 ||
+        (!activated && (delayMs || upgrade?.error?.code !== 'INSUFFICIENT_TREASURY')))
+      throw Error(name + ': unexpected replies to the treasury grant and upgrade')
+    const saved = await db.guild.findUniqueOrThrow({ where: { id: guildId } })
+    if (saved.treasuryTurns !== (activated ? 0 : 8000))
+      throw Error(name + ': treasury does not match the grant and upgrade replies')
+    // Avoid inheriting an active upgrade if the undelayed grant won its race.
+    if (!delayMs && activated) await db.guildUpgrade.delete({ where: { id: upgrade.id } })
+  }
 
   // ── 6. Contracts ─────────────────────────────────────────────────────────
 

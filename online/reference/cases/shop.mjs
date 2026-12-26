@@ -1,4 +1,4 @@
-import { contractWeek, findShopItem, itemFixtures, lockInExpedition } from '../fixtures.mjs'
+import { contractWeek, findShopItem, itemFixtures, lockInExpedition, stateFixtures } from '../fixtures.mjs'
 
 export default async function ({ db, users, call, refuse, now, missing }) {
   const { findTemplate, giveItem: createItem } = itemFixtures(db, { seasonId: null })
@@ -110,10 +110,7 @@ export default async function ({ db, users, call, refuse, now, missing }) {
     where: { playerId: users.b.id },
     data: { questTokens: 200 },
   })
-  await db.player.update({
-    where: { id: users.b.id },
-    data: { isRecovering: true },
-  })
+  await stateFixtures(db).setRecovering(users.b, true)
   await refuse(400, 'IS_RECOVERING', 'shop-teleport-recovering', 'b', 'POST /shop/purchase/' + teleport.id, {
     targetZoneId: users.b.homeTownId,
   })

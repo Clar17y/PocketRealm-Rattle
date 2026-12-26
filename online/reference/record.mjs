@@ -2,6 +2,25 @@ import { delta, save, rowKey } from './storage.mjs'
 import { Clients, connectAll, missing, now, original, request } from './session.mjs'
 import { applyCache, boundary, observe, takeMessages } from './observe.mjs'
 
+class MissedRace extends Error {}
+
+export function missedRace(message) {
+  throw new MissedRace(message)
+}
+
+// Repeat the whole scenario, including its database, cache and server reset.
+// Never retry a setup error or a normal assertion, or any part of replay.
+export async function recordWithRetries(suite, attempt) {
+  for (let n = 1; ; n++) {
+    try {
+      return await attempt()
+    } catch (error) {
+      if (!(error instanceof MissedRace) || n === 12) throw error
+      console.error(suite, 'missed race on attempt', n, error.message)
+    }
+  }
+}
+
 export function rejectDrift(suite, name, tables, rows, messages) {
   if (rows.length) {
     const [row] = rows
@@ -12,11 +31,17 @@ export function rejectDrift(suite, name, tables, rows, messages) {
   if (recipient) throw Error(`${suite}/${name}: late message to ${recipient}`)
 }
 
-export async function record(suite, store, users, redis) {
+export async function record(suite, store, users, redis, failed) {
   if (['world', 'players', 'migrated'].includes(suite)) throw Error('reserved fixture name')
-  const run = (await import('./cases/' + suite + '.mjs')).default
+  const { default: run, dependencies = [] } = await import('./cases/' + suite + '.mjs')
+  const unavailable = dependencies.find(name => failed.has(name))
+  if (unavailable) throw Error('source suite failed: ' + unavailable)
   const recording = await recordCases(suite, store, users, redis, new Clients(original, users), run)
   save(suite + '.json.gz', recording)
+  // Only the saved attempt belongs in the recording log.
+  for (const { name, responses, rows, messages } of recording.steps)
+    console.log(suite, name, ...responses.map(r => r ? r.status + ':' + (r.json?.error?.code ?? r.json?.code ?? '') : 'socket'),
+      rows.length, Object.keys(messages).length)
 }
 
 export async function recordCases(suite, store, users, redis, clients, run) {
@@ -63,15 +88,17 @@ export async function recordCases(suite, store, users, redis, clients, run) {
     // Check before returning control to case code, even on the last call.
     const gap = await boundary(store, clients, after)
     check(gap.rows, gap.messages)
-    console.log(suite, name, ...result.responses.map(r => r ? r.status + ':' + (r.json?.error?.code ?? r.json?.code ?? '') : 'socket'),
-      result.rows.length, Object.keys(result.messages).length)
     if (expectedReply) {
       const [reply] = result.responses
       const code = reply.json?.error?.code
       const actual = code == null ? String(reply.status) : reply.status + ' ' + code
-      if (actual !== expectedReply) throw Error(`${suite}/${name}: expected ${expectedReply}, got ${actual}`)
+      if (actual !== expectedReply) {
+        const message = suite + '/' + name + ': expected ' + expectedReply + ', got ' + actual
+        if (requests[0].bankWriters || requests[0].interleave) missedRace(message)
+        throw Error(message)
+      }
     }
-    return result.responses.map(r => r?.json)
+    return result.responses
   }
   const call = async (name, who, route, body, options = {}) => {
     const req = request(suite + '/' + name, who, route, body, options.ip)
@@ -80,20 +107,29 @@ export async function recordCases(suite, store, users, redis, clients, run) {
     if (options.contend) req.bankWriters = { playerId: users[who].id, clients: 4 }
     if (options.headers) Object.assign(req.headers, options.headers)
     if (options.raw !== undefined) req.raw = options.raw
-    return (await step(name, [req], options.expected))[0]
+    const [reply] = await step(name, [req], options.expected)
+    return options.fullReply ? reply : reply.json
   }
   const refuse = (status, code, name, who, route, body, options) =>
     call(name, who, route, body, { ...options, expected: status + ' ' + code })
-  const race = (name, requests) => step(name, requests.map(([who, route, body, delayMs], i) => ({
-    ...request(suite + '/' + name + '/' + i, who, route, body), ...(delayMs ? { delayMs } : {}),
-  })))
+  async function race(name, requests, expectedConflict) {
+    const replies = await step(name, requests.map(([who, route, body, delayMs], i) => ({
+      ...request(suite + '/' + name + '/' + i, who, route, body), ...(delayMs ? { delayMs } : {}),
+    })))
+    if (expectedConflict) {
+      const outcomes = replies.map(r => [r.status, r.json?.error?.code].filter(Boolean).join(' '))
+      if (!outcomes.includes('200') || !outcomes.includes(expectedConflict))
+        missedRace(suite + '/' + name + ': expected 200 and ' + expectedConflict + ', got ' + outcomes.join(', '))
+    }
+    return replies.map(r => r.json)
+  }
   const handshake = who => step('socket-' + who, [{ who, handshake: true }])
   const emit = (name, who, event, ...args) => step(name, [{ who, event, args }])
   try {
     await connectAll(clients, users)
     prev = expected = await store.snapshot()
     const opening = takeMessages(clients)
-    await run({ db, users, call, refuse, race, now, missing, emit, handshake, cache, store: caseStore })
+    await run({ db, users, call, refuse, race, missedRace, now, missing, emit, handshake, cache, store: caseStore })
     if (!steps.length) throw Error('empty suite ' + suite)
     const final = await boundary(store, clients, expected)
     check(final.rows, final.messages)

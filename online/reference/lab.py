@@ -284,7 +284,18 @@ def launch(argv):
             clock.append("REFERENCE_NATIVE=1")
         run = [*docker, "exec", "-i", node, *clock, "node", "reference/run.mjs", opt.action, *args]
         code = run_client(docker, run, server)
-        if code:
+        names = ["."]
+        if code == 2 and opt.action == "record":
+            # Inputs include previous recordings. Only copy suites saved by this run.
+            completed = _run(*docker, "exec", node, "cat", "/tmp/recorded-suites").splitlines()
+            allowed = {p.stem for p in (HERE / "cases").glob("*.mjs")}
+            if not completed or not set(completed) <= allowed:
+                raise CommandError("no valid list of completed recordings")
+            names = ["routes.json", "environment.json"]
+            if "--fresh" in args:
+                names += ["world.json.gz", "players.json.gz"]
+            names += [suite + ".json.gz" for suite in completed]
+        elif code:
             if code == 1 and opt.action == "replay":
                 _run(*docker, "exec", node, "test", "-f", "/tmp/replay-differences")
                 return 1
@@ -295,12 +306,13 @@ def launch(argv):
                 folder += '/live'
             dest = opt.output or HERE / folder
             dest.mkdir(parents=True, exist_ok=True)
-            names = ["."]
-            if opt.action == "record" and args and "--fresh" not in args and not opt.output:
+            if not code and opt.action == "record" and args and "--fresh" not in args and not opt.output:
                 names = ["routes.json", "environment.json", *(suite + ".json.gz" for suite in args)]
             for name in names:
                 subprocess.run([*docker, "cp", node + f":/game/reference/{folder}/{name}", dest],
                                check=True)
+            if code:
+                raise CommandError("record failed (client exit 2), copied completed suites")
 
 
 def main(argv=None):
