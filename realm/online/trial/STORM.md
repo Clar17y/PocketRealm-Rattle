@@ -97,3 +97,15 @@ key across players. The exact failures depend on scheduling. An earlier 200-play
 
 Two additional checks used the same script. The default run (seed 1) passed with 7,700 requests.
 Repeating seed 201 with 200 players passed with 9,048 requests. The seed alone does not reproduce queue timing.
+
+### Follow-up on `e427410f`
+
+The live opening limit now counts connections per address. Each WebSocket handshake uses the same
+simulated address as that player's HTTP calls. With two seconds of mixed play, the following reruns
+passed all five snapshots and the live checks, with no 5xx responses. Seed 51 also detected all ten SQL faults.
+
+| Players | Seed | HTTP attempts | Longest response (s) |
+| ---: | ---: | ---: | ---: |
+| 40 | 51 | 2,340 | 2.230 |
+| 200 | 201 | 9,248 | 5.576 |
+| 200 | 202 | 9,048 | 5.914 |

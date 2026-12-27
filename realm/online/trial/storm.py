@@ -281,6 +281,7 @@ class Device:
         self.reader = self.stream.makefile("rb")
         nonce = base64.b64encode(os.urandom(16))
         self.stream.sendall(b"GET /socket.io/?EIO=4&transport=websocket HTTP/1.1\r\nHost: trial\r\nConnection: Upgrade\r\n"
+                            b"X-Forwarded-For: " + actor.address.encode("ascii") + b"\r\n"
                             b"Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: " + nonce + b"\r\n\r\n")
         status = self.reader.readline().split()
         while self.reader.readline() not in (b"", b"\r\n"):
