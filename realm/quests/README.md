@@ -28,13 +28,11 @@ python3 -B realm/quests/results/check.py --verify-sources
 python3 -B -m unittest discover -s realm/quests/results
 ```
 
-For fresh comparisons, follow the [Linux setup](../../README.md#reproduce-from-source).
+For fresh comparisons, follow the [Linux setup](../../README.md#reproduce-from-source). The [times in the report](results/REPORT.md#opening-and-claiming-a-board) belong to the measured revision. Later games have more kinds of daily quests, so the timing script leaves the quest board out.
 
 ```sh
 node realm/checks/quest_replay.mjs --reference-only
 node realm/checks/quest_calendar.mjs --reference-only
 python3 -B realm/checks/quest_restart.py --reference-only --game game
 bash scripts/verify-realm.sh
-bash scripts/benchmark-realm.sh
-python3 -B realm/quests/results/check.py --timings ordered/realm/quests
 ```

@@ -49,3 +49,7 @@ The fight is a hunt against a healthy creature, with the health, stamina, mana, 
 ### Training evidence
 
 Run the pinned service with the same inputs and draws for every creature in every variant and compare every round, the refusals in all combinations and everything the service writes. Prove the order of the training checks and the waiting time. Play training over HTTP between real hunts, with restarts, stale and repeated forms, interrupted writes and damaged saves. Check the exact changes above for solo and group play, including a seasonal character.
+
+## Scrolls, 27 December 2026
+
+The text above stays as it was agreed. "Travel" in the list of refused actions means walking. A [Teleport Scroll or a Hearthstone](../shop/CONTRACT.md#what-a-scroll-does-not-ask-27-december-2026) is a purchase, and the original's shop does not ask about an open room. It counts as a forced move: the lock ends with the zone, and the round stays.

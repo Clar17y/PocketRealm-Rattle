@@ -114,13 +114,13 @@ The native pages also say what a player would have to find out alone:
 
 - Selling needs a town. In the original it works everywhere.
 - A hunter always chooses the opponent. In the original a hunt without a choice can meet tiers that are still locked.
-- World bosses and the Arena need a private party, and so will the guilds.
+- World bosses, the Arena, guilds and their expeditions need a private party.
 - The world map shows one mood of each place. The original draws a new one each time you select the place. Here every change of the save moves on to the next one, because looking at a page never writes.
-- The original's front page counts 14 skills and advertises rankings and support. There are 15 skills. The native front pages only lead to the wiki.
+- The original's front page counts 14 skills. There are 15, and the native front page of a private party says so. It has the sign-in form, the rankings, four features, five places, six creatures and what Champion time does. Nothing is for sale there.
 
 ## Descriptions of items, creatures and places
 
-The original has written descriptions for 300 items, 105 creatures and 11 places. The game now shows all of them word for word. They are folded up on the cards of the equipment, inventory and Hunt pages and on the world map. What a creature looks like, how it behaves and its story open after 1, 10 and 25 victories.
+The original has written descriptions for 300 items, 105 creatures and 11 places. The game now shows all of them word for word. They are folded up on the cards of the equipment, inventory and Hunt pages, on the world map and on a creature's page in the [Bestiary](../../bestiary/README.md). What a creature looks like, how it behaves and its story open after 1, 10 and 25 victories.
 
 The texts have 183 KB. They stand in a file next to the pictures and not in the program. The build takes them from the pinned sources and refuses any change in them. The game reads the file once when it starts, and it never sends it to a browser, because it holds what a player has not unlocked yet.
 

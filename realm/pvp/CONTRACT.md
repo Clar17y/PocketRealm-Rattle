@@ -94,3 +94,7 @@ Administrator accounts, computer opponents, push messages, request limits and gu
 Run the original services and engine in isolation with the same players and draws. Compare bracket and ladder at rating zero, around 100-point and 25-percent limits and at each widening step, every reachable rating difference with all three results, all refusals alone and in combination, both ends of cooldown and revenge, escape on both sides of its limit, and complete fights with every action, condition, style, pin, buff limit, resource shortage, potion slot, double knockout and round limit. Reproduce the failing statistic with the original code and the original schema. Do not take an expected value from the native program.
 
 Check the proofs, faults that each named rule must refuse and one preserving edit. Play challenge, revenge, defeat, defence, scouting and spar in a real private group over HTTP, with an offline defender, stale and repeated forms, a lost reply, an interruption at every file, damaged files and a restart. Show that a spar and a refused action leave all other files unchanged. Open a profile as a friend, after wearing something else, and as everybody who may not. Check narrow screens. State what is proved, what is only compared, and what was not tested.
+
+## Titles, 27 December 2026
+
+The text above stays as it was agreed. Only the part about colour under "Titles" no longer applies. [Rankings](../standings/CONTRACT.md) now show each title in the colour of its tier, as the original does, and so does the Arena.

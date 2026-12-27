@@ -21,7 +21,7 @@ Expand **Unlocked titles** and choose **Equip title**. You can change it or use 
 
 Discovering three zones can unlock a 1,000-turn award. Select **Claim turns** once you have room. **Any amount above your bank cap is lost when you claim.** The page warns you if there is insufficient space.
 
-Claim [attribute points](../rewards/README.md) and [legendary family gear](../gifts/README.md) from the same page. Some goals need features that have no local source yet. A locked secret hides its name and description.
+Claim [attribute points](../rewards/README.md) and [legendary family gear](../gifts/README.md) from the same page. Some goals need something that this edition does not have, such as a linked account. A locked secret hides its name and description.
 
 ## Older saves
 

@@ -18,7 +18,7 @@ A player can stop in the middle of [a fight in a site](../../siteplay/README.md)
 
 A program test stops the game at each file of such an attack. It also attacks a member whose save is full. The save then gives up empty sites, but keeps the one with the open room. If that is not enough, the attack is refused and costs nothing. An action can fill a save up to 65,536 bytes, and no space is kept free for the Arena yet.
 
-Apart from an attack, only a world boss can reach a player in the middle of a room. The campaign lets one knock such a member out. The [report on rooms](../../siteplay/results/REPORT.md#a-world-boss-in-the-middle-of-a-room) tells what happens to the room.
+Apart from an attack, only a world boss and the [host](../../operations/README.md) can reach a player in the middle of a room. The campaign lets one knock such a member out. The [report on rooms](../../siteplay/results/REPORT.md#a-world-boss-in-the-middle-of-a-room) tells what happens to the room.
 
 ## The replay is fought again
 
@@ -59,10 +59,10 @@ The times for groups of 2, 8 and 32 members are [below](#measured-cost). We look
 - Players with the same rating always stand in the same order. The original leaves that open.
 - A player whose save is full can't be attacked.
 - The letter after a friendly fight obeys the limit of 100 received letters at once. The replay of your last friendly fight stays until you dismiss or replace it.
-- The game reads the clock once for a whole decision. While the clock stands before the last change in the Arena, its forms are refused and the game does not start.
+- The game reads the clock once for a whole decision. It does not start while the computer's clock stands before the last change in the Arena.
 - The friends list opens a friend's profile with level and equipment, and each request shows its age.
-- Titles have no color. Administrators have no mark, because the host of a group has no character.
-- There are no push messages, seasons, crowns or computer opponents.
+- Administrators have no mark, because the host of a group has no character.
+- There are no push messages and no computer opponents. [Seasons](../../seasons/README.md) came later. Each has an Arena of its own, and the four boards of the Arena count for the [weekly crowns](../../seasons/README.md#weekly-crowns).
 
 ## What else we found in the original
 

@@ -19,3 +19,7 @@ Retain independently inspectable records of what the template did on each of the
 Compare native and original combat using identical choices and draws. Include every eligible action and opponent represented by the fixture, all prefixes, elite scaling, fractional exhaustion, repeated fights with limited stock, unavailable actions and terminal effects. Check mixed awards including character rounding across several wins. Exercise all three controllers on saved games and through HTTP, including restart, competing forms, ignored replies, stale requests, missing stock, subsequent actions and corrupt histories. Include old and named profiles and working, broken and crafted equipment. Label synthetic encounter setups and distinguish formally checked numerical rules from integration checks. Measure actual requests and publish the limitations.
 
 Sites, dedicated training, guild expeditions, player battles and shared boss fights have their own preparations and engines. This contract covers solo exploration and travel.
+
+## Later areas, 27 December 2026
+
+The text above stays as it was agreed. The game has [guilds](../guilds/CONTRACT.md), scrolls from the [quest shop](../shop/CONTRACT.md) and [world events](../worldevents/CONTRACT.md) now. All three can change these fights, and their contracts say how.
