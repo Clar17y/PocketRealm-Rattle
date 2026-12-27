@@ -19,10 +19,13 @@ After defeat use the escape result for remaining health, gold and recovery. The 
 deducts gold and applies normal wear and potion consumption without dropping carried gear.
 Returning enemies keep their stored maximum in the response and log. A fresh injury uses
 the new prefix. The history list, individual log and exploration fights belong to their player.
+The stored history keeps 16 significant digits of a number, as the original's database driver does.
+The answer has them all.
 
 ## Rooms
 
-List sites after decay. Starting manual play resumes a stored room or snapshots its party,
+List sites after decay. The filters and the list have a query each, as in the original: sites of the same
+moment come in the order in which PostgreSQL finds them. Starting manual play resumes a stored room or snapshots its party,
 equipment, guild combat bonuses, pools and supplies. Snapshot mob HP and XP from the same
 prefix, event and role calculation as the preview. Refresh the template at each round. A private snapshot expires
 after 84 hours. Only a terminal round charges turns. Automatic play first discards manual state.
@@ -35,6 +38,10 @@ It sees a deleted site as missing (404) or a surviving site as unavailable (409)
 buy the next room. A later order can proceed. This overlap check is local to the single server
 and does not deduplicate requests made after a previous response was lost. An absent manual
 session clears the lockout. A terminal refusal can remove the session without paying for a room.
+
+The original gives up with 409 `TURN_STATE_CHANGED` when somebody else changes the turn bank at each of its
+attempts to settle the last round. Here the bank is held, so the other one waits and the room is settled
+(recording `rooms`, `concurrent-round-3` and `concurrent-check`).
 
 ## Plans and practice
 

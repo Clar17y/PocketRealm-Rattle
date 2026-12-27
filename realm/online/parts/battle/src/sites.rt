@@ -38,25 +38,37 @@ fn options(mut values: Vec<(String, String)>) -> Vec<Json> {
     values.into_iter().map(|(id, name)| object! { "id": id, "name": name }).collect()
 }
 
+// combat/sites.ts:93. Sites of the same moment come as PostgreSQL finds them, and that depends on the conditions.
+// The table's name makes it sort by the column, which has an index, and not by the number that is read for it.
+fn found(tx: &mut Tx<'_>, player: &str, zone: &Option<String>, family: &Option<String>) -> Work<Vec<EncounterSite>> {
+    let mut sql = format!("{} WHERE player_id=$1::text", encounter_sites::TABLE.select());
+    let mut args: Vec<&dyn rowbase::ToParam> = vec![&player];
+    for (column, id) in [("zone_id", zone), ("mob_family_id", family)] {
+        if let Some(id) = id {
+            args.push(id);
+            sql.push_str(&format!(" AND {column}=${}::text", args.len()));
+        }
+    }
+    sql.push_str(" ORDER BY encounter_sites.discovered_at DESC");
+    tx.ask(&sql, &args)?.iter().map(EncounterSite::read).collect()
+}
+
 pub(super) fn list(tx: &mut Tx<'_>, player: &str, q: &Query) -> Work<Done> {
-    let sql = format!("{} WHERE player_id=$1::text ORDER BY discovered_at DESC", encounter_sites::TABLE.select());
-    let mut active = Vec::new();
     let mut zones = Vec::new();
     let mut families = Vec::new();
-    for row in &tx.ask(&sql, &[&player])? {
-        let site = EncounterSite::read(row)?;
-        let (zone, family) = labels(tx, &site)?;
+    for site in found(tx, player, &None, &None)? {
         let mut mobs = onlineground::parse_mobs(&parse(&site.mobs)?)?;
-        if !mobs.is_empty() {
-            onlineground::decay(&mut mobs, site.discovered_at, tx.now)?;
-            if onlineground::count(&mobs)?.alive > 0 {
-                zones.push((site.zone_id.clone(), zone.clone()));
-                families.push((site.mob_family_id.clone(), family.clone()));
-            }
-        }
-        if q.zone.as_ref().is_some_and(|id| id != &site.zone_id) ||
-            q.family.as_ref().is_some_and(|id| id != &site.mob_family_id) { continue; }
-        if let Some(state) = onlineground::persist_decay(tx, &site)? { active.push((site, state, zone, family)); }
+        onlineground::decay(&mut mobs, site.discovered_at, tx.now)?;
+        if onlineground::count(&mobs)?.alive == 0 { continue; }
+        let (zone, family) = labels(tx, &site)?;
+        zones.push((site.zone_id, zone));
+        families.push((site.mob_family_id, family));
+    }
+    let mut active = Vec::new();
+    for site in found(tx, player, &q.zone, &q.family)? {
+        let Some(state) = onlineground::persist_decay(tx, &site)? else { continue; };
+        let (zone, family) = labels(tx, &site)?;
+        active.push((site, state, zone, family));
     }
     if let Some(id) = &q.zone {
         if !zones.iter().any(|(k, _)| k == id) {
