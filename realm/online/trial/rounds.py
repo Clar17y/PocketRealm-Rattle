@@ -462,22 +462,27 @@ def one_round(order):
 def twice(program):
     """A double click, then two officers. The second order was meant for the room that the first one clears."""
     path = before_step("conquest", "clear-room-1")["requests"][0]["url"]
-    with server(program, WORKERS=4) as s, ThreadPoolExecutor(3) as pool:
+    proxy = Proxy()
+    with server(program, proxy.url, WORKERS=4) as s, ThreadPoolExecutor(3) as pool:
         a, b, stranger, _ = login(s)
+        warm_visit(s, a, b, stranger, fixed=False)
         sql(f"UPDATE guild_members SET role='officer' WHERE player_id='{b}'")
         for room, second in enumerate((a, b), 1):
             with held("guild_expeditions"):
                 orders = [pool.submit(s.ask, "POST", path, a, {})]
                 waits()
                 orders += [pool.submit(s.ask, "POST", path, who, {}) for who in (second, stranger)]
+                # The COMMIT of the first order never arrives. Its own repeat is not too late.
+                proxy.plan = "before"
             answers = [order.result()[:2] for order in orders]
+            assert proxy.plan is None
             codes = [(status, body.get("outcome") or body["error"]["code"]) for status, body in answers]
             assert codes == [(200, "cleared"), (409, "CONCURRENT_MODIFICATION"), (403, "NOT_IN_GUILD")], codes
             assert sql("SELECT current_room,round_number FROM guild_expeditions") == [[str(room), "0"]]
             assert sql("SELECT xp FROM guilds") == [[str(25 * room)]]
         status, result, _ = s.ask("POST", path, b, {})
         assert status == 200 and result["outcome"] == "cleared", (status, result)
-    print("  one room for a double click and for two officers, 409 for the second order, the next one plays")
+    print("  one room for a double click and for two officers despite a lost COMMIT, 409 for the second order, the next one plays")
 
 
 def behind(program, clock):

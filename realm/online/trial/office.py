@@ -494,29 +494,28 @@ def merge_outage(program):
 
 
 def other_histories(program):
-    """The search for characters that cannot move leaves the histories of other players alone."""
-    sql("""
+    """The search for characters that cannot move leaves the histories of other players alone, also when two players own
+    them all. PostgreSQL then expects to find everybody in the first rows and prefers to scan."""
+    sql(f"""
         INSERT INTO seasons(id,name,status,starts_at,ends_at) VALUES ('small','Small','ended',now()-interval '1 day',now());
         INSERT INTO players(id,account_id,username,season_id,gold) VALUES
             ('small-free','account-34','SmallFree','small',5), ('small-bettor','account-35','SmallBettor','small',6);
         INSERT INTO roulette_rounds(id,result,resolved_at) VALUES ('long-ago',1,now());
         INSERT INTO roulette_bets(id,round_id,player_id,bet_type,bet_value,amount,payout)
-            VALUES ('small-bet','long-ago','small-bettor','red','red',10,20);
-        CREATE TEMP TABLE others AS SELECT array_agg(id) AS ids,count(*)::integer AS n FROM players WHERE season_id IS NULL;
-        INSERT INTO roulette_bets(id,round_id,player_id,bet_type,bet_value,amount,payout)
-            SELECT 'other'||i,'long-ago',ids[i%n+1],'red','red',10,20 FROM others,generate_series(1,20000) i;
+            SELECT 'other'||i,'long-ago',CASE WHEN i=0 THEN 'small-bettor' ELSE '{player(1)}' END,'red','red',10,20
+            FROM generate_series(0,20000) i;
         INSERT INTO pvp_matches(id,attacker_id,defender_id,attacker_rating,defender_rating,attacker_rating_change,
             defender_rating_change,combat_log,attacker_style,defender_style,turns_spent)
-            SELECT 'other'||i,ids[i%n+1],ids[(i+1)%n+1],1000,1000,0,0,'[]','melee','melee',500 FROM others,generate_series(1,20000) i;
+            SELECT 'other'||i,'{player(1)}','{player(2)}',1000,1000,0,0,'[]','melee','melee',500 FROM generate_series(1,20000) i;
         ANALYZE;
     """)
 
     def reads():
         # A connection hands in its counts at the latest when it ends.
         soon("SELECT count(*) FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid()", [["0"]])
-        return int(sql("""SELECT sum(seq_tup_read+idx_tup_read) FROM pg_stat_user_tables t JOIN
-                          (SELECT relid,sum(idx_tup_read) AS idx_tup_read FROM pg_stat_user_indexes GROUP BY relid) i USING(relid)
-                          WHERE relname IN ('roulette_bets','pvp_matches')""")[0][0])
+        histories = "WHERE relname IN ('roulette_bets','pvp_matches')"
+        return int(sql(f"""SELECT (SELECT sum(seq_tup_read) FROM pg_stat_user_tables {histories})
+                                + (SELECT sum(idx_tup_read) FROM pg_stat_user_indexes {histories})""")[0][0])
 
     def merge():
         with server(program, WORKERS=1) as app:

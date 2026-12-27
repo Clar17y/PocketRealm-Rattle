@@ -256,6 +256,35 @@ def left():
     print("ok another guild's tax and an unknown contract change nothing")
 
 
+def removed():
+    """A member is removed, or the guild ends, while an action of this member waits for the guild. A taxed action starts over
+    and owes nothing. The points of an untaxed one stay, as if it had come first, but the badge is for those who are left."""
+    def fight(n, tax, gone):
+        a, b = player(n), player(n + 1)
+        key = guild(f"removed{n}", a, b, tax=tax, contracts=[("kill_count", 0, 1)])
+        other = Session()
+        other.ask(f"BEGIN; SELECT id FROM guilds WHERE id='{key}' FOR NO KEY UPDATE;")
+        with ThreadPoolExecutor(1) as pool:
+            action = pool.submit(trial, act(owes(b, turns=100, xp=1, contracts=[["kill_count", 1]])))
+            waits()
+            other.ask(f"DELETE FROM {gone.format(b=b, key=key)}; COMMIT;")
+            other.close()
+            answer, = action.result()
+        return a, key, events(answer), contracts(key), log(key), unlocked(a, b)
+
+    kicked, ended = "guild_members WHERE player_id='{b}'", "guilds WHERE id='{key}'"
+    _, key, *rest = fight(713, 10, kicked)
+    assert numbers(key) == [1, 0, 0, 0] and rest == [[], {"kill_count": (0, "active")}, [], []], (numbers(key), rest)
+    a, key, *rest = fight(715, 0, kicked)
+    assert numbers(key) == [1, 51, 125, 7], numbers(key)
+    assert rest == [[(a, "guild_contracts_1")], {"kill_count": (1, "completed")}, [done("kill_count", "Mob Slayer")],
+                    [[a, "guild_contracts_1"]]], rest
+    for n, tax in ((717, 10), (719, 0)):
+        _, _, *rest = fight(n, tax, ended)
+        assert rest == [[], {}, [], []], (tax, rest)
+    print("ok a member removed at the same moment: no tax, nothing for a guild that ended, points only as if they came first")
+
+
 def party():
     """Players of two guilds in one action, and at the same moment two others with the guilds in the opposite order."""
     a, b, c, d, e = (player(n) for n in range(691, 696))
@@ -344,6 +373,7 @@ def site():
 
 
 if __name__ == "__main__":
-    cases = {case.__name__: case for case in (finish, rise, vault, alone, fifth, same, crowd, cross, lost, left, party, expeditions, mine, site)}
+    cases = {case.__name__: case for case in (finish, rise, vault, alone, fifth, same, crowd, cross, lost, left, removed, party,
+                                              expeditions, mine, site)}
     for name in sys.argv[1:] or cases:
         cases[name]()

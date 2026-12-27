@@ -1,5 +1,7 @@
 use super::*;
 use crate::{Mode, Tx, Work, Fault};
+use std::sync::atomic::AtomicBool;
+use std::sync::mpsc;
 
 /// An action that nobody runs here.
 struct Named(Vec<String>);
@@ -15,6 +17,20 @@ impl Act for Named {
     fn mode(&self) -> Mode { Mode::Write }
     fn seed(&self) -> u32 { 0 }
 
+    fn run(&self, _: &mut Tx<'_>) -> Work<Done> { Err(Fault::BadRow) }
+}
+
+/// An action that notes when it is over.
+struct Claim { players: Vec<String>, over: Arc<AtomicBool> }
+
+impl Drop for Claim {
+    fn drop(&mut self) { self.over.store(true, Ordering::SeqCst); }
+}
+
+impl Act for Claim {
+    fn players(&self) -> &[String] { &self.players }
+    fn mode(&self) -> Mode { Mode::Write }
+    fn seed(&self) -> u32 { 0 }
     fn run(&self, _: &mut Tx<'_>) -> Work<Done> { Err(Fault::BadRow) }
 }
 
@@ -78,6 +94,18 @@ fn whoever_was_behind_a_late_action_can_go() {
     board.sweep();
     rest(500);
     assert!(other.is_finished() && other.join().unwrap() == 1);
+}
+
+#[test]
+fn a_claim_ends_before_its_answer() {
+    let board = board(0);
+    let over = Arc::new(AtomicBool::new(false));
+    let seen = over.clone();
+    let (told, heard) = mpsc::channel();
+    let act = Claim { players: vec!["a".to_string()], over };
+    assert!(board.put(Box::new(act), move |_| { let _ = told.send(seen.load(Ordering::SeqCst)); }).is_ok());
+    board.sweep();
+    assert!(heard.try_recv() == Ok(true));
 }
 
 #[test]
