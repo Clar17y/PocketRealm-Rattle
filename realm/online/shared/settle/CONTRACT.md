@@ -55,6 +55,10 @@ this increment. A missing guild or overflow fails the whole transaction. Bosses 
 - One award of experience writes one line in the guild log, however many levels it passes.
 - `Fault::Replan` starts the action over if the player has left the taxed guild since the rate was read. No tax is lost
   without a word, and no other guild gets it.
+- A member can be removed while an action of theirs waits for the guild. A taxed action then starts over and owes
+  nothing. The points of an untaxed action still count, as if it had come first, but the removed member gets no badge
+  for them. The case `removed` of [the trial](../../trial/settle.py) shows both, for a member who was removed and for a
+  guild that ended.
 - `Fault::BadRow` fails the action for a missing or negative number, a sum outside of its column, or an unknown kind.
 
 ## Differences from the original
