@@ -5,6 +5,8 @@ A ticket identifies one request even when a slot is reused. At most one request 
 connection belongs to the application. A reply can yield the next pipelined request.
 Consume those as well as the requests returned by look. A stale answer is ignored.
 
+All HTTP polling replies, including errors and preflight, carry `cache-control: no-store`.
+
 ## Ingress
 
 The listener and all sockets are nonblocking. One epoll batch takes at most 256 events.

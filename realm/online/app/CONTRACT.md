@@ -2,6 +2,7 @@
 
 The door owns client addresses, HTTP limits, upgrades, polling and WebSocket frames. A route
 checks its guards in order and validates fields last. Season and administrator reads resume at the next guard.
+Unknown paths under /admin return 404 for everyone. The original checks access first and can return 401 or 403.
 Administrator routes check the account role on every request. A missing account or a revoked
 role returns 403. A failed role lookup returns 500. A token alone cannot grant this access.
 For the nine routes marked in the route table the part sees a refusal of the fields as `Input::Refused`
