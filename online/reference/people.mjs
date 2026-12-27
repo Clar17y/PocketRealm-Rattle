@@ -65,25 +65,28 @@ export function schedule({ people, pause = '5', seconds = '60', timeoutMs }) {
 
 // The part of one thread. `ready` tells the others that everybody is signed in and returns the common start.
 export async function visit({ base, people, from, settings }, ready) {
-  const live = await connectedPlayers(base, people)
+  const live = await connectedPlayers(base, people, from)
   try {
     live.begin()
     await greet(base, people)
     const begin = await ready()
-    const first = begin + settings.warmMs, end = first + settings.measuredMs
+    const end = begin + settings.warmMs + settings.measuredMs
     const samples = []
-    // Times in the samples count from the end of the warm-up.
-    const ms = moment => +(moment - first).toFixed(3)
+    const ms = time => +time.toFixed(1)
 
     async function person(actor, i) {
       const number = from + i
       const { place, clicks, asks } = plan(number, settings)
       let sent = 0
+      // The measured time begins at 0, so what was wanted in the warm-up has a negative moment.
+      function note(at, delay, late, reply) {
+        samples.push({ actor: number, wanted: ms(at - settings.warmMs), delay, late, ...reply })
+      }
       async function send(route, body, at, late) {
         const req = request(actor.ip + '/' + sent++, null, route, body, actor.ip)
-        const times = { wanted: ms(begin + at), sent: ms(now()), late }
+        const delay = ms(now() - begin - at)
         const reply = await ask(base, req, actor, settings.timeoutMs)
-        samples.push({ actor: number, ...times, ...reply })
+        note(at, delay, late, reply)
         return reply.code
       }
       async function click() {
@@ -97,7 +100,7 @@ export async function visit({ base, people, from, settings }, ready) {
           await until(begin + at)
           const late = answered > begin + at
           if (answered >= end) {
-            samples.push({ actor: number, wanted: ms(begin + at), sent: null, late, route: method + ' ' + url, code: 'unsent', us: null })
+            note(at, null, late, { route: method + ' ' + url, code: 'unsent', us: null })
             continue
           }
           const code = await send(method + ' ' + url.slice('/api/v1'.length), body, at, late)
@@ -132,17 +135,17 @@ async function thread(data) {
 
 function summarize(samples, measuredMs) {
   const seconds = measuredMs / 1000
-  const wanted = samples.filter(s => s.wanted >= 0)
-  const sent = wanted.filter(s => s.us !== null)
+  // Somebody waits from the moment of the click, also while the answer to the one before is still open.
+  const wanted = samples.filter(s => s.wanted >= 0).map(s => ({ ...s, us: s.us && Math.round(s.delay * 1000) + s.us }))
   // An answer counts when it arrives, so also the one to the last click of the warm-up.
-  const arrived = samples.map(s => s.code === '200' ? s.sent + s.us / 1000 : -1).filter(at => at >= 0 && at < measuredMs)
-  const delays = sent.filter(s => !s.late).map(s => s.sent - s.wanted).sort((a, b) => a - b)
+  const arrived = samples.map(s => s.code === '200' ? s.wanted + s.delay + s.us / 1000 : -1).filter(at => at >= 0 && at < measuredMs)
+  const delays = wanted.filter(s => s.us && !s.late).map(s => s.delay).sort((a, b) => a - b)
   return {
-    ...stats(sent), requests: wanted.length, unsent: wanted.length - sent.length, late: wanted.filter(s => s.late).length,
+    ...stats(wanted), late: wanted.filter(s => s.late).length,
     requestsPerSec: +(wanted.length / seconds).toFixed(2), successesPerSec: +(arrived.length / seconds).toFixed(2),
     // How long after the planned moment the client itself sent.
-    clientDelayP99Ms: +percentile(delays, 0.99)?.toFixed(3),
-    byRoute: Object.fromEntries(Object.entries(Object.groupBy(sent, s => s.route)).map(([route, rows]) => [route, stats(rows)])),
+    clientDelayP99Ms: percentile(delays, 0.99),
+    byRoute: Object.fromEntries(Object.entries(Object.groupBy(wanted, s => s.route)).map(([route, rows]) => [route, stats(rows)])),
   }
 }
 
@@ -160,11 +163,12 @@ export async function crowd(base, actors, settings, lab, open = thread, share = 
       const before = await lab.use()
       const start = now()
       await until(begin + settings.warmMs + settings.measuredMs)
-      const after = await lab.use()
-      return before && { use: spent(before, after), useMs: +(now() - start).toFixed(3) }
+      const use = spent(before, await lab.use())
+      return use && { use, useMs: +(now() - start).toFixed(3) }
     }
     const [used, ...parts] = await Promise.all([use(), ...threads.map(t => t.visit(begin))])
-    const samples = parts.flatMap(part => part.samples)
+    // The file with the samples of each person together is smaller.
+    const samples = parts.flatMap(part => part.samples).sort((a, b) => a.actor - b.actor || a.wanted - b.wanted)
     const sockets = { connected: 0, disconnected: 0, events: {} }
     for (const part of parts) {
       sockets.connected += part.sockets.connected

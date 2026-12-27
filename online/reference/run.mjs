@@ -7,7 +7,7 @@ async function main() {
   const { values, positionals, tokens } = parseArgs({
     allowPositionals: true, tokens: true, options: {
       'timeout-ms': { type: 'string' }, live: { type: 'boolean' },
-      people: { type: 'string' }, pause: { type: 'string' }, seconds: { type: 'string' },
+      people: { type: 'string' }, pause: { type: 'string' }, seconds: { type: 'string' }, reverse: { type: 'boolean' },
       url: { type: 'string' }, database: { type: 'string' }, redis: { type: 'string' }, fresh: { type: 'boolean' },
     },
   })
@@ -37,8 +37,8 @@ async function main() {
   } else if (!isLocalLab(dbUrl) || process.env.REDIS_URL !== 'redis://127.0.0.1:6379/0') {
     throw Error('local actions require the disposable lab')
   }
-  const { live, people, pause, seconds, 'timeout-ms': timeout } = values
-  if (action !== 'bench' && (timeout || live || people !== undefined)) throw Error('benchmark options require bench')
+  const { live, people, pause, seconds, reverse, 'timeout-ms': timeout } = values
+  if (action !== 'bench' && (timeout || live || reverse || people !== undefined)) throw Error('benchmark options require bench')
   if ((pause || seconds) && people === undefined) throw Error('--pause and --seconds require --people')
   const names = readdirSync(new URL('./cases/', import.meta.url))
     .filter(n => n.endsWith('.mjs')).map(n => n.slice(0, -4))
@@ -78,7 +78,7 @@ async function main() {
     if (action === 'bench') {
       const { benchmark } = await import('./bench.mjs')
       const servers = external ? [] : candidate ? ['original', 'candidate'] : ['original']
-      await benchmark({ store, base, redis, servers, selected: selection, timeout, live, people, pause, seconds })
+      await benchmark({ store, base, redis, servers, selected: selection, timeout, live, people, pause, seconds, reverse })
     } else if (action === 'test') {
       const { selfTest } = await import('./test.mjs')
       await selfTest(store, redis)
