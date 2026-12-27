@@ -38,6 +38,7 @@ is limited to 65,536 bytes, including framing. A complete 2xx succeeds. Only 429
 
 ## Evidence
 
+The [pure crate](pure/src/lib.rt) builds the two letters and parses the destination.
 Rattle contracts bound admission, response bytes and retry delays and exclude CR and LF from
 accepted header bytes. Socket, trust store, thread and transaction behavior are checked by
 [the closed trial](../trial/mail.py). [The comparison](../../checks/mail-reference.mjs)

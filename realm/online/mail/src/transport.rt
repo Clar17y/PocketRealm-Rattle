@@ -1,6 +1,6 @@
 #![dialect(Rust)]
 
-use crate::{line, remaining};
+use mailpure::{endpoint, line, remaining};
 use std::env;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
@@ -38,16 +38,6 @@ fn authorities() -> Option<Roots> {
         let _ = roots.add_der(&cert);
     }
     (!roots.is_empty()).then_some(roots)
-}
-
-fn endpoint(url: &str) -> Option<(&str, &str, u16, &str)> {
-    if !line(url) || url.bytes().any(|b| matches!(b, b'#' | b'@' | b'\\')) { return None; }
-    let (authority, path) = url.strip_prefix("https://")?.split_once('/')?;
-    let (host, port) = if let Some((name, port)) = authority.split_once(':') {
-        (name, port.parse::<u16>().ok()?)
-    } else { (authority, 443) };
-    if host.is_empty() || port == 0 { return None; }
-    Some((authority, host, port, path))
 }
 
 impl Service {

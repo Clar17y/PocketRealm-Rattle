@@ -50,9 +50,8 @@ pub struct Awards {
 }
 
 impl Awards {
-    fn round(&mut self, tx: &mut Tx<'_>, party: &[rows::boss_participants::BossParticipant]) -> Work<()> {
+    fn round(&mut self, tx: &mut Tx<'_>, ids: Vec<String>) -> Work<()> {
         self.resolved = true;
-        let ids: Vec<String> = party.iter().map(|p| p.player_id.clone()).collect();
         let guilds = tx.ask("SELECT guild_id,min(player_id COLLATE \"C\") FROM guild_members
             WHERE player_id=ANY($1::text[]) GROUP BY guild_id", &[&ids])?;
         for row in &guilds {
@@ -130,7 +129,11 @@ fn play(tx: &mut Tx<'_>, encounter_id: &str, live: &mut Vec<Live>, awards: &mut 
     let cap = encounters::health(zone_tier.clamp(1, 5) as u32, signups.len() as u32);
     let hp = encounters::rescaled(enc.current_hp.max(0) as u32, enc.max_hp.max(0) as u32, cap);
     let boss = bossfight::Boss { mob, hp: hp.min(cap), cap, round: u32::try_from(next_round).map_err(|_| Fault::BadRow)? };
-    let fighters = signups.iter().map(|s| load_fighter(tx, s)).collect::<Work<Vec<_>>>()?;
+    let ids = signups.iter().map(|s| s.player_id.clone()).collect();
+    let profiles = combat::profiles(tx, &ids)?;
+    let fighters = signups.iter().map(|s| {
+        load_fighter(tx, s, profiles.get(&s.player_id).ok_or(Fault::BadRow)?)
+    }).collect::<Work<Vec<_>>>()?;
     let result = bossfight::resolve(&boss, &fighters, tx.rng.x).map_err(|_| Fault::BadRow)?;
     tx.rng.x = result.seed;
     let boss_defeated = result.hp == 0;
@@ -173,7 +176,7 @@ fn play(tx: &mut Tx<'_>, encounter_id: &str, live: &mut Vec<Live>, awards: &mut 
     for (signup, t) in signups.iter().zip(&result.turns) {
         save_turn(tx, signup, t, &mob_id, !all_dead && !boss_defeated)?;
     }
-    awards.round(tx, &signups)?;
+    awards.round(tx, ids)?;
     if all_dead {
         for (p, f) in signups.iter().zip(&fighters) {
             let end = onlinefighters::defeat(tx, &p.player_id, f.fighter.stats.evasion, mob_level.max(1) as u32,
@@ -316,17 +319,14 @@ fn save_turn(tx: &mut Tx<'_>, signup: &rows::boss_participants::BossParticipant,
     Ok(())
 }
 
-fn load_fighter(tx: &mut Tx<'_>, p: &BossParticipant) -> Work<bossfight::Member> {
+fn load_fighter(tx: &mut Tx<'_>, p: &BossParticipant, profile: &combat::Profile) -> Work<bossfight::Member> {
     let id = &p.player_id;
     let hp = onlinepools::hp(tx, id)?.ok_or(Fault::BadRow)?;
     let gear = onlinegear::stats(tx, id)?;
     let skill = onlinefighters::main_hand(tx, id)?.unwrap_or_else(|| "melee".into());
-    let levels = |n: i32| n.clamp(1, 100) as u32;
-    let melee = levels(onlinegrowth::skill_level(tx, id, "melee")?);
-    let ranged = levels(onlinegrowth::skill_level(tx, id, "ranged")?);
-    let magic = levels(onlinegrowth::skill_level(tx, id, "magic")?);
+    let (melee, ranged, magic) = (profile.melee, profile.ranged, profile.magic);
     let level = match skill.as_str() { "ranged" => ranged, "magic" => magic, _ => melee };
-    let a = onlinegrowth::progression(tx, id)?.ok_or(Fault::BadRow)?.attributes;
+    let a = &profile.attributes;
     // Only Evasion affects the carried pools. Damage and defence use the independent
     // database stats below, which need not form a legal character-builder allocation.
     let pools = onlinegrowth::Stats {
@@ -335,7 +335,7 @@ fn load_fighter(tx: &mut Tx<'_>, p: &BossParticipant) -> Work<bossfight::Member>
     let plan = combat::slots(&onlinefighters::active_template(tx, id)?);
     let form = styles::Form { ranged, magic, broken: 0 };
     let mut fighter = bossfight::fighter(&pools, melee, 0, &[0; 12], form, plan).map_err(|_| Fault::BadRow)?;
-    fighter.stats = combat::stats(hp.max, &skill, level, &a, &gear);
+    fighter.stats = combat::stats(hp.max, &skill, level, a, &gear);
     let now = bossfight::Carried {
         hp: (p.current_hp.max(0) as u32).min(900 + outfit::MAX_HEALTH), stamina: MaybeNan::new(f64::from(p.current_stamina.clamp(0, 1000))),
         mana: MaybeNan::new(f64::from(p.current_mana.clamp(0, 1000))), threat: i64::from(p.threat).saturating_mul(2),

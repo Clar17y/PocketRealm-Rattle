@@ -6,25 +6,23 @@ use crate::{err_done, missing_player};
 use friends as rules;
 pub(crate) use rules::{ACCEPT, DECLINE, REMOVE};
 use json::{Json, object};
-use onlinenews::{escape_like, fresh_uuid, is_blocked_accounts, is_online, player_account};
+use onlinenews::{escape_like, fresh_uuid, is_online, player_account};
 use onlineparts::json;
 use onlineturns::iso;
 use onlineworks::{Done, Fault, Tx, Work};
 use std::collections::BTreeMap;
 
-const EQUIPMENT_SLOTS: [&str; 11] = [
-    "head", "neck", "chest", "gloves", "belt", "legs", "boots", "main_hand", "off_hand", "ring", "charm",
-];
-
-const FIND_EXISTING_FRIENDSHIP: &str = "SELECT status FROM friendships \
-    WHERE (sender_id = $1::text AND receiver_id = $2::text) \
-       OR (sender_id = $2::text AND receiver_id = $1::text) LIMIT 1";
-
-const COUNT_PENDING_OUTGOING: &str =
-    "SELECT count(*)::bigint FROM friendships WHERE sender_id = $1::text AND status = 'pending'";
-
-const COUNT_ACCEPTED_FRIENDS: &str = "SELECT count(*)::bigint FROM friendships \
-    WHERE status = 'accepted' AND (sender_id = $1::text OR receiver_id = $1::text)";
+const FRIEND_COUNTS: &str = "WITH pair AS (
+    SELECT (SELECT status FROM friendships WHERE $3::boolean AND
+        ((sender_id=$1::text AND receiver_id=$2::text) OR (sender_id=$2::text AND receiver_id=$1::text)) LIMIT 1) AS existing
+    )
+    SELECT existing,
+        count(*) FILTER (WHERE status='accepted' AND (sender_id=$1::text OR receiver_id=$1::text)),
+        count(*) FILTER (WHERE status='accepted' AND (sender_id=$2::text OR receiver_id=$2::text)),
+        count(*) FILTER (WHERE $3::boolean AND status='pending' AND sender_id=$1::text)
+    FROM pair LEFT JOIN friendships ON existing IS NULL AND
+        (sender_id IN ($1::text,$2::text) OR receiver_id IN ($1::text,$2::text))
+    GROUP BY existing";
 
 const INSERT_FRIENDSHIP: &str = "INSERT INTO friendships (id, sender_id, receiver_id, status, created_at, accepted_at) \
     VALUES ($1::text, $2::text, $3::text, 'pending', \
@@ -104,37 +102,52 @@ const LIST_BLOCKS_SQL: &str = "SELECT b.id, p.id, p.username, \
     WHERE b.blocker_id = $1::text \
     ORDER BY b.created_at DESC";
 
-fn count_u32(tx: &mut Tx<'_>, sql: &str, account_id: &str) -> Work<u32> {
-    let rows = tx.ask(sql, &[&account_id])?;
-    let raw = rows.get(0).and_then(|r| r.get_i64(0).ok().flatten()).ok_or(Fault::BadRow)?;
-    Ok(u32::try_from(raw.max(0)).unwrap_or(u32::MAX))
+pub(crate) fn accounts(tx: &mut Tx<'_>, actor: &str, target: &str) -> Work<Option<(String, String)>> {
+    let rows = tx.ask("SELECT a.account_id,b.account_id FROM players a CROSS JOIN players b
+        WHERE a.id=$1::text AND b.id=$2::text", &[&actor, &target])?;
+    let Some(row) = rows.get(0) else { return Ok(None) };
+    Ok(rowbase::text(row, 0)?.zip(rowbase::text(row, 1)?))
+}
+
+pub(crate) fn blocks(tx: &mut Tx<'_>, a: &str, b: &str) -> Work<(bool, bool)> {
+    let rows = tx.ask("SELECT EXISTS (SELECT 1 FROM player_blocks WHERE blocker_id=$1::text AND blocked_id=$2::text),
+        EXISTS (SELECT 1 FROM player_blocks WHERE blocker_id=$2::text AND blocked_id=$1::text)", &[&a, &b])?;
+    let row = rows.get(0).ok_or(Fault::BadRow)?;
+    Ok((rowbase::flag(row, 0)?.ok_or(Fault::BadRow)?, rowbase::flag(row, 1)?.ok_or(Fault::BadRow)?))
+}
+
+fn counts(tx: &mut Tx<'_>, a: &str, b: &str, requesting: bool) -> Work<(u32, u32, u32, u32)> {
+    let rows = tx.ask(FRIEND_COUNTS, &[&a, &b, &requesting])?;
+    let row = rows.get(0).ok_or(Fault::BadRow)?;
+    let kind = match rowbase::text(row, 0)?.as_deref() {
+        Some("accepted") => rules::ACCEPTED,
+        Some(_) => rules::PENDING,
+        None => 0,
+    };
+    let count = |i| -> Work<u32> {
+        Ok(u32::try_from(rowbase::big(row, i)?.ok_or(Fault::BadRow)?).unwrap_or(u32::MAX))
+    };
+    Ok((kind, count(3)?, count(1)?, count(2)?))
 }
 
 pub(crate) fn send_request(tx: &mut Tx<'_>, actor_id: &str, target_id: &str, req: &str) -> Work<Done> {
     if actor_id == target_id {
         return Ok(err_done(req, 400, "SELF_REQUEST", "Cannot send friend request to yourself"));
     }
-    let (Some(sender_acc), Some(target_acc)) = (player_account(tx, actor_id)?, player_account(tx, target_id)?) else {
+    let Some((sender_acc, target_acc)) = accounts(tx, actor_id, target_id)? else {
         return Ok(missing_player(req));
     };
     if sender_acc == target_acc {
         return Ok(err_done(req, 400, "SELF_REQUEST", "Cannot send friend request to yourself"));
     }
-    if is_blocked_accounts(tx, &sender_acc, &target_acc)? {
+    let (blocked, by_target) = blocks(tx, &sender_acc, &target_acc)?;
+    if blocked {
         return Ok(err_done(req, 400, "BLOCKED", "Cannot send friend request to a blocked player"));
     }
-    if is_blocked_accounts(tx, &target_acc, &sender_acc)? {
+    if by_target {
         return Ok(err_done(req, 400, "BLOCKED", "Cannot send friend request to this player"));
     }
-    let existing = tx.ask(FIND_EXISTING_FRIENDSHIP, &[&sender_acc, &target_acc])?;
-    let kind = if let Some(row) = existing.get(0) {
-        if rowbase::text(row, 0)?.as_deref() == Some("accepted") { rules::ACCEPTED } else { rules::PENDING }
-    } else {
-        0
-    };
-    let pending = count_u32(tx, COUNT_PENDING_OUTGOING, &sender_acc)?;
-    let mine = count_u32(tx, COUNT_ACCEPTED_FRIENDS, &sender_acc)?;
-    let other = count_u32(tx, COUNT_ACCEPTED_FRIENDS, &target_acc)?;
+    let (kind, pending, mine, other) = counts(tx, &sender_acc, &target_acc, true)?;
     match rules::admission(kind, pending, mine, other) {
         0 => {}
         4 => return Ok(err_done(req, 400, "ALREADY_FRIENDS", "Already friends")),
@@ -168,8 +181,7 @@ pub(crate) fn change_friendship(tx: &mut Tx<'_>, actor_id: &str, id: &str, opera
     };
     if !rules::authority(operation, kind, sender == actor, receiver == actor) { return Ok(missing()); }
     let changed = if operation == rules::ACCEPT {
-        let mine = count_u32(tx, COUNT_ACCEPTED_FRIENDS, &actor)?;
-        let other = count_u32(tx, COUNT_ACCEPTED_FRIENDS, &sender)?;
+        let (_, _, mine, other) = counts(tx, &actor, &sender, false)?;
         match rules::capacity(mine, other) {
             0 => {}
             7 => return Ok(err_done(req, 400, "MAX_FRIENDS", "You have reached the maximum number of friends")),
@@ -255,8 +267,8 @@ pub(crate) fn friend_profile(tx: &mut Tx<'_>, actor_id: &str, friendship_id: &st
         let rarity = eq.get_text(2).map_err(|_| Fault::BadRow)?.map(String::from);
         equipped.insert(slot, (name, rarity));
     }
-    let mut slots = Vec::with_capacity(EQUIPMENT_SLOTS.len());
-    for slot in EQUIPMENT_SLOTS {
+    let mut slots = Vec::new();
+    for slot in onlinegear::ALL_SLOTS.into_iter().filter(|&s| s != "backpack") {
         let (name, rarity) = equipped.get(slot).cloned().unwrap_or((None, None));
         slots.push(object! {
             "slot": slot,
@@ -294,7 +306,7 @@ pub(crate) fn block_player(tx: &mut Tx<'_>, actor_id: &str, target_id: &str, req
     if actor_id == target_id {
         return Ok(err_done(req, 400, "SELF_BLOCK", "Cannot block yourself"));
     }
-    let (Some(blocker_acc), Some(target_acc)) = (player_account(tx, actor_id)?, player_account(tx, target_id)?) else {
+    let Some((blocker_acc, target_acc)) = accounts(tx, actor_id, target_id)? else {
         return Ok(missing_player(req));
     };
     if blocker_acc == target_acc {
