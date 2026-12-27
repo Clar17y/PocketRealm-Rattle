@@ -1,0 +1,136 @@
+//! One independent decimal TSV request and response per line.
+#![dialect(Rust)]
+
+use std::fmt::Write as _;
+use std::io::{self, BufWriter, Write};
+
+const INVALID: &str = "INVALID_REQUEST";
+
+/// Turns, reason and returned materials of one piece, as the game asks for them. The fields are
+/// the kind of equipment or zero, worn, soulbound, recipe learned and level of its crafting skill.
+fn offer(p: &[u32]) -> (u32, u32, [(u32, u32); 3]) {
+    let recipe = artisan::recipe_for(p[0]);
+    let inputs = recipe.map_or([(0, 0); 3], |r| r.inputs);
+    let back = salvage::returns((inputs[0].1, inputs[1].1, inputs[2].1));
+    let turns = recipe.map_or(50, |r| salvage::cost(!r.advanced || p[3] == 1, p[4], r.required));
+    let why = salvage::reason(p[0] != 0, p[1] == 1, p[2] == 1, back);
+    (why, turns, [(inputs[0].0, back.0), (inputs[1].0, back.1), (inputs[2].0, back.2)])
+}
+
+fn name(key: u32) -> Result<&'static str, &'static str> {
+    Ok(artisan::part(key).ok_or("UNKNOWN_PART")?.key)
+}
+
+fn single(facility: bool, found: bool, piece: &[u32]) -> Result<String, &'static str> {
+    let (why, turns, back) = offer(piece);
+    salvage::single(facility, found, why)?;
+    let mut text = format!("OK\t{}", turns);
+    for (key, n) in back {
+        if n != 0 { let _ = write!(text, "\t{}\t{}", name(key)?, n); }
+    }
+    Ok(text)
+}
+
+// Each piece adds whether it is in the stash. The answer has the number of pieces, their turns
+// and which of them they are, then the total and the stashed part of each material.
+fn batch(facility: bool, rest: &[u32]) -> Result<String, &'static str> {
+    let pieces: Vec<_> = rest.chunks_exact(6).map(|p| (offer(p), p[5] == 1)).collect();
+    let offers: Vec<_> = pieces.iter().map(|((why, turns, _), _)| (*why, *turns)).collect();
+    let (count, turns) = salvage::batch(facility, &offers)?;
+    let (mut all, mut stashed, mut keys) = (Vec::new(), Vec::new(), Vec::new());
+    let mut text = format!("OK\t{}\t{}\t", count, turns);
+    for ((why, _, back), stored) in &pieces {
+        text.push(if *why == 0 { '1' } else { '0' });
+        if *why != 0 { continue; }
+        for m in back.iter().filter(|m| m.1 != 0) {
+            all.push(*m);
+            if *stored { stashed.push(*m); }
+            if !keys.contains(&m.0) { keys.push(m.0); }
+        }
+    }
+    for key in keys {
+        let _ = write!(text, "\t{}\t{}\t{}", name(key)?, salvage::gathered(key, &all), salvage::gathered(key, &stashed));
+    }
+    Ok(text)
+}
+
+// Kind, rarity, durability in hundredths and maximum of each worn piece.
+fn repair(word: u32, rest: &[u32]) -> String {
+    let worn: Vec<_> = rest.chunks_exact(4).map(|w| (upkeep::cost(w[0], w[2] == 0), w[1], w[2], w[3])).collect();
+    let (maxima, last) = salvage::mend(word, &worn);
+    let mut text = format!("OK\t{}\t{}", salvage::repairs(&worn), last);
+    for (w, n) in worn.iter().zip(&maxima) {
+        let _ = write!(text, "\t{}\t{}", if salvage::damaged(*w) { w.0 } else { 0 }, n);
+    }
+    text
+}
+
+// Outcome, source, zone, opponent and experience of each record, the newest first. The answer
+// holds the number of rows and of pages, then the ages of the rows on the wanted page.
+fn list(best: bool, wanted: usize, filter: salvage::Facts, rest: &[u32]) -> String {
+    let rows: Vec<salvage::Row> = rest.chunks_exact(5).enumerate()
+        .filter(|(_, f)| salvage::shows(filter, (f[0], f[1], f[2], f[3])))
+        .map(|(age, f)| (age as u32, f[4])).collect();
+    let mut shown: Vec<_> = rows.iter().map(|r| (salvage::ahead(best, &rows, *r), r.0))
+        .filter(|r| salvage::page(r.0) == wanted).collect();
+    shown.sort_unstable();
+    let mut text = format!("OK\t{}\t{}", rows.len(), salvage::pages(rows.len()));
+    for (_, age) in shown { let _ = write!(text, "\t{}", age); }
+    text
+}
+
+fn request(line: &str) -> Result<String, &'static str> {
+    let (verb, text) = line.split_once('\t').ok_or(INVALID)?;
+    let fields: Vec<u32> = text.split('\t').map(|f| f.parse().map_err(|_| INVALID)).collect::<Result<_, _>>()?;
+    match (verb, fields.as_slice()) {
+        ("SALE", lots) if lots.len() % 2 == 0 => {
+            let lots: Vec<_> = lots.chunks_exact(2).map(|p| (p[0], p[1])).collect();
+            let (count, gold) = salvage::sale(true, 0, &lots)?;
+            Ok(format!("OK\t{}\t{}", count, gold))
+        }
+        ("DRINK", &[key, found, recovering, hp, maximum]) => {
+            let p = artisan::part(key).ok_or(INVALID)?;
+            let effect = if p.effect == "heal_flat" { 1 } else { 2 };
+            Ok(format!("OK\t{}", salvage::drink(found == 1, effect, recovering == 1, p.value, hp, maximum)?))
+        }
+        ("EFFECT", &[key]) => {
+            let p = artisan::part(key).ok_or(INVALID)?;
+            Ok(format!("OK\t{}", gear_text::effect(p.effect, p.value, p.duration)))
+        }
+        ("DIFF", &[index, base, roll, worn]) => {
+            let key = [1,4,9,5,6,7,2,3,8,10,11].get(index as usize).copied().ok_or(INVALID)?;
+            let plain = gear_text::values(1, &[], false).ok_or(INVALID)?;
+            let raised = gear_text::values(1, &[(key, roll)], false).ok_or(INVALID)?;
+            let (up, delta) = salvage::change(base + (raised[index as usize] - plain[index as usize]), worn);
+            Ok(format!("OK\t{}{}", if up { "" } else { "-" }, delta))
+        }
+        ("SHARE", &[damage, hp, enemy]) => {
+            let blows = [
+                gear_text::Blow { round:1, own:true, damage, hp, enemy, missed:false },
+                gear_text::Blow { round:1, own:false, damage:0, hp, enemy, missed:true },
+            ];
+            let text = gear_text::fight(&gear_text::Fight { outcome:"Victory", player:"Hazel", mob:"Forest Rat", zone:"Forest Edge",
+                time:"now", maximum:100, enemy:20, blows:&blows, xp:14, skills:&[("melee", 7)], loot:&[("Copper Ore".to_string(), 3)] });
+            Ok(format!("OK\t{}", text.replace('\n', "|")))
+        }
+        ("SINGLE", &[zone, found, ref piece @ ..]) if piece.len() == 5 =>
+            single(artisan::station(zone) != 0, found == 1, piece),
+        ("BATCH", &[zone, ref rest @ ..]) if rest.len() % 6 == 0 => batch(artisan::station(zone) != 0, rest),
+        ("REPAIR", &[word, ref rest @ ..]) if rest.len() % 4 == 0 => Ok(repair(word, rest)),
+        ("LIST", &[best, wanted, outcome, source, zone, opponent, ref rest @ ..]) if rest.len() % 5 == 0 =>
+            Ok(list(best == 1, wanted as usize, (outcome, source, zone, opponent), rest)),
+        _ => Err(INVALID),
+    }
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match request(&line?) {
+            Ok(row) => writeln!(out, "{}", row)?,
+            Err(code) => writeln!(out, "ERR\t{}", code)?,
+        }
+        out.flush()?;
+    }
+    Ok(())
+}

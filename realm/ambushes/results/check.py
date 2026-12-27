@@ -57,14 +57,14 @@ EXPECTED = {
         projected=dict(accepted=56, defeats=3, draws=1, drinks=6, elite=1, forest=6, fractional=9, idle=4,
                        locked=2, mixed=12, multiple=8, refunded=259, rounds=221, spent=1041, travel=4,
                        wins=16, world=5),
-        input_sha256="a6bf16a85f9a6657edf643911b678a0522f601f1f3c0be99559a193db9881bd8",
+        input_sha256="b9a98d73a2f837bc01dce47830b099e13a8373ecd5727bb4b5543adb142e227c",
         reference_sha256="ea6188aea89b044071b23bbf4ccda072cccfa62c5aeb4f55fd2756068dd580e2",
         saves_sha256="420f58ef23181c3bd54c7bccd21532f6ca7f610cdaa9f647f26a260919296f03"),
     "patrol_varied": dict(
         counts=dict(battles=909, interleaved=84, journeys=400, longOffers=64, multiple=156,
                     named=80, reopened=400, rounds=6196, stale=400),
-        input_sha256="38a7e68c78e80684591cdea7fda6e43f22717a22e082c05b0059d2e5731f2720",
-        largest=2344, saves_sha256="162986e42f293f4407d8f5a0cc2dc1b631ba7913eafea71959b25414e9457139"),
+        input_sha256="5553cf5f8d1c9bebe525c5bc99d9d6b6abb4f2a9d79d217255b63b7ea4b5733e",
+        largest=2757, saves_sha256="8762f6b71145e277a86b0a37ff25070f43ba65fef952093b6909cfb106bb486b"),
 }
 
 
@@ -93,8 +93,27 @@ def evidence(name, data):
     exact(data, EXPECTED[name], name)
 
 
+# These are the two trips recorded before focus selection and saved fight summaries.
+MEASURED = {
+    "patrol_restart": dict(EXPECTED["patrol_restart"],
+        input_sha256="a6bf16a85f9a6657edf643911b678a0522f601f1f3c0be99559a193db9881bd8"),
+    "patrol_varied": dict(EXPECTED["patrol_varied"],
+        input_sha256="38a7e68c78e80684591cdea7fda6e43f22717a22e082c05b0059d2e5731f2720",
+        largest=2344, saves_sha256="162986e42f293f4407d8f5a0cc2dc1b631ba7913eafea71959b25414e9457139"),
+}
+
+
 def observations(build):
-    recorded.observations(build, HERE, evidence)
+    def measured(name, data):
+        exact(data, MEASURED[name], name)
+
+    for name, record in build["observations"].items():
+        capture = {"observations": {name: record}}
+        if name in MEASURED:
+            recorded.observations(capture, REALM / "friends/results", measured)
+            evidence(name, recorded.read(name, HERE))
+        else:
+            recorded.observations(capture, HERE, evidence)
     report = (HERE / "REPORT.md").read_text(encoding="utf8").splitlines()
     recorded.check_table(report, coverage_table(), "coverage")
 

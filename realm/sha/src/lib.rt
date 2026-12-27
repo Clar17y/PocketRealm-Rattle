@@ -202,15 +202,13 @@ pub fn sha1(message: &[u8]) -> [u8; 20]
     bytes(resume(INITIAL, 0, message))
 }
 
-const ALPHABET: [u8; 64] = *b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
 /// Validate a canonical padded nonce of 16 bytes, then hash its original text.
 #[never_panics]
 pub fn accept(key: &[u8]) -> Option<Vec<u8>> {
     if key.len() != 24 || key.get(22..)? != b"==" {
         return None;
     }
-    let nonce = base64::read_base64(key.get(..22)?, &ALPHABET)?;
+    let nonce = base64::read_base64(key.get(..22)?, &base64::STANDARD)?;
     if nonce.len() != 16 {
         return None;
     }
@@ -218,7 +216,7 @@ pub fn accept(key: &[u8]) -> Option<Vec<u8>> {
     input.extend_from_slice(key);
     input.extend_from_slice(b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
     let mut out = Vec::new();
-    base64::push_base64(&mut out, &sha1(&input), &ALPHABET);
+    base64::push_base64(&mut out, &sha1(&input), &base64::STANDARD);
     out.push(b'=');
     Some(out)
 }

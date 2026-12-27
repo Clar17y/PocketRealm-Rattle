@@ -336,7 +336,7 @@ pub fn deliver(q: &mut rack::Rack, list: &mut Ledger, id: u32, kind: u32,
 }
 
 pub fn settle(g: &mut Game, receipt: &Receipt, at: u64) {
-    if !matches!(receipt, Receipt::Discarded(_, _) | Receipt::Repaired(_, _, 0)) { return; }
+    if !matches!(receipt, Receipt::Discarded(_, _) | Receipt::Repaired(_, _, 0) | Receipt::RepairedAll(..)) { return; }
     let lost: Vec<u32> = g.deliveries.rows.iter().filter(|d| d.removed == 0 &&
         g.rack.items.binary_search_by_key(&d.item(), |v| v.id).is_err()).map(|d| d.serial).collect();
     for serial in lost { g.deliveries.retire(serial, g.version, at); }

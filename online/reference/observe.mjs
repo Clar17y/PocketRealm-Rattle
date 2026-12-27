@@ -77,7 +77,7 @@ async function interleave(db, change, send) {
           AND pg_backend_pid() = ANY(pg_blocking_pids(pid))) AS blocked`)
         if (row.blocked) {
           if (change.kind === 'bracket') {
-            await tx.pvpRating.update({ where: { playerId: change.defender }, data: { rating: 1500 } })
+            await tx.pvpRating.update({ where: { playerId: change.defender }, data: { rating: 1500, bestRating: 1500 } })
           } else {
             await tx.guildExpedition.update({ where: { id: change.lock }, data: { roundNumber: 1 } })
           }

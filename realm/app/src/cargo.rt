@@ -7,7 +7,7 @@ use crate::state::{Game, Outcome, Receipt, BAD_SAVE, number, as_u32};
 use crate::{gear, goods, hunt, production};
 use std::fmt::Write;
 
-const STACKS: u32 = 18;
+pub const STACKS: u32 = 18;
 const HEALTH: usize = 8;
 const ALL_STACKS: usize = 18 + 76 + 12;
 
@@ -17,7 +17,7 @@ fn stack_index(code: u32) -> Option<usize> {
     Some(index as usize)
 }
 
-fn valid_drop(code: u32, quantity: u32) -> bool {
+pub fn valid_drop(code: u32, quantity: u32) -> bool {
     quantity > 0 && quantity <= field::MAX_STOCK
         && ((code > 0 && code <= 38) || goods::world_key(code))
         && (quantity == 1 || goods::stackable(code))
@@ -307,7 +307,7 @@ pub fn settle(before: &Game, after: &mut Game, claim: bool, now: u64) {
     after.bag.pending.retain(|s| pack::active(s.at, now));
 }
 
-fn quantity(g: &Game, item: u32, stash: bool) -> Outcome<u32> {
+pub fn quantity(g: &Game, item: u32, stash: bool) -> Outcome<u32> {
     if item == 0 { return Err("NOT_FOUND"); }
     if goods::extra(item) { return Ok(goods::count(g, item, stash)); }
     if item <= STACKS {
@@ -391,6 +391,58 @@ pub fn discard(g: &mut Game, item: u32, amount: u32, stash: bool) -> Outcome<Rec
     Ok(Receipt::Discarded(item, removed))
 }
 
+/// Potion keys on the storage pages are cargo keys, including the extra stacks.
+pub fn potion(g: &mut Game, time: u64, key: u32, stored: bool) -> Outcome<Receipt> {
+    let v = camp::view(&g.hero, time)?;
+    let found = quantity(g, key, stored).unwrap_or(0) != 0;
+    let (effect, value) = match artisan::part(key) {
+        Some(p) if p.effect == "heal_flat" => (1, p.value),
+        Some(p) if !p.effect.is_empty() => (2, p.value),
+        _ => (0, 0),
+    };
+    let healed = salvage::drink(found, effect, g.hero.recovery != 0, value, v.hp, v.max_hp)?;
+    if stored { *balances(g, key)?.1 -= 1; } else { consume(g, key, 1)?; }
+    g.hero.hp = v.hp + healed;
+    g.hero.hp_at = time;
+    Ok(Receipt::Drank(key, stored, healed))
+}
+
+pub fn unit_price(key: u32) -> u32 {
+    match key {
+        1..=6 | 14..=18 => 1,
+        7..=13 => workshop::price(key - 7),
+        _ => goods::price(key),
+    }
+}
+
+// Price every accepted row against the same inventory. A repeated stack
+// contributes once, a repeated group of pristine gear once per available copy.
+pub fn sell_batch(g: &mut Game, items: &[u32]) -> Outcome<Receipt> {
+    if items.is_empty() || items.len() > salvage::BATCH { return Err("INVALID_FORM"); }
+    if !in_town(g) { return Err("NOT_IN_TOWN"); }
+    let mut rows = Vec::new();
+    let mut lots = Vec::new();
+    for (i, &key) in items.iter().enumerate() {
+        let earlier = items[..i].iter().filter(|&&k| k == key).count() as u32;
+        let mut row = key;
+        let lot = if goods::stackable(key) {
+            (unit_price(key), if earlier == 0 { carried(g, key) } else { 0 })
+        } else if let Ok(o) = crate::scrap::selection(g, key, earlier) {
+            if !o.counted { row = STACKS + o.key; }
+            if o.stored || o.piece.worn || (!o.counted && rows.contains(&row)) { (0, 0) }
+            else { (gear::price(&o.piece), 1) }
+        } else { (0, 0) };
+        rows.push(if lot.0 > 0 && lot.1 > 0 { row } else { 0 });
+        lots.push(lot);
+    }
+    let (count, gold) = salvage::sale(true, g.field.gold, &lots)?;
+    for (key, (_, units)) in rows.into_iter().zip(lots) {
+        if key != 0 { discard(g, key, units, false)?; }
+    }
+    g.field.gold += gold as u32;
+    Ok(Receipt::SoldBatch(count, gold))
+}
+
 pub fn drink(g: &mut Game, time: u64) -> Outcome<Receipt> {
     let mut s = g.shop.ok_or("NOT_FOUND")?;
     s.stock[2] = g.bag.stored[HEALTH];
@@ -411,40 +463,84 @@ pub fn credit(g: &mut Game, code: u32, quantity: u32) -> Outcome<()> {
     hunt::deposit(balances(g, code)?.0, quantity)
 }
 
-/// Everything that fits, with the oldest first. Whatever would lose a pick stays and waits.
-fn claim_all(g: &mut Game, time: u64) -> Outcome<Receipt> {
-    let mut taken = 0;
-    let mut reason = "LOOT_EXPIRED";
-    for session in g.bag.pending.clone() {
-        if !pack::active(session.at, time) { continue; }
-        let mut next = g.clone();
-        let picks: Vec<u32> = (0..session.items.len() as u32).collect();
-        match claim(&mut next, time, session.id, &picks) {
-            Ok(Receipt::Claimed(count, 0)) => {
-                *g = next;
-                taken += count;
-            }
-            Ok(_) => reason = "INVENTORY_FULL",
-            Err(code) => reason = code,
-        }
-    }
-    if taken == 0 { Err(reason) } else { Ok(Receipt::Claimed(taken, 0)) }
+// Session IDs increase in save order. A revision and both ends identify
+// the displayed suffix even when the oldest sessions expire before submit.
+pub fn bundle(g: &Game, now: u64) -> Option<(u32, u32)> {
+    let first = g.bag.pending.iter().find(|s| pack::active(s.at, now))?;
+    Some((first.id, g.bag.pending.last()?.id))
 }
 
-/// Sessions count from one. Zero stands for all of them.
-pub fn claim(g: &mut Game, time: u64, id: u32, picks: &[u32]) -> Outcome<Receipt> {
-    if id == 0 { return claim_all(g, time); }
+pub fn offered(g: &Game, time: u64, first: u32, last: u32) -> Outcome<&[Session]> {
+    let sessions = &g.bag.pending;
+    let from = sessions.binary_search_by_key(&first, |s| s.id).map_err(|_| "STALE_FORM")?;
+    if sessions.last().is_none_or(|s| s.id != last) || sessions[..from].iter().any(|s| pack::active(s.at, time)) {
+        return Err("STALE_FORM");
+    }
+    Ok(&sessions[from..])
+}
+
+// Credit a single session on a candidate. Each pick spends one slot
+// from the shared budget, even when it merges into an existing stack.
+fn take(g: &mut Game, time: u64, id: u32, picks: &[u32], free: u32) -> Outcome<(u32, u32)> {
     let i = g.bag.pending.iter().position(|s| s.id == id).ok_or("LOOT_EXPIRED")?;
     let session = g.bag.pending.remove(i);
     if !pack::active(session.at, time) { return Err("LOOT_EXPIRED"); }
     let count = session.items.len() as u32;
-    let selected = pack::selection(count, capacity(g, time).available, picks);
+    let selected = pack::selection(count, free, picks);
     for &slot in &selected {
         let entry = &session.items[slot as usize];
         credit(g, entry.code, entry.quantity)?;
     }
     let accepted = selected.len() as u32;
-    Ok(Receipt::Claimed(accepted, count-accepted))
+    Ok((accepted, count - accepted))
+}
+
+/// The shortcut takes only whole sessions. Explicit selections discard
+/// unpicked entries and share one provisional budget across the bundle.
+pub fn group(g: &mut Game, time: u64, selection: Option<(u32, u32, &[(u32, u32)])>) -> Outcome<Receipt> {
+    let sessions = match selection {
+        Some((first, last, _)) => offered(g, time, first, last)?,
+        None => &g.bag.pending[..],
+    };
+    let rows: Vec<_> = sessions.iter().map(|s| (s.id, s.at, s.items.len() as u32)).collect();
+    let mut free = capacity(g, time).available;
+    let (mut taken, mut lost, mut expired) = (0, 0, false);
+    let mut reason = "LOOT_EXPIRED";
+    for (id, at, count) in rows {
+        if !pack::active(at, time) {
+            expired |= selection.is_some();
+            continue;
+        }
+        let picks: Vec<u32> = if let Some((_, _, all)) = selection {
+            all.iter().filter_map(|&(session, pick)| (session == id).then_some(pick)).collect()
+        } else {
+            free = capacity(g, time).available;
+            if count > free { reason = "INVENTORY_FULL"; continue; }
+            (0..count).collect()
+        };
+        let mut next = g.clone();
+        match take(&mut next, time, id, &picks, free) {
+            Ok((kept, discarded)) => {
+                *g = next;
+                free -= kept;
+                taken += kept;
+                lost += discarded;
+            }
+            Err(code) if taken + lost == 0 => return Err(code),
+            Err(code) => return Ok(Receipt::ClaimNotice(taken, lost, expired, Some(code))),
+        }
+    }
+    if taken + lost == 0 { return Err(reason); }
+    if expired { return Ok(Receipt::ClaimNotice(taken, lost, true, None)); }
+    Ok(Receipt::Claimed(taken, lost))
+}
+
+/// Sessions count from one. Zero stands for all of them.
+pub fn claim(g: &mut Game, time: u64, id: u32, picks: &[u32]) -> Outcome<Receipt> {
+    if id == 0 { return group(g, time, None); }
+    let free = capacity(g, time).available;
+    let (kept, discarded) = take(g, time, id, picks, free)?;
+    Ok(Receipt::Claimed(kept, discarded))
 }
 
 // One budget runs through a whole action. Overflow is flushed after each
@@ -453,6 +549,8 @@ pub struct Awards {
     free: u32,
     seen: [bool; ALL_STACKS],
     overflow: Vec<Drop>,
+    // Accepted since the last fight.
+    given: Vec<(u32, u32)>,
 }
 
 impl Awards {
@@ -466,7 +564,7 @@ impl Awards {
                 *flag = w.goods.carried[i] != 0;
             }
         }
-        Awards { free:capacity(g, time).available, seen, overflow:Vec::new() }
+        Awards { free:capacity(g, time).available, seen, overflow:Vec::new(), given:Vec::new() }
     }
 
     fn offer(&mut self, code: u32, amount: u32) -> Outcome<bool> {
@@ -476,6 +574,10 @@ impl Awards {
         self.free = left;
         if give {
             if let Some(i) = stack { self.seen[i] = true; }
+            match self.given.iter_mut().find(|item| item.0 == code) {
+                Some(item) => hunt::deposit(&mut item.1, amount)?,
+                None => self.given.push((code, amount)),
+            }
         } else {
             if stack.is_some() {
                 if let Some(item) = self.overflow.iter_mut().find(|d| d.code == code) {
@@ -539,6 +641,9 @@ impl Awards {
     pub fn flush(&mut self, bag: &mut Bag, now: u64) -> Outcome<()> {
         bag.defer(now, std::mem::take(&mut self.overflow))
     }
+
+    /// What one fight put into the backpack.
+    pub fn finds(&mut self) -> Vec<(u32, u32)> { std::mem::take(&mut self.given) }
 }
 
 #[cfg(test)]
@@ -563,7 +668,7 @@ mod tests {
                 stats:attributes::starter(), worn:[0;12], form:styles::PLAIN, boon:crate::guild_log::Boon::NONE, level:0,
                 mask:0, at:NOW, offered:100, spent:100, tier:1, before:0, prior_exits:0,
                 skill_xp:0, character_xp:0, lost:0, start_hp:125, end_hp:125,
-                drops:[0; 12], events:Vec::new(), marks:crate::event_log::CALM, found:crate::event_log::NOTED,
+                drops:[0; 12], events:Vec::new(), marks:crate::event_log::CALM, found:crate::event_log::NOTED, cover:crate::wares::BARE,
             },
         });
         g.world = Some(World {
@@ -754,6 +859,94 @@ mod tests {
         }
     }
 
+    fn full_pack_in_town() -> Game {
+        let mut g = campaign(24);
+        // A second discard validates the field left by the first one.
+        // The wider map already implies the forest has been discovered.
+        g.field = field::travel(&g.field, NOW, 1, false).unwrap().field;
+        g.field = field::travel(&g.field, NOW, 0, false).unwrap().field;
+        g.world.as_mut().unwrap().pos.previous = 1;
+        g
+    }
+
+    #[test]
+    fn rooms_claim_across_sessions_and_confirm_departure() {
+        let mut g = full_pack_in_town();
+        for codes in [&[1, 2][..], &[3][..]] {
+            let mut a = Awards::new(&g, NOW);
+            for &code in codes { assert!(!a.receive(&mut g, code, 1).unwrap()); }
+            a.flush(&mut g.bag, NOW).unwrap();
+        }
+        for id in [1, 21] { single(&mut g, NOW, true, 18 + id, 1).unwrap(); }
+        let submit = |path, fields| {
+            let (rev, action) = crate::api::form(path, &format!("rev={}&{fields}", g.version))?;
+            g.change(rev, action, NOW)
+        };
+        let (picked, receipt) = submit("/play/claim-group", "first=1&through=2&pick=1.0&pick=2.0").unwrap();
+        assert!(matches!(receipt, Receipt::Claimed(2, 1)));
+        assert_eq!([1, 2, 3].map(|key| carried(&picked, key)), [1, 0, 1]);
+        assert!(picked.bag.pending.is_empty());
+        assert_eq!(submit("/play/claim-group", "first=2&through=2").err(), Some("STALE_FORM"));
+        assert_eq!(submit("/play/travel", "destination=1&leave=1&through=1").err(), Some("STALE_FORM"));
+        assert_eq!(submit("/play/travel", "destination=1").err(), Some("PENDING_LOOT"));
+        let (stayed, receipt) = submit("/play/travel", "destination=0&leave=1&through=2").unwrap();
+        assert!(stayed.bag.pending.is_empty());
+        assert!(matches!(receipt, Receipt::DepartureStopped(3, "ALREADY_IN_ZONE")));
+        let (left, receipt) = submit("/play/travel", "destination=1&leave=1&through=2").unwrap();
+        assert!(matches!(receipt, Receipt::WorldTravel));
+        assert_eq!((crate::world::zone(&left), left.version), (1, g.version + 3));
+        assert!(left.bag.pending.iter().all(|s| s.id > 2));
+    }
+
+    #[test]
+    fn rooms_group_skips_expiry_and_shares_one_slot() {
+        let mut g = campaign(24);
+        for (at, code) in [(NOW - 600_000, 1), (NOW - 1, 2), (NOW, 3)] {
+            let mut a = Awards::new(&g, NOW);
+            assert!(!a.receive(&mut g, code, 1).unwrap());
+            a.flush(&mut g.bag, at).unwrap();
+        }
+        single(&mut g, NOW, true, 19, 1).unwrap();
+        let form = format!("rev={}&first=1&through=3&pick=1.0&pick=2.0&pick=3.0", g.version);
+        let (rev, action) = crate::api::form("/play/claim-group", &form).unwrap();
+        let (next, receipt) = g.change(rev, action, NOW).unwrap();
+        assert_eq!([1, 2, 3].map(|key| carried(&next, key)), [0, 1, 0]);
+        assert!(next.bag.pending.is_empty());
+        let text = crate::page::activity(&next, &receipt, NOW).unwrap();
+        assert!(text.contains("1 claimed") && text.contains("1 discarded") && text.contains("expired"));
+    }
+
+    #[test]
+    fn rooms_discard_failure_keeps_the_suffix_and_first_error() {
+        let mut g = full_pack_in_town();
+        // A long-unused pool keeps its real timestamp across every discard.
+        g.hero.mana_at = NOW - camp::MAX_ELAPSED_MS - 1;
+        for code in [1, 2, 3] {
+            let mut a = Awards::new(&g, NOW);
+            assert!(!a.receive(&mut g, code, 1).unwrap());
+            a.flush(&mut g.bag, NOW).unwrap();
+        }
+        assert_eq!(g.change(g.version, Action::Travel(1), NOW).err(), Some("PENDING_LOOT"));
+        g.version = u32::MAX - 1;
+        let form = format!("rev={}&destination=1&leave=1&through=3", g.version);
+        let (rev, action) = crate::api::form("/play/travel", &form).unwrap();
+        let (stopped, receipt) = g.change(rev, action, NOW).unwrap();
+        assert_eq!(crate::world::zone(&stopped), 0);
+        assert_eq!(stopped.hero.mana_at, g.hero.mana_at);
+        assert_eq!(stopped.bag.pending.iter().map(|s| s.id).collect::<Vec<_>>(), [2, 3]);
+        assert!(crate::page::activity(&stopped, &receipt, NOW).unwrap().contains("REVISION_LIMIT"));
+    }
+
+    #[test]
+    fn rooms_recovery_precedes_cargo() {
+        let mut g = campaign(25);
+        assert_eq!(g.change(g.version, Action::Travel(1), NOW).err(), Some("OVER_ENCUMBERED"));
+        g.hero.hp = 0;
+        g.hero.recovery = 125;
+        assert_eq!(g.change(g.version, Action::Travel(1), NOW).err(), Some("IS_RECOVERING"));
+        assert_eq!(g.change(g.version, Action::Travel(0), NOW).err(), Some("ALREADY_IN_ZONE"));
+    }
+
     #[test]
     fn everything_that_fits_can_be_claimed_at_once() {
         let mut g = campaign(24);
@@ -768,17 +961,27 @@ mod tests {
         assert!(matches!(all(&g, NOW), Err("INVENTORY_FULL")));
         for id in [1, 21, 41] { single(&mut g, NOW, true, 18 + id, 1).unwrap(); }
         assert_eq!(capacity(&g, NOW).available, 3);
+        for picks in ["", "&pick=999", "&pick=0"] {
+            let body = format!("rev={rev}&session=0{picks}");
+            assert_eq!(crate::api::form("/play/claim", &body).err(), Some("INVALID_FORM"));
+        }
+        let (_, one) = crate::api::form("/play/claim", &format!("rev={rev}&session=4&pick=0")).unwrap();
+        let claimed = g.change(rev, one, NOW).unwrap().0;
+        assert_eq!(claimed.bag.pending.iter().map(|s| s.id).collect::<Vec<_>>(), [2, 3]);
         // Two slots go to the first session. The second needs two more and waits, and the third still fits.
         let (next, receipt) = all(&g, NOW).unwrap();
         assert!(matches!(receipt, Receipt::Claimed(3, 0)));
         assert_eq!(next.bag.pending.iter().map(|s| s.items[0].code).collect::<Vec<u32>>(), [2]);
         assert_eq!((gear::held(&next, 0), gear::held(&next, 1), carried(&next, 3), carried(&next, key)), (22, 1, 1, 0));
-        // A full stack holds back only its own session.
+        // A real credit error preserves the failed session and the suffix.
         g.world.as_mut().unwrap().goods.carried[0] = field::MAX_STOCK;
-        g.bag.pending.retain(|s| s.id != 2);
+        for id in [61, 81] { single(&mut g, NOW, true, 18 + id, 1).unwrap(); }
         let (next, receipt) = all(&g, NOW).unwrap();
-        assert!(matches!(receipt, Receipt::Claimed(1, 0)));
-        assert_eq!((next.bag.pending.len(), next.bag.pending[0].items.len(), carried(&next, 2)), (1, 2, 0));
+        assert_eq!((next.bag.pending.len(), carried(&next, 2), carried(&next, 3)), (2, 0, 0));
+        let text = crate::page::activity(&next, &receipt, NOW).unwrap();
+        assert!(text.contains("2 claimed") && text.contains("STOCK_LIMIT"));
+        g.bag.pending.retain(|s| s.id != 2);
+        assert!(matches!(all(&g, NOW), Err("STOCK_LIMIT")));
         g.bag.pending.retain(|s| s.id == 3);
         assert!(matches!(all(&g, NOW), Err("STOCK_LIMIT")));
         assert!(matches!(all(&g, NOW + 600_000), Err("LOOT_EXPIRED")));

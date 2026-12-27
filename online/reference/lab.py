@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+from collections import Counter
 from contextlib import contextmanager, ExitStack
 import io
 import json
@@ -227,6 +228,38 @@ def run_client(docker, run, server):
                 client.kill()
 
 
+def recording_files(docker, node, args, output, partial):
+    fresh = "--fresh" in args
+    if not partial and (fresh or not args or output):
+        return ["."], None
+    completed = args
+    failure = None
+    if partial:
+        # The container also holds old recordings. Trust only this run's manifest.
+        # The client creates it right before the first suite.
+        try:
+            completed = _run(*docker, "exec", node, "cat", "/tmp/recorded-suites").splitlines()
+        except CommandError as cause:
+            raise CommandError("record failed (client exit 2), copied nothing: "
+                               f"no list of completed suites ({cause})") from cause
+        allowed = {p.stem for p in (HERE / "cases").glob("*.mjs")}
+        requested = allowed if fresh or not args else args
+        if not set(completed) <= allowed & set(requested):
+            raise CommandError("invalid list of completed recordings")
+        missing = sorted(Counter(requested) - Counter(completed))
+        failure = "record failed (client exit 2)"
+        if missing:
+            failure += ", failed suites: " + ", ".join(missing)
+        if not completed or (fresh and not output):
+            raise CommandError(f"{failure}, copied nothing")
+
+    names = ["routes.json", "environment.json"]
+    if fresh:
+        names += ["world.json.gz", "players.json.gz"]
+    names.extend(suite + ".json.gz" for suite in dict.fromkeys(completed))
+    return names, failure
+
+
 def launch(argv):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--game", type=Path, default=Path("game"), help="Git repo containing 49b2bb4e")
@@ -284,7 +317,8 @@ def launch(argv):
             clock.append("REFERENCE_NATIVE=1")
         run = [*docker, "exec", "-i", node, *clock, "node", "reference/run.mjs", opt.action, *args]
         code = run_client(docker, run, server)
-        if code:
+        partial = code == 2 and opt.action == "record"
+        if code and not partial:
             if code == 1 and opt.action == "replay":
                 _run(*docker, "exec", node, "test", "-f", "/tmp/replay-differences")
                 return 1
@@ -293,14 +327,17 @@ def launch(argv):
             folder = "measurements" if opt.action == "bench" else "recordings"
             if opt.action == 'bench' and '--live' in args:
                 folder += '/live'
+            if opt.action == "record":
+                names, failure = recording_files(docker, node, args, opt.output, partial)
+            else:
+                names = ["."]
             dest = opt.output or HERE / folder
             dest.mkdir(parents=True, exist_ok=True)
-            names = ["."]
-            if opt.action == "record" and args and "--fresh" not in args and not opt.output:
-                names = ["routes.json", "environment.json", *(suite + ".json.gz" for suite in args)]
             for name in names:
                 subprocess.run([*docker, "cp", node + f":/game/reference/{folder}/{name}", dest],
                                check=True)
+            if partial:
+                raise CommandError(f"{failure}, copied completed suites")
 
 
 def main(argv=None):

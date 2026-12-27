@@ -21,7 +21,7 @@ from build_restart import journal
 from compare import canonical, check, request
 from gear_restart import EQUIP, FIGHT, REMOVE
 from hunt_bench import schedule, verify_fight
-from hunt_compare import compare_bytes
+from hunt_compare import before_history, compare_bytes
 from hunt_restart import patch
 from journey_bench import word
 from lifecycle import NOW, fixture, ok, preserved, refused_start, reject
@@ -174,7 +174,7 @@ def fight_form(port, rev, plan, player=""):
     path = prefix + FIGHT
     bodies = [[(a["name"], a["value"]) for a in fields] for action, fields in page.forms
               if action == path]
-    expected = ([("player", player)] if player else []) + [("rev", str(rev)), ("mob", str(plan.mob))]
+    expected = ([("player", player)] if player else []) + [("rev", str(rev)), ("terms", "0-0-0"), ("mob", str(plan.mob))]
     check("one matching hunt form", bodies.count(expected), 1)
     return path, dict(expected)
 
@@ -334,7 +334,7 @@ def named(binary, assets, refusals):
             with untouched(save, FIRST):
                 unread(port, path, body, target)
                 log = report(scoped(request(port, f"/c/{FIRST}/encounter"), FIRST, 4).html, NAMED)
-                raw = target.read_bytes()
+                raw = before_history(target.read_bytes())
                 # Vitality zero, no starter claim. Two enemy hits on the
                 # creation buckler, preserved with the off-hand replay.
                 row = (BUCKLER[0], 3994, 40, 1)
@@ -389,7 +389,7 @@ def zones(binary, assets, refusals):
             # The previous zone is a free return. The locked Fire Bolt
             # now defends. At 19 stamina Heavy Attack also has to defend.
             second = report(ok(request(port, *fight_form(port, 46, LOCKED))), LOCKED)
-            raw = save.read_bytes()
+            raw = before_history(save.read_bytes())
             forms = {1: (2, 2, 0), 16: (2, 2, 0)}
             # The free trip retained an idle template journey. The two
             # hunt records beneath it are still separate PR17 reports.

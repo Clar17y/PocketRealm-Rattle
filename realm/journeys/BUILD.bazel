@@ -1,0 +1,17 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "journeys",
+    deps = [
+        "//curves:curves",
+        "//power:power",
+        "//realm/roster:roster",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "journeys_test",
+    size = "small",
+    crate = ":journeys",
+)

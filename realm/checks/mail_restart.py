@@ -19,6 +19,7 @@ from typing import NamedTuple
 from unittest.mock import patch as replaced
 
 import friend_restart as party
+from chat_records import forest_home
 from friend_restart import A, B, C, NAMES, NOW, canonical, expect, fixture, guard, require, world
 from build_restart import player
 from hunt_restart import patch
@@ -343,7 +344,8 @@ def hidden(client, row):
 
 def others(client):
     """The pages of a player without letters. They have no mail forms, which mail_stress.py compares."""
-    return [expect(client.request(path), 200) for path in ("/", "/mail", "/mail/sent/1", "/mail/compose")]
+    home = forest_home(expect(client.request("/"), 200))
+    return [home, *(expect(client.request(path), 200) for path in ("/mail", "/mail/sent/1", "/mail/compose"))]
 
 
 def relationships(save, a, b, draft):

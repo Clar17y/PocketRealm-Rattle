@@ -145,7 +145,7 @@ export default async function ({ db, users, call, refuse, missing }) {
   // ── 5. Guild creation, settings, specialization, project validation ─────
   await db.turnBank.updateMany({
     where: { playerId: { in: [a.id, d.id] } },
-    data: { currentTurns: 100000 },
+    data: { currentTurns: 60000 },
   })
 
   await refuse(400, 'INVALID_NAME', 'guild-create-blank-name', 'a', 'POST /guild', {

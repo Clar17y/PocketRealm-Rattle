@@ -16,7 +16,7 @@ from build_compare import NAMES, STARTER, prefix
 from compare import canonical, check, encode, request
 from gear_compare import encode as legacy
 from hunt_bench import mouse
-from hunt_compare import compare_bytes
+from hunt_compare import before_history, compare_bytes
 from hunt_restart import patch
 from journey_restart import field
 from lifecycle import HERO, NOW, fixture, frame, ok, preserved, refused_start, reject
@@ -93,7 +93,7 @@ class Campaign:
         self.logs[path] = page
         self.histories[bit] = self.stats
         self.rev += 1
-        raw = self.save.read_bytes()
+        raw = before_history(self.save.read_bytes())
         head = prefix(self.stats, self.histories)
         check("history prefix", raw[:len(head)], head)
         self.inner = raw[len(head):]

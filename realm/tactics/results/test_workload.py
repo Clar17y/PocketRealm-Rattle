@@ -85,7 +85,7 @@ def body(name, mode):
     html = f'<a href="{base}/">{name}</a><a href="/characters">Characters</a><div class="layout">'
 
     def form(path, **extra):
-        fields = dict(player=name, rev=rev, **extra)
+        fields = dict(player=name, rev=rev, terms="0-0-0", **extra)
         inputs = "".join(f'<input type="hidden" name="{k}" value="{v}">' for k, v in fields.items())
         return f'<form method="post" action="{base}{path}">{inputs}</form>'
 
@@ -178,7 +178,7 @@ class Workload(unittest.TestCase):
                 self.assertEqual((port, path, form, calls), (42, "/characters", None, 0))
                 return 200, directory.encode()
             self.assertEqual((port, path, dict(form), calls),
-                             (42, "/c/Hunter_20/play/fight", dict(player="Hunter_20", rev="42", mob="1"), 100))
+                             (42, "/c/Hunter_20/play/fight", dict(player="Hunter_20", rev="42", terms="0-0-0", mob="1"), 100))
             if fault == "stale write":
                 stamps[save] += 1
             return (200 if fault == "stale" else 409), b"<small>STALE_FORM</small>"
@@ -188,7 +188,8 @@ class Workload(unittest.TestCase):
             i, j = divmod(calls, 5)
             plan, mode = self.cycles[i], MODES[j]
             name = plan.name
-            fields = {"fight": dict(player=name, rev="42", mob="1"), "reset": dict(player=name, rev="43")}
+            fields = {"fight": dict(player=name, rev="42", terms="0-0-0", mob="1"),
+                      "reset": dict(player=name, rev="43", terms="0-0-0")}
             self.assertEqual((port, path, None if form is None else dict(form)),
                              (42, "/c/" + name + PATHS[j], fields.get(mode)))
             calls += 1

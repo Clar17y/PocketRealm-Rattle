@@ -21,7 +21,7 @@ The original stores passwords with bcrypt at cost 10. The pinned Rattle library 
 - Wrong invitations and codes are not limited, because nobody can guess 256 random bits. The original allows five registrations in 15 minutes from each network address.
 - Five wrong current passwords close the change of the password for up to 15 minutes. The original doesn't limit them.
 - A new password works at once. It lifts a lock and ends an unused recovery code. The original does neither.
-- Six of the twenty original settings have an effect here. The save format has room for all of them.
+- Sixteen of the twenty original settings have an effect here. The save format has room for all of them.
 
 ## Proof coverage
 
@@ -44,7 +44,7 @@ All 35 new deliberate faults were refused, 20 of them with a printed counterexam
 | [Warnings](account_replay.json) | All 30 pairs of rarity and threshold, and 5,950 pairs of current and maximum health up to 1,037 |
 | [Quick rest](account_replay.json) | 74,470 calls of the original's button |
 | [Hash functions](digest_replay.json) | 2,327 rows against OpenSSL, among them 6 published vectors and one password with a million rounds |
-| [Private games](account_restart.json) | At least 306 replies and 288 copies of save files searched for every password, code and cookie |
+| [Private games](account_restart.json) | At least 316 replies and 288 copies of save files searched for every password, code and cookie |
 | [Damaged files](account_restart.json) | 12 altered account files, all refused |
 | [Interrupted writes](account_restart.json) | 2 moments, before and after the new account file replaced the old one |
 

@@ -1,0 +1,100 @@
+from Prim.Native.Nat use ℕ, min, max, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, true, false
+
+-- The gate. Nothing about the form or the address takes part.
+abbrev pub allowed : Bool → Bool → Bool → Bool
+allowed host token fresh = cond host (cond token fresh false) false
+
+abbrev pub within : ℕ → ℕ → ℕ → Bool
+within low high value = cond (ltb value low) false (cond (ltb high value) false true)
+
+-- Natural subtraction clamps at zero: in the original a lowered level takes
+-- nothing back.
+abbrev pub points : ℕ → ℕ → ℕ
+points current level = level - current
+
+abbrev pub day : ℕ
+day = 86400000
+
+-- Champion time. An end of zero means never granted.
+abbrev pub active : ℕ → ℕ → Bool
+active until now = ltb now until
+
+abbrev pub start : ℕ → ℕ → ℕ
+start until now = cond (ltb now until) until now
+
+abbrev pub extended : ℕ → ℕ → ℕ → ℕ
+extended until now days = start until now + days * day
+
+-- Resuming a stored decision: 0 apply, 1 only record, 2 conflict.
+abbrev pub resume : Bool → Bool → ℕ
+resume before after = cond before 0 (cond after 1 2)
+
+-- Ticket states in the order of the original list:
+-- 0 new, 1 needs_info, 2 duplicate, 3 accepted, 4 rejected, 5 security,
+-- 6 known_issue, 7 closed.
+abbrev pub closed : ℕ → Bool
+closed state = cond (eqb state 2) true (cond (eqb state 4) true (eqb state 7))
+
+abbrev pub changed : ℕ → ℕ → Bool
+changed current wanted = cond (eqb current wanted) false true
+
+-- Closing time after a real change of state. Zero means none.
+abbrev pub closing : ℕ → ℕ → ℕ → ℕ
+closing state kept now = cond (closed state) (cond (eqb kept 0) now kept) 0
+
+abbrev pub listed : ℕ → Bool
+listed state = ltb state 2
+
+abbrev pub page : ℕ → ℕ
+page wanted = min (cond (eqb wanted 0) 100 wanted) 500
+
+abbrev pub more : ℕ → ℕ → Bool
+more found limit = ltb limit found
+
+-- Privacy: 0 public_candidate, 1 private, 2 not_sure.
+abbrev pub withheld : ℕ → Bool
+withheld privacy = cond (eqb privacy 0) false true
+
+-- Figures. A status below 400 is a success.
+abbrev pub class : ℕ → ℕ
+class status = cond (ltb status 400) 0 (cond (ltb status 500) 1 2)
+
+-- The first of ten doubling limits from 25 ms that a duration does not
+-- exceed, otherwise the open bucket 10.
+abbrev pub bucket : ℕ → ℕ
+bucket d =
+    cond (ltb 25 d) (cond (ltb 50 d) (cond (ltb 100 d) (cond (ltb 200 d)
+    (cond (ltb 400 d) (cond (ltb 800 d) (cond (ltb 1600 d) (cond (ltb 3200 d)
+    (cond (ltb 6400 d) (cond (ltb 12800 d) 10 9) 8) 7) 6) 5) 4) 3) 2) 1) 0
+
+abbrev pub slot : ℕ → ℕ → ℕ
+slot rank count = min (max rank 1) count - 1
+
+abbrev pub mean : ℕ → ℕ → ℕ
+mean total count = total / count + cond (ltb (2 * (total % count)) count) 0 1
+
+-- The length of a report period and the width of one step in its series.
+abbrev pub period : ℕ → ℕ × ℕ
+period kind = cond (eqb kind 0) (3600000, 60000) (cond (eqb kind 1) (21600000, 300000)
+    (cond (eqb kind 2) (86400000, 900000) (cond (eqb kind 3) (604800000, 3600000) (2592000000, 21600000))))
+
+abbrev pub grain : ℕ → ℕ
+grain age = cond (ltb age 3600000) 60000 (cond (ltb age 21600000) 300000
+    (cond (ltb age 86400000) 900000 (cond (ltb age 604800000) 3600000 21600000)))
+
+abbrev pub floor : ℕ → ℕ → ℕ
+floor time size = (time / size) * size
+
+-- Readiness: 0 ok, 1 error, 2 shutting down.
+abbrev pub ready : Bool → Bool → Bool → ℕ
+ready stopping files sessions = cond stopping 2 (cond files (cond sessions 0 1) 1)
+
+-- Notices.
+abbrev pub told : Bool → Bool → Bool
+told wanted subscribed = cond wanted subscribed false
+
+-- The sweep: 0 nothing, 1 tell and disarm, 2 arm again.
+abbrev pub sweep : Bool → Bool → ℕ
+sweep capped armed = cond capped (cond armed 1 0) (cond armed 0 2)

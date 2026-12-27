@@ -2,10 +2,6 @@ use super::Checked;
 use crate::{Call, Input};
 use crate::check::Fields;
 
-pub fn get_cooldown(_call: &Call) -> Checked {
-    Ok(Input::Empty)
-}
-
 pub fn post_fight(call: &Call) -> Checked {
     let mut body = Fields::new(&call.body);
     let mob_template_id = body.at("mobTemplateId").text().uuid().get();

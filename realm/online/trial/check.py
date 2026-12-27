@@ -940,12 +940,12 @@ def private(program):
         """)
 
     expected = structure()
-    assert len({row[0] for row in expected if len(row) == 8}) == 10
+    assert len({row[0] for row in expected if len(row) == 8}) == 11
     sql("ALTER SCHEMA rattle RENAME TO trial_saved;")
     try:
         with server(program):
             assert structure() == expected
-        sql("""DROP TABLE rattle.week_jobs, rattle.week_scores, rattle.pending_loot, rattle.season_board;
+        sql("""DROP TABLE rattle.week_jobs, rattle.week_scores, rattle.pending_loot, rattle.season_board, rattle.merge_failures;
                DROP INDEX rattle.receipts_made;
                INSERT INTO rattle.attempts VALUES ('kept',4102444800000,7);""")
         for _ in range(2):
@@ -961,7 +961,7 @@ def startup(program):
                           ("rattle.room_fights", "state"), ("rattle.expedition_fights", "room"),
                           ("rattle.roulette_phase", "phase"), ("rattle.season_board", "place"),
                           ("rattle.week_jobs", "job"), ("rattle.week_scores", "bot"),
-                          ("rattle.pending_loot", "items"), ("turn_banks", "regen_progress")]:
+                          ("rattle.merge_failures", "failed_at"), ("rattle.pending_loot", "items"), ("turn_banks", "regen_progress")]:
         sql(f"ALTER TABLE {table} RENAME COLUMN {column} TO trial_hidden;")
         try:
             env = {"DATABASE_URL": DATABASE, "JWT_SECRET": SECRET, "PORT": "0"}

@@ -27,7 +27,7 @@ Trophies in your storage count too. The piece Vex works on must be in your backp
 
 ## What you know about the bosses
 
-Open **Hunt → World Bosses**. One victory shows a boss's health for each participant, three show its accuracy and defence, and five show what it does each round.
+Open **Hunt → Bestiary → World Bosses**. One victory shows a boss's health for each participant, three show its accuracy and defence, and five show what it does each round.
 
 **Boss Damage** in the [Rankings](../standings/README.md) adds up all damage you ever dealt to world bosses, also in lost fights. You appear there as soon as you pay for a place in a fight.
 

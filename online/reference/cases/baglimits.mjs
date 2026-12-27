@@ -13,6 +13,7 @@ export default async function ({ db, users, call, race, now }) {
   ]);
 
   // ── 1. /equipment/equip: NOT_EQUIPABLE & INVALID_TEMPLATE ────────────────
+  // Synthetic catalogue errors: slotless armour, unknown weapon skill and inert potion.
   const slotlessArmorTpl = await db.itemTemplate.create({
     data: {
       name: 'Slotless Armor Fixture',
@@ -59,7 +60,7 @@ export default async function ({ db, users, call, race, now }) {
   await race('use-hp-race', [
     ['a', 'POST /inventory/use', { itemId: raceHealPot.id }],
     ['a', 'POST /inventory/use', { itemId: raceHealPot.id }],
-  ]);
+  ], '409 HP_STATE_CHANGED');
 
   // ── 3. /inventory/repair & repair-equipped: INSUFFICIENT_TURNS & ITEM_STATE_CHANGED ──
   const cDamaged = await giveItem(c.id, swordTpl.id, { currentDurability: 20, maxDurability: 100 });
@@ -73,11 +74,12 @@ export default async function ({ db, users, call, race, now }) {
   await race('repair-item-race', [
     ['a', 'POST /inventory/repair', { itemId: aDamaged.id }],
     ['a', 'POST /inventory/repair', { itemId: aDamaged.id }],
-  ]);
+  ], '409 ITEM_STATE_CHANGED');
 
   // ── 4. /inventory sell & stash: NO_ZONE ──────────────────────────────────
   const bSellItem = await giveItem(b.id, daggerTpl.id, { currentDurability: 100, maxDurability: 100 });
   const bStashItem = await giveItem(b.id, daggerTpl.id, { inStash: true, currentDurability: 100, maxDurability: 100 });
+  // Synthetic missing zone for the NO_ZONE guards.
   await db.player.update({ where: { id: b.id }, data: { currentZoneId: null } });
 
   const noZoneInvCalls = [
@@ -94,6 +96,7 @@ export default async function ({ db, users, call, race, now }) {
   await db.player.update({ where: { id: b.id }, data: { currentZoneId: originZoneId } });
 
   // ── 5. /gathering/mine: MISSING_TEMPLATE, NOT_STACKABLE, NODE_STATE_CHANGED ──
+  // Synthetic ore nodes lack a template or point to an unstackable resource.
   const missingTplNode = await db.resourceNode.create({
     data: {
       zoneId: originZoneId,
@@ -146,7 +149,7 @@ export default async function ({ db, users, call, race, now }) {
   await race('mine-node-race', [
     ['a', 'POST /gathering/mine', { playerNodeId: aRaceNode.id, turns: 30 }],
     ['a', 'POST /gathering/mine', { playerNodeId: aRaceNode.id, turns: 30 }],
-  ]);
+  ], '409 NODE_STATE_CHANGED');
 
   // ── 6. /shop/purchase: NO_HOME_TOWN, OVER_ENCUMBERED, NO_CONTRACTS_AVAILABLE ──
   await db.playerQuestState.upsert({
@@ -165,6 +168,7 @@ export default async function ({ db, users, call, race, now }) {
   const teleport = findShopItem(shopList, 'teleport_scroll');
   const contractReroll = findShopItem(shopList, 'guild_contract_reroll');
 
+  // Synthetic missing home town for hearthstone use.
   const bHomeTownId = b.homeTownId;
   await db.player.update({ where: { id: b.id }, data: { homeTownId: null } });
   await call('shop-hearthstone-no-home-town', 'b', `POST /shop/purchase/${hearthstone.id}`, {});

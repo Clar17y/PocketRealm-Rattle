@@ -15,6 +15,7 @@ from time import perf_counter_ns
 
 import friend_restart as party
 from casino_restart import BET, GOLD, TABLE, clock, lands, pays, record, recorded, root, settled, tabled
+from compare import entries
 from friend_restart import NOW, expect, require
 from journey_bench import checked_binary
 
@@ -58,7 +59,7 @@ def forecast(n):
 
 def verify(save, files):
     # A start may bring a world boss, which changes no other file.
-    found = {path.name: path.read_bytes() for path in save.parent.iterdir()
+    found = {path.name: path.read_bytes() for path in entries(save)
              if path.name.endswith(".save") and path.name not in ("accounts.save", "encounters.save")}
     require(found == files, "forecast")
 
@@ -92,7 +93,7 @@ def measure(app, n):
                     samples["page"].append(time)
                 verify(save, before)
                 for client in clients:
-                    reply, time = timed(client.request, BET, client.fields(rev, place=LAST[0], amount=LAST[1]))
+                    reply, time = timed(client.request, BET, client.fields(rev, spin=ROUND, place=LAST[0], amount=LAST[1]))
                     expect(reply, 200)
                     samples["bet"].append(time)
                 verify(save, full)
@@ -102,7 +103,7 @@ def measure(app, n):
             verify(save, paid)
             with clock(NOW+65_000), party.server(app, save, ("party",), names) as live:
                 client = live.login(names[0], rev+1)
-                reply, time = timed(client.request, BET, client.fields(rev+1, place=LAST[0], amount=LAST[1]))
+                reply, time = timed(client.request, BET, client.fields(rev+1, spin=ROUND+1, place=LAST[0], amount=LAST[1]))
                 require(b"Live Bets (1)" in expect(reply, 200), "a new round")
                 samples["opening"].append(time)
     digest = sha256(b"".join(raw for _, raw in sorted(paid.items()))).hexdigest()

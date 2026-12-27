@@ -18,7 +18,7 @@ from arrival_bench import DIRECTORY, verify_directory
 from arrival_restart import ROOT, scoped, sibling, untouched
 from compare import check, instance, request
 from hunt_bench import timed
-from journey_bench import CYCLES, GROUPS, WARMUPS, checked_binary
+from journey_bench import CYCLES, GROUPS, WARMUPS, checked_binary, measure_groups, peak_kib
 from journey_compare import LIMIT
 from lifecycle import NOW, error, fixture
 from patrol_restart import Campaign
@@ -62,7 +62,7 @@ def projection():
     game = Campaign(dict(name="benchmark", initial=start, trips=[trip]), sword=None)
     before, after = game.steps[-2:]
     check("projected action", (after.path, after.form),
-          (f"/c/{game.owner}{EXPLORE}", dict(player=game.owner, rev=42, tier=1, turns=100)))
+          (f"/c/{game.owner}{EXPLORE}", dict(player=game.owner, rev=42, tier=1, focus=0, turns=100)))
     return game.owner.encode(), before.raw, after.raw
 
 
@@ -94,13 +94,15 @@ def offer(page, base):
     forms = [fields for path, fields in Editor(page.html).forms if path == base + EXPLORE]
     check("explore form", len(forms), 1)
     fields = forms[0]
-    check("controls", [a["name"] for a in fields], ["player", "rev", "tier", "turns"])
+    check("controls", [a["name"] for a in fields], ["player", "rev", "terms", "tier", "focus", "turns"])
     check("enabled", all("disabled" not in a and "form" not in a for a in fields), True)
-    tier, turns = fields[2:]
+    tier, focus, turns = fields[3:]
+    check("no focus offered", "0" in focus.get("options", []), True)
     check("tier offered", "1" in tier.get("options", []), True)
+    check("nothing to look for", focus["value"], "0")
     check("turn offer", (turns.get("type"), turns.get("value"), "required" in turns,
                          int(turns["min"]) <= 100 <= int(turns["max"])), ("number", "100", True, True))
-    return [(a["name"], a["value"]) for a in fields[:2]] + [("tier", "1"), ("turns", turns["value"])]
+    return [(a["name"], a["value"]) for a in fields[:3]] + [("tier", "1"), ("focus", "0"), ("turns", turns["value"])]
 
 
 def journal(html):
@@ -170,10 +172,7 @@ def group(binary, assets, number, root, cycles, result):
                     samples.append(dict(cycle=i, **times))
             elapsed = perf_counter_ns() - start
             check("elapsed time", elapsed > total, True)
-            status = Path(f"/proc/{proc.pid}/status").read_text()
-            peak = re.search(r"^VmHWM:\s+([1-9]\d*) kB$", status, re.M)
-            if not peak:
-                raise ValueError("Missing or invalid server peak memory")
+            peak = peak_kib(proc.pid)
 
         # Outside the timing window, reuse the last served form and check
         # every archived response against its commit in a fresh process.
@@ -187,16 +186,11 @@ def group(binary, assets, number, root, cycles, result):
                 verify_save(sibling(save, plan.name), plan.after)
             verify_save(save, root)
         return dict(process=number, ready_ns=ready, first_characters_ns=opened, elapsed_ns=elapsed,
-                    peak_kib=int(peak[1]), **result, responses_sha256=responses.hexdigest(), samples_ns=samples)
+                    peak_kib=peak, **result, responses_sha256=responses.hexdigest(), samples_ns=samples)
 
 
 def measure(binary, assets):
-    digest = checked_binary(binary)
-    plan = schedule()
-    groups = [group(binary, assets, i, *plan) for i in range(1, GROUPS + 1)]
-    check("response histories", len({g["responses_sha256"] for g in groups}), 1)
-    check("executable", checked_binary(binary), digest)
-    return dict(binary_sha256=digest, warmups=WARMUPS, processes=groups)
+    return measure_groups(binary, assets, checked_binary, schedule, group)
 
 
 if __name__ == "__main__":

@@ -61,14 +61,6 @@ fn index_of(key: &str) -> u32 {
     key.parse().unwrap_or(u32::MAX)
 }
 
-/// A failed limit leaves a value for refinements. A failed type check does not.
-#[total]
-fn refinement(broken: bool, failed: bool) -> bool
-    ensures exact { result ≡ specs.refinement broken failed }
-{
-    !broken && failed
-}
-
 impl<'a> Fields<'a> {
     pub fn new(value: &'a Json) -> Fields<'a> {
         Fields::within(value, String::new())
@@ -105,7 +97,7 @@ impl<'a> Fields<'a> {
 
     /// A rule about several fields. An empty name stands for the whole object.
     pub fn refuse_if(&mut self, is_wrong: bool, name: &str, problem: &str) {
-        if refinement(self.is_broken, is_wrong) {
+        if crate::refinement(self.is_broken, is_wrong) {
             self.note(name, problem);
         }
     }
@@ -115,16 +107,16 @@ impl<'a> Fields<'a> {
         let Json::Object(members) = self.value else {
             return;
         };
-        let mut unknown: Vec<String> = Vec::new();
+        if members.iter().all(|(key, _)| self.asked.contains(&key.as_str())) {
+            return;
+        }
+        let mut unknown = Vec::new();
         for (_, name, _) in members_in_order(members) {
-            let quoted = format!("'{name}'");
-            if !self.asked.iter().any(|asked| *asked == name.as_str()) {
-                unknown.push(quoted);
+            if !self.asked.contains(&name.as_str()) {
+                unknown.push(format!("'{name}'"));
             }
         }
-        if !unknown.is_empty() {
-            self.note("", &format!("Unrecognized key(s) in object: {}", unknown.join(", ")));
-        }
+        self.note("", &format!("Unrecognized key(s) in object: {}", unknown.join(", ")));
     }
 
     /// Whether any field of this object is there.

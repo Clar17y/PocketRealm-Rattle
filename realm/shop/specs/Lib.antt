@@ -1,0 +1,30 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond
+from RattleIeee.Arithmetic use add, mul
+from RattleIeee.Float use Float, binary64
+from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+use Rattle.rolls.specs as R
+
+-- The twelve products in catalogue order. Twelve stands for any other one.
+abbrev pub slot : ℕ → ℕ
+slot id = cond (eqb id 0) 0 (cond (eqb id 2) 1
+    (cond (ltb id 5) 12 (cond (ltb id 15) (id - 3) 12)))
+
+-- Purchases that fit into a number of earlier weeks.
+abbrev pub prior : ℕ → ℕ → ℕ
+prior cap weeks = cond (eqb cap 1) weeks (cond (eqb cap 2) (2 * weeks)
+    (cond (eqb cap 3) (3 * weeks) (cond (eqb cap 5) (5 * weeks) 0)))
+
+-- 1 + percent / 100, rounded as the original adds a stored fraction to one.
+abbrev pub factor : ℕ → Float
+factor percent = add binary64 (R.fp 1) (R.frac percent 100)
+
+abbrev pub raised : ℕ → ℕ → ℕ
+raised value percent = float_as_unsigned 32 (mul binary64 (R.fp value) (factor percent))
+
+-- Refusals of a scroll that moves the player: 1 recovering, 2 encumbered,
+-- 3 no such zone, 4 not discovered.
+abbrev pub passage : Bool → Bool → ℕ → Bool → ℕ
+passage recovering overfull target known =
+    cond recovering 1 (cond overfull 2 (cond (ltb target 11) (cond known 0 4) 3))

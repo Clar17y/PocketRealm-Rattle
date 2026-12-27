@@ -8,7 +8,7 @@ The original stores passwords with [`bcrypt`](https://github.com/Clar17y/PocketR
 
 The stored text is `$2b$`, two digits of cost, `$`, 22 letters of salt and 31 letters of the digest's first 23 bytes, in bcrypt's own alphabet. The version `2a` means the same and is accepted too. `2x` and `2y` are refused, because the original never wrote them. So are costs outside of 4 to 31, and salts whose last letter has bits that no byte takes.
 
-A password may hold zero bytes. Then more of it counts than in bcrypt's first version, which ended at the first zero. Node's package behaves the same way.
+A password may hold zero bytes. Then more of it counts than in bcrypt's first version, which ended at the first zero. The comparison does not run Node's package.
 
 The comparison returns only yes or no. It may stop at the first different byte. The proof makes no claim
 about timing or resistance to password guessing.
@@ -20,9 +20,9 @@ For every password shorter than 2^50 bytes, every 16-byte salt and every unsigne
 `matches` must return true exactly when those bytes are the version 2a or 2b text for that password,
 some 16-byte salt and a cost from 4 to 31. This includes rejecting a hash written with a cost below 4.
 
-The bound of 2^50 bytes keeps every length far below the range of a word. The server refuses a password of
-1 MiB or more before it calls this crate. In the [tests](src/tests.rt), `signs_in` and `changed` have the
-same guard, and the proof build accepts both calls behind it, also when a new hash follows a check.
+The bound of 2^50 bytes keeps every length far below the range of a word. A caller can impose a lower limit,
+as in the [tests](src/tests.rt). Both `signs_in` and `changed` check the password length before calling the
+library, also when a new hash follows a check.
 
 The proof checks the 1,042 starting words against the [integer evaluation of Machin's formula](specs/Pi.antt).
 It follows all 521 updates to pairs of words in each expansion, both expansions in each cost round,
@@ -30,14 +30,10 @@ and all 64 encipherings of each output block. Checking a hash recovers the versi
 every valid text and compares the entire recomputed text. This also checks separators and unused bits.
 The proof establishes agreement with the integer formula. It does not prove a real-number error bound.
 
-The proof build passed for the library, its tests and the probe. Published hashes and one that the yardstick
-recorded are among the tests. The [comparison](../checks/bcrypt_replay.py) with the C library's `crypt` used
-300 random passwords of 0 to 119 letters, also outside of ASCII, with random salts and costs from 4 to 6. All
-300 hashes were the same texts, and all 1,200 answers about right and changed passwords were right. A zero byte
-in a password is covered by the proof and a test, not by this comparison. Higher costs are covered by the proof
-and by published and recorded hashes.
+The tests include published hashes and one from the recordings.
+The [comparison](../checks/bcrypt_replay.py) uses the C library's `crypt` at costs 4 to 6 and 10.
+It checks hashes, both accepted versions and changed passwords. Since `crypt` stops at a zero byte,
+the cost-10 cases compare short passwords with equivalent 72-byte streams that include their terminators.
+They do not establish how the original's package treats arbitrary embedded zeros.
 
-The salt must come from the system's random source. One check at cost 10 takes about as long as thousands of other requests, so the server must limit sign-ins before it calls this crate.
-
-The earlier cost-10 measurements on a busy machine ranged from 144 to 351 milliseconds per hash.
-Those measurements predate the proofs. No executable hashing steps changed.
+The caller must supply a fresh salt from the system's random source and limit sign-in attempts.

@@ -116,6 +116,11 @@ def _with_materials(images, data):
 ALL_IMAGES = _with_materials(GEAR_IMAGES, (ROOT / "realm/artisan/src/data.rt").read_text(encoding="utf-8"))
 ALL_IMAGES.update({key: f"screens/screen_{key}" for key in ("arena", "guild", "casino")})
 
+# The icons for inventory and the trades keep their existing names.
+for scene in ("inventory", "equipment", "forge", "alchemy", "refining", "tanning", "weaving",
+              "weaponsmithing", "armorsmithing", "leatherworking", "tailoring", "jewelcrafting"):
+    ALL_IMAGES[f"screen_{scene}"] = f"screens/screen_{scene}"
+
 # The original has no picture of these enemies of an expedition.
 UNSEEN = {"spiderling", "frenzied_wolf", "bandit_grunt", "thorn_vine"}
 

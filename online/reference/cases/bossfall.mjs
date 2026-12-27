@@ -13,6 +13,7 @@ export default async function ({ db, users, call, now }) {
       const signup = await call(name + '-join-' + who, who, 'POST /boss/' + id + '/signup', {})
       if (signup?.participant?.roundNumber !== roundNumber) throw Error(name + ' missed a signup for ' + who)
     }
+    // Synthetic wounds and a due round exercise the real resolver.
     await db.bossEncounter.update({ where: { id }, data: {
       currentHp: hp, maxHp: 300, nextRoundAt: new Date(now.getTime() - 60000),
     } })
@@ -53,6 +54,7 @@ export default async function ({ db, users, call, now }) {
 
   const second = await spawn('spawn-fresh-wolf')
   for (let i = 1; i <= 40; i++) {
+    // Skip straight to a party attack without a matching history of prior rounds.
     // Every fourth action hits the entire party. Either player may dodge.
     const roundNumber = 4 * i
     await db.bossEncounter.update({ where: { id: second }, data: { roundNumber: roundNumber - 1 } })

@@ -47,7 +47,7 @@ def response(name, mode):
     def form(path, field, value, button):
         return (f'<form method="post" action="{base}{path}">'
                 f'<input type="hidden" name="player" value="{name}">'
-                f'<input type="hidden" name="rev" value="{rev}">'
+                f'<input type="hidden" name="rev" value="{rev}"><input type="hidden" name="terms" value="0-0-0">'
                 f'<input type="hidden" name="{field}" value="{value}"><button>{button}</button></form>')
 
     notice = ""

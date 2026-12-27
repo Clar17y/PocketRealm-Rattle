@@ -24,6 +24,7 @@ import friend_restart as party
 from arrival_restart import Page
 from build_restart import split_outer
 from compare import canonical
+from controlled import controlled
 from friend_restart import A, B, C, HEX, NAMES, expect, front, line, member, require, server, session
 from lifecycle import fixture
 
@@ -50,7 +51,8 @@ CHANGED = "Your password changed. Sign in again."
 RESET = "Password reset successfully. Please log in with your new password."
 UPDATED = "Password updated. Please log in again."
 FIREFOX = "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0"
-DEFAULTS = dict(explore=100, rest=100, batch=0, health=1, confirm=2, forge=3)
+SWITCHES = "people texts lore attacks scouts bosses victories bank recruits expeditions".split()
+DEFAULTS = dict(explore=100, rest=100, batch=0, health=1, confirm=2, forge=3, **dict.fromkeys(SWITCHES, 1))
 
 # Everything that must never appear in a reply or a file, and every reply.
 secrets, replies = {party.PASSWORD}, []
@@ -263,7 +265,7 @@ def sessions(app):
             require(not left, "only session")
             for browser in browsers[1:-2]:
                 told(browser.request("/"), 403, ENDED)
-            for path, fields, status in (("/play/end-session", {}, 403), ("/play/end-session", dict(session="x"), 400),
+            for path, fields, status in (("/play/end-session", {}, 400), ("/play/end-session", dict(session="x"), 400),
                                          ("/play/end-sessions", dict(others=2), 404),
                                          ("/play/password", dict(current="x"), 400)):
                 expect(last.request(path, dict(csrf=last.csrf, **fields)), status)
@@ -526,13 +528,13 @@ def storage(app):
     return len(damage)
 
 
-def interrupted(live, save, early):
-    """Kill the game while it replaces the account file, at the temporary file or right after the exchange."""
+def interrupted(live, save):
+    """Race the registration write, whether or not the exchange has already happened."""
     file = save.with_name("accounts.save")
     old = file.read_bytes()
     end = monotonic() + party.SLOW
     while monotonic() < end:
-        if early and any(n.startswith(".realm.save.tmp.") for n in os.listdir(save.parent)) or file.read_bytes() != old:
+        if any(n.startswith(".realm.save.tmp.") for n in os.listdir(save.parent)) or file.read_bytes() != old:
             live.proc.kill()
             live.proc.wait(timeout=5)
             return
@@ -549,24 +551,26 @@ def crashes(app):
             live.login(A)
             form = dict(name=B, code=live.codes[B], password=party.PASSWORD, confirm=party.PASSWORD)
             party.frame(live.port, "/register", form, abandon=True)
-            interrupted(live, save, True)
+            interrupted(live, save)
         with server(app, save, ("party",)) as live:
             secrets.update(live.seen)
             # The account exists, or there is a new invitation for it.
             live.login(B)
         file, current, seen = save.with_name("accounts.save"), party.PASSWORD, set()
-        for early in (True, False)*6:
-            with server(app, save, ("party",)) as live:
-                secrets.update(live.seen)
-                a, before, new = play(live, A, current), file.read_bytes(), fresh()
-                a.request("/play/password", dict(csrf=a.csrf, current=current, password=new, confirm=new), abandon=True)
-                interrupted(live, save, early)
-            changed = opens(stored(save)[A], new)
-            require(changed or file.read_bytes() == before, "old file or new password")
-            seen.add(changed)
-            current = new if changed else current
-            if len(seen) == 2:
-                break
+        with controlled(app[0]) as (command, hand):
+            hand.clock(party.NOW)
+            for wrote in (0, 1):
+                with server((command, app[1]), save, ("party",)) as live:
+                    secrets.update(live.seen)
+                    a, before, new = play(live, A, current), file.read_bytes(), fresh()
+                    with hand.replacing(live.proc, wrote):
+                        a.request("/play/password", dict(csrf=a.csrf, current=current, password=new, confirm=new), abandon=True)
+                record = stored(save)[A]
+                changed = opens(record, new)
+                require(changed == wrote and opens(record, current) != changed, "only the expected password")
+                require(changed or file.read_bytes() == before, "old file or new password")
+                seen.add(changed)
+                current = new if changed else current
         require(len(seen) == 2, "a crash before and after the exchange")
         with server(app, save, ("party",)) as live:
             secrets.update(live.seen)
@@ -576,7 +580,7 @@ def crashes(app):
 
 
 def settings(app):
-    chosen = dict(explore=250, rest=50, batch=1, health=0, confirm=5, forge=0)
+    chosen = dict(explore=250, rest=50, batch=1, health=0, confirm=5, forge=0, **dict.fromkeys(SWITCHES, 0))
 
     def shown(client):
         page = client.page(client.request("/settings"))
@@ -593,14 +597,14 @@ def settings(app):
             require(shown(a) == DEFAULTS, "original defaults")
             with party.guard(save):
                 for bad in (dict(explore=255), dict(explore=90), dict(explore=2510), dict(rest=0), dict(rest=60),
-                            dict(batch=2), dict(health=2), dict(confirm=6), dict(forge=6), dict(explore="x")):
+                            dict(batch=2), dict(health=2), dict(confirm=6), dict(forge=6), dict(explore="x"), *({key: 2} for key in SWITCHES)):
                     expect(a.request("/play/settings", a.fields(1, **{**DEFAULTS, **bad})), 400, "INVALID_FORM")
                 expect(a.request("/play/settings", a.fields(1, explore=100)), 400, "INVALID_FORM")
             reply = a.request("/play/settings", a.fields(1, **chosen))
             a.rev = 2
             a.page(reply, saved=True)
             raw = file.read_bytes()
-            require(split_outer(raw, 36)[1].startswith(b"PR36 6 4 250 5 50 6 1 7 0 8 5 10 0 ") and shown(a) == chosen, "saved settings")
+            require(split_outer(raw, 36)[1].startswith(b"PR36 16 4 250 5 50 6 1 7 0 8 5 10 0 11 0 12 0 13 0 14 0 15 0 16 0 17 0 18 0 19 0 20 0 ") and shown(a) == chosen, "saved settings")
             with party.guard(save):
                 expect(a.request("/play/settings", a.fields(1, **DEFAULTS)), 409, "STALE_FORM")
             require(shown(b) == DEFAULTS, "personal settings")
