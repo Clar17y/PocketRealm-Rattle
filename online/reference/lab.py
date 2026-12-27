@@ -448,8 +448,24 @@ def launch(argv):
         if trials:
             env.append(f"DATABASE_URL={DATABASE}_fixture")
         run = [*docker, "exec", "-i", node, *env, "node", "reference/run.mjs", opt.action, *args]
+        kinds = {arg.split("=", 1)[0] for arg in args}
+        folder = "recordings" if opt.action == "record" else "measurements"
+        if opt.action == "bench":
+            folder += "/people" if "--people" in kinds else "/live" if "--live" in kinds else ""
+        dest = opt.output or HERE / folder
+
+        def copy(name, check=True):
+            dest.mkdir(parents=True, exist_ok=True)
+            subprocess.run([*docker, "cp", node + f":/game/reference/{folder}/{name}", dest], check=check)
+
         if trials:
-            code = run_trials(service, node, clock, run, servers, opt.storage or "memory")
+            code = None
+            try:
+                code = run_trials(service, node, clock, run, servers, opt.storage or "memory")
+            finally:
+                if "--people" in kinds and code != 0:
+                    # A server may break down under many people. The finished steps stay usable.
+                    copy(".", check=False)
         elif opt.server:
             with started(service, node, clock, servers["candidate"]) as server:
                 code = run_client(docker, run, server)
@@ -462,18 +478,12 @@ def launch(argv):
                 return 1
             raise CommandError(f"{opt.action} failed (client exit {code})")
         if opt.action in {"record", "bench"}:
-            folder = "measurements" if opt.action == "bench" else "recordings"
-            if opt.action == 'bench' and '--live' in args:
-                folder += '/live'
             if opt.action == "record":
                 names, failure = recording_files(docker, node, args, opt.output, partial)
             else:
                 names = ["."]
-            dest = opt.output or HERE / folder
-            dest.mkdir(parents=True, exist_ok=True)
             for name in names:
-                subprocess.run([*docker, "cp", node + f":/game/reference/{folder}/{name}", dest],
-                               check=True)
+                copy(name)
             if partial:
                 raise CommandError(f"{failure}, copied completed suites")
 

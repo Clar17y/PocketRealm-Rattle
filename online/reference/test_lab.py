@@ -1,5 +1,6 @@
 """Exercise the launcher with no daemon, game checkout or network."""
 import contextlib
+import gzip
 import hashlib
 import io
 import json
@@ -69,7 +70,7 @@ class LabTests(unittest.TestCase):
         self.sql.assert_any_call(b"check", timeout=60)
 
     def bench(self, *args, lines=b"original\nuse\nstop\ncandidate\nuse\nstop\n", filesystem="tmpfs",
-              running=("true",) * 6):
+              running=("true",) * 6, command=("bench", "--live", "10")):
         """Run the launcher for a client that prints these lines, and list what happens in the meantime."""
         self.steps, self.created = [], []
 
@@ -103,7 +104,7 @@ class LabTests(unittest.TestCase):
         self.client.poll.return_value = None
         self.client.kill.reset_mock()
         with tempfile.TemporaryDirectory() as folder:
-            return lab.main([*args, "--output", folder, "bench", "--live", "10"])
+            return lab.main([*args, "--output", folder, *command])
 
     def test_servers_take_turns_on_copies_of_the_data(self):
         self.assertEqual(self.bench(*self.native, "--server-image", "local", "--server-env", "WORKERS=2",
@@ -158,6 +159,17 @@ class LabTests(unittest.TestCase):
         self.assertEqual(self.steps[-4:], ["removed"] * 4)
         self.client.kill.assert_called_once()
         self.assertFalse([c for c in self.process.call_args_list if "cp" in c.args[0]])
+
+    def test_people_have_their_own_folder_and_keep_the_finished_steps(self):
+        people = "bench", "--people", "20,100", "--seconds=30"
+        source = f"{'4' * 64}:/game/reference/measurements/people/."
+        for running, code in [(("true",) * 6, 0), (("true", "false"), 2)]:
+            with self.subTest(code=code):
+                self.process.reset_mock()
+                self.assertEqual(self.bench(*self.native, command=people, running=running), code)
+                self.assertEqual(subprocess.Popen.call_args.args[0][-4:], list(people))
+                copies = [c.args[0][2] for c in self.process.call_args_list if c.args[0][1] == "cp"]
+                self.assertEqual(copies, [source])
 
     def test_bench_options(self):
         for args in (["bench"], ["--storage", "disk", "replay"], ["--original-env", "A=b", "replay"],
@@ -278,6 +290,88 @@ class LabTests(unittest.TestCase):
         for missing in ("node_modules/pkg", "apps/api/node_modules/pkg"):
             with self.assertRaisesRegex(ValueError, "registry"):
                 lab.check_lock({**lock, missing: {}})
+
+
+class PeopleTests(unittest.TestCase):
+    """Invented results of people who pause. Nobody measured these numbers."""
+
+    def setUp(self):
+        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    def step(self, name, n, slow=0, busy=0, unsent=0, change=None, **fields):
+        """1000 requests within 50 seconds, most of them answered after 100 ms."""
+        rows = [{"actor": i % n, "wanted": i * 50, "sent": i * 50 + 2, "late": False,
+                 "route": "GET /api/v1/turns", "code": "200", "us": 100_000} for i in range(1000)]
+        for row in rows[:slow]:
+            row["us"] = 600_000
+        for row in rows[slow:slow + busy]:
+            row["code"] = "503:BUSY"
+        for row in rows[1000 - unsent:]:
+            row.update(sent=None, late=True, code="unsent", us=None)
+        # The warm-up doesn't count, only the answer that arrives after it.
+        warm = [rows[0] | {"actor": i, "wanted": -100 - i, "sent": -100 - i, "code": "200", "us": 100_000 + 2000 * i}
+                for i in range(n)]
+        sent = rows[:1000 - unsent]
+        arrived = n + sum(row["code"] == "200" and row["sent"] + row["us"] / 1000 < 50_000 for row in sent)
+        part = {"cpuMs": 5000, "memoryMiB": 30}
+        trial = {
+            "turn": 1, "threads": 1, **timings.calculate(sent), "requests": 1000, "unsent": unsent, "late": unsent,
+            "requestsPerSec": 20, "successesPerSec": arrived / 50, "clientDelayP99Ms": 2, "useMs": 50_000,
+            "sockets": {"connected": n, "disconnected": 3, "events": {}},
+            "use": {"server": part, "redis": part if name == "original" else None, "postgresql": part, "client": part},
+        } | (change or {})
+        report = {"server": {"name": name, "settings": {}}, "storage": {"kind": "disk"}, "people": n, "pauseMs": 5000,
+                  "warmMs": 10_000, "measuredMs": 50_000, "timeoutMs": 10_000, "trials": [trial]} | fields
+        folder = self.folder / name
+        folder.mkdir(exist_ok=True)
+        (folder / f"{n}.json").write_text(json.dumps(report))
+        with gzip.open(folder / f"{n}.samples.json.gz", "wt") as file:
+            json.dump([warm + rows], file)
+
+    def test_the_highest_step_within_both_limits(self):
+        for name, settings in [("original", {"LOG_LEVEL": "error"}), ("candidate", {})]:
+            server = {"name": name, "settings": settings, "arguments": []}
+            self.step(name, 20, server=server)
+            self.step(name, 100, busy=1, server=server)
+        self.step("original", 250, slow=51, server={"name": "original", "settings": {"LOG_LEVEL": "error"}, "arguments": []})
+        self.step("candidate", 250, busy=2, unsent=1, server=server)
+        page = timings.pauses(self.folder)
+        first, second = page.split("## Candidate")
+        self.assertIn("clicks every 5 seconds on average, evenly between 2 and 8", first)
+        self.assertIn("Settings that differ from the server's defaults: `LOG_LEVEL=error`.", first)
+        self.assertIn("Settings that differ from the server's defaults: none.", second)
+        self.assertIn("| 20 | 20.0 | 20.4 | 100.00% | 100.0 | 100.0 | 100.0 | 0 | 3 | 2.0 | "
+                      "10% | 10% | 10% | 10% | 30 | 30 | 30 | 30 |", first)
+        self.assertIn("| 250 | 20.0 | 25.0 | 100.00% | 100.0 | 600.0 | 600.0 |", first)
+        self.assertIn("| 250 | 20.0 | 24.9 | 99.70% | 100.0 | 100.0 | 100.0 | 1 | 3 | 2.0 | "
+                      "10% | none | 10% | 10% | 30 | none | 30 | 30 |", second)
+        self.assertIn("* 250 people: 2 × 503:BUSY, 1 × never sent", second)
+        # A share of exactly 99.9% is enough.
+        for part in (first, second):
+            self.assertIn("p95 below 500 ms and at least 99.9% of the requests answered: **100 people**.", part)
+        self.assertIn("p95 below 700 ms and at least 99% of the requests answered: **250 people**. No higher step",
+                      timings.pauses(self.folder, 700, 99))
+        self.assertIn("No step has p95 below 50 ms", timings.pauses(self.folder, 50))
+
+    def test_a_missed_step_below_the_highest_one(self):
+        self.step("candidate", 20, slow=100)
+        self.step("candidate", 100)
+        self.assertIn("**100 people**. A lower step missed them: 20.", timings.pauses(self.folder / "candidate"))
+
+    def test_reports_that_do_not_fit_their_samples(self):
+        for change in ({"late": 1}, {"p95Ms": 99}, {"requests": 999}, {"successesPerSec": 25},
+                       {"sockets": {"connected": 19, "disconnected": 0}}):
+            with self.subTest(change=change), self.assertRaises(AssertionError):
+                self.step("candidate", 20, change=change)
+                timings.pauses(self.folder / "candidate")
+        self.step("candidate", 20)
+        self.step("candidate", 100, storage={"kind": "memory"})
+        with self.assertRaisesRegex(AssertionError, "different surroundings"):
+            timings.pauses(self.folder / "candidate")
+        self.step("candidate", 100)
+        self.step("original", 20, pauseMs=1000)
+        with self.assertRaisesRegex(AssertionError, "servers had different surroundings"):
+            timings.pauses(self.folder)
 
 
 class ComparisonTests(unittest.TestCase):
