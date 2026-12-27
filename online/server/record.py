@@ -7,7 +7,7 @@ import re
 import sys
 
 import controls
-from steps import (ARCHIVES, COMPARE, HERE, REALM, RECOVERY, RESULTS, ROOT, STEPS, catalogue, digest, expected,
+from steps import (ARCHIVES, COMPARE, CUTS, HERE, REALM, RECOVERY, RESULTS, ROOT, STEPS, catalogue, digest, expected,
                    inputs, named, read, sources, trial_cases, trials)
 
 
@@ -172,6 +172,42 @@ def backlog(text):
                 portions=transfers)
 
 
+CASE_OK = re.compile(r"^ok (\w+) \([\d.]+ s\)$", re.M)
+
+
+def core_results(text):
+    # check.py prints its observations before the corresponding success line.
+    # Keep only timings, never raw server logs or account identifiers.
+    patterns = {
+        "strangers": r"while one player waited, (\d+) actions of another took at most (\d+) ms, a read (\d+) ms",
+        "lost": r"cut (\w+) the COMMIT: one action, one receipt, (\d+) ms",
+        "killed": r"killed inside the COMMIT: undone, done again, (\d+) ms",
+        "gone": r"away for 1\.5 s: found the receipt after (\d+) ms\n  "
+                r"away for good: the answer after (\d+) s is that the result is unknown\n  "
+                r"ready again (\d+) ms after it came back",
+        "circle": r"server retried a deadlock after (\d+) ms",
+    }
+    observations = {}
+    start = 0
+    for case in CASE_OK.finditer(text):
+        name = case[1]
+        if name in patterns:
+            pattern = "^  " + patterns[name] + "$"
+            all_matches = re.findall(pattern, text, re.M)
+            if (name in observations or len(all_matches) != (len(CUTS) if name == "lost" else 1)
+                    or re.findall(pattern, text[start:case.start()], re.M) != all_matches):
+                raise ValueError(f"missing, repeated or misplaced core result for {name}")
+            observations[name] = all_matches
+        start = case.end()
+    if observations.keys() != patterns.keys() or tuple(cut for cut, _ in observations["lost"]) != CUTS:
+        raise ValueError("incomplete core results")
+    actions, slowest, read = observations["strangers"][0]
+    receipt, unknown, ready = observations["gone"][0]
+    return dict(other_actions=int(actions), slowest_ms=int(slowest), read_ms=int(read),
+                cut_ms={cut: int(ms) for cut, ms in observations["lost"]}, killed_ms=int(observations["killed"][0]),
+                receipt_ms=int(receipt), unknown_seconds=int(unknown), ready_ms=int(ready), deadlock_ms=int(observations["circle"][0]))
+
+
 def trial_results(text):
     runs = trials()
     markers = list(re.finditer(r"^(BEGIN|PASS) (.*)$", text, re.M))
@@ -189,7 +225,9 @@ def trial_results(text):
                 raise ValueError(f"missing or repeated recovery result in {cmd}")
             result["recovery"][cmd] = observed
         if script in ("check.py", "people.py"):
-            cases[script] = re.findall(r"^ok (\w+) \([\d.]+ s\)$", part, re.M)
+            cases[script] = CASE_OK.findall(part)
+            if script == "check.py":
+                result["core"] = core_results(part)
         elif script == "rounds.py":
             cases[script] = re.findall(r"^trial (\w+)$", part, re.M)
         elif script == "statements.py":

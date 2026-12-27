@@ -19,6 +19,17 @@ def storm_log(players=40, seed=51):
             f"seed {seed} players {players} requests 22 max 1.5 events {{}} SIGKILL 2 abandoned 4 faults 0"]
 
 
+CORE = {
+    "strangers": ["  while one player waited, 50 actions of another took at most 106 ms, a read 5 ms"],
+    "lost": [f"  cut {cut} the COMMIT: one action, one receipt, 75 ms" for cut in ("before", "after", "late")],
+    "killed": ["  killed inside the COMMIT: undone, done again, 1900 ms"],
+    "gone": ["  away for 1.5 s: found the receipt after 1910 ms",
+             "  away for good: the answer after 15 s is that the result is unknown",
+             "  ready again 101 ms after it came back"],
+    "circle": ["  server retried a deadlock after 1130 ms"],
+}
+
+
 def trial_log():
     cases = trial_cases()
     log = []
@@ -27,7 +38,10 @@ def trial_log():
         log.append("BEGIN " + cmd)
         log.extend(RECOVERY.get(cmd, []))
         if script in ("check.py", "people.py"):
-            log.extend(f"ok {name} (1.0 s)" for name in cases[script])
+            for name in cases[script]:
+                if script == "check.py":
+                    log.extend(CORE.get(name, []))
+                log.append(f"ok {name} (1.0 s)")
         elif script == "rounds.py":
             log.extend("trial " + name for name in cases[script])
         elif script == "statements.py":
@@ -231,6 +245,22 @@ class Records(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "storm audit"):
             record.trial_results(good.replace("22 requests 0 faults", "22 requests 1 faults", 1))
 
+    def test_core_results_belong_to_each_case(self):
+        good = trial_log()
+        core = record.core_results(good)
+        self.assertEqual(core["cut_ms"], {"before": 75, "after": 75, "late": 75})
+        self.assertEqual((core["other_actions"], core["slowest_ms"], core["unknown_seconds"]), (50, 106, 15))
+        for lines in CORE.values():
+            for line in lines:
+                with self.subTest(line=line), self.assertRaisesRegex(ValueError, "core"):
+                    record.core_results(good.replace(line + "\n", ""))
+        cut = CORE["lost"][-1]
+        for bad in (good.replace(cut, cut + "\n" + cut), good.replace("cut late", "cut before"),
+                    good.replace("cut late", "cut after").replace("cut after", "cut late", 1),
+                    good.replace(cut, "").replace("ok alone", cut + "\nok alone")):
+            with self.assertRaisesRegex(ValueError, "core"):
+                record.core_results(bad)
+
     def test_recovery_evidence_belongs_to_each_command(self):
         good = trial_log()
         self.assertEqual(record.trial_results(good)["recovery"], RECOVERY)
@@ -262,6 +292,17 @@ class Records(unittest.TestCase):
         check.validate(entries, self.base, "test")
         report = check.render(self.base, entries)
         self.assertNotIn("@@", report)
+        self.assertIn("another completed 50 actions. The slowest took about 106 ms", report)
+        self.assertIn("unknown result after about 15 seconds", report)
+        core = fake["trials"]["core"]
+        for key, value in (("other_actions", 49), ("unknown_seconds", 1), ("cut_ms", {"late": 16})):
+            old = core[key]
+            core[key] = value
+            entries["trials"]["checksum"] = record.checksum(fake["trials"])
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "core trial"):
+                check.validate(entries, self.base, "test")
+            core[key] = old
+        entries["trials"]["checksum"] = record.checksum(fake["trials"])
         with self.assertRaisesRegex(ValueError, "report differs"):
             check.check_report(report.replace("22 requests", "23 requests"), self.base, entries)
         with self.assertRaisesRegex(ValueError, "stale"):

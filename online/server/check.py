@@ -4,7 +4,7 @@ import re
 import sys
 
 import record
-from steps import HERE, RECOVERY, RESULTS, STEPS, expected, inputs, read, trial_cases, trials
+from steps import CUTS, HERE, RECOVERY, RESULTS, STEPS, expected, inputs, read, trial_cases, trials
 
 
 def require(condition, message):
@@ -34,6 +34,12 @@ def validate(records, base, current):
             "comparison disagrees with the game records")
     trial = data["trials"]
     require(trial["runs"] == trials() and trial["cases"] == trial_cases(), "incomplete trials")
+    core = trial["core"]
+    times = ("slowest_ms", "read_ms", "killed_ms", "receipt_ms", "unknown_seconds", "ready_ms", "deadlock_ms")
+    require(core.keys() == {"other_actions", "cut_ms", *times} and set(core["cut_ms"]) == set(CUTS)
+            and all(type(n) is int and n >= 0 for n in [*(core[t] for t in times), *core["cut_ms"].values()])
+            and core["other_actions"] == 50 and core["slowest_ms"] <= 1000
+            and core["unknown_seconds"] >= 14 and core["deadlock_ms"] >= 900, "inconsistent core trial")
     require(trial["recovery"] == RECOVERY, "incomplete recovery checks")
     require([(r["players"], r["seed"]) for r in trial["storm"]] == [(40, 51), (200, 202)]
             and all(r["requests"] > 0 and r["kills"] == 2 and r["abandoned"] > 0 and r["probes"] > 0 and r["audits"] == 5
@@ -118,8 +124,10 @@ def render(base, records):
         data = {k: v["result"] for k, v in records.items()}
         plan = data["faults"]
         trial = data["trials"]
+        core = trial["core"]
         queue = trial["backlog"]
         values.update(STATUS="The complete run matched the listed exceptions.",
+                      OTHER=core["other_actions"], SLOWEST=core["slowest_ms"], UNKNOWN=core["unknown_seconds"],
                       TESTS=len(data["prove"]["tests"]), PROOFS=len(plan["proof"]), GOOD=len(plan["harmless"]),
                       FAULTS=sum(len(v) for k, v in plan.items() if k.endswith(".py")),
                       RUNS=len(trial["runs"]), SCRIPTS=len({s.split()[0] for s in trial["runs"]}),

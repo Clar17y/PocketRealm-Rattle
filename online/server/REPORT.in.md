@@ -37,9 +37,11 @@ socket. It misses writes that cancel within a step and activity after its observ
 ### Trials and faults
 
 @@SCRIPTS@@ [trial scripts](steps.py) run in @@RUNS@@ fresh databases.
-The @@CHECKS@@ [core checks](../../realm/online/trial/check.py) include racing requests for the same
-player and for different players. They cut connections before, during and after commit and check
-receipts and balances. The mixed game runs recorded @@PROBES@@ receipt probes after lost replies.
+The @@CHECKS@@ [core checks](../../realm/online/trial/check.py) race requests for the same player.
+While one player waited for a lock, another completed @@OTHER@@ actions. The slowest took about @@SLOWEST@@ ms.
+The checks cut connections before, during and after commit and verify receipts and balances.
+When the database stayed unreachable, the server reported an unknown result after about @@UNKNOWN@@ seconds.
+The mixed game runs recorded @@PROBES@@ receipt probes after lost replies.
 In those runs @@STORM@@.
 
 The logs must contain @@RECOVERY@@ specific [recovery results](steps.py) across registration,
