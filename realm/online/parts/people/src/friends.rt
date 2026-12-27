@@ -4,6 +4,7 @@
 
 use crate::{err_done, missing_player};
 use friends as rules;
+pub(crate) use rules::{ACCEPT, DECLINE, REMOVE};
 use json::{Json, object};
 use onlinenews::{escape_like, fresh_uuid, is_blocked_accounts, is_online, player_account};
 use onlineparts::json;
@@ -15,7 +16,7 @@ const EQUIPMENT_SLOTS: [&str; 11] = [
     "head", "neck", "chest", "gloves", "belt", "legs", "boots", "main_hand", "off_hand", "ring", "charm",
 ];
 
-const FIND_EXISTING_FRIENDSHIP: &str = "SELECT id, status FROM friendships \
+const FIND_EXISTING_FRIENDSHIP: &str = "SELECT status FROM friendships \
     WHERE (sender_id = $1::text AND receiver_id = $2::text) \
        OR (sender_id = $2::text AND receiver_id = $1::text) LIMIT 1";
 
@@ -109,18 +110,14 @@ fn count_u32(tx: &mut Tx<'_>, sql: &str, account_id: &str) -> Work<u32> {
     Ok(u32::try_from(raw.max(0)).unwrap_or(u32::MAX))
 }
 
-fn status_kind(status: &str) -> u32 {
-    if status == "accepted" { rules::ACCEPTED } else { rules::PENDING }
-}
-
 pub(crate) fn send_request(tx: &mut Tx<'_>, actor_id: &str, target_id: &str, req: &str) -> Work<Done> {
-    if rules::address(2, 1, if actor_id == target_id { 1 } else { 2 }, false) == 1 {
+    if actor_id == target_id {
         return Ok(err_done(req, 400, "SELF_REQUEST", "Cannot send friend request to yourself"));
     }
     let (Some(sender_acc), Some(target_acc)) = (player_account(tx, actor_id)?, player_account(tx, target_id)?) else {
         return Ok(missing_player(req));
     };
-    if rules::address(2, 1, if sender_acc == target_acc { 1 } else { 2 }, false) == 1 {
+    if sender_acc == target_acc {
         return Ok(err_done(req, 400, "SELF_REQUEST", "Cannot send friend request to yourself"));
     }
     if is_blocked_accounts(tx, &sender_acc, &target_acc)? {
@@ -131,8 +128,7 @@ pub(crate) fn send_request(tx: &mut Tx<'_>, actor_id: &str, target_id: &str, req
     }
     let existing = tx.ask(FIND_EXISTING_FRIENDSHIP, &[&sender_acc, &target_acc])?;
     let kind = if let Some(row) = existing.get(0) {
-        let status = row.get_text(1).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
-        status_kind(status)
+        if rowbase::text(row, 0)?.as_deref() == Some("accepted") { rules::ACCEPTED } else { rules::PENDING }
     } else {
         0
     };
@@ -157,68 +153,34 @@ pub(crate) fn send_request(tx: &mut Tx<'_>, actor_id: &str, target_id: &str, req
     Ok(json(200, &object! { "friendshipId": id }))
 }
 
-pub(crate) fn accept_request(tx: &mut Tx<'_>, actor_id: &str, friendship_id: &str, req: &str) -> Work<Done> {
-    let Some(actor_acc) = player_account(tx, actor_id)? else { return Ok(missing_player(req)); };
-    let rows = tx.ask(SELECT_FRIENDSHIP_BY_ID, &[&friendship_id])?;
-    let Some(row) = rows.get(0) else {
-        return Ok(err_done(req, 404, "NOT_FOUND", "Friend request not found"));
+pub(crate) fn change_friendship(tx: &mut Tx<'_>, actor_id: &str, id: &str, operation: u32, req: &str) -> Work<Done> {
+    let Some(actor) = player_account(tx, actor_id)? else { return Ok(missing_player(req)); };
+    let missing = || err_done(req, 404, "NOT_FOUND",
+        if operation == rules::REMOVE { "Friendship not found" } else { "Friend request not found" });
+    let rows = tx.ask(SELECT_FRIENDSHIP_BY_ID, &[&id])?;
+    let Some(row) = rows.get(0) else { return Ok(missing()); };
+    let sender = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+    let receiver = rowbase::text(row, 1)?.ok_or(Fault::BadRow)?;
+    let kind = match rowbase::text(row, 2)?.as_deref() {
+        Some("accepted") => rules::ACCEPTED,
+        Some("pending") => rules::PENDING,
+        _ => return Ok(missing()),
     };
-    let sender_acc = row.get_text(0).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?.to_string();
-    let receiver_acc = row.get_text(1).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
-    let status = row.get_text(2).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
-    if !rules::authority(rules::ACCEPT, status_kind(status), sender_acc == actor_acc, receiver_acc == actor_acc) {
-        return Ok(err_done(req, 404, "NOT_FOUND", "Friend request not found"));
-    }
-    let mine = count_u32(tx, COUNT_ACCEPTED_FRIENDS, &actor_acc)?;
-    let other = count_u32(tx, COUNT_ACCEPTED_FRIENDS, &sender_acc)?;
-    match rules::capacity(mine, other) {
-        0 => {}
-        7 => return Ok(err_done(req, 400, "MAX_FRIENDS", "You have reached the maximum number of friends")),
-        _ => return Ok(err_done(req, 400, "TARGET_MAX_FRIENDS", "This player has reached the maximum number of friends")),
-    }
-    let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
-    let updated = tx.ask(ACCEPT_FRIENDSHIP, &[&friendship_id, &now])?;
-    if updated.rows_affected() != Some(1) {
-        return Err(Fault::BadRow);
-    }
-    Ok(json(200, &object! { "success": true }))
-}
-
-pub(crate) fn decline_request(tx: &mut Tx<'_>, actor_id: &str, friendship_id: &str, req: &str) -> Work<Done> {
-    let Some(actor_acc) = player_account(tx, actor_id)? else { return Ok(missing_player(req)); };
-    let rows = tx.ask(SELECT_FRIENDSHIP_BY_ID, &[&friendship_id])?;
-    let Some(row) = rows.get(0) else {
-        return Ok(err_done(req, 404, "NOT_FOUND", "Friend request not found"));
+    if !rules::authority(operation, kind, sender == actor, receiver == actor) { return Ok(missing()); }
+    let changed = if operation == rules::ACCEPT {
+        let mine = count_u32(tx, COUNT_ACCEPTED_FRIENDS, &actor)?;
+        let other = count_u32(tx, COUNT_ACCEPTED_FRIENDS, &sender)?;
+        match rules::capacity(mine, other) {
+            0 => {}
+            7 => return Ok(err_done(req, 400, "MAX_FRIENDS", "You have reached the maximum number of friends")),
+            _ => return Ok(err_done(req, 400, "TARGET_MAX_FRIENDS", "This player has reached the maximum number of friends")),
+        }
+        let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
+        tx.ask(ACCEPT_FRIENDSHIP, &[&id, &now])?
+    } else {
+        tx.ask(DELETE_FRIENDSHIP, &[&id])?
     };
-    let sender_acc = row.get_text(0).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
-    let receiver_acc = row.get_text(1).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
-    let status = row.get_text(2).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
-    if !rules::authority(rules::DECLINE, status_kind(status), sender_acc == actor_acc, receiver_acc == actor_acc) {
-        return Ok(err_done(req, 404, "NOT_FOUND", "Friend request not found"));
-    }
-    let deleted = tx.ask(DELETE_FRIENDSHIP, &[&friendship_id])?;
-    if deleted.rows_affected() != Some(1) {
-        return Err(Fault::BadRow);
-    }
-    Ok(json(200, &object! { "success": true }))
-}
-
-pub(crate) fn unfriend(tx: &mut Tx<'_>, actor_id: &str, friendship_id: &str, req: &str) -> Work<Done> {
-    let Some(actor_acc) = player_account(tx, actor_id)? else { return Ok(missing_player(req)); };
-    let rows = tx.ask(SELECT_FRIENDSHIP_BY_ID, &[&friendship_id])?;
-    let Some(row) = rows.get(0) else {
-        return Ok(err_done(req, 404, "NOT_FOUND", "Friendship not found"));
-    };
-    let sender_acc = row.get_text(0).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
-    let receiver_acc = row.get_text(1).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
-    let status = row.get_text(2).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
-    if !rules::authority(rules::REMOVE, status_kind(status), sender_acc == actor_acc, receiver_acc == actor_acc) {
-        return Ok(err_done(req, 404, "NOT_FOUND", "Friendship not found"));
-    }
-    let deleted = tx.ask(DELETE_FRIENDSHIP, &[&friendship_id])?;
-    if deleted.rows_affected() != Some(1) {
-        return Err(Fault::BadRow);
-    }
+    if changed.rows_affected() != Some(1) { return Err(Fault::BadRow); }
     Ok(json(200, &object! { "success": true }))
 }
 
@@ -329,13 +291,13 @@ pub(crate) fn search_player(tx: &mut Tx<'_>, actor_id: &str, username: &str, req
 }
 
 pub(crate) fn block_player(tx: &mut Tx<'_>, actor_id: &str, target_id: &str, req: &str) -> Work<Done> {
-    if rules::address(2, 1, if actor_id == target_id { 1 } else { 2 }, true) == 9 {
+    if actor_id == target_id {
         return Ok(err_done(req, 400, "SELF_BLOCK", "Cannot block yourself"));
     }
     let (Some(blocker_acc), Some(target_acc)) = (player_account(tx, actor_id)?, player_account(tx, target_id)?) else {
         return Ok(missing_player(req));
     };
-    if rules::address(2, 1, if blocker_acc == target_acc { 1 } else { 2 }, true) == 9 {
+    if blocker_acc == target_acc {
         return Ok(err_done(req, 400, "SELF_BLOCK", "Cannot block yourself"));
     }
     let id = fresh_uuid()?;

@@ -11,8 +11,42 @@ pub fn theme(id: Option<&str>) -> Option<u32> {
 
 pub fn name(id: Option<&str>) -> Option<&'static str> { theme(id).map(raidfight::theme) }
 
+pub fn deed(index: u32) -> Work<&'static str> {
+    Ok(match index {
+        0 => "boss_physical_attack",
+        1 => "boss_poison_spray",
+        2 => "boss_root",
+        3 => "boss_impale",
+        4 => "boss_fear_howl",
+        5 => "boss_summon_adds",
+        6 => "boss_frenzy",
+        7 => "boss_magic_attack",
+        8 => "boss_venom_cloud",
+        9 => "boss_wither",
+        10 => "boss_mark_for_death",
+        11 => "boss_cocoon_burst",
+        12 => "boss_death_bloom",
+        13 => "boss_smoke_bomb",
+        14 => "boss_rally",
+        15 => "boss_earthquake",
+        16 => "boss_shadow_bleed",
+        17 => "boss_execution_strike",
+        18 => "boss_terrifying_howl",
+        19 => "boss_weaken",
+        20 => "boss_regenerate",
+        21 => "boss_shield_wall",
+        22 => "boss_throwing_knives",
+        23 => "boss_desperate_fury",
+        24 => "boss_bark_shield",
+        25 => "boss_nature_curse",
+        26 => "boss_blight_cloud",
+        27 => "boss_blight_wave",
+        _ => return Err(Fault::BadRow),
+    })
+}
+
 // Same packing as raidfight. The two high bits indicate an area attack and a telegraph.
-fn pattern(index: u32) -> Work<Json> {
+pub fn pattern(index: u32) -> Work<Json> {
     let steps: &[u32] = match index {
         0 => &[0, 0, 33],
         1 => &[0, 2, 0],
@@ -58,37 +92,7 @@ fn pattern(index: u32) -> Work<Json> {
     };
     let mut result = Vec::new();
     for &step in steps {
-        let id = match step % 32 {
-            0 => "boss_physical_attack",
-            1 => "boss_poison_spray",
-            2 => "boss_root",
-            3 => "boss_impale",
-            4 => "boss_fear_howl",
-            5 => "boss_summon_adds",
-            6 => "boss_frenzy",
-            7 => "boss_magic_attack",
-            8 => "boss_venom_cloud",
-            9 => "boss_wither",
-            10 => "boss_mark_for_death",
-            11 => "boss_cocoon_burst",
-            12 => "boss_death_bloom",
-            13 => "boss_smoke_bomb",
-            14 => "boss_rally",
-            15 => "boss_earthquake",
-            16 => "boss_shadow_bleed",
-            17 => "boss_execution_strike",
-            18 => "boss_terrifying_howl",
-            19 => "boss_weaken",
-            20 => "boss_regenerate",
-            21 => "boss_shield_wall",
-            22 => "boss_throwing_knives",
-            23 => "boss_desperate_fury",
-            24 => "boss_bark_shield",
-            25 => "boss_nature_curse",
-            26 => "boss_blight_cloud",
-            27 => "boss_blight_wave",
-            _ => return Err(Fault::BadRow),
-        };
+        let id = deed(step % 32)?;
         let mode = if step & 32 == 0 { "single_target" } else { "aoe" };
         result.push(if step & 64 == 0 {
             object! { "actionId": id, "targetMode": mode }
@@ -99,7 +103,7 @@ fn pattern(index: u32) -> Work<Json> {
     Ok(Json::List(result))
 }
 
-fn enemy(m: &MobTemplate, id: String, theme: u32, code: u32) -> Work<Json> {
+pub fn enemy(m: &MobTemplate, id: String, theme: u32, code: u32) -> Work<Json> {
     let index = theme.saturating_mul(10).saturating_add(code);
     let stats = object! {
         "hp": f64::from(m.hp), "maxHp": f64::from(m.hp), "attack": f64::from(m.accuracy),
@@ -128,7 +132,7 @@ pub fn choose(tx: &mut Tx<'_>) -> Work<&'static str> {
 }
 
 pub fn generate(tx: &mut Tx<'_>, theme: u32, tier: u32) -> Work<Vec<Json>> {
-    if raids::themes(tier) == 0 { return Err(Fault::BadRow); }
+    if tier < 1 || tier > 3 || raids::themes(tier) == 0 { return Err(Fault::BadRow); }
     let sql = rows::mob_templates::TABLE.select() + " WHERE is_expedition_mob";
     let templates = tx.ask(&sql, &[])?.iter().map(MobTemplate::read).collect::<Work<Vec<_>>>()?;
     let mut frames = [Default::default(); 8];

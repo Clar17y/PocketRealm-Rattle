@@ -33,7 +33,7 @@ pub fn get_upgrades(tx: &mut Tx<'_>, req_id: &str, player: &str, guild_id: &str)
     let now_i64 = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
     let sql = format!(
         "{} WHERE guild_id = $1::text AND expires_at > (timestamp 'epoch' + ($2::bigint / 86400000) * interval '1 day' \
-         + ($2::bigint % 86400000) * interval '1 ms') ORDER BY activated_at DESC",
+         + ($2::bigint % 86400000) * interval '1 ms') ORDER BY guild_upgrades.activated_at DESC",
         guild_upgrades::TABLE.select()
     );
     let rows = tx.ask(&sql, &[&guild_id, &now_i64])?;
@@ -247,7 +247,7 @@ pub fn get_projects(tx: &mut Tx<'_>, req_id: &str, player: &str, guild_id: &str)
     if let Err(r) = require_member(tx, player, guild_id, "Not a member of this guild")? {
         return Ok(refused(&r, req_id));
     }
-    let p_sql = format!("{} WHERE guild_id = $1::text ORDER BY started_at DESC", guild_projects::TABLE.select());
+    let p_sql = format!("{} WHERE guild_id = $1::text ORDER BY guild_projects.started_at DESC", guild_projects::TABLE.select());
     let p_rows = tx.ask(&p_sql, &[&guild_id])?;
     let mut projects = Vec::with_capacity(p_rows.len());
     let mut completed_indices = Vec::new();

@@ -452,26 +452,29 @@ def limits(program):
 def circle(program):
     """Two transactions wait for each other. The database undoes one, and the server does it again."""
     a = player(71)
-    put(a, 1000)
     with server(program) as s, ThreadPoolExecutor(2) as pool:
         for attempt in range(4):
+            put(a, 1000, 0, "now() AT TIME ZONE 'UTC' + INTERVAL '1 hour'")
+            before = receipts()
             other = Session()
             try:
                 other.ask(f"BEGIN; SET LOCAL deadlock_timeout = '2s'; UPDATE turn_banks SET current_turns = current_turns WHERE player_id = '{a}';")
                 answer = pool.submit(s.spend, a, 1)
                 waits()
+                client_aborted = False
                 try:
                     other.ask(f"SELECT 1 FROM players WHERE id = '{a}' FOR UPDATE;")
                     other.ask("COMMIT;")
                 except RuntimeError as error:
                     if "deadlock detected" not in str(error):
                         raise
-                    # The test client was the victim. Its failed transaction has already ended.
-                    assert answer.result()[0] == 200
-                    put(a, 1000)
-                    continue
+                    client_aborted = True
                 status, body, seconds = answer.result()
-                assert status == 200 and seconds > 0.9 and 999 <= turns(a) <= 1005, (status, body, seconds)
+                assert status == 200 and body["previousTurns"] == 1000 and body["currentTurns"] == 999, (status, body, seconds)
+                assert turns(a) == 999 and receipts() == before + 1
+                if client_aborted:
+                    continue
+                assert seconds > 0.9, seconds
                 print(f"  server retried a deadlock after {seconds * 1000:.0f} ms")
                 return
             finally:
@@ -875,7 +878,7 @@ def admission(program):
 
 def startup(program):
     for table, column in [("rattle.receipts", "action"), ("rattle.attempts", "tries"), ("rattle.cooldowns", "until_ms"),
-                          ("turn_banks", "regen_progress")]:
+                          ("rattle.room_fights", "state"), ("turn_banks", "regen_progress")]:
         sql(f"ALTER TABLE {table} RENAME COLUMN {column} TO trial_hidden;")
         try:
             env = {"DATABASE_URL": DATABASE, "JWT_SECRET": SECRET, "PORT": "0"}
@@ -1045,12 +1048,14 @@ def session(program):
         assert polling(s, sid).startswith("40")
         assert s.ask("POST", "/api/v1/auth/refresh", body={"refreshToken": s.tokens[who]})[0] == 401
         assert s.ask("POST", "/api/v1/auth/logout", body={"refreshToken": "invalid"})[0] == 200
+        sql(f"UPDATE players SET active_title = 'support_pocketrealm_title' WHERE id = '{who}';")
         payload = {"channelType": "world", "channelId": "world", "message": " Hello "}
         polling(s, sid, "42" + json.dumps(["chat:send", payload]))
         packets = polling(s, sid)
         if "chat:message" not in packets:
             packets = polling(s, sid)
         assert 'chat:message' in packets and '"Hello"' in packets
+        assert '"title":"Champion"' in packets and '"titleTier":5' in packets and '"titleStyle":"rainbow"' in packets
         assert sql(f"SELECT message FROM chat_messages WHERE player_id = '{who}';") == [["Hello"]]
         assert s.ask("POST", "/api/v1/auth/logout", body=refresh)[0] == 200
         last = polling(s, sid)
@@ -1080,6 +1085,31 @@ def listen(s, sid, enough) -> str:
 
 def said(name, **value) -> str:
     return "42" + json.dumps([name, value])
+
+
+def presence(program):
+    """A friend stays online until their last authenticated device leaves."""
+    viewer = player(43)
+    with newcomer(program, "PresenceOwner") as (s, who, refresh, _):
+        sql(f"""INSERT INTO friendships (id, sender_id, receiver_id, status, created_at, accepted_at)
+                SELECT gen_random_uuid()::text, 'account-43', account_id, 'accepted', now(), now()
+                FROM players WHERE id = '{who}';""")
+        s.tokens[viewer] = token(viewer, accountId="account-43")
+
+        def check(expected):
+            status, body, _ = s.ask("GET", "/api/v1/friends", viewer)
+            assert status == 200, status
+            assert [f["isOnline"] for f in body["friends"] if f["playerId"] == who] == [expected]
+
+        check(False)
+        first = signed_in(s, who)
+        check(True)
+        second = signed_in(s, who)
+        assert polling(s, first, "41") == "ok"
+        check(True)
+        assert s.ask("POST", "/api/v1/auth/logout", body=refresh)[0] == 200
+        listen(s, second, lambda packets: "session:revoked" in packets)
+        check(False)
 
 
 def crowd(program):
@@ -1273,7 +1303,7 @@ def lockout(program):
 
 TESTS = (health, rules, strangers, alone, lost, killed, gone, outage, limits, circle, mixed, farewell, crash, order, names, rounds,
          empty, view, cleanup, traces, unique, refusal, shared, roster, repeat, timer, grant, admission, startup, probes, input_edges, session,
-         crowd, hashes, forgotten, runs, rooms, rotation, stale_password, lockout, lifetimes)
+         presence, crowd, hashes, forgotten, runs, rooms, rotation, stale_password, lockout, lifetimes)
 
 
 def main() -> None:

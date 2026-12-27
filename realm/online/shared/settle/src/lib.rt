@@ -9,7 +9,7 @@ use book::{Book, Contract, Sums};
 use onlinebase::{Row, Rows};
 use onlineprogress::Achievement;
 use onlineworks::{Fault, Live, Tx, Work};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// What one player's action owes to the guild. Collect it while the action runs and settle it once at the end.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -68,6 +68,22 @@ const UNLOCK: &str = "INSERT INTO player_achievements (player_id,achievement_id,
 fn word(row: &Row, place: usize) -> Work<String> { rowbase::text(row, place)?.ok_or(Fault::BadRow) }
 
 fn number(row: &Row, place: usize) -> Work<i32> { rowbase::int(row, place)?.ok_or(Fault::BadRow) }
+
+/// expeditionTransitionService.ts:58,263 increments XP without applying the level curve.
+/// Combine room and completion awards before locking each guild once, in byte order.
+pub fn settle_expeditions(tx: &mut Tx<'_>, awards: &[(&str, u32)]) -> Work<()> {
+    let mut totals = BTreeMap::new();
+    for &(guild, amount) in awards {
+        if amount == 0 { continue; }
+        let total = totals.entry(guild).or_insert(0i64);
+        *total = total.checked_add(i64::from(amount)).ok_or(Fault::BadRow)?;
+    }
+    for (guild, amount) in totals {
+        one(tx.ask("UPDATE guilds SET xp=xp+$2::bigint WHERE id=$1::text AND xp>=0 AND xp<=9223372036854775807-$2::bigint",
+            &[&guild, &amount])?)?;
+    }
+    Ok(())
+}
 
 /// Write what one player owes. This is the last call of `run`, after pools, bank, log and the player's own unlocks.
 pub fn settle(tx: &mut Tx<'_>, player: &str, dues: &Dues, live: &mut Vec<Live>) -> Work<()> {

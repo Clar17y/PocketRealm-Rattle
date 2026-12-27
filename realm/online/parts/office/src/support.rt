@@ -333,7 +333,7 @@ impl Office {
         let query = format!(
             "{} WHERE status = ANY($1::text[]) AND ($2::bigint IS NULL OR created_at >= \
              (TIMESTAMP 'epoch' + ($2::bigint / 86400000) * INTERVAL '1 day' + ($2::bigint % 86400000) * INTERVAL '1 ms')) \
-             ORDER BY created_at ASC LIMIT $3::integer",
+             ORDER BY support_tickets.created_at ASC LIMIT $3::integer",
             support_tickets::TABLE.select()
         );
         let rows = tx.ask(&query, &[&statuses, &created_after_ms, &take])?;

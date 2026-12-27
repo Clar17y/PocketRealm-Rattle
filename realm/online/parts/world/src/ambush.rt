@@ -26,10 +26,14 @@ impl Context<'_> {
         let mut all = Vec::new();
         let sql = rows::mob_templates::TABLE.select() + " WHERE zone_id=$1::text";
         let mut families = std::collections::HashMap::new();
+        // A road knows every family of a monster, an exploration only those that live in the zone.
         for r in &tx.ask("SELECT f.mob_template_id,f.mob_family_id FROM mob_family_members f JOIN mob_templates m
-            ON m.id=f.mob_template_id WHERE m.zone_id=$1::text", &[&self.zone.id])? {
+            ON m.id=f.mob_template_id WHERE m.zone_id=$1::text AND ($2::boolean OR EXISTS
+            (SELECT 1 FROM zone_mob_families z WHERE z.zone_id=$1::text AND z.mob_family_id=f.mob_family_id))",
+            &[&self.zone.id, &self.road])? {
             families.insert(string(r, 0)?, string(r, 1)?);
         }
+        let rates = onlineevents::spawn_rate_modifiers(self.here, self.global)?;
         let unlocked: Vec<_> = self.tiers.iter().filter(|p| self.progress >= p.1).map(|p| p.0).collect();
         let highest = unlocked.last().copied().unwrap_or_default();
         let mut mobs = Vec::new();
@@ -44,10 +48,8 @@ impl Context<'_> {
             let raw = F::new(f64::from(mob.encounter_weight));
             let weight = spawns::weight(tier, highest, u32::from(several), raw);
             let mut weight = f64::from_bits(weight.to_bits());
-            if !self.road && !self.guided {
-                let effects = onlineevents::effects(self.here, self.global, family.as_deref(), None)?;
-                weight *= effects.multipliers.mob_spawn_rate;
-                weight *= explore::bias(family.as_deref().unwrap_or_default(), self.tracking);
+            if !self.road {
+                weight *= rates.global * family.as_deref().and_then(|id| rates.by_family.get(id)).copied().unwrap_or(1.0);
             }
             all.push(Candidate { mob, family, weight });
         }
@@ -63,8 +65,14 @@ impl Context<'_> {
         let target = site::bleed(rng, self.selected, self.tiers);
         let best = all.iter().map(|c| c.mob.exploration_tier).filter(|&t| t > 0 && t as u32 <= target).max();
         let options: Vec<_> = all.iter().filter(|c| best.is_none_or(|t| c.mob.exploration_tier == t)).collect();
-        site::pick(rng, &options, |c| c.weight).and_then(|i| options.get(i)).copied()
+        site::pick(rng, &shift(&options, self.tracking), |w| *w).and_then(|i| options.get(i)).copied()
     }
+}
+
+/// explorationTrackingService.ts:16. Nothing shifts without the tracked family, and never a monster without a family.
+fn shift(options: &[&Candidate], tracking: Option<&str>) -> Vec<f64> {
+    let tracking = tracking.filter(|id| options.iter().any(|c| c.family.as_deref() == Some(*id)));
+    options.iter().map(|c| c.weight * c.family.as_deref().map_or(1.0, |f| explore::bias(f, tracking))).collect()
 }
 
 pub(super) struct Party {
@@ -73,6 +81,7 @@ pub(super) struct Party {
     stamina: F<f64>,
     mana: F<f64>,
     buffs: onlinegrowth::CombatBuffs,
+    shield: f64,
     pool: Option<Vec<Candidate>>,
     potions: Vec<String>,
     history: Vec<(usize, Json)>,
@@ -82,6 +91,7 @@ pub(super) struct Party {
     pub kills: u32,
     pub granted: onlinebag::Granted,
     pub sessions: Vec<String>,
+    pub overflow: Vec<onlinebag::Pending>,
     pub quests: Vec<Json>,
     pub families: Vec<String>,
 }
@@ -112,10 +122,11 @@ fn injury(tx: &mut Tx<'_>, player: &str, mob: &Mob, hp: u32, max: u32) -> Work<(
 
 impl Party {
     pub fn new(prep: fighters::Prepared, hp: onlinepools::Hp, buffs: Option<onlinegrowth::CombatBuffs>) -> Self {
+        let buffs = buffs.unwrap_or_default();
         Self { stamina: F::new(f64::from(prep.resources.stamina.current)), mana: F::new(f64::from(prep.resources.mana.current)),
-            prep, max: hp.max, hp: hp.current, buffs: buffs.unwrap_or_default(), pool: None, potions: Vec::new(), history: Vec::new(),
-            stopped: None, respawn: None, kills: 0, granted: Default::default(), sessions: Vec::new(), quests: Vec::new(),
-            families: Vec::new() }
+            prep, max: hp.max, hp: hp.current, shield: buffs.durability.bonus, buffs, pool: None, potions: Vec::new(), history: Vec::new(),
+            stopped: None, respawn: None, kills: 0, granted: Default::default(), sessions: Vec::new(),
+            overflow: Vec::new(), quests: Vec::new(), families: Vec::new() }
     }
 
     pub fn luck(&self) -> f64 { self.prep.equipment.luck }
@@ -166,8 +177,9 @@ impl Party {
         let title = if elite == 1 { format!("Elite {}", mob.name) } else { mob.name.clone() };
         let name = load::display(&title, key.as_deref());
         let stats = frontier::stats(enemy, prefix, elite);
+        let might = load::might(&self.prep, &self.buffs, area.road)?;
         let result = load::play(tx, player, &world.username, self.hp, &self.prep, self.stamina, self.mana,
-            &self.buffs, enemy, &name, prefix, elite)?;
+            might, enemy, &name, prefix, elite)?;
         let fight = &result.battle.fight;
         self.stamina = result.stamina;
         self.mana = result.mana;
@@ -182,7 +194,10 @@ impl Party {
             onlinegear::degrade(tx, player, fight.player_hits, fight.mob_hits, rate)?
         };
         if !area.road {
-            badges.extend(onlinegrowth::badges(&self.buffs)?);
+            // A used up shield stays on show as long as nothing wears out.
+            let mut shown = self.buffs;
+            shown.durability.bonus = if wear.is_empty() { self.shield } else { 0.0 };
+            badges.extend(onlinegrowth::badges(&shown)?);
             onlinegrowth::consume_combat(tx, player, &mut self.buffs, true)?;
         }
         self.granted.updated_item_ids.extend(wear.iter().map(|l| l.item_id.clone()));
@@ -217,6 +232,7 @@ impl Party {
             self.granted.new_item_ids.extend(rewards.granted.new_item_ids);
             self.granted.updated_item_ids.extend(rewards.granted.updated_item_ids);
             if let Some(id) = rewards.pending_session { self.sessions.push(id); }
+            self.overflow.extend(rewards.overflow);
             self.quests.extend(rewards.quest_progress);
             loot = rewards.loot;
             if !area.road {
@@ -294,5 +310,20 @@ impl World {
             }, live)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tracking_shifts_only_families_and_only_towards_one_that_is_there() {
+        let all = [Some("wolves"), Some("bears"), None]
+            .map(|f| Candidate { mob: Mob::default(), family: f.map(str::to_string), weight: 10.0 });
+        let options: Vec<_> = all.iter().collect();
+        assert_eq!(shift(&options, Some("wolves")), [40.0, 3.5, 10.0]);
+        assert_eq!(shift(&options, Some("mice")), [10.0; 3]);
+        assert_eq!(shift(&options, None), [10.0; 3]);
     }
 }

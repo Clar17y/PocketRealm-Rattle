@@ -24,6 +24,10 @@ A valid page for B and a guildless player's invalid page both return 403. Neithe
 - A write with an explicit guild uses a guild board key. The worker locks players and banks before guilds, in byte
   order within each group. Acceptance discovers the applicant before locking and checks the locked roster again.
   A retry from a view takes the same database locks as a write.
+- Disband plans recruiting and in-progress expeditions led by the caller's guild before locking players.
+  After checking leadership under the guild lock it replans if an open expedition was missed.
+- Positive project contributions above 2,147,483,647 enter the same checks at that bound. The unmet
+  requirement is smaller, so both materials and turns are still clipped to the exact remaining cost.
 - Founding serializes case-insensitive name and tag checks under `pg_advisory_xact_lock(71001, 1)` and spends
   50,000 player turns once. Joining and completing a project award experience through `onlinesettle`.
 - Upgrades, War Room treasury contributions and specialization changes each debit with a balance predicate.
@@ -33,6 +37,8 @@ A valid page for B and a guildless player's invalid page both return 403. Neithe
 
 ## Differences from the recordings
 
+- Founding and search treat underscore and percent as literal characters in guild names and tags.
+  The original may interpret these as wildcards. The recordings have no wildcard example.
 - In `guild-upgrade-treasury-race` the original spends the last 5,000 twice. One request here receives
   `400 INSUFFICIENT_TREASURY`, leaving zero. This also changes the rows removed by `guild-disband-a`.
   Either request may win. The War Room race also allows either winner, with exactly one 400-turn debit from 500.
@@ -45,6 +51,6 @@ A valid page for B and a guildless player's invalid page both return 403. Neithe
 ## Checks
 
 The dispatch test uses checked input for all 28 addresses. `trial/hall.py` exercises the real bank, tax, membership,
-competing acceptances, weekly generation, concurrent contributions, upgrades and interrupted commits on founding
+competing acceptances, weekly generation, competing final War Room contributions, upgrades and interrupted commits on founding
 and specialization changes.
 The four recording suites are `guild`, `membership`, `contracts` and `tax`.

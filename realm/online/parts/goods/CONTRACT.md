@@ -9,6 +9,9 @@ one audit entry, including when the grant adds to an existing stack.
 - A page reads carried items, slots, capacity and material totals from a single snapshot. Equipment initialization
   creates missing slots. Equipping checks recovery, ownership, type, slot, quantity and the relevant level in that order.
   When a piece replaces another, the update includes both pieces.
+- The equipment page and equipped repair follow the physical order of the current slot rows. The original reads
+  those rows before fetching items. The joined queries order by the slot row's `ctid` within that statement only.
+  Updates can move a slot, so this is not a fixed display order.
 - A partial stash transfer leaves the old identity on the remainder. A full transfer keeps the identity unless it merges.
   Batch withdrawal counts new stacks against free slots and can merge into a carried stack even when full.
   Withdrawal responses only expose items owned by the requesting player. This closes a gap in the original batch read,
@@ -17,8 +20,9 @@ one audit entry, including when the grant adds to an existing stack.
   gold. A paid repair takes one draw per damaged piece and uses `kit::decay`. A new maximum of zero destroys the piece
   and clears its slot. The single repair applies the guild reduction. Both repairs keep the original price and assess
   dues on the direct debit under the server settlement decision. The original did not credit repair tax to the guild.
-- Vex resolves seasonal templates before permanent templates. It checks the target and existing augment, then gold
-  and ingredients. Gold, consumption, creation or transformation, reinforcement and stones use the same transaction.
+- Vex uses the six kernel offers, prices and listing rules. It matches targets against actual templates and resolves
+  seasonal templates before permanent templates. It checks the target and existing augment, then gold and ingredients.
+  Gold, consumption, creation or transformation, reinforcement and stones use the same transaction.
 - A pending session is scoped to the player. A claim takes it once and creates the selected pieces in selection order
   up to capacity. As in the original, a successful claim ends the session even if some pieces were skipped.
 
@@ -44,7 +48,8 @@ forging. Over-encumbrance blocks crafting. All five actions check the current fa
 
 ## Checks and comparison boundaries
 
-`src/rules.rt` specifies repair prices and decay bounds. Template reads, SQL ordering, messages and the contents of
+`src/rules.rt` bounds the ten crafting stats at one million each and specifies repair prices and decay bounds.
+The cap applies only to the roll. Template reads, SQL ordering, messages and the contents of
 transactional responses are checked with the database trials and the reference replay. The proofs do not establish
 equivalence of SQL or JSON to the original server.
 
@@ -53,9 +58,16 @@ result. This also changes later HP and potion totals. In `craftlimits` a second 
 finds it missing, and a second salvage finds no eligible piece. Either request may acquire the player first.
 These races differ from the original's optimistic conflicts.
 
-The `brews` comparison also exercises battle. Combat potion entries can lack the original round and heal amount,
-and activity logs can retain more than the original adapter's sixteen significant digits. These fields are produced
-by battle. The goods service deducts the doses from the carried stacks.
+The `brews` comparison also exercises battle. Battle builds `potionsConsumed` with only the template ID and name,
+so the original round and heal amount are missing in both the answer and the combat history. The goods service
+receives the template IDs and deducts the doses from the carried stacks.
 
 Forge records the same binary64 draw that it reports in the answer. The original database adapter sometimes stores
 the adjacent number. Only an adjacent stored number with a matching answer counts as a last-digit difference.
+
+The equipment list follows physical slot row order, including slots moved by an update. This emulates
+the original scan on the replay database. Physical position is not a permanent ordering key.
+Inventory updates read item rows before fetching templates so a template join cannot reverse the list.
+Item template searches treat percent and underscore literally, even when a pattern could match more names.
+In recovery/repair-outfit-twice the second request waits for the first debit and sees repaired equipment.
+It can succeed with no further repair where the original returns 409 ITEM_STATE_CHANGED.

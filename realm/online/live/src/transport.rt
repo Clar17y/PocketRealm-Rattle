@@ -137,7 +137,10 @@ impl Session {
     }
 
     fn detach(&mut self, ctx: &mut Context) {
-        if self.rooms.actor.is_some() { ctx.changed(); }
+        if self.rooms.actor.is_some() {
+            ctx.online_changed = true;
+            ctx.changed();
+        }
         self.rooms = Rooms::new();
         if let Some(ticket) = self.post.take() { ctx.error(ticket, 3); }
     }

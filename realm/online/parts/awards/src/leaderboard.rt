@@ -6,6 +6,7 @@
 
 use super::*;
 use json::object;
+use onlineprogress::crown_group;
 use std::collections::HashMap;
 
 const CACHE_PUBLIC_LONG: &str = "public, max-age=3600";
@@ -44,20 +45,6 @@ struct Collector {
     active_title: Option<String>,
     crowns: CrownCounts,
     groups: HashMap<&'static str, u32>,
-}
-
-pub(super) fn crown_group(category: &str) -> Option<&'static str> {
-    match category {
-        "pvp_rating" | "pvp_wins" | "pvp_best_rating" | "pvp_win_streak" => Some("pvp"),
-        "total_kills" | "boss_damage" => Some("combat"),
-        "skill_melee" | "skill_ranged" | "skill_magic" | "skill_mining" => Some("skills"),
-        "skill_refining" | "skill_tanning" | "skill_weaving" | "skill_weaponsmithing"
-        | "skill_armorsmithing" | "skill_leatherworking" | "skill_tailoring" | "skill_alchemy" => Some("crafting"),
-        "skill_foraging" | "skill_woodcutting" => Some("gathering"),
-        "character_level" | "character_xp" | "total_skill_level" => Some("progression"),
-        "casino_profit" | "casino_wagered" => Some("casino"),
-        _ => None,
-    }
 }
 
 fn append_title(obj: &mut Json, active_title: Option<&str>) {

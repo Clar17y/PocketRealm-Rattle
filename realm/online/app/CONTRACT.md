@@ -15,7 +15,8 @@ part that returns no action still gives a 404 or the deferred refusal.
 A visit writes the time of the last activity at most once a minute per player, for each route with a
 sign-in and for the rankings if somebody has signed in. It comes behind the request itself, and because
 it can happen twice without harm it has no receipt. A failed update clears its reservation.
-After a sign-in or a refresh the server looks for new events, at most once a minute for all players.
+After each successful sign-in or refresh the server checks for expired events. It looks for new events
+at most once a minute for all players.
 The answer about a forgotten password goes out before the work, so its time tells nothing about the
 address. A failure of the work is only in the log. The production seed comes from system randomness.
 Only standstill uses the request ID as seed and a fixed clock for the door and actions.
@@ -38,7 +39,9 @@ and it is asked again after 250 ms. It leaves after 30 seconds, and beyond 256 i
 does. Delivery is best effort.
 The send cooldown is two seconds for world and one second for each other channel type. Whoever is
 too fast hears so without the database. Pins read the role and nothing else, without a lock or a receipt.
-The temporary chat action lives in the application until the people part exports its action.
+The people part saves admitted sends and reads the current title. After a sign-in or detach,
+the bridge supplies the distinct player IDs for friends lists and profiles in this process.
+This update is independent of the one-second delay on chat presence broadcasts.
 
 Production has one periodic thread. Due seconds cover boss and expedition rounds and roulette,
 minutes cover spawns, hours cover cleanup. A skipped interval produces one scan per slot.
@@ -73,7 +76,8 @@ Only a new process for each suite would be exactly like the original.
 ## Health and startup
 
 Startup checks the private schema and the generated game table descriptions before listening.
-The private schema has the receipts, the attempts to sign in, and the cooldowns of the activity feed and of practice fights.
+The private schema has receipts, sign-in attempts, cooldowns for the activity feed and practice fights,
+and manual room fights keyed by player and site.
 The bag service adds its table for pending loot when it first needs it.
 Only the reference fixture can initialize the private schema. Liveness is independent of the database.
 Readiness requires a connected worker and a recent database response. Draining takes precedence.
