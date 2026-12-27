@@ -106,7 +106,7 @@ fn append(value: &mut Json, name: &str, field: Json) {
     if let Json::Object(fields) = value { fields.push((name.to_string(), field)); }
 }
 
-fn date(ms: i64) -> Work<String> { Ok(iso(u64::try_from(ms).map_err(|_| Fault::BadRow)?)) }
+use onlineturns::iso_ms as date;
 
 impl Hero {
     fn error(&self, status: u16, code: &'static str, message: &str) -> Done {

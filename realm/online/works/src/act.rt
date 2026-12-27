@@ -150,33 +150,38 @@ const GUILDS: &str = "SELECT id FROM guilds WHERE id = ANY ($1::text[]) ORDER BY
 const FIND: &str = "INSERT INTO rattle.receipts(action) VALUES ($1::uuid) \
     ON CONFLICT(action) DO NOTHING RETURNING action::text";
 
-// Reserve the bigint advisory key space for slots. The two-int space stays independent.
-fn lock(base: &mut Base, root: &Root, due: bool) -> Work<bool> {
-    let (statement, id) = match root {
-        Root::Slot(key) => {
-            if due {
+// Slot locks come first. Each table then needs one statement in the same order as Root.
+fn lock(base: &mut Base, roots: &[Root], due: bool) -> Work<bool> {
+    let (mut seasons, mut bosses, mut runs, mut wheels) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for root in roots {
+        match root {
+            Root::Slot(key) if due => {
                 let rows = base.ask("SELECT pg_try_advisory_xact_lock($1::bigint)", &[key])?;
-                return rows.get(0).and_then(|row| row.get_bool(0).ok().flatten()).ok_or(Fault::BadRow);
+                if !rows.get(0).and_then(|row| row.get_bool(0).ok().flatten()).ok_or(Fault::BadRow)? { return Ok(false); }
             }
-            base.ask("SELECT pg_advisory_xact_lock($1::bigint)", &[key])?;
-            return Ok(true);
+            Root::Slot(key) => { base.ask("SELECT pg_advisory_xact_lock($1::bigint)", &[key])?; }
+            Root::Season(id) => seasons.push(id.as_str()),
+            Root::Boss(id) => bosses.push(id.as_str()),
+            Root::Run(id) => runs.push(id.as_str()),
+            Root::Wheel(id) => wheels.push(id.as_str()),
         }
-        Root::Season(id) => (if due {
-            "SELECT id FROM seasons WHERE id = $1::text FOR NO KEY UPDATE SKIP LOCKED"
-        } else { "SELECT id FROM seasons WHERE id = $1::text FOR NO KEY UPDATE" }, id),
-        Root::Boss(id) => (if due {
-            "SELECT id FROM boss_encounters WHERE id = $1::text FOR NO KEY UPDATE SKIP LOCKED"
-        } else { "SELECT id FROM boss_encounters WHERE id = $1::text FOR NO KEY UPDATE" }, id),
-        Root::Run(id) => (if due {
-            "SELECT id FROM guild_expeditions WHERE id = $1::text FOR NO KEY UPDATE SKIP LOCKED"
-        } else { "SELECT id FROM guild_expeditions WHERE id = $1::text FOR NO KEY UPDATE" }, id),
-        Root::Wheel(id) => (if due {
-            "SELECT id FROM roulette_rounds WHERE id = $1::text FOR NO KEY UPDATE SKIP LOCKED"
-        } else { "SELECT id FROM roulette_rounds WHERE id = $1::text FOR NO KEY UPDATE" }, id),
-    };
-    let rows = base.ask(statement, &[id])?;
-    // Regular actions decide what to say when a target is missing.
-    Ok(!due || !rows.is_empty())
+    }
+    for (ids, statement) in [
+        (seasons, "SELECT id FROM seasons WHERE id = ANY ($1::text[]) ORDER BY id COLLATE \"C\" FOR NO KEY UPDATE"),
+        (bosses, "SELECT id FROM boss_encounters WHERE id = ANY ($1::text[]) ORDER BY id COLLATE \"C\" FOR NO KEY UPDATE"),
+        (runs, "SELECT id FROM guild_expeditions WHERE id = ANY ($1::text[]) ORDER BY id COLLATE \"C\" FOR NO KEY UPDATE"),
+        (wheels, "SELECT id FROM roulette_rounds WHERE id = ANY ($1::text[]) ORDER BY id COLLATE \"C\" FOR NO KEY UPDATE"),
+    ] {
+        if ids.is_empty() { continue; }
+        if due {
+            let rows = base.ask(&format!("{statement} SKIP LOCKED"), &[&ids])?;
+            if rows.len() != ids.len() { return Ok(false); }
+        } else {
+            // Regular actions decide what to say when a target is missing.
+            base.ask(statement, &[&ids])?;
+        }
+    }
+    Ok(true)
 }
 
 fn sorted<T: Ord>(mut items: Vec<T>) -> Vec<T> {
@@ -197,10 +202,8 @@ fn body(act: &dyn Act, mode: Mode, base: &mut Base, clock: &Clock, seed: u32) ->
             base.ask(BEGIN, &[])?;
             let plan = act.locks(base, clock())?;
             roots = sorted(plan.roots);
-            for root in &roots {
-                if !lock(base, root, plan.due)? {
-                    return Ok((Done { status: 204, ..Done::default() }, None, None));
-                }
+            if !lock(base, &roots, plan.due)? {
+                return Ok((Done { status: 204, ..Done::default() }, None, None));
             }
             players.extend(act.roster(base, &roots)?);
             players = sorted(players);

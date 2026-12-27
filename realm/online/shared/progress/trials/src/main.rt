@@ -44,6 +44,8 @@ impl Act for Case {
                 assert_eq!(done.len(), 1);
                 assert!(done[0].get("current") == Some(&Json::from(2.0)));
                 assert!(done[0].get("completed") == Some(&Json::from(true)));
+                let again = track(tx, &self.player, "kill_prefix", 1, &Metadata { prefix: Some("tough".to_string()), ..Default::default() })?;
+                assert!(again.is_empty());
 
                 // The daily quest completes. The guild's contract waits for the settlement
                 let kills = track(tx, &self.player, "kill_count", 5, &Metadata::default())?;
@@ -58,7 +60,8 @@ impl Act for Case {
             }
             2 => {
                 // Step 2: check + emit multiple achievements, only the first one speaks in the zone
-                let unlocked = check(tx, &self.player, &["totalCrafts", "totalRaresCrafted"], Some(&self.family_id))?;
+                let keys = ["totalCrafts", "totalCrafts", "totalRaresCrafted"];
+                let unlocked = check(tx, &self.player, &keys, Some(&self.family_id))?;
                 assert_eq!(unlocked.len(), 3, "expected craft_total_1, craft_rare_1, family_vermin_500, got {:?}", unlocked);
                 assert_eq!(unlocked[0].id, "craft_total_1");
                 assert_eq!(unlocked[1].id, "craft_rare_1");
@@ -83,7 +86,7 @@ impl Act for Case {
             }
             4 => {
                 // Step 4: one millisecond later it speaks. Only the given keys and families are checked
-                let families = [self.family_id.clone()];
+                let families = [self.family_id.clone(), "missing".to_string(), self.family_id.clone()];
                 achieve(tx, &self.player, &[("totalDeaths", 1)], Some(&["totalEpicsCrafted"]), &families, &mut live)?;
                 assert_eq!(live.len(), 2);
                 assert!(live[0].event == "achievement_unlocked" && live[0].json.contains("craft_epic_1"));
