@@ -56,6 +56,7 @@ def settings():
         refused("DATABASE_URL", ALLOW_INSECURE_DATABASE=None)
     except AssertionError:
         failed.append("plaintext")
+    refused("DATABASE_URL", DATABASE_URL=PLAIN + "&sslmode=disable")
     assert not failed, failed
     with socket.create_server(("127.0.0.1", 0)) as reserve:
         port = reserve.getsockname()[1]
@@ -91,6 +92,8 @@ def preflight():
             print(f"checked {count} original records, {len(expected)} expected issues, unchanged")
 
         check([])
+        # The operator command must never inherit the disposable server's transport exception.
+        unsafe = command("check", DATABASE_URL=PLAIN, PORT="0")
         sql("""UPDATE players SET attributes='{"vitality":160}',attribute_points=0;
                UPDATE turn_banks SET current_turns=100000;""")
         check([])
@@ -98,14 +101,27 @@ def preflight():
                UPDATE turn_banks SET current_turns=100001,regen_progress=-1;
                UPDATE player_skills SET level=101;
                UPDATE item_templates SET name='Not an item' WHERE name IN ('Wooden Sword','Copper Ore');
+               UPDATE players SET tutorial_step=99;
+               UPDATE player_skills SET daily_xp_gained=1000000001;
+               UPDATE crafting_recipes SET materials='[{"templateId":"absent","quantity":1}]';
+               UPDATE zones SET is_starter=false;
                UPDATE zones SET name='Unknown' WHERE name='Forest Edge';
                INSERT INTO guilds(id,name,tag,leader_id) SELECT 'probe','Probe','PR',id FROM players LIMIT 1;
                INSERT INTO guild_expeditions(id,guild_id,tier,theme_id,total_rooms,room_definitions,launched_by)
                    SELECT 'probe','probe',1,'unknown',1,'[]',leader_id FROM guilds WHERE id='probe';""")
         check(["players.vitality", "players.character_xp", "turn_banks.current_turns", "turn_banks.regen_progress",
-               "player_skills.level", "item_templates.name", "zones.name", "guild_expeditions.theme_id"])
+               "player_skills.level", "item_templates.name", "zones.name", "guild_expeditions.theme_id",
+               "player_skills.daily_xp_gained", "crafting_recipes.materials", "players.tutorial_step", "zones.is_starter"])
+        assert unsafe.returncode == 2 and "DATABASE_URL" in unsafe.stderr
     finally:
         sql("ALTER SCHEMA original_trial RENAME TO rattle;")
+
+
+def local_site():
+    with hosted(CORS_ORIGINS="http://localhost:3002,http://127.0.0.1:3002") as app:
+        assert app.ask("GET", "/health/live", headers={"Origin": "http://localhost:3002"})[0] == 200
+    refused("CORS_ORIGINS", CORS_ORIGINS="http://game.invalid")
+    print("local website allowed, public HTTP origin refused")
 
 
 def health():
@@ -191,7 +207,7 @@ def tls():
 def hosted(url=PLAIN, **options):
     with socket.create_server(("127.0.0.1", 0)) as reserve:
         port = reserve.getsockname()[1]
-    return server(PROGRAM, url, PORT=port, ONLINE_TRIAL=0, **HOSTED, **options)
+    return server(PROGRAM, url, PORT=port, ONLINE_TRIAL=0, **(HOSTED | options))
 
 
 def lifecycle():
@@ -274,6 +290,6 @@ def memory():
 
 
 if __name__ == "__main__":
-    for case in (settings, health, tls, memory, outage, lifecycle, preflight):
+    for case in (settings, health, tls, memory, outage, lifecycle, local_site, preflight):
         if len(sys.argv) < 3 or case.__name__ in sys.argv[2:]:
             case()

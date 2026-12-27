@@ -7,7 +7,7 @@ use rows::Record;
 use std::process::ExitCode;
 
 pub fn run() -> ExitCode {
-    let address = match settings::database(None) {
+    let address = match settings::database(None, false) {
         Ok(address) => address,
         Err(reason) => return complain(reason),
     };
@@ -47,6 +47,8 @@ fn scan(base: &mut Base, query: &str, check: impl Fn(&Row) -> Work<Option<&str>>
 
 fn inspect(base: &mut Base) -> Work<bool> {
     base.ask(onlinebase::SNAPSHOT, &[])?;
+    base.ask("SET LOCAL row_security=off", &[])?;
+    base.ask("SET LOCAL search_path=pg_catalog,public", &[])?;
     let schema = rows::check(base)?;
     for problem in &schema { say(problem); }
     if !schema.is_empty() {

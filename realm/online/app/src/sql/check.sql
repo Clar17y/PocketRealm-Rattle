@@ -1,6 +1,7 @@
 -- Only stable keys and field names leave this query. Keep separate failures on the same row.
 SELECT p.id, 'players.' || issue
 FROM players p CROSS JOIN LATERAL (VALUES
+    ('tutorial_step', tutorial_step NOT BETWEEN -1 AND 13),
     ('character_level', character_level NOT BETWEEN 1 AND 100),
     ('character_xp', character_xp NOT BETWEEN 0 AND 1000000000),
     ('attribute_points', attribute_points NOT BETWEEN 0 AND 160),
@@ -77,3 +78,40 @@ SELECT id, 'player_resource_nodes.capacity' FROM player_resource_nodes WHERE rem
 UNION ALL
 SELECT id, 'mob_templates.combat' FROM mob_templates WHERE hp NOT BETWEEN 1 AND 1000000
     OR damage_min<0 OR damage_max<damage_min OR damage_max>1000000
+UNION ALL
+SELECT 'main', 'zones.is_starter' WHERE NOT EXISTS (SELECT 1 FROM zones WHERE is_starter AND season_id IS NULL)
+UNION ALL
+SELECT 'starter_wayfinder_buckler', 'item_templates.starter' WHERE NOT EXISTS
+    (SELECT 1 FROM item_templates WHERE id='starter_wayfinder_buckler' AND slot='off_hand')
+UNION ALL
+SELECT id, 'item_templates.item_type' FROM item_templates
+WHERE (stackable AND item_type NOT IN ('resource','consumable')) OR (NOT stackable AND item_type NOT IN ('armor','weapon'))
+UNION ALL
+SELECT id, 'crafting_recipes.materials' FROM crafting_recipes r WHERE CASE WHEN jsonb_typeof(materials)='array'
+    THEN jsonb_array_length(materials) NOT BETWEEN 1 AND 3 OR EXISTS (
+        SELECT 1 FROM jsonb_array_elements(r.materials) part LEFT JOIN item_templates t ON t.id=part->>'templateId'
+        WHERE t.id IS NULL OR CASE WHEN jsonb_typeof(part->'quantity')='number'
+            THEN (part->>'quantity')::numeric NOT BETWEEN 1 AND 1000000
+              OR trunc((part->>'quantity')::numeric)<>(part->>'quantity')::numeric ELSE true END)
+    ELSE true END
+UNION ALL
+SELECT id, 'encounter_sites.mobs' FROM encounter_sites s WHERE CASE WHEN jsonb_typeof(mobs->'mobs')='array'
+    THEN EXISTS (
+        SELECT 1 FROM jsonb_array_elements(s.mobs->'mobs') m LEFT JOIN mob_templates t ON t.id=m->>'mobTemplateId'
+        WHERE t.id IS NULL OR coalesce(m->>'role','') NOT IN ('trash','elite','boss','mini_boss')
+          OR coalesce(m->>'status','') NOT IN ('alive','defeated','decayed')
+          OR jsonb_typeof(m->'slot') IS DISTINCT FROM 'number'
+          OR coalesce(m->>'prefix','') NOT IN
+             ('','weak','frail','tough','gigantic','swift','ferocious','shaman','venomous','ancient','spectral'))
+    OR EXISTS (
+        SELECT 1 FROM jsonb_array_elements(s.mobs->'mobs') m WHERE m->>'status'='alive'
+        GROUP BY coalesce(m->>'room','1') HAVING count(*)>5)
+    ELSE true END
+UNION ALL
+SELECT b.id, 'boss_encounters.mob_template_id' FROM boss_encounters b JOIN mob_templates t ON t.id=b.mob_template_id
+WHERE t.name NOT IN ('Alpha Wolf','Ancient Spirit')
+UNION ALL
+SELECT id, 'skill_point_allocations.allocations' FROM skill_point_allocations a
+WHERE CASE WHEN jsonb_typeof(allocations)='object' THEN EXISTS (
+    SELECT 1 FROM jsonb_each(a.allocations) v WHERE CASE WHEN jsonb_typeof(v.value)='number'
+    THEN v.value::numeric<0 OR v.value::numeric<>trunc(v.value::numeric) ELSE true END) ELSE true END
