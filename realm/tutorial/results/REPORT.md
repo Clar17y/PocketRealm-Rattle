@@ -37,7 +37,7 @@ The [comparison](../../checks/tutorial_replay.mjs) runs the pinned step route, t
 
 The exact clauses cover the answer to every step request, what a form can claim, which action moves which step, the one special exploration with its price, refund and enemy, and the oldest revision that each step can have. Texts, pages, the browser's mark and the reading of a save are established by comparison and tests, not by proof.
 
-All 20 deliberate faults in the new rules were refused, 18 of them with a printed counterexample. For the other two the checker names the broken rule. The achievement rules gained the goal for a finished guide, and their 20 faults were refused too. In both groups a rewrite with the same meaning passed.
+All 20 deliberate faults in the new rules were refused, 18 of them with a printed counterexample. For the other two the checker names the broken rule. The achievement rules gained the goal for a finished guide, and their 22 faults were refused too. In both groups a rewrite with the same meaning passed.
 
 ## Played over HTTP
 

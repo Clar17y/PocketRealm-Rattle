@@ -327,6 +327,7 @@ function encounters(s, trace) {
         a.perActionScaling.skillLevels.melee, trace.enemy, s.seed];
       const before = trace.draws;
       const result = runTemplateCombat(a, b, options);
+      lastRounds = result.totalRounds;
       const words = fight(...args);
       assert.deepEqual(words.slice(0, 10), [
         {victory:1, defeat:2, draw:3}[result.outcome], result.totalRounds, trace.draws - before, s.seed,
@@ -471,7 +472,8 @@ function open(s) {
 
 const hunt = (mob, code = null) => ['fight', {mob}, code];
 const retry = mob => hunt(mob, 'STALE_FORM');
-const games = [];
+const games = [], rounds = [];
+let lastRounds = 0;
 
 async function withDraft(stored, [action, fields, expected], run) {
   const form = {rev:stored.rev - Number(expected === 'STALE_FORM'), ...fields};
@@ -537,6 +539,7 @@ async function observe(group, initial, requests) {
     const step = await submit(stored, request);
     assert.equal(step.code, request[2], group + ' ' + step.action + ' ' + step.code);
     steps.push(step);
+    if (step.result) rounds.push(lastRounds);
     stored = step.stored;
   }
   games.push({group, initial, steps});
@@ -747,4 +750,6 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     }
   }
   console.log(JSON.stringify({revision, epoch, summary, games}));
+  // A line of its own keeps the recorded digest of the first one.
+  console.log(JSON.stringify(rounds));
 }

@@ -57,12 +57,9 @@ impl Boon {
     /// Experience with the guild bonus alone.
     pub fn trained(&self, xp: u32) -> u32 { guildworks::trained(xp, self.value(XP), 0) }
 
-    /// The award of at most `most` that the bonus raised to `paid`, if any.
-    /// A larger award never pays less, so one search finds it.
-    pub fn award(&self, paid: u32, most: u32) -> Option<u32> {
-        self.original(paid, most, false)
-    }
-
+    /// The award of at most `most` that the bonus raised to `paid`, if any, with
+    /// an experience scroll if `raised`. A larger award never pays less, so one
+    /// search finds it.
     pub fn original(&self, paid: u32, most: u32, raised: bool) -> Option<u32> {
         let bonus = if raised { shop::XP_PERCENT } else { 0 };
         let trained = |xp| guildworks::trained(xp, self.value(XP), bonus);
@@ -498,18 +495,23 @@ mod tests {
         for percent in [0, 1, 2, 5, 15, 33, 50, 100] {
             let mut b = Boon::NONE;
             b.bonus[XP as usize].project = percent;
-            let mut reached = [false; 900];
-            for xp in 0..450 {
-                let paid = b.trained(xp);
-                reached[paid as usize] = true;
-                let found = b.award(paid, 450).unwrap();
-                assert!(found <= xp && b.trained(found) == paid);
-                // Not more than the fight gave.
-                assert_eq!(b.award(paid, found), Some(found));
-                assert!(found == 0 || b.award(paid, found - 1).is_none());
-            }
-            for paid in 0..b.trained(449) {
-                assert_eq!(b.award(paid, 450).is_some(), reached[paid as usize], "{paid} with {percent}");
+            for scroll in [false, true] {
+                let trained = |xp| guildworks::trained(xp, b.value(XP), if scroll { shop::XP_PERCENT } else { 0 });
+                let award = |paid, most| b.original(paid, most, scroll);
+                let mut reached = [false; 1000];
+                for xp in 0..450 {
+                    let paid = trained(xp);
+                    assert!(scroll || b.trained(xp) == paid);
+                    reached[paid as usize] = true;
+                    let found = award(paid, 450).unwrap();
+                    assert!(found <= xp && trained(found) == paid);
+                    // Not more than the fight gave.
+                    assert_eq!(award(paid, found), Some(found));
+                    assert!(found == 0 || award(paid, found - 1).is_none());
+                }
+                for paid in 0..trained(449) {
+                    assert_eq!(award(paid, 450).is_some(), reached[paid as usize], "{paid} with {percent} and {scroll}");
+                }
             }
         }
     }
@@ -621,6 +623,28 @@ mod tests {
             let saved = Game::decode(&next.encode(), at).unwrap().view(at).unwrap();
             assert_eq!((saved.hp, g.view(at).unwrap().turns - saved.turns), (maximum, cost));
         }
+        camp.close();
+    }
+
+    #[test]
+    fn prices_repair_all_names_what_single_repairs_cost() {
+        let mut camp = Camp::new("repair-prices");
+        camp.guild(5);
+        let mut g = camp.game(2);
+        crate::rack::crafted(&mut g.rack, smith::Roll { code:0xff00 | 37, rarity:1, maximum:70, next:0, draws:0 }).unwrap();
+        let blade = g.rack.items.last_mut().unwrap();
+        (blade.current, blade.worn) = (100, true);
+        let page = |g: &Game| crate::page::render(g, "/equipment", camp.now, None).unwrap();
+        let single = crate::gear::repair_cost(&g, 37, false);
+        let price = format!("Repair all · {} turns", single);
+        assert!(page(&g).contains(&price) && !page(&g).contains("one by one"));
+        g.guild.tie.as_mut().unwrap().boon.bonus[REPAIR as usize].path = 20;
+        let less = crate::gear::repair_cost(&g, 37, false);
+        let hint = format!("Your guild’s discount holds only for single repairs, so one by one they cost {} turns.", less);
+        assert!(less < single && page(&g).contains(&price) && page(&g).contains(&hint));
+        g.hero.turns = less as u64;
+        g.hero.turn_at = camp.now;
+        assert!(page(&g).contains(&format!("Repair all costs {} turns.", single)) && page(&g).contains(&hint));
         camp.close();
     }
 

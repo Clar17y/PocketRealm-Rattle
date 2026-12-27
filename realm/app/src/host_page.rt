@@ -57,8 +57,8 @@ pub fn refusal() -> String {
     out
 }
 
-pub fn error(code: &str) -> String {
-    let why = match code {
+pub fn why(code: &str) -> &'static str {
+    match code {
         "STALE_FORM" => "Something changed at this desk after the page was opened, so nothing was done now. If you pressed the button twice, the first press counted. The log shows it.",
         "INVALID_FORM" => "One of the values is outside its limits.",
         "NOT_FOUND" => "There is no such page, member, item, zone or event.",
@@ -73,6 +73,7 @@ pub fn error(code: &str) -> String {
         "NO_JOURNEY" => "This character has not explored Forest Edge yet. The first journey there has to come first.",
         "IS_RECOVERING" => "This character has fallen and recovers at home first.",
         "SIGNED_UP" => "This character is signed up for a shared fight.",
+        "EXPEDITION_LOCKED" => "This character is on an expedition. Wait until it has ended.",
         "ZONE_NOT_DISCOVERED" | "NO_CONNECTION" => "This character does not know that zone yet.",
         "ALREADY_IN_ZONE" => "This character is already there.",
         "REPORTS_FULL" => "There is no room for that text. Close some reports first.",
@@ -82,10 +83,13 @@ pub fn error(code: &str) -> String {
         "CLOCK_RANGE" => "The clock of this computer is behind the last change. Correct it, or wait until it has passed that moment.",
         "REVISION_LIMIT" => "This save has reached its last change.",
         _ => "That is not possible now.",
-    };
+    }
+}
+
+pub fn error(code: &str) -> String {
     let mut out = page::start("Host desk", "/characters");
     let _ = write!(out, r#"<section class="panel party-join"><small>Host desk</small><h1>Nothing has changed</h1><p role="alert">{}</p>
-<p class="doors"><a href="/host">Back to the desk</a> <a href="/host/log">Log</a></p></section>"#, why);
+<p class="doors"><a href="/host">Back to the desk</a> <a href="/host/log">Log</a></p></section>"#, why(code));
     page::finish(&mut out);
     out
 }

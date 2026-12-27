@@ -232,9 +232,9 @@ export async function fixture({game = fileURLToPath(new URL('../../game/',import
         return typeof value === 'string' ? ranks.indexOf(value) : Number(value);
       },
       asks:(threshold,item) => rarity.rarityMeetsThreshold(ranks[item],ranks[threshold]),
-      async rest(percent,[vitality,hpMissing],[level,staminaMissing],[magic,manaMissing],turns) {
+      async rest(percent,[vitality,hpMissing],[level,staminaMissing],[magic,manaMissing],taxRate,turns) {
         const pool = (missing,restHealPerTurn) => ({current:0,max:missing,restHealPerTurn});
-        Object.assign(quick.state,{healPerTurn:hp.calculateHealPerTurn(vitality),taxRate:0});
+        Object.assign(quick.state,{healPerTurn:hp.calculateHealPerTurn(vitality),taxRate});
         quick.turns.length = 0;
         await resources.useResourceActions({
           hpState:{currentHp:0,maxHp:hpMissing,isRecovering:false},turns,quickRestHealPercent:percent,

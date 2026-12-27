@@ -114,6 +114,7 @@ class Accounts(unittest.TestCase):
                  "unknownSettings", "defaults", "rarities", "health", "rests", "comparisons")
         self.assertTrue(all(rules[kind] > 0 for kind in kinds))
         self.assertEqual(sum(rules[kind] for kind in kinds), rules["rows"])
+        self.assertTrue(0 < rules["taxedRests"] < rules["rests"])
         self.assertEqual(hashes["sha256"] + hashes["hmac"] + hashes["pbkdf2"], hashes["rows"])
 
     def test_the_campaign_report_holds_only_counts(self):

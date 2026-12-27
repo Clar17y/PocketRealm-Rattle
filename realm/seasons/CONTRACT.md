@@ -168,3 +168,9 @@ The text above stays as it was. This section adds what the [Arena](../pvp/CONTRA
 **Profile of a friend.** It shows the character that the friend plays now, as in the original.
 
 16. *Finding.* The route for a friendly fight looks for a friendship with the number of the character. Friendships hold numbers of accounts, and a seasonal character never has the number of its account. So the original answers every such request with `NOT_FOUND` and still shows the button. Kept without the button.
+
+## Change of 27 December 2026: rewards before the merge
+
+The text above stays as it was.
+
+A season that has been archived can give no more rewards. So if a season has reward tiers, `end` tells the host to run `evaluate` before `merge`. As long as nobody has evaluated them, the question before `merge` says that the rewards will be lost for good. The host can still merge. No step, file or order changes.

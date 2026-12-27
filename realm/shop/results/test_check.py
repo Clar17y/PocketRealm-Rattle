@@ -17,10 +17,11 @@ class Shop(unittest.TestCase):
         self.assertTrue(record["compared"])
         self.assertEqual(record["negativeControls"], ["rules", "combat"])
         counts = record["coverage"]
-        self.assertEqual(set(counts), set("BUY CHARGE ORDER RESET TOME RECIPE MOVE WALK WINDOW GRANT NODE EDGE LUCK SKIN".split()))
+        self.assertEqual(set(counts), set("BUY CHARGE ORDER RESET TOME RECIPE MOVE WALK WINDOW GRANT SWEEP NODE EDGE LUCK SKIN".split()))
         self.assertGreater(min(counts.values()), 0)
         self.assertEqual(sum(counts.values()), record["rules"]["cases"])
         self.assertEqual(counts["ORDER"], 8)
+        self.assertEqual((counts["SWEEP"], record["raised"]), (1, 10_000_001))
         self.assertEqual(counts["NODE"], counts["EDGE"])
         self.assertEqual(record["combat"]["cases"], 4 * 6 * 2)
         self.assertGreater(record["draws"], 0)

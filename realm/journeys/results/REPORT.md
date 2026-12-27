@@ -1,6 +1,6 @@
 # Journeys and exploration focus
 
-Draft. The release build, proof totals and timings are open.
+Journeys were released together with ten other areas. The [report on the seasons](../../seasons/results/REPORT.md#measured-cost) describes their common build, its tests and the full check. That check refused all 23 [deliberate faults](../../checks/controls.py) in these rules, 7 of them with a printed counterexample, and repeated the comparison and the played games of the table with the released program. We did not time these pages.
 
 The [comparison](../../checks/focus_replay.mjs) runs the [pinned sources](https://github.com/Clar17y/PocketRealm/tree/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31) through [the reference driver](../../checks/focus-reference.mjs) before asking the native probe. Both receive the same discoveries, kills, skill levels, turn offers, event weights and random words. The driver checks changed answers and a missing line. Its model supplies the database and time.
 

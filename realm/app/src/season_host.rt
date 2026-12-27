@@ -3,7 +3,7 @@
 use crate::crown_page::slug;
 use crate::post_page::timestamp;
 use crate::realms::Realms;
-use crate::season_store::{Book, CATEGORIES, Tier};
+use crate::season_store::{Book, CATEGORIES, Season, Tier};
 use crate::state::Outcome;
 use localsave::Store;
 use std::fmt::Write;
@@ -61,6 +61,21 @@ fn list(book: &Book) -> String {
 
 fn number(text: &str) -> Outcome<u32> { text.parse().map_err(|_| "NOT_FOUND") }
 
+// Only an evaluation gives rewards out, and nobody can evaluate after a merge.
+fn unpaid(s: &Season) -> bool { s.status == seasons::ENDED && s.evaluated == 0 && !s.tiers.is_empty() }
+
+fn question(step: &str, season: u32, s: &Season) -> String {
+    let more = if step != "merge" { "?" } else if unpaid(s) {
+        " into the permanent realm? Its rewards have not been evaluated and will be lost for good. Run evaluate first to keep them."
+    } else { " into the permanent realm?" };
+    format!("Confirm {} season {} {:?}{} Type yes to proceed.", step, season, s.name, more)
+}
+
+fn ended(s: &Season) -> &'static str {
+    if unpaid(s) { "Season ended. Run evaluate first to give out its rewards, then merge.\n" }
+    else { "Season ended. Run merge when ready.\n" }
+}
+
 // Read only the identity and the season book under the directory lock.
 // Opening all realms would also run jobs and finish interrupted writes.
 fn confirm(save: &Store, step: &str, season: u32, now: u64) -> Outcome<bool> {
@@ -70,11 +85,8 @@ fn confirm(save: &Store, step: &str, season: u32, now: u64) -> Outcome<bool> {
     let (group, _) = Circle::decode(&raw, now)?;
     let bytes = save.read_shared(Shared::Seasons)?.ok_or("NOT_FOUND")?;
     let book = Book::decode(&group, &bytes, now)?;
-    let selected = book.season(season)?;
-    let destination = if step == "merge" { " into the permanent realm" } else { "" };
     let mut out = io::stderr();
-    writeln!(out, "Confirm {} season {} {:?}{}? Type yes to proceed.", step, season, selected.name, destination)
-        .and_then(|_| out.flush()).map_err(|_| "CANNOT_PRINT_ANSWER")?;
+    writeln!(out, "{}", question(step, season, book.season(season)?)).and_then(|_| out.flush()).map_err(|_| "CANNOT_PRINT_ANSWER")?;
     let mut answer = String::new();
     io::stdin().lock().read_line(&mut answer).map_err(|_| "CANNOT_READ_ANSWER")?;
     Ok(answer.trim() == "yes")
@@ -117,7 +129,10 @@ pub fn run(save: &Store, directory: &str, words: &[String], now: u64) -> Outcome
         }
         "prepare" => realms.prepare(save, season, now).map(|_| "Season bootstrapped\n".to_string()),
         "activate" => realms.activate(save, season, now).map(|_| "Season activated\n".to_string()),
-        "end" => realms.end(save, season, now).map(|_| "Season ended. Run merge when ready.\n".to_string()),
+        "end" => {
+            realms.end(save, season, now)?;
+            Ok(ended(realms.seasons.book.season(season)?).to_string())
+        }
         "evaluate" => realms.evaluate(save, season, now).map(|n| format!("Rewards evaluated. Hall of fame entries: {}\n", n)),
         _ => {
             let (merged, errors) = realms.merge(save, season, now)?;
@@ -146,6 +161,30 @@ mod tests {
             assert!(text.starts_with("Season 2: Second") && text.lines().next().unwrap().contains(", bootstrapped"));
             assert!(text.contains("Season 1: First · upcoming, not bootstrapped"));
         }
+    }
+
+    // The drivers and the host read one line per question.
+    #[test]
+    fn a_merge_warns_while_rewards_are_not_evaluated() {
+        let mut b = Book::new(2);
+        b.create("Winter", 10, 20, 1).unwrap();
+        b.prepare(1, 2).unwrap();
+        b.activate(1, 3).unwrap();
+        let ask = |b: &Book, step| question(step, 1, b.season(1).unwrap());
+        let plain = "Confirm merge season 1 \"Winter\" into the permanent realm? Type yes to proceed.";
+        let tier = Tier { category:0, first:1, last:1, title:"Best".to_string(), achievements:vec![10] };
+        assert_eq!(ask(&b, "end"), "Confirm end season 1 \"Winter\"? Type yes to proceed.");
+        assert_eq!((ask(&b, "merge").as_str(), ended(b.season(1).unwrap())), (plain, "Season ended. Run merge when ready.\n"));
+        b.seasons[0].tiers.push(tier);
+        // Nobody can merge or evaluate before the end.
+        assert_eq!(ask(&b, "merge"), plain);
+        b.end(1, &[crate::season_store::NOTHING; 2], Vec::new(), 5).unwrap();
+        assert_eq!(ask(&b, "merge"), "Confirm merge season 1 \"Winter\" into the permanent realm? Its rewards have not been evaluated \
+and will be lost for good. Run evaluate first to keep them. Type yes to proceed.");
+        assert_eq!(ask(&b, "evaluate"), "Confirm evaluate season 1 \"Winter\"? Type yes to proceed.");
+        assert_eq!(ended(b.season(1).unwrap()), "Season ended. Run evaluate first to give out its rewards, then merge.\n");
+        b.evaluate(1, 6).unwrap();
+        assert_eq!(ask(&b, "merge"), plain);
     }
 
     #[test]

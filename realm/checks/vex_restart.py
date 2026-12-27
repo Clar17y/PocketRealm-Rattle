@@ -28,7 +28,7 @@ from artisan_restart import PIN, ledger
 from compare import ROOT, canonical, check, request
 from controlled import controlled
 import arrival_restart as named
-from boss_restart import clock, root
+from boss_restart import clock, root, start
 from boss_saves import EXPLORED, LAST_LEG, MINUTE, TROPHIES, WALKS, threshold
 from boss_stress import Aim, attempt, dying
 import friend_restart as party
@@ -487,6 +487,9 @@ def counter(app, source, report):
             battle(t, 0, BOAR)
         with t.at(NOW + 3*MINUTE):
             home(t, robes, spare, shield, (gloves, blade))
+        # The older file is sound beside the later ones, so only its changes are refused.
+        t.path(0).write_bytes(rich)
+        start(app, t.save, NOW + 3*MINUTE)
         for raw in damaged(rich, shield.id):
             t.path(0).write_bytes(raw)
             with clock(NOW + 3*MINUTE):

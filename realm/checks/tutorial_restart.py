@@ -27,8 +27,9 @@ from artisan_restart import PIN, birth
 from build_restart import player, split_outer
 from chat_records import announcements
 from compare import BROWSER, ROOT, canonical, check, instance, request
+from controlled import controlled
 from gear_restart import EQUIP, FIGHT, REMOVE
-from hunt_compare import before_history, compare_bytes
+from hunt_compare import compare_bytes
 from hunt_restart import patch
 from lifecycle import NOW, RECOVER, error, fixture, frame, ok, preserved, refused_start, reject
 from outfit_restart import base_fields, rack, worn
@@ -628,7 +629,7 @@ def replay(binary, assets, start, steps, name, counts):
             counts[("wins", "defeats", "wounded", "escapes")[t["fights"][0]["result"]-1]] += 1
 
 
-def interrupted(binary, assets, start, post, counts):
+def interrupted(binary, assets, start, post, explored, counts):
     """The guided exploration happens once and completely, or not at all."""
     with fixture(ROOT_SAVE) as save, preserved(save):
         target = sibling(save, FIRST)
@@ -644,29 +645,44 @@ def interrupted(binary, assets, start, post, counts):
                 winner, loser = sorted(browsers.map(send, range(2)))
             scoped(winner, FIRST, post.form["rev"]+1)
             error(loser, 409, "STALE_FORM")
-            compare_bytes(target.read_bytes(), post.raw)
-    # The server dies at different moments of the same action.
-    for wait in range(10):
+            check("one exploration", target.read_bytes() == explored, True)
+    counts["simultaneous"] += 1
+
+    def killed(command, wait=0, hand=None, written=0):
         with fixture(ROOT_SAVE) as save:
             target = sibling(save, FIRST)
             target.write_bytes(start)
-            with instance(binary, assets, save.parent, NOW) as (port, proc):
-                frame(port, post.path, post.form, abandon=True)
-                sleep(wait/500)
-                proc.kill()
-                proc.wait(timeout=3)
-            done = before_history(target.read_bytes()) == post.raw
-            if not done:
-                compare_bytes(target.read_bytes(), start)
+            with instance(command, assets, save.parent, NOW) as (port, proc):
+                if hand:
+                    # The first request of a day also makes a copy of the folder. The next replacement is the save.
+                    ok(request(port, "/"))
+                    with hand.replacing(proc, written):
+                        frame(port, post.path, post.form, abandon=True)
+                else:
+                    frame(port, post.path, post.form, abandon=True)
+                    sleep(wait)
+                    proc.kill()
+                    proc.wait(timeout=3)
+            done = target.read_bytes() == explored
+            check("old or new", done or target.read_bytes() == start, True)
+            if hand:
+                check("saved at replacement", done, bool(written))
             with resume(binary, assets, save, NOW) as port:
                 reply = request(port, post.path, post.form)
                 if done:
                     error(reply, 409, "STALE_FORM")
                 else:
                     scoped(reply, FIRST, post.form["rev"]+1)
-                compare_bytes(target.read_bytes(), post.raw)
-            counts["killed"] += 1
-    counts["simultaneous"] += 1
+                check("one exploration", target.read_bytes() == explored, True)
+        counts["killed"] += 1
+
+    # The server dies at different moments of the same action, two of them right before and right after the save.
+    for wait in range(1, 9):
+        killed(binary, wait/500)
+    with controlled(binary) as (command, hand):
+        hand.clock(NOW)
+        for written in (0, 1):
+            killed(command, hand=hand, written=written)
 
 
 def undisturbed(binary, assets, games, sword, counts):
@@ -1135,7 +1151,7 @@ def run(binary, assets):
         replay(binary, assets, game.ready, game.steps[-1:], FIRST, counts)
     for game in others:
         replay(binary, assets, game.before, game.steps, FIRST, counts)
-    interrupted(binary, assets, pupil.ready, pupil.steps[-1], counts)
+    interrupted(binary, assets, pupil.ready, pupil.steps[-1], explored, counts)
     by_hand(binary, assets, kept[EXPLORING+1], counts)
     setbacks(binary, assets, kept, counts)
     skips(binary, assets, kept, counts)

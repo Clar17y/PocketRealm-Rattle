@@ -1,0 +1,10 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.operations.crate.given as given
+from native.List use length
+
+abbrev pub total-size {𝓁} : given.total-size-type {𝓁}
+total-size counts = length counts.now
+
+abbrev pub holder-size {𝓁} : given.holder-size-type {𝓁}
+holder-size counts _ _ = length counts.now

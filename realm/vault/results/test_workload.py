@@ -50,6 +50,7 @@ def sites(p):
         '<p>Room 1 · 2 opponents · 100 turns</p><form method="post" action="/play/world-room">\n'
         f'<input type="hidden" name="rev" value="{p.rev}"><input type="hidden" name="terms" value="0-0-0">'
         f'<input type="hidden" name="site" value="{i}">\n'
+        '<input type="hidden" name="room" value="1"><input type="hidden" name="count" value="2">'
         f'<button aria-label="Auto-fight room 1 at site #{i} for 100 turns">Auto-fight room 1 · 100 turns</button></form>'
         for i in range(7, 2, -1))
     return ("<h2>Discovered sites · 5</h2>" + forms + stats(p)).encode()
@@ -99,7 +100,7 @@ class Workload(unittest.TestCase):
         for i, steps in enumerate(cycles):
             p = steps["room"]
             site, room = 3 + i // 4, 1 + i % 4
-            self.assertEqual((p.site, p.room, p.form), (site, room, (("rev", 37+i), ("site", site))))
+            self.assertEqual((p.site, p.room, p.form), (site, room, (("rev", 37+i), ("site", site), ("room", room), ("count", 2))))
             self.assertEqual((p.rev, p.turns, p.start_hp, p.start_stamina),
                              (previous.rev+1, previous.turns-100, previous.hp, previous.stamina))
             touched = [] if room == 4 else [site, (1 << (2*room))-1, 0, room]
@@ -137,7 +138,8 @@ class Workload(unittest.TestCase):
     def test_receipts(self):
         start, cycles, _ = bench.schedule()
         for verify, plan, render, markers in (
-            (bench.verify_sites, start, sites, ("sites · 5", "2 opponents", "100 turns", 'value="37"', 'value="6"')),
+            (bench.verify_sites, start, sites, ("sites · 5", "2 opponents", "100 turns", 'value="37"', 'value="6"',
+             'name="room" value="1"', 'name="count" value="2"')),
             (bench.verify_log, cycles[0]["room"], log, ("Save 38", "1,900", "Room cleared", "Room 1 of 4",
              "Site #3", "Spent 100", "+24 Melee", "+7 character", "Hits dealt 3", "103 → 123", "Elite · Level",
              "Round 2", "109 stamina", "21 HP", "Return to site #3")),
@@ -183,7 +185,7 @@ class Workload(unittest.TestCase):
             calls += 1
             p = cycles[i]["room"]
             expected = ("/room-log", None) if read else (
-                "/play/world-room", (("rev", 37+i), ("site", 3+i//4)))
+                "/play/world-room", (("rev", 37+i), ("site", 3+i//4), ("room", 1+i%4), ("count", 2)))
             self.assertEqual((port, path, form), (42, *expected))
             if fault != ("zero read" if read else "zero paid"):
                 clock += calls
@@ -232,7 +234,7 @@ class Workload(unittest.TestCase):
             self.assertEqual(launch.call_args.kwargs["env"], {})
             launch.return_value.terminate.assert_called_once_with()
             opening.assert_called_once_with(42, "/sites")
-            retry.assert_called_once_with(42, "/play/world-room", (("rev", 56), ("site", 7)))
+            retry.assert_called_once_with(42, "/play/world-room", (("rev", 56), ("site", 7), ("room", 4), ("count", 2)))
         self.assertEqual(calls, 40)
         rows = [{"cycle": i, "room": 2*i-1, "room-log": 2*i} for i in range(5, 21)]
         self.assertEqual(group, dict(summary, process=1, ready_ns=5, first_sites_ns=15, peak_kib=123,

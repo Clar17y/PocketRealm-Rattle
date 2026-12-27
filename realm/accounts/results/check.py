@@ -63,7 +63,7 @@ def verify_build(build, verify_sources=False):
 
 # Fingerprints of whole results, independent of the capture hashes in the build record.
 EXPECTED = {
-    "account_replay": "be65a16681fb4ebb5a0e451b800a7fffcec6f59f3be2aa6c30bf0fab1af6fe90",
+    "account_replay": "b66b8862d290a49a0ba4d82fdf346366f9675accc7f646462e8bfa367574fce6",
     "digest_replay": "9acf05306761a565aa9304d630d7b2443cd7f06545d03b5090a0fe091d69e409",
     "account_restart": "07cf04b3711dc612265966d81b2e4b060d01b3e3682804b8ef3cd99454de94a6",
 }
@@ -96,7 +96,8 @@ def coverage_table():
         "its database defaults |",
         f"| [Warnings](account_replay.json) | All {rules['rarities']} pairs of rarity and threshold, and "
         f"{rules['health']:,} pairs of current and maximum health up to 1,037 |",
-        f"| [Quick rest](account_replay.json) | {rules['rests']:,} calls of the original's button |",
+        f"| [Quick rest](account_replay.json) | {rules['rests']:,} calls of the original's button, "
+        f"{rules['taxedRests']:,} of them with a guild tax of up to 20 percent |",
         f"| [Hash functions](digest_replay.json) | {hashes['rows']:,} rows against OpenSSL, among them "
         f"{hashes['published']} published vectors and one password with a million rounds |",
         f"| [Private games](account_restart.json) | At least {played['replies']} replies and {played['saves']} copies "

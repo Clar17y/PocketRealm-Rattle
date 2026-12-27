@@ -14,7 +14,7 @@ A player can notice three differences:
 
 - An event stops at its last millisecond. In the original it kept working until somebody ran the scheduler.
 - A character who plays alone starts the events once, so older saves stay as they are. A party's events begin on their own when its game has been running for five minutes.
-- The original announces every start and end in its chat. This game has no chat yet.
+- The original announces every start and end in its chat. A private group reads both in its [chat](../../chat/README.md) as well, except for an event that came and went while the game was closed. A character who plays alone has no chat.
 
 A year away leaves 525,600 minutes to work out. A character who plays alone waits for that at every look until the next stored action. A party waits once, when its game starts. The times for both are [below](#measured-cost).
 
@@ -63,9 +63,9 @@ Agents who played an earlier build found that a character who tracks achievement
 
 ## Proof coverage
 
-The [formal rules](../specs/Lib.antt) state when an event is over, when the clock waits, that nothing happens before the latest find, which effects and percentages the templates have, how factors multiply and round, and which badge concerns whom. The [library](../src/lib.rt) carries 66 clauses for them. That a page sees the same land as the next action rests on the unit tests and the comparison, not on a proof. Nothing here proves the pages or the files.
+The [formal rules](../specs/Lib.antt) state when an event is over, that it leaves then and the others keep their order, which free place a new event takes and when it begins, when the clock waits, that nothing happens before the latest find, which effects and percentages the templates have, how factors multiply and round, and which badge concerns whom. The [library](../src/lib.rt) carried 66 clauses for them when world events were released, and more were added since. That a page sees the same land as the next action rests on the unit tests and the comparison, not on a proof. The same is true of the rule that an event starts whenever it fits. Nothing here proves the pages or the files.
 
-All 34 new deliberate faults were refused, 13 of them with a printed counterexample. For the other 21 the checker names the broken rule.
+All 34 new deliberate faults were refused, 13 of them with a printed counterexample. For the other 21 the checker names the broken rule. Fifteen more came later, five for the host's desk and ten for the clauses of 27 December 2026. The present rules refuse all 49, 11 of them with a printed counterexample.
 
 ## Measured cost
 
@@ -97,4 +97,4 @@ A character who plays alone returns to a land with four events after 0, 30 or 36
 
 ## Limits
 
-The game notices that `events.save` is missing only while a member's file still shows an event. Otherwise the events begin again. A party that starts while the computer's clock is far ahead gets the events of that day and stays closed until it comes. The original's guided first journey ignores events, and this version has no such guide yet. An agent opened the events page of an earlier build in a real browser, 390 and 1,280 pixels wide, and found nothing cut off. That is not among the recorded checks.
+The game notices that `events.save` is missing only while a member's file still shows an event. Otherwise the events begin again. A party that starts while the computer's clock is far ahead gets the events of that day and stays closed until it comes. The [guided first exploration](../../tutorial/README.md#your-first-exploration) ignores events, as in the original. An agent opened the events page of an earlier build in a real browser, 390 and 1,280 pixels wide, and found nothing cut off. That is not among the recorded checks.

@@ -85,3 +85,20 @@ The season guard covers purchases. Only Teleport Scroll and Hearthstone are lock
 Run the pinned purchase, effect, experience, gathering, crafting and combat code with stand-ins for its database and clock, and compare every product, refusal, order of failures, charge, bonus, position and count with the native rules. Expected values never come from native code. Show that Combat Power leaves whole fights unchanged and Iron Skin does not. Prove payment, weekly history, charges, the raised experience and its inverse, defence, positions, the raised counts and the refund. Plant a fault in each and require the proof to refuse it.
 
 In the application, buy and use everything over HTTP. Include stale and repeated forms, every refusal, the last charge inside a journey, the change of the week, damaged records, restarts and kills at a write, and old saves. Then run all earlier campaigns with the same program.
+
+## What a scroll does not ask, 27 December 2026
+
+The text above stays as it was agreed. This section adds to "Two ways to move".
+
+The [original's two functions](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/questShopService.ts#L273-L345) look at recovery, the expedition, the load and the zone, and at nothing else. So neither does a scroll here.
+
+- **Waiting loot.** Walking asks about it first. A scroll does not. The loot stays and can still be claimed.
+- **A room fought by hand.** Walking is refused in the middle of one. A scroll is not. The lock ends with the zone and the fight keeps its round, as after every [forced move](../siteplay/CONTRACT.md#starting-and-leaving). It goes on when the player is back and resumes it. A scroll to the present zone leaves the room as it is.
+
+## The amount before the scroll, 27 December 2026
+
+The text above stays as it was agreed. This section adds to "Evidence".
+
+A saved report holds what was paid, and the game also needs the amount before the scroll. A guild can add a bonus of its own now. So the game [searches](../app/src/guild_log.rt) for the amount that both together raise to the payment, raises it once more and refuses the save if the result differs. This search is tested, not proved.
+
+The proved inverse covers the scroll alone, and the game does not ask it. The proof says that its answer is always right, and that it finds every amount to which the scroll adds exactly a tenth, rounded down. The [comparison](../checks/shop_replay.mjs) shows that the original adds just that to each amount up to ten million.

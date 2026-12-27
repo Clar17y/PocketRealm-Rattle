@@ -15,6 +15,7 @@ def coverage_table():
         "|---|---|",
         f"| [Original services](shop_replay.json) | {replay['rules']['cases']:,} cases including "
         f"{counts['BUY']} purchases and refusals, {counts['CHARGE']} uses and {counts['GRANT']} grants |",
+        f"| Grants under XP Boost alone | {replay['raised']:,}, each found again from what it paid |",
         f"| Combat | {replay['combat']['cases']} fights with {replay['draws']:,} draws, "
         f"{replay['changed']} fights changed by Iron Skin |",
         f"| Altered replies | {len(replay['negativeControls'])} rejected by the comparison |",

@@ -386,9 +386,9 @@ fn decision(v: &Value) -> Result<(u32, Update), &'static str> {
         update.state = Some(state.text().and_then(|word| place(&STATES, word)).ok_or("The status is unknown.")?);
     }
     update.note = text("note").map(tidy).filter(|note| !note.is_empty());
-    if let Some(words) = v.field("duplicateTicketIds").and_then(Value::texts) {
-        let all: Option<Vec<u32>> = words.iter().map(|w| self::serial(w)).collect();
-        update.duplicates = Some(all.ok_or("One of the duplicates is no id of a report.")?);
+    if let Some(ids) = v.field("duplicateTicketIds") {
+        let all = ids.texts().and_then(|words| words.iter().map(|w| self::serial(w)).collect());
+        update.duplicates = Some(all.ok_or("The duplicates must be a list of report ids.")?);
     }
     if let Some(flags) = v.field("sensitivityFlags") {
         update.flags = Some(flags.texts().and_then(|words| bits(&words)).ok_or("One of the sensitivity flags is unknown.")?);
@@ -570,7 +570,7 @@ pub mod tests {
 
     #[test]
     fn a_list_of_decisions_is_read_like_the_original_reads_it() {
-        let lines = "{\"reference\":\"abc\",\"id\":\"SUP-00000001\",\"status\":\"accepted\",\"note\":\" Seen \",\"reason\":{\"x\":1}}\r\n\n  {\"reference\":\"abc\",\"publicId\":\" SUP-2 \",\"duplicateTicketIds\":[\"SUP-00000001\"],\"note\":\"\"}\n{\"reference\":\"abc\",\"id\":\"SUP-3\",\"sensitivityFlags\":[]}\n{\"reference\":\"abc\",\"id\":\"SUP-4\",\"githubIssueUrl\":null,\"note\":7,\"duplicateTicketIds\":[1]}";
+        let lines = "{\"reference\":\"abc\",\"id\":\"SUP-00000001\",\"status\":\"accepted\",\"note\":\" Seen \",\"reason\":{\"x\":1}}\r\n\n  {\"reference\":\"abc\",\"publicId\":\" SUP-2 \",\"duplicateTicketIds\":[\"SUP-00000001\"],\"note\":\"\"}\n{\"reference\":\"abc\",\"id\":\"SUP-3\",\"sensitivityFlags\":[]}\n{\"reference\":\"abc\",\"id\":\"SUP-4\",\"githubIssueUrl\":null,\"note\":7}";
         let all = vec![
             (1, Update { reference:Some("abc".to_string()), state:Some(3), note:Some("Seen".to_string()), ..Update::default() }),
             (2, Update { reference:Some("abc".to_string()), duplicates:Some(vec![1]), ..Update::default() }),
@@ -583,7 +583,11 @@ pub mod tests {
         for (text, line) in [("", 0), (" \n ", 0), ("[]", 0), ("[1", 0), ("{\"id\":\"SUP-1\"}", 1), ("{\"id\":\"SUP-1\",\"status\":\"new\"}\nx", 2), ("7", 1), ("null", 1),
             ("{\"status\":\"new\"}", 1), ("{\"id\":\"\",\"status\":\"new\"}", 1), ("{\"id\":7,\"publicId\":\"SUP-1\"}", 1), ("{\"id\":\"SUP-1\",\"status\":null}", 1),
             ("{\"id\":\"SUP-1\",\"status\":\"open\"}", 1), ("{\"id\":\"SUP-1\",\"sensitivityFlags\":\"exploit\"}", 1), ("{\"id\":\"SUP-0\",\"status\":\"new\"}", 1),
-            ("{\"id\":\"SUP-1\",\"sensitivityFlags\":[\"x\"]}", 1), ("{\"id\":\"1\",\"status\":\"new\"}", 1), ("[{\"id\":\"SUP-1\",\"reference\":\"abc\",\"status\":\"new\"},[]]", 2)] {
+            ("{\"id\":\"SUP-1\",\"sensitivityFlags\":[\"x\"]}", 1),
+            ("{\"id\":\"SUP-1\",\"reference\":\"abc\",\"status\":\"new\",\"duplicateTicketIds\":[1]}", 1),
+            ("{\"id\":\"SUP-1\",\"reference\":\"abc\",\"status\":\"new\",\"duplicateTicketIds\":\"SUP-2\"}", 1),
+            ("{\"id\":\"SUP-1\",\"reference\":\"abc\",\"status\":\"new\",\"duplicateTicketIds\":null}", 1),
+            ("{\"id\":\"SUP-1\",\"reference\":\"abc\",\"duplicateTicketIds\":[\"SUP-2\",\"x\"]}", 1), ("{\"id\":\"1\",\"status\":\"new\"}", 1), ("[{\"id\":\"SUP-1\",\"reference\":\"abc\",\"status\":\"new\"},[]]", 2)] {
             assert_eq!(decisions(text).unwrap_err().0, line, "{}", text);
         }
     }

@@ -1,4 +1,6 @@
-//! The guide after the first day. A form needs what the character shows.
+//! The guide after the first day. A form for the talent, the template or the
+//! points needs what the character shows. Whether the first weapon is owned
+//! and worn, for steps 2 and 3, is checked by the caller, which knows the bag.
 //! Steps 6 to 11 follow from the saved action itself.
 
 #[cfg(test)]

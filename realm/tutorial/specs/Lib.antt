@@ -7,8 +7,9 @@ use Rattle.arrival.specs as Arrival
 abbrev pub active : ℕ → Bool
 active step = ltb step 13
 
--- What the character shows for the step a form asks for. The deeds of
--- steps 6 to 11 leave no such trace, so no form can claim them.
+-- What the character shows for the step a form asks for. The caller checks the
+-- weapon for steps 2 and 3. The deeds of steps 6 to 11 leave no such trace, so
+-- no form can claim them.
 abbrev pub proven : ℕ → Bool → Bool → Bool → Bool
 proven requested talent template spent =
     cond (ltb requested 4) true

@@ -29,7 +29,7 @@ A reset with nothing to refund still costs the full price.
 
 ## Travel and knowledge
 
-**Teleport Scroll** costs 15 tokens. Choose a discovered zone. **Hearthstone** costs 10 tokens and takes you home. Neither journey discovers neighbours, changes home, starts a fight or advances a travel quest. Walking back is free if the places are neighbours. You cannot use these products during recovery, while overloaded or while away on an expedition. On an older save without the wider map, hunt and explore in Forest Edge first. New characters already have the map.
+**Teleport Scroll** costs 15 tokens. Choose a discovered zone. **Hearthstone** costs 10 tokens and takes you home. Neither journey discovers neighbours, changes home, starts a fight or advances a travel quest. Walking back is free if the places are neighbours. You cannot use these products during recovery, while overloaded or while away on an expedition. Loot that waits for you does not stop them, and you can still claim it afterwards. A [room that you fight by hand](../siteplay/README.md#a-fight-by-hand) doesn't stop them either. It waits until you come back and resume it. On an older save without the wider map, hunt and explore in Forest Edge first. New characters already have the map.
 
 **Bestiary Tome** costs 35 tokens. Choose a monster you have defeated. It raises its entry to at least one kill and each variant to at least ten. These are separate counts. The next victory checks achievements.
 

@@ -14,7 +14,7 @@ from realm.siteplay.results.check import SOURCES as PRIOR
 from realm.wilds.results.check import exact
 
 PROBES, GAMES = ("season_replay",), ("season_restart",)
-CONTRACT = "c95a700f5c1136234bdbda5d20c029666664b0c4"
+CONTRACT = "067fa910c7ded06a3fd59f627b2723d06a4a175e"
 ADDED = (
     *(f"realm/seasons/{path}" for path in (*LIBRARY, "src/table.rt", "probe/BUILD.bazel", "probe/src/main.rt", "probe/proofs/Lib.antt")),
     *(f"realm/app/src/{name}.rt" for name in
@@ -59,7 +59,7 @@ def verify_build(build, verify_sources=False):
 # Fingerprints of whole results, independent of the capture hashes in the build record.
 EXPECTED = {
     "season_replay": "a5f43a7623ba82f1f5e20274dc0030d364b40d7154551874f9c0555e8db4308f",
-    "season_restart": "fd37c0f35d65e580c0ecb0882a3b229e351b8bc30c280ad7efb21a1bac8294bb",
+    "season_restart": "ac8d1dd0ec5569dffe67d2c213dff72b9b330788baad070c26723c7c666f5a11",
 }
 
 
@@ -91,7 +91,10 @@ def coverage_table():
 
 def statements():
     """Recorded results that the report states in a sentence."""
-    return [f"All {read('season_restart', HERE)['stops']} interrupted steps ended with the same files as a step without a stop."]
+    played = read("season_restart", HERE)
+    return [f"All {played['stops']} interrupted steps ended with the same game state as a step without a stop, and in "
+            f"{played['lostNotices']} of them the notice about the week was lost. The same stops can lose the announcement of "
+            "an achievement that was already saved."]
 
 
 def observations(build):

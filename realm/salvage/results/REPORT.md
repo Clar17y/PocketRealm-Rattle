@@ -1,6 +1,6 @@
-# Salvage and inventory checks (draft)
+# Salvage and inventory checks
 
-The table describes the stored records. The comparison passed against the proved probe. The joined application tests, deliberate faults and repeat campaigns remain open.
+The table describes the stored records. The full check repeated them with the released, proved program.
 
 | Recorded check | Coverage |
 |---|---|
@@ -27,6 +27,6 @@ The pinned [recipes](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f595
 
 Combat history keeps summaries to stay inside the save limit. A manual room cleared on the same round as a knockout appears as cleared, as in the original. Its room report describes the knockout. The text for copying a hunt uses end-of-round health because the native replay keeps round snapshots. A letter filter replaces text search in storage. Prices beside a batch cover the full group. The receipt gives the exact price of the selection.
 
-## Open measurements
+## Build and full check
 
-Build identity, proof counts, fault results, campaign repeatability and performance are open.
+Salvage was released together with ten other areas. The [report on the seasons](../../seasons/results/REPORT.md#measured-cost) describes their common build, its tests and the full check. That check refused all 50 [deliberate faults](../../checks/controls.py) in these rules, 29 of them with a printed counterexample, and repeated the comparison and the played games of the table with the released program. We did not time these pages.

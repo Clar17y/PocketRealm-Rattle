@@ -98,7 +98,7 @@ skip count index half size around = cond around (min (index - half) (count - siz
 abbrev pub taken : ℕ → ℕ → ℕ → ℕ
 taken count first last = min last count - (first - 1)
 
--- Attribute points for levels gained. A level never falls.
+-- Attribute points for levels gained. A lower level takes none back.
 abbrev pub points : ℕ → ℕ → ℕ
 points level reached = reached - level
 

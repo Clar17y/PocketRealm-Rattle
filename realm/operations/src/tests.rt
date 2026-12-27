@@ -104,9 +104,9 @@ fn figures_health_and_notices() {
     }
     assert_eq!(bucket(0), 0);
     assert_eq!(bucket(u64::MAX), 10);
-    assert_eq!((slot(0, 4), slot(1, 4), slot(4, 4), slot(5, 4), slot(u32::MAX, 1)), (0, 0, 3, 3, 0));
+    assert_eq!((slot(0, 4), slot(1, 4), slot(4, 4), slot(5, 4), slot(u64::MAX, 1)), (0, 0, 3, 3, 0));
     assert_eq!((place(50, 1), place(50, 2), place(50, 3), place(99, 100), place(99, 101)), (0, 0, 1, 98, 99));
-    assert_eq!((place(0, 5), place(100, 5), place(100, u32::MAX)), (0, 4, u32::MAX - 1));
+    assert_eq!((place(0, 5), place(100, 5), place(100, 11 * u32::MAX as u64)), (0, 4, 11 * u32::MAX as u64 - 1));
     assert_eq!(floor(3_599_999, 60_000), 3_540_000);
     assert_eq!(floor(59_999, 60_000), 0);
     let mut counts = [0; 11];
@@ -115,7 +115,7 @@ fn figures_health_and_notices() {
     counts[10] = 1;
     assert_eq!((share(&counts, 0), share(&counts, 90), share(&counts, 91), share(&counts, 100)), (50, 50, 12_800, 12_800));
     counts = [u32::MAX; 11];
-    assert_eq!((share(&counts, 1), share(&counts, 100)), (25, 25));
+    assert_eq!((share(&counts, 9), share(&counts, 10), share(&counts, 50), share(&counts, 100)), (25, 50, 800, 12_800));
     assert_eq!((mean(0, 1), mean(1, 2), mean(1, 3), mean(5, 3), mean(u64::MAX, 1), mean(u64::MAX, u64::MAX)), (0, 1, 0, 2, u64::MAX, 1));
     assert_eq!((between(3, 3, 9), between(1, 100, 0), between(1, 100, 9), between(7, 8, 5)), (30, 10, 901, 75));
     for kind in 0..5 {

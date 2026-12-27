@@ -50,7 +50,7 @@ party="$HOME/.local/share/pocketrealm-friends"
 ./pocketrealm "$party" --season live activate 1
 ```
 
-`create` only plans a season and prints its number. `reward` names a ranking, the first and the last place, a title for the season's page and up to eight [achievements](../badges/README.md) by number. You can add up to 50 rewards until the season starts and take one back with `unreward 1 NUMBER`. `prepare` makes the new realm, and `activate` opens it. Only one season can run at a time. `list` shows all seasons and rewards.
+`create` only plans a season and prints its number. `reward` names a ranking, the first and the last place, a title for the season's page and up to eight [achievements](../badges/README.md) by number. You can add up to 50 rewards until the season starts and take one back with `unreward 1 NUMBER`. `prepare` makes the new realm, and `activate` opens it. Only one season can run at a time. `list` shows all seasons and rewards. Every command, `list` too, opens the whole party for a moment. Unless you have paused the game, whatever is due happens then, such as a boss round, a casino payment or the crowns of a new week.
 
 When the season is over, stop the game again.
 
@@ -60,7 +60,7 @@ When the season is over, stop the game again.
 ./pocketrealm "$party" --season live merge 1
 ```
 
-`evaluate` fills the Hall of Fame and gives the achievements. Each winner still claims what an achievement pays. Run it before `merge`: once everybody has come home, the season is archived and can give no more rewards. `merge` names those who could not come. Run it again when they have room.
+`evaluate` fills the Hall of Fame and gives the achievements. Each winner still claims what an achievement pays. Run it before `merge`: once everybody has come home, the season is archived and can give no more rewards. If the season has rewards, `end` reminds you of it, and `merge` warns you before you type `yes`. `merge` names those who could not come. Run it again when they have room.
 
 A refused step says why and changes nothing. If the computer stops during a step, start the game or run the same step again. It goes on where it stopped and gives nothing twice.
 
