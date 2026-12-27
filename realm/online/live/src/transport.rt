@@ -1,4 +1,4 @@
-use crate::{BATCH, CONNECT, Context, Effect, INTERVAL, MAX, PROBE, Packet, Request, TIMEOUT, Ticket};
+use crate::{BATCH, CONNECT, Context, EARLY, Effect, INTERVAL, MAX, PROBE, Packet, Request, TIMEOUT, Ticket};
 use crate::chat::Rooms;
 use json::object;
 
@@ -6,15 +6,20 @@ use json::object;
 pub(crate) struct Link {
     pub ticket: Ticket,
     reader: frames::Reader,
+    /// The longest message that the reader takes.
+    most: usize,
+    /// What it has got since the end of the last message, and what the door knows of it.
+    held: usize,
+    told: usize,
     probe: bool,
     deadline: u64,
 }
 
 impl Link {
-    fn new(ticket: Ticket, ctx: &mut Context) -> Self {
+    fn new(ticket: Ticket, most: usize, ctx: &mut Context) -> Self {
         ctx.effects.push(Effect::Accept(ticket));
         Self {
-            ticket, reader: frames::Reader::new(MAX), probe: false,
+            ticket, reader: frames::Reader::new(most), most, held: 0, told: 0, probe: false,
             deadline: ctx.time.elapsed.saturating_add(PROBE),
         }
     }
@@ -69,7 +74,7 @@ impl Session {
         });
         let mut session = Self {
             sid, socket, rooms: Rooms::new(), done: false, polling: !websocket,
-            link: if websocket { Some(Link::new(ticket, ctx)) } else { None },
+            link: if websocket { Some(Link::new(ticket, EARLY, ctx)) } else { None },
             get: if websocket { None } else { Some(ticket) }, post: None,
             pending: Vec::new(), queued: 0, ping: ctx.time.elapsed.saturating_add(delay(false)),
             awaiting: false, connect: ctx.time.elapsed.saturating_add(CONNECT), closing: None,
@@ -77,6 +82,11 @@ impl Session {
         session.queue(&open, ctx);
         session
     }
+
+    /// Nobody has signed in here, or has left already.
+    pub fn stranger(&self) -> bool { self.rooms.actor.is_none() && !self.done }
+
+    fn longest(&self) -> usize { if self.rooms.actor.is_some() { MAX } else { EARLY } }
 
     pub fn queue(&mut self, packet: &Packet, ctx: &mut Context) {
         let mut bytes = Vec::new();
@@ -127,12 +137,15 @@ impl Session {
     }
 
     fn detach(&mut self, ctx: &mut Context) {
-        if self.rooms.actor.is_some() { ctx.changed(); }
+        if self.rooms.actor.is_some() {
+            ctx.online_changed = true;
+            ctx.changed();
+        }
         self.rooms = Rooms::new();
         if let Some(ticket) = self.post.take() { ctx.error(ticket, 3); }
     }
 
-    fn abort(&mut self, code: u16, ctx: &mut Context) {
+    pub fn abort(&mut self, code: u16, ctx: &mut Context) {
         self.detach(ctx);
         self.end_link(&code.to_be_bytes(), ctx);
         if let Some(ticket) = self.get.take() {
@@ -222,12 +235,12 @@ impl Session {
             }
             Request::Upgrade => {
                 if self.link.is_some() { ctx.error(ticket, 3); }
-                else { self.link = Some(Link::new(ticket, ctx)); }
+                else { self.link = Some(Link::new(ticket, self.longest(), ctx)); }
             }
             Request::Begin if self.post.is_none() => self.post = Some(ticket),
             Request::Post(body) if self.post.is_none() || self.post == Some(ticket) => {
                 self.post = None;
-                if body.len() > MAX || body.iter().filter(|b| **b == packets::separator()).count() >= BATCH {
+                if body.len() > self.longest() || body.iter().filter(|b| **b == packets::separator()).count() >= BATCH {
                     ctx.effects.push(Effect::Reply(ticket, 413, Vec::new()));
                     self.abort(1009, ctx);
                     return;
@@ -283,14 +296,28 @@ impl Session {
     pub fn bytes(&mut self, mut bytes: &[u8], ctx: &mut Context) {
         let mut count = 0usize;
         while !bytes.is_empty() && !self.done {
+            let most = self.longest();
             let Some(link) = &mut self.link else { break; };
+            // Only between two messages, because the reader has the parts of an unfinished one.
+            if link.most < most && link.held == 0 {
+                link.reader = frames::Reader::new(most);
+                link.most = most;
+            }
             let result = match link.reader.read(bytes) {
                 Ok((n, Some(message))) if n > 0 && count < BATCH => {
                     count = count.saturating_add(1);
                     bytes = bytes.get(n..).unwrap_or_default();
+                    // A control frame can stand between the parts of a message. It has six bytes before its own.
+                    let control = matches!(message.kind, frames::CLOSE | frames::PING | frames::PONG);
+                    link.held = if control {
+                        link.held.saturating_add(n).saturating_sub(message.bytes.len().saturating_add(6))
+                    } else { 0 };
                     self.websocket(message, ctx)
                 }
-                Ok((_, None)) => break,
+                Ok((_, None)) => {
+                    link.held = link.held.saturating_add(bytes.len());
+                    break;
+                }
                 Ok(_) => Err(1009),
                 Err(code) => Err(code),
             };
@@ -298,6 +325,12 @@ impl Session {
                 if self.polling { self.end_link(&code.to_be_bytes(), ctx); }
                 else { self.abort(code, ctx); }
                 break;
+            }
+        }
+        if let Some(link) = &mut self.link {
+            if link.told != link.held {
+                link.told = link.held;
+                ctx.effects.push(Effect::Held(link.ticket, link.held));
             }
         }
     }

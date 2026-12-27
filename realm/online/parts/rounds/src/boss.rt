@@ -1,10 +1,12 @@
-//! Boss history and participant visibility.
+//! World boss HTTP routes: /boss/active, /boss/history, /boss/:id, /boss/:id/round/:num, /boss/:id/signup.
 //! Source: apps/api/src/routes/boss.ts and services/bossEncounter/{queries,registration,shared}.ts.
 
 use crate::expedition::pagination;
 use json::{Json, object};
 use onlineparts::{json, refused};
 use rows::boss_participants::BossParticipant;
+
+pub const BOSS_SIGNUP_TURN_COST: u32 = 200;
 use onlineturns::iso;
 use onlineworks::{Done, Fault, Tx, Work};
 use rows::{Record, boss_encounters::BossEncounter};
@@ -203,6 +205,117 @@ fn participants(parts: &[BossParticipant], private: bool, names: Option<&BTreeMa
     Ok(Json::List(values))
 }
 
+/// GET /api/v1/boss/active
+pub fn active(tx: &mut Tx<'_>) -> Work<Done> {
+    let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
+    let sql = rows::boss_encounters::TABLE.select()
+        + " WHERE status IN ('waiting', 'in_progress') \
+            OR (status='defeated' AND next_round_at > (TIMESTAMP 'epoch' + ($1::bigint / 86400000) * INTERVAL '1 day' \
+            + ($1::bigint % 86400000) * INTERVAL '1 ms')) \
+            ORDER BY boss_encounters.next_round_at ASC";
+    let enc_rows = tx.ask(&sql, &[&now])?;
+    let mut out = Vec::with_capacity(enc_rows.len());
+    for r in &enc_rows {
+        let e = BossEncounter::read(r)?;
+        let mob_rows = tx.ask("SELECT name, level FROM mob_templates WHERE id=$1::text", &[&e.mob_template_id])?;
+        let (mob_name, mob_level) = match mob_rows.get(0) {
+            Some(mr) => (rowbase::text(mr, 0)?.unwrap_or_else(|| "Unknown".into()), rowbase::int(mr, 1)?.unwrap_or(1)),
+            None => ("Unknown".into(), 1),
+        };
+        let ev_rows = tx.ask(
+            "SELECT e.zone_id, e.title, z.name FROM world_events e LEFT JOIN zones z ON z.id=e.zone_id WHERE e.id=$1::text",
+            &[&e.event_id],
+        )?;
+        let (zone_id, event_title, zone_name) = match ev_rows.get(0) {
+            Some(er) => (
+                rowbase::text(er, 0)?.unwrap_or_default(),
+                rowbase::text(er, 1)?.unwrap_or_default(),
+                rowbase::text(er, 2)?.unwrap_or_else(|| "Unknown".into()),
+            ),
+            None => (String::new(), String::new(), "Unknown".into()),
+        };
+        let killer_name = resolve_username(tx, e.killed_by.as_deref())?;
+        let mut fields = encounter_public_fields(&e, None)?;
+        fields.push(("mobName".to_string(), Json::Text(mob_name)));
+        fields.push(("mobLevel".to_string(), Json::Number(f64::from(mob_level))));
+        fields.push(("zoneId".to_string(), Json::Text(zone_id)));
+        fields.push(("zoneName".to_string(), Json::Text(zone_name)));
+        fields.push(("eventTitle".to_string(), Json::Text(event_title)));
+        fields.push(("killedByUsername".to_string(), match killer_name { Some(s) => Json::Text(s), None => Json::Null }));
+        out.push(Json::Object(fields));
+    }
+    Ok(json(200, &object! { "encounters": Json::List(out) }))
+}
+
+fn private(tx: &mut Tx<'_>, viewer: &str, parts: &[BossParticipant]) -> Work<bool> {
+    if parts.iter().any(|p| p.player_id == viewer) { return Ok(true); }
+    let roles = tx.ask("SELECT 1 FROM accounts a JOIN players p ON p.account_id=a.id
+        WHERE p.id=$1::text AND a.role='admin'", &[&viewer])?;
+    Ok(!roles.is_empty())
+}
+
+/// GET /api/v1/boss/:id
+pub fn detail(tx: &mut Tx<'_>, id: &str, viewer_id: &str, request_id: &str) -> Work<Done> {
+
+    let enc_sql = rows::boss_encounters::TABLE.select() + " WHERE id=$1::text";
+    let enc_rows = tx.ask(&enc_sql, &[&id])?;
+    let Some(enc_row) = enc_rows.get(0) else {
+        let done = refused(&api::refusal(404, "NOT_FOUND", "Boss encounter not found"), request_id);
+        return Ok(done);
+    };
+    let e = BossEncounter::read(enc_row)?;
+
+    let part_sql = rows::boss_participants::TABLE.select()
+        + " WHERE encounter_id=$1::text ORDER BY round_number ASC, total_damage DESC";
+    let part_rows = tx.ask(&part_sql, &[&id])?;
+    let mut parts = Vec::with_capacity(part_rows.len());
+    let mut pids = Vec::new();
+    for r in &part_rows {
+        let p = BossParticipant::read(r)?;
+        if !pids.contains(&p.player_id) { pids.push(p.player_id.clone()); }
+        parts.push(p);
+    }
+
+    let mob_rows = tx.ask("SELECT name, level FROM mob_templates WHERE id=$1::text", &[&e.mob_template_id])?;
+    let (mob_name, mob_level) = match mob_rows.get(0) {
+        Some(mr) => (rowbase::text(mr, 0)?.unwrap_or_else(|| "Unknown".into()), rowbase::int(mr, 1)?.unwrap_or(1)),
+        None => ("Unknown".into(), 1),
+    };
+    let killer_name = resolve_username(tx, e.killed_by.as_deref())?;
+
+    let mut usernames = BTreeMap::new();
+    if !pids.is_empty() {
+        let urows = tx.ask("SELECT id, username FROM players WHERE id = ANY($1::text[])", &[&pids])?;
+        for r in &urows {
+            if let (Some(uid), Some(name)) = (rowbase::text(r, 0)?, rowbase::text(r, 1)?) {
+                usernames.insert(uid, name);
+            }
+        }
+    }
+
+    let can_view = private(tx, viewer_id, &parts)?;
+    let my_rewards = e.rewards_by_player.as_deref()
+        .and_then(|s| json::read(s.as_bytes()))
+        .and_then(|j| j.get(viewer_id).cloned())
+        .unwrap_or(Json::Null);
+
+    let shown_killed_by = if can_view || e.killed_by.as_deref() == Some(viewer_id) {
+        e.killed_by.as_deref()
+    } else {
+        None
+    };
+    let mut enc_fields = encounter_public_fields(&e, shown_killed_by)?;
+    enc_fields.push(("mobName".to_string(), Json::Text(mob_name)));
+    enc_fields.push(("mobLevel".to_string(), Json::Number(f64::from(mob_level))));
+    enc_fields.push(("killedByUsername".to_string(), match killer_name { Some(s) => Json::Text(s), None => Json::Null }));
+
+    Ok(json(200, &object! {
+        "encounter": Json::Object(enc_fields),
+        "participants": participants(&parts, can_view, Some(&usernames))?,
+        "myRewards": my_rewards
+    }))
+}
+
 /// GET /api/v1/boss/:id/round/:num
 pub fn round_detail(tx: &mut Tx<'_>, id: &str, num: f64, viewer_id: &str, request_id: &str) -> Work<Done> {
     let sql = rows::boss_participants::TABLE.select()
@@ -214,6 +327,83 @@ pub fn round_detail(tx: &mut Tx<'_>, id: &str, num: f64, viewer_id: &str, reques
     let mut parts = Vec::with_capacity(part_rows.len());
     for r in &part_rows { parts.push(BossParticipant::read(r)?); }
 
-    let can_view = parts.iter().any(|p| p.player_id == viewer_id);
+    let can_view = private(tx, viewer_id, &parts)?;
     Ok(json(200, &object! { "round": num, "participants": participants(&parts, can_view, None)? }))
+}
+
+/// POST /api/v1/boss/:id/signup
+pub fn signup(tx: &mut Tx<'_>, encounter_id: &str, player_id: &str, auto_sign_up: bool, request_id: &str) -> Work<Done> {
+    let fail = |status, code, msg: &str| refused(&api::refusal(status, code, msg), request_id);
+    let enc_sql = rows::boss_encounters::TABLE.select() + " WHERE id=$1::text";
+    let enc_rows = tx.ask(&enc_sql, &[&encounter_id])?;
+    let Some(enc_row) = enc_rows.get(0) else {
+        return Ok(fail(404, "NOT_FOUND", "Boss encounter not found"));
+    };
+    let enc = BossEncounter::read(enc_row)?;
+
+    let ev_rows = tx.ask("SELECT zone_id FROM world_events WHERE id=$1::text", &[&enc.event_id])?;
+    let event_zone = ev_rows.get(0).map(|r| rowbase::text(r, 0)).transpose()?.flatten();
+    let pl_rows = tx.ask("SELECT current_zone_id FROM players WHERE id=$1::text", &[&player_id])?;
+    let player_zone = pl_rows.get(0).map(|r| rowbase::text(r, 0)).transpose()?.flatten();
+    if event_zone.is_none() || player_zone != event_zone {
+        return Ok(fail(400, "WRONG_ZONE", "You must be in the boss zone to sign up"));
+    }
+
+    let Some(hp_state) = onlinepools::hp(tx, player_id)? else {
+        return Ok(fail(404, "NOT_FOUND", "Player not found"));
+    };
+    if hp_state.recovering {
+        return Ok(fail(400, "IS_RECOVERING", "Cannot perform action while recovering"));
+    }
+
+    if enc.status == "defeated" || enc.status == "expired" {
+        return Ok(fail(410, "ENCOUNTER_ENDED", "Boss encounter is already over"));
+    }
+
+    let next_round = enc.round_number.checked_add(1).ok_or(Fault::BadRow)?;
+    let existing_sql = rows::boss_participants::TABLE.select()
+        + " WHERE encounter_id=$1::text AND player_id=$2::text AND round_number=$3::integer";
+    let existing_rows = tx.ask(&existing_sql, &[&encounter_id, &player_id, &next_round])?;
+
+    let participant = if let Some(row) = existing_rows.get(0) {
+        let mut p = BossParticipant::read(row)?;
+        tx.ask("UPDATE boss_participants SET auto_sign_up=$2::boolean WHERE id=$1::text", &[&p.id, &auto_sign_up])?;
+        p.auto_sign_up = auto_sign_up;
+        p
+    } else {
+        let count_rows = tx.ask(
+            "SELECT count(*) FROM boss_participants WHERE encounter_id=$1::text AND round_number=$2::integer",
+            &[&encounter_id, &next_round],
+        )?;
+        let count = count_rows.get(0).and_then(|r| r.get_i64(0).ok().flatten()).ok_or(Fault::BadRow)?;
+        if count >= bossfight::ROSTER as i64 {
+            return Ok(fail(409, "ROUND_FULL", "Boss round is full"));
+        }
+
+        let (max_stamina, max_mana) = crate::expedition::pools(tx, player_id)?;
+        if let Err(err) = onlinepools::debit(tx, player_id, BOSS_SIGNUP_TURN_COST)? {
+            return Ok(refused(&err, request_id));
+        }
+
+        BossParticipant {
+            encounter_id: encounter_id.to_string(),
+            player_id: player_id.to_string(),
+            round_number: next_round,
+            turns_committed: BOSS_SIGNUP_TURN_COST as i32,
+            current_hp: hp_state.current as i32,
+            current_stamina: max_stamina,
+            current_mana: max_mana,
+            status: "alive".to_string(),
+            auto_sign_up,
+            ..Default::default()
+        }.create(tx, &["current_stamina", "current_mana", "status", "auto_sign_up"])?
+    };
+
+    if enc.status == "waiting" {
+        tx.ask("UPDATE boss_encounters SET status='in_progress' WHERE id=$1::text", &[&encounter_id])?;
+    }
+
+    let _ = onlineprogress::track(tx, player_id, "boss_rounds", 1, &onlineprogress::Metadata::default())?;
+
+    Ok(json(200, &object! { "participant": participant_json(&participant, None) }))
 }

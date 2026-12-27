@@ -1,0 +1,19 @@
+//! Repair quotes depend on the stored tier, including equipment outside the local catalogue.
+
+#[total]
+pub fn repair_price(tier: u32, broken: bool) -> u32
+    ensures exact { result ≡ specs.repair_price tier broken }
+    ensures bounds { (50 ≤ result) × (result ≤ 225) }
+{
+    let base = match tier { 1 => 50u32, 2 => 75, 4 => 125, 5 => 150, _ => 100 };
+    if broken { (base * 3 + 1) / 2 } else { base }
+}
+
+#[total]
+pub fn decay(rank: u32, word: u32) -> u32
+    ensures bounds { (1 ≤ result) × (result ≤ 5) }
+    ensures legendary { rank ≡ 4 → result ≡ 1 }
+{
+    let limit = if rank < 5 { 5 - rank } else { 5 };
+    kit::decay(limit, word)
+}

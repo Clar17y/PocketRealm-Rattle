@@ -1,15 +1,12 @@
 //! Guild membership, join requests and role management.
 
-use crate::core::{load_guild, member_count};
+use crate::core::{err, load_guild, member_count};
 use crate::defs::{JOIN_XP, date, guild_json};
 use json::{Json, object};
 use onlineparts::{json, refused};
+use onlinesettle::Dues;
 use onlineworks::{Done, Fault, Tx, Work};
 use rows::{Record, guild_join_requests, guild_members};
-
-fn err(req_id: &str, status: u16, code: &'static str, msg: &str) -> Done {
-    refused(&api::refusal(status, code, msg), req_id)
-}
 
 pub fn join_guild(tx: &mut Tx<'_>, req_id: &str, player: &str, guild_id: &str) -> Work<Done> {
     let p_rows = tx.ask("SELECT character_level, username FROM players WHERE id = $1::text", &[&player])?;
@@ -50,8 +47,7 @@ pub fn join_guild(tx: &mut Tx<'_>, req_id: &str, player: &str, guild_id: &str) -
 
     let mut live = Vec::new();
     onlinetax::add_log(tx, guild_id, "member_joined", &format!("{username} joined the guild"), None)?;
-    onlinetax::add_xp(tx, guild_id, JOIN_XP, &mut live)?;
-    onlinetax::check_guild_achievements(tx, guild_id, &["guildMemberCount"], &mut live)?;
+    onlinesettle::settle(tx, player, &Dues { xp: JOIN_XP, joined: true, ..Dues::default() }, &mut live)?;
 
     let updated = load_guild(tx, guild_id)?.ok_or(Fault::BadRow)?;
     let new_count = member_count(tx, guild_id)?;
@@ -197,6 +193,7 @@ pub fn respond_request(tx: &mut Tx<'_>, req_id: &str, officer: &str, request_id:
         return Ok(json(200, &object! { "success": true }));
     }
 
+    if !tx.players.contains(&applicant) { return Err(Fault::Replan); }
     let count = member_count(tx, guild_id)?;
     let max = i64::from(guilds::room(u32::try_from(membership.guild.level.max(0)).map_err(|_| Fault::BadRow)?));
     if count >= max {
@@ -214,7 +211,7 @@ pub fn respond_request(tx: &mut Tx<'_>, req_id: &str, officer: &str, request_id:
 
     guild_members::GuildMember {
         guild_id: guild_id.to_string(),
-        player_id: applicant,
+        player_id: applicant.clone(),
         role: "member".to_string(),
         ..Default::default()
     }.create(tx, &[guild_members::ROLE])?;
@@ -223,8 +220,7 @@ pub fn respond_request(tx: &mut Tx<'_>, req_id: &str, officer: &str, request_id:
 
     let mut live = Vec::new();
     onlinetax::add_log(tx, guild_id, "join_request_accepted", &format!("{username} was accepted into the guild"), None)?;
-    onlinetax::add_xp(tx, guild_id, JOIN_XP, &mut live)?;
-    onlinetax::check_guild_achievements(tx, guild_id, &["guildMemberCount"], &mut live)?;
+    onlinesettle::settle(tx, &applicant, &Dues { xp: JOIN_XP, joined: true, ..Dues::default() }, &mut live)?;
 
     let mut done = json(200, &object! { "success": true });
     done.live = live;

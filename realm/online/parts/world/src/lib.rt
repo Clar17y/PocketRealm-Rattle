@@ -8,25 +8,61 @@ use json::{Json, object};
 use jwt::Claims;
 use onlineground::{ZoneKey, zone};
 use onlineparts::{json, refused};
+use onlinesettle::Dues;
 use onlineworks::{Act, Done, Fault, Mode, Tx, Work};
 use rows::{Record, zones::Zone};
 
 mod action;
+mod admin;
+mod bestiary;
+mod themes;
 mod travel;
 mod zones;
 mod estimate;
+mod ambush;
+mod explore;
+mod journal;
+mod load;
+mod rules;
+mod scheduler;
+mod site;
+mod cache;
+mod gathering;
+mod mine;
 
 enum Action {
     Zones,
+    Bestiary(bestiary::Book),
+    Admin(admin::Command),
+    Explore(explore::Request),
+    /// An exploration with wrong fields. The original looks for a lockout before it reads them.
+    Wrong(Refusal),
+    Nodes(gathering::Query),
+    Mine(String, u32),
     Travel(String),
     Estimate(f64, Option<String>),
 }
 
 struct World {
     player: String,
+    username: String,
     request: String,
     seed: u32,
     action: Action,
+}
+
+pub fn handles(route: &Route) -> bool {
+    match route.method {
+        Method::Get => matches!(route.path,
+            "/api/v1/zones" | "/api/v1/exploration/estimate" | "/api/v1/gathering/nodes" |
+            "/api/v1/bestiary" | "/api/v1/bestiary/bosses" | "/api/v1/bestiary/expeditions" |
+            "/api/v1/admin/mobs" | "/api/v1/admin/zones" | "/api/v1/admin/mob-families" | "/api/v1/admin/resource-nodes"),
+        Method::Post => matches!(route.path,
+            "/api/v1/zones/travel" | "/api/v1/exploration/start" | "/api/v1/gathering/mine" |
+            "/api/v1/admin/zones/discover-all" | "/api/v1/admin/zones/teleport" |
+            "/api/v1/admin/resource-nodes/spawn" | "/api/v1/admin/encounter/spawn"),
+        _ => false,
+    }
 }
 
 pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, seed: u32)
@@ -36,27 +72,64 @@ pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, se
         (Method::Post, "/api/v1/zones/travel", Input::Zone { zone_id }) => Action::Travel(zone_id.clone()),
         (Method::Get, "/api/v1/zones", Input::Empty) => Action::Zones,
         (Method::Get, "/api/v1/exploration/estimate", Input::Estimate { turns, zone_id }) => Action::Estimate(*turns, zone_id.clone()),
-        _ => return Ok(None),
+        (Method::Get, "/api/v1/gathering/nodes", Input::Nodes { zone_id, resource_type, skill_required, page, page_size }) =>
+            Action::Nodes(gathering::Query { zone: zone_id.clone(), resource: resource_type.clone(), skill: skill_required.clone(),
+                page: *page as u64, size: *page_size as u64 }),
+        (Method::Post, "/api/v1/gathering/mine", Input::Mine { player_node_id, turns }) =>
+            Action::Mine(player_node_id.clone(), *turns as u32),
+        (Method::Post, "/api/v1/exploration/start", Input::Explore {
+            zone_id, turns, tier, tracking_family_id, prospecting_resource_node_id,
+        }) => Action::Explore(explore::Request {
+            zone: zone_id.clone(), turns: *turns, tier: *tier, tracking: tracking_family_id.clone(),
+            prospect: prospecting_resource_node_id.clone(),
+        }),
+        (Method::Post, "/api/v1/exploration/start", Input::Refused(error)) => Action::Wrong(error.clone()),
+        (Method::Get, "/api/v1/bestiary", Input::Empty) => Action::Bestiary(bestiary::Book::Monsters),
+        (Method::Get, "/api/v1/bestiary/bosses", Input::Empty) => Action::Bestiary(bestiary::Book::Bosses),
+        (Method::Get, "/api/v1/bestiary/expeditions", Input::Empty) => Action::Bestiary(bestiary::Book::Expeditions),
+        _ => match admin::Command::read(route.method, route.path, input) {
+            Some(command) => Action::Admin(command),
+            None => return Ok(None),
+        },
     };
     let Some(sender) = claims else { return Ok(None) };
-    Ok(Some(Box::new(World { player: sender.player.clone(), request: id.to_string(), seed, action })))
+    Ok(Some(Box::new(World { player: sender.player.clone(), username: sender.username.clone(),
+        request: id.to_string(), seed, action })))
 }
 
 impl Act for World {
     fn players(&self) -> &[String] { std::slice::from_ref(&self.player) }
+    fn shared_keys(&self) -> Vec<String> {
+        if matches!(self.action, Action::Explore(_)) { vec!["events/spawn".into()] } else { Vec::new() }
+    }
+    fn locks(&self, _: &mut onlinebase::Base, _: u64) -> Work<onlineworks::Locks> {
+        let roots = if matches!(self.action, Action::Explore(_)) { vec![onlineworks::Root::Slot(onlineevents::SPAWN_SLOT)] } else { Vec::new() };
+        Ok(onlineworks::Locks { roots, due: false })
+    }
     fn mode(&self) -> Mode {
         match self.action {
-            Action::Estimate(..) => Mode::Snapshot,
+            Action::Estimate(..) | Action::Bestiary(_) => Mode::Snapshot,
+            Action::Admin(ref cmd) if cmd.snapshot() => Mode::Snapshot,
+            Action::Zones | Action::Nodes(_) | Action::Wrong(_) => Mode::View,
             _ => Mode::Write,
         }
     }
     fn seed(&self) -> u32 { self.seed }
     fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
-        match &self.action {
+        let mut dues = Dues::default();
+        let mut done = match &self.action {
             Action::Zones => self.zones(tx),
-            Action::Travel(dest) => self.travel(tx, dest),
+            Action::Bestiary(book) => book.run(tx, &self.player),
+            Action::Admin(cmd) => cmd.run(tx, &self.player),
+            Action::Explore(req) => self.explore(tx, req, &mut dues),
+            Action::Wrong(error) => self.available(tx, |_| Ok(refused(error, &self.request))),
+            Action::Nodes(q) => self.nodes(tx, q),
+            Action::Mine(id, turns) => self.available(tx, |tx| self.mine(tx, id, *turns, &mut dues)),
+            Action::Travel(dest) => self.travel(tx, dest, &mut dues),
             Action::Estimate(turns, id) => self.estimate(tx, *turns, id.as_deref()),
-        }
+        }?;
+        if done.status < 300 { onlinesettle::settle(tx, &self.player, &dues, &mut done.live)?; }
+        Ok(done)
     }
 }
 
@@ -81,6 +154,16 @@ fn raw(value: Option<&str>) -> Work<Json> {
     }
 }
 
-fn append(value: &mut Json, name: &str, field: Json) {
-    if let Json::Object(fields) = value { fields.push((name.to_string(), field)); }
+fn put(value: &mut Json, name: &str, field: impl Into<Json>) {
+    if let Json::Object(fields) = value {
+        if let Some((_, old)) = fields.iter_mut().find(|(key, _)| key == name) {
+            *old = field.into();
+        } else { fields.push((name.to_string(), field.into())); }
+    }
 }
+
+fn text<'a>(value: &'a Json, key: &str) -> Work<&'a str> {
+    match value.get(key) { Some(Json::Text(s)) => Ok(s), _ => Err(Fault::BadRow) }
+}
+
+struct Bottle { index: u32, id: String, name: String }

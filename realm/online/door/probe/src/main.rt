@@ -17,7 +17,7 @@ fn check(door: &mut Door, ticket: Ticket, request: Request) -> Answer {
         Verb::Put => Method::Put,
         Verb::Patch => Method::Patch,
         Verb::Delete => Method::Delete,
-        Verb::Options => return Answer { status: 405, body: String::new(), id: String::new(), later: None },
+        Verb::Options => return Answer { status: 405, ..Answer::default() },
     };
     let mut status = 404;
     if let Some((route, _)) = find(method, &request.path) {
@@ -28,7 +28,7 @@ fn check(door: &mut Door, ticket: Ticket, request: Request) -> Answer {
         }
         status = 200;
     }
-    Answer { status, body: "{}".to_string(), id: request.id.unwrap_or_default(), later: None }
+    Answer { status, body: "{}".to_string(), id: request.id.unwrap_or_default(), ..Answer::default() }
 }
 
 fn main() {

@@ -1,15 +1,356 @@
 #![dialect(Rust)]
 
-//! The casino, seasons, support and the numbers for the host.
+//! The casino, seasons, support tickets, premium grants and analytics.
 
-use api::routes::Route;
+mod admin;
+mod casino;
+mod pure;
+mod season;
+mod catalog;
+mod rewards;
+mod merge;
+
+use season::{Change, Page};
+mod support;
+
+pub use admin::{flush_latency, record_latency};
+pub use casino::due_roulette;
+
+use api::routes::{Method, Route};
 use api::{Input, Refusal};
+use json::{Json, object};
 use jwt::Claims;
-use onlineworks::Act;
+use onlinebase::Base;
+use onlineparts::{encode, json, refused};
+use onlineturns::iso;
+use onlineworks::{Act, Done, Fault, Locks, Mode, Root, Tx, Work};
 
-/// The action behind a checked request, or None if the address belongs to another part.
-pub fn route(_route: &Route, _input: &Input, _claims: Option<&Claims>, _id: &str, _seed: u32)
+enum Action {
+    SeasonPage(Page),
+    NewSeason(rows::seasons::Season),
+    ChangeSeason(String, Change),
+    CreateTicket(support::CreateTicket),
+    PatchTicket(support::PatchTicket),
+    ListTickets(support::ListTickets),
+    GrantPremium(admin::GrantPremium),
+    AnalyticsBalance(String),
+    AnalyticsLatency(admin::LatencyQuery),
+    AnalyticsLatencyActions(String),
+    CasinoExchange(u32),
+    RouletteRound,
+    RouletteBet(casino::PlaceBet),
+    RouletteHistory,
+    RouletteStats,
+}
+
+struct Office {
+    claims: Option<Claims>,
+    players: Vec<String>,
+    request: String,
+    seed: u32,
+    action: Action,
+}
+
+pub fn handles(route: &Route) -> bool {
+    matches!(route.path,
+        "/api/v1/admin/analytics/balance" | "/api/v1/admin/analytics/latency" | "/api/v1/admin/analytics/latency/actions" |
+        "/api/v1/admin/premium/grant" | "/api/v1/admin/seasons" | "/api/v1/admin/seasons/:id/activate" |
+        "/api/v1/admin/seasons/:id/bootstrap" | "/api/v1/admin/seasons/:id/end" |
+        "/api/v1/admin/seasons/:id/evaluate-rewards" | "/api/v1/admin/seasons/:id/merge" |
+        "/api/v1/casino/exchange" | "/api/v1/casino/roulette/bet" | "/api/v1/casino/roulette/history" |
+        "/api/v1/casino/roulette/round" | "/api/v1/casino/roulette/stats" | "/api/v1/seasons/:id/hall-of-fame" |
+        "/api/v1/seasons/active" | "/api/v1/seasons/archives" | "/api/v1/support/tickets" |
+        "/api/v1/support/tickets/:publicId" | "/api/v1/support/tickets/export")
+}
+
+pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, seed: u32)
     -> Result<Option<Box<dyn Act + Send>>, Refusal>
 {
-    Ok(None)
+    let mut players = Vec::new();
+    let action = match (route.method, route.path, input) {
+        (Method::Get, "/api/v1/admin/seasons", Input::Empty) => Action::SeasonPage(Page::List),
+        (Method::Get, "/api/v1/seasons/active", Input::Empty) => Action::SeasonPage(Page::Active),
+        (Method::Get, "/api/v1/seasons/archives", Input::Empty) => Action::SeasonPage(Page::Archives),
+        (Method::Get, "/api/v1/seasons/:id/hall-of-fame", Input::Id { id }) => Action::SeasonPage(Page::Hall(id.clone())),
+        (Method::Post, "/api/v1/admin/seasons", Input::Season { name, starts_at, ends_at, constant_overrides, features }) => {
+            Action::NewSeason(season::new_season(name, starts_at, ends_at, constant_overrides, features))
+        }
+        (Method::Post, path, Input::Id { id }) => {
+            let change = match path {
+                "/api/v1/admin/seasons/:id/bootstrap" => Change::Bootstrap,
+                "/api/v1/admin/seasons/:id/activate" => Change::Activate,
+                "/api/v1/admin/seasons/:id/end" => Change::End,
+                "/api/v1/admin/seasons/:id/evaluate-rewards" => Change::Evaluate,
+                "/api/v1/admin/seasons/:id/merge" => Change::Merge,
+                _ => return Ok(None),
+            };
+            Action::ChangeSeason(id.clone(), change)
+        }
+        (Method::Post, "/api/v1/support/tickets", Input::Ticket {
+            privacy, category, area, title, description, expected_behavior, actual_behavior,
+            reproduction_steps, screen, app_version, api_version, browser, device, request_id,
+            sentry_event_id, attachments,
+        }) => Action::CreateTicket(support::CreateTicket {
+            privacy: privacy.clone(),
+            category: category.clone(),
+            area: area.clone(),
+            title: title.clone(),
+            description: description.clone(),
+            expected_behavior: expected_behavior.clone(),
+            actual_behavior: actual_behavior.clone(),
+            reproduction_steps: reproduction_steps.clone(),
+            screen: screen.clone(),
+            app_version: app_version.clone(),
+            api_version: api_version.clone(),
+            browser: browser.clone(),
+            device: device.clone(),
+            request_id: request_id.clone(),
+            sentry_event_id: sentry_event_id.clone(),
+            attachments: attachments.as_ref().map(|items| {
+                items.iter().map(support::SavedAttachment::from_input).collect()
+            }),
+        }),
+        (Method::Patch, "/api/v1/support/tickets/:publicId", Input::UpdateTicket {
+            public_id, status, note, github_issue_url, duplicate_ticket_ids, sensitivity_flags,
+        }) => Action::PatchTicket(support::PatchTicket {
+            public_id: public_id.clone(),
+            status: status.clone(),
+            note: note.clone(),
+            github_issue_url: github_issue_url.clone(),
+            duplicate_ticket_ids: duplicate_ticket_ids.clone(),
+            sensitivity_flags: sensitivity_flags.clone(),
+        }),
+        (Method::Get, "/api/v1/support/tickets", Input::Tickets { status, limit, created_after }) => {
+            Action::ListTickets(support::ListTickets {
+                statuses: status.clone(),
+                limit: *limit,
+                created_after: created_after.clone(),
+                ndjson: false,
+            })
+        }
+        (Method::Get, "/api/v1/support/tickets/export", Input::Tickets { status, limit, created_after }) => {
+            Action::ListTickets(support::ListTickets {
+                statuses: status.clone(),
+                limit: *limit,
+                created_after: created_after.clone(),
+                ndjson: true,
+            })
+        }
+        (Method::Post, "/api/v1/admin/premium/grant", Input::Premium { player_id, days, reason }) => {
+            if let Some(sender) = claims {
+                players.push(sender.player.clone());
+                if player_id != &sender.player {
+                    players.push(player_id.clone());
+                }
+            }
+            Action::GrantPremium(admin::GrantPremium {
+                player_id: player_id.clone(),
+                days: *days as i32,
+                reason: reason.clone(),
+            })
+        }
+        (Method::Get, "/api/v1/admin/analytics/balance", Input::Period { period }) => {
+            Action::AnalyticsBalance(period.clone())
+        }
+        (Method::Get, "/api/v1/admin/analytics/latency", Input::Latency { period, action }) => {
+            Action::AnalyticsLatency(admin::LatencyQuery {
+                period: period.clone(),
+                action: action.clone(),
+            })
+        }
+        (Method::Get, "/api/v1/admin/analytics/latency/actions", Input::Period { period }) => {
+            Action::AnalyticsLatencyActions(period.clone())
+        }
+        (Method::Post, "/api/v1/casino/exchange", Input::Turns { turns }) => {
+            if let Some(sender) = claims {
+                players.push(sender.player.clone());
+            }
+            let amount = if *turns > f64::from(u32::MAX) { u32::MAX } else { *turns as u32 };
+            Action::CasinoExchange(amount)
+        }
+        (Method::Get, "/api/v1/casino/roulette/round", Input::Empty) => Action::RouletteRound,
+        (Method::Post, "/api/v1/casino/roulette/bet", Input::Bet { bet_type, bet_value, amount }) => {
+            if let Some(sender) = claims {
+                players.push(sender.player.clone());
+            }
+            let stake = if *amount > f64::from(u32::MAX) { u32::MAX } else { *amount as u32 };
+            Action::RouletteBet(casino::PlaceBet {
+                bet_type: bet_type.clone(),
+                bet_value: bet_value.clone(),
+                amount: stake,
+            })
+        }
+        (Method::Get, "/api/v1/casino/roulette/history", Input::Empty) => Action::RouletteHistory,
+        (Method::Get, "/api/v1/casino/roulette/stats", Input::Empty) => Action::RouletteStats,
+        _ => return Ok(None),
+    };
+    if matches!(action, Action::NewSeason(_) | Action::ChangeSeason(_, _)) {
+        if let Some(sender) = claims { players.push(sender.player.clone()); }
+    }
+    Ok(Some(Box::new(Office {
+        claims: claims.cloned(),
+        players,
+        request: id.to_string(),
+        seed,
+        action,
+    })))
+}
+
+fn no_content(live: Vec<onlineworks::Live>) -> Done {
+    Done { status: 204, body: String::new(), headers: Vec::new(), live, save_refusal: false }
+}
+
+fn append(value: &mut Json, name: &str, field: Json) {
+    if let Json::Object(fields) = value {
+        fields.push((name.to_string(), field));
+    }
+}
+
+fn date(ms: i64) -> Work<String> {
+    Ok(iso(u64::try_from(ms).map_err(|_| Fault::BadRow)?))
+}
+
+impl Office {
+    fn error(&self, status: u16, code: &'static str, message: &str) -> Done {
+        refused(&api::refusal(status, code, message), &self.request)
+    }
+}
+
+impl Act for Office {
+    fn players(&self) -> &[String] { &self.players }
+
+    fn shared_keys(&self) -> Vec<String> {
+        match self.action {
+            Action::RouletteRound | Action::RouletteBet(_) => vec!["wheel/roulette".to_string()],
+            _ => Vec::new(),
+        }
+    }
+
+    fn mode(&self) -> Mode {
+        match self.action {
+            Action::SeasonPage(Page::List) => Mode::Snapshot,
+            Action::SeasonPage(_)
+            | Action::ListTickets(_)
+            | Action::AnalyticsLatencyActions(_)
+            | Action::RouletteHistory
+            | Action::RouletteStats => Mode::One,
+            Action::AnalyticsBalance(_) | Action::AnalyticsLatency(_) => Mode::Snapshot,
+            Action::RouletteRound => Mode::View,
+            Action::NewSeason(_)
+            | Action::ChangeSeason(_, _)
+            | Action::CreateTicket(_)
+            | Action::PatchTicket(_)
+            | Action::GrantPremium(_)
+            | Action::CasinoExchange(_)
+            | Action::RouletteBet(_) => Mode::Write,
+        }
+    }
+
+    fn seed(&self) -> u32 { self.seed }
+
+    fn locks(&self, db: &mut Base, _as_of: u64) -> Work<Locks> {
+        match self.action {
+            Action::ChangeSeason(ref id, change) => Ok(season::locks(id, change)),
+            Action::RouletteRound | Action::RouletteBet(_) => casino::wheel_locks(db, false),
+            _ => Ok(Locks::default()),
+        }
+    }
+
+    fn roster(&self, db: &mut Base, roots: &[Root]) -> Work<Vec<String>> {
+        match self.action {
+            Action::ChangeSeason(ref id, Change::Evaluate | Change::Merge) => season::roster(db, id),
+            Action::RouletteRound | Action::RouletteBet(_) => casino::wheel_roster(db, roots, &self.players),
+            _ => Ok(self.players.clone()),
+        }
+    }
+
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        match &self.action {
+            Action::SeasonPage(page) => season::page(tx, page),
+            Action::NewSeason(input) => self.create_season(tx, input),
+            Action::ChangeSeason(id, change) => self.change_season(tx, id, *change),
+            Action::CreateTicket(input) => self.create_ticket(tx, input),
+            Action::PatchTicket(input) => self.patch_ticket(tx, input),
+            Action::ListTickets(input) => self.list_tickets(tx, input),
+            Action::GrantPremium(input) => self.grant_premium(tx, input),
+            Action::AnalyticsBalance(period) => self.analytics_balance(tx, period),
+            Action::AnalyticsLatency(input) => self.analytics_latency(tx, input),
+            Action::AnalyticsLatencyActions(period) => self.analytics_latency_actions(tx, period),
+            Action::CasinoExchange(turns) => self.casino_exchange(tx, *turns),
+            Action::RouletteRound => self.roulette_round(tx),
+            Action::RouletteBet(input) => self.roulette_bet(tx, input),
+            Action::RouletteHistory => self.roulette_history(tx),
+            Action::RouletteStats => self.roulette_stats(tx),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn redacts_emails_tokens_hints_and_uuids() {
+        assert_eq!(
+            pure::redact_support_text("Combat stuck for player@example.com"),
+            "Combat stuck for [redacted-email]"
+        );
+        assert_eq!(
+            pure::redact_support_text(
+                "Token Bearer secret-token-123 and id 11111111-1111-4111-8111-111111111111 appeared."
+            ),
+            "Token Bearer [redacted-token] and id [redacted-id] appeared."
+        );
+        assert_eq!(
+            pure::redact_support_text("password=abc refreshToken=xyz123 ok"),
+            "password=[redacted] refreshToken=[redacted] ok"
+        );
+    }
+
+    #[test]
+    fn parses_iso_timestamps() {
+        assert_eq!(pure::parse_iso_ms("1970-01-01T00:00:00.000Z"), Some(0));
+        assert_eq!(pure::parse_iso_ms("2026-06-17T12:00:00.000Z"), Some(1_781_697_600_000));
+        assert_eq!(pure::parse_iso_ms("2026-01-01T00:00:00.000Z"), Some(1_767_225_600_000));
+    }
+
+    #[test]
+    fn formats_public_id() {
+        assert_eq!(pure::public_id([0xda, 0xf5, 0x4c, 0x7d]), "SUP-DAF54C7D");
+    }
+
+    #[test]
+    fn estimates_percentiles_from_histogram() {
+        let counts = [3, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        assert_eq!(pure::estimate_percentile(&counts, 50), 25);
+        assert_eq!(pure::estimate_percentile(&counts, 90), 50);
+        assert_eq!(pure::estimate_percentile(&counts, 95), 50);
+        assert_eq!(pure::estimate_percentile(&counts, 99), 50);
+    }
+
+    #[test]
+    fn roulette_deadlines() {
+        for (ms, state) in [(49_999, 1), (50_000, 2), (59_999, 2), (60_000, 3), (99_999, 3)] {
+            assert_eq!(pure::wheel_phase(ms, false, 0), state);
+        }
+        assert_eq!(pure::wheel_phase(100_000, true, 4_999), 4);
+        assert_eq!(pure::wheel_phase(100_000, true, 5_000), 0);
+    }
+
+    #[test]
+    fn validates_and_settles_roulette_bets() {
+        assert!(pure::validate_roulette_bet("red", "red", 100).is_ok());
+        assert_eq!(pure::validate_roulette_bet("red", "red", 1001).unwrap_err(), "Maximum bet is 1000");
+        assert_eq!(pure::validate_roulette_bet("straight", "37", 10).unwrap_err(), "Number must be 0-36");
+        assert_eq!(pure::validate_roulette_bet("split", "1,5", 10).unwrap_err(), "Numbers must be adjacent");
+        assert_eq!(pure::validate_roulette_bet("dozen", "1-6", 10).unwrap_err(), "Invalid dozen");
+        assert_eq!(pure::validate_roulette_bet("column", "col4", 10).unwrap_err(), "Invalid column");
+        assert_eq!(pure::validate_roulette_bet("corner", "1,2,3,4", 10).unwrap_err(), "Invalid corner position");
+        assert!(pure::validate_roulette_bet("corner", "1,2,4,5", 50).is_ok());
+        assert_eq!(pure::settle_roulette_bet("red", "red", 10, 33), (false, 0));
+        assert_eq!(pure::settle_roulette_bet("black", "black", 10, 33), (true, 20));
+        assert_eq!(pure::settle_roulette_bet("straight", "17", 25, 17), (true, 900));
+        assert_eq!(pure::roulette_color_name(33), "black");
+        assert_eq!(pure::roulette_color_name(0), "green");
+    }
 }

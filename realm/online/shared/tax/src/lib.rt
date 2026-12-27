@@ -1,14 +1,17 @@
 #![dialect(Rust)]
 
-//! Turn debits, guild contributions and membership. Rates are percentages, bonuses are fractions.
+//! Guild tax, turn debits, bonuses and membership. Rates are percentages, bonuses are fractions.
+//! Tax is only calculated here. `onlinesettle` writes it as the last step of the action.
 //! Source locations below are relative to apps/api/src/services.
 
 use json::{Json, object};
-use onlineworks::{Fault, Live, Target, Tx, Work};
+use onlineworks::{Fault, Tx, Work};
 use rows::Record;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rate { pub percent: u32, pub guild_id: Option<String> }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tax {
     pub pre_tax_amount: u32,
     pub tax_amount: u32,
@@ -38,21 +41,9 @@ pub struct Modifiers {
 
 pub enum Role { Leader, Officer }
 pub struct Membership { pub member: rows::guild_members::GuildMember, pub guild: rows::guilds::Guild }
-pub struct Level { pub level: i32, pub xp: i64, pub leveled_up: bool }
-
-const SYSTEM_PLAYER_ID: &str = "00000000-0000-0000-0000-000000000000";
-const CHAT_MAX_LEN: usize = 200;
-const ACTIVITY_COOLDOWN_MS: u64 = 60_000;
-const ACTIVITY_LOOKBACK_MS: i64 = 48 * 3_600_000;
 
 fn no_tax(turns: u32) -> Tax {
     Tax { pre_tax_amount: turns, tax_amount: 0, post_tax_amount: turns, rate: Rate { percent: 0, guild_id: None } }
-}
-
-fn encode(value: &Json) -> String {
-    let mut bytes = Vec::new();
-    json::push_value(&mut bytes, value);
-    String::from_utf8(bytes).unwrap_or_default()
 }
 
 /// Whether `last_active_at` (epoch ms) lies strictly within the 48-hour eligibility window.
@@ -170,64 +161,14 @@ pub fn info(tax: &Tax) -> Work<Json> {
     })
 }
 
-/// guildTaxService.ts:116 Credit only treasury space. Return the assessed tax on the gross debit.
-pub fn apply(tx: &mut Tx<'_>, player: &str, turns: u32) -> Work<Tax> {
-    let Some(guild_id) = guild_id(tx, player)? else { return Ok(no_tax(turns)) };
-    // Lock the guild row last (after players/banks) to serialize treasury credits safely.
-    let rows = tx.ask(
-        "SELECT tax_rate, treasury_turns, level FROM guilds WHERE id = $1::text FOR NO KEY UPDATE",
-        &[&guild_id],
-    )?;
-    let Some(row) = rows.get(0) else { return Ok(no_tax(turns)) };
-    let tax_rate = rowbase::int(row, 0)?.ok_or(Fault::BadRow)?;
-    let treasury_turns = rowbase::int(row, 1)?.ok_or(Fault::BadRow)?;
-    let level = rowbase::int(row, 2)?.ok_or(Fault::BadRow)?;
-    if tax_rate == 0 {
-        return Ok(no_tax(turns));
-    }
-    if !(1..=100).contains(&tax_rate) || level < 0 {
-        return Err(Fault::BadRow);
-    }
-    let percent = tax_rate as u32;
-    let tax_amount = guildworks::tax(turns, percent);
-    let post_tax_amount = turns.saturating_sub(tax_amount);
-    if tax_amount > 0 {
-        let level_u32 = level as u32;
-        let actual_tax = if treasury_turns >= 0 {
-            guildworks::received(tax_amount, level_u32, treasury_turns as u64)
-        } else {
-            let cap = i64::try_from(guildworks::vault(level_u32)).map_err(|_| Fault::BadRow)?;
-            let room = cap.saturating_sub(i64::from(treasury_turns));
-            if room > 0 { i64::from(tax_amount).min(room) as u32 } else { 0 }
-        };
-        if actual_tax > 0 {
-            let delta = i32::try_from(actual_tax).map_err(|_| Fault::BadRow)?;
-            let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
-            let g_rows = tx.ask(
-                "UPDATE guilds SET treasury_turns = treasury_turns + $2::integer WHERE id = $1::text",
-                &[&guild_id, &delta],
-            )?;
-            if g_rows.rows_affected() != Some(1) { return Err(Fault::BadRow); }
-            let m_rows = tx.ask(
-                "UPDATE guild_members SET total_turns_contributed = total_turns_contributed + $3::integer, \
-                 weekly_turns_contributed = weekly_turns_contributed + $3::integer, \
-                 last_active_at = (timestamp 'epoch' + ($4::bigint / 86400000) * interval '1 day' \
-                 + ($4::bigint % 86400000) * interval '1 ms') \
-                 WHERE guild_id = $1::text AND player_id = $2::text",
-                &[&guild_id, &player, &delta, &now],
-            )?;
-            if m_rows.rows_affected() != Some(1) { return Err(Fault::BadRow); }
-        }
-    }
-    Ok(Tax {
-        pre_tax_amount: turns,
-        tax_amount,
-        post_tax_amount,
-        rate: Rate { percent, guild_id: Some(guild_id) },
-    })
+/// guildTaxService.ts:116. The tax on the gross debit, also if the treasury has no room for it.
+pub fn assess(rate: Rate, turns: u32) -> Tax {
+    if rate.percent == 0 || rate.guild_id.is_none() { return no_tax(turns); }
+    let tax_amount = guildworks::tax(turns, rate.percent);
+    Tax { pre_tax_amount: turns, tax_amount, post_tax_amount: turns.saturating_sub(tax_amount), rate }
 }
 
-/// guildTaxService.ts:61 Inflate, debit and credit. Zero cost only reads the bank.
+/// guildTaxService.ts:61. Inflate and debit. The caller has to settle the tax. Zero cost only reads the bank.
 pub fn spend(tx: &mut Tx<'_>, player: &str, base: u32) -> Work<Result<Spend, api::Refusal>> {
     if base == 0 {
         let Some(bank) = onlineturns::state(tx, player)? else {
@@ -256,14 +197,13 @@ pub fn spend(tx: &mut Tx<'_>, player: &str, base: u32) -> Work<Result<Spend, api
         }
         onlineturns::Change::Saved(step) => step,
     };
-    let tax = apply(tx, player, actual_cost)?;
     Ok(Ok(Spend {
         previous: step.previous,
         spent: actual_cost,
         current: step.balance,
         last: tx.now,
         wait: step.wait,
-        tax,
+        tax: assess(tax_rate, actual_cost),
     }))
 }
 
@@ -375,238 +315,10 @@ pub fn add_log(tx: &mut Tx<'_>, guild: &str, event: &str, message: &str, metadat
         guild_id: guild.to_string(),
         event_type: event.to_string(),
         message: message.to_string(),
-        metadata: metadata.map(encode),
+        metadata: metadata.map(onlineparts::encode),
         ..Default::default()
     };
     row.create(tx, &[])?;
-    Ok(())
-}
-
-/// guildService.ts:411 Include level-up log and member achievement events.
-pub fn add_xp(tx: &mut Tx<'_>, guild: &str, amount: u32, live: &mut Vec<Live>) -> Work<Level> {
-    let rows = tx.ask("SELECT level, xp FROM guilds WHERE id = $1::text", &[&guild])?;
-    let Some(row) = rows.get(0) else {
-        return Ok(Level { level: 1, xp: 0, leveled_up: false });
-    };
-    let level = rowbase::int(row, 0)?.ok_or(Fault::BadRow)?;
-    let xp = rowbase::big(row, 1)?.ok_or(Fault::BadRow)?;
-    if level < 1 || xp < 0 {
-        return Err(Fault::BadRow);
-    }
-    let (new_level, new_xp, leveled_up) = compute_xp_gain(level as u32, xp as u64, amount)?;
-    let saved = tx.ask(
-        "UPDATE guilds SET xp = $2::bigint, level = $3::integer WHERE id = $1::text",
-        &[&guild, &new_xp, &new_level],
-    )?;
-    if saved.rows_affected() != Some(1) { return Err(Fault::BadRow); }
-    if leveled_up {
-        add_log(tx, guild, "guild_level_up", &format!("Guild reached level {new_level}"), None)?;
-        check_guild_achievements(tx, guild, &["guildLevel", "guildTurnsContributed"], live)?;
-    }
-    Ok(Level { level: new_level, xp: new_xp, leveled_up })
-}
-
-fn compute_xp_gain(level: u32, xp: u64, amount: u32) -> Work<(i32, i64, bool)> {
-    let (next_level, next_xp) = if level <= guildworks::TOP {
-        guildworks::gain(level, xp, amount)
-    } else {
-        let mut cur_level = level;
-        let mut cur_xp = xp.saturating_add(u64::from(amount));
-        loop {
-            let need = (100.0 * f64::from(cur_level).powf(1.8)).floor() as u64;
-            if need == 0 || cur_xp < need { break; }
-            cur_xp -= need;
-            cur_level = cur_level.checked_add(1).ok_or(Fault::BadRow)?;
-        }
-        (cur_level, cur_xp)
-    };
-    let level_i32 = i32::try_from(next_level).map_err(|_| Fault::BadRow)?;
-    let xp_i64 = i64::try_from(next_xp).map_err(|_| Fault::BadRow)?;
-    Ok((level_i32, xp_i64, next_level > level))
-}
-
-struct GuildAchievementDef {
-    id: &'static str,
-    title: &'static str,
-    stat_key: &'static str,
-    threshold: i64,
-}
-
-const GUILD_ACHIEVEMENTS: &[GuildAchievementDef] = &[
-    GuildAchievementDef { id: "guild_level_5", title: "Guild Founder", stat_key: "guildLevel", threshold: 5 },
-    GuildAchievementDef { id: "guild_level_15", title: "Guild Builder", stat_key: "guildLevel", threshold: 15 },
-    GuildAchievementDef { id: "guild_level_30", title: "Guildmaster", stat_key: "guildLevel", threshold: 30 },
-    GuildAchievementDef { id: "guild_contracts_1", title: "Contract Worker", stat_key: "guildContractsCompleted", threshold: 1 },
-    GuildAchievementDef { id: "guild_contracts_10", title: "Contract Specialist", stat_key: "guildContractsCompleted", threshold: 10 },
-    GuildAchievementDef { id: "guild_contracts_50", title: "Contract Legend", stat_key: "guildContractsCompleted", threshold: 50 },
-    GuildAchievementDef { id: "guild_contrib_10000", title: "Loyal Member", stat_key: "guildTurnsContributed", threshold: 10_000 },
-    GuildAchievementDef { id: "guild_contrib_100000", title: "Pillar of the Guild", stat_key: "guildTurnsContributed", threshold: 100_000 },
-    GuildAchievementDef { id: "guild_contrib_500000", title: "Guild Patron", stat_key: "guildTurnsContributed", threshold: 500_000 },
-    GuildAchievementDef { id: "guild_members_5", title: "Growing Community", stat_key: "guildMemberCount", threshold: 5 },
-    GuildAchievementDef { id: "guild_members_15", title: "Popular Guild", stat_key: "guildMemberCount", threshold: 15 },
-    GuildAchievementDef { id: "guild_members_30", title: "Guild Empire", stat_key: "guildMemberCount", threshold: 30 },
-];
-
-/// guildService.ts:452 Check and emit guild achievements for all members of a guild.
-pub fn check_guild_achievements(
-    tx: &mut Tx<'_>,
-    guild: &str,
-    stat_keys: &[&str],
-    live: &mut Vec<Live>,
-) -> Work<()> {
-    let guild_rows = tx.ask("SELECT level FROM guilds WHERE id = $1::text", &[&guild])?;
-    let Some(grow) = guild_rows.get(0) else { return Ok(()) };
-    let guild_level = i64::from(rowbase::int(grow, 0)?.ok_or(Fault::BadRow)?);
-
-    let contracts_completed = if stat_keys.contains(&"guildContractsCompleted") {
-        let c_rows = tx.ask(
-            "SELECT count(*)::bigint FROM guild_contracts WHERE guild_id = $1::text AND status = 'completed'",
-            &[&guild],
-        )?;
-        c_rows.get(0).map(|r| rowbase::big(r, 0)).transpose()?.flatten().unwrap_or(0)
-    } else {
-        0
-    };
-
-    let member_rows = tx.ask(
-        "SELECT m.player_id, m.total_turns_contributed, p.username, p.current_zone_id \
-         FROM guild_members m JOIN players p ON p.id = m.player_id \
-         WHERE m.guild_id = $1::text ORDER BY m.player_id COLLATE \"C\"",
-        &[&guild],
-    )?;
-    let member_count = i64::try_from(member_rows.len()).map_err(|_| Fault::BadRow)?;
-
-    let mut members = Vec::new();
-    for m in &member_rows {
-        members.push((
-            rowbase::text(m, 0)?.ok_or(Fault::BadRow)?,
-            i64::from(rowbase::int(m, 1)?.ok_or(Fault::BadRow)?),
-            rowbase::text(m, 2)?.ok_or(Fault::BadRow)?,
-            rowbase::text(m, 3)?,
-        ));
-    }
-
-    let now_i64 = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
-    let cooldown_since = tx.now.saturating_sub(ACTIVITY_COOLDOWN_MS);
-    let cooldown_i64 = i64::try_from(cooldown_since).map_err(|_| Fault::BadRow)?;
-
-    for (player_id, turns_contrib, username, zone_id) in members {
-        let mut eligible = Vec::new();
-        for def in GUILD_ACHIEVEMENTS {
-            if !stat_keys.contains(&def.stat_key) { continue; }
-            let value = match def.stat_key {
-                "guildLevel" => guild_level,
-                "guildContractsCompleted" => contracts_completed,
-                "guildTurnsContributed" => turns_contrib,
-                "guildMemberCount" => member_count,
-                _ => 0,
-            };
-            if value >= def.threshold {
-                eligible.push(def);
-            }
-        }
-        if eligible.is_empty() { continue; }
-
-        let existing_rows = tx.ask(
-            "SELECT achievement_id FROM player_achievements WHERE player_id = $1::text",
-            &[&player_id],
-        )?;
-        let mut unlocked_ids = Vec::new();
-        for r in &existing_rows {
-            if let Some(aid) = rowbase::text(r, 0)? {
-                unlocked_ids.push(aid);
-            }
-        }
-
-        let mut newly = Vec::new();
-        for def in eligible {
-            if unlocked_ids.iter().any(|x| x == def.id) { continue; }
-            let ins = tx.ask(
-                "INSERT INTO public.player_achievements (player_id, achievement_id, unlocked_at, reward_claimed) \
-                 VALUES ($1::text, $2::text, (timestamp 'epoch' + ($3::bigint / 86400000) * interval '1 day' \
-                 + ($3::bigint % 86400000) * interval '1 ms'), false) \
-                 ON CONFLICT (player_id, achievement_id) DO NOTHING RETURNING achievement_id",
-                &[&player_id, &def.id, &now_i64],
-            )?;
-            if !ins.is_empty() {
-                newly.push(def);
-            }
-        }
-        if newly.is_empty() { continue; }
-
-        for def in &newly {
-            let log = rows::activity_logs::ActivityLog {
-                player_id: player_id.clone(),
-                activity_type: "achievement".to_string(),
-                turns_spent: 0,
-                result: encode(&object! { "achievementId": def.id, "title": def.title }),
-                ..Default::default()
-            };
-            log.create(tx, &[])?;
-        }
-
-        for def in &newly {
-            live.push(Live {
-                to: Target::Room(player_id.clone()),
-                event: "achievement_unlocked".to_string(),
-                json: encode(&object! { "id": def.id, "title": def.title, "category": "guild" }),
-            });
-            if let Some(zone) = zone_id.as_deref() {
-                let recent = tx.ask(
-                    "SELECT 1 FROM chat_activities WHERE actor_player_id = $1::text \
-                     AND event_type = 'achievement' \
-                     AND created_at > (timestamp 'epoch' + ($2::bigint / 86400000) * interval '1 day' \
-                     + ($2::bigint % 86400000) * interval '1 ms') LIMIT 1",
-                    &[&player_id, &cooldown_i64],
-                )?;
-                if recent.is_empty() {
-                    let full = format!("{username} earned the achievement {}.", def.title);
-                    let message: String = full.chars().take(CHAT_MAX_LEN).collect();
-                    let channel_id = format!("zone:{zone}");
-                    let msg = rows::chat_messages::ChatMessage {
-                        channel_type: "zone".to_string(),
-                        channel_id: channel_id.clone(),
-                        player_id: SYSTEM_PLAYER_ID.to_string(),
-                        username: "System".to_string(),
-                        message: message.clone(),
-                        message_type: "activity".to_string(),
-                        ..Default::default()
-                    };
-                    let saved = msg.create(tx, &[rows::chat_messages::MESSAGE_TYPE])?;
-                    live.push(Live {
-                        to: Target::Room(format!("chat:{channel_id}")),
-                        event: "chat:message".to_string(),
-                        json: encode(&object! {
-                            "id": saved.id.as_str(),
-                            "channelType": "zone",
-                            "channelId": channel_id.as_str(),
-                            "playerId": SYSTEM_PLAYER_ID,
-                            "username": "System",
-                            "message": message.as_str(),
-                            "messageType": "activity",
-                            "createdAt": onlineturns::iso(tx.now),
-                        }),
-                    });
-                    let expires_at = now_i64.checked_add(ACTIVITY_LOOKBACK_MS).ok_or(Fault::BadRow)?;
-                    let activity = rows::chat_activities::ChatActivity {
-                        chat_message_id: Some(saved.id),
-                        event_type: "achievement".to_string(),
-                        scope: "zone".to_string(),
-                        zone_id: Some(zone.to_string()),
-                        actor_player_id: Some(player_id.clone()),
-                        actor_username: Some(username.clone()),
-                        subject_name: Some(def.title.to_string()),
-                        subject_rarity: None,
-                        message,
-                        metadata: "{}".to_string(),
-                        expires_at: Some(expires_at),
-                        ..Default::default()
-                    };
-                    activity.create(tx, &[])?;
-                }
-            }
-        }
-    }
     Ok(())
 }
 
@@ -677,14 +389,14 @@ mod tests {
     }
 
     #[test]
-    fn xp_gain_crosses_multiple_levels() {
-        // Level 1 needs 100, level 2 needs floor(100 * 2^1.8) = 348.
-        let (lvl, xp, up) = compute_xp_gain(1, 0, 50).unwrap();
-        assert_eq!((lvl, xp, up), (1, 50, false));
-        let (lvl, xp, up) = compute_xp_gain(1, 50, 50).unwrap();
-        assert_eq!((lvl, xp, up), (2, 0, true));
-        let (lvl, xp, up) = compute_xp_gain(1, 0, 500).unwrap();
-        assert_eq!((lvl, xp, up), (3, 52, true));
+    fn assessment_is_the_floor_of_the_share() {
+        let rate = |percent| Rate { percent, guild_id: Some("g1".to_string()) };
+        let tax = assess(rate(10), 137);
+        assert_eq!((tax.pre_tax_amount, tax.tax_amount, tax.post_tax_amount), (137, 13, 124));
+        assert_eq!(assess(rate(10), 9).tax_amount, 0);
+        assert_eq!(assess(rate(10), 9).rate, rate(10));
+        assert_eq!(assess(rate(0), 100), no_tax(100));
+        assert_eq!(assess(Rate { percent: 10, guild_id: None }, 100), no_tax(100));
     }
 
     #[test]

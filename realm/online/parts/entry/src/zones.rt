@@ -35,20 +35,32 @@ const PATHS: &str = "SELECT c.from_zone_id, c.to_zone_id, c.exploration_threshol
     EXISTS (SELECT 1 FROM player_zone_discoveries WHERE player_id = $1 AND zone_id = c.to_zone_id) \
     FROM zone_connections c WHERE EXISTS (SELECT 1 FROM player_zone_discoveries WHERE player_id = $1 AND zone_id = c.from_zone_id)";
 
+// The starter zone and its neighbours are known from the beginning.
+const HOME: &str = "WITH home AS (SELECT z.id FROM zones z JOIN players p ON p.id = $1 WHERE z.is_starter AND \
+    z.season_id IS NOT DISTINCT FROM p.season_id ORDER BY (z.id = p.home_town_id) DESC LIMIT 1), \
+    known AS (SELECT id AS zone FROM home UNION ALL SELECT to_zone_id FROM zone_connections JOIN home ON from_zone_id = home.id)";
+const UNKNOWN: &str = "SELECT 1 FROM known WHERE NOT EXISTS \
+    (SELECT 1 FROM player_zone_discoveries WHERE player_id = $1 AND zone_id = known.zone) LIMIT 1";
+const DISCOVER: &str = "INSERT INTO player_zone_discoveries(id, player_id, zone_id, discovered_at) \
+    SELECT gen_random_uuid()::text, $1, zone, TIMESTAMP 'epoch' + $2::bigint * INTERVAL '1 ms' FROM known ON CONFLICT DO NOTHING";
+const CURRENT: &str = "SELECT current_zone_id FROM players WHERE id = $1";
+
 pub fn list(rows: onlinebase::Rows) -> Work<Json> {
     let mut items = Vec::new();
     for r in &rows { items.push(value(r, 0)?); }
     Ok(Json::List(items))
 }
 
+fn current_zone(tx: &mut Tx<'_>, id: &str) -> Work<Option<String>> {
+    let player = tx.ask(CURRENT, &[&id])?;
+    Ok(player.get(0).ok_or(Fault::BadRow)?.get_text(0).map_err(|_| Fault::BadRow)?.map(String::from))
+}
+
 pub fn map(tx: &mut Tx<'_>, id: &str) -> Work<Option<(Json, Option<String>)>> {
     let now = tx.now;
-    tx.ask("WITH home AS (SELECT z.id FROM zones z JOIN players p ON p.id = $1 WHERE z.is_starter AND \
-        z.season_id IS NOT DISTINCT FROM p.season_id ORDER BY (z.id = p.home_town_id) DESC LIMIT 1) \
-        INSERT INTO player_zone_discoveries(id, player_id, zone_id, discovered_at) \
-        SELECT gen_random_uuid()::text, $1, zone, TIMESTAMP 'epoch' + $2::bigint * INTERVAL '1 ms' FROM \
-        (SELECT id AS zone FROM home UNION ALL SELECT to_zone_id FROM zone_connections JOIN home ON from_zone_id = home.id) z \
-        ON CONFLICT DO NOTHING", &[&id, &now])?;
+    if !tx.ask(&format!("{HOME} {UNKNOWN}"), &[&id])?.is_empty() {
+        tx.ask(&format!("{HOME} {DISCOVER}"), &[&id, &now])?;
+    }
     let rows = tx.ask(ZONES, &[&id])?;
     if rows.is_empty() { return Ok(None); }
     let mut zones = Vec::new();
@@ -62,10 +74,12 @@ pub fn map(tx: &mut Tx<'_>, id: &str) -> Work<Option<(Json, Option<String>)>> {
         }
         zones.push(zone);
     }
-    tx.ask("UPDATE players SET current_zone_id = z.id, home_town_id = z.id \
-        FROM (SELECT id FROM zones WHERE is_starter LIMIT 1) z WHERE players.id = $1 AND current_zone_id IS NULL", &[&id])?;
-    let player = tx.ask("SELECT current_zone_id FROM players WHERE id = $1", &[&id])?;
-    let current = player.get(0).ok_or(Fault::BadRow)?.get_text(0).map_err(|_| Fault::BadRow)?.map(String::from);
+    let mut current = current_zone(tx, id)?;
+    if current.is_none() {
+        tx.ask("UPDATE players SET current_zone_id = z.id, home_town_id = z.id \
+            FROM (SELECT id FROM zones WHERE is_starter LIMIT 1) z WHERE players.id = $1 AND current_zone_id IS NULL", &[&id])?;
+        current = current_zone(tx, id)?;
+    }
     let mut paths = Vec::new();
     let mut hints = Vec::new();
     let mut seen = Vec::new();

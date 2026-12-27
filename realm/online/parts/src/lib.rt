@@ -9,7 +9,8 @@ pub fn encode(value: &json::Json) -> String {
 }
 
 pub fn json(status: u16, value: &json::Json) -> Done {
-    Done { status, body: encode(value), ..Done::default() }
+    // Written out, because the default comes from a crate that may talk to the system. The prover would assume that it does.
+    Done { status, body: encode(value), headers: Vec::new(), live: Vec::new(), save_refusal: false }
 }
 
 pub fn refused(error: &api::Refusal, id: &str) -> Done {

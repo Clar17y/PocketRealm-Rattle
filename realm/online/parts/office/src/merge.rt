@@ -1,0 +1,180 @@
+#![dialect(Rust)]
+
+//! Take the board snapshot before the first removal. Preserve history that restricts player deletion.
+
+use super::*;
+
+const PARTICIPANTS: &str = "
+SELECT s.id,s.account_id,p.id,s.gold,s.character_xp,p.gold,p.character_xp,p.character_level,p.attribute_points,
+       CASE
+         WHEN EXISTS (SELECT 1 FROM pvp_matches WHERE attacker_id=s.id) THEN 'pvp_matches_attacker_id_fkey'
+         WHEN EXISTS (SELECT 1 FROM pvp_matches WHERE defender_id=s.id) THEN 'pvp_matches_defender_id_fkey'
+         WHEN EXISTS (SELECT 1 FROM roulette_bets WHERE player_id=s.id) THEN 'roulette_bets_player_id_fkey'
+         WHEN EXISTS (SELECT 1 FROM guild_expeditions WHERE launched_by=s.id) THEN 'guild_expeditions_launched_by_fkey'
+       END
+FROM players s LEFT JOIN LATERAL (
+    SELECT id,gold,character_xp,character_level,attribute_points FROM players
+    WHERE account_id=s.account_id AND season_id IS NULL AND NOT is_bot LIMIT 1
+) p ON true
+WHERE s.season_id=$1::text AND NOT s.is_bot ORDER BY s.created_at,s.username";
+
+const ARCHIVE: &str = "
+INSERT INTO season_archives (id,account_id,season_id,username,character_level,character_xp,attributes,skills,stats,
+                             combat_templates,leaderboard_ranks,merge_log,created_at)
+SELECT gen_random_uuid()::text,p.account_id,p.season_id,p.username,p.character_level,p.character_xp,p.attributes,
+       coalesce((SELECT jsonb_agg(jsonb_build_object('skillType',k.skill_type,'level',k.level,'xp',k.xp) ORDER BY k.skill_type)
+                 FROM player_skills k WHERE k.player_id=p.id),'[]'),
+       coalesce((SELECT jsonb_build_object('totalCrafts',total_crafts,'totalTurnsSpent',total_turns_spent,'totalDeaths',total_deaths,
+                      'peakGoldHeld',peak_gold_held,'totalBetsPlaced',total_bets_placed,'totalGoldWagered',total_gold_wagered)
+                 FROM player_stats WHERE player_id=p.id),'{}'),
+       coalesce((SELECT jsonb_agg(jsonb_build_object('name',t.name,'isActive',t.is_active,'slots',coalesce((
+                   SELECT jsonb_agg(jsonb_build_object('actionId',action_id,'sortOrder',sort_order,'conditionType',condition_type,
+                          'resource',resource,'threshold',threshold,'effectName',effect_name,'thenActionId',then_action_id)
+                          ORDER BY sort_order)
+                   FROM combat_template_slots WHERE template_id=t.id),'[]')) ORDER BY t.created_at)
+                 FROM combat_templates t WHERE t.player_id=p.id),'[]'),
+       $2::text::jsonb,$3::text::jsonb,TIMESTAMP 'epoch'+$4::bigint*INTERVAL '1 ms'
+FROM players p WHERE p.id=$1::text
+ON CONFLICT (account_id,season_id) DO UPDATE SET username=excluded.username,character_level=excluded.character_level,
+    character_xp=excluded.character_xp,attributes=excluded.attributes,skills=excluded.skills,stats=excluded.stats,
+    combat_templates=excluded.combat_templates,leaderboard_ranks=excluded.leaderboard_ranks,merge_log=excluded.merge_log";
+
+struct Transfer {
+    from: String,
+    to: String,
+    gold: i32,
+    xp: i64,
+    total: i64,
+    level: i32,
+    points: i32,
+}
+
+fn skills(tx: &mut Tx<'_>, pair: &Transfer) -> Work<Json> {
+    let rows = tx.ask("SELECT s.skill_type,s.xp,coalesce(p.xp,0) FROM player_skills s
+        LEFT JOIN player_skills p ON p.player_id=$2::text AND p.skill_type=s.skill_type
+        WHERE s.player_id=$1::text AND s.xp>0", &[&pair.from, &pair.to])?;
+    let mut log = Vec::new();
+    let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
+    for row in &rows {
+        let kind = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+        let earned = rowbase::big(row, 1)?.ok_or(Fault::BadRow)?;
+        let xp = rowbase::big(row, 2)?.ok_or(Fault::BadRow)?.checked_add(earned).ok_or(Fault::BadRow)?;
+        let level = progression::level_from_xp(xp.max(0) as u64) as i32;
+        tx.ask("INSERT INTO player_skills (id,player_id,skill_type,xp,level,last_xp_reset_at)
+                VALUES (gen_random_uuid()::text,$1::text,$2::text,$3::bigint,$4::integer,TIMESTAMP 'epoch'+$5::bigint*INTERVAL '1 ms')
+                ON CONFLICT (player_id,skill_type) DO UPDATE SET xp=excluded.xp,level=excluded.level",
+            &[&pair.to, &kind, &xp, &level, &now])?;
+        log.push((kind, Json::Number(earned as f64)));
+    }
+    Ok(Json::Object(log))
+}
+
+fn transfer(tx: &mut Tx<'_>, pair: &Transfer) -> Work<Json> {
+    let from = &pair.from;
+    let to = &pair.to;
+    let moved = tx.ask("UPDATE items i SET owner_id=$2::text,in_stash=true FROM item_templates t
+        WHERE i.owner_id=$1::text AND i.template_id=t.id AND t.season_id IS NULL", &[from, to])?.rows_affected().ok_or(Fault::BadRow)?;
+    let removed = tx.ask("DELETE FROM items i USING item_templates t WHERE i.owner_id=$1::text AND i.template_id=t.id
+        AND t.season_id IS NOT NULL", &[from])?.rows_affected().ok_or(Fault::BadRow)?;
+    let skill_xp = skills(tx, pair)?;
+    tx.ask("UPDATE players SET gold=gold+greatest(0,$2::integer),character_xp=$3::bigint,character_level=$4::integer,
+            attribute_points=$5::integer WHERE id=$1::text", &[to, &pair.gold, &pair.total, &pair.level, &pair.points])?;
+
+    let badges = tx.ask("INSERT INTO player_achievements (player_id,achievement_id,unlocked_at,reward_claimed)
+        SELECT $2::text,achievement_id,unlocked_at,reward_claimed FROM player_achievements WHERE player_id=$1::text
+        ON CONFLICT (player_id,achievement_id) DO NOTHING", &[from, to])?.rows_affected().ok_or(Fault::BadRow)?;
+    tx.ask("UPDATE player_achievements a SET unlocked_at=s.unlocked_at,reward_claimed=a.reward_claimed OR s.reward_claimed
+            FROM player_achievements s WHERE a.player_id=$2::text AND s.player_id=$1::text AND a.achievement_id=s.achievement_id
+            AND s.unlocked_at<a.unlocked_at", &[from, to])?;
+    let crowns = tx.ask("INSERT INTO player_crowns (id,player_id,category,realm_id,rank,week_start,awarded_at)
+        SELECT gen_random_uuid()::text,$2::text,category,realm_id,rank,week_start,awarded_at FROM player_crowns
+        WHERE player_id=$1::text ON CONFLICT DO NOTHING", &[from, to])?.rows_affected().ok_or(Fault::BadRow)?;
+    let bestiary = tx.ask("INSERT INTO player_bestiary (player_id,mob_template_id,kills,first_encountered_at)
+        SELECT $2::text,mob_template_id,kills,first_encountered_at FROM player_bestiary WHERE player_id=$1::text
+        ON CONFLICT (player_id,mob_template_id) DO UPDATE SET kills=player_bestiary.kills+excluded.kills,
+            first_encountered_at=least(player_bestiary.first_encountered_at,excluded.first_encountered_at)",
+        &[from, to])?.rows_affected().ok_or(Fault::BadRow)?;
+    tx.ask("INSERT INTO player_bestiary_prefixes (player_id,mob_template_id,prefix,kills,first_seen_at)
+        SELECT $2::text,mob_template_id,prefix,kills,first_seen_at FROM player_bestiary_prefixes WHERE player_id=$1::text
+        ON CONFLICT (player_id,mob_template_id,prefix) DO UPDATE SET kills=player_bestiary_prefixes.kills+excluded.kills,
+            first_seen_at=least(player_bestiary_prefixes.first_seen_at,excluded.first_seen_at)", &[from, to])?;
+    let recipes = tx.ask("INSERT INTO player_recipes (player_id,recipe_id,learned_at)
+        SELECT $2::text,r.recipe_id,r.learned_at FROM player_recipes r JOIN crafting_recipes c ON c.id=r.recipe_id
+        WHERE r.player_id=$1::text AND c.season_id IS NULL ON CONFLICT DO NOTHING", &[from, to])?.rows_affected().ok_or(Fault::BadRow)?;
+    let zones = tx.ask("INSERT INTO player_zone_discoveries (id,player_id,zone_id,discovered_at)
+        SELECT gen_random_uuid()::text,$2::text,d.zone_id,d.discovered_at FROM player_zone_discoveries d JOIN zones z ON z.id=d.zone_id
+        WHERE d.player_id=$1::text AND z.season_id IS NULL ON CONFLICT DO NOTHING", &[from, to])?.rows_affected().ok_or(Fault::BadRow)?;
+
+    Ok(object! {
+        "items": object! { "transferred": moved as f64, "deleted": removed as f64 },
+        "gold": object! { "amount": f64::from(pair.gold) },
+        "skillXp": skill_xp,
+        "characterXp": object! { "amount": pair.xp as f64 },
+        "achievements": object! { "merged": badges as f64 },
+        "crowns": object! { "merged": crowns as f64 },
+        "bestiary": object! { "merged": bestiary as f64 },
+        "recipes": object! { "merged": recipes as f64 },
+        "zoneDiscoveries": object! { "merged": zones as f64 },
+    })
+}
+
+pub(super) fn merge(tx: &mut Tx<'_>, id: &str) -> Work<(f64, Vec<Json>)> {
+    let ranks = rewards::snapshot(tx, id)?;
+    let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
+    let mut errors = Vec::new();
+    let mut accepted = Vec::new();
+    for row in &tx.ask(PARTICIPANTS, &[&id])? {
+        let from = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+        let account = rowbase::text(row, 1)?.ok_or(Fault::BadRow)?;
+        let Some(to) = rowbase::text(row, 2)? else {
+            errors.push(Json::Text(format!("Failed to merge player {from}: No permanent player for account {account}")));
+            continue;
+        };
+        if !tx.players.contains(&from) || !tx.players.contains(&to) { return Err(Fault::Replan); }
+        if let Some(key) = rowbase::text(row, 9)? {
+            errors.push(Json::Text(format!("Failed to merge player {from}: \nInvalid `prisma.player.delete()` invocation:\n\n\n\
+                Foreign key constraint violated on the constraint: `{key}`")));
+            continue;
+        }
+        let gold = rowbase::int(row, 3)?.ok_or(Fault::BadRow)?;
+        let xp = rowbase::big(row, 4)?.ok_or(Fault::BadRow)?;
+        let balance = rowbase::int(row, 5)?.ok_or(Fault::BadRow)?;
+        let previous = rowbase::big(row, 6)?.ok_or(Fault::BadRow)?;
+        let old_level = rowbase::int(row, 7)?.ok_or(Fault::BadRow)?;
+        let spare = rowbase::int(row, 8)?.ok_or(Fault::BadRow)?;
+        let sum = seasons::add(previous.max(0) as u64, xp.max(0) as u64, i64::MAX as u64);
+        if balance.checked_add(gold.max(0)).is_none() || !sum.fits {
+            errors.push(Json::Text(format!("Failed to merge player {from}: numeric value out of range")));
+            continue;
+        }
+        let level = old_level.max(1) as u32;
+        let points = spare.max(0) as u32;
+        let reached = progression::level_from_xp(sum.total);
+        if level > 100 || reached > 100 || points > i32::MAX as u32 {
+            errors.push(Json::Text(format!("Failed to merge player {from}: invalid progression")));
+            continue;
+        }
+        let gained = seasons::grow(level, points, xp.max(0) as u64, reached);
+        let Ok(points) = i32::try_from(gained.points) else {
+            errors.push(Json::Text(format!("Failed to merge player {from}: attribute points out of range")));
+            continue;
+        };
+        accepted.push(Transfer { from, to, gold, xp, total: sum.total as i64, level: gained.level as i32, points });
+    }
+    for pair in &accepted {
+        let log = encode(&transfer(tx, pair)?);
+        let places = ranks.get(&pair.from).map(String::as_str).unwrap_or("{}");
+        tx.ask(ARCHIVE, &[&pair.from, &places, &log, &now])?;
+        tx.ask("UPDATE accounts SET active_player_id=$2::text WHERE active_player_id=$1::text
+                AND id=(SELECT account_id FROM players WHERE id=$1::text)", &[&pair.from, &pair.to])?;
+        if tx.ask("DELETE FROM players WHERE id=$1::text AND season_id=$2::text", &[&pair.from, &id])?.rows_affected() != Some(1) {
+            return Err(Fault::Replan);
+        }
+    }
+    if errors.is_empty() {
+        tx.ask("DELETE FROM players WHERE season_id=$1::text AND is_bot", &[&id])?;
+        tx.ask("DELETE FROM guilds WHERE season_id=$1::text", &[&id])?;
+        tx.ask("UPDATE seasons SET status='archived' WHERE id=$1::text", &[&id])?;
+    }
+    Ok((accepted.len() as f64, errors))
+}

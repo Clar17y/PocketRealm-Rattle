@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {parseArgs} from 'node:util';
+import {poolBits} from './tactics-reference.mjs';
 import {revision} from '../../inventory/pinned.mjs';
 import {HOUR, START, kinds, reference} from './siteplay-reference.mjs';
 
@@ -128,12 +129,39 @@ function inspect(r, templates) {
 }
 
 const base = {gear:bare, profile:tank, levels:veteran};
+// A separate projection leaves the historical result and cursor record
+// unchanged. Include every hit check (also the first miss of a cascade),
+// the dose before regeneration, and strength of each surviving effect.
+const detailRequests = [], detailAnswers = [];
+function details(r) {
+  const words = [];
+  function odds(e) {
+    words.push(e.attackerHitScore ?? e.mobHitScore,e.defenderAvoidScore ?? e.playerAvoidScore,
+      e.hitChance === undefined ? '-' : poolBits(e.hitChance),
+      e.hitRollValue === undefined ? '-' : poolBits(e.hitRollValue));
+  }
+  for (const {result} of r.seen) {
+    const {phases} = result.roundLog, [after] = result.participantResults;
+    const blows = phases.playerAttacks.filter(e => e.entryType === 'attack')
+      .flatMap(e => [e,...e.splashCascade ?? []]);
+    words.push(poolBits(after.potionsConsumed[0]?.healAmount ?? 0),blows.length);
+    for (const e of blows) odds(e);
+    for (const move of phases.mobActions) for (const target of move.targets) odds(target);
+    for (const e of [...result.mobsAfter.flatMap(m => m.activeEffects),...after.activeEffectsAfter]) {
+      words.push(e.stat,e.stat === 'attackPercent' ? Math.round(e.modifier*100) : e.modifier,e.damagePerRound ?? 0);
+    }
+  }
+  detailRequests.push('D'+r.request.slice(1));
+  detailAnswers.push('\t'+words.join('\t'));
+}
+
 async function run(args) {
   const test = {...base, templates:[[]], seed:Math.imul(requests.length+1,0x9e3779b1) >>> 0, ...args};
   const r = await play(test);
   r.auto = test.manual === false;
   assert.equal(r.error,null);
   assert.ok(r.seen.length > 0);
+  if (compared) details(r);
   requests.push(r.request);
   answers.push(r.reply);
   inspect(r,test.templates);
@@ -441,6 +469,19 @@ function compare(output) {
 }
 const input = [...requests,...refused].join('\n') + '\n', output = answers.join('\n') + '\n';
 if (compared) compare(execFileSync(positionals[0],[],{input, encoding:'utf8', env:{}, timeout:300_000, maxBuffer:2**29}));
+
+if (compared) {
+  const input = detailRequests.join('\n')+'\n';
+  const lines = execFileSync(positionals[0],[],{input,encoding:'utf8',env:{},timeout:300_000,maxBuffer:2**29}).split('\n');
+  assert.equal(lines.pop(),'');
+  assert.equal(lines.length,detailAnswers.length);
+  for (const [i,wanted] of detailAnswers.entries()) {
+    if (wanted === lines[i]) continue;
+    const expected = wanted.split('\t'), got = lines[i].split('\t');
+    const j = expected.findIndex((field,k) => field !== got[k]);
+    throw Error('room detail '+i+' field '+j+' expected '+expected[j]+' got '+got[j]+' for '+detailRequests[i]);
+  }
+}
 
 // The comparison itself must notice single wrong words.
 const right = output + refused.map(() => 'ERR\trefused\n').join('');

@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 from concurrent.futures import ThreadPoolExecutor
-from check import Proxy, put, receipts, server, sql, token, turns
+from check import Proxy, Session, put, receipts, server, sql, token, turns, waits
 import rows
 
 
@@ -195,7 +195,14 @@ def round_view(program):
                     assert not row["autoSignUp"]
                     assert all(row[k] == 0 for k in ("turnsCommitted", "currentHp", "currentStamina",
                                                      "currentMana", "threat", "templateRound"))
-    print("  empty, private and public boss round views passed")
+        owner = actors[2][1]
+        for role, claimed, private in (("player", "admin", False), ("admin", "player", True)):
+            sql(f"UPDATE accounts SET role='{role}' WHERE id='{owner}'")
+            s.tokens[visitor] = token(visitor, accountId=owner, role=claimed)
+            for page in (path, path.removesuffix("/round/1")):
+                status, result, _ = s.ask("GET", page, visitor)
+                assert status == 200 and result["participants"][0]["currentHp"] == (87 if private else 0)
+    print("  boss privacy for participants, bystanders and database administrators passed")
 
 
 def before_step(suite, name):
@@ -250,7 +257,177 @@ def recover(program):
     print("  recovery survived a dropped COMMIT and two duplicate requests with one debit")
 
 
-TESTS = {"events": events, "shop": shop, "expedition": expedition, "admin": admin, "round": round_view, "recover": recover}
+def boss_fall(program):
+    path = before_step("bossfall", "finish-wolf-1-resolve")
+    # Force a lethal rescale even when both attacks miss. Leave nothing due during warmup.
+    sql("UPDATE boss_encounters SET current_hp=1,max_hp=1000000,next_round_at=TIMESTAMP '2099-01-01';")
+    proxy = Proxy()
+    with server(program, proxy.url, WORKERS=4) as s:
+        a, b, visitor, _ = login(s)
+        for who in (a, b, visitor):
+            assert s.ask("GET", path, who)[0] == 200
+        before = receipts()
+        proxy.plan = "after"
+        sql("UPDATE boss_encounters SET next_round_at=TIMESTAMP '2001-01-01';")
+        status, answer, _ = s.ask("GET", path, a)
+        assert status == 200 and answer["myRewards"], (status, answer)
+        assert proxy.plan is None and receipts() == before + 1
+        assert sql("""SELECT status,round_number,current_hp,next_round_at IS NULL,
+                      jsonb_array_length(round_summaries),(SELECT count(*) FROM jsonb_object_keys(rewards_by_player))
+                      FROM boss_encounters""") == [["defeated", "1", "0", "t", "1", "2"]]
+        totals = """SELECT p.id,p.character_xp,sum(i.quantity) FROM players p JOIN items i ON i.owner_id=p.id
+                    GROUP BY p.id ORDER BY p.id"""
+        paid = sql(totals)
+        for who in (a, b):
+            status, result, _ = s.ask("GET", path, who)
+            assert status == 200 and result["myRewards"]["xp"]["rawXp"] > 0
+            rewards = result["myRewards"]["loot"]
+            trophy = next(item for item in rewards if item["itemName"] == "Alpha Wolf Fang")
+            assert 2 <= trophy["quantity"] <= 4
+            assert sql(f"""SELECT sum(quantity) FROM items WHERE owner_id='{who}'
+                          AND template_id='{trophy["itemTemplateId"]}'""") == [[str(trophy["quantity"])]]
+        status, result, _ = s.ask("GET", path, visitor)
+        assert status == 200 and result["myRewards"] is None and result["encounter"]["killedBy"] is None
+        assert sql(totals) == paid
+        assert sql("SELECT count(*) FROM chat_activities WHERE event_type='boss_defeat'") == [["2"]]
+    print("  lost lethal COMMIT, both owners paid once and bystander rewards hidden")
+
+
+def final_room(program):
+    path = before_step("conquest", "clear-room-5")
+    sql("UPDATE guild_expeditions SET next_round_at=TIMESTAMP '2099-01-01';")
+    proxy = Proxy()
+    with server(program, proxy.url, WORKERS=4) as s:
+        a, b, _, _ = login(s)
+        assert s.ask("GET", "/api/v1/expedition/active", a)[0] == 200
+        before = receipts()
+        proxy.plan = "after"
+        status, result, _ = s.ask("POST", path, a, {})
+        assert status == 200 and result["outcome"] == "cleared" and result["tokensAwarded"] == 25, (status, result)
+        assert proxy.plan is None and receipts() == before + 1
+        status, error, _ = s.ask("POST", path, a, {})
+        assert status == 400 and error["error"]["code"] == "NOT_ACTIVE"
+        assert sql("SELECT xp FROM guilds") == [["225"]]
+        assert sql("SELECT count(*) FROM expedition_cooldowns") == [["2"]]
+        assert sql("SELECT count(*) FROM guild_logs WHERE event_type='expedition_completed'") == [["1"]]
+        assert sql("""SELECT status,next_round_at IS NULL,jsonb_array_length(expedition_attempt_logs),
+                   expedition_attempt_logs->0->>'outcome' FROM guild_expeditions""") == [["completed", "t", "1", "completed"]]
+        for who in (a, b):
+            assert sql(f"""SELECT m.tokens_earned,p.expedition_tokens FROM guild_expedition_members m
+                           JOIN players p ON p.id=m.player_id WHERE p.id='{who}'""") == [["86", "96"]]
+    print("  lost completion COMMIT, one terminal log and bonus, exact token, cooldown and guild totals")
+
+
+def raid_race(program):
+    path = before_step("conquest", "clear-room-1").removesuffix("/auto-resolve")
+    sql("UPDATE guild_expeditions SET next_round_at=TIMESTAMP '2099-01-01';")
+    with server(program, WORKERS=5) as s:
+        a, b, _, _ = login(s)
+        for who in (a, b):
+            assert s.ask("GET", path, who)[0] == 200
+        # Make a single step nonterminal so a second application is visible in both logs and totals.
+        sql("""UPDATE guild_expeditions SET next_round_at=TIMESTAMP '2001-01-01',
+               room_definitions=jsonb_set(room_definitions,'{0,mobs,0,hp}','170'::jsonb)""")
+        with ThreadPoolExecutor(5) as pool:
+            # Start the due read first. Hold the run until both it and a forced action have
+            # observed the old room. Either winner must leave exactly one round in the log.
+            holder = Session()
+            try:
+                holder.ask("BEGIN; SELECT 1 FROM guild_expeditions FOR NO KEY UPDATE;")
+                read = pool.submit(s.ask, "GET", path, b)
+                waits()
+                force = pool.submit(s.ask, "POST", path + "/force-round", a, {})
+                waits(2)
+            finally:
+                holder.ask("ROLLBACK;")
+                holder.close()
+            status, result, _ = force.result()
+            assert status == 200 and result["roundNumber"] == 1, (status, result)
+            views = [read] + [pool.submit(s.ask, "GET", path, who) for who in (a, b, a, b)]
+            for view in views:
+                status, answer, _ = view.result()
+                assert status == 200 and answer["expedition"]["roundNumber"] == 1, (status, answer)
+        assert sql("""SELECT current_room,round_number,jsonb_array_length(round_summaries)
+                   FROM guild_expeditions""") == [["0", "1", "1"]]
+        assert sql("SELECT count(*) FROM guild_expedition_members WHERE template_round=2") == [["2"]]
+        status, error, _ = s.ask("POST", path + "/auto-resolve", a, {})
+        assert status == 400 and error["error"]["code"] == "ROUND_IN_PROGRESS"
+        assert sql("SELECT xp FROM guilds") == [["0"]]
+    print("  a force and a competing reader advanced one due round and rejected an auto replay")
+
+
+def boss_race(program):
+    with gzip.open(rows.RECORDINGS / "players.json.gz") as stream:
+        users = json.load(stream)["users"]
+    with gzip.open(rows.RECORDINGS / "bossfall.json.gz") as stream:
+        spawn = json.load(stream)["steps"][0]["requests"][0]["body"]
+    expedition_fixture()
+    a, b, c, admin_id = (users[key]["id"] for key in "abcd")
+    second = "76b1facd-01bd-481c-af43-8eee68765ac9"
+    sql(f"""INSERT INTO guilds(id,name,tag,leader_id) VALUES('{second}','River Watch','RIV','{c}');
+            INSERT INTO guild_members(guild_id,player_id,role) VALUES('{second}','{c}','leader');""")
+    for player in (a, b, c, admin_id):
+        put(player, 10000)
+        sql(f"UPDATE players SET current_zone_id='{spawn['zoneId']}' WHERE id='{player}';")
+    proxy = Proxy()
+    with server(program, proxy.url, WORKERS=6) as s:
+        for user in users.values():
+            s.tokens[user["id"]] = token(user["id"], accountId=user["accountId"], role=user["role"])
+        status, body, _ = s.ask("POST", "/api/v1/admin/boss/spawn", admin_id, spawn)
+        assert status == 200, (status, body)
+        encounter = body["encounter"]["id"]
+        path = "/api/v1/boss/" + encounter
+
+        def join(who, auto=False):
+            status, answer, _ = s.ask("POST", path + "/signup", who, {"autoSignUp": auto})
+            assert status == 200, (status, answer)
+            return answer["participant"]["roundNumber"]
+
+        with ThreadPoolExecutor(5) as pool:
+            assert list(pool.map(join, [a, b, a, b])) == [1, 1, 1, 1]
+            assert 19600 <= turns(a) + turns(b) <= 19610
+            assert join(a, True) == join(c) == 1
+            assert s.ask("GET", path, admin_id)[0] == 200
+            assert sql("SELECT xp FROM guilds") == [["0"], ["0"]]
+            sql(f"""UPDATE boss_encounters SET next_round_at=now() AT TIME ZONE 'UTC' - interval '10 seconds'
+                WHERE id='{encounter}';""")
+            proxy.plan = "after"
+            viewers = [pool.submit(s.ask, "GET", path, who) for who in (a, b, c)]
+            registration = pool.submit(join, admin_id)
+            assert registration.result() == 2
+            assert all(result.result()[0] == 200 for result in viewers)
+            assert proxy.plan is None
+        assert sql("SELECT xp FROM guilds") == [["10"], ["10"]]
+        assert sql(f"""SELECT round_number,count(*),sum(turns_committed) FROM boss_participants
+            WHERE encounter_id='{encounter}' GROUP BY round_number ORDER BY round_number;""") == [["1","3","600"],["2","2","400"]]
+        assert sql(f"SELECT round_number FROM boss_encounters WHERE id='{encounter}';") == [["1"]]
+        # Fill the remaining positions directly so the next two signups exercise the boundary.
+        sql(f"""INSERT INTO accounts(id,email,password_hash) SELECT 'trial-boss-'||n,'trial-'||n||'@bot.local','bot-no-login'
+              FROM generate_series(1,61) n;
+            INSERT INTO players(id,account_id,username,is_bot)
+              SELECT 'trial-boss-'||n,'trial-boss-'||n,'Raider'||n,true FROM generate_series(1,61) n;
+            INSERT INTO turn_banks(player_id,current_turns,last_regen_at)
+              SELECT 'trial-boss-'||n,1000,now() AT TIME ZONE 'UTC' FROM generate_series(1,61) n;
+            INSERT INTO boss_participants(id,encounter_id,player_id,round_number,turns_committed,current_hp)
+              SELECT gen_random_uuid()::text,'{encounter}','trial-boss-'||n,2,200,100 FROM generate_series(1,61) n;""")
+        assert join(b) == 2
+        before = turns(c)
+        status, body, _ = s.ask("POST", path + "/signup", c, {})
+        assert status == 409 and body["error"]["code"] == "ROUND_FULL", (status, body)
+        assert turns(c) == before
+        before = turns(a)
+        assert join(a) == 2
+        assert turns(a) == before
+        assert sql(f"""SELECT auto_sign_up FROM boss_participants WHERE player_id='{a}'
+                      AND encounter_id='{encounter}' AND round_number=2""") == [["f"]]
+        assert sql(f"SELECT count(*) FROM boss_participants WHERE encounter_id='{encounter}' AND round_number=2;") == [["64"]]
+    print("  duplicate signups, competing due requests, 10 XP per guild once, one auto signup, round capacity enforced")
+
+
+TESTS = {
+    "events": events, "shop": shop, "expedition": expedition, "admin": admin, "round": round_view, "recover": recover,
+    "boss": boss_race, "fall": boss_fall, "raid": raid_race, "final": final_room,
+}
 
 
 def main():

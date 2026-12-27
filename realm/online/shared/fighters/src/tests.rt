@@ -1,0 +1,57 @@
+#![dialect(Rust)]
+
+use super::*;
+
+#[test]
+fn contribution_order_and_zero_grants() {
+    let mut v = Victory {
+        mob_id: String::new(), level: 1, drop_multiplier: 1.0, xp_reward: 0, prefix: None, attack_skill: "magic".into(),
+        damage: None, cost: None, guild_xp_boost: None, include_bestiary: true,
+    };
+    assert_eq!(grants(&v).unwrap(), [("magic", 0)]);
+    v.cost = Some(BySkill { melee: 0.0, ranged: 12.0, magic: 0.0 });
+    assert_eq!(grants(&v).unwrap(), [("ranged", 0)]);
+    v.damage = Some(BySkill { melee: 6.0, ranged: 0.0, magic: 0.0 });
+    assert!(grants(&v).unwrap().is_empty());
+    v.xp_reward = 13;
+    assert_eq!(grants(&v).unwrap(), [("melee", 7), ("ranged", 6)]);
+}
+
+#[test]
+fn both_actors_null_pools_and_ticks() {
+    let mut log = map_log(&[
+        object! { "actor": "combatantA", "combatantAAction": "light_attack", "combatantAStaminaAfter": 50u32 },
+        object! { "actor": "combatantB", "combatantAAction": "defend", "combatantBAction": "normal_attack",
+            "combatantBManaAfter": Json::Null, "wasExhausted": false },
+        object! { "actor": "tick" },
+    ]).unwrap().into_iter();
+    let a = log.next().unwrap();
+    assert!(matches!(a.get("staminaCost"), Some(Json::Number(n)) if *n == 10.0));
+    assert!(matches!(a.get("staminaAfter"), Some(Json::Number(n)) if *n == 50.0));
+    assert!(a.get("manaAfter").is_none());
+    let b = log.next().unwrap();
+    assert!(matches!(b.get("actionName"), Some(Json::Text(s)) if s == "Normal Attack"));
+    assert!(matches!(b.get("manaAfter"), Some(Json::Null)));
+    assert!(matches!(b.get("wasExhausted"), Some(Json::Flag(false))));
+    assert!(log.next().unwrap().get("actionId").is_none());
+}
+
+#[test]
+fn guild_rounding_and_potion_percent() {
+    let mut stats = object! { "damageMin": 5u32, "damageMax": 15u32, "defence": 2u32, "magicDefence": 6u32 };
+    apply_guild(&mut stats, &onlinetax::Modifiers { combat_damage: 0.1, defense_boost: 0.25, ..Default::default() }).unwrap();
+    for (field, expected) in [("damageMin", 6.0), ("damageMax", 17.0), ("defence", 3.0), ("magicDefence", 8.0)] {
+        assert!(matches!(stats.get(field), Some(Json::Number(n)) if *n == expected));
+    }
+    let heal = object! { "type": "heal_percent", "value": 0.25 };
+    let potion = wire::potion("t".into(), "p".into(), &heal, 103).unwrap();
+    assert!(matches!(potion.get("healAmount"), Some(Json::Number(n)) if *n == 25.0));
+}
+
+#[test]
+fn a_plan_brings_its_own_actions() {
+    let plan = [Slot { action_id: "power_strike".into(), then_action_id: Some("fire_bolt".into()), ..Default::default() }];
+    let actions = wire::usable(&["cleave".to_string()], &plan).unwrap();
+    assert!(["defend", "cleave", "power_strike", "fire_bolt"].iter().all(|id| actions.get(id).is_some()));
+    assert!(actions.get("meteor_strike").is_none());
+}

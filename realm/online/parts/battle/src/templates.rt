@@ -1,0 +1,144 @@
+#![dialect(Rust)]
+
+use super::*;
+use fighters::Slot;
+use rows::combat_templates::{self, CombatTemplate};
+
+pub(super) enum Command {
+    List,
+    Active,
+    Save { id: Option<String>, name: Option<String>, slots: Option<Vec<Slot>> },
+    Activate(String),
+    Delete(String),
+}
+
+pub(super) fn convert(input: &[api::input::Slot]) -> Result<Vec<Slot>, Refusal> {
+    let invalid = || api::refusal(400, "INVALID_INPUT", "Invalid template slot");
+    let mut slots = Vec::new();
+    for source in input {
+        let mut slot = Slot { action_id: source.action_id.clone(), sort_order: source.sort_order as i32,
+            then_action_id: source.then_action_id.clone(), ..Default::default() };
+        if source.sort_order != f64::from(slot.sort_order) { return Err(invalid()); }
+        if let Some(c) = &source.condition {
+            slot.condition_type = Some(rows::ConditionType::parse(&c.kind).map_err(|_| invalid())?);
+            slot.resource = c.resource.as_deref().map(rows::ResourceType::parse).transpose().map_err(|_| invalid())?;
+            slot.threshold = c.threshold.map(|v| v as i32);
+            slot.effect_name = c.effect_name.clone();
+        }
+        slots.push(slot);
+    }
+    Ok(slots)
+}
+
+fn check(slots: &[Slot], unlocked: &[String]) -> Option<Refusal> {
+    if slots.is_empty() { return Some(api::refusal(400, "EMPTY_TEMPLATE", "Template must have at least one action")); }
+    for slot in slots {
+        for id in std::iter::once(&slot.action_id).chain(&slot.then_action_id) {
+            if rotations::lookup(id) >= rotations::COUNT {
+                return Some(api::refusal(400, "UNKNOWN_ACTION", &format!("Unknown action '{id}'")));
+            }
+            if !fighters::available(id) && !unlocked.contains(id) {
+                return Some(api::refusal(400, "ACTION_UNAVAILABLE", &format!("Action '{id}' is not available")));
+            }
+        }
+    }
+    None
+}
+
+fn show(tx: &mut Tx<'_>, row: CombatTemplate) -> Work<Json> {
+    let slots = fighters::slots(tx, &row.id)?;
+    Ok(object! { "id": row.id, "playerId": row.player_id, "name": row.name, "isActive": row.is_active,
+        "slots": slots.iter().map(fighters::slot_json).collect::<Vec<_>>(),
+        "createdAt": onlineturns::iso(row.created_at.max(0) as u64), "updatedAt": onlineturns::iso(row.updated_at.max(0) as u64) })
+}
+
+fn find(tx: &mut Tx<'_>, player: &str, id: &str) -> Work<Option<CombatTemplate>> {
+    let sql = format!("{} WHERE player_id=$1::text AND id=$2::text", combat_templates::TABLE.select());
+    let rows = tx.ask(&sql, &[&player, &id])?;
+    rows.get(0).map(|r| CombatTemplate::read(r)).transpose()
+}
+
+impl Battle {
+    pub(super) fn template(&self, tx: &mut Tx<'_>, command: &Command) -> Work<Done> {
+        let player = self.player.as_str();
+        match command {
+            Command::Active => {
+                let slots = fighters::active_template(tx, player)?;
+                Ok(json(200, &object! { "slots": slots.iter().map(fighters::slot_json).collect::<Vec<_>>() }))
+            }
+            Command::List => {
+                let sql = format!("{} WHERE player_id=$1::text ORDER BY combat_templates.created_at", combat_templates::TABLE.select());
+                let mut templates = Vec::new();
+                for row in &tx.ask(&sql, &[&player])? { templates.push(show(tx, CombatTemplate::read(row)?)?); }
+                Ok(json(200, &object! { "templates": templates }))
+            }
+            Command::Save { id, name, slots } => self.save_template(tx, id.as_deref(), name.as_deref(), slots.as_deref()),
+            Command::Activate(id) | Command::Delete(id) => {
+                let Some(template) = find(tx, player, id)? else { return Ok(self.error(404, "NOT_FOUND", "Template not found")); };
+                if matches!(command, Command::Delete(_)) {
+                    if template.is_active { return Ok(self.error(400, "ACTIVE_TEMPLATE", "Cannot delete the active template")); }
+                    template.delete(tx)?;
+                } else {
+                    let now = tx.now;
+                    tx.ask("UPDATE combat_templates SET is_active=false,updated_at=timestamp 'epoch'+$2::bigint*interval '1 ms'
+                        WHERE player_id=$1::text", &[&player, &now])?;
+                    tx.ask("UPDATE combat_templates SET is_active=true WHERE id=$1::text", &[id])?;
+                }
+                Ok(json(200, &object! { "success": true }))
+            }
+        }
+    }
+
+    fn save_template(&self, tx: &mut Tx<'_>, id: Option<&str>, name: Option<&str>, slots: Option<&[Slot]>) -> Work<Done> {
+        let player = self.player.as_str();
+        let points = onlinegrowth::skill_points(tx, player)?;
+        let mut first = false;
+        if let Some(key) = id {
+            if find(tx, player, key)?.is_none() { return Ok(saved(self.error(404, "NOT_FOUND", "Template not found"))); }
+        } else {
+            let rows = tx.ask("SELECT id FROM combat_templates WHERE player_id=$1::text", &[&player])?;
+            let limit = rotations::limit(onlinegrowth::premium(tx, player)?);
+            if rows.len() >= limit as usize {
+                return Ok(saved(self.error(400, "TEMPLATE_LIMIT", &format!("Maximum {limit} templates allowed"))));
+            }
+            first = rows.is_empty();
+        }
+        if let Some(error) = slots.and_then(|s| check(s, &points.unlocked_actions)) {
+            return Ok(saved(refused(&error, &self.request)));
+        }
+        let row = if let Some(key) = id {
+            if let Some(name) = name {
+                let now = tx.now;
+                tx.ask("UPDATE combat_templates SET name=$2::text,updated_at=timestamp 'epoch'+$3::bigint*interval '1 ms'
+                    WHERE id=$1::text", &[&key, &name, &now])?;
+            }
+            if slots.is_some() { tx.ask("DELETE FROM combat_template_slots WHERE template_id=$1::text", &[&key])?; }
+            find(tx, player, key)?.ok_or(Fault::BadRow)?
+        } else {
+            CombatTemplate { player_id: player.to_string(), name: name.ok_or(Fault::BadRow)?.to_string(),
+                is_active: first, ..Default::default() }.create(tx, &[combat_templates::IS_ACTIVE])?
+        };
+        for slot in slots.unwrap_or_default() {
+            let mut copy = slot.clone();
+            copy.template_id = row.id.clone();
+            copy.create(tx, &[])?;
+        }
+        Ok(json(if id.is_none() { 201 } else { 200 }, &show(tx, row)?))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn both_branches_require_available_actions() {
+        let mut slot = Slot { action_id: "normal_attack".into(), then_action_id: Some("power_strike".into()),
+            condition_type: Some(rows::ConditionType::AnyDebuff), ..Default::default() };
+        let unlocked = vec!["power_strike".to_string()];
+        assert!(check(std::slice::from_ref(&slot), &[]).is_some());
+        assert!(check(std::slice::from_ref(&slot), &unlocked).is_none());
+        slot.action_id = "unknown".to_string();
+        assert!(check(&[slot], &unlocked).is_some());
+    }
+}

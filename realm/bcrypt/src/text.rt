@@ -4,6 +4,8 @@ use base64::{BCRYPT, push_base64, read_base64};
 
 use crate::digest;
 
+ghost { use Rattle.base64.specs as Bytes };
+
 /// The digest's last byte is left out, as in every bcrypt since the first.
 #[total]
 fn written(version: u8, password: &[u8], salt: &[u8; 16], cost: u32) -> Vec<u8>
@@ -30,12 +32,18 @@ pub fn hash(password: &[u8], salt: &[u8; 16], cost: u32) -> Vec<u8>
 #[total]
 fn digit(letter: u8) -> Option<u32>
     ensures { elim result [ Some it ↦ it < 10 × (letter ≡ 48 + it) | None ↦ ⊤ ] }
+    ensures complete { (d : ℕ) → d < 10 → letter ≡ 48 + d → result ≡ Some d }
 {
     if letter.is_ascii_digit() { Some((letter - b'0') as u32) } else { None }
 }
 
 #[total]
-fn parts(stored: &[u8]) -> Option<(u8, u32, [u8; 16])> {
+fn parts(stored: &[u8]) -> Option<(u8, u32, [u8; 16])>
+    ensures complete {
+        (version cost : ℕ) (password salt : List ℕ) → cost ≤ 31 → length salt ≡ 16 → Bytes.AreBytes salt →
+        stored.now ≡ specs.stored version password salt cost → result ≡ Some (version, cost, salt)
+    }
+{
     let [_, _, version, _, tens, ones, _, rest @ ..] = stored else {
         return None;
     };

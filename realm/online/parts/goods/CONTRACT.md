@@ -1,0 +1,61 @@
+# Goods
+
+The 28 addresses in `handles` use the authenticated player's ID. The app checks the administrator against the account
+row before dispatch. The two administrator actions list templates and grant items to that same player. A grant records
+one audit entry, including when the grant adds to an existing stack.
+
+## Inventory and trade
+
+- A page reads carried items, slots, capacity and material totals from a single snapshot. Equipment initialization
+  creates missing slots. Equipping checks recovery, ownership, type, slot, quantity and the relevant level in that order.
+  When a piece replaces another, the update includes both pieces.
+- A partial stash transfer leaves the old identity on the remainder. A full transfer keeps the identity unless it merges.
+  Batch withdrawal counts new stacks against free slots and can merge into a carried stack even when full.
+  Withdrawal responses only expose items owned by the requesting player. This closes a gap in the original batch read,
+  which looked up every supplied ID after skipping foreign items during the move.
+- Sales check town access, ownership and eligibility. Equipment in use, soulbound pieces and stashed pieces earn no
+  gold. A paid repair takes one draw per damaged piece and uses `kit::decay`. A new maximum of zero destroys the piece
+  and clears its slot. The single repair applies the guild reduction. Both repairs keep the original price and assess
+  dues on the direct debit under the server settlement decision. The original did not credit repair tax to the guild.
+- Vex resolves seasonal templates before permanent templates. It checks the target and existing augment, then gold
+  and ingredients. Gold, consumption, creation or transformation, reinforcement and stones use the same transaction.
+- A pending session is scoped to the player. A claim takes it once and creates the selected pieces in selection order
+  up to capacity. As in the original, a successful claim ends the session even if some pieces were skipped.
+
+## Workshop
+
+The activity lockout runs first. Stale site cleanup survives subsequent domain refusals. Recovery blocks crafting and
+forging. Over-encumbrance blocks crafting. All five actions check the current facility. Wrong fields are handled by the app.
+
+- Craft checks skill, recipe level, discovery, materials and output space before spending. The capacity check precedes
+  freeing any input slot. Stacked results merge in the backpack. Independent pieces roll in order against the template
+  from the database. The `craft` kernel consumes the initial critical roll and any discarded pair, then rolls the stored
+  bonus. Only reported draws advance the request stream. A crafting scroll loses one use per action.
+- The same write covers item changes, XP, quest and achievement counters, activity log and any announcements.
+  The guild receives two XP per crafted unit. Contract counts retain the order of quest events.
+- A forge sacrifice is distinct, owned, unequipped, unstacked and of equal rarity. Upgrades require the same type.
+  Rerolls require the same template. An upgrade spends luck even on failure. Protection preserves the target and loses
+  one charge only on failure. A success adds one roll to the old stats. A reroll replaces all bonus stats.
+- Salvage skips ineligible pieces in a batch. A single request reports the first invalid condition. Refunds use 60%
+  rounded down per ingredient, or one of the largest ingredient if all would round to zero. A batch aggregates the
+  refunds by template and destination and spends once. Each refund returns to the storage location of its input.
+- Crafting, forging and salvage use `onlinetax::spend`. Zero cost reads the bank without changing it. Each action
+  calls `onlinesettle::settle` last. The board and receipt cover the player's whole write and any late guild credit.
+
+## Checks and comparison boundaries
+
+`src/rules.rt` specifies repair prices and decay bounds. Template reads, SQL ordering, messages and the contents of
+transactional responses are checked with the database trials and the reference replay. The proofs do not establish
+equivalence of SQL or JSON to the original server.
+
+Two requests for one player run in sequence. In `baglimits` the later use, repair or gathering request sees the first
+result. This also changes later HP and potion totals. In `craftlimits` a second attempt to spend the same sacrifice
+finds it missing, and a second salvage finds no eligible piece. Either request may acquire the player first.
+These races differ from the original's optimistic conflicts.
+
+The `brews` comparison also exercises battle. Combat potion entries can lack the original round and heal amount,
+and activity logs can retain more than the original adapter's sixteen significant digits. These fields are produced
+by battle. The goods service deducts the doses from the carried stacks.
+
+Forge records the same binary64 draw that it reports in the answer. The original database adapter sometimes stores
+the adjacent number. Only an adjacent stored number with a matching answer counts as a last-digit difference.

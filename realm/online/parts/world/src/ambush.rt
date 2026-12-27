@@ -1,0 +1,321 @@
+#![dialect(Rust)]
+
+//! A trip keeps its prepared fighter, fractional pools and remaining potions across all encounters.
+use super::*;
+use core::num::MaybeNan as F;
+use onlinefighters as fighters;
+use onlineworks::{Draw, Live};
+use rows::mob_templates::MobTemplate as Mob;
+
+pub(super) struct Context<'a> {
+    pub zone: &'a Zone,
+    pub progress: f64,
+    pub tiers: &'a [(u32, f64)],
+    pub selected: u32,
+    pub tracking: Option<&'a str>,
+    pub here: &'a [onlineevents::Event],
+    pub global: &'a [onlineevents::Event],
+    pub guided: bool,
+    pub road: bool,
+}
+
+struct Candidate { mob: Mob, family: Option<String>, weight: f64 }
+
+impl Context<'_> {
+    fn pool(&self, tx: &mut Tx<'_>) -> Work<Vec<Candidate>> {
+        let mut all = Vec::new();
+        let sql = rows::mob_templates::TABLE.select() + " WHERE zone_id=$1::text";
+        let mut families = std::collections::HashMap::new();
+        // A road knows every family of a monster, an exploration only those that live in the zone.
+        for r in &tx.ask("SELECT f.mob_template_id,f.mob_family_id FROM mob_family_members f JOIN mob_templates m
+            ON m.id=f.mob_template_id WHERE m.zone_id=$1::text AND ($2::boolean OR EXISTS
+            (SELECT 1 FROM zone_mob_families z WHERE z.zone_id=$1::text AND z.mob_family_id=f.mob_family_id))",
+            &[&self.zone.id, &self.road])? {
+            families.insert(string(r, 0)?, string(r, 1)?);
+        }
+        let rates = onlineevents::spawn_rate_modifiers(self.here, self.global)?;
+        let unlocked: Vec<_> = self.tiers.iter().filter(|p| self.progress >= p.1).map(|p| p.0).collect();
+        let highest = unlocked.last().copied().unwrap_or_default();
+        let mut mobs = Vec::new();
+        for r in &tx.ask(&sql, &[&self.zone.id])? {
+            let mob = Mob::read(r)?;
+            let tier = mob.exploration_tier.max(0) as u32;
+            if self.guided || unlocked.contains(&tier) { mobs.push((mob, tier)); }
+        }
+        let several = mobs.first().is_some_and(|first| mobs.iter().any(|m| m.1 != first.1));
+        for (mob, tier) in mobs {
+            let family = families.remove(&mob.id);
+            let raw = F::new(f64::from(mob.encounter_weight));
+            let weight = spawns::weight(tier, highest, u32::from(several), raw);
+            let mut weight = f64::from_bits(weight.to_bits());
+            if !self.road {
+                weight *= rates.global * family.as_deref().and_then(|id| rates.by_family.get(id)).copied().unwrap_or(1.0);
+            }
+            all.push(Candidate { mob, family, weight });
+        }
+        Ok(all)
+    }
+
+    fn choose<'a>(&self, rng: &mut Draw, all: &'a [Candidate]) -> Option<&'a Candidate> {
+        let first = all.first()?;
+        if self.guided { return Some(all.iter().find(|c| c.mob.name == "Field Mouse").unwrap_or(first)); }
+        if self.road {
+            return site::pick(rng, all, |c| c.weight).and_then(|i| all.get(i)).or(Some(first));
+        }
+        let target = site::bleed(rng, self.selected, self.tiers);
+        let best = all.iter().map(|c| c.mob.exploration_tier).filter(|&t| t > 0 && t as u32 <= target).max();
+        let options: Vec<_> = all.iter().filter(|c| best.is_none_or(|t| c.mob.exploration_tier == t)).collect();
+        site::pick(rng, &shift(&options, self.tracking), |w| *w).and_then(|i| options.get(i)).copied()
+    }
+}
+
+/// explorationTrackingService.ts:16. Nothing shifts without the tracked family, and never a monster without a family.
+fn shift(options: &[&Candidate], tracking: Option<&str>) -> Vec<f64> {
+    let tracking = tracking.filter(|id| options.iter().any(|c| c.family.as_deref() == Some(*id)));
+    options.iter().map(|c| c.weight * c.family.as_deref().map_or(1.0, |f| explore::bias(f, tracking))).collect()
+}
+
+pub(super) struct Party {
+    prep: fighters::Prepared,
+    max: u32,
+    stamina: F<f64>,
+    mana: F<f64>,
+    buffs: onlinegrowth::CombatBuffs,
+    pool: Option<Vec<Candidate>>,
+    potions: Vec<String>,
+    history: Vec<(usize, Json)>,
+    pub stopped: Option<u32>,
+    pub hp: u32,
+    pub respawn: Option<Json>,
+    pub kills: u32,
+    pub granted: onlinebag::Granted,
+    pub sessions: Vec<String>,
+    pub quests: Vec<Json>,
+    pub families: Vec<String>,
+}
+
+fn by_skill([melee, ranged, magic]: [u32; 3]) -> fighters::BySkill {
+    fighters::BySkill { melee: f64::from(melee), ranged: f64::from(ranged), magic: f64::from(magic) }
+}
+
+/// persistedMobService.ts:26. No unique rule guards the table. The lock on the player keeps it at one row.
+fn injury(tx: &mut Tx<'_>, player: &str, mob: &Mob, hp: u32, max: u32) -> Work<()> {
+    if hp >= max {
+        tx.ask("DELETE FROM persisted_mobs WHERE player_id=$1::text AND mob_template_id=$2::text AND zone_id=$3::text",
+            &[&player, &mob.id, &mob.zone_id])?;
+        return Ok(());
+    }
+    let now = tx.now;
+    let changed = tx.ask("UPDATE persisted_mobs SET current_hp=$2::integer,max_hp=$3::integer,
+        damaged_at=timestamp 'epoch'+$4::bigint*interval '1 ms' WHERE id=(SELECT id FROM persisted_mobs
+        WHERE player_id=$1::text AND mob_template_id=$5::text AND zone_id=$6::text LIMIT 1)",
+        &[&player, &hp, &max, &now, &mob.id, &mob.zone_id])?;
+    if changed.rows_affected() == Some(0) {
+        tx.ask("INSERT INTO persisted_mobs(id,player_id,mob_template_id,zone_id,current_hp,max_hp,damaged_at)
+            VALUES(gen_random_uuid()::text,$1::text,$5::text,$6::text,$2::integer,$3::integer,
+            timestamp 'epoch'+$4::bigint*interval '1 ms')", &[&player, &hp, &max, &now, &mob.id, &mob.zone_id])?;
+    }
+    Ok(())
+}
+
+impl Party {
+    pub fn new(prep: fighters::Prepared, hp: onlinepools::Hp, buffs: Option<onlinegrowth::CombatBuffs>) -> Self {
+        Self { stamina: F::new(f64::from(prep.resources.stamina.current)), mana: F::new(f64::from(prep.resources.mana.current)),
+            prep, max: hp.max, hp: hp.current, buffs: buffs.unwrap_or_default(), pool: None, potions: Vec::new(), history: Vec::new(),
+            stopped: None, respawn: None, kills: 0, granted: Default::default(), sessions: Vec::new(), quests: Vec::new(),
+            families: Vec::new() }
+    }
+
+    pub fn luck(&self) -> f64 { self.prep.equipment.luck }
+
+    pub fn save(&self, tx: &mut Tx<'_>, player: &str) -> Work<()> {
+        if !self.potions.is_empty() { onlinebag::deduct_potions(tx, player, &self.potions)?; }
+        onlinepools::set_all(tx, player, f64::from(self.hp), f64::from_bits(self.stamina.to_bits()), f64::from_bits(self.mana.to_bits()))
+    }
+
+    pub fn logs(&self, tx: &mut Tx<'_>, player: &str) -> Work<Vec<(usize, String)>> {
+        let mut ids = Vec::new();
+        for (index, record) in &self.history {
+            let log = action::log(tx, player, "combat", 0, record)?;
+            ids.push((*index, log.id));
+        }
+        Ok(ids)
+    }
+
+    fn flee(&mut self, tx: &mut Tx<'_>, player: &str, level: u32, turn: u32, road: bool) -> Work<Json> {
+        let evasion = self.prep.progression.attributes.evasion;
+        let end = fighters::defeat(tx, player, evasion, level, self.max, true)?;
+        self.hp = end.hp;
+        self.stopped = Some(turn);
+        self.respawn = end.town.map(|(id, name)| object! { "townId": id, "townName": name });
+        let mut result = object! { "outcome": end.outcome, "remainingHp": end.hp };
+        if !road {
+            put(&mut result, "goldLost", end.gold_lost);
+            put(&mut result, "recoveryCost", end.recovery_cost);
+        }
+        Ok(result)
+    }
+
+    pub fn fight(&mut self, tx: &mut Tx<'_>, world: &World, area: &Context<'_>, turn: u32,
+        events: &mut Vec<Json>, live: &mut Vec<Live>) -> Work<()> {
+        if self.pool.is_none() { self.pool = Some(area.pool(tx)?); }
+        let pool = self.pool.as_deref().ok_or(Fault::BadRow)?;
+        let Some(c) = area.choose(&mut tx.rng, pool) else { return Ok(()) };
+        let player = world.player.as_str();
+        let mob = c.mob.clone();
+        let family = c.family.clone();
+        let effects = onlineevents::effects(area.here, area.global, family.as_deref(), None)?;
+        let (health, damage) = if area.guided || area.road { (1.0, 1.0) }
+            else { (effects.multipliers.mob_hp, effects.multipliers.mob_damage) };
+        let enemy = load::mob(&mob, &area.zone.name, health, damage)?;
+        let key = if area.guided { None } else { site::prefix(&mut tx.rng) };
+        let prefix = load::PREFIXES.iter().position(|s| *s == key.as_deref().unwrap_or_default()).ok_or(Fault::BadRow)? as u32;
+        let elite = if area.guided { 0 } else { roles::elite(0, F::new(tx.rng.unit())) };
+        let title = if elite == 1 { format!("Elite {}", mob.name) } else { mob.name.clone() };
+        let name = load::display(&title, key.as_deref());
+        let stats = frontier::stats(enemy, prefix, elite);
+        let result = load::play(tx, player, &world.username, self.hp, &self.prep, self.stamina, self.mana,
+            &self.buffs, enemy, &name, prefix, elite)?;
+        let fight = &result.battle.fight;
+        self.stamina = result.stamina;
+        self.mana = result.mana;
+        for id in result.ids {
+            let i = self.prep.potions.iter().position(|v| text(v, "templateId").ok() == Some(id.as_str())).ok_or(Fault::BadRow)?;
+            self.prep.potions.remove(i);
+            self.potions.push(id);
+        }
+        let mut badges = if family.is_some() { effects.badges } else { Vec::new() };
+        let wear = if self.buffs.durability.uses > 0 { Vec::new() } else {
+            let rate = if prefix != 0 || elite == 1 { 1.5 } else { 1.0 };
+            onlinegear::degrade(tx, player, fight.player_hits, fight.mob_hits, rate)?
+        };
+        if !area.road {
+            badges.extend(onlinegrowth::badges(&self.buffs)?);
+            onlinegrowth::consume_combat(tx, player, &mut self.buffs, true)?;
+        }
+        self.granted.updated_item_ids.extend(wear.iter().map(|l| l.item_id.clone()));
+        let wear: Vec<_> = wear.iter().map(loss).collect();
+        let win = fight.outcome == 1;
+        let outcome = match fight.outcome { 1 => "victory", 2 => "defeat", _ => "draw" };
+        let mut details = object! { "mobName": mob.name.as_str(), "mobDisplayName": name.as_str(), "outcome": outcome,
+            "playerMaxHp": result.battle.hp_cap, "mobMaxHp": fight.maximum, "durabilityLost": wear.clone() };
+        if area.road {
+            put(&mut details, "log", result.log.clone());
+            put(&mut details, "mobRole", if elite == 1 { "elite" } else { "trash" });
+        } else {
+            put(&mut details, "mobTemplateId", mob.id.as_str());
+            put(&mut details, "mobPrefix", key.clone());
+            put(&mut details, "eventModifiers", badges.clone());
+        }
+        let mut loot = Vec::new();
+        let mut grants = Vec::new();
+        let xp = if win { stats.xp } else { 0 };
+        let description = if win {
+            self.hp = fight.hp;
+            let rewards = fighters::victory(tx, player, &fighters::Victory {
+                mob_id: mob.id.clone(), level: mob.level, drop_multiplier: f64::from_bits(stats.drop_rate.to_bits()),
+                xp_reward: i32::try_from(xp).map_err(|_| Fault::BadRow)?, prefix: key.clone(),
+                attack_skill: self.prep.attack_skill.clone(), damage: Some(by_skill(result.battle.damage)),
+                cost: Some(by_skill(result.battle.cost)), guild_xp_boost: Some(self.prep.guild.xp_boost), include_bestiary: true,
+            }, live)?;
+            self.kills = self.kills.saturating_add(1);
+            if let Some(id) = family {
+                if area.road || !self.families.contains(&id) { self.families.push(id); }
+            }
+            self.granted.new_item_ids.extend(rewards.granted.new_item_ids);
+            self.granted.updated_item_ids.extend(rewards.granted.updated_item_ids);
+            if let Some(id) = rewards.pending_session { self.sessions.push(id); }
+            self.quests.extend(rewards.quest_progress);
+            loot = rewards.loot;
+            if !area.road {
+                let mut named = loot.clone();
+                names(tx, &mut named)?;
+                world.broadcast(tx, &area.zone.id, &named, live)?;
+            }
+            let gain = rewards.xp.iter().fold(0u32, |n, g| n.saturating_add(g.boosted_xp_after_efficiency));
+            grants.extend(rewards.xp.iter().map(action::xp));
+            put(&mut details, "xp", gain);
+            put(&mut details, "loot", loot.clone());
+            if area.road { format!("Ambushed by {name}! You defeated it. (+{gain} XP)") }
+            else { format!("A {name} ambushed you - you defeated it! (+{gain} XP)") }
+        } else {
+            let flee = self.flee(tx, player, enemy.level, turn, area.road)?;
+            put(&mut details, "fleeResult", flee);
+            if !area.road && fight.enemy > 0 { injury(tx, player, &mob, fight.enemy, stats.hp)?; }
+            match (area.road, self.respawn.is_some()) {
+                (true, true) => format!("Ambushed by {name}! You were knocked out."),
+                (true, false) => {
+                    put(&mut details, "remainingHp", self.hp);
+                    format!("Ambushed by {name}! You escaped with {} HP.", self.hp)
+                }
+                (false, true) => format!("A {name} ambushed you - you were defeated and knocked out!"),
+                (false, false) => format!("A {name} ambushed you - you were defeated but escaped with {} HP.", self.hp),
+            }
+        };
+        if !area.road { put(&mut details, "playerHpRemaining", self.hp); }
+        let rewards = object! { "xp": xp, "baseXp": xp, "loot": loot, "durabilityLost": wear, "skillXpGrants": grants };
+        let source = if area.road { "travel_ambush" } else { "exploration_ambush" };
+        let history = object! { "zoneId": area.zone.id.as_str(), "zoneName": area.zone.name.as_str(), "mobTemplateId": mob.id,
+            "mobName": mob.name, "mobPrefix": key, "mobDisplayName": name, "source": source, "encounterSiteId": Json::Null,
+            "attackSkill": self.prep.attack_skill.as_str(), "outcome": outcome, "playerMaxHp": result.battle.hp_cap,
+            "mobMaxHp": fight.maximum, "log": result.log, "rewards": rewards, "eventModifiers": badges };
+        self.history.push((events.len(), history));
+        let kind = if win { "ambush_victory" } else { "ambush_defeat" };
+        events.push(object! { "turn": turn, "type": kind, "description": description, "details": details });
+        Ok(())
+    }
+}
+
+pub(super) fn loss(l: &onlinegear::Loss) -> Json {
+    object! { "itemId": l.item_id.clone(), "amount": l.amount, "itemName": l.item_name.clone(),
+        "newDurability": l.new_durability, "maxDurability": l.max_durability, "isBroken": l.is_broken,
+        "crossedWarningThreshold": l.crossed_warning_threshold }
+}
+
+pub(super) fn names(tx: &mut Tx<'_>, drops: &mut [Json]) -> Work<()> {
+    for drop in drops {
+        if matches!(drop.get("itemName"), Some(Json::Text(s)) if !s.is_empty()) { continue; }
+        let id = text(drop, "itemTemplateId")?;
+        let rows = tx.ask("SELECT name FROM item_templates WHERE id=$1::text", &[&id])?;
+        let name = match rows.get(0) { Some(row) => rowbase::text(row, 0)?, None => None };
+        put(drop, "itemName", name);
+    }
+    Ok(())
+}
+
+impl World {
+    pub(super) fn broadcast(&self, tx: &mut Tx<'_>, zone: &str, loot: &[Json], live: &mut Vec<Live>) -> Work<()> {
+        let mut best = None;
+        let mut rank = 0;
+        for drop in loot {
+            if !matches!(drop.get("itemName"), Some(Json::Text(s)) if !s.is_empty()) { continue; }
+            let rarity = match text(drop, "rarity")? { "rare" => 1, "epic" => 2, "legendary" => 3, _ => 0 };
+            if rarity > rank { rank = rarity; best = Some(drop); }
+        }
+        if let Some(drop) = best {
+            onlinenews::activity(tx, &onlinenews::Activity {
+                event_type: "rare_loot".into(), global: false, zone_id: Some(zone.into()),
+                actor_player_id: Some(self.player.clone()), actor_username: Some(self.username.clone()),
+                subject_name: Some(text(drop, "itemName")?.to_string()), subject_rarity: Some(text(drop, "rarity")?.to_string()),
+                metadata: object! { "itemTemplateId": text(drop, "itemTemplateId")?,
+                    "quantity": drop.get("quantity").ok_or(Fault::BadRow)?.clone() },
+            }, live)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tracking_shifts_only_families_and_only_towards_one_that_is_there() {
+        let all = [Some("wolves"), Some("bears"), None]
+            .map(|f| Candidate { mob: Mob::default(), family: f.map(str::to_string), weight: 10.0 });
+        let options: Vec<_> = all.iter().collect();
+        assert_eq!(shift(&options, Some("wolves")), [40.0, 3.5, 10.0]);
+        assert_eq!(shift(&options, Some("mice")), [10.0; 3]);
+        assert_eq!(shift(&options, None), [10.0; 3]);
+    }
+}

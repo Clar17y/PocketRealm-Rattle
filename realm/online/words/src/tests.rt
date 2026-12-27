@@ -22,6 +22,9 @@ fn methods_and_head_boundaries()
     assert!(h.request.token.as_deref() == Some("abc") && h.request.id.is_some());
     assert!(Body::new(&h, 6).err() == Some(413));
     assert!(head(b"GET / HTTP/1.0").unwrap().last);
+    assert!(head("GET / HTTP/1.1\r\nhost: a\r\nx-title: caf\u{e9}".as_bytes()).is_ok());
+    assert!(head(b"GET / HTTP/1.1\r\nhost: a\r\nx-title: \x7f").err() == Some(400));
+    assert!(head(b"BREW / HTTP/1.1\r\nhost: a").err() == Some(400));
     assert!(scan(&vec![b'x'; 16384], &mut 0).err() == Some(431));
     let large = format!("GET / HTTP/1.1\r\nhost: a\r\nx: {}\r\n\r\n", "a".repeat(16384));
     assert!(scan(large.as_bytes(), &mut 0).err() == Some(431));
@@ -42,6 +45,22 @@ fn no_ambiguous_heads()
         let text = format!("GET / HTTP/1.1\r\nhost: a\r\n{extra}");
         assert!(head(text.as_bytes()).is_err(), "{extra}");
     }
+}
+
+// A usual setting of proxies sends the word with every request.
+#[test]
+fn upgrade_without_an_offer_is_nothing()
+    panics_only_if { ⊤ }
+{
+    let text = "POST /a HTTP/1.1\r\nhost: a\r\ncontent-length: 2\r\nconnection: upgrade";
+    let h = head(text.as_bytes()).unwrap();
+    assert!(!h.request.upgrade && !h.last && h.length == 2);
+    let key = "sec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==";
+    for extra in ["upgrade: websocket", "sec-websocket-version: 13", key] {
+        assert!(head(format!("GET / HTTP/1.1\r\nhost: a\r\nconnection: upgrade\r\n{extra}").as_bytes()).is_err(), "{extra}");
+    }
+    let offer = format!("GET / HTTP/1.1\r\nhost: a\r\nconnection: upgrade\r\nupgrade: websocket\r\nsec-websocket-version: 13\r\n{key}");
+    assert!(head(offer.as_bytes()).unwrap().request.upgrade);
 }
 
 #[test]

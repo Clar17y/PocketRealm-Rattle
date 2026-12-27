@@ -1,0 +1,107 @@
+#![dialect(Rust)]
+
+use super::*;
+
+#[test]
+fn sanitize_strips_c0_del_c1_and_keeps_whitespace()
+    panics_only_if { ⊤ }
+{
+    assert_eq!(sanitize_user_text("a\x00b\x08c\td\ne\rf\x1fg\x7fh\u{80}i\u{9f}j"), "abc\td\ne\rfghij");
+}
+
+#[test]
+fn truncate_respects_utf16_units()
+    panics_only_if { ⊤ }
+{
+    assert_eq!(truncate_utf16("hello", 3), "hel");
+    assert_eq!(truncate_utf16("a😀b", 2), "a");
+    assert_eq!(truncate_utf16("a😀b", 3), "a😀");
+    assert_eq!(utf16_len("a😀b"), 4);
+}
+
+#[test]
+fn escape_like_escapes_wildcards()
+    panics_only_if { ⊤ }
+{
+    assert_eq!(escape_like("a%b_c\\d"), "%a\\%b\\_c\\\\d%");
+}
+
+#[test]
+fn title_display_matches_badges()
+    panics_only_if { ⊤ }
+{
+    assert_eq!(resolve_title_display("combat_kills_100"), None);
+    assert_eq!(
+        resolve_title_display("combat_kills_500"),
+        Some(TitleDisplay { title: "The Warrior", title_tier: Some(2), title_style: None })
+    );
+    assert_eq!(
+        resolve_title_display("tutorial_complete"),
+        Some(TitleDisplay { title: "The Graduate", title_tier: None, title_style: None })
+    );
+    assert_eq!(
+        resolve_title_display("support_pocketrealm_title"),
+        Some(TitleDisplay { title: "Champion", title_tier: Some(5), title_style: Some("rainbow") })
+    );
+}
+
+#[test]
+fn activity_messages_and_npc_reactions_match_original()
+    panics_only_if { ⊤ }
+{
+    assert_eq!(
+        format_activity_message("rare_loot", Some("AmberOak"), Some("Iron Sword"), Some("epic"), None),
+        "AmberOak found an Epic Iron Sword."
+    );
+    assert_eq!(
+        format_activity_message("rare_loot", Some("AmberOak"), Some("Iron Sword"), Some("rare"), None),
+        "AmberOak found a Rare Iron Sword."
+    );
+    assert_eq!(
+        format_activity_message("zone_discovery", Some("AmberOak"), Some("Deep Forest"), None, None),
+        "AmberOak discovered a passage to the Deep Forest."
+    );
+    assert_eq!(
+        format_activity_message("achievement", Some("AmberOak"), Some("Dedicated"), None, None),
+        "AmberOak earned the achievement Dedicated."
+    );
+    assert_eq!(
+        format_activity_message("boss_defeat", Some("AmberOak"), Some("Alpha Wolf"), None, Some("Forest Edge")),
+        "Alpha Wolf in Forest Edge has been defeated. AmberOak dealt the final blow."
+    );
+    assert_eq!(
+        format_activity_message("boss_defeat", None, Some("Alpha Wolf"), None, None),
+        "Alpha Wolf has been defeated."
+    );
+    assert_eq!(
+        npc_relevance("millbrook-quest-board", "achievement", None),
+        Relevance { relevant: true, prefer_own: false }
+    );
+    assert_eq!(
+        npc_reaction_line("millbrook-quest-board", "achievement", Some("AmberOak"), Some("Dedicated"), None, ""),
+        Some("AmberOak earned Dedicated? Good. I will update the ledger.".to_string())
+    );
+    assert_eq!(
+        npc_reaction_line("town-guard", "zone_discovery", Some("AmberOak"), Some("Deep Forest"), None, ""),
+        Some("A new path to Deep Forest means new patrol routes. Naturally.".to_string())
+    );
+}
+
+#[test]
+fn channel_parsing_and_rate_limits()
+    panics_only_if { ⊤ }
+{
+    assert_eq!(parse_scoped_channel("zone", "zone:abc"), Some("abc"));
+    assert_eq!(parse_scoped_channel("zone", "zone:"), None);
+    assert_eq!(parse_scoped_channel("guild", "guild:g1"), Some("g1"));
+    assert_eq!(parse_scoped_channel("guild", "zone:g1"), None);
+    assert_eq!(infer_channel_type("world"), Some("world"));
+    assert_eq!(infer_channel_type("casino"), Some("casino"));
+    assert_eq!(infer_channel_type("zone:1"), Some("zone"));
+    assert_eq!(infer_channel_type("guild:2"), Some("guild"));
+    assert_eq!(infer_channel_type("other"), None);
+    assert_eq!(chat_rate_limit_ms("world"), 2000);
+    assert_eq!(chat_rate_limit_ms("zone"), 1000);
+    assert_eq!(rate_limit_cutoff(500, 2000), 0);
+    assert_eq!(rate_limit_cutoff(5000, 2000), 3000);
+}

@@ -1,0 +1,206 @@
+//! Adapt player and room rows to raidfight, preserving the identities used by target commands.
+use crate::{combat, expedition, layout, raid_log};
+use core::num::MaybeNan;
+use json::{object, Json};
+use onlineparts::encode;
+use onlineworks::{Fault, Tx, Work};
+use raidfight::{self as raid, Active, Foe};
+use rows::{Record, guild_expedition_members::GuildExpeditionMember as Member, mob_templates::MobTemplate};
+
+fn text<'a>(obj: &'a Json, key: &str) -> Work<&'a str> {
+    match obj.get(key) { Some(Json::Text(s)) => Ok(s), _ => Err(Fault::BadRow) }
+}
+
+fn number(obj: &Json, key: &str) -> u32 {
+    match obj.get(key) { Some(Json::Number(n)) => *n as u32, _ => 0 }
+}
+
+fn active(value: Option<&Json>) -> Work<Vec<Active>> {
+    let Some(Json::List(list)) = value else { return Ok(Vec::new()) };
+    list.iter().map(|entry| {
+        let name = text(entry, "name")?;
+        let stat = text(entry, "stat")?;
+        let origin = (0..104).find(|&n| raid::nature(n).is_some_and(|e| e.name == name && e.stat == stat)).ok_or(Fault::BadRow)?;
+        Ok(Active { origin, left: number(entry, "roundsRemaining"), bite: number(entry, "damagePerRound") })
+    }).collect()
+}
+
+fn effects(items: &[Active]) -> Work<Json> {
+    let mut list = Vec::new();
+    for item in items {
+        let e = raid::nature(item.origin).ok_or(Fault::BadRow)?;
+        let modifier = if e.stat == "attackPercent" { f64::from(e.modifier) / 100.0 } else { f64::from(e.modifier) };
+        let mut entry = object! { "name": e.name, "stat": e.stat, "modifier": modifier, "roundsRemaining": item.left };
+        if item.bite > 0 {
+            put(&mut entry, "damagePerRound", Json::Number(f64::from(item.bite)))?;
+            put(&mut entry, "dotDamageType", Json::Text(if e.physical { "physical" } else { "magic" }.into()))?;
+            if let Some(a) = rotations::action(item.origin) {
+                if a.scaling != "weapon" && !a.scaling.is_empty() {
+                    put(&mut entry, "sourceScalingStat", Json::Text(a.scaling.into()))?;
+                }
+            }
+        }
+        list.push(entry);
+    }
+    Ok(Json::List(list))
+}
+
+fn put(obj: &mut Json, key: &str, value: Json) -> Work<()> {
+    let Json::Object(fields) = obj else { return Err(Fault::BadRow) };
+    if let Some((_, old)) = fields.iter_mut().find(|(k, _)| k == key) { *old = value; }
+    else { fields.push((key.into(), value)); }
+    Ok(())
+}
+
+fn identity(mob: &Json, theme: u32) -> Work<u32> {
+    let name = text(mob, "name")?;
+    let code = (0..8).find(|&n| raid::enemy(theme, n).is_some_and(|e| e.name == name)).ok_or(Fault::BadRow)?;
+    let id = text(mob, "id")?;
+    let slot = id.rsplit('-').next().and_then(|s| s.parse::<u32>().ok()).filter(|&n| n < 8).ok_or(Fault::BadRow)?;
+    let round = if let Some(tail) = id.strip_prefix("mob-summon-") {
+        tail.split('-').next().and_then(|s| s.parse::<u32>().ok()).ok_or(Fault::BadRow)?
+    } else { 0 };
+    round.checked_mul(64).and_then(|base| base.checked_add(slot.saturating_mul(8).saturating_add(code))).ok_or(Fault::BadRow)
+}
+
+pub fn enemies(room: &Json, theme: u32) -> Work<Vec<Foe>> {
+    let mut result = Vec::new();
+    for mob in expedition::mobs(room) {
+        let hp = number(mob, "hp");
+        if hp == 0 { continue; }
+        let id = identity(mob, theme)?;
+        let mut foe = raid::foe(theme, id).map_err(|_| Fault::BadRow)?;
+        foe.hp = hp.min(foe.hp);
+        foe.active = active(mob.get("activeEffects"))?;
+        if let Some(Json::List(phases)) = mob.get("phaseTemplates") {
+            for (i, phase) in phases.iter().enumerate() {
+                if phase.get("template") == mob.get("actionTemplate") { foe.phase = 3u32.saturating_sub(i as u32); }
+            }
+        }
+        result.push(foe);
+    }
+    Ok(result)
+}
+
+pub fn update_room(tx: &mut Tx<'_>, room: &mut Json, theme: u32, foes: &[Foe]) -> Work<Vec<String>> {
+    let mut killed = Vec::new();
+    let mut list = expedition::mobs(room).to_vec();
+    for mob in &mut list {
+        if number(mob, "hp") == 0 { continue; }
+        let id = identity(mob, theme)?;
+        if let Some(f) = foes.iter().find(|f| f.id == id) {
+            put(mob, "hp", Json::Number(f64::from(f.hp)))?;
+            put(mob, "activeEffects", effects(&f.active)?)?;
+            if id % 8 == 7 {
+                let index = theme.saturating_mul(10).saturating_add(6).saturating_add(f.phase);
+                put(mob, "actionTemplate", layout::pattern(index)?)?;
+            }
+        } else {
+            killed.push(text(mob, "mobTemplateId")?.to_string());
+            put(mob, "hp", Json::Number(0.0))?;
+        }
+    }
+    for f in foes.iter().filter(|f| f.id >= raid::SUMMONED) {
+        let id = raid_log::mob_id(0, f.id);
+        if list.iter().any(|m| text(m, "id").ok() == Some(id.as_str())) { continue; }
+        let name = raid::enemy(theme, f.id).ok_or(Fault::BadRow)?.name;
+        let sql = rows::mob_templates::TABLE.select() + " WHERE is_expedition_mob AND name=$1::text";
+        let rows = tx.ask(&sql, &[&name])?;
+        let template = MobTemplate::read(rows.get(0).ok_or(Fault::BadRow)?)?;
+        let mut mob = layout::enemy(&template, id, theme, f.id % 8)?;
+        put(&mut mob, "hp", Json::Number(f64::from(f.hp)))?;
+        put(&mut mob, "activeEffects", effects(&f.active)?)?;
+        list.push(mob);
+    }
+    put(room, "mobs", Json::List(list))?;
+    Ok(killed)
+}
+
+pub struct Load {
+    pub names: Vec<(String, String)>,
+    pub fighters: Vec<raid::Member>,
+    supplies: Vec<Vec<(usize, String)>>,
+}
+
+pub fn load(tx: &mut Tx<'_>, party: &[Member], foes: &[Foe], room: u32, first: bool) -> Work<Load> {
+    let mut names = Vec::new();
+    let mut fighters = Vec::new();
+    let mut supplies = Vec::new();
+    for m in party {
+        let row = tx.ask("SELECT username FROM players WHERE id=$1::text", &[&m.player_id])?;
+        names.push((m.player_id.clone(), rowbase::text(row.get(0).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)?));
+        let hp = onlinepools::hp(tx, &m.player_id)?.ok_or(Fault::BadRow)?.max;
+        let p = onlinefighters::prepare(tx, &m.player_id, None, hp)?;
+        let mut stats = combat::stats(hp, &p.attack_skill, p.attack_level.clamp(1,100) as u32, &p.progression.attributes, &p.equipment);
+        let mut modifiers = object! {
+            "damageMin": stats.low, "damageMax": stats.high, "defence": stats.defence, "magicDefence": stats.magic_defence
+        };
+        onlinefighters::apply_guild(&mut modifiers, &p.guild)?;
+        stats.low = number(&modifiers, "damageMin");
+        stats.high = number(&modifiers, "damageMax");
+        stats.defence = number(&modifiers, "defence");
+        stats.magic_defence = number(&modifiers, "magicDefence");
+        let fighter = raid::Fighter {
+            stats, stamina: p.resources.stamina.max, mana: p.resources.mana.max,
+            energy: MaybeNan::new(p.resources.stamina.regen_per_round), magic: MaybeNan::new(p.resources.mana.regen_per_round),
+        };
+        let target = foes.iter().find(|f| m.target_mob_id.as_ref() == Some(&raid_log::mob_id(room, f.id)))
+            .map(|f| f.id).unwrap_or(raid::NOBODY);
+        let ally = party.iter().position(|p| Some(&p.player_id) == m.heal_target_player_id.as_ref())
+            .map(|i| i as u32).unwrap_or(raid::NOBODY);
+        let mut stock = [0u32; 14];
+        let mut supply = Vec::new();
+        for potion in &p.potions {
+            let name = text(potion, "name")?;
+            let Some(index) = raid_log::POTIONS.iter().position(|&n| n == name) else { continue };
+            let count = stock.get_mut(index).ok_or(Fault::BadRow)?;
+            *count = count.saturating_add(1);
+            supply.push((index, text(potion, "templateId")?.to_string()));
+        }
+        supplies.push(supply);
+        fighters.push(raid::Member {
+            fighter, slots: combat::slots(&p.template), stock, target, ally, hp: (m.current_hp.max(0) as u32).min(900 + outfit::MAX_HEALTH),
+            stamina: MaybeNan::new(f64::from(m.current_stamina.clamp(0, 1000))), mana: MaybeNan::new(f64::from(m.current_mana.clamp(0, 1000))),
+            threat: if first { 0 } else { ((m.threat_value * 2.0) as i64).clamp(-4_294_967_296, 4_294_967_296) }, taunt: 0, turn: m.template_round.max(1) as u32,
+            active: active(json::read(m.active_effects.as_bytes()).as_ref())?, dealt: 0, healed: 0,
+        });
+    }
+    Ok(Load { names, fighters, supplies })
+}
+
+impl Load {
+    pub fn save(&self, tx: &mut Tx<'_>, run: &str, theme: &str, killed: &[String], sweep: bool) -> Work<()> {
+        for ((id, _), m) in self.names.iter().zip(&self.fighters) {
+            let hp = m.hp as i32;
+            let stamina = f64::from_bits(m.stamina.to_bits()) as i32;
+            let mana = f64::from_bits(m.mana.to_bits()) as i32;
+            let dealt = i64::try_from(m.dealt).map_err(|_| Fault::BadRow)?;
+            let turn = i32::try_from(m.turn).map_err(|_| Fault::BadRow)?;
+            tx.ask("UPDATE guild_expedition_members SET current_hp=$3::integer,current_stamina=$4::integer,current_mana=$5::integer,
+                total_damage=total_damage+$6::bigint,room_damage=room_damage+$6::bigint,
+                total_healing=total_healing+$7::bigint,room_healing=room_healing+$7::bigint,
+                is_knocked_out=($3::integer=0),target_mob_id=CASE WHEN $3::integer=0 THEN NULL ELSE target_mob_id END,
+                template_round=$8::integer,active_effects=$9::jsonb,threat_value=$10::double precision
+                WHERE expedition_id=$1::text AND player_id=$2::text",
+                &[&run,&id,&hp,&stamina,&mana,&dealt,&m.healed,&turn,&encode(&effects(&m.active)?),&(m.threat as f64 / 2.0)])?;
+            if sweep && hp == 0 { continue; }
+            let now = tx.now;
+            for mob in killed {
+                tx.ask("INSERT INTO player_expedition_bestiary(player_id,mob_template_id,theme,kill_count,first_encountered_at)
+                    VALUES($1::text,$2::text,$3::text,1,TIMESTAMP 'epoch'+$4::bigint*INTERVAL '1 ms')
+                    ON CONFLICT(player_id,mob_template_id) DO UPDATE SET kill_count=player_expedition_bestiary.kill_count+1",
+                    &[&id,&mob,&theme,&now])?;
+            }
+        }
+        for (((id, _), m), supply) in self.names.iter().zip(&self.fighters).zip(&self.supplies) {
+            let mut remaining = m.stock;
+            let mut used = Vec::new();
+            for (index, template) in supply {
+                let count = remaining.get_mut(*index).ok_or(Fault::BadRow)?;
+                if *count == 0 { used.push(template.clone()); } else { *count = count.saturating_sub(1); }
+            }
+            if !used.is_empty() { onlinebag::deduct_potions(tx, id, &used)?; }
+        }
+        Ok(())
+    }
+}

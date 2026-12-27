@@ -17,25 +17,44 @@ has no mail service.
 - Wrong passwords for an existing account increment a private counter, even on refusal. Five
   failures block a correct login for the rest of the fifteen-minute window. A successful login
   clears the counter. Forgot-password has a separate three-per-hour counter and a neutral reply.
-- A refresh deletes a live digest and inserts its successor together. Reuse returns 401 and
-  leaves the successor usable. In the recordings malformed refresh JWTs return 500. Logout
-  is idempotent and a consumed logout token revokes the player's live session. Password changes
-  and resets remove all refresh tokens for the account and revoke its live sessions. A used
-  reset link cannot be used again. Verification consumes the link and grants at most one trial.
-- Bootstrap can create missing slots and discoveries and clear a stale encounter, so it runs
-  as a write. The response includes the player, bank, skills, map, inventory, equipment, HP,
+- Access defaults to fifteen minutes and refresh to thirty days. At startup the application reads
+  ACCESS_TOKEN_TTL_MINUTES and REFRESH_TOKEN_TTL_DAYS. It takes a positive decimal prefix.
+  Missing, invalid, zero and overflowing durations or durations of at least 100 million days
+  use the defaults. The signed refresh and the stored expiry use the same lifetime. Only the
+  stored time includes fractional seconds. A refresh deletes a live digest and
+  inserts its successor together. Reuse returns 401 and leaves the successor usable.
+  Malformed refresh JWTs return the recorded 500. Logout is idempotent. A consumed logout
+  token revokes the player's live sessions. Password changes and resets remove all refresh
+  tokens for the account and revoke its live sessions. Revocation reaches sockets connected
+  to the process that committed the change. A reset link works once. Verification consumes
+  the link and grants at most one trial.
+- Bootstrap starts in a read-only snapshot. Creating missing slots or discoveries or clearing
+  a stale encounter restarts it as a write through View. The response includes the player, bank, skills, map, inventory, equipment, HP,
   resources, talents, buffs, cooldowns, zone events, crafting, combat templates and guild.
-  The profile and talent projections are temporary here pending extraction to growth. The
-  catalogue, zones, guild and event queries stand in for unfinished shared services.
+  Gear creates missing slots in the original order. Bag supplies the inventory counts and
+  material totals. Events reads active events for the current zone only. Bootstrap returns
+  full item and template fields, including stash and soulbound flags. Profile, talents,
+  recipes, zone map, guild, cooldown and combat views await shared projections.
 - Successful login and refresh separately schedule best-effort catch-up. The current action
   can create a boss or ambient event and its announcements. Expiry and round processing belong
   to rounds. They are outside the account transaction.
 
 ## Checks
 
-The journey registration compares the public rows as well as the response. The first travel
-and subsequent exploration and combat belong to other parts. The auth suite covers account
-responses including refusals. The unseeded fixture exercises the no-zone case. The bootstrap
-trial restores the recorded state immediately before the first page and compares the complete
-response. The session, rotation and lockout trials cover live revocation, competing refreshes,
-lost commit replies and expiration of a failure window.
+Journey compares the registration response and 38 rows in 11 public tables. The off-hand
+slot is updated last when the shield is equipped. All 15 steps match through travel,
+exploration and combat, including the stored fight log. Unseeded matches the no-zone
+responses and both Vex configuration errors. Auth covers account responses and refusals.
+The bootstrap trial restores the state before the first page and before both
+premium status requests in admin. It compares each response and checks that all 87 public
+tables stay unchanged. The session and presence trials check that a refusal leaves chat
+usable and a friend stays online until the last device leaves. Rotation, stale_password
+and lockout cover competing refreshes, lost commit replies, stale comparisons and expiry
+of the failure window.
+The lifetimes trial checks signed and persisted expiration on registration and rotation.
+The entry trial cuts the registration connection on either side of COMMIT and races two
+processes with one reset link. It checks the winning password and the winning process's sockets.
+The proof clauses cover the defaults. Settings, database behavior and HTTP parity are trial claims.
+
+For compatibility the signed tokens have no type check on the access path. A refresh token
+can authorize requests until its signed expiry, even after rotation. This is a risk for public deployment.

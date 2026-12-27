@@ -11,8 +11,11 @@ from Rattle.json.types use
     tree-Json-list as Json-list, tree-Json-list-cons as Json-list-cons, tree-Json-list-nil as Json-list-nil
 from Rattle.core.specs.Traits.Cmp use IsPartialEquivalence, Equal, Less, Greater, text_cmp
 from std.Path use refl, ◌≡◌
+from RattleGenerated.Prelude use ⊤
 from RattleIeee.Compare use eq
-from RattleIeee.Float use fin, up, down, Float
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use binary64, fin, up, down, Float
+from RattleIntegers.Integer use pos
 from native.Nat use mul_right_comm, mul-le-mul_right, add-mul
 from Prim.Native.Nat use ◌*◌, ◌<◌, ◌+◌, ◌≤◌
 from std.Bool use ◌&&◌, Bool, cond, false, true
@@ -80,6 +83,16 @@ abbrev mutual
       (Json-Object-pair-list-cons (Json-Object-pair-make b y) ys) =
     same_text a b && same x y && same_members xs ys
   same_members _ _ = false
+
+-- A whole number becomes the nearest float, and of two equally near the even one.
+abbrev pub nearest : ℕ → Float
+nearest n = of_int binary64 (pos n)
+
+-- As many items as values, in the same order, each made from its value.
+abbrev pub Each : {A B : Type 0} → (A → B → Type 0) → List A → List B → Type 0
+Each _ [] [] = ⊤
+Each gives (value ∷ values) (item ∷ items) = gives value item × Each gives values items
+Each _ _ _ = ⊥
 
 -- A text compares equal precisely when its byte lists agree.
 text_equal : (a b : List ℕ) → same_text a b ≡ true → a ≡ b

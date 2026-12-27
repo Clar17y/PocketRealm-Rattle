@@ -1,0 +1,114 @@
+#![dialect(Rust)]
+
+//! Run the shared service through the real transaction worker on the disposable database.
+use onlinebase::{Limits, Source};
+use onlinefighters as fighters;
+use onlineworks::{Act, Done, Mode, Settings, Tx, Work, start};
+use std::{env, sync::{Arc, mpsc}, time::Duration};
+use storageclient::Address;
+
+struct Trial { players: Vec<String>, settle: bool }
+
+/// The plan names an action that nobody has unlocked and drinks from the stack that the victory has filled up.
+fn next_round(tx: &mut Tx<'_>, player: &str) -> Work<()> {
+    tx.ask("UPDATE combat_template_slots SET action_id='power_strike' WHERE id='first'", &[])?;
+    let fresh = fighters::fresh(tx, player, 103)?;
+    assert_eq!(fresh.template.first().unwrap().action_id, "power_strike");
+    assert!(fresh.actions.get("power_strike").is_some() && fresh.actions.get("cleave").is_none());
+    assert_eq!(fresh.potions.len(), 3);
+    Ok(())
+}
+
+/// A full bag keeps the wand out, but a boss doesn't look at the bag.
+fn full_bag(tx: &mut Tx<'_>, player: &str) -> Work<()> {
+    tx.ask("INSERT INTO items(id,template_id,owner_id) SELECT 'filler-'||n,'wand',$1::text FROM generate_series(1,200) n", &[&player])?;
+    for (limited, found, left) in [(true, 1, 1), (false, 2, 0)] {
+        let loot = fighters::loot(tx, player, "mouse", 1, 1.0, limited)?;
+        assert_eq!((loot.drops.len(), loot.overflow.len(), loot.pending_session.is_some()), (found, left, limited));
+    }
+    tx.ask("DELETE FROM items WHERE id LIKE 'filler-%'", &[])?;
+    Ok(())
+}
+
+/// Every end of a lost fight, with and without a way home. The row says the same as the answer.
+fn defeats(tx: &mut Tx<'_>, player: &str) -> Work<()> {
+    let mut seen = std::collections::BTreeSet::new();
+    for i in 0..60 {
+        let home = i % 2 == 0;
+        let town = if i % 4 == 0 { Some("town".to_string()) } else { None };
+        tx.ask("UPDATE players SET gold=1000,current_hp=50,current_stamina=40,is_recovering=false,recovery_cost=NULL,
+            current_zone_id='field',home_town_id=$2::text WHERE id=$1::text", &[&player, &town])?;
+        let end = fighters::defeat(tx, player, 10, 10, 103, home)?;
+        let fallen = end.outcome == "knockout";
+        let expected = match end.outcome { "knockout" => (0, 300), "wounded_escape" => (1, 150), _ => (15, 50) };
+        assert_eq!((end.hp, end.gold_lost, end.recovery_cost), (expected.0, expected.1, fallen.then_some(103)));
+        let place = (fallen && home).then(|| town.unwrap_or("start".to_string()));
+        assert_eq!(end.town.map(|(id, _)| id), place);
+        let zone = place.unwrap_or("field".to_string());
+        let row = tx.ask("SELECT id FROM players WHERE id=$1::text AND gold=1000-$2::integer AND current_hp=$3::integer
+            AND is_recovering=$4::boolean AND current_zone_id=$5::text AND current_stamina=40",
+            &[&player, &end.gold_lost, &end.hp, &fallen, &zone])?;
+        assert_eq!(row.len(), 1);
+        seen.insert((end.outcome, home));
+    }
+    assert_eq!(seen.len(), 6);
+    Ok(())
+}
+
+impl Act for Trial {
+    fn players(&self) -> &[String] { &self.players }
+    fn mode(&self) -> Mode { Mode::Write }
+    fn seed(&self) -> u32 { 0 }
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let player = self.players.first().unwrap().as_str();
+        let hand = fighters::main_hand(tx, player)?;
+        assert_eq!(hand.as_deref(), Some("magic"));
+        let default = fighters::active_template(tx, player)?;
+        assert_eq!(default.first().unwrap().action_id, "light_attack");
+        tx.ask("UPDATE combat_templates SET is_active=true WHERE id='plan'", &[])?;
+        let slots = fighters::active_template(tx, player)?;
+        assert_eq!(slots.first().unwrap().action_id, "defend");
+        let potions = fighters::potions(tx, player, 103, &slots)?;
+        assert_eq!(potions.len(), 2);
+        assert!(matches!(potions.first().unwrap().get("healAmount"), Some(json::Json::Number(n)) if *n == 25.0));
+        let scaling = fighters::scaling(tx, player, Some(0.1))?;
+        assert_eq!((scaling.levels.melee, scaling.levels.magic, scaling.weapon_power.magic), (1.0, 2.0, 5.0));
+        fighters::bestiary(tx, player, "mouse", None)?;
+        fighters::bestiary(tx, player, "mouse", Some("Fierce"))?;
+        if self.settle {
+            let prepared = fighters::prepare(tx, player, Some("ranged"), 103)?;
+            assert_eq!(prepared.attack_skill, "magic");
+            let fighter = fighters::combatant(player, "Trial", &json::object! {}, &prepared)?;
+            let actions = fighter.get("actionDefinitions").unwrap();
+            assert!(actions.get("defend").is_some() && actions.get("power_strike").is_none());
+            let result = fighters::victory(tx, player, &fighters::Victory {
+                mob_id: "mouse".into(), level: 1, drop_multiplier: 1.0, xp_reward: 12, prefix: Some("Fierce".into()),
+                attack_skill: prepared.attack_skill, damage: None, cost: None, guild_xp_boost: None, include_bestiary: true,
+            }, &mut Vec::new())?;
+            assert_eq!(result.xp.len(), 1);
+            assert_eq!(result.granted.updated_item_ids, ["potion"]);
+            assert_eq!(result.granted.new_item_ids.len(), 1);
+            assert_eq!(result.loot.len(), 2);
+            assert_eq!((result.dues.xp, result.dues.contracts), (1, vec![("kill_count", 1), ("kill_family", 1)]));
+            next_round(tx, player)?;
+            full_bag(tx, player)?;
+            defeats(tx, player)?;
+        }
+        Ok(Done { status: 200, ..Done::default() })
+    }
+}
+
+fn main() {
+    let address = Address::read(&env::var("DATABASE_URL").unwrap()).unwrap();
+    assert_eq!(address.database, "pocketrealm_parity");
+    let source = Source::new(&address, Limits { kept: 0, ..Limits::default() }).unwrap();
+    let (board, workers) = start(&source, Settings { workers: 1, ..Settings::default() }, Arc::new(|| 1_781_697_600_000));
+    let (send, receive) = mpsc::channel();
+    let players = vec!["49b2bb4e-beef-4000-8000-000000000001".into()];
+    let settle = env::args().nth(1).as_deref() == Some("settle");
+    board.put(Box::new(Trial { players, settle }), move |result| { send.send(result).unwrap(); }).unwrap();
+    let result = receive.recv_timeout(Duration::from_secs(30)).unwrap().unwrap();
+    assert_eq!(result.status, 200);
+    board.close();
+    workers.join();
+}

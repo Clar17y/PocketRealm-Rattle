@@ -1,0 +1,17 @@
+#![dialect(Rust)]
+
+//! The table of the rooms that somebody plays by hand. The first room installs it. A site may disappear before the
+//! last round, so nothing points to it.
+use super::*;
+
+const INSTALL: i64 = 73_829_105;
+
+pub(super) fn rooms(tx: &mut Tx<'_>) -> Work<()> {
+    let found = tx.ask("SELECT to_regclass('rattle.room_fights') IS NOT NULL", &[])?;
+    if rowbase::flag(found.get(0).ok_or(Fault::BadRow)?, 0)? == Some(true) { return Ok(()); }
+    tx.ask("SELECT pg_advisory_xact_lock($1::bigint)", &[&INSTALL])?;
+    tx.ask("CREATE TABLE IF NOT EXISTS rattle.room_fights (
+        player_id text NOT NULL,site_id text NOT NULL,expires_ms bigint NOT NULL,
+        state jsonb NOT NULL,PRIMARY KEY (player_id,site_id))", &[])?;
+    Ok(())
+}
