@@ -94,13 +94,14 @@ def offer(page, base):
     forms = [fields for path, fields in Editor(page.html).forms if path == base + EXPLORE]
     check("explore form", len(forms), 1)
     fields = forms[0]
-    check("controls", [a["name"] for a in fields], ["player", "rev", "tier", "turns"])
+    check("controls", [a["name"] for a in fields], ["player", "rev", "tier", "focus", "turns"])
     check("enabled", all("disabled" not in a and "form" not in a for a in fields), True)
-    tier, turns = fields[2:]
+    tier, focus, turns = fields[2:]
     check("tier offered", "1" in tier.get("options", []), True)
+    check("nothing to look for", focus["value"], "0")
     check("turn offer", (turns.get("type"), turns.get("value"), "required" in turns,
                          int(turns["min"]) <= 100 <= int(turns["max"])), ("number", "100", True, True))
-    return [(a["name"], a["value"]) for a in fields[:2]] + [("tier", "1"), ("turns", turns["value"])]
+    return [(a["name"], a["value"]) for a in fields[:2]] + [("tier", "1"), ("focus", "0"), ("turns", turns["value"])]
 
 
 def journal(html):

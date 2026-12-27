@@ -3481,7 +3481,7 @@ pub fn activity(g: &Game, receipt: &Receipt, at: u64) -> Outcome<String> {
         Receipt::Training => "Trained",
         Receipt::Bet(_) => "Placed a bet",
         _ => {
-            notice(&mut message, receipt.clone(), g, &camp::view(&g.hero, at)?);
+            notice(&mut message, receipt.clone(), g, &g.view(at)?);
             return Ok(crate::characters::scoped(message, g.origin.as_ref().map(|o| o.name.as_str())));
         }
     };
@@ -4150,6 +4150,16 @@ mod tests {
         let after = render(&spent, "/character", NOW, Some(receipt)).unwrap();
         assert!(after.contains("Strength</h3><strong>5") && after.contains("Vitality</h3><strong>0"));
         assert!(!after.contains("/play/allocate"));
+    }
+
+    #[test]
+    fn the_first_action_after_years_has_its_activity() {
+        let g = Game::create(NOW, "Rowan_01").unwrap();
+        let later = NOW + 3 * 31_536_000_000;
+        // Spending points touches no clock, so all of them keep their old dates.
+        let (spent, receipt) = g.change(g.version, Action::Allocate(1, 5), later).unwrap();
+        assert!(spent.hero.turn_at == NOW && camp::view(&spent.hero, later).is_err());
+        assert!(super::activity(&spent, &receipt, later).unwrap().contains("+5 Strength · New total 5"));
     }
 
     #[test]

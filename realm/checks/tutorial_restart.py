@@ -540,7 +540,7 @@ def skips(binary, assets, kept, counts):
                 if step == EXPLORING:
                     page = who.look("/explore")
                     check("ordinary offer", [f["name"] for action, fields in page.forms
-                          if action == who.path(EXPLORE) for f in fields[2:]], ["tier", "turns"])
+                          if action == who.path(EXPLORE) for f in fields[2:]], ["tier", "focus", "turns"])
                     check("free amount", 'name="turns" min="100" max="2500"' in page.html, True)
 
 
@@ -743,7 +743,8 @@ def together(binary, assets, pupil, twelve, texts, counts):
                 party.expect(b.request(GUIDE, b.fields(b.rev, step=7)), 400, "INVALID_STEP")
             reply, first = act(a, GUIDE, advanced(starts[party.A], 1), step=1)
             check("old news of a new player", cookie(reply), SEEN)
-            reply, last = act(b, EXPLORE, renamed(pupil.steps[-1].raw, party.B), tier=1, turns=100)
+            walked = renamed(pupil.steps[-1].raw, party.B)
+            reply, last = act(b, EXPLORE, lambda raw: before_history(raw) == walked, tier=1, turns=100)
             check("no other mark", cookie(reply), None)
             # A member starts without achievements and can begin before the end.
             form = c.fields(c.rev)
