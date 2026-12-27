@@ -57,7 +57,7 @@ def proof(events, bin_dir):
 
 
 def replay(lines, groups, suites):
-    errors, reversed_tie = named.compare(lines, groups)
+    errors, turned = named.compare(lines, groups)
     if errors:
         raise ValueError(f"replay exceptions changed: {errors[:8]}")
     totals = {}
@@ -67,8 +67,8 @@ def replay(lines, groups, suites):
             totals[name] = dict(steps=int(steps), fields=int(fields), changed=int(changed))
     if {k: v["steps"] for k, v in totals.items()} != {k: v["steps"] for k, v in suites.items()}:
         raise ValueError("missing suite or wrong step count")
-    if reversed_tie:
-        totals["seasons"]["reversed_tie"] = True
+    for suite, found in turned.items():
+        totals[suite]["other_order"] = found
     return totals
 
 

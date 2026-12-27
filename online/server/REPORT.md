@@ -107,14 +107,18 @@ The logs of these runs and of the two storm runs above are unpublished. Their di
 A log does not name its build, so the commits are the author's word.
 The [exact list](differences.json) covers 1048 fields at 78 steps. Each entry pins a
 field path, both values or their digests, and row identity where applicable. The checker rejects
-extra, missing or repeated observations. Another race winner needs investigation even if totals match.
+extra, missing or repeated observations. In three places either order is right: a tie in `seasons`, the
+messages about two simultaneous bets in `casino`, and the same two bets in the list of their round.
+The bet that is stored first can be confirmed last, so messages and list are independent of each other.
+The replay record names each place that came out in the other order with `other_order`. Any other race
+winner needs investigation.
 Within a step and table, the [checker](../../realm/online/compare/named.py) matches row changes
 one to one because database snapshot order can vary. Row contents, replies and live event order still matter.
 
 The table describes the earlier runs. In `seasons` the two characters tie in every recorded category.
 [Standings](../../realm/online/parts/office/src/rewards.rt) break ties by descending player ID.
 Registration assigns random UUIDs. Either character can lead, but every category in both archive rows
-and the account reply must agree on the order. The replay record marks a reversal with `reversed_tie`.
+and the account reply must agree on the order.
 The comparison maps generated IDs to recorded IDs, so the deltas alone cannot verify their original byte order.
 
 | Suite | Step | Why it differs |
@@ -124,8 +128,8 @@ The comparison maps generated IDs to recorded IDs, so the deltas alone cannot ve
 | `baglimits` | `repair-item-race` | The second repair sees full durability and has no cost. |
 | `boss` | `boss-get-triggers-round-resolution` | World defeat and personal badges pass the two zone announcements during membership checks. Pairing by message position rotates the same chat IDs. |
 | `bossfall` | `finish-wolf-1-resolve` | World defeat and personal badges pass the two zone announcements during membership checks. Pairing by message position rotates the same chat IDs. |
-| `casino` | `race-roulette-bets` | BirchLeaf bets 100 gold on black before AmberOak bets 100 on red. Each sees both bets and the same private first-bet badge. |
-| `casino` | `roulette-round-after-bets` | The same two wagers appear in their committed order. Both amounts and all subsequent bets match. |
+| `casino` | `roulette-round-after-bets` | The round lists the same two wagers in the order in which they were stored. If AmberOak's came first, nothing differs. Both amounts and all subsequent bets match. |
+| `casino` | `race-roulette-bets` | Two simultaneous bets, 100 gold on red by AmberOak and 100 on black by BirchLeaf, can commit in either order. Everybody sees both, and the first badge of the first player arrives before the second bet. |
 | `closed` | `resolution-busy` | No Redis resolver lock blocks settlement. First request spins 28 and sends the result. |
 | `closed` | `settle` | Spin 28 already paid, skipping the later spin of 33, its payouts and event. |
 | `closed` | `show-result` | The display retains spin 28. |
