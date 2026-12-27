@@ -60,3 +60,22 @@ CREATE TABLE rattle.season_board (
     PRIMARY KEY (season_id, player_id, category),
     UNIQUE (season_id, category, place)
 );
+
+-- Weekly leaderboards. NULL earned means that the piece still needs a transaction.
+CREATE TABLE rattle.week_jobs (
+    job bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    monday bigint NOT NULL,
+    realm text NOT NULL,
+    category text NOT NULL,
+    earned integer,
+    UNIQUE (monday, realm, category)
+);
+CREATE TABLE rattle.week_scores (
+    monday bigint NOT NULL,
+    realm text NOT NULL,
+    category text NOT NULL,
+    id text NOT NULL,
+    points bigint NOT NULL,
+    bot boolean NOT NULL,
+    PRIMARY KEY (monday, realm, category, id)
+);

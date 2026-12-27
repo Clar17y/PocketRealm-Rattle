@@ -75,9 +75,9 @@ fn window_start(total: usize, my_index: Option<usize>, around_me: bool, page_siz
 }
 
 // The only extra row allowed outside the window is the viewer's own rank.
-// Keep the ordering in ranked identical to the ordering used for the window.
+// Materialize the aggregate once. With a one-row estimate a nested loop otherwise recounts for each player.
 const PAGE: &str = "
-, bounds AS (
+, bounds AS MATERIALIZED (
     SELECT count(*) AS total,
         CASE WHEN $3::boolean THEN greatest(0,least(
             coalesce(max(place) FILTER (WHERE id=$1::text),1)-1-$2::bigint/2,
@@ -168,15 +168,17 @@ fn load_category_rows(tx: &mut Tx<'_>, category: &str, season: Option<&str>, wee
                       viewer: Option<&str>, around: bool, size: usize) -> Work<Vec<BoardRow>> {
     let scores = weekly::SCORES;
     let board = if week.is_some() {
-        ", current_scores AS MATERIALIZED (
-            SELECT id,username,character_level,points,is_bot,is_admin,active_title FROM scores
+        // Pair by grouping. A just-filled baseline can lack statistics and yield a quadratic nested loop.
+        ", samples AS (
+            SELECT id,username,character_level,points,is_bot,is_admin,active_title,NULL::bigint AS baseline FROM scores
             WHERE category=$4::text AND season_id IS NOT DISTINCT FROM $5::text
-        ), baseline AS MATERIALIZED (
-            SELECT id,points FROM rattle.week_scores
+            UNION ALL
+            SELECT id,NULL,NULL,NULL,NULL,NULL,NULL,points FROM rattle.week_scores
             WHERE monday=$6::bigint AND realm=COALESCE($5::text,'permanent') AND category=$4::text
         ), board AS (
-            SELECT id,s.username,s.character_level,s.points-b.points AS score,s.is_bot,s.is_admin,s.active_title
-            FROM current_scores s JOIN baseline b USING(id) WHERE s.points>b.points
+            SELECT id,max(username) AS username,max(character_level) AS character_level,max(points)-max(baseline) AS score,
+                   bool_or(is_bot) AS is_bot,bool_or(is_admin) AS is_admin,max(active_title) AS active_title
+            FROM samples GROUP BY id HAVING max(points)>max(baseline)
         )"
     } else {
         ", board AS (
@@ -259,54 +261,60 @@ fn format_board_entry(row: &BoardRow, crowns: Option<CrownCounts>, include_priva
     obj
 }
 
+const GROUPS: &[(&str, &[(&str, &str)])] = &[
+    ("PvP", &[
+        ("pvp_rating", "PvP Rating"),
+        ("pvp_wins", "PvP Wins"),
+        ("pvp_best_rating", "Best Rating"),
+        ("pvp_win_streak", "Win Streak"),
+    ]),
+    ("Progression", &[
+        ("character_level", "Character Level"),
+        ("character_xp", "Total XP"),
+        ("total_skill_level", "Total Skill Level"),
+    ]),
+    ("Skills", &[
+        ("skill_melee", "Melee"),
+        ("skill_ranged", "Ranged"),
+        ("skill_magic", "Magic"),
+        ("skill_mining", "Mining"),
+        ("skill_foraging", "Foraging"),
+        ("skill_woodcutting", "Woodcutting"),
+        ("skill_refining", "Refining"),
+        ("skill_tanning", "Tanning"),
+        ("skill_weaving", "Weaving"),
+        ("skill_weaponsmithing", "Weaponsmithing"),
+        ("skill_armorsmithing", "Armorsmithing"),
+        ("skill_leatherworking", "Leatherworking"),
+        ("skill_tailoring", "Tailoring"),
+        ("skill_alchemy", "Alchemy"),
+    ]),
+    ("Combat", &[
+        ("total_kills", "Total Kills"),
+        ("boss_damage", "Boss Damage"),
+    ]),
+    ("Guilds", &[
+        ("guild_level", "Guild Level"),
+        ("guild_renown", "Renown"),
+        ("guild_members", "Member Count"),
+    ]),
+    ("Casino", &[
+        ("casino_profit", "Casino Profit"),
+        ("casino_wagered", "Total Wagered"),
+    ]),
+];
+
+pub(super) fn categories() -> Vec<String> {
+    GROUPS.iter().flat_map(|(_, cats)| cats.iter().map(|(slug, _)| slug.to_string())).collect()
+}
+
 impl Awards {
     pub(super) fn leaderboard_categories(&self) -> Done {
-        let cat = |slug: &str, label: &str| object! { "slug": slug, "label": label };
-        let body = object! {
-            "groups": vec![
-                object! { "name": "PvP", "categories": vec![
-                    cat("pvp_rating", "PvP Rating"),
-                    cat("pvp_wins", "PvP Wins"),
-                    cat("pvp_best_rating", "Best Rating"),
-                    cat("pvp_win_streak", "Win Streak"),
-                ] },
-                object! { "name": "Progression", "categories": vec![
-                    cat("character_level", "Character Level"),
-                    cat("character_xp", "Total XP"),
-                    cat("total_skill_level", "Total Skill Level"),
-                ] },
-                object! { "name": "Skills", "categories": vec![
-                    cat("skill_melee", "Melee"),
-                    cat("skill_ranged", "Ranged"),
-                    cat("skill_magic", "Magic"),
-                    cat("skill_mining", "Mining"),
-                    cat("skill_foraging", "Foraging"),
-                    cat("skill_woodcutting", "Woodcutting"),
-                    cat("skill_refining", "Refining"),
-                    cat("skill_tanning", "Tanning"),
-                    cat("skill_weaving", "Weaving"),
-                    cat("skill_weaponsmithing", "Weaponsmithing"),
-                    cat("skill_armorsmithing", "Armorsmithing"),
-                    cat("skill_leatherworking", "Leatherworking"),
-                    cat("skill_tailoring", "Tailoring"),
-                    cat("skill_alchemy", "Alchemy"),
-                ] },
-                object! { "name": "Combat", "categories": vec![
-                    cat("total_kills", "Total Kills"),
-                    cat("boss_damage", "Boss Damage"),
-                ] },
-                object! { "name": "Guilds", "categories": vec![
-                    cat("guild_level", "Guild Level"),
-                    cat("guild_renown", "Renown"),
-                    cat("guild_members", "Member Count"),
-                ] },
-                object! { "name": "Casino", "categories": vec![
-                    cat("casino_profit", "Casino Profit"),
-                    cat("casino_wagered", "Total Wagered"),
-                ] },
-            ]
-        };
-        self.cached(&body, CACHE_PUBLIC_LONG)
+        let groups: Vec<Json> = GROUPS.iter().map(|&(name, cats)| {
+            let categories: Vec<Json> = cats.iter().map(|&(slug, label)| object! { "slug": slug, "label": label }).collect();
+            object! { "name": name, "categories": categories }
+        }).collect();
+        self.cached(&object! { "groups": groups }, CACHE_PUBLIC_LONG)
     }
 
     pub(super) fn leaderboard_summary(&self, tx: &mut Tx<'_>) -> Work<Done> {
