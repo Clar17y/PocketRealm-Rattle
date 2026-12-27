@@ -117,9 +117,12 @@ runtime_faults() {
 replay() {
     local code=0 mode=()
     if [[ $1 == draining || $1 == degraded ]]; then mode=(--server-env "REFERENCE_${1^^}=1"); fi
+    # A summary on stderr must never split a large JSON row on stdout.
     (cd "$tree" && python3 -B -m online.reference.lab --game game --server "$box/run/standstill" \
-        --server-env HOME=/nonexistent --server-env RESEND_API_KEY=re_local_fixture "${mode[@]}" replay "$@") >> "$log" 2>&1 || code=$?
-    if (( code > 1 )); then tail -n 12 "$log" >&2; exit "$code"; fi
+        --server-env HOME=/nonexistent --server-env RESEND_API_KEY=re_local_fixture "${mode[@]}" replay "$@") \
+        > "$box/fields" 2> "$box/summary" || code=$?
+    cat "$box/summary" "$box/fields" >> "$log"
+    if (( code > 1 )); then tail -n 12 "$box/summary" >&2; exit "$code"; fi
 }
 
 if (( !$# )); then set -- sources prove compare trials replay faults records; fi
