@@ -11,7 +11,8 @@ import sys
 
 SUMMARY = re.compile(r"([\w-]+) (\d+) steps, (\d+) differences? in (\d+) cases?")
 FIELD = re.compile(r"/(?:responses|rows|messages|late)(?:/(?:[^/~*?\[\]{}]|~[01])+)+")
-DEFAULT = Path(__file__).with_name("named.json")
+# The release accepts these and no others, so this command has no list of its own.
+DEFAULT = Path(__file__).resolve().parents[3] / "online/server/differences.json"
 
 
 def unique(pairs):
@@ -267,22 +268,65 @@ def check(lines, groups):
     return errors
 
 
-def records(path):
-    """Accept a combined stream or a lab full-N.txt with its matching out-N.txt."""
+TIE = "seasons", "admin-seasons-merge-1"
+
+
+def season_tie(groups):
+    """The same names with the tie the other way round."""
+    # Equal scores sort by descending freshly generated player UUID. The account
+    # view and the two archives must all reflect the same order in every category.
+    paths = {(TIE[1], "/rows/71/after/leaderboard_ranks"): 2,
+             (TIE[1], "/rows/72/after/leaderboard_ranks"): 1,
+             ("auth-season-archives-a", "/responses/0/json/archives/0/leaderboardRanks"): 2}
+    categories = {key: set() for key in paths}
+    result = []
+    for group in groups:
+        if group["suite"] != "seasons":
+            result.append(group)
+            continue
+        fields = []
+        for field in group["fields"]:
+            prefix, _, category = field["path"].rpartition("/")
+            key = group["step"], prefix
+            if key not in paths or field["actual"] != paths[key] or field["expected"] != {"$absent": True}:
+                raise ValueError("review the named season tie")
+            categories[key].add(category)
+            fields.append(dict(field, actual=3 - paths[key]))
+        result.append(dict(group, fields=fields))
+    first, second, account = categories.values()
+    if not (len(first) == 17 and first == second == account):
+        raise ValueError("incomplete season tie")
+    return result
+
+
+def compare(lines, groups):
+    """The errors, and whether the characters that tie in `seasons` came out in the order that is not listed."""
+    lines = list(lines)
+    errors = check(lines, groups)
+    if TIE in {error[1:3] for error in errors} and TIE in {(group["suite"], group["step"]) for group in groups}:
+        other = check(lines, season_tie(groups))
+        if len(other) < len(errors):
+            return other, True
+    return errors, False
+
+
+def files(path):
+    """The files of one output: a combined stream, or a lab full-N.txt with its matching out-N.txt."""
     match = re.fullmatch(r"full-(\d+)\.txt", path.name)
-    if not match:
-        yield from path.read_text(encoding="utf-8").splitlines()
-        return
-    number = match[1]
-    lines = path.read_text(encoding="utf-8").splitlines()
-    request = path.with_name(f"ask-{number}.txt")
-    if request.exists():
+    return [path, path.with_name(f"out-{match[1]}.txt")] if match else [path]
+
+
+def records(path):
+    """The lines of one output. It must have a summary of every suite that the lab was asked for."""
+    parts = files(path)
+    lines = [line for part in parts for line in part.read_text(encoding="utf-8").splitlines()]
+    request = path.with_name(path.name.replace("full-", "ask-"))
+    if len(parts) > 1 and request.exists():
         words = request.read_text(encoding="utf-8").split()
         suites = [m[1] for line in lines if (m := SUMMARY.fullmatch(line.strip()))]
         if not words or words[0] != "replay" or sorted(words[1:]) != sorted(suites):
             raise ValueError(f"incomplete replay in {path}")
-    yield from lines
-    yield from path.with_name(f"out-{number}.txt").read_text(encoding="utf-8").splitlines()
+    return lines
 
 
 def main():
@@ -292,10 +336,12 @@ def main():
     args = parser.parse_args()
     try:
         groups = decode(args.names.read_text(encoding="utf-8"))
-        errors = check((line for path in args.results for line in records(path)), groups)
+        errors, reversed_tie = compare((line for path in args.results for line in records(path)), groups)
     except (OSError, ValueError) as exc:
         print(exc, file=sys.stderr)
         return 2
+    if reversed_tie:
+        print("The tie in seasons came out in the other order.", file=sys.stderr)
     for reason, suite, step, path in errors:
         print(f"{reason} {suite}/{step}{path}", file=sys.stderr)
     return int(bool(errors))

@@ -78,9 +78,11 @@ inside() {
 build() {
     [[ -z $built ]] || return 0
     prepare
+    # A build that fails stays in the log of the step that needed it.
     inside bazel --batch --ignore_all_rc_files test --test_output=errors --build_event_json_file="$box/tests.json" \
         --remote_download_regex='.*[.]verdict([.]axioms)?$' //realm/online/... //realm/storage/... //realm/foreign/... \
-        //realm/{api,friends,mail,pvp}/probe:probe
+        //realm/{api,friends,mail,pvp}/probe:probe 2>&1 | tee "$log"
+    : > "$log"
     bin=$tree/bazel-bin/realm
     local program
     for program in online standstill; do
@@ -144,62 +146,86 @@ replay() {
     if (( code > 1 )); then tail -n 12 "$box/summary" >&2; exit "$code"; fi
 }
 
-replays() {
+# What needs no build: the tests of the comparison, and the files that our own programs have written.
+step_sources() {
+    local folder
+    for folder in compare tools; do python3 -B -m unittest discover -s "realm/online/$folder"; done
+    python3 -B realm/online/tools/private.py --check
+    python3 -B realm/online/tools/rows.py --check --schema game/packages/database/prisma/schema.prisma
+    record sources > "$log"
+}
+
+step_prove() { cp "$box/prove.json" "$log"; }
+
+step_compare() {
+    local file probe arg
+    record comparisons > "$box/commands"
+    while read -r file probe arg; do
+        inside node "realm/checks/$file.mjs" "$bin/$probe/probe/probe" ${arg:+"$arg"} | tee -a "$log"
+    done < "$box/commands"
+}
+
+step_trials() {
+    local args
+    prepare_trials
+    runtime_faults
+    record trials > "$box/commands"
+    while read -ra args; do
+        printf 'BEGIN %s\n' "${args[*]}" >> "$log"
+        trial "${args[@]}"
+        printf 'PASS %s\n' "${args[*]}" >> "$log"
+    done < "$box/commands"
+}
+
+step_replay() {
     local suites
     record suites > "$box/suites"
     while read -ra suites; do replay "${suites[@]}"; done < "$box/suites"
 }
 
+step_faults() {
+    prepare_trials
+    runtime_faults
+    inside python3 -B online/server/controls.py proof | tee "$log"
+    trial faults.py check
+    trial order
+    trial letter
+    trial settlement clean
+    trial settlement twice
+    trial settlement reverse
+    trial storm.py ./online players=40 seconds=2 seed=51 mutations
+}
+
+step_records() {
+    python3 -B -m unittest discover -s "$server"
+    record publish "$out"
+    python3 -B "$server/check.py"
+}
+
+# Every run of a step keeps its own log. Only a run that passed gets a record, and the report counts all of them.
+run() {
+    local step=$1 number=1 result
+    while [[ -e $out/$step-$number.log ]]; do number=$((number + 1)); done
+    log=$out/$step-$number.log
+    : > "$log"
+    if [[ $step != sources ]]; then build; fi
+    "step_$step"
+    result=$(record capture "$step" "$log" "$checks")
+    printf '%s\n' "$result" > "${log%.log}.json"
+}
+
 # test_script.py reads the functions above without starting a step.
 [[ ${BASH_SOURCE[0]} == "$0" ]] || return 0
 trap cleanup EXIT
-mkdir -p "$out"
 if (( !$# )); then set -- sources prove compare trials replay faults records; fi
 for step in "$@"; do
+    if ! declare -F "step_$step" > /dev/null; then echo "Unknown step $step" >&2; exit 2; fi
+done
+checks=$(record inputs)
+# Runs with other inputs belong to another release.
+out=$out/${checks:0:16}
+mkdir -p "$out"
+for step in "$@"; do
     printf '\n== %s ==\n' "$step"
-    case "$step" in
-        records)
-            python3 -B -m unittest discover -s "$server"
-            record publish "$out"
-            python3 -B "$server/check.py"
-            continue ;;
-        sources|prove|compare|trials|replay|faults) ;;
-        *) echo "Unknown step $step" >&2; exit 2 ;;
-    esac
-    log=$out/$step.log
-    rm -f -- "$out/$step.json"
-    : > "$log"
-    if [[ -z $checks ]]; then checks=$(record inputs); fi
-    if [[ $step != sources ]]; then build; fi
-    case "$step" in
-        sources) record sources > "$log" ;;
-        prove) cp "$box/prove.json" "$log" ;;
-        compare)
-            record comparisons > "$box/commands"
-            while read -r file probe arg; do
-                inside node "realm/checks/$file.mjs" "$bin/$probe/probe/probe" ${arg:+"$arg"} | tee -a "$log"
-            done < "$box/commands" ;;
-        trials)
-            prepare_trials
-            runtime_faults
-            record trials > "$box/commands"
-            while read -ra args; do
-                printf 'BEGIN %s\n' "${args[*]}" >> "$log"
-                trial "${args[@]}"
-                printf 'PASS %s\n' "${args[*]}" >> "$log"
-            done < "$box/commands" ;;
-        replay) replays ;;
-        faults)
-            prepare_trials
-            runtime_faults
-            inside python3 -B online/server/controls.py proof | tee "$log"
-            trial faults.py check
-            trial order
-            trial letter
-            trial settlement clean
-            trial settlement twice
-            trial settlement reverse
-            trial storm.py ./online players=40 seconds=2 seed=51 mutations ;;
-    esac
-    record capture "$step" "$log" "$checks" > "$out/$step.json"
+    if [[ $step == records ]]; then step_records; else run "$step"; fi
 done

@@ -28,7 +28,7 @@
   },
   "differences": "f4feda114500a2b966b863f6acced953fd43cbe0e584ef9954a57ace19911711",
   "fields": 1048,
-  "observations": "476642a63d7eda633044ddfdfcc44eb59ec77d0fe579b3120e931623e3b6424b",
+  "observations": "801ae32f4c28f6ba1524c0c10e6c74d3f2ed62b3994e04fb04e697eb52d7e9b1",
   "plan": {
     "check.py": {
       "assume": "lost",
@@ -40,6 +40,7 @@
       "stale": "order",
       "stop": "farewell",
       "unlocked": "alone",
+      "visit": "traces",
       "wake": "farewell"
     },
     "harmless": [
@@ -215,6 +216,7 @@
         "receipts",
         "turns"
       ],
+      "commit": "eccc3c82",
       "expedition_busy_seconds": [
         3.045,
         3.449
@@ -238,6 +240,7 @@
         "receipts",
         "turns"
       ],
+      "commit": "eccc3c82",
       "expedition_busy_seconds": [],
       "log": "95af850de0a3b6edf905cc83795d47f6b66adfd3003a3061b09be7cea29e5862",
       "maximum": 3.032,
@@ -583,7 +586,11 @@
       "steps": 26
     }
   },
-  "template": "c5b120314c2ca2a1bfb9246f7bf2855f44cebabc4d14e7c3676f6fca6bf9747a",
+  "template": "8290709f94b99204759271d0920aee3f80167fe295cdd401ef39eb4a9585b6a6",
+  "unserved": {
+    "Discord": 30,
+    "payments": 2
+  },
   "website": "77c36f35131d435fb2538a6aa9d9156ba5aaf3efb8756f102f653ec22d01e789",
   "world": 20000
 }

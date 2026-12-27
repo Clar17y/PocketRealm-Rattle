@@ -1,6 +1,6 @@
 # PocketRealm online server
 
-**Draft. The table lists earlier observations. Release measurements are pending.**
+**Draft. The release check has not run. Results below come from the earlier runs that the text names.**
 
 The original website can use one Rattle program and PostgreSQL in place of the Express API,
 its workers and Redis. [Hosting instructions](../../realm/online/HOSTING.md) cover setup and shutdown.
@@ -20,56 +20,47 @@ website -- HTTP and live sockets --> door --> identity and route checks
 
 ## What the checks establish
 
-The build requires @@TESTS@@ passing test targets, both programs byte-for-byte equal to their verdicts,
+The build requires 35 passing test targets, both programs byte-for-byte equal to their verdicts,
 and no verdict axiom files. The [queue rules](../../realm/online/desk/src/lib.rt) specify which job
 may run and when a write may be retried. Other proofs cover selected calculations such as turn
 bounds, bag space and email limits. Proofs apply to those functions under their stated assumptions.
 They cannot establish SQL effects, thread scheduling, network delivery or agreement with the original.
 
-The API probe checks @@API@@ early refusals, @@ROUTED@@ routing decisions and @@GENERATED@@ generated cases.
-It skips @@STATE@@ requests that need state and @@UNREADABLE@@ handled before field validation.
-The other probes check @@LIVE@@ live cases, @@LETTERS@@ email bodies,
-@@MAIL@@ game mail cases, @@FRIENDS@@ friendship cases and @@PVP@@ player combat cases. The [lab](../reference/README.md) replays
-246 routes across 57 suites and 2749 steps. @@EQUAL@@ steps match completely.
+The [lab](../reference/README.md) replays 246 routes across 57 suites and 2749 steps.
 It checks parsed replies, selected headers, changes to public rows and messages in order on each
 socket. It misses writes that cancel within a step and activity after its observation window.
+Further probes compare early refusals, routing, live messages, emails, game mail, friendships and
+player combat with the original's code.
+
+Follows with the release.
 
 ### Trials and faults
 
-@@SCRIPTS@@ [trial scripts](steps.py) run in @@RUNS@@ fresh databases.
+28 [trial scripts](steps.py) run in 55 fresh databases.
 The [first page trial](../../realm/online/trial/bootstrap.py) checks that reading a valid page leaves
-@@TABLES@@ public tables unchanged. It also checks that a stale site is cleared with one receipt,
-that equipped items remain accessible beyond the @@ITEMS@@ visible items and that resources and
-monster families appear in order across @@ZONES@@ wild zones.
-The @@CHECKS@@ [core checks](../../realm/online/trial/check.py) race requests for the same player.
-While one player waited for a lock, another completed @@OTHER@@ actions. The slowest took about @@SLOWEST@@ ms.
-The checks cut connections before, during and after commit and verify receipts and balances.
-When the database stayed unreachable, the server reported an unknown result after about @@UNKNOWN@@ seconds.
-The mixed game runs recorded @@PROBES@@ receipt probes after lost replies.
-In those runs @@STORM@@.
+87 public tables unchanged. It also checks that a stale site is cleared with one receipt,
+that equipped items remain accessible beyond the 200 visible items and that resources and
+monster families appear in order across 9 wild zones.
+The 46 [core checks](../../realm/online/trial/check.py) race requests for the same player,
+cut connections before, during and after commit and verify receipts and balances.
 
-The logs must contain @@RECOVERY@@ specific [recovery results](steps.py) across registration,
+Follows with the release.
+
+The logs must contain 13 specific [recovery results](steps.py) across registration,
 exploration, battle, guild settlement, mail and season transfers. The checks include a failed
 transfer rolling back while another stays committed, and lost replies to the transfer and its final audit.
 
+The [SQL trial](../../realm/online/trial/statements.py) counts the statements of 22 requests, and
+the [hosting trial](near.py) those of full rosters and season transfers. The release requires exactly the
+[published counts](../../realm/online/trial/STATEMENTS.md), on which the network times in the hosting instructions rest.
+
 Ten clients share one address in the [load trial](../../realm/online/trial/measure.py).
-Of @@READS@@ timed reads, @@LIMITED@@ hit the request limit. Warm-up also counts against
-that limit, so these timings cannot establish the speed of a successful read.
-The trial-only spend route is exempt. All @@WRITES@@ writes succeeded, with a 95th percentile of @@WRITE_P95@@ ms.
-The [SQL trial](../../realm/online/trial/statements.py) counts statements for @@STATEMENTS@@ requests.
-The [hosting trial](near.py) also measures full rosters and season transfers.
-See the [statement counts](../../realm/online/trial/STATEMENTS.md) for a separate sample and its conditions.
-The first public ranking summary took @@PAGES@@ characters. On 20,000 characters the slower
-weekly job took @@WEEKLY@@ seconds. Closing that season took @@END@@ requests with a deliberate
-pause to test recovery across restarts. A separate 1,000-character season
-merge took @@PORTIONS@@ portions, the slowest @@MERGE@@ seconds, including a deliberate lock wait.
-With @@BLOCKED@@ characters blocked by existing bets, the server transferred the remaining
-@@FREE@@ in @@BACKLOG@@ seconds of merge requests. With only blocked characters left, the next
-request waited for the expedition lock and ran @@LOCK_SQL@@ statements without transferring anyone.
-In a separate [roulette trial](../../realm/online/trial/office.py), paying @@WINNERS@@ winners
-took @@WHEEL_SQL@@ statements and @@PAYOUT@@ seconds. The trial checked balances, payouts and new achievements.
-The trials do not establish capacity limits.
+Warm-up also counts against the request limit, so its timings cannot establish the speed of a successful read.
+The trial-only spend route is exempt. The trials do not establish capacity limits.
 Long lock waits, a costly character or a large ranking scan can still miss a deadline.
+
+Follows with the release.
+
 In a separate [ranking trial](results/scale-sample.json) the public summary took
 64.8 ms at 1,000, 657.6 ms at 5,000, 2,423.5 ms at 20,000 characters. Each time is one read on a shared machine, excluding fixture setup.
 
@@ -86,9 +77,9 @@ An older build returned busy errors at 200 players. Repeating a seed does not re
 | 200 | 201 | 9,248 | 5.576 |
 | 200 | 202 | 9,048 | 5.914 |
 
-[Deliberate faults](controls.py) require @@PROOFS@@ edits to fail at the intended proof clause,
-@@GOOD@@ harmless crate edits to build and @@FAULTS@@ runtime faults to be seen (@@CONTROLS@@). The latter change
-locks, receipt recovery, read order, queue behaviour, letter delivery and payments.
+[Deliberate faults](controls.py) require 71 edits to fail at the intended proof clause,
+63 harmless crate edits to build and 24 runtime faults to be seen (11 by `check.py`, 1 by `mail.py`, 2 by `settle.py`, 10 by `storm.py`). The latter change
+locks, receipt recovery, read order, queue behaviour, visit times, letter delivery and payments.
 The [settlement trial](../../realm/online/trial/settle.py) must detect both a doubled treasury
 reward and a level change logged before the contract that earned it. The storm faults change
 stored rows after a clean check and roll back. No trial exhausts all inputs or interleavings.
@@ -97,7 +88,10 @@ stored rows after a clean check and roll back. No trial exhausts all inputs or i
 
 We keep the [original quirks](../reference/FINDINGS.md) that extra gift fields buy only postage,
 sparring can confuse account and player IDs, and some refusals save earlier work.
-**A refresh token can authorize requests until expiry, even after rotation.**
+**A refresh token also authorizes requests until it expires, by default for 30 days, even after a rotation,
+a logout, a change of the password or a password reset.** An open reset link stays valid for up to an
+hour after a change of the address or the password. The original does the same, and the comparison needs the
+same answers. A new `JWT_SECRET` ends all sessions of everybody at once.
 See the [account contract](../../realm/online/parts/entry/CONTRACT.md) before exposing this service.
 
 We prevent duplicate room payments and treasury overspending. Saving a guild specialization or
@@ -109,6 +103,8 @@ Requests for the same player wait for each other. Private PostgreSQL rows replac
 The [earlier runs](results/observations.json) combine the original series on `14eb5756` with the
 outside suite on `eccc3c82`. The older series had 799 guards and predates `ranks`.
 The release check requires `ranks` and all 820 guards.
+The logs of these runs and of the two storm runs above are unpublished. Their digests are in the records.
+A log does not name its build, so the commits are the author's word.
 The [exact list](differences.json) covers 1048 fields at 78 steps. Each entry pins a
 field path, both values or their digests, and row identity where applicable. The checker rejects
 extra, missing or repeated observations. Another race winner needs investigation even if totals match.
@@ -169,7 +165,8 @@ The comparison maps generated IDs to recorded IDs, so the deltas alone cannot ve
 | `spar` | `fight` | The next fight inherits initialized skills and 200 fewer turns. |
 | `tavern` | `discover-neighbors` | The actor receives the exploration achievement before the discovery message. NPC responses are unchanged. |
 | `versions` | `pvp-challenge-a-vs-b` | BirchLeaf already announced Dedicated after the contested craft. The same achievement cooldown suppresses both Gladiator chat rows. |
-| `versions` | `admin-admin-turns-grant`, `boss-boss-signup-concurrent-ab`, `casino-exchange-success-a`, `combat-auto-resolve-room-1`, `combat-start-melee-victory`, `crafting-craft-no-turns`, `crafting-forge-reroll-no-turns-retry-3`, `crafting-forge-upgrade-no-turns-retry-3`, `crafting-salvage-batch-no-turns`, `crafting-salvage-no-turns-retry-2`, `expedition-expedition-recover-ko-success-retry-2`, `expedition-expedition-signup-2-b-retry-3`, `forage-hp-recover-success-retry-3`, `forage-hp-rest-success`, `forage-mine-partial`, `forage-resources-rest-stamina-retry-2`, `guild-guild-create-a`, `guild-guild-project-turns-player-a`, `inventory-repair-damaged-retry-2`, `inventory-repair-equipped-damaged`, `player-skillpoints-respec-success-retry-2`, `pvp-challenge-a-vs-b-retry-2`, `pvp-scout-b`, `quests-ach-claim-turns-retry-2`, `travel-explore`, `travel-wild-travel` | The bank lock lets the action finish while other clients write. The original ran out of retries. |
+| `versions` | `admin-admin-turns-grant`, `boss-boss-signup-concurrent-ab`, `casino-exchange-success-a`, `combat-auto-resolve-room-1`, `combat-start-melee-victory`, `crafting-craft-no-turns`, `crafting-forge-reroll-no-turns-retry-3`, `crafting-salvage-batch-no-turns`, `crafting-salvage-no-turns-retry-2`, `expedition-expedition-recover-ko-success-retry-2`, `expedition-expedition-signup-2-b-retry-3`, `forage-hp-recover-success-retry-3`, `forage-hp-rest-success`, `forage-mine-partial`, `forage-resources-rest-stamina-retry-2`, `guild-guild-create-a`, `guild-guild-project-turns-player-a`, `inventory-repair-damaged-retry-2`, `inventory-repair-equipped-damaged`, `player-skillpoints-respec-success-retry-2`, `pvp-challenge-a-vs-b-retry-2`, `pvp-scout-b`, `quests-ach-claim-turns-retry-2`, `travel-explore`, `travel-wild-travel` | The bank lock lets the action finish while other clients write. The original ran out of retries. |
+| `versions` | `crafting-forge-upgrade-no-turns-retry-3` | The bank lock lets the action finish while other clients write. The original ran out of retries. The two unchanged sacrifice identities appear in reversed deletion order in this run. |
 
 ### Limits outside those observations
 
@@ -177,8 +174,11 @@ In a separate [browser test](results/website-sample.json), the unchanged website
 87 steps and 80 checks of prices, rewards and balances on both servers.
 That run used an earlier build without proofs. The release script does not run the browser.
 
-- We omit the payment route `GET /admin/premium/purchases/:playerId`. It returns 404.
-  The original returns 200 with the list of purchases. The website does not request it.
+- 32 of the 278 addresses of the original are not served and answer 404:
+  30 for Discord, the callback of the payment service and `GET /admin/premium/purchases/:playerId`,
+  where the original answers 200 with a list of purchases. The [inventory](../reference/recordings/routes.json)
+  names each one under `excluded`. The website does not request them, but the original's Discord bot and
+  the payment service do.
 - Unknown addresses under `/admin` return 404 for everyone. The original checks access
   first and returned 403 for a signed-in player without the role.
 - After `session:revoked`, the WebSocket closes with code 1000. The original sent no code.
@@ -199,8 +199,9 @@ training requires positive health and a defence scroll can affect magic defence 
 Pre-epoch season dates are unsupported. Some process gauges read zero. A crash can lose queued
 mail or latency samples. None of these limits permits an extra replay difference.
 
-There is no Discord bot, payment processor or push delivery. The corresponding routes expose local
-state or configuration errors. Without a mail key, password recovery and verification resend report
+There is no Discord bot, payment processor or push delivery. The website asks for eight addresses of
+these services. They exist and answer with local state or a configuration error.
+Without a mail key, password recovery and verification resend report
 that email is unavailable. The [sender trial](../../realm/online/mail/CONTRACT.md) uses a local
 stand-in. No real mail service was called.
 
@@ -247,6 +248,8 @@ The steps are `sources prove compare trials replay faults records`. `SERVER_JOBS
 run at a time, three by default. With `SERVER_WORK` naming an existing folder outside `/mnt` the build results stay
 there, and another run repeats only what a change touches. Build dependencies are fetched
 before isolation. Programs run with private loopback and no host home. Each replay gets a fresh server,
-including draining and degraded. The last step reads the logs in `ordered/server`, checks the same
-inputs were used throughout and writes the [records](results/baseline.json) and this report.
+including draining and degraded. `sources` also tests the comparison and checks the generated files.
+Every run of a step has a numbered log in `ordered/server`, in a folder named after the inputs.
+The last step requires that the newest run of every step has passed, checks that all used the same
+inputs and writes the [records](results/baseline.json) and this report.
 Use `python3 -B online/server/check.py` to check a published release. For a draft, add `--draft`.

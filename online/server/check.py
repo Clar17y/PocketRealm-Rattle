@@ -4,7 +4,7 @@ import re
 import sys
 
 import record
-from steps import CUTS, HERE, RECOVERY, RESULTS, STEPS, callers, expected, inputs, read, trial_cases, trials
+from steps import CUTS, HERE, RECOVERY, RESULTS, ROOT, STEPS, callers, expected, inputs, read, stated, trial_cases, trials
 
 
 def require(condition, message):
@@ -12,18 +12,23 @@ def require(condition, message):
         raise ValueError(message)
 
 
+def digests(*values):
+    return all(re.fullmatch("[0-9a-f]{64}", value) for value in values)
+
+
 def validate(records, base, current):
     require(set(records) == set(STEPS), "incomplete release")
     for name, entry in records.items():
-        require(entry["checksum"] == record.checksum(entry["result"]), f"altered {name} record")
-        require(entry["input"] == current and re.fullmatch("[0-9a-f]{64}", entry["log"]), f"stale {name}")
+        require(entry == record.seal(entry), f"altered {name} record")
+        require(entry["input"] == current and digests(entry["log"]), f"stale {name}")
+        require(entry["runs"] > len(entry["failed"]) and digests(*entry["failed"]), f"wrong number of runs of {name}")
     data = {k: v["result"] for k, v in records.items()}
     require(data["sources"] == base["client"], "foreign source changed")
     require(data["faults"] == base["plan"], "fault coverage changed")
     proof = data["prove"]
     require(proof["tests"] == record.test_labels() and proof["axioms"] == [], "proof or test coverage changed")
-    require(set(proof["programs"]) == {"online", "standstill"} and
-            all(re.fullmatch("[0-9a-f]{64}", h) for h in proof["programs"].values()), "missing program digest")
+    require(set(proof["programs"]) == {"online", "standstill"} and digests(*proof["programs"].values()),
+            "missing program digest")
     compared = data["compare"]
     outcomes = ("api", "routed", "state", "unreadable")
     require(set(compared) == {*outcomes, "routes", "generated", "live", "letters", "mail", "pvp", "friends"}
@@ -37,10 +42,13 @@ def validate(records, base, current):
     require(trial["bootstrap"] == base["bootstrap"], "first page differs from recordings")
     core = trial["core"]
     times = ("slowest_ms", "read_ms", "killed_ms", "receipt_ms", "unknown_seconds", "ready_ms", "deadlock_ms")
-    require(core.keys() == {"other_actions", "cut_ms", *times} and set(core["cut_ms"]) == set(CUTS)
+    require(core.keys() == {"other_actions", "cut_ms", "ended", "saved", "asked", *times} and set(core["cut_ms"]) == set(CUTS)
             and all(type(n) is int and n >= 0 for n in [*(core[t] for t in times), *core["cut_ms"].values()])
             and core["other_actions"] == 50 and core["slowest_ms"] <= 1000
-            and core["unknown_seconds"] >= 14 and core["deadlock_ms"] >= 900, "inconsistent core trial")
+            and core["unknown_seconds"] >= 14 and core["deadlock_ms"] >= 900
+            # Five cuts, 40 players with at least 25 actions, and at most one action of each worker is given up.
+            and core["ended"] >= 5 and core["asked"] >= 1000 and 0 <= core["asked"] - core["saved"] <= 4,
+            "inconsistent core trial")
     require(trial["recovery"] == RECOVERY, "incomplete recovery checks")
     require([(r["players"], r["seed"]) for r in trial["storm"]] == [(40, 51), (200, 202)]
             and all(r["requests"] > 0 and r["kills"] == 2 and r["abandoned"] > 0 and r["probes"] > 0 and r["audits"] == 5
@@ -54,7 +62,7 @@ def validate(records, base, current):
     end = trial["scale"][-1]
     require(len(end["seconds"]) == len(end["remaining"]) > 1 and end["remaining"][-1] == 0,
             "missing season-end restart")
-    require(set(trial["statements"]) == set(trial["cases"]["statements.py"]), "missing statement count")
+    require(trial["statements"] == stated(), "other statement counts than in STATEMENTS.md")
     delayed = trial["delayed_merge"]
     require(delayed["seconds"] >= 6 and delayed["merged"] == 0 and delayed["errors"] == ["1 characters remaining"],
             "wrong result after admission delay")
@@ -103,8 +111,10 @@ def table(groups):
     reasons = defaultdict(list)
     for group in groups:
         reason = group["reason"]
-        if group["suite"] == "versions" and "bank lock" in reason:
-            reason = "The bank lock lets the action finish while other clients write. The original ran out of retries."
+        if group["suite"] == "versions":
+            # One row for all of them. A step with a remark of its own gets its own row.
+            reason = re.sub(r".* commits under the bank lock instead of TURN_STATE_CHANGED\. Balance \d+ to \d+\.",
+                            "The bank lock lets the action finish while other clients write. The original ran out of retries.", reason)
         reasons[group["suite"], reason].append(group["step"])
     rows = ["| Suite | Step | Why it differs |", "| --- | --- | --- |"]
     for (suite, reason), steps in sorted(reasons.items()):
@@ -113,16 +123,48 @@ def table(groups):
     return "\n".join(rows)
 
 
+PENDING = "Follows with the release."
+
+
+def pending(text):
+    """A draft has no results, so a paragraph that needs one says only that. Neighbours say it once."""
+    blocks = [PENDING if "@@" in block else block for block in text.split("\n\n")]
+    return "\n\n".join(block for before, block in zip([None, *blocks], blocks) if (before, block) != (PENDING, PENDING))
+
+
+LINK = "**[The online server](online/server/REPORT.md)**"
+DRAFT = " (draft, the results follow with the release)"
+
+
+def labelled(readme, draft):
+    """The README says beside its link whether the report has results."""
+    before, after = readme.replace(LINK + DRAFT, LINK).split(LINK)
+    return before + LINK + (DRAFT if draft else "") + after
+
+
 def render(base, records):
     history = base["storm_history"]
     failed, repeated = base["sample"]
     website = read(RESULTS / "website-sample.json")
     chapters = website["chapters"].values()
+    series, outside = read(RESULTS / "observations.json")["runs"]
+    plan = base["plan"]
+    cases = trial_cases()
     values = {"FILES": base["client"]["files"], "COMMIT": base["client"]["commit"],
               "BROWSER_STEPS": sum(c["steps"] for c in chapters), "BALANCES": sum(c["checks"] for c in chapters),
               "PURCHASE": website["purchase"][0], "LIST": website["purchase"][1],
               "UNKNOWN_ROUTE": website["unknown"][0], "DENIED": website["unknown"][1], "CLOSE": website["close"],
               "ROUTES": base["routes"], "SUITES": len(base["suites"]),
+              "UNSERVED": sum(base["unserved"].values()), "DISCORD": base["unserved"]["Discord"],
+              "ALL_ROUTES": base["routes"] + sum(base["unserved"].values()),
+              "SERIES": series["commit"], "OUTSIDE": outside["commit"], "SAMPLE_COMMIT": failed["commit"],
+              "TESTS": len(record.test_labels()), "RECOVERY": sum(map(len, RECOVERY.values())),
+              "RUNS": len(trials()), "SCRIPTS": len({run.split()[0] for run in trials()}),
+              "CHECKS": len(cases["check.py"]), "STATEMENTS": len(cases["statements.py"]),
+              "TABLES": base["bootstrap"]["tables"], "ITEMS": base["bootstrap"]["visible"], "ZONES": base["bootstrap"]["zones"],
+              "PROOFS": len(plan["proof"]), "GOOD": len(plan["harmless"]),
+              "FAULTS": sum(len(v) for k, v in plan.items() if k.endswith(".py")),
+              "CONTROLS": ", ".join(f"{len(plan[k])} by `{k}`" for k in sorted(plan) if k.endswith(".py")),
               "STEPS": sum(s["steps"] for s in base["suites"].values()),
               "FIELDS": base["fields"], "CHANGED": base["changed"],
               "NAMES": table(expected()), "CAPACITY": base["capacity"],
@@ -134,17 +176,16 @@ def render(base, records):
               "HISTORY": "\n".join("| " + " | ".join(row) + " |" for row in history)}
     if records:
         data = {k: v["result"] for k, v in records.items()}
-        plan = data["faults"]
         trial = data["trials"]
         core = trial["core"]
         queue = trial["backlog"]
         wheel = trial["roulette"]
         values.update(STATUS="The complete run matched the listed exceptions.",
-                      TABLES=trial["bootstrap"]["tables"], ITEMS=trial["bootstrap"]["visible"], ZONES=trial["bootstrap"]["zones"],
+                      STEP_RUNS=", ".join(f"`{step}` {records[step]['runs']}" +
+                                          (f" ({len(failed)} failed)" if (failed := records[step]["failed"]) else "") for step in STEPS),
                       OTHER=core["other_actions"], SLOWEST=core["slowest_ms"], UNKNOWN=core["unknown_seconds"],
-                      TESTS=len(data["prove"]["tests"]), PROOFS=len(plan["proof"]), GOOD=len(plan["harmless"]),
-                      FAULTS=sum(len(v) for k, v in plan.items() if k.endswith(".py")),
-                      RUNS=len(trial["runs"]), SCRIPTS=len({s.split()[0] for s in trial["runs"]}),
+                      ENDED=core["ended"], ASKED=f"{core['asked']:,}", SAVED=f"{core['saved']:,}",
+                      BUSY=core["asked"] - core["saved"],
                       EQUAL=values["STEPS"] - values["CHANGED"],
                       STORM=", ".join(f"{s['players']} players made {s['requests']} requests (slowest {s['maximum']} s)"
                                      for s in trial["storm"]),
@@ -153,25 +194,23 @@ def render(base, records):
                       LOCK_SQL=queue["blocked_statements"], WHEEL_SQL=wheel["statements"],
                       WINNERS=f"{wheel['winners']:,}", PAYOUT=round(wheel["seconds"], 3),
                       BACKLOG=round(sum(p["seconds"] for p in queue["portions"]), 3),
-                      RECOVERY=sum(map(len, trial["recovery"].values())),
                       END=len(trial["scale"][-1]["seconds"]),
                       PAGES=", ".join(f"{row['summary_ms'][0]:,} ms at {row['characters']:,}"
                                       for row in trial["scale"] if row["mode"] == "pages"),
-                      PORTIONS=len(trial["merge"]), CHECKS=len(trial["cases"]["check.py"]),
-                      STATEMENTS=len(trial["statements"]), PROBES=sum(s["probes"] for s in trial["storm"]),
-                      CONTROLS=", ".join(f"{len(plan[k])} by `{k}`" for k in sorted(plan) if k.endswith(".py")),
+                      PORTIONS=len(trial["merge"]), PROBES=sum(s["probes"] for s in trial["storm"]),
                       READS=trial["load"][0]["requests"], LIMITED=trial["load"][0]["statuses"].get("429", 0),
                       WRITES=trial["load"][1]["requests"], WRITE_P95=trial["load"][1]["p95"])
         for key in ("api", "generated", "routed", "state", "unreadable", "live", "letters", "mail", "pvp", "friends"):
             values[key.upper()] = data["compare"][key]
     else:
-        values["STATUS"] = "Draft. The table lists earlier observations. Release measurements are pending."
+        values["STATUS"] = "Draft. The release check has not run. Results below come from the earlier runs that the text names."
     text = (HERE / "REPORT.in.md").read_text(encoding="utf8")
     values["CALLERS"] = "\n".join(callers()).replace("](../../online/", "](../../realm/online/")
     for name, value in values.items():
         text = text.replace(f"@@{name}@@", str(value))
-    if records:
-        require("@@" not in text, "unfilled measurement")
+    if not records:
+        text = pending(text)
+    require("@@" not in text, "unfilled measurement")
     return text
 
 
@@ -184,10 +223,9 @@ def check_report(text, base, records):
 def main(draft=False):
     base = read(RESULTS / "baseline.json")
     require(base == record.baseline(), "changed source, recording, expectation or report template")
-    historical = record.earlier_series(totals_for(base))
-    require(read(RESULTS / "observations.json") == {"suites": historical, "differences": base["differences"],
-                                                   "series": "14eb5756", "outside": "eccc3c82"},
-            "historical observations changed")
+    observed = read(RESULTS / "observations.json")
+    require(observed["suites"] == record.earlier_series(totals_for(base)) and observed["differences"] == base["differences"]
+            and all(run["logs"] and digests(*run["logs"].values()) for run in observed["runs"]), "historical observations changed")
     samples = {"baseline", "observations", "storm-sample", "scale-sample", "website-sample"}
     keys = {path.stem for path in RESULTS.glob("*.json")} - samples
     records = {key: read(RESULTS / f"{key}.json") for key in keys}
@@ -196,6 +234,8 @@ def main(draft=False):
     else:
         validate(records, base, inputs())
     check_report((HERE / "REPORT.md").read_text(encoding="utf8"), base, records)
+    readme = (ROOT / "README.md").read_text(encoding="utf8")
+    require(readme == labelled(readme, draft), "the link in README.md must say whether the report is a draft")
     print("Draft checked. No release result." if draft else "Release records, report and sources agree.")
 
 
