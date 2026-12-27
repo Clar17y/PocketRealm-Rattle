@@ -188,6 +188,23 @@ fn expiry_and_polling_revocation()
 }
 
 #[test]
+fn a_full_hub_keeps_the_last_poll_after_revocation()
+    panics_only_if { ⊤ }
+{
+    let mut hub = Hub::new(2, b"test".to_vec());
+    hub.step(now(0), open(1, false));
+    hub.step(now(0), Input::Post(2, "s1".into(), auth("p", 900).into_bytes()));
+    assert_eq!(reply(&hub.step(now(0), Input::Poll(3, "s1".into())), 3, 200), r#"40{"sid":"n1"}"#);
+    hub.step(now(1), open(4, true));
+    hub.step(now(2), Input::Revoke("p".into(), "logout".into()));
+    assert_eq!(hub.count(), 2);
+    let newcomer = hub.step(now(3), open(5, true));
+    let end = hub.step(now(4), Input::Poll(6, "s1".into()));
+    assert_eq!(reply(&end, 6, 200), "42[\"session:revoked\",{\"reason\":\"logout\"}]\x1e41\x1e1");
+    assert!(closed(&newcomer, 4) && hub.count() == 1);
+}
+
+#[test]
 fn rooms_and_stale_answers()
     panics_only_if { ⊤ }
 {

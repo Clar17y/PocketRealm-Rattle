@@ -26,9 +26,11 @@ for a dispatched request, including a long poll. shut stops admission and marks 
 When all places are taken, a new peer gets that of the connection which has been quiet
 longest, also in the middle of a head or a body. A connection that waits for an answer, still
 reads one or is a stream keeps its place. If all are like that, the new peer is refused.
-At most seven eighths of the places become streams. One address has at most 256 connections
-(Limits::address, the setting PER_ADDRESS of the server). A connection counts for the address
-that the request limits see in its last request. The next one gets 429 RATE_LIMITED and ends.
+At most seven eighths of the places become streams. The per-address limit counts streams too
+(`Limits::address`, set by `PER_ADDRESS`, default 256). A connection has no address before its
+first complete request head. It counts for the address that the request limits see in the latest
+head. Only a connection joining an address needs a new place. If the address is full, that
+connection gets 429 RATE_LIMITED and ends, holding no address place while it drains.
 Door::shut closes the listener and every connection that has nothing to wait for. Streams stay until
 close, so that the live part can say goodbye. Door::under_way tells whether a request is still coming in
 or waits for its answer.
@@ -38,7 +40,7 @@ See [onlinewords](../words/CONTRACT.md) for framing. A framing error gets a fina
 status with zero length. After an early refusal, half-close the writer and drain unread
 input for at most a second to avoid a TCP reset hiding the response. No resynchronization.
 A well-framed JSON request over 102400 bytes gets the recorded 500. Polling has its own
-1000000-byte limit. No body is reserved from an untrusted length.
+1000000-byte limit and gets 413 above it. No body is reserved from an untrusted length.
 
 ## Middleware order
 
