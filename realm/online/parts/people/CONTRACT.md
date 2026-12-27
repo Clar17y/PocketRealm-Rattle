@@ -55,7 +55,8 @@ outside the bracket while waiting for the bank gets 409. The locked pair decides
 streaks and the match. Account roles from the database govern cooldown and rating exemptions.
 Combat uses `onlinefighters` preparation and log mapping and the `pvp` kernel. The adapter
 requires equipment and plans representable by the kernel. Damage advances quests. Only wins
-count for guild contracts and settlement comes last.
+count for guild contracts and settlement comes last. The live result retains full precision.
+The stored match and subsequent history responses use 16 significant digits for fractions.
 
 The ladder considers only ratings inside the maximum expansion of 500 points on each side.
 It widens in steps of 50 until ten opponents qualify or it reaches those bounds.
@@ -65,18 +66,21 @@ and empty scout IDs select all. `specs/Lib.antt` states the selector rule.
 
 ## Recording differences
 
-- Mutual requests serialize. The original saved both directions, changing later list or block
-  rows.
-- A contended spar can succeed where the original lost its bank update and returned 409.
-  This moves initialization and spending to the earlier step. A won revenge returns 200
-  after saving. Concurrent wins against two attackers keep both rating changes and streaks.
-- Live combat results keep full precision. Fractional numbers in the stored match and
-  subsequent history responses have the original driver's 16 significant digits.
-- In the concurrent Arena challenges the recording sends the Gladiator announcement to three
-  sockets whose players have already left the zone. The bridge checks current membership.
-- In the tavern series, exploration sends an achievement and a discovery in a different order.
-  The reaction routes return the same lines, including repeated visits and expired announcements.
-  The other differing rechecks concern expedition and combat site resolution.
+- In `friends-request-mutual-race` the original saved both directions. Serial execution
+  returns `ALREADY_PENDING` to the second sender. The later `friends-block-c-blocks-a`
+  therefore removes one row.
+- In `contended-spar` the original lost its bank update and returned 409. The board waits,
+  initializes the skills and spends 200 turns. The subsequent `fight` starts with those
+  skills and 200 fewer turns.
+- In `challenge-revenge-b-vs-a` a saved victory returns 200. The original returned 500.
+  In `race-challenge-c` both wins count toward rating and streak. The second match starts
+  at the updated rating, which also appears when `notif-read-all-c` acknowledges the match.
+  The bridge checks current zone membership. Three former listeners received the Gladiator
+  announcement in the recording after leaving the zone.
+- In the tavern's `discover-neighbors` the actor receives the achievement before the discovery.
+  All eight NPC reactions match, including repeated visits and expired announcements.
+- In the shared rechecks, `opponent-moved` matches. The expedition's `round-advanced` returns
+  404 and the combat site's `abandon-in-progress` returns 200. Both recorded responses were 409.
 
 ## Checks
 
