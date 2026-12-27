@@ -30,6 +30,9 @@ WITH people AS (
 INSERT INTO rattle.season_board (season_id,category,place,player_id,account_id,username,score)
 SELECT $1::text,r.category,r.place,p.id,p.account_id,p.username,r.score
 FROM ranked r JOIN players p ON p.id=r.player_id
+UNION ALL
+-- Place zero marks a frozen empty board, even if a late starter commits after End.
+SELECT $1::text,'',0,'','','',0 WHERE NOT EXISTS (SELECT 1 FROM ranked)
 "#;
 
 pub(super) fn freeze(tx: &mut Tx<'_>, id: &str) -> Work<()> {
@@ -84,7 +87,7 @@ pub(super) fn evaluate(tx: &mut Tx<'_>, id: &str) -> Work<f64> {
     let query = "SELECT r.account_id,r.username,r.category,r.place::integer,r.score,t.rewards::text,
                (SELECT id FROM players a WHERE a.account_id=r.account_id AND a.season_id IS NULL AND NOT a.is_bot LIMIT 1)
         FROM season_reward_tiers t JOIN rattle.season_board r ON r.season_id=t.season_id AND r.category=t.category
-            AND r.place BETWEEN t.min_rank AND t.max_rank
+            AND r.place>0 AND r.place BETWEEN t.min_rank AND t.max_rank
         JOIN players p ON p.id=r.player_id AND p.season_id=r.season_id AND p.account_id=r.account_id
         WHERE t.season_id=$1::text ORDER BY t.category,t.min_rank,r.place";
     let awards = tx.ask(query, &[&id])?;

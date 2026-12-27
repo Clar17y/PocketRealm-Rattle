@@ -209,7 +209,7 @@ impl Office {
             }
             Change::Merge(started) => {
                 if seasons::settle(status) != 0 { return Ok(self.error(500, "INTERNAL_ERROR", "Internal server error")); }
-                let sender = &self.claims.as_ref().ok_or(Fault::BadRow)?.player;
+                let sender = self.claims.as_ref().ok_or(Fault::BadRow)?;
                 let (count, errors, auditor) = merge::merge(tx, id, sender, started)?;
                 let details = object! { "seasonId": id, "merged": count, "errors": Json::List(errors.clone()) };
                 onlineprogress::admin_audit(tx, &auditor, "merge_season", &details)?;

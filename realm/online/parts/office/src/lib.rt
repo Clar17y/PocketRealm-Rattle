@@ -258,6 +258,7 @@ impl Act for Office {
 
     fn roster(&self, db: &mut Base, roots: &[Root]) -> Work<Vec<String>> {
         match self.action {
+            Action::ChangeSeason(ref id, Change::Merge(_)) => merge::opening(db, id, self.claims.as_ref().ok_or(Fault::BadRow)?),
             Action::ChangeSeason(ref id, Change::Evaluate) => season::roster(db, id),
             Action::RouletteRound | Action::RouletteBet(_) => casino::wheel_roster(db, roots, &self.players),
             _ => Ok(self.players.clone()),
