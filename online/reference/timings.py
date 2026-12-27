@@ -261,6 +261,16 @@ def highest(reports, p95=500, answered=99.9):
     return best, best == max(n for n, _ in reports)
 
 
+def bears(folders, name):
+    """The most people that a server bears in every run, and the most memory in MiB that its program needs for them.
+
+    Tests of other texts with these numbers, such as realm/online/HOSTING.md, can use it."""
+    reports = collect(folders, read_step)[0][name]
+    best, _ = highest(reports)
+    needed = [report["trials"][0]["use"]["server"]["memoryMiB"] for (n, _), report in reports.items() if n == best]
+    return best, max(needed, default=None)
+
+
 def verdict(reports, p95, answered):
     best, top = highest(reports, p95, answered)
     limits = (f"p95 below {p95:g} ms and at least {answered:g}% of the requests answered" +
