@@ -33,14 +33,16 @@ differences. Exit 1 reports unnamed, repeated or unused fields. Exit 2 indicates
 invalid rules, a read problem or an incomplete replay. A passing subset says
 nothing about suites outside that replay.
 
-## Game mail and PvP
+## Friends, game mail and PvP
 
 The lab stages executables from online trial packages. The [trial target](trials/BUILD.bazel)
-copies the two game probes under distinct names. The separate email renderer uses `mail-probe`.
-Run these service requests in order on the same revision.
+copies the three game probes under distinct names. The separate email renderer uses `mail-probe`.
+The service checks both server binaries against their proof outputs even after a probe-only build.
+Include both binaries to refresh those outputs after a quick build. Run these requests on the same revision.
 
 ```text
-proved //realm/online/compare/trials:game_probes
+proved //realm/online/compare/trials:game_probes //realm/online/app:onlineapp_test //realm/online/app:online //realm/online/app:standstill
+compare friend_replay.mjs friends
 compare mail_replay.mjs gamemail
 compare pvp_replay.mjs gamepvp
 ```

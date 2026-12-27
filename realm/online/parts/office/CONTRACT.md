@@ -5,8 +5,11 @@ the database role check, the season guard and field validation. These actions us
 the transaction clock and the request's random stream. Administrative changes include an audit entry.
 Character creation, switching and the account archive page belong to entry.
 
-Startup installs the private board and phase tables from the same schema as the trial.
-No public table depends on this setup.
+Alongside the private board and phase tables, install the [merge objects](README.md).
+Two nonunique indexes are the only additions to the 87 public tables. They change no data, columns or constraints.
+`rattle_encounter_sites_source_log_id` covers `encounter_sites(source_log_id)` and
+`rattle_player_equipment_item_id` covers `player_equipment(item_id)`.
+A missing installation is repaired on the first merge under the schema advisory lock.
 
 ## The wheel
 
@@ -22,7 +25,11 @@ waited for the slot, the wager releases the slot and retries with the shared rou
 A page reads a snapshot until it needs a new round, a phase message or settlement.
 The worker then retries in write mode. Before crediting anyone it locks the current round, bettors
 and banks and checks the entire roster. It draws one word, changes only an unresolved round,
-writes all payouts including zero in one statement, then credits each winner and checks peak gold.
+writes all payouts including zero in one statement, then credits all winners in a second statement.
+That statement updates only increased peaks, applies the catalogue thresholds to those peaks,
+and returns newly inserted badges in winner and catalogue order. The usual announcement service
+logs and emits only those unlocks. A very large number of simultaneous new badges can still
+exhaust the statement budget in that service.
 A credit stops at 2,147,483,647 gold. The wager retains the full calculated payout.
 A refused late bet that settles a round keeps the payment and sends the result. The next page
 announces the phase. Pages and the clock save the latest announcement in `rattle.roulette_phase`
@@ -52,31 +59,47 @@ keys local to the copy. Activation checks status, starter and content, then any 
 Closure cancels active events only in that season's zones. Archive and hall pages are public for
 one hour in HTTP caches.
 
-Closure saves scores, names, accounts and places in `rattle.season_board` in the same transaction,
-including seasons without reward tiers. Ties follow descending byte order of player ID. Rewards
-and merge require an ended season. For a season ended before the table existed the first evaluation
-or merge builds the board from surviving players. Both operations read these saved places. A removed
-character leaves a gap. Place zero marks an empty board and grants nothing. Evaluation upserts
-hall entries for surviving winners, adds missing achievements and soulbound items to permanent
-recipients and updates only existing archives.
+Closure, evaluation and merge share the live ranking queue because each can build missing standings.
+This reserves the queue for the whole request even if a board already exists. Ordinary play uses other keys.
+Closure saves one category at a time, including seasons without reward tiers. Ties follow
+descending byte order of player ID. At six seconds it stops starting categories. A partial response
+gives `categoriesRemaining`. Place zero of the empty category in `rattle.season_board`
+stores the one-based next category, including when previous categories had no rows. A zero score
+marks completion. Existing boards without a marker and with positive places are already complete.
+The cursor, names, scores, accounts and places commit together. Subsequent calls resume from that cursor.
+Only the final portion sets `ended`, cancels events and audits End. Between portions the transitional
+status `ending` excludes new joins, switches and game actions whose admission requires `active`.
+It still reserves the active slot. An already admitted action can finish. Legacy ended seasons
+also build missing boards in portions on evaluation or merge. Neither operation consumes a partial board.
+Evaluation upserts hall entries for surviving winners, adds missing achievements and soulbound items
+to permanent recipients and updates only existing archives. A removed winner leaves a gap.
 
-Merge locks the season and its guild expeditions before players. It attempts the first character
-and starts no further character at or after six seconds from action creation. The first pair waits with the
-sender in the usual sorted player and bank locks. Later pairs lock players in byte order, followed
-by their banks. If another transaction holds a player lock in a later pair, merge defers that
-pair to avoid waiting out of order. A fresh statement
-reads the balances and restrictions. Merge skips characters without permanent recipients
-and those whose deletion is restricted by Arena history, roulette or an expedition launch.
+Merge takes the season lock followed by all its expeditions in one ordered statement for planning.
+One query classifies Arena histories, roulette bets and expedition launchers. They receive one error
+each without entering the transfer loop. A request stops admitting characters at six seconds.
+The app must pass the arrival instant through the role lookup to `route_since` for that budget
+to include admission. The compatibility `route` starts it when the action is constructed.
+Each transfer takes the season lock, relevant expedition memberships, one pair in byte order and
+their banks, then reads fresh balances. A missing recipient, invalid arithmetic or a refused write
+rolls back just that pair. A separate transaction records the character once in `rattle.merge_failures`.
+Untried characters precede failures. Another failure moves that character to the tail. Success removes it.
 The archive retains the seasonal skills, attributes, stats, combat templates, ranks and transfer log.
 Permanent-template items go to the stash, seasonal-template items disappear. The transfer includes
 gold, experience, level gains, achievements, crowns, bestiary records, permanent recipes and discoveries.
 Only the active character pointer that still names the departing character changes.
-Each request commits its transfers and audit together. When the sender merges, the permanent
-recipient gets the audit, including later portions requested with the same seasonal identity.
-Time or lock deferrals add a remaining count to `errors`. A partial merge leaves the season ended.
-A clean merge locks the bots and their banks, then the guilds,
-checks again for new expeditions, removes seasonal bots and guilds and archives the season.
-A missed launch restarts the transaction.
+Each transfer commits independently. The final transaction audits the portion and reports its
+merged count and errors. A time deferral adds the count of all remaining characters, including
+blocked ones. A later request with the merged administrator's token audits the permanent recipient
+on every season action and premium grant. A clean finish locks all expeditions by byte order, bots,
+banks and guilds, checks for new launches, removes bots and guilds and archives the season.
+
+The merge uses the worker connection in `Mode::One` with explicit transaction boundaries.
+Planning, each pair, failure records and the final report have separate receipts. The action holds
+a pending receipt and outcome across worker retries. Before continuing on a fresh connection it
+probes the receipt by unique insertion in a rolled-back transaction. Only confirmed commits count.
+The season row and the fresh participant check protect against other administrators between commits.
+After a process crash the next request sees only surviving characters. The original request's final
+audit can be absent if the process stopped before its reporting transaction.
 
 ## Support, premium and reports
 
@@ -113,8 +136,8 @@ connection counts, event loop lag and memory until the host supplies those measu
   The merge stores 17 categories per archive and the account history returns them in
   `leaderboardRanks` for that recording. An earlier cached score in the original can also differ
   from the end-time score.
-- Merge uses one receipt and transaction per portion. Unexpected errors roll back that portion.
-  The original commits each character separately. One very expensive character or a long lock wait
+- The public live ranking of an ended season reflects remaining characters as portions commit.
+  Archives and rewards retain end-time ranks. One very expensive transfer or a long lock wait
   can still exceed the deadline. Evaluation still grants all eligible prizes in one request.
 - Fractional season overrides are stored with 16 significant digits. Season dates before 1970
   cannot be formatted by this server and creation returns 500 where the original accepts them.

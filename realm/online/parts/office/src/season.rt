@@ -8,21 +8,13 @@ use rows::{Record, seasons::Season};
 pub(super) enum Page { Active, Archives, Hall(String), List }
 
 #[derive(Clone, Copy)]
-pub(super) enum Change { Bootstrap, Activate, End, Evaluate, Merge(std::time::Instant) }
+pub(super) enum Change { Bootstrap, Activate, End(std::time::Instant), Evaluate(std::time::Instant) }
 
 const ACTIVE_SLOT: i64 = 0x5345_4153_4f4e;
 
-pub(super) const SEASON_RUNS: &str = "SELECT e.id FROM guild_expeditions e JOIN guilds g ON g.id=e.guild_id
-    WHERE g.season_id=$1::text";
-
-pub(super) fn locks(db: &mut Base, id: &str, change: Change) -> Work<Locks> {
+pub(super) fn locks(id: &str, change: Change) -> Work<Locks> {
     let mut roots = vec![Root::Season(id.to_string())];
-    if matches!(change, Change::Activate | Change::End) { roots.push(Root::Slot(ACTIVE_SLOT)); }
-    if matches!(change, Change::Merge(_)) {
-        for row in &db.ask(SEASON_RUNS, &[&id])? {
-            roots.push(Root::Run(rowbase::text(row, 0)?.ok_or(Fault::BadRow)?));
-        }
-    }
+    if matches!(change, Change::Activate | Change::End(_)) { roots.push(Root::Slot(ACTIVE_SLOT)); }
     Ok(Locks { roots, due: false })
 }
 
@@ -139,8 +131,16 @@ fn identity(season: &Season) -> Json {
 }
 
 impl Office {
-    fn audit(&self, tx: &mut Tx<'_>, action: &str, details: Json) -> Work<()> {
+    pub(super) fn audit(&self, tx: &mut Tx<'_>, action: &str, details: Json) -> Work<()> {
         let admin = self.claims.as_ref().ok_or(Fault::BadRow)?;
+        if let Some(season) = &admin.season {
+            let found = tx.ask(merge::PREVIOUS_SENDER, &[season, &admin.account, &admin.player])?;
+            if let Some(row) = found.get(0) {
+                let recipient = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+                if tx.players.binary_search(&recipient).is_err() { return Err(Fault::Replan); }
+                return onlineprogress::admin_audit(tx, &recipient, action, &details);
+            }
+        }
         onlineprogress::admin_audit(tx, &admin.player, action, &details)
     }
 
@@ -178,7 +178,7 @@ impl Office {
             }
             Change::Activate => {
                 let ready = !tx.ask(&format!("SELECT s.id FROM seasons s WHERE s.id=$1::text AND {READY}"), &[&id])?.is_empty();
-                let other = !tx.ask("SELECT id FROM seasons WHERE status='active' AND id<>$1::text LIMIT 1", &[&id])?.is_empty();
+                let other = !tx.ask("SELECT id FROM seasons WHERE status IN ('active','ending') AND id<>$1::text LIMIT 1", &[&id])?.is_empty();
                 match seasons::activate(status, ready, other) {
                     1 => return Ok(self.error(400, "SEASON_NOT_UPCOMING", "Season must be upcoming to activate")),
                     2 => return Ok(self.error(400, "SEASON_NOT_BOOTSTRAPPED", "Season must be bootstrapped before activation")),
@@ -190,30 +190,26 @@ impl Office {
                 self.audit(tx, "activate_season", identity(&season))?;
                 Ok(json(200, &object! { "season": summary(&season, &Page::List)? }))
             }
-            Change::End => {
-                if seasons::finish(status) != 0 { return Ok(self.error(400, "SEASON_NOT_ACTIVE", "Season is not active")); }
+            Change::End(since) => {
+                if season.status != "ending" && seasons::finish(status) != 0 { return Ok(self.error(400, "SEASON_NOT_ACTIVE", "Season is not active")); }
+                if let Some(partial) = rewards::ensure_board(tx, id, since)? {
+                    tx.ask("UPDATE seasons SET status='ending' WHERE id=$1::text", &[&id])?;
+                    return Ok(partial);
+                }
                 tx.ask("UPDATE seasons SET status='ended' WHERE id=$1::text", &[&id])?;
                 tx.ask("UPDATE world_events SET status='cancelled' WHERE status='active' AND \
                         zone_id IN (SELECT id FROM zones WHERE season_id=$1::text)", &[&id])?;
-                rewards::freeze(tx, id)?;
                 self.audit(tx, "end_season", identity(&season))?;
                 Ok(json(200, &object! { "message": "Season ended. Run merge when ready." }))
             }
-            Change::Evaluate => {
+            Change::Evaluate(since) => {
                 if seasons::settle(status) != 0 {
                     return Ok(self.error(400, "SEASON_NOT_ENDED", "Season must be ended before evaluating rewards"));
                 }
+                if let Some(partial) = rewards::ensure_board(tx, id, since)? { return Ok(partial); }
                 let count = rewards::evaluate(tx, id)?;
                 self.audit(tx, "evaluate_season_rewards", object! { "seasonId": id, "hallOfFameEntries": count })?;
                 Ok(json(200, &object! { "message": "Rewards evaluated", "hallOfFameEntries": count }))
-            }
-            Change::Merge(started) => {
-                if seasons::settle(status) != 0 { return Ok(self.error(500, "INTERNAL_ERROR", "Internal server error")); }
-                let sender = self.claims.as_ref().ok_or(Fault::BadRow)?;
-                let (count, errors, auditor) = merge::merge(tx, id, sender, started)?;
-                let details = object! { "seasonId": id, "merged": count, "errors": Json::List(errors.clone()) };
-                onlineprogress::admin_audit(tx, &auditor, "merge_season", &details)?;
-                Ok(json(200, &object! { "message": "Merge complete", "merged": count, "errors": Json::List(errors) }))
             }
         }
     }

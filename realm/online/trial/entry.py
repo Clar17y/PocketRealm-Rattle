@@ -3,7 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import sys
 
-from check import Proxy, listen, newcomer, receipts, server, signed_in, soon, sql
+from check import Proxy, listen, newcomer, receipts, reset_owner, server, signed_in, soon, sql
 
 
 def registration(program, cut):
@@ -48,13 +48,13 @@ def expiry(program):
 
 
 def reset(program):
-    with newcomer(program, "ResetOwner") as (first, who, refresh, credentials), server(program) as second:
+    with reset_owner(program, "ResetOwner") as (first, who, refresh, credentials), server(program) as second:
         account = f"(SELECT account_id FROM players WHERE id = '{who}')"
         sql(f"UPDATE accounts SET email_verified = true WHERE id = {account};")
         email = {"email": credentials["email"]}
         assert first.ask("POST", "/api/v1/auth/forgot-password", body=email)[0] == 200
         soon(f"SELECT count(*) FROM password_reset_tokens WHERE account_id = {account};", [["1"]])
-        # Stand in for the link in the absent mail service, keeping the expiry and account from the server.
+        # Stand in for the link in mail delivery, keeping the expiry and account from the server.
         sql(f"""UPDATE password_reset_tokens SET token_hash = encode(sha256('trial-link'::bytea), 'hex')
                 WHERE account_id = {account};""")
         second.tokens[who] = first.tokens[who]
