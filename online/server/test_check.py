@@ -291,7 +291,9 @@ class Records(unittest.TestCase):
                 faults.check()
             return said.getvalue().splitlines()
 
-        self.assertEqual(run(), [f"{fault} detected by {case}" for fault, (case, _) in faults.CASES.items()])
+        detected = [f"{fault} detected by {case}" for fault, (case, _) in faults.CASES.items()]
+        self.assertEqual(run(), detected)
+        self.assertEqual(run(wake="TimeoutExpired(['./bin/faulty'], 5)"), detected)
         others = ["RuntimeError('no server')", "AssertionError('nobody waits')", "AssertionError()", "AssertionError(0.4)",
                   "AssertionError('only the test session was chosen as the victim in four attempts')"]
         for fault, failure in failures.items():
