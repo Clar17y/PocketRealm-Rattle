@@ -51,19 +51,23 @@ A refused purchase rolls back its debit, purchase row and effects. Messages leav
   submit `weekly_tick(now_ms)` to the board. On success submit the actions from `weekly_pieces(&done)`
   one at a time, continuing past failures. Deliver their live messages after commit. The application and trial both drive
   this sequence.
-- Every tick may register this Monday if it has no plan yet. An older pending week runs first.
-  The next tick after its completion can open the current plan. Weeks with no plan and no tick
-  are never fabricated. Registration fixes the permanent and active seasonal realms and all categories,
+- The first tick of a week registers its Monday, however late. Weeks without a tick are never
+  fabricated. Registration fixes the permanent and active seasonal realms and all categories,
   including empty ones. One advisory slot serializes writers. Each piece saves current scores,
   crowns, badge changes and its completion count in one transaction. Completed pieces keep their scores.
   Gains up to the actual sampling time count toward the previous week, even after a late restart.
+- A piece can be tried again every minute, but only in its own week. The first tick of the next week
+  closes what is still open as failed: no crowns for it, no world message for that week, and one log line
+  `background weekly-piece/JOB 500 closed` without names. `rattle.week_jobs` shows the realm and the
+  category of that job for one more week. The new week starts in the same tick. A category that failed
+  has no baseline for the new week, so it pays again one Monday later.
 - The original admits only during Monday's first two UTC minutes. Missing that window leaves the
   undated Redis baseline in place, so the board keeps counting. The 14-day snapshot marker can
   still allow crowns the following Monday. Here a late tick creates the dated baseline, and only
   an exact preceding Monday can yield crowns. A completely skipped week has no such baseline.
 - The minute tick runs an hourly sweep. A full batch of 20,000 obsolete scores schedules another
   batch at the next tick, even without weekly work. Only an exhausted sweep waits another hour.
-  It preserves the preceding baseline of the oldest pending plan and every newer score.
+  It preserves the baseline of the preceding Monday and every newer score.
 - Weekly ranks require a matching baseline and a positive gain. Character and skill level boards
   compare XP. The job scans the first 500 gains before removing bots and awards at most five
   crowns at competition ranks one through three. Ties share the rank. Guilds receive no crowns.
@@ -128,7 +132,7 @@ the minimum and maximum rewards generated at each level bracket.
 - `trial/awards.py` covers progress, concurrent claims and resets, balances, titles, seasonal ties,
   duplicate jobs and three lost COMMIT cases on purchases.
 - `trial/awards_review.py` checks transfer size, tied collectors, partial failure, late recovery with
-  a lost COMMIT reply, two processes, catch-up after a missed Monday and multi-batch cleanup.
+  a lost COMMIT reply, two processes, a piece that still fails on the next Monday and multi-batch cleanup.
 - `trial/awards_kept.py` checks kept pages: locked tables, invented seasons, the first visitor's data, the age,
   a shared calculation, the places of one account, season steps and a payout.
 - `trial/awards_flood.py` runs the weekly job and a season end while one address asks for all boards.
