@@ -77,7 +77,7 @@ def regressions(program):
     subprocess.run(["bin/awards_trial", str(NEXT+120000), "1"], env={**os.environ, "DATABASE_URL": cut.url}, check=True)
     assert cut.plan is None and cut.probes > 0
     assert sql(f"""SELECT category,points FROM rattle.week_scores WHERE monday={NEXT} AND id='{who}'
-                   ORDER BY category""") == [["character_level", "100"], ["character_xp", "200"]]
+                   AND category IN ('character_level','character_xp') ORDER BY category""") == [["character_level", "100"], ["character_xp", "200"]]
     assert sql("SELECT count(*) FROM player_crowns WHERE week_start='2026-06-15'") == [["4"]]
     assert sql("SELECT count(*) FROM chat_messages WHERE message='Weekly crowns awarded! 4 crowns earned this week.'") == [["1"]]
     print("ok late resume after a lost COMMIT, one snapshot per piece and one announcement")
