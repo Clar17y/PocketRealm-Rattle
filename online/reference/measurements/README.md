@@ -51,8 +51,9 @@ from a fixed seed and are the same for every server and every run.
 
 **The 5 seconds are an assumption. Nobody has measured them with real players.** Somebody who
 reads the report of a fight pauses longer, and somebody who only travels and explores pauses
-shorter. Most requests come from the clicks, so with a shorter pause a server bears fewer people. Try
-another `--pause` before you rely on a number.
+shorter. Most requests come from the clicks, so we expect that with half of this pause a server bears
+little more than half as many people. Nobody has measured that either. Try another `--pause` before you
+rely on a number.
 
 The clicks are the 12 requests of the [workload](#workload), again and again. Everybody begins at
 another one, so at each moment all kinds of requests are on their way. Whoever gets no answer, a
@@ -148,11 +149,12 @@ Before each trial, also with `--people`,
   trial before is left, neither a row nor an index that a server added.
 * Redis is emptied.
 * a new container starts a fresh process of the server. It ends with the trial.
-* ten players who aren't measured go through the [whole sequence](#workload). A fresh Node
-  process compiles its code during the first requests of each kind, and a server that has run
-  for a while doesn't wait for that. One of the ten goes first, because the original starts its
-  worker threads with the first travel and refuses others who wait for them too long. Whoever is
-  refused all the same on a small machine asks again.
+* a hundred players who aren't measured go through the [whole sequence](#workload), ten at a time. A
+  fresh Node process compiles its code during its first requests, and a server that has run for a
+  while doesn't wait for that. After only ten such players the original got less done with 1 and
+  with 10 players, in a test that isn't published here. One of the hundred goes first, because the
+  original starts its worker threads with the first travel and refuses others who wait for them too
+  long. Whoever gets a 5xx all the same asks again.
 
 With `--storage memory`, the default, PostgreSQL keeps its data in tmpfs. With `--storage disk`
 they lie in an unnamed volume on Docker's disk. `fsync`, `synchronous_commit` and
@@ -190,8 +192,12 @@ Both servers run in containers from the same base image, Ubuntu with glibc. The 
 hosted on Render, in its native environment for Node. That is
 [Debian 12](https://render.com/docs/native-runtimes), also with glibc.
 
-The recordings of the original come from another image, Alpine with the C library musl. This is the original
-with 500 people in both images, with everything else the same. `pocketrealm-reference` is the one on Alpine:
+The recordings of the original come from another image, Alpine with the C library musl. In a
+[replay of all recordings](../verification/README.md#in-the-image-for-speed-tests) on Ubuntu the original answered the
+same, except where requests compete at the same moment and right after that. Those answers vary on Alpine too.
+
+This table shows how quick it is in both with 500 people, while everything else is the same.
+`pocketrealm-reference` is the image on Alpine:
 
 <!-- timings images people/whole-1 people/whole-2 people/alpine-1 people/alpine-2 -->
 **Not measured yet.**
@@ -206,7 +212,7 @@ PostgreSQL, Redis and the client keep the whole machine, because a hosted databa
 another one. The two smallest paid plans of Render have
 [0.5 CPU with 512 MB and 1 CPU with 2 GB](https://render.com/pricing). These limits stand as
 `machine` in the results. A processor of this machine is not a processor of theirs. The requests never leave the
-machine, so all times are without the way through the internet.
+machine and no connection is encrypted, so all times are without the way through the internet and without TLS.
 
 ### Redis, CPU time and memory
 
@@ -236,8 +242,8 @@ server that didn't connect to it. The comparison without pauses shows:
   for weekly prizes and new world events, and every hour and every day it deletes old rows. `standstill` records its response times
   too but doesn't save them. Nobody has measured what these jobs cost.
 * Both servers draw their random numbers per request from [the same generator](../determinism.cjs).
-  The original's worker threads don't know the request. They draw other numbers, so a journey
-  or an exploration can end differently.
+  The original's worker threads don't know the request. Each of them draws a sequence of its own, so a
+  journey or an exploration can end differently.
 * The clock stands still for all programs. What both servers do at most once a minute for each player happens
   only once, for instance noting the last activity.
 

@@ -11,9 +11,6 @@ import { ask, Breakdown, connectedPlayers, greet, spent, stats } from './traffic
 
 const trials = 3
 const levels = [1, 10, 100, 1000]
-// These players go through the whole sequence before the timer starts. Every trial has a fresh
-// process, and Node compiles its code only during the first requests of each kind.
-const early = 10
 
 // The private lab starts a fresh server for every trial. It reads the name of the server
 // from this process's output and answers on its input, so nothing else is printed there.
@@ -53,7 +50,7 @@ function clonePlayer(source, user, number) {
   }
 }
 
-async function workload(store, size, place) {
+async function workload(store, size, early, place) {
   const world = load('world.json.gz')
   const { users: { a }, setup } = load('players.json.gz')
   await store.reset(world)
@@ -97,20 +94,20 @@ async function play(base, actor, index, timeoutMs) {
 
 async function warmUp(base, [first, ...others], timeoutMs) {
   // The original starts its worker threads with the first travel, and it refuses everybody who then
-  // waits for them longer than two seconds. With half a processor that even happens to these few.
+  // waits for them longer than two seconds. With half a processor that even happens to ten players.
   async function goThrough(actor) {
     for (const req of actor.trace) {
       for (let tries = 1; ; ++tries) {
         const { route, code } = await ask(base, req, actor, timeoutMs)
         if (code === '200') break
-        if (!code.startsWith('503') || tries === 60)
+        if (!code.startsWith('5') || tries === 60)
           throw new Breakdown('a player before the measurement failed at ' + route + ' with ' + code)
         await wait(500)
       }
     }
   }
   await goThrough(first)
-  await Promise.all(others.map(goThrough))
+  for (let i = 0; i < others.length; i += 10) await Promise.all(others.slice(i, i + 10).map(goThrough))
 }
 
 async function measure(base, actors, timeoutMs, live, lab) {
@@ -132,8 +129,11 @@ async function measure(base, actors, timeoutMs, live, lab) {
 // Columns take half the space of rows.
 const columns = rows => Object.fromEntries(Object.keys(rows[0] ?? {}).map(key => [key, rows.map(row => row[key])]))
 
+// `early` players go through the whole sequence before the timer starts. Every trial has a fresh
+// process, and Node still compiles its code during the first thousand requests.
 export async function benchmark({
   store, base, redis, servers = [], selected, timeout, live: withSockets, people, pause, seconds, reverse = false, lab, open,
+  early = 100,
   folder = new URL('./measurements/' + (people ? 'people/' : withSockets ? 'live/' : ''), import.meta.url),
 }) {
   const pausing = people !== undefined
@@ -202,7 +202,7 @@ export async function benchmark({
       const results = new Map(names.map(name => [name, { trials: [], raw: [] }]))
       let requests
       for (let trial = 1; trial <= rounds && standing.size; trial++) {
-        if (trial === 1 || !copies) requests = await workload(store, size, place)
+        if (trial === 1 || !copies) requests = await workload(store, size, early, place)
         if (trial === 1 && copies) {
           // The launcher copies this database for each server. PostgreSQL copies only an unused one.
           await store.db.$executeRawUnsafe('VACUUM ANALYZE')
