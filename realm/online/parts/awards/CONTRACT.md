@@ -141,6 +141,8 @@ the minimum and maximum rewards generated at each level bracket.
 
 - The reference clock gives every newly generated quest the same timestamp. The three daily
   assignments use successive milliseconds so their times differ from the frozen clock.
+- With a running clock the order of new quests differs: the original lists a new weekly first and the
+  dailies in reverse draw order, here the dailies come in draw order and the weekly last.
 - In `questing`, two exploration responses assign the loot templates and quantities to
   different new item IDs. In `tavern`, personal badge events arrive before the earlier
   zone discovery chat while the app resolves membership. These differences concern
