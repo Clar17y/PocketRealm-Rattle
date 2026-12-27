@@ -28,10 +28,6 @@
   },
   "differences": "f4feda114500a2b966b863f6acced953fd43cbe0e584ef9954a57ace19911711",
   "fields": 1048,
-  "item_pairs": [
-    "crafting-forge-reroll-no-turns-retry-3",
-    "crafting-forge-upgrade-no-turns-retry-3"
-  ],
   "observations": "476642a63d7eda633044ddfdfcc44eb59ec77d0fe579b3120e931623e3b6424b",
   "plan": {
     "check.py": {
@@ -501,6 +497,11 @@
       "sha256": "3292cd8c9a609e1f91ca375c7b1ef3a66023edba9632b871a0c231ee9e4237f7",
       "steps": 38
     },
+    "ranks": {
+      "requests": 4,
+      "sha256": "c3d19bdc107df71dc3b745c12e1ef3f76600080dde7c819235acee5587e873f6",
+      "steps": 4
+    },
     "rechecks": {
       "requests": 5,
       "sha256": "2318fc21c646bf8605a59d9cae43b2dfbe3864e70aba6a243d018fb7a6d85c83",
@@ -582,7 +583,7 @@
       "steps": 26
     }
   },
-  "template": "b693b335a08558c2907e3ed32a1f6ad9b297bb9cde979bf9de40a0d97782d9c7",
+  "template": "ad2dada1d763cdfc618d4ca43ec18b2172d5815c1ce4ccfc039f59491f0cb803",
   "website": "77c36f35131d435fb2538a6aa9d9156ba5aaf3efb8756f102f653ec22d01e789",
   "world": 20000
 }
