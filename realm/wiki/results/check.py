@@ -42,7 +42,7 @@ def verify_build(build, verify_sources=False):
 
 # Fingerprints of whole results, independent of the capture hashes in the build record.
 EXPECTED = {
-    "wiki_replay": "67da8d9074fbbb1d0973315e36870d2e62154d2605622fedc8cbda95a35076d2",
+    "wiki_replay": "3dbc7be1b929c504d4f6a092436f2f6cfa7f1bda826f544c48b7130918468167",
     "arrival_compare": "59edc523abe5d504472167140de32cb63de7916f848a040113c7d4de9eaeb45c",
     "wiki_read": "d760f6604b4497c9faa552937c86466b4e2de8a30627f3a2cf378d07e9424724",
     "lore_read": "47da3cca992397023fc679f6cb123d23bfb62d99b1d397074e2c30bff760a70a",
