@@ -18,7 +18,7 @@ const PATIENCE: Duration = Duration::from_secs(30);
 /// Before the same room is read again after a failure.
 const PAUSE: Duration = Duration::from_millis(250);
 
-type Publish = mpsc::Sender<Vec<Live>>;
+pub(crate) type Publish = mpsc::Sender<Vec<Live>>;
 
 pub fn send(publish: &Publish, bell: &Bell, batch: Vec<Live>) {
     if !batch.is_empty() {

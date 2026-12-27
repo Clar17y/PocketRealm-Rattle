@@ -38,7 +38,8 @@ has no mail service.
 - Successful login and refresh separately schedule best-effort catch-up. The current action
   uses the shared event scheduler to expire stale events and announce their end. Only the
   spawn check for bosses and ambient events waits a minute between runs. An expiry check
-  with nothing to expire during that minute stays read-only. Due boss rounds await rounds.
+  with nothing to expire and no boss due during that minute stays read-only. The rounds
+  service resolves due bosses with its own lock plan and keeps the cooldowns across restarts.
   None of this work belongs to the account transaction.
 
 ## Checks
