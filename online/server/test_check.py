@@ -206,6 +206,12 @@ class Records(unittest.TestCase):
         with patch.object(record, "read", mixed), self.assertRaisesRegex(ValueError, "busy expedition sample"):
             record.baseline()
 
+    def test_nothing_is_published_without_a_report(self):
+        with patch.object(check, "render", side_effect=ValueError), patch.object(Path, "write_text") as write, \
+                self.assertRaises(ValueError):
+            record.publish(None)
+        write.assert_not_called()
+
     def test_new_recording_is_required_only_for_the_release(self):
         current = check.totals_for(self.base)
         self.assertIn("ranks", current)
