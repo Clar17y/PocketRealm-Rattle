@@ -14,7 +14,7 @@ A character's save explains everything in it, and the game replays much of it wh
 
 ## The original's administration page, function by function
 
-"Covered" keeps the original's rule. "Adapted" keeps its purpose and changes a detail. "Open" follows when its area is part of the same program.
+"Covered" keeps the original's rule. "Adapted" keeps its purpose and changes a detail. "Missing" means that the host has neither a form nor a command for it.
 
 | Original | Here | What is different, or why it is missing |
 |---|---|---|
@@ -35,10 +35,10 @@ A character's save explains everything in it, and the game replays much of it wh
 | Move to a zone | Adapted | Only to a zone the member knows, and not during recovery or a shared fight |
 | Spawn an encounter site | Left out | Each site belongs to the journey that found it, and that journey is replayed |
 | **Resources:** spawn a node | Left out | The same reason |
-| **Guild:** fill the treasury | Open | Needs the guilds |
-| Reset the waiting times of expeditions | Open | Needs the expeditions |
+| **Guild:** fill the treasury | Missing | The guild fills it with its tax |
+| Reset the waiting times of expeditions | Missing | The guild waits, as after every expedition |
 | Fill an expedition with bots | Left out | The game never invents players |
-| **Seasons:** list, create, prepare, start, end, evaluate rewards, merge | Open | Need the seasons |
+| **Seasons:** list, create, prepare, start, end, evaluate rewards, merge | Adapted | One [command](../../seasons/README.md#host-a-season) for each step while the game is stopped. The desk has no form for it, and its log gets no entry |
 | **Support:** list by status | Covered | |
 | Status, staff note, duplicates, flags | Covered | Duplicates have to be reports that exist |
 | Paste many decisions | Adapted | All lines are checked first and applied in one write, or none is |
@@ -70,6 +70,8 @@ The [comparison](../../checks/operations_replay.mjs) runs the pinned guard, sche
 | Damaged desks | 22 folders, all refused |
 | [Copies, orders and report numbers](desk_restart.json) | 1 copy of an idle game, 7 dates kept after an interrupted clean-up, 12 orders for a season of which only the confirmed ones changed a file, and 3 reports told apart after an older folder was put back |
 
+An average that lies exactly in the middle between two hundredths of a millisecond is left out of the comparison. The original rounds some of these down, and here each goes up. The [contract](../CONTRACT.md#findings-about-the-original) names this difference.
+
 We supplied the database rows, the clock, the roles and the texts. PostgreSQL did not run. The form token, the refusal of an outdated page, the way a crash is resumed and the serial numbers are ours, so there was nothing to compare them with.
 
 The [HTTP driver](../../checks/operations_restart.py) plays the host and three members, reads every page like a browser and compares the save folder before and after each decision. It kills the game around each file of a decision and starts it again. It also asks for the pages, downloads and forms of the desk as a stranger, as a member, with an old session of the host and with a member's session under the host's name. The answer is the same page each time, whether the member or the report exists or not. None of the codes, passwords, cookies and form tokens of the host and the member is in any file of the save folder or its copies, or on a page of the desk.
@@ -92,7 +94,7 @@ No proof covers the pages, the forms, the order of the writes, the replacement o
 
 ## Limits
 
-- The desk changes permanent characters only. It can't help a character of a running season, and it has no page for the seasons themselves.
+- The desk changes permanent characters only. It can't help a character of a running season. The seasons themselves have commands and no page.
 - Guild treasuries, the waiting times of expeditions and pinned chat messages are not on the desk yet. A boss fight can't be ended.
 - A copy of the save folder is complete. It holds the members' letters and the salted check values of their passwords, because nobody could play on from it without them. No page of the desk shows either. Only the user who runs the game can open the files.
 - The export replaces addresses, tokens and passwords by the original's rules. As in the original, the summary and the page of a private report stay in it. No rule finds every private word, so read the file before you pass it on.

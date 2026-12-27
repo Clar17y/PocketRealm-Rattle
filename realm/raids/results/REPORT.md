@@ -54,7 +54,7 @@ The campaign also asks for what is not allowed, and compares the reason. After t
 
 The restart campaign tries an old launch confirmation after its owner changes guilds. Neither treasury changes. It also tries all 15 purchases with enough tokens outside town. Each returns HTTP 400, as in the original, and costs nothing.
 
-A running expedition keeps its members from fights, rooms, journeys, gathering, crafting, forging, training and the Arena. The original asks for this in each of these services, except for rooms. A check of the running game restarts it during an expedition, sends every such order for one member and finds all of them refused. The others can still attack this member, and a friend can still ask for a spar.
+A running expedition keeps its members from fights, rooms, journeys, gathering, crafting, forging, training and the Arena. The original asks for this in each of these services, except for rooms. A check of the running game restarts it during an expedition, sends every such order for one member and finds all of them refused. Taking gear apart and the two scrolls that move a character came later. The game refuses them too, and tests of the application cover them. The others can still attack this member, and a friend can still ask for a spar.
 
 ## What the original does not do
 
@@ -122,4 +122,4 @@ The proofs cover the rules named above. They do not cover a whole round, request
 
 A step that ends an expedition writes one file for each member who signed up, one after the other, and each must reach the disk before the next. Nobody else is served until that is done. The [benchmark](../../checks/raid_bench.py) measures this for 5, 16 and 64 members with a shared record so long that the game already drops details of old rounds. Its times are [above](#measured-cost).
 
-Somebody who changes guilds and then sends a launch form of the old guild with an unknown tier is told that the form is outdated. The [rules](../CONTRACT.md) name the tier first. No page offers such a form, and no test covers it.
+Somebody who changes guilds and then sends a launch form of the old guild with an unknown tier is told that the form is outdated. The [rules](../CONTRACT.md) say so. No page offers such a form. A test of the application covers it.

@@ -12,7 +12,7 @@ Combat Power raises damage before the [chosen action supplies its own values](ht
 
 The [original screen](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/components/screens/Quests.tsx#L168-L444) offers only creatures already defeated. A direct request can name any creature in the catalogue. The native shop keeps that distinction. A confirmation shows the remaining balance before payment, and a refusal leaves the revision unchanged.
 
-The world map keeps the real way back. A scroll to the present zone, or to a place with no road back, leaves no free return. The older two-zone record still needs a town as the previous location in the wild, so only the world map decides the next fare. Characters from very early saves must first hunt and explore to open that map.
+The world map keeps the real way back. A scroll to the present zone, or to a place with no road back, leaves no free return. The original notes the zone you left in every case, but it looks for a road before it looks at that note. So the comparison changes the noted zone to “no way back” in these cases before it compares. The older two-zone record still needs a town as the previous location in the wild, so only the world map decides the next fare. Characters from very early saves must first hunt and explore to open that map.
 
 Every native character begins with a home town, so the Hearthstone always has a destination. The catalogue ships with the game and the server renders the whole page at once. There is no separate wait for the list of products or for the list of active effects. The guild page handles contract selection and rerolls.
 

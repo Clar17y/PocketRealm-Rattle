@@ -46,7 +46,9 @@ A flood of clients therefore pushes out its own oldest members first. A browser 
 
 A play test sent about 20,000 requests from Windows to an earlier build. Three connections were reset, and the tester could not tell why. We could not repeat it. The last release without the Arena answered 20,000 requests inside Linux, 20,000 from Windows one after the other, and 100,000 from eight Windows clients at once. One of the last failed within a millisecond, with an error that was no reset and whose number we had not recorded. No connection was reset.
 
-One reset is known. A client that is refused after the head of its request, and is still sending a long form at that moment, can lose the refusal, because the connection closes on unread bytes. The game's own pages send no form of that length. This was so before and is so now.
+One reset is known. A client that is refused after the head of its request, and is still sending a long form at that moment, can lose the refusal, because the connection closes on unread bytes. This was so before and is so now.
+
+The game's own pages can run into this in one case. A private letter, a form of the host's desk and a problem report may be longer than 4,096 bytes, up to 12,288, 20,480 and 106,496, but only with a session of the running game. A restart ends every session. Whoever opened such a form before it and sends more than 4,096 bytes afterwards is refused with status 413 and reads only “Request refused”, if the browser shows the answer at all. A member who sends a shorter form is told that the game has restarted. In both cases nothing has happened in the game.
 
 ## How we tested this
 

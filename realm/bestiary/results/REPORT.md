@@ -6,7 +6,7 @@ This is a draft. The Bestiary kernel and probe have passed their proof build. Th
 
 ## One place for what a character knows
 
-Every save already holds the victories for each creature and variant. Until now the achievements, the rankings and the quests each added them up for themselves. They now ask the same [function](../../app/src/known.rt) as the Bestiary, so a later source of knowledge, such as the Bestiary Tome, has one place to go. No save format changes, and there is no new record.
+Every save already holds the victories for each creature and variant. Until now the achievements, the rankings and the quests each added them up for themselves. They now ask the same [function](../../app/src/known.rt) as the Bestiary, so a later source of knowledge has one place to go. The [Bestiary Tome](../../shop/README.md#travel-and-knowledge), the [training](../../rematches/README.md) against creatures you have beaten and the [journeys](../../journeys/README.md) for one family came later and use it too. No save format changes, and there is no new record.
 
 The function returns victories over the creature, victories over each variant and a record of variants met. The original keeps the two counts apart, and a tome can make them disagree.
 
@@ -55,7 +55,7 @@ The [campaign](../../checks/bestiary_restart.py) compares the tiles, creature pa
 
 The driver checks that reads preserve the save files. The Bestiary has no write of its own, so the forced stop falls between hunts.
 
-The [earlier character campaign](arrival_compare.json) visits the empty encounter page. Its link to Hunt now says “Go to Hunt” because the Bestiary has its own page. Only the HTTP replay digest differs from the [previous record](../../wiki/results/arrival_compare.json). The initial saves, original answers and game results agree.
+The [earlier character campaign](arrival_compare.json) visits the empty encounter page. Its link to Hunt now says “Go to Hunt” because the Bestiary has its own page. This record comes from the build that added the Bestiary. Only its HTTP replay digest differs from the [record before it](../../siteplay/results/arrival_compare.json). The initial saves, original answers and game results agree. Later areas changed these pages again, and the [record of the joined game](../../chat/results/arrival_compare.json) lies with the chat.
 
 ## Surprises in the original, kept
 
@@ -76,6 +76,6 @@ The [earlier character campaign](arrival_compare.json) visits the empty encounte
 
 ## Limits
 
-The [shared descriptions](../../wiki/CONTRACT.md) supply the three parts of each entry. The campaign checks the full descriptions and the short setting. The Bestiary Tome, training against known creatures and journeys for a creature family are separate increments.
+The [shared descriptions](../../wiki/CONTRACT.md) supply the three parts of each entry. The campaign checks the full descriptions and the short setting.
 
-The comparison uses in-memory rows in place of the original database. Browser rendering and phone layouts remain unchecked. A save from before this version can mark a variant after a lost ambush, and without tracked achievements nobody can tell that apart from a lost hunt. The deliberate faults change one rule at a time and do not cover mistakes in several places at once.
+The comparison uses in-memory rows in place of the original database. An agent opened the Bestiary of an earlier build in a real browser, 390 and 1,280 pixels wide, and found nothing cut off. That is not among the recorded checks. A save from before this version can mark a variant after a lost ambush, and without tracked achievements nobody can tell that apart from a lost hunt. The deliberate faults change one rule at a time and do not cover mistakes in several places at once.

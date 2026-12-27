@@ -73,7 +73,7 @@ Rounds and saves in the recorded checks are synthetic. The times for groups of 2
 - Your last fifty bets are part of the save. The original keeps them in the browser tab.
 - Achievements count only after tracking has been switched on, as everywhere in this game.
 - Rankings are worked out when the page is opened and show exact numbers. The original keeps the old rows when no paid bet is left or a sum no longer fits.
-- The casino has no chat, dealer, crowns or bots.
+- There are no bots at the table. The dealer speaks on the casino page. The original's browser also invents lines for him in the casino channel of the [chat](../../chat/README.md), and those are left out.
 
 ## What else we found in the original
 

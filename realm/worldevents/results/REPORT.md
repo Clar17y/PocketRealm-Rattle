@@ -14,7 +14,7 @@ A player can notice three differences:
 
 - An event stops at its last millisecond. In the original it kept working until somebody ran the scheduler.
 - A character who plays alone starts the events once, so older saves stay as they are. A party's events begin on their own when its game has been running for five minutes.
-- The original announces every start and end in its chat. This game has no chat yet.
+- The original announces every start and end in its chat. A private group reads both in its [chat](../../chat/README.md) as well, except for an event that came and went while the game was closed. A character who plays alone has no chat.
 
 A year away leaves 525,600 minutes to work out. A character who plays alone waits for that at every look until the next stored action. A party waits once, when its game starts. The times for both are [below](#measured-cost).
 
@@ -97,4 +97,4 @@ A character who plays alone returns to a land with four events after 0, 30 or 36
 
 ## Limits
 
-The game notices that `events.save` is missing only while a member's file still shows an event. Otherwise the events begin again. A party that starts while the computer's clock is far ahead gets the events of that day and stays closed until it comes. The original's guided first journey ignores events, and this version has no such guide yet. An agent opened the events page of an earlier build in a real browser, 390 and 1,280 pixels wide, and found nothing cut off. That is not among the recorded checks.
+The game notices that `events.save` is missing only while a member's file still shows an event. Otherwise the events begin again. A party that starts while the computer's clock is far ahead gets the events of that day and stays closed until it comes. The [guided first exploration](../../tutorial/README.md#your-first-exploration) ignores events, as in the original. An agent opened the events page of an earlier build in a real browser, 390 and 1,280 pixels wide, and found nothing cut off. That is not among the recorded checks.

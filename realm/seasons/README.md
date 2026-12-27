@@ -50,7 +50,7 @@ party="$HOME/.local/share/pocketrealm-friends"
 ./pocketrealm "$party" --season live activate 1
 ```
 
-`create` only plans a season and prints its number. `reward` names a ranking, the first and the last place, a title for the season's page and up to eight [achievements](../badges/README.md) by number. You can add up to 50 rewards until the season starts and take one back with `unreward 1 NUMBER`. `prepare` makes the new realm, and `activate` opens it. Only one season can run at a time. `list` shows all seasons and rewards.
+`create` only plans a season and prints its number. `reward` names a ranking, the first and the last place, a title for the season's page and up to eight [achievements](../badges/README.md) by number. You can add up to 50 rewards until the season starts and take one back with `unreward 1 NUMBER`. `prepare` makes the new realm, and `activate` opens it. Only one season can run at a time. `list` shows all seasons and rewards. Every command, `list` too, opens the whole party for a moment. Unless you have paused the game, whatever is due happens then, such as a boss round, a casino payment or the crowns of a new week.
 
 When the season is over, stop the game again.
 

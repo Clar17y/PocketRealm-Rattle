@@ -48,6 +48,8 @@ A name can ask for three codes in an hour, and requests while the terminal is pa
 | Confirm Before Discard / Salvage / Sell | Gear below this rarity goes with one click, and with **Off** all gear does. A group on the salvage page follows its rarest piece. Discarding other goods always asks first, selling them never does |
 | Forge Destruction Confirmation | Gear below this rarity goes into the Forge with one click |
 
+The same page has switches for the townspeople, for descriptions and for notices. The [chat guide](../chat/README.md#people-you-meet) explains them.
+
 At first, Common gear is discarded and sold without a question, and the Forge asks from Rare upwards. Choose **Common** to be asked every time.
 
 ## For the host

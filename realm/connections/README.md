@@ -6,7 +6,7 @@ There is nothing to switch on. A browser likes to open a second connection and s
 
 ## What you may still notice
 
-- **Request refused.** A request has to arrive within three seconds, and faster while more than a hundred other connections push in. If yours is refused, nothing has happened yet. Go back and send the form again.
+- **Request refused.** A request has to arrive within three seconds, and faster while more than a hundred other connections push in. If yours is refused, nothing has happened yet. Go back and send the form again. A long letter or problem report is also refused if the game was restarted after you opened its page. Copy your text, sign in again and send it from a new page.
 - **A page that stops halfway.** Your browser has three seconds to take a page. If it was too busy, load the page again. The action before it is already saved.
 - **Signing in takes about a second, and everybody waits for it.** The game still does one thing after the other. Only the waiting for slow connections is gone.
 - **At most 128 connections are open at once.** If more come, the one that has kept the game waiting the longest has to leave. A complete request never does.

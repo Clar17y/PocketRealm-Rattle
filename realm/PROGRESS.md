@@ -46,7 +46,7 @@ There are features in **all 27 areas** of the [original screen switch](https://g
 
 | Original area | Outstanding work |
 |---|---|
-| `admin` | Forms at the desk for guild treasuries, for the waiting times of expeditions and for seasons. The desk changes permanent characters, not those of a season. |
+| `admin` | Forms at the desk for guild treasuries, for the waiting times of expeditions, for pinning a chat message and for seasons. The desk changes permanent characters, not those of a season. |
 
 ## Work beyond the screen list
 
