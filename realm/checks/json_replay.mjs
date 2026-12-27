@@ -1,5 +1,6 @@
 // Node 24. node realm/checks/json_replay.mjs (PROBE | --reference-only) [COUNT] [FILE]
-// Compare the native JSON text with the one that Node writes and reads. FILE may hold one more JSON text on each line, without a name twice in one object.
+// Compare the native JSON text with the one that Node writes and reads. FILE may hold one more JSON text on each line,
+// without a name twice in one object and without a whole number as a name.
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';

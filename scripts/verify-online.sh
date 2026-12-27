@@ -26,7 +26,11 @@ for area in "${areas[@]}"; do
     dir=bazel-bin/realm/$area
     for file in "$dir"/**/*.verdict.axioms; do fail "Unexpected axioms in $file"; done
     for file in "$dir"/**/*.verdict; do cmp "${file%.verdict}" "$file"; done
-    [[ -x $dir/probe/probe && -f $dir/probe/probe.verdict ]] || fail "Missing checked probe for $area"
+    programs=("$dir"/*_harness)
+    (( ${#programs[@]} )) || fail "Missing test programs for $area"
+    for file in "${programs[@]}" "$dir/probe/probe"; do
+        [[ -x $file && -f $file.verdict ]] || fail "Missing checked program $file"
+    done
 done
 
 compare() {
