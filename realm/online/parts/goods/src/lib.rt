@@ -6,6 +6,7 @@ mod inventory;
 mod make;
 mod roll;
 mod stash;
+mod salvage;
 mod trade;
 mod temper;
 mod vex;
@@ -60,6 +61,7 @@ enum Action {
     RepairEquipped,
     VexList,
     VexPurchase { exchange_key: String, target_item_id: Option<String> },
+    Salvage(Vec<String>, bool),
     Forge(String, String, bool),
     Craft(String, u32),
     Grant(String, String, u32),
@@ -88,8 +90,9 @@ pub fn handles(route: &Route) -> bool {
         "/api/v1/inventory/stash/withdraw" | "/api/v1/inventory/stash/withdraw/batch" | "/api/v1/inventory/sell" |
         "/api/v1/inventory/sell/bulk" | "/api/v1/inventory/repair" | "/api/v1/inventory/repair-equipped" |
         "/api/v1/vex/exchanges" | "/api/v1/vex/exchanges/:exchangeKey/purchase" | "/api/v1/crafting/forge/upgrade" |
-        "/api/v1/crafting/forge/reroll" | "/api/v1/crafting/craft" | "/api/v1/admin/items/grant" |
-        "/api/v1/crafting/recipes" | "/api/v1/admin/items/templates")
+        "/api/v1/crafting/forge/reroll" | "/api/v1/crafting/salvage" | "/api/v1/crafting/salvage/batch" |
+        "/api/v1/crafting/craft" | "/api/v1/admin/items/grant" | "/api/v1/crafting/recipes" |
+        "/api/v1/admin/items/templates")
 }
 
 /// The action behind a checked request, or None if the address belongs to another part.
@@ -138,6 +141,10 @@ pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, se
             Action::Forge(item_id.clone(), sacrificial_item_id.clone(), false),
         (Method::Post, "/api/v1/crafting/forge/reroll", Input::Forge { item_id, sacrificial_item_id }) =>
             Action::Forge(item_id.clone(), sacrificial_item_id.clone(), true),
+        (Method::Post, "/api/v1/crafting/salvage", Input::Item { item_id }) =>
+            Action::Salvage(vec![item_id.clone()], false),
+        (Method::Post, "/api/v1/crafting/salvage/batch", Input::Items { item_ids }) =>
+            Action::Salvage(item_ids.clone(), true),
         (Method::Post, "/api/v1/crafting/craft", Input::Craft { recipe_id, quantity }) =>
             Action::Craft(recipe_id.clone(), *quantity as u32),
         (Method::Post, "/api/v1/admin/items/grant", Input::GrantItem { template_id, rarity, quantity }) =>
@@ -188,7 +195,7 @@ impl Act for Goods {
             Action::VexList => self.vex_list(tx),
             Action::VexPurchase { exchange_key, target_item_id } =>
                 self.vex_purchase(tx, exchange_key, target_item_id.as_deref()),
-            Action::Craft(..) | Action::Forge(..) => self.workshop(tx),
+            Action::Craft(..) | Action::Forge(..) | Action::Salvage(..) => self.workshop(tx),
             Action::Grant(id, rank, qty) => self.grant(tx, id, rank, *qty),
             Action::CraftingRecipes => self.crafting_recipes(tx),
             Action::AdminTemplates { search, kind } =>

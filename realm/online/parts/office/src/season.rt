@@ -89,10 +89,13 @@ const READY: &str = "EXISTS (SELECT 1 FROM zones z WHERE z.season_id=s.id AND z.
     AND EXISTS (SELECT 1 FROM mob_templates m WHERE m.season_id=s.id) \
     AND EXISTS (SELECT 1 FROM crafting_recipes c WHERE c.season_id=s.id)";
 
-fn select() -> String {
-    format!("SELECT id,name,status,(extract(epoch from starts_at)*1000)::bigint, \
-        (extract(epoch from ends_at)*1000)::bigint,constant_overrides::text,features::text, \
-        (extract(epoch from created_at)*1000)::bigint,({READY}) FROM seasons s")
+fn select() -> String { rows::seasons::TABLE.select() }
+
+fn prepared(tx: &mut Tx<'_>) -> Work<Vec<String>> {
+    let rows = tx.ask(&format!("SELECT s.id FROM seasons s WHERE {READY}"), &[])?;
+    let mut ids = Vec::new();
+    for row in &rows { ids.push(rowbase::text(row, 0)?.ok_or(Fault::BadRow)?); }
+    Ok(ids)
 }
 
 pub(super) fn page(tx: &mut Tx<'_>, page: &Page) -> Work<Done> {
@@ -103,11 +106,13 @@ pub(super) fn page(tx: &mut Tx<'_>, page: &Page) -> Work<Done> {
         Page::List => "ORDER BY created_at DESC",
     };
     let rows = tx.ask(&format!("{} {tail}", select()), &[])?;
+    let ready = if matches!(page, Page::List) { prepared(tx)? } else { Vec::new() };
     let mut list = Vec::new();
     for row in &rows {
-        let mut data = summary(&Season::read(row)?, page)?;
+        let season = Season::read(row)?;
+        let mut data = summary(&season, page)?;
         if matches!(page, Page::List) {
-            append(&mut data, "isBootstrapped", Json::from(rowbase::flag(row, 8)?.ok_or(Fault::BadRow)?));
+            append(&mut data, "isBootstrapped", Json::from(ready.contains(&season.id)));
         }
         list.push(data);
     }
@@ -161,7 +166,7 @@ impl Office {
                 Ok(json(200, &object! { "message": "Season bootstrapped", "seasonId": id }))
             }
             Change::Activate => {
-                let ready = rowbase::flag(row, 8)?.ok_or(Fault::BadRow)?;
+                let ready = !tx.ask(&format!("SELECT s.id FROM seasons s WHERE s.id=$1::text AND {READY}"), &[&id])?.is_empty();
                 let other = !tx.ask("SELECT id FROM seasons WHERE status='active' AND id<>$1::text LIMIT 1", &[&id])?.is_empty();
                 match seasons::activate(status, ready, other) {
                     1 => return Ok(self.error(400, "SEASON_NOT_UPCOMING", "Season must be upcoming to activate")),

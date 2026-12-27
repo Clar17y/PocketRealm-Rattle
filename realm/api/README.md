@@ -4,7 +4,9 @@
 Build a `Call` with those fields, the sender determined by the server, the query and the body.
 Pass the matched route and the call to `routes::check`. Keep the route alongside a successful `Input`
 so that the game knows which operation to run. On failure use the status and `Refusal::body(request_id)`.
-Do not log the input. It can contain credentials.
+Nine routes look at the state before they refuse wrong fields. For them `check` succeeds with `Input::Refused`,
+and the game gives that refusal back unless the state refuses earlier. Do not log the input. It can contain
+credentials.
 
 The [238 routes](ROUTES.md) have one [table](src/routes.rt). Each row supplies both the public route
 metadata and a direct call to the field checker. This keeps the handler's panic guarantee visible to the prover.
@@ -20,3 +22,6 @@ The [recording comparison](../checks/api_replay.mjs) checks the methods, paths a
 status and JSON of early refusals, and checks which requests continue. The [unit tests](src/tests.rt)
 also inspect parsed values, including nested objects, duplicate keys and numeric conversions.
 All 966 early refusals matched in the recorded requests. These checks sample agreement with the original implementation.
+
+Not covered are the HTTP reader, everything that needs stored state or a clock, and whether every request outside
+of the recordings gets the original's answer.

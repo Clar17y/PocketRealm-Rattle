@@ -5,6 +5,7 @@
 mod achievements;
 mod leaderboard;
 mod quests;
+mod rules;
 mod shop;
 mod weekly;
 
@@ -250,6 +251,20 @@ mod tests {
     use super::*;
     use api::Call;
     use api::Sender;
+
+    #[test]
+    fn reward_and_page_boundaries() {
+        assert_eq!(rules::bonus(1), 5);
+        assert_eq!(rules::bonus(20), 15);
+        assert_eq!(rules::bonus(21), 15);
+        assert_eq!(rules::centered(2, 1, 25), 0);
+        assert_eq!(rules::centered(90, 35, 25), 23);
+        assert_eq!(rules::centered(90, 89, 25), 65);
+        assert!(weekly(1_781_481_599_999).is_none());
+        assert!(weekly(1_781_481_600_000).is_some());
+        assert!(weekly(1_781_481_719_999).is_some());
+        assert!(weekly(1_781_481_720_000).is_none());
+    }
 
     #[test]
     fn routes_dispatch_all_sixteen_endpoints() {

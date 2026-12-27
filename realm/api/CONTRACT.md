@@ -35,8 +35,8 @@ construction cannot panic under the language's resource assumptions. The refinem
 proof that a broken type suppresses a failed refinement. The proof does not establish that every route accepts
 exactly the requests accepted by the original.
 
-The recording comparison covered all 238 routes and 2,661 requests. All 966 early refusals matched exactly.
-Another 1,598 passed the continuation or missing-route check. The comparison skipped 92 cases requiring
+The recording comparison covered all 238 routes and 2,665 requests. All 966 early refusals matched exactly.
+Another 1,602 passed the continuation or missing-route check. The comparison skipped 92 cases requiring
 state and five handled before field validation. There were zero differences among the checked cases.
 
 Registration, password changes and resets check length before looking up the lowercase value in the

@@ -18,6 +18,8 @@ The actor and the guards come from the authenticated route. The eight admin rout
   The second pass chooses enemies, rooms, resources, caches and exits in turn order. Open caches after combat.
 - Ambushes retain fractional stamina and mana, HP and the remaining potions. Stop on defeat and refund the unused
   simulation turns. The unused-turn rule has a separate specification. Knockouts start recovery and return home.
+  A monster that survives an exploration keeps its wounds. Its table has no unique rule, so the player's lock keeps
+  it at one row per zone, and a monster without a scratch loses the row.
 - Gathering lists weather matching rows before pagination. Mining weathering and the spend use the same snapshot.
   The existing-stack exemption applies only outside the stash. Plan the batch with the gather kernel, gross up
   its actual cost, and charge, grant and log once. Empty nodes are removed even when depletion refuses the action.
