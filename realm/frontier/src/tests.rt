@@ -450,7 +450,9 @@ fn a_returning_dryad_heals_against_the_saved_limit_in_plain_combat() {
         let (f, _, _) = changed(hero, dryad, 0, 0, zero, zero, levels, 89, saved, 0).unwrap();
         assert_eq!(f.maximum, 45);
         // Even three weak attacks cannot offset the eight-point heal.
+        assert!(f.log.len() >= 3);
         let third = f.log[2];
+        assert!(third.player <= cap);
         assert_eq!(third.enemy, if f.first == 0 { cap - third.player } else { cap });
     }
 }

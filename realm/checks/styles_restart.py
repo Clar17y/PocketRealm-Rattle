@@ -131,7 +131,7 @@ def ownership(binary, assets):
             head = practice() + rack(2, [starter(1)])
             compare_bytes(save.read_bytes(), head + packed(state, **pending))
             storage(port, save, 26, sessions=[1])
-            reject(port, save, TRAVEL, dict(rev=38, destination=1), 400, "OVER_ENCUMBERED")
+            reject(port, save, TRAVEL, dict(rev=38, destination=1), 409, "PENDING_LOOT")
             reject(port, save, SELL, dict(rev=38, item=BOW), 400, "NOT_SELLABLE")
             submit(port, "/play/deposit", 38, item=BOW+18, quantity=1)
             state["rev"] = 39
@@ -148,6 +148,9 @@ def ownership(binary, assets):
             compare_bytes(save.read_bytes(), practice() + rack(3, [starter(2, 2)]) + packed(state, **pending))
             reject(port, save, EQUIP, dict(rev=41, item=BOW), 404, "NOT_FOUND")
             logs_match(port, save, {"/journey": old})
+        # Once the loot expires, the extra weapon still blocks travel.
+        with resume(binary, assets, save, NOW+600_000) as port:
+            reject(port, save, TRAVEL, dict(rev=41, destination=1), 400, "OVER_ENCUMBERED")
 
     # A broken tier-one weapon costs 75 turns. One point of maximum
     # guarantees destruction regardless of the repair draw.
