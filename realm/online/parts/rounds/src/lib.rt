@@ -250,10 +250,7 @@ impl Act for Rounds {
     fn roster(&self, db: &mut Base, roots: &[Root]) -> Work<Vec<String>> {
         let ids: Vec<String> = roots.iter().filter_map(|r| match r { Root::Run(id) => Some(id.clone()), _ => None }).collect();
         if ids.is_empty() { return boss_resolve::boss_roster(db, roots); }
-        // A run filled entirely with bots still owes its guild experience after the bots leave.
-        let rows = db.ask("SELECT player_id FROM guild_expedition_members WHERE expedition_id=ANY($1::text[])
-            UNION SELECT g.leader_id FROM guilds g JOIN guild_expeditions e ON e.guild_id=g.id
-            WHERE e.id=ANY($1::text[])", &[&ids])?;
+        let rows = db.ask("SELECT player_id FROM guild_expedition_members WHERE expedition_id=ANY($1::text[])", &[&ids])?;
         rows.iter().map(|r| rowbase::text(r, 0)?.ok_or(onlineworks::Fault::BadRow)).collect()
     }
 
@@ -307,6 +304,14 @@ mod tests {
         use super::rules::pools;
         assert_eq!(pools(20, 20, 20, 0), (139, 110));
         assert_eq!(pools(u32::MAX, 101, 110, 161), pools(100, 100, 100, 160));
+    }
+
+    #[test]
+    fn boss_capacity() {
+        let limit = bossfight::ROSTER as u64;
+        assert_eq!(super::rules::vacancies(limit, 63), 1);
+        assert_eq!(super::rules::vacancies(limit, 64), 0);
+        assert_eq!(super::rules::vacancies(limit, u64::MAX), 0);
     }
 
     #[test]

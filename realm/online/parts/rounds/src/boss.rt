@@ -376,7 +376,8 @@ pub fn signup(tx: &mut Tx<'_>, encounter_id: &str, player_id: &str, auto_sign_up
             &[&encounter_id, &next_round],
         )?;
         let count = count_rows.get(0).and_then(|r| r.get_i64(0).ok().flatten()).ok_or(Fault::BadRow)?;
-        if count >= bossfight::ROSTER as i64 {
+        let count = u64::try_from(count).map_err(|_| Fault::BadRow)?;
+        if crate::rules::vacancies(bossfight::ROSTER as u64, count) == 0 {
             return Ok(fail(409, "ROUND_FULL", "Boss round is full"));
         }
 

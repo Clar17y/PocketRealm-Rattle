@@ -33,7 +33,7 @@ Both paths use siteplay. Manual defeat leaves kills unrecorded. Automatic defeat
 enemies. A clear grants XP for newly defeated slots and either advances or grants a chest.
 
 Two simultaneous orders for a site pay once. The original can pay twice. In the recording `recovery`, `resolve-twice`,
-it answers the first order with 500 and settles the second. Here the first is settled. An automatic order
+it answers the first order with 500 and settles the second. Here either order can win. An automatic order
 admitted while another settlement for that player and site is pending waits on the board.
 It sees a deleted site as missing (404) or a surviving site as unavailable (409) so it cannot
 buy the next room. A later order can proceed. This overlap check is local to the single server
@@ -55,13 +55,18 @@ bonuses, then sets a 60 second cooldown. It never pays turns, grants XP or persi
 
 ## Integration and limits
 
-The waiting time after a practice fight is a row in `rattle.cooldowns`, which the application installs. The first room
-installs `rattle.room_fights` under a transaction lock. The public schema stays unchanged.
+The waiting time after a practice fight is a row in `rattle.cooldowns`, which the application installs. The application also
+checks `rattle.room_fights` at startup. The public schema stays unchanged.
 Room play accepts the catalog of siteplay, at most five living enemies at entry. Gear, effects
 and consumables must be representable by the kernel. A custom mob absent from the roster cannot
 be played. Room logs for special actions and effects still need comparison beyond the recorded
 basic attacks. In ordinary combat the defence scroll is applied
 after the guild bonus rounds. The kernel shares one multiplier for physical and magical defence. While
 a scroll raises armour this can also raise magical defence, unlike the original. Practice has no scrolls.
-On recovery/resolve-twice either seed can win. The losing request sees a deleted site (404) instead
-of the original concurrent failure (500). Only the winner pays and earns rewards.
+
+In interruptions the fixture puts an invalid list in Redis. Room sessions here use PostgreSQL.
+The first start can allocate skills, the round can advance and the next start resumes that round.
+
+In rechecks, abandon-in-progress starts auto-resolution before abandonment. Holding the player
+through settlement lets the first command finish and pay once. In the recording the concurrent
+abandonment lands between site reads and resolution returns 409.

@@ -42,30 +42,33 @@ levels, stats and encounter weights come from rows. Unknown catalog identities f
 The guild's defence counts only on a road, the defence scroll of the shop only in an exploration and rounded down.
 A damage scroll is used up without an effect on the strikes. All three are as in the original. The fight kernel has one
 factor for both defences, so while a defence scroll lasts a spell of a monster meets up to a tenth too much magic defence.
-What finds no place in the backpack on a road waits in one session for all its fights.
-The shared scheduler expires stale events and spawns new ones. Its due boss hook still needs a shared
-resolver and a locked roster. A recent system spawn proves that the scheduler ran. Without a shared clock
-for unsuccessful attempts, a tick that spawned nothing can still repeat its draw on the next request.
+The road returns one session ID for all overflow from its fights. The loot service also stores each fight's
+overflow separately, as in the original. The road keeps those individual session IDs out of the response.
+
+The shared scheduler expires stale events on every check. A recent system spawn also suppresses another
+attempt when the private clocks are absent. The clocks block retries for one minute after a scheduler run and
+12 hours after choosing a boss zone, even if nothing spawned. They survive a restart, unlike the original's
+in-memory timers. Resolving due boss rounds still needs a shared resolver and a locked roster.
+
 World collects tax, the point for each victory and contract counts. `onlinesettle` writes them as the last
 step of the action. The live transaction is atomic across logging and grants, including
 failures for which the original has separate transactions. The board serializes concurrent spends instead of a 409.
 
 ## Recorded differences
 
-The travel, forage, journey and tax series match in full, and so do all steps of world in the overview, admin, unseeded,
-stale, recovery, contracts, brews, pvp, casino, crafting and versions-missing series, with the weekly counts of a guild.
-What still differs:
+Travel, forage, journey and tax match in full. World routes also match in inventory, overview, admin, unseeded,
+stale, recovery, contracts, brews, pvp, casino, crafting and versions-missing.
 
-- Loot order: new items in ambush and cache updates follow the order of the grants. The original's fetchItemDTOs asks
-  for them without an order, so PostgreSQL decides. Two recorded explorations of the questing series show it:
-  granted Rat Tail, Rat Pelt, Spider Silk, Cut Resin, Cut Ruby but answered Rat Tail, Cut Ruby, Rat Pelt, Spider Silk,
-  Cut Resin, and granted Rat Tail, Spider Silk but answered the other way round. That is neither the order of the
-  grants nor of the IDs, so no rule can repeat it. Templates and quantities are the same. The comparison binds new IDs
-  by their place in the list, so the same change of order also appears in its rows.
-- Two requests of one player at the same node: the second waits for the first and then mines too. The original
-  refuses it with 409 NODE_STATE_CHANGED (mine-node-race in the baglimits series). That is decided for all parts.
-- Somebody else keeps writing to the turn bank: an action waits for the row and then succeeds. The original gives up
-  after three tries with 409 TURN_STATE_CHANGED (mining, travel and exploration in the versions series).
-- Order of live messages: an exploration hands over the chat line about a new zone before the achievements, as the
-  original sends them. It arrives after them (discover-neighbors in the tavern series), because the app first reads who
-  is in the zone, and what is for one player doesn't wait for that.
+- In questing, explore-for-loot-2 and explore-for-loot-3 return new items in grant order. The original's
+  fetchItemDTOs query has no ORDER BY. It returned Cut Ruby second instead of fifth in the first list,
+  then Spider Silk before Rat Tail in the second. The comparison binds new IDs by position, so the change
+  of order also appears in item rows. The items and quantities match after accounting for those bindings.
+- In baglimits, both requests in mine-node-race mine the same node in sequence. The original refuses one with
+  409 NODE_STATE_CHANGED. The inventory also shows one fewer occupied slot because both earlier requests
+  in use-hp-race consumed potions, emptying the stack.
+- In conquest, five expedition room requests returned 404. Without the corresponding writes to
+  player_expedition_bestiary, bestiary-a and bestiary-b show attempted as false for Bandit Camp.
+- In versions, mining, travel and exploration wait for competing writes to the turn bank and then succeed.
+  The original gives up after three tries with 409 TURN_STATE_CHANGED.
+- In tavern, discover-neighbors sends the chat line about a new zone before the achievements. It arrives
+  after them because the app checks zone membership asynchronously and sends individual messages immediately.
