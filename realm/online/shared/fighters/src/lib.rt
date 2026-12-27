@@ -11,6 +11,7 @@ mod actions;
 mod loot;
 mod wire;
 mod rules;
+pub use loot::{Loot, loot};
 pub use wire::{available, apply_guild, combatant, map_log, slot_json};
 
 #[cfg(test)]
@@ -63,6 +64,22 @@ pub struct Rewards {
     pub granted: onlinebag::Granted,
     pub xp: Vec<onlinegrowth::Grant>,
     pub quest_progress: Vec<Json>,
+    /// What the kill owes to the guild. The action settles it at its very end.
+    pub dues: onlinesettle::Dues,
+}
+
+/// What a fighter may use in the next round.
+pub struct Fresh { pub template: Vec<Slot>, pub actions: Json, pub potions: Vec<Json> }
+
+/// How a lost fight ended.
+pub struct Defeat {
+    pub outcome: &'static str,
+    pub hp: u32,
+    pub gold_lost: u32,
+    /// The turns until the player is well again. Only a knockout has them.
+    pub recovery_cost: Option<u32>,
+    /// ID and name of the town where a knocked out player wakes up.
+    pub town: Option<(String, String)>,
 }
 
 /// combatTemplateService.ts:102. An active empty template is still a template.
@@ -146,6 +163,14 @@ fn load(tx: &mut Tx<'_>, player: &str, requested_skill: Option<&str>, field_hp: 
         potions, resources, unlocked_actions })
 }
 
+/// combatOrchestrationService.ts:124. A plan that changes between two rounds counts at once.
+pub fn fresh(tx: &mut Tx<'_>, player: &str, max_hp: u32) -> Work<Fresh> {
+    let template = active_template(tx, player)?;
+    let actions = wire::usable(&onlinegrowth::skill_points(tx, player)?.unlocked_actions, &template)?;
+    let potions = potions(tx, player, max_hp, &template)?;
+    Ok(Fresh { template, actions, potions })
+}
+
 fn potion_action(id: &str) -> bool {
     matches!(id, "use_hp_potion" | "use_stamina_potion" | "use_mana_potion" |
         "use_cleanse_potion" | "use_resist_potion" | "use_elixir_of_power")
@@ -211,14 +236,17 @@ pub fn bestiary(tx: &mut Tx<'_>, player: &str, mob: &str, prefix: Option<&str>) 
 }
 
 /// combatOrchestrationService.ts:238. A failed write aborts the entire settlement.
-pub fn victory(tx: &mut Tx<'_>, player: &str, v: &Victory, live: &mut Vec<Live>) -> Work<Rewards> {
-    let mut rewards = loot::roll(tx, player, v)?;
+/// Nothing is announced here since the guild is settled at the end. `_live` stays until no caller passes it any more.
+pub fn victory(tx: &mut Tx<'_>, player: &str, v: &Victory, _live: &mut Vec<Live>) -> Work<Rewards> {
+    let Loot { drops, overflow, pending_session, granted } =
+        loot(tx, player, &v.mob_id, v.level, v.drop_multiplier, true)?;
+    let mut rewards = Rewards { loot: drops, overflow, pending_session, granted, xp: Vec::new(),
+        quest_progress: Vec::new(), dues: Default::default() };
     for (skill, amount) in grants(v)? {
         rewards.xp.push(onlinegrowth::grant_skill_xp(tx, player, skill, amount, v.guild_xp_boost)?);
     }
-    let guild = onlinetax::guild_id(tx, player)?;
     if v.include_bestiary { bestiary(tx, player, &v.mob_id, v.prefix.as_deref())?; }
-    if let Some(id) = guild { onlinetax::add_xp(tx, &id, 1, live)?; }
+    rewards.dues.kill();
     let mut meta = onlineprogress::Metadata::default();
     for kind in ["kill_count", "kill_family"] {
         rewards.quest_progress.extend(onlineprogress::track(tx, player, kind, 1, &meta)?);
@@ -228,4 +256,28 @@ pub fn victory(tx: &mut Tx<'_>, player: &str, v: &Victory, live: &mut Vec<Live>)
         rewards.quest_progress.extend(onlineprogress::track(tx, player, "kill_prefix", 1, &meta)?);
     }
     Ok(rewards)
+}
+
+/// ../utils/routeHelpers.ts:213,243. Only with `home` does a knocked out player wake up in the home town.
+/// The caller counts the death, because a trip counts it together with its turns.
+pub fn defeat(tx: &mut Tx<'_>, player: &str, evasion: u32, mob_level: u32, max_hp: u32, home: bool) -> Work<Defeat> {
+    let rows = tx.ask("SELECT gold FROM players WHERE id=$1::text", &[&player])?;
+    let gold = rowbase::int(rows.get(0).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)?.max(0) as u32;
+    let end = escape::defeat(evasion, mob_level, max_hp, gold, core::num::MaybeNan::new(tx.rng.unit()));
+    if end.lost > 0 { tx.ask("UPDATE players SET gold=gold-$2::integer WHERE id=$1::text", &[&player, &end.lost])?; }
+    let fallen = end.outcome == 0;
+    if fallen { onlinepools::enter_recovering(tx, player, max_hp)?; } else { onlinepools::set_hp(tx, player, f64::from(end.hp))?; }
+    let town = if fallen && home { Some(respawn(tx, player)?) } else { None };
+    let outcome = match end.outcome { 0 => "knockout", 1 => "wounded_escape", _ => "clean_escape" };
+    Ok(Defeat { outcome, hp: end.hp, gold_lost: end.lost, recovery_cost: fallen.then_some(end.cost), town })
+}
+
+/// zoneDiscoveryService.ts:230
+fn respawn(tx: &mut Tx<'_>, player: &str) -> Work<(String, String)> {
+    let zones = tx.ask("SELECT z.id,z.name FROM players p JOIN zones z ON z.id=p.home_town_id
+        OR (p.home_town_id IS NULL AND z.is_starter) WHERE p.id=$1::text LIMIT 1", &[&player])?;
+    let town = zones.get(0).ok_or(Fault::BadRow)?;
+    let id = rowbase::text(town, 0)?.ok_or(Fault::BadRow)?;
+    tx.ask("UPDATE players SET current_zone_id=$2::text,last_travelled_from_zone_id=NULL WHERE id=$1::text", &[&player, &id])?;
+    Ok((id, rowbase::text(town, 1)?.ok_or(Fault::BadRow)?))
 }

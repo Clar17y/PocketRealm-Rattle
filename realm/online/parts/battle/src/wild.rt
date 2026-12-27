@@ -83,7 +83,7 @@ pub(super) fn save(tx: &mut Tx<'_>, player: &str, mob: &Mob, hp: u32, max: u32) 
     };
     if let Some(before) = old {
         before.patch(tx, &row, &[persisted_mobs::CURRENT_HP, persisted_mobs::MAX_HP, persisted_mobs::DAMAGED_AT], true)?;
-    } else { row.create(tx, &[])?; }
+    } else { row.create(tx, &[persisted_mobs::DAMAGED_AT])?; }
     Ok(())
 }
 

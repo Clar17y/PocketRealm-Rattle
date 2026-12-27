@@ -1,0 +1,323 @@
+#![dialect(Rust)]
+
+//! Common checks and writes for the five workshop actions.
+use super::*;
+use rows::{Record, crafting_recipes::CraftingRecipe};
+use onlinesettle::Dues;
+use onlineprogress as progress;
+
+struct Zone { id: String, name: String, limit: Option<i32> }
+
+fn template(tx: &mut Tx<'_>, id: &str) -> Work<Option<ItemTemplate>> {
+    let sql = format!("{} WHERE id=$1::text", rows::item_templates::TABLE.select());
+    tx.ask(&sql, &[&id])?.get(0).map(ItemTemplate::read).transpose()
+}
+
+fn known(tx: &mut Tx<'_>, player: &str, r: &CraftingRecipe) -> Work<bool> {
+    Ok(!r.is_advanced || tx.ask(
+        "SELECT 1 FROM player_recipes WHERE player_id=$1::text AND recipe_id=$2::text",
+        &[&player, &r.id],
+    )?.get(0).is_some())
+}
+
+fn piece(tx: &mut Tx<'_>, player: &str, id: &str, rank: &str, max: Option<i32>, bonus: Option<&Json>, stash: bool) -> Work<Item> {
+    Item {
+        id: String::new(), template_id: id.to_string(), owner_id: player.to_string(), rarity: rank.to_string(),
+        quantity: 1, max_durability: max, current_durability: max.map(f64::from), bonus_stats: bonus.map(encode),
+        created_at: 0, in_stash: stash, is_soulbound: false,
+    }.create(tx, &[rows::items::RARITY, rows::items::QUANTITY, rows::items::IN_STASH])
+}
+
+#[derive(Default)]
+struct Changes { removed: Vec<String>, added: Vec<String>, updated: Vec<String> }
+
+impl Changes {
+    fn stack(&mut self, stack: bag::Stack) -> String {
+        let ids = if stack.created { &mut self.added } else { &mut self.updated };
+        ids.push(stack.item_id.clone());
+        stack.item_id
+    }
+
+    fn state(&self, tx: &mut Tx<'_>, player: &str) -> Work<Json> {
+        let added = bag::items(tx, &self.added, None)?;
+        let updated = bag::items(tx, &self.updated, None)?;
+        let used = bag::state(tx, player)?.used_slots;
+        let totals = bag::material_totals(tx, player)?;
+        bag::inventory_updates(&self.removed, &added, &updated, used, Some(&totals))
+    }
+}
+
+pub(super) fn turns(s: &tax::Spend) -> Json {
+    turn_spend_json(s.previous, s.spent, s.current, s.last, s.wait)
+}
+
+pub(super) fn extend(target: &mut Json, extra: Json) {
+    if let (Json::Object(fields), Json::Object(other)) = (target, extra) { fields.extend(other); }
+}
+
+fn xp(g: &growth::Grant) -> Json {
+    object! {
+        "skillType": g.skill_type.as_str(), "xpGained": g.xp_gained, "xpAfterEfficiency": g.boosted_xp_after_efficiency,
+        "efficiency": g.efficiency, "leveledUp": g.skill_leveled_up, "newLevel": g.new_level, "atDailyCap": g.at_daily_cap,
+        "newTotalXp": g.new_total_xp as f64, "newDailyXpGained": f64::from(g.new_daily_xp_gained), "characterXpGain": g.character_xp_gain,
+        "characterXpAfter": g.character_xp_after as f64, "characterLevelBefore": f64::from(g.character_level_before),
+        "characterLevelAfter": g.character_level_after, "attributePointsAfter": f64::from(g.attribute_points_after),
+        "characterLeveledUp": g.character_leveled_up,
+    }
+}
+
+
+pub(super) fn owned_gear(tx: &mut Tx<'_>, player: &str, id: &str) -> Work<Result<(Item, ItemTemplate), Refusal>> {
+    let Some((item, t)) = load_item_with_template(tx, id)?.filter(|(i, _)| i.owner_id == player) else {
+        return Ok(Err(api::refusal(404, "NOT_FOUND", "Item not found")));
+    };
+    if !matches!(t.item_type.as_str(), "weapon" | "armor") {
+        return Ok(Err(api::refusal(400, "INVALID_ITEM_TYPE", "Only weapons/armor can be used for this action")));
+    }
+    if item.quantity != 1 {
+        return Ok(Err(api::refusal(400, "INVALID_STACK", "Cannot perform this action on stacked items")));
+    }
+    if is_equipped(tx, player, id)? {
+        return Ok(Err(api::refusal(400, "ITEM_EQUIPPED", "Cannot perform this action on an equipped item")));
+    }
+    Ok(Ok((item, t)))
+}
+
+pub(super) fn recipe_for(tx: &mut Tx<'_>, id: &str) -> Work<Option<CraftingRecipe>> {
+    let sql = format!("{} WHERE result_template_id=$1::text LIMIT 1", rows::crafting_recipes::TABLE.select());
+    tx.ask(&sql, &[&id])?.get(0).map(CraftingRecipe::read).transpose()
+}
+
+pub(super) fn discounted(tx: &mut Tx<'_>, player: &str, r: &CraftingRecipe, price: u32) -> Work<u32> {
+    if !is_skill_type(&r.skill_type) || !known(tx, player, r)? { return Ok(price); }
+    let level = growth::skill_level(tx, player, &r.skill_type)?;
+    Ok(rarity::discounted(price, level.max(0) as u32, r.required_level.max(0) as u32))
+}
+
+impl Goods {
+    pub(super) fn workshop(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let lock = onlineevents::check_activity(tx, &self.player)?;
+        let mut done = match lock.refusal {
+            Some(err) => self.fail(&err),
+            None => self.at_facility(tx)?,
+        };
+        if done.status >= 400 && lock.cleared_stale_site { done.save_refusal = true; }
+        Ok(done)
+    }
+
+    fn at_facility(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let p = &self.player;
+        if let Err(e) = assert_not_recovering(tx, p)? { return Ok(self.fail(&e)); }
+        if matches!(self.action, Action::Craft(..)) {
+            if let Err(e) = bag::assert_not_over_encumbered(tx, p)? { return Ok(self.fail(&e)); }
+        }
+        let rows = tx.ask("SELECT p.current_zone_id,z.name,z.max_crafting_level FROM players p
+            LEFT JOIN zones z ON z.id=p.current_zone_id WHERE p.id=$1::text", &[&p])?;
+        let no_zone = || self.error(400, "NO_ZONE", "You must be in a zone to craft");
+        let Some(row) = rows.get(0) else { return Ok(no_zone()) };
+        let Some(id) = rowbase::text(row, 0)? else {
+            return Ok(no_zone());
+        };
+        let Some(name) = rowbase::text(row, 1)? else { return Ok(self.error(400, "NO_ZONE", "Current zone not found")) };
+        let limit = rowbase::int(row, 2)?;
+        if limit == Some(0) {
+            return Ok(self.error(400, "NO_CRAFTING_FACILITY", "No crafting facilities available here. Travel to a town to craft."));
+        }
+        match &self.action {
+            Action::Forge(id, other, reroll) => self.forge(tx, id, other, *reroll),
+            Action::Craft(recipe, qty) => self.craft(tx, Zone { id, name, limit }, recipe, *qty),
+            _ => Err(Fault::BadRow),
+        }
+    }
+
+    pub(super) fn grant(&self, tx: &mut Tx<'_>, id: &str, rarity: &str, qty: u32) -> Work<Done> {
+        let p = &self.player;
+        let t = template(tx, id)?.ok_or(Fault::BadRow)?;
+        let mut changes = Changes::default();
+        let mut audit = object! { "templateId": id, "templateName": t.name.as_str(), "rarity": rarity, "quantity": qty };
+        let mut answer = object! { "success": true };
+        if t.stackable {
+            let stack = match bag::add_stackable(tx, p, id, qty as i32, false)? {
+                Ok(s) => s, Err(e) => return Ok(self.fail(&e)),
+            };
+            append(&mut answer, "item", object! {
+                "itemId": stack.item_id.as_str(), "quantity": f64::from(stack.quantity), "created": stack.created,
+            });
+            changes.stack(stack);
+            append(&mut audit, "stackable", Json::from(true));
+        } else {
+            let pool = roll::Pool::read(&t)?;
+            let rank = roll::rank(rarity).ok_or(Fault::BadRow)?;
+            let mut items = Vec::new();
+            for _ in 0..qty {
+                let stats = pool.bonus(tx, rank);
+                let item = piece(tx, p, id, rarity, Some(t.max_durability), stats.as_ref(), false)?;
+                items.push(raw_item(&item)?);
+                changes.added.push(item.id);
+            }
+            append(&mut audit, "itemCount", Json::from(qty));
+            append(&mut answer, "items", Json::List(items));
+        }
+        append(&mut answer, "stateUpdates", changes.state(tx, p)?);
+        progress::admin_audit(tx, p, "grant_item", &audit)?;
+        Ok(json(200, &answer))
+    }
+
+    fn craft(&self, tx: &mut Tx<'_>, zone: Zone, recipe: &str, qty: u32) -> Work<Done> {
+        let p = &self.player;
+        let sql = format!("{} WHERE id=$1::text", rows::crafting_recipes::TABLE.select());
+        let Some(r) = tx.ask(&sql, &[&recipe])?.get(0).map(CraftingRecipe::read).transpose()? else {
+            return Ok(self.error(404, "NOT_FOUND", "Recipe not found"));
+        };
+        if !is_skill_type(&r.skill_type) {
+            return Ok(self.error(400, "INVALID_RECIPE", "Recipe has invalid skillType"));
+        }
+        let level = growth::skill_level(tx, p, &r.skill_type)?;
+        let need = r.required_level;
+        if level < need { return Ok(self.error(400, "INSUFFICIENT_LEVEL", "Insufficient crafting level")); }
+        if let Some(max) = zone.limit.filter(|&max| need > max) {
+            return Ok(self.error(400, "FORGE_LEVEL_TOO_LOW", &format!(
+                "{}'s forge can only craft up to level {max} recipes. This recipe requires level {need}.", zone.name)));
+        }
+        if !known(tx, p, &r)? {
+            return Ok(self.error(403, "RECIPE_NOT_UNLOCKED", "Advanced recipe is not unlocked yet"));
+        }
+        let materials = inventory::parse_materials(&r.materials)?;
+        let mut required: Vec<(String, i32)> = Vec::new();
+        for (id, amount) in &materials {
+            let Some(n) = amount.checked_mul(qty as i32) else {
+                return Ok(self.error(400, "INSUFFICIENT_ITEMS", "Insufficient materials"));
+            };
+            if let Some((_, total)) = required.iter_mut().find(|(key, _)| key == id) {
+                *total = total.checked_add(n).ok_or(Fault::BadRow)?;
+            } else {
+                required.push((id.clone(), n));
+            }
+        }
+        for (id, amount) in &required {
+            if vex::total_owned_by_template(tx, p, id)? < i64::from(*amount) {
+                return Ok(self.error(400, "INSUFFICIENT_ITEMS", "Insufficient materials"));
+            }
+        }
+        let t = template(tx, &r.result_template_id)?.ok_or(Fault::BadRow)?;
+        let slots = if t.stackable {
+            let existing = tx.ask("SELECT 1 FROM items WHERE owner_id=$1::text AND template_id=$2::text AND NOT in_stash LIMIT 1",
+                &[&p, &t.id])?;
+            u32::from(existing.get(0).is_none())
+        } else { qty };
+        if slots > bag::state(tx, p)?.available_slots {
+            return Ok(self.error(400, "BACKPACK_FULL", "Backpack is full. Make space before crafting."));
+        }
+
+        let scroll = growth::buff(tx, p, "crafting_crit")?.map_or(0.0, |b| b.bonus);
+        let guild = tax::modifiers(tx, p)?;
+        let percent = (level.saturating_sub(need) / 10).saturating_mul(5);
+        let max = matches!(t.item_type.as_str(), "weapon" | "armor").then(||
+            (f64::from(t.max_durability) * (1.0 + f64::from(percent) / 100.0)).floor() as i32);
+        let durability = match max {
+            None => Json::Null,
+            Some(value) => object! {
+                "baseMax": f64::from(t.max_durability), "durabilityBonusPct": f64::from(percent), "craftedMax": f64::from(value),
+            },
+        };
+        let cost = u32::try_from(r.turn_cost).ok().and_then(|n| n.checked_mul(qty)).ok_or(Fault::BadRow)?;
+        let reward = u32::try_from(r.xp_reward).ok().and_then(|n| n.checked_mul(qty)).ok_or(Fault::BadRow)?;
+        let spent = match tax::spend(tx, p, cost)? {
+            Ok(s) => s, Err(e) => return Ok(self.fail(&e)),
+        };
+        let mut changes = Changes::default();
+        for (id, amount) in required {
+            let c = bag::consume(tx, p, &id, amount)?.map_err(|_| Fault::BadRow)?;
+            changes.removed.extend(c.fully_consumed_ids);
+            changes.updated.extend(c.partially_consumed_ids);
+        }
+        let mut ids = Vec::new();
+        let mut details = Vec::new();
+        let mut tiers = Vec::new();
+        if t.stackable {
+            let stack = bag::add_stackable(tx, p, &t.id, qty as i32, false)?.map_err(|_| Fault::BadRow)?;
+            if stack.created && max.is_some() {
+                tx.ask("UPDATE items SET max_durability=$2::integer,current_durability=$2::integer WHERE id=$1::text",
+                    &[&stack.item_id, &max])?;
+            }
+            ids.push(changes.stack(stack));
+        } else {
+            let champion = growth::premium(tx, p)?;
+            let luck = gear::stats(tx, p)?.luck + ((guild.crafting_crit + scroll).max(0.0) / 0.002).floor();
+            let pool = roll::Pool::read(&t)?;
+            for _ in 0..qty {
+                let tier = pool.critical(tx, level.clamp(0, 100) as u32, need.clamp(0, 100) as u32, luck as u32, champion);
+                let rarity = roll::rarity(tier)?;
+                let bonus = pool.bonus(tx, tier);
+                let item = piece(tx, p, &t.id, rarity, max, bonus.as_ref(), false)?;
+                let mut detail = object! { "id": item.id.as_str(), "isCrit": bonus.is_some(), "rarity": rarity };
+                if let Some(b) = bonus { append(&mut detail, "bonusStats", b); }
+                details.push(detail);
+                tiers.push(tier);
+                ids.push(item.id.clone());
+                changes.added.push(item.id);
+            }
+        }
+        if scroll > 0.0 { growth::consume_buff(tx, p, "crafting_crit")?; }
+        let grant = growth::grant_skill_xp(tx, p, &r.skill_type, reward, Some(guild.xp_boost))?;
+        let mut dues = Dues { tax: Some(spent.tax.clone()), xp: qty.saturating_mul(2), contracts: vec![("craft_items", qty)], joined: false };
+        let rare = tiers.iter().filter(|&&n| n >= 2).count() as u32;
+        if rare > 0 { dues.contracts.push(("craft_rare", rare)); }
+        let mut quests = Vec::new();
+        for &(key, amount) in &dues.contracts {
+            quests.extend(progress::track(tx, p, key, amount, &progress::Metadata::default())?);
+        }
+        let mut counts = vec![("totalTurnsSpent", spent.spent)];
+        let mut keys = Vec::new();
+        if t.item_type != "resource" {
+            counts.push(("totalCrafts", qty));
+            keys.push("totalCrafts");
+            for (tier, key) in [(2, "totalRaresCrafted"), (3, "totalEpicsCrafted"), (4, "totalLegendariesCrafted")] {
+                let count = tiers.iter().filter(|&&n| n == tier).count() as u32;
+                if count > 0 { keys.push(key); counts.push((key, count)); }
+            }
+        }
+        if grant.new_level > 0 { keys.push("highestSkillLevel"); }
+        if grant.character_leveled_up { keys.push("highestCharacterLevel"); }
+        let mut live = Vec::new();
+        progress::achieve(tx, p, &counts, Some(&keys), &[], &mut live)?;
+        let crafted = object! {
+            "recipeId": recipe, "resultTemplateId": t.id.as_str(), "quantity": qty, "craftedItemIds": ids,
+        };
+        let mut result = crafted.clone();
+        let ingredients: Vec<Json> = materials.into_iter().map(|(id, n)| object! {
+            "templateId": id, "quantity": f64::from(n),
+        }).collect();
+        let details = Json::List(details);
+        let xp = xp(&grant);
+        extend(&mut result, object! {
+            "skillType": r.skill_type.as_str(), "requiredLevel": f64::from(need), "turnCost": f64::from(r.turn_cost),
+            "materials": Json::List(ingredients), "craftedItemDetails": details.clone(), "durability": durability, "xp": xp.clone(),
+        });
+        let log = progress::log(tx, p, "crafting", spent.spent, &result)?;
+        if let Some(tier) = tiers.into_iter().max().filter(|&n| n >= 2) {
+            onlinenews::activity(tx, &onlinenews::Activity {
+                event_type: "craft_crit".to_string(), global: false, zone_id: Some(zone.id),
+                actor_player_id: Some(p.clone()), actor_username: Some(self.username.clone()),
+                subject_name: Some(t.name), subject_rarity: Some(roll::rarity(tier)?.to_string()),
+                metadata: object! { "skillType": r.skill_type },
+            }, &mut live)?;
+        }
+        let mut state = changes.state(tx, p)?;
+        extend(&mut state, bag::updates(tx, p, &[bag::Field::Skills, bag::Field::CharacterProgression])?);
+        let mut answer = object! {
+            "logId": log.id, "turns": turns(&spent), "crafted": crafted, "craftedItemDetails": details,
+            "xp": xp, "tax": tax::info(&spent.tax)?, "stateUpdates": state,
+        };
+        if !quests.is_empty() { append(&mut answer, "questProgress", Json::List(quests)); }
+        if scroll > 0.0 {
+            append(&mut answer, "activeEvents", Json::List(vec![object! {
+                "title": "Crafting Crit Scroll", "effectType": "crafting_crit_up", "effectValue": scroll, "isGlobal": false,
+            }]));
+        }
+        let mut done = json(200, &answer);
+        done.live = live;
+        onlinesettle::settle(tx, p, &dues, &mut done.live)?;
+        Ok(done)
+    }
+}

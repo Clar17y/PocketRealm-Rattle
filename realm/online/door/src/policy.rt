@@ -87,6 +87,10 @@ impl Policy {
         if let Some(origin) = &headers.origin {
             if !self.origins.contains(origin) && !(self.development && local(origin)) {
                 headers.denied = true;
+                if headers.polling {
+                    let body = r#"{"code":3,"message":"Bad request"}"#.to_string();
+                    return (headers, Some(Answer { status: 400, body, ..Answer::default() }));
+                }
                 return (headers, Some(self.refuse("", "origin")));
             }
         }

@@ -122,7 +122,8 @@ fn public_bets(tx: &mut Tx<'_>, round_id: &str) -> Work<Vec<Json>> {
 }
 
 fn latest_round(tx: &mut Tx<'_>) -> Work<Option<RouletteRound>> {
-    let query = format!("{} ORDER BY spin_number DESC LIMIT 1", roulette_rounds::TABLE.select());
+    let query = format!("{} WHERE result IS NULL OR resolved_at >= started_at + INTERVAL '60 seconds' \
+                         ORDER BY spin_number DESC LIMIT 1", roulette_rounds::TABLE.select());
     tx.ask(&query, &[])?.get(0).map(RouletteRound::read).transpose()
 }
 
@@ -224,7 +225,7 @@ fn settle_round(tx: &mut Tx<'_>, round: &RouletteRound, live: &mut Vec<Live>) ->
         if total <= 0 { continue; }
         let total_i32 = i32::try_from(total).map_err(|_| Fault::BadRow)?;
         let rows = tx.ask(
-            "UPDATE players SET gold = LEAST(2147483647::bigint, gold::bigint + $2::bigint)::integer \
+            "UPDATE players SET gold = gold + $2::integer \
              WHERE id = $1::text RETURNING gold",
             &[pid, &total_i32],
         )?;
@@ -276,19 +277,7 @@ impl Office {
         let new_gold = updated.get(0).and_then(|r| r.get_i32(0).ok().flatten()).ok_or(Fault::BadRow)?;
 
         let mut live = Vec::new();
-        let now_ms = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
-        tx.ask(
-            "INSERT INTO player_stats (player_id, total_turns_exchanged, updated_at) \
-             VALUES ($1::text, $2::integer, (TIMESTAMP 'epoch' + ($3::bigint / 86400000) * INTERVAL '1 day' \
-               + ($3::bigint % 86400000) * INTERVAL '1 ms')) \
-             ON CONFLICT (player_id) DO UPDATE SET \
-               total_turns_exchanged = player_stats.total_turns_exchanged + $2::integer, \
-               updated_at = (TIMESTAMP 'epoch' + ($3::bigint / 86400000) * INTERVAL '1 day' \
-                 + ($3::bigint % 86400000) * INTERVAL '1 ms')",
-            &[&sender.player, &gold_gained, &now_ms],
-        )?;
-        let unlocked = onlineprogress::check(tx, &sender.player, &["totalTurnsExchanged"], None)?;
-        onlineprogress::emit(tx, &sender.player, &unlocked, &mut live)?;
+        onlineprogress::achieve(tx, &sender.player, &[("totalTurnsExchanged", turns)], None, &[], &mut live)?;
         update_peak_gold(tx, &sender.player, new_gold, &mut live)?;
 
         let mut done = json(200, &object! {
@@ -307,6 +296,19 @@ impl Office {
         let latest = latest_round(tx)?;
 
         if let Some(round) = latest {
+            // Snapshot reads discard live events. A phase transition needs the write path
+            // (including the complete locked roster before drawing a number).
+            if tx.roots.is_empty() {
+                let elapsed = now_ms.saturating_sub(round.started_at);
+                let phase = if round.result.is_some() || elapsed >= ROUND_DURATION_MS { "result" }
+                    else if elapsed >= BETTING_WINDOW_MS { "spinning" } else { "betting" };
+                let repeated = LAST_PHASE.lock().ok().is_some_and(|guard| {
+                    guard.as_ref().is_some_and(|(id, p)| id == &round.id && *p == phase)
+                });
+                if !repeated || (round.result.is_none() && elapsed >= ROUND_DURATION_MS) {
+                    tx.ask("SELECT id FROM roulette_rounds WHERE id=$1::text FOR NO KEY UPDATE", &[&round.id])?;
+                }
+            }
             if let Some(res) = round.result {
                 let resolved_at = round.resolved_at.unwrap_or(round.started_at);
                 if now_ms.saturating_sub(resolved_at) < RESULT_DISPLAY_MS {
@@ -387,6 +389,7 @@ impl Office {
         let mut live = Vec::new();
         let latest = latest_round(tx)?;
 
+        let opening = latest.as_ref().is_none_or(|r| r.result.is_some());
         let round = match latest {
             Some(r) if r.result.is_some() => {
                 let resolved_at = r.resolved_at.unwrap_or(r.started_at);
@@ -415,7 +418,9 @@ impl Office {
 
         let amount_i32 = i32::try_from(input.amount).map_err(|_| Fault::BadRow)?;
         if current_gold < amount_i32 {
-            return Ok(self.error(400, "INSUFFICIENT_GOLD", "Insufficient gold"));
+            let mut done = self.error(400, "INSUFFICIENT_GOLD", "Insufficient gold");
+            done.save_refusal = opening;
+            return Ok(done);
         }
 
         let count_rows = tx.ask(
@@ -433,7 +438,9 @@ impl Office {
             &[&sender.player, &amount_i32],
         )?;
         let Some(prow) = updated.get(0) else {
-            return Ok(self.error(400, "INSUFFICIENT_GOLD", "Insufficient gold"));
+            let mut done = self.error(400, "INSUFFICIENT_GOLD", "Insufficient gold");
+            done.save_refusal = opening;
+            return Ok(done);
         };
         let gold_remaining = prow.get_i32(0).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
         let username = prow.get_text(1).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?.to_string();
@@ -463,19 +470,8 @@ impl Office {
         let _ = onlineprogress::track(tx, &sender.player, "casino_bets", 1, &Metadata::default())?;
         let _ = onlineprogress::track(tx, &sender.player, "casino_wagers", input.amount, &Metadata::default())?;
 
-        tx.ask(
-            "INSERT INTO player_stats (player_id, total_bets_placed, total_gold_wagered, updated_at) \
-             VALUES ($1::text, 1, $2::integer, (TIMESTAMP 'epoch' + ($3::bigint / 86400000) * INTERVAL '1 day' \
-               + ($3::bigint % 86400000) * INTERVAL '1 ms')) \
-             ON CONFLICT (player_id) DO UPDATE SET \
-               total_bets_placed = player_stats.total_bets_placed + 1, \
-               total_gold_wagered = player_stats.total_gold_wagered + $2::integer, \
-               updated_at = (TIMESTAMP 'epoch' + ($3::bigint / 86400000) * INTERVAL '1 day' \
-                 + ($3::bigint % 86400000) * INTERVAL '1 ms')",
-            &[&sender.player, &amount_i32, &now_ms],
-        )?;
-        let unlocked = onlineprogress::check(tx, &sender.player, &["totalBetsPlaced", "totalGoldWagered"], None)?;
-        onlineprogress::emit(tx, &sender.player, &unlocked, &mut live)?;
+        onlineprogress::achieve(tx, &sender.player,
+            &[("totalBetsPlaced", 1), ("totalGoldWagered", input.amount)], None, &[], &mut live)?;
 
         let mut done = json(200, &object! {
             "roundId": round.id,
@@ -558,18 +554,18 @@ impl Act for DueRoulette {
 
     fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
         let Some(round) = latest_round(tx)? else {
-            return Ok(Done { status: 204, ..Done::default() });
+            return Ok(no_content(Vec::new()));
         };
         if round.result.is_some() {
-            return Ok(Done { status: 204, ..Done::default() });
+            return Ok(no_content(Vec::new()));
         }
         let now_ms = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
         if now_ms.saturating_sub(round.started_at) < ROUND_DURATION_MS {
-            return Ok(Done { status: 204, ..Done::default() });
+            return Ok(no_content(Vec::new()));
         }
         let mut live = Vec::new();
         let res = settle_round(tx, &round, &mut live)?;
         emit_phase(&round.id, "result", 0, Some(res), None, &mut live);
-        Ok(Done { status: 204, live, ..Done::default() })
+        Ok(no_content(live))
     }
 }

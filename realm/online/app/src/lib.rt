@@ -84,9 +84,17 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
     let (Some(each), Some(hashes)) = (setting("PER_ADDRESS", 256), setting("PASSWORD_THREADS", 2))
         else { return complain("PER_ADDRESS and PASSWORD_THREADS have to be numbers.") };
     let limits = onlinedoor::Limits { address: each, ..onlinedoor::Limits::default() };
-    let Some(source) = Source::new(&address, Limits { kept, ..Limits::default() }) else { return complain("The list of authorities is empty or can't be read.") };
+    let options = Limits { kept, ..Limits::default() };
+    let Some(source) = Source::new(&address, options) else { return complain("The list of authorities is empty or can't be read.") };
     let fixture = only.is_some() && env::var("REFERENCE_SECONDS").is_ok();
     if let Err(message) = schema(&source, fixture) { return complain(message); }
+    // After checking the disposable database, give every worker an unreachable address.
+    // Standstill exercises the same health checks as an outage during play.
+    let source = if only.is_some() && env::var("REFERENCE_DEGRADED").as_deref() == Ok("1") {
+        let offline = Address::read("postgresql://trial@127.0.0.1:1/pocketrealm_parity");
+        let Some(source) = offline.and_then(|a| Source::new(&a, options)) else { return complain("Invalid outage fixture.") };
+        source
+    } else { source };
     let trial = address.database == "pocketrealm_parity" && env::var("ONLINE_TRIAL").as_deref() == Ok("1");
     let host = env::var("HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
     let Ok(listener) = u16::try_from(port).map_err(|_| ()).and_then(|port| TcpListener::bind((host.as_str(), port)).map_err(|_| ())) else { return complain("The port isn't free.") };
@@ -105,6 +113,8 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
 
     let mut game = Game {
         board: board.clone(), secret: secret.into_bytes(), seed, trial,
+        ttl: onlineentry::Lifetimes::new(&env::var("ACCESS_TOKEN_TTL_MINUTES").unwrap_or_default(),
+                                         &env::var("REFRESH_TOKEN_TTL_DAYS").unwrap_or_default()),
         stopping: only.is_some() && env::var("REFERENCE_DRAINING").as_deref() == Ok("1"),
         visits: Default::default(), visitor: None,
     };
