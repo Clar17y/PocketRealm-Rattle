@@ -10,7 +10,7 @@ import tempfile
 import time
 
 from concurrent.futures import ThreadPoolExecutor
-from check import Proxy, Session, put, receipts, recording, run_tests, server, soon, sql, token, turns, until, waits, warm_visit
+from check import Proxy, Session, example, put, receipts, recording, run_tests, server, soon, sql, token, turns, until, waits, warm_visit
 import rows
 
 
@@ -185,6 +185,42 @@ def admin(program):
         assert sql("SELECT jsonb_array_length(expedition_attempt_logs) FROM guild_expeditions") == [["1"]]
         assert post("admin/expedition/reset-cooldowns")["expeditionsReset"] == 1
     print("  admin created five bots once across lost COMMIT, checked skills, slots, abandonment and cleanup")
+
+
+def reset_locks(program):
+    """A second run finishes while the reset waits for the first one."""
+    before_step("conquest", "clear-room-1")
+    leader, account = sql("""SELECT p.id,p.account_id FROM players p JOIN guild_members m ON m.player_id=p.id
+                              WHERE m.role='leader'""")[0]
+    sql(f"""UPDATE accounts SET role='admin' WHERE id='{account}';
+        UPDATE guild_expeditions SET status='completed',completed_at=now();
+        INSERT INTO guild_expeditions(id,guild_id,tier,status,total_rooms,room_definitions,launched_by,theme_id)
+            SELECT 'late',guild_id,tier,'recruiting',total_rooms,room_definitions,launched_by,theme_id FROM guild_expeditions;""")
+    with server(program) as s, ThreadPoolExecutor(1) as pool:
+        s.tokens[leader] = token(leader, accountId=account, role="admin")
+        warm_visit(s, leader, fixed=False)
+        first, second = Session(), Session()
+        try:
+            first.ask("BEGIN; SELECT id FROM guild_expeditions WHERE status='completed' FOR NO KEY UPDATE;")
+            job = pool.submit(s.ask, "POST", "/api/v1/admin/expedition/reset-cooldowns", leader, {})
+            waits()
+            free = f"""SELECT id FROM players WHERE id='{leader}' FOR NO KEY UPDATE SKIP LOCKED;
+                       SELECT id FROM guilds FOR NO KEY UPDATE SKIP LOCKED;"""
+            assert len(sql(free)) == 2, "reset took the admin or guild before the completed run"
+            assert sql("SELECT id FROM guild_expeditions WHERE id='late' FOR NO KEY UPDATE SKIP LOCKED") == [["late"]]
+            second.ask("BEGIN; UPDATE guild_expeditions SET status='failed',completed_at=now() WHERE id='late';")
+            second.ask("COMMIT; BEGIN; SELECT id FROM guild_expeditions WHERE id='late' FOR NO KEY UPDATE;")
+            first.ask("COMMIT;")
+            waits()
+            assert len(sql(free)) == 2, "newly finished run was not replanned"
+            first.ask(f"BEGIN; SELECT id FROM players WHERE id<>'{leader}' FOR NO KEY UPDATE;")
+            second.ask("COMMIT;")
+            status, body, _ = job.result(timeout=5)
+            assert status == 200 and body["expeditionsReset"] == 2, (status, body)
+            assert sql("SELECT count(*) FROM guild_expeditions WHERE completed_at=TIMESTAMP '2000-01-01'") == [["2"]]
+        finally:
+            first.close()
+            second.close()
 
 
 def active_order(program):
@@ -669,6 +705,33 @@ def timers(program):
     print("  real pending expedition reported without timer drift")
 
 
+def roster(_program):
+    """The worker example also needs actual rows for its three game roots."""
+    launch = recording("conquest")["steps"][0]
+    spawn = recording("bossfall")["steps"][0]
+    rows.load(rows.tables(), launch["setup"] + launch["rows"] + spawn["rows"])
+    sql("""UPDATE boss_encounters SET id='boss';
+           UPDATE guild_expeditions SET id='run';
+           INSERT INTO roulette_rounds(id,started_at) VALUES ('wheel',now());""")
+    roots = [("boss_encounters", "boss"), ("guild_expeditions", "run"), ("roulette_rounds", "wheel")]
+    holder = Session()
+    try:
+        holder.ask("BEGIN; SELECT pg_advisory_xact_lock(88::bigint);")
+        with ThreadPoolExecutor(1) as pool:
+            job = pool.submit(example, "roster", 1)
+            try:
+                waits()
+                for table, key in roots:
+                    query = f"SELECT id FROM {table} WHERE id='{key}'"
+                    assert sql(query) == [[key]], table
+                    assert not sql(query + " FOR NO KEY UPDATE SKIP LOCKED"), table
+            finally:
+                holder.ask("ROLLBACK;")
+            assert job.result()[1] == "answer 200 roster"
+    finally:
+        holder.close()
+
+
 def batch(boss, count):
     """Independent guilds of eight. Keep one real recorded room or boss as the template."""
     if boss:
@@ -728,6 +791,24 @@ def broken_pair(boss):
     else:
         sql(f"UPDATE guild_expeditions SET theme_id='missing' WHERE id='{bad[0]}'")
     return bad, good
+
+
+def takeover(_program):
+    """The offline check identifies all three kinds of incompatible imported fight."""
+    from hosted import PLAIN, command
+
+    bad = batch(True, 9)[0][0]
+    sql(f"""UPDATE boss_encounters SET mob_template_id=(SELECT id FROM mob_templates WHERE name NOT IN
+                ('Alpha Wolf','Ancient Spirit') LIMIT 1) WHERE id='{bad}';
+            UPDATE boss_participants SET encounter_id='{bad}' WHERE player_id IN
+                (SELECT id FROM players WHERE username LIKE 'Ranger%');
+            INSERT INTO guild_expeditions(id,guild_id,tier,total_rooms,room_definitions,launched_by)
+                SELECT 'no-theme',id,1,1,'[{{}}]',leader_id FROM guilds LIMIT 1;""")
+    result = command("check", DATABASE_URL=PLAIN, ALLOW_INSECURE_DATABASE="1")
+    assert result.returncode == 1, result.returncode
+    for issue in (f'boss_encounters.mob_template_id "{bad}"', f'boss_participants.count "{bad}/1"',
+                  'guild_expeditions.theme_id "no-theme"'):
+        assert issue in result.stdout.splitlines(), issue
 
 
 def isolated(program, boss):
@@ -836,6 +917,9 @@ def event_failure(program):
 
 
 TESTS = {
+    "roster": roster,
+    "takeover": takeover,
+    "reset_locks": reset_locks,
     "waiting_auto": lambda p: waiting_order(p, "auto-resolve", "playing"),
     "waiting_force": lambda p: waiting_order(p, "force-round", "playing"),
     "starting_auto": lambda p: waiting_order(p, "auto-resolve", "recruiting"),

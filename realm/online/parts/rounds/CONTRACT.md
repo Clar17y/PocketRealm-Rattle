@@ -41,6 +41,9 @@ entire change, including rewards, and the board delivers messages after commit.
   inactive run, or its wipe count, room and round, before waiting for the lock and across retries.
   A room already under way refuses auto-resolve even if the next room opens during the wait.
   If another action wins an eligible round, force-round reports progress and auto-resolve returns 409.
+* Cooldown reset locks the guild's completed and failed expeditions before the administrator and
+  guild, without locking former parties. A different set under the guild lock requires a new plan.
+  Bot fill locks recruiting expeditions and their parties.
 * Each room fixes combat stats for up to two hours. Plans and potions refresh every turn. The private
   table `rattle.expedition_fights` stores stats across requests. A cache miss reloads from player rows.
   Clearing a room, wiping or abandoning drops the cache. Automatic resolution runs up to 100 rounds.
@@ -53,6 +56,13 @@ entire change, including rewards, and the board delivers messages after commit.
 * The 64-player capacity is intentional. Administrative boss spawns require one of the two combat
   templates supported by `bossfight`, Alpha Wolf or Ancient Spirit. An unsupported mob receives 400
   `INVALID_BOSS` instead of creating an encounter that cannot be resolved.
+* Before taking over an existing database, run `./online check`. The original can leave a boss
+  with another creature, more than 64 signups in one boss round, or an expedition without a theme.
+  The check reports the encounter, encounter and round, or expedition ID respectively. It also
+  reports unknown themes. These rows can stall the affected fight. An open boss can also prevent
+  the next scheduled boss from spawning. Have an administrator cancel the boss event or a guild
+  officer abandon the expedition. Cancellation frees the slot but the check also examines history,
+  so correct the reported rows on a copy and repeat the check before switching servers.
 * The application checks zone membership asynchronously. On a boss kill private achievements and
   world chat can reach the client before earlier zone messages. This changes delivery order and the
   comparison's mapping of chat IDs in messages and activity rows. The part queues each achievement and
