@@ -27,7 +27,7 @@ def form(name, rev, node=None):
     label = "Confirm reset · 50,000 turns" if reset else "Learn " + bench.STARTERS[node][0]
     return (f'<form method="post" action="/c/{name}/play/{action}">'
             f'<input type="hidden" name="player" value="{name}">'
-            f'<input type="hidden" name="rev" value="{rev}">{field}<button>{label}</button></form>')
+            f'<input type="hidden" name="rev" value="{rev}"><input type="hidden" name="terms" value="0-0-0">{field}<button>{label}</button></form>')
 
 
 def body(plan, mode):
@@ -130,8 +130,8 @@ class Workload(unittest.TestCase):
             tree = prefix + "/talents/" + TREES[plan.node//18]
             self.assertEqual(path, ("/play/create", tree, prefix+"/play/talent", tree, prefix+"/play/respec")[j])
             self.assertEqual(fields, (dict(name=name), None,
-                                      [("player", name), ("rev", "1"), ("node", str(plan.node))], None,
-                                      [("player", name), ("rev", "2")])[j])
+                                      [("player", name), ("rev", "1"), ("terms", "0-0-0"), ("node", str(plan.node))], None,
+                                      [("player", name), ("rev", "2"), ("terms", "0-0-0")])[j])
             if fault != mode:
                 clock += 50 if j == 0 else 4*i+j
             target = bench.sibling(root, name)
@@ -162,8 +162,8 @@ class Workload(unittest.TestCase):
             group = bench.group("game", "assets", 1, self.root, plans, self.summary)
         self.assertEqual(calls, 100)
         self.assertEqual(stale, [
-            ("/c/Talent_20/play/talent", [("player", "Talent_20"), ("rev", "1"), ("node", "55")]),
-            ("/c/Talent_20/play/respec", [("player", "Talent_20"), ("rev", "2")])])
+            ("/c/Talent_20/play/talent", [("player", "Talent_20"), ("rev", "1"), ("terms", "0-0-0"), ("node", "55")]),
+            ("/c/Talent_20/play/respec", [("player", "Talent_20"), ("rev", "2"), ("terms", "0-0-0")])])
         rows = [dict(cycle=i, **dict(zip(MODES, range(4*i-3, 4*i+1)))) for i in range(5, 21)]
         self.assertEqual(group, dict(self.summary, process=1, ready_ns=5, first_talents_ns=15,
                                      elapsed_ns=15+1000+sum(range(1, 81)), peak_kib=234,

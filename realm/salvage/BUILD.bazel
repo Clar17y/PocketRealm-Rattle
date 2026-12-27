@@ -1,0 +1,24 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "salvage",
+    deps = [
+        "//realm/kit:kit",
+        "//realm/wilds:wilds",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "salvage_test",
+    size = "small",
+    crate = ":salvage",
+)
+
+test_suite(
+    name = "salvage_area_test",
+    tests = [
+        ":salvage_test",
+        "//realm/salvage/text:gear_text_test",
+    ],
+)

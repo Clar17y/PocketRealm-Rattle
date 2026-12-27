@@ -1,0 +1,251 @@
+//! Tab-separated commands. Every text travels as hexadecimal UTF-8, with
+//! "-" for an absent one, so that a line can hold any character.
+#![dialect(Rust)]
+
+use chat::{Body, Deed, Message, Pins, Room};
+use chatwords::{Place, PEOPLE, Visitor};
+use std::io::{self, BufRead, BufWriter, Write};
+
+/// One private game with the names that its sentences need.
+struct World {
+    room: Room,
+    pins: Pins,
+    players: u32,
+    created: u64,
+    names: Vec<String>,
+    /// Person, member and activity.
+    said: Vec<(usize, u32, u32)>,
+    visitor: Visitor,
+}
+
+fn number(raw: &str) -> Result<u32, &'static str> {
+    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) { return Err("INVALID_FORM"); }
+    raw.parse().map_err(|_| "INVALID_FORM")
+}
+
+fn time(raw: &str) -> Result<u64, &'static str> {
+    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) { return Err("INVALID_FORM"); }
+    raw.parse().map_err(|_| "INVALID_FORM")
+}
+
+fn text(raw: &str) -> Result<String, &'static str> {
+    if raw.len() % 2 != 0 { return Err("INVALID_FORM"); }
+    let mut bytes = Vec::with_capacity(raw.len() / 2);
+    for pair in raw.as_bytes().chunks(2) {
+        let digits = std::str::from_utf8(pair).map_err(|_| "INVALID_FORM")?;
+        bytes.push(u8::from_str_radix(digits, 16).map_err(|_| "INVALID_FORM")?);
+    }
+    String::from_utf8(bytes).map_err(|_| "INVALID_FORM")
+}
+
+fn optional(raw: &str) -> Result<Option<String>, &'static str> {
+    if raw == "-" { Ok(None) } else { text(raw).map(Some) }
+}
+
+fn hex(value: &str) -> String {
+    value.bytes().map(|b| format!("{:02x}", b)).collect()
+}
+
+fn person(key: &str) -> Option<usize> { PEOPLE.iter().position(|p| p.key == key) }
+
+impl World {
+    fn new(players: u32, created: u64) -> Self {
+        Self { room:Room::new(players, created), pins:Pins::new(), players, created, names:Vec::new(), said:Vec::new(), visitor:Visitor::new() }
+    }
+
+    fn name(&self, number: u32) -> &str {
+        self.names.get(number as usize).map_or("", |n| n.as_str())
+    }
+
+    fn row(&self, m: &Message) -> String {
+        let (sender, words) = match &m.body {
+            Body::Player(sender, words) => (*sender, words.clone()),
+            Body::System(words) => (0, words.clone()),
+            Body::Activity(deed) => (0, chatwords::activity(deed, &pilot(deed.actor), self.name(deed.subject), self.name(deed.place))),
+        };
+        format!("\t{}:{}:{}:{}:{}", m.id, m.kind(), sender, m.at, hex(&words))
+    }
+
+    fn rows(&self, ids: Vec<u32>) -> String {
+        ids.into_iter().filter_map(|id| self.room.get(id)).fold(String::from("OK"), |reply, m| reply + &self.row(m))
+    }
+
+    fn react(&mut self, key: &str, actor: u32, now: u64) -> String {
+        let Some(who) = person(key) else { return String::from("OK\t0") };
+        let said: Vec<u32> = self.said.iter().filter(|s| s.0 == who && s.1 == actor).map(|s| s.2).collect();
+        let Some(id) = self.room.react(PEOPLE[who].role, actor, &said, now) else { return String::from("OK\t0") };
+        self.said.push((who, actor, id));
+        match self.room.get(id).map(|m| &m.body) {
+            Some(Body::Activity(deed)) => format!("OK\t{}\t{}", id,
+                hex(&chatwords::remark(PEOPLE[who].role, deed, &pilot(deed.actor), self.name(deed.subject)))),
+            _ => String::from("OK\t0"),
+        }
+    }
+}
+
+fn pilot(actor: u32) -> String {
+    if actor == 0 { String::from("unknown") } else { format!("Pilot{}", actor) }
+}
+
+fn pair(texts: [String; 2]) -> String {
+    format!("OK\t{}\t{}", hex(&texts[0]), hex(&texts[1]))
+}
+
+fn deed(fields: [&str; 6]) -> Result<Deed, &'static str> {
+    let [event, actor, subject, rarity, craft, place] = fields;
+    Ok(Deed { event:number(event)?, actor:number(actor)?, subject:number(subject)?, rarity:number(rarity)?,
+        craft:number(craft)?, place:number(place)? })
+}
+
+/// What needs no game.
+fn plain(fields: &[&str]) -> Result<Option<String>, &'static str> {
+    let reply = match fields {
+        ["TIDY", raw] => hex(&chatwords::tidy(&text(raw)?)),
+        ["CUT", raw] => hex(&chatwords::cut(&text(raw)?)),
+        ["UNITS", raw] => chat::units(&text(raw)?).to_string(),
+        ["PICK", list] => {
+            let mut loot = Vec::new();
+            for part in list.split(',').filter(|p| !p.is_empty()) { loot.push(number(part)?); }
+            if loot.len() > 1000 { return Err("INVALID_FORM"); }
+            chat::pick(&loot).to_string()
+        }
+        ["SENTENCE", event, actor, subject, rarity, place] => {
+            let place = optional(place)?;
+            let deed = Deed { event:number(event)?, actor:1, subject:0, rarity:number(rarity)?, craft:0, place:place.is_some() as u32 };
+            hex(&chatwords::activity(&deed, &text(actor)?, &text(subject)?, &place.unwrap_or_default()))
+        }
+        ["KEEPER", place, kind, town, thornwall] => {
+            let kind = number(kind)?;
+            let place = match *place {
+                "craft" => Place::Craft(kind),
+                "gathering" => Place::Gathering(kind),
+                "forge" => Place::Forge,
+                "pack" => Place::Pack,
+                "map" => Place::Map,
+                "quests" => Place::Quests,
+                "casino" => Place::Casino,
+                "trophies" => Place::Trophies,
+                "guild" => Place::Guild,
+                _ => return Err("INVALID_FORM"),
+            };
+            chatwords::keeper(place, *town == "1", *thornwall == "1").map_or("-", |i| PEOPLE[i].key).to_string()
+        }
+        ["PERSON", key] => person(key).map_or(String::from("-\t0"), |i| {
+            format!("{}\t{}", hex(PEOPLE[i].name), (PEOPLE[i].role != 0) as u32)
+        }),
+        ["LINES", key, occasion] => {
+            let lines = match person(key) {
+                Some(i) => chatwords::lines(i, number(occasion)?),
+                None => &[],
+            };
+            return Ok(Some(lines.iter().fold(String::from("OK"), |reply, line| reply + "\t" + &hex(line))));
+        }
+        ["STRANGER", lot] => chatwords::stranger(number(lot)?).map_or(String::from("-"), hex),
+        ["APPEARED", boss, zone] => return Ok(Some(pair(chatwords::appeared(&text(boss)?, &text(zone)?)))),
+        ["AWAKENED", boss, zone] => return Ok(Some(pair(chatwords::awakened(&text(boss)?, &text(zone)?)))),
+        ["WIPED", boss, zone] => return Ok(Some(pair(chatwords::wiped(&text(boss)?, &text(zone)?)))),
+        ["STARTED", title, about, zone] => return Ok(Some(pair(chatwords::started(&text(title)?, &text(about)?, &text(zone)?)))),
+        ["ENDED", title, zone] => return Ok(Some(pair(chatwords::ended(&text(title)?, optional(zone)?.as_deref())))),
+        ["EVERYWHERE", title, about] => hex(&chatwords::everywhere(&text(title)?, &text(about)?)),
+        ["CROWNED", count] => hex(&chatwords::crowned(number(count)?)),
+        ["ROUND", round, damage, boss, percent] => {
+            let percent: i64 = percent.parse().map_err(|_| "INVALID_FORM")?;
+            hex(&chatwords::round(number(round)?, time(damage)?, &text(boss)?, percent))
+        }
+        ["ACCESS", kind, scope, zone, guild] => {
+            (chat::access(number(kind)?, number(scope)?, number(zone)?, number(guild)?) as u32).to_string()
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(format!("OK\t{}", reply)))
+}
+
+fn command(world: &mut Option<World>, line: &str) -> Result<String, &'static str> {
+    let fields: Vec<_> = line.split('\t').collect();
+    if let Some(reply) = plain(&fields)? { return Ok(reply); }
+    if let ["START", count, at] = fields.as_slice() {
+        let next = World::new(number(count)?, time(at)?);
+        if !next.room.valid(next.players, next.created, next.created) { return Err("INVALID_STATE"); }
+        *world = Some(next);
+        return Ok(String::from("OK"));
+    }
+    let world = world.as_mut().ok_or("INVALID_STATE")?;
+    match fields.as_slice() {
+        ["NAME", index, raw] => {
+            let index = number(index)? as usize;
+            if index > 9999 { return Err("INVALID_FORM"); }
+            while world.names.len() <= index { world.names.push(String::new()); }
+            world.names[index] = text(raw)?;
+            Ok(String::from("OK"))
+        }
+        ["SEND", actor, rev, channel, scope, zone, guild, at, raw] => {
+            let stored = world.room.send(number(actor)?, number(rev)?, number(channel)?, number(scope)?,
+                number(zone)?, number(guild)?, time(at)?, chatwords::tidy(&text(raw)?))?;
+            Ok(format!("OK\t{}\t{}", stored as u32, world.room.revision))
+        }
+        ["NOTICE", channel, scope, at, raw] => {
+            let id = world.room.notice(number(channel)?, number(scope)?, time(at)?, chatwords::cut(&text(raw)?))?;
+            Ok(format!("OK\t{}", id))
+        }
+        ["ACTIVITY", event, actor, subject, rarity, craft, place, channel, scope, at] => {
+            let deed = deed([event, actor, subject, rarity, craft, place])?;
+            let told = world.room.activity(deed, number(channel)?, number(scope)?, time(at)?)?;
+            Ok(format!("OK\t{}\t{}", told as u32, world.room.revision))
+        }
+        ["REACT", key, actor, now] => {
+            let (actor, now) = (number(actor)?, time(now)?);
+            Ok(world.react(key, actor, now))
+        }
+        ["LOOK", key, now, lot, remark] => {
+            let (who, remark) = (person(key).ok_or("INVALID_FORM")?, optional(remark)?);
+            Ok(format!("OK\t{}", hex(world.visitor.look(who, time(now)?, number(lot)?, || remark))))
+        }
+        ["ACT", key, answer, now] => {
+            world.visitor.act(person(key).ok_or("INVALID_FORM")?, number(answer)?, time(now)?);
+            Ok(String::from("OK"))
+        }
+        ["LEAVE"] => {
+            world.visitor.leave();
+            Ok(String::from("OK"))
+        }
+        ["DISSOLVE", guild, at] => {
+            world.room.dissolve(number(guild)?, time(at)?)?;
+            Ok(String::from("OK"))
+        }
+        ["HISTORY", channel, scope, filter, now] => {
+            Ok(world.rows(world.room.history(number(channel)?, number(scope)?, number(filter)?, time(now)?)))
+        }
+        ["SHELF", now] => Ok(world.rows(world.room.shelf(time(now)?))),
+        ["UNREAD", channel, scope, mark] => {
+            Ok(format!("OK\t{}", world.room.unread(number(channel)?, number(scope)?, number(mark)?, world.room.updated)))
+        }
+        ["PIN", channel, scope, raw, by] => {
+            world.pins.set(number(channel)?, number(scope)?, chatwords::tidy(&text(raw)?), text(by)?)?;
+            Ok(String::from("OK"))
+        }
+        ["UNPIN", channel, scope] => {
+            world.pins.clear(number(channel)?, number(scope)?);
+            Ok(String::from("OK"))
+        }
+        ["PINNED", channel, scope] => Ok(match world.pins.get(number(channel)?, number(scope)?) {
+            Some(pin) => format!("OK\t{}\t{}", hex(&pin.text), hex(&pin.by)),
+            None => String::from("OK"),
+        }),
+        ["STATE", now] => Ok(format!("OK\t{}\t{}\t{}\t{}", world.room.revision, world.room.updated, world.room.messages.len(),
+            world.room.valid(world.players, world.created, time(now)?) as u32)),
+        _ => Err("INVALID_FORM"),
+    }
+}
+
+fn main() -> io::Result<()> {
+    let mut world = None;
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lock().lines() {
+        let line = line?;
+        match command(&mut world, line.trim_end_matches('\r')) {
+            Ok(reply) => writeln!(out, "{}", reply)?,
+            Err(code) => writeln!(out, "ERR\t{}", code)?,
+        }
+    }
+    out.flush()
+}

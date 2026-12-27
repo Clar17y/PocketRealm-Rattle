@@ -1,0 +1,192 @@
+#![dialect(Rust)]
+
+use super::*;
+use atlas::NO_RETURN;
+
+const MONDAY: u64 = 946_857_600_000;
+const WEEK: u64 = 604_800_000;
+
+fn refused(before: Stock, id: u32, earned: u32, now: u64, code: &'static str) {
+    let mut s = before;
+    assert_eq!(buy(&mut s, earned, FIRST, now, id), Err(code));
+    assert_eq!(s, before);
+}
+
+#[test]
+fn slots_and_prices_follow_the_catalogue() {
+    let mut found = 0;
+    for id in 0..40 {
+        let i = slot(id);
+        if i == COUNT { continue; }
+        assert_eq!(ITEMS[i], id);
+        found += 1;
+        let p = product(id).unwrap();
+        let mut s = EMPTY;
+        assert_eq!(buy(&mut s, p.cost, FIRST, FIRST, id), Ok(0));
+        assert_eq!((s.spent, s.bought[i], s.current[i], s.uses[i]), (p.cost, 1, 1, p.uses));
+        assert_eq!(charged(&s.bought), p.cost as u64);
+        assert!(valid(&s, p.cost, FIRST, FIRST));
+        assert!(!valid(&s, p.cost - 1, FIRST, FIRST));
+        refused(EMPTY, id, p.cost - 1, FIRST, "INSUFFICIENT_TOKENS");
+    }
+    assert_eq!(found, 12);
+    for id in [1, 3, 4, 15, 16, 17, 18, u32::MAX] {
+        assert_eq!(slot(id), COUNT);
+        refused(EMPTY, id, 5000, FIRST, "SHOP_ITEM_NOT_FOUND");
+    }
+}
+
+#[test]
+fn weekly_limits_and_the_order_of_refusals() {
+    for (id, cap) in [(ATTRIBUTES, 1), (EFFICIENCY, 2), (TELEPORT, 3), (HEARTHSTONE, 5), (TOME, 1), (RECIPE, 1)] {
+        let mut s = EMPTY;
+        for _ in 0..cap { buy(&mut s, 1000, FIRST, FIRST, id).unwrap(); }
+        refused(s, id, 1000, FIRST, "WEEKLY_LIMIT_REACHED");
+        refused(s, id, s.spent, FIRST, "INSUFFICIENT_TOKENS");
+        assert_eq!(older(&s), 0);
+        refresh(&mut s, MONDAY - 1).unwrap();
+        refused(s, id, 1000, MONDAY - 1, "WEEKLY_LIMIT_REACHED");
+        refused(s, id, 1000, MONDAY, "INVALID_STATE");
+        refresh(&mut s, MONDAY).unwrap();
+        assert_eq!(older(&s), s.spent as u64);
+        buy(&mut s, 1000, FIRST, MONDAY, id).unwrap();
+        assert_eq!(s.bought[slot(id)], cap + 1);
+        assert!(valid(&s, 1000, FIRST, MONDAY));
+        // The same purchases cannot belong to a board opened this week.
+        assert!(!valid(&s, 1000, MONDAY, MONDAY));
+    }
+}
+
+#[test]
+fn active_scrolls_cannot_be_bought_again() {
+    let uses = [(XP, 100), (YIELD, 50), (FORTUNE, 30), (POWER, 50), (SKIN, 50), (SHIELD, 50)];
+    for (id, grant) in uses {
+        let i = slot(id);
+        let mut s = EMPTY;
+        buy(&mut s, 1000, FIRST, FIRST, id).unwrap();
+        assert_eq!(s.uses[i], grant);
+        refused(s, id, 1000, FIRST, "BUFF_ALREADY_ACTIVE");
+        for left in (0..grant).rev() {
+            let (acts, rest) = charge(s.uses[i]);
+            assert!(acts);
+            assert_eq!(rest, left);
+            s.uses[i] = rest;
+        }
+        assert_eq!(charge(0), (false, 0));
+        buy(&mut s, 1000, FIRST, FIRST, id).unwrap();
+        s.uses[i] = 0;
+        refused(s, id, 1000, FIRST, "WEEKLY_LIMIT_REACHED");
+    }
+}
+
+#[test]
+fn damaged_records_are_refused() {
+    let mut s = EMPTY;
+    buy(&mut s, 1000, FIRST, FIRST, XP).unwrap();
+    let edits: [fn(&mut Stock); 9] = [
+        |s| s.spent += 1,
+        |s| s.week += 1,
+        |s| s.week = 0,
+        |s| s.bought[2] = 2,
+        |s| s.current[2] = 0,
+        |s| s.uses[2] = 101,
+        |s| s.uses[3] = 1,
+        |s| s.current[0] = 1,
+        |s| s.bought[11] = u32::MAX,
+    ];
+    for edit in edits {
+        let mut bad = s;
+        edit(&mut bad);
+        assert!(!valid(&bad, 1000, FIRST, FIRST));
+        let kept = bad;
+        assert_eq!(buy(&mut bad, 1000, FIRST, FIRST, TOME), Err("INVALID_STATE"));
+        assert_eq!(bad, kept);
+    }
+    assert!(valid(&EMPTY, 0, FIRST, FIRST));
+    assert!(!valid(&EMPTY, 0, FIRST - 1, FIRST));
+    assert!(!valid(&EMPTY, 0, MONDAY, FIRST));
+    assert!(!valid(&EMPTY, 0, FIRST, END));
+    let mut late = s;
+    assert_eq!(refresh(&mut late, s.week - 1), Err("CLOCK_RANGE"));
+    assert_eq!(refresh(&mut late, END), Err("CLOCK_RANGE"));
+    late.spent = 1;
+    assert_eq!(refresh(&mut late, MONDAY), Err("INVALID_STATE"));
+}
+
+#[test]
+fn purchase_order_lists_each_active_effect_once() {
+    let active = 1 << XP | 1 << SHIELD | 1 << tokens::LUCK;
+    assert!(ordered(&[10, 3, 5], active));
+    assert!(ordered(&[], 0));
+    for wrong in [&[10, 3][..], &[10, 3, 5, 5], &[10, 3, 3], &[10, 3, 5, 4], &[10, 3, 37], &[10, 3, u32::MAX]] {
+        assert!(!ordered(wrong, active));
+    }
+}
+
+#[test]
+fn raised_grants_can_be_recovered() {
+    for (xp, paid) in [(0, 0), (1, 1), (9, 9), (10, 11), (19, 20), (20, 22), (99, 108), (100, 110), (1005, 1105)] {
+        assert_eq!(raised(xp), paid);
+        assert_eq!(unraised(paid), Some(xp));
+    }
+    for paid in [10, 21, 109, 1_000_009] { assert_eq!(unraised(paid), None); }
+    for (defence, more) in [(0, 0), (9, 9), (10, 11), (30, 33), (55, 60), (999, 1098)] {
+        assert_eq!(guarded(defence), more);
+    }
+}
+
+#[test]
+fn scrolls_move_the_player_without_a_road() {
+    let p = Position { zone: 6, previous: 2, home: 0, known: atlas::ALL_KNOWN };
+    // Thornwall is a neighbour. Its new visitor keeps the old home.
+    assert_eq!(teleport(p, 7, false, false), Ok(Position { zone: 7, previous: 6, ..p }));
+    assert_eq!(teleport(p, 0, false, false), Ok(Position { zone: 0, previous: NO_RETURN, ..p }));
+    assert_eq!(teleport(p, 6, false, false), Ok(Position { zone: 6, previous: NO_RETURN, ..p }));
+    let young = Position { known: 3, zone: 1, previous: 0, home: 0 };
+    assert_eq!(teleport(young, 2, false, false), Err("ZONE_NOT_DISCOVERED"));
+    assert_eq!(teleport(young, 11, false, false), Err("ZONE_NOT_FOUND"));
+    assert_eq!(teleport(young, 11, false, true), Err("OVER_ENCUMBERED"));
+    assert_eq!(teleport(young, 11, true, true), Err("IS_RECOVERING"));
+}
+
+#[test]
+fn a_tome_only_adds_and_a_reset_keeps_every_point() {
+    for (kills, least, more) in [(0, 1, 1), (1, 1, 0), (0, 10, 10), (9, 10, 1), (10, 10, 0), (u32::MAX, 10, 0)] {
+        assert_eq!(missing(kills, least), more);
+    }
+    let s = Stats { vitality: 5, strength: 7, dexterity: 1, intelligence: 2, luck: 3, evasion: 4 };
+    let none = Stats { vitality: 0, strength: 0, dexterity: 0, intelligence: 0, luck: 0, evasion: 0 };
+    assert_eq!(refund(&s, 6), Ok((none, 28)));
+    assert_eq!(refund(&none, 0), Ok((none, 0)));
+    assert_eq!(refund(&s, 138), Ok((none, 160)));
+    assert_eq!(refund(&s, 139), Err("INVALID_STATE"));
+    assert_eq!(refund(&Stats { luck: u32::MAX, evasion: u32::MAX, ..s }, u32::MAX), Err("INVALID_STATE"));
+}
+
+#[test]
+fn a_recipe_scroll_teaches_an_unknown_recipe_within_reach() {
+    let first = [1; 9];
+    let mut taught = Vec::new();
+    let mut learned = 0;
+    for step in 0..40u32 {
+        match lesson(&first, learned, step.wrapping_mul(0x9E37_79B9)) {
+            Ok(id) => {
+                let r = artisan::recipe(id).unwrap();
+                assert!(r.advanced);
+                assert_eq!(r.required, 1);
+                assert_eq!(learned & (1 << (r.equipment - 1)), 0);
+                learned |= 1 << (r.equipment - 1);
+                taught.push(id);
+            }
+            Err(code) => { assert_eq!(code, "NO_ELIGIBLE_RECIPES"); break; }
+        }
+    }
+    let open = (0..artisan::COUNT).filter(|&id| artisan::recipe(id).is_some_and(|r| r.advanced && r.required == 1)).count();
+    assert_eq!(taught.len(), open);
+    assert!(open > 1);
+    // The first and the last word of the range reach both ends of the list.
+    assert_eq!(lesson(&[100; 9], 0, 0), Ok(155));
+    assert_eq!(lesson(&[100; 9], 0, u32::MAX), Ok(190));
+    assert_eq!(lesson(&[100; 9], (1 << 36) - 1, 0), Err("NO_ELIGIBLE_RECIPES"));
+    assert_eq!(lesson(&[0; 9], 0, 0), Err("NO_ELIGIBLE_RECIPES"));
+}

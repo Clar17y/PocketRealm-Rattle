@@ -1,0 +1,20 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.journeys.crate.given as given
+use Rattle.journeys.specs as S
+from Prim.Native.Nat use ℕ, ◌≤◌
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub reach {𝓁} : given.reach-given {𝓁, _}
+reach = record {
+  loop-tier = λ now.
+    (S.reach now.asked now.best now.tier-iterator ≡ S.reach now.asked 0 now.tiers.now)
+      × (now.best ≤ now.asked);
+}
+
+abbrev pub below-size : ℕ → ℕ → ℕ → ℕ
+below-size steps _ _ = steps
+
+abbrev pub before-size {𝓁} : given.before-size-type {𝓁}
+before-size rows _ _ = length rows.now

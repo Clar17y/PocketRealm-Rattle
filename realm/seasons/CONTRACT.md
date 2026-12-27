@@ -10,12 +10,12 @@ The host runs the life cycle through local operator actions. The original leaves
 
 ## Life cycle
 
-States are upcoming, active, ended and archived. Check in the order given and refuse with the first code that applies. A refused step changes nothing.
+States are upcoming, active, ended and archived. While paused, refuse end and merge with `GAME_PAUSED` before taking a final snapshot or returning a character. Otherwise check in the order given and refuse with the first code that applies. A refused step changes nothing.
 
 - **Create.** Name of 1 to 64 characters, start and end time. The new season is upcoming and not prepared. Several upcoming seasons may exist.
 - **Prepare** (bootstrap). `SEASON_NOT_UPCOMING` unless upcoming, then `SEASON_ALREADY_BOOTSTRAPPED` if prepared. Creates the empty seasonal realm.
 - **Activate.** `SEASON_NOT_UPCOMING`, then `SEASON_NOT_BOOTSTRAPPED`, then `ACTIVE_SEASON_EXISTS` if another season is active. An ended season that still waits for its merge does not block a new one.
-- **End.** `SEASON_NOT_ACTIVE` unless active. Cancels active world events of the seasonal realm in the same step. The seasonal rankings of this moment are stored as the final ones. A boss fight that has begun is still fought to its end and pays its rewards to the frozen characters, as in the original, but no longer counts for the rankings.
+- **End.** `SEASON_NOT_ACTIVE` unless active. Cancels active world events of the seasonal realm in the same step. The seasonal rankings of this moment are stored as the final ones, including each guild's name, tag, level, renown and member count in founding order. Seasons ended in an older file have no recorded guild rankings to display. A boss fight that has begun is still fought to its end and pays its rewards to the frozen characters, as in the original, but no longer counts for the rankings.
 - **Evaluate rewards.** `SEASON_NOT_ENDED` unless ended. May be repeated.
 - **Merge.** `SEASON_NOT_ENDED` unless ended. The original answers this one refusal with an error that has no code. Archives the season only when every seasonal character has been merged.
 
@@ -25,7 +25,7 @@ Joining needs a name of 3 to 32 letters, digits or underscores. Refuse with `NO_
 
 Switching to a seasonal character whose season is not active is refused with `SEASON_CHARACTER_UNPLAYABLE`. Switching to the permanent character is always allowed.
 
-Every action of a seasonal character that the original guards is refused with `SEASON_ENDED` once the season has ended, and with `SEASON_STATE_UNAVAILABLE` when the season is neither active nor ended. Reading stays possible. The permanent character is never frozen. The original keeps season states in a cache for up to 60 seconds. Here the stored state decides at once.
+Every action of a seasonal character that the original guards is refused with `SEASON_ENDED` once the season has ended, and with `SEASON_STATE_UNAVAILABLE` when the season is neither active nor ended. Reading stays possible, including estimates. Both individual and bulk loot claims remain available. Buying a guild reroll is frozen like other purchases. The permanent character is never frozen. The original keeps season states in a cache for up to 60 seconds. Here the stored state decides at once.
 
 ## Weekly crowns
 
@@ -40,7 +40,7 @@ A week starts on Monday 00:00 UTC. The job for a week runs once. It first comput
 
 The original runs the job only between 00:00 and 00:02 UTC on a Monday and loses the week when the server is off. A local game is usually off then. Here the job runs at the first moment the game is running in a week whose job has not run, at start or from the job hook. The week number, the crowns and the new snapshot are stored in one write, so a week is paid once however often the game restarts. Missed weeks are not paid one by one. The one late run pays the gains since the last snapshot and names the week before the run, as the original does after one missed week.
 
-The weekly view of a board shows the gains since the snapshot. Crown counts appear beside names on crown boards. Crown Collectors ranks characters by crowns, then gold, silver and bronze counts, then name in the original's dictionary order. It shows the three strongest groups by count, then group name. The page holds 25 rows and centres on the viewer on request, twelve rows before when both ends allow.
+The weekly view of a board shows the gains since the snapshot. Changing period keeps the selected realm and compatible category and returns to the top. Crown counts appear beside names on crown boards. Crown Collectors ranks characters by crowns, then gold, silver and bronze counts, then name in the original's dictionary order. It shows the three strongest groups by count, then group name. The page holds 25 rows and centres on the viewer on request, twelve rows before when both ends allow.
 
 ## Rewards and hall of fame
 
@@ -112,20 +112,20 @@ The text above was agreed before the rules were connected to the game. It stays 
 
 **The new character.** A seasonal character records achievements from its first moment. A permanent character that does not record them yet starts to when a season brings the first one. In the original every character always records them.
 
-**Host steps.** Every step of the life cycle is one public function. Until the operator screens exist, the program also runs one step from the command line while the game is not running.
+**Host steps.** Every step of the life cycle is one public function. Until the operator screens exist, the program also runs one step from the command line while the game is not running. Activate, end, evaluate and merge require confirmation with the number and name displayed, including the permanent destination for merge. Declining or closing input starts no operation.
 
 **Reward tiers.** The host adds up to 50 tiers to an upcoming season, each with a title text of up to 64 characters and up to 8 achievements. Items are left out, because no list of reward items exists and nothing in the game could name one. The reward of an achievement that a tier gives still has to be claimed.
 
 **The off-hand.** It goes to storage with its condition and its Forge upgrades. What Vex did to it stays behind.
 
-**The archive.** It shows name, level, experience and final board positions. The folder of the season stays as it was at the merge and holds everything else: attributes, skills, statistics, fight templates. Whatever old fights of the seasonal character still pay after its merge does not cross.
+**The archive.** The most recent merge comes first. It shows name, level, experience and final board positions. The folder of the season stays as it was at the merge and holds everything else: attributes, skills, statistics, fight templates. Whatever old fights of the seasonal character still pay after its merge does not cross.
 
 **Interruptions.** This replaces the section of that name. There is no pending decision and no copy of a character in the season file. All season records live in `seasons.save`. A life cycle step, a weekly run and an evaluation each replace it once. Four steps also change other files. Each is a row of single-file writes in a fixed order, and what a write adds is recorded in the same file as the addition. So every step can be repeated from what the files say, and a repeated step adds nothing twice.
 
 - *Prepare.* Create the folder and the birth file of every seat, then store that the season is prepared. A stop before the last write leaves the season not prepared. The next attempt continues with the folder that is there.
 - *Join.* Store name, time and the active character, then replace the birth file of this seat by the new character. After a stop the game finishes the second write before anything else.
 - *Crowns and rewards.* Store the crowns or the evaluation, then give each character its counts and achievements. A character that has them already is left alone. A character whose file is full or whose clock lies ahead gets them at a later attempt.
-- *Merge.* For each member replace the permanent character by the merged one, which also records the number of the season. Then store the archive row, move the crowns and make the permanent character active, in one write. After a stop the game finds the number of the season in the permanent character and writes the row that is missing. The seasonal file is never written by a merge.
+- *Merge.* For each member replace the permanent character by the merged one, which also records the number of the season. Then store the archive row, move the crowns and make the permanent character active, in one write. After a stop the game finds the number of the season in the permanent character and writes the row that is missing. The seasonal file is never written by a merge. An unsettled bet holds only that member out of the merge (`PAYMENT_WAITING`). A direct encounter counts for the kills board even at zero. Bit zero in the returned sighting mask marks a confirmed plain encounter and grants no variant access.
 
 Every write compares the file with the bytes the game last saw. If anything else changed a file, the game stops with `SAVE_CONFLICT` and reads everything again at the next start.
 
@@ -140,7 +140,7 @@ The season file holds at most 64 seasons. Each has at most 64 seats, final score
 
 The text above stays as it was. Where this section says something else, this section applies.
 
-**Front page.** A browser without a session sees the front page of the original at the address of the group: the title with its picture, the sign-in form, the rankings of the group, the four features, five places, six creatures, what Champion time does and a last way in. `/rankings` shows the rankings alone, and below that address lie every board of the permanent realm and of the running season, the weekly gains, the Crown Collectors and the hall of fame. Total XP of the permanent realm comes first, as in the original. This replaces "no public pages for visitors without a seat in the group" above. It also completes the sentence of the [accounts contract](../accounts/CONTRACT.md) that says what works without a session. A solo game still starts at once and has no front page. The link to the wiki comes with the wiki.
+**Front page.** A browser without a session sees the front page of the original at the address of the group: the title with its picture, the sign-in form, the rankings of the group, the four features, five places, six creatures, what Champion time does and a last way in. `/rankings` shows the rankings alone, and below that address lie every board of the permanent realm and of the running season, the weekly gains, the Crown Collectors and the hall of fame. Total XP of the permanent realm comes first, as in the original. The direct public Weekly view also starts on Total XP. This replaces "no public pages for visitors without a seat in the group" above. It also completes the sentence of the [accounts contract](../accounts/CONTRACT.md) that says what works without a session. A solo game still starts at once and has no front page. The link to the wiki comes with the wiki.
 
 **What visitors see.** Names, levels, titles, scores, weekly gains, crowns and past winners. They see no gold, items, letters, friends, blocks or who is online, and they have no friends filter, no place of their own and no window around it. Every other address answers as before. These pages only read the state of the game and write no file.
 

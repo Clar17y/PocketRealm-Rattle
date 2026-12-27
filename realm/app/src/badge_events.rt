@@ -1,6 +1,7 @@
 //! Achievement subscriptions from 49b2bb4. A counter payment and a check
 //! of that counter are separate operations in routeHelpers.trackAchievements.
 use crate::boss_log::Note;
+use crate::known::{self, Known, VARIANTS, row};
 use crate::state::{Action, Game, Outcome, Receipt};
 use crate::{direct, hunt, patrol, ruins, study, world};
 
@@ -19,6 +20,7 @@ const BESTIARY: usize = 11;
 const TURNS: usize = 12;
 pub const DEATHS: usize = 13;
 pub const RECIPES: usize = 14;
+const SALVAGED: usize = 16;
 pub const BOSSES: usize = 17;
 const ARENA_WINS: usize = 18;
 const ARENA_STREAK: usize = 19;
@@ -34,7 +36,6 @@ pub const FAMILY: usize = 36;
 pub const STORED: [usize; 7] = [CRAFTS, RARES, EPICS, UPGRADES, GATHERS, TURNS, DEATHS];
 
 const FOREST_MOBS: usize = 11;
-pub const PREFIXES: u32 = 0b111_1111_1110; // Normal (bit zero) has no prefix row.
 const ENCOUNTER_COST: u32 = 50;
 const GATHER_COST: u64 = 30; // An event can only raise it.
 const MAX_GATHER: u32 = 200;
@@ -52,10 +53,13 @@ impl Counters {
 
 fn bit(key: usize) -> u64 { 1u64 << key }
 
-// Travel out of Forest Edge writes to the original eleven rows too.
-pub fn entry(g: &Game, id: usize) -> Option<&hunt::Entry> {
-    if id < FOREST_MOBS { g.hunt.as_ref()?.entries.get(id) }
-    else { g.world.as_ref()?.entries.get(id) }
+/// Hunt and training also remember encounters in lost ambushes.
+/// A tome can add variant counts without adding a plain victory.
+pub fn sightings(g: &Game, id: usize) -> (u32, Known) {
+    let mob = id as u32;
+    let known = known::of(g, mob);
+    let seen = row(g, mob).map_or(0, |r| r.seen) | known.met | u32::from(known.each[0] != 0);
+    (seen, known)
 }
 
 fn latest(g: &Game, id: usize) -> Option<&hunt::Log> {
@@ -68,6 +72,10 @@ fn latest(g: &Game, id: usize) -> Option<&hunt::Log> {
     }
 }
 
+pub fn plain_hunt(g: &Game, mob: u32) -> bool {
+    latest(g, mob as usize).is_some_and(|log| log.mob == mob && log.prefix == 0)
+}
+
 // The native sighting mask also contains lost ambushes. Kills and direct
 // encounters are certain. Before either kind of expedition, every Forest
 // sighting is direct. After that, the retained logs prove only one per map.
@@ -78,7 +86,7 @@ fn confirmed(g: &Game, id: usize, row: &hunt::Entry) -> u32 {
     }
     if let Some(log) = latest(g, id) {
         if g.world.is_none() && !g.journey.as_ref().is_some_and(|j| j.last.at != 0) {
-            mask |= row.seen & PREFIXES;
+            mask |= row.seen & VARIANTS;
         }
         if log.mob as usize == id && (1..=10).contains(&log.prefix) {
             mask |= 1 << log.prefix;
@@ -90,7 +98,7 @@ fn confirmed(g: &Game, id: usize, row: &hunt::Entry) -> u32 {
 pub fn initial(g: &Game) -> Counters {
     let mut c = Counters::empty();
     for (id, mask) in c.seen.iter_mut().enumerate() {
-        if let Some(row) = entry(g, id) { *mask = confirmed(g, id, row); }
+        if let Some(row) = row(g, id as u32) { *mask = confirmed(g, id, row); }
     }
     c
 }
@@ -121,30 +129,28 @@ pub fn valid(g: &Game, c: &Counters) -> bool {
         || (rolls != 0 && (first == 0
             || first as u64 + rolls + g.deliveries.since(first) as u64 > g.rack.next as u64)) { return false; }
     for (id, &mask) in c.seen.iter().enumerate() {
-        if let Some(row) = entry(g, id) {
+        if let Some(row) = row(g, id as u32) {
             let required = confirmed(g, id, row);
-            if mask & !(row.seen & PREFIXES) != 0 || mask & required != required
+            if mask & !(row.seen & VARIANTS) != 0 || mask & required != required
                 || (mask != required && latest(g, id).is_none()) { return false; }
         } else if mask != 0 { return false; }
     }
     true
 }
 
-pub fn total(row: &hunt::Entry) -> u64 {
-    row.kills.iter().map(|&n| n as u64).sum()
-}
-
 // Direct defeats create a bestiary record, lost ambushes alone do not.
 // Each map retains the latest direct fight even after other actions.
 pub fn bestiary(g: &Game) -> Option<u64> {
-    let mut kills = 0;
-    for i in 0..roster::MOB_COUNT as usize {
-        if let Some(row) = entry(g, i) { kills += total(row); }
-        if let Some(more) = g.seasons.kills(i) { kills += more.total(); }
-    }
-    if kills > 0 || latest(g, 0).is_some() || latest(g, FOREST_MOBS).is_some() {
+    let kills: u64 = known::all(g).iter().map(|k| k.kills).sum();
+    if kills > 0 || g.seasons.has_bestiary() || latest(g, 0).is_some() || latest(g, FOREST_MOBS).is_some() {
         Some(kills)
     } else { None }
+}
+
+/// Turns spent, things gathered, things crafted and defeats since the record began.
+pub fn totals(g: &Game) -> Option<[u64; 4]> {
+    let v = &g.badges.as_ref()?.counters.values;
+    Some([TURNS, GATHERS, CRAFTS, DEATHS].map(|key| v[key]))
 }
 
 pub fn project(g: &Game, c: &Counters) -> badges::Values {
@@ -155,6 +161,7 @@ pub fn project(g: &Game, c: &Counters) -> badges::Values {
     v[RECIPES] = ruins::learned(g).count_ones() as u64;
     for (key, best) in GUILD.into_iter().zip(g.guild.peaks) { v[key] = best; }
     v[BOSSES] = g.bosses.wins[0] as u64 + g.bosses.wins[1] as u64;
+    v[SALVAGED] = g.past.pieces as u64;
     v[ARENA_WINS] = g.pvp.wins as u64;
     v[ARENA_STREAK] = g.pvp.streak as u64;
     v[GOLD] = g.casino.peak as u64;
@@ -170,10 +177,8 @@ pub fn project(g: &Game, c: &Counters) -> badges::Values {
     }
     // 107 rows of eleven u32 kill counts fit in u64 even at their maxima.
     for (id, &mask) in c.seen.iter().enumerate() {
-        let (own, more) = (entry(g, id), g.seasons.kills(id));
-        if own.is_none() && more.is_none() { continue; }
-        if mask | more.map_or(0, |k| k.seen) == PREFIXES { v[BESTIARY] += 1; }
-        let kills = own.map_or(0, total) + more.map_or(0, |k| k.total());
+        let Known { kills, met, .. } = known::marked(g, id as u32, mask);
+        if met == VARIANTS { v[BESTIARY] += 1; }
         if kills == 0 { continue; }
         v[KILLS] += kills;
         v[UNIQUE] += 1;
@@ -236,10 +241,10 @@ fn combat_levels(before: &Game, after: &Game, log: &hunt::Log, custom: Option<&d
 fn sighting(c: &mut Counters, before: &Game, after: &Game, mob: u32, prefix: u32, direct: bool) -> Outcome<u64> {
     let species = roster::mob(mob).ok_or("INVALID_STATE")?;
     let id = mob as usize;
-    let row = entry(after, id).ok_or("INVALID_STATE")?;
-    if prefix > 10 || row.seen & (1 << prefix) == 0 { return Err("INVALID_STATE"); }
-    let old = entry(before, id).map_or(0, |r| r.kills[prefix as usize]);
-    let gain = row.kills[prefix as usize].checked_sub(old).ok_or("INVALID_STATE")?;
+    let entry = row(after, mob).ok_or("INVALID_STATE")?;
+    if prefix > 10 || entry.seen & (1 << prefix) == 0 { return Err("INVALID_STATE"); }
+    let old = row(before, mob).map_or(0, |r| r.kills[prefix as usize]);
+    let gain = entry.kills[prefix as usize].checked_sub(old).ok_or("INVALID_STATE")?;
     if (direct && gain > 1) || (!direct && gain == 0) { return Err("INVALID_STATE"); }
     if prefix != 0 { c.seen[id] |= 1 << prefix; }
     if gain == 0 { return Ok(0); }
@@ -409,6 +414,7 @@ pub fn record(c: &mut Counters, before: &Game, after: &Game, receipt: &Receipt) 
             let species = roster::mob(*mob).ok_or("INVALID_STATE")?;
             bit(BOSSES) | bit(FAMILY + species.family as usize) | if *recipe != 0 { bit(RECIPES) } else { 0 }
         }
+        Receipt::Salvaged(..) => bit(SALVAGED),
         Receipt::Season(goals) => return Ok(*goals),
         Receipt::Arena(Some(s)) if s.credited && s.won => bit(ARENA_WINS) | bit(ARENA_STREAK),
         Receipt::Exchanged(_) => casino_checks(casino::EXCHANGE, 0),
@@ -480,7 +486,7 @@ mod tests {
         let h = g.hunt.as_mut().unwrap();
         h.last.at = NOW;
         h.last.prefix = 10;
-        h.entries[0].seen = PREFIXES | 1;
+        h.entries[0].seen = VARIANTS | 1;
         h.entries[0].kills[1] = 2;
         let proved = initial(&g);
         assert_eq!(project(&g, &proved)[BESTIARY], 1);
@@ -828,7 +834,7 @@ mod tests {
         assert!(!valid(&g, &c));
         assert_eq!(record(&mut c, &g, &next, &receipt), Err("PROGRESS_LIMIT"));
         assert_eq!(record(&mut c, &next, &g, &receipt), Ok(0));
-        assert_eq!(record(&mut c, &g, &next, &Receipt::Rest(100)), Ok(0));
+        assert_eq!(record(&mut c, &g, &next, &Receipt::Rest(100, None)), Ok(0));
         assert_eq!(record(&mut c, &g, &next, &Receipt::WorldJourney), Err("INVALID_STATE"));
         assert_eq!(c, saved);
         let mut c = initial(&g);

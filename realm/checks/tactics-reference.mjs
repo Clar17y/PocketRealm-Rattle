@@ -256,7 +256,7 @@ export async function reference(game = fileURLToPath(new URL('../../game/',impor
   }
 
   async function fight(mode,{gear,profile,levels,mob,prefix,enemy=0,elite=0,seed,rotation=[],reset=false,
-    hp,stamina,mana,stock=Array(mode ? 14 : 9).fill(0),guild,explored=false}) {
+    hp,stamina,mana,stock=Array(mode ? 14 : 9).fill(0),guild,explored=false,modify}) {
     const {mask,worn,main,weapon,equipment} = gear;
     const [vitality,strength,dexterity,intelligence,luck,evasion] = profile;
     const attributes = {vitality,strength,dexterity,intelligence,luck,evasion};
@@ -301,6 +301,7 @@ export async function reference(game = fileURLToPath(new URL('../../game/',impor
     const playerStats = src.buildPlayerCombatStats(hp,maxHp,
       {attackStyle:attackSkill,skillLevel:attackLevel,attributes},equipment);
     if (guild && !explored) src.applyGuildCombatModifiers(playerStats,guild);
+    if (modify) modify(playerStats);
     const hero = src.buildPlayerTemplateCombatant({playerId:'player',username:'Player',playerStats,
       template:playerTemplate,unlockedActions,perActionScaling,...resources});
     const prefixed = src.applyMobPrefix(mobs[mob],prefixes[prefix]);

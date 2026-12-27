@@ -483,13 +483,38 @@ fn an_event_pays_beyond_the_deposit_or_raises_the_price() {
     let mut f = forest();
     f.nodes[1] = Node { remaining: 2, decayed: 0 };
     let usual = gather(&f, NOW, 1, 60, false, false).unwrap();
-    let more = gather_under(&f, NOW, 1, 60, false, false, 0, MaybeNan::new(1.5)).unwrap();
+    let more = gather_under(&f, NOW, 1, 60, false, false, 0, MaybeNan::new(1.5), 0).unwrap();
     assert_eq!((usual.yielded, more.yielded, more.actions, more.spent), (2, 3, 2, 60));
     assert_eq!((more.field.stock[1], more.field.nodes[1].remaining), (f.stock[1] + 3, 0));
     assert_eq!((more.skill_xp, more.gems, more.field.seed), (usual.skill_xp, usual.gems, usual.field.seed));
     let node = Node { remaining: 30, decayed: 0 };
-    let one = |offer| gather_one_under(&f, NOW, 2, node, NOW, offer, false, false, 0, MaybeNan::new(0.75));
+    let one = |offer| gather_one_under(&f, NOW, 2, node, NOW, offer, false, false, 0, MaybeNan::new(0.75), 0);
     assert_eq!(one(39).err(), Some("INSUFFICIENT_TURNS"));
     let (change, left) = one(90).unwrap();
     assert_eq!((change.actions, change.spent, change.yielded, left.remaining), (2, 80, 2, 28));
+}
+
+#[test]
+fn scrolls_raise_counted_grants_and_the_yield_of_every_action() {
+    let f = forest();
+    let usual = batch(&f, NOW, 1, 90, false);
+    let first = gather(&Field { boost: 2, ..f }, NOW, 1, 90, false, false).unwrap();
+    assert_eq!((usual.skill_xp, usual.character_xp, usual.field.boost), (15, 4, 0));
+    assert_eq!((first.skill_xp, first.character_xp, first.field.boost), (16, 4, 1));
+    // The window counts what the grant would have been without the scroll.
+    assert_eq!(first.field.skills[1], Skill { xp: 16, ..usual.field.skills[1] });
+    // A full window pays nothing and still uses the charge.
+    let mut full = first.field;
+    full.skills[1].window = 1_000_000;
+    let none = gather(&full, NOW, 1, 90, false, false).unwrap();
+    assert_eq!((none.skill_xp, none.field.boost), (0, 0));
+    assert_eq!(gather(&none.field, NOW, 1, 90, false, false).unwrap().field.boost, 0);
+
+    let yielded = |offer, champion, scroll| {
+        let c = gather_under(&f, NOW, 1, offer, champion, false, 0, MaybeNan::new(1.0), scroll).unwrap();
+        (c.actions, c.yielded)
+    };
+    // The whole batch is rounded once: 6.9, 8.05 and, for a champion, 1.265 each.
+    assert_eq!((yielded(180, false, 0), yielded(180, false, 15), yielded(210, false, 15)), ((6, 6), (6, 6), (7, 8)));
+    assert_eq!((yielded(240, true, 0), yielded(240, true, 15)), ((8, 8), (8, 10)));
 }

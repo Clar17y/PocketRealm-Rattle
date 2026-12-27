@@ -40,7 +40,7 @@ If your gold would exceed 2,147,483,647, or if your save has no room, your merge
 
 ## Host a season
 
-Stop the game first. Then run one step at a time in the directory with the built game. The first word after `--season` is the clock, and `live` is the time of your computer. All dates are UTC.
+Stop the game first. The list shows newest seasons first, with their original numbers and preparation status. For activate, end, evaluate and merge, check the number, name and action before typing `yes`. Any other answer or end of input cancels the command. Merge transfers progress to the permanent realm. If a member has an unsettled bet, wait for payment and repeat merge for that member. Then run one step at a time in the directory with the built game. The first word after `--season` is the clock, and `live` is the time of your computer. All dates are UTC.
 
 ```sh
 party="$HOME/.local/share/pocketrealm-friends"

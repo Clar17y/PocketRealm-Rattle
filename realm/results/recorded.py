@@ -11,13 +11,14 @@ from realm.field.results.check import digest, positive, read, require
 from realm.wilds.results.check import exact
 
 
-def validate(run, driver, modes, metrics, first_response):
+def validate(run, driver, modes, metrics, first_response, earlier={}):
+    """`earlier` has what the plan of an older recorded program had instead, by the fingerprint of that program."""
     require(isinstance(run, dict) and set(run) == {"binary_sha256", "warmups", "processes"}
             and digest(run["binary_sha256"]), "run shape or binary")
     exact(run["warmups"], driver.WARMUPS, "warmups")
     groups = run["processes"]
     require(isinstance(groups, list) and len(groups) == driver.GROUPS, "process count")
-    expected = driver.schedule()[2]
+    expected = driver.schedule()[2] | earlier.get(run["binary_sha256"], {})
     samples = {key: [] for key in (*modes, *metrics)}
     require(isinstance(groups[0], dict) and digest(groups[0].get("responses_sha256")), "response hash")
     identity = groups[0]["responses_sha256"]

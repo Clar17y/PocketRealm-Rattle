@@ -9,6 +9,7 @@ import subprocess
 import sys
 
 from compare import ROOT, canonical, check, request
+from hunt_compare import before_history
 from gear_compare import encode as legacy
 from gear_restart import hp
 from hunt_restart import patch
@@ -46,13 +47,13 @@ def play_path(binary, assets):
         with resume(binary, assets, save, NOW) as port:
             ok(request(port, "/play/travel", dict(rev=37, destination=2)))
             ok(request(port, "/play/explore", dict(rev=38, tier=1, turns=2500)))
-            check("original format", save.read_bytes()[:4], b"PR9 ")
+            check("original format", before_history(save.read_bytes())[:4], b"PR9 ")
             reject(port, save, "/play/room", dict(rev=39, site=3), 400, "WRONG_ZONE")
             page = ok(request(port, PLAY, dict(rev=39, site=3)))
             for phrase in ("9 rounds", "Spent 150 turns", "+54 Melee XP", "+16 character XP",
                            "5 × Ancient Bark", "Site cleared"):
                 check("earned " + phrase, phrase in page, True)
-            check("new format", save.read_bytes()[:5], b"PR10 ")
+            check("new format", before_history(save.read_bytes())[:5], b"PR10 ")
             reject(port, save, PLAY, dict(rev=40, site=3), 404, "NOT_FOUND")
         with resume(binary, assets, save, NOW, (PLAY, dict(rev=39, site=3))) as port:
             check("first log", "Ancient Bark" in ok(request(port, LOG)), True)
@@ -60,7 +61,7 @@ def play_path(binary, assets):
             reject(port, save, PLAY, dict(rev=41, site=5), 400, "WRONG_ZONE")
             check("log after travel", "Ancient Bark" in ok(request(port, LOG)), True)
             ok(request(port, "/play/room", dict(rev=41, site=22)))
-            check("now local", save.read_bytes().startswith(b"PR10 0 "), True)
+            check("now local", before_history(save.read_bytes()).startswith(b"PR10 0 "), True)
         with resume(binary, assets, save, NOW+1) as port:
             check("local log wins tie", "Site #22" in ok(request(port, LOG)), True)
             ok(request(port, "/play/travel", dict(rev=42, destination=2)))
@@ -78,7 +79,7 @@ def claims(binary, assets, cases):
             with resume(binary, assets, save, NOW) as port:
                 storage(port, save, 24)
                 ok(request(port, PLAY, FORM))
-                tokens = save.read_bytes().split()
+                tokens = before_history(save.read_bytes()).split()
                 check("learned independently", tokens[:4], [b"PR10", b"1", str(expected).encode(), b"0"])
                 parts = save.read_bytes().split(b" PR8 ")[1].split(b" PR7 ")[0]
                 check("deferred in order", list(map(int, parts.split())),
@@ -133,7 +134,7 @@ def retries(binary, assets, cases):
                 if lost:
                     frame(port, PLAY, form, abandon=True)
                     end = monotonic() + 4
-                    while save.read_bytes() != expected:
+                    while before_history(save.read_bytes()) != expected:
                         if monotonic() > end:
                             raise TimeoutError("lost-reply chest")
                         sleep(.01)
@@ -144,7 +145,7 @@ def retries(binary, assets, cases):
                         return request(port, PLAY, form)[0]
                     with ThreadPoolExecutor(max_workers=2) as pool:
                         check("one winner", sorted(pool.map(finish, range(2))), [200,409])
-                check("one chest", save.read_bytes(), expected)
+                check("one chest", before_history(save.read_bytes()), expected)
             with preserved(save), resume(binary, assets, save, NOW, (PLAY,form)) as port:
                 check("last room", "Room 4 of 4" in ok(request(port, LOG)), True)
                 reject(port, save, PLAY, dict(rev=41, site=3), 404, "NOT_FOUND")

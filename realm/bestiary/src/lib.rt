@@ -1,0 +1,176 @@
+//! What victories reveal about creatures and their variants. The caller counts
+//! the victories. Names, values and drops are in realm/roster.
+
+mod guide;
+#[cfg(test)]
+mod tests;
+
+pub use guide::{Spell, Traits, list, tier, times, traits};
+
+/// Variants one to ten in the order of the prefixes library.
+pub const VARIANTS: u32 = 10;
+/// Creatures of the guild expeditions. The list counts them, but no victory
+/// over one ever reaches it.
+pub const EXPEDITION: u32 = 32;
+
+pub const BEATEN: u32 = 0;
+pub const UNKNOWN: u32 = 1;
+pub const LOCKED: u32 = 2;
+
+/// How the list shows a creature. `highest` is the last open tier of its zone.
+#[total]
+pub fn entry(kills: u64, tier: u32, highest: u32) -> u32
+    ensures beaten { result ≡ 0 ↔ 1 ≤ kills }
+    ensures unknown { result ≡ 1 ↔ (kills ≡ 0) × (tier ≤ highest) }
+    ensures locked { result ≡ 2 ↔ (kills ≡ 0) × (highest < tier) }
+{
+    if kills > 0 { BEATEN } else if tier <= highest { UNKNOWN } else { LOCKED }
+}
+
+// Victories that open a part of a creature's page.
+pub const DROPS: u64 = 3;
+pub const ACCURACY: u64 = 5;
+pub const DEFENCE: u64 = 10;
+pub const BEHAVIOUR: u64 = 10;
+pub const LORE: u64 = 25;
+
+/// The parts of a creature's page that its victories have opened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Facts {
+    pub health: bool,
+    pub drops: bool,
+    pub accuracy: bool,
+    pub defence: bool,
+    pub appearance: bool,
+    pub behaviour: bool,
+    pub lore: bool,
+}
+
+#[total]
+pub fn facts(kills: u64) -> Facts
+    ensures health { result.health ≡ true ↔ 1 ≤ kills }
+    ensures drops { result.drops ≡ true ↔ 3 ≤ kills }
+    ensures accuracy { result.accuracy ≡ true ↔ 5 ≤ kills }
+    ensures defence { result.defence ≡ true ↔ 10 ≤ kills }
+    ensures appearance { result.appearance ≡ true ↔ 1 ≤ kills }
+    ensures behaviour { result.behaviour ≡ true ↔ 10 ≤ kills }
+    ensures lore { result.lore ≡ true ↔ 25 ≤ kills }
+{
+    Facts {
+        health: kills >= 1, drops: kills >= DROPS, accuracy: kills >= ACCURACY, defence: kills >= DEFENCE,
+        appearance: kills >= 1, behaviour: kills >= BEHAVIOUR, lore: kills >= LORE,
+    }
+}
+
+/// What is known about a variant after victories over it among all creatures.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Variant {
+    pub name: bool,
+    pub effects: bool,
+    pub spell: bool,
+    /// Victories until the effects appear.
+    pub missing: u32,
+}
+
+#[total]
+pub fn variant(kills: u64) -> Variant
+    ensures name { result.name ≡ true ↔ 1 ≤ kills }
+    ensures effects { result.effects ≡ true ↔ 3 ≤ kills }
+    ensures spell { result.spell ≡ true ↔ 10 ≤ kills }
+    ensures missing { result.missing ≡ 3 - kills }
+{
+    let missing = if kills < 3 { 3 - kills as u32 } else { 0 };
+    Variant { name: kills >= 1, effects: kills >= 3, spell: kills >= 10, missing }
+}
+
+/// The original's level for everything in a zone. No creature fights at it.
+#[total]
+pub fn level(difficulty: u32) -> u32
+    ensures exact { result ≡ max 1 (min 4294967295 (5 * difficulty)) }
+{
+    difficulty.saturating_mul(5).max(1)
+}
+
+/// The frame of a drop, from common (1) to legendary (5).
+#[total]
+pub fn rarity(tier: u32) -> u32
+    ensures exact { result ≡ max 1 (min 5 tier) }
+{
+    tier.min(5).max(1)
+}
+
+#[total]
+fn sum(kills: &[u32]) -> u64
+    requires size { length kills.now ≤ 107 }
+    ensures exact { result ≡ specs.total kills.now }
+    ensures bound { result ≤ 4294967295 * length kills.now }
+{
+    match kills {
+        [] => 0,
+        [first, rest @ ..] => (*first as u64) + sum(rest),
+    }
+}
+
+/// Victories over one creature, the plain form first.
+#[total]
+pub fn total(forms: &[u32; 11]) -> u64
+    ensures exact { result ≡ specs.total forms.now }
+{
+    sum(forms)
+}
+
+/// Victories over one variant among all creatures.
+#[total]
+pub fn among(creatures: &[u32; 107]) -> u64
+    ensures exact { result ≡ specs.total creatures.now }
+{
+    sum(creatures)
+}
+
+#[total]
+fn won(kills: &[u64]) -> u32
+    requires size { length kills.now ≤ 107 }
+    ensures exact { result ≡ specs.beaten kills.now }
+    ensures bound { result ≤ length kills.now }
+{
+    match kills {
+        [] => 0,
+        [first, rest @ ..] => {
+            let more = won(rest);
+            if *first > 0 { more + 1 } else { more }
+        }
+    }
+}
+
+/// The creatures that were beaten at least once.
+#[total]
+pub fn beaten(kills: &[u64; 107]) -> u32
+    ensures exact { result ≡ specs.beaten kills.now }
+    ensures bound { result ≤ 107 }
+{
+    won(kills)
+}
+
+#[total]
+fn count(met: &[bool]) -> u32
+    requires size { length met.now ≤ 10 }
+    ensures exact { result ≡ specs.count met.now }
+    ensures bound { result ≤ length met.now }
+{
+    match met {
+        [] => 0,
+        [first, rest @ ..] => {
+            let more = count(rest);
+            if *first { more + 1 } else { more }
+        }
+    }
+}
+
+/// The variants of a creature that were met. All ten make it mastered.
+#[total]
+pub fn met(variants: &[bool; 10]) -> u32
+    ensures exact { result ≡ specs.count variants.now }
+    ensures bound { result ≤ 10 }
+{
+    count(variants)
+}

@@ -478,6 +478,24 @@ pub fn discover(w: World, zone: u32, code: u32, boss: u32, now: u64) -> Option<W
     }
 }
 
+/// The record without the event of this template in this zone. The others keep
+/// their order.
+#[total]
+pub fn without(w: World, template: u32, zone: u32) -> World
+    ensures minutes { result.checked ≡ w.checked }
+    ensures stream { result.seed ≡ w.seed }
+{
+    let mut kept = [NONE; 4];
+    let mut count = 0usize;
+    for &e in &w.events {
+        if count < 4 && (e.zone != zone || e.template != template) {
+            kept[count] = e;
+            count += 1;
+        }
+    }
+    World { checked: w.checked, seed: w.seed, events: kept }
+}
+
 /// The record without the events that are over. No check runs.
 #[total]
 pub fn active(w: World, now: u64) -> World
@@ -536,6 +554,63 @@ fn placed(e: Event, last: u64, checked: u64) -> bool
         e.start <= checked && checked.saturating_sub(e.start) % MINUTE == 0 && !resting(last, e.start)
     } else {
         e.start >= last && e.start.saturating_sub(checked) < MINUTE
+    }
+}
+
+#[total]
+fn free(e: Event, boss: u32, events: &[Event; 4]) -> bool
+    ensures exact {
+        result ≡ specs.free e.zone e.template boss (map (λ e. (e.zone, e.template)) events.now)
+    }
+{
+    if e.zone == 0 {
+        crowd(0, events) == 0 && crowd(NOWHERE, events) > 0
+    } else {
+        admission(e.zone, numbers(e.template).0, boss, events) == 0
+    }
+}
+
+/// What stands against an event that the host starts, at the time to which the
+/// record is settled: 1 there is no such event, 2 the clock is behind the
+/// record, 3 its area has no room, 4 it needs a rest after the last event. Zero
+/// if nothing does. The start in `e` does not count.
+#[total]
+pub fn refusal(w: World, e: Event, boss: u32, now: u64) -> u32
+    ensures known { result ≢ 1 → e.template < 68 }
+    ensures exact {
+        result ≢ 1 → result ≡ specs.refusal e.zone e.template boss w.checked now
+            (map (λ e. (e.zone, e.template)) w.events) (map (λ e. e.start) w.events)
+    }
+{
+    if !fits(e) {
+        1
+    } else if !reached(&w, now) {
+        2
+    } else if !free(e, boss, &w.events) {
+        3
+    } else if timed(e) && resting(latest(0, &w.events), w.checked) {
+        4
+    } else {
+        0
+    }
+}
+
+/// The record with an event that the host starts, or None if something stands
+/// against it. What otherwise only the clock brings starts at its last check,
+/// so the record stays one that the clock and journeys can have left.
+#[total]
+pub fn start(w: World, e: Event, boss: u32, now: u64) -> Option<World>
+    ensures refused {
+        0 < specs.refusal e.zone e.template boss w.checked now
+                (map (λ e. (e.zone, e.template)) w.events) (map (λ e. e.start) w.events)
+            → result ≡ None
+    }
+{
+    if refusal(w, e, boss, now) > 0 {
+        None
+    } else {
+        let start = if timed(e) { w.checked } else { now };
+        Some(joined(w, Event { template: e.template, zone: e.zone, target: e.target, start }))
     }
 }
 

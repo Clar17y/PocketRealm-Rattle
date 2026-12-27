@@ -1,0 +1,12 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌≤◌
+from RattleGenerated.Prelude use ⊤
+from Rattle.shop.crate.given use lesson-given
+
+abbrev pub lesson {𝓁} : lesson-given {𝓁, _}
+lesson = record {
+  loop-id = λ now. now.count ≤ now.id;
+  loop-id-2 = λ _. ⊤;
+}

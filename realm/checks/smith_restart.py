@@ -6,7 +6,6 @@ python3 -B realm/checks/smith_restart.py BINARY ASSETS
 The named miner starts at creation. All root games have synthetic supplies
 or progress. Project the entire transcript before observing any HTTP result.
 """
-import argparse
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from hashlib import sha256
@@ -18,7 +17,7 @@ from threading import Barrier
 import arrival_restart as named
 from artisan_restart import CLOTH, CRAFT, LEATHER, PIN, birth, denied, form, ledger, quote, town, world
 from build_restart import journal, player
-from compare import ROOT, canonical, check, request
+from compare import ROOT, canonical, check, request, restart_cli
 from gear_restart import EQUIP, REMOVE, REPAIR, ROOM
 from hunt_compare import compare_bytes
 from hunt_restart import patch
@@ -358,7 +357,7 @@ def character(binary, assets, steps):
             path = prefix + CRAFT
             fields, = [{f["name"]: f["value"] for f in controls}
                        for action, controls in page.forms if action == path]
-            check("named order", fields, dict(player=name, rev="4", recipe="74", quantity="1"))
+            check("named order", fields, named.priced(dict(player=name, rev=4, recipe=74, quantity=1)))
             with named.untouched(save):
                 error(request(port, path, dict(fields, player=named.SECOND)), 400, "WRONG_CHARACTER")
             receipt(named.scoped(request(port, path, fields), name, 5), craft, prefix)
@@ -496,17 +495,4 @@ def run(game, binary=None, assets=None):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--reference-only", action="store_true")
-    parser.add_argument("--game", type=Path)
-    parser.add_argument("binary", type=Path, nargs="?")
-    parser.add_argument("assets", type=Path, nargs="?")
-    args = parser.parse_args()
-    if args.reference_only:
-        if args.binary or args.assets:
-            parser.error("--reference-only takes no binary or assets")
-        print(canonical(run(args.game)))
-    else:
-        if not args.binary or not args.assets:
-            parser.error("supply BINARY ASSETS or --reference-only")
-        print(canonical(run(args.game, args.binary.resolve(), args.assets.resolve())))
+    restart_cli(__doc__, run)

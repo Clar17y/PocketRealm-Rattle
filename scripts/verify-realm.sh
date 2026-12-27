@@ -11,6 +11,7 @@ bundle=$(sed -n 's/^Playable directory //p' "$out/build.log")
 [[ -x "$bundle/pocketrealm" && -s "$bundle/assets/style.css" ]] || fail 'Missing application bundle.'
 # One entry per line, so that areas can be joined without a conflict.
 tests=(
+    //realm/salvage:salvage_area_test
     //realm/gate:revision_test
     //realm/http:localhttp_test
     //resources:resources_test
@@ -61,6 +62,7 @@ tests=(
     //realm/gifts:gifts_test
     //realm/mail:mail_test
     //realm/standings:standings_test
+    //realm/shop:shop_test
     //realm/casino:casino_test
     //realm/guilds:guilds_test
     //realm/guildworks:guildworks_test
@@ -75,14 +77,20 @@ tests=(
     //realm/digest:digest_test
     //realm/accounts:accounts_test
     //realm/vex:vex_test
+    //realm/bestiary:bestiary_test
     //realm/worldevents:worldevents_test
     //realm/connections:connections_test
     //realm/siteplay:siteplay_test
     //realm/wiki:wiki_test
     //realm/tutorial:tutorial_test
+    //realm/journeys:journeys_test
+    //realm/chat:chat_test
+    //realm/chat/words:chatwords_test
     //realm/seasons:seasons_test
+    //realm/operations:operations_test
 )
 probes=(
+    //realm/salvage/probe:probe
     //realm/save/probe:probe
     //realm/training/probe:probe
     //realm/wilds/probe:probe
@@ -121,6 +129,7 @@ probes=(
     //realm/gifts/probe:probe
     //realm/mail/probe:probe
     //realm/standings/probe:probe
+    //realm/shop/probe:probe
     //realm/casino/probe:probe
     //realm/guilds/probe:probe
     //realm/guildworks/probe:probe
@@ -134,11 +143,15 @@ probes=(
     //realm/digest/probe:probe
     //realm/accounts/probe:probe
     //realm/vex/probe:probe
+    //realm/bestiary/probe:probe
     //realm/worldevents/probe:probe
     //realm/siteplay/probe:probe
     //realm/wiki/probe:probe
     //realm/tutorial/probe:probe
+    //realm/journeys/probe:probe
+    //realm/chat/probe:probe
     //realm/seasons/probe:probe
+    //realm/operations/probe:probe
 )
 "${bazel_cmd[@]}" test --test_output=errors "${tests[@]}"
 "${bazel_cmd[@]}" build --remote_download_regex='.*[.]verdict([.]axioms)?$' "${probes[@]}"
@@ -248,8 +261,10 @@ check_campaign tokens
 check_probe friends friend_replay
 check_campaign friends friend_restart
 node realm/checks/badge_data.mjs
+check_probe salvage salvage_replay
+check_campaign salvage salvage_restart
 check_probe badges badge_replay
-check_campaign badges badge_restart
+check_campaign badges
 check_campaign rewards reward_restart
 check_probe gifts gift_replay
 check_campaign gifts gift_restart
@@ -258,7 +273,9 @@ check_campaign mail mail_restart mail_stress
 check_probe siteplay siteplay_replay
 check_campaign siteplay siteplay_restart
 check_probe standings rank_replay
-check_campaign standings rank_restart
+check_campaign standings
+check_probe shop shop_replay
+check_campaign shop shop_restart
 check_probe casino casino_replay casino_goals_replay
 # The casino added two kinds of quests to the daily pool, so later boards differ from
 # the ones that the quests and the token shop were released with.
@@ -271,33 +288,45 @@ compare_probe guilds harvest guild_gather_replay
 check_campaign guilds guild_restart guild_stress
 check_probe encounters encounter_replay
 compare_probe encounters bossloot bossloot_replay
-check_campaign encounters boss_restart boss_stress
+check_campaign encounters boss_stress
 compare_probe accounts digest digest_replay
 check_probe accounts account_replay
-check_campaign accounts account_restart
+check_campaign accounts
 check_probe vex vex_replay vex_outfit
 compare_probe vex forge vex_forge
 # These two cover the health that Vex's goods add since their first release.
 compare_probe vex rewards reward_replay
 compare_probe vex bossfight bossfight_replay
-check_campaign vex vex_restart
+check_campaign vex
+check_probe bestiary bestiary_replay
+check_campaign bestiary bestiary_restart
 node realm/checks/event_data.mjs
 check_probe worldevents event_replay event_effects
-check_campaign worldevents event_restart
+check_campaign worldevents
 check_campaign connections connection_stress
 check_probe pvp pvp_replay
-check_campaign pvp pvp_restart
+check_campaign pvp
+compare_probe rematches siteplay training_replay
+check_campaign rematches training_restart
 check_probe raids raid_replay
 node realm/checks/raidfight_data.mjs
 node realm/checks/raid_art.mjs
 compare_probe raids raidfight raidfight_replay
 check_campaign raids raid_restart raid_campaign
 check_probe wiki wiki_replay
-# The wiki records the first character path with the guide and the shared page header.
-check_campaign wiki arrival_compare wiki_read lore_read
+check_campaign wiki wiki_read lore_read
 check_probe tutorial tutorial_replay
 check_campaign tutorial tutorial_restart
+check_probe journeys focus_replay
+check_campaign journeys focus_restart
 check_probe seasons season_replay
-check_campaign seasons season_restart
+check_campaign seasons
+node realm/checks/people_data.mjs
+check_probe chat chat_replay
+# Chat adds dialogue to the first journey and announcements to the shared files.
+check_campaign chat chat_restart account_restart boss_restart pvp_restart rank_restart event_restart season_restart arrival_compare vex_restart
+check_probe operations operations_replay
+# A reward that adds no turns leaves the time at which the bank was full, so the achievement campaign expects other saves.
+check_campaign operations operations_restart desk_restart badge_restart
 python3 -B -m unittest discover -s measure -p test_mutations.py
 printf 'PASS real application, saves, service outcomes and battle replays\n'

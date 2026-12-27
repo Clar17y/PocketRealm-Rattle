@@ -1,0 +1,13 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "probe",
+    deps = [
+        "//events:events",
+        "//realm/journeys:journeys",
+        "//realm/land:land",
+        "//realm/places:places",
+        "//realm/worldevents:worldevents",
+        "@rattle//library/std",
+    ],
+)

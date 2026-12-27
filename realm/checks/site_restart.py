@@ -6,6 +6,7 @@ from threading import Barrier
 from time import monotonic, sleep
 
 from compare import canonical, check, request
+from hunt_compare import before_history
 from hunt_restart import patch
 from journey_restart import EXPLORE, OFFER, field
 from lifecycle import NOW, fixture, frame, ok, preserved, refused_start, reject
@@ -20,7 +21,7 @@ TICK = 14_400_000
 
 
 def words(save):
-    tag, *rest = save.read_bytes().split()
+    tag, *rest = before_history(save.read_bytes()).split()
     check("format", tag, b"PR6")
     return list(map(int, rest))
 
@@ -41,7 +42,7 @@ def duplicate(binary, assets, start, first):
                 success, retry = sorted(clients.map(submit, range(2)))
             check("winner and refusal", (success[0], retry[0], b"STALE_FORM" in retry[1]), (200, 409, True))
             verify_page(success, first)
-            check("unique commit", save.read_bytes(), first.save)
+            check("unique commit", before_history(save.read_bytes()), first.save)
         with preserved(save), resume(binary, assets, save, NOW, (PLAY, form)) as port:
             check("same result", request(port, LOG), success)
             reject(port, save, PLAY, dict(rev=38, site=first.site), 404, "NOT_FOUND")
@@ -63,7 +64,7 @@ def unread_chest(binary, assets, cycles):
                         raise TimeoutError("site charge did not reach the file")
                     sleep(.01)
                 verify_page(request(port, LOG), plan)
-                check("reward accepted once", save.read_bytes(), plan.save)
+                check("reward accepted once", before_history(save.read_bytes()), plan.save)
             with preserved(save), resume(binary, assets, save, NOW, (PLAY, form)) as port:
                 verify_page(request(port, LOG), plan)
                 check("learned", words(save)[249], 1)
@@ -76,7 +77,7 @@ def rooms(binary, assets):
     with fixture(field(81)) as save:
         with resume(binary, assets, save, NOW) as port:
             ok(request(port, EXPLORE, OFFER))
-            raw = save.read_bytes()
+            raw = before_history(save.read_bytes())
     before = patch(raw, {5:125, 7:103, 9:53, 63:1_000_000, 64:0, 66:99})
     with fixture(before) as save:
         form = dict(rev=3, site=3)
@@ -85,7 +86,7 @@ def rooms(binary, assets):
             check("clear one", "<h1>Room cleared</h1>" in page and "Spent 200 turns" in page, True)
             x = words(save)
             check("room one", (x[1], x[252], x[253], x[276:279]), (62823, 1, 2, [0, 1, 0]))
-            one = save.read_bytes()
+            one = before_history(save.read_bytes())
         with resume(binary, assets, save, NOW, (PLAY, form)) as port:
             check("reopen room one", ok(request(port, LOG)), page)
             second = dict(rev=4, site=3)
@@ -149,7 +150,7 @@ def lethal_tick(binary, assets):
             x = words(save)
             check("win at zero", (x[0], x[1], x[5], x[6], x[11], x[63]), (38, 63950, 0, NOW, 0, 90010))
             check("rewards", x[276:282], [1, 1, 1, 0, 10, 3])
-            raw = save.read_bytes()
+            raw = before_history(save.read_bytes())
         with preserved(save), resume(binary, assets, save, NOW, (PLAY, form)) as port:
             check("zero replay", request(port, LOG), result)
             for path, controls, reason in [

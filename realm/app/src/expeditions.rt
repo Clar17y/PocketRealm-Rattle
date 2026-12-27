@@ -179,7 +179,11 @@ impl Settling {
         launch_rule(&self.next, &self.guilds.hall, actor, tier, self.game(actor)?, self.at).map_err(|_| "SAVE_CONFLICT")?;
         self.next.seed = wilds::next(self.next.seed);
         let step = Step { status:RECRUITING, room:0, wipes:0, next:self.at + WINDOW };
-        let mut run = Run { id:self.mark, guild, tier, theme:raids::theme(self.next.seed), by:actor, start:self.at, seed:0,
+        let mut invited = 0u64;
+        for (i, seat) in self.guilds.hall.seats.iter().enumerate() {
+            if seat.guild == guild { invited |= 1u64 << i; }
+        }
+        let mut run = Run { id:self.mark, guild, invited, tier, theme:raids::theme(self.next.seed), by:actor, start:self.at, seed:0,
             step, ended:0, round:0, foes:Vec::new(), party:Vec::new(), bouts:Vec::new(), tries:Vec::new() };
         self.furnish(&mut run);
         self.next.runs.push(run);
@@ -506,7 +510,7 @@ impl Ledger {
         let mut form = Form::new(characters::submitted(Some(files.group.name(actor)?), request)?);
         let verb = path.strip_prefix("/play/expedition-").ok_or("NOT_FOUND")?;
         let revision = form.word("rev=")?;
-        let hall = &files.guilds.present.clone().hall;
+        let hall = &files.guilds.present.hall;
         let guild = hall.seat(actor).guild;
         let officer = raid_hall::officer(hall, actor);
         if verb == "launch" {
@@ -583,7 +587,7 @@ impl Ledger {
         mut form: Form, now: u64) -> Outcome<(String, Vec<Change>)> {
         let choice = form.word("choice=")?;
         form.end()?;
-        let hall = &files.guilds.present.clone().hall;
+        let hall = &files.guilds.present.hall;
         let run = self.state.run(id).filter(|r| hall.guild(r.guild).is_some());
         let me = run.and_then(|r| r.mate(actor));
         let ready = raids::fighting(run.is_some(), run.map_or(0, |r| r.step.status), me.is_some(), me.is_some_and(|m| m.pools[0] > 0));
@@ -611,6 +615,11 @@ impl Ledger {
         publish(files, last)?;
         self.state = next;
         Ok(())
+    }
+
+    pub fn next_step(&self, now: u64) -> Option<u64> {
+        self.state.runs.iter().filter(|r| r.open())
+            .map(|r| self.waits(r.id, now).map_or(r.step.next, |h| h.until).max(self.state.updated)).min()
     }
 
     /// The step that has waited longest. After a long stop an expedition takes
@@ -660,8 +669,9 @@ impl Ledger {
 /// equipment, templates, potions, rest, trade and mail alone, and refuses rooms
 /// only on its page. The Arena asks for itself.
 pub fn locked(path: &str) -> bool {
-    matches!(path, "/play/explore" | "/play/fight" | "/play/room" | "/play/world-room" | "/play/site-start" | "/play/train"
-        | "/play/travel" | "/play/gather" | "/play/gather-world" | "/play/craft" | "/play/forge-upgrade" | "/play/forge-reroll")
+    matches!(path, "/play/explore" | "/play/fight" | "/play/room" | "/play/world-room" | "/play/site-start" | "/play/train" | "/play/train-creature"
+        | "/play/travel" | "/play/gather" | "/play/gather-world" | "/play/craft" | "/play/forge-upgrade" | "/play/forge-reroll"
+        | "/play/salvage" | "/play/salvage-batch")
 }
 
 // The original asks in a dialog. Here the form carries a box for it.
@@ -733,7 +743,7 @@ pub mod tests {
         camp.shared = seen(&camp.store);
         let (mut ledger, decision) = Ledger::open(&camp.shared, &camp.group, now)?;
         let games: Vec<Game> = (1..=camp.members.len() as u32).map(|actor| camp.game(actor, now)).collect();
-        let before: Vec<_> = decision.iter().flat_map(|d| d.before.clone()).collect();
+        let before: Vec<_> = decision.iter().flat_map(|d| &d.before).map(|(actor, bytes)| (*actor, bytes.as_slice())).collect();
         camp.guilds = Guilds::open(&camp.shared, &camp.group, &games, &before, now)?;
         ledger.resume(&mut camp.files(), &games, decision)?;
         Ok(ledger)
@@ -979,6 +989,35 @@ pub mod tests {
         t.camp.close();
     }
 
+    fn notices(t: &Trip, actor: u32, launch: bool, end: bool) -> String {
+        let group = &t.camp.group;
+        let desk = crate::host_store::State::new(group);
+        let arena = crate::pvp_store::State::new(group);
+        let mut switches = [false; 7];
+        switches[5] = launch;
+        switches[6] = end;
+        let all = crate::notices::all(group, &[], &t.ledger.state.runs, &arena, &desk, &t.camp.game(actor, t.at).hero, switches, actor, t.at);
+        crate::notices::render(&all, (0, 0), t.at)
+    }
+
+    #[test]
+    fn recruitment_reaches_the_launch_roster_only() {
+        let mut t = Trip::new("recruitment", 20);
+        let id = t.launch(1);
+        t.alter(|hall| hall.guilds[0].mode = guilds::OPEN);
+        t.decree(6, Act::Join { guild:GUILD });
+        t.ledger = start(&mut t.camp, t.at).unwrap();
+        for actor in [1, 5, 6] {
+            for launch in [true, false] {
+                assert_eq!(notices(&t, actor, launch, true).contains("Expedition Launched!"), launch && actor != 6);
+            }
+        }
+        t.join(3, id);
+        t.take(Command::Abandon(id));
+        assert!(!notices(&t, 3, false, true).contains("Expedition Failed"));
+        t.camp.close();
+    }
+
     #[test]
     fn a_whole_expedition_pays_everyone_once() {
         let mut t = Trip::new("whole", 100);
@@ -1014,6 +1053,13 @@ pub mod tests {
         }
         let run = t.run(id);
         assert_eq!((run.step.status, run.tries.len()), (COMPLETED, run.step.wipes as usize + 1));
+        for launch in [true, false] {
+            for finish in [true, false] {
+                let page = notices(&t, 3, launch, finish);
+                assert_eq!(page.matches("Expedition Complete!").count(), finish as usize);
+                assert_eq!(page.contains("Expedition Launched!"), launch);
+            }
+        }
         owed += run.rooms().0.iter().map(|f| raids::tokens(f.0, 1)).sum::<u32>();
         // However many of its members fought, the guild learns once.
         assert_eq!((t.guild().xp - first, t.guild().level), (25 * rooms + 100, 40));
@@ -1049,6 +1095,8 @@ pub mod tests {
         assert!(run.tries.iter().all(|a| a.sides.len() == 1 && !a.recalled && a.bouts.last().unwrap().outcome()[2] == 0));
         assert_eq!(notes.iter().filter(|&&n| n == (raid_hall::FORCED, 1, 1)).count(), 3);
         assert_eq!(notes.last(), Some(&(raid_hall::FAILED, 3, 0)));
+        assert!(notices(&t, 3, false, true).contains("failed after 3 attempts"));
+        assert!(!notices(&t, 2, false, true).contains("Expedition Failed"));
         // The one who fought waits. The officer who launched does not.
         let ended = run.ended;
         assert_eq!(t.camp.game(3, t.at).raids.lock(1), ended + raids::LOCKOUT);
@@ -1079,7 +1127,9 @@ pub mod tests {
             hall.guilds[1].treasury = 50_000;
         });
         let hall = t.hall();
-        assert!(matches!(t.send(2, "launch", &old), Err("STALE_FORM")));
+        for tier in [1, 4] {
+            assert!(matches!(t.send(2, "launch", &old.replace("tier=1", &format!("tier={tier}"))), Err("STALE_FORM")), "{tier}");
+        }
         assert!(t.hall() == hall && t.file().is_none());
         t.press(2, "/expeditions", "launch").unwrap();
         t.camp.close();
@@ -1181,6 +1231,59 @@ pub mod tests {
         t.camp.close();
     }
 
+    #[test]
+    fn a_paid_letter_catches_up_the_senders_guild_achievements() {
+        let mut group = Circle::fixture(&NAMES, 2, Vec::new());
+        let at = group.created;
+        group.rows.push(friends::Edge { id:1, from:1, to:2, kind:friends::ACCEPTED, created:at, accepted:at });
+        let mut members: Vec<_> = NAMES.iter().map(|name| Game::create(at, name).unwrap().encode()).collect();
+        let mut g = Game::decode(&members[0], at).unwrap();
+        g.field.gold = 50;
+        // The guild file has already recorded the founder's entry.
+        let mut hall = guild_store::decode(&group, &guilds(&group, at), at).unwrap();
+        hall.place.through = 1;
+        hall.marks[0] = 1;
+        let saved = guild_store::encode(&group, &hall);
+        g.guild.journal.entries.push(guildhall::ledger::Entry { serial:1, at, act:found("Iron Oath", "IO") });
+        g.badges = Some(crate::honors::Record::new(&g, at));
+        g.version += 1;
+        members[0] = g.encode();
+        let camp = Camp::with("post-peak", &group, &members, Some(&saved));
+        let mut party = crate::party::Party::new(&camp.store, &camp.dir, &[], at).unwrap();
+        let form = "player=Hazel&rev=0&to=2&subject=Hi&body=Text";
+        party.mailbox.visit(&camp.store, &group, &group, &mut party.shared, &party.guilds, 1, &mut g, members[0].clone(),
+            "/play/mail-send", Some(form), at).unwrap();
+        assert_eq!(g.badges.as_ref().unwrap().book.at[118], at);
+        let again = crate::party::Party::new(&camp.store, &camp.dir, &[], at).unwrap();
+        assert!(again.admitted[0] == g.encode());
+        assert_eq!(g.field.gold, 25);
+        assert!(g.guild.journal.entries.is_empty());
+        assert_eq!(g.guild.journal.dropped, 1);
+        let after = again.admitted.clone();
+        camp.close();
+
+        for guild in [false, true] {
+            let draft = crate::post_store::Draft { guild, social:2, actor:1, target:2, at, subject:"Hi".into(),
+                body:"Text".into(), before:members[0].clone() };
+            let pending = crate::post_store::Mailbox::new(&group).encode(&group, Some(&draft));
+            let mut charged = after.clone();
+            if !guild {
+                let old = Game::decode(&members[0], at).unwrap();
+                charged[0] = old.change(old.version, Action::Post(1), at).unwrap().0.encode();
+            }
+            for snapshot in [&members, &charged] {
+                let camp = Camp::with("post-resume", &group, snapshot, Some(&saved));
+                assert!(camp.store.commit_mail(None, &pending, &group.encode(false), None).unwrap());
+                for _ in 0..2 {
+                    let again = crate::party::Party::new(&camp.store, &camp.dir, &[], at).unwrap();
+                    assert!(again.admitted == charged);
+                    assert_eq!(again.mailbox.post.unread(2), 1);
+                }
+                camp.close();
+            }
+        }
+    }
+
     // Rank needs no experience. The original asks only those who sign up for a level.
     #[test]
     fn an_officer_can_launch_on_the_first_day() {
@@ -1203,6 +1306,7 @@ pub mod tests {
         assert_eq!(t.wait(id), [(raid_hall::DESERTED, 1, 4)]);
         let run = t.run(id);
         assert_eq!((run.step.status, run.tries.len(), run.party.len(), run.ended), (FAILED, 0, 0, t.at));
+        assert!(!notices(&t, 3, false, true).contains("Expedition Failed"));
         assert_eq!(t.camp.game(1, t.at).raids.lock(1), 0);
         assert!(t.page(3, "/expeditions/history").unwrap().contains("Failed"));
         t.camp.close();
@@ -1297,8 +1401,8 @@ pub mod tests {
     #[test]
     fn an_expedition_locks_real_forms_only() {
         let known = |path: &str| !matches!(crate::api::form(path, ""), Err("NOT_FOUND"));
-        for verb in ["explore", "fight", "room", "world-room", "site-start", "train", "travel", "gather", "gather-world", "craft",
-            "forge-upgrade", "forge-reroll"] {
+        for verb in ["explore", "fight", "room", "world-room", "site-start", "train", "train-creature", "travel", "gather", "gather-world", "craft",
+            "forge-upgrade", "forge-reroll", "salvage", "salvage-batch"] {
             let path = format!("/play/{}", verb);
             assert!(locked(&path) && known(&path), "{verb}");
         }
@@ -1825,6 +1929,23 @@ pub mod tests {
     }
 
     #[test]
+    fn rooms_disabled_tiers_show_the_guild_pause() {
+        let mut t = Trip::new("pausecards", 40);
+        let id = t.launch(1);
+        t.join(1, id);
+        t.take(Command::Abandon(id));
+        let idle = t.page(1, "/expeditions").unwrap();
+        assert!(idle.contains("Weekly: until"));
+        assert_eq!(idle.matches("Cooldown: until").count(), 2);
+        t.at += raids::PAUSE;
+        let later = t.page(1, "/expeditions").unwrap();
+        assert!(later.contains("Weekly: until") && !later.contains("Cooldown: until"));
+        t.at += raids::LOCKOUT;
+        assert!(!t.page(1, "/expeditions").unwrap().contains("Weekly: until"));
+        t.camp.close();
+    }
+
+    #[test]
     fn every_page_shows_only_the_guild_what_it_did() {
         let mut t = Trip::new("pages", 40);
         assert!(t.page(1, "/expeditions").unwrap().contains(r#"action="/c/Hazel/play/expedition-launch""#));
@@ -1840,6 +1961,7 @@ pub mod tests {
         for text in ["Mobs Remaining", "Contributions", "Round Log", "Enemy Actions", "% chance ("] {
             assert!(page.contains(text), "{text}");
         }
+        assert!(page.contains("rounds retained"));
         assert!(!page.contains("expedition-target"));
         assert_eq!(t.page(6, "/expeditions/1/1"), Err("NOT_FOUND"));
         assert_eq!(t.page(4, "/expeditions/1/2"), Err("NOT_FOUND"));
