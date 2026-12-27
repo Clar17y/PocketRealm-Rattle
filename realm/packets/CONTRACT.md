@@ -9,4 +9,4 @@ The writer uses compact JSON, including escaping byte 30.
 The clauses cover packet marks, the separator and appending a JSON body.
 Parsing, building the event list and joining a batch are checked by examples and replay.
 Binary, custom namespaces and acknowledgement IDs are outside the website protocol.
-Session direction, payload limits and authentication belong to online/live.
+Session direction, payload limits and authentication belong to the caller.

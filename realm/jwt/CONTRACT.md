@@ -16,7 +16,7 @@ Accept a token only if it is byte for byte one that this key signs with that hea
 algorithm to HS256. For any given payload bytes and key there is just one accepted spelling of the signed token.
 Two JSON objects with the same claims and different spacing can both pass if each was signed separately.
 Refuse a token from the second `exp` on. The comparison must take the same time regardless of where two
-signatures differ. The caller gets the claims on success and the same failure result for every refusal.
+signatures differ. This remains unverified. The caller gets the claims on success and the same failure result for every refusal.
 
 `check` rejects tokens and keys of 2^50 bytes or more. For a signed JSON object, it reads the last member of
 each name. It requires a numeric expiry and text account, player, username and role. A missing or non-text
@@ -37,8 +37,8 @@ They give no timing guarantee.
 
 The tests exercise [RFC 7515, appendix A.1](https://www.rfc-editor.org/rfc/rfc7515#appendix-A.1),
 the original's recorded access and refresh tokens, expiry, overflow, rounding and damaged tokens.
-The proof build passed for the library, test and probe. The comparison with Node 24.24.0 found zero
-differences in 20,000 issued tokens, 20,134 acceptances, 119,866 refusals and 20,000 UUIDs. It draws new
-cases for each run, so the two counts in the middle vary a little.
+The [comparison](../checks/jwt_replay.mjs) uses Node's HMAC and fresh random inputs.
+The [record](../../online/base/results/jwt.json) counts checks together because the split between
+acceptances and refusals varies with each draw.
 
 Whoever calls this crate has to take keys, names and `jti` from the system's random source, and to store refresh tokens only as SHA-256.

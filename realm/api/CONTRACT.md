@@ -30,7 +30,7 @@ Paths are case-sensitive. Query keys are literal after decoding, so page[] is di
 page and may be ignored or refused by a strict schema. Support URLs use a limited syntax check,
 not the full WHATWG host and file URL parser. The original packages may accept mixed-case paths
 and single-element array parameters or reject additional hosts. These are unmeasured differences.
-The door contract covers malformed UTF-8.
+The caller handles malformed UTF-8.
 
 ## Evidence
 
@@ -53,27 +53,12 @@ Probe the inclusive endpoint and the next disallowed value, using a
 step for multiples and adjacent binary64 values for decimal limits. For a zero-length array minimum no shorter
 array exists, so use a non-array. A passing schema can still give a distinct catalog refusal.
 
-Seven deliberate changes in one temporary build produced eleven differences and a failing comparison.
-Each was detected separately in the output. None is in the working implementation.
-
-| Temporary change | Case that failed |
-| --- | --- |
-| Swap the live and ready health handlers | Both route bindings, even though both inputs are Empty |
-| Raise the treasury maximum by one | Amount 10000001 |
-| Remove the grant quantity default of one, falling back to zero | Omitted quantity |
-| Reduce the new password minimum from ten to nine | Nine characters |
-| Make roulette betValue optional | Omitted betValue |
-| Reduce the craft quantity maximum from 99999 to 99998 | Quantity 99999 |
-| Raise the attachment size maximum by one | Nested sizeBytes 10000001 |
-
-The proof build passed for the library, test and probe. Matching, guard checks, field parsing and refusal
+Matching, guard checks, field parsing and refusal
 construction cannot panic under the language's resource assumptions. The refinement predicate also has a
 proof that a broken type suppresses a failed refinement. The proof does not establish that every route accepts
 exactly the requests accepted by the original.
 
-The recording comparison covered all 238 routes and 2,665 requests. All 966 early refusals matched exactly.
-Another 1,602 passed the continuation or missing-route check. The comparison skipped 92 cases requiring
-state and five handled before field validation. There were zero differences among the checked cases.
+See the [report](../../online/base/REPORT.md) for the recording counts and exclusions.
 
 Registration, password changes and resets check length before looking up the lowercase value in the
 [generated list](src/common.rt). Keep it in sync with the [accounts list](../accounts/src/common.rt).
