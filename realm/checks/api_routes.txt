@@ -1,0 +1,238 @@
+GET /api/v1/achievements achievements::get_achievements Empty
+GET /api/v1/achievements/title achievements::get_title Empty
+PUT /api/v1/achievements/title achievements::put_title Title body=achievements.setTitle
+GET /api/v1/achievements/unclaimed-count achievements::get_unclaimed_count Empty
+POST /api/v1/achievements/:id/claim achievements::post_achievements_id_claim Id
+GET /api/v1/admin/analytics/balance admin::get_analytics_balance Period query=admin/diagnostics.balancePeriod
+GET /api/v1/admin/analytics/latency admin::get_analytics_latency Latency query=admin/diagnostics.apiLatencyQuery
+GET /api/v1/admin/analytics/latency/actions admin::get_analytics_latency_actions Period query=admin/diagnostics.apiLatencyActionsQuery
+POST /api/v1/admin/boss/spawn admin::post_boss_spawn SpawnBoss body=admin/events.spawnBoss
+POST /api/v1/admin/encounter/spawn admin::post_encounter_spawn SpawnEncounter body=admin/world.spawnEncounter
+GET /api/v1/admin/events/active admin::get_events_active Empty
+POST /api/v1/admin/events/spawn admin::post_events_spawn SpawnEvent body=admin/events.spawnEvent
+GET /api/v1/admin/events/templates admin::get_events_templates Empty
+POST /api/v1/admin/events/:id/cancel admin::post_events_id_cancel Id
+POST /api/v1/admin/expedition/fill admin::post_expedition_fill Empty
+POST /api/v1/admin/expedition/reset-cooldowns admin::post_expedition_reset_cooldowns Empty
+POST /api/v1/admin/guild/treasury admin::post_guild_treasury Amount body=admin/guild.grantTreasury
+POST /api/v1/admin/items/grant admin::post_items_grant GrantItem body=admin/items.grantItem
+GET /api/v1/admin/items/templates admin::get_items_templates ItemFilter
+GET /api/v1/admin/mob-families admin::get_mob_families ZoneFilter
+GET /api/v1/admin/mobs admin::get_mobs Empty
+POST /api/v1/admin/player/attributes admin::post_player_attributes Attributes body=admin/player.setAttributes
+POST /api/v1/admin/player/level admin::post_player_level Level body=admin/player.setLevel
+POST /api/v1/admin/player/xp admin::post_player_xp Amount body=admin/player.grantXp
+POST /api/v1/admin/premium/grant admin::post_premium_grant Premium body=admin/player.premiumGrant
+GET /api/v1/admin/resource-nodes admin::get_resource_nodes ZoneFilter
+POST /api/v1/admin/resource-nodes/spawn admin::post_resource_nodes_spawn SpawnNode body=admin/world.spawnResourceNode
+GET /api/v1/admin/scheduler-status admin::get_scheduler_status Empty
+GET /api/v1/admin/seasons admin::get_seasons Empty
+POST /api/v1/admin/seasons admin::post_seasons Season body=admin/seasons.createSeason
+POST /api/v1/admin/seasons/:id/activate admin::post_seasons_id_activate Id
+POST /api/v1/admin/seasons/:id/bootstrap admin::post_seasons_id_bootstrap Id
+POST /api/v1/admin/seasons/:id/end admin::post_seasons_id_end Id
+POST /api/v1/admin/seasons/:id/evaluate-rewards admin::post_seasons_id_evaluate_rewards Id
+POST /api/v1/admin/seasons/:id/merge admin::post_seasons_id_merge Id
+POST /api/v1/admin/set-skill-level admin::post_set_skill_level Skill body=admin/player.setSkillLevel
+POST /api/v1/admin/set-skill-levels admin::post_set_skill_levels Skills body=admin/player.setSkillLevels
+POST /api/v1/admin/tokens/grant admin::post_tokens_grant Amount body=admin/player.grantTokens
+POST /api/v1/admin/turns/grant admin::post_turns_grant Amount body=admin/player.grantTurns
+GET /api/v1/admin/zones admin::get_zones Empty
+POST /api/v1/admin/zones/discover-all admin::post_zones_discover_all Empty
+POST /api/v1/admin/zones/teleport admin::post_zones_teleport Zone body=admin/world.teleport
+POST /api/v1/auth/change-email auth::change_email Credentials body=services/authRouteService.changeEmail
+POST /api/v1/auth/change-password auth::change_password ChangePassword body=services/authRouteService.changePassword
+GET /api/v1/auth/characters auth::get_characters Empty
+POST /api/v1/auth/forgot-password auth::forgot_password Email body=services/authRouteService.forgotPassword
+POST /api/v1/auth/join-season auth::join_season Username body=services/authRouteService.joinSeason
+POST /api/v1/auth/login auth::login Credentials body=services/authRouteService.login
+POST /api/v1/auth/logout auth::post_logout Logout
+POST /api/v1/auth/refresh auth::refresh Refresh body=services/authRouteService.refresh
+POST /api/v1/auth/register auth::register Register body=services/authRouteService.register
+POST /api/v1/auth/resend-verification auth::post_resend_verification Empty
+POST /api/v1/auth/reset-password auth::reset_password ResetPassword body=services/authRouteService.resetPassword
+GET /api/v1/auth/season-archives auth::get_season_archives Empty
+POST /api/v1/auth/switch-player auth::post_switch_player SwitchPlayer body=services/authRouteService.switchPlayer
+POST /api/v1/auth/verify-email auth::verify_email Token body=services/authRouteService.verifyEmail
+GET /api/v1/bestiary bestiary::get_bestiary Empty
+GET /api/v1/bestiary/bosses bestiary::get_bosses Empty
+GET /api/v1/bestiary/expeditions bestiary::get_expeditions Empty
+GET /api/v1/boss/active boss::get_boss_active Empty
+GET /api/v1/boss/history boss::get_boss_history Pagination query=boss.historyQuery
+GET /api/v1/boss/:id boss::get_boss_id Id params=boss.encounterId
+GET /api/v1/boss/:id/round/:num boss::get_id_round_num BossRound params=boss.roundParams
+POST /api/v1/boss/:id/signup boss::post_boss_id_signup Signup params=boss.encounterId body=boss.signup
+POST /api/v1/casino/exchange casino::exchange_turns Turns body=casino.exchange
+POST /api/v1/casino/roulette/bet casino::bet Bet body=casino.bet
+GET /api/v1/casino/roulette/history casino::get_roulette_history Empty
+GET /api/v1/casino/roulette/round casino::get_roulette_round Empty
+GET /api/v1/casino/roulette/stats casino::get_roulette_stats Empty
+GET /api/v1/chat/activity/npc-reaction chat::get_activity_npc_reaction Npc query=chat.npcReactionQuery
+GET /api/v1/chat/history chat::get_chat_history Chat query=chat.historyQuery
+GET /api/v1/combat/logs combat::get_logs Logs query=combat/logs.listLogsQuery
+GET /api/v1/combat/logs/:id combat::get_logs_id Id params=combat/logs.logParams
+GET /api/v1/combat/logs/:id/fights combat::get_logs_id_fights Id params=combat/logs.logParams
+GET /api/v1/combat/sites combat::get_sites Sites query=services/combat/helpers.listEncounterSitesQuery
+POST /api/v1/combat/sites/abandon combat::post_sites_abandon Abandon body=combat/sites.abandon
+POST /api/v1/combat/sites/:id/abandon combat::post_sites_id_abandon Id params=combat/sites.siteId
+POST /api/v1/combat/sites/:id/auto-resolve combat::post_sites_id_auto_resolve Id params=combat/sites.siteId
+POST /api/v1/combat/sites/:id/round combat::post_sites_id_round SiteRound params=combat/sites.siteId body=combat/sites.round
+POST /api/v1/combat/sites/:id/start-room combat::post_sites_id_start_room Id params=combat/sites.siteId
+POST /api/v1/combat/start travel::fight Fight body=services/combat/helpers.start
+POST /api/v1/crafting/craft crafting::post_craft Craft body=services/crafting/helpers.craft
+POST /api/v1/crafting/forge/reroll crafting::post_forge_reroll Forge body=services/crafting/helpers.forgeReroll
+POST /api/v1/crafting/forge/upgrade crafting::post_forge_upgrade Forge body=services/crafting/helpers.forgeUpgrade
+GET /api/v1/crafting/recipes crafting::get_recipes Empty
+POST /api/v1/crafting/salvage crafting::post_salvage Item body=services/crafting/helpers.salvage
+POST /api/v1/crafting/salvage/batch crafting::post_salvage_batch Items body=services/crafting/helpers.salvageBatch
+POST /api/v1/equipment/equip equipment::post_equip Equip body=equipment.equip
+POST /api/v1/equipment/init equipment::post_init Empty
+POST /api/v1/equipment/unequip equipment::post_unequip Unequip body=equipment.unequip
+GET /api/v1/events events::get_events Empty
+GET /api/v1/events/zone/:zoneId events::get_zone_zone_id Zone params=worldEvents.zoneId
+GET /api/v1/events/:id events::get_events_id Id params=worldEvents.eventId
+GET /api/v1/expedition/active expedition::get_expedition_active Empty
+GET /api/v1/expedition/cooldowns expedition::get_cooldowns Empty
+GET /api/v1/expedition/history expedition::get_expedition_history Pagination query=expedition.historyQuery
+POST /api/v1/expedition/launch expedition::post_launch Launch body=expedition.launch
+GET /api/v1/expedition/shop expedition::get_expedition_shop Empty
+POST /api/v1/expedition/shop/purchase expedition::post_shop_purchase Item body=expedition.purchase
+GET /api/v1/expedition/:id expedition::get_expedition_id Id params=expedition.expeditionId
+POST /api/v1/expedition/:id/abandon expedition::post_id_abandon Id params=expedition.expeditionId
+POST /api/v1/expedition/:id/auto-resolve expedition::post_id_auto_resolve Id params=expedition.expeditionId
+POST /api/v1/expedition/:id/force-round expedition::post_id_force_round Id params=expedition.expeditionId
+POST /api/v1/expedition/:id/force-start expedition::post_id_force_start Id params=expedition.expeditionId
+PATCH /api/v1/expedition/:id/heal-target expedition::patch_id_heal_target Heal params=expedition.expeditionId body=expedition.healTarget
+POST /api/v1/expedition/:id/recover expedition::post_id_recover Id params=expedition.expeditionId
+POST /api/v1/expedition/:id/signup expedition::post_expedition_id_signup Id params=expedition.expeditionId
+PATCH /api/v1/expedition/:id/target expedition::patch_id_target TargetMob params=expedition.expeditionId body=expedition.target
+GET /api/v1/exploration/estimate travel::estimate_exploration Estimate query=services/exploration/helpers.estimateQuery
+POST /api/v1/exploration/start travel::explore Explore body=services/exploration/helpers.start
+GET /api/v1/friends friends::get_friends Empty
+GET /api/v1/friends/block friends::get_block Empty
+POST /api/v1/friends/block friends::post_block Target body=friends.targetId
+DELETE /api/v1/friends/block/:id friends::delete_block_id Id
+POST /api/v1/friends/mail friends::post_mail Mail body=friends.mail
+GET /api/v1/friends/mail/inbox friends::get_mail_inbox Page query=friends.pagination
+GET /api/v1/friends/mail/sent friends::get_mail_sent Page query=friends.pagination
+GET /api/v1/friends/mail/unread-count friends::get_mail_unread_count Empty
+DELETE /api/v1/friends/mail/:id friends::delete_mail_id Id
+GET /api/v1/friends/mail/:id friends::get_mail_id Id
+POST /api/v1/friends/request friends::post_request Target body=friends.targetId
+POST /api/v1/friends/request/search friends::post_request_search Username body=friends.username
+GET /api/v1/friends/requests/incoming friends::get_requests_incoming Empty
+GET /api/v1/friends/requests/outgoing friends::get_requests_outgoing Empty
+POST /api/v1/friends/requests/:id/accept friends::post_requests_id_accept Id
+POST /api/v1/friends/requests/:id/decline friends::post_requests_id_decline Id
+DELETE /api/v1/friends/:id friends::delete_friends_id Id
+GET /api/v1/friends/:id/profile friends::get_id_profile Id
+POST /api/v1/friends/:id/spar friends::post_id_spar Id
+GET /api/v1/game/bootstrap game::get_bootstrap Empty
+POST /api/v1/gathering/mine gathering::post_mine Mine body=services/gatheringRouteService.mine
+GET /api/v1/gathering/nodes gathering::get_nodes Nodes query=services/gatheringRouteService.nodesQuery
+GET /api/v1/guild guild::get_guild Empty
+POST /api/v1/guild guild::found_guild FoundGuild body=guild.create
+GET /api/v1/guild/search guild::get_search GuildSearch query=guild.search
+DELETE /api/v1/guild/:id guild::delete_guild_id Id
+GET /api/v1/guild/:id guild::get_guild_id Id
+PATCH /api/v1/guild/:id guild::change_guild ChangeGuild body=guild.settings
+GET /api/v1/guild/:id/contracts guild::get_id_contracts Id
+POST /api/v1/guild/:id/demote guild::post_id_demote GuildTarget body=guild.target
+POST /api/v1/guild/:id/join guild::post_id_join Id
+POST /api/v1/guild/:id/kick guild::post_id_kick GuildTarget body=guild.target
+POST /api/v1/guild/:id/leave guild::post_id_leave Id
+GET /api/v1/guild/:id/log guild::get_id_log GuildLog query=guild.logQuery
+GET /api/v1/guild/:id/projects guild::get_id_projects Id
+POST /api/v1/guild/:id/projects/start guild::post_id_projects_start Project body=guild.startProject
+POST /api/v1/guild/:id/projects/:projectId/contribute/materials guild::contribute_materials ContributeMaterials body=guild.contributeMaterials
+POST /api/v1/guild/:id/projects/:projectId/contribute/turns guild::contribute_turns ContributeTurns body=guild.contributeTurns
+POST /api/v1/guild/:id/promote guild::post_id_promote GuildTarget body=guild.target
+POST /api/v1/guild/:id/request guild::post_id_request Id
+GET /api/v1/guild/:id/requests guild::get_id_requests Id
+POST /api/v1/guild/:id/requests/:requestId/accept guild::post_id_requests_request_id_accept GuildRequest
+POST /api/v1/guild/:id/requests/:requestId/reject guild::post_id_requests_request_id_reject GuildRequest
+GET /api/v1/guild/:id/specialization guild::get_id_specialization Id
+POST /api/v1/guild/:id/specialization/respec guild::respec_path Path body=guild.selectSpecialization
+POST /api/v1/guild/:id/specialization/select guild::choose_path Path body=guild.selectSpecialization
+POST /api/v1/guild/:id/transfer guild::post_id_transfer GuildTarget body=guild.target
+GET /api/v1/guild/:id/upgrades guild::get_id_upgrades Id
+POST /api/v1/guild/:id/upgrades/activate guild::post_id_upgrades_activate Upgrade body=guild.activateUpgrade
+GET /api/v1/hp hp::get_hp Empty
+POST /api/v1/hp/recover hp::post_recover Empty
+POST /api/v1/hp/rest hp::post_hp_rest Turns body=hp.rest
+GET /api/v1/hp/rest/estimate hp::get_rest_estimate Turns query=hp.estimate
+GET /api/v1/inventory inventory::get_inventory Empty
+POST /api/v1/inventory/loot/claim inventory::post_loot_claim Loot body=inventory.lootClaim
+GET /api/v1/inventory/loot/:sessionId inventory::get_loot_session_id Session params=inventory.lootSession
+POST /api/v1/inventory/repair inventory::post_repair Item body=inventory.repair
+POST /api/v1/inventory/repair-equipped inventory::post_repair_equipped Empty
+POST /api/v1/inventory/sell inventory::post_sell Stack body=inventory.sell
+POST /api/v1/inventory/sell/bulk inventory::post_sell_bulk Items body=inventory.sellBulk
+GET /api/v1/inventory/stash inventory::get_stash Empty
+POST /api/v1/inventory/stash/deposit inventory::post_stash_deposit Stack body=inventory.stash
+POST /api/v1/inventory/stash/deposit/batch inventory::post_stash_deposit_batch Items body=inventory.stashBatch
+POST /api/v1/inventory/stash/withdraw inventory::post_stash_withdraw Stack body=inventory.stash
+POST /api/v1/inventory/stash/withdraw/batch inventory::post_stash_withdraw_batch Items body=inventory.stashBatch
+POST /api/v1/inventory/use inventory::post_use Item body=inventory.use
+DELETE /api/v1/inventory/:id inventory::delete_inventory_id Discard params=inventory.deleteParams query=inventory.deleteQuery
+GET /api/v1/leaderboard/categories leaderboard::get_categories Empty
+GET /api/v1/leaderboard/crowns leaderboard::get_crowns Crowns
+GET /api/v1/leaderboard/public-summary leaderboard::get_public_summary Empty
+GET /api/v1/leaderboard/:category leaderboard::get_category Ranking
+GET /api/v1/player player::get_player Empty
+GET /api/v1/player/attributes player::get_attributes Empty
+POST /api/v1/player/attributes player::spend_attribute_points Spend body=player.allocateAttributes
+GET /api/v1/player/buffs player::get_buffs Empty
+GET /api/v1/player/equipment player::get_equipment Empty
+PATCH /api/v1/player/settings player::change_settings Settings body=player.settings
+GET /api/v1/player/skills player::get_skills Empty
+POST /api/v1/player/starter-weapon player::claim_starter_weapon Weapon body=player.starterWeapon
+PATCH /api/v1/player/tutorial player::advance_tutorial Tutorial body=player.tutorial
+GET /api/v1/premium/status premium::get_status Empty
+POST /api/v1/pvp/challenge pvp::post_challenge Target body=pvp.challenge
+GET /api/v1/pvp/history pvp::get_pvp_history Pagination query=pvp.historyQuery
+GET /api/v1/pvp/history/:matchId pvp::get_history_match_id Match params=pvp.matchId
+GET /api/v1/pvp/ladder pvp::get_ladder Empty
+GET /api/v1/pvp/notifications pvp::get_notifications Empty
+GET /api/v1/pvp/notifications/count pvp::get_notifications_count Empty
+POST /api/v1/pvp/notifications/read pvp::post_notifications_read Matches body=pvp.markRead
+GET /api/v1/pvp/notifications/scouts pvp::get_notifications_scouts Empty
+GET /api/v1/pvp/notifications/scouts/count pvp::get_notifications_scouts_count Empty
+POST /api/v1/pvp/notifications/scouts/read pvp::post_notifications_scouts_read Scouts body=pvp.scoutRead
+GET /api/v1/pvp/rating pvp::get_rating Empty
+POST /api/v1/pvp/scout pvp::post_scout Target body=pvp.scout
+GET /api/v1/quests quests::get_quests Empty
+POST /api/v1/quests/bonus quests::post_bonus Empty
+POST /api/v1/quests/:id/claim quests::post_quests_id_claim Id params=quests.paramId
+POST /api/v1/quests/:id/reroll quests::post_id_reroll Id params=quests.paramId
+GET /api/v1/resources resources::get_resources Empty
+GET /api/v1/resources/estimate resources::get_estimate Rest query=resources.estimate
+POST /api/v1/resources/rest resources::post_resources_rest Rest body=resources.rest
+GET /api/v1/seasons/active seasons::get_seasons_active Empty
+GET /api/v1/seasons/archives seasons::get_archives Empty
+GET /api/v1/seasons/:id/hall-of-fame seasons::get_id_hall_of_fame Id
+GET /api/v1/shop shop::get_shop Empty
+POST /api/v1/shop/purchase/:itemId shop::post_purchase_item_id Purchase params=shop.purchaseParams body=shop.purchaseBody
+GET /api/v1/skillpoints skillpoints::get_skillpoints Empty
+POST /api/v1/skillpoints/allocate skillpoints::post_allocate Allocate body=skillpoints.allocate
+POST /api/v1/skillpoints/respec skillpoints::post_respec Empty
+GET /api/v1/support/tickets support::list_tickets Tickets query=support.exportQuery
+POST /api/v1/support/tickets support::open_ticket Ticket body=services/supportTicketSchemas.createSupportTicket
+GET /api/v1/support/tickets/export support::export_tickets Tickets query=support.exportQuery
+PATCH /api/v1/support/tickets/:publicId support::change_ticket UpdateTicket params=services/supportTicketSchemas.supportTicketPublicIdParams body=services/supportTicketSchemas.updateSupportTicket
+GET /api/v1/templates templates::get_templates Empty
+POST /api/v1/templates templates::create_template CreateTemplate body=templates.create
+GET /api/v1/templates/active templates::get_templates_active Empty
+DELETE /api/v1/templates/:id templates::delete_templates_id Id
+PATCH /api/v1/templates/:id templates::change_template EditTemplate body=templates.update
+POST /api/v1/templates/:id/activate templates::post_id_activate Id
+GET /api/v1/training/cooldown training::get_cooldown Empty
+POST /api/v1/training/fight training::post_fight Training body=training.fight
+GET /api/v1/turns turns::get_turns Empty
+GET /api/v1/vex/exchanges vex::get_exchanges Empty
+POST /api/v1/vex/exchanges/:exchangeKey/purchase vex::post_exchanges_exchange_key_purchase Vex params=vex.purchaseParams body=vex.purchaseBody
+GET /api/v1/zones travel::get_travel Empty
+POST /api/v1/zones/travel travel::travel Zone body=services/zoneRoutesService.travel
+GET /health health::get_health Empty
+GET /health/live health::get_live Empty
+GET /health/ready health::get_ready Empty

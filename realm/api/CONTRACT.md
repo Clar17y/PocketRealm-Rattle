@@ -24,11 +24,45 @@ Refusal::body writes message and code in that order and adds the request ID for 
 Chat and an out-of-range admin event template answer directly. Boss sign-up maps schema errors to its own 500.
 Logout ignores invalid bodies. A successful check says nothing about permissions that depend on rows or game state.
 
+## Requests outside website conventions
+
+Paths are case-sensitive. Query keys are literal after decoding, so page[] is distinct from
+page and may be ignored or refused by a strict schema. Support URLs use a limited syntax check,
+not the full WHATWG host and file URL parser. The original packages may accept mixed-case paths
+and single-element array parameters or reject additional hosts. These are unmeasured differences.
+The door contract covers malformed UTF-8.
+
 ## Evidence
 
 Run api_test and the probe comparison against online/reference/recordings. The comparison checks the route and guard
-inventory, exact error status and serialized JSON, and whether every other parsed request continues to the rules.
+inventory, exact error status and serialized JSON, and the selected route and input variant on continuation.
 It does not exercise the HTTP reader, stateful guards, transactions, or live messages.
+
+The [route bindings](../checks/api_routes.txt) list the expected handler and input variant even for empty requests.
+Each binding after the variant identifies an original schema by request location, source file and declaration name
+(with Schema suffix implicit). No binding means no object schema. The [reader](../checks/api_schemas.mjs) reads
+the TypeScript and shared constants directly with git show at the revision from inventory/pinned.mjs (49b2bb4e).
+It handles the declaration forms at that pin without executing application code or importing Zod. Handler defaults,
+refinements and catalog cases are explicit. A new pin requires checking those mappings again.
+
+The [generated requests](../checks/api_boundaries.mjs) compare typed values after conversion and rejection
+status and code. The 1,569 cases cover 238 routes, 286 field omissions, 29 field defaults and 186 bounds,
+including repeated uses of shared schemas. Probe the inclusive endpoint and the next disallowed value, using a
+step for multiples and adjacent binary64 values for decimal limits. For a zero-length array minimum no shorter
+array exists, so use a non-array. A passing schema can still give a distinct catalog refusal.
+
+Seven deliberate changes in one temporary build produced eleven differences and a failing comparison.
+Each was detected separately in the output. None is in the working implementation.
+
+| Temporary change | Case that failed |
+| --- | --- |
+| Swap the live and ready health handlers | Both route bindings, even though both inputs are Empty |
+| Raise the treasury maximum by one | Amount 10000001 |
+| Remove the grant quantity default of one, falling back to zero | Omitted quantity |
+| Reduce the new password minimum from ten to nine | Nine characters |
+| Make roulette betValue optional | Omitted betValue |
+| Reduce the craft quantity maximum from 99999 to 99998 | Quantity 99999 |
+| Raise the attachment size maximum by one | Nested sizeBytes 10000001 |
 
 The proof build passed for the library, test and probe. Matching, guard checks, field parsing and refusal
 construction cannot panic under the language's resource assumptions. The refinement predicate also has a
