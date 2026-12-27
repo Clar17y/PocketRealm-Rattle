@@ -208,8 +208,11 @@ class Records(unittest.TestCase):
             record.baseline()
 
     def test_nothing_is_published_without_a_report(self):
-        with patch.object(check, "render", side_effect=ValueError), patch.object(Path, "write_text") as write, \
-                self.assertRaises(ValueError):
+        # A folder without the results of a release, which no draft may replace.
+        with TemporaryDirectory() as empty, patch.object(record, "RESULTS", Path(empty)), \
+                patch.object(record, "baseline", return_value=self.base), \
+                patch.object(check, "render", side_effect=ValueError("no report")), \
+                patch.object(Path, "write_text") as write, self.assertRaisesRegex(ValueError, "no report"):
             record.publish(None)
         write.assert_not_called()
 
@@ -603,6 +606,8 @@ class Records(unittest.TestCase):
             source = (REALM / "online/trial" / file).read_text(encoding="utf8")
             for name in re.findall(r"`(\w+)`", names):
                 self.assertRegex(source, rf'(?m)^def {name}\(|"{name}": ')
+                # Something else in the file has to name the function too.
+                self.assertRegex(re.sub(rf"(?m)^def {name}\(", "", source), rf"\b{name}\b")
         for names in re.findall(r"Suites? (`\w+`(?: and `\w+`)?)", text):
             for name in re.findall(r"`(\w+)`", names):
                 self.assertIn(name, self.base["suites"])
