@@ -123,7 +123,7 @@ No push service and no Discord here. A notification becomes a **notice**: a line
 
 | Original event | Who is told, when | Decision |
 |---|---|---|
-| `pvpAttack`, `pvpScout` | the defender or the scouted player, after the action | Rule ported in slice 2. Sent when the arena is in the game |
+| `pvpAttack`, `pvpScout` | the defender or the scouted player, after the action | Ported, slice 2 |
 | `bossAppeared` | everybody with a subscription, when a boss is spawned by the scheduler or an administrator: "Boss Appeared!", name and zone | Ported, slice 2 |
 | `bossKilled` | each participant of the fight | Ported, slice 2 |
 | `expeditionStarted` | every member of the guild at the launch | Ported. Derived from the record of expeditions, so nobody hears of a launch in a guild they have left since |

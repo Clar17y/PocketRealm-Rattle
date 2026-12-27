@@ -131,7 +131,7 @@ The [Arena](../pvp/CONTRACT.md) and the [fights in sites](../siteplay/CONTRACT.m
 - Somebody with an open fight in a site of the same zone meets the lock of that fight first, as in the original. The rooms of that site stay open, also during an expedition.
 - Without such a fight, a running expedition refuses every room of a site, at once and by hand. The original's server does not ask. Its page does, and for the whole guild as soon as an expedition recruits. Here the game refuses rooms to those who are on the running expedition and to nobody else.
 - A challenge or a scouting is refused before any other reason except the site fight. A friendly spar is not refused.
-- Of the token shop, only the Teleport Scroll and the Hearthstone are refused, as in the original. This replaces "a quest shop purchase" above. This version sells neither, so nothing in that shop is refused yet.
+- Of the token shop, only the Teleport Scroll and the Hearthstone are refused, as in the original. This replaces "a quest shop purchase" above.
 
 **26 December 2026, full saves and orders that come late**
 

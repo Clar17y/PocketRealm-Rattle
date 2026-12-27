@@ -80,14 +80,14 @@ Only an accepted friend can open a profile. A member who does not exist, is no f
 
 The Arena is released together with the [rooms of encounter sites](../siteplay/CONTRACT.md).
 
-- **Locks.** A member in the middle of a room can neither challenge nor scout, and hears that before any other reason. The lock of a guild's expedition comes second. Nobody can be on one yet, so its place in the rules is ready and empty. A friendly fight asks for neither. The Arena is open only in towns and sites lie outside them, so today the first lock decides which reason is shown and not whether the challenge is refused.
+- **Locks.** A member in the middle of a room can neither challenge nor scout, and hears that before any other reason. The lock of a guild's expedition comes second. A friendly fight asks for neither. The Arena is open only in towns and sites lie outside them, so today the first lock decides which reason is shown and not whether the challenge is refused.
 - **An attack during a room.** Nothing protects a member in the middle of a room. The attack counts and wears equipment as always, and leaves the room with its rounds and potions as it was. A form for the next round that was opened before the attack is out of date. A campaign that needs space for the Arena may give up empty sites, but never the site of a room in progress.
 - **Rankings.** The four boards of the [original](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/leaderboardService.ts) join [Rankings](../standings/CONTRACT.md): PvP Rating, PvP Wins, Best Rating and Win Streak, which is the current streak. They come from the shared Arena record and list every member from level 10, as the ladder does. Order, visibility and windows are those of the other boards.
 - **Shared files.** Every write of a file that the group shares names all other shared files, and is refused when one of them is no longer the file that this process read. A start counts the unfinished decisions of all of them and refuses more than one.
 
 ## Outside this increment
 
-Administrator accounts, computer opponents, push messages, request limits, seasons, weekly crowns, guild contracts and guild bonuses stay out. Discord duels are not part of the game. They use the same fighters and engine with two ghosts and change no rating. A solo game has no Arena. Expeditions supply their refusal when that area exists.
+Administrator accounts, computer opponents, push messages, request limits and guild bonuses stay out. The contracts of the [guilds](../guilds/CONTRACT.md) and the [seasons](../seasons/CONTRACT.md) say what an Arena fight means for guild contracts, weekly crowns and seasons. Discord duels are not part of the game. They use the same fighters and engine with two ghosts and change no rating. A solo game has no Arena.
 
 ## Evidence
 

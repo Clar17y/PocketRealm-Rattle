@@ -10,7 +10,7 @@
 
 Try [creating a character](arrival/README.md), taking a starter weapon and learning a talent. Hunt a Field Mouse, check the battle log and reopen the same character after restarting the server. Each character has a separate save. In solo mode anyone who can reach the server can open those saves. The [private group mode](friends/README.md) uses separate accounts and campaigns.
 
-There are playable features in **26 of the 27 areas** in the [original screen switch](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/app/game/GameScreenRenderer.tsx). One original screen can cover several local pages. A row here means a player can do the listed actions. It makes no claim of complete parity. The links lead to the evidence from the release that introduced or extended each action.
+There are features in **all 27 areas** of the [original screen switch](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/app/game/GameScreenRenderer.tsx). One original screen can cover several local pages. A row here means a player can do the listed actions. It makes no claim of complete parity. The links lead to the evidence from the release that introduced or extended each action.
 
 | Original area | What the local player can do | Evidence |
 |---|---|---|
@@ -21,7 +21,7 @@ There are playable features in **26 of the 27 areas** in the [original screen sw
 | `skills` | Train combat, gathering and production skills, see XP, the next level and the current XP rate, and spend character points from levels and achievements. | [Rates](tutorial/results/REPORT.md) · [Combat skills](styles/results/REPORT.md) · [Attributes](attributes/results/REPORT.md) · [Earned points](rewards/results/REPORT.md) |
 | `zones` | Discover two towns and nine wilderness regions. Follow a route across several zones, track a family or prospect for resources. | [Map and travel](atlas/results/REPORT.md) · [Journeys](journeys/results/REPORT.md) |
 | `bestiary` | Open entries with victories in all nine wild zones. See drops, stats, descriptions, variants and world boss moves. | [Bestiary](bestiary/README.md) · [Checks](bestiary/results/REPORT.md) · [Boss pages](vex/results/REPORT.md) |
-| `crafting` | Make supplies or individual gear in nine trades. All 196 recipes have production rules. Some need unavailable materials. | [137 gear recipes](smith/results/REPORT.md) · [59 stackable outputs](artisan/results/REPORT.md) · [First workshop](workshop/results/REPORT.md) |
+| `crafting` | Make supplies or individual gear in nine trades. All 196 recipes have production rules. Four of them need trophies of a world boss, which only a private group fights. | [137 gear recipes](smith/results/REPORT.md) · [59 stackable outputs](artisan/results/REPORT.md) · [First workshop](workshop/results/REPORT.md) |
 | `achievements` | Track progress, uncover lore, claim attribute points, legendary family gear and the discovery turn award, and equip or clear a title. | [Awards and titles](badges/results/REPORT.md) · [Attribute points](rewards/results/REPORT.md) · [Family gear](gifts/results/REPORT.md) |
 | `friends` | Join a local group, search for a player, accept or cancel requests and manage friends and blocks. See what a friend wears. | [Private accounts](friends/results/REPORT.md) · [Profile](pvp/results/REPORT.md) |
 | `mail` | Send paid letters to accepted friends in a local group, read and answer them and delete your own copies. | [Letters and recovery](mail/results/REPORT.md) |
@@ -40,12 +40,13 @@ There are playable features in **26 of the 27 areas** in the [original screen sw
 | `talentTree` | Buy from 68 talents across four trees and reset the allocation for 50,000 turns. | [Talents](talents/results/REPORT.md) |
 | `settings` | Sign in to a private game with a name and password, end other sessions, recover access through the host and choose when the game asks for confirmation. The page also controls dialogue, descriptions and the seven kinds of private notices. | [Accounts and settings](accounts/results/REPORT.md) |
 | `training` | Fight any creature you have beaten, in every variant you have met, with your own equipment, talents and template and without costs. Or practise with a borrowed fighter against three enemies. | [Known creatures](rematches/results/REPORT.md) · [Practice](results/REPORT.md) |
+| `admin` | Run a local group from the host's desk: help a member, start or end events, call a boss, answer reports, pause the game, ban a member and read the figures. Plan, start and end seasons from the command line while the game is stopped. | [Host desk](operations/results/REPORT.md) · [Seasons](seasons/results/REPORT.md) |
 
-## What still needs a player-facing implementation
+## What is still missing on these screens
 
-| Original areas | Outstanding work |
+| Original area | Outstanding work |
 |---|---|
-| `admin` | Administration. |
+| `admin` | Forms at the desk for guild treasuries, for the waiting times of expeditions and for seasons. The desk changes permanent characters, not those of a season. |
 
 ## Work beyond the screen list
 
