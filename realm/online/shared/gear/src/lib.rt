@@ -4,6 +4,8 @@
 //! Source locations below are relative to apps/api/src/services.
 
 mod rules;
+mod combat;
+pub use combat::combat_code;
 
 use json::Json;
 use onlineworks::{Fault, Tx, Work};
@@ -48,7 +50,7 @@ fn round2(n: f64) -> f64 {
 pub fn stats(tx: &mut Tx<'_>, player: &str) -> Work<Stats> {
     let rows = tx.ask("SELECT t.base_stats::text, i.bonus_stats::text
         FROM player_equipment e JOIN items i ON i.id=e.item_id JOIN item_templates t ON t.id=i.template_id
-        WHERE e.player_id=$1::text AND COALESCE(i.current_durability,t.max_durability,1)>0", &[&player])?;
+        WHERE e.player_id=$1::text AND COALESCE(i.current_durability,t.max_durability,1)>0 ORDER BY e.ctid", &[&player])?;
     let mut stats = Stats::default();
     for row in &rows {
         for index in 0..2 {
@@ -96,7 +98,7 @@ pub fn degrade(tx: &mut Tx<'_>, player: &str, landed: u32, received: u32, multip
          FROM public.player_equipment e \
          JOIN public.items i ON i.id = e.item_id \
          JOIN public.item_templates t ON t.id = i.template_id \
-         WHERE e.player_id = $1::text AND e.item_id IS NOT NULL",
+         WHERE e.player_id = $1::text AND e.item_id IS NOT NULL ORDER BY e.ctid",
         &[&player],
     )?;
     let mut seen: Vec<String> = Vec::new();

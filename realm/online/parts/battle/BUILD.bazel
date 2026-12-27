@@ -2,6 +2,7 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 rattle_library(
     name = "onlinebattle",
+    const_eval = True,
     deps = [
         "//escape:escape",
         "//prefixes:prefixes",
@@ -10,7 +11,6 @@ rattle_library(
         "//realm/attributes:attributes",
         "//realm/dens:dens",
         "//realm/siteplay:siteplay",
-        "//realm/forge:forge",
         "//realm/frontier:frontier",
         "//realm/guildworks:guildworks",
         "//realm/json:json",

@@ -98,8 +98,8 @@ impl Goods {
             let bonus = growth::buff(tx, p, "forge_luck")?.map_or(0.0, |b| b.bonus);
             let protection = growth::buff(tx, p, "forge_protection")?.is_some();
             let draw = tx.rng.unit();
-            let q = rarity::forge(k, luck as u32, 0, 0, 0, (bonus * 100.0).round() as u32,
-                u32::from(protection), core::num::MaybeNan::new(draw));
+            let q = rarity::forge(k.min(4), luck as u32, 0, 0, 0, (bonus * 100.0).round() as u32,
+                if protection { 1 } else { 0 }, core::num::MaybeNan::new(draw));
             let chance = f64::from_bits(q.chance.to_bits());
             let adjusted = f64::from_bits(q.adjusted.to_bits());
             let success = q.status == 1;

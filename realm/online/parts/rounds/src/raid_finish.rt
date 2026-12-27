@@ -2,27 +2,16 @@
 use crate::{expedition, layout};
 use json::{object, Json};
 use onlineparts::encode;
-use onlinesettle::Dues;
 use onlineworks::{Done, Fault, Tx, Work};
 use rows::{guild_expeditions::GuildExpedition as Run, guild_expedition_members::GuildExpeditionMember as Member};
-use std::collections::BTreeMap;
 
 #[derive(Default)]
-pub struct Credits(BTreeMap<String, (String, Dues)>);
+pub struct Credits(Vec<(String, u32)>);
 
 impl Credits {
-    fn add(&mut self, tx: &mut Tx<'_>, e: &Run, amount: u32) -> Work<()> {
-        let rows = tx.ask("SELECT leader_id FROM guilds WHERE id=$1::text", &[&e.guild_id])?;
-        let id = rowbase::text(rows.get(0).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)?;
-        if !tx.players.contains(&id) { return Err(Fault::Replan); }
-        let (_, d) = self.0.entry(e.guild_id.clone()).or_insert((id, Dues::default()));
-        d.xp = d.xp.saturating_add(amount);
-        Ok(())
-    }
-
-    pub fn settle(self, tx: &mut Tx<'_>, mut done: Done) -> Work<Done> {
-        let entries: Vec<(&str, &Dues)> = self.0.values().map(|(id, d)| (id.as_str(), d)).collect();
-        onlinesettle::settle_all(tx, &entries, &mut done.live)?;
+    pub fn settle(self, tx: &mut Tx<'_>, done: Done) -> Work<Done> {
+        let awards: Vec<_> = self.0.iter().map(|(guild, amount)| (guild.as_str(), *amount)).collect();
+        onlinesettle::settle_expeditions(tx, &awards)?;
         Ok(done)
     }
 }
@@ -161,7 +150,7 @@ pub fn clear(tx: &mut Tx<'_>, e: &mut Run, party: &mut [Member], auto: bool, cre
     let normal = raids::tokens(kind(room), tier);
     tokens(tx, e, &ids, normal, true)?;
     rewards(tx, room, e.tier, party)?;
-    credits.add(tx, e, raids::ROOM_EXPERIENCE)?;
+    credits.0.push((e.guild_id.clone(), raids::ROOM_EXPERIENCE));
     if e.total_rooms as usize != rooms.len() { return Err(Fault::BadRow); }
     let now = tx.now;
     let step = raids::cleared(e.current_room as u32, e.total_rooms as u32, e.wipe_count as u32, now.min(4_102_444_800_000));
@@ -172,7 +161,7 @@ pub fn clear(tx: &mut Tx<'_>, e: &mut Run, party: &mut [Member], auto: bool, cre
         let kinds: Vec<_> = rooms.iter().map(kind).collect();
         if kinds.len() > 8 { return Err(Fault::BadRow); }
         tokens(tx, e, &ids, raids::completion(&kinds, tier), true)?;
-        credits.add(tx, e, raids::VICTORY_EXPERIENCE)?;
+        credits.0.push((e.guild_id.clone(), raids::VICTORY_EXPERIENCE));
         onlinetax::add_log(tx, &e.guild_id, "expedition_completed", &format!("Tier {} expedition completed!", e.tier),
             Some(&object! { "expeditionId": e.id.as_str() }))?;
         expedition::cooldown(tx, e, party)?;

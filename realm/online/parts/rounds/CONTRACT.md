@@ -10,7 +10,8 @@ The public jobs `due_boss_job`, `due_expedition_job` and `spawn_job` run through
 transactions as requests. A clock skips a busy root. A page read starts in a snapshot and retries as a
 write when there is work to do. Each writer locks encounter or expedition rows before discovering
 players, then locks players and banks. It rechecks status, deadline and membership. A roster change
-outside the locks requires a new plan. Credits go through `settle_all` at the end. A receipt covers the
+outside the locks requires a new plan. Boss credits go through `settle_all`.
+Expeditions use `settle_expeditions` to increment XP without applying the level curve. A receipt covers the
 entire change, including rewards, and the board delivers messages after commit.
 
 * Event list and catch-up use the shared events service. Zone and detail reads, template and active lists,
@@ -40,10 +41,6 @@ entire change, including rewards, and the board delivers messages after commit.
 * The 64-player capacity is intentional. Administrative boss spawns require one of the two combat
   templates supported by `bossfight`, Alpha Wolf or Ancient Spirit. An unsupported mob receives 400
   `INVALID_BOSS` instead of creating an encounter that cannot be resolved.
-* The original increments expedition guild XP without levelling. The shared settlement service applies
-  guild levels to all XP. At 100 XP in conquest the guild advances to level 2, adds a level log, and
-  finishes with 125 XP instead of level 1 with 225 XP. The displayed membership and treasury caps follow
-  the level. A raw expedition XP operation is needed in the settlement service.
 * The application checks zone membership asynchronously. On a boss kill private achievements and
   world chat can reach the client before earlier zone messages. This changes delivery order and the
   comparison's mapping of chat IDs in messages and activity rows. The part queues each achievement and

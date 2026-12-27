@@ -311,9 +311,8 @@ def final_room(program):
         assert proxy.plan is None and receipts() == before + 1
         status, error, _ = s.ask("POST", path, a, {})
         assert status == 400 and error["error"]["code"] == "NOT_ACTIVE"
-        # Shared settlement spends 100 XP on level two. Replay separately checks the original raw XP representation.
-        assert sql("SELECT level,xp FROM guilds") == [["2", "125"]]
-        assert sql("SELECT count(*) FROM guild_logs WHERE event_type='guild_level_up'") == [["1"]]
+        assert sql("SELECT level,xp FROM guilds") == [["1", "225"]]
+        assert sql("SELECT count(*) FROM guild_logs WHERE event_type='guild_level_up'") == [["0"]]
         assert sql("SELECT count(*) FROM expedition_cooldowns") == [["2"]]
         assert sql("SELECT count(*) FROM guild_logs WHERE event_type='expedition_completed'") == [["1"]]
         assert sql("""SELECT status,next_round_at IS NULL,jsonb_array_length(expedition_attempt_logs),

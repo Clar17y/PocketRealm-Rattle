@@ -46,7 +46,7 @@ impl Battle {
         active.extend(onlinegrowth::badges(&buffs)?);
         let previous = wild::encounter(tx, player, &mob)?;
         let remaining = previous.as_ref().map_or(0, |m| m.current_hp.max(0) as u32);
-        let result = load::play(tx, player, &self.username, hp, &prep, opponent, &name, prefix, remaining)?;
+        let result = load::play(tx, player, &self.username, hp, &prep, opponent, &name, prefix, remaining, &buffs)?;
         let battle = result.battle;
         let fight = &battle.fight;
         // A returning enemy keeps the old cap in this log even if its new

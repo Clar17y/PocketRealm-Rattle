@@ -38,10 +38,10 @@ A refused purchase rolls back its debit, purchase row and effects. Messages leav
   rank includes the private ID and admin flag. Lifetime collectors exclude bots and sort by total,
   gold, silver, bronze and then username. The public summary shows up to three collectors and the
   permanent realm's leaders for XP, kills, PvP rating and casino profit.
-- The host calls `onlineawards::weekly(now_ms)` each minute and submits the returned action
-  through the board. The window is Monday 00:00 through 00:01 UTC. The job serializes on one
-  advisory slot and saves the permanent and active seasonal baselines in `rattle.week_scores`.
-  It creates this private table on first use and retains two weeks. A marker covers empty realms
+- The host needs to call `onlineawards::weekly(now_ms)` each minute and submit the returned action
+  through the board. Only the trial drives it here. The window is Monday 00:00 through 00:01 UTC.
+  A single advisory slot serializes jobs. Permanent and active seasonal baselines go into
+  `rattle.week_scores`. The job creates this private table on first use and retains two weeks. A marker covers empty realms
   and prevents another job from replacing the same baseline.
 - Weekly ranks require a matching baseline and a positive gain. Character and skill level boards
   compare XP. For each non-guild category and realm the job scans the first 500 entries, removes
@@ -60,3 +60,18 @@ mapping, clock dispatch and SQL are outside those proofs. Unit tests cover route
 boundaries, page limits, bonus arithmetic and reroll terms across level brackets.
 `trial/awards.py` checks progress, simultaneous claims and resets, multi-player balances, tied
 rankings, seasonal crown limits, duplicate jobs and three connection failures at COMMIT.
+
+## Replay boundaries
+
+The recordings include other parts of the server. Keep these differences visible in comparisons.
+
+- In `overview`, rounds has no handler for the event list, so the expected event is absent
+  on the subsequent detail read. Neither request reads the rankings.
+- In `questing`, battle omits “Tough” from two initial monster names and the corresponding logs.
+  Two exploration results assign loot templates and quantities to new item IDs in a different
+  order. Four crafting responses return the same item IDs in a different inventory order.
+  Two Arena challenges return 500 and roll back, leaving their expected quest and badge rows
+  absent. The progress trial exercises the defender's two wins and damage separately.
+  It does not establish where the Arena transaction fails.
+- In `tavern`, the app waits for zone membership before delivering discovery chat. Two personal
+  badge events reach the same player first. Only message order differs.

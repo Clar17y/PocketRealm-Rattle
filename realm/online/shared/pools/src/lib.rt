@@ -209,7 +209,7 @@ fn load(tx: &mut Tx<'_>, player: &str) -> Work<Option<Player>> {
 fn health(tx: &mut Tx<'_>, p: &Player) -> Work<resources::Pool> {
     let vitality = onlinegrowth::normalize(&json::read(p.attributes.as_bytes()).ok_or(Fault::BadRow)?)?.vitality;
     let gear = onlinegear::stats(tx, &p.id)?.health;
-    if gear < 0.0 || gear > 137.0 || gear.floor() != gear { return Err(Fault::BadRow); }
+    if gear < 0.0 || gear > 65535.0 || gear.floor() != gear { return Err(Fault::BadRow); }
     rules::hp(vitality, gear as u32, p.current_hp.max(0) as u32, age(tx.now, p.last_hp_regen_at), p.is_recovering)
         .ok_or(Fault::BadRow)
 }
@@ -279,6 +279,9 @@ mod tests {
         assert_eq!((s.maximum, m.maximum, m.current), (139, 110, 110));
         assert_eq!(heal(1, &s, 10).unwrap().value, 89);
         assert_eq!(heal(2, &m, 10).unwrap().used, 0);
+        assert_eq!(rules::hp(0, 150, 1000, 0, false).unwrap().current, 250);
+        assert_eq!(rules::hp(160, 65535, 0, 0, false).unwrap().maximum, 66435);
+        assert!(rules::hp(0, 65536, 0, 0, false).is_none());
         assert!(rules::hp(161, 0, 0, 0, false).is_none());
     }
 }

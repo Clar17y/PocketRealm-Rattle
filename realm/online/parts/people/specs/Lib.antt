@@ -1,0 +1,5 @@
+from std.Bool use Bool, cond, false, true
+
+-- An omitted selector marks all. Only a scout inbox treats [] as omission.
+abbrev pub all_notices : Bool → Bool → Bool → Bool
+all_notices scouts omitted empty = cond omitted true (cond scouts empty false)

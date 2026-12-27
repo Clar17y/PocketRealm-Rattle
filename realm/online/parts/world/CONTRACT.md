@@ -38,9 +38,11 @@ commit uses the worker receipt. The transaction trials check this on a 2,500-tur
 ## Integration limits
 
 The combat adapter resolves catalog identities for tactics, including spell and equipment data. Enemy pool membership,
-levels, stats and encounter weights come from rows. Unknown catalog identities fail the action. Stacked shop and guild
-combat bonuses can round differently because the kernel combines them before rounding. Travel overflow uses the
-fighter service's per-victory sessions and returns the last ID, while the original batches them at journey end.
+levels, stats and encounter weights come from rows. Unknown catalog identities fail the action.
+The guild's defence counts only on a road, the defence scroll of the shop only in an exploration and rounded down.
+A damage scroll is used up without an effect on the strikes. All three are as in the original. The fight kernel has one
+factor for both defences, so while a defence scroll lasts a spell of a monster meets up to a tenth too much magic defence.
+What finds no place in the backpack on a road waits in one session for all its fights.
 The shared scheduler expires stale events and spawns new ones. Its due boss hook still needs a shared
 resolver and a locked roster. A recent system spawn proves that the scheduler ran. Without a shared clock
 for unsuccessful attempts, a tick that spawned nothing can still repeat its draw on the next request.
@@ -50,8 +52,8 @@ failures for which the original has separate transactions. The board serializes 
 
 ## Recorded differences
 
-The travel and forage series match in full, and so do all steps of world in the overview, admin, unseeded, stale,
-recovery, contracts, brews, pvp, casino, crafting and versions-missing series, with the weekly counts of a guild.
+The travel, forage, journey and tax series match in full, and so do all steps of world in the overview, admin, unseeded,
+stale, recovery, contracts, brews, pvp, casino, crafting and versions-missing series, with the weekly counts of a guild.
 What still differs:
 
 - Loot order: new items in ambush and cache updates follow the order of the grants. The original's fetchItemDTOs asks
@@ -67,7 +69,3 @@ What still differs:
 - Order of live messages: an exploration hands over the chat line about a new zone before the achievements, as the
   original sends them. It arrives after them (discover-neighbors in the tavern series), because the app first reads who
   is in the zone, and what is for one player doesn't wait for that.
-- Hit rolls: the journey fight that follows an exploration differs in the last digits of two hit rolls, because the
-  original stores fractional numbers with 16 significant digits. World's logs do that too, the logs of battle don't yet.
-- The tax series starts with two crafting actions that the server doesn't have yet. Their debits, materials, XP,
-  achievements and contributions are missing in every later step, also in those of world.

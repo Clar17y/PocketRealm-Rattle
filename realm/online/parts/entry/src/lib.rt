@@ -13,7 +13,6 @@ mod zones;
 mod skills;
 mod guild;
 mod events;
-mod roll;
 pub use events::CatchUp;
 pub use identity::Lifetimes;
 
