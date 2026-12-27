@@ -1,4 +1,4 @@
-import { createCopperNode, itemFixtures } from '../fixtures.mjs'
+import { createCopperNode, itemFixtures, levelXp, starterMaxHp } from '../fixtures.mjs'
 
 export default async function ({ db, users, call, now }) {
   const { a, b, c } = users
@@ -62,7 +62,7 @@ export default async function ({ db, users, call, now }) {
   await play('explore-for-loot', { explore_turns: 800, weekly_explore: 1000, open_chests: 2 }, async name => {
     await db.turnBank.update({ where: { playerId }, data: { currentTurns: 10000 } })
     await db.player.update({ where: { id: playerId }, data: {
-      currentZoneId: zoneId, currentHp: 104, currentStamina: 100, isRecovering: false, recoveryCost: null,
+      currentZoneId: zoneId, currentHp: starterMaxHp, currentStamina: 100, isRecovering: false, recoveryCost: null,
     } })
     await db.item.updateMany({ where: { ownerId: playerId, inStash: false, equipment: { none: {} } },
       data: { inStash: true } })
@@ -71,7 +71,7 @@ export default async function ({ db, users, call, now }) {
   }, 40)
 
   await db.player.update({ where: { id: playerId }, data: {
-    currentZoneId: a.homeTownId, currentHp: 104, isRecovering: false, recoveryCost: null,
+    currentZoneId: a.homeTownId, currentHp: starterMaxHp, isRecovering: false, recoveryCost: null,
   } })
   await play('bet-red', { casino_bets: 2, casino_wager: 100 }, name =>
     call(name, 'a', 'POST /casino/roulette/bet', { betType: 'red', betValue: 'red', amount: 50 }))
@@ -88,7 +88,7 @@ export default async function ({ db, users, call, now }) {
 
   const recipe = await itemFixtures(db).findRecipeByResult('Wooden Sword')
   await db.playerSkill.update({ where: { playerId_skillType: { playerId, skillType: recipe.skillType } },
-    data: { level: 50, xp: 250000n } })
+    data: { level: 50, xp: levelXp(50) } })
   await db.item.create({ data: { ownerId: playerId, templateId: recipe.materials[0].templateId, quantity: 1440 } })
   let previousBatch
   await play('craft-swords', { craft_items: 24, weekly_craft: 4 }, async name => {

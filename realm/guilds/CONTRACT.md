@@ -6,7 +6,7 @@ The rules come from seven services: [guilds and experience](https://github.com/C
 
 ## 1. Founding
 
-A character of level 20 who has no guild pays 50,000 turns, free of tax, and becomes the leader of a new guild. Trim the name, tag and description. The name has 3 to 32 UTF-16 units, the tag 2 to 4 in capitals and the optional description at most 200. Check them in that order, then the level, an existing membership, the name and tag, and last the turns. A name equal to another guild's name, or a tag equal to another tag, is taken regardless of case. A name may equal another guild's tag.
+A character of level 20 who has no guild pays 50,000 turns, free of tax, and becomes the leader of a new guild. Trim the name, tag and description. The name has 3 to 32 UTF-16 units, the tag 2 to 4 both as submitted and after trimming and capitalizing and the optional description at most 200. Check them in that order, then the level, an existing membership, the name and tag, and last the turns. A name equal to another guild's name, or a tag equal to another tag, is taken regardless of case. A name may equal another guild's tag.
 
 A guild starts at level 1 without experience, renown or treasury. It accepts requests, asks for no minimum level and takes 5% tax. It has room for ten members and one more for every two levels. Its treasury holds 200,000 turns and 15,000 more per level. Level L needs `floor(100 × L^1.8)` experience for the next level, repeated while enough is left, without an upper level in the original. Experience from a guild expedition is only added. It raises the level with the guild's next other award.
 
@@ -100,10 +100,10 @@ Bonuses use the guild before the action. Inside one action the tax comes first, 
 
 - Drawing the week's contracts is a button, because opening a page never writes.
 - Bonuses always follow the present state. The original can keep an expired bonus for 90 seconds and a former membership for five minutes. It can also lose guild experience or contract progress when two members act in the same instant. Here actions run one after another.
-- Names compare in lower case without wildcards. Control characters are removed. Contracts are always listed by key, not in drawing order on first sight. Equal levels list the older guild first. A sent request stays visible to the applicant.
+- Names compare in lower case without wildcards. Control characters are removed. Open contracts come before completed ones. Each group follows the contract key, even on the first viewing. Equal levels list the older guild first. A sent request stays visible to the applicant.
 - A guild achievement earned through another member's action, or through one's own decision about guild property such as joining, is recorded with one's own next action. Such a decision writes only the guild file.
 - The log keeps 500 lines per guild. Levels stop at 1,000. Sums stop at their storage limit.
-- The guild's own seed supplies the draws for contracts.
+- One seed supplies all contract draws and replacements for the whole group.
 
 Leave out guild expeditions and their shop, which a separate area ports, guild chat, administration, push messages, seasons and guild rankings. The original has no invitations and no direct donations, so none are added. A leader who names himself as successor through a hand-made request becomes an officer and leaves the guild without a leader. No page offers this. Keep the result and record it as a finding.
 
@@ -132,3 +132,11 @@ The Arena and the fights by hand or with a template in encounter sites came into
 - A fight in a room by hand or with a template keeps the damage, defence and experience bonuses that the player had [at its start](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/encounterSiteCombatCore.ts#L710). They stay when an upgrade ends or the player leaves the guild before the last round. Its victories advance the contracts for kills like those of the older site fights and bring the guild no experience.
 
 Let guilds on both sides win, lose and draw in the Arena, once with a campaign that has no more room for an act, and stop after every file. Fight in rooms by hand and with a template, leave the guild in between, and compare the reward with that of the same character without a guild.
+
+## Additions of 26 December 2026
+
+Forms that spend personal turns, materials or tokens carry the version of that character's campaign. A contribution names both the guild and the project. A replacement names the guild, the week on the board, the position, kind, target and all three rewards. Check tokens and the weekly allowance first, then the role, then the contract. Progress alone does not invalidate the offer. An unknown material returns 404 and an unsuitable one returns 400. Reading the log, upgrades, contracts, projects or specialization without a guild returns 403.
+
+If the new board opens at exactly Monday 00:00:00.000 UTC, the old board ends here. The original [expires old rows](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/guildContractService.ts#L105-L115) only after that instant. Opening at that precise millisecond leaves the old open kinds excluded from replacements there. Opening one millisecond later gives the same choice in both games.
+
+A project can finish no earlier than its start, even if the clock moves back. Replay checks each new guild's name and tag against every guild already present. A launch debit must match a launch price and precede its launch notice. The retained replacements must fit the character's weekly and lifetime counts. Older purchases may already have passed into the guild file. The game checks the guilds before paying an interrupted letter.

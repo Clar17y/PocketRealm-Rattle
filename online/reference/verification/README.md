@@ -1,57 +1,86 @@
 # Full replay against the original
 
-On 26 December 2026 one replay ran all 55 suites against fresh instances of
-PocketRealm `49b2bb4e` in three isolated labs. Each suite ran once with the
-same clock and request seeds as the recording. All suites finished.
+On 26 December 2026 the comparison code at `0f13c3f9` replayed all 55 suites
+against PocketRealm `49b2bb4e` in three isolated labs. Each suite ran once.
+The original matched **2,648 of 2,684 steps** after binding generated IDs
+and tokens. All steps matched in 46 suites. Strict comparison returned exit 1
+for **531 field differences in 36 steps**.
 
-**2,639 of 2,668 steps matched exactly** after binding generated IDs and
-tokens. All steps matched in 46 suites. Strict comparison returned exit 1
-for 454 field differences in 29 steps.
+The [per-suite totals](summary.json) and [raw differences](original-v-original.jsonl.gz)
+come from that run alone. The compressed file preserves every JSON line in
+lab group order. These counts describe one schedule. Two earlier controls
+on the previous cases matched 2,639 and 2,633 of 2,668 steps. Since the
+2,685-step run at `e38dde0c`, the expedition suite gained three steps and
+the turn-bank probes needed four fewer attempts.
 
-[Per-suite totals](summary.json) include the exact matches. The [raw differences](original-v-original.jsonl.gz)
-contain every JSON line from this replay in lab group order. No results were
-carried over from other runs.
+Since `cbffd3e1` the replay also compares the tables from before the first
+sockets connect with the tables after. The same 55 suites ran once more with
+that code. The original changed no row while connecting in any of them. That run
+matched 2,656 of 2,684 steps, 48 suites completely. Its output is not published
+here. The other 28 steps are 16 in `versions`, four in `recovery`, three in
+`baglimits`, two in `craftlimits` and one each in `guild`, `friends` and
+`contention`. In `friends` the other of two letters got the last postage. In
+`contention` three simultaneous exchanges of turns for gold took effect in
+another order.
 
 | Source of variation | Steps | Fields |
 | --- | ---: | ---: |
-| Four competing turn-bank writers | 14 | 196 |
-| Simultaneous HTTP requests | 12 | 228 |
-| Concurrent guild notifications during one request | 1 | 22 |
-| Later reads of contested state | 2 | 8 |
-| **Total** | **29** | **454** |
+| Competing turn-bank writers and their retries | 25 | 382 |
+| Simultaneous HTTP requests | 7 | 136 |
+| Later reads of contested state | 3 | 12 |
+| Parallel catalogue lookups | 1 | 1 |
+| **Total** | **36** | **531** |
 
 ## Turn-bank writers
 
-In `versions`, nine recorded conflicts became successes. Three recorded
-successes became conflicts in melee combat, expedition recovery and project
-contribution. The Arena challenge passed the bank check and committed a match,
-rating changes and a turn debit before returning 500 instead of 409.
-Each probe starts from its own [saved state](../README.md#concurrent-state-changes).
+In `versions`, ten recorded successes became 409 conflicts and 13 conflicts
+became successes. The recorder reached a conflict for all 26 operations
+and saved 15 earlier successes. Replay sends all 41 requests once, restoring
+the [starting rows](../README.md#concurrent-state-changes) between attempts.
 
-In `rooms/concurrent-round-3` the fight completed instead of returning 409.
-The later `concurrent-check` showed one more character XP and a cleared site ID.
+Two other requests that had returned 409 succeeded on replay. Each affected
+one later step.
+
+* In `rooms/concurrent-round-3` the fight completed. The next profile showed
+  one more character XP and a cleared site ID.
+* In `spar/contended-spar` the first fight spent 200 turns and created two
+  skill allocation rows. The next fight used those rows and took the balance
+  from 9,800 to 9,600 instead of 10,000 to 9,800.
 
 ## Simultaneous requests
 
-* In `baglimits` the other request won the repair and mining races.
-  In `craftlimits` the winner changed for a forge sacrifice and both salvage races.
-  The two guild project contributions also exchanged outcomes.
-* In `recovery` the other request won rest, recovery and outfit repair.
-  Both room resolutions committed on replay. The final balance fell to 9,900
-  instead of 9,950, a second 50-turn charge.
-* In `contention` the 12-turn exchange finished first. All three succeeded
-  and the total debit remained 33.
-* In `pvp` the defender's current and best ratings ended at 1,017 instead
-  of 1,015. The later notification list showed the matches in reverse order.
+* After disband, `guild` uses a new guild for the two grant cases.
+  In `guild-grant-before-upgrade` the 250 ms delay gave two 200 replies and
+  a zero balance in both runs. The next setup deletes the upgrade and resets
+  the balance to 3,000. In the final undelayed race, the upgrade returned
+  400 during recording and 200 on replay. The grant committed first on replay,
+  so the upgrade spent all 8,000 turns and added an upgrade and a log row.
+  No later observation depends on the winner.
+* The winner switched for potion use in `baglimits` and the forge upgrade
+  sacrifice in `craftlimits`. The forge destroyed a different item.
+* In `recovery` the winner changed for rest, outfit repair and room resolution.
+  The repaired item's current and maximum durability were 36 instead of 35.
+  Room resolution still returned one 200 and one 500 and spent 50 turns once.
+  The winning request scored a critical hit in round one. The player finished
+  with 104 HP instead of 101 and the chest had two material rolls instead of three.
+* The two roulette bets appeared in reverse order in each player's messages
+  and in the subsequent round read, the third later step.
 
-## Concurrent notifications
+### Signup order
 
-`contracts/finish-gathering` is a single request. The original checks both
-members' achievements concurrently in `services/guildService.ts:453` under
-`apps/api/src`. Each personal unlock can overlap the other member's zone
-announcement in `services/achievementService.ts:286`. One recipient saw
-the two events in reverse order. Their contents, the HTTP reply and all rows
-matched. Replay preserves event order, so both positions appear in the raw data.
+Both `boss` and `expedition` matched in full. An earlier control reversed two
+concurrent boss signups before a one-HP kill. The participant order, killer
+and rewards changed **nine later steps and 157 fields**, including 109 fields
+at round resolution. The original [reads participants without an explicit sort](../FINDINGS.md#concurrency).
+Both suites now sign up fighters sequentially before combat. The signup races
+use a boss cancelled before combat and an expedition abandoned after its wipe
+reopened recruitment.
+
+## Parallel catalogue lookups
+
+The only change in `unseeded/vex-no-catalogue` was the missing item named
+in the error message. Spirit Essence replaced Alpha Wolf Fang. The catalogue
+is empty and the first parallel lookup to fail supplies the name.
 
 ## Reproduce
 
@@ -61,6 +90,6 @@ python -B -m online.reference.report --show recovery/resolve-twice
 python -B -m online.reference.report --show rooms/concurrent-round-3
 ```
 
-Scheduling can change both replies and accounting. Compare the
-[recorded rows](../recordings/) before judging a candidate. The separate [fault test](../README.md#test-the-lab)
-checks that a wrong reply and an independent database write are both detected.
+Inspect the [recorded rows](../recordings/) along with replies and live messages.
+The separate [fault test](../README.md#test-the-lab) checks the rejected fixture,
+a wrong reply and an independent database write.

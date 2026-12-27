@@ -1,6 +1,0 @@
-use super::Checked;
-use crate::{Call, Input};
-
-pub fn get_status(_call: &Call) -> Checked {
-    Ok(Input::Empty)
-}

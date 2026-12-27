@@ -2,7 +2,7 @@
 
 PocketRealm `49b2bb4e` exposed 278 Express routes. The [inventory](recordings/routes.json) gives each exclusion and its reason.
 
-The fixtures exercise **238 of 238** in-scope routes. **236** returned at least one 2xx response. 2,665 HTTP requests, 3 refused Socket.IO connections and 25 client events produced 299 observed deliveries and 7,436 row changes. Counts exclude fixture setup and opening presence messages.
+The fixtures exercise **238 of 238** in-scope routes. **236** returned at least one 2xx response. 2,682 HTTP requests, 3 refused Socket.IO connections and 25 client events produced 300 observed deliveries and 7,487 row changes. Counts exclude fixture setup and opening presence messages.
 
 Each row lists observed status and error codes. A dash means there is no recording of that kind. Several validation messages can share one code. Use `python -m online.reference.report --route 'POST /api/v1/zones/travel'` for the individual case names and `--show journey/fight` for the full request, response, events and row values.
 
@@ -13,7 +13,7 @@ Responses are in request order. The row count covers the whole group.
 | Case | Replies | Changed rows |
 | --- | --- | ---: |
 | `baglimits/use-hp-race` | 200, 409 HP_STATE_CHANGED | 2 |
-| `baglimits/repair-item-race` | 409 ITEM_STATE_CHANGED, 200 | 2 |
+| `baglimits/repair-item-race` | 200, 409 ITEM_STATE_CHANGED | 2 |
 | `baglimits/mine-node-race` | 200, 409 NODE_STATE_CHANGED | 12 |
 | `boss/boss-signup-concurrent-ab` | 200, 200 | 5 |
 | `casino/race-roulette-bets` | 200, 200 | 14 |
@@ -21,19 +21,20 @@ Responses are in request order. The row count covers the whole group.
 | `craftlimits/forge-upgrade-sacrifice-race` | 200, 409 FORGE_SACRIFICE_UNAVAILABLE | 4 |
 | `craftlimits/forge-reroll-sacrifice-race` | 200, 409 FORGE_SACRIFICE_UNAVAILABLE | 4 |
 | `craftlimits/salvage-race` | 409 SALVAGE_ITEM_UNAVAILABLE, 200 | 4 |
-| `craftlimits/salvage-batch-race` | 200, 409 SALVAGE_ITEMS_UNAVAILABLE | 4 |
+| `craftlimits/salvage-batch-race` | 409 SALVAGE_ITEMS_UNAVAILABLE, 200 | 4 |
 | `expedition/expedition-signup-concurrent-ab` | 200, 200 | 4 |
 | `friends/friends-request-mutual-race` | 200, 200 | 2 |
 | `friends/friends-mail-concurrent-distinct-accounts` | 200, 200 | 4 |
 | `friends/friends-mail-last-postage` | 200, 400 INSUFFICIENT_GOLD | 2 |
 | `gifts/attempted-gold-and-item-gifts` | 200, 200 | 4 |
 | `guild/guild-upgrade-treasury-race` | 200, 200 | 5 |
-| `guild/guild-admin-treasury-vs-upgrade-race` | 200, 400 INSUFFICIENT_TREASURY | 2 |
 | `guild/guild-project-treasury-turns-race` | 200, 400 INSUFFICIENT_GUILD_TURNS | 2 |
+| `guild/guild-grant-before-upgrade` | 200, 200 | 4 |
+| `guild/guild-admin-treasury-vs-upgrade-race` | 200, 400 INSUFFICIENT_TREASURY | 2 |
 | `pvp/race-challenge-c` | 200, 200 | 18 |
 | `rechecks/abandon-in-progress` | 409 ENCOUNTER_SITE_UNAVAILABLE, 200 | 2 |
-| `recovery/rest-twice` | 409 HP_STATE_CHANGED, 200 | 3 |
-| `recovery/recover-twice` | 200, 409 RECOVERY_STATE_CHANGED | 3 |
+| `recovery/rest-twice` | 200, 409 HP_STATE_CHANGED | 3 |
+| `recovery/recover-twice` | 409 RECOVERY_STATE_CHANGED, 200 | 3 |
 | `recovery/repair-outfit-twice` | 200, 409 ITEM_STATE_CHANGED | 2 |
 | `recovery/resolve-twice` | 500 INTERNAL_ERROR, 200 | 8 |
 

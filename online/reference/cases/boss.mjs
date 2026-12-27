@@ -50,12 +50,12 @@ export default async function ({ db, users, call, refuse, race, now, missing }) 
   await call('boss-signup-insufficient-turns-refusal', 'c', `POST /boss/${encounterId}/signup`, {});
   await setTurns(c, 10000);
 
-  // ── 3. Concurrent signup race & state visibility ─────────────────────────
+  // ── 3. Ordered signup & state visibility ─────────────────────────
 
-  await race('boss-signup-concurrent-ab', [
-    ['a', `POST /boss/${encounterId}/signup`, { autoSignUp: true }],
-    ['b', `POST /boss/${encounterId}/signup`, { autoSignUp: false }],
-  ]);
+  // Resolution reads participants without sorting. Keep the kill separate from the race.
+  const signup = 'POST /boss/' + encounterId + '/signup'
+  await call('boss-signup-a', 'a', signup, { autoSignUp: true });
+  await call('boss-signup-b', 'b', signup, { autoSignUp: false });
 
   // Toggle autoSignUp on existing participant without spending extra turns
   await call('boss-signup-update-autosignup-a', 'a', `POST /boss/${encounterId}/signup`, { autoSignUp: false });
@@ -71,7 +71,7 @@ export default async function ({ db, users, call, refuse, race, now, missing }) 
 
   // ── 4. Due round resolution, ended states, and history ───────────────────
 
-  // Force round 1 due so GET triggers checkAndResolveDueBossRounds
+  // Synthetic wound before round one. Make GET trigger checkAndResolveDueBossRounds.
   await db.bossEncounter.update({
     where: { id: encounterId },
     data: { currentHp: 1, nextRoundAt: new Date(now.getTime() - 60_000) },
@@ -94,7 +94,14 @@ export default async function ({ db, users, call, refuse, race, now, missing }) 
   const second = await call('boss-admin-spawn-again', 'd', 'POST /admin/boss/spawn', {
     mobTemplateId: bossMob.id, zoneId: a.currentZoneId,
   });
+  // Race only on the encounter that will never resolve.
+  const signups = await race('boss-signup-concurrent-ab', [
+    ['a', `POST /boss/${second.encounter.id}/signup`, { autoSignUp: true }],
+    ['b', `POST /boss/${second.encounter.id}/signup`, { autoSignUp: false }],
+  ]);
+  if (signups.some(reply => !reply || reply.error)) throw Error('Both boss signups must succeed')
   await call('boss-admin-cancel', 'd', `POST /admin/events/${second.event.id}/cancel`);
   await refuse(410, 'ENCOUNTER_ENDED', 'boss-signup-expired-refusal', 'c', `POST /boss/${second.encounter.id}/signup`, {});
-  await call('boss-active-after-expired', 'a', 'GET /boss/active');
+  const remaining = await call('boss-active-after-expired', 'a', 'GET /boss/active');
+  if (remaining?.encounters?.length !== 0) throw Error('An expired boss must leave the active list')
 }

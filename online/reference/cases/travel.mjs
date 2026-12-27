@@ -21,12 +21,13 @@ export default async function ({ db, users, missing, now, call }) {
   await explore('unknown-track', { trackingFamilyId: missing })
   await explore('unknown-node', { prospectingResourceNodeId: missing })
   await explore('incompatible', { trackingFamilyId: missing, prospectingResourceNodeId: missing })
+  // Synthetic missing zone and zero HP outside recovery exercise distinct guards.
   await update({ currentZoneId: null })
   await travel('nowhere')
   await update({ currentZoneId: zoneId, currentHp: 0, lastHpRegenAt: now })
   await travel('zero-hp')
   await explore('zero-hp-explore')
-  await update({ isRecovering: true, recoveryCost: 100 })
+  await stateFixtures(db).setRecovering(a, true)
   await travel('recovering')
   await explore('recovering-explore')
 
