@@ -6,6 +6,8 @@ All operations use the caller's transaction. The caller holds the player for wri
   template maximum when current durability is missing. Sum the twelve recognized numeric stats across template and
   item bonuses. A nonfinite total fails the action. This read creates no slots and changes no items.
 - Slot initialization creates only missing slots in the original order. Repeating it preserves equipment.
+- Stat accumulation and wear follow the physical scan order of the equipment rows within the statement, so the
+  join order of the item and template tables cannot change which slot comes first.
 - Wear uses landed hits for weapons and received hits for armor. Compute each loss as hits times 0.03 times the
   multiplier, rounded to hundredths. Apply at most one loss per item. Fill missing durability from the maximum
   and clamp remaining durability at zero before rounding to hundredths.

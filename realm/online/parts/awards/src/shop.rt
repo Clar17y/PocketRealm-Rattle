@@ -470,8 +470,7 @@ impl Awards {
             return Ok(Outcome::Refuse(self.error(400, "NO_ELIGIBLE_RECIPES", "No eligible recipes to learn")));
         }
 
-        let idx = roll_inclusive(tx, 0, (eligible.len() - 1) as u32)? as usize;
-        let (recipe_id, recipe_name) = eligible.get(idx).ok_or(Fault::BadRow)?;
+        let (recipe_id, recipe_name) = choose(tx, &eligible)?;
         rows::player_recipes::PlayerRecipe {
             player_id: player.to_string(),
             recipe_id: recipe_id.clone(),

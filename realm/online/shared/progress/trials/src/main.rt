@@ -91,6 +91,28 @@ impl Act for Case {
                 count(tx, &self.player, &[("totalDeaths", 2), ("totalSalvages", 0)])?;
                 assert!(matches!(count(tx, &self.player, &[("peakGoldHeld", 1)]), Err(Fault::BadRow)));
             }
+            5 | 6 => {
+                // The defender in questing wins twice. The second hit exceeds the remaining target.
+                let second = self.step == 6;
+                tx.ask("UPDATE pvp_ratings SET wins=wins+1,best_win_streak=best_win_streak+1 WHERE player_id=$1::text",
+                    &[&self.player])?;
+                achieve(tx, &self.player, &[], Some(&["totalPvpWins", "bestPvpWinStreak"]), &[], &mut live)?;
+                if second {
+                    assert!(live.is_empty());
+                } else {
+                    let [event] = live.as_slice() else { panic!("one personal announcement") };
+                    assert!(event.event == "achievement_unlocked" && event.json.contains("combat_pvp_1"));
+                }
+                for (kind, amount, current) in [
+                    ("pvp_wins", 1, if second { 2.0 } else { 1.0 }),
+                    ("pvp_damage", if second { 42 } else { 4 }, if second { 25.0 } else { 4.0 }),
+                ] {
+                    let changes = track(tx, &self.player, kind, amount, &Metadata::default())?;
+                    let [change] = changes.as_slice() else { panic!("one matching quest") };
+                    assert!(change.get("current") == Some(&Json::from(current)));
+                    assert!(change.get("completed") == Some(&Json::from(second)));
+                }
+            }
             _ => return Err(Fault::BadRow),
         }
         Ok(Done { status: 200, body: "ok".to_string(), live, ..Done::default() })
@@ -105,8 +127,8 @@ fn run(address: &Address, player: String, family_id: String) -> Result<(), Strin
     let clock: Arc<Clock> = Arc::new(move || reader.load(Ordering::SeqCst));
     let (board, workers) = start(&source, Settings { workers: 1, ..Settings::default() }, clock);
 
-    for (step, now) in [(1, base_time), (2, base_time + 61_000), (3, base_time + 121_000), (4, base_time + 121_001)] {
-        clock_ms.store(now, Ordering::SeqCst);
+    for (step, offset) in [(1, 0), (2, 61_000), (3, 121_000), (4, 121_001), (5, 121_001), (6, 121_001)] {
+        clock_ms.store(base_time + offset, Ordering::SeqCst);
         let (tx, rx) = mpsc::channel();
         let act = Case { player: player.clone(), family_id: family_id.clone(), step };
         board.put(Box::new(act), move |res| { let _ = tx.send(res); }).map_err(|e| format!("put {step}: {e:?}"))?;

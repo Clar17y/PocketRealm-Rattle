@@ -3,6 +3,10 @@
 //! World events, world bosses and guild expeditions.
 
 mod admin;
+#[cfg(test)]
+mod combat;
+#[cfg(test)]
+mod raid_log;
 mod rules;
 mod boss;
 mod events;
@@ -221,6 +225,9 @@ impl Act for Rounds {
         }
     }
 }
+
+#[cfg(test)]
+mod round_tests;
 
 #[cfg(test)]
 mod tests {

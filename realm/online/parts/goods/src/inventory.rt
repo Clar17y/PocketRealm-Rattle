@@ -46,6 +46,7 @@ impl Goods {
     pub(super) fn player_equipment(&self, tx: &mut Tx<'_>) -> Work<Done> {
         let p = &self.player;
         gear::ensure_slots(tx, p)?;
+        // The original reads the slot rows before fetching items. A join can reverse that scan.
         let sql = format!(
             "SELECT e.player_id, e.slot, e.item_id, {JOINED_ITEM_COLS} \
              FROM public.player_equipment e \
