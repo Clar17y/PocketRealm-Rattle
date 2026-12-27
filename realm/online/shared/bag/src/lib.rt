@@ -51,7 +51,7 @@ fn date(ms: i64) -> Work<String> {
     Ok(iso(u64::try_from(ms).map_err(|_| Fault::BadRow)?))
 }
 
-fn rarity_index(rarity: &str) -> i64 {
+fn rarity_index(rarity: &str) -> u32 {
     match rarity {
         "common" => 0,
         "uncommon" => 1,
@@ -131,7 +131,7 @@ pub fn state(tx: &mut Tx<'_>, player: &str) -> Work<Inventory> {
         &[&player],
     )?;
     let mut backpack_tier: i64 = 0;
-    let mut backpack_rarity: i64 = 0;
+    let mut backpack_rarity = 0u32;
     let mut belt_slot_bonus: i64 = 0;
     for row in &eq_rows {
         let slot = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
@@ -153,7 +153,8 @@ pub fn state(tx: &mut Tx<'_>, player: &str) -> Work<Inventory> {
     // A belt can acquire several slot rolls. Keep any excess outside the kernel's eight-slot input.
     let tier = u32::try_from(backpack_tier.max(0)).map_err(|_| Fault::BadRow)?;
     let belt = u32::try_from(belt_slot_bonus).map_err(|_| Fault::BadRow)?;
-    let bounded = inventory::capacity(tier.min(65535), backpack_rarity as u32, belt.min(8), u32::from(is_champion), used_slots);
+    let champion = if is_champion { 1 } else { 0 };
+    let bounded = inventory::capacity(tier.min(65535), backpack_rarity.min(4), belt.min(8), champion, used_slots);
     let extra = tier.saturating_sub(65535).checked_mul(8).ok_or(Fault::BadRow)?;
     let capacity = bounded.slots.checked_add(extra).and_then(|n| n.checked_add(belt.saturating_sub(8))).ok_or(Fault::BadRow)?;
     let available_slots = rules::available(capacity, used_slots);
