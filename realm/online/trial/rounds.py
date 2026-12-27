@@ -445,10 +445,13 @@ def clocks(program):
         assert sql("SELECT round_number,jsonb_array_length(round_summaries) FROM boss_encounters") == [["1", "1"]]
         assert sql("SELECT player_id FROM boss_participants WHERE round_number=2 ORDER BY player_id") == [[p] for p in sorted([a, c])]
         assert 1600 <= turns(a) + turns(c) <= 1610 and turns(b) < 10
-        # A bad request still plays a due turn before its validation refusal.
+        # A malformed request has no target. The clock must still see the due turn.
         sql("UPDATE boss_encounters SET next_round_at=TIMESTAMP '2001-01-01'")
         status, _, _ = s.ask("GET", "/api/v1/boss/bad-id", c)
-        assert status == 400 and sql("SELECT round_number FROM boss_encounters") == [["2"]]
+        assert status == 400 and sql("SELECT round_number FROM boss_encounters") == [["1"]]
+        assert receipts() == before + 2
+        tick("boss")
+        assert sql("SELECT round_number FROM boss_encounters") == [["2"]]
         assert receipts() == before + 3
         sql("""DELETE FROM boss_participants WHERE round_number=3;
                UPDATE boss_encounters SET next_round_at=TIMESTAMP '2001-01-01'""")
@@ -471,7 +474,7 @@ def clocks(program):
     assert int(count[0][0]) > 0
     tick("spawn")
     assert sql("SELECT count(*) FROM world_events") == count
-    print("  clock and signup serialized, insufficient auto skipped, due before refusal, one raid step, timeout and spawn throttle")
+    print("  clock and signup serialized, insufficient auto skipped, refusal isolated, one raid step, timeout and spawn throttle")
 
 
 def boss_race(program):
@@ -578,7 +581,141 @@ def timers(program):
     print("  real pending expedition reported without timer drift")
 
 
+def batch(boss, count):
+    """Independent guilds of eight. Keep one real recorded room or boss as the template."""
+    if boss:
+        before_step("bossfall", "finish-wolf-1-resolve")
+    else:
+        before_step("conquest", "clear-room-1")
+    common = f"""
+        CREATE TEMP TABLE teams AS SELECT n,gen_random_uuid()::text AS guild,gen_random_uuid()::text AS root,
+            gen_random_uuid()::text AS event FROM generate_series(1,{count}) n;
+        CREATE TEMP TABLE actors AS SELECT teams.*,i,gen_random_uuid()::text AS who FROM teams CROSS JOIN generate_series(1,8) i;
+        INSERT INTO accounts(id,email,password_hash) SELECT who,who||'@trial.local','no-login' FROM actors;
+        INSERT INTO players(id,account_id,username) SELECT who,who,'Ranger'||n||'x'||i FROM actors;
+        INSERT INTO turn_banks(player_id,current_turns,last_regen_at) SELECT who,1000,now() AT TIME ZONE 'UTC' FROM actors;
+        INSERT INTO guilds(id,name,tag,leader_id) SELECT guild,'Camp '||n,'C'||lpad(n::text,2,'0'),who FROM actors WHERE i=1;
+        INSERT INTO guild_members(guild_id,player_id,role) SELECT guild,who,CASE WHEN i=1 THEN 'leader' ELSE 'member' END FROM actors;
+    """
+    if boss:
+        setup = """
+            UPDATE boss_encounters SET next_round_at=TIMESTAMP '2099-01-01';
+            INSERT INTO world_events(id,type,zone_id,title,description,effect_type,effect_value,created_by)
+                SELECT event,type,zone_id,title,description,effect_type,effect_value,created_by FROM teams CROSS JOIN world_events;
+            INSERT INTO boss_encounters(id,event_id,mob_template_id,current_hp,max_hp,base_hp,next_round_at,status)
+                SELECT root,event,mob_template_id,max_hp,max_hp,base_hp,TIMESTAMP '2001-01-01','in_progress'
+                FROM teams CROSS JOIN boss_encounters;
+            INSERT INTO boss_participants(id,encounter_id,player_id,round_number,turns_committed,current_hp,current_stamina,current_mana)
+                SELECT gen_random_uuid()::text,root,who,1,200,100,100,100 FROM actors;
+        """
+    else:
+        setup = """
+            UPDATE guild_expeditions SET next_round_at=TIMESTAMP '2099-01-01';
+            INSERT INTO guild_expeditions(id,guild_id,tier,status,total_rooms,room_definitions,launched_by,theme_id,next_round_at)
+                SELECT root,guild,tier,'in_progress',total_rooms,jsonb_set(room_definitions,'{0,mobs,0,hp}','170'),
+                    who,theme_id,TIMESTAMP '2001-01-01' FROM actors CROSS JOIN guild_expeditions WHERE i=1;
+            INSERT INTO guild_expedition_members(id,expedition_id,player_id,current_hp,current_stamina,current_mana,max_hp,max_stamina,max_mana)
+                SELECT gen_random_uuid()::text,root,who,100,100,100,100,100,100 FROM actors;
+        """
+    return sql(common + setup + "SELECT root,who FROM actors ORDER BY i,n")
+
+
+def page(s, boss, pair, active=False):
+    root, who = pair
+    s.tokens[who] = token(who, accountId=who)
+    path = "/api/v1/" + ("boss/" if boss else "expedition/") + ("active" if active else root)
+    # One address per simulated player, as in the storm trial.
+    status, body, elapsed = s.ask("GET", path, who, headers={"x-forwarded-for": "192.0.2." + str(int(who[:8], 16) % 250 + 1)})
+    assert status == 200, (status, body)
+    view = body["encounter" if boss else "expedition"]
+    assert view["id"] == root and view["roundNumber"] == 1, (root, view["id"], view["roundNumber"])
+    return elapsed
+
+
+def isolated(program, boss):
+    bad, good = batch(boss, 2)[:2]
+    if boss:
+        sql(f"""UPDATE boss_encounters SET mob_template_id=(SELECT id FROM mob_templates WHERE name NOT IN
+                ('Alpha Wolf','Ancient Spirit') LIMIT 1) WHERE id='{bad[0]}'""")
+    else:
+        sql(f"UPDATE guild_expeditions SET theme_id='missing' WHERE id='{bad[0]}'")
+    table = "boss_encounters" if boss else "guild_expeditions"
+    with server(program) as s:
+        page(s, boss, good, not boss)
+        assert sql(f"SELECT round_number FROM {table} WHERE id='{bad[0]}'") == [["0"]]
+        if boss:
+            for path in ("/api/v1/events", "/api/v1/boss/active"):
+                assert s.ask("GET", path, good[1])[0] == 200
+    if boss:
+        sql(f"""INSERT INTO boss_participants(id,encounter_id,player_id,round_number,turns_committed,current_hp)
+                SELECT gen_random_uuid()::text,encounter_id,player_id,2,200,100 FROM boss_participants
+                WHERE encounter_id='{good[0]}' AND round_number=1""")
+    sql(f"UPDATE {table} SET next_round_at=TIMESTAMP '2001-01-01' WHERE id='{good[0]}'")
+    kind = "boss" if boss else "raid"
+    run = subprocess.run(["./bin/rounds_clock", kind, "repeat"], capture_output=True, text=True, timeout=35)
+    assert run.returncode == 0, run.stderr
+    assert sql(f"SELECT round_number FROM {table} WHERE id='{good[0]}'") == [["2"]]
+    assert sum(bad[0] in line for line in run.stderr.splitlines()) == 1, run.stderr
+    print(f"  {kind} corrupt peer isolated from page and clock, one logged failure across repeated scans")
+
+
+def locked(program, boss):
+    busy, free = batch(boss, 2)[:2]
+    table = "boss_encounters" if boss else "guild_expeditions"
+    holder = Session()
+    try:
+        holder.ask(f"BEGIN; SELECT 1 FROM {table} WHERE id='{busy[0]}' FOR NO KEY UPDATE;")
+        tick("boss" if boss else "raid")
+        assert sql(f"SELECT round_number FROM {table} WHERE id='{free[0]}'") == [["1"]]
+        assert sql(f"SELECT round_number FROM {table} WHERE id='{busy[0]}'") == [["0"]]
+    finally:
+        holder.ask("ROLLBACK;")
+        holder.close()
+    tick("boss" if boss else "raid")
+    assert sql(f"SELECT count(*) FROM {table} WHERE round_number=1") == [["2"]]
+    print(f"  {table} busy row skipped, free peer played, both complete after release")
+
+
+def backlog(program, boss):
+    actors = batch(boss, 25)
+    assert len(actors) == 200
+    table = "boss_encounters" if boss else "guild_expeditions"
+    with server(program, WORKERS=12) as s, ThreadPoolExecutor(96) as pool:
+        clock = pool.submit(tick, "boss" if boss else "raid")
+        times = list(pool.map(lambda pair: page(s, boss, pair), actors))
+        clock.result()
+        assert max(times) <= 3, max(times)
+    # xmin distinguishes a separate committed transaction for every root.
+    commits = sql(f"""SELECT count(*),count(DISTINCT xmin::text) FROM {table} WHERE round_number=1
+                      AND jsonb_array_length(round_summaries)=1""")
+    assert commits == [["25", "25"]], commits
+    if boss:
+        assert sql("SELECT count(*) FROM guilds WHERE xp=10") == [["25"]]
+    else:
+        assert sql("SELECT count(*) FROM guild_expedition_members WHERE template_round=2") == [["200"]]
+    print(f"  {table} 25 transactions, 200 players, 200 pages, slowest {max(times):.3f}s")
+
+
+def event_failure(program):
+    rows.load(rows.tables())
+    sql("""DELETE FROM rattle.cooldowns WHERE subject='events:scheduler';
+           ALTER TABLE rattle.cooldowns ADD CONSTRAINT reject_tick CHECK (subject <> 'events:scheduler');""")
+    try:
+        with server(program) as s:
+            who = login(s)[0]
+            status, body, _ = s.ask("GET", "/api/v1/events", who)
+            assert status == 200 and "events" in body, (status, body)
+            assert sql("SELECT count(*) FROM rattle.cooldowns WHERE subject='events:scheduler'") == [["0"]]
+    finally:
+        sql("ALTER TABLE rattle.cooldowns DROP CONSTRAINT reject_tick")
+    print("  failed event catch-up rolled back, page answered")
+
+
 TESTS = {
+    "event_failure": event_failure,
+    "bad_run": lambda p: isolated(p, False), "bad_boss": lambda p: isolated(p, True),
+    "busy_run": lambda p: locked(p, False), "busy_boss": lambda p: locked(p, True),
+    "many_runs": lambda p: backlog(p, False), "many_bosses": lambda p: backlog(p, True),
     "history": history, "timers": timers,
     "events": events, "shop": shop, "expedition": expedition, "admin": admin, "round": round_view, "recover": recover,
     "boss": boss_race, "fall": boss_fall, "raid": raid_race, "final": final_room, "snapshot": snapshot, "clocks": clocks, "periodic": periodic,
