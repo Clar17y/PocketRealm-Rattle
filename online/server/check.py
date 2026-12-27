@@ -54,13 +54,19 @@ def validate(records, base, current):
     require(len(end["seconds"]) == len(end["remaining"]) > 1 and end["remaining"][-1] == 0,
             "missing season-end restart")
     require(set(trial["statements"]) == set(trial["cases"]["statements.py"]), "missing statement count")
-    require(trial["delayed_merge_seconds"] >= 6, "missing admission delay")
+    delayed = trial["delayed_merge"]
+    require(delayed["seconds"] >= 6 and delayed["merged"] == 0 and delayed["errors"] == ["1 characters remaining"],
+            "wrong result after admission delay")
     require(len(trial["merge"]) > 1, "missing season merge portion")
     check_portions(trial["merge"], base["season"])
     queue = trial["backlog"]
     require([queue[k] for k in ("blocked", "free", "expeditions", "logs", "sites")] == [3000, 50, 6500, 5000, 10000],
             "season backlog fixture changed")
     check_portions(queue["portions"], queue["free"])
+    require(0 < queue["blocked_statements"] < 30, "missing or excessive blocked merge statements")
+    wheel = trial["roulette"]
+    require(wheel["winners"] == 3000 and 0 < wheel["statements"] < 40 and wheel["seconds"] > 0,
+            "inconsistent roulette result")
     totals = totals_for(base)
     if swapped := data["replay"].get("versions", {}).get("reversed_items"):
         totals["versions"]["reversed_items"] = [step for step in base["item_pairs"] if step in swapped]
@@ -126,6 +132,7 @@ def render(base, records):
         trial = data["trials"]
         core = trial["core"]
         queue = trial["backlog"]
+        wheel = trial["roulette"]
         values.update(STATUS="The complete run matched the listed exceptions.",
                       OTHER=core["other_actions"], SLOWEST=core["slowest_ms"], UNKNOWN=core["unknown_seconds"],
                       TESTS=len(data["prove"]["tests"]), PROOFS=len(plan["proof"]), GOOD=len(plan["harmless"]),
@@ -136,6 +143,8 @@ def render(base, records):
                                      for s in trial["storm"]),
                       WEEKLY=max(trial["scale"][-2]["weekly_seconds"]), MERGE=max(p["seconds"] for p in trial["merge"]),
                       FREE=queue["free"], BLOCKED=f"{queue['blocked']:,}",
+                      LOCK_SQL=queue["blocked_statements"], WHEEL_SQL=wheel["statements"],
+                      WINNERS=f"{wheel['winners']:,}", PAYOUT=round(wheel["seconds"], 3),
                       BACKLOG=round(sum(p["seconds"] for p in queue["portions"]), 3),
                       RECOVERY=sum(map(len, trial["recovery"].values())),
                       END=len(trial["scale"][-1]["seconds"]),

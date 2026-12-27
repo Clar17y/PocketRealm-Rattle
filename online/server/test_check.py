@@ -57,13 +57,17 @@ def trial_log():
                 if mode == "weekly":
                     log.extend(["weekly job 123 1.2 s", "weekly job 456 3.4 s"])
         elif cmd == "office.py ./online integration":
-            log.append("startup objects [['t', 't', 't']] delayed merge 200 {} seconds 6.5")
+            log.append("startup objects [['t', 't', 't']] delayed merge 200 "
+                       "{'merged': 0, 'errors': ['1 characters remaining']} seconds 6.5")
+        elif cmd == "office.py ./online winners":
+            log.append("3000 winners, only new peaks unlock, statements 24 seconds 2.4")
         elif cmd == "office.py ./online":
             log.extend(["large portion 30 remaining 970 seconds 0.2", "large portion 970 remaining 0 seconds 1.2"])
         elif cmd == "office.py ./online repairs":
             log.extend(["free characters merged 10 remaining 40 seconds 0.25",
                         "free characters merged 40 remaining 0 seconds 1.75",
-                        "3000 blocked before 50 free, 6500 expeditions, 5000 logs beside 10000 sites, seconds 2.0"])
+                        "3000 blocked before 50 free, 6500 expeditions, 5000 logs beside 10000 sites, seconds 2.0",
+                        "all blocked, expedition lock observed, statements 14"])
         elif script == "storm.py":
             log.extend(storm_log(40, 51) if "players=40" in cmd else storm_log(200, 202))
         elif script == "measure.py":
@@ -261,6 +265,22 @@ class Records(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "core"):
                 record.core_results(bad)
 
+    def test_office_trial_evidence(self):
+        good = trial_log()
+        locked = "all blocked, expedition lock observed, statements 14"
+        wheel = "3000 winners, only new peaks unlock, statements 24 seconds 2.4"
+        for line in (locked, wheel):
+            for replacement in ("", line + "\n" + line):
+                with self.subTest(line=line, replacement=replacement), self.assertRaises(ValueError):
+                    record.trial_results(good.replace(line, replacement))
+        swapped = good.replace(locked, "placeholder").replace(wheel, locked).replace("placeholder", wheel)
+        with self.assertRaises(ValueError):
+            record.trial_results(swapped)
+        for old, new in (("'merged': 0", "'merged': 1"), ("1 characters remaining", "2 characters remaining"),
+                         ("'t', 't', 't'", "'t', 'f', 't'"), ("delayed merge 200", "delayed merge 503")):
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                record.delayed_merge(good.replace(old, new))
+
     def test_recovery_evidence_belongs_to_each_command(self):
         good = trial_log()
         self.assertEqual(record.trial_results(good)["recovery"], RECOVERY)
@@ -294,6 +314,16 @@ class Records(unittest.TestCase):
         self.assertNotIn("@@", report)
         self.assertIn("another completed 50 actions. The slowest took about 106 ms", report)
         self.assertIn("unknown result after about 15 seconds", report)
+        self.assertIn("ran 14 statements", report)
+        self.assertIn("paying 3,000 winners\ntook 24 statements and 2.4 seconds", report)
+        for section, key, bad in (("backlog", "blocked_statements", 30), ("backlog", "blocked_statements", 0),
+                                  ("roulette", "statements", 40), ("roulette", "winners", 2999),
+                                  ("delayed_merge", "seconds", 5), ("delayed_merge", "merged", 1)):
+            with self.subTest(section=section, key=key, bad=bad), patch.dict(fake["trials"][section], {key: bad}):
+                entries["trials"]["checksum"] = record.checksum(fake["trials"])
+                with self.assertRaisesRegex(ValueError, "blocked merge|roulette|admission delay"):
+                    check.validate(entries, self.base, "test")
+        entries["trials"]["checksum"] = record.checksum(fake["trials"])
         core = fake["trials"]["core"]
         for key, value in (("other_actions", 49), ("unknown_seconds", 1), ("cut_ms", {"late": 16})):
             old = core[key]

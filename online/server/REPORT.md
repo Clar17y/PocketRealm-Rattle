@@ -58,7 +58,10 @@ weekly job took @@WEEKLY@@ seconds. Closing that season took @@END@@ requests wi
 pause to test recovery across restarts. A separate 1,000-character season
 merge took @@PORTIONS@@ portions, the slowest @@MERGE@@ seconds, including a deliberate lock wait.
 With @@BLOCKED@@ characters blocked by existing bets, the server transferred the remaining
-@@FREE@@ in @@BACKLOG@@ seconds of merge requests.
+@@FREE@@ in @@BACKLOG@@ seconds of merge requests. With only blocked characters left, the next
+request waited for the expedition lock and ran @@LOCK_SQL@@ statements without transferring anyone.
+In a separate [roulette trial](../../realm/online/trial/office.py), paying @@WINNERS@@ winners
+took @@WHEEL_SQL@@ statements and @@PAYOUT@@ seconds. The trial checked balances, payouts and new achievements.
 The trials do not establish capacity limits.
 Long lock waits, a costly character or a large ranking scan can still miss a deadline.
 In a separate [ranking trial](results/scale-sample.json) the public summary took

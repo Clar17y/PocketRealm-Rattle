@@ -1,4 +1,5 @@
 """Turn complete step outputs into public records. Never learn exceptions from a replay."""
+import ast
 import hashlib
 import json
 import math
@@ -168,8 +169,17 @@ def backlog(text):
     transfers = portions("free characters merged", text)
     if not transfers or not math.isclose(sum(p["seconds"] for p in transfers), float(seconds)):
         raise ValueError("missing backlog measurement")
+    statements = int(one(r"^all blocked, expedition lock observed, statements (\d+)$", text))
     return dict(blocked=int(blocked), free=int(free), expeditions=int(expeditions), logs=int(logs), sites=int(sites),
-                portions=transfers)
+                portions=transfers, blocked_statements=statements)
+
+
+def delayed_merge(text):
+    reply, seconds = one(r"^startup objects \[\['t', 't', 't'\]\] delayed merge 200 (.+) seconds ([\d.]+)$", text)
+    body = ast.literal_eval(reply)
+    if not isinstance(body, dict) or body.get("merged") != 0 or body.get("errors") != ["1 characters remaining"]:
+        raise ValueError("unexpected delayed merge result")
+    return dict(merged=body["merged"], errors=body["errors"], seconds=float(seconds))
 
 
 CASE_OK = re.compile(r"^ok (\w+) \([\d.]+ s\)$", re.M)
@@ -241,8 +251,11 @@ def trial_results(text):
         elif script == "awards_scale.py":
             result["scale"].append(scale_result(cmd, part))
         elif cmd == "office.py ./online integration":
-            result["delayed_merge_seconds"] = float(one(
-                r"^startup objects \[\['t', 't', 't'\]\] delayed merge 200 .* seconds ([\d.]+)$", part))
+            result["delayed_merge"] = delayed_merge(part)
+        elif cmd == "office.py ./online winners":
+            count, statements, seconds = one(
+                r"^(\d+) winners, only new peaks unlock, statements (\d+) seconds ([\d.]+)$", part)
+            result["roulette"] = dict(winners=int(count), statements=int(statements), seconds=float(seconds))
         elif cmd == "office.py ./online":
             result["merge"] = portions("large portion", part)
         elif cmd == "office.py ./online repairs":
