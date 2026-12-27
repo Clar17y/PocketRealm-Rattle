@@ -69,7 +69,9 @@ Closure, evaluation and merge share the live ranking queue because each can buil
 This reserves the queue for the whole request even if a board already exists. Ordinary play uses other keys.
 Closure saves one category at a time, including seasons without reward tiers. Ties follow
 descending byte order of player ID. At six seconds it stops starting categories. A partial response
-gives `categoriesRemaining`. Place zero of the empty category in `rattle.season_board`
+gives `categoriesRemaining`. Each category is one statement that reads its table as a whole, other seasons
+included. With 500,000 bets that took 0.16 seconds on the test machine, so the limit of 5 seconds for a
+statement lies near 15 million. Place zero of the empty category in `rattle.season_board`
 stores the one-based next category, including when previous categories had no rows. A zero score
 marks completion. Existing boards without a marker and with positive places are already complete.
 The cursor, names, scores, accounts and places commit together. Subsequent calls resume from that cursor.
