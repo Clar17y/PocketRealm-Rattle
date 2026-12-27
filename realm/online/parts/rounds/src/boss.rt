@@ -347,7 +347,8 @@ pub fn round_detail(tx: &mut Tx<'_>, id: &str, num: f64, viewer_id: &str, reques
 }
 
 /// POST /api/v1/boss/:id/signup
-pub fn signup(tx: &mut Tx<'_>, encounter_id: &str, player_id: &str, auto_sign_up: bool, request_id: &str) -> Work<Done> {
+/// The second click of a pair keeps the place that the first one bought, even if that round was played in between.
+pub fn signup(tx: &mut Tx<'_>, encounter_id: &str, player_id: &str, auto_sign_up: bool, late: bool, request_id: &str) -> Work<Done> {
     let fail = |status, code, msg: &str| refused(&api::refusal(status, code, msg), request_id);
     let enc_sql = rows::boss_encounters::TABLE.select() + " WHERE id=$1::text";
     let enc_rows = tx.ask(&enc_sql, &[&encounter_id])?;
@@ -376,9 +377,10 @@ pub fn signup(tx: &mut Tx<'_>, encounter_id: &str, player_id: &str, auto_sign_up
     }
 
     let next_round = enc.round_number.checked_add(1).ok_or(Fault::BadRow)?;
+    let oldest = if late && !auto_sign_up { enc.round_number } else { next_round };
     let existing_sql = rows::boss_participants::TABLE.select()
-        + " WHERE encounter_id=$1::text AND player_id=$2::text AND round_number=$3::integer";
-    let existing_rows = tx.ask(&existing_sql, &[&encounter_id, &player_id, &next_round])?;
+        + " WHERE encounter_id=$1::text AND player_id=$2::text AND round_number>=$3::integer ORDER BY round_number DESC LIMIT 1";
+    let existing_rows = tx.ask(&existing_sql, &[&encounter_id, &player_id, &oldest])?;
 
     let participant = if let Some(row) = existing_rows.get(0) {
         let mut p = BossParticipant::read(row)?;

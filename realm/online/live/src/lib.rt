@@ -32,6 +32,8 @@ const EARLY: usize = 20 * 1024;
 const STRANGERS: usize = 256;
 /// Sessions of one player.
 const DEVICES: usize = 8;
+/// The same with those that only wait for their last poll.
+const PLACES: usize = 16;
 /// Events of one player within a window, over all of its sessions.
 const EVENTS: u32 = 20;
 const WINDOW: u64 = 10_000;
@@ -203,6 +205,10 @@ impl Hub {
                 over = over.saturating_sub(1);
             }
         }
+        // A sign-in adds one place, so ending one is enough.
+        let places = self.sessions.iter().filter(|s| s.rooms.is(player) || s.leaves(player)).count();
+        if places <= PLACES { return; }
+        if let Some(oldest) = self.sessions.iter_mut().find(|s| s.leaves(player)) { oldest.abort(1000, &mut self.ctx); }
     }
 
     fn request(&mut self, ticket: Ticket, sid: &str, request: Request) {
