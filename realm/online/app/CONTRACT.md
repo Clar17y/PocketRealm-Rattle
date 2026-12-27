@@ -69,7 +69,7 @@ For the routes selected by Office, production records one sample when the final 
 This includes guard waits, queueing and worker time, excluding the socket write. Samples use the
 matched route pattern and status. A minute tick sends a nonempty batch to the board, independently
 of spawning. These measurements are best effort. A failed submission or write loses that batch,
-and stopping can lose a partial minute. Neither standstill nor the contention fixture records samples.
+and stopping can lose a partial minute. Standstill and the contention fixture record samples but never save them.
 
 ## One line for each failure
 

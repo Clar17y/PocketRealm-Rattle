@@ -2,7 +2,7 @@
 
 import base64
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, closing, contextmanager
+from contextlib import ExitStack, contextmanager
 import gzip
 import hashlib
 import http.client
@@ -16,7 +16,7 @@ from tempfile import TemporaryFile
 import time
 import uuid
 
-from check import DATABASE, SECRET, Server, Session, ids, player, server, sql, waits
+from check import DATABASE, SECRET, Server, held, ids, player, server, sql, waits
 
 
 LIVE = b"GET /health/live HTTP/1.1\r\nHost: a\r\n\r\n"
@@ -246,16 +246,15 @@ def few_files(program):
                        "AND datname=current_database()")) >= 8
         # Every worker has to open its connection again, all at the same time.
         players = [player(i) for i in range(1, 9)]
-        with ThreadPoolExecutor(8) as pool, closing(Session()) as holder:
-            holder.ask(f"BEGIN; SELECT 1 FROM players WHERE id IN ({ids(players)}) FOR NO KEY UPDATE;")
-            spends = [pool.submit(s.spend, who, 1) for who in players]
-            waits(8)
-            holder.ask("ROLLBACK;")
+        with ThreadPoolExecutor(8) as pool:
+            with held(f"players WHERE id IN ({ids(players)})"):
+                spends = [pool.submit(s.spend, who, 1) for who in players]
+                waits(8)
             assert [spend.result()[0] for spend in spends] == [200] * 8, [spend.result() for spend in spends]
-        held = len(list(Path(f"/proc/{s.process.pid}/fd").iterdir()))
+        files = len(list(Path(f"/proc/{s.process.pid}/fd").iterdir()))
         log.seek(0)
         said = log.read()
-        assert "158 CONNECTIONS at a time instead of 4096" in said and 158 <= held < 200, (said, held)
+        assert "158 CONNECTIONS at a time instead of 4096" in said and 158 <= files < 200, (said, files)
         s.ready()
     with TemporaryFile("w+") as log, open_files(45):
         # Beside the server's own 42 there is no room for eight visitors.

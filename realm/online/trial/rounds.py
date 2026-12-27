@@ -11,7 +11,7 @@ import time
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
-from check import Proxy, Session, example, ids, put, receipts, recording, run_tests, server, soon, sql, token, turns, until, waits, warm_visit
+from check import Proxy, Session, example, held, ids, put, receipts, recording, run_tests, server, soon, sql, token, turns, until, waits, warm_visit
 import rows
 
 
@@ -426,18 +426,6 @@ def raid_race(program):
     print("  a force and a competing reader advanced one due round and rejected an auto replay")
 
 
-@contextmanager
-def held(rows_of):
-    """Somebody else keeps these rows during the block."""
-    holder = Session()
-    try:
-        holder.ask(f"BEGIN; SELECT 1 FROM {rows_of} FOR NO KEY UPDATE;")
-        yield
-    finally:
-        holder.ask("ROLLBACK;")
-        holder.close()
-
-
 def long_room():
     """No two rounds clear this room, so each one leaves its mark."""
     path = before_step("conquest", "clear-room-1")["requests"][0]["url"].removesuffix("/auto-resolve")
@@ -793,9 +781,18 @@ def boss_race(program):
     print("  duplicate signups, competing due requests, 10 XP per guild once, one auto signup, round capacity enforced")
 
 
+def signup_path():
+    """The boss still stands, and one round has been played."""
+    return before_step("bossfall", "finish-wolf-1-resolve")["requests"][0]["url"] + "/signup"
+
+
+def places(who):
+    return sql(f"SELECT round_number FROM boss_participants WHERE player_id='{who}' ORDER BY round_number")
+
+
 def signup_twice(program):
     """The deadline of the round passes between a signup and its double click."""
-    path = before_step("bossfall", "finish-wolf-1-resolve")["requests"][0]["url"] + "/signup"
+    path = signup_path()
     sql("""UPDATE boss_encounters SET current_hp=max_hp,next_round_at=TIMESTAMP '2099-01-01';
         UPDATE boss_participants SET current_hp=500,auto_sign_up=false;
         CREATE FUNCTION rattle.deadline() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -826,7 +823,7 @@ def signup_twice(program):
 
 def signup_undone(program):
     """Somebody who has fought in the last round signs up twice, and the first order fails at the guild's row."""
-    path = before_step("bossfall", "finish-wolf-1-resolve")["requests"][0]["url"] + "/signup"
+    path = signup_path()
     who = sql("SELECT player_id FROM boss_participants ORDER BY player_id")[0][0]
     sql(f"""UPDATE boss_encounters SET current_hp=max_hp,round_number=1,next_round_at=TIMESTAMP '2099-01-01';
         DELETE FROM guild_members WHERE player_id='{who}';
@@ -844,14 +841,13 @@ def signup_undone(program):
             assert turns(who) == 1000, turns(who)
         status, body, _ = second.result()
         assert status == 200 and body["participant"]["roundNumber"] == 2, (status, body)
-        places = f"SELECT round_number FROM boss_participants WHERE player_id='{who}' ORDER BY round_number"
-        assert turns(who) == 800 and sql(places) == [["1"], ["2"]], (turns(who), sql(places))
+        assert turns(who) == 800 and places(who) == [["1"], ["2"]], (turns(who), places(who))
     print("  a signup behind a rolled back one paid once and got the next round")
 
 
 def signup_lost(program):
     """Nobody hears how the COMMIT of a signup ended. The second click pays only if the first one has no place."""
-    path = before_step("bossfall", "finish-wolf-1-resolve")["requests"][0]["url"] + "/signup"
+    path = signup_path()
     sql("UPDATE boss_encounters SET current_hp=max_hp,round_number=1,next_round_at=TIMESTAMP '2099-01-01'")
     fighters = [who for who, in sql("SELECT player_id FROM boss_participants WHERE round_number=1 ORDER BY player_id LIMIT 2")]
     with ExitStack() as stack:
@@ -882,8 +878,7 @@ def signup_lost(program):
             assert (status, body["error"]["code"]) == (500, "RESULT_UNKNOWN") and seconds > 14, (status, body, seconds)
             status, body, _ = second.result()
             assert status == 200 and body["participant"]["roundNumber"] == 2, (status, body)
-            places = sql(f"SELECT round_number FROM boss_participants WHERE player_id='{who}' ORDER BY round_number")
-            assert turns(who) == 800 and places == [["1"], ["2"]], (turns(who), places)
+            assert turns(who) == 800 and places(who) == [["1"], ["2"]], (turns(who), places(who))
     print("  a signup behind one with an unknown end, saved or not, left one place for one price")
 
 

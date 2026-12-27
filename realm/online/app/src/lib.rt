@@ -112,7 +112,10 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
     // At its limit of open files the server could not reach the database again. So the door takes fewer connections.
     let own = workers.saturating_add(hashes).saturating_add(32);
     let clients = connections.min(onlinedoor::files().unwrap_or(usize::MAX).saturating_sub(own));
-    if clients < 8 { return complain(&format!("The system allows too few open files. The server needs {}.", own.saturating_add(8))); }
+    if clients < settings::FEWEST_CONNECTIONS {
+        let needed = own.saturating_add(settings::FEWEST_CONNECTIONS);
+        return complain(&format!("The system allows too few open files. The server needs {needed}."));
+    }
     if clients < connections {
         say(&format!("The system allows too few open files. {clients} CONNECTIONS at a time instead of {connections}."));
     }
