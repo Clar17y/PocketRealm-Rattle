@@ -4,6 +4,12 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { io } from 'socket.io-client'
 import { http } from './session.mjs'
 
+// The server failed so badly that it can't be measured. That is a result, and any other error is a fault of
+// the lab. An error that leaves a thread keeps its name but not its class, so check the name.
+export class Breakdown extends Error {
+  name = 'Breakdown'
+}
+
 // Sends one request with the timer. The code is 200, another status with the reason of the server,
 // or the kind of failure without an answer.
 export async function ask(base, req, actor, timeoutMs) {
@@ -25,14 +31,14 @@ export async function ask(base, req, actor, timeoutMs) {
 export async function greet(base, actors) {
   for (let offset = 0; offset < actors.length; offset += 25) {
     await Promise.all(actors.slice(offset, offset + 25).map(async actor => {
-      const res = await http(base, actor.warm, actor.jwt)
-      if (res.status !== 200 || res.json?.player?.id !== actor.id)
-        throw Error('invalid authenticated warm-up response: ' + res.status)
+      const { route, code } = await ask(base, actor.warm, actor)
+      if (code !== '200') throw new Breakdown('the first ' + route + ' of somebody failed with ' + code)
     }))
   }
 }
 
-export async function connectedPlayers(base, actors) {
+// `others` counts the live connections that other threads hold already.
+export async function connectedPlayers(base, actors, others = 0) {
   const sockets = []
   const events = {}
   let active = false
@@ -42,7 +48,7 @@ export async function connectedPlayers(base, actors) {
   }
   try {
     for (let offset = 0; offset < actors.length; offset += 25) {
-      await Promise.all(actors.slice(offset, offset + 25).map(actor => new Promise((resolve, reject) => {
+      const tries = await Promise.allSettled(actors.slice(offset, offset + 25).map(actor => new Promise((resolve, reject) => {
         const socket = io(base, {
           forceNew: true, reconnection: false, transports: ['websocket'],
           auth: { token: actor.jwt }, timeout: 20000,
@@ -56,11 +62,17 @@ export async function connectedPlayers(base, actors) {
         socket.once('connect', resolve)
         socket.once('connect_error', reject)
       })))
+      const { reason } = tries.find(({ status }) => status === 'rejected') ?? {}
+      if (reason) {
+        const open = others + sockets.filter(s => s.connected).length
+        throw new Breakdown(`it had ${open} live connections when one failed (${reason.description?.message ?? reason.message})`)
+      }
     }
     await wait(1250)
     return {
       begin() {
-        if (sockets.some(s => !s.connected)) throw Error('a socket disconnected before measurement')
+        const lost = sockets.filter(s => !s.connected).length
+        if (lost) throw new Breakdown(`it dropped ${lost} live connections before the measurement`)
         active = true
       },
       end() {
@@ -75,16 +87,17 @@ export async function connectedPlayers(base, actors) {
   }
 }
 
-// CPU time during the measurement and memory right after it.
+// CPU time during the measurement and memory right after it. A server that has gone has no counters.
 export function spent(before, after) {
-  return Object.fromEntries(Object.entries(after).map(([name, { cpuUs, memoryBytes }]) =>
+  return before && after && Object.fromEntries(Object.entries(after).map(([name, { cpuUs, memoryBytes }]) =>
     [name, { cpuMs: (cpuUs - before[name].cpuUs) / 1000, memoryMiB: +(memoryBytes / 2 ** 20).toFixed(1) }]))
 }
 
 export const percentile = (sorted, share) => sorted[Math.ceil(share * sorted.length) - 1]
 
+// A request that was never sent has no time and waits longer than all others. JSON writes that as null.
 export function stats(samples, elapsed) {
-  const times = samples.map(x => x.us).sort((a, b) => a - b)
+  const times = samples.map(x => x.us ?? Infinity).sort((a, b) => a - b)
   const statuses = {}
   for (const { code } of samples) statuses[code] = (statuses[code] ?? 0) + 1
   const ok = samples.filter(x => x.code === '200').length
