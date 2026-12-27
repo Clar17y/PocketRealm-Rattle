@@ -11,7 +11,7 @@ export LC_ALL=C.UTF-8
 server=online/server
 out=$PWD/ordered/server
 jobs=${SERVER_JOBS:-3}
-box= temporary= container= built= runtime= postgres= checks=
+box= temporary= container= built= programs= runtime= postgres= checks=
 # In a kept folder this file says that the script has made it.
 marker=made-by-verify-server
 discard() {
@@ -109,7 +109,13 @@ build() {
         cp -L "$bin/online/app/$program" "$box/run/"
     done
     record prove "$box/tests.json" "$tree/bazel-bin" > "$box/prove.json"
+    programs=$(record programs "$box/prove.json")
     built=1
+}
+
+# No result may count for a program that it did not come from.
+check_programs() {
+    (cd "$box/run" && sha256sum --check --strict --quiet <<< "$programs") || fail "$box/run no longer has the programs that were proved."
 }
 
 prepare_trials() {
@@ -143,6 +149,7 @@ sys.stdout.buffer.write(bootstrap(Path("game")))' > "$box/run/schema.sql"
 }
 
 trial() {
+    check_programs
     printf 'Trial %s\n' "$*"
     closed --work "$box/run" --read "$tree/online" --postgres "$box/postgres" --setting jit=off --setting timezone=UTC \
         -- python3 -B exercise.py "$@" | tee -a "$log"
@@ -156,6 +163,7 @@ runtime_faults() {
 
 replay() {
     local code=0 mode=()
+    check_programs
     if [[ $1 == draining || $1 == degraded ]]; then mode=(--server-env "REFERENCE_${1^^}=1"); fi
     # The lab hands its input on to a container, which would empty the caller's list of suites.
     # A summary on stderr must never split a large JSON row on stdout.

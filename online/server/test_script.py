@@ -6,7 +6,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
-from steps import ROOT
+from steps import ROOT, digest
 
 BASH = shutil.which("bash")
 # The caller's own folder is never used. scripts/common.sh has fail, and Git Bash lacks flock.
@@ -103,8 +103,28 @@ class Script(unittest.TestCase):
         self.run_script("SERVER_WORK=$1 workplace")
         self.assertFalse((self.work / "tree").exists())
 
+    def test_only_the_proved_programs_run(self):
+        run = self.box / "run"
+        run.mkdir()
+        for name in ("online", "standstill"):
+            (run / name).write_text(name)
+        proved = "\n".join(f"{digest(run / name)}  {name}" for name in ("online", "standstill"))
+        for command in ("trial check.py", "replay admin"):
+            text = f"programs='{proved}'\npython3() {{ echo ran >> $box/ran; }}\n{command}"
+            with self.subTest(command=command):
+                self.run_script(text)
+                (self.box / "ran").unlink()
+                for name in ("online", "standstill"):
+                    (run / name).write_text("of another build")
+                    self.assertIn("were proved", self.run_script(text, code=1).stderr)
+                    (run / name).unlink()
+                    self.assertIn("were proved", self.run_script(text, code=1).stderr)
+                    (run / name).write_text(name)
+                self.assertFalse((self.box / "ran").exists())
+
     # Like docker exec -i, the stand-in for the lab reads all the input that it can get.
-    LAB = '''record() { printf 'admin\\ndraining\\n'; }
+    LAB = '''check_programs() { :; }
+             record() { printf 'admin\\ndraining\\n'; }
              python3() {
                  cat > /dev/null
                  echo "$*" >> "$box/calls"

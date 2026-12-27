@@ -419,7 +419,12 @@ class Records(unittest.TestCase):
             rows = [json.dumps({"id": {"testSummary": {"label": label}}, "testSummary": {"overallStatus": "PASSED"}})
                     for label in record.test_labels()]
             events.write_text("\n".join(rows))
-            self.assertEqual(record.proof(events, root)["tests"], record.test_labels())
+            proof = record.proof(events, root)
+            self.assertEqual(proof["tests"], record.test_labels())
+            record.save(root / "prove.json", proof)
+            with redirect_stdout(io.StringIO()) as said:
+                record.main("programs", root / "prove.json")
+            self.assertEqual(said.getvalue(), "".join(f"{digest(app / name)}  {name}\n" for name in ("online", "standstill")))
             axioms = root / "other.verdict.axioms"
             axioms.touch()
             with self.assertRaisesRegex(ValueError, "axioms"):
