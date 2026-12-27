@@ -313,9 +313,13 @@ fn attempt(act: &dyn Act, base: &mut Option<Base>, source: &Source, clock: &Cloc
             mode = Mode::Write;
             result = restart(act, mode, open, clock, seed);
         }
-        if matches!(&result, Err(Fault::Db(error)) if reply(error) == Reply::Slow) && act.as_saved() {
-            mode = Mode::Snapshot;
-            result = restart(act, mode, open, clock, seed);
+        let mut slow = None;
+        if let Err(Fault::Db(error)) = &result {
+            if mode == Mode::Write && reply(error) == Reply::Slow && act.as_saved() {
+                slow = Some(Failure::new(Why::Busy, state(error), open.last()));
+                mode = Mode::Snapshot;
+                result = restart(act, mode, open, clock, seed);
+            }
         }
         let (step, said, saved) = match result {
             Ok((done, None, _)) => {
@@ -335,7 +339,7 @@ fn attempt(act: &dyn Act, base: &mut Option<Base>, source: &Source, clock: &Cloc
                     Fault::Replan => (Reply::Clash, "replan"),
                     Fault::BadRow => (Reply::Refused, "row"),
                 };
-                failure = Failure::new(Why::Busy, state, open.last());
+                failure = slow.unwrap_or_else(|| Failure::new(Why::Busy, state, open.last()));
                 (Step::Body, said, None)
             }
         };

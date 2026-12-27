@@ -1097,7 +1097,8 @@ def locked(program, boss):
 
 def kept(program):
     """Somebody else keeps due rounds for longer than a page waits. It shows what is saved, and catches up later."""
-    for boss, table in ((True, "boss_encounters"), (False, "guild_expeditions")):
+    # The round has already been written when it comes to the guilds.
+    for boss, table in ((True, "guilds"), (True, "boss_encounters"), (False, "guild_expeditions")):
         pair, other = batch(boss, 1)[:2]
         with server(program, WORKERS=4) as s, ThreadPoolExecutor(2) as pool:
             with held(table):
@@ -1107,7 +1108,7 @@ def kept(program):
                     shown.append(pool.submit(page, s, boss, other, False, 0))
                 assert all(2.9 < one.result() < 8 for one in shown), [one.result() for one in shown]
             page(s, boss, pair, not boss)
-            if not boss:
+            if table != "boss_encounters":
                 continue
             # The list closes the fight of an event that has ended.
             state = f"""SELECT e.status,b.status FROM world_events e JOIN boss_encounters b ON b.event_id=e.id
