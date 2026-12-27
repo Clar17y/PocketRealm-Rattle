@@ -492,7 +492,7 @@ pub fn equipment_map(tx: &mut Tx<'_>, player: &str) -> Work<Json> {
          FROM public.player_equipment e \
          LEFT JOIN public.items i ON i.id = e.item_id \
          LEFT JOIN public.item_templates t ON t.id = i.template_id \
-         WHERE e.player_id = $1::text"
+         WHERE e.player_id = $1::text ORDER BY e.slot COLLATE \"C\""
     );
     let rows = tx.ask(&sql, &[&player])?;
     let mut map = Vec::with_capacity(rows.len());

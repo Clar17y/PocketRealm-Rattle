@@ -74,12 +74,14 @@ fn target(l: &Line, party: &[(String, String)]) -> Work<Json> {
     let dodged = l.mark == raid::DODGED;
     let Json::Object(mut fields) = (object! {
         "playerId": id, "username": name, "damageTaken": l.amount, "blocked": blocked,
-        "dodged": dodged, "knockedOut": l.mark == raid::FELLED, "mobHitScore": l.score, "playerAvoidScore": l.avoid
+        "dodged": dodged, "knockedOut": l.mark == raid::FELLED
     }) else { return Err(Fault::BadRow) };
     if !blocked && !raid::deed(l.what).ok_or(Fault::BadRow)?.sure {
         fields.push(("hitChance".into(), Json::Number(chance(l))));
         fields.push(("hitRollValue".into(), Json::Number(roll(l))));
     }
+    fields.push(("mobHitScore".into(), l.score.into()));
+    fields.push(("playerAvoidScore".into(), l.avoid.into()));
     if !blocked && !dodged { fields.push(("damageRoll".into(), Json::Number(f64::from(l.rolled)))); }
     Ok(Json::Object(fields))
 }

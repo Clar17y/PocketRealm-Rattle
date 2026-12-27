@@ -10,8 +10,8 @@ pub(super) fn skills(tx: &mut Tx<'_>, player: &str) -> Work<Json> {
         let s = player_skills::PlayerSkill::read(row)?;
         let stale = progression::compute_reset(0, growth::age(tx.now, s.last_xp_reset_at)) != 0;
         let value = object! { "id": s.id, "skillType": s.skill_type, "level": s.level as f64,
-            "xp": s.xp as f64, "lastXpResetAt": date(s.last_xp_reset_at)?,
-            "dailyXpGained": if stale { 0.0 } else { s.daily_xp_gained as f64 } };
+            "xp": s.xp as f64, "dailyXpGained": if stale { 0.0 } else { s.daily_xp_gained as f64 },
+            "lastXpResetAt": date(s.last_xp_reset_at)? };
         skills.push(value);
     }
     Ok(Json::List(skills))
@@ -53,8 +53,9 @@ fn passive(id: &str, description: &str) -> Work<Json> {
         "survival_bulwark" => ("bulwark", 1.0, false),
         _ => return Err(Fault::BadRow),
     };
-    let mut bonus = object! { "stat": stat, "value": value, "description": description };
+    let mut bonus = object! { "stat": stat, "value": value };
     if percent { append(&mut bonus, "isPercent", true.into()); }
+    append(&mut bonus, "description", description.into());
     Ok(bonus)
 }
 
@@ -77,11 +78,12 @@ fn trees() -> Work<Json> {
         for index in 0..talents::COUNT {
             let node = talents::node(index).ok_or(Fault::BadRow)?;
             if node.tree != group { continue; }
-            let mut value = object! { "id": node.id, "name": node.name, "tree": tree(group), "tier": node.tier,
-                "description": node.description, "pointCost": node.cost, "prerequisites": parents(&node) };
+            let mut value = object! { "id": node.id, "tree": tree(group), "tier": node.tier, "name": node.name,
+                "description": node.description, "pointCost": node.cost };
             if node.gate > 0 {
                 append(&mut value, "skillLevelGate", object! { "skill": tree(group), "level": node.gate });
             }
+            append(&mut value, "prerequisites", Json::from(parents(&node)));
             if !node.action.is_empty() { append(&mut value, "unlocksAction", node.action.into()); }
             if !node.passive.is_empty() { append(&mut value, "passiveBonus", passive(node.id, node.passive)?); }
             nodes.push(value);

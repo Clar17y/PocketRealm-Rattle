@@ -14,8 +14,8 @@ fn hp(value: Hp) -> Work<Json> {
 }
 
 fn resource(value: Pool) -> Json {
-    object! { "current": value.current, "max": value.max, "regenPerSecond": value.regen_per_second,
-        "regenPerRound": value.regen_per_round, "restHealPerTurn": value.rest_heal_per_turn }
+    object! { "current": value.current, "max": value.max, "regenPerRound": value.regen_per_round,
+        "regenPerSecond": value.regen_per_second, "restHealPerTurn": value.rest_heal_per_turn }
 }
 
 fn resources(value: Resources) -> Work<Json> {
@@ -97,19 +97,18 @@ impl Hero {
         let amount = f64::from(max.saturating_sub(current)).min(rate * effective);
         let amount = if kind == Kind::All { amount } else { amount.floor() };
         if rate <= 0.0 { return Err(Fault::BadRow); }
-        let mut result = object! { "healPerTurn": rate, "turnsRequested": requested, "effectiveTurns": effective,
-            "turnsNeeded": (amount / rate).ceil().min(effective), "healAmount": amount, "taxRate": tax };
-        if kind == Kind::All {
-            append(&mut result, "isRecovering", false.into());
-            append(&mut result, "currentHp", current.into());
-            append(&mut result, "maxHp", max.into());
-            append(&mut result, "resultingHp", (f64::from(current) + amount).into());
+        let needed = (amount / rate).ceil().min(effective);
+        let after = f64::from(current) + amount;
+        let result = if kind == Kind::All {
+            object! { "isRecovering": false, "currentHp": current, "maxHp": max,
+                "healPerTurn": rate, "turnsRequested": requested, "effectiveTurns": effective,
+                "turnsNeeded": needed, "healAmount": amount, "resultingHp": after, "taxRate": tax }
         } else {
-            append(&mut result, "type", Json::from(if kind == Kind::Mana { "mana" } else { "stamina" }));
-            append(&mut result, "current", current.into());
-            append(&mut result, "max", max.into());
-            append(&mut result, "resultingValue", (f64::from(current) + amount).into());
-        }
+            object! { "healPerTurn": rate, "turnsRequested": requested, "effectiveTurns": effective,
+                "turnsNeeded": needed, "healAmount": amount, "taxRate": tax,
+                "type": if kind == Kind::Mana { "mana" } else { "stamina" },
+                "current": current, "max": max, "resultingValue": after }
+        };
         Ok(json(200, &result))
     }
 }
