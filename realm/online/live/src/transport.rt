@@ -49,6 +49,8 @@ pub(crate) struct Session {
     awaiting: bool,
     connect: u64,
     closing: Option<u64>,
+    /// The player whose last packets still wait for a poll.
+    farewell: Option<String>,
 }
 
 #[total]
@@ -79,14 +81,16 @@ impl Session {
             link: if websocket { Some(Link::new(ticket, EARLY, ctx)) } else { None },
             get: if websocket { None } else { Some(ticket) }, post: None,
             pending: Vec::new(), queued: 0, ping: ctx.time.elapsed.saturating_add(delay(false)),
-            awaiting: false, connect: ctx.time.elapsed.saturating_add(CONNECT), closing: None,
+            awaiting: false, connect: ctx.time.elapsed.saturating_add(CONNECT), closing: None, farewell: None,
         };
         session.queue(&open, ctx);
         session
     }
 
-    /// A poll still waiting to collect its last packets keeps its place.
-    pub fn stranger(&self) -> bool { self.rooms.actor.is_none() && self.closing.is_none() && !self.done }
+    /// Without a player it keeps nobody out, not even while its own last packets wait for a poll.
+    pub fn stranger(&self) -> bool { self.rooms.actor.is_none() && self.farewell.is_none() && !self.done }
+
+    pub fn leaves(&self, player: &str) -> bool { !self.done && self.farewell.as_deref() == Some(player) }
 
     fn longest(&self) -> usize { if self.rooms.actor.is_some() { MAX } else { EARLY } }
 
@@ -163,7 +167,10 @@ impl Session {
     }
 
     fn finish(&mut self, ctx: &mut Context) {
-        if self.polling { self.queue(&Packet::Close, ctx); }
+        if self.polling {
+            self.queue(&Packet::Close, ctx);
+            self.farewell = self.rooms.actor.as_ref().map(|actor| actor.player.clone());
+        }
         self.detach(ctx);
         self.end_link(&1000u16.to_be_bytes(), ctx);
         if self.polling {
