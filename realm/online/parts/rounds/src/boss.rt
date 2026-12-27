@@ -1,9 +1,10 @@
-//! World boss HTTP routes: /boss/active, /boss/history, /boss/:id, /boss/:id/round/:num, /boss/:id/signup.
+//! Boss history and participant visibility.
 //! Source: apps/api/src/routes/boss.ts and services/bossEncounter/{queries,registration,shared}.ts.
 
 use crate::expedition::pagination;
 use json::{Json, object};
-use onlineparts::json;
+use onlineparts::{json, refused};
+use rows::boss_participants::BossParticipant;
 use onlineturns::iso;
 use onlineworks::{Done, Fault, Tx, Work};
 use rows::{Record, boss_encounters::BossEncounter};
@@ -147,4 +148,72 @@ pub fn history(tx: &mut Tx<'_>, player_id: &str, page: u32, page_size: u32) -> W
         "entries": Json::List(entries),
         "pagination": pagination(page, page_size, total)
     }))
+}
+
+fn participant_json(p: &BossParticipant, alias: Option<&str>) -> Json {
+    let status = if p.status == "knocked_out" { "knocked_out" } else { "alive" };
+    let private = |n: i32| if alias.is_some() { 0.0 } else { f64::from(n) };
+    object! {
+        "id": alias.unwrap_or(&p.id),
+        "encounterId": p.encounter_id.as_str(),
+        "playerId": alias.unwrap_or(&p.player_id),
+        "roundNumber": f64::from(p.round_number),
+        "turnsCommitted": private(p.turns_committed),
+        "totalDamage": f64::from(p.total_damage),
+        "totalHealing": f64::from(p.total_healing),
+        "attacks": f64::from(p.attacks),
+        "hits": f64::from(p.hits),
+        "crits": f64::from(p.crits),
+        "autoSignUp": alias.is_none() && p.auto_sign_up,
+        "currentHp": private(p.current_hp),
+        "currentStamina": private(p.current_stamina),
+        "currentMana": private(p.current_mana),
+        "threat": private(p.threat),
+        "damageAbsorbed": f64::from(p.damage_absorbed),
+        "templateRound": private(p.template_round),
+        "status": status
+    }
+}
+
+fn build_public_ids(participants: &[BossParticipant]) -> BTreeMap<String, String> {
+    let mut map = BTreeMap::new();
+    let mut next = 1usize;
+    for p in participants {
+        if !map.contains_key(&p.player_id) {
+            map.insert(p.player_id.clone(), format!("participant-{next}"));
+            next = next.saturating_add(1);
+        }
+    }
+    map
+}
+
+fn participants(parts: &[BossParticipant], private: bool, names: Option<&BTreeMap<String, String>>) -> Work<Json> {
+    let public = build_public_ids(parts);
+    let mut values = Vec::new();
+    for p in parts {
+        let alias = if private { None } else { Some(public.get(&p.player_id).ok_or(Fault::BadRow)?.as_str()) };
+        let Json::Object(mut fields) = participant_json(p, alias) else { return Err(Fault::BadRow) };
+        if let Some(users) = names {
+            fields.push(("username".into(), users.get(&p.player_id).cloned().map(Json::Text).unwrap_or(Json::Null)));
+        } else {
+            fields.retain(|(key, _)| key != "encounterId" && key != "roundNumber");
+        }
+        values.push(Json::Object(fields));
+    }
+    Ok(Json::List(values))
+}
+
+/// GET /api/v1/boss/:id/round/:num
+pub fn round_detail(tx: &mut Tx<'_>, id: &str, num: f64, viewer_id: &str, request_id: &str) -> Work<Done> {
+    let sql = rows::boss_participants::TABLE.select()
+        + " WHERE encounter_id=$1::text AND round_number::double precision=$2::double precision ORDER BY total_damage DESC";
+    let part_rows = tx.ask(&sql, &[&id, &num])?;
+    if part_rows.is_empty() {
+        return Ok(refused(&api::refusal(404, "NOT_FOUND", "Round not found"), request_id));
+    }
+    let mut parts = Vec::with_capacity(part_rows.len());
+    for r in &part_rows { parts.push(BossParticipant::read(r)?); }
+
+    let can_view = parts.iter().any(|p| p.player_id == viewer_id);
+    Ok(json(200, &object! { "round": num, "participants": participants(&parts, can_view, None)? }))
 }
