@@ -21,6 +21,8 @@ outside the locks requires a new plan. Boss credits go through `settle_all`.
 Expeditions use `settle_expeditions` to increment XP without applying the level curve. A receipt covers the
 entire change, including rewards, and the board delivers messages after commit.
 
+* A page that waits three seconds for rows somebody else keeps shows what is saved: the event list, the detail of a boss
+  and both pages of an expedition. The next visitor or the clock catches up.
 * The event clock and list never play rounds. Failed list catch-up rolls back before retrying the
   list alone. A busy event slot lets the list proceed without catch-up. Zone and detail reads, template and active lists,
   manual spawn and cancellation, boss spawn and scheduler status are also available. Spawn and cancel
@@ -28,8 +30,9 @@ entire change, including rewards, and the board delivers messages after commit.
 * The background event clock reconciles expired Champion flags at startup and hourly. A null expiry
   stays active. A failed transaction leaves the sweep deadline unchanged for the next tick.
 * Boss signup costs 200 turns. Updating a signup changes its automatic renewal preference without a
-  second debit. A second click that came before the first one had ended keeps the place of the first one and
-  pays nothing, even if the round was played meanwhile, because the original takes the round on arrival. If
+  second debit. A second click that came before the first one had ended keeps the place of the first one, new or
+  paid for earlier, and pays nothing, even if the round was played meanwhile, because the original takes the round
+  on arrival. A single click that waits for somebody else while the round is played signs up for the next one. If
   that round knocked the player out or ended the fight, it gets 400 `IS_RECOVERING` or 410 `ENCOUNTER_ENDED`.
   One that asks for automatic renewal goes on to the next round, as the renewal would. A click after the end
   of the first one is a signup for the next open round. If the first one failed, the second one signs up like

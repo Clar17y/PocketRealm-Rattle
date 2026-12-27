@@ -100,7 +100,7 @@ impl Rounds {
         if !clock && id.is_none() && guild.is_none() { return Ok(json(200, &object! { "expedition": Json::Null })); }
         let mut credits = Credits::default();
         let now = tx.now;
-        let target = if clock { id.map(str::to_string) } else {
+        let target = if clock { id.map(str::to_string) } else if self.saved.get() { None } else {
             tx.ask(PAGE, &[&self.player, &id])?.get(0).map(|r| rowbase::text(r, 0)).transpose()?.flatten()
         };
         let mut played = false;
