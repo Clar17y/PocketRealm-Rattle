@@ -80,104 +80,89 @@ fn non_neg_u64(v: Option<i64>) -> Work<u64> {
 
 /// Resolve metrics 0..36 (derived stats, player_stats counters, guild stats and crown counts).
 pub fn resolve_stats_values(tx: &mut Tx<'_>, player: &str) -> Work<badges::Values> {
+    selected(tx, player, None)
+}
+
+pub(super) fn selected(tx: &mut Tx<'_>, player: &str, metrics: Option<&[u32]>) -> Work<badges::Values> {
+    let needed = |group: &[u32]| metrics.map_or(true, |keys| keys.iter().any(|key| group.contains(key)));
     let mut values: badges::Values = [0; badges::METRICS];
 
-    let derived = tx.ask(
-        "SELECT \
-            COALESCE((SELECT SUM(kills)::bigint FROM player_bestiary WHERE player_id=$1::text),0),\
-            COALESCE((SELECT COUNT(DISTINCT bp.encounter_id)::bigint FROM boss_participants bp \
-                JOIN boss_encounters be ON be.id=bp.encounter_id WHERE bp.player_id=$1::text AND be.status='defeated'),0),\
-            COALESCE((SELECT wins::bigint FROM pvp_ratings WHERE player_id=$1::text),0),\
-            COALESCE((SELECT best_win_streak::bigint FROM pvp_ratings WHERE player_id=$1::text),0),\
-            COALESCE((SELECT COUNT(*)::bigint FROM player_zone_discoveries WHERE player_id=$1::text),0),\
-            COALESCE((SELECT COUNT(*)::bigint FROM player_zone_explorations pze JOIN zones z ON z.id=pze.zone_id \
-                WHERE pze.player_id=$1::text AND z.turns_to_explore IS NOT NULL AND pze.turns_explored>=z.turns_to_explore),0),\
-            COALESCE((SELECT COUNT(*)::bigint FROM player_recipes WHERE player_id=$1::text),0),\
-            COALESCE((SELECT COUNT(*)::bigint FROM (SELECT pb.mob_template_id FROM player_bestiary_prefixes pb \
-                WHERE pb.player_id=$1::text GROUP BY pb.mob_template_id HAVING COUNT(DISTINCT pb.prefix)>=$2::bigint) c),0),\
-            COALESCE((SELECT COUNT(*)::bigint FROM player_bestiary WHERE player_id=$1::text AND kills>0),0),\
-            COALESCE((SELECT character_level::bigint FROM players WHERE id=$1::text),1),\
-            COALESCE((SELECT MAX(level)::bigint FROM player_skills WHERE player_id=$1::text),1)",
-        &[&player, &TOTAL_PREFIX_COUNT],
-    )?;
-    let d = derived.get(0).ok_or(Fault::BadRow)?;
-    values[0] = non_neg_u64(rowbase::big(d, 0)?)?;
-    values[17] = non_neg_u64(rowbase::big(d, 1)?)?;
-    values[18] = non_neg_u64(rowbase::big(d, 2)?)?;
-    values[19] = non_neg_u64(rowbase::big(d, 3)?)?;
-    values[1] = non_neg_u64(rowbase::big(d, 4)?)?;
-    values[2] = non_neg_u64(rowbase::big(d, 5)?)?;
-    values[14] = non_neg_u64(rowbase::big(d, 6)?)?;
-    values[11] = non_neg_u64(rowbase::big(d, 7)?)?;
-    values[10] = non_neg_u64(rowbase::big(d, 8)?)?;
-    values[7] = non_neg_u64(rowbase::big(d, 9)?)?;
-    values[8] = non_neg_u64(rowbase::big(d, 10)?)?;
-
-    let counters = tx.ask(
-        "SELECT total_crafts,total_rares_crafted,total_epics_crafted,total_legendaries_crafted,\
-            total_salvages,total_forge_upgrades,total_gathering_actions,total_turns_spent,\
-            total_deaths,tutorial_completed,total_bets_placed,total_gold_wagered,\
-            total_turns_exchanged,peak_gold_held \
-         FROM player_stats WHERE player_id=$1::text",
-        &[&player],
-    )?;
-    if let Some(c) = counters.get(0) {
-        let cell = |i: usize| -> Work<u64> { Ok(rowbase::int(c, i)?.ok_or(Fault::BadRow)?.max(0) as u64) };
-        values[3] = cell(0)?;
-        values[4] = cell(1)?;
-        values[5] = cell(2)?;
-        values[15] = cell(3)?;
-        values[16] = cell(4)?;
-        values[6] = cell(5)?;
-        values[9] = cell(6)?;
-        values[12] = cell(7)?;
-        values[13] = cell(8)?;
-        values[28] = cell(9)?;
-        values[25] = cell(10)?;
-        values[26] = cell(11)?;
-        values[27] = cell(12)?;
-        values[24] = cell(13)?;
+    let derived_metrics = [0, 17, 18, 19, 1, 2, 14, 11, 10, 7, 8];
+    if needed(&derived_metrics) {
+        let derived = tx.ask(
+            "SELECT \
+                b.total,\
+                COALESCE((SELECT COUNT(DISTINCT bp.encounter_id)::bigint FROM boss_participants bp \
+                    JOIN boss_encounters be ON be.id=bp.encounter_id WHERE bp.player_id=$1::text AND be.status='defeated'),0),\
+                COALESCE(p.wins::bigint,0),\
+                COALESCE(p.best_win_streak::bigint,0),\
+                COALESCE((SELECT COUNT(*)::bigint FROM player_zone_discoveries WHERE player_id=$1::text),0),\
+                COALESCE((SELECT COUNT(*)::bigint FROM player_zone_explorations pze JOIN zones z ON z.id=pze.zone_id \
+                    WHERE pze.player_id=$1::text AND z.turns_to_explore IS NOT NULL AND pze.turns_explored>=z.turns_to_explore),0),\
+                COALESCE((SELECT COUNT(*)::bigint FROM player_recipes WHERE player_id=$1::text),0),\
+                COALESCE((SELECT COUNT(*)::bigint FROM (SELECT pb.mob_template_id FROM player_bestiary_prefixes pb \
+                    WHERE pb.player_id=$1::text GROUP BY pb.mob_template_id HAVING COUNT(DISTINCT pb.prefix)>=$2::bigint) c),0),\
+                b.kinds,\
+                COALESCE((SELECT character_level::bigint FROM players WHERE id=$1::text),1),\
+                COALESCE((SELECT MAX(level)::bigint FROM player_skills WHERE player_id=$1::text),1)
+             FROM (SELECT COALESCE(SUM(kills)::bigint,0) AS total, COUNT(*) FILTER (WHERE kills>0) AS kinds
+                   FROM player_bestiary WHERE player_id=$1::text) b
+             LEFT JOIN pvp_ratings p ON p.player_id=$1::text",
+            &[&player, &TOTAL_PREFIX_COUNT],
+        )?;
+        let d = derived.get(0).ok_or(Fault::BadRow)?;
+        for (i, metric) in derived_metrics.into_iter().enumerate() {
+            *values.get_mut(metric as usize).ok_or(Fault::BadRow)? = non_neg_u64(rowbase::big(d, i)?)?;
+        }
     }
 
-    let guild = tx.ask(
-        "SELECT COALESCE(g.level,0)::bigint,\
-            COALESCE((SELECT COUNT(*)::bigint FROM guild_contracts gc WHERE gc.guild_id=gm.guild_id AND gc.status='completed'),0),\
-            COALESCE(gm.total_turns_contributed,0)::bigint,\
-            COALESCE((SELECT COUNT(*)::bigint FROM guild_members gm2 WHERE gm2.guild_id=gm.guild_id),0) \
-         FROM guild_members gm JOIN guilds g ON g.id=gm.guild_id WHERE gm.player_id=$1::text LIMIT 1",
-        &[&player],
-    )?;
-    if let Some(g) = guild.get(0) {
-        values[21] = non_neg_u64(rowbase::big(g, 0)?)?;
-        values[20] = non_neg_u64(rowbase::big(g, 1)?)?;
-        values[23] = non_neg_u64(rowbase::big(g, 2)?)?;
-        values[22] = non_neg_u64(rowbase::big(g, 3)?)?;
+    let counter_metrics = [3, 4, 5, 15, 16, 6, 9, 12, 13, 28, 25, 26, 27, 24];
+    if needed(&counter_metrics) {
+        let counters = tx.ask(
+            "SELECT total_crafts,total_rares_crafted,total_epics_crafted,total_legendaries_crafted,\
+                total_salvages,total_forge_upgrades,total_gathering_actions,total_turns_spent,\
+                total_deaths,tutorial_completed,total_bets_placed,total_gold_wagered,\
+                total_turns_exchanged,peak_gold_held \
+             FROM player_stats WHERE player_id=$1::text",
+            &[&player],
+        )?;
+        if let Some(c) = counters.get(0) {
+            for (i, metric) in counter_metrics.into_iter().enumerate() {
+                *values.get_mut(metric as usize).ok_or(Fault::BadRow)? = rowbase::int(c, i)?.ok_or(Fault::BadRow)?.max(0) as u64;
+            }
+        }
     }
 
-    let crowns = tx.ask("SELECT category FROM player_crowns WHERE player_id=$1::text", &[&player])?;
-    for row in &crowns {
-        let cat = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
-        if let Some(index) = crown_metric(&cat) {
-            if let Some(slot) = values.get_mut(index) {
-                *slot = slot.saturating_add(1);
+    let guild_metrics = [21, 20, 23, 22];
+    if needed(&guild_metrics) {
+        let guild = tx.ask(
+            "SELECT COALESCE(g.level,0)::bigint,\
+                COALESCE((SELECT COUNT(*)::bigint FROM guild_contracts gc WHERE gc.guild_id=gm.guild_id AND gc.status='completed'),0),\
+                COALESCE(gm.total_turns_contributed,0)::bigint,\
+                COALESCE((SELECT COUNT(*)::bigint FROM guild_members gm2 WHERE gm2.guild_id=gm.guild_id),0) \
+             FROM guild_members gm JOIN guilds g ON g.id=gm.guild_id WHERE gm.player_id=$1::text LIMIT 1",
+            &[&player],
+        )?;
+        if let Some(g) = guild.get(0) {
+            for (i, metric) in guild_metrics.into_iter().enumerate() {
+                *values.get_mut(metric as usize).ok_or(Fault::BadRow)? = non_neg_u64(rowbase::big(g, i)?)?;
+            }
+        }
+    }
+
+    if needed(&[29, 30, 31, 32, 33, 34, 35]) {
+        let crowns = tx.ask("SELECT category,count(*) FROM player_crowns WHERE player_id=$1::text GROUP BY category", &[&player])?;
+        for row in &crowns {
+            let cat = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+            if let Some(index) = crown_metric(&cat) {
+                if let Some(slot) = values.get_mut(index) {
+                    *slot = slot.saturating_add(non_neg_u64(rowbase::big(row, 1)?)?);
+                }
             }
         }
     }
 
     Ok(values)
-}
-
-pub fn resolve_family_kills(tx: &mut Tx<'_>, player: &str, family_id: &str) -> Work<u64> {
-    let rows = tx.ask(
-        "SELECT COALESCE(SUM(pb.kills)::bigint,0) \
-         FROM player_bestiary pb JOIN mob_family_members mfm ON mfm.mob_template_id=pb.mob_template_id \
-         WHERE pb.player_id=$1::text AND mfm.mob_family_id=$2::text",
-        &[&player, &family_id],
-    )?;
-    match rows.get(0) {
-        Some(row) => non_neg_u64(rowbase::big(row, 0)?),
-        None => Ok(0),
-    }
 }
 
 /// Resolve all 55 achievement metrics (stats + guild + crowns + all 19 mob families).

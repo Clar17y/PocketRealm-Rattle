@@ -10,7 +10,7 @@ pub use activity::{get_npc_activity_reaction, NpcReaction};
 use std::collections::BTreeSet;
 use std::sync::{Mutex, OnceLock};
 use onlineparts::encode;
-use onlineturns::iso;
+use onlineturns::iso_ms;
 use onlineworks::{Fault, Live, Target, Tx, Work};
 use rows::{Record, chat_activities, chat_messages};
 
@@ -47,19 +47,15 @@ pub fn system(
         message_type: if activity { "activity" } else { "system" }.to_string(),
         ..Default::default()
     }.create(tx, &[chat_messages::MESSAGE_TYPE])?;
-    live.push(Live {
-        to: Target::Room(format!("chat:{channel_id}")),
-        event: "chat:message".to_string(),
-        json: encode(&object! {
-            "id": row.id.as_str(),
-            "channelType": channel_type,
-            "channelId": channel_id,
-            "playerId": SYSTEM_PLAYER_ID,
-            "username": SYSTEM_USERNAME,
-            "message": row.message.as_str(),
-            "messageType": row.message_type.as_str(),
-            "createdAt": iso(u64::try_from(row.created_at).map_err(|_| Fault::BadRow)?),
-        }),
+    emit_room(live, &format!("chat:{channel_id}"), "chat:message", &object! {
+        "id": row.id.as_str(),
+        "channelType": channel_type,
+        "channelId": channel_id,
+        "playerId": SYSTEM_PLAYER_ID,
+        "username": SYSTEM_USERNAME,
+        "message": row.message.as_str(),
+        "messageType": row.message_type.as_str(),
+        "createdAt": iso_ms(row.created_at)?,
     });
     Ok(Message { id: row.id, created_at: row.created_at })
 }

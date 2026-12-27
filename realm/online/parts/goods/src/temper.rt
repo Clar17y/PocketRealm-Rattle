@@ -151,7 +151,7 @@ impl Goods {
         let log = onlineprogress::log(tx, p, kind, spent.spent, &result)?;
         if consumed & 1 != 0 { growth::consume_buff(tx, p, "forge_luck")?; }
         if consumed & 2 != 0 { growth::consume_buff(tx, p, "forge_protection")?; }
-        let mut state = bag::inventory_updates(&removed, &[], &updated, bag::state(tx, p)?.used_slots, None)?;
+        let mut state = bag::inventory_updates(&removed, &[], &updated, bag::used_slots(tx, p)?, None)?;
         if consumed != 0 { extend(&mut state, bag::updates(tx, p, &[bag::Field::Buffs])?); }
         let mut done = json(200, &object! {
             "logId": log.id, "turns": turns(&spent), "forge": answer, "tax": tax::info(&spent.tax)?, "stateUpdates": state,
