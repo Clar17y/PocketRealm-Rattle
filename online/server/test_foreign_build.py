@@ -67,12 +67,18 @@ class Documentation(unittest.TestCase):
             self.assertIn("install -m 0555 bazel-bin/realm/online/app/online realm/online/hosting/online", guide)
             self.assertIn("/realm/online/hosting/online", (REALM.parent / ".gitignore").read_text(encoding="utf8").splitlines())
         with self.subTest("image"):
-            self.assertLess(image.index(command), image.index("FROM scratch"))
+            # The host has checked the sources. An image without a base needs no network and no other image.
+            self.assertEqual([line for line in image.splitlines() if line.startswith("FROM")], ["FROM scratch"])
+            self.assertEqual([line for line in image.splitlines() if line.startswith("COPY")], [
+                # With --chmod nobody but root could enter the new folder /etc.
+                "COPY ca-certificates.crt /etc/ssl/certs/ca-certificates.crt",
+                "COPY --from=realm foreign/openrattle/LICENSE foreign/openrattle/NOTICE /",
+                "COPY --chmod=0555 online /online"])
+            self.assertIn("USER 65532:65532", image.splitlines())
+        with self.subTest("context"):
+            self.assertIn("install -m 0644 /etc/ssl/certs/ca-certificates.crt realm/online/hosting/ca-certificates.crt\n", guide)
             # Only this folder is the build context, so its .dockerignore has an effect.
             self.assertIn("docker build --build-context realm=realm -t realm-online realm/online/hosting\n", guide)
-            self.assertEqual((REALM / "online/hosting/.dockerignore").read_text(encoding="utf8").split(), ["**", "!online"])
-            copies = [line for line in image.splitlines() if line.startswith("COPY") and "--from=" not in line]
-            self.assertEqual(copies, ["COPY --chmod=0555 online /online"])
-        for name in ("LICENSE", "NOTICE"):
-            with self.subTest(file=name):
-                self.assertIn(f"COPY --from=checked /realm/foreign/openrattle/{name} /{name}", image)
+            self.assertEqual((REALM / "online/hosting/.dockerignore").read_text(encoding="utf8").split(),
+                             ["**", "!online", "!ca-certificates.crt"])
+            self.assertEqual((REALM / "online/hosting/.gitignore").read_text(encoding="utf8").split(), ["/ca-certificates.crt"])
