@@ -66,8 +66,16 @@ Leave test switches off. `ONLINE_TRIAL` defaults to `0`. Only the replay program
    Replace incoming `X-Forwarded-For` with the client IP. Limits use the last address or the socket peer
    if missing or invalid. IPv6 shares a /56. Direct access would allow spoofing.
 3. Run `./online` unprivileged or run the image as one Render Web Service. Grant game table read/write
-   and permission to create the private `rattle` schema and tables. Startup installs missing private
-   objects. Monitor `/health/live`. Wait for `/health/ready` to return 200 before routing traffic.
+   and permission to create the private `rattle` schema and tables. Startup installs missing private tables.
+   Season merges need permission to create two indexes on the original tables. For a large database,
+   have the table owner build them before startup. Both can stay when switching back.
+
+   ```sql
+   CREATE INDEX IF NOT EXISTS rattle_encounter_sites_source_log_id ON encounter_sites(source_log_id);
+   CREATE INDEX IF NOT EXISTS rattle_player_equipment_item_id ON player_equipment(item_id);
+   ```
+
+   Monitor `/health/live`. Wait for `/health/ready` to return 200 before routing traffic.
 4. Set **`NEXT_PUBLIC_API_URL=https://api.example.org` before building** the original website for HTTP
    and sockets. Use the website origin for `CORS_ORIGINS`. Rebuild after URL changes.
    On Vercel use `apps/web` with monorepo access. Start the build manually because the pinned

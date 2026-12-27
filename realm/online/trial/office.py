@@ -65,6 +65,8 @@ def wagers(s, other, pool):
     status, report, _ = s.ask("GET", "/api/v1/admin/analytics/latency?period=24h&action=combat.start", ADMIN)
     assert status == 200 and len(report["actions"]) == len(report["series"]) == 1, report
     assert next(iter(report["series"][0])) == "bucketStart", report
+    point = report["series"][0]
+    assert (point["activeConnections"], point["connectedPlayers"], point["memoryUsageMb"]) == (4, 3, 12.5), point
     assert next(iter(report["actions"][0])) == "action", report
     for point in (report["actions"][0], report["series"][0]):
         assert point["requestCount"] == 4 and point["avgMs"] == 40 and point["errorRate"] == 0.5, point

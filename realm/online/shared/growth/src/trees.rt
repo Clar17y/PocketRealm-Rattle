@@ -43,8 +43,9 @@ fn passive(id: &str, description: &str) -> Work<Json> {
         "survival_bulwark" => ("bulwark", 1.0, false),
         _ => return Err(Fault::BadRow),
     };
-    let mut bonus = object! { "stat": stat, "value": value, "description": description };
+    let mut bonus = object! { "stat": stat, "value": value };
     if percent { append(&mut bonus, "isPercent", true.into()); }
+    append(&mut bonus, "description", description.into());
     Ok(bonus)
 }
 
@@ -67,11 +68,12 @@ pub fn trees() -> Work<Json> {
         for index in 0..talents::COUNT {
             let node = talents::node(index).ok_or(Fault::BadRow)?;
             if node.tree != group { continue; }
-            let mut value = object! { "id": node.id, "name": node.name, "tree": tree(group), "tier": node.tier,
-                "description": node.description, "pointCost": node.cost, "prerequisites": parents(&node) };
+            let mut value = object! { "id": node.id, "tree": tree(group), "tier": node.tier, "name": node.name,
+                "description": node.description, "pointCost": node.cost };
             if node.gate > 0 {
                 append(&mut value, "skillLevelGate", object! { "skill": tree(group), "level": node.gate });
             }
+            append(&mut value, "prerequisites", Json::from(parents(&node)));
             if !node.action.is_empty() { append(&mut value, "unlocksAction", node.action.into()); }
             if !node.passive.is_empty() { append(&mut value, "passiveBonus", passive(node.id, node.passive)?); }
             nodes.push(value);

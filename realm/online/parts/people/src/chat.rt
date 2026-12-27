@@ -75,11 +75,13 @@ pub(crate) fn history(
         let created = iso(u64::try_from(stamp).map_err(|_| Fault::BadRow)?);
         let mut message = object! {
             "id": required(0)?, "channelType": channel_type, "channelId": channel_id,
-            "playerId": required(1)?, "username": required(2)?, "message": required(3)?,
-            "messageType": required(4)?, "createdAt": created
+            "playerId": required(1)?, "username": required(2)?
         };
         if let Json::Object(fields) = &mut message {
             push_title_fields(fields, rowbase::text(row, 6)?.as_deref());
+            fields.push(("message".into(), required(3)?.into()));
+            fields.push(("messageType".into(), required(4)?.into()));
+            fields.push(("createdAt".into(), created.into()));
         }
         messages.push(message);
     }
