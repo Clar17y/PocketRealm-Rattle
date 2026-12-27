@@ -173,13 +173,13 @@ fn expiry_and_polling_revocation()
     hub.step(now(0), Input::Post(2, "s1".into(), auth("p", 900).into_bytes()));
     hub.step(now(0), open(3, true));
     hub.step(now(0), ws(3, &auth("q", 1)));
-    assert_eq!(hub.take_online().unwrap(), ["p", "q"]);
+    assert_eq!(hub.take_online().unwrap(), (2, vec!["p".to_string(), "q".to_string()]));
     let expired = hub.step(now(1000), publish("q", &[]));
-    assert_eq!(hub.take_online().unwrap(), ["p"]);
+    assert_eq!(hub.take_online().unwrap(), (1, vec!["p".to_string()]));
     assert!(sent(&expired, 3, "41"));
     assert!(!sent(&expired, 3, r#"42["a",null]"#));
     hub.step(now(1000), Input::Revoke("p".into(), "logout".into()));
-    assert!(hub.take_online().unwrap().is_empty());
+    assert_eq!(hub.take_online().unwrap(), (0, vec![]));
     hub.step(now(1000), membership(1, 1));
     hub.step(now(1000), publish("p", &[]));
     let end = hub.step(now(1000), Input::Poll(4, "s1".into()));
@@ -479,18 +479,18 @@ fn online_until_the_last_device_leaves()
     panics_only_if { ⊤ }
 {
     let mut hub = Hub::new(3, b"test".to_vec());
-    assert!(hub.take_online().unwrap().is_empty());
+    assert_eq!(hub.take_online().unwrap(), (0, vec![]));
     hub.step(now(0), open(3, true));
     hub.step(now(0), ws(3, "40{}"));
     assert!(hub.take_online().is_none());
     login(&mut hub, 1, "p");
     login(&mut hub, 2, "p");
-    assert_eq!(hub.take_online().unwrap(), ["p"]);
+    assert_eq!(hub.take_online().unwrap(), (2, vec!["p".to_string()]));
     assert!(hub.take_online().is_none());
     hub.step(now(0), Input::Gone(1));
-    assert_eq!(hub.take_online().unwrap(), ["p"]);
+    assert_eq!(hub.take_online().unwrap(), (1, vec!["p".to_string()]));
     hub.step(now(0), Input::Stop);
-    assert!(hub.take_online().unwrap().is_empty());
+    assert_eq!(hub.take_online().unwrap(), (0, vec![]));
 }
 
 #[test]

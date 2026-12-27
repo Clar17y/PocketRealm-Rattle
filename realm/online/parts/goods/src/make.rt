@@ -338,9 +338,10 @@ impl Goods {
         extend(&mut state, bag::updates(tx, p, &[bag::Field::Skills, bag::Field::CharacterProgression])?);
         let mut answer = object! {
             "logId": log.id, "turns": turns(&spent), "crafted": crafted, "craftedItemDetails": details,
-            "xp": xp, "tax": tax::info(&spent.tax)?, "stateUpdates": state,
+            "xp": xp, "tax": tax::info(&spent.tax)?,
         };
         if !quests.is_empty() { append(&mut answer, "questProgress", Json::List(quests)); }
+        append(&mut answer, "stateUpdates", state);
         if scroll > 0.0 {
             append(&mut answer, "activeEvents", Json::List(vec![object! {
                 "title": "Crafting Crit Scroll", "effectType": "crafting_crit_up", "effectValue": scroll, "isGlobal": false,

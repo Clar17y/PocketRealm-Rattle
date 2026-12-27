@@ -130,6 +130,19 @@ impl Schedule {
     }
 }
 
+// Publish the two counts together from the socket thread, only on membership changes.
+static ONLINE: std::sync::Mutex<(usize, usize)> = std::sync::Mutex::new((0, 0));
+
+pub fn presence(sessions: usize, players: usize) {
+    if let Ok(mut pair) = ONLINE.lock() { *pair = (sessions, players); }
+}
+
+// Linux x86-64 uses 4 KiB pages. The second statm field counts resident pages.
+fn resident_mb(statm: &str) -> f64 {
+    let pages = statm.split_whitespace().nth(1).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+    (pages as f64 * 100.0 / 256.0).round() / 100.0
+}
+
 type Job = Box<dyn Act + Send>;
 
 // The board calls us after the transaction. Enqueue only the next piece, without waiting for a worker.
@@ -180,7 +193,9 @@ pub fn periodic(board: &Arc<Board>, publish: &Publish, bell: &Bell, slot: Slot, 
             return;
         }
         Slot::Latency => {
-            if let Some(flush) = onlineoffice::flush_latency(now) {
+            let (sessions, players) = ONLINE.lock().map(|pair| *pair).unwrap_or_default();
+            let memory = std::fs::read_to_string("/proc/self/statm").map_or(0.0, |data| resident_mb(&data));
+            if let Some(flush) = onlineoffice::flush_latency(now, sessions, players, memory) {
                 submit(board, publish, bell, Trace::background("-", "latency"), flush);
             }
             return;
@@ -209,6 +224,14 @@ pub fn submit(board: &Board, publish: &Publish, bell: &Bell, trace: Trace, job: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resident_pages() {
+        assert_eq!(resident_mb("2048 288 20 1"), 1.13);
+        assert_eq!(resident_mb("2048 287"), 1.12);
+        assert_eq!(resident_mb(""), 0.0);
+        assert_eq!(resident_mb("2048 -1"), 0.0);
+    }
 
     #[test]
     fn missed_ticks_and_backwards_clock() {

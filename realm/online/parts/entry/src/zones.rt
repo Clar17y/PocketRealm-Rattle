@@ -16,8 +16,8 @@ const ZONES: &str = "SELECT z.id, z.zone_type = 'wild' AND d.zone_id IS NOT NULL
     'ambientTexts', CASE WHEN d.zone_id IS NOT NULL THEN z.ambient_texts END, \
     'environmentalTexts', CASE WHEN d.zone_id IS NOT NULL THEN z.environmental_texts END, \
     'exploration', CASE WHEN z.zone_type <> 'town' THEN json_build_object('turnsExplored', coalesce(e.turns_explored, 0), \
-    'turnsToExplore', z.turns_to_explore, 'tiers', z.exploration_tiers, 'percent', CASE WHEN z.turns_to_explore > 0 \
-    THEN least(100, coalesce(e.turns_explored, 0)::float8 / z.turns_to_explore * 100) ELSE 100 END) END)::text \
+    'turnsToExplore', z.turns_to_explore, 'percent', CASE WHEN z.turns_to_explore > 0 \
+    THEN least(100, coalesce(e.turns_explored, 0)::float8 / z.turns_to_explore * 100) ELSE 100 END, 'tiers', z.exploration_tiers) END)::text \
     FROM zones z LEFT JOIN player_zone_discoveries d ON d.zone_id = z.id AND d.player_id = $1 \
     LEFT JOIN player_zone_explorations e ON e.zone_id = z.id AND e.player_id = $1 \
     ORDER BY z.is_starter DESC, z.difficulty, z.name";
@@ -83,8 +83,10 @@ pub fn map(tx: &mut Tx<'_>, id: &str) -> Work<Option<(Json, Option<String>)>> {
         if row.get_bool(1).ok().flatten() == Some(true) {
             let key = text(row, 0)?;
             let Json::Object(fields) = &mut zone else { return Err(Fault::BadRow) };
+            let exploration = fields.pop().ok_or(Fault::BadRow)?;
             fields.push(("trackableMobFamilies".to_string(), Json::List(families.remove(&key).unwrap_or_default())));
             fields.push(("prospectableResourceNodes".to_string(), Json::List(nodes.remove(&key).unwrap_or_default())));
+            fields.push(exploration);
         }
         zones.push(zone);
     }

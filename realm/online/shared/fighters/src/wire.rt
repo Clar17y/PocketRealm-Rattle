@@ -149,12 +149,14 @@ pub fn map_log(entries: &[Json]) -> Work<Vec<Json>> {
             put(&mut mapped, "actionId", id.into());
             if let Some(action) = action {
                 put(&mut mapped, "actionName", action.name.into());
-                put(&mut mapped, "staminaCost", action.stamina.into());
-                put(&mut mapped, "manaCost", action.mana.into());
             }
         }
         if let Some(n) = entry.get(stamina) { put(&mut mapped, "staminaAfter", n.clone()); }
         if let Some(n) = entry.get(mana) { put(&mut mapped, "manaAfter", n.clone()); }
+        if let Some(action) = action {
+            put(&mut mapped, "staminaCost", action.stamina.into());
+            put(&mut mapped, "manaCost", action.mana.into());
+        }
         log.push(mapped);
     }
     Ok(log)

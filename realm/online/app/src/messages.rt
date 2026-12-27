@@ -255,7 +255,10 @@ impl Messages {
             if inputs.is_empty() && live.jobs.is_empty() { break; }
             for input in inputs { live.apply(door, requests, clock(), input); }
         }
-        if let Some(players) = live.take_online() { onlinepeople::set_online_players(&players); }
+        if let Some((sessions, players)) = live.take_online() {
+            crate::schedule::presence(sessions, players.len());
+            onlinepeople::set_online_players(&players);
+        }
     }
 }
 

@@ -111,12 +111,20 @@ impl Hero {
             "createdAt": date(p.created_at)?, "lastActiveAt": p.last_active_at.map(date).transpose()?,
             "characterXp": p.character_xp as f64, "characterLevel": p.character_level as f64,
             "attributePoints": p.attribute_points as f64, "attributes": attributes(&stats),
-            "tutorialStep": p.tutorial_step as f64, "gold": p.gold as f64, "activeTitle": honor, "activeTitleStyle": style,
-            "activeEncounterSiteId": p.active_encounter_site_id, "account": account.clone()
+            "tutorialStep": p.tutorial_step as f64
         };
-        if let Json::Object(fields) = &mut view {
+        if let (Json::Object(fields), Json::Object(options)) = (&mut view, preferences) {
+            let (notifications, display): (Vec<_>, Vec<_>) = options.into_iter()
+                .partition(|(key, _)| key.starts_with("notify"));
+            fields.extend(display.into_iter().filter(|(key, _)| key != "homeTownId"));
+            fields.push(("activeTitle".into(), Json::from(honor)));
+            fields.push(("gold".into(), Json::from(p.gold as f64)));
+            fields.push(("homeTownId".into(), Json::from(p.home_town_id)));
+            fields.push(("activeEncounterSiteId".into(), Json::from(p.active_encounter_site_id)));
+            fields.extend(notifications);
+            fields.push(("account".into(), account.clone()));
             if let Json::Object(items) = account { fields.extend(items); }
-            if let Json::Object(items) = preferences { fields.extend(items); }
+            fields.push(("activeTitleStyle".into(), Json::from(style)));
         }
         Ok(json(200, &object! { "player": view }))
     }

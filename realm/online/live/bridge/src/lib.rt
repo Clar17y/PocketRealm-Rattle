@@ -35,7 +35,7 @@ impl Bridge {
         Self { hub: Hub::new(limit, key), start: Instant::now(), routes: BTreeMap::new(), jobs: Vec::new() }
     }
 
-    pub fn take_online(&mut self) -> Option<Vec<String>> { self.hub.take_online() }
+    pub fn take_online(&mut self) -> Option<(usize, Vec<String>)> { self.hub.take_online() }
 
     /// The players in the room of a zone or a guild.
     pub fn players(&self, room: &str) -> Vec<String> { self.hub.players(room) }

@@ -135,16 +135,19 @@ pub fn record_latency(method: &str, route: &str, status: u16, duration_ms: u32) 
 }
 
 /// Build an action that flushes accumulated request latency samples to `api_latency_snapshots`.
-pub fn flush_latency(now: u64) -> Option<Box<dyn Act + Send>> {
+pub fn flush_latency(now: u64, sessions: usize, players: usize, memory_mb: f64) -> Option<Box<dyn Act + Send>> {
     let Ok(mut guard) = LATENCY_SAMPLES.lock() else { return None };
     let Some(map) = guard.as_mut() else { return None };
     if map.is_empty() { return None; }
     let drained = std::mem::take(map);
-    Some(Box::new(FlushLatency { now, buckets: drained }))
+    Some(Box::new(FlushLatency { now, sessions, players, memory_mb, buckets: drained }))
 }
 
 struct FlushLatency {
     now: u64,
+    sessions: usize,
+    players: usize,
+    memory_mb: f64,
     buckets: BTreeMap<(String, String, String), SampleBucket>,
 }
 
@@ -174,8 +177,12 @@ fn save_samples(tx: &mut Tx<'_>, row: ApiLatencySnapshot) -> Work<()> {
     next.p95_ms = pure::estimate_percentile(&hist, 95) as i32;
     next.p99_ms = pure::estimate_percentile(&hist, 99) as i32;
     next.duration_histogram = histogram_json(&hist);
+    next.active_connections = previous.active_connections.max(row.active_connections);
+    next.connected_players = previous.connected_players.max(row.connected_players);
+    next.memory_usage_mb = previous.memory_usage_mb.max(row.memory_usage_mb);
     previous.patch(tx, &next, &[REQUEST_COUNT, SUCCESS_COUNT, CLIENT_ERROR_COUNT, SERVER_ERROR_COUNT,
-        AVG_MS, MIN_MS, MAX_MS, P50_MS, P75_MS, P90_MS, P95_MS, P99_MS, DURATION_HISTOGRAM], true)
+        AVG_MS, MIN_MS, MAX_MS, P50_MS, P75_MS, P90_MS, P95_MS, P99_MS, DURATION_HISTOGRAM,
+        ACTIVE_CONNECTIONS, CONNECTED_PLAYERS, MEMORY_USAGE_MB], true)
 }
 
 impl Act for FlushLatency {
@@ -231,10 +238,10 @@ impl Act for FlushLatency {
                 p95_ms: pct(95),
                 p99_ms: pct(99),
                 duration_histogram: histogram_json(&hist),
-                active_connections: 0,
-                connected_players: 0,
+                active_connections: i32::try_from(self.sessions).unwrap_or(i32::MAX),
+                connected_players: i32::try_from(self.players).unwrap_or(i32::MAX),
                 event_loop_lag_ms: 0.0,
-                memory_usage_mb: 0.0,
+                memory_usage_mb: self.memory_mb,
                 ..Default::default()
             };
             save_samples(tx, row)?;
@@ -296,12 +303,13 @@ impl Office {
         let add_ms = i64::from(input.days).checked_mul(MS_PER_DAY).ok_or(Fault::BadRow)?;
         let granted_until = granted_from.checked_add(add_ms).ok_or(Fault::BadRow)?;
 
-        let mut meta = object! { "grantedByAdminId": sender.player.as_str() };
+        let mut meta = object! {};
         if let Some(reason) = &input.reason {
             if !reason.is_empty() {
                 append(&mut meta, "reason", Json::from(reason.as_str()));
             }
         }
+        append(&mut meta, "grantedByAdminId", Json::from(sender.player.as_str()));
         let purchase_row = PremiumPurchase {
             player_id: input.player_id.clone(),
             provider: "admin".to_string(),

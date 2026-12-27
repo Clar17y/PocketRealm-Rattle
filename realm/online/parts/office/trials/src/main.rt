@@ -54,10 +54,10 @@ fn main() {
     let timer = board.periodic(clock, move |board, tick| {
         if !first { return; }
         first = false;
-        let Some(flush) = flush_latency(tick) else { panic!("missing samples") };
-        assert!(flush_latency(tick).is_none());
+        let Some(flush) = flush_latency(tick, 4, 2, 12.5) else { panic!("missing samples") };
+        assert!(flush_latency(tick, 0, 0, 0.0).is_none());
         record_latency("POST", "/api/v1/combat/start", 200, 100);
-        let Some(second) = flush_latency(tick) else { panic!("missing second batch") };
+        let Some(second) = flush_latency(tick, 3, 3, 11.0) else { panic!("missing second batch") };
         for action in [due_roulette(1), due_roulette(2), flush, second] {
             let reply = send.clone();
             assert!(board.put(action, move |result| { let _ = reply.send(result); }).is_ok());
