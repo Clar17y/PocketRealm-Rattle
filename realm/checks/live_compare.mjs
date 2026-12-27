@@ -12,6 +12,16 @@ export function* suites() {
   }
 }
 
+// Count observations directly, independently of how a comparison groups packets and broadcasts.
+export function recordings() {
+  const all = [...suites()];
+  const steps = all.flatMap(suite => suite.steps);
+  const deliveries = steps.reduce((n, step) => n + Object.values(step.messages).flat().length, 0);
+  const actions = steps.reduce((n, step) => n + step.requests.filter(request => request.event).length, 0);
+  assert(deliveries > 0 && actions > 0, 'missing live recordings');
+  return {all, deliveries, actions};
+}
+
 export function compare(rows) {
   const probe = process.argv[2];
   assert(rows.length > 0 && probe);
