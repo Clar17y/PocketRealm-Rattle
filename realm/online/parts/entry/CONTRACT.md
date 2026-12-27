@@ -24,8 +24,9 @@ has no mail service.
   stored time includes fractional seconds. A refresh deletes a live digest and
   inserts its successor together. Reuse returns 401 and leaves the successor usable.
   Malformed refresh JWTs return the recorded 500. Logout is idempotent. A consumed logout
-  token revokes the player's live session. Password changes
-  and resets remove all refresh tokens for the account and revoke its live sessions. A used
+  token revokes the player's live sessions. Password changes and resets remove all refresh
+  tokens for the account and revoke its live sessions. Revocation reaches sockets connected
+  to the process that committed the change. A used
   reset link cannot be used again. Verification consumes the link and grants at most one trial.
 - Bootstrap starts in a read-only snapshot. Creating missing slots or discoveries or clearing
   a stale encounter restarts it as a write through View. The response includes the player, bank, skills, map, inventory, equipment, HP,
@@ -50,6 +51,8 @@ premium status requests in admin. It compares each response and checks that all 
 tables stay unchanged. The session, rotation, stale_password and lockout trials cover live revocation,
 competing refreshes, lost commit replies, stale comparisons and expiration of a failure window.
 The lifetimes trial checks signed and persisted expiration on registration and rotation.
+The entry trial cuts the registration connection on either side of COMMIT and races two
+processes with one reset link. It checks the winning password and the winning process's sockets.
 The proof clauses cover the defaults. Settings, database behavior and HTTP parity are trial claims.
 
 For compatibility the signed tokens have no type check on the access path. A refresh token
