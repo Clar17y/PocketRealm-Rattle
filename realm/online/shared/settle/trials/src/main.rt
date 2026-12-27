@@ -1,0 +1,110 @@
+#![dialect(Rust)]
+
+//! Settle what standard input says through the real transaction worker on the disposable database.
+//! Every line is one action with its time and its players. All actions wait before the first answer is read.
+
+use json::{Json, object};
+use onlinebase::{Limits, Source};
+use onlinesettle::Dues;
+use onlineworks::{Act, Clock, Done, Live, Mode, Settings, Target, Tx, Work, start};
+use std::io::Read;
+use std::sync::{Arc, mpsc};
+use std::{env, time::Duration};
+use storageclient::Address;
+
+/// The last one is no contract.
+const KINDS: [&str; 9] = ["kill_count", "kill_family", "boss_rounds", "craft_items", "craft_rare", "gather_actions",
+    "exploration_turns", "pvp_wins", "zone_travel"];
+
+struct Debtor { id: String, turns: u32, guild: Option<String>, counters: Vec<(String, u32)>, dues: Dues }
+
+struct Case { at: u64, players: Vec<String>, debtors: Vec<Debtor> }
+
+impl Act for Case {
+    fn players(&self) -> &[String] { &self.players }
+    fn mode(&self) -> Mode { Mode::Write }
+    fn seed(&self) -> u32 { 0 }
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        tx.now = self.at;
+        let mut live = Vec::new();
+        let mut dues = Vec::new();
+        for one in &self.debtors {
+            let counters: Vec<(&str, u32)> = one.counters.iter().map(|(name, n)| (name.as_str(), *n)).collect();
+            onlineprogress::achieve(tx, &one.id, &counters, None, &[], &mut live)?;
+            let rate = match &one.guild {
+                Some(id) => onlinetax::Rate { percent: 10, guild_id: Some(id.clone()) },
+                None => onlinetax::rate(tx, &one.id)?,
+            };
+            dues.push(Dues { tax: Some(onlinetax::assess(rate, one.turns)), ..one.dues.clone() });
+        }
+        if let ([one], [owed]) = (self.debtors.as_slice(), dues.as_slice()) {
+            onlinesettle::settle(tx, &one.id, owed, &mut live)?;
+        } else {
+            let all: Vec<(&str, &Dues)> = self.debtors.iter().map(|one| one.id.as_str()).zip(&dues).collect();
+            onlinesettle::settle_all(tx, &all, &mut live)?;
+        }
+        Ok(Done { status: 200, live, ..Done::default() })
+    }
+}
+
+fn whole(value: Option<&Json>) -> u64 { match value { Some(Json::Number(n)) => *n as u64, _ => 0 } }
+
+fn text(value: Option<&Json>) -> Option<String> { match value { Some(Json::Text(s)) => Some(s.clone()), _ => None } }
+
+fn list(value: Option<&Json>) -> Vec<Json> { match value { Some(Json::List(items)) => items.clone(), _ => Vec::new() } }
+
+fn pairs(value: Option<&Json>) -> Vec<(String, u32)> {
+    list(value).iter().map(|pair| {
+        let two = list(Some(pair));
+        (text(two.first()).unwrap(), whole(two.get(1)) as u32)
+    }).collect()
+}
+
+fn debtor(value: &Json) -> Debtor {
+    let contracts = pairs(value.get("contracts")).into_iter()
+        .map(|(name, n)| (*KINDS.iter().find(|kind| **kind == name).unwrap(), n)).collect();
+    Debtor {
+        id: text(value.get("id")).unwrap(),
+        turns: whole(value.get("turns")) as u32,
+        guild: text(value.get("guild")),
+        counters: pairs(value.get("counters")),
+        dues: Dues { tax: None, xp: whole(value.get("xp")) as u32, contracts, joined: value.get("joined") == Some(&Json::Flag(true)) },
+    }
+}
+
+fn case(line: &str) -> Case {
+    let value = json::read(line.as_bytes()).unwrap();
+    let debtors: Vec<Debtor> = list(value.get("players")).iter().map(debtor).collect();
+    Case { at: whole(value.get("at")), players: debtors.iter().map(|one| one.id.clone()).collect(), debtors }
+}
+
+fn shown(message: &Live) -> Json {
+    let to = match &message.to { Target::Room(name) | Target::Socket(name) | Target::Revoke(name) => name.as_str() };
+    object! { "to": to, "event": message.event.as_str(), "data": json::read(message.json.as_bytes()).unwrap() }
+}
+
+fn main() {
+    let address = Address::read(&env::var("DATABASE_URL").unwrap()).unwrap();
+    assert_eq!(address.database, "pocketrealm_parity");
+    let source = Source::new(&address, Limits { kept: 0, ..Limits::default() }).unwrap();
+    let workers = env::args().nth(1).and_then(|n| n.parse().ok()).unwrap_or(1);
+    let clock: Arc<Clock> = Arc::new(|| 1_781_697_600_000);
+    let (board, workers) = start(&source, Settings { workers, ..Settings::default() }, clock);
+    let mut input = String::new();
+    std::io::stdin().read_to_string(&mut input).unwrap();
+    let mut answers = Vec::new();
+    for line in input.lines() {
+        let (send, receive) = mpsc::channel();
+        board.put(Box::new(case(line)), move |result| { send.send(result).unwrap(); }).unwrap();
+        answers.push(receive);
+    }
+    for answer in answers {
+        let said = match answer.recv_timeout(Duration::from_secs(60)).unwrap() {
+            Ok(done) => object! { "status": u32::from(done.status), "live": done.live.iter().map(shown).collect::<Vec<_>>() },
+            Err(failure) => object! { "failure": format!("{:?} {}", failure.why, failure.state) },
+        };
+        println!("{}", onlineparts::encode(&said));
+    }
+    board.close();
+    workers.join();
+}

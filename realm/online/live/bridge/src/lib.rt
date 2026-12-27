@@ -8,14 +8,14 @@ mod tests;
 
 use onlinedoor::{Answer, Door, Event, Method, Request, Ticket};
 use onlinelive::{Effect, Hub, Input, Time, error, handshake};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::time::Instant;
 
 pub struct Bridge {
     hub: Hub,
     start: Instant,
-    serial: u64,
-    routes: Vec<(u64, Ticket)>,
+    // By the number of the ticket, which is its name in the hub.
+    routes: BTreeMap<u64, Ticket>,
     pub jobs: Vec<Effect>,
 }
 
@@ -27,26 +27,28 @@ fn fresh() -> Option<(String, String)> {
 
 fn reply(door: &mut Door, requests: &mut Requests, ticket: Ticket, (status, bytes): (u16, Vec<u8>)) {
     let body = String::from_utf8(bytes).unwrap_or_default();
-    requests.extend(door.reply(ticket, Answer { status, id: String::new(), body, later: None }));
+    requests.extend(door.reply(ticket, Answer { status, body, ..Answer::default() }));
 }
 
 impl Bridge {
     pub fn new(limit: usize, key: Vec<u8>) -> Self {
-        Self { hub: Hub::new(limit, key), start: Instant::now(), serial: 0, routes: Vec::new(), jobs: Vec::new() }
+        Self { hub: Hub::new(limit, key), start: Instant::now(), routes: BTreeMap::new(), jobs: Vec::new() }
     }
+
+    /// The players in the room of a zone or a guild.
+    pub fn players(&self, room: &str) -> Vec<String> { self.hub.players(room) }
 
     fn time(&self, unix: u64) -> Time {
         Time { unix, elapsed: u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX) }
     }
 
-    fn remove(&mut self, id: u64) -> Option<Ticket> {
-        let i = self.routes.iter().position(|(n, _)| *n == id)?;
-        let (_, ticket) = self.routes.swap_remove(i);
-        Some(ticket)
-    }
+    fn remove(&mut self, id: u64) -> Option<Ticket> { self.routes.remove(&id) }
 
-    fn ticket(&self, id: u64) -> Option<Ticket> {
-        self.routes.iter().find(|(n, _)| *n == id).map(|(_, ticket)| *ticket)
+    fn ticket(&self, id: u64) -> Option<Ticket> { self.routes.get(&id).copied() }
+
+    /// Call it when the server stops, after Door::shut. Waiting polls get their last answer.
+    pub fn stop(&mut self, door: &mut Door, requests: &mut Requests, unix: u64) {
+        self.apply(door, requests, unix, Input::Stop);
     }
 
     pub fn apply(&mut self, door: &mut Door, requests: &mut Requests, unix: u64, input: Input) {
@@ -75,6 +77,10 @@ impl Bridge {
                     if self.ticket(id).is_some_and(|ticket| door.send(ticket, &bytes)) { continue; }
                     id
                 }
+                Effect::Held(id, bytes) => {
+                    if let Some(ticket) = self.ticket(id) { door.hold(ticket, bytes); }
+                    continue;
+                }
                 job => { self.jobs.push(job); continue; }
             };
             if let Some(ticket) = self.remove(failed) {
@@ -94,8 +100,8 @@ impl Bridge {
                     Event::Closed(ticket) => (ticket, None),
                     Event::Bytes(ticket, bytes) => (ticket, Some(bytes)),
                 };
-                let id = self.routes.iter().find(|(_, t)| *t == ticket).map(|(n, _)| *n);
-                if let Some(id) = id {
+                let id = ticket.number();
+                if self.ticket(id).is_some() {
                     let input = if let Some(bytes) = data { Input::Bytes(id, bytes) } else {
                         self.remove(id);
                         Input::Gone(id)
@@ -113,14 +119,10 @@ impl Bridge {
             _ => onlinelive::Method::Other,
         };
         let pair = if req.method == Method::Get && !req.query.split('&').any(|f| f.starts_with("sid=")) { fresh() } else { None };
-        let id = self.serial;
-        let input = if let Some(next) = id.checked_add(1) {
-            self.serial = next;
-            handshake(id, method, &req.query, req.upgrade, req.body, pair)
-        } else { Err(3) };
-        match input {
+        let id = ticket.number();
+        match handshake(id, method, &req.query, req.upgrade, req.body, pair) {
             Ok(input) => {
-                self.routes.push((id, ticket));
+                self.routes.insert(id, ticket);
                 self.apply(door, requests, unix, input);
                 self.pump(door, requests, unix);
             }

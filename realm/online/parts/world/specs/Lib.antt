@@ -1,0 +1,4 @@
+from Prim.Native.Nat use ℕ, ◌-◌
+
+abbrev pub unused : ℕ → ℕ → ℕ
+unused budget stop = budget - stop

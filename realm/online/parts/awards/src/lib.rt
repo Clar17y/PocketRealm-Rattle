@@ -57,6 +57,15 @@ struct Awards {
     action: Action,
 }
 
+pub fn handles(route: &Route) -> bool {
+    matches!(route.path,
+        "/api/v1/quests" | "/api/v1/quests/bonus" | "/api/v1/quests/:id/claim" | "/api/v1/quests/:id/reroll" |
+        "/api/v1/admin/tokens/grant" | "/api/v1/achievements" | "/api/v1/achievements/unclaimed-count" |
+        "/api/v1/achievements/:id/claim" | "/api/v1/achievements/title" | "/api/v1/shop" | "/api/v1/shop/purchase/:itemId" |
+        "/api/v1/leaderboard/categories" | "/api/v1/leaderboard/public-summary" |
+        "/api/v1/leaderboard/crowns" | "/api/v1/leaderboard/:category")
+}
+
 /// The action behind a checked request, or None if the address belongs to another part.
 pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, seed: u32)
     -> Result<Option<Box<dyn Act + Send>>, Refusal>
@@ -174,6 +183,7 @@ impl Act for Awards {
 
     fn mode(&self) -> Mode {
         match self.action {
+            Action::QuestsList => Mode::View,
             Action::AchievementsUnclaimed | Action::TitleGet | Action::LeaderboardCategories => Mode::One,
             Action::AchievementsList
             | Action::ShopList
@@ -272,10 +282,12 @@ mod tests {
         ];
         for (method, path, input, anon) in cases {
             let (r, _) = api::routes::find(method, path).unwrap();
+            assert!(handles(r));
             let got = route(r, &input, if anon { None } else { Some(&claims) }, "req", 1).ok().flatten();
             assert!(got.is_some(), "missing route {path}");
         }
         let (other, _) = api::routes::find(Method::Get, "/api/v1/turns").unwrap();
+        assert!(!handles(other));
         assert!(route(other, &Input::Empty, Some(&claims), "req", 1).ok().flatten().is_none());
         let call = Call { sender: Sender::Nobody, address: json::object! { "category": "missing" }, query: Json::Null, body: Json::Null };
         let (lb, _) = api::routes::find(Method::Get, "/api/v1/leaderboard/missing").unwrap();

@@ -1,36 +1,51 @@
-# Shared progress service
+# Counters, quests, achievements and action logs (`onlineprogress`)
 
-`onlineprogress` runs inside the caller's database transaction and implements quest and guild
-contract progress, achievement checks and broadcasts, activity logs and admin audits.
+All functions use the caller's transaction and expect the player's lock from the worker. Contracts of a guild are not in
+here. The same call for a contract goes into `onlinesettle::Dues`.
 
-## Promises
+```rust
+pub fn track(tx: &mut Tx<'_>, player: &str, kind: &str, amount: u32, metadata: &Metadata) -> Work<Vec<Json>>
+pub fn count(tx: &mut Tx<'_>, player: &str, counters: &[(&str, u32)]) -> Work<()>
+pub fn achieve(tx: &mut Tx<'_>, player: &str, counters: &[(&str, u32)], stat_keys: Option<&[&str]>,
+    families: &[String], live: &mut Vec<Live>) -> Work<()>
+pub fn check(tx: &mut Tx<'_>, player: &str, stat_keys: &[&str], family_id: Option<&str>) -> Work<Vec<Achievement>>
+pub fn emit(tx: &mut Tx<'_>, player: &str, achievements: &[Achievement], live: &mut Vec<Live>) -> Work<()>
+pub fn announce(tx: &mut Tx<'_>, unlocked: &[(String, Vec<Achievement>)], live: &mut Vec<Live>) -> Work<()>
+```
 
-- `track` ignores non-positive amounts. When the action type matches an active weekly guild
-  contract for the player's guild, it increments progress and, on completion, transitions the
-  contract once (`status='active'`), awards guild treasury turns, renown and XP (via
-  `guildworks::gain`), writes guild logs and checks member guild achievements. It then updates
-  each matching active quest (enforcing prefix filters when present), clamps completed quests to
-  `target_value` with `completed_at = tx.now`, and returns `QuestProgressUpdate` objects in row
-  order.
-- `check` resolves derived stats, `player_stats` counters, guild stats, crown group counts and
-  optional mob-family kill counts across all 55 `badges` metrics, checks candidates in caller
-  `stat_keys` order followed by `family_id`, and inserts newly unlocked achievements with
-  `ON CONFLICT DO NOTHING RETURNING`.
-- `emit` writes all `activity_logs` rows (`activity_type='achievement'`) before queueing live
-  messages. For each achievement it queues `achievement_unlocked` to the player room and, when the
-  player is in a zone and no `chat_activities` achievement row was posted for that player within
-  the past 60,000 ms, inserts `chat_messages` and `chat_activities` (48-hour expiry) and queues
-  `chat:message` to `chat:zone:<zoneId>`.
-- `log` inserts one row into `activity_logs` and returns the created record.
-- `admin_audit` writes an `activity_logs` entry (`activity_type='admin_action'`, `turns_spent=0`)
-  with `{ "action": action, ...details }`.
+## Quests
+
+`track` advances every active quest of this kind, and a prefix quest only for its own prefix. A quest that reaches its
+target stops there and is completed at the action's time. The answer lists the quests in the order of their rows. An
+amount of zero does nothing.
+
+## Counters
+
+- `count` adds to `player_stats` by the original's names, all with one statement and one time. It creates a missing row.
+  Zeros alone write nothing.
+- The 13 names are in `COUNTERS`. Another name is `Fault::BadRow`. The largest amount of gold ever held is a maximum and
+  no counter, so its owner writes it.
+
+## Achievements
+
+- `achieve` does one step of the original for one player: count, check, then announce everything together. Without
+  `stat_keys` it checks the names of the counters, also those with a zero. An empty list checks only the families.
+- `check` reads the values after the counting. It goes through the names in the caller's order, then the family, and
+  inserts each achievement that is reached and missing. It returns only what this action has inserted.
+- `check` can read the four statistics of a guild, but it doesn't lock the guild. After a change of a guild
+  `onlinesettle` checks all members.
+- `announce` writes in this order: first one row in `activity_logs` for each achievement of all players. Then for each
+  player and achievement the event `achievement_unlocked` to the player, followed by the line in the zone's chat if the
+  player is in a zone. `onlinenews` keeps the 60 seconds, so of several achievements only the first gets a line.
+- `emit` is `announce` for one player.
+
+## Logs
+
+`log` adds one row to `activity_logs` and returns it. `admin_audit` adds a row of the type `admin_action` without turns.
+Its `action` comes first, a field with that name in the details replaces the value.
 
 ## Checks
 
-- Unit tests (`onlineprogress_test`) verify all 155 badge definitions map to valid stat/family
-  metrics, all 15 quest templates match the `quests` kernel, and guild XP leveling matches the
-  formula.
-- Real PostgreSQL 16 trial (`bin/progress_trial` via `realm/online/trial/awards.py`) exercises
-  partial and completed prefix/kill quests, guild contract completion with guild XP level-up and
-  member achievement unlock, multi-achievement `check`/`emit` with 60-second chat cooldown, `log`
-  and `admin_audit`.
+The unit tests compare all achievements and quest templates with the kernels and cover the names and sums of the
+counters. `bin/progress_trial`, started by `trial/awards.py`, checks prefix quests, a finished quest, counters, families, the 60 seconds and the audit against real
+tables, and that a guild with a matching contract stays unchanged.

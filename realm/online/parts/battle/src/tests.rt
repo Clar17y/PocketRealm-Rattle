@@ -1,0 +1,56 @@
+#![dialect(Rust)]
+
+use super::*;
+
+#[test]
+fn journey_journal() {
+    let seed = wilds::next(0x79a34c3f);
+    let prefix = prefixes::roll(wilds::draw(seed));
+    let mut worn = [0u32; 12];
+    *worn.get_mut(1).unwrap() = 136;
+    let stats = onlinegrowth::normalize(&object! {}).unwrap();
+    let mouse = roster::mob(1).unwrap();
+    let battle = tactics::hunt_detail(&stats, 84, 91, 53, 1, 0, &worn, styles::PLAIN, mouse, prefix,
+        0, seed, &[rotations::plain(0)], &talents::EMPTY, &[0; 14], tactics::alone(), true).unwrap();
+    assert_eq!(prefix, 6);
+    assert_eq!((battle.hp_cap, battle.fight.hp, battle.fight.maximum), (104, 68, 9));
+    let log = journal::render(&battle, "FirstTraveller", "Ferocious Field Mouse", &[]).unwrap();
+    assert_eq!(log.len(), 24);
+    let first = log.first().unwrap();
+    assert_eq!(text(first, "message").unwrap(), "Ferocious Field Mouse uses Normal Attack but misses FirstTraveller!");
+    assert!(matches!(first.get("hitRollValue"), Some(Json::Number(n)) if *n == 0.9210519730113447));
+    assert!(matches!(first.get("manaAfter"), Some(Json::Null)));
+    assert!(log.get(2).unwrap().get("actionName").is_none());
+    assert_eq!(text(log.last().unwrap(), "message").unwrap(), "Ferocious Field Mouse falls defeated!");
+}
+
+#[test]
+fn resume_room_without_rerolling() {
+    let row = Mob { hp: 10, xp_reward: 7, ..Default::default() };
+    let slot = onlineground::Mob { slot: 1, template_id: "mouse".into(), room: 1, role: "elite".into(),
+        status: onlineground::Status::Alive, prefix: None };
+    let (cap, xp) = sites::vitals(&row, &slot, 1.25).unwrap();
+    assert_eq!((cap, xp), (21, 10));
+    let base = object! {
+        "attributes": vec![5u32, 0, 0, 0, 0, 0], "skills": vec![20u32, 1, 1, 0], "mask": 0u32,
+        "worn": vec![0u32; 12], "stock": vec![0u32; 14], "marks": Json::List(Vec::new()),
+        "room": 1u32, "party": vec![object! { "mob": 1u32, "rank": 1u32, "modifier": 0u32, "cap": cap, "xp": xp }],
+        "guildDamage": 0.25, "guildDefence": 0.1,
+        "hp": 100u32, "stamina": 100u32, "mana": 50u32
+    };
+    let mut room = session::Room::open(base, 456, true).unwrap();
+    let defend = rotations::plain(3);
+    siteplay::round(&mut room.fight, &defend, 0).unwrap();
+    room.logs.push(Json::Null);
+    assert!(!room.fight.foes.first().unwrap().effects.is_empty());
+    let value = parse(&onlineparts::encode(&room.snapshot())).unwrap();
+    let mut copy = session::Room::resume(&value, room.fight.seed).unwrap();
+    let foe = copy.fight.foes.first().unwrap();
+    assert_eq!((foe.cap, foe.hp, foe.xp), (21, 21, 10));
+    assert_eq!(room.fight.hero.stats.high, copy.fight.hero.stats.high);
+    for r in [&mut room, &mut copy] {
+        siteplay::round(&mut r.fight, &rotations::plain(0), 0).unwrap();
+    }
+    assert_eq!(copy.fight.seed, room.fight.seed);
+    assert!(copy.snapshot() == room.snapshot());
+}

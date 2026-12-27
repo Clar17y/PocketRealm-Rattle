@@ -1,4 +1,12 @@
+use crate::due;
 use crate::entry::{Dispatch, health};
+use std::sync::Mutex;
+
+#[test]
+fn a_run_rests_for_a_minute() {
+    let last = Mutex::new(0);
+    assert!(due(&last, 100_000) && !due(&last, 159_999) && due(&last, 160_000) && !due(&last, 90_000));
+}
 
 #[test]
 fn probes_during_outages_and_shutdown() {

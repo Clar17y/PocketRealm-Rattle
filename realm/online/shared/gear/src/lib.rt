@@ -32,7 +32,15 @@ pub struct Loss {
     pub crossed_warning_threshold: bool,
 }
 
-fn unfinished<T>(_name: &str) -> Work<T> { Err(Fault::BadRow) }
+/// All 12 equipment slots in original creation order (player.types.ts:107).
+pub const ALL_SLOTS: [&str; 12] = [
+    "head", "neck", "chest", "gloves", "belt", "legs",
+    "boots", "main_hand", "off_hand", "ring", "charm", "backpack",
+];
+
+fn round2(n: f64) -> f64 {
+    (n * 100.0).round() / 100.0
+}
 
 /// equipmentService.ts:62 Skip broken pieces. Sum numeric base and bonus stats in slot order.
 pub fn stats(tx: &mut Tx<'_>, player: &str) -> Work<Stats> {
@@ -51,13 +59,99 @@ pub fn stats(tx: &mut Tx<'_>, player: &str) -> Work<Stats> {
 }
 
 /// equipmentService.ts:33 Create only missing slots.
-pub fn ensure_slots(_tx: &mut Tx<'_>, _player: &str) -> Work<()> {
-    unfinished("ensure_slots")
+pub fn ensure_slots(tx: &mut Tx<'_>, player: &str) -> Work<()> {
+    let rows = tx.ask("SELECT slot FROM public.player_equipment WHERE player_id=$1::text", &[&player])?;
+    let mut existing = Vec::new();
+    for row in &rows {
+        if let Some(slot) = rowbase::text(row, 0)? {
+            existing.push(slot);
+        }
+    }
+    for slot in ALL_SLOTS {
+        if !existing.iter().any(|s| s == slot) {
+            tx.ask(
+                "INSERT INTO public.player_equipment (player_id, slot, item_id) VALUES ($1::text, $2::text, NULL)",
+                &[&player, &slot],
+            )?;
+        }
+    }
+    Ok(())
 }
 
 /// durabilityService.ts:48,64 Count non-evaded hits with defined damage. Update each item once.
-pub fn degrade(_tx: &mut Tx<'_>, _player: &str, _landed: u32, _received: u32, _multiplier: f64) -> Work<Vec<Loss>> {
-    unfinished("degrade")
+pub fn degrade(tx: &mut Tx<'_>, player: &str, landed: u32, received: u32, multiplier: f64) -> Work<Vec<Loss>> {
+    if !multiplier.is_finite() || multiplier < 0.0 {
+        return Err(Fault::BadRow);
+    }
+    let weapon_deg = round2(f64::from(landed) * 0.03 * multiplier);
+    let armor_deg = round2(f64::from(received) * 0.03 * multiplier);
+    if weapon_deg <= 0.0 && armor_deg <= 0.0 {
+        return Ok(Vec::new());
+    }
+    let rows = tx.ask(
+        "SELECT i.id, t.name, t.item_type, i.current_durability, i.max_durability, t.max_durability \
+         FROM public.player_equipment e \
+         JOIN public.items i ON i.id = e.item_id \
+         JOIN public.item_templates t ON t.id = i.template_id \
+         WHERE e.player_id = $1::text AND e.item_id IS NOT NULL",
+        &[&player],
+    )?;
+    let mut seen: Vec<String> = Vec::new();
+    let mut losses = Vec::new();
+    for row in &rows {
+        let id = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+        if seen.iter().any(|s| s == &id) {
+            continue;
+        }
+        seen.push(id.clone());
+        let name = rowbase::text(row, 1)?.ok_or(Fault::BadRow)?;
+        let item_type = rowbase::text(row, 2)?.ok_or(Fault::BadRow)?;
+        let amount = match item_type.as_str() {
+            "weapon" => weapon_deg,
+            "armor" => armor_deg,
+            _ => continue,
+        };
+        if amount <= 0.0 {
+            continue;
+        }
+        let cur_opt = rowbase::real(row, 3)?;
+        let max_opt = rowbase::int(row, 4)?;
+        let tpl_max = rowbase::int(row, 5)?.ok_or(Fault::BadRow)?;
+        let max_dur = max_opt.unwrap_or(tpl_max);
+        let cur_dur = cur_opt.unwrap_or(f64::from(max_dur));
+        let new_cur = round2((cur_dur - amount).max(0.0));
+        let was_broken = cur_dur <= 0.0;
+        let now_broken = new_cur <= 0.0;
+        let warning_threshold = f64::from(max_dur) * 0.10;
+        let crossed_warning = !now_broken && cur_dur > warning_threshold && new_cur <= warning_threshold;
+        losses.push(Loss {
+            item_id: id.clone(),
+            item_name: name,
+            amount: round2(amount),
+            new_durability: new_cur,
+            max_durability: f64::from(max_dur),
+            is_broken: now_broken && !was_broken,
+            crossed_warning_threshold: crossed_warning,
+        });
+        if max_opt.is_none() || cur_opt.is_none() {
+            let res = tx.ask(
+                "UPDATE public.items SET max_durability=$2::integer, current_durability=$3::double precision WHERE id=$1::text",
+                &[&id, &max_dur, &new_cur],
+            )?;
+            if res.rows_affected() != Some(1) {
+                return Err(Fault::BadRow);
+            }
+        } else if new_cur != cur_dur {
+            let res = tx.ask(
+                "UPDATE public.items SET current_durability=$2::double precision WHERE id=$1::text",
+                &[&id, &new_cur],
+            )?;
+            if res.rows_affected() != Some(1) {
+                return Err(Fault::BadRow);
+            }
+        }
+    }
+    Ok(losses)
 }
 
 impl Stats {
@@ -97,5 +191,12 @@ mod tests {
         assert_eq!(stats.attack, 5.0);
         assert_eq!(stats.health, 2.0);
         assert_eq!(stats.crit_chance, 0.05);
+    }
+
+    #[test]
+    fn wear_rounding_keeps_service_order() {
+        assert_eq!(round2(11.0 * 0.03 * 1.5), 0.49);
+        assert_eq!(round2(10.0 * 0.03 * 1.0), 0.3);
+        assert_eq!(round2(0.0), 0.0);
     }
 }

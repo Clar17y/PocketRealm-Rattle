@@ -2,7 +2,11 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 rattle_library(
     name = "onlineground",
+    const_eval = True,
     deps = [
+        "//chests:chests",
+        "//realm/online/rows/common:rowbase",
+        "//realm/online/parts:onlineparts",
         "//realm/json:json",
         "//realm/online/rows:rows",
         "//realm/online/shared/bag:onlinebag",

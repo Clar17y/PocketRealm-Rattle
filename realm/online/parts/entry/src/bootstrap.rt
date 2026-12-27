@@ -1,4 +1,5 @@
-//! gameBootstrapService. Read the mutable projections under a single player lock.
+//! gameBootstrapService. All projections come from one state of the database. The few rows that a first
+//! visit creates are looked for before they are written, so that an ordinary visit stays a read.
 
 use super::*;
 use onlineturns::iso;
@@ -9,14 +10,7 @@ const SKILLS: &str = "SELECT json_build_object('id', id, 'skillType', skill_type
     THEN 0 ELSE daily_xp_gained END, 'lastXpResetAt', to_char(last_xp_reset_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'))::text \
     FROM player_skills WHERE player_id = $1";
 
-// Read halves for shared/events and shared/fighters while their actions are unfinished.
-const EVENTS: &str = "SELECT json_build_object('id', e.id, 'type', e.type, 'scope', 'zone', 'zoneId', e.zone_id, 'zoneName', z.name, \
-    'title', e.title, 'description', e.description, 'effectType', e.effect_type, 'effectValue', e.effect_value, \
-    'targetMobId', e.target_mob_id, 'targetFamily', e.target_family, 'targetResource', e.target_resource, \
-    'startedAt', to_char(e.started_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
-    'expiresAt', to_char(e.expires_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), 'status', e.status, 'createdBy', e.created_by)::text \
-    FROM world_events e JOIN zones z ON z.id = e.zone_id WHERE e.zone_id = $1 AND e.status = 'active' ORDER BY e.started_at DESC";
-
+// Full template list until shared/fighters provides the view of inactive templates too.
 const COMBAT: &str = "SELECT json_build_object('id', t.id, 'playerId', t.player_id, 'name', t.name, 'isActive', t.is_active, \
     'createdAt', to_char(t.created_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
     'updatedAt', to_char(t.updated_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
@@ -28,6 +22,23 @@ const COMBAT: &str = "SELECT json_build_object('id', t.id, 'playerId', t.player_
     FROM combat_templates t WHERE t.player_id = $1 ORDER BY t.created_at";
 
 fn date(ms: i64) -> Work<String> { Ok(iso(u64::try_from(ms).map_err(|_| Fault::BadRow)?)) }
+
+fn zone_events(tx: &mut Tx<'_>, current: Option<&str>) -> Work<Json> {
+    let mut events = Vec::new();
+    if let Some(zone) = current {
+        for event in onlineevents::active(tx, Some(zone))? {
+            let e = event.row;
+            events.push(object! {
+                "id": e.id, "type": e.kind, "scope": "zone", "zoneId": e.zone_id, "zoneName": event.zone_name,
+                "title": e.title, "description": e.description, "effectType": e.effect_type, "effectValue": e.effect_value,
+                "targetMobId": e.target_mob_id, "targetFamily": e.target_family, "targetResource": e.target_resource,
+                "startedAt": date(e.started_at)?, "expiresAt": e.expires_at.map(date).transpose()?,
+                "status": e.status, "createdBy": e.created_by
+            });
+        }
+    }
+    Ok(object! { "events": events })
+}
 
 fn energy(pool: onlinepools::Pool) -> Json {
     object! { "current": pool.current, "max": pool.max, "regenPerRound": pool.regen_per_round,
@@ -58,7 +69,7 @@ impl Request {
         let id = self.player()?;
         let now = tx.now;
         let Some(player) = profile::profile(tx, id)? else { return Ok(self.error(refusal(404, "NOT_FOUND", "Player not found"))) };
-        starter::slots(tx, id)?;
+        onlinegear::ensure_slots(tx, id)?;
         let points = onlinegrowth::skill_points(tx, id)?;
         let Some((map, current)) = zones::map(tx, id)? else {
             let mut error = self.error(refusal(500, "NO_ZONES_CONFIGURED", "No zones configured. Run database seed."));
@@ -80,7 +91,7 @@ impl Request {
         let crafting = catalogue::crafting(tx, id, &current, &templates)?;
         let (hp, resources) = pools(tx, id)?;
         let (guild, cooldowns) = guild::read(tx, id)?;
-        let events = object! { "events": list(tx.ask(EVENTS, &[&current])?)? };
+        let events = zone_events(tx, current.as_deref())?;
         let combat = object! { "templates": list(tx.ask(COMBAT, &[&id])?)? };
         Ok(json(200, &object! {
             "turns": turns, "player": player, "skills": skills, "zones": map, "inventory": inventory, "equipment": equipment,

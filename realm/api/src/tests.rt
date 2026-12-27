@@ -8,7 +8,15 @@ fn refused(method: Method, path: &str, sender: Sender, body: &str) -> Option<Str
 {
     let (route, address) = find(method, path).unwrap();
     let call = Call { sender, address, query: Json::Object(vec![]), body: json::read(body.as_bytes()).unwrap() };
-    check(route, &call).err().map(|it| format!("{} {} {}", it.status, it.code, it.message))
+    error(check(route, &call)).map(|it| format!("{} {} {}", it.status, it.code, it.message))
+}
+
+// Also a refusal that the route's part has to give back later.
+fn error(checked: Result<Input, Refusal>) -> Option<Refusal> {
+    match checked {
+        Err(it) | Ok(Input::Refused(it)) => Some(it),
+        Ok(_) => None,
+    }
 }
 
 #[test]
@@ -59,6 +67,24 @@ fn all_wrong_fields_are_named_in_order()
     );
     let refusal = refused(Method::Post, "/api/v1/zones/travel", Sender::Player, "[]");
     assert_eq!(refusal.unwrap(), "400 VALIDATION_ERROR : Expected object, received array");
+}
+
+#[test]
+fn nine_routes_look_at_the_state_before_they_refuse_the_fields()
+    panics_only_if { ⊤ }
+{
+    let marked: Vec<&str> = ROUTES.iter().filter(|route| route.state_first).map(|route| route.path).collect();
+    assert_eq!(marked, [
+        "/api/v1/boss/:id", "/api/v1/boss/:id/signup", "/api/v1/combat/start", "/api/v1/expedition/history",
+        "/api/v1/exploration/start", "/api/v1/guild/:id/log", "/api/v1/pvp/challenge", "/api/v1/pvp/scout", "/api/v1/training/fight",
+    ]);
+    // Their part gets the refusal, but a guard still ends the request. All other routes refuse at once.
+    let start = request(Method::Post, "exploration/start", "{}", "{}");
+    assert!(matches!(start, Ok(Input::Refused(it)) if it.status == 400 && it.message == "zoneId: Required; turns: Required"));
+    let (route, address) = find(Method::Post, "/api/v1/exploration/start").unwrap();
+    let call = Call { sender: Sender::Nobody, address, query: Json::Null, body: Json::Null };
+    assert!(matches!(check(route, &call), Err(it) if it.status == 401));
+    assert!(request(Method::Post, "zones/travel", "{}", "{}").is_err());
 }
 
 // zod asks a rule about several fields only if each of them has the right type.
@@ -123,7 +149,7 @@ fn request(method: Method, suffix: &str, query: &str, body: &str) -> Result<Inpu
 fn invalid(method: Method, path: &str, query: &str, body: &str, message: &str)
     panics_only_if { ⊤ }
 {
-    let error = request(method, path, query, body).err().unwrap();
+    let error = error(request(method, path, query, body)).unwrap();
     assert_eq!(error.status, 400, "{path}");
     assert_eq!(error.code, "VALIDATION_ERROR", "{path}");
     assert_eq!(error.message, message, "{path}");
@@ -244,7 +270,7 @@ fn conversions_keep_the_values_the_rules_use()
 fn mixed_source_errors_keep_the_first_parse_and_the_route_envelope()
     panics_only_if { ⊤ }
 {
-    let signup = request(Method::Post, "boss/bad/signup", "{}", "[]").err().unwrap();
+    let signup = error(request(Method::Post, "boss/bad/signup", "{}", "[]")).unwrap();
     assert_eq!(signup.status, 500);
     assert_eq!(signup.code, "BOSS_SIGNUP_FAILED");
     invalid(Method::Post, "shop/purchase/x", "{}", "[]", "itemId: Invalid uuid");

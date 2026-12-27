@@ -7,6 +7,8 @@ For repeated query keys supply one list of strings. Headers, token verification,
 
 Call routes::check with the result of routes::find. The local guard checks run in table order.
 On success retain the route and its owned [Input](src/input.rt) together. Several operations share a field set.
+A failed field check ends the request, except on the nine routes with state_first in the table. There the original looks at
+the state first. They get Input::Refused with the refusal, and their part gives it back unless the state refuses earlier.
 Empty means no arguments. Id need not be a UUID unless the route checks it. Numeric values use binary64 as in the source.
 Narrow them only after checking the range the rule can represent. For a nullable optional field, None means omitted,
 Some(None) means explicitly cleared and Some(Some(value)) means present. No raw request needs to be parsed again.

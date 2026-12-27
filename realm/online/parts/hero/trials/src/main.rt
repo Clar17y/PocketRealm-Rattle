@@ -1,0 +1,44 @@
+#![dialect(Rust)]
+
+//! The closed trial exercises services that have no direct HTTP route.
+use onlinebase::{Limits, Source};
+use onlineworks::{Act, Done, Mode, Settings, Tx, Work, start};
+use std::sync::Arc;
+use storageclient::Address;
+
+struct Practice(String);
+
+impl Act for Practice {
+    fn players(&self) -> &[String] { std::slice::from_ref(&self.0) }
+    fn mode(&self) -> Mode { Mode::Write }
+    fn seed(&self) -> u32 { 0 }
+
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let a = onlinegrowth::grant_skill_xp(tx, &self.0, "melee", 64, None)?;
+        assert_eq!((a.new_level, a.new_total_xp, a.skill_points_gained, a.character_level_after), (2, 80, 0, 1));
+        let b = onlinegrowth::grant_skill_xp(tx, &self.0, "melee", 190, Some(0.0))?;
+        assert_eq!((b.new_level, b.new_total_xp, b.skill_points_gained, b.character_level_after), (3, 270, 1, 2));
+        onlinepools::set_all(tx, &self.0, 85.75, 12.5, -7.0)?;
+        onlinepools::set_hp(tx, &self.0, 42.5)?;
+        assert_eq!(onlinepools::hp(tx, &self.0)?.map(|h| h.current), Some(42));
+        let mut buffs = onlinegrowth::combat_buffs(tx, &self.0)?;
+        let active = buffs;
+        onlinegrowth::consume_combat(tx, &self.0, &mut buffs, true)?;
+        assert_eq!(onlinegrowth::badges(&active)?.len(), 1);
+        assert!(onlinegrowth::badges(&buffs)?.is_empty());
+        onlinepools::enter_recovering(tx, &self.0, 100)?;
+        assert_eq!(tx.rng.count, 0);
+        Ok(Done { status: 200, ..Done::default() })
+    }
+}
+
+fn main() {
+    let address = Address::read(&std::env::var("DATABASE_URL").unwrap()).unwrap();
+    assert!(address.database == "pocketrealm_parity");
+    let source = Source::new(&address, Limits { kept: 0, ..Limits::default() }).unwrap();
+    let (board, workers) = start(&source, Settings { workers: 1, ..Settings::default() }, Arc::new(|| 1_781_697_600_000));
+    let practice = Practice("49b2bb4e-beef-4000-8000-000000000509".to_string());
+    board.put(Box::new(practice), |result| assert_eq!(result.unwrap().status, 200)).unwrap();
+    board.close();
+    workers.join();
+}

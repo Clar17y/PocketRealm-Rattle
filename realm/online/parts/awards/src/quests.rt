@@ -129,7 +129,16 @@ fn to_state_data(state: &PlayerQuestState) -> Work<Json> {
     })
 }
 
+fn read_state(tx: &mut Tx<'_>, player: &str) -> Work<Option<PlayerQuestState>> {
+    let q = format!("{} WHERE player_id=$1::text", player_quest_state::TABLE.select());
+    let rows = tx.ask(&q, &[&player])?;
+    rows.get(0).map(PlayerQuestState::read).transpose()
+}
+
 fn get_or_create_state(tx: &mut Tx<'_>, player: &str) -> Work<(PlayerQuestState, bool)> {
+    if let Some(state) = read_state(tx, player)? {
+        return Ok((state, false));
+    }
     let inserted = tx.ask(
         "INSERT INTO player_quest_state(id,player_id,quest_tokens,daily_bonus_claimed,last_daily_reset,last_weekly_reset) \
          VALUES(gen_random_uuid()::text,$1::text,0,false,TIMESTAMP '2000-01-01 00:00:00',TIMESTAMP '2000-01-01 00:00:00') \
@@ -137,10 +146,7 @@ fn get_or_create_state(tx: &mut Tx<'_>, player: &str) -> Work<(PlayerQuestState,
         &[&player],
     )?;
     let created = inserted.get(0).is_some();
-    let q = format!("{} WHERE player_id=$1::text", player_quest_state::TABLE.select());
-    let rows = tx.ask(&q, &[&player])?;
-    let state = PlayerQuestState::read(rows.get(0).ok_or(Fault::BadRow)?)?;
-    Ok((state, created))
+    Ok((read_state(tx, player)?.ok_or(Fault::BadRow)?, created))
 }
 
 fn player_level(tx: &mut Tx<'_>, player: &str) -> Work<i32> {
@@ -315,7 +321,11 @@ impl Awards {
             quest_list.push(to_quest_data(&PlayerQuest::read(row)?)?);
         }
 
-        let (fresh_state, _) = get_or_create_state(tx, player)?;
+        let fresh_state = if state.last_daily_reset < today_start || state.last_weekly_reset < week_start {
+            read_state(tx, player)?.ok_or(Fault::BadRow)?
+        } else {
+            state
+        };
         Ok(json(200, &object! { "quests": quest_list, "state": to_state_data(&fresh_state)? }))
     }
 

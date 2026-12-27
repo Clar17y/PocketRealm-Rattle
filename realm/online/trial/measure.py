@@ -15,7 +15,7 @@ seconds, trials = (rest[3:] + ["5", "3"][len(rest[3:]):])[:2]
 with open("/tmp/tokens", "w") as out:
     out.writelines(token(player(i)) + "\n" for i in range(1, 1001))
 for n in workers:
-    with server(program, WORKERS=n) as s:
+    with server(program, WORKERS=n, PER_ADDRESS=4096) as s:
         for kind in kinds:
             for c in clients:
                 for trial in range(int(trials)):

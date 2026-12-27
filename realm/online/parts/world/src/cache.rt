@@ -1,0 +1,155 @@
+#![dialect(Rust)]
+
+//! Deferred cache awards. All caches share the backpack space left after ambushes.
+use super::*;
+use onlinebag::{Granted, Pending};
+use rows::items::Item;
+
+pub(super) struct Cache {
+    pub turn: u32,
+    pub family: Option<String>,
+    pub index: usize,
+}
+
+fn rarity(draw: f64, luck: f64) -> &'static str {
+    let bonus = luck * 0.005;
+    let common = (50.0 - bonus * 100.0).max(5.0);
+    let uncommon = common + (30.0 + bonus * 30.0);
+    let rare = uncommon + (15.0 + bonus * 40.0);
+    let epic = rare + (5.0 + bonus * 30.0);
+    let n = draw * (epic + 1.0);
+    if n < common { "common" } else if n < uncommon { "uncommon" } else if n < rare { "rare" }
+    else if n < epic { "epic" } else { "legendary" }
+}
+
+pub(super) fn gem(skill: &str, need: i32) -> Option<&'static str> {
+    let names = match skill {
+        "mining" => ["Rough Ruby", "Rough Sapphire", "Rough Emerald", "Rough Diamond", "Rough Opal"],
+        "foraging" => ["Raw Amber", "Raw Pearl", "Raw Jade", "Raw Moonstone", "Raw Starcrystal"],
+        "woodcutting" => ["Tree Resin", "Fossilized Sap", "Crystal Bark", "Heartwood Gem", "Ancient Amber"],
+        _ => return None,
+    };
+    names.get(match need { ..=4 => 0, 5..=11 => 1, 12..=19 => 2, 20..=27 => 3, _ => 4 }).copied()
+}
+
+fn cut_gems(tx: &mut Tx<'_>, zone: &str) -> Work<Vec<(String, String)>> {
+    let mut names = Vec::new();
+    for row in &tx.ask("SELECT skill_required,level_required FROM resource_nodes WHERE zone_id=$1::text", &[&zone])? {
+        if let Some(name) = gem(&string(row, 0)?, integer(row, 1)?) { names.push(name.to_string()); }
+    }
+    let mut pool = Vec::new();
+    if !names.is_empty() {
+        let rows = tx.ask("SELECT t.id,t.name FROM crafting_recipes r JOIN item_templates t ON t.id=r.result_template_id
+            WHERE r.skill_type='refining' AND EXISTS (
+                SELECT 1 FROM jsonb_array_elements(r.materials) m JOIN item_templates i ON i.id=m->>'templateId'
+                WHERE i.item_type='resource' AND i.name=ANY($1::text[]))", &[&names])?;
+        for row in &rows { pool.push((string(row, 0)?, string(row, 1)?)); }
+    }
+    Ok(pool)
+}
+
+struct Pack<'a> {
+    player: &'a str,
+    slots: u32,
+    stacks: Vec<String>,
+    granted: &'a mut Granted,
+    overflow: Vec<Pending>,
+}
+
+impl Pack<'_> {
+    fn equipment(&mut self, tx: &mut Tx<'_>, zone: &str, family: Option<&str>, luck: f64) -> Work<Option<(String, String, Json)>> {
+        let recipes = tx.ask("SELECT t.id,t.name,t.item_type,t.max_durability FROM crafting_recipes r
+            JOIN item_templates t ON t.id=r.result_template_id WHERE r.soulbound AND
+            (r.mob_family_id=$1::text OR ($1::text IS NULL AND r.mob_family_id IN
+              (SELECT mob_family_id FROM zone_mob_families WHERE zone_id=$2::text)))", &[&family, &zone])?;
+        if recipes.is_empty() { return Ok(None); }
+        let row = recipes.get((tx.rng.unit() * recipes.len() as f64) as usize).ok_or(Fault::BadRow)?;
+        let id = string(row, 0)?;
+        let name = string(row, 1)?;
+        let quality = rarity(tx.rng.unit(), luck);
+        let wear = match string(row, 2)?.as_str() { "weapon" | "armor" => rowbase::int(row, 3)?, _ => None };
+        if self.slots > 0 {
+            let item = Item { owner_id: self.player.into(), template_id: id.clone(), rarity: quality.into(),
+                current_durability: wear.map(f64::from), max_durability: wear, ..Default::default() }.create(tx, &["rarity"])?;
+            // The fallback grant is absent from the original inventory delta.
+            if family.is_some() { self.granted.new_item_ids.push(item.id); }
+            self.slots = self.slots.saturating_sub(1);
+        } else {
+            self.overflow.push(Pending { template_id: id.clone(), template_name: name.clone(), rarity: quality.into(),
+                quantity: 1, bonus_stats: None, current_durability: wear.map(f64::from), max_durability: wear.map(f64::from) });
+        }
+        let summary = object! { "itemTemplateId": id, "name": name.as_str(), "rarity": quality };
+        Ok(Some((name, quality.into(), summary)))
+    }
+
+    fn materials(&mut self, tx: &mut Tx<'_>, gems: &[(String, String)], premium: bool) -> Work<Vec<(String, String, u32)>> {
+        let mut results: Vec<(String, String, u32)> = Vec::new();
+        if gems.is_empty() { return Ok(results); }
+        let base = (tx.rng.unit() * 3.0).floor() + 2.0;
+        let count = if premium { (base * 1.1).ceil() } else { base };
+        let start = self.overflow.len();
+        for _ in 0..count as u32 {
+            let (id, name) = gems.get((tx.rng.unit() * gems.len() as f64) as usize).ok_or(Fault::BadRow)?;
+            if !self.stacks.contains(id) {
+                if self.slots == 0 {
+                    if let Some(p) = self.overflow.iter_mut().skip(start).find(|p| p.template_id == *id) {
+                        p.quantity = p.quantity.saturating_add(1);
+                    } else {
+                        self.overflow.push(Pending { template_id: id.clone(), template_name: name.clone(), rarity: "common".into(),
+                            quantity: 1, bonus_stats: None, current_durability: None, max_durability: None });
+                    }
+                    continue;
+                }
+                self.slots = self.slots.saturating_sub(1);
+                self.stacks.push(id.clone());
+            }
+            let stack = onlinebag::add_stackable(tx, self.player, id, 1, false)?.map_err(|_| Fault::BadRow)?;
+            let ids = if stack.created { &mut self.granted.new_item_ids } else { &mut self.granted.updated_item_ids };
+            if !ids.contains(&stack.item_id) { ids.push(stack.item_id); }
+            if let Some((_, _, n)) = results.iter_mut().find(|(key, _, _)| key == id) {
+                *n = n.saturating_add(1);
+            } else { results.push((id.clone(), name.clone(), 1)); }
+        }
+        Ok(results)
+    }
+}
+
+pub(super) fn open(tx: &mut Tx<'_>, player: &str, zone: &str, luck: f64, premium: bool, queue: &[Cache],
+    events: &mut [Json], granted: &mut Granted, sessions: &mut Vec<String>) -> Work<Vec<Json>> {
+    let mut caches = Vec::new();
+    if queue.is_empty() { return Ok(caches); }
+    let slots = onlinebag::state(tx, player)?.available_slots;
+    let mut pack = Pack { player, slots, stacks: Vec::new(), granted, overflow: Vec::new() };
+    for row in &tx.ask("SELECT template_id FROM items WHERE owner_id=$1::text AND NOT in_stash", &[&player])? {
+        pack.stacks.push(string(row, 0)?);
+    }
+    let gems = cut_gems(tx, zone)?;
+    for cache in queue {
+        let turn = cache.turn;
+        let Some(family) = &cache.family else {
+            caches.push(object! { "turnOccurred": turn });
+            continue;
+        };
+        let results = pack.materials(tx, &gems, premium)?;
+        let mut gear = None;
+        if tx.rng.unit() < 0.15 { gear = pack.equipment(tx, zone, Some(family), luck)?; }
+        if results.is_empty() && gear.is_none() { gear = pack.equipment(tx, zone, None, luck)?; }
+        let list = results.iter().map(|(_, name, n)| format!("{n}x {name}")).collect::<Vec<_>>().join(", ");
+        let materials: Vec<_> = results.into_iter().map(|(id, name, n)| {
+            object! { "itemTemplateId": id, "name": name, "quantity": n }
+        }).collect();
+        let (description, item) = match gear {
+            Some((name, rarity, item)) => {
+                let article = if matches!(rarity.as_str(), "uncommon" | "epic") { "an" } else { "a" };
+                (format!("You found a hidden cache containing {article} {rarity} {name}! ({list})"), item)
+            }
+            None => (format!("You found a hidden cache: {list}"), Json::Null),
+        };
+        let details = object! { "materials": materials.clone(), "soulboundItem": item.clone() };
+        *events.get_mut(cache.index).ok_or(Fault::BadRow)? =
+            object! { "turn": turn, "type": "hidden_cache", "description": description, "details": details };
+        caches.push(object! { "turnOccurred": turn, "loot": materials, "soulboundItem": item });
+    }
+    if !pack.overflow.is_empty() { sessions.push(onlinebag::store_pending(tx, player, &pack.overflow)?); }
+    Ok(caches)
+}

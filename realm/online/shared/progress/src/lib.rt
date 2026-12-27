@@ -1,6 +1,7 @@
 #![dialect(Rust)]
 
-//! Quest and contract progress, achievement notifications and action logs.
+//! Counters, quest progress, achievements with their messages, and action logs.
+//! Contracts belong to the guild and are written by `onlinesettle`.
 //! Source locations below are relative to apps/api/src/services.
 
 mod stats;
@@ -11,15 +12,17 @@ pub use stats::{
 };
 
 use json::{Json, object};
-use onlineturns::iso;
+use onlineparts::encode;
 use onlineworks::{Fault, Live, Target, Tx, Work};
 use rows::Record;
 use std::collections::HashSet;
 
-const SYSTEM_PLAYER_ID: &str = "00000000-0000-0000-0000-000000000000";
-const CHAT_ACTIVITY_COOLDOWN_MS: u64 = 60_000;
-const CHAT_ACTIVITY_TTL_MS: i64 = 172_800_000;
-const CHAT_MAX_MESSAGE_LEN: usize = 200;
+/// The counters of player_stats by the original's names. The peak of gold is a maximum, so it is not among them.
+const COUNTERS: [&str; 13] = [
+    "totalCrafts", "totalRaresCrafted", "totalEpicsCrafted", "totalLegendariesCrafted", "totalSalvages",
+    "totalForgeUpgrades", "totalGatheringActions", "totalTurnsSpent", "totalDeaths", "tutorialCompleted",
+    "totalBetsPlaced", "totalGoldWagered", "totalTurnsExchanged",
+];
 
 #[derive(Default)]
 pub struct Metadata {
@@ -35,22 +38,8 @@ pub struct Achievement {
     pub category: String,
 }
 
-fn encode(value: &Json) -> Work<String> {
-    let mut bytes = Vec::new();
-    json::push_value(&mut bytes, value);
-    String::from_utf8(bytes).map_err(|_| Fault::BadRow)
-}
-
 fn now_ms(tx: &Tx<'_>) -> Work<i64> {
     i64::try_from(tx.now).map_err(|_| Fault::BadRow)
-}
-
-fn date(ms: i64) -> Work<String> {
-    Ok(iso(u64::try_from(ms).map_err(|_| Fault::BadRow)?))
-}
-
-fn truncate_chars(text: &str, max: usize) -> String {
-    text.chars().take(max).collect()
 }
 
 fn quest_template(key: &str) -> Option<(&'static str, &'static str, bool)> {
@@ -75,164 +64,12 @@ fn quest_template(key: &str) -> Option<(&'static str, &'static str, bool)> {
     }
 }
 
-fn contract_name(kind: &str) -> Option<&'static str> {
-    match kind {
-        "kill_count" => Some("Mob Slayer"),
-        "kill_family" => Some("Family Hunter"),
-        "boss_rounds" => Some("Boss Challenger"),
-        "craft_items" => Some("Master Crafter"),
-        "craft_rare" => Some("Rare Artisan"),
-        "gather_actions" => Some("Resource Gatherer"),
-        "exploration_turns" => Some("Pathfinder"),
-        "pvp_wins" => Some("Arena Champion"),
-        _ => None,
-    }
-}
-
-fn guild_xp_step(level: i32, xp: i64, amount: i32) -> Work<(i32, i64, bool)> {
-    if level < 1 || xp < 0 || amount < 0 {
-        return Err(Fault::BadRow);
-    }
-    let start_level = level as u32;
-    let gain = amount as u32;
-    if start_level <= guildworks::TOP {
-        let (next_level, next_xp) = guildworks::gain(start_level, xp as u64, gain);
-        if next_level < guildworks::TOP {
-            let next_i32 = i32::try_from(next_level).map_err(|_| Fault::BadRow)?;
-            let next_i64 = i64::try_from(next_xp).map_err(|_| Fault::BadRow)?;
-            return Ok((next_i32, next_i64, next_level > start_level));
-        }
-    }
-    // Fallback above guildworks::TOP (1000) matching floor(100 * level^1.8)
-    let mut cur_level = level;
-    let mut cur_xp = xp.checked_add(i64::from(amount)).ok_or(Fault::BadRow)?;
-    let mut leveled = false;
-    loop {
-        let needed_f = (100.0 * (cur_level as f64).powf(1.8)).floor();
-        if !needed_f.is_finite() || needed_f <= 0.0 || needed_f >= i64::MAX as f64 {
-            return Err(Fault::BadRow);
-        }
-        let needed = needed_f as i64;
-        if cur_xp < needed {
-            break;
-        }
-        cur_xp -= needed;
-        cur_level = cur_level.checked_add(1).ok_or(Fault::BadRow)?;
-        leveled = true;
-    }
-    Ok((cur_level, cur_xp, leveled))
-}
-
-fn check_guild_members(tx: &mut Tx<'_>, guild_id: &str, stat_keys: &[&str]) -> Work<()> {
-    let members = tx.ask(
-        "SELECT player_id FROM guild_members WHERE guild_id=$1::text ORDER BY player_id COLLATE \"C\"",
-        &[&guild_id],
-    )?;
-    let mut unused_live = Vec::new();
-    for row in &members {
-        let member_id = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
-        let unlocked = check(tx, &member_id, stat_keys, None)?;
-        if !unlocked.is_empty() {
-            emit(tx, &member_id, &unlocked, &mut unused_live)?;
-        }
-    }
-    Ok(())
-}
-
-fn increment_contract(tx: &mut Tx<'_>, player: &str, kind: &str, amount: i32) -> Work<()> {
-    let Some(name) = contract_name(kind) else { return Ok(()) };
-    let membership = tx.ask("SELECT guild_id FROM guild_members WHERE player_id=$1::text LIMIT 1", &[&player])?;
-    let Some(member_row) = membership.get(0) else { return Ok(()) };
-    let guild_id = rowbase::text(member_row, 0)?.ok_or(Fault::BadRow)?;
-
-    let now = now_ms(tx)?;
-    let week_start = i64::try_from(quests::week(tx.now)).map_err(|_| Fault::BadRow)?;
-    let found = tx.ask(
-        "SELECT id,target_value,current_value,reward_guild_xp,reward_treasury_turns,reward_renown \
-         FROM guild_contracts \
-         WHERE guild_id=$1::text AND contract_key=$2::text AND status='active' \
-           AND week_started_at>=(TIMESTAMP 'epoch'+($3::bigint/86400000)*INTERVAL '1 day'+($3::bigint%86400000)*INTERVAL '1 ms') \
-           AND expires_at>(TIMESTAMP 'epoch'+($4::bigint/86400000)*INTERVAL '1 day'+($4::bigint%86400000)*INTERVAL '1 ms') \
-         LIMIT 1",
-        &[&guild_id, &kind, &week_start, &now],
-    )?;
-    let Some(row) = found.get(0) else { return Ok(()) };
-    let contract_id = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
-    let target_value = rowbase::int(row, 1)?.ok_or(Fault::BadRow)?;
-    let current_value = rowbase::int(row, 2)?.ok_or(Fault::BadRow)?;
-    let reward_xp = rowbase::int(row, 3)?.ok_or(Fault::BadRow)?;
-    let reward_treasury = rowbase::int(row, 4)?.ok_or(Fault::BadRow)?;
-    let reward_renown = rowbase::int(row, 5)?.ok_or(Fault::BadRow)?;
-
-    let new_value = current_value.checked_add(amount).ok_or(Fault::BadRow)?;
-    if new_value < target_value {
-        tx.ask("UPDATE guild_contracts SET current_value=$2::integer WHERE id=$1::text", &[&contract_id, &new_value])?;
-        return Ok(());
-    }
-
-    let completed = tx.ask(
-        "UPDATE guild_contracts SET current_value=$2::integer,status='completed' WHERE id=$1::text AND status='active'",
-        &[&contract_id, &new_value],
-    )?;
-    if completed.rows_affected() != Some(1) {
-        return Ok(());
-    }
-
-    tx.ask(
-        "UPDATE guilds SET treasury_turns=treasury_turns+$2::integer,renown=renown+$3::integer WHERE id=$1::text",
-        &[&guild_id, &reward_treasury, &reward_renown],
-    )?;
-    let meta = encode(&object! {
-        "contractKey": kind,
-        "rewardXp": reward_xp as f64,
-        "rewardTreasury": reward_treasury as f64,
-        "rewardRenown": reward_renown as f64
-    })?;
-    let msg = truncate_chars(
-        &format!(
-            "Contract \"{name}\" completed! +{reward_xp} Guild XP, +{reward_treasury} treasury turns, +{reward_renown} renown"
-        ),
-        200,
-    );
-    rows::guild_logs::GuildLog {
-        guild_id: guild_id.clone(),
-        event_type: "contract_completed".to_string(),
-        message: msg,
-        metadata: Some(meta),
-        ..Default::default()
-    }.create(tx, &[])?;
-
-    // Award guild XP (guildService.ts:411)
-    let g_rows = tx.ask("SELECT level,xp FROM guilds WHERE id=$1::text", &[&guild_id])?;
-    if let Some(g) = g_rows.get(0) {
-        let level = rowbase::int(g, 0)?.ok_or(Fault::BadRow)?;
-        let xp = rowbase::big(g, 1)?.ok_or(Fault::BadRow)?;
-        let (next_level, next_xp, leveled_up) = guild_xp_step(level, xp, reward_xp)?;
-        tx.ask("UPDATE guilds SET xp=$2::bigint,level=$3::integer WHERE id=$1::text", &[&guild_id, &next_xp, &next_level])?;
-        if leveled_up {
-            rows::guild_logs::GuildLog {
-                guild_id: guild_id.clone(),
-                event_type: "guild_level_up".to_string(),
-                message: format!("Guild reached level {next_level}"),
-                metadata: None,
-                ..Default::default()
-            }.create(tx, &[])?;
-            check_guild_members(tx, &guild_id, &["guildLevel", "guildTurnsContributed"])?;
-        }
-    }
-
-    check_guild_members(tx, &guild_id, &["guildContractsCompleted"])?;
-    Ok(())
-}
-
-/// progressService.ts:13 Return QuestProgressUpdate objects, in order.
+/// progressService.ts:13. Quests only. The same call for a contract goes into `onlinesettle::Dues`.
 pub fn track(tx: &mut Tx<'_>, player: &str, kind: &str, amount: u32, metadata: &Metadata) -> Work<Vec<Json>> {
     if amount == 0 {
         return Ok(Vec::new());
     }
     let delta = i32::try_from(amount).map_err(|_| Fault::BadRow)?;
-
-    increment_contract(tx, player, kind, delta)?;
 
     let active = tx.ask(
         "SELECT id,quest_key,target_value,current_value,filter_value \
@@ -290,6 +127,65 @@ pub fn track(tx: &mut Tx<'_>, player: &str, kind: &str, amount: u32, metadata: &
     }
 
     Ok(updates)
+}
+
+fn amounts(counters: &[(&str, u32)]) -> Work<[i32; 13]> {
+    let mut sums = [0; 13];
+    for (name, amount) in counters {
+        let place = COUNTERS.iter().position(|known| known == name).ok_or(Fault::BadRow)?;
+        let sum: &mut i32 = sums.get_mut(place).ok_or(Fault::BadRow)?;
+        *sum = i32::try_from(*amount).ok().and_then(|n| sum.checked_add(n)).ok_or(Fault::BadRow)?;
+    }
+    Ok(sums)
+}
+
+/// statsService.ts:41. Adds to the player's counters by the original's names. Zeros alone write nothing.
+pub fn count(tx: &mut Tx<'_>, player: &str, counters: &[(&str, u32)]) -> Work<()> {
+    let sums = amounts(counters)?;
+    if sums.iter().all(|sum| *sum == 0) { return Ok(()); }
+    let [crafts, rares, epics, legendaries, salvages, upgrades, gathered, spent, deaths, tutorial, bets, wagered, exchanged] = sums;
+    let now = now_ms(tx)?;
+    tx.ask(
+        "INSERT INTO player_stats AS s (player_id,total_crafts,total_rares_crafted,total_epics_crafted,\
+         total_legendaries_crafted,total_salvages,total_forge_upgrades,total_gathering_actions,total_turns_spent,\
+         total_deaths,tutorial_completed,total_bets_placed,total_gold_wagered,total_turns_exchanged,updated_at) \
+         VALUES ($1::text,$2::integer,$3::integer,$4::integer,$5::integer,$6::integer,$7::integer,$8::integer,$9::integer,\
+         $10::integer,$11::integer,$12::integer,$13::integer,$14::integer,\
+         TIMESTAMP 'epoch'+($15::bigint/86400000)*INTERVAL '1 day'+($15::bigint%86400000)*INTERVAL '1 ms') \
+         ON CONFLICT (player_id) DO UPDATE SET total_crafts=s.total_crafts+EXCLUDED.total_crafts,\
+         total_rares_crafted=s.total_rares_crafted+EXCLUDED.total_rares_crafted,\
+         total_epics_crafted=s.total_epics_crafted+EXCLUDED.total_epics_crafted,\
+         total_legendaries_crafted=s.total_legendaries_crafted+EXCLUDED.total_legendaries_crafted,\
+         total_salvages=s.total_salvages+EXCLUDED.total_salvages,\
+         total_forge_upgrades=s.total_forge_upgrades+EXCLUDED.total_forge_upgrades,\
+         total_gathering_actions=s.total_gathering_actions+EXCLUDED.total_gathering_actions,\
+         total_turns_spent=s.total_turns_spent+EXCLUDED.total_turns_spent,\
+         total_deaths=s.total_deaths+EXCLUDED.total_deaths,\
+         tutorial_completed=s.tutorial_completed+EXCLUDED.tutorial_completed,\
+         total_bets_placed=s.total_bets_placed+EXCLUDED.total_bets_placed,\
+         total_gold_wagered=s.total_gold_wagered+EXCLUDED.total_gold_wagered,\
+         total_turns_exchanged=s.total_turns_exchanged+EXCLUDED.total_turns_exchanged,updated_at=EXCLUDED.updated_at",
+        &[&player, &crafts, &rares, &epics, &legendaries, &salvages, &upgrades, &gathered, &spent,
+            &deaths, &tutorial, &bets, &wagered, &exchanged, &now],
+    )?;
+    Ok(())
+}
+
+/// utils/routeHelpers.ts:119. Count, check, then announce everything together. Without `stat_keys` the names of the
+/// counters are checked. An empty list checks families only.
+pub fn achieve(
+    tx: &mut Tx<'_>,
+    player: &str,
+    counters: &[(&str, u32)],
+    stat_keys: Option<&[&str]>,
+    families: &[String],
+    live: &mut Vec<Live>,
+) -> Work<()> {
+    count(tx, player, counters)?;
+    let counted: Vec<&str> = counters.iter().map(|(name, _)| *name).collect();
+    let mut unlocked = check(tx, player, stat_keys.unwrap_or(&counted), None)?;
+    for family in families { unlocked.extend(check(tx, player, &[], Some(family))?); }
+    emit(tx, player, &unlocked, live)
 }
 
 /// achievementService.ts:32 Insert and return newly unlocked achievements.
@@ -375,92 +271,45 @@ pub fn check(tx: &mut Tx<'_>, player: &str, stat_keys: &[&str], family_id: Optio
     Ok(inserted)
 }
 
-/// achievementService.ts:270 Log before emitting unlocks and zone activity.
+/// achievementService.ts:270 for one player.
 pub fn emit(tx: &mut Tx<'_>, player: &str, achievements: &[Achievement], live: &mut Vec<Live>) -> Work<()> {
-    if achievements.is_empty() {
-        return Ok(());
-    }
+    announce(tx, &[(player.to_string(), achievements.to_vec())], live)
+}
 
-    for ach in achievements {
-        log(tx, player, "achievement", 0, &object! {
-            "achievementId": ach.id.as_str(),
-            "title": ach.title.as_str()
-        })?;
-    }
-
-    let found = tx.ask("SELECT username,current_zone_id FROM players WHERE id=$1::text", &[&player])?;
-    let actor = match found.get(0) {
-        Some(row) => Some((rowbase::text(row, 0)?.ok_or(Fault::BadRow)?, rowbase::text(row, 1)?)),
-        None => None,
-    };
-
-    let cooldown_since = i64::try_from(tx.now.saturating_sub(CHAT_ACTIVITY_COOLDOWN_MS)).map_err(|_| Fault::BadRow)?;
-
-    for ach in achievements {
-        live.push(Live {
-            to: Target::Room(player.to_string()),
-            event: "achievement_unlocked".to_string(),
-            json: encode(&object! {
-                "id": ach.id.as_str(),
-                "title": ach.title.as_str(),
-                "category": ach.category.as_str()
-            })?,
-        });
-
-        let Some((ref username, Some(ref zone_id))) = actor else { continue };
-        let recent = tx.ask(
-            "SELECT 1 FROM chat_activities \
-             WHERE actor_player_id=$1::text AND event_type='achievement' \
-               AND created_at>(TIMESTAMP 'epoch'+($2::bigint/86400000)*INTERVAL '1 day'+($2::bigint%86400000)*INTERVAL '1 ms') \
-             LIMIT 1",
-            &[&player, &cooldown_since],
-        )?;
-        if recent.get(0).is_some() {
-            continue;
+/// achievementService.ts:270 for several players, in the given order. All logs come before the first message.
+pub fn announce(tx: &mut Tx<'_>, unlocked: &[(String, Vec<Achievement>)], live: &mut Vec<Live>) -> Work<()> {
+    for (player, achievements) in unlocked {
+        for item in achievements {
+            let result = object! { "achievementId": item.id.as_str(), "title": item.title.as_str() };
+            log(tx, player, "achievement", 0, &result)?;
         }
-
-        let channel = format!("zone:{zone_id}");
-        let message = truncate_chars(&format!("{username} earned the achievement {}.", ach.title), CHAT_MAX_MESSAGE_LEN);
-        let chat = rows::chat_messages::ChatMessage {
-            channel_type: "zone".to_string(),
-            channel_id: channel.clone(),
-            player_id: SYSTEM_PLAYER_ID.to_string(),
-            username: "System".to_string(),
-            message: message.clone(),
-            message_type: "activity".to_string(),
-            ..Default::default()
-        }.create(tx, &[rows::chat_messages::MESSAGE_TYPE])?;
-
-        live.push(Live {
-            to: Target::Room(format!("chat:{channel}")),
-            event: "chat:message".to_string(),
-            json: encode(&object! {
-                "id": chat.id.as_str(),
-                "channelType": "zone",
-                "channelId": channel.as_str(),
-                "playerId": SYSTEM_PLAYER_ID,
-                "username": "System",
-                "message": message.as_str(),
-                "messageType": "activity",
-                "createdAt": date(chat.created_at)?
-            })?,
-        });
-
-        rows::chat_activities::ChatActivity {
-            chat_message_id: Some(chat.id),
-            event_type: "achievement".to_string(),
-            scope: "zone".to_string(),
-            zone_id: Some(zone_id.clone()),
-            actor_player_id: Some(player.to_string()),
-            actor_username: Some(username.clone()),
-            subject_name: Some(ach.title.clone()),
-            subject_rarity: None,
-            message,
-            expires_at: Some(chat.created_at.checked_add(CHAT_ACTIVITY_TTL_MS).ok_or(Fault::BadRow)?),
-            ..Default::default()
-        }.create(tx, &[])?;
     }
-
+    for (player, achievements) in unlocked.iter().filter(|(_, list)| !list.is_empty()) {
+        let found = tx.ask("SELECT username,current_zone_id FROM players WHERE id=$1::text", &[player])?;
+        let row = found.get(0).ok_or(Fault::BadRow)?;
+        let username = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+        let zone = rowbase::text(row, 1)?.filter(|id| !id.is_empty());
+        for item in achievements {
+            live.push(Live {
+                to: Target::Room(player.clone()),
+                event: "achievement_unlocked".to_string(),
+                json: encode(&object! {
+                    "id": item.id.as_str(), "title": item.title.as_str(), "category": item.category.as_str(),
+                }),
+            });
+            if zone.is_none() { continue; }
+            onlinenews::activity(tx, &onlinenews::Activity {
+                event_type: "achievement".to_string(),
+                global: false,
+                zone_id: zone.clone(),
+                actor_player_id: Some(player.clone()),
+                actor_username: Some(username.clone()),
+                subject_name: Some(item.title.clone()),
+                subject_rarity: None,
+                metadata: Json::Null,
+            }, live)?;
+        }
+    }
     Ok(())
 }
 
@@ -470,7 +319,7 @@ pub fn log(tx: &mut Tx<'_>, player: &str, kind: &str, turns: u32, result: &Json)
         player_id: player.to_string(),
         activity_type: kind.to_string(),
         turns_spent: i32::try_from(turns).map_err(|_| Fault::BadRow)?,
-        result: encode(result)?,
+        result: encode(result),
         ..Default::default()
     };
     row.create(tx, &[])
@@ -482,9 +331,7 @@ pub fn admin_audit(tx: &mut Tx<'_>, admin: &str, action: &str, details: &Json) -
     if let Json::Object(extra) = details {
         for (k, v) in extra {
             if k == "action" {
-                if let Some(first) = fields.first_mut() {
-                    first.1 = v.clone();
-                }
+                if let Some(first) = fields.first_mut() { first.1 = v.clone(); }
             } else {
                 fields.push((k.clone(), v.clone()));
             }
@@ -525,10 +372,15 @@ mod tests {
     }
 
     #[test]
-    fn guild_xp_levels_match_formula() {
-        let (lvl, xp, up) = guild_xp_step(1, 0, 100).unwrap();
-        assert!(up && lvl == 2 && xp == 0);
-        let (lvl2, xp2, up2) = guild_xp_step(1, 0, 500).unwrap();
-        assert!(up2 && lvl2 == 3 && xp2 == 52);
+    fn counters_add_up_under_their_own_names() {
+        for (place, name) in COUNTERS.iter().enumerate() {
+            let sums = amounts(&[(*name, 2), (*name, 3)]).unwrap();
+            assert!(sums.iter().enumerate().all(|(i, sum)| *sum == if i == place { 5 } else { 0 }), "{name}");
+            assert!(stat_metric(name).is_some(), "{name}");
+        }
+        assert_eq!(amounts(&[]).unwrap(), [0; 13]);
+        assert!(amounts(&[("peakGoldHeld", 1)]).is_err());
+        assert!(amounts(&[("totalTurnsSpent", u32::MAX)]).is_err());
+        assert!(amounts(&[("totalTurnsSpent", i32::MAX as u32), ("totalTurnsSpent", 1)]).is_err());
     }
 }
