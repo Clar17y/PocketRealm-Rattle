@@ -2,9 +2,9 @@
 
 use crate::defs::{CREATION_COST, PAGE_SIZE, date, guild_json};
 use json::{Json, object};
-use onlineparts::{encode, json, refused};
+use onlineparts::{json, refused};
 use onlineworks::{Done, Fault, Root, Tx, Work};
-use rows::{Record, activity_logs, guild_logs, guild_members, guilds as guild_rows};
+use rows::{Record, guild_logs, guild_members, guilds as guild_rows};
 
 pub struct SettingsPatch {
     pub recruitment_mode: Option<String>,
@@ -33,15 +33,6 @@ pub fn require_member(tx: &mut Tx<'_>, player: &str, guild_id: &str, msg: &str) 
         return Ok(Err(api::refusal(403, "NOT_IN_GUILD", msg)));
     }
     Ok(Ok(()))
-}
-
-fn escape_like(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    for ch in raw.chars() {
-        if matches!(ch, '\\' | '%' | '_') { out.push('\\'); }
-        out.push(ch);
-    }
-    out
 }
 
 pub fn get_my_guild(tx: &mut Tx<'_>, player: &str) -> Work<Done> {
@@ -162,7 +153,7 @@ pub fn search_guilds(tx: &mut Tx<'_>, query: Option<&str>, page: i64) -> Work<Do
     let filter = query.filter(|s| !s.is_empty());
     let offset = page.saturating_sub(1).saturating_mul(PAGE_SIZE);
     let (rows, total_rows) = if let Some(q) = filter {
-        let pattern = format!("%{}%", escape_like(q));
+        let pattern = newspure::escape_like(q);
         let rows = tx.ask(
             "SELECT g.id, g.name, g.tag, g.description, g.level, \
              (SELECT count(*)::bigint FROM guild_members m WHERE m.guild_id = g.id), \
@@ -355,18 +346,11 @@ pub fn admin_grant_treasury(tx: &mut Tx<'_>, req_id: &str, player: &str, amount:
     let treasury = rows.get(0).map(|r| rowbase::int(r, 0)).transpose()?.flatten().ok_or(Fault::BadRow)?;
 
     let details = object! {
-        "action": "grant_treasury",
         "guildId": guild_id,
         "amount": f64::from(amount),
         "treasuryTurns": f64::from(treasury),
     };
-    activity_logs::ActivityLog {
-        player_id: player.to_string(),
-        activity_type: "admin_action".to_string(),
-        turns_spent: 0,
-        result: encode(&details),
-        ..Default::default()
-    }.create(tx, &[])?;
+    onlineprogress::admin_audit(tx, player, "grant_treasury", &details)?;
 
     Ok(json(200, &object! {
         "success": true,
