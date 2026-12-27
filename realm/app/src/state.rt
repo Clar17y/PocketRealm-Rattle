@@ -408,13 +408,13 @@ impl Game {
             tag = fields.next();
             record
         } else { (crate::trades::Ledger::new(), crate::deliveries::Shields::new()) };
-        let (events, marks, found) = if tag == Some("PR29") {
-            let data = crate::event_log::decode(&mut fields, time)?;
+        let (events, marks, found) = if matches!(tag, Some("PR29" | "PR29b")) {
+            let data = crate::event_log::decode(&mut fields, time, tag == Some("PR29b"))?;
             tag = fields.next();
             data
         } else { (crate::event_log::Diary::new(), [crate::event_log::CALM; 7], [crate::event_log::NOTED; 2]) };
-        let bosses = if tag == Some("PR28") {
-            let log = crate::boss_log::Log::decode(&mut fields)?;
+        let bosses = if matches!(tag, Some("PR28" | "PR28b")) {
+            let log = crate::boss_log::Log::decode(&mut fields, tag == Some("PR28b"))?;
             tag = fields.next();
             log
         } else { crate::boss_log::Log::new() };
@@ -957,7 +957,10 @@ impl Game {
         let boost = bounded.field.boost;
         let (mut next, receipt) = bounded.plan(version, action, time)?;
         crate::wares::settle(&mut next, boost, &receipt)?;
-        if next.version != self.version { cargo::settle(self, &mut next, claim, time); }
+        if next.version != self.version {
+            cargo::settle(self, &mut next, claim, time);
+            if !next.bosses.owed.is_empty() { crate::boss_log::deliver(&mut next)?; }
+        }
         // New clocks are always written at 'time'. Restore the exact stored
         // date for all fields this particular action did not touch.
         if next.hero.turn_at != time { next.hero.turn_at = self.hero.turn_at; }

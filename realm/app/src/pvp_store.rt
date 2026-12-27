@@ -21,6 +21,8 @@ const LAST: u64 = 4_102_444_799_999;
 pub struct State {
     /// Counts every change. Zero until somebody uses the Arena.
     pub revision: u32,
+    /// System letter written by the last spar, retained after dismissal.
+    pub system: u32,
     pub updated: u64,
     /// The last random word drawn.
     pub seed: u32,
@@ -257,7 +259,7 @@ fn ordered(rows: impl Iterator<Item = (u32, u64)>, revision: u32, created: u64, 
 impl State {
     pub fn new(group: &Circle) -> Self {
         // Not the stream of the world bosses.
-        Self { revision:0, updated:group.created, seed:wilds::next(group.created as u32 ^ 0x4152_454E), lost:0,
+        Self { revision:0, system:0, updated:group.created, seed:wilds::next(group.created as u32 ^ 0x4152_454E), lost:0,
             members:vec![Member { mark:0, standing:pvp::NEW }; group.members.len()],
             attacks:Vec::new(), matches:Vec::new(), notices:Vec::new(), spars:Vec::new() }
     }
@@ -458,6 +460,7 @@ impl State {
 
     pub fn encode(&self, group: &Circle, decision: Option<&Decision>) -> Vec<u8> {
         let mut out = Self::header(group);
+        if self.system != 0 { out[3] = b'2'; }
         out.push(decision.is_some() as u8);
         words(&mut out, &[self.revision, self.seed, self.lost]);
         out.extend_from_slice(&self.updated.to_le_bytes());
@@ -473,6 +476,7 @@ impl State {
         for m in &self.matches { m.encode(&mut out); }
         for n in &self.notices { n.encode(&mut out); }
         for m in &self.spars { m.encode(&mut out); }
+        if self.system != 0 { words(&mut out, &[self.system]); }
         if let Some(d) = decision {
             out.extend_from_slice(&d.at.to_le_bytes());
             words(&mut out, &match d.what {
@@ -493,7 +497,9 @@ impl State {
     pub fn decode(group: &Circle, bytes: &[u8], now: u64, replay: bool) -> Outcome<(Self, Option<Decision>)> {
         if bytes.len() > localsave::MAX_ARENA_LEN { return Err(BAD_SAVE); }
         let mut input = Reader { rest:bytes };
-        let header = Self::header(group);
+        let mut header = Self::header(group);
+        let extended = bytes.starts_with(b"PRV2");
+        if extended { header[3] = b'2'; }
         if input.take(header.len())? != header { return Err(BAD_SAVE); }
         let pending = input.byte()?;
         let mut state = Self::new(group);
@@ -513,6 +519,10 @@ impl State {
         for _ in 0..counts[1] { state.matches.push(Match::decode(&mut input)?); }
         for _ in 0..counts[2] { state.notices.push(Notice::decode(&mut input)?); }
         for _ in 0..counts[3] { state.spars.push(Match::decode(&mut input)?); }
+        if extended {
+            state.system = input.word()?;
+            if state.system == 0 { return Err(BAD_SAVE); }
+        }
         let decision = if pending == 1 {
             let at = input.long()?;
             let what = match [input.word()?, input.word()?, input.word()?, input.word()?] {

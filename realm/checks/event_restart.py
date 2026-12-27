@@ -21,7 +21,7 @@ from unittest.mock import patch as replaced
 import arrival_restart as named
 import friend_restart as party
 from artisan_restart import birth
-from build_restart import player
+from build_restart import player, split_outer
 from chat_records import CHAT, ZONES, announcements
 from compare import canonical, check, request
 from controlled import controlled
@@ -153,7 +153,7 @@ def journeys(app, texts):
                     outcome = 0
                     if record:
                         head = before_history(raw).split(b" PR", 1)[0].split()
-                        check("event record", head[0], b"PR29")
+                        require(head[:2] == [b"PR29", b"1"], "solo event record")
                         outcome = int(head[-2])
                         count = int(head[4])
                         check("nothing else started", count, record[2] + (outcome == 2))

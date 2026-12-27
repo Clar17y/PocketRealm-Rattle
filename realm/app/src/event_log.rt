@@ -67,10 +67,12 @@ pub struct Diary {
     pub world: Option<World>,
     /// The events belong to a party with its open boss fight in this zone.
     party: Option<u32>,
+    /// Expiry removed since the most recent minute check, solo only.
+    expired: u64,
 }
 
 impl Diary {
-    pub fn new() -> Self { Self { kept:false, world:None, party:None } }
+    pub fn new() -> Self { Self { kept:false, world:None, party:None, expired:0 } }
 
     pub fn join(&mut self, world: Option<World>, boss: u32) {
         self.world = world;
@@ -106,14 +108,23 @@ pub fn seed(name: &str) -> u32 {
 fn facts(g: &Game) -> Facts { Facts { zones:worldevents::bit(world::zone(g)), boss:0, seen:0 } }
 
 /// Bring a character's own events up to this moment.
+/// A read refuses the same clocks as a change.
 pub fn current(g: &Game, now: u64) -> Outcome<Option<World>> {
     let Some(&w) = g.events.own() else { return Ok(g.events.world) };
-    if !worldevents::reached(&w, now) { return Err("CLOCK_RANGE"); }
+    if now < g.events.expired || !worldevents::reached(&w, now) { return Err("CLOCK_RANGE"); }
     Ok(Some(worldevents::settle(w, facts(g), now)))
 }
 
 pub fn settle(g: &mut Game, now: u64) -> Outcome<()> {
-    g.events.world = current(g, now)?;
+    let next = current(g, now)?;
+    if let (Some(&w), Some(next)) = (g.events.own(), next) {
+        // Scheduled events begin and end on the grid. Only a find already
+        // present before settlement can expire between two checks.
+        g.events.expired = w.events.iter().filter(|e| e.zone != NONE.zone)
+            .map(|e| e.start + worldevents::lifetime(e.template)).chain([g.events.expired])
+            .filter(|&end| next.checked < end && end <= now).max().unwrap_or(0);
+    }
+    g.events.world = next;
     Ok(())
 }
 
@@ -175,7 +186,9 @@ fn read_world(fields: &mut Split<'_, char>, now: u64) -> Outcome<World> {
 
 pub fn encode(g: &Game, text: &mut String) {
     if !g.events.kept { return; }
-    text.push_str("PR29");
+    if g.events.expired != 0 && g.events.own().is_some() {
+        let _ = write!(text, "PR29b {}", g.events.expired);
+    } else { text.push_str("PR29"); }
     match g.events.own() {
         Some(w) => {
             text.push_str(" 1");
@@ -190,15 +203,21 @@ pub fn encode(g: &Game, text: &mut String) {
 
 /// The events of each report and what became of the finds go to the reports,
 /// which follow later in the save.
-pub fn decode(fields: &mut Split<'_, char>, now: u64) -> Outcome<(Diary, [Marks; 7], [u32; 2])> {
+pub fn decode(fields: &mut Split<'_, char>, now: u64, extended: bool) -> Outcome<(Diary, [Marks; 7], [u32; 2])> {
+    let expired = if extended { long(fields)? } else { 0 };
     let world = match field(fields)? {
         0 => None,
         1 => Some(read_world(fields, now)?),
         _ => return Err(BAD_SAVE),
     };
+    if extended {
+        let checked = world.as_ref().ok_or(BAD_SAVE)?.checked;
+        if expired <= checked || expired - checked >= 60_000 { return Err(BAD_SAVE); }
+        if expired > now { return Err("CLOCK_RANGE"); }
+    }
     let mut marks = [CALM; 7];
     for m in &mut marks { *m = Marks::decode(fields)?; }
-    Ok((Diary { kept:true, world, party:None }, marks, [field(fields)?, field(fields)?]))
+    Ok((Diary { kept:true, world, party:None, expired }, marks, [field(fields)?, field(fields)?]))
 }
 
 // The most health of a creature with the strongest prefix as an elite. Two
@@ -518,4 +537,24 @@ pub mod tests {
         head[2] = (NOW - 60_000).to_string();
         assert!(read(&head, &body, NOW + HOUR).is_err());
     }
+
+    #[test]
+    fn pruning_a_find_remembers_its_end_between_checks() {
+        let mut g = act(&Game::create(NOW, "Hazel").unwrap(), Action::EventsStart, NOW);
+        let quiet = World { events:[NONE; 4], ..*g.events.own().unwrap() };
+        g.events.world = worldevents::discover(quiet, 1, 0, 0, NOW + 30_000);
+        let w = *g.events.own().unwrap();
+        let end = w.events[0].start + worldevents::lifetime(w.events[0].template);
+        let mut choices = crate::settings::OFFERED.map(|(id, _)| accounts::initial(id));
+        choices[0] = 300;
+        let after = act(&g, Action::Settings(choices), end);
+        let bytes = after.encode();
+        assert!(matches!(Game::decode(&bytes, end - 1), Err("CLOCK_RANGE")));
+        assert!(matches!(after.change(after.version, Action::Track, end - 1), Err("CLOCK_RANGE")));
+        let mut again = Game::decode(&bytes, end).unwrap();
+        assert_eq!(again.events.own().unwrap().checked, end - 30_000);
+        settle(&mut again, end + 30_000).unwrap();
+        assert_eq!(again.events.world, Some(worldevents::settle(w, facts(&g), end + 30_000)));
+    }
+
 }

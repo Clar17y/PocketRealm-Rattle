@@ -62,9 +62,9 @@ def attempt(client, fields, killed=True, path=JOIN):
         return None
 
 
-def choice(f, now, then):
+def choice(f, now, then, edits=0):
     """The form of a member who has the first place and wants the second. Places are numbered as in the form."""
-    return dict(rev=f["round"] + 1, fight=f["id"], row=now) | (dict(auto=1) if then == 2 else {})
+    return dict(rev=f["round"] + 1, fight=f["id"], row=2 + edits if edits else now) | (dict(auto=1) if then == 2 else {})
 
 
 def storm(f, clients, killed):
@@ -82,8 +82,9 @@ def storm(f, clients, killed):
 
     def waver(actor):
         now = [place(f, actor), *taken[actor]][-1]
-        for _ in range(CHANGES if now else 0):
-            reply = attempt(clients[actor], choice(f, now, 3 - now), killed)
+        edits = f.get("edits", {}).get(actor, 0)
+        for i in range(CHANGES if now else 0):
+            reply = attempt(clients[actor], choice(f, now, 3 - now, edits + i), killed)
             if not reply:
                 break
             expect(reply, 200)
@@ -283,7 +284,7 @@ def pieces(app, source):
 
         def toggle(send):
             then = 3 - place(f, 1)
-            send(wire(client, choice(f, place(f, 1), then)))
+            send(wire(client, choice(f, place(f, 1), then, f.get("edits", {}).get(1, 0))))
             require(game.party.join(1, then - 1, now) is None, "a free choice")
         size = len(wire(client, choice(f, 1, 2)))
         for end in range(1, size - len("&auto=1")):
@@ -291,8 +292,8 @@ def pieces(app, source):
         toggle(lambda raw: expect(deliver(client.port, *(raw[i:i+1] for i in range(len(raw))), pause=0), 200))
         game.check()
         # Two at once are refused as one malformed request.
-        one = wire(client, choice(f, place(f, 1), 3 - place(f, 1)))
-        two = wire(client, choice(f, 3 - place(f, 1), place(f, 1)))
+        one = wire(client, choice(f, place(f, 1), 3 - place(f, 1), f["edits"][1]))
+        two = wire(client, choice(f, 3 - place(f, 1), place(f, 1), f["edits"][1] + 1))
         with guard(game.save):
             expect(deliver(client.port, one + two), 400)
             expect(deliver(client.port, one + b"GET / HTTP/1.1\r\n\r\n"), 400)
@@ -307,7 +308,7 @@ def pieces(app, source):
                 except OSError:
                     pass
         toggle(followed)
-        toggle(lambda raw: client.request(JOIN, client.fields(**choice(f, place(f, 1), 3 - place(f, 1))), abandon=True))
+        toggle(lambda raw: client.request(JOIN, client.fields(**choice(f, place(f, 1), 3 - place(f, 1), f["edits"][1])), abandon=True))
         client.request("/bosses")
 
 

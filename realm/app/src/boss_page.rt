@@ -97,6 +97,12 @@ pub fn points(halves: i64) -> String {
     format!("{}{}{}", if halves < 0 { "-" } else { "" }, amount(n / 2), if n % 2 == 1 { ".5" } else { "" })
 }
 
+fn by_damage(p: &Past) -> Vec<&Row> {
+    let mut rows: Vec<_> = p.rows.iter().collect();
+    rows.sort_by_key(|r| std::cmp::Reverse(r.turn.damage));
+    rows
+}
+
 fn healing(s: &Side) -> i64 { s.healed as i64 - s.lost as i64 }
 
 // What one turn or a whole fight came to besides its damage.
@@ -159,26 +165,26 @@ impl View<'_> {
     fn name(&self, actor: u32) -> Outcome<String> { Ok(escape_html(self.group.name(actor)?)) }
 
     // Returns after how many seconds the page should load again.
-    fn show(&self, out: &mut String, g: &Game, page: u32, now: u64, delayed: bool) -> Outcome<Option<u64>> {
+    fn show(&self, out: &mut String, g: &Game, page: u32, now: u64, retry: u64) -> Outcome<Option<u64>> {
         let mut again = None;
         let (icon, title) = boss(self.f)?;
         let _ = write!(out, r#"<div class="opponent"><img alt="" src="/{}.webp"><div><h1>{}</h1><p>{}</p></div></div>"#,
             icon, title, atlas::name(self.f.zone));
         // Later pages only hold older rounds.
         if page == 1 {
-            self.status(out, now, delayed);
+            self.status(out, now, retry);
             if self.f.beaten() { self.victory(out)?; } else {
                 // After a defeat everybody starts again without threat.
                 if self.inside && !self.f.waiting() { self.threat(out)?; }
                 // Whoever can still sign up is not interrupted.
-                if !self.signup(out, g, now)? && !self.f.queue.is_empty() { again = Some(page::pause(self.f.deadline(), now, 60)); }
+                if !self.signup(out, g, now)? && !self.f.queue.is_empty() { again = Some(page::pause(if retry > 0 { now + retry } else { self.f.deadline() }, now, 60)); }
             }
         }
         self.rounds(out, page)?;
         Ok(again)
     }
 
-    fn status(&self, out: &mut String, now: u64, delayed: bool) {
+    fn status(&self, out: &mut String, now: u64, retry: u64) {
         let f = self.f;
         out.push_str(r#"<section class="panel">"#);
         health(out, f, "Boss HP");
@@ -189,8 +195,8 @@ impl View<'_> {
                 out.push_str("<p>The boss has no health left. It falls when somebody is still standing after a round.</p>");
             }
             let next = f.deadline();
-            if delayed {
-                out.push_str(r#"<p class="wear-alert">The next round is delayed. The game tries again every minute. Whoever runs the game can see the reason in its terminal.</p>"#);
+            if retry > 0 {
+                let _ = write!(out, r#"<p class="wear-alert">The next round is delayed. Next attempt in {} s. Whoever runs the game can see the reason in its terminal.</p>"#, retry.div_ceil(1000));
             } else if now < next {
                 let at = api::iso(next);
                 let minutes = (next - now).div_ceil(60_000);
@@ -201,7 +207,7 @@ impl View<'_> {
             } else {
                 out.push_str("<p>The next round is due now.</p>");
             }
-            out.push_str(r#"<a href="/bosses">Refresh</a>"#);
+            let _ = write!(out, r#"<a href="/bosses/{}">Refresh</a>"#, f.id);
         }
         out.push_str("</section>");
     }
@@ -226,7 +232,9 @@ impl View<'_> {
         let f = self.f;
         let mut table: Vec<(u32, i64)> = f.queue.iter().map(|q| (q.actor, q.now.threat)).collect();
         if table.is_empty() {
-            if let Some(p) = f.past.last() { table.extend(p.rows.iter().map(|r| (r.actor, r.turn.after.threat))); }
+            if let Some(p) = f.past.last() {
+                table.extend(by_damage(p).into_iter().map(|r| (r.actor, r.turn.after.threat)));
+            }
         }
         // The first of equals has the boss's attention, so their order stays.
         table.sort_by_key(|t| -t.1);
@@ -279,7 +287,7 @@ impl View<'_> {
                 .any(|s| potion(s.normal) || potion(s.then)));
             let (row, label) = match place {
                 None => (0, format!("Sign Up ({} turns)", boss_log::PLACE)),
-                Some(p) => (1 + p.auto as u32, "Save choice (free)".to_string()),
+                Some(p) => (p.form(), "Save choice (free)".to_string()),
             };
             // The session puts its own fields in front of the first of these.
             let _ = write!(out, r#" · <a href="/templates">Change Template</a></p>
@@ -290,7 +298,7 @@ impl View<'_> {
 <label><input type="checkbox" name="auto" value="1"{}>Auto re-signup each round</label>
 <button>{}</button></form>"#, if drinks { r#" class="wear-alert""# } else { "" },
                 if drinks { " Your template uses one, so you lose that turn." } else { "" },
-                boss_log::PLACE, f.round + 1, f.id, row, if row == 2 { " checked" } else { "" }, label);
+                boss_log::PLACE, f.round + 1, f.id, row, if place.is_some_and(|p| p.auto) { " checked" } else { "" }, label);
         }
         out.push_str("</section>");
         Ok(open)
@@ -303,7 +311,7 @@ impl View<'_> {
         let _ = write!(out, "<p>Total rounds: {}</p>", f.round);
         if let Some(s) = f.side(self.actor).and_then(|s| s.spoils.as_ref()) { rewards(out, f.mob, s); }
         let mut best: Vec<(i64, &Side)> = f.sides.iter().map(|s| (s.damage as i64 + healing(s), s)).collect();
-        best.sort_by_key(|b| -b.0);
+        best.sort_by_key(|b| (-b.0, b.1.first));
         out.push_str("<h3>Top contributors:</h3><ol>");
         for &(total, s) in best.iter().take(5) {
             let _ = write!(out, "<li>{} · {}{} total", self.name(s.actor)?,
@@ -318,7 +326,7 @@ impl View<'_> {
     fn person(&self, out: &mut String, actor: u32, auto: bool, now: &Carried, turn: Option<&Turn>) -> Outcome<()> {
         let _ = write!(out, "<li><strong>{}</strong>", self.name(actor)?);
         if auto && self.inside { out.push_str(" (auto)"); }
-        if now.hp == 0 { out.push_str(r#" <span class="wear-alert">[KO]</span>"#); }
+        if turn.is_some() && now.hp == 0 { out.push_str(r#" <span class="wear-alert">[KO]</span>"#); }
         if let Some(t) = turn {
             let mut one = Side::new(actor);
             one.add(t);
@@ -328,7 +336,7 @@ impl View<'_> {
             deeds(out, &one);
         }
         if self.inside {
-            if now.hp > 0 { let _ = write!(out, " · {} HP left", amount(now.hp as u64)); }
+            if turn.is_none() || now.hp > 0 { let _ = write!(out, " · {} HP left", amount(now.hp as u64)); }
             pools(out, now);
             if let Some(t) = turn {
                 if t.exhausted { out.push_str(" · Exhausted → Defend"); }
@@ -371,8 +379,7 @@ impl View<'_> {
             out.push_str("<p>The turns of this round are no longer kept.</p>");
             return Ok(());
         }
-        let mut rows: Vec<&Row> = p.rows.iter().collect();
-        rows.sort_by_key(|r| -(r.turn.damage as i64));
+        let rows = by_damage(p);
         let _ = write!(out, "<details{}><summary>{} participant{} in round {}</summary><ul>", if newest { " open" } else { "" },
             rows.len(), if rows.len() == 1 { "" } else { "s" }, round);
         for r in rows { self.person(out, r.actor, r.auto, &r.turn.after, Some(&r.turn))?; }
@@ -384,7 +391,7 @@ impl View<'_> {
         let f = self.f;
         let (from, to, pages) = window(f.past.len(), page)?;
         // The original counts everybody again in every round.
-        let people = f.sides.len() + f.queue.iter().filter(|q| f.side(q.actor).is_none()).count();
+        let people = f.sides.iter().map(|s| s.rounds as u64).sum::<u64>() + f.queue.len() as u64;
         let _ = write!(out, r#"<section class="panel"><h2>Participants ({})</h2>"#, people);
         if people == 0 { out.push_str("<p>Nobody has signed up yet.</p>"); }
         else if !self.inside { out.push_str("<p>Only those who took part see everyone's health and threat.</p>"); }
@@ -419,12 +426,15 @@ fn history(out: &mut String, state: &State, actor: u32, page: u32) -> Outcome<()
         let (icon, title) = boss(f)?;
         let _ = write!(out, r#"<li class="opponent"><img alt="" src="/{}.webp"><div><h2>{}</h2><p>{} · {}<br>"#,
             icon, title, atlas::name(f.zone), phase(f));
-        if let Some(s) = f.side(actor) {
-            let _ = write!(out, "{} round{} · {} dmg", s.rounds, if s.rounds == 1 { "" } else { "s" }, amount(s.damage as u64));
+        let pending = f.place(actor).is_some();
+        let side = f.side(actor);
+        let paid = side.map_or(0, |s| s.rounds) + pending as u32;
+        let _ = write!(out, "{} round{}", paid, if paid == 1 { "" } else { "s" });
+        if let Some(s) = side {
+            let _ = write!(out, " · {} dmg", amount(s.damage as u64));
             deeds(out, s);
-        } else {
-            let _ = write!(out, "Signed up for round {}", f.round + 1);
         }
+        if pending { let _ = write!(out, " · Signed up for round {}", f.round + 1); }
         let _ = write!(out, r#"</p><a href="/bosses/{}">View fight {}</a></div></li>"#, f.id, f.id);
     }
     out.push_str("</ul>");
@@ -433,10 +443,9 @@ fn history(out: &mut String, state: &State, actor: u32, page: u32) -> Outcome<()
     Ok(())
 }
 
-/// The notice is plain text. `delayed` means that a round is due and could not
-/// be saved yet.
+/// The notice is plain text. A delayed round has a retry time in milliseconds.
 pub fn render(group: &Circle, state: &State, actor: u32, g: &Game, path: &str, now: u64,
-    notice: Option<&str>, delayed: bool) -> Outcome<String> {
+    notice: Option<&str>, retry: u64) -> Outcome<String> {
     let owner = group.name(actor)?;
     if !g.origin.as_ref().is_some_and(|o| o.name == owner) { return Err("NOT_FOUND"); }
     let route = route(path)?;
@@ -456,7 +465,7 @@ pub fn render(group: &Circle, state: &State, actor: u32, g: &Game, path: &str, n
         let _ = write!(out, r#"<p class="notice" role="status">{}</p>"#, escape_html(text));
     }
     let show = |out: &mut String, f: &Fight, page: u32|
-        View { group, actor, f, inside:took_part(f, actor) }.show(out, g, page, now, delayed);
+        View { group, actor, f, inside:took_part(f, actor) }.show(out, g, page, now, retry);
     let mut again = None;
     match route {
         Route::Latest => match state.fights.last() {
@@ -467,6 +476,13 @@ pub fn render(group: &Circle, state: &State, actor: u32, g: &Game, path: &str, n
         Route::Fight(id, page) => again = show(&mut out, state.fight(id).ok_or("NOT_FOUND")?, page)?,
         Route::History(page) => history(&mut out, state, actor, page)?,
     }
+    if !g.bosses.owed.is_empty() {
+        out.push_str(r#"<section class="panel"><h2>Uncollected boss rewards</h2><p>These items will go into your backpack as you make room in each stack.</p><ul>"#);
+        for &(key, n) in &g.bosses.owed {
+            let _ = write!(out, "<li>{} × {}</li>", escape_html(&goods::label(key)), amount(n));
+        }
+        out.push_str("</ul></section>");
+    }
     if let Route::Latest = route {
         out.push_str(r#"<div class="choices">"#);
         crate::vex_page::camp(&mut out);
@@ -474,7 +490,13 @@ pub fn render(group: &Circle, state: &State, actor: u32, g: &Game, path: &str, n
     }
     out.push_str("</div>");
     page::finish(&mut out);
-    if let Some(seconds) = again { page::again(&mut out, seconds, path, notice.is_some()); }
+    if let Some(seconds) = again {
+        if let Route::Latest = route {
+            let id = state.fights.last().ok_or("NOT_FOUND")?.id;
+            let meta = format!(r#"<meta http-equiv="refresh" content="{};url=bosses/{}"></head>"#, seconds, id);
+            out = out.replacen("</head>", &meta, 1);
+        } else { page::again(&mut out, seconds, path, notice.is_some()); }
+    }
     Ok(out)
 }
 
@@ -513,7 +535,7 @@ mod tests {
     }
 
     fn show(s: &State, actor: u32, path: &str, now: u64) -> Outcome<String> {
-        let html = render(&group(), s, actor, &game(NAMES[actor as usize - 1]), path, now, None, false)?;
+        let html = render(&group(), s, actor, &game(NAMES[actor as usize - 1]), path, now, None, 0)?;
         sound(&html);
         Ok(html)
     }
@@ -549,7 +571,7 @@ mod tests {
     }
 
     fn pay(s: &mut State, actor: u32, auto: bool, threat: i64) {
-        s.fights.last_mut().unwrap().queue.push(Place { actor, auto, now:stand(40, threat) });
+        s.fights.last_mut().unwrap().queue.push(Place { edits:0, actor, auto, now:stand(40, threat) });
     }
 
     #[test]
@@ -565,7 +587,7 @@ mod tests {
                 g.templates.apply(Edit::New("Plan".to_string(), slot), &g.talents, false, at).unwrap();
                 g.templates.apply(Edit::Activate(id), &g.talents, false, at).unwrap();
             }
-            render(&group(), &s, 1, &g, "/bosses", at, None, false).unwrap()
+            render(&group(), &s, 1, &g, "/bosses", at, None, 0).unwrap()
         };
         for (slot, drinks) in [(None, false), (Some(plain.clone()), false), (Some(rotations::plain(6)), true),
             (Some(rotations::Slot { condition:1, then:11, ..plain }), true)] {
@@ -586,7 +608,7 @@ mod tests {
             assert_eq!(show(&s, 1, path, NOW), Err("NOT_FOUND"), "{path}");
         }
         for actor in [0, 2, 4] {
-            assert_eq!(render(&group(), &s, actor, &game("Hazel"), "/bosses", NOW, None, false), Err("NOT_FOUND"));
+            assert_eq!(render(&group(), &s, actor, &game("Hazel"), "/bosses", NOW, None, 0), Err("NOT_FOUND"));
         }
     }
 
@@ -614,8 +636,8 @@ mod tests {
         pay(&mut s, 2, true, 0);
         let due = show(&s, 1, "/bosses", NOW + 15 * MINUTE).unwrap();
         assert!(due.contains("Round 0 — In Progress") && due.contains("is due now"));
-        let late = render(&group(), &s, 1, &game("Hazel"), "/bosses", NOW + 15 * MINUTE, None, true).unwrap();
-        assert!(late.contains("The next round is delayed.") && late.contains("can see the reason") && !late.contains("is due now"));
+        let late = render(&group(), &s, 1, &game("Hazel"), "/bosses", NOW + 15 * MINUTE, None, 5000).unwrap();
+        assert!(late.contains("The next round is delayed. Next attempt in 5 s.") && late.contains("can see the reason") && !late.contains("is due now"));
     }
 
     #[test]
@@ -652,7 +674,7 @@ mod tests {
         let html = show(&s, 1, "/bosses", NOW).unwrap();
         // Half a point is measured against a whole one.
         for text in ["Hazel has aggro", "<span>Hazel</span><span>0.5</span></div><div class=\"track\"><i style=\"width:50%\">",
-            "<span>Cedar</span><span>-1.5</span></div><div class=\"track\"><i style=\"width:0%\">", "Participants (3)",
+            "<span>Cedar</span><span>-1.5</span></div><div class=\"track\"><i style=\"width:0%\">", "Participants (4)",
             "Round 2 · Signed up</h3><ul><li><strong>Hazel</strong> (auto) · 40 HP left<div", "<li><strong>Cedar</strong> · 40 HP left<div"] {
             assert!(html.contains(text), "{text}");
         }
@@ -789,7 +811,7 @@ mod tests {
             assert_eq!((html.matches(kept).count(), html.contains(gone)), (empty, n == 3));
             assert_eq!(html.matches("<details open>").count(), (n == 1) as usize);
             assert_eq!((html.contains("<form"), html.contains("Boss HP")), (false, n == 1));
-            assert!(html.contains(&format!("Page {} of 3", n)) && html.contains("Participants (1)"));
+            assert!(html.contains(&format!("Page {} of 3", n)) && html.contains("Participants (25)"));
             assert_eq!((html.contains(&format!(r#"/bosses/1/{}">Prev"#, n - 1)), html.contains(&format!(r#"/bosses/1/{}">Next"#, n + 1))),
                 (n > 1, n < 3));
         }
@@ -809,7 +831,7 @@ mod tests {
         let numbers = |html: &str| -> Vec<u32> { html.split(">View fight ").skip(1).map(|t| t.split_once('<').unwrap().0.parse().unwrap()).collect() };
         let first = show(&s, 1, "/bosses/history", NOW).unwrap();
         assert_eq!(numbers(&first), [23, 22, 21, 19, 18, 17, 15, 14, 13, 11]);
-        for text in ["<p>Whispering Plains · In Progress<br>Signed up for round 1</p><a href=\"/bosses/23\">",
+        for text in ["<p>Whispering Plains · In Progress<br>1 round · Signed up for round 1</p><a href=\"/bosses/23\">",
             "<h2>Ancient Spirit (Lv.16)</h2><p>Ancient Grove · Defeated<br>1 round · 60 dmg · 7 healed · 12 absorbed (1/1 hit)</p><a href=\"/bosses/22\">",
             r#"<a href="/bosses/history" aria-current="page">"#, r#"/bosses/history/2">Next"#, "Page 1 of 2"] { assert!(first.contains(text), "{text}"); }
         let last = show(&s, 1, "/bosses/history/2", NOW).unwrap();
@@ -832,7 +854,7 @@ mod tests {
         let mut s = State::new(&group);
         s.begin(14, 2, 0, at);
         let show = |s: &State, g: &Game| {
-            let html = render(&group, s, 1, g, "/bosses", at, None, false).unwrap();
+            let html = render(&group, s, 1, g, "/bosses", at, None, 0).unwrap();
             sound(&html);
             assert_eq!((html.matches("<form").count(), html.matches("<input").count()), (1, 4));
             html
@@ -882,13 +904,13 @@ mod tests {
             (&s, &full, "This save has reached its limit for changes."),
             (&s, &away, "You must be in the boss zone to sign up. The boss is in Deep Forest and you are in Forest Edge."),
             (&paid, &hurt, "You must recover before you can change that."), (&paid, &away, "<p>You fight on from anywhere. You must be in the boss zone to change that. The boss is in Deep Forest and you are in Forest Edge.")] {
-            let html = render(&group, s, 1, g, "/bosses", at, None, false).unwrap();
+            let html = render(&group, s, 1, g, "/bosses", at, None, 0).unwrap();
             sound(&html);
             assert!(html.contains(text) && !html.contains("<form"), "{text}");
             assert_eq!(html.contains("You are signed up for round 1."), s.fights[0].place(1).is_some());
         }
         // Neither turns nor room for another change are needed to keep a place.
-        for g in [&poor, &full] { assert!(render(&group, &paid, 1, g, "/bosses", at, None, false).unwrap().contains("Save choice (free)")); }
+        for g in [&poor, &full] { assert!(render(&group, &paid, 1, g, "/bosses", at, None, 0).unwrap().contains("Save choice (free)")); }
     }
 
     // Only the minute of the original or the coming round makes the page load again.
@@ -900,7 +922,7 @@ mod tests {
         let mut s = State::new(&group);
         s.begin(14, 2, 0, at);
         let due = s.fights[0].deadline();
-        let page = |s: &State, g: &Game, path: &str, now: u64, notice: Option<&str>| render(&group, s, 1, g, path, now, notice, false).unwrap();
+        let page = |s: &State, g: &Game, path: &str, now: u64, notice: Option<&str>| render(&group, s, 1, g, path, now, notice, 0).unwrap();
         let again = |s: &State, g: &Game, now: u64| {
             let html = page(s, g, "/bosses", now, None);
             html.split_once(r#"<meta http-equiv="refresh" content=""#).map(|(_, rest)| rest.split_once(r#""></head>"#).unwrap().0.to_string())
@@ -909,12 +931,12 @@ mod tests {
         for g in [&g, &away] { assert_eq!(again(&s, g, at), None); }
         pay(&mut s, 2, true, 0);
         // Hazel can still choose. From another zone there is nothing to choose.
-        assert_eq!((again(&s, &g, at), again(&s, &away, at)), (None, Some("60".to_string())));
+        assert_eq!((again(&s, &g, at), again(&s, &away, at)), (None, Some("60;url=bosses/1".to_string())));
         pay(&mut s, 1, false, 0);
         for (left, seconds) in [(due - at, 60), (59_001, 60), (59_000, 60), (58_000, 59), (57_999, 59), (1_001, 3), (1_000, 2), (1, 2), (0, 60)] {
-            assert_eq!(again(&s, &g, due - left), Some(seconds.to_string()), "{left}");
+            assert_eq!(again(&s, &g, due - left), Some(format!("{seconds};url=bosses/1")), "{left}");
         }
-        assert_eq!(again(&s, &g, due + MINUTE), Some("60".to_string()));
+        assert_eq!(again(&s, &g, due + MINUTE), Some("60;url=bosses/1".to_string()));
         // The answer to a form names the page that it shows.
         assert!(page(&s, &g, "/bosses/1", at, Some("Signed up")).contains(r#"content="60;url=../bosses/1"></head>"#));
         for path in ["/bosses/1", "/bosses/1/1"] { assert!(page(&s, &g, path, at, None).contains(r#"content="60"></head>"#)); }
@@ -929,7 +951,7 @@ mod tests {
     fn names_and_notices_are_text() {
         let group = Circle::fixture(&["Hazel", "<u>&\"'"], 0, Vec::new());
         let page = |s: &State| {
-            let html = render(&group, s, 1, &game("Hazel"), "/bosses", NOW, Some("Done <&>"), false).unwrap();
+            let html = render(&group, s, 1, &game("Hazel"), "/bosses", NOW, Some("Done <&>"), 0).unwrap();
             sound(&html);
             assert!(html.contains(r#"<p class="notice" role="status">Done &lt;&amp;&gt;</p>"#) && !html.contains("<u>"));
             html.matches("&lt;u&gt;&amp;&quot;&#39;").count()
@@ -943,4 +965,61 @@ mod tests {
         // Kill credit, contribution and both turns.
         assert_eq!(page(&s), 4);
     }
+
+    #[test]
+    fn a_waiting_zero_is_private_until_a_turn_ends() {
+        let mut s = wolf();
+        pay(&mut s, 1, false, 0);
+        s.fights[0].queue[0].now.hp = 0;
+        let outside = show(&s, 2, "/bosses", NOW).unwrap();
+        assert!(!outside.contains("[KO]"));
+        assert!(show(&s, 1, "/bosses", NOW).unwrap().contains("0 HP left"));
+        s.fights[0].queue[0].now.hp = 1;
+        assert_eq!(show(&s, 2, "/bosses", NOW).unwrap(), outside);
+        play(&mut s, 100, vec![row(1, 0, 0), row(2, 5, 30)]);
+        assert!(show(&s, 3, "/bosses", NOW).unwrap().contains("[KO]"));
+    }
+
+    #[test]
+    fn paid_returns_count_before_and_after_resolution() {
+        let mut s = wolf();
+        play(&mut s, 100, vec![row(1, 5, 30)]);
+        for auto in [true, false] {
+            s.fights[0].queue.clear();
+            pay(&mut s, 1, auto, 0);
+            let h = show(&s, 1, "/bosses/history", NOW).unwrap();
+            assert!(h.contains("2 rounds · 5 dmg") && h.contains("Signed up for round 2"));
+            assert!(show(&s, 1, "/bosses", NOW).unwrap().contains("Participants (2)"));
+        }
+        play(&mut s, 90, vec![row(1, 10, 30)]);
+        let h = show(&s, 1, "/bosses/history", NOW).unwrap();
+        assert!(h.contains("2 rounds · 15 dmg") && !h.contains("Signed up"));
+    }
+
+    #[test]
+    fn refresh_keeps_the_fight_on_screen() {
+        for path in ["/bosses", "/bosses/1"] {
+            assert!(show(&wolf(), 1, path, NOW).unwrap().contains(r#"href="/bosses/1">Refresh"#));
+        }
+    }
+
+    #[test]
+    fn equal_threat_uses_the_latest_damage_order() {
+        let mut s = wolf();
+        let mut a = row(1, 0, 40);
+        a.turn.after.threat = 21;
+        play(&mut s, 100, vec![a, row(2, 10, 40)]);
+        assert!(show(&s, 1, "/bosses", NOW).unwrap().contains("Briar has aggro"));
+    }
+
+    #[test]
+    fn ties_remember_opening_damage_when_rows_are_trimmed() {
+        let mut s = wolf();
+        play(&mut s, 100, vec![row(2, 0, 40), row(3, 10, 40)]);
+        play(&mut s, 0, vec![row(2, 10, 30), row(3, 0, 30)]);
+        s.fights[0].past[0].rows.clear();
+        let html = show(&s, 1, "/bosses", NOW).unwrap();
+        assert!(html.contains("Top contributors:</h3><ol><li>Cedar"));
+    }
+
 }

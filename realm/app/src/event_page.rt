@@ -136,7 +136,7 @@ pub fn render(out: &mut String, g: &Game, now: u64) {
     if g.events.shared() {
         out.push_str("<p><b>Tip:</b> Boss encounters spawn during certain events. Rally other players to take them down for unique loot.</p>");
     }
-    let Some(w) = &g.events.world else {
+    if g.events.world.is_none() {
         if g.origin.is_none() {
             out.push_str(r#"<p>Only a named character can live in a land with events. <a href="/characters">Choose a character</a>.</p>"#);
         } else if g.events.shared() {
@@ -145,15 +145,15 @@ pub fn render(out: &mut String, g: &Game, now: u64) {
             let _ = write!(out, r#"<p>Your land is still quiet. Once started, they come and go on their own, also while nobody plays. This costs no turns and cannot be undone.</p>
 <form method="post" action="/play/events-start"><input type="hidden" name="rev" value="{}"><button>Start world events</button></form>"#, g.version);
         }
-        out.push_str("</div></section>");
-        return;
-    };
+    }
     out.push_str(r#"<a href="/events">Refresh</a></div>"#);
-    let here = world::zone(g);
-    let all = || w.events.iter().rev().filter(|e| e.zone != NONE.zone);
     if g.events.boss() != 0 {
         let _ = write!(out, r#"<h2>Active Boss Encounters</h2><a class="panel lair" href="/bosses">{}</a>"#, lair(g.events.boss()));
-    } else if all().next().is_none() {
+    }
+    let Some(w) = &g.events.world else { out.push_str("</section>"); return };
+    let here = world::zone(g);
+    let all = || w.events.iter().rev().filter(|e| e.zone != NONE.zone);
+    if g.events.boss() == 0 && all().next().is_none() {
         out.push_str(r#"<p class="panel">No active world events right now. Explore to discover them!</p>"#);
     }
     let group = |zone: u32| if zone == 0 { 0 } else if zone == here { 1 } else { 2 };
@@ -205,6 +205,10 @@ mod tests {
         member.events.join(None, 0);
         let html = page(&member, NOW);
         assert!(html.contains("Your party's land is still quiet.") && !html.contains("<form"));
+        member.events.join(None, 2);
+        let early = page(&member, NOW);
+        assert_eq!(early.matches("Active Boss Encounters").count(), 1);
+        assert!(early.contains("Deep Forest") && early.contains(">Refresh</a>"));
         let html = page(&land(&[]), NOW);
         assert!(html.contains("No active world events right now. Explore to discover them!") && !html.contains("<form"));
     }

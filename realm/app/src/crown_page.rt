@@ -19,11 +19,12 @@ pub fn score(number: u32, value: u64) -> String {
     format!("{}{}", if loss { "-" } else { "" }, amount(size))
 }
 
-pub fn tabs(out: &mut String, current: &str) {
+pub fn tabs(out: &mut String, current: &str, board: &str) {
     out.push_str(r#"<div class="rank-filters"><nav aria-label="Ranking views">"#);
     for (path, label) in [("/crowns", "Crowns"), ("/weekly", "Weekly"), ("/leaderboard", "Leaderboards"), ("/hall-of-fame", "Hall of Fame")] {
         let here = if path == current { r#" aria-current="true""# } else { "" };
-        let _ = write!(out, r#"<a href="{}"{}>{}</a>"#, path, here, label);
+        let suffix = if matches!(path, "/weekly" | "/leaderboard") && path != current { board } else { "" };
+        let _ = write!(out, r#"<a href="{}{}"{}>{}</a>"#, path, suffix, here, label);
     }
     out.push_str("</nav></div>");
 }
@@ -41,7 +42,7 @@ pub fn chips(out: &mut String, count: [u32; 3]) {
 pub struct Holder {
     pub member: u32,
     pub name: String,
-    pub title: &'static str,
+    pub title: Option<badges::Definition>,
     pub level: u32,
     /// Gold, silver and bronze.
     pub count: [u32; 3],
@@ -53,7 +54,7 @@ fn row(out: &mut String, rank: u32, h: &Holder, group: u32, mine: bool) {
     let _ = write!(out, r#"<article data-place="{}"{}><strong class="rank-place"><span aria-hidden="true">{}</span>#{}</strong>
 <div><h3><bdi>{}</bdi>{}</h3>"#, rank, if mine { r#" class="rank-me""# } else { "" }, medal, rank, escape_html(&h.name),
         if mine { " <small>You</small>" } else { "" });
-    if !h.title.is_empty() { let _ = write!(out, "<bdi>{}</bdi> · ", escape_html(h.title)); }
+    crate::badge_page::ranked(out, h.title.as_ref());
     let _ = write!(out, r#"Level {} · {}</div><div class="rank-score">"#, h.level, GROUPS.get(group as usize).copied().unwrap_or(""));
     chips(out, h.count);
     out.push_str("</div></article>");
@@ -69,7 +70,7 @@ pub fn collectors(holders: &[Holder], own: Option<usize>, around: bool, crowned:
     let mine = own.and_then(|own| ranked.iter().position(|row| row.id == own as u32));
     let (start, stop) = seasons::page(ranked.len() as u32, mine.map(|i| i as u32), None, around);
     let mut out = String::new();
-    tabs(&mut out, "/crowns");
+    tabs(&mut out, "/crowns", "");
     let _ = write!(out, "<p>On Monday at 00:00 UTC the three best gains of the week in every category win a crown.{}</p>", notice(crowned));
     let _ = write!(out, r#"<section data-total="{}" data-rank="{}" class="panel" aria-label="Crown Collectors">"#,
         ranked.len(), mine.map_or(0, |i| i + 1));
@@ -112,7 +113,7 @@ pub fn hall(book: &Book, wanted: Option<u32>) -> Result<String, &'static str> {
         None => list.first().copied(),
     };
     let mut out = String::new();
-    tabs(&mut out, "/hall-of-fame");
+    tabs(&mut out, "/hall-of-fame", "");
     let Some(shown) = shown else {
         out.push_str(r#"<section class="panel"><p>No seasonal results are archived yet.</p></section>"#);
         return Ok(out);
