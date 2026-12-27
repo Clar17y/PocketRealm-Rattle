@@ -43,6 +43,8 @@ pub struct Grant {
 }
 
 pub struct Points {
+    /// In the order that talents expects.
+    pub levels: [u32; 15],
     pub earned: i64,
     pub spent: i64,
     pub available: i64,
@@ -103,7 +105,8 @@ pub fn skill_level(tx: &mut Tx<'_>, player: &str, skill: &str) -> Work<i32> {
     }
 }
 
-/// skillPointService.ts:50 Write mode. The first lookup creates an empty allocation even before a later refusal.
+/// skillPointService.ts:50 The first lookup creates an empty allocation even before a later refusal. It reads before
+/// it writes, so a view can call it too.
 pub fn skill_points(tx: &mut Tx<'_>, player: &str) -> Work<Points> {
     let levels = levels(tx, player)?;
     let found = tx.ask("SELECT allocations::text FROM skill_point_allocations WHERE player_id=$1::text", &[&player])?;
@@ -113,7 +116,7 @@ pub fn skill_points(tx: &mut Tx<'_>, player: &str) -> Work<Points> {
         let first = rows::skill_point_allocations::SkillPointAllocation { player_id: player.to_string(), ..Default::default() };
         first.create(tx, &[])?.allocations
     };
-    points(&levels, json::read(raw.as_bytes()).ok_or(Fault::BadRow)?)
+    points(levels, &raw)
 }
 
 /// xpService.ts:26 Consumes one XP buff per grant. None loads guild modifiers.
@@ -248,8 +251,8 @@ const SKILLS: [&str; 15] = [
     "weaponsmithing", "armorsmithing", "leatherworking", "tailoring", "alchemy", "jewelcrafting",
 ];
 
-/// Stored levels, in the order expected by talents. Missing skills earn no points.
-pub fn levels(tx: &mut Tx<'_>, player: &str) -> Work<[u32; 15]> {
+/// Missing skills earn no points.
+fn levels(tx: &mut Tx<'_>, player: &str) -> Work<[u32; 15]> {
     let mut result = [1u32; 15];
     let rows = tx.ask("SELECT skill_type,level FROM player_skills WHERE player_id=$1::text", &[&player])?;
     for row in &rows {
@@ -271,11 +274,12 @@ pub fn talent(id: &str) -> Option<(u32, talents::Node)> {
     None
 }
 
-fn points(levels: &[u32; 15], raw: Json) -> Work<Points> {
-    let earned = i64::from(talents::earned(levels));
+/// The same view from levels that are loaded already and the stored text of the allocations.
+pub fn points(levels: [u32; 15], raw: &str) -> Work<Points> {
+    let earned = i64::from(talents::earned(&levels));
     let mut spent = 0i64;
     let mut unlocked_actions = Vec::new();
-    let allocations = match raw {
+    let allocations = match json::read(raw.as_bytes()).ok_or(Fault::BadRow)? {
         Json::Object(fields) if fields.iter().all(|(_, v)| matches!(v, Json::Number(_))) => fields,
         _ => Vec::new(),
     };
@@ -288,7 +292,7 @@ fn points(levels: &[u32; 15], raw: Json) -> Work<Points> {
         }
     }
     let available = earned.checked_sub(spent).ok_or(Fault::BadRow)?;
-    Ok(Points { earned, spent, available, allocations: Json::Object(allocations), unlocked_actions })
+    Ok(Points { levels, earned, spent, available, allocations: Json::Object(allocations), unlocked_actions })
 }
 
 pub fn age(now: u64, last: i64) -> u64 {

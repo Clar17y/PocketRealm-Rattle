@@ -1,12 +1,12 @@
 """Disposable database exercises for the battle service and routes."""
 from concurrent.futures import ThreadPoolExecutor
 import json
-from pathlib import Path
 import subprocess
 import sys
 import time
 
-from check import Proxy, Session, player, put, receipts, server, sql, turns, waits
+from check import Proxy, Session, player, put, receipts, server, soon, sql, turns, waits
+from settle import contracts, guild, numbers
 
 NOW = "TIMESTAMP '2026-06-17 12:00:00'"
 MOUSE = "49b2bb4e-feef-4000-8000-000000000100"
@@ -14,8 +14,7 @@ ZONE = "49b2bb4e-feef-4000-8000-000000000101"
 
 
 def prepare():
-    schema = Path.cwd().parent / "tree/realm/online/parts/battle/private.sql"
-    sql(schema.read_text())
+    # Exercise the server's first-write installation on a fresh database.
     sql(f"""
         INSERT INTO zones(id,name,travel_cost,zone_type) VALUES ('{ZONE}','Forest Edge',1,'wilderness'),('town','Millbrook',1,'town');
         INSERT INTO mob_families(id,name,site_noun_small,site_noun_medium,site_noun_large)
@@ -88,7 +87,7 @@ def adjacent(s):
 
 
 def manual(s):
-    who, path = site(523, 2, 0)
+    who, path = site(523, 2)
     def post(action):
         status, body, _ = s.ask("POST", path + action, who, {})
         assert status == 200, (action, status, body)
@@ -103,7 +102,7 @@ def manual(s):
         result = post("round")
         if result["outcome"] != "ongoing":
             break
-    assert result["siteCleared"]
+    assert result["siteCleared"], result
     status, body, _ = s.ask("POST", path + "round", who, {})
     assert status == 400 and body["error"]["code"] == "NO_COMBAT_SESSION"
     settled(who, 2)
@@ -113,10 +112,10 @@ def manual(s):
 def lost(s, proxy):
     for i, cut in enumerate(("before", "after", "late"), 524):
         who, path = site(i, 5)
-        # The first authenticated request also schedules a last-active write.
+        # The first authenticated request also schedules a last-active write behind its answer.
         # Let it commit before arming the proxy for the settlement.
         assert s.ask("GET", "/api/v1/templates/active", who)[0] == 200
-        assert sql(f"SELECT last_active_at={NOW} FROM players WHERE id='{who}'") == [["t"]]
+        soon(f"SELECT last_active_at={NOW} FROM players WHERE id='{who}'", [["t"]])
         before = receipts()
         proxy.plan = cut
         status, body, _ = s.ask("POST", path + "auto-resolve", who, {})
@@ -154,11 +153,41 @@ def plans(s):
     print("templates and practice including cooldown, no payment or persistent damage")
 
 
+def wilds(s):
+    """A guild member wins one fight. Then the mouse grows until it knocks him out."""
+    who, _ = site(529)
+    key = guild("wilds", who, contracts=[("kill_count", 0, 1000), ("kill_family", 4, 5)])
+    sql(f"UPDATE players SET home_town_id='town',gold=1000 WHERE id='{who}'")
+    def fight():
+        return s.ask("POST", "/api/v1/combat/start", who, {"zoneId": ZONE, "mobTemplateId": MOUSE})[:2]
+    status, body = fight()
+    assert status == 200 and body["combat"]["outcome"] == "victory", (status, body)
+    paid = {"kill_count": (1, "active"), "kill_family": (5, "completed")}, [1, 51, 125, 7]
+    assert (contracts(key), numbers(key)) == paid, (contracts(key), numbers(key))
+    sql(f"UPDATE mob_templates SET level=100,hp=100000,accuracy=1000,damage_min=1000,damage_max=1000 WHERE id='{MOUSE}'")
+    gold = 1000
+    for fights in range(2, 20):
+        status, body = fight()
+        assert status == 200 and body["combat"]["outcome"] == "defeat", (status, body)
+        end = body["combat"]["fleeResult"]
+        gold -= end["goldLost"]
+        if end["outcome"] == "knockout":
+            break
+    assert end["isRecovering"] and end["recoveryCost"] == body["combat"]["playerMaxHp"] and end["remainingHp"] == 0, end
+    assert body["combat"]["respawnedTo"] == {"townId": "town", "townName": "Millbrook"}, body
+    assert sql(f"SELECT gold,current_zone_id,is_recovering FROM players WHERE id='{who}'") == [[str(gold), "town", "t"]]
+    assert sql(f"SELECT total_turns_spent,total_deaths FROM player_stats WHERE player_id='{who}'") == [[str(50 * fights), "1"]]
+    assert (contracts(key), numbers(key)) == paid, "a lost fight owes nothing"
+    status, body = fight()
+    assert status == 400 and body["error"]["code"] == "IS_RECOVERING", (status, body)
+    print("a victory pays guild and contracts once, a knockout costs gold and ends at home")
+
+
 def routes(names):
     prepare()
     proxy = Proxy()
     with server("./standstill", proxy.url, WORKERS=4) as s:
-        for test in (contest, adjacent, manual, lost, plans):
+        for test in (contest, adjacent, manual, lost, plans, wilds):
             if not names or test.__name__ in names:
                 test(s, proxy) if test is lost else test(s)
 
@@ -166,7 +195,7 @@ def routes(names):
 def fighters(settle):
     who = player(1)
     sql(f"""
-        INSERT INTO zones(id,name,travel_cost) VALUES ('field','Field',1);
+        INSERT INTO zones(id,name,travel_cost,is_starter) VALUES ('field','Field',1,false),('town','Town',1,false),('start','Start',1,true);
         INSERT INTO mob_templates(id,name,zone_id,hp,accuracy,defence,evasion,damage_min,damage_max,xp_reward)
             VALUES ('mouse','Mouse','field',8,8,0,0,1,2,12);
         INSERT INTO player_skills(id,player_id,skill_type,level,xp) VALUES ('s','{who}','magic',2,80);
@@ -186,12 +215,13 @@ def fighters(settle):
     subprocess.run(["bin/fighter_trial", "settle" if settle else "read"], check=True, timeout=60)
     assert sql(f"SELECT kills FROM player_bestiary WHERE player_id='{who}'") == [[str(2 + settle)]]
     assert sql(f"SELECT kills FROM player_bestiary_prefixes WHERE player_id='{who}'") == [[str(1 + settle)]]
-    assert sql("SELECT quantity FROM items WHERE id='potion'") == [[str(2 + settle)]]
+    assert sql("SELECT quantity FROM items WHERE id='potion'") == [[str(2 + 3 * settle)]]
     assert sql("SELECT quantity FROM items WHERE id='spare'") == [["4"]]
-    assert sql(f"SELECT count(*) FROM items WHERE owner_id='{who}'") == [[str(3 + settle)]]
+    assert sql(f"SELECT count(*) FROM items WHERE owner_id='{who}'") == [[str(3 + 2 * settle)]]
     if settle:
         assert sql("SELECT xp FROM player_skills WHERE id='s'") == [["92"]]
-    print("fighters passed", "with settlement" if settle else "reads and bestiary")
+        assert sql("SELECT count(*) FROM player_stats WHERE total_deaths>0") == [["0"]]
+    print("fighters passed", "with settlement, a full bag and lost fights" if settle else "reads and bestiary")
 
 
 if __name__ == "__main__":
