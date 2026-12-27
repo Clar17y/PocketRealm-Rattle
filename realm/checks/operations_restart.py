@@ -179,7 +179,9 @@ class Host:
         html = expect(reply, status).decode()
         require("Set-Cookie" not in reply[1] and reply[1].get_content_type() == "text/html", "a page of the desk")
         page = Page(html)
-        require(all(link in ("/characters", "/") or link.startswith(DESK) for link in page.links), "links of the desk")
+        # The foot of every page leads to the wiki, which needs no session.
+        require(page.links.count("/wiki") == 1, "one link to the wiki")
+        require(all(link in ("/characters", "/", "/wiki") or link.startswith(DESK) for link in page.links), "links of the desk")
         require(not any(secret in html for secret in SECRETS - {self.csrf}), "no credentials on a page")
         return page
 
@@ -918,7 +920,7 @@ if __name__ == "__main__":
     parser.add_argument("assets", type=Path)
     args = parser.parse_args()
     try:
-        print(canonical(run((args.binary, args.assets))))
+        print(canonical(run((args.binary.resolve(), args.assets.resolve()))))
     except Exception as exc:
         # Helper exceptions can contain private bytes.
         tb = exc.__traceback__

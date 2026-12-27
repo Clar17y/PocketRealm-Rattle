@@ -456,14 +456,15 @@ def joined(story):
         whole = files(twin)
     for _ in range(50):
         with root(before) as save:
-            with clock(at), party.server(story.app, save, RESUME, known=NAMES) as live, watched(save) as read:
+            with clock(at), watched(save) as read, party.server(story.app, save, RESUME, known=NAMES) as live:
                 a = Seat(live, A)
+                require(read() == ["copies"], "only the copy of the day before the seat")
                 a.client.request("/play/season-join", a.client.fields(1, name="Moss"), abandon=True)
-                while not read(0.02):
+                while len(read(0.02)) == 1:
                     require(live.proc.poll() is None, "running game")
                 live.proc.kill()
                 live.proc.wait(timeout=5)
-                wrote = read()
+                wrote = read()[1:]
             require(wrote[0] == SEASONS, "the seat is the first file")
             if len(wrote) == 1:
                 story.finish(save, at, whole)

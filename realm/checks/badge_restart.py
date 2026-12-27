@@ -221,7 +221,7 @@ def discovery(data, turns, elapsed, credit):
     x[278] = 29900
     x[-1:] = [1, 100, 5, 3, 1, 0, 0, 0, 0]
     check("automatic exits", journey.report(x)[-1], [[100, 5, 3, 1, 0, 0, 0, 0]])
-    g.play("/play/explore", "discovered", page="/explore", body=journey.pack(x), tier=4, turns=100)
+    g.play("/play/explore", "discovered", page="/explore", body=journey.pack(x), tier=4, focus=0, turns=100)
     g.denials.append(refusal(TITLE, "NO_TITLE_REWARD", 13))
     amount = data["catalogue"][13]["reward"][1]
     effective = min(64800, x[1] + elapsed//1000)
@@ -281,6 +281,8 @@ def button(page, post):
                 check("editable limit", int(f["min"]) <= int(value) <= int(f["max"]), True)
             elif key == "tier":
                 check("tier offered", f'<option value="{value}"' in page.html, True)
+            elif key == "focus":
+                check("nothing to look for", f'<option value="{value}" selected>None</option>' in page.html, True)
             elif f.get("value") != value:
                 break
             actual[key] = value

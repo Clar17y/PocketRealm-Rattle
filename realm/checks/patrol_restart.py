@@ -267,8 +267,17 @@ class Campaign:
         self.post(EXPLORE, t, tier=t["tier"], turns=t["offered"])
 
 
+def browsed(path, form):
+    """What the browser sends. An exploration also says what to look for, here nothing."""
+    if not path.endswith(EXPLORE):
+        return form
+    *others, turns = form.items()
+    return dict([*others, ("focus", 0), turns])
+
+
 def check_form(port, game, step):
     travel = step.path.endswith(TRAVEL)
+    form = browsed(step.path, step.form)
     path = (f"/c/{game.owner}" if game.owner else "") + ("/map" if travel else "/explore")
     reply = request(port, path)
     page = Editor(scoped(reply, game.owner, step.form["rev"]).html if game.owner else ok(reply))
@@ -276,16 +285,16 @@ def check_form(port, game, step):
     for action, fields in page.forms:
         if action != step.path:
             continue
-        if [f["name"] for f in fields] != list(step.form):
+        if [f["name"] for f in fields] != list(form):
             continue
-        if not all(f["value"] == str(step.form[f["name"]]) for f in fields if f.get("type") == "hidden"):
+        if not all(f["value"] == str(form[f["name"]]) for f in fields if f.get("type") == "hidden" or f["name"] == "focus"):
             continue
         matches.append(fields)
     check("matching journey form", len(matches), 1)
     if not travel:
         turns = matches[0][-1]
-        check("offer bounds", int(turns["min"]) <= step.form["turns"] <= int(turns["max"]), True)
-        check("tier offered", str(step.form["tier"]) in matches[0][-2]["options"], True)
+        check("offer bounds", int(turns["min"]) <= form["turns"] <= int(turns["max"]), True)
+        check("tier offered", str(form["tier"]) in matches[0][-3]["options"], True)
 
 
 def replay(binary, assets, game, counts):
@@ -299,12 +308,12 @@ def replay(binary, assets, game, counts):
             with ExitStack() as servers:
                 port = servers.enter_context(resume(binary, assets, save, NOW))
                 for step in game.steps:
-                    attempt = step.path, step.form
+                    attempt = step.path, browsed(step.path, step.form)
                     if step.trip:
                         with preserved(target):
                             check_form(port, game, step)
                         if game.owner and not logs:
-                            reject(port, target, step.path, step.form | dict(player=SECOND), 400, "WRONG_CHARACTER")
+                            reject(port, target, step.path, attempt[1] | dict(player=SECOND), 400, "WRONG_CHARACTER")
                             counts["WRONG_CHARACTER"] += 1
                         if game.owner and step.path.endswith(TRAVEL):
                             unread(port, *attempt, target)

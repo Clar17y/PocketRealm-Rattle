@@ -11,7 +11,7 @@ import sys
 
 from arrival_restart import ROOT, sibling
 from compare import canonical, check, request
-from hunt_compare import compare_bytes
+from hunt_compare import before_history, compare_bytes
 from hunt_restart import patch
 from journey_compare import LIMIT
 from lifecycle import NOW, fixture, ok, preserved, reject
@@ -54,7 +54,8 @@ def exercise(binary, assets):
             with resume(binary, assets, root, NOW) as port:
                 ok(request(port, route, fields))
                 saved = target.read_bytes()
-                check("new history", saved.startswith(b"PR20 ") and len(saved) <= LIMIT, True)
+                older = before_history(saved)
+                check("new history", older.startswith(b"PR20 ") and len(saved) <= LIMIT, True)
                 page = ok(request(port, path))
             with resume(binary, assets, root, NOW) as port, preserved(target):
                 check("journal after restart", ok(request(port, path)), page)
@@ -62,8 +63,8 @@ def exercise(binary, assets):
                 compare_bytes(target.read_bytes(), saved)
                 if owner:
                     compare_bytes(root.read_bytes(), ROOT)
-            after.update(saved)
-            longest = max(longest, len(saved))
+            after.update(older)
+            longest = max(longest, len(older))
             fights = page.count('<details class="ambush">')
             counts["journeys"] += 1
             counts["named"] += int(bool(owner))

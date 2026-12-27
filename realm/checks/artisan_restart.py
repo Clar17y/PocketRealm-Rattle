@@ -324,7 +324,7 @@ def replay(binary, assets, rows, steps):
                         check("sale price", f'{row["price"]} gold each' in page, True)
                         check("sale key", f'name="item" value="{item}"' in page, True)
                         if item == MANA:
-                            check("mana", "1 in pack · 2 gold each · Combat only" in page, True)
+                            check("mana", "1 in pack · 2 gold each</p><p>Restores 25 mana · Combat only</p>" in page, True)
                     reject(port, save, path, dict(body, quantity=99), 400, "INVALID_QUANTITY")
                 page = commit(port, save, path, body, raw)
                 if path == "/play/sell-world":

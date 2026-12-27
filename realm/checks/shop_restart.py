@@ -212,6 +212,9 @@ def interrupted(app, raw, paid, at, post):
         with fixture(raw) as save, controlled(app[0]) as (program, hand):
             hand.clock(at)
             with instance(program, app[1], save.parent, at) as (port, proc):
+                # The first request of a day also puts a copy of the folder in place.
+                with preserved(save):
+                    ok(request(port, SHOP))
                 hand.stop(replaced)
                 try:
                     request(port, *post)

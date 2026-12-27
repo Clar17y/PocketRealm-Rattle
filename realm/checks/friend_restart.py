@@ -178,8 +178,10 @@ def guard(save, change=None, expected=None):
     if change is not None:
         old = before.pop(change)
         new = after.pop(change)
+        # A function decides when a part of the record is checked elsewhere.
         choices = expected if isinstance(expected, tuple) else (expected,)
-        require(old[0] != new[0] and new[2] in choices, "atomic replacement and exact record")
+        exact = expected(new[2]) if callable(expected) else new[2] in choices
+        require(old[0] != new[0] and exact, "atomic replacement and exact record")
     require(before == after, "unrelated or refused write")
 
 

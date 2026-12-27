@@ -25,6 +25,7 @@ from build_restart import player
 from compare import canonical, check, request
 from controlled import controlled
 from friend_restart import A, B, NAMES, expect, guard, require, world as circle
+from hunt_compare import before_history
 from hunt_restart import patch
 from lifecycle import NOW, error, fixture, ok, preserved
 from mail_restart import FIRST, INITIAL, files as mail_files, interrupted, root, verify
@@ -150,7 +151,7 @@ def journeys(app, texts):
                     noted = "Local record only" in page
                     outcome = 0
                     if record:
-                        head = raw.split(b" PR", 1)[0].split()
+                        head = before_history(raw).split(b" PR", 1)[0].split()
                         outcome = int(head[-2])
                         count = int(head[4])
                         check("nothing else started", count, record[2] + (outcome == 2))
@@ -184,7 +185,7 @@ def influence(app):
             fought = named.view(port, name, 3, "/play/fight", mob=1).html
             require("+30% HP" in fought, "badge of the fight")
             marks = {0: [(6, 0), (8, 0)]}
-            check("kept", target.read_bytes().startswith(header(strong, marks)), True)
+            check("kept", before_history(target.read_bytes()).startswith(header(strong, marks)), True)
         with resume(*app, save, NOW + 7 * HOUR) as port:
             again = named.view(port, name, 4, "/encounter").html
             require("+30% HP" in again and "+25% DMG" in again, "badge of the old fight")
@@ -383,7 +384,7 @@ def finds_together(app, held, hand):
             require("Active in Forest Edge" in b.page(b.request("/events")).html, "seen by the others")
         after = {path.name: info[2] for path, info in party.saves(save).items()}
     require(sorted(name for name in after if after[name] != folder[name]) == [EVENTS, FINDER], "two files")
-    require(after[FINDER].startswith(header(None, found=(2, 0))), "finder's note")
+    require(before_history(after[FINDER]).startswith(header(None, found=(2, 0))), "finder's note")
     checked, drawn, count, template, zone, target, start = unpack_from("<QIBBBBQ", after[EVENTS], len(quiet) - 13)
     check("the find", (checked, drawn, count, zone, target, start), (NOW, 7, 1, 1, 0, NOW))
     pending = events_file(QUIET, (1, 2500, 1, NOW, before))
