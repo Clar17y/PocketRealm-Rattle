@@ -13,6 +13,7 @@ All operations use the caller's transaction. The caller holds the player for wri
   and clamp remaining durability at zero before rounding to hundredths.
 - A break is reported only on the transition from positive durability to zero. The warning is reported only
   when a still-working item crosses from above ten percent to at most ten percent. The two flags cannot coincide.
+  Battles, ambushes and duels report the same seven loss fields in the same order.
 
 `src/rules.rt` specifies the warning predicate. The database trial in `parts/goods/trials` checks slot initialization,
 real stat totals, wear, broken equipment and missing durability.

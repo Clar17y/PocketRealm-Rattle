@@ -11,6 +11,9 @@ use rows::player_skills::PlayerSkill;
 use onlineworks::{Fault, Tx, Work};
 use json::Json;
 
+mod trees;
+pub use trees::{parents, tree, trees};
+
 pub use attributes::Stats;
 
 pub struct Progression {
@@ -359,5 +362,16 @@ mod tests {
         assert_eq!(second.skill_points_gained, 1);
         assert_eq!(second.new_daily_xp_gained, 152);
         assert!(award(&s, &p, 152, 0.25, 43_199_999).unwrap().0.at_daily_cap);
+    }
+}
+
+pub fn grant_json(g: &Grant) -> Json {
+    json::object! {
+        "skillType": g.skill_type.as_str(), "xpGained": g.xp_gained, "xpAfterEfficiency": g.boosted_xp_after_efficiency,
+        "efficiency": g.efficiency, "leveledUp": g.skill_leveled_up, "newLevel": g.new_level, "atDailyCap": g.at_daily_cap,
+        "newTotalXp": g.new_total_xp as f64, "newDailyXpGained": f64::from(g.new_daily_xp_gained),
+        "characterXpGain": g.character_xp_gain, "characterXpAfter": g.character_xp_after as f64,
+        "characterLevelBefore": f64::from(g.character_level_before), "characterLevelAfter": g.character_level_after,
+        "attributePointsAfter": f64::from(g.attribute_points_after), "characterLeveledUp": g.character_leveled_up
     }
 }

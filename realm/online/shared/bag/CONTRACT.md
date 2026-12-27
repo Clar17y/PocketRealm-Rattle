@@ -13,6 +13,9 @@ All operations use the caller's transaction. The caller holds the player for wri
   on carried stacks only and deducts up to the recorded number of doses.
 - Material totals cover all owned rows. Joined reads share one column layout and decoder with the goods routes.
   Partial updates include only requested fields. Loot merges deduplicate IDs and prefer new IDs over updated IDs.
+- Resolve missing loot names together. Keep every drop in its original position, including repeated templates,
+  and preserve nonempty names. Missing templates give a null item name. A site material uses its template ID
+  as the fallback instead.
 - Overflow merges entries without bonus stats or maximum durability by template and rarity. An opaque session is
   scoped to its owner and expires after 600 seconds. Startup installs the private table before any claims.
   Reading leaves the session intact. Taking deletes and returns one unexpired session in the caller's transaction.

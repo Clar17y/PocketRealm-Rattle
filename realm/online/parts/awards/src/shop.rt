@@ -12,16 +12,7 @@ use std::collections::{HashMap, HashSet};
 
 const XP_WINDOW_MS: i64 = 12 * 60 * 60 * 1000;
 
-const CONTRACT_KEYS: [&str; 8] = [
-    "kill_count",
-    "kill_family",
-    "boss_rounds",
-    "craft_items",
-    "craft_rare",
-    "gather_actions",
-    "exploration_turns",
-    "pvp_wins",
-];
+use onlinetax::CONTRACT_KEYS;
 
 fn contract_index(key: &str) -> Option<u32> {
     CONTRACT_KEYS.iter().position(|k| *k == key).map(|i| i as u32)

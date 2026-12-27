@@ -66,6 +66,16 @@ pub struct State { pub turns: u64, pub wait: Option<u64>, pub last: u64 }
 
 pub enum Change { Invalid, Missing, Insufficient, Saved(bank::Step) }
 
+/// The common HTTP result. Credits and callers with a different zero-cost rule check that first.
+pub fn checked_change(tx: &mut Tx<'_>, player: &str, amount: u32, refund: bool) -> Work<Result<bank::Step, api::Refusal>> {
+    Ok(match change(tx, player, amount, refund)? {
+        Change::Invalid => Err(api::refusal(400, "INVALID_TURNS", "Turn spend amount must be a positive integer")),
+        Change::Missing => Err(api::refusal(404, "NOT_FOUND", "Turn bank not found")),
+        Change::Insufficient => Err(api::refusal(400, "INSUFFICIENT_TURNS", "Insufficient turns")),
+        Change::Saved(step) => Ok(step),
+    })
+}
+
 pub fn state(tx: &mut Tx<'_>, player: &str) -> Work<Option<State>> {
     let now = tx.now;
     let Some(bank) = read(tx, player, now)? else { return Ok(None) };

@@ -22,16 +22,7 @@ fn chance(line: &Line) -> f64 {
     f64::from_bits(raid::chance(line.score, line.avoid).to_bits())
 }
 
-// The storage driver writes 16 significant digits to JSON columns. The immediate response keeps the original roll.
-pub fn stored(value: &mut Json) -> Work<()> {
-    match value {
-        Json::Number(n) if n.fract() != 0.0 => { *n = format!("{n:.15e}").parse().map_err(|_| Fault::BadRow)?; }
-        Json::List(items) => for item in items { stored(item)?; },
-        Json::Object(fields) => for (_, item) in fields { stored(item)?; },
-        _ => {}
-    }
-    Ok(())
-}
+pub use onlineprogress::shorten as stored;
 
 fn roll(line: &Line) -> f64 { f64::from(line.word) / 4_294_967_296.0 }
 
