@@ -17,6 +17,7 @@ type Visits = Arc<Mutex<BTreeMap<String, u64>>>;
 pub struct Game {
     pub board: Arc<Board>,
     pub secret: Vec<u8>,
+    pub ttl: onlineentry::Lifetimes,
     pub stopping: bool,
     pub seed: fn(&str) -> Option<u32>,
     pub trial: bool,
@@ -195,20 +196,37 @@ pub fn health(path: &str, stopping: bool, well: bool) -> Option<Dispatch> {
 }
 
 /// How a part of the game takes its requests.
-type Part = fn(&Route, &Input, Option<&Claims>, &str, u32) -> Result<Option<Box<dyn Act + Send>>, Refusal>;
+struct Part {
+    handles: fn(&Route) -> bool,
+    route: fn(&Route, &Input, Option<&Claims>, &str, u32) -> Result<Option<Box<dyn Act + Send>>, Refusal>,
+}
+
+// Until each part exports handles, match its route families here, on segment boundaries.
+fn under(route: &Route, roots: &[&str]) -> bool {
+    let path = route.path.strip_prefix("/api/v1/").unwrap_or("");
+    roots.iter().any(|root| path.strip_prefix(*root).is_some_and(|tail| tail.is_empty() || tail.starts_with('/')))
+}
 
 const PARTS: &[Part] = &[
-    onlineawards::route, onlinebattle::route, onlinegoods::route,
-    onlinehall::route, onlinehero::route, onlineoffice::route, onlinepeople::route,
-    onlinerounds::route, onlineworld::route,
+    Part { route: onlineawards::route, handles: |r| under(r, &["achievements", "quests", "shop", "leaderboard", "admin/tokens"]) },
+    Part { route: onlinebattle::route, handles: |r| under(r, &["combat", "training", "templates"]) },
+    Part { route: onlinegoods::route, handles: |r| under(r, &["crafting", "inventory", "equipment", "vex", "admin/items", "player/equipment"]) },
+    Part { route: onlinehall::route, handles: |r| under(r, &["guild", "admin/guild"]) },
+    Part { route: onlinehero::route, handles: onlinehero::handles },
+    Part { route: onlineoffice::route, handles: |r| under(r,
+        &["casino", "support", "seasons", "admin/analytics", "admin/premium", "admin/seasons"]) },
+    Part { route: onlinepeople::route, handles: |r| under(r, &["chat", "friends", "pvp"]) },
+    Part { route: onlinerounds::route, handles: |r| under(r,
+        &["boss", "events", "expedition", "admin/boss", "admin/events", "admin/expedition", "admin/scheduler-status"]) },
+    Part { route: onlineworld::route, handles: onlineworld::handles },
 ];
 
-/// The first part that takes the request has it.
+/// Only the owner sees the checked input.
 fn action(parts: &[Part], route: &Route, input: Input, claims: Option<&Claims>, id: &str, seed: u32)
     -> Result<Box<dyn Act + Send>, Refusal>
 {
-    for part in parts {
-        if let Some(action) = part(route, &input, claims, id, seed)? { return Ok(action); }
+    if let Some(part) = parts.iter().find(|part| (part.handles)(route)) {
+        if let Some(action) = (part.route)(route, &input, claims, id, seed)? { return Ok(action); }
     }
     // A part that never looks at the state of a marked route leaves the wrong fields to us.
     Err(if let Input::Refused(error) = input { error } else { refusal(404, "NOT_FOUND", "Not found") })
@@ -344,7 +362,7 @@ impl Game {
         }
         let input = routes::check(a.route, &a.call)?;
         if onlineentry::handles(a.route) {
-            let request = onlineentry::route(a.route, input, a.claims, a.trace.id, a.seed, &self.secret, now)?;
+            let request = onlineentry::route(a.route, input, a.claims, a.trace.id, a.seed, &self.secret, now, self.ttl)?;
             return Ok(if request.password() { Dispatch::Password(request) } else { Dispatch::prepared(request) });
         }
         Ok(Dispatch::Do(action(PARTS, a.route, input, a.claims.as_ref(), &a.trace.id, a.seed)?, None))
@@ -357,7 +375,18 @@ mod tests {
 
     type Taken = Result<Option<Box<dyn Act + Send>>, Refusal>;
 
-    fn nobody(_: &Route, _: &Input, _: Option<&Claims>, _: &str, _: u32) -> Taken { Ok(None) }
+    #[test]
+    fn exactly_one_owner_for_each_route() {
+        assert_eq!(routes::ROUTES.len(), 238);
+        let mut entry = 0;
+        for route in routes::ROUTES {
+            let here = usize::from(health(route.path, false, true).is_some()) + usize::from(onlineentry::handles(route));
+            let others = PARTS.iter().filter(|part| (part.handles)(route)).count();
+            assert_eq!(here + others, 1, "{}", route.path);
+            entry += here;
+        }
+        assert_eq!(entry, 19);
+    }
 
     fn owner(_: &Route, input: &Input, _: Option<&Claims>, _: &str, _: u32) -> Taken {
         if let Input::Refused(_) = input { return Err(refusal(403, "FORBIDDEN", "Not a member")); }
@@ -367,15 +396,18 @@ mod tests {
     #[test]
     fn the_owner_of_a_marked_route_answers_before_its_wrong_fields_count() {
         let (route, _) = routes::find(routes::Method::Get, "/api/v1/guild/a/log").unwrap();
+        let nobody = Part { handles: |_| false, route: owner };
+        let owner = Part { handles: |_| true, route: owner };
         let wrong = || Input::Refused(refusal(400, "VALIDATION_ERROR", "Wrong"));
         let status = |parts: &[Part], input: Input| match action(parts, route, input, None, "", 0) {
             Ok(_) => 200,
             Err(error) => error.status,
         };
-        assert_eq!(status(&[nobody, owner], wrong()), 403);
-        assert_eq!(status(&[nobody], wrong()), 400);
-        assert_eq!(status(&[nobody, owner], Input::Empty), 200);
-        assert_eq!(status(&[nobody], Input::Empty), 404);
+        let parts = [nobody, owner];
+        assert_eq!(status(&parts, wrong()), 403);
+        assert_eq!(status(&parts[..1], wrong()), 400);
+        assert_eq!(status(&parts, Input::Empty), 200);
+        assert_eq!(status(&parts[..1], Input::Empty), 404);
     }
 
     #[test]

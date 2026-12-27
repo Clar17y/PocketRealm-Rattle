@@ -92,7 +92,7 @@ fn floor_bucket(ms: i64, bucket_secs: i64) -> i64 {
     ms.div_euclid(size).saturating_mul(size)
 }
 
-// ── In-memory request latency accumulator (for live runtime) ────────────────
+// â”€â”€ In-memory request latency accumulator (for live runtime) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[derive(Default)]
 struct SampleBucket {
@@ -204,11 +204,11 @@ impl Act for FlushLatency {
             };
             let _ = row.create(tx, &[]);
         }
-        Ok(Done { status: 204, ..Done::default() })
+        Ok(no_content(Vec::new()))
     }
 }
 
-// ── Route implementations ───────────────────────────────────────────────────
+// â”€â”€ Route implementations â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 impl Office {
     pub(super) fn grant_premium(&self, tx: &mut Tx<'_>, input: &GrantPremium) -> Work<Done> {

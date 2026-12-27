@@ -1,0 +1,23 @@
+//! Public world event routes: GET /events/zone/:zoneId, GET /events/:id.
+//! Source: apps/api/src/routes/worldEvents.ts.
+
+use json::{Json, object};
+use onlineevents::{by_id, to_json};
+use onlineparts::{json, refused};
+use onlineworks::{Done, Tx, Work};
+
+pub fn by_zone(tx: &mut Tx<'_>, zone_id: &str) -> Work<Done> {
+    let active = onlineevents::active(tx, Some(zone_id))?;
+    let mut items = Vec::with_capacity(active.len());
+    for ev in &active {
+        items.push(to_json(ev)?);
+    }
+    Ok(json(200, &object! { "events": Json::List(items) }))
+}
+
+pub fn detail(tx: &mut Tx<'_>, id: &str, request_id: &str) -> Work<Done> {
+    let Some(ev) = by_id(tx, id)? else {
+        return Ok(refused(&api::refusal(404, "NOT_FOUND", "Event not found"), request_id));
+    };
+    Ok(json(200, &object! { "event": to_json(&ev)? }))
+}

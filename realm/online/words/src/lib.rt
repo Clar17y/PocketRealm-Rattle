@@ -52,8 +52,8 @@ fn name(text: &str) -> bool {
 
 fn field(line: &str) -> Result<(&str, &str), u16> {
     let (key, value) = line.split_once(':').ok_or(400u16)?;
-    if !name(key) || !value.bytes().all(|c| (0x20..0x7f).contains(&c) || c == b'\t') { return Err(400); }
-    Ok((key, value.trim()))
+    if !name(key) || !value.bytes().all(|c| (c >= 0x20 && c != 0x7f) || c == b'\t') { return Err(400); }
+    Ok((key, value.trim_matches(|c| c == ' ' || c == '\t')))
 }
 
 fn has(value: &str, token: &str) -> bool {
@@ -89,7 +89,7 @@ fn start(line: &str) -> Result<(Request, bool), u16> {
         "PATCH" => Method::Patch,
         "DELETE" => Method::Delete,
         "OPTIONS" => Method::Options,
-        _ => return Err(405),
+        _ => return Err(400),
     };
     let old = match version { "HTTP/1.1" => false, "HTTP/1.0" => true, _ => return Err(505) };
     if !target.starts_with('/') && !(target == "*" && method == Method::Options) { return Err(400); }

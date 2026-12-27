@@ -46,7 +46,7 @@ struct Collector {
     groups: HashMap<&'static str, u32>,
 }
 
-fn crown_group(category: &str) -> Option<&'static str> {
+pub(super) fn crown_group(category: &str) -> Option<&'static str> {
     match category {
         "pvp_rating" | "pvp_wins" | "pvp_best_rating" | "pvp_win_streak" => Some("pvp"),
         "total_kills" | "boss_damage" => Some("combat"),
@@ -117,7 +117,8 @@ fn query_crowns(tx: &mut Tx<'_>) -> Work<Vec<Collector>> {
             _ => continue,
         }
         if let Some(g) = crown_group(&cat) {
-            *entry.groups.entry(g).or_insert(0) += 1;
+            let count = entry.groups.entry(g).or_insert(0);
+            *count = count.saturating_add(1);
         }
     }
 
@@ -155,108 +156,28 @@ fn format_collector(c: &Collector, rank: usize) -> Json {
     obj
 }
 
-fn load_category_rows(tx: &mut Tx<'_>, category: &str, season_id: Option<&str>) -> Work<Vec<BoardRow>> {
-    let rows = match category {
-        "pvp_rating" | "pvp_wins" | "pvp_best_rating" | "pvp_win_streak" => {
-            let col = match category {
-                "pvp_rating" => "pr.rating",
-                "pvp_wins" => "pr.wins",
-                "pvp_best_rating" => "pr.best_rating",
-                _ => "pr.win_streak",
-            };
-            let sql = format!(
-                "SELECT p.id,p.username,p.character_level,{col}::bigint,p.is_bot,(a.role='admin'),p.active_title \
-                 FROM pvp_ratings pr JOIN players p ON p.id=pr.player_id JOIN accounts a ON a.id=p.account_id \
-                 WHERE p.season_id IS NOT DISTINCT FROM $1::text \
-                 ORDER BY {col}::bigint DESC, p.id COLLATE \"C\" DESC"
-            );
-            tx.ask(&sql, &[&season_id])?
-        }
-        "character_level" | "character_xp" => {
-            let col = if category == "character_level" { "p.character_level::bigint" } else { "p.character_xp::bigint" };
-            let sql = format!(
-                "SELECT p.id,p.username,p.character_level,{col},p.is_bot,(a.role='admin'),p.active_title \
-                 FROM players p JOIN accounts a ON a.id=p.account_id \
-                 WHERE p.is_bot=false AND p.season_id IS NOT DISTINCT FROM $1::text \
-                 ORDER BY {col} DESC, p.id COLLATE \"C\" DESC"
-            );
-            tx.ask(&sql, &[&season_id])?
-        }
-        "total_skill_level" => {
-            tx.ask(
-                "SELECT p.id,p.username,p.character_level,SUM(ps.level)::bigint,p.is_bot,(a.role='admin'),p.active_title \
-                 FROM player_skills ps JOIN players p ON p.id=ps.player_id JOIN accounts a ON a.id=p.account_id \
-                 WHERE p.is_bot=false AND p.season_id IS NOT DISTINCT FROM $1::text \
-                 GROUP BY p.id,p.username,p.character_level,p.is_bot,a.role,p.active_title \
-                 ORDER BY SUM(ps.level)::bigint DESC, p.id COLLATE \"C\" DESC",
-                &[&season_id],
-            )?
-        }
-        "total_kills" => {
-            tx.ask(
-                "SELECT p.id,p.username,p.character_level,SUM(pb.kills)::bigint,p.is_bot,(a.role='admin'),p.active_title \
-                 FROM player_bestiary pb JOIN players p ON p.id=pb.player_id JOIN accounts a ON a.id=p.account_id \
-                 WHERE p.is_bot=false AND p.season_id IS NOT DISTINCT FROM $1::text \
-                 GROUP BY p.id,p.username,p.character_level,p.is_bot,a.role,p.active_title \
-                 ORDER BY SUM(pb.kills)::bigint DESC, p.id COLLATE \"C\" DESC",
-                &[&season_id],
-            )?
-        }
-        "boss_damage" => {
-            tx.ask(
-                "SELECT p.id,p.username,p.character_level,SUM(bp.total_damage)::bigint,p.is_bot,(a.role='admin'),p.active_title \
-                 FROM boss_participants bp JOIN players p ON p.id=bp.player_id JOIN accounts a ON a.id=p.account_id \
-                 WHERE p.is_bot=false AND p.season_id IS NOT DISTINCT FROM $1::text \
-                 GROUP BY p.id,p.username,p.character_level,p.is_bot,a.role,p.active_title \
-                 ORDER BY SUM(bp.total_damage)::bigint DESC, p.id COLLATE \"C\" DESC",
-                &[&season_id],
-            )?
-        }
-        "guild_level" | "guild_renown" | "guild_members" => {
-            let sql = match category {
-                "guild_level" => "SELECT g.id,'['||g.tag||'] '||g.name,g.level,g.level::bigint,false,false,NULL::text \
-                    FROM guilds g WHERE g.season_id IS NOT DISTINCT FROM $1::text \
-                    ORDER BY g.level::bigint DESC, g.id COLLATE \"C\" DESC",
-                "guild_renown" => "SELECT g.id,'['||g.tag||'] '||g.name,g.level,g.renown::bigint,false,false,NULL::text \
-                    FROM guilds g WHERE g.season_id IS NOT DISTINCT FROM $1::text \
-                    ORDER BY g.renown::bigint DESC, g.id COLLATE \"C\" DESC",
-                _ => "SELECT g.id,'['||g.tag||'] '||g.name,g.level,COUNT(gm.player_id)::bigint,false,false,NULL::text \
-                    FROM guilds g LEFT JOIN guild_members gm ON gm.guild_id=g.id \
-                    WHERE g.season_id IS NOT DISTINCT FROM $1::text \
-                    GROUP BY g.id,g.tag,g.name,g.level \
-                    ORDER BY COUNT(gm.player_id)::bigint DESC, g.id COLLATE \"C\" DESC",
-            };
-            tx.ask(sql, &[&season_id])?
-        }
-        "casino_profit" | "casino_wagered" => {
-            let score_expr = if category == "casino_profit" {
-                "(COALESCE(SUM(rb.payout),0)-SUM(rb.amount))::bigint"
-            } else {
-                "SUM(rb.amount)::bigint"
-            };
-            let sql = format!(
-                "SELECT p.id,p.username,p.character_level,{score_expr},p.is_bot,(a.role='admin'),p.active_title \
-                 FROM roulette_bets rb JOIN players p ON p.id=rb.player_id JOIN accounts a ON a.id=p.account_id \
-                 WHERE rb.payout IS NOT NULL AND p.is_bot=false AND p.season_id IS NOT DISTINCT FROM $1::text \
-                 GROUP BY p.id,p.username,p.character_level,p.is_bot,a.role,p.active_title \
-                 ORDER BY {score_expr} DESC, p.id COLLATE \"C\" DESC"
-            );
-            tx.ask(&sql, &[&season_id])?
-        }
-        _ => {
-            let Some(skill) = category.strip_prefix("skill_") else {
-                return Err(Fault::BadRow);
-            };
-            tx.ask(
-                "SELECT p.id,p.username,p.character_level,ps.level::bigint,p.is_bot,(a.role='admin'),p.active_title \
-                 FROM player_skills ps JOIN players p ON p.id=ps.player_id JOIN accounts a ON a.id=p.account_id \
-                 WHERE ps.skill_type=$2::text AND p.is_bot=false AND p.season_id IS NOT DISTINCT FROM $1::text \
-                 ORDER BY ps.level::bigint DESC, p.id COLLATE \"C\" DESC",
-                &[&season_id, &skill],
-            )?
-        }
+fn load_category_rows(tx: &mut Tx<'_>, category: &str, season_id: Option<&str>, week: Option<i64>) -> Work<Vec<BoardRow>> {
+    let scores = weekly::SCORES;
+    let rows = if let Some(monday) = week {
+        let sql = format!("{scores}
+            , board AS MATERIALIZED (
+                SELECT id,username,character_level,points,is_bot,is_admin,active_title FROM scores
+                WHERE category=$1::text AND season_id IS NOT DISTINCT FROM $2::text
+            ), baseline AS MATERIALIZED (
+                SELECT id,points FROM rattle.week_scores
+                WHERE monday=$3::bigint AND realm=COALESCE($2::text,'permanent') AND category=$1::text
+            )
+            SELECT s.id,s.username,s.character_level,s.points-b.points AS gain,s.is_bot,s.is_admin,s.active_title
+            FROM board s JOIN baseline b USING(id) WHERE s.points>b.points
+            ORDER BY gain DESC,s.id COLLATE \"C\" DESC");
+        tx.ask(&sql, &[&category,&season_id,&monday])?
+    } else {
+        let sql = format!("{scores}
+            SELECT id,username,character_level,score,is_bot,is_admin,active_title FROM scores
+            WHERE category=$1::text AND season_id IS NOT DISTINCT FROM $2::text
+            ORDER BY score DESC,id COLLATE \"C\" DESC");
+        tx.ask(&sql, &[&category,&season_id])?
     };
-
     let mut out = Vec::with_capacity(rows.len());
     for row in &rows {
         out.push(BoardRow {
@@ -374,12 +295,27 @@ impl Awards {
     pub(super) fn leaderboard_summary(&self, tx: &mut Tx<'_>) -> Work<Done> {
         let collectors = query_crowns(tx)?;
         let crown_collectors: Vec<Json> = collectors.iter().take(PUBLIC_SUMMARY_LIMIT).enumerate()
-            .map(|(i, c)| format_collector(c, i + 1))
+            .map(|(i, c)| format_collector(c, i.saturating_add(1)))
             .collect();
-        let refreshed = if crown_collectors.is_empty() { None } else { Some(date(now_ms(tx)?)?) };
+        let mut leaders = Vec::new();
+        if weekly::installed(tx)? {
+            let monday = i64::try_from(::quests::week(tx.now)).map_err(|_| Fault::BadRow)?;
+            for (category, label) in [
+                ("character_xp", "Total XP"), ("total_kills", "Total Kills"),
+                ("pvp_rating", "PvP Rating"), ("casino_profit", "Casino Profit"),
+            ] {
+                if let Some(row) = load_category_rows(tx, category, None, Some(monday))?.first() {
+                    leaders.push(object! {
+                        "category": category, "label": label, "rank": 1.0,
+                        "username": row.username.as_str(), "characterLevel": row.character_level as f64, "score": row.score as f64
+                    });
+                }
+            }
+        }
+        let refreshed = if crown_collectors.is_empty() && leaders.is_empty() { None } else { Some(date(now_ms(tx)?)?) };
         let body = object! {
             "crownCollectors": crown_collectors,
-            "weeklyLeaders": Json::List(Vec::new()),
+            "weeklyLeaders": leaders,
             "lastRefreshedAt": refreshed
         };
         Ok(self.cached(&body, CACHE_PUBLIC_MEDIUM))
@@ -392,13 +328,15 @@ impl Awards {
         let my_idx = self.viewer_id.as_deref()
             .and_then(|vid| collectors.iter().position(|c| c.player_id == vid));
         let start = window_start(total, my_idx, around_me, page_size);
-        let end = (start + page_size).min(total);
+        let end = start.saturating_add(page_size).min(total);
 
         let mut entries = Vec::with_capacity(end.saturating_sub(start));
         for i in start..end {
-            entries.push(format_collector(&collectors[i], i + 1));
+            if let Some(c) = collectors.get(i) {
+                entries.push(format_collector(c, i.saturating_add(1)));
+            }
         }
-        let my_rank = my_idx.map(|idx| format_collector(&collectors[idx], idx + 1));
+        let my_rank = my_idx.and_then(|idx| collectors.get(idx).map(|c| format_collector(c, idx.saturating_add(1))));
         let body = object! {
             "entries": entries,
             "myRank": my_rank,
@@ -417,53 +355,46 @@ impl Awards {
         query_season: Option<&str>,
     ) -> Work<Done> {
         let refreshed = date(now_ms(tx)?)?;
-        if period == "weekly" {
-            let body = object! {
-                "category": category,
-                "period": "weekly",
-                "entries": Json::List(Vec::new()),
-                "myRank": Json::Null,
-                "totalPlayers": 0.0,
-                "lastRefreshedAt": refreshed
-            };
-            return Ok(self.cached(&body, CACHE_PRIVATE_SHORT));
-        }
-
         let season_id = match query_season {
             Some("permanent") => None,
             Some(s) => Some(s),
             None => self.viewer_season.as_deref(),
         };
 
-        let all = load_category_rows(tx, category, season_id)?;
+        let all = if period != "weekly" {
+            load_category_rows(tx, category, season_id, None)?
+        } else if weekly::installed(tx)? {
+            let monday = i64::try_from(::quests::week(tx.now)).map_err(|_| Fault::BadRow)?;
+            load_category_rows(tx, category, season_id, Some(monday))?
+        } else {
+            Vec::new()
+        };
         let total = all.len();
         let my_idx = self.viewer_id.as_deref()
             .and_then(|vid| all.iter().position(|r| r.id == vid));
         let start = window_start(total, my_idx, around_me, PAGE_SIZE);
-        let end = (start + PAGE_SIZE).min(total);
+        let end = start.saturating_add(PAGE_SIZE).min(total);
 
-        let mut needed_ids: Vec<String> = all[start..end].iter().map(|r| r.id.clone()).collect();
-        if let Some(idx) = my_idx {
-            let pid = &all[idx].id;
-            if !needed_ids.contains(pid) {
-                needed_ids.push(pid.clone());
+        let slice = all.get(start..end).unwrap_or(&[]);
+        let mut needed_ids: Vec<String> = slice.iter().map(|r| r.id.clone()).collect();
+        if let Some(row) = my_idx.and_then(|idx| all.get(idx)) {
+            if !needed_ids.contains(&row.id) {
+                needed_ids.push(row.id.clone());
             }
         }
         let crowns = load_category_crowns(tx, category, &needed_ids)?;
 
-        let mut entries = Vec::with_capacity(end.saturating_sub(start));
-        for i in start..end {
-            let row = &all[i];
-            entries.push(format_board_entry(row, i + 1, crowns.get(&row.id).copied(), false));
+        let mut entries = Vec::with_capacity(slice.len());
+        for (offset, row) in slice.iter().enumerate() {
+            entries.push(format_board_entry(row, start.saturating_add(offset).saturating_add(1), crowns.get(&row.id).copied(), false));
         }
-        let my_rank = my_idx.map(|idx| {
-            let row = &all[idx];
-            format_board_entry(row, idx + 1, crowns.get(&row.id).copied(), true)
+        let my_rank = my_idx.and_then(|idx| {
+            all.get(idx).map(|row| format_board_entry(row, idx.saturating_add(1), crowns.get(&row.id).copied(), true))
         });
 
         let body = object! {
             "category": category,
-            "period": "alltime",
+            "period": period,
             "entries": entries,
             "myRank": my_rank,
             "totalPlayers": total as f64,

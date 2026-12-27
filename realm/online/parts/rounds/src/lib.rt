@@ -2,14 +2,120 @@
 
 //! World events, world bosses and guild expeditions.
 
-use api::routes::Route;
+mod admin;
+mod events;
+mod shop;
+
+use api::routes::{Method, Route};
 use api::{Input, Refusal};
 use jwt::Claims;
-use onlineworks::Act;
+use onlinebase::Base;
+use onlineevents::SPAWN_SLOT;
+use onlineworks::{Act, Done, Locks, Mode, Root, Tx, Work};
+
+enum Action {
+    // World events
+    EventsByZone(String),
+    EventDetail(String),
+    // Admin events, boss, expedition, scheduler
+    AdminEventTemplates,
+    AdminEventsActive,
+    AdminEventSpawn { template_index: f64, zone_id: String, duration_hours: f64, target: Option<String> },
+    AdminEventCancel(String),
+    AdminSchedulerStatus,
+    Shop(Option<String>),
+}
+
+struct Rounds {
+    player: String,
+    request: String,
+    seed: u32,
+    action: Action,
+}
 
 /// The action behind a checked request, or None if the address belongs to another part.
-pub fn route(_route: &Route, _input: &Input, _claims: Option<&Claims>, _id: &str, _seed: u32)
+pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, seed: u32)
     -> Result<Option<Box<dyn Act + Send>>, Refusal>
 {
-    Ok(None)
+    let action = match (route.method, route.path, input) {
+        (Method::Get, "/api/v1/events/zone/:zoneId", Input::Zone { zone_id }) => Action::EventsByZone(zone_id.clone()),
+        (Method::Get, "/api/v1/events/:id", Input::Id { id }) => Action::EventDetail(id.clone()),
+        (Method::Get, "/api/v1/admin/events/templates", Input::Empty) => Action::AdminEventTemplates,
+        (Method::Get, "/api/v1/admin/events/active", Input::Empty) => Action::AdminEventsActive,
+        (Method::Post, "/api/v1/admin/events/spawn", Input::SpawnEvent { template_index, zone_id, duration_hours, target }) =>
+            Action::AdminEventSpawn {
+                template_index: *template_index,
+                zone_id: zone_id.clone(),
+                duration_hours: *duration_hours,
+                target: target.clone(),
+            },
+        (Method::Post, "/api/v1/admin/events/:id/cancel", Input::Id { id }) => Action::AdminEventCancel(id.clone()),
+        (Method::Get, "/api/v1/admin/scheduler-status", Input::Empty) => Action::AdminSchedulerStatus,
+        (Method::Get, "/api/v1/expedition/shop", Input::Empty) => Action::Shop(None),
+        (Method::Post, "/api/v1/expedition/shop/purchase", Input::Item { item_id }) => Action::Shop(Some(item_id.clone())),
+        _ => return Ok(None),
+    };
+    let Some(sender) = claims else { return Ok(None) };
+    Ok(Some(Box::new(Rounds {
+        player: sender.player.clone(),
+        request: id.to_string(),
+        seed,
+        action,
+    })))
+}
+
+impl Act for Rounds {
+    fn players(&self) -> &[String] {
+        match self.action {
+            Action::EventsByZone(_) | Action::EventDetail(_) | Action::AdminEventTemplates
+            | Action::AdminEventsActive | Action::AdminSchedulerStatus => &[],
+            _ => std::slice::from_ref(&self.player),
+        }
+    }
+
+    fn shared_keys(&self) -> Vec<String> {
+        match &self.action {
+            Action::AdminEventSpawn { .. } | Action::AdminEventCancel(_) => vec!["events/spawn".to_string()],
+            _ => Vec::new(),
+        }
+    }
+
+    fn mode(&self) -> Mode {
+        match self.action {
+            Action::EventsByZone(_) | Action::EventDetail(_) | Action::AdminEventTemplates
+            | Action::AdminEventsActive => Mode::Snapshot,
+            Action::AdminSchedulerStatus | Action::Shop(None) => Mode::Snapshot,
+            _ => Mode::Write,
+        }
+    }
+
+    fn seed(&self) -> u32 { self.seed }
+
+    fn locks(&self, db: &mut Base, _as_of: u64) -> Work<Locks> {
+        let mut roots = Vec::new();
+        if matches!(self.action, Action::AdminEventCancel(_) | Action::AdminEventSpawn { .. }) {
+            roots.push(Root::Slot(SPAWN_SLOT));
+        }
+        if let Action::AdminEventCancel(event) = &self.action {
+            let rows = db.ask("SELECT id FROM boss_encounters WHERE event_id=$1::text", &[event])?;
+            for row in &rows {
+                roots.push(Root::Boss(rowbase::text(row, 0)?.ok_or(onlineworks::Fault::BadRow)?));
+            }
+        }
+        Ok(Locks { roots, due: false })
+    }
+
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        match &self.action {
+            Action::EventsByZone(z) => events::by_zone(tx, z),
+            Action::EventDetail(id) => events::detail(tx, id, &self.request),
+            Action::AdminEventTemplates => admin::event_templates(),
+            Action::AdminEventsActive => admin::active_events(tx),
+            Action::AdminEventSpawn { template_index, zone_id, duration_hours, target } =>
+                admin::spawn_event(tx, &self.player, *template_index, zone_id, *duration_hours, target.as_deref()),
+            Action::AdminEventCancel(id) => admin::cancel_event(tx, &self.player, id),
+            Action::AdminSchedulerStatus => admin::scheduler_status(tx),
+            Action::Shop(buy) => shop::visit(tx, &self.player, buy.as_deref(), &self.request),
+        }
+    }
 }

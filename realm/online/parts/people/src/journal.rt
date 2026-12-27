@@ -1,0 +1,173 @@
+//! Convert ordered Arena snapshots to the wire log without drawing a second time.
+use json::{Json, object};
+use onlineworks::{Fault, Work};
+use pvp::{Event, Fight, Fighter, Kind};
+
+pub fn put(row: &mut Json, key: &str, value: impl Into<Json>) {
+    if let Json::Object(fields) = row { fields.push((key.into(), value.into())); }
+}
+
+fn actor(defender: bool) -> &'static str { if defender { "combatantB" } else { "combatantA" } }
+
+fn interaction(a: u32, b: u32) -> Work<String> {
+    let left = rotations::action(a).ok_or(Fault::BadRow)?;
+    let right = rotations::action(b).ok_or(Fault::BadRow)?;
+    let mut parts = Vec::new();
+    if left.category == "offensive" && b == (if tactics::rule(a).magic { 5 } else { 4 }) { parts.push("A blocked"); }
+    if right.category == "offensive" && a == (if tactics::rule(b).magic { 5 } else { 4 }) { parts.push("B blocked"); }
+    if right.channeling && left.category == "offensive" { parts.push("A channeling bonus"); }
+    if left.channeling && right.category == "offensive" { parts.push("B channeling bonus"); }
+    if a == 3 { parts.push("A defending"); }
+    if b == 3 { parts.push("B defending"); }
+    Ok(if parts.is_empty() { "normal".into() } else { parts.join(", ") })
+}
+
+fn check(row: &mut Json, e: &Event) {
+    let Some(c) = e.check else { return };
+    put(row, "roll", c.face);
+    put(row, "hitChance", f64::from_bits(c.chance));
+    put(row, "hitRollValue", f64::from_bits(c.sample));
+    put(row, "attackerHitScore", c.accuracy.max(1) as f64);
+    put(row, "defenderAvoidScore", c.dodge.saturating_add(c.evasion));
+    if e.kind == Kind::Hit {
+        put(row, "damage", e.damage);
+        put(row, "rawDamage", c.raw);
+        put(row, "isCritical", c.critical);
+        if c.critical { put(row, "critMultiplier", f64::from_bits(c.multiplier)); }
+        if e.healed > 0 { put(row, "leechHeal", e.healed); }
+    }
+    put(row, "accuracyModifier", c.accuracy as f64);
+    put(row, "targetDodge", c.dodge);
+    put(row, "targetEvasion", c.evasion);
+    if e.kind == Kind::Hit {
+        put(row, if c.magic { "targetMagicDefence" } else { "targetDefence" }, c.defence);
+        put(row, if c.magic { "magicDefenceReduction" } else { "armorReduction" }, c.reduction);
+    }
+}
+
+fn message(row: &mut Json, e: &Event, who: &str, target: &str, name: &str) -> String {
+    let mut details = Vec::new();
+    if let Some(applied) = e.applied {
+        let a = applied.effect;
+        if e.kind == Kind::Harm {
+            put(row, "spellName", a.name);
+            put(row, "damage", e.damage);
+            put(row, "tickType", "dot_tick");
+            let kind = if a.physical { "physical" } else { "magic" };
+            return format!("{} deals {} {kind} damage to {target}", a.name, e.damage);
+        }
+        if e.kind == Kind::Cure {
+            put(row, "spellName", a.name);
+            put(row, "healAmount", e.healed);
+            put(row, "tickType", "hot_tick");
+            return format!("{} heals {who} for {} HP", a.name, e.healed);
+        }
+        let mut modifier = f64::from(a.modifier);
+        if a.stat == "attackPercent" { modifier /= 100.0; }
+        put(row, "effectsApplied", vec![object! { "stat": a.stat, "modifier": modifier, "duration": a.duration,
+            "target": actor(applied.defender) }]);
+        let sign = if modifier > 0.0 { "+" } else { "" };
+        details.push(format!("{} {sign}{modifier} ({} rds)", a.stat, a.duration));
+    }
+    match e.kind {
+        Kind::Recovery => "Resources regenerate.".into(),
+        Kind::Fall => format!("{target} falls defeated!"),
+        Kind::Avoided => format!("{target} avoids {who}'s {name}!"),
+        Kind::Miss => format!("{who} uses {name} but misses {target}!"),
+        Kind::Hit => {
+            let mut text = format!("{who} uses {name} on {target} for {} damage!", e.damage);
+            if e.critical { text.push_str(" CRITICAL HIT!"); }
+            if e.healed > 0 { text.push_str(&format!(" Leeches {} HP!", e.healed)); }
+            text
+        }
+        Kind::Stance if e.pinned => format!("{who} is pinned and forced to defend!"),
+        Kind::Spell => {
+            put(row, "spellName", name);
+            if e.healed > 0 {
+                put(row, "healAmount", e.healed);
+                details.insert(0, format!("+{} HP", e.healed));
+            }
+            let mut text = format!("{who} uses {name}!");
+            if !details.is_empty() { text.push_str(&format!(" \u{2014} {}", details.join(", "))); }
+            text
+        }
+        Kind::NoPotion => format!("{who} has no potions left!"),
+        _ => format!("{who} uses {name}!"),
+    }
+}
+
+fn line(e: &Event, attacker: &str, defender: &str) -> Work<Json> {
+    let (who, target) = if e.defender { (defender, attacker) } else { (attacker, defender) };
+    let [hp, other] = e.hp;
+    let [stamina, energy] = e.stamina;
+    let [mana, magic] = e.mana;
+    let [a, b] = e.choices;
+    let mut row = object! {
+        "round": e.round, "combatantAHpAfter": hp, "combatantBHpAfter": other,
+        "combatantAStaminaAfter": f64::from_bits(stamina.to_bits()), "combatantBStaminaAfter": f64::from_bits(energy.to_bits()),
+        "combatantAManaAfter": f64::from_bits(mana.to_bits()), "combatantBManaAfter": f64::from_bits(magic.to_bits()),
+        "combatantAAction": rotations::action(a).map_or("", |action| action.id),
+        "combatantBAction": rotations::action(b).map_or("", |action| action.id)
+    };
+    if !matches!(e.kind, Kind::Recovery | Kind::Harm | Kind::Cure) {
+        put(&mut row, "wasExhausted", e.exhausted);
+        put(&mut row, "interactionResult", interaction(a, b)?);
+        if e.pinned { put(&mut row, "forcedActionReason", "pinned"); }
+    }
+    put(&mut row, "actor", actor(e.defender));
+    put(&mut row, "actorName", who);
+    put(&mut row, "action", match e.kind {
+        Kind::Recovery => "regen", Kind::Harm | Kind::Cure | Kind::Spell => "spell", Kind::Stance => "defend",
+        Kind::NoPotion => if e.action == 9 { "cleanse" } else { "potion" }, _ => "attack",
+    });
+    check(&mut row, e);
+    let name = rotations::action(e.action).map_or("", |a| a.name);
+    let text = message(&mut row, e, who, target, name);
+    put(&mut row, "message", text);
+    Ok(row)
+}
+
+fn totals(f: &Fight, style: &str, cost: bool) -> Json {
+    let mut sums = [0u32; 3];
+    for e in &f.log {
+        if e.defender || e.kind == Kind::Fall { continue; }
+        let Some(action) = rotations::action(e.action) else { continue; };
+        let skill = if action.scaling == "weapon" { style } else { action.scaling };
+        let index = match skill { "melee" => 0, "ranged" => 1, "magic" => 2, _ => continue };
+        let n = if cost { action.stamina.saturating_add(action.mana) } else { e.damage };
+        if let Some(sum) = sums.get_mut(index) { *sum = sum.saturating_add(n); }
+    }
+    let [melee, ranged, magic] = sums;
+    object! { "melee": melee, "ranged": ranged, "magic": magic }
+}
+
+pub fn render(f: &Fight, a: &Fighter, b: &Fighter, who: &str, target: &str, style: &str, spar: Option<[u32; 3]>) -> Work<Json> {
+    let entries = f.log.iter().map(|e| line(e, who, target)).collect::<Work<Vec<_>>>()?;
+    let log = onlinefighters::map_log(&entries)?;
+    let outcome = match f.outcome { pvp::WIN => "victory", pvp::LOSS => "defeat", _ => "draw" };
+    let mut combat = object! {
+        "outcome": outcome, "combatantAMaxHp": a.hp, "combatantBMaxHp": b.hp,
+        "combatantAMaxStamina": a.stamina, "combatantBMaxStamina": b.stamina,
+        "combatantAMaxMana": a.mana, "combatantBMaxMana": b.mana, "log": Json::List(log)
+    };
+    if let Some([hp, stamina, mana]) = spar {
+        put(&mut combat, "attackerStartHp", hp);
+        put(&mut combat, "attackerStartStamina", stamina);
+        put(&mut combat, "attackerStartMana", mana);
+    } else {
+        let [left, right] = f.hp;
+        let [stamina, energy] = f.stamina;
+        let [mana, magic] = f.mana;
+        put(&mut combat, "combatantAHpRemaining", left);
+        put(&mut combat, "combatantBHpRemaining", right);
+        put(&mut combat, "combatantAStaminaRemaining", f64::from_bits(stamina.to_bits()));
+        put(&mut combat, "combatantBStaminaRemaining", f64::from_bits(energy.to_bits()));
+        put(&mut combat, "combatantAManaRemaining", f64::from_bits(mana.to_bits()));
+        put(&mut combat, "combatantBManaRemaining", f64::from_bits(magic.to_bits()));
+        put(&mut combat, "potionsConsumed", Json::List(Vec::new()));
+        put(&mut combat, "totalRounds", f.rounds);
+        put(&mut combat, "damageByScalingStat", totals(f, style, false));
+        put(&mut combat, "resourceCostByScalingStat", totals(f, style, true));
+    }
+    Ok(combat)
+}

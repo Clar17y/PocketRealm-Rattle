@@ -1,0 +1,195 @@
+//! Admin routes owned by rounds: events, boss spawn, scheduler-status, expedition fill & reset.
+//! Source: apps/api/src/routes/admin/{events,diagnostics,guild}.ts and services/admin/*.ts.
+
+use json::{Json, object};
+use onlineevents::{SpawnParams, all_active, cancel, spawn, templates, to_json};
+use onlineparts::json;
+use onlineturns::iso;
+use onlineworks::{Done, Fault, Tx, Work};
+fn plain_error(status: u16, code: &str, message: &str) -> Done {
+    json(status, &object! { "error": object! { "message": message, "code": code } })
+}
+
+fn pick_index(tx: &mut Tx<'_>, len: usize) -> Work<usize> {
+    let last = u32::try_from(len.checked_sub(1).ok_or(Fault::BadRow)?).map_err(|_| Fault::BadRow)?;
+    tx.rng.unit();
+    Ok(wilds::roll(0, last, tx.rng.x) as usize)
+}
+
+/// GET /api/v1/admin/events/templates
+pub fn event_templates() -> Work<Done> {
+    let list: Vec<Json> = templates::all().iter().map(templates::to_json).collect();
+    Ok(json(200, &object! { "templates": Json::List(list) }))
+}
+
+/// GET /api/v1/admin/events/active
+pub fn active_events(tx: &mut Tx<'_>) -> Work<Done> {
+    let active = all_active(tx)?;
+    let mut out = Vec::with_capacity(active.len());
+    for ev in &active {
+        let expires = match ev.row.expires_at {
+            Some(ms) => Json::Text(iso(u64::try_from(ms).map_err(|_| Fault::BadRow)?)),
+            None => Json::Null,
+        };
+        out.push(object! {
+            "id": ev.row.id.as_str(),
+            "title": ev.row.title.as_str(),
+            "type": ev.row.kind.as_str(),
+            "effectType": ev.row.effect_type.as_str(),
+            "effectValue": ev.row.effect_value,
+            "zoneName": ev.zone_name.as_deref().unwrap_or("World"),
+            "status": ev.row.status.as_str(),
+            "expiresAt": expires
+        });
+    }
+    Ok(json(200, &object! { "events": Json::List(out) }))
+}
+
+/// POST /api/v1/admin/events/spawn
+pub fn spawn_event(
+    tx: &mut Tx<'_>,
+    admin_id: &str,
+    template_index: f64,
+    zone_id: &str,
+    duration_hours: f64,
+    target: Option<&str>,
+) -> Work<Done> {
+    let idx = if template_index >= 0.0 && template_index < (templates::COUNT as f64) {
+        Some(template_index as usize)
+    } else {
+        None
+    };
+    let Some(template) = idx.and_then(templates::get) else {
+        return Ok(plain_error(400, "INVALID_TEMPLATE", "Invalid template index"));
+    };
+
+    let mut target_family: Option<String> = None;
+    let mut target_family_name: Option<String> = None;
+    let mut target_resource: Option<String> = None;
+
+    if template.targeting == "family" {
+        let rows_out = tx.ask(
+            "SELECT f.id, f.name FROM zone_mob_families zmf JOIN mob_families f ON f.id=zmf.mob_family_id \
+             WHERE zmf.zone_id=$1::text",
+            &[&zone_id],
+        )?;
+        let mut families = Vec::with_capacity(rows_out.len());
+        for r in &rows_out {
+            families.push((
+                rowbase::text(r, 0)?.ok_or(Fault::BadRow)?,
+                rowbase::text(r, 1)?.ok_or(Fault::BadRow)?,
+            ));
+        }
+        let wanted = target.or(template.fixed_target);
+        let picked = if let Some(name) = wanted {
+            families.iter().find(|(_, n)| n.eq_ignore_ascii_case(name))
+        } else if !families.is_empty() {
+            let i = pick_index(tx, families.len())?;
+            families.get(i)
+        } else {
+            None
+        };
+        if let Some((id, name)) = picked {
+            target_family = Some(id.clone());
+            target_family_name = Some(name.clone());
+        }
+    } else if template.targeting == "resource" {
+        let rows_out = tx.ask(
+            "SELECT resource_type FROM resource_nodes WHERE zone_id=$1::text",
+            &[&zone_id],
+        )?;
+        let mut resources = Vec::new();
+        for r in &rows_out {
+            let name = rowbase::text(r, 0)?.ok_or(Fault::BadRow)?;
+            if !resources.contains(&name) { resources.push(name); }
+        }
+        let wanted = target.or(template.fixed_target);
+        if let Some(name) = wanted {
+            target_resource = resources.iter().find(|n| n.eq_ignore_ascii_case(name)).cloned();
+        } else if !resources.is_empty() {
+            let i = pick_index(tx, resources.len())?;
+            target_resource = resources.get(i).cloned();
+        }
+    }
+
+    let display = target_family_name
+        .as_deref()
+        .or(target_resource.as_deref())
+        .unwrap_or("Unknown");
+    let title = template.title.replacen("{target}", display, 1);
+    let description = template.description.replacen("{target}", display, 1);
+
+    let spawned = spawn(tx, &SpawnParams {
+        kind: template.kind.to_string(),
+        zone_id: Some(zone_id.to_string()),
+        title: title.clone(),
+        description,
+        effect_type: template.effect_type.to_string(),
+        effect_value: template.effect_value,
+        target_mob_id: None,
+        target_family,
+        target_resource,
+        duration_hours: Some(duration_hours),
+        created_by: "system".to_string(),
+    })?;
+
+    let Some(event) = spawned else {
+        return Ok(plain_error(409, "SLOT_CONFLICT", "Could not spawn event (slot conflict)"));
+    };
+
+    onlineprogress::admin_audit(tx, admin_id, "spawn_event", &object! {
+        "eventId": event.row.id.as_str(),
+        "title": title.as_str(),
+        "zoneId": zone_id,
+        "durationHours": duration_hours
+    })?;
+
+    Ok(json(200, &object! { "success": true, "event": to_json(&event)? }))
+}
+
+/// POST /api/v1/admin/events/:id/cancel
+pub fn cancel_event(tx: &mut Tx<'_>, admin_id: &str, event_id: &str) -> Work<Done> {
+    let Some(event) = cancel(tx, event_id)? else {
+        return Ok(plain_error(404, "NOT_FOUND", "Event not found"));
+    };
+    onlineprogress::admin_audit(tx, admin_id, "cancel_event", &object! {
+        "eventId": event_id,
+        "eventTitle": event.row.title.as_str()
+    })?;
+    Ok(json(200, &object! { "success": true }))
+}
+
+/// GET /api/v1/admin/scheduler-status
+pub fn scheduler_status(tx: &mut Tx<'_>) -> Work<Done> {
+    let boss_rows = tx.ask(
+        "SELECT count(*) FROM boss_encounters WHERE status='in_progress' AND next_round_at IS NOT NULL",
+        &[],
+    )?;
+    let exp_rows = tx.ask(
+        "SELECT count(*) FROM guild_expeditions WHERE status IN ('recruiting', 'in_progress') AND next_round_at IS NOT NULL",
+        &[],
+    )?;
+    let pending_boss = boss_rows.get(0).and_then(|r| r.get_i64(0).ok().flatten()).ok_or(Fault::BadRow)?;
+    let pending_exp = exp_rows.get(0).and_then(|r| r.get_i64(0).ok().flatten()).ok_or(Fault::BadRow)?;
+    let enumerated = pending_boss.saturating_add(pending_exp);
+    // The Rattle server scans the database directly each second rather than holding an in-memory timer map.
+    Ok(json(200, &object! {
+        "pendingTimers": 0u32,
+        "timerKeys": Json::List(Vec::new()),
+        "pendingBossEncounters": pending_boss as f64,
+        "pendingGuildExpeditions": pending_exp as f64,
+        "pendingEnumeratedFromDb": enumerated as f64,
+        "hasDrift": enumerated != 0
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn exposes_template_indexes() {
+        let response = super::event_templates().unwrap();
+        assert_eq!(response.status, 200);
+        assert!(response.body.contains("\"id\":0,"));
+        assert!(response.body.contains("\"id\":67,"));
+    }
+}
