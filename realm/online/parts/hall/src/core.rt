@@ -3,7 +3,7 @@
 use crate::defs::{CREATION_COST, PAGE_SIZE, date, guild_json};
 use json::{Json, object};
 use onlineparts::{encode, json, refused};
-use onlineworks::{Done, Fault, Tx, Work};
+use onlineworks::{Done, Fault, Root, Tx, Work};
 use rows::{Record, activity_logs, guild_logs, guild_members, guilds as guild_rows};
 
 pub struct SettingsPatch {
@@ -279,6 +279,11 @@ pub fn update_settings(tx: &mut Tx<'_>, req_id: &str, player: &str, guild_id: &s
     Ok(json(200, &guild_json(&next, count, None)?))
 }
 
+pub(super) const OPEN_RUNS: &str = "SELECT e.id FROM guild_expeditions e
+    JOIN guild_members m ON m.guild_id=e.guild_id
+    WHERE e.guild_id=$1::text AND m.player_id=$2::text AND m.role='leader'
+    AND e.status IN ('recruiting','in_progress')";
+
 pub fn disband_guild(tx: &mut Tx<'_>, req_id: &str, player: &str, guild_id: &str) -> Work<Done> {
     let membership = match onlinetax::require_role(tx, player, onlinetax::Role::Leader)? {
         Ok(m) => m,
@@ -286,6 +291,11 @@ pub fn disband_guild(tx: &mut Tx<'_>, req_id: &str, player: &str, guild_id: &str
     };
     if membership.member.guild_id != guild_id {
         return Ok(err(req_id, 403, "WRONG_GUILD", "Not your guild"));
+    }
+    // A launch or leadership transfer may have committed while the worker waited for the guild.
+    for row in &tx.ask(OPEN_RUNS, &[&guild_id, &player])? {
+        let run = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+        if !tx.roots.contains(&Root::Run(run)) { return Err(Fault::Replan); }
     }
     let deleted = tx.ask("DELETE FROM public.guilds WHERE id = $1::text", &[&guild_id])?;
     if deleted.rows_affected() != Some(1) { return Err(Fault::BadRow); }
