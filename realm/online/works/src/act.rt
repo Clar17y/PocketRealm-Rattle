@@ -58,7 +58,11 @@ impl Draw {
     }
 }
 
+// An attempt owns the letter until COMMIT or its receipt proves it was saved.
+type Delivery = Option<Box<dyn FnOnce() + Send>>;
+
 pub struct Tx<'a> {
+    delivery: Delivery,
     base: &'a mut Base,
     pub now: u64,
     pub rng: Draw,
@@ -68,6 +72,12 @@ pub struct Tx<'a> {
 }
 
 impl Tx<'_> {
+    pub fn after_commit(&mut self, enqueue: impl FnOnce() + Send + 'static) -> Work<()> {
+        if self.delivery.is_some() { return Err(Fault::BadRow); }
+        self.delivery = Some(Box::new(enqueue));
+        Ok(())
+    }
+
     pub fn ask(&mut self, statement: &str, values: &[&dyn ToParam]) -> Work<Rows> {
         Ok(self.base.ask(statement, values)?)
     }
@@ -175,7 +185,7 @@ fn sorted<T: Ord>(mut items: Vec<T>) -> Vec<T> {
     items
 }
 
-fn body(act: &dyn Act, mode: Mode, base: &mut Base, clock: &Clock, seed: u32) -> Work<(Done, Option<String>)> {
+fn body(act: &dyn Act, mode: Mode, base: &mut Base, clock: &Clock, seed: u32) -> Work<(Done, Option<String>, Delivery)> {
     let mut players = act.players().to_vec();
     let mut roots = Vec::new();
     let mut guilds = Vec::new();
@@ -189,7 +199,7 @@ fn body(act: &dyn Act, mode: Mode, base: &mut Base, clock: &Clock, seed: u32) ->
             roots = sorted(plan.roots);
             for root in &roots {
                 if !lock(base, root, plan.due)? {
-                    return Ok((Done { status: 204, ..Done::default() }, None));
+                    return Ok((Done { status: 204, ..Done::default() }, None, None));
                 }
             }
             players.extend(act.roster(base, &roots)?);
@@ -202,13 +212,14 @@ fn body(act: &dyn Act, mode: Mode, base: &mut Base, clock: &Clock, seed: u32) ->
             if !guilds.is_empty() { base.ask(GUILDS, &[&guilds])?; }
         }
     }
-    let mut tx = Tx { base, now: clock(), rng: Draw { x: seed, count: 0 }, roots, players, guilds };
+    let mut tx = Tx { delivery: None, base, now: clock(), rng: Draw { x: seed, count: 0 }, roots, players, guilds };
     let mut done = act.run(&mut tx)?;
     if receipt.is_none() || (done.status >= 300 && !done.save_refusal) {
         done.live.clear();
         receipt = None;
     }
-    Ok((done, receipt))
+    let delivery = if done.status < 300 && receipt.is_some() { tx.delivery } else { None };
+    Ok((done, receipt, delivery))
 }
 
 fn reply(error: &Trouble) -> Reply {
@@ -233,6 +244,11 @@ pub fn perform(act: &dyn Act, base: &mut Option<Base>, source: &Source, clock: &
     result
 }
 
+fn committed(done: Done, delivery: Delivery) -> Result<Done, Failure> {
+    if let Some(enqueue) = delivery { enqueue(); }
+    Ok(done)
+}
+
 fn attempt(act: &dyn Act, base: &mut Option<Base>, source: &Source, clock: &Clock, end: Instant) -> Result<Done, Failure> {
     let seed = act.seed();
     let mut mode = act.mode();
@@ -254,15 +270,15 @@ fn attempt(act: &dyn Act, base: &mut Option<Base>, source: &Source, clock: &Cloc
             result = open.ask(ROLLBACK, &[]).map_err(Fault::Db).and_then(|_| body(act, mode, open, clock, seed));
         }
         let (step, said, saved) = match result {
-            Ok((done, None)) => {
+            Ok((done, None, _)) => {
                 if mode != Mode::One { undo(base); }
                 return Ok(done);
             }
-            Ok((done, Some(number))) => match open.ask(COMMIT, &[]) {
-                Ok(_) => return Ok(done),
+            Ok((done, Some(number), delivery)) => match open.ask(COMMIT, &[]) {
+                Ok(_) => return committed(done, delivery),
                 Err(error) => {
                     failure = Failure::new(Why::Busy, state(&error), open.last());
-                    (Step::Commit, reply(&error), Some((done, number)))
+                    (Step::Commit, reply(&error), Some((done, number, delivery)))
                 }
             },
             Err(fault) => {
@@ -279,9 +295,9 @@ fn attempt(act: &dyn Act, base: &mut Option<Base>, source: &Source, clock: &Cloc
         undo(base);
         let mut next = after(step, said, tries);
         if next == Next::Ask {
-            let Some((done, number)) = saved else { return Err(Failure { why: Why::Unknown, ..failure }) };
+            let Some((done, number, delivery)) = saved else { return Err(Failure { why: Why::Unknown, ..failure }) };
             next = settle(source, &number, tries, end);
-            if next == Next::Saved { return Ok(done); }
+            if next == Next::Saved { return committed(done, delivery); }
         }
         match next {
             Next::Again => {
