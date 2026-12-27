@@ -1,0 +1,142 @@
+//! Read the environment before making a connection or starting a thread.
+
+use std::env;
+use std::net::IpAddr;
+use storageclient::Address;
+
+pub struct Config {
+    pub address: Address,
+    pub host: IpAddr,
+    pub port: u16,
+    pub secret: String,
+    pub workers: usize,
+    pub places: usize,
+    pub kept: usize,
+    pub each: usize,
+    pub hashes: usize,
+    pub ttl: onlineentry::Lifetimes,
+    pub trial: bool,
+}
+
+const KEYS: &[&str] = &[
+    "HOST", "PORT", "NODE_ENV", "TRUST_PROXY", "CORS_ORIGINS", "CORS_ORIGIN", "DATABASE_URL", "ALLOW_INSECURE_DATABASE",
+    "JWT_SECRET", "WORKERS", "PASSWORD_THREADS", "PER_ADDRESS", "PLACES", "LIVE_OPENINGS", "KEPT_STATEMENTS",
+    "ACCESS_TOKEN_TTL_MINUTES", "REFRESH_TOKEN_TTL_DAYS", "ONLINE_TRIAL", "REFERENCE_DEGRADED", "REFERENCE_DRAINING",
+];
+
+// One missing, extra, replaced or transposed letter. Leave unrelated platform variables alone.
+fn close(a: &str, b: &str) -> bool {
+    let (a, b) = if a.len() >= b.len() { (a.as_bytes(), b.as_bytes()) } else { (b.as_bytes(), a.as_bytes()) };
+    let common = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+    let a = a.get(common..).unwrap_or_default();
+    let b = b.get(common..).unwrap_or_default();
+    a.is_empty() || a.get(1..) == Some(b) || a.get(1..) == b.get(1..) ||
+        (a.first() == b.get(1) && a.get(1) == b.first() && a.get(2..) == b.get(2..))
+}
+
+fn names() -> Result<(), &'static str> {
+    for (name, _) in env::vars_os() {
+        let Some(name) = name.to_str() else { continue };
+        if KEYS.contains(&name) || name.len() > 64 || !name.is_ascii() { continue; }
+        let upper = name.to_ascii_uppercase();
+        if KEYS.iter().any(|key| close(&upper, key)) ||
+            ["JWT_", "CORS_", "ONLINE_", "TRUST_PROXY", "ALLOW_INSECURE_"].iter().any(|p| upper.starts_with(*p)) {
+            if upper.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') { super::say(name); }
+            return Err("Unknown server setting.");
+        }
+    }
+    Ok(())
+}
+
+fn read(key: &'static str, default: &str) -> Result<String, &'static str> {
+    match env::var(key) {
+        Ok(value) => Ok(value),
+        Err(env::VarError::NotPresent) => Ok(default.into()),
+        Err(_) => Err(key),
+    }
+}
+
+pub fn number(key: &'static str, default: &str, low: usize, high: usize) -> Result<usize, &'static str> {
+    let text = read(key, default)?;
+    if !text.bytes().all(|c| c.is_ascii_digit()) { return Err(key); }
+    text.parse().ok().filter(|n| (low..=high).contains(n)).ok_or(key)
+}
+
+fn origin(text: &str) -> bool {
+    let text = text.trim();
+    let https = text.starts_with("https://");
+    let Some(host) = text.strip_prefix("https://").or_else(|| text.strip_prefix("http://")) else { return false };
+    let host = match host.split_once(':') {
+        Some((host, port)) if port.parse::<u16>().is_ok_and(|p| p > 0) => host,
+        _ => host,
+    };
+    if !https && !matches!(host, "127.0.0.1" | "localhost") { return false; }
+    host.split('.').all(|label| !label.is_empty() && !label.starts_with('-') && !label.ends_with('-') &&
+        label.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-'))
+}
+
+pub fn database(only: Option<&str>, serving: bool) -> Result<Address, &'static str> {
+    let text = read("DATABASE_URL", "")?;
+    let address = Address::read(&text).ok_or("DATABASE_URL")?;
+    if let Some(name) = only {
+        if address.database != name || address.host != "127.0.0.1" {
+            return Err("This program doesn't work on a database of this name.");
+        }
+        return Ok(address);
+    }
+    if address.port == 0 { return Err("DATABASE_URL"); }
+    let options = text.split_once('?').map_or("", |(_, query)| query);
+    for key in ["sslmode=", "sslrootcert=", "channel_binding="] {
+        if options.split('&').filter(|part| part.starts_with(key)).count() > 1 { return Err("DATABASE_URL"); }
+    }
+    let private = read("ALLOW_INSECURE_DATABASE", "0")?;
+    if !matches!(private.as_str(), "0" | "1") { return Err("ALLOW_INSECURE_DATABASE"); }
+    let local_test = address.database == "pocketrealm_parity" && address.host == "127.0.0.1";
+    if address.password.is_empty() && !(local_test && private == "1") { return Err("DATABASE_URL"); }
+    if !address.secure && private != "1" && !(serving && fixture(&address)) {
+        return Err("DATABASE_URL requires TLS. Only on a private network set ALLOW_INSECURE_DATABASE=1.");
+    }
+    Ok(address)
+}
+
+// The lab supplies the disposable database and asks the kernel for a free loopback port.
+fn fixture(address: &Address) -> bool {
+    address.database == "pocketrealm_parity" && address.host == "127.0.0.1" &&
+        (env::var("ONLINE_TRIAL").is_ok() || env::var("NODE_ENV").is_err()) &&
+        env::var("PORT").as_deref() == Ok("0") && env::var("HOST").map_or(true, |h| h == "127.0.0.1")
+}
+
+pub fn load(only: Option<&str>) -> Result<Config, &'static str> {
+    names()?;
+    let address = database(only, true)?;
+    let secret = read("JWT_SECRET", "")?;
+    if secret.trim().chars().count() < 32 { return Err("JWT_SECRET needs at least 32 characters."); }
+    let host = read("HOST", "127.0.0.1")?.parse().map_err(|_| "HOST")?;
+    let lab = fixture(&address) || only.is_some();
+    let port = number("PORT", "4000", if lab { 0 } else { 1 }, 65535)? as u16;
+    let trial = match read("ONLINE_TRIAL", "0")?.as_str() {
+        "0" => false,
+        "1" if lab => true,
+        _ => return Err("ONLINE_TRIAL"),
+    };
+    let minutes = read("ACCESS_TOKEN_TTL_MINUTES", "15")?;
+    let days = read("REFRESH_TOKEN_TTL_DAYS", "30")?;
+    if !lab {
+        if read("NODE_ENV", "")? != "production" { return Err("Set NODE_ENV to production."); }
+        if read("TRUST_PROXY", "")? != "1" { return Err("TRUST_PROXY=1 requires an isolated listener behind one trusted proxy."); }
+        let cors = read("CORS_ORIGINS", &read("CORS_ORIGIN", "")?)?;
+        if !cors.split(',').all(origin) { return Err("CORS_ORIGINS needs HTTPS origins or local loopback origins."); }
+        number("ACCESS_TOKEN_TTL_MINUTES", "15", 1, 143_999_999_999)?;
+        number("REFRESH_TOKEN_TTL_DAYS", "30", 1, 99_999_999)?;
+    }
+    number("LIVE_OPENINGS", "10", 1, u32::MAX as usize)?;
+    Ok(Config {
+        host, port, address, secret, trial,
+        workers: number("WORKERS", "8", 1, 256)?,
+        hashes: number("PASSWORD_THREADS", "2", 1, 64)?,
+        each: number("PER_ADDRESS", "256", 1, usize::MAX)?,
+        places: number("PLACES", "2048", 1, usize::MAX)?,
+        kept: number("KEPT_STATEMENTS", "512", 0, usize::MAX)?,
+        ttl: onlineentry::Lifetimes::new(&minutes, &days),
+    })
+}

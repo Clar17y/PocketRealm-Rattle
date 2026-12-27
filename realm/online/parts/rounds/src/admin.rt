@@ -176,12 +176,12 @@ pub fn scheduler_status(tx: &mut Tx<'_>) -> Work<Done> {
     let enumerated = pending_boss.saturating_add(pending_exp);
     // The Rattle server scans the database directly each second rather than holding an in-memory timer map.
     Ok(json(200, &object! {
-        "pendingTimers": 0u32,
+        "pendingTimers": enumerated as f64,
         "timerKeys": Json::List(Vec::new()),
         "pendingBossEncounters": pending_boss as f64,
         "pendingGuildExpeditions": pending_exp as f64,
         "pendingEnumeratedFromDb": enumerated as f64,
-        "hasDrift": enumerated != 0
+        "hasDrift": false
     }))
 }
 

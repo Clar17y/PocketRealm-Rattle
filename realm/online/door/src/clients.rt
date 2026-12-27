@@ -343,16 +343,21 @@ impl Door {
     pub fn set_clock(&mut self, clock: Arc<Clock>) { self.policy.clock = clock; }
 
     /// Charge just a validated opening, before admitting it to the hub.
-    pub fn opening(&mut self, ticket: Ticket) -> Option<Answer> {
-        self.limit(ticket, "live-open", self.limits.openings, 1, "Too many live sessions, please try again later")
+    /// Use the hub's elapsed milliseconds even when the HTTP clock stands still.
+    pub fn opening(&mut self, ticket: Ticket, elapsed: u64) -> Option<Answer> {
+        self.charge(ticket, elapsed, "live-open", self.limits.openings, 1, "Too many live sessions, please try again later")
     }
 
     /// Call only at a route's Limit guard. A refusal goes back through reply like any other answer.
     /// It counts for the address of the request, also when the client has left meanwhile.
     pub fn limit(&mut self, ticket: Ticket, name: &'static str, most: u32, seconds: u32, message: &'static str) -> Option<Answer> {
+        self.charge(ticket, (self.policy.clock)(), name, most, seconds, message)
+    }
+
+    fn charge(&mut self, ticket: Ticket, now: u64, name: &'static str, most: u32, seconds: u32, message: &str) -> Option<Answer> {
         let client = self.clients.get_mut(ticket.place).and_then(Option::as_mut)
             .filter(|client| client.turn == ticket.turn && client.asked);
-        self.policy.limit(client.and_then(|client| client.headers.as_mut()), ticket.ip, name, most, seconds, message)
+        self.policy.limit(now, client.and_then(|client| client.headers.as_mut()), ticket.ip, name, most, seconds, message)
     }
 
     fn serve(&mut self, place: usize, what: u8, requests: &mut Vec<(Ticket, Request)>) {

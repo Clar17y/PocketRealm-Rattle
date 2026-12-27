@@ -143,25 +143,30 @@ impl Rounds {
         let Some(guild) = onlinetax::guild_id(tx, &self.player)? else {
             return Ok(json(200, &object! { "expeditions": Json::List(Vec::new()), "pagination": pagination(1, 10, 0) }));
         };
-        let sql = rows::guild_expeditions::TABLE.select()
-            + " WHERE guild_id=$1::text AND status IN ('completed','failed') ORDER BY guild_expeditions.completed_at DESC";
-        let all = tx.ask(&sql, &[&guild])?;
+        let count = tx.ask("SELECT count(*)::integer FROM guild_expeditions WHERE guild_id=$1::text
+            AND status IN ('completed','failed')", &[&guild])?;
+        let total = rowbase::int(count.get(0).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)?;
+        let skip = u64::from(page.saturating_sub(1)).saturating_mul(u64::from(size));
+        let runs = tx.ask("SELECT e.id,e.tier,e.status,e.total_rooms,e.current_room,
+            (extract(epoch FROM e.started_at)*1000)::bigint,(extract(epoch FROM e.completed_at)*1000)::bigint,
+            e.launched_by,p.username,(SELECT count(*)::integer FROM guild_expedition_members WHERE expedition_id=e.id),
+            e.wipe_count,e.theme_id FROM guild_expeditions e LEFT JOIN players p ON p.id=e.launched_by
+            WHERE e.guild_id=$1::text AND e.status IN ('completed','failed')
+            ORDER BY e.completed_at DESC LIMIT $2::integer OFFSET $3::bigint", &[&guild, &size, &skip])?;
         let mut list = Vec::new();
-        let skip = page.saturating_sub(1).saturating_mul(size) as usize;
-        for row in all.iter().skip(skip).take(size as usize) {
-            let e = Run::read(row)?;
-            let meta = tx.ask("SELECT (SELECT username FROM players WHERE id=$1::text),count(*)::integer
-                FROM guild_expedition_members WHERE expedition_id=$2::text", &[&e.launched_by, &e.id])?;
-            let r = meta.get(0).ok_or(Fault::BadRow)?;
+        for row in &runs {
+            let number = |at| rowbase::int(row, at)?.map(f64::from).ok_or(Fault::BadRow);
+            let theme = rowbase::text(row, 11)?;
             list.push(object! {
-                "id": e.id, "tier": f64::from(e.tier), "status": e.status, "totalRooms": f64::from(e.total_rooms),
-                "currentRoom": f64::from(e.current_room), "startedAt": date(Some(e.started_at))?, "completedAt": date(e.completed_at)?,
-                "launchedBy": e.launched_by, "launchedByUsername": rowbase::text(r, 0)?.as_deref(),
-                "participantCount": f64::from(rowbase::int(r, 1)?.ok_or(Fault::BadRow)?), "wipeCount": f64::from(e.wipe_count),
-                "themeId": e.theme_id.as_deref(), "themeName": layout::name(e.theme_id.as_deref())
+                "id": rowbase::text(row, 0)?.ok_or(Fault::BadRow)?, "tier": number(1)?,
+                "status": rowbase::text(row, 2)?.ok_or(Fault::BadRow)?, "totalRooms": number(3)?, "currentRoom": number(4)?,
+                "startedAt": date(rowbase::ms(row, 5)?)?, "completedAt": date(rowbase::ms(row, 6)?)?,
+                "launchedBy": rowbase::text(row, 7)?.ok_or(Fault::BadRow)?, "launchedByUsername": rowbase::text(row, 8)?.as_deref(),
+                "participantCount": number(9)?, "wipeCount": number(10)?,
+                "themeId": theme.as_deref(), "themeName": layout::name(theme.as_deref())
             });
         }
-        Ok(json(200, &object! { "expeditions": Json::List(list), "pagination": pagination(page, size, all.len() as u32) }))
+        Ok(json(200, &object! { "expeditions": Json::List(list), "pagination": pagination(page, size, total as u32) }))
     }
 
     pub fn launch(&self, tx: &mut Tx<'_>, tier: u32) -> Work<Done> {

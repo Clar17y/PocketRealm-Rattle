@@ -129,7 +129,7 @@ impl Party {
             overflow: Vec::new(), quests: Vec::new(), families: Vec::new() }
     }
 
-    pub fn luck(&self) -> f64 { self.prep.equipment.luck }
+    pub fn luck(&self) -> f64 { f64::from(self.prep.progression.attributes.luck) }
 
     pub fn save(&self, tx: &mut Tx<'_>, player: &str) -> Work<()> {
         if !self.potions.is_empty() { onlinebag::deduct_potions(tx, player, &self.potions)?; }

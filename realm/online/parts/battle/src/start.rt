@@ -45,13 +45,13 @@ impl Battle {
         let mut buffs = onlinegrowth::combat_buffs(tx, player)?;
         active.extend(onlinegrowth::badges(&buffs)?);
         let previous = wild::encounter(tx, player, &mob)?;
-        let remaining = previous.as_ref().map_or(0, |m| m.current_hp.max(0) as u32);
+        let remaining = previous.as_ref().map_or(0, |(_, hp)| *hp);
         let result = load::play(tx, player, &self.username, hp, &prep, opponent, &name, prefix, remaining, &buffs)?;
         let battle = result.battle;
         let fight = &battle.fight;
         // A returning enemy keeps the old cap in this log even if its new
         // prefix changes the cap used to persist a subsequent injury.
-        let maximum = previous.as_ref().map_or(fight.maximum, |m| m.max_hp.max(0) as u32);
+        let maximum = previous.as_ref().map_or(fight.maximum, |(m, _)| m.max_hp.max(0) as u32);
         let outcome = outcome(fight.outcome);
         let win = fight.outcome == 1;
         let turns = match onlineturns::change(tx, player, COST, false)? {
@@ -84,7 +84,7 @@ impl Battle {
             grants = rewards.xp;
             progress_updates = rewards.quest_progress;
             *dues = rewards.dues;
-            if let Some(old) = previous { old.delete(tx)?; }
+            if let Some((old, _)) = previous { old.delete(tx)?; }
         } else if fight.outcome == 2 {
             (flee, town) = self.defeat(tx, prep.progression.attributes.evasion, opponent.level, hp.max, &mut live)?;
             if fight.enemy > 0 { wild::save(tx, player, &mob, fight.enemy, stats.hp)?; }

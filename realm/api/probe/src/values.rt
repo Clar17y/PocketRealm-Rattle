@@ -1,0 +1,150 @@
+//! The typed arguments actually passed to the game. Omitted fields stay distinct from explicit nulls.
+use api::Input;
+use api::input::{Attachment, Condition, Slot};
+use json::Json;
+
+fn numbers(items: Vec<(String, f64)>) -> Json {
+    Json::Object(items.into_iter().map(|(k, v)| (k, Json::Number(v))).collect())
+}
+
+macro_rules! value {
+    (attributes, $v:ident) => { numbers($v) };
+    (constant_overrides, $v:ident) => { Json::Object($v.into_iter().map(|(k, v)| (k, numbers(v))).collect()) };
+    (slots, $v:ident) => { Json::List($v.into_iter().map(slot).collect()) };
+    (attachments, $v:ident) => { Json::List($v.into_iter().map(attachment).collect()) };
+    (condition, $v:ident) => { condition_fields($v) };
+    ($name:ident, $v:ident) => { Json::from($v) };
+}
+
+macro_rules! fields {
+    ($($key:ident),* $(; $($opt:ident),*)?) => {{
+        let mut pairs = Vec::new();
+        $(pairs.push((stringify!($key).to_string(), value!($key, $key)));)*
+        $($(if let Some(v) = $opt { pairs.push((stringify!($opt).to_string(), value!($opt, v))); })*)?
+        Json::Object(pairs)
+    }};
+}
+
+fn condition_fields(Condition { kind, resource, threshold, effect_name }: Condition) -> Json {
+    fields!(kind; resource, threshold, effect_name)
+}
+
+fn slot(Slot { sort_order, action_id, condition, then_action_id }: Slot) -> Json {
+    fields!(sort_order, action_id; condition, then_action_id)
+}
+
+fn attachment(Attachment { name, url, content_type, size_bytes }: Attachment) -> Json {
+    fields!(name, url; content_type, size_bytes)
+}
+
+macro_rules! inputs {
+    ($input:ident, $($name:ident { $($key:ident),* $(; $($opt:ident),*)? },)*) => {
+        match $input {
+            Input::Refused(_) => None,
+            Input::Empty => Some(("Empty", Json::Object(Vec::new()))),
+            $(Input::$name { $($key,)* $($($opt,)*)? } =>
+                Some((stringify!($name), fields!($($key),* $(; $($opt),*)?))),)*
+        }
+    };
+}
+
+pub fn converted(input: Input) -> Option<(&'static str, Json)> {
+    inputs!(input,
+        Title {; achievement_id },
+        Id { id },
+        Period { period },
+        Latency { period; action },
+        SpawnBoss { mob_template_id, zone_id },
+        SpawnEncounter { mob_family_id, zone_id, size },
+        SpawnEvent { template_index, zone_id, duration_hours; target },
+        Amount { amount },
+        GrantItem { template_id, rarity, quantity },
+        ItemFilter {; search, kind },
+        ZoneFilter {; zone_id },
+        Attributes {; attribute_points, attributes },
+        Level { level },
+        Premium { player_id, days; reason },
+        SpawnNode { resource_node_id; capacity },
+        Season { name, starts_at, ends_at; constant_overrides, features },
+        Skill { skill_type, level },
+        Skills { skill_types, level },
+        Zone { zone_id },
+        Credentials { email, password },
+        ChangePassword { current_password, new_password },
+        Email { email },
+        Username { username },
+        Logout {; refresh_token },
+        Refresh { refresh_token },
+        Register { username, email, password },
+        ResetPassword { token, password },
+        SwitchPlayer { player_id },
+        Token { token },
+        Pagination { page, page_size },
+        BossRound { id, num },
+        Signup { id, auto_sign_up },
+        Turns { turns },
+        Bet { bet_type, bet_value, amount },
+        Npc { npc_key },
+        Chat { channel_type, channel_id; message_type },
+        Logs { page, page_size, sort; outcome, source, zone_id, mob_template_id, search },
+        Sites { sort, page, page_size; zone_id, mob_family_id },
+        Abandon {; zone_id },
+        SiteRound { id; action, target_mob_slot },
+        Fight { zone_id; mob_template_id, attack_skill },
+        Estimate { turns; zone_id },
+        Explore { zone_id, turns; tier, tracking_family_id, prospecting_resource_node_id },
+        Craft { recipe_id, quantity },
+        Forge { item_id, sacrificial_item_id },
+        Item { item_id },
+        Items { item_ids },
+        Equip { item_id, slot },
+        Unequip { slot },
+        Launch { tier },
+        Heal { id, heal_target_player_id },
+        TargetMob { id, target_mob_id },
+        Target { target_id },
+        Mail { recipient_id, subject, message },
+        Page { page },
+        Mine { player_node_id, turns },
+        Nodes { page, page_size; zone_id, resource_type, skill_required },
+        FoundGuild { name, tag; description },
+        GuildSearch { page; search },
+        ChangeGuild { id; recruitment_mode, min_level_requirement, tax_rate, description },
+        GuildTarget { id, target_id },
+        GuildLog { id, page },
+        Project { id, project_key },
+        ContributeMaterials { id, project_id, template_id, quantity },
+        ContributeTurns { id, project_id, amount, source },
+        GuildRequest { id, request_id },
+        Path { id, path },
+        Upgrade { id, upgrade_key, tier },
+        Loot { session_id, selected_indices },
+        Session { session_id },
+        Stack { item_id; quantity },
+        Discard { id; quantity },
+        Crowns { around_me; limit },
+        Ranking { category, around_me, period; season_id },
+        Spend { attribute, points },
+        Settings {; combat_log_speed_ms, exploration_speed_ms, auto_skip_known_combat, default_explore_turns,
+            quick_rest_heal_percent, default_refining_max, low_hp_warning, confirm_rarity, loot_reveal_rarity,
+            forge_confirm_rarity, home_town_id, show_npc_dialogue, show_item_flavour_text, show_bestiary_lore,
+            notify_pvp_attack, notify_pvp_scout, notify_boss_appeared, notify_boss_killed, notify_turn_bank_full,
+            notify_expedition_started, notify_expedition_finished },
+        Weapon { weapon_type },
+        Tutorial { step },
+        Match { match_id },
+        Matches {; match_ids },
+        Scouts {; ids },
+        Rest { kind, turns },
+        Purchase { item_id; target_zone_id, target_mob_template_id, target_contract_id },
+        Allocate { node_id },
+        Tickets {; status, limit, created_after },
+        Ticket { privacy, category, area, title, description; expected_behavior, actual_behavior, reproduction_steps, screen,
+            app_version, api_version, browser, device, request_id, sentry_event_id, attachments },
+        UpdateTicket { public_id; status, note, github_issue_url, duplicate_ticket_ids, sensitivity_flags },
+        CreateTemplate { name, slots },
+        EditTemplate { id; name, slots },
+        Training { mob_template_id, prefix },
+        Vex { exchange_key; target_item_id },
+    )
+}

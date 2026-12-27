@@ -11,9 +11,12 @@ to `Done.live` after persisting `chat_messages`. Cancelling an event expires it 
 active boss encounter.
 
 The catch-up scheduler runs expiry, the caller's due-boss hook, the 12-hour boss spawn check, and the
-30-minute ambient spawn check (50/50 world-wide vs zone) in the original RNG draw order. Callers acquire
-`Root::Slot(SPAWN_SLOT)` so concurrent spawns serialize without over-spawning. Expiry and due rounds
-run on each check. New spawn attempts run at most once per minute. Choosing a boss zone consumes the
+30-minute ambient spawn check (50/50 world-wide vs zone) in the original RNG draw order. Scheduled and
+administrative writers acquire `Root::Slot(SPAWN_SLOT)`. Explorations already hold a player, so they only
+try the same transaction slot for pending expiry, a due clock or a rolled discovery. A busy slot skips that
+operation without changing events, messages or clocks. The winner rechecks expiry, the minute gate and
+spawn limits as applicable under the slot. A player-discovered boss bypasses ambient caps but still requires
+no active encounter. New scheduler attempts run at most once per minute. Choosing a boss zone consumes the
 12-hour attempt even when that zone has no boss. Both clocks use private cooldown rows and therefore
 survive a process restart, unlike the original in-memory attempt timers.
 

@@ -11,6 +11,7 @@ import sys
 import time
 import uuid
 
+from gear import ring
 from check import Proxy, Server, player, receipts, server, sql, token
 
 
@@ -366,6 +367,8 @@ def live_actions(program: str) -> None:
     actor = player(191)
     sql(
         "INSERT INTO zones (id,name,travel_cost) VALUES ('here','Live Trial',1);"
+        "INSERT INTO chat_messages(id,channel_type,channel_id,player_id,username,message,message_type,created_at) "
+        f"VALUES (gen_random_uuid()::text,'zone','zone:away','{actor}','Trial191','Elsewhere','player','2026-06-17 12:00');"
         f"UPDATE players SET current_zone_id='here',active_title='support_pocketrealm_title' WHERE id='{actor}';"
         f"INSERT INTO guilds (id,name,tag,leader_id) VALUES ('here','Chat Trial','CHAT','{actor}');"
         f"INSERT INTO guild_members (guild_id,player_id,role) VALUES ('here','{actor}','leader');"
@@ -374,12 +377,12 @@ def live_actions(program: str) -> None:
     )
     subprocess.run(["./bin/people_trial"], check=True, timeout=60)
     rows = sql(f"SELECT channel_id,count(*) FROM chat_messages WHERE player_id='{actor}' GROUP BY channel_id ORDER BY channel_id;")
-    assert rows == [["guild:here", "1"], ["world", "2"], ["zone:here", "2"]], rows
+    assert rows == [["guild:here", "1"], ["world", "2"], ["zone:away", "1"], ["zone:here", "2"]], rows
 
 
 def guild_credit(program: str) -> None:
-    """The winning guild earns one point in either role. Damage is never a guild contract."""
-    weak, strong = 193, 194
+    """Winning a defence and beating a bot earn credit. Beating a human only updates the rating and match."""
+    weak, strong, bot = 193, 194, 195
     sql("INSERT INTO zones (id,name,travel_cost,zone_type) VALUES ('arena-town','Arena Town',1,'town');")
     for who, hp, level in [(weak, 1, 1), (strong, 100, 90)]:
         pid = player(who)
@@ -393,14 +396,16 @@ def guild_credit(program: str) -> None:
             "INSERT INTO guild_contracts (id,guild_id,contract_key,target_value,week_started_at,expires_at) "
             f"VALUES (gen_random_uuid()::text,'g{who}','pvp_wins',10,'2026-06-15','2026-06-22');"
         )
+    sql(f"UPDATE players SET is_bot=true,character_level=20,current_zone_id='arena-town' WHERE id='{player(bot)}';")
     with server("./standstill") as s:
-        for n, (actor, target) in enumerate([(weak, strong), (strong, weak)], 1):
+        for n, (actor, target, credit) in enumerate([(weak, strong, 1), (strong, weak, 1), (strong, bot, 2)], 1):
             headers = auth_headers(actor)
             headers["x-request-id"] = f"49b2bb4e-0000-4000-8000-{n:012}"
             status, result, _ = s.ask("POST", "/api/v1/pvp/challenge", None, {"targetId": player(target)}, headers=headers)
             assert status == 200 and result["winnerId"] == player(strong), (status, str(result)[:300])
             counters = sql("SELECT current_value FROM guild_contracts WHERE guild_id IN ('g193','g194') ORDER BY guild_id;")
-            assert counters == [["0"], [str(n)]], counters
+            assert counters == [["0"], [str(credit)]], counters
+            assert sql(f"SELECT wins FROM pvp_ratings WHERE player_id='{player(strong)}'") == [[str(n)]]
 
 
 def ladder(program: str) -> None:
@@ -440,6 +445,7 @@ def arena(program: str) -> None:
         f"WHERE id IN ({ids});"
         f"UPDATE turn_banks SET current_turns=10000,last_regen_at=TIMESTAMP '2100-01-01' WHERE player_id IN ({ids});"
     )
+    ring(player(c))
     # The first attacker has an ordinary craft, the second has a working boss stone.
     sql(f"""
         INSERT INTO player_skills(id,player_id,skill_type,level,xp) VALUES
