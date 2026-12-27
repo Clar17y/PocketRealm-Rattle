@@ -190,15 +190,19 @@ class Records(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "missing"):
                 record.proof(events, root)
 
-    def test_reference_only_does_not_count_as_a_comparison(self):
-        summary = json.dumps(dict(different=0, routes=246, generated=5, compared=6))
+    def test_rules_require_distinct_complete_comparisons(self):
+        summary = json.dumps(dict(different=0, routes=246, generated=5, rules=5, compared=6))
         lines = [summary, "10 native comparisons passed", "2 letters equal to emailService.ts"]
-        for n in (3, 4, 5):
-            lines.append(json.dumps(dict(compared=True, rows=n)))
-        log = "\n".join(lines)
-        self.assertEqual(record.comparison(log)["friends"], 5)
-        with self.assertRaisesRegex(ValueError, "comparison"):
-            record.comparison(log.replace("true", "false", 1))
+        rules = record.rule_records()
+        rows = list(rules.values())
+
+        def run(results):
+            return record.comparison("\n".join([*lines, *map(json.dumps, results)]))
+
+        self.assertEqual(run(rows)["friends"], rules["friends"]["rows"])
+        for other in (dict(rows[0], compared=False), dict(rows[0], output_sha256="0"*64), rows[1]):
+            with self.assertRaisesRegex(ValueError, "comparison"):
+                run([other, *rows[1:]])
 
     def test_partial_trial_output(self):
         good = trial_log()
@@ -218,7 +222,8 @@ class Records(unittest.TestCase):
             entry["fields"] += len(group["fields"])
         fake = {"sources": self.base["client"], "prove": dict(tests=record.test_labels(), axioms=[],
                 programs={"online": "a"*64, "standstill": "b"*64}), "trials": record.trial_results(trial_log()),
-                "compare": dict(api=3, generated=6, live=5, letters=4, mail=2, pvp=1, friends=5, routes=self.base["routes"]),
+                "compare": dict(api=3, generated=6, live=5, letters=4, routes=self.base["routes"],
+                                **{name: row["rows"] for name, row in record.rule_records().items()}),
                 "replay": replay, "faults": self.base["plan"]}
         entries = {k: dict(input="test", log="0"*64, result=v, checksum=record.checksum(v)) for k, v in fake.items()}
         check.validate(entries, self.base, "test")
