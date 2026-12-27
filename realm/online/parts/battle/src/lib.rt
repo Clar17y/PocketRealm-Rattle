@@ -7,6 +7,7 @@ use json::{Json, object};
 use jwt::Claims;
 use onlinefighters as fighters;
 use onlineparts::{json, refused};
+use onlinesettle::Dues;
 use onlineworks::{Act, Done, Fault, Live, Mode, Tx, Work};
 use rows::Record;
 use rows::mob_templates::MobTemplate as Mob;
@@ -148,18 +149,22 @@ impl Act for Battle {
         if matches!(&self.action, Action::Enter(..) | Action::Round(..) | Action::Abandon(_, Some(_))) {
             private::rooms(tx)?;
         }
-        match &self.action {
+        let mut dues = Dues::default();
+        let mut done = match &self.action {
             Action::Template(cmd) => self.template(tx, cmd),
             Action::Cooldown => self.cooldown(tx),
             Action::Train(mob, prefix) => self.guarded(tx, |tx| self.train(tx, mob, prefix.as_deref())),
-            Action::Enter(id, manual) => self.enter(tx, id, *manual),
-            Action::Round(id, target) => self.advance(tx, id, *target),
+            Action::Enter(id, manual) => self.enter(tx, id, *manual, &mut dues),
+            Action::Round(id, target) => self.advance(tx, id, *target, &mut dues),
             Action::Sites(q) => sites::list(tx, &self.player, q),
             Action::Abandon(zone, id) => sites::abandon(tx, &self.player, zone, id),
             Action::Logs(query) => history::list(tx, &self.player, query),
             Action::Detail(id, children) => self.detail(tx, id, *children),
-            Action::Start(zone, mob, skill) => self.guarded(tx, |tx| self.start(tx, zone, mob.as_deref(), skill.as_deref())),
-        }
+            Action::Start(zone, mob, skill) =>
+                self.guarded(tx, |tx| self.start(tx, zone, mob.as_deref(), skill.as_deref(), &mut dues)),
+        }?;
+        onlinesettle::settle(tx, &self.player, &dues, &mut done.live)?;
+        Ok(done)
     }
 }
 
