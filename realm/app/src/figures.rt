@@ -109,7 +109,10 @@ fn joined(mut rows: Vec<Row>) -> Vec<Row> {
 }
 
 impl Figures {
-    pub fn new(rows: Vec<Row>, clock: u64) -> Self { Self { rows, fresh:None, clock } }
+    pub fn new(mut rows: Vec<Row>, clock: u64) -> Self {
+        rows.retain(|r| r.start <= clock);
+        Self { rows, fresh:None, clock }
+    }
 
     pub fn rows(&self) -> &[Row] { &self.rows }
 
@@ -127,8 +130,10 @@ impl Figures {
         self.clock = now;
     }
 
+    pub fn next_flush(&self) -> Option<u64> { self.fresh.map(|start| start + MINUTE) }
+
     /// Whether a minute has ended that is not in the file yet.
-    pub fn due(&self, now: u64) -> bool { self.fresh.is_some_and(|first| first + MINUTE <= now) }
+    pub fn due(&self, now: u64) -> bool { self.next_flush().is_some_and(|at| at <= now) }
 
     /// The rows for the file. The older ones are as wide as their period needs.
     /// After a clock was set back, those that lie ahead of it go.
@@ -148,7 +153,7 @@ impl Figures {
 /// The rows that began in this period.
 pub fn within(rows: &[Row], period: usize, now: u64) -> Vec<Row> {
     let since = now.saturating_sub(operations::period(period as u32).0);
-    rows.iter().filter(|r| r.start >= since).copied().collect()
+    rows.iter().filter(|r| r.start >= since && r.start <= now).copied().collect()
 }
 
 /// One row for each group, the slowest first.
@@ -186,9 +191,11 @@ pub fn decode(input: &mut Reader, members: usize, from: u64) -> Outcome<Vec<Row>
         let later = rows.last().is_none_or(|last| (last.start, last.action) < (r.start, r.action));
         let known = (r.action as usize) < ACTIONS.len() && r.online as usize <= members;
         let whole = r.count() > 0 && r.spent <= LONGEST && r.refused as u64 + r.failed as u64 <= r.count();
-        if !later || !known || !whole || start < operations::floor(from, WIDEST) || start > operations::TIME_END { return Err(BAD_SAVE); }
+        if !later || !known || !whole || start < operations::floor(crate::state::FIRST, WIDEST) || start > operations::TIME_END { return Err(BAD_SAVE); }
         rows.push(r);
     }
+    // A pre-creation sample written by an older run cannot describe this group.
+    rows.retain(|r| r.start >= operations::floor(from, WIDEST));
     Ok(rows)
 }
 
@@ -202,6 +209,24 @@ pub mod tests {
     fn group(name: &str) -> usize { ACTIONS.iter().position(|&a| a == name).unwrap() }
 
     fn ms(n: u64) -> Duration { Duration::from_millis(n) }
+
+    #[test]
+    fn desk_no_future_minutes() {
+        let mut f = Figures::new(Vec::new(), NOW);
+        for time in [NOW - HOUR, NOW, NOW + MINUTE] { f.note(0, time, ms(1), 200, 1); }
+        assert_eq!(within(f.rows(), 0, NOW).len(), 2);
+        assert_eq!(Figures::new(f.rows().to_vec(), NOW).rows().len(), 2);
+    }
+
+    #[test]
+    fn desk_recovers_old_rollback_samples() {
+        let mut f = Figures::new(Vec::new(), NOW);
+        for time in [NOW - WIDEST, NOW] { f.note(0, time, ms(1), 503, 1); }
+        let mut bytes = Vec::new();
+        encode(f.rows(), &mut bytes);
+        let read = decode(&mut Reader { rest:&bytes }, 2, NOW).unwrap();
+        assert_eq!(read, f.rows()[1..]);
+    }
 
     #[test]
     fn only_the_groups_of_the_original_are_measured() {
@@ -295,7 +320,7 @@ pub mod tests {
         assert_eq!(back(&good), Ok(good.clone()));
         assert_eq!(back(&[]), Ok(Vec::new()));
         let wrong: [fn(&mut Vec<Row>); 9] = [|r| r[0].spent = LONGEST + 1, |r| r[0].action = 10, |r| r[0].online = 11, |r| r[0].counts = [0; 11], |r| r[0].failed = 1_000_000,
-            |r| r.swap(0, 1), |r| r[1] = r[0], |r| r.last_mut().unwrap().start = operations::TIME_END + MINUTE, |r| r[0].start -= WIDEST];
+            |r| r.swap(0, 1), |r| r[1] = r[0], |r| r.last_mut().unwrap().start = operations::TIME_END + MINUTE, |r| r[0].start = 0];
         for (i, change) in wrong.into_iter().enumerate() {
             let mut bad = good.clone();
             change(&mut bad);

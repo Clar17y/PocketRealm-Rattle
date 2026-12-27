@@ -61,6 +61,7 @@ pub struct Realms {
     pub seasons: Ledger,
     open: Vec<Open>,
     since: u64,
+    checked: u64,
     /// When to give the characters what the season file says they have won.
     owed: Option<u64>,
 }
@@ -131,7 +132,7 @@ impl Realms {
         }
         let mut office = Office::open(&shared, &group, now)?;
         let home = Party::open(save, group, shared, now, Pace::Live, Some(&mut office))?;
-        let mut realms = Self { home, desk, seasons, open, since:now, owed:Some(now),
+        let mut realms = Self { home, desk, seasons, open, since:now, checked:0, owed:Some(now),
             office, copies:Copies::default(), health:Health::default() };
         realms.returned(save, now)?;
         realms.jobs(save, now)?;
@@ -146,7 +147,28 @@ impl Realms {
         self.week(save, now)?;
         if self.owed.is_some_and(|at| at <= now) { self.reward(save, now)?; }
         self.publish_news(save, now)?;
-        self.office.measure(&mut self.home.parts(save).0, now)
+        self.office.measure(&mut self.home.parts(save).0, now)?;
+        self.checked = now;
+        Ok(())
+    }
+
+    /// Last run or check, and the next deadline in the permanent realm.
+    pub fn schedule(&self, now: u64) -> [(&'static str, u64, Option<u64>); 8] {
+        let home = &self.home;
+        let (looked, next, round) = home.bosses.schedule(now);
+        let last = home.bosses.state.fights.iter().rev().find_map(|f| f.past.last()).map_or(0, |r| r.at);
+        let book = &self.seasons.book;
+        let week = if book.week == 0 { self.since + QUIET } else { book.week + 7 * 86_400_000 };
+        [
+            ("Boss search", looked, Some(next)),
+            ("Boss round", last, round),
+            ("World events", home.calendar.land.map_or(0, |w| w.checked), Some(home.calendar.next_check())),
+            ("Expedition check", self.checked, home.next_expedition(now)),
+            ("Roulette payment check", self.checked, home.standings.iter().filter_map(|s| s.chips.payment()).min()),
+            ("Weekly rankings", book.home.taken, Some(week)),
+            ("Season reward check", self.checked, self.owed),
+            ("Response time check", self.checked, self.office.figures.next_flush()),
+        ]
     }
 
     // A merge stores the changed character first. Write what is missing in the
@@ -276,9 +298,13 @@ impl Realms {
         if fields.is_some() != path.starts_with("/play/") { return Err("NOT_FOUND"); }
         let mut notice = String::new();
         if let Some(body) = fields {
-            let report = report_store::written(&mut Form::new(body), actor, time)?;
+            let mut form = Form::new(body);
+            let after = form.word("after=")?;
+            let mut report = report_store::written(&mut form, actor, time)?;
+            report.season = self.seasons.book.playing(actor);
+            if report.season != 0 { report.realm = self.seasons.book.season(report.season)?.name.clone(); }
             let mut files = self.home.parts(save).0;
-            let serial = self.office.hear(&mut files, report)?;
+            let serial = self.office.hear(&mut files, report, after)?;
             notice = format!("Report {} is with your host now.", report_store::title(serial));
         }
         Ok(characters::scoped(report_page::mine(&self.office.state.reports, actor, time, &notice), Some(self.name(actor)?)))
@@ -912,6 +938,26 @@ mod tests {
                 self.realms().name(actor).unwrap(), rev, kind, scope, text);
             self.host(|r, save| r.talk(save, actor, &body, now, now)).unwrap()
         }
+    }
+
+    #[test]
+    fn desk_reports_keep_the_selected_realm() {
+        let mut f = Folder::new("report_season");
+        let at = BORN + 1;
+        f.season("Winter", at);
+        f.join(1, 1, "Moss", at).unwrap();
+        let body = "after=0&privacy=0&category=0&area=1&title=Missing&description=It+was+gone&expected=&actual=&steps=&screen=";
+        let send = |f: &mut Folder| f.host(|r,s| r.member(s, 1, "/play/report-send", Some(body), at, 0, &mut 0)).unwrap();
+        send(&mut f);
+        f.switch(1, 1, 0, at).unwrap();
+        send(&mut f);
+        f.host(|r,s| r.end(s, 1, at)).unwrap();
+        f.host(|r,s| r.merge(s, 1, at)).unwrap();
+        f.open(at).unwrap();
+        let rows = &f.realms().office.state.reports.rows;
+        assert_eq!(rows.len(), 2);
+        assert!(rows[0].line().contains(r#""realm":"Winter","seasonId":"1""#));
+        assert!(rows[1].line().contains(r#""realm":"Preseason","seasonId":null"#));
     }
 
     #[test]

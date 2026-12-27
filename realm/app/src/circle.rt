@@ -98,7 +98,7 @@ impl Circle {
         out
     }
 
-    fn decode(raw: &[u8], now: u64) -> Outcome<(Self, bool)> {
+    pub(crate) fn decode(raw: &[u8], now: u64) -> Outcome<(Self, bool)> {
         let mut input = Reader { rest:raw };
         if raw.len() > localsave::MAX_PAYLOAD_LEN || input.take(4)? != b"PRF1" { return Err(BAD_SAVE); }
         let pending = input.byte()?;

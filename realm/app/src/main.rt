@@ -417,32 +417,32 @@ impl Server {
     }
 
     // One request after the other. A connection that is silent or slow holds up nobody.
-    fn attend(&mut self, clients: &mut Clients) -> Outcome<()> {
-        // Without requests a party still looks at the clock every second.
-        let mut copies = Copies::default();
-        let look = matches!(self.mode, Mode::Shared(_)).then_some(Duration::from_secs(1));
+    fn attend(&mut self, clients: &mut Clients, start: u64) -> Outcome<()> {
+        let mut clock = state::Clock { latest:start };
+        let mut solo = Copies::default();
+        let mut next = None;
         loop {
-            let next = clients.next(look).map_err(|_| "ACCEPT_FAILED")?;
-            // Shared work waits for nobody's request, and no request can hold it up.
+            let (time, calendar) = clock.sample(self.clock)?;
             if let Mode::Shared(party) = &mut self.mode {
-                let now = state::now(self.clock)?;
-                party.jobs(&self.save, now)?;
-                party.copies.run(&self.save, now);
-            } else if let Ok(now) = state::now(self.clock) {
-                copies.run(&self.save, now);
+                party.jobs(&self.save, time)?;
+                party.copies.run(&self.save, calendar);
+            } else {
+                solo.run(&self.save, calendar);
             }
             if let Some((mut client, received)) = next {
-                let served = self.serve(&mut client, received);
+                let served = self.serve(&mut client, received, time);
                 clients.keep(client);
                 served?;
             }
+            // Look before the first request and at least once a second when idle.
+            next = clients.next(Some(Duration::from_secs(1))).map_err(|_| "ACCEPT_FAILED")?;
         }
     }
 
-    fn serve(&mut self, stream: &mut Client, received: PartyRequest) -> Outcome<()> {
+    fn serve(&mut self, stream: &mut Client, received: PartyRequest, time: u64) -> Outcome<()> {
         let game = match &mut self.mode {
             Mode::Solo(game) => game,
-            Mode::Shared(party) => return party.serve(&self.save, &self.assets, self.clock, stream, received),
+            Mode::Shared(party) => return party.serve(&self.save, &self.assets, time, stream, received),
         };
         let req = received.request;
         if !req.post {
@@ -463,7 +463,6 @@ impl Server {
                 return Ok(());
             }
         };
-        let time = state::now(self.clock)?;
         let api_read = !req.post && path.starts_with("/api/");
         let mut hints = req.hints;
         let result = if !req.post && path.starts_with("/play/") {
@@ -543,7 +542,7 @@ fn run() -> Outcome<()> {
         Some(party.world())
     } else { None };
     let mut clients = Clients::new(listener, bound, world).map_err(|_| "ACCEPT_FAILED")?;
-    let end = server.attend(&mut clients);
+    let end = server.attend(&mut clients, now);
     // Answers that are on their way still get their time.
     clients.finish();
     end

@@ -143,9 +143,7 @@ pub fn apply(g: &mut Game, action: Action, now: u64) -> Outcome<Receipt> {
                 g.paid.credit(id, g.version, now, def.points);
                 granted = def.points;
             } else if def.turns != 0 {
-                let (player, added) = camp::refund(&g.hero, now, def.turns)?;
-                g.hero = player;
-                granted = added;
+                granted = crate::state::award_turns(&mut g.hero, def.turns, now)?;
             } else if def.item != 0 {
                 granted = crate::deliveries::deliver(&mut g.rack, &mut g.deliveries, id, def.item, g.version, now)?;
             } else {

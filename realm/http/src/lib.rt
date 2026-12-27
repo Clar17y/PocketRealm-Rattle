@@ -53,6 +53,11 @@ pub fn reply(client: &mut Client, status: u16, content_type: &str, body: &[u8]) 
     client.answer(|out| reply_to(out, status, content_type, body))
 }
 
+/// A report download with more rows available beyond the requested window.
+pub fn reply_truncated(client: &mut Client, content_type: &str, body: &[u8]) -> io::Result<()> {
+    client.answer(|out| write_response(out, 200, content_type, body, Extra { truncated:true, ..Extra::default() }))
+}
+
 pub fn reply_party(client: &mut Client, status: u16, body: &[u8], world: &str, session: Option<&str>) -> io::Result<()> {
     client.answer(|out| reply_party_to(out, status, body, world, session))
 }
@@ -665,6 +670,7 @@ struct Cookie<'a> {
 
 #[derive(Default)]
 struct Extra<'a> {
+    truncated: bool,
     cookie: Option<Cookie<'a>>,
     location: Option<&'a str>,
     hints: Option<u32>,
@@ -702,6 +708,7 @@ fn write_response<W: Write>(
     head.extend_from_slice(b"\r\nReferrer-Policy: same-origin");
     head.extend_from_slice(b"\r\nContent-Security-Policy: ");
     head.extend_from_slice(CSP_HEADER);
+    if extra.truncated { head.extend_from_slice(b"\r\nX-Truncated: true"); }
     if status == 405 {
         head.extend_from_slice(b"\r\nAllow: GET, POST");
     }

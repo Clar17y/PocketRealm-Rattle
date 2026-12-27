@@ -94,6 +94,8 @@ impl Log {
     /// The seasons whose character has come home, one bit for each number.
     pub fn merged(&self) -> u64 { self.merges.iter().fold(0, |mask, m| mask | bit(m.season - 1)) }
 
+    pub fn has_bestiary(&self) -> bool { !self.kills.is_empty() }
+
     pub fn kills(&self, mob: usize) -> Option<&Kills> {
         self.kills.binary_search_by_key(&(mob as u32), |k| k.mob).ok().map(|i| &self.kills[i])
     }
@@ -182,7 +184,7 @@ impl Log {
             let mut k = Kills { mob:as_u32(word()?)?, seen:as_u32(word()?)?, count:[0; 11] };
             let beaten = as_u32(word()?)?;
             if k.mob >= roster::MOB_COUNT || log.kills.last().is_some_and(|last| k.mob <= last.mob)
-                || k.seen & !VARIANTS != 0 || beaten >= 1 << 11 || (k.seen == 0 && beaten == 0) { return Err(BAD_SAVE); }
+                || k.seen & !(VARIANTS | 1) != 0 || beaten >= 1 << 11 || (k.seen == 0 && beaten == 0) { return Err(BAD_SAVE); }
             for (i, n) in k.count.iter_mut().enumerate() {
                 if beaten & (1 << i) == 0 { continue; }
                 *n = as_u32(word()?)?;
@@ -328,6 +330,9 @@ fn bestiary(g: &mut Game, s: &Game) -> Outcome<()> {
     for mob in 0..roster::MOB_COUNT {
         let mut row = Kills { mob, seen:s.badges.as_ref().map_or(0, |r| r.counters.seen[mob as usize]), count:[0; 11] };
         if let Some(entry) = known::row(s, mob) { row.count = entry.kills; }
+        // Lost ambushes also set the raw sighting bit. Only a direct log
+        // witnesses a plain loss. Existing victories already establish a row.
+        if row.total() == 0 && crate::badge_events::plain_hunt(s, mob) { row.seen |= 1; }
         if row.met() == 0 { continue; }
         let own = known::victories(g, mob, 0).kills;
         if !seasons::add(own, row.total(), COLUMN).fits { return Err("PROGRESS_LIMIT"); }
@@ -363,6 +368,7 @@ fn merge(g: &mut Game, season: u32, from: &Game, won: [u32; 7], now: u64) -> Out
     // The wheel can have stopped without a visit since. Its payment is gold too.
     let settled = crate::casino_log::settled(from, now);
     let s = settled.as_ref().map_or(from, |(paid, _)| paid);
+    if !s.casino.bets.is_empty() { return Err("PAYMENT_WAITING"); }
     character(g, s)?;
     if let Some(r) = &s.badges { achievements(g, &r.book)?; }
     for (count, more) in g.seasons.crowns.iter_mut().zip(&won) { *count = count.saturating_add(*more); }
@@ -409,6 +415,38 @@ mod tests {
     }
 
     fn book(g: &Game) -> &Book { &g.badges.as_ref().unwrap().book }
+
+    #[test]
+    fn desk_wait_for_the_wheel_before_merging() {
+        use crate::casino_log::tests::{rich, alone};
+        let g = born("Hazel");
+        let s = rich("Moss");
+        let bet = act(&s, alone(&s, (0, 10), 0), NOW);
+        assert_eq!(home(&g, 1, &bet, 0, NOW + 59_999).err(), Some("PAYMENT_WAITING"));
+        let back = home(&g, 1, &bet, 0, NOW + 60_000).unwrap();
+        assert_eq!(back.field.gold, g.field.gold + bet.field.gold + 360);
+        assert!(home(&back, 1, &bet, 0, NOW + 60_001).is_err());
+    }
+
+    #[test]
+    fn desk_a_direct_loss_still_ranks_after_merge() {
+        let g = born("Hazel");
+        for prefix in [0, 7] {
+            let mut s = act(&born("Moss"), Action::Track, NOW);
+            let hunt = s.hunt.as_mut().unwrap();
+            hunt.entries[0].seen = 1 << prefix;
+            let back = home(&g, 1, &s, 0, NOW + 1).unwrap();
+            assert_eq!(crate::badge_events::bestiary(&back), None);
+            let hunt = s.hunt.as_mut().unwrap();
+            hunt.last.at = NOW;
+            hunt.last.mob = 0;
+            hunt.last.prefix = prefix;
+            if prefix != 0 { s.badges.as_mut().unwrap().counters.seen[0] = 1 << prefix; }
+            let back = home(&g, 1, &s, 0, NOW + 1).unwrap();
+            assert_eq!(crate::badge_events::bestiary(&back), Some(0));
+            assert_eq!(crate::quest_events::has_prefix_access(&back), prefix != 0);
+        }
+    }
 
     #[test]
     fn the_guide_wraps_crowns_and_settings() {

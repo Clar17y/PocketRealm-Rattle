@@ -434,6 +434,12 @@ impl Ledger {
     /// clock was set back, the game doesn't wait for the old time.
     fn held_back(&self, now: u64) -> bool { now < self.held && self.held - now <= MINUTE }
 
+    pub fn schedule(&self, now: u64) -> (u64, u64, Option<u64>) {
+        let ready = if self.held_back(now) { self.held } else { self.state.updated };
+        let round = self.state.open().filter(|f| !f.queue.is_empty()).map(|f| f.deadline().max(ready));
+        (self.looked, (self.looked + MINUTE).max(ready), round)
+    }
+
     /// A round starts as soon as it is due. At most once a minute the game
     /// looks for a new boss, and at most every twelve hours it draws a zone.
     pub fn next_job(&mut self, now: u64) -> Option<Job> {

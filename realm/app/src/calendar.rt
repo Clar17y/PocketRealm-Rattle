@@ -132,6 +132,8 @@ impl Calendar {
         self.keep(files, self.land.ok_or("EVENTS_NOT_STARTED")?)
     }
 
+    pub fn next_check(&self) -> u64 { self.land.map_or(self.since + QUIET, |w| w.checked + 60_000) }
+
     /// The land after its first check, as soon as that is due.
     pub fn opening(&self, group: &Circle, facts: Facts, now: u64) -> Option<World> {
         if self.saved.is_some() || now.saturating_sub(self.since) < QUIET { return None; }

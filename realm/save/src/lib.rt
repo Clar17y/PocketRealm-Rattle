@@ -429,13 +429,25 @@ impl Store {
             return Err("the folder for copies is not a private directory");
         }
         let made = copies.join(date);
-        if fs::symlink_metadata(&made).is_ok() {
-            return Ok(false);
-        }
-        let part = copies.join(UNFINISHED);
-        remove_copy(&part)?;
-        copy_saves(&self.dir_path, &part, true)?;
-        fs::rename(&part, &made).map_err(|_| "failed to finish a copy")?;
+        let created = match fs::symlink_metadata(&made) {
+            Ok(meta) => {
+                if !meta.is_dir() || meta.mode() & 0o077 != 0 {
+                    return Err("the date of a copy is not a private directory");
+                }
+                check_copy(&made)?;
+                false
+            }
+            Err(err) if err.kind() == ErrorKind::NotFound => {
+                let part = copies.join(UNFINISHED);
+                remove_copy(&part)?;
+                copy_saves(&self.dir_path, &part, true)?;
+                check_copy(&part)?;
+                fs::rename(&part, &made).map_err(|_| "failed to finish a copy")?;
+                true
+            }
+            Err(_) => return Err("failed to inspect the date of a copy"),
+        };
+        // A previous attempt may have stopped right after the rename.
         sync_directory(&copies)?;
         self.dir_lock.sync_all().map_err(|_| "failed to sync a copy")?;
 
@@ -451,7 +463,8 @@ impl Store {
         for name in &dates[..old] {
             remove_copy(&copies.join(name))?;
         }
-        Ok(true)
+        if old != 0 { sync_directory(&copies)?; }
+        Ok(created)
     }
 
     fn matches_locked(path: &Path, unique: bool, limit: usize, expected: Option<&[u8]>)
@@ -549,6 +562,14 @@ impl Store {
 
 fn valid_date(name: &str) -> bool {
     name.len() == 10 && name.bytes().enumerate().all(|(i, c)| if i == 4 || i == 7 { c == b'-' } else { c.is_ascii_digit() })
+}
+
+fn check_copy(path: &Path) -> Result<(), &'static str> {
+    let file = path.join(STATE_FILE_NAME);
+    let meta = fs::symlink_metadata(&file).map_err(|_| "missing realm.save in a copy")?;
+    if meta.mode() & 0o077 != 0 { return Err("realm.save in a copy is not private"); }
+    Store::read_locked(&file, true, MAX_PAYLOAD_LEN)?.ok_or("missing realm.save in a copy")?;
+    Ok(())
 }
 
 fn sync_directory(path: &Path) -> Result<(), &'static str> {
@@ -1109,6 +1130,16 @@ mod tests {
             assert_eq!((copy.read().unwrap(), copy.read_character("P01").unwrap()), (Some(b"g".to_vec()), Some(b"a".to_vec())));
         }
 
+        // A date alone is not a completed copy.
+        let collision = format!("{}/2026-12-02", copies);
+        fs::write(&collision, b"mine").unwrap();
+        assert!(party.copy("2026-12-02", 3).is_err());
+        assert_eq!(fs::read(&collision).unwrap(), b"mine");
+        fs::remove_file(&collision).unwrap();
+        fs::DirBuilder::new().mode(0o700).create(&collision).unwrap();
+        assert!(party.copy("2026-12-02", 3).is_err());
+        fs::remove_dir(&collision).unwrap();
+
         // The same day stays as it is.
         assert_eq!(party.commit(Some(b"g"), b"h"), Ok(true));
         assert_eq!(party.copy("2026-12-01", 3), Ok(false));
@@ -1122,10 +1153,17 @@ mod tests {
         assert_eq!(names(&copies), ["2026-11-30", "2026-12-03", "2026-12-04", "readme"]);
         assert_eq!(fs::read(format!("{}/2026-11-30/realm.save", copies)).unwrap(), b"h");
 
+        // The rename succeeded but pruning was interrupted. Retry twice.
+        assert_eq!(party.copy("2026-12-05", 4), Ok(true));
+        for _ in 0..2 {
+            assert_eq!(party.copy("2026-12-05", 3), Ok(false));
+            assert_eq!(names(&copies), ["2026-12-03", "2026-12-04", "2026-12-05", "readme"]);
+        }
+
         // A file that is not what it seems makes no copy.
         symlink("realm.save", format!("{}/other.save", dir)).unwrap();
-        assert!(party.copy("2026-12-05", 3).is_err());
-        assert_eq!(names(&copies), [".unfinished", "2026-11-30", "2026-12-03", "2026-12-04", "readme"]);
+        assert!(party.copy("2026-12-06", 3).is_err());
+        assert_eq!(names(&copies), [".unfinished", "2026-12-03", "2026-12-04", "2026-12-05", "readme"]);
         drop(party);
         fs::remove_dir_all(&dir).unwrap();
     }

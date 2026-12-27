@@ -202,6 +202,8 @@ impl Party {
         (files, &mut self.bosses, &mut self.calendar, &mut self.raids)
     }
 
+    pub fn next_expedition(&self, now: u64) -> Option<u64> { self.raids.next_step(now) }
+
     fn update(&mut self, slot: usize, game: &state::Game) {
         let old = &mut self.standings[slot];
         let next = Summary::from_game(game);
@@ -696,7 +698,7 @@ impl Realms {
         Ok(())
     }
 
-    pub fn serve(&mut self, save: &Store, assets: &str, clock: Option<u64>,
+    pub fn serve(&mut self, save: &Store, assets: &str, time: u64,
         stream: &mut Client, received: PartyRequest) -> Outcome<()> {
         let began = Instant::now();
         let req = received.request;
@@ -725,7 +727,6 @@ impl Realms {
                 return Ok(());
             }
         }
-        let time = state::now(clock)?;
         let now = self.desk.sessions.now()?;
         if host::owns(&req.target) { return self.host(save, stream, &req, received.host.as_deref(), time, now); }
         if let Some(door) = Door::ALL.into_iter().find(|door| req.target == door.path()) {
@@ -824,7 +825,7 @@ impl Realms {
             self.home.mailbox.post.unread(actor), self.unread_chat(actor).iter().sum(), self.unseen(actor, time), self.alerts(actor), self.fight(actor));
         let _ = if hints != req.hints && status == 200 { reply_hints(stream, body.as_bytes(), hints) }
             else { reply_party(stream, status, body.as_bytes(), &self.desk.sessions.world, None) };
-        if let Some(action) = figures::action(req.post, path) {
+        if let Some(action) = figures::action(req.post, path).filter(|_| time >= self.home.group.created) {
             let online = self.desk.sessions.online(now).into_iter().filter(|&here| here).count();
             self.office.figures.note(action, time, began.elapsed(), status, online);
         }
@@ -910,7 +911,7 @@ mod tests {
         let mut browser = TcpStream::connect(("127.0.0.1", port)).unwrap();
         browser.write_all(format!("{method} {path} HTTP/1.1\r\n{headers}\r\n\r\n{}", form.unwrap_or("")).as_bytes()).unwrap();
         let (mut client, received) = clients.next(None).unwrap().unwrap();
-        let result = p.serve(store, "", Some(at), &mut client, received);
+        let result = p.serve(store, "", at, &mut client, received);
         clients.keep(client);
         clients.finish();
         let mut reply = String::new();

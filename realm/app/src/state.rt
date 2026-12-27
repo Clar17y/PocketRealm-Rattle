@@ -12,8 +12,32 @@ use std::fmt::Write;
 
 pub type Outcome<T> = Result<T, &'static str>;
 pub const BAD_SAVE: &str = "INVALID_SAVE";
-const FIRST: u64 = 946_684_800_000;
+pub const FIRST: u64 = 946_684_800_000;
 const END: u64 = 4_102_444_800_000;
+
+/// Only copies follow a corrected calendar. Every game rule sees the latest
+/// valid sample of this run, even while the wall clock catches up.
+pub struct Clock { pub latest: u64 }
+
+impl Clock {
+    pub fn sample(&mut self, fixed: Option<u64>) -> Outcome<(u64, u64)> {
+        let calendar = now(fixed)?;
+        self.latest = self.latest.max(calendar);
+        Ok((self.latest, calendar))
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn desk_game_time_never_goes_back_with_the_calendar() {
+    let mut clock = Clock { latest:FIRST };
+    for (day, latest) in [(0, 0), (7, 7), (0, 7), (1, 7), (2, 7), (8, 8)] {
+        let calendar = FIRST + day * 86_400_000;
+        let (game, date) = clock.sample(Some(calendar)).unwrap();
+        assert_eq!(date, calendar);
+        assert_eq!(game, FIRST + latest * 86_400_000);
+    }
+}
 
 pub fn now(fixed: Option<u64>) -> Outcome<u64> {
     let time = match fixed {
@@ -24,6 +48,14 @@ pub fn now(fixed: Option<u64>) -> Outcome<u64> {
         return Err("CLOCK_RANGE");
     }
     Ok(time)
+}
+
+/// A full bank has a single notice until turns are spent. An award of zero
+/// cannot change the time from which that episode is measured.
+pub fn award_turns(hero: &mut Player, amount: u32, now: u64) -> Outcome<u32> {
+    let (next, added) = camp::refund(hero, now, amount)?;
+    if added != 0 { *hero = next; }
+    Ok(added)
 }
 
 pub fn number(text: &str) -> Option<u64> {

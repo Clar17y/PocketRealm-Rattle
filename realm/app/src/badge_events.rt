@@ -72,6 +72,10 @@ fn latest(g: &Game, id: usize) -> Option<&hunt::Log> {
     }
 }
 
+pub fn plain_hunt(g: &Game, mob: u32) -> bool {
+    latest(g, mob as usize).is_some_and(|log| log.mob == mob && log.prefix == 0)
+}
+
 // The native sighting mask also contains lost ambushes. Kills and direct
 // encounters are certain. Before either kind of expedition, every Forest
 // sighting is direct. After that, the retained logs prove only one per map.
@@ -138,7 +142,7 @@ pub fn valid(g: &Game, c: &Counters) -> bool {
 // Each map retains the latest direct fight even after other actions.
 pub fn bestiary(g: &Game) -> Option<u64> {
     let kills: u64 = known::all(g).iter().map(|k| k.kills).sum();
-    if kills > 0 || latest(g, 0).is_some() || latest(g, FOREST_MOBS).is_some() {
+    if kills > 0 || g.seasons.has_bestiary() || latest(g, 0).is_some() || latest(g, FOREST_MOBS).is_some() {
         Some(kills)
     } else { None }
 }

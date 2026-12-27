@@ -133,9 +133,10 @@ pub fn members(v: &View, games: &[(Option<Game>, usize)], files: &[(&str, usize,
             let [spent, gathered, crafted, defeats] = match badge_events::totals(g) { Some(all) => all.map(amount), None => ["–"; 4].map(str::to_string) };
             let _ = write!(out, "<td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td>",
                 spent, amount(badge_events::bestiary(g).unwrap_or(0)), gathered, crafted, defeats, atlas::name(world::zone(g)));
-            let guide = match g.origin.as_ref().map(|o| o.tutorial) {
+            let guide = match crate::guide_store::step(g) {
                 None => "–".to_string(),
                 Some(0) => "Not started".to_string(),
+                Some(arrival::FINISHED) => "Completed".to_string(),
                 Some(arrival::SKIPPED) => "Skipped".to_string(),
                 Some(n) => format!("Step {}", n),
             };

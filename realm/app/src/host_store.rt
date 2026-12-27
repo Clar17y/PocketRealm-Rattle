@@ -205,7 +205,7 @@ impl State {
     }
 
     pub fn encode(&self, group: &Circle) -> Vec<u8> {
-        let mut out = b"PRO1".to_vec();
+        let mut out = if self.reports.extended() { b"PRO2" } else { b"PRO1" }.to_vec();
         out.extend_from_slice(&group.created.to_le_bytes());
         out.push(group.members.len() as u8);
         for name in &group.members {
@@ -240,7 +240,8 @@ impl State {
     pub fn decode(group: &Circle, bytes: &[u8], now: u64) -> Outcome<Self> {
         let mut input = Reader { rest:bytes };
         let members = group.members.len();
-        if input.take(4)? != b"PRO1" || input.long()? != group.created || input.byte()? as usize != members { return Err(BAD_SAVE); }
+        let extended = match input.take(4)? { b"PRO1" => false, b"PRO2" => true, _ => return Err(BAD_SAVE) };
+        if input.long()? != group.created || input.byte()? as usize != members { return Err(BAD_SAVE); }
         for name in &group.members {
             let size = input.byte()? as usize;
             if input.take(size)? != name.as_bytes() { return Err(BAD_SAVE); }
@@ -283,7 +284,7 @@ impl State {
             if let Deed::Undo(serial) = d.entry.deed { if change != Some((serial, d.entry.target)) { return Err(BAD_SAVE); } }
             state.pending = Some(d);
         }
-        state.reports = Reports::decode(&mut input, members, group.created, updated)?;
+        state.reports = Reports::decode(&mut input, members, group.created, updated, extended)?;
         state.rows = figures::decode(&mut input, members, group.created)?;
         if !input.rest.is_empty() { return Err(BAD_SAVE); }
         Ok(state)
@@ -398,6 +399,22 @@ mod tests {
     }
 
     #[test]
+    fn desk_an_old_report_survives_a_new_one() {
+        let group = Circle::fixture(&NAMES, 0, Vec::new());
+        let mut s = State::new(&group);
+        s.reports.written = 1;
+        s.reports.rows.push(Report { serial:1, updated:CREATED, ..report(1, "Earlier", CREATED) });
+        let old = s.encode(&group);
+        assert_eq!(&old[..4], b"PRO1");
+        let mut s = State::decode(&group, &old, CREATED).unwrap();
+        assert_eq!(s.encode(&group), old);
+        s.reports.add(report(2, "Later", CREATED), 1).unwrap();
+        let bytes = s.encode(&group);
+        assert_eq!(&bytes[..4], b"PRO2");
+        assert_eq!(State::decode(&group, &bytes, CREATED).unwrap(), s);
+    }
+
+    #[test]
     fn the_largest_desk_fits_its_file() {
         let names: Vec<String> = (0..64).map(|i| format!("Member_{:025}", i)).collect();
         let group = Circle::fixture(&names.iter().map(String::as_str).collect::<Vec<_>>(), 0, Vec::new());
@@ -413,7 +430,7 @@ mod tests {
         s.pending = Some(Decision { entry:Entry { reason:long, ..entry(1_002, 0, Deed::Event(17, 0, 8)) }, before:vec![0; localsave::MAX_EVENTS_LEN] });
         s.reports.written = 200;
         for serial in 1..=200 {
-            let mut r = Report { serial, updated:CREATED, duplicates:vec![1; 20], ..report(1, "Sword", CREATED) };
+            let mut r = Report { serial, reference:[serial as u8; 16], updated:CREATED, duplicates:vec![1; 20], ..report(1, "Sword", CREATED) };
             r.texts[DESCRIPTION] = "\u{4e00}".repeat(3_493);
             s.reports.rows.push(r);
         }
