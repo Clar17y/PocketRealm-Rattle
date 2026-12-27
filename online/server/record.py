@@ -97,14 +97,21 @@ def one(pattern, text):
     return matches[0]
 
 
+def rule_records():
+    return {area: read(REALM / area / "results" / (file + ".json"))
+            for file, (area, *_) in COMPARE.items() if area in {"mail", "pvp", "friends"}}
+
+
 def comparison(text):
-    api, mail, pvp, friends = [named.decode(line) for line in text.splitlines() if line.startswith("{")]
-    if api["different"] or any(r["compared"] is not True for r in (mail, pvp, friends)):
+    api, *rules = [named.decode(line) for line in text.splitlines() if line.startswith("{")]
+    expected_rules = rule_records()
+    if (api["different"] or api["rules"] != api["generated"] or any(r["compared"] is not True for r in rules)
+            or encode(rules) != encode(list(expected_rules.values()))):
         raise ValueError("comparison did not match")
     return {"api": api["compared"], "routes": api["routes"], "generated": api["generated"],
             "live": int(one(r"^(\d+) native comparisons passed$", text)),
             "letters": int(one(r"^(\d+) letters equal to emailService.ts$", text)),
-            "mail": mail["rows"], "pvp": pvp["rows"], "friends": friends["rows"]}
+            **{name: result["rows"] for name, result in zip(expected_rules, rules)}}
 
 
 def storm_result(text):
