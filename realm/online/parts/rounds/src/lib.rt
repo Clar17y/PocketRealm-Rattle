@@ -349,11 +349,9 @@ impl Rounds {
             Action::BossDetail(id) => boss::detail(tx, id, &self.player, &self.request)?,
             Action::BossSignup(id, auto, order) => {
                 // An automatic signup is for the next round in any case.
-                let reply = boss::signup(tx, id, &self.player, *auto, !*auto && order.late(), &self.request)?;
-                if reply.status == 200 {
-                    awards.registered(&self.player);
-                    orders::step(tx, orders::seat(id, &self.player))?;
-                }
+                let bought = if *auto { None } else { order.late() };
+                let reply = boss::signup(tx, id, &self.player, *auto, bought, &self.request)?;
+                if reply.status == 200 { awards.registered(&self.player); }
                 reply
             }
             _ => empty(),

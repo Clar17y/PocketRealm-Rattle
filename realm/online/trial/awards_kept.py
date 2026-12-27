@@ -20,11 +20,12 @@ TOP, LOW, ADMIN = player(10), player(500), player(97)
 
 
 class Count(Proxy):
-    """Counts messages of both sides, and calculations. Without kept statements each one sends its text."""
-    messages = boards = 0
+    """Counts questions and calculations. Without kept statements each one sends its text."""
+    questions = boards = 0
 
     def write(self, stream, data):
-        self.messages += 1
+        # The server looks for its database with SELECT 1 all the time. An answer of one row ends with the same words.
+        self.questions += data.count(b"SELECT ") - data.count(b"SELECT 1\0")
         self.boards += data.count(b"ranked AS MATERIALIZED")
         super().write(stream, data)
 
@@ -63,13 +64,14 @@ def no_statement(program):
     count = Count()
     with server(program, count.url, KEPT_STATEMENTS=0) as s:
         first = {path: get(s, path) for path in BOARDS}
+        assert count.questions >= len(BOARDS), count.questions
         with held("players,guilds,player_crowns,player_skills"):
-            messages, start = count.messages, time.monotonic()
+            questions, start = count.questions, time.monotonic()
             assert {path: get(s, path, address=2) for path in BOARDS} == first
             assert get(s, "crowns?limit=2", address=3) == {**first["crowns"], "entries": first["crowns"]["entries"][:2]}
             assert get(s, "character_level?around_me=true&seasonId=permanent", address=3) == first["character_level"]
             seconds = time.monotonic()-start
-            assert count.messages == messages, count.messages-messages
+            assert count.questions == questions, count.questions-questions
         # Invented seasons cost no calculation and push no page out.
         boards = count.boards
         with ThreadPoolExecutor(8) as pool:
@@ -116,7 +118,7 @@ def age(program):
     for value in ("901", "-1", "1m", ""):
         env = {"DATABASE_URL": DATABASE, "JWT_SECRET": SECRET, "PORT": "0", "ONLINE_TRIAL": "1", "RANKING_SECONDS": value}
         done = subprocess.run([program], env=env, capture_output=True, text=True, timeout=10)
-        assert done.returncode == 2 and done.stderr.strip() == "RANKING_SECONDS", (value, done)
+        assert done.returncode == 2 and "RANKING_SECONDS needs" in done.stderr, (value, done)
     print("ok pages of five seconds, no pages with 0, wrong settings refused", flush=True)
 
 
@@ -167,11 +169,13 @@ def seasons(program):
         ended = pages()
         assert ended[0]["entries"][0]["score"] == 6 and ended[1]["lastRefreshedAt"] > before[1]["lastRefreshedAt"], ended
         step("evaluate-rewards")
+        evaluated = pages()
+        assert evaluated[1]["lastRefreshedAt"] > ended[1]["lastRefreshedAt"], evaluated
         done = step("merge")
         assert done["merged"] == 1, done
         merged = pages()
-        assert merged[0]["totalPlayers"] == 0 and merged[1]["lastRefreshedAt"] > ended[1]["lastRefreshedAt"], merged
-    print("ok season end beside waiting visitors in", round(seconds, 3), "s, end and merge empty the pages", flush=True)
+        assert merged[0]["totalPlayers"] == 0 and merged[1]["lastRefreshedAt"] > evaluated[1]["lastRefreshedAt"], merged
+    print("ok season end beside waiting visitors in", round(seconds, 3), "s, each step empties the pages", flush=True)
 
 
 def payout(program):

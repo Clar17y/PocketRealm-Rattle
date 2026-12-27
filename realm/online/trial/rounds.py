@@ -10,8 +10,8 @@ import tempfile
 import time
 
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
-from check import Proxy, Session, example, put, receipts, recording, run_tests, server, soon, sql, token, turns, until, waits, warm_visit
+from contextlib import ExitStack, contextmanager
+from check import Proxy, Session, example, ids, put, receipts, recording, run_tests, server, soon, sql, token, turns, until, waits, warm_visit
 import rows
 
 
@@ -849,6 +849,44 @@ def signup_undone(program):
     print("  a signup behind a rolled back one paid once and got the next round")
 
 
+def signup_lost(program):
+    """Nobody hears how the COMMIT of a signup ended. The second click pays only if the first one has no place."""
+    path = before_step("bossfall", "finish-wolf-1-resolve")["requests"][0]["url"] + "/signup"
+    sql("UPDATE boss_encounters SET current_hp=max_hp,round_number=1,next_round_at=TIMESTAMP '2099-01-01'")
+    fighters = [who for who, in sql("SELECT player_id FROM boss_participants WHERE round_number=1 ORDER BY player_id LIMIT 2")]
+    with ExitStack() as stack:
+        pool = stack.enter_context(ThreadPoolExecutor(4))
+        servers = []
+        for _ in fighters:
+            proxy = Proxy()
+            s = stack.enter_context(server(program, proxy.url, WORKERS=2))
+            others = [who for who in login(s) if who not in fighters][:2]
+            warm_visit(s, *fighters, *others, fixed=False)
+            # Both workers get a connection now. Later nobody does.
+            with held(f"players WHERE id IN ({ids(others)})"):
+                spends = [s.arrive(pool, "POST", "/api/v1/turns/spend", who, {"amount": 1}) for who in others]
+                waits(2)
+            assert all(spend.result()[0] == 200 for spend in spends)
+            servers.append((s, proxy))
+        for who in fighters:
+            put(who, 1000, last="TIMESTAMP '2099-01-01'")
+        clicks = []
+        for who, plan, (s, proxy) in zip(fighters, ("saved", "unsaved"), servers, strict=True):
+            proxy.plan = plan
+            clicks.append(s.arrive(pool, "POST", path, who, {}))
+        # The first click asks for fifteen seconds, the second one waits for at most eight.
+        time.sleep(9)
+        again = [s.arrive(pool, "POST", path, who, {}) for who, (s, _) in zip(fighters, servers, strict=True)]
+        for who, first, second in zip(fighters, clicks, again, strict=True):
+            status, body, seconds = first.result()
+            assert (status, body["error"]["code"]) == (500, "RESULT_UNKNOWN") and seconds > 14, (status, body, seconds)
+            status, body, _ = second.result()
+            assert status == 200 and body["participant"]["roundNumber"] == 2, (status, body)
+            places = sql(f"SELECT round_number FROM boss_participants WHERE player_id='{who}' ORDER BY round_number")
+            assert turns(who) == 800 and places == [["1"], ["2"]], (turns(who), places)
+    print("  a signup behind one with an unknown end, saved or not, left one place for one price")
+
+
 def history(program):
     before_step("conquest", "completed-history")
     # A projection that reads a log fails. The summary never needs that column.
@@ -1014,8 +1052,9 @@ def isolated(program, boss):
     bad, good = broken_pair(boss)
     with tempfile.TemporaryFile(mode="w+") as log:
         with server(program, ONLINE_TRIAL=0, log=log):
-            soon(f"SELECT round_number FROM {table} WHERE id='{good[0]}'", [["1"]])
-            time.sleep(1.1)
+            # At least one more scan, and both within the five seconds before the next try.
+            soon(f"SELECT round_number FROM {table} WHERE id='{good[0]}'", [["1"]], 3)
+            time.sleep(1.2)
         log.seek(0)
         assert sum(bad[0] in line for line in log) == 1
     print(f"  {kind} corrupt peer isolated from page and both clocks, one logged failure across repeated scans")
@@ -1097,6 +1136,7 @@ TESTS = {
     "reset_locks": reset_locks,
     "twice": twice, "behind_clock": lambda p: behind(p, True), "behind_page": lambda p: behind(p, False),
     "during": during, "beside": beside, "signup_twice": signup_twice, "signup_undone": signup_undone,
+    "signup_lost": signup_lost,
     "undone_auto": lambda p: undone(p, "auto-resolve"), "undone_force": lambda p: undone(p, "force-round"),
     "waiting_auto": lambda p: waiting_order(p, "auto-resolve", "playing"),
     "waiting_force": lambda p: waiting_order(p, "force-round", "playing"),

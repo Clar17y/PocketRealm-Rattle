@@ -138,6 +138,17 @@ stops starting new transfers. Repeat the request if characters remain.
 
 ### How big a machine
 
+In our [measurements](../../online/reference/measurements/README.md) everybody had an open page and clicked about every five
+seconds. PostgreSQL ran beside the server without a limit of its own.
+
+| Server | People at the same time | Memory in use |
+| --- | ---: | ---: |
+| Half a processor, 512 MB | 800 | 15 MB |
+| One processor, 2 GB | 1,600 | 19 MB |
+
+PostgreSQL needed about twice the processor time of the server. A rented processor can be slower than ours, so plan with
+half of these numbers and watch the load.
+
 ## Set the server environment
 
 | Variable | Default | Example |
@@ -169,14 +180,16 @@ also those of Prisma. `require`, `verify-ca` and `verify-full` all check the cer
 `/etc/ssl/certs/ca-certificates.crt`. For a private CA append `&sslrootcert=/run/ca.pem`. Add `&channel_binding=require` for
 SCRAM channel binding.
 
-A wrong setting stops the start with exit 2. If the message is only the name of a variable, its value is missing, malformed
-or outside the range above. A failed connection has no reason in the message. The log of PostgreSQL shows it, or check
-the host, the port, the CA file, the role and the password.
+A wrong setting stops the start with exit 2, and the message says what the setting needs. If the first connection to the
+database fails, the message has the reason, such as a wrong password or a certificate that does not fit. The log of
+PostgreSQL can say more.
 
 An open page of the website holds one live connection, so the default allows up to 3,584 open pages. Each connection
 is an open file for the system. If the limit for those is too low, startup says `The system allows too few open files.` and
-takes fewer connections. Raise it to twice `CONNECTIONS`. For the default that is `LimitNOFILE=8192` in a systemd unit,
-`ulimit -n 8192` in a shell whose hard limit allows it, or `--ulimit nofile=8192:8192` for Docker where its default is lower.
+takes fewer connections, or stops if fewer than eight are left. Raise the limit to twice `CONNECTIONS`. For the default
+that is `LimitNOFILE=8192` in a systemd unit, `ulimit -n 8192` in a shell whose hard limit allows it, or
+`--ulimit nofile=8192:8192` for Docker where its default is lower. With fewer `CONNECTIONS` lower `PER_ADDRESS` too, or
+one address can take most of them.
 
 Keep secrets out of builds. Leave test switches off. `ONLINE_TRIAL` defaults to `0`. Only the replay program reads
 `REFERENCE_DEGRADED` and `REFERENCE_DRAINING` (unset by default, `1` simulates each condition).
