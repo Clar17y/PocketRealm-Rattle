@@ -12,7 +12,10 @@ active boss encounter.
 
 The catch-up scheduler runs expiry, the caller's due-boss hook, the 12-hour boss spawn check, and the
 30-minute ambient spawn check (50/50 world-wide vs zone) in the original RNG draw order. Callers acquire
-`Root::Slot(SPAWN_SLOT)` so concurrent spawns serialize without over-spawning.
+`Root::Slot(SPAWN_SLOT)` so concurrent spawns serialize without over-spawning. Expiry and due rounds
+run on each check. New spawn attempts run at most once per minute. Choosing a boss zone consumes the
+12-hour attempt even when that zone has no boss. Both clocks use private cooldown rows and therefore
+survive a process restart, unlike the original in-memory attempt timers.
 
 Check activity under the player lock. Clear a site reference only when the referenced site is absent,
 belongs to someone else or is in another zone. A valid site takes precedence over an expedition in progress.

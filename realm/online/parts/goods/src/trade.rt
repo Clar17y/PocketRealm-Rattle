@@ -269,7 +269,7 @@ impl Goods {
              FROM public.player_equipment e \
              JOIN public.items i ON i.id = e.item_id \
              JOIN public.item_templates t ON t.id = i.template_id \
-             WHERE e.player_id = $1::text AND e.item_id IS NOT NULL"
+             WHERE e.player_id = $1::text AND e.item_id IS NOT NULL ORDER BY e.ctid"
         );
         let rows = tx.ask(&sql, &[&p])?;
         struct Damaged {

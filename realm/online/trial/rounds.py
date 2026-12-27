@@ -19,6 +19,9 @@ def events(_program):
     rows.load(names)
     player_id = sql("SELECT id FROM players ORDER BY id LIMIT 1;")[0][0]
     zone_id = sql("SELECT id FROM zones WHERE zone_type = 'wild' ORDER BY id LIMIT 1;")[0][0]
+    # Older trial databases predate the private cooldown table.
+    sql("""CREATE TABLE IF NOT EXISTS rattle.cooldowns(subject text PRIMARY KEY, until_ms bigint NOT NULL);
+        DELETE FROM rattle.cooldowns WHERE subject IN ('events:scheduler','events:boss');""")
     # Point the player at a nonexistent encounter site so check_activity must clear it.
     sql(f"UPDATE players SET active_encounter_site_id = '00000000-0000-4000-8000-00000000dead' WHERE id = '{player_id}';")
     run = subprocess.run(["./bin/events_trial", player_id, zone_id], capture_output=True, text=True, timeout=60)
@@ -136,7 +139,7 @@ def admin(program):
 
         fill = "admin/expedition/fill"
         assert post(fill, expected=404)["error"]["code"] == "NO_EXPEDITION"
-        post("expedition/launch", {"tier": 1}, 201)
+        run = post("expedition/launch", {"tier": 1}, 201)["expedition"]["id"]
         before = receipts()
         proxy.plan = "after"
         result = post(fill)
@@ -149,7 +152,12 @@ def admin(program):
         assert sql("""SELECT count(*) FROM combat_template_slots s JOIN combat_templates t ON t.id=s.template_id
             JOIN guild_expedition_members m ON t.player_id=m.player_id WHERE t.is_active;""") == [["25"]]
         assert post("admin/expedition/reset-cooldowns")["expeditionsReset"] == 0
-    print("  admin created five bots once across lost COMMIT, 75 skills and 25 slots")
+        post(f"expedition/{run}/abandon")
+        assert sql("SELECT count(*) FROM guild_expedition_members") == [["0"]]
+        assert sql("SELECT count(*) FROM players WHERE is_bot AND username LIKE 'ExpBot_%'") == [["0"]]
+        assert sql("SELECT jsonb_array_length(expedition_attempt_logs) FROM guild_expeditions") == [["1"]]
+        assert post("admin/expedition/reset-cooldowns")["expeditionsReset"] == 1
+    print("  admin created five bots once across lost COMMIT, checked skills, slots, abandonment and cleanup")
 
 
 def round_view(program):
@@ -190,7 +198,59 @@ def round_view(program):
     print("  empty, private and public boss round views passed")
 
 
-TESTS = {"events": events, "shop": shop, "expedition": expedition, "admin": admin, "round": round_view}
+def before_step(suite, name):
+    """Reconstruct the original tables just before the request, including fixture edits."""
+    with gzip.open(rows.RECORDINGS / (suite + ".json.gz")) as stream:
+        steps = json.load(stream)["steps"]
+    changes = []
+    for step in steps:
+        changes.extend(step.get("setup", ()))
+        if step["name"] == name:
+            rows.load(rows.tables(), changes)
+            return step["requests"][0]["url"]
+        changes.extend(step["rows"])
+    raise AssertionError(name)
+
+
+def login(s):
+    with gzip.open(rows.RECORDINGS / "players.json.gz") as stream:
+        users = json.load(stream)["users"]
+    for actor in users.values():
+        who = actor["id"]
+        s.tokens[who] = token(who, accountId=actor["accountId"], role=actor["role"])
+    return tuple(users[key]["id"] for key in "abcd")
+
+
+def recover(program):
+    path = before_step("expedition", "expedition-recover-ko-success")
+    sql("UPDATE guild_expeditions SET next_round_at=TIMESTAMP '2099-01-01';")
+    proxy = Proxy()
+    with server(program, proxy.url, WORKERS=4) as s:
+        _, _, who, _ = login(s)
+        put(who, 1000)
+        assert s.ask("GET", "/api/v1/expedition/cooldowns", who)[0] == 200
+        before = receipts()
+        proxy.plan = "before"
+
+        def revive(_):
+            status, answer, _ = s.ask("POST", path, who, {})
+            if status == 200:
+                member = answer["member"]
+                assert member["currentHp"] == 31 and not member["isKnockedOut"]
+            else:
+                assert status == 400 and answer["error"]["code"] == "NOT_KNOCKED_OUT", (status, answer)
+            return status
+
+        with ThreadPoolExecutor(3) as pool:
+            assert sorted(pool.map(revive, range(3))) == [200, 400, 400]
+        assert proxy.plan is None and receipts() == before + 1
+        assert 500 <= turns(who) <= 505
+        assert sql(f"""SELECT current_hp,is_knocked_out FROM guild_expedition_members
+                      WHERE player_id='{who}'""") == [["31", "f"]]
+    print("  recovery survived a dropped COMMIT and two duplicate requests with one debit")
+
+
+TESTS = {"events": events, "shop": shop, "expedition": expedition, "admin": admin, "round": round_view, "recover": recover}
 
 
 def main():

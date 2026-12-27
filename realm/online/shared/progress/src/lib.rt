@@ -7,7 +7,7 @@
 mod stats;
 
 pub use stats::{
-    FAMILY_NAMES, family_metric_by_name, metric_family_key, metric_stat_key, resolve_all_values,
+    FAMILY_NAMES, crown_group, family_metric_by_name, metric_family_key, metric_stat_key, resolve_all_values,
     resolve_family_kills, resolve_stats_values, stat_metric,
 };
 
@@ -72,7 +72,7 @@ pub fn track(tx: &mut Tx<'_>, player: &str, kind: &str, amount: u32, metadata: &
     let delta = i32::try_from(amount).map_err(|_| Fault::BadRow)?;
 
     let active = tx.ask(
-        "SELECT id,quest_key,target_value,current_value,filter_value \
+        "SELECT id,quest_key,target_value,filter_value \
          FROM player_quests WHERE player_id=$1::text AND status='active'",
         &[&player],
     )?;
@@ -83,8 +83,7 @@ pub fn track(tx: &mut Tx<'_>, player: &str, kind: &str, amount: u32, metadata: &
         let quest_id = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
         let quest_key = rowbase::text(row, 1)?.ok_or(Fault::BadRow)?;
         let target_value = rowbase::int(row, 2)?.ok_or(Fault::BadRow)?;
-        let _current_value = rowbase::int(row, 3)?.ok_or(Fault::BadRow)?;
-        let filter_value = rowbase::text(row, 4)?;
+        let filter_value = rowbase::text(row, 3)?;
 
         let Some((progress_type, quest_name, has_prefix_filter)) = quest_template(&quest_key) else {
             continue;
