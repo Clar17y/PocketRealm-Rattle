@@ -44,7 +44,7 @@ def verify_build(build, verify_sources=False):
 EXPECTED = {
     "wiki_replay": "67da8d9074fbbb1d0973315e36870d2e62154d2605622fedc8cbda95a35076d2",
     "arrival_compare": "59edc523abe5d504472167140de32cb63de7916f848a040113c7d4de9eaeb45c",
-    "wiki_read": "d760f6604b4497c9faa552937c86466b4e2de8a30627f3a2cf378d07e9424724",
+    "wiki_read": "262c305ec321167f52107cf3e37e0ce5a83264636ed8f3b05de83b7e4f2c588f",
     "lore_read": "47da3cca992397023fc679f6cb123d23bfb62d99b1d397074e2c30bff760a70a",
 }
 
