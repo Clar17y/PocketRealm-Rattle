@@ -6,12 +6,14 @@ import subprocess
 import sys
 import time
 
-from check import Proxy, Session, player, server, sql, token, waits
+from check import Proxy, Session, ids, player, server, soon, sql, token, waits
 
 ADMIN = player(97)
 WHEEL = "/api/v1/casino/roulette/"
 RED = (1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36)
 SEASONS = "/api/v1/admin/seasons"
+# A forgotten round can lie below the newest one, so no check may ask for just any round without a result.
+NEWEST = "SELECT id FROM roulette_rounds WHERE spin_number=(SELECT max(spin_number) FROM roulette_rounds)"
 
 
 def seed():
@@ -312,9 +314,8 @@ def busy_pair(s):
         try:
             holder.ask(f"BEGIN; SELECT id FROM players WHERE id='{player(19)}' FOR UPDATE;")
             job = pool.submit(post, s, SEASONS + "/busy/merge")
-            for _ in range(12):
-                if job.done() or sql("SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' LIMIT 1"):
-                    break
+            waits()
+            assert not job.done(), "the transfer passed the busy recipient"
         finally:
             holder.close()
         answer = job.result()
@@ -492,6 +493,48 @@ def merge_outage(program):
     assert answers == [(500, "RESULT_UNKNOWN")] * 4, answers
 
 
+def other_histories(program):
+    """The search for characters that cannot move leaves the histories of other players alone."""
+    sql("""
+        INSERT INTO seasons(id,name,status,starts_at,ends_at) VALUES ('small','Small','ended',now()-interval '1 day',now());
+        INSERT INTO players(id,account_id,username,season_id,gold) VALUES
+            ('small-free','account-34','SmallFree','small',5), ('small-bettor','account-35','SmallBettor','small',6);
+        INSERT INTO roulette_rounds(id,result,resolved_at) VALUES ('long-ago',1,now());
+        INSERT INTO roulette_bets(id,round_id,player_id,bet_type,bet_value,amount,payout)
+            VALUES ('small-bet','long-ago','small-bettor','red','red',10,20);
+        CREATE TEMP TABLE others AS SELECT array_agg(id) AS ids,count(*)::integer AS n FROM players WHERE season_id IS NULL;
+        INSERT INTO roulette_bets(id,round_id,player_id,bet_type,bet_value,amount,payout)
+            SELECT 'other'||i,'long-ago',ids[i%n+1],'red','red',10,20 FROM others,generate_series(1,20000) i;
+        INSERT INTO pvp_matches(id,attacker_id,defender_id,attacker_rating,defender_rating,attacker_rating_change,
+            defender_rating_change,combat_log,attacker_style,defender_style,turns_spent)
+            SELECT 'other'||i,ids[i%n+1],ids[(i+1)%n+1],1000,1000,0,0,'[]','melee','melee',500 FROM others,generate_series(1,20000) i;
+        ANALYZE;
+    """)
+
+    def reads():
+        # A connection hands in its counts at the latest when it ends.
+        soon("SELECT count(*) FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid()", [["0"]])
+        return int(sql("""SELECT sum(seq_tup_read+idx_tup_read) FROM pg_stat_user_tables t JOIN
+                          (SELECT relid,sum(idx_tup_read) AS idx_tup_read FROM pg_stat_user_indexes GROUP BY relid) i USING(relid)
+                          WHERE relname IN ('roulette_bets','pvp_matches')""")[0][0])
+
+    def merge():
+        with server(program, WORKERS=1) as app:
+            client(app)
+            return post(app, SEASONS + "/small/merge")
+
+    # The first request also writes the final standings, and they count the bets of everybody.
+    first = merge()
+    before = reads()
+    second = merge()
+    count = reads() - before
+    assert (first["merged"], second["merged"]) == (1, 0) and first["errors"] == second["errors"], (first, second)
+    error, = second["errors"]
+    assert "player small-bettor:" in error and "roulette_bets_player_id_fkey" in error, error
+    assert 0 < count < 100, count
+    print("a season with one bet beside 40000 history rows of other players, rows read", count)
+
+
 def isolated(s, pool):
     sql("""
         INSERT INTO seasons(id,name,status,starts_at,ends_at) VALUES ('solo','Solo','active',now()-interval '1 day',now());
@@ -656,6 +699,37 @@ def wheel_retry(s):
     print("result and phase both delivered after pre-COMMIT cut")
 
 
+def forgotten_round(s, pool):
+    """The original forgets a round that nobody visits for 70 seconds. Its row stays below the newer rounds."""
+    sql(f"""
+        INSERT INTO roulette_rounds(id,started_at) VALUES ('forgotten',now()-interval '1 hour');
+        INSERT INTO roulette_bets(id,round_id,player_id,bet_type,bet_value,amount) VALUES
+            ('stake-1','forgotten','{player(1)}','red','red',10), ('stake-2','forgotten','{player(2)}','black','black',10);
+        INSERT INTO roulette_rounds(id,started_at,resolved_at,result)
+            VALUES ('finished',now()-interval '10 minutes',now()-interval '9 minutes',7);
+    """)
+    holder = Session()
+
+    def idle_tick():
+        holder.ask(f"BEGIN; SELECT id FROM players WHERE id IN ({ids((player(1), player(2)))}) FOR UPDATE;")
+        subprocess.run(["./bin/office_clock", str(time.time_ns() // 1_000_000), "idle"], check=True, timeout=30)
+        holder.ask("COMMIT;")
+
+    try:
+        idle_tick()
+        independent_bet(s, pool)
+        idle_tick()
+    finally:
+        holder.close()
+    still_forgotten()
+    print("the clock never waits for the bettors of a forgotten round, below a finished round and below a running one")
+
+
+def still_forgotten():
+    assert sql("""SELECT r.result,r.resolved_at,count(*),count(b.payout) FROM roulette_rounds r
+                  JOIN roulette_bets b ON b.round_id=r.id WHERE r.id='forgotten' GROUP BY r.id""") == [["", "", "2", "0"]]
+
+
 def independent_bet(s, pool):
     sql("UPDATE roulette_rounds SET started_at=started_at-interval '10 seconds', resolved_at=resolved_at-interval '10 seconds'")
     bet = {"betType": "red", "betValue": "red", "amount": 10}
@@ -672,7 +746,7 @@ def independent_bet(s, pool):
         status, opened, _ = first.result()
         assert status == 200, opened
         waits()
-        assert not second_gate.ask("SELECT id FROM roulette_rounds WHERE result IS NULL FOR NO KEY UPDATE SKIP LOCKED;"), \
+        assert not second_gate.ask(NEWEST + " FOR NO KEY UPDATE SKIP LOCKED;"), \
             "second opener did not share the newly created round"
     finally:
         first_gate.close()
@@ -686,7 +760,7 @@ def independent_bet(s, pool):
         pending = pool.submit(s.ask, "POST", WHEEL + "bet", player(1), bet)
         waits()
         # The waiting wager already excludes a draw, but another wager can finish on this same server.
-        assert not holder.ask("SELECT id FROM roulette_rounds WHERE result IS NULL FOR NO KEY UPDATE SKIP LOCKED;"), \
+        assert not holder.ask(NEWEST + " FOR NO KEY UPDATE SKIP LOCKED;"), \
             "wager did not take the round before the player"
         second = pool.submit(s.ask, "POST", WHEEL + "bet", player(2), bet)
         status, again, _ = second.result(timeout=2)
@@ -750,7 +824,7 @@ def crowded_wheel(program):
             tick = str(time.time_ns() // 1_000_000 + 61000)
             draw = pool.submit(subprocess.run, ["./bin/office_clock", tick, "retry"], check=True, timeout=30)
             waits()
-            assert not holder.ask("SELECT id FROM roulette_rounds WHERE result IS NULL FOR SHARE SKIP LOCKED;")
+            assert not holder.ask(NEWEST + " FOR SHARE SKIP LOCKED;")
             late = [pool.submit(place, i) for i in people]
             waits(2)
         finally:
@@ -844,16 +918,18 @@ def main(program):
             late_portion(app)
         lost_transfer(program)
         merge_outage(program)
+        other_histories(program)
         return
     proxy = Proxy()
     with server(program, proxy.url, WORKERS=4) as s, server(program, WORKERS=4) as other, ThreadPoolExecutor(20) as pool:
         client(s)
         client(other)
         if "wheel" in sys.argv[2:]:
-            independent_bet(s, pool)
+            forgotten_round(s, pool)
             racing_draw(s, pool)
             wheel_retry(s)
             crowded_wheel(program)
+            still_forgotten()
             return
         absent = player(7400)
         s.tokens[absent] = token(absent, accountId="account-1")
@@ -878,12 +954,13 @@ def main(program):
         busy_pair(s)
         empty_board(s)
         own_season(s)
-        independent_bet(s, pool)
+        forgotten_round(s, pool)
         racing_draw(s, pool)
         wheel_retry(s)
         large(s)
         capped(s)
     crowded_wheel(program)
+    still_forgotten()
 
 
 if __name__ == "__main__":

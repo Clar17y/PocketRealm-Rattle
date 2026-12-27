@@ -20,13 +20,17 @@ const FIND: &str = "INSERT INTO rattle.receipts(action) VALUES ($1::uuid)
 const RUNS: &str = r#"SELECT e.id FROM guild_expeditions e JOIN guilds g ON g.id=e.guild_id
     WHERE g.season_id=$1::text ORDER BY e.id COLLATE "C" FOR NO KEY UPDATE OF e"#;
 
+// The histories hold the rows of all players and seasons. Joined to the characters of this season they are read through
+// their indexes, or once as a whole if that is cheaper. A search per character can read them once for each.
 const CANDIDATES: &str = r#"
-WITH blocked AS (
+WITH own AS NOT MATERIALIZED (
+    SELECT id FROM players WHERE season_id=$1::text AND NOT is_bot
+), blocked AS (
     SELECT player_id,min(reason) AS reason FROM (
-        SELECT attacker_id AS player_id,1 AS reason FROM pvp_matches
-        UNION ALL SELECT defender_id,2 FROM pvp_matches
-        UNION ALL SELECT player_id,3 FROM roulette_bets
-        UNION ALL SELECT launched_by,4 FROM guild_expeditions
+        SELECT attacker_id AS player_id,1 AS reason FROM pvp_matches JOIN own ON own.id=attacker_id
+        UNION ALL SELECT defender_id,2 FROM pvp_matches JOIN own ON own.id=defender_id
+        UNION ALL SELECT player_id,3 FROM roulette_bets JOIN own ON own.id=player_id
+        UNION ALL SELECT launched_by,4 FROM guild_expeditions JOIN own ON own.id=launched_by
     ) sources GROUP BY player_id
 )
 SELECT s.id,(SELECT p.id FROM players p WHERE p.account_id=s.account_id AND p.season_id IS NULL AND NOT p.is_bot LIMIT 1),

@@ -18,7 +18,8 @@ fn main() {
     let Some(now) = env::args().nth(1).and_then(|v| v.parse::<u64>().ok()) else { panic!("trial time missing") };
     let clock: Arc<Clock> = Arc::new(move || now);
     let (board, workers) = start(&source, Settings { workers: 2, ..Settings::default() }, clock.clone());
-    if env::args().nth(2).as_deref() == Some("late") {
+    let mode = env::args().nth(2);
+    if mode.as_deref() == Some("late") {
         let since = std::time::Instant::now().checked_sub(Duration::from_millis(6100)).unwrap();
         let (route, _) = api::routes::find(api::routes::Method::Post, "/api/v1/admin/seasons/late/merge").unwrap();
         let claims = jwt::Claims { player: "49b2bb4e-beef-4000-8000-000000000097".to_string(), account: "account-97".to_string(),
@@ -34,14 +35,16 @@ fn main() {
         workers.join();
         return;
     }
-    if env::args().nth(2).as_deref() == Some("retry") {
+    // One tick. A round that is due sends its result and its phase, an idle wheel sends nothing.
+    if let Some(mode @ ("retry" | "idle")) = mode.as_deref() {
         let (send, receive) = mpsc::channel();
         assert!(board.put(due_roulette(1), move |result| { let _ = send.send(result); }).is_ok());
-        let Ok(Ok(done)) = receive.recv_timeout(Duration::from_secs(15)) else { panic!("retry failed") };
+        let Ok(Ok(done)) = receive.recv_timeout(Duration::from_secs(15)) else { panic!("the tick failed") };
         board.close();
         workers.join();
-        assert_eq!(done.live.iter().filter(|e| e.event == "casino:result").count(), 1);
-        assert_eq!(done.live.iter().filter(|e| e.event == "casino:phase").count(), 1);
+        for name in ["casino:result", "casino:phase"] {
+            assert_eq!(done.live.iter().filter(|e| e.event == name).count(), usize::from(mode == "retry"), "{name}");
+        }
         return;
     }
     for (status, ms) in [(200, 10), (400, 20), (500, 30)] {
