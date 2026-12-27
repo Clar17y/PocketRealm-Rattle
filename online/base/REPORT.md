@@ -1,6 +1,6 @@
 # What a server can decide before it asks the game
 
-A player sends a travel request with an empty body. Without a sign-in, the [original route](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/routes/zones.ts) asks the player to sign in. With a sign-in, the same body gets a different answer. The destination is missing. The [request tests](../../realm/api/src/tests.rt) check both answers. Neither needs a map or a database.
+A player sends a travel request with an empty body. Without a sign-in, the [original route](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/routes/zones.ts) asks the player to sign in. For a signed-in player in an active season, the route can check the body and report the missing destination. The [request tests](../../realm/api/src/tests.rt) check both answers with the sender supplied. The caller checks the season.
 
 These 8 libraries read requests, check credentials and write replies and live messages. This release contains no running server. The proofs check the rules linked below under the language's resource assumptions. The [comparisons](../../realm/checks/) test whether those rules match examples from outside the libraries.
 
@@ -15,7 +15,7 @@ These 8 libraries read requests, check credentials and write replies and live me
 | [Base64](../../realm/base64/CONTRACT.md) | Exact output and acceptance of canonical text for distinct alphabets | 1,026 encodings and round trips against Node with alphabet substitution | The comparison samples valid inputs |
 | [Handshake](../../realm/sha/CONTRACT.md) | SHA-1 digest including padding | 1,286 digest and opening-key cases using Node crypto, a separate digest calculation and invalid keys | Key validation and the composed handshake reply are tested |
 | [Frames](../../realm/frames/CONTRACT.md) | Masking a byte, length width and close codes | 1,723 cases against a separate reader that sees the whole buffer | Fragmentation, errors and wire bytes are tested |
-| [Packets](../../realm/packets/CONTRACT.md) | Type marks, separator and appending a JSON body | 376 cases including 300 recorded deliveries | Parsing and joining batches are tested. No session ran |
+| [Packets](../../realm/packets/CONTRACT.md) | Type marks, separator and appending a JSON body | 376 cases including 300 recorded deliveries | Event formatting, parsing and joining batches are tested. No session ran |
 
 The [records](results/) show no differences among the cases checked. Of the recorded requests, 966 matched the exact refusal status and JSON. For 1,619 the check compared the route and input variant or confirmed that no route matched. It skipped 92 that needed state and 5 handled before field checks. No later game answer was compared.
 
@@ -29,7 +29,7 @@ The [original writes JSON through Express](https://github.com/Clar17y/PocketReal
 
 ## Where a client may see a difference
 
-Paths are case-sensitive here. The request code treats `page[]` and `page` as different names. A support ticket's URL gets a simpler check than a browser gives it. The token reader requires the exact header and an expiry. Events require a text name. The original packages may accept mixed-case paths, single-item query lists, other signed headers or numeric event names. They may replace malformed text or reject additional URL hosts.
+Paths are case-sensitive here. The request code treats `page[]` and `page` as different names. A support ticket's URL gets a simpler check than a browser gives it. The token reader requires the exact header and an expiry. Events require a text name. The original packages may accept mixed-case paths, single-item query lists, other signed headers, tokens without an expiry or numeric event names. They may replace malformed text or reject additional URL hosts.
 
 We used the original's [recordings](../reference/README.md) and source files. We did not run Zod, jsonwebtoken, bcrypt or Socket.IO from the original. HTTP error handling, unsolicited pongs, empty session IDs and transport upgrades are outside these libraries. Nothing here measures speed or proves constant time.
 

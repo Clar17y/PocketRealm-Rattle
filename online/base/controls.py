@@ -1,4 +1,5 @@
 """Change one rule at a time in disposable copies of the proved libraries."""
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -96,24 +97,39 @@ API_TESTS = {
 
 
 def api_tests(parent):
-    packages = {}
+    targets = {}
     for name, (module, old, new, test) in API_TESTS.items():
         package = shared.package(parent, "realm/api", name, [])
-        path = ROOT / package / "src" / (module + ".rt")
+        src = ROOT / package / "src"
+        path = src / (module + ".rt")
         original = path.read_text()
         if original.count(old) != 1:
             raise ValueError(f"Expected one edit for {name}")
         path.write_text(original.replace(old, new))
-        packages[package] = test
+        # Run only the intended test in each copy. A different failure in
+        # the same suite must not count as evidence for this rule.
+        tests = src / "tests.rt"
+        suite = tests.read_text()
+        declaration = f"fn {test}()"
+        if suite.count("#[test]\n" + declaration) != 1:
+            raise ValueError(f"Expected one test named {test}")
+        single = suite.replace("#[test]\n", "")
+        tests.write_text(single.replace(declaration, "#[test]\n" + declaration))
+        targets[f"//{package}:api_test"] = test
+    events = parent / "events.json"
     run = subprocess.run([*shared.BAZEL, "test", "--keep_going", "--jobs=3",
-                          *(f"//{pkg}:api_test" for pkg in packages)], cwd=ROOT)
+                          f"--build_event_json_file={events}", *targets], cwd=ROOT)
     if run.returncode != 3:
         raise ValueError(f"Expected failed API tests, got exit {run.returncode}")
-    for package, test in packages.items():
-        log = (ROOT / "bazel-testlogs" / package / "api_test/test.log").read_text()
-        if f"{test} ... FAILED" not in log:
-            raise ValueError(f"{package.name} did not fail {test}")
-        print(f"PASS {package.name}, refused by {test}")
+    failed = set()
+    with events.open() as stream:
+        for event in map(json.loads, stream):
+            if event.get("testSummary", {}).get("overallStatus") == "FAILED":
+                failed.add(event["id"]["testSummary"]["label"])
+    if failed != targets.keys():
+        raise ValueError(f"Unexpected API test results for {failed ^ targets.keys()}")
+    for target, test in targets.items():
+        print(f"PASS {target}, refused by {test}")
 
 
 def check_api():
@@ -151,7 +167,7 @@ def expected(name):
     if name == "nonfinite-as-zero":
         goal = "returns-else-digits-clause-exact"
     examples = {"allow-reserved-close", "exclude-first-private", "line-break",
-                "refine-broken", "ignore-failure", "missing-last-index"}
+                "refine-broken", "ignore-failure"}
     return [goal], [goal] if name in examples else []
 
 

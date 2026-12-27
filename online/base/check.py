@@ -38,7 +38,7 @@ def report(data):
     coverage = data["json"]["coverage"]
     return f"""# What a server can decide before it asks the game
 
-A player sends a travel request with an empty body. Without a sign-in, the [original route]({ORIGINAL}/routes/zones.ts) asks the player to sign in. With a sign-in, the same body gets a different answer. The destination is missing. The [request tests](../../realm/api/src/tests.rt) check both answers. Neither needs a map or a database.
+A player sends a travel request with an empty body. Without a sign-in, the [original route]({ORIGINAL}/routes/zones.ts) asks the player to sign in. For a signed-in player in an active season, the route can check the body and report the missing destination. The [request tests](../../realm/api/src/tests.rt) check both answers with the sender supplied. The caller checks the season.
 
 These {len(AREAS)} libraries read requests, check credentials and write replies and live messages. This release contains no running server. The proofs check the rules linked below under the language's resource assumptions. The [comparisons](../../realm/checks/) test whether those rules match examples from outside the libraries.
 
@@ -53,7 +53,7 @@ These {len(AREAS)} libraries read requests, check credentials and write replies 
 | [Base64](../../realm/base64/CONTRACT.md) | Exact output and acceptance of canonical text for distinct alphabets | {data['base64']['cases']:,} encodings and round trips against Node with alphabet substitution | The comparison samples valid inputs |
 | [Handshake](../../realm/sha/CONTRACT.md) | SHA-1 digest including padding | {data['sha']['cases']:,} digest and opening-key cases using Node crypto, a separate digest calculation and invalid keys | Key validation and the composed handshake reply are tested |
 | [Frames](../../realm/frames/CONTRACT.md) | Masking a byte, length width and close codes | {data['frames']['cases']:,} cases against a separate reader that sees the whole buffer | Fragmentation, errors and wire bytes are tested |
-| [Packets](../../realm/packets/CONTRACT.md) | Type marks, separator and appending a JSON body | {data['packets']['cases']:,} cases including {data['packets']['deliveries']:,} recorded deliveries | Parsing and joining batches are tested. No session ran |
+| [Packets](../../realm/packets/CONTRACT.md) | Type marks, separator and appending a JSON body | {data['packets']['cases']:,} cases including {data['packets']['deliveries']:,} recorded deliveries | Event formatting, parsing and joining batches are tested. No session ran |
 
 The [records](results/) show no differences among the cases checked. Of the recorded requests, {api['compared']:,} matched the exact refusal status and JSON. For {api['rules']:,} the check compared the route and input variant or confirmed that no route matched. It skipped {api['needsState']:,} that needed state and {api['unreadable']:,} handled before field checks. No later game answer was compared.
 
@@ -67,7 +67,7 @@ The [original writes JSON through Express]({ORIGINAL}/app.ts). When equally shor
 
 ## Where a client may see a difference
 
-Paths are case-sensitive here. The request code treats `page[]` and `page` as different names. A support ticket's URL gets a simpler check than a browser gives it. The token reader requires the exact header and an expiry. Events require a text name. The original packages may accept mixed-case paths, single-item query lists, other signed headers or numeric event names. They may replace malformed text or reject additional URL hosts.
+Paths are case-sensitive here. The request code treats `page[]` and `page` as different names. A support ticket's URL gets a simpler check than a browser gives it. The token reader requires the exact header and an expiry. Events require a text name. The original packages may accept mixed-case paths, single-item query lists, other signed headers, tokens without an expiry or numeric event names. They may replace malformed text or reject additional URL hosts.
 
 We used the original's [recordings](../reference/README.md) and source files. We did not run Zod, jsonwebtoken, bcrypt or Socket.IO from the original. HTTP error handling, unsolicited pongs, empty session IDs and transport upgrades are outside these libraries. Nothing here measures speed or proves constant time.
 
