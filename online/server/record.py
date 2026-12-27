@@ -480,6 +480,10 @@ def main(command, *args):
         print(inputs())
     elif command == "prove":
         print(encode(proof(*map(Path, args))))
+    elif command == "programs":
+        # For sha256sum --check.
+        for name, value in read(Path(args[0]))["programs"].items():
+            print(f"{value}  {name}")
     elif command == "trials":
         print(*trials(), sep="\n")
     elif command == "comparisons":
@@ -505,7 +509,7 @@ def main(command, *args):
     elif command == "publish":
         publish(Path(args[0]))
     else:
-        raise SystemExit("expected sources, inputs, prove, trials, comparisons, suites, capture, draft or publish")
+        raise SystemExit("expected sources, inputs, prove, programs, trials, comparisons, suites, capture, draft or publish")
 
 
 if __name__ == "__main__":

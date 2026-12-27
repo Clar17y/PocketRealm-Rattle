@@ -1,13 +1,25 @@
 """Run functions of scripts/verify-server.sh with stand-ins for the programs that they call."""
+import os
 from pathlib import Path
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
-from steps import ROOT
+from steps import ROOT, digest
 
 BASH = shutil.which("bash")
+# The caller's own folder is never used. scripts/common.sh has fail, and Git Bash lacks flock.
+START = """unset SERVER_WORK
+source scripts/verify-server.sh
+box=$1 tree=$1 log=$1/log
+fail() { echo "$*" >&2; exit 1; }
+type flock > /dev/null 2>&1 || flock() { :; }
+"""
+
+
+def names(folder):
+    return sorted(path.name for path in folder.iterdir())
 
 
 # A program of this name in the Windows folder starts a virtual machine.
@@ -17,28 +29,102 @@ class Script(unittest.TestCase):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.box = Path(folder.name)
+        self.work = self.box / "pocketrealm-verify"
+
+    def command(self, text):
+        return [BASH, "-c", START + text, "test", self.box.as_posix()]
 
     def run_script(self, text, code=0):
-        start = 'source scripts/verify-server.sh\nbox=$1 tree=$1 log=$1/log\n'
-        done = subprocess.run([BASH, "-c", start + text, "test", self.box.as_posix()], cwd=ROOT,
+        done = subprocess.run(self.command(text), cwd=ROOT,
                               stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
         self.assertEqual(done.returncode, code, done.stderr)
         return done
 
+    def refused(self, reason):
+        self.assertIn(reason, self.run_script("SERVER_WORK=$1 workplace", code=1).stderr)
+
     def test_only_a_folder_of_its_own_is_emptied(self):
-        work = self.box / "pocketrealm-verify"
-        for folder in (self.box, work):
-            for name in ("tree", "bin", "postgres", "cache"):
+        parts = ["bin", "cache", "postgres", "tree"]
+
+        def fill(folder):
+            for name in parts:
                 (folder / name).mkdir(parents=True)
                 (folder / name / "file").touch()
+
+        fill(self.box)
+        fill(self.work)
+        self.refused("made-by-verify-server")
+        self.assertEqual(names(self.work), parts)
+        shutil.rmtree(self.work)
         done = self.run_script('SERVER_WORK=$1 workplace\nprintf %s "$box"')
-        self.assertEqual(Path(done.stdout).name, work.name)
-        self.assertEqual(sorted(p.name for p in self.box.iterdir()), ["bin", "cache", work.name, "postgres", "tree"])
-        self.assertEqual([p.name for p in work.iterdir()], ["cache"])
+        self.assertEqual(Path(done.stdout).name, self.work.name)
+        fill(self.work)
+        self.run_script("SERVER_WORK=$1 workplace")
+        self.assertEqual(names(self.work), ["cache", "made-by-verify-server"])
+        self.assertEqual(names(self.box), sorted([*parts, self.work.name]))
         self.run_script("SERVER_WORK=$1/missing workplace", code=1)
 
+    def test_only_a_temporary_folder_is_deleted_at_the_end(self):
+        (self.box / "work.old").mkdir()
+        self.run_script("out=$1\nSERVER_WORK=$1/work.old workplace\ncleanup")
+        self.assertEqual(names(self.box / "work.old"), [self.work.name])
+        self.run_script('out=$1\nworkplace\ntouch "$box/file"\ncleanup')
+        self.assertEqual(names(self.box), ["work.old"])
+
+    @unittest.skipIf(os.name == "nt", "needs links")
+    def test_nothing_behind_a_link_is_changed(self):
+        other = self.box / "other"
+        (other / "tree").mkdir(parents=True)
+        (other / "made-by-verify-server").touch()
+        self.work.symlink_to(other)
+        self.refused("is a link")
+        self.assertEqual(names(other), ["made-by-verify-server", "tree"])
+        self.work.unlink()
+        self.run_script("SERVER_WORK=$1 workplace")
+        (self.work / "tree").symlink_to(other)
+        other.chmod(0o500)
+        self.run_script("SERVER_WORK=$1 workplace")
+        self.assertEqual(names(self.work), ["made-by-verify-server"])
+        self.assertEqual((names(other), other.stat().st_mode & 0o777), (["made-by-verify-server", "tree"], 0o500))
+
+    @unittest.skipUnless(shutil.which("flock"), "needs flock")
+    def test_a_kept_folder_has_one_user(self):
+        text = 'SERVER_WORK=$1 workplace\nmkdir "$box/tree"\necho ready\ncat\n:'
+        with subprocess.Popen(self.command(text), cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as first:
+            self.assertEqual(first.stdout.readline(), b"ready\n")
+            for _ in range(2):
+                self.refused("Another run is using")
+                self.assertTrue((self.work / "tree").is_dir())
+                # Its last program goes on without the script.
+                first.kill()
+                first.wait()
+            first.stdin.close()
+            first.stdout.read()
+        self.run_script("SERVER_WORK=$1 workplace")
+        self.assertFalse((self.work / "tree").exists())
+
+    def test_only_the_proved_programs_run(self):
+        run = self.box / "run"
+        run.mkdir()
+        for name in ("online", "standstill"):
+            (run / name).write_text(name)
+        proved = "\n".join(f"{digest(run / name)}  {name}" for name in ("online", "standstill"))
+        for command in ("trial check.py", "replay admin"):
+            text = f"programs='{proved}'\npython3() {{ echo ran >> $box/ran; }}\n{command}"
+            with self.subTest(command=command):
+                self.run_script(text)
+                (self.box / "ran").unlink()
+                for name in ("online", "standstill"):
+                    (run / name).write_text("of another build")
+                    self.assertIn("were proved", self.run_script(text, code=1).stderr)
+                    (run / name).unlink()
+                    self.assertIn("were proved", self.run_script(text, code=1).stderr)
+                    (run / name).write_text(name)
+                self.assertFalse((self.box / "ran").exists())
+
     # Like docker exec -i, the stand-in for the lab reads all the input that it can get.
-    LAB = '''record() { printf 'admin\\ndraining\\n'; }
+    LAB = '''check_programs() { :; }
+             record() { printf 'admin\\ndraining\\n'; }
              python3() {
                  cat > /dev/null
                  echo "$*" >> "$box/calls"
@@ -66,9 +152,10 @@ class Script(unittest.TestCase):
 
     # The call that contains $broken fails. Tests write to stderr.
     SOURCES = '''python3() {
+                     if [[ $* == *PINNED_COMMIT* ]]; then echo pinned; return; fi
                      echo "$*" >> "$box/calls"
                      if [[ $* == *record.py* ]]; then echo record; else echo "says $*" >&2; fi
-                     if [[ $* == */dev/stdin ]]; then [[ $(cat) == "model of HEAD:"* ]] || return 3; fi
+                     if [[ $* == */dev/stdin ]]; then [[ $(cat) == "model of pinned:"* ]] || return 3; fi
                      [[ -z $broken || $* != *"$broken"* ]]
                  }
                  git() { echo "model of ${*: -1}"; [[ $broken != git ]]; }

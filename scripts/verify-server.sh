@@ -2,7 +2,7 @@
 # Run from any directory. Only the preparation of dependencies can use the network.
 # SERVER_JOBS is the number of build steps at a time, 3 by default. One proof can use 12 threads and 20 GiB.
 # SERVER_WORK names an existing folder. Its subfolder pocketrealm-verify keeps the work, so another run repeats only the
-# proofs that a change touches.
+# proofs that a change touches. One run at a time can use it.
 set -euo pipefail
 umask 077
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
@@ -11,30 +11,41 @@ export LC_ALL=C.UTF-8
 server=online/server
 out=$PWD/ordered/server
 jobs=${SERVER_JOBS:-3}
-box= container= built= runtime= postgres= checks=
-# Bazel makes its results read-only.
+box= temporary= container= built= programs= runtime= postgres= checks=
+# In a kept folder this file says that the script has made it.
+marker=made-by-verify-server
 discard() {
     local path
     for path in "$@"; do
-        if [[ -e $path ]]; then chmod -R u+w -- "$path"; rm -rf -- "$path"; fi
+        # Bazel makes its results read-only. What a link leads to is not ours.
+        if [[ -d $path && ! -L $path ]]; then chmod -R u+w -- "$path"; fi
+        rm -rf -- "$path"
     done
 }
 cleanup() {
     if [[ -n $container ]]; then docker rm -v "$container" >/dev/null; fi
-    if [[ -n $box && $box == "$out"/work.* ]]; then discard "$box"; fi
+    if [[ -n $temporary ]]; then discard "$temporary"; fi
 }
 record() { python3 -B "$server/record.py" "$@"; }
 closed() { python3 -B "$server/closed.py" "$@"; }
 
 workplace() {
-    if [[ -n ${SERVER_WORK:-} ]]; then
-        box=$(realpath -e -- "$SERVER_WORK")/pocketrealm-verify
-        mkdir -p -- "$box"
-        box=$(realpath -e -- "$box")
-        discard "$box"/{tree,run,bin,bazelisk,postgres}
-    else
-        box=$(mktemp -d "$out/work.XXXXXXXX")
+    if [[ -z ${SERVER_WORK:-} ]]; then
+        temporary=$(mktemp -d "$out/work.XXXXXXXX")
+        box=$temporary
+        return
     fi
+    box=$(realpath -e -- "$SERVER_WORK")/pocketrealm-verify
+    [[ ! -L $box ]] || fail "$box is a link. Only a real folder can keep the work."
+    mkdir -p -- "$box"
+    # Programs of this run inherit the lock, so it holds until the last of them has ended.
+    exec {lock}< "$box"
+    flock -n "$lock" || fail "Another run is using $box."
+    if [[ ! -f $box/$marker ]]; then
+        [[ -z $(ls -A -- "$box") ]] || fail "$box has files, but not $marker. The script empties only a folder that it has made."
+        echo 'scripts/verify-server.sh made this folder. Each run deletes tree, run, bin, bazelisk and postgres in it.' > "$box/$marker"
+    fi
+    discard "$box"/{tree,run,bin,bazelisk,postgres}
 }
 
 prepare() {
@@ -98,7 +109,13 @@ build() {
         cp -L "$bin/online/app/$program" "$box/run/"
     done
     record prove "$box/tests.json" "$tree/bazel-bin" > "$box/prove.json"
+    programs=$(record programs "$box/prove.json")
     built=1
+}
+
+# No result may count for a program that it did not come from.
+check_programs() {
+    (cd "$box/run" && sha256sum --check --strict --quiet <<< "$programs") || fail "$box/run no longer has the programs that were proved."
 }
 
 prepare_trials() {
@@ -132,6 +149,7 @@ sys.stdout.buffer.write(bootstrap(Path("game")))' > "$box/run/schema.sql"
 }
 
 trial() {
+    check_programs
     printf 'Trial %s\n' "$*"
     closed --work "$box/run" --read "$tree/online" --postgres "$box/postgres" --setting jit=off --setting timezone=UTC \
         -- python3 -B exercise.py "$@" | tee -a "$log"
@@ -145,6 +163,7 @@ runtime_faults() {
 
 replay() {
     local code=0 mode=()
+    check_programs
     if [[ $1 == draining || $1 == degraded ]]; then mode=(--server-env "REFERENCE_${1^^}=1"); fi
     # The lab hands its input on to a container, which would empty the caller's list of suites.
     # A summary on stderr must never split a large JSON row on stdout.
@@ -158,9 +177,10 @@ replay() {
 
 # What needs no build: the tests of the comparison, and the files that our own programs have written.
 step_sources() {
-    local schema
-    # The files beside the commit can be missing or changed.
-    schema=$(git -C game show HEAD:packages/database/prisma/schema.prisma)
+    local commit schema
+    # The files of the checkout can be missing or changed, and it can stand at another commit.
+    commit=$(python3 -B -c 'from online.postgres.schema import PINNED_COMMIT; print(PINNED_COMMIT)')
+    schema=$(git -C game show "$commit:packages/database/prisma/schema.prisma")
     # The log keeps their output only when one of them fails.
     {
         local folder
