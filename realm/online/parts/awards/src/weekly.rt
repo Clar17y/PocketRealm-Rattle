@@ -7,8 +7,6 @@ use std::io::{self, Write};
 
 const WEEK: i64 = 604_800_000;
 const SLOT: i64 = 73_829_106;
-/// The board key of all ranking work that isn't for a visitor: the weekly job, season end, evaluation and merge.
-pub const WORK: &str = "awards/work";
 
 // Select only the requested source, even after the driver switches to a generic plan.
 // Display and snapshot share the same definition. A weekly level gain measures XP.
@@ -116,7 +114,7 @@ impl Act for Monday {
     fn players(&self) -> &[String] { &[] }
     fn mode(&self) -> Mode { Mode::Write }
     fn seed(&self) -> u32 { 0 }
-    fn shared_keys(&self) -> Vec<String> { vec![WORK.to_string()] }
+    fn shared_keys(&self) -> Vec<String> { vec![onlineparts::RANKING_WORK.to_string()] }
     fn locks(&self, _db: &mut Base, _now: u64) -> Work<Locks> {
         Ok(Locks { roots: vec![Root::Slot(SLOT)], due: true })
     }
@@ -189,7 +187,7 @@ impl Act for Piece {
     fn players(&self) -> &[String] { &[] }
     fn mode(&self) -> Mode { Mode::Write }
     fn seed(&self) -> u32 { 0 }
-    fn shared_keys(&self) -> Vec<String> { vec![WORK.to_string()] }
+    fn shared_keys(&self) -> Vec<String> { vec![onlineparts::RANKING_WORK.to_string()] }
     fn locks(&self, _db: &mut Base, _now: u64) -> Work<Locks> {
         Ok(Locks { roots: vec![Root::Slot(SLOT)], due: true })
     }

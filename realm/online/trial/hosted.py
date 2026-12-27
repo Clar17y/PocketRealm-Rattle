@@ -241,8 +241,12 @@ def tls():
                    SELECT pg_reload_conf();""")
 
 
+def hosting(**options):
+    return dict(HOSTED, PORT=port(), ONLINE_TRIAL=0) | options
+
+
 def hosted(url=PLAIN, **options):
-    return server(PROGRAM, url, **(dict(HOSTED, PORT=port(), ONLINE_TRIAL=0) | options))
+    return server(PROGRAM, url, **hosting(**options))
 
 
 def season_indexes():
@@ -285,8 +289,7 @@ def prebuilt():
         for _ in range(2):
             with hosted(url):
                 assert sql("SELECT DISTINCT tableowner FROM pg_tables WHERE schemaname='rattle';") == [["guest"]]
-        settings = dict(HOSTED, PORT=port(), ONLINE_TRIAL=0, log=log)
-        with newcomer(PROGRAM, "GuestPlayer", SimpleNamespace(url=url), **settings) as (app, who, _, _):
+        with newcomer(PROGRAM, "GuestPlayer", SimpleNamespace(url=url), **hosting(log=log)) as (app, who, _, _):
             # Only the rounds of the wheel take a number from a sequence.
             sql(f"UPDATE players SET gold=100 WHERE id='{who}';")
             bet = {"betType": "red", "betValue": "red", "amount": 10}

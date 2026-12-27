@@ -11,7 +11,7 @@ mod shop;
 mod weekly;
 
 pub use kept::{forget, keep};
-pub use weekly::{WORK, weekly, weekly_tick, weekly_pieces};
+pub use weekly::{weekly, weekly_tick, weekly_pieces};
 
 use api::routes::{Method, Route};
 use api::{Input, Refusal};

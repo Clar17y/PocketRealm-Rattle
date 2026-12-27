@@ -215,6 +215,8 @@ class ReleaseList(unittest.TestCase):
             with self.subTest(index=index):
                 self.assertEqual(self.run_command(wrong, "casino")[0], 1)
         for damaged in (dict(groups[0], other=None), {k: v for k, v in groups[0].items() if k != "other"},
+                        # A broken name in the order that didn't come out is refused too.
+                        dict(groups[0], other=[{"path": "/*"}]), dict(groups[0], other=groups[0]["other"][:1] * 2),
                         {k: v for k, v in groups[0].items() if k != "race"}, dict(groups[0], race=" ")):
             with self.subTest(keys=len(damaged)), self.assertRaises(ValueError):
                 named.names([damaged])

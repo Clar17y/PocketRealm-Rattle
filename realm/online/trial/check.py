@@ -902,6 +902,10 @@ def traces(program):
         assert secret not in text and s.tokens[who] not in text and who not in text and "Stopping." in text
 
 
+def this_monday() -> int:
+    return int(sql("SELECT extract(epoch FROM date_trunc('week',now() AT TIME ZONE 'UTC'))::bigint*1000")[0][0])
+
+
 def soon(question, rows):
     """Work behind the answer is done within two seconds."""
     for _ in range(200):

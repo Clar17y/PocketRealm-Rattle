@@ -340,7 +340,7 @@ def observe(runs):
     logs = {}
     for commit, path in runs:
         logs.setdefault(commit, {}).update({part.name: digest(part) for part in named.files(path)})
-    return {"suites": totals, "differences": digest(HERE / "differences.json"),
+    return {"suites": totals, "differences": digest(named.DEFAULT),
             "runs": [{"commit": commit, "logs": files} for commit, files in logs.items()]}
 
 
@@ -427,7 +427,7 @@ def baseline():
             "observations": digest(RESULTS / "observations.json"), "storm_history": list(map(list, prior)),
             "client": sources(), "suites": suites,
             "routes": len(routes["included"]), "unserved": Counter(routes["excluded"].values()),
-            "differences": digest(HERE / "differences.json"), "fields": len(named.names(groups)), "changed": len(groups),
+            "differences": digest(named.DEFAULT), "fields": len(named.names(groups)), "changed": len(groups),
             "plan": controls.plan(), "template": digest(HERE / "REPORT.in.md")}
 
 
