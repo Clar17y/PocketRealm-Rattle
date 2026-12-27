@@ -18,6 +18,7 @@ Settle potion use, wear, resources, loot, XP, sightings, quest progress, achieve
 After defeat use the escape result for remaining health, gold and recovery. The original
 deducts gold and applies normal wear and potion consumption without dropping carried gear.
 Returning enemies start with regenerated HP and keep their stored maximum in the response and log.
+No enemy of an open fight has more than 787 HP here, so more in a stored wound counts as 787. The original keeps it.
 Victory deletes the original wound using the stored HP as the guard. A fresh injury uses
 the new prefix. The history list, individual log and exploration fights belong to their player.
 The stored history keeps 16 significant digits of a number, as the original's database driver does.
@@ -34,6 +35,8 @@ Starting manual play resumes a stored room or snapshots its party,
 equipment, guild combat bonuses, pools and supplies. Snapshot mob HP and XP from the same
 prefix, event and role calculation as the preview. Refresh the template at each round. A private snapshot expires
 after 84 hours. Only a terminal round charges turns. Automatic play first discards manual state.
+Two rounds ordered together are played one after the other, because the orders of a player wait for each other.
+The original starts both from the same stored state and keeps the later result.
 Both paths use siteplay. Manual defeat leaves kills unrecorded. Automatic defeat records fallen
 enemies. A clear grants XP for newly defeated slots and either advances or grants a chest.
 

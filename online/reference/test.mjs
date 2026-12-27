@@ -6,12 +6,13 @@ import { Clients, http, original, password, request, selectedHeaders, serve, tok
 import { proveTarget } from './target.mjs'
 import { prepare, pristine } from './fixtures.mjs'
 import { Server } from 'socket.io'
+import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { setTimeout as wait } from 'node:timers/promises'
 import { benchmark } from './bench.mjs'
 import { Comparator, differences } from './compare.mjs'
-import { parse, delta, load } from './storage.mjs'
-import { execFileSync } from 'node:child_process'
+import { database, parse, delta, load } from './storage.mjs'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { replay, replaySteps } from './replay.mjs'
 import { recordCases } from './record.mjs'
 
@@ -216,6 +217,64 @@ async function sockets() {
   }
 }
 
+// A server under test may keep tables of its own. A reset empties them, in an external database
+// only those in the schema rattle. An external replay refuses to start while these hold rows.
+async function ownTables(store, initial) {
+  const { db } = store
+  const schemas = ['rattle', 'elsewhere']
+  for (const name of schemas) await db.$executeRawUnsafe(`CREATE SCHEMA ${name} CREATE TABLE kept (n int)`)
+  const fill = () => db.$executeRawUnsafe(
+    'WITH own AS (INSERT INTO rattle.kept VALUES (1)) INSERT INTO elsewhere.kept VALUES (1)')
+  const rows = async () => (await db.$queryRawUnsafe(`SELECT (SELECT count(*)::int FROM rattle.kept) AS rattle,
+    (SELECT count(*)::int FROM elsewhere.kept) AS elsewhere`))[0]
+  const external = await database(process.env.DATABASE_URL, true)
+  try {
+    await fill()
+    await store.reset(initial)
+    assert.deepEqual(await rows(), { rattle: 0, elsewhere: 0 })
+    await fill()
+    const refused = spawnSync(process.execPath, ['reference/run.mjs', 'replay', 'journey', '--url', original,
+      '--database', process.env.DATABASE_URL, '--redis', process.env.REDIS_URL], { encoding: 'utf8' })
+    assert.equal(refused.status, 2)
+    assert.match(refused.stderr, /refusing to delete those in "rattle"\."kept"/)
+    await external.reset(initial)
+    assert.deepEqual(await rows(), { rattle: 0, elsewhere: 1 })
+  } finally {
+    await external.db.$disconnect()
+    for (const name of schemas) await db.$executeRawUnsafe(`DROP SCHEMA ${name} CASCADE`)
+  }
+}
+
+// A thread that computes its waiting time from the fixed clock never sleeps. Redis must be
+// idle after it has given memory back, or it takes a processor from the server under test.
+async function quietRedis(redis) {
+  const used = async () => (await redis.info('cpu')).match(/(?<=^used_cpu_(user|sys):).+/gm)
+    .reduce((sum, seconds) => sum + Number(seconds), 0)
+  // Smaller than the blocks that the allocator returns at once, and together enough to wake its thread.
+  for (let i = 0; i < 100; i++) await redis.set('filler' + i, Buffer.alloc(100_000))
+  await redis.flushdb()
+  const before = await used()
+  await wait(1000)
+  const seconds = await used() - before
+  assert.ok(seconds < 0.5, 'Redis worked for ' + seconds + ' of 1 s without a request')
+}
+
+// The offline tests keep everybody in one thread, because a thread doesn't get their stubs.
+async function threads(store, redis) {
+  const folder = new URL('file:///tmp/people/')
+  const stop = await serve()
+  try {
+    await benchmark({ store, redis, base: original, selected: [], people: '3', pause: '0.2', seconds: '2', folder })
+  } finally {
+    await stop()
+  }
+  const { trials: [trial] } = JSON.parse(readFileSync(new URL('3.json', folder)))
+  assert.deepEqual([trial.threads, trial.sockets.connected, trial.sockets.disconnected], [1, 3, 0])
+  // A slow answer near the end leaves clicks that nobody sends any more.
+  assert.deepEqual(trial.statuses, { 200: trial.requests - trial.unsent })
+  assert.ok(trial.successes > 15, 'only ' + trial.successes + ' answers')
+}
+
 export async function selfTest(store, redis) {
   await checks()
   await boundaryChecks()
@@ -223,7 +282,7 @@ export async function selfTest(store, redis) {
   await headerChecks()
   await credentialChecks()
   await sockets()
-  await assert.rejects(benchmark(null, null, false, null, [], 300001), /timeout/)
+  await assert.rejects(benchmark({ selected: [], timeout: 300001 }), /timeout/)
   // PostgreSQL nextval is not rolled back. Even if there is no row to delete,
   // external-style fixture reset must restore the next spin number.
   const advance = "SELECT nextval(pg_get_serial_sequence('public.roulette_rounds','spin_number')) AS seq"
@@ -245,6 +304,8 @@ export async function selfTest(store, redis) {
   } finally {
     await stop()
   }
+  await ownTables(store, initial)
+  await quietRedis(redis)
   execFileSync(process.execPath, ['reference/test-clock.cjs'], { stdio: 'inherit' })
   const users = await prepare(store, 'journey')
   // A different primary key with a duplicate email hits a real secondary UNIQUE
@@ -285,4 +346,5 @@ export async function selfTest(store, redis) {
   } finally {
     await close()
   }
+  await threads(store, redis)
 }

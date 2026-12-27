@@ -1,8 +1,12 @@
 // No database, network or package installation. Refuse actual client construction.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { fileURLToPath } from 'node:url'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { registerHooks } from 'node:module'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { test } from 'node:test'
 import { checkDatabase, proveTarget } from './target.mjs'
 
@@ -11,7 +15,8 @@ const hooks = registerHooks({
   resolve(name, context, next) {
     if (!packages.has(name)) return next(name, context)
     const stub = 'export class PrismaClient {constructor(){throw Error("offline")}};' +
-      'export const io=null,Server=null;export default {}'
+      'export const Server=null,io=(base,{auth})=>globalThis.connect(auth.token);' +
+      'export default {sign(claims){return claims.playerId}}'
     return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(stub) }
   },
 })
@@ -20,6 +25,8 @@ const { probeBank } = await import('./cases/versions.mjs')
 const { record, recordCases, recordWithRetries, missedRace } = await import('./record.mjs')
 const { replay, replayOpeningFailure, replaySteps } = await import('./replay.mjs')
 const { applyRows } = await import('./storage.mjs')
+const { benchmark } = await import('./bench.mjs')
+const { crowd, plan, schedule, visit } = await import('./people.mjs')
 hooks.deregister()
 
 test('late rows and events before setup and at suite end', boundaryChecks)
@@ -284,6 +291,172 @@ test('a server write between two fixture writes cannot become setup', async () =
   }), /fixtures\/play: late change in players key {"id":1}/)
   assert.equal(updates, 1)
 })
+
+test('a benchmark loads its data once and then measures the servers in turns', async t => {
+  let calls = [], sent = 0
+  const store = {
+    async reset() { calls.push('load') }, async apply() {},
+    db: { async $executeRawUnsafe(sql) { calls.push(sql) }, async $disconnect() { calls.push('leave') } },
+  }
+  let visits = 1, cpuUs = 0
+  const redis = {
+    async flushdb() { calls.push('flush') },
+    async info() { return 'total_connections_received:' + visits + '\r\n' },
+  }
+  const lab = {
+    async start(name) { calls.push(name); visits += name === 'original'; return { server: { name } } },
+    async use() {
+      calls.push('use')
+      cpuUs += 1500
+      return Object.fromEntries(['server', 'redis'].map(name => [name, { cpuUs, memoryBytes: 3 * 2 ** 20 }]))
+    },
+    async stop() { calls.push('stop') },
+    close() { calls.push('close') },
+  }
+  const server = createServer((req, res) => {
+    sent++
+    res.end(JSON.stringify({ player: { id: req.headers.authorization.slice(7) } }))
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const dir = mkdtempSync(join(tmpdir(), 'bench-'))
+  t.after(() => {
+    server.close()
+    server.closeAllConnections()
+    rmSync(dir, { recursive: true })
+  })
+  const run = servers => benchmark({
+    store, redis, servers, lab, selected: ['1'], base: 'http://127.0.0.1:' + server.address().port,
+    folder: pathToFileURL(dir + '/'),
+  })
+  const report = name => JSON.parse(readFileSync(join(dir, name)))
+  await run(['original', 'candidate'])
+  const round = ['original', 'candidate'].flatMap(name => ['flush', name, 'use', 'use', 'stop'])
+  assert.deepEqual(calls, ['load', 'VACUUM ANALYZE', 'leave', ...round, ...round, ...round, 'close'])
+  for (const [name, turns] of [['original', [1, 3, 5]], ['candidate', [2, 4, 6]]]) {
+    const { server, trials, combined } = report(name + '/1.json')
+    assert.equal(server.name, name)
+    assert.deepEqual(trials.map(t => t.turn), turns)
+    assert.deepEqual([combined.requests, combined.successes], [36, 36])
+    // Redis counts for the server that connects to it, and only what the timed part used.
+    const part = { cpuMs: 1.5, memoryMiB: 3 }
+    for (const trial of trials) assert.deepEqual(trial.use, { server: part, redis: name === 'original' ? part : null })
+  }
+  // Ten more players come before the timer, and the measured one reads its profile once.
+  assert.equal(sent, 6 * (10 * 12 + 1 + 12))
+  // An external server works on the loaded rows themselves, so every trial loads them again.
+  calls = []
+  lab.use = async () => {}
+  await run([])
+  assert.deepEqual(calls.filter(call => call !== 'external'), [...Array(3).fill(['load', 'flush', 'stop']).flat(), 'close'])
+  assert.deepEqual(report('1.json').trials.map(t => t.turn), [1, 2, 3])
+})
+
+test('people start apart, click every two to eight seconds and have a page that asks by itself', () => {
+  const settings = { pauseMs: 5000, warmMs: 10000, measuredMs: 290000 }
+  const plans = Array.from({ length: 1000 }, (_, i) => plan(i, settings))
+  assert.deepEqual(plan(7, settings), plans[7])
+  for (let tenth = 0; tenth < 10; tenth++) {
+    const begin = plans.filter(({ clicks }) => Math.floor(clicks[0] / 500) === tenth).length
+    assert.ok(begin > 60 && begin < 140, begin + ' of 1000 people begin in the same half second')
+  }
+  const pauses = plans.flatMap(({ clicks }) => clicks.slice(1).map((at, i) => at - clicks[i])).sort((a, b) => a - b)
+  assert.ok(pauses[0] >= 2000 && pauses.at(-1) <= 8000)
+  assert.ok(Math.abs(pauses.reduce((a, b) => a + b) / pauses.length - 5000) < 50)
+  // Five minutes hold five of the one interval and one of the other, at another moment for each page.
+  const count = {}
+  for (const { asks } of plans) for (const [, path] of asks) count[path] = (count[path] ?? 0) + 1
+  assert.deepEqual(count, {
+    '/turns': 5000, '/hp': 5000, '/resources': 5000, '/achievements/unclaimed-count': 5000,
+    '/pvp/notifications/count': 1000, '/friends/requests/incoming': 1000, '/friends/mail/unread-count': 1000,
+  })
+  const early = plans.filter(({ asks }) => asks.some(([at, path]) => path === '/turns' && at < 30000)).length
+  assert.ok(early > 440 && early < 560, early + ' of 1000 pages ask in the first half of a minute')
+})
+
+test('people need rising numbers, and nobody may reach the limit for one address', () => {
+  assert.deepEqual(schedule({ people: '20,100', timeoutMs: 9 }),
+    { steps: [20, 100], settings: { pauseMs: 5000, warmMs: 10000, measuredMs: 60000, timeoutMs: 9 } })
+  for (const people of ['', '0', '1.5', '100,20', '20,20', '20,x', '10001'])
+    assert.throws(() => schedule({ people }), /rising numbers/)
+  for (const options of [{ pause: '0' }, { pause: '61' }, { seconds: '0' }, { seconds: 'x' }])
+    assert.throws(() => schedule({ people: '1', ...options }), /--pause expects/)
+  assert.throws(() => schedule({ people: '1', seconds: '900' }), /refuse more than 120 from one address/)
+})
+
+test('people click on while others wait, repeat what failed and share the threads', async t => {
+  const seen = {}, sockets = {}
+  globalThis.connect = id => sockets[id] = {
+    connected: true, onAny() {}, disconnect() {}, once(event, done) { if (event === 'connect') done() },
+  }
+  const server = createServer((req, res) => {
+    const id = req.headers.authorization.slice(7)
+    const route = req.url.slice('/api/v1'.length)
+    const clicks = seen[id] ??= []
+    clicks.push(route)
+    // The first person hears once that the server is busy. The second never gets an answer to a travel.
+    const travels = clicks.filter(url => url === '/travel').length
+    if (id === '0' && route === '/travel' && travels === 1) {
+      res.statusCode = 503
+      return res.end('{"code":"BUSY"}')
+    }
+    if (id !== '1' || route !== '/travel') res.end(JSON.stringify({ player: { id } }))
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => {
+    server.close()
+    server.closeAllConnections()
+    delete globalThis.connect
+  })
+  const settings = { pauseMs: 100, warmMs: 200, measuredMs: 1500, timeoutMs: 700 }
+  const request = (method, path) => ({ method, url: '/api/v1' + path, headers: {} })
+  const actors = ['0', '1', '2'].map(id => ({
+    id, jwt: id, ip: '10.0.0.' + id, warm: request('GET', '/player'),
+    trace: [request('POST', '/travel'), request('GET', '/turns')],
+  }))
+  const parts = []
+  async function open(data) {
+    const signedIn = Promise.withResolvers(), started = Promise.withResolvers()
+    const result = visit(data, () => {
+      signedIn.resolve()
+      return started.promise
+    })
+    await signedIn.promise
+    parts.push(data.people.map(person => person.id))
+    return { visit(begin) { started.resolve(begin); return result }, close() {} }
+  }
+  let uses = 0, before
+  const lab = { async use() {
+    if (!uses++) {
+      before = Object.values(seen).flat().length
+      sockets[2].connected = false
+    }
+    return { server: { cpuUs: uses * 1000, memoryBytes: 2 ** 20 } }
+  } }
+  const { summary, samples } = await crowd('http://127.0.0.1:' + server.address().port, actors, settings, lab, open, 2)
+  assert.deepEqual(parts, [['0', '1'], ['2']])
+  assert.equal(summary.threads, 2)
+  assert.deepEqual(summary.use, { server: { cpuMs: 1, memoryMiB: 1 } })
+  assert.ok(before > actors.length, 'the counters were read before the first click')
+  assert.ok(summary.useMs > 1400, 'the counters were read ' + summary.useMs + ' ms apart')
+  assert.deepEqual([summary.sockets.connected, summary.sockets.disconnected], [3, 1])
+  // Every planned request counts, whether it was sent or not.
+  const planned = actors.map((_, i) => plan(i, settings))
+    .flatMap(({ clicks, asks }) => [...clicks, ...asks.map(([at]) => at)]).filter(at => at >= settings.warmMs)
+  assert.equal(summary.requests, planned.length)
+  assert.equal(Object.values(summary.statuses).reduce((a, b) => a + b) + summary.unsent, planned.length)
+  assert.equal(summary.requestsPerSec, +(planned.length / 1.5).toFixed(2))
+  const of = actor => samples.filter(sample => sample.actor === actor).sort((a, b) => a.wanted - b.wanted)
+  assert.ok(summary.statuses.TimeoutError >= 1 && summary.unsent >= 1 && summary.late > summary.unsent)
+  assert.deepEqual(new Set(of(1).filter(sample => sample.code !== '200').map(sample => sample.code)), new Set(['TimeoutError', 'unsent']))
+  assert.ok(of(1).filter(sample => sample.code === 'unsent').every(sample => sample.late && sample.us === null))
+  // Nobody waits for another person, and the same click follows a refusal.
+  assert.ok(of(2).every(sample => sample.code === '200'))
+  const codes = of(0).map(sample => sample.code), refused = codes.indexOf('503:BUSY')
+  assert.equal(codes.filter(code => code !== '200').length, 1)
+  assert.equal(of(0)[refused + 1].route, 'POST /api/v1/travel')
+  assert.equal(of(0)[refused + 2].route, 'GET /api/v1/turns')
+})
+
 test('reject other database names before opening a client', () => {
   const prefix = 'postgresql://user@db:5432/'
   checkDatabase(prefix + 'pocketrealm_parity')

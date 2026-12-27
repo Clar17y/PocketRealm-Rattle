@@ -451,10 +451,10 @@ if __name__ == "__main__":
             test_midnight_and_monday_rollovers(s)
             test_multi_player_token_conservation(s)
         # These batches share the database. Reset the per-address window between
-        # them because the fixed clock never advances.
-        with server(standstill_bin) as s:
+        # them because the fixed clock never advances. They compare each ranking with the rows of that moment.
+        with server(standstill_bin, RANKING_SECONDS=0) as s:
             test_order_and_title(s)
             test_rankings_ties_and_crowns(s)
-        with server(standstill_bin) as s:
+        with server(standstill_bin, RANKING_SECONDS=0) as s:
             test_weekly_crowns(s)
         test_lost_commit_shop_purchase(online_bin)

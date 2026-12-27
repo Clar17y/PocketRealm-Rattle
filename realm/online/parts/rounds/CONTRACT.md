@@ -28,19 +28,29 @@ entire change, including rewards, and the board delivers messages after commit.
 * The background event clock reconciles expired Champion flags at startup and hourly. A null expiry
   stays active. A failed transaction leaves the sweep deadline unchanged for the next tick.
 * Boss signup costs 200 turns. Updating a signup changes its automatic renewal preference without a
-  second debit. A new 65th fighter receives 409 `ROUND_FULL` before any debit. A round without signups
-  stays open. A living automatic participant with sufficient turns can join the next round while the
-  fight continues. Each represented guild receives 10 XP per round, once even with multiple fighters.
+  second debit. A second click that waited while the round was played keeps the place of the first one and
+  pays nothing, because the original takes the round on arrival. One that asks for automatic renewal goes
+  on to the next round, as the renewal would. A new 65th fighter receives 409 `ROUND_FULL` before any
+  debit. A round without signups stays open. A living automatic participant with sufficient turns can join
+  the next round while the fight continues. Each represented guild receives 10 XP per round, once even with
+  multiple fighters.
 * Boss views show private fields to participants and database administrators. Other viewers see
   numbered aliases and zero private counters. Detail and history return only the caller's rewards.
   A wipe retains the weakened boss and applies defeat without moving players home. A kill closes the
   event and awards ordinary drops, trophies, skill XP, recipes and achievements to contributors.
 * Expedition launch checks treasury under the guild lock. Admission, targets, recovery, early start,
   abandonment, bot fill, cooldown reset, shop purchases and gear grants are atomic. Active and detail
-  reads can close recruitment or play due rounds. Force-round and auto-resolve remember a missing or
-  inactive run, or its wipe count, room and round, before waiting for the lock and across retries.
-  A room already under way refuses auto-resolve even if the next room opens during the wait.
-  If another action wins an eligible round, force-round reports progress and auto-resolve returns 409.
+  reads can close recruitment or play due rounds.
+* One force-round plays at most one round and one auto-resolve clears at most one room, the one that was
+  open when the server admitted the order after its guards. `orders.rt` counts every step of a run: a round,
+  a start, the end of recruitment and an abandonment, by whomever, also by the clock, and also a step whose
+  COMMIT is still under way. After a step between admission and turn auto-resolve returns 409
+  `CONCURRENT_MODIFICATION` and force-round reports the progress. Only a missing run (404) and a missing
+  right (403) come before that. Other commands and refused orders overtake nobody. The original compares
+  with what it read on arrival, where a run that was not active yet gets 400 `NOT_ACTIVE`.
+* This count belongs to one process. A step of another one is only seen after the order has left the board:
+  it remembers a missing or inactive run, or its wipe count, room and round, before waiting for the lock and
+  across retries. A room already under way refuses auto-resolve even if the next room opens during the wait.
 * Cooldown reset locks the guild's completed and failed expeditions before the administrator and
   guild, without locking former parties. A different set under the guild lock requires a new plan.
   Bot fill locks recruiting expeditions and their parties.
@@ -75,4 +85,6 @@ The vacancies specification describes the remaining places in a round by natural
 The combat kernels specify their own limits and outcomes. The adapters exercise recorded seeds,
 including a boss kill, a wipe, a forced expedition round and five room clears. The database trial
 `rounds.py` checks the transaction boundaries separately, including contention and lost commits.
+Its trials `twice`, `behind_clock`, `behind_page`, `during` and `signup_twice` hold the first order back
+until the second one waits, and count rounds, rooms and turns. `beside` shows a harmless command in front.
 SQL, network delivery and comparison with the original are runtime checks.

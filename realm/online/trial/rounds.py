@@ -10,6 +10,7 @@ import tempfile
 import time
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from check import Proxy, Session, example, put, receipts, recording, run_tests, server, soon, sql, token, turns, until, waits, warm_visit
 import rows
 
@@ -430,6 +431,110 @@ def raid_race(program):
     print("  a force and a competing reader advanced one due round and rejected an auto replay")
 
 
+@contextmanager
+def held(rows_of):
+    """Somebody else keeps these rows until all orders of the block have reached the board."""
+    holder = Session()
+    try:
+        holder.ask(f"BEGIN; SELECT 1 FROM {rows_of} FOR NO KEY UPDATE;")
+        yield
+        time.sleep(0.5)
+    finally:
+        holder.ask("ROLLBACK;")
+        holder.close()
+
+
+def long_room():
+    """No two rounds clear this room, so each one leaves its mark."""
+    path = before_step("conquest", "clear-room-1")["requests"][0]["url"].removesuffix("/auto-resolve")
+    sql("""UPDATE guild_expeditions SET next_round_at=TIMESTAMP '2099-01-01',
+           room_definitions=jsonb_set(room_definitions,'{0,mobs,0,hp}','170'::jsonb)""")
+    return path
+
+
+def one_round(order):
+    status, result, _ = order.result()
+    assert status == 200 and result["roundNumber"] == 1, (status, result)
+    assert sql("""SELECT current_room,round_number,jsonb_array_length(round_summaries)
+               FROM guild_expeditions""") == [["0", "1", "1"]]
+
+
+def twice(program):
+    """A double click, then two officers. The second order was meant for the room that the first one clears."""
+    path = before_step("conquest", "clear-room-1")["requests"][0]["url"]
+    with server(program, WORKERS=4) as s, ThreadPoolExecutor(3) as pool:
+        a, b, stranger, _ = login(s)
+        sql(f"UPDATE guild_members SET role='officer' WHERE player_id='{b}'")
+        for room, second in enumerate((a, b), 1):
+            with held("guild_expeditions"):
+                orders = [pool.submit(s.ask, "POST", path, a, {})]
+                waits()
+                orders += [pool.submit(s.ask, "POST", path, who, {}) for who in (second, stranger)]
+            answers = [order.result()[:2] for order in orders]
+            codes = [(status, body.get("outcome") or body["error"]["code"]) for status, body in answers]
+            assert codes == [(200, "cleared"), (409, "CONCURRENT_MODIFICATION"), (403, "NOT_IN_GUILD")], codes
+            assert sql("SELECT current_room,round_number FROM guild_expeditions") == [[str(room), "0"]]
+            assert sql("SELECT xp FROM guilds") == [[str(25 * room)]]
+        status, result, _ = s.ask("POST", path, b, {})
+        assert status == 200 and result["outcome"] == "cleared", (status, result)
+    print("  one room for a double click and for two officers, 409 for the second order, the next one plays")
+
+
+def behind(program, clock):
+    """The clock or the officer's own page plays the due round while his order waits on the board."""
+    path = long_room()
+    with server(program, WORKERS=4, ONLINE_TRIAL=int(not clock)) as s, ThreadPoolExecutor(2) as pool:
+        a, b, _, _ = login(s)
+        warm_visit(s, a, fixed=False)
+        with held(f"players WHERE id='{b}'"):
+            sql("UPDATE guild_expeditions SET next_round_at=TIMESTAMP '2001-01-01'")
+            if not clock:
+                pool.submit(s.ask, "GET", path, a)
+            waits()
+            order = pool.submit(s.ask, "POST", path + "/force-round", a, {})
+        one_round(order)
+    print(f"  the round of {'the clock' if clock else 'his own page'} was reported to the order behind it, not repeated")
+
+
+def during(program):
+    """The order arrives while the COMMIT of somebody else's round is on its way."""
+    path = long_room()
+    proxy = Proxy()
+    with server(program, proxy.url, WORKERS=4) as s, ThreadPoolExecutor(3) as pool:
+        a, b, _, _ = login(s)
+        warm_visit(s, a, b, fixed=False)
+        sql("UPDATE guild_expeditions SET next_round_at=TIMESTAMP '2001-01-01'")
+        proxy.plan = "late"
+        page = pool.submit(s.ask, "GET", path, b)
+        waits()
+        assert proxy.plan is None
+        # Another change of the same officer keeps his order on the board until the COMMIT is there.
+        change = pool.submit(s.ask, "PATCH", path + "/target", a, {"targetMobId": None})
+        waits(2)
+        order = pool.submit(s.ask, "POST", path + "/force-round", a, {})
+        time.sleep(0.3)
+        assert sql("SELECT round_number FROM guild_expeditions") == [["0"]], "the order came too late for this trial"
+        one_round(order)
+        assert page.result()[0] == change.result()[0] == 200
+    print("  a round between its write and its COMMIT counted for the order that came meanwhile")
+
+
+def beside(program):
+    """A change that leaves the round alone overtakes nobody."""
+    path = long_room()
+    with server(program, WORKERS=4) as s, ThreadPoolExecutor(2) as pool:
+        a, _, _, _ = login(s)
+        with held("guild_expeditions"):
+            change = pool.submit(s.ask, "PATCH", path + "/target", a, {"targetMobId": None})
+            waits()
+            order = pool.submit(s.ask, "POST", path + "/force-round", a, {})
+        one_round(order)
+        assert change.result()[0] == 200
+        status, result, _ = s.ask("POST", path + "/force-round", a, {})
+        assert status == 200 and result["roundNumber"] == 2, (status, result)
+    print("  an order behind a harmless change and an order after an answer both played")
+
+
 def waiting_order(program, command, seen):
     """The officer reads before another transaction publishes the start or the next room."""
     path = before_step("conquest", "clear-room-1")["requests"][0]["url"].removesuffix("/auto-resolve")
@@ -667,6 +772,37 @@ def boss_race(program):
                       AND encounter_id='{encounter}' AND round_number=2""") == [["f"]]
         assert sql(f"SELECT count(*) FROM boss_participants WHERE encounter_id='{encounter}' AND round_number=2;") == [["64"]]
     print("  duplicate signups, competing due requests, 10 XP per guild once, one auto signup, round capacity enforced")
+
+
+def signup_twice(program):
+    """The deadline of the round passes between a signup and its double click."""
+    path = before_step("bossfall", "finish-wolf-1-resolve")["requests"][0]["url"] + "/signup"
+    sql("""UPDATE boss_encounters SET current_hp=max_hp,next_round_at=TIMESTAMP '2099-01-01';
+        UPDATE boss_participants SET current_hp=500,auto_sign_up=false;
+        CREATE FUNCTION rattle.deadline() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            UPDATE boss_encounters SET next_round_at=TIMESTAMP '2001-01-01';
+            RETURN NULL;
+        END $$;
+        CREATE TRIGGER deadline AFTER INSERT ON boss_participants FOR EACH ROW EXECUTE FUNCTION rattle.deadline()""")
+    try:
+        with server(program, WORKERS=4) as s, ThreadPoolExecutor(2) as pool:
+            a, _, c, _ = login(s)
+            sql(f"UPDATE players SET current_zone_id=(SELECT current_zone_id FROM players WHERE id='{a}') WHERE id='{c}'")
+            put(c, 1000, last="TIMESTAMP '2099-01-01'")
+            with held("boss_encounters"):
+                orders = [pool.submit(s.ask, "POST", path, c, {})]
+                waits()
+                orders.append(pool.submit(s.ask, "POST", path, c, {}))
+            answers = [order.result()[:2] for order in orders]
+            assert all(status == 200 and body["participant"]["roundNumber"] == 1 for status, body in answers), answers
+            assert sql("SELECT round_number,jsonb_array_length(round_summaries) FROM boss_encounters") == [["1", "1"]]
+            assert turns(c) == 800, turns(c)
+            status, body, _ = s.ask("POST", path, c, {})
+            assert status == 200 and body["participant"]["roundNumber"] == 2 and turns(c) == 600, (status, body)
+    finally:
+        sql("DROP TRIGGER deadline ON boss_participants; DROP FUNCTION rattle.deadline()")
+    print("  a double click across the deadline paid for one round, the next signup for the next one")
 
 
 def history(program):
@@ -920,6 +1056,8 @@ TESTS = {
     "roster": roster,
     "takeover": takeover,
     "reset_locks": reset_locks,
+    "twice": twice, "behind_clock": lambda p: behind(p, True), "behind_page": lambda p: behind(p, False),
+    "during": during, "beside": beside, "signup_twice": signup_twice,
     "waiting_auto": lambda p: waiting_order(p, "auto-resolve", "playing"),
     "waiting_force": lambda p: waiting_order(p, "force-round", "playing"),
     "starting_auto": lambda p: waiting_order(p, "auto-resolve", "recruiting"),

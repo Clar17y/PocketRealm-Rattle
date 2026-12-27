@@ -49,9 +49,12 @@ once for `chat:send`. Only sends create board writes. Other event names return `
 
 Spar checks the accepted friendship as the legacy endpoint does, using player IDs in the
 account columns. It spends turns and sends the result by system letter. It leaves ratings alone.
+If the friend has no character with that ID, the answer is 500 before anything is paid. The original takes
+the 200 turns first and then fails.
 Scout and challenge check activity lockout before field errors. Ratings are created on demand.
 Bracket and turn refusals retain the applicable initialization writes. A challenge that moves
-outside the bracket while waiting for the bank gets 409. The locked pair decides both ratings,
+outside the bracket while waiting for the bank gets 409, also if the turns are too few. The original checks
+the turns first and answers 400 then. Nobody pays in either case. The locked pair decides both ratings,
 streaks and the match. Account roles from the database govern cooldown and rating exemptions.
 Combat uses `onlinefighters` preparation and log mapping and the `pvp` kernel. The adapter
 requires equipment and plans representable by the kernel. After a win against a human, the
@@ -90,4 +93,5 @@ and empty scout IDs select all. `specs/Lib.antt` states the selector rule.
 Build `//realm/online/parts/people/trials:people_trial` together with `online` and `standstill`
 before running `trial/people.py ./online` in the disposable database. The trial checks simultaneous
 requests and removals, delivery against a block, postage, folder limits, interrupted commits,
-chat and NPC reactions, ladder expansion, rival challenges, privacy, notifications and guild wins.
+friendly duels (with too few turns, twice at once, against each other, beside the end of the friendship,
+with a lost COMMIT), chat and NPC reactions, ladder expansion, rival challenges, privacy, notifications and guild wins.

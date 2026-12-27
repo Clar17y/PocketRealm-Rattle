@@ -7,6 +7,7 @@ async function main() {
   const { values, positionals, tokens } = parseArgs({
     allowPositionals: true, tokens: true, options: {
       'timeout-ms': { type: 'string' }, live: { type: 'boolean' },
+      people: { type: 'string' }, pause: { type: 'string' }, seconds: { type: 'string' },
       url: { type: 'string' }, database: { type: 'string' }, redis: { type: 'string' }, fresh: { type: 'boolean' },
     },
   })
@@ -36,7 +37,9 @@ async function main() {
   } else if (!isLocalLab(dbUrl) || process.env.REDIS_URL !== 'redis://127.0.0.1:6379/0') {
     throw Error('local actions require the disposable lab')
   }
-  if (action !== 'bench' && (values['timeout-ms'] || values.live)) throw Error('benchmark options require bench')
+  const { live, people, pause, seconds, 'timeout-ms': timeout } = values
+  if (action !== 'bench' && (timeout || live || people !== undefined)) throw Error('benchmark options require bench')
+  if ((pause || seconds) && people === undefined) throw Error('--pause and --seconds require --people')
   const names = readdirSync(new URL('./cases/', import.meta.url))
     .filter(n => n.endsWith('.mjs')).map(n => n.slice(0, -4))
   const suites = fixturesOnly ? [] :
@@ -67,12 +70,15 @@ async function main() {
         throw Error('expected an empty disposable migrated database, refusing to replace existing data')
       if (await redis.dbsize() !== 0)
         throw Error('expected empty disposable Redis database, refusing to replace existing keys')
+      const kept = await store.occupied()
+      if (kept) throw Error('expected no rows of the server itself, refusing to delete those in ' + kept)
       await proveTarget(store, redis, initial, (body, ip) =>
         http(base, request('database-proof', null, 'POST /auth/login', body, ip)), bcrypt.hash)
     }
     if (action === 'bench') {
       const { benchmark } = await import('./bench.mjs')
-      await benchmark(store, base, candidate, redis, selection, values['timeout-ms'], values.live)
+      const servers = external ? [] : candidate ? ['original', 'candidate'] : ['original']
+      await benchmark({ store, base, redis, servers, selected: selection, timeout, live, people, pause, seconds })
     } else if (action === 'test') {
       const { selfTest } = await import('./test.mjs')
       await selfTest(store, redis)
@@ -88,7 +94,7 @@ async function main() {
             users = await prepare(store, suite)
             await redis.flushdb()
             phase = 'server startup'
-            if (!candidate) close = await serve(false, suite)
+            if (!candidate) close = await serve(suite)
           } catch (cause) {
             if (action !== 'replay') throw cause
             throw replayOpeningFailure(suite, phase, cause)

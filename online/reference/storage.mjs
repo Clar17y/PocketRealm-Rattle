@@ -3,7 +3,6 @@ import { isDeepStrictEqual } from 'node:util'
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { gzipSync, gunzipSync } from 'node:zlib'
 import { PrismaClient } from '@prisma/client'
-import { isLocalLab } from './target.mjs'
 
 export const root = new URL('./recordings/', import.meta.url)
 export const save = (name, data) => {
@@ -47,6 +46,18 @@ export async function database(url, external = false) {
   const tables = await db.$queryRawUnsafe(catalog)
   assert.equal(tables.length, 87, 'expected the original 87 tables')
   for (const table of tables) assert.ok(table.keys?.length, 'missing primary key on ' + table.name)
+  // A server under test may keep in tables of its own what the original keeps in Redis.
+  // An external database can hold other schemas too, so there only this name counts.
+  const own = external ? "schemaname = 'rattle'" :
+    "schemaname NOT LIKE 'pg\\_%' AND schemaname NOT IN ('public', 'information_schema')"
+  async function ownTables() {
+    const rows = await db.$queryRawUnsafe(`SELECT schemaname, tablename FROM pg_tables WHERE ${own} ORDER BY 1, 2`)
+    return rows.map(t => quoted(t.schemaname) + '.' + quoted(t.tablename))
+  }
+  async function occupied() {
+    for (const table of await ownTables())
+      if ((await db.$queryRawUnsafe('SELECT 1 FROM ' + table + ' LIMIT 1')).length) return table
+  }
   // One MVCC statement, including deletes, composite keys and tables unknown to the caller.
   const versions = {}
   let cache = {}
@@ -141,12 +152,9 @@ export async function database(url, external = false) {
     }
   }
   async function reset(world) {
-    if (isLocalLab(url)) {
-      // A server under test may keep in tables of its own what the original keeps in Redis. Both start empty.
-      const own = await db.$queryRawUnsafe(`SELECT schemaname, tablename FROM pg_tables
-        WHERE schemaname NOT IN ('public', 'pg_catalog', 'information_schema') ORDER BY 1, 2`)
-      for (const t of own)
-        await db.$executeRawUnsafe('DELETE FROM ' + quoted(t.schemaname) + '.' + quoted(t.tablename))
+    // Like Redis, the tables of the server under test start every suite empty.
+    for (const table of await ownTables()) await db.$executeRawUnsafe('DELETE FROM ' + table)
+    if (!external) {
       // Private lab only. Recreate the same physical scan order per suite so
       // unrelated earlier scenarios or autovacuum cannot reorder tied rows.
       const names = tables.map(t => 'public.' + quoted(t.name)).join(',')
@@ -160,7 +168,7 @@ export async function database(url, external = false) {
       await apply(delta(await snapshot(), world), { resetSpin: true })
     }
   }
-  return { db, snapshot, apply, reset, tables, fixture }
+  return { db, snapshot, apply, reset, occupied, tables, fixture }
 }
 
 export function rowKey(tables, { table, before, after }) {

@@ -9,7 +9,7 @@ of 2,684 steps across 55 suites. The [replay report](verification/README.md)
 explains the 36 differing steps and why the count varies. It also covers the 65 steps
 recorded since: 40 of them in a 56th suite, `outside`, and 4 in a 57th, `ranks`. See the [route matrix](COVERAGE.md) for outcomes and the
 [contract](CONTRACT.md) for scenario checks. The [speed tests](measurements/README.md)
-use a separate workload and random stream.
+use a separate workload and can compare two servers.
 
 ## Run from the Rattle repository root
 
@@ -37,8 +37,10 @@ All installation happens inside the build.
 
 Local runs use a new network namespace with only loopback. PostgreSQL 16, Redis 7,
 the original API and the client share it. No host mounts or published ports are used.
-The data directories are tmpfs. The launcher removes its labeled containers and volumes
-when the command exits. Docker retains the build image for repeated runs.
+The data directories are tmpfs, except in `bench --storage disk`. The launcher removes its
+containers and volumes when the command exits or is stopped with Ctrl-C. After a forced kill, use `docker rm -fv` on the
+containers with the label `pocketrealm.reference.run`. Docker retains the build image for
+repeated runs.
 The original API has only fixture credentials. Email cannot leave the namespace.
 The [schema loader](../postgres/README.md) reads the original migrations and checks the resulting tables.
 The original seed supplies game data and Arena bots.
@@ -73,6 +75,10 @@ only if replay reports exactly those two differences.
 The command also checks late writes and events, fixture identities, headers, socket
 reconnections and refusals, token signatures and password hashes. It verifies that
 reset restores the roulette sequence after a transaction advances it and rolls back.
+Reset must also empty the tables that a server keeps in a schema of its own, and a run against
+an external server must refuse to start while they hold rows. Redis must be idle between
+requests although its clock stands still. At the end three people click for two seconds in a
+thread of their own, as in `bench --people`.
 
 ## Compare another server
 
@@ -80,7 +86,7 @@ reset restores the roulette sequence after a transaction advances it and rolls b
 
 ```sh
 python -B -m online.reference.lab --game /path/to/PocketRealm replay journey --server ./server
-python -B -m online.reference.lab --game /path/to/PocketRealm --output candidate bench 10 --server ./server
+python -B -m online.reference.lab --game /path/to/PocketRealm --output compare bench 10 --server ./server
 ```
 
 Supply a dynamically linked Linux x86-64 executable and a local runtime image (`--server-image`, default
@@ -92,9 +98,15 @@ For the fixed clock to work, the program must read wall time through
 `gettimeofday` or `clock_gettime(CLOCK_REALTIME)` in the dynamic runtime.
 Static binaries bypass the preload. It leaves `time()` and `CLOCK_REALTIME_COARSE` alone.
 The program must answer `GET /health/live` on port 4000 within 30 seconds.
-One process serves the selected suites or trials. The lab resets the database and
-Redis before each, so keep any in-process state in mind. The program must implement
-the random stream below. Use a separate output directory for candidate timings.
+One process serves the selected suites. Before each, the lab resets Redis and the database,
+including tables that the program keeps in schemas of its own. Keep any in-process state in
+mind. The program must implement the random stream below.
+
+`bench` measures the original and the program in turns, each trial with a fresh process and a
+fresh copy of the same data in memory or on disk. It also records the CPU time and memory that
+each of them needs. Redis counts for a server that connects to it. With `bench --people 100,500`
+the players pause between two clicks, and the result says how many of them a server can bear.
+[The measurement guide](measurements/README.md) explains the options.
 
 Run `degraded` and `draining` separately from the ordinary suites. A single healthy
 process cannot match all three conditions. Use `--server-env` with the program's own
@@ -108,8 +120,12 @@ Leave all tables empty or keep exactly the backpack recipes and item templates
 from the migrations. Keep other clients and scheduled tasks out.
 
 The runner **writes and resets fixtures** between suites, including the roulette
-spin sequence. Give its test role data and sequence privileges. Use the
-[clock, random stream and session settings](#clock-and-randomness-contract) below.
+spin sequence. Give its test role data and sequence privileges. A server that keeps
+state of its own in the database, like the original does in Redis, puts it into the
+schema `rattle`. The runner refuses to start while a table there holds rows, and
+empties these tables with every reset. It leaves all other schemas alone.
+
+Use the [clock, random stream and session settings](#clock-and-randomness-contract) below.
 The client container must be able to reach all three URLs.
 
 ```sh
@@ -130,9 +146,10 @@ from test traffic and honor `X-Forwarded-For`.
 
 The public fixture password is `Sample-Only-4567`, including for the admin.
 An external run leaves the last fixture and its changes, including accounts, sessions,
-game rows, sequence values and Redis keys. A failed suite can leave partial changes.
-Discard both stores and restart the process after use. The `closed` suite
-needs Redis for a specific betting boundary, a held resolution lock and a malformed loot session.
+game rows, the server's own rows, sequence values and Redis keys. A failed suite can
+leave partial changes. Discard both stores and restart the process after use. The `closed`
+suite needs Redis for a specific betting boundary, a held resolution lock and a malformed
+loot session.
 The `interruptions` suite also uses Redis to exercise an unreadable combat session.
 The `degraded` and `draining` suites expect the target to be in those states.
 The runner cannot put a candidate into shutdown or disconnect its database.
@@ -300,13 +317,16 @@ The database reader uses a single PostgreSQL snapshot for all public game tables
 compares complete rows by primary key, including composite keys. It reuses unchanged
 table snapshots only while the complete tuple-location and transaction-ID lists agree.
 It takes two quiet samples after a response and waits longer for sign-in, disconnection,
-presence and asynchronous mail. Replay checks again before each setup and after the last
-step, allowing another 100 ms. Extra rows and messages appear under the preceding step's
-`late` path. Recording stops on drift before it can become fixture data.
+presence and asynchronous mail. The first live messages after connecting may arrive up to
+two seconds later than in the recording, which allows 1.25 seconds for them. Replay
+compares their content and order as usual, but does not report the delay. Replay checks
+again before each setup and after the last step, allowing another 100 ms. Extra rows and
+messages appear under the preceding step's `late` path. Recording stops on drift before
+it can become fixture data.
 The first snapshot follows the server's start. Rows that a server writes while
 starting belong to the baseline and show only if a later step touches them.
-Timers beyond the final check, outgoing mail, Redis contents and key lifetimes are
-outside the comparison. The sign-in probe checks the database. It cannot establish
+Timers beyond the final check, outgoing mail, Redis contents, key lifetimes and the
+tables that a server keeps in schemas of its own are outside the comparison. The sign-in probe checks the database. It cannot establish
 whether the candidate uses the supplied Redis instance.
 Replay compares parsed JSON values, so number spellings such as `1` and `1.0` agree.
 Only selected headers are compared. For `ETag` the comparison distinguishes weak,

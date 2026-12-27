@@ -22,6 +22,12 @@ draw locks. It never upgrades a shared lock. The advisory slot protects creation
 when there is no running round to share. If a competing opener created the round while a wager
 waited for the slot, the wager releases the slot and retries with the shared round lock.
 
+Every choice of a round means the newest one. The original pays a round only if someone visits it between
+60 and 70 seconds after its start. After that its Redis key `roulette:current_round` is gone, the next visit
+opens a new round and the old stakes are never paid. Such a row stays without a result below the newer rounds.
+It stays so here too: nothing draws it, and no lock waits for its bettors. The newest round is always drawn
+here at the next tick or visit, however late that is.
+
 A page reads a snapshot until it needs a new round, a phase message or settlement.
 The worker then retries in write mode. Before crediting anyone it locks the current round, bettors
 and banks and checks the entire roster. It draws one word, changes only an unresolved round,
@@ -69,20 +75,24 @@ marks completion. Existing boards without a marker and with positive places are 
 The cursor, names, scores, accounts and places commit together. Subsequent calls resume from that cursor.
 Only the final portion sets `ended`, cancels events and audits End. Between portions the transitional
 status `ending` excludes new joins, switches and game actions whose admission requires `active`.
-It still reserves the active slot. An already admitted action can finish. Legacy ended seasons
+It still reserves the active slot. An already admitted action can finish. A join takes no lock on the season,
+as in the original, so a very slow one can still arrive after the season is archived. Legacy ended seasons
 also build missing boards in portions on evaluation or merge. Neither operation consumes a partial board.
 Evaluation upserts hall entries for surviving winners, adds missing achievements and soulbound items
 to permanent recipients and updates only existing archives. A removed winner leaves a gap.
 
 Merge takes the season lock followed by all its expeditions in one ordered statement for planning.
-One query classifies Arena histories, roulette bets and expedition launchers. They receive one error
-each without entering the transfer loop. A request stops admitting characters at six seconds.
+One query looks up the characters of that season in Arena histories, roulette bets and expedition launches.
+Those it finds receive one error each without entering the transfer loop. A request stops admitting characters
+at six seconds.
 The app must pass the arrival instant through the role lookup to `route_since` for that budget
 to include admission. The compatibility `route` starts it when the action is constructed.
 Each transfer takes the season lock, relevant expedition memberships, one pair in byte order and
 their banks, then reads fresh balances. A missing recipient, invalid arithmetic or a refused write
 rolls back just that pair. A separate transaction records the character once in `rattle.merge_failures`.
 Untried characters precede failures. Another failure moves that character to the tail. Success removes it.
+A character that failed only because of a lock or a time limit counts as a failure too, and the next request
+tries it again.
 The archive retains the seasonal skills, attributes, stats, combat templates, ranks and transfer log.
 Permanent-template items go to the stash, seasonal-template items disappear. The transfer includes
 gold, experience, level gains, achievements, crowns, bestiary records, permanent recipes and discoveries.
@@ -92,6 +102,8 @@ merged count and errors. A time deferral adds the count of all remaining charact
 blocked ones. A later request with the merged administrator's token audits the permanent recipient
 on every season action and premium grant. A clean finish locks all expeditions by byte order, bots,
 banks and guilds, checks for new launches, removes bots and guilds and archives the season.
+A season bot with an Arena history stops this last step, because the match still names it. The original fails
+there too. Here the answer is 500 `RESULT_UNKNOWN`, and repeating the request does not help.
 
 The merge uses the worker connection in `Mode::One` with explicit transaction boundaries.
 Planning, each pair, failure records and the final report have separate receipts. The action holds
