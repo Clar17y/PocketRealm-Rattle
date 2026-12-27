@@ -78,7 +78,8 @@ DO $$
 DECLARE t regclass;
 BEGIN
   FOR t IN SELECT oid::regclass FROM pg_class WHERE relnamespace='public'::regnamespace AND relkind='r'
-           UNION ALL SELECT 'rattle.receipts'::regclass LOOP
+           UNION ALL SELECT 'rattle.receipts'::regclass
+           UNION ALL SELECT 'rattle.pending_loot'::regclass LOOP
     EXECUTE format('CREATE TRIGGER storm_watch AFTER INSERT OR UPDATE OR DELETE ON %s FOR EACH ROW EXECUTE FUNCTION storm.watch()',t);
   END LOOP;
 END $$;
@@ -98,15 +99,13 @@ UPDATE player_skills SET level=60,xp=360000 WHERE player_id IN (SELECT id FROM s
 UPDATE turn_banks SET current_turns=60000,regen_progress=0,last_regen_at=date_trunc('milliseconds',now())
   WHERE player_id IN (SELECT id FROM storm.people);
 INSERT INTO player_quest_state(id,player_id,last_daily_reset,last_weekly_reset,quest_tokens)
-  SELECT gen_random_uuid()::text,id,current_date,date_trunc('week',now()),300 FROM storm.people
+  SELECT gen_random_uuid()::text,id,current_date-1,date_trunc('week',now()),300 FROM storm.people
   ON CONFLICT(player_id) DO UPDATE SET quest_tokens=300;
 INSERT INTO items(id,owner_id,template_id,quantity,in_stash,current_durability,max_durability)
   SELECT gen_random_uuid()::text,p.id,t.id,k.qty,k.stash,
          CASE WHEN k.qty=1 THEN 15 END, CASE WHEN k.qty=1 THEN t.max_durability END
   FROM storm.people p CROSS JOIN (VALUES ('026',40,false),('064',4,false),('093',12,true),('0b4',1,false)) k(code,qty,stash)
   JOIN item_templates t ON t.id='49b2bb4e-0000-4000-8000-000000000'||k.code;
-CREATE TABLE IF NOT EXISTS rattle.pending_loot(
-  player_id text,session_id text,items jsonb NOT NULL,expires_at bigint NOT NULL,PRIMARY KEY(player_id,session_id));
 INSERT INTO rattle.pending_loot(player_id,session_id,items,expires_at)
   SELECT id,gen_random_uuid()::text,
     '[{"templateId":"49b2bb4e-0000-4000-8000-00000000006d","templateName":"Storm","rarity":"common","quantity":1}]',
@@ -140,6 +139,21 @@ CHECKS = {
     LEFT JOIN (SELECT who,sum(amount) credit FROM storm.changes WHERE kind='regen' GROUP BY who) r ON r.who=p.id
     WHERE b.current_turns IS DISTINCT FROM 60000+coalesce(r.credit,0)-e.spent
     """,
+    "quests": """
+    -- The one weekly scroll costs 40. Count the quest once even when two devices claim together.
+    SELECT p.n FROM storm.people p LEFT JOIN player_quest_state s ON s.player_id=p.id
+      LEFT JOIN player_quests q ON q.player_id=p.id AND q.status='claimed'
+      GROUP BY p.n,s.quest_tokens HAVING count(q.id)<>1 OR s.quest_tokens IS DISTINCT FROM 260+sum(q.reward_amount)
+    """,
+    "loot": """
+    -- A duplicate claim must consume the seeded session once and grant exactly one matching template.
+    SELECT p.n FROM storm.people p JOIN rattle.pending_loot l ON l.player_id=p.id
+      WHERE l.expires_at=4102444800000
+    UNION ALL SELECT p.n FROM storm.people p LEFT JOIN storm.changes c ON c.who=p.id AND c.kind='loot'
+      AND c.detail='49b2bb4e-0000-4000-8000-00000000006d' AND c.x IN
+        (SELECT x FROM storm.changes WHERE kind='pending_loot')
+      GROUP BY p.n HAVING sum(c.amount) IS DISTINCT FROM 1
+    """,
     "items": """
     -- A carried or stashed stack belongs to a player. An equipped stack has exactly one matching slot.
     SELECT i.id FROM items i LEFT JOIN players p ON p.id=i.owner_id LEFT JOIN player_equipment s ON s.item_id=i.id
@@ -161,6 +175,11 @@ CHECKS = {
     SELECT e.n,g.treasury_turns,e.treasury,sum(m.total_turns_contributed) FROM storm.expected e
     JOIN storm.people p USING(n) JOIN guilds g ON g.leader_id=p.id JOIN guild_members m ON m.guild_id=g.id
     GROUP BY e.n,g.id,e.treasury HAVING g.treasury_turns<>e.treasury+sum(m.total_turns_contributed)
+    """,
+    "project": """
+    -- The leader pays 100 from the treasury once. Player contributions must fill the rest exactly.
+    SELECT p.id FROM guild_projects p LEFT JOIN guild_project_contributions c ON c.project_id=p.id
+      GROUP BY p.id HAVING p.turns_contributed<>100+coalesce(sum(c.turns_contributed),0)
     """,
     "boss": """
     -- Exactly one payout transaction per kill. Match every participant to its skill credit in that transaction.
@@ -222,6 +241,11 @@ CHECKS = {
     SELECT x FROM (SELECT DISTINCT x FROM storm.changes) a FULL JOIN counts USING(x) WHERE n IS DISTINCT FROM 1
     UNION ALL SELECT p.x FROM storm.paid p FULL JOIN rattle.receipts r USING(action) WHERE p.x IS NULL OR r.action IS NULL
     """,
+    "purchase": """
+    -- The limited scroll bought during the lost COMMIT must be saved once per player.
+    SELECT p.n FROM storm.people p LEFT JOIN player_shop_purchases s ON s.player_id=p.id
+      GROUP BY p.n HAVING count(s.player_id)<>1
+    """,
     "exclusive": """
     -- One active expedition or encounter site per actor, one signup per boss round, one active raid per guild.
     WITH busy AS (SELECT m.player_id FROM guild_expedition_members m JOIN guild_expeditions e ON e.id=m.expedition_id
@@ -252,6 +276,7 @@ class Device:
         self.closing = False
         self.revoked = threading.Event()
         self.echo = threading.Event()
+        self.zone_echo = threading.Event()
         self.stream = socket.create_connection(("127.0.0.1", run.server.port), timeout=15)
         self.reader = self.stream.makefile("rb")
         nonce = base64.b64encode(os.urandom(16))
@@ -311,6 +336,11 @@ class Device:
                     room = data["channelId"]
                     if room.startswith("guild:") and room != "guild:" + a.guild:
                         self.run.fault(a, "wrong guild recipient")
+                    if data.get("message", "").startswith("Zone post "):
+                        if room != "zone:" + a.probe_zone:
+                            self.run.fault(a, "wrong zone recipient")
+                        if data.get("playerId") == a.id:
+                            self.zone_echo.set()
                     if data.get("message") == self.run.marker(a):
                         self.echo.set()
         except (OSError, EOFError, ValueError, KeyError, TypeError) as error:
@@ -336,6 +366,7 @@ class Actor:
         self.address = f"192.0.{n // 250}.{n % 250 + 1}"
         self.devices = []
         self.logging_out = False
+        self.probe_zone = ""
         self.spent = self.treasury = 0
         self.members = None
         self.token = self.extra = self.guild = self.friend = ""
@@ -364,7 +395,7 @@ def cost(path, body, data):
         return body["turns"] - data["refundedTurns"]
     if path in ("/combat/start", "/exploration/start", "/gathering/mine", "/crafting/craft"):
         return data["turns"]["spent"]
-    if path in ("/casino/exchange", "/pvp/challenge"):
+    if path in ("/casino/exchange", "/pvp/challenge", "/hp/recover"):
         return data["turnsSpent"]
     if path == "/inventory/repair":
         return data.get("turnCost", 0)
@@ -381,13 +412,18 @@ class Storm:
             a.peer = self.actors[(a.n ^ 1) % len(self.actors)]
         self.mails, self.events, self.earned, self.errors, self.responses = [], [], [], [], []
         self.round = self.kills = self.cuts = 0
+        self.cut_lock = threading.Lock()
         self.boss_entries = set()
+        self.fault_types = Counter()
+        self.refusals = []
         self.server = None
 
     def fault(self, actor, reason):
         entry = f"{actor.n if actor else '-'} wave={self.round} {reason}"
         self.errors.append(entry)
-        if len(self.errors) <= 10 or (actor is None and len(self.errors) <= 2000):
+        kind = reason.split()[0]
+        self.fault_types[kind] += 1
+        if self.fault_types[kind] <= 8:
             print("FAULT", entry, flush=True)
 
     def start(self, proxy=None):
@@ -417,7 +453,8 @@ class Storm:
         try:
             conn.request(method, "/api/v1" + path, None if body is None else json.dumps(body), headers)
             if cut:
-                self.cuts += 1
+                with self.cut_lock:
+                    self.cuts += 1
             else:
                 reply = conn.getresponse()
                 status = reply.status
@@ -430,13 +467,16 @@ class Storm:
         elapsed = monotonic() - start
         self.responses.append((label, status, elapsed))
         ok = 200 <= status < 300
+        error = data.get("error") if isinstance(data, dict) else None
+        code = error.get("code") if isinstance(error, dict) else None
         if elapsed > 15 or status >= 500 or (required and not ok):
-            code = data.get("error", {}).get("code") if isinstance(data, dict) else None
             self.fault(a, f"{method} {path} status={status} code={code} elapsed={elapsed:.3f}")
         if path == "/friends/mail":
             outcome = "ok" if ok else "refused" if 400 <= status < 500 else "unknown"
             self.mails.append((body["subject"], a.n, a.peer.n, outcome))
         if not ok:
+            if status >= 400:
+                self.refusals.append((label, status, code))
             if required:
                 raise RuntimeError(f"required request failed: {method} {path}")
             return None
@@ -524,7 +564,7 @@ class Storm:
             a.sword, a.ore, a.leather, a.node, a.loot = sword, ore, leather, node, loot
         with ThreadPoolExecutor(6) as login:
             list(login.map(self.login, [a for a in self.actors if a.n % GROUP < 2]))
-        for a in self.actors[2::10]:
+        for a in self.actors[2::10] or self.actors[:1]:
             a.extra = a.token
             self.login(a)
         self.wave(self.found, self.leaders)
@@ -560,25 +600,44 @@ class Storm:
 
     def duplicate(self, fn):
         # Submit both copies together, without nesting any waits in the worker pool.
-        results = self.wave(fn, [a for a in self.actors for _ in range(2)])
+        jobs = [self.pool.submit(fn, a, token) for a in self.actors for token in (a.token, a.extra or a.token)]
+        results = [job.result() for job in jobs]
         for a, one, two in zip(self.actors, results[::2], results[1::2]):
             if (one is None) == (two is None):
                 self.fault(a, "duplicate " + fn.__name__ + " expected one success")
 
-    def loot(self, a):
-        return self.call(a, "/inventory/loot/claim", {"sessionId": a.loot, "selectedIndices": [0]})
+    def loot(self, a, token):
+        return self.call(a, "/inventory/loot/claim", {"sessionId": a.loot, "selectedIndices": [0]}, auth=token)
 
-    def shop(self, a):
-        return self.call(a, "/shop/purchase/" + SCROLL, {}, label="buy")
+    def shop(self, a, token):
+        return self.call(a, "/shop/purchase/" + SCROLL, {}, label="buy", auth=token)
 
-    def raid_join(self, a):
-        return self.call(a, a.leader.raid + "/signup", {}, label="raid.signup")
+    def claim(self, a, token):
+        return self.call(a, "/quests/" + a.quest + "/claim", {}, label="quest.claim", auth=token)
+
+    def quests(self):
+        self.wave(lambda a: self.call(a, "/quests", required=True))
+        # Complete one daily per player before racing the two claims.
+        completed = database("""WITH chosen AS (
+            SELECT DISTINCT ON (p.n) p.n,q.id FROM storm.people p JOIN player_quests q ON q.player_id=p.id
+            WHERE q.cadence='daily' ORDER BY p.n,q.quest_key,q.id)
+            UPDATE player_quests q SET status='completed',current_value=q.target_value,completed_at=now()
+            FROM chosen c WHERE q.id=c.id RETURNING c.n,q.id;""")
+        if len(completed) != len(self.actors):
+            raise RuntimeError("daily assignment incomplete")
+        for n, quest in completed:
+            self.actors[int(n)].quest = quest
+        self.duplicate(self.claim)
+
+    def raid_join(self, a, token):
+        return self.call(a, a.leader.raid + "/signup", {}, label="raid.signup", auth=token)
 
     def raid_start(self, a):
         r = self.call(a, "/expedition/launch", {"tier": 1}, required=True)
         a.raid = "/expedition/" + r["expedition"]["id"]
 
     def raid(self):
+        self.wave(lambda a: self.call(a, "/hp/recover", {}))
         self.wave(self.raid_start, self.leaders)
         # Shorten the first fight so even a small party exercises the real room payout.
         database("""UPDATE guild_expeditions SET room_definitions=jsonb_set(room_definitions,'{0,mobs}',
@@ -601,11 +660,31 @@ class Storm:
         a.rng.shuffle(choices)
         for path, body in choices:
             self.call(a, path, body)
-        self.call(a, "/zones/travel", {"zoneId": TOWN})
+
+    def zones(self):
+        # Half leave the forest without switching the socket subscription. Old listeners must be filtered.
+        def travel(a):
+            self.call(a, "/zones/travel", {"zoneId": TOWN})
+
+        self.wave(travel, self.actors[::2])
+        senders = {}
+        for n, zone in database("""SELECT s.n,p.current_zone_id FROM storm.people s JOIN players p USING(id) ORDER BY s.n"""):
+            a = self.actors[int(n)]
+            a.probe_zone = zone
+            senders.setdefault(zone, a)
+        if len(senders) < 2:
+            self.fault(None, "zone separation not exercised")
+        for zone, a in senders.items():
+            device = a.devices[0]
+            device.send(check.said("chat:switch-zone", zoneId=zone))
+            device.send(check.said("chat:send", channelType="zone", channelId="zone:" + zone, message=f"Zone post {a.n}"))
+            if not device.zone_echo.wait(5):
+                self.fault(a, "missing zone chat echo")
+        self.wave(travel, self.actors[1::2])
 
     def town(self, a):
         self.call(a, "/crafting/craft", {"recipeId": RECIPE, "quantity": a.rng.randint(1, 3)})
-        if a.n % GROUP in (2, 3):
+        if a.n % GROUP in (2, 3) or len(self.actors) == 2:
             self.call(a, "/equipment/equip", {"itemId": a.sword, "slot": "main_hand"})
         self.call(a, "/inventory/repair", {"itemId": a.sword})
         self.call(a, "/inventory/stash/withdraw", {"itemId": a.leather})
@@ -697,13 +776,16 @@ class Storm:
         self.start(proxy)
         self.setup()
         self.clock(MONDAY, 0)
+        self.quests()
         self.duplicate(self.loot)
         proxy.plan = "after"
         self.duplicate(self.shop)
+        print("lost COMMIT probes", proxy.probes, flush=True)
         if proxy.plan is not None or not proxy.probes:
             self.fault(None, "lost COMMIT was not probed")
         self.boss()
         self.wave(self.wild)
+        self.zones()
         self.wave(self.town)
         self.audit()
         for i in range(3):
@@ -712,14 +794,21 @@ class Storm:
             if i == 2:
                 self.raid()
             until = monotonic() + self.args.seconds / 3
+            window, waves = monotonic(), 0
             while True:
                 self.round += 1
                 self.wave(self.random_action)
+                waves += 1
+                # Leave room below 120 API calls per address per minute for the fixed scenarios and audits.
+                if waves == 60:
+                    sleep(max(0, min(until, window + 60.1) - monotonic()))
+                    window, waves = monotonic(), 0
                 if monotonic() >= until:
                     break
             self.audit()
         self.clock(MONDAY + WEEK, 1)
         self.clock(MONDAY + WEEK, 0)
+        self.wave(Actor.disconnect)
         self.audit()
         if self.args.mutations:
             self.mutations()
@@ -735,6 +824,7 @@ class Storm:
             "letters": "DELETE FROM friend_mails WHERE subject='Storm-gift-0'",
             "receipts": "DELETE FROM rattle.receipts WHERE action=(SELECT action FROM storm.paid LIMIT 1)",
             "crowns": "DELETE FROM player_crowns WHERE id=(SELECT id FROM player_crowns LIMIT 1)",
+            "quests": "UPDATE player_quest_state SET quest_tokens=quest_tokens+10",
             "levels": "UPDATE players SET character_xp=0 WHERE username='Storm0000'",
         }
         for name, change in faults.items():
@@ -751,9 +841,9 @@ class Storm:
 
     def summary(self):
         counts = Counter(name for name, code, _ in self.responses if 200 <= code < 300)
-        refused = Counter(name for name, code, _ in self.responses if code >= 400)
+        refused = Counter(self.refusals)
         print("successes", dict(sorted(counts.items())))
-        print("refused", dict(sorted(refused.items())))
+        print("refused", dict(refused))
         print("seed", self.args.seed, "players", len(self.actors), "requests", len(self.responses),
               "max", round(max((s for _, _, s in self.responses), default=0), 3), "events", dict(Counter(self.events)),
               "SIGKILL", self.kills, "abandoned", self.cuts, "faults", len(self.errors), flush=True)
@@ -769,8 +859,8 @@ def main():
     # The request service only admits arguments beginning with a word character.
     args = parser.parse_args([("--" + arg if arg.startswith(("players=", "seconds=", "seed=")) or arg == "mutations" else arg)
                               for arg in sys.argv[1:]])
-    if not 2 <= args.players <= 400 or not 0 <= args.seconds <= 3600:
-        parser.error("use 2..400 players and 0..3600 seconds")
+    if args.players < 2 or not 0 <= args.seconds < float("inf"):
+        parser.error("use at least two players and a finite non-negative duration")
     if database("SELECT current_database();") != [["pocketrealm_parity"]]:
         parser.error("requires the disposable lab")
     print("storm", args.seed, args.players, args.seconds, flush=True)
@@ -786,4 +876,3 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
-
