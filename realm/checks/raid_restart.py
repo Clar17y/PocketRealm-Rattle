@@ -295,7 +295,8 @@ def away(app):
             with writes(save, ARENA, BRIAR, CEDAR):
                 expect(send(c, "arena-fight", target=2), 200)
             with writes(save, ARENA, MAIL, ALDER):
-                expect(send(a, "arena-spar", target=2), 200)
+                edge = look(a, "/arena/spar/2").values(a.base + "/play/arena-spar", "friendship")[0]
+                expect(send(a, "arena-spar", target=2, friendship=edge), 200)
             order(a, ROUND)
             order(a, ABANDON)
             told(live)

@@ -160,7 +160,7 @@ impl Chatroom {
     }
 
     /// Access was checked in the active realm.
-    pub fn page(&mut self, players: &[(String, &'static str)], actor: u32, kind: u32, scope: u32,
+    pub fn page(&mut self, players: &[(String, Option<badges::Definition>)], actor: u32, kind: u32, scope: u32,
         tabs: &[chat_page::Tab], draft: Option<Draft>, now: u64) -> String {
         let room = &self.ledger.room;
         self.marks[actor as usize - 1][kind as usize] = room.revision;

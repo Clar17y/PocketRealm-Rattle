@@ -46,13 +46,22 @@ pub fn receipt(action: Action, credited: u32) -> String {
     }
 }
 
-fn title(out: &mut String, d: &Definition) {
+pub fn title(out: &mut String, d: &Definition) {
     let style = if d.style == "rainbow" { "rainbow" } else {
         match d.tier {
             2 => "uncommon", 3 => "rare", 4 => "epic", 5 => "legendary", _ => "common",
         }
     };
     let _ = write!(out, r#"<span class="honor {}">{}</span>"#, style, escape_html(d.honor));
+}
+
+/// The equipped title before a level or rating, isolated from the name.
+pub fn ranked(out: &mut String, equipped: Option<&Definition>) {
+    if let Some(d) = equipped {
+        out.push_str("<bdi>");
+        title(out, d);
+        out.push_str("</bdi> · ");
+    }
 }
 
 pub fn active_title(out: &mut String, book: &Book) {

@@ -1,7 +1,7 @@
 //! PR28 counts what shared boss fights did to one character. The fights
 //! themselves are in the party's shared file, so a solo game never has one.
 use crate::state::{BAD_SAVE, Game, Outcome, as_u32, number};
-use crate::{cargo, discipline, gear, goods, hunt, production, rack};
+use crate::{cargo, discipline, gear, goods, production, rack};
 use std::fmt::Write;
 
 pub const BOSSES: [u32; 2] = [bossfight::ALPHA_WOLF, bossfight::ANCIENT_SPIRIT];
@@ -21,6 +21,8 @@ pub struct Log {
     pub recipes: u64,
     /// Knocked out in a wipe and still recovering where it happened.
     pub down: bool,
+    /// Undelivered drops by cargo key, never subject to the ordinary loot timer.
+    pub owed: Vec<(u32, u64)>,
 }
 
 /// What everyone who fought a beaten boss receives.
@@ -58,7 +60,7 @@ pub fn index(mob: u32) -> Option<usize> { BOSSES.iter().position(|&b| b == mob) 
 
 impl Log {
     pub fn new() -> Self {
-        Self { mark:0, joined:0, wiped:0, wins:[0; 2], recipes:0, down:false }
+        Self { mark:0, joined:0, wiped:0, wins:[0; 2], recipes:0, down:false, owed:Vec::new() }
     }
 
     /// Each of these had its own revision. A sighting shares its journey's.
@@ -68,14 +70,30 @@ impl Log {
 
     pub fn encode(&self, text: &mut String) {
         if self.mark == 0 { return; }
-        let _ = write!(text, "PR28 {} {} {} {} {} {} {} ", self.mark, self.joined, self.wiped,
+        if self.owed.is_empty() { text.push_str("PR28 "); }
+        else {
+            let _ = write!(text, "PR28b {} ", self.owed.len());
+            for (key, count) in &self.owed { let _ = write!(text, "{} {} ", key, count); }
+        }
+        let _ = write!(text, "{} {} {} {} {} {} {} ", self.mark, self.joined, self.wiped,
             self.wins[0], self.wins[1], self.recipes, self.down as u32);
     }
 
-    pub fn decode(fields: &mut std::str::Split<'_, char>) -> Outcome<Self> {
+    pub fn decode(fields: &mut std::str::Split<'_, char>, extended: bool) -> Outcome<Self> {
         let mut word = || number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE);
+        let mut owed = Vec::new();
+        if extended {
+            let count = word()?;
+            // Each of two bosses has at most six drops and one trophy.
+            if count == 0 || count > 14 { return Err(BAD_SAVE); }
+            for _ in 0..count {
+                let (key, n) = (as_u32(word()?)?, word()?);
+                if n == 0 || owed.last().is_some_and(|&(last, _)| key <= last) { return Err(BAD_SAVE); }
+                owed.push((key, n));
+            }
+        }
         let mut log = Self { mark:as_u32(word()?)?, joined:as_u32(word()?)?, wiped:as_u32(word()?)?,
-            wins:[as_u32(word()?)?, as_u32(word()?)?], recipes:word()?, down:false };
+            wins:[as_u32(word()?)?, as_u32(word()?)?], recipes:word()?, down:false, owed };
         let down = word()?;
         log.down = down == 1;
         // One paid round can end in a wipe and still count for a later win.
@@ -109,11 +127,23 @@ pub fn validate(g: &Game) -> Outcome<()> {
     let log = &g.bosses;
     if log.mark == 0 && !g.trades.any() { return Ok(()); }
     if g.origin.is_none() || g.world.is_none() || (log.down && g.hero.recovery == 0) { return Err(BAD_SAVE); }
+    for &(key, amount) in &log.owed {
+        let mut limit = 0;
+        for (i, &mob) in BOSSES.iter().enumerate() {
+            if key == TROPHIES[i] { limit += 4 * log.wins[i] as u64; }
+            for slot in 0..roster::mob(mob).ok_or(BAD_SAVE)?.drops {
+                let drop = roster::loot(mob, slot).ok_or(BAD_SAVE)?;
+                if goods::item(drop.item) == key { limit += drop.high as u64 * log.wins[i] as u64; }
+            }
+        }
+        if amount > limit || cargo::carried(g, key) != field::MAX_STOCK { return Err(BAD_SAVE); }
+    }
     let (_, fangs, essences) = vex::paid(&g.trades.bought);
     for (i, paid) in [fangs, essences].into_iter().enumerate() {
         let row = &g.production.stock[production::index(TROPHIES[i]).ok_or(BAD_SAVE)?];
         // A chest can give the equipment itself. Taking it apart returns trophies without a win.
-        let total = row.carried as u64 + row.stored as u64 + paid;
+        let total = row.carried as u64 + row.stored as u64 + paid
+            + log.owed.iter().find(|&&(k, _)| k == TROPHIES[i]).map_or(0, |&(_, n)| n);
         if !vex::earned(total.saturating_sub(g.past.trophies[i]), log.wins[i]) { return Err(BAD_SAVE); }
     }
     Ok(())
@@ -162,10 +192,42 @@ fn flee(g: &mut Game, mob: u32, word: u32, now: u64) -> Outcome<Note> {
     Ok(Note::Fled(loss.outcome, loss.lost, g.hero.hp))
 }
 
+fn fill(g: &mut Game, key: u32, quantity: u64) -> Outcome<u64> {
+    let held = cargo::balances(g, key)?.0;
+    let take = quantity.min(field::MAX_STOCK.saturating_sub(*held) as u64);
+    *held += take as u32;
+    Ok(quantity - take)
+}
+
+// Credit the ordinary grant before cargo settles its carried and stored rows.
+fn grant(g: &mut Game, key: u32, quantity: u32) -> Outcome<()> {
+    let excess = fill(g, key, quantity as u64)?;
+    if excess == 0 { return Ok(()); }
+    let owed = &mut g.bosses.owed;
+    match owed.binary_search_by_key(&key, |&(k, _)| k) {
+        Ok(i) => owed[i].1 += excess,
+        Err(i) => owed.insert(i, (key, excess)),
+    }
+    Ok(())
+}
+
+// Runs in the same character change as the win or the action that made room.
+pub fn deliver(g: &mut Game) -> Outcome<()> {
+    for (key, amount) in std::mem::take(&mut g.bosses.owed) {
+        let remaining = fill(g, key, amount)?;
+        if remaining > 0 { g.bosses.owed.push((key, remaining)); }
+    }
+    Ok(())
+}
+
 // The original adds boss rewards even to a full backpack.
 fn collect(g: &mut Game, mob: u32, prize: &Prize, trophy: u32, now: u64) -> Outcome<Note> {
-    for &(item, quantity) in &prize.items { cargo::credit(g, goods::item(item), quantity)?; }
-    hunt::deposit(cargo::balances(g, trophy)?.0, prize.trophies)?;
+    for &(item, quantity) in &prize.items {
+        let key = goods::item(item);
+        if !cargo::valid_drop(key, quantity) { return Err("INVALID_STATE"); }
+        grant(g, key, quantity)?;
+    }
+    grant(g, trophy, prize.trophies)?;
     // The weapon in hand when the boss falls decides the skill.
     let skill = styles::chosen(g.hero.melee, discipline::form(g), gear::mask(g), &rack::worn(g), true)?;
     let before = field::level(discipline::total(g, skill));
@@ -474,4 +536,34 @@ pub mod tests {
         // A bigger shared revision is a different claim, but not a broken one.
         assert!(Game::decode(text.replacen(head, "PR28 9 1 0 1 0 65536 0 ", 1).as_bytes(), at).is_ok());
     }
+
+    #[test]
+    fn capped_boss_drops_refill_once_after_restart() {
+        let (g, at) = hunter("Hazel", NOW);
+        let key = goods::item(33);
+        for room in [4, 3, 0] {
+            let mut paid = boss(&g, 2, Effect::Join, at).0;
+            let (bag, store) = cargo::balances(&mut paid, key).unwrap();
+            *bag = field::MAX_STOCK - room;
+            *store = field::MAX_STOCK;
+            let prize = Prize { items:vec![(33, 4)], trophies:2, xp:1, recipe:0 };
+            let won = boss(&paid, 3, Effect::Win(BOSSES[0], prize), at).0;
+            let again = Game::decode(&won.encode(), at).unwrap();
+            assert_eq!(cargo::carried(&again, key), field::MAX_STOCK);
+            if room == 0 {
+                let part = act(&again, Action::Discard(key, 1, false), at);
+                assert_eq!(part.bosses.owed, vec![(key, 3)]);
+                let mut broken = part.clone();
+                broken.bosses.owed[0].1 = 5;
+                assert!(Game::decode(&broken.encode(), at).is_err());
+                broken.bosses.owed = vec![(key, 1), (key, 1)];
+                assert!(Game::decode(&broken.encode(), at).is_err());
+            }
+            let less = act(&again, Action::Discard(key, 5, false), at);
+            assert_eq!(cargo::carried(&less, key), field::MAX_STOCK - 1 - room);
+            let last = act(&less, Action::Discard(key, 1, false), at);
+            assert_eq!(cargo::carried(&last, key), field::MAX_STOCK - 2 - room);
+        }
+    }
+
 }

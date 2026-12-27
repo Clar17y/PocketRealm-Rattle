@@ -498,7 +498,11 @@ def joined(story):
             book.write(at)
             require(a.name == name, "chosen character")
             expect(old.request("/"), 403)
-        require("Alder" not in a.get("/leaderboard") and "Moss" in a.get("/leaderboard"), "boards of the own realm first")
+        board = a.get("/leaderboard")
+        require('id="rank-metric">PvP Rating<' in board and "/leaderboard/pvp_rating/party/top/realm/1" in board,
+                "member entry in the current realm")
+        level = a.get("/leaderboard/character_level/party/top")
+        require("Alder" not in level and "Moss" in level, "boards of the own realm first")
     # A stop between the seat and the birth of its character.
     with root(before) as twin:
         with clock(at), party.server(story.app, twin, RESUME, known=NAMES) as live:

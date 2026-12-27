@@ -417,7 +417,7 @@ impl Realms {
 
     fn board(&self, save: &Store, actor: u32, path: &str, time: u64) -> Outcome<String> {
         let book = &self.seasons.book;
-        let route = rank_page::route(path)?;
+        let route = rank_page::board_route(path, actor == 0)?;
         let own = book.playing(actor);
         let shown = route.realm.unwrap_or(own);
         let mut realms = vec![(0, "Preseason".to_string())];
@@ -1158,6 +1158,11 @@ mod tests {
         assert_eq!(f.realms().seasons.book.home.groups(2), [0; 7]);
         let page = f.see(2, "/crowns", monday);
         assert!(page.contains("Weekly crowns awarded!") && page.contains(r#"data-total="2" data-rank="1""#));
+        let mut winner = f.game(0, 2);
+        winner.badges.as_mut().unwrap().book.active = crate::honors::SUPPORT;
+        f.realms.as_mut().unwrap().home.standings[1] = Summary::from_game(&winner);
+        assert!(f.see(2, "/crowns", monday).contains(r#"<span class="honor rainbow">Champion</span>"#));
+        f.realms.as_mut().unwrap().home.standings[1] = Summary::from_game(&f.game(0, 2));
         let (first, third) = (f.realms().seasons.book.home.groups(2), f.realms().seasons.book.home.groups(3));
         // Mining, and three boards of progress.
         assert_eq!((first, third), ([0, 0, 1, 0, 0, 3, 0], [0, 0, 1, 0, 0, 3, 0]));
@@ -1292,7 +1297,7 @@ mod tests {
             assert_eq!((s.status, s.row(1).is_some(), s.row(2).is_some()), (ENDED, true, false));
             assert_eq!((f.realms().name(1), f.realms().name(2)), (Ok("Alder"), Ok("Fern")));
             assert!(f.realms().open[0].party.pace == Pace::Still);
-            assert!(f.see(2, "/leaderboard", BORN).contains(r#"data-total="1""#));
+            assert!(f.see(2, "/leaderboard/character_level/party/top", BORN).contains(r#"data-total="1""#));
         }
         f.supply(0, 2, BORN, |g| g.field.gold = 5);
         assert_eq!(f.host(|r, s| r.merge(s, 1, BORN)), Ok((1, Vec::new())));
@@ -1444,4 +1449,47 @@ mod tests {
         f.host(|r, s| r.jobs(s, BORN + HOUR)).unwrap();
         assert!(f.game(0, 1).badges.unwrap().book.at[10] == BORN + HOUR && f.realms().owed.is_none());
     }
+
+    #[test]
+    fn ranking_entry_and_period_links_keep_the_intended_board() {
+        let mut f = Folder::new("period");
+        f.season("Winter", BORN);
+        f.join(1, 1, "Moss", BORN).unwrap();
+        let weekly = f.host(|r, s| r.public(s, "/weekly", BORN)).unwrap();
+        let member = f.see(1, "/leaderboard", BORN);
+        let defaults = (weekly.contains(r#"id="rank-metric">Total XP<"#), member.contains(r#"id="rank-metric">PvP Rating<"#),
+            member.contains("/leaderboard/pvp_rating/party/top/realm/0"));
+        assert_eq!(defaults, (true, true, true));
+    }
+
+    #[test]
+    fn changing_period_preserves_realm_and_metric() {
+        let mut f = Folder::new("tabs");
+        f.season("Winter", BORN);
+        for (from, to) in [("leaderboard", "weekly"), ("weekly", "leaderboard")] {
+            let path = format!("/{from}/total_kills/party/top/realm/1");
+            let public = f.host(|r, s| r.public(s, &path, BORN)).unwrap();
+            assert!(public.contains(&format!("/rankings/{to}/total_kills/party/top/realm/1")));
+        }
+    }
+
+
+    #[test]
+    fn boards_and_old_chat_use_the_current_badge_style() {
+        let mut f = Folder::new("title-style");
+        assert_eq!(f.message(1, 0, WORLD, 0, "greetings", BORN).0, 200);
+        let mut g = f.game(0, 1);
+        g.badges = Some(crate::honors::Record::new(&g, BORN));
+        for (id, style, label) in [(1, "uncommon", "The Warrior"), (10, "rare", "Champion"),
+            (crate::honors::SUPPORT, "rainbow", "Champion"), (badges::NONE, "", "")] {
+            g.badges.as_mut().unwrap().book.active = id;
+            f.realms.as_mut().unwrap().home.standings[0] = Summary::from_game(&g);
+            for path in ["/chat/world", "/leaderboard/character_level/party/top"] {
+                let page = f.see(2, path, BORN);
+                if id == badges::NONE { assert!(!page.contains("honor ")); }
+                else { assert!(page.contains(&format!(r#"<span class="honor {style}">{label}</span>"#)), "{path} {id}"); }
+            }
+        }
+    }
+
 }

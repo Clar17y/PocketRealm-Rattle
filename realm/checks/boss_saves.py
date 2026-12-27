@@ -55,9 +55,18 @@ def blank(names):
                 standings=[[0, 0, 0, 0] for _ in names], fights=[])
 
 
+def pruned(f):
+    return f["round"] > len(f["past"]) or bool(f["past"] and not f["past"][0]["rows"])
+
+
+def extended(f):
+    return bool(f.get("edits")) or (pruned(f) and "first" in f and f["first"] != list(range(len(f["sides"]))))
+
+
 def encode(record, decision=None):
     """The file's bytes. A decision is (time, four command words, the files it reads)."""
-    out = [pack("<4sQB", b"PRB1", NOW, len(record["names"]))]
+    extra = any(map(extended, record["fights"]))
+    out = [pack("<4sQB", b"PRB2" if extra else b"PRB1", NOW, len(record["names"]))]
     out += [pack("<B", len(name)) + name.encode("ascii") for name in record["names"]]
     out.append(pack("<BIIQ", decision is not None, record["revision"], record["seed"], record["updated"]))
     out += [pack("<IIIQ", *row) for row in record["standings"]]
@@ -81,7 +90,12 @@ def encode(record, decision=None):
                 out.append(pack("<B", len(s["items"])) + b"".join(pack("<II", *item) for item in s["items"]))
                 out.append(pack("<5I", *(s[key] for key in ("trophies", "skill", "xp", "level", "recipe"))))
         out.append(pack("<B", len(f["queue"])))
-        out += [pack("<BB", actor, auto) + CARRIED.pack(*carried) for actor, auto, *carried in f["queue"]]
+        for actor, auto, *carried in f["queue"]:
+            out.append(pack("<BB", actor, auto) + CARRIED.pack(*carried))
+            if extra:
+                out.append(pack("<I", f.get("edits", {}).get(actor, 0)))
+        if extra and pruned(f):
+            out.append(bytes(f.get("first", range(len(f["sides"])))))
     if decision:
         at, command, before = decision
         out.append(pack("<Q4I", at, *command))
@@ -109,14 +123,15 @@ class Cursor:
 def decode(raw):
     """Read a file into the same values. Returns them, the decision and every field's place."""
     c = Cursor(raw)
-    require(c.one("4s", "magic") == b"PRB1" and c.one("Q", "created") == NOW, "boss file header")
+    magic = c.one("4s", "magic")
+    require(magic in (b"PRB1", b"PRB2") and c.one("Q", "created") == NOW, "boss file header")
     names = [c.one(f"{c.one('B', 'name size')}s", "name").decode("ascii") for _ in range(c.one("B", "members"))]
     pending = c.one("B", "pending")
     require(pending < 2, "pending mark")
     record = dict(names=names, revision=c.one("I", "revision"), seed=c.one("I", "seed"), updated=c.one("Q", "updated"))
     record["standings"] = [[c.one("I", "mark"), c.one("I", "wolf seen"), c.one("I", "spirit seen"),
                             c.one("Q", "lifetime damage")] for _ in names]
-    record["fights"] = [fight(c) for _ in range(c.one("B", "fights"))]
+    record["fights"] = [fight(c, magic == b"PRB2") for _ in range(c.one("B", "fights"))]
     decision = None
     if pending:
         at, command = c.one("Q", "decided at"), tuple(c.one("I", "command") for _ in range(4))
@@ -131,7 +146,7 @@ def carried(c):
             (("I", "health"), ("I", "turn"), ("d", "stamina"), ("d", "mana"), ("q", "threat"))]
 
 
-def fight(c):
+def fight(c, extra):
     f = dict(id=c.one("I", "fight"), round=c.one("I", "round"), mob=c.one("B", "boss"), zone=c.one("B", "zone"),
              finder=c.one("B", "finder"), start=c.one("Q", "start"), past=[], sides=[], spoils=[])
     for _ in range(min(f["round"], ROUNDS)):
@@ -151,7 +166,14 @@ def fight(c):
             items = [list(c.take("II", "item")) for _ in range(c.one("B", "items"))]
             f["spoils"].append(dict(items=items, **{key: c.one("I", key) for key in
                                                    ("trophies", "skill", "xp", "level", "recipe")}))
-    f["queue"] = [[c.one("B", "place"), c.one("B", "auto"), *carried(c)] for _ in range(c.one("B", "places"))]
+    f["queue"] = []
+    for _ in range(c.one("B", "places")):
+        actor = c.one("B", "place")
+        f["queue"].append([actor, c.one("B", "auto"), *carried(c)])
+        if extra and (edits := c.one("I", "edits")):
+            f.setdefault("edits", {})[actor] = edits
+    if extra and pruned(f):
+        f["first"] = [c.one("B", "order") for _ in f["sides"]]
     return f
 
 
@@ -556,6 +578,9 @@ class Party:
 
         def change(mark):
             f["queue"] = answer["queue"]
+            if not paid:
+                edits = f.setdefault("edits", {})
+                edits[actor] = edits.get(actor, 0) + 1
             if paid:
                 self.save(actor).write(answer["members"][str(actor)], mark, joined=1)
             return [actor] if paid else []
@@ -586,6 +611,14 @@ class Party:
 
         def change(mark):
             self.record["seed"] = answer["seed"]
+            f.pop("edits", None)
+            # The display order for newcomers uses their damage in this round.
+            new = answer["sides"][len(f["sides"]):]
+            if new:
+                first = f.setdefault("first", list(range(len(f["sides"]))))
+                order = sorted(new, key=lambda row: -row[3])
+                start = len(first)
+                first.extend(start + order.index(row) for row in new)
             f.update(round=answer["round"], sides=answer["sides"], queue=answer["queue"])
             kept = ("at", "hp", "cap", "dealt", "taken", "alive", "dead", "rows", "percent")
             f["past"].append({key: answer[key] for key in kept} | dict(fates=answer.get("fates", [])))

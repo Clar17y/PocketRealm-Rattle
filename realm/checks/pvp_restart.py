@@ -142,7 +142,8 @@ class Seat:
         return expect(self.client.request(PLAY + op, form), status, code).decode()
 
     def act(self, op, target, status=200, code=None):
-        return self.post(op, self.form(target), status, code)
+        form = self.shown(self.get(f"/arena/spar/{target}"), "arena-spar") if op == "spar" and status == 200 else self.form(target)
+        return self.post(op, form, status, code)
 
 
 def turns(page):
@@ -153,7 +154,7 @@ def turns(page):
 
 def standings(raw):
     """Mark, rating, wins, losses, draws, streak, best streak and best rating of each member."""
-    require(raw[:4] == b"PRV1" and unpack_from("<Q", raw, 4)[0] == NOW, "arena record")
+    require(raw[:4] in (b"PRV1", b"PRV2") and unpack_from("<Q", raw, 4)[0] == NOW, "arena record")
     return [unpack_from(STANDING, raw, LINES + i * calcsize(STANDING)) for i in range(len(NAMES))]
 
 
@@ -424,7 +425,7 @@ def play(app, before):
                 rich, ranks = turns(a.get()), standings(before[ARENA])
                 offer = a.get("/arena/spar/2")
                 require("Spar (200 turns)" in offer, "offer")
-            form = a.form(2)
+            form = a.shown(offer, "arena-spar")
             a.client.request(PLAY + "spar", form, abandon=True)
             deadline = monotonic() + 5
             while not settled(save, before[ARENA]):
@@ -733,7 +734,8 @@ def acquainted(app, town):
             with guard(save):
                 for path, line in (("/arena", "Rating: 1000 | Lv.25"), ("/arena/rankings", "Level 25")):
                     page = a.get(path)
-                    require(f"<p><bdi>Veteran</bdi> · {line}</p>" in page and page.count("<bdi>") == 1, "one title")
+                    named = f'<p><bdi><span class="honor uncommon">Veteran</span></bdi> · {line}</p>'
+                    require(named in page and page.count("<bdi>") == 1, "one equipped title with tier")
                     require("url(/arena.webp)" in page, "picture on the page")
                 require("url(/arena.webp)" not in a.get("/arena/spar/2"), "no picture for a spar")
                 status, picture = request(live.port, "/arena.webp")
@@ -795,6 +797,8 @@ def damaged(app, state, at):
     # Neither side of a finished decision can be put back alone.
     folders += [({k: v for k, v in state.items() if k != ARENA}, "SAVE_CONFLICT"),
                 (state | {MEMBERS[0]: START[MEMBERS[0]]}, "SAVE_CONFLICT")]
+    if raw.startswith(b"PRV2"):
+        folders.append(({k: v for k, v in state.items() if k != MAIL}, "SAVE_CONFLICT"))
     for folder, reason in folders:
         with root(folder) as save:
             refused(app, save, at, reason)

@@ -43,7 +43,10 @@ pub struct Route<'a> {
     pub realm: Option<u32>,
 }
 
-pub fn route(path: &str) -> Outcome<Route> {
+#[cfg(test)]
+fn route(path: &str) -> Outcome<Route> { board_route(path, false) }
+
+pub fn board_route(path: &str, visitor: bool) -> Outcome<Route> {
     let (path, realm) = match path.rsplit_once("/realm/") {
         None => (path, None),
         Some((rest, n)) => (rest, Some(crate::state::number(n).and_then(|n| u32::try_from(n).ok()).ok_or("NOT_FOUND")?)),
@@ -52,7 +55,10 @@ pub fn route(path: &str) -> Outcome<Route> {
         Some(rest) => (false, rest),
         None => (true, path.strip_prefix("/weekly").ok_or("NOT_FOUND")?),
     };
-    if rest.is_empty() { return Ok(Route { weekly, metric:0, scope:"party", window:"top", realm }); }
+    if rest.is_empty() {
+        let metric = if visitor { 1 } else if weekly { 0 } else { RATING };
+        return Ok(Route { weekly, metric, scope:"party", window:"top", realm });
+    }
     let (slug, rest) = rest.strip_prefix('/').and_then(|s| s.split_once('/')).ok_or("NOT_FOUND")?;
     let (scope, window) = rest.split_once('/').ok_or("NOT_FOUND")?;
     if !matches!(scope, "party" | "friends") || !matches!(window, "top" | "me") {
@@ -216,7 +222,11 @@ pub fn render(group: &Circle, actor: u32, all: &[Summary], scores: &[Option<u64>
     if all.len() != scores.len() { return Err("INVALID_STATE"); }
     if actor == 0 && (route.scope != "party" || route.window != "top") { return Err("NOT_FOUND"); }
     let mut out = String::new();
-    crown_page::tabs(&mut out, route.base());
+    let mut period_link = if route.metric < GUILDS {
+        format!("/{}/{}/top", METRICS[route.metric].0, route.scope)
+    } else { String::new() };
+    if choice.realms.len() > 1 { let _ = write!(period_link, "/realm/{}", choice.shown); }
+    crown_page::tabs(&mut out, route.base(), &period_link);
     out.push_str(if route.weekly {
         "<p>What everybody has gained since the week began. On Monday at 00:00 UTC the best three places win crowns. Levels count by their experience.</p>"
     } else { "<p>Scores reflect current local saves. Each realm has boards of its own.</p>" });
@@ -237,9 +247,7 @@ pub fn render(group: &Circle, actor: u32, all: &[Summary], scores: &[Option<u64>
 <strong class="rank-place"><span aria-hidden="true">{}</span>#{}</strong>
 <div><h3><bdi>{}</bdi>{}</h3>"#, row.rank, sign, score, if mine { r#" class="rank-me""# } else { "" },
             medal(row.rank), row.rank, escape_html(name), if mine { " <small>You</small>" } else { "" });
-        if !player.title.is_empty() {
-            let _ = write!(out, "<bdi>{}</bdi> · ", escape_html(player.title));
-        }
+        crate::badge_page::ranked(&mut out, player.title.as_ref());
         let _ = write!(out, r#"Level {}</div><div class="rank-score">{} <strong>{}{}</strong>"#,
             player.level, if route.weekly { "Gain" } else { "Score" }, sign, amount(score));
         if let Some(count) = choice.crowns.get(row.id as usize - 1) { crown_page::chips(&mut out, *count); }
@@ -262,7 +270,7 @@ mod tests {
         let mut all = Vec::new();
         for id in 1..=n {
             group.members.push(format!("Player_{:025}", id));
-            all.push(Summary { level: 7, scores: [7; 18], skills: [7; 15], recorded: false, fought: false, casino: None, title: "",
+            all.push(Summary { level: 7, scores: [7; 18], skills: [7; 15], recorded: false, fought: false, casino: None, title: None,
                 chips: crate::casino_log::Log::new().chips(), zone: 0, hero, unlocked: [false; badges::COUNT as usize],
                 notices: [true; 7], guide: None, crowns: [0; 7], merged: 0 });
         }
@@ -294,10 +302,10 @@ mod tests {
                 accepted: if kind == ACCEPTED { group.created } else { 0 } });
         }
         for i in [4, 5] {
-            all[i].title = "Hidden honor";
+            all[i].title = Some(badges::Definition { honor:"Hidden honor", ..badges::definition(1).unwrap() });
             all[i].scores[0] = 99;
         }
-        let party = render(&group, 1, &all, "/leaderboard").unwrap();
+        let party = render(&group, 1, &all, "/leaderboard/character_level/party/top").unwrap();
         let friends = render(&group, 1, &all, "/leaderboard/character_level/friends/me").unwrap();
         assert!(party.contains(r#"<section data-total="5" data-rank="5" data-score="7""#));
         assert!(friends.contains(r#"<section data-total="3" data-rank="3" data-score="7""#));
@@ -316,7 +324,7 @@ mod tests {
     fn bestiary_absence_zero_and_exact_large_totals() {
         let (mut group, mut all) = players(2);
         group.members[1] = "Ash<&>".to_string();
-        all[1].title = "Hero \"<&>'";
+        all[1].title = Some(badges::Definition { honor:"Hero \"<&>'", ..badges::definition(1).unwrap() });
         all[0].scores[KILLS] = 0;
         all[1].scores[KILLS] = u64::MAX;
         let path = "/leaderboard/total_kills/party/me";
@@ -343,7 +351,7 @@ mod tests {
     fn ties_and_window_edges_keep_real_positions_without_extra_cards() {
         for n in [24, 25, 26, 64] {
             let (group, all) = players(n);
-            let top = render(&group, 1, &all, "/leaderboard").unwrap();
+            let top = render(&group, 1, &all, "/leaderboard/character_level/party/top").unwrap();
             assert_eq!(top.matches("<article").count(), n.min(25));
             assert!(top.contains(&format!(r#"data-total="{}" data-rank="{}" data-score="7""#, n, n)));
             assert_eq!(top.contains("Outside the top 25"), n > 25);
@@ -391,7 +399,7 @@ mod tests {
             "skill_tanning", "skill_weaving", "skill_weaponsmithing", "skill_armorsmithing",
             "skill_leatherworking", "skill_tailoring", "skill_alchemy", "total_kills"];
         for i in 0..18 { all[0].scores[i] = 7 + i as u64; }
-        assert_eq!(render(&group, 1, &all, "/leaderboard"), render(&group, 1, &all, "/leaderboard/character_level/party/top"));
+        assert_eq!(render(&group, 1, &all, "/leaderboard"), render(&group, 1, &all, "/leaderboard/pvp_rating/party/top"));
         for (i, slug) in slugs.iter().enumerate() {
             let path = format!("/leaderboard/{}/friends/me", slug);
             let html = render(&group, 1, &all, &path).unwrap();
