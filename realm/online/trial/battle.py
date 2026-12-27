@@ -154,7 +154,7 @@ def plans(s):
 
 
 def wilds(s):
-    """A guild member wins one fight. Then the mouse grows until it knocks him out."""
+    """A guild member wins one fight. Then the mouse grows until it knocks him out, and keeps its wounds."""
     who, _ = site(529)
     key = guild("wilds", who, contracts=[("kill_count", 0, 1000), ("kill_family", 4, 5)])
     sql(f"UPDATE players SET home_town_id='town',gold=1000 WHERE id='{who}'")
@@ -164,30 +164,68 @@ def wilds(s):
     assert status == 200 and body["combat"]["outcome"] == "victory", (status, body)
     paid = {"kill_count": (1, "active"), "kill_family": (5, "completed")}, [1, 51, 125, 7]
     assert (contracts(key), numbers(key)) == paid, (contracts(key), numbers(key))
-    sql(f"UPDATE mob_templates SET level=100,hp=100000,accuracy=1000,damage_min=1000,damage_max=1000 WHERE id='{MOUSE}'")
-    gold = 1000
+    sql(f"UPDATE mob_templates SET level=100,hp=100000,accuracy=1000,damage_min=10,damage_max=10 WHERE id='{MOUSE}'")
+    gold, wounds = 1000, 0
     for fights in range(2, 20):
         status, body = fight()
         assert status == 200 and body["combat"]["outcome"] == "defeat", (status, body)
-        end = body["combat"]["fleeResult"]
+        end, full = body["combat"]["fleeResult"], body["combat"]["mobMaxHp"]
         gold -= end["goldLost"]
+        left = body["combat"]["log"][-1]["combatantBHpAfter"]
+        wounds += left < full
+        assert sql(f"SELECT current_hp,max_hp,damaged_at={NOW} FROM persisted_mobs WHERE player_id='{who}'") == (
+            [[str(left), str(full), "t"]] if left < full else []), (left, full)
         if end["outcome"] == "knockout":
             break
     assert end["isRecovering"] and end["recoveryCost"] == body["combat"]["playerMaxHp"] and end["remainingHp"] == 0, end
     assert body["combat"]["respawnedTo"] == {"townId": "town", "townName": "Millbrook"}, body
     assert sql(f"SELECT gold,current_zone_id,is_recovering FROM players WHERE id='{who}'") == [[str(gold), "town", "t"]]
     assert sql(f"SELECT total_turns_spent,total_deaths FROM player_stats WHERE player_id='{who}'") == [[str(50 * fights), "1"]]
+    assert wounds, "nobody hurt the mouse"
     assert (contracts(key), numbers(key)) == paid, "a lost fight owes nothing"
     status, body = fight()
     assert status == 400 and body["error"]["code"] == "IS_RECOVERING", (status, body)
     print("a victory pays guild and contracts once, a knockout costs gold and ends at home")
 
 
+def refusals(s):
+    """A site counts before wrong fields. A lock on a site that is gone falls with the refusal."""
+    who, path = site(530)
+    def expect(code):
+        for place in ("combat/start", "training/fight"):
+            status, body, _ = s.ask("POST", "/api/v1/" + place, who, {})
+            assert (status, body["error"]["code"]) == (400, code), (place, status, body)
+    expect("VALIDATION_ERROR")
+    assert s.ask("POST", path + "start-room", who, {})[0] == 200
+    expect("ENCOUNTER_SITE_LOCKED")
+    sql(f"UPDATE players SET current_zone_id='town' WHERE id='{who}'")
+    expect("VALIDATION_ERROR")
+    assert sql(f"SELECT active_encounter_site_id IS NULL FROM players WHERE id='{who}'") == [["t"]]
+    assert turns(who) == 1000
+    print("activity before wrong fields, a stale lock cleared")
+
+
+def views(s):
+    """The list of sites writes only when a monster has left meanwhile."""
+    who, _ = site(531, 2)
+    def alive():
+        status, body, _ = s.ask("GET", "/api/v1/combat/sites", who)
+        assert status == 200, (status, body)
+        return [one["aliveMobs"] for one in body["encounterSites"]]
+    before = receipts()
+    assert alive() == [2] and receipts() == before
+    for hours, left, writes in ((4, [1], 1), (4, [1], 1), (400, [], 2), (400, [], 2)):
+        sql(f"UPDATE encounter_sites SET discovered_at={NOW}-INTERVAL '{hours} hours' WHERE player_id='{who}'")
+        assert (alive(), receipts()) == (left, before + writes), hours
+    assert sql(f"SELECT count(*) FROM encounter_sites WHERE player_id='{who}'") == [["0"]]
+    print("sites are read without a write until one decays")
+
+
 def routes(names):
     prepare()
     proxy = Proxy()
     with server("./standstill", proxy.url, WORKERS=4) as s:
-        for test in (contest, adjacent, manual, lost, plans, wilds):
+        for test in (contest, adjacent, manual, lost, plans, refusals, views, wilds):
             if not names or test.__name__ in names:
                 test(s, proxy) if test is lost else test(s)
 

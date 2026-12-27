@@ -154,6 +154,38 @@ def race_upgrade(program, who):
     print("ok one sacrifice shared by two upgrades")
 
 
+def repair_dues(program, who):
+    """Competing repairs and the last point of an equipped weapon's maximum."""
+    sword, = blades(who, 7350, 1)
+    sql(f"UPDATE items SET current_durability=50 WHERE id='{sword}'")
+    put(who, 125, last=FUTURE)
+    start = treasury()
+    with server(program) as s, ThreadPoolExecutor(2) as pool:
+        jobs = [pool.submit(s.ask, "POST", "/api/v1/inventory/repair", who, {"itemId": sword}) for _ in range(2)]
+        answers = [job.result() for job in jobs]
+        assert all(code == 200 for code, _, _ in answers), answers
+        assert sorted(body["repaired"] for _, body, _ in answers) == [False, True], answers
+        assert turns(who) == 75 and treasury() == start + 5
+        sql(f"""
+            UPDATE items SET current_durability=0, max_durability=1 WHERE id='{sword}';
+            INSERT INTO player_equipment(player_id,slot,item_id) VALUES ('{who}','main_hand','{sword}')
+            ON CONFLICT (player_id,slot) DO UPDATE SET item_id=excluded.item_id;
+        """)
+        for paid in (True, False):
+            status, body, _ = s.ask("POST", "/api/v1/inventory/repair-equipped", who, {})
+            assert status == 200 and body["repaired"] is paid, body
+            assert body["totalTurnCost"] == (75 if paid else 0), body
+            if paid:
+                assert body["items"][0]["destroyed"] and body["stateUpdates"]["inventoryRemoved"] == [sword], body
+            assert turns(who) == 0 and treasury() == start + 12
+        assert sql(f"""
+            SELECT count(*) FROM items WHERE id='{sword}';
+            SELECT item_id IS NULL FROM player_equipment WHERE player_id='{who}' AND slot='main_hand';
+            SELECT total_turns_contributed,weekly_turns_contributed FROM guild_members WHERE player_id='{who}';
+        """) == [["0"], ["t"], ["32", "32"]]
+    print("ok duplicate and equipped repairs, 125 turns debited, 12 credited, broken item and slot cleared")
+
+
 def accounts_and_loot(program, owner, guest):
     session, uid = player(7400), player(7401)
     sql(f"""
@@ -199,4 +231,5 @@ if __name__ == "__main__":
     race_craft(sys.argv[1], group)
     race_upgrade(sys.argv[1], group[0])
     lost_upgrade(sys.argv[1], group[1])
+    repair_dues(sys.argv[1], group[2])
     accounts_and_loot(sys.argv[1], player(606), player(607))

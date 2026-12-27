@@ -49,6 +49,9 @@ pub(super) fn prefix(rng: &mut Draw) -> Option<String> {
     Some(key.to_string())
 }
 
+/// The highest tier that the kernels know.
+const HIGHEST: u32 = 1_000_000;
+
 pub(super) fn tiers(zone: &Zone) -> Work<Vec<(u32, f64)>> {
     let Json::Object(entries) = raw(zone.exploration_tiers.as_deref())? else {
         return Ok(vec![(1, 0.0), (2, 25.0), (3, 50.0), (4, 75.0)]);
@@ -56,7 +59,7 @@ pub(super) fn tiers(zone: &Zone) -> Work<Vec<(u32, f64)>> {
     let mut out = Vec::new();
     for (key, value) in entries {
         let Ok(tier) = key.parse::<u32>() else { continue };
-        if tier > 1_000_000 { return Err(Fault::BadRow); }
+        if tier > HIGHEST { return Err(Fault::BadRow); }
         if let Json::Number(n) = value { out.push((tier, n)); }
     }
     out.sort_by_key(|pair| pair.0);
@@ -64,10 +67,10 @@ pub(super) fn tiers(zone: &Zone) -> Work<Vec<(u32, f64)>> {
 }
 
 pub(super) fn bleed(rng: &mut Draw, selected: u32, tiers: &[(u32, f64)]) -> u32 {
-    let high = tiers.last().map_or(0, |p| p.0);
+    let high = tiers.last().map_or(0, |p| p.0).min(HIGHEST);
     if high == 0 { return selected; }
-    let low = tiers.first().map_or(high, |p| p.0);
-    spawns::displace(selected.min(1_000_000), low, high, F::new(rng.unit())).tier
+    let low = tiers.first().map_or(high, |p| p.0).min(HIGHEST);
+    spawns::displace(selected.min(HIGHEST), low, high, F::new(rng.unit())).tier
 }
 
 fn size(key: &str, fallback: u32) -> u32 {
@@ -112,6 +115,7 @@ pub(super) fn layout(rng: &mut Draw, size: u32) -> Work<Vec<(i32, &'static str)>
     if n > 20 || last > rooms.total || last == 0 { return Err(Fault::BadRow); }
     let early = n.saturating_sub(last as usize);
     let rolls: Vec<_> = (0..n).map(|_| F::new(rng.unit())).collect();
+    if rolls.len() != n { return Err(Fault::BadRow); }
     let mini = if rooms.rooms >= 3 { rng.unit() } else { 0.0 };
     let mut roles = vec![0u32; n];
     let (pre, end) = roles.split_at_mut(early);

@@ -153,7 +153,8 @@ impl Rooms {
                 let Some(body) = text(&value, "message") else { return; };
                 if !matches!(kind, "world" | "casino" | "zone" | "guild") || id.len() > 256 { return; }
                 let clean: String = api::text::trimmed(body).chars()
-                    .filter(|c| !c.is_control() || matches!(*c, '\t' | '\n' | '\r')).take(201).collect();
+                    .filter(|c| !c.is_control() || matches!(*c, '\t' | '\n' | '\r'))
+                    .take(newspure::MAX_MESSAGE_LENGTH.saturating_add(1)).collect();
                 self.enqueue(socket, Check::Send(kind.to_string(), id.to_string(), clean), ctx);
             }
             _ => {}
@@ -189,7 +190,7 @@ impl Rooms {
         if let Check::Send(kind, id, body) = check {
             if !self.member(&kind, &id) {
                 self.error("NOT_IN_CHANNEL", "You are not in that channel.");
-            } else if !body.is_empty() && body.encode_utf16().count() <= 200 {
+            } else if !body.is_empty() && newspure::utf16_len(&body) <= newspure::MAX_MESSAGE_LENGTH {
                 let data = object! { "channelType": kind, "channelId": id, "message": body };
                 self.chat(socket, "chat:send".to_string(), data, ctx);
             }

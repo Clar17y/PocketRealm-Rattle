@@ -5,6 +5,10 @@ Refusals that keep cleanup, allocation or lockout changes are marked for commit.
 Live messages leave with the action. What an action owes to the guild is settled once, as the last step of `run`.
 A refusal and a lost fight owe nothing. A cleared room counts its victims for the contracts without a point for the guild.
 
+Wrong fields of a fight or a practice fight count after the activity: inside a site or an expedition the player hears
+about that, and a lock on a site that is gone is cleared. The list of sites is a plain read. It becomes a write only
+when a monster has left meanwhile.
+
 ## Fights
 
 Open combat checks activity, recovery, encumbrance, HP, location and opponent before play.
@@ -43,8 +47,8 @@ bonuses, then sets a 60 second cooldown. It never pays turns, grants XP or persi
 
 ## Integration and limits
 
-Install private.sql after the receipts schema. When absent, a first write installs the needed private table under a transaction lock.
-The public schema stays unchanged.
+The waiting time after a practice fight is a row in `rattle.cooldowns`, which the application installs. The first room
+installs `rattle.room_fights` under a transaction lock. The public schema stays unchanged.
 Room play accepts the catalog of siteplay, at most five living enemies at entry. Gear, effects
 and consumables must be representable by the kernel. A custom mob absent from the roster cannot
 be played. Room logs for special actions and effects still need comparison beyond the recorded

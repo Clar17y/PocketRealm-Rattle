@@ -17,8 +17,9 @@ one audit entry, including when the grant adds to an existing stack.
   gold. A paid repair takes one draw per damaged piece and uses `kit::decay`. A new maximum of zero destroys the piece
   and clears its slot. The single repair applies the guild reduction. Both repairs keep the original price and assess
   dues on the direct debit under the server settlement decision. The original did not credit repair tax to the guild.
-- Vex resolves seasonal templates before permanent templates. It checks the target and existing augment, then gold
-  and ingredients. Gold, consumption, creation or transformation, reinforcement and stones use the same transaction.
+- Vex uses the six kernel offers, prices and listing rules. It matches targets against actual templates and resolves
+  seasonal templates before permanent templates. It checks the target and existing augment, then gold and ingredients.
+  Gold, consumption, creation or transformation, reinforcement and stones use the same transaction.
 - A pending session is scoped to the player. A claim takes it once and creates the selected pieces in selection order
   up to capacity. As in the original, a successful claim ends the session even if some pieces were skipped.
 
@@ -44,7 +45,8 @@ forging. Over-encumbrance blocks crafting. All five actions check the current fa
 
 ## Checks and comparison boundaries
 
-`src/rules.rt` specifies repair prices and decay bounds. Template reads, SQL ordering, messages and the contents of
+`src/rules.rt` bounds the ten crafting stats at one million each and specifies repair prices and decay bounds.
+The cap applies only to the roll. Template reads, SQL ordering, messages and the contents of
 transactional responses are checked with the database trials and the reference replay. The proofs do not establish
 equivalence of SQL or JSON to the original server.
 

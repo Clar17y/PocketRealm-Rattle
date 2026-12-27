@@ -1,16 +1,12 @@
 //! Guild membership, join requests and role management.
 
-use crate::core::{load_guild, member_count};
+use crate::core::{err, load_guild, member_count};
 use crate::defs::{JOIN_XP, date, guild_json};
 use json::{Json, object};
 use onlineparts::{json, refused};
 use onlinesettle::Dues;
 use onlineworks::{Done, Fault, Tx, Work};
 use rows::{Record, guild_join_requests, guild_members};
-
-fn err(req_id: &str, status: u16, code: &'static str, msg: &str) -> Done {
-    refused(&api::refusal(status, code, msg), req_id)
-}
 
 pub fn join_guild(tx: &mut Tx<'_>, req_id: &str, player: &str, guild_id: &str) -> Work<Done> {
     let p_rows = tx.ask("SELECT character_level, username FROM players WHERE id = $1::text", &[&player])?;
@@ -197,6 +193,7 @@ pub fn respond_request(tx: &mut Tx<'_>, req_id: &str, officer: &str, request_id:
         return Ok(json(200, &object! { "success": true }));
     }
 
+    if !tx.players.contains(&applicant) { return Err(Fault::Replan); }
     let count = member_count(tx, guild_id)?;
     let max = i64::from(guilds::room(u32::try_from(membership.guild.level.max(0)).map_err(|_| Fault::BadRow)?));
     if count >= max {

@@ -1,15 +1,339 @@
 #![dialect(Rust)]
 
-//! Friends, letters, blocks, chat and the Arena.
+//! Friends, blocks, friend mail, chat history, NPC activity reactions and live chat.
 
-use api::routes::Route;
+mod arena;
+mod duel;
+mod journal;
+mod load;
+mod chat;
+mod friends;
+mod mail;
+#[cfg(test)]
+mod tests;
+
+pub use onlinenews::{is_online, set_online_players};
+
+use api::routes::{Method, Route};
 use api::{Input, Refusal};
+use json::Json;
 use jwt::Claims;
-use onlineworks::Act;
+use onlinebase::Base;
+use onlineparts::refused;
+use onlineworks::{Act, Done, Fault, Mode, Root, Tx, Work};
 
-/// The action behind a checked request, or None if the address belongs to another part.
-pub fn route(_route: &Route, _input: &Input, _claims: Option<&Claims>, _id: &str, _seed: u32)
-    -> Result<Option<Box<dyn Act + Send>>, Refusal>
-{
-    Ok(None)
+pub(crate) enum PeopleAction {
+    // Friends & blocks
+    SendRequest { target_id: String },
+    SearchPlayer { username: String },
+    IncomingRequests,
+    OutgoingRequests,
+    AcceptRequest { friendship_id: String },
+    DeclineRequest { friendship_id: String },
+    ListFriends,
+    Unfriend { friendship_id: String },
+    FriendProfile { friendship_id: String },
+    BlockPlayer { target_id: String },
+    UnblockPlayer { block_id: String },
+    ListBlocks,
+    // Mail
+    SendMail { recipient_id: String, subject: String, body: String },
+    Inbox { page: f64 },
+    Sent { page: f64 },
+    UnreadCount,
+    ReadMail { mail_id: String },
+    DeleteMail { mail_id: String },
+    Spar(String),
+    Contest { scout: bool, target: Result<String, Refusal> },
+    Standings { ladder: bool },
+    History { page: f64, size: f64 },
+    Detail(String),
+    Unread { scouts: bool, count: bool },
+    Acknowledge { scouts: bool, ids: Option<Vec<String>> },
+    // Chat HTTP
+    ChatHistory { channel_type: String, channel_id: String, message_type: Option<String> },
+    NpcReaction { npc_key: String },
+}
+
+struct PeopleAct {
+    players: Vec<String>,
+    actor_id: String,
+    username: String,
+    was_close: std::cell::Cell<bool>,
+    request: String,
+    seed: u32,
+    action: PeopleAction,
+}
+
+pub(crate) fn err_done(request: &str, status: u16, code: &'static str, message: &str) -> Done {
+    refused(&api::refusal(status, code, message), request)
+}
+
+pub(crate) fn missing_player(request: &str) -> Done {
+    err_done(request, 404, "NOT_FOUND", "Player not found")
+}
+
+const EXPAND_ACCOUNT_PLAYERS: &str =
+    "SELECT id FROM players WHERE account_id IN (SELECT account_id FROM players WHERE id = ANY($1::text[]))";
+
+const FRIENDSHIP_PLAYERS: &str = "SELECT p.id FROM friendships f \
+    JOIN players p ON p.account_id = f.sender_id OR p.account_id = f.receiver_id \
+    WHERE f.id = $1::text";
+
+const BLOCK_PLAYERS: &str = "SELECT p.id FROM player_blocks b \
+    JOIN players p ON p.account_id = b.blocker_id OR p.account_id = b.blocked_id \
+    WHERE b.id = $1::text";
+
+const MAIL_PLAYERS: &str = "SELECT p.id FROM friend_mails m \
+    JOIN players p ON p.account_id = m.sender_id OR p.account_id = m.recipient_id \
+    WHERE m.id = $1::text";
+
+fn collect_ids(base: &mut Base, sql: &str, id: &str, extra: &mut Vec<String>) -> Work<()> {
+    let rows = base.ask(sql, &[&id])?;
+    for i in 0..rows.len() {
+        let row = rows.get(i).ok_or(Fault::BadRow)?;
+        if let Some(pid) = row.get_text(0).map_err(|_| Fault::BadRow)? {
+            extra.push(pid.to_string());
+        }
+    }
+    Ok(())
+}
+
+fn expand_accounts(base: &mut Base, seed_ids: Vec<String>) -> Work<Vec<String>> {
+    if seed_ids.is_empty() {
+        return Ok(seed_ids);
+    }
+    let rows = base.ask(EXPAND_ACCOUNT_PLAYERS, &[&seed_ids])?;
+    let mut out = seed_ids;
+    for i in 0..rows.len() {
+        let row = rows.get(i).ok_or(Fault::BadRow)?;
+        if let Some(pid) = row.get_text(0).map_err(|_| Fault::BadRow)? {
+            out.push(pid.to_string());
+        }
+    }
+    Ok(out)
+}
+
+impl Act for PeopleAct {
+    fn players(&self) -> &[String] {
+        &self.players
+    }
+
+    fn mode(&self) -> Mode {
+        match &self.action {
+            PeopleAction::Standings { .. } => Mode::View,
+            PeopleAction::History { .. } | PeopleAction::Detail(_) | PeopleAction::Unread { .. } => Mode::Snapshot,
+            PeopleAction::SearchPlayer { .. }
+            | PeopleAction::IncomingRequests
+            | PeopleAction::OutgoingRequests
+            | PeopleAction::ListFriends
+            | PeopleAction::FriendProfile { .. }
+            | PeopleAction::ListBlocks
+            | PeopleAction::Inbox { .. }
+            | PeopleAction::Sent { .. }
+            | PeopleAction::UnreadCount
+            | PeopleAction::ChatHistory { .. } => Mode::Snapshot,
+            _ => Mode::Write,
+        }
+    }
+
+    fn seed(&self) -> u32 {
+        self.seed
+    }
+
+    fn roster(&self, db: &mut Base, _roots: &[Root]) -> Work<Vec<String>> {
+        if let PeopleAction::Contest { scout: false, target: Ok(target) } = &self.action {
+            self.was_close.set(duel::eligible(db, &self.actor_id, target)?);
+        }
+        let mut ids = self.players.clone();
+        match &self.action {
+            PeopleAction::SendRequest { .. }
+            | PeopleAction::BlockPlayer { .. }
+            | PeopleAction::SendMail { .. } => return expand_accounts(db, ids),
+            PeopleAction::Spar(friendship_id)
+            | PeopleAction::AcceptRequest { friendship_id }
+            | PeopleAction::DeclineRequest { friendship_id }
+            | PeopleAction::Unfriend { friendship_id } => {
+                collect_ids(db, FRIENDSHIP_PLAYERS, friendship_id, &mut ids)?;
+            }
+            PeopleAction::UnblockPlayer { block_id } => {
+                collect_ids(db, BLOCK_PLAYERS, block_id, &mut ids)?;
+            }
+            PeopleAction::ReadMail { mail_id } | PeopleAction::DeleteMail { mail_id } => {
+                collect_ids(db, MAIL_PLAYERS, mail_id, &mut ids)?;
+            }
+            _ => {}
+        }
+        Ok(ids)
+    }
+
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let actor = self.actor_id.as_str();
+        let req = self.request.as_str();
+        match &self.action {
+            PeopleAction::SendRequest { target_id } => friends::send_request(tx, actor, target_id, req),
+            PeopleAction::SearchPlayer { username } => friends::search_player(tx, actor, username, req),
+            PeopleAction::IncomingRequests => friends::incoming_requests(tx, actor, req),
+            PeopleAction::OutgoingRequests => friends::outgoing_requests(tx, actor, req),
+            PeopleAction::AcceptRequest { friendship_id } => friends::accept_request(tx, actor, friendship_id, req),
+            PeopleAction::DeclineRequest { friendship_id } => friends::decline_request(tx, actor, friendship_id, req),
+            PeopleAction::ListFriends => friends::list_friends(tx, actor, req),
+            PeopleAction::Unfriend { friendship_id } => friends::unfriend(tx, actor, friendship_id, req),
+            PeopleAction::FriendProfile { friendship_id } => friends::friend_profile(tx, actor, friendship_id, req),
+            PeopleAction::BlockPlayer { target_id } => friends::block_player(tx, actor, target_id, req),
+            PeopleAction::UnblockPlayer { block_id } => friends::unblock_player(tx, actor, block_id, req),
+            PeopleAction::ListBlocks => friends::list_blocks(tx, actor, req),
+            PeopleAction::SendMail { recipient_id, subject, body } => {
+                mail::send_mail(tx, actor, recipient_id, subject, body, req)
+            }
+            PeopleAction::Inbox { page } => mail::inbox(tx, actor, *page, req),
+            PeopleAction::Sent { page } => mail::sent(tx, actor, *page, req),
+            PeopleAction::UnreadCount => mail::unread_count(tx, actor, req),
+            PeopleAction::ReadMail { mail_id } => mail::read_mail(tx, actor, mail_id, req),
+            PeopleAction::DeleteMail { mail_id } => mail::delete_mail(tx, actor, mail_id, req),
+            PeopleAction::ChatHistory { channel_type, channel_id, message_type } => {
+                chat::history(tx, actor, channel_type, channel_id, message_type.as_deref(), req)
+            }
+            PeopleAction::Spar(id) => duel::spar(tx, actor, &self.username, id, req),
+            PeopleAction::Contest { scout, target } => duel::contest(tx, actor, &self.username, *scout, target, self.was_close.get(), req),
+            PeopleAction::Standings { ladder } => arena::standings(tx, actor, *ladder),
+            PeopleAction::History { page, size } => arena::history(tx, actor, *page, *size),
+            PeopleAction::Detail(id) => arena::detail(tx, actor, id, req),
+            PeopleAction::Unread { scouts, count } => arena::unread(tx, actor, *scouts, *count),
+            PeopleAction::Acknowledge { scouts, ids } => arena::acknowledge(tx, actor, *scouts, ids.as_ref()),
+            PeopleAction::NpcReaction { npc_key } => chat::npc_reaction(tx, actor, npc_key),
+        }
+    }
+}
+
+pub fn handles(route: &Route) -> bool {
+    route.path == "/api/v1/friends" || route.path.starts_with("/api/v1/friends/")
+        || route.path.starts_with("/api/v1/chat/") || route.path.starts_with("/api/v1/pvp/")
+}
+
+/// The action behind a checked HTTP request, or `None` if the route belongs to another part.
+pub fn route(
+    route: &Route,
+    input: &Input,
+    claims: Option<&Claims>,
+    id: &str,
+    seed: u32,
+) -> Result<Option<Box<dyn Act + Send>>, Refusal> {
+    let Some(sender) = claims else { return Ok(None); };
+    let mut players = vec![sender.player.clone()];
+    let action = match (route.method, route.path, input) {
+        (Method::Post, "/api/v1/friends/request", Input::Target { target_id }) => {
+            if target_id != &sender.player {
+                players.push(target_id.clone());
+            }
+            PeopleAction::SendRequest { target_id: target_id.clone() }
+        }
+        (Method::Post, "/api/v1/friends/request/search", Input::Username { username }) => {
+            PeopleAction::SearchPlayer { username: username.clone() }
+        }
+        (Method::Get, "/api/v1/friends/requests/incoming", Input::Empty) => PeopleAction::IncomingRequests,
+        (Method::Get, "/api/v1/friends/requests/outgoing", Input::Empty) => PeopleAction::OutgoingRequests,
+        (Method::Post, "/api/v1/friends/requests/:id/accept", Input::Id { id: fid }) => {
+            PeopleAction::AcceptRequest { friendship_id: fid.clone() }
+        }
+        (Method::Post, "/api/v1/friends/requests/:id/decline", Input::Id { id: fid }) => {
+            PeopleAction::DeclineRequest { friendship_id: fid.clone() }
+        }
+        (Method::Get, "/api/v1/friends", Input::Empty) => PeopleAction::ListFriends,
+        (Method::Delete, "/api/v1/friends/:id", Input::Id { id: fid }) => {
+            PeopleAction::Unfriend { friendship_id: fid.clone() }
+        }
+        (Method::Get, "/api/v1/friends/:id/profile", Input::Id { id: fid }) => {
+            PeopleAction::FriendProfile { friendship_id: fid.clone() }
+        }
+        (Method::Post, "/api/v1/friends/block", Input::Target { target_id }) => {
+            if target_id != &sender.player {
+                players.push(target_id.clone());
+            }
+            PeopleAction::BlockPlayer { target_id: target_id.clone() }
+        }
+        (Method::Delete, "/api/v1/friends/block/:id", Input::Id { id: bid }) => {
+            PeopleAction::UnblockPlayer { block_id: bid.clone() }
+        }
+        (Method::Get, "/api/v1/friends/block", Input::Empty) => PeopleAction::ListBlocks,
+        (Method::Post, "/api/v1/friends/mail", Input::Mail { recipient_id, subject, message }) => {
+            if recipient_id != &sender.player {
+                players.push(recipient_id.clone());
+            }
+            PeopleAction::SendMail {
+                recipient_id: recipient_id.clone(),
+                subject: subject.clone(),
+                body: message.clone(),
+            }
+        }
+        (Method::Get, "/api/v1/friends/mail/inbox", Input::Page { page }) => PeopleAction::Inbox { page: *page },
+        (Method::Get, "/api/v1/friends/mail/sent", Input::Page { page }) => PeopleAction::Sent { page: *page },
+        (Method::Get, "/api/v1/friends/mail/unread-count", Input::Empty) => PeopleAction::UnreadCount,
+        (Method::Get, "/api/v1/friends/mail/:id", Input::Id { id: mid }) => {
+            PeopleAction::ReadMail { mail_id: mid.clone() }
+        }
+        (Method::Delete, "/api/v1/friends/mail/:id", Input::Id { id: mid }) => {
+            PeopleAction::DeleteMail { mail_id: mid.clone() }
+        }
+        (Method::Get, "/api/v1/chat/history", Input::Chat { channel_type, channel_id, message_type }) => {
+            PeopleAction::ChatHistory {
+                channel_type: channel_type.clone(),
+                channel_id: channel_id.clone(),
+                message_type: message_type.clone(),
+            }
+        }
+        (Method::Get, "/api/v1/chat/activity/npc-reaction", Input::Npc { npc_key }) => {
+            PeopleAction::NpcReaction { npc_key: npc_key.clone() }
+        }
+        (Method::Post, "/api/v1/friends/:id/spar", Input::Id { id }) => PeopleAction::Spar(id.clone()),
+        (Method::Post, "/api/v1/pvp/challenge" | "/api/v1/pvp/scout", checked) => {
+            let target = match checked {
+                Input::Refused(error) => Err(error.clone()),
+                Input::Target { target_id } => {
+                    if target_id != &sender.player { players.push(target_id.clone()); }
+                    Ok(target_id.clone())
+                }
+                _ => return Ok(None),
+            };
+            PeopleAction::Contest { scout: route.path == "/api/v1/pvp/scout", target }
+        }
+        (Method::Get, "/api/v1/pvp/rating", Input::Empty) => PeopleAction::Standings { ladder: false },
+        (Method::Get, "/api/v1/pvp/ladder", Input::Empty) => PeopleAction::Standings { ladder: true },
+        (Method::Get, "/api/v1/pvp/history", Input::Pagination { page, page_size }) => {
+            PeopleAction::History { page: *page, size: *page_size }
+        }
+        (Method::Get, "/api/v1/pvp/history/:matchId", Input::Match { match_id }) => PeopleAction::Detail(match_id.clone()),
+        (Method::Get, "/api/v1/pvp/notifications", Input::Empty) => PeopleAction::Unread { scouts: false, count: false },
+        (Method::Get, "/api/v1/pvp/notifications/count", Input::Empty) => PeopleAction::Unread { scouts: false, count: true },
+        (Method::Get, "/api/v1/pvp/notifications/scouts", Input::Empty) => PeopleAction::Unread { scouts: true, count: false },
+        (Method::Get, "/api/v1/pvp/notifications/scouts/count", Input::Empty) => PeopleAction::Unread { scouts: true, count: true },
+        (Method::Post, "/api/v1/pvp/notifications/read", Input::Matches { match_ids }) => {
+            PeopleAction::Acknowledge { scouts: false, ids: match_ids.clone() }
+        }
+        (Method::Post, "/api/v1/pvp/notifications/scouts/read", Input::Scouts { ids }) => {
+            PeopleAction::Acknowledge { scouts: true, ids: ids.clone() }
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(Box::new(PeopleAct {
+        players,
+        actor_id: sender.player.clone(),
+        username: sender.username.clone(),
+        was_close: std::cell::Cell::new(false),
+        request: id.to_string(),
+        seed,
+        action,
+    })))
+}
+
+/// The action behind a live `Effect::Chat` event (`chat:send`, `chat:pin`, `chat:unpin`),
+/// or `None` if the event name is unknown.
+pub fn chat(
+    socket: String,
+    actor: Claims,
+    event: String,
+    value: Json,
+    seed: u32,
+) -> Option<Box<dyn Act + Send>> {
+    chat::live_action(socket, actor, event, value, seed)
 }

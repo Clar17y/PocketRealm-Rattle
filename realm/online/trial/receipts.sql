@@ -2,11 +2,12 @@
 CREATE SCHEMA rattle;
 
 -- Every action that changes something leaves one row in the same transaction. If the answer to
--- a COMMIT gets lost, its row says whether the action is saved. Rows older than a day have no use.
+-- a COMMIT gets lost, its row says whether the action is saved. Cleanup removes rows older than one hour.
 CREATE TABLE rattle.receipts (
     action uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     made timestamptz NOT NULL DEFAULT now()
 );
+CREATE INDEX receipts_made ON rattle.receipts (made);
 
 -- Fixed windows per account for login and per email digest for password reset.
 CREATE TABLE rattle.attempts (

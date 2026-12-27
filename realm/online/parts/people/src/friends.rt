@@ -1,0 +1,384 @@
+//! Friends and player block routes.
+//! Mirrors `apps/api/src/services/friendService.ts` and `blockService.ts`,
+//! reusing the proved decision functions in `realm/friends`.
+
+use crate::{err_done, missing_player};
+use friends as rules;
+use json::{Json, object};
+use onlinenews::{escape_like, fresh_uuid, is_blocked_accounts, is_online, player_account};
+use onlineparts::json;
+use onlineturns::iso;
+use onlineworks::{Done, Fault, Tx, Work};
+use std::collections::BTreeMap;
+
+const EQUIPMENT_SLOTS: [&str; 11] = [
+    "head", "neck", "chest", "gloves", "belt", "legs", "boots", "main_hand", "off_hand", "ring", "charm",
+];
+
+const FIND_EXISTING_FRIENDSHIP: &str = "SELECT id, status FROM friendships \
+    WHERE (sender_id = $1::text AND receiver_id = $2::text) \
+       OR (sender_id = $2::text AND receiver_id = $1::text) LIMIT 1";
+
+const COUNT_PENDING_OUTGOING: &str =
+    "SELECT count(*)::bigint FROM friendships WHERE sender_id = $1::text AND status = 'pending'";
+
+const COUNT_ACCEPTED_FRIENDS: &str = "SELECT count(*)::bigint FROM friendships \
+    WHERE status = 'accepted' AND (sender_id = $1::text OR receiver_id = $1::text)";
+
+const INSERT_FRIENDSHIP: &str = "INSERT INTO friendships (id, sender_id, receiver_id, status, created_at, accepted_at) \
+    VALUES ($1::text, $2::text, $3::text, 'pending', \
+    (TIMESTAMP 'epoch' + ($4::bigint / 86400000) * INTERVAL '1 day' + ($4::bigint % 86400000) * INTERVAL '1 ms'), NULL)";
+
+const SELECT_FRIENDSHIP_BY_ID: &str = "SELECT sender_id, receiver_id, status FROM friendships WHERE id = $1::text";
+
+const ACCEPT_FRIENDSHIP: &str = "UPDATE friendships SET status = 'accepted', \
+    accepted_at = (TIMESTAMP 'epoch' + ($2::bigint / 86400000) * INTERVAL '1 day' \
+    + ($2::bigint % 86400000) * INTERVAL '1 ms') WHERE id = $1::text";
+
+const DELETE_FRIENDSHIP: &str = "DELETE FROM friendships WHERE id = $1::text";
+
+const LIST_FRIENDS_SQL: &str = "SELECT f.id, p.id, p.username, p.character_level \
+    FROM friendships f \
+    JOIN accounts a ON a.id = CASE WHEN f.sender_id = $1::text THEN f.receiver_id ELSE f.sender_id END \
+    JOIN players p ON p.id = a.active_player_id \
+    WHERE f.status = 'accepted' AND (f.sender_id = $1::text OR f.receiver_id = $1::text) \
+    ORDER BY f.accepted_at DESC";
+
+const LIST_INCOMING_SQL: &str = "SELECT f.id, p.id, p.username, p.character_level, \
+    (extract(epoch FROM f.created_at) * 1000)::bigint \
+    FROM friendships f \
+    JOIN accounts a ON a.id = f.sender_id \
+    JOIN players p ON p.id = a.active_player_id \
+    WHERE f.receiver_id = $1::text AND f.status = 'pending' \
+    ORDER BY f.created_at DESC";
+
+const LIST_OUTGOING_SQL: &str = "SELECT f.id, p.id, p.username, p.character_level, \
+    (extract(epoch FROM f.created_at) * 1000)::bigint \
+    FROM friendships f \
+    JOIN accounts a ON a.id = f.receiver_id \
+    JOIN players p ON p.id = a.active_player_id \
+    WHERE f.sender_id = $1::text AND f.status = 'pending' \
+    ORDER BY f.created_at DESC";
+
+const SELECT_FRIEND_PROFILE: &str = "SELECT p.id, p.username, p.character_level \
+    FROM friendships f \
+    JOIN accounts a ON a.id = CASE WHEN f.sender_id = $2::text THEN f.receiver_id ELSE f.sender_id END \
+    JOIN players p ON p.id = a.active_player_id \
+    WHERE f.id = $1::text AND f.status = 'accepted' \
+      AND (f.sender_id = $2::text OR f.receiver_id = $2::text) LIMIT 1";
+
+const SELECT_PLAYER_EQUIPMENT: &str = "SELECT pe.slot, t.name, i.rarity \
+    FROM player_equipment pe \
+    LEFT JOIN items i ON i.id = pe.item_id \
+    LEFT JOIN item_templates t ON t.id = i.template_id \
+    WHERE pe.player_id = $1::text";
+
+const SEARCH_PLAYER_SQL: &str = "SELECT p.id, p.username, p.character_level \
+    FROM players p \
+    WHERE p.username ILIKE $1::text ESCAPE '\\' \
+      AND p.account_id <> $2::text \
+      AND NOT EXISTS ( \
+        SELECT 1 FROM player_blocks pb \
+        WHERE pb.blocked_id = $2::text AND pb.blocker_id = p.account_id \
+      ) \
+    LIMIT 1";
+
+const UPSERT_BLOCK: &str = "INSERT INTO player_blocks (id, blocker_id, blocked_id, created_at) \
+    VALUES ($1::text, $2::text, $3::text, \
+    (TIMESTAMP 'epoch' + ($4::bigint / 86400000) * INTERVAL '1 day' + ($4::bigint % 86400000) * INTERVAL '1 ms')) \
+    ON CONFLICT (blocker_id, blocked_id) DO NOTHING";
+
+const DELETE_PAIR_FRIENDSHIPS: &str = "DELETE FROM friendships \
+    WHERE (sender_id = $1::text AND receiver_id = $2::text) \
+       OR (sender_id = $2::text AND receiver_id = $1::text)";
+
+const SELECT_BLOCK_BY_ID: &str = "SELECT blocker_id FROM player_blocks WHERE id = $1::text";
+const DELETE_BLOCK_BY_ID: &str = "DELETE FROM player_blocks WHERE id = $1::text";
+
+const LIST_BLOCKS_SQL: &str = "SELECT b.id, p.id, p.username, \
+    (extract(epoch FROM b.created_at) * 1000)::bigint \
+    FROM player_blocks b \
+    JOIN accounts a ON a.id = b.blocked_id \
+    JOIN players p ON p.id = a.active_player_id \
+    WHERE b.blocker_id = $1::text \
+    ORDER BY b.created_at DESC";
+
+fn count_u32(tx: &mut Tx<'_>, sql: &str, account_id: &str) -> Work<u32> {
+    let rows = tx.ask(sql, &[&account_id])?;
+    let raw = rows.get(0).and_then(|r| r.get_i64(0).ok().flatten()).ok_or(Fault::BadRow)?;
+    Ok(u32::try_from(raw.max(0)).unwrap_or(u32::MAX))
+}
+
+fn status_kind(status: &str) -> u32 {
+    if status == "accepted" { rules::ACCEPTED } else { rules::PENDING }
+}
+
+pub(crate) fn send_request(tx: &mut Tx<'_>, actor_id: &str, target_id: &str, req: &str) -> Work<Done> {
+    if rules::address(2, 1, if actor_id == target_id { 1 } else { 2 }, false) == 1 {
+        return Ok(err_done(req, 400, "SELF_REQUEST", "Cannot send friend request to yourself"));
+    }
+    let (Some(sender_acc), Some(target_acc)) = (player_account(tx, actor_id)?, player_account(tx, target_id)?) else {
+        return Ok(missing_player(req));
+    };
+    if rules::address(2, 1, if sender_acc == target_acc { 1 } else { 2 }, false) == 1 {
+        return Ok(err_done(req, 400, "SELF_REQUEST", "Cannot send friend request to yourself"));
+    }
+    if is_blocked_accounts(tx, &sender_acc, &target_acc)? {
+        return Ok(err_done(req, 400, "BLOCKED", "Cannot send friend request to a blocked player"));
+    }
+    if is_blocked_accounts(tx, &target_acc, &sender_acc)? {
+        return Ok(err_done(req, 400, "BLOCKED", "Cannot send friend request to this player"));
+    }
+    let existing = tx.ask(FIND_EXISTING_FRIENDSHIP, &[&sender_acc, &target_acc])?;
+    let kind = if let Some(row) = existing.get(0) {
+        let status = row.get_text(1).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+        status_kind(status)
+    } else {
+        0
+    };
+    let pending = count_u32(tx, COUNT_PENDING_OUTGOING, &sender_acc)?;
+    let mine = count_u32(tx, COUNT_ACCEPTED_FRIENDS, &sender_acc)?;
+    let other = count_u32(tx, COUNT_ACCEPTED_FRIENDS, &target_acc)?;
+    match rules::admission(kind, pending, mine, other) {
+        0 => {}
+        4 => return Ok(err_done(req, 400, "ALREADY_FRIENDS", "Already friends")),
+        5 => return Ok(err_done(req, 400, "ALREADY_PENDING", "Friend request already pending")),
+        6 => return Ok(err_done(req, 400, "MAX_PENDING", "Too many pending friend requests")),
+        7 => return Ok(err_done(req, 400, "MAX_FRIENDS", "You have reached the maximum number of friends")),
+        8 => return Ok(err_done(req, 400, "TARGET_MAX_FRIENDS", "This player has reached the maximum number of friends")),
+        _ => return Ok(err_done(req, 400, "BLOCKED", "Cannot send friend request to this player")),
+    }
+    let id = fresh_uuid()?;
+    let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
+    let inserted = tx.ask(INSERT_FRIENDSHIP, &[&id, &sender_acc, &target_acc, &now])?;
+    if inserted.rows_affected() != Some(1) {
+        return Err(Fault::BadRow);
+    }
+    Ok(json(200, &object! { "friendshipId": id }))
+}
+
+pub(crate) fn accept_request(tx: &mut Tx<'_>, actor_id: &str, friendship_id: &str, req: &str) -> Work<Done> {
+    let Some(actor_acc) = player_account(tx, actor_id)? else { return Ok(missing_player(req)); };
+    let rows = tx.ask(SELECT_FRIENDSHIP_BY_ID, &[&friendship_id])?;
+    let Some(row) = rows.get(0) else {
+        return Ok(err_done(req, 404, "NOT_FOUND", "Friend request not found"));
+    };
+    let sender_acc = row.get_text(0).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?.to_string();
+    let receiver_acc = row.get_text(1).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+    let status = row.get_text(2).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+    if !rules::authority(rules::ACCEPT, status_kind(status), sender_acc == actor_acc, receiver_acc == actor_acc) {
+        return Ok(err_done(req, 404, "NOT_FOUND", "Friend request not found"));
+    }
+    let mine = count_u32(tx, COUNT_ACCEPTED_FRIENDS, &actor_acc)?;
+    let other = count_u32(tx, COUNT_ACCEPTED_FRIENDS, &sender_acc)?;
+    match rules::capacity(mine, other) {
+        0 => {}
+        7 => return Ok(err_done(req, 400, "MAX_FRIENDS", "You have reached the maximum number of friends")),
+        _ => return Ok(err_done(req, 400, "TARGET_MAX_FRIENDS", "This player has reached the maximum number of friends")),
+    }
+    let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
+    let updated = tx.ask(ACCEPT_FRIENDSHIP, &[&friendship_id, &now])?;
+    if updated.rows_affected() != Some(1) {
+        return Err(Fault::BadRow);
+    }
+    Ok(json(200, &object! { "success": true }))
+}
+
+pub(crate) fn decline_request(tx: &mut Tx<'_>, actor_id: &str, friendship_id: &str, req: &str) -> Work<Done> {
+    let Some(actor_acc) = player_account(tx, actor_id)? else { return Ok(missing_player(req)); };
+    let rows = tx.ask(SELECT_FRIENDSHIP_BY_ID, &[&friendship_id])?;
+    let Some(row) = rows.get(0) else {
+        return Ok(err_done(req, 404, "NOT_FOUND", "Friend request not found"));
+    };
+    let sender_acc = row.get_text(0).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+    let receiver_acc = row.get_text(1).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+    let status = row.get_text(2).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+    if !rules::authority(rules::DECLINE, status_kind(status), sender_acc == actor_acc, receiver_acc == actor_acc) {
+        return Ok(err_done(req, 404, "NOT_FOUND", "Friend request not found"));
+    }
+    let deleted = tx.ask(DELETE_FRIENDSHIP, &[&friendship_id])?;
+    if deleted.rows_affected() != Some(1) {
+        return Err(Fault::BadRow);
+    }
+    Ok(json(200, &object! { "success": true }))
+}
+
+pub(crate) fn unfriend(tx: &mut Tx<'_>, actor_id: &str, friendship_id: &str, req: &str) -> Work<Done> {
+    let Some(actor_acc) = player_account(tx, actor_id)? else { return Ok(missing_player(req)); };
+    let rows = tx.ask(SELECT_FRIENDSHIP_BY_ID, &[&friendship_id])?;
+    let Some(row) = rows.get(0) else {
+        return Ok(err_done(req, 404, "NOT_FOUND", "Friendship not found"));
+    };
+    let sender_acc = row.get_text(0).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+    let receiver_acc = row.get_text(1).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+    let status = row.get_text(2).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+    if !rules::authority(rules::REMOVE, status_kind(status), sender_acc == actor_acc, receiver_acc == actor_acc) {
+        return Ok(err_done(req, 404, "NOT_FOUND", "Friendship not found"));
+    }
+    let deleted = tx.ask(DELETE_FRIENDSHIP, &[&friendship_id])?;
+    if deleted.rows_affected() != Some(1) {
+        return Err(Fault::BadRow);
+    }
+    Ok(json(200, &object! { "success": true }))
+}
+
+pub(crate) fn list_friends(tx: &mut Tx<'_>, actor_id: &str, req: &str) -> Work<Done> {
+    let Some(actor_acc) = player_account(tx, actor_id)? else { return Ok(missing_player(req)); };
+    let rows = tx.ask(LIST_FRIENDS_SQL, &[&actor_acc])?;
+    let mut items = Vec::with_capacity(rows.len());
+    for i in 0..rows.len() {
+        let row = rows.get(i).ok_or(Fault::BadRow)?;
+        let friendship_id = row.get_text(0).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+        let player_id = row.get_text(1).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+        let username = row.get_text(2).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+        let level = row.get_i32(3).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+        items.push(object! {
+            "friendshipId": friendship_id,
+            "playerId": player_id,
+            "username": username,
+            "characterLevel": f64::from(level),
+            "isOnline": is_online(player_id)
+        });
+    }
+    Ok(json(200, &object! { "friends": Json::List(items) }))
+}
+
+fn list_requests(tx: &mut Tx<'_>, actor_id: &str, sql: &str, req: &str) -> Work<Done> {
+    let Some(actor_acc) = player_account(tx, actor_id)? else { return Ok(missing_player(req)); };
+    let rows = tx.ask(sql, &[&actor_acc])?;
+    let mut items = Vec::with_capacity(rows.len());
+    for i in 0..rows.len() {
+        let row = rows.get(i).ok_or(Fault::BadRow)?;
+        let friendship_id = row.get_text(0).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+        let player_id = row.get_text(1).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+        let username = row.get_text(2).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+        let level = row.get_i32(3).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+        let created_ms = row.get_i64(4).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+        let created = u64::try_from(created_ms).map_err(|_| Fault::BadRow)?;
+        items.push(object! {
+            "friendshipId": friendship_id,
+            "playerId": player_id,
+            "username": username,
+            "characterLevel": f64::from(level),
+            "createdAt": iso(created)
+        });
+    }
+    Ok(json(200, &object! { "requests": Json::List(items) }))
+}
+
+pub(crate) fn incoming_requests(tx: &mut Tx<'_>, actor_id: &str, req: &str) -> Work<Done> {
+    list_requests(tx, actor_id, LIST_INCOMING_SQL, req)
+}
+
+pub(crate) fn outgoing_requests(tx: &mut Tx<'_>, actor_id: &str, req: &str) -> Work<Done> {
+    list_requests(tx, actor_id, LIST_OUTGOING_SQL, req)
+}
+
+pub(crate) fn friend_profile(tx: &mut Tx<'_>, actor_id: &str, friendship_id: &str, req: &str) -> Work<Done> {
+    let Some(actor_acc) = player_account(tx, actor_id)? else { return Ok(missing_player(req)); };
+    let rows = tx.ask(SELECT_FRIEND_PROFILE, &[&friendship_id, &actor_acc])?;
+    let Some(row) = rows.get(0) else {
+        return Ok(err_done(req, 404, "NOT_FOUND", "Friendship not found"));
+    };
+    let friend_id = row.get_text(0).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?.to_string();
+    let username = row.get_text(1).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?.to_string();
+    let level = row.get_i32(2).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+
+    let eq_rows = tx.ask(SELECT_PLAYER_EQUIPMENT, &[&friend_id])?;
+    let mut equipped: BTreeMap<String, (Option<String>, Option<String>)> = BTreeMap::new();
+    for i in 0..eq_rows.len() {
+        let eq = eq_rows.get(i).ok_or(Fault::BadRow)?;
+        let slot = eq.get_text(0).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?.to_string();
+        let name = eq.get_text(1).map_err(|_| Fault::BadRow)?.map(String::from);
+        let rarity = eq.get_text(2).map_err(|_| Fault::BadRow)?.map(String::from);
+        equipped.insert(slot, (name, rarity));
+    }
+    let mut slots = Vec::with_capacity(EQUIPMENT_SLOTS.len());
+    for slot in EQUIPMENT_SLOTS {
+        let (name, rarity) = equipped.get(slot).cloned().unwrap_or((None, None));
+        slots.push(object! {
+            "slot": slot,
+            "itemName": name,
+            "rarity": rarity
+        });
+    }
+    Ok(json(200, &object! {
+        "profile": object! {
+            "playerId": friend_id.as_str(),
+            "username": username,
+            "characterLevel": f64::from(level),
+            "isOnline": is_online(&friend_id),
+            "equipment": Json::List(slots)
+        }
+    }))
+}
+
+pub(crate) fn search_player(tx: &mut Tx<'_>, actor_id: &str, username: &str, req: &str) -> Work<Done> {
+    let Some(actor_acc) = player_account(tx, actor_id)? else { return Ok(missing_player(req)); };
+    let pattern = escape_like(username);
+    let rows = tx.ask(SEARCH_PLAYER_SQL, &[&pattern, &actor_acc])?;
+    let player = if let Some(row) = rows.get(0) {
+        let id = row.get_text(0).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+        let name = row.get_text(1).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+        let level = row.get_i32(2).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+        object! { "id": id, "username": name, "characterLevel": f64::from(level) }
+    } else {
+        Json::Null
+    };
+    Ok(json(200, &object! { "player": player }))
+}
+
+pub(crate) fn block_player(tx: &mut Tx<'_>, actor_id: &str, target_id: &str, req: &str) -> Work<Done> {
+    if rules::address(2, 1, if actor_id == target_id { 1 } else { 2 }, true) == 9 {
+        return Ok(err_done(req, 400, "SELF_BLOCK", "Cannot block yourself"));
+    }
+    let (Some(blocker_acc), Some(target_acc)) = (player_account(tx, actor_id)?, player_account(tx, target_id)?) else {
+        return Ok(missing_player(req));
+    };
+    if rules::address(2, 1, if blocker_acc == target_acc { 1 } else { 2 }, true) == 9 {
+        return Ok(err_done(req, 400, "SELF_BLOCK", "Cannot block yourself"));
+    }
+    let id = fresh_uuid()?;
+    let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
+    tx.ask(UPSERT_BLOCK, &[&id, &blocker_acc, &target_acc, &now])?;
+    tx.ask(DELETE_PAIR_FRIENDSHIPS, &[&blocker_acc, &target_acc])?;
+    Ok(json(200, &object! { "success": true }))
+}
+
+pub(crate) fn unblock_player(tx: &mut Tx<'_>, actor_id: &str, block_id: &str, req: &str) -> Work<Done> {
+    let Some(actor_acc) = player_account(tx, actor_id)? else { return Ok(missing_player(req)); };
+    let rows = tx.ask(SELECT_BLOCK_BY_ID, &[&block_id])?;
+    let Some(row) = rows.get(0) else {
+        return Ok(err_done(req, 404, "NOT_FOUND", "Block not found"));
+    };
+    let blocker_acc = row.get_text(0).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+    if !rules::authority(rules::UNBLOCK, rules::BLOCKED, blocker_acc == actor_acc, false) {
+        return Ok(err_done(req, 404, "NOT_FOUND", "Block not found"));
+    }
+    let deleted = tx.ask(DELETE_BLOCK_BY_ID, &[&block_id])?;
+    if deleted.rows_affected() != Some(1) {
+        return Err(Fault::BadRow);
+    }
+    Ok(json(200, &object! { "success": true }))
+}
+
+pub(crate) fn list_blocks(tx: &mut Tx<'_>, actor_id: &str, req: &str) -> Work<Done> {
+    let Some(actor_acc) = player_account(tx, actor_id)? else { return Ok(missing_player(req)); };
+    let rows = tx.ask(LIST_BLOCKS_SQL, &[&actor_acc])?;
+    let mut items = Vec::with_capacity(rows.len());
+    for i in 0..rows.len() {
+        let row = rows.get(i).ok_or(Fault::BadRow)?;
+        let block_id = row.get_text(0).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+        let player_id = row.get_text(1).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+        let username = row.get_text(2).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+        let created_ms = row.get_i64(3).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+        let created = u64::try_from(created_ms).map_err(|_| Fault::BadRow)?;
+        items.push(object! {
+            "blockId": block_id,
+            "playerId": player_id,
+            "username": username,
+            "createdAt": iso(created)
+        });
+    }
+    Ok(json(200, &object! { "blocks": Json::List(items) }))
+}

@@ -44,6 +44,7 @@ A well-framed JSON request over 102400 bytes gets the recorded 500. Polling has 
    port 3002. Without NODE_ENV=production also accept HTTP and HTTPS browser origins on
    port 3002. The development rule accepts a host and port, not arbitrary URL syntax.
    A denied origin gets INTERNAL_ERROR before credentials, request ID or counters.
+   On /socket.io/ it gets the Engine.IO 400 with code 3, without CORS headers.
    OPTIONS ends with 204 and reflects the requested headers without max-age.
 2. Accept only a UUID-shaped request ID, otherwise use system randomness. Preserve this ID
    in the answer and in errors generated here. An entropy failure stops admission.

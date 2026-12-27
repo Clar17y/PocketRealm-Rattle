@@ -1,0 +1,107 @@
+#![dialect(Rust)]
+
+//! Reconstruct seasonal boards from the locked roster. Redis orders tied members by descending ID.
+
+use super::*;
+use std::collections::BTreeMap;
+
+const BOARDS: &str = r#"
+WITH people AS (
+    SELECT id,character_level,character_xp FROM players WHERE season_id=$1::text AND NOT is_bot
+), scores(player_id,category,score) AS (
+    SELECT id,'character_level',character_level FROM people
+    UNION ALL SELECT id,'character_xp',character_xp FROM people
+    UNION ALL SELECT player_id,'total_skill_level',sum(level) FROM player_skills JOIN people p ON p.id=player_id GROUP BY player_id
+    UNION ALL SELECT player_id,'skill_'||skill_type,level FROM player_skills JOIN people p ON p.id=player_id
+        WHERE skill_type IN ('melee','ranged','magic','mining','foraging','woodcutting','refining','tanning','weaving',
+                             'weaponsmithing','armorsmithing','leatherworking','tailoring','alchemy')
+    UNION ALL SELECT player_id,'total_kills',sum(kills) FROM player_bestiary JOIN people p ON p.id=player_id GROUP BY player_id
+    UNION ALL SELECT player_id,'boss_damage',sum(total_damage) FROM boss_participants JOIN people p ON p.id=player_id GROUP BY player_id
+    UNION ALL SELECT player_id,stat,points FROM pvp_ratings r JOIN players p ON p.id=r.player_id
+        CROSS JOIN LATERAL (VALUES ('pvp_rating',rating),('pvp_wins',wins),('pvp_best_rating',best_rating),
+                                   ('pvp_win_streak',win_streak)) v(stat,points) WHERE p.season_id=$1::text
+    UNION ALL SELECT player_id,'casino_profit',sum(payout)-sum(amount) FROM roulette_bets JOIN people p ON p.id=player_id
+        WHERE payout IS NOT NULL GROUP BY player_id
+    UNION ALL SELECT player_id,'casino_wagered',sum(amount) FROM roulette_bets JOIN people p ON p.id=player_id
+        WHERE payout IS NOT NULL GROUP BY player_id
+), ranked AS (
+    SELECT player_id,category,score,row_number() OVER (PARTITION BY category ORDER BY score DESC,player_id COLLATE "C" DESC) AS place
+    FROM scores
+)"#;
+
+pub(super) fn snapshot(tx: &mut Tx<'_>, id: &str) -> Work<BTreeMap<String, String>> {
+    let mut ranks = BTreeMap::new();
+    let query = format!("{BOARDS}
+        SELECT player_id,jsonb_object_agg(category,place)::text FROM ranked
+        WHERE EXISTS (SELECT 1 FROM season_reward_tiers WHERE season_id=$1::text)
+        GROUP BY player_id");
+    for row in &tx.ask(&query, &[&id])? {
+        ranks.insert(rowbase::text(row, 0)?.ok_or(Fault::BadRow)?, rowbase::text(row, 1)?.ok_or(Fault::BadRow)?);
+    }
+    Ok(ranks)
+}
+
+fn reward_ids(reward: &Json, single: &str, many: &str) -> Vec<String> {
+    let mut ids = Vec::new();
+    if let Some(Json::Text(id)) = reward.get(single) {
+        if !id.is_empty() { ids.push(id.clone()); }
+    }
+    if let Some(Json::List(items)) = reward.get(many) {
+        for item in items {
+            if let Json::Text(id) = item {
+                if !ids.contains(id) { ids.push(id.clone()); }
+            }
+        }
+    }
+    ids
+}
+
+fn grant(tx: &mut Tx<'_>, player: &str, reward: &Json) -> Work<()> {
+    if !tx.players.iter().any(|p| p == player) { return Err(Fault::Replan); }
+    let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
+    for achievement in reward_ids(reward, "achievementId", "achievementIds") {
+        tx.ask("INSERT INTO player_achievements (player_id,achievement_id,unlocked_at,reward_claimed)
+                VALUES ($1::text,$2::text,TIMESTAMP 'epoch'+$3::bigint*INTERVAL '1 ms',false)
+                ON CONFLICT (player_id,achievement_id) DO NOTHING", &[&player, &achievement, &now])?;
+    }
+    for template in reward_ids(reward, "exclusiveItemTemplateId", "exclusiveItemTemplateIds") {
+        tx.ask("INSERT INTO items (id,owner_id,template_id,rarity,quantity,in_stash,is_soulbound,max_durability,current_durability,created_at)
+                SELECT gen_random_uuid()::text,$1::text,t.id,'common',1,true,true,t.max_durability,t.max_durability,
+                    TIMESTAMP 'epoch'+$3::bigint*INTERVAL '1 ms'
+                FROM item_templates t WHERE t.id=$2::text AND NOT EXISTS (
+                    SELECT 1 FROM items i WHERE i.owner_id=$1::text AND i.template_id=t.id AND i.is_soulbound)",
+            &[&player, &template, &now])?;
+    }
+    Ok(())
+}
+
+pub(super) fn evaluate(tx: &mut Tx<'_>, id: &str) -> Work<f64> {
+    let query = format!("{BOARDS}
+        SELECT p.account_id,p.username,r.category,r.place::integer,r.score::bigint,t.rewards::text,
+               (SELECT id FROM players a WHERE a.account_id=p.account_id AND a.season_id IS NULL AND NOT a.is_bot LIMIT 1)
+        FROM season_reward_tiers t JOIN ranked r ON r.category=t.category AND r.place BETWEEN t.min_rank AND t.max_rank
+        JOIN players p ON p.id=r.player_id WHERE t.season_id=$1::text ORDER BY t.category,t.min_rank,r.place");
+    let awards = tx.ask(&query, &[&id])?;
+    let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
+    for row in &awards {
+        let account = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+        let username = rowbase::text(row, 1)?.ok_or(Fault::BadRow)?;
+        let category = rowbase::text(row, 2)?.ok_or(Fault::BadRow)?;
+        let rank = rowbase::int(row, 3)?.ok_or(Fault::BadRow)?;
+        let score = rowbase::big(row, 4)?.ok_or(Fault::BadRow)?;
+        let raw = rowbase::text(row, 5)?.ok_or(Fault::BadRow)?;
+        tx.ask("INSERT INTO hall_of_fame_entries (id,season_id,category,rank,account_id,username,value,created_at)
+                VALUES (gen_random_uuid()::text,$1::text,$2::text,$3::integer,$4::text,$5::text,$6::bigint,
+                        TIMESTAMP 'epoch'+$7::bigint*INTERVAL '1 ms')
+                ON CONFLICT (season_id,category,rank) DO UPDATE SET account_id=excluded.account_id,
+                    username=excluded.username,value=excluded.value",
+            &[&id, &category, &rank, &account, &username, &score, &now])?;
+        tx.ask("UPDATE season_archives SET rewards_earned=rewards_earned || jsonb_build_object($3::text,
+                jsonb_build_object('rank',$4::integer,'value',$5::bigint,'rewards',$6::text::jsonb))
+                WHERE season_id=$1::text AND account_id=$2::text", &[&id, &account, &category, &rank, &score, &raw])?;
+        if let Some(player) = rowbase::text(row, 6)? {
+            grant(tx, &player, &json::read(raw.as_bytes()).ok_or(Fault::BadRow)?)?;
+        }
+    }
+    Ok(awards.len() as f64)
+}

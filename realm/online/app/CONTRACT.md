@@ -8,6 +8,9 @@ For the nine routes marked in the route table the part sees a refusal of the fie
 and answers after it has looked at the state. If no part takes such a request, the refusal is the answer.
 Only an ended season is refused with 403. Every other state than active is 503, like a missing season.
 A query that nobody can decode keeps its raw text. A path segment like that is a 500.
+Exactly one registration owns each route. The app handles health and dispatches the other
+sixteen entry routes to the accounts crate. Each remaining route goes to one part. A registered
+part that returns no action still gives a 404 or the deferred refusal.
 
 A visit writes the time of the last activity at most once a minute per player, for each route with a
 sign-in and for the rankings if somebody has signed in. It comes behind the request itself, and because
@@ -76,11 +79,8 @@ Only the reference fixture can initialize the private schema. Liveness is indepe
 Readiness requires a connected worker and a recent database response. Draining takes precedence.
 The full health view stays informational.
 
-The replay adapter runs a healthy candidate for both fault suites. The probes trial sets each
-precondition separately. These three responses account for two status and three body differences.
-
-| Suite | Request | Recorded | Healthy candidate |
-| --- | --- | --- | --- |
-| degraded | GET /health/ready | 503 error | 200 ok |
-| degraded | GET /health | 200 degraded | 200 ok |
-| draining | GET /health/ready | 503 shutting_down | 200 ok |
+Replay degraded and draining separately. Only standstill reads REFERENCE_DEGRADED=1 and
+REFERENCE_DRAINING=1. The first checks the fixture schema, then connects workers to a closed
+loopback port. Ready reports 503 error and full health reports 200 degraded. The second
+keeps the database connected and ready reports 503 shutting_down. Live stays 200 in both.
+The probes trial also disconnects a running server and checks that it recovers.
