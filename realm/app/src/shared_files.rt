@@ -34,6 +34,10 @@ impl SharedFiles {
         Ok(())
     }
 
+    pub fn relationships(&self, store: &Store, group: &Circle, next: &[u8]) -> Outcome<()> {
+        characters::published(store.commit_group(&group.encode(false), next, &self.seen))
+    }
+
     /// Replaces one file. The group, all other shared files and the campaigns
     /// of these members must still be as this game last saw them.
     pub fn publish(&mut self, store: &Store, group: &Circle, kind: Shared, next: Vec<u8>, members: &[(u32, &[u8])]) -> Outcome<()> {

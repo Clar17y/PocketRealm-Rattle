@@ -6,7 +6,7 @@ Follow the [original skill point service](https://github.com/Clar17y/PocketRealm
 
 Each character earns five points plus the sum of the levels above one in all fifteen skills. Untrained skills count as level one. Neither character XP, equipment, individual skill counters nor the attribute budget supplies any additional points. A level increase contributes immediately, even with points already invested. Do not give old saves a second reward on read.
 
-Use all 68 nodes from Melee, Ranged, Magic and Survival in the original order. Each purchase is a single, permanent allocation of the node's full cost until reset. Deduct no turns. Preserve exact level gates, prerequisite sets including both branches of a join, action IDs and costs. After ordinary form and revision checks, reject an unknown node before a duplicate, then insufficient points, an unmet prerequisite and finally an unmet skill level. A missing combat skill is level one. Do not require an equipped weapon.
+Use all 68 nodes from Melee, Ranged, Magic and Survival in the original order. Each purchase is a single, permanent allocation of the node's full cost until reset. Deduct no turns. Preserve exact level gates, prerequisite sets including both branches of a join, action IDs and costs. Before purchase show the action's stamina and mana costs, damage multiplier and area of effect where applicable. After ordinary form and revision checks, reject an unknown node before a duplicate, then insufficient points, an unmet prerequisite and finally an unmet skill level. A missing combat skill is level one. Do not require an equipped weapon.
 
 ## Reset and continuity
 

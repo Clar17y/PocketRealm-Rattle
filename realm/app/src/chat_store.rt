@@ -1,0 +1,335 @@
+//! The chat that a private group shares. Its one file holds every message
+//! that somebody can still read. The proved rules decide what it may hold.
+use crate::circle::Circle;
+use crate::reader::{Reader, write_text};
+use crate::state::{BAD_SAVE, Outcome};
+use crate::chat_news;
+use crate::shared_files::SharedFiles;
+use chat::{Body, Deed, Member, Message, Room};
+use localsave::{Shared, Store};
+
+const MAGIC: &[u8; 4] = b"PRT1";
+// No text of 200 code units needs more.
+const TEXT: usize = 600;
+
+fn encode(group: &Circle, room: &Room) -> Vec<u8> {
+    let mut out = MAGIC.to_vec();
+    group.write_identity(&mut out);
+    out.extend_from_slice(&room.revision.to_le_bytes());
+    out.extend_from_slice(&room.updated.to_le_bytes());
+    for m in &room.members {
+        out.extend_from_slice(&m.sent.to_le_bytes());
+        out.extend_from_slice(&m.last.to_le_bytes());
+        for at in m.said.iter().chain(&m.told) { out.extend_from_slice(&at.to_le_bytes()); }
+    }
+    out.extend_from_slice(&(room.messages.len() as u32).to_le_bytes());
+    for row in &room.messages {
+        out.extend_from_slice(&row.id.to_le_bytes());
+        out.extend_from_slice(&row.at.to_le_bytes());
+        out.push(row.channel as u8);
+        out.extend_from_slice(&row.scope.to_le_bytes());
+        out.push(row.kind() as u8);
+        match &row.body {
+            Body::Player(sender, text) => {
+                out.push(*sender as u8);
+                write_text(&mut out, text);
+            }
+            Body::System(text) => write_text(&mut out, text),
+            Body::Activity(d) => {
+                out.extend_from_slice(&[d.event as u8, d.actor as u8]);
+                out.extend_from_slice(&d.subject.to_le_bytes());
+                out.extend_from_slice(&[d.rarity as u8, d.craft as u8, d.place as u8]);
+            }
+        }
+    }
+    out
+}
+
+/// A clock that was set back can be behind the record. It can still be read,
+/// and takes nothing new until the clock has caught up.
+fn decode(group: &Circle, bytes: &[u8]) -> Outcome<Room> {
+    let mut input = Reader { rest:bytes };
+    if input.take(4)? != MAGIC { return Err(BAD_SAVE); }
+    group.check_identity(&mut input)?;
+    let mut room = Room { revision:input.word()?, updated:input.long()?, members:Vec::new(), messages:Vec::new() };
+    for _ in &group.members {
+        let mut m = Member { sent:input.word()?, last:input.word()?, said:[0; 4], told:[0; 4] };
+        for at in m.said.iter_mut().chain(m.told.iter_mut()) { *at = input.long()?; }
+        if group.season != 0 && (m.said[chat::WORLD as usize] != 0 || m.said[chat::CASINO as usize] != 0) {
+            return Err(BAD_SAVE);
+        }
+        room.members.push(m);
+    }
+    let count = input.word()? as usize;
+    if count > chat::CAPACITY { return Err(BAD_SAVE); }
+    for _ in 0..count {
+        let (id, at, channel, scope) = (input.word()?, input.long()?, input.byte()? as u32, input.word()?);
+        if group.season != 0 && matches!(channel, chat::WORLD | chat::CASINO) { return Err(BAD_SAVE); }
+        let body = match input.byte()? as u32 {
+            chat::PLAYER => Body::Player(input.byte()? as u32, input.text(TEXT)?),
+            chat::SYSTEM => Body::System(input.text(TEXT)?),
+            chat::ACTIVITY => {
+                let d = Deed { event:input.byte()? as u32, actor:input.byte()? as u32, subject:input.word()?,
+                    rarity:input.byte()? as u32, craft:input.byte()? as u32, place:input.byte()? as u32 };
+                if chat_news::subject(&d, scope).is_none() { return Err(BAD_SAVE); }
+                Body::Activity(d)
+            }
+            _ => return Err(BAD_SAVE),
+        };
+        room.messages.push(Message { id, channel, scope, at, body });
+    }
+    // The first message writes the file.
+    if !input.rest.is_empty() || room.revision == 0 || !room.valid(group.members.len() as u32, group.created, room.updated) { return Err(BAD_SAVE); }
+    if !consistent(&room) { return Err(BAD_SAVE); }
+    Ok(room)
+}
+
+// The retained rows can only be a subset of what was sent. The last
+// message of a kind may have fallen out, but its clock must still fit.
+fn consistent(room: &Room) -> bool {
+    let mut counts = vec![0u32; room.members.len()];
+    let mut said = vec![[0u64; 4]; room.members.len()];
+    let mut told = said.clone();
+    for row in &room.messages {
+        let (last, wait) = match &row.body {
+            Body::Player(actor, _) => {
+                let slot = *actor as usize - 1;
+                counts[slot] += 1;
+                (&mut said[slot][row.channel as usize], chat::limit(row.channel))
+            }
+            Body::Activity(d) if d.event != chat::BOSS => {
+                (&mut told[d.actor as usize - 1][d.event as usize], 60_000)
+            }
+            _ => continue,
+        };
+        let previous = *last;
+        if previous >= 4_102_444_800_000 || wait > 172_800_000 { return false; }
+        if !chat::free(previous, wait, row.at) { return false; }
+        *last = row.at;
+    }
+    let mut stored = 0u64;
+    let complete = room.messages.len() == room.revision as usize;
+    for (i, m) in room.members.iter().enumerate() {
+        if m.sent < counts[i] || m.sent > m.last || m.sent < m.said.iter().filter(|&&at| at != 0).count() as u32 { return false; }
+        stored += (m.sent - counts[i]) as u64;
+        if complete && m.told != told[i] { return false; }
+        if m.last != 0 && room.members[..i].iter().any(|other| other.last == m.last) { return false; }
+        if m.sent == counts[i] && m.said != said[i] { return false; }
+        if let Some(row) = room.get(m.last) {
+            if m.said[row.channel as usize] != row.at || m.said.iter().copied().max() != Some(row.at) { return false; }
+        } else if m.sent != 0 && m.sent == counts[i] { return false; }
+    }
+    // Even a message no longer kept needs a number of its own.
+    stored + room.messages.len() as u64 <= room.revision as u64
+}
+
+/// The decoded state. SharedFiles owns the bytes used for compare and swap.
+pub struct Ledger {
+    pub room: Room,
+}
+
+impl Ledger {
+    pub fn open(shared: &SharedFiles, group: &Circle) -> Outcome<Self> {
+        let room = match shared.get(Shared::Chat) {
+            Some(bytes) => decode(group, bytes)?,
+            None => Room::new(group.members.len() as u32, group.created),
+        };
+        Ok(Self { room })
+    }
+
+    /// Save only what a restart can read back exactly.
+    pub fn publish(&mut self, store: &Store, group: &Circle, shared: &mut SharedFiles, members: &[(u32, &[u8])], next: Room) -> Outcome<()> {
+        let bytes = encode(group, &next);
+        if !decode(group, &bytes).is_ok_and(|room| room == next) { return Err("INVALID_STATE"); }
+        shared.publish(store, group, Shared::Chat, bytes, members)?;
+        self.room = next;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chat::{ACHIEVEMENT, BOSS, CASINO, CRAFT, DISCOVERY, GUILD, LOOT, WORLD, ZONE};
+    use std::fs;
+    use std::os::unix::fs::DirBuilderExt;
+
+    const NOW: u64 = 1_700_000_000_000;
+    const WOLF: u32 = crate::boss_log::BOSSES[0];
+
+    fn group() -> Circle { Circle::fixture(&["Hazel", "Briar"], 0, Vec::new()) }
+
+    fn deed(event: u32, actor: u32, subject: u32) -> Deed { Deed { event, actor, subject, rarity:0, craft:0, place:0 } }
+
+    // The first weapon of the smiths, at its finest.
+    fn sword() -> Deed { Deed { rarity:5, craft:4, ..deed(CRAFT, 2, 37) } }
+
+    fn lair() -> u32 { (0..atlas::ZONE_COUNT).find(|&zone| places::boss(zone) == Some(WOLF)).unwrap() + 1 }
+
+    fn talked() -> Room {
+        let mut room = Room::new(2, NOW);
+        assert_eq!(room.send(1, 0, WORLD, 0, 1, 0, NOW, "Hello & <b>\u{202e}📬".to_string()), Ok(true));
+        assert_eq!(room.send(2, 0, CASINO, 0, 1, 0, NOW + 1, "é".repeat(200)), Ok(true));
+        assert_eq!(room.notice(WORLD, 0, NOW + 1, "A notice".to_string()), Ok(3));
+        let fallen = deed(BOSS, 0, WOLF);
+        for (d, channel, scope) in [(sword(), ZONE, 1), (deed(DISCOVERY, 1, 2), ZONE, 2), (deed(ACHIEVEMENT, 2, 154), ZONE, 8),
+                                    (Deed { place:lair(), ..fallen }, WORLD, 0), (fallen, ZONE, lair())] {
+            assert_eq!(room.activity(d, channel, scope, NOW + 2), Ok(true));
+        }
+        room
+    }
+
+    #[test]
+    fn a_chat_returns_exactly_and_damage_is_refused() {
+        let (group, room) = (group(), talked());
+        let bytes = encode(&group, &room);
+        assert!(decode(&group, &bytes).is_ok_and(|decoded| decoded == room));
+        for cut in 0..bytes.len() { assert_eq!(decode(&group, &bytes[..cut]), Err(BAD_SAVE), "{}", cut); }
+        for more in [&[0u8][..], &bytes[bytes.len() - 23..]] {
+            assert_eq!(decode(&group, &[&bytes, more].concat()), Err(BAD_SAVE));
+        }
+        // Whatever still reads after one changed byte is what a change could have written.
+        for i in 0..bytes.len() {
+            let mut bad = bytes.clone();
+            bad[i] ^= 1;
+            assert!(decode(&group, &bad).is_ok_and(|other| other != room && encode(&group, &other) == bad)
+                || decode(&group, &bad) == Err(BAD_SAVE), "{}", i);
+        }
+        for names in [&["Hazel", "Cedar"][..], &["Briar", "Hazel"], &["Hazel", "Briar", "Cedar"]] {
+            assert_eq!(decode(&Circle::fixture(names, 0, Vec::new()), &bytes), Err(BAD_SAVE));
+        }
+        let mut later = group.clone();
+        later.created += 1;
+        assert_eq!(decode(&later, &bytes), Err(BAD_SAVE));
+        assert_eq!(decode(&group, &encode(&group, &Room::new(2, group.created))), Err(BAD_SAVE));
+    }
+
+    #[test]
+    fn a_season_keeps_only_its_own_channels() {
+        let home = group();
+        let mut winter = home.clone();
+        winter.season = 1;
+        for (kind, scope) in [(WORLD, 0), (ZONE, 2), (GUILD, 1), (CASINO, 0)] {
+            let mut room = Room::new(2, NOW);
+            room.notice(kind, scope, NOW, "Daybreak".to_string()).unwrap();
+            let bytes = encode(&home, &room);
+            assert_eq!(decode(&home, &bytes), Ok(room.clone()));
+            if matches!(kind, WORLD | CASINO) {
+                assert_eq!(decode(&winter, &bytes), Err(BAD_SAVE));
+            } else {
+                assert_eq!(decode(&winter, &bytes), Ok(room));
+            }
+        }
+    }
+
+    #[test]
+    fn retained_messages_must_fit_the_counts_and_waits() {
+        let mut room = Room::new(2, NOW);
+        for i in 0..3 {
+            assert_eq!(room.send(1, i, WORLD, 0, 1, 0, NOW + i as u64 * 2001, "a".to_string()), Ok(true));
+        }
+        let group = group();
+        assert_eq!(decode(&group, &encode(&group, &room)).unwrap(), room);
+        let mut forged = room.clone();
+        forged.members[0].said[ZONE as usize] = NOW;
+        assert_eq!(decode(&group, &encode(&group, &forged)), Err(BAD_SAVE));
+        forged = room.clone();
+        forged.members[1].told[ACHIEVEMENT as usize] = NOW;
+        assert_eq!(decode(&group, &encode(&group, &forged)), Err(BAD_SAVE));
+        room.members[0].sent = 2;
+        assert_eq!(decode(&group, &encode(&group, &room)), Err(BAD_SAVE));
+        room.members[0].sent = 3;
+        room.messages[1].at -= 1;
+        assert_eq!(decode(&group, &encode(&group, &room)), Err(BAD_SAVE));
+    }
+
+    #[test]
+    fn an_activity_names_something_that_exists() {
+        let group = group();
+        let reads = |d: Deed, channel, scope| {
+            let mut room = Room::new(2, NOW);
+            assert_eq!(room.activity(d, channel, scope, NOW), Ok(true));
+            decode(&group, &encode(&group, &room)) == Ok(room)
+        };
+        assert!(reads(sword(), ZONE, 1) && reads(deed(DISCOVERY, 1, 10), ZONE, 1) && reads(deed(ACHIEVEMENT, 1, 0), ZONE, 1));
+        assert!(!reads(Deed { craft:5, ..sword() }, ZONE, 1) && !reads(Deed { subject:0, ..sword() }, ZONE, 1));
+        assert!(!reads(Deed { subject:9_999, ..sword() }, ZONE, 1) && !reads(deed(ACHIEVEMENT, 1, 155), ZONE, 1));
+        // Everybody knows the first two zones from the start.
+        for zone in [0, 1, 11] { assert!(!reads(deed(DISCOVERY, 1, zone), ZONE, 1)); }
+        // Nothing that a creature drops is rare.
+        assert!(!reads(Deed { rarity:3, ..deed(LOOT, 1, 0) }, ZONE, 1));
+        let other = (0..atlas::ZONE_COUNT).find(|&zone| places::boss(zone) != Some(WOLF)).unwrap() + 1;
+        assert!(reads(deed(BOSS, 1, WOLF), ZONE, lair()) && !reads(deed(BOSS, 1, WOLF), ZONE, other));
+        assert!(!reads(Deed { place:other, ..deed(BOSS, 1, WOLF) }, WORLD, 0));
+    }
+
+    #[test]
+    fn the_fullest_chat_fits_into_its_file() {
+        // The longest names and texts that the rules accept.
+        let names: Vec<String> = (0..64).map(|i| format!("{:_<32}", i)).collect();
+        let names: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
+        let group = Circle::fixture(&names, 0, Vec::new());
+        let mut row = Message { id:0, channel:GUILD, scope:1, at:NOW, body:Body::System("€".repeat(200)) };
+        let mut room = Room::new(64, NOW);
+        let empty = encode(&group, &room).len();
+        room.messages.push(row.clone());
+        let system = encode(&group, &room).len() - empty;
+        row.body = Body::Player(1, "€".repeat(200));
+        room.messages[0] = row;
+        let player = encode(&group, &room).len() - empty;
+        assert_eq!((system, player), (620, 621));
+        assert!(empty + chat::CAPACITY * player.max(system) <= localsave::MAX_CHAT_LEN);
+
+        // Fill both text histories of every channel. Construct the rows
+        // directly so the test only encodes and decodes the full file once.
+        room.messages.clear();
+        let channels = [(WORLD, 0), (CASINO, 0)].into_iter()
+            .chain((1..=chat::ZONES).map(|zone| (ZONE, zone)))
+            .chain((1..=64).map(|guild| (GUILD, guild)));
+        let text = "\u{20ac}".repeat(200);
+        for (channel, scope) in channels {
+            let actor = if channel == GUILD { scope } else { 1 };
+            for _ in 0..chat::HISTORY {
+                room.updated += 2001;
+                let member = &mut room.members[actor as usize - 1];
+                member.sent += 1;
+                member.last = room.revision + 1;
+                member.said[channel as usize] = room.updated;
+                for body in [Body::Player(actor, text.clone()), Body::System(text.clone())] {
+                    room.revision += 1;
+                    room.messages.push(Message { id:room.revision, at:room.updated, channel, scope, body });
+                }
+            }
+        }
+        let bytes = encode(&group, &room);
+        assert_eq!(bytes.len(), empty + 77 * 50 * (player + system));
+        assert!(decode(&group, &bytes).is_ok_and(|decoded| decoded == room));
+    }
+
+    #[test]
+    fn a_change_needs_the_files_this_process_wrote() {
+        let dir = format!("/tmp/pocketrealm-chat-{}", std::process::id());
+        fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        let store = Store::open_party(&dir).unwrap();
+        let group = group();
+        assert!(store.commit(None, &group.encode(false)).unwrap());
+        assert!(store.commit_character("P01", None, b"file").unwrap());
+        let mut first = SharedFiles::open(&store).unwrap();
+        let mut second = SharedFiles::open(&store).unwrap();
+        let mut a = Ledger::open(&first, &group).unwrap();
+        let mut b = Ledger::open(&second, &group).unwrap();
+        assert_eq!((first.get(Shared::Chat), a.room.revision), (None, 0));
+        assert_eq!(a.publish(&store, &group, &mut first, &[(1, b"else")], talked()), Err("SAVE_CONFLICT"));
+        // What no change can produce is never written.
+        let mut odd = talked();
+        odd.members[0].sent = 7;
+        assert_eq!(a.publish(&store, &group, &mut first, &[], odd), Err("INVALID_STATE"));
+        assert_eq!(store.read_shared(Shared::Chat).unwrap(), None);
+        a.publish(&store, &group, &mut first, &[(1, b"file")], talked()).unwrap();
+        assert_eq!(b.publish(&store, &group, &mut second, &[], talked()), Err("SAVE_CONFLICT"));
+        assert_eq!((first.intact(&store, Shared::Chat), second.intact(&store, Shared::Chat), a.room.updated), (Ok(()), Err("SAVE_CONFLICT"), NOW + 2));
+        assert_eq!(Ledger::open(&SharedFiles::open(&store).unwrap(), &group).unwrap().room, a.room);
+        drop(store);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}

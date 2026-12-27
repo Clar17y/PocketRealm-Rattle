@@ -32,7 +32,7 @@ def body(name, mode, s):
         button = '<button aria-label="Craft Rat Leather">Craft</button>' if craft else f"<button>{action}</button>"
         return (f'<form method="post" action="{base}/play/{action}">'
                 f'<input type="hidden" name="player" value="{name}">'
-                f'<input type="hidden" name="rev" value="{s.rev}">'
+                f'<input type="hidden" name="rev" value="{s.rev}"><input type="hidden" name="terms" value="0-0-0">'
                 f'<input type="hidden" name="{field}" value="{key}">'
                 f'<input type="number" name="quantity" min="1" max="{maximum}" '
                 f'value="{1 if craft else maximum}" required>{button}</form>')
@@ -166,7 +166,7 @@ class Workload(unittest.TestCase):
             if j in (1, 3, 4, 6):
                 key = ("recipe", "20") if j == 1 else ("item", "100000261")
                 qty = {1: 9+i%2, 3: 3, 4: 3, 6: 2}[j]
-                self.assertEqual(fields, [("player", p.name), ("rev", str(s.rev-1)), key, ("quantity", str(qty))])
+                self.assertEqual(fields, [("player", p.name), ("rev", str(s.rev-1)), ("terms", "0-0-0"), key, ("quantity", str(qty))])
                 raw = s.save
                 if fault == mode + " bytes":
                     raw = raw.replace(b" 37 ", b" 38 ", 1)
@@ -207,7 +207,7 @@ class Workload(unittest.TestCase):
             group = bench.group("game", "assets", 1, self.root, plans, self.summary)
         self.assertEqual(calls, 161)
         self.assertEqual(stale, [("/c/Tanner_20/play/craft", [
-            ("player", "Tanner_20"), ("rev", "7"), ("recipe", "20"), ("quantity", "10")])])
+            ("player", "Tanner_20"), ("rev", "7"), ("terms", "0-0-0"), ("recipe", "20"), ("quantity", "10")])])
         rows = [dict(cycle=i, **dict(zip(MODES, range(8*i-7, 8*i+1)))) for i in range(5, 21)]
         self.assertEqual(group, dict(self.summary, process=1, ready_ns=6, first_recipes_ns=17,
                                      elapsed_ns=18+sum(range(1, 161)), peak_kib=456,

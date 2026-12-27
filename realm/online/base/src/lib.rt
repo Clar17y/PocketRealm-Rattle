@@ -28,7 +28,8 @@ pub struct Limits {
     pub lock: u32,
     /// A transaction in which we say nothing.
     pub idle: u32,
-    /// Statements that a connection keeps prepared. Zero behind a service that shares connections.
+    /// Statements that a connection keeps prepared. Zero disables caching.
+    /// Transaction pooling is unsupported. We set timeouts and the time zone once per session.
     pub kept: usize,
 }
 

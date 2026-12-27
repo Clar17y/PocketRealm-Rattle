@@ -93,8 +93,19 @@ fn template(out: &mut String, g: &Game, round: u32) {
     out.push_str("</select></label><button>Switch</button></form>");
 }
 
+pub fn automatic(out: &mut String, g: &Game, v: &View, forest: bool, id: u32, plan: &sitegate::Plan) {
+    let path = if forest { "/play/room" } else { "/play/world-room" };
+    let _ = write!(out, r#"<form method="post" action="{}">
+<input type="hidden" name="rev" value="{}"><input type="hidden" name="site" value="{}">
+<input type="hidden" name="room" value="{}"><input type="hidden" name="count" value="{}">"#,
+        path, g.version, id, plan.room, plan.count);
+    settings::start_button(out, g, v, &format!("Auto-fight room {} at site #{} for {} turns", plan.room, id, plan.price),
+        &format!("Auto-fight room {} · {} turns", plan.room, plan.price));
+    out.push_str("</form>");
+}
+
 pub fn fight(out: &mut String, g: &Game, now: u64) -> Outcome<()> {
-    let Some(open) = site_fight::current(g, now) else {
+    let Some(open) = site_fight::waiting(g, now) else {
         out.push_str(r#"<section class="panel content"><h1>No fight in progress</h1><p>Choose a room and fight it by hand. A fight left alone for 84 hours is gone.</p>
 <a class="primary" href="/sites">View sites</a></section>"#);
         return Ok(());
@@ -141,22 +152,32 @@ pub fn fight(out: &mut String, g: &Game, now: u64) -> Outcome<()> {
         foes(out, Some(chosen));
         out.push_str("</fieldset><button class=\"primary\">Next round</button></form>");
     }
-    let _ = write!(out, r#"<p class="hint">This room costs {} turns when the fight ends. With fewer turns left the fight is lost, without a cost or a reward. Travel, hunts, journeys, gathering and crafting have to wait until then.</p>"#, price);
+    let _ = write!(out, r#"<p class="hint">This fight keeps its own health, stamina and mana. The bars of your adventurer show what comes back outside it. This room costs {} turns when the fight ends. With fewer turns left the fight is lost, without a cost or a reward. Travel, hunts, journeys, gathering and crafting have to wait until then.</p>"#, price);
     if f.rounds == 0 && ready {
-        let _ = write!(out, r#"<form method="post" action="{}"><input type="hidden" name="rev" value="{}"><input type="hidden" name="site" value="{}">
-<button>Auto-fight room {} · {} turns</button></form><p class="hint">Uses your active template. Rooms fought this way improve the chest.</p>"#,
-            if room.forest() { "/play/room" } else { "/play/world-room" }, g.version, room.id, room.room, price);
+        let live = crate::finds_page::lairs(g, now)?.into_iter().find(|l|
+            (l.forest, l.id) == (room.forest(), room.id) && l.plan.count != 0);
+        if let Some(l) = live {
+            automatic(out, g, &g.view(now)?, l.forest, l.id, &l.plan);
+            out.push_str(r#"<p class="hint">Starts over against the current occupants with your active template. Automatic rooms improve the chest.</p>"#);
+        }
     }
     if world::current(g, room.zone) {
         abandon(out, g.version, room.id, if room.forest() { "/play/abandon" } else { "/play/abandon-world" });
     }
-    history(out, &names, &f, true);
+    history(out, &names, &f, true, false);
     out.push_str(r#"<a href="/sites">‹ Back to sites</a></section>"#);
     Ok(())
 }
 
+#[test]
+fn rooms_root_is_not_a_pin() {
+    assert_eq!(reason(siteplay::ROOTED), "Rooted");
+    assert_eq!(templates_page::reason(5), "Pinned");
+}
+
 fn reason(code: u32) -> &'static str {
     match code {
+        siteplay::ROOTED => "Rooted",
         siteplay::REPLACED => "Potion replaced by the other step", siteplay::REFUSED => "Potion unavailable",
         _ => templates_page::reason(code),
     }
@@ -174,14 +195,15 @@ fn mitigation(out: &mut String, raw: u32, magic: bool, defence: u32, final_hit: 
         if magic { "magic defence" } else { "defence" }, final_hit);
 }
 
-fn round(out: &mut String, names: &[String], foes: &[Foe], number: usize, row: &Row, open: bool) {
+fn round(out: &mut String, names: &[String], foes: &[Foe], number: usize, row: &Row, open: bool, short: bool) {
     let _ = write!(out, r#"<details class="hunt-round"{}><summary>Round {} · {} <span>{} HP</span></summary>"#,
         if open { " open" } else { "" }, number, action_label(row.action), row.hp);
     if row.reason != 0 {
         let _ = write!(out, r#"<p class="rotation-alert">{} · Intended {}</p>"#, reason(row.reason), action_label(row.intended));
     }
     if row.potion < siteplay::data::NO_POTION {
-        let _ = write!(out, "<p>Consumed 1 × {}", potion_label(row.potion as usize));
+        let verb = if short { "Simulated (no item deducted)" } else { "Consumed" };
+        let _ = write!(out, "<p>{} 1 × {}", verb, potion_label(row.potion as usize));
         if matches!(row.action, 7 | 8) {
             let _ = write!(out, " · Restored {:.2} {}", f64::from_bits(row.restored.to_bits()),
                 if row.action == 7 { "stamina" } else { "mana" });
@@ -230,13 +252,13 @@ fn round(out: &mut String, names: &[String], foes: &[Foe], number: usize, row: &
     out.push_str("</p></details>");
 }
 
-fn history(out: &mut String, names: &[String], f: &Fight, newest: bool) {
+fn history(out: &mut String, names: &[String], f: &Fight, newest: bool, short: bool) {
     if f.log.is_empty() { return; }
     out.push_str(r#"<h2>Round history</h2><div class="log">"#);
     if newest {
-        for (i, row) in f.log.iter().enumerate().rev() { round(out, names, &f.foes, i + 1, row, i + 1 == f.log.len()); }
+        for (i, row) in f.log.iter().enumerate().rev() { round(out, names, &f.foes, i + 1, row, i + 1 == f.log.len(), short); }
     } else {
-        for (i, row) in f.log.iter().enumerate() { round(out, names, &f.foes, i + 1, row, false); }
+        for (i, row) in f.log.iter().enumerate() { round(out, names, &f.foes, i + 1, row, false, short); }
     }
     out.push_str("</div>");
 }
@@ -257,7 +279,7 @@ pub fn report(out: &mut String, g: &Game, r: &Report) -> Outcome<()> {
         if room.by_hand { "Fought by hand" } else { "Automatic battle" }, f.rounds, plural(f.rounds), if end.short { 0 } else { price });
     event_page::active(out, &room.marks, true);
     if end.short {
-        let _ = write!(out, r#"<p class="notice">The fight was over, but you no longer had the {} turns for this room. It is lost without a cost or a reward, and the enemies you beat in it are back.</p>"#, price);
+        let _ = write!(out, r#"<p class="notice">The fight was over, but you no longer had the {} turns for this room. It is lost without a cost or a reward, and only enemies still at the site can be fought again.</p>"#, price);
     } else if f.outcome != 2 {
         hunt_rewards(out, &end.paid, end.paid.iter().map(|&n| progression::compute_character(n)).sum());
         if end.fresh == 0 { out.push_str("<br>The enemies had already left the site, so there is no reward."); }
@@ -279,7 +301,7 @@ pub fn report(out: &mut String, g: &Game, r: &Report) -> Outcome<()> {
         } else { let _ = write!(out, "<p><b>You escaped with {} HP.</b></p>", l.hp); }
         let _ = write!(out, "<p>Lost {} gold · {} gold remaining.</p>", amount(l.lost as u64), amount(l.remaining as u64));
         if f.outcome == 2 {
-            out.push_str(if room.by_hand { "<p>No XP this attempt. Everyone you fought here is back at full HP. Retrying charges the turn cost again.</p>" }
+            out.push_str(if room.by_hand { "<p>No XP this attempt. No kills were saved. Only enemies still at the site return at full HP. Another fight costs turns again.</p>" }
                 else { "<p>No XP this attempt. Defeated foes stay down. Survivors return at full HP. Retrying charges the turn cost again.</p>" });
         }
     }
@@ -289,8 +311,8 @@ pub fn report(out: &mut String, g: &Game, r: &Report) -> Outcome<()> {
     }
     onward(out, g, room.zone, room.id, r#"<a href="/templates">Templates</a>"#);
     let _ = write!(out, "<h2>Combat summary</h2><p>Hits dealt {} · Hits taken {}<br>Your HP {} → {} · Stamina {} → {} · Mana {} → {}</p>",
-        f.player_hits, f.mob_hits, room.hp, f.hp, room.stamina, whole(f.stamina), room.mana, whole(f.mana));
-    history(out, &names(room), &f, false);
+        f.player_hits, f.mob_hits, room.hero.hp, f.hp, room.hero.stamina, whole(f.stamina), room.hero.mana, whole(f.mana));
+    history(out, &names(room), &f, false, end.short);
     out.push_str(r#"<a href="/sites">‹ Back to sites</a></section>"#);
     Ok(())
 }
@@ -303,10 +325,17 @@ pub fn banner(out: &mut String, g: &Game, now: u64) {
 }
 
 /// The second way into a room, next to the automatic fight.
-pub fn offer(out: &mut String, g: &Game, v: &View, forest: bool, id: u32, room: u32) {
+pub fn offer(out: &mut String, g: &Game, v: &View, forest: bool, id: u32, plan: &sitegate::Plan, time: u64) {
     let _ = write!(out, r#"<form method="post" action="/play/site-start"><input type="hidden" name="rev" value="{}">
 <input type="hidden" name="map" value="{}"><input type="hidden" name="site" value="{}">
 "#, g.version, !forest as u32, id);
-    settings::start_button(out, g, v, &format!("Fight room {} at site #{} by hand", room, id), &format!("Fight room {} by hand", room));
+    if let Some(o) = site_fight::current(g, time).filter(|o| (o.room.forest(), o.room.id) == (forest, id)) {
+        let _ = write!(out, r#"<input type="hidden" name="resume" value="1"><button>Resume room {} by hand</button>"#, o.room.room);
+    } else {
+        let _ = write!(out, r#"<input type="hidden" name="room" value="{}"><input type="hidden" name="count" value="{}">"#,
+            plan.room, plan.count);
+        settings::start_button(out, g, v, &format!("Fight room {} at site #{} by hand", plan.room, id),
+            &format!("Fight room {} by hand", plan.room));
+    }
     out.push_str("</form>");
 }

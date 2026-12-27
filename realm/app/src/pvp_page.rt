@@ -107,10 +107,9 @@ impl View<'_> {
 
     // The active title stands before the rest of the line, as in Rankings.
     fn title(&self, id: u32) -> String {
-        match self.all.get(id as usize - 1) {
-            Some(player) if !player.title.is_empty() => format!("<bdi>{}</bdi> · ", escape_html(player.title)),
-            _ => String::new(),
-        }
+        let mut out = String::new();
+        crate::badge_page::ranked(&mut out, self.all.get(id as usize - 1).and_then(|p| p.title.as_ref()));
+        out
     }
 
     fn rating(&self, out: &mut String) -> Outcome<()> {
@@ -150,9 +149,11 @@ impl View<'_> {
     }
 
     fn report(&self, out: &mut String, n: &Notice) {
-        let r = &n.report;
-        let _ = write!(out, r#"<p>Style: {} | Armor: {} | Power: {} (You: {})<br>Rotation: {} actions ({}A/{}D/{}S) | Stamina: {} | Mana: {}<br>Scouted {}</p>"#,
-            STYLES[r.style as usize], ARMOUR[r.armour as usize], r.power, r.mine, r.slots, r.kinds[0], r.kinds[1], r.kinds[2],
+        let mut r = n.report;
+        // Old scouting reports stored an empty template literally.
+        if r.slots == 0 { r.slots = 1; r.kinds = [1, 0, 0]; }
+        let _ = write!(out, r#"<p>Style: {} | Armor: {} | Power: {} (You: {})<br>Rotation: {} action{} ({}A/{}D/{}S) | Stamina: {} | Mana: {}<br>Scouted {}</p>"#,
+            STYLES[r.style as usize], ARMOUR[r.armour as usize], r.power, r.mine, r.slots, if r.slots == 1 { "" } else { "s" }, r.kinds[0], r.kinds[1], r.kinds[2],
             r.stamina, r.mana, moment(n.at));
     }
 
@@ -317,7 +318,7 @@ impl View<'_> {
     }
 
     fn spar(&self, out: &mut String, friend: u32) -> Outcome<()> {
-        if !self.group.befriended(self.actor, friend) { return Err("NOT_FOUND"); }
+        let edge = self.group.friendship(self.actor, friend).ok_or("NOT_FOUND")?;
         let name = self.name(friend)?;
         let turns = self.g.view(self.now)?.turns;
         if let Some(m) = self.state.spars.iter().find(|m| m.actors == [self.actor, friend]) {
@@ -331,7 +332,10 @@ impl View<'_> {
             name, pvp::SPAR, name);
         if turns < pvp::SPAR as u64 {
             let _ = write!(out, "<p>You have {} turns.</p><button disabled>Spar ({} turns)</button>", amount(turns), pvp::SPAR);
-        } else { gear_form(out, self.g.version, "/play/arena-spar", "target", friend, &format!("Spar ({} turns)", pvp::SPAR)); }
+        } else {
+            let _ = write!(out, r#"<form method="post" action="/play/arena-spar"><input type="hidden" name="rev" value="{}"><input type="hidden" name="target" value="{}"><input type="hidden" name="friendship" value="{}"><button>Spar ({} turns)</button></form>"#,
+                self.g.version, friend, edge.id, pvp::SPAR);
+        }
         out.push_str(r#"<a href="/friends">Back to Friends</a></section>"#);
         Ok(())
     }
@@ -474,6 +478,23 @@ mod tests {
     }
 
     #[test]
+    fn the_ladder_keeps_the_equipped_title_style() {
+        let group = group();
+        let at = group.created + 3_600_000;
+        let wild = fighter("Hazel", group.created);
+        let g = wild.change(wild.version, Action::Travel(0), at).unwrap().0;
+        let mut all = people(&[12, 12, 12]);
+        let mut rival = g.clone();
+        rival.badges = Some(crate::honors::Record::new(&rival, at));
+        rival.badges.as_mut().unwrap().book.active = 10;
+        all[1] = Summary::from_game(&rival);
+        for path in ["/arena", "/arena/rankings"] {
+            let html = render(&group, &State::new(&group), 1, &g, &all, path, at, Shown::Nothing).unwrap();
+            assert!(html.contains(r#"<span class="honor rare">Champion</span>"#));
+        }
+    }
+
+    #[test]
     fn the_ladder_offers_only_what_the_rules_allow() {
         let group = group();
         let born = group.created;
@@ -502,10 +523,10 @@ mod tests {
         assert_eq!(opponents(&struck, &all, 1, at + 6 * 3_600_000 - 1).unwrap(), vec![3]);
         assert_eq!(opponents(&struck, &all, 1, at + 6 * 3_600_000).unwrap(), vec![3, 2]);
         // Only a member with an active title shows one.
-        all[1].title = "Hero \"<&>";
+        all[1].title = Some(badges::Definition { honor:"Hero \"<&>", ..badges::definition(1).unwrap() });
         for (path, line) in [("/arena", "Rating: 1000 | Lv.12"), ("/arena/rankings", "Level 12")] {
             let page = render(&group, &state, 1, &g, &all, path, at, Shown::Nothing).unwrap();
-            let named = format!("<p><bdi>{}</bdi> · {}</p>", escape_html(all[1].title), line);
+            let named = format!(r#"<p><bdi><span class="honor uncommon">{}</span></bdi> · {}</p>"#, escape_html(all[1].title.unwrap().honor), line);
             assert!(page.contains(&named) && page.contains(&format!("<p>{}</p>", line)) && page.matches("<bdi>").count() == 1);
         }
         // Whoever pays for a report sees it, also when the target is not on the ladder.
@@ -516,6 +537,7 @@ mod tests {
         }
         for (to, briar, cedar) in [(2, 1, 0), (3, 1, 1)] {
             let page = render(&group, &told, 1, &g, &people(&[12, 12, 9]), "/arena", at, Shown::Report(to)).unwrap();
+            assert!(page.contains("Rotation: 1 action (1A/0D/0S)"));
             assert_eq!((page.matches("Power: 32 ").count(), page.matches("Power: 33 ").count()), (briar, cedar));
         }
         // Nobody else can stand in for the member, and strangers have no spar.

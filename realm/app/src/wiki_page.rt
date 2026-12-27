@@ -30,10 +30,9 @@ mod tests {
             let (status, html) = answer(&path, "/characters").unwrap();
             assert!(status == 200 && html.contains("href=\"/characters\">Back to the game</a>"), "{}", path);
             assert!(!html.contains("<script") && !html.contains("<form") && !html.contains("name=\"rev\""));
-            println!("{}\n", html);
             pages += 1;
         }
-        println!("{} pages", pages);
+        assert_eq!(pages, 34);
         for path in ["/wiki/", "/wiki/combat", "/wiki/combat/", "/wiki/combat/damage/", "/wiki/Combat/damage", "/wiki/combat/damage2"] {
             let (status, html) = answer(path, "/").unwrap();
             assert!(status == 404 && html.contains("<small>NOT_FOUND</small>") && html.contains("href=\"/wiki\">Back to the wiki</a>"), "{}", path);

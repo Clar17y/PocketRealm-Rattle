@@ -104,10 +104,10 @@ fn net(bet: Bet, n: u32) -> String {
 
 // The board and each list have a form of their own. In one form a browser would
 // also miss the choice in a closed list, where it cannot show the reader anything.
-fn board(out: &mut String, g: &Game, closed: Option<&str>, closing: bool, open: usize, piles: &[String], won: Option<u32>) {
+fn board(out: &mut String, g: &Game, spin: u32, closed: Option<&str>, closing: bool, open: usize, piles: &[String], won: Option<u32>) {
     let off = if closed.is_some() { " disabled" } else { "" };
     let last = g.casino.bets.last().map(|b| b.1).or_else(|| g.casino.past.first().map(|p| p.3)).unwrap_or(10);
-    let start = format!(r#"<form method="post" action="/play/casino-bet#news"><input type="hidden" name="rev" value="{}">"#, g.version);
+    let start = format!(r#"<form method="post" action="/play/casino-bet#news"><input type="hidden" name="rev" value="{}"><input type="hidden" name="spin" value="{}">"#, g.version, spin);
     // Enter in the field presses the first button, so the stakes come after it.
     let mut end = format!(r#"<div class="pay"><div{}><div class="row"><label>Bet amount <input type="number" name="amount" min="1" max="1000" value="{}" required{}></label>
 <button{}>{}</button></div><div class="stakes">"#, if closing { r#" class="till""# } else { "" }, last, off, off, closed.unwrap_or("Place bet"));
@@ -187,7 +187,7 @@ fn history(out: &mut String, latest: u32, known: &[u32]) {
     out.push_str(r#"<ol class="spins">"#);
     for (i, &n) in shown.iter().enumerate() { chip(out, n, &format!("Spin #{}", latest - i as u32)); }
     let count = |name: &str| shown.iter().filter(|&&n| color(n) == name).count();
-    let _ = write!(out, "</ol><p>{} red · {} black · {} green</p><h2>Hot / Cold <small>last 200 spins</small></h2><div class=\"heat\">",
+    let _ = write!(out, "</ol><p>{} red · {} black · {} green</p><details><summary>Hot / Cold <small>last 200 spins</small></summary><div class=\"heat\">",
         count("Red"), count("Black"), count("Green"));
     let mut counts = [0; 37];
     for (n, total) in counts.iter_mut().enumerate() { *total = casino::tally(n as u32, known); }
@@ -201,7 +201,7 @@ fn history(out: &mut String, latest: u32, known: &[u32]) {
         }
         out.push_str("</ol></div>");
     }
-    out.push_str("</div></section>");
+    out.push_str("</div></details></section>");
 }
 
 fn exchange(out: &mut String, g: &Game, turns: u64) {
@@ -270,10 +270,12 @@ pub fn render(g: &Game, hall: &Hall, now: u64, view: View) -> Outcome<String> {
             else { let _ = write!(out, "<p>You staked {} gold and won nothing.</p>", amount(staked)); }
         }
     }
-    // A finished round is paid before the page is made, unless there is no room for it.
+    // A host pause can defer a payment even when the character has room.
     let waiting = !g.casino.bets.is_empty() && (!playing || result.is_some());
     if waiting {
-        out.push_str(if g.casino.stopped() > now { BEHIND } else if casino_log::paid(g, now).is_some() { FULL } else { LIMIT });
+        out.push_str(if g.casino.stopped() > now { BEHIND }
+            else if hall.group && casino_log::settled(g, now).is_some() { "<p>Settlement is paused. Your bets will be paid when play resumes.</p>" }
+            else if casino_log::paid(g, now).is_some() { FULL } else { LIMIT });
     } else if g.field.gold == 0 && !idle {
         out.push_str(r##"<p>You have no gold. <a href="#exchange">Exchange turns for gold</a></p>"##);
     }
@@ -285,7 +287,7 @@ pub fn render(g: &Game, hall: &Hall, now: u64, view: View) -> Outcome<String> {
         0 => piles(&[], &[]),
         _ => piles(if playing { &mine.bets } else { &[] }, &hall.crowd),
     };
-    board(&mut out, g, closed, phase == 1 && closed.is_none(), open, &piles, result.filter(|_| phase == 3));
+    board(&mut out, g, t.spin(elapsed), closed, phase == 1 && closed.is_none(), open, &piles, result.filter(|_| phase == 3));
     out.push_str(r#"<p><a href="/casino">Look at the table again</a></p></section>"#);
     let mut bets: Vec<(&str, &[Bet])> = hall.crowd.iter().map(|(name, bets)| (name.as_str(), bets.as_slice())).collect();
     if playing { bets.push(("You", mine.bets.as_slice())); }
@@ -315,6 +317,13 @@ mod tests {
     use crate::casino_store::Table;
 
     const NOW: u64 = 1_700_000_000_000;
+
+    #[test]
+    fn access_hot_and_cold_start_folded() {
+        let mut out = String::new();
+        history(&mut out, 1, &[1]);
+        assert!(out.contains("<details><summary>Hot / Cold") && out.contains("</details>"));
+    }
 
     #[test]
     fn every_place_has_one_button_and_the_original_name() {
@@ -352,13 +361,14 @@ mod tests {
             for form in forms(&html) { assert!(form.ends_with(&format!(r#"<div class="stakes">{}</div></div></div>"#, buttons)), "{}", gold); }
         }
         let form = |text: &str| crate::api::form("/play/casino-bet", text).map(|(rev, action)| match action {
-            crate::state::Action::Bet(bet, None) => (rev, bet),
+            crate::state::Action::Bet(bet, 1, None) => (rev, bet),
             _ => panic!("no bet"),
         });
-        assert_eq!(form("rev=7&place=17&amount=33"), Ok((7, (17, 33))));
-        for beside in [0, 33, 5_000] { assert_eq!(form(&format!("rev=7&place=17&amount={}&stake=50", beside)), Ok((7, (17, 50)))); }
-        for text in ["rev=7&place=17&stake=50", "rev=7&place=17&amount=33&stake=", "rev=7&place=17&amount=&stake=50", "rev=7&amount=33&stake=50",
-            "rev=7&place=17&amount=33&stake=50&stake=50", "rev=7&place=17&amount=33&stake=1.5", "rev=7&place=17&amount=33&amount=50"] {
+        assert_eq!(form("rev=7&spin=1&place=17&amount=33"), Ok((7, (17, 33))));
+        assert_eq!(form("rev=7&place=17&amount=33").err(), Some("INVALID_FORM"));
+        for beside in [0, 33, 5_000] { assert_eq!(form(&format!("rev=7&spin=1&place=17&amount={}&stake=50", beside)), Ok((7, (17, 50)))); }
+        for text in ["rev=7&spin=1&place=17&stake=50", "rev=7&spin=1&place=17&amount=33&stake=", "rev=7&spin=1&place=17&amount=&stake=50", "rev=7&spin=1&amount=33&stake=50",
+            "rev=7&spin=1&place=17&amount=33&stake=50&stake=50", "rev=7&spin=1&place=17&amount=33&stake=1.5", "rev=7&spin=1&place=17&amount=33&amount=50"] {
             assert_eq!(form(text).err(), Some("INVALID_FORM"), "{}", text);
         }
     }
@@ -382,7 +392,7 @@ mod tests {
             let mut g = g.clone();
             for &bet in own {
                 let hall = if g.casino.round == 0 { Hall::new(Table::new()) } else { Hall::new(table.clone()) };
-                g = act(&g, crate::state::Action::Bet(bet, Some(crate::casino_log::Seat { hall, word, shared:true })), NOW);
+                g = act(&g, crate::state::Action::Bet(bet, 1, Some(crate::casino_log::Seat { hall, word, shared:true })), NOW);
             }
             let g = crate::casino_log::paid(&g, NOW + at).unwrap_or(g);
             let crowd = others.iter().map(|bets| ("Briar".to_string(), bets.to_vec())).collect();
@@ -420,13 +430,13 @@ mod tests {
     }
 
     #[test]
-    fn the_table_shows_everybody_and_the_number_only_at_the_end() {
+    fn access_the_table_shows_everybody_and_the_number_only_at_the_end() {
         let g = rich("Hazel");
         let word = u32::MAX; // 36, which is red
         let table = Table::new().next(word, NOW).unwrap();
         let seat = crate::casino_log::Seat { hall:Hall::new(Table::new()), word, shared:true };
-        let g = act(&g, crate::state::Action::Bet((36, 100), Some(seat)), NOW);
-        let hall = Hall { crowd:vec![("Briar".to_string(), vec![(38, 7)])], ..Hall::new(table) };
+        let g = act(&g, crate::state::Action::Bet((36, 100), 1, Some(seat)), NOW);
+        let hall = Hall { group:true, crowd:vec![("Briar".to_string(), vec![(38, 7)])], ..Hall::new(table) };
         let see = |g: &Game, at| render(g, &hall, NOW + at, View::Table).unwrap();
         for (at, wait) in [(0, 60), (49_001, 11), (50_000, 10), (59_999, 1)] {
             let html = see(&g, at);
@@ -447,11 +457,11 @@ mod tests {
             assert!(html.contains(text), "{}", text);
         }
         assert!(html.contains(r#"in <span class="clock" style="--left:5000ms"><i>5</i></span>s"#) && html.contains(r#"content="5;url=casino""#));
-        // A payment that is still open lacks room, either for the gold or in the file.
+        // Distinguish a capped purse from a deferred payment that would fit.
         let mut rich = g.clone();
         rich.field.gold = 2_147_483_647;
         assert!(see(&rich, 70_000).contains("until they fit below 2,147,483,647 gold"));
-        assert!(see(&g, 70_000).contains("your save file is full"));
+        assert!(see(&g, 70_000).contains("paused"));
     }
 
     #[test]

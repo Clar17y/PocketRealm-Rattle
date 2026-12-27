@@ -1,0 +1,162 @@
+from Prim.Native.Nat use ℕ, min, ◌+◌, ◌-◌, ◌%◌
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, cond, true, false
+from std.List use List, [], ◌∷◌
+
+-- Channel kinds: 0 World, 1 Zone, 2 Guild, 3 Casino.
+-- Message kinds: 0 player, 1 system, 2 activity.
+
+-- A zone or guild channel is open only to its current occupants. Zero is
+-- no guild, and the only scope of World and Casino.
+abbrev pub access : ℕ → ℕ → ℕ → ℕ → Bool
+access kind scope zone guild =
+    cond (eqb kind 1) (cond (eqb scope 0) false (eqb scope zone))
+    (cond (eqb kind 2) (cond (eqb scope 0) false (eqb scope guild))
+    (cond (ltb kind 4) (eqb scope 0) false))
+
+abbrev pub limit : ℕ → ℕ
+limit kind = cond (eqb kind 0) 2000 1000
+
+-- A wait ends strictly after its length. Zero means never before.
+abbrev pub free : ℕ → ℕ → ℕ → Bool
+free last wait now = cond (eqb last 0) true (ltb (last + wait) now)
+
+-- 0 new, 1 the last form again, 2 stale.
+abbrev pub form : ℕ → ℕ → Bool → ℕ
+form rev count same =
+    cond (eqb rev count) 0 (cond (eqb (rev + 1) count) (cond same 1 2) 2)
+
+-- 0 store, 1 already stored, 2 STALE_FORM, 3 NOT_IN_CHANNEL,
+-- 4 EMPTY_MESSAGE, 5 MESSAGE_TOO_LONG, 6 RATE_LIMITED.
+abbrev pub verdict : ℕ → Bool → ℕ → Bool → ℕ
+verdict form joined units free =
+    cond (eqb form 0)
+        (cond joined
+            (cond (eqb units 0) 4 (cond (ltb 200 units) 5 (cond free 0 6))) 3)
+        form
+
+abbrev pub advance : ℕ → ℕ
+advance revision = cond (ltb revision 4294967295) (revision + 1) 0
+
+abbrev pub expired : ℕ → ℕ → Bool
+expired at now = ltb (at + 172800000) now
+
+-- Filters: 0 all, 1 player, 2 system, 3 activity, 4 all but activity.
+abbrev pub shown : ℕ → ℕ → Bool → Bool
+shown filter kind old =
+    cond (eqb kind 2)
+        (cond (eqb filter 0) (cond old false true)
+            (cond (eqb filter 3) (cond old false true) false))
+        (cond (eqb filter 0) true
+            (cond (eqb filter 4) true (cond (eqb filter 3) false (eqb filter (kind + 1)))))
+
+-- `newer` counts later messages of the same channel and kind, `deeds` later
+-- activity in every channel, because the townspeople look through 200.
+abbrev pub keep : ℕ → ℕ → ℕ → Bool → Bool
+keep kind newer deeds old =
+    cond (eqb kind 2) (cond old false (cond (ltb newer 50) true (ltb deeds 200)))
+        (ltb newer 50)
+
+-- World activity stands in the shelf and is never unread.
+abbrev pub unread : ℕ → ℕ → ℕ → ℕ → Bool
+unread channel kind id mark =
+    cond (ltb mark id) (cond (eqb channel 0) (cond (eqb kind 2) false true) true) false
+
+-- 100 is written as "99+".
+abbrev pub badge : ℕ → ℕ
+badge count = min count 100
+
+-- Rarity: 0 none or unknown, 1 common to 5 legendary. Rare is 3.
+abbrev pub notable : ℕ → Bool
+notable rarity = cond (ltb rarity 3) false (ltb rarity 6)
+
+-- Position from one of the first notable item of the highest rarity, zero
+-- for none. `best` and `at` describe the choice among earlier items.
+abbrev pub choose : List ℕ → ℕ → ℕ → ℕ → ℕ
+choose [] _ at _ = at
+choose (rarity ∷ rest) best at index =
+    cond (notable rarity)
+        (cond (ltb best rarity) (choose rest rarity index (index + 1))
+            (choose rest best at (index + 1)))
+        (choose rest best at (index + 1))
+
+abbrev pub pick : List ℕ → ℕ
+pick loot = choose loot 0 0 1
+
+-- An event without an actor never waits.
+abbrev pub tell : ℕ → ℕ → ℕ → Bool
+tell actor last now = cond (eqb actor 0) true (free last 60000 now)
+
+abbrev pub present : Bool → ℕ → ℕ → ℕ → Bool
+present online kind scope zone =
+    cond online (cond (eqb kind 0) true (cond (eqb kind 1) (eqb scope zone) false)) false
+
+-- Crafts: 0 refining, 1 alchemy, 2 tanning, 3 weaving, 4 weaponsmithing,
+-- 5 armorsmithing, 6 leatherworking, 7 tailoring, 8 jewelcrafting.
+-- Roles: 1 smith, 2 artisan, 3 jeweller, 4 herbalist, 5 storekeeper,
+-- 6 captain of the guard, 7 quest board, 0 everybody who never reacts.
+abbrev pub craftsman : ℕ → ℕ
+craftsman craft =
+    cond (eqb craft 0) 1 (cond (eqb craft 1) 4 (cond (ltb craft 4) 2
+    (cond (ltb craft 6) 1 (cond (ltb craft 8) 2 (cond (eqb craft 8) 3 0)))))
+
+-- Events: 0 rare loot, 1 fine craft, 2 zone discovery, 3 achievement,
+-- 4 boss defeat. `own` says that the listener did it.
+abbrev pub concerns : ℕ → ℕ → ℕ → Bool → Bool
+concerns role event craft own =
+    cond (eqb event 0) (cond (eqb role 5) own false)
+    (cond (eqb event 1) (cond (eqb role 0) false (cond (eqb role (craftsman craft)) own false))
+    (cond (eqb event 2) (eqb role 6)
+    (cond (eqb event 3) (eqb role 7)
+    (cond (eqb event 4) (eqb role 6) false))))
+
+-- 0 look at the next activity, 1 mention this one, 2 give up. `looked`
+-- counts all that were passed, also those `said` before.
+abbrev pub mention : ℕ → Bool → Bool → ℕ
+mention looked said concerned = cond (ltb looked 200) (cond said 0 (cond concerned 1 0)) 2
+
+-- Occasions: 0 greeting, 1 idle talk, 2 and 3 answers, 4 farewell.
+
+-- A visit ends after two minutes without a look.
+abbrev pub stays : ℕ → ℕ → Bool
+stays seen now = cond (ltb now seen) false (ltb (now - seen) 120000)
+
+abbrev pub cached : ℕ → ℕ → Bool
+cached asked now = cond (ltb now asked) false (ltb (now - asked) 10000)
+
+-- The farewell timer fires first when an answer ends exactly at one minute.
+abbrev pub displaced : ℕ → ℕ → ℕ → Bool
+displaced previous stay said =
+    cond (ltb previous 60000) (cond (ltb stay 60000) false (eqb (stay - 50000) said)) false
+
+-- Ten seconds after the greeting or an answer comes idle talk, a minute after
+-- the visit began the farewell. The latest of these moments decides.
+abbrev pub occasion : ℕ → ℕ → ℕ → ℕ
+occasion stay said first =
+    cond (ltb said 10000)
+        (cond (ltb stay 60000) first (cond (ltb (stay - 60000) said) 4 first))
+        (cond (ltb stay 60000) 1 (cond (ltb (stay - 60000) (said - 10000)) 4 1))
+
+abbrev pub age : ℕ → ℕ → ℕ → ℕ
+age occasion stay said =
+    cond (eqb occasion 1) ((said - 10000) % 20000)
+        (cond (eqb occasion 4) (stay - 60000) said)
+
+-- A line is true once the player has heard it.
+abbrev pub left : List Bool → ℕ
+left [] = 0
+left (known ∷ rest) = cond known (left rest) (left rest + 1)
+
+-- The position of the unheard line with number `lot`, counted from zero.
+abbrev pub nth : List Bool → ℕ → ℕ → ℕ
+nth [] _ index = index
+nth (known ∷ rest) lot index =
+    cond known (nth rest lot (index + 1))
+        (cond (eqb lot 0) index (nth rest (lot - 1) (index + 1)))
+
+abbrev pub draw : List Bool → ℕ → ℕ
+draw heard lot =
+    cond (ltb 1000 (length heard)) 0
+        (cond (eqb (left heard) 0) (cond (eqb (length heard) 0) 0 (lot % length heard))
+            (nth heard (lot % left heard) 0))

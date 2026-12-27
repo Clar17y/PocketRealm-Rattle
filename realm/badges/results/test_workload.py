@@ -37,10 +37,10 @@ def response(name, mode):
     if mode == "unlock":
         html += f'<div role="status">Achievement unlocked · <a href="{base}{PAGE}">Prospector</a></div>'
     if mode in POSTS:
-        loot = {"mine": "6 × Copper Ore · 2 × Rough Ruby · +30 Mining XP · +9",
-                "chop": "3 × Oak Log · +15 Woodcutting XP · +4",
-                "unlock": "1 × Oak Log · +5 Woodcutting XP · +1",
-                "later": "2 × Oak Log · +10 Woodcutting XP · +3"}[mode]
+        loot = {"mine": "6 × Copper Ore · 2 × Rough Ruby · Depleted · +30 Mining XP · +9",
+                "chop": "3 × Oak Log · 3 left at this spot · +15 Woodcutting XP · +4",
+                "unlock": "1 × Oak Log · 2 left at this spot · +5 Woodcutting XP · +1",
+                "later": "2 × Oak Log · Depleted · +10 Woodcutting XP · +3"}[mode]
         html += (f'<div role="status">Saved · Gathered {loot} character XP · Spent {POSTS[mode][1]} turns'
                  f' · {turns:,} remaining</div>')
     if mode in POSTS or mode == "home":
@@ -50,7 +50,7 @@ def response(name, mode):
                 continue
             html += (f'<form method="post" action="{base}/play/gather">'
                      f'<input type="hidden" name="player" value="{name}">'
-                     f'<input type="hidden" name="rev" value="{rev}">'
+                     f'<input type="hidden" name="rev" value="{rev}"><input type="hidden" name="terms" value="0-0-0">'
                      f'<input type="hidden" name="node" value="{node}">'
                      '<input type="number" name="turns" min="30" max="95040" value="30" required>'
                      f'<button aria-label="Gather {item}">Gather</button></form>')
@@ -124,6 +124,8 @@ class Workload(unittest.TestCase):
             ("mine", 'name="rev" value="2"', 'name="rev" value="1"'),
             ("mine", 'name="node" value="1"', 'name="node" value="0"'),
             ("mine", "2 × Rough Ruby", "1 × Rough Ruby"),
+            ("mine", "Depleted", "1 left at this spot"),
+            ("chop", "3 left at this spot", "Depleted"),
             ("chop", "<button", "<button disabled"),
             ("chop", 'name="turns"', 'name="turns" readonly'),
             ("near", "9 / 10<", "10 / 10<"),

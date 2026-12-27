@@ -1,0 +1,22 @@
+from Prim.Native.Nat use ℕ, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from native.Nat use mul-le-mul
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Path use ap, refl, ◌≡◌
+
+pub append_assoc : {A : Type 0} (a b c : List A) → (a ++ b) ++ c ≡ a ++ (b ++ c)
+append_assoc [] _ _ = refl
+append_assoc (x ∷ a) b c = ap (x ∷◌) (append_assoc a b c)
+
+pub append_nothing : {A : Type 0} (a : List A) → a ++ [] ≡ a
+append_nothing [] = refl
+append_nothing (x ∷ a) = ap (x ∷◌) (append_nothing a)
+
+-- A stack has at most a million units, so a price of 32 bits can't overflow the product.
+pub worth_bound : (units price : ℕ) → units ≤ 1000000 → price < 4294967296 → units * price ≤ 4294967295000000
+worth_bound units price few low =
+    let high : price ≤ 4294967295 = omega only low in
+    let product : units * price ≤ 1000000 * 4294967295 = mul-le-mul few high in
+    omega only product
+
+pub ruleset default_tactic = (with_elements, append_assoc, append_nothing, worth_bound)

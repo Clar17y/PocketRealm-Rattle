@@ -14,7 +14,7 @@ from build_restart import journal, player
 from compare import canonical, check, request
 from gear_compare import encode
 from gear_restart import EQUIP, FIGHT, JOURNEY, REMOVE, REPAIR, ROOM, hp
-from hunt_compare import compare_bytes
+from hunt_compare import before_history, compare_bytes
 from hunt_restart import patch
 from journey_bench import word
 from lifecycle import NOW, error, fixture, frame, ok, preserved, refused_start, reject
@@ -225,7 +225,7 @@ def earned(binary, assets):
             logs["/room-log"] = room
             for marker in ("Site cleared", "Site #3 · Room 4 of 4", "Alpha Pelt Chest", "<summary>Round 1 "):
                 check("wolf chest " + marker, marker in room, True)
-            cleared = save.read_bytes()
+            cleared = before_history(save.read_bytes())
             check("PR10 receipt", cleared.startswith(b"PR10 1 0 0 "), True)
             check("one earned chest", world_goods(cleared)[chest], [1, 0])
         with resume(binary, assets, save, NOW, (WORLD_ROOM, dict(rev=37, site=3))) as port:
@@ -242,7 +242,7 @@ def earned(binary, assets):
                          'name="slot" value="104"'):
                 check("mixed gear " + text, text in page, True)
             check("no free healing", hp(port), (old_hp, 143, None))
-            raw = save.read_bytes()
+            raw = before_history(save.read_bytes())
             head = rack(2, [(item, 12000, 120, 1)]) + profile(stats)
             check("PR12 over PR11 and PR10", raw.startswith(head + b"PR10 "), True)
             other = world_goods(cleared)
@@ -261,7 +261,7 @@ def earned(binary, assets):
             hunt = journal(submit(port, FIGHT, 43, mob=11))
             logs["/encounter"] = hunt
             check("mixed hunt", "Your HP 143 →" in hunt and "<summary>Round 1 " in hunt, True)
-            hunted = save.read_bytes()
+            hunted = before_history(save.read_bytes())
             loss = belt_wear(hunted) - belt_wear(cleared)
             check("same armor loss", int(hunted.split()[4]), 12000-loss)
             logs["/journey"] = journal(submit(port, JOURNEY, 44, tier=1, turns=100))
@@ -275,7 +275,7 @@ def earned(binary, assets):
             bits = (8, 16, 32)
             expected = rack(2, past={b:worn(chest=34) for b in bits})
             expected += profile((6, 1, 0, 0, 0, 0), {b:stats for b in bits})
-            check("both historical profiles", save.read_bytes().startswith(expected + b"PR10 "), True)
+            check("both historical profiles", before_history(save.read_bytes()).startswith(expected + b"PR10 "), True)
             logs_match(port, save, logs)
         with preserved(save), resume(binary, assets, save, NOW+1) as port:
             reject(port, save, EQUIP, dict(rev=50, item=item), 404, "NOT_FOUND")
@@ -327,7 +327,7 @@ def forest(binary, assets):
             check("two hits", "Hits dealt 2 · Hits taken 1" in room, True)
             past = {2:worn(20, gloves=7)}
             rows = [(blade, 0, 110, 1), (gloves, 7997, 80, 1)]
-            after = save.read_bytes()
+            after = before_history(save.read_bytes())
             check("distinct wear", after.startswith(rack(3, rows, past) + b"PR9 "), True)
             check("legacy slots and masks", base_fields(after)[249:256], [0, 6, 11, 0, 0, 6, 0])
         with resume(binary, assets, save, NOW, (ROOM, dict(rev=38, site=22))) as port:
@@ -335,7 +335,7 @@ def forest(binary, assets):
             check("broken still worn", "Broken" in page and 'name="slot" value="101"' in page, True)
             logs["/encounter"] = journal(submit(port, FIGHT, 39, mob=1))
             past[1] = worn(gloves=7)
-            after = save.read_bytes()
+            after = before_history(save.read_bytes())
             current = 8000 - belt_wear(after)
             check("gloves never healed", 0 < current <= 7997, True)
             rows[1] = (gloves, current, 80, 1)
@@ -343,7 +343,7 @@ def forest(binary, assets):
             submit(port, EQUIP, 40, item=key(20))
             rows[0] = (blade, 0, 110, 0)
             rows.append((spare, 11000, 110, 1))
-            check("independent copies", save.read_bytes().startswith(rack(4, rows, past) + b"PR9 "), True)
+            check("independent copies", before_history(save.read_bytes()).startswith(rack(4, rows, past) + b"PR9 "), True)
             submit(port, EQUIP, 41, item=1)
             reject(port, save, REMOVE, dict(rev=42, slot=107), 404, "NOT_FOUND")
             logs["/journey"] = journal(submit(port, JOURNEY, 42, turns=100, tier=1))
@@ -351,7 +351,7 @@ def forest(binary, assets):
             submit(port, EQUIP, 43, item=16)
             for rev, item in enumerate((blade, gloves, spare), 44):
                 submit(port, DISCARD, rev, item=item+18, quantity=1, stash=0)
-            final = save.read_bytes()
+            final = before_history(save.read_bytes())
             check("deleted gear history", final.startswith(rack(4, past=past) + b"PR9 "), True)
             check("legacy restored", base_fields(final)[249:256], [1, 6, 11, 16, 6, 6, 7])
             logs_match(port, save, logs)
@@ -384,12 +384,12 @@ def poison(binary, assets):
             check("poison win", "Site cleared" in room and "poison took your last HP" in room, True)
             check("not recovering", hp(port), (0, 125, None))
             expected = rack(2, [(item, 0, 100, 1)], past)
-            check("last hit broke ring", save.read_bytes().startswith(expected + b"PR10 "), True)
+            check("last hit broke ring", before_history(save.read_bytes()).startswith(expected + b"PR10 "), True)
             reject(port, save, WORLD_ROOM, dict(rev=38, site=4), 400, "NO_HP")
         with resume(binary, assets, save, NOW) as port:
             submit(port, REMOVE, 38, slot=109)
             submit(port, DISCARD, 39, item=item+18, quantity=1, stash=0)
-            check("room outlives ring", save.read_bytes().startswith(rack(2, past=past) + b"PR10 "), True)
+            check("room outlives ring", before_history(save.read_bytes()).startswith(rack(2, past=past) + b"PR10 "), True)
         for elapsed, points in [(1666, 0), (1667, 1)]:
             with preserved(save), resume(binary, assets, save, NOW+elapsed) as port:
                 check("passive health", hp(port), (points, 125, None))

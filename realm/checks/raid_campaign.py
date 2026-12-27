@@ -232,7 +232,7 @@ class Story:
     def press(self, actor, verb, form=None):
         """Send one form and give the original the same order. Both must answer alike. Tells whether they accept."""
         path, fields = form
-        values = {key: int(value) for key, value in fields if key not in ("csrf", "player")}
+        values = {key: int(value) for key, value in fields if key not in ("csrf", "player", "terms")}
         what = {key: values[key] for key in ("run", "tier", "choice") if key in values}
         if verb == "target":
             what["choice"] = what["choice"] - 1 if what["choice"] else NOBODY
@@ -411,11 +411,21 @@ class Story:
     def control(self, tries):
         """Change single bits of the record. The comparison must notice every one."""
         raw, people = self.path(RAIDS).read_bytes(), self.people()
-        for at in self.rng.sample(range(len(raw)), min(tries, len(raw))):
+        # Keep the same sample of the original fields. This generator also
+        # chooses the orders after the test, including a wrong-guild sign-up.
+        count = raid_restart.head(PEOPLE) + 17 + 4*len(PEOPLE)
+        runs = int.from_bytes(raw[count:count+2], "little")
+        end = len(raw) - 8*runs
+        for at in self.rng.sample(range(end), min(tries, end)):
             wrong = bytearray(raw)
             wrong[at] ^= 1 << self.rng.randrange(8)
             require(not self.same(wrong, people), "a changed bit is noticed")
             self.counts["changed bits"] += 1
+        # Check each launch roster separately, without consuming a draw.
+        for at in range(end, len(raw), 8):
+            wrong = bytearray(raw)
+            wrong[at] ^= 1
+            require(not self.same(wrong, people), "a changed invitation is noticed")
         self.agree()
 
 

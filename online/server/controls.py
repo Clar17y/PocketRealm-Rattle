@@ -153,11 +153,7 @@ def trial_edits():
     helper = trial_faults()
     for name in ("works/src/act.rt", "works/src/board.rt", "app/src/lib.rt"):
         text = (ONLINE / name).read_text(encoding="utf8")
-        if name == "app/src/lib.rt" and "if (sent && workers.finished()" in text:
-            token = "if (sent && workers.finished()"
-            changed = helper.replace(text, token, 'if ' + helper.switch("stop") + ' || (sent && workers.finished()')
-        else:
-            changed = helper.change(name, text)
+        changed = helper.change(name, text)
         if name == "works/src/act.rt":
             # Enqueue the letter before knowing whether the write commits.
             changed = helper.replace(changed, "self.delivery = Some(Box::new(enqueue));",

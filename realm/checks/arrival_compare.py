@@ -300,6 +300,7 @@ def replay(binary, assets, o, rounds):
                             if path == CREATE:
                                 check("created at Forest Edge", f'<h1>{o["location"]["name"]}</h1>' in receipt, True)
                             actual = file.read_bytes()
+                            check("no fights or salvage on arrival", b"PR51" in actual.split(), False)
                             compare_bytes(actual, raw)
                             digest.update(actual)
                             saves[file] = file.stat(), raw

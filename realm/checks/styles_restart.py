@@ -15,7 +15,7 @@ from build_restart import journal
 from compare import canonical, check, encode, instance, request, server
 from gear_compare import encode as campaign
 from gear_restart import EQUIP, FIGHT, JOURNEY, REMOVE, REPAIR, ROOM, hp
-from hunt_compare import compare_bytes
+from hunt_compare import before_history, compare_bytes
 from hunt_restart import patch
 from journey_bench import word
 from lifecycle import (HERO, NOW, RECOVER, REST, error, fixture, frame, ok,
@@ -131,7 +131,7 @@ def ownership(binary, assets):
             head = practice() + rack(2, [starter(1)])
             compare_bytes(save.read_bytes(), head + packed(state, **pending))
             storage(port, save, 26, sessions=[1])
-            reject(port, save, TRAVEL, dict(rev=38, destination=1), 400, "OVER_ENCUMBERED")
+            reject(port, save, TRAVEL, dict(rev=38, destination=1), 409, "PENDING_LOOT")
             reject(port, save, SELL, dict(rev=38, item=BOW), 400, "NOT_SELLABLE")
             submit(port, "/play/deposit", 38, item=BOW+18, quantity=1)
             state["rev"] = 39
@@ -148,6 +148,9 @@ def ownership(binary, assets):
             compare_bytes(save.read_bytes(), practice() + rack(3, [starter(2, 2)]) + packed(state, **pending))
             reject(port, save, EQUIP, dict(rev=41, item=BOW), 404, "NOT_FOUND")
             logs_match(port, save, {"/journey": old})
+        # Once the loot expires, the extra weapon still blocks travel.
+        with resume(binary, assets, save, NOW+600_000) as port:
+            reject(port, save, TRAVEL, dict(rev=41, destination=1), 400, "OVER_ENCUMBERED")
 
     # A broken tier-one weapon costs 75 turns. One point of maximum
     # guarantees destruction regardless of the repair draw.
@@ -218,7 +221,7 @@ def knockout(binary, assets):
             log = journal(submit(port, FIGHT, 39, mob=10))
             check("boar defeat", "Knocked out" in log and "Defend" in log, True)
             check("recovery cost", hp(port), (0, 125, 125))
-            raw = save.read_bytes()
+            raw = before_history(save.read_bytes())
             rows = [(*blade[:3], 0), starter(2, 2, 1)]
             check("default form, staff history", raw.startswith(practice() + rack(3, rows, {1: worn(43)})), True)
             fields = base_fields(raw)
@@ -428,9 +431,9 @@ def retained_pairs(binary, assets):
     with fixture(campaign(s)) as save:
         with resume(binary, assets, save, NOW) as port:
             submit(port, JOURNEY, 37, turns=100, tier=1)
-            check("first character award", save.read_bytes().split()[23], b"1")
+            check("first character award", before_history(save.read_bytes()).split()[23], b"1")
             submit(port, ROOM, 38, site=22)
-            both = save.read_bytes()
+            both = before_history(save.read_bytes())
             check("cumulative character XP", both.split()[23], b"3")
     yield "combined character awards", both, patch(both, {22: 2})
 
