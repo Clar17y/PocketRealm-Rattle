@@ -118,8 +118,8 @@ fn preview(tx: &mut Tx<'_>, row: EncounterSite, state: Site, zone: String, famil
             let (hp, _) = vitals(&template, mob, effects.multipliers.mob_hp)?;
             (template.name, hp)
         } else { ("Unknown".to_string(), 0u32) };
-        current.push(object! { "slot": f64::from(mob.slot), "name": name, "role": mob.role.clone(),
-            "prefix": mob.prefix.clone(), "hp": hp, "maxHp": hp });
+        current.push(object! { "slot": f64::from(mob.slot), "name": name, "prefix": mob.prefix.clone(),
+            "role": mob.role.clone(), "hp": hp, "maxHp": hp });
     }
     let counts: Vec<Json> = rooms.into_iter().map(|(r, (alive, total))| {
         object! { "room": f64::from(r), "alive": alive, "total": total }

@@ -114,11 +114,13 @@ impl Room {
             self.consumed.push(text(bottle, "id")?.to_string());
         }
         let log = journal(&self.base, f, row, before)?;
-        if f.by_hand { self.logs.push(log.clone()); }
-        let mut reply = object! { "roundNumber": f.rounds, "playerState": player(f) };
-        put(&mut reply, if f.by_hand { "roundLog" } else { "log" }, log);
-        put(&mut reply, "mobStates", self.states()?);
-        Ok(reply)
+        let state = player(f);
+        if f.by_hand {
+            self.logs.push(log.clone());
+            Ok(object! { "roundNumber": f.rounds, "roundLog": log, "mobStates": self.states()?, "playerState": state })
+        } else {
+            Ok(object! { "roundNumber": f.rounds, "playerState": state, "log": log, "mobStates": self.states()? })
+        }
     }
 }
 
@@ -135,13 +137,17 @@ fn journal(base: &Json, f: &Fight, row: &siteplay::Row, initial: usize) -> Work<
     for s in row.strikes.iter().filter(|s| !s.jumped) {
         let m = member(base, s.foe)?;
         let mut attack = object! { "entryType": "attack", "playerId": id, "username": user,
-            "actionId": a.id, "actionLabel": a.name, "targetMobId": text(m, "mobId")?, "targetMobName": text(m, "display")?,
-            "attackerHitScore": s.aim.score, "defenderAvoidScore": s.aim.avoid, "staminaCost": a.stamina, "manaCost": a.mana,
-            "hit": s.landed, "crit": s.critical };
+            "actionId": a.id, "actionLabel": a.name, "targetMobId": text(m, "mobId")?, "targetMobName": text(m, "display")? };
         if let Some(word) = s.aim.word {
             put(&mut attack, "hitChance", real(s.aim.chance()));
             put(&mut attack, "hitRollValue", real(wilds::draw(word)));
         }
+        put(&mut attack, "attackerHitScore", s.aim.score);
+        put(&mut attack, "defenderAvoidScore", s.aim.avoid);
+        put(&mut attack, "staminaCost", a.stamina);
+        put(&mut attack, "manaCost", a.mana);
+        put(&mut attack, "hit", s.landed);
+        put(&mut attack, "crit", s.critical);
         if s.landed {
             put(&mut attack, "damageRoll", s.raw);
             put(&mut attack, "totalDamage", s.damage);
