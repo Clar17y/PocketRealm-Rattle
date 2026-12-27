@@ -65,8 +65,10 @@ keys local to the copy. Activation checks status, starter and content, then any 
 Closure cancels active events only in that season's zones. Archive and hall pages are public for
 one hour in HTTP caches.
 
-Closure, evaluation and merge share the live ranking queue because each can build missing standings.
-This reserves the queue for the whole request even if a board already exists. Ordinary play uses other keys.
+Closure, evaluation and merge share the board key `awards/work` with the weekly ranking pieces, because each can
+build missing standings. Visitors' ranking questions have a key of their own and never hold them up. After each of
+these steps the application empties the kept ranking pages. The key stays taken for the whole request even if a
+board already exists. Ordinary play uses other keys.
 Closure saves one category at a time, including seasons without reward tiers. Ties follow
 descending byte order of player ID. At six seconds it stops starting categories. A partial response
 gives `categoriesRemaining`. Each category is one statement that reads its table as a whole, other seasons
