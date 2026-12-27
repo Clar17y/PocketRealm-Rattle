@@ -301,9 +301,9 @@ assertions and setup failures stop the suite immediately. Replay never retries.
   characters of `x-request-id` as an unsigned 32-bit state. For each draw, multiply the state
   by 1664525, add 1013904223 and keep the low 32 bits. Return the new state divided by
   4294967296. The [Rattle rules](../../realm/wilds/src/lib.rt) use the same generator, so a
-  request can be compared draw for draw. The seed outside HTTP is hex `49b2bb4e`. For a state
-  of 0, the first five states are 1013904223, 1196435762, 3519870697, 2868466484 and 1649599747.
-  [determinism.cjs](determinism.cjs) uses async-local request state.
+  request can be compared draw for draw. The seed outside HTTP is hex `49b2bb4e`, and each worker
+  thread has another one. For a state of 0, the first five states are 1013904223, 1196435762,
+  3519870697, 2868466484 and 1649599747. [determinism.cjs](determinism.cjs) uses async-local request state.
   The original's activity worker mode is `off` so inline travel and exploration inherit
   that stream. It uses the original inline services.
 * The synthetic HS256 key is `reference-fixture-only-do-not-use-outside-lab`.
