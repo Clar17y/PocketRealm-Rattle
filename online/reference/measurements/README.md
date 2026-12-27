@@ -29,7 +29,8 @@ these six trials
 * a new container starts a fresh process of the server. It ends with the trial.
 * ten players who aren't measured go through the [whole sequence](#workload). A fresh Node
   process compiles its code during the first requests of each kind, and a server that has run
-  for a while doesn't wait for that.
+  for a while doesn't wait for that. One of the ten goes first, because the original starts its
+  worker threads with the first travel and refuses others who wait for them too long.
 
 With `--storage memory`, the default, PostgreSQL keeps its data in tmpfs. With `--storage disk`
 they lie in an unnamed volume on Docker's disk. `fsync`, `synchronous_commit` and
@@ -49,7 +50,27 @@ than 64 wait or one waits for two seconds. `--original-env ACTIVITY_WORKER_MODE=
 work on the main thread, as in the earlier results. Leave `RANKING_SECONDS` of the Rattle server
 unset. The 0 for replays calculates every ranking again.
 
-Some differences remain:
+### Redis, CPU time and memory
+
+The original runs with Redis. It keeps its rankings, rate limits, fights in progress and pending
+loot there, and its live messages pass through it. The Rattle server runs without Redis. It keeps
+these data in its own memory and in its own tables in PostgreSQL. This is the one difference in
+the surroundings, so what Redis needs counts for the original. The lab doesn't take that from the
+name of a server. It counts the connections that Redis receives during a trial.
+
+`use` in each trial names the CPU time that the server, Redis, PostgreSQL and the client spent
+while the timer ran, and their memory right after it. Memory means heaps and stacks. It leaves
+out cached files and the buffers that PostgreSQL's processes share. `redis` is `null` for a
+server that didn't connect to it. The comparison table shows:
+
+| Column | Meaning |
+| --- | --- |
+| CPU ms/request | CPU time of the server, and of Redis if the server uses it |
+| PostgreSQL ms/request | CPU time of PostgreSQL. A server without Redis may leave more work to it, so compare the sum of both columns too. |
+| Memory MiB | Memory of the server, and of Redis if the server uses it, in the trial with the most |
+| Client CPU | CPU time of the client as a share of the measured time. The client sends all requests from one thread. Close to 100% it is the limit itself, and a faster server can't show it. |
+
+### What still differs
 
 * The clock stands still for all programs. The original still runs its periodic jobs. The Rattle
   server's program for the lab, `standstill`, has none.
@@ -71,7 +92,8 @@ in [`determinism.cjs`](../determinism.cjs). The timing samples have not been rer
 The original ran with `ACTIVITY_WORKER_MODE=off` and in the client's container. Nothing ran
 `VACUUM ANALYZE` after loading the data. One profile request per player was the only warm-up,
 so the numbers for one player show the first request of each kind in a fresh process.
-A comparison today changes all four.
+A thread of Redis computed its waiting time from the fixed clock and kept one processor busy for
+about ten seconds after each clean-up. A comparison today changes all of this.
 
 ## Workload
 
@@ -213,6 +235,7 @@ python -B -m online.reference.timings candidate --players 100
 ## Files
 
 Each `N.json` contains the trial durations, status counts, aggregate and per-route timings.
+In the private lab it also holds the [CPU time and memory](#redis-cpu-time-and-memory) of each trial.
 Each `N.samples.json.gz` holds three arrays of observations. The fields are the zero-based
 actor, zero-based trace position, route, result code and elapsed microseconds. The independent
 [checker](../timings.py) validates the request sequence for every actor and recomputes counts,

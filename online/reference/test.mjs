@@ -244,6 +244,20 @@ async function ownTables(store, initial) {
   }
 }
 
+// A thread that computes its waiting time from the fixed clock never sleeps. Redis must be
+// idle after it has given memory back, or it takes a processor from the server under test.
+async function quietRedis(redis) {
+  const used = async () => (await redis.info('cpu')).match(/(?<=^used_cpu_(user|sys):).+/gm)
+    .reduce((sum, seconds) => sum + Number(seconds), 0)
+  // Smaller than the blocks that the allocator returns at once, and together enough to wake its thread.
+  for (let i = 0; i < 100; i++) await redis.set('filler' + i, Buffer.alloc(100_000))
+  await redis.flushdb()
+  const before = await used()
+  await wait(1000)
+  const seconds = await used() - before
+  assert.ok(seconds < 0.5, 'Redis worked for ' + seconds + ' of 1 s without a request')
+}
+
 export async function selfTest(store, redis) {
   await checks()
   await boundaryChecks()
@@ -274,6 +288,7 @@ export async function selfTest(store, redis) {
     await stop()
   }
   await ownTables(store, initial)
+  await quietRedis(redis)
   execFileSync(process.execPath, ['reference/test-clock.cjs'], { stdio: 'inherit' })
   const users = await prepare(store, 'journey')
   // A different primary key with a duplicate email hits a real secondary UNIQUE

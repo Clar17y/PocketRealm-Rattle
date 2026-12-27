@@ -75,6 +75,9 @@ only if replay reports exactly those two differences.
 The command also checks late writes and events, fixture identities, headers, socket
 reconnections and refusals, token signatures and password hashes. It verifies that
 reset restores the roulette sequence after a transaction advances it and rolls back.
+Reset must also empty the tables that a server keeps in a schema of its own, and a run against
+an external server must refuse to start while they hold rows. Redis must be idle between
+requests although its clock stands still.
 
 ## Compare another server
 
@@ -99,7 +102,8 @@ including tables that the program keeps in schemas of its own. Keep any in-proce
 mind. The program must implement the random stream below.
 
 `bench` measures the original and the program in turns, each trial with a fresh process and a
-fresh copy of the same data in memory or on disk.
+fresh copy of the same data in memory or on disk. It also records the CPU time and memory that
+each of them needs. Redis counts for a server that connects to it.
 [The measurement guide](measurements/README.md#compare-both-servers) explains the options.
 
 Run `degraded` and `draining` separately from the ordinary suites. A single healthy

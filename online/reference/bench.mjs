@@ -25,10 +25,19 @@ function launcher() {
     if (done) throw Error('the launcher has gone')
     return JSON.parse(value)
   }
-  return { start: ask, stop: () => ask('stop'), close: () => input.close() }
+  return { start: ask, use: () => ask('use'), stop: () => ask('stop'), close: () => input.close() }
 }
 // Somebody else runs an external server. Nothing is known about its program and storage.
-const external = { async start() {}, async stop() {}, close() {} }
+const external = { async start() {}, async use() {}, async stop() {}, close() {} }
+
+// Redis works for the server that connects to it. Another one runs without, so nothing counts there.
+const connections = async redis => Number(/^total_connections_received:(\d+)/m.exec(await redis.info('stats'))[1])
+
+// CPU time during the measurement and memory right after it.
+function spent(before, after) {
+  return Object.fromEntries(Object.entries(after).map(([name, { cpuUs, memoryBytes }]) =>
+    [name, { cpuMs: (cpuUs - before[name].cpuUs) / 1000, memoryMiB: +(memoryBytes / 2 ** 20).toFixed(1) }]))
+}
 
 function clonePlayer(source, user, number) {
   const rows = structuredClone(source)
@@ -162,10 +171,14 @@ async function play(base, actor, index, timeoutMs) {
   return samples
 }
 
-async function measure(base, actors, warmers, timeoutMs, live) {
-  const failed = (await Promise.all(warmers.map((actor, i) => play(base, actor, i, timeoutMs)))).flat()
-    .find(sample => sample.code !== '200')
-  if (failed) throw Error('failed before the measurement: ' + failed.route + ' ' + failed.code)
+async function measure(base, actors, warmers, timeoutMs, live, lab) {
+  // One of them goes first. The original starts its worker threads with the first travel, and
+  // it refuses everybody who then waits for them longer than two seconds.
+  for (const group of [warmers.slice(0, 1), warmers.slice(1)]) {
+    const failed = (await Promise.all(group.map((actor, i) => play(base, actor, i, timeoutMs)))).flat()
+      .find(sample => sample.code !== '200')
+    if (failed) throw Error('failed before the measurement: ' + failed.route + ' ' + failed.code)
+  }
   // Warm up authenticated routing and activity touches, one outstanding GET per actor.
   for (let offset = 0; offset < actors.length; offset += 25) {
     await Promise.all(actors.slice(offset, offset + 25).map(async actor => {
@@ -175,15 +188,17 @@ async function measure(base, actors, warmers, timeoutMs, live) {
     }))
   }
   await wait(500)
+  const before = await lab.use()
   live?.begin()
   const begin = performance.now()
   const groups = await Promise.all(actors.map((actor, index) => play(base, actor, index, timeoutMs)))
   const elapsed = performance.now() - begin
   const sockets = live?.end()
+  const use = before && spent(before, await lab.use())
   const samples = groups.flat()
   const byRoute = Object.fromEntries(Object.entries(Object.groupBy(samples, r => r.route))
     .map(([route, rows]) => [route, stats(rows)]))
-  return { summary: { ...stats(samples, elapsed), byRoute, ...(sockets && { sockets }) }, samples }
+  return { summary: { ...stats(samples, elapsed), byRoute, ...(sockets && { sockets }), ...(use && { use }) }, samples }
 }
 
 export async function benchmark({
@@ -213,11 +228,13 @@ export async function benchmark({
         const actors = players.slice(0, size)
         for (const result of results) {
           if (redis) await redis.flushdb()
+          const known = copies && await connections(redis)
           result.about = await lab.start(result.name)
           let live
           try {
             if (withSockets) live = await connectedPlayers(base, actors)
-            const { summary, samples } = await measure(base, actors, players.slice(size), timeoutMs, live)
+            const { summary, samples } = await measure(base, actors, players.slice(size), timeoutMs, live, lab)
+            if (copies && await connections(redis) === known) summary.use.redis = null
             result.trials.push({ turn: ++turn, ...summary })
             result.raw.push(samples)
             console.error(size, trial, result.name, summary.requestsPerSec, 'req/s', summary.p95Ms, 'ms p95', summary.statuses)

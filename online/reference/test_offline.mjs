@@ -296,9 +296,18 @@ test('a benchmark loads its data once and then measures the servers in turns', a
     async reset() { calls.push('load') }, async apply() {},
     db: { async $executeRawUnsafe(sql) { calls.push(sql) }, async $disconnect() { calls.push('leave') } },
   }
-  const redis = { async flushdb() { calls.push('flush') } }
+  let visits = 1, cpuUs = 0
+  const redis = {
+    async flushdb() { calls.push('flush') },
+    async info() { return 'total_connections_received:' + visits + '\r\n' },
+  }
   const lab = {
-    async start(name) { calls.push(name); return { server: { name } } },
+    async start(name) { calls.push(name); visits += name === 'original'; return { server: { name } } },
+    async use() {
+      calls.push('use')
+      cpuUs += 1500
+      return Object.fromEntries(['server', 'redis'].map(name => [name, { cpuUs, memoryBytes: 3 * 2 ** 20 }]))
+    },
     async stop() { calls.push('stop') },
     close() { calls.push('close') },
   }
@@ -319,18 +328,22 @@ test('a benchmark loads its data once and then measures the servers in turns', a
   })
   const report = name => JSON.parse(readFileSync(join(dir, name)))
   await run(['original', 'candidate'])
-  const round = ['flush', 'original', 'stop', 'flush', 'candidate', 'stop']
+  const round = ['original', 'candidate'].flatMap(name => ['flush', name, 'use', 'use', 'stop'])
   assert.deepEqual(calls, ['load', 'VACUUM ANALYZE', 'leave', ...round, ...round, ...round, 'close'])
   for (const [name, turns] of [['original', [1, 3, 5]], ['candidate', [2, 4, 6]]]) {
     const { server, trials, combined } = report(name + '/1.json')
     assert.equal(server.name, name)
     assert.deepEqual(trials.map(t => t.turn), turns)
     assert.deepEqual([combined.requests, combined.successes], [36, 36])
+    // Redis counts for the server that connects to it, and only what the timed part used.
+    const part = { cpuMs: 1.5, memoryMiB: 3 }
+    for (const trial of trials) assert.deepEqual(trial.use, { server: part, redis: name === 'original' ? part : null })
   }
   // Ten more players come before the timer, and the measured one reads its profile once.
   assert.equal(sent, 6 * (10 * 12 + 1 + 12))
   // An external server works on the loaded rows themselves, so every trial loads them again.
   calls = []
+  lab.use = async () => {}
   await run([])
   assert.deepEqual(calls.filter(call => call !== 'external'), [...Array(3).fill(['load', 'flush', 'stop']).flat(), 'close'])
   assert.deepEqual(report('1.json').trials.map(t => t.turn), [1, 2, 3])

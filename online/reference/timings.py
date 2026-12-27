@@ -11,6 +11,7 @@ from pathlib import Path
 LEVELS = (1, 10, 100, 1000)
 SERVERS = ("original", "candidate")
 COLUMNS = ("Requests", "HTTP 200", "Other", "Requests/s", "200/s", "p50 ms", "p95 ms", "p99 ms", "Max ms")
+NEEDS = ("CPU ms/request", "PostgreSQL ms/request", "Memory MiB", "Client CPU")
 ROOT = Path(__file__).resolve().parent / "measurements"
 TRACE = (
     "GET /player", "GET /turns", "GET /player/skills", "GET /hp", "GET /resources", "GET /zones",
@@ -76,9 +77,9 @@ def read(folder, n):
     return report, by_route
 
 
-def head(*labels):
-    return ["| " + " | ".join(labels + COLUMNS) + " |",
-            "| ---: |" + " --- |" * (len(labels) - 1) + " ---: |" * len(COLUMNS)]
+def head(*labels, columns=COLUMNS):
+    return ["| " + " | ".join(labels + columns) + " |",
+            "| ---: |" + " --- |" * (len(labels) - 1) + " ---: |" * len(columns)]
 
 
 def row(r, *labels):
@@ -89,24 +90,44 @@ def row(r, *labels):
         f"{r['p99Ms']:,.2f} | {r['maxMs']:,.2f} |")
 
 
+def needs(report):
+    """Whether a server uses Redis, and what it needs together with that. PostgreSQL works for both."""
+    trials = [trial["use"] for trial in report["trials"]]
+    redis = trials[0]["redis"] is not None
+    assert all((use["redis"] is not None) == redis for use in trials), "only some trials used Redis"
+    own = ("server", "redis") if redis else ("server",)
+
+    def cpu(*names):
+        spent = [use[name]["cpuMs"] for use in trials for name in names]
+        assert min(spent) >= 0
+        return sum(spent)
+
+    total = report["combined"]
+    memory = max(sum(use[name]["memoryMiB"] for name in own) for use in trials)
+    return redis, (f" {cpu(*own) / total['requests']:.2f} | {cpu('postgresql') / total['requests']:.2f} | "
+                   f"{memory:,.0f} | {cpu('client') / total['elapsedMs']:.0%} |")
+
+
 def compare(folder, levels=LEVELS):
-    """Both servers of one run. They took turns, and only the server may differ."""
-    lines = head("Players", "Server")
+    """Both servers of one run. They took turns, and only the server and its Redis may differ."""
+    lines = head("Players", "Server", columns=COLUMNS + NEEDS)
     known = None
     for n in levels:
         reports = [read(folder / name, n)[0] for name in SERVERS]
+        servers = []
         for first, name, report in zip((1, 2), SERVERS, reports, strict=True):
             assert report["server"]["name"] == name
             assert [trial["turn"] for trial in report["trials"]] == [first, first + 2, first + 4]
-            lines.append(row(report["combined"], f"{n:,}", name))
-        servers = [report["server"] for report in reports]
+            redis, cells = needs(report)
+            lines.append(row(report["combined"], f"{n:,}", name) + cells)
+            servers.append((f"{name}, {'with' if redis else 'without'} Redis", report["server"]))
         same = [{key: value for key, value in report.items()
                  if key not in {"server", "players", "trials", "combined"}} for report in reports]
         known = known or (servers, same[0])
         assert same == [known[1]] * 2 and servers == known[0], "the runs had different surroundings"
     servers, same = known
-    about = [f"* {name}: `{json.dumps(value)}`" for name, value in [*zip(SERVERS, servers), ("both", same)]]
-    return "\n".join([*about, "", *lines])
+    about = [f"* {name}: `{json.dumps(value)}`" for name, value in [*servers, ("both", same)]]
+    return "\n".join([*about, "", "CPU time and memory include Redis for a server that uses it.", "", *lines])
 
 
 def tables(folder, levels=LEVELS):

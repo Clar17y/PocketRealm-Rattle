@@ -33,6 +33,10 @@ ORIGINAL_ENV = {"DIRECT_DATABASE_URL": DATABASE, "RESEND_API_KEY": "re_local_fix
 ORIGINAL_SETTINGS = {"NODE_ENV": "production", "LOG_LEVEL": "error"}
 PG_DATA = "/var/lib/postgresql/data"
 PG_SAFE = ("fsync", "synchronous_commit", "full_page_writes")
+# Answers each line with the first counters of its own container. It uses no other program,
+# because that would count itself.
+COUNTERS = ("while read -r line; do read -r cpu < /sys/fs/cgroup/cpu.stat; "
+            'read -r memory < /sys/fs/cgroup/memory.stat; echo "$cpu $memory"; done')
 ARCHIVE = ("apps/api/src", "apps/api/package.json", "apps/api/scripts/build.cjs",
            "apps/api/tsconfig.json", "apps/web/package.json", "apps/discord-bot/package.json",
            "packages", "package.json", "package-lock.json", "tsconfig.json")
@@ -223,10 +227,12 @@ def sandbox(docker, game, opt):
             "-c listen_addresses=127.0.0.1 -c timezone=UTC -c jit=off" +
             "".join(f" -c {name}=on" for name in PG_SAFE)]))
         loopback = "container:" + pg
+        # The allocator's own thread computes its waiting time from the fixed clock. It would
+        # never sleep and keep a processor busy, so the main thread returns the memory.
         redis = stack.enter_context(container(docker, REDIS_IMAGE, [
             *clock_env, "--entrypoint", "sh", "--tmpfs", "/data:rw,nosuid,nodev,size=256m",
         ], ["-ec", unpack + "export LD_PRELOAD=/tmp/time.so; exec docker-entrypoint.sh redis-server "
-            "--bind 127.0.0.1 --save '' --appendonly no"], network=loopback))
+            "--bind 127.0.0.1 --save '' --appendonly no --jemalloc-bg-thread no"], network=loopback))
         service = Services(docker, pg, redis)
         try:
             service.wait()
@@ -278,6 +284,28 @@ def storage(service, kind):
     return {"kind": kind, "filesystem": filesystem, **values}
 
 
+@contextmanager
+def counters(docker, containers):
+    """Tell the CPU time and the memory of these containers whenever the caller asks."""
+    with ExitStack() as stack:
+        shells = {name: stack.enter_context(subprocess.Popen(
+            [*docker, "exec", "-i", cid, "sh", "-c", COUNTERS], stdin=subprocess.PIPE, stdout=subprocess.PIPE))
+            for name, cid in containers.items()}
+
+        def use():
+            values = {}
+            for name, shell in shells.items():
+                shell.stdin.write(b"\n")
+                shell.stdin.flush()
+                line = re.fullmatch(rb"usage_usec (\d+) anon (\d+)\n", shell.stdout.readline())
+                if not line:
+                    raise CommandError(f"cannot read the CPU time and memory of {name}")
+                values[name] = {"cpuUs": int(line[1]), "memoryBytes": int(line[2])}
+            return values
+
+        yield use
+
+
 def run_trials(service, node, clock, run, servers, kind):
     """Give the client a fresh server for each trial, on its own copy of the prepared data."""
     docker = service.docker
@@ -294,7 +322,8 @@ def run_trials(service, node, clock, run, servers, kind):
             client.stdin.flush()
 
         try:
-            # A line names the server for the next trial. Another one follows when the trial is over.
+            # A line names the server for the next trial. In a trial the client asks for the
+            # counters. Another line follows when the trial is over.
             for line in client.stdout:
                 server = servers.get(line.decode().strip())
                 if not server:
@@ -302,11 +331,13 @@ def run_trials(service, node, clock, run, servers, kind):
                 # Nothing that a server adds to its database, like an index, may reach the next one.
                 admin(f"DROP DATABASE {database} WITH (FORCE)",
                       f"CREATE DATABASE {database} TEMPLATE {database}_fixture", "CHECKPOINT")
-                with started(service, node, clock, server) as cid:
+                with started(service, node, clock, server) as cid, counters(docker, {
+                        "server": cid, "redis": service.redis, "postgresql": service.postgres, "client": node}) as use:
                     image = _run(*docker, "inspect", "--format", "{{.Image}}", cid)
                     reply({"server": {**server.about, "image": image}, "storage": surroundings})
-                    over = client.stdout.readline()
-                if over:
+                    while (line := client.stdout.readline()) == b"use\n":
+                        reply(use())
+                if line:
                     reply("stopped")
             return client.wait()
         finally:
