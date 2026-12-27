@@ -514,8 +514,7 @@ impl Server {
     }
 }
 
-fn run() -> Outcome<()> {
-    let args: Vec<String> = env::args().collect();
+fn run(args: &[String]) -> Outcome<()> {
     if args.len() > 4 && args[2] == "--season" {
         let fixed = if args[3] == "live" { None } else { Some(state::number(&args[3]).ok_or("INVALID_CLOCK")?) };
         let save = Store::open_party(&args[1])?;
@@ -545,7 +544,7 @@ fn run() -> Outcome<()> {
         Mode::Shared(realms::Realms::new(&save, &args[1], &args[6..], now)?)
     } else { Mode::Solo(Game::open(&save, now, profile)?) };
     // A game that did not open may still need them for a repair.
-    save.tidy();
+    match &mode { Mode::Shared(party) => party.tidy(&save), Mode::Solo(_) => save.tidy() }
     let mut server = Server { mode, save, assets, clock:fixed, watch:Watch::default(), folk:Solo::default(), health:health::Health::default(), recent:activity::Recent::default() };
     // Unlike println!, this gives a reason instead of a panic.
     let mut terminal = io::stdout();
@@ -561,9 +560,55 @@ fn run() -> Outcome<()> {
     end
 }
 
+// Whether a save is newer than the clock of the computer, if the game takes its time from there.
+// Some records refuse such a start with a code that does not name the clock.
+fn slow_clock(args: &[String]) -> bool {
+    let time = if args.get(2).is_some_and(|v| v == "--season") { args.get(3) } else { args.get(4) };
+    time.is_none_or(|v| v == "live")
+        && args.get(1).is_some_and(|folder| localsave::newest(folder) > state::now(None).unwrap_or(0))
+}
+
+// The clock is the only cause that gets an explanation here.
+fn stopped(reason: &str, slow: bool) -> String {
+    let more = if slow || reason == "CLOCK_RANGE" {
+        "\nThe clock of this computer is behind the newest save, or outside the years 2000 to 2099. Check the clock and start again."
+    } else { "" };
+    format!("PocketRealm stopped. {}{}", reason, more)
+}
+
+#[cfg(test)]
+#[test]
+fn a_refused_start_explains_the_clock() {
+    assert_eq!(stopped("INVALID_SAVE", false), "PocketRealm stopped. INVALID_SAVE");
+    for (reason, slow) in [("CLOCK_RANGE", false), ("INVALID_SAVE", true)] {
+        assert_eq!(stopped(reason, slow), format!("PocketRealm stopped. {}\n\
+The clock of this computer is behind the newest save, or outside the years 2000 to 2099. Check the clock and start again.", reason));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn only_a_start_by_the_computers_clock_looks_at_the_files() {
+    let dir = format!("/tmp/pocketrealm-clock-{}", std::process::id());
+    fs::create_dir(&dir).unwrap();
+    let file = fs::File::create(format!("{}/realm.save", dir)).unwrap();
+    for slow in [false, true] {
+        let now = state::now(None).unwrap();
+        let written = if slow { now + 3_600_000 } else { now - 3_600_000 };
+        file.set_modified(std::time::UNIX_EPOCH + Duration::from_millis(written)).unwrap();
+        for (live, words) in [(true, "assets"), (true, "assets 0 live party"), (true, "--season live list"),
+            (false, "assets 0 1700000000000 party"), (false, "--season 1700000000000 list")] {
+            let args: Vec<String> = format!("pocketrealm {} {}", dir, words).split(' ').map(String::from).collect();
+            assert_eq!(slow_clock(&args), slow && live, "{}", words);
+        }
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 fn main() {
-    if let Err(reason) = run() {
-        eprintln!("PocketRealm stopped. {}", reason);
+    let args: Vec<String> = env::args().collect();
+    if let Err(reason) = run(&args) {
+        eprintln!("{}", stopped(reason, slow_clock(&args)));
         std::process::exit(1);
     }
 }

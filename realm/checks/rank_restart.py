@@ -28,22 +28,23 @@ ROOT = "/leaderboard"
 SKILLS = ("melee ranged magic mining foraging woodcutting refining tanning weaving "
           "weaponsmithing armorsmithing leatherworking tailoring alchemy").split()
 SLUGS = ["character_level", "character_xp", "total_skill_level",
-         *("skill_" + s for s in SKILLS), "total_kills"]
+         *("skill_" + s for s in SKILLS), "total_kills", "pvp_rating"]
 LABELS = ["Character Level", "Total XP", "Total Skill Level",
-          *(s.capitalize() for s in SKILLS), "Total Kills"]
-# World bosses, the casino and the Arena added categories later. Their own checks cover the scores.
+          *(s.capitalize() for s in SKILLS), "Total Kills", "PvP Rating"]
+# World bosses, the casino and the Arena added categories later. Their own checks cover the other scores.
 LINKS = dict(zip(SLUGS, LABELS)) | {
     "boss_damage": "Boss Damage",
     "casino_profit": "Casino Profit",
     "casino_wagered": "Total Wagered",
-    "pvp_rating": "PvP Rating",
     "pvp_wins": "PvP Wins",
     "pvp_best_rating": "Best Rating",
     "pvp_win_streak": "Win Streak",
 }
 # The lists of guilds have neither friends nor an own place.
 GUILDS = {"guild_level": "Guild Level", "guild_renown": "Renown", "guild_members": "Member Count"}
-LEVEL, XP, SUM, KILLS = 0, 1, 2, 17
+LEVEL, XP, SUM, KILLS, RATING = 0, 1, 2, 17, 18
+# The rankings open with this board.
+ENTRY = ROOT + "/pvp_rating/party/top"
 A, B, C = 1, 2, 3
 LARGE = tuple(f"Ember_{i:02}" for i in range(26, 0, -1))
 LEADER = len(LARGE)
@@ -62,7 +63,9 @@ class Profile(NamedTuple):
     title: str = ""
 
     def scores(self):
-        return (level(self.xp), self.xp, sum(self.skills), *self.skills[:-1], self.kills)
+        # Nobody here has fought in the Arena. Level 10 opens it with a rating of 1000.
+        rating = 1000 if level(self.xp) >= 10 else None
+        return (level(self.xp), self.xp, sum(self.skills), *self.skills[:-1], self.kills, rating)
 
 
 class Row(NamedTuple):
@@ -148,23 +151,23 @@ def plans():
 
     both = ("party", "friends")
     windows = ("top", "me")
-    add("birth", start, (), (A, B), (LEVEL, XP, SUM, KILLS), both)
+    add("birth", start, (), (A, B), (LEVEL, XP, SUM, KILLS, RATING), both)
     add("gather", mined, (), (A, B), (XP, 6))
     add("refused", mined, (), (A, B), (XP,))
     add("combat", fought, (), (A, B, C), (XP, KILLS), windows=windows)
     for key, edges in (("pending", PENDING), ("accepted", ACCEPTED), ("blocked", BLOCK),
                        ("mutual", BLOCK + REVERSE), ("reverse", REVERSE), ("clear", ())):
         add(key, fought, edges, (A, B), (XP, KILLS), both)
-    add("restart", fought, (), (A, B, C), (LEVEL, XP, KILLS), both)
-    add("supplied", (*supplied, leader), (), (A,), (LEVEL, XP, SUM, KILLS), windows=windows)
-    add("title", titled, (), (A,), range(18), windows=windows)
+    add("restart", fought, (), (A, B, C), (LEVEL, XP, KILLS, RATING), both)
+    add("supplied", (*supplied, leader), (), (A,), (LEVEL, XP, SUM, KILLS, RATING), windows=windows)
+    add("title", titled, (), (A,), range(len(SLUGS)), windows=windows)
     add("owner", titled, (), (LEADER,), (XP, KILLS), both, windows)
-    add("hidden", titled, HIDE, (A,), (LEVEL, XP, SUM, KILLS), both, windows)
+    add("hidden", titled, HIDE, (A,), (LEVEL, XP, SUM, KILLS, RATING), both, windows)
     add("restored", titled, (), (A,), (XP, KILLS), windows=windows)
     add("title_restart", titled, (), (A,), (XP, KILLS), windows=windows)
-    add("apart", APART, FRIENDS, (A, B), (LEVEL, XP), both)
+    add("apart", APART, FRIENDS, (A, B), (LEVEL, XP, RATING), both)
     for key in ("closer", "closer_restart"):
-        add(key, CLOSER, FRIENDS, (A, B), (LEVEL, XP), both)
+        add(key, CLOSER, FRIENDS, (A, B), (LEVEL, XP, RATING), both)
     for rev in range(1, len(LETTERS)+1):
         add(f"letter_{rev}", CLOSER, FRIENDS, (A, B), (XP,), ("friends",))
     return phases
@@ -246,6 +249,7 @@ def check_page(client, view, html, unread=0):
     letters = f"Mail ({unread})" if unread else "Mail"
     require((client.base + "/mail", letters) in page.anchors, "unread letters")
     require(page.headings == ["Rankings"], "heading")
+    require(html.count(f'<h2 id="rank-metric">{LABELS[view.metric]}</h2>') == 1, "name of the board")
     require(page.summary == [(str(view.total), str(view.rank), str(view.score))], "personal placement")
     require(len(page.forms) == 1 and page.forms[0][0] == client.base + "/logout", "logout only")
     fields = page.forms[0][1]
@@ -320,10 +324,10 @@ class Driver:
                     "independent accounts")
         return self.clients.values()
 
-    def read(self, view, default=False):
+    def read(self, view, entry=False):
         client = self.clients[view.actor]
         with party.guard(self.save):
-            reply = client.request(ROOT if default else view.path())
+            reply = client.request(ROOT if entry else view.path())
             html = expect(reply, 200).decode()
             require(reply[1].get_content_type() == "text/html" and
                     "Set-Cookie" not in reply[1], "private read")
@@ -332,19 +336,17 @@ class Driver:
                 if client is not other:
                     require(other.csrf not in html and other.cookie.split("=")[1] not in html,
                             "foreign session")
-            if default:
-                require('<h2 id="rank-metric">PvP Rating</h2>' in html, "member entry")
-                explicit = expect(client.request(ROOT + "/pvp_rating/party/top"), 200).decode()
-                require(explicit == html, "member entry matches the explicit rating board")
-            else:
-                check_page(client, view, html, self.unread.get(view.actor, 0))
+            check_page(client, view, html, self.unread.get(view.actor, 0))
+            if entry:
+                explicit = expect(client.request(view.path()), 200).decode()
+                require(explicit == html, "the entry matches the explicit rating board")
         self.pages += 1
 
     def phase(self, key):
         for view in self.phases.pop(key):
             self.read(view)
-            if view.path() == ROOT + "/character_level/party/top":
-                self.read(view, default=True)
+            if view.path() == ENTRY:
+                self.read(view, entry=True)
 
     def reject(self, status, request, *args, code=None, owner=None, **kwargs):
         with party.guard(self.save):
@@ -607,7 +609,7 @@ def native(binary, assets, phases, members):
 
 
 def self_test(phases, members):
-    require(len(SLUGS) == len(set(SLUGS)) == 18, "categories")
+    require(len(SLUGS) == len(set(SLUGS)) == 19 and SLUGS[RATING] in ENTRY, "categories")
     tied = tuple(Profile(f"Player{i}") for i in range(1, 65))
     for size in (2, 24, 25, 26, 64):
         for actor in range(1, size+1):
@@ -623,10 +625,14 @@ def self_test(phases, members):
             "ties and last position")
     require(xp.score == 7 and xp.rows[0] == Row(1, LARGE[-1], HONOR, 100, 1_000_000)
             and total.rows[0].score == 135, "off-screen points and all skills")
-    require([v.rows[0].score for v in phases["title"][6::2]] == [*range(2, 16), TALLY],
-            "individual skills and kills")
+    require([v.rows[0].score for v in phases["title"][6::2]] == [*range(2, 16), TALLY, 1000],
+            "individual skills, kills and ratings")
     require(phases["hidden"][0].rank == 25 and phases["hidden"][0].rows[-1].name == LARGE[0],
             "filter before window")
+    # The first player is below level 10. The leader has the highest number and wins every tie until the block.
+    for key, first, ranked in (("title", LARGE[-1], 25), ("hidden", LARGE[-2], 24)):
+        view, = (v for v in phases[key] if v.path() == ENTRY)
+        require((view.rows[0].name, view.total, len(view.rows), view.rank) == (first, ranked, ranked, 0), "rating board")
     require(phases["pending"][1].total == 1 and phases["accepted"][1].total == 2 and
             all(phases[k] == phases["blocked"] for k in ("mutual", "reverse")) and
             phases["clear"] == phases["pending"], "directional privacy")
@@ -653,11 +659,12 @@ def self_test(phases, members):
             f'<form method="post" action="{client.base}/logout">'
             '<input type="hidden" name="csrf" value="form-token">'
             '<input type="hidden" name="player" value="Birch"></form>'
-            '<section data-total="2" data-rank="2" data-score="3">2 players · #2 · 3 XP'
+            '<section data-total="2" data-rank="2" data-score="3"><h2 id="rank-metric">Total XP</h2>2 players · #2 · 3 XP'
             '<article data-place="1" data-value="10005">1 Fern <span class="honor uncommon">The Warrior</span> Level 10 · 10,005</article>'
             '<article data-place="2" data-value="3">2 Birch Level 1 · 3</article></section>')
     check_page(client, view, html, 1)
-    mutations = (("<h1>Rankings", "<h1>Other"), ("Mail (1)", "Mail (2)"), ('data-rank="2"', 'data-rank="1"'),
+    mutations = (("<h1>Rankings", "<h1>Other"), ("Total XP</h2>", "Total Kills</h2>"),
+                 ("Mail (1)", "Mail (2)"), ('data-rank="2"', 'data-rank="1"'),
                  ('data-total="2"', 'data-total="3"'), ('data-score="3"', 'data-score="0"'),
                  ('data-place="1"', 'data-place="2"'), ("10005", "10004"), ("10,005", "10005"),
                  ("Level 10", "Level 11"), ("The Warrior", ""), ("honor uncommon", "honor common"), ("Fern", "Birch"),

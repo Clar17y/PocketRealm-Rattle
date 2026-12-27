@@ -6,7 +6,7 @@
 
 ## What you can play
 
-[Chat](chat/README.md) runs alongside the game screens. A private group shares World and Casino across seasons. Zone and Guild follow the active character. Townspeople also speak in solo play. [Draft results](chat/results/REPORT.md).
+[Chat](chat/README.md) runs alongside the game screens. A private group shares World and Casino across seasons. Zone and Guild follow the active character. Townspeople also speak in solo play. [Results](chat/results/REPORT.md).
 
 Try [creating a character](arrival/README.md), taking a starter weapon and learning a talent. Hunt a Field Mouse, check the battle log and reopen the same character after restarting the server. Each character has a separate save. In solo mode anyone who can reach the server can open those saves. The [private group mode](friends/README.md) uses separate accounts and campaigns.
 
@@ -46,7 +46,7 @@ There are features in **all 27 areas** of the [original screen switch](https://g
 
 | Original area | Outstanding work |
 |---|---|
-| `admin` | Forms at the desk for guild treasuries, for the waiting times of expeditions and for seasons. The desk changes permanent characters, not those of a season. |
+| `admin` | Forms at the desk for guild treasuries, for the waiting times of expeditions, for pinning a chat message and for seasons. The desk changes permanent characters, not those of a season. |
 
 ## Work beyond the screen list
 

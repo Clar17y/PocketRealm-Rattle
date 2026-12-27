@@ -16,7 +16,7 @@ from time import perf_counter_ns
 import friend_restart as party
 from artisan_restart import starter_path
 from friend_restart import require
-from friends_bench import FIRST, METRICS, credentials, record, sensitive
+from friends_bench import FIRST, METRICS, credentials, record, sensitive, unranked
 from journey_bench import CYCLES, GROUPS, WARMUPS, checked_binary, level
 
 
@@ -215,7 +215,7 @@ def group(binary, assets, number, recovery, cycles, result):
             require(0 < ready < opened, "startup order")
             public = party.named.Page(party.expect(first, 200).decode())
             require([(p, [c["name"] for c in fields]) for p, fields in public.forms] == party.LOGIN
-                    and not any(n in public.html for n in NAMES), "public login")
+                    and not any(n in unranked(public.html) for n in NAMES), "public login")
             record(responses, first[1], public)
             with party.guard(save):
                 clients = login(live, 1, responses)

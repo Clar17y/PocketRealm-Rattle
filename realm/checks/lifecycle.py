@@ -14,7 +14,7 @@ from threading import Barrier
 from time import monotonic, sleep
 from urllib.parse import urlencode
 
-from compare import canonical, check, encode, instance, request, server, unchanged
+from compare import canonical, check, encode, instance, request, server, stopped, unchanged
 
 
 NOW = 1_700_000_000_000
@@ -55,7 +55,7 @@ def refused_start(binary, assets, save, epoch, reason):
         )
         check(reason, result.returncode, 1)
         check("no listener announced", result.stdout, b"")
-        check("startup refusal", result.stderr.strip(), f"PocketRealm stopped. {reason}".encode())
+        check("startup refusal", result.stderr, stopped(reason).encode())
 
 
 def ok(response):

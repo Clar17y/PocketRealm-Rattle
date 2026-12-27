@@ -61,7 +61,7 @@ pub fn action(post: bool, path: &str) -> Option<usize> {
     let name = match path.strip_prefix("/play/") {
         Some(form) if post => match form {
             "room" | "world-room" | "abandon" | "abandon-world" | "site-start" | "site-round" => "combat.site",
-            "fight" | "train" => "combat.start",
+            "fight" | "train" | "train-creature" => "combat.start",
             "craft" | "forge-reroll" | "forge-upgrade" | "salvage" | "salvage-batch" => "crafting.action",
             "equip" | "unequip" | "starter-weapon" => "equipment.change",
             "estimate-explore" => "exploration.estimate",
@@ -239,6 +239,7 @@ pub mod tests {
         for (post, path, name) in [(true, "/play/explore", "exploration.start"), (false, "/explore", "exploration.estimate"),
             (true, "/play/travel", "zones.travel"), (true, "/play/arena-fight", "pvp.action"), (false, "/arena/history", "pvp.action"),
             (false, "/recipes/0", "crafting.action"), (true, "/play/sell-gear", "inventory.action"), (true, "/play/site-round", "combat.site"),
+            (true, "/play/fight", "combat.start"), (true, "/play/train", "combat.start"), (true, "/play/train-creature", "combat.start"),
             (true, "/play/salvage-batch", "crafting.action"), (true, "/play/repair-all", "inventory.action"),
             (true, "/play/drink", "inventory.action"), (true, "/play/estimate-explore", "exploration.estimate"),
             (true, "/play/claim-group", "inventory.action"), (false, "/storage/A", "inventory.action"),

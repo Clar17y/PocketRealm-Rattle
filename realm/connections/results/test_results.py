@@ -33,6 +33,16 @@ class Results(unittest.TestCase):
         self.assertEqual((report["stayed"], report["rounds"]), (128, len(KINDS)))
         self.assertEqual(report["kills"] * 5, report["storms"] * 3)
 
+    def test_two_programs_gave_the_same_answers(self):
+        both, checks = self.report("answers"), self.report("connection_stress")
+        # The release with the Arena has the same pages and still took one connection after the other.
+        arena = json.loads((HERE.parents[1] / "pvp/results/build.json").read_bytes())
+        self.assertEqual({name: found.pop("binary_sha256") for name, found in both.items()},
+                         {"before": arena["binary_sha256"], "after": self.report("after")["binary_sha256"]})
+        self.assertEqual(both["before"], both["after"])
+        self.assertRegex(both["after"].pop("sha256"), "^[0-9a-f]{64}$")
+        self.assertEqual(both["after"], {name: checks[name] for name in ("answers", "statuses")})
+
     def test_the_times_belong_to_two_programs(self):
         before, after = self.report("before"), self.report("after")
         self.assertNotEqual(before["binary_sha256"], after["binary_sha256"])

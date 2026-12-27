@@ -1,8 +1,9 @@
 //! The four redactions of a report text, in the order of the original:
 //! email addresses, bearer tokens, named secrets, identifiers. Texts are
-//! UTF-8. Every pattern starts and ends on ASCII, so matching bytes is
-//! matching characters, and a byte of a longer character is never a word
-//! character.
+//! UTF-8. Every pattern starts on ASCII and ends on it, except the value of a
+//! secret, which runs to the next whitespace and can end with a longer
+//! character. No byte inside a longer character starts a whitespace or is a
+//! word character, so matching bytes is matching characters.
 
 #[total]
 pub fn digit(b: u8) -> bool

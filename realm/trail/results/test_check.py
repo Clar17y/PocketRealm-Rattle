@@ -14,6 +14,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from realm.trail.results import check
 import journey_bench as bench
 
+FIGHT = b"PR51 0 0 1 1700000000000 1 1 1 0 0 0 0 0 0 "  # The history of one fight, in front of the save.
+
 
 def synthetic(old, outcome=1):
     """Fabricate simple combat results on real masks. No service or combat oracle."""
@@ -195,7 +197,7 @@ class Projection(unittest.TestCase):
                 return 200, b'action="/play/explore" name="rev" value="37" <option value="1" selected>Tier'
             route, controls, raw = expected.pop(0)
             self.assertEqual((path, form), (route, controls))
-            save.read_bytes.return_value = raw
+            save.read_bytes.return_value = FIGHT + raw
             return 200, f"<span>Save {bench.unpack(raw)[0]}</span>".encode()
 
         def timed(port, path, form=None):

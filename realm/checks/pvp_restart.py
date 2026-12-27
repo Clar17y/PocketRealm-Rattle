@@ -12,13 +12,14 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from hashlib import sha256
 from math import floor
+import os
 from pathlib import Path
 import re
 from struct import calcsize, pack, unpack_from
 import sys
 from tempfile import TemporaryFile
 from threading import Barrier
-from time import monotonic, sleep
+from time import monotonic, sleep, time
 from traceback import extract_tb
 from unittest.mock import patch as replaced
 
@@ -31,7 +32,7 @@ from build_restart import player, split_outer
 from casino_restart import tabled
 from event_restart import events_file
 from hunt_restart import patch
-from lifecycle import HERO, encode, instance, request
+from lifecycle import HERO, encode, instance, request, stopped
 from mail_restart import mailbox, text_bytes
 from world_compare import prefix
 
@@ -102,12 +103,12 @@ def server(app, save, at, args=party.PARTY):
         yield live
 
 
-def refused(app, save, at, reason):
+def refused(app, save, at, reason, slow=False):
     """The game does not start, writes nothing and says why."""
     with TemporaryFile() as log, replaced.object(party, "ERRORS", log), clock(at):
         party.refused(app, save, RESUME)
         log.seek(0)
-        require(log.read() == f"PocketRealm stopped. {reason}\n".encode(), "reason of a refused start")
+        require(log.read() == stopped(reason, slow).encode(), "reason of a refused start")
 
 
 class Seat:
@@ -817,6 +818,18 @@ def turned_back(app, state, at):
             start(app, save, at)
 
 
+def slow_clock(app, town):
+    """A start by the computer's clock, an hour behind the last fight. A line about the clock comes only if the files are newer too."""
+    ahead = int(time() * 1000) + HOUR
+    with root(town) as save:
+        with server(app, save, ahead) as live:
+            Seat(live, save, A).act("fight", 2)
+        refused(app, save, "live", "CHARACTER_UNAVAILABLE")
+        for path in save.parent.glob("*.save"):
+            os.utime(path, ns=(ahead * 1_000_000,) * 2)
+        refused(app, save, "live", "CHARACTER_UNAVAILABLE", slow=True)
+
+
 def compatibility(app, town):
     with fixture(encode(1, HERO)) as save, guard(save), instance(*app, save.parent, NOW) as (port, _):
         status, body = request(port, "/")
@@ -846,6 +859,7 @@ def run(app):
     totals = [recovered(app, *entry) for entry in done]
     broken = damaged(app, last, NOW + 6 * HOUR)
     turned_back(app, last, NOW + 7 * HOUR)
+    slow_clock(app, town)
     # The first boss can appear half a day after the party's birth.
     at = NOW + 13 * HOUR
     conflicts = replaced_files(app, last, story[1][1], at)

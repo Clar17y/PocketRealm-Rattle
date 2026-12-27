@@ -1,7 +1,5 @@
 # Weekly crowns that depend on two minutes
 
-This is a draft. It describes a local build that has not been released or measured.
-
 In the original, the best players of a week win crowns. The server awards them [in the first two minutes of a Monday](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/jobs/weeklyLeaderboardJob.ts#L37-L39) and at no other time. If it is down or restarting just then, nobody gets the crowns of that week. The gains can still count a week later. If the server misses that Monday too, they are lost.
 
 A game on somebody's own computer is usually off at midnight. The native game therefore awards the crowns when it first runs in a new week, once, no matter how often it is started. It keeps the limit of fourteen days from the original: after a longer break the gains since the last values give no crowns.
@@ -18,7 +16,7 @@ One small file next to it lists all seasons. It holds who plays which character,
 
 Weekly crowns, rewards and the way home change several files, up to one for each member. The game has no undo record for that. Each step is a row of writes in a fixed order, and what a write adds to a character is noted in the same file. So a step that was cut off can simply run again, and gives nothing twice.
 
-The [campaign](../../checks/season_restart.py) kills the game after each file that a step of the host puts in place, and a member's join between its two files. Then it starts the game again. All 49 interrupted steps ended with the same files as a step without a stop. A stop inside a write or a loss of power is not simulated.
+The [campaign](../../checks/season_restart.py) kills the game after each file that a step of the host puts in place, and a member's join between its two files. Then it starts the game again. All 49 interrupted steps ended with the same game state as a step without a stop, and in 12 of them the notice about the week was lost. The same stops can lose the announcement of an achievement that was already saved. The game saves the crowns and achievements first and then tells the chat about them, so a stop in between costs news and nothing else. A stop inside a write or a loss of power is not simulated.
 
 While writing this check we found a case that we had missed. A stop in the very first write of a new season left a temporary file. The game then took the folder for somebody else's and refused to prepare that season forever. Now it goes on, and the campaign prepares a season with such a file in its folder.
 
@@ -41,11 +39,11 @@ A reward for the hall of fame waits in the same way. Once the save has room agai
 | [Refused steps](season_restart.json) | 32, each without a changed file |
 | [Refused starts](season_restart.json) | 22 folders with a changed, missing or foreign file |
 
-The [comparison](../../checks/season_replay.mjs) runs the pinned services with members held in memory. Expected answers are fixed before the native program starts. The [campaign](../../checks/season_restart.py) is the host at the command line and three members over HTTP, with a fixed clock. It keeps a season file of its own and compares every byte after every step. It also sends stale and foreign forms, uses the address of a character that is not played, and asks for pages without signing in. Experience, mined ore and gold are supplied between two starts. Members and clocks in all checks are synthetic.
+The [comparison](../../checks/season_replay.mjs) runs the pinned services with members held in memory. Expected answers are fixed before the native program starts. The [campaign](../../checks/season_restart.py) is the host at the command line and three members over HTTP, with a fixed clock. It keeps a season file of its own and compares every byte after every step. Once it merges a season before its rewards are given out. The question warns of that, and afterwards the rewards are refused. It also sends stale and foreign forms, uses the address of a character that is not played, and asks for pages without signing in. Experience, mined ore and gold are supplied between two starts. Members and clocks in all checks are synthetic.
 
-The proofs cover the order of refusals, who may join, switch and act, the places and the limit of five crowns, the week and its fourteen days, the order of the collectors and their page, the places of a reward, and the sums and levels of a merge. The order of the files, the pages and the forms are tested, not proved. All 42 new deliberate faults were refused, each with a printed counterexample.
+The proofs cover the order of refusals, who may join, switch and act, the places and the limit of five crowns, the week and its fourteen days, the order of the collectors and their page, the places of a reward, and the sums and levels of a merge. The order of the files, the pages and the forms are tested, not proved. All 40 new deliberate faults were refused, each with a printed counterexample.
 
-The [benchmark](../../checks/season_bench.py) for groups of 2, 8 and 32 members is ready, but its timings have not been recorded.
+The times for groups of 2, 8 and 32 members are [below](#measured-cost).
 
 ## What a player would notice
 
@@ -69,3 +67,38 @@ The [benchmark](../../checks/season_bench.py) for groups of 2, 8 and 32 members 
 - An account can keep the character of a season that waits for its merge and already join the next one.
 
 We kept the order of crowns, the cut tie, the two equal boards, the zones and the last point. A host who repeats a step reads the reason instead of a server error, and takes the final boards at the moment of the end.
+
+## Measured cost
+
+Eleven areas were released together: the bestiary, chat, the connections, journeys, the host's desk, training, salvage, seasons, the token shop, the first steps and the wiki. They share one program, one build and one full check.
+
+Building the [game](https://github.com/Clar17y/PocketRealm-Rattle/tree/2f9708266b5e7b236d260957f03269ed55730c9c) and its tests took 1,374.41 seconds with the existing compiler and cache and reached 27,985,560 KiB. That covers the game with the tests of the application and of the wiki, and 729 steps came from the cache. Other work may have shared the machine at that time. Building the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/7cd8d2b5ba4aa90f2d8775b553954e4f18158d92) took 9.57 seconds, with every test program from the cache, and gave the same binary. Between the two, only documents, records and their tests and checks changed. All 1666 tests across 78 targets passed, including 848 application tests. The [build script](../../../scripts/build-realm.sh) confirmed that the 7,115,240-byte binary is the verified one and that the compiler listed no outstanding axioms. The [manifest](build.json) binds 1427 inputs and the two records above.
+
+We split the commands of the [full verification script](../../../scripts/verify-realm.sh) into 67 parts and ran up to 4 at once. They finished in 9,145.29 seconds. Added together, the parts ran for 32,811.55 seconds. The largest process reached 2,557,732 KiB. Together they rejected all 1101 deliberate faults across the native game and repeated the checks of all earlier releases with the same executable. The part with everything except the deliberate faults stopped in its first run, because a request of one comparison got no answer within five seconds on the busy machine. It passed when we ran it again with the same executable. The times include both runs. The comparison of the binaries, the use of the cache, the conditions of the timings, the limit of 4 and the cost of each part come from logs that we do not publish.
+
+These figures leave out the time spent on investigation, test fixtures, review and repairs.
+
+[First run](timing.json) · [Repeat](repeat.json) · [Workload](../../checks/season_bench.py) · [Recompute the tables](check.py)
+
+| Measurement | n per run | timing median | timing p95 | repeat median | repeat p95 |
+|---|---:|---:|---:|---:|---:|
+| Start of the game, 2 members (ms) | 20 | 3.2074 | 3.3505 | 3.1868 | 3.3715 |
+| Start of the game, 8 members (ms) | 20 | 4.2990 | 4.6295 | 4.3864 | 4.6172 |
+| Start of the game, 32 members (ms) | 20 | 8.4713 | 9.6781 | 8.3362 | 8.6422 |
+| Page with all seasons, 2 members (ms) | 20 | 0.3131 | 0.4053 | 0.3226 | 0.4142 |
+| Page with all seasons, 8 members (ms) | 20 | 0.3432 | 0.3926 | 0.3288 | 0.3706 |
+| Page with all seasons, 32 members (ms) | 20 | 0.3377 | 0.4402 | 0.3256 | 0.3888 |
+| One board, 2 members (ms) | 20 | 0.4204 | 0.6890 | 0.4216 | 0.5256 |
+| One board, 8 members (ms) | 20 | 0.5053 | 0.6387 | 0.5233 | 0.6117 |
+| One board, 32 members (ms) | 20 | 1.1510 | 1.9920 | 1.1549 | 1.2570 |
+| Change of the character, 2 members (ms) | 20 | 3.2406 | 3.5182 | 3.5761 | 3.7718 |
+| Change of the character, 8 members (ms) | 20 | 3.5074 | 4.8459 | 3.5333 | 6.5431 |
+| Change of the character, 32 members (ms) | 20 | 3.9793 | 4.8777 | 64.2792 | 77.2420 |
+| First start in a new week, 2 members (ms) | 20 | 59.8474 | 67.3067 | 60.0643 | 66.0174 |
+| First start in a new week, 8 members (ms) | 20 | 68.3197 | 73.7245 | 134.4878 | 144.3987 |
+| First start in a new week, 32 members (ms) | 20 | 72.3350 | 81.3884 | 127.0625 | 165.0720 |
+| Merge of the season, 2 members (ms) | 20 | 56.5560 | 60.7198 | 56.6297 | 60.8136 |
+| Merge of the season, 8 members (ms) | 20 | 94.3283 | 99.5170 | 132.1684 | 142.1310 |
+| Merge of the season, 32 members (ms) | 20 | 259.7048 | 320.2716 | 628.9793 | 923.8165 |
+
+We took these times with the second of the two builds. No other build or test used the machine then, and the game and its driver ran on processors 14 and 15. In each run a group of 2, 8 or 32 members goes through the same steps 20 times, from the same files. Everybody has a character in both realms. The game starts, one member opens the page with all seasons and a board and changes to the other character. Then a new week gives its crowns, and a season that has ended brings everybody home. Starts and steps of the host are measured from launching the program until it has printed its address or its result. Steps that write files varied between the two runs. We do not know why. These are local requests, one after another. They say nothing about a public server.

@@ -188,13 +188,17 @@ def verify(response, plan, mode):
         once(html, "Quest board</h1>", f'href="{base}{SHOP}">Token shop')
     elif mode in ("shop", "buy", "reload"):
         html = inspect_shop(response, plan.name, rev, wallet(uses))
-        once(html, "Token shop</h1>", f'href="{base}/forge">Forge ›', "<b>35 tokens</b>")
+        once(html, "Token shop</h1>", f'href="{base}/forge">Forge ›')
+        card, = (part.split("</article>")[0] for part in html.split("<article")[1:] if 'id="scroll-3"' in part)
+        once(card, "<b>35 tokens</b>", "Forge Luck Scroll</h3>")
         if mode == "shop":
-            once(html, "Review purchase · 35 tokens · Forge Luck Scroll",
-                 "You will have <b>3 tokens left</b>", "<button>Confirm Forge Luck Scroll · 35 tokens</button>")
-            offer(named.Page(html), base + BUY, plan.buy)
+            own = "Review purchase · 35 tokens · Forge Luck Scroll", "<button>Confirm Forge Luck Scroll · 35 tokens</button>"
+            once(card, "You will have <b>3 tokens left</b>")
+            offer(named.Page(card), base + BUY, plan.buy)
         else:
-            once(html, f"Active · {uses} charges left</strong>")
+            own = f"Active · {uses} charges left</strong>",
+        once(card, *own)
+        once(html, *own)  # No other product may show them, although two have the same price.
     else:
         page = named.scoped(response, plan.name, rev)
         forge(page, plan, mode)

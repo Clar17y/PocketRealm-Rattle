@@ -297,6 +297,16 @@ impl Office {
     }
 }
 
+// Why a decision of a pasted list is refused.
+fn listed(code: &str) -> &'static str {
+    match code {
+        "NOT_FOUND" => "There is no report with this id.",
+        "STALE_FORM" => "Its reference does not belong to this report. Export the reports again.",
+        "REPORTS_FULL" => host_page::why(code),
+        _ => "One of its values is outside its limits.",
+    }
+}
+
 fn level(form: &mut Form, i: usize) -> Outcome<u8> {
     let text = form.value(&format!("s{}=", i))?;
     if text.is_empty() { return Ok(0); }
@@ -405,9 +415,7 @@ impl Realms {
             Ok(all) => {
                 let count = all.len();
                 let mut files = self.home.parts(save).0;
-                self.office.sort(&mut files, all, time)?.map(|_| count).map_err(|(i, code)| {
-                    (i, if single { code } else if code == "NOT_FOUND" { "There is no report with this id." } else { "One of its values is outside its limits." })
-                })
+                self.office.sort(&mut files, all, time)?.map(|_| count).map_err(|(i, code)| (i, if single { code } else { listed(code) }))
             }
         };
         let view = self.view(time, now)?;
@@ -439,9 +447,14 @@ impl Realms {
         if !deed.valid() || !host_store::reason(&reason) { return Err("INVALID_FORM"); }
         if !deed.known() { return Err("NOT_FOUND"); }
         let target = if deed.shared() { 0 } else { self.enrolled(name)? };
-        if matches!(deed, Deed::Teleport(_)) && self.home.bosses.state.open().is_some_and(|f| f.place(target).is_some()) {
-            return Err("SIGNED_UP");
-        }
+        // Taking back a teleport moves the member as well.
+        let moves = match &deed {
+            Deed::Teleport(_) => true,
+            Deed::Undo(serial) => self.office.state.last.as_ref().is_some_and(|(last, d)| last == serial && matches!(d.entry.deed, Deed::Teleport(_))),
+            _ => false,
+        };
+        if moves && self.home.bosses.state.open().is_some_and(|f| f.place(target).is_some()) { return Err("SIGNED_UP"); }
+        if moves && self.home.raids.engaged(&self.home.guilds.present.hall, target) { return Err("EXPEDITION_LOCKED"); }
         let entry = Entry { at:time, target, deed, effect:0, reason };
         let (mut files, bosses, calendar, _) = self.home.parts(save);
         if deed.worldly() {
@@ -885,6 +898,40 @@ mod tests {
         camp.close();
     }
 
+    // Taking back a teleport moves a member as well.
+    fn moved(p: &mut Realms, camp: &Camp, name: &str, at: u64) -> [Option<&'static str>; 2] {
+        let sent = post(p, camp, "teleport", &format!("zone=0&player={}&reason=", name), at).err();
+        let target = p.enrolled(name).unwrap();
+        let last = p.office.state.last.as_mut().unwrap();
+        last.1.entry.target = target;
+        let undo = format!("entry={}&player={}&reason=", last.0, name);
+        [sent, post(p, camp, "undo", &undo, at).err()]
+    }
+
+    #[test]
+    fn nobody_leaves_a_shared_fight_by_teleport() {
+        let (camp, at) = crate::expeditions::tests::departed("teleport_away", |g, _| g.clone());
+        let mut p = opened(&camp, at);
+        for name in ["Aspen", "Cedar", "Rowan"] { post(&mut p, &camp, "zones", &format!("player={}&reason=", name), at).unwrap(); }
+        assert_eq!(moved(&mut p, &camp, "Aspen", at), [None; 2]);
+        post(&mut p, &camp, "teleport", "zone=0&player=Aspen&reason=", at).unwrap();
+        for name in ["Cedar", "Rowan"] { assert_eq!(moved(&mut p, &camp, name, at), [Some("EXPEDITION_LOCKED"); 2], "{}", name); }
+        assert!(host_page::error("EXPEDITION_LOCKED").contains("This character is on an expedition. Wait until it has ended."));
+        camp.close();
+
+        let (group, members, at) = hunters();
+        let camp = Camp::new("teleport_boss", &group, &members);
+        let mut p = opened(&camp, at);
+        for name in ["Hazel", "Briar"] { post(&mut p, &camp, "zones", &format!("player={}&reason=", name), at).unwrap(); }
+        // The clock has brought a boss by now. Briar goes there unless it is where the hunters are.
+        let there = format!("zone={}&player=Briar&reason=", p.home.bosses.zone());
+        assert!([None, Some("ALREADY_IN_ZONE")].contains(&post(&mut p, &camp, "teleport", &there, at).err()));
+        p.member(&camp.store, 2, "/play/boss-join", Some("player=Briar&rev=1&fight=1&row=0"), at, 0, &mut 0).unwrap();
+        post(&mut p, &camp, "teleport", "zone=0&player=Hazel&reason=", at).unwrap();
+        assert_eq!(moved(&mut p, &camp, "Briar", at), [Some("SIGNED_UP"); 2]);
+        camp.close();
+    }
+
     #[test]
     fn desk_schedule_is_visible() {
         let (group, members, at) = hunters();
@@ -1175,11 +1222,18 @@ mod tests {
         let key = |id| before.reports.find(id).unwrap().reference();
         let lines = |second: &str| format!("list={}", encoded(&format!("{{\"id\":\"SUP-00000002\",\"reference\":\"{}\",\"status\":\"closed\"}}\n{}", key(2), second.replace("KEY", &key(1)))));
         for (second, words) in [("{\"id\":\"SUP-3\",\"reference\":\"KEY\",\"status\":\"new\"}", "Decision 2: There is no report with this id."), ("<i>", "Decision 2: This line is not JSON."),
+            ("{\"id\":\"SUP-1\",\"reference\":\"0000000000000001\",\"status\":\"new\"}", "Decision 2: Its reference does not belong to this report. Export the reports again."),
             ("{\"id\":\"SUP-1\",\"reference\":\"KEY\",\"duplicateTicketIds\":[\"SUP-9\"]}", "Decision 2: One of its values is outside its limits.")] {
             let (status, html) = decide(&mut p, false, &lines(second)).unwrap();
             assert!(status == 400 && html.contains(words) && !html.contains("<i>") && html.contains("SUP-00000002"), "{}", second);
         }
         assert!(p.office.state == before);
+        // Only open reports, one more than the desk keeps.
+        p.office.state.reports.rows = vec![before.reports.rows[0].clone(); 201];
+        let note = format!("list={}", encoded(&format!("{{\"id\":\"SUP-1\",\"reference\":\"{}\",\"note\":\"Found\"}}", key(1))));
+        let (status, html) = decide(&mut p, false, &note).unwrap();
+        assert!(status == 400 && html.contains("Decision 1: There is no room for that text. Close some reports first."));
+        p.office.state = before.clone();
         let (status, html) = decide(&mut p, false, &lines("{\"id\":\"SUP-1\",\"reference\":\"KEY\",\"note\":\"Found\"}")).unwrap();
         assert!(status == 200 && html.contains("Applied 2 decisions"));
         assert_eq!((p.office.state.written, p.office.state.reports.find(2).unwrap().closed), (3, at));

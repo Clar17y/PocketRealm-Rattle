@@ -92,10 +92,12 @@ export async function corpus(game) {
     for (const percent of percents) add('SHARE',[percent,...row],r.share(row,percent));
   }
   // The original rounds binary64 values, so a half can go down there. See the findings.
+  let halves = 0;
   for (let i = 0; i < 1500; i++) {
     const all = Array.from({length:1+next(40)},() => next([900,60000,20000000][next(3)]));
     const total = all.reduce((a,b) => a+b), parts = 10*all.length;
-    if (2*(total%parts) !== parts) add('MEAN',[total,parts],await r.average(all));
+    if (2*(total%parts) === parts) halves++;
+    else add('MEAN',[total,parts],await r.average(all));
   }
   for (let count = 1; count <= 120; count++) for (let failed = 0; failed <= count; failed += 1+next(5)) {
     const client = next(failed+1);
@@ -120,6 +122,7 @@ export async function corpus(game) {
   }
   coverage.REDACT = inputs.length-Object.values(coverage).reduce((a,b) => a+b,0);
   coverage.redactedTexts = changed;
+  coverage.averagesLeftOut = halves;
   return {inputs,outputs,coverage};
 }
 

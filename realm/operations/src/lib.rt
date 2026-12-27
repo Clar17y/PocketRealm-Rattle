@@ -111,6 +111,8 @@ pub fn balance(current: u32, level: u32, unspent: u32) -> Option<u32>
 #[total]
 pub fn experience(current: u32, amount: u64) -> Option<u32>
     ensures none { amount ≡ 0 → result ≡ None }
+    ensures sum { (0 < amount) × (current + amount ≤ 4294967295) → result ≡ Some (current + amount) }
+    ensures full { 4294967295 < current + amount → result ≡ None }
 {
     if amount == 0 || amount > (u32::MAX - current) as u64 { return None; }
     Some(current + amount as u32)
@@ -288,6 +290,7 @@ pub fn bucket(duration: u64) -> u32
 /// with the last limit, as in the original.
 #[total]
 pub fn limit(bucket: u32) -> u64
+    ensures exact { result ≡ specs.limit bucket }
     ensures own { bucket < 10 → specs.bucket result ≡ bucket }
     ensures open { 10 ≤ bucket → result ≡ 12800 }
 {
@@ -307,7 +310,7 @@ pub fn limit(bucket: u32) -> u64
 
 /// The zero-based place of a one-based rank among `count` sorted values.
 #[total]
-pub fn slot(rank: u32, count: u32) -> u32
+pub fn slot(rank: u64, count: u64) -> u64
     requires some { 1 ≤ count }
     ensures exact { result ≡ specs.slot rank count }
     ensures bound { result < count }
@@ -319,14 +322,42 @@ pub fn slot(rank: u32, count: u32) -> u32
 /// `ceil(percent × count / 100)`, clamped. The original computes the rank in
 /// binary64, which gives the same for its percentiles 50, 75, 90, 95 and 99.
 #[total]
-pub fn place(percent: u32, count: u32) -> u32
+pub fn place(percent: u32, count: u64) -> u64
     requires some { 1 ≤ count }
+    requires room { count ≤ 11 * 4294967295 }
     requires share { percent ≤ 100 }
     ensures exact { result ≡ specs.slot ((percent * count + 99) / 100) count }
     ensures bound { result < count }
 {
-    let rank = (percent as u64 * count as u64 + 99) / 100;
-    slot(rank.min(count as u64) as u32, count)
+    slot((percent as u64 * count + 99) / 100, count)
+}
+
+#[total]
+fn total(counts: &[u32]) -> u64
+    requires size { length counts.now ≤ 11 }
+    ensures exact { result ≡ specs.total counts.now }
+    ensures bound { result ≤ 4294967295 * length counts.now }
+{
+    match counts {
+        [] => 0,
+        [n, rest @ ..] => (*n as u64) + total(rest),
+    }
+}
+
+// The limit of the bucket that holds a place. The first one counted here has
+// this number. Zero for a place behind all of them.
+#[total]
+fn holder(counts: &[u32], first: u32, place: u64) -> u64
+    requires size { first + length counts.now ≤ 11 }
+    ensures exact { result ≡ specs.holder counts.now first place }
+{
+    match counts {
+        [] => 0,
+        [n, rest @ ..] => {
+            let n = *n as u64;
+            if place < n { limit(first) } else { holder(rest, first + 1, place - n) }
+        }
+    }
 }
 
 /// This percentile of a histogram: the limit of the bucket that holds its
@@ -334,17 +365,10 @@ pub fn place(percent: u32, count: u32) -> u32
 #[total]
 pub fn share(counts: &[u32; 11], percent: u32) -> u64
     requires share { percent ≤ 100 }
+    ensures exact { result ≡ specs.share counts.now percent }
 {
-    let mut all = 0u32;
-    for &n in counts { all = all.saturating_add(n); }
-    if all == 0 { return 0; }
-    let place = place(percent, all);
-    let mut seen = 0u32;
-    for i in 0..11 {
-        seen = seen.saturating_add(counts[i]);
-        if place < seen { return limit(i as u32); }
-    }
-    0
+    let all = total(counts);
+    if all == 0 { 0 } else { holder(counts, 0, place(percent, all)) }
 }
 
 /// A quotient as a whole number, half of one rounded up.

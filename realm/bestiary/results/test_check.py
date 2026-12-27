@@ -1,4 +1,5 @@
 """The recorded results of the Bestiary add up, and the report quotes them."""
+from copy import deepcopy
 from pathlib import Path
 import sys
 import unittest
@@ -54,6 +55,46 @@ class Bestiary(unittest.TestCase):
         for wrong in (table[:-1] + [table[-1].replace("Starts", "Stops")], table[:2] + table[:1:-1]):
             with self.assertRaisesRegex(ValueError, "coverage"):
                 check_table(report, wrong, "coverage")
+
+
+class Timings(unittest.TestCase):
+    REPORT = (check.HERE / "REPORT.md").read_text(encoding="utf8")
+
+    def test_report_has_the_recorded_table(self):
+        check.check_timings(*check.timings(), self.REPORT)
+
+    def test_workload_is_that_of_the_benchmark(self):
+        bench = (check.REALM / "checks/bestiary_bench.py").read_text(encoding="utf8")
+        self.assertIn(f"\nSIZES = {check.SIZES}\nREPEATS = {check.REPEATS}\n", bench)
+
+    def test_changed_records_are_refused(self):
+        def times(run):
+            return run["sizes"][1]["samples_ns"]["creature"]
+
+        changes = {
+            ("another program in both runs", "recorded binary"): lambda *runs: [run.update(binary_sha256="0" * 64) for run in runs],
+            ("another program on repeat", "different binary"): lambda first, repeat: repeat.update(binary_sha256="0" * 64),
+            ("other saves on repeat", "different binary or saves"): lambda first, repeat: repeat["sizes"][2].update(saves_sha256="0" * 64),
+            ("a missing time", "creature"): lambda first, repeat: times(first).pop(),
+            ("a time of zero", "creature"): lambda first, repeat: times(first).__setitem__(0, 0),
+            ("a time that is no whole number", "creature"): lambda first, repeat: times(first).__setitem__(0, 1.5),
+            ("the same times twice", "duplicate timings"): lambda first, repeat: times(repeat).__setitem__(slice(None), times(first)),
+            ("slower pages than the report says", "stale timings"): lambda first, repeat: times(first).__setitem__(
+                slice(None), [2 * time for time in times(first)]),
+            ("another number of repeats", "workload"): lambda first, repeat: first.update(repeats=19),
+            ("a group left out", "group sizes"): lambda *runs: [run["sizes"].pop() for run in runs],
+        }
+        for (name, reason), change in changes.items():
+            runs = deepcopy(check.timings())
+            change(*runs)
+            with self.subTest(name), self.assertRaisesRegex(ValueError, reason):
+                check.check_timings(*runs, self.REPORT)
+
+    def test_changed_report_is_refused(self):
+        line = check.timing_table(*check.timings())[4]
+        for report in (self.REPORT.replace(line, line.replace("0.", "1.", 1)), self.REPORT.replace(line + "\n", ""), self.REPORT * 2):
+            with self.assertRaises(ValueError):
+                check.check_timings(*check.timings(), report)
 
 
 if __name__ == "__main__":

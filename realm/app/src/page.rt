@@ -1071,8 +1071,12 @@ fn salvage_option(out: &mut String, g: &Game, v: &View, key: u32) {
 fn repair_all(out: &mut String, g: &Game, v: &View) {
     let (worn, cost) = crate::gear::damaged(g);
     if cost == 0 || g.version == u32::MAX { return; }
+    let single: u32 = worn.iter().map(|p| crate::gear::repair_cost(g, p.kind, p.current == 0)).sum();
+    let hint = if single < cost {
+        format!(" Your guild’s discount holds only for single repairs, so one by one they cost {} turns.", amount(single as u64))
+    } else { String::new() };
     if v.turns < cost as u64 {
-        let _ = write!(out, "<p>Repair all costs {} turns. Need {} more.</p>", amount(cost as u64), amount(cost as u64 - v.turns));
+        let _ = write!(out, "<p>Repair all costs {} turns. Need {} more.{}</p>", amount(cost as u64), amount(cost as u64 - v.turns), hint);
         return;
     }
     let _ = write!(out, r#"<details class="abandon"><summary>Repair all · {} turns</summary><ul>"#, amount(cost as u64));
@@ -1080,9 +1084,9 @@ fn repair_all(out: &mut String, g: &Game, v: &View) {
         let _ = write!(out, "<li>{}{} · {} turns</li>", piece_label(piece),
             if piece.current == 0 { r#" · <b class="wear-alert">Broken</b>"# } else { "" }, upkeep::cost(piece.kind, piece.current == 0));
     }
-    let _ = write!(out, r#"</ul><p>Every repair permanently lowers the maximum durability of its item. Items with a very low maximum may be destroyed.</p>
+    let _ = write!(out, r#"</ul><p>Every repair permanently lowers the maximum durability of its item. Items with a very low maximum may be destroyed.{}</p>
 <form method="post" action="/play/repair-all"><input type="hidden" name="rev" value="{}"><button>Confirm all repairs · {} turns</button></form></details>"#,
-        g.version, amount(cost as u64));
+        hint, g.version, amount(cost as u64));
 }
 
 // These counters have no instance ID or condition until the first equip.

@@ -5,6 +5,13 @@ import {createHash} from 'node:crypto';
 import {revision} from '../../inventory/pinned.mjs';
 import {reference} from './tactics-reference.mjs';
 
+const probe = process.argv[2];
+if (!probe || process.argv.length !== 3) throw Error('Usage: node realm/checks/shop_replay.mjs PROBE|--reference-only');
+const compared = probe !== '--reference-only';
+// The fights run in the probe of the combat rules. Its path differs only in the name of the area.
+const fighter = probe.replace(/shop(?!.*shop)/,'tactics');
+if (compared) assert.notEqual(fighter,probe,'the path of the probe must name its area');
+
 // The equipment fixture assigns stable seed IDs before the other fixtures
 // import the cached item and recipe modules.
 const {kit,hunt14,ambush,boosted,beset} = await reference();
@@ -126,6 +133,14 @@ for (const [category,skill] of ['melee','mining','refining','weaponsmithing'].en
   }
 }
 
+// Under the scroll alone the original gives exactly a tenth more, rounded down.
+// The probe does the same for each of these grants and finds it again.
+const most = 10000000;
+for (let xp = 0; xp <= most; xp++) {
+  if (ts.raised(xp,0,ts.items[5].buffValue) !== xp + Math.floor(xp/10)) throw Error('not a tenth more: '+xp);
+}
+add('SWEEP',[most],[most+1]);
+
 const bits = n => new BigUint64Array(Float64Array.of(n).buffer)[0];
 for (const offer of [1,30,90,300]) for (const level of [1,2,10,100]) {
   for (const champion of [0,1]) for (const event of [1,1.5]) {
@@ -152,14 +167,13 @@ function compare(probe,cases) {
     const i = cases.findIndex(([,answer],i) => lines[i] !== answer);
     throw Error('mismatch at row '+i+' '+cases[i]?.[0]+' wanted '+cases[i]?.[1]+' got '+lines[i]);
   };
-  if (probe !== '--reference-only') {
+  if (compared) {
     const out = execFileSync(probe,[],{input,encoding:'utf8',timeout:120000,maxBuffer:16*1024**2});
     verify(out);
     assert.throws(() => verify('changed'+out.slice(2)),/mismatch/);
   }
   return {cases:cases.length,inputs:hash(input),answers:hash(expected)};
 }
-const probe = process.argv[2] ?? '--reference-only';
 const rules = compare(probe,rows);
 let changed = 0, draws = 0;
 // The P14 probe takes unmodified drops, not the encoded rolls of a craft.
@@ -180,7 +194,5 @@ for (const mode of [hunt14,ambush,boosted,beset]) {
   }
 }
 assert.ok(changed > 0);
-const combat = compare(probe === '--reference-only' ? probe : probe.includes('bazel-bin/') ?
-  'bazel-bin/realm/tactics/probe/probe' : 'bin/tactics-probe',fights);
-const compared = probe !== '--reference-only';
-console.log(JSON.stringify({revision,compared,negativeControls:compared ? ['rules','combat'] : [],source_sha256:ts.source_sha256,coverage,rules,combat,changed,draws},null,2));
+const combat = compare(fighter,fights);
+console.log(JSON.stringify({revision,compared,negativeControls:compared ? ['rules','combat'] : [],source_sha256:ts.source_sha256,coverage,raised:most+1,rules,combat,changed,draws},null,2));
