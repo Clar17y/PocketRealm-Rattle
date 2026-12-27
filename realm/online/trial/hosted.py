@@ -192,10 +192,12 @@ def tls():
             with server(PROGRAM, url, ONLINE_TRIAL=0, **hosted) as app:
                 assert app.ask("GET", "/health/ready")[0] == 200
                 assert sql("SELECT count(*) FROM pg_stat_ssl WHERE ssl AND version='TLSv1.3';")[0][0] != "0"
-            refused("DATABASE_URL", DATABASE_URL=url.replace(str(path / "issuer.crt"), "/tmp/stranger.crt"), **hosted)
+            # The lab supplies a second CA. A failure to read it would not exercise the handshake.
+            stranger = url.replace(str(path / "issuer.crt"), "/tmp/stranger.crt")
+            refused("Cannot connect to DATABASE_URL", DATABASE_URL=stranger, **hosted)
             for label in ("other", "expired"):
                 certificate(label)
-                refused("DATABASE_URL", DATABASE_URL=url, **hosted)
+                refused("Cannot connect to DATABASE_URL", DATABASE_URL=url, **hosted)
             print("TLS PostgreSQL verified with channel binding, stranger, other name and expired leaf refused")
         finally:
             sql("""ALTER SYSTEM RESET ssl;
@@ -216,6 +218,11 @@ def lifecycle():
     accounts = rows.snapshot(["accounts", "players", "turn_banks"])
     sql("ALTER SCHEMA rattle RENAME TO trial_saved;")
     try:
+        # A conflict on the last table must roll back the earlier tables too.
+        sql("CREATE SCHEMA rattle; CREATE TYPE rattle.pending_loot AS ENUM ('occupied');")
+        refused("Cannot install missing private tables")
+        assert not sql("SELECT tablename FROM pg_tables WHERE schemaname='rattle';")
+        sql("DROP TYPE rattle.pending_loot; DROP SCHEMA rattle;")
         with hosted() as one, hosted() as two:
             assert rows.snapshot(["accounts", "players", "turn_banks"]) == accounts
             assert sql("SELECT count(*) FROM pg_tables WHERE schemaname='rattle';") == [["10"]]
@@ -267,10 +274,15 @@ def memory():
         def rss():
             return int((proc / "status").read_text().split("VmRSS:")[1].split()[0])
 
-        def open_files():
-            return len(list((proc / "fd").iterdir()))
+        def clients():
+            # Count only sockets on this HTTP listener. Background database connections can change.
+            # Ignore LISTEN and sockets without a file descriptor (e.g. TIME_WAIT).
+            rows = (proc / "net/tcp").read_text().splitlines()[1:]
+            return {int(fields[2].split(":")[1], 16): fields[3] for fields in map(str.split, rows)
+                    if int(fields[1].split(":")[1], 16) == app.port and fields[3] != "0A" and fields[9] != "0"}
 
-        before, initial = rss(), open_files()
+        before = rss()
+        ports = set()
         with ExitStack() as stack:
             for _ in range(1000):
                 conn = stack.enter_context(closing(http.client.HTTPConnection("127.0.0.1", app.port, timeout=10)))
@@ -278,15 +290,17 @@ def memory():
                 reply = conn.getresponse()
                 assert reply.status == 200 and not reply.will_close
                 reply.read()
-            assert open_files() >= initial + 1000
+                ports.add(conn.sock.getsockname()[1])
+            connected = clients()
+            assert len(ports) == 1000 and all(connected.get(port) == "01" for port in ports), len(connected)
             full = rss()
         for _ in range(100):
-            if open_files() <= initial:
+            if not clients():
                 break
             time.sleep(0.05)
-        assert open_files() <= initial
+        assert not clients()
         app.ready()
-        print(f"RSS KiB before={before}, with 1000 connections={full}, after close={rss()}, descriptors back to baseline")
+        print(f"RSS KiB before={before}, with 1000 connections={full}, after close={rss()}, no HTTP clients left")
 
 
 if __name__ == "__main__":

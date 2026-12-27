@@ -179,7 +179,7 @@ impl Battle {
         if room.fight.outcome == 0 {
             room.save(tx, player, id)?;
             put(&mut reply, "outcome", "ongoing");
-            for key in ["roomCleared", "siteCleared", "defeated"] { put(&mut reply, key, false); }
+            for key in ["defeated", "roomCleared", "siteCleared"] { put(&mut reply, key, false); }
             for key in ["fleeResult", "respawnedTo"] { put(&mut reply, key, Json::Null); }
             return Ok(json(200, &reply));
         }

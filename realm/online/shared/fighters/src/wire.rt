@@ -5,7 +5,9 @@ use super::*;
 
 fn put(target: &mut Json, name: &str, field: Json) {
     if let Json::Object(fields) = target {
-        fields.push((name.to_string(), field));
+        if let Some((_, old)) = fields.iter_mut().find(|(key, _)| key == name) {
+            *old = field;
+        } else { fields.push((name.to_string(), field)); }
     }
 }
 
@@ -133,16 +135,21 @@ pub fn map_log(entries: &[Json]) -> Work<Vec<Json>> {
         let (id, stamina, mana) = if text(entry, "actor") == Some("combatantA") {
             (a, "combatantAStaminaAfter", "combatantAManaAfter")
         } else { (b, "combatantBStaminaAfter", "combatantBManaAfter") };
+        let action = id.and_then(|id| rotations::action(rotations::lookup(id)));
+        // A stored log already has mapped keys. Overwrite them in place as the original does.
         if let Json::Object(fields) = &mut mapped {
             fields.retain(|(k, v)| match k.as_str() {
-                "actionId" | "actionName" | "staminaAfter" | "manaAfter" | "staminaCost" | "manaCost" => false,
+                "actionId" => id.is_some(),
+                "actionName" | "staminaCost" | "manaCost" => action.is_some(),
+                "staminaAfter" => entry.get(stamina).is_some(),
+                "manaAfter" => entry.get(mana).is_some(),
                 "wasExhausted" | "interactionResult" => !matches!(v, Json::Null),
                 _ => true,
             });
         }
         if let Some(id) = id {
             put(&mut mapped, "actionId", id.into());
-            if let Some(action) = rotations::action(rotations::lookup(id)) {
+            if let Some(action) = action {
                 put(&mut mapped, "actionName", action.name.into());
                 put(&mut mapped, "staminaCost", action.stamina.into());
                 put(&mut mapped, "manaCost", action.mana.into());
