@@ -21,7 +21,7 @@ from unittest.mock import patch as replaced
 import arrival_restart as named
 import friend_restart as party
 from artisan_restart import birth
-from build_restart import player, split_outer
+from build_restart import player
 from chat_records import CHAT, ZONES, announcements
 from compare import canonical, check, request
 from controlled import controlled
@@ -258,7 +258,7 @@ def camp(files):
 
 
 def together(app, held, hand, game):
-    """Everyone shares the events, and only a draw or a find writes them."""
+    """Everyone shares the events. A draw, expiry or find writes them."""
     until = LATER - 45_000  # The search of this restart finds no boss.
     plan = forecast(game, " ".join(NAMES), [1], until)
     folder = campaigns()
@@ -392,6 +392,19 @@ def set_back(app, held, hand, folder):
             pass
 
 
+def check_find(folder, after, texts):
+    """The shared record and the finder are committed before one World announcement."""
+    require({name for name in after.keys() | folder.keys() if after.get(name) != folder.get(name)}
+            == {EVENTS, FINDER, CHAT}, "two files and a notice")
+    require(before_history(after[FINDER]).startswith(header(None, found=(2, 0))), "finder's note")
+    checked, drawn, count, template, zone, target, start = unpack_from("<QIBBBBQ", after[EVENTS], len(folder[EVENTS]) - 13)
+    check("the find", (checked, drawn, count, zone, target, start), (NOW, 7, 1, 1, 0, NOW))
+    title, about = next((title, about) for i, title, about in texts if i == template)
+    require(after[CHAT] == announcements([(NOW, 0, f"New event in Forest Edge: {title} — {about}")])[CHAT],
+            "only World hears the find")
+    return folder | {name: after[name] for name in (EVENTS, FINDER)}
+
+
 def finds_together(app, held, hand, texts):
     """A journey commits its two files before the World notice."""
     folder = finder()
@@ -404,17 +417,9 @@ def finds_together(app, held, hand, texts):
             require("You triggered a world event" in a.page(reply).html, "a find")
             require("Active in Forest Edge" in b.page(b.request("/events")).html, "seen by the others")
         after = {path.name: info[2] for path, info in party.saves(save).items()}
-    require({name for name in after.keys() | folder.keys() if after.get(name) != folder.get(name)}
-            == {EVENTS, FINDER, CHAT}, "two files and a notice")
-    require(before_history(after[FINDER]).startswith(header(None, found=(2, 0))), "finder's note")
-    checked, drawn, count, template, zone, target, start = unpack_from("<QIBBBBQ", after[EVENTS], len(quiet) - 13)
-    check("the find", (checked, drawn, count, zone, target, start), (NOW, 7, 1, 1, 0, NOW))
-    title, about = next((title, about) for i, title, about in texts if i == template)
-    require(after[CHAT] == announcements([(NOW, 0, f"New event in Forest Edge: {title} — {about}")])[CHAT],
-            "only World hears the find")
+    decided = check_find(folder, after, texts)
     pending = events_file(QUIET, (1, 2500, 1, NOW, before))
     half = folder | {EVENTS: pending}
-    decided = folder | {name: after[name] for name in (EVENTS, FINDER)}
     kills = stops(app, held, hand, [folder, half, half | {FINDER: after[FINDER]}, decided], after)
     set_back(app, held, hand, folder)
     broken = [

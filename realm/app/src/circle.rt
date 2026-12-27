@@ -277,7 +277,7 @@ impl Circle {
 
     /// As in the original, what others do among themselves never makes a page
     /// of this player stale.
-    pub fn change(&mut self, store: &Store, actor: u32, rev: u32, op: u32, arg: u32, now: u64) -> Outcome<u32> {
+    pub fn change(&mut self, store: &Store, shared: &crate::shared_files::SharedFiles, actor: u32, rev: u32, op: u32, arg: u32, now: u64) -> Outcome<u32> {
         let two = self.other(actor, op, arg).map(|other| pair(actor, other));
         let fresh = rev <= self.revision && two.is_some_and(|two| self.touched.iter().all(|&(seen, at)| seen != two || at <= rev));
         let (code, version) = revision::advance(self.revision, if fresh { self.revision } else { rev }, 1);
@@ -291,9 +291,7 @@ impl Circle {
         let bytes = next.encode(false);
         if bytes.len() > localsave::MAX_PAYLOAD_LEN { return Err("CAMPAIGN_LIMIT"); }
         Self::decode(&bytes, now).map_err(|_| "INVALID_STATE")?;
-        if !store.commit(Some(&self.encode(false)), &bytes).map_err(|_| "SAVE_UNCONFIRMED")? {
-            return Err("SAVE_CONFLICT");
-        }
+        shared.relationships(store, self, &bytes)?;
         if let Some(two) = two {
             next.touched.retain(|t| t.0 != two);
             next.touched.push((two, version));
@@ -318,7 +316,8 @@ mod tests {
         let store = Store::open_party(&dir).unwrap();
         let names = ["Ash", "Fir", "Oak", "Yew"].map(String::from);
         let mut group = Circle::open(&store, &dir, &names, FIRST).unwrap();
-        let mut act = |actor, rev, op, arg| group.change(&store, actor, rev, op, arg, FIRST);
+        let shared = crate::shared_files::tests::seen(&store);
+        let mut act = |actor, rev, op, arg| group.change(&store, &shared, actor, rev, op, arg, FIRST);
         assert_eq!(act(1, 0, SEND, 2), Ok(1));
         // Both of them have an old page of each other, but of nobody else.
         for (actor, other) in [(1, 2), (2, 1)] {

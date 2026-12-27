@@ -13,11 +13,11 @@ The [comparison](../../checks/focus_replay.mjs) runs the [pinned sources](https:
 | Lists | 300 lists, including 146 with tied times and 247 requests beyond the end |
 | Draws | 738 journeys, 3,760 ambushes, 3,760 sites and 3,078 gathering places |
 | [HTTP journeys](focus_restart.json) | 2 tracked and 2 prospected solo, 2 simultaneous members and 1 seasonal character |
-| Travel | 1 complete solo, 1 complete in a group, 1 short of turns, 1 escapes and 2 knockouts |
+| Travel | 1 complete solo, 1 complete in a group, 1 short of turns, 1 escape and 2 knockouts |
 | Lists over HTTP | 24 site pages and 12 gathering pages |
-| Recovery | 19 stale forms, 12 damaged saves and 2 interrupted event writes and 4 interrupted trips |
+| Recovery | 19 stale forms, 12 damaged saves, 2 interrupted event writes and 4 interrupted trips |
 
-The integrated HTTP campaign still needs a repeat with the proved game.
+The HTTP rows describe the campaign cases. Confirmation with the proved application is open. A discovery writes the event and the member before the World announcement. A restart between those writes finishes the discovery without inventing an announcement.
 
 ## What the original does
 

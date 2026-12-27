@@ -200,10 +200,10 @@ fn history_holds_fifty_and_drops_what_no_filter_returns() {
     // The oldest player message is the eleventh, the oldest notice the sixth.
     assert_eq!(room.history(WORLD, 0, 1, at)[0], 21);
     assert_eq!(room.history(WORLD, 0, 2, at)[0], 12);
-    assert_eq!((room.unread(WORLD, 0, 0), room.unread(WORLD, 0, 105), room.unread(WORLD, 0, 115)), (100, 10, 0));
+    assert_eq!((room.unread(WORLD, 0, 0, room.updated), room.unread(WORLD, 0, 105, room.updated), room.unread(WORLD, 0, 115, room.updated)), (100, 10, 0));
     // Other channels are untouched by a full one.
     assert_eq!(say(&mut room, 2, ZONE, 3, at, "z"), Ok(true));
-    assert_eq!((room.messages.len(), room.unread(ZONE, 3, 115), room.unread(ZONE, 2, 0)), (101, 1, 0));
+    assert_eq!((room.messages.len(), room.unread(ZONE, 3, 115, room.updated), room.unread(ZONE, 2, 0, room.updated)), (101, 1, 0));
 }
 
 #[test]
@@ -223,10 +223,12 @@ fn activity_waits_expires_and_stays_out_of_unread_world() {
     assert_eq!(room.activity(deed(LOOT, 3), ZONE, 1, T + 60_001), Err("NOT_FOUND"));
     assert_eq!(room.activity(fallen(3, 0), ZONE, 1, T + 60_001), Err("NOT_FOUND"));
     assert!(room.valid(2, T, T + 60_001));
-    assert_eq!((room.unread(WORLD, 0, 0), room.unread(ZONE, 2, 0)), (0, 5));
+    assert_eq!((room.unread(WORLD, 0, 0, room.updated), room.unread(ZONE, 2, 0, room.updated)), (0, 5));
     assert_eq!(room.shelf(T + 60_001), vec![5, 7]);
     assert_eq!(room.history(ZONE, 2, 0, T + DAYS).len(), 5);
     assert_eq!(room.history(ZONE, 2, 0, T + DAYS + 1).len(), 4);
+    assert_eq!(room.unread(ZONE, 2, 0, T + DAYS), 5);
+    assert_eq!(room.unread(ZONE, 2, 0, T + DAYS + 1), 4);
     assert_eq!(room.history(ZONE, 2, 3, T + DAYS + 60_001).len(), 2);
     assert_eq!(room.history(ZONE, 2, 3, T + DAYS + 60_002).len(), 0);
     assert_eq!(room.shelf(T + DAYS + 60_002).len(), 0);

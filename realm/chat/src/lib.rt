@@ -615,10 +615,11 @@ impl Room {
     }
 
     /// Messages of one channel after the member's mark, at most 100.
-    pub fn unread(&self, channel: u32, scope: u32, mark: u32) -> u32 {
+    pub fn unread(&self, channel: u32, scope: u32, mark: u32, now: u64) -> u32 {
         let mut count = 0u32;
         for row in self.messages.iter() {
-            if row.channel == channel && row.scope == scope && unread(channel, row.kind(), row.id, mark) {
+            if row.channel != channel || row.scope != scope || row.at >= END { continue; }
+            if unread(channel, row.kind(), row.id, mark) && shown(0, row.kind(), expired(row.at, now)) {
                 count = count.saturating_add(1);
             }
         }

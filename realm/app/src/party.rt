@@ -335,7 +335,7 @@ impl Party {
                     "unblock" => (friends::UNBLOCK, "Player unblocked"),
                     _ => return Err("INVALID_FORM"),
                 };
-                self.group.change(save, actor, rev, op, target, time)?;
+                self.group.change(save, &self.shared, actor, rev, op, target, time)?;
                 view = self.group.shown(&crowd.seats);
                 notice = receipt;
             }
@@ -352,7 +352,7 @@ impl Party {
         let before = g.version;
         let view = self.group.shown(&crowd.seats);
         if fields.is_some() && view.seat(actor).is_none() { guide_page::begin(&g, hints); }
-        let html = self.mailbox.visit(save, &self.group, &view, &mut self.shared, actor, &mut g, raw, path, fields, time)?;
+        let html = self.mailbox.visit(save, &self.group, &view, &mut self.shared, &self.guilds, actor, &mut g, raw, path, fields, time)?;
         if g.version != before { self.adopt(actor, &g, true); }
         Ok(html)
     }
@@ -842,7 +842,7 @@ impl Realms {
         };
         let html = guide_page::refresh_from(path, html);
         let body = member_page(&html, &self.desk.sessions.world, &owner, self.desk.sessions.csrf(caller)?,
-            self.home.mailbox.post.unread(actor), self.unread_chat(actor).iter().sum(), self.unseen(actor, time), self.alerts(actor),
+            self.home.mailbox.post.unread(actor), self.unread_chat(actor, time).iter().sum(), self.unseen(actor, time), self.alerts(actor),
             self.home.group.rows.iter().filter(|r| r.kind == friends::PENDING && r.to == actor).count(), self.fight(actor));
         let _ = if hints != req.hints && status == 200 { reply_hints(stream, body.as_bytes(), req.hints, hints) }
             else { reply_party(stream, status, body.as_bytes(), &self.desk.sessions.world, None) };
@@ -1297,7 +1297,7 @@ mod tests {
         bosses.begin(crate::boss_log::BOSSES[0], 2, 0, at);
         let join = boss_store::Decision { at, what:Command::Join(1, false), before:vec![(1, members[0].clone())] };
         let spar = pvp_store::Decision { at, what:pvp_store::Command::Spar(1, 2, 0), before:[members[0].clone(), members[1].clone()] };
-        let draft = Draft { social:group.revision, actor:1, target:2, at, subject:"Hello".to_string(), body:"A letter.".to_string(),
+        let draft = Draft { guild:false, social:group.revision, actor:1, target:2, at, subject:"Hello".to_string(), body:"A letter.".to_string(),
             before:members[0].clone() };
         let records = [(Shared::Mail, Mailbox::new(&group).encode(&group, Some(&draft))),
             (Shared::Encounters, bosses.encode(&group, Some(&join))),

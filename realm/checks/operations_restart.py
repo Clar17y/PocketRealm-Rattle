@@ -57,10 +57,11 @@ class Reader:
     """The file of the desk as plain values. It follows the format, not the native code."""
     def __init__(self, raw):
         self.raw, self.at = raw, 0
-        require(self.bytes(4) == b"PRO1" and self.word("Q") == NOW, "header")
+        self.version = self.bytes(4)
+        require(self.version in (b"PRO1", b"PRO2") and self.word("Q") == NOW, "header")
         self.names = [self.bytes(self.word("B")).decode() for _ in range(self.word("B"))]
         self.updated, self.written, self.paused = self.words("QQQ")
-        self.seats = [(*self.words("QIQQ"), self.text()) for _ in self.names]
+        self.seats = [(*self.words("QIQQ"), self.reason()) for _ in self.names]
         self.log = [self.entry() for _ in range(self.word("H"))]
         self.last = (self.word("Q"), *self.decision()) if self.word("B") else None
         self.pending = self.decision() if self.word("B") else None
@@ -68,6 +69,11 @@ class Reader:
         self.reports = [self.report() for _ in range(self.word("B"))]
         # Minute, group, members online, refused, failed, microseconds and eleven counts.
         self.rows = [self.words("IBBIIQ11I") for _ in range(self.word("H"))]
+        if self.version == b"PRO2":
+            for _ in self.names:
+                marks = [self.word("Q") for _ in range(self.word("B"))]
+                changes = [self.words("QIB") for _ in range(self.word("B"))]
+                require(len(marks) in (0, 65) and len(changes) <= 50, "realm marks and report changes")
         require(self.at == len(raw), "the whole file")
 
     def bytes(self, size):
@@ -81,12 +87,15 @@ class Reader:
     def word(self, form):
         return self.words(form)[0]
 
+    def reason(self):
+        return self.bytes(2*self.word("H")).decode("utf-16-le") if self.version == b"PRO2" else self.text()
+
     def text(self):
         return self.bytes(self.word("H")).decode()
 
     def entry(self):
         at, target, kind = self.words("QBB")
-        return at, target, kind, self.words(DEEDS[kind]), self.word("I"), self.text()
+        return at, target, kind, self.words(DEEDS[kind]), self.word("I"), self.reason()
 
     def decision(self):
         return self.entry(), self.bytes(self.word("I"))
@@ -829,7 +838,7 @@ def figures(held, hand):
             hand.stop(0)
             require(killed(live, hand, host.request), "killed before the next write")
         hand.stop()
-        require([path.read_bytes()[:4] for path in save.parent.glob(".*.tmp.*")] == [b"PRO1"], "in the middle of its own file")
+        require([path.read_bytes()[:4] for path in save.parent.glob(".*.tmp.*")] == [b"PRO2"], "in the middle of its own file")
         require(counted(save) == want and remains(save, 1), "one minute lost")
         hand.clock(NOW + 2*HOUR)
         with party.server(held, save, RESUME) as live:
@@ -880,7 +889,7 @@ def damaged(app):
         host.decide(address(B), "ban", "Banned", reason="Why")
         good = folder(save)
     raw, seats = good[FILE], 4 + 8 + 1 + sum(1 + len(name) for name in NAMES) + 24
-    cases = [raw[:at] for at in (0, 4, 13, seats, seats+20, len(raw)//2, len(raw)-1)] + [raw+b"\0", b"PRO2"+raw[4:]]
+    cases = [raw[:at] for at in (0, 4, 13, seats, seats+20, len(raw)//2, len(raw)-1)] + [raw+b"\0", b"PRO9"+raw[4:]]
     for at, new in [(4, pack("<Q", NOW-1)), (12, b"\2"), (seats-24, pack("<Q", NOW+1)), (seats-16, pack("<Q", 0)), (seats-16, pack("<Q", 3)),
                     (seats-8, pack("<Q", NOW+1)), (seats, pack("<Q", 0)), (seats, pack("<Q", NOW+31*DAY)), (seats+8, pack("<I", 1)),
                     (seats+12, pack("<Q", NOW-1)), (seats+12, pack("<Q", NOW+1))]:

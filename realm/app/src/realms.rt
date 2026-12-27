@@ -15,7 +15,7 @@ use crate::party::{Pace, Party};
 use crate::rankings::{self, Summary};
 use crate::reader::{Form, decoded};
 use crate::season_log::Step;
-use crate::season_store::{Book, CATEGORIES, Ledger, Row, Season, Tally, Tier};
+use crate::season_store::{Book, CATEGORIES, GuildResult, Ledger, Row, Season, Tally, Tier};
 use crate::shared_files::SharedFiles;
 use crate::sign_in::Desk;
 use crate::state::{Game, Outcome};
@@ -99,8 +99,9 @@ impl Open {
 /// The original freezes only what its season guard covers. A frozen character
 /// can still sort, sell and use what it owns.
 fn calm(path: &str) -> bool {
-    path.strip_prefix("/play/").is_some_and(|action| action.starts_with("template-") || action.starts_with("guild-") || matches!(action,
-        "claim" | "deposit" | "withdraw" | "deposit-batch" | "withdraw-batch" | "discard" | "settings" | "use-stored" |
+    path.strip_prefix("/play/").is_some_and(|action| action.starts_with("template-") || (action.starts_with("guild-") && action != "guild-reroll") || matches!(action,
+        "claim" | "claim-all" | "deposit" | "withdraw" | "deposit-batch" | "withdraw-batch" | "discard" | "settings" | "use-stored" |
+        "estimate-rest" | "estimate-explore" | "estimate-gather" | "estimate-gather-world" |
         "drink" | "drink-stored" | "use" | "sell-world" | "sell" | "sell-goods" | "sell-gear" | "sell-loot" | "allocate" | "talent" | "respec" |
         "achievement-start" | "achievement-title" | "achievement-claim" | "tutorial" | "starter-weapon" |
         "equip" | "unequip" | "repair" | "repair-all" | "sell-batch" | "arena-read" | "arena-dismiss" | "arena-spar"))
@@ -251,13 +252,17 @@ impl Realms {
     fn notices(&self, actor: u32, now: u64) -> Vec<Notice> {
         let party = self.playing(actor);
         let player = &party.standings[actor as usize - 1];
-        notices::all(&party.group, &party.bosses.state.fights, &party.arena.state, &party.raids.state.runs,
-            party.guilds.present.hall.seat(actor), &self.office.state, &player.hero, player.notices, actor, now)
+        notices::all(&party.group, &party.bosses.state.fights, &party.raids.state.runs, &party.arena.state, &self.office.state,
+            &player.hero, player.notices, actor, now)
     }
 
-    fn seen(&self, actor: u32) -> u64 { self.office.state.seats[actor as usize - 1].seen }
+    fn seen(&self, actor: u32) -> (u64, u64) {
+        let seat = &self.office.state.seats[actor as usize - 1];
+        let realm = self.seasons.book.playing(actor) as usize;
+        (seat.realms.get(realm).copied().unwrap_or(seat.seen), seat.seen)
+    }
 
-    pub fn unseen(&self, actor: u32, now: u64) -> usize { self.notices(actor, now).iter().filter(|n| n.at > self.seen(actor)).count() }
+    pub fn unseen(&self, actor: u32, now: u64) -> usize { self.notices(actor, now).iter().filter(|n| n.unread(self.seen(actor))).count() }
 
     fn news(&mut self, save: &Store, actor: u32, fields: Option<&str>, reads: bool, time: u64) -> Outcome<String> {
         self.intact(save, self.seasons.book.playing(actor))?;
@@ -265,7 +270,7 @@ impl Realms {
         if let Some(body) = fields {
             if !body.is_empty() { return Err("INVALID_FORM"); }
             let mut files = self.home.parts(save).0;
-            self.office.read(&mut files, actor, time)?;
+            self.office.read(&mut files, actor, self.seasons.book.playing(actor), time)?;
         }
         Ok(characters::scoped(notices::render(&self.notices(actor, time), self.seen(actor), time), Some(self.name(actor)?)))
     }
@@ -442,7 +447,8 @@ impl Realms {
         // Friends and blocks belong to the members of every realm.
         let mut view = party.group.clone();
         view.rows = self.home.group.rows.clone();
-        rank_page::render(&view, actor, &party.standings, &scores, &party.guilds.present.hall, &route, &Choice { realms, shown, crowns })
+        rank_page::render(&view, actor, &party.standings, &scores, &party.guilds.present.hall,
+            over.map(|s| s.guilds.as_slice()), &route, &Choice { realms, shown, crowns })
     }
 
     fn season(&self, save: &Store, actor: u32, path: &str, time: u64) -> Outcome<String> {
@@ -562,7 +568,7 @@ impl Realms {
         for realm in &mut self.open { realm.party.chat.enter(actor); }
     }
 
-    pub fn unread_chat(&self, actor: u32) -> [u32; 4] {
+    pub fn unread_chat(&self, actor: u32, time: u64) -> [u32; 4] {
         let party = self.playing(actor);
         let own = party.scopes(actor);
         let mut counts = [0; 4];
@@ -570,7 +576,7 @@ impl Realms {
             let i = kind as usize;
             if chat::access(kind, own[i], own[1], own[2]) {
                 let chat = if matches!(kind, WORLD | CASINO) { &self.home.chat } else { &party.chat };
-                counts[i] = chat.unread(actor, kind, own[i]);
+                counts[i] = chat.unread(actor, kind, own[i], time);
             }
         }
         counts
@@ -592,7 +598,7 @@ impl Realms {
             let view = if matches!(kind, WORLD | CASINO) { self.playing(id) } else { party };
             players.push((view.group.name(id)?.to_string(), view.standings[i].title));
         }
-        let unread = self.unread_chat(actor);
+        let unread = self.unread_chat(actor, time);
         let tabs: Vec<Tab> = (0..4).filter(|&k| allowed(k)).map(|k| Tab {
             kind:k, name:if k == ZONE { atlas::name(zone) } else { chat_page::NAMES[k as usize] },
             present:chat::crowd(&online, &zones, k, own[k as usize]), unread:unread[k as usize],
@@ -674,9 +680,12 @@ impl Realms {
 
     /// Freeze every character. The boards of this moment are the final ones.
     pub fn end(&mut self, save: &Store, number: u32, now: u64) -> Outcome<()> {
+        if self.office.paused() { return Err("GAME_PAUSED"); }
         self.jobs(save, now)?;
-        let finals = self.party(number).map_or(Ok(Vec::new()), |party| party.scores(Summary::score))?;
-        self.change(save, now, |book| book.end(number, &finals, now))?;
+        let party = self.party(number);
+        let finals = party.map_or(Ok(Vec::new()), |p| p.scores(Summary::score))?;
+        let guilds = party.map_or_else(Vec::new, |p| GuildResult::snapshot(&p.guilds.present.hall));
+        self.change(save, now, |book| book.end(number, &finals, guilds, now))?;
         let realm = self.open.iter_mut().find(|realm| realm.number == number).ok_or("INVALID_STATE")?;
         realm.party.pace = Pace::Quiet;
         Ok(())
@@ -694,6 +703,7 @@ impl Realms {
     /// Bring every seasonal character home, one after another. Return how many
     /// came and why others could not. The season is over once nobody is left.
     pub fn merge(&mut self, save: &Store, number: u32, now: u64) -> Outcome<(u32, Vec<(u32, &'static str)>)> {
+        if self.office.paused() { return Err("GAME_PAUSED"); }
         self.seasons.book.may_settle(number)?;
         self.jobs(save, now)?;
         let mut merged = 0;
@@ -725,6 +735,8 @@ impl Realms {
 mod tests {
     use super::*;
     use crate::circle::member_key;
+    use crate::host_act::Deed;
+    use crate::host_store::Entry;
     use crate::state::Game;
     use std::fs;
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
@@ -762,6 +774,11 @@ mod tests {
 
         fn host<T>(&mut self, step: impl FnOnce(&mut Realms, &Store) -> Outcome<T>) -> Outcome<T> {
             step(self.realms.as_mut().unwrap(), self.store.as_ref().unwrap())
+        }
+
+        fn rule(&mut self, at: u64, deed: Deed) {
+            let entry = Entry { at, target:0, deed, effect:0, reason:String::new() };
+            self.host(|r, s| r.office.rule(&mut r.home.parts(s).0, entry)).unwrap();
         }
 
         fn realms(&self) -> &Realms { self.realms.as_ref().unwrap() }
@@ -921,6 +938,41 @@ mod tests {
     }
 
     #[test]
+    fn zone_badge_drops_expired_activity_without_a_write() {
+        let mut f = Folder::new("expiry-zone");
+        let zone = f.realms().home.scopes(1)[1];
+        assert_eq!(f.message(1, 0, ZONE, zone, "ordinary", BORN).0, 200);
+        f.host(|r, s| {
+            r.home.chat.credit(1, Some((zone, chat::Deed { event:chat::ACHIEVEMENT, actor:1, subject:1, rarity:0, craft:0, place:0 })));
+            r.publish_news(s, BORN)
+        }).unwrap();
+        let before = f.disk();
+        for (offset, count) in [(0, 2), (1, 1)] {
+            let at = BORN + 48 * HOUR + offset;
+            let page = f.host(|r, s| r.channel(s, 2, WORLD, None, at, at)).unwrap();
+            assert!(page.contains(&format!(">{count} new</span>")));
+        }
+        assert!(f.disk() == before);
+    }
+
+    #[test]
+    fn chat_reads_the_current_champion_style() {
+        let mut f = Folder::new("champions");
+        assert_eq!(f.message(1, 0, WORLD, 0, "ordinary", BORN).0, 200);
+        let mut g = f.game(0, 1);
+        g.badges = Some(crate::honors::Record::new(&g, BORN));
+        for (id, style) in [(10, "rare"), (152, "rainbow"), (badges::NONE, "")] {
+            let book = &mut g.badges.as_mut().unwrap().book;
+            book.active = id;
+            if id != badges::NONE { book.at[id as usize] = BORN; }
+            f.realms.as_mut().unwrap().home.standings[0] = crate::rankings::Summary::from_game(&g);
+            let page = f.see(2, "/chat", BORN);
+            if style.is_empty() { assert!(!page.contains("Champion")); }
+            else { assert!(page.contains(&format!(r#"class="honor {style}">Champion</span>"#))); }
+        }
+    }
+
+    #[test]
     fn chat_uses_the_active_zone_and_shares_only_the_public_channels() {
         let mut f = Folder::new("chat-realms");
         let initial = f.disk();
@@ -930,7 +982,7 @@ mod tests {
         assert_eq!(f.host(|r, s| r.member(s, 1, "/chat/guild", None, BORN, BORN, &mut 0)).err(), Some("CHANNEL_CLOSED"));
         let zone = f.realms().home.scopes(1)[1];
         assert_eq!(f.message(1, 0, ZONE, zone, "permanent", BORN).0, 200);
-        assert_eq!(f.realms().unread_chat(2), [0, 1, 0, 0]);
+        assert_eq!(f.realms().unread_chat(2, BORN), [0, 1, 0, 0]);
         let old = f.disk();
         assert_eq!(f.message(1, 0, ZONE, zone, "permanent", BORN).0, 200);
         assert_eq!(f.message(1, 0, ZONE, zone, "different", BORN).0, 409);
@@ -943,10 +995,10 @@ mod tests {
         assert!(!f.see(2, "/chat/zone", BORN).contains("winter-only"));
         assert_eq!(f.message(1, 1, WORLD, 0, "both-realms", BORN).0, 200);
         assert_eq!(f.message(2, 0, CASINO, 0, "shared-wheel", BORN).0, 200);
-        assert_eq!(f.realms().unread_chat(2)[0], 1);
+        assert_eq!(f.realms().unread_chat(2, BORN)[0], 1);
         let page = f.see(2, "/chat", BORN);
         assert!(page.contains("both-realms") && page.contains("Moss") && !page.contains("winter-only"));
-        assert_eq!(f.realms().unread_chat(2)[0], 0);
+        assert_eq!(f.realms().unread_chat(2, BORN)[0], 0);
         f.open(BORN + 1).unwrap();
         assert!(f.see(1, "/chat/casino", BORN + 1).contains("shared-wheel"));
         assert!(f.see(1, "/chat/zone", BORN + 1).contains("winter-only"));
@@ -955,6 +1007,48 @@ mod tests {
         assert_eq!(f.switch(1, season, 0, BORN + 2001), Ok(None));
         let page = f.see(1, "/chat/zone", BORN + 2001);
         assert!(page.contains(">permanent<") && !page.contains("winter-only"));
+    }
+
+    #[test]
+    fn reading_winter_leaves_the_permanent_bank_unread() {
+        let mut f = Folder::new("read-winter");
+        let season = f.season("Winter", BORN);
+        f.join(1, season, "Moss", BORN).unwrap();
+        let at = BORN + HOUR;
+        assert!(f.realms().unseen(1, at) > 0);
+        f.host(|r, s| r.news(s, 1, Some(""), true, at)).unwrap();
+        assert_eq!(f.realms().unseen(1, at), 0);
+        f.switch(1, season, 0, at).unwrap();
+        f.open(at).unwrap();
+        assert!(f.see(1, "/notices", at).contains(">New<"));
+        f.switch(1, 0, season, at).unwrap();
+        assert_eq!(f.realms().unseen(1, at), 0);
+    }
+
+    #[test]
+    fn frozen_inventory_allows_both_claim_buttons() {
+        let mut f = Folder::new("frozen-claim");
+        f.season("Winter", BORN);
+        f.join(1, 1, "Moss", BORN).unwrap();
+        f.play(1, "/play/tutorial", "step=14", BORN).unwrap();
+        f.supply(1, 1, BORN, |g| {
+            let loot = format!("3 0 0 2 1 {BORN} 1 1 1 2 {BORN} 1 2 1");
+            g.bag = crate::cargo::Bag::decode(&mut loot.split(' '), BORN).unwrap();
+        });
+        f.host(|r, s| r.end(s, 1, BORN)).unwrap();
+        f.open(BORN).unwrap();
+        let g = f.game(1, 1);
+        let claim = |g: &Game, id| g.change(g.version, crate::state::Action::Claim(id, vec![0]), BORN).unwrap().0;
+        let singles = claim(&claim(&g, 1), 2);
+        f.play(1, "/play/claim-all", "", BORN).unwrap();
+        f.open(BORN).unwrap();
+        let after = f.game(1, 1);
+        assert_eq!(after.field.stock, singles.field.stock);
+        assert!(after.bag.pending.is_empty());
+        let before = f.disk();
+        assert_eq!(f.play(1, "/play/claim-all", "", BORN).err(), Some("LOOT_EXPIRED"));
+        assert!(calm("/play/claim") && !calm("/play/salvage") && !calm("/play/salvage-batch"));
+        assert!(f.disk() == before);
     }
 
     #[test]
@@ -1103,17 +1197,11 @@ mod tests {
 
     #[test]
     fn access_pause_preserves_chat_without_sending_or_marking() {
-        use crate::host_act::Deed;
-        use crate::host_store::Entry;
         let mut f = Folder::new("paused-draft");
-        let rule = |f: &mut Folder, deed| f.host(|r, s| {
-            let entry = Entry { at:BORN, target:0, deed, effect:0, reason:String::new() };
-            r.office.rule(&mut r.home.parts(s).0, entry)
-        }).unwrap();
         assert_eq!(f.message(2, 0, WORLD, 0, "hello", BORN).0, 200);
-        let unread = f.realms().unread_chat(1);
+        let unread = f.realms().unread_chat(1, BORN);
         assert_eq!(unread[0], 1);
-        rule(&mut f, Deed::Pause);
+        f.rule(BORN, Deed::Pause);
         let before = f.disk();
         for (channel, scope, look) in [(WORLD, 0, 0), (WORLD, 0, 1), (GUILD, 1, 0)] {
             let body = format!("player=Alder&rev=0&channel={channel}&scope={scope}&text=%3Ctag%3E%26&look={look}");
@@ -1122,9 +1210,9 @@ mod tests {
             assert!(html.contains("&lt;tag&gt;&amp;") && html.contains("paused") && !html.contains("<tag>"));
             assert!(!html.contains(r#"name="channel" value="2""#));
             assert!(before == f.disk());
-            assert_eq!(f.realms().unread_chat(1), unread);
+            assert_eq!(f.realms().unread_chat(1, BORN), unread);
         }
-        rule(&mut f, Deed::Resume);
+        f.rule(BORN, Deed::Resume);
         assert_eq!(f.message(1, 0, WORLD, 0, "%3Ctag%3E%26", BORN).0, 200);
         let sent = f.disk();
         assert!(sent != before);
@@ -1134,28 +1222,22 @@ mod tests {
 
     #[test]
     fn a_pause_holds_both_realms_and_the_week_across_a_restart() {
-        use crate::host_act::Deed;
-        use crate::host_store::Entry;
         let mut f = Folder::new("pause");
         let start = BORN + QUIET;
         let monday = BORN - HOUR + WEEK;
-        let rule = |f: &mut Folder, at, deed| f.host(|r, s| {
-            let entry = Entry { at, target:0, deed, effect:0, reason:String::new() };
-            r.office.rule(&mut r.home.parts(s).0, entry)
-        }).unwrap();
         f.see(1, "/crowns", start);
         f.season("Winter", start);
         f.join(1, 1, "Moss", start).unwrap();
         f.gather(1, 60, BORN + HOUR).unwrap();
         f.gather(2, 60, BORN + HOUR).unwrap();
         assert!(f.see(1, "/reports", BORN + HOUR).contains(r#"action="/c/Moss/play/report-send""#));
-        rule(&mut f, BORN + HOUR, Deed::Pause);
+        f.rule(BORN + HOUR, Deed::Pause);
         let before = f.disk();
         f.host(|r, s| r.jobs(s, monday)).unwrap();
         f.open(monday).unwrap();
         assert!(f.realms().office.paused() && before == f.disk());
         assert_eq!(f.realms().seasons.book.week, BORN - HOUR);
-        rule(&mut f, monday, Deed::Resume);
+        f.rule(monday, Deed::Resume);
         f.host(|r, s| r.jobs(s, monday)).unwrap();
         assert_eq!(f.realms().seasons.book.week, monday);
         assert_ne!(f.game(0, 2).seasons.crowns, [0; 7]);
@@ -1170,6 +1252,110 @@ mod tests {
         fs::copy(outside, inside).unwrap();
         assert!(!f.realms().healthy(store));
         assert_eq!(f.open(monday), Err("INVALID_SAVE"));
+    }
+
+    #[test]
+    fn a_pause_blocks_end_and_merge_until_the_week_is_paid() {
+        let mut f = Folder::new("pause-end");
+        let monday = BORN - HOUR + WEEK;
+        let at = monday + WEEK;
+        f.season("Winter", BORN);
+        f.join(1, 1, "Moss", BORN).unwrap();
+        f.gather(1, 60, BORN + HOUR).unwrap();
+        f.see(1, "/crowns", monday);
+        f.smelt(1, monday + HOUR);
+        f.rule(monday + HOUR, Deed::Pause);
+        f.open(at).unwrap();
+        let before = f.disk();
+        assert_eq!(f.host(|r, s| r.end(s, 1, at)), Err("GAME_PAUSED"));
+        assert!(before == f.disk());
+        f.rule(at, Deed::Resume);
+        f.host(|r, s| r.end(s, 1, at)).unwrap();
+        f.rule(at, Deed::Pause);
+        f.open(at).unwrap();
+        let before = f.disk();
+        assert_eq!(f.host(|r, s| r.merge(s, 1, at)).err(), Some("GAME_PAUSED"));
+        assert!(before == f.disk());
+        f.rule(at, Deed::Resume);
+        assert_eq!(f.host(|r, s| r.merge(s, 1, at)), Ok((1, Vec::new())));
+        assert_eq!(f.game(0, 1).seasons.crowns, [0, 0, 0, 1, 0, 3, 0]);
+    }
+
+    #[test]
+    fn a_round_due_during_a_pause_runs_before_the_first_merge() {
+        let mut f = Folder::new("pause-round");
+        f.season("Winter", BORN);
+        f.join(1, 1, "Moss", BORN).unwrap();
+        let (hunter, at) = crate::boss_log::tests::hunter("Moss", BORN);
+        f.host(|r, _| {
+            let realm = &mut r.open[0];
+            let (mut files, bosses, ..) = realm.party.parts(&realm.store);
+            bosses.run(&mut files, crate::bosses::Job::Spawn(bossfight::ALPHA_WOLF, 2, 7), at)
+        }).unwrap();
+        f.supply(1, 1, at, |g| *g = hunter.clone());
+        let form = "player=Moss&rev=1&fight=1&row=0";
+        f.host(|r, s| r.member(s, 1, "/play/boss-join", Some(form), at, at, &mut 0)).unwrap();
+        let due = f.realms().fight(1).unwrap().deadline();
+        f.host(|r, s| r.end(s, 1, at)).unwrap();
+        f.rule(at, Deed::Pause);
+        let before = f.disk();
+        f.open(due).unwrap();
+        assert_eq!(f.host(|r, s| r.merge(s, 1, due)).err(), Some("GAME_PAUSED"));
+        assert!(before == f.disk());
+        let group = f.realms().playing(1).group.clone();
+        f.rule(due, Deed::Resume);
+        assert_eq!(f.host(|r, s| r.merge(s, 1, due)), Ok((1, Vec::new())));
+        let path = "season-1/encounters.save";
+        let bytes = file(&f.disk(), path);
+        let (state, pending) = crate::boss_store::State::decode(&group, &bytes, due).unwrap();
+        assert!(pending.is_none());
+        assert_eq!(state.fights[0].round, 1);
+        assert_eq!(state.fights[0].past[0].at, due);
+        f.open(due + HOUR).unwrap();
+        assert!(file(&f.disk(), path) == bytes);
+    }
+
+    #[test]
+    fn frozen_guild_boards_survive_disband_and_restart() {
+        let mut f = Folder::new("final-guild");
+        f.season("Winter", BORN);
+        f.join(1, 1, "Moss", BORN).unwrap();
+        f.play(1, "/play/tutorial", "step=14", BORN).unwrap();
+        f.guild(BORN);
+        f.host(|r, s| r.end(s, 1, BORN)).unwrap();
+        let boards = |f: &mut Folder| ["guild_members", "guild_level", "guild_renown"]
+            .map(|slug| f.see(1, &format!("/leaderboard/{slug}/party/top/realm/1"), BORN));
+        let finals = boards(&mut f);
+        assert!(finals.iter().all(|page| page.contains("[SN] Snow")));
+        let rev = f.realms().playing(1).guilds.revision();
+        let form = format!("player=Moss&rev={rev}&guild=1");
+        f.host(|r, s| r.member(s, 1, "/play/guild-disband", Some(&form), BORN, BORN, &mut 0)).unwrap();
+        assert!(f.realms().playing(1).guilds.present.hall.guilds.is_empty());
+        f.open(BORN).unwrap();
+        assert!(boards(&mut f) == finals);
+    }
+
+    #[test]
+    fn frozen_estimates_leave_the_character_unchanged() {
+        let mut f = Folder::new("frozen-estimate");
+        f.season("Winter", BORN);
+        f.join(1, 1, "Moss", BORN).unwrap();
+        f.play(1, "/play/tutorial", "step=14", BORN).unwrap();
+        f.host(|r, s| r.end(s, 1, BORN)).unwrap();
+        f.open(BORN).unwrap();
+        let before = f.disk();
+        for (verb, form) in [("rest", "pool=1&turns=5"), ("explore", "turns=100&tier=1"),
+            ("gather", "node=0&turns=30"), ("gather-world", "node=0&turns=30")] {
+            let result = f.play(1, &format!("/play/estimate-{verb}"), form, BORN);
+            if verb == "gather-world" {
+                // No world discovery here. The request still reaches the resource check.
+                assert_eq!(result.err(), Some("NODE_NOT_FOUND"));
+            } else {
+                assert!(result.unwrap().contains(r#"class="estimate""#));
+            }
+            assert_eq!(f.play(1, &format!("/play/{verb}"), form, BORN).err(), Some("SEASON_ENDED"));
+        }
+        assert!(before == f.disk());
     }
 
     #[test]
@@ -1342,6 +1528,32 @@ mod tests {
     }
 
     #[test]
+    fn a_replaced_mail_decision_stops_removal_and_finishes_once() {
+        let mut f = Folder::new("mail-remove");
+        for (actor, action, body) in [(2, "send", "player=Briar&rev=0&target=1"), (1, "accept", "player=Alder&rev=1&target=1")] {
+            f.host(|r, s| r.member(s, actor, &format!("/play/friend-{action}"), Some(body), BORN, BORN, &mut 0)).unwrap();
+        }
+        f.supply(0, 1, BORN, |g| { g.version += 1; g.field.gold = 50; });
+        let pending = f.host(|r, s| {
+            let draft = crate::post_store::Draft { guild:false, social:2, actor:1, target:2, at:BORN, before:r.home.admitted[0].clone(),
+                subject:"Hi".into(), body:"Text".into() };
+            let pending = r.home.mailbox.encode(&r.home.group, Some(&draft));
+            r.member(s, 1, "/play/mail-send", Some("player=Alder&rev=0&to=2&subject=Hi&body=Text"), BORN, BORN, &mut 0)?;
+            assert!(s.commit_mail(r.home.shared.get(Shared::Mail), &pending, &r.home.group.encode(false), None).unwrap());
+            Ok(pending)
+        }).unwrap();
+        let before = f.disk();
+        let remove = f.host(|r, s| r.member(s, 2, "/play/friend-remove", Some("player=Briar&rev=2&target=1"), BORN, BORN, &mut 0));
+        assert_eq!(remove.err(), Some("SAVE_CONFLICT"));
+        assert!(f.disk() == before && file(&before, "mail.save") == pending);
+        for _ in 0..2 {
+            f.open(BORN).unwrap();
+            assert_eq!(f.game(0, 1).field.gold, 25);
+            assert_eq!(f.realms().home.mailbox.post.unread(2), 1);
+        }
+    }
+
+    #[test]
     fn friends_are_the_characters_they_play() {
         let mut f = Folder::new("friends");
         for (actor, form) in [(2, "send player=Briar&rev=0&target=1"), (1, "accept player=Alder&rev=1&target=1")] {
@@ -1426,6 +1638,7 @@ mod tests {
         }
         assert_eq!(f.play(1, "/play/quest-open", "", BORN).err(), Some("SEASON_ENDED"));
         assert_eq!(f.play(1, "/play/buy-scroll", "item=5", BORN).err(), Some("SEASON_ENDED"));
+        assert_eq!(f.play(1, "/play/guild-reroll", "", BORN).err(), Some("SEASON_ENDED"));
         assert_eq!(f.play(1, "/play/train-creature", "mob=0&prefix=0", BORN).err(), Some("SEASON_ENDED"));
     }
 

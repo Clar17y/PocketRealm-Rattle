@@ -155,8 +155,8 @@ impl Chatroom {
         }
     }
 
-    pub fn unread(&self, actor: u32, kind: u32, scope: u32) -> u32 {
-        self.ledger.room.unread(kind, scope, self.marks[actor as usize - 1][kind as usize])
+    pub fn unread(&self, actor: u32, kind: u32, scope: u32, now: u64) -> u32 {
+        self.ledger.room.unread(kind, scope, self.marks[actor as usize - 1][kind as usize], now)
     }
 
     /// Access was checked in the active realm.

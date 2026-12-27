@@ -217,7 +217,7 @@ fn command(world: &mut Option<World>, line: &str) -> Result<String, &'static str
         }
         ["SHELF", now] => Ok(world.rows(world.room.shelf(time(now)?))),
         ["UNREAD", channel, scope, mark] => {
-            Ok(format!("OK\t{}", world.room.unread(number(channel)?, number(scope)?, number(mark)?)))
+            Ok(format!("OK\t{}", world.room.unread(number(channel)?, number(scope)?, number(mark)?, world.room.updated)))
         }
         ["PIN", channel, scope, raw, by] => {
             world.pins.set(number(channel)?, number(scope)?, chatwords::tidy(&text(raw)?), text(by)?)?;

@@ -47,5 +47,5 @@ The older records stay in their own areas. The [record checks](test_check.py) co
 - [Settings](account_restart.json) has ten more replies. Each new switch rejects a value of two. The number of saves stays the same.
 - [Zone events](event_restart.json) has one more interruption, after the notice of a discovered event.
 - [Seasons](season_restart.json) stops at four more file replacements for weekly news. The digest includes the chat files in the permanent and seasonal folders. Crown totals and character transfers stay the same.
-- [Arrival](arrival_compare.json) has a new digest of HTTP replies because the townspeople speak on the pages. The starting save and the original game's answers are unchanged.
-- [Trophy exchange](vex_restart.json) includes the announcements from both boss fights in the saved files. Only the digest of those files changes.
+- [Arrival](arrival_compare.json) covers the townspeople's remarks and the joined game's navigation, gathering and equipment pages in the digest of HTTP replies. The starting save and the original game's answers are unchanged.
+- [Trophy exchange](vex_restart.json) includes the announcements from both boss fights and the two fight histories in the saved files. Only the digest of those files changes.

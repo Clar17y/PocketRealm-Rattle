@@ -13,6 +13,7 @@ const USAGE: &str = "usage: pocketrealm SAVE_DIRECTORY --season live|EPOCH_MS li
 /// Why a step was refused, in the original's words where it has some.
 pub fn reason(code: &'static str) -> &'static str {
     match code {
+        "GAME_PAUSED" => "Resume the game before ending or merging a season",
         "SEASON_NOT_UPCOMING" => "Season must be upcoming",
         "SEASON_ALREADY_BOOTSTRAPPED" => "Season already bootstrapped",
         "SEASON_NOT_BOOTSTRAPPED" => "Season must be bootstrapped before activation",

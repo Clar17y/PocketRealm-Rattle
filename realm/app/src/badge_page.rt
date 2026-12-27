@@ -229,6 +229,13 @@ fn card(out: &mut String, g: &Game, v: &camp::View, values: &Values, e: &Entry,
     let (class, status) = if e.owned { ("panel earned", "Unlocked") } else { ("panel", "Locked") };
     let _ = write!(out, r#"<article class="{}"><div class="row"><small>{}</small><strong>{}</strong></div>"#,
         class, d.category, status);
+    if let Some(record) = &g.badges {
+        let at = record.book.at[e.id as usize];
+        if at != 0 {
+            let stamp = crate::api::iso(at);
+            let _ = write!(out, r#"<p>Unlocked at <time datetime="{stamp}">{stamp}</time></p>"#);
+        }
+    }
     if total > 1 { let _ = write!(out, "<p>Tier {} of {}</p>", tier, total); }
     let _ = write!(out, "<h3>{}</h3><p>{}</p>", escape_html(d.title), escape_html(d.description));
     if d.threshold != 0 {
@@ -335,6 +342,17 @@ mod tests {
     fn view(g: &Game, route: &str, receipt: Option<Receipt>) -> String {
         let html = page::render(g, route, NOW, receipt).unwrap();
         characters::scoped(html, g.origin.as_ref().map(|o| o.name.as_str()))
+    }
+
+    #[test]
+    fn only_earned_tiers_show_the_saved_instant() {
+        let mut g = tracked();
+        let route = "/achievements/detail/0";
+        assert!(!view(&g, route, None).contains("Unlocked at"));
+        g.badges.as_mut().unwrap().book.at[0] = NOW;
+        let detail = view(&g, route, None);
+        assert_eq!(detail.matches("Unlocked at").count(), 1);
+        assert!(detail.contains(&api::iso(NOW)));
     }
 
     #[test]

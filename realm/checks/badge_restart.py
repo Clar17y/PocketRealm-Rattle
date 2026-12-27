@@ -284,6 +284,8 @@ def button(page, post):
                 check("unfocused", '<select name="focus"><option value="0" selected>None</option>' in page.html, True)
             elif key == "tier":
                 check("tier offered", f'<option value="{value}"' in page.html, True)
+            elif key == "focus":
+                check("ordinary exploration", f'<select name="focus"><option value="{value}" selected>None</option>' in page.html, True)
             elif f.get("value") != value:
                 break
             actual[key] = value
