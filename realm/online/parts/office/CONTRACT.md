@@ -59,6 +59,8 @@ keys local to the copy. Activation checks status, starter and content, then any 
 Closure cancels active events only in that season's zones. Archive and hall pages are public for
 one hour in HTTP caches.
 
+Closure, evaluation and merge share the live ranking queue because each can build missing standings.
+This reserves the queue for the whole request even if a board already exists. Ordinary play uses other keys.
 Closure saves one category at a time, including seasons without reward tiers. Ties follow
 descending byte order of player ID. At six seconds it stops starting categories. A partial response
 gives `categoriesRemaining`. Place zero of the empty category in `rattle.season_board`
@@ -75,6 +77,8 @@ to permanent recipients and updates only existing archives. A removed winner lea
 Merge takes the season lock followed by all its expeditions in one ordered statement for planning.
 One query classifies Arena histories, roulette bets and expedition launchers. They receive one error
 each without entering the transfer loop. A request stops admitting characters at six seconds.
+The app must pass the arrival instant through the role lookup to `route_since` for that budget
+to include admission. The compatibility `route` starts it when the action is constructed.
 Each transfer takes the season lock, relevant expedition memberships, one pair in byte order and
 their banks, then reads fresh balances. A missing recipient, invalid arithmetic or a refused write
 rolls back just that pair. A separate transaction records the character once in `rattle.merge_failures`.

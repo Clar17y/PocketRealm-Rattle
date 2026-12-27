@@ -1,4 +1,4 @@
-"""Check all 28 scoring rules and time full Monday snapshots on 20,000 characters."""
+"""Check 28 boards, season end (end), or two complete Monday jobs (weekly)."""
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
@@ -20,39 +20,51 @@ EXPECTED = {
 }
 
 
-def populate(n):
+def populate(n, ending):
     sql(f"""
         INSERT INTO accounts(id,email,password_hash)
         SELECT 'account-'||i,'player'||i||'@example.invalid','disabled' FROM generate_series(1001,{n}) i;
-        INSERT INTO players(id,username,account_id)
-        SELECT '49b2bb4e-beef-4000-8000-'||lpad(i::text,12,'0'),'Trial'||i,'account-'||i FROM generate_series(1001,{n}) i;
         UPDATE players SET character_level=17,character_xp=2417;
+        INSERT INTO players(id,username,account_id,character_level,character_xp)
+        SELECT '49b2bb4e-beef-4000-8000-'||lpad(i::text,12,'0'),'Trial'||i,'account-'||i,17,2417
+        FROM generate_series(1001,{n}) i;
     """)
-    for first in range(1, n+1, 5000):
-        sql(f"""
+    # Load independent tables in parallel. Bound the size of each SQL call.
+    batches = []
+    for first in range(1, n+1, 2500):
+        batches.append(f"""
         INSERT INTO player_skills(id,player_id,skill_type,level,xp)
         SELECT id||skill,id,skill,n,n*100 FROM players CROSS JOIN
             unnest(string_to_array('{" ".join(SKILLS)}',' ')) WITH ORDINALITY skills(skill,n)
-        WHERE id BETWEEN '{player(first)}' AND '{player(first+4999)}';
+        WHERE id BETWEEN '{player(first)}' AND '{player(first+2499)}';
         """)
-    sql("""
+    batches.append("""
         INSERT INTO pvp_ratings(id,player_id,rating,best_rating,wins,win_streak,updated_at)
         SELECT id,id,1211,1259,13,3,now() FROM players;
+    """)
+    sql("""
         INSERT INTO zones(id,name,description,zone_type,travel_cost,is_starter) VALUES('z','Meadow','desc','wild',100,true);
         INSERT INTO mob_templates(id,name,zone_id,level,hp,accuracy,defence,magic_defence,evasion,
                                   damage_min,damage_max,xp_reward,encounter_weight,spell_pattern)
         VALUES('mob','Mouse','z',1,10,1,1,1,1,1,2,5,10,'[]');
-        INSERT INTO player_bestiary(player_id,mob_template_id,kills) SELECT id,'mob',731 FROM players;
         INSERT INTO world_events(id,type,title,description,effect_type,effect_value) VALUES('e','boss','Test','Test','boss',1);
         INSERT INTO boss_encounters(id,event_id,mob_template_id,current_hp,max_hp,base_hp) VALUES('b','e','mob',1,1,1);
     """)
-    sql("""
+    batches.append("""
+        INSERT INTO player_bestiary(player_id,mob_template_id,kills) SELECT id,'mob',731 FROM players;
         INSERT INTO boss_participants(id,encounter_id,player_id,round_number,turns_committed,total_damage,current_hp)
         SELECT id||n,'b',id,n,200,damage,90 FROM players CROSS JOIN (VALUES (1,15),(2,37)) r(n,damage);
+    """)
+    batches.append("""
         INSERT INTO roulette_rounds(id) VALUES('r');
         INSERT INTO roulette_bets(id,round_id,player_id,bet_type,bet_value,amount,payout)
         SELECT id||amount,'r',id,'red','red',amount,payout FROM players CROSS JOIN (VALUES (50,109),(20,0),(80,NULL)) b(amount,payout);
     """)
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(sql, batches))
+    assert sql("SELECT count(*) FROM players") == [[str(n)]]
+    if ending:
+        return
     sql(f"""
         INSERT INTO guilds(id,name,tag,leader_id,level,xp,treasury_turns,renown)
         VALUES('g','Test','TST','{player(1)}',4,0,1000,77);
@@ -61,7 +73,6 @@ def populate(n):
         SELECT id,id,'character_level','permanent',1,'2026-06-01' FROM players;
         ANALYZE;
     """)
-    assert sql("SELECT count(*) FROM players") == [[str(n)]]
 
 
 def clock(now, events):
@@ -75,7 +86,7 @@ def simultaneous(s):
     gate = Barrier(9)
     def ranking(i):
         gate.wait(timeout=3)
-        return s.ask("GET", "/api/v1/leaderboard/"+("crowns", "public-summary")[i%2])
+        return s.ask("GET", "/api/v1/leaderboard/"+("crowns", "public-summary", "character_level")[i%3])
     def ordinary():
         status, body, elapsed = s.ask("GET", "/api/v1/turns", player(4))
         assert status == 200, (status, body)
@@ -99,7 +110,7 @@ def simultaneous(s):
     print("8 ranking reads, one worker waiting, ordinary action alone / busy ms", 1000*alone, 1000*busy)
 
 
-def measure(s, n):
+def measure(s, n, weekly):
     def get(path, viewer=None):
         st, body, elapsed = s.ask("GET", "/api/v1/leaderboard/"+path, viewer)
         assert st == 200, (path, st, body)
@@ -122,16 +133,32 @@ def measure(s, n):
         mid = get(slug+"?around_me=true", player(n//4))
         assert len(mid["entries"]) == 25 and mid["totalPlayers"] == n
         assert mid["entries"][12]["rank"] == mid["myRank"]["rank"], mid
-    clock(MONDAY, 0)
-    assert sql("SELECT count(*) FROM rattle.week_scores") == [[str(n*25+3)]]
+    if weekly:
+        clock(MONDAY, 0)
+        assert sql("SELECT count(*) FROM rattle.week_scores") == [[str(n*25+3)]]
+    else:
+        # Replay the five baselines these HTTP requests consume. Keep the two full
+        # Monday jobs in the separate weekly stress run.
+        sql(f"""
+            INSERT INTO rattle.week_scores(monday,realm,category,id,points,bot)
+            SELECT {MONDAY},'permanent',category,id,points,false FROM players CROSS JOIN
+                (VALUES ('character_level',2417),('character_xp',2417),('total_kills',731),
+                        ('pvp_rating',1211),('casino_profit',39)) b(category,points);
+        """)
     sql("UPDATE players SET character_xp=character_xp+1")
     assert get("character_level?period=weekly")["totalPlayers"] == n
     summary = get("public-summary")
     assert len(summary["crownCollectors"]) == 3 and summary["weeklyLeaders"][0]["score"] == 1, summary
     if n == 1000:
+        # The comparison clock has not moved. Neither warmed response may be stale.
+        sql(f"UPDATE players SET character_xp=2419 WHERE id='{player(1)}'")
+        assert get("character_xp")["entries"][0]["score"] == 2419
+        assert get("public-summary")["weeklyLeaders"][0]["score"] == 2
+        sql(f"UPDATE players SET character_xp=2418 WHERE id='{player(1)}'")
         simultaneous(s)
-    clock(MONDAY+604_800_000, 1)
-    assert sql("SELECT count(*) FROM player_crowns WHERE week_start='2026-06-15'") == [["10"]]
+    if weekly:
+        clock(MONDAY+604_800_000, 1)
+        assert sql("SELECT count(*) FROM player_crowns WHERE week_start='2026-06-15'") == [["10"]]
 
 
 def end_season(program, n):
@@ -139,6 +166,7 @@ def end_season(program, n):
         INSERT INTO seasons(id,name,status,starts_at,ends_at) VALUES ('big','Final','active',now()-interval '1 day',now());
         UPDATE accounts SET role='admin' WHERE id='account-97';
         UPDATE players SET season_id='big';
+        ANALYZE;
         CREATE FUNCTION slow_board() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN PERFORM pg_sleep(0.25); RETURN NULL; END $$;
         CREATE TRIGGER hold_board BEFORE INSERT ON rattle.season_board FOR EACH STATEMENT EXECUTE FUNCTION slow_board();
@@ -174,13 +202,15 @@ def end_season(program, n):
 
 if __name__ == "__main__":
     n = int(sys.argv[2]) if len(sys.argv) > 2 else 20000
+    mode = sys.argv[3] if len(sys.argv) > 3 else "pages"
+    assert mode in ("pages", "weekly", "end"), mode
     try:
-        populate(n)
+        populate(n, mode == "end")
     except subprocess.TimeoutExpired:
         raise RuntimeError("scale fixture setup exceeded the SQL timeout") from None
     program = str(Path(sys.argv[1]).absolute().with_name("standstill"))
-    if "end" in sys.argv[3:]:
+    if mode == "end":
         end_season(program, n)
     else:
         with server(program) as app:
-            measure(app, n)
+            measure(app, n, mode == "weekly")

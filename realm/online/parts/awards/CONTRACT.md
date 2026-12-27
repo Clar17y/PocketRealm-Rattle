@@ -46,7 +46,8 @@ A refused purchase rolls back its debit, purchase row and effects. Messages leav
   Requests read current SQL data with no process cache and can be fresher than Redis. Refresh
   timestamps use the request clock. An empty summary has a null timestamp.
   A shared worker-board key serializes category, collector and summary reads and weekly scoring
-  within the server. They wait on the board before taking a worker. Other actions can still run.
+  within the server. Season end, evaluation and merge use the same key when queued because
+  they may build missing standings. Other actions can still run.
   Each query selects only its category's source and calculates the page and private rank together.
   The summary takes the best gain per category in one statement without computing full ranks.
   A live board of an ended season reflects the remaining players as merge portions commit.
@@ -105,6 +106,8 @@ the minimum and maximum rewards generated at each level bracket.
   a lost COMMIT reply, two processes, catch-up after a missed Monday and multi-batch cleanup.
 - `trial/awards_scale.py` checks 28 scores, private and centered ranks, summary and weekly jobs
   on up to 20,000 characters. A held table forces eight reads to overlap an ordinary turn read.
+  The default pages run seeds just the five weekly baselines it reads. Add `weekly` after the size
+  to run the longer two-Monday stress test, or `end` for all 25 seasonal categories across restarts.
 
 ## Replay boundaries
 

@@ -186,11 +186,16 @@ def partial_merge(s, other, pool):
         INSERT INTO seasons (id,name,status,starts_at,ends_at) VALUES ('mixed','Mixed','ended',now()-interval '1 day',now());
         INSERT INTO players (id,account_id,season_id,username,gold) VALUES
             ('fighter','account-5','mixed','Fighter',350),
+            ('defender','account-26','mixed','Defender',20),
+            ('launcher','account-27','mixed','Launcher',30),
             ('bettor','account-6','mixed','Bettor',400),
             ('free','account-7','mixed','Free',500);
         INSERT INTO pvp_matches (id,attacker_id,defender_id,attacker_rating,defender_rating,attacker_rating_change,
             defender_rating_change,combat_log,attacker_style,defender_style,turns_spent)
-            SELECT 'arena','fighter',id,1000,1000,0,0,'[]','melee','melee',500 FROM players WHERE account_id='account-97';
+            VALUES ('arena','fighter','defender',1000,1000,0,0,'[]','melee','melee',500);
+        INSERT INTO guilds(id,season_id,name,tag,leader_id) VALUES ('guild','mixed','Mixed','MIX','launcher');
+        INSERT INTO guild_expeditions(id,guild_id,tier,total_rooms,room_definitions,launched_by,status)
+            VALUES ('past-run','guild',1,1,'[]','launcher','completed');
         INSERT INTO roulette_bets (id,round_id,player_id,bet_type,bet_value,amount,payout)
             SELECT 'wager',id,'bettor','red','red',50,0 FROM roulette_rounds ORDER BY spin_number LIMIT 1;
         INSERT INTO items (id,owner_id,template_id) VALUES ('held','bettor','gift'),('moved','free','gift');
@@ -199,14 +204,19 @@ def partial_merge(s, other, pool):
     assert sorted(result["merged"] for result in results) == [0, 1], results
     for result in results:
         errors = result["errors"]
-        assert len(errors) == 2 and any("pvp_matches_attacker_id_fkey" in e for e in errors), errors
-        assert any("roulette_bets_player_id_fkey" in e for e in errors), errors
+        expected = {"fighter": "pvp_matches_attacker_id_fkey", "defender": "pvp_matches_defender_id_fkey",
+                    "launcher": "guild_expeditions_launched_by_fkey", "bettor": "roulette_bets_player_id_fkey"}
+        assert len(errors) == len(expected), errors
+        for who, key in expected.items():
+            assert any(f"player {who}:" in e and key in e for e in errors), errors
     assert sql("SELECT status FROM seasons WHERE id='mixed'") == [["ended"]]
-    assert sql("SELECT id,gold FROM players WHERE season_id='mixed' ORDER BY id") == [["bettor", "400"], ["fighter", "350"]]
+    assert sql("SELECT id,gold FROM players WHERE season_id='mixed' ORDER BY id") == [
+        ["bettor", "400"], ["defender", "20"], ["fighter", "350"], ["launcher", "30"]]
+    assert not sql("SELECT player_id FROM rattle.merge_failures WHERE season_id='mixed'")
     assert sql("SELECT account_id FROM season_archives WHERE season_id='mixed'") == [["account-7"]]
     assert sql("SELECT gold FROM players WHERE season_id IS NULL AND account_id='account-7'") == [["500"]]
     assert sql("SELECT id,owner_id FROM items WHERE id IN ('held','moved') ORDER BY id") == [["held", "bettor"], ["moved", player(7)]]
-    print("two concurrent merges, two blocked histories preserved, one character transferred once")
+    print("two concurrent merges, all four blocked histories preserved, one character transferred once")
 
 
 def frozen(s):
@@ -433,6 +443,37 @@ def late_portion(s):
     subprocess.run(["./bin/office_clock", str(time.time_ns() // 1_000_000), "late"], check=True, timeout=15)
     assert sql("SELECT id FROM players WHERE season_id='late'") == [["late-one"]]
     print("arrival 6100 ms before routing, no character started")
+
+
+def integration(program):
+    # Only the app can install these before a request and retain arrival through role lookup.
+    with server(program, WORKERS=1) as app, ThreadPoolExecutor(1) as pool:
+        client(app)
+        installed = sql("""SELECT to_regclass('rattle.merge_failures') IS NOT NULL,
+                            to_regclass('public.rattle_encounter_sites_source_log_id') IS NOT NULL,
+                            to_regclass('public.rattle_player_equipment_item_id') IS NOT NULL""")
+        sql("""
+            INSERT INTO seasons(id,name,status,starts_at,ends_at) VALUES ('delay','Delay','active',now()-interval '1 day',now());
+            INSERT INTO players(id,account_id,username,season_id) VALUES ('delay-one','account-33','DelayOne','delay');
+            CREATE FUNCTION slow_exchange() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN PERFORM pg_sleep(3.5); RETURN NEW; END $$;
+            CREATE TRIGGER slow_bank BEFORE UPDATE ON turn_banks FOR EACH ROW EXECUTE FUNCTION slow_exchange();
+            CREATE TRIGGER slow_player BEFORE UPDATE OF gold ON players FOR EACH ROW EXECUTE FUNCTION slow_exchange();
+        """)
+        post(app, SEASONS+"/delay/end")
+        # Two different statements, each below the five-second timeout. The role lookup queues behind both.
+        busy = pool.submit(app.ask, "POST", "/api/v1/casino/exchange", player(1), {"turns": 10})
+        with_sleep = "SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event='PgSleep' LIMIT 1"
+        until = time.monotonic()+4
+        while not sql(with_sleep):
+            assert time.monotonic() < until and not busy.done(), "exchange never occupied worker"
+            time.sleep(0.02)
+        status, body, elapsed = app.ask("POST", SEASONS+"/delay/merge", ADMIN)
+        assert busy.result()[0] == 200
+        print("startup objects", installed, "delayed merge", status, body, "seconds", elapsed, flush=True)
+        assert installed == [["t","t","t"]], installed
+        assert elapsed >= 6 and status == 200 and body["merged"] == 0 and body["errors"] == ["1 characters remaining"], body
+        assert sql("SELECT id FROM players WHERE season_id='delay'") == [["delay-one"]]
 
 
 def large(s):
@@ -684,6 +725,9 @@ def main(program):
                       WHERE c.connamespace='rattle'::regnamespace AND target.relnamespace='public'::regnamespace"""), \
         "private foreign key prevents the public table reset"
     seed()
+    if "integration" in sys.argv[2:]:
+        integration(program)
+        return
     proxy = Proxy()
     with server(program, proxy.url, WORKERS=4) as s, server(program, WORKERS=4) as other, ThreadPoolExecutor(20) as pool:
         client(s)
@@ -710,7 +754,9 @@ def main(program):
             status, body, _ = s.ask("POST", path, absent, payload)
             assert status == 400 and body["error"]["code"] == "NO_ZONE", (status, body)
         if "boundaries" in sys.argv[2:]:
-            for check in (busy_pair, empty_board, own_season):
+            wagers(s, other, pool)
+            partial_merge(s, other, pool)
+            for check in (busy_pair, empty_board, own_season, capped):
                 check(s)
             return
         wagers(s, other, pool)

@@ -227,6 +227,15 @@ impl Office {
 impl Act for Office {
     fn players(&self) -> &[String] { &self.players }
 
+    fn shared_keys(&self) -> Vec<String> {
+        // Evaluation and merge can also freeze a legacy season. Use the same key as live and weekly rankings.
+        match self.action {
+            Action::ChangeSeason(_, Change::End(_) | Change::Evaluate(_)) | Action::Merge(_) =>
+                vec!["awards/rankings".to_string()],
+            _ => Vec::new(),
+        }
+    }
+
     fn mode(&self) -> Mode {
         match self.action {
             Action::Merge(_) => Mode::One,
@@ -347,6 +356,19 @@ mod tests {
         let values = Some(vec![("growth".to_string(), fields)]);
         let row = season::new_season("Season", "", "", &values, &None);
         assert_eq!(row.constant_overrides.as_deref(), Some(r#"{"growth":{"rate":0.1503123329021037}}"#));
+    }
+
+    #[test]
+    fn season_snapshots_queue_with_rankings() {
+        let since = std::time::Instant::now();
+        for action in [
+            Action::ChangeSeason("s".into(), Change::End(since)),
+            Action::ChangeSeason("s".into(), Change::Evaluate(since)),
+            Action::Merge(merge::Portion::new("s".into(), since)),
+        ] {
+            let request = Office { claims: None, players: Vec::new(), request: String::new(), seed: 0, action };
+            assert_eq!(request.shared_keys(), vec!["awards/rankings".to_string()]);
+        }
     }
 
     #[test]
