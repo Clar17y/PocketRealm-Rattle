@@ -329,6 +329,15 @@ mod tests {
     }
 
     #[test]
+    fn roulette_deadlines() {
+        for (ms, state) in [(49_999, 1), (50_000, 2), (59_999, 2), (60_000, 3), (99_999, 3)] {
+            assert_eq!(pure::wheel_phase(ms, false, 0), state);
+        }
+        assert_eq!(pure::wheel_phase(100_000, true, 4_999), 4);
+        assert_eq!(pure::wheel_phase(100_000, true, 5_000), 0);
+    }
+
+    #[test]
     fn validates_and_settles_roulette_bets() {
         assert!(pure::validate_roulette_bet("red", "red", 100).is_ok());
         assert_eq!(pure::validate_roulette_bet("red", "red", 1001).unwrap_err(), "Maximum bet is 1000");

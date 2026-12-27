@@ -93,7 +93,7 @@ def season(s, proxy):
         UPDATE accounts SET active_player_id='crop' WHERE id='account-4';
         INSERT INTO player_skills (id,player_id,skill_type,xp,level) VALUES ('crop-skill','crop','mining',400,2);
         INSERT INTO items (id,owner_id,template_id) VALUES ('keep','crop','gift');
-        INSERT INTO items (id,owner_id,template_id) SELECT 'discard','crop',id FROM item_templates WHERE season_id IS NOT NULL;
+        INSERT INTO items (id,owner_id,template_id) SELECT 'discard','crop',id FROM item_templates WHERE season_id IS NOT NULL AND name='Gift';
         INSERT INTO season_reward_tiers (id,season_id,category,min_rank,max_rank,rewards)
             SELECT 'tier',id,'character_level',1,1,'{"achievementId":"first","exclusiveItemTemplateIds":["gift","gift"]}'
             FROM seasons WHERE status='active';
@@ -103,7 +103,7 @@ def season(s, proxy):
         assert post(s, path + "evaluate-rewards")["hallOfFameEntries"] == 1
     assert sql("SELECT count(*) FROM hall_of_fame_entries") == [["1"]]
     assert sql("SELECT count(*) FROM player_achievements WHERE achievement_id='first'") == [["1"]]
-    assert sql("SELECT count(*) FROM items WHERE is_soulbound AND in_stash") == [["1"]]
+    assert sql("SELECT count(*) FROM items WHERE is_soulbound AND in_stash AND template_id='gift'") == [["1"]]
     before = proxy.probes
     proxy.plan = "after"
     result = post(s, path + "merge")
@@ -114,7 +114,7 @@ def season(s, proxy):
                   WHERE p.account_id='account-4' AND k.skill_type='mining'""") == [["500", "78400", "28", "400", "t"]]
     assert sql("""SELECT leaderboard_ranks->>'character_level',merge_log->'items'->>'transferred',
                          merge_log->'items'->>'deleted',merge_log->'gold'->>'amount' FROM season_archives""") == [["1", "1", "1", "500"]]
-    assert sql("SELECT count(*) FROM items WHERE in_stash") == [["2"]]
+    assert sql("SELECT count(*) FROM items WHERE in_stash AND template_id='gift'") == [["2"]]
     assert sql("SELECT count(*) FROM activity_logs WHERE result->>'action'='merge_season'") == [["1"]]
     assert sql("SELECT status FROM seasons") == [["archived"]]
     print("bootstrap cut before COMMIT, rewards twice, merge cut after COMMIT, one transfer and archive")

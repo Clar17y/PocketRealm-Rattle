@@ -24,7 +24,8 @@ const ZONES: &str = "
 INSERT INTO zones (id,name,season_id,description,arrival_text,ambient_texts,environmental_texts,difficulty,travel_cost,is_starter,
                    zone_type,zone_exit_chance,max_crafting_level,turns_to_explore,exploration_tiers)
 SELECT $2::text::jsonb->>id,name,$1::text,description,arrival_text,coalesce(ambient_texts,'null'),coalesce(environmental_texts,'null'),
-       difficulty,travel_cost,is_starter,zone_type,zone_exit_chance,max_crafting_level,turns_to_explore,coalesce(exploration_tiers,'null')
+       difficulty,travel_cost,is_starter,zone_type,zone_exit_chance,coalesce(max_crafting_level,0),turns_to_explore,
+       coalesce(exploration_tiers,'null')
 FROM zones WHERE season_id IS NULL";
 
 const ITEMS: &str = "
