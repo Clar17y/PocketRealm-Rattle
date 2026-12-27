@@ -127,14 +127,18 @@ The logs of these runs and of the two storm runs above are unpublished. Their di
 A log does not name its build, so the commits are the author's word.
 The [exact list](differences.json) covers @@FIELDS@@ fields at @@CHANGED@@ steps. Each entry pins a
 field path, both values or their digests, and row identity where applicable. The checker rejects
-extra, missing or repeated observations. Another race winner needs investigation even if totals match.
+extra, missing or repeated observations. In three places either order is right: a tie in `seasons`, the
+messages about two simultaneous bets in `casino`, and the same two bets in the list of their round.
+The bet that is stored first can be confirmed last, so messages and list are independent of each other.
+The replay record names each place that came out in the other order with `other_order`. Any other race
+winner needs investigation.
 Within a step and table, the [checker](../../realm/online/compare/named.py) matches row changes
 one to one because database snapshot order can vary. Row contents, replies and live event order still matter.
 
 The table describes the earlier runs. In `seasons` the two characters tie in every recorded category.
 [Standings](../../realm/online/parts/office/src/rewards.rt) break ties by descending player ID.
 Registration assigns random UUIDs. Either character can lead, but every category in both archive rows
-and the account reply must agree on the order. The replay record marks a reversal with `reversed_tie`.
+and the account reply must agree on the order.
 The comparison maps generated IDs to recorded IDs, so the deltas alone cannot verify their original byte order.
 
 @@NAMES@@

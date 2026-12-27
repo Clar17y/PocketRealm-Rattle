@@ -4,7 +4,7 @@ import re
 import sys
 
 import record
-from steps import CUTS, HERE, RECOVERY, RESULTS, ROOT, STEPS, callers, expected, inputs, read, stated, trial_cases, trials
+from steps import CUTS, HERE, RECOVERY, RESULTS, ROOT, STEPS, callers, expected, inputs, named, read, stated, trial_cases, trials
 
 
 def require(condition, message):
@@ -76,10 +76,7 @@ def validate(records, base, current):
     wheel = trial["roulette"]
     require(wheel["winners"] == 3000 and 0 < wheel["statements"] < 40 and wheel["seconds"] > 0,
             "inconsistent roulette result")
-    totals = totals_for(base)
-    if data["replay"].get("seasons", {}).get("reversed_tie") is True:
-        totals["seasons"]["reversed_tie"] = True
-    require(data["replay"] == totals, "missing suite, extra difference or wrong count")
+    require(data["replay"] == totals_for(base, data["replay"]), "missing suite, extra difference or wrong count")
 
 
 def check_portions(portions, left):
@@ -99,12 +96,19 @@ def check_load(samples):
                 and sum(counts.values()) == row["requests"], "load errors")
 
 
-def totals_for(base):
+def totals_for(base, observed=None):
+    """The expected counts. A race in the other order has its own, so the record has to say which order it saw."""
     groups = expected()
+    turned = {suite: totals["other_order"] for suite, totals in (observed or {}).items() if "other_order" in totals}
+    for suite, found in turned.items():
+        require(found and len(found) == len(set(found)), "empty or repeated race")
+        for race in found:
+            require(named.races(groups).get(race, ("",))[0] == suite, "unknown race")
+            groups = named.other_order(groups, race)
     fields = Counter(g["suite"] for g in groups for _ in g["fields"])
     changed = Counter(g["suite"] for g in groups)
-    totals = {s: dict(steps=v["steps"], fields=fields[s], changed=changed[s]) for s, v in base["suites"].items()}
-    return totals
+    return {s: dict(steps=v["steps"], fields=fields[s], changed=changed[s],
+                    **({"other_order": turned[s]} if s in turned else {})) for s, v in base["suites"].items()}
 
 
 def table(groups):
@@ -221,7 +225,7 @@ def check_report(text, base, records):
 
 
 def check_observations(observed, base):
-    require(observed["suites"] == record.earlier_series(totals_for(base)) and observed["differences"] == base["differences"]
+    require(observed["suites"] == record.earlier_series(totals_for(base, observed["suites"])) and observed["differences"] == base["differences"]
             and all(run["logs"] and digests(*run["logs"].values()) for run in observed["runs"]), "historical observations changed")
 
 
