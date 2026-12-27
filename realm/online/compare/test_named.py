@@ -61,6 +61,67 @@ class StrictNames(unittest.TestCase):
         value["before"]["id"] = "another"
         self.assertTrue(self.run_check(extra, groups=[group]))
 
+    def test_unordered_item_mutations(self):
+        first = {"id": "A", "durability": 4}
+        second = {"id": "B", "durability": 8}
+
+        def change(slot, before, after):
+            return {"path": f"/rows/{slot}", "expected": {"$absent": True},
+                    "actual": {"table": "items", "before": before, "after": after}}
+
+        for a, b in [(None, None), (None, dict(second, durability=7)),
+                     (dict(first, durability=3), dict(second, durability=7))]:
+            left, right = change(1, first, a), change(2, second, b)
+            rules = [dict(row, actual=named.compact(row["actual"]),
+                          **{"delete" if row["actual"]["after"] is None else "update": "items"})
+                     for row in (left, right)]
+            groups = [dict(self.group, fields=rules)]
+            swapped = change(1, second, b), change(2, first, a)
+            with self.subTest(after=(a, b)):
+                self.assertEqual(self.run_check(*swapped, groups=groups), [])
+                self.assertTrue(self.run_check(change(1, dict(second, durability=9), b), swapped[1], groups=groups))
+                self.assertTrue(self.run_check(change(1, second, dict(second, durability=6)), swapped[1], groups=groups))
+                self.assertTrue(self.run_check(swapped[0], groups=groups))
+                self.assertTrue(self.run_check(swapped[0], change(2, second, b), groups=groups))
+                self.assertTrue(self.run_check(*swapped, change(3, first, a), groups=groups))
+
+    def test_move_whole_recorded_rows_only(self):
+        other = dict(self.row, path="/rows/3/after/treasury_turns", primaryKey={"id": "B"})
+        before = dict(self.row, path="/rows/2/before/treasury_turns", expected=0, actual=1)
+        groups = [dict(self.group, fields=[self.row, before, other])]
+        swapped = dict(self.row, path=other["path"]), dict(other, path=self.row["path"])
+        self.assertEqual(self.run_check(*swapped, dict(before, path="/rows/3/before/treasury_turns"), groups=groups), [])
+        self.assertTrue(self.run_check(*swapped, before, groups=groups))
+        self.assertTrue(self.run_check(self.row, before, dict(other, path="/late/rows/3/after/treasury_turns"), groups=groups))
+
+    def test_reordered_inserts_keep_response_and_row_references(self):
+        first = "11111111-1111-4111-8111-111111111111"
+        second = "22222222-2222-4222-8222-222222222222"
+
+        def insert(slot, identity, parent):
+            return {"path": f"/rows/{slot}", "expected": {"$absent": True},
+                    "actual": {"table": "logs", "before": None, "after": {"id": identity, "parent": parent}}}
+
+        a, b = {"$generatedAt": "/rows/1"}, {"$generatedAt": "/rows/2"}
+        response = {"path": "/responses/0/json/logId", "expected": {"$absent": True}, "actual": second}
+        rules = [dict(row, insert="logs", actual=named.compact(row["actual"]))
+                 for row in (insert(1, a, None), insert(2, b, a))]
+        groups = [dict(self.group, fields=[*rules, dict(response, actual=named.compact(b))])]
+        swapped = insert(1, second, first), insert(2, first, None)
+        self.assertEqual(self.run_check(*swapped, response, groups=groups), [])
+        self.assertTrue(self.run_check(swapped[0], insert(1, first, None), response, groups=groups))
+        self.assertTrue(self.run_check(*swapped, dict(response, actual=first), groups=groups))
+        self.assertTrue(self.run_check(insert(1, second, second), swapped[1], response, groups=groups))
+
+    def test_reordered_rows_preserve_nested_array_order(self):
+        fields = [dict(self.row, path=f"/rows/{i}/after/log/0", primaryKey={"id": i})
+                  for i in range(3)]
+        groups = [dict(self.group, fields=fields)]
+        moved = [dict(row, path=target["path"]) for row, target in zip(fields, fields[1:] + fields[:1])]
+        self.assertEqual(self.run_check(*moved, groups=groups), [])
+        moved[0]["path"] = "/rows/1/after/log/1"
+        self.assertTrue(self.run_check(*moved, groups=groups))
+
     def test_new_log_must_refer_to_the_exact_extra_insert(self):
         first = "11111111-1111-4111-8111-111111111111"
         second = "22222222-2222-4222-8222-222222222222"
