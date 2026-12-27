@@ -249,9 +249,42 @@ def test_many_players_simultaneous(standstill: str):
             contrib_total = int(sql(f"SELECT sum(total_turns_contributed) FROM guild_members WHERE guild_id = '{gid}';")[0][0])
             treasury_after = int(sql(f"SELECT treasury_turns FROM guilds WHERE id = '{gid}';")[0][0])
             assert contrib_total > 0 and treasury_after == 200 + contrib_total, (contrib_total, treasury_after)
-        print("ok 6 players simultaneous upgrades, project turns and taxed rests, all sums exact")
+            print("ok 6 players simultaneous upgrades, project turns and taxed rests, all sums exact")
+            check_project_finish(s, pool, gid, pid, leader, members[1])
     finally:
         cleanup_guild(gid, members)
+
+
+def check_project_finish(s, pool, gid, pid, member, officer):
+    """Both sources offer 100 for the last 37 turns. Only the winning source pays."""
+    sql(f"""
+        UPDATE guilds SET level = 10, xp = 0, treasury_turns = 37 WHERE id = '{gid}';
+        UPDATE guild_projects SET turns_contributed = 149963, materials_progress = '{{"leather":750,"plank":500}}'
+        WHERE id = '{pid}';
+        UPDATE guild_project_contributions SET turns_contributed = 49963
+        WHERE project_id = '{pid}' AND player_id = '{member}';
+    """)
+    before = turns(member)
+    path = f"/api/v1/guild/{gid}/projects/{pid}/contribute/turns"
+    jobs = [pool.submit(s.ask, "POST", path, who, {"amount": 100, "source": source})
+            for who, source in [(member, "player"), (officer, "guild")]]
+    results = [job.result() for job in jobs]
+    assert sorted(status for status, _, _ in results) == [200, 404], results
+    for status, body, _ in results:
+        if status == 200:
+            assert body["status"] == "completed" and body["turnsContributed"] == 150_000 and body["completedAt"], body
+        else:
+            assert body["error"]["code"] == "PROJECT_NOT_ACTIVE", body
+    personal = 37 if results[0][0] == 200 else 0
+    assert turns(member) == before - personal
+    assert sql(f"""SELECT g.treasury_turns, g.xp, p.turns_contributed, p.status, c.turns_contributed
+                   FROM guilds g JOIN guild_projects p ON p.guild_id = g.id
+                   JOIN guild_project_contributions c ON c.project_id = p.id
+                   WHERE p.id = '{pid}' AND c.player_id = '{member}';""") == [
+        [str(personal), "500", "150000", "completed", str(49_963 + personal)]
+    ]
+    assert sql(f"SELECT count(*) FROM guild_logs WHERE guild_id = '{gid}' AND event_type = 'project_completed';") == [["1"]]
+    print("ok competing War Room completion, one clipped debit, one XP award and one log")
 
 
 def test_competing_acceptances(standstill: str):
