@@ -36,7 +36,7 @@ pub fn refuses(g: &Game, action: &Action, now: u64) -> bool {
     let Some(open) = waiting(g, now) else { return false };
     let other = |forest: bool, id: u32| (open.room.forest(), open.room.id) != (forest, id);
     // Every activity that the original refuses during a site fight. The Arena asks for the same
-    // lock among its own checks. Both kinds of salvage join this list with their area.
+    // lock among its own checks.
     match action {
         Action::Travel(_) | Action::Explore(..) | Action::Scout(..) | Action::Fight(_) | Action::Gather(..)
         | Action::WorldGather(..) | Action::Train(..) | Action::TrainOn(..) | Action::Craft(..) | Action::Forge(..)

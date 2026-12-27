@@ -5,6 +5,7 @@ import sys
 from tempfile import TemporaryDirectory
 import time
 
+from compare import canonical
 from season_restart import Story, entries, root, NOW, require
 
 
@@ -22,6 +23,7 @@ def idle(app):
                     time.sleep(0.1)
                 require(copy.is_file() and copy.read_bytes() == saved.read_bytes(), "solo copy without any request")
                 require(proc.poll() is None, "solo still running")
+                return len(list(copy.parent.parent.iterdir()))
             finally:
                 proc.kill()
 
@@ -59,6 +61,7 @@ def support(app):
             host = Host(live)
             restored = json.loads(expect(host.request("/export/open"), 200))
             require(restored["id"] == old["id"] and restored["reference"] != old["reference"], "reuse number only")
+    return len(lines) + 1
 
 
 def rotation(app):
@@ -78,8 +81,10 @@ def rotation(app):
         for _ in range(2):
             with party.server(app, save, RESUME) as live:
                 Host(live)
-            require(len(list(copies.iterdir())) == 7 and not (copies / "2023-11-07").exists(), "retry rotation")
+            dates = len(list(copies.iterdir()))
+            require(dates == 7 and not (copies / "2023-11-07").exists(), "retry rotation")
             require((latest / "realm.save").read_bytes() == before, "keep the original copy")
+    return dates
 
 
 def confirm(app):
@@ -93,10 +98,12 @@ def confirm(app):
         step("create", "Winter", "2023-11-14", "2023-12-14")
         step("prepare", "1")
         failures = []
+        asked = 0
         for action in ("activate", "end", "evaluate", "merge"):
             for answer in (b"", b"no\n", b"yes\n"):
                 before = entries(save)
-                said, prompt = step(action, "1", answer=answer)
+                _, prompt = step(action, "1", answer=answer)
+                asked += 1
                 ok = answer == b"yes\n"
                 if ("Winter" not in prompt or "1" not in prompt or action not in prompt.lower()
                         or (action == "merge" and "permanent realm" not in prompt)
@@ -105,16 +112,17 @@ def confirm(app):
                 if entries(save) != before:
                     break
         require(not failures, "confirmation failed for " + ", ".join(failures))
+    return asked
 
 
 if __name__ == "__main__":
     game = tuple(Path(p).resolve() for p in sys.argv[1:3])
-    failed = []
+    failed, counts = [], {}
     for test in (idle, rotation, confirm, support):
         try:
-            test(game)
+            counts[test.__name__] = test(game)
         except Exception as error:
             failed.append(test.__name__)
             print(test.__name__, "failed", type(error).__name__, str(error) if isinstance(error, AssertionError) else "")
     require(not failed, "failed checks " + ", ".join(failed))
-    print("Idle copies, rotation, confirmations and report identities passed.")
+    print(canonical(counts))

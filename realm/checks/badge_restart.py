@@ -227,7 +227,8 @@ def discovery(data, turns, elapsed, credit):
     effective = min(64800, x[1] + elapsed//1000)
     paid = min(64800, effective + amount)
     check("effective turn refund", paid-effective, credit)
-    raw = update(g.body, {1: paid, 2: 0 if paid == 64800 else x[2], 3: NOW+elapsed})
+    # A reward that adds nothing leaves the moment at which the bank was full.
+    raw = update(g.body, {1: paid, 2: 0 if paid == 64800 else x[2], 3: NOW+elapsed}) if credit else g.body
     g.play(CLAIM, "claimed", at=NOW+elapsed, body=raw, achievement=13)
     g.denials.append(refusal(CLAIM, "ALREADY_CLAIMED", 13))
     return g
@@ -284,8 +285,6 @@ def button(page, post):
                 check("unfocused", '<select name="focus"><option value="0" selected>None</option>' in page.html, True)
             elif key == "tier":
                 check("tier offered", f'<option value="{value}"' in page.html, True)
-            elif key == "focus":
-                check("ordinary exploration", f'<select name="focus"><option value="{value}" selected>None</option>' in page.html, True)
             elif f.get("value") != value:
                 break
             actual[key] = value
@@ -398,6 +397,12 @@ def denials(port, name, state, cases):
         error(request(port, *form(name, state.rev, path, **fields)), status, code)
 
 
+def bank(raw, at):
+    """The turns that this save is worth at that moment."""
+    words = player(raw)[1].split()
+    return min(64800, int(words[2]) + (at-int(words[4]))//1000)
+
+
 def replay(binary, assets, save, campaign, data):
     name = campaign.name
     target = named.sibling(save, name) if name else save
@@ -433,9 +438,7 @@ def replay(binary, assets, save, campaign, data):
                 if step.path in (START, TITLE, CLAIM):
                     inspect(result, name, after, data["catalogue"])
                 if step.path == CLAIM:
-                    bank = player(before.raw)[1].split()
-                    effective = min(64800, int(bank[2]) + (after.at-int(bank[4]))//1000)
-                    credited = int(player(after.raw)[1].split()[2])-effective
+                    credited = bank(after.raw, after.at) - bank(before.raw, after.at)
                     check("reported actual credit", re.search(
                         rf"(?<![\d,]){credited:,} turns\b", " ".join(notices)) is not None, True)
             previous = post

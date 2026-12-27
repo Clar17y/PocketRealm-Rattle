@@ -1,6 +1,6 @@
 //! How long the game takes to answer its members, and how often it refuses.
 //! A row holds counts only. No name, address or form ever gets into one.
-use crate::page;
+use crate::{finds_page, page};
 use crate::reader::Reader;
 use crate::state::{BAD_SAVE, Outcome};
 use std::time::Duration;
@@ -62,21 +62,26 @@ pub fn action(post: bool, path: &str) -> Option<usize> {
         Some(form) if post => match form {
             "room" | "world-room" | "abandon" | "abandon-world" | "site-start" | "site-round" => "combat.site",
             "fight" | "train" => "combat.start",
-            "craft" | "forge-reroll" | "forge-upgrade" => "crafting.action",
+            "craft" | "forge-reroll" | "forge-upgrade" | "salvage" | "salvage-batch" => "crafting.action",
             "equip" | "unequip" | "starter-weapon" => "equipment.change",
+            "estimate-explore" => "exploration.estimate",
             "explore" => "exploration.start",
             "gather" | "gather-world" => "gathering.action",
-            "claim" | "deposit" | "deposit-batch" | "discard" | "repair" | "sell" | "sell-gear" | "sell-goods" | "sell-loot" | "sell-world"
+            "claim" | "claim-all" | "claim-group" | "deposit" | "deposit-batch" | "discard" | "drink" | "drink-stored" | "repair" | "repair-all"
+                | "sell" | "sell-batch" | "sell-gear" | "sell-goods" | "sell-loot" | "sell-world"
                 | "use" | "use-stored" | "withdraw" | "withdraw-batch" => "inventory.action",
             "travel" => "zones.travel",
             _ if form.starts_with("arena-") => "pvp.action",
             _ => return None,
         },
         None if !post => match path {
-            "/sites" | "/site-fight" | "/room-log" => "combat.site",
+            "/site-fight" | "/room-log" => "combat.site",
             "/workshop" => "crafting.action",
             "/explore" => "exploration.estimate",
-            "/inventory" | "/storage" => "inventory.action",
+            "/inventory" => "inventory.action",
+            _ if finds_page::is_sites(path) => "combat.site",
+            _ if finds_page::is_places(path) => "gathering.action",
+            _ if page::storage_path(path) => "inventory.action",
             _ if path == "/arena" || path.starts_with("/arena/") => "pvp.action",
             _ if page::recipe_path(path) => "crafting.action",
             _ => return None,
@@ -233,7 +238,11 @@ pub mod tests {
         assert!(ACTIONS.is_sorted());
         for (post, path, name) in [(true, "/play/explore", "exploration.start"), (false, "/explore", "exploration.estimate"),
             (true, "/play/travel", "zones.travel"), (true, "/play/arena-fight", "pvp.action"), (false, "/arena/history", "pvp.action"),
-            (false, "/recipes/0", "crafting.action"), (true, "/play/sell-gear", "inventory.action"), (true, "/play/site-round", "combat.site")] {
+            (false, "/recipes/0", "crafting.action"), (true, "/play/sell-gear", "inventory.action"), (true, "/play/site-round", "combat.site"),
+            (true, "/play/salvage-batch", "crafting.action"), (true, "/play/repair-all", "inventory.action"),
+            (true, "/play/drink", "inventory.action"), (true, "/play/estimate-explore", "exploration.estimate"),
+            (true, "/play/claim-group", "inventory.action"), (false, "/storage/A", "inventory.action"),
+            (false, "/sites/2/4/recent/12", "combat.site"), (false, "/gathering/mining/all/1", "gathering.action")] {
             assert_eq!(action(post, path), Some(group(name)), "{}", path);
             assert_eq!(action(!post, path), None, "{}", path);
         }

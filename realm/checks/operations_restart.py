@@ -21,7 +21,7 @@ from unittest.mock import patch as replaced
 
 import friend_restart as party
 from boss_restart import root
-from boss_saves import BOSS_FILE, HERO, Save, hunter, threshold
+from boss_saves import BOSS_FILE, FIRST_WAIT, HERO, Save, decode, hunter, threshold
 from compare import canonical
 from controlled import controlled
 from event_restart import EVENTS, HOUR, QUIET, WAIT, events_file
@@ -664,6 +664,47 @@ def waiting(held, hand):
             require(EVENTS in folder(save), "the land begins")
 
 
+def rewound(held, hand):
+    """The computer loses an hour before a sign-up, before the round is due and during a pause.
+
+    The game keeps its latest time. It refuses nobody and holds the one round when it is due.
+    """
+    due = NOW + FIRST_WAIT
+    files = camp(**{EVENTS: events_file(BUSY), member(B): hunter(B, 2, level=5).encode()})
+    with root(files) as save, replaced.object(party, "NOW", "live"):
+        hand.clock(NOW)
+        with party.server(held, save, RESUME) as live:
+            host, b = Host(live), live.login(B, 100)
+
+            def back(at):
+                hand.clock(at)
+                host.page()
+                with guard(save):
+                    hand.clock(at - HOUR)
+                    host.page()
+
+            def rounds():
+                fight, = decode(folder(save)[BOSS_FILE])[0]["fights"]
+                return [past["at"] for past in fight["past"]]
+
+            text = next(text for text, zone in host.page().options["zone"].items() if zone == "2")
+            host.decide("", "boss", text.replace(" in ", " called to "), zone=2)
+            back(NOW)
+            join = b.base + "/play/boss-join"
+            fields = Page(expect(b.request("/bosses"), 200).decode()).form(join)
+            fields.pop("auto", None)
+            expect(b.request("/play/boss-join", fields), 200)
+            back(due - 1)
+            host.decide("", "pause", "Game paused")
+            back(due)
+            require(not rounds(), "no round during the pause")
+            host.decide("", "continue", "Game continued")
+            back(due)
+            require(rounds() == [due], "one round, on time")
+            log = [(entry[0], entry[2]) for entry in desk(save).log]
+            require(log == [(NOW, KINDS["boss"]), (due - 1, KINDS["pause"]), (due, KINDS["continue"])], "the desk's times")
+
+
 def notices(app):
     """A member learns once what happened meanwhile, and nothing about the others."""
     with root(camp()) as save:
@@ -929,6 +970,7 @@ def run(app):
         held = command, app[1]
         results["stops"] = interruptions(app, held, hand)
         waiting(held, hand)
+        rewound(held, hand)
         figures(held, hand)
     return results
 

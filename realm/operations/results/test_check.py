@@ -24,6 +24,8 @@ class Desk(unittest.TestCase):
         self.assertTrue(all(type(n) is int and n > 0 for n in played.values()))
         # Each gift needs three files, and so do its way back, a boss and both ends of an event.
         self.assertGreater(played["stops"], 3 * (played["decisions"] + 4))
+        kept = read("desk_restart", check.HERE)
+        self.assertEqual(kept, dict(idle=1, rotation=7, confirm=12, support=3))
 
     def test_report_quotes_the_table(self):
         report = (check.HERE / "REPORT.md").read_text(encoding="utf8").splitlines()

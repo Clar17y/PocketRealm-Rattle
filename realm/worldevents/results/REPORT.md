@@ -24,7 +24,7 @@ A find in a party changes the finder's file and the shared `events.save`. The ga
 
 We killed the game 9 times, four times during such a journey and five times in a start that was finishing one. Each kill came just before a file was replaced or right after it. A kill before the decision was saved left everything as it had been. After all others the next start ended with exactly the files of a game that nobody had disturbed. These tests stop the game, not the computer. We did not test a power failure.
 
-A find also happens between two full minutes. If the computer's clock then goes back by one millisecond, the game refuses the pages and actions of the party's characters until the time has caught up. Members who are signed in can still open friends and rankings, and other work that falls due is still done. The code refuses new sign-ins until then, which we did not test. None of this changes the events. An earlier build accepted another find at such a moment and could then never be started again. A review noticed this. The rule against it is now proved, and the test sets the clock back.
+A find also happens between two full minutes. If the computer's clock then goes back by one millisecond, the running game keeps the time of the find. The test sets the clock back, reads the pages as another member and explores. This leaves exactly the files of a game whose clock stood still. A start with the earlier clock is refused. An earlier build accepted another find at such a moment and could then never be started again. A review noticed this, and the rule against it is proved.
 
 ## What else we found in the original
 

@@ -21,12 +21,11 @@ from unittest.mock import patch as replaced
 import arrival_restart as named
 import friend_restart as party
 from artisan_restart import birth
-from build_restart import player
+from build_restart import player, split_outer
 from chat_records import CHAT, ZONES, announcements
 from compare import canonical, check, request
 from controlled import controlled
 from friend_restart import A, B, NAMES, expect, guard, require, world as circle
-from hunt_compare import before_history
 from hunt_restart import patch
 from lifecycle import NOW, error, fixture, ok, preserved
 from mail_restart import FIRST, INITIAL, files as mail_files, interrupted, root, verify
@@ -152,7 +151,7 @@ def journeys(app, texts):
                     noted = "Local record only" in page
                     outcome = 0
                     if record:
-                        head = before_history(raw).split(b" PR", 1)[0].split()
+                        head = split_outer(raw, 29)[1].split(b" PR", 1)[0].split()
                         require(head[:2] == [b"PR29", b"1"], "solo event record")
                         outcome = int(head[-2])
                         count = int(head[4])
@@ -187,7 +186,7 @@ def influence(app):
             fought = named.view(port, name, 3, "/play/fight", mob=1).html
             require("+30% HP" in fought, "badge of the fight")
             marks = {0: [(6, 0), (8, 0)]}
-            check("kept", before_history(target.read_bytes()).startswith(header(strong, marks)), True)
+            check("kept", split_outer(target.read_bytes(), 29)[1].startswith(header(strong, marks)), True)
         with resume(*app, save, NOW + 7 * HOUR) as port:
             again = named.view(port, name, 4, "/encounter").html
             require("+30% HP" in again and "+25% DMG" in again, "badge of the old fight")
@@ -367,36 +366,38 @@ def stops(app, held, hand, states, announced):
 def set_back(app, held, hand, folder):
     """The clock goes back to a moment between the last check and a find.
 
-    No character plays until it has caught up. Friends and rankings stay open.
+    The running game keeps the time of the find and writes what it would have written then.
+    A start is refused until the clock has caught up.
     """
     found = NOW + 40_000
-    with camp(folder) as save:
-        with replaced.object(party, "NOW", "live"):
-            hand.clock(found)
-            with party.server(held, save, ("party",)) as live:
-                a, b = live.login(A, 3), live.login(B)
-                reply = a.request("/play/explore", a.fields(3, tier=1, turns=2500))
-                a.rev = 4
-                require("You triggered a world event" in a.page(reply).html, "a find")
-                hand.clock(found - 1)
-                with guard(save):
-                    for path, form in (("/", None), ("/events", None), ("/play/explore", b.fields(1, tier=1, turns=100))):
-                        expect(b.request(path, form), 503, "CLOCK_RANGE")
-                    for path in ("/friends", "/leaderboard"):
-                        expect(b.request(path), 200)
+    written = []
+    for later in (found, found - 1):
+        with camp(folder) as save:
+            with replaced.object(party, "NOW", "live"):
                 hand.clock(found)
-                expect(b.request("/play/explore", b.fields(1, tier=1, turns=100)), 200)
-        with replaced.object(party, "NOW", found - 1), guard(save):
-            party.refused(app, save, ("party",))
-        with replaced.object(party, "NOW", found), party.server(app, save, ("party",)):
-            pass
+                with party.server(held, save, ("party",)) as live:
+                    a, b = live.login(A, 3), live.login(B)
+                    reply = a.request("/play/explore", a.fields(3, tier=1, turns=2500))
+                    a.rev = 4
+                    require("You triggered a world event" in a.page(reply).html, "a find")
+                    hand.clock(later)
+                    with guard(save):
+                        for path in ("/", "/events", "/friends", "/leaderboard"):
+                            expect(b.request(path), 200)
+                    expect(b.request("/play/explore", b.fields(1, tier=1, turns=100)), 200)
+            written.append({path.name: info[2] for path, info in party.saves(save).items()})
+            with replaced.object(party, "NOW", found - 1), guard(save):
+                party.refused(app, save, ("party",))
+            with replaced.object(party, "NOW", found), party.server(app, save, ("party",)):
+                pass
+    require(written[0] == written[1], "the time of the find")
 
 
 def check_find(folder, after, texts):
     """The shared record and the finder are committed before one World announcement."""
     require({name for name in after.keys() | folder.keys() if after.get(name) != folder.get(name)}
             == {EVENTS, FINDER, CHAT}, "two files and a notice")
-    require(before_history(after[FINDER]).startswith(header(None, found=(2, 0))), "finder's note")
+    require(split_outer(after[FINDER], 29)[1].startswith(header(None, found=(2, 0))), "finder's note")
     checked, drawn, count, template, zone, target, start = unpack_from("<QIBBBBQ", after[EVENTS], len(folder[EVENTS]) - 13)
     check("the find", (checked, drawn, count, zone, target, start), (NOW, 7, 1, 1, 0, NOW))
     title, about = next((title, about) for i, title, about in texts if i == template)

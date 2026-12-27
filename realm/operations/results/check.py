@@ -8,7 +8,7 @@ from realm.field.results.check import read
 
 
 def coverage_table():
-    rules, played = (read(name, HERE) for name in ("operations_replay", "operations_restart"))
+    rules, played, kept = (read(name, HERE) for name in ("operations_replay", "operations_restart", "desk_restart"))
     return [
         "| Recorded check | Coverage |",
         "|---|---|",
@@ -29,6 +29,9 @@ def coverage_table():
         f"| Interrupted decisions | {played['stops']} kills just before or right after a file was replaced. The next start "
         f"finished each decision or knew nothing of it |",
         f"| Damaged desks | {played['damaged']} folders, all refused |",
+        f"| [Copies, orders and report numbers](desk_restart.json) | {kept['idle']} copy of an idle game, {kept['rotation']} dates "
+        f"kept after an interrupted clean-up, {kept['confirm']} orders for a season of which only the confirmed ones changed a "
+        f"file, and {kept['support']} reports told apart after an older folder was put back |",
     ]
 
 

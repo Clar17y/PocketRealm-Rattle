@@ -1127,7 +1127,9 @@ pub mod tests {
             hall.guilds[1].treasury = 50_000;
         });
         let hall = t.hall();
-        assert!(matches!(t.send(2, "launch", &old), Err("STALE_FORM")));
+        for tier in [1, 4] {
+            assert!(matches!(t.send(2, "launch", &old.replace("tier=1", &format!("tier={tier}"))), Err("STALE_FORM")), "{tier}");
+        }
         assert!(t.hall() == hall && t.file().is_none());
         t.press(2, "/expeditions", "launch").unwrap();
         t.camp.close();
@@ -1400,7 +1402,7 @@ pub mod tests {
     fn an_expedition_locks_real_forms_only() {
         let known = |path: &str| !matches!(crate::api::form(path, ""), Err("NOT_FOUND"));
         for verb in ["explore", "fight", "room", "world-room", "site-start", "train", "train-creature", "travel", "gather", "gather-world", "craft",
-            "forge-upgrade", "forge-reroll"] {
+            "forge-upgrade", "forge-reroll", "salvage", "salvage-batch"] {
             let path = format!("/play/{}", verb);
             assert!(locked(&path) && known(&path), "{verb}");
         }

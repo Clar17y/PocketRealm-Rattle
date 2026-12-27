@@ -68,6 +68,7 @@ The [comparison](../../checks/operations_replay.mjs) runs the pinned guard, sche
 | [Played over HTTP](operations_restart.json) | 522 requests without the host's session or from a foreign page, all refused, and 8 kinds of gifts, each taken back again |
 | Interrupted decisions | 112 kills just before or right after a file was replaced. The next start finished each decision or knew nothing of it |
 | Damaged desks | 22 folders, all refused |
+| [Copies, orders and report numbers](desk_restart.json) | 1 copy of an idle game, 7 dates kept after an interrupted clean-up, 12 orders for a season of which only the confirmed ones changed a file, and 3 reports told apart after an older folder was put back |
 
 We supplied the database rows, the clock, the roles and the texts. PostgreSQL did not run. The form token, the refusal of an outdated page, the way a crash is resumed and the serial numbers are ours, so there was nothing to compare them with.
 
