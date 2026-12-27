@@ -11,7 +11,7 @@ export LC_ALL=C.UTF-8
 server=online/server
 out=$PWD/ordered/server
 jobs=${SERVER_JOBS:-3}
-box= temporary= container= image= earlier= built= programs= runtime= postgres= checks=
+client=(docker) box= temporary= container= image= earlier= built= programs= runtime= postgres= checks=
 # In a kept folder this file says that the script has made it.
 marker=made-by-verify-server
 discard() {
@@ -24,7 +24,7 @@ discard() {
 }
 cleanup() {
     # It may not exist yet, and Docker may have ended.
-    if [[ -n $container ]]; then docker rm -v "$container" >/dev/null || true; fi
+    if [[ -n $container ]]; then "${client[@]}" rm -v "$container" >/dev/null || true; fi
     if [[ -n $temporary ]]; then discard "$temporary"; fi
 }
 record() { python3 -B "$server/record.py" "$@"; }
@@ -35,6 +35,12 @@ uses_postgres() { [[ $1 == @(trials|replay|faults) ]]; }
 postgres_image() {
     python3 -B -c 'from online.sandbox import PG_IMAGE, _run, local_docker
 print(_run(*local_docker(), "image", "inspect", "--format", "{{.Id}}", PG_IMAGE))'
+}
+# The client and the context of the lab. Under WSL the name docker can lead to other ones.
+lab_client() {
+    local words
+    words=$(python3 -B -c 'from online.sandbox import local_docker; print(*local_docker(), sep="\n")') || return
+    mapfile -t client <<< "$words"
 }
 
 workplace() {
@@ -134,9 +140,9 @@ prepare_trials() {
     mkdir "$box/postgres"
     # With a name of its own, cleanup finds the container even if Ctrl+C comes before the reply.
     container=$(mktemp -u pocketrealm-verify-XXXXXXXX)
-    docker create --pull=never --network none --name "$container" "$image" >/dev/null
-    docker export "$container" | tar --no-same-owner -xf - -C "$box/postgres" --exclude=dev
-    docker rm -v "$container" >/dev/null
+    "${client[@]}" create --pull=never --network none --name "$container" "$image" >/dev/null
+    "${client[@]}" export "$container" | tar --no-same-owner -xf - -C "$box/postgres" --exclude=dev
+    "${client[@]}" rm -v "$container" >/dev/null
     container=
     mkdir -p "$box/postgres"/{dev,proc,tmp,run,var/lib/postgresql/data}
     # The checkout can have changed since the start.
@@ -280,7 +286,7 @@ if (( !$# )); then set -- sources prove compare trials replay faults records; fi
 for step in "$@"; do
     if ! declare -F "step_$step" > /dev/null; then echo "Unknown step $step" >&2; exit 2; fi
     # Known now, a missing image does not cost hours of proofs.
-    if uses_postgres "$step" && ! image=$(postgres_image); then
+    if uses_postgres "$step" && ! { image=$(postgres_image) && lab_client; }; then
         echo "The step $step needs Docker with the image of PostgreSQL." >&2
         exit 2
     fi

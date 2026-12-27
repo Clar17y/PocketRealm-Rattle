@@ -41,12 +41,12 @@ The other probes check @@LIVE@@ live cases, @@LETTERS@@ email bodies,
 @@MAIL@@ game mail cases, @@FRIENDS@@ friendship cases and @@PVP@@ player combat cases.
 
 Runs of each step with exactly these inputs: @@STEP_RUNS@@.
-The newest build with all proofs and tests took @@BUILD@@ seconds in @@FOLDER@@.
+The build of the newest `prove` run, with all proofs and tests, took @@BUILD@@ seconds in @@FOLDER@@.
 Its programs `online` with @@ONLINE@@ bytes and `standstill` with @@STANDSTILL@@ bytes ran in the newest trials, replay
 and fault run, with PostgreSQL from the image `@@IMAGE@@`.
 
-The inputs are our [sources, build rules, checks and recordings](steps.py). A run that failed or was stopped keeps
-its numbered log, and the record of the step has its digest. Every change of an input starts the count again, so runs
+The inputs are our [sources, build rules, checks and recordings](steps.py). A run that failed or was stopped
+after its preparation keeps its numbered log, and the record of the step has its digest. Every change of an input starts the count again, so runs
 of earlier versions are not in it.
 The compiler, the original game, Node and the Docker images are no inputs. [`common.sh`](../../scripts/common.sh), itself
 an input, requires the first two at fixed commits and Node in a fixed version before each build.
@@ -258,7 +258,8 @@ The script marks this subfolder with the file `made-by-verify-server` and refuse
 Build dependencies are fetched before isolation. Programs run with private loopback and no host home.
 Each replay gets a fresh server, including draining and degraded.
 `sources` also runs the tests of the comparison and of this check and looks at the generated files.
-Every run of a step has a numbered log in `ordered/server`, in a folder named after the inputs.
+Every run of a step has a numbered log in `ordered/server`, in a folder named after the inputs. A run counts from the
+moment when its preparation has ended, so a failed download before the build leaves no log.
 The last step requires that the newest run of every step has passed, checks that all used the same
 inputs and writes the [records](results/baseline.json) and this report.
 Use `python3 -B online/server/check.py` to check a published release. For a draft, add `--draft`.

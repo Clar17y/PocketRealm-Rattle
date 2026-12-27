@@ -73,11 +73,15 @@ class Script(unittest.TestCase):
         self.assertEqual(names(self.box), ["work.old"])
 
     def test_a_container_is_removed_even_if_docker_did_not_answer(self):
-        self.run_script("""docker() { echo "$*" >> "$box/calls"; [[ $1 != create ]]; }
+        # With the client and the context of the lab, which this stand-in for Python names.
+        self.run_script("""python3() { printf '%s\\n' lab.exe --context "a b"; }
+                           lab.exe() { printf '%s|' "$@" >> "$box/calls"; echo >> "$box/calls"; [[ $3 != create ]]; }
+                           lab_client
                            trap cleanup EXIT
                            image=known prepare_trials""", code=1)
         create, remove = (self.box / "calls").read_text().splitlines()
-        self.assertEqual(create, f"create --pull=never --network none --name {remove.removeprefix('rm -v ')} known")
+        name = remove.removeprefix("--context|a b|rm|-v|")
+        self.assertEqual(create, f"--context|a b|create|--pull=never|--network|none|--name|{name}known|")
 
     @unittest.skipIf(os.name == "nt", "needs links")
     def test_nothing_behind_a_link_is_changed(self):
