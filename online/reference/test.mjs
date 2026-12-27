@@ -10,8 +10,8 @@ import { createServer } from 'node:http'
 import { setTimeout as wait } from 'node:timers/promises'
 import { benchmark } from './bench.mjs'
 import { Comparator, differences } from './compare.mjs'
-import { parse, delta, load } from './storage.mjs'
-import { execFileSync } from 'node:child_process'
+import { database, parse, delta, load } from './storage.mjs'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { replay, replaySteps } from './replay.mjs'
 import { recordCases } from './record.mjs'
 
@@ -216,6 +216,34 @@ async function sockets() {
   }
 }
 
+// A server under test may keep tables of its own. A reset empties them, in an external database
+// only those in the schema rattle. An external replay refuses to start while these hold rows.
+async function ownTables(store, initial) {
+  const { db } = store
+  const schemas = ['rattle', 'elsewhere']
+  for (const name of schemas) await db.$executeRawUnsafe(`CREATE SCHEMA ${name} CREATE TABLE kept (n int)`)
+  const fill = () => db.$executeRawUnsafe(
+    'WITH own AS (INSERT INTO rattle.kept VALUES (1)) INSERT INTO elsewhere.kept VALUES (1)')
+  const rows = async () => (await db.$queryRawUnsafe(`SELECT (SELECT count(*)::int FROM rattle.kept) AS rattle,
+    (SELECT count(*)::int FROM elsewhere.kept) AS elsewhere`))[0]
+  const external = await database(process.env.DATABASE_URL, true)
+  try {
+    await fill()
+    await store.reset(initial)
+    assert.deepEqual(await rows(), { rattle: 0, elsewhere: 0 })
+    await fill()
+    const refused = spawnSync(process.execPath, ['reference/run.mjs', 'replay', 'journey', '--url', original,
+      '--database', process.env.DATABASE_URL, '--redis', process.env.REDIS_URL], { encoding: 'utf8' })
+    assert.equal(refused.status, 2)
+    assert.match(refused.stderr, /refusing to delete those in "rattle"\."kept"/)
+    await external.reset(initial)
+    assert.deepEqual(await rows(), { rattle: 0, elsewhere: 1 })
+  } finally {
+    await external.db.$disconnect()
+    for (const name of schemas) await db.$executeRawUnsafe(`DROP SCHEMA ${name} CASCADE`)
+  }
+}
+
 export async function selfTest(store, redis) {
   await checks()
   await boundaryChecks()
@@ -245,6 +273,7 @@ export async function selfTest(store, redis) {
   } finally {
     await stop()
   }
+  await ownTables(store, initial)
   execFileSync(process.execPath, ['reference/test-clock.cjs'], { stdio: 'inherit' })
   const users = await prepare(store, 'journey')
   // A different primary key with a duplicate email hits a real secondary UNIQUE

@@ -33,6 +33,10 @@ On the same day the suite `ranks` was recorded, because no recording had an elit
 mini-boss in a room or a wounded enemy that returns in another form. The original
 matched its four steps in one replay too.
 
+The output of these two replays is not published here either. What this page says about
+`outside`, `ranks` and the later steps of `guards` are observations of those runs.
+The [per-suite totals](summary.json) contain none of them.
+
 | Source of variation | Steps | Fields |
 | --- | ---: | ---: |
 | Competing turn-bank writers and their retries | 25 | 382 |

@@ -67,6 +67,8 @@ async function main() {
         throw Error('expected an empty disposable migrated database, refusing to replace existing data')
       if (await redis.dbsize() !== 0)
         throw Error('expected empty disposable Redis database, refusing to replace existing keys')
+      const kept = await store.occupied()
+      if (kept) throw Error('expected no rows of the server itself, refusing to delete those in ' + kept)
       await proveTarget(store, redis, initial, (body, ip) =>
         http(base, request('database-proof', null, 'POST /auth/login', body, ip)), bcrypt.hash)
     }
