@@ -2,7 +2,7 @@
 
 //! The player lock covers both pieces, the debit, scrolls and the outcome.
 use super::*;
-use make::{discounted, extend, owned_gear, recipe_for, turns};
+use make::{extend, owned_gear, quotes, turns};
 
 fn upgrade(previous: &Json, added: &Json) -> Work<(Json, Json)> {
     let Json::Object(pick) = added else { return Err(Fault::BadRow) };
@@ -59,7 +59,7 @@ impl Goods {
         let base = forge::quote(reroll, k.saturating_add(1), 0, 0, 0, false, 0).map_err(|_| Fault::BadRow)?.cost;
         let mut cost = base;
         if !reroll {
-            if let Some(recipe) = recipe_for(tx, &t.id)? { cost = discounted(tx, p, &recipe, base)?; }
+            if let Some(quote) = quotes(tx, p, vec![t.id.clone()], base)?.get(&t.id) { cost = quote.cost; }
         }
         let s = match self.sacrifice(tx, &item, &t, other, reroll)? {
             Ok(i) => i, Err(done) => return Ok(done),

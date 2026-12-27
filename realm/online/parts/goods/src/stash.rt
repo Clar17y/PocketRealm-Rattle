@@ -6,55 +6,38 @@ use super::*;
 use rows::Record;
 
 fn move_stackable_item(tx: &mut Tx<'_>, item: &Item, tpl: &ItemTemplate, move_qty: i32, target_in_stash: bool) -> Work<()> {
-    if !tpl.stackable {
+    let split = tpl.stackable && move_qty < item.quantity;
+    if split {
+        let left = item.quantity.checked_sub(move_qty).ok_or(Fault::BadRow)?;
+        let saved = tx.ask("UPDATE public.items SET quantity=$2::integer WHERE id=$1::text", &[&item.id, &left])?;
+        if saved.rows_affected() != Some(1) { return Err(Fault::BadRow); }
+    }
+    if tpl.stackable {
+        // Earlier moves in the batch can create or change the target.
+        let existing = tx.ask(
+            "SELECT id, quantity FROM public.items
+             WHERE owner_id=$1::text AND template_id=$2::text AND in_stash=$3::boolean LIMIT 1",
+            &[&item.owner_id, &item.template_id, &target_in_stash],
+        )?;
+        if let Some(row) = existing.get(0) {
+            let id = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+            let qty = rowbase::int(row, 1)?.ok_or(Fault::BadRow)?;
+            let merged = qty.checked_add(move_qty).ok_or(Fault::BadRow)?;
+            let saved = tx.ask("UPDATE public.items SET quantity=$2::integer WHERE id=$1::text", &[&id, &merged])?;
+            if saved.rows_affected() != Some(1) { return Err(Fault::BadRow); }
+            if !split {
+                let deleted = tx.ask("DELETE FROM public.items WHERE id=$1::text", &[&item.id])?;
+                if deleted.rows_affected() != Some(1) { return Err(Fault::BadRow); }
+            }
+            return Ok(());
+        }
+    }
+    if !split {
         let res = tx.ask(
             "UPDATE public.items SET in_stash=$2::boolean WHERE id=$1::text",
             &[&item.id, &target_in_stash],
         )?;
         if res.rows_affected() != Some(1) { return Err(Fault::BadRow); }
-        return Ok(());
-    }
-
-    if move_qty >= item.quantity {
-        let existing = tx.ask(
-            "SELECT id, quantity FROM public.items \
-             WHERE owner_id=$1::text AND template_id=$2::text AND in_stash=$3::boolean LIMIT 1",
-            &[&item.owner_id, &item.template_id, &target_in_stash],
-        )?;
-        if let Some(row) = existing.get(0) {
-            let target_id = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
-            let target_qty = rowbase::int(row, 1)?.ok_or(Fault::BadRow)?;
-            let merged = target_qty.checked_add(item.quantity).ok_or(Fault::BadRow)?;
-            let u = tx.ask("UPDATE public.items SET quantity=$2::integer WHERE id=$1::text", &[&target_id, &merged])?;
-            if u.rows_affected() != Some(1) { return Err(Fault::BadRow); }
-            let d = tx.ask("DELETE FROM public.items WHERE id=$1::text", &[&item.id])?;
-            if d.rows_affected() != Some(1) { return Err(Fault::BadRow); }
-        } else {
-            let u = tx.ask(
-                "UPDATE public.items SET in_stash=$2::boolean WHERE id=$1::text",
-                &[&item.id, &target_in_stash],
-            )?;
-            if u.rows_affected() != Some(1) { return Err(Fault::BadRow); }
-        }
-        return Ok(());
-    }
-
-    // Partial stack split.
-    let left = item.quantity.checked_sub(move_qty).ok_or(Fault::BadRow)?;
-    let u = tx.ask("UPDATE public.items SET quantity=$2::integer WHERE id=$1::text", &[&item.id, &left])?;
-    if u.rows_affected() != Some(1) { return Err(Fault::BadRow); }
-
-    let existing = tx.ask(
-        "SELECT id, quantity FROM public.items \
-         WHERE owner_id=$1::text AND template_id=$2::text AND in_stash=$3::boolean LIMIT 1",
-        &[&item.owner_id, &item.template_id, &target_in_stash],
-    )?;
-    if let Some(row) = existing.get(0) {
-        let target_id = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
-        let target_qty = rowbase::int(row, 1)?.ok_or(Fault::BadRow)?;
-        let merged = target_qty.checked_add(move_qty).ok_or(Fault::BadRow)?;
-        let u2 = tx.ask("UPDATE public.items SET quantity=$2::integer WHERE id=$1::text", &[&target_id, &merged])?;
-        if u2.rows_affected() != Some(1) { return Err(Fault::BadRow); }
     } else {
         Item {
             owner_id: item.owner_id.clone(),
@@ -112,8 +95,7 @@ impl Goods {
 
         move_stackable_item(tx, &item, &tpl, move_qty, true)?;
 
-        let check = tx.ask("SELECT in_stash FROM public.items WHERE id=$1::text", &[&item_id])?;
-        let still_in_bag = check.get(0).and_then(|r| rowbase::flag(r, 0).ok().flatten()) == Some(false);
+        let still_in_bag = tpl.stackable && move_qty < item.quantity;
         let used = bag::used_slots(tx, p)?;
         let totals = bag::material_totals(tx, p)?;
         let mut state_updates = Json::Object(Vec::new());
@@ -134,18 +116,8 @@ impl Goods {
         if let Err(err) = assert_in_town(tx, p)? {
             return Ok(self.fail(&err));
         }
-        let mut unique: Vec<String> = Vec::new();
-        for id in item_ids {
-            if !unique.contains(id) {
-                unique.push(id.clone());
-            }
-        }
         let mut deposited_count: u32 = 0;
-        for id in &unique {
-            let Some((item, tpl)) = load_item_with_template(tx, id)? else { continue };
-            if item.owner_id != *p || item.in_stash || is_equipped(tx, p, id)? {
-                continue;
-            }
+        for (item, tpl) in batch_items(tx, p, item_ids, false)? {
             move_stackable_item(tx, &item, &tpl, item.quantity, true)?;
             deposited_count = deposited_count.saturating_add(1);
         }
@@ -217,12 +189,6 @@ impl Goods {
         if let Err(err) = assert_in_town(tx, p)? {
             return Ok(self.fail(&err));
         }
-        let mut unique: Vec<String> = Vec::new();
-        for id in item_ids {
-            if !unique.contains(id) {
-                unique.push(id.clone());
-            }
-        }
         let inv_before = bag::state(tx, p)?;
         let mut available_slots = inv_before.available_slots;
 
@@ -238,11 +204,7 @@ impl Goods {
         }
 
         let mut withdrawn_count: u32 = 0;
-        for id in &unique {
-            let Some((item, tpl)) = load_item_with_template(tx, id)? else { continue };
-            if item.owner_id != *p || !item.in_stash {
-                continue;
-            }
+        for (item, tpl) in batch_items(tx, p, item_ids, true)? {
             let will_merge = tpl.stackable && bp_templates.iter().any(|t| t == &item.template_id);
             if !will_merge && available_slots == 0 {
                 break;
@@ -251,14 +213,14 @@ impl Goods {
             withdrawn_count = withdrawn_count.saturating_add(1);
             if !will_merge {
                 available_slots = available_slots.saturating_sub(1);
-                if tpl.stackable && !bp_templates.iter().any(|t| t == &item.template_id) {
+                if tpl.stackable {
                     bp_templates.push(item.template_id.clone());
                 }
             }
         }
 
         // The request can include someone else's ID. Limit the response as well as the writes.
-        let rows = tx.ask("SELECT id FROM items WHERE owner_id=$1::text AND id=ANY($2::text[])", &[&p, &unique])?;
+        let rows = tx.ask("SELECT id FROM items WHERE owner_id=$1::text AND id=ANY($2::text[])", &[&p, &item_ids.to_vec()])?;
         let mut owned = Vec::with_capacity(rows.len());
         for row in &rows { owned.push(rowbase::text(row, 0)?.ok_or(Fault::BadRow)?); }
         let added = bag::items(tx, &owned, None)?;

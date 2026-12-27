@@ -117,10 +117,25 @@ def expedition(program):
         assert sorted(result) == [200, 200, 400, 400]
         assert sql("SELECT count(*) FROM guild_expedition_members;") == [["2"]]
         assert 1400 <= turns(a) + turns(b) <= 1410
-        for action in ("force-start", "abandon"):
-            status, body, _ = s.ask("POST", path + "/" + action, a, {})
-            assert status == 200, (action, status, body)
-        assert sql("SELECT count(*) FROM expedition_cooldowns;") == [["2"]]
+        status, body, _ = s.ask("POST", path + "/force-start", a, {})
+        assert status == 200, body
+        # Check the whole party receives cooldowns in one statement and in roster order.
+        sql("""CREATE FUNCTION rattle.check_party() RETURNS trigger LANGUAGE plpgsql AS $$
+               BEGIN
+                   IF (SELECT count(*) FROM added) <> 2 THEN RAISE EXCEPTION 'partial cooldown batch'; END IF;
+                   RETURN NULL;
+               END $$;
+               CREATE TRIGGER check_party AFTER INSERT ON expedition_cooldowns
+               REFERENCING NEW TABLE AS added FOR EACH STATEMENT EXECUTE FUNCTION rattle.check_party()""")
+        try:
+            status, body, _ = s.ask("POST", path + "/abandon", a, {})
+            assert status == 200, body
+        finally:
+            sql("DROP TRIGGER check_party ON expedition_cooldowns; DROP FUNCTION rattle.check_party()")
+        roster = sql('SELECT player_id FROM guild_expedition_members ORDER BY signed_up_at,player_id COLLATE "C"')
+        assert len(roster) == 2
+        assert sql("SELECT player_id FROM expedition_cooldowns WHERE tier=1 ORDER BY ctid") == roster
+        assert sql("SELECT count(DISTINCT id),count(DISTINCT expires_at) FROM expedition_cooldowns") == [["2", "1"]]
         assert sql("SELECT status FROM guild_expeditions;") == [["failed"]]
     print("  one launch across lost COMMIT, two paid signups, two refusals and two cooldowns")
 
@@ -153,7 +168,22 @@ def admin(program):
         assert sql("""SELECT count(*) FROM combat_template_slots s JOIN combat_templates t ON t.id=s.template_id
             JOIN guild_expedition_members m ON t.player_id=m.player_id WHERE t.is_active;""") == [["25"]]
         assert post("admin/expedition/reset-cooldowns")["expeditionsReset"] == 0
-        post(f"expedition/{run}/abandon")
+        # Force a single UUID collision. A sequence survives rollback and counts both full batches.
+        sql("""CREATE SEQUENCE rattle.cooldown_ids;
+               CREATE FUNCTION rattle.collide() RETURNS trigger LANGUAGE plpgsql AS $$
+               BEGIN
+                   IF nextval('rattle.cooldown_ids') <= 2 THEN NEW.id := '00000000-0000-4000-8000-000000000001'; END IF;
+                   RETURN NEW;
+               END $$;
+               CREATE TRIGGER collide BEFORE INSERT ON expedition_cooldowns
+               FOR EACH ROW EXECUTE FUNCTION rattle.collide()""")
+        try:
+            before = receipts()
+            post(f"expedition/{run}/abandon")
+            assert sql("SELECT last_value FROM rattle.cooldown_ids") == [["10"]]
+            assert receipts() == before + 1
+        finally:
+            sql("DROP TRIGGER collide ON expedition_cooldowns; DROP FUNCTION rattle.collide(); DROP SEQUENCE rattle.cooldown_ids")
         assert sql("SELECT count(*) FROM guild_expedition_members") == [["0"]]
         assert sql("SELECT count(*) FROM players WHERE is_bot AND username LIKE 'ExpBot_%'") == [["0"]]
         assert sql("SELECT jsonb_array_length(expedition_attempt_logs) FROM guild_expeditions") == [["1"]]

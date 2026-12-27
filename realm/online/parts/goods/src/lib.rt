@@ -287,6 +287,20 @@ fn load_item_with_template(tx: &mut Tx<'_>, item_id: &str) -> Work<Option<(Item,
     }
 }
 
+// A repeated ID moves or sells only once. Keep the order of its first occurrence.
+fn batch_items(tx: &mut Tx<'_>, player: &str, ids: &[String], stash: bool) -> Work<Vec<(Item, ItemTemplate)>> {
+    let sql = format!("SELECT {JOINED_ITEM_COLS}
+        FROM (SELECT id,min(pos) AS first_pos FROM unnest($2::text[]) WITH ORDINALITY AS ids(id,pos) GROUP BY id) wanted
+        JOIN items i ON i.id=wanted.id JOIN item_templates t ON t.id=i.template_id
+        WHERE i.owner_id=$1::text AND i.in_stash=$3::boolean
+          AND ($3::boolean OR NOT EXISTS (SELECT 1 FROM player_equipment e WHERE e.player_id=i.owner_id AND e.item_id=i.id))
+        ORDER BY wanted.first_pos");
+    let rows = tx.ask(&sql, &[&player, &ids.to_vec(), &stash])?;
+    let mut items = Vec::with_capacity(rows.len());
+    for row in &rows { items.push(read_joined(row, 0)?); }
+    Ok(items)
+}
+
 fn is_equipped(tx: &mut Tx<'_>, player: &str, item_id: &str) -> Work<bool> {
     let rows = tx.ask(
         "SELECT 1 FROM public.player_equipment WHERE player_id=$1::text AND item_id=$2::text LIMIT 1",
@@ -306,13 +320,12 @@ fn assert_not_recovering(tx: &mut Tx<'_>, player: &str) -> Work<Result<pools::Hp
 }
 
 fn assert_in_town(tx: &mut Tx<'_>, player: &str) -> Work<Result<(), Refusal>> {
-    let rows = tx.ask("SELECT current_zone_id FROM public.players WHERE id=$1::text", &[&player])?;
-    let zone_id = rows.get(0).and_then(|r| rowbase::text(r, 0).ok().flatten());
-    let Some(zone_id) = zone_id else {
+    let rows = tx.ask("SELECT p.current_zone_id,z.zone_type FROM players p
+        LEFT JOIN zones z ON z.id=p.current_zone_id WHERE p.id=$1::text", &[&player])?;
+    let Some(row) = rows.get(0).filter(|r| rowbase::text(r, 0).ok().flatten().is_some()) else {
         return Ok(Err(api::refusal(400, "NO_ZONE", "Not in a zone")));
     };
-    let zrows = tx.ask("SELECT zone_type FROM public.zones WHERE id=$1::text", &[&zone_id])?;
-    let ztype = zrows.get(0).and_then(|r| rowbase::text(r, 0).ok().flatten());
+    let ztype = rowbase::text(row, 1)?;
     if ztype.as_deref() != Some("town") {
         return Ok(Err(api::refusal(403, "NOT_IN_TOWN", "Must be in a town for this action")));
     }

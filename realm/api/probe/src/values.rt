@@ -50,6 +50,10 @@ macro_rules! inputs {
 
 pub fn converted(input: Input) -> Option<(&'static str, Json)> {
     inputs!(input,
+        Subscribe { endpoint, p256dh, auth },
+        Unsubscribe { endpoint },
+        Confirm { session_id },
+        Discord { code },
         Title {; achievement_id },
         Id { id },
         Period { period },
