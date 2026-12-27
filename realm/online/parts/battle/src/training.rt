@@ -9,7 +9,6 @@ fn by_skill([melee, ranged, magic]: [u32; 3]) -> Json {
 }
 
 fn remaining(tx: &mut Tx<'_>, key: &str) -> Work<u64> {
-    if !private::installed(tx, "rattle.cooldowns")? { return Ok(0); }
     let result = tx.ask("SELECT until_ms FROM rattle.cooldowns WHERE subject=$1::text", &[&key])?;
     let Some(row) = result.get(0) else { return Ok(0); };
     let until = rowbase::big(row, 0)?.ok_or(Fault::BadRow)?.max(0) as u64;
@@ -55,7 +54,6 @@ impl Battle {
         let hp = onlinepools::hp(tx, player)?.ok_or(Fault::BadRow)?;
         let prep = fighters::practice(tx, player)?;
         let result = load::play(tx, player, &username, hp, &prep, opponent, &name, sites::prefix(prefix), 0)?;
-        private::cooldowns(tx)?;
         let until = i64::try_from(tx.now.saturating_add(60_000)).map_err(|_| Fault::BadRow)?;
         tx.ask("INSERT INTO rattle.cooldowns(subject,until_ms) VALUES ($1::text,$2::bigint)
             ON CONFLICT (subject) DO UPDATE SET until_ms=EXCLUDED.until_ms", &[&key, &until])?;

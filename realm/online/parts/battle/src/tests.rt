@@ -54,3 +54,17 @@ fn resume_room_without_rerolling() {
     assert_eq!(copy.fight.seed, room.fight.seed);
     assert!(copy.snapshot() == room.snapshot());
 }
+
+#[test]
+fn every_marked_route_of_the_part_takes_wrong_fields() {
+    let claims = Claims { account: "a".into(), player: "p".into(), username: "Trial".into(), season: None,
+        role: "player".into(), name: None };
+    let wrong = Input::Refused(api::refusal(400, "VALIDATION_ERROR", "Wrong"));
+    let mut marked = Vec::new();
+    for r in api::routes::ROUTES {
+        let taken = route(r, &wrong, Some(&claims), "", 0).unwrap_or_default().is_some();
+        assert_eq!(taken, handles(r));
+        if taken && r.state_first { marked.push(r.path); }
+    }
+    assert_eq!(marked, ["/api/v1/combat/start", "/api/v1/training/fight"]);
+}
