@@ -122,62 +122,64 @@ fn is_bearer_token(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'~' | b'+' | b'/' | b'=' | b'-')
 }
 
-fn match_email(bytes: &[u8], start: usize) -> Option<usize> {
-    if !boundary(bytes, start) { return None; }
+// Each domain ends before the next @. Keep the last complete alphabetic suffix.
+fn domain_end(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut suffix = None;
+    let mut end = None;
     let mut i = start;
-    while bytes.get(i).is_some_and(|b| is_email_local(*b)) {
-        i = i.saturating_add(1);
-    }
-    if i == start || bytes.get(i) != Some(&b'@') { return None; }
-    let domain_start = i.saturating_add(1);
-    let mut j = domain_start;
-    while bytes.get(j).is_some_and(|b| is_email_domain(*b)) {
-        j = j.saturating_add(1);
-    }
-    let mut end = j;
-    while end > domain_start {
-        if boundary(bytes, end) {
-            if let Some(slice) = bytes.get(domain_start..end) {
-                if let Some(dot_pos) = slice.iter().rposition(|b| *b == b'.') {
-                    let host_len = dot_pos;
-                    let tld = slice.get(dot_pos.saturating_add(1)..);
-                    if host_len >= 1 && tld.is_some_and(|t| t.len() >= 2 && t.iter().all(|b| b.is_ascii_alphabetic())) {
-                        return Some(end);
-                    }
-                }
-            }
+    while let Some(&b) = bytes.get(i) {
+        if !is_email_domain(b) { break; }
+        let next = i.saturating_add(1);
+        if b == b'.' && i > start {
+            suffix = Some(next);
+        } else if !b.is_ascii_alphabetic() {
+            suffix = None;
+        } else if suffix.is_some_and(|pos| next.saturating_sub(pos) >= 2) && boundary(bytes, next) {
+            end = Some(next);
         }
-        end = end.saturating_sub(1);
+        i = next;
     }
-    None
+    end
 }
 
 fn replace_emails(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = String::with_capacity(text.len());
-    let mut i = 0usize;
+    let mut local = None;
     let mut last = 0usize;
-    while i < bytes.len() {
-        if let Some(end) = match_email(bytes, i) {
-            if let Some(prefix) = text.get(last..i) { out.push_str(prefix); }
-            out.push_str("[redacted-email]");
-            i = end;
-            last = end;
-        } else {
-            i = i.saturating_add(1);
+    let mut i = 0usize;
+    while let Some(&b) = bytes.get(i) {
+        if is_email_local(b) {
+            if local.is_none() && boundary(bytes, i) { local = Some(i); }
+        } else if let Some(start) = local.take() {
+            if b == b'@' {
+                if let Some(end) = domain_end(bytes, i.saturating_add(1)) {
+                    if let Some(prefix) = text.get(last..start) { out.push_str(prefix); }
+                    out.push_str("[redacted-email]");
+                    i = end;
+                    last = end;
+                    continue;
+                }
+            }
         }
+        i = i.saturating_add(1);
     }
     if let Some(tail) = text.get(last..) { out.push_str(tail); }
     out
 }
 
-fn match_bearer(bytes: &[u8], start: usize) -> Option<usize> {
+fn js_space(c: char) -> bool {
+    c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace())
+}
+
+fn match_bearer(text: &str, start: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
     if !boundary(bytes, start) { return None; }
     if bytes.get(start..start.saturating_add(6)) != Some(b"Bearer") { return None; }
     let mut i = start.saturating_add(6);
     let ws_start = i;
-    while bytes.get(i).is_some_and(|b| b.is_ascii_whitespace()) {
-        i = i.saturating_add(1);
+    for c in text.get(i..)?.chars().take_while(|c| js_space(*c)) {
+        i = i.saturating_add(c.len_utf8());
     }
     if i == ws_start { return None; }
     let tok_start = i;
@@ -198,7 +200,7 @@ fn replace_bearers(text: &str) -> String {
     let mut i = 0usize;
     let mut last = 0usize;
     while i < bytes.len() {
-        if let Some(end) = match_bearer(bytes, i) {
+        if let Some(end) = match_bearer(text, i) {
             if let Some(prefix) = text.get(last..i) { out.push_str(prefix); }
             out.push_str("Bearer [redacted-token]");
             i = end;
@@ -211,7 +213,8 @@ fn replace_bearers(text: &str) -> String {
     out
 }
 
-fn match_session_hint(bytes: &[u8], start: usize) -> Option<(usize, usize)> {
+fn match_session_hint(text: &str, start: usize) -> Option<(usize, usize)> {
+    let bytes = text.as_bytes();
     if !boundary(bytes, start) { return None; }
     let keys: [&[u8]; 4] = [b"refreshtoken", b"accesstoken", b"sessionid", b"password"];
     for key in keys {
@@ -222,10 +225,8 @@ fn match_session_hint(bytes: &[u8], start: usize) -> Option<(usize, usize)> {
             && bytes.get(key_end) == Some(&b'=')
         {
             let val_start = key_end.saturating_add(1);
-            let mut end = val_start;
-            while bytes.get(end).is_some_and(|b| !b.is_ascii_whitespace()) {
-                end = end.saturating_add(1);
-            }
+            let tail = text.get(val_start..)?;
+            let end = val_start.saturating_add(tail.find(js_space).unwrap_or(tail.len()));
             if end > val_start {
                 return Some((key_end, end));
             }
@@ -240,7 +241,7 @@ fn replace_session_hints(text: &str) -> String {
     let mut i = 0usize;
     let mut last = 0usize;
     while i < bytes.len() {
-        if let Some((key_end, end)) = match_session_hint(bytes, i) {
+        if let Some((key_end, end)) = match_session_hint(text, i) {
             if let Some(prefix) = text.get(last..i) { out.push_str(prefix); }
             if let Some(key_raw) = text.get(i..key_end) { out.push_str(key_raw); }
             out.push_str("=[redacted]");
