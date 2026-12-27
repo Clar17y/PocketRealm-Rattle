@@ -178,11 +178,11 @@ class StrictNames(unittest.TestCase):
 class ReleaseList(unittest.TestCase):
     """This command and the release accept the same differences."""
 
-    def run_command(self, rows):
+    def run_command(self, rows, suite="seasons"):
         steps = len({row["case"] for row in rows})
         with tempfile.TemporaryDirectory() as root:
             log = Path(root) / "log.txt"
-            log.write_text("\n".join([f"seasons 39 steps, {len(rows)} differences in {steps} cases", *map(json.dumps, rows)]),
+            log.write_text("\n".join([f"{suite} 39 steps, {len(rows)} differences in {steps} cases", *map(json.dumps, rows)]),
                            encoding="utf-8")
             with patch.object(sys, "argv", ["named.py", str(log)]), redirect_stderr(io.StringIO()) as said:
                 return named.main(), said.getvalue().splitlines()
@@ -192,6 +192,35 @@ class ReleaseList(unittest.TestCase):
         self.assertEqual(named.DEFAULT, folder.parents[2] / "online/server/differences.json")
         self.assertEqual(list(folder.glob("*.json")), [])
 
+    def test_either_of_two_simultaneous_bets_can_come_first(self):
+        groups = [group for group in named.decode(named.DEFAULT.read_text(encoding="utf-8")) if group["suite"] == "casino"]
+        self.assertEqual([len(group["fields"]) for group in groups], [25, 6])
+        self.assertEqual([len(group["other"]) for group in groups], [16, 0])
+
+        def rows(*orders):
+            return [dict(field, suite="casino", case=group["step"], path=f"/{group['step']}{field['path']}")
+                    for group, order in zip(groups, orders) for field in group[order]]
+
+        # The bet that is stored first can be confirmed last.
+        for orders, races in ((("fields", "fields"), []), (("other", "fields"), ["simultaneous bets"]),
+                              (("fields", "other"), ["stored bets"]), (("other", "other"), ["simultaneous bets", "stored bets"])):
+            with self.subTest(orders=orders):
+                note = [f"casino: {', '.join(races)} in the other order"] if races else []
+                self.assertEqual(self.run_command(rows(*orders), "casino"), (0, note))
+        # Half of one order and half of the other is neither.
+        self.assertEqual(self.run_command(rows("fields", "fields")[:12] + rows("other", "other")[12:], "casino")[0], 1)
+        for index in (0, 15):
+            wrong = rows("other", "other")
+            wrong[index]["actual"] = "somebody else"
+            with self.subTest(index=index):
+                self.assertEqual(self.run_command(wrong, "casino")[0], 1)
+        for damaged in (dict(groups[0], other=None), {k: v for k, v in groups[0].items() if k != "other"},
+                        {k: v for k, v in groups[0].items() if k != "race"}, dict(groups[0], race=" ")):
+            with self.subTest(keys=len(damaged)), self.assertRaises(ValueError):
+                named.names([damaged])
+        with self.assertRaisesRegex(ValueError, "twice"):
+            named.races([groups[0], dict(groups[1], race=groups[0]["race"])])
+
     def test_either_character_can_win_the_season_tie(self):
         groups = named.decode(named.DEFAULT.read_text(encoding="utf-8"))
         rows = [dict(field, suite="seasons", case=group["step"], path=f"/{group['step']}{field['path']}")
@@ -199,7 +228,7 @@ class ReleaseList(unittest.TestCase):
         self.assertEqual(self.run_command(rows), (0, []))
         for row in rows:
             row["actual"] = 3 - row["actual"]
-        note = "The tie in seasons came out in the other order."
+        note = "seasons: season tie in the other order"
         self.assertEqual(self.run_command(rows), (0, [note]))
         # One category in the listed order is one wrong field, not a reason to report all the others.
         rows[0]["actual"] = 3 - rows[0]["actual"]

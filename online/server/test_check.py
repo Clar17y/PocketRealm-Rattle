@@ -221,10 +221,10 @@ class Records(unittest.TestCase):
             lines = ["seasons 39 steps, 51 differences in 2 cases", *map(json.dumps, rows)]
             return record.replay(lines, groups, {"seasons": self.base["suites"]["seasons"]})["seasons"]
 
-        self.assertNotIn("reversed_tie", run())
+        self.assertNotIn("other_order", run())
         for row in rows:
             row["actual"] = 3 - row["actual"]
-        self.assertTrue(run()["reversed_tie"])
+        self.assertEqual(run()["other_order"], ["season tie"])
         for index in (0, 17, 34):
             old = rows[index]
             for edit in ({"actual": 3 - old["actual"]}, {"actual": 0}, {"expected": 0}):
@@ -235,6 +235,21 @@ class Records(unittest.TestCase):
         rows[0]["primaryKey"] = rows[17]["primaryKey"]
         with self.assertRaisesRegex(ValueError, "exceptions changed"):
             run()
+
+    def test_a_race_in_the_other_order_has_its_own_counts(self):
+        groups = [g for g in expected() if g["suite"] == "casino"]
+        for orders, fields, changed in ((("fields", "fields"), 31, 2), (("other", "fields"), 22, 2),
+                                        (("fields", "other"), 25, 1), (("other", "other"), 16, 1)):
+            rows = [dict(f, suite="casino", case=g["step"], path=f"/{g['step']}{f['path']}")
+                    for g, order in zip(groups, orders) for f in g[order]]
+            lines = [f"casino 32 steps, {fields} differences in {changed} cases", *map(json.dumps, rows)]
+            seen = record.replay(lines, groups, {"casino": self.base["suites"]["casino"]})
+            with self.subTest(orders=orders):
+                self.assertEqual(seen["casino"], check.totals_for(self.base, seen)["casino"])
+        self.assertNotEqual(seen["casino"], check.totals_for(self.base)["casino"])
+        for wrong in ([], ["season tie"], ["simultaneous bets"] * 2, ["another race"]):
+            with self.subTest(wrong=wrong), self.assertRaisesRegex(ValueError, "race"):
+                check.totals_for(self.base, {"casino": {"other_order": wrong}})
 
     def test_item_order_uses_the_shared_row_comparison(self):
         step = "crafting-forge-reroll-no-turns-retry-3"

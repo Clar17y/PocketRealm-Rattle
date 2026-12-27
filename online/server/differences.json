@@ -8593,8 +8593,9 @@
   {
     "suite": "casino",
     "step": "race-roulette-bets",
-    "reason": "BirchLeaf bets 100 gold on black before AmberOak bets 100 on red. Each sees both bets and the same private first-bet badge.",
+    "reason": "Two simultaneous bets, 100 gold on red by AmberOak and 100 on black by BirchLeaf, can commit in either order. Everybody sees both, and the first badge of the first player arrives before the second bet.",
     "reference": "parts/office/CONTRACT.md, Simultaneous bets",
+    "race": "simultaneous bets",
     "fields": [
       {
         "path": "/messages/a/0/1/betType",
@@ -8749,13 +8750,124 @@
           "$absent": true
         }
       }
+    ],
+    "other": [
+      {
+        "path": "/messages/a/1/0",
+        "expected": "casino:bet",
+        "actual": "achievement_unlocked"
+      },
+      {
+        "path": "/messages/a/1/1/amount",
+        "expected": 100,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/a/1/1/betType",
+        "expected": "black",
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/a/1/1/betValue",
+        "expected": "black",
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/a/1/1/category",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "casino"
+      },
+      {
+        "path": "/messages/a/1/1/id",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "casino_first_bet"
+      },
+      {
+        "path": "/messages/a/1/1/playerName",
+        "expected": "BirchLeaf",
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/a/1/1/title",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "Feeling Lucky"
+      },
+      {
+        "path": "/messages/a/2/0",
+        "expected": "achievement_unlocked",
+        "actual": "casino:bet"
+      },
+      {
+        "path": "/messages/a/2/1/amount",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 100
+      },
+      {
+        "path": "/messages/a/2/1/betType",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "black"
+      },
+      {
+        "path": "/messages/a/2/1/betValue",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "black"
+      },
+      {
+        "path": "/messages/a/2/1/category",
+        "expected": "casino",
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/a/2/1/id",
+        "expected": "casino_first_bet",
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/a/2/1/playerName",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "BirchLeaf"
+      },
+      {
+        "path": "/messages/a/2/1/title",
+        "expected": "Feeling Lucky",
+        "actual": {
+          "$absent": true
+        }
+      }
     ]
   },
   {
     "suite": "casino",
     "step": "roulette-round-after-bets",
-    "reason": "The same two wagers appear in their committed order. Both amounts and all subsequent bets match.",
+    "reason": "The round lists the same two wagers in the order in which they were stored. If AmberOak's came first, nothing differs. Both amounts and all subsequent bets match.",
     "reference": "parts/office/CONTRACT.md, Simultaneous bets",
+    "race": "stored bets",
     "fields": [
       {
         "path": "/responses/0/json/bets/0/betType",
@@ -8787,7 +8899,8 @@
         "expected": "BirchLeaf",
         "actual": "AmberOak"
       }
-    ]
+    ],
+    "other": []
   },
   {
     "suite": "outside",

@@ -127,12 +127,14 @@ def names(groups):
         raise ValueError("expected a list of named steps")
     result = set()
     for group in groups:
-        if not isinstance(group, dict) or group.keys() != {"suite", "step", "reason", "reference", "fields"}:
-            raise ValueError("each name requires suite, step, reason, reference and fields")
-        for key in ("suite", "step", "reason", "reference"):
+        # Where either order of two things is right, a step names the race and the fields of the other order.
+        race = {"race", "other"} if isinstance(group, dict) and "race" in group else set()
+        if not isinstance(group, dict) or group.keys() != {"suite", "step", "reason", "reference", "fields"} | race:
+            raise ValueError("each name requires suite, step, reason, reference and fields, and a race its other order")
+        for key in ("suite", "step", "reason", "reference", *race - {"other"}):
             if not isinstance(group[key], str) or not group[key].strip():
                 raise ValueError(f"empty {key}")
-        if not isinstance(group["fields"], list) or not group["fields"]:
+        if not isinstance(group["fields"], list) or not group["fields"] or not isinstance(group.get("other", []), list):
             raise ValueError("empty field list")
         for field in group["fields"]:
             item = signature(group["suite"], group["step"], field)
@@ -269,6 +271,7 @@ def check(lines, groups):
 
 
 TIE = "seasons", "admin-seasons-merge-1"
+SEASON_TIE = "season tie"
 
 
 def season_tie(groups):
@@ -299,15 +302,39 @@ def season_tie(groups):
     return result
 
 
+def races(groups):
+    """The step of each race, where either order of two things is right."""
+    found = {}
+    for group in groups:
+        step = group["suite"], group["step"]
+        race = group.get("race", SEASON_TIE if step == TIE else None)
+        if race in found:
+            raise ValueError("race named twice")
+        if race:
+            found[race] = step
+    return found
+
+
+def other_order(groups, race):
+    """The names when this race comes out the other way round."""
+    if race == SEASON_TIE:
+        return season_tie(groups)
+    turned = [dict(group, fields=group["other"]) if group.get("race") == race else group for group in groups]
+    return [group for group in turned if group["fields"]]
+
+
 def compare(lines, groups):
-    """The errors, and whether the characters that tie in `seasons` came out in the order that is not listed."""
-    lines = list(lines)
+    """The errors, and for each suite the races that came out in the other order than listed."""
+    lines, turned = list(lines), {}
     errors = check(lines, groups)
-    if TIE in {error[1:3] for error in errors} and TIE in {(group["suite"], group["step"]) for group in groups}:
-        other = check(lines, season_tie(groups))
-        if len(other) < len(errors):
-            return other, True
-    return errors, False
+    for race, step in races(groups).items():
+        if step in {error[1:3] for error in errors}:
+            other = other_order(groups, race)
+            fewer = check(lines, other)
+            if len(fewer) < len(errors):
+                errors, groups = fewer, other
+                turned.setdefault(step[0], []).append(race)
+    return errors, turned
 
 
 def files(path):
@@ -336,12 +363,12 @@ def main():
     args = parser.parse_args()
     try:
         groups = decode(args.names.read_text(encoding="utf-8"))
-        errors, reversed_tie = compare((line for path in args.results for line in records(path)), groups)
+        errors, turned = compare((line for path in args.results for line in records(path)), groups)
     except (OSError, ValueError) as exc:
         print(exc, file=sys.stderr)
         return 2
-    if reversed_tie:
-        print("The tie in seasons came out in the other order.", file=sys.stderr)
+    for suite, found in turned.items():
+        print(f"{suite}: {', '.join(found)} in the other order", file=sys.stderr)
     for reason, suite, step, path in errors:
         print(f"{reason} {suite}/{step}{path}", file=sys.stderr)
     return int(bool(errors))
