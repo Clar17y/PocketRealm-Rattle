@@ -8,8 +8,8 @@ A refused purchase rolls back its debit, purchase row and effects. Messages leav
 - `GET /quests` uses a read-only snapshot for a current board. A missing state or overdue reset starts
   the action again under the player lock. UTC midnight expires open dailies and resets the bonus and
   reroll allowance. Monday also replaces the weekly quest. Skipping several days issues one batch.
-  Daily assignments use rising millisecond timestamps. A new weekly in the same reset follows
-  them. The batch fits before the next UTC midnight. Reads use descending time and bytewise ID.
+  Daily assignments use rising millisecond timestamps in reverse display order. A new weekly
+  in the same reset has the earliest time. The batch fits before the next UTC midnight. Reads use descending time and bytewise ID.
 - `quests::open` selects the three dailies from the player's unlocks. Its level input is limited to
   1 through 100, preserving the reward bracket. Only the shuffle, prizes and optional prefix consume
   draws on an ordinary day. A weekly reset then draws one template and its prize.
@@ -77,5 +77,9 @@ the minimum and maximum rewards generated at each level bracket.
 
 ## Replay boundaries
 
-- The reference clock gives every newly generated quest the same timestamp. Consecutive
-  timestamps can change both recorded times and the newest-first order.
+- The reference clock gives every newly generated quest the same timestamp. The three daily
+  assignments use successive milliseconds so their times differ from the frozen clock.
+- In `questing`, two exploration responses assign the loot templates and quantities to
+  different new item IDs. In `tavern`, personal badge events arrive before the earlier
+  zone discovery chat while the app resolves membership. These differences concern
+  inventory assignment and message delivery outside this part.
