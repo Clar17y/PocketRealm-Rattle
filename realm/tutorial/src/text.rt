@@ -1,0 +1,64 @@
+//! Banners, dialogs, highlighted tabs and pages of the original guide.
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Lesson {
+    pub banner: &'static str,
+    pub title: &'static str,
+    pub body: &'static str,
+    pub tab: &'static str,
+    pub page: &'static str,
+}
+
+/// An empty title means that the step has no dialog.
+#[total]
+pub fn lesson(step: u32) -> Option<Lesson>
+    ensures ended { 13 ≤ step → result ≡ None }
+{
+    let (banner, title, body, tab, page) = match step {
+        0 => ("Welcome! You have 64,800 turns to spend. Let’s learn the basics.",
+            "Welcome, Adventurer!",
+            "Everything in this world costs turns. You earn 1 turn per second, and you start with a full bank of 64,800 (18 hours’ worth). Turns are used to explore, fight, gather resources, and craft gear. Let’s walk through the basics!",
+            "", ""),
+        1 => ("Kessa Ironweld has a weapon for you. Choose wisely!", "", "", "", ""),
+        2 => ("Equip the weapon Kessa gave you!",
+            "Equipment",
+            "Open your inventory and equip the weapon Kessa gave you. Equipment boosts your stats for combat and improves your chances of survival.",
+            "inventory", "inventory"),
+        3 => ("You have 5 skill points! Spend them all to continue.", "", "", "combat", "talentTree"),
+        4 => ("Add your new ability to a combat template and save it!", "", "", "combat", "templates"),
+        5 => ("You have 5 attribute points! Allocate them to shape your build.",
+            "Attribute Points",
+            "You start with 5 attribute points to allocate. Invest in Strength for melee power, Dexterity for ranged accuracy, Intelligence for magic damage, or spread them around. Your choices shape your character’s strengths!",
+            "home", "home"),
+        6 => ("Use the turn slider to invest turns and explore your zone.",
+            "Exploration",
+            "Use the turn slider to choose how many turns to invest in exploring your zone. The more turns you spend, the higher your chances of discovering encounter sites, resource nodes, and hidden treasure.",
+            "explore", "explore"),
+        7 => ("You have an encounter site! Select it and fight the mobs inside.",
+            "Combat",
+            "Encounter sites contain groups of mobs to fight. Your character follows the combat template you've set — visit the Templates screen under the Combat tab to customise your action rotation. Winning earns XP for your combat skills and drops loot!",
+            "combat", "combat"),
+        8 => ("Select a resource node and invest turns to mine materials.",
+            "Gathering",
+            "Resource nodes let you mine ore and other materials. These materials are used for crafting equipment. Select a node and invest turns to gather resources.",
+            "explore", "gathering"),
+        9 => ("Open the World Map and travel to the nearest town.",
+            "Zone Travel",
+            "Crafting can only be done in towns. Open the World Map to see connected zones and travel to Millbrook, the nearest town. Travelling costs turns based on distance.",
+            "explore", "zones"),
+        10 => ("Raw logs can’t be used directly. Refine them into planks first!",
+            "Refining",
+            "Raw materials like logs and ore must be refined before they can be used in crafting. Select a refining recipe and process your Oak Logs into Planks.",
+            "explore", "crafting"),
+        11 => ("Now use your refined materials to craft some gear!",
+            "Crafting",
+            "Use refined materials to craft equipment. Select a recipe you have materials for and craft it. Higher crafting skill levels unlock better recipes and increase your chance of a critical craft.",
+            "explore", "crafting"),
+        12 => ("Tutorial complete! You’ve learned the core loop. Good luck out there!",
+            "Tutorial Complete!",
+            "You now know the core gameplay loop: Equip → Build → Explore → Fight → Gather → Travel → Refine → Craft. Keep progressing your skills, discover new zones, and take on tougher challenges!",
+            "", ""),
+        _ => return None,
+    };
+    Some(Lesson { banner, title, body, tab, page })
+}

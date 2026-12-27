@@ -21,7 +21,8 @@ from unittest.mock import patch as replaced
 import arrival_restart as named
 import friend_restart as party
 from artisan_restart import birth
-from build_restart import player
+from build_restart import player, split_outer
+from chat_records import CHAT, ZONES, announcements
 from compare import canonical, check, request
 from controlled import controlled
 from friend_restart import A, B, NAMES, expect, guard, require, world as circle
@@ -150,7 +151,8 @@ def journeys(app, texts):
                     noted = "Local record only" in page
                     outcome = 0
                     if record:
-                        head = raw.split(b" PR", 1)[0].split()
+                        head = split_outer(raw, 29)[1].split(b" PR", 1)[0].split()
+                        require(head[:2] == [b"PR29", b"1"], "solo event record")
                         outcome = int(head[-2])
                         count = int(head[4])
                         check("nothing else started", count, record[2] + (outcome == 2))
@@ -184,7 +186,7 @@ def influence(app):
             fought = named.view(port, name, 3, "/play/fight", mob=1).html
             require("+30% HP" in fought, "badge of the fight")
             marks = {0: [(6, 0), (8, 0)]}
-            check("kept", target.read_bytes().startswith(header(strong, marks)), True)
+            check("kept", split_outer(target.read_bytes(), 29)[1].startswith(header(strong, marks)), True)
         with resume(*app, save, NOW + 7 * HOUR) as port:
             again = named.view(port, name, 4, "/encounter").html
             require("+30% HP" in again and "+25% DMG" in again, "badge of the old fight")
@@ -199,24 +201,42 @@ def influence(app):
             check("paid price", player(target.read_bytes())[1].split()[1:3], [b"4", b"64760"])
 
 
+def announced(plan, at, previous=()):
+    """The scheduler's new cards in arrival order. The first fixture has no expired events."""
+    rows = []
+    for i, card in enumerate(reversed(plan["cards"])):
+        offset = 3 + i*4
+        if plan["last"][offset:offset+4] == previous[offset:offset+4]:
+            continue
+        zone = card["zone"]
+        words = f"{card['title']} — {card['text']}"
+        if zone:
+            rows.extend([(at, 0, f"New event in {ZONES[zone]}: {words}"), (at, zone+1, f"New event: {words}")])
+        else:
+            rows.append((at, 0, f"World event: {words}"))
+    return announcements(rows)
+
+
 def begins(app, hand, game):
-    """A party's events begin without a request, five minutes after its game and not a moment earlier."""
+    """A party's events and weeks begin without a request, five minutes after its game and not a moment earlier."""
     with fixture() as save, replaced.object(party, "NOW", "live"):
         hand.clock(NOW)
         with party.server(app, save):
-            before, file = party.snapshot(save), save.with_name(EVENTS)
+            before, files = party.snapshot(save), [save.with_name(name) for name in (EVENTS, "seasons.save", CHAT)]
             hand.clock(NOW + WAIT - 1)
             sleep(3)  # The game looks at the clock every second.
             require(party.snapshot(save) == before, "a quiet land")
             hand.clock(NOW + WAIT)
             end = monotonic() + 10
-            while not file.exists():
-                require(monotonic() < end, "the events begin")
+            while not all(file.exists() for file in files):
+                require(monotonic() < end, "the events and the week begin")
                 sleep(.05)
             after = party.snapshot(save)
-    raw = after.pop(file)[2]
-    require(after == before, "only the events are written")
-    check("first check", raw, events_file(forecast(game, " ".join(NAMES), [1], NOW + WAIT, NOW + WAIT)["first"]))
+    raw, week, chat = (after.pop(file)[2] for file in files)
+    plan = forecast(game, " ".join(NAMES), [1], NOW + WAIT, NOW + WAIT)
+    require(after == before and week.startswith(b"PRS1"), "only events, week and notices are written")
+    require(chat == announced(plan, NOW + WAIT)[CHAT], "first notices")
+    check("first check", raw, events_file(plan["first"]))
 
 
 def campaigns():
@@ -237,7 +257,7 @@ def camp(files):
 
 
 def together(app, held, hand, game):
-    """Everyone shares the events, and only a draw or a find writes them."""
+    """Everyone shares the events. A draw, expiry or find writes them."""
     until = LATER - 45_000  # The search of this restart finds no boss.
     plan = forecast(game, " ".join(NAMES), [1], until)
     folder = campaigns()
@@ -249,7 +269,7 @@ def together(app, held, hand, game):
             expect(b.request(START, b.fields(1)), 404, "NOT_FOUND")
     with camp(folder | {EVENTS: events_file(plan["first"])}) as save:
         with replaced.object(party, "NOW", until), party.server(app, save, ("party",)) as live:
-            verify(save, folder | {EVENTS: events_file(plan["last"])})
+            verify(save, folder | {EVENTS: events_file(plan["last"])} | announced(plan, until, plan["first"]))
             with guard(save):
                 for who in (A, B):
                     client = live.login(who)
@@ -257,7 +277,7 @@ def together(app, held, hand, game):
                     expect(client.request(START, client.fields(1)), 404, "NOT_FOUND")
         with replaced.object(party, "NOW", NOW), guard(save):
             party.refused(app, save, ("party",))
-    return finds_together(app, held, hand)
+    return finds_together(app, held, hand, plan["found"])
 
 
 def counted(raw):
@@ -299,22 +319,23 @@ def dearer(app):
 
 def again(app, save, expected):
     with party.server(app, save, ("party",)):
+        # The start has also removed what a killed game was writing.
         verify(save, expected)
 
 
 def killed(save, expected, torn):
     """The folder after a kill. A game that was about to replace a file leaves the new one beside it."""
-    parts = list(save.parent.glob(".realm.save.tmp.*"))
+    parts = {path.name for path in save.parent.glob(".realm.save.tmp.*")}
     require(len(parts) == torn, "unfinished files")
-    for path in parts:
-        path.unlink()
-    verify(save, expected)
+    found = {path.name: info[2] for path, info in party.saves(save).items()}
+    require({name: raw for name, raw in found.items() if name not in parts} == expected, "exact directory")
 
 
-def stops(app, held, hand, states):
+def stops(app, held, hand, states, announced):
     """Kill the game at every write of a journey, and at every write of the start that finishes it."""
     kills = 0
-    for wrote in range(len(states)):
+    # The event decision ends before the notice. A restart does not invent a lost notice.
+    for wrote, expected in enumerate([*states, announced]):
         with camp(states[0]) as save:
             with party.server(held, save, ("party",)) as live:
                 a = live.login(A, 3)
@@ -326,8 +347,8 @@ def stops(app, held, hand, states):
                 else:
                     raise AssertionError("an answer from a killed game")
             hand.stop()
-            killed(save, states[wrote], wrote == 0)
-            again(app, save, states[-1] if wrote else states[0])
+            killed(save, expected, wrote == 0)
+            again(app, save, states[-1] if 0 < wrote < len(states) else expected)
         kills += 1
     for begun in (1, 2):
         for wrote in range(len(states) - begun):
@@ -345,33 +366,48 @@ def stops(app, held, hand, states):
 def set_back(app, held, hand, folder):
     """The clock goes back to a moment between the last check and a find.
 
-    No character plays until it has caught up. Friends and rankings stay open.
+    The running game keeps the time of the find and writes what it would have written then.
+    A start is refused until the clock has caught up.
     """
     found = NOW + 40_000
-    with camp(folder) as save:
-        with replaced.object(party, "NOW", "live"):
-            hand.clock(found)
-            with party.server(held, save, ("party",)) as live:
-                a, b = live.login(A, 3), live.login(B)
-                reply = a.request("/play/explore", a.fields(3, tier=1, turns=2500))
-                a.rev = 4
-                require("You triggered a world event" in a.page(reply).html, "a find")
-                hand.clock(found - 1)
-                with guard(save):
-                    for path, form in (("/", None), ("/events", None), ("/play/explore", b.fields(1, tier=1, turns=100))):
-                        expect(b.request(path, form), 503, "CLOCK_RANGE")
-                    for path in ("/friends", "/leaderboard"):
-                        expect(b.request(path), 200)
+    written = []
+    for later in (found, found - 1):
+        with camp(folder) as save:
+            with replaced.object(party, "NOW", "live"):
                 hand.clock(found)
-                expect(b.request("/play/explore", b.fields(1, tier=1, turns=100)), 200)
-        with replaced.object(party, "NOW", found - 1), guard(save):
-            party.refused(app, save, ("party",))
-        with replaced.object(party, "NOW", found), party.server(app, save, ("party",)):
-            pass
+                with party.server(held, save, ("party",)) as live:
+                    a, b = live.login(A, 3), live.login(B)
+                    reply = a.request("/play/explore", a.fields(3, tier=1, turns=2500))
+                    a.rev = 4
+                    require("You triggered a world event" in a.page(reply).html, "a find")
+                    hand.clock(later)
+                    with guard(save):
+                        for path in ("/", "/events", "/friends", "/leaderboard"):
+                            expect(b.request(path), 200)
+                    expect(b.request("/play/explore", b.fields(1, tier=1, turns=100)), 200)
+            written.append({path.name: info[2] for path, info in party.saves(save).items()})
+            with replaced.object(party, "NOW", found - 1), guard(save):
+                party.refused(app, save, ("party",))
+            with replaced.object(party, "NOW", found), party.server(app, save, ("party",)):
+                pass
+    require(written[0] == written[1], "the time of the find")
 
 
-def finds_together(app, held, hand):
-    """A journey that finds an event changes two files."""
+def check_find(folder, after, texts):
+    """The shared record and the finder are committed before one World announcement."""
+    require({name for name in after.keys() | folder.keys() if after.get(name) != folder.get(name)}
+            == {EVENTS, FINDER, CHAT}, "two files and a notice")
+    require(split_outer(after[FINDER], 29)[1].startswith(header(None, found=(2, 0))), "finder's note")
+    checked, drawn, count, template, zone, target, start = unpack_from("<QIBBBBQ", after[EVENTS], len(folder[EVENTS]) - 13)
+    check("the find", (checked, drawn, count, zone, target, start), (NOW, 7, 1, 1, 0, NOW))
+    title, about = next((title, about) for i, title, about in texts if i == template)
+    require(after[CHAT] == announcements([(NOW, 0, f"New event in Forest Edge: {title} — {about}")])[CHAT],
+            "only World hears the find")
+    return folder | {name: after[name] for name in (EVENTS, FINDER)}
+
+
+def finds_together(app, held, hand, texts):
+    """A journey commits its two files before the World notice."""
     folder = finder()
     before, quiet = folder[FINDER], folder[EVENTS]
     with camp(folder) as save:
@@ -382,13 +418,10 @@ def finds_together(app, held, hand):
             require("You triggered a world event" in a.page(reply).html, "a find")
             require("Active in Forest Edge" in b.page(b.request("/events")).html, "seen by the others")
         after = {path.name: info[2] for path, info in party.saves(save).items()}
-    require(sorted(name for name in after if after[name] != folder[name]) == [EVENTS, FINDER], "two files")
-    require(after[FINDER].startswith(header(None, found=(2, 0))), "finder's note")
-    checked, drawn, count, template, zone, target, start = unpack_from("<QIBBBBQ", after[EVENTS], len(quiet) - 13)
-    check("the find", (checked, drawn, count, zone, target, start), (NOW, 7, 1, 1, 0, NOW))
+    decided = check_find(folder, after, texts)
     pending = events_file(QUIET, (1, 2500, 1, NOW, before))
     half = folder | {EVENTS: pending}
-    kills = stops(app, held, hand, [folder, half, half | {FINDER: after[FINDER]}, after])
+    kills = stops(app, held, hand, [folder, half, half | {FINDER: after[FINDER]}, decided], after)
     set_back(app, held, hand, folder)
     broken = [
         folder | {EVENTS: pending, FINDER: party.campaign(A, 1)},

@@ -1,7 +1,8 @@
 //! PR18 stores only information absent from earlier campaigns. PR9 still
 //! owns all world quantities. A pre-PR18 split has no recoverable dates,
 //! so its stash row precedes all carried units (zero older units).
-use crate::state::{Action, BAD_SAVE, Game, Outcome, Receipt, as_u32, decode_skill, encode_skill, number};
+use crate::playbook::long;
+use crate::state::{Action, BAD_SAVE, Game, Outcome, Receipt, as_u32, decode_skill, encode_skill};
 use crate::{cargo, goods, guild_log, ruins, world};
 use artisan::{Plan, Recipe, Stack};
 pub use artisan::recipe_for;
@@ -55,7 +56,7 @@ impl Ledger {
     }
 
     pub fn decode(fields: &mut std::str::Split<'_, char>) -> Outcome<Self> {
-        let mut word = || number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE);
+        let mut word = || long(fields);
         let mut ledger = Ledger::empty();
         let mask = as_u32(word()?)?;
         if mask >= 128 { return Err(BAD_SAVE); }
@@ -184,7 +185,15 @@ fn proposal(g: &Game, limit: Budget, id: u32, quantity: u32) -> Outcome<Proposal
     Ok(Proposal { recipe:r, plan, field, trained, xp, character })
 }
 
+/// The same activity locks apply to all gathering and crafting offers.
+pub fn work_lock(g: &Game, time: u64) -> Option<&'static str> {
+    if crate::site_fight::locked(g, time) { Some("ENCOUNTER_SITE_LOCKED") }
+    else if g.raids.away { Some("EXPEDITION_LOCKED") }
+    else { None }
+}
+
 pub fn preview(g: &Game, limit: Budget, id: u32, quantity: u32) -> Outcome<Plan> {
+    if let Some(code) = work_lock(g, limit.time) { return Err(code); }
     Ok(proposal(g, limit, id, quantity)?.plan)
 }
 
@@ -201,10 +210,12 @@ pub fn craft(g: &mut Game, time: u64, id: u32, quantity: u32) -> Outcome<Receipt
     // Only this private proposal advances the stream. Every item in a
     // batch uses the same skill and worn luck from before its XP award.
     let mut field = q.field;
+    // Every order uses up a charge, also one for goods that cannot gain.
+    let scroll = crate::wares::fortune(g);
     if q.recipe.equipment != 0 {
         let level = field::level(skill(g, q.recipe.skill).xp);
         // Only equipment is rolled, so only it profits from the guild's luck.
-        let fortune = guildworks::luck(g.guild.boon().value(guild_log::FORTUNE), 0);
+        let fortune = guildworks::luck(g.guild.boon().value(guild_log::FORTUNE), scroll);
         let luck = crate::attire::luck(g)?.saturating_add(fortune);
         let champion = g.hero.champion_until > time;
         for _ in 0..quantity {

@@ -6,6 +6,8 @@ The second fight lasted three rounds. The player returned with **90 HP**, 114 st
 
 [Play a journey](../README.md) · [Rules](../CONTRACT.md) · [Journey state](../../app/src/patrol.rt) · [Replay code](../../app/src/patrol_log.rt) · [Build record](build.json)
 
+The Friends release retains the [original routes](../../friends/results/patrol_restart.json) and [original variations](../../friends/results/patrol_varied.json) from that build. The current checks select no focus explicitly and include the saved fight summaries in the variation file sizes and hashes.
+
 ## Why the second decision can change
 
 The [original ambush resolver](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/explorationOutcome/ambush.ts) runs separate fights in one journey. Health, stamina, mana and the remaining stock of carried potions cross that boundary. The new enemy, turn counter, effects, sickness and contribution totals start afresh. A skill gain during the trip does not replace the profile prepared at departure.

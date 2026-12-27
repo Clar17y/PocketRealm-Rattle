@@ -21,7 +21,7 @@ Expand **Unlocked titles** and choose **Equip title**. You can change it or use 
 
 Discovering three zones can unlock a 1,000-turn award. Select **Claim turns** once you have room. **Any amount above your bank cap is lost when you claim.** The page warns you if there is insufficient space.
 
-Claim [attribute points](../rewards/README.md) and [legendary family gear](../gifts/README.md) from the same page. Some goals need features that have no local source yet. A locked secret hides its name and description.
+Claim [attribute points](../rewards/README.md) and [legendary family gear](../gifts/README.md) from the same page. Some goals need something that this edition does not have, such as a linked account. A locked secret hides its name and description.
 
 ## Older saves
 
@@ -31,6 +31,7 @@ Some goals are checked only when something changes, even if your total already m
 
 - **Explored zones.** Thorough, Surveyor and World Walker are checked when an expedition completes a zone. If every wild zone was already complete when you started tracking, they stay locked.
 - **Character levels.** Rising Star, Veteran and Legend are checked when a direct hunt win, gathering or crafting raises your level. A level gained on an expedition, while travelling or inside a site is not checked until one of those raises your level again. If you were already level 100 when you started tracking, or reach 100 any other way, the ones still locked stay locked.
+- **Crowns.** The 21 goals for [weekly crowns](../seasons/README.md#weekly-crowns) count the crowns that this game gave.
 - **Arena wins and streaks.** Every win in the [Arena](../pvp/README.md) counts, but these goals unlock only when you win a fight that somebody else started.
 
 An earlier executable cannot open the new `PR24` record. Stop the game and copy the entire save directory before switching versions.

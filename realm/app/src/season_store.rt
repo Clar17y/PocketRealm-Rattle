@@ -1,0 +1,845 @@
+//! The seasons of a group in one file: what the host planned, who takes part,
+//! the crowns of every week and what is left of a season that has ended. Each
+//! step replaces the file once. What it means for a character follows later
+//! and can always be repeated from here.
+use crate::circle::{Circle, Seat};
+use crate::reader::{Reader, write_text};
+use crate::shared_files::SharedFiles;
+use crate::state::{BAD_SAVE, Outcome};
+use localsave::{Shared, Store};
+use seasons::{ACTIVE, ARCHIVED, ENDED, UPCOMING};
+
+/// Seasons over the whole life of a group.
+pub const LIMIT: usize = 64;
+pub const TIERS: usize = 50;
+pub const GIFTS: usize = 8;
+const TEXT: usize = 64;
+const END: u64 = 4_102_444_800_000;
+pub const CATEGORIES: usize = 25;
+
+/// One number for each category, where the member has a row.
+pub type Scores = [Option<u64>; CATEGORIES];
+pub const NOTHING: Scores = [None; CATEGORIES];
+/// Gold, silver and bronze for each category.
+pub type Crowns = [[u32; 3]; CATEGORIES];
+const NONE: Crowns = [[0; 3]; CATEGORIES];
+
+/// Who gets what at the end of a season.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Tier {
+    pub category: u32,
+    pub first: u32,
+    pub last: u32,
+    pub title: String,
+    pub achievements: Vec<u32>,
+}
+
+/// The weekly crowns of one realm.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Tally {
+    /// When the starting values of this week were taken. 0 before the first.
+    pub taken: u64,
+    pub base: Vec<Scores>,
+    pub crowns: Vec<Crowns>,
+}
+
+/// The fields shown on all three guild boards, in founding order.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct GuildResult {
+    pub name: String,
+    pub tag: String,
+    pub level: u32,
+    pub renown: u64,
+    pub members: u32,
+}
+
+impl GuildResult {
+    pub fn snapshot(hall: &guildhall::Hall) -> Vec<Self> {
+        hall.guilds.iter().map(|g| Self { name:g.name.clone(), tag:g.tag.clone(), level:g.level,
+            renown:g.renown, members:hall.members(g.id) }).collect()
+    }
+}
+
+/// What the archive says about a merged character.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Row {
+    pub level: u32,
+    pub xp: u64,
+    pub at: u64,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Season {
+    pub name: String,
+    pub status: u32,
+    pub created: u64,
+    pub starts: u64,
+    pub ends: u64,
+    /// The birth of the seasonal realm. 0 until it is prepared.
+    pub prepared: u64,
+    pub activated: u64,
+    pub ended: u64,
+    pub evaluated: u64,
+    pub archived: u64,
+    pub tiers: Vec<Tier>,
+    pub seats: Vec<Option<Seat>>,
+    pub tally: Tally,
+    /// The boards at the moment of the end.
+    pub finals: Vec<Scores>,
+    pub guilds: Vec<GuildResult>,
+    pub rows: Vec<Option<Row>>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Book {
+    pub revision: u32,
+    pub updated: u64,
+    /// The Monday whose job has run, and how many crowns it gave.
+    pub week: u64,
+    pub crowned: u32,
+    pub home: Tally,
+    /// The season of the character that a member plays. 0 is the permanent one.
+    pub active: Vec<u32>,
+    pub seasons: Vec<Season>,
+}
+
+/// Length as the original counts it.
+fn fits(text: &str, least: usize) -> bool { (least..=TEXT).contains(&text.encode_utf16().count()) }
+
+impl Tier {
+    fn valid(&self) -> bool {
+        self.category < CATEGORIES as u32 && self.first >= 1 && self.first <= self.last && fits(&self.title, 0)
+            && self.achievements.len() <= GIFTS
+            && self.achievements.iter().enumerate().all(|(i, id)| *id < badges::COUNT && !self.achievements[..i].contains(id))
+    }
+}
+
+impl Tally {
+    pub fn new(members: usize) -> Self { Self { taken:0, base:vec![NOTHING; members], crowns:vec![NONE; members] } }
+
+    /// The crowns of one member for each group of rankings.
+    pub fn groups(&self, actor: u32) -> [u32; 7] {
+        let mut sums = [0u32; 7];
+        for (category, places) in self.crowns[actor as usize - 1].iter().enumerate() {
+            let sum = &mut sums[seasons::group(category as u32) as usize];
+            for count in places { *sum = sum.saturating_add(*count); }
+        }
+        sums
+    }
+
+    /// What everybody has gained since the starting values.
+    pub fn gains(&self, rows: &[Scores], now: u64) -> Vec<Scores> {
+        if self.taken == 0 || self.taken >= END || !seasons::fresh(now, self.taken) { return vec![NOTHING; rows.len()]; }
+        rows.iter().zip(&self.base).map(|(row, base)| {
+            let mut gains = NOTHING;
+            for (gain, (current, start)) in gains.iter_mut().zip(row.iter().zip(base)) {
+                let more = seasons::gain(current.is_some(), start.is_some(), current.unwrap_or(0), start.unwrap_or(0));
+                *gain = (more != 0).then_some(more);
+            }
+            gains
+        }).collect()
+    }
+
+    /// Award the gains since the last starting values and take new ones.
+    pub fn week(&self, rows: &[Scores], now: u64) -> (Self, u32) {
+        let mut next = Self { taken:now, base:rows.to_vec(), crowns:self.crowns.clone() };
+        let mut given = 0;
+        let gains = self.gains(rows, now);
+        for category in 0..CATEGORIES {
+            let list: Vec<(u32, u64)> = gains.iter().enumerate().map(|(i, row)| (i as u32 + 1, row[category].unwrap_or(0))).collect();
+            for (actor, place) in seasons::winners(&list) {
+                let count = &mut next.crowns[actor as usize - 1][category][place as usize - 1];
+                if *count < u32::MAX { *count += 1; given += 1; }
+            }
+        }
+        (next, given)
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.taken.to_le_bytes());
+        for (base, crowns) in self.base.iter().zip(&self.crowns) {
+            write_scores(out, base);
+            let held: Vec<(usize, u32)> = crowns.iter().flatten().copied().enumerate().filter(|c| c.1 != 0).collect();
+            out.push(held.len() as u8);
+            for (i, count) in held {
+                out.push(i as u8);
+                out.extend_from_slice(&count.to_le_bytes());
+            }
+        }
+    }
+
+    fn decode(input: &mut Reader, members: usize) -> Outcome<Self> {
+        let mut t = Self::new(members);
+        t.taken = input.long()?;
+        for i in 0..members {
+            t.base[i] = read_scores(input)?;
+            let mut last = None;
+            for _ in 0..input.byte()? {
+                let at = input.byte()? as usize;
+                let count = input.word()?;
+                if at >= 3 * CATEGORIES || count == 0 || last.is_some_and(|old| old >= at) { return Err(BAD_SAVE); }
+                last = Some(at);
+                t.crowns[i][at / 3][at % 3] = count;
+            }
+        }
+        Ok(t)
+    }
+
+    // A member without a character in this realm has nothing here.
+    fn valid(&self, updated: u64, held: impl Fn(usize) -> bool) -> bool {
+        self.taken <= updated && self.base.iter().zip(&self.crowns).enumerate().all(|(i, (base, crowns))| {
+            (self.taken != 0 || *base == NOTHING) && (held(i) || (*base == NOTHING && *crowns == NONE))
+        })
+    }
+}
+
+fn write_scores(out: &mut Vec<u8>, scores: &Scores) {
+    let mask = scores.iter().enumerate().fold(0u32, |mask, (i, score)| if score.is_some() { mask | (1 << i) } else { mask });
+    out.extend_from_slice(&mask.to_le_bytes());
+    for score in scores.iter().flatten() { out.extend_from_slice(&score.to_le_bytes()); }
+}
+
+fn read_scores(input: &mut Reader) -> Outcome<Scores> {
+    let mask = input.word()?;
+    if mask >> CATEGORIES != 0 { return Err(BAD_SAVE); }
+    let mut scores = NOTHING;
+    for (i, score) in scores.iter_mut().enumerate() {
+        if mask & (1 << i) != 0 { *score = Some(input.long()?); }
+    }
+    Ok(scores)
+}
+
+fn read_text(input: &mut Reader) -> Outcome<String> {
+    let size = input.short()? as usize;
+    std::str::from_utf8(input.take(size)?).map(String::from).map_err(|_| BAD_SAVE)
+}
+
+impl Season {
+    fn new(name: &str, starts: u64, ends: u64, members: usize, now: u64) -> Self {
+        Self { name:name.to_string(), status:UPCOMING, created:now, starts, ends, prepared:0, activated:0, ended:0,
+            evaluated:0, archived:0, tiers:Vec::new(), seats:vec![None; members], tally:Tally::new(members),
+            finals:vec![NOTHING; members], guilds:Vec::new(), rows:vec![None; members] }
+    }
+
+    pub fn seat(&self, actor: u32) -> Option<&Seat> { self.seats.get(actor.checked_sub(1)? as usize)?.as_ref() }
+
+    pub fn row(&self, actor: u32) -> Option<&Row> { self.rows.get(actor.checked_sub(1)? as usize)?.as_ref() }
+
+    /// The members on the final board of one category, best first. Equal
+    /// scores do not share a place. The larger member key comes first.
+    pub fn places(&self, category: u32) -> Vec<(u32, u64)> {
+        let mut list: Vec<(u32, u64)> = self.finals.iter().enumerate()
+            .filter_map(|(i, scores)| scores.get(category as usize).copied().flatten().map(|score| (i as u32 + 1, score))).collect();
+        list.sort_by(|a, b| b.1.cmp(&a.1).then(b.0.cmp(&a.0)));
+        list
+    }
+
+    /// The rows that an evaluation writes for one category: place, member and
+    /// score. A place in two tiers is one row.
+    pub fn hall(&self, category: u32) -> Vec<(u32, u32, u64)> {
+        let tiers: Vec<&Tier> = self.tiers.iter().filter(|t| t.category == category).collect();
+        if self.evaluated == 0 || tiers.is_empty() { return Vec::new(); }
+        self.places(category).iter().enumerate().map(|(i, &(actor, score))| (i as u32 + 1, actor, score))
+            .filter(|row| tiers.iter().any(|t| (t.first..=t.last).contains(&row.0))).collect()
+    }
+
+    /// What the tiers give to one member, each achievement once.
+    pub fn gifts(&self, actor: u32) -> Vec<u32> {
+        let mut list = Vec::new();
+        if self.evaluated == 0 { return list; }
+        for tier in &self.tiers {
+            let won = self.places(tier.category).iter().skip(tier.first as usize - 1)
+                .take(seasons::taken(self.finals.len() as u32, tier.first, tier.last) as usize).any(|row| row.0 == actor);
+            if !won { continue; }
+            for id in &tier.achievements { if !list.contains(id) { list.push(*id); } }
+        }
+        list
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) {
+        write_text(out, &self.name);
+        out.push(self.status as u8);
+        for at in [self.created, self.starts, self.ends, self.prepared, self.activated, self.ended, self.evaluated, self.archived] {
+            out.extend_from_slice(&at.to_le_bytes());
+        }
+        out.push(self.tiers.len() as u8);
+        for t in &self.tiers {
+            out.push(t.category as u8);
+            out.extend_from_slice(&t.first.to_le_bytes());
+            out.extend_from_slice(&t.last.to_le_bytes());
+            write_text(out, &t.title);
+            out.push(t.achievements.len() as u8);
+            for id in &t.achievements { out.push(*id as u8); }
+        }
+        for seat in &self.seats {
+            let Some(seat) = seat else { out.push(0); continue };
+            out.push(seat.name.len() as u8);
+            out.extend_from_slice(seat.name.as_bytes());
+            out.extend_from_slice(&seat.since.to_le_bytes());
+        }
+        self.tally.encode(out);
+        for scores in &self.finals { write_scores(out, scores); }
+        for row in &self.rows {
+            let Some(row) = row else { out.push(0); continue };
+            out.push(1);
+            out.extend_from_slice(&row.level.to_le_bytes());
+            out.extend_from_slice(&row.xp.to_le_bytes());
+            out.extend_from_slice(&row.at.to_le_bytes());
+        }
+    }
+
+    fn decode(input: &mut Reader, members: usize) -> Outcome<Self> {
+        let name = read_text(input)?;
+        let status = input.byte()? as u32;
+        let mut s = Self::new(&name, 0, 0, members, 0);
+        s.status = status;
+        for at in [&mut s.created, &mut s.starts, &mut s.ends, &mut s.prepared, &mut s.activated, &mut s.ended, &mut s.evaluated, &mut s.archived] {
+            *at = input.long()?;
+        }
+        let tiers = input.byte()? as usize;
+        if tiers > TIERS { return Err(BAD_SAVE); }
+        for _ in 0..tiers {
+            let (category, first, last) = (input.byte()? as u32, input.word()?, input.word()?);
+            let title = read_text(input)?;
+            let count = input.byte()? as usize;
+            let achievements = input.take(count)?.iter().map(|id| *id as u32).collect();
+            s.tiers.push(Tier { category, first, last, title, achievements });
+        }
+        for seat in &mut s.seats {
+            let size = input.byte()? as usize;
+            if size == 0 { continue; }
+            let name = std::str::from_utf8(input.take(size)?).map_err(|_| BAD_SAVE)?.to_string();
+            *seat = Some(Seat { name, since:input.long()? });
+        }
+        s.tally = Tally::decode(input, members)?;
+        for scores in &mut s.finals { *scores = read_scores(input)?; }
+        for row in &mut s.rows {
+            *row = match input.byte()? {
+                0 => None,
+                1 => Some(Row { level:input.word()?, xp:input.long()?, at:input.long()? }),
+                _ => return Err(BAD_SAVE),
+            };
+        }
+        Ok(s)
+    }
+
+    fn valid(&self, born: u64, updated: u64) -> bool {
+        // Every date that is there follows the one before.
+        let dates = [self.created, self.prepared, self.activated, self.ended, self.archived];
+        let known: Vec<u64> = dates.iter().copied().filter(|at| *at != 0).collect();
+        let steps = match self.status {
+            UPCOMING => self.activated == 0 && self.ended == 0,
+            ACTIVE => self.activated != 0 && self.ended == 0,
+            ENDED | ARCHIVED => self.activated != 0 && self.ended != 0,
+            _ => return false,
+        };
+        let over = self.ended != 0;
+        if !self.guilds.is_empty() {
+            use crate::guild_log::written;
+            let mut left = self.seats.iter().flatten().count();
+            if !over { return false; }
+            for (i, g) in self.guilds.iter().enumerate() {
+                if !written(&g.name, 3, 32) || !written(&g.tag, 2, 4) || g.tag != g.tag.to_uppercase()
+                    || !(1..=guildworks::TOP).contains(&g.level) || !(1..=guilds::room(g.level)).contains(&g.members)
+                    || g.members as usize > left || self.guilds[..i].iter().any(|other|
+                        other.tag == g.tag || other.name.to_lowercase() == g.name.to_lowercase()) { return false; }
+                left -= g.members as usize;
+            }
+        }
+        if !steps || (self.archived != 0) != (self.status == ARCHIVED) || (self.activated != 0 && self.prepared == 0)
+            || self.created < born || known.windows(2).any(|pair| pair[0] > pair[1]) || known.last().is_some_and(|at| *at > updated)
+            || (self.evaluated != 0 && (!over || self.evaluated < self.ended || self.evaluated > updated))
+            || self.starts >= END || self.ends >= END || !fits(&self.name, 1) || !self.tiers.iter().all(Tier::valid) { return false; }
+        for (i, seat) in self.seats.iter().enumerate() {
+            let merged = self.rows[i];
+            let Some(seat) = seat else {
+                if merged.is_some() || self.finals[i] != NOTHING { return false; }
+                continue;
+            };
+            if self.activated == 0 || !localsave::valid_name(&seat.name) || seat.since < self.activated
+                || seat.since > if over { self.ended } else { updated }
+                || self.seats[..i].iter().flatten().any(|other| other.name == seat.name)
+                || (!over && (merged.is_some() || self.finals[i] != NOTHING))
+                || merged.is_some_and(|row| row.at < self.ended || row.at > updated || self.tally.crowns[i] != NONE)
+                || (self.status == ARCHIVED && merged.is_none()) { return false; }
+        }
+        self.tally.valid(updated, |i| self.seats[i].is_some() && self.status != ARCHIVED)
+    }
+}
+
+impl Book {
+    pub fn new(members: usize) -> Self {
+        Self { revision:0, updated:0, week:0, crowned:0, home:Tally::new(members), active:vec![0; members], seasons:Vec::new() }
+    }
+
+    pub fn season(&self, number: u32) -> Outcome<&Season> {
+        self.seasons.get(number.checked_sub(1).ok_or("NOT_FOUND")? as usize).ok_or("NOT_FOUND")
+    }
+
+    fn season_mut(&mut self, number: u32) -> Outcome<&mut Season> {
+        self.seasons.get_mut(number.checked_sub(1).ok_or("NOT_FOUND")? as usize).ok_or("NOT_FOUND")
+    }
+
+    /// The season that runs now.
+    pub fn running(&self) -> Option<(u32, &Season)> {
+        self.seasons.iter().enumerate().find(|(_, s)| s.status == ACTIVE).map(|(i, s)| (i as u32 + 1, s))
+    }
+
+    /// The season of the character that this member plays, 0 without one.
+    pub fn playing(&self, actor: u32) -> u32 {
+        actor.checked_sub(1).and_then(|i| self.active.get(i as usize)).copied().unwrap_or(0)
+    }
+
+    /// Whether the character that this member plays may act.
+    pub fn guard(&self, actor: u32) -> Outcome<()> {
+        let number = self.playing(actor);
+        let status = self.season(number).map_or(0, |s| s.status);
+        seasons::refusal(seasons::GUARD, seasons::guard(number != 0, status))
+    }
+
+    pub fn create(&mut self, name: &str, starts: u64, ends: u64, now: u64) -> Outcome<u32> {
+        if !fits(name, 1) || starts >= END || ends >= END { return Err("INVALID_SEASON"); }
+        if self.seasons.len() >= LIMIT { return Err("SEASON_LIMIT"); }
+        self.seasons.push(Season::new(name, starts, ends, self.active.len(), now));
+        Ok(self.seasons.len() as u32)
+    }
+
+    /// Only before a season starts, so that everybody knows what it is about.
+    pub fn add_tier(&mut self, number: u32, tier: Tier) -> Outcome<()> {
+        let season = self.season_mut(number)?;
+        if season.status != UPCOMING { return Err("SEASON_NOT_UPCOMING"); }
+        if !tier.valid() { return Err("INVALID_REWARD"); }
+        if season.tiers.len() >= TIERS { return Err("REWARD_LIMIT"); }
+        season.tiers.push(tier);
+        Ok(())
+    }
+
+    pub fn remove_tier(&mut self, number: u32, index: usize) -> Outcome<()> {
+        let season = self.season_mut(number)?;
+        if season.status != UPCOMING { return Err("SEASON_NOT_UPCOMING"); }
+        if index >= season.tiers.len() { return Err("NOT_FOUND"); }
+        season.tiers.remove(index);
+        Ok(())
+    }
+
+    /// Whether the seasonal realm may be created now.
+    pub fn may_prepare(&self, number: u32) -> Outcome<()> {
+        let s = self.season(number)?;
+        seasons::refusal(seasons::PREPARE, seasons::prepare(s.status, s.prepared != 0))
+    }
+
+    pub fn prepare(&mut self, number: u32, born: u64) -> Outcome<()> {
+        self.may_prepare(number)?;
+        self.season_mut(number)?.prepared = born;
+        Ok(())
+    }
+
+    pub fn activate(&mut self, number: u32, now: u64) -> Outcome<()> {
+        let other = self.running().is_some();
+        let s = self.season_mut(number)?;
+        seasons::refusal(seasons::ACTIVATE, seasons::activate(s.status, s.prepared != 0, other))?;
+        s.status = ACTIVE;
+        s.activated = now;
+        Ok(())
+    }
+
+    pub fn join(&mut self, actor: u32, name: &str, now: u64) -> Outcome<u32> {
+        if !localsave::valid_name(name) { return Err("INVALID_NAME"); }
+        let running = self.running().map(|(number, s)| (number, s.seat(actor).is_some(),
+            s.seats.iter().flatten().any(|seat| seat.name == name)));
+        let (number, has, taken) = running.unwrap_or((0, false, false));
+        seasons::refusal(seasons::JOIN, seasons::join(running.is_some(), has, taken))?;
+        let slot = actor.checked_sub(1).ok_or("NOT_FOUND")? as usize;
+        *self.season_mut(number)?.seats.get_mut(slot).ok_or("NOT_FOUND")? = Some(Seat { name:name.to_string(), since:now });
+        self.active[slot] = number;
+        Ok(number)
+    }
+
+    pub fn switch(&mut self, actor: u32, number: u32) -> Outcome<()> {
+        if number != 0 {
+            let s = self.season(number)?;
+            if s.seat(actor).is_none() || s.row(actor).is_some() { return Err("NOT_FOUND"); }
+            seasons::refusal(seasons::SWITCH, seasons::switch(true, s.status))?;
+        }
+        *self.active.get_mut(actor.checked_sub(1).ok_or("NOT_FOUND")? as usize).ok_or("NOT_FOUND")? = number;
+        Ok(())
+    }
+
+    /// End the season with the boards of this moment.
+    pub fn end(&mut self, number: u32, finals: &[Scores], guilds: Vec<GuildResult>, now: u64) -> Outcome<()> {
+        let s = self.season_mut(number)?;
+        seasons::refusal(seasons::FINISH, seasons::finish(s.status))?;
+        if finals.len() != s.seats.len() { return Err("INVALID_STATE"); }
+        s.status = ENDED;
+        s.ended = now;
+        s.guilds = guilds;
+        for (i, scores) in finals.iter().enumerate() {
+            s.finals[i] = if s.seats[i].is_some() { *scores } else { NOTHING };
+        }
+        Ok(())
+    }
+
+    /// Whether rewards or a merge are possible.
+    pub fn may_settle(&self, number: u32) -> Outcome<()> {
+        seasons::refusal(seasons::SETTLE, seasons::settle(self.season(number)?.status))
+    }
+
+    pub fn evaluate(&mut self, number: u32, now: u64) -> Outcome<()> {
+        self.may_settle(number)?;
+        self.season_mut(number)?.evaluated = now;
+        Ok(())
+    }
+
+    /// The permanent character has everything. Its crowns follow, and the
+    /// member plays it again.
+    pub fn merged(&mut self, number: u32, actor: u32, row: Row) -> Outcome<()> {
+        self.may_settle(number)?;
+        let slot = actor.checked_sub(1).ok_or("NOT_FOUND")? as usize;
+        let s = self.season_mut(number)?;
+        if s.seat(actor).is_none() || s.row(actor).is_some() { return Err("INVALID_STATE"); }
+        s.rows[slot] = Some(row);
+        let won = std::mem::replace(&mut s.tally.crowns[slot], NONE);
+        let held = self.home.crowns.get_mut(slot).ok_or("INVALID_STATE")?;
+        for (total, more) in held.iter_mut().flatten().zip(won.iter().flatten()) { *total = total.saturating_add(*more); }
+        if self.active[slot] == number { self.active[slot] = 0; }
+        Ok(())
+    }
+
+    /// Whether every seasonal character has been merged.
+    pub fn complete(&self, number: u32) -> Outcome<bool> {
+        let s = self.season(number)?;
+        Ok(s.seats.iter().zip(&s.rows).all(|(seat, row)| seat.is_none() || row.is_some()))
+    }
+
+    pub fn archive(&mut self, number: u32, now: u64) -> Outcome<()> {
+        self.may_settle(number)?;
+        if !self.complete(number)? { return Err("INVALID_STATE"); }
+        let members = self.active.len();
+        let s = self.season_mut(number)?;
+        s.status = ARCHIVED;
+        s.archived = now;
+        s.tally = Tally::new(members);
+        Ok(())
+    }
+
+    pub fn encode(&self, group: &Circle) -> Vec<u8> {
+        let mut out = b"PRS1".to_vec();
+        group.write_identity(&mut out);
+        out.extend_from_slice(&self.revision.to_le_bytes());
+        out.extend_from_slice(&self.updated.to_le_bytes());
+        out.extend_from_slice(&self.week.to_le_bytes());
+        out.extend_from_slice(&self.crowned.to_le_bytes());
+        self.home.encode(&mut out);
+        for number in &self.active { out.push(*number as u8); }
+        out.push(self.seasons.len() as u8);
+        for season in &self.seasons { season.encode(&mut out); }
+        // Preserve old bytes when there are no guild results.
+        if self.seasons.iter().any(|s| !s.guilds.is_empty()) {
+            out[3] = b'2';
+            for s in &self.seasons {
+                out.push(s.guilds.len() as u8);
+                for g in &s.guilds {
+                    write_text(&mut out, &g.name);
+                    write_text(&mut out, &g.tag);
+                    out.extend_from_slice(&g.level.to_le_bytes());
+                    out.extend_from_slice(&g.renown.to_le_bytes());
+                    out.push(g.members as u8);
+                }
+            }
+        }
+        out
+    }
+
+    pub fn decode(group: &Circle, bytes: &[u8], now: u64) -> Outcome<Self> {
+        let mut input = Reader { rest:bytes };
+        let members = group.members.len();
+        let guilds = match input.take(4)? { b"PRS1" => false, b"PRS2" => true, _ => return Err(BAD_SAVE) };
+        group.check_identity(&mut input)?;
+        let mut book = Self::new(members);
+        book.revision = input.word()?;
+        book.updated = input.long()?;
+        book.week = input.long()?;
+        book.crowned = input.word()?;
+        book.home = Tally::decode(&mut input, members)?;
+        for number in &mut book.active { *number = input.byte()? as u32; }
+        let count = input.byte()? as usize;
+        if count > LIMIT { return Err(BAD_SAVE); }
+        for _ in 0..count { book.seasons.push(Season::decode(&mut input, members)?); }
+        if guilds {
+            for s in &mut book.seasons {
+                let count = input.byte()? as usize;
+                if count > members { return Err(BAD_SAVE); }
+                for _ in 0..count {
+                    s.guilds.push(GuildResult { name:read_text(&mut input)?, tag:read_text(&mut input)?,
+                        level:input.word()?, renown:input.long()?, members:input.byte()? as u32 });
+                }
+            }
+            if book.seasons.iter().all(|s| s.guilds.is_empty()) { return Err(BAD_SAVE); }
+        }
+        if !input.rest.is_empty() || !book.valid(group.created) { return Err(BAD_SAVE); }
+        if book.updated > now { return Err("CLOCK_RANGE"); }
+        Ok(book)
+    }
+
+    fn valid(&self, born: u64) -> bool {
+        let week = if self.week == 0 { self.home.taken == 0 && self.crowned == 0 }
+            else { seasons::monday(self.week) == self.week && self.home.taken >= self.week && seasons::monday(self.home.taken) == self.week };
+        self.revision != 0 && self.updated >= born && self.updated < END && week && self.home.valid(self.updated, |_| true)
+            && self.seasons.iter().filter(|s| s.status == ACTIVE).count() <= 1
+            && self.seasons.iter().all(|s| s.valid(born, self.updated) && s.tally.taken <= self.home.taken)
+            && self.active.iter().enumerate().all(|(i, &number)| number == 0 || self.season(number).is_ok_and(|s|
+                matches!(s.status, ACTIVE | ENDED) && s.seats[i].is_some() && s.rows[i].is_none()))
+    }
+}
+
+/// What this process last wrote to the season file or read from it.
+pub struct Ledger {
+    pub book: Book,
+}
+
+impl Ledger {
+    pub fn open(shared: &SharedFiles, group: &Circle, now: u64) -> Outcome<Self> {
+        let book = match shared.get(Shared::Seasons) {
+            Some(bytes) => Book::decode(group, bytes, now)?,
+            None => Book::new(group.members.len()),
+        };
+        Ok(Self { book })
+    }
+
+    /// Replace the file by the next book. Nothing changes on a refusal.
+    pub fn publish(&mut self, store: &Store, group: &Circle, shared: &mut SharedFiles, mut next: Book, now: u64) -> Outcome<()> {
+        if now < self.book.updated { return Err("CLOCK_RANGE"); }
+        next.revision = self.book.revision.checked_add(1).ok_or("REVISION_LIMIT")?;
+        next.updated = now;
+        let bytes = next.encode(group);
+        if bytes.len() > localsave::MAX_SEASONS_LEN || Book::decode(group, &bytes, now).as_ref() != Ok(&next) { return Err("INVALID_STATE"); }
+        shared.publish(store, group, Shared::Seasons, bytes, &[])?;
+        self.book = next;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BORN: u64 = 946_684_800_000;
+    // A Monday, 00:00 UTC.
+    const MONDAY: u64 = 1_767_571_200_000;
+    const HOUR: u64 = 3_600_000;
+
+    fn group() -> Circle { Circle::fixture(&["Ash", "Fir", "Oak"], 0, Vec::new()) }
+
+    // What the file would hold after this step.
+    fn kept(book: &Book, now: u64) -> Outcome<Book> {
+        let mut next = book.clone();
+        next.revision += 1;
+        next.updated = now;
+        let again = Book::decode(&group(), &next.encode(&group()), now)?;
+        assert_eq!(again, next);
+        Ok(next)
+    }
+
+    fn started() -> Book {
+        let mut b = Book::new(3);
+        assert_eq!(b.create("Winter", MONDAY, MONDAY + 9, MONDAY), Ok(1));
+        b.prepare(1, MONDAY + 1).unwrap();
+        b.activate(1, MONDAY + 2).unwrap();
+        kept(&b, MONDAY + 2).unwrap()
+    }
+
+    #[test]
+    fn a_season_goes_through_its_life_in_order() {
+        let mut b = Book::new(3);
+        assert_eq!(b.season(0).err(), Some("NOT_FOUND"));
+        assert_eq!(b.join(1, "Ash", MONDAY), Err("NO_ACTIVE_SEASON"));
+        for (name, starts, ends) in [("", 1, 1), (&"x".repeat(65) as &str, 1, 1), ("Winter", END, 1), ("Winter", 1, END)] {
+            assert_eq!(b.create(name, starts, ends, MONDAY), Err("INVALID_SEASON"));
+        }
+        // The original never compares the two dates.
+        assert_eq!(b.create("Winter", 9, 3, MONDAY), Ok(1));
+        assert_eq!(b.create("Spring", 9, 3, MONDAY), Ok(2));
+        assert_eq!(b.activate(1, MONDAY), Err("SEASON_NOT_BOOTSTRAPPED"));
+        assert_eq!(b.end(1, &[NOTHING; 3], Vec::new(), MONDAY), Err("SEASON_NOT_ACTIVE"));
+        assert_eq!(b.evaluate(1, MONDAY), Err("SEASON_NOT_ENDED"));
+        assert_eq!(b.may_settle(1), Err("SEASON_NOT_ENDED"));
+        b.prepare(1, MONDAY).unwrap();
+        b.prepare(2, MONDAY).unwrap();
+        assert_eq!(b.prepare(1, MONDAY), Err("SEASON_ALREADY_BOOTSTRAPPED"));
+        b.activate(1, MONDAY).unwrap();
+        assert_eq!(b.activate(2, MONDAY), Err("ACTIVE_SEASON_EXISTS"));
+        assert_eq!(b.activate(1, MONDAY), Err("SEASON_NOT_UPCOMING"));
+        assert_eq!(b.prepare(1, MONDAY), Err("SEASON_NOT_UPCOMING"));
+        assert_eq!(b.join(1, "no", MONDAY), Err("INVALID_NAME"));
+        assert_eq!(b.join(1, "Fir", MONDAY), Ok(1));
+        assert_eq!(b.join(1, "Other", MONDAY), Err("SEASON_CHARACTER_EXISTS"));
+        assert_eq!(b.join(2, "Fir", MONDAY), Err("USERNAME_TAKEN"));
+        assert_eq!(b.join(2, "fir", MONDAY), Ok(1));
+        assert_eq!((b.playing(1), b.playing(2), b.playing(3), b.guard(1), b.guard(3)), (1, 1, 0, Ok(()), Ok(())));
+        assert_eq!((b.switch(1, 0), b.guard(1), b.switch(3, 1), b.switch(1, 2)), (Ok(()), Ok(()), Err("NOT_FOUND"), Err("NOT_FOUND")));
+        b = kept(&b, MONDAY).unwrap();
+
+        let mut finals = [NOTHING; 3];
+        for (i, score) in [5, 5, 9].into_iter().enumerate() { finals[i][21] = Some(score); }
+        b.end(1, &finals, Vec::new(), MONDAY + 5).unwrap();
+        assert_eq!((b.guard(2), b.guard(1)), (Err("SEASON_ENDED"), Ok(())));
+        assert_eq!(b.switch(1, 1), Err("SEASON_CHARACTER_UNPLAYABLE"));
+        // A member without a character is on no board, and the larger key comes first.
+        assert_eq!(b.season(1).unwrap().places(21), [(2, 5), (1, 5)]);
+        assert_eq!(b.end(1, &finals, Vec::new(), MONDAY + 6), Err("SEASON_NOT_ACTIVE"));
+        // An ended season does not block the next one.
+        b.activate(2, MONDAY + 6).unwrap();
+        b.join(1, "Fir", MONDAY + 7).unwrap();
+        assert_eq!(b.archive(1, MONDAY + 7), Err("INVALID_STATE"));
+        b.home.crowns[0][4] = [1, 0, 2];
+        b.seasons[0].tally.crowns[0][4] = [3, 1, 0];
+        let row = Row { level:3, xp:500, at:MONDAY + 8 };
+        b.merged(1, 1, row).unwrap();
+        assert_eq!(b.merged(1, 1, row), Err("INVALID_STATE"));
+        assert_eq!((b.home.crowns[0][4], b.home.groups(1), b.playing(1)), ([4, 1, 2], [0, 7, 0, 0, 0, 0, 0], 2));
+        b.merged(1, 2, row).unwrap();
+        assert_eq!((b.playing(2), b.complete(1)), (0, Ok(true)));
+        b = kept(&b, MONDAY + 8).unwrap();
+        b.archive(1, MONDAY + 9).unwrap();
+        assert_eq!(b.evaluate(1, MONDAY + 9), Err("SEASON_NOT_ENDED"));
+        kept(&b, MONDAY + 9).unwrap();
+    }
+
+    #[test]
+    fn tiers_reward_final_places_and_overlap_in_one_row() {
+        let mut b = started();
+        let tier = |category, first, last, achievements: &[u32]| Tier { category, first, last, title:"Best".to_string(), achievements:achievements.to_vec() };
+        assert_eq!(b.add_tier(1, tier(4, 1, 1, &[])), Err("SEASON_NOT_UPCOMING"));
+        assert_eq!(b.create("Spring", 0, 0, MONDAY + 2), Ok(2));
+        for bad in [tier(25, 1, 1, &[]), tier(4, 0, 1, &[]), tier(4, 2, 1, &[]), tier(4, 1, 1, &[155]), tier(4, 1, 1, &[3, 3]),
+            tier(4, 1, 1, &[1, 2, 3, 4, 5, 6, 7, 8, 9]), Tier { title:"x".repeat(65), ..tier(4, 1, 1, &[]) }] {
+            assert_eq!(b.add_tier(2, bad), Err("INVALID_REWARD"));
+        }
+        for t in [tier(4, 1, 2, &[7, 8]), tier(4, 2, 9, &[8, 9]), tier(5, 1, 1, &[1]), tier(6, 3, 3, &[2])] { b.add_tier(2, t).unwrap(); }
+        assert_eq!((b.remove_tier(2, 4), b.remove_tier(2, 3)), (Err("NOT_FOUND"), Ok(())));
+        for _ in 3..TIERS { b.add_tier(2, tier(6, 3, 3, &[2])).unwrap(); }
+        assert_eq!(b.add_tier(2, tier(6, 3, 3, &[2])), Err("REWARD_LIMIT"));
+        b.end(1, &[NOTHING; 3], Vec::new(), MONDAY + 3).unwrap();
+        b.prepare(2, MONDAY + 3).unwrap();
+        b.activate(2, MONDAY + 3).unwrap();
+        for (actor, name) in [(1, "One"), (2, "Two"), (3, "Three")] { b.join(actor, name, MONDAY + 3).unwrap(); }
+        let mut finals = [NOTHING; 3];
+        for (i, score) in [30, 20, 10].into_iter().enumerate() { finals[i][4] = Some(score); }
+        finals[2][6] = Some(1);
+        b.end(2, &finals, Vec::new(), MONDAY + 4).unwrap();
+        let s = b.season(2).unwrap();
+        assert!(s.hall(4).is_empty() && s.gifts(1).is_empty());
+        b.evaluate(2, MONDAY + 5).unwrap();
+        b.evaluate(2, MONDAY + 6).unwrap();
+        let s = b.season(2).unwrap();
+        assert_eq!(s.hall(4), [(1, 1, 30), (2, 2, 20), (3, 3, 10)]);
+        assert!(s.hall(5).is_empty() && s.hall(6).is_empty());
+        assert_eq!((s.gifts(1), s.gifts(2), s.gifts(3)), (vec![7, 8], vec![7, 8, 9], vec![8, 9]));
+        kept(&b, MONDAY + 6).unwrap();
+    }
+
+    #[test]
+    fn a_week_pays_its_gains_once_and_starts_again() {
+        let mut rows = [NOTHING; 3];
+        for (i, row) in rows.iter_mut().enumerate() { row[4] = Some(10); row[6] = Some(i as u64); }
+        rows[2][4] = None;
+        let (first, given) = Tally::new(3).week(&rows, MONDAY);
+        assert_eq!((given, first.taken, &first.base), (0, MONDAY, &rows.to_vec()));
+        let mut later = rows;
+        later[0][4] = Some(12);
+        later[1][4] = Some(12);
+        later[2][4] = Some(99);
+        later[2][6] = Some(3);
+        let (second, given) = first.week(&later, MONDAY + 7 * 24 * HOUR);
+        // Without a starting value there is no gain.
+        assert_eq!((given, second.crowns[0][4], second.crowns[1][4], second.crowns[2][4], second.crowns[2][6]), (3, [1, 0, 0], [1, 0, 0], [0; 3], [1, 0, 0]));
+        assert_eq!((second.groups(1), second.groups(3)), ([0, 1, 0, 0, 0, 0, 0], [0, 0, 1, 0, 0, 0, 0]));
+        assert_eq!(first.week(&later, MONDAY + 14 * 24 * HOUR - 1).1, 3);
+        assert_eq!(first.week(&later, MONDAY + 14 * 24 * HOUR).1, 0);
+        assert_eq!(second.week(&later, MONDAY + 14 * 24 * HOUR).1, 0);
+    }
+
+    #[test]
+    fn guild_scores_extend_an_old_season_file_only_when_present() {
+        let mut b = started();
+        let at = MONDAY + 3;
+        b.join(1, "Ash", at).unwrap();
+        b.end(1, &[NOTHING; 3], Vec::new(), at).unwrap();
+        let old = kept(&b, at).unwrap().encode(&group());
+        assert!(old.starts_with(b"PRS1"));
+        let mut back = Book::decode(&group(), &old, at).unwrap();
+        assert!(back.seasons[0].guilds.is_empty() && back.encode(&group()) == old);
+        back.seasons[0].guilds.push(GuildResult { name:"Snow".into(), tag:"SN".into(), level:3, renown:150, members:1 });
+        let mut bytes = kept(&back, at).unwrap().encode(&group());
+        assert!(bytes.starts_with(b"PRS2"));
+        for n in [0, 2] {
+            *bytes.last_mut().unwrap() = n;
+            assert_eq!(Book::decode(&group(), &bytes, at).err(), Some(BAD_SAVE));
+        }
+    }
+
+    #[test]
+    fn the_largest_file_fits_and_a_changed_one_is_refused() {
+        let names: Vec<String> = (1..=64).map(|i| format!("Player_{:025}", i)).collect();
+        let full = Circle::fixture(&names.iter().map(String::as_str).collect::<Vec<_>>(), 0, Vec::new());
+        let mut b = Book::new(64);
+        let tally = Tally { taken:MONDAY, base:vec![[Some(u64::MAX); CATEGORIES]; 64], crowns:vec![[[u32::MAX; 3]; CATEGORIES]; 64] };
+        b.home = tally.clone();
+        b.week = MONDAY;
+        b.crowned = u32::MAX;
+        for i in 0..LIMIT {
+            assert_eq!(b.create(&"\u{20ac}".repeat(64), END - 1, END - 1, MONDAY), Ok(i as u32 + 1));
+            let s = &mut b.seasons[i];
+            for category in 0..TIERS { s.tiers.push(Tier { category:category as u32 % 25, first:1, last:u32::MAX, title:"\u{20ac}".repeat(64), achievements:(100..108).collect() }); }
+            for at in [&mut s.prepared, &mut s.activated, &mut s.ended, &mut s.evaluated] { *at = MONDAY; }
+            s.status = ENDED;
+            s.seats = names.iter().map(|name| Some(Seat { name:name.clone(), since:MONDAY })).collect();
+            s.tally = tally.clone();
+            s.finals = tally.base.clone();
+            s.guilds = (0..64).map(|id| GuildResult { name:format!("{}{:02}", "\u{20ac}".repeat(30), id),
+                tag:format!("SN{:02}", id), level:1, renown:0, members:1 }).collect();
+        }
+        assert_eq!(b.create("Next", 0, 0, MONDAY), Err("SEASON_LIMIT"));
+        b.revision = 1;
+        b.updated = MONDAY;
+        let bytes = b.encode(&full);
+        // An archive row needs less than the crowns it replaces.
+        assert!(bytes.len() < localsave::MAX_SEASONS_LEN * 2 / 3, "{}", bytes.len());
+        assert!(Book::decode(&full, &bytes, MONDAY).unwrap() == b);
+        assert_eq!(Book::decode(&full, &bytes, MONDAY - 1).err(), Some("CLOCK_RANGE"));
+
+        let mut b = started();
+        b.join(2, "Fern", MONDAY + 3).unwrap();
+        let good = kept(&b, MONDAY + 3).unwrap();
+        let bytes = good.encode(&group());
+        for size in 0..bytes.len() { assert!(Book::decode(&group(), &bytes[..size], MONDAY + 3).is_err(), "{size}"); }
+        assert!(Book::decode(&Circle::fixture(&["Ash", "Fir", "Elm"], 0, Vec::new()), &bytes, MONDAY + 3).is_err());
+        let refused = |change: &dyn Fn(&mut Book)| {
+            let mut bad = good.clone();
+            change(&mut bad);
+            assert!(!bad.valid(BORN));
+            assert_eq!(Book::decode(&group(), &bad.encode(&group()), MONDAY + 3).err(), Some(BAD_SAVE));
+        };
+        refused(&|b| b.revision = 0);
+        refused(&|b| b.week = MONDAY);
+        refused(&|b| b.crowned = 1);
+        refused(&|b| b.active[0] = 1);
+        refused(&|b| b.active[1] = 2);
+        refused(&|b| b.seasons[0].status = ENDED);
+        refused(&|b| b.seasons[0].status = 4);
+        refused(&|b| b.seasons[0].prepared = 0);
+        refused(&|b| b.seasons[0].evaluated = MONDAY + 3);
+        refused(&|b| b.seasons[0].archived = MONDAY + 3);
+        refused(&|b| b.seasons[0].activated = MONDAY + 4);
+        refused(&|b| b.seasons[0].name.clear());
+        refused(&|b| b.seasons[0].seats[0] = Some(Seat { name:"Fern".to_string(), since:MONDAY + 3 }));
+        refused(&|b| b.seasons[0].seats[0] = Some(Seat { name:"Moss".to_string(), since:MONDAY + 1 }));
+        refused(&|b| b.seasons[0].seats[0] = Some(Seat { name:"Moss".to_string(), since:MONDAY + 4 }));
+        refused(&|b| b.seasons[0].tally.crowns[0][0][0] = 1);
+        refused(&|b| b.seasons[0].tally.base[1][0] = Some(1));
+        refused(&|b| b.seasons[0].tally.taken = MONDAY);
+        refused(&|b| b.seasons[0].finals[1][0] = Some(1));
+        refused(&|b| b.seasons[0].rows[1] = Some(Row { level:1, xp:0, at:MONDAY + 3 }));
+        refused(&|b| b.home.base[0][0] = Some(1));
+    }
+}

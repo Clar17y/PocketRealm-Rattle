@@ -21,7 +21,7 @@ from build_restart import journal
 from compare import canonical, check, request
 from gear_restart import EQUIP, FIGHT, REMOVE
 from hunt_bench import schedule, verify_fight
-from hunt_compare import compare_bytes
+from hunt_compare import before_history, compare_bytes
 from hunt_restart import patch
 from journey_bench import word
 from lifecycle import NOW, fixture, ok, preserved, refused_start, reject
@@ -174,7 +174,7 @@ def fight_form(port, rev, plan, player=""):
     path = prefix + FIGHT
     bodies = [[(a["name"], a["value"]) for a in fields] for action, fields in page.forms
               if action == path]
-    expected = ([("player", player)] if player else []) + [("rev", str(rev)), ("mob", str(plan.mob))]
+    expected = ([("player", player)] if player else []) + [("rev", str(rev)), ("terms", "0-0-0"), ("mob", str(plan.mob))]
     check("one matching hunt form", bodies.count(expected), 1)
     return path, dict(expected)
 
@@ -189,10 +189,17 @@ def report(page, plan):
     for i, (action, hit, taken, hp, enemy, stamina, mana) in plan.rows.items():
         _, label, left, right, body = rows[i-1]
         check(f"round {i}", (label, int(left), int(right)), (LABELS[action], hp, enemy))
-        damages = list(map(int, re.findall(r"(\d+) damage", body)))
+        # Events follow initiative. Check each side independently, including skipped actions.
+        events = re.findall(r'<p data-side="([01])" data-damage="(\d+)">(.*?)</p>', body, re.S)
+        expected = {"0": hit, "1": taken}
         if "(skipped)" in body:
-            damages.append(0)
-        check(f"damage {i}", damages, [hit, taken])
+            check("skipped damage", expected.pop("1"), 0)
+        if "Interrupted before acting" in body:
+            check("interrupted damage", expected.pop("0"), 0)
+        check(f"damage {i}", sorted((side, int(n)) for side, n, _ in events), sorted(expected.items()))
+        for side, n, text in events:
+            check(f"snapshot {i} side {side}", "<small>You " in text, True)
+            check(f"visible hit {i} side {side}", re.findall(r" · (\d+) final", text), [n] if int(n) else [])
         check(f"pools {i}", f"{hp} HP · {stamina} stamina · {mana} mana" in body, True)
     check("paid shares", re.findall(r"\+(\d+) (Melee|Ranged|Magic) XP", log),
           [(str(n), skill) for n, skill in zip(plan.paid, ("Melee", "Ranged", "Magic")) if n])
@@ -280,6 +287,9 @@ def mixed(binary, assets, refusals):
         with resume(binary, assets, save, NOW) as port:
             submit(port, BUY, 37, node=36)
             rev = create(port, 38, MIXED)
+            page = ok(request(port, "/templates/1"))
+            check("spell without a staff", bool(re.search(r"Fire Bolt · \d+ mana · uses Magic", page)), True)
+            check("weapon attack", "Light Attack · 10 stamina · uses" in page, False)
             compare_bytes(save.read_bytes(), selected)
             attempt = fight_form(port, rev, MIXED)
             _, page = race(port, [attempt, attempt])
@@ -324,7 +334,7 @@ def named(binary, assets, refusals):
             with untouched(save, FIRST):
                 unread(port, path, body, target)
                 log = report(scoped(request(port, f"/c/{FIRST}/encounter"), FIRST, 4).html, NAMED)
-                raw = target.read_bytes()
+                raw = before_history(target.read_bytes())
                 # Vitality zero, no starter claim. Two enemy hits on the
                 # creation buckler, preserved with the off-hand replay.
                 row = (BUCKLER[0], 3994, 40, 1)
@@ -379,7 +389,7 @@ def zones(binary, assets, refusals):
             # The previous zone is a free return. The locked Fire Bolt
             # now defends. At 19 stamina Heavy Attack also has to defend.
             second = report(ok(request(port, *fight_form(port, 46, LOCKED))), LOCKED)
-            raw = save.read_bytes()
+            raw = before_history(save.read_bytes())
             forms = {1: (2, 2, 0), 16: (2, 2, 0)}
             # The free trip retained an idle template journey. The two
             # hunt records beneath it are still separate PR17 reports.

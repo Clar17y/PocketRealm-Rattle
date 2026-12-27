@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 
 from arrival_restart import Page, ROOT, sibling
+from build_restart import split_outer
 from compare import canonical, check, instance, request, server
 from controlled import controlled
 from event_restart import HOUR, header
@@ -30,6 +31,7 @@ ROUND = "/play/site-round"
 START = "/play/site-start"
 LOCKED = [("/play/travel", dict(destination=0)), ("/play/explore", dict(turns=100, tier=1)), ("/play/fight", dict(mob=0)),
           ("/play/gather", dict(node=0, turns=30)), ("/play/train", dict(mob=0, odd=1, even=1)),
+          ("/play/train-creature", dict(mob=0, prefix=0)),
           ("/play/craft", dict(recipe=1, quantity=1)), ("/play/forge-reroll", dict(item=1, sacrifice=2)),
           ("/play/room", dict(site=99)), ("/play/world-room", dict(site=99)), (START, dict(map=0, site=99))]
 
@@ -104,14 +106,14 @@ def lost(player, action, form):
         sleep(.01)
 
 
-def fight(player, target=0, epoch=NOW):
+def fight(player, target=0, epoch=NOW, live_room=True):
     """Every round in a new process. Returns the report and the round count."""
     rounds = 0
     while True:
         with player.serve(epoch):
             page = player.get("/site-fight")
             check("round shown", f"<h1>Round {rounds + 1}</h1>" in page.html, True)
-            check("automatic offer", player.automatic(page), rounds == 0)
+            check("automatic offer", player.automatic(page), live_room and rounds == 0)
             form = player.form(page, ROUND, target=target)
             turns = player.turns()
             if rounds == 1:
@@ -138,6 +140,8 @@ def fight(player, target=0, epoch=NOW):
         check("rounds", f"Fought by hand · {rounds} round" in report, True)
         check("cost", f"Spent {spent} turns" in report and spent % 50 == 0 and spent > 0, True)
         check("listed rounds", report.count('<details class="hunt-round"'), rounds)
+        check("room action snapshots", report.count("<p>After your action · "), rounds)
+        check("room hit check", "% chance · sample " in report, True)
         COUNTS.update(fights=1, rounds=rounds)
         return report
 
@@ -168,7 +172,7 @@ def by_hand(binary, assets):
         report = fight(player, target=2)
         result = re.search(r"<h1>([^<]*)</h1>", report)[1]
         results[result] = results.get(result, 0) + 1
-        check("no reward", "No XP this attempt. Everyone you fought here is back" in report, True)
+        check("no reward", "No XP this attempt. No kills were saved. Only enemies still at the site" in report, True)
         with player.serve():
             sites = player.get("/sites").html
             check("escaped or sent home", 'id="site-4"' in sites, result.startswith("Defeated"))
@@ -244,7 +248,7 @@ def several_rooms(binary, assets):
                 else:
                     wanted = "Site cleared", None
                 check(f"site {site} room {room}", (title, left), wanted)
-            record = player.file.read_bytes().split(b" PR")[0].split()
+            record = split_outer(player.file.read_bytes(), 35)[1].split(b" PR", 1)[0].split()
             check("new record", record[0] == b"PR35", any(order))
             if any(order):
                 # The record ends with the report: its time, short, enemies, complete, automatic rooms.
@@ -307,13 +311,14 @@ def damaged(binary, assets):
             enter(player, 9)
             for _ in range(2):
                 ok(player.post(ROUND, player.form(player.get("/site-fight"), ROUND, target=3)))
-        record, older = player.file.read_bytes().split(b" PR", 1)
+        newer, inner = split_outer(player.file.read_bytes(), 35)
+        record, older = inner.split(b" PR", 1)
         fields = record.decode().split(" ")
         names = layout(fields)
         check("every number has a name", len(names), len(fields))
 
         def write(words):
-            player.file.write_bytes(" ".join(words).encode() + b" PR" + older)
+            player.file.write_bytes(newer + " ".join(words).encode() + b" PR" + older)
 
         def refused(reason="INVALID_SAVE"):
             refused_start(binary, assets, player.file, LATER, reason)
@@ -396,7 +401,8 @@ def under_events(binary, assets):
         with player.serve(late):
             check("over", "Fortified Beasts" in player.get("/events").html, False)
             check("not in the fight", f"/ {seen[record]} HP" in foes(player.get("/site-fight")), True)
-        report = fight(player, epoch=late)
+        # The last mouse left after four hours. Only the manual snapshot remains.
+        report = fight(player, epoch=late, live_room=False)
         for event in ("Fortified Beasts (+30%)", "Frenzy (+25%)"):
             check(event, f"World event at the time: {event}" in report, True)
 
@@ -491,7 +497,7 @@ def killed(binary, assets):
                         check("a write to interrupt", monotonic() < deadline, True)
                     process.kill()
                     process.wait()
-            now, left = player.file.read_bytes(), {copy: copy.read_bytes() for copy in copies()}
+            now, left = player.file.read_bytes(), copies()
             check("old or new", now in (before, after), True)
             end = "saved" if now == after else "unfinished" if left else "not begun"
             check("copies left by the kill", len(left), int(end == "unfinished"))
@@ -506,9 +512,7 @@ def killed(binary, assets):
                     ok(player.post(ROUND, form))
             check("the same round", player.file.read_bytes(), after)
             counts[end] += 1
-            check("the game leaves the copy alone", {copy: copy.read_bytes() for copy in copies()} == left, True)
-            for copy in left:
-                copy.unlink()
+            check("restart removed the unfinished file", len(copies()), 0)
 
         # Race the write first. Catch any missing outcomes at the rename itself.
         for _ in range(KILLS):
@@ -539,12 +543,12 @@ def older(binary, assets):
             form = player.form(page, START, 3)
             page = Page(ok(player.post(START, form)))
             ok(player.post(ROUND, player.form(page, ROUND)))
-        middle = save.read_bytes()
+        newer, middle = split_outer(save.read_bytes(), 35)
         check("record", middle.startswith(b"PR35 0 0 "), True)
         for old, new in ((b" 0 0 1 ", b" 0 0 2 "), (b"PR35 0 0", b"PR35 1 0"), (b"PR35 ", b"PR35 PR35 ")):
             with TemporaryDirectory() as directory:
                 copy = Path(directory).resolve() / "realm.save"
-                copy.write_bytes(middle.replace(old, new, 1))
+                copy.write_bytes(newer + middle.replace(old, new, 1))
                 refused_start(binary, assets, copy, NOW, "INVALID_SAVE")
         with player.serve():
             for _ in range(200):
@@ -555,7 +559,7 @@ def older(binary, assets):
             report = player.get("/room-log").html
             check("second room", "<h1>Site cleared</h1>" in report and "Room 2 of 2" in report, True)
             check("site gone", 'id="site-3"' in player.get("/sites").html, False)
-        words = save.read_bytes().split()
+        words = split_outer(save.read_bytes(), 35)[1].split()
         check("still the older part", b"PR6" in words and words[0] == b"PR35", True)
         with player.serve():
             check("report", player.get("/room-log").html, report)

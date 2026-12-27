@@ -230,7 +230,7 @@ def observe(port, save, view):
                     check("no obsolete lock message", part in html, False)
                     part = f"Train with a matching weapon to reach {requirement} before equipping."
                 check(f"gear {key} {part}", part in html, True)
-            actual = re.findall(r'action="/play/(equip|unequip)">\s*<input type="hidden" name="rev" value="(\d+)">'
+            actual = re.findall(r'action="/play/(equip|unequip)">\s*<input type="hidden" name="rev" value="(\d+)"><input type="hidden" name="terms" value="0-0-0">'
                                 r'<input type="hidden" name="(item|slot)" value="(\d+)">', html)
             check(f"gear {key} controls", actual, controls)
 

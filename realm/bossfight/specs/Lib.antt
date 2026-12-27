@@ -1,13 +1,16 @@
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌%◌
 from native.Bool use eqb, ltb
-from std.Bool use cond
+from std.Bool use Bool, cond
 from RattleIeee.Arithmetic use add, sub
 from RattleIeee.Compare use lt
 from RattleIeee.Float use Float, binary64
+from RattleIntegers.Integer use pos, ℤ, ◌+ℤ◌
 from Rattle.core.specs.Numbers.F64.Plain use least
+from Rattle.core.specs.Numbers.Unsigned use saturated
 use Rattle.curves.specs as C
 use Rattle.damage.specs as D
 use Rattle.tactics.specs as T
+use Rattle.threat.specs as P
 use Rattle.wilds.specs as W
 
 -- Kind, power in hundredths, magic, everyone alive. Kinds 0 to 5 are physical attack,
@@ -68,3 +71,9 @@ blow low high power armour defending seed =
 -- Pay for the action, then recover. The dead and the exhausted take a free Defend.
 abbrev pub refill : Float → ℕ → Float → ℕ → Float
 refill pool cost regen cap = least (add binary64 (sub binary64 pool (W.fp cost)) regen) (W.fp cap)
+
+-- Whom the boss attacks: the highest rank. A taunt adds more than any threat can, and
+-- the fallen have none. Threat can be negative, so it counts from a ground of 2^33.
+abbrev pub rank : ℤ → Bool → Bool → ℕ
+rank threat taunting alive =
+    P.priority (saturated 17179869184 (threat +ℤ pos 8589934592)) (cond taunting 1 0) (cond alive 1 0)

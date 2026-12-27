@@ -12,7 +12,7 @@ use crate::world;
 use localsave::Shared;
 use worldevents::{Event, Facts, NONE, World};
 
-/// A journey that finds an event.
+/// A journey that finds an event. The tier can hold a focus.
 pub struct Decision {
     pub actor: u32,
     pub turns: u32,
@@ -37,12 +37,7 @@ pub struct Calendar {
 pub fn encode(group: &Circle, w: &World, d: Option<&Decision>) -> Vec<u8> {
     let mut out = b"PRE1".to_vec();
     out.push(d.is_some() as u8);
-    out.extend_from_slice(&group.created.to_le_bytes());
-    out.push(group.members.len() as u8);
-    for name in &group.members {
-        out.push(name.len() as u8);
-        out.extend_from_slice(name.as_bytes());
-    }
+    group.write_identity(&mut out);
     out.extend_from_slice(&w.checked.to_le_bytes());
     out.extend_from_slice(&w.seed.to_le_bytes());
     let count = w.events.iter().filter(|e| e.zone != NONE.zone).count();
@@ -53,7 +48,8 @@ pub fn encode(group: &Circle, w: &World, d: Option<&Decision>) -> Vec<u8> {
     }
     if let Some(d) = d {
         out.push(d.actor as u8);
-        out.extend_from_slice(&d.turns.to_le_bytes());
+        // The focus takes the upper half of the turns, of which there are at most 2,500.
+        out.extend_from_slice(&(d.turns | d.tier >> 8 << 16).to_le_bytes());
         out.push(d.tier as u8);
         out.extend_from_slice(&d.at.to_le_bytes());
         out.extend_from_slice(&(d.before.len() as u32).to_le_bytes());
@@ -62,15 +58,12 @@ pub fn encode(group: &Circle, w: &World, d: Option<&Decision>) -> Vec<u8> {
     out
 }
 
-fn decode(group: &Circle, bytes: &[u8], now: u64) -> Outcome<(World, Option<Decision>)> {
+pub fn decode(group: &Circle, bytes: &[u8], now: u64) -> Outcome<(World, Option<Decision>)> {
     let mut input = Reader { rest:bytes };
     if input.take(4)? != b"PRE1" { return Err(BAD_SAVE); }
     let pending = input.byte()?;
-    if pending > 1 || input.long()? != group.created || input.byte()? as usize != group.members.len() { return Err(BAD_SAVE); }
-    for name in &group.members {
-        let size = input.byte()? as usize;
-        if input.take(size)? != name.as_bytes() { return Err(BAD_SAVE); }
-    }
+    if pending > 1 { return Err(BAD_SAVE); }
+    group.check_identity(&mut input)?;
     let mut w = World { checked:input.long()?, seed:input.word()?, events:[NONE; 4] };
     let count = input.byte()? as usize;
     for e in w.events.get_mut(..count).ok_or(BAD_SAVE)? {
@@ -85,7 +78,7 @@ fn decode(group: &Circle, bytes: &[u8], now: u64) -> Outcome<(World, Option<Deci
         if group.name(actor).is_err() || !worldevents::reached(&w, at) || at - w.checked >= 60_000 || size == 0
             || size > localsave::MAX_MEMBER_LEN { return Err(BAD_SAVE); }
         if at > now { return Err("CLOCK_RANGE"); }
-        Some(Decision { actor, turns, tier, at, before:input.take(size)?.to_vec() })
+        Some(Decision { actor, turns:turns & 0xFFFF, tier:tier | turns >> 16 << 8, at, before:input.take(size)?.to_vec() })
     } else { None };
     if !input.rest.is_empty() { return Err(BAD_SAVE); }
     Ok((w, decision))
@@ -125,20 +118,31 @@ impl Calendar {
         Ok(())
     }
 
+    /// Bring the file up to this moment, so that a decision can build on it.
+    pub fn settle(&mut self, files: &mut Files) -> Outcome<()> {
+        if self.saved == self.land { return Ok(()); }
+        self.keep(files, self.land.ok_or("EVENTS_NOT_STARTED")?)
+    }
+
+    pub fn next_check(&self) -> u64 { self.land.map_or(self.since + QUIET, |w| w.checked + 60_000) }
+
     /// The land after its first check, as soon as that is due.
     pub fn opening(&self, group: &Circle, facts: Facts, now: u64) -> Option<World> {
         if self.saved.is_some() || now.saturating_sub(self.since) < QUIET { return None; }
-        Some(worldevents::open(event_log::seed(&group.members.join(" ")), facts, now))
+        let mut names = group.members.join(" ");
+        // Each season has events of its own.
+        if group.season != 0 { names = format!("{} {}", names, group.season); }
+        Some(worldevents::open(event_log::seed(&names), facts, now))
     }
 
     /// Run the checks up to this moment and return the land if it has to be
-    /// written. A check without a draw says the same again whatever happened
+    /// written. A quiet check without an expiry says the same whatever happened
     /// since. So this always begins with the saved record, and a clock that was
     /// set back gives the same as a restart.
     pub fn advance(&mut self, facts: Facts, now: u64) -> Option<World> {
         let w = self.saved.filter(|w| w.checked <= now)?;
         let next = worldevents::settle(w, facts, now);
-        if next.seed != w.seed { return Some(next); }
+        if next.seed != w.seed || next.events != w.events { return Some(next); }
         self.land = Some(next);
         None
     }
@@ -209,7 +213,7 @@ pub mod tests {
     /// The record of a quiet land with this journey still open.
     pub fn pending(group: &Circle, d: &Decision) -> Vec<u8> { encode(group, &land(&[], 2, d.at), Some(d)) }
 
-    /// A journey in Deep Forest on which the first hunter finds an event.
+    /// A journey in Deep Forest that looks for Tin Ore. The first hunter finds an event.
     pub fn find(label: &str, group: &Circle, members: &mut [Vec<u8>], w: &World, at: u64) -> (Decision, World, Vec<u8>) {
         seek(label, group, members, None, w, at)
     }
@@ -220,7 +224,7 @@ pub mod tests {
         for seed in 1..2000 {
             let mut g = Game::decode(&members[0], at).unwrap();
             g.field.seed = seed;
-            let d = Decision { actor:1, turns:2500, tier:1, at, before:g.encode() };
+            let d = Decision { actor:1, turns:2500, tier:journeys::aim(1, 35), at, before:g.encode() };
             match settle(w, group, &ledger, &none.guilds, &d) {
                 Ok((after, c)) => {
                     none.close();
@@ -340,6 +344,8 @@ pub mod tests {
         for (at, fine) in [(at - 1, false), (at, true)] {
             let bytes = encode(&group, &late, Some(&Decision { actor:1, turns:100, tier:1, at, before:vec![7] }));
             assert_eq!(decode(&group, &bytes, at + 1).is_ok(), fine);
+            // Without a focus the record is the same as before.
+            assert!(bytes.windows(6).any(|b| b == [1, 100, 0, 0, 0, 1]));
         }
         let now = at + MINUTE;
         for (actor, at, size, fine) in [(1, at, 1, true), (3, at + MINUTE - 1, 1, true), (0, at, 1, false), (4, at, 1, false),
@@ -357,7 +363,30 @@ pub mod tests {
     }
 
     #[test]
-    fn only_a_draw_is_written_and_a_restart_catches_up() {
+    fn an_expiry_without_a_draw_survives_two_restarts() {
+        let (group, members, at) = hunters();
+        let mut w = land(&[(15, 18)], 2, at);
+        w.events[0].start = at;
+        w.checked = at + 239 * MINUTE;
+        let facts = Facts { zones:worldevents::bit(2), boss:2, seen:at + 230 * MINUTE };
+        let mut camp = camp("expiry", &group, &members, &encode(&group, &w, None));
+        let end = at + 240 * MINUTE;
+        let (mut calendar, _) = start(&mut camp, end).unwrap();
+        let next = calendar.advance(facts, end).unwrap();
+        assert_eq!((next.seed, next.events), (w.seed, [NONE; 4]));
+        assert_eq!(crate::chat_news::ended(Some(w), Some(next), at).len(), 1);
+        calendar.keep(&mut camp.files(), next).unwrap();
+        for now in [end + MINUTE, end + 2 * MINUTE] {
+            let (mut again, _) = start(&mut camp, now).unwrap();
+            assert_eq!(again.land, Some(next));
+            assert!(again.advance(facts, now).is_none());
+            assert!(crate::chat_news::ended(Some(next), again.land, at).is_empty());
+        }
+        camp.close();
+    }
+
+    #[test]
+    fn quiet_checks_wait_for_a_draw_and_a_restart_catches_up() {
         let (group, members, at) = hunters();
         let mut w = land(&[(8, 0)], 2, at);
         w.events[0].start = at;

@@ -34,7 +34,7 @@ impl Guilds {
     /// `before` holds campaigns by member as they were before an unfinished
     /// decision about something else. The guilds count from there, because it
     /// is about to be finished. Files that disagree are refused, not repaired.
-    pub fn open(shared: &SharedFiles, group: &Circle, games: &[Game], before: &[(u32, Vec<u8>)], now: u64) -> Outcome<Self> {
+    pub fn open(shared: &SharedFiles, group: &Circle, games: &[Game], before: &[(u32, &[u8])], now: u64) -> Outcome<Self> {
         let stored = match shared.get(Shared::Guilds) {
             Some(bytes) => guild_store::decode(group, bytes, now)?,
             None => Stored::new(group.members.len() as u32, wilds::next(!group.created as u32)),
@@ -521,6 +521,31 @@ pub mod tests {
     }
 
     #[test]
+    fn an_untargeted_reroll_checks_price_then_allowance_without_a_debit() {
+        let mut camp = officers("missing", 11);
+        assert_eq!(camp.decide(1, Act::Draw), 0);
+        let check = |g: Game, code| {
+            let before = g.encode();
+            let (rev, action) = crate::api::form("/play/buy-scroll", &format!("rev={}&item=15", g.version)).unwrap();
+            assert_eq!(g.change(rev, action, camp.now).err(), Some(code));
+            assert!(g.encode() == before);
+        };
+        let mut short = camp.game(1);
+        let b = short.quests.as_mut().unwrap();
+        (b.tokens, b.past) = (19, 19);
+        check(short, "INSUFFICIENT_TOKENS");
+        check(camp.game(1), "MISSING_TARGET_CONTRACT");
+        let mut alone = camp.game(1);
+        alone.guild.tie = None;
+        check(alone, "SHOP_ITEM_NOT_FOUND");
+        camp.act(1, Action::Guild(Act::Reroll { contract:0 }, 0)).unwrap();
+        let before = camp.members.clone();
+        assert_eq!(camp.act(1, Action::BuyScroll(tokens::REROLL, None)).err(), Some("WEEKLY_LIMIT_REACHED"));
+        assert!(camp.members == before);
+        camp.close();
+    }
+
+    #[test]
     fn tokens_and_materials_leave_only_the_campaign_that_gives_them() {
         let group = Circle::fixture(&NAMES, 0, Vec::new());
         let start = group.created;
@@ -535,7 +560,7 @@ pub mod tests {
         assert!(shop.contains("Quest tokens · 45 available") && shop.contains(r#"<a href="/guild/contracts">"#));
         let (file, others) = (camp.file(), camp.members[1..].to_vec());
         // The shop itself names no contract. Alone there is no such product.
-        let scroll = |g: &Game| g.change(g.version, Action::BuyScroll(tokens::REROLL), camp.now).err();
+        let scroll = |g: &Game| g.change(g.version, Action::BuyScroll(tokens::REROLL, None), camp.now).err();
         let mut alone = camp.game(1);
         alone.guild.tie = None;
         assert_eq!((scroll(&camp.game(1)), scroll(&alone)), (Some("MISSING_TARGET_CONTRACT"), Some("SHOP_ITEM_NOT_FOUND")));
@@ -668,7 +693,7 @@ pub mod tests {
         // The guild makes the player stronger in this room. Strength and an
         // Alpha Pelt Chest are supplied, because small numbers would only be rounded.
         let mut room = camp.game(2).sites.unwrap().open.unwrap().room;
-        (room.stats.strength, room.worn[3]) = (40, 34);
+        (room.hero.stats.strength, room.hero.worn[3]) = (40, 34);
         let force = |room: &crate::site_log::Entry| {
             let fight = room.fight().unwrap();
             let p = &fight.hero.stats;
@@ -688,7 +713,7 @@ pub mod tests {
         assert_eq!(r.end.paid, shares.map(|xp| boon.trained(xp)));
         // Only the room that had the bonuses can have them.
         let text = String::from_utf8(camp.members[1].clone()).unwrap();
-        assert!(text.starts_with("PR35 ") && text.matches(" 256 0 ").count() == 1);
+        assert!(crate::past::tests::older(&camp.game(2)).starts_with(b"PR35 ") && text.matches(" 256 0 ").count() == 1);
         for mask in [" 128 0 ", " 64 0 ", " 512 0 "] {
             assert!(Game::decode(text.replace(" 256 0 ", mask).as_bytes(), camp.now).is_err());
         }

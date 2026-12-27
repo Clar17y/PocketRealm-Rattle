@@ -1,0 +1,309 @@
+//! Decisions of seasons, weekly crowns and the hall of fame. The caller
+//! supplies states, clocks, scores and file comparisons.
+
+#[cfg(test)]
+mod tests;
+mod table;
+
+pub use table::*;
+
+pub const UPCOMING: u32 = 0;
+pub const ACTIVE: u32 = 1;
+pub const ENDED: u32 = 2;
+pub const ARCHIVED: u32 = 3;
+
+pub const WEEK: u64 = 604_800_000;
+const WINDOW: u64 = 120_000;
+const SNAPSHOT_LIFE: u64 = 1_209_600_000;
+/// The original keeps gold and kills in 32-bit columns.
+pub const COLUMN: u64 = 2_147_483_647;
+/// No character of this game holds more experience.
+pub const EXPERIENCE: u64 = 1_000_000_000;
+
+#[total]
+pub fn prepare(status: u32, prepared: bool) -> u32
+    ensures exact { result ≡ specs.prepare status prepared }
+    ensures accepted { result ≡ 0 ↔ ((status ≡ 0) × (prepared ≡ false)) }
+{
+    if status != UPCOMING { return 1; }
+    if prepared { 2 } else { 0 }
+}
+
+#[total]
+pub fn activate(status: u32, prepared: bool, other: bool) -> u32
+    ensures exact { result ≡ specs.activate status prepared other }
+    ensures accepted { result ≡ 0 ↔ ((status ≡ 0) × (prepared ≡ true) × (other ≡ false)) }
+{
+    if status != UPCOMING { return 1; }
+    if !prepared { return 2; }
+    if other { 3 } else { 0 }
+}
+
+#[total]
+pub fn finish(status: u32) -> u32
+    ensures exact { result ≡ specs.finish status }
+    ensures accepted { result ≡ 0 ↔ status ≡ 1 }
+{
+    if status == ACTIVE { 0 } else { 1 }
+}
+
+/// Evaluation of rewards and the merge both need an ended season.
+#[total]
+pub fn settle(status: u32) -> u32
+    ensures exact { result ≡ specs.settle status }
+    ensures accepted { result ≡ 0 ↔ status ≡ 2 }
+{
+    if status == ENDED { 0 } else { 1 }
+}
+
+#[total]
+pub fn join(active: bool, has: bool, taken: bool) -> u32
+    ensures exact { result ≡ specs.join active has taken }
+    ensures accepted { result ≡ 0 ↔ ((active ≡ true) × (has ≡ false) × (taken ≡ false)) }
+{
+    if !active { return 1; }
+    if has { return 2; }
+    if taken { 3 } else { 0 }
+}
+
+#[total]
+pub fn guard(seasonal: bool, status: u32) -> u32
+    ensures exact { result ≡ specs.guard seasonal status }
+    ensures permanent { seasonal ≡ false → result ≡ 0 }
+    ensures frozen { (seasonal ≡ true) × (status ≡ 2) → result ≡ 2 }
+{
+    if !seasonal || status == ACTIVE { return 0; }
+    if status == ENDED { 2 } else { 1 }
+}
+
+#[total]
+pub fn switch(seasonal: bool, status: u32) -> u32
+    ensures exact { result ≡ specs.switch seasonal status }
+    ensures permanent { seasonal ≡ false → result ≡ 0 }
+{
+    if !seasonal || status == ACTIVE { 0 } else { 1 }
+}
+
+#[total]
+pub fn group(category: u32) -> u32
+    ensures exact { result ≡ specs.group category }
+    ensures known { category < 25 ↔ result < 7 }
+{
+    if category < 4 { return 0; }
+    if category < 6 { return 1; }
+    if category < 10 { return 2; }
+    if category < 18 { return 3; }
+    if category < 20 { return 4; }
+    if category < 23 { return 5; }
+    if category < 25 { 6 } else { 7 }
+}
+
+#[total]
+pub fn by_xp(category: u32) -> bool
+    ensures exact { result ≡ specs.by-xp category }
+    ensures own_score { category ≡ 21 → result ≡ false }
+{
+    category >= 6 && (category < 21 || category == 22)
+}
+
+#[total]
+pub fn alpha(group: u32) -> u32
+    ensures exact { result ≡ specs.alpha group }
+{
+    match group {
+        0 => 5,
+        1 => 1,
+        2 => 6,
+        3 => 2,
+        4 => 3,
+        5 => 4,
+        6 => 0,
+        _ => 7,
+    }
+}
+
+#[total]
+pub fn gain(row: bool, snapshot: bool, current: u64, start: u64) -> u64
+    ensures exact { result ≡ specs.gain row snapshot current start }
+    ensures absent { (row ≡ false) ⊎ (snapshot ≡ false) → result ≡ 0 }
+    ensures loss { current ≤ start → result ≡ 0 }
+{
+    if row && snapshot { current.saturating_sub(start) } else { 0 }
+}
+
+/// Zero stops the awards of a category.
+#[total]
+pub fn step(given: u32, place: u32, same: bool) -> u32
+    requires before { place ≤ 3 }
+    ensures exact { result ≡ specs.step given place same }
+    ensures medal { result ≤ 3 }
+    ensures limit { 5 ≤ given → result ≡ 0 }
+    ensures shared { (given < 5) × (same ≡ true) → result ≡ place }
+{
+    if given >= 5 { return 0; }
+    if same { return place; }
+    if given < 3 { given + 1 } else { 0 }
+}
+
+#[total]
+pub fn fresh(now: u64, taken: u64) -> bool
+    requires clock { taken < 4102444800000 }
+    ensures exact { result ≡ specs.fresh now taken }
+{
+    now < taken + SNAPSHOT_LIFE
+}
+
+#[total]
+pub fn due(done: u64, week: u64) -> bool
+    ensures exact { result ≡ specs.due done week }
+    ensures once { week ≤ done → result ≡ false }
+{
+    done < week
+}
+
+/// The original only runs in the first two minutes of a week.
+#[total]
+pub fn window(now: u64, week: u64) -> bool
+    requires clock { week < 4102444800000 }
+    ensures exact { result ≡ true ↔ now < week + 120000 }
+{
+    now < week + WINDOW
+}
+
+#[total]
+pub fn previous(week: u64) -> u64
+    requires later { 604800000 ≤ week }
+    ensures exact { result + 604800000 ≡ week }
+{
+    week - WEEK
+}
+
+#[total]
+pub fn tier(a: u64, b: u64, otherwise: u32) -> u32
+    ensures exact { result ≡ specs.tier a b otherwise }
+    ensures tie { a ≡ b → result ≡ otherwise }
+{
+    if a > b { return 0; }
+    if a < b { 1 } else { otherwise }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Count {
+    pub total: u64,
+    pub gold: u64,
+    pub silver: u64,
+    pub bronze: u64,
+}
+
+/// 0 when the first collector is ahead, 1 the second, 2 when the names decide.
+#[total]
+pub fn medals(a: Count, b: Count) -> u32
+    ensures exact {
+        result ≡ specs.medals a.total a.gold a.silver a.bronze b.total b.gold b.silver b.bronze
+    }
+{
+    tier(a.total, b.total, tier(a.gold, b.gold, tier(a.silver, b.silver, tier(a.bronze, b.bronze, 2))))
+}
+
+#[total]
+pub fn skip(count: u32, index: u32, size: u32, around: bool) -> u32
+    requires page { (1 ≤ size) × (size ≤ 25) }
+    ensures exact { result ≡ specs.skip count index (size / 2) size around }
+    ensures top { around ≡ false → result ≡ 0 }
+    ensures fits { result + min size count ≤ count }
+{
+    if !around { return 0; }
+    index.saturating_sub(size / 2).min(count.saturating_sub(size))
+}
+
+#[total]
+pub fn taken(count: u32, first: u32, last: u32) -> u32
+    ensures exact { result ≡ specs.taken count first last }
+    ensures bounded { result ≤ count }
+{
+    last.min(count).saturating_sub(first.saturating_sub(1))
+}
+
+#[total]
+pub fn points(level: u32, reached: u32) -> u32
+    ensures exact { result ≡ specs.points level reached }
+    ensures never_falls { reached ≤ level → result ≡ 0 }
+{
+    reached.saturating_sub(level)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sum {
+    pub fits: bool,
+    pub total: u64,
+}
+
+/// Gold, experience and kills are plain sums. One above its limit fails the
+/// merge of this character.
+#[total]
+pub fn add(permanent: u64, seasonal: u64, limit: u64) -> Sum
+    ensures decision { result.fits ≡ true ↔ permanent + seasonal ≤ limit }
+    ensures sum { result.fits ≡ true → result.total ≡ permanent + seasonal }
+    ensures kept { result.fits ≡ false → result.total ≡ permanent }
+{
+    if permanent <= limit && seasonal <= limit - permanent {
+        Sum { fits: true, total: permanent + seasonal }
+    } else {
+        Sum { fits: false, total: permanent }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Growth {
+    pub level: u32,
+    pub points: u32,
+}
+
+/// Level and attribute points after a merge. `reached` is the level of the
+/// new experience, which is never below the old one. As in the original, a
+/// lower level would be taken as it is, and it would cost no points.
+#[total]
+pub fn grow(level: u32, spare: u32, earned: u64, reached: u32) -> Growth
+    requires levels { (level ≤ 100) × (reached ≤ 100) × (spare ≤ 4294967195) }
+    ensures none { earned ≡ 0 → (result.level ≡ level) × (result.points ≡ spare) }
+    ensures gained { 0 < earned → (result.level ≡ reached) × (result.points ≡ spare + specs.points level reached) }
+    ensures rising { level ≤ reached → (level ≤ result.level) × (result.points + level ≡ spare + result.level) }
+{
+    if earned == 0 { return Growth { level, points: spare }; }
+    Growth { level: reached, points: spare + points(level, reached) }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Badge {
+    pub at: u64,
+    pub claimed: bool,
+}
+
+/// A seasonal achievement meets the same one of the permanent character.
+#[total]
+pub fn badge(permanent: Badge, seasonal: Badge) -> Badge
+    ensures earlier {
+        specs.earlier seasonal.at permanent.at ≡ true
+            → (result.at ≡ seasonal.at) × (result.claimed ≡ true ↔ ((permanent.claimed ≡ true) ⊎ (seasonal.claimed ≡ true)))
+    }
+    ensures kept {
+        specs.earlier seasonal.at permanent.at ≡ false
+            → (result.at ≡ permanent.at) × (result.claimed ≡ permanent.claimed)
+    }
+{
+    if seasonal.at < permanent.at {
+        Badge { at: seasonal.at, claimed: permanent.claimed || seasonal.claimed }
+    } else {
+        permanent
+    }
+}
+
+/// 0 replace the permanent file, 1 already replaced, 2 conflict.
+#[total]
+pub fn resume(before: bool, after: bool) -> u32
+    ensures exact { result ≡ specs.resume before after }
+    ensures safe { (before ≡ false) × (after ≡ false) → result ≡ 2 }
+{
+    if before { return 0; }
+    if after { 1 } else { 2 }
+}

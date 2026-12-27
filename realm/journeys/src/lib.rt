@@ -1,0 +1,519 @@
+//! What a player looks for, what a number of turns will probably bring, the
+//! next zone on a longer way and the order of the lists. Nothing here draws,
+//! pays or writes.
+
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+
+mod choice;
+#[cfg(test)]
+mod tests;
+
+pub use choice::{choose, families, resources};
+
+pub type F = MaybeNan<f64>;
+
+/// Rows on one page of a list.
+pub const ROWS: usize = 8;
+
+#[total]
+fn fp(n: u32) -> F
+    ensures exact { result ≡ specs.fp n }
+{
+    FloatCast::cast(n)
+}
+
+#[total]
+fn frac(n: u32, d: u32) -> F
+    ensures exact { result ≡ specs.frac n d }
+{
+    fp(n) / fp(d)
+}
+
+#[total]
+pub fn tracks(focus: u32) -> bool
+    ensures exact { result ≡ specs.tracks focus }
+    ensures one_kind { result ≡ true → specs.seeks focus ≡ false }
+{
+    focus > 0 && focus < 20
+}
+
+#[total]
+pub fn seeks(focus: u32) -> bool
+    ensures exact { result ≡ specs.seeks focus }
+{
+    focus > 31 && focus < 57
+}
+
+/// The family that a focus tracks.
+#[total]
+pub fn family(focus: u32) -> Option<u32>
+    ensures none { specs.tracks focus ≡ false → result ≡ None }
+    ensures named { specs.tracks focus ≡ true → result ≡ Some (focus - 1) }
+{
+    if tracks(focus) { Some(focus - 1) } else { None }
+}
+
+/// The resource that a focus prospects for.
+#[total]
+pub fn resource(focus: u32) -> Option<u32>
+    ensures none { specs.seeks focus ≡ false → result ≡ None }
+    ensures named { specs.seeks focus ≡ true → result ≡ Some (focus - 32) }
+{
+    if seeks(focus) { Some(focus - 32) } else { None }
+}
+
+/// One word for the tier and the focus of a journey. Without a focus it is the
+/// tier itself.
+#[total]
+pub fn aim(tier: u32, focus: u32) -> u32
+    ensures exact { (tier < 256) × (focus < 256) → result ≡ specs.aim tier focus }
+    ensures plain { (tier < 256) × (focus ≡ 0) → result ≡ tier }
+{
+    tier % 256 + 256 * (focus % 256)
+}
+
+/// The tier and the focus in such a word. The focus can be unknown.
+#[total]
+pub fn split(aim: u32) -> (u32, u32)
+    ensures whole { specs.aim result.0 result.1 ≡ aim }
+    ensures tier { result.0 < 256 }
+    ensures plain { aim < 256 → (result.0 ≡ aim) × (result.1 ≡ 0) }
+{
+    (aim % 256, aim / 256)
+}
+
+/// The highest of these tiers up to the chosen one, or zero.
+#[total]
+fn reach(tiers: &[u32], asked: u32) -> u32
+    ensures exact { result ≡ specs.reach asked 0 tiers.now }
+    ensures allowed { result ≤ asked }
+{
+    let mut best: u32 = 0;
+    for &tier in tiers {
+        if tier <= asked { best = best.max(tier); }
+    }
+    best
+}
+
+// The tiers in which a family lives in a zone. Every creature of the roster is
+// a permanent one.
+#[total]
+fn tiers(zone: u32, family: u32) -> Vec<u32> {
+    let mut found: Vec<u32> = Vec::new();
+    let (start, end) = roster::mob_range(zone);
+    for id in start..end {
+        if let Some(m) = roster::mob(id) {
+            if m.family == family { found.push(m.tier); }
+        }
+    }
+    found
+}
+
+/// The tier of a journey that tracks this family, or zero if it has no creature
+/// up to the chosen one.
+#[total]
+pub fn effective(zone: u32, family: u32, asked: u32) -> u32
+    ensures allowed { result ≤ asked }
+{
+    reach(&tiers(zone, family), asked)
+}
+
+/// The lowest tier from which a family can be tracked, or zero for a stranger.
+#[total]
+pub fn lowest(zone: u32, family: u32) -> u32
+    ensures bound { result ≤ 4 }
+{
+    for tier in 1..5u32 {
+        if effective(zone, family, tier) != 0 { return tier; }
+    }
+    0
+}
+
+/// What a focus does to the chances of every turn.
+#[derive(Drop)]
+pub struct Chances {
+    /// Ambushes and sites.
+    pub encounters: F,
+    /// Sites once more.
+    pub sites: F,
+    pub places: F,
+}
+
+#[total]
+pub fn chances(focus: u32) -> Chances
+    ensures encounters { result.encounters ≡ specs.calm focus }
+    ensures sites { result.sites ≡ specs.fewer focus }
+    ensures places { result.places ≡ specs.more focus }
+    ensures plain {
+        focus ≡ 0 → (result.encounters ≡ specs.fp 1) × (result.sites ≡ specs.fp 1) × (result.places ≡ specs.fp 1)
+    }
+{
+    Chances {
+        encounters: if tracks(focus) { frac(3, 4) } else { fp(1) },
+        sites: if seeks(focus) { frac(1, 3) } else { fp(1) },
+        places: if seeks(focus) { fp(3) } else { fp(1) },
+    }
+}
+
+/// The weight of a candidate. Tracked says that the family is among them at all.
+#[total]
+pub fn pull(tracked: bool, own: bool, weight: F) -> F
+    ensures exact { result ≡ specs.pull tracked own weight }
+    ensures plain { tracked ≡ false → result ≡ weight }
+{
+    if !tracked { return weight; }
+    if own { weight * fp(4) } else { weight * frac(7, 20) }
+}
+
+/// The share of a prospected resource among so many of its zone.
+#[total]
+pub fn share(count: u32, level: u32, required: u32) -> F
+    ensures exact { result ≡ specs.share count level required }
+{
+    if count < 2 { return fp(1); }
+    let first = if count == 2 { frac(13, 20) } else { frac(1, 2) };
+    let full = if count == 2 { frac(17, 20) } else { frac(4, 5) };
+    let above: F = frac(level.saturating_sub(required), 10).min(fp(1));
+    let room: F = full - first;
+    let gained: F = room * above;
+    first + gained
+}
+
+/// The share of each other one.
+#[total]
+pub fn other_share(count: u32, target: F) -> F
+    ensures exact { result ≡ specs.other_share count target }
+{
+    if count < 2 { return fp(0); }
+    let left: F = fp(1) - target;
+    left / fp(count - 1)
+}
+
+// A number for a page, without the point. The bounds hold for every value here.
+#[total]
+fn nearest(bits: u64, scale: u32) -> u64
+    requires digits { scale ≤ 100 }
+    ensures exact { result ≡ specs.nearest bits scale }
+{
+    let exponent = bits / 4503599627370496;
+    if exponent <= 1011 || exponent >= 1075 { return 0; }
+    let places = 1075 - exponent;
+    let whole = bits % 4503599627370496 + 4503599627370496;
+    let scaled = whole * scale as u64;
+    prove! { scaled ≤ 900719925474099100 };
+    let half = 1u64 << (places - 1);
+    prove! { half ≤ 4611686018427387904 };
+    (scaled + half) >> places
+}
+
+/// An expected number as the page writes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shown {
+    /// Below one, so the digits are behind the point.
+    pub small: bool,
+    pub digits: u64,
+}
+
+#[total]
+fn show(value: F, scale: u32) -> Shown
+    requires digits { scale ≤ 100 }
+    ensures digits { result.digits ≡ specs.shown value scale }
+{
+    let small = value < fp(1);
+    Shown { small, digits: nearest(power::key_bits(value), if small { scale } else { 1 }) }
+}
+
+/// The panel before a journey.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Outlook {
+    /// One decimal.
+    pub ambushes: Shown,
+    /// Two decimals.
+    pub sites: Shown,
+    pub places: Shown,
+    /// Percent.
+    pub cache: u64,
+}
+
+#[total]
+fn percent(chance: F) -> u64
+    ensures exact { result ≡ specs.percent chance }
+    ensures bound { result ≤ 99 }
+{
+    let hundred: F = chance * fp(100);
+    nearest(power::key_bits(hundred), 1).min(99)
+}
+
+#[total]
+fn cache(turns: u32) -> u64
+    ensures exact { result ≡ specs.cache turns }
+{
+    let bits = curves::cumulative(turns, frac(1, 5000));
+    percent(MaybeNan::new(f64::from_bits(bits)))
+}
+
+#[total]
+pub fn outlook(turns: u32, focus: u32) -> Outlook
+    ensures ambushes { result.ambushes.digits ≡ specs.shown (specs.ambushes turns focus) 10 }
+    ensures sites { result.sites.digits ≡ specs.shown (specs.sites turns focus) 100 }
+    ensures places { result.places.digits ≡ specs.shown (specs.places turns focus) 100 }
+    ensures cache { result.cache ≡ specs.cache turns }
+{
+    let c = chances(focus);
+    let ambushes: F = fp(turns) * frac(1, 200);
+    let sites: F = fp(turns) * frac(3, 2000);
+    let places: F = fp(turns) * frac(1, 2000);
+    let (ambushes, sites, places): (F, F, F) = (ambushes * c.encounters, sites * c.encounters, places * c.places);
+    let sites: F = sites * c.sites;
+    Outlook { ambushes: show(ambushes, 10), sites: show(sites, 100), places: show(places, 100), cache: cache(turns) }
+}
+
+/// What a number of turns yields at a gathering place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Harvest {
+    pub each: u32,
+    pub actions: u64,
+    /// Before the bonus of an event.
+    pub raw: u64,
+    pub quantity: u64,
+    pub exhausts: bool,
+}
+
+// The original rounds the yield of every single action down.
+#[total]
+fn per_action(base: u32, level: u32, required: u32) -> u32
+    ensures exact { result ≡ specs.per_action base level required }
+{
+    let bonus: F = fp(level.saturating_sub(required)) * frac(1, 10);
+    let factor: F = fp(1) + bonus;
+    let amount: F = fp(base.max(1)) * factor;
+    FloatCast::cast(amount)
+}
+
+#[total]
+fn batches(amount: u64, each: u32) -> u64
+    requires some { 1 ≤ each }
+    requires room { amount ≤ 4294967295 }
+    ensures exact { result ≡ specs.batches amount each }
+    ensures bound { result ≤ 8589934589 }
+{
+    (amount + (each as u64 - 1)) / each as u64
+}
+
+#[total]
+fn grown(raw: u64, event: F) -> u64
+    ensures exact { result ≡ specs.harvest raw event }
+{
+    if fp(1) < event {
+        let whole: F = FloatCast::cast(raw);
+        let more: F = whole * event;
+        let amount: u32 = FloatCast::cast(more);
+        (amount as u64).max(1)
+    } else {
+        raw
+    }
+}
+
+/// The unit is what one action costs under the event.
+#[total]
+pub fn harvest(turns: u32, unit: u32, left: u32, base: u32, level: u32, required: u32, event: F) -> Harvest
+    ensures each { result.each ≡ max 1 (specs.per_action base level required) }
+    ensures actions { 0 < unit → result.actions ≡ specs.actions turns unit left result.each }
+    ensures raw { result.raw ≡ min (result.actions * result.each) left }
+    ensures quantity { result.quantity ≡ specs.harvest result.raw event }
+    ensures warning { result.exhausts ≡ true ↔ left ≤ result.quantity }
+{
+    let each = per_action(base, level, required).max(1);
+    let paid = if unit == 0 { 0 } else { turns / unit };
+    let actions = (paid as u64).min(batches(left as u64, each));
+    prove! { actions * each ≤ 18446744065119617025 };
+    let raw = (actions * each as u64).min(left as u64);
+    let quantity = grown(raw, event);
+    Harvest { each, actions, raw, quantity, exhausts: quantity >= left as u64 }
+}
+
+// One action costs at most 1,000 turns under any event.
+#[total]
+fn price(amount: u64, unit: u32, each: u32) -> u64
+    requires some { 1 ≤ each }
+    requires room { amount ≤ 4294967295 }
+    requires fair { unit ≤ 1000 }
+    ensures exact { result ≡ specs.batches amount each * unit }
+{
+    let count = batches(amount, each);
+    prove! { count * unit ≤ 8589934589000 };
+    count * unit as u64
+}
+
+/// The turns that take so many quarters of what is left, for the presets.
+#[total]
+pub fn suggested(quarters: u32, unit: u32, left: u32, each: u32, available: u32) -> u64
+    ensures exact {
+        (quarters ≤ 4) × (unit ≤ 1000) × (1 ≤ each) → result ≡ specs.suggested quarters unit left each available
+    }
+{
+    if quarters > 4 || unit > 1000 || each == 0 { return 0; }
+    let part = (left as u64 * quarters as u64 + 3) / 4;
+    price(part, unit, each).max(unit as u64).min(available as u64)
+}
+
+/// The turns that the form starts with.
+#[total]
+pub fn proposed(unit: u32, left: u32, each: u32, available: u32) -> u64
+    ensures exact { (unit ≤ 1000) × (1 ≤ each) → result ≡ specs.proposed unit left each available }
+{
+    if unit > 1000 || each == 0 { return 0; }
+    price(left as u64, unit, each).min(available as u64).max(unit as u64)
+}
+
+/// What a rest brings back. Stamina and mana return in whole points.
+#[derive(Drop)]
+pub struct Relief {
+    pub amount: F,
+    pub result: F,
+    pub turns: u32,
+}
+
+#[total]
+fn needed(amount: F, rate: F) -> u32
+    ensures exact { result ≡ specs.needed amount rate }
+{
+    let ratio: F = amount / rate;
+    let whole: F = ratio.ceil();
+    FloatCast::cast(whole)
+}
+
+#[total]
+pub fn relief(whole: bool, maximum: u32, current: u32, rate: F, turns: u32) -> Relief
+    ensures amount { result.amount ≡ specs.healed whole maximum current rate turns }
+    ensures result { result.result ≡ specs.after maximum current result.amount }
+    ensures turns { result.turns ≡ min (specs.needed result.amount rate) turns }
+{
+    let most: F = rate * fp(turns);
+    let possible: F = fp(maximum.saturating_sub(current)).min(most);
+    let amount: F = if whole { possible.floor() } else { possible };
+    let after: F = (fp(current) + amount).min(fp(maximum));
+    let turns = needed(amount, rate).min(turns);
+    Relief { amount, result: after, turns }
+}
+
+/// Rounded up to tens, for so many quarters of what is missing.
+#[total]
+pub fn rest_turns(quarters: u32, missing: u32, rate: F, available: u32) -> u64
+    ensures exact { result ≡ specs.rest_turns quarters missing rate available }
+{
+    let part: F = fp(missing) * frac(quarters, 4);
+    let turns = needed(part, rate) as u64;
+    ((turns + 9) / 10 * 10).max(10).min(available as u64)
+}
+
+/// The turns that the form for a rest starts with. With full health it is ten.
+#[total]
+pub fn rest_start(missing: u32, rate: F, available: u32) -> u64
+    ensures exact { result ≡ max 10 (specs.rest_turns 4 missing rate available) }
+{
+    rest_turns(4, missing, rate, available).max(10)
+}
+
+#[total]
+fn parent(zone: u32) -> u32
+    ensures exact { result ≡ specs.parent zone }
+    ensures earlier { 0 < zone → result < zone }
+{
+    if zone < 2 { 0 } else if zone < 4 { 1 } else if zone == 5 { 3 } else if zone < 7 { 2 }
+    else if zone == 7 { 6 } else if zone < 10 { 7 } else { 8 }
+}
+
+#[total]
+fn below(steps: u32, from: u32, to: u32) -> u32
+    ensures exact { result ≡ specs.below steps from to }
+{
+    if steps == 0 || to == 0 { return 11; }
+    let up = parent(to);
+    if up == from { to } else { below(steps - 1, from, up) }
+}
+
+/// The next zone on the way. Every known zone can be reached through known ones.
+#[total]
+pub fn next(from: u32, to: u32) -> u32
+    ensures exact { result ≡ specs.next from to }
+{
+    let down = below(6, from, to);
+    if down == 11 { parent(from) } else { down }
+}
+
+/// All zones on the way, without the first.
+#[total]
+pub fn way(from: u32, to: u32) -> Vec<u32> {
+    let mut zones = Vec::new();
+    if from > 10 || to > 10 { return zones; }
+    let mut here = from;
+    for _ in 0..7u32 {
+        if here == to { break; }
+        here = next(here, to);
+        zones.push(here);
+    }
+    zones
+}
+
+/// A row of a list: living creatures, the time and the number of a find.
+pub type Row = (u32, u64, u32);
+
+#[total]
+fn newer(a: Row, b: Row) -> bool
+    ensures exact { result ≡ specs.newer a b }
+{
+    a.1 > b.1 || (a.1 == b.1 && a.2 > b.2)
+}
+
+#[total]
+fn ahead(danger: bool, a: Row, b: Row) -> bool
+    ensures exact { result ≡ specs.ahead danger a b }
+{
+    if danger && a.0 != b.0 { a.0 > b.0 } else { newer(a, b) }
+}
+
+/// How many rows come before this one. Places have no creatures, so both
+/// orders are the same for them.
+#[total]
+pub fn before(rows: &[Row], row: Row, danger: bool) -> u32
+    ensures exact { length rows.now ≤ 4294967295 → result ≡ specs.before danger rows.now row }
+    ensures bound { result ≤ length rows.now }
+{
+    match rows {
+        [] => 0,
+        [first, rest @ ..] => {
+            let place = before(rest, row, danger);
+            if ahead(danger, *first, row) { place.saturating_add(1) } else { place }
+        }
+    }
+}
+
+#[total]
+pub fn pages(total: u32) -> u32
+    ensures exact { result ≡ specs.pages total }
+    ensures some { 1 ≤ result }
+{
+    ((total as u64 + 7) / 8).max(1) as u32
+}
+
+/// A page beyond the end is the last one.
+#[total]
+pub fn page(asked: u32, total: u32) -> u32
+    ensures exact { result ≡ specs.page asked total }
+    ensures bounds { (1 ≤ result) × (result ≤ specs.pages total) }
+{
+    asked.max(1).min(pages(total))
+}
+
+/// Tiny, small, medium, large or huge.
+#[total]
+pub fn size(left: u32, most: u32) -> u32
+    ensures exact { result ≡ specs.size left most }
+    ensures bound { result ≤ 4 }
+{
+    let (left, most) = (left as u64, most as u64);
+    if 4 * left <= most { 0 } else if 2 * left <= most { 1 } else if 4 * left <= 3 * most { 2 }
+    else if 10 * left <= 9 * most { 3 } else { 4 }
+}

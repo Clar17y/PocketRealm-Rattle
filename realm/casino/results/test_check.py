@@ -107,8 +107,10 @@ class Casino(unittest.TestCase):
         self.assertTrue(rules["compared"] and goals["compared"])
         self.assertEqual(set(rules["refused"]), {"1", "2", "10", "11", "12", "13"})
         self.assertGreater(min(rules["lostStakes"], rules["lateBets"], rules["bigWins"]), 0)
-        # Fifteen pages and three refused forms for each player at four moments, one more form after betting closed.
-        self.assertEqual(played["comparedReplies"], 3 * (4*18 + 2))
+        # Sixteen pages and three refused forms for each player at four moments, one more form after betting closed.
+        self.assertEqual(played["comparedReplies"], 3 * (4*19 + 2))
+        # The table and the page that waits.
+        self.assertEqual(played["tableViews"], 2 * 3 * 8)
         self.assertEqual(rules["places"], played["places"])
         self.assertEqual(set(goals["unlocked"]), {str(goal) for goal in range(121, 131)})
         self.assertEqual(goals["rows"], sum(goals[kind] for kind in (
@@ -151,6 +153,11 @@ class Casino(unittest.TestCase):
             for other in (builds, [dict(build, revision="3"*40) for build in same]):
                 with self.assertRaisesRegex(ValueError, "stale figure"):
                     observe(told, dict(single, successful_builds=other))
+            # With an example for every fault the sentence says "each".
+            every = self.build | dict(added_witnesses=self.build["added_faults"])
+            told = lines + check.statements() + check.figures(every)
+            self.assertEqual(sum("were refused, each with" in sentence for sentence in told), 1)
+            observe(told, every)
             for change in changed:
                 with self.subTest(keys=list(change)), self.assertRaisesRegex(ValueError, "stale figure"):
                     observe(lines + sentences, self.build | change)

@@ -1,0 +1,271 @@
+#![dialect(Rust)]
+
+//! The texts of chat: what a member typed, made fit to store, and the
+//! sentences the game writes itself. Nothing here decides anything.
+
+use chat::Deed;
+
+mod lines;
+mod visitor;
+pub use lines::lines;
+pub use visitor::{Visitor, stranger};
+
+/// What ECMAScript's `trim` removes.
+fn space(c: char) -> bool {
+    matches!(c, '\u{9}'..='\u{d}' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}'
+        | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}')
+}
+
+fn control(c: char) -> bool {
+    matches!(c, '\u{0}'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}' | '\u{7f}'..='\u{9f}')
+}
+
+/// Trim first, then remove control characters, and never trim again.
+pub fn tidy(raw: &str) -> String {
+    raw.trim_matches(space).chars().filter(|c| !control(*c)).collect()
+}
+
+/// The first 200 UTF-16 code units. Half a pair becomes U+FFFD, as it does
+/// when the original's database stores it.
+pub fn cut(text: &str) -> String {
+    let mut out = String::new();
+    let mut units = 0;
+    for c in text.chars() {
+        let size = c.len_utf16();
+        if units + size > 200 {
+            if units < 200 { out.push('\u{fffd}'); }
+            break;
+        }
+        units += size;
+        out.push(c);
+    }
+    out
+}
+
+/// The item with its rarity.
+fn phrase(subject: &str, rarity: u32) -> String {
+    match rarity {
+        3 => format!("Rare {}", subject),
+        4 => format!("Epic {}", subject),
+        5 => format!("Legendary {}", subject),
+        _ => subject.to_string(),
+    }
+}
+
+fn article(noun: &str) -> String {
+    let vowel = noun.chars().next().is_some_and(|c| "aeiouAEIOU".contains(c));
+    format!("{} {}", if vowel { "an" } else { "a" }, noun)
+}
+
+/// The sentence of an activity. `place` is only read for a boss.
+pub fn activity(deed: &Deed, actor: &str, subject: &str, place: &str) -> String {
+    let what = phrase(subject, deed.rarity);
+    cut(&match deed.event {
+        chat::LOOT => format!("{} found {}.", actor, article(&what)),
+        chat::CRAFT => format!("{} crafted {}.", actor, article(&what)),
+        chat::DISCOVERY => format!("{} discovered a passage to the {}.", actor, subject),
+        chat::ACHIEVEMENT => format!("{} earned the achievement {}.", actor, subject),
+        _ if deed.place != 0 => format!("{} in {} has been defeated. {} dealt the final blow.", subject, place, actor),
+        _ => format!("{} has been defeated. {} dealt the final blow.", subject, actor),
+    })
+}
+
+/// Somebody who speaks to a player. The original's key tells apart the pages
+/// on which one person stands. The role says to which activity they react.
+pub struct Person {
+    pub key: &'static str,
+    pub name: &'static str,
+    pub role: u32,
+}
+
+/// Those of the nine crafts in the game's order, first in Millbrook, then in
+/// Thornwall. After them the forges, the store, the guard and the quest board,
+/// and then all who never react.
+pub const PEOPLE: [Person; 31] = [
+    Person { key: "kessa-refining", name: "Kessa Ironweld", role: chat::SMITH },
+    Person { key: "millbrook-herbalist", name: "Vesper Tain", role: chat::HERBALIST },
+    Person { key: "millbrook-artisan-tanning", name: "Nella Sable", role: chat::ARTISAN },
+    Person { key: "millbrook-artisan-weaving", name: "Nella Sable", role: chat::ARTISAN },
+    Person { key: "kessa-weaponsmithing", name: "Kessa Ironweld", role: chat::SMITH },
+    Person { key: "kessa-armorsmithing", name: "Kessa Ironweld", role: chat::SMITH },
+    Person { key: "millbrook-artisan-leatherworking", name: "Nella Sable", role: chat::ARTISAN },
+    Person { key: "millbrook-artisan-tailoring", name: "Nella Sable", role: chat::ARTISAN },
+    Person { key: "millbrook-jeweller", name: "Orin Facet", role: chat::JEWELLER },
+    Person { key: "thornwall-refining", name: "Dorren Ashforge", role: chat::SMITH },
+    Person { key: "thornwall-herbalist", name: "Callum Dross", role: chat::HERBALIST },
+    Person { key: "thornwall-artisan-tanning", name: "Sera Voss", role: chat::ARTISAN },
+    Person { key: "thornwall-artisan-weaving", name: "Sera Voss", role: chat::ARTISAN },
+    Person { key: "thornwall-weaponsmithing", name: "Dorren Ashforge", role: chat::SMITH },
+    Person { key: "thornwall-armorsmithing", name: "Dorren Ashforge", role: chat::SMITH },
+    Person { key: "thornwall-artisan-leatherworking", name: "Sera Voss", role: chat::ARTISAN },
+    Person { key: "thornwall-artisan-tailoring", name: "Sera Voss", role: chat::ARTISAN },
+    Person { key: "thornwall-jeweller", name: "Maren Glint", role: chat::JEWELLER },
+    Person { key: "millbrook-blacksmith", name: "Kessa Ironweld", role: chat::SMITH },
+    Person { key: "thornwall-blacksmith", name: "Dorren Ashforge", role: chat::SMITH },
+    Person { key: "millbrook-general-store", name: "Bram Holloway", role: chat::STOREKEEPER },
+    Person { key: "town-guard", name: "Captain Fen Darrow", role: chat::CAPTAIN },
+    Person { key: "millbrook-quest-board", name: "Aldric Voss", role: chat::BOARD },
+    Person { key: "thornwall-guard", name: "Sergeant Hale", role: 0 },
+    Person { key: "rowan-mining", name: "Rowan Delk", role: 0 },
+    Person { key: "rowan-woodcutting", name: "Rowan Delk", role: 0 },
+    Person { key: "rowan-foraging", name: "Rowan Delk", role: 0 },
+    Person { key: "millbrook-casino", name: "Silas Vane", role: 0 },
+    Person { key: "millbrook-guild-recruiter", name: "Gavrik Stoneshoulder", role: 0 },
+    Person { key: "vex-collector", name: "Vex", role: 0 },
+    Person { key: "mysterious-stranger", name: "The Stranger", role: 0 },
+];
+
+/// Who speaks at the end of a journey, now and then.
+pub const STRANGER: usize = 30;
+
+/// Where a player meets one of them. The kinds of gathering are mining,
+/// woodcutting and foraging.
+#[derive(Clone, Copy)]
+pub enum Place { Craft(u32), Forge, Pack, Map, Quests, Gathering(u32), Casino, Guild, Trophies }
+
+/// Their number in the list above. Outside Thornwall the crafts belong to
+/// Millbrook's people, in the wilds as well.
+pub fn keeper(place: Place, town: bool, thornwall: bool) -> Option<usize> {
+    match place {
+        Place::Craft(craft) if craft < 9 => Some(craft as usize + if thornwall { 9 } else { 0 }),
+        Place::Craft(_) => None,
+        Place::Forge => Some(if thornwall { 19 } else { 18 }),
+        Place::Pack => town.then_some(20),
+        Place::Map => town.then_some(if thornwall { 23 } else { 21 }),
+        Place::Quests => Some(22),
+        Place::Gathering(kind) => (kind < 3).then_some(24 + kind as usize),
+        Place::Casino => town.then_some(27),
+        Place::Guild => Some(28),
+        Place::Trophies => Some(29),
+    }
+}
+
+/// What somebody of this role says about an activity that concerns them.
+pub fn remark(role: u32, deed: &Deed, actor: &str, subject: &str) -> String {
+    let what = phrase(subject, deed.rarity);
+    match role {
+        chat::SMITH => format!("{}, was it? Good. Means somebody was listening at the anvil.", what),
+        chat::ARTISAN => format!("{}. Clean work gets noticed faster than loud work.", what),
+        chat::JEWELLER => format!("{}. Good stones deserve careful hands, and careful hands deserve witnesses.", what),
+        chat::HERBALIST => format!("{}. Label it cleanly and keep the stopper tight. Good remedies deserve both.", what),
+        chat::STOREKEEPER => format!("{} from the wilds? Put it somewhere dry before it becomes my problem.", what),
+        chat::CAPTAIN if deed.event == chat::BOSS => format!("{} falling will make tonight's watch easier. For once.", subject),
+        chat::CAPTAIN => format!("A new path to {} means new patrol routes. Naturally.", subject),
+        _ => format!("{} earned {}? Good. I will update the ledger.", actor, subject),
+    }
+}
+
+/// The world bosses' notices: for the world, then for the boss's zone.
+pub fn appeared(boss: &str, zone: &str) -> [String; 2] {
+    [format!("A boss has appeared in {}: {}!", zone, boss),
+        format!("A boss has appeared: {}! Sign up for the raid!", boss)]
+}
+
+pub fn awakened(boss: &str, zone: &str) -> [String; 2] {
+    [format!("A boss has appeared in {}: {} Awakens!", zone, boss),
+        format!("{} has awakened! Rally adventurers to defeat it.", boss)]
+}
+
+pub fn wiped(boss: &str, zone: &str) -> [String; 2] {
+    [format!("The raid against {} in {} has been wiped!", boss, zone),
+        format!("The raid against {} has been wiped! The boss is weakened...", boss)]
+}
+
+/// A zone event that started by itself. If a traveller found it, only the
+/// first notice is told.
+pub fn started(title: &str, about: &str, zone: &str) -> [String; 2] {
+    [format!("New event in {}: {} — {}", zone, title, about), format!("New event: {} — {}", title, about)]
+}
+
+/// An event for the whole world.
+pub fn everywhere(title: &str, about: &str) -> String { format!("World event: {} — {}", title, about) }
+
+/// An event for the whole world has no second notice.
+pub fn ended(title: &str, zone: Option<&str>) -> [String; 2] {
+    [format!("Event ended: {} in {}", title, zone.unwrap_or("the world")), format!("Event ended: {}", title)]
+}
+
+pub fn crowned(count: u32) -> String { format!("Weekly crowns awarded! {} crowns earned this week.", count) }
+
+/// Only the zone hears of an ordinary round.
+pub fn round(number: u32, damage: u64, boss: &str, percent: i64) -> String {
+    format!("Boss round {}: {} damage dealt to {} ({}% HP remaining)", number, damage, boss, percent)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trims_then_strips() {
+        assert_eq!(tidy("  hi \u{feff}\u{3000}"), "hi");
+        assert_eq!(tidy("\u{b}\u{c}a\u{b}b\u{c}"), "ab");
+        assert_eq!(tidy("\u{0} a \u{7f}"), " a ");
+        assert_eq!(tidy("a\tb\r\nc\u{85}"), "a\tb\r\nc");
+        assert_eq!(tidy("\u{1}\u{9f} "), "");
+        assert_eq!(tidy("\u{a0}x\u{a0}y\u{a0}"), "x\u{a0}y");
+    }
+
+    #[test]
+    fn cuts_by_code_units() {
+        assert_eq!(cut(&"a".repeat(201)), "a".repeat(200));
+        assert_eq!(cut(&"📬".repeat(101)), "📬".repeat(100));
+        assert_eq!(cut(&("a".to_string() + &"📬".repeat(100))), "a".to_string() + &"📬".repeat(99) + "\u{fffd}");
+        assert_eq!(cut("short"), "short");
+    }
+
+    fn deed(event: u32, rarity: u32, place: u32) -> Deed { Deed { event, actor:1, subject:1, rarity, craft:0, place } }
+
+    #[test]
+    fn sentences() {
+        assert_eq!(activity(&deed(chat::LOOT, 4, 0), "Ann", "Axe", ""), "Ann found an Epic Axe.");
+        assert_eq!(activity(&deed(chat::CRAFT, 3, 0), "Ann", "Ring", ""), "Ann crafted a Rare Ring.");
+        assert_eq!(activity(&deed(chat::DISCOVERY, 0, 0), "Ann", "Deep Mines", ""), "Ann discovered a passage to the Deep Mines.");
+        assert_eq!(activity(&deed(chat::ACHIEVEMENT, 0, 0), "Ann", "First Blood", ""), "Ann earned the achievement First Blood.");
+        assert_eq!(activity(&deed(chat::BOSS, 0, 2), "Ann", "Warg", "Forest"), "Warg in Forest has been defeated. Ann dealt the final blow.");
+        assert_eq!(activity(&deed(chat::BOSS, 0, 0), "unknown", "Warg", "Forest"), "Warg has been defeated. unknown dealt the final blow.");
+        assert_eq!(activity(&deed(chat::ACHIEVEMENT, 0, 0), "Ann", &"x".repeat(300), "").len(), 200);
+        assert_eq!(appeared("Warg", "Forest")[1], "A boss has appeared: Warg! Sign up for the raid!");
+        assert_eq!(round(2, 150, "Warg", 40), "Boss round 2: 150 damage dealt to Warg (40% HP remaining)");
+        assert_eq!(ended("Fog", None), ["Event ended: Fog in the world".to_string(), "Event ended: Fog".to_string()]);
+        assert_eq!(started("Fog", "It is dark.", "Forest")[0], "New event in Forest: Fog — It is dark.");
+    }
+
+    #[test]
+    fn everybody_stands_where_the_table_says() {
+        let who = |place, town, thornwall| keeper(place, town, thornwall).map(|i| PEOPLE[i].key);
+        assert_eq!(who(Place::Craft(4), true, false), Some("kessa-weaponsmithing"));
+        assert_eq!(who(Place::Craft(8), true, true), Some("thornwall-jeweller"));
+        assert_eq!((who(Place::Craft(0), false, false), who(Place::Craft(9), true, true)), (Some("kessa-refining"), None));
+        assert_eq!((who(Place::Forge, false, false), who(Place::Forge, true, true)), (Some("millbrook-blacksmith"), Some("thornwall-blacksmith")));
+        assert_eq!((who(Place::Pack, true, true), who(Place::Pack, false, false)), (Some("millbrook-general-store"), None));
+        assert_eq!((who(Place::Map, true, false), who(Place::Map, true, true), who(Place::Map, false, false)),
+            (Some("town-guard"), Some("thornwall-guard"), None));
+        assert_eq!(who(Place::Quests, false, false), Some("millbrook-quest-board"));
+        assert_eq!((who(Place::Gathering(0), false, false), who(Place::Gathering(2), false, false), who(Place::Gathering(3), false, false)),
+            (Some("rowan-mining"), Some("rowan-foraging"), None));
+        assert_eq!((who(Place::Casino, true, true), who(Place::Casino, false, false)), (Some("millbrook-casino"), None));
+        assert_eq!((who(Place::Guild, true, false), who(Place::Trophies, false, false)), (Some("millbrook-guild-recruiter"), Some("vex-collector")));
+        for (i, p) in PEOPLE.iter().enumerate() {
+            assert!((p.role != 0) == (i < 23) && PEOPLE.iter().skip(i + 1).all(|q| q.key != p.key));
+        }
+        assert_eq!(PEOPLE[STRANGER].name, "The Stranger");
+        assert_eq!(remark(chat::SMITH, &deed(chat::CRAFT, 5, 0), "Ann", "Axe"), "Legendary Axe, was it? Good. Means somebody was listening at the anvil.");
+        assert_eq!(remark(chat::BOARD, &deed(chat::ACHIEVEMENT, 0, 0), "Ann", "First Blood"), "Ann earned First Blood? Good. I will update the ledger.");
+    }
+
+    #[test]
+    fn everybody_has_something_to_say() {
+        let counts = |person| (0..5).map(|occasion| lines(person, occasion).len()).collect::<Vec<_>>();
+        let total: usize = (0..PEOPLE.len()).flat_map(counts).sum();
+        assert_eq!((total, lines(PEOPLE.len(), 0).len(), lines(0, 5).len()), (992, 0, 0));
+        for person in 0..STRANGER {
+            let n = counts(person);
+            assert!(n[0] > 0 && n[1] > 2 && n[4] > 0, "{}", person);
+        }
+        // The guards, Rowan and the recruiter answer nothing, the stranger only passes by.
+        let answers: Vec<_> = (0..PEOPLE.len()).filter(|&person| counts(person)[2] + counts(person)[3] == 0).collect();
+        assert_eq!(answers, [21, 23, 24, 25, 26, 28, STRANGER]);
+        assert!(counts(STRANGER)[0] == 0 && counts(STRANGER)[1] > 0);
+    }
+}

@@ -34,9 +34,20 @@ pub fn foe(theme: u32, id: u32) -> Option<String> {
     if matches!(key.as_str(), "spiderling" | "frenzied_wolf" | "bandit_grunt" | "thorn_vine") { None } else { Some(key) }
 }
 
+/// The media type of a file that everybody may load, or nothing.
+pub fn media(path: &str) -> Option<&'static str> {
+    match path {
+        "/style.css" => Some("text/css; charset=utf-8"),
+        "/manifest.json" => Some("application/json"),
+        "/icon-192.png" | "/icon-512.png" => Some("image/png"),
+        _ if allowed(path) => Some("image/webp"),
+        _ => None,
+    }
+}
+
 // Compare the entire unmodified key against trusted templates. No decoding,
 // path normalization or filesystem lookup participates in authorization.
-pub fn allowed(path: &str) -> bool {
+fn allowed(path: &str) -> bool {
     let name = match path.strip_prefix("/") {
         Some(name) => name,
         None => return false,
@@ -55,6 +66,10 @@ pub fn allowed(path: &str) -> bool {
     }
     // The list above belongs to the map. Pictures of later screens stand here.
     if matches!(key, "arena" | "guild") { return true; }
+    if matches!(key, "casino") { return true; }
+    if let Some(scene) = key.strip_prefix("screen_") {
+        return matches!(scene, "inventory" | "equipment" | "forge") || (0..9).any(|i| artisan::skill(i) == scene);
+    }
     for id in 0..atlas::ZONE_COUNT {
         if zone(id) == key { return true; }
     }
@@ -94,6 +109,17 @@ mod tests {
     use super::{allowed, dungeon, foe, zone};
 
     #[test]
+    fn only_known_files_have_a_media_type() {
+        for (path, kind) in [("/style.css", "text/css; charset=utf-8"), ("/manifest.json", "application/json"),
+            ("/icon-192.png", "image/png"), ("/icon-512.png", "image/png"), ("/sword.webp", "image/webp")] {
+            assert_eq!(super::media(path), Some(kind));
+        }
+        for path in ["", "/", "manifest.json", "/icon-192.webp", "/icon-72.png", "/sword.png", "/../manifest.json", "/manifest.json/"] {
+            assert_eq!(super::media(path), None);
+        }
+    }
+
+    #[test]
     fn staged_keys() {
         assert_eq!(zone(0), "town");
         assert_eq!(zone(1), "forest");
@@ -123,7 +149,7 @@ mod tests {
         for i in 0..9 {
             assert!(allowed(&format!("/{}.webp", artisan::skill(i))));
         }
-        assert!(allowed("/sword.webp") && allowed("/guild.webp"));
+        assert!(allowed("/sword.webp") && allowed("/guild.webp") && allowed("/casino.webp"));
     }
 
     #[test]

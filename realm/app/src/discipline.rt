@@ -50,12 +50,16 @@ pub fn claim(g: &mut Game, style: u32, now: u64) -> Outcome<Receipt> {
     Ok(Receipt::Starter(id))
 }
 
+/// The weapon among the achievement gifts. A character can wear it before
+/// choosing a first weapon.
+pub const BLADE: u32 = 148;
+
 pub fn form(g: &Game) -> styles::Form {
     if g.practice.is_none() {
         // The Blade can be issued without a training weapon. Earlier
         // campaigns still omit broken hands until practice begins.
-        if g.deliveries.any() && g.rack.items.iter().any(|item| item.worn && item.kind == 148 && item.current == 0) {
-            return styles::Form { broken:148, ..styles::PLAIN };
+        if g.deliveries.any() && g.rack.items.iter().any(|item| item.worn && item.kind == BLADE && item.current == 0) {
+            return styles::Form { broken:BLADE, ..styles::PLAIN };
         }
         return styles::PLAIN;
     }

@@ -1,0 +1,202 @@
+//! The rules of the native game as pages to read. Every number that the game
+//! also uses is computed by the constant or function that the game calls.
+//! The pages are the same for everybody and need no character.
+#![dialect(Rust)]
+
+use std::fmt::Write;
+
+mod combat;
+mod goods;
+mod growth;
+mod missing;
+mod paper;
+mod war;
+mod wild;
+
+/// Address part, name and what the section is about.
+const SECTIONS: [(&str, &str, &str); 8] = [
+    ("combat", "Combat", "Damage formulas, hit curves, critical hits, actions, effects and mob prefixes."),
+    ("bosses", "Bosses", "World bosses, threat, contribution and expeditions."),
+    ("pvp", "PvP", "What changes against another player, the rating and matchmaking."),
+    ("progression", "Progression", "Experience, levels, falling efficiency and skill points."),
+    ("resources", "Resources", "The turn bank, health, stamina, mana, rest and fleeing."),
+    ("items", "Items & Equipment", "Rarity, drops, the forge, durability, prices and storage."),
+    ("crafting", "Crafting & Gathering", "Critical crafts, gathering, gems and salvage."),
+    ("exploration", "Exploration & Zones", "Encounter sites, elites, chances, rooms, mob tiers and zones."),
+];
+
+/// Section, address part, name in lists, summary, related pages.
+const PAGES: [(usize, &str, &str, &str, &str); 34] = [
+    (0, "damage", "Damage Calculation", "Every attack goes through the same steps. Your total attack sets a damage range, the action scales the roll, and the defence of the target lowers the result.",
+     "combat/hit-chance combat/critical-hits combat/actions combat/defensive-mechanics combat/buffs-debuffs combat/mob-prefixes"),
+    (0, "hit-chance", "Hit Chance", "A curve compares the hit score of the attacker with the avoid score of the target. Each kind of fight has its own curve.",
+     "combat/damage combat/critical-hits combat/actions combat/defensive-mechanics combat/mob-prefixes"),
+    (0, "critical-hits", "Critical Hits", "A critical hit multiplies the damage before the defence lowers it. Equipment raises both the chance and the multiplier.",
+     "combat/damage combat/hit-chance combat/actions combat/buffs-debuffs combat/mob-prefixes"),
+    (0, "actions", "Actions & Abilities", "All actions of a combat template. Some are always available, the others need a talent.",
+     "combat/damage combat/hit-chance combat/critical-hits combat/buffs-debuffs combat/defensive-mechanics"),
+    (0, "buffs-debuffs", "Buffs, Debuffs & DoTs", "Effects change values, deal damage or heal over several rounds.",
+     "combat/actions combat/damage combat/defensive-mechanics combat/critical-hits combat/mob-prefixes"),
+    (0, "defensive-mechanics", "Defensive Mechanics", "Defend always helps a little. Counter and Ward stop an attack completely, if you guess its kind.",
+     "combat/actions combat/damage combat/hit-chance combat/buffs-debuffs combat/critical-hits"),
+    (0, "mob-prefixes", "Mob Prefixes", "Many opponents carry a prefix. It changes their values and the experience they give.",
+     "combat/damage combat/hit-chance combat/actions combat/defensive-mechanics combat/buffs-debuffs"),
+    (3, "xp-leveling", "XP & Leveling", "Skills and your character rise with experience. Every level needs more than the last one.",
+     "progression/efficiency progression/skill-points combat/damage"),
+    (3, "efficiency", "Efficiency & Caps", "A skill learns less and less while you train it for a long time. After half a day it learns at full speed again.",
+     "progression/xp-leveling progression/skill-points"),
+    (3, "skill-points", "Skill Points", "Every new skill level gives a point. Points buy talents in four trees.",
+     "progression/xp-leveling progression/efficiency combat/actions"),
+    (4, "turns", "Turns & Regeneration", "Turns pay for almost everything. They come back with time, up to a limit.",
+     "resources/health resources/stamina resources/mana"),
+    (4, "health", "Health", "Vitality and equipment decide how much HP you have. It comes back with time or with rest.",
+     "resources/stamina resources/mana resources/flee"),
+    (4, "stamina", "Stamina", "Stamina pays for physical actions. It grows with your Melee and Ranged levels.",
+     "resources/health resources/mana combat/actions"),
+    (4, "mana", "Mana", "Mana pays for magic actions. It grows with your Magic level.",
+     "resources/health resources/stamina combat/actions"),
+    (4, "flee", "Flee Mechanics", "What happens after a lost fight: a clean escape, a wounded escape or a knockout.",
+     "resources/health combat/damage exploration/mob-tiers"),
+    (5, "rarity", "Rarity System", "Equipment comes in five rarities. Each step brings one more bonus value.",
+     "items/drops items/forge crafting/crits"),
+    (5, "drops", "Drop Tables", "What opponents, hidden caches, chests and world bosses leave behind.",
+     "items/rarity exploration/mob-tiers items/forge"),
+    (5, "forge", "Forge & Upgrades", "The forge raises the rarity of an item or rolls its bonus values again.",
+     "items/rarity crafting/crits items/durability"),
+    (5, "durability", "Durability & Selling", "Equipment wears in fights. Repairs cost turns and a little of its life.",
+     "items/rarity items/inventory items/forge"),
+    (5, "inventory", "Inventory", "Your backpack, your belt and Champion decide how much you can carry.",
+     "items/rarity items/durability crafting/salvage"),
+    (6, "crits", "Crafting Crits", "Equipment that you craft can turn out better than its recipe says.",
+     "items/rarity crafting/gathering crafting/salvage"),
+    (6, "gathering", "Gathering & Gems", "Nodes give materials and sometimes a gem. A higher skill brings more of both.",
+     "crafting/crits crafting/salvage items/rarity"),
+    (6, "salvage", "Salvage", "Equipment that nobody needs can become material again.",
+     "crafting/crits crafting/gathering items/inventory"),
+    (7, "encounter-sites", "Encounter Sites", "A hideout of one family with one to four rooms. Whoever clears them all opens a chest.",
+     "exploration/probability combat/hit-chance combat/mob-prefixes progression/xp-leveling"),
+    (7, "mob-roles", "Elites & Mini-Bosses", "Some opponents are stronger than the rest of their kind and give more. A coloured mark shows them.",
+     "exploration/encounter-sites combat/mob-prefixes items/durability progression/xp-leveling"),
+    (7, "probability", "Probability Model", "Every turn of an exploration has the same small chances. More turns mean more discoveries.",
+     "exploration/rooms exploration/mob-tiers exploration/zones"),
+    (7, "rooms", "Room Generation", "The size of an encounter site decides how many rooms and opponents it has, and how good its chest is.",
+     "exploration/probability exploration/mob-tiers items/rarity"),
+    (7, "mob-tiers", "Mob Tier Filtering", "The opponents of a zone belong to tiers. The more of the zone you have explored, the more tiers are open.",
+     "exploration/zones exploration/probability combat/mob-prefixes"),
+    (7, "zones", "Zone Progression", "Exploring a zone opens its tiers and shows the paths to the next zones.",
+     "exploration/probability exploration/mob-tiers exploration/rooms"),
+    (1, "encounters", "Boss Encounters", "A strong monster waits in a zone. Your private group fights it in timed rounds until it falls.",
+     "bosses/threat bosses/expeditions combat/damage combat/buffs-debuffs"),
+    (1, "threat", "Threat & Contribution", "Threat decides whom the boss attacks. Contribution decides how many XP you get.",
+     "bosses/encounters bosses/expeditions combat/damage"),
+    (1, "expeditions", "Expeditions", "A guild fights its way through several rooms to a final boss.",
+     "bosses/encounters bosses/threat combat/actions combat/hit-chance"),
+    (2, "combat", "PvP Combat", "Fights between two players follow the rules of a hunt with a few differences.",
+     "pvp/elo combat/hit-chance combat/damage combat/actions"),
+    (2, "elo", "ELO & Matchmaking", "A win against a stronger player is worth more. The rating also decides who can fight whom.",
+     "pvp/combat combat/hit-chance"),
+];
+
+fn article(index: usize) -> String {
+    match index {
+        0 => combat::damage_page(),
+        1 => combat::hit_page(),
+        2 => combat::crit_page(),
+        3 => combat::actions_page(),
+        4 => combat::effects_page(),
+        5 => combat::defence_page(),
+        6 => combat::prefix_page(),
+        7 => growth::levels_page(),
+        8 => growth::efficiency_page(),
+        9 => growth::talents_page(),
+        10 => growth::turns_page(),
+        11 => growth::health_page(),
+        12 => growth::stamina_page(),
+        13 => growth::mana_page(),
+        14 => growth::flee_page(),
+        15 => goods::rarity_page(),
+        16 => goods::drops_page(),
+        17 => goods::forge_page(),
+        18 => goods::durability_page(),
+        19 => goods::inventory_page(),
+        20 => goods::crafts_page(),
+        21 => goods::gathering_page(),
+        22 => goods::salvage_page(),
+        23 => wild::sites_page(),
+        24 => wild::roles_page(),
+        25 => wild::probability_page(),
+        26 => wild::rooms_page(),
+        27 => wild::tiers_page(),
+        28 => wild::zones_page(),
+        29 => war::bosses_page(),
+        30 => war::threat_page(),
+        31 => war::expeditions_page(),
+        32 => war::duel_page(),
+        33 => war::rating_page(),
+        _ => String::new(),
+    }
+}
+
+pub struct Page {
+    pub title: &'static str,
+    pub body: String,
+}
+
+#[cfg(test)]
+fn address(index: usize) -> Option<String> {
+    let (section, slug, _, _, _) = PAGES.get(index)?;
+    Some(format!("{}/{}", SECTIONS.get(*section)?.0, slug))
+}
+
+fn find(path: &str) -> Option<usize> {
+    let (section, slug) = path.split_once('/')?;
+    PAGES.iter().position(|p| SECTIONS[p.0].0 == section && p.1 == slug)
+}
+
+/// Links to all pages of one section.
+fn links(out: &mut String, section: usize, current: Option<usize>) {
+    out.push_str("<ul>");
+    for (i, p) in PAGES.iter().enumerate() {
+        if p.0 != section { continue; }
+        let _ = write!(out, "<li><a href=\"/wiki/{}/{}\"{}>{}</a></li>", SECTIONS[section].0, p.1,
+            if current == Some(i) { " aria-current=\"page\"" } else { "" }, p.2.replace('&', "&amp;"));
+    }
+    out.push_str("</ul>");
+}
+
+fn index() -> Page {
+    let mut body = String::from("<h1>Game Wiki</h1><p>The rules of this local game, with its real numbers. Choose a page.</p><div class=\"wiki-index\">");
+    for (i, (_, name, about)) in SECTIONS.iter().enumerate() {
+        let _ = write!(body, "<section class=\"panel\"><h2>{}</h2><p>{}</p>", name.replace('&', "&amp;"), about);
+        links(&mut body, i, None);
+        body.push_str("</section>");
+    }
+    body.push_str("</div>");
+    Page { title: "Game Wiki", body }
+}
+
+/// The page at an address, without the frame that all game pages share.
+pub fn read(path: &str) -> Option<Page> {
+    if path == "/wiki" { return Some(index()); }
+    let found = find(path.strip_prefix("/wiki/")?)?;
+    let (section, _, title, summary, related) = PAGES[found];
+    let mut body = String::from("<div class=\"wiki\"><details class=\"panel\"><summary>All pages</summary><nav aria-label=\"Wiki\">");
+    for (i, (_, name, _)) in SECTIONS.iter().enumerate() {
+        let _ = write!(body, "<h2>{}</h2>", name.replace('&', "&amp;"));
+        links(&mut body, i, Some(found));
+    }
+    let _ = write!(body, "</nav></details><article class=\"panel content\"><small><a href=\"/wiki\">Wiki</a> › {}</small><h1>{}</h1><p>{}</p>",
+        SECTIONS[section].1.replace('&', "&amp;"), title.replace('&', "&amp;"), summary);
+    body.push_str(&paper::render(&article(found)));
+    body.push_str("<h2>Related pages</h2><ul>");
+    for other in related.split(' ') {
+        if let Some(i) = find(other) {
+            let _ = write!(body, "<li><a href=\"/wiki/{}\">{}</a></li>", other, PAGES[i].2.replace('&', "&amp;"));
+        }
+    }
+    body.push_str("</ul></article></div>");
+    Some(Page { title, body })
+}
+
+#[cfg(test)]
+mod tests;

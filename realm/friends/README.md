@@ -8,7 +8,7 @@ Two people can play separate characters on the same machine, send each other a r
 
 Open only the game in the browser profile where you play. Browsers do not separate cookies by port, so another program that serves a page on this computer could collect your session if you opened it there. If every page answers **Request refused**, check that you opened the printed address and not `localhost`. Otherwise another program may have set a cookie the game does not accept. Clear the cookies for this address and sign in again.
 
-The game also answers one request at a time. A stuck local connection can hold up everyone.
+The game answers one request at a time, but a connection that is stuck or slow [holds up nobody](../connections/README.md).
 
 ## Start a group
 
@@ -24,7 +24,7 @@ In the directory that contains the built `play` launcher, run the following with
 4. As Briar, open **Friends** and choose **Accept** under incoming requests. Then open **Friends** again as Alder. Both players can see the same friendship. Each keeps their own equipment, bank, travel and save. **Profile** shows a friend's level and what they wear, and nobody else can open it.
 5. A player can cancel an outgoing request or decline a received one. Both sides see how long ago it was sent. Removing a friend allows a later request. Blocking removes any friendship or request between the two players. Unblocking does not recreate it.
 
-The first launch accepts 2 to 64 names, each with 3 to 32 ASCII letters, digits or underscores. Names must be distinct even if capitalization differs. Each account has one character. **Sign out** ends your session immediately. If a form is out of date, open the page again from its link. Refreshing would only resend the old form. The list may have changed in another player's browser.
+The first launch accepts 2 to 64 names, each with 3 to 32 ASCII letters, digits or underscores. Names must be distinct even if capitalization differs. Each account has one permanent character, and one more in each [season](../seasons/README.md) that it joins. **Sign out** ends your session immediately. A form is out of date once something has changed between you and that player, perhaps in the other browser. Open the page again from its link. Refreshing would only resend the old form.
 
 If the very first launch is cut off before it prints an address, the next one may report `DIRECTORY_NOT_EMPTY`. Choose another new directory. Nobody has played in the first one yet. If anyone has ever joined that world, stop and restore your backup instead.
 
@@ -35,6 +35,8 @@ Stop the game before copying or backing up the whole directory. Keep the roster 
 ```sh
 ./play --party "$HOME/.local/share/pocketrealm-friends"
 ```
+
+After the invitations every start prints a line with `Host` and a code. It opens [the desk of the host](../operations/README.md), where you help members, start events, answer reports and pause the game. Keep it to yourself.
 
 Everyone signs in again after a restart. The game prints new invitations only for members without an account. The original [solo launch](../README.md#build-and-launch) continues to work separately. The shared actions are requests, friendships, blocks and [letters](../mail/README.md). [Rankings](../standings/README.md) compare the players in the group, and [world bosses](../encounters/README.md) are fought together. The group also has the same [world events](../worldevents/README.md) and one [roulette table](../casino/README.md). All other battles, items and resources remain personal.
 

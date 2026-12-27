@@ -7,7 +7,6 @@ The root has 4,999 supplied kills. The named owner already has an earned
 award, a paid point reward, a starter buckler and 24 spare legacy gloves.
 Neither history is a projection of play from creation.
 """
-import argparse
 from contextlib import nullcontext
 from hashlib import sha256
 from html import unescape
@@ -20,7 +19,7 @@ import arrival_restart as named
 from artisan_restart import PIN, birth
 from badge_restart import must_detect
 from build_restart import journal, player
-from compare import ROOT, canonical, check, request
+from compare import ROOT, check, request, restart_cli
 from forge_restart import ROLL, UP
 from gear_restart import EQUIP, FIGHT, REMOVE
 from hunt_bench import mouse
@@ -233,6 +232,7 @@ def audit(raw, at):
 
 def offered(page, attempt):
     path, args = attempt
+    args = named.priced(args)
     forms = re.findall(r"<form\b.*?</form>", page.html, re.S)
     check("parsed forms", len(forms), len(page.forms))
     matches = []
@@ -314,10 +314,12 @@ def controls(games, bad, plan):
         check("bounded save", len(raw) <= LIMIT and raw.endswith(b"\n") and raw.count(b"\n") == 1, True)
 
     html = ('<form method="post" action="/play/achievement-claim"><input type="hidden" name="rev" value="9">'
+            '<input type="hidden" name="terms" value="0-0-0">'
             '<input type="hidden" name="achievement" value="54"><button>Claim gear</button></form>')
     attempt = form("", 9, CLAIM, achievement=AWARD)
     offered(named.Page(html), attempt)
-    for wrong in (html*2, html.replace('"9"', '"8"'), html.replace("54", "57"), html.replace("gear", "points")):
+    for wrong in (html*2, html.replace('"9"', '"8"'), html.replace("0-0-0", "5-0-0"),
+                  html.replace("54", "57"), html.replace("gear", "points")):
         must_detect("wrong form", offered, named.Page(wrong), attempt)
     title, item = plan["name"], tracked(1, KIND, 5)
     message = f"Reward claimed · Legendary {title} #{item}"
@@ -519,17 +521,4 @@ def run(game, binary=None, assets=None):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--reference-only", action="store_true")
-    parser.add_argument("--game", type=Path, default=ROOT / "game")
-    parser.add_argument("binary", type=Path, nargs="?")
-    parser.add_argument("assets", type=Path, nargs="?")
-    args = parser.parse_args()
-    if args.reference_only:
-        if args.binary or args.assets:
-            parser.error("--reference-only takes no binary or assets")
-        print(canonical(run(args.game)))
-    else:
-        if not args.binary or not args.assets:
-            parser.error("supply BINARY ASSETS or --reference-only")
-        print(canonical(run(args.game, args.binary.resolve(), args.assets.resolve())))
+    restart_cli(__doc__, run, ROOT / "game")

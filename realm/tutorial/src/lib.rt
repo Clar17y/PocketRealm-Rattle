@@ -1,0 +1,138 @@
+//! The guide after the first day. A form for the talent, the template or the
+//! points needs what the character shows. Whether the first weapon is owned
+//! and worn, for steps 2 and 3, is checked by the caller, which knows the bag.
+//! Steps 6 to 11 follow from the saved action itself.
+
+#[cfg(test)]
+mod tests;
+mod text;
+
+pub use text::{Lesson, lesson};
+
+pub const EXPLORE: u32 = 6;
+pub const DONE: u32 = 12;
+
+pub const EXPLORED: u32 = 1;
+pub const CLEARED: u32 = 2;
+pub const GATHERED: u32 = 3;
+pub const ARRIVED: u32 = 4;
+pub const CRAFTED: u32 = 5;
+
+pub const AMBUSH: u32 = 50;
+
+#[total]
+pub fn active(step: u32) -> bool
+    ensures exact { result ≡ specs.active step }
+{
+    step < arrival::FINISHED
+}
+
+#[total]
+fn proven(requested: u32, talent: bool, template: bool, spent: bool) -> bool
+    ensures exact { result ≡ specs.proven requested talent template spent }
+{
+    if requested < 4 { true }
+    else if requested == 4 { talent }
+    else if requested == 5 { template }
+    else if requested == 6 { spent }
+    else { requested > DONE }
+}
+
+/// 0 accepts, 1 is INVALID_STEP and 2 is TUTORIAL_COMPLETE.
+#[total]
+pub fn request(step: u32, requested: u32, talent: bool, template: bool, spent: bool) -> u32
+    requires position { step ≤ 14 }
+    requires wire { requested ≤ 14 }
+    ensures exact { result ≡ specs.answer step requested talent template spent }
+    ensures range { result ≤ 2 }
+    ensures ended { result ≡ 0 → step < 13 }
+    ensures skip { (step < 13) × (requested ≡ 14) → result ≡ 0 }
+    ensures deeds { (7 ≤ requested) × (requested ≤ 12) → 1 ≤ result }
+{
+    let route = arrival::tutorial(step, requested);
+    if route == 0 && !proven(requested, talent, template, spent) { 1 } else { route }
+}
+
+#[total]
+fn deed(step: u32) -> u32
+    ensures exact { result ≡ specs.deed step }
+    ensures early { step < 6 → result ≡ 0 }
+    ensures late { 12 ≤ step → result ≡ 0 }
+{
+    match step {
+        6 => EXPLORED,
+        7 => CLEARED,
+        8 => GATHERED,
+        9 => ARRIVED,
+        10 => CRAFTED,
+        11 => CRAFTED,
+        _ => 0,
+    }
+}
+
+/// One saved action moves the guide at most one step.
+#[total]
+pub fn after(step: u32, done: u32) -> u32
+    requires position { step ≤ 14 }
+    ensures exact { result ≡ specs.after step done }
+    ensures range { result ≤ 14 }
+    ensures single { (step ≤ result) × (result ≤ step + 1) }
+    ensures early { step < 6 → result ≡ step }
+    ensures late { 12 ≤ step → result ≡ step }
+{
+    if done != 0 && done == deed(step) { step + 1 } else { step }
+}
+
+#[total]
+pub fn guided(step: u32) -> bool
+    ensures exact { result ≡ specs.guided step }
+{
+    step == EXPLORE
+}
+
+#[total]
+pub fn cost(special: bool, offer: u32) -> u32
+    ensures exact { result ≡ specs.cost special offer }
+{
+    if special { 100 } else { offer }
+}
+
+/// The difference to the cost comes back after a loss.
+#[total]
+pub fn used(won: bool) -> u32
+    ensures exact { result ≡ specs.used won }
+    ensures refundable { (1 ≤ result) × (result ≤ 100) }
+{
+    if won { 100 } else { AMBUSH }
+}
+
+/// The caller supplies the first enemy of the region's own list.
+#[total]
+pub fn foe(zone: u32, first: u32) -> u32
+    ensures exact { result ≡ specs.foe zone first }
+{
+    if zone == 1 { 1 } else { first }
+}
+
+#[total]
+fn least(step: u32) -> u32
+    requires position { step ≤ 14 }
+    ensures exact { result ≡ specs.least step }
+{
+    if step == arrival::SKIPPED { 11 } else { step + 4 }
+}
+
+/// `first` is the step in the older record of the first day. A flag of 1
+/// marks the Forest Edge report as guided, 2 the report of another region.
+#[total]
+pub fn stored(first: u32, step: u32, flag: u32, version: u32) -> bool
+    ensures exact { result ≡ specs.stored first step flag version }
+    ensures origin { result ≡ true → first ≡ 5 }
+    ensures position { result ≡ true → (6 ≤ step) × (step ≤ 14) }
+    ensures age { result ≡ true → 10 ≤ version }
+    ensures mark { (result ≡ true) × (1 ≤ flag) → (flag ≤ 2) × (7 ≤ step) }
+{
+    if first != 5 || step < EXPLORE || step > arrival::SKIPPED { return false; }
+    if version < least(step) { return false; }
+    if flag == 0 { true } else if flag > 2 { false } else { step > EXPLORE }
+}

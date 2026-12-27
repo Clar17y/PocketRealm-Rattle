@@ -68,8 +68,10 @@ def battle():
             'Your HP 70 → 94 · Enemy HP 8 → 0<br>Stamina 103 → 64 · Mana 53 → 38'
             '<p>Melee 1 · Ranged 1 · Magic 1</p><small>Combat template · 4 steps</small>')
     for i, (action, hit, taken, hp, enemy, stamina, mana) in enumerate(rows, 1):
-        html += (f"<details><summary>Round {i} · {labels[action]} <span>{hp} HP · {enemy} HP</span></summary>"
-                 f"<p>{hit} damage</p><p>{taken} damage</p>")
+        html += f"<details><summary>Round {i} · {labels[action]} <span>{hp} HP · {enemy} HP</span></summary>"
+        for side, damage in ((1, taken), (0, hit)):
+            amount = f" · {damage} final" if damage else ""
+            html += f'<p data-side="{side}" data-damage="{damage}">{amount}<small>You {hp} HP</small></p>'
         if i == 1:
             html += "<p>Consumed 1 × Minor Health Potion</p><p>Restored 50 HP</p>"
         html += f"<p>{hp} HP · {stamina} stamina · {mana} mana</p></details>"
@@ -83,7 +85,7 @@ def body(name, mode):
     html = f'<a href="{base}/">{name}</a><a href="/characters">Characters</a><div class="layout">'
 
     def form(path, **extra):
-        fields = dict(player=name, rev=rev, **extra)
+        fields = dict(player=name, rev=rev, terms="0-0-0", **extra)
         inputs = "".join(f'<input type="hidden" name="{k}" value="{v}">' for k, v in fields.items())
         return f'<form method="post" action="{base}{path}">{inputs}</form>'
 
@@ -131,7 +133,8 @@ class Workload(unittest.TestCase):
         for mode, markers in (
             ("hunt", ("templates/1", "Mana above 70%", "Carried potions · 1", 'value="1"', 'value="42"')),
             ("fight", ("Victory", "Round 8", "Restored 50", "Consumed 1", "Fire Bolt", "1 × Rat Tail",
-                       "+3 Melee", "+1 Magic", "+0 character", "94 HP · 64", "6 damage", "Save 43", "63,950")),
+                       "+3 Melee", "+1 Magic", "+0 character", "94 HP · 64", "6 final", 'data-damage="6"',
+                       "<small>You ", "Save 43", "63,950")),
             ("talents", ("talent-36", "1 available", "play/respec", 'value="Hunter_01"')),
             ("reset", ("6 available", "5 points refunded", "50,000 turns", "13,950")),
             ("replay", ("4 steps", "Magic 1", "Save 44", "Round 10", "Field Mouse")),
@@ -175,7 +178,7 @@ class Workload(unittest.TestCase):
                 self.assertEqual((port, path, form, calls), (42, "/characters", None, 0))
                 return 200, directory.encode()
             self.assertEqual((port, path, dict(form), calls),
-                             (42, "/c/Hunter_20/play/fight", dict(player="Hunter_20", rev="42", mob="1"), 100))
+                             (42, "/c/Hunter_20/play/fight", dict(player="Hunter_20", rev="42", terms="0-0-0", mob="1"), 100))
             if fault == "stale write":
                 stamps[save] += 1
             return (200 if fault == "stale" else 409), b"<small>STALE_FORM</small>"
@@ -185,7 +188,8 @@ class Workload(unittest.TestCase):
             i, j = divmod(calls, 5)
             plan, mode = self.cycles[i], MODES[j]
             name = plan.name
-            fields = {"fight": dict(player=name, rev="42", mob="1"), "reset": dict(player=name, rev="43")}
+            fields = {"fight": dict(player=name, rev="42", terms="0-0-0", mob="1"),
+                      "reset": dict(player=name, rev="43", terms="0-0-0")}
             self.assertEqual((port, path, None if form is None else dict(form)),
                              (42, "/c/" + name + PATHS[j], fields.get(mode)))
             calls += 1

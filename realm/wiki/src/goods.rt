@@ -1,0 +1,379 @@
+//! Rarity, finds, the forge, wear, prices and storage. Then crafting and
+//! gathering. Every number is asked from the kernels that settle these things.
+use crate::combat::{bonus_range, step};
+use crate::paper::{F, decimal, fill, fp, percent, whole};
+use crate::wild::extreme;
+
+pub const RANKS: [&str; 5] = ["Common", "Uncommon", "Rare", "Epic", "Legendary"];
+const SLOTS: [&str; 12] = ["Main hand", "Off hand", "Head", "Chest", "Legs", "Boots",
+    "Gloves", "Belt", "Ring", "Neck", "Charm", "Backpack"];
+/// Names of the bonus values in the order of the kernel. Zero is padding.
+const VALUES: [&str; 13] = ["", "Attack", "Magic power", "Ranged power", "Armour", "HP", "Dodge", "Accuracy",
+    "Luck", "Magic Defence", "Critical chance", "Critical damage", "Inventory slots"];
+/// Any time that the kernels accept, 1 January 2000.
+pub const NOW: u64 = 946_684_800_000;
+
+/// What a bonus of an item can raise. A weapon has one kind of power.
+fn choices(slot: u32, attack: u32, magic: u32, ranged: u32) -> String {
+    let (kind, place) = smith::category(slot);
+    let mut code = bonuses::pool(kind, place, attack, magic, ranged, 1, 1);
+    let mut names = Vec::new();
+    while code > 0 {
+        names.push(VALUES.get((code % 16) as usize).copied().unwrap_or(""));
+        code /= 16;
+    }
+    names.join(", ")
+}
+
+/// Number of bonus values of an item whose rarity counts from zero.
+fn values_of(rank: u32) -> u32 { bonuses::count(bonuses::pool(1, 1, 1, 0, 0, 0, 0), rank.min(4)) }
+
+pub fn rarity_page() -> String {
+    let mut ranks = String::new();
+    for (i, name) in RANKS.iter().enumerate() {
+        ranks.push_str(&format!("\n| {} | {}", name, values_of(i as u32)));
+    }
+    let mut slots = format!("\n| Melee weapon | {}\n| Ranged weapon | {}\n| Magic weapon | {}",
+        choices(1, 1, 0, 0), choices(1, 0, 0, 1), choices(1, 0, 1, 0));
+    for (i, name) in SLOTS.iter().enumerate().skip(1) {
+        slots.push_str(&format!("\n| {} | {}", name, choices(i as u32 + 1, 0, 0, 0)));
+    }
+    let share = bonus_range(1, 100);
+    let least = bonus_range(1, 0).0;
+    let (chance, damage) = (bonus_range(10, 0), bonus_range(11, 0));
+    fill("= Five rarities
+| Rarity | Bonus values{}
+The rarity itself changes nothing but the number of bonus values, the [price](items/durability), the [repairs](items/durability), the size of a [backpack](items/inventory) and the chances and costs in the [forge](items/forge).
+= What a bonus can raise
+Each bonus value picks one entry of the list of its slot. The same entry can come more than once and adds up.
+| Item | Possible bonus values{}
+= How much it adds
+Most bonuses add {} to {} of the item's own value, and at least {}. Two kinds have a range of their own:
+| Bonus | Lowest | Highest
+| Critical chance | +{} | +{}
+| Critical damage | +{} | +{}
+= Where rare items come from
+- [Crafting](crafting/crits) can make an item up to {}.
+- The [forge](items/forge) raises an item one step at a time, up to {}.
+- A [hidden cache](items/drops) can hold an item of any rarity. It comes without bonus values. A reroll in the forge adds them.
+- For the last achievement of each family of opponents you can claim a legendary item. It has no bonus values either.
+= Which Luck counts
+Points in the attribute Luck and Luck on equipment do not help in the same places:
+| For | Attribute | Equipment
+| Rarity from a [hidden cache](items/drops) | yes | no
+| [Critical crafts](crafting/crits) | no | yes
+| [Gems while gathering](crafting/gathering) | no | yes
+| [Forge upgrades](items/forge) | yes | yes",
+        &[ranks, slots, percent(share.0 / fp(100), 0), percent(share.1 / fp(100), 0), decimal(least),
+          percent(chance.0, 0), percent(chance.1, 0), percent(damage.0, 0), percent(damage.1, 0),
+          RANKS[3].to_string(), RANKS[4].to_string()])
+}
+
+/// Which share of all draws gives each rarity for an amount of Luck.
+fn cache_odds(luck: u32) -> [F; 5] {
+    let half = fp(65_536);
+    let mut odds = [fp(0); 5];
+    let mut before = 0u64;
+    for (i, share) in odds.iter_mut().enumerate() {
+        // A higher draw never gives a lower rarity.
+        let (mut low, mut high) = (before, 1u64 << 32);
+        while low < high {
+            let middle = (low + high) / 2;
+            if fortune::rewarded(luck, middle as u32) as usize > i + 1 { high = middle; } else { low = middle + 1; }
+        }
+        let count = low - before;
+        *share = (fp((count / 65_536) as u32) + fp((count % 65_536) as u32) / half) / half;
+        before = low;
+    }
+    odds
+}
+
+pub fn drops_page() -> String {
+    let mut sample = String::new();
+    let mut name = "";
+    if let Some(mob) = roster::mob(0) {
+        name = mob.name;
+        for slot in 0..mob.drops {
+            let Some(row) = roster::loot(0, slot) else { continue };
+            let Some(item) = roster::item(row.item) else { continue };
+            let amount = if row.low == row.high { whole(row.low as u64) } else { format!("{}–{}", row.low, row.high) };
+            sample.push_str(&format!("\n| {} | {}% | {}", item.name, row.chance_percent, amount));
+        }
+    }
+    let mut odds = String::new();
+    for luck in [0u32, 10, 25, 50, 100] {
+        odds.push_str(&format!("\n| {}", luck));
+        for share in cache_odds(luck) { odds.push_str(&format!(" | {}", percent(share, 1))); }
+    }
+    let trophies = |draw: u32| whole(encounters::trophies(true, true, draw.min(2)) as u64);
+    fill("= Opponents
+Every kind of opponent has its own list of materials, potions and gems. After a victory each entry of the list is rolled for itself, so you can find several things or nothing. The list of a {}:
+| Item | Chance | Amount{}
+Opponents never drop equipment. Neither your Luck nor a [prefix](combat/mob-prefixes) nor the level of the opponent nor a world event changes these chances.
+= Hidden caches
+A cache that you find while exploring holds gems and sometimes a piece of equipment. The rarity of this piece depends on your attribute Luck. Luck on equipment does not count here.
+| Luck | Common | Uncommon | Rare | Epic | Legendary{}
+= Other finds
+- The chest of an [encounter site](exploration/encounter-sites) holds materials, potions, sometimes a recipe and rarely a common piece of equipment.
+- A [world boss](bosses/encounters) leaves {} to {} trophies for everybody who took part.",
+        &[name.to_string(), sample, odds, trophies(0), trophies(2)])
+}
+
+fn upgrade(rank: u32, luck: u32) -> (u32, F) {
+    match forge::quote(false, rank + 1, luck, 0, 0, false, 0) {
+        Ok(terms) => (terms.cost, terms.chance),
+        Err(_) => (0, fp(0)),
+    }
+}
+
+pub fn forge_page() -> String {
+    let mut upgrades = String::new();
+    let mut rerolls = String::new();
+    for k in 0..5u32 {
+        let name = RANKS[k as usize];
+        if k < 4 {
+            let (cost, chance) = upgrade(k, 0);
+            upgrades.push_str(&format!("\n| {} | {} | {} | {} | {}", name, RANKS[k as usize + 1],
+                percent(chance, 0), percent(upgrade(k, 1000).1, 0), whole(cost as u64)));
+        }
+        if let Ok(terms) = forge::quote(true, k + 1, 0, 0, 0, false, 0) {
+            rerolls.push_str(&format!("\n| {} | {}", name, whole(terms.cost as u64)));
+        }
+    }
+    let mut discounts = String::new();
+    let free = step(|n| if rarity::discounted(100, n, 0) == 0 { 1 } else { 0 }).min(100);
+    for n in 0..free + 1 { discounts.push_str(&format!("\n| {} | {}%", n, rarity::discounted(100, n, 0))); }
+    let point = upgrade(0, 1).1 - upgrade(0, 0).1;
+    let most = upgrade(0, 1000).1 - upgrade(0, 0).1;
+    let lucky = tokens::product(tokens::LUCK);
+    let safe = tokens::product(tokens::PROTECTION);
+    let price = |p: &Option<tokens::Product>| whole(p.map_or(0, |p| p.cost) as u64);
+    fill("The forge is in every town. It takes weapons and other equipment that you do not wear.
+= Upgrade
+An upgrade raises the rarity by one step and adds one [bonus value](items/rarity). The old ones stay. You also give up a second item of the same rarity: a weapon for a weapon, any other piece for any other piece.
+! When an upgrade fails, both items are gone.
+> chance = base + Luck × {}, at most +{}
+Here the Luck of your attributes and of your equipment counts together.
+| From | To | Base | With the most Luck | Turns{}
+= Reroll
+A reroll replaces all bonus values with new ones and keeps the rarity. It always works. It takes a second copy of the same item with the same rarity. A common item has nothing to reroll.
+| Rarity | Turns{}
+= Discount
+If you know the recipe of the item and your crafting skill is higher than the recipe asks for, an upgrade costs fewer turns. A reroll always costs the full price.
+| Levels above the recipe | Price of an upgrade{}
+= Scrolls
+The quest shop sells two scrolls for the forge:
+- {} for {} tokens: the chance of your next {} upgrades is {} times as high, at most 100%.
+- {} for {} tokens: your item survives the next failed upgrade. The second item is still lost.
+= Vex
+In a private group you can trade [boss trophies](bosses/encounters) with Vex. Once for each piece he raises its maximum [durability](items/durability) by {} and repairs it. He can also put a stone into a piece that a boss taught you to make. An upgrade keeps the values of the stone, a reroll removes them for good.",
+        &[percent(point, 1), percent(most, 0), upgrades, rerolls, discounts,
+          lucky.map_or("", |p| p.name).to_string(), price(&lucky), whole(lucky.map_or(0, |p| p.uses) as u64),
+          whole(lucky.map_or(0, |p| p.amount) as u64 / 100),
+          safe.map_or("", |p| p.name).to_string(), price(&safe), percent(tempered(), 0)])
+}
+
+/// How much Vex adds to the durability of a piece.
+fn tempered() -> F {
+    let kind = of_tier(1);
+    let full = wardrobe::piece(kind).map_or(1, |p| p.durability).max(1);
+    fp(vex::temper(kind, full).unwrap_or(full)) / fp(full) - fp(1)
+}
+
+/// The first catalogue piece of a tier that can wear.
+fn of_tier(tier: u32) -> u32 {
+    (1..wardrobe::COUNT + 1).find(|&k| wardrobe::piece(k).is_some_and(|p| p.tier == tier && p.durability > 0)).unwrap_or(0)
+}
+
+pub fn durability_page() -> String {
+    // Durability is stored in hundredths. A hundred hits show the wear of one.
+    let lost = |special: bool| 10_000 - upkeep::wear(10_000, 100, 100, special).remaining;
+    let hit = fp(lost(false)) / fp(10_000);
+    let more = fp(lost(true)) / fp(lost(false).max(1));
+    let warning = (1..100u32).find(|&p| upkeep::wear(p * 100 + 3, 100, 1, false).warning).unwrap_or(0);
+    let mut repairs = String::new();
+    for tier in 1..6u32 {
+        let kind = of_tier(tier);
+        repairs.push_str(&format!("\n| {} | {} | {}", tier, upkeep::cost(kind, false), upkeep::cost(kind, true)));
+    }
+    let kind = of_tier(5);
+    let full = wardrobe::piece(kind).map_or(1, |p| p.durability).max(1);
+    let base = upkeep::price(kind, 1, full * 100, full).max(1);
+    let mut ranks = String::new();
+    for (i, name) in RANKS.iter().enumerate() {
+        let rank = i as u32 + 1;
+        let most = 100u32.saturating_sub(upkeep::repair(100, rank, u32::MAX));
+        let loss = if most == 1 { "1".to_string() } else { format!("1–{}", most) };
+        ranks.push_str(&format!("\n| {} | {} | {}×", name, loss, upkeep::price(kind, rank, full * 100, full) / base));
+    }
+    // The share of its durability below which a piece loses value.
+    let sound = (1..101u32).find(|&p| upkeep::price(kind, 5, full * p, full) == upkeep::price(kind, 5, full * 100, full)).unwrap_or(0);
+    fill("= Wear
+Your weapon wears with every hit you land, everything else with every hit you take. One hit costs {} points of durability. Outside encounter sites it is {} times as much against opponents with a [prefix](combat/mob-prefixes) and against [elites](exploration/mob-roles). In the [Arena](pvp/combat) every damage counts, also damage over time, for both sides. [World bosses](bosses/encounters), [expeditions](bosses/expeditions), training and fights with a friend cost nothing.
+A warning appears when a piece falls to {}% of its maximum. At 0 it is broken and gives you nothing until it is repaired. During a fight, or one room of an encounter site, its values stay as they were at the start.
+= Repair
+A repair restores a piece completely, but its maximum shrinks a little every time. When the maximum reaches 0, the piece is gone.
+| Tier | Turns | Turns when broken{}
+The rarity decides how much the maximum can shrink and what the piece is worth:
+| Rarity | Maximum lost by a repair | Sale price{}
+In the lists of possible losses 1 is twice as likely as every other number.
+= Selling
+> price = base price × factor of the rarity
+Below {}% of its maximum a piece loses value:
+> price = price × durability ÷ maximum, rounded down, at least {} gold
+You sell in a town. Pieces that you wear, that lie in your stash or that are soulbound cannot be sold.",
+        &[decimal(hit), decimal(more), whole(warning as u64), repairs, ranks, whole(sound as u64),
+          whole(upkeep::price(kind, 1, 0, full) as u64)])
+}
+
+pub fn inventory_page() -> String {
+    let slots = |tier: u32, rank: u32, belt: u32, champion: u32| inventory::capacity(tier.min(5), rank.min(4), belt.min(8), champion.min(1), 0).slots;
+    let base = slots(0, 0, 0, 0);
+    let mut packs = String::new();
+    for tier in 1..6u32 {
+        packs.push_str(&format!("\n| {}", tier));
+        for rank in 0..5u32 { packs.push_str(&format!(" | +{}", slots(tier, rank, 0, 0).saturating_sub(base))); }
+    }
+    let minutes = step(|m| if pack::active(NOW, NOW + m as u64 * 60_000) { 0 } else { 1 });
+    fill("= Slots
+> slots = {} + backpack + belt + {} for a Champion
+Materials, potions and gems of one kind share a slot, whatever their number. Every other item needs its own. Things that you wear or keep in your stash need none.
+= Backpack
+Its tier and its rarity decide. Bonus values of a backpack do not add slots.
+| Tier | Common | Uncommon | Rare | Epic | Legendary{}
+= Belt
+Every [bonus value](items/rarity) of the kind Inventory slots on your belt adds {}. No belt has slots of its own.
+= Full
+Finds that do not fit wait for {} minutes. Make room and pick them up in this time, or they are lost.",
+        &[whole(base as u64), whole((slots(0, 0, 0, 1) - base.min(slots(0, 0, 0, 1))) as u64), packs,
+          decimal(bonus_range(12, 0).1), whole(minutes as u64)])
+}
+
+/// Chances of a craft some levels above its recipe, asked like the smith does.
+fn craft_odds(above: u32, luck: u32, champion: bool) -> craft::Crit {
+    let z = fp(0);
+    let t = (z, z, z, z, z, z, z, z);
+    craft::crit(1, 1, (1, 0, 0, 0, 0, 0, 0, 0, 0, 0), above.min(100), 0, luck.min(1000), 1, smith::factor(champion),
+        0, 0, 0, t, t)
+}
+
+/// "base + levels × a + Luck × b, at most c" for one of the three chances.
+fn craft_rule(value: impl Fn(&craft::Crit) -> F) -> String {
+    let base = value(&craft_odds(0, 0, false));
+    let level = (value(&craft_odds(10, 0, false)) - base) / fp(10);
+    let luck = (value(&craft_odds(0, 10, false)) - base) / fp(10);
+    format!("{} + levels above × {} + Luck × {}, at most {}", percent(base, 3), percent(level, 3), percent(luck, 3),
+        percent(value(&craft_odds(100, 1000, false)), 1))
+}
+
+pub fn crafts_page() -> String {
+    let mut rows = String::new();
+    for above in [0u32, 5, 10, 25, 50] {
+        let c = craft_odds(above, 0, false);
+        rows.push_str(&format!("\n| {} | {} | {} | {} | {}", above, percent(fp(1) - c.crit, 2),
+            percent(c.crit - c.rare, 2), percent(c.rare - c.epic, 2), percent(c.epic, 2)));
+    }
+    let (mut low, mut high) = (u32::MAX, 0);
+    for i in 0..artisan::COUNT {
+        let Some(r) = artisan::recipe(i) else { continue };
+        low = low.min(r.turns);
+        high = high.max(r.turns);
+    }
+    let sample = smith::roll(1, 1, 1, 0, false, 1).map_or(1, |r| r.maximum).max(1);
+    let lasting = |level: u32| smith::roll(1, level.max(1).min(100), 1, 0, false, 1).map_or(sample, |r| r.maximum);
+    let above = step(|n| lasting(1 + n));
+    let bonus = fp(craft_scaled()) / fp(1000);
+    fill("Materials and potions never turn out better.
+= Chances
+Levels above are your skill level minus the level of the recipe. Luck is the Luck of your equipment. The Luck of your attributes does not count here.
+> critical = {}
+> rare or better = {}
+> epic = {}
+One roll decides all three, so the chances overlap. A craft that is not critical is common. This is what you get without Luck:
+| Levels above | Common | Uncommon | Rare | Epic{}
+For a Champion each chance is {} times as high, with the same limits. Crafting never gives a legendary item.
+= Bonus values
+An uncommon craft has {} [bonus value](items/rarity), a rare one {} and an epic one {}.
+= Durability
+Every {} levels above the recipe add {} to the maximum durability.
+= Price
+Each recipe has its own price, from {} to {} turns.",
+        &[craft_rule(|c| c.crit), craft_rule(|c| c.rare), craft_rule(|c| c.epic), rows, decimal(bonus),
+          whole(values_of(1) as u64), whole(values_of(2) as u64), whole(values_of(3) as u64),
+          whole(above as u64), percent(fp(lasting(1 + above).saturating_sub(sample)) / fp(sample), 0), whole(low as u64), whole(high as u64)])
+}
+
+/// The factor of a Champion in thousandths.
+fn craft_scaled() -> u32 {
+    let share: F = craft_odds(0, 0, true).crit / craft_odds(0, 0, false).crit;
+    core::num::casts::FloatCast::cast((share * fp(1000)).round())
+}
+
+/// Ten actions at a fresh node of level one, without luck.
+fn harvested(above: u32, champion: bool) -> Option<harvest::Yield> {
+    harvest::gather_with_luck(0, 1, field::Node { remaining: 80, decayed: 0 }, NOW, NOW, 300, 1 + above.min(99), champion, 1, 0).ok()
+}
+
+/// Turns of an action while the worst event lasts, alone or together with one
+/// that is everywhere.
+fn poorest(both: bool) -> u32 {
+    let left = |percent: u32| fp(100 - percent.min(99)) / fp(100);
+    let (zone, wide) = (extreme(10, false), extreme(10, true));
+    let event = if both { left(zone) * left(wide) } else { left(zone.max(wide)) };
+    harvest::gather_under(0, 1, field::Node { remaining: 80, decayed: 0 }, NOW, NOW, 300, 1, false, 1, 0, event, 0)
+        .map_or(0, |y| y.spent / y.actions.max(1))
+}
+
+pub fn gathering_page() -> String {
+    let mut rows = String::new();
+    for above in [0u32, 5, 10, 25, 50] {
+        let y = harvested(above, false).map_or(fp(0), |y| fp(y.quantity) / fp(y.actions.max(1)));
+        rows.push_str(&format!("\n| {} | {} | {}", above, decimal(y), percent(rolls::gem(above, 0, 0, 0), 1)));
+    }
+    let gem = |above: u32, luck: u32| rolls::gem(above, 0, luck, 0);
+    let one = harvested(0, false);
+    let cost = one.map_or(0, |y| y.spent / y.actions.max(1));
+    let unit = |above: u32| harvested(above, false).map_or(0, |y| y.quantity);
+    let mut experience = String::new();
+    let mut seen = 0;
+    for id in 0..roster::RESOURCE_COUNT {
+        let Some(row) = roster::resource(id) else { continue };
+        if row.level <= seen { continue; }
+        seen = row.level;
+        let node = field::Node { remaining: row.max_capacity, decayed: 0 };
+        let Ok(y) = harvest::gather_with_luck(id, row.zone, node, NOW, NOW, 30, row.level, false, 1, 0) else { continue };
+        experience.push_str(&format!("\n| {} | {}", row.level, y.raw_xp));
+    }
+    fill("= One action
+A gathering action costs {} turns. You choose how many to do in a row. The node must not be above your level in the skill.
+> amount = actions × (1 + levels above × {}), rounded down
+> chance of a gem for each action = {} + levels above × {} + Luck × {}, at most {}
+Levels above are your skill level minus the level of the node. Luck is the Luck of your equipment. The Luck of your attributes does not count here.
+| Levels above | Amount for each action | Chance of a gem{}
+= Experience
+A node gives experience for each action, more on higher levels. [Efficiency](progression/efficiency) lowers it afterwards.
+| Level of the node | Experience{}
+= Champion
+A Champion gathers {} times the amount and has {} times the chance of a gem, with the same limit.
+= World events
+A [world event](exploration/probability) can make a resource richer or poorer. When it is richer, you get more for the same turns. When it is poorer, the amount stays and each action costs more turns: {} with the strongest event, {} when one of the zone and one that is everywhere hit the same resource.",
+        &[whole(cost as u64), decimal(fp(unit(10).saturating_sub(unit(0))) / fp(unit(0).max(1)) / fp(10)),
+          percent(gem(0, 0), 1), percent((gem(10, 0) - gem(0, 0)) / fp(10), 1), percent((gem(0, 10) - gem(0, 0)) / fp(10), 1),
+          percent(gem(100, 1000), 0), rows, experience,
+          decimal(fp(harvested(0, true).map_or(0, |y| y.quantity)) / fp(unit(0).max(1))),
+          decimal(rolls::gem(0, 0, 0, 1) / gem(0, 0)), whole(poorest(false) as u64), whole(poorest(true) as u64)])
+}
+
+pub fn salvage_page() -> String {
+    let price = |above: u32| salvage::cost(true, above, 0);
+    let free = step(|n| if price(n) == 0 { 1 } else { 0 });
+    fill("= What you get back
+In a town you can break a weapon or another piece of equipment into materials, if there is a recipe for it. Pieces that you wear and soulbound pieces are safe. Each material of the recipe comes back:
+> amount = amount in the recipe × {}%, rounded down
+If nothing would come back, you get {} of the first material.
+= Price
+Each piece costs {} turns. If you know its recipe, each level of your crafting skill above the recipe saves {} of them. From {} levels on it is free. Up to {} pieces go in one batch.",
+        &[whole(salvage::returns((100, 0, 0)).0 as u64), whole(salvage::returns((1, 1, 1)).0 as u64),
+          whole(salvage::cost(false, 0, 0) as u64), whole(price(0).saturating_sub(price(1)) as u64), whole(free as u64),
+          whole(salvage::BATCH as u64)])
+}

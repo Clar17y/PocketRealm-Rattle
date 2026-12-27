@@ -23,7 +23,7 @@ Signing in takes a moment, because checking a password is slow on purpose. After
 Open **Settings** and choose **Account**.
 
 - **Change password** asks for the current password. All your sessions end, including this one, and you sign in again with the new password. A recovery code that nobody has used ends too.
-- **Sessions** lists every browser that is signed in, with the time of its last use. End one of them, or all but your own.
+- **Sessions** lists every browser that is signed in, with the time of its last use and, if it says so, its name and system. End one of them, or all but your own.
 
 If you see a session that isn't yours, change your password. Ending the session alone doesn't keep out somebody who knows it.
 
@@ -45,8 +45,10 @@ A name can ask for three codes in an hour, and requests while the terminal is pa
 | Quick-Rest Heal Target | The share of missing health that the **Rest** button at your location restores. Stamina and mana always refill |
 | Default to Max Quantity | Potions and materials start with the largest batch you can make |
 | Low HP Warning | One more question before a fight or journey below a quarter of your health |
-| Confirm Before Discard / Sell | Gear below this rarity goes with one click, and with **Off** all gear does. Discarding other goods always asks first, selling them never does |
+| Confirm Before Discard / Salvage / Sell | Gear below this rarity goes with one click, and with **Off** all gear does. A group on the salvage page follows its rarest piece. Discarding other goods always asks first, selling them never does |
 | Forge Destruction Confirmation | Gear below this rarity goes into the Forge with one click |
+
+The same page has switches for the townspeople, for descriptions and for notices. The [chat guide](../chat/README.md#people-you-meet) explains them.
 
 At first, Common gear is discarded and sold without a question, and the Forge asks from Rare upwards. Choose **Common** to be asked every time.
 
@@ -54,7 +56,7 @@ At first, Common gear is discarded and sold without a question, and the Forge as
 
 Keep the terminal private. It shows an invitation for every member without an account and each recovery code. Closing its window ends the game, and everybody signs in again after the next start. When somebody asks for a code, make sure that it's really them.
 
-The passwords are in `accounts.save`, next to the world and the characters. Each is stored only as the result of a slow calculation with its own random part. Back up and restore this file together with the others, while the game is stopped. The game refuses to start with a damaged file or one of another group. Without the file, everybody gets a new invitation, and the characters stay as they are.
+The passwords are in `accounts.save`, next to the world and the characters. Each is stored only as the result of a slow calculation with its own random part. Back up and restore this file together with the others, while the game is stopped. The game checks the list of names in order and the creation time to the millisecond. Two groups created with the same names in the same millisecond cannot be distinguished. Keep their backups separate, especially when using a fixed clock. Without the file, everybody gets a new invitation, and the characters stay as they are.
 
 A character with changed settings can't be opened by an older version of the game.
 

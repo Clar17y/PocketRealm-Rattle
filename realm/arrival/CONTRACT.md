@@ -15,7 +15,7 @@ Accept a free character name of 3 to 32 ASCII letters, digits or underscores in 
 
 The adventurer can allocate any of the five points, even the last, while keeping Vitality at zero. Use the character's actual health, recovery and equipment effects, including when unequipping, breaking, replacing or discarding the buckler. Preserve historical results after a change. Test unarmed, melee, ranged and magic. Keep single-mouse discoveries distinct from randomly generated sites. Support the real tutorial welcome and skip behavior, and disclose which later tutorial activities are playable. Do not claim completion of an unavailable step.
 
-Keep prior characters and their five preassigned Vitality. Opening a named character must not redirect a second tab or change the recipient of an old form. An action addressed to one player cannot consume a different player's turn, item or revision. Names are local identifiers, never credentials. This stage remains on the private loopback listener. It introduces no online login, credentials, account isolation from other local users or multiplayer.
+Keep prior characters and their five preassigned Vitality. Opening an absent named character for a read or action identifies the missing player with HTTP 404 and creates nothing. Opening a named character must not redirect a second tab or change the recipient of an old form. An action addressed to one player cannot consume a different player's turn, item or revision. Names are local identifiers, never credentials. This stage remains on the private loopback listener. It introduces no online login, credentials, account isolation from other local users or multiplayer.
 
 ## Evidence
 

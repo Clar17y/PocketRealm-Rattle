@@ -10,7 +10,7 @@ Everyone in a private game shares one boss at a time. **Each round you join cost
 4. Tick **Auto re-signup each round** if you want to pay another 200 turns after each round you survive. You can change this choice for free until the round starts, as long as you are in the boss's zone and not knocked out.
 5. The first round starts fifteen minutes after the boss appeared, the next ones five minutes apart. If nobody has signed up by then, the round starts as soon as somebody does. To fight together, sign up before the time on the page. While you wait for a round, the page loads itself again once a minute and right after the round.
 
-The game uses your equipment, skills and active [template](../rotations/README.md) as they are when the round starts. With auto re-signup your health, stamina, mana and threat carry over from one round to the next. If you sign up yourself, you start afresh. The boss can have at most 300 health for each player in the round in Deep Forest and 600 in the other two zones. It keeps its share of health when the number of players changes.
+The game uses your equipment, skills and active [template](../rotations/README.md) as they are when the round starts. Potions do nothing in these rounds, so a template that drinks one loses that turn. Once you have signed up, you fight on from anywhere and can still lose health and gold. With auto re-signup your health, stamina, mana and threat carry over from one round to the next. If you sign up yourself, you start afresh. The boss can have at most 300 health for each player in the round in Deep Forest and 600 in the other two zones. It keeps its share of health when the number of players changes.
 
 ## Win or lose
 
@@ -28,7 +28,7 @@ Keep the game running for rounds to start on time. If it was stopped when a roun
 
 A full save file never stops a round. Its owner still gets everything from the fight, but can't sign up again before the file has room, and the automatic sign-up leaves them out. The game makes room by itself where it can, and abandoning old [sites](../rooms/README.md) helps too. On an expedition that may have to wait until it has ended. Each guild earns ten experience per round. The game tries its fighters in sign-up order until one can save the entry. If none can, the round goes on and the terminal reports the missed experience. Changing automatic sign-up also needs room to record your request for the guild contract.
 
-Rounds and sign-ups also stop while the computer's clock is behind the last saved change to the fight or to one of its players, for example after it was set back. They go on when the clock reaches that time again. Don't stop the game before then, because it can't start again until it does.
+If the computer's clock is set back, the running game keeps its latest time. Sign-ups go on, and the next round waits until the clock has caught up. Don't stop the game before then, because it can't start again until it does.
 
 ## Backups
 

@@ -1,9 +1,12 @@
 //! A PR11 record stores only real spending and non-starter encounter inputs.
 //! Never recalculate a saved result with the player's later allocation.
-use crate::state::{as_u32, number, Game, Outcome, BAD_SAVE};
+use crate::state::{Game, Outcome, BAD_SAVE};
 use crate::attire::{self, Worn, EMPTY};
+use crate::discipline::BLADE;
 use crate::event_log::{CALM, Marks, NOTED};
+use crate::wares::{BARE, Cover};
 use crate::guild_log::Boon;
+use crate::playbook::field;
 use attributes::Stats;
 use std::fmt::Write;
 
@@ -27,6 +30,7 @@ pub struct Profiles {
     pub boons: [Boon;LANES],
     pub marks: [Marks;7],
     pub found: [u32;2],
+    pub covers: [Cover;7],
 }
 
 fn values(s: Stats) -> [u32;6] {
@@ -99,10 +103,10 @@ pub fn lanes(g: &Game, rooms: [Boon;2]) -> [Boon;LANES] {
 // the trip's own award, so inputs() recovers the exact opening level.
 pub fn remember_blade(g: &mut Game) {
     let history = inputs(g);
-    if let Some(b) = history.iter().flatten().find(|b| b.form.broken == 148) {
+    if let Some(b) = history.iter().flatten().find(|b| b.form.broken == BLADE) {
         g.practice = Some(crate::discipline::Practice::new(b.at));
         if let (Some(j), Some(trip)) = (&mut g.journey, history[JOURNEY]) {
-            if trip.form.broken == 148 { j.last.level = trip.level; }
+            if trip.form.broken == BLADE { j.last.level = trip.level; }
         }
     }
 }
@@ -140,13 +144,14 @@ pub fn encode(g: &Game, text: &mut String) {
         }
     }
     let first = crate::origin::initial_stats(g.origin.is_some());
-    if g.stats == first { return; }
-    text.push_str("PR11");
-    write_stats(text, g.stats);
     let mut mask = 0u32;
     for (i, row) in previous.iter().enumerate() {
         if row.is_some_and(|b| b.stats != first) { mask |= 1 << i; }
     }
+    // After a reset only the reports may still know another allocation.
+    if g.stats == first && mask == 0 { return; }
+    text.push_str("PR11");
+    write_stats(text, g.stats);
     let _ = write!(text, " {}", mask);
     for b in previous.iter().flatten() {
         if b.stats != first { write_stats(text, b.stats); }
@@ -154,18 +159,13 @@ pub fn encode(g: &Game, text: &mut String) {
     text.push(' ');
 }
 
-fn field(fields: &mut std::str::Split<'_, char>) -> Outcome<u32> {
-    as_u32(number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE)?)
-}
-
-fn read_stats(fields: &mut std::str::Split<'_, char>, named: bool) -> Outcome<Stats> {
+fn read_stats(fields: &mut std::str::Split<'_, char>, free: bool) -> Outcome<Stats> {
     let s = Stats {
         vitality:field(fields)?, strength:field(fields)?, dexterity:field(fields)?,
         intelligence:field(fields)?, luck:field(fields)?, evasion:field(fields)?,
     };
     // Check the actual funding and claim dates after assembling the game.
-    let valid = attributes::extended(&s, named, 56);
-    if !valid || s == crate::origin::initial_stats(named) { return Err(BAD_SAVE); }
+    if !attributes::extended(&s, free, 56) { return Err(BAD_SAVE); }
     Ok(s)
 }
 
@@ -197,16 +197,20 @@ impl Profiles {
     pub fn starter(named: bool) -> Self {
         let first = crate::origin::initial_stats(named);
         Profiles { current:first, past:[first;7], worn:[EMPTY;7], forms:[styles::PLAIN;7], boons:[Boon::NONE;LANES],
-            marks:[CALM;7], found:[NOTED;2] }
+            marks:[CALM;7], found:[NOTED;2], covers:[BARE;7] }
     }
 
-    pub fn decode(fields: &mut std::str::Split<'_, char>, named: bool) -> Outcome<Self> {
+    pub fn decode(fields: &mut std::str::Split<'_, char>, named: bool, respent: bool) -> Outcome<Self> {
         let mut p = Self::starter(named);
-        p.current = read_stats(fields, named)?;
+        let first = p.current;
+        let free = named || respent;
+        p.current = read_stats(fields, free)?;
         let mask = field(fields)?;
-        if mask >= 128 { return Err(BAD_SAVE); }
+        if mask >= 128 || (p.current == first && (mask == 0 || !respent)) { return Err(BAD_SAVE); }
         for (i,s) in p.past.iter_mut().enumerate() {
-            if mask & (1 << i) != 0 { *s = read_stats(fields, named)?; }
+            if mask & (1 << i) == 0 { continue; }
+            *s = read_stats(fields, free)?;
+            if *s == first { return Err(BAD_SAVE); }
         }
         Ok(p)
     }
@@ -218,8 +222,13 @@ fn precedes(a: Stats, b: Stats) -> bool {
     (0..6).all(|i| left[i] <= right[i])
 }
 
-fn ordered(a: &Input, b: &Input) -> bool {
-    precedes(a.stats,b.stats) && a.form.ranged <= b.form.ranged && a.form.magic <= b.form.magic
+// Attributes only grow from the last reset on, skill levels always do.
+fn grown(g: &Game, a: &Input, later: Stats) -> bool {
+    a.at <= g.wares.reset_at || precedes(a.stats, later)
+}
+
+fn ordered(g: &Game, a: &Input, b: &Input) -> bool {
+    grown(g, a, b.stats) && a.form.ranged <= b.form.ranged && a.form.magic <= b.form.magic
 }
 
 // An equal timestamp alone gives no ordering. Each pair of regional
@@ -257,7 +266,7 @@ fn departure(g: &Game, history: &[Option<Input>;7], index: usize, b: &Input, rol
     }
     let named = g.origin.is_some();
     let earned = g.paid.through(b.at);
-    if !attributes::extended(&b.stats, named, earned) { return Err(BAD_SAVE); }
+    if !attributes::extended(&b.stats, named || g.hero.respent, earned) { return Err(BAD_SAVE); }
     if named && attributes::allocated(&b.stats) > rewards::entitled(field::level(xp), earned) as u64 {
         return Err(BAD_SAVE);
     }
@@ -268,7 +277,7 @@ fn departure(g: &Game, history: &[Option<Input>;7], index: usize, b: &Input, rol
     // grant or world drop where possible, otherwise require a craft.
     let broken = b.form.broken;
     let made = match broken {
-        0 | 148 => false,
+        0 | BLADE => false,
         4 => crate::world_store::snapshot(g, b.at, b.level, 8).is_err(),
         5..=36 => g.world.is_none() || !attire::plain_source(g, broken),
         _ => !styles::starter(broken),
@@ -306,7 +315,7 @@ fn direct_reports(g: &Game, history: &[Option<Input>;7]) -> Outcome<()> {
     { return Err(BAD_SAVE); }
     let (older, newest) = if remote { (HUNT, WORLD_HUNT) } else { (WORLD_HUNT, HUNT) };
     if let (Some(a), Some(b)) = (history[older], history[newest]) {
-        if a.level > b.level || !ordered(&a, &b) { return Err(BAD_SAVE); }
+        if a.level > b.level || !ordered(g, &a, &b) { return Err(BAD_SAVE); }
     }
     for (index, record) in [(HUNT, &g.direct.forest), (WORLD_HUNT, &g.direct.world)] {
         let Some(r) = record else { continue };
@@ -360,7 +369,7 @@ fn opening_levels(g: &Game, history: &[Option<Input>;7], awards: &[[u32;3];7], t
         let direct = (index == HUNT && g.direct.forest.is_some())
             || (index == WORLD_HUNT && g.direct.world.is_some());
         let crafts = g.rack.first_craft != 0;
-        let geared = b.form.broken == 148 || (crafts && b.form.broken != 0) || b.worn.iter().any(|&code| {
+        let geared = b.form.broken == BLADE || (crafts && b.form.broken != 0) || b.worn.iter().any(|&code| {
             let (code, stone) = vex::split(code);
             stone || forge::forged(code) || crate::rack::delivered(code) || (crafts && code > wardrobe::COUNT)
         });
@@ -378,7 +387,7 @@ fn opening_levels(g: &Game, history: &[Option<Input>;7], awards: &[[u32;3];7], t
             if i == 0 && index == JOURNEY && g.journey.as_ref().is_some_and(|j| j.last.level == 0) {
                 // Later awards may inflate the inferred level. They cannot
                 // have unlocked the Blade for this departure.
-                if b.worn[0] == 148 && field::level(before[0]) < 30 { return Err(BAD_SAVE); }
+                if b.worn[0] == BLADE && field::level(before[0]) < 30 { return Err(BAD_SAVE); }
                 continue;
             }
             if levels[i] > field::level(before[i]) { return Err(BAD_SAVE); }
@@ -389,14 +398,14 @@ fn opening_levels(g: &Game, history: &[Option<Input>;7], awards: &[[u32;3];7], t
 
 pub fn validate(g: &Game) -> Outcome<()> {
     // A starter without a PR11 record can still have an invalid unspent balance.
-    if !attributes::funded(&g.stats, g.field.attributes, g.origin.is_some(), g.hero.earned) {
+    if !attributes::funded(&g.stats, g.field.attributes, g.origin.is_some() || g.hero.respent, g.hero.earned) {
         return Err(BAD_SAVE);
     }
     if g.version == 0 && (g.stats != attributes::starter() || g.hero.earned != 0) {
         return Err(BAD_SAVE);
     }
     if g.practice.is_some() {
-        if g.version == 0 || (g.rack.next < 2 && !g.direct.any() && !g.patrol.any() && g.sites.is_none()) { return Err(BAD_SAVE); }
+        if g.version == 0 || (g.rack.next < 2 && !g.direct.any() && !g.patrol.any() && g.sites.is_none() && g.training.is_none()) { return Err(BAD_SAVE); }
         if let Some(j) = &g.journey {
             let r = &j.last;
             if r.level > g.hero.melee || (r.level == 0 &&
@@ -413,7 +422,7 @@ pub fn validate(g: &Game) -> Outcome<()> {
     let trips = patrol_awards(g, &history)?;
     for (index, row) in history.iter().enumerate() {
         let Some(b) = row else { continue };
-        if !precedes(b.stats,g.stats) || b.form.ranged > g.hero.ranged || b.form.magic > g.hero.magic {
+        if !grown(g, b, g.stats) || b.form.ranged > g.hero.ranged || b.form.magic > g.hero.magic {
             return Err(BAD_SAVE);
         }
         let skill = departure(g, &history, index, b, &mut rolls)?;
@@ -434,11 +443,11 @@ pub fn validate(g: &Game) -> Outcome<()> {
             awards[index][skill as usize] = b.skill_xp;
         }
         character += b.character_xp as u64;
-        // Submissions can share a clock tick. Without a respec the two
-        // profiles must still be comparable, even if their order is unknown.
+        // Submissions can share a clock tick. Without a reset in between the
+        // two profiles must still be comparable, even if their order is unknown.
         for a in history.iter().flatten() {
-            if a.at < b.at && !ordered(a,b) { return Err(BAD_SAVE); }
-            if a.at == b.at && !ordered(a,b) && !ordered(b,a) { return Err(BAD_SAVE); }
+            if a.at < b.at && !ordered(g,a,b) { return Err(BAD_SAVE); }
+            if a.at == b.at && !ordered(g,a,b) && !ordered(g,b,a) { return Err(BAD_SAVE); }
         }
     }
     let mut totals = [0;3];

@@ -1,0 +1,68 @@
+from Prim.Native.Nat use ℕ, ◌+◌
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, true, false
+use Rattle.arrival.specs as Arrival
+
+-- Steps 0 to 12 are active, 13 is completed and 14 is skipped.
+abbrev pub active : ℕ → Bool
+active step = ltb step 13
+
+-- What the character shows for the step a form asks for. The caller checks the
+-- weapon for steps 2 and 3. The deeds of steps 6 to 11 leave no such trace, so
+-- no form can claim them.
+abbrev pub proven : ℕ → Bool → Bool → Bool → Bool
+proven requested talent template spent =
+    cond (ltb requested 4) true
+    (cond (eqb requested 4) talent
+    (cond (eqb requested 5) template
+    (cond (eqb requested 6) spent
+    (ltb 12 requested))))
+
+-- 0 accepts, 1 is INVALID_STEP and 2 is TUTORIAL_COMPLETE.
+abbrev pub answer : ℕ → ℕ → Bool → Bool → Bool → ℕ
+answer step requested talent template spent =
+    let route = Arrival.advance step requested in
+    cond (eqb route 0) (cond (proven requested talent template spent) 0 1) route
+
+-- Deeds: 1 explored, 2 cleared a site, 3 gathered, 4 reached a town, 5 crafted.
+abbrev pub deed : ℕ → ℕ
+deed step =
+    cond (eqb step 6) 1
+    (cond (eqb step 7) 2
+    (cond (eqb step 8) 3
+    (cond (eqb step 9) 4
+    (cond (eqb step 10) 5
+    (cond (eqb step 11) 5 0)))))
+
+abbrev pub after : ℕ → ℕ → ℕ
+after step done = cond (eqb done 0) step (cond (eqb done (deed step)) (step + 1) step)
+
+abbrev pub guided : ℕ → Bool
+guided step = eqb step 6
+
+abbrev pub cost : Bool → ℕ → ℕ
+cost special offer = cond special 100 offer
+
+-- The single ambush waits at turn 50. A loss ends the walk there.
+abbrev pub used : Bool → ℕ
+used won = cond won 100 50
+
+-- Only Forest Edge has a Field Mouse. Its list position is one.
+abbrev pub foe : ℕ → ℕ → ℕ
+foe zone first = cond (eqb zone 1) 1 first
+
+-- The oldest record that can hold a step beyond five has ten changes:
+-- birth, six confirmed steps, a talent, a template and an allocation.
+abbrev pub least : ℕ → ℕ
+least step = cond (eqb step 14) 11 (step + 4)
+
+-- Flag 0 marks no report, 1 the Forest Edge report and 2 the report of
+-- another region. The guided walk itself leaves step six.
+abbrev pub stored : ℕ → ℕ → ℕ → ℕ → Bool
+stored first step flag version =
+    cond (eqb first 5)
+    (cond (ltb step 6) false
+    (cond (ltb 14 step) false
+    (cond (ltb version (least step)) false
+    (cond (eqb flag 0) true (cond (ltb 2 flag) false (ltb 6 step))))))
+    false

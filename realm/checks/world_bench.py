@@ -15,7 +15,7 @@ from gear_compare import encode
 from gear_restart import dressed
 from hunt_bench import timed
 from hunt_compare import compare_bytes
-from journey_bench import CYCLES, GROUPS, WARMUPS, checked_binary, level
+from journey_bench import CYCLES, GROUPS, WARMUPS, checked_binary, level, measure_groups, peak_kib
 from journey_compare import LIMIT
 from lifecycle import NOW, fixture, ok, preserved, reject
 from world_compare import TRACKS, prefix
@@ -114,11 +114,13 @@ def verify_map(response, plan):
         price = "Free return" if free else f"{fare} turns"
         verb = "Return to" if free else "Travel to"
         routes.append((price, NAMES[target], str(plan.rev), str(target), f"{verb} {NAMES[target]}"))
-    check("travel controls", page.count('action="/play/travel"'), len(routes))
+    distant = [str(i) for i in range(11) if KNOWN & (1 << i) and i != HOME and i not in FARES]
+    check("travel controls", page.count('action="/play/travel"'), len(routes) + len(distant))
+    check("auto-travel destinations", re.findall(r'name="route" value="(\d+)"', page), distant)
     check("routes", re.findall(
         r'<small>Travel · ([^<]+)</small><h3>([^<]+)</h3><p>Safe passage</p></div>'
         r'<form method="post" action="/play/travel">\s*'
-        r'<input type="hidden" name="rev" value="(\d+)"><input type="hidden" name="destination" value="(\d+)">\s*'
+        r'<input type="hidden" name="rev" value="(\d+)"><input type="hidden" name="terms" value="0-0-0"><input type="hidden" name="destination" value="(\d+)">\s*'
         r'<button>([^<]+)</button></form>', page), routes)
 
 
@@ -126,7 +128,7 @@ def verify_log(response, plan):
     # WorldTravel renders the trip itself as the receipt, without a flash notice.
     page = verify_stats(response, plan)
     origin, target = NAMES[plan.previous], NAMES[plan.zone]
-    receipt = (f"<small>{origin} · Travel log</small><h1>Arrived at {target}</h1>"
+    receipt = (f"<small>{target} · Travel log</small><h1>Arrived at {target}</h1>"
                f"<h2>{origin} → {target}</h2>")
     if not plan.fare:
         receipt += "<p>Free travel · No ambushes</p>"
@@ -170,25 +172,17 @@ def group(binary, assets, number, start, cycles, result):
                 if cycle > WARMUPS:
                     samples.append(row)
             duration = perf_counter_ns() - before
-            status = Path(f"/proc/{proc.pid}/status").read_text()
-            peak = re.search(r"^VmHWM:\s+([1-9]\d*) kB$", status, re.M)
-            if not peak:
-                raise ValueError("Missing or invalid server peak memory")
+            peak = peak_kib(proc.pid)
             # The original departure is legal and paid again except for its
             # stale revision. Exclude rejection and teardown from timings.
             reject(port, save, TRAVEL, cycles[0]["outward"].form, 409, "STALE_FORM")
             return dict(process=number, ready_ns=ready, first_map_ns=opened, elapsed_ns=duration,
-                        peak_kib=int(peak[1]), **result, responses_sha256=responses.hexdigest(),
+                        peak_kib=peak, **result, responses_sha256=responses.hexdigest(),
                         samples_ns=samples)
 
 
 def measure(binary, assets):
-    digest = checked_binary(binary)
-    plan = schedule()
-    groups = [group(binary, assets, i, *plan) for i in range(1, GROUPS + 1)]
-    check("response histories", len({g["responses_sha256"] for g in groups}), 1)
-    check("executable", checked_binary(binary), digest)
-    return dict(binary_sha256=digest, warmups=WARMUPS, processes=groups)
+    return measure_groups(binary, assets, checked_binary, schedule, group)
 
 
 if __name__ == "__main__":

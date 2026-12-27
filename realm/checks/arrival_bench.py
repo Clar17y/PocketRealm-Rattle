@@ -8,11 +8,12 @@ from stat import S_ISREG
 import sys
 from time import perf_counter_ns
 
+from arrival_restart import unguided
 from attribute_bench import CHARACTER, NAMES, PLAY
 from compare import check, encode, instance, request
 from hunt_bench import timed
 from hunt_compare import compare_bytes, encode as hunt_save
-from journey_bench import CYCLES, GROUPS, WARMUPS, checked_binary
+from journey_bench import CYCLES, GROUPS, WARMUPS, checked_binary, measure_groups, peak_kib
 from journey_compare import LIMIT
 from kessa_compare import prefix
 from lifecycle import HERO, NOW, error, fixture, ok
@@ -90,7 +91,7 @@ def verify_directory(response, names):
 
 def verify_page(response, plan, mode):
     """Return the exact page for a refresh, removing just the spend receipt."""
-    page = ok(response)
+    page = unguided(ok(response))
     path = "/c/" + plan.name
     paid = mode == "allocate"
     if paid:
@@ -120,10 +121,10 @@ def verify_page(response, plan, mode):
     choices = () if paid else NAMES
     check("allocation actions", re.findall(r'action="([^"]*/play/allocate)"', page), [path + PLAY]*len(choices))
     check("allocation fields", re.findall(r'<(?:input|select) [^>]*name="([^"]+)"', page),
-          ["player", "rev", "attribute", "points"]*len(choices))
+          ["player", "rev", "terms", "attribute", "points"]*len(choices))
     controls = re.findall(
         r'<form method="post" action="[^"]*/play/allocate">\s*<input type="hidden" name="player" value="(\w+)">'
-        r'<input type="hidden" name="rev" value="(\d+)"><input type="hidden" name="attribute" value="(\d+)">\s*'
+        r'<input type="hidden" name="rev" value="(\d+)"><input type="hidden" name="terms" value="0-0-0"><input type="hidden" name="attribute" value="(\d+)">\s*'
         r'<label>Points to spend on (\w+)<select name="points" required>', page)
     check("allocation controls", controls, [(plan.name, "1", str(i), name) for i, name in enumerate(choices)])
     check("spend options", re.findall(r'<option value="(\d+)">([^<]+)</option>', page),
@@ -177,7 +178,7 @@ def group(binary, assets, number, root, cycles, result):
                 refresh = verify_page(paid, plan, "allocate")
                 verify_files(target, plan.allocated)
                 replay, row["replay"] = timed(port, path + CHARACTER)
-                check("character replay", ok(replay) == refresh, True)
+                check("character replay", unguided(ok(replay)) == refresh, True)
                 verify_files()
                 for mode, response in zip(MODES, (created, sheet, paid, replay)):
                     check("positive request time", row[mode] > 0, True)
@@ -187,10 +188,7 @@ def group(binary, assets, number, root, cycles, result):
                     samples.append(row)
             duration = perf_counter_ns() - before
             check("elapsed time", duration > total, True)
-            status = Path(f"/proc/{proc.pid}/status").read_text()
-            peak = re.search(r"^VmHWM:\s+([1-9]\d*) kB$", status, re.M)
-            if not peak:
-                raise ValueError("Missing or invalid server peak memory")
+            peak = peak_kib(proc.pid)
             # Terminal probes are outside the timed sequence and its response digest.
             error(request(port, CREATE, dict(name=plan.name)), 409, "NAME_TAKEN")
             verify_files()
@@ -199,16 +197,11 @@ def group(binary, assets, number, root, cycles, result):
             verify_directory(request(port, DIRECTORY), [c.name for c in cycles])
             verify_files()
             return dict(process=number, ready_ns=ready, first_characters_ns=opened, elapsed_ns=duration,
-                        peak_kib=int(peak[1]), **result, responses_sha256=responses.hexdigest(), samples_ns=samples)
+                        peak_kib=peak, **result, responses_sha256=responses.hexdigest(), samples_ns=samples)
 
 
 def measure(binary, assets):
-    digest = checked_binary(binary)
-    plan = schedule()
-    groups = [group(binary, assets, i, *plan) for i in range(1, GROUPS + 1)]
-    check("response histories", len({g["responses_sha256"] for g in groups}), 1)
-    check("executable", checked_binary(binary), digest)
-    return dict(binary_sha256=digest, warmups=WARMUPS, processes=groups)
+    return measure_groups(binary, assets, checked_binary, schedule, group)
 
 
 if __name__ == "__main__":

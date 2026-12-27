@@ -1,0 +1,175 @@
+#![dialect(Rust)]
+//! The reader that handled one connection after the other until all of them
+//! were open at once. Only tests use it, to show that every request still gets
+//! the same answer.
+
+use std::io::{ErrorKind, Read};
+
+use super::{
+    HeaderSet, MAX_BODY_BYTES, MAX_HEADER_BYTES, MAX_HEADERS, ParsedLength, PartyRequest, Request, is_allowed_post_content_type,
+    is_lower_hex, body_limit, next_crlf_line, parse_header_line, parse_party_cookie, parse_request_line, validate_host,
+    validate_origin,
+};
+
+const READ_CHUNK_BYTES: usize = 1024;
+
+pub fn read_request<R: Read>(
+    reader: &mut R,
+    port: u16,
+    world: Option<&str>,
+) -> Result<PartyRequest, u16> {
+    if port == 0 {
+        return Err(400);
+    }
+    if let Some(id) = world {
+        if !is_lower_hex(id.as_bytes(), 32) {
+            return Err(400);
+        }
+    }
+
+    let (buf, header_end) = read_header_block(reader)?;
+    let head = &buf[..header_end - 4];
+    let (request_line, mut rest) = next_crlf_line(head)?;
+    let (post, target) = parse_request_line(request_line)?;
+
+    let mut headers = HeaderSet {
+        host: None,
+        origin: None,
+        cookie: None,
+        hints: 0,
+        content_type: None,
+        content_length: None,
+        has_content_encoding: false,
+        has_authorization: false,
+        has_referer: false,
+        agent: None,
+        has_content_disposition: false,
+    };
+
+    let mut count = 0usize;
+    while let Some(remaining) = rest {
+        count += 1;
+        if count > MAX_HEADERS {
+            return Err(431);
+        }
+        let (line, next) = next_crlf_line(remaining)?;
+        parse_header_line(line, &mut headers, world.is_some())?;
+        rest = next;
+    }
+
+    validate_host(headers.host, port)?;
+    validate_origin(headers.origin, port, post)?;
+    let (session, host) = match (world, headers.cookie) {
+        (Some(id), Some(value)) => parse_party_cookie(value, id)?,
+        _ => (None, None),
+    };
+    let agent = headers.agent.and_then(|value| String::from_utf8(value.to_vec()).ok()).unwrap_or_default();
+
+    let leftover = &buf[header_end..];
+    if !post {
+        match headers.content_length {
+            None | Some(ParsedLength::Value(0)) => {}
+            Some(ParsedLength::Value(_)) | Some(ParsedLength::Oversized) => return Err(400),
+        }
+        if !leftover.is_empty() {
+            return Err(400);
+        }
+        return Ok(PartyRequest {
+            request: Request { post, target, body: String::new(), hints: headers.hints },
+            session,
+            host,
+            agent,
+        });
+    }
+
+    let content_length = match headers.content_length {
+        Some(ParsedLength::Value(n)) => n,
+        Some(ParsedLength::Oversized) => return Err(413),
+        None => return Err(400),
+    };
+
+    if content_length > world.map_or(MAX_BODY_BYTES, |id| body_limit(&target, id, session.is_some(), host.is_some())) {
+        return Err(413);
+    }
+    if headers.has_content_encoding {
+        return Err(415);
+    }
+    match headers.content_type {
+        Some(ct) if is_allowed_post_content_type(ct) => {}
+        _ => return Err(415),
+    }
+
+    if leftover.len() > content_length {
+        return Err(400);
+    }
+
+    let mut body_bytes = Vec::with_capacity(content_length);
+    body_bytes.extend_from_slice(leftover);
+    read_exact_body(reader, &mut body_bytes, content_length)?;
+
+    let body = String::from_utf8(body_bytes).map_err(|_| 400u16)?;
+    Ok(PartyRequest {
+        request: Request { post, target, body, hints: headers.hints },
+        session,
+        host,
+        agent,
+    })
+}
+
+fn read_header_block<R: Read>(reader: &mut R) -> Result<(Vec<u8>, usize), u16> {
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; READ_CHUNK_BYTES];
+    let mut scan_from = 0usize;
+
+    loop {
+        let search_len = buf.len().min(MAX_HEADER_BYTES);
+        if let Some(rel) = find_crlf_crlf(&buf[scan_from..search_len]) {
+            return Ok((buf, scan_from + rel + 4));
+        }
+        if buf.len() >= MAX_HEADER_BYTES {
+            return Err(431);
+        }
+        scan_from = search_len.saturating_sub(3);
+
+        let to_read = (MAX_HEADER_BYTES - buf.len()).min(chunk.len());
+        match reader.read(&mut chunk[..to_read]) {
+            Ok(0) => return Err(400),
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            Err(err) if err.kind() == ErrorKind::Interrupted => continue,
+            Err(_) => return Err(400),
+        }
+    }
+}
+
+fn read_exact_body<R: Read>(
+    reader: &mut R,
+    body: &mut Vec<u8>,
+    expected: usize,
+) -> Result<(), u16> {
+    let mut chunk = [0u8; READ_CHUNK_BYTES];
+    while body.len() < expected {
+        let to_read = (expected - body.len()).min(chunk.len());
+        match reader.read(&mut chunk[..to_read]) {
+            Ok(0) => return Err(400),
+            Ok(n) => body.extend_from_slice(&chunk[..n]),
+            Err(err) if err.kind() == ErrorKind::Interrupted => continue,
+            Err(_) => return Err(400),
+        }
+    }
+    Ok(())
+}
+
+fn find_crlf_crlf(bytes: &[u8]) -> Option<usize> {
+    let mut i = 0usize;
+    while i + 4 <= bytes.len() {
+        if bytes[i] == b'\r'
+            && bytes[i + 1] == b'\n'
+            && bytes[i + 2] == b'\r'
+            && bytes[i + 3] == b'\n'
+        {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}

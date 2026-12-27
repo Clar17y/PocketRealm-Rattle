@@ -21,6 +21,7 @@ from friend_restart import NOW, expect, guard, require
 from lifecycle import FORM
 from mail_restart import verify
 from boss_restart import GUARD, JOIN, RESUME, clock, place, playing, root, start
+from chat_records import CHAT, announcements
 from boss_saves import (BOSS_FILE, FIRST_WAIT, MINUTE, PEOPLE, Original, Party, deadline, decode, fought, hunter, main,
                         member_file, remembered)
 
@@ -31,7 +32,7 @@ ROUNDS, STORMS, CHANGES = 5, 4, 6
 # For a sign-up and for each round, so many games must die between two files, and some before and after.
 # On a busy machine few kills hit that moment, and 500 were once too few.
 CAUGHT, TRIES = 6, 5000
-# One request may hold the game for three seconds, and an idle game looks once a second.
+# An idle game looks once a second. The rest is room for a busy computer.
 LATE = 5000
 
 
@@ -42,12 +43,13 @@ def hardy():
 
 
 def again(app, save, now, kills):
-    """Start the game after so many kills. It finishes what was decided and ignores the file it was writing."""
+    """Start the game after so many kills. It finishes what was decided and removes the file it was writing."""
+    def unfinished():
+        return len(list(save.parent.glob(".realm.save.tmp.*")))
+
+    require(unfinished() <= kills, "one file for each kill")
     start(app, save, now)
-    unfinished = list(save.parent.glob(".realm.save.tmp.*"))
-    require(len(unfinished) <= kills, "nothing else is left behind")
-    for path in unfinished:
-        path.unlink()
+    require(not unfinished(), "nothing is left behind")
 
 
 def attempt(client, fields, killed=True, path=JOIN):
@@ -60,9 +62,9 @@ def attempt(client, fields, killed=True, path=JOIN):
         return None
 
 
-def choice(f, now, then):
+def choice(f, now, then, edits=0):
     """The form of a member who has the first place and wants the second. Places are numbered as in the form."""
-    return dict(rev=f["round"] + 1, fight=f["id"], row=now) | (dict(auto=1) if then == 2 else {})
+    return dict(rev=f["round"] + 1, fight=f["id"], row=2 + edits if edits else now) | (dict(auto=1) if then == 2 else {})
 
 
 def storm(f, clients, killed):
@@ -80,8 +82,9 @@ def storm(f, clients, killed):
 
     def waver(actor):
         now = [place(f, actor), *taken[actor]][-1]
-        for _ in range(CHANGES if now else 0):
-            reply = attempt(clients[actor], choice(f, now, 3 - now), killed)
+        edits = f.get("edits", {}).get(actor, 0)
+        for i in range(CHANGES if now else 0):
+            reply = attempt(clients[actor], choice(f, now, 3 - now, edits + i), killed)
             if not reply:
                 break
             expect(reply, 200)
@@ -132,8 +135,8 @@ def replay(game, taken, now):
     for actor in left:
         while left[actor]:
             take(actor)
-    p.steps.clear()
-    verify(game.save, p.files())
+    p.steps[:] = [step for step in p.steps if step.news]
+    game.check()
 
 
 def siege(app, source, rng):
@@ -141,7 +144,7 @@ def siege(app, source, rng):
     people = hardy()
     f = fought(1, 2, NOW + MINUTE)
     with playing(app, source, people, remembered(people, [f])) as game:
-        span, aim, storms = 0, Aim(rng), 0
+        span, aim, storms, steps = 0, Aim(rng), 0, []
         for _ in range(ROUNDS):
             now = deadline(f) - MINUTE
             # The first storm of the first round only shows how long one takes.
@@ -161,9 +164,13 @@ def siege(app, source, rng):
             game.party.settle(now)
             step = game.party.steps[-1]
             require(f["past"][-1]["alive"] == len(FIGHTERS), "nobody falls")
-            stopped(app, step, aim)
+            steps.append(step)
             start(app, game.save, now)
-            verify(game.save, step.after)
+            game.check()
+        # Some rounds change no member. Then only the file of the bosses is written, and nothing lies between two files.
+        several = [step for step in steps if step.changed]
+        for i in range(ROUNDS):
+            stopped(app, several[i % len(several)], aim)
         last = decode(game.save.with_name(BOSS_FILE).read_bytes())[0]["fights"][-1]
         return dict(fighters=len(last["sides"]), rounds=last["round"], storms=storms, kills_between_files=aim.hits)
 
@@ -178,7 +185,8 @@ def dying(proc, delay):
     killer.start()
     yield
     killer.join()
-    proc.wait(timeout=5)
+    # A killed game ends only after the disk has answered it, and a busy disk takes seconds.
+    proc.wait(timeout=party.SLOW)
 
 
 class Aim:
@@ -218,7 +226,9 @@ def stopped(app, step, aim):
                 if first:
                     aim.learn(save, step)
             again(app, save, step.at, 2)
-            verify(save, step.after)
+            # A kill can lose the optional announcement, never the round.
+            expected = announcements(step.news, step.record["names"]) if save.with_name(CHAT).exists() else {}
+            verify(save, step.after | expected)
 
 
 def cut(app, source, rng):
@@ -274,7 +284,7 @@ def pieces(app, source):
 
         def toggle(send):
             then = 3 - place(f, 1)
-            send(wire(client, choice(f, place(f, 1), then)))
+            send(wire(client, choice(f, place(f, 1), then, f.get("edits", {}).get(1, 0))))
             require(game.party.join(1, then - 1, now) is None, "a free choice")
         size = len(wire(client, choice(f, 1, 2)))
         for end in range(1, size - len("&auto=1")):
@@ -282,8 +292,8 @@ def pieces(app, source):
         toggle(lambda raw: expect(deliver(client.port, *(raw[i:i+1] for i in range(len(raw))), pause=0), 200))
         game.check()
         # Two at once are refused as one malformed request.
-        one = wire(client, choice(f, place(f, 1), 3 - place(f, 1)))
-        two = wire(client, choice(f, 3 - place(f, 1), place(f, 1)))
+        one = wire(client, choice(f, place(f, 1), 3 - place(f, 1), f["edits"][1]))
+        two = wire(client, choice(f, 3 - place(f, 1), place(f, 1), f["edits"][1] + 1))
         with guard(game.save):
             expect(deliver(client.port, one + two), 400)
             expect(deliver(client.port, one + b"GET / HTTP/1.1\r\n\r\n"), 400)
@@ -298,7 +308,7 @@ def pieces(app, source):
                 except OSError:
                     pass
         toggle(followed)
-        toggle(lambda raw: client.request(JOIN, client.fields(**choice(f, place(f, 1), 3 - place(f, 1))), abandon=True))
+        toggle(lambda raw: client.request(JOIN, client.fields(**choice(f, place(f, 1), 3 - place(f, 1), f["edits"][1])), abandon=True))
         client.request("/bosses")
 
 
@@ -323,13 +333,21 @@ def crowded(app, source):
     return dict(competitors=len(codes), too_late=codes.count(409))
 
 
+def check_announced(game, end):
+    """The fight is written first. Give its notice the remainder of the same deadline."""
+    while not game.save.with_name(CHAT).exists():
+        require(time_ns() // 1_000_000 < end, "the round is announced")
+        sleep(.02)
+    game.check()
+
+
 def unattended(app, source):
     """On the real clock a round starts by itself, whoever is connected and however slowly they send."""
     def idle(client, wait):
         """Nobody asks for anything."""
 
     def unfinished(client, wait):
-        """A request that never ends holds the game for three seconds."""
+        """A request that never ends."""
         with socket.create_connection(("127.0.0.1", client.port), timeout=10) as sock:
             sock.sendall(wire(client, choice(f, 0, 1))[:-1])
             sock.recv(1)
@@ -353,7 +371,7 @@ def unattended(app, source):
             record = decode(raw)[0]
             require(due <= record["updated"] < due + LATE, "in time")
             require(game.party.round(record["updated"]) is not None, "due for the original")
-            verify(game.save, game.party.files())
+            check_announced(game, due + 2*LATE)
             rounds += record["fights"][-1]["round"]
     return dict(real_time_rounds=rounds)
 

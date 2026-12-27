@@ -1,0 +1,465 @@
+//! Decisions of the host desk, reports, notices and figures. The caller
+//! resolves sessions, files, clocks and texts. Nothing here reads or writes.
+
+#[cfg(test)]
+mod tests;
+pub mod redact;
+
+// ---- The gate and the limits of host actions ----
+
+/// 0 allowed, 1 HOST_REQUIRED, 2 STALE_FORM. The host session is checked
+/// first, so a member learns nothing from the other two.
+#[total]
+pub fn gate(host: bool, token: bool, fresh: bool) -> u32
+    ensures exact { result ≡ 0 ↔ specs.allowed host token fresh ≡ true }
+    ensures member { host ≡ false → result ≡ 1 }
+    ensures forged { token ≡ false → result ≡ 1 }
+    ensures stale { (host ≡ true) × (token ≡ true) × (fresh ≡ false) → result ≡ 2 }
+{
+    if !host || !token { 1 } else if fresh { 0 } else { 2 }
+}
+
+pub const TURNS: u32 = 0;
+pub const LEVEL: u32 = 1;
+pub const SKILL: u32 = 2;
+pub const TOKENS: u32 = 3;
+pub const DAYS: u32 = 4;
+pub const QUANTITY: u32 = 5;
+pub const CAPACITY: u32 = 6;
+pub const TREASURY: u32 = 7;
+pub const MINUTES: u32 = 8;
+
+/// The inclusive limits of the original schemas. An unknown kind admits
+/// nothing.
+#[total]
+pub fn limits(kind: u32) -> (u64, u64)
+    ensures turns { kind ≡ 0 → (result.0 ≡ 1) × (result.1 ≡ 1000000) }
+    ensures level { kind ≡ 1 → (result.0 ≡ 1) × (result.1 ≡ 100) }
+    ensures skill { kind ≡ 2 → (result.0 ≡ 1) × (result.1 ≡ 100) }
+    ensures tokens { kind ≡ 3 → (result.0 ≡ 1) × (result.1 ≡ 100000) }
+    ensures days { kind ≡ 4 → (result.0 ≡ 1) × (result.1 ≡ 3650) }
+    ensures quantity { kind ≡ 5 → (result.0 ≡ 1) × (result.1 ≡ 1000) }
+    ensures capacity { kind ≡ 6 → (result.0 ≡ 1) × (result.1 ≡ 10000) }
+    ensures treasury { kind ≡ 7 → (result.0 ≡ 1) × (result.1 ≡ 10000000) }
+    ensures minutes { kind ≡ 8 → (result.0 ≡ 6) × (result.1 ≡ 10080) }
+    ensures unknown { 9 ≤ kind → (result.0 ≡ 1) × (result.1 ≡ 0) }
+{
+    match kind {
+        0 => (1, 1_000_000),
+        1 | 2 => (1, 100),
+        3 => (1, 100_000),
+        4 => (1, 3650),
+        5 => (1, 1000),
+        6 => (1, 10_000),
+        7 => (1, 10_000_000),
+        8 => (6, 10_080),
+        _ => (1, 0),
+    }
+}
+
+#[total]
+pub fn within(low: u64, high: u64, value: u64) -> bool
+    ensures exact { result ≡ specs.within low high value }
+    ensures inside { result ≡ true ↔ (low ≤ value) × (value ≤ high) }
+{
+    low <= value && value <= high
+}
+
+#[total]
+pub fn admits(kind: u32, value: u64) -> bool
+    ensures zero { value ≡ 0 → result ≡ false }
+    ensures turns { kind ≡ 0 → (result ≡ true ↔ (1 ≤ value) × (value ≤ 1000000)) }
+    ensures days { kind ≡ 4 → (result ≡ true ↔ (1 ≤ value) × (value ≤ 3650)) }
+    ensures unknown { 9 ≤ kind → result ≡ false }
+{
+    let (low, high) = limits(kind);
+    within(low, high, value)
+}
+
+/// Attribute points gained with a level set by an administrator. In the
+/// original lowering takes none back, see [`balance`] for this game.
+#[total]
+pub fn points(current: u32, level: u32) -> u32
+    ensures exact { result ≡ specs.points current level }
+    ensures lowered { level ≤ current → result ≡ 0 }
+    ensures raised { current ≤ level → current + result ≡ level }
+{
+    level.saturating_sub(current)
+}
+
+/// Unspent attribute points after the host set a level. A save holds exactly
+/// the points of its level, so a lower one takes back the points of the lost
+/// levels. Nothing when they are spent, or when the sum has no room.
+#[total]
+pub fn balance(current: u32, level: u32, unspent: u32) -> Option<u32>
+    ensures raised {
+        (current ≤ level) × (unspent + (level - current) ≤ 4294967295) → result ≡ Some (unspent + (level - current))
+    }
+    ensures lowered { (level < current) × (current - level ≤ unspent) → result ≡ Some (unspent - (current - level)) }
+    ensures spent { (level < current) × (unspent < current - level) → result ≡ None }
+{
+    if level < current {
+        let lost = current - level;
+        if unspent < lost { None } else { Some(unspent - lost) }
+    } else {
+        let gained = level - current;
+        if gained > u32::MAX - unspent { None } else { Some(unspent + gained) }
+    }
+}
+
+/// Experience after a grant, or nothing when the save cannot hold it.
+#[total]
+pub fn experience(current: u32, amount: u64) -> Option<u32>
+    ensures none { amount ≡ 0 → result ≡ None }
+    ensures sum { (0 < amount) × (current + amount ≤ 4294967295) → result ≡ Some (current + amount) }
+    ensures full { 4294967295 < current + amount → result ≡ None }
+{
+    if amount == 0 || amount > (u32::MAX - current) as u64 { return None; }
+    Some(current + amount as u32)
+}
+
+// ---- Champion time ----
+
+pub const DAY: u64 = 86_400_000;
+pub const TIME_END: u64 = 4_102_444_800_000;
+
+#[total]
+pub fn champion(until: u64, now: u64) -> bool
+    ensures exact { result ≡ specs.active until now }
+    ensures last { until ≡ now → result ≡ false }
+    ensures never { until ≡ 0 → result ≡ false }
+{
+    until > now
+}
+
+/// The new end of Champion time. Remaining time is kept.
+#[total]
+pub fn extended(until: u64, now: u64, days: u64) -> u64
+    requires times { (until ≤ 4102444800000) × (now ≤ 4102444800000) }
+    requires span { (1 ≤ days) × (days ≤ 3650) }
+    ensures exact { result ≡ specs.extended until now days }
+    ensures later { (now < result) × (until < result) }
+{
+    let start = if until > now { until } else { now };
+    start + days * DAY
+}
+
+// ---- Audit and exactly-once ----
+
+/// A log of `count` entries accepts only the next serial number.
+#[total]
+pub fn accepts(count: u64, serial: u64) -> bool
+    requires room { count < 18446744073709551615 }
+    ensures exact { result ≡ true ↔ serial ≡ count + 1 }
+{
+    serial == count + 1
+}
+
+/// What to do with a stored decision: 0 apply it, 1 it took effect and only
+/// the log entry is missing, 2 the character is neither state.
+#[total]
+pub fn resume(before: bool, after: bool) -> u32
+    ensures exact { result ≡ specs.resume before after }
+    ensures once { result ≡ 0 ↔ before ≡ true }
+    ensures conflict { result ≡ 2 ↔ (before ≡ false) × (after ≡ false) }
+{
+    if before { 0 } else if after { 1 } else { 2 }
+}
+
+// ---- Reports ----
+
+pub const STATES: u32 = 8;
+pub const PRIVACIES: u32 = 3;
+pub const CATEGORIES: u32 = 7;
+pub const AREAS: u32 = 12;
+pub const FLAGS: u32 = 6;
+
+#[total]
+pub fn closed(state: u32) -> bool
+    ensures exact { result ≡ specs.closed state }
+{
+    state == 2 || state == 4 || state == 7
+}
+
+#[total]
+pub fn changed(current: u32, wanted: u32) -> bool
+    ensures exact { result ≡ specs.changed current wanted }
+    ensures same { current ≡ wanted → result ≡ false }
+{
+    current != wanted
+}
+
+/// The closing time after an update. Zero is none. Without a real change of
+/// state the stored time stays as it is.
+#[total]
+pub fn closing(current: u32, wanted: u32, kept: u64, now: u64) -> u64
+    ensures unchanged { current ≡ wanted → result ≡ kept }
+    ensures moved { (current < wanted) ⊎ (wanted < current) → result ≡ specs.closing wanted kept now }
+{
+    if current == wanted { kept } else if !closed(wanted) { 0 } else if kept == 0 { now } else { kept }
+}
+
+/// The default list holds new reports and those that wait for the reporter.
+#[total]
+pub fn listed(state: u32) -> bool
+    ensures exact { result ≡ specs.listed state }
+{
+    state < 2
+}
+
+/// Rows of one page. Zero asks for the default.
+#[total]
+pub fn page(wanted: u32) -> u32
+    ensures exact { result ≡ specs.page wanted }
+    ensures bound { (1 ≤ result) × (result ≤ 500) }
+{
+    let size = if wanted == 0 { 100 } else { wanted };
+    size.min(500)
+}
+
+#[total]
+pub fn more(found: u32, limit: u32) -> bool
+    ensures exact { result ≡ specs.more found limit }
+{
+    found > limit
+}
+
+/// Whether the text of a report stays with the host.
+#[total]
+pub fn withheld(privacy: u32) -> bool
+    ensures exact { result ≡ specs.withheld privacy }
+    ensures open { result ≡ false ↔ privacy ≡ 0 }
+{
+    privacy != 0
+}
+
+/// Inclusive length limits in UTF-16 units after trimming: 0 title,
+/// 1 description, 2 expected, 3 actual, 4 steps, 5 screen, 6 version, 7 note.
+#[total]
+pub fn text(field: u32, length: u64) -> bool
+    ensures title { field ≡ 0 → (result ≡ true ↔ (5 ≤ length) × (length ≤ 120)) }
+    ensures description { field ≡ 1 → (result ≡ true ↔ (10 ≤ length) × (length ≤ 4000)) }
+    ensures expected { field ≡ 2 → (result ≡ true ↔ length ≤ 2000) }
+    ensures actual { field ≡ 3 → (result ≡ true ↔ length ≤ 2000) }
+    ensures steps { field ≡ 4 → (result ≡ true ↔ length ≤ 3000) }
+    ensures screen { field ≡ 5 → (result ≡ true ↔ length ≤ 80) }
+    ensures version { field ≡ 6 → (result ≡ true ↔ length ≤ 80) }
+    ensures note { field ≡ 7 → (result ≡ true ↔ length ≤ 2000) }
+    ensures unknown { 8 ≤ field → result ≡ false }
+{
+    match field {
+        0 => within(5, 120, length),
+        1 => within(10, 4000, length),
+        2 | 3 | 7 => length <= 2000,
+        4 => length <= 3000,
+        5 | 6 => length <= 80,
+        _ => false,
+    }
+}
+
+// ---- Figures ----
+
+/// 0 success, 1 client error, 2 server error.
+#[total]
+pub fn class(status: u32) -> u32
+    ensures exact { result ≡ specs.class status }
+{
+    if status < 400 { 0 } else if status < 500 { 1 } else { 2 }
+}
+
+/// The histogram bucket of a rounded duration in milliseconds.
+#[total]
+pub fn bucket(duration: u64) -> u32
+    ensures exact { result ≡ specs.bucket duration }
+    ensures bound { result ≤ 10 }
+{
+    if duration <= 25 { 0 }
+    else if duration <= 50 { 1 }
+    else if duration <= 100 { 2 }
+    else if duration <= 200 { 3 }
+    else if duration <= 400 { 4 }
+    else if duration <= 800 { 5 }
+    else if duration <= 1600 { 6 }
+    else if duration <= 3200 { 7 }
+    else if duration <= 6400 { 8 }
+    else if duration <= 12800 { 9 }
+    else { 10 }
+}
+
+/// The upper limit of a histogram bucket. The open one has none and answers
+/// with the last limit, as in the original.
+#[total]
+pub fn limit(bucket: u32) -> u64
+    ensures exact { result ≡ specs.limit bucket }
+    ensures own { bucket < 10 → specs.bucket result ≡ bucket }
+    ensures open { 10 ≤ bucket → result ≡ 12800 }
+{
+    match bucket {
+        0 => 25,
+        1 => 50,
+        2 => 100,
+        3 => 200,
+        4 => 400,
+        5 => 800,
+        6 => 1600,
+        7 => 3200,
+        8 => 6400,
+        _ => 12800,
+    }
+}
+
+/// The zero-based place of a one-based rank among `count` sorted values.
+#[total]
+pub fn slot(rank: u64, count: u64) -> u64
+    requires some { 1 ≤ count }
+    ensures exact { result ≡ specs.slot rank count }
+    ensures bound { result < count }
+{
+    rank.max(1).min(count) - 1
+}
+
+/// The zero-based place of a percentile among `count` sorted values: rank
+/// `ceil(percent × count / 100)`, clamped. The original computes the rank in
+/// binary64, which gives the same for its percentiles 50, 75, 90, 95 and 99.
+#[total]
+pub fn place(percent: u32, count: u64) -> u64
+    requires some { 1 ≤ count }
+    requires room { count ≤ 11 * 4294967295 }
+    requires share { percent ≤ 100 }
+    ensures exact { result ≡ specs.slot ((percent * count + 99) / 100) count }
+    ensures bound { result < count }
+{
+    slot((percent as u64 * count + 99) / 100, count)
+}
+
+#[total]
+fn total(counts: &[u32]) -> u64
+    requires size { length counts.now ≤ 11 }
+    ensures exact { result ≡ specs.total counts.now }
+    ensures bound { result ≤ 4294967295 * length counts.now }
+{
+    match counts {
+        [] => 0,
+        [n, rest @ ..] => (*n as u64) + total(rest),
+    }
+}
+
+// The limit of the bucket that holds a place. The first one counted here has
+// this number. Zero for a place behind all of them.
+#[total]
+fn holder(counts: &[u32], first: u32, place: u64) -> u64
+    requires size { first + length counts.now ≤ 11 }
+    ensures exact { result ≡ specs.holder counts.now first place }
+{
+    match counts {
+        [] => 0,
+        [n, rest @ ..] => {
+            let n = *n as u64;
+            if place < n { limit(first) } else { holder(rest, first + 1, place - n) }
+        }
+    }
+}
+
+/// This percentile of a histogram: the limit of the bucket that holds its
+/// place. Zero without any value.
+#[total]
+pub fn share(counts: &[u32; 11], percent: u32) -> u64
+    requires share { percent ≤ 100 }
+    ensures exact { result ≡ specs.share counts.now percent }
+{
+    let all = total(counts);
+    if all == 0 { 0 } else { holder(counts, 0, place(percent, all)) }
+}
+
+/// A quotient as a whole number, half of one rounded up.
+#[total]
+pub fn mean(total: u64, count: u64) -> u64
+    requires some { 1 ≤ count }
+    ensures exact { result ≡ specs.mean total count }
+{
+    let (whole, rest) = (total / count, total % count);
+    if rest >= count - rest { whole + 1 } else { whole }
+}
+
+/// A place between two neighbors of a sorted list, in tenths of a level.
+#[total]
+pub fn between(low: u32, high: u32, tenths: u32) -> u32
+    requires order { low ≤ high }
+    requires levels { high ≤ 100 }
+    requires part { tenths < 10 }
+    ensures exact { result ≡ 10 * low + tenths * (high - low) }
+    ensures inside { (10 * low ≤ result) × (result ≤ 10 * high) }
+{
+    10 * low + tenths * (high - low)
+}
+
+const HOUR: u64 = 3_600_000;
+
+/// A period of the report and the width of one step in its series: 1 h, 6 h,
+/// 24 h, 7 days and 30 days.
+#[total]
+pub fn period(kind: u32) -> (u64, u64)
+    ensures exact { result ≡ specs.period kind }
+{
+    match kind {
+        0 => (HOUR, 60_000),
+        1 => (6 * HOUR, 300_000),
+        2 => (24 * HOUR, 900_000),
+        3 => (168 * HOUR, HOUR),
+        _ => (720 * HOUR, 6 * HOUR),
+    }
+}
+
+/// The width of a kept row at this age. Every period that still shows the row
+/// has steps of a multiple of it.
+#[total]
+pub fn grain(age: u64) -> u64
+    ensures exact { result ≡ specs.grain age }
+    ensures hour { age < 3600000 → result ≡ 60000 }
+    ensures six { age < 21600000 → 300000 % result ≡ 0 }
+    ensures day { age < 86400000 → 900000 % result ≡ 0 }
+    ensures week { age < 604800000 → 3600000 % result ≡ 0 }
+    ensures month { 21600000 % result ≡ 0 }
+{
+    if age < HOUR { 60_000 }
+    else if age < 6 * HOUR { 300_000 }
+    else if age < 24 * HOUR { 900_000 }
+    else if age < 168 * HOUR { HOUR }
+    else { 6 * HOUR }
+}
+
+#[total]
+pub fn floor(time: u64, size: u64) -> u64
+    requires some { 1 ≤ size }
+    ensures exact { result ≡ specs.floor time size }
+    ensures bound { result ≤ time }
+{
+    (time / size) * size
+}
+
+/// 0 ok, 1 error, 2 shutting down.
+#[total]
+pub fn ready(stopping: bool, files: bool, sessions: bool) -> u32
+    ensures exact { result ≡ specs.ready stopping files sessions }
+    ensures ok { result ≡ 0 ↔ (stopping ≡ false) × (files ≡ true) × (sessions ≡ true) }
+{
+    if stopping { 2 } else if files && sessions { 0 } else { 1 }
+}
+
+// ---- Notices ----
+
+#[total]
+pub fn told(wanted: bool, subscribed: bool) -> bool
+    ensures exact { result ≡ specs.told wanted subscribed }
+{
+    wanted && subscribed
+}
+
+/// The turns-capped sweep: 0 nothing, 1 tell once and disarm, 2 arm again.
+#[total]
+pub fn sweep(capped: bool, armed: bool) -> u32
+    ensures exact { result ≡ specs.sweep capped armed }
+    ensures tell { result ≡ 1 ↔ (capped ≡ true) × (armed ≡ true) }
+{
+    if capped { if armed { 1 } else { 0 } } else if armed { 0 } else { 2 }
+}

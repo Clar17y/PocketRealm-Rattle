@@ -8,7 +8,21 @@ mod circle;
 mod badge_events;
 mod badge_page;
 mod honors;
+mod copies;
+mod json;
+mod notices;
+mod report_page;
+mod report_store;
+mod health;
+mod figures;
+mod figures_page;
+mod host;
+mod host_act;
+mod host_items;
+mod host_page;
+mod host_store;
 mod attribute_awards;
+mod bestiary_page;
 mod boss_guide;
 mod boss_log;
 mod boss_page;
@@ -25,12 +39,19 @@ mod raid_store;
 mod deliveries;
 mod event_log;
 mod event_page;
+mod estimates;
+mod finds_page;
 mod calendar;
+mod chat_news;
+mod chat_page;
+mod chat_store;
+mod chatroom;
 mod friend_page;
 mod guild;
 mod guild_log;
 mod guild_page;
 mod guild_store;
+mod front_page;
 mod party;
 mod post;
 mod post_store;
@@ -41,13 +62,26 @@ mod pvp_page;
 mod pvp_store;
 mod rankings;
 mod rank_page;
+mod crown_page;
 mod reader;
+mod realms;
+mod season_host;
+mod season_log;
+mod season_page;
+mod season_store;
 mod session;
 mod settings;
+mod travels;
 mod shared_files;
 mod sign_in;
 mod origin;
+mod past;
+mod activity;
+mod guide_page;
+mod guide_store;
+mod news;
 mod study;
+mod townsfolk;
 mod trades;
 mod vex_page;
 mod terminal;
@@ -60,6 +94,7 @@ mod quest_store;
 mod quest_events;
 mod quest_page;
 mod scrolls;
+mod wares;
 mod scroll_page;
 mod playbook;
 mod direct;
@@ -78,26 +113,37 @@ mod cargo;
 mod hunt;
 mod gear;
 mod rack;
+mod scrap;
+mod scrap_page;
+mod fight_page;
 mod attire;
 mod journey;
+mod known;
+mod fighter;
+mod training;
+mod training_page;
 mod site;
 mod site_fight;
 mod site_log;
 mod site_page;
 mod ruins;
 mod journal_store;
+mod lore;
+mod fight_log;
 mod page;
 mod state;
+mod wiki_page;
 
 use casino_store::{Hall, Table, Watch};
-use localhttp::{receive, reply};
+use copies::Copies;
+use localhttp::{Client, Clients, PartyRequest, reply, reply_hints};
 use localsave::Store;
 use state::{Action, Game, Outcome};
+use townsfolk::{Cue, Solo};
 use std::env;
 use std::fs;
-use std::io::{self, ErrorKind, Write};
-use std::net::{TcpListener, TcpStream};
-use std::os::fd::OwnedFd;
+use std::io::{self, Write};
+use std::net::TcpListener;
 use std::time::Duration;
 
 const HTML: &str = "text/html; charset=utf-8";
@@ -106,7 +152,7 @@ const JSON: &str = "application/json";
 
 enum Mode {
     Solo(Game),
-    Shared(party::Party),
+    Shared(realms::Realms),
 }
 
 struct Server {
@@ -116,6 +162,10 @@ struct Server {
     clock: Option<u64>,
     // The casino rounds of solo characters. A party keeps its own.
     watch: Watch,
+    // What the townspeople know of solo characters, for the same reason.
+    folk: Solo,
+    health: health::Health,
+    recent: activity::Recent,
 }
 
 /// A submitted form with its result and page. Nothing is written yet.
@@ -123,12 +173,17 @@ struct Plan {
     next: Game,
     bytes: Vec<u8>,
     page: String,
-    // A repair of nothing is shown and not saved.
+    // A repair of nothing and an estimate are shown and not saved.
     unchanged: bool,
+    message: String,
     // The offer and tier of a journey that could change what a party shares.
     scouted: Option<(u32, u32)>,
     // The casino round that this bet opens. A party shares it.
     opened: Option<Table>,
+    // What others in this zone may hear of, see chat_news::feat.
+    feat: Option<(u32, chat::Deed)>,
+    target: String,
+    cue: Option<Cue>,
 }
 
 impl Plan {
@@ -147,15 +202,24 @@ impl Plan {
 impl Server {
     /// Only a party has a mark, see [`Action::Scout`]. It also shares the casino table.
     fn plan(game: &Game, path: &str, form: &str, time: u64, hall: &Hall, mark: Option<u32>) -> Outcome<Plan> {
-        let name = game.origin.as_ref().map(|o| o.name.as_str());
-        let (version, mut action) = api::form(path, characters::submitted(name, form)?)?;
+        let fields = characters::action(game, form, time)?;
+        if path == "/play/review-trade" {
+            let (version, action) = api::form("/play/trade", &fields)?;
+            let Action::Trade(_, item) = action else { return Err("INVALID_FORM") };
+            let (_, state::Receipt::Traded(trade)) = game.change(version, action, time)? else { return Err("INVALID_STATE") };
+            let html = vex_page::review(game, trade, item)?;
+            let page = Self::finish(html, game, "/vex", time, u32::MAX)?;
+            return Ok(Plan { next:game.clone(), bytes:game.encode(), page, unchanged:true,
+                message:String::new(), scouted:None, opened:None, feat:None, target:"/vex".to_string(), cue:None });
+        }
+        let (version, mut action) = api::form(path, &fields)?;
         let mut scouted = None;
         if let (Action::Explore(offer, tier), Some(mark)) = (&action, mark) {
             scouted = Some((*offer, *tier));
             action = world::scouting(game, *offer, *tier, mark);
         }
-        if let Action::Bet(bet, None) = action {
-            action = Action::Bet(bet, Some(casino_log::Seat { hall:hall.clone(), word:session::word()?, shared:mark.is_some() }));
+        if let Action::Bet(bet, spin, None) = action {
+            action = Action::Bet(bet, spin, Some(casino_log::Seat { hall:hall.clone(), word:session::word()?, shared:mark.is_some() }));
         }
         let target = match &action {
             Action::Settings(_) => "/settings",
@@ -164,22 +228,25 @@ impl Server {
             Action::Respec => "/talents",
             Action::Allocate(..) => "/character",
             Action::Starter(_) => "/equipment",
-            Action::Move(..) | Action::Batch(..) | Action::Claim(..) | Action::Discard(..) | Action::DrinkStored => "/storage",
-            Action::Equip(_) | Action::Remove(_) | Action::Repair(_) | Action::SellGear(_) => "/equipment",
-            Action::Travel(id) if game.world.is_some() || *id > 1 => "/travel-log",
+            Action::Move(..) | Action::Batch(..) | Action::Claim(..) | Action::ClaimGroup(..) | Action::Discard(..) | Action::DrinkStored => "/storage",
+            Action::Equip(_) | Action::Remove(_) | Action::Repair(_) | Action::RepairAll | Action::Salvage(_) | Action::SellGear(_) => "/equipment",
+            Action::Potion(_, true) => "/storage",
+            Action::SellBatch(_) | Action::Potion(_, false) => "/inventory",
+            Action::SalvageBatch(_) => "/salvage",
+            Action::Travel(id) | Action::Way(id) | Action::Depart(id, ..) if game.world.is_some() || *id > 1 => "/travel-log",
             Action::WorldAbandon(_) => "/sites",
             Action::WorldSell(..) => "/inventory",
-            Action::Room(_) | Action::WorldRoom(_) => "/room-log",
+            Action::Room(_) | Action::WorldRoom(_) | Action::QuotedRoom(..) => "/room-log",
             Action::Abandon(_) => "/sites",
             Action::Explore(..) | Action::Scout(..) => "/journey",
             Action::Fight(_) => "/encounter",
-            Action::Train(_, _, _) => "/log",
+            Action::Train(..) | Action::TrainOn(..) => "/log",
             Action::Rest(_, _) => "/rest",
             Action::Sell(_, _) | Action::SellLoot(_, _) | Action::SellGoods(_, _) | Action::Use(_) => "/inventory",
             Action::Craft(_, _) => "/workshop",
-            Action::QuestOpen | Action::QuestClaim(_) | Action::QuestReroll(_) | Action::QuestBonus(_) => "/quests",
+            Action::QuestOpen | Action::QuestClaim(_) | Action::QuestReroll(..) | Action::QuestBonus(_) => "/quests",
             Action::Track | Action::Title(_) | Action::Reward(_) => "/achievements",
-            Action::BuyScroll(_) => "/quest-shop",
+            Action::BuyScroll(..) => "/quest-shop",
             Action::EventsStart => "/events",
             Action::Forge(..) => "/forge",
             Action::Trade(..) => "/vex",
@@ -193,6 +260,12 @@ impl Server {
                 destination = format!("/recipes/{}", recipe.skill);
                 destination.as_str()
             }
+            state::Receipt::Estimate(draft) => {
+                destination = estimates::page(&next, *draft, time)?;
+                destination.as_str()
+            }
+            state::Receipt::Way(..) => if next.world.is_some() { "/travel-log" } else { "/" },
+            state::Receipt::DepartureStopped(..) => "/storage",
             state::Receipt::Site(true) => "/room-log",
             state::Receipt::Site(false) => "/site-fight",
             state::Receipt::Template(_, true) => "/templates",
@@ -202,68 +275,94 @@ impl Server {
             }
             _ => target,
         };
+        let unchanged = matches!(receipt, state::Receipt::Repaired(_, 0, _) | state::Receipt::RepairedAll(_, 0)
+            | state::Receipt::SoldBatch(0, _) | state::Receipt::Estimate(_));
         // Planning includes the full receipt. No game calculation or additional
         // read of the worker or save is required after accepting the charge.
         let bytes = next.encode();
-        // An expedition and a world boss can fill a save further. Afterwards an
-        // action may leave it too long, but never longer than before.
-        if bytes.len() > localsave::MAX_PAYLOAD_LEN && (game.raids.away || bytes.len() > game.encode().len()) {
+        if !unchanged && !game.fits(bytes.len()) {
             return Err("CAMPAIGN_LIMIT");
         }
         // The new world record links discoveries and historic encounters
         // across zones. Never publish a file the restart reader will refuse.
-        if next.world.is_some() || next.practice.is_some() || next.stats != attributes::starter()
+        if !unchanged && (next.world.is_some() || next.practice.is_some() || next.stats != attributes::starter()
             || next.talents != talents::EMPTY || game.talents != talents::EMPTY || !next.templates.items.is_empty()
-            || next.rack.first_craft != 0 || next.forge.changed != 0 || next.quests.is_some() || next.badges.is_some() || next.sites.is_some() || next.casino.changes() != 0 || next.settings.changes() != 0 || bytes.starts_with(b"PR18 ") {
+            || next.rack.first_craft != 0 || next.forge.changed != 0 || next.quests.is_some() || next.badges.is_some() || next.guide.is_some() || next.sites.is_some() || next.casino.changes() != 0 || next.settings.changes() != 0 || next.seasons.changes() != 0 || next.past.any() || next.travels.used() || bytes.starts_with(b"PR18 ")) {
             Game::decode(&bytes, time).map_err(|_| "INVALID_STATE")?;
         }
-        let unchanged = matches!(receipt, state::Receipt::Repaired(_, 0, _));
+        let message = page::activity(&next, &receipt, time)?;
+        let cue = Cue::of(&receipt);
+        let feat = chat_news::feat(game, &next, &receipt);
         let mut opened = None;
         let view = if target == "/casino" {
             if next.casino.round > hall.table.number { opened = Some(hall.table.next(next.casino.word, time)?); }
             let fresh = opened.clone().map(Hall::new);
-            casino_page::render(&next, fresh.as_ref().unwrap_or(hall), time, Some((game, &receipt)))?
+            casino_page::render(&next, fresh.as_ref().unwrap_or(hall), time, casino_page::View::Reply(game, &receipt))?
         } else { page::render(&next, target, time, Some(receipt))? };
-        let page = characters::scoped(honors::notify(game, &next, view), name);
-        Ok(Plan { next, bytes, page, unchanged, scouted, opened })
+        // Only a page that was opened shows hints, the answer to a form does not.
+        let page = Self::finish(honors::notify(game, &next, quest_page::notify(game, &next, view)), &next, target, time, u32::MAX)?;
+        Ok(Plan { next, bytes, page, unchanged, scouted, opened, message, feat, cue, target:target.to_string() })
+    }
+
+    /// Adds the guide, and the hints that this browser has not confirmed.
+    fn finish(html: String, game: &Game, path: &str, time: u64, hints: u32) -> Outcome<String> {
+        let html = guide_page::frame(html, guide_page::bar(game), path, None);
+        let html = guide_page::hints(html, game, path, time, hints);
+        characters::character_page(html, game, time)
     }
 
     fn game_path(path: &str) -> bool {
-        badge_page::path(path) || smithy::path(path) || vex_page::path(path) || page::recipe_path(path) || page::template_path(path) || page::talent_tree(path).is_some() || matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/sites" | "/site-fight" | "/room-log" | "/equipment" | "/storage" | "/map" | "/travel-log" | "/character" | "/catalog" | "/weapons" | "/quests" | "/quest-shop" | "/events" | "/casino" | "/settings" | boss_guide::PATH)
+        badge_page::path(path) || bestiary_page::path(path) || finds_page::is_sites(path) || finds_page::is_places(path) || smithy::path(path) || vex_page::path(path) || page::storage_path(path) || scrap_page::path(path) || fight_page::path(path) || page::recipe_path(path) || page::template_path(path) || page::talent_tree(path).is_some() || matches!(path, "/" | "/watch" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/site-fight" | "/room-log" | "/equipment" | "/map" | "/travel-log" | "/character" | "/catalog" | "/weapons" | "/quests" | "/quest-shop" | "/events" | "/casino" | "/settings" | news::PATH)
     }
 
     fn play(game: &mut Game, save: &Store, prior: Option<(&str, &[u8])>,
-        path: &str, form: Option<&str>, time: u64, watch: &mut Watch) -> Outcome<String> {
-        let seen = watch.look(prior.map_or("", |p| p.0), game.casino.begun, time);
-        let Some(fields) = form else { return Self::read(game, path, time, seen) };
+        path: &str, form: Option<&str>, time: u64, watch: &mut Watch, folk: &mut Solo, recent: &mut activity::Recent, hints: &mut u32) -> Outcome<String> {
+        let name = prior.map_or("", |p| p.0);
+        let seen = watch.look(name, game.casino.begun, time);
+        let Some(fields) = form else {
+            let html = recent.show(name, path, Self::read(game, path, time, seen, *hints)?);
+            return Ok(folk.speak(name, game, path, None, time, html));
+        };
+        guide_page::begin(game, hints);
         if game.origin.is_some() != prior.is_some() { return Err("INVALID_STATE"); }
-        Self::plan(game, path, fields, time, &Hall::alone(game, seen), None)?.keep(game, save, prior)
+        let mut plan = Self::plan(game, path, fields, time, &Hall::alone(game, seen), None)?;
+        let message = std::mem::take(&mut plan.message);
+        let (version, before, feat, cue, target) = (game.version, honors::unlocked(game), plan.feat, plan.cue, plan.target.clone());
+        let html = plan.keep(game, save, prior)?;
+        folk.witness(name, &before, game, feat, time);
+        if game.version != version { recent.add(name, time, message); }
+        Ok(folk.speak(name, game, &target, cue, time, html))
     }
 
-    fn read(saved: &Game, path: &str, time: u64, seen: u64) -> Outcome<String> {
+    fn read(saved: &Game, path: &str, time: u64, seen: u64, hints: u32) -> Outcome<String> {
         // Reading writes nothing, so show a casino payment that is due but not saved.
         let paid = casino_log::settled(saved, time);
         let game = paid.as_ref().map_or(saved, |(g, _)| g);
         if path.starts_with("/api/") { return api::read(game, path, time); }
         if !Self::game_path(path) { return Err("NOT_FOUND"); }
         let html = match path {
-            "/casino" => casino_page::render(game, &Hall::alone(game, seen), time, None)?,
+            "/casino" => casino_page::render(game, &Hall::alone(game, seen), time, casino_page::View::Table)?,
             // Nobody survives a round alone. A party passes its own record.
-            boss_guide::PATH => boss_guide::render(game, [0; 2]),
+            _ if bestiary_page::path(path) => bestiary_page::render(game, path, [0; 2])?,
             _ => page::render(game, path, time, None)?,
         };
-        Ok(characters::scoped(html, game.origin.as_ref().map(|o| o.name.as_str())))
+        Self::finish(html, game, path, time, hints)
     }
 
     fn status(code: &str) -> u16 {
         match code {
-            "NOT_FOUND" | "NODE_NOT_FOUND" | "SHOP_ITEM_NOT_FOUND" => 404,
-            "SIGN_IN_REQUIRED" | "FORBIDDEN" => 403,
+            "PLAYER_NOT_FOUND" | "NOT_FOUND" | "NOT_A_PAGE" | "NODE_NOT_FOUND" | "SHOP_ITEM_NOT_FOUND" | "ZONE_NOT_FOUND" | "MOB_NOT_FOUND" => 404,
+            "INVALID_TRACKING_FAMILY" | "INVALID_PROSPECTING_RESOURCE" | "EMPTY_MESSAGE" | "MESSAGE_TOO_LONG" => 400,
+            "SIGN_IN_REQUIRED" | "HOST_REQUIRED" | "FORBIDDEN" | "CHANNEL_CLOSED" | "NOT_IN_CHANNEL" => 403,
+            "RATE_LIMITED" => 429,
+            "GAME_PAUSED" => 423,
+            "PENDING_LOOT" | "PLAYED_SINCE" | "NOTHING_TO_TAKE_BACK" | "NOTHING_TO_CHANGE" | "SIGNED_UP" | "SLOT_CONFLICT" | "EVENT_PAUSE" => 409,
             "SELF_MAIL" | "NOT_FRIENDS" | "INSUFFICIENT_GOLD" | "INVALID_LETTER" => 400,
             "SELF_CHALLENGE" | "ARENA_LOCKED" | "ON_COOLDOWN" | "TARGET_INSUFFICIENT_LEVEL" | "OUT_OF_BRACKET" => 400,
             "SELF_REQUEST" | "SELF_BLOCK" | "BLOCKED" | "ALREADY_FRIENDS" | "ALREADY_PENDING" |
             "MAX_PENDING" | "MAX_FRIENDS" | "TARGET_MAX_FRIENDS" => 400,
-            "INSUFFICIENT_TOKENS" | "WEEKLY_LIMIT_REACHED" | "LIFETIME_LIMIT_REACHED" | "BUFF_ALREADY_ACTIVE" => 400,
+            "INSUFFICIENT_TOKENS" | "WEEKLY_LIMIT_REACHED" | "LIFETIME_LIMIT_REACHED" | "BUFF_ALREADY_ACTIVE" |
+            "WINDOW_NOT_EXPIRED" | "MISSING_TARGET_ZONE" | "MISSING_TARGET_MOB" | "NO_ELIGIBLE_RECIPES" => 400,
             "INVALID_TEMPLATE_NAME" | "TEMPLATE_LIMIT" | "EMPTY_TEMPLATE" | "ACTIVE_TEMPLATE" |
             "UNKNOWN_ACTION" | "ACTION_UNAVAILABLE" => 400,
             "ALREADY_ALLOCATED" | "INSUFFICIENT_POINTS" | "PREREQUISITE_NOT_MET" |
@@ -293,10 +392,17 @@ impl Server {
             "INVALID_BET" | "BETTING_CLOSED" | "NOT_ENOUGH_GOLD" | "BET_LIMIT" | "PAYMENT_WAITING" |
             "GOLD_LIMIT" | "INVALID_ITEM" | "INVALID_NODE" | "NODE_DEPLETED" |
             "NO_CRAFTING_FACILITY" | "INSUFFICIENT_ITEMS" |
-            "INVALID_ITEM_TYPE" | "COMBAT_ONLY" | "FULL_HP" |
+            "INVALID_ITEM_TYPE" | "COMBAT_ONLY" | "FULL_HP" | "NOT_SALVAGEABLE" | "NO_SALVAGEABLE_ITEMS" |
             "INVALID_QUANTITY" | "PROGRESS_LIMIT" | "STOCK_LIMIT" => 400,
+            "NO_ACTIVE_SEASON" | "SEASON_NOT_UPCOMING" | "SEASON_NOT_BOOTSTRAPPED" | "SEASON_NOT_ACTIVE" |
+            "SEASON_NOT_ENDED" | "SEASON_CHARACTER_UNPLAYABLE" | "INVALID_SEASON" | "INVALID_REWARD" |
+            "SEASON_LIMIT" | "REWARD_LIMIT" => 400,
+            "ACTIVE_SEASON_EXISTS" | "SEASON_ALREADY_BOOTSTRAPPED" | "SEASON_CHARACTER_EXISTS" | "USERNAME_TAKEN" => 409,
+            "SEASON_ENDED" => 403,
+            "SEASON_STATE_UNAVAILABLE" => 503,
             "NAME_TAKEN" | "STALE_FORM" | "REVISION_LIMIT" | "SAVE_CONFLICT" | "TRAINING_COOLDOWN" => 409,
             "INVALID_FORM" | "INVALID_TURNS" | "UNKNOWN_TRAINING_CHOICE" |
+            "MOB_NOT_IN_BESTIARY" | "PREFIX_NOT_IN_BESTIARY" |
             "NO_COMBAT_SESSION" | "ENCOUNTER_SITE_LOCKED" | "NO_HP" | "IS_RECOVERING" | "NOT_RECOVERING" | "RESOURCE_FULL" |
             "INSUFFICIENT_TURNS" | "TAXED_OFFER" | "MISSING_TARGET_CONTRACT" | "FULLY_RESTED" => 400,
             "CHARACTER_UNAVAILABLE" | "SAVE_UNCONFIRMED" | "CLOCK_RANGE" | "INVALID_STATE" => 503,
@@ -305,12 +411,11 @@ impl Server {
         }
     }
 
-    fn asset(assets: &str, path: &str, stream: &mut TcpStream) {
+    fn asset(assets: &str, path: &str, stream: &mut Client) {
         // Match the complete local path before touching the filesystem.
-        let media = match path {
-            "/style.css" => "text/css; charset=utf-8",
-            _ if art::allowed(path) => "image/webp",
-            _ => { let _ = reply(stream, 404, TEXT, b"Not found"); return; }
+        let Some(media) = art::media(path) else {
+            let _ = reply(stream, 404, TEXT, b"Not found");
+            return;
         };
         match fs::read(format!("{}{}", assets, path)) {
             Ok(bytes) => { let _ = reply(stream, 200, media, &bytes); }
@@ -318,18 +423,49 @@ impl Server {
         }
     }
 
-    fn serve(&mut self, stream: &mut TcpStream, port: u16) -> Outcome<()> {
+    // One request after the other. A connection that is silent or slow holds up nobody.
+    fn attend(&mut self, clients: &mut Clients, start: u64) -> Outcome<()> {
+        let mut clock = state::Clock { latest:start };
+        let mut solo = Copies::default();
+        let mut next = None;
+        loop {
+            let (time, calendar) = clock.sample(self.clock)?;
+            let check_clock = if let Mode::Shared(party) = &mut self.mode {
+                party.jobs(&self.save, time)?;
+                party.copies.run(&self.save, calendar);
+                true
+            } else {
+                solo.run(&self.save, calendar);
+                // A fixed date cannot change while idle. Only a failed copy
+                // needs another look in that case, for its elapsed-hour retry.
+                self.clock.is_none() || !matches!(solo.last, Some(Ok(_)))
+            };
+            if let Some((mut client, received)) = next {
+                let served = self.serve(&mut client, received, time);
+                clients.keep(client);
+                served?;
+            }
+            next = clients.next(check_clock.then_some(Duration::from_secs(1))).map_err(|_| "ACCEPT_FAILED")?;
+        }
+    }
+
+    fn serve(&mut self, stream: &mut Client, received: PartyRequest, time: u64) -> Outcome<()> {
         let game = match &mut self.mode {
             Mode::Solo(game) => game,
-            Mode::Shared(party) => return party.serve(&self.save, &self.assets, self.clock, stream, port),
+            Mode::Shared(party) => return party.serve(&self.save, &self.assets, time, stream, received),
         };
-        let req = match receive(stream, port) {
-            Ok(r) => r,
-            Err(status) => {
-                let _ = reply(stream, status, TEXT, b"Request refused");
+        let req = received.request;
+        if !req.post {
+            let save = &self.save;
+            if let Some((status, body)) = self.health.answer(&req.target, || save.read().is_ok() && save.characters().is_ok()) {
+                let _ = reply(stream, status, JSON, body.as_bytes());
                 return Ok(());
             }
-        };
+            if let Some((status, html)) = wiki_page::answer(&req.target, "/characters") {
+                let _ = reply(stream, status, HTML, html.as_bytes());
+                return Ok(());
+            }
+        }
         let (name, path) = match characters::split(&req.target) {
             Ok(scope) => scope,
             Err(_) => {
@@ -337,25 +473,34 @@ impl Server {
                 return Ok(());
             }
         };
-        let time = state::now(self.clock)?;
         let api_read = !req.post && path.starts_with("/api/");
-        let result = if name.is_none() && path == "/characters" && !req.post {
+        let mut hints = req.hints;
+        let result = if !req.post && path.starts_with("/play/") {
+            Err("NOT_A_PAGE")
+        } else if name.is_none() && path == "/characters" && !req.post {
             self.save.characters().map(|names| page::characters(&names)).map_err(|_| "CHARACTER_UNAVAILABLE")
         } else if name.is_none() && path == "/play/create" && req.post {
             characters::create(&self.save, &req.body, time)
         } else if req.post || api_read || Self::game_path(path) {
             let form = if req.post { Some(req.body.as_str()) } else { None };
-            if let Some(player) = name {
-                characters::open(&self.save, player, time).and_then(|(mut g, bytes)| {
-                    Self::play(&mut g, &self.save, Some((player, &bytes)), path, form, time, &mut self.watch)
-                })
-            } else { Self::play(game, &self.save, None, path, form, time, &mut self.watch) }
+            match guide_page::confirm(name, path, form, &mut hints) {
+                Ok((path, form)) => if let Some(player) = name {
+                    characters::open(&self.save, player, time).and_then(|(mut g, bytes)| {
+                        Self::play(&mut g, &self.save, Some((player, &bytes)), path, form, time, &mut self.watch, &mut self.folk, &mut self.recent, &mut hints)
+                    })
+                } else { Self::play(game, &self.save, None, path, form, time, &mut self.watch, &mut self.folk, &mut self.recent, &mut hints) },
+                Err(code) => Err(code),
+            }
         } else {
             Self::asset(&self.assets, &req.target, stream);
             return Ok(());
         };
         match result {
-            Ok(body) => { let _ = reply(stream, 200, if api_read { JSON } else { HTML }, body.as_bytes()); }
+            Ok(body) => {
+                let body = guide_page::refresh_from(path, body);
+                let _ = if hints != req.hints { reply_hints(stream, body.as_bytes(), req.hints, hints) }
+                    else { reply(stream, 200, if api_read { JSON } else { HTML }, body.as_bytes()) };
+            }
             Err(code) => {
                 let status = Self::status(code);
                 let body = characters::scoped(page::error(if status == 500 { "SAVE_FAILURE" } else { code }, path), name);
@@ -369,8 +514,13 @@ impl Server {
     }
 }
 
-fn run() -> Outcome<()> {
-    let args: Vec<String> = env::args().collect();
+fn run(args: &[String]) -> Outcome<()> {
+    if args.len() > 4 && args[2] == "--season" {
+        let fixed = if args[3] == "live" { None } else { Some(state::number(&args[3]).ok_or("INVALID_CLOCK")?) };
+        let save = Store::open_party(&args[1])?;
+        let answer = season_host::run(&save, &args[1], &args[4..], state::now(fixed)?).map_err(season_host::reason)?;
+        return io::stdout().write_all(answer.as_bytes()).map_err(|_| "CANNOT_PRINT_ANSWER");
+    }
     let shared = args.get(5).is_some_and(|v| v == "party");
     if args.len() < 3 || (!shared && args.len() > 6) || args.len() > 70 {
         return Err("usage: pocketrealm SAVE_DIRECTORY ASSETS [PORT] [live|EPOCH_MS] [fallen|wounded|champion|empty|party NAME NAME ...]");
@@ -384,40 +534,81 @@ fn run() -> Outcome<()> {
     if !fs::metadata(format!("{}/style.css", assets)).map_err(|_| "MISSING_ASSETS")?.is_file() {
         return Err("MISSING_ASSETS");
     }
+    lore::load(&assets)?;
     let addr = format!("127.0.0.1:{}", port);
     let listener = TcpListener::bind(addr.as_str()).map_err(|_| "BIND_FAILED")?;
     let bound = listener.local_addr().map_err(|_| "LOCAL_ADDRESS_FAILED")?.port();
     let save = if shared { Store::open_party(&args[1])? } else { Store::open(&args[1])? };
     let now = state::now(fixed)?;
     let mode = if shared {
-        Mode::Shared(party::Party::new(&save, &args[1], &args[6..], now)?)
+        Mode::Shared(realms::Realms::new(&save, &args[1], &args[6..], now)?)
     } else { Mode::Solo(Game::open(&save, now, profile)?) };
-    let mut server = Server { mode, save, assets, clock:fixed, watch:Watch::default() };
+    // A game that did not open may still need them for a repair.
+    match &mode { Mode::Shared(party) => party.tidy(&save), Mode::Solo(_) => save.tidy() }
+    let mut server = Server { mode, save, assets, clock:fixed, watch:Watch::default(), folk:Solo::default(), health:health::Health::default(), recent:activity::Recent::default() };
     // Unlike println!, this gives a reason instead of a panic.
     let mut terminal = io::stdout();
     writeln!(terminal, "http://127.0.0.1:{}/", bound).and_then(|_| terminal.flush()).map_err(|_| "CANNOT_PRINT_ADDRESS")?;
-    if let Mode::Shared(party) = &server.mode {
+    let world = if let Mode::Shared(party) = &server.mode {
         party.announce()?;
-        // Without requests the party still looks at the clock every second.
-        // The timeout belongs to the socket, so it stays when this copy closes.
-        listener.try_clone().and_then(|copy| TcpStream::from(OwnedFd::from(copy)).set_read_timeout(Some(Duration::from_secs(1))))
-            .map_err(|_| "ACCEPT_FAILED")?;
-    }
-    loop {
-        let accepted = listener.accept();
-        // Shared work waits for nobody's request, and no request can hold it up.
-        if let Mode::Shared(party) = &mut server.mode { party.jobs(&server.save, state::now(fixed)?)?; }
-        match accepted {
-            Ok((mut stream, _)) => server.serve(&mut stream, bound)?,
-            Err(e) if shared && e.kind() == ErrorKind::WouldBlock => {}
-            Err(_) => return Err("ACCEPT_FAILED"),
-        }
+        Some(party.world())
+    } else { None };
+    let mut clients = Clients::new(listener, bound, world).map_err(|_| "ACCEPT_FAILED")?;
+    let end = server.attend(&mut clients, now);
+    // Answers that are on their way still get their time.
+    clients.finish();
+    end
+}
+
+// Whether a save is newer than the clock of the computer, if the game takes its time from there.
+// Some records refuse such a start with a code that does not name the clock.
+fn slow_clock(args: &[String]) -> bool {
+    let time = if args.get(2).is_some_and(|v| v == "--season") { args.get(3) } else { args.get(4) };
+    time.is_none_or(|v| v == "live")
+        && args.get(1).is_some_and(|folder| localsave::newest(folder) > state::now(None).unwrap_or(0))
+}
+
+// The clock is the only cause that gets an explanation here.
+fn stopped(reason: &str, slow: bool) -> String {
+    let more = if slow || reason == "CLOCK_RANGE" {
+        "\nThe clock of this computer is behind the newest save, or outside the years 2000 to 2099. Check the clock and start again."
+    } else { "" };
+    format!("PocketRealm stopped. {}{}", reason, more)
+}
+
+#[cfg(test)]
+#[test]
+fn a_refused_start_explains_the_clock() {
+    assert_eq!(stopped("INVALID_SAVE", false), "PocketRealm stopped. INVALID_SAVE");
+    for (reason, slow) in [("CLOCK_RANGE", false), ("INVALID_SAVE", true)] {
+        assert_eq!(stopped(reason, slow), format!("PocketRealm stopped. {}\n\
+The clock of this computer is behind the newest save, or outside the years 2000 to 2099. Check the clock and start again.", reason));
     }
 }
 
+#[cfg(test)]
+#[test]
+fn only_a_start_by_the_computers_clock_looks_at_the_files() {
+    let dir = format!("/tmp/pocketrealm-clock-{}", std::process::id());
+    fs::create_dir(&dir).unwrap();
+    let file = fs::File::create(format!("{}/realm.save", dir)).unwrap();
+    for slow in [false, true] {
+        let now = state::now(None).unwrap();
+        let written = if slow { now + 3_600_000 } else { now - 3_600_000 };
+        file.set_modified(std::time::UNIX_EPOCH + Duration::from_millis(written)).unwrap();
+        for (live, words) in [(true, "assets"), (true, "assets 0 live party"), (true, "--season live list"),
+            (false, "assets 0 1700000000000 party"), (false, "--season 1700000000000 list")] {
+            let args: Vec<String> = format!("pocketrealm {} {}", dir, words).split(' ').map(String::from).collect();
+            assert_eq!(slow_clock(&args), slow && live, "{}", words);
+        }
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 fn main() {
-    if let Err(reason) = run() {
-        eprintln!("PocketRealm stopped. {}", reason);
+    let args: Vec<String> = env::args().collect();
+    if let Err(reason) = run(&args) {
+        eprintln!("{}", stopped(reason, slow_clock(&args)));
         std::process::exit(1);
     }
 }

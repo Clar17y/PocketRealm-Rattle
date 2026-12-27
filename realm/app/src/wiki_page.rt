@@ -1,0 +1,42 @@
+//! The rule wiki. It is the same for everybody, needs no session and never
+//! opens a save.
+use crate::page;
+
+/// Status and page for an address of the wiki. `home` leads back to the game.
+/// Other addresses give nothing.
+pub fn answer(target: &str, home: &str) -> Option<(u16, String)> {
+    if target != "/wiki" && !target.starts_with("/wiki/") { return None; }
+    let Some(found) = wiki::read(target) else { return Some((404, page::error("NOT_FOUND", target))); };
+    let mut out = page::start(found.title, "/characters");
+    out.push_str(r#"<div class="row tools"><a href=""#);
+    out.push_str(home);
+    out.push_str(r#"">Back to the game</a></div>"#);
+    out.push_str(&found.body);
+    page::finish(&mut out);
+    Some((200, out))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::answer;
+
+    #[test]
+    fn wiki_pages_open_without_a_game() {
+        let (status, index) = answer("/wiki", "/characters").unwrap();
+        assert_eq!(status, 200);
+        let mut pages = 0;
+        for link in index.split("href=\"/wiki/").skip(1) {
+            let path = format!("/wiki/{}", link.split('"').next().unwrap());
+            let (status, html) = answer(&path, "/characters").unwrap();
+            assert!(status == 200 && html.contains("href=\"/characters\">Back to the game</a>"), "{}", path);
+            assert!(!html.contains("<script") && !html.contains("<form") && !html.contains("name=\"rev\""));
+            pages += 1;
+        }
+        assert_eq!(pages, 34);
+        for path in ["/wiki/", "/wiki/combat", "/wiki/combat/", "/wiki/combat/damage/", "/wiki/Combat/damage", "/wiki/combat/damage2"] {
+            let (status, html) = answer(path, "/").unwrap();
+            assert!(status == 404 && html.contains("<small>NOT_FOUND</small>") && html.contains("href=\"/wiki\">Back to the wiki</a>"), "{}", path);
+        }
+        for path in ["/", "/wikipedia", "/map", "/c/Rowan/wiki"] { assert!(answer(path, "/").is_none()); }
+    }
+}

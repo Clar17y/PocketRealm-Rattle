@@ -193,10 +193,12 @@ impl Settling {
                 let now = Carried { hp:g.view(self.at)?.hp, stamina:MaybeNan::new(full.stamina as f64),
                     mana:MaybeNan::new(full.mana as f64), threat:0, turn:1 };
                 self.affect(actor, Effect::Join, 1)?;
-                f.queue.push(Place { actor, auto, now });
+                f.queue.push(Place { edits:0, actor, auto, now });
             }
             1 => {
-                for p in f.queue.iter_mut() { if p.actor == actor { p.auto = auto; } }
+                let p = f.queue.iter_mut().find(|p| p.actor == actor).ok_or("INVALID_STATE")?;
+                p.auto = auto;
+                p.edits += 1;
                 // A contract counts every request at the boss, also this one.
                 if self.guild.hall.seat(actor).guild != 0 { self.affect(actor, Effect::Credit, 1)?; }
             }
@@ -244,7 +246,7 @@ impl Settling {
             },
             3 => seed = self.pay(&mut f, seed)?,
             _ => for (i, r) in rows.iter().enumerate() {
-                if self.stays(r)? { f.queue.push(Place { actor:r.actor, auto:true, now:r.turn.after }); }
+                if self.stays(r)? { f.queue.push(Place { edits:0, actor:r.actor, auto:true, now:r.turn.after }); }
                 else if self.carriers.contains(&r.actor) { self.credit(r.actor, &rows[i + 1..])?; }
             },
         }
@@ -312,6 +314,8 @@ pub struct Ledger {
     tried: u64,
     // A result that cannot be saved waits until then, for this reason.
     held: u64,
+    backoff: u64,
+    retrying: Option<(u32, u32)>,
     delay: &'static str,
 }
 
@@ -334,7 +338,7 @@ impl Ledger {
             Some(bytes) => State::decode(group, bytes, now)?,
             None => (State::new(group), None),
         };
-        Ok((Self { state, looked:0, tried:0, held:0, delay:"" }, decision))
+        Ok((Self { state, looked:0, tried:0, held:0, backoff:0, retrying:None, delay:"" }, decision))
     }
 
     /// Check every character against the record, then finish what was
@@ -402,7 +406,8 @@ impl Ledger {
 
     fn view(&self, state: &State, group: &Circle, actor: u32, g: &Game, path: &str, now: u64,
         notice: Option<&str>) -> Outcome<String> {
-        let html = boss_page::render(group, state, actor, g, path, now, notice, self.waits(now))?;
+        let retry = if self.held_back(now) && self.retrying.is_some() { self.retry().saturating_sub(now) } else { 0 };
+        let html = boss_page::render(group, state, actor, g, path, now, notice, retry)?;
         Ok(characters::scoped(html, Some(group.name(actor)?)))
     }
 
@@ -416,7 +421,7 @@ impl Ledger {
         let f = self.state.fight(id).ok_or("NOT_FOUND")?;
         let code = registration(f, actor, g, now)?;
         if (2..=4).contains(&code) { return Err(refusal(code)); }
-        if round != f.round + 1 || row != f.place(actor).map_or(0, |p| 1 + p.auto as u32) { return Err("STALE_FORM"); }
+        if round != f.round + 1 || row != f.place(actor).map_or(0, Place::form) { return Err("STALE_FORM"); }
         let (d, s) = self.prepare(files, Command::Join(actor, auto), now)?;
         let notice = if row == 0 { format!("Signed up for round {} · Spent {} turns", round, boss_log::PLACE) }
             else { format!("Auto re-signup is {}", if auto { "on" } else { "off" }) };
@@ -430,17 +435,46 @@ impl Ledger {
         if self.state.open().is_some() { 0 } else { self.state.revision.checked_add(1).unwrap_or(0) }
     }
 
-    /// Whether a result was held back within the last minute. After the
-    /// clock was set back, the game doesn't wait for the old time.
-    fn waits(&self, now: u64) -> bool { now < self.held && self.held - now <= MINUTE }
+    fn round_key(&self) -> Option<(u32, u32)> {
+        self.state.open().map(|f| (f.id, f.round))
+    }
 
-    /// A round starts as soon as it is due. At most once a minute the game
-    /// looks for a new boss, and at most every twelve hours it draws a zone.
+    fn held_back(&self, now: u64) -> bool {
+        now < self.held && self.held - now <= self.backoff && self.retrying == self.round_key()
+    }
+
+    fn clear_delay(&mut self) {
+        self.held = 0;
+        self.backoff = 0;
+        self.retrying = None;
+        self.delay = "";
+    }
+
+    /// When a failed round is tried again. The minute scan may come first.
+    fn retry(&self) -> u64 { self.held.min(self.looked.saturating_add(MINUTE)) }
+
+    /// The last look for a boss, the next one and the next round.
+    pub fn schedule(&self, now: u64) -> (u64, u64, Option<u64>) {
+        let (search, ready) = if self.held_back(now) { (self.held, self.retry()) } else { (self.state.updated, self.state.updated) };
+        let round = self.state.open().filter(|f| !f.queue.is_empty()).map(|f| f.deadline().max(ready));
+        (self.looked, (self.looked + MINUTE).max(search), round)
+    }
+
+    /// The minute scan and the round timer can each resolve a due fight.
+    /// Only a failed timer advances its backoff.
     pub fn next_job(&mut self, now: u64) -> Option<Job> {
-        if now < self.state.updated || self.waits(now) { return None; }
+        if now < self.state.updated { return None; }
+        if self.looked > now { self.looked = now; }
+        if self.held != 0 && (self.retrying != self.round_key() || now < self.held - self.backoff) {
+            self.clear_delay();
+        }
+        let scan = now.saturating_sub(self.looked) >= MINUTE;
         let open = self.state.open();
-        if open.is_some_and(|f| encounters::due(!f.queue.is_empty(), f.deadline(), now)) { return Some(Job::Round); }
-        if now.saturating_sub(self.looked) < MINUTE { return None; }
+        if open.is_some_and(|f| encounters::due(!f.queue.is_empty(), f.deadline(), now)) {
+            return (scan || !self.held_back(now)).then_some(Job::Round);
+        }
+        if !scan || self.held_back(now) { return None; }
+        // A victory can free the slot for this same minute's spawn check.
         self.looked = now;
         let last = self.state.fights.last().map(|f| f.start);
         if !encounters::scheduled(open.is_some(), now.saturating_sub(self.tried), last.is_some(),
@@ -449,7 +483,7 @@ impl Ledger {
         let word = wilds::next(self.state.seed.wrapping_add(now as u32));
         let zone = WILD[wilds::roll(0, 8, word) as usize];
         // The original draws once more to choose among the zone's bosses. No
-        // zone has more than one.
+        // zone has more than one, so only the word after that draw counts.
         places::boss(zone).map(|mob| Job::Spawn(mob, zone, wilds::next(word)))
     }
 
@@ -464,26 +498,54 @@ impl Ledger {
             Err(code) if !matches!(code, "SAVE_CONFLICT" | "SAVE_UNCONFIRMED") => {
                 // Whoever runs the game can see the reason, once for each delay.
                 if code != self.delay || now.saturating_sub(self.held) >= MINUTE { explain(files, "A world boss waits", code, now); }
-                self.held = now.saturating_add(MINUTE);
+                if !self.held_back(now) {
+                    self.retrying = self.round_key();
+                    self.backoff = match job {
+                        Job::Round => (2 * self.backoff).clamp(5000, 300_000),
+                        Job::Spawn(..) => MINUTE,
+                    };
+                    self.held = now.saturating_add(self.backoff);
+                }
+                if now.saturating_sub(self.looked) >= MINUTE { self.looked = now; }
                 self.delay = code;
                 Ok(Vec::new())
             }
             other => {
                 // Nothing waits any more, even if the clock is set back.
-                self.held = 0;
+                self.clear_delay();
                 other
             }
         }
     }
 
-    fn spawn(&mut self, files: &mut Files, mob: u32, zone: u32, seed: u32, now: u64) -> Outcome<Vec<Change>> {
+    // The record with a new boss, and its bytes.
+    fn haunted(&self, group: &Circle, mob: u32, zone: u32, seed: u32, now: u64) -> Outcome<(State, Vec<u8>)> {
+        if now < self.state.updated { return Err("CLOCK_RANGE"); }
         let mut next = self.state.clone();
         next.revision = next.revision.checked_add(1).ok_or("REVISION_LIMIT")?;
         next.updated = now;
         next.seed = seed;
         next.begin(mob, zone, 0, now);
-        let last = admitted(files.group, &next, None)?;
+        let last = admitted(group, &next, None)?;
+        Ok((next, last))
+    }
+
+    fn spawn(&mut self, files: &mut Files, mob: u32, zone: u32, seed: u32, now: u64) -> Outcome<Vec<Change>> {
+        let (next, last) = self.haunted(files.group, mob, zone, seed, now)?;
         self.finish(files, Settled { next, changes:Vec::new(), forgone:false }, last)
+    }
+
+    // The host draws nothing, but the stream moves on as in a search.
+    fn summons(&self, now: u64) -> u32 { wilds::next(wilds::next(self.state.seed.wrapping_add(now as u32))) }
+
+    /// Whether the host can call this boss now.
+    pub fn callable(&self, group: &Circle, mob: u32, zone: u32, now: u64) -> Outcome<()> {
+        if self.state.open().is_some() { return Err("SLOT_CONFLICT"); }
+        self.haunted(group, mob, zone, self.summons(now), now).map(|_| ())
+    }
+
+    pub fn call(&mut self, files: &mut Files, mob: u32, zone: u32, now: u64) -> Outcome<()> {
+        self.spawn(files, mob, zone, self.summons(now), now).map(|_| ())
     }
 }
 
@@ -565,11 +627,12 @@ pub mod tests {
         pub fn start(&mut self, now: u64) -> Outcome<Ledger> { self.start_from(Vec::new(), now) }
 
         /// A start that also has to finish a decision with these campaigns.
-        pub fn start_from(&mut self, mut before: Vec<(u32, Vec<u8>)>, now: u64) -> Outcome<Ledger> {
+        pub fn start_from(&mut self, before: Vec<(u32, Vec<u8>)>, now: u64) -> Outcome<Ledger> {
             self.shared = seen(&self.store);
             let (mut ledger, decision) = Ledger::open(&self.shared, &self.group, now)?;
             let games: Vec<Game> = (1..=self.members.len() as u32).map(|actor| self.game(actor, now)).collect();
-            before.extend(decision.iter().flat_map(|d| d.before.clone()));
+            let before: Vec<_> = before.iter().chain(decision.iter().flat_map(|d| &d.before))
+                .map(|(actor, bytes)| (*actor, bytes.as_slice())).collect();
             self.guilds = Guilds::open(&self.shared, &self.group, &games, &before, now)?;
             ledger.resume(&mut self.files(), &games, decision)?;
             Ok(ledger)
@@ -635,6 +698,10 @@ pub mod tests {
             for key in drops.chain([boss_log::TROPHIES[i]]) {
                 let (carried, stored) = cargo::balances(&mut g, key).unwrap();
                 (*carried, *stored) = (if long { field::MAX_STOCK } else { 0 }, 0);
+            }
+            if long {
+                let drops = (0..species.drops).map(|slot| goods::item(roster::loot(mob, slot).unwrap().item));
+                g.bosses.owed = drops.chain([boss_log::TROPHIES[i]]).map(|key| (key, big)).collect();
             }
             let log = &mut g.bosses;
             (log.mark, log.wiped, log.wins[i], log.recipes) = (n.max(1), n, n, big);
@@ -868,6 +935,12 @@ pub mod tests {
 
     #[test]
     fn a_sighting_brings_the_boss_and_the_journey_together() {
+        for focus in [0, 35] { sighting(focus); }
+    }
+
+    // The pending command has to carry the family's or resource's code
+    // through both restarts, even if the discovery itself is unaffected.
+    fn sighting(focus: u32) {
         let (group, members, at) = hunters();
         let mut camp = Camp::new("sight", &group, &members);
         let mut ledger = camp.start(at).unwrap();
@@ -876,7 +949,7 @@ pub mod tests {
             let mut g = Game::decode(&members[0], at).unwrap();
             g.field.seed = seed;
             camp.members[0] = g.encode();
-            match ledger.prepare(&mut camp.files(), Command::Find(1, 2500, 1), at) {
+            match ledger.prepare(&mut camp.files(), Command::Find(1, 2500, journeys::aim(1, focus)), at) {
                 Ok(pair) => { found = Some(pair); break; }
                 Err(code) => assert_eq!(code, "INVALID_STATE"),
             }
@@ -890,6 +963,7 @@ pub mod tests {
         assert_eq!((f.mob, f.zone, f.finder, f.start, f.round), (WOLF, 2, 1, at, 0));
         let g = camp.game(1, at);
         assert_eq!((g.bosses.mark, g.bosses.changes(), world::sighted(&g)), (1, 0, Some(WOLF)));
+        assert_eq!(journeys::split(g.travels.aim).1, focus);
         // Only one boss at a time.
         assert!(ledger.prepare(&mut camp.files(), Command::Find(1, 100, 1), at).is_err());
         camp.close();
@@ -921,11 +995,11 @@ pub mod tests {
             let fell = ledger.held != 0;
             seen[fell as usize] = true;
             if fell {
-                // The round stays due and is tried again a minute later.
-                for _ in 0..2 {
-                    assert!(camp.kept() == before.0 && ledger.held == now + MINUTE && ledger.delay == "REVISION_LIMIT");
-                    assert!(ledger.next_job(now + MINUTE - 1).is_none());
-                    now += MINUTE;
+                // Timer retries double independently of the minute scan.
+                for wait in [5000, 10000, 20000] {
+                    assert!(camp.kept() == before.0 && ledger.held == now + wait && ledger.delay == "REVISION_LIMIT");
+                    assert!(ledger.next_job(now + wait - 1).is_none());
+                    now += wait;
                     assert_eq!(ledger.next_job(now), Some(Job::Round));
                     assert!(ledger.run(&mut camp.files(), Job::Round, now).unwrap().is_empty());
                 }
@@ -1106,7 +1180,7 @@ pub mod tests {
         ledger.run(&mut camp.files(), Job::Round, later + MINUTE).unwrap();
         assert_eq!(ledger.state.open().unwrap().round, 1);
         // The old notice does not come back with the old time.
-        assert!(!ledger.waits(due + 1));
+        assert!(!ledger.held_back(due + 1));
         camp.check(&ledger);
         camp.close();
     }
@@ -1139,7 +1213,7 @@ pub mod tests {
     #[test]
     fn a_new_boss_waits_for_both_clocks() {
         let group = Circle::fixture(&NAMES, 0, Vec::new());
-        let fresh = |state: &State, tried: u64| Ledger { state:state.clone(), looked:0, tried, held:0, delay:"" };
+        let fresh = |state: &State, tried: u64| Ledger { state:state.clone(), looked:0, tried, held:0, backoff:0, retrying:None, delay:"" };
         let state = State::new(&group);
         let half = 43_200_000;
         let mut seen = [0u32; 11];
@@ -1182,4 +1256,113 @@ pub mod tests {
             assert_eq!(ledger.tried != 0, tries);
         }
     }
+
+    #[test]
+    fn saving_auto_consumes_only_that_members_form() {
+        let (group, members, at) = hunters();
+        let mut camp = Camp::new("choice", &group, &members);
+        let mut ledger = camp.start(at).unwrap();
+        ledger.run(&mut camp.files(), Job::Spawn(WOLF, 2, 7), at).unwrap();
+        let send = |camp: &mut Camp, ledger: &mut Ledger, actor: u32, row: u32, auto: bool| {
+            let g = camp.game(actor, at);
+            let form = format!("player={}&rev=1&fight=1&row={}{}", NAMES[actor as usize - 1], row, if auto { "&auto=1" } else { "" });
+            ledger.join(&mut camp.files(), actor, &g, &form, at).map(|(html, _)| {
+                html.split_once(r#"name="row" value=""#).unwrap().1.split('"').next().unwrap().parse::<u32>().unwrap()
+            })
+        };
+        let off = send(&mut camp, &mut ledger, 1, 0, false).unwrap();
+        send(&mut camp, &mut ledger, 2, 0, false).unwrap();
+        let on = send(&mut camp, &mut ledger, 1, off, true).unwrap();
+        let back = send(&mut camp, &mut ledger, 1, on, false).unwrap();
+        let before = camp.kept();
+        assert_eq!(send(&mut camp, &mut ledger, 1, off, true), Err("STALE_FORM"));
+        assert!(camp.kept() == before);
+        let same = send(&mut camp, &mut ledger, 1, back, false).unwrap();
+        assert_eq!(send(&mut camp, &mut ledger, 1, back, false), Err("STALE_FORM"));
+        send(&mut camp, &mut ledger, 1, same, false).unwrap();
+        let again = camp.start(at).unwrap();
+        assert!(!again.state.open().unwrap().place(1).unwrap().auto);
+        camp.close();
+    }
+
+
+    #[test]
+    fn an_absent_contributor_with_full_stacks_cannot_stop_a_win() {
+        let (group, mut members, at) = hunters();
+        let mut first = Game::decode(&members[0], at).unwrap();
+        let key = goods::item(33);
+        *cargo::balances(&mut first, key).unwrap().0 = field::MAX_STOCK - 2;
+        *cargo::balances(&mut first, boss_log::TROPHIES[0]).unwrap().0 = field::MAX_STOCK;
+        first.bosses.mark = 500_001;
+        first.bosses.joined = 250_000;
+        first.bosses.wins[0] = 250_000;
+        first.version += 500_000;
+        members[0] = first.encode();
+        let mut camp = Camp::new("capped", &group, &members);
+        let mut state = State::new(&group);
+        state.revision = first.bosses.mark;
+        state.members[0].mark = first.bosses.mark;
+        state.begin(WOLF, 2, 0, at);
+        state.updated = at;
+        let mut ledger = Ledger::open(&camp.shared, &group, at).unwrap().0;
+        ledger.state = state;
+        let (d, s) = ledger.prepare(&mut camp.files(), Command::Join(1, false), at).unwrap();
+        ledger.commit(&mut camp.files(), &d, s).unwrap();
+        let due = ledger.state.open().unwrap().deadline();
+        let (d, s) = ledger.prepare(&mut camp.files(), Command::Round, due).unwrap();
+        ledger.commit(&mut camp.files(), &d, s).unwrap();
+        let (d, s) = ledger.prepare(&mut camp.files(), Command::Join(2, false), due).unwrap();
+        ledger.commit(&mut camp.files(), &d, s).unwrap();
+        ledger.state.fights[0].past[0].hp = 1;
+        ledger.state.seed = 1846;
+        let end = ledger.state.open().unwrap().deadline();
+        let (d, s) = ledger.prepare(&mut camp.files(), Command::Round, end).unwrap();
+        assert!(s.next.open().is_none());
+        assert_eq!(s.changes.len(), 2);
+        let prize = s.next.fights[0].side(1).unwrap().spoils.as_ref().unwrap();
+        assert!(prize.items.contains(&(33, 4)));
+        interrupt("overflow", &ledger.state, &group, &camp.members, None, &d, &s);
+        let winner = &s.changes.iter().find(|c| c.actor == 1).unwrap().game;
+        assert_eq!(cargo::carried(winner, key), field::MAX_STOCK);
+        let html = ledger.page(&group, 1, winner, "/bosses", end).unwrap();
+        assert!(html.contains("Wolf Pelt × 2") && html.contains("Alpha Wolf Fang × "));
+        camp.close();
+    }
+
+
+    #[test]
+    fn minute_scans_do_not_advance_the_retry_timer() {
+        let (group, members, at) = hunters();
+        let mut camp = Camp::new("scan", &group, &members);
+        let mut ledger = camp.start(at).unwrap();
+        ledger.run(&mut camp.files(), Job::Spawn(WOLF, 2, 7), at).unwrap();
+        let (d, s) = ledger.prepare(&mut camp.files(), Command::Join(1, false), at).unwrap();
+        ledger.commit(&mut camp.files(), &d, s).unwrap();
+        let due = ledger.state.open().unwrap().deadline();
+        camp.wound(1, due + 630_000);
+        let mut timer = 0;
+        let mut scan = 60;
+        for delay in [5, 10, 20, 40, 80, 160, 300, 300] {
+            while scan < timer {
+                let now = due + scan * 1000;
+                assert_eq!(ledger.next_job(now), Some(Job::Round));
+                ledger.run(&mut camp.files(), Job::Round, now).unwrap();
+                assert_eq!(ledger.held, due + timer * 1000);
+                scan += 60;
+            }
+            let now = due + timer * 1000;
+            assert_eq!(ledger.next_job(now), Some(Job::Round));
+            ledger.run(&mut camp.files(), Job::Round, now).unwrap();
+            timer += delay;
+            assert_eq!(ledger.held, due + timer * 1000);
+            assert_eq!(ledger.schedule(now).2, Some(due + timer.min(scan) * 1000));
+            assert!(ledger.next_job(now + 1).is_none());
+        }
+        let next = due + scan * 1000;
+        assert_eq!(ledger.next_job(next), Some(Job::Round));
+        ledger.run(&mut camp.files(), Job::Round, next).unwrap();
+        assert_eq!((ledger.state.fights[0].round, ledger.held), (1, 0));
+        camp.close();
+    }
+
 }

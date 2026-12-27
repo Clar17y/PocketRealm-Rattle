@@ -15,7 +15,7 @@ Daily assignments expire at **00:00 UTC**. The weekly expires at **00:00 UTC on 
 
 ## What counts
 
-A victory can advance more than one assignment. A prefix objective needs the named variant. Merely spotting an enemy does not count as killing it. A room gives kill credit only for enemies defeated on the attempt that clears it. Earlier kills from an unfinished attempt do not carry over. Exploration credits the turns actually spent, gathering counts completed actions, and crafting counts actual output. Training, repairs and Forge upgrades do not count as crafts. High Roller and Gambler ask for bets at the [casino](../casino/README.md#goals-quests-and-rankings). The two arena objectives can appear after your first scouting, attack or defense in the [Arena](../pvp/README.md).
+The page after an action names each quest that it moved, with the new count or as complete. A victory can advance more than one assignment. A prefix objective needs the named variant. Merely spotting an enemy does not count as killing it. A room gives kill credit only for enemies defeated on the attempt that clears it. Earlier kills from an unfinished attempt do not carry over. Exploration credits the turns actually spent, gathering counts completed actions, and crafting counts actual output. Training, repairs and Forge upgrades do not count as crafts. High Roller and Gambler ask for bets at the [casino](../casino/README.md#goals-quests-and-rankings). The two arena objectives can appear after your first scouting, attack or defense in the [Arena](../pvp/README.md).
 
 ## Saves and reproduction
 
@@ -28,13 +28,11 @@ python3 -B realm/quests/results/check.py --verify-sources
 python3 -B -m unittest discover -s realm/quests/results
 ```
 
-For fresh comparisons, follow the [Linux setup](../../README.md#reproduce-from-source).
+For fresh comparisons, follow the [Linux setup](../../README.md#reproduce-from-source). The [times in the report](results/REPORT.md#opening-and-claiming-a-board) belong to the measured revision. Later games have more kinds of daily quests, so the timing script leaves the quest board out.
 
 ```sh
 node realm/checks/quest_replay.mjs --reference-only
 node realm/checks/quest_calendar.mjs --reference-only
 python3 -B realm/checks/quest_restart.py --reference-only --game game
 bash scripts/verify-realm.sh
-bash scripts/benchmark-realm.sh
-python3 -B realm/quests/results/check.py --timings ordered/realm/quests
 ```

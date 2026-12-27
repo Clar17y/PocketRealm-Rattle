@@ -3,6 +3,7 @@
 use crate::state::{Game, Outcome};
 use crate::page;
 use localsave::Store;
+use std::borrow::Cow;
 
 const DOWN: &str = "CHARACTER_UNAVAILABLE";
 
@@ -46,14 +47,17 @@ pub fn submitted<'a>(name: Option<&str>, body: &'a str) -> Outcome<&'a str> {
 
 /// Whether nothing in this save belongs to a group: no letter, no shared boss,
 /// no Arena fight, no guild, no expedition and no casino round at a table that
-/// is kept elsewhere.
+/// is kept elsewhere, and no gift from the host.
 pub fn alone(g: &Game) -> bool {
     g.posted == 0 && g.bosses.mark == 0 && g.pvp.mark == 0 && g.raids.mark == 0 && !g.guild.any()
         && (g.casino.round == 0 || g.casino.results.is_some())
+        && (g.origin.is_none() || g.hero.champion_until == 0) && g.granted == 0
 }
 
 pub fn open(save: &Store, name: &str, time: u64) -> Outcome<(Game, Vec<u8>)> {
-    let pair = open_as(save, name, name, time)?;
+    let pair = open_as(save, name, name, time).map_err(|code| {
+        if code == "NOT_FOUND" { "PLAYER_NOT_FOUND" } else { code }
+    })?;
     if !alone(&pair.0) { return Err(DOWN); }
     Ok(pair)
 }
@@ -77,29 +81,94 @@ pub fn create(save: &Store, form: &str, time: u64) -> Outcome<String> {
     if tracking { g.badges = Some(crate::honors::Record::new(&g, time)); }
     let bytes = g.encode();
     Game::decode(&bytes, time).map_err(|_| "INVALID_STATE")?;
-    let page = scoped(page::render(&g, "/", time, None)?, Some(name));
+    let page = character_page(page::render(&g, "/", time, None)?, &g, time)?;
     if !commit(save, name, None, &bytes)? { return Err("NAME_TAKEN"); }
     Ok(page)
+}
+
+/// Record just the bonuses in effect, without the guild ledger, event clocks
+/// or random stream. The two existing encoders write only decimal words.
+pub fn terms(boon: &crate::guild_log::Boon, land: Option<worldevents::World>, zone: u32) -> Outcome<String> {
+    let mut text = String::new();
+    boon.encode(&mut text);
+    let marks = match land {
+        Some(w) => crate::event_log::Marks::new(&worldevents::here(&w, zone))?,
+        None => crate::event_log::CALM,
+    };
+    marks.encode(&mut text);
+    Ok(text.split_ascii_whitespace().collect::<Vec<_>>().join("-"))
+}
+
+fn current(g: &Game, time: u64) -> Outcome<String> {
+    terms(&g.guild.boon(), crate::event_log::current(g, time)?, crate::world::zone(g))
+}
+
+/// Keep old requests intact. Remove only the field next to the revision,
+/// leaving every action parser responsible for the same ordered controls.
+pub fn fields(body: &str) -> Outcome<(Cow<'_, str>, Option<&str>)> {
+    let Some((head, tail)) = body.split_once("&terms=") else { return Ok((Cow::Borrowed(body), None)) };
+    if !head.rsplit('&').next().unwrap_or("").starts_with("rev=") || tail.contains("&terms=") {
+        return Err("INVALID_FORM");
+    }
+    let value = tail.split('&').next().unwrap_or("");
+    Ok((Cow::Owned(format!("{}{}", head, &tail[value.len()..])), Some(value)))
+}
+
+pub fn checked<'a>(body: &'a str, live: impl FnOnce() -> Outcome<String>) -> Outcome<Cow<'a, str>> {
+    let (fields, quote) = fields(body)?;
+    if let Some(value) = quote {
+        if value != live()? { return Err("STALE_FORM"); }
+    }
+    Ok(fields)
+}
+
+pub fn action<'a>(g: &Game, body: &'a str, time: u64) -> Outcome<Cow<'a, str>> {
+    let name = g.origin.as_ref().map(|o| o.name.as_str());
+    checked(submitted(name, body)?, || current(g, time))
+}
+
+/// Party pages also include orders processed outside the ordinary game
+/// planner. Their common boundary supplies terms after the shared changes.
+pub fn character_page(html: String, g: &Game, time: u64) -> Outcome<String> {
+    let name = g.origin.as_ref().map(|o| o.name.as_str());
+    if g.events.shared() { return Ok(scoped(html, name)); }
+    Ok(scoped_with(html, name, Some(&current(g, time)?)))
 }
 
 /// All game links and action forms are generated from trusted templates.
 /// Static files and the directory remain shared. Names are single validated
 /// ASCII segments. The body check also prevents a replay under a different URL.
 pub fn scoped(html: String, name: Option<&str>) -> String {
-    let Some(name) = name else { return html };
-    let prefix = format!("/c/{}/", name);
+    scoped_with(html, name, None)
+}
+
+pub fn scoped_with(html: String, name: Option<&str>, quote: Option<&str>) -> String {
+    if name.is_none() && quote.is_none() { return html; }
+    let prefix = name.map_or_else(|| "/".to_string(), |n| format!("/c/{}/", n));
     let mut out = String::with_capacity(html.len());
-    let player = format!(r#"<input type="hidden" name="player" value="{}">"#, name);
+    let player = name.map_or_else(String::new, |n| format!(r#"<input type="hidden" name="player" value="{}">"#, n));
+    let terms = quote.map_or_else(String::new, |q| format!(r#"<input type="hidden" name="terms" value="{}">"#, q));
     // Walk the generated tags once. Text from the game is already escaped.
     let mut tags = html.split('<');
     out.push_str(tags.next().unwrap_or(""));
     for tag in tags {
-        if tag.starts_with(r#"input type="hidden" name="rev""#) { out.push_str(&player); }
+        if tag.starts_with(r#"input type="hidden" name="rev""#) {
+            if let Some((input, tail)) = tag.split_once('>') {
+                out.push_str(&player);
+                out.push('<');
+                out.push_str(input);
+                out.push('>');
+                out.push_str(&terms);
+                out.push_str(tail);
+                continue;
+            }
+        }
         out.push('<');
         if let Some((before, path)) = tag.split_once("href=\"/") {
             out.push_str(before);
             out.push_str("href=\"");
-            if path.starts_with("characters\"") || path.starts_with("style.css\"") || path.starts_with("sword.webp\"") {
+            let shared = ["characters\"", "style.css\"", "sword.webp\"", "wiki\"", "wiki/", "manifest.json\""];
+            if shared.iter().any(|own| path.starts_with(own)) {
                 out.push('/');
             } else { out.push_str(&prefix); }
             out.push_str(path);
@@ -117,6 +186,20 @@ pub fn scoped(html: String, name: Option<&str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::{scoped, split, submitted};
+
+    #[test]
+    fn prices_missing_player_on_read_and_allocation() {
+        let dir = crate::shared_files::tests::folder("absent");
+        let save = localsave::Store::open(&dir).unwrap();
+        let code = super::open(&save, "Absent7", 1_700_000_000_000).err().unwrap();
+        assert_eq!(crate::Server::status(code), 404);
+        for path in ["/api/v1/player/attributes", "/play/allocate"] {
+            assert!(crate::page::error(code, path).contains("Player not found"));
+            assert!(!crate::page::error("NOT_FOUND", path).contains("Player not found"));
+        }
+        assert!(save.characters().unwrap().is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn one_name_per_request() {

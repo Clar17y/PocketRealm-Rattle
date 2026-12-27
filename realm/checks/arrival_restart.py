@@ -5,6 +5,7 @@ from html.parser import HTMLParser
 import json
 import os
 from pathlib import Path
+import re
 import sys
 from threading import Barrier
 from time import monotonic, sleep
@@ -51,6 +52,11 @@ def untouched(save, except_name=None):
         check("temporary saves", list(save.parent.glob(".*.save.tmp.*")), [])
 
 
+def unguided(html):
+    """A page without the guide, which stands above every page of a new character."""
+    return re.sub(r'<section class="guide-bar".*?</section>', "", html, flags=re.S)
+
+
 class Page(HTMLParser):
     def __init__(self, html):
         super().__init__()
@@ -65,7 +71,8 @@ class Page(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
-        if tag == "a":
+        # Every page leads to the wiki, which belongs to no player.
+        if tag == "a" and a["href"] != "/wiki":
             self.links.append(a["href"])
         if tag in ("img", "link"):
             url = a["src" if tag == "img" else "href"]
@@ -74,7 +81,8 @@ class Page(HTMLParser):
             check("nested form", self.controls, None)
             check("method", a["method"].lower(), "post")
             self.controls = []
-            self.forms.append((a["action"], self.controls))
+            # The part behind # names the place where the answer opens. A browser does not send it.
+            self.forms.append((a["action"].partition("#")[0], self.controls))
             self.named[a.get("id")] = self.controls
         # A browser sends all fields in the order of the page. A form has to come before the
         # controls that only name it, because its hidden fields are checked first.
@@ -109,6 +117,18 @@ def directory(port, names):
           (True, "[A-Za-z0-9_]{3,32}", "off"))
 
 
+def priced(form, *, explore=False):
+    """Expected field order in a solo campaign with no bonuses or tax."""
+    result = {}
+    for name, value in form.items():
+        if explore and name == "turns":
+            result["focus"] = "0"
+        result[name] = str(value)
+        if name == "rev":
+            result["terms"] = "0-0-0"
+    return result
+
+
 def scoped(response, name, rev):
     page = Page(ok(response))
     prefix = f"/c/{name}/"
@@ -121,7 +141,8 @@ def scoped(response, name, rev):
         check(path, path.startswith(prefix + "play/"), True)
         check(path, [(a["name"], a.get("value"), a.get("type")) for a in fields[:2]],
               [("player", name, "hidden"), ("rev", str(rev), "hidden")])
-        check("duplicate scope", any(a["name"] in ("player", "rev") for a in fields[2:]), False)
+        check("terms after revision", (fields[2]["name"], fields[2]["type"]), ("terms", "hidden"))
+        check("duplicate scope", any(a["name"] in ("player", "rev", "terms") for a in fields[3:]), False)
     return page
 
 
@@ -205,9 +226,17 @@ def unread(port, path, form, target):
 def create_all(port, save):
     with untouched(save):
         directory(port, [])
-        error(request(port, "/c/Missing/"), 404, "NOT_FOUND")
+        for path, form in (("/", None), ("/api/v1/player/attributes", None),
+                           ("/play/allocate", dict(player="Missing", rev=1, attribute=1, points=1))):
+            reply = request(port, "/c/Missing"+path, form)
+            error(reply, 404, "PLAYER_NOT_FOUND")
+            check("missing player", b"Player not found" in reply[1], True)
         for path in ("/c/ab/", "/c/A-B/", f"/c/{LONG}a/"):
             check(path, request(port, path)[0], 404)
+        # Enter in the address bar after an action asks for its page.
+        for path, back in ((CREATE, "/characters"), ("/play/fight", "/hunt"), ("/c/Missing/play/fight", "/c/Missing/hunt")):
+            error(request(port, path), 404, "NOT_A_PAGE")
+            check("way back from " + path, f'href="{back}">Back to ' in request(port, path)[1].decode(), True)
         for name in ("", "ab", LONG+"a", "A-B", "A B", "éxy", "a/b", "a.b", "a\\b"):
             error(request(port, CREATE, dict(name=name)), 400, "INVALID_NAME")
         for form in (dict(name=FIRST, rev=1), [("name", FIRST), ("name", SECOND)], dict(player=FIRST)):

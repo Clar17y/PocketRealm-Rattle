@@ -15,6 +15,7 @@ from struct import pack
 from unittest.mock import patch
 
 import friend_restart as party
+from chat_records import announcements
 from friend_restart import NOW, expect, guard, named, require
 from mail_restart import Letter, mailbox, root as folder, verify
 from rotations_restart import library, record, slot
@@ -41,6 +42,9 @@ TEXT = dict(
     escaped="You escaped with {hp:,} health and lost {gold:,} gold.",
     recovering="You escaped while still recovering and lost {gold:,} gold.",
     outside="Only those who took part see everyone's health and threat.", unseen="No boss encounters yet.",
+    near="A world boss is in {zone}.", away="You are still signed up for round {n} against the world boss in {zone}.",
+    anywhere="You fight on from anywhere.", potions="Potions do nothing in this fight.",
+    plan='So do rounds against a <a href="/bosses">world boss</a>', untracked="Your achievements are not counted yet.",
     entry="View fight {n}", older="Older fights are no longer kept.", gone="The turns of this round are no longer kept.",
     dropped="Rounds before round {n} are no longer kept.", trophy="Alpha Wolf Fang", sighting="Everyone can fight it",
 )
@@ -72,7 +76,7 @@ class Game:
         self.clients = {}
 
     def check(self):
-        verify(self.save, self.party.files())
+        verify(self.save, self.party.announced())
 
     def put(self):
         """Write what no game did, such as a seed with a certain future."""
@@ -92,7 +96,8 @@ class Game:
     def fields(self, actor, auto=0):
         """The form that this player's page offers for the latest fight, as names and values."""
         f = self.party.fight()
-        fields = dict(rev=f["round"] + 1, fight=f["id"], row=place(f, actor))
+        edits = f.get("edits", {}).get(actor, 0)
+        fields = dict(rev=f["round"] + 1, fight=f["id"], row=2 + edits if edits else place(f, actor))
         return fields | (dict(auto=1) if auto else {})
 
     def sign(self, actor, auto=0, refused=None):
@@ -145,8 +150,10 @@ class Game:
             if action == client.base+JOIN and reply is None:
                 f = self.party.fight()
                 hidden = client.fields(**self.fields(actor))
-                require([(c["name"], c["value"]) for c in controls] ==
-                        [(key, str(value)) for key, value in hidden.items()] + [("auto", "1")], "sign-up form")
+                expected = [(key, str(value)) for key, value in hidden.items()] + [("auto", "1")]
+                require(controls[3]["type"] == "hidden" and controls[3]["value"], "current terms")
+                expected.insert(3, ("terms", controls[3]["value"]))
+                require([(c["name"], c["value"]) for c in controls] == expected, "sign-up form")
                 require(("checked" in controls[-1]) == (place(f, actor) == 2), "current choice")
         return unescape(html)
 
@@ -157,6 +164,22 @@ class Game:
         for actor in actors:
             with guard(self.save):
                 self.fight_page(actor, self.read(actor, path or "/bosses"))
+
+    def home(self, *actors):
+        """The first page says where the boss is, or to a fighter who has left that the fight goes on."""
+        p, f = self.party, self.party.fight()
+        for actor in actors:
+            with guard(self.save):
+                html = self.read(actor, "/")
+            words = dict(n=f["round"] + 1, zone=p.ask("look", self.now, f)["zone"])
+            away = place(f, actor) > 0 and self.may(actor) == "WRONG_ZONE"
+            says(html, "away", away, **words)
+            says(html, "near", not away, **words)
+            says(html, "untracked")
+
+    def may(self, actor):
+        """What the original answers to a sign-up of this player."""
+        return self.party.ask("join", self.now, self.party.fight(), [actor], actor=actor, auto=False)["code"]
 
     def fight_page(self, actor, html):
         p, f = self.party, self.party.fight()
@@ -171,15 +194,18 @@ class Game:
         side = next((i for i, s in enumerate(f["sides"]) if s[0] == actor), None)
         inside = side is not None or place(f, actor) > 0
         says(html, "outside", not inside and bool(f["sides"] or f["queue"]))
-        says(html, "threat", inside and not beaten(f))
-        says(html, "people", n=len({row[0] for row in [*f["sides"], *f["queue"]]}))
+        # A defeat takes away everybody's threat.
+        says(html, "threat", inside and look["status"] == "in_progress")
+        says(html, "people", n=sum(row[1] for row in f["sides"]) + len(f["queue"]))
         for waiting, auto, *_ in f["queue"]:
             says(html, "queued", name=p.names[waiting-1], notes=" (auto)" * (auto and inside))
         for past in f["past"][:-11:-1]:
             self.round_text(html, past, inside)
-        offered = p.ask("join", self.now, f, [actor], actor=actor, auto=False)["code"] == "OK"
-        require((JOIN in html) == offered, "sign-up is offered to those who can")
+        code = self.may(actor)
+        require((JOIN in html) == (code == "OK"), "sign-up is offered to those who can")
+        says(html, "potions", code == "OK")
         says(html, "place", place(f, actor) > 0, n=f["round"] + 1)
+        says(html, "anywhere", place(f, actor) > 0 and code == "WRONG_ZONE")
         if look["next"] and look["next"] > self.now:
             seconds, minutes = look["next"] // 1000 % 86400, -((self.now - look["next"]) // MINUTE)
             says(html, "next", clock=f"{seconds//3600:02}:{seconds//60%60:02}:{seconds%60:02}", minutes=minutes)
@@ -200,10 +226,16 @@ class Game:
         says(html, "round", dealt=past["dealt"], taken=past["taken"])
         if "percent" in past:
             says(html, "left", **{key: past[key] for key in ("percent", "alive", "dead")})
-        for actor, auto, hp, _, _, _, _, action, _, _, _, damage, *_ in past["rows"]:
+        for actor, auto, hp, _, _, _, _, action, tired, critical, targeted, damage, _, taken, _ in past["rows"]:
             notes = " (auto)" * (auto and inside) + TEXT["fallen"] * (hp == 0)
             says(html, "turn", name=self.party.names[actor-1], notes=notes, damage=damage,
                  action=self.party.source.actions[action] + " · " if inside else "")
+            if targeted:
+                require((f" · Targeted · Took {taken} damage" in html) == inside, "target details for participants")
+            if critical:
+                require((" · Critical hit" in html) == inside, "critical marker for participants")
+            if tired:
+                require((" · Exhausted → Defend" in html) == inside, "exhaustion for participants")
 
     def receipt(self, html, spoils):
         names = spoils["names"]
@@ -562,10 +594,14 @@ def errands(app, source):
     with playing(app, source, people, remembered(people, [f], seed=77)) as game:
         p = game.party
         with game.at(f["start"]):
+            game.home(3)
             for actor in (1, 2, 3):
                 game.sign(actor, auto=1)
+            game.home(3)
             game.errand(1, "/play/unequip", slot=101)
             game.errand(3, "/play/travel", destination=1)
+            game.home(1, 3)
+            says(game.read(1, "/templates").replace(game.client(1).base, ""), "plan")
         with game.at(deadline(f)):
             require(p.save(1).view()["worn"] == [136] and [r[0] for r in f["past"][0]["rows"]] == [1, 2, 3], "all three fight")
             game.show(1, 3)
@@ -583,9 +619,12 @@ LIVE = (explorer, errands)
 
 def outcome(steps, i):
     """What a start leaves behind that has to finish this decision. It goes on with work that is due by itself."""
+    # The interrupted step has no announcement. Only new work on restart has one.
+    rows = []
     while i+1 < len(steps) and steps[i+1].at == steps[i].at and steps[i+1].command in ((), (1, 0, 0, 0)):
         i += 1
-    return steps[i].after
+        rows.extend(steps[i].news)
+    return steps[i].after | announcements(rows, steps[i].record["names"])
 
 
 def start(app, save, now):
@@ -610,7 +649,7 @@ def interruptions(app, parties):
 # One value for each kind of field that no sound file can hold. The rest only
 # say what happened, so another value is another possible past.
 WRONG = {
-    "magic": b"PRB2", "created": NOW-1, "members": 1, "name size": 0, "name": b"X", "pending": 2, "revision": 0, "updated": 0,
+    "magic": b"PRB0", "edits": 2**32 - 1, "order": 255, "created": NOW-1, "members": 1, "name size": 0, "name": b"X", "pending": 2, "revision": 0, "updated": 0,
     "mark": 1 << 31, "wolf seen": 0, "lifetime damage": 0, "fights": 0, "fight": 0, "round": 999, "boss": 26, "zone": 1,
     "finder": 200, "start": NOW-1, "resolved at": 0, "boss health": 1 << 31, "dealt": 1 << 31, "damage taken": 1 << 31,
     "taken": 1 << 31, "alive": 250, "dead": 250, "turns": 250, "turn actor": 0, "turn flags": 16, "action": 50,
@@ -759,7 +798,9 @@ def deaths(app, wipe):
             for actor in fallen:
                 rev = Save(step.before[member_file(actor)]).base[0]
                 client = live.login(wipe.names[actor-1], rev)
+                says(expect(client.request("/"), 200).decode(), "untracked")
                 expect(client.request("/play/achievement-start", client.fields(rev)), 200)
+                says(expect(client.request("/"), 200).decode(), "untracked", False)
         require(not any(counted().values()), "nobody has died yet")
         start(app, save, step.at)
         require(counted() == fallen and 0 < sum(fallen.values()) < len(fallen), "a death for each knockout")

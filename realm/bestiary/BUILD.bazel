@@ -1,0 +1,17 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "bestiary",
+    test_deps = ["//realm/atlas:atlas"],
+    deps = [
+        "//prefixes:prefixes",
+        "//realm/roster:roster",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "bestiary_test",
+    size = "small",
+    crate = ":bestiary",
+)

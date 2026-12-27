@@ -1,0 +1,169 @@
+#![dialect(Rust)]
+use super::*;
+
+fn value(x: f64) -> F { MaybeNan::new(x) }
+
+#[test]
+fn a_focus_is_one_number() {
+    for focus in 0..300 {
+        assert!(!(tracks(focus) && seeks(focus)));
+        assert_eq!(family(focus).is_some(), (1..=19).contains(&focus));
+        assert_eq!(resource(focus).is_some(), (32..=56).contains(&focus));
+    }
+    assert_eq!((family(1), family(19), resource(32), resource(56)), (Some(0), Some(18), Some(0), Some(24)));
+    for tier in 0..256 {
+        assert_eq!(aim(tier, 0), tier);
+        for focus in 0..256 { assert_eq!(split(aim(tier, focus)), (tier, focus)); }
+    }
+}
+
+#[test]
+fn a_journey_goes_to_the_highest_tier_of_the_family() {
+    // Vermin of Forest Edge and the cave have nobody at the top.
+    assert_eq!([1, 2, 3, 4].map(|tier| effective(1, 0, tier)), [1, 2, 3, 3]);
+    assert_eq!([1, 2, 3, 4].map(|tier| effective(3, 0, tier)), [1, 2, 3, 3]);
+    // Bandits skip the second tier, boars and elementals the first.
+    assert_eq!([1, 2, 3, 4].map(|tier| effective(2, 4, tier)), [1, 1, 3, 4]);
+    assert_eq!([1, 2, 3, 4].map(|tier| effective(1, 2, tier)), [0, 2, 3, 4]);
+    assert_eq!([1, 2, 3, 4].map(|tier| effective(9, 16, tier)), [0, 2, 3, 4]);
+    assert_eq!((lowest(1, 0), lowest(1, 2), lowest(4, 5), lowest(9, 10)), (1, 2, 2, 2));
+    // Strangers, towns and unknown numbers.
+    for (zone, family) in [(1, 3), (2, 0), (0, 0), (7, 3), (11, 0), (1, 19)] {
+        assert_eq!((effective(zone, family, 4), lowest(zone, family)), (0, 0));
+    }
+}
+
+#[test]
+fn a_focus_changes_the_chances() {
+    let c = chances(0);
+    assert!(c.encounters == value(1.0) && c.sites == value(1.0) && c.places == value(1.0));
+    let c = chances(1);
+    assert!(c.encounters == value(0.75) && c.sites == value(1.0) && c.places == value(1.0));
+    let c = chances(32);
+    assert!(c.encounters == value(1.0) && c.sites == value(1.0/3.0) && c.places == value(3.0));
+    assert!(pull(true, true, value(100.0)) == value(400.0));
+    assert!(pull(true, false, value(100.0)) == value(35.0));
+    assert!(pull(false, true, value(100.0)) == value(100.0));
+}
+
+#[test]
+fn a_prospected_resource_has_a_share() {
+    assert!(share(3, 1, 5) == value(0.5) && share(3, 5, 5) == value(0.5));
+    assert!(share(3, 15, 5) == value(0.8) && share(3, 100, 5) == value(0.8));
+    assert!(share(2, 12, 12) == value(0.65) && share(2, 22, 12) == value(0.65 + (0.85 - 0.65)));
+    assert!(share(1, 1, 30) == value(1.0) && other_share(1, value(1.0)) == value(0.0));
+    assert!(other_share(3, value(0.5)) == value(0.25) && other_share(2, value(0.65)) == value(0.35));
+}
+
+fn small(digits: u64) -> Shown { Shown { small:true, digits } }
+fn whole(digits: u64) -> Shown { Shown { small:false, digits } }
+
+#[test]
+fn the_panel_before_a_journey() {
+    assert_eq!(outlook(100, 0), Outlook { ambushes:small(5), sites:small(15), places:small(5), cache:2 });
+    assert_eq!(outlook(100, 1), Outlook { ambushes:small(4), sites:small(11), places:small(5), cache:2 });
+    assert_eq!(outlook(100, 32), Outlook { ambushes:small(5), sites:small(5), places:small(15), cache:2 });
+    assert_eq!(outlook(2_500, 0), Outlook { ambushes:whole(13), sites:whole(4), places:whole(1), cache:39 });
+    assert_eq!(outlook(300, 0).ambushes, whole(2)); // 1.5
+    assert_eq!(outlook(0, 0), Outlook { ambushes:small(0), sites:small(0), places:small(0), cache:0 });
+    assert_eq!(outlook(100_000, 0).cache, 99);
+}
+
+#[test]
+fn a_yield_rounds_every_action_down() {
+    let plain = harvest(100, 30, 50, 1, 4, 1, value(1.0));
+    assert_eq!(plain, Harvest { each:1, actions:3, raw:3, quantity:3, exhausts:false });
+    let skilled = harvest(1_000, 30, 50, 1, 21, 1, value(1.0));
+    assert_eq!(skilled, Harvest { each:3, actions:17, raw:50, quantity:50, exhausts:true });
+    let rich = harvest(1_000, 30, 60, 1, 1, 1, value(1.5));
+    assert_eq!(rich, Harvest { each:1, actions:33, raw:33, quantity:49, exhausts:false });
+    assert_eq!(harvest(29, 30, 60, 1, 1, 1, value(1.5)).quantity, 1);
+    assert_eq!(harvest(29, 30, 60, 1, 1, 1, value(1.0)).quantity, 0);
+    assert_eq!([4, 3, 2, 1].map(|q| suggested(q, 30, 50, 3, 5_000)), [510, 390, 270, 150]);
+    assert_eq!((suggested(4, 30, 50, 3, 100), proposed(30, 50, 3, 100), proposed(30, 50, 3, 10)), (100, 100, 30));
+}
+
+#[test]
+fn a_rest_needs_whole_turns() {
+    let r = relief(false, 200, 150, value(4.2), 10);
+    assert!(r.amount == value(42.0) && r.result == value(192.0) && r.turns == 10);
+    let r = relief(false, 200, 150, value(4.2), 100);
+    assert!(r.amount == value(50.0) && r.result == value(200.0) && r.turns == 12);
+    let r = relief(true, 200, 150, value(4.25), 1);
+    assert!(r.amount == value(4.0) && r.result == value(154.0) && r.turns == 1);
+    let r = relief(true, 200, 200, value(4.25), 7);
+    assert!(r.amount == value(0.0) && r.turns == 0);
+    assert_eq!([4, 3, 2, 1].map(|q| rest_turns(q, 300, value(4.0), 1_000)), [80, 60, 40, 20]);
+    assert_eq!((rest_turns(4, 1, value(4.0), 1_000), rest_turns(4, 300, value(4.0), 7)), (10, 7));
+}
+
+#[test]
+fn every_zone_leads_to_every_other() {
+    assert_eq!(way(5, 10), [3, 1, 2, 6, 7, 8, 10]);
+    assert_eq!(way(10, 5), [8, 7, 6, 2, 1, 3, 5]);
+    assert_eq!((way(1, 1).len(), way(4, 2), way(0, 1), way(9, 8)), (0, vec![2], vec![1], vec![7, 8]));
+    for from in 0..=10 {
+        for to in 0..=10 {
+            let path = way(from, to);
+            assert_eq!(path.last().copied().unwrap_or(from), to);
+            assert!(path.len() <= 7);
+            for (i, &zone) in path.iter().enumerate() { assert!(zone != from && !path[..i].contains(&zone)); }
+        }
+    }
+    assert!(way(11, 0).is_empty() && way(0, 11).is_empty());
+}
+
+#[test]
+fn a_list_has_one_order() {
+    let rows = [(2, 100, 1), (5, 50, 2), (5, 60, 3), (2, 100, 4), (0, 900, 5)];
+    assert_eq!(rows.map(|r| before(&rows, r, true)), [3, 1, 0, 2, 4]);
+    assert_eq!(rows.map(|r| before(&rows, r, false)), [2, 4, 3, 1, 0]);
+    assert_eq!([0, 1, 8, 9, 16, 17].map(pages), [1, 1, 1, 2, 2, 3]);
+    assert_eq!((page(0, 17), page(2, 17), page(9, 17), page(3, 0)), (1, 2, 3, 1));
+    assert_eq!(pages(u32::MAX), 536_870_912);
+}
+
+#[test]
+fn a_place_has_a_size() {
+    assert_eq!([1, 20, 21, 40, 41, 60, 61, 72, 73, 80].map(|left| size(left, 80)), [0, 0, 1, 1, 2, 2, 3, 3, 4, 4]);
+}
+
+#[test]
+fn a_rest_starts_with_all_that_is_missing() {
+    assert_eq!([1, 41, 300].map(|missing| rest_start(missing, value(4.0), 1_000)), [10, 20, 80]);
+    // Ten is also the answer for full health and for too few turns.
+    assert_eq!((rest_start(0, value(4.0), 1_000), rest_start(300, value(4.0), 7), rest_start(300, value(4.0), 45)), (10, 10, 45));
+}
+
+#[test]
+fn a_player_sees_only_families_that_were_beaten() {
+    let (start, end) = roster::mob_range(2);
+    assert!(families(2, |_| false).is_empty());
+    // Treants, spiders and the rest of the map are not at home here.
+    assert!(families(2, |id| id < start || id >= end).is_empty());
+    // By name, with the lowest tier of each.
+    assert_eq!(families(2, |_| true), [4, 5, 3].map(|f| (f, lowest(2, f))));
+    let name = |f: &(u32, u32)| roster::family(f.0).unwrap().name;
+    for zone in 1..=10 {
+        let all = families(zone, |_| true);
+        assert!(all.windows(2).all(|p| name(&p[0]) < name(&p[1])), "{zone}");
+        assert_eq!(all.len(), if zone == 7 { 0 } else { 3 }, "{zone}");
+    }
+    assert_eq!((resources(1), resources(4), resources(5), resources(0), resources(7)),
+        (vec![0, 2, 1], vec![9, 10], vec![12, 11], vec![], vec![]));
+}
+
+#[test]
+fn a_focus_must_be_possible_here() {
+    let all = |_| true;
+    assert_eq!(choose(0, 2, 3, |_| false), Ok((0, 3)));
+    // Bandits have nobody in the second tier of Deep Forest and boars nobody in the first of Forest Edge.
+    assert_eq!([1, 2, 3, 4].map(|tier| choose(5, 2, tier, all)), [Ok((5, 1)), Ok((5, 1)), Ok((5, 3)), Ok((5, 4))]);
+    assert_eq!([1, 2].map(|tier| choose(3, 1, tier, all)), [Ok((0, 1)), Ok((3, 2))]);
+    for focus in 1..=19 {
+        assert_eq!(choose(focus, 2, 4, |_| false), Err("INVALID_TRACKING_FAMILY"));
+        assert_eq!(choose(focus, 2, 4, all).is_ok(), (4..=6).contains(&focus));
+    }
+    for focus in 32..=56 { assert_eq!(choose(focus, 2, 1, |_| false).is_ok(), (35..=37).contains(&focus)); }
+    for focus in [20, 31, 57, 255, u32::MAX] { assert!(choose(focus, 2, 1, all).is_err()); }
+}

@@ -8,13 +8,13 @@ The original has 68 event templates. Ten of them change drop rates, two in one z
 
 In the original no timer starts events. The events page, a login, a session refresh and the start of an exploration each run the scheduler, at most once a minute, and the server only remembers the last run while it is up. A server that nobody visits has no events.
 
-The native game behaves as if such a request came at every full minute. What is going on therefore follows from the saved record, the time, the record's own random stream and where the characters stand. Reading a page works out the missed minutes and writes nothing. The next stored action works out the same minutes, however the time was cut into visits. We replayed 691,200 minutes this way against the original scheduler, including three months in one step. In a party the game itself works out each minute as it passes, whether or not a page is open, and stores it if the check drew a random number.
+The native game behaves as if such a request came at every full minute. What is going on therefore follows from the saved record, the time, the record's own random stream and where the characters stand. Reading a page works out the missed minutes and writes nothing. The next stored action works out the same minutes, however the time was cut into visits. We replayed 691,200 minutes this way against the original scheduler, including three months in one step. In a party the game itself works out each minute as it passes, whether or not a page is open, and stores it if the check drew a random number. With shared chat it also saves an expiry before announcing it, even if a recent boss prevented a draw. This keeps a restart from announcing the end twice.
 
 A player can notice three differences:
 
 - An event stops at its last millisecond. In the original it kept working until somebody ran the scheduler.
 - A character who plays alone starts the events once, so older saves stay as they are. A party's events begin on their own when its game has been running for five minutes.
-- The original announces every start and end in its chat. This game has no chat yet.
+- The original announces every start and end in its chat. A private group reads both in its [chat](../../chat/README.md) as well, except for an event that came and went while the game was closed. A character who plays alone has no chat.
 
 A year away leaves 525,600 minutes to work out. A character who plays alone waits for that at every look until the next stored action. A party waits once, when its game starts. The times for both are [below](#measured-cost).
 
@@ -24,7 +24,7 @@ A find in a party changes the finder's file and the shared `events.save`. The ga
 
 We killed the game 9 times, four times during such a journey and five times in a start that was finishing one. Each kill came just before a file was replaced or right after it. A kill before the decision was saved left everything as it had been. After all others the next start ended with exactly the files of a game that nobody had disturbed. These tests stop the game, not the computer. We did not test a power failure.
 
-A find also happens between two full minutes. If the computer's clock then goes back by one millisecond, the game refuses the pages and actions of the party's characters until the time has caught up. Members who are signed in can still open friends and rankings, and other work that falls due is still done. The code refuses new sign-ins until then, which we did not test. None of this changes the events. An earlier build accepted another find at such a moment and could then never be started again. A review noticed this. The rule against it is now proved, and the test sets the clock back.
+A find also happens between two full minutes. If the computer's clock then goes back by one millisecond, the running game keeps the time of the find. The test sets the clock back, reads the pages as another member and explores. This leaves exactly the files of a game whose clock stood still. A start with the earlier clock is refused. An earlier build accepted another find at such a moment and could then never be started again. A review noticed this, and the rule against it is proved.
 
 ## What else we found in the original
 
@@ -63,9 +63,9 @@ Agents who played an earlier build found that a character who tracks achievement
 
 ## Proof coverage
 
-The [formal rules](../specs/Lib.antt) state when an event is over, when the clock waits, that nothing happens before the latest find, which effects and percentages the templates have, how factors multiply and round, and which badge concerns whom. The [library](../src/lib.rt) carries 66 clauses for them. That a page sees the same land as the next action rests on the unit tests and the comparison, not on a proof. Nothing here proves the pages or the files.
+The [formal rules](../specs/Lib.antt) state when an event is over, that it leaves then and the others keep their order, which free place a new event takes and when it begins, when the clock waits, that nothing happens before the latest find, which effects and percentages the templates have, how factors multiply and round, and which badge concerns whom. The [library](../src/lib.rt) carried 66 clauses for them when world events were released, and more were added since. That a page sees the same land as the next action rests on the unit tests and the comparison, not on a proof. The same is true of the rule that an event starts whenever it fits. Nothing here proves the pages or the files.
 
-All 34 new deliberate faults were refused, 13 of them with a printed counterexample. For the other 21 the checker names the broken rule.
+All 34 new deliberate faults were refused, 13 of them with a printed counterexample. For the other 21 the checker names the broken rule. Fifteen more came later, five for the host's desk and ten for the clauses of 27 December 2026. The present rules refuse all 49, 11 of them with a printed counterexample.
 
 ## Measured cost
 
@@ -97,4 +97,4 @@ A character who plays alone returns to a land with four events after 0, 30 or 36
 
 ## Limits
 
-The game notices that `events.save` is missing only while a member's file still shows an event. Otherwise the events begin again. A party that starts while the computer's clock is far ahead gets the events of that day and stays closed until it comes. The original's guided first journey ignores events, and this version has no such guide yet. An agent opened the events page of an earlier build in a real browser, 390 and 1,280 pixels wide, and found nothing cut off. That is not among the recorded checks.
+The game notices that `events.save` is missing only while a member's file still shows an event. Otherwise the events begin again. A party that starts while the computer's clock is far ahead gets the events of that day and stays closed until it comes. The [guided first exploration](../../tutorial/README.md#your-first-exploration) ignores events, as in the original. An agent opened the events page of an earlier build in a real browser, 390 and 1,280 pixels wide, and found nothing cut off. That is not among the recorded checks.

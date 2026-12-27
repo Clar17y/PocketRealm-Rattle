@@ -1,6 +1,6 @@
 //! Template inputs belong to the retained hunt, independently of later
 //! edits, resets, sales and potion use. PR17 precedes the PR16 library.
-use crate::{attire, cargo, discipline, gear, goods, hunt, playbook, rack, world};
+use crate::{attire, cargo, discipline, gear, goods, hunt, playbook, rack, wares, world};
 use crate::guild_log;
 use crate::hunt::Log;
 use crate::state::{Game, Outcome, BAD_SAVE};
@@ -77,23 +77,32 @@ impl Record {
     }
 
     pub fn replay(&self, b: &Log) -> Outcome<tactics::Battle> {
-        tactics::hunt_changed(&b.stats, b.hp, b.stamina, b.mana, b.level, b.mask, &b.worn, b.form,
-            b.marks.creature(b.mob)?, b.prefix, b.enemy, b.seed, &self.slots, &self.book, &self.stock, b.boon.might())
+        self.simulate(b, true)
+    }
+
+    fn simulate(&self, b: &Log, details: bool) -> Outcome<tactics::Battle> {
+        tactics::hunt_detail(&b.stats, b.hp, b.stamina, b.mana, b.level, b.mask, &b.worn, b.form,
+            b.marks.creature(b.mob)?, b.prefix, b.enemy, b.enemy_cap, b.seed, &self.slots, &self.book, &self.stock,
+            b.boon.might(b.cover.iron != 0), details)
     }
 
     // Earlier efficiency windows may have expired. Bound each actual payment
     // by its own replayed share, and check the three separate character floors.
+    // A scroll covers the first grants, one for each skill with a share.
     fn checked(&self, b: &Log) -> Outcome<wilds::Fight> {
-        let battle = self.replay(b).map_err(|_| BAD_SAVE)?;
+        let battle = self.simulate(b, false).map_err(|_| BAD_SAVE)?;
         let shares = raw(b, &battle).map_err(|_| BAD_SAVE)?;
         let mut total = 0u64;
         let mut character = 0u64;
+        let mut covered = b.cover.xp;
         for i in 0..3 {
-            if b.boon.award(self.paid[i], shares[i]).is_none() { return Err(BAD_SAVE); }
+            let raised = shares[i] != 0 && covered != 0;
+            if raised { covered -= 1; }
+            if b.boon.original(self.paid[i], shares[i], raised).is_none() { return Err(BAD_SAVE); }
             total += self.paid[i] as u64;
             character += progression::compute_character(self.paid[i]) as u64;
         }
-        if total != b.skill_xp as u64 || character != b.character_xp as u64 { return Err(BAD_SAVE); }
+        if covered != 0 || total != b.skill_xp as u64 || character != b.character_xp as u64 { return Err(BAD_SAVE); }
         Ok(battle.fight)
     }
 }
@@ -107,9 +116,9 @@ pub fn validated_win(b: &Log, record: Option<&Record>) -> Outcome<bool> {
     };
     let win = f.outcome == 1;
     // A template pays up to three shares, each with its own rounding.
-    let paid = if record.is_some() { b.skill_xp <= b.boon.trained(f.xp) }
-        else { b.boon.award(b.skill_xp, f.xp).is_some() };
-    if !paid || (!win && (b.skill_xp != 0 || b.character_xp != 0)) {
+    let paid = if record.is_some() { b.skill_xp <= b.cover.most(&b.boon, f.xp) }
+        else { b.cover.xp <= 1 && b.boon.original(b.skill_xp, f.xp, b.cover.xp != 0).is_some() };
+    if !paid || (!win && (b.skill_xp != 0 || b.character_xp != 0 || b.cover.xp != 0)) {
         return Err(BAD_SAVE);
     }
     Ok(win)
@@ -137,9 +146,10 @@ fn raw(b: &Log, battle: &tactics::Battle) -> Outcome<[u32;3]> {
 
 // Both callers have admitted and charged a private proposal and resolved
 // the prefix and injury rolls. They retain their own flee and journal rules.
+// The last part of the result is the accepted loot.
 pub fn resolve(
-    g: &mut Game, v: &camp::View, now: u64, mob: u32, prefix: u32, enemy: u32, seed: u32,
-) -> Outcome<(Log, wilds::Fight)> {
+    g: &mut Game, v: &camp::View, now: u64, mob: u32, prefix: u32, enemy: u32, enemy_cap: u32, seed: u32,
+) -> Outcome<(Log, wilds::Fight, Vec<(u32, u32)>)> {
     let custom = !g.templates.items.is_empty();
     if custom && g.practice.is_none() {
         // Capture broken hands even for players who never claimed a weapon.
@@ -149,8 +159,8 @@ pub fn resolve(
         stats:g.stats, worn:rack::worn(g), form:discipline::form(g), mask:gear::mask(g),
         boon:g.guild.boon().only(false, &guild_log::FIGHT),
         at:now, mob, prefix, hp:v.hp, stamina:v.stamina, mana:v.mana,
-        level:g.hero.melee, enemy, seed, gold:g.field.gold, skill_xp:0, character_xp:0,
-        marks:g.events.here(world::zone(g))?,
+        level:g.hero.melee, enemy, enemy_cap, seed, gold:g.field.gold, skill_xp:0, character_xp:0,
+        marks:g.events.here(world::zone(g))?, cover:wares::fight(g),
     };
     let mut record = None;
     let mut grants = [0;3];
@@ -159,7 +169,7 @@ pub fn resolve(
         if active.updated > now { return Err("CLOCK_RANGE"); }
         if active.slots.is_empty() { return Err("INVALID_STATE"); }
         let r = Record { slots:active.slots.clone(), book:g.talents, stock:stock(g), paid:[0;3] };
-        let battle = r.replay(&b)?;
+        let battle = r.simulate(&b, false)?;
         grants = raw(&b, &battle)?;
         for (i, &used) in battle.consumed.iter().enumerate() {
             if used != 0 { cargo::consume(g, potion_key(i), used)?; }
@@ -174,9 +184,10 @@ pub fn resolve(
         }
         fight
     };
-    attire::wear(&mut g.gear, &mut g.rack, f.player_hits, f.mob_hits, prefix != 0)?;
+    if b.cover.shield == 0 { attire::wear(&mut g.gear, &mut g.rack, f.player_hits, f.mob_hits, prefix != 0)?; }
     g.field.seed = f.seed;
     if f.outcome != 3 { world::pools(&mut g.hero, now, f.hp, f.stamina, f.mana); }
+    let mut loot = Vec::new();
     if f.outcome == 1 {
         let mut awards = cargo::Awards::new(g, now);
         if mob < 11 {
@@ -193,14 +204,16 @@ pub fn resolve(
         b.character_xp = character;
         g.hero.melee = field::level(h.melee.xp);
         awards.flush(&mut g.bag, now)?;
+        loot = awards.finds();
     }
     if mob < 11 { g.direct.forest = record; } else { g.direct.world = record; }
-    Ok((b, f))
+    Ok((b, f, loot))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::past::tests::older;
     use crate::playbook::Edit;
     use crate::state::Action;
     use rotations::plain;
@@ -233,6 +246,46 @@ mod tests {
     }
 
     #[test]
+    fn rooms_returning_dryad_keeps_its_healing_cap() {
+        use crate::boss_log::tests::{act, hunter};
+        use crate::host_act::Deed;
+        let (g, at) = hunter("Holly", NOW);
+        let g = act(&g, Action::Host(Deed::Zones), at);
+        let g = act(&g, Action::Host(Deed::Teleport(4)), at);
+        let mut g = act(&g, Action::Template(Edit::New("Guard".to_string(), plain(3))), at);
+        g.hero.hp = g.view(at).unwrap().max_hp;
+        g.field.seed = 8;
+        for (hp, maximum, healed) in [(42, 90, 50), (89, 90, 90), (35, 36, 36)] {
+            let row = &mut g.world.as_mut().unwrap().entries[25];
+            row.seen = 1;
+            row.injury = spoils::saved(hp, maximum, at);
+            let before = Game::decode(&g.encode(), at).unwrap();
+            let next = act(&before, Action::Fight(25), at);
+            let saved = Game::decode(&next.encode(), at).unwrap();
+            let input = saved.world.as_ref().unwrap().hunt.as_ref().unwrap().input;
+            assert_eq!((input.prefix, input.enemy), (0, hp));
+            let battle = saved.direct.world.as_ref().unwrap().replay(&input).unwrap();
+            assert_eq!(battle.fight.log[2].enemy, healed);
+            assert_eq!(battle.fight.maximum, 45);
+            assert_eq!((input.enemy_cap, battle.enemy_cap), (maximum, maximum));
+            let bytes = String::from_utf8(saved.encode()).unwrap();
+            let tag = format!("PR9H {maximum} ");
+            // Full health cannot return. A Dryad above 144 HP requires event history.
+            for invalid in [0, hp, 145, u32::MAX] {
+                let bad = bytes.replacen(&tag, &format!("PR9H {invalid} "), 1);
+                assert!(matches!(Game::decode(bad.as_bytes(), at), Err("INVALID_SAVE")));
+            }
+            let old = bytes.replacen(&tag, "PR9 ", 1);
+            assert_ne!(old, bytes);
+            let old_game = Game::decode(old.as_bytes(), at).unwrap();
+            let old_input = old_game.world.as_ref().unwrap().hunt.as_ref().unwrap().input;
+            assert_eq!(old_input.enemy_cap, 0);
+            assert_eq!(old_game.direct.world.as_ref().unwrap().replay(&old_input).unwrap().enemy_cap, 45);
+            assert_eq!(old_game.encode(), old.as_bytes());
+        }
+    }
+
+    #[test]
     fn pristine_rack_and_three_grants_survive_respec_and_retirement() {
         let mut g = forest();
         g.field.skills[0].xp = progression::threshold(6);
@@ -241,7 +294,7 @@ mod tests {
         let g = change(&g, Action::Template(Edit::Set(1, vec![plain(34), plain(23), plain(1)])));
         assert!(g.practice.is_none() && g.encode().starts_with(b"PR16 "));
         let game = restart(&change(&g, Action::Fight(0)));
-        assert!(game.encode().starts_with(b"PR17 1 "));
+        assert!(older(&game).starts_with(b"PR17 1 "));
         assert_eq!(game.rack.next, 1);
         let mut stripped = game.clone();
         stripped.direct = History::new();
@@ -397,7 +450,7 @@ mod tests {
         g.shop = Some(workshop::new_shop(NOW));
         g.hero.stamina = 0;
         let mut ready = restart(&change(&g, Action::Fight(0)));
-        let original = ready.encode();
+        let original = older(&ready);
         assert!(original.starts_with(b"PR17 1 "));
         assert!(ready.world.is_none());
         // Synthetic carried and stashed rows. Later acquisition must not
@@ -410,7 +463,7 @@ mod tests {
             *stored = i as u32;
         }
         let mut ready = restart(&ready);
-        assert!(ready.encode().starts_with(b"PR18 "));
+        assert!(older(&ready).starts_with(b"PR18 "));
         assert!(ready.encode().ends_with(&original));
         ready.field.seed = START;
         let mut draw = restart(&change(&ready, Action::Fight(0)));

@@ -1,0 +1,7 @@
+//! Stand-ins for rules whose kernels are not in this tree yet. Each module has
+//! the name of its later kernel, and every item has the kernel's name and
+//! signature. When a kernel arrives, delete its module, add the crate to
+//! BUILD.bazel and import that instead. The notice goes away with the module.
+//! The comparison with the original covers every number here. It also fails
+//! when the tree holds both a kernel and its stand-in.
+//! At the moment every rule of the wiki has its kernel.

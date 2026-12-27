@@ -25,6 +25,11 @@ pub struct Table {
 impl Table {
     pub fn new() -> Self { Self { number:0, started:0, word:0, results:Vec::new() } }
 
+    /// An idle board offers the next spin. A closed one still shows the old one.
+    pub fn spin(&self, elapsed: u32) -> u32 {
+        if self.number == 0 || casino::phase(elapsed) == 0 { self.number.saturating_add(1) } else { self.number }
+    }
+
     pub fn elapsed(&self, now: u64) -> Outcome<u32> { casino::elapsed(self.started, now).ok_or("CLOCK_RANGE") }
 
     /// The number of this round, once it has come far enough.
@@ -105,11 +110,13 @@ pub struct Hall {
     pub seen: u64,
     /// Whether any save shows that the wheel has stopped.
     pub paid: bool,
+    /// Whether others can start a round.
+    pub group: bool,
 }
 
 impl Hall {
     /// A round that nobody has looked at yet.
-    pub fn new(table: Table) -> Self { Self { seen:table.started, table, crowd:Vec::new(), paid:false } }
+    pub fn new(table: Table) -> Self { Self { seen:table.started, table, crowd:Vec::new(), paid:false, group:false } }
 
     /// The own table of a solo character.
     pub fn alone(g: &Game, seen: u64) -> Self { Self { seen, paid:g.casino.chips().paid(), ..Self::new(g.casino.table()) } }

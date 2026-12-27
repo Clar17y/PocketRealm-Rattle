@@ -77,6 +77,12 @@ class Standings(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unknown observation"):
             check.evidence("mail_restart", {})
 
+    def test_only_the_measured_game_keeps_its_plan(self):
+        run = json.loads((check.HERE / "timing.json").read_bytes())
+        check.validate(run)
+        with self.assertRaisesRegex(ValueError, "process history"):
+            check.validate(dict(run, binary_sha256="f"*64))
+
     def test_probe_accounting(self):
         data = read("rank_replay", check.HERE)
         # Only the actor without a bestiary record lacks a personal score.
@@ -94,15 +100,16 @@ class Standings(unittest.TestCase):
                          + data["invalidRosters"] + data["invalidMetrics"])
 
     def test_private_forecasts(self):
-        expected = read("rank_restart", check.HERE)
+        # The campaign has changed since the measured release. Chat keeps its newest record.
+        expected = read("rank_restart", check.REALM / "chat/results")
         observed = rank_restart.run(["--reference-only"])
         http = ("letters", "pages", "refused", "socialPages", "stops", "writes")
         self.assertEqual(observed, {**{k: v for k, v in expected.items() if k not in http}, "mode": "reference"})
         phases = rank_restart.plans()
         views = [v for group in phases.values() for v in group]
-        defaults = sum(v.path() == "/leaderboard/character_level/party/top" for v in views)
+        entries = sum(v.path() == rank_restart.ENTRY for v in views)
         # Every conflict reads one view before the change and again after the repair.
-        self.assertEqual(expected["pages"], len(views) + defaults + 2*expected["stops"])
+        self.assertEqual(expected["pages"], len(views) + entries + 2*expected["stops"])
         self.assertEqual(expected["letters"], len(rank_restart.LETTERS))
         self.assertEqual(phases["refused"], phases["gather"][::2])
         self.assertEqual(phases["restored"], phases["title_restart"])

@@ -1,0 +1,44 @@
+//! Stored text as bytes. The host has already trimmed it and removed
+//! control characters, so these only measure and check.
+
+/// UTF-16 code units, which is how the original counts length.
+pub fn units(text: &str) -> u32 {
+    let mut count = 0u32;
+    for &byte in text.as_bytes() {
+        if byte & 0xc0 != 0x80 { count = count.saturating_add(1); }
+        if byte >= 0xf0 { count = count.saturating_add(1); }
+    }
+    count
+}
+
+fn control(scalar: u32) -> bool {
+    (scalar < 32 && scalar != 9 && scalar != 10 && scalar != 13) || (scalar >= 127 && scalar <= 159)
+}
+
+/// One to 200 code units and none of the characters the original removes.
+pub fn clean(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    if bytes.len() == 0 || bytes.len() > 600 { return false; }
+    let mut scalar = 0u32;
+    let mut left = 0u32;
+    for &byte in bytes {
+        let b = byte as u32;
+        if left > 0 {
+            scalar = (scalar << 6) | (b & 63);
+            left -= 1;
+        } else if b < 128 {
+            scalar = b;
+        } else if b < 224 {
+            scalar = b & 31;
+            left = 1;
+        } else if b < 240 {
+            scalar = b & 15;
+            left = 2;
+        } else {
+            scalar = b & 7;
+            left = 3;
+        }
+        if left == 0 && control(scalar) { return false; }
+    }
+    units(text) <= 200
+}

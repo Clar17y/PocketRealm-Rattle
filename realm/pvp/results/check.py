@@ -7,7 +7,7 @@ REALM = HERE.parents[1]
 sys.path[:0] = [str(REALM / "checks"), str(REALM.parent)]
 import pvp_bench as bench
 from realm.arrival.results.check import LIBRARY
-from realm.casino.results.check import figures, fingerprint
+from realm.casino.results.check import figures
 from realm.field.results.check import digest, positive, read, require
 from realm.results import recorded
 from realm.vex.results.check import SOURCES as TRADES
@@ -69,11 +69,7 @@ EXPECTED = {
     "pvp_replay": "f4f5a83fccc8766f0b27e9d6aa1aec4046ebeb079d9bc554649b8eaf3ed5419b",
     "pvp_restart": "5ec031df182eb32dab54fcc6c296449c84c871bffb04242ae44e93b3ef28f247",
 }
-
-
-def evidence(name, data):
-    require(name in EXPECTED, "unknown observation")
-    require(fingerprint(data) == EXPECTED[name], name)
+evidence = recorded.fingerprints(EXPECTED)
 
 
 def coverage_table():

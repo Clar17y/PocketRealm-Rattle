@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 from compare import ROOT, canonical, check, request, server, unchanged
-from hunt_compare import compare_bytes
+from hunt_compare import before_history, compare_bytes
 from journey_compare import LIMIT
 from lifecycle import error, fixture, ok, preserved
 from site_compare import encode as site_save
@@ -92,7 +92,7 @@ def replay(binary, assets, epoch, game, digest, counts):
                     previous = save.stat()
                     response = request(port, "/play/" + action, form)
                     check("status", response[0], step["status"])
-                    actual = save.read_bytes()
+                    actual = before_history(save.read_bytes())
                     compare_bytes(actual, projected)
                     if not publish:
                         unchanged(save, previous)

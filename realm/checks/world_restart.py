@@ -9,6 +9,7 @@ from threading import Barrier
 from time import monotonic, sleep
 
 from compare import ROOT, canonical, check, request
+from hunt_compare import before_history
 from gear_compare import encode
 from gear_restart import dressed, supplies
 from hunt_restart import patch
@@ -38,7 +39,7 @@ def veteran(armed=True, seed=1035):
 
 
 def fields(save):
-    raw = save.read_bytes()
+    raw = before_history(save.read_bytes())
     check("map saved", raw[:4], b"PR9 ")
     head, rest = raw[4:].split(b" PR", 1)
     return list(map(int, head.split())), list(map(int, rest.rsplit(b" PR", 1)[-1].split()[1:]))
@@ -89,6 +90,7 @@ def migration(binary, assets):
             check("PR8 retained", b" PR8 " in save.read_bytes(), True)
             check("two ambushes", (x[5], w[-1]), (90, 0))
             first = ok(request(port, "/travel-log"))
+            check("place of arrival", "<small>Deep Forest · Travel log</small>" in first, True)
         with resume(binary, assets, save, NOW, (TRAVEL, form)) as port:
             check("paid log after lost reply", ok(request(port, "/travel-log")), first)
             reject(port, save, "/play/room", dict(rev=38, site=22), 400, "WRONG_ZONE")
@@ -138,7 +140,7 @@ def first_exit(binary, assets):
         with resume(binary, assets, save, NOW) as port:
             reject(port, save, TRAVEL, dict(rev=37, destination=2), 400, "ZONE_NOT_DISCOVERED")
             submit(port, EXPLORE, 37, tier=4, turns=100)
-            check("no eager PR9", save.read_bytes()[:3], b"PR5")
+            check("no eager PR9", before_history(save.read_bytes())[:3], b"PR5")
             submit(port, TRAVEL, 38, destination=3)
             state(save, [3,1,0,15], 39, 63850)
         with preserved(save), resume(binary, assets, save, NOW+1) as port:
@@ -263,7 +265,7 @@ def sweep(binary, assets):
                     with resume(binary, assets, save, NOW) as port:
                         submit(port, EXPLORE, 37, tier=tier, turns=2500)
                         before = report(ok(request(port, "/journey")))
-                    data = save.read_bytes()
+                    data = before_history(save.read_bytes())
                     w, x = fields(save)
                     check("sweep revision", x[0], 38)
                     counts["total"] += 1

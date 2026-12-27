@@ -19,11 +19,12 @@ class Entrance:
     """A subclass has `files`, `write`, `clock` and `scope`, and `admit(name)` returns a client and its first page."""
     registered = ()
     opened = None
+    leak = ""  # Shown on the start page outside the rankings.
 
     def invite(self):
         """Lines on the host's terminal. A member with an account gets no new invitation."""
         self.codes = {name: token_hex(32) for name in self.names if name not in self.registered}
-        return [f"Invite {name} {code}" for name, code in self.codes.items()]
+        return [*(f"Invite {name} {code}" for name, code in self.codes.items()), f"Host {token_hex(32)}"]
 
     def register(self, name):
         self.registered = {*self.registered, name}
@@ -40,7 +41,9 @@ class Entrance:
             return answer(status=303, Location=self.scope)
         if path == self.scope:
             require(fields is None and cookie is None, "public start page")
-            return answer('<form method="post" action="/login"><input name="name"><input name="password"></form>')
+            return answer('<form method="post" action="/login"><input name="name"><input name="password"></form>'
+                          f'<section id="rankings">{" ".join(self.names)}</section>'
+                          f'<section class="tiles" id="features"></section>{self.leak}')
         if path in ("/register", "/login"):
             name = fields["name"]
             form = dict(name=name, password=PASSWORD)
@@ -51,7 +54,7 @@ class Entrance:
             client, html = self.opened = self.admit(name)
             self.clock += 1
             return answer(status=303, Location=client.base+"/", Set_Cookie=(
-                f"{client.cookie}; Path={self.scope}; SameSite=Strict; Max-Age={30*24*3600}; HttpOnly"))
+                f"{client.cookie}; Path={self.scope}; SameSite=Strict; Max-Age={31*24*3600}; HttpOnly"))
         if self.opened and path == self.opened[0].base+"/":
             (client, html), self.opened = self.opened, None
             require(fields is None and cookie == client.cookie, "first page of the owner")

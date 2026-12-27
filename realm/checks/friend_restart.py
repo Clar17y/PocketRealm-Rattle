@@ -14,6 +14,7 @@ import re
 from secrets import token_bytes, token_hex
 import select
 import socket
+from stat import S_ISREG
 from struct import pack
 import subprocess
 import sys
@@ -24,7 +25,7 @@ from urllib.parse import urlencode
 import arrival_restart as named
 from artisan_restart import birth
 from build_restart import player
-from compare import canonical
+from compare import BROWSER, canonical
 from hunt_restart import patch
 from lifecycle import FORM, NOW, fixture
 
@@ -82,13 +83,33 @@ def corruptions():
     yield world(1, (1, 1, 2, 2))  # acceptance needs its own revision
 
 
+def unfinished(path):
+    """A copy that a running game is about to put in the place of a save. Only a killed game leaves one behind."""
+    return path.name.startswith(".realm.save.tmp.") and Path("/proc", path.name.split(".")[4]).exists()
+
+
 def snapshot(save):
-    files = {}
-    for path in save.parent.iterdir():
-        require(path.is_file() and not path.is_symlink(), "unexpected directory entry")
-        st = path.stat()
-        files[path] = (st.st_ino, st.st_mtime_ns, path.read_bytes())
-    return files
+    """Every file beside the save. An unfinished copy is none of them and can be gone before it is read,
+    so the folder is read again until the game has put it in its place."""
+    end = monotonic() + 30
+    while True:
+        files = {}
+        try:
+            for path in save.parent.iterdir():
+                if path.name == "copies":
+                    require(path.is_dir() and not path.is_symlink() and path.stat().st_mode & 0o777 == 0o700, "private copies")
+                    continue
+                if unfinished(path):
+                    break
+                st = path.lstat()
+                require(S_ISREG(st.st_mode), "unexpected directory entry")
+                files[path] = (st.st_ino, st.st_mtime_ns, path.read_bytes())
+            else:
+                return files
+        except FileNotFoundError:
+            pass
+        require(monotonic() < end, "a copy stays unfinished")
+        sleep(.001)
 
 
 def member(save, name, names=NAMES):
@@ -148,17 +169,22 @@ def records(save, group, strengths=None, names=NAMES):
 
 
 @contextmanager
-def guard(save, change=None, expected=None):
+def guard(save, change=None, expected=None, *, added=None):
     before = snapshot(save)
     yield
     after = snapshot(save)
     # A first sign-in adds an account. It never touches an older one.
     require(passwords(before, save).items() <= passwords(after, save).items(), "changed account")
+    for name, raw in (added or {}).items():
+        path = save.with_name(name)
+        require(path not in before and after.pop(path)[2] == raw, "exact new file")
     if change is not None:
         old = before.pop(change)
         new = after.pop(change)
+        # A function decides when a part of the record is checked elsewhere.
         choices = expected if isinstance(expected, tuple) else (expected,)
-        require(old[0] != new[0] and new[2] in choices, "atomic replacement and exact record")
+        exact = expected(new[2]) if callable(expected) else new[2] in choices
+        require(old[0] != new[0] and exact, "atomic replacement and exact record")
     require(before == after, "unrelated or refused write")
 
 
@@ -231,6 +257,10 @@ class Server:
             require(invite and invite[1] not in self.seen, "fresh ordered invitation")
             self.codes[name] = invite[1]
             self.seen.add(invite[1])
+        host = re.fullmatch(f"Host ({HEX})", line(self.proc.stdout))
+        require(host and host[1] not in self.seen, "code of the host after the invitations")
+        self.host = host[1]
+        self.seen.add(host[1])
 
     def submit(self, path, **fields):
         return frame(self.port, path, fields, timeout=SLOW)
@@ -285,7 +315,7 @@ def frame(port, path, form=None, *, cookie=None, extra=(), origin="same", abando
     method = "GET" if form is None else "POST"
     headers = [f"{method} {path} HTTP/1.1", f"Host: {host}", "Connection: close", *extra]
     if cookie:
-        headers.append("Cookie: " + cookie)
+        headers.append("Cookie: " + "; ".join((cookie, *BROWSER.values())))
     body = ""
     if form is not None:
         body = urlencode(form)
@@ -311,7 +341,7 @@ def session(headers, clear=False):
     match = re.fullmatch(r"pr_session_([a-f0-9]{32})=(.*)", pair)
     require(match and (not match[2] if clear else re.fullmatch(HEX, match[2])), "session syntax")
     scope = f"/w/{match[1]}/"
-    age = 0 if clear else 30*24*3600
+    age = 0 if clear else 31*24*3600
     require(sorted(attrs) == sorted(["HttpOnly", "SameSite=Strict", f"Path={scope}", f"Max-Age={age}"]),
             "cookie scope and lifetime")
     return scope, pair
@@ -354,8 +384,8 @@ class Client:
         if social is None:
             require(re.findall(r"<span>Save (\d+)</span>", page.html) == [str(self.rev)], "game revision")
         else:
-            require(re.findall(r"Social revision (\d+)", page.html) == [str(social)], "social revision")
-            require(any(action == self.base+FRIEND+"search" for action, _ in page.forms), "search form")
+            require(page.values(self.base+FRIEND+"search", "rev") == [str(social)], "search form")
+            require("revision" not in page.html, "no word of the program")
         if saved:
             require('role="status"' in page.html, "action notice")
         for action, controls in page.forms:
@@ -578,14 +608,16 @@ def delivery(save, a, b, c):
     # Either participant can retire that request. Both outcomes converge here.
     change(save, a, "decline", 14, 14)
     with guard(save, save, world(16, (16, 1, 3, 1))):
-        a.action("send", 15, 3, abandon=True)
+        # Nothing has ever changed between these two, so their first page is still good.
+        a.action("send", 0, 3, abandon=True)
         deadline = monotonic()+5
         while save.read_bytes() == world(15):
             require(monotonic() < deadline, "unread action did not commit")
             sleep(.01)
         require(offered(c, c.friends(16), "accept", 16), "durable after lost reply")
     with guard(save):
-        expect(a.action("send", 15, 3), 409, "STALE_FORM")
+        for rev in (0, 15):
+            expect(a.action("send", rev, 3), 409, "STALE_FORM")
     change(save, c, "accept", 16, 16, (16, 1, 3, 2))
     records(save, FINAL, STRENGTH)
 

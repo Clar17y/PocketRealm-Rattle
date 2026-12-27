@@ -1,0 +1,47 @@
+//! Receipt text lives only for the lifetime of this server or seasonal party.
+use std::collections::{BTreeMap, VecDeque};
+use std::fmt::Write;
+
+#[derive(Default)]
+pub struct Recent(BTreeMap<String, VecDeque<(u64, String)>>);
+
+impl Recent {
+    pub fn add(&mut self, key: &str, at: u64, message: String) {
+        if message.is_empty() { return; }
+        let rows = self.0.entry(key.to_string()).or_default();
+        rows.push_front((at, message));
+        rows.truncate(100);
+    }
+
+    pub fn show(&self, key: &str, path: &str, mut html: String) -> String {
+        if path != "/" { return html; }
+        let Some(rows) = self.0.get(key) else { return html };
+        let Some(end) = html.rfind("</main>") else { return html };
+        let mut section = String::from(r#"<section class="panel"><h2>Recent Activity</h2>"#);
+        for (time, message) in rows {
+            let _ = write!(section, "<small>{}</small>{}", crate::post_page::timestamp(*time), message);
+        }
+        section.push_str("</section>");
+        html.insert_str(end, &section);
+        html
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn newest_hundred_stay_in_one_character_and_one_realm() {
+        let mut log = Recent::default();
+        for n in 0..101 { log.add("a", 1_700_000_000_000 + n, format!("entry-{n}.")); }
+        let page = |key, path| log.show(key, path, "</main>".to_string());
+        let html = page("a", "/");
+        assert_eq!(html.matches("entry-").count(), 100);
+        assert!(html.find("entry-100.").unwrap() < html.find("entry-1.").unwrap());
+        assert!(!html.contains("entry-0."));
+        assert_eq!(page("b", "/"), "</main>");
+        assert_eq!(page("a", "/inventory"), "</main>");
+        assert_eq!(Recent::default().show("a", "/", "</main>".to_string()), "</main>");
+    }
+}

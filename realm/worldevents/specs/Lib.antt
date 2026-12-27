@@ -1,8 +1,8 @@
 from Prim.Native.Nat use ℕ, max, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌
 from native.Bool use eqb, ltb
-from native.List use get_elem?
+from native.List use get_elem?, take
 from std.Bool use Bool, cond, true, false
-from std.List use List, [], ◌∷◌
+from std.List use List, [], ◌∷◌, ◌++◌
 from std.Option use get_or
 from RattleIeee.Arithmetic use add, mul, div
 from RattleIeee.Float use Float, binary64
@@ -94,6 +94,32 @@ admission zone kind boss events =
         (cond (eqb (crowd nowhere events) 0) 2
             (cond (cond guest (eqb kind 1) false) 3 (cond (repeated zone kind events) 3 0))) 1
 
+-- A whole place: zone, template, target and start.
+abbrev pub Row : Type 0
+Row = ℕ × ℕ × ℕ × ℕ
+
+abbrev pub empty : Row
+empty = (nowhere, 68, 0, 0)
+
+abbrev pub first : Row → List Row → List Row
+first e later = e ∷ take 3 later
+
+-- Events that are over leave. The others move up, and free places follow them.
+abbrev pub current : ℕ → List Row → List Row
+current _ [] = [ empty, empty, empty, empty ]
+current now (e ∷ rest) = cond (over e.1 e.3 now) (current now rest) (first e (current now rest))
+
+-- An event takes the first free place. A full record stays as it is.
+abbrev pub added : Row → List Row → List Row
+added _ [] = []
+added new (e ∷ rest) = cond (eqb e.0 nowhere) (new ∷ rest) (e ∷ added new rest)
+
+-- When an event ends, the later ones move up and a free place follows them.
+abbrev pub without : ℕ → ℕ → List Row → List Row
+without _ _ [] = []
+without zone template (e ∷ rest) = cond (cond (eqb e.0 zone) (eqb e.1 template) false)
+    (rest ++ [ empty ]) (e ∷ without zone template rest)
+
 -- Raised damage is effect 1, so the zone may not have it when a boss comes.
 abbrev pub hosts : ℕ → List Place → Bool
 hosts zone events = cond (ltb (crowd zone events) 2) (cond (repeated zone 1 events) false true) false
@@ -114,6 +140,20 @@ placed zone template start last checked = cond (timed zone template)
     (cond (ltb checked start) false
         (cond (eqb ((checked - start) % 60000) 0) (cond (resting last start) false true) false))
     (cond (ltb start last) false (ltb (start - checked) 60000))
+
+-- An event that the host starts needs room like any other, and a free place.
+abbrev pub free : ℕ → ℕ → ℕ → List Place → Bool
+free zone template boss events = cond (eqb zone 0)
+    (cond (eqb (crowd 0 events) 0) (ltb 0 (crowd nowhere events)) false)
+    (eqb (admission zone (effect template) boss events) 0)
+
+-- 2 the clock is behind the record, 3 there is no room, 4 what otherwise only
+-- the clock brings needs the same rest before it.
+abbrev pub refusal : ℕ → ℕ → ℕ → ℕ → ℕ → List Place → List ℕ → ℕ
+refusal zone template boss checked now events starts =
+    cond (reached (latest checked starts) now)
+        (cond (free zone template boss events)
+            (cond (cond (timed zone template) (resting (latest 0 starts) checked) false) 4 0) 3) 2
 
 -- The ten zone templates without a target, in the order a journey counts them.
 abbrev pub found : ℕ → ℕ

@@ -1,4 +1,6 @@
-"""Time Forest Edge journeys and exact read-only replays in private Linux games."""
+"""Time Forest Edge journeys and exact read-only replays in private Linux games.
+
+The digests and journeys leave out the list of fights in front of a save. hunt_compare.py checks that list."""
 from hashlib import sha256
 import json
 from math import ceil
@@ -11,7 +13,7 @@ from time import perf_counter_ns
 from bench import GROUPS, ROUNDS, WARMUPS
 from compare import check, instance, request, unchanged
 from hunt_bench import timed
-from hunt_compare import compare_bytes
+from hunt_compare import before_history, compare_bytes
 from journey_compare import LIMIT, encode
 from lifecycle import HERO, NOW, RECOVER, REST, fixture, ok, preserved
 from work_bench import town
@@ -338,7 +340,7 @@ def group(binary, assets, number):
             responses = sha256(first[1])
             for cycle in range(1, CYCLES + 1):
                 response, elapsed = timed(port, "/play/explore", campaign.form())
-                raw = save.read_bytes()
+                raw = before_history(save.read_bytes())
                 summary, events, abort = campaign.accept(raw)
                 verify_page(response, campaign.fields, summary, events, abort)
                 journeys.append(raw.decode("ascii"))
@@ -355,8 +357,7 @@ def group(binary, assets, number):
                         compare_bytes(save.read_bytes(), expected)
                         responses.update(step[1])
             elapsed = perf_counter_ns() - start
-            status = Path(f"/proc/{proc.pid}/status").read_text()
-            peak = int(re.search(r"^VmHWM:\s+(\d+) kB$", status, re.M)[1])
+            peak = peak_kib(proc.pid)
             return dict(process=number, ready_ns=ready, first_explore_ns=opened, elapsed_ns=elapsed,
                         peak_kib=peak, **campaign.result(), responses_sha256=responses.hexdigest(),
                         samples_ns=samples), journeys
@@ -368,6 +369,24 @@ def checked_binary(binary):
     if not image or verdict.read_bytes() != image or os.path.lexists(str(verdict) + ".axioms"):
         raise ValueError("Expected the checked application binary")
     return sha256(image).hexdigest()
+
+
+def peak_kib(pid):
+    status = Path(f"/proc/{pid}/status").read_text()
+    peak = re.search(r"^VmHWM:\s+([1-9]\d*) kB$", status, re.M)
+    if not peak:
+        raise ValueError("Missing or invalid server peak memory")
+    return int(peak[1])
+
+
+def measure_groups(binary, assets, identify, schedule, group):
+    """Run one plan in numbered processes. The program must not change from before the plan to the end."""
+    digest = identify(binary)
+    plan = schedule()
+    groups = [group(binary, assets, number, *plan) for number in range(1, GROUPS + 1)]
+    check("response histories", len({g["responses_sha256"] for g in groups}), 1)
+    check("executable", identify(binary), digest)
+    return dict(binary_sha256=digest, warmups=WARMUPS, processes=groups)
 
 
 def measure(binary, assets):

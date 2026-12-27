@@ -14,7 +14,7 @@ use crate::rankings::Summary;
 use crate::reader::Form;
 use crate::shared_files::SharedFiles;
 use crate::state::{Action, BAD_SAVE, Game, Outcome, as_u32};
-use crate::{characters, discipline, gear, rack, site_fight, world};
+use crate::{characters, discipline, gear, quest_page, rack, site_fight, world};
 use localsave::{Shared, Store};
 use pvp::{Challenge, Loadout};
 use std::rc::Rc;
@@ -73,7 +73,8 @@ fn power(l: &Loadout) -> Outcome<u32> {
 }
 
 fn report(mine: &Game, theirs: &Game) -> Outcome<Report> {
-    let l = loadout(theirs);
+    let mut l = loadout(theirs);
+    if l.slots.is_empty() { l.slots.push(rotations::plain(0)); }
     let f = pvp::fighter(&l).map_err(|_| "INVALID_STATE")?;
     Ok(Report { level:level(theirs), style:f.style, armour:armour(theirs), power:power(&l)?, mine:power(&loadout(mine))?,
         slots:l.slots.len() as u32, kinds:pvp::breakdown(&l.slots), stamina:f.stamina, mana:f.mana })
@@ -165,7 +166,10 @@ fn settle(state: &State, group: &Circle, d: &Decision, guild: &Rc<Present>) -> O
             s.next.notices.push(Notice { id:mark, at:d.at, from:a, to:b, read:false, report:report(mine, theirs)? });
             s.act(a, mine, Effect::Scout)?;
         }
-        Command::Spar(a, b, _) => letter = Some(s.spar(a, b, mine, theirs)?),
+        Command::Spar(a, b, previous) => {
+            s.next.system = previous.checked_add(1).ok_or("REVISION_LIMIT")?;
+            letter = Some(s.spar(a, b, mine, theirs)?);
+        }
     }
     s.next.trim();
     Ok(Settled { next:s.next, changes:s.changes, letter })
@@ -299,6 +303,13 @@ impl Ledger {
     /// Check every character against the record, then finish what was
     /// interrupted. Each file must be exactly as before or after the decision.
     pub fn resume(&mut self, files: &mut Files, games: &[Game], decision: Option<Decision>) -> Outcome<Vec<Change>> {
+        // A first spar can be interrupted before mail exists. For later
+        // spars the previous marker or the exact posted decision must agree.
+        let system = files.mailbox.post.system;
+        let delivered = matches!(decision.as_ref().map(|d| d.what), Some(Command::Spar(_, _, old))
+            if old.checked_add(1) == Some(system) && old >= self.state.system && files.mailbox.post.revision == system);
+        if !delivered && ((self.state.system != 0 && self.state.system != system)
+            || (!self.state.spars.is_empty() && system == 0)) { return Err("SAVE_CONFLICT"); }
         let settled = match &decision {
             Some(d) => Some(settle(&self.state, files.group, d, &files.guilds.present)?),
             None => None,
@@ -314,10 +325,17 @@ impl Ledger {
             };
             if !known { return Err("SAVE_CONFLICT"); }
         }
-        let (Some(d), Some(s)) = (decision, settled) else { return Ok(Vec::new()) };
+        let (Some(d), Some(mut s)) = (decision, settled) else { return Ok(Vec::new()) };
         let post = posted(files.mailbox, files.group, &d, &s)?;
-        let last = admitted(files.group, &s.next, None)?;
+        let last = self.completed(files, &mut s.next)?;
         self.finish(files, &d, s, post, last)
+    }
+
+    // A PRV1 spar may disappear through dismissal or history trimming. Carry
+    // its letter number forward on the next write, even if no replay remains.
+    fn completed(&self, files: &Files, next: &mut State) -> Outcome<Vec<u8>> {
+        if next.system == 0 && !self.state.spars.is_empty() { next.system = files.mailbox.post.system; }
+        admitted(files.group, next, None)
     }
 
     fn prepare(&self, files: &mut Files, d: &Decision) -> Outcome<Settled> {
@@ -326,9 +344,9 @@ impl Ledger {
     }
 
     /// Every new file is ready before the first is written.
-    fn commit(&mut self, files: &mut Files, d: &Decision, s: Settled) -> Outcome<Vec<Change>> {
+    fn commit(&mut self, files: &mut Files, d: &Decision, mut s: Settled) -> Outcome<Vec<Change>> {
         let post = posted(files.mailbox, files.group, d, &s)?;
-        let last = admitted(files.group, &s.next, None)?;
+        let last = self.completed(files, &mut s.next)?;
         let first = admitted(files.group, &self.state, Some(d))?;
         publish(files, &d.what.actors(), first)?;
         self.finish(files, d, s, post, last)
@@ -369,6 +387,10 @@ impl Ledger {
             return self.tidy(files, actor, g, all, what, now).map(|html| (html, Vec::new()));
         }
         let target = form.word("target=")?;
+        if path == "/play/arena-spar" {
+            let edge = files.group.friendship(actor, target).ok_or("NOT_FOUND")?;
+            if form.word("friendship=")? != edge.id { return Err("STALE_FORM"); }
+        }
         form.end()?;
         // Every paid action changes the campaign, so no form can pay twice.
         if rev != g.version { return Err("STALE_FORM"); }
@@ -379,14 +401,16 @@ impl Ledger {
                 format!("/arena/spar/{}", target), Shown::Result),
             _ => return Err("NOT_FOUND"),
         };
-        let slot = target.checked_sub(1).map(|i| i as usize);
+        // Not every member has a character in a season.
+        let slot = target.checked_sub(1).filter(|_| files.group.present(target)).map(|i| i as usize);
         let other = slot.and_then(|i| files.members.get(i)).map(|b| Game::decode(b, now)).transpose()?;
         refusal(&self.state, files.group, what, g, other.as_ref(), files.away, now)?;
         let theirs = slot.and_then(|i| files.members.get(i)).ok_or("NOT_FOUND")?.clone();
         let d = Decision { at:now, what, before:[files.members[actor as usize - 1].clone(), theirs] };
         let s = self.prepare(files, &d)?;
         let after = s.changes.iter().find(|c| c.actor == actor).ok_or("INVALID_STATE")?;
-        let html = Self::view(&s.next, files.group, actor, &after.game, all, &page, now, shown)?;
+        let html = pvp_page::render(files.group, &s.next, actor, &after.game, all, &page, now, shown)?;
+        let html = characters::scoped(quest_page::notify(g, &after.game, html), Some(files.group.name(actor)?));
         Ok((html, self.commit(files, &d, s)?))
     }
 
@@ -417,7 +441,7 @@ impl Ledger {
         next.revision = next.revision.checked_add(1).ok_or("REVISION_LIMIT")?;
         next.updated = now;
         let html = Self::view(&next, files.group, actor, g, all, path, now, Shown::Nothing)?;
-        let bytes = admitted(files.group, &next, None)?;
+        let bytes = self.completed(files, &mut next)?;
         publish(files, &[], bytes)?;
         self.state = next;
         Ok(html)
@@ -512,7 +536,7 @@ pub mod tests {
             self.members = mailbox.resume(&self.store, &self.group, &mut self.shared, letter, now)?;
             self.mailbox = mailbox;
             let games: Vec<Game> = (1..=3).map(|actor| self.game(actor, now)).collect();
-            let before: Vec<_> = decision.iter().flat_map(|d| d.what.actors().into_iter().zip(d.before.clone())).collect();
+            let before: Vec<_> = decision.iter().flat_map(|d| d.what.actors().into_iter().zip(d.before.iter().map(Vec::as_slice))).collect();
             self.guilds = Guilds::open(&self.shared, &self.group, &games, &before, now)?;
             ledger.resume(&mut self.files(), &games, decision)?;
             Ok(ledger)
@@ -529,7 +553,11 @@ pub mod tests {
         }
 
         fn act(&mut self, ledger: &mut Ledger, actor: u32, what: &str, target: u32, at: u64) -> Outcome<String> {
-            let form = format!("rev={}&target={}", self.game(actor, at).version, target);
+            let mut form = format!("rev={}&target={}", self.game(actor, at).version, target);
+            if what == "spar" {
+                let id = self.group.friendship(actor, target).map_or(0, |e| e.id);
+                form.push_str(&format!("&friendship={id}"));
+            }
             self.send(ledger, actor, &format!("/play/arena-{}", what), &form, at)
         }
 
@@ -619,7 +647,7 @@ pub mod tests {
             camp.close();
         }
         // Two unfinished decisions never happen, so neither is trusted.
-        let draft = crate::post_store::Draft { social:group.revision, actor:1, target:2, at, subject:"Hello".to_string(),
+        let draft = crate::post_store::Draft { guild:false, social:group.revision, actor:1, target:2, at, subject:"Hello".to_string(),
             body:"A letter.".to_string(), before:base.members[0].clone() };
         let mut camp = Camp::new("two", group, &base.members, &Mailbox::new(group), Some(&pending));
         let half = Mailbox::new(group).encode(group, Some(&draft));
@@ -676,7 +704,8 @@ pub mod tests {
     #[test]
     fn a_purchase_of_an_earlier_week_leaves_a_member_open_to_attack() {
         let group = circle();
-        for (what, id) in [(Action::BuyScroll(tokens::LUCK), tokens::LUCK),
+        for (what, id) in [(Action::BuyScroll(tokens::LUCK, None), tokens::LUCK),
+            (Action::BuyScroll(shop::XP, None), shop::XP),
             (Action::Guild(guildhall::Act::Reroll { contract:1 }, 0), tokens::REROLL)] {
             let (mut members, first) = fighters(&group);
             let at = first + 7 * 24 * HOUR;
@@ -693,8 +722,10 @@ pub mod tests {
                 let late = quests::week(at) + days * 24 * HOUR - 1;
                 interrupt(&camp, &ledger.state, Command::Fight(1, 3), late);
                 camp.act(&mut ledger, 1, "fight", 3, late).unwrap();
-                let shop = camp.game(3, late).purchases;
-                assert_eq!((shop.week, shop.bought[id as usize], shop.current[id as usize]), (quests::week(late), 1, current));
+                let defender = camp.game(3, late);
+                let week = if id == shop::XP { defender.wares.stock.week } else { defender.purchases.week };
+                assert_eq!((week, crate::wares::counts(&defender, id)), (quests::week(late), (current, 1)));
+                if id == shop::XP { assert_eq!(crate::wares::uses(&defender, id), 100); }
             }
             camp.close();
         }
@@ -833,12 +864,12 @@ pub mod tests {
         g.encode()
     }
 
-    // The same member with a save that is as long as it may be. A change of a
-    // full save gives up empty sites first, so this member knows none at all.
+    // Fill the save with data that cannot give way to another action.
     pub fn brimming(bytes: &[u8], at: u64) -> Vec<u8> {
         let mut g = Game::decode(&lengthy(bytes, at), at).unwrap();
         if let Some(j) = &mut g.journey { (j.sites, j.nodes) = (Vec::new(), Vec::new()); }
         if let Some(w) = &mut g.world { (w.sites, w.spots) = (Vec::new(), Vec::new()); }
+        g.past.fights.clear();
         crate::site::open_rooms(&mut g);
         let long = g.templates.items.last().unwrap();
         let (book, id, mut slots) = (g.talents, long.id, long.slots.clone());
@@ -997,6 +1028,34 @@ pub mod tests {
     }
 
     #[test]
+    fn a_lost_attack_names_the_assignment_that_it_moved() {
+        let group = circle();
+        let (members, at) = fighters(&group);
+        let mut camp = Camp::new("quest", &group, &members, &Mailbox::new(&group), None);
+        let mut ledger = camp.start(at).unwrap();
+        // The first decision makes the assignments of the Arena possible.
+        camp.act(&mut ledger, 1, "scout", 2, at).unwrap();
+        camp.put(1, &act(&camp.game(1, at), Action::QuestOpen, at));
+        // Hazel is asked for damage on the next day. Scouting deals none.
+        let at = at + 24 * HOUR;
+        assert!(!camp.act(&mut ledger, 1, "scout", 2, at).unwrap().contains("Quest progress"));
+        let mut g = camp.game(1, at);
+        let asked = |g: &Game| *g.quests.as_ref().unwrap().rows.iter().find(|r| r.kind == 8).unwrap();
+        assert_eq!(asked(&g).progress, 0);
+        // Too weak to win. Like in the original, a won attack counts for nothing.
+        g.hero.hp = 60;
+        g.hero.hp_at = at;
+        camp.put(1, &g);
+        let html = camp.act(&mut ledger, 1, "fight", 2, at).unwrap();
+        let row = asked(&camp.game(1, at));
+        assert!(0 < row.progress && row.progress < row.target, "{} of {}", row.progress, row.target);
+        assert!(html.contains(&format!(r#"<div class="notice">Quest progress · <a href="/c/Hazel/quests">{}</a> {} / "#,
+            quests::title(8), crate::page::amount(row.progress as u64))));
+        camp.check(&ledger, at);
+        camp.close();
+    }
+
+    #[test]
     fn a_friendly_fight_costs_turns_and_sends_a_letter() {
         let group = circle();
         let (members, at) = fighters(&group);
@@ -1109,7 +1168,7 @@ pub mod tests {
         assert_eq!(camp.members[..2], old[..2]);
         assert_eq!((ledger.state.lookouts(1).len(), ledger.state.lookouts(3).len()), (1, 0));
         let r = ledger.state.notices[0].report;
-        assert_eq!((r.level, r.slots, r.kinds), (12, 0, [0, 0, 0]));
+        assert_eq!((r.level, r.slots, r.kinds), (12, 1, [1, 0, 0]));
         assert!(r.power > 0 && r.mine > 0 && r.stamina >= 100 && r.mana >= 50);
         let page = ledger.page(&group, 1, &camp.game(1, at), &camp.all(at), "/arena/alerts", at).unwrap();
         assert!(page.contains("Cedar is sizing you up in the arena!"));
@@ -1119,4 +1178,78 @@ pub mod tests {
         camp.check(&ledger, at);
         camp.close();
     }
+
+    #[test]
+    fn a_spar_proves_that_system_mail_existed() {
+        let group = circle();
+        let (members, at) = fighters(&group);
+        let mut camp = Camp::new("missing-post", &group, &members, &Mailbox::new(&group), None);
+        let mut ledger = camp.start(at).unwrap();
+        camp.act(&mut ledger, 1, "spar", 2, at).unwrap();
+        let games: Vec<_> = (1..=3).map(|id| camp.game(id, at)).collect();
+        let post = camp.mailbox.clone();
+        let mut old = ledger.state.clone();
+        old.system = 0;
+        let bytes = old.encode(&group, None);
+        assert!(bytes.starts_with(b"PRV1"));
+        let mut deleted = post.clone();
+        deleted.post.delete(2, 1, at).unwrap();
+        assert!(deleted.post.letters.is_empty() && deleted.post.system == 1);
+        let mut legacy = Camp::new("old-spar", &group, &camp.members, &deleted, Some(&bytes));
+        let mut read = legacy.start(at).unwrap();
+        assert_eq!(read.state.encode(&group, None), bytes);
+        legacy.send(&mut read, 1, "/play/arena-dismiss", "rev=1", at).unwrap();
+        assert_eq!(legacy.start(at).unwrap().state.system, 1);
+        legacy.close();
+        camp.mailbox = Mailbox::new(&group);
+        let mut prior = Ledger { state:old };
+        assert_eq!(prior.resume(&mut camp.files(), &games, None).err(), Some("SAVE_CONFLICT"));
+        assert_eq!(ledger.resume(&mut camp.files(), &games, None).err(), Some("SAVE_CONFLICT"));
+        camp.mailbox = post;
+        camp.send(&mut ledger, 1, "/play/arena-dismiss", "rev=1", at).unwrap();
+        let mut again = camp.start(at).unwrap();
+        camp.mailbox = Mailbox::new(&group);
+        assert_eq!(again.resume(&mut camp.files(), &games, None).err(), Some("SAVE_CONFLICT"));
+        camp.close();
+    }
+
+    #[test]
+    fn a_spar_names_the_accepted_request_before_reading_the_friend() {
+        let group = circle();
+        let (members, at) = fighters(&group);
+        let mut camp = Camp::new("renewed", &group, &members, &Mailbox::new(&group), None);
+        let mut ledger = camp.start(at).unwrap();
+        let g = camp.game(1, at);
+        let all = camp.all(at);
+        let old = format!("player=Hazel&rev={}&target=2&friendship=1", g.version);
+        let send = |camp: &mut Camp, ledger: &mut Ledger| {
+            ledger.submit(&mut camp.files(), 1, &g, &all, "/play/arena-spar", &old, at).err()
+        };
+        let before = camp.disk();
+        camp.group.rows[0].id = 4;
+        camp.group.revision = 5;
+        assert_eq!(send(&mut camp, &mut ledger), Some("STALE_FORM"));
+        camp.group.rows.clear();
+        camp.members[1].clear();
+        assert_eq!(send(&mut camp, &mut ledger), Some("NOT_FOUND"));
+        assert!(camp.disk() == before);
+        camp.close();
+    }
+
+
+    #[test]
+    fn a_removed_friend_never_opens_the_target_campaign() {
+        let group = circle();
+        let (members, at) = fighters(&group);
+        let mut camp = Camp::new("no-friend", &group, &members, &Mailbox::new(&group), None);
+        let mut ledger = camp.start(at).unwrap();
+        let g = camp.game(1, at);
+        let old = format!("player=Hazel&rev={}&target=2", g.version);
+        let all = camp.all(at);
+        camp.group.rows.clear();
+        camp.members[1].clear();
+        assert_eq!(ledger.submit(&mut camp.files(), 1, &g, &all, "/play/arena-spar", &old, at).err(), Some("NOT_FOUND"));
+        camp.close();
+    }
+
 }

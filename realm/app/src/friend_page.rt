@@ -1,5 +1,5 @@
 //! Private party pages. Character and session scoping happen after rendering.
-use crate::circle::Circle;
+use crate::circle::{Circle, Face};
 use crate::page::{self, escape_html, gear_form};
 use crate::post_page::age;
 use crate::state::{Game, Outcome};
@@ -41,8 +41,11 @@ fn contacts<'a>(group: &'a Circle, actor: u32, online: &[bool]) -> Outcome<Vec<C
     for row in &group.rows { entries.extend(contact(group, actor, row)?); }
     // Even the order of requests and blocks must not disclose presence.
     entries.sort_by_key(|c| {
-        let present = c.list == List::Friends && online[c.player as usize - 1];
-        (!present, c.name.to_ascii_lowercase())
+        if c.list == List::Friends {
+            (!online[c.player as usize - 1], 0, 0, c.name.to_ascii_lowercase())
+        } else {
+            (true, u64::MAX - c.created, u32::MAX - c.relation, String::new())
+        }
     });
     Ok(entries)
 }
@@ -83,10 +86,12 @@ fn actions(out: &mut String, group: &Circle, c: &Contact<'_>, mine: u32) {
     confirm_block(out, rev, c.player, c.name);
 }
 
-fn links(out: &mut String, c: &Contact<'_>) {
+// Only permanent characters fight their friends.
+fn links(out: &mut String, c: &Contact<'_>, permanent: bool) {
     let name = escape_html(c.name);
-    let _ = write!(out, r#"<a href="/mail/write/{}" aria-label="Write mail to {}">Write mail</a>
-<a href="/arena/spar/{}" aria-label="Spar with {}">Spar</a>"#, c.player, name, c.player, name);
+    let _ = write!(out, r#"<a href="/mail/write/{}" aria-label="Write mail to {}">Write mail</a>"#, c.player, name);
+    if permanent { let _ = write!(out, r#"
+<a href="/arena/spar/{}" aria-label="Spar with {}">Spar</a>"#, c.player, name); }
 }
 
 /// What a friend may know of this character. The names of worn pieces are all
@@ -108,22 +113,23 @@ pub fn profile(group: &Circle, actor: u32, friend: u32, online: &[bool], g: &Gam
         } else { out.push_str("<dd>Empty</dd></div>"); }
     }
     out.push_str(r#"</dl><div class="friend-row">"#);
-    links(&mut out, &c);
+    links(&mut out, &c, group.seat(actor).is_none());
     actions(&mut out, group, &c, 0);
     out.push_str("</div></section></div>");
     page::finish(&mut out);
     Ok(out)
 }
 
-fn search_result(out: &mut String, group: &Circle, actor: u32, levels: &[u32],
-    entries: &[Contact<'_>], player: u32, counts: (u32, u32)) -> Outcome<()> {
-    if player == 0 || !friends::visible(&group.rows, actor, player) {
+// The found character can be one that its member does not play now.
+fn search_result(out: &mut String, group: &Circle, actor: u32,
+    entries: &[Contact<'_>], found: Option<&Face>, counts: (u32, u32)) -> Outcome<()> {
+    let Some(face) = found.filter(|face| friends::visible(&group.rows, actor, face.member)) else {
         out.push_str("<p>No matching player.</p>");
         return Ok(());
-    }
-    let name = group.name(player)?;
-    let _ = write!(out, r#"<div class="friend-row"><h3>{} <span>Level {}</span></h3>"#,
-        escape_html(name), levels[player as usize - 1]);
+    };
+    let (player, name) = (face.member, face.name.as_str());
+    group.name(player)?;
+    let _ = write!(out, r#"<div class="friend-row"><h3>{} <span>Level {}</span></h3>"#, escape_html(name), face.level);
     if let Some(c) = entries.iter().find(|c| c.player == player) {
         let state = match c.list {
             List::Friends => "Already friends",
@@ -145,7 +151,7 @@ fn search_result(out: &mut String, group: &Circle, actor: u32, levels: &[u32],
 }
 
 pub fn render(group: &Circle, actor: u32, levels: &[u32], online: &[bool],
-    search: Option<u32>, now: u64, message: &str) -> Outcome<String> {
+    search: Option<Option<&Face>>, now: u64, message: &str) -> Outcome<String> {
     group.name(actor)?;
     if levels.len() != group.members.len() || online.len() != group.members.len() {
         return Err("INVALID_STATE");
@@ -153,13 +159,13 @@ pub fn render(group: &Circle, actor: u32, levels: &[u32], online: &[bool],
     let entries = contacts(group, actor, online)?;
     let (pending, mine) = friends::counts(&group.rows, actor);
     let mut out = page::start("Friends", "/friends");
-    let _ = write!(out, r#"<div class="friends-page">
-<div class="row tools"><h1>Friends</h1><span>Social revision {}</span><a href="/">Back to game</a></div>"#, group.revision);
+    out.push_str(r#"<div class="friends-page">
+<div class="row tools"><h1>Friends</h1><a href="/">Back to game</a></div>"#);
     if !message.is_empty() {
         let _ = write!(out, r#"<p class="notice" role="status">{}</p>"#, escape_html(message));
     }
     if group.revision == u32::MAX {
-        out.push_str("<p class=\"wear-alert\">Social revision limit reached. You can still search and view your lists, but changes are disabled.</p>");
+        out.push_str("<p class=\"wear-alert\">This group has reached its limit for changes. You can still search and view your lists.</p>");
     }
     let _ = write!(out, r#"<section class="panel friend-search"><h2>Find a player</h2>
 <p id="search-help">Enter part of a name to see the first match. Capitalization doesn’t matter.</p>
@@ -167,7 +173,7 @@ pub fn render(group: &Circle, actor: u32, levels: &[u32], online: &[bool],
 <input type="hidden" name="rev" value="{}"><label>Player name<input type="search" name="query" required
 maxlength="32" pattern=" *[A-Za-z0-9_]+ *" autocomplete="off" aria-describedby="search-help"></label>
 <button>Search</button></form>"#, group.revision);
-    if let Some(player) = search { search_result(&mut out, group, actor, levels, &entries, player, (pending, mine))?; }
+    if let Some(found) = search { search_result(&mut out, group, actor, &entries, found, (pending, mine))?; }
     out.push_str("</section><div class=\"friend-links\">");
 
     let lists = [
@@ -201,7 +207,7 @@ maxlength="32" pattern=" *[A-Za-z0-9_]+ *" autocomplete="off" aria-describedby="
             if list == List::Friends {
                 let _ = write!(out, r#"<a href="/friends/{}" aria-label="Profile of {}">Profile</a>
 "#, c.player, escape_html(c.name));
-                links(&mut out, c);
+                links(&mut out, c, group.seat(actor).is_none());
             } else if list != List::Blocked {
                 let _ = write!(out, r#"<p><time datetime="{}">{}</time></p>"#, api::iso(c.created), age(now, c.created));
             }
@@ -217,7 +223,7 @@ maxlength="32" pattern=" *[A-Za-z0-9_]+ *" autocomplete="off" aria-describedby="
 
 #[cfg(test)]
 mod tests {
-    use super::{Circle, profile, render, ACCEPTED, BLOCKED, PENDING};
+    use super::{Circle, Face, contacts, profile, render, ACCEPTED, BLOCKED, PENDING};
     use crate::state::{Action, Game};
     use friends::Edge;
 
@@ -229,7 +235,12 @@ mod tests {
 
     fn view(group: &Circle, actor: u32, search: Option<u32>) -> String {
         let n = group.members.len();
-        render(group, actor, &vec![1; n], &vec![false; n], search, NOW, "").unwrap()
+        let found = search.filter(|id| *id != 0).map(|id| face(group, id));
+        render(group, actor, &vec![1; n], &vec![false; n], search.map(|_| found.as_ref()), NOW, "").unwrap()
+    }
+
+    fn face(group: &Circle, member: u32) -> Face {
+        Face { member, name:group.name(member).unwrap_or("Nobody").to_string(), level:1 }
     }
 
     fn offers(html: &str, action: &str, rev: u32, target: u32, label: &str) -> bool {
@@ -242,7 +253,7 @@ mod tests {
     fn empty_lists_and_search_are_private_and_ready_for_scoping() {
         let group = Circle::fixture(&["Ash", "Fir", "Oak"], 0, vec![]);
         let html = view(&group, 1, None);
-        assert!(html.contains("<h1>Friends</h1>") && html.contains("Social revision 0"));
+        assert!(html.contains("<h1>Friends</h1>") && !html.contains("revision"));
         for label in ["Friends (0)", "Incoming (0)", "Outgoing (0)", "Blocked (0)"] {
             assert!(html.contains(label));
         }
@@ -259,8 +270,26 @@ mod tests {
         assert!(offers(&hit, "send", 0, 3, "Send request"));
         assert!(offers(&hit, "block", 0, 3, "Confirm block"));
         assert!(render(&group, 0, &[1; 3], &[false; 3], None, NOW, "").is_err());
-        assert!(render(&group, 1, &[1; 2], &[false; 3], Some(3), NOW, "").is_err());
-        assert!(render(&group, 1, &[1; 3], &[false; 3], Some(4), NOW, "").is_err());
+        assert!(render(&group, 1, &[1; 2], &[false; 3], Some(Some(&face(&group, 3))), NOW, "").is_err());
+        assert!(render(&group, 1, &[1; 3], &[false; 3], Some(Some(&face(&group, 4))), NOW, "").is_err());
+        // The search shows the character that it found, even if its member plays another one now.
+        let found = Face { member:3, name:"Moss".to_string(), level:9 };
+        let html = render(&group, 1, &[1; 3], &[false; 3], Some(Some(&found)), NOW, "").unwrap();
+        assert!(html.contains("Moss <span>Level 9") && !html.contains("Oak") && offers(&html, "send", 0, 3, "Send request"));
+    }
+
+    #[test]
+    fn requests_and_blocks_show_the_newest_first_regardless_of_presence() {
+        for (kind, incoming) in [(PENDING, true), (PENDING, false), (BLOCKED, false)] {
+            let row = |id, other| if incoming { edge(id, other, 1, kind) } else { edge(id, 1, other, kind) };
+            let mut first = row(1, 2);
+            first.created -= 1;
+            let group = Circle::fixture(&["Oak", "Ash", "Fir", "Yew"], 3, vec![first, row(2, 3), row(3, 4)]);
+            for online in [[false; 4], [true, true, false, false]] {
+                let list = contacts(&group, 1, &online).unwrap();
+                assert_eq!(list.iter().map(|c| c.player).collect::<Vec<_>>(), [4, 3, 2]);
+            }
+        }
     }
 
     #[test]
@@ -388,7 +417,7 @@ mod tests {
         assert!(!view(&group, 52, None).contains("friend-accept"));
         group.revision = u32::MAX;
         let locked = view(&group, 1, Some(53));
-        assert!(locked.contains("Social revision 4294967295") && locked.contains("changes are disabled"));
+        assert!(locked.contains("reached its limit for changes") && !locked.contains("revision"));
         assert!(locked.contains("friend-search") && locked.contains("Test_53"));
         assert_eq!(locked.matches("<form").count(), 1);
         assert!(!locked.contains("<details"));

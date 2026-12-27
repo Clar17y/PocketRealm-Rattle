@@ -17,6 +17,9 @@ crowd-size _ events = length events.now
 abbrev pub repeated-size {𝓁} : given.repeated-size-type {𝓁}
 repeated-size _ _ events = length events.now
 
+abbrev pub current-size {𝓁} : given.current-size-type {𝓁}
+current-size events _ = length events.now
+
 abbrev pub vacancies {𝓁} : given.vacancies-given {𝓁, _}
 vacancies = record { loop-zone = λ now. now.count + length now.zone-iterator ≤ 9; }
 

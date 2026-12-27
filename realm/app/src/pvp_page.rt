@@ -89,34 +89,7 @@ pub fn opponents(state: &State, all: &[Summary], actor: u32, now: u64) -> Outcom
     Ok(rows.into_iter().filter(|r| pvp::close(own, steps, r.0)).map(|r| r.1).collect())
 }
 
-fn stat(name: &str) -> &str {
-    match name {
-        "accuracy" => "Accuracy",
-        "attack" | "attackPercent" => "Attack",
-        "defence" => "Defence",
-        "evasion" => "Evasion",
-        "magicDefence" => "Magic Defence",
-        "pinned" => "Forced to defend",
-        other => other,
-    }
-}
-
-// The words of formatCombatEffectDescription, for the effects of player actions.
-fn describe(e: &tactics::Effect) -> String {
-    let lasts = format!(" for {} round{}", e.duration, if e.duration == 1 { "" } else { "s" });
-    let shift = format!("{} {}{}{}", stat(e.stat), if e.modifier > 0 { "+" } else { "" }, e.modifier,
-        if e.stat == "attackPercent" { "%" } else { "" });
-    if e.flat > 0 || e.percent > 0 {
-        let mut parts = Vec::new();
-        if e.flat > 0 { parts.push(format!("{} damage", e.flat)); }
-        if e.percent > 0 { parts.push(format!("{}% of hit damage", e.percent)); }
-        let over = format!("{} DoT: {} per round{}", if e.physical { "Physical" } else { "Magic" }, parts.join(" + "), lasts);
-        return if e.modifier != 0 { format!("{} and {}", shift, over) } else { over };
-    }
-    if e.heal > 0 { return format!("Restores {} HP per round{}", e.heal, lasts); }
-    if e.modifier == 0 { return format!("{}{}", stat(e.stat), lasts); }
-    format!("{}{}", shift, lasts)
-}
+use crate::fight_log::{check, describe};
 
 struct View<'a> {
     group: &'a Circle,
@@ -134,10 +107,9 @@ impl View<'_> {
 
     // The active title stands before the rest of the line, as in Rankings.
     fn title(&self, id: u32) -> String {
-        match self.all.get(id as usize - 1) {
-            Some(player) if !player.title.is_empty() => format!("<bdi>{}</bdi> · ", escape_html(player.title)),
-            _ => String::new(),
-        }
+        let mut out = String::new();
+        crate::badge_page::ranked(&mut out, self.all.get(id as usize - 1).and_then(|p| p.title.as_ref()));
+        out
     }
 
     fn rating(&self, out: &mut String) -> Outcome<()> {
@@ -177,9 +149,11 @@ impl View<'_> {
     }
 
     fn report(&self, out: &mut String, n: &Notice) {
-        let r = &n.report;
-        let _ = write!(out, r#"<p>Style: {} | Armor: {} | Power: {} (You: {})<br>Rotation: {} actions ({}A/{}D/{}S) | Stamina: {} | Mana: {}<br>Scouted {}</p>"#,
-            STYLES[r.style as usize], ARMOUR[r.armour as usize], r.power, r.mine, r.slots, r.kinds[0], r.kinds[1], r.kinds[2],
+        let mut r = n.report;
+        // Old scouting reports stored an empty template literally.
+        if r.slots == 0 { r.slots = 1; r.kinds = [1, 0, 0]; }
+        let _ = write!(out, r#"<p>Style: {} | Armor: {} | Power: {} (You: {})<br>Rotation: {} action{} ({}A/{}D/{}S) | Stamina: {} | Mana: {}<br>Scouted {}</p>"#,
+            STYLES[r.style as usize], ARMOUR[r.armour as usize], r.power, r.mine, r.slots, if r.slots == 1 { "" } else { "s" }, r.kinds[0], r.kinds[1], r.kinds[2],
             r.stamina, r.mana, moment(n.at));
     }
 
@@ -206,7 +180,9 @@ impl View<'_> {
         if !atlas::town(world::zone(self.g)) {
             out.push_str(r#"<p>You must be in a town to scout or fight. <a href="/map">Open the map</a></p>"#);
         }
-        let rows = opponents(self.state, self.all, self.actor, self.now)?;
+        let mut rows = opponents(self.state, self.all, self.actor, self.now)?;
+        // A season still lists the levels of characters that have come home.
+        rows.retain(|&id| self.group.present(id));
         if rows.is_empty() {
             out.push_str("<p>No opponents in your rating bracket. Keep playing to attract challengers!</p>");
         }
@@ -298,7 +274,7 @@ impl View<'_> {
 
     fn rankings(&self, out: &mut String) -> Outcome<()> {
         out.push_str(r#"<section class="panel"><h2>Rankings</h2><ol class="arena-ranks">"#);
-        for (i, (rating, id)) in listed(self.state, self.all).into_iter().enumerate() {
+        for (i, (rating, id)) in listed(self.state, self.all).into_iter().filter(|r| self.group.present(r.1)).enumerate() {
             let _ = write!(out, r#"<li class="arena-row"><div><h3>#{} {}{}</h3><p>{}Level {}</p></div><strong>{}</strong></li>"#, i + 1, self.name(id)?,
                 if id == self.actor { " <small>You</small>" } else { "" }, self.title(id), self.all[id as usize - 1].level, rating);
         }
@@ -342,7 +318,7 @@ impl View<'_> {
     }
 
     fn spar(&self, out: &mut String, friend: u32) -> Outcome<()> {
-        if !self.group.befriended(self.actor, friend) { return Err("NOT_FOUND"); }
+        let edge = self.group.friendship(self.actor, friend).ok_or("NOT_FOUND")?;
         let name = self.name(friend)?;
         let turns = self.g.view(self.now)?.turns;
         if let Some(m) = self.state.spars.iter().find(|m| m.actors == [self.actor, friend]) {
@@ -356,7 +332,10 @@ impl View<'_> {
             name, pvp::SPAR, name);
         if turns < pvp::SPAR as u64 {
             let _ = write!(out, "<p>You have {} turns.</p><button disabled>Spar ({} turns)</button>", amount(turns), pvp::SPAR);
-        } else { gear_form(out, self.g.version, "/play/arena-spar", "target", friend, &format!("Spar ({} turns)", pvp::SPAR)); }
+        } else {
+            let _ = write!(out, r#"<form method="post" action="/play/arena-spar"><input type="hidden" name="rev" value="{}"><input type="hidden" name="target" value="{}"><input type="hidden" name="friendship" value="{}"><button>Spar ({} turns)</button></form>"#,
+                self.g.version, friend, edge.id, pvp::SPAR);
+        }
         out.push_str(r#"<a href="/friends">Back to Friends</a></section>"#);
         Ok(())
     }
@@ -369,9 +348,13 @@ impl View<'_> {
         for (cap, l) in caps.iter_mut().zip(&m.loadouts) { *cap = pvp::fighter(l).map_err(|_| "INVALID_STATE")?.hp; }
         let _ = write!(out, r#"<details class="arena-log" open><summary>Arena Replay · {} round{}</summary><ol>"#,
             f.rounds, if f.rounds == 1 { "" } else { "s" });
-        for e in f.log.iter().filter(|e| e.kind != Kind::Recovery) {
+        for e in &f.log {
             let _ = write!(out, "<li><b>R{}</b> <span>{}</span> ", e.round, names[e.defender as usize]);
-            entry(out, e);
+            entry(out, e, &names);
+            for (i, name) in names.iter().enumerate() {
+                let _ = write!(out, "<small>{} · {:.2} stamina · {:.2} mana</small>", name,
+                    f64::from_bits(e.stamina[i].to_bits()), f64::from_bits(e.mana[i].to_bits()));
+            }
             let _ = write!(out, r#"<span class="arena-hp">{}/{} · {}/{}</span></li>"#, e.hp[mine], caps[mine], e.hp[1 - mine], caps[1 - mine]);
         }
         out.push_str("</ol></details>");
@@ -379,19 +362,32 @@ impl View<'_> {
     }
 }
 
-fn entry(out: &mut String, e: &Event) {
+fn entry(out: &mut String, e: &Event, names: &[String; 2]) {
+    if e.kind == Kind::Recovery { out.push_str("Resources regenerate."); return; }
     let effect = e.applied.as_ref().map(|a| &a.effect);
     let label = match (e.kind, effect) {
         (Kind::Harm | Kind::Cure, Some(effect)) => effect.name,
         _ => rotations::action(e.action).map_or("", |a| a.name),
     };
     let _ = write!(out, "<em>{}</em>", escape_html(label));
-    if e.kind == Kind::Fall { return; }
+    if e.kind == Kind::Fall {
+        let _ = write!(out, " · {} falls defeated!", names[(!e.defender) as usize]);
+        return;
+    }
+    if let Some(a) = rotations::action(e.action) {
+        let _ = write!(out, " · Cost {} stamina · {} mana", a.stamina, a.mana);
+    }
+    if e.pinned { out.push_str(" · Pinned — forced to defend"); }
+    if e.kind == Kind::Avoided { out.push_str(" · Avoided without a roll"); }
+    if e.kind == Kind::NoPotion { out.push_str(" · No potion left"); }
     if e.damage > 0 { let _ = write!(out, " {} dmg{}", e.damage, if e.critical { " (critical)" } else { "" }); }
     if e.healed > 0 { let _ = write!(out, " +{} HP", e.healed); }
-    if e.damage == 0 && e.healed == 0 {
-        if let Some(effect) = effect { let _ = write!(out, " {}", escape_html(&describe(effect))); }
-        else if e.kind == Kind::Miss { out.push_str(" Miss"); }
+    if let Some(c) = e.check { check(out, &c, e.damage); }
+    if let Some(a) = e.applied {
+        if !matches!(e.kind, Kind::Harm | Kind::Cure) {
+            let _ = write!(out, " · {} → {} · {}", escape_html(a.effect.name),
+                names[a.defender as usize], escape_html(&describe(&a.effect)));
+        }
     }
     if e.exhausted { out.push_str(" (Exhausted → Defend)"); }
 }
@@ -482,6 +478,23 @@ mod tests {
     }
 
     #[test]
+    fn the_ladder_keeps_the_equipped_title_style() {
+        let group = group();
+        let at = group.created + 3_600_000;
+        let wild = fighter("Hazel", group.created);
+        let g = wild.change(wild.version, Action::Travel(0), at).unwrap().0;
+        let mut all = people(&[12, 12, 12]);
+        let mut rival = g.clone();
+        rival.badges = Some(crate::honors::Record::new(&rival, at));
+        rival.badges.as_mut().unwrap().book.active = 10;
+        all[1] = Summary::from_game(&rival);
+        for path in ["/arena", "/arena/rankings"] {
+            let html = render(&group, &State::new(&group), 1, &g, &all, path, at, Shown::Nothing).unwrap();
+            assert!(html.contains(r#"<span class="honor rare">Champion</span>"#));
+        }
+    }
+
+    #[test]
     fn the_ladder_offers_only_what_the_rules_allow() {
         let group = group();
         let born = group.created;
@@ -510,10 +523,10 @@ mod tests {
         assert_eq!(opponents(&struck, &all, 1, at + 6 * 3_600_000 - 1).unwrap(), vec![3]);
         assert_eq!(opponents(&struck, &all, 1, at + 6 * 3_600_000).unwrap(), vec![3, 2]);
         // Only a member with an active title shows one.
-        all[1].title = "Hero \"<&>";
+        all[1].title = Some(badges::Definition { honor:"Hero \"<&>", ..badges::definition(1).unwrap() });
         for (path, line) in [("/arena", "Rating: 1000 | Lv.12"), ("/arena/rankings", "Level 12")] {
             let page = render(&group, &state, 1, &g, &all, path, at, Shown::Nothing).unwrap();
-            let named = format!("<p><bdi>{}</bdi> · {}</p>", escape_html(all[1].title), line);
+            let named = format!(r#"<p><bdi><span class="honor uncommon">{}</span></bdi> · {}</p>"#, escape_html(all[1].title.unwrap().honor), line);
             assert!(page.contains(&named) && page.contains(&format!("<p>{}</p>", line)) && page.matches("<bdi>").count() == 1);
         }
         // Whoever pays for a report sees it, also when the target is not on the ladder.
@@ -524,6 +537,7 @@ mod tests {
         }
         for (to, briar, cedar) in [(2, 1, 0), (3, 1, 1)] {
             let page = render(&group, &told, 1, &g, &people(&[12, 12, 9]), "/arena", at, Shown::Report(to)).unwrap();
+            assert!(page.contains("Rotation: 1 action (1A/0D/0S)"));
             assert_eq!((page.matches("Power: 32 ").count(), page.matches("Power: 33 ").count()), (briar, cedar));
         }
         // Nobody else can stand in for the member, and strangers have no spar.
