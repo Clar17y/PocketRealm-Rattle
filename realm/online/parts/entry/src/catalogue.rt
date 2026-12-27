@@ -36,10 +36,7 @@ pub fn templates(tx: &mut Tx<'_>) -> Work<Index> {
 }
 
 fn hint(name: &str, noun: &str) -> String {
-    let name = name.trim();
-    let singular = if let Some(base) = name.strip_suffix("ies") { format!("{base}y") }
-        else if name.ends_with('s') && !name.ends_with("ss") { name.trim_end_matches('s').to_string() }
-        else { name.to_string() };
+    let singular = onlinebag::singular_family(name);
     format!("A unique drop from a large {} {}!", singular.to_lowercase(), noun.to_lowercase())
 }
 
@@ -62,8 +59,7 @@ pub fn crafting(tx: &mut Tx<'_>, id: &str, current: &Option<String>, templates: 
     for row in &tx.ask("SELECT id, name, site_noun_large FROM mob_families", &[])? {
         hints.insert(text(row, 0)?, hint(&text(row, 1)?, &text(row, 2)?));
     }
-    let mut known = Vec::new();
-    for row in &tx.ask("SELECT recipe_id FROM player_recipes WHERE player_id = $1", &[&id])? { known.push(text(row, 0)?); }
+    let known = onlinebag::learned(tx, id)?;
     let mut recipes = Vec::new();
     for row in &tx.ask(RECIPES, &[])? {
         let Json::Object(mut fields) = value(row, 5)? else { return Err(Fault::BadRow) };

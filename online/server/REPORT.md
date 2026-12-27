@@ -26,7 +26,9 @@ may run and when a write may be retried. Other proofs cover selected calculation
 bounds, bag space and email limits. Proofs apply to those functions under their stated assumptions.
 They cannot establish SQL effects, thread scheduling, network delivery or agreement with the original.
 
-The comparison programs check @@API@@ API refusals, @@LIVE@@ live cases, @@LETTERS@@ email bodies,
+The API probe checks @@API@@ early refusals, @@ROUTED@@ routing decisions and @@GENERATED@@ generated cases.
+It skips @@STATE@@ requests that need state and @@UNREADABLE@@ handled before field validation.
+The other probes check @@LIVE@@ live cases, @@LETTERS@@ email bodies,
 @@MAIL@@ game mail cases, @@FRIENDS@@ friendship cases and @@PVP@@ player combat cases. The [lab](../reference/README.md) replays
 246 routes across 56 suites and 2745 steps. @@EQUAL@@ steps match completely.
 It checks parsed replies, selected headers, changes to public rows and messages in order on each
@@ -35,18 +37,31 @@ socket. It misses writes that cancel within a step and activity after its observ
 ### Trials and faults
 
 @@SCRIPTS@@ [trial scripts](steps.py) run in @@RUNS@@ fresh databases.
-The @@CHECKS@@ [core checks](../../realm/online/trial/check.py) include racing requests for the same
-player and for different players. They cut connections before, during and after commit and check
-receipts and balances. The mixed game runs recorded @@PROBES@@ receipt probes after lost replies.
+The @@CHECKS@@ [core checks](../../realm/online/trial/check.py) race requests for the same player.
+While one player waited for a lock, another completed @@OTHER@@ actions. The slowest took about @@SLOWEST@@ ms.
+The checks cut connections before, during and after commit and verify receipts and balances.
+When the database stayed unreachable, the server reported an unknown result after about @@UNKNOWN@@ seconds.
+The mixed game runs recorded @@PROBES@@ receipt probes after lost replies.
 In those runs @@STORM@@.
+
+The logs must contain @@RECOVERY@@ specific [recovery results](steps.py) across registration,
+exploration, battle, guild settlement, mail and season transfers. The checks include a failed
+transfer rolling back while another stays committed, and lost replies to the transfer and its final audit.
 
 Ten clients share one address in the [load trial](../../realm/online/trial/measure.py).
 Of @@READS@@ timed reads, @@LIMITED@@ hit the request limit. Warm-up also counts against
 that limit, so these timings cannot establish the speed of a successful read.
 The trial-only spend route is exempt. All @@WRITES@@ writes succeeded, with a 95th percentile of @@WRITE_P95@@ ms.
 The [SQL trial](../../realm/online/trial/statements.py) counts statements for @@STATEMENTS@@ requests.
-The slowest weekly job on 20,000 characters took @@WEEKLY@@ seconds. A 1,000-character season
+The first public ranking summary took @@PAGES@@ characters. On 20,000 characters the slower
+weekly job took @@WEEKLY@@ seconds. Closing that season took @@END@@ requests with a deliberate
+pause to test recovery across restarts. A separate 1,000-character season
 merge took @@PORTIONS@@ portions, the slowest @@MERGE@@ seconds, including a deliberate lock wait.
+With @@BLOCKED@@ characters blocked by existing bets, the server transferred the remaining
+@@FREE@@ in @@BACKLOG@@ seconds of merge requests. With only blocked characters left, the next
+request waited for the expedition lock and ran @@LOCK_SQL@@ statements without transferring anyone.
+In a separate [roulette trial](../../realm/online/trial/office.py), paying @@WINNERS@@ winners
+took @@WHEEL_SQL@@ statements and @@PAYOUT@@ seconds. The trial checked balances, payouts and new achievements.
 The trials do not establish capacity limits.
 Long lock waits, a costly character or a large ranking scan can still miss a deadline.
 In a separate [ranking trial](results/scale-sample.json) the public summary took
@@ -150,8 +165,9 @@ each of those steps. Both complete row changes must match. Replies and live even
 The [guild grant and upgrade race](../../realm/online/parts/hall/CONTRACT.md) can also finish in
 the opposite order. This run requires the recorded order for `guild-admin-treasury-vs-upgrade-race`.
 The [world clock](../../realm/online/parts/world/CONTRACT.md) survives restarts. Exploration can
-skip a discovery when the clock is busy. Season merges commit a portion at a time, so a failure
-rolls back that whole portion. The original commits each character separately.
+skip a discovery when the clock is busy. [Season closure](../../realm/online/parts/office/CONTRACT.md)
+can take several requests. Each character transfer commits separately. A failed transfer can be
+retried. Public rankings reflect the remaining characters while archives keep the end-time ranks.
 
 There is no compression. Invalid UTF-8 and unpaired escapes can be rejected. Searches treat
 wildcards literally. Withdrawal results are restricted to the owner. Host edits beyond the game
