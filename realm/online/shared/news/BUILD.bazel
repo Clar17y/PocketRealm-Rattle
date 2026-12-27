@@ -2,7 +2,9 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 rattle_library(
     name = "onlinenews",
+    const_eval = True,
     deps = [
+        "//realm/foreign/openrattle/crypto",
         "//realm/json:json",
         "//realm/online/parts:onlineparts",
         "//realm/online/rows/common:rowbase",

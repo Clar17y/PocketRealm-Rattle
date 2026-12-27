@@ -90,6 +90,7 @@ fn tape(rng: &mut Draw, turns: u32, guided: bool, spawn: f64, prospect: bool, ch
         cursor = wilds::next(cursor);
         wilds::draw(cursor)
     }).collect();
+    if draws.len() / 6 < masks.len() { return Err(Fault::BadRow); }
     let (site, node) = if prospect { (1.0 / 3.0, 3.0) } else { (1.0, 1.0) };
     let end = traversal::simulate(F::new(spawn), F::new(site), F::new(node), u32::from(champion), land::champion_cache(),
         F::new(exit), F::new(percent), &draws, &mut masks);
@@ -342,7 +343,8 @@ impl World {
         if found.found_exit { keys.push("totalZonesDiscovered"); }
         if full { keys.push("totalZonesFullyExplored"); }
         if battle.respawn.is_some() { keys.push("totalDeaths"); }
-        self.achievements(tx, used, 0, u32::from(battle.respawn.is_some()), &keys, &battle.families, &mut done.live)?;
+        let counters = [("totalTurnsSpent", used), ("totalDeaths", u32::from(battle.respawn.is_some()))];
+        onlineprogress::achieve(tx, player, &counters, Some(&keys), &battle.families, &mut done.live)?;
         let mut quests = battle.quests;
         quests.extend(onlineprogress::track(tx, player, "exploration_turns", used, &Default::default())?);
         if !caches.is_empty() {

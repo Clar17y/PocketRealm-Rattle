@@ -4,7 +4,7 @@
 
 use super::*;
 use api::input::Attachment;
-use rows::{Record, support_ticket_events, support_tickets};
+use rows::{Record, support_tickets};
 use rows::support_ticket_events::SupportTicketEvent;
 use rows::support_tickets::SupportTicket;
 
@@ -354,7 +354,7 @@ impl Office {
             if has_more {
                 headers.push(("x-truncated".to_string(), "true".to_string()));
             }
-            Ok(Done { status: 200, body, headers, ..Done::default() })
+            Ok(Done { status: 200, body, headers, live: Vec::new(), save_refusal: false })
         } else {
             let mut list = Vec::with_capacity(tickets.len());
             for ticket in &tickets {

@@ -67,11 +67,10 @@ def test_tax_service(standstill: str):
     """)
     try:
         bin_trial = Path("bin/tax_trial")
-        if bin_trial.exists():
-            subprocess.run([str(bin_trial)], check=True, timeout=60)
-            logs = sql(f"SELECT event_type, message FROM guild_logs WHERE guild_id = '{GUILD}' ORDER BY created_at;")
-            assert ["trial_event", "Trial log"] in logs, logs
-            print("ok tax_trial direct against real tables")
+        subprocess.run([str(bin_trial)], check=True, timeout=60)
+        logs = sql(f"SELECT event_type, message FROM guild_logs WHERE guild_id = '{GUILD}' ORDER BY created_at;")
+        assert ["trial_event", "Trial log"] in logs, logs
+        print("ok tax_trial direct against real tables")
 
         sql(f"""
             UPDATE guilds SET level = 10, treasury_turns = 349998, tax_rate = 10 WHERE id = '{GUILD}';
@@ -82,7 +81,8 @@ def test_tax_service(standstill: str):
                 current_mana = 10, last_mana_regen_at = {NOW} WHERE id = '{carol}';
         """)
         put(carol, 500, 0, NOW)
-        with server(standstill) as s:
+        with server(standstill, WORKERS=4) as s:
+            check_guild_views(s, alice, bob, dave)
             status, body, _ = s.ask("POST", "/api/v1/hp/rest", carol, {"turns": 100})
             assert status == 200, (status, body)
             assert sql(f"SELECT treasury_turns FROM guilds WHERE id = '{GUILD}';") == [["350000"]]
@@ -91,6 +91,40 @@ def test_tax_service(standstill: str):
         print("ok service tax through HTTP server against real tables")
     finally:
         cleanup_guild(GUILD, [alice, bob, carol])
+
+
+def check_guild_views(s, member, officer, outsider):
+    base = f"/api/v1/guild/{GUILD}"
+    for who, path, expected, code in [
+        (outsider, f"{base}/log?page=0", 403, "NOT_IN_GUILD"),
+        (member, f"{base}/log?page=0", 400, "VALIDATION_ERROR"),
+        (member, "/api/v1/guild/other/log?page=1", 403, "NOT_IN_GUILD"),
+        (outsider, f"{base}/contracts", 403, "NOT_IN_GUILD"),
+    ]:
+        status, body, _ = s.ask("GET", path, who)
+        assert (status, body["error"]["code"]) == (expected, code), (path, status, body)
+    print("ok guild log checks membership before invalid pages")
+
+    sql(f"""INSERT INTO guild_contracts(id, guild_id, contract_key, target_value, week_started_at, expires_at)
+            VALUES(gen_random_uuid()::text, '{GUILD}', 'kill_count', 10, '2026-06-08', '2026-06-15');""")
+    path = f"{base}/contracts"
+    with ThreadPoolExecutor(2) as pool:
+        jobs = [pool.submit(s.ask, "GET", path, who) for who in (member, officer)]
+        offers = []
+        for job in jobs:
+            status, body, _ = job.result()
+            assert status == 200 and len(body["contracts"]) == 3, (status, body)
+            offers.append(sorted(body["contracts"], key=lambda c: c["contractKey"]))
+    assert offers[0] == offers[1]
+    assert sql(f"SELECT status, count(*) FROM guild_contracts WHERE guild_id = '{GUILD}' GROUP BY status ORDER BY status;") == [
+        ["active", "3"], ["expired", "1"],
+    ]
+    assert sql(f"SELECT count(*) FROM guild_logs WHERE guild_id = '{GUILD}' AND event_type = 'contracts_generated';") == [["1"]]
+    before = receipts()
+    status, body, _ = s.ask("GET", path, member)
+    assert status == 200 and body["contracts"] == offers[0], (status, body)
+    assert receipts() == before
+    print("ok concurrent weekly generation, expiry and read without a write receipt")
 
 
 def test_one_player_simultaneous(standstill: str):
@@ -156,7 +190,7 @@ def test_many_players_simultaneous(standstill: str):
 
     try:
         with server(standstill, WORKERS=6) as s, ThreadPoolExecutor(24) as pool:
-            # 1. Four officers race 4 distinct 5,000-turn upgrades against a 10,000 treasury.
+            # 1. Four requests including a repeated key compete for two upgrades.
             keys = ["xp_boost", "gathering_yield", "iron_skin", "xp_boost"]
             u_jobs = [
                 pool.submit(s.ask, "POST", f"/api/v1/guild/{gid}/upgrades/activate", members[i], {"upgradeKey": keys[i], "tier": 1})
@@ -165,6 +199,9 @@ def test_many_players_simultaneous(standstill: str):
             u_res = [j.result() for j in u_jobs]
             ok_u = [r for r in u_res if r[0] == 200]
             assert len(ok_u) == 2, [(r[0], r[1]) for r in u_res]
+            for status, body, _ in u_res:
+                if status != 200:
+                    assert status == 400 and body["error"]["code"] in ("INSUFFICIENT_TREASURY", "UPGRADE_ALREADY_ACTIVE"), body
             assert sql(f"SELECT treasury_turns FROM guilds WHERE id = '{gid}';") == [["0"]]
             assert sql(f"SELECT count(*) FROM guild_upgrades WHERE guild_id = '{gid}';") == [["2"]]
 
@@ -217,6 +254,40 @@ def test_many_players_simultaneous(standstill: str):
         cleanup_guild(gid, members)
 
 
+def test_competing_acceptances(standstill: str):
+    applicant = player(620)
+    guilds = []
+    try:
+        with server(standstill, WORKERS=4) as s, ThreadPoolExecutor(2) as pool:
+            jobs = []
+            for i in (1, 2):
+                leader = player(620 + i)
+                gid = sql(f"""INSERT INTO guilds(id, name, tag, leader_id, recruitment_mode)
+                    VALUES(gen_random_uuid()::text, 'Invite {i}', 'IV{i}', '{leader}', 'request_to_join') RETURNING id;""")[0][0]
+                guilds.append((gid, leader))
+                sql(f"INSERT INTO guild_members(guild_id, player_id, role) VALUES('{gid}', '{leader}', 'leader');")
+                request = sql(f"""INSERT INTO guild_join_requests(id, guild_id, player_id)
+                    VALUES(gen_random_uuid()::text, '{gid}', '{applicant}') RETURNING id;""")[0][0]
+                jobs.append((leader, f"/api/v1/guild/{gid}/requests/{request}/accept"))
+            before = receipts()
+            pending = [pool.submit(s.ask, "POST", path, who) for who, path in jobs]
+            responses = [job.result() for job in pending]
+            assert sorted(r[0] for r in responses) == [200, 400], responses
+            for (gid, _), (status, body, _) in zip(guilds, responses):
+                if status == 400:
+                    assert body["error"]["code"] == "ALREADY_IN_GUILD", body
+                expected = ["accepted", "50", "1"] if status == 200 else ["rejected", "0", "0"]
+                assert sql(f"""SELECT r.status, g.xp, count(m.player_id) FROM guild_join_requests r
+                    JOIN guilds g ON g.id = r.guild_id
+                    LEFT JOIN guild_members m ON m.guild_id = g.id AND m.player_id = r.player_id
+                    WHERE r.guild_id = '{gid}' GROUP BY r.status, g.xp;""") == [expected]
+            assert receipts() == before + 2
+        print("ok competing acceptances save one membership, one XP award and the losing rejection")
+    finally:
+        for gid, leader in guilds:
+            cleanup_guild(gid, [leader, applicant])
+
+
 def warm_visit(s, who: str):
     """Trigger and wait for the throttled last_active_at Visit write so Proxy cuts the target action's COMMIT."""
     status, _, _ = s.ask("GET", "/api/v1/turns", who)
@@ -227,6 +298,7 @@ def warm_visit(s, who: str):
         if sql(f"SELECT last_active_at FROM players WHERE id = '{who}';") == [["2026-06-17 12:00:00"]]:
             return
         time.sleep(0.01)
+    raise AssertionError("visit did not finish before the COMMIT trial")
 
 
 def test_lost_commit_expensive(standstill: str):
@@ -282,4 +354,5 @@ if __name__ == "__main__":
     test_tax_service(standstill)
     test_one_player_simultaneous(standstill)
     test_many_players_simultaneous(standstill)
+    test_competing_acceptances(standstill)
     test_lost_commit_expensive(standstill)

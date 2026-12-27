@@ -12,6 +12,7 @@ use Rattle.core.specs.Numbers.FloatPlaces as Places
 use Rattle.json.crate.needs as needs
 from Rattle.json.crate.proofs.Digits use fits, has_room, narrow_result, other_result
 use Rattle.json.specs.Reading as Reading
+use Rattle.json.specs.Values as Values
 from Prim.Native.Nat use ℕ, suc, zero, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.json.crate.invariants use nodes, list_nodes, pair_nodes
 from Rattle.json.types use tree-Json as Json, tree-Json-list-back as items_back, tree-Json-Object-pair-list-back as members_back
@@ -20,6 +21,7 @@ from std.List use List, [], ◌∷◌, append-nil, append_assoc, ◌++◌
 from Rattle.core.specs.Text.Utf8 use IsUtf8
 from Rattle.core.specs.Numbers.FloatText use binary64, float_of
 from Rattle.core.specs.Lemmas.Text.Str use test_in, test_out
+from Rattle.std.contracts use string-String-read-Hidden
 from RattleOwnership.References use RefValue
 from std.Option use Option, none, some
 from std.Path use refl, ap, ap₂, sym, ◌∙◌, ◌≡◌
@@ -464,3 +466,38 @@ tree-impl-Clone-for-Json-clone-loop-name-preserved known =
     let joined : known.borrow-push-in-Object.new ++ known.borrow-next-in-Object.new
         ≡ known.loop-name.copies ++ known.loop-name.name-iterator = grind (append_assoc, same) in
     (grind (with_elements), grind only (joined, known.loop-name.invariant))
+
+each_more : {A B : Type 0} (gives : A → B → Type 0) (values : List A) (items : List B) (value : A) (item : B)
+    → Values.Each gives values items → gives value item
+    → Values.Each gives (values ++ [ value ]) (items ++ [ item ])
+each_more _ [] [] _ _ _ made = (made, tt)
+each_more gives (_ ∷ values) (_ ∷ items) value item each made =
+    (each.0, each_more gives values items value item each.1 made)
+each_more _ [] (_ ∷ _) _ _ each _ = absurd each
+each_more _ (_ ∷ _) [] _ _ each _ = absurd each
+
+pub build-impl-From-Vec-T-for-Json-from-loop-value-init {𝓁}
+    : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → needs.build-impl-From-Vec-T-for-Json-from-loop-value-init-goal {𝓁}
+build-impl-From-Vec-T-for-Json-from-loop-value-init _ known =
+    ([], grind only (known.into_iter.ensures.value), rw known.with_capacity-items.ensures.value tt)
+
+pub build-impl-From-Vec-T-for-Json-from-loop-value-preserved {𝓁}
+    : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → needs.build-impl-From-Vec-T-for-Json-from-loop-value-preserved-goal {𝓁}
+build-impl-From-Vec-T-for-Json-from-loop-value-preserved generics known =
+    let (done, same, each) = known.loop-value.invariant in
+    let value = known.in-Some.field-0 in
+    (done ++ [ value ],
+      grind only (same, known.next.ensures.value, known.in-Some.is, append_assoc),
+      rw known.push.ensures.value (each_more generics.Json-From.from_gives done known.loop-value.items value
+        known.from.result each known.from.ensures.value))
+
+pub build-impl-From-Vec-T-for-Json-from-returns {𝓁}
+    : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → needs.build-impl-From-Vec-T-for-Json-from-returns-goal {𝓁}
+build-impl-From-Vec-T-for-Json-from-returns _ known =
+    let (done, same, each) = known.loop-value.invariant in
+    let all : known.args.values ≡ done =
+      grind only (same, known.next.ensures.value, known.in-None.is, append-nil) in
+    (known.loop-value.items, refl, rw all each)

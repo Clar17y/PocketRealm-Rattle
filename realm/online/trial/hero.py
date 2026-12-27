@@ -1,11 +1,14 @@
-"""Closed database trial for projections, coupled debits and concurrent users."""
+"""Closed database trial for projections, coupled debits and concurrent users.
+
+    hero.py SERVER [NAME...]
+"""
 
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import subprocess
 import sys
 
-from check import player, put, receipts, server, sql, token, turns
+from check import Session, player, put, receipts, server, sql, token, turns
 
 NOW = "TIMESTAMP '2026-06-17 12:00:00'"
 THEN = "TIMESTAMP '2000-01-01'"
@@ -121,7 +124,12 @@ def taxed_rest(s):
     assert sql(f"""SELECT treasury_turns,total_turns_contributed,weekly_turns_contributed,turns_spent
         FROM guilds g JOIN guild_members m ON m.guild_id=g.id JOIN activity_logs a ON a.player_id=m.player_id
         WHERE m.player_id='{who}'""") == [["1", "1", "1", "10"]]
-    print("ok taxed rest, zero effective turns, insufficient gross turns, one debit and one credit")
+    put(who, 10, 0, NOW)
+    sql(f"UPDATE players SET current_stamina=0,last_stamina_regen_at={NOW} WHERE id='{who}'")
+    status, body, _ = s.ask("POST", "/api/v1/resources/rest", who, {"type": "stamina", "turns": 10})
+    assert status == 200 and (body["turnsUsed"], body["turnsSpent"], body["tax"]["amount"]) == (9, 10, 1), body
+    assert turns(who) == 0 and sql("SELECT treasury_turns FROM guilds WHERE id='rest-guild'") == [["2"]]
+    print("ok taxed rests, zero effective turns, insufficient gross turns, one debit and one credit each")
 
 
 def tutorial(s):
@@ -162,12 +170,17 @@ def lowered_level(s):
     status, body = buy("melee_iron_skin")
     assert status == 200 and body["availablePoints"] == 0, body
     assert body["allocations"] == {"melee_power_strike": 5, "melee_cleave": 10, "melee_iron_skin": 5}
-    print("ok lower level retains purchases, duplicate before insufficient points, old gate does not block a new choice")
+    assert body["unlockedActions"] == ["cleave", "power_strike"], body
+    status, body, _ = s.ask("POST", "/api/v1/skillpoints/respec", who, {})
+    assert status == 200 and (body["availablePoints"], body["allocations"], body["unlockedActions"]) == (20, {}, []), body
+    assert turns(who) == 10_000 and read(s, who, "skillpoints") == body
+    print("ok lower level retains purchases, duplicate before insufficient points, old gate does not block a new choice, reset")
 
 
 def host_limits(s):
     who = player(519)
-    s.tokens[who] = token(who, role="admin")
+    s.tokens[who] = token(who, accountId="account-519")
+    sql("UPDATE accounts SET role='admin' WHERE id='account-519'")
     path = "/api/v1/admin/player/"
     before = read(s, who, "player/attributes")
     for route, body in [("attributes", {"attributePoints": 200}),
@@ -181,6 +194,30 @@ def host_limits(s):
     assert s.ask("POST", path + "level", who, {"level": 2})[0] == 400
     assert read(s, who, "player/attributes")["attributePoints"] == 160
     print("ok host XP and attribute limits, combined budget, refusal before changes or audit")
+
+
+def views(s):
+    who = player(521)
+    sql(f"""SET session_replication_role=replica;
+        UPDATE players SET active_encounter_site_id='nowhere' WHERE id='{who}'""")
+
+    def look(saves):
+        before = receipts()
+        page, points = read(s, who, "player")["player"], read(s, who, "skillpoints")
+        assert page["activeEncounterSiteId"] is None and points["allocations"] == {}, (page, points)
+        assert receipts() == before + saves, receipts() - before
+
+    look(2)
+    assert sql(f"""SELECT active_encounter_site_id IS NULL,count(a.player_id) FROM players p
+        LEFT JOIN skill_point_allocations a ON a.player_id=p.id WHERE p.id='{who}' GROUP BY 1""") == [["t", "1"]]
+    look(0)
+    holder = Session()
+    try:
+        holder.ask(f"BEGIN; SELECT 1 FROM players WHERE id='{who}' FOR NO KEY UPDATE;")
+        look(0)
+    finally:
+        holder.close()
+    print("ok both views write once, then leave no receipt and do not wait for a held player")
 
 
 def equipment(s):
@@ -220,15 +257,11 @@ def shared_rules(s):
     print("ok level 20 with zero XP, two low thresholds, one boosted grant, knockout and resource floor")
 
 
+TESTS = (absence, expiry, concurrent, recovery, taxed_rest, tutorial, lowered_level, host_limits, views, equipment, shared_rules)
+
 if __name__ == "__main__":
-    with server(str(Path(sys.argv[1]).absolute().with_name("standstill"))) as service:
-        absence(service)
-        expiry(service)
-        concurrent(service)
-        recovery(service)
-        taxed_rest(service)
-        tutorial(service)
-        lowered_level(service)
-        host_limits(service)
-        equipment(service)
-        shared_rules(service)
+    program, *names = sys.argv[1:]
+    with server(str(Path(program).absolute().with_name("standstill"))) as service:
+        for test in TESTS:
+            if not names or test.__name__ in names:
+                test(service)

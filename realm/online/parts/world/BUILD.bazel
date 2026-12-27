@@ -2,10 +2,10 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 rattle_library(
     name = "onlineworld",
+    const_eval = True,
     deps = [
         "//exploration:exploration",
         "//assignment:assignment",
-        "//escape:escape",
         "//prefixes:prefixes",
         "//roles:roles",
         "//spawns:spawns",

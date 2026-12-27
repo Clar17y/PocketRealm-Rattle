@@ -1,0 +1,117 @@
+//! NPC reactions to announcements, newest first.
+
+use crate::{NPC_REACTION_LOOKBACK_MS, NPC_REACTION_MAX_PAGES, NPC_REACTION_PAGE_SIZE,
+    is_activity_event_type, is_activity_scope, npc_reaction_line, npc_relevance};
+use json::Json;
+use onlineworks::{Fault, Tx, Work};
+use std::collections::BTreeSet;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NpcReaction {
+    pub activity_id: String,
+    pub event_type: String,
+    pub line: String,
+}
+
+const SELECT_REACTED_IDS: &str = "SELECT activity_id FROM player_npc_activity_reactions \
+    WHERE player_id = $1::text AND npc_key = $2::text \
+    AND reacted_at >= (TIMESTAMP 'epoch' + ($3::bigint / 86400000) * INTERVAL '1 day' \
+    + ($3::bigint % 86400000) * INTERVAL '1 ms')";
+
+const SELECT_ACTIVITIES_PAGE: &str = "SELECT id, event_type, scope, zone_id, actor_player_id, \
+    actor_username, subject_name, subject_rarity, message, metadata::text \
+    FROM chat_activities \
+    WHERE created_at >= (TIMESTAMP 'epoch' + ($1::bigint / 86400000) * INTERVAL '1 day' \
+      + ($1::bigint % 86400000) * INTERVAL '1 ms') \
+    AND expires_at >= (TIMESTAMP 'epoch' + ($2::bigint / 86400000) * INTERVAL '1 day' \
+      + ($2::bigint % 86400000) * INTERVAL '1 ms') \
+    ORDER BY created_at DESC, id DESC LIMIT $3::bigint OFFSET $4::bigint";
+
+const INSERT_NPC_REACTION: &str = "INSERT INTO player_npc_activity_reactions \
+    (player_id, npc_key, activity_id, reacted_at) \
+    VALUES ($1::text, $2::text, $3::text, \
+     (TIMESTAMP 'epoch' + ($4::bigint / 86400000) * INTERVAL '1 day' + ($4::bigint % 86400000) * INTERVAL '1 ms')) \
+    ON CONFLICT (player_id, npc_key, activity_id) DO NOTHING RETURNING activity_id";
+
+fn metadata_skill_type(raw: Option<&str>) -> Option<String> {
+    let text = raw?;
+    let parsed = json::read(text.as_bytes())?;
+    match parsed.get("skillType") {
+        Some(Json::Text(s)) => Some(s.clone()),
+        _ => None,
+    }
+}
+
+/// `apps/api/src/services/chatActivityService.ts:296`
+pub fn get_npc_activity_reaction(
+    tx: &mut Tx<'_>,
+    player_id: &str,
+    npc_key: &str,
+) -> Work<Option<NpcReaction>> {
+    let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
+    let since = i64::try_from(tx.now.saturating_sub(NPC_REACTION_LOOKBACK_MS)).map_err(|_| Fault::BadRow)?;
+    let reacted_rows = tx.ask(SELECT_REACTED_IDS, &[&player_id, &npc_key, &since])?;
+    let mut reacted = BTreeSet::new();
+    for i in 0..reacted_rows.len() {
+        let row = reacted_rows.get(i).ok_or(Fault::BadRow)?;
+        if let Some(id) = row.get_text(0).map_err(|_| Fault::BadRow)? {
+            reacted.insert(id.to_string());
+        }
+    }
+
+    for page in 0..NPC_REACTION_MAX_PAGES {
+        let offset = i64::try_from(page).map_err(|_| Fault::BadRow)?.saturating_mul(NPC_REACTION_PAGE_SIZE);
+        let rows = tx.ask(SELECT_ACTIVITIES_PAGE, &[&since, &now, &NPC_REACTION_PAGE_SIZE, &offset])?;
+        if rows.is_empty() {
+            return Ok(None);
+        }
+        for i in 0..rows.len() {
+            let row = rows.get(i).ok_or(Fault::BadRow)?;
+            let id = row.get_text(0).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?.to_string();
+            if reacted.contains(&id) {
+                continue;
+            }
+            let event_type = row.get_text(1).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?.to_string();
+            let scope = row.get_text(2).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+            let zone_id = row.get_text(3).map_err(|_| Fault::BadRow)?.map(String::from);
+            if !is_activity_event_type(&event_type) || !is_activity_scope(scope) {
+                continue;
+            }
+            if scope == "zone" && zone_id.is_none() {
+                continue;
+            }
+            let actor_player_id = row.get_text(4).map_err(|_| Fault::BadRow)?.map(String::from);
+            let actor_username = row.get_text(5).map_err(|_| Fault::BadRow)?.map(String::from);
+            let subject_name = row.get_text(6).map_err(|_| Fault::BadRow)?.map(String::from);
+            let subject_rarity = row.get_text(7).map_err(|_| Fault::BadRow)?.map(String::from);
+            let message = row.get_text(8).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?.to_string();
+            let metadata_raw = row.get_text(9).map_err(|_| Fault::BadRow)?;
+            let skill_type = metadata_skill_type(metadata_raw);
+
+            let rel = npc_relevance(npc_key, &event_type, skill_type.as_deref());
+            if !rel.relevant || (rel.prefer_own && actor_player_id.as_deref() != Some(player_id)) {
+                continue;
+            }
+            let Some(line) = npc_reaction_line(
+                npc_key,
+                &event_type,
+                actor_username.as_deref(),
+                subject_name.as_deref(),
+                subject_rarity.as_deref(),
+                &message,
+            ) else {
+                continue;
+            };
+            let inserted = tx.ask(INSERT_NPC_REACTION, &[&player_id, &npc_key, &id, &now])?;
+            if inserted.is_empty() {
+                reacted.insert(id);
+                continue;
+            }
+            return Ok(Some(NpcReaction { activity_id: id, event_type, line }));
+        }
+        if (rows.len() as i64) < NPC_REACTION_PAGE_SIZE {
+            return Ok(None);
+        }
+    }
+    Ok(None)
+}

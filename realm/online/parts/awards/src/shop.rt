@@ -55,9 +55,11 @@ impl Awards {
         for row in &purchases {
             let sid = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
             let at = rowbase::ms(row, 1)?.ok_or(Fault::BadRow)?;
-            *lifetime_counts.entry(sid.clone()).or_insert(0) += 1;
+            let total = lifetime_counts.entry(sid.clone()).or_insert(0);
+            *total = total.saturating_add(1);
             if at >= week_start {
-                *weekly_counts.entry(sid).or_insert(0) += 1;
+                let count = weekly_counts.entry(sid).or_insert(0);
+                *count = count.saturating_add(1);
             }
         }
 
@@ -180,14 +182,15 @@ impl Awards {
             Outcome::Refuse(done) => return Ok(done),
         };
 
+        let buff = matches!(effect.get("type"), Some(Json::Text(s)) if s == "buff");
         let mut body = object! {
             "success": true,
             "newBalance": new_balance as f64,
             "itemKey": item.key.as_str(),
-            "effect": effect.clone()
+            "effect": effect
         };
 
-        if matches!(effect.get("type"), Some(Json::Text(s)) if s == "buff") {
+        if buff {
             let mut buff_values = Vec::new();
             for b in onlinegrowth::buffs(tx, player)? {
                 buff_values.push(object! {
@@ -416,8 +419,9 @@ impl Awards {
 
         for prefix in quests::MOB_PREFIX_KEYS {
             tx.ask(
-                "INSERT INTO player_bestiary_prefixes(player_id,mob_template_id,prefix,kills,first_encountered_at) \
-                 VALUES($1::text,$2::text,$3::text,10,(TIMESTAMP 'epoch'+($4::bigint/86400000)*INTERVAL '1 day'+($4::bigint%86400000)*INTERVAL '1 ms')) \
+                "INSERT INTO player_bestiary_prefixes(player_id,mob_template_id,prefix,kills,first_seen_at) \
+                 VALUES($1::text,$2::text,$3::text,10,\
+                 (TIMESTAMP 'epoch'+($4::bigint/86400000)*INTERVAL '1 day'+($4::bigint%86400000)*INTERVAL '1 ms')) \
                  ON CONFLICT (player_id,mob_template_id,prefix) DO UPDATE SET kills=GREATEST(player_bestiary_prefixes.kills,10)",
                 &[&player, &mob_id, &prefix, &now],
             )?;
@@ -467,7 +471,7 @@ impl Awards {
         }
 
         let idx = roll_inclusive(tx, 0, (eligible.len() - 1) as u32)? as usize;
-        let (recipe_id, recipe_name) = &eligible[idx];
+        let (recipe_id, recipe_name) = eligible.get(idx).ok_or(Fault::BadRow)?;
         rows::player_recipes::PlayerRecipe {
             player_id: player.to_string(),
             recipe_id: recipe_id.clone(),
@@ -490,6 +494,7 @@ impl Awards {
             return Ok(Outcome::Refuse(self.error(403, "INSUFFICIENT_GUILD_ROLE", "Must be guild leader or officer")));
         };
         let guild_id = rowbase::text(mrow, 0)?.ok_or(Fault::BadRow)?;
+        if !tx.guilds.contains(&guild_id) { return Err(Fault::Replan); }
 
         let found = tx.ask(
             "SELECT guild_id,contract_key,status,(extract(epoch FROM week_started_at)*1000)::bigint,\

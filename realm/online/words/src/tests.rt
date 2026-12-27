@@ -22,6 +22,9 @@ fn methods_and_head_boundaries()
     assert!(h.request.token.as_deref() == Some("abc") && h.request.id.is_some());
     assert!(Body::new(&h, 6).err() == Some(413));
     assert!(head(b"GET / HTTP/1.0").unwrap().last);
+    assert!(head("GET / HTTP/1.1\r\nhost: a\r\nx-title: caf\u{e9}".as_bytes()).is_ok());
+    assert!(head(b"GET / HTTP/1.1\r\nhost: a\r\nx-title: \x7f").err() == Some(400));
+    assert!(head(b"BREW / HTTP/1.1\r\nhost: a").err() == Some(400));
     assert!(scan(&vec![b'x'; 16384], &mut 0).err() == Some(431));
     let large = format!("GET / HTTP/1.1\r\nhost: a\r\nx: {}\r\n\r\n", "a".repeat(16384));
     assert!(scan(large.as_bytes(), &mut 0).err() == Some(431));
