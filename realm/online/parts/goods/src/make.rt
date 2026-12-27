@@ -47,11 +47,11 @@ impl Changes {
     }
 }
 
-fn turns(s: &tax::Spend) -> Json {
+pub(super) fn turns(s: &tax::Spend) -> Json {
     turn_spend_json(s.previous, s.spent, s.current, s.last, s.wait)
 }
 
-fn extend(target: &mut Json, extra: Json) {
+pub(super) fn extend(target: &mut Json, extra: Json) {
     if let (Json::Object(fields), Json::Object(other)) = (target, extra) { fields.extend(other); }
 }
 
@@ -64,6 +64,34 @@ fn xp(g: &growth::Grant) -> Json {
         "characterLevelAfter": g.character_level_after, "attributePointsAfter": f64::from(g.attribute_points_after),
         "characterLeveledUp": g.character_leveled_up,
     }
+}
+
+
+pub(super) fn owned_gear(tx: &mut Tx<'_>, player: &str, id: &str) -> Work<Result<(Item, ItemTemplate), Refusal>> {
+    let Some((item, t)) = load_item_with_template(tx, id)?.filter(|(i, _)| i.owner_id == player) else {
+        return Ok(Err(api::refusal(404, "NOT_FOUND", "Item not found")));
+    };
+    if !matches!(t.item_type.as_str(), "weapon" | "armor") {
+        return Ok(Err(api::refusal(400, "INVALID_ITEM_TYPE", "Only weapons/armor can be used for this action")));
+    }
+    if item.quantity != 1 {
+        return Ok(Err(api::refusal(400, "INVALID_STACK", "Cannot perform this action on stacked items")));
+    }
+    if is_equipped(tx, player, id)? {
+        return Ok(Err(api::refusal(400, "ITEM_EQUIPPED", "Cannot perform this action on an equipped item")));
+    }
+    Ok(Ok((item, t)))
+}
+
+pub(super) fn recipe_for(tx: &mut Tx<'_>, id: &str) -> Work<Option<CraftingRecipe>> {
+    let sql = format!("{} WHERE result_template_id=$1::text LIMIT 1", rows::crafting_recipes::TABLE.select());
+    tx.ask(&sql, &[&id])?.get(0).map(CraftingRecipe::read).transpose()
+}
+
+pub(super) fn discounted(tx: &mut Tx<'_>, player: &str, r: &CraftingRecipe, price: u32) -> Work<u32> {
+    if !is_skill_type(&r.skill_type) || !known(tx, player, r)? { return Ok(price); }
+    let level = growth::skill_level(tx, player, &r.skill_type)?;
+    Ok(rarity::discounted(price, level.max(0) as u32, r.required_level.max(0) as u32))
 }
 
 impl Goods {
@@ -80,7 +108,9 @@ impl Goods {
     fn at_facility(&self, tx: &mut Tx<'_>) -> Work<Done> {
         let p = &self.player;
         if let Err(e) = assert_not_recovering(tx, p)? { return Ok(self.fail(&e)); }
-        if let Err(e) = bag::assert_not_over_encumbered(tx, p)? { return Ok(self.fail(&e)); }
+        if matches!(self.action, Action::Craft(..)) {
+            if let Err(e) = bag::assert_not_over_encumbered(tx, p)? { return Ok(self.fail(&e)); }
+        }
         let rows = tx.ask("SELECT p.current_zone_id,z.name,z.max_crafting_level FROM players p
             LEFT JOIN zones z ON z.id=p.current_zone_id WHERE p.id=$1::text", &[&p])?;
         let no_zone = || self.error(400, "NO_ZONE", "You must be in a zone to craft");
@@ -94,6 +124,7 @@ impl Goods {
             return Ok(self.error(400, "NO_CRAFTING_FACILITY", "No crafting facilities available here. Travel to a town to craft."));
         }
         match &self.action {
+            Action::Forge(id, other, reroll) => self.forge(tx, id, other, *reroll),
             Action::Craft(recipe, qty) => self.craft(tx, Zone { id, name, limit }, recipe, *qty),
             _ => Err(Fault::BadRow),
         }
