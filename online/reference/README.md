@@ -103,8 +103,9 @@ mind. The program must implement the random stream below.
 
 `bench` measures the original and the program in turns, each trial with a fresh process and a
 fresh copy of the same data in memory or on disk. It also records the CPU time and memory that
-each of them needs. Redis counts for a server that connects to it.
-[The measurement guide](measurements/README.md#compare-both-servers) explains the options.
+each of them needs. Redis counts for a server that connects to it. With `bench --people 100,500`
+the players pause between two clicks, and the result says how many of them a server can bear.
+[The measurement guide](measurements/README.md) explains the options.
 
 Run `degraded` and `draining` separately from the ordinary suites. A single healthy
 process cannot match all three conditions. Use `--server-env` with the program's own

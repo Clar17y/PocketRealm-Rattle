@@ -6,6 +6,7 @@ import { Clients, http, original, password, request, selectedHeaders, serve, tok
 import { proveTarget } from './target.mjs'
 import { prepare, pristine } from './fixtures.mjs'
 import { Server } from 'socket.io'
+import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { setTimeout as wait } from 'node:timers/promises'
 import { benchmark } from './bench.mjs'
@@ -258,6 +259,21 @@ async function quietRedis(redis) {
   assert.ok(seconds < 0.5, 'Redis worked for ' + seconds + ' of 1 s without a request')
 }
 
+// The offline tests keep everybody in one thread, because a thread doesn't get their stubs.
+async function threads(store, redis) {
+  const folder = new URL('file:///tmp/people/')
+  const stop = await serve()
+  try {
+    await benchmark({ store, redis, base: original, selected: [], people: '3', pause: '0.2', seconds: '2', folder })
+  } finally {
+    await stop()
+  }
+  const { trials: [trial] } = JSON.parse(readFileSync(new URL('3.json', folder)))
+  assert.deepEqual([trial.threads, trial.statuses, trial.unsent], [1, { 200: trial.requests }, 0])
+  assert.deepEqual([trial.sockets.connected, trial.sockets.disconnected], [3, 0])
+  assert.ok(trial.requests > 15, 'only ' + trial.requests + ' requests')
+}
+
 export async function selfTest(store, redis) {
   await checks()
   await boundaryChecks()
@@ -329,4 +345,5 @@ export async function selfTest(store, redis) {
   } finally {
     await close()
   }
+  await threads(store, redis)
 }
