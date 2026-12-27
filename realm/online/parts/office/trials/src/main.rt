@@ -1,0 +1,49 @@
+#![dialect(Rust)]
+
+//! Exercise the public clock actions on real workers without a test-only HTTP endpoint.
+
+use onlinebase::{Limits, Source};
+use onlineoffice::{due_roulette, flush_latency, record_latency};
+use onlineworks::{Clock, Settings, start};
+use std::env;
+use std::sync::{Arc, mpsc};
+use std::time::Duration;
+use storageclient::Address;
+
+fn main() {
+    let address = env::var("DATABASE_URL").ok().and_then(|url| Address::read(&url));
+    let Some(address) = address else { panic!("trial database missing") };
+    assert!(address.database == "pocketrealm_parity");
+    let Some(source) = Source::new(&address, Limits::default()) else { panic!("trial database unavailable") };
+    let Some(now) = env::args().nth(1).and_then(|v| v.parse::<u64>().ok()) else { panic!("trial time missing") };
+    let clock: Arc<Clock> = Arc::new(move || now);
+    let (board, workers) = start(&source, Settings { workers: 2, ..Settings::default() }, clock.clone());
+    for (status, ms) in [(200, 10), (400, 20), (500, 30)] {
+        record_latency("POST", "/api/v1/combat/start", status, ms);
+    }
+    record_latency("GET", "/api/v1/admin/analytics/latency", 200, 100);
+    let (send, receive) = mpsc::channel();
+    let mut first = true;
+    let timer = board.periodic(clock, move |board, tick| {
+        if !first { return; }
+        first = false;
+        let Some(flush) = flush_latency(tick) else { panic!("missing samples") };
+        assert!(flush_latency(tick).is_none());
+        for action in [due_roulette(1), due_roulette(2), flush] {
+            let reply = send.clone();
+            assert!(board.put(action, move |result| { let _ = reply.send(result); }).is_ok());
+        }
+    });
+    let mut results = 0u32;
+    for _ in 0..3 {
+        let Ok(Ok(done)) = receive.recv_timeout(Duration::from_secs(15)) else { panic!("clock action failed") };
+        assert_eq!(done.status, 204);
+        for event in &done.live {
+            if event.event == "casino:result" { results = results.saturating_add(1); }
+        }
+    }
+    board.close();
+    assert!(timer.join().is_ok());
+    workers.join();
+    assert_eq!(results, 1);
+}
