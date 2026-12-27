@@ -267,29 +267,33 @@ pub fn get_projects(tx: &mut Tx<'_>, req_id: &str, player: &str, guild_id: &str)
         projects.push(p);
     }
 
-    let mut projects_json = Vec::with_capacity(projects.len());
-    for p in &projects {
-        let def = find_project(&p.project_key);
-        let c_rows = tx.ask(
-            "SELECT c.player_id, p.username, c.turns_contributed, c.materials_contributed::text \
-             FROM guild_project_contributions c LEFT JOIN players p ON p.id = c.player_id \
-             WHERE c.project_id = $1::text",
-            &[&p.id],
+    let mut contributions = std::collections::HashMap::<String, Vec<Json>>::new();
+    if !projects.is_empty() {
+        let ids: Vec<String> = projects.iter().map(|p| p.id.clone()).collect();
+        let rows = tx.ask(
+            "SELECT c.player_id, p.username, c.turns_contributed, c.materials_contributed::text, c.project_id
+             FROM guild_project_contributions c LEFT JOIN players p ON p.id = c.player_id
+             WHERE c.project_id = ANY($1::text[]) ORDER BY c.ctid",
+            &[&ids],
         )?;
-        let mut contribs = Vec::with_capacity(c_rows.len());
-        for crow in &c_rows {
+        for crow in &rows {
+            let project = rowbase::text(crow, 4)?.ok_or(Fault::BadRow)?;
             let pid = rowbase::text(crow, 0)?.ok_or(Fault::BadRow)?;
             let uname = rowbase::text(crow, 1)?.unwrap_or_else(|| "Unknown".to_string());
             let turns = rowbase::int(crow, 2)?.ok_or(Fault::BadRow)?;
             let mats_raw = rowbase::text(crow, 3)?.unwrap_or_else(|| "{}".to_string());
-            contribs.push(object! {
+            contributions.entry(project).or_default().push(object! {
                 "playerId": pid,
                 "username": uname,
                 "turnsContributed": f64::from(turns),
                 "materialsContributed": materials_map_json(&parse_materials_map(&mats_raw)),
             });
         }
-        let mut dto = project_json(p, def)?;
+    }
+    let mut projects_json = Vec::with_capacity(projects.len());
+    for p in &projects {
+        let contribs = contributions.remove(&p.id).unwrap_or_default();
+        let mut dto = project_json(p, find_project(&p.project_key))?;
         append_field(&mut dto, "contributions", Json::List(contribs));
         projects_json.push(dto);
     }
@@ -400,7 +404,7 @@ pub fn start_project(
 
 fn check_and_complete_project(
     tx: &mut Tx<'_>,
-    project: &guild_projects::GuildProject,
+    project: &mut guild_projects::GuildProject,
     def: &crate::defs::ProjectDef,
     guild_id: &str,
     player: &str,
@@ -424,6 +428,9 @@ fn check_and_complete_project(
     )?;
     if upd.rows_affected() != Some(1) { return Err(Fault::BadRow); }
 
+    project.status = "completed".to_string();
+    project.completed_at = Some(now_i64);
+
     // This action has held the guild since its start, so its log may still follow the settlement.
     let dues = onlinesettle::Dues { xp: def.guild_xp_reward, ..Default::default() };
     onlinesettle::settle(tx, player, &dues, live)?;
@@ -445,11 +452,6 @@ fn load_active_project(tx: &mut Tx<'_>, project_id: &str, guild_id: &str) -> Wor
     tx.ask(&sql, &[&project_id, &guild_id])?.get(0).map(guild_projects::GuildProject::read).transpose()
 }
 
-fn load_project(tx: &mut Tx<'_>, project_id: &str) -> Work<Option<guild_projects::GuildProject>> {
-    let sql = format!("{} WHERE id = $1::text", guild_projects::TABLE.select());
-    tx.ask(&sql, &[&project_id])?.get(0).map(guild_projects::GuildProject::read).transpose()
-}
-
 pub fn contribute_turns(
     tx: &mut Tx<'_>,
     req_id: &str,
@@ -465,7 +467,7 @@ pub fn contribute_turns(
     if let Err(r) = require_member(tx, player, guild_id, "Not in this guild")? {
         return Ok(refused(&r, req_id));
     }
-    let Some(project) = load_active_project(tx, project_id, guild_id)? else {
+    let Some(mut project) = load_active_project(tx, project_id, guild_id)? else {
         return Ok(err(req_id, 404, "PROJECT_NOT_ACTIVE", "Project not found or not active"));
     };
     if source == "guild" && project.project_key != "war_room" {
@@ -523,6 +525,8 @@ pub fn contribute_turns(
     )?;
     if upd.rows_affected() != Some(1) { return Err(Fault::BadRow); }
 
+    project.turns_contributed = project.turns_contributed.checked_add(effective).ok_or(Fault::BadRow)?;
+
     if source == "player" {
         if let Some(cid) = contribution_id {
             let u = tx.ask(
@@ -545,10 +549,8 @@ pub fn contribute_turns(
     }
 
     let mut live = Vec::new();
-    let mid = load_project(tx, project_id)?.ok_or(Fault::BadRow)?;
-    check_and_complete_project(tx, &mid, def, guild_id, player, &mut live)?;
-    let final_project = load_project(tx, project_id)?.ok_or(Fault::BadRow)?;
-    let mut body = project_json(&final_project, Some(def))?;
+    check_and_complete_project(tx, &mut project, def, guild_id, player, &mut live)?;
+    let mut body = project_json(&project, Some(def))?;
 
     if source == "player" {
         let res = onlinepools::resources(tx, player, None)?.ok_or(Fault::BadRow)?;
@@ -591,7 +593,7 @@ pub fn contribute_materials(
     if let Err(r) = require_member(tx, player, guild_id, "Not in this guild")? {
         return Ok(refused(&r, req_id));
     }
-    let Some(project) = load_active_project(tx, project_id, guild_id)? else {
+    let Some(mut project) = load_active_project(tx, project_id, guild_id)? else {
         return Ok(err(req_id, 404, "PROJECT_NOT_ACTIVE", "Project not found or not active"));
     };
     let Some(def) = find_project(&project.project_key) else {
@@ -648,10 +650,13 @@ pub fn contribute_materials(
     set_map_value(&mut progress, category, current_progress.saturating_add(effective));
     let new_progress_json = encode(&materials_map_json(&progress));
     let upd = tx.ask(
-        "UPDATE guild_projects SET materials_progress = $2::jsonb WHERE id = $1::text",
+        "UPDATE guild_projects SET materials_progress = $2::jsonb WHERE id = $1::text RETURNING materials_progress::text",
         &[&project_id, &new_progress_json],
     )?;
     if upd.rows_affected() != Some(1) { return Err(Fault::BadRow); }
+
+    // Keep jsonb's key order in the reply.
+    project.materials_progress = rowbase::text(upd.get(0).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)?;
 
     set_map_value(&mut contrib_map, category, player_cat_total.saturating_add(effective));
     let new_contrib_json = encode(&materials_map_json(&contrib_map));
@@ -675,9 +680,7 @@ pub fn contribute_materials(
     }
 
     let mut live = Vec::new();
-    let mid = load_project(tx, project_id)?.ok_or(Fault::BadRow)?;
-    check_and_complete_project(tx, &mid, def, guild_id, player, &mut live)?;
-    let final_project = load_project(tx, project_id)?.ok_or(Fault::BadRow)?;
+    check_and_complete_project(tx, &mut project, def, guild_id, player, &mut live)?;
 
     let updated_items = onlinebag::items(tx, &consumed.partially_consumed_ids, None)?;
     let inv_meta = onlinebag::inventory_meta(tx, player)?;
@@ -694,7 +697,7 @@ pub fn contribute_materials(
         Some(&mat_totals),
     )?;
 
-    let mut body = project_json(&final_project, Some(def))?;
+    let mut body = project_json(&project, Some(def))?;
     append_field(&mut body, "stateUpdates", state_updates);
     let mut done = json(200, &body);
     done.live = live;
@@ -799,7 +802,8 @@ pub fn select_specialization(
     )?;
 
     // Decided repair: return 200 with the updated guild DTO instead of failing on BigInt xp.
-    let updated = load_guild(tx, guild_id)?.ok_or(Fault::BadRow)?;
+    let mut updated = membership.guild;
+    updated.specialization = Some(spec_def.path.to_string());
     let count = member_count(tx, guild_id)?;
     Ok(json(200, &guild_json(&updated, count, None)?))
 }
@@ -849,7 +853,9 @@ pub fn respec_specialization(
     )?;
 
     // Decided repair: return 200 with the updated guild DTO instead of failing on BigInt xp.
-    let updated = load_guild(tx, guild_id)?.ok_or(Fault::BadRow)?;
+    let mut updated = membership.guild;
+    updated.specialization = Some(spec_def.path.to_string());
+    updated.treasury_turns = updated.treasury_turns.checked_sub(RESPEC_COST).ok_or(Fault::BadRow)?;
     let count = member_count(tx, guild_id)?;
     Ok(json(200, &guild_json(&updated, count, None)?))
 }

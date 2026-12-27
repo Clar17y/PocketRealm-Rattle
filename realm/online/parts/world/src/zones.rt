@@ -57,19 +57,14 @@ fn links(connections: &[ZoneConnection], known: &HashSet<String>) -> (Vec<Json>,
     (paths, hints)
 }
 
-fn summary(z: &Zone, known: bool, turns: i32) -> Work<Json> {
+fn summary(z: &Zone, known: bool) -> Work<Json> {
     let visible = |s: &Option<String>| if known { s.clone() } else { None };
-    let mut result = object! { "id": z.id.as_str(), "name": if known { z.name.as_str() } else { "???" },
+    let result = object! { "id": z.id.as_str(), "name": if known { z.name.as_str() } else { "???" },
         "description": visible(&z.description), "difficulty": if known { f64::from(z.difficulty) } else { 0.0 },
         "travelCost": if known { f64::from(z.travel_cost) } else { 0.0 }, "isStarter": z.is_starter,
         "discovered": known, "zoneType": z.zone_type.as_str(), "zoneExitChance": z.zone_exit_chance.filter(|_| known),
         "maxCraftingLevel": z.max_crafting_level.filter(|_| known).map(f64::from), "arrivalText": visible(&z.arrival_text),
         "ambientTexts": raw(visible(&z.ambient_texts).as_deref())?, "environmentalTexts": raw(visible(&z.environmental_texts).as_deref())? };
-    let exploration = if z.zone_type == "town" { Json::Null } else {
-        object! { "turnsExplored": f64::from(turns), "turnsToExplore": z.turns_to_explore.map(f64::from),
-            "percent": onlineground::percent(turns, z.turns_to_explore), "tiers": raw(z.exploration_tiers.as_deref())? }
-    };
-    put(&mut result, "exploration", exploration);
     Ok(result)
 }
 
@@ -126,11 +121,17 @@ impl World {
         let mut zones = Vec::new();
         for z in all {
             let discovered = known.contains(&z.id);
-            let mut data = summary(&z, discovered, explored.get(&z.id).copied().unwrap_or(0))?;
+            let mut data = summary(&z, discovered)?;
             if discovered && z.zone_type == "wild" {
                 put(&mut data, "trackableMobFamilies", Json::List(families.remove(&z.id).unwrap_or_default()));
                 put(&mut data, "prospectableResourceNodes", Json::List(nodes.remove(&z.id).unwrap_or_default()));
             }
+            let turns = explored.get(&z.id).copied().unwrap_or(0);
+            let exploration = if z.zone_type == "town" { Json::Null } else {
+                object! { "turnsExplored": f64::from(turns), "turnsToExplore": z.turns_to_explore.map(f64::from),
+                    "percent": onlineground::percent(turns, z.turns_to_explore), "tiers": raw(z.exploration_tiers.as_deref())? }
+            };
+            put(&mut data, "exploration", exploration);
             zones.push(data);
         }
         let mut done = json(200, &object! { "zones": zones, "connections": paths, "undiscoveredZones": hints, "currentZoneId": current });

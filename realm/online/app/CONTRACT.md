@@ -9,7 +9,7 @@ and answers after it has looked at the state. If no part takes such a request, t
 Only an ended season is refused with 403. Every other state than active is 503, like a missing season.
 A query that nobody can decode keeps its raw text. A path segment like that is a 500.
 Exactly one registration owns each route. The app handles health and dispatches the other
-sixteen entry routes to the accounts crate. Each remaining route goes to one part. A registered
+twenty-four entry routes to the accounts crate. Each remaining route goes to one part. A registered
 part that returns no action still gives a 404 or the deferred refusal.
 
 A visit writes the time of the last activity at most once a minute per player, for each route with a
@@ -17,8 +17,10 @@ sign-in and for the rankings if somebody has signed in. It comes behind the requ
 it can happen twice without harm it has no receipt. A failed update clears its reservation.
 After each successful sign-in or refresh the server checks for expired events. It looks for new events
 at most once a minute for all players.
-The answer about a forgotten password goes out before the work, so its time tells nothing about the
-address. A failure of the work is only in the log. The production seed comes from system randomness.
+With mail enabled the answer about a forgotten password goes out before the work, so its time tells
+nothing about the address. A failure of the work is only in the log. Without RESEND_API_KEY the server
+refuses resend and forgot-password with 503 EMAIL_NOT_CONFIGURED before any visit or account lookup.
+The production seed comes from system randomness.
 Only standstill uses the request ID as seed and a fixed clock for the door and actions.
 
 PASSWORD_THREADS (default 2) prepare at most 32 outstanding password jobs, and 8 of these places
@@ -76,7 +78,8 @@ No line has a path, a header, a body, a message or a value. The write blocks if 
 SIGTERM and SIGINT close the listener and end all live sessions at once, a waiting poll with its last
 packet. The board closes when no request is on its way any more, from its first byte to its last check, so
 everybody who has asked gets an answer. The process ends when the workers are done and the answers are
-written, after 20 seconds at the latest.
+written, after 20 seconds at the latest. The [mail sender](../mail/CONTRACT.md) drops waiting letters
+and shares this deadline with the other workers for its current delivery.
 
 ## In the comparison
 
@@ -89,8 +92,8 @@ Only a new process for each suite would be exactly like the original.
 ## Health and startup
 
 Startup checks the private schema and the generated game table descriptions before listening.
-The application installs absent private tables and the receipts index under one transaction and
-advisory lock, including weekly jobs and scores, seasonal ranks, pending loot, both fight sessions,
+The application installs absent private tables and the receipts index in one PL/pgSQL block under
+a transaction advisory lock, including weekly jobs and scores, seasonal ranks, pending loot, both fight sessions,
 attempts, cooldowns and the roulette phase. Existing rows survive. Existing incompatible columns or
 missing conflict keys fail the startup probes. The private tables have no references to public rows.
 The same script serves live and frozen clocks. Liveness is independent of the database.
@@ -108,3 +111,18 @@ database address unless private transport is explicitly enabled. Validate before
 See [hosting](../HOSTING.md) for the network boundary and settings. Only the disposable loopback
 fixture with an ephemeral port keeps the development defaults and original lifetime parsing.
 The comparison executable accepts the passwordless local replay database.
+
+## Operator commands
+
+The [account commands](../parts/entry/CONTRACT.md#email-links) `online link verify NAME` and
+`online link reset NAME` print a private link after commit. The reset command also confirms the address.
+
+Only the live executable accepts commands. The health command connects to the configured
+listener and checks the HTTP status of GET /health/live. The check command needs the database
+settings alone. It checks the original columns, keys and enums first. In one repeatable read,
+read-only snapshot it scans the [numeric and structural bounds](src/sql/check.sql), looks up
+content in the rule catalogues, and checks combat slots and bonuses with the play adapters.
+It reports every failing key it finds without dumping row contents. A schema mismatch stops
+the row checks. It rolls back, never creates private tables, and never starts game jobs.
+Exit codes are 0 for clean, 1 for incompatible data or schema, 2 for incomplete inspection.
+This checks stored inputs. It cannot predict every combination of future actions or draws.

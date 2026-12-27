@@ -53,11 +53,6 @@ pub fn plan(db: &mut Base, player: &str, id: Option<&str>, roots: &mut Vec<Root>
     Ok(())
 }
 
-fn username(tx: &mut Tx<'_>, id: &str) -> Work<Option<String>> {
-    let rows = tx.ask("SELECT username FROM players WHERE id=$1::text", &[&id])?;
-    Ok(rows.get(0).map(|r| rowbase::text(r, 0)).transpose()?.flatten())
-}
-
 fn active(tx: &mut Tx<'_>, guild: &str) -> Work<Json> {
     let rows = tx.ask("SELECT id FROM guild_expeditions WHERE guild_id=$1::text AND status IN ('recruiting','in_progress')
         LIMIT 1", &[&guild])?;
@@ -72,13 +67,17 @@ impl Rounds {
     fn raid_detail(&self, tx: &mut Tx<'_>, id: &str, guild: Option<&str>) -> Work<Done> {
         let Some(e) = expedition::find(tx, id)? else { return Ok(self.absent()) };
         if Some(e.guild_id.as_str()) != guild { return Ok(self.absent()); }
+        let members = expedition::members(tx, &e.id)?;
+        let mut ids: Vec<String> = members.iter().map(|m| m.player_id.clone()).collect();
+        ids.push(e.launched_by.clone());
+        let names = crate::usernames(tx, ids)?;
         let mut party = Vec::new();
-        for m in expedition::members(tx, &e.id)? {
-            let name = username(tx, &m.player_id)?.ok_or(Fault::BadRow)?;
-            party.push(expedition::member(&m, &name)?);
+        for m in &members {
+            let name = names.get(&m.player_id).ok_or(Fault::BadRow)?;
+            party.push(expedition::member(m, name)?);
         }
         let mut view = expedition::view(&e, party.len() as u32)?;
-        let launcher = username(tx, &e.launched_by)?.map(Json::Text).unwrap_or(Json::Null);
+        let launcher = names.get(&e.launched_by).cloned().map(Json::Text).unwrap_or(Json::Null);
         if let Json::Object(fields) = &mut view { fields.push(("launchedByUsername".into(), launcher)); }
         Ok(json(200, &object! { "expedition": view, "members": Json::List(party) }))
     }

@@ -8,6 +8,8 @@ import gzip
 import json
 import subprocess
 import sys
+import tempfile
+import time
 import traceback
 
 from concurrent.futures import ThreadPoolExecutor
@@ -115,10 +117,25 @@ def expedition(program):
         assert sorted(result) == [200, 200, 400, 400]
         assert sql("SELECT count(*) FROM guild_expedition_members;") == [["2"]]
         assert 1400 <= turns(a) + turns(b) <= 1410
-        for action in ("force-start", "abandon"):
-            status, body, _ = s.ask("POST", path + "/" + action, a, {})
-            assert status == 200, (action, status, body)
-        assert sql("SELECT count(*) FROM expedition_cooldowns;") == [["2"]]
+        status, body, _ = s.ask("POST", path + "/force-start", a, {})
+        assert status == 200, body
+        # Check the whole party receives cooldowns in one statement and in roster order.
+        sql("""CREATE FUNCTION rattle.check_party() RETURNS trigger LANGUAGE plpgsql AS $$
+               BEGIN
+                   IF (SELECT count(*) FROM added) <> 2 THEN RAISE EXCEPTION 'partial cooldown batch'; END IF;
+                   RETURN NULL;
+               END $$;
+               CREATE TRIGGER check_party AFTER INSERT ON expedition_cooldowns
+               REFERENCING NEW TABLE AS added FOR EACH STATEMENT EXECUTE FUNCTION rattle.check_party()""")
+        try:
+            status, body, _ = s.ask("POST", path + "/abandon", a, {})
+            assert status == 200, body
+        finally:
+            sql("DROP TRIGGER check_party ON expedition_cooldowns; DROP FUNCTION rattle.check_party()")
+        roster = sql('SELECT player_id FROM guild_expedition_members ORDER BY signed_up_at,player_id COLLATE "C"')
+        assert len(roster) == 2
+        assert sql("SELECT player_id FROM expedition_cooldowns WHERE tier=1 ORDER BY ctid") == roster
+        assert sql("SELECT count(DISTINCT id),count(DISTINCT expires_at) FROM expedition_cooldowns") == [["2", "1"]]
         assert sql("SELECT status FROM guild_expeditions;") == [["failed"]]
     print("  one launch across lost COMMIT, two paid signups, two refusals and two cooldowns")
 
@@ -151,12 +168,40 @@ def admin(program):
         assert sql("""SELECT count(*) FROM combat_template_slots s JOIN combat_templates t ON t.id=s.template_id
             JOIN guild_expedition_members m ON t.player_id=m.player_id WHERE t.is_active;""") == [["25"]]
         assert post("admin/expedition/reset-cooldowns")["expeditionsReset"] == 0
-        post(f"expedition/{run}/abandon")
+        # Force a single UUID collision. A sequence survives rollback and counts both full batches.
+        sql("""CREATE SEQUENCE rattle.cooldown_ids;
+               CREATE FUNCTION rattle.collide() RETURNS trigger LANGUAGE plpgsql AS $$
+               BEGIN
+                   IF nextval('rattle.cooldown_ids') <= 2 THEN NEW.id := '00000000-0000-4000-8000-000000000001'; END IF;
+                   RETURN NEW;
+               END $$;
+               CREATE TRIGGER collide BEFORE INSERT ON expedition_cooldowns
+               FOR EACH ROW EXECUTE FUNCTION rattle.collide()""")
+        try:
+            before = receipts()
+            post(f"expedition/{run}/abandon")
+            assert sql("SELECT last_value FROM rattle.cooldown_ids") == [["10"]]
+            assert receipts() == before + 1
+        finally:
+            sql("DROP TRIGGER collide ON expedition_cooldowns; DROP FUNCTION rattle.collide(); DROP SEQUENCE rattle.cooldown_ids")
         assert sql("SELECT count(*) FROM guild_expedition_members") == [["0"]]
         assert sql("SELECT count(*) FROM players WHERE is_bot AND username LIKE 'ExpBot_%'") == [["0"]]
         assert sql("SELECT jsonb_array_length(expedition_attempt_logs) FROM guild_expeditions") == [["1"]]
         assert post("admin/expedition/reset-cooldowns")["expeditionsReset"] == 1
     print("  admin created five bots once across lost COMMIT, checked skills, slots, abandonment and cleanup")
+
+
+def active_order(program):
+    path = before_step("boss", "boss-active-waiting")
+    with gzip.open(rows.RECORDINGS / "boss.json.gz") as stream:
+        step = next(s for s in json.load(stream)["steps"] if s["name"] == "boss-active-waiting")
+    expected = step["responses"][0]["json"]["encounters"][0]
+    with server(program) as s:
+        status, answer, _ = s.ask("GET", path, login(s)[0])
+        assert status == 200
+        actual = answer["encounters"][0]
+        assert list(actual) == list(expected), list(actual)
+    print("  active boss field order matches the recording")
 
 
 def round_view(program):
@@ -216,6 +261,8 @@ def before_step(suite, name):
         changes.extend(step.get("setup", ()))
         if step["name"] == name:
             rows.load(rows.tables(), changes)
+            # Replacing the public runs invalidates every cached fight from the previous fixture.
+            sql("TRUNCATE rattle.expedition_fights")
             return step["requests"][0]["url"]
         changes.extend(step["rows"])
     raise AssertionError(name)
@@ -488,7 +535,8 @@ def boss_race(program):
     sql(f"""INSERT INTO guilds(id,name,tag,leader_id) VALUES('{second}','River Watch','RIV','{c}');
             INSERT INTO guild_members(guild_id,player_id,role) VALUES('{second}','{c}','leader');""")
     for player in (a, b, c, admin_id):
-        put(player, 10000)
+        # No passive regeneration before the first debit, even on a slow server start.
+        put(player, 10000, last="TIMESTAMP '2099-01-01'")
         sql(f"UPDATE players SET current_zone_id='{spawn['zoneId']}' WHERE id='{player}';")
     proxy = Proxy()
     with server(program, proxy.url, WORKERS=6) as s:
@@ -506,7 +554,7 @@ def boss_race(program):
 
         with ThreadPoolExecutor(5) as pool:
             assert list(pool.map(join, [a, b, a, b])) == [1, 1, 1, 1]
-            assert 19600 <= turns(a) + turns(b) <= 19610
+            assert turns(a) == turns(b) == 9800
             assert join(a, True) == join(c) == 1
             assert s.ask("GET", path, admin_id)[0] == 200
             assert sql("SELECT xp FROM guilds") == [["0"], ["0"]]
@@ -632,13 +680,18 @@ def page(s, boss, pair, active=False):
     return elapsed
 
 
-def isolated(program, boss):
+def broken_pair(boss):
     bad, good = batch(boss, 2)[:2]
     if boss:
         sql(f"""UPDATE boss_encounters SET mob_template_id=(SELECT id FROM mob_templates WHERE name NOT IN
                 ('Alpha Wolf','Ancient Spirit') LIMIT 1) WHERE id='{bad[0]}'""")
     else:
         sql(f"UPDATE guild_expeditions SET theme_id='missing' WHERE id='{bad[0]}'")
+    return bad, good
+
+
+def isolated(program, boss):
+    bad, good = broken_pair(boss)
     table = "boss_encounters" if boss else "guild_expeditions"
     with server(program) as s:
         page(s, boss, good, not boss)
@@ -656,7 +709,15 @@ def isolated(program, boss):
     assert run.returncode == 0, run.stderr
     assert sql(f"SELECT round_number FROM {table} WHERE id='{good[0]}'") == [["2"]]
     assert sum(bad[0] in line for line in run.stderr.splitlines()) == 1, run.stderr
-    print(f"  {kind} corrupt peer isolated from page and clock, one logged failure across repeated scans")
+    # The application must also dispatch both IDs without any player request.
+    bad, good = broken_pair(boss)
+    with tempfile.TemporaryFile(mode="w+") as log:
+        with server(program, ONLINE_TRIAL=0, log=log):
+            soon(f"SELECT round_number FROM {table} WHERE id='{good[0]}'", [["1"]])
+            time.sleep(1.1)
+        log.seek(0)
+        assert sum(bad[0] in line for line in log) == 1
+    print(f"  {kind} corrupt peer isolated from page and both clocks, one logged failure across repeated scans")
 
 
 def locked(program, boss):
@@ -735,7 +796,7 @@ def event_failure(program):
 
 
 TESTS = {
-    "event_failure": event_failure, "champion": champion,
+    "active_order": active_order, "event_failure": event_failure, "champion": champion,
     "bad_run": lambda p: isolated(p, False), "bad_boss": lambda p: isolated(p, True),
     "busy_run": lambda p: locked(p, False), "busy_boss": lambda p: locked(p, True),
     "many_runs": lambda p: backlog(p, False), "many_bosses": lambda p: backlog(p, True),

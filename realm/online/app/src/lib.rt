@@ -4,11 +4,13 @@
 
 mod entry;
 mod log;
+mod link;
 mod messages;
 mod chat;
 mod passwords;
 mod schedule;
 mod settings;
+mod check;
 #[cfg(test)]
 mod tests;
 
@@ -32,21 +34,16 @@ use storageclient::Address;
 /// Seconds that everybody gets to finish after the signal to stop.
 const FAREWELL: u64 = 20;
 
-// Install missing private tables before accepting clients. The script contains only fixed
-// statements with whole-line comments and no embedded semicolons.
+// Only the fixed, embedded schema script goes into the installation block.
 const PRIVATE: &str = include_str!("sql/receipts.sql");
 
 fn schema(source: &Source) -> Result<(), &'static str> {
     let mut base = source.connect().map_err(|_| "Cannot connect to DATABASE_URL for the schema check.")?;
     let receipts = "Check rattle.receipts, its action UUID primary key and made column. Apply trial/receipts.sql.";
     let install = "Cannot install missing private tables. Apply trial/receipts.sql.";
-    base.ask(onlinebase::BEGIN, &[]).map_err(|_| install)?;
-    base.ask("SELECT pg_advisory_xact_lock(73829104::bigint)", &[]).map_err(|_| install)?;
-    for ddl in PRIVATE.split_terminator(';') {
-        let ddl = ddl.trim();
-        if !ddl.is_empty() { base.ask(ddl, &[]).map_err(|_| install)?; }
-    }
-    base.ask(onlinebase::COMMIT, &[]).map_err(|_| install)?;
+    // One round trip and one implicit transaction, including the lock, even on a remote database.
+    let ddl = format!("DO $install$ BEGIN PERFORM pg_advisory_xact_lock(73829104::bigint);\n{PRIVATE}\nEND; $install$");
+    base.ask(&ddl, &[]).map_err(|_| install)?;
     base.ask("EXPLAIN INSERT INTO rattle.week_jobs (monday, realm, category, earned) \
         VALUES (0, '', '', NULL) ON CONFLICT (monday, realm, category) DO NOTHING RETURNING job", &[])
         .map_err(|_| "Check rattle.week_jobs. Apply trial/receipts.sql.")?;
@@ -102,6 +99,10 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
         let Some(source) = offline.and_then(|a| Source::new(&a, options)) else { return complain("Invalid outage fixture.") };
         source
     } else { source };
+    let mail = match onlinemail::Sender::start(only.is_some()) {
+        Ok(mail) => mail,
+        Err(message) => return complain(message),
+    };
     let Ok(listener) = TcpListener::bind((host, port)) else { return complain("Cannot listen on HOST and PORT.") };
     let Ok(mut door) = Door::open(listener, limits) else { return complain("The door doesn't open.") };
     if only.is_some() { door.set_clock(clock.clone()); }
@@ -117,6 +118,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
     thread::spawn(move || if signals.wait().is_ok() { told.store(true, Ordering::SeqCst); waker.ring(); });
 
     let mut game = Game {
+        mail: mail.as_ref().map(onlinemail::Sender::mailbox),
         board: board.clone(), secret: secret.into_bytes(), seed, trial,
         ttl,
         stopping: only.is_some() && env::var("REFERENCE_DRAINING").as_deref() == Ok("1"),
@@ -140,6 +142,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
         if end.is_none() && stop.load(Ordering::SeqCst) {
             say("Stopping.");
             game.stopping = true;
+            if let Some(mail) = &mail { mail.stop(); }
             door.shut();
             // Whoever only listens goes first. Everybody else still gets an answer.
             live.stop(&mut door, &mut requests, clock());
@@ -226,9 +229,11 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
             // No request can come to the board any more, from its first byte to its last check.
             if !door.under_way() { board.close(); }
             // The workers are done, and everybody has the answer.
-            if (workers.finished() && door.clients() == 0) || since.elapsed() >= Duration::from_secs(FAREWELL) { break; }
+            let sent = mail.as_ref().map_or(true, onlinemail::Sender::finished);
+            if (sent && workers.finished() && door.clients() == 0) || since.elapsed() >= Duration::from_secs(FAREWELL) { break; }
         }
     }
+    if let Some(mail) = &mail { mail.report(); }
     if workers.finished() { ExitCode::SUCCESS } else { ExitCode::from(1) }
 }
 
@@ -267,4 +272,39 @@ fn answer(done: Done, id: String, later: Option<u32>) -> Answer {
 fn busy(id: String) -> Answer {
     let error = api::refusal(503, "BUSY", "The server is busy");
     answer(onlineparts::refused(&error, &id), id, Some(1))
+}
+
+// A scratch image has no shell or HTTP utilities.
+fn health() -> std::io::Result<bool> {
+    use std::io::{Read, Write};
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpStream};
+    let host = match env::var("HOST").ok().and_then(|s| s.parse::<IpAddr>().ok()) {
+        Some(ip) if !ip.is_unspecified() => ip,
+        Some(IpAddr::V6(_)) => IpAddr::V6(Ipv6Addr::LOCALHOST),
+        _ => IpAddr::V4(Ipv4Addr::LOCALHOST),
+    };
+    let Ok(port) = settings::number("PORT", "4000", 1, 65535) else { return Ok(false) };
+    let wait = Duration::from_secs(2);
+    let mut stream = TcpStream::connect_timeout(&(host, port as u16).into(), wait)?;
+    stream.set_read_timeout(Some(wait))?;
+    stream.set_write_timeout(Some(wait))?;
+    stream.write_all(b"GET /health/live HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")?;
+    let mut status = [0; 13];
+    stream.read_exact(&mut status)?;
+    Ok(&status == b"HTTP/1.1 200 ")
+}
+
+pub fn command() -> Option<ExitCode> {
+    let mut args = env::args().skip(1);
+    let mode = args.next()?;
+    Some(match (mode.as_str(), args.next()) {
+        ("link", Some(kind)) => match (args.next(), args.next()) {
+            (Some(name), None) => link::run(&kind, name),
+            _ => complain("Use online link verify NAME or online link reset NAME."),
+        },
+        ("check", None) => check::run(),
+        ("health", None) if health().unwrap_or(false) => ExitCode::SUCCESS,
+        ("health", None) => ExitCode::from(1),
+        _ => complain("Usage: online [check|health|link verify NAME|link reset NAME]"),
+    })
 }

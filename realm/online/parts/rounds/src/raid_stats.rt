@@ -39,14 +39,20 @@ fn unpack(raw: &str) -> Option<Fighter> {
     })
 }
 
-pub fn fighter(tx: &mut Tx<'_>, id: &str, run: &str, room: u32, first: bool) -> Work<Fighter> {
+/// Reuse the plan and supplies loaded with fresh stats. Only the stats survive a round.
+pub fn fighter(tx: &mut Tx<'_>, id: &str, run: &str, room: u32, first: bool)
+    -> Work<(Fighter, Vec<onlinefighters::Slot>, Vec<Json>)>
+{
     let now = tx.now;
     if !first {
         let rows = tx.ask("SELECT state::text FROM rattle.expedition_fights
             WHERE expedition_id=$1::text AND player_id=$2::text AND room=$3::integer AND expires_ms>$4::bigint",
             &[&run, &id, &room, &now])?;
         if let Some(row) = rows.get(0) {
-            if let Some(f) = rowbase::text(row, 0)?.as_deref().and_then(unpack) { return Ok(f); }
+            if let Some(f) = rowbase::text(row, 0)?.as_deref().and_then(unpack) {
+                let current = onlinefighters::fresh(tx, id, f.stats.cap)?;
+                return Ok((f, current.template, current.potions));
+            }
         }
     }
     let hp = onlinepools::hp(tx, id)?.ok_or(Fault::BadRow)?.max;
@@ -72,5 +78,5 @@ pub fn fighter(tx: &mut Tx<'_>, id: &str, run: &str, room: u32, first: bool) -> 
             ON CONFLICT(expedition_id,player_id) DO UPDATE SET room=EXCLUDED.room,expires_ms=EXCLUDED.expires_ms,state=EXCLUDED.state",
             &[&run, &id, &room, &now.saturating_add(7_200_000), &state])?;
     }
-    Ok(f)
+    Ok((f, p.template, p.potions))
 }

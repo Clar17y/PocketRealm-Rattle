@@ -114,6 +114,7 @@ mod tests {
         for kind in 1..=143 {
             let piece = wardrobe::piece(kind).unwrap();
             let b = smith::bases(piece, wardrobe::inventory_slots(kind));
+            assert!(smith::bounded(b));
             let (item, slot) = smith::category(wardrobe::slot(kind));
             let mut pool = bonuses::pool(item, slot, b.0, b.1, b.2, b.3, b.4);
             assert_ne!(pool, 0);

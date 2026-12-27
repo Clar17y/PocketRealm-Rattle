@@ -50,7 +50,7 @@ pub fn join_guild(tx: &mut Tx<'_>, req_id: &str, player: &str, guild_id: &str) -
     onlinesettle::settle(tx, player, &Dues { xp: JOIN_XP, joined: true, ..Dues::default() }, &mut live)?;
 
     let updated = load_guild(tx, guild_id)?.ok_or(Fault::BadRow)?;
-    let new_count = member_count(tx, guild_id)?;
+    let new_count = count.checked_add(1).ok_or(Fault::BadRow)?;
     let mut done = json(200, &guild_json(&updated, new_count, None)?);
     done.live = live;
     Ok(done)
