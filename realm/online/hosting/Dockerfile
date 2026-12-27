@@ -1,14 +1,9 @@
-# HOSTING.md has the command. The build context is this folder, `realm` is a second one with the sources.
-FROM python:3.12-slim AS checked
-COPY --from=realm checks/foreign.py /realm/checks/foreign.py
-COPY --from=realm foreign/openrattle /realm/foreign/openrattle
-RUN --network=none python3 -B realm/checks/foreign.py realm/foreign/openrattle
-
-FROM gcr.io/distroless/static-debian12:nonroot AS roots
+# HOSTING.md has the commands. No base image: this folder holds the program and the CA bundle of the
+# build machine, the second context `realm` the licence and notice of the third-party code.
 FROM scratch
-COPY --from=roots /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-COPY --from=checked /realm/foreign/openrattle/LICENSE /LICENSE
-COPY --from=checked /realm/foreign/openrattle/NOTICE /NOTICE
+# Without --chmod, which would also close the new folders /etc and /etc/ssl for the user below.
+COPY ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=realm foreign/openrattle/LICENSE foreign/openrattle/NOTICE /
 COPY --chmod=0555 online /online
 USER 65532:65532
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s CMD ["/online", "health"]
