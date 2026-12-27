@@ -411,16 +411,7 @@ impl Goods {
 
     pub(super) fn crafting_recipes(&self, tx: &mut Tx<'_>) -> Work<Done> {
         let p = &self.player;
-        let learned_rows = tx.ask(
-            "SELECT recipe_id FROM public.player_recipes WHERE player_id = $1::text",
-            &[&p],
-        )?;
-        let mut learned: Vec<String> = Vec::new();
-        for row in &learned_rows {
-            if let Some(rid) = rowbase::text(row, 0)? {
-                learned.push(rid);
-            }
-        }
+        let learned = bag::learned(tx, p)?;
         let zone_rows = tx.ask(
             "SELECT z.name, z.max_crafting_level \
              FROM public.players p JOIN public.zones z ON z.id = p.current_zone_id \
@@ -599,16 +590,7 @@ impl Goods {
     }
 }
 
-fn singular_family(name: &str) -> String {
-    let trimmed = name.trim();
-    if let Some(stem) = trimmed.strip_suffix("ies") {
-        format!("{stem}y")
-    } else if trimmed.ends_with('s') && !trimmed.ends_with("ss") {
-        trimmed.strip_suffix('s').unwrap_or(trimmed).to_string()
-    } else {
-        trimmed.to_string()
-    }
-}
+use onlinebag::singular_family;
 
 fn discovery_hint_text(family_name: Option<&str>, site_noun_large: Option<&str>) -> String {
     match (family_name, site_noun_large) {

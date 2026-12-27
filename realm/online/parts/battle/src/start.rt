@@ -1,7 +1,7 @@
 #![dialect(Rust)]
 
 use super::*;
-use onlineturns::{Change, iso};
+use onlineturns::iso;
 use settle::{by_skill, loss, xp};
 
 const COST: u32 = 50;
@@ -54,11 +54,9 @@ impl Battle {
         let maximum = previous.as_ref().map_or(fight.maximum, |(m, _)| m.max_hp.max(0) as u32);
         let outcome = outcome(fight.outcome);
         let win = fight.outcome == 1;
-        let turns = match onlineturns::change(tx, player, COST, false)? {
-            Change::Missing => return Ok(saved(self.error(404, "NOT_FOUND", "Turn bank not found"))),
-            Change::Insufficient => return Ok(saved(self.error(400, "INSUFFICIENT_TURNS", "Insufficient turns"))),
-            Change::Invalid => return Err(Fault::BadRow),
-            Change::Saved(step) => object! { "previousTurns": step.previous, "spent": COST, "currentTurns": step.balance,
+        let turns = match onlineturns::checked_change(tx, player, COST, false)? {
+            Err(r) => return Ok(saved(refused(&r, &self.request))),
+            Ok(step) => object! { "previousTurns": step.previous, "spent": COST, "currentTurns": step.balance,
                 "lastRegenAt": iso(tx.now), "timeToCapMs": step.wait },
         };
         let potions = onlinebag::deduct_potions(tx, player, &result.ids)?;
@@ -91,7 +89,7 @@ impl Battle {
         }
         onlinegrowth::consume_combat(tx, player, &mut buffs, false)?;
         settle::names(tx, &mut loot)?;
-        if win { self.broadcast(tx, zone_id, &loot, &mut live)?; }
+        if win { onlinenews::rare_loot(tx, &self.player, &self.username, zone_id, &loot, &mut live)?; }
         self.sight(tx, &mob.id, key, win)?;
         let mut keys = vec!["totalTurnsSpent"];
         if win {

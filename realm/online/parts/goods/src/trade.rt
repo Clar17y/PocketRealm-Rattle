@@ -3,7 +3,6 @@
 //! Selling and durability repair routes.
 
 use super::*;
-use onlineturns::Change;
 
 fn sell_price_unit(item: &Item, tpl: &ItemTemplate) -> i64 {
     let Some(base) = tpl.sell_price else { return 0 };
@@ -66,12 +65,8 @@ fn apply_repair_durability(tx: &mut Tx<'_>, item: &Item, tpl: &ItemTemplate) -> 
 }
 
 fn spend_turns_direct(tx: &mut Tx<'_>, player: &str, amount: u32) -> Work<Result<Json, Refusal>> {
-    match onlineturns::change(tx, player, amount, false)? {
-        Change::Invalid => Ok(Err(api::refusal(400, "INVALID_TURNS", "Turn spend amount must be a positive integer"))),
-        Change::Missing => Ok(Err(api::refusal(404, "NOT_FOUND", "Turn bank not found"))),
-        Change::Insufficient => Ok(Err(api::refusal(400, "INSUFFICIENT_TURNS", "Insufficient turns"))),
-        Change::Saved(step) => Ok(Ok(turn_spend_json(step.previous, amount, step.balance, tx.now, step.wait))),
-    }
+    Ok(onlineturns::checked_change(tx, player, amount, false)?
+        .map(|step| turn_spend_json(step.previous, amount, step.balance, tx.now, step.wait)))
 }
 
 fn player_gold(tx: &mut Tx<'_>, player: &str) -> Work<i32> {

@@ -5,7 +5,7 @@ import subprocess
 import sys
 import time
 
-from check import Proxy, Session, player, put, receipts, server, soon, sql, turns, waits
+from check import Proxy, Session, player, put, receipts, server, sql, turns, waits, warm_visit
 from settle import contracts, guild, numbers
 
 NOW = "TIMESTAMP '2026-06-17 12:00:00'"
@@ -112,10 +112,7 @@ def manual(s):
 def lost(s, proxy):
     for i, cut in enumerate(("before", "after", "late"), 524):
         who, path = site(i, 5)
-        # The first authenticated request also schedules a last-active write behind its answer.
-        # Let it commit before arming the proxy for the settlement.
-        assert s.ask("GET", "/api/v1/templates/active", who)[0] == 200
-        soon(f"SELECT last_active_at={NOW} FROM players WHERE id='{who}'", [["t"]])
+        warm_visit(s, who)
         before = receipts()
         proxy.plan = cut
         status, body, _ = s.ask("POST", path + "auto-resolve", who, {})

@@ -208,9 +208,7 @@ fn is_skill_type(value: &str) -> bool {
     ALL_SKILLS.contains(&value)
 }
 
-fn date(ms: i64) -> Work<String> {
-    Ok(iso(u64::try_from(ms).map_err(|_| Fault::BadRow)?))
-}
+use onlineturns::iso_ms as date;
 
 fn append(value: &mut Json, key: &str, field: Json) {
     if let Json::Object(fields) = value {

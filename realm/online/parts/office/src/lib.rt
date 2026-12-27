@@ -214,9 +214,7 @@ fn append(value: &mut Json, name: &str, field: Json) {
     }
 }
 
-fn date(ms: i64) -> Work<String> {
-    Ok(iso(u64::try_from(ms).map_err(|_| Fault::BadRow)?))
-}
+use onlineturns::iso_ms as date;
 
 impl Office {
     fn error(&self, status: u16, code: &'static str, message: &str) -> Done {

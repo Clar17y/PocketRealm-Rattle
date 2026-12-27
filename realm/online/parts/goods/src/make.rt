@@ -61,17 +61,7 @@ pub(super) fn extend(target: &mut Json, extra: Json) {
     if let (Json::Object(fields), Json::Object(other)) = (target, extra) { fields.extend(other); }
 }
 
-fn xp(g: &growth::Grant) -> Json {
-    object! {
-        "skillType": g.skill_type.as_str(), "xpGained": g.xp_gained, "xpAfterEfficiency": g.boosted_xp_after_efficiency,
-        "efficiency": g.efficiency, "leveledUp": g.skill_leveled_up, "newLevel": g.new_level, "atDailyCap": g.at_daily_cap,
-        "newTotalXp": g.new_total_xp as f64, "newDailyXpGained": f64::from(g.new_daily_xp_gained), "characterXpGain": g.character_xp_gain,
-        "characterXpAfter": g.character_xp_after as f64, "characterLevelBefore": f64::from(g.character_level_before),
-        "characterLevelAfter": g.character_level_after, "attributePointsAfter": f64::from(g.attribute_points_after),
-        "characterLeveledUp": g.character_leveled_up,
-    }
-}
-
+use onlinegrowth::grant_json as xp;
 
 pub(super) fn owned_gear(tx: &mut Tx<'_>, player: &str, id: &str) -> Work<Result<(Item, ItemTemplate), Refusal>> {
     let Some((item, t)) = load_item_with_template(tx, id)?.filter(|(i, _)| i.owner_id == player) else {
