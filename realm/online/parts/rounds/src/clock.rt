@@ -2,8 +2,7 @@
 
 //! A scan holds no roster or receipt. Its board callback submits each due root independently.
 use crate::{Action, boss_resolve, raid};
-use onlinebase::Base;
-use onlineworks::{Act, Board, Done, Fault, Live, Mode, Root, Tx, Work};
+use onlineworks::{Act, Board, Done, Fault, Live, Mode, Tx, Work};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
@@ -12,23 +11,6 @@ use std::time::{Duration, Instant};
 
 fn due(bosses: bool) -> &'static str {
     if bosses { boss_resolve::DUE } else { raid::DUE }
-}
-
-// A caller with only an Act (no board handle) can advance one root per tick.
-pub fn probe(tx: &mut Tx<'_>, bosses: bool) -> Work<Done> {
-    let now = tx.now;
-    if !tx.ask(&(due(bosses).to_string() + " LIMIT 1"), &[&now])?.is_empty() {
-        tx.ask(&(due(bosses).to_string() + " LIMIT 1 FOR NO KEY UPDATE SKIP LOCKED"), &[&now])?;
-    }
-    Ok(crate::empty())
-}
-
-pub fn first(db: &mut Base, now: u64, bosses: bool) -> Work<Option<Root>> {
-    let query = due(bosses).to_string() + " ORDER BY random() LIMIT 1 FOR NO KEY UPDATE SKIP LOCKED";
-    let rows = db.ask(&query, &[&now])?;
-    let Some(row) = rows.get(0) else { return Ok(None) };
-    let id = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
-    Ok(Some(if bosses { Root::Boss(id) } else { Root::Run(id) }))
 }
 
 struct Scan {
@@ -121,7 +103,7 @@ pub fn schedule_rounds(board: &Arc<Board>, bosses: bool, seed: u32, publish: imp
                 let Ok(mut jobs) = queue.jobs.lock() else { break };
                 if !jobs.entry(id.clone()).or_default().reserve(Instant::now()) { continue; }
                 drop(jobs);
-                let action = if bosses { Action::BossClock(Some(id.clone())) } else { Action::RaidClock(Some(id.clone())) };
+                let action = if bosses { Action::BossClock(id.clone()) } else { Action::RaidClock(id.clone()) };
                 let key = id.clone();
                 let send = publish.clone();
                 if workers.put(crate::clock(action, draw), move |result| {

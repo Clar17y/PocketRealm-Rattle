@@ -89,8 +89,8 @@ Only a new process for each suite would be exactly like the original.
 ## Health and startup
 
 Startup checks the private schema and the generated game table descriptions before listening.
-The application installs absent private tables and the receipts index under one transaction and
-advisory lock, including weekly jobs and scores, seasonal ranks, pending loot, both fight sessions,
+The application installs absent private tables and the receipts index in one PL/pgSQL block under
+a transaction advisory lock, including weekly jobs and scores, seasonal ranks, pending loot, both fight sessions,
 attempts, cooldowns and the roulette phase. Existing rows survive. Existing incompatible columns or
 missing conflict keys fail the startup probes. The private tables have no references to public rows.
 The same script serves live and frozen clocks. Liveness is independent of the database.
