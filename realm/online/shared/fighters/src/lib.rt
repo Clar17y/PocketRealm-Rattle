@@ -86,11 +86,18 @@ pub struct Defeat {
 
 /// combatTemplateService.ts:102. An active empty template is still a template.
 pub fn active_template(tx: &mut Tx<'_>, player: &str) -> Work<Vec<Slot>> {
-    let found = tx.ask("SELECT id FROM combat_templates WHERE player_id=$1::text AND is_active LIMIT 1", &[&player])?;
-    let Some(row) = found.get(0) else {
+    let sql = format!("WITH active AS (SELECT id AS plan FROM combat_templates WHERE player_id=$1::text AND is_active LIMIT 1)
+        SELECT {} FROM active LEFT JOIN combat_template_slots ON template_id=plan ORDER BY sort_order",
+        rows::combat_template_slots::TABLE.projection);
+    let found = tx.ask(&sql, &[&player])?;
+    if found.is_empty() {
         return Ok(vec![Slot { id: "default".into(), action_id: "light_attack".into(), ..Default::default() }]);
-    };
-    slots(tx, &rowbase::text(row, 0)?.ok_or(Fault::BadRow)?)
+    }
+    let mut slots = Vec::new();
+    for row in &found {
+        if rowbase::text(row, 0)?.is_some() { slots.push(Slot::read(row)?); }
+    }
+    Ok(slots)
 }
 
 pub fn slots(tx: &mut Tx<'_>, template: &str) -> Work<Vec<Slot>> {
@@ -113,12 +120,6 @@ pub fn scaling(tx: &mut Tx<'_>, player: &str, guild_damage: Option<f64>) -> Work
     let equipment = onlinegear::stats(tx, player)?;
     let attributes = onlinegrowth::progression(tx, player)?.ok_or(Fault::BadRow)?.attributes;
     let hand = main_hand(tx, player)?;
-    build(tx, player, equipment, attributes, hand, guild_damage)
-}
-
-fn build(tx: &mut Tx<'_>, player: &str, gear: onlinegear::Stats, attributes: onlinegrowth::Stats,
-    required_skill: Option<String>, guild_damage: Option<f64>) -> Work<Scaling>
-{
     let mut levels = BySkill { melee: 1.0, ranged: 1.0, magic: 1.0 };
     for row in &tx.ask("SELECT skill_type,level FROM player_skills WHERE player_id=$1::text
         AND skill_type IN ('melee','ranged','magic')", &[&player])? {
@@ -130,8 +131,14 @@ fn build(tx: &mut Tx<'_>, player: &str, gear: onlinegear::Stats, attributes: onl
             _ => return Err(Fault::BadRow),
         }
     }
+    Ok(build(levels, equipment, attributes, hand, guild_damage))
+}
+
+fn build(levels: BySkill, gear: onlinegear::Stats, attributes: onlinegrowth::Stats,
+    required_skill: Option<String>, guild_damage: Option<f64>) -> Scaling
+{
     let weapon_power = BySkill { melee: gear.attack, ranged: gear.ranged_power, magic: gear.magic_power };
-    Ok(Scaling { levels, attributes, weapon_power, accuracy: gear.accuracy, required_skill, guild_damage })
+    Scaling { levels, attributes, weapon_power, accuracy: gear.accuracy, required_skill, guild_damage }
 }
 
 /// combatOrchestrationService.ts:57. A missing allocation is created in this transaction.
@@ -151,9 +158,13 @@ fn load(tx: &mut Tx<'_>, player: &str, requested_skill: Option<&str>, field_hp: 
     let equipment = onlinegear::stats(tx, player)?;
     let guild = if field_hp.is_some() { onlinetax::modifiers(tx, player)? } else { Default::default() };
     let template = active_template(tx, player)?;
-    let resources = onlinepools::resources(tx, player, None)?.ok_or(Fault::BadRow)?;
-    let unlocked_actions = onlinegrowth::skill_points(tx, player)?.unlocked_actions;
-    let scaling = build(tx, player, equipment, progression.attributes, hand, field_hp.map(|_| guild.combat_damage))?;
+    let points = onlinegrowth::skill_points(tx, player)?;
+    // The first three progression skills are combat skills. Evasion has no progression row.
+    let [melee, ranged, magic, ..] = points.levels;
+    let pools = onlinepools::Levels { melee: melee as i32, ranged: ranged as i32, magic: magic as i32, evasion: 1 };
+    let resources = onlinepools::resources(tx, player, Some(pools))?.ok_or(Fault::BadRow)?;
+    let levels = BySkill { melee: f64::from(melee), ranged: f64::from(ranged), magic: f64::from(magic) };
+    let scaling = build(levels, equipment, progression.attributes, hand, field_hp.map(|_| guild.combat_damage));
     let attack_level = match attack_skill.as_str() {
         "melee" => scaling.levels.melee,
         "ranged" => scaling.levels.ranged,
@@ -162,7 +173,7 @@ fn load(tx: &mut Tx<'_>, player: &str, requested_skill: Option<&str>, field_hp: 
     } as i32;
     let potions = match field_hp { Some(hp) => potions(tx, player, hp, &template)?, None => Vec::new() };
     Ok(Prepared { attack_skill, attack_level, progression, equipment, guild, scaling, template,
-        potions, resources, unlocked_actions })
+        potions, resources, unlocked_actions: points.unlocked_actions })
 }
 
 /// combatOrchestrationService.ts:124. A plan that changes between two rounds counts at once.
@@ -250,9 +261,7 @@ pub fn victory(tx: &mut Tx<'_>, player: &str, v: &Victory, _live: &mut Vec<Live>
     if v.include_bestiary { bestiary(tx, player, &v.mob_id, v.prefix.as_deref())?; }
     rewards.dues.kill();
     let mut meta = onlineprogress::Metadata::default();
-    for kind in ["kill_count", "kill_family"] {
-        rewards.quest_progress.extend(onlineprogress::track(tx, player, kind, 1, &meta)?);
-    }
+    rewards.quest_progress = onlineprogress::track(tx, player, "kill_count", 1, &meta)?;
     if let Some(prefix) = v.prefix.as_ref().filter(|s| !s.is_empty()) {
         meta.prefix = Some(prefix.clone());
         rewards.quest_progress.extend(onlineprogress::track(tx, player, "kill_prefix", 1, &meta)?);
