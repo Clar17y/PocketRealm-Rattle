@@ -119,6 +119,11 @@ fn transfer(tx: &mut Tx<'_>, pair: &Transfer) -> Work<Json> {
 }
 
 pub(super) fn merge(tx: &mut Tx<'_>, id: &str) -> Work<(f64, Vec<Json>)> {
+    // Merging deletes seasonal guilds and cascades to their expeditions.
+    for row in &tx.ask(season::SEASON_RUNS, &[&id])? {
+        let run = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+        if !tx.roots.contains(&Root::Run(run)) { return Err(Fault::Replan); }
+    }
     let ranks = rewards::snapshot(tx, id)?;
     let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
     let mut errors = Vec::new();

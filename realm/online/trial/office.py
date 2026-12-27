@@ -5,7 +5,7 @@ import subprocess
 import sys
 import time
 
-from check import Proxy, player, server, sql, token
+from check import Proxy, Session, player, server, sql, token, waits
 
 ADMIN = player(97)
 WHEEL = "/api/v1/casino/roulette/"
@@ -84,7 +84,7 @@ def wagers(s, other, pool):
           "two clock submissions, one result event, five samples in two competing flushes")
 
 
-def season(s, proxy):
+def season(s, proxy, pool):
     sid = post(s, SEASONS, {"name": "Harvest", "startsAt": "2026-01-01T00:00:00Z",
                              "endsAt": "2026-12-31T00:00:00Z"})["season"]["id"]
     path = SEASONS + "/" + sid + "/"
@@ -116,7 +116,20 @@ def season(s, proxy):
     assert sql("SELECT count(*) FROM items WHERE is_soulbound AND in_stash AND template_id='gift'") == [["1"]]
     before = proxy.probes
     proxy.plan = "after"
-    result = post(s, path + "merge")
+    sql(f"""INSERT INTO guilds(id,season_id,name,tag,leader_id)
+            VALUES ('autumn','{sid}','Autumn','AUT','{player(1)}');
+            INSERT INTO guild_expeditions(id,guild_id,tier,total_rooms,room_definitions,launched_by)
+            VALUES ('harvest','autumn',1,1,'[]','{player(1)}')""")
+    holder = Session()
+    try:
+        assert holder.ask("BEGIN; SELECT id FROM guild_expeditions WHERE id='harvest' FOR UPDATE;") == ["harvest"]
+        job = pool.submit(post, s, path + "merge")
+        waits()
+        assert holder.ask("SELECT id FROM players WHERE id='crop' FOR UPDATE NOWAIT;") == ["crop"]
+    finally:
+        holder.close()
+    result = job.result()
+    assert sql("SELECT id FROM guild_expeditions WHERE id='harvest'") == []
     assert proxy.plan is None and proxy.probes > before
     assert result["merged"] == 1 and not result["errors"], result
     assert sql("""SELECT p.gold,p.character_xp,p.character_level,k.xp,a.active_player_id=p.id FROM players p
@@ -164,8 +177,14 @@ def main(program):
     with server(program, proxy.url, WORKERS=4) as s, server(program, WORKERS=4) as other, ThreadPoolExecutor(20) as pool:
         client(s)
         client(other)
+        absent = player(7400)
+        s.tokens[absent] = token(absent, accountId="account-1")
+        for path, payload in [("/api/v1/casino/exchange", {"turns": 10}),
+                              (WHEEL + "bet", {"betType": "red", "betValue": "red", "amount": 10})]:
+            status, body, _ = s.ask("POST", path, absent, payload)
+            assert status == 400 and body["error"]["code"] == "NO_ZONE", (status, body)
         wagers(s, other, pool)
-        season(s, proxy)
+        season(s, proxy, pool)
         partial_merge(s, other, pool)
 
 

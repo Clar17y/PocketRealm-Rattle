@@ -82,3 +82,7 @@ connection counts, event loop lag and memory until the host supplies those measu
   activity rows change these counts. The comparisons include those differences.
 - Phase announcements and pending latency samples are process-local. A failed flush or restart
   can lose samples. The receipt protects committed money and archive changes.
+
+Exchange and roulette betting require a town. A missing player or absent zone returns 400 NO_ZONE.
+Season merge locks active expeditions before players and seasonal guilds, then checks for newly launched
+expeditions before any transfers. A missed launch restarts the transaction.
