@@ -1,4 +1,4 @@
-import { itemFixtures, levelXp } from '../fixtures.mjs'
+import { itemFixtures, levelXp, stateFixtures } from '../fixtures.mjs'
 
 export default async function ({ db, users, call, missing }) {
   const { a, b, c } = users;
@@ -78,7 +78,9 @@ export default async function ({ db, users, call, missing }) {
   await call('craft-forge-level-too-low', 'b', 'POST /crafting/craft', { recipeId: ancientIngotRecipe.id, quantity: 1 });
 
   // Recovering / over-encumbered / backpack-full / insufficient-turns refusals
-  await db.player.update({ where: { id: c.id }, data: { currentZoneId: c.homeTownId, isRecovering: true } });
+  const { setZone, setRecovering } = stateFixtures(db)
+  await setZone(c, c.homeTownId)
+  await setRecovering(c, true)
   const cSword1 = await giveItem(c.id, swordTpl.id, { currentDurability: 100, maxDurability: 100 });
   const cSword2 = await giveItem(c.id, swordTpl.id, { currentDurability: 100, maxDurability: 100 });
   await call('craft-recovering', 'c', 'POST /crafting/craft', { recipeId: oakPlankRecipe.id, quantity: 1 });
@@ -90,7 +92,7 @@ export default async function ({ db, users, call, missing }) {
     itemId: cSword1.id,
     sacrificialItemId: cSword2.id,
   });
-  await db.player.update({ where: { id: c.id }, data: { isRecovering: false } });
+  await setRecovering(c, false)
 
   await giveItem(c.id, oakLogTpl.id, { quantity: 4 });
   for (let i = 0; i < 22; i++) {

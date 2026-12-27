@@ -16,11 +16,22 @@ import { replay, replaySteps } from './replay.mjs'
 import { recordCases } from './record.mjs'
 
 export async function boundaryChecks() {
-  let state = {}, count = 0
+  let state = {}, count = 0, reads = 0
   const store = {
     db: { $extends: () => ({}) },
     tables: [{ name: 'players', keys: ['id'] }],
-    snapshot: async () => state,
+    async snapshot() {
+      // Start the timer at the second quiet snapshot. A busy event loop can
+      // otherwise deliver the intended late write during the response check.
+      if (count && ++reads === 2) {
+        const gold = count
+        setTimeout(() => {
+          state = { players: { '[1]': { id: 1, gold } } }
+          clients.messages.a = [['extra', gold]]
+        }, 50)
+      }
+      return state
+    },
     apply: async () => {
       const before = state
       state = {}
@@ -30,11 +41,8 @@ export async function boundaryChecks() {
   const clients = {
     messages: {}, close() {},
     async play() {
-      const gold = ++count
-      setTimeout(() => {
-        state = { players: { '[1]': { id: 1, gold } } }
-        this.messages.a = [['extra', gold]]
-      }, 150)
+      count++
+      reads = 0
       return { status: 200, headers: {} }
     },
   }
@@ -239,6 +247,20 @@ export async function selfTest(store, redis) {
   }
   execFileSync(process.execPath, ['reference/test-clock.cjs'], { stdio: 'inherit' })
   const users = await prepare(store, 'journey')
+  // A different primary key with a duplicate email hits a real secondary UNIQUE
+  // constraint through the same raw statement as a rejected replay setup.
+  const account = Object.values((await store.snapshot()).accounts)[0]
+  const setup = [{ table: 'accounts', before: null, after: { ...account, id: randomUUID(), active_player_id: null } }]
+  const collision = { name: 'duplicate', setup, requests: [{}], responses: [{}], rows: [], messages: {} }
+  await assert.rejects(replaySteps({ suite: 'collision', steps: [collision], opening: {} },
+    store, {}, { messages: {}, close() {} }), error => {
+    assert.equal(error.cause.code, 'P2010')
+    assert.equal(error.cause.meta.code, '23505')
+    assert.match(error.cause.meta.message, /Key \(email\)=.*already exists/)
+    assert.match(error.message, /collision\/duplicate: fixture rejected \(accounts\), 1 step not compared: P2010 23505 Key/)
+    console.error('PASS:', error.message)
+    return true
+  })
   await redis.flushdb()
   const close = await serve()
   class Faults extends Clients {

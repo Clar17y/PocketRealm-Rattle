@@ -103,8 +103,12 @@ impl Mailbox {
         }
         if let Some(d) = pending {
             let paid = self.prepare(group, &d).map_err(|_| BAD_SAVE)?;
+            // Sending a letter leaves the guild journals alone. Check them
+            // before either write, even if the sender already paid.
+            admitted[d.actor as usize - 1] = paid.debit.clone();
+            let games = admitted.iter().map(|b| Game::decode(b, now)).collect::<Outcome<Vec<_>>>()?;
+            crate::guild::Guilds::open(shared, group, &games, &[], now)?;
             Self::finish(store, group, shared, &d, &paid)?;
-            admitted[d.actor as usize - 1] = paid.debit;
             *self = paid.next;
         }
         Ok(admitted)

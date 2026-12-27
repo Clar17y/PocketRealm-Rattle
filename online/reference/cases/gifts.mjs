@@ -29,6 +29,7 @@ export default async function ({ db, users, call, race, now }) {
   await call('sender-inventory', 'c', 'GET /inventory')
   await db.friendship.delete({ where: { id: other.id } })
 
+  // Defensive state: blocking normally removes the accepted friendship.
   const blockRow = await db.playerBlock.create({
     data: {
       blockerId: a.accountId,

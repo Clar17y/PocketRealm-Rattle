@@ -6,7 +6,7 @@ Close or error ends that stream. The caller echoes close and answers ping with p
 No extensions. Only masked client frames with minimal lengths are accepted.
 The caller's byte limit applies across fragments, checked before payload allocation.
 A partial header needs at most 14 bytes, interleaved controls at most 125 more.
-Text and close reasons require UTF-8. Binary is available here and refused by live.
+Text and close reasons require UTF-8. Binary is available here. The caller of a text protocol must refuse it.
 
 Errors are 1002 for protocol violations, 1007 for invalid UTF-8 and 1009 for
 oversize. Close codes 1000–1003, 1007–1014 and 3000–4999 are accepted.

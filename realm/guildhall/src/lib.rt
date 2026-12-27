@@ -20,6 +20,14 @@ const PLACES: u32 = 64;
 /// How long an upgrade runs.
 pub const UPGRADE: u64 = 7_200_000;
 
+/// A final payment may come from a member whose clock predates the start.
+#[total]
+fn completion(started: u64, paid: u64) -> u64
+    ensures exact { result ≡ specs.completion started paid }
+{
+    started.max(paid)
+}
+
 /// What a member is in the guild life of the group.
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 pub struct Seat {
@@ -756,6 +764,7 @@ impl Hall {
         let Some(g) = self.change(guild) else { return };
         if g.unmet() { return; }
         let Some(p) = g.project.take() else { return };
+        let at = completion(p.started, at);
         g.built.push(Built { key: p.key, started: p.started, completed: at });
         self.award(guild, guildworks::prize(p.key), at);
         self.log(guild, Line { at, kind: BUILT, who: 0, facts: [p.key, 0, 0, 0] });

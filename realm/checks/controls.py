@@ -646,6 +646,9 @@ WORLD_CONTROLS = {
         "disband-elsewhere": ("closing", "if own { 0 } else { 26 }", "{ 0 }", "order allowed"),
         "two-leaders": ("handover", "(OFFICER, LEADER)", "(LEADER, LEADER)", "former"),
     }),
+    "guildhall": (("completion", "started.max(paid)", "paid.max(started)"), {
+        "finish-before-start": ("completion", "started.max(paid)", "paid", "exact"),
+    }),
     "guildworks": (("active", "now.saturating_sub(last) < 172_800_000", "172_800_000 > now.saturating_sub(last)"), {
         "smaller-vault": ("vault", "15_000", "14_000", "exact"),
         "tax-on-top": ("tax", "turns.min(share)", "share", "exact bound"),

@@ -2,41 +2,14 @@
 #![dialect(Rust)]
 
 use std::io::{self, BufWriter, Write};
-use std::time::Instant;
 
 fn bytes(raw: &str) -> Option<Vec<u8>> {
     if raw.len() % 2 != 0 || !raw.is_ascii() { return None; }
     (0..raw.len()).step_by(2).map(|i| u8::from_str_radix(&raw[i..i + 2], 16).ok()).collect()
 }
 
-fn middle_and_slowest(mut times: Vec<u64>) -> Option<String> {
-    times.sort_unstable();
-    Some(format!("{} {}", times.get(times.len() / 2)?, times.last()?))
-}
-
-/// Nanoseconds for reading a text, and for writing and dropping its value. The text has to come back unchanged.
-fn timed(raw: &str) -> Option<Vec<u8>> {
-    let (runs, raw) = raw.split_once('\t')?;
-    let text = bytes(raw)?;
-    let mut reads = Vec::new();
-    let mut writes = Vec::new();
-    for _ in 0..runs.parse::<usize>().ok()? {
-        let start = Instant::now();
-        let value = json::read(&text)?;
-        reads.push(start.elapsed().as_nanos() as u64);
-        let start = Instant::now();
-        let mut out = Vec::new();
-        json::push_value(&mut out, &value);
-        drop(value);
-        writes.push(start.elapsed().as_nanos() as u64);
-        if out != text { return None; }
-    }
-    Some(format!("{} {}", middle_and_slowest(reads)?, middle_and_slowest(writes)?).into_bytes())
-}
-
 fn command(line: &str) -> Option<Vec<u8>> {
     let (verb, raw) = line.split_once('\t')?;
-    if verb == "TIME" { return timed(raw); }
     let mut out = Vec::new();
     match verb {
         "NUMBER" => json::push_number(&mut out, f64::from_bits(u64::from_str_radix(raw, 16).ok()?)),
