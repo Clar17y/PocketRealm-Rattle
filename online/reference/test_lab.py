@@ -507,6 +507,18 @@ class PeopleTests(unittest.TestCase):
         self.assertIn("| 20 | 2 | 1 |", second)
         self.assertIn("**250 people**. No higher step", self.page())
 
+    def test_the_most_people_and_their_memory_for_other_texts(self):
+        folders = [self.folder / "1", self.folder / "2"]
+        for run, memory in [(1, 15.5), (2, 14)]:
+            use = {"server": {"cpuMs": 1, "memoryMiB": memory}, "redis": None, "postgresql": None, "client": None}
+            self.step("candidate", 20, run=run, slow=51)
+            self.step("candidate", 100, run=run, change={"use": use})
+            self.step("candidate", 250, run=run, slow=51)
+        self.assertEqual(timings.bears(folders, "candidate"), (100, 15.5))
+        self.assertEqual(timings.bears(folders[1:], "candidate"), (100, 14))
+        self.step("candidate", 100, run=2, slow=51)
+        self.assertEqual(timings.bears(folders, "candidate"), (0, None))
+
     def test_a_breakdown_takes_the_place_of_a_higher_step(self):
         self.step("candidate", 20)
         self.step("candidate", 100)

@@ -331,7 +331,7 @@ async function bench(t, answer = () => 200) {
   return {
     calls, lab,
     run: (servers, options) => benchmark({
-      store, redis, servers, lab, selected: ['1'], base: 'http://127.0.0.1:' + server.address().port,
+      store, redis, servers, lab, early: 10, selected: ['1'], base: 'http://127.0.0.1:' + server.address().port,
       folder: pathToFileURL(dir + '/'), ...options,
     }),
     report: name => JSON.parse(file(name + '.json')),
@@ -341,7 +341,7 @@ async function bench(t, answer = () => 200) {
 
 test('a benchmark loads its data once and then measures the servers in turns', async t => {
   let sent = 0
-  const { calls, lab, run, report, samples } = await bench(t, () => { sent++; return 200 })
+  const { calls, lab, run, report, samples } = await bench(t, () => ++sent === 5 ? 500 : 200)
   await run(['original', 'candidate'])
   const round = ['original', 'candidate'].flatMap(name => ['flush', name, 'use', 'use', 'stop'])
   assert.deepEqual(calls, ['load', 'VACUUM ANALYZE', 'leave', ...round, ...round, ...round, 'close'])
@@ -355,8 +355,9 @@ test('a benchmark loads its data once and then measures the servers in turns', a
     for (const trial of trials) assert.deepEqual(trial.use, { server: part, redis: name === 'original' ? part : null })
     assert.deepEqual(samples(name + '/1').map(({ position }) => position), Array(3).fill([...Array(12).keys()]))
   }
-  // Ten more players come before the timer, and the measured one reads its profile once.
-  assert.equal(sent, 6 * (10 * 12 + 1 + 12))
+  // Ten more players come before the timer, and the measured one reads its profile once. Whoever gets
+  // a 500 before the timer asks again.
+  assert.equal(sent, 6 * (10 * 12 + 1 + 12) + 1)
   // An external server works on the loaded rows themselves, so every trial loads them again.
   calls.length = 0
   lab.use = async () => {}
@@ -386,13 +387,13 @@ test('a server that breaks down leaves a record, and the other one goes on in it
 
 test('a record says why a server broke down, and a fault of the lab is no breakdown', async t => {
   let sent = 0, good = 0
-  const { calls, lab, run, report, samples } = await bench(t, () => sent++ < good ? 200 : 500)
+  const { calls, lab, run, report, samples } = await bench(t, () => sent++ < good ? 200 : 403)
   await run(['original'])
   assert.deepEqual([report('original/1').broken, report('original/1').trials, samples('original/1')],
-    ['a player before the measurement failed at GET /api/v1/player with 500:error', [], []])
+    ['a player before the measurement failed at GET /api/v1/player with 403:error', [], []])
   sent = 0, good = 10 * 12
   await run(['original'])
-  assert.equal(report('original/1').broken, 'the first GET /api/v1/player of somebody failed with 500:error')
+  assert.equal(report('original/1').broken, 'the first GET /api/v1/player of somebody failed with 403:error')
   sent = 0, good = 10 * 12 + 1
   await run(['original'])
   assert.equal(report('original/1').broken, 'it answered none of 12 requests with 200')
@@ -401,7 +402,7 @@ test('a record says why a server broke down, and a fault of the lab is no breakd
   Object.assign(lab, { use: async () => null, stop: async () => ({ broken: 'the server exited' }) })
   await run(['original'])
   const { broken, trials: [{ use, statuses }] } = report('original/1')
-  assert.deepEqual([broken, use, statuses], ['the server exited', undefined, { '500:error': 12 }])
+  assert.deepEqual([broken, use, statuses], ['the server exited', undefined, { '403:error': 12 }])
   assert.equal(samples('original/1')[0].code.length, 12)
   calls.length = 0
   lab.start = async () => { throw Error('Docker has gone') }

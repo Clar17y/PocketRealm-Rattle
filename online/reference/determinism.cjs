@@ -14,8 +14,8 @@ process.dlopen = (module, file, flags = constants.dlopen.RTLD_LAZY) =>
   dlopen(module, file, flags & ~constants.dlopen.RTLD_DEEPBIND)
 
 const streams = new AsyncLocalStorage()
-// The main thread has the number 0. With the same stream all worker threads would find an event at
-// the same moment, and the original answers simultaneous ones with 500.
+// The main thread has the number 0. With the same stream all worker threads would draw the same numbers.
+// Two explorations that find an event at the same moment end with 500 in the original.
 const fallback = { x: 0x49b2bb4e ^ Math.imul(threadId, 0x9e3779b9) }
 // The generator of the Rattle rules (realm/wilds), so that both servers draw the same numbers.
 function next(state) {
