@@ -5,6 +5,13 @@ import {createHash} from 'node:crypto';
 import {revision} from '../../inventory/pinned.mjs';
 import {reference} from './tactics-reference.mjs';
 
+const probe = process.argv[2];
+if (!probe || process.argv.length !== 3) throw Error('Usage: node realm/checks/shop_replay.mjs PROBE|--reference-only');
+const compared = probe !== '--reference-only';
+// The fights run in the probe of the combat rules. Its path differs only in the name of the area.
+const fighter = probe.replace(/shop(?!.*shop)/,'tactics');
+if (compared) assert.notEqual(fighter,probe,'the path of the probe must name its area');
+
 // The equipment fixture assigns stable seed IDs before the other fixtures
 // import the cached item and recipe modules.
 const {kit,hunt14,ambush,boosted,beset} = await reference();
@@ -152,14 +159,13 @@ function compare(probe,cases) {
     const i = cases.findIndex(([,answer],i) => lines[i] !== answer);
     throw Error('mismatch at row '+i+' '+cases[i]?.[0]+' wanted '+cases[i]?.[1]+' got '+lines[i]);
   };
-  if (probe !== '--reference-only') {
+  if (compared) {
     const out = execFileSync(probe,[],{input,encoding:'utf8',timeout:120000,maxBuffer:16*1024**2});
     verify(out);
     assert.throws(() => verify('changed'+out.slice(2)),/mismatch/);
   }
   return {cases:cases.length,inputs:hash(input),answers:hash(expected)};
 }
-const probe = process.argv[2] ?? '--reference-only';
 const rules = compare(probe,rows);
 let changed = 0, draws = 0;
 // The P14 probe takes unmodified drops, not the encoded rolls of a craft.
@@ -180,7 +186,5 @@ for (const mode of [hunt14,ambush,boosted,beset]) {
   }
 }
 assert.ok(changed > 0);
-const combat = compare(probe === '--reference-only' ? probe : probe.includes('bazel-bin/') ?
-  'bazel-bin/realm/tactics/probe/probe' : 'bin/tactics-probe',fights);
-const compared = probe !== '--reference-only';
+const combat = compare(fighter,fights);
 console.log(JSON.stringify({revision,compared,negativeControls:compared ? ['rules','combat'] : [],source_sha256:ts.source_sha256,coverage,rules,combat,changed,draws},null,2));
