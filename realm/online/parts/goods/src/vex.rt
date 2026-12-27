@@ -57,24 +57,11 @@ struct NamedTemplate {
 }
 
 fn find_template_by_name(tx: &mut Tx<'_>, name: &str, season_id: Option<&str>) -> Work<Result<NamedTemplate, Refusal>> {
-    if let Some(sid) = season_id {
-        let rows = tx.ask(
-            "SELECT id, name, max_durability FROM public.item_templates \
-             WHERE name=$1::text AND season_id=$2::text LIMIT 1",
-            &[&name, &sid],
-        )?;
-        if let Some(row) = rows.get(0) {
-            return Ok(Ok(NamedTemplate {
-                id: rowbase::text(row, 0)?.ok_or(Fault::BadRow)?,
-                name: rowbase::text(row, 1)?.ok_or(Fault::BadRow)?,
-                max_durability: rowbase::int(row, 2)?.ok_or(Fault::BadRow)?,
-            }));
-        }
-    }
     let rows = tx.ask(
-        "SELECT id, name, max_durability FROM public.item_templates \
-         WHERE name=$1::text AND season_id IS NULL ORDER BY id ASC LIMIT 1",
-        &[&name],
+        "SELECT id, name, max_durability FROM public.item_templates
+         WHERE name=$1::text AND (season_id=$2::text OR season_id IS NULL)
+         ORDER BY season_id IS NULL, CASE WHEN season_id IS NULL THEN id END, ctid LIMIT 1",
+        &[&name, &season_id],
     )?;
     if let Some(row) = rows.get(0) {
         return Ok(Ok(NamedTemplate {

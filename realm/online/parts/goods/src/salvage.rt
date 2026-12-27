@@ -2,7 +2,7 @@
 
 //! Single salvage refuses an invalid piece. A batch skips it, counting each eligible ID once.
 use super::*;
-use make::{Changes, discounted, extend, owned_gear, piece, recipe_for, template, turns};
+use make::{Changes, extend, owned_gear, piece, quotes, templates, turns};
 
 struct Plan {
     item: Item,
@@ -88,9 +88,10 @@ impl Goods {
             if pair.0.is_soulbound { return Ok(Err(self.error(400, "ITEM_SOULBOUND", "Soulbound items cannot be salvaged"))); }
             pieces.push(pair);
         }
+        let quotes = quotes(tx, p, pieces.iter().map(|(_, t)| t.id.clone()).collect(), 50)?;
         let mut plans = Vec::new();
         for (item, t) in pieces {
-            let Some(r) = recipe_for(tx, &t.id)? else {
+            let Some(r) = quotes.get(&t.id) else {
                 if batch { continue; }
                 return Ok(Err(self.error(400, "NOT_SALVAGEABLE", "This item cannot be salvaged")));
             };
@@ -99,8 +100,7 @@ impl Goods {
                 if batch { continue; }
                 return Ok(Err(self.error(400, "NOT_SALVAGEABLE", "No salvageable materials for this item")));
             }
-            let cost = discounted(tx, p, &r, 50)?;
-            plans.push(Plan { item, name: t.name, recipe: r.id, cost, materials });
+            plans.push(Plan { item, name: t.name, recipe: r.id.clone(), cost: r.cost, materials });
         }
         if plans.is_empty() { return Ok(Err(self.error(400, "NO_SALVAGEABLE_ITEMS", "No salvageable items in selection"))); }
         Ok(Ok(plans))
@@ -118,8 +118,10 @@ impl Goods {
             cost = cost.checked_add(plan.cost).ok_or(Fault::BadRow)?;
         }
         let mut materials = Vec::new();
-        for refund in totals(&plans, batch)? {
-            let Some(t) = template(tx, &refund.id)? else {
+        let refunds = totals(&plans, batch)?;
+        let templates = templates(tx, refunds.iter().map(|r| r.id.clone()).collect())?;
+        for refund in refunds {
+            let Some(t) = templates.get(&refund.id) else {
                 // The original tries the debit before reporting a broken recipe. Keep stale-site cleanup alone.
                 let Some(bank) = onlineturns::state(tx, p)? else { return Ok(self.error(404, "NOT_FOUND", "Turn bank not found")) };
                 if bank.turns < u64::from(tax::inflated_cost(cost, tax::rate(tx, p)?.percent)?) {
@@ -138,7 +140,7 @@ impl Goods {
         let mut returned = Vec::new();
         let mut recorded = Vec::new();
         for (t, refund) in materials {
-            let (mut entry, ids) = mint(tx, p, &t, refund, &mut changes)?;
+            let (mut entry, ids) = mint(tx, p, t, refund, &mut changes)?;
             returned.push(entry.clone());
             if !batch { append(&mut entry, "itemIds", Json::from(ids)); }
             recorded.push(entry);
