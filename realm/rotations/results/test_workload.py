@@ -30,7 +30,7 @@ OPTIONS = dict(normal=range(12), condition=range(9), resource=range(3), then=[50
 
 def controls(op, rev, **values):
     html = f'<form method="post" action="{POST}{op}">'
-    for key, value in dict(player="Planner", rev=rev, **values).items():
+    for key, value in dict(player="Planner", rev=rev, terms="0-0-0", **values).items():
         if key in OPTIONS:
             html += f'<select name="{key}">'
             for n in OPTIONS[key]:
@@ -71,7 +71,7 @@ def transcript(count):
 
         def post(op, fields, choices, tools):
             nonlocal rev
-            body = dict(player="Planner", rev=rev, **fields)
+            body = dict(player="Planner", rev=rev, terms="0-0-0", **fields)
             rev += 1
             return op, POST+op, body, page(rev, choices, tools, True)
 

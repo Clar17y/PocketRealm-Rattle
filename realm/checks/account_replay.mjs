@@ -180,20 +180,23 @@ export async function corpus(options) {
     }
 
     marks.rest = inputs.length;
-    async function rest(percent,hp,stamina,mana,turns) {
-      const expected = await f.rest(percent,hp,stamina,mana,turns);
-      if (expected !== null) add('rests',['REST',percent,...hp,...stamina,...mana,turns],expected);
+    async function rest(percent,hp,stamina,mana,tax,turns) {
+      const expected = await f.rest(percent,hp,stamina,mana,tax,turns);
+      if (expected === null) return;
+      add('rests',['REST',percent,...hp,...stamina,...mana,tax,turns],expected);
+      if (tax > 0) count('taxedRests');
     }
     for (const percent of [25,50,75,100]) {
       for (let vitality = 0; vitality <= 160; vitality++) {
         for (let missing = health(vitality); missing > 0; missing -= 7) {
-          await rest(percent,[vitality,missing],[1,0],[1,0],95042);
+          await rest(percent,[vitality,missing],[1,0],[1,0],0,95042);
         }
       }
+      // A guild takes at most 20 percent.
       for (let i = 0; i < 4000; i++) {
         const [a,b,c] = [160,99,99].map(most => Math.floor(next()*(most+1)));
         const some = most => next() < 0.3 ? 0 : 1+Math.floor(next()*most);
-        await rest(percent,[a,some(health(a))],[b+1,some(400)],[c+1,some(400)],[1,9,10,11,95042][i % 5]);
+        await rest(percent,[a,some(health(a))],[b+1,some(400)],[c+1,some(400)],[0,1,3,7,10,15,20][i % 7],[1,9,10,11,95042][i % 5]);
       }
     }
 
@@ -271,8 +274,8 @@ async function replay() {
   const negativeControls = controls(inputs,outputs,marks);
   const hashes = {source_sha256,input_sha256:hash(requests),output_sha256:hash(expected)};
   // Freeze both streams before invoking the independent probe.
-  assert.equal(hashes.input_sha256,'140fb5e61a73095cbef81b780606e7f51ad212ece7ea83d0ab6b62e46bf3f913');
-  assert.equal(hashes.output_sha256,'e4b87a58629a833abbb69c172da43cd4c562cb6628d8467c1723ba7603488275');
+  assert.equal(hashes.input_sha256,'d7ac6f21b7dee9a49621add06bdd9f6fce1cd0a4d41f5c9af6bcd1cfe3de4a0f');
+  assert.equal(hashes.output_sha256,'9d3d1aff9e28c59b688fbf44e2edd156da3bdb7237415a2bb7337c6e2446ff64');
   if (positionals.length) {
     const result = spawnSync(positionals[0],[],{
       env:{},input:requests,timeout:90000,maxBuffer:expected.length+65536,

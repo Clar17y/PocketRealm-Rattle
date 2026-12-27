@@ -1,0 +1,243 @@
+//! Experience, talents, turns and the three pools. Every number is read from
+//! the kernels that award experience, spend turns and restore the pools.
+use crate::paper::{F, decimal, fill, fp, percent, whole};
+use resources::Pool;
+
+const HOUR: u64 = 3_600_000;
+
+fn threshold(level: u32) -> u32 { progression::threshold(level.min(100)) }
+
+pub fn levels_page() -> String {
+    let mut rows = String::new();
+    for level in [1u32, 2, 3, 5, 7, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100] {
+        let next = progression::gap(threshold(level) as u64, level.max(1).min(100));
+        rows.push_str(&format!("\n| {} | {} | {}", level, whole(threshold(level) as u64),
+            if next == 0 { "Highest level".to_string() } else { whole(next as u64) }));
+    }
+    fill("= Skill levels
+> experience for a level = level × level × base
+> base = level × {}, at most {}
+Level 1 needs no experience. The highest level is {}. The lower base makes the first nine levels faster.
+| Level | Total experience | To the next level{}
+= Character level
+> character experience = skill experience × {}, rounded down
+Every gain of a skill, after [efficiency](progression/efficiency), also counts for your character. The character uses the same table and also stops at level {}. Each new character level gives one attribute point.",
+        &[whole((threshold(2) / 8) as u64), whole((threshold(10) / 100) as u64), whole(top_level() as u64), rows,
+          percent(fp(progression::compute_character(1000)) / fp(1000), 0), whole(top_level() as u64)])
+}
+
+fn top_level() -> u32 { progression::level_from_xp(u64::MAX) }
+
+pub fn efficiency_page() -> String {
+    let limit = windows::limit(1);
+    let mut rows = String::new();
+    for used in [0u32, 10, 25, 50, 75, 90, 100] {
+        let share = progression::compute_efficiency(limit / 100 * used, limit);
+        rows.push_str(&format!("\n| {}% | {} | {}", used, percent(share, 1), whole(progression::compute_gain(1000, share) as u64)));
+    }
+    let mut caps = String::new();
+    for (category, name) in [(0u32, "Combat"), (1, "Gathering"), (2, "Refining, tanning and weaving"), (3, "Crafting")] {
+        let limit = windows::limit(category) as u64;
+        caps.push_str(&format!("\n| {} | {} | {}", name, whole(limit), whole(limit * windows::per_day() as u64)));
+    }
+    fill("= Efficiency
+The more experience a skill gained in its current window, the less the next gain is worth:
+> efficiency = 1 − (experience in the window ÷ limit)², at least 0
+> experience gained = experience × efficiency, rounded to the nearest whole number
+| Limit used | Efficiency | A gain of 1,000 gives{}
+= Windows
+Each skill has its own window of {} hours. The first gain after its end starts the next one with full efficiency. The time of day does not matter.
+= Limits
+| Skills | Limit of a window | Two windows a day{}
+Only the experience after efficiency counts towards the limit.
+= After a fight
+The skills that you used in a fight share its experience. For each skill its damage counts, and {} of the stamina and mana that its actions cost. A Melee, Ranged or Magic talent counts for the skill of its tree, everything else for the skill of your weapon.",
+        &[rows, whole((24 / windows::per_day()) as u64), caps, percent(half(), 0)])
+}
+
+/// How much a point of cost counts against a point of damage.
+pub fn half() -> F { shares::split(300, 0, &[1, 0, 0], &[0, 1, 0]).map_or(fp(0), |xp| fp(xp[1]) / fp(xp[0].max(1))) }
+
+fn talents_of(tree: u32) -> String {
+    let mut rows = String::from("| Tier | Talent | Points | Gives | Description");
+    for i in 0..talents::COUNT {
+        let Some(n) = talents::node(i) else { continue };
+        if n.tree != tree { continue; }
+        rows.push_str(&format!("\n| {} | {} | {} | {} | {}", n.tier, n.name, n.cost,
+            if n.action.is_empty() { "–" } else { "Action" }, n.description));
+    }
+    rows
+}
+
+/// Points and level of a tier. Every talent of a tier has the same.
+fn tiers() -> String {
+    let mut rows = String::new();
+    for tier in 1..6u32 {
+        let of = |tree: u32| (0..talents::COUNT).filter_map(talents::node).find(|n| n.tier == tier && n.tree == tree);
+        let (Some(n), Some(s)) = (of(0), of(3)) else { continue };
+        let gate = |level: u32| if level == 0 { "None".to_string() } else { whole(level as u64) };
+        rows.push_str(&format!("\n| {} | {} | {} | {}", tier, n.cost, gate(n.gate), gate(s.gate)));
+    }
+    rows
+}
+
+pub fn talents_page() -> String {
+    let start = talents::earned(&[1; 15]);
+    let one = talents::earned(&[2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]);
+    fill("= Earning points
+> talent points = {} at the start + {} each time a skill gains a level
+There are 15 skills. All at level {} would give {} points.
+= Buying talents
+A talent costs points. It can need other talents of its tree and a level of the tree's own skill.
+| Tier | Points | Melee, Ranged or Magic level | Survival tree{}
+Going back costs {} turns. It returns all points of all four trees.
+= What a talent gives
+An action can be used in your [combat templates](combat/actions). You can save {} templates, or {} as a Champion.
+! Talents without an action have no effect. The original game describes bonuses for them but never applies them. They still count as requirements for later talents.
+The descriptions below are the original's. What an action really does is on [Actions & Abilities](combat/actions).
+= Melee
+{}
+= Ranged
+{}
+= Magic
+{}
+= Survival
+{}",
+        &[whole(start as u64), whole((one - start.min(one)) as u64), whole(top_level() as u64),
+          whole(talents::earned(&[100; 15]) as u64), tiers(), whole(talents::RESET_COST as u64),
+          whole(rotations::limit(false) as u64), whole(rotations::limit(true) as u64),
+          talents_of(0), talents_of(1), talents_of(2), talents_of(3)])
+}
+
+pub fn turns_page() -> String {
+    // A thousand seconds show a tenth of a turn each second.
+    let free = regen::read_free(0, 0, 1_000_000);
+    let champion = regen::read_champion(0, 0, 1_000_000);
+    let hours = |wait: Option<u64>| whole(wait.unwrap_or(0) / HOUR);
+    let row = |name: &str, credit: u64, cap: u64, wait: Option<u64>|
+        format!("\n| {} | {} | {} | {} hours", name, decimal(fp(credit.min(1_000_000) as u32) / fp(1000)), whole(cap), hours(wait));
+    fill("= Your bank
+Almost everything you do costs turns: hunting, exploring, gathering, crafting, travelling and resting. You get new turns all the time, even while the game is closed.
+| Account | Turns each second | Most turns | From empty to full{}{}
+A new adventurer starts with a full bank of {} turns.
+= Good to know
+- Turns are counted in whole seconds. Parts of a turn are kept until they make a whole one.
+- A full bank gains nothing, so spend some turns before you leave for long.
+- Nothing happens in the background. The game works out your turns whenever you open a page or spend some.",
+        &[row("Everybody", free.0, camp::FREE_CAP, regen::read_free(0, 0, 0).2),
+          row("Champion", champion.0, camp::CHAMPION_CAP, regen::read_champion(0, 0, 0).2),
+          whole(regen::read_free(arrival::first_day().stored_turns.min(95_041) as u64, 0, 0).0)])
+}
+
+/// A pool of kind 0 HP, 1 stamina or 2 mana without equipment.
+pub fn pool(kind: u32, level: u32) -> Pool {
+    resources::read_at_level(kind.min(2), level.min(160), 0, 0, 0, 0)
+}
+
+/// "base + name × step" for one value of a pool.
+fn rule(kind: u32, name: &str, value: impl Fn(&Pool) -> F) -> String {
+    let base = value(&pool(kind, 0));
+    let hundred = value(&pool(kind, 100));
+    format!("{} + {} × {}", decimal(base), name, decimal((hundred - base) / fp(100)))
+}
+
+fn table(kind: u32, name: &str, levels: &[u32]) -> String {
+    let fight = kind > 0;
+    let mut rows = format!("| {} | Maximum | Each second{} | Each turn of rest", name, if fight { " | Each round of a fight" } else { "" });
+    for &level in levels {
+        let p = pool(kind, level);
+        let round = if fight { format!(" | {}", decimal(p.combat)) } else { String::new() };
+        rows.push_str(&format!("\n| {} | {} | {}{} | {}", level, whole(p.maximum as u64), decimal(p.passive), round, decimal(p.per_turn)));
+    }
+    rows
+}
+
+const REST: &str = "= Resting
+You choose how many turns to rest. HP, stamina and mana recover together. You pay only for the pool that takes longest, and never for more turns than it needs.";
+
+pub fn health_page() -> String {
+    let p = pool(0, 0);
+    fill("= Rules
+> maximum HP = {} + HP of your equipment
+> each second = {}
+> each turn of rest = {}
+{}
+{}
+= Knocked out
+At 0 HP you wake up in the town that you visited last and need to recover first. Until then HP does not come back by itself and you cannot fight.
+> price = 1 turn for each point of maximum HP
+> HP afterwards = {} of your maximum, rounded down
+A [lost fight](resources/flee) does not always end that way.
+= Warning at low health
+Below {} of your maximum HP the game warns you before you start a fight or an exploration. You can go on anyway. The page Settings turns this warning off.",
+        &[rule(0, "Vitality", |p| fp(p.maximum)), rule(0, "Vitality", |p| p.passive), rule(0, "Vitality", |p| p.per_turn),
+          table(0, "Vitality", &[0, 5, 10, 25, 50, 100]), REST.to_string(),
+          percent(fp(p.exit_hp) / fp(p.recovery_cost.max(1)), 0),
+          percent(fp((0..1001).find(|&hp| !accounts::hurt(hp, 1000)).unwrap_or(0)) / fp(1000), 1)])
+}
+
+pub fn stamina_page() -> String {
+    fill("What each action costs is on [Actions & Abilities](combat/actions).
+= Rules
+> average = (Melee level + Ranged level + 1) ÷ 3, rounded down
+> maximum stamina = {}
+> each round of a fight = {}
+> each second = {}
+> each turn of rest = {}
+In a fight it comes back between two rounds. In encounter sites, expeditions and against a world boss it also comes back after the last one. Against a [world boss](bosses/encounters) your Evasion takes the place of the 1. On an [expedition](bosses/expeditions) it does so for the maximum only.
+{}
+{}
+No equipment adds stamina.",
+        &[rule(1, "average", |p| fp(p.maximum)), rule(1, "average", |p| p.combat), rule(1, "average", |p| p.passive),
+          rule(1, "average", |p| p.per_turn), table(1, "Average", &[1, 5, 10, 25, 50, 67]), REST.to_string()])
+}
+
+pub fn mana_page() -> String {
+    fill("What each action costs is on [Actions & Abilities](combat/actions).
+= Rules
+> maximum mana = {}
+> each round of a fight = {}
+> each second = {}
+> each turn of rest = {}
+In a fight it comes back between two rounds. In encounter sites, expeditions and against a world boss it also comes back after the last one.
+{}
+{}
+No equipment adds mana.",
+        &[rule(2, "Magic level", |p| fp(p.maximum)), rule(2, "Magic level", |p| p.combat), rule(2, "Magic level", |p| p.passive),
+          rule(2, "Magic level", |p| p.per_turn), table(2, "Magic level", &[1, 10, 25, 50, 75, 100]), REST.to_string()])
+}
+
+pub fn flee_page() -> String {
+    let chance = |evasion: u32, level: u32| escape::defeat(evasion, level, 100, 0, fp(0)).chance;
+    let step = (chance(10, 0) - chance(0, 0)) / fp(10);
+    // Of all draws that get away the highest are clean.
+    let clean = (0..1000u32).filter(|&n| escape::defeat(0, 0, 100, 0, chance(0, 0) * fp(n) / fp(1000)).outcome == 2).count() as u32;
+    let again = (0..1000u32).filter(|&n| escape::encounter(1, 1, 1000, 0, 0, fp(n) / fp(1000)).returned > 0).count() as u32;
+    let mut rows = String::new();
+    for (name, draw) in [("Clean escape", chance(0, 0) * fp(99) / fp(100)), ("Wounded escape", fp(0)), ("Knocked out", fp(1))] {
+        let d = escape::defeat(0, 0, 1000, 1000, draw);
+        let hp = match d.outcome { 2 => format!("{} of your maximum, at least 1", percent(fp(d.hp) / fp(1000), 0)), _ => whole(d.hp as u64) };
+        let after = if d.cost > 0 { "1 turn for each point of maximum HP" } else { "Nothing" };
+        rows.push_str(&format!("\n| {} | {} | {} | {}", name, hp, percent(fp(d.lost) / fp(1000), 0), after));
+    }
+    let mut table = String::new();
+    for ahead in [20u32, 10, 5] { table.push_str(&format!("\n| {} above | {}", ahead, percent(chance(ahead, 0), 0))); }
+    table.push_str(&format!("\n| The same | {}", percent(chance(0, 0), 0)));
+    for behind in [5u32, 10, 20] { table.push_str(&format!("\n| {} below | {}", behind, percent(chance(0, behind), 0))); }
+    fill("You cannot run from a fight on purpose. When you lose one, the game rolls whether you still get away.
+= Chance
+> chance = {} + (Evasion − level of the opponent) × {}, between {} and {}
+| Your Evasion against its level | Chance to get away{}
+= What happens
+| Result | HP left | Gold lost | Recovery{}
+Of all escapes {} are clean. Lost gold is rounded down. Knocked out, you wake up in the town that you visited last and need to [recover](resources/health).
+= Opponents remember
+An opponent that survived a fight in the wild keeps its wounds. When you meet its kind again in that zone, there is a chance of {} that it is the same one. It heals {} of its HP every minute.
+= Other fights
+- In an [encounter site](exploration/encounter-sites) every opponent counts as level 1 for this roll.
+- Against a [world boss](bosses/encounters) you only roll when nobody is left standing. Its level counts, and you stay in the zone even when you are knocked out.
+- The [Arena](pvp/combat) never knocks you out. An [expedition](bosses/expeditions) leaves your HP outside as it is.",
+        &[percent(chance(0, 0), 0), percent(step, 0), percent(chance(0, 1000), 0), percent(chance(1000, 0), 0), table, rows,
+          percent(fp(clean) / fp(1000), 0), percent(fp(again) / fp(1000), 0),
+          percent(fp(escape::encounter(1, 0, 1000, 0, 60_000, fp(0)).current) / fp(1000), 0)])
+}

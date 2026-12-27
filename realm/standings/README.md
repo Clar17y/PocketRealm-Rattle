@@ -13,7 +13,7 @@ Open **Rankings** after signing in. Select **Category** to choose a score. Switc
 
 Every rank belongs to one player. Between equal scores, the player listed later when the game was created ranks higher. Changing a displayed name would not decide the tie. The Friends view includes you and accepted friends only. A pending request is insufficient. A block in either direction hides both players from one another's rankings.
 
-Use an ordinary action such as gathering copper. Return to **Rankings → Category → Total XP** to see the saved change. A refused action cannot move you up the board. The game reads current campaigns, including players who are offline. There is no weekly reset or public server in this release.
+Use an ordinary action such as gathering copper. Return to **Rankings → Category → Total XP** to see the saved change. A refused action cannot move you up the board. The game reads current campaigns, including players who are offline. **Weekly** shows what everybody gained since Monday, and the best win [crowns](../seasons/README.md#weekly-crowns). During a [season](../seasons/README.md) you can choose between the boards of both realms.
 
 Do not change or replace saved files while the game runs. If **Rankings** finds a file that does not match the running game, the game stops for everyone. Restore the file that the game saved last, or remove one that it never wrote, and start it again. At startup the game refuses a damaged file, but it cannot always tell when a valid file is an older copy.
 

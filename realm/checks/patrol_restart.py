@@ -16,7 +16,7 @@ import json
 from pathlib import Path
 import subprocess
 
-from arrival_restart import BUCKLER, FIRST, ROOT as ROOT_SAVE, SECOND, scoped, sibling, unread, untouched
+from arrival_restart import BUCKLER, FIRST, ROOT as ROOT_SAVE, SECOND, priced, scoped, sibling, unread, untouched
 from artisan_restart import PIN, ledger
 from build_restart import journal, player
 from compare import ROOT, canonical, check, request
@@ -85,6 +85,7 @@ class Step:
 
 class Campaign:
     """Project the three independent reports over a quiet Forest Edge PR5."""
+    experience = range(80, 270)  # The character stays at level two.
 
     def __init__(self, game, sword, automatic=False):
         self.name = "automatic" if automatic else game["name"]
@@ -193,7 +194,8 @@ class Campaign:
         check("departure", t["levels"], start["levels"])
         check("gold", start["gold"]-t["lost"], end["gold"])
         check("budget", s["turns"] >= t["offered"], True)
-        check("net charge", t["spent"], fights[-1]["turn"] if t["lost"] else t["offered"])
+        stopped = fights and fights[-1]["result"] != 1
+        check("net charge", t["spent"], fights[-1]["turn"] if stopped else t["offered"])
         check("floor each grant", t["character"], sum(n*3//10 for f in fights for n in f["paid"]))
         for i in range(3):
             paid = sum(f["paid"][i] for f in fights)
@@ -239,9 +241,9 @@ class Campaign:
         if fights or lane != "travel":
             s.update(hp_at=NOW, stamina_at=NOW, mana_at=NOW)
         s["character_xp"] += t["character"]
-        check("character remains level two", 80 <= s["character_xp"] < 270, True)
+        check("character level", s["character_xp"] in self.experience, True)
         if not end["hp"]:
-            s.update(recovery=125, zone=0, previous=2)
+            s.update(recovery=t.get("maximum", 125), zone=0, previous=2)
             self.position = (0, 11)
         self.player = end
         summary = dict(at=NOW, before=t["before"], offered=t["offered"], spent=t["spent"], tier=t["tier"],
@@ -262,7 +264,7 @@ class Campaign:
                 self.post(TRAVEL, t, destination=2)
                 return
             self.remote = log
-        self.post(EXPLORE, t, tier=t["tier"], turns=t["offered"])
+        self.post(EXPLORE, t, tier=t["tier"], focus=0, turns=t["offered"])
 
 
 def check_form(port, game, step):
@@ -271,19 +273,21 @@ def check_form(port, game, step):
     reply = request(port, path)
     page = Editor(scoped(reply, game.owner, step.form["rev"]).html if game.owner else ok(reply))
     matches = []
+    expected = priced(step.form, explore=not travel)
     for action, fields in page.forms:
         if action != step.path:
             continue
-        if [f["name"] for f in fields] != list(step.form):
+        if [f["name"] for f in fields] != list(expected):
             continue
-        if not all(f["value"] == str(step.form[f["name"]]) for f in fields if f.get("type") == "hidden"):
+        if not all(f["value"] == expected[f["name"]] for f in fields if f.get("type") == "hidden" or f["name"] == "focus"):
             continue
         matches.append(fields)
     check("matching journey form", len(matches), 1)
     if not travel:
         turns = matches[0][-1]
         check("offer bounds", int(turns["min"]) <= step.form["turns"] <= int(turns["max"]), True)
-        check("tier offered", str(step.form["tier"]) in matches[0][-2]["options"], True)
+        check("tier offered", str(step.form["tier"]) in matches[0][-3]["options"], True)
+        check("no focus offered", "0" in matches[0][-2]["options"], True)
 
 
 def replay(binary, assets, game, counts):
@@ -297,12 +301,12 @@ def replay(binary, assets, game, counts):
             with ExitStack() as servers:
                 port = servers.enter_context(resume(binary, assets, save, NOW))
                 for step in game.steps:
-                    attempt = step.path, step.form
+                    attempt = step.path, priced(step.form, explore=step.path.endswith(EXPLORE))
                     if step.trip:
                         with preserved(target):
                             check_form(port, game, step)
                         if game.owner and not logs:
-                            reject(port, target, step.path, step.form | dict(player=SECOND), 400, "WRONG_CHARACTER")
+                            reject(port, target, step.path, attempt[1] | dict(player=SECOND), 400, "WRONG_CHARACTER")
                             counts["WRONG_CHARACTER"] += 1
                         if game.owner and step.path.endswith(TRAVEL):
                             unread(port, *attempt, target)
@@ -328,6 +332,11 @@ def replay(binary, assets, game, counts):
                             page = journal(ok(request(port, path)))
                             t = step.trip
                             check("receipt charge", f'{t["spent"]} turns spent of {t["offered"]} offered' in page, True)
+                            rounds = sum(f["rounds"] for f in t["fights"])
+                            check("ambush rounds", page.count('<details class="hunt-round">'), rounds)
+                            check("ambush snapshots", page.count("<small>You ") >= rounds, True)
+                            if rounds:
+                                check("ambush checks", "% chance · sample " in page, True)
                             if t["lost"]:
                                 check("receipt refund", f'{t["offered"]-t["spent"]} turns refunded' in page, True)
                             logs[path] = page

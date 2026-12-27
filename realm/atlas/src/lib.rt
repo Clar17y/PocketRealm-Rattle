@@ -208,15 +208,18 @@ pub fn start() -> Position
     Position { zone:MILLBROOK, previous:NO_RETURN, home:MILLBROOK, known:START_KNOWN }
 }
 
+/// A scroll brings a character to any known zone and leaves its home alone.
+#[total]
+pub fn possible(p: Position) -> bool {
+    valid_known(p.known) && known(p.known, p.zone) && town(p.home) && reveal_town(p.known, p.home) == p.known
+        && (p.previous == NO_RETURN || (known(p.known, p.previous) && threshold(p.zone, p.previous).is_some()))
+}
+
+/// Whoever only walks is at home in every town where they arrive.
 #[total]
 pub fn valid(p: Position) -> bool {
-    if !valid_known(p.known) || !known(p.known, p.zone) || !town(p.home)
-        || reveal_town(p.known, p.home) != p.known || (town(p.zone) && p.zone != p.home)
-    {
-        return false;
-    }
-    p.previous == NO_RETURN || (known(p.known, p.previous)
-        && threshold(p.zone, p.previous).is_some() && (!town(p.previous) || p.previous == p.home))
+    possible(p) && (!town(p.zone) || p.zone == p.home)
+        && (p.previous == NO_RETURN || !town(p.previous) || p.previous == p.home)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -254,6 +257,13 @@ fn arrive(p: Position, target: u32) -> Position
 #[total]
 pub fn plan(p: Position, target: u32, can_act: bool, available: u32) -> Result<Plan, &'static str> {
     if !valid(p) { return Err("INVALID_STATE"); }
+    plan_moved(p, target, can_act, available)
+}
+
+/// The same from where a scroll may have brought the character.
+#[total]
+pub fn plan_moved(p: Position, target: u32, can_act: bool, available: u32) -> Result<Plan, &'static str> {
+    if !possible(p) { return Err("INVALID_STATE"); }
     if target >= ZONE_COUNT { return Err("INVALID_ZONE"); }
     if p.zone == target { return Err("ALREADY_IN_ZONE"); }
     if !can_act { return Err("IS_RECOVERING"); }

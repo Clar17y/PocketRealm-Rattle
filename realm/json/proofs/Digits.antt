@@ -1,0 +1,126 @@
+-- From a float's bits to its digits.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.core.specs.Numbers.FloatDigits as library
+from Rattle.core.specs.Numbers.FloatDigits use first_place, nearest_at, scale, unit
+from Rattle.core.specs.Numbers.FloatPlaces use HasRoom, magnitude_of, rounded_at, worth
+from Rattle.json.crate.proofs.Ties use even, even_below, even_kept, narrow_even_kept, upper_kept
+from Rattle.json.specs use digits_of, even_at, shortest
+from RattleIeee.Arithmetic use closest
+from RattleIeee.Bits use hid, top
+from RattleIeee.Float use binary64
+from native.Bool use eqb, ltb
+from native.Decide use dec_le
+from native.Nat use mul-le-mul, pow-le-pow_right
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, ap₂, sym, ◌∙◌, ◌≡◌
+
+worth_is : (m twos place : ℕ) → worth (m * 2 ^ twos) place ≡ 4 * m * scale twos place
+worth_is _ _ _ = omega only
+
+mod _ (bits : ℕ) where
+  abbrev field : ℕ
+  field = bits % top binary64 / hid binary64
+
+  abbrev fraction : ℕ
+  fraction = bits % hid binary64
+
+  abbrev m : ℕ
+  m = cond (eqb field 0) fraction (hid binary64 + fraction)
+
+  abbrev narrow : Bool
+  narrow = eqb fraction 0 && ltb 1 field
+
+  abbrev twos : ℕ
+  twos = field - 1
+
+  narrow_is : fraction ≡ 0 → 2 ^ 52 < bits % 2 ^ 63 → (m ≡ 2 ^ 52) × (narrow ≡ true)
+  narrow_is none large = grind_qf only (none, large)
+
+  narrow_or_wide : narrow ≡ false ⊎ (fraction ≡ 0 × 2 ^ 52 < bits % 2 ^ 63)
+  narrow_or_wide = elim (dec_le fraction 0) [
+    | no odd ↦ inl (grind_qf only odd)
+    | yes none ↦ elim (dec_le (2 ^ 52 + 1) (bits % 2 ^ 63)) [
+      | yes large ↦ inr (omega only none, large)
+      | no small ↦ inl (grind_qf only (none, small))
+    ]
+  ]
+
+  mod _ (it : ℕ × ℕ) (known : library.digits_of binary64 bits ≡ some it) where
+    theirs : it ≡ library.shortest m narrow twos
+    theirs = grind_qf only known
+
+    ours : digits_of bits ≡ some (shortest m narrow twos)
+    ours = grind_qf only known
+
+    zero_is : m ≡ 0 → (it.0 ≡ 0) × (it.1 ≡ 309) × (digits_of bits ≡ some it)
+    unfolding library.shortest shortest
+    zero_is none = grind_qf only (theirs, ours, none)
+
+    some_is : 0 < m
+        → let place = first_place m narrow twos in
+          (it.1 ≡ place)
+          × (it.0 ≡ nearest_at m narrow twos place)
+          × (digits_of bits ≡ some (even_at m narrow twos place, place))
+    unfolding library.shortest shortest
+    some_is positive = grind_qf only (theirs, ours, positive)
+
+    rounded_is : 0 < m → rounded_at (magnitude_of bits) it.1 ≡ even m narrow twos
+    rounded_is positive =
+        ap (λ n. closest n unit)
+          (worth_is m twos it.1 ∙ ap (λ place. 4 * m * scale twos place) (some_is positive).0)
+
+    pub has_room : it.1 ≤ 634 → HasRoom (magnitude_of bits) it.1
+    has_room few =
+        let size : m ≤ 2 ^ 53 = grind_qf only in
+        let power : 2 ^ twos ≤ 2 ^ 2046 =
+          pow-le-pow_right (omega only) {i = twos} {j = 2046} (omega only) in
+        let tens : 10 ^ (it.1 - 309) ≤ 10 ^ 325 =
+          pow-le-pow_right (omega only) {i = it.1 - 309} {j = 325} (omega only few) in
+        omega only (mul-le-mul (mul-le-mul size power) tens)
+
+    -- What isn't above 0 is 0.
+    rounded_zero : ¬ 0 < m → rounded_at (magnitude_of bits) it.1 ≡ 0
+    rounded_zero none =
+        let is : m ≡ 0 = omega only none in
+        let nothing : worth (magnitude_of bits) it.1 ≡ 0 =
+          omega only (worth_is m twos it.1, ap (λ m. 4 * m * scale twos it.1) is) in
+        ap (λ n. closest n unit) nothing
+
+    pub fits : it.0 < 2 ^ 64 → rounded_at (magnitude_of bits) it.1 < 2 ^ 64
+    fits small = elim (dec_le 1 m) [
+      | yes positive ↦
+          omega only (rounded_is positive, even_below m narrow twos positive, some_is positive, small)
+      | no none ↦ omega only (rounded_zero none)
+    ]
+
+    pub narrow_result : fraction ≡ 0
+        → 2 ^ 52 < bits % 2 ^ 63
+        → it.0 ≤ 2 ^ 53
+        → some it ≡ digits_of bits
+    narrow_result none large small =
+        let is = narrow_is none large in
+        let facts = some_is (omega only is.0) in
+        let kept = upper_kept m narrow twos is.0 is.1 (omega only (facts.1, small)) in
+        (λ i. some ((facts.1 ∙ kept) i, facts.0 i)) ∙ sym facts.2
+
+    pub other_result : (fraction ≡ 0 → 2 ^ 52 < bits % 2 ^ 63 → 2 ^ 53 < it.0)
+        → digits_of bits ≡ some (rounded_at (magnitude_of bits) it.1, it.1)
+    other_result large = elim (dec_le 1 m) [
+      | no none ↦
+          let facts = zero_is (omega only none) in
+          facts.2 ∙ (λ i. some ((facts.0 ∙ sym (rounded_zero none)) i, it.1))
+      | yes positive ↦
+          let facts = some_is positive in
+          let kept : even m narrow twos
+              ≡ even_at m narrow twos (first_place m narrow twos) =
+            elim narrow_or_wide [
+              | inl wide ↦ even_kept m narrow twos positive wide
+              | inr both ↦
+                  let is = narrow_is both.0 both.1 in
+                  narrow_even_kept m narrow twos is.0 is.1 (omega only (facts.1, large both.0 both.1))
+            ] in
+          facts.2 ∙ (λ i. some (sym (rounded_is positive ∙ kept) i, sym facts.0 i))
+    ]

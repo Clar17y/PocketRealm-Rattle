@@ -1,4 +1,5 @@
 //! Read endpoints for the local player and typed browser form submission.
+use crate::estimates::Draft;
 use crate::state::{Action, Game, Outcome, number};
 
 fn year_days(year: u64) -> u64 {
@@ -71,7 +72,7 @@ pub fn read(game: &Game, path: &str, time: u64) -> Outcome<String> {
 
 // The native forms contain only named, unsigned integer controls. Accept each
 // field exactly once and never treat a missing control as a zero balance.
-fn fields(text: &str, required: &[&str]) -> Outcome<Vec<u32>> {
+pub fn fields(text: &str, required: &[&str]) -> Outcome<Vec<u32>> {
     let mut values = vec![None; required.len()];
     for field in text.split('&') {
         let (name, value) = field.split_once('=').ok_or("INVALID_FORM")?;
@@ -83,6 +84,15 @@ fn fields(text: &str, required: &[&str]) -> Outcome<Vec<u32>> {
     let mut filled = Vec::new();
     for v in values { filled.push(v.ok_or("INVALID_FORM")?); }
     Ok(filled)
+}
+
+// The focus is optional, so older forms keep their meaning. No zone has a tier
+// or a focus above 254, and a refusal still comes after the check of the form.
+fn exploration(text: &str) -> Outcome<(u32, u32, u32)> {
+    let names = ["rev", "turns", "tier", "focus"];
+    let focused = text.split('&').any(|field| field.starts_with("focus="));
+    let a = fields(text, &names[..if focused { 4 } else { 3 }])?;
+    Ok((a[0], a[1], journeys::aim(a[2].min(255), a.get(3).copied().unwrap_or(0).min(255))))
 }
 
 // Only the item/pick field can repeat. Its order is the requested priority.
@@ -98,7 +108,7 @@ fn selection(path: &str, text: &str) -> Outcome<(u32, Action)> {
         let n = number(raw).and_then(|v| u32::try_from(v).ok()).ok_or("INVALID_FORM")?;
         match key {
             "rev" if rev.is_none() => rev = Some(n),
-            "session" if claim && session.is_none() => session = Some(n),
+            "session" if claim && n != 0 && session.is_none() => session = Some(n),
             "pick" if claim => ids.push(n),
             "item" if !claim && ids.len() < 50 => ids.push(n),
             _ => return Err("INVALID_FORM"),
@@ -109,9 +119,29 @@ fn selection(path: &str, text: &str) -> Outcome<(u32, Action)> {
         Ok((submitted, Action::Claim(session.ok_or("INVALID_FORM")?, ids)))
     } else if ids.is_empty() {
         Err("INVALID_FORM")
+    } else if path == "/play/sell-batch" {
+        Ok((submitted, Action::SellBatch(ids)))
+    } else if path == "/play/salvage-batch" {
+        Ok((submitted, Action::SalvageBatch(ids)))
     } else {
         Ok((submitted, Action::Batch(path == "/play/deposit-batch", ids)))
     }
+}
+
+// A pick carries the session ID and that session's zero-based index.
+// Only checked boxes are sent, keeping the form small even for long lists.
+fn group_claim(text: &str) -> Outcome<(u32, Action)> {
+    let mut header = Vec::new();
+    let mut picks = Vec::new();
+    let index = |s: &str| number(s).and_then(|v| u32::try_from(v).ok()).ok_or("INVALID_FORM");
+    for field in text.split('&') {
+        if let Some(pair) = field.strip_prefix("pick=") {
+            let (id, pick) = pair.split_once('.').ok_or("INVALID_FORM")?;
+            picks.push((index(id)?, index(pick)?));
+        } else { header.push(field); }
+    }
+    let a = fields(&header.join("&"), &["rev", "first", "through"])?;
+    Ok((a[0], Action::ClaimGroup(a[1], a[2], picks)))
 }
 
 pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
@@ -119,7 +149,17 @@ pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
         return crate::template_form::parse(op, text);
     }
     match path {
-        "/play/claim" | "/play/deposit-batch" | "/play/withdraw-batch" => selection(path, text),
+        "/play/claim" | "/play/deposit-batch" | "/play/withdraw-batch" | "/play/sell-batch" | "/play/salvage-batch" => selection(path, text),
+        "/play/salvage" => {
+            let a = fields(text, &["rev", "item"])?;
+            Ok((a[0], Action::Salvage(a[1])))
+        }
+        "/play/repair-all" => {
+            let a = fields(text, &["rev"])?;
+            Ok((a[0], Action::RepairAll))
+        }
+        "/play/claim-group" => group_claim(text),
+        "/play/claim-all" => Ok((fields(text, &["rev"])?[0], Action::Claim(0, Vec::new()))),
         "/play/deposit" | "/play/withdraw" => {
             let a = fields(text, &["rev", "item", "quantity"])?;
             Ok((a[0], Action::Move(path == "/play/deposit", a[1], a[2])))
@@ -132,7 +172,7 @@ pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
         "/play/settings" => {
             let mut form = crate::reader::Form::new(text);
             let version = form.word("rev=")?;
-            let mut values = [0; 6];
+            let mut values = [0; crate::settings::COUNT];
             for ((_, name), value) in crate::settings::OFFERED.into_iter().zip(&mut values) {
                 *value = form.word(&format!("{}=", name))?;
             }
@@ -143,14 +183,33 @@ pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
             let a = fields(text, &["rev", "turns"])?;
             Ok((a[0], Action::Exchange(a[1])))
         }
-        // The server adds the table.
+        // The server adds the table. A button with a stake also sends the field beside it.
         "/play/casino-bet" => {
-            let a = fields(text, &["rev", "place", "amount"])?;
-            Ok((a[0], Action::Bet((a[1], a[2]), None)))
+            let stake = text.split('&').any(|field| field.starts_with("stake="));
+            let a = fields(text, if stake { &["rev", "place", "stake", "spin", "amount"] } else { &["rev", "place", "amount", "spin"] })?;
+            Ok((a[0], Action::Bet((a[1], a[2]), a[3], None)))
+        }
+        "/play/drink" | "/play/drink-stored" => {
+            let a = fields(text, &["rev", "item"])?;
+            Ok((a[0], Action::Potion(a[1], path == "/play/drink-stored")))
         }
         "/play/use-stored" => {
             let a = fields(text, &["rev"])?;
             Ok((a[0], Action::DrinkStored))
+        }
+        "/play/room" | "/play/world-room" if text.split('&').any(|field| field.starts_with("room=")) => {
+            let a = fields(text, &["rev", "site", "room", "count"])?;
+            Ok((a[0], Action::QuotedRoom(path == "/play/room", a[1], a[2], a[3], false)))
+        }
+        "/play/site-start" if text.split('&').any(|field| field.starts_with("resume=")) => {
+            let a = fields(text, &["rev", "map", "site", "resume"])?;
+            if a[1] > 1 || a[3] != 1 { return Err("INVALID_FORM"); }
+            Ok((a[0], Action::ResumeSite(a[1] == 0, a[2])))
+        }
+        "/play/site-start" if text.split('&').any(|field| field.starts_with("room=")) => {
+            let a = fields(text, &["rev", "map", "site", "room", "count"])?;
+            if a[1] > 1 { return Err("INVALID_FORM"); }
+            Ok((a[0], Action::QuotedRoom(a[1] == 0, a[2], a[3], a[4], true)))
         }
         "/play/world-room" => {
             let a = fields(text, &["rev", "site"])?;
@@ -181,18 +240,34 @@ pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
             let a = fields(text, &["rev", "attribute", "points"])?;
             Ok((a[0], Action::Allocate(a[1], a[2])))
         }
-        "/play/rest" => {
+        "/play/rest" | "/play/estimate-rest" => {
             let a = fields(text, &["rev", "pool", "turns"])?;
             if a[1] > 2 || a[2] == 0 || a[2] > 95_042 { return Err("INVALID_TURNS"); }
-            Ok((a[0], Action::Rest(a[1], a[2])))
+            Ok((a[0], if path == "/play/rest" { Action::Rest(a[1], a[2]) } else { Action::Estimate(Draft::Rest(a[1], a[2])) }))
+        }
+        "/play/estimate-explore" => {
+            let (rev, turns, aim) = exploration(text)?;
+            Ok((rev, Action::Estimate(Draft::Explore(turns, aim))))
+        }
+        "/play/estimate-gather" | "/play/estimate-gather-world" => {
+            let a = fields(text, &["rev", "node", "turns"])?;
+            Ok((a[0], Action::Estimate(Draft::Gather(path == "/play/estimate-gather", a[1], a[2]))))
         }
         "/play/recover" => {
             let a = fields(text, &["rev"])?;
             Ok((a[0], Action::Rest(3, 0)))
         }
+        // A way and a single hop have the same locks. A one-hop form
+        // must never pay for an unexpected route to a distant place.
         "/play/travel" => {
-            let a = fields(text, &["rev", "destination"])?;
-            Ok((a[0], Action::Travel(a[1])))
+            let route = text.split('&').any(|field| field.starts_with("route="));
+            let dest = if route { "route" } else { "destination" };
+            if text.split('&').any(|field| field.starts_with("leave=")) {
+                let a = fields(text, &["rev", dest, "leave", "through"])?;
+                return Ok((a[0], Action::Depart(a[1], route, a[2], a[3])));
+            }
+            let a = fields(text, &["rev", dest])?;
+            Ok((a[0], if route { Action::Way(a[1]) } else { Action::Travel(a[1]) }))
         }
         "/play/gather" | "/play/gather-world" => {
             let a = fields(text, &["rev", "node", "turns"])?;
@@ -210,16 +285,22 @@ pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
             Ok((a[0], if path == "/play/achievement-title" { Action::Title(a[1]) } else { Action::Reward(a[1]) }))
         }
         "/play/buy-scroll" => {
-            let a = fields(text, &["rev", "item"])?;
-            Ok((a[0], Action::BuyScroll(a[1])))
+            // Only two products ask for a zone or a monster.
+            let names = ["rev", "item", "target"];
+            let count = if text.split('&').any(|pair| pair.starts_with("target=")) { 3 } else { 2 };
+            let a = fields(text, &names[..count])?;
+            Ok((a[0], Action::BuyScroll(a[1], a.get(2).copied())))
         }
         "/play/events-start" => Ok((fields(text, &["rev"])?[0], Action::EventsStart)),
         "/play/quest-open" => Ok((fields(text, &["rev"])?[0], Action::QuestOpen)),
-        "/play/quest-claim" | "/play/quest-reroll" | "/play/quest-bonus" => {
+        "/play/quest-reroll" => {
+            let a = fields(text, &["rev", "quest", "day"])?;
+            Ok((a[0], Action::QuestReroll(a[1], a[2] as u64 * 86_400_000)))
+        }
+        "/play/quest-claim" | "/play/quest-bonus" => {
             let a = fields(text, &["rev", "quest"])?;
             let action = match path {
                 "/play/quest-claim" => Action::QuestClaim(a[1]),
-                "/play/quest-reroll" => Action::QuestReroll(a[1]),
                 _ => Action::QuestBonus(a[1]),
             };
             Ok((a[0], action))
@@ -279,8 +360,8 @@ pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
             Ok((a[0], action))
         }
         "/play/explore" => {
-            let a = fields(text, &["rev", "turns", "tier"])?;
-            Ok((a[0], Action::Explore(a[1], a[2])))
+            let (rev, turns, aim) = exploration(text)?;
+            Ok((rev, Action::Explore(turns, aim)))
         }
         "/play/fight" => {
             let a = fields(text, &["rev", "mob"])?;
@@ -293,6 +374,10 @@ pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
         "/play/train" => {
             let a = fields(text, &["rev", "mob", "odd", "even"])?;
             Ok((a[0], Action::Train(a[1], a[2], a[3])))
+        }
+        "/play/train-creature" => {
+            let a = fields(text, &["rev", "mob", "prefix"])?;
+            Ok((a[0], Action::TrainOn(a[1], a[2])))
         }
         _ => Err("NOT_FOUND"),
     }

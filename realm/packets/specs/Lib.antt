@@ -1,0 +1,22 @@
+-- Engine.IO type, then Socket.IO type for a message. The fixed controls carry no further data.
+from Prim.Native.Nat use ℕ
+from Rattle.packets.types use
+    Packet, Close, Connect, Disconnect, Event, Nothing, Open, Ping, PingProbe, Pong, PongProbe, Refused, Upgrade
+from std.List use List, [], ◌∷◌
+
+abbrev pub mark : Packet → List ℕ
+mark (Open _) = [ 48 ]
+mark Close = [ 49 ]
+mark Ping = [ 50 ]
+mark Pong = [ 51 ]
+mark PingProbe = [ 50, 112, 114, 111, 98, 101 ]
+mark PongProbe = [ 51, 112, 114, 111, 98, 101 ]
+mark Upgrade = [ 53 ]
+mark Nothing = [ 54 ]
+mark (Connect _) = [ 52, 48 ]
+mark Disconnect = [ 52, 49 ]
+mark (Event _ _) = [ 52, 50 ]
+mark (Refused _) = [ 52, 52 ]
+
+abbrev pub separator : ℕ
+separator = 30

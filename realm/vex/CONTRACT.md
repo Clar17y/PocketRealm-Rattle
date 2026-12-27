@@ -51,7 +51,7 @@ Trophies come only from [shared boss fights](https://github.com/Clar17y/PocketRe
 
 One save file holds the character. Gold, trophies, item and augment change in one replacement of that file. The original checks the backpack before its transaction and can be overtaken by a second request. The local game checks it inside.
 
-A form names its offer, its target and the revision it was made for. Identical unnumbered copies appear as one choice, and the chosen copy gets its own number. The list follows the order of the local backpack, because old copies have no creation time.
+Review one offer and its target before confirming a trade. The review spends nothing. A form names its offer, its target and the revision it was made for. Identical unnumbered copies appear as one choice, and the chosen copy gets its own number. The list follows the order of the local backpack, because old copies have no creation time.
 
 Never let a record claim more than its history allows. Gold, revisions, trophies, issued shields and marked pieces must agree with the number of purchases and victories. Older saves stay readable without a rewrite, and a character who never traded keeps the old bytes.
 
@@ -70,5 +70,18 @@ Compare the stats of stoned and upgraded pieces, working and broken, with the or
 A review of the finished exchange found three statements above that ask for more than the game checks or than the evidence shows. The rules for a purchase stay as they are.
 
 - *Gold must agree with the number of purchases.* The game does not check that. A character also earns gold from sales and in the casino, and loses it with letters, bets and defeats. No save keeps all these sums, so an altered balance is not noticed. Of the price, only the trophies are checked. What a character holds and has paid can be at most four for each victory over that boss.
+
+**Salvage amendment, 26 December.** A character can now recover trophies from gear, including pieces found in a site chest. In the check above, allow the lifetime returns of that kind recorded in [PR51](../salvage/CONTRACT.md) in addition to four per victory. Without those returns the earlier limit still applies.
 - *Play a purchase of every offer with earned trophies.* The new shield and both temperings are bought with trophies from a boss fight that the test plays from the first round to the last. The better shield costs more essences than one victory can leave. Both stones need a craft that a boss teaches only by chance. The trophies for these three offers are supplied.
 - *Run the original with a failure after each write.* The database that stands in for the original's cannot take writes back, so such a run would show nothing. The local game replaces a single file. The test kills the game in the middle of a purchase instead.
+
+## Later areas, 27 December 2026
+
+The text above stays as it was agreed. Several areas that "Outside this increment" names are part of the game now.
+
+- **Salvage** refuses both of Vex's shields with `ITEM_SOULBOUND`, as in the original.
+- **Seasons.** A character whose season has ended cannot trade with Vex (`SEASON_ENDED`). Each character has trophies of its own.
+- **Guild expeditions** pay tokens for a shop of their own. They give no trophies, as in the original.
+- **Weekly crowns** also count the damage dealt to world bosses.
+
+An open page of the exchange still does not change by itself.

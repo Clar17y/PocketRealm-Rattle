@@ -1,0 +1,98 @@
+#![dialect(Rust)]
+
+use super::*;
+
+fn ask(step: u32, requested: u32, shown: [bool; 3]) -> u32 {
+    assert!(step < 15 && requested < 15);
+    request(step, requested, shown[0], shown[1], shown[2])
+}
+
+fn ready(step: u32, requested: u32) -> u32 {
+    ask(step, requested, [true; 3])
+}
+
+#[test]
+fn a_form_moves_one_step_or_skips() {
+    for step in 0..15u32 {
+        for requested in 0..15u32 {
+            let answer = ready(step, requested);
+            if step < 13 {
+                let next = requested == step + 1 && !(7..=12).contains(&requested);
+                assert_eq!(answer, if next || requested == 14 { 0 } else { 1 }, "{} {}", step, requested);
+            } else {
+                assert_ne!(answer, 0);
+            }
+        }
+    }
+    // The wrong number precedes the ended guide, also after a skip.
+    assert_eq!([ready(13, 1), ready(13, 13), ready(13, 14)], [1, 1, 2]);
+    assert_eq!([ready(14, 0), ready(14, 1), ready(14, 14)], [2, 1, 2]);
+}
+
+#[test]
+fn a_form_needs_what_the_character_shows() {
+    for (step, needs) in [(3, 0), (4, 1), (5, 2)] {
+        for shown in 0..8u32 {
+            let flags = [shown & 1 != 0, shown & 2 != 0, shown & 4 != 0];
+            assert_eq!(ask(step, step + 1, flags) == 0, flags[needs], "{} {}", step, shown);
+            assert_eq!(ask(step, 14, flags), 0);
+        }
+    }
+    for step in [0, 1, 2, 12] { assert_eq!(ask(step, step + 1, [false; 3]), 0); }
+}
+
+#[test]
+fn only_the_matching_deed_moves_a_step() {
+    let deeds = [(6, EXPLORED), (7, CLEARED), (8, GATHERED), (9, ARRIVED), (10, CRAFTED), (11, CRAFTED)];
+    for step in 0..15u32 {
+        for done in 0..=7 {
+            let moves = deeds.contains(&(step, done));
+            assert_eq!(after(step, done), step + moves as u32, "{} {}", step, done);
+        }
+        assert_eq!(after(step, u32::MAX), step);
+    }
+}
+
+#[test]
+fn the_guided_walk_costs_a_hundred() {
+    for step in 0..15u32 { assert_eq!(guided(step), step == 6); }
+    for offer in [0, 1, 100, 101, 2500, u32::MAX] {
+        assert_eq!(cost(true, offer), 100);
+        assert_eq!(cost(false, offer), offer);
+    }
+    assert_eq!([used(true), used(false)], [100, AMBUSH]);
+    assert_eq!([foe(1, 0), foe(2, 11), foe(3, 35)], [1, 11, 35]);
+}
+
+#[test]
+fn a_record_continues_the_first_day() {
+    for first in 0..15u32 {
+        for step in 0..=16 {
+            for flag in 0..=3 {
+                let valid = first == 5 && (6..=14).contains(&step) && (flag == 0 || (flag < 3 && step > 6));
+                assert_eq!(stored(first, step, flag, 17), valid, "{} {} {}", first, step, flag);
+            }
+        }
+    }
+    for (step, version) in [(6, 10), (7, 11), (12, 16), (13, 17), (14, 11)] {
+        assert!(stored(5, step, 0, version));
+        assert!(!stored(5, step, 0, version - 1));
+    }
+    assert!(!stored(5, 6, 0, 0));
+    assert!(stored(5, 13, 2, u32::MAX));
+    assert!(!stored(5, 13, u32::MAX, u32::MAX));
+}
+
+#[test]
+fn every_active_step_has_a_lesson() {
+    for step in 0..=16 {
+        assert_eq!(active(step), step < 13);
+        assert_eq!(lesson(step).is_some(), active(step));
+    }
+    for step in 0..13 {
+        let l = lesson(step).unwrap();
+        assert!(!l.banner.is_empty());
+        assert_eq!(l.title.is_empty(), l.body.is_empty());
+        assert_eq!(l.tab.is_empty(), l.page.is_empty());
+    }
+}

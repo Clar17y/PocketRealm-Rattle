@@ -12,7 +12,9 @@ use localsave::Store;
 
 const MISMATCH: &str = "Passwords do not match.";
 const FORM: &str = "Fill in every field and try again.";
-const LOCK: &str = "Account temporarily locked, try again later";
+// Each refusal names the longest wait. The rest of the time would tell a
+// stranger when somebody else has tried this name.
+const LOCK: &str = "Account temporarily locked. You can try again in 15 minutes at the latest.";
 
 pub enum Answer {
     Page(u16, String),
@@ -54,7 +56,8 @@ fn fields(kind: Door, body: &str) -> Outcome<Fields> {
     let fresh = matches!(kind, Door::Register | Door::Reset);
     let mut form = Form::new(body);
     let name = decoded(form.value("name=")?)?;
-    let code = if fresh { form.value("code=")?.to_string() } else { String::new() };
+    // A code copied from a terminal often brings spaces or a line break along.
+    let code = if fresh { decoded(form.value("code=")?)?.trim().to_string() } else { String::new() };
     let password = if kind == Door::Forgot { String::new() } else { decoded(form.value("password=")?)? };
     let confirm = if fresh { decoded(form.value("confirm=")?)? } else { String::new() };
     form.end()?;
@@ -70,7 +73,7 @@ impl Desk {
 
     pub fn announce(&self, group: &Circle) -> Outcome<()> {
         for (i, name) in group.members.iter().enumerate() { self.sessions.announce(i as u32 + 1, name)?; }
-        Ok(())
+        self.sessions.announce_host()
     }
 
     /// A form from somebody who is not signed in.
@@ -81,8 +84,8 @@ impl Desk {
         let actor = find(group, &f.name);
         let refuse = |status: u16, message: &str| Ok(Answer::Page(status, account_page::door(kind, message, true, &f.name)));
         let limit = match kind {
-            Door::SignIn => Some((Try::SignIn, "Too many login attempts, please try again later")),
-            Door::Forgot => Some((Try::Recovery, "Too many password reset requests, please try again later")),
+            Door::SignIn => Some((Try::SignIn, "Too many login attempts. You can try again in 15 minutes at the latest.")),
+            Door::Forgot => Some((Try::Recovery, "Too many password reset requests. You can try again in an hour at the latest.")),
             // Nobody can guess 256 random bits. A limit would only let a stranger
             // keep the right code out. A wrong one costs a short comparison.
             Door::Register | Door::Reset => None,
@@ -129,7 +132,7 @@ impl Desk {
                 Some(actor) => {
                     if let Some(message) = refused(&f.password, &f.confirm, MISMATCH) { return refuse(400, message); }
                     if !self.sessions.redeem(actor, &f.code, now)? { return Err("INVALID_STATE"); }
-                    self.renew(store, group, shared, actor, &f.password)?;
+                    self.renew(store, group, shared, actor, &f.password, now)?;
                     let message = "Password reset successfully. Please log in with your new password.";
                     Ok(Answer::Page(200, account_page::door(Door::SignIn, message, false, &f.name)))
                 }
@@ -138,15 +141,15 @@ impl Desk {
     }
 
     /// Every new password comes this way, whoever asked for it.
-    fn renew(&mut self, store: &Store, group: &Circle, shared: &mut SharedFiles, actor: u32, password: &str) -> Outcome<()> {
+    fn renew(&mut self, store: &Store, group: &Circle, shared: &mut SharedFiles, actor: u32, password: &str, now: u64) -> Outcome<()> {
         self.accounts.set(store, group, shared, actor, password)?;
-        self.sessions.renewed(actor)
+        self.sessions.renewed(actor, now)
     }
 
     /// The campaign has opened, so the invitation can turn into an account.
-    pub fn enter(&mut self, store: &Store, group: &Circle, shared: &mut SharedFiles, actor: u32, password: Option<&str>, now: u64) -> Outcome<Caller> {
-        if let Some(password) = password { self.renew(store, group, shared, actor, password)?; }
-        self.sessions.open(actor, now)
+    pub fn enter(&mut self, store: &Store, group: &Circle, shared: &mut SharedFiles, actor: u32, password: Option<&str>, agent: &str, now: u64) -> Outcome<Caller> {
+        if let Some(password) = password { self.renew(store, group, shared, actor, password, now)?; }
+        self.sessions.open(actor, agent, now)
     }
 
     pub fn owns(path: &str) -> bool {
@@ -197,7 +200,7 @@ impl Desk {
             self.sessions.failed(actor, Place::Inside, now)?;
             return Ok(Some((401, "Current password is incorrect")));
         }
-        self.renew(store, group, shared, actor, &password)?;
+        self.renew(store, group, shared, actor, &password, now)?;
         Ok(None)
     }
 }
@@ -208,6 +211,40 @@ mod tests {
     use crate::account_store::tests::enrolled;
     use crate::bosses::tests::Camp;
     use localsave::Shared;
+
+    #[test]
+    fn space_around_a_code_does_not_count() {
+        for (kind, sent, code) in [(Door::Register, "+%09ab12+%0D%0A", "ab12"), (Door::Reset, "a+b", "a b")] {
+            let f = fields(kind, &format!("name=Ash&code={sent}&password=+p&confirm=p+")).unwrap();
+            assert_eq!((f.code.as_str(), f.password.as_str(), f.confirm.as_str()), (code, " p", "p "));
+        }
+    }
+
+    #[test]
+    fn whoever_waits_as_long_as_the_answer_says_can_try_again() {
+        let group = Circle::fixture(&["Alder", "Briar"], 0, Vec::new());
+        let camp = Camp::new("wait", &group, &[]);
+        let mut shared = crate::shared_files::tests::seen(&camp.store);
+        let mut desk = Desk::open(&shared, &group).unwrap();
+        let mut ask = |kind: Door, form: &str, at: u64| match desk.door(&camp.store, &group, &mut shared, kind, form, at).unwrap() {
+            Answer::Page(status, html) => (status, html),
+            Answer::Admit(..) => (0, String::new()),
+        };
+        let quarter = "You can try again in 15 minutes at the latest.";
+        for (kind, form, answers, longest, wait) in [
+            (Door::SignIn, "name=Briar&password=x", [401, 401, 401, 401, 401, 423, 423, 423, 423, 423, 429], quarter, 900_000),
+            (Door::SignIn, "name=Nobody&password=x", [401, 401, 401, 401, 401, 401, 401, 401, 401, 401, 429], quarter, 900_000),
+            (Door::Forgot, "name=Nobody", [200, 200, 200, 429, 429, 429, 429, 429, 429, 429, 429],
+             "You can try again in an hour at the latest.", 3_600_000)] {
+            for (i, want) in answers.into_iter().enumerate() {
+                let (status, html) = ask(kind, form, i as u64);
+                assert_eq!((status, html.contains(longest)), (want, matches!(want, 423 | 429)));
+                // Whichever refusal it was, this is late enough for both limits.
+                if want == 429 && i == 10 { assert_eq!(ask(kind, form, i as u64 + wait).0, answers[0]); }
+            }
+        }
+        camp.close();
+    }
 
     // Every 401 for a known name costs one slow calculation.
     #[test]

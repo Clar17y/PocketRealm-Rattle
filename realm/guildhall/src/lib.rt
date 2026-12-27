@@ -501,7 +501,7 @@ impl Hall {
             Act::Work(work) => self.work(player, at, *work),
             Act::Turns { amount, .. } => self.give(player, at, *amount, None),
             Act::Goods { material, amount, .. } => self.give(player, at, *amount, Some(*material)),
-            Act::Reroll { contract } => self.reroll(id, at, *contract),
+            Act::Reroll { contract } => self.reroll(id, player, at, *contract),
             Act::Charge { amount } => self.pay(id, *amount as u64),
             Act::Teach { xp } => if let Some(g) = self.change(id) { g.xp = g.xp.saturating_add(*xp as u64); },
             Act::Note { kind, facts } => self.log(id, line(*kind, player, *facts)),
@@ -730,7 +730,7 @@ impl Hall {
         self.seed = next;
     }
 
-    fn reroll(&mut self, guild: u32, at: u64, contract: u32) {
+    fn reroll(&mut self, guild: u32, player: u32, at: u64, contract: u32) {
         let seed = self.seed;
         let Some(g) = self.change(guild) else { return };
         let used: Vec<u32> = g.contracts.iter().filter(|c| !c.done).map(|c| c.offer.kind).collect();
@@ -738,7 +738,7 @@ impl Hall {
         let Some(old) = g.contracts.get(contract as usize).map(|c| c.offer.kind) else { return };
         g.contracts.remove(contract as usize);
         g.contracts.push(Contract { offer, count: 0, done: false });
-        g.note(Line { at, kind: REROLLED, who: 0, facts: [old, offer.kind, 0, 0] });
+        g.note(Line { at, kind: REROLLED, who: player, facts: [old, offer.kind, 0, 0] });
         self.seed = next;
     }
 

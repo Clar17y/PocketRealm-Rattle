@@ -1,0 +1,37 @@
+use super::Checked;
+use crate::{Call, Input};
+
+const CATEGORIES: &[&str] = &[
+    "pvp_rating", "pvp_wins", "pvp_best_rating", "pvp_win_streak", "character_level", "character_xp",
+    "total_skill_level", "total_kills", "boss_damage", "guild_level", "guild_renown", "guild_members",
+    "casino_profit", "casino_wagered", "skill_melee", "skill_ranged", "skill_magic", "skill_mining",
+    "skill_foraging", "skill_woodcutting", "skill_refining", "skill_tanning", "skill_weaving",
+    "skill_weaponsmithing", "skill_armorsmithing", "skill_leatherworking", "skill_tailoring", "skill_alchemy",
+];
+
+pub fn get_crowns(call: &Call) -> Checked {
+    let around_me = super::string(&call.query, "around_me").as_deref() == Some("true");
+    let limit = super::string(&call.query, "limit").and_then(|text| positive_limit(&text));
+    Ok(Input::Crowns { around_me, limit })
+}
+
+pub fn get_category(call: &Call) -> Checked {
+    let category = super::address(call, "category");
+    let around_me = super::string(&call.query, "around_me").as_deref() == Some("true");
+    let weekly = super::string(&call.query, "period").as_deref() == Some("weekly");
+    let period = String::from(if weekly { "weekly" } else { "alltime" });
+    let season_id = super::string(&call.query, "seasonId");
+    if !CATEGORIES.contains(&category.as_str()) {
+        let message = format!("Invalid leaderboard category: {category}");
+        return Err(crate::refusal(400, "INVALID_CATEGORY", &message));
+    }
+    Ok(Input::Ranking { category, around_me, period, season_id })
+}
+
+fn positive_limit(text: &str) -> Option<f64> {
+    if text.bytes().all(|b| b.is_ascii_digit()) {
+        text.parse::<f64>().ok().filter(|v| *v > 0.0)
+    } else {
+        None
+    }
+}

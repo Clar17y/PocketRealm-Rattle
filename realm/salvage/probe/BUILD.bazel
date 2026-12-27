@@ -1,0 +1,12 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "probe",
+    deps = [
+        "//realm/artisan:artisan",
+        "//realm/salvage:salvage",
+        "//realm/salvage/text:gear_text",
+        "//realm/upkeep:upkeep",
+        "@rattle//library/std",
+    ],
+)

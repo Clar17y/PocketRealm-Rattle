@@ -37,7 +37,7 @@ def response(name, mode):
 
     def form(action, label, **fields):
         inputs = "".join(f'<input type="hidden" name="{k}" value="{v}">'
-                         for k, v in dict(player=name, rev=rev, **fields).items())
+                         for k, v in dict(player=name, rev=rev, terms="0-0-0", **fields).items())
         return f'<form method="post" action="{base}/play/{action}">{inputs}<button>{label}</button></form>'
 
     html = (f'<html><body><a href="{base}/">Home</a><a href="{base}/character">{name}</a>'
@@ -74,6 +74,8 @@ def response(name, mode):
                          '<p>You will have <b>3 tokens left</b>.</p>')
                 html += form("buy-scroll", "Confirm Forge Luck Scroll · 35 tokens", item=3)
             html += "</article>"
+        # The other products, shop_restart.py buys them. Two of them have the same price.
+        html += "<article><b>35 tokens</b>You will have <b>3 tokens left</b></article>" * 2 + "<article></article>" * 10
     else:
         html += (f'<small>Millbrook · {turns} turns available</small><h1>Forge</h1>'
                  f'<a href="{base}/quest-shop">Token shop</a> · Forge Luck · {uses} left · Forge Protection · 0 left')
@@ -260,6 +262,10 @@ class Workload(unittest.TestCase):
             ("shop", "html", b"3 tokens left", b"38 tokens left"): "You will have",
             ("shop", "html", b'item" value="3', b'item" value="4'): "scroll controls",
             ("shop", "html", b'player" value="Miner_01', b'player" value="Miner_02'): "play/buy-scroll",
+            ("shop", "html", b"<article></article>",
+             "<article><button>Confirm Forge Luck Scroll · 35 tokens</button></article>".encode()): "Confirm Forge Luck",
+            ("buy", "html", b"<article></article>",
+             "<article><strong>Active · 3 charges left</strong></article>".encode()): "Active",
             ("buy", "html", b"Spent 35", b"Spent 34"): "Saved",
             ("buy", "html", b"35 spent", b"0 spent"): "earned",
             ("buy", "save", b" 35 ", b" 34 "): "field",

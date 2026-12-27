@@ -1,0 +1,100 @@
+-- JSON Web Signatures in their compact form (RFC 7515, section 7.1), always with HMAC-SHA-256 and the same header.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌
+from Rattle.base64.specs use written
+from Rattle.digest.specs use hmac
+from Rattle.jwt.types use Claims
+from Rattle.json.types use tree-Json as Json, Null, Text, Number, Object, tree-Json-Object-pair-list-back as members
+use Rattle.json.specs.Values as Values
+from Rattle.json.specs.Reading use read, with
+from RattleIeee.Compare use le
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary64
+from RattleIntegers.Integer use pos
+from native.Bool use ltb
+from native.List use length
+from std.Bool use cond
+from std.Option use Option, some, none
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- `A-Z`, `a-z`, `0-9`, `-` and `_`.
+abbrev pub alphabet : List ℕ
+alphabet = [ 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90,
+    97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119,
+    120, 121, 122, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 45, 95 ]
+
+-- {"alg":"HS256","typ":"JWT"}
+abbrev pub header : List ℕ
+header = [ 123, 34, 97, 108, 103, 34, 58, 34, 72, 83, 50, 53, 54, 34, 44, 34, 116, 121, 112, 34, 58, 34, 74, 87, 84,
+    34, 125 ]
+
+-- The part that is signed.
+abbrev pub start : (payload : List ℕ) → List ℕ
+start payload = written alphabet header ++ 46 ∷ written alphabet payload
+
+abbrev pub signed : (key payload : List ℕ) → List ℕ
+signed key payload = start payload ++ 46 ∷ written alphabet (hmac key (start payload))
+
+abbrev pub accountId : List ℕ
+accountId = [ 97, 99, 99, 111, 117, 110, 116, 73, 100 ]
+
+abbrev pub playerId : List ℕ
+playerId = [ 112, 108, 97, 121, 101, 114, 73, 100 ]
+
+abbrev pub username : List ℕ
+username = [ 117, 115, 101, 114, 110, 97, 109, 101 ]
+
+abbrev pub seasonId : List ℕ
+seasonId = [ 115, 101, 97, 115, 111, 110, 73, 100 ]
+
+abbrev pub role : List ℕ
+role = [ 114, 111, 108, 101 ]
+
+abbrev pub iat : List ℕ
+iat = [ 105, 97, 116 ]
+
+abbrev pub exp : List ℕ
+exp = [ 101, 120, 112 ]
+
+abbrev pub jti : List ℕ
+jti = [ 106, 116, 105 ]
+
+abbrev pub seconds : ℕ → Float
+seconds n = of_int binary64 (pos n)
+
+abbrev pub claim_bytes : Claims → ℕ → ℕ → List ℕ
+claim_bytes claims now end =
+    let season : Json = elim claims.season [ some it ↦ Text it | none ↦ Null ] in
+    let fields : List (List ℕ × Json) = [ (accountId, Text claims.account), (playerId, Text claims.player), (username, Text claims.username),
+        (seasonId, season), (role, Text claims.role), (iat, Number (seconds now)), (exp, Number (seconds end)) ] in
+    let all : List (List ℕ × Json) = elim claims.name [ some it ↦ fields ++ [ (jti, Text it) ] | none ↦ fields ] in
+    Values.written (Object (members all))
+
+abbrev pub issued : Claims → ℕ → ℕ → List ℕ → List ℕ
+issued claims now lifetime key =
+    let end = now + lifetime in
+    let bytes = claim_bytes claims now end in
+    cond (ltb end (2 ^ 64)) (cond (ltb (length key) (2 ^ 50))
+        (cond (ltb (length bytes) (2 ^ 50)) (signed key bytes) []) []) []
+
+abbrev pub field : Json → List ℕ → Option (List ℕ)
+field value name = elim (Values.get value name) [ some (Text it) ↦ some it | _ ↦ none ]
+
+abbrev pub claims_of : Json → ℕ → Option (Claims × Float)
+claims_of value now =
+    elim (Values.get value exp) [
+      | some (Number end) ↦ cond (le end (seconds now)) none (
+        with (field value accountId) (λ account.
+        with (field value playerId) (λ player.
+        with (field value username) (λ user.
+        with (field value role) (λ rank.
+          some (record { account = account; player = player; username = user; role = rank;
+            season = field value seasonId; name = field value jti; }, end))))))
+      | _ ↦ none
+    ]
+
+abbrev pub checked_with_exp : List ℕ → ℕ → Option (Claims × Float)
+checked_with_exp bytes now = with (read bytes) (λ value. claims_of value now)
+
+abbrev pub checked : List ℕ → ℕ → Option Claims
+checked bytes now = with (checked_with_exp bytes now) (λ it. some it.0)

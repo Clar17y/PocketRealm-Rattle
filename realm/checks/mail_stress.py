@@ -12,6 +12,7 @@ import sys
 from urllib.parse import urlencode
 
 import friend_restart as party
+from chat_records import forest_home
 from friend_restart import NOW, expect, require
 
 
@@ -216,6 +217,17 @@ class Live(Forecast):
         self.verify()
         self.refusals += 1
 
+    def unsent(self, client, form, code, status=400):
+        """The writer gets a refused letter back, and nothing from any other letter."""
+        html = expect(client.request(SEND, form), status, code).decode()
+        subject, body = (quoted(typed(form[key])) for key in ("subject", "body"))
+        shown = re.search(r"<textarea[^>]*>(.*?)</textarea>", html, re.S)
+        require(shown and shown[1] == body and f'name="subject" required maxlength="100" value="{subject}"' in html,
+                "refused letter")
+        private_free(html.replace(body, "").replace(subject, "").encode())
+        self.verify()
+        self.refusals += 1
+
     def get(self, p, path):
         reply = self.clients[p].request(path)
         self.verify()
@@ -307,8 +319,9 @@ class Live(Forecast):
 
     def private(self, p):
         """This player's own pages in full. Mail between other people must not show."""
-        return [expect(self.get(p, path), 200)
-                for path in ("/", "/mail", "/mail/sent/1", "/mail/sent/2", "/mail/sent/3", "/mail/compose")]
+        home = forest_home(expect(self.get(p, "/"), 200))
+        pages = ("/mail", "/mail/sent/1", "/mail/sent/2", "/mail/sent/3", "/mail/compose")
+        return [home, *(expect(self.get(p, path), 200) for path in pages)]
 
     def send(self, p, to, subject, body):
         reply = self.clients[p].request(SEND, self.form(p, to, subject, body))
@@ -339,10 +352,13 @@ class Live(Forecast):
 
     def delete(self, p, i):
         client = self.clients[p]
+        folder, ids = ("inbox", self.inbox[p]) if i in self.inbox[p] else ("sent", self.sent[p])
+        n = ids.index(i) // 20 + 1
         reply = client.request(MAIL + "delete", self.copy(p, i))
         super().delete(p, i)
         self.verify("mail.save")
-        self.page(p, reply)
+        # The answer stays on the page of the letter, or on the one before if that was the last there.
+        self.folder(p, folder, min(n, max(1, (len(ids)+19)//20)), reply)
         self.hidden(p, i)
 
     def hidden(self, p, i):
@@ -361,12 +377,12 @@ class Live(Forecast):
         super().relationship()
         self.verify("realm.save")
         client.page(reply, self.social, saved=True)
-        self.reject(client.request(SEND, draft), 400, "NOT_FRIENDS")
+        self.unsent(client, draft, "NOT_FRIENDS")
         for p, to in ((A, B), (B, A)):
             self.compose(p, "/mail/compose")
             self.read(p, 100)
             self.reject(self.clients[p].request(f"/mail/write/{to}"), 400, "NOT_FRIENDS")
-            self.reject(self.clients[p].request(SEND, self.form(p, to)), 400, "NOT_FRIENDS")
+            self.unsent(self.clients[p], self.form(p, to), "NOT_FRIENDS")
         self.reject(client.request("/mail/reply/100"), 400, "NOT_FRIENDS")
 
     def invalid(self):
@@ -375,7 +391,7 @@ class Live(Forecast):
         for key, length in (("subject", 100), ("body", 1000)):
             for text in ("", " \t\r\n\u00a0", CONTROLS, "🌲" * (length // 2) + "x", "x" * (length+1),
                          "x" * (length//2) + "\r\n" + "x" * (length//2)):
-                self.reject(client.request(SEND, {**valid, key: text}), 400, "INVALID_LETTER")
+                self.unsent(client, {**valid, key: text}, "INVALID_LETTER")
             for malformed in ("%", "%2", "%GG", "%80", "%C0%AF", "%ED%A0%80", "%F4%90%80%80", "%E2%82"):
                 wire = urlencode({**valid, key: "badescape"}).replace("badescape", malformed)
                 self.reject(raw_post(client, wire), 400, "INVALID_FORM")
@@ -383,8 +399,8 @@ class Live(Forecast):
             fields = [*valid.items(), (key, "3" if key == "to" else valid.get(key, 0))]
             self.reject(client.request(SEND, fields), 400, "INVALID_FORM")
         self.reject(client.request(SEND, dict(valid, rev=valid["rev"]+1)), 409, "STALE_FORM")
-        self.reject(client.request(SEND, dict(valid, to=A)), 400, "SELF_MAIL")
-        self.reject(client.request(SEND, dict(valid, to=C)), 400, "NOT_FRIENDS")
+        self.unsent(client, dict(valid, to=A), "SELF_MAIL")
+        self.unsent(client, dict(valid, to=C), "NOT_FRIENDS")
         for path in ("/mail/sent/4", "/mail/inbox/6", "/mail/inbox/0", "/mail/read/4294967296"):
             self.reject(client.request(path), 404, "NOT_FOUND")
 
@@ -393,8 +409,8 @@ class Live(Forecast):
         sender, owner, other = (self.clients[p] for p in PLAYERS)
         self.hidden(C, 100)
         for key, text in zip(("subject", "body"), SPLIT):
-            self.reject(sender.request(SEND, {**self.form(A, B), key: text + "x"}), 400, "INVALID_LETTER")
-        self.reject(sender.request(SEND, dict(self.form(A, B), rev=self.last[A]-1)), 409, "STALE_FORM")
+            self.unsent(sender, {**self.form(A, B), key: text + "x"}, "INVALID_LETTER")
+        self.unsent(sender, dict(self.form(A, B), rev=self.last[A]-1), "STALE_FORM", 409)
         for view in ("read", "reply"):
             self.reject(owner.request(f"/mail/{view}/100"), 404, "NOT_FOUND")
         self.reject(sender.request("/mail/reply/100"), 404, "NOT_FOUND")
@@ -454,7 +470,7 @@ def exercise(m):
             if live:
                 m.hidden(C, 1)
                 m.compose(C, "/mail/compose")
-                m.reject(m.clients[C].request(SEND, m.form(C, B)), 400, "INSUFFICIENT_GOLD")
+                m.unsent(m.clients[C], m.form(C, B), "INSUFFICIENT_GOLD")
 
     m.open(A, 100)
     require(m.rev == 103 and m.unread(B) == 100, "sender read has no effect")
@@ -494,7 +510,7 @@ def exercise(m):
     m.send(B, C, "QZ117!", "ZX117!")
     if live:
         m.compose(B, "/mail/write/3", C)
-        m.reject(m.clients[B].request(SEND, m.form(B, C)), 400, "INSUFFICIENT_GOLD")
+        m.unsent(m.clients[B], m.form(B, C), "INSUFFICIENT_GOLD")
         m.folders()
     final_state(m)
 

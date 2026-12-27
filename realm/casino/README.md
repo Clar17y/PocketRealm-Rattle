@@ -5,15 +5,15 @@
 Go to a town and choose **Casino** on the town page. The casino uses only gold inside the game. It has no other value and cannot be bought or cashed.
 
 1. Under **Gold Exchange**, trade turns for gold. One turn is one gold. There is no way back.
-2. Under **Roulette**, choose a place on the board, enter 1 to 1,000 gold and select **Place bet**. Corners of four numbers and pairs of neighbours are in two lists below the board. Each list has its own amount and its own button.
-3. The first bet starts a round for everybody at the table. You have 50 seconds to bet, up to twelve times. The wheel stops after 60 seconds, and the next round can start five seconds later.
+2. Under **Roulette**, choose a place on the board, enter 1 to 1,000 gold and select **Place bet**. The buttons **Bet 10**, **Bet 50** and **Bet 100** bet their own amount at once. Red, black, odd, even, the dozens and the columns light up their numbers. Corners of four numbers and pairs of neighbours are in two lists below the board. Each list has its own amount and its own buttons.
+3. The first bet starts a round for everybody at the table. You have 50 seconds to bet, up to twelve times. The page counts them down and then takes the buttons away. The wheel stops after 60 seconds, and the next round can start five seconds later. Your bets lie on the table as gold chips, those of others as silver ones. From four chips on a place, a number says how many there are.
 4. The page loads itself again when the wheel stops and when the next round can start. It remembers the amount of your last bet.
 
 A win returns 36 times the stake for a number, 18 times for a pair, 9 times for a corner, 3 times for a column or dozen, and twice the stake for red, black, odd or even. The stake is part of that sum. Zero wins only for bets that name it.
 
 **Live Bets** shows the bets of the whole group with names, also those of a player you blocked. **My Bets** keeps your last fifty finished bets, and the figure beside the title is what you won or lost with them. **Spin History** has the last twenty numbers. **Hot / Cold** counts the last 200. No number is ever due. The next one does not depend on them.
 
-In a private group all members share one table. While no round is running, an open page does not notice that somebody else has started one. If you want to bet together, agree on a moment or select **Look at the table again**. A solo character plays alone at its own table.
+In a private group all members share one table. While no round is running, an open page does not notice that somebody else has started one. If you want to bet together, select **Wait for the next round**. That page looks at the table every five seconds and shows the round as soon as somebody starts it. While it is open, your sign-in counts as used, so close it when you leave. A solo character plays alone at its own table.
 
 ## Goals, quests and rankings
 
@@ -29,7 +29,7 @@ If the browser loses a reply, open the casino again and look at **My Bets** befo
 
 You can hold at most 2,147,483,647 gold. If your winnings do not fit, they wait until you spend enough, and you cannot bet before that. If your save file is full, the game first drops sites that every opponent has left and gathering spots that are used up. If that is not enough, your winnings wait as well. The casino page then says so, and abandoning some sites makes room.
 
-Leave the computer's clock alone while you play. After it has been set back, a finished round stays closed, and an open payment waits until the clock reaches the end of that round again. If the clock is even behind the start of the last round, the casino is closed, a character with a bet in that round cannot play at all, and a group that was stopped cannot start again. This ends when the clock reaches that moment. The world bosses and events of a group keep times of their own. While the clock is behind one of them, the game may refuse its pages or not start at all. Correct the clock and start it again.
+Leave the computer's clock alone while you play. After it has been set back, the running game keeps its latest time, and the next round waits until the clock has caught up. Don't stop the game before then. After a restart with an earlier clock a finished round stays closed, and an open payment waits until the clock reaches the end of that round again. If the clock is even behind the start of the last round, the casino is closed, a character with a bet in that round cannot play at all, and a group cannot start again. The world bosses and events of a group keep times of their own, and a group cannot start while the clock is behind one of them. Correct the clock and start the game again.
 
 ## Backups and privacy
 

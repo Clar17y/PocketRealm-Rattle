@@ -25,8 +25,14 @@ ADDED = (
 SOURCES = (*TALENT_SOURCES, *ADDED)
 
 
+# The forms of the measured game did not name the prices yet.
+EARLIER = {
+    "c89df48a1b1413b985675849ed2fb62dff758086a78107a26eae64f8364347e1":
+        dict(requests_sha256="9d9e4e2dee23b8c0af67a27f878308fbc47e4e1a3a2fbd651a2a8ac21f737c0e")}
+
+
 def validate(run):
-    return recorded.validate(run, bench, bench.MODES, bench.METRICS, "first_templates_ns")
+    return recorded.validate(run, bench, bench.MODES, bench.METRICS, "first_templates_ns", EARLIER)
 
 
 def table(first, repeat):

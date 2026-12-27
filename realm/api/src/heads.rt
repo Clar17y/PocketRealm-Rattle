@@ -1,0 +1,283 @@
+//! Request fields grouped by route.
+
+use crate::{Call, Input, Refusal, check::Fields};
+use json::Json;
+
+pub type Checked = Result<Input, Refusal>;
+
+const SKILLS: &[&str] = &["melee", "ranged", "magic"];
+
+mod achievements;
+mod admin;
+mod auth;
+mod boss;
+mod casino;
+mod chat;
+mod combat;
+mod crafting;
+mod equipment;
+mod events;
+mod expedition;
+mod friends;
+mod gathering;
+mod guild;
+mod hp;
+mod inventory;
+mod leaderboard;
+mod player;
+mod pvp;
+mod resources;
+mod shop;
+mod skillpoints;
+mod support;
+mod templates;
+mod training;
+mod travel;
+mod vex;
+
+// Keep the names of the original routes, but call each distinct field checker directly.
+macro_rules! checks {
+    ($($group:ident::$name:ident $(=> [$($alias:ident),+])?,)*) => {
+        #[allow(non_camel_case_types)]
+        pub enum Head {
+            $($name,)*
+        }
+
+        #[allow(non_upper_case_globals)]
+        impl Head {
+            $($($(pub const $alias: Head = Head::$name;)+)?)*
+
+            pub fn check(&self, call: &Call) -> Checked {
+                match self {
+                    $(Head::$name => $group::$name(call),)*
+                }
+            }
+        }
+    };
+}
+
+checks! {
+    self::empty => [get_achievements, get_title, get_unclaimed_count, get_events_active, get_events_templates,
+        post_expedition_fill, post_expedition_reset_cooldowns, get_mobs, get_scheduler_status, get_seasons,
+        get_zones, post_zones_discover_all, get_characters, post_resend_verification, get_season_archives,
+        get_bestiary, get_bosses, get_expeditions, get_boss_active, get_roulette_history, get_roulette_round,
+        get_roulette_stats, get_recipes, post_init, get_events, get_expedition_active, get_cooldowns,
+        get_expedition_shop, get_friends, get_block, get_mail_unread_count, get_requests_incoming,
+        get_requests_outgoing, get_bootstrap, get_guild, get_hp, post_recover, get_inventory,
+        post_repair_equipped, get_stash, get_categories, get_public_summary, get_player, get_attributes,
+        get_buffs, get_equipment, get_skills, get_status, get_ladder, get_notifications,
+        get_notifications_count, get_notifications_scouts, get_notifications_scouts_count, get_rating,
+        get_quests, post_bonus, get_resources, get_seasons_active, get_archives, get_shop, get_skillpoints,
+        post_respec, get_templates, get_templates_active, get_cooldown, get_turns, get_exchanges, get_travel,
+        get_health, get_live, get_ready],
+    self::raw_id => [post_achievements_id_claim, post_events_id_cancel, post_seasons_id_activate,
+        post_seasons_id_bootstrap, post_seasons_id_end, post_seasons_id_evaluate_rewards,
+        post_seasons_id_merge, delete_block_id, delete_mail_id, get_mail_id, post_requests_id_accept,
+        post_requests_id_decline, delete_friends_id, get_id_profile, post_id_spar, delete_guild_id,
+        get_guild_id, get_id_contracts, post_id_join, post_id_leave, get_id_projects, post_id_request,
+        get_id_requests, get_id_specialization, get_id_upgrades, get_id_hall_of_fame, delete_templates_id,
+        post_id_activate],
+    self::pagination => [get_boss_history, get_expedition_history, get_pvp_history],
+    self::checked_id => [get_boss_id, get_logs_id, get_logs_id_fights, get_events_id, get_expedition_id,
+        post_id_abandon, post_id_auto_resolve, post_id_force_round, post_id_force_start, post_id_recover,
+        post_expedition_id_signup, post_quests_id_claim, post_id_reroll],
+    self::item => [post_salvage, post_repair, post_use],
+    self::item_batch => [post_salvage_batch, post_sell_bulk, post_stash_deposit_batch,
+        post_stash_withdraw_batch],
+    self::target => [post_block, post_request, post_challenge, post_scout],
+
+    achievements::put_title,
+
+    admin::get_analytics_balance,
+    admin::get_analytics_latency,
+    admin::get_analytics_latency_actions,
+    admin::post_boss_spawn,
+    admin::post_encounter_spawn,
+    admin::post_events_spawn,
+    admin::post_guild_treasury,
+    admin::post_items_grant,
+    admin::get_items_templates,
+    admin::zone_filter => [get_mob_families, get_resource_nodes],
+    admin::post_player_attributes,
+    admin::post_player_level,
+    admin::post_player_xp,
+    admin::post_premium_grant,
+    admin::post_resource_nodes_spawn,
+    admin::post_seasons,
+    admin::post_set_skill_level,
+    admin::post_set_skill_levels,
+    admin::post_tokens_grant,
+    admin::post_turns_grant,
+    admin::post_zones_teleport,
+
+    auth::credentials => [change_email, login],
+    auth::change_password,
+    auth::forgot_password,
+    auth::join_season,
+    auth::post_logout,
+    auth::refresh,
+    auth::register,
+    auth::reset_password,
+    auth::post_switch_player,
+    auth::verify_email,
+
+    boss::get_id_round_num,
+    boss::post_boss_id_signup,
+
+    casino::exchange_turns,
+    casino::bet,
+
+    chat::get_activity_npc_reaction,
+    chat::get_chat_history,
+
+    combat::get_logs,
+    combat::get_sites,
+    combat::post_sites_abandon,
+    combat::site => [post_sites_id_abandon, post_sites_id_auto_resolve, post_sites_id_start_room],
+    combat::post_sites_id_round,
+
+    travel::fight,
+    travel::estimate_exploration,
+    travel::explore,
+    travel::travel,
+
+    crafting::post_craft,
+    crafting::forge => [post_forge_reroll, post_forge_upgrade],
+
+    equipment::post_equip,
+    equipment::post_unequip,
+
+    events::get_zone_zone_id,
+
+    expedition::post_launch,
+    expedition::post_shop_purchase,
+    expedition::patch_id_heal_target,
+    expedition::patch_id_target,
+
+    friends::post_mail,
+    friends::mail_page => [get_mail_inbox, get_mail_sent],
+    friends::post_request_search,
+
+    gathering::post_mine,
+    gathering::get_nodes,
+
+    guild::found_guild,
+    guild::get_search,
+    guild::change_guild,
+    guild::member => [post_id_demote, post_id_kick, post_id_promote, post_id_transfer],
+    guild::get_id_log,
+    guild::post_id_projects_start,
+    guild::contribute_materials,
+    guild::contribute_turns,
+    guild::membership_request => [post_id_requests_request_id_accept, post_id_requests_request_id_reject],
+    guild::specialization => [respec_path, choose_path],
+    guild::post_id_upgrades_activate,
+
+    hp::post_hp_rest,
+    hp::get_rest_estimate,
+
+    inventory::post_loot_claim,
+    inventory::get_loot_session_id,
+    inventory::stack => [post_sell, post_stash_deposit, post_stash_withdraw],
+    inventory::delete_inventory_id,
+
+    leaderboard::get_crowns,
+    leaderboard::get_category,
+
+    player::spend_attribute_points,
+    player::change_settings,
+    player::claim_starter_weapon,
+    player::advance_tutorial,
+
+    pvp::get_history_match_id,
+    pvp::post_notifications_read,
+    pvp::post_notifications_scouts_read,
+
+    resources::get_estimate,
+    resources::post_resources_rest,
+
+    shop::post_purchase_item_id,
+
+    skillpoints::post_allocate,
+
+    support::tickets => [list_tickets, export_tickets],
+    support::open_ticket,
+    support::change_ticket,
+
+    templates::create_template,
+    templates::change_template,
+
+    training::post_fight,
+
+    vex::post_exchanges_exchange_key_purchase,
+}
+
+fn empty(_call: &Call) -> Checked {
+    Ok(Input::Empty)
+}
+
+const ATTRIBUTES: &[&str] = &["vitality", "strength", "dexterity", "intelligence", "luck", "evasion"];
+
+fn string(value: &Json, key: &str) -> Option<String> {
+    match value.get(key) {
+        Some(Json::Text(text)) => Some(text.clone()),
+        _ => None,
+    }
+}
+
+/// Unconstrained path parameters are already strings from the router.
+fn address(call: &Call, key: &str) -> String {
+    string(&call.address, key).unwrap_or_default()
+}
+
+fn raw_id(call: &Call) -> Checked {
+    Ok(Input::Id { id: address(call, "id") })
+}
+
+fn checked_id(call: &Call) -> Checked {
+    Ok(Input::Id { id: uuid(call)? })
+}
+
+fn page(query: &mut Fields) -> f64 {
+    query.at("page").given().map(|it| it.coerced().least(1).get()).unwrap_or(1.0)
+}
+
+fn page_size(query: &mut Fields) -> f64 {
+    query.at("pageSize").given().map(|it| it.coerced().least(1).most(50).get()).unwrap_or(10.0)
+}
+
+fn pagination(call: &Call) -> Checked {
+    let mut query = Fields::new(&call.query);
+    let page = page(&mut query);
+    let page_size = page_size(&mut query);
+    query.end()?;
+    Ok(Input::Pagination { page, page_size })
+}
+
+fn target(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let target_id = body.at("targetId").text().uuid().get();
+    body.end()?;
+    Ok(Input::Target { target_id })
+}
+
+fn uuid(call: &Call) -> Result<String, Refusal> {
+    let mut address = Fields::new(&call.address);
+    let id = address.at("id").text().uuid().get();
+    address.end()?;
+    Ok(id)
+}
+
+fn item(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let item_id = body.at("itemId").text().uuid().get();
+    body.end()?;
+    Ok(Input::Item { item_id })
+}
+
+fn item_batch(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let item_ids = body.at("itemIds").list(1, 50, |item| item.text().uuid().get());
+    body.end()?;
+    Ok(Input::Items { item_ids })
+}

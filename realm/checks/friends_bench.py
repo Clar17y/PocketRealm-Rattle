@@ -77,13 +77,18 @@ def schedule():
                                  members_sha256=sha256(members).hexdigest())
 
 
+def unranked(html):
+    """The first page without its rankings, where every visitor can read the names of the group."""
+    return re.sub(r'<section id="rankings".*?</section>(?=<section class="tiles" id="features">)', "", html, flags=re.S)
+
+
 def record(responses, headers, page, client=None, *, peer=None):
     """Mask only the current owner's path attributes and hidden form controls."""
     html = page.html
     require(headers.get_content_type() == "text/html", "HTML response")
     require("Set-Cookie" not in headers, "unexpected session change")
-    owner = client.name if client else None
-    require(all(n not in html for n in NAMES if n not in (owner, peer)), "unexpected player")
+    owner, shown = (client.name, html) if client else (None, unranked(html))
+    require(all(n not in shown for n in NAMES if n not in (owner, peer)), "unexpected player")
     if client:
         base = client.base + "/"
         require(html.count(f"<button>Sign out · {client.name}</button>") == 1 and

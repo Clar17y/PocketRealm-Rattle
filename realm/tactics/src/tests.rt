@@ -1,6 +1,6 @@
 #![dialect(Rust)]
 
-use super::{Battle, alone, ambush, cast, hunt, hunt_changed, pattern, threshold, F};
+use super::{Battle, Might, alone, ambush, cast, hunt, hunt_changed, pattern, threshold, F};
 use rotations::{Slot, plain};
 
 // Unit tests supply all definitions independently of the simulated levels.
@@ -208,7 +208,9 @@ fn cleanse_spares_other_targets_physical_damage_and_weaker_magic() {
     };
     let mut active = vec![entry(35,false,0), entry(25,false,0), entry(35,true,0),
         entry(33,false,5), entry(13,false,12), entry(30,false,8), entry(30,true,9)];
-    super::cleanse(&mut active);
+    let mut removed = [""; 4];
+    super::cleanse(&mut active, &mut removed);
+    assert_eq!(removed, ["Enfeeble", "Suppressed", "Burn", ""]);
     assert_eq!(active.iter().map(|a| (a.effect.name,a.enemy)).collect::<Vec<_>>(),
         [("Enfeeble",true), ("Death Mark",false), ("Bleed",false), ("Burn",true)]);
 }
@@ -445,4 +447,65 @@ fn rewarded_light_template_matches_direct_and_automatic_fights() {
         assert_eq!(battle.fight, elite);
         assert_eq!((a.to_bits(), b.to_bits()), (x.to_bits(), y.to_bits()));
     }
+}
+
+#[test]
+fn iron_skin_never_hurts_and_shows_under_heavy_armour() {
+    let s = attributes::Stats { vitality:40, ..attributes::starter() };
+    let mut worn = [0; 12];
+    let mut longer = 0;
+    // No armour, the Ethereal Robes, a Spectral Robe and a Mithril Warplate.
+    for chest in [0, 36, 0xff00 | 116, 0xff00 | 104] {
+        worn[3] = chest;
+        let hero = styles::rewarded(&s, 300, 1, 0, &worn, styles::PLAIN, false).unwrap();
+        for mob in [0, 3, 14, 78, 82, 101] {
+            let m = roster::mob(mob).unwrap();
+            let fight = |iron| hunt_changed(&s, 300, 103, 53, 1, 0, &worn, styles::PLAIN, m, 0, 0, 90 + mob,
+                &[plain(0)], &talents::EMPTY, &NONE, Might { iron, ..alone() }).unwrap();
+            let (usual, iron) = (fight(false), fight(true));
+            assert!(iron.fight.hp >= usual.fight.hp && iron.fight.rounds >= usual.fight.rounds);
+            // Ten percent of less than ten points round down to nothing.
+            if hero.defence < 10 { assert_eq!(usual, iron); }
+            if iron.fight.rounds > usual.fight.rounds { longer += 1; }
+        }
+    }
+    // The difference is small. Only the warplate survives more rounds.
+    assert_eq!(longer, 3);
+}
+
+#[test]
+fn snapshots_precede_interrupted_payment_and_separate_each_tick() {
+    use super::Kind::*;
+    let b = run(0, 1, &[plain(15)], 1, 30, 20, 1, &NONE);
+    assert_eq!(b.events.len(), 2);
+    let [hit, fall] = [b.events[0], b.events[1]];
+    assert_eq!((hit.kind, fall.kind, hit.enemy, fall.enemy), (Hit, Fall, true, true));
+    assert_eq!(hit.hp, fall.hp);
+    assert_eq!((fall.stamina, fall.mana), (30f64.to_bits(), 20f64.to_bits()));
+    assert_eq!((b.fight.stamina, b.fight.mana), (5, 10));
+    assert!(hit.check.is_some() && fall.check.is_none());
+    let b = run(0, 44, &[plain(24)], 125, 100, 50, 20, &NONE);
+    let tick = b.events.last().unwrap();
+    assert_eq!((tick.kind, tick.tick, tick.damage, tick.hp[1]), (Harm, "Bleed", 4, 0));
+    let b = run(25, 1, &actions(&[30, 21, 43, 44]), 50, 100, 100, 20, &NONE);
+    assert!(b.events.iter().any(|e| e.kind == Miss && !e.enemy && e.check.is_some()));
+    assert!(b.events.iter().any(|e| e.kind == Recovery && e.round == 2));
+    assert!(b.events.iter().any(|e| e.kind == Spell && e.enemy && e.gain == 8));
+    assert_eq!(b.steps[0].effects[0].duration, 2);
+}
+
+#[test]
+fn capped_dose_uses_post_cost_fraction_and_recording_is_observational() {
+    let simulate = |record| super::ambush_detail(&attributes::starter(), 125, F::new(97.5),
+        F::new(9.0), 1, 0, &[0; 12], styles::PLAIN, roster::mob(0).unwrap(), 0, 0,
+        44, &[plain(7)], &ALL, &[1;14], alone(), record).unwrap();
+    let (mut b, s, m) = simulate(true);
+    let (quiet, qs, qm) = simulate(false);
+    assert_eq!(b.events[0].gain, 11);
+    assert_eq!(b.events[0].stamina, 103f64.to_bits());
+    assert!(b.events.len() <= super::MAX_EVENTS && quiet.events.is_empty());
+    b.events.clear();
+    assert_eq!(b, quiet);
+    assert_eq!((s.to_bits(), m.to_bits()), (qs.to_bits(), qm.to_bits()));
+    assert_eq!(super::absorbed(5, F::new(1.5), 70), 3);
 }

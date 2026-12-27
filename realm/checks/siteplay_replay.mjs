@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {parseArgs} from 'node:util';
+import {poolBits} from './tactics-reference.mjs';
 import {revision} from '../../inventory/pinned.mjs';
 import {HOUR, START, kinds, reference} from './siteplay-reference.mjs';
 
@@ -128,12 +129,42 @@ function inspect(r, templates) {
 }
 
 const base = {gear:bare, profile:tank, levels:veteran};
+// A separate projection leaves the historical result and cursor record
+// unchanged. Include every hit check (also the first miss of a cascade),
+// the dose before regeneration, and strength of each surviving effect.
+const detailRequests = [], detailAnswers = [], detailDigest = createHash('sha256');
+function details(r) {
+  const words = [], chances = new Set();
+  function odds(e) {
+    chances.add(words.length+2);
+    words.push(e.attackerHitScore ?? e.mobHitScore,e.defenderAvoidScore ?? e.playerAvoidScore,
+      e.hitChance === undefined ? '-' : poolBits(e.hitChance),
+      e.hitRollValue === undefined ? '-' : poolBits(e.hitRollValue));
+  }
+  for (const {result} of r.seen) {
+    const {phases} = result.roundLog, [after] = result.participantResults;
+    const blows = phases.playerAttacks.filter(e => e.entryType === 'attack')
+      .flatMap(e => [e,...e.splashCascade ?? []]);
+    words.push(poolBits(after.potionsConsumed[0]?.healAmount ?? 0),blows.length);
+    for (const e of blows) odds(e);
+    for (const move of phases.mobActions) for (const target of move.targets) odds(target);
+    for (const e of [...result.mobsAfter.flatMap(m => m.activeEffects),...after.activeEffectsAfter]) {
+      words.push(e.stat,e.stat === 'attackPercent' ? Math.round(e.modifier*100) : e.modifier,e.damagePerRound ?? 0);
+    }
+  }
+  detailRequests.push('D'+r.request.slice(1));
+  detailAnswers.push('\t'+words.join('\t'));
+  // The system's pow decides the last bit of a hit chance. The probe must give the same one, the digest leaves it out.
+  detailDigest.update(words.filter((_,i) => !chances.has(i)).join('\t')+'\n');
+}
+
 async function run(args) {
   const test = {...base, templates:[[]], seed:Math.imul(requests.length+1,0x9e3779b1) >>> 0, ...args};
   const r = await play(test);
   r.auto = test.manual === false;
   assert.equal(r.error,null);
   assert.ok(r.seen.length > 0);
+  details(r);
   requests.push(r.request);
   answers.push(r.reply);
   inspect(r,test.templates);
@@ -440,7 +471,32 @@ function compare(output) {
   }
 }
 const input = [...requests,...refused].join('\n') + '\n', output = answers.join('\n') + '\n';
-if (compared) compare(execFileSync(positionals[0],[],{input, encoding:'utf8', env:{}, timeout:300_000, maxBuffer:2**29}));
+const replies = input => execFileSync(positionals[0],[],{input, encoding:'utf8', env:{}, timeout:300_000, maxBuffer:2**29});
+const hash = text => createHash('sha256').update(text).digest('hex');
+if (compared) compare(replies(input));
+
+function compareDetails(output) {
+  const lines = output.split('\n');
+  assert.equal(lines.pop(),'');
+  assert.equal(lines.length,detailAnswers.length);
+  for (const [i,wanted] of detailAnswers.entries()) {
+    if (wanted === lines[i]) continue;
+    const expected = wanted.split('\t'), got = lines[i].split('\t');
+    const j = expected.findIndex((field,k) => field !== got[k]);
+    throw Error('room detail '+i+' field '+j+' expected '+expected[j]+' got '+got[j]+' for '+detailRequests[i]);
+  }
+}
+const detailOutput = detailAnswers.join('\n') + '\n';
+// The recorded result says nothing of these rows, so their number and digest are frozen here.
+assert.deepEqual([detailAnswers.length,detailDigest.digest('hex')],
+  [4963,'b033993dc6c9e8125b3d795d8d74b39ecdc9d9d5d4f2a35aadd0c288c84b5c1c']);
+if (compared) compareDetails(replies(detailRequests.join('\n') + '\n'));
+// The dose, the number of blows, the four numbers of the first blow and the last word of the first fight.
+const detail = detailAnswers[0].split('\t'), others = detailOutput.slice(detailAnswers[0].length);
+for (const at of [1,2,3,4,5,6,detail.length-1]) {
+  assert.throws(() => compareDetails(detail.with(at,'999999').join('\t')+others),new RegExp('^Error: room detail 0 field '+at+' '));
+}
+assert.throws(() => compareDetails(others.slice(1)));
 
 // The comparison itself must notice single wrong words.
 const right = output + refused.map(() => 'ERR\trefused\n').join('');
@@ -457,7 +513,6 @@ wrong(output + refused.map(() => 'OK\n').join(''),/must be refused/);
 // The same fight without its events.
 wrong(right.split('\n').with(forgotten.row,forgotten.reply).join('\n'),new RegExp('^Error: row '+(forgotten.row+1)+' '));
 
-const hash = text => createHash('sha256').update(text).digest('hex');
 console.log(JSON.stringify({revision, compared, requests:requests.length, refused:refused.length, controls,
   variants:variants.size, actions:executed.size, moves:moves.size, drunk, counts:Object.fromEntries(Object.entries(counts).sort()),
   input_sha256:hash(input), output_sha256:hash(output)}));

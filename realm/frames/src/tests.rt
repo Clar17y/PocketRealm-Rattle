@@ -1,0 +1,51 @@
+#![dialect(Rust)]
+
+use super::*;
+
+#[test]
+fn every_split_with_an_interleaved_ping() {
+    let wire = [
+        1, 129, 1, 2, 3, 4, 0xe3,
+        137, 128, 7, 7, 7, 7,
+        128, 130, 2, 1, 3, 4, 0x80, 0xad,
+    ];
+    for split in 0..=wire.len() {
+        let mut reader = Reader::new(3);
+        let mut events = Vec::new();
+        for mut block in [&wire[..split], &wire[split..]] {
+            while !block.is_empty() {
+                let (n, event) = reader.read(block).unwrap();
+                assert!(n > 0);
+                if let Some(event) = event { events.push((event.kind, event.bytes)); }
+                block = &block[n..];
+            }
+        }
+        assert_eq!(events, vec![(PING, vec![]), (TEXT, vec![0xe2, 0x82, 0xac])]);
+    }
+}
+
+/// A text without letters, which every open stream accepts.
+const EMPTY: [u8; 6] = [129, 128, 0, 0, 0, 0];
+
+#[test]
+fn nothing_is_read_after_a_close() {
+    let mut reader = Reader::new(1);
+    assert!(matches!(reader.read(&EMPTY), Ok((6, Some(_)))));
+    assert!(matches!(reader.read(&[136, 128, 0, 0, 0, 0]), Ok((6, Some(_)))));
+    assert!(matches!(reader.read(&EMPTY), Err(1002)));
+}
+
+#[test]
+fn lengths_and_terminal_errors() {
+    let mut reader = Reader::new(1);
+    assert!(matches!(reader.read(&[1, 129, 0, 0, 0, 0, 65, 128, 129]), Err(1009)));
+    assert!(matches!(reader.read(&EMPTY), Err(1002)));
+    assert!(matches!(Reader::new(1).read(&[129, 1]), Err(1002)));
+    let mut reader = Reader::new(1);
+    assert!(matches!(reader.read(&[129, 129, 0, 0, 0, 0, 255]), Err(1007)));
+    assert!(matches!(reader.read(&EMPTY), Err(1002)));
+    assert!(encode(CLOSE, &[3, 237]).is_none());
+    assert!(encode(PONG, &[0; 125]).is_some());
+    assert!(encode(PONG, &[0; 126]).is_none());
+    assert_eq!(encode(TEXT, b"Hi").unwrap(), [129, 2, 72, 105]);
+}

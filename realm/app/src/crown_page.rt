@@ -1,0 +1,149 @@
+//! Crowns and the hall of fame beside the rankings.
+use crate::page::{amount, escape_html};
+use crate::rankings;
+use crate::rank_page::{METRICS, PROFIT};
+use crate::season_store::{Book, CATEGORIES};
+use seasons::{ENDED, Medals};
+use std::fmt::Write;
+
+/// The groups of the crown categories, by their number in the seasons.
+pub const GROUPS: [&str; 7] = ["PvP", "Combat", "Skills", "Crafting", "Gathering", "Progression", "Casino"];
+
+/// The label of a crown category.
+pub fn category(number: u32) -> &'static str { rankings::BOARDS.get(number as usize).map_or("", |&metric| METRICS[metric].1) }
+
+/// A score of a crown category. Only a casino profit can stand for a loss.
+pub fn score(number: u32, value: u64) -> String {
+    if rankings::BOARDS.get(number as usize) != Some(&PROFIT) { return amount(value); }
+    let (loss, size) = casino::signed(value);
+    format!("{}{}", if loss { "-" } else { "" }, amount(size))
+}
+
+pub fn tabs(out: &mut String, current: &str, board: &str) {
+    out.push_str(r#"<div class="rank-filters"><nav aria-label="Ranking views">"#);
+    for (path, label) in [("/crowns", "Crowns"), ("/weekly", "Weekly"), ("/leaderboard", "Leaderboards"), ("/hall-of-fame", "Hall of Fame")] {
+        let here = if path == current { r#" aria-current="true""# } else { "" };
+        let suffix = if matches!(path, "/weekly" | "/leaderboard") && path != current { board } else { "" };
+        let _ = write!(out, r#"<a href="{}{}"{}>{}</a>"#, path, suffix, here, label);
+    }
+    out.push_str("</nav></div>");
+}
+
+/// Gold, silver and bronze. Nothing without a crown.
+pub fn chips(out: &mut String, count: [u32; 3]) {
+    let total: u64 = count.iter().map(|n| *n as u64).sum();
+    if total == 0 { return; }
+    let total = format!("{} crown{}", amount(total), if total == 1 { "" } else { "s" });
+    let _ = write!(out, r#"<span class="crowns" aria-label="{}"><b>G {}</b><b>S {}</b><b>B {}</b><b>{}</b></span>"#,
+        total, count[0], count[1], count[2], total);
+}
+
+/// One character with its crowns.
+pub struct Holder {
+    pub member: u32,
+    pub name: String,
+    pub title: Option<badges::Definition>,
+    pub level: u32,
+    /// Gold, silver and bronze.
+    pub count: [u32; 3],
+    pub groups: [u32; 7],
+}
+
+fn row(out: &mut String, rank: u32, h: &Holder, group: u32, mine: bool) {
+    let medal = match rank { 1 => "🥇", 2 => "🥈", 3 => "🥉", _ => "" };
+    let _ = write!(out, r#"<article data-place="{}"{}><strong class="rank-place"><span aria-hidden="true">{}</span>#{}</strong>
+<div><h3><bdi>{}</bdi>{}</h3>"#, rank, if mine { r#" class="rank-me""# } else { "" }, medal, rank, escape_html(&h.name),
+        if mine { " <small>You</small>" } else { "" });
+    crate::badge_page::ranked(out, h.title.as_ref());
+    let _ = write!(out, r#"Level {} · {}</div><div class="rank-score">"#, h.level, GROUPS.get(group as usize).copied().unwrap_or(""));
+    chips(out, h.count);
+    out.push_str("</div></article>");
+}
+
+/// Everybody with a crown, in all realms. `own` is the character of a member.
+pub fn collectors(holders: &[Holder], own: Option<usize>, around: bool, crowned: u32) -> String {
+    let rows: Vec<Medals> = holders.iter().enumerate().map(|(i, h)| Medals {
+        id:i as u32, name:h.name.clone(), groups:h.groups.map(u64::from),
+        count:seasons::Count { total:h.count.iter().map(|n| *n as u64).sum(), gold:h.count[0] as u64, silver:h.count[1] as u64, bronze:h.count[2] as u64 },
+    }).collect();
+    let ranked = seasons::collectors(&rows);
+    let mine = own.and_then(|own| ranked.iter().position(|row| row.id == own as u32));
+    let (start, stop) = seasons::page(ranked.len() as u32, mine.map(|i| i as u32), None, around);
+    let mut out = String::new();
+    tabs(&mut out, "/crowns", "");
+    let _ = write!(out, "<p>On Monday at 00:00 UTC the three best gains of the week in every category win a crown.{}</p>", notice(crowned));
+    let _ = write!(out, r#"<section data-total="{}" data-rank="{}" class="panel" aria-label="Crown Collectors">"#,
+        ranked.len(), mine.map_or(0, |i| i + 1));
+    if ranked.is_empty() { out.push_str("<p>No crowns awarded yet.</p></section>"); return out; }
+    let _ = write!(out, r#"<div class="row"><h2>Crown Collectors</h2><span>{} collector{} ranked</span></div>"#,
+        ranked.len(), if ranked.len() == 1 { "" } else { "s" });
+    let mut show = |out: &mut String, i: usize| {
+        let r = &ranked[i];
+        row(out, r.rank, &holders[r.id as usize], r.top.first().map_or(7, |top| top.0), Some(i) == mine);
+    };
+    for i in start as usize..stop as usize { show(&mut out, i); }
+    if let Some(i) = mine {
+        if i >= stop as usize { out.push_str("<h2>Your rank</h2>"); show(&mut out, i); }
+        let (path, label) = if around { ("/crowns", "Back to Top") } else { ("/crowns/me", "View My Rank") };
+        let _ = write!(out, r#"<p><a href="{}">{}</a></p>"#, path, label);
+    }
+    out.push_str("</section>");
+    out
+}
+
+/// What the last weekly run gave, in the original's words.
+pub fn notice(crowned: u32) -> String {
+    if crowned == 0 { return String::new(); }
+    format!(" <strong>Weekly crowns awarded! {} crown{} earned this week.</strong>", amount(crowned as u64), if crowned == 1 { "" } else { "s" })
+}
+
+/// The seasons that are over, the one that was planned to end last first.
+fn past(book: &Book) -> Vec<u32> {
+    let mut list: Vec<u32> = (1..=book.seasons.len() as u32).filter(|n| book.seasons[*n as usize - 1].status >= ENDED).collect();
+    list.sort_by_key(|n| std::cmp::Reverse((book.seasons[*n as usize - 1].ends, *n)));
+    list
+}
+
+/// The final places that the rewards of a season name.
+pub fn hall(book: &Book, wanted: Option<u32>) -> Result<String, &'static str> {
+    let list = past(book);
+    let shown = match wanted {
+        Some(n) if list.contains(&n) => Some(n),
+        Some(_) => return Err("NOT_FOUND"),
+        None => list.first().copied(),
+    };
+    let mut out = String::new();
+    tabs(&mut out, "/hall-of-fame", "");
+    let Some(shown) = shown else {
+        out.push_str(r#"<section class="panel"><p>No seasonal results are archived yet.</p></section>"#);
+        return Ok(out);
+    };
+    out.push_str(r#"<div class="rank-filters"><nav aria-label="Season">"#);
+    for n in &list {
+        let here = if *n == shown { r#" aria-current="page""# } else { "" };
+        let _ = write!(out, r#"<a href="/hall-of-fame/{}"{}>{}</a>"#, n, here, escape_html(&book.season(*n)?.name));
+    }
+    out.push_str("</nav></div>");
+    let s = book.season(shown)?;
+    // The original sorts by the name of the category.
+    let mut order: Vec<u32> = (0..CATEGORIES as u32).collect();
+    order.sort_by_key(|c| slug(*c));
+    let mut empty = true;
+    for c in order {
+        let rows = s.hall(c);
+        if rows.is_empty() { continue; }
+        empty = false;
+        let _ = write!(out, r#"<section class="panel" data-category="{}"><h2>{}</h2>"#, slug(c), category(c));
+        for (place, actor, value) in rows {
+            let name = s.seat(actor).map_or("", |seat| seat.name.as_str());
+            let _ = write!(out, r#"<article data-place="{}" data-value="{}"><strong class="rank-place">#{}</strong><div><h3><bdi>{}</bdi></h3>{} points</div><div class="rank-score">Legend</div></article>"#,
+                place, value, place, escape_html(name), score(c, value));
+        }
+        out.push_str("</section>");
+    }
+    if empty { out.push_str(r#"<section class="panel"><p>No hall of fame entries recorded for this season.</p></section>"#); }
+    Ok(out)
+}
+
+/// The original's name of a category, in addresses and for its order.
+pub fn slug(number: u32) -> &'static str { rankings::BOARDS.get(number as usize).map_or("", |&metric| METRICS[metric].0) }

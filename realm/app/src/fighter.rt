@@ -1,0 +1,70 @@
+//! What a character brings into a fight that is played again on load. Rooms
+//! with a template and training fights keep it in the same words.
+use crate::playbook::field as word;
+use crate::state::{BAD_SAVE, Game, Outcome};
+use crate::{attire, discipline, gear, rack, world_store};
+use std::fmt::Write;
+use std::str::Split;
+
+#[derive(Clone)]
+pub struct Fighter {
+    pub stats: attributes::Stats,
+    pub worn: attire::Worn,
+    pub form: styles::Form,
+    pub mask: u32,
+    pub level: u32,
+    pub hp: u32,
+    pub stamina: u32,
+    pub mana: u32,
+}
+
+/// The active template, or Light Attack without one.
+pub fn plan(g: &Game, now: u64) -> Outcome<Vec<rotations::Slot>> {
+    if g.templates.get(g.templates.active).is_some_and(|t| t.updated > now) { return Err("CLOCK_RANGE"); }
+    let mut slots = g.templates.current().to_vec();
+    if slots.is_empty() { slots.push(rotations::plain(0)); }
+    Ok(slots)
+}
+
+fn values(s: &attributes::Stats) -> [u32; 6] {
+    [s.vitality, s.strength, s.dexterity, s.intelligence, s.luck, s.evasion]
+}
+
+impl Fighter {
+    pub fn new(g: &mut Game, now: u64) -> Outcome<Self> {
+        let v = camp::view(&g.hero, now)?;
+        // Capture broken hands even for players who never claimed a weapon.
+        g.practice.get_or_insert_with(|| discipline::Practice::new(now));
+        Ok(Self { stats:g.stats, worn:rack::worn(g), form:discipline::form(g), mask:gear::mask(g), level:g.hero.melee,
+            hp:v.hp, stamina:v.stamina, mana:v.mana })
+    }
+
+    pub fn encode(&self, text: &mut String) {
+        for n in values(&self.stats).iter().chain(&self.worn) { let _ = write!(text, " {}", n); }
+        let _ = write!(text, " {} {} {} {} {} {} {} {}", self.form.ranged, self.form.magic, self.form.broken,
+            self.mask, self.level, self.hp, self.stamina, self.mana);
+    }
+
+    pub fn decode(x: &mut Split<'_, char>) -> Outcome<Self> {
+        let stats = attributes::Stats { vitality:word(x)?, strength:word(x)?, dexterity:word(x)?,
+            intelligence:word(x)?, luck:word(x)?, evasion:word(x)? };
+        let mut worn = attire::EMPTY;
+        for n in &mut worn { *n = word(x)?; }
+        let form = styles::Form { ranged:word(x)?, magic:word(x)?, broken:word(x)? };
+        let hero = Self { stats, worn, form, mask:word(x)?, level:word(x)?, hp:word(x)?, stamina:word(x)?, mana:word(x)? };
+        if hero.mask > 15 { return Err(BAD_SAVE); }
+        Ok(hero)
+    }
+
+    /// A reset can lower attributes after a fight, even within the same millisecond.
+    pub fn check(&self, g: &Game, at: u64, room: bool) -> Outcome<()> {
+        let now = rack::levels(g);
+        if g.practice.is_none() || self.level == 0 || self.level > now.melee
+            || self.form.ranged > now.ranged || self.form.magic > now.magic
+            || (at > g.wares.reset_at && values(&self.stats).iter().zip(values(&g.stats)).any(|(&then, now)| then > now))
+            || !attributes::extended(&self.stats, g.origin.is_some() || g.hero.respent, g.paid.through(at)) { return Err(BAD_SAVE); }
+        if self.mask != 0 { world_store::snapshot(g, at, self.level, self.mask)?; }
+        attire::validate(g, self.level, self.mask, &self.worn, self.form, room, now.character, at)?;
+        Ok(())
+    }
+}

@@ -9,6 +9,7 @@ import subprocess
 import sys
 
 from compare import ROOT, canonical, check, request
+from hunt_compare import before_history
 from gear_restart import supplies
 from lifecycle import NOW, fixture, ok, preserved, reject
 from pack_restart import packed, storage
@@ -42,7 +43,7 @@ def start(row):
 
 def verify(save, row, expected, revision, digest):
     """Read the PR8 wrapper and independent stock positions in PR5..PR7."""
-    data = save.read_bytes()
+    data = before_history(save.read_bytes())
     digest.update(data)
     n = len(row["after"]["sessions"])
     if n:

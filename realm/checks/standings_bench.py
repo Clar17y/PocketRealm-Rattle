@@ -16,7 +16,7 @@ from time import perf_counter_ns
 import friend_restart as party
 from artisan_restart import starter_path
 from friend_restart import require
-from friends_bench import FIRST, METRICS, credentials, record, sensitive
+from friends_bench import FIRST, METRICS, credentials, record, sensitive, unranked
 from journey_bench import CYCLES, GROUPS, WARMUPS, checked_binary, level
 
 
@@ -68,7 +68,7 @@ def visits(members):
                      for place, i in enumerate(order[first:first+25], first+1))
         return Visit(mode, actor, ROOT+path, (len(order), rank, scores[actor] if rank else 0), rows)
 
-    return (board("level", MINER, "", visible, levels),
+    return (board("level", MINER, "/character_level/party/top", visible, levels),
             board("xp", MINER, "/character_xp/party/top", visible, xp),
             board("me", MINER, "/character_xp/party/me", visible, xp),
             board("friends", MINER, "/character_xp/friends/top", [MINER, PEER, 40, 4], xp),
@@ -215,7 +215,7 @@ def group(binary, assets, number, recovery, cycles, result):
             require(0 < ready < opened, "startup order")
             public = party.named.Page(party.expect(first, 200).decode())
             require([(p, [c["name"] for c in fields]) for p, fields in public.forms] == party.LOGIN
-                    and not any(n in public.html for n in NAMES), "public login")
+                    and not any(n in unranked(public.html) for n in NAMES), "public login")
             record(responses, first[1], public)
             with party.guard(save):
                 clients = login(live, 1, responses)

@@ -174,7 +174,13 @@ async function decide(work,always = false) {
   revision++;
   updated = now;
   for (const e of rows.guildExpedition) {
-    e.native ??= {id:revision};
+    if (!e.native) {
+      let invited = 0n;
+      for (const m of rows.guildMember) {
+        if (m.guildId === e.guildId) invited |= 1n << BigInt(actorOf(m.playerId)-1);
+      }
+      e.native = {id:revision,invited:String(invited)};
+    }
     // The last draws of a launch or a wipe are the new rooms.
     if (e.rooms !== e.wipeCount && e.status === 'recruiting') Object.assign(e,{rooms:e.wipeCount,after:word});
     const party = parties.get(e.id);
@@ -330,6 +336,9 @@ function decode(bytes) {
   const record = {magic:text(4),created:long(),names:list(byte(),() => text(byte())),pending:byte(),revision:word(),seed:word(),updated:long()};
   record.marks = record.names.map(word);
   record.runs = list(short(),run);
+  if (record.magic === 'PRX2') {
+    for (const r of record.runs) r.invited = String(take(8,'readBigUInt64LE'));
+  }
   assert.equal(at,bytes.length,'the whole file');
   return {native:record,kit};
 }
@@ -358,7 +367,8 @@ function chronicle(guild,{treasury,xp,lines,whole}) {
 
 function agree({record,created,names,characters,guilds}) {
   const {native,kit} = decode(Buffer.from(record,'base64'));
-  assert.deepEqual([native.magic,native.created,native.names,native.pending],['PRX1',created,names,0]);
+  const magic = rows.guildExpedition.length ? 'PRX2' : 'PRX1';
+  assert.deepEqual([native.magic,native.created,native.names,native.pending],[magic,created,names,0]);
   assert.deepEqual([native.revision,native.updated,native.seed],[revision,updated,word]);
   assert.deepEqual(native.marks,people.map(p => p.mark));
   assert.equal(native.runs.length,rows.guildExpedition.length);
@@ -370,7 +380,7 @@ function agree({record,created,names,characters,guilds}) {
     for (const m of [...found.foes,...found.party]) m.active = lasting(m.active);
     found.bouts = found.bouts.map(b => told(b,index));
     for (const t of found.tries) t.bouts = t.bouts.map(b => told(b,index));
-    const wanted = {guild:guildOf(e.guildId),tier:e.tier,theme:index,by:actorOf(e.launchedBy),status:STATES.indexOf(e.status),room:e.currentRoom,
+    const wanted = {invited:e.native.invited,guild:guildOf(e.guildId),tier:e.tier,theme:index,by:actorOf(e.launchedBy),status:STATES.indexOf(e.status),room:e.currentRoom,
       wipes:e.wipeCount,start:time(e.startedAt),next:time(e.nextRoundAt),ended:time(e.completedAt),round:fighting ? e.roundNumber : 0,
       foes:fighting ? shown(theme,room.mobs.filter(m => m.hp > 0)) : [],
       party:open ? signed.map(m => {

@@ -6,7 +6,6 @@ python3 -B realm/checks/quest_restart.py BINARY ASSETS [--game PATH]
 Only the two miners start at character creation. Build every expectation from
 the archived services and independent gameplay projections before starting HTTP.
 """
-import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from dataclasses import dataclass
@@ -20,7 +19,7 @@ from threading import Barrier
 import arrival_restart as named
 from artisan_restart import PIN, birth
 from build_restart import player
-from compare import ROOT, canonical, check, encode, instance, request
+from compare import ROOT, canonical, check, encode, instance, request, restart_cli
 from hunt_compare import compare_bytes
 from hunt_restart import patch
 from journey_bench import level, word
@@ -68,12 +67,14 @@ def scope(name):
     return f"/c/{name}" if name else ""
 
 
-def submission(name, rev, op, value=None):
+def submission(name, rev, op, value=None, at=None):
     form = dict(player=name, rev=rev) if name else dict(rev=rev)
     if op in VERBS:
         path = QUEST + op
         if op != "open":
             form["quest"] = value
+        if op == "reroll":
+            form["day"] = at // 86_400_000
     elif op in ("gather", "short"):
         path = "/play/gather"
         form.update(node=0, turns=29 if op == "short" else 180)
@@ -163,7 +164,7 @@ def project(plans, journeys):
                 steps = games[key + "-supplied"] = []
                 continue
             initial = raw
-            denied = [(*submission(name, rev, verb, target), 400, code)
+            denied = [(*submission(name, rev, verb, target, e["at"]), 400, code)
                       for verb, target, code in e["refused"]]
             post = None
             if op == "trip":
@@ -174,7 +175,7 @@ def project(plans, journeys):
                 head, base = player(trip.raw)
                 body = head + patch(base, {0: rev+1})
             elif op != "read":
-                post = submission(name, rev, op, value)
+                post = submission(name, rev, op, value, e["at"])
                 edits = {} if op in VERBS else miner(op, value)
                 if base.startswith(b"PR1 "):
                     check("legacy opens only", op, "open")
@@ -258,13 +259,31 @@ def offers(board):
         yield "bonus", board["rows"][0]["id"]
 
 
+def moved(before, after):
+    """What an action brought to each quest. A new one started from zero."""
+    old = {row["id"]: row["progress"] for row in before["rows"]} if before else {}
+    return [row for row in (after["rows"] if after else []) if row["progress"] > old.get(row["id"], 0)]
+
+
+def announced(reply, board, prefix, rows):
+    """Only the reply names the quests that moved, with their titles on the board."""
+    titles = dict(re.findall(r'<h3 id="quest-(\d+)">([^<]*)</h3>', board))
+    lines = []
+    for row in rows:
+        link = f'<a href="{prefix}/quests">{titles[str(row["id"])]}</a>'
+        lines.append(f"Quest complete · {link}" if row["completed"] else f"Quest progress · {link} {row['progress']:,} / {row['target']:,}")
+    notice = r'<div class="notice">(Quest .*?)</div>'
+    check("moved quests", re.findall(notice, reply), ["<br>".join(lines)] if lines else [])
+    check("no news on a page that is only read", re.findall(notice, board), [])
+
+
 def inspect_board(response, name, rev, board, award=None):
     page = named.scoped(response, name, rev) if name else named.Page(ok(response))
     check("displayed revision", re.findall(r"<span>Save (\d+)</span>", page.html), [str(rev)])
     expected = []
     for op, target in offers(board):
-        path, form = submission(name, rev, op, target)
-        expected.append((path, [(key, str(value)) for key, value in form.items()]))
+        path, form = submission(name, rev, op, target, board["day"] if board else None)
+        expected.append((path, list(named.priced(form).items())))
     actual = []
     for action, controls in page.forms:
         if QUEST in action:
@@ -280,6 +299,13 @@ def inspect_board(response, name, rev, board, award=None):
         if award:
             check("receipt amount", f"+{award} tokens" in page.html, True)
     return page.html
+
+
+def menu(port, prefix, board):
+    """The menu counts the completed quests that wait, like the original's."""
+    count = sum(bool(r["completed"]) and not r["claimed"] for r in board["rows"]) if board else 0
+    home = ok(request(port, prefix+"/"))
+    check("menu count", re.findall(r">Quest board( \(\d+\))?</a>", home), [f" ({count})" if count else ""])
 
 
 def replay(binary, assets, save, steps, name=""):
@@ -298,6 +324,8 @@ def replay(binary, assets, save, steps, name=""):
                 if retry:
                     error(request(port, *retry), 409, "STALE_FORM")
                 get = prefix + "/quests"
+                menu(port, prefix, e["before"])
+                # Compare the same visit. Leaving for the menu rotates the greeting.
                 first = inspect_board(request(port, get), name, step.rev, e["before"])
                 for path, form, status, code in step.denials:
                     error(request(port, path, form), status, code)
@@ -308,7 +336,7 @@ def replay(binary, assets, save, steps, name=""):
                     error(request(port, scope(other)+suffix, form), 400, "WRONG_CHARACTER")
                     error(request(port, suffix, form), 400, "INVALID_FORM")
                     error(request(port, path, dict(list(form.items())[1:])), 400, "WRONG_CHARACTER")
-                check("stable projection after refusals", ok(request(port, get)), first)
+                check("stable projection after refusals", ok(request(port, get)) == first, True)
             if not step.post:
                 continue
             with named.untouched(save, name) if name else nullcontext():
@@ -320,11 +348,11 @@ def replay(binary, assets, save, steps, name=""):
                 reply = request(port, path, fields)
                 if e["op"] in VERBS:
                     inspect_board(reply, name, step.rev+1, e["board"], e["award"])
-                else:
-                    ok(reply)
                 compare_bytes(target.read_bytes(), step.raw)
             with named.untouched(save):
-                inspect_board(request(port, get), name, step.rev+1, e["board"])
+                board = inspect_board(request(port, get), name, step.rev+1, e["board"])
+                menu(port, prefix, e["board"])
+            announced(ok(reply), board, prefix, moved(e["before"], e["board"]))
             retry = step.post
     last = steps[-1]
     with named.untouched(save), resume(binary, assets, save, last.event["at"]) as port:
@@ -388,6 +416,10 @@ def barriers(games):
         for form in (dict(rev=rev), dict(quest=3), dict(rev=rev, quest="03"),
                      dict(rev=rev, quest=2**32), dict(rev=rev, quest=-1),
                      [("rev", rev), ("quest", 3), ("quest", 3)], dict(rev=rev, quest=3, reward=1)):
+            if op == "reroll":
+                # Keep each malformed field under test even with a valid day.
+                form = list(form.items()) if isinstance(form, dict) else form
+                form.append(("day", ready.event["at"] // 86_400_000))
             yield ready.initial, ready.event["at"], QUEST+op, form, 400, "INVALID_FORM"
     yield ready.initial, ready.event["at"], QUEST+"open", dict(rev=rev, quest=3), 400, "INVALID_FORM"
     full = crowded()[0]
@@ -408,6 +440,8 @@ def run(game, binary=None, assets=None):
     check("positive and negative sets", set(saves).isdisjoint(bad.values()), True)
     for raw in [*saves, *bad.values()]:
         check("bounded single record", len(raw) <= LIMIT and raw.endswith(b"\n") and raw.count(b"\n") == 1, True)
+    news = [row for s in steps if s.post for row in moved(s.event["before"], s.event["board"])]
+    check("quests that move and finish", {row["completed"] != 0 for row in news}, {False, True})
     for step in steps:
         if step.post and step.event["op"] in VERBS:
             check("action offered", (step.event["op"], step.event.get("id")) in offers(step.event["before"]), True)
@@ -453,17 +487,4 @@ def run(game, binary=None, assets=None):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--reference-only", action="store_true")
-    parser.add_argument("--game", type=Path)
-    parser.add_argument("binary", type=Path, nargs="?")
-    parser.add_argument("assets", type=Path, nargs="?")
-    args = parser.parse_args()
-    if args.reference_only:
-        if args.binary or args.assets:
-            parser.error("--reference-only takes no binary or assets")
-        print(canonical(run(args.game)))
-    else:
-        if not args.binary or not args.assets:
-            parser.error("supply BINARY ASSETS or --reference-only")
-        print(canonical(run(args.game, args.binary.resolve(), args.assets.resolve())))
+    restart_cli(__doc__, run)

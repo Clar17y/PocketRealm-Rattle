@@ -81,6 +81,7 @@ def form(page, op, rev, player="", **defaults):
     """Find exactly one matching form. Do not silently collapse duplicate fields."""
     path = (f"/c/{player}" if player else "") + POST + op
     expected = ([("player", player)] if player else []) + [("rev", str(rev))]
+    expected.append(("terms", "0-0-0"))
     expected.extend((key, str(value)) for key, value in defaults.items())
     rows = [[(f["name"], f["value"]) for f in fields] for p, fields in page.forms if p == path]
     check(f"{path} expected {expected} in {rows}", rows.count(expected), 1)

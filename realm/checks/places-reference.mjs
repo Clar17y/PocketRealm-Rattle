@@ -42,6 +42,8 @@ const files = {
     '22163aa2ebaf978671360fe6a4e2bcebd160e57ee07bdc2c5e9bfa8fe316c68e'],
   outcomes: ['apps/api/src/services/explorationOutcomeService.ts',
     'c3b6981a5c0f1b0245e5dbeeb05e109861ab603cfbe18703d8a9354f549f1be8'],
+  tracking: ['apps/api/src/services/explorationTrackingService.ts',
+    '2c01a5fb02556e19f62131ad8e8ca0ba5c1a7c68a009131ad53a74adbab10438'],
 };
 const bundle = (...names) => stub(names.map(key =>
   'export * from ' + JSON.stringify(new URL(files[key][0], game).href) + ';').join(''));
@@ -63,8 +65,8 @@ const local = stub(`
   z.coerce = z;
   const excluded = () => { throw Error('Unexpected discovery dependency'); };
   export {excluded as logger, excluded as broadcastZoneDiscoveryActivity, excluded as discoverZone,
-    excluded as computeZoneModifiers, excluded as processAmbushOutcome, excluded as applyTrackedFamilyWeightBias,
-    excluded as buildTrackableMobFamiliesByZone, excluded as applyProspectingResourceWeightBias};
+    excluded as computeZoneModifiers, excluded as processAmbushOutcome,
+    excluded as applyProspectingResourceWeightBias};
 `);
 const aliases = {
   crypto:stub('let n = 0; export const randomUUID = () => "seed-" + ++n;'),
@@ -73,10 +75,11 @@ const aliases = {
   '@pocketrealm/shared':bundle('shared','encounter','tiers','definitions'),
   '@pocketrealm/game-engine':bundle('layout','promotion','filter','prefixes'),
   '@pocketrealm/shared/constants/worldEventTemplates':'events', '@pocketrealm/database':local,
-  zod:local, '../logger':local, '../socket':local, '../../services/explorationTrackingService':local,
+  zod:local, '../logger':local, '../socket':local,
+  '../../services/explorationTrackingService':'tracking', './explorationTrackingService':'tracking',
 };
 for (const name of ['chatActivity','zoneDiscovery','bossEncounter','worldEvent','staticDataCache',
-  'systemMessage','explorationTracking','resourceProspecting']) aliases['./'+name+'Service'] = local;
+  'systemMessage','resourceProspecting']) aliases['./'+name+'Service'] = local;
 const source = pinned(lab, files, aliases);
 const {IDS} = await import(source.urls.ids);
 const {getAllMobTemplates} = await import(source.urls.mobs);
@@ -167,6 +170,7 @@ async function outcome(type, index, tier, available, seed, events) {
   }
 }
 
+// The family that a journey tracks comes in with the events.
 export async function discover(zone, tier, start, events) {
   const {result, seed, draws} = await outcome('encounter_site', zone, tier, false, start, events);
   assert.equal(result.pendingSites.length, 1);

@@ -13,7 +13,7 @@ from unittest.mock import patch as replaced
 
 import friend_restart as party
 from friend_restart import A, B, NAMES, NOW, canonical, expect, guard, require
-from build_restart import player
+from build_restart import player, split_outer
 from guild_restart import HALL, contents, encode_hall, group, hall, play, press, writes
 from hunt_restart import patch
 from lifecycle import HERO, encode, instance, request
@@ -81,9 +81,10 @@ def revision(raw):
 
 def raider(raw, mark=1, joined=0, tokens=0, town=False):
     """The same character after its first decision, which took no turns, in the forest or in town."""
-    outer, base = player(raw)
+    newer, inner = split_outer(raw, 34)
+    outer, base = player(inner)
     fields = {0: revision(raw)+1} | ({17: 0, 18: 1} if town else {})
-    return f"PR34 {mark} 1 {joined} {tokens} 0 0 0 ".encode() + outer + patch(base, fields)
+    return newer + f"PR34 {mark} 1 {joined} {tokens} 0 0 0 ".encode() + outer + patch(base, fields)
 
 
 def fresh():
@@ -161,6 +162,7 @@ def recover(app, before):
         look(client, "/guild", "60,000/")
         html = expect(client.request(LAUNCH, client.fields(0, guild=1, tier=1, confirm=1)), 200).decode()
         require("Recruiting" in html and "Spent 50,000 turns of the treasury" in html, "launched")
+        require(b"Expedition Launched!" in expect(client.request("/notices"), 200), "launch notice")
         look(client, "/guild", "10,000/")
         look(client, "/guild/log", "Tier 1 expedition launched")
         deny(client.request(LAUNCH, client.fields(1, guild=1, tier=1, confirm=1)), 400, "ACTIVE_EXPEDITION_EXISTS")
@@ -186,7 +188,18 @@ def recover(app, before):
     # Any other file means that somebody else changed it.
     with root(before | {ALDER: raider(before[ALDER], joined=1), RAIDS: pending}) as save:
         refused(app, save, NOW, "SAVE_CONFLICT")
-    return after[RAIDS]
+    # Every member was in the guild at launch. The previous release wrote
+    # the same fields without the roster. Reopen that version too and keep
+    # its whole-file digest comparable with the released observation.
+    current = after[RAIDS]
+    require(current[:4] == b"PRX2" and current[-8:] == pack("<Q", (1 << len(NAMES))-1), "launch roster")
+    legacy = b"PRX1" + current[4:-8]
+    with playing(app, after | {RAIDS: legacy}) as (save, live), guard(save):
+        client = live.login(A, rev+1)
+        look(client, "/expeditions", "Recruiting")
+        require(b"Expedition Launched!" not in expect(client.request("/notices"), 200), "no invented invitations")
+        require(contents(save)[RAIDS] == legacy, "old expedition unchanged")
+    return current, legacy
 
 
 # No save had room for what the guild gets when its officer called everybody
@@ -294,7 +307,8 @@ def away(app):
             with writes(save, ARENA, BRIAR, CEDAR):
                 expect(send(c, "arena-fight", target=2), 200)
             with writes(save, ARENA, MAIL, ALDER):
-                expect(send(a, "arena-spar", target=2), 200)
+                edge = look(a, "/arena/spar/2").values(a.base + "/play/arena-spar", "friendship")[0]
+                expect(send(a, "arena-spar", target=2, friendship=edge), 200)
             order(a, ROUND)
             order(a, ABANDON)
             told(live)
@@ -384,8 +398,10 @@ def switch(app):
         old = next([(f["name"], f["value"]) for f in controls] for path, controls in page.forms if path == b.base+LAUNCH)
         press(b, "/guild/members", "leave", "You left the guild", guild=1)
         with guard(save):
-            deny(b.request(LAUNCH, old), 400, "NOT_IN_GUILD")
-            deny(b.request(LAUNCH, [(name, 4 if name == "tier" else value) for name, value in old]), 400, "INVALID_TIER")
+            deny(b.request(LAUNCH, old), 409, "STALE_FORM")
+            legacy = [(name, value) for name, value in old if name != "terms"]
+            deny(b.request(LAUNCH, legacy), 400, "NOT_IN_GUILD")
+            deny(b.request(LAUNCH, [(name, 4 if name == "tier" else value) for name, value in legacy]), 400, "INVALID_TIER")
         press(b, "/guild", "join", "Joined the guild", guild=2)
         press(c, "/guild/members", "promote", "Briar promoted to officer", target=2)
         with guard(save):
@@ -401,14 +417,14 @@ def run(app):
     shop(app)
     switch(app)
     # With and without letters. The mailbox has no open decision of its own here.
-    final = recover(app, fresh())
-    require(recover(app, files(2)) == final, "one result for every party")
+    final, legacy = recover(app, fresh())
+    require(recover(app, files(2)) == (final, legacy), "one result for every party")
     unheard(app, scenery(app))
     locked = away(app)
     bad = damaged(app)
     conflict(app)
     return dict(players=len(NAMES), pages=len(PAGES), recoveries=5, locked=locked, damaged=bad+6, conflicts=1,
-                record_sha256=sha256(final).hexdigest())
+                record_sha256=sha256(legacy).hexdigest())
 
 
 def main(run):

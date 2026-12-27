@@ -16,7 +16,7 @@ import subprocess
 import sys
 
 from compare import ROOT, canonical, check, request, server, unchanged
-from hunt_compare import encode as hunt_save
+from hunt_compare import before_history, encode as hunt_save
 from lifecycle import fixture, ok, preserved, reject
 
 
@@ -159,7 +159,7 @@ def replay(binary, assets, epoch, game, digest, counts):
                             record(counts, form, after["journey"])
                         else:
                             check("retained journey", after["journey"], state["journey"])
-                    actual = save.read_bytes()
+                    actual = before_history(save.read_bytes())
                     compare_bytes(actual, expected, after)
                     if not code:
                         with preserved(save):

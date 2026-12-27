@@ -1,0 +1,5 @@
+from std.Bool use Bool, cond, false
+
+-- An object can report a failed refinement only when every field had the right type.
+abbrev pub refinement : Bool → Bool → Bool
+refinement broken failed = cond broken false failed

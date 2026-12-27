@@ -30,7 +30,7 @@ pub fn age(now: u64, at: u64) -> String {
     else { format!("{}w ago", minutes / 10_080) }
 }
 
-fn timestamp(at: u64) -> String {
+pub fn timestamp(at: u64) -> String {
     let text = crate::api::iso(at);
     format!("{} {} UTC", &text[..10], &text[11..19])
 }
@@ -131,12 +131,18 @@ impl Mail<'_> {
         Ok(())
     }
 
-    fn compose(&self, out: &mut String, g: &Game, to: u32, subject: &str) -> Outcome<()> {
+    fn compose(&self, out: &mut String, g: &Game, to: u32, subject: &str, body: &str) -> Outcome<()> {
         let friends = self.friends();
-        if to != 0 && !friends.contains(&to) { return Err("NOT_FRIENDS"); }
-        let _ = write!(out, r#"<h2>Compose</h2><p>Sending costs <strong>{} gold</strong>. You have {} gold.</p>"#,
-            PRICE, g.field.gold);
-        if friends.is_empty() {
+        // What is already written stays readable, whoever it was for.
+        let started = !body.is_empty();
+        if to != 0 && !started && !friends.contains(&to) { return Err("NOT_FRIENDS"); }
+        let payer = match (self.group.seat(self.actor), self.group.members.get(self.actor as usize - 1)) {
+            (Some(_), Some(name)) => format!("Your Preseason character {} pays and has", escape_html(name)),
+            _ => "You have".to_string(),
+        };
+        let _ = write!(out, r#"<h2>Compose</h2><p>Sending costs <strong>{} gold</strong>. {} {} gold.</p>"#,
+            PRICE, payer, g.field.gold);
+        if friends.is_empty() && !started {
             out.push_str(r#"<p>You can only send mail to accepted friends. <a href="/friends">Find a friend</a> to get started.</p>"#);
             return Ok(());
         }
@@ -152,8 +158,8 @@ impl Mail<'_> {
         }
         let _ = write!(out, r#"</select></label>
 <label>Subject (up to 100)<input type="text" name="subject" required maxlength="100" value="{}" dir="auto" autocomplete="off"></label>
-<label>Message (up to 1,000)<textarea name="body" required maxlength="1000" rows="8" dir="auto" autocomplete="off"></textarea></label>"#,
-            escape_html(subject));
+<label>Message (up to 1,000)<textarea name="body" required maxlength="1000" rows="8" dir="auto" autocomplete="off">{}</textarea></label>"#,
+            escape_html(subject), escape_html(body));
         let disabled = if g.field.gold < PRICE {
             out.push_str(r#"<p class="wear-alert">Insufficient gold. Earn more gold before sending this letter.</p>"#);
             " disabled"
@@ -163,9 +169,29 @@ impl Mail<'_> {
     }
 }
 
+/// Everybody has the name of the character that they play. `g` is the
+/// permanent character, which pays.
 pub fn render(group: &Circle, post: &BoxState, actor: u32, g: &Game, path: &str, now: u64, notice: &str) -> Outcome<String> {
-    let owner = group.name(actor)?;
-    if !g.origin.as_ref().is_some_and(|o| o.name == owner) { return Err("NOT_FOUND"); }
+    let notice = if notice.is_empty() { String::new() } else {
+        format!(r#"<p class="notice" role="status">{}</p>"#, escape_html(notice))
+    };
+    show(group, post, actor, g, path, now, &notice, (0, "", ""))
+}
+
+/// Compose with a refused letter: its reader, subject and message as they were typed.
+pub fn unsent(group: &Circle, post: &BoxState, actor: u32, g: &Game, now: u64, code: &str, to: u32, subject: &str, body: &str) -> Outcome<String> {
+    let reason = match code {
+        "STALE_FORM" => "You sent another letter after opening this page.",
+        "INSUFFICIENT_GOLD" => "You don’t have enough gold.",
+        _ => page::reason(code, ""),
+    };
+    let notice = format!(r#"<p class="wear-alert" role="alert"><b>This letter was not sent.</b> {} <small>{}</small></p>"#, reason, escape_html(code));
+    show(group, post, actor, g, "/mail/compose", now, &notice, (to, subject, body))
+}
+
+fn show(group: &Circle, post: &BoxState, actor: u32, g: &Game, path: &str, now: u64, notice: &str, letter: (u32, &str, &str)) -> Outcome<String> {
+    group.name(actor)?;
+    if g.origin.as_ref().map(|o| &o.name) != group.members.get(actor as usize - 1) { return Err("NOT_FOUND"); }
     let (view, n) = route(path)?;
     let mail = Mail { group, post, actor, now };
     let (inbox, incoming) = post.page(actor, false, if view == "inbox" { n } else { 1 });
@@ -173,9 +199,7 @@ pub fn render(group: &Circle, post: &BoxState, actor: u32, g: &Game, path: &str,
     let mut out = page::start("Mail", "/mail");
     let _ = write!(out, r#"<div class="mail-page">
 <div class="row tools"><h1>Mail</h1><span>{} unread</span><a href="/">Back to game</a></div>"#, post.unread(actor));
-    if !notice.is_empty() {
-        let _ = write!(out, r#"<p class="notice" role="status">{}</p>"#, escape_html(notice));
-    }
+    out.push_str(notice);
     out.push_str(r#"<nav aria-label="Mail">"#);
     let active = match view { "write" | "reply" => "compose", _ => view };
     for (tab, path, label) in [("inbox", "inbox/1", format!("Inbox ({})", inbox)),
@@ -187,13 +211,14 @@ pub fn render(group: &Circle, post: &BoxState, actor: u32, g: &Game, path: &str,
     match view {
         "inbox" => mail.folder(&mut out, false, n, inbox, &incoming)?,
         "sent" => mail.folder(&mut out, true, n, sent, &outgoing)?,
-        "compose" | "write" => mail.compose(&mut out, g, n, "")?,
+        "compose" => mail.compose(&mut out, g, letter.0, letter.1, letter.2)?,
+        "write" => mail.compose(&mut out, g, n, "", "")?,
         "read" | "reply" => {
             let letter = post.get(actor, n).ok_or("NOT_FOUND")?;
             if letter.recipient == actor && !letter.read { return Err("NOT_FOUND"); }
             if view == "reply" {
                 if letter.recipient != actor || letter.system { return Err("NOT_FOUND"); }
-                mail.compose(&mut out, g, letter.sender, &reply_subject(&letter.subject))?;
+                mail.compose(&mut out, g, letter.sender, &reply_subject(&letter.subject), "")?;
             } else {
                 mail.read(&mut out, letter)?;
             }
@@ -264,6 +289,16 @@ mod tests {
         for actor in [0, 1, 4] {
             assert_eq!(render(&group, &post, actor, &g, "/mail", NOW, ""), Err("NOT_FOUND"));
         }
+    }
+
+    #[test]
+    fn a_seasonal_character_lets_the_permanent_one_pay() {
+        let group = group();
+        let g = game("Ash", 25);
+        let seat = Some(crate::circle::Seat { name:"Moss".to_string(), since:NOW });
+        let show = |seats: &[Option<crate::circle::Seat>]| render(&group.shown(seats), &BoxState::new(NOW), 1, &g, "/mail/compose", NOW, "").unwrap();
+        assert!(show(&[seat, None, None]).contains("Your Preseason character Ash pays and has 25 gold."));
+        assert!(show(&[]).contains("You have 25 gold."));
     }
 
     #[test]

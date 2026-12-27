@@ -1,11 +1,15 @@
-//! The board owns gross quest earnings. Prestige ownership is permanent,
-//! so it also records an unambiguous lifetime debit for those two products.
+//! The board owns gross quest earnings. A title's unlock date records the
+//! payment unless it came from a season, which keeps the local payment apart.
 use crate::badge_events::{self, Counters, STORED};
-use crate::state::{Action, Game, Outcome, Receipt, BAD_SAVE, as_u32, number};
+use crate::playbook::long;
+use crate::state::{Action, Game, Outcome, Receipt, BAD_SAVE, as_u32};
 use badges::{Book, COUNT, NONE};
 use std::fmt::Write;
 
 pub const PRESTIGE: [u32;2] = [16,17];
+/// The title of those who supported the original with money. Here it comes
+/// with Champion time, which only the host of a group can give.
+pub const SUPPORT: u32 = 152;
 const FIRST: u64 = 946_684_800_000;
 const END: u64 = 4_102_444_800_000;
 
@@ -41,7 +45,7 @@ impl Record {
     }
 
     pub fn decode(fields: &mut std::str::Split<'_, char>) -> Outcome<Self> {
-        let mut word = || number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE);
+        let mut word = || long(fields);
         let started = word()?;
         let updated = word()?;
         let first = as_u32(word()?)?;
@@ -76,6 +80,9 @@ impl Record {
         self.commands as u64 + (!(named && self.first == 1)) as u64
     }
 
+    /// Whether an action with this revision and time belongs to the record.
+    pub fn covers(&self, rev: u32, at: u64) -> bool { rev >= self.first && at >= self.started && at <= self.updated }
+
     fn used(&mut self) -> Outcome<()> {
         self.commands = self.commands.checked_add(1).ok_or("REVISION_LIMIT")?;
         Ok(())
@@ -92,7 +99,7 @@ pub fn spent_before(g: &Game, until: u64) -> u32 {
     let Some(r) = &g.badges else { return 0 };
     let mut total = 0;
     for id in PRESTIGE {
-        let at = owned(r,id);
+        let at = g.seasons.bought(&r.book, badges::prestige_id(id));
         if at != 0 && at < until {
             if let Some(p) = tokens::product(id) { total += p.cost; }
         }
@@ -103,16 +110,27 @@ pub fn spent_before(g: &Game, until: u64) -> u32 {
 pub fn buy(g: &mut Game, id: u32, now: u64) -> Outcome<Receipt> {
     let balance = crate::scrolls::offer(g, id)?;
     let r = g.badges.as_mut().ok_or("TRACKING_REQUIRED")?;
-    badges::prestige(&mut r.book, id, now)?;
+    let inherited = owned(r, id) != 0;
+    let achievement = badges::prestige(&mut r.book, id, now)?;
+    g.seasons.purchase(achievement, now);
     r.used()?;
     let spent = tokens::product(id).ok_or("SHOP_ITEM_NOT_FOUND")?.cost;
-    Ok(Receipt::Purchase(crate::scrolls::Purchase { id, spent, balance, refunded:0 }))
+    Ok(Receipt::Purchase(crate::scrolls::Purchase { id, spent, balance, detail:inherited as u32 }))
+}
+
+/// Give the title that belongs to Champion time, once.
+pub fn support(g: &mut Game, now: u64) {
+    if let Some(r) = &mut g.badges {
+        let at = &mut r.book.at[SUPPORT as usize];
+        if *at == 0 { *at = now; }
+    }
 }
 
 pub fn apply(g: &mut Game, action: Action, now: u64) -> Outcome<Receipt> {
     if matches!(action, Action::Track) {
         if g.badges.is_some() { return Err("ALREADY_TRACKING"); }
         g.badges = Some(Record::new(g, now));
+        if g.origin.is_some() && g.hero.champion_until != 0 { support(g, now); }
         return Ok(Receipt::Achievement(action, 0));
     }
     let r = g.badges.as_mut().ok_or("TRACKING_REQUIRED")?;
@@ -128,9 +146,7 @@ pub fn apply(g: &mut Game, action: Action, now: u64) -> Outcome<Receipt> {
                 g.paid.credit(id, g.version, now, def.points);
                 granted = def.points;
             } else if def.turns != 0 {
-                let (player, added) = camp::refund(&g.hero, now, def.turns)?;
-                g.hero = player;
-                granted = added;
+                granted = crate::state::award_turns(&mut g.hero, def.turns, now)?;
             } else if def.item != 0 {
                 granted = crate::deliveries::deliver(&mut g.rack, &mut g.deliveries, id, def.item, g.version, now)?;
             } else {
@@ -144,7 +160,8 @@ pub fn apply(g: &mut Game, action: Action, now: u64) -> Outcome<Receipt> {
 }
 
 pub fn settle(before: &Game, after: &mut Game, receipt: &Receipt, now: u64) -> Outcome<()> {
-    if before.version == after.version || before.badges.is_none() { return Ok(()); }
+    let first = before.badges.is_none();
+    if before.version == after.version || (first && !matches!(receipt, Receipt::Season(_))) { return Ok(()); }
     crate::deliveries::settle(after, receipt, now);
     let mut r = after.badges.take().ok_or("INVALID_STATE")?;
     let mask = badge_events::record(&mut r.counters, before, after, receipt)? | badge_events::guild(before, after);
@@ -170,7 +187,8 @@ pub fn pay(g: &mut Game, payout: u32) {
 
 /// The goals for gold that were unlocked since the wheel stopped in the last
 /// paid round. Its own payment does that later if it had to wait for room, and
-/// an exchange can do it after any round.
+/// an exchange can do it after any round. If the clock was set back into the
+/// paid round, an exchange counts as earlier, and only its own notice names it.
 pub fn fresh(g: &Game) -> Vec<&'static str> {
     let Some(r) = &g.badges else { return Vec::new() };
     if g.casino.round == 0 || !g.casino.bets.is_empty() { return Vec::new(); }
@@ -188,15 +206,28 @@ pub fn validate(g: &Game, now: u64) -> Outcome<()> {
         || g.hero.stamina_at > r.updated || g.hero.mana_at > r.updated
         || !badge_events::valid(g, &r.counters) { return Err(BAD_SAVE); }
     let values = badge_events::project(g, &r.counters);
-    if !badges::valid_delivered(&r.book, &values, r.started, r.updated) { return Err(BAD_SAVE); }
+    // A season can bring achievements without their goals and claimed ones.
+    let own = g.seasons.own(&r.book);
+    let paid = g.seasons.paid(&r.book);
+    // No goal of the game leads to the title of Champion time.
+    let mut book = own;
+    let given = std::mem::replace(&mut book.at[SUPPORT as usize], 0);
+    if given != 0 {
+        if g.origin.is_none() || g.hero.champion_until == 0 || given < r.started || given > r.updated
+            || book.claimed[SUPPORT as usize] { return Err(BAD_SAVE); }
+        if book.active == SUPPORT { book.active = NONE; }
+    }
+    if !badges::valid_delivered(&book, &values, r.started, r.updated) || badges::select(&mut r.book.clone(), r.book.active).is_err() {
+        return Err(BAD_SAVE);
+    }
     // Only a recipe from a boss unlocks the recipe goals.
-    if g.bosses.recipes == 0 && r.book.at.iter().enumerate().any(|(i, &at)| at != 0
+    if g.bosses.recipes == 0 && own.at.iter().enumerate().any(|(i, &at)| at != 0
         && badges::definition(i as u32).is_some_and(|d| d.metric == 14)) { return Err(BAD_SAVE); }
-    g.deliveries.validate(g, r.first, r.updated, &r.book)?;
-    g.paid.validate(g, r.first, r.updated, &r.book)?;
-    let mut needed = r.book.claimed.iter().filter(|&&c| c).count() as u32 + (r.book.active != NONE) as u32;
+    g.deliveries.validate(g, r.first, r.updated, &paid)?;
+    g.paid.validate(g, r.first, r.updated, &paid)?;
+    let mut needed = paid.claimed.iter().filter(|&&c| c).count() as u32 + (r.book.active != NONE) as u32;
     for id in PRESTIGE {
-        let at = owned(r,id);
+        let at = g.seasons.bought(&r.book, badges::prestige_id(id));
         if at != 0 {
             let b = g.quests.as_ref().ok_or(BAD_SAVE)?;
             if at < b.started || at > b.updated { return Err(BAD_SAVE); }
@@ -207,30 +238,36 @@ pub fn validate(g: &Game, now: u64) -> Outcome<()> {
     if g.version == r.first {
         let mut expected = badges::EMPTY;
         let mut updated = r.started;
+        crate::season_log::opening(&own, r.started, &mut expected);
         if g.casino.won() {
             for id in (0..COUNT).filter(|&id| r.book.at[id as usize] != 0 && badge_events::by_payment(id)) {
                 updated = g.casino.stopped().max(r.started);
                 expected.at[id as usize] = updated;
             }
         }
-        if r.updated != updated || r.book != expected || r.counters != badge_events::initial(g) { return Err(BAD_SAVE); }
+        if given == r.started { expected.at[SUPPORT as usize] = given; }
+        if r.updated != updated || own != expected || r.counters != badge_events::initial(g) { return Err(BAD_SAVE); }
     }
     Ok(())
 }
 
+/// Which achievements somebody has, by their place in the catalogue.
+pub type Unlocked = [bool; COUNT as usize];
+
+pub fn unlocked(g: &Game) -> Unlocked {
+    g.badges.as_ref().map_or([false; COUNT as usize], |r| r.book.at.map(|at| at != 0))
+}
+
 // Compare ownership, not timestamps. Several actions can share a tick.
+pub fn gained(before: &Unlocked, after: &Unlocked) -> Vec<u32> {
+    (0..COUNT).filter(|&id| after[id as usize] && !before[id as usize]).collect()
+}
+
 pub fn notify(before: &Game, after: &Game, html: String) -> String {
-    let Some(r) = &after.badges else { return html };
-    let mut names = Vec::new();
-    for (i, &at) in r.book.at.iter().enumerate() {
-        if at != 0 && !before.badges.as_ref().is_some_and(|a| a.book.at[i] != 0) {
-            if let Some(d) = badges::definition(i as u32) { names.push(crate::page::escape_html(d.title)); }
-        }
-    }
+    let names: Vec<String> = gained(&unlocked(before), &unlocked(after)).into_iter().filter_map(badges::definition)
+        .map(|d| crate::page::escape_html(d.title)).collect();
     if names.is_empty() { return html; }
-    let main = r#"<main class="wrap">"#;
-    html.replacen(main, &format!(r#"{}<div class="notice" role="status">Achievement unlocked · <a href="/achievements">{}</a></div>"#,
-        main, names.join(" · ")), 1)
+    crate::page::news(html, &format!(r#"<div class="notice" role="status">Achievement unlocked · <a href="/achievements">{}</a></div>"#, names.join(" · ")))
 }
 
 pub fn check_clock(g: &Game, now: u64) -> Outcome<()> {

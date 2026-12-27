@@ -1,6 +1,6 @@
 //! Resolve a single special discovery after the exploration tape. The caller
 //! supplies the selected unlocked tier, or availability of the global boss
-//! slot. No tracking or persistence.
+//! slot. No persistence.
 
 use core::num::casts::FloatCast;
 use dens::Slot;
@@ -31,21 +31,26 @@ fn eligible(zone: u32, family: u32, tier: u32) -> bool {
 
 // Filter before summing weights. Leaving even a zero-weight row at the
 // front changes the original picker's answer at a draw of exactly zero.
-fn family(marks: &[Mark], zone: u32, tier: u32, seed: u32) -> Result<(roster::Site, u32), &'static str> {
+fn family(focus: u32, marks: &[Mark], zone: u32, tier: u32, seed: u32) -> Result<(roster::Site, u32), &'static str> {
     let (start, end) = roster::site_range(zone);
     if start == end { return Err("INVALID_ZONE"); }
+    let wanted = journeys::family(focus);
+    let mut tracked = false;
     let mut choices = Vec::with_capacity(3);
-    let mut weights: Vec<spawns::F> = Vec::with_capacity(3);
     for id in start..end {
         let row = roster::site(id).ok_or("INVALID_SITE")?;
         if eligible(zone, row.family, tier) {
             choices.push(row);
-            let (own, general) = worldevents::swarm(marks, row.family);
-            let weight: spawns::F = FloatCast::cast(row.weight);
-            weights.push(weight * own * general);
+            if wanted == Some(row.family) { tracked = true; }
         }
     }
     if choices.len() == 0 { return Err("NO_FAMILY"); }
+    let mut weights: Vec<spawns::F> = Vec::with_capacity(3);
+    for row in &choices {
+        let (own, general) = worldevents::swarm(marks, row.family);
+        let weight: spawns::F = FloatCast::cast(row.weight);
+        weights.push(journeys::pull(tracked, wanted == Some(row.family), weight * own * general));
+    }
     let word = next(seed);
     let index = spawns::pick(&weights, draw(word)).index;
     if index == 0 || index > choices.len() { return Err("NO_FAMILY"); }
@@ -157,8 +162,14 @@ pub fn discover(zone: u32, tier: u32, seed: u32) -> Result<Site, &'static str> {
 /// Zone events change which family is likely. The enemies stay as they are,
 /// because the events of the day of a fight apply to it.
 pub fn discover_under(marks: &[Mark], zone: u32, tier: u32, seed: u32) -> Result<Site, &'static str> {
+    discover_for(0, marks, zone, tier, seed)
+}
+
+/// Tracking a family changes which one is likely, and nothing else. The tier is
+/// the one in which the tracking takes effect, so the family has a creature.
+pub fn discover_for(focus: u32, marks: &[Mark], zone: u32, tier: u32, seed: u32) -> Result<Site, &'static str> {
     if tier == 0 || tier > 4 { return Err("INVALID_TIER"); }
-    let (row, family_word) = family(marks, zone, tier, seed)?;
+    let (row, family_word) = family(focus, marks, zone, tier, seed)?;
     let mut pool = Vec::with_capacity(4);
     let (start, end) = roster::mob_range(zone);
     for id in start..end {
@@ -195,7 +206,7 @@ pub fn discover_under(marks: &[Mark], zone: u32, tier: u32, seed: u32) -> Result
 // One global slot. A successful roll can still fall through to a regular
 // event. For u32 words the strict 5% cut is exactly 20 * word < 2^32.
 #[total]
-fn boss_roll(available: bool, word: u32) -> bool
+pub fn boss_roll(available: bool, word: u32) -> bool
     ensures exact { result ≡ specs.boss available word }
     ensures occupied { available ≡ false → result ≡ false }
     ensures hit { (available ≡ true) × (20 * word < 4294967296) → result ≡ true }

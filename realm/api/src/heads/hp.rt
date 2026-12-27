@@ -1,0 +1,17 @@
+use super::Checked;
+use crate::{Call, Input};
+use crate::check::Fields;
+
+pub fn post_hp_rest(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let turns = body.at("turns").whole().positive().get();
+    body.end()?;
+    Ok(Input::Turns { turns })
+}
+
+pub fn get_rest_estimate(call: &Call) -> Checked {
+    let mut query = Fields::new(&call.query);
+    let turns = query.at("turns").coerced().positive().get();
+    query.end()?;
+    Ok(Input::Turns { turns })
+}

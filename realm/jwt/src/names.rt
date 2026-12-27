@@ -1,0 +1,38 @@
+//! Random bytes as text.
+
+#[total]
+fn digit(half: u8) -> char
+    requires { half < 16 }
+{
+    (if half < 10 { b'0' + half } else { b'a' - 10 + half }) as char
+}
+
+#[total]
+fn push_byte(out: &mut String, byte: u8) {
+    out.push(digit(byte / 16));
+    out.push(digit(byte % 16));
+}
+
+#[total]
+pub fn hex(bytes: &[u8]) -> String {
+    let mut out = String::new();
+    for &byte in bytes {
+        push_byte(&mut out, byte);
+    }
+    out
+}
+
+/// A UUID of version 4 (RFC 9562, section 5.4).
+pub fn uuid(random: [u8; 16]) -> String {
+    let mut bytes = random;
+    bytes[6] = 64 + bytes[6] % 16;
+    bytes[8] = 128 + bytes[8] % 64;
+    let mut out = String::new();
+    for (i, byte) in bytes.into_iter().enumerate() {
+        if matches!(i, 4 | 6 | 8 | 10) {
+            out.push('-');
+        }
+        push_byte(&mut out, byte);
+    }
+    out
+}

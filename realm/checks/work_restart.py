@@ -3,7 +3,7 @@ from pathlib import Path
 import re
 import sys
 
-from compare import canonical, check, request
+from compare import canonical, check, entries, request
 from lifecycle import HERO, NOW, fixture, ok, preserved, refused_start, reject
 from upgrade import play, resume
 from work_bench import skill, town, verify_receipt
@@ -15,7 +15,7 @@ SELL = "/play/sell-goods"
 
 
 def one_save(save):
-    check("only realm.save", [entry.name for entry in save.parent.iterdir()], ["realm.save"])
+    check("only realm.save", [entry.name for entry in entries(save)], ["realm.save"])
 
 
 def commit(port, save, state, path, message, **controls):
@@ -152,6 +152,18 @@ def long_idle(binary, assets):
             with preserved(save), resume(binary, assets, save, NOW, retry) as port:
                 recipes(port, range(1, 7) if recipe == 0 else range(7))
             one_save(save)
+
+    # Half of the 10,000 XP leave three quarters of the rate, for twelve hours after the first of them.
+    state = stocked()
+    for trade in state["work"]:
+        trade.update(window=5_000, reset_at=NOW)
+    with fixture(encode(state, "PR3")) as save, preserved(save):
+        for later, rates in ((43_199_999, ["75"]), (43_200_000, [])):
+            with resume(binary, assets, save, NOW + later) as port:
+                for path, count in (("/recipes/1", 1), ("/workshop", 2)):
+                    check("reduced XP rate", re.findall(r"XP rate (\d+)%", ok(request(port, path))), rates*count)
+                listed = re.findall(r"<h2>(?:Refining|Alchemy) · .*?XP rate (\d+)%", ok(request(port, "/skills")), re.S)
+                check("listed XP rate", listed, (rates or ["100"])*2)
 
 
 def malformed(binary, assets):

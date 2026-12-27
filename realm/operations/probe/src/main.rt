@@ -1,0 +1,103 @@
+//! One decimal TSV request and response per line. Texts travel as
+//! hexadecimal bytes, so no report text is ever printed as text.
+#![dialect(Rust)]
+
+use operations::redact::redact;
+use std::io::{self, BufWriter, Write};
+
+
+fn bytes(raw: &str) -> Result<Vec<u8>, &'static str> {
+    if raw == "-" { return Ok(Vec::new()); }
+    if raw.len() % 2 != 0 || !raw.is_ascii() { return Err("INVALID_FORM"); }
+    (0..raw.len()).step_by(2)
+        .map(|i| u8::from_str_radix(&raw[i..i + 2], 16).map_err(|_| "INVALID_FORM"))
+        .collect()
+}
+
+fn command(line: &str) -> Result<String, &'static str> {
+    let fields: Vec<_> = line.split('\t').collect();
+    let (verb, rest) = fields.split_first().ok_or("INVALID_FORM")?;
+    if *verb == "REDACT" {
+        let [text] = rest else { return Err("INVALID_FORM") };
+        let out = redact(&bytes(text)?);
+        return Ok(out.iter().map(|b| format!("{:02x}", b)).collect());
+    }
+    let mut n = Vec::new();
+    for field in rest { n.push(field.parse::<u64>().map_err(|_| "INVALID_FORM")?); }
+    let small = |v: u64| u32::try_from(v).map_err(|_| "INVALID_FORM");
+    let truth = |v: u64| match v { 0 => Ok(false), 1 => Ok(true), _ => Err("INVALID_FORM") };
+    let value = match (*verb, n.as_slice()) {
+        ("GATE", [h, t, f]) => operations::gate(truth(*h)?, truth(*t)?, truth(*f)?) as u64,
+        ("ADMITS", [kind, value]) => operations::admits(small(*kind)?, *value) as u64,
+        ("POINTS", [current, level]) => operations::points(small(*current)?, small(*level)?) as u64,
+        ("XP", [current, amount]) => match operations::experience(small(*current)?, *amount) {
+            Some(xp) => xp as u64,
+            None => return Err("INVALID_FORM"),
+        },
+        ("CHAMPION", [until, now]) => operations::champion(*until, *now) as u64,
+        ("EXTEND", [until, now, days]) => {
+            if *until > operations::TIME_END || *now > operations::TIME_END || *days == 0 || *days > 3650 {
+                return Err("INVALID_FORM");
+            }
+            operations::extended(*until, *now, *days)
+        }
+        ("ACCEPTS", [count, serial]) => {
+            if *count == u64::MAX { return Err("INVALID_FORM"); }
+            operations::accepts(*count, *serial) as u64
+        }
+        ("RESUME", [before, after]) => operations::resume(truth(*before)?, truth(*after)?) as u64,
+        ("CLOSED", [state]) => operations::closed(small(*state)?) as u64,
+        ("CLOSING", [current, wanted, kept, now]) =>
+            operations::closing(small(*current)?, small(*wanted)?, *kept, *now),
+        ("LISTED", [state]) => operations::listed(small(*state)?) as u64,
+        ("PAGE", [wanted]) => operations::page(small(*wanted)?) as u64,
+        ("MORE", [found, limit]) => operations::more(small(*found)?, small(*limit)?) as u64,
+        ("WITHHELD", [privacy]) => operations::withheld(small(*privacy)?) as u64,
+        ("TEXT", [field, length]) => operations::text(small(*field)?, *length) as u64,
+        ("CLASS", [status]) => operations::class(small(*status)?) as u64,
+        ("BUCKET", [duration]) => operations::bucket(*duration) as u64,
+        ("LIMIT", [bucket]) => operations::limit(small(*bucket)?),
+        ("SHARE", [percent, counts @ ..]) => {
+            if *percent > 100 || counts.len() != 11 { return Err("INVALID_FORM"); }
+            let mut row = [0; 11];
+            for (to, n) in row.iter_mut().zip(counts) { *to = small(*n)?; }
+            operations::share(&row, small(*percent)?)
+        }
+        ("MEAN", [total, count]) => {
+            if *count == 0 { return Err("INVALID_FORM"); }
+            operations::mean(*total, *count)
+        }
+        ("SPAN", [kind]) => operations::period(small(*kind)?).0,
+        ("STEP", [kind]) => operations::period(small(*kind)?).1,
+        ("SLOT", [rank, count]) => {
+            if *count == 0 { return Err("INVALID_FORM"); }
+            operations::slot(small(*rank)? as u64, small(*count)? as u64)
+        }
+        ("PLACE", [percent, count]) => {
+            if *count == 0 || *percent > 100 { return Err("INVALID_FORM"); }
+            operations::place(small(*percent)?, small(*count)? as u64)
+        }
+        ("FLOOR", [time, size]) => {
+            if *size == 0 { return Err("INVALID_FORM"); }
+            operations::floor(*time, *size)
+        }
+        ("READY", [stopping, files, sessions]) =>
+            operations::ready(truth(*stopping)?, truth(*files)?, truth(*sessions)?) as u64,
+        ("TOLD", [wanted, subscribed]) => operations::told(truth(*wanted)?, truth(*subscribed)?) as u64,
+        ("SWEEP", [capped, armed]) => operations::sweep(truth(*capped)?, truth(*armed)?) as u64,
+        _ => return Err("INVALID_FORM"),
+    };
+    Ok(value.to_string())
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match command(&line?) {
+            Ok(value) => writeln!(out, "OK\t{}", value)?,
+            Err(code) => writeln!(out, "ERR\t{}", code)?,
+        }
+        out.flush()?;
+    }
+    Ok(())
+}

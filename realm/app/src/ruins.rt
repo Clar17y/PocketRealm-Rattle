@@ -3,6 +3,8 @@
 use crate::guild_log::{self, Boon};
 use crate::state::{as_u32, number, Game, Outcome, BAD_SAVE};
 use crate::event_log::Marks;
+use crate::wares::{BARE, Cover};
+use crate::past::{self, Fight};
 use crate::world::{self, Found, World};
 use crate::{cargo, gear, goods, hunt, site, world_store};
 use std::fmt::Write;
@@ -42,15 +44,16 @@ pub struct Attempt {
     pub skill_xp: u32,
     pub character_xp: u32,
     pub marks: Marks,
+    pub cover: Cover,
 }
 
 pub fn learned(g: &Game) -> u64 {
     let local = g.room.as_ref().map(|r| r.recipes).unwrap_or(0);
     let remote = g.ruins.as_ref().map(|r| r.recipes).unwrap_or(0);
-    remote | local as u64 | g.bosses.recipes | g.sites.as_ref().map_or(0, |s| s.recipes)
+    remote | local as u64 | g.bosses.recipes | g.seasons.recipes | g.sites.as_ref().map_or(0, |s| s.recipes) | g.wares.taught
 }
 
-fn unlock(known: u64, code: u32) -> u64 {
+pub fn unlock(known: u64, code: u32) -> u64 {
     if code == 0 { known } else { known | (1u64 << (code - 1)) }
 }
 
@@ -91,7 +94,7 @@ pub fn play(g: &mut Game, id: u32, now: u64) -> Outcome<()> {
         total:den.slots.last().ok_or("INVALID_STATE")?.room,
         hp:v.hp, stamina:v.stamina, mana:v.mana, level:g.hero.melee, mask:gear::mask(g),
         seed:g.field.seed, gold:g.field.gold, party:Vec::new(), complete:0, automatic:0,
-        elites:0, minis:0, known:learned(g), skill_xp:0, character_xp:0, marks:g.events.here(den.zone)?,
+        elites:0, minis:0, known:learned(g), skill_xp:0, character_xp:0, marks:g.events.here(den.zone)?, cover:BARE,
     };
     for &pos in plan.positions.iter().take(plan.count as usize) {
         b.party.push(den.slots[pos as usize]);
@@ -104,6 +107,7 @@ pub fn play(g: &mut Game, id: u32, now: u64) -> Outcome<()> {
     site::after_battle(&mut g.hero, &mut g.gear, &mut g.rack, &f, now)?;
     g.field.seed = f.seed;
     let mut recipes = b.known;
+    let (mut lost, mut loot) = (0, Vec::new());
     if f.cleared == 1 {
         let h = g.hunt.as_mut().ok_or("INVALID_STATE")?;
         (b.skill_xp, b.character_xp) = crate::discipline::award(&mut g.field, h, &mut g.practice, now, f.xp,
@@ -121,11 +125,16 @@ pub fn play(g: &mut Game, id: u32, now: u64) -> Outcome<()> {
                 awards.receive(g, goods::piece(chest.gear, 1), 1)?;
             }
             awards.flush(&mut g.bag, now)?;
+            loot = awards.finds();
+            if chest.recipe != 0 { loot.push((past::RECIPE, chest.recipe)); }
         }
     } else {
         g.field.seed = wilds::next(f.seed);
-        hunt::apply_loss(&mut g.field, &mut g.hero, &b.flight(&f));
+        let loss = b.flight(&f);
+        hunt::apply_loss(&mut g.field, &mut g.hero, &loss);
+        lost = loss.lost;
     }
+    g.past.add(Fight::room(now, (b.zone, b.family), (b.room, b.total), &f, lost, loot)?);
     let w = g.world.as_mut().ok_or("INVALID_STATE")?;
     if b.complete != 0 { w.sites.remove(i); } else { w.sites[i].status = status; }
     g.ruins = Some(History { latest:true, recipes, last:b });
@@ -154,7 +163,7 @@ impl History {
     }
 
     pub fn decode(fields: &mut std::str::Split<'_, char>, now: u64, stats: attributes::Stats, worn: crate::attire::Worn, form: styles::Form,
-        boon: Boon, marks: Marks) -> Outcome<(Self, Vec<(u32, sitegate::Status)>)> {
+        boon: Boon, marks: Marks, cover: Cover) -> Outcome<(Self, Vec<(u32, sitegate::Status)>)> {
         let mut word = || number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE);
         let latest = word()?;
         let recipes = word()?;
@@ -179,7 +188,7 @@ impl History {
             stamina:as_u32(word()?)?, mana:as_u32(word()?)?, level:as_u32(word()?)?,
             mask:as_u32(word()?)?, seed:as_u32(word()?)?, gold:as_u32(word()?)?,
             party:Vec::new(), complete:0, automatic:0, elites:0, minis:0,
-            known:0, skill_xp:0, character_xp:0, marks,
+            known:0, skill_xp:0, character_xp:0, marks, cover,
         };
         let count = as_u32(word()?)?;
         if b.zone <= 1 || b.room == 0 || b.room > b.total || b.total > 4
@@ -273,7 +282,7 @@ pub fn validate(g: &Game) -> Outcome<()> {
     let f = b.battle().map_err(|_| BAD_SAVE)?;
     if b.complete != (f.cleared == 1 && b.room == b.total) as u32
         || b.automatic < f.cleared || b.automatic >= b.room + f.cleared
-        || b.boon.award(b.skill_xp, f.xp).is_none() || b.character_xp as u64 != b.skill_xp as u64 * 3/10
+        || b.cover.xp > f.cleared || b.boon.original(b.skill_xp, f.xp, b.cover.xp != 0).is_none() || b.character_xp as u64 != b.skill_xp as u64 * 3/10
     { return Err(BAD_SAVE); }
     let expected = if b.complete == 1 {
         let c = b.chest(&f).map_err(|_| BAD_SAVE)?;

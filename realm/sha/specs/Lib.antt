@@ -1,0 +1,79 @@
+-- SHA-1, FIPS 180-4 sections 4.1.1, 4.2.1, 5 and 6.1.
+from Prim.Native.Nat use bit_and, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
+from RattleDenotation.Sha256 use add32, rotr32
+from native.Bool use eqb
+from native.List use drop, length, replicate, take
+from std.Bool use cond
+from std.List use List, [], ◌++◌, ◌∷◌
+
+abbrev pub sums : List ℕ → List ℕ → List ℕ
+sums (a ∷ left) (b ∷ right) = add32 a b ∷ sums left right
+sums _ _ = []
+
+abbrev pub initial : List ℕ
+initial = [ 0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0 ]
+
+abbrev pub mix : (k b c d : ℕ) → ℕ
+mix k b c d =
+    cond (eqb k 0x5a827999) (bit_xor d (bit_and b (bit_xor c d)))
+      (cond (eqb k 0x8f1bbcdc) (bit_xor (bit_xor (bit_and b c) (bit_and c d)) (bit_and d b))
+        (bit_xor (bit_xor b c) d))
+
+abbrev pub round : List ℕ → ℕ → ℕ → List ℕ
+round [ a, b, c, d, e ] word k =
+    [ add32 (add32 (add32 (add32 (rotr32 a 27) (mix k b c d)) e) word) k, a, rotr32 b 2, c, d ]
+round _ _ _ = []
+
+abbrev pub four : List ℕ → List ℕ → ℕ → List ℕ
+four v (a ∷ b ∷ c ∷ d ∷ _) k = round (round (round (round v a k) b k) c k) d k
+four _ _ _ = []
+
+abbrev pub next : (a b c d : ℕ) → ℕ
+next a b c d = rotr32 (bit_xor (bit_xor (bit_xor a b) c) d) 31
+
+abbrev pub slide : List ℕ → List ℕ
+slide [ a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p ] =
+    let q = next n i c a in
+    [ e, f, g, h, i, j, k, l, m, n, o, p, q, next o j d b, next p k e c, next q l f d ]
+slide _ = []
+
+abbrev pub steps : (table state words : List ℕ) → List ℕ
+steps [] state _ = state
+steps (k ∷ rest) state words = steps rest (four state words k) (slide words)
+
+abbrev pub constants : List ℕ
+constants =
+    [ 0x5a827999, 0x5a827999, 0x5a827999, 0x5a827999, 0x5a827999,
+      0x6ed9eba1, 0x6ed9eba1, 0x6ed9eba1, 0x6ed9eba1, 0x6ed9eba1,
+      0x8f1bbcdc, 0x8f1bbcdc, 0x8f1bbcdc, 0x8f1bbcdc, 0x8f1bbcdc,
+      0xca62c1d6, 0xca62c1d6, 0xca62c1d6, 0xca62c1d6, 0xca62c1d6 ]
+
+abbrev pub compress : (state words : List ℕ) → List ℕ
+compress state words = sums state (steps constants state words)
+
+abbrev pub to_words : List ℕ → List ℕ
+to_words (a ∷ b ∷ c ∷ d ∷ rest) = of_big_endian [ a, b, c, d ] ∷ to_words rest
+to_words _ = []
+
+abbrev pub to_bytes : List ℕ → List ℕ
+to_bytes [] = []
+to_bytes (word ∷ rest) = big_endian 4 word ++ to_bytes rest
+
+-- Section 5.1.1. A one bit, zeros up to 56 bytes in the last block, then the length in bits.
+abbrev pub padding : ℕ → List ℕ
+padding size = 128 ∷ replicate ((119 - size % 64) % 64) 0 ++ big_endian 8 (8 * size)
+
+abbrev pub absorb : ℕ → (state message : List ℕ) → List ℕ
+absorb zero state _ = state
+absorb (suc blocks) state message =
+    absorb blocks (compress state (to_words (take 64 message))) (drop 64 message)
+
+-- The rest of a message whose first `before` bytes, whole blocks, led to `state`.
+abbrev pub resumed : (state : List ℕ) → (before : ℕ) → (message : List ℕ) → List ℕ
+resumed state before message =
+    let whole = message ++ padding (before + length message) in
+    absorb (length whole / 64) state whole
+
+abbrev pub sha1 : List ℕ → List ℕ
+sha1 message = to_bytes (resumed initial 0 message)

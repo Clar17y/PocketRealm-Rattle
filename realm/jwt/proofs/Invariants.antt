@@ -1,0 +1,14 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+use Rattle.jwt.crate.given as given
+use Rattle.accounts.specs as Accounts
+from native.List use length
+from std.Bool use ◌&&◌
+from std.Path use ◌≡◌
+
+abbrev pub same {𝓁} : given.same-given {𝓁, _}
+same = record {
+  loop-left = λ now. (now.equal && Accounts.same now.left.now now.right.now) ≡ Accounts.same now.args.a.now now.args.b.now;
+  loop-left-measure = λ now. length now.left;
+}

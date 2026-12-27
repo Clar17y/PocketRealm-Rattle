@@ -1,0 +1,89 @@
+use super::Checked;
+use crate::{Call, Input};
+use crate::check::Fields;
+use crate::input::Attachment;
+
+const STATUSES: &[&str] = &["new", "needs_info", "duplicate", "accepted", "rejected", "security", "known_issue", "closed"];
+const FLAGS: &[&str] = &["personal_data", "payment", "account", "security", "exploit", "harassment"];
+const CATEGORIES: &[&str] = &["bug", "suggestion", "balance", "account", "security", "abuse", "other"];
+const AREAS: &[&str] = &[
+    "combat", "exploration", "crafting", "inventory", "social", "guild", "casino", "payments", "auth", "mobile", "performance", "other",
+];
+
+fn read_attachment(file: &mut Fields) -> Attachment {
+    let name = file.at("name").text().most(160).get();
+    let url = file.at("url").text().url().get();
+    let content_type = file.at("contentType").given().map(|it| it.text().most(120).get());
+    let size_bytes = file.at("sizeBytes").given().map(|it| it.whole().least(0).most(10_000_000).get());
+    file.nothing_else();
+    Attachment { name, url, content_type, size_bytes }
+}
+
+fn statuses(field: crate::check::Field) -> Vec<String> {
+    let mut value = field.text();
+    let listed = value.value();
+    let statuses: Vec<String> = listed.split(',').map(crate::text::trimmed).filter(|s| !s.is_empty()).map(String::from).collect();
+    let unknown: Vec<&str> = statuses.iter().map(|s| s.as_str()).filter(|name| !STATUSES.contains(name)).collect();
+    if statuses.is_empty() {
+        value.issue("At least one support ticket status is required");
+    } else if !unknown.is_empty() {
+        value.issue(&format!("Unsupported support ticket status: {}", unknown.join(", ")));
+    }
+    statuses
+}
+
+pub fn tickets(call: &Call) -> Checked {
+    let mut query = Fields::new(&call.query);
+    let status = query.at("status").given().map(statuses);
+    let limit = query.at("limit").given().map(|it| it.coerced().least(1).most(500).get());
+    let created_after = query.at("createdAfter").given().map(|it| it.text().date_time().get());
+    query.nothing_else();
+    query.end()?;
+    Ok(Input::Tickets { status, limit, created_after })
+}
+
+pub fn open_ticket(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let privacy = body.at("privacy").one_of(&["public_candidate", "private", "not_sure"]);
+    let category = body.at("category").one_of(CATEGORIES);
+    let area = body.at("area").one_of(AREAS);
+    let title = body.at("title").text().trim().least(5).most(120).get();
+    let description = body.at("description").text().trim().least(10).most(4000).get();
+    let expected_behavior = body.at("expectedBehavior").given().map(|it| it.text().trim().most(2000).get());
+    let actual_behavior = body.at("actualBehavior").given().map(|it| it.text().trim().most(2000).get());
+    let reproduction_steps = body.at("reproductionSteps").given().map(|it| it.text().trim().most(3000).get());
+    let screen = body.at("screen").given().map(|it| it.text().trim().most(80).get());
+    let app_version = body.at("appVersion").given().map(|it| it.text().trim().most(80).get());
+    let api_version = body.at("apiVersion").given().map(|it| it.text().trim().most(80).get());
+    let browser = body.at("browser").given().map(|it| it.text().trim().most(160).get());
+    let device = body.at("device").given().map(|it| it.text().trim().most(160).get());
+    let request_id = body.at("requestId").given().map(|it| it.text().trim().most(64).get());
+    let sentry_event_id = body.at("sentryEventId").given().map(|it| it.text().trim().most(64).get());
+    let attachments = body.at("attachments").given()
+        .map(|it| it.objects(0, 5, read_attachment));
+    body.nothing_else();
+    body.end()?;
+    Ok(Input::Ticket {
+        privacy, category, area, title, description, expected_behavior, actual_behavior, reproduction_steps,
+        screen, app_version, api_version, browser, device, request_id, sentry_event_id, attachments,
+    })
+}
+
+pub fn change_ticket(call: &Call) -> Checked {
+    let mut address = Fields::new(&call.address);
+    let public_id = address.at("publicId").text().trim().like(crate::text::is_ticket, "Invalid").get();
+    address.nothing_else();
+    address.end()?;
+    let mut body = Fields::new(&call.body);
+    let status = body.at("status").given().map(|it| it.one_of(STATUSES));
+    let note = body.at("note").given().map(|it| it.text().trim().most(2000).get());
+    let github_issue_url = body.at("githubIssueUrl").given().map(|it| it.filled().map(|it| it.text().url().most(500).get()));
+    let duplicate_ticket_ids = body.at("duplicateTicketIds").given()
+        .map(|it| it.list(0, 20, |item| item.text().trim().most(24).get()));
+    let sensitivity_flags = body.at("sensitivityFlags").given().map(|it| it.list(0, 8, |item| item.one_of(FLAGS)));
+    body.nothing_else();
+    let empty = body.is_empty();
+    body.refuse_if(empty, "", "At least one update field is required");
+    body.end()?;
+    Ok(Input::UpdateTicket { public_id, status, note, github_issue_url, duplicate_ticket_ids, sensitivity_flags })
+}
