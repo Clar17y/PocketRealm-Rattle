@@ -53,6 +53,28 @@ class StrictNames(unittest.TestCase):
         changed = dict(extra, actual=dict(extra["actual"], after={"id": "item", "quantity": 3}))
         self.assertTrue(self.run_check(changed, groups=[group]))
 
+    def test_extra_deletion_binds_original_id(self):
+        value = {"table": "items", "before": {"id": "item", "quantity": 2}, "after": None}
+        extra = {"path": "/rows/3", "expected": {"$absent": True}, "actual": value}
+        group = dict(self.group, fields=[dict(extra, delete="items", actual=named.compact(value))])
+        self.assertEqual(self.run_check(extra, groups=[group]), [])
+        value["before"]["id"] = "another"
+        self.assertTrue(self.run_check(extra, groups=[group]))
+
+    def test_new_log_must_refer_to_the_exact_extra_insert(self):
+        first = "11111111-1111-4111-8111-111111111111"
+        second = "22222222-2222-4222-8222-222222222222"
+        value = {"table": "logs", "before": None, "after": {"id": first, "owner": "A"}}
+        extra = {"path": "/rows/3", "expected": {"$absent": True}, "actual": value}
+        response = {"path": "/responses/0/json/logId", "expected": {"$absent": True}, "actual": first}
+        marker = {"$generatedAt": "/rows/3"}
+        log = named.compact(dict(value, after={"id": marker, "owner": "A"}))
+        group = dict(self.group, fields=[dict(response, actual=named.compact(marker)), dict(extra, insert="logs", actual=log)])
+        self.assertEqual(self.run_check(response, extra, groups=[group]), [])
+        value["after"]["id"] = second
+        self.assertTrue(self.run_check(response, extra, groups=[group]))
+        self.assertEqual(self.run_check(dict(response, actual=second), extra, groups=[group]), [])
+
     def test_escaped_step(self):
         row = dict(self.answer, suite="guild", case="path/a~b", path="/path~1a~0b/responses/1/status")
         groups = [dict(self.group, step=row["case"], fields=[self.answer])]

@@ -79,8 +79,8 @@ and empty scout IDs select all. `specs/Lib.antt` states the selector rule.
   announcement in the recording after leaving the zone.
 - In the tavern's `discover-neighbors` the actor receives the achievement before the discovery.
   All eight NPC reactions match, including repeated visits and expired announcements.
-- In the shared rechecks, `opponent-moved` matches. The expedition's `round-advanced` returns
-  404 and the combat site's `abandon-in-progress` returns 200. Both recorded responses were 409.
+- In the shared rechecks, `opponent-moved` matches. The expedition's `round-advanced` matches
+  its recorded refusal. The combat site's `abandon-in-progress` completes before abandonment (see battle).
 
 ## Checks
 

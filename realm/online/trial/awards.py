@@ -216,7 +216,8 @@ def test_order_and_title(s):
     assert st == 200, body
     daily = [q for q in body["quests"] if q["cadence"] == "daily"]
     times = [q["assignedAt"] for q in daily]
-    assert times == ["2026-06-17T12:00:00.002Z", "2026-06-17T12:00:00.001Z", "2026-06-17T12:00:00.000Z"], times
+    assert times == ["2026-06-17T12:00:00.003Z", "2026-06-17T12:00:00.002Z", "2026-06-17T12:00:00.001Z"], times
+    assert body["quests"][-1]["cadence"] == "weekly" and body["quests"][-1]["assignedAt"] == "2026-06-17T12:00:00.000Z"
     sql(f"UPDATE player_quests SET current_value=1 WHERE id='{daily[0]['id']}'")
     again = s.ask("GET", "/api/v1/quests", who)[1]
     assert [q["id"] for q in body["quests"]] == [q["id"] for q in again["quests"]]

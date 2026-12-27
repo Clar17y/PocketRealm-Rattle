@@ -62,7 +62,7 @@ fn discard(tx: &mut Tx<'_>, player: &str, id: &str) -> Work<()> {
     Ok(())
 }
 
-fn plan(slots: &[fighters::Slot]) -> Work<Vec<rotations::Slot>> { slots.iter().map(load::slot).collect() }
+fn plan(slots: &[fighters::Slot]) -> Work<Vec<rotations::Slot>> { slots.iter().map(fighters::slot).collect() }
 
 fn party(tx: &mut Tx<'_>, mobs: &[Occupant], room: i32, zone: &str, multiplier: f64) -> Work<(Vec<Json>, u32)> {
     let mut result = Vec::new();
@@ -140,7 +140,7 @@ impl Battle {
         let prep = fighters::prepare(tx, player, None, hp.max)?;
         let levels = prep.scaling.levels;
         let mut form = styles::Form { ranged: levels.ranged as u32, magic: levels.magic as u32, broken: 0 };
-        let (mask, worn) = load::gear(tx, player, &mut form)?;
+        let (mask, worn) = fighters::gear(tx, player, &mut form)?;
         let (stock, bottles) = load::stock(&prep.potions)?;
         let s = prep.progression.attributes;
         let base = object! {

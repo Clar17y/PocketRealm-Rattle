@@ -18,6 +18,16 @@ fn main() {
     let Some(now) = env::args().nth(1).and_then(|v| v.parse::<u64>().ok()) else { panic!("trial time missing") };
     let clock: Arc<Clock> = Arc::new(move || now);
     let (board, workers) = start(&source, Settings { workers: 2, ..Settings::default() }, clock.clone());
+    if env::args().nth(2).as_deref() == Some("retry") {
+        let (send, receive) = mpsc::channel();
+        assert!(board.put(due_roulette(1), move |result| { let _ = send.send(result); }).is_ok());
+        let Ok(Ok(done)) = receive.recv_timeout(Duration::from_secs(15)) else { panic!("retry failed") };
+        board.close();
+        workers.join();
+        assert_eq!(done.live.iter().filter(|e| e.event == "casino:result").count(), 1);
+        assert_eq!(done.live.iter().filter(|e| e.event == "casino:phase").count(), 1);
+        return;
+    }
     for (status, ms) in [(200, 10), (400, 20), (500, 30)] {
         record_latency("POST", "/api/v1/combat/start", status, ms);
     }

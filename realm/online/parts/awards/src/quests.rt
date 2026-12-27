@@ -168,7 +168,9 @@ fn assign_dailies(tx: &mut Tx<'_>, player: &str, level: i32, mut assigned_at: i6
     // Only consume the shuffle, three prizes and optional prefix. A midweek reset
     // keeps the weekly row. Its two draws belong to the independent weekly reset.
     let mut draws = (0..11).filter(|&kind| eligible(a, kind)).count().saturating_sub(1);
-    for row in board.rows.iter().take(3) {
+    // The generated board is in display order. Insert oldest first so the descending
+    // timestamp sort preserves that order, including after progress rewrites a row.
+    for row in board.rows.iter().take(3).rev() {
         insert_quest(tx, player, row.kind, row.target as i32, row.reward as i32, row.prefix, assigned_at, expires_at)?;
         assigned_at = assigned_at.checked_add(1).ok_or(Fault::BadRow)?;
         draws = draws.saturating_add(if row.prefix > 0 { 2 } else { 1 });
@@ -197,7 +199,7 @@ fn reset(tx: &mut Tx<'_>, player: &str, state: &PlayerQuestState, today_start: i
                  WHERE player_id=$1::text AND cadence='daily' AND status IN ('active','completed')",
                 &[&player],
             )?;
-            assign_dailies(tx, player, level, first, tomorrow)?;
+            assign_dailies(tx, player, level, first.saturating_add(1), tomorrow)?;
         }
     }
 
@@ -217,7 +219,7 @@ fn reset(tx: &mut Tx<'_>, player: &str, state: &PlayerQuestState, today_start: i
             )?;
             let kind = roll_inclusive(tx, 11, 14)?;
             let expires_at = week_start.checked_add(WEEK_MS as i64).ok_or(Fault::BadRow)?;
-            draw_quest(tx, player, kind, level_bracket(level), first.saturating_add(3), expires_at)?;
+            draw_quest(tx, player, kind, level_bracket(level), first, expires_at)?;
         }
     }
     Ok(())

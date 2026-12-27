@@ -7,16 +7,16 @@ use json::Json;
 use onlinedoor::Method;
 use onlineworks::{Failure, Why};
 use std::io::{self, Write};
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
 
 /// What the server is working on.
 #[derive(Clone)]
-pub struct Trace { pub id: String, method: &'static str, path: &'static str }
+pub struct Trace { pub id: String, method: &'static str, path: &'static str, started: Option<Instant> }
 
 /// The door has answered this one with 500 before anybody else saw it.
 pub fn refused(id: &str, why: &'static str) {
     let id = if id.is_empty() { "-" } else { id };
-    Trace { id: id.to_string(), method: "door", path: why }.write(500, "INTERNAL_ERROR", None);
+    Trace { id: id.to_string(), method: "door", path: why, started: None }.write(500, "INTERNAL_ERROR", None);
 }
 
 pub fn say(text: &str) { let _ = writeln!(io::stderr(), "{text}"); }
@@ -41,12 +41,14 @@ fn code(body: &str) -> String {
 }
 
 impl Trace {
-    pub fn new(id: String, method: Method, route: Option<&'static Route>) -> Self {
-        Self { id, method: verb(method), path: route.map_or("-", |route| route.path) }
+    pub fn new(id: String, method: Method, route: Option<&'static Route>, started: Option<Instant>) -> Self {
+        Self { id, method: verb(method), path: route.map_or("-", |route| route.path), started }
     }
 
     /// Nobody waits for the result of this action. The ID is that of the request that caused it, or `-`.
-    pub fn background(id: &str, what: &'static str) -> Self { Self { id: id.to_string(), method: "background", path: what } }
+    pub fn background(id: &str, what: &'static str) -> Self {
+        Self { id: id.to_string(), method: "background", path: what, started: None }
+    }
 
     fn line(&self, now: u64, status: u16, code: &str, failure: Option<&Failure>) -> String {
         let (state, statement) = failure.map_or(("-", "-"), |f| (f.state.as_str(), f.statement.as_str()));
@@ -60,6 +62,10 @@ impl Trace {
     }
 
     pub fn answered(&self, status: u16, body: &str, failure: Option<&Failure>) {
+        if let Some(start) = self.started {
+            let ms = u32::try_from(start.elapsed().as_millis()).unwrap_or(u32::MAX);
+            onlineoffice::record_latency(self.method, self.path, status, ms);
+        }
         if status >= 500 { self.write(status, &code(body), failure); }
     }
 
@@ -82,12 +88,12 @@ mod tests {
     #[test]
     fn a_line_has_the_place_of_the_failure_and_no_message() {
         let (route, _) = api::routes::find(api::routes::Method::Get, "/api/v1/combat/logs/secret").unwrap();
-        let trace = Trace::new("49b2bb4e-0000-4000-8000-000000000001".to_string(), Method::Get, Some(route));
+        let trace = Trace::new("49b2bb4e-0000-4000-8000-000000000001".to_string(), Method::Get, Some(route), None);
         let failure = Failure::new(Why::Broken, "23514", "INSERT INTO activity_logs (id) VALUES ($1)");
         assert_eq!(trace.line(1_781_697_600_000, 500, "INTERNAL_ERROR", Some(&failure)),
             "2026-06-17T12:00:00.000Z 49b2bb4e-0000-4000-8000-000000000001 GET /api/v1/combat/logs/:id 500 INTERNAL_ERROR 23514 \
              INSERT INTO activity_logs (id) VALUES ($1)");
-        assert!(Trace::new(String::new(), Method::Post, None).line(0, 500, "-", None).ends_with(" POST - 500 - - -"));
+        assert!(Trace::new(String::new(), Method::Post, None, None).line(0, 500, "-", None).ends_with(" POST - 500 - - -"));
         assert_eq!(code(r#"{"error":{"message":"secret","code":"NO_MEMBERS"}}"#), "NO_MEMBERS");
         assert_eq!(code(r#"{"error":"secret","code":"RATE_LIMITED"}"#), "RATE_LIMITED");
         assert_eq!(code("<html>secret"), "-");

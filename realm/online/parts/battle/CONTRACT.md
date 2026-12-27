@@ -63,3 +63,10 @@ be played. Room logs for special actions and effects still need comparison beyon
 basic attacks. In ordinary combat the defence scroll is applied
 after the guild bonus rounds. The kernel shares one multiplier for physical and magical defence. While
 a scroll raises armour this can also raise magical defence, unlike the original. Practice has no scrolls.
+
+In interruptions the fixture puts an invalid list in Redis. Room sessions here use PostgreSQL.
+The first start can allocate skills, the round can advance and the next start resumes that round.
+
+In rechecks, abandon-in-progress starts auto-resolution before abandonment. Holding the player
+through settlement lets the first command finish and pay once. In the recording the concurrent
+abandonment lands between site reads and resolution returns 409.

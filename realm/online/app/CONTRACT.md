@@ -44,11 +44,22 @@ the bridge supplies the distinct player IDs for friends lists and profiles in th
 This update is independent of the one-second delay on chat presence broadcasts.
 
 Production has one periodic thread. Due seconds cover boss and expedition rounds and roulette,
-minutes cover spawns, hours cover cleanup. A skipped interval produces one scan per slot.
+minutes cover spawns, latency writes and weekly jobs, hours cover private cleanup and days cover latency retention. A skipped interval produces one scan per slot.
 Cleanup removes receipts older than an hour, 10,000 in each second until none is left. It needs the
-index on `made`. The rounds service supplies the boss, expedition and spawn actions. Roulette
-is a named slot only. Standstill disables this timer. The disposable contention fixture with
+index on `made`. The rounds service supplies the boss, expedition and spawn actions. Office
+settles expired roulette rounds. All four jobs publish their messages only after the board reports success.
+The weekly plan schedules just one category at a time by completion callback. Each commit can
+publish its events. Failure of a piece still lets its siblings run. A full board leaves the rest for
+the next scan. Each piece rechecks the week and completion marker under the same database slot.
+Each sweep retries failed or full batches on the next second. A locked session is skipped until
+a later sweep. Sessions expire on read regardless of the sweep. Standstill disables this timer. The disposable contention fixture with
 ONLINE_TRIAL=1 runs cleanup alone so that unrelated clock writes cannot take its COMMIT cuts.
+
+For the routes selected by Office, production records one sample when the final response is ready.
+This includes guard waits, queueing and worker time, excluding the socket write. Samples use the
+matched route pattern and status. A minute tick sends a nonempty batch to the board, independently
+of spawning. These measurements are best effort. A failed submission or write loses that batch,
+and stopping can lose a partial minute. Neither standstill nor the contention fixture records samples.
 
 ## One line for each failure
 
@@ -78,10 +89,11 @@ Only a new process for each suite would be exactly like the original.
 ## Health and startup
 
 Startup checks the private schema and the generated game table descriptions before listening.
-The private schema has receipts, sign-in attempts, cooldowns for the activity feed and practice fights,
-manual room fights keyed by player and site, and expedition fights keyed by expedition and player.
-The bag service adds its table for pending loot when it first needs it.
-Only the reference fixture can initialize the private schema. Liveness is independent of the database.
+The application installs absent private tables and the receipts index under one transaction and
+advisory lock, including weekly jobs and scores, seasonal ranks, pending loot, both fight sessions,
+attempts, cooldowns and the roulette phase. Existing rows survive. Existing incompatible columns or
+missing conflict keys fail the startup probes. The private tables have no references to public rows.
+The same script serves live and frozen clocks. Liveness is independent of the database.
 Readiness requires a connected worker and a recent database response. Draining takes precedence.
 The full health view stays informational.
 

@@ -17,9 +17,10 @@ The default list is `named.json`. Override it with `--names FILE`. Each group na
 suite and a step, gives a reason and identifies its decision or contract. Each entry
 in `fields` is one name. Its path is a literal JSON pointer relative to the step,
 including response number or row number. There are no wildcards or prefix matches.
-Changed rows require the table and recorded primary key. For extra inserts with no
-recording key, `insert` names the table. The entire inserted row is compared, with
-a newly generated version-4 UUID in its top-level after.id normalized for replay.
+Changed rows require the table and recorded primary key. Extra mutations without
+a recorded key require the exact operation and table and both complete row images.
+A version-4 UUID in an extra insert's after.id is bound to that row's path. References
+to it in the same step must point to the same insert, including in responses.
 
 A scalar or absence marker is compared directly. Larger objects and arrays use the
 SHA-256 of sorted, compact JSON as calculated by `compact`. These checks prevent a

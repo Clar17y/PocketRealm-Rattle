@@ -6,7 +6,7 @@ pub mod chat_messages {
     use rowbase::*;
     table!(ChatMessage, "chat_messages",
         "id,channel_type,channel_id,player_id,username,message,message_type,\
-        (extract(epoch from created_at)*1000)::bigint AS created_at",
+        (extract(epoch from created_at)*1000)::bigint AS rattle_created_at",
         [];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
         1 channel_type CHANNEL_TYPE: String, req text, "channel_type", "text", 0, Required, "character varying(16) NOT NULL -";
@@ -24,8 +24,8 @@ pub mod chat_activities {
     use rowbase::*;
     table!(ChatActivity, "chat_activities",
         "id,chat_message_id,event_type,scope,zone_id,actor_player_id,actor_username,subject_name,subject_rarity,\
-        message,metadata::text AS metadata,(extract(epoch from expires_at)*1000)::bigint AS expires_at,\
-        (extract(epoch from created_at)*1000)::bigint AS created_at",
+        message,metadata::text AS metadata,(extract(epoch from expires_at)*1000)::bigint AS rattle_expires_at,\
+        (extract(epoch from created_at)*1000)::bigint AS rattle_created_at",
         ["chat_message_id"];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
         1 chat_message_id CHAT_MESSAGE_ID: Option<String>, opt text, "chat_message_id", "text", 0, Required, "text NULL -";
@@ -46,7 +46,7 @@ pub mod chat_activities {
 pub mod player_npc_activity_reactions {
     use rowbase::*;
     table!(PlayerNpcActivityReaction, "player_npc_activity_reactions",
-        "player_id,npc_key,activity_id,(extract(epoch from reacted_at)*1000)::bigint AS reacted_at",
+        "player_id,npc_key,activity_id,(extract(epoch from reacted_at)*1000)::bigint AS rattle_reacted_at",
         [];
         0 player_id PLAYER_ID: String, req text, "player_id", "text", 1, Required, "text NOT NULL -";
         1 npc_key NPC_KEY: String, req text, "npc_key", "text", 2, Required, "character varying(64) NOT NULL -";
@@ -59,9 +59,9 @@ pub mod pvp_ratings {
     use rowbase::*;
     table!(PvpRating, "pvp_ratings",
         "id,player_id,rating,wins,losses,draws,win_streak,best_win_streak,best_rating,\
-        (extract(epoch from last_fought_at)*1000)::bigint AS last_fought_at,\
-        (extract(epoch from created_at)*1000)::bigint AS created_at,\
-        (extract(epoch from updated_at)*1000)::bigint AS updated_at",
+        (extract(epoch from last_fought_at)*1000)::bigint AS rattle_last_fought_at,\
+        (extract(epoch from created_at)*1000)::bigint AS rattle_created_at,\
+        (extract(epoch from updated_at)*1000)::bigint AS rattle_updated_at",
         ["player_id"];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
         1 player_id PLAYER_ID: String, req text, "player_id", "text", 0, Required, "text NOT NULL -";
@@ -84,7 +84,7 @@ pub mod pvp_matches {
     table!(PvpMatch, "pvp_matches",
         "id,attacker_id,defender_id,attacker_rating,defender_rating,attacker_rating_change,defender_rating_change,\
         winner_id,combat_log::text AS combat_log,attacker_style,defender_style,turns_spent,is_revenge,\
-        attacker_read,defender_read,(extract(epoch from created_at)*1000)::bigint AS created_at",
+        attacker_read,defender_read,(extract(epoch from created_at)*1000)::bigint AS rattle_created_at",
         [];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
         1 attacker_id ATTACKER_ID: String, req text, "attacker_id", "text", 0, Required, "text NOT NULL -";
@@ -110,7 +110,7 @@ pub mod pvp_matches {
 pub mod pvp_cooldowns {
     use rowbase::*;
     table!(PvpCooldown, "pvp_cooldowns",
-        "id,attacker_id,defender_id,(extract(epoch from expires_at)*1000)::bigint AS expires_at",
+        "id,attacker_id,defender_id,(extract(epoch from expires_at)*1000)::bigint AS rattle_expires_at",
         ["attacker_id+defender_id"];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
         1 attacker_id ATTACKER_ID: String, req text, "attacker_id", "text", 0, Required, "text NOT NULL -";
@@ -123,8 +123,8 @@ pub mod world_events {
     use rowbase::*;
     table!(WorldEvent, "world_events",
         "id,type,zone_id,title,description,effect_type,effect_value,target_mob_id,target_family,target_resource,\
-        (extract(epoch from started_at)*1000)::bigint AS started_at,\
-        (extract(epoch from expires_at)*1000)::bigint AS expires_at,status,created_by",
+        (extract(epoch from started_at)*1000)::bigint AS rattle_started_at,\
+        (extract(epoch from expires_at)*1000)::bigint AS rattle_expires_at,status,created_by",
         [];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
         1 kind TYPE: String, req text, "type", "text", 0, Required, "character varying(16) NOT NULL -";
@@ -149,8 +149,8 @@ pub mod boss_encounters {
     use rowbase::*;
     table!(BossEncounter, "boss_encounters",
         "id,event_id,mob_template_id,current_hp,max_hp,base_hp,boss_effects::text AS boss_effects,\
-        (extract(epoch from scaled_at)*1000)::bigint AS scaled_at,round_number,\
-        (extract(epoch from next_round_at)*1000)::bigint AS next_round_at,status,killed_by,\
+        (extract(epoch from scaled_at)*1000)::bigint AS rattle_scaled_at,round_number,\
+        (extract(epoch from next_round_at)*1000)::bigint AS rattle_next_round_at,status,killed_by,\
         round_summaries::text AS round_summaries,rewards_by_player::text AS rewards_by_player",
         ["event_id"];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
@@ -212,7 +212,7 @@ pub mod persisted_mobs {
     use rowbase::*;
     table!(PersistedMob, "persisted_mobs",
         "id,player_id,mob_template_id,zone_id,current_hp,max_hp,\
-        (extract(epoch from damaged_at)*1000)::bigint AS damaged_at",
+        (extract(epoch from damaged_at)*1000)::bigint AS rattle_damaged_at",
         [];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
         1 player_id PLAYER_ID: String, req text, "player_id", "text", 0, Required, "text NOT NULL -";
@@ -230,7 +230,7 @@ pub mod player_stats {
         "player_id,total_crafts,total_rares_crafted,total_epics_crafted,total_legendaries_crafted,total_salvages,\
         total_forge_upgrades,total_gathering_actions,total_turns_spent,total_deaths,tutorial_completed,\
         total_bets_placed,total_gold_wagered,total_turns_exchanged,peak_gold_held,\
-        (extract(epoch from updated_at)*1000)::bigint AS updated_at",
+        (extract(epoch from updated_at)*1000)::bigint AS rattle_updated_at",
         [];
         0 player_id PLAYER_ID: String, req text, "player_id", "text", 1, Required, "text NOT NULL -";
         1 total_crafts TOTAL_CRAFTS: i32, req int, "total_crafts", "integer", 0, Database, "integer NOT NULL 0";
@@ -257,7 +257,8 @@ pub mod player_stats {
 pub mod player_achievements {
     use rowbase::*;
     table!(PlayerAchievement, "player_achievements",
-        "player_id,achievement_id,(extract(epoch from unlocked_at)*1000)::bigint AS unlocked_at,reward_claimed",
+        "player_id,achievement_id,(extract(epoch from unlocked_at)*1000)::bigint AS rattle_unlocked_at,\
+        reward_claimed",
         [];
         0 player_id PLAYER_ID: String, req text, "player_id", "text", 1, Required, "text NOT NULL -";
         1 achievement_id ACHIEVEMENT_ID: String, req text, "achievement_id", "text", 2, Required, "text NOT NULL -";
@@ -269,8 +270,8 @@ pub mod player_achievements {
 pub mod player_crowns {
     use rowbase::*;
     table!(PlayerCrown, "player_crowns",
-        "id,player_id,category,realm_id,rank,(extract(epoch from week_start)*1000)::bigint AS week_start,\
-        (extract(epoch from awarded_at)*1000)::bigint AS awarded_at",
+        "id,player_id,category,realm_id,rank,(extract(epoch from week_start)*1000)::bigint AS rattle_week_start,\
+        (extract(epoch from awarded_at)*1000)::bigint AS rattle_awarded_at",
         ["player_id+category+week_start+realm_id"];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
         1 player_id PLAYER_ID: String, req text, "player_id", "text", 0, Required, "text NOT NULL -";
