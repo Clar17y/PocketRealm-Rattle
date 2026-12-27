@@ -14,6 +14,7 @@ pub struct Config {
     pub kept: usize,
     pub each: usize,
     pub hashes: usize,
+    pub rankings: usize,
     pub ttl: onlineentry::Lifetimes,
     pub trial: bool,
 }
@@ -22,6 +23,7 @@ const KEYS: &[&str] = &[
     "RESEND_API_KEY", "EMAIL_FROM", "APP_URL", "RESEND_URL", "SSL_CERT_FILE",
     "HOST", "PORT", "NODE_ENV", "TRUST_PROXY", "CORS_ORIGINS", "CORS_ORIGIN", "DATABASE_URL", "ALLOW_INSECURE_DATABASE",
     "JWT_SECRET", "WORKERS", "PASSWORD_THREADS", "PER_ADDRESS", "PLACES", "LIVE_OPENINGS", "KEPT_STATEMENTS",
+    "RANKING_SECONDS",
     "ACCESS_TOKEN_TTL_MINUTES", "REFRESH_TOKEN_TTL_DAYS", "ONLINE_TRIAL", "REFERENCE_DEGRADED", "REFERENCE_DRAINING",
 ];
 
@@ -138,6 +140,7 @@ pub fn load(only: Option<&str>) -> Result<Config, &'static str> {
         each: number("PER_ADDRESS", "256", 1, usize::MAX)?,
         places: number("PLACES", "2048", 1, usize::MAX)?,
         kept: number("KEPT_STATEMENTS", "512", 0, usize::MAX)?,
+        rankings: number("RANKING_SECONDS", "60", 0, 900)?,
         ttl: onlineentry::Lifetimes::new(&minutes, &days),
     })
 }

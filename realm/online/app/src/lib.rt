@@ -87,10 +87,12 @@ fn complain(what: &str) -> ExitCode { say(what); ExitCode::from(2) }
 pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>) -> ExitCode {
     // This has to come before the first thread.
     let Ok(signals) = Signals::new(&[Signal::Interrupt, Signal::Terminate]) else { return complain("The signals to stop can't be caught.") };
-    let settings::Config { address, secret, host, port, workers, hashes, places, kept, each, ttl, trial } = match settings::load(only) {
-        Ok(config) => config,
-        Err(message) => return complain(message),
-    };
+    let settings::Config { address, secret, host, port, workers, hashes, places, kept, rankings, each, ttl, trial } =
+        match settings::load(only) {
+            Ok(config) => config,
+            Err(message) => return complain(message),
+        };
+    onlineawards::keep(rankings as u64);
     let limits = onlinedoor::Limits { address: each, ..onlinedoor::Limits::default() };
     let options = Limits { kept, ..Limits::default() };
     let Some(source) = Source::new(&address, options) else { return complain("Cannot read trusted authorities for DATABASE_URL.") };
@@ -204,7 +206,10 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
                 }
                 Dispatch::Do(act, catch_up) => {
                     let (publish, jobs) = (publish.clone(), board.clone());
+                    let season = act.shared_keys().iter().any(|key| key == onlineawards::WORK);
                     if board.put_since(since, act, move |result| {
+                        // Also after a failure, because a merge commits in portions.
+                        if season { onlineawards::forget(); }
                         let seed = catch_up.filter(|_| result.as_ref().is_ok_and(|d| d.status == 200));
                         let trace = Trace::background(&own.id, "events");
                         tell(&bell, ticket, result, own, &publish);
