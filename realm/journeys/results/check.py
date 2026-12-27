@@ -28,9 +28,9 @@ def coverage_table():
         f"| [HTTP journeys](focus_restart.json) | {c['tracked']} tracked and {c['prospected']} prospected solo, "
         f"{c['members']} simultaneous members and {c['season']} seasonal character |",
         f"| Travel | {c['arrived']} complete solo, {c['party_travel']} complete in a group, {c['partial']} short of turns, "
-        f"{c['escape']} escapes and {c['knockout']} knockouts |",
+        f"{c['escape']} escape and {c['knockout']} knockouts |",
         f"| Lists over HTTP | {c['pages']} site pages and {c['place_pages']} gathering pages |",
-        f"| Recovery | {c['stale']} stale forms, {c['damaged']} damaged saves and {c['kills']} interrupted event writes and {c['route_kills']} interrupted trips |",
+        f"| Recovery | {c['stale']} stale forms, {c['damaged']} damaged saves, {c['kills']} interrupted event writes and {c['route_kills']} interrupted trips |",
     ]
 
 
