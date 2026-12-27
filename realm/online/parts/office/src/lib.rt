@@ -338,6 +338,22 @@ mod tests {
     }
 
     #[test]
+    fn roulette_numeric_spellings_and_refusals() {
+        for (kind, value, result, paid) in [
+            ("straight", "\u{feff}+17tail", 17, 360), ("straight", "-0", 0, 360),
+            ("split", ",1", 0, 180), ("split", "1.0,2e0", 2, 180),
+            ("corner", "0x1,0b10,0o4,5", 4, 90),
+        ] {
+            assert!(pure::validate_roulette_bet(kind, value, 10).is_ok());
+            assert_eq!(pure::settle_roulette_bet(kind, value, 10, result), (true, paid));
+        }
+        assert_eq!(pure::validate_roulette_bet("straight", "-1", 10).unwrap_err(), "Number must be 0-36");
+        assert_eq!(pure::validate_roulette_bet("split", "1.5,2", 10).unwrap_err(), "Numbers must be adjacent");
+        assert_eq!(pure::validate_roulette_bet("split", "1,x", 10).unwrap_err(), "Split requires two numbers");
+        assert_eq!(pure::validate_roulette_bet("corner", "1,2,4,5,", 10).unwrap_err(), "Corner bet requires 4 numbers");
+    }
+
+    #[test]
     fn validates_and_settles_roulette_bets() {
         assert!(pure::validate_roulette_bet("red", "red", 100).is_ok());
         assert_eq!(pure::validate_roulette_bet("red", "red", 1001).unwrap_err(), "Maximum bet is 1000");

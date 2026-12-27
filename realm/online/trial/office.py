@@ -84,6 +84,32 @@ def wagers(s, other, pool):
           "two clock submissions, one result event, five samples in two competing flushes")
 
 
+def late_bet(s, other, proxy):
+    sql("""UPDATE roulette_rounds SET started_at=started_at-interval '10 seconds',
+           resolved_at=resolved_at-interval '10 seconds'""")
+    initial = int(sql("SELECT gold FROM players WHERE account_id='account-1'")[0][0])
+    for kind, value in (("red", "red"), ("black", "black"), ("straight", "-0")):
+        bet = {"betType": kind, "betValue": value, "amount": 10}
+        status, body, _ = s.ask("POST", WHEEL + "bet", player(1), bet)
+        assert status == 200, body
+    assert sql("SELECT count(*),count(result) FROM roulette_rounds") == [["2", "1"]]
+    sql("UPDATE roulette_rounds SET started_at=now() AT TIME ZONE 'UTC'-interval '61 seconds' WHERE result IS NULL")
+    before = proxy.probes
+    proxy.plan = "after"
+    for app in (s, other):
+        status, body, _ = app.ask("POST", WHEEL + "bet", player(1), bet)
+        assert status == 400 and body["error"]["code"] == "BETTING_CLOSED", body
+    assert proxy.plan is None and proxy.probes > before
+    result, count, paid, gold = sql("""
+        SELECT r.result,count(b.payout),sum(b.payout),p.gold FROM roulette_rounds r
+        JOIN roulette_bets b ON b.round_id=r.id JOIN players p ON p.id=b.player_id
+        WHERE r.spin_number=(SELECT max(spin_number) FROM roulette_rounds)
+        GROUP BY r.result,p.gold""")[0]
+    expected = 360 if result == "0" else 20
+    assert (int(count), int(paid), int(gold)) == (3, expected, initial - 30 + expected)
+    print("one successor, two late refusals, payment kept exactly once after lost COMMIT reply")
+
+
 def season(s, proxy):
     sid = post(s, SEASONS, {"name": "Harvest", "startsAt": "2026-01-01T00:00:00Z",
                              "endsAt": "2026-12-31T00:00:00Z"})["season"]["id"]
@@ -141,7 +167,7 @@ def partial_merge(s, other, pool):
             defender_rating_change,combat_log,attacker_style,defender_style,turns_spent)
             SELECT 'arena','fighter',id,1000,1000,0,0,'[]','melee','melee',500 FROM players WHERE account_id='account-97';
         INSERT INTO roulette_bets (id,round_id,player_id,bet_type,bet_value,amount,payout)
-            SELECT 'wager',id,'bettor','red','red',50,0 FROM roulette_rounds;
+            SELECT 'wager',id,'bettor','red','red',50,0 FROM roulette_rounds ORDER BY spin_number LIMIT 1;
         INSERT INTO items (id,owner_id,template_id) VALUES ('held','bettor','gift'),('moved','free','gift');
     """)
     results = list(pool.map(lambda app: post(app, SEASONS + "/mixed/merge"), (s, other)))
@@ -165,6 +191,7 @@ def main(program):
         client(s)
         client(other)
         wagers(s, other, pool)
+        late_bet(s, other, proxy)
         season(s, proxy)
         partial_merge(s, other, pool)
 
