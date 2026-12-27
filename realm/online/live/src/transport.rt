@@ -85,8 +85,8 @@ impl Session {
         session
     }
 
-    /// Nobody has signed in here, or has left already.
-    pub fn stranger(&self) -> bool { self.rooms.actor.is_none() && !self.done }
+    /// A poll still waiting to collect its last packets keeps its place.
+    pub fn stranger(&self) -> bool { self.rooms.actor.is_none() && self.closing.is_none() && !self.done }
 
     fn longest(&self) -> usize { if self.rooms.actor.is_some() { MAX } else { EARLY } }
 

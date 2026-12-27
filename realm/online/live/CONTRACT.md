@@ -42,7 +42,8 @@ in order before the next input. Report lost streams and requests with Gone.
   41, then closes. The WebSocket close after revocation carries code 1000. The original sends no code. Pending terminal polling data expires after 20 seconds.
 
 Resource limits beyond the original are explicit. The caller bounds sessions.
-At most 256 sessions are without a sign-in. At admission, if this pool or the entire hub
+At most 256 sessions can be waiting for sign-in. Closing polling sessions keep their
+place in the hub outside this pool until the last poll or its timeout. At admission, if this pool or the entire hub
 is full, end the oldest such session among the addresses tied for the largest number
 of them. Use the address at opening through all polls and upgrades. A fully signed-in
 hub cannot be displaced. The door limits new sessions per address separately. A player has at most 8 sessions. The
