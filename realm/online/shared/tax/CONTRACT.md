@@ -37,10 +37,7 @@ read. The bank belongs to a player whom the worker has already locked. No functi
 
 A rate outside of 0 to 99, a missing number or a cost above 32 bits is `Fault::BadRow`.
 
-## Open
-
-`add_xp` writes nothing. Only `onlinefighters::victory` still calls it, and whoever calls `victory` owes that point with
-`Dues::kill`. The function goes away as soon as `victory` no longer needs it.
+Guild experience belongs to `onlinesettle`. A victory returns its point and contract counts in the reward's `dues`.
 
 ## Checks
 

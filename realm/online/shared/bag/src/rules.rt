@@ -1,0 +1,10 @@
+//! Number of free slots. Equipped items and the stash are excluded by the caller.
+
+#[total]
+pub fn available(capacity: u32, used: u32) -> u32
+    ensures exact { result ≡ specs.available capacity used }
+    ensures bounded { result ≤ capacity }
+    ensures full { capacity ≤ used → result ≡ 0 }
+{
+    capacity.saturating_sub(used)
+}

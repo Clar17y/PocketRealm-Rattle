@@ -1,0 +1,310 @@
+//! Sparring and Arena actions. Players and their banks have already been locked in ID order.
+use crate::{arena, err_done, journal, load, missing_player};
+use json::{Json, object};
+use onlinebag::Field;
+use onlinefighters as fighters;
+use onlineparts::{encode, json, refused};
+use onlinesettle::Dues;
+use onlineturns::Change;
+use onlineworks::{Done, Fault, Tx, Work};
+use rows::{Record, friend_mails, pvp_matches, pvp_ratings::PvpRating, pvp_scout_logs};
+
+fn debit(tx: &mut Tx<'_>, player: &str, amount: u32, req: &str) -> Work<Option<Done>> {
+    Ok(match onlineturns::change(tx, player, amount, false)? {
+        Change::Saved(_) => None,
+        Change::Missing => Some(err_done(req, 404, "NOT_FOUND", "Turn bank not found")),
+        Change::Insufficient => Some(err_done(req, 400, "INSUFFICIENT_TURNS", "Insufficient turns")),
+        Change::Invalid => return Err(Fault::BadRow),
+    })
+}
+
+struct Player {
+    name: String,
+    level: u32,
+    town: bool,
+    admin: bool,
+    bot: bool,
+}
+
+fn player(tx: &mut Tx<'_>, id: &str) -> Work<Option<Player>> {
+    let rows = tx.ask("SELECT p.username,p.character_level,z.zone_type='town',a.role='admin',p.is_bot
+        FROM players p JOIN accounts a ON a.id=p.account_id LEFT JOIN zones z ON z.id=p.current_zone_id
+        WHERE p.id=$1::text", &[&id])?;
+    let Some(row) = rows.get(0) else { return Ok(None); };
+    Ok(Some(Player {
+        name: rowbase::text(row, 0)?.ok_or(Fault::BadRow)?,
+        level: rowbase::int(row, 1)?.ok_or(Fault::BadRow)?.max(0) as u32,
+        town: rowbase::flag(row, 2)?.unwrap_or(false),
+        admin: rowbase::flag(row, 3)?.ok_or(Fault::BadRow)?,
+        bot: rowbase::flag(row, 4)?.ok_or(Fault::BadRow)?,
+    }))
+}
+
+struct Bout<'a> {
+    actor: &'a str,
+    target: &'a str,
+    name: &'a str,
+    other: &'a str,
+    left: pvp::Loadout,
+    right: pvp::Loadout,
+    style: String,
+    other_style: String,
+    start: [u32; 3],
+}
+
+impl<'a> Bout<'a> {
+    fn prepare(tx: &mut Tx<'_>, actor: &'a str, target: &'a str, name: &'a str, other: &'a str, hp: u32) -> Work<Self> {
+        let a = fighters::practice(tx, actor)?;
+        let b = fighters::practice(tx, target)?;
+        let left = load::kit(tx, actor, &a)?;
+        let right = load::kit(tx, target, &b)?;
+        Ok(Self {
+            actor, target, name, other, left, right, style: a.attack_skill, other_style: b.attack_skill,
+            start: [hp, a.resources.stamina.current, a.resources.mana.current],
+        })
+    }
+
+    fn play(&self, tx: &mut Tx<'_>, spar: bool) -> Work<(pvp::Fight, Json, Option<&'a str>)> {
+        let a = pvp::fighter(&self.left).map_err(|_| Fault::BadRow)?;
+        let b = pvp::fighter(&self.right).map_err(|_| Fault::BadRow)?;
+        let f = pvp::fight(&a, self.start, &b, tx.rng.x).map_err(|_| Fault::BadRow)?;
+        tx.rng.x = f.seed;
+        let winner = match f.outcome { pvp::WIN => Some(self.actor), pvp::LOSS => Some(self.target), _ => None };
+        let combat = journal::render(&f, &a, &b, self.name, self.other, &self.style, spar.then_some(self.start))?;
+        Ok((f, combat, winner))
+    }
+}
+
+pub fn spar(tx: &mut Tx<'_>, actor: &str, name: &str, id: &str, req: &str) -> Work<Done> {
+    // This older endpoint compares the *player* ID directly with the friendship's account IDs.
+    let rows = tx.ask("SELECT CASE WHEN sender_id=$2 THEN receiver_id ELSE sender_id END FROM friendships
+        WHERE id=$1 AND status='accepted' AND (sender_id=$2 OR receiver_id=$2)", &[&id, &actor])?;
+    let Some(row) = rows.get(0) else { return Ok(err_done(req, 404, "NOT_FOUND", "Friendship not found")); };
+    let target = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+    let Some(hp) = onlinepools::hp(tx, actor)? else { return Ok(missing_player(req)); };
+    if hp.recovering { return Ok(err_done(req, 400, "IS_RECOVERING", "Cannot spar while recovering")); }
+    if onlinenews::is_blocked(tx, &target, actor)? {
+        return Ok(err_done(req, 400, "BLOCKED", "Cannot spar with this player"));
+    }
+    let other = player(tx, &target)?.ok_or(Fault::BadRow)?;
+    if !tx.players.contains(&target) { return Err(Fault::Replan); }
+    if let Some(stop) = debit(tx, actor, pvp::SPAR, req)? { return Ok(stop); }
+    let bout = Bout::prepare(tx, actor, &target, name, &other.name, hp.current)?;
+    let (fight, combat, winner) = bout.play(tx, true)?;
+    let [left, right] = fight.hp;
+    let body = if fight.outcome == pvp::WIN {
+        format!("{name} beat you in a friendly spar! They ended on {left} HP.")
+    } else { format!("{name} lost to you in a friendly spar! You showed them who's boss.") };
+    friend_mails::FriendMail {
+        sender_id: onlinenews::player_account(tx, actor)?.ok_or(Fault::BadRow)?,
+        recipient_id: onlinenews::player_account(tx, &target)?.ok_or(Fault::BadRow)?,
+        subject: "Friendly Spar Result".into(), body: onlinenews::sanitize_user_text(&body), is_system: true, ..Default::default()
+    }.create(tx, &[friend_mails::IS_SYSTEM])?;
+    Ok(json(200, &object! {
+        "winnerId": winner, "isDraw": winner.is_none(), "attackerName": name, "defenderName": other.name.as_str(),
+        "attackerHpRemaining": left, "defenderHpRemaining": right, "combat": combat
+    }))
+}
+
+fn power(tx: &mut Tx<'_>, player: &str) -> Work<f64> {
+    let g = onlinegear::stats(tx, player)?;
+    let a = onlinegrowth::progression(tx, player)?.ok_or(Fault::BadRow)?.attributes;
+    let skill = tx.ask("SELECT COALESCE(sum(level),0)::bigint FROM player_skills
+        WHERE player_id=$1 AND skill_type IN ('melee','ranged','magic')", &[&player])?;
+    let levels = rowbase::big(skill.get(0).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)?;
+    let base = [a.vitality, a.strength, a.dexterity, a.intelligence, a.luck, a.evasion];
+    let value = g.attack + g.ranged_power + g.magic_power + g.armor + g.magic_defence + g.health + g.dodge + g.accuracy
+        + base.into_iter().map(f64::from).sum::<f64>() + levels as f64;
+    if !value.is_finite() { return Err(Fault::BadRow); }
+    Ok(value)
+}
+
+fn scout(tx: &mut Tx<'_>, actor: &str, target: &str, level: u32, req: &str) -> Work<Done> {
+    if let Some(stop) = debit(tx, actor, pvp::SCOUT, req)? { return Ok(stop); }
+    let gear = tx.ask("SELECT t.weight_class FROM player_equipment e JOIN items i ON e.item_id=i.id
+        JOIN item_templates t ON t.id=i.template_id WHERE e.player_id=$1 AND e.slot='chest'", &[&target])?;
+    let armor = match gear.get(0) { Some(row) => rowbase::text(row, 0)?, None => None };
+    let style = fighters::main_hand(tx, target)?;
+    let template = fighters::active_template(tx, target)?;
+    let plan: Vec<_> = template.iter().map(|s| rotations::plain(rotations::lookup(&s.action_id))).collect();
+    let [offensive, defensive, supportive] = pvp::breakdown(&plan);
+    let resources = onlinepools::resources(tx, target, None)?.ok_or(Fault::BadRow)?;
+    let mut trees = [0u32; 4];
+    if let Json::Object(fields) = onlinegrowth::skill_points(tx, target)?.allocations {
+        for (key, _) in fields {
+            if let Some((_, node)) = onlinegrowth::talent(&key) {
+                let tier = trees.get_mut(node.tree as usize).ok_or(Fault::BadRow)?;
+                *tier = (*tier).max(node.tier);
+            }
+        }
+    }
+    let [melee, ranged, magic, survival] = trees;
+    let info = object! {
+        "templateLength": template.len() as f64, "offensiveCount": offensive, "defensiveCount": defensive,
+        "supportiveCount": supportive, "maxStamina": resources.stamina.max, "maxMana": resources.mana.max,
+        "talentInvestment": object! { "melee": melee, "ranged": ranged, "magic": magic, "survival": survival }
+    };
+    pvp_scout_logs::PvpScoutLog {
+        scouter_id: actor.into(), target_id: target.into(), ..Default::default()
+    }.create(tx, &[])?;
+    Ok(json(200, &object! {
+        "combatLevel": level, "attackStyle": style.as_deref().unwrap_or("melee"), "armorClass": armor.as_deref().unwrap_or("none"),
+        "powerRating": power(tx, target)?, "myPowerRating": power(tx, actor)?, "templateInfo": info,
+        "stateUpdates": onlinebag::updates(tx, actor, &[Field::Resources])?
+    }))
+}
+
+// A tentative read distinguishes an opponent who moved while we waited for the bank.
+// The roster never writes. Only the locked ratings can authorize or settle a fight.
+pub fn eligible(db: &mut onlinebase::Base, actor: &str, target: &str) -> Work<bool> {
+    let data = db.ask("SELECT COALESCE((SELECT rating FROM pvp_ratings WHERE player_id=$1),1000),
+        COALESCE((SELECT rating FROM pvp_ratings WHERE player_id=$2),1000)", &[&actor, &target])?;
+    let row = data.get(0).ok_or(Fault::BadRow)?;
+    Ok(pvp::close(rowbase::int(row, 0)?.ok_or(Fault::BadRow)? as u32, 0, rowbase::int(row, 1)?.ok_or(Fault::BadRow)? as u32))
+}
+
+pub fn contest(tx: &mut Tx<'_>, actor: &str, name: &str, scout_only: bool,
+    target: &Result<String, api::Refusal>, was_close: bool, req: &str) -> Work<Done>
+{
+    let lock = onlineevents::check_activity(tx, actor)?;
+    let mut done = match (lock.refusal, target) {
+        (Some(error), _) => refused(&error, req),
+        (None, Err(error)) => refused(error, req),
+        (None, Ok(id)) => attempt(tx, actor, name, scout_only, id, was_close, req)?,
+    };
+    if done.status >= 300 && lock.cleared_stale_site { done.save_refusal = true; }
+    Ok(done)
+}
+
+fn keep(mut stop: Done) -> Done { stop.save_refusal = true; stop }
+
+fn attempt(tx: &mut Tx<'_>, actor: &str, name: &str, scout_only: bool, target: &str, was_close: bool, req: &str) -> Work<Done> {
+    let no = |code, message| err_done(req, 400, code, message);
+    if !scout_only && actor == target { return Ok(no("SELF_CHALLENGE", "Cannot challenge yourself")); }
+    let Some(hp) = onlinepools::hp(tx, actor)? else { return Ok(missing_player(req)); };
+    if hp.recovering {
+        return Ok(no("IS_RECOVERING", if scout_only { "Cannot scout while recovering" } else { "Cannot challenge while recovering" }));
+    }
+    if !scout_only && hp.current == 0 { return Ok(no("NO_HP", "Cannot challenge with 0 HP")); }
+    let Some(me) = player(tx, actor)? else { return Ok(missing_player(req)); };
+    if !me.town {
+        return Ok(no("NOT_IN_TOWN", if scout_only { "Must be in a town to scout" } else { "Must be in a town to challenge" }));
+    }
+    if scout_only {
+        let Some(other) = player(tx, target)? else { return Ok(err_done(req, 404, "NOT_FOUND", "Target player not found")); };
+        return scout(tx, actor, target, other.level, req);
+    }
+    if me.level < pvp::LEVEL { return Ok(no("INSUFFICIENT_LEVEL", "Must be character level 10+")); }
+    let now = tx.now;
+    if !me.admin && !tx.ask("SELECT 1 FROM pvp_cooldowns WHERE attacker_id=$1 AND defender_id=$2
+        AND expires_at>TIMESTAMP 'epoch'+$3::bigint*INTERVAL '1 ms'", &[&actor, &target, &now])?.is_empty() {
+        return Ok(no("ON_COOLDOWN", "Opponent is on cooldown"));
+    }
+    let Some(other) = player(tx, target)? else { return Ok(err_done(req, 404, "NOT_FOUND", "Target not found")); };
+    if other.level < pvp::LEVEL { return Ok(no("TARGET_INSUFFICIENT_LEVEL", "Target below minimum level")); }
+    let a = arena::rating(tx, actor)?;
+    let b = arena::rating(tx, target)?;
+    let close = pvp::close(a.rating as u32, 0, b.rating as u32);
+    if !close && !was_close { return Ok(keep(no("OUT_OF_BRACKET", "Target is outside your rating bracket"))); }
+    let since = now.saturating_sub(604_800_000);
+    let revenge = !tx.ask("SELECT 1 FROM pvp_matches WHERE attacker_id=$1 AND defender_id=$2
+        AND created_at>=TIMESTAMP 'epoch'+$3::bigint*INTERVAL '1 ms' LIMIT 1", &[&target, &actor, &since])?.is_empty();
+    let bout = Bout::prepare(tx, actor, target, name, &other.name, hp.current)?;
+    if !close {
+        return Ok(keep(err_done(req, 409, "OUT_OF_BRACKET", "Target moved outside your rating bracket")));
+    }
+    let price = pvp::price(revenge);
+    if let Some(stop) = debit(tx, actor, price, req)? { return Ok(keep(stop)); }
+    challenge(tx, &bout, &a, &b, me.admin, &other, revenge)
+}
+
+fn update(tx: &mut Tx<'_>, old: &PvpRating, outcome: u32, rating: u32) -> Work<()> {
+    let next = pvp::enter(pvp::Standing {
+        rating: old.rating as u32, wins: old.wins as u32, losses: old.losses as u32, draws: old.draws as u32,
+        streak: old.win_streak as u32, best_streak: old.best_win_streak as u32, best_rating: old.best_rating as u32,
+    }, outcome, rating);
+    let int = |v: u32| i32::try_from(v).map_err(|_| Fault::BadRow);
+    let mut row = old.clone();
+    row.rating = int(next.rating)?;
+    row.wins = int(next.wins)?;
+    row.losses = int(next.losses)?;
+    row.draws = int(next.draws)?;
+    row.win_streak = int(next.streak)?;
+    row.best_win_streak = int(next.best_streak)?;
+    row.best_rating = int(next.best_rating)?;
+    row.last_fought_at = Some(i64::try_from(tx.now).map_err(|_| Fault::BadRow)?);
+    old.patch(tx, &row, &["rating","wins","losses","draws","win_streak","best_win_streak","best_rating","last_fought_at"], false)
+}
+
+fn wear(tx: &mut Tx<'_>, player: &str, hits: (u32, u32)) -> Work<Vec<Json>> {
+    Ok(onlinegear::degrade(tx, player, hits.0, hits.1, 1.0)?.into_iter().map(|l| object! {
+        "itemId": l.item_id, "amount": l.amount, "itemName": l.item_name, "newDurability": l.new_durability,
+        "maxDurability": l.max_durability, "isBroken": l.is_broken, "crossedWarningThreshold": l.crossed_warning_threshold
+    }).collect())
+}
+
+fn challenge(tx: &mut Tx<'_>, bout: &Bout<'_>, a: &PvpRating, b: &PvpRating, admin: bool, other: &Player, revenge: bool) -> Work<Done> {
+    let (actor, target) = (bout.actor, bout.target);
+    let (fight, combat, winner) = bout.play(tx, false)?;
+    let (x, y) = (a.rating as u32, b.rating as u32);
+    let (up, down) = if admin || other.admin { (0, 0) } else { pvp::points(fight.outcome, x, y) };
+    let (new_a, new_b) = pvp::ratings(x, y, up, down);
+    let delta = (up as i32).saturating_sub(down as i32);
+    let opposite = delta.saturating_neg().max(b.rating.saturating_neg());
+    update(tx, a, fight.outcome, new_a)?;
+    update(tx, b, pvp::mirrored(fight.outcome), new_b)?;
+    let price = pvp::price(revenge);
+    let saved = pvp_matches::PvpMatch {
+        attacker_id: actor.into(), defender_id: target.into(), attacker_rating: a.rating, defender_rating: b.rating,
+        attacker_rating_change: delta, defender_rating_change: opposite, winner_id: winner.map(String::from),
+        combat_log: encode(&combat), attacker_style: bout.style.clone(), defender_style: bout.other_style.clone(),
+        turns_spent: price as i32, is_revenge: revenge, ..Default::default()
+    }.create(tx, &[pvp_matches::IS_REVENGE])?;
+    if !admin {
+        let until = tx.now.saturating_add(21_600_000);
+        tx.ask("INSERT INTO pvp_cooldowns (id,attacker_id,defender_id,expires_at)
+            VALUES ($1,$2,$3,TIMESTAMP 'epoch'+$4::bigint*INTERVAL '1 ms')
+            ON CONFLICT (attacker_id,defender_id) DO UPDATE SET expires_at=EXCLUDED.expires_at",
+            &[&onlinenews::fresh_uuid()?, &actor, &target, &until])?;
+    }
+    let after = pvp::aftermath(&fight, &bout.left, other.level).map_err(|_| Fault::BadRow)?;
+    tx.rng.x = after.seed;
+    let [mine, theirs] = after.hits;
+    let left = wear(tx, actor, mine)?;
+    let right = if other.bot { Vec::new() } else { wear(tx, target, theirs)? };
+    let [hp, stamina, mana] = after.pools;
+    onlinepools::set_all(tx, actor, f64::from(hp), f64::from(stamina), f64::from(mana))?;
+    let escape = after.clean.map(|clean| if clean { "clean_escape" } else { "wounded_escape" });
+    let [start, energy, magic] = bout.start;
+    let fields = [Field::Hp, Field::Resources, Field::Skills, Field::CharacterProgression];
+    let mut done = json(200, &object! {
+        "matchId": saved.id, "attackerId": actor, "defenderId": target, "attackerName": bout.name, "defenderName": bout.other,
+        "winnerId": winner, "isDraw": winner.is_none(), "isRevenge": revenge, "turnsSpent": price,
+        "attackerRating": x, "defenderRating": y, "attackerRatingChange": f64::from(delta), "defenderRatingChange": f64::from(opposite),
+        "attackerStyle": bout.style.as_str(), "defenderStyle": bout.other_style.as_str(), "combat": combat,
+        "attackerStartHp": start, "attackerStartStamina": energy, "attackerStartMana": magic,
+        "attackerKnockedOut": false, "fleeOutcome": escape,
+        "durability": object! { "attacker": Json::List(left), "defender": Json::List(right) },
+        "stateUpdates": onlinebag::updates(tx, actor, &fields)?
+    });
+    let [dealt, received] = fight.damage;
+    let mut first = Dues::default();
+    let mut second = Dues::default();
+    if let Some(id) = winner {
+        // PvP wins and best streaks are read from pvp_ratings, never player_stats.
+        onlineprogress::achieve(tx, id, &[], Some(&["totalPvpWins", "bestPvpWinStreak"]), &[], &mut done.live)?;
+        credit(tx, id, "pvp_wins", 1, if id == actor { &mut first } else { &mut second })?;
+    }
+    credit(tx, actor, "pvp_damage", dealt, &mut first)?;
+    credit(tx, target, "pvp_damage", received, &mut second)?;
+    onlinesettle::settle_all(tx, &[(actor, &first), (target, &second)], &mut done.live)?;
+    Ok(done)
+}
+
+fn credit(tx: &mut Tx<'_>, player: &str, kind: &'static str, amount: u32, dues: &mut Dues) -> Work<()> {
+    if amount > 0 {
+        onlineprogress::track(tx, player, kind, amount, &onlineprogress::Metadata::default())?;
+        dues.contracts.push((kind, amount));
+    }
+    Ok(())
+}

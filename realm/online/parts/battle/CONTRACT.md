@@ -5,6 +5,10 @@ Refusals that keep cleanup, allocation or lockout changes are marked for commit.
 Live messages leave with the action. What an action owes to the guild is settled once, as the last step of `run`.
 A refusal and a lost fight owe nothing. A cleared room counts its victims for the contracts without a point for the guild.
 
+Wrong fields of a fight or a practice fight count after the activity: inside a site or an expedition the player hears
+about that, and a lock on a site that is gone is cleared. The list of sites is a plain read. It becomes a write only
+when a monster has left meanwhile.
+
 ## Fights
 
 Open combat checks activity, recovery, encumbrance, HP, location and opponent before play.
@@ -15,10 +19,13 @@ After defeat use the escape result for remaining health, gold and recovery. The 
 deducts gold and applies normal wear and potion consumption without dropping carried gear.
 Returning enemies keep their stored maximum in the response and log. A fresh injury uses
 the new prefix. The history list, individual log and exploration fights belong to their player.
+The stored history keeps 16 significant digits of a number, as the original's database driver does.
+The answer has them all.
 
 ## Rooms
 
-List sites after decay. Starting manual play resumes a stored room or snapshots its party,
+List sites after decay. The filters and the list have a query each, as in the original: sites of the same
+moment come in the order in which PostgreSQL finds them. Starting manual play resumes a stored room or snapshots its party,
 equipment, guild combat bonuses, pools and supplies. Snapshot mob HP and XP from the same
 prefix, event and role calculation as the preview. Refresh the template at each round. A private snapshot expires
 after 84 hours. Only a terminal round charges turns. Automatic play first discards manual state.
@@ -32,6 +39,10 @@ buy the next room. A later order can proceed. This overlap check is local to the
 and does not deduplicate requests made after a previous response was lost. An absent manual
 session clears the lockout. A terminal refusal can remove the session without paying for a room.
 
+The original gives up with 409 `TURN_STATE_CHANGED` when somebody else changes the turn bank at each of its
+attempts to settle the last round. Here the bank is held, so the other one waits and the room is settled
+(recording `rooms`, `concurrent-round-3` and `concurrent-check`).
+
 ## Plans and practice
 
 The first template is active. Check the limit before validating each slot and its alternative.
@@ -43,8 +54,8 @@ bonuses, then sets a 60 second cooldown. It never pays turns, grants XP or persi
 
 ## Integration and limits
 
-Install private.sql after the receipts schema. When absent, a first write installs the needed private table under a transaction lock.
-The public schema stays unchanged.
+The waiting time after a practice fight is a row in `rattle.cooldowns`, which the application installs. The first room
+installs `rattle.room_fights` under a transaction lock. The public schema stays unchanged.
 Room play accepts the catalog of siteplay, at most five living enemies at entry. Gear, effects
 and consumables must be representable by the kernel. A custom mob absent from the roster cannot
 be played. Room logs for special actions and effects still need comparison beyond the recorded

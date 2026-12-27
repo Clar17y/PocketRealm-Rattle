@@ -36,16 +36,16 @@ No route of this part sets a header of its own or looks at the state before its 
 - Host edits that would exceed one billion character XP or 160 allocated plus unspent attribute
   points return 400 before writing. The original permits these values. They would prevent later
   progression or allocation under the online rule limits.
-- In recovery, the second rest spends on the remaining deficit and the second recovery sees
-  `NOT_RECOVERING`. In versions, the grant, two rests, recovery and respec complete. These requests
-  serialize on the player in place of the original's optimistic conflict responses.
-- The player tutorial now matches the recording, including the personal event and zone messages.
-  The remaining player difference is the equipment list, owned by goods.
-- In contention the three casino exchanges return 404. The subsequent bank and profile therefore
-  show 33 more turns and 33 less gold than the recording.
-- In journey the first profile matches. Exploration returns 404, so the ambush supplies neither its
-  four melee XP nor its one character XP. The fight adds one character XP to zero and the final
-  profile reports one instead of two. Mining, training and the other host routes have separate owners.
+- Two requests of one player wait for each other. In recovery the second of two simultaneous rests goes on
+  healing where the first one stopped, and the second recovery sees `NOT_RECOVERING`. The original
+  answers one of the two with `HP_STATE_CHANGED` or `RECOVERY_STATE_CHANGED`.
+- In versions four other sessions keep changing the turn bank. The original gives up after three tries
+  with `TURN_STATE_CHANGED`. Here the action holds the row, so the grant, both rests, the recovery and
+  the paid reset complete.
+
+A rest gives two points of health and a fifth of the vitality level per turn, which can end in a
+fraction. As in the original the answer shows it. The row and `stateUpdates` keep the whole points.
+No recording has such a rest, and what the original's database layer does with the fraction is not known.
 
 The closed database trial `trial/hero.py` checks bank limits, expiry, concurrent spends, recovery,
 taxed rest, announcement cooldown, talent purchases after a level decrease, a reset, the limits of the

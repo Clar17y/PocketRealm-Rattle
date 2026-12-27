@@ -46,6 +46,8 @@ enum Action {
     Logs(history::Query),
     Detail(String, bool),
     Start(String, Option<String>, Option<String>),
+    /// Wrong fields. Only an activity elsewhere has another answer.
+    Refuse(Refusal),
 }
 
 struct Battle {
@@ -57,10 +59,15 @@ struct Battle {
     order: Option<rooms::Order>,
 }
 
+pub fn handles(route: &Route) -> bool {
+    ["/api/v1/combat/", "/api/v1/templates", "/api/v1/training/"].iter().any(|start| route.path.starts_with(start))
+}
+
 pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, seed: u32)
     -> Result<Option<Box<dyn Act + Send>>, Refusal>
 {
     let action = match (route.method, route.path, input) {
+        (_, _, Input::Refused(refusal)) if handles(route) => Action::Refuse(refusal.clone()),
         (Method::Post, "/api/v1/combat/start", Input::Fight { zone_id, mob_template_id, attack_skill }) =>
             Action::Start(zone_id.clone(), mob_template_id.clone(), attack_skill.clone()),
         (Method::Get, "/api/v1/combat/logs", Input::Logs {
@@ -140,6 +147,7 @@ impl Act for Battle {
         match self.action {
             Action::Logs(_) | Action::Detail(..) | Action::Cooldown |
             Action::Template(Command::List | Command::Active) => Mode::Snapshot,
+            Action::Sites(_) => Mode::View,
             _ => Mode::Write,
         }
     }
@@ -162,6 +170,7 @@ impl Act for Battle {
             Action::Detail(id, children) => self.detail(tx, id, *children),
             Action::Start(zone, mob, skill) =>
                 self.guarded(tx, |tx| self.start(tx, zone, mob.as_deref(), skill.as_deref(), &mut dues)),
+            Action::Refuse(refusal) => self.guarded(tx, |_| Ok(refused(refusal, &self.request))),
         }?;
         onlinesettle::settle(tx, &self.player, &dues, &mut done.live)?;
         Ok(done)

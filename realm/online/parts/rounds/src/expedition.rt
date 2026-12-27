@@ -1,0 +1,380 @@
+//! Expedition admission, member commands and history.
+use crate::{Rounds, layout};
+use json::{Json, object};
+use onlinebag::Field;
+use onlineparts::{encode, json, refused};
+use onlineworks::{Done, Fault, Tx, Work};
+use rows::{Record, guild_expeditions::GuildExpedition as Run, guild_expedition_members::GuildExpeditionMember as Member};
+use std::collections::BTreeMap;
+
+pub enum Command {
+    Signup, Start, Recover, Abandon, Target(Option<String>), Heal(Option<String>),
+}
+
+pub fn date(ms: Option<i64>) -> Work<Json> {
+    match ms {
+        None => Ok(Json::Null),
+        Some(t) => Ok(Json::Text(onlineturns::iso(u64::try_from(t).map_err(|_| Fault::BadRow)?))),
+    }
+}
+
+pub fn array(raw: Option<&str>) -> Vec<Json> {
+    match raw.and_then(|s| json::read(s.as_bytes())) {
+        Some(Json::List(items)) => items,
+        _ => Vec::new(),
+    }
+}
+
+pub fn mobs(room: &Json) -> &[Json] {
+    match room.get("mobs") { Some(Json::List(list)) => list, _ => &[] }
+}
+
+fn alive(mob: &Json) -> bool { matches!(mob.get("hp"), Some(Json::Number(n)) if *n > 0.0) }
+
+pub fn view(e: &Run, count: u32) -> Work<Json> {
+    let rooms = array(Some(&e.room_definitions));
+    let room = rooms.get(e.current_room as usize);
+    let mut enemies = Vec::new();
+    if let Some(r) = room {
+        for mob in mobs(r).iter().filter(|m| alive(m)) {
+            let mut fields = Vec::new();
+            for key in ["id", "name", "prefix", "hp", "maxHp", "activeEffects"] {
+                if let Some(v) = mob.get(key) { fields.push((key.into(), v.clone())); }
+                else if key == "activeEffects" { fields.push((key.into(), Json::List(Vec::new()))); }
+            }
+            enemies.push(Json::Object(fields));
+        }
+    }
+    Ok(object! {
+        "id": e.id.as_str(), "guildId": e.guild_id.as_str(), "tier": f64::from(e.tier), "status": e.status.as_str(),
+        "currentRoom": f64::from(e.current_room), "totalRooms": f64::from(e.total_rooms),
+        "currentRoomType": room.and_then(|r| r.get("roomType")).cloned().unwrap_or(Json::Null),
+        "roundNumber": f64::from(e.round_number), "nextRoundAt": date(e.next_round_at)?,
+        "startedAt": date(Some(e.started_at))?, "completedAt": date(e.completed_at)?, "launchedBy": e.launched_by.as_str(),
+        "wipeCount": f64::from(e.wipe_count), "attemptNumber": f64::from(e.wipe_count.saturating_add(1)), "participantCount": count,
+        "mobsRemaining": enemies.len() as u32, "currentRoomMobs": Json::List(enemies),
+        "roundLogs": Json::List(array(e.round_summaries.as_deref())),
+        "attemptLogs": Json::List(array(e.expedition_attempt_logs.as_deref())),
+        "themeId": e.theme_id.as_deref(), "themeName": layout::name(e.theme_id.as_deref())
+    })
+}
+
+pub fn member(m: &Member, name: &str) -> Work<Json> {
+    Ok(object! {
+        "playerId": m.player_id.as_str(), "username": name,
+        "currentHp": f64::from(m.current_hp), "currentStamina": f64::from(m.current_stamina), "currentMana": f64::from(m.current_mana),
+        "maxHp": f64::from(m.max_hp), "maxStamina": f64::from(m.max_stamina), "maxMana": f64::from(m.max_mana),
+        "isKnockedOut": m.is_knocked_out, "totalDamage": m.total_damage as f64, "totalHealing": m.total_healing as f64,
+        "roomDamage": m.room_damage as f64, "roomHealing": m.room_healing as f64, "targetMobId": m.target_mob_id.as_deref(),
+        "activeEffects": Json::List(array(Some(&m.active_effects))), "healTargetPlayerId": m.heal_target_player_id.as_deref(),
+        "threatValue": m.threat_value, "tokensEarned": f64::from(m.tokens_earned), "signedUpAt": date(Some(m.signed_up_at))?
+    })
+}
+
+fn updated(tx: &mut Tx<'_>, m: &Member, name: &str, fields: &[Field]) -> Work<Done> {
+    let updates = onlinebag::updates(tx, &m.player_id, fields)?;
+    Ok(json(200, &object! { "member": member(m, name)?, "stateUpdates": updates }))
+}
+
+pub fn find(tx: &mut Tx<'_>, id: &str) -> Work<Option<Run>> {
+    let sql = rows::guild_expeditions::TABLE.select() + " WHERE id=$1::text";
+    tx.ask(&sql, &[&id])?.get(0).map(Run::read).transpose()
+}
+
+pub fn members(tx: &mut Tx<'_>, id: &str) -> Work<Vec<Member>> {
+    let sql = rows::guild_expedition_members::TABLE.select() + " WHERE expedition_id=$1::text ORDER BY signed_up_at,player_id COLLATE \"C\"";
+    tx.ask(&sql, &[&id])?.iter().map(Member::read).collect()
+}
+
+pub fn pagination(page: u32, size: u32, total: u32) -> Json {
+    let pages = total.saturating_sub(1).checked_div(size).unwrap_or(0).saturating_add(1);
+    object! { "page": page, "pageSize": size, "total": total, "totalPages": pages,
+        "hasNext": page < pages, "hasPrevious": page > 1 }
+}
+
+struct Limits {
+    active: bool,
+    weekly: BTreeMap<i32, u64>,
+    last: u64,
+}
+
+fn limits(tx: &mut Tx<'_>, player: &str, guild: &str) -> Work<Limits> {
+    let result = tx.ask("SELECT bool_or(status IN ('recruiting','in_progress')),
+        (extract(epoch FROM max(completed_at) FILTER (WHERE status IN ('completed','failed')))*1000)::bigint
+        FROM guild_expeditions WHERE guild_id=$1::text", &[&guild])?;
+    let row = result.get(0).ok_or(Fault::BadRow)?;
+    let last = rowbase::ms(row, 1)?.unwrap_or(0).max(0) as u64;
+    let mut weekly = BTreeMap::new();
+    for r in &tx.ask("SELECT tier,(extract(epoch FROM expires_at)*1000)::bigint FROM expedition_cooldowns
+        WHERE player_id=$1::text", &[&player])? {
+        let expires = rowbase::ms(r, 1)?.ok_or(Fault::BadRow)?.max(0) as u64;
+        if expires > tx.now { weekly.insert(rowbase::int(r, 0)?.ok_or(Fault::BadRow)?, expires); }
+    }
+    Ok(Limits { active: rowbase::flag(row, 0)?.unwrap_or(false), weekly, last })
+}
+
+impl Rounds {
+    pub fn fail(&self, status: u16, code: &'static str, message: &str) -> Done {
+        refused(&api::refusal(status, code, message), &self.request)
+    }
+
+    pub fn absent(&self) -> Done { self.fail(404, "NOT_FOUND", "Expedition not found") }
+
+    pub fn cooldowns(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let mut weekly = Vec::new();
+        let mut between = Json::Null;
+        let mut active = false;
+        if let Some(guild) = onlinetax::guild_id(tx, &self.player)? {
+            let state = limits(tx, &self.player, &guild)?;
+            active = state.active;
+            for tier in 1..=3 {
+                let value = state.weekly.get(&tier).map(|&t| Json::Text(onlineturns::iso(t))).unwrap_or(Json::Null);
+                weekly.push((tier.to_string(), value));
+            }
+            let until = state.last.saturating_add(raids::PAUSE);
+            if state.last > 0 && until > tx.now { between = Json::Text(onlineturns::iso(until)); }
+        }
+        Ok(json(200, &object! {
+            "weeklyCooldowns": Json::Object(weekly), "betweenCooldown": between, "hasActiveExpedition": active
+        }))
+    }
+
+    pub fn history(&self, tx: &mut Tx<'_>, page: u32, size: u32) -> Work<Done> {
+        let Some(guild) = onlinetax::guild_id(tx, &self.player)? else {
+            return Ok(json(200, &object! { "expeditions": Json::List(Vec::new()), "pagination": pagination(1, 10, 0) }));
+        };
+        let sql = rows::guild_expeditions::TABLE.select()
+            + " WHERE guild_id=$1::text AND status IN ('completed','failed') ORDER BY completed_at DESC";
+        let all = tx.ask(&sql, &[&guild])?;
+        let mut list = Vec::new();
+        let skip = page.saturating_sub(1).saturating_mul(size) as usize;
+        for row in all.iter().skip(skip).take(size as usize) {
+            let e = Run::read(row)?;
+            let meta = tx.ask("SELECT (SELECT username FROM players WHERE id=$1::text),count(*)::integer
+                FROM guild_expedition_members WHERE expedition_id=$2::text", &[&e.launched_by, &e.id])?;
+            let r = meta.get(0).ok_or(Fault::BadRow)?;
+            list.push(object! {
+                "id": e.id, "tier": f64::from(e.tier), "status": e.status, "totalRooms": f64::from(e.total_rooms),
+                "currentRoom": f64::from(e.current_room), "startedAt": date(Some(e.started_at))?, "completedAt": date(e.completed_at)?,
+                "launchedBy": e.launched_by, "launchedByUsername": rowbase::text(r, 0)?.as_deref(),
+                "participantCount": f64::from(rowbase::int(r, 1)?.ok_or(Fault::BadRow)?), "wipeCount": f64::from(e.wipe_count),
+                "themeId": e.theme_id.as_deref(), "themeName": layout::name(e.theme_id.as_deref())
+            });
+        }
+        Ok(json(200, &object! { "expeditions": Json::List(list), "pagination": pagination(page, size, all.len() as u32) }))
+    }
+
+    pub fn launch(&self, tx: &mut Tx<'_>, tier: u32) -> Work<Done> {
+        let rows = tx.ask("SELECT m.guild_id,m.role,g.treasury_turns FROM guild_members m JOIN guilds g ON g.id=m.guild_id
+            WHERE m.player_id=$1::text", &[&self.player])?;
+        let Some(row) = rows.get(0) else { return Ok(self.fail(400, "NOT_IN_GUILD", "Not in a guild")) };
+        let guild = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+        if !tx.guilds.contains(&guild) { return Err(Fault::Replan); }
+        let officer = matches!(rowbase::text(row, 1)?.as_deref(), Some("leader" | "officer"));
+        let balance = rowbase::int(row, 2)?.ok_or(Fault::BadRow)?.max(0) as u64;
+        let state = limits(tx, &self.player, &guild)?;
+        let weekly = state.weekly.get(&(tier as i32)).copied().unwrap_or(0);
+        let code = raids::launch(tier, true, officer, state.active, weekly, state.last, tx.now, balance);
+        if code != 0 {
+            let (status, msg) = match code {
+                1 => (400, "Tier must be 1, 2, or 3"),
+                3 => (403, "Only officers and leaders can launch expeditions"),
+                4 => (400, "Guild already has an active expedition"),
+                5 => (400, "Weekly cooldown for this tier has not expired"),
+                6 => (400, "Cooldown between expeditions has not expired"),
+                7 => (400, "Insufficient guild treasury"),
+                _ => (500, "No themes available for this tier"),
+            };
+            return Ok(self.fail(status, raids::reason(code), msg));
+        }
+        let theme = layout::choose(tx)?;
+        let rooms = layout::generate(tx, layout::theme(Some(theme)).ok_or(Fault::BadRow)?, tier)?;
+        let paid = tx.ask("UPDATE guilds SET treasury_turns=treasury_turns-$2::integer
+            WHERE id=$1::text AND treasury_turns >= $2::integer RETURNING id", &[&guild, &raids::cost(tier)])?;
+        if paid.is_empty() { return Err(Fault::Replan); }
+        let e = Run {
+            tier: tier as i32, guild_id: guild.clone(), theme_id: Some(theme.into()), total_rooms: rooms.len() as i32,
+            room_definitions: encode(&Json::List(rooms)), launched_by: self.player.clone(),
+            next_round_at: Some(i64::try_from(tx.now.saturating_add(600_000)).map_err(|_| Fault::BadRow)?), ..Default::default()
+        }.create(tx, &[])?;
+        onlinetax::add_log(tx, &guild, "expedition_launched", &format!("Tier {tier} expedition launched"),
+            Some(&object! { "expeditionId": e.id.as_str(), "tier": tier }))?;
+        Ok(json(201, &object! { "expedition": view(&e, 0u32)? }))
+    }
+}
+
+pub fn pools(tx: &mut Tx<'_>, player: &str) -> Work<(i32, i32)> {
+    let stats = onlinegrowth::progression(tx, player)?.ok_or(Fault::BadRow)?.attributes;
+    let melee = onlinegrowth::skill_level(tx, player, "melee")?.max(1) as u32;
+    let ranged = onlinegrowth::skill_level(tx, player, "ranged")?.max(1) as u32;
+    let magic = onlinegrowth::skill_level(tx, player, "magic")?.max(1) as u32;
+    let (stamina, mana) = crate::rules::pools(melee, ranged, magic, stats.evasion);
+    Ok((stamina as i32, mana as i32))
+}
+
+pub fn cooldown(tx: &mut Tx<'_>, e: &Run, party: &[Member]) -> Work<()> {
+    let ids: Vec<String> = party.iter().map(|m| m.player_id.clone()).collect();
+    if ids.is_empty() { return Ok(()); }
+    let expires = i64::try_from(tx.now.saturating_add(raids::LOCKOUT)).map_err(|_| Fault::BadRow)?;
+    tx.ask("DELETE FROM expedition_cooldowns WHERE player_id=ANY($1::text[]) AND tier=$2::integer", &[&ids, &e.tier])?;
+    for id in &ids {
+        rows::expedition_cooldowns::ExpeditionCooldown {
+            player_id: id.clone(), tier: e.tier, expires_at: expires, ..Default::default()
+        }.create(tx, &[])?;
+    }
+    tx.ask("DELETE FROM players WHERE id=ANY($1::text[]) AND is_bot", &[&ids])?;
+    Ok(())
+}
+
+pub fn snapshot(e: &Run, party: &[Member]) -> Json {
+    let rooms = array(Some(&e.room_definitions));
+    let enemies = rooms.get(e.current_room as usize).map(mobs).unwrap_or(&[]);
+    let team = party.iter().map(|m| object! {
+        "playerId": m.player_id.as_str(), "currentHp": f64::from(m.current_hp),
+        "currentStamina": f64::from(m.current_stamina), "currentMana": f64::from(m.current_mana)
+    }).collect();
+    object! { "mobs": Json::List(enemies.to_vec()), "members": Json::List(team) }
+}
+
+pub fn interval(e: &Run) -> u64 {
+    let rooms = array(Some(&e.room_definitions));
+    let kind = rooms.get(e.current_room as usize).and_then(|r| r.get("roomType"));
+    if matches!(kind, Some(Json::Text(s)) if s=="final_boss" || s=="mini_boss") { raids::interval(4) }
+    else { raids::interval(0) }
+}
+
+pub fn start(tx: &mut Tx<'_>, e: &Run, party: &[Member], forced: bool) -> Work<()> {
+    let next = tx.now.saturating_add(interval(e));
+    tx.ask("UPDATE guild_expeditions SET status='in_progress',room_start_snapshot=$2::jsonb,
+        next_round_at=TIMESTAMP 'epoch'+$3::bigint*INTERVAL '1 ms' WHERE id=$1::text",
+        &[&e.id, &encode(&snapshot(e, party)), &next])?;
+    let verb = if forced { "force-started" } else { "started" };
+    onlinetax::add_log(tx, &e.guild_id, "expedition_started",
+        &format!("Tier {} expedition {verb} with {} members", e.tier, party.len()),
+        Some(&object! { "expeditionId": e.id.as_str() }))
+}
+
+fn abandon(tx: &mut Tx<'_>, e: &Run, party: &[Member]) -> Work<Done> {
+    let mut logs = array(e.expedition_attempt_logs.as_deref());
+    let participants = party.iter().map(|m| object! {
+        "playerId": m.player_id.as_str(), "totalDamage": m.total_damage as f64, "totalHealing": m.total_healing as f64
+    }).collect();
+    logs.push(object! {
+        "attempt": f64::from(e.wipe_count.saturating_add(1)), "roomReached": f64::from(e.current_room),
+        "roundLogs": Json::List(array(e.round_summaries.as_deref())), "participants": Json::List(participants), "abandoned": true
+    });
+    let now = tx.now;
+    tx.ask("UPDATE guild_expeditions SET status='failed',expedition_attempt_logs=$2::jsonb,next_round_at=NULL,
+        completed_at=TIMESTAMP 'epoch'+$3::bigint*INTERVAL '1 ms' WHERE id=$1::text", &[&e.id, &encode(&Json::List(logs)), &now])?;
+    onlinetax::add_log(tx, &e.guild_id, "expedition_failed", "Expedition abandoned by officer",
+        Some(&object! { "expeditionId": e.id.as_str() }))?;
+    cooldown(tx, e, party)?;
+    Ok(json(200, &object! { "data": object! { "success": true } }))
+}
+
+impl Rounds {
+    pub fn authority(&self, tx: &mut Tx<'_>, e: &Run) -> Work<Option<Done>> {
+        let rows = tx.ask("SELECT role FROM guild_members WHERE player_id=$1::text AND guild_id=$2::text",
+            &[&self.player, &e.guild_id])?;
+        let Some(row) = rows.get(0) else { return Ok(Some(self.fail(403, "NOT_IN_GUILD", "Not in this guild"))) };
+        if rowbase::text(row, 0)?.as_deref() == Some("member") {
+            return Ok(Some(self.fail(403, "INSUFFICIENT_ROLE", "Officer or leader role required")));
+        }
+        Ok(None)
+    }
+
+    pub fn command(&self, tx: &mut Tx<'_>, id: &str, cmd: &Command) -> Work<Done> {
+        let found = find(tx, id)?;
+        if matches!(cmd, Command::Start) && found.as_ref().is_none_or(|e| e.status != "recruiting") {
+            return Ok(self.fail(400, "NOT_RECRUITING", "Expedition is not in recruiting phase"));
+        }
+        let Some(e) = found else { return Ok(self.absent()) };
+        let mut party = members(tx, id)?;
+        if party.iter().any(|m| !tx.players.contains(&m.player_id)) { return Err(Fault::Replan); }
+        if matches!(cmd, Command::Start | Command::Abandon) {
+            if let Some(error) = self.authority(tx, &e)? { return Ok(error); }
+            if matches!(cmd, Command::Abandon) {
+                if !matches!(e.status.as_str(), "recruiting" | "in_progress") {
+                    return Ok(self.fail(400, "NOT_ACTIVE", "Expedition is not active"));
+                }
+                return abandon(tx, &e, &party);
+            }
+            if party.is_empty() { return Ok(self.fail(400, "NO_PARTICIPANTS", "No participants signed up")); }
+            start(tx, &e, &party, true)?;
+            return Ok(json(200, &object! { "success": true, "message": "Expedition started" }));
+        }
+        if matches!(cmd, Command::Signup) { return self.join(tx, &e, &party); }
+        if e.status != "in_progress" { return Ok(self.fail(400, "NOT_IN_PROGRESS", "Expedition is not in progress")); }
+        if matches!(cmd, Command::Recover) && e.round_number > 0 {
+            return Ok(self.fail(400, "ROOM_IN_PROGRESS", "Can only recover between rooms"));
+        }
+        let Some(m) = party.iter_mut().find(|m| m.player_id == self.player) else {
+            return Ok(self.fail(400, "NOT_A_MEMBER", "Not a member of this expedition"));
+        };
+        if matches!(cmd, Command::Recover) { return self.revive(tx, m); }
+        if m.is_knocked_out { return Ok(self.fail(400, "KNOCKED_OUT", "Cannot perform action while knocked out")); }
+        if let Command::Heal(target) = cmd {
+            if let Some(pid) = target {
+                let Some(patient) = party.iter().find(|m| m.player_id == *pid) else {
+                    return Ok(self.fail(400, "INVALID_HEAL_TARGET", "Target player is not a member of this expedition"));
+                };
+                if patient.is_knocked_out || patient.current_hp <= 0 {
+                    return Ok(self.fail(400, "TARGET_KNOCKED_OUT", "Cannot target a knocked out player"));
+                }
+            }
+            tx.ask("UPDATE guild_expedition_members SET heal_target_player_id=$3::text WHERE expedition_id=$1::text AND player_id=$2::text",
+                &[&id, &self.player, target])?;
+            return Ok(json(200, &object! { "data": object! { "success": true } }));
+        }
+        let Command::Target(target) = cmd else { return Err(Fault::BadRow) };
+        if let Some(enemy) = target {
+            let rooms = array(Some(&e.room_definitions));
+            let Some(room) = rooms.get(e.current_room as usize) else { return Ok(self.fail(400, "NO_ROOM", "No current room")) };
+            if !mobs(room).iter().any(|m| matches!(m.get("id"), Some(Json::Text(s)) if s==enemy) && alive(m)) {
+                return Ok(self.fail(400, "INVALID_TARGET", "Target mob not found or dead"));
+            }
+        }
+        tx.ask("UPDATE guild_expedition_members SET target_mob_id=$3::text WHERE expedition_id=$1::text AND player_id=$2::text",
+            &[&id, &self.player, target])?;
+        Ok(json(200, &object! { "success": true }))
+    }
+
+    fn join(&self, tx: &mut Tx<'_>, e: &Run, party: &[Member]) -> Work<Done> {
+        if e.status != "recruiting" { return Ok(self.fail(400, "NOT_RECRUITING", "Expedition is not recruiting")); }
+        if onlinetax::guild_id(tx, &self.player)?.as_ref() != Some(&e.guild_id) {
+            return Ok(self.fail(400, "WRONG_GUILD", "You are not in this guild"));
+        }
+        let players = tx.ask("SELECT username,character_level FROM players WHERE id=$1::text", &[&self.player])?;
+        let Some(row) = players.get(0) else { return Ok(self.fail(404, "NOT_FOUND", "Player not found")) };
+        let name = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+        let minimum = raids::least_level(e.tier as u32);
+        if rowbase::int(row, 1)?.ok_or(Fault::BadRow)? < minimum as i32 {
+            return Ok(self.fail(400, "LEVEL_TOO_LOW", &format!("Character level {minimum} required for tier {}", e.tier)));
+        }
+        if party.iter().any(|m| m.player_id == self.player) {
+            return Ok(self.fail(400, "ALREADY_SIGNED_UP", "Already signed up for this expedition"));
+        }
+        let hp = onlinepools::hp(tx, &self.player)?.ok_or(Fault::BadRow)?;
+        if hp.recovering { return Ok(self.fail(400, "IS_RECOVERING", "Cannot sign up while recovering")); }
+        if party.len() >= raidfight::ROSTER { return Ok(self.fail(409, "ROUND_FULL", "Expedition is full")); }
+        let (stamina, mana) = pools(tx, &self.player)?;
+        if let Err(error) = onlinepools::debit(tx, &self.player, raids::TURNS)? { return Ok(refused(&error, &self.request)); }
+        let m = Member {
+            expedition_id: e.id.clone(), player_id: self.player.clone(), current_hp: hp.max as i32, max_hp: hp.max as i32,
+            current_stamina: stamina, max_stamina: stamina, current_mana: mana, max_mana: mana, ..Default::default()
+        }.create(tx, &[])?;
+        updated(tx, &m, &name, &[Field::Resources])
+    }
+
+    fn revive(&self, tx: &mut Tx<'_>, m: &mut Member) -> Work<Done> {
+        if !m.is_knocked_out { return Ok(self.fail(400, "NOT_KNOCKED_OUT", "Not knocked out")); }
+        let hp = onlinepools::hp(tx, &self.player)?.ok_or(Fault::BadRow)?;
+        let names = tx.ask("SELECT username FROM players WHERE id=$1::text", &[&self.player])?;
+        let name = rowbase::text(names.get(0).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)?;
+        if let Err(error) = onlinepools::debit(tx, &self.player, 500)? { return Ok(refused(&error, &self.request)); }
+        m.is_knocked_out = false;
+        m.current_hp = (f64::from(hp.max) * 0.3).floor() as i32;
+        tx.ask("UPDATE guild_expedition_members SET is_knocked_out=false,current_hp=$2::integer WHERE id=$1::text", &[&m.id, &m.current_hp])?;
+        updated(tx, m, &name, &[Field::Hp, Field::Resources])
+    }
+}

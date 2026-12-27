@@ -115,7 +115,7 @@ impl Battle {
         put(&mut history, "source", "zone_combat");
         put(&mut history, "rewards", recorded);
         put(&mut history, "eventModifiers", events.badges);
-        let log = onlineprogress::log(tx, player, "combat", COST, &history)?;
+        let log = settle::log(tx, player, COST, history)?;
         put(&mut combat, "playerStartStamina", prep.resources.stamina.current);
         put(&mut combat, "playerStartMana", prep.resources.mana.current);
         put(&mut combat, "playerHpRemaining", fight.hp);

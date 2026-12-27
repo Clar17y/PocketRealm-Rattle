@@ -1,30 +1,17 @@
 #![dialect(Rust)]
 
-//! New private tables are installed with receipts. Older installations
-//! bootstrap on the first write, like pending loot in the bag service.
+//! The table of the rooms that somebody plays by hand. The first room installs it. A site may disappear before the
+//! last round, so nothing points to it.
 use super::*;
 
 const INSTALL: i64 = 73_829_105;
 
-pub(super) fn installed(tx: &mut Tx<'_>, name: &str) -> Work<bool> {
-    let found = tx.ask("SELECT to_regclass($1::text)::text", &[&name])?;
-    Ok(rowbase::text(found.get(0).ok_or(Fault::BadRow)?, 0)?.is_some())
-}
-
 pub(super) fn rooms(tx: &mut Tx<'_>) -> Work<()> {
-    if !installed(tx, "rattle.room_fights")? {
-        tx.ask("SELECT pg_advisory_xact_lock($1::bigint)", &[&INSTALL])?;
-        tx.ask("CREATE TABLE IF NOT EXISTS rattle.room_fights (
-            player_id text NOT NULL,site_id text NOT NULL,expires_ms bigint NOT NULL,
-            state jsonb NOT NULL,PRIMARY KEY (player_id,site_id))", &[])?;
-    }
-    Ok(())
-}
-
-pub(super) fn cooldowns(tx: &mut Tx<'_>) -> Work<()> {
-    if !installed(tx, "rattle.cooldowns")? {
-        tx.ask("SELECT pg_advisory_xact_lock($1::bigint)", &[&INSTALL])?;
-        tx.ask("CREATE TABLE IF NOT EXISTS rattle.cooldowns (subject text PRIMARY KEY,until_ms bigint NOT NULL)", &[])?;
-    }
+    let found = tx.ask("SELECT to_regclass('rattle.room_fights') IS NOT NULL", &[])?;
+    if rowbase::flag(found.get(0).ok_or(Fault::BadRow)?, 0)? == Some(true) { return Ok(()); }
+    tx.ask("SELECT pg_advisory_xact_lock($1::bigint)", &[&INSTALL])?;
+    tx.ask("CREATE TABLE IF NOT EXISTS rattle.room_fights (
+        player_id text NOT NULL,site_id text NOT NULL,expires_ms bigint NOT NULL,
+        state jsonb NOT NULL,PRIMARY KEY (player_id,site_id))", &[])?;
     Ok(())
 }
