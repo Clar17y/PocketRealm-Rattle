@@ -1,0 +1,137 @@
+//! Preflight for the original database. Never install the private schema or start a worker.
+
+use crate::{complain, say, settings};
+use onlinebase::{Base, Limits, Row, Source};
+use onlineworks::{Fault, Work};
+use rows::Record;
+use std::process::ExitCode;
+
+pub fn run() -> ExitCode {
+    let address = match settings::database(None) {
+        Ok(address) => address,
+        Err(reason) => return complain(reason),
+    };
+    let Some(source) = Source::new(&address, Limits { statement: 60_000, kept: 0, ..Limits::default() }) else {
+        return complain("Cannot read trusted authorities for DATABASE_URL.");
+    };
+    let Ok(mut base) = source.connect() else { return complain("Cannot connect to DATABASE_URL for the check.") };
+    match inspect(&mut base) {
+        Ok(true) => { println!("Database check passed."); ExitCode::SUCCESS }
+        Ok(false) => ExitCode::from(1),
+        Err(_) => complain("Database check incomplete. Check the schema and read permissions."),
+    }
+}
+
+fn text(row: &Row, i: usize) -> Work<&str> {
+    row.get_text(i).ok().flatten().ok_or(Fault::BadRow)
+}
+
+// Bound each result even for a world with more than 100,000 players.
+// The only query fragments are constants and generated column lists.
+fn scan(base: &mut Base, query: &str, check: impl Fn(&Row) -> Work<Option<&str>>) -> Work<bool> {
+    base.ask(&format!("DECLARE inspection NO SCROLL CURSOR FOR {query}"), &[])?;
+    let mut clean = true;
+    loop {
+        let batch = base.ask("FETCH FORWARD 256 FROM inspection", &[])?;
+        if batch.is_empty() { break; }
+        for row in &batch {
+            if let Some(issue) = check(row)? {
+                println!("{issue} {:?}", text(row, 0)?);
+                clean = false;
+            }
+        }
+    }
+    base.ask("CLOSE inspection", &[])?;
+    Ok(clean)
+}
+
+fn inspect(base: &mut Base) -> Work<bool> {
+    base.ask(onlinebase::SNAPSHOT, &[])?;
+    let schema = rows::check(base)?;
+    for problem in &schema { say(problem); }
+    if !schema.is_empty() {
+        base.ask(onlinebase::ROLLBACK, &[])?;
+        return Ok(false);
+    }
+
+    let mut clean = scan(base, include_str!("sql/check.sql"), |row| Ok(Some(text(row, 1)?)))?;
+    clean &= scan(base, "SELECT id,name FROM zones", |row| {
+        let name = text(row, 1)?;
+        Ok((!(0..atlas::ZONE_COUNT).any(|i| atlas::name(i)==name)).then_some("zones.name"))
+    })?;
+    clean &= scan(base, "SELECT id,name FROM mob_families", |row| {
+        let name = text(row, 1)?;
+        Ok((!(0..roster::FAMILY_COUNT).filter_map(roster::family).any(|f| f.name==name)).then_some("mob_families.name"))
+    })?;
+    clean &= scan(base, "SELECT m.id,m.name,m.is_expedition_mob,m.is_boss,coalesce(z.name,'') FROM mob_templates m
+        LEFT JOIN zones z ON z.id=m.zone_id", monster)?;
+    clean &= scan(base, "SELECT n.id,n.resource_type,n.skill_required,z.name FROM resource_nodes n JOIN zones z ON z.id=n.zone_id",
+        resource)?;
+    clean &= scan(base, "SELECT id,key FROM shop_items", |row| {
+        let key = text(row, 1)?;
+        Ok((!(0..tokens::COUNT).filter_map(tokens::product).any(|p| p.key==key)).then_some("shop_items.key"))
+    })?;
+    clean &= scan(base, "SELECT id,name,required_level,slot,stackable FROM item_templates", item)?;
+    clean &= scan(base, "SELECT i.id,t.name,t.required_level,t.slot,i.rarity,i.bonus_stats::text
+        FROM items i JOIN item_templates t ON t.id=i.template_id WHERE NOT t.stackable AND i.bonus_stats IS NOT NULL", bonus)?;
+    clean &= scan(base, "SELECT r.id,r.skill_type,t.name FROM crafting_recipes r JOIN item_templates t ON t.id=r.result_template_id",
+        recipe)?;
+    clean &= scan(base, &rows::combat_template_slots::TABLE.select(), |row| {
+        let slot = onlinefighters::Slot::read(row)?;
+        Ok(onlinefighters::slot(&slot).is_err().then_some("combat_template_slots.action"))
+    })?;
+    base.ask(onlinebase::ROLLBACK, &[])?;
+    Ok(clean)
+}
+
+fn monster(row: &Row) -> Work<Option<&'static str>> {
+    let name = text(row, 1)?;
+    let zone = text(row, 4)?;
+    let boss = rowbase::flag(row, 3)? == Some(true);
+    let known = if rowbase::flag(row, 2)? == Some(true) {
+        (0..4).any(|theme| (0..8).any(|i| raidfight::enemy(theme, i).is_some_and(|m| m.name == name)))
+    } else {
+        (0..roster::MOB_COUNT).filter_map(roster::mob).any(|m| m.name == name && atlas::name(m.zone) == zone && m.boss == boss)
+    };
+    Ok((!known).then_some("mob_templates.name/zone"))
+}
+
+fn resource(row: &Row) -> Work<Option<&'static str>> {
+    let (name, skill, zone) = (text(row, 1)?, text(row, 2)?, text(row, 3)?);
+    let known = (0..roster::RESOURCE_COUNT).filter_map(roster::resource).any(|r| {
+        atlas::name(r.zone) == zone && roster::skill_name(r.skill) == skill && roster::item(r.item).is_some_and(|i| i.name == name)
+    });
+    Ok((!known).then_some("resource_nodes.resource_type/zone"))
+}
+
+fn piece(row: &Row) -> Work<Option<u32>> {
+    let name = text(row, 1)?;
+    let required = rowbase::int(row, 2)?.and_then(|level| u32::try_from(level).ok());
+    let slot = rowbase::text(row, 3)?;
+    Ok((1..=wardrobe::COUNT).filter_map(wardrobe::piece)
+        .find(|p| p.name == name && Some(p.required) == required && slot.as_deref() == Some(p.slot)).map(|p| p.id))
+}
+
+fn item(row: &Row) -> Work<Option<&'static str>> {
+    let name = text(row, 1)?;
+    let known = if rowbase::flag(row, 4)? == Some(true) {
+        (0..artisan::PARTS).filter_map(|i| artisan::part(artisan::part_key(i))).any(|part| part.name == name)
+    } else { piece(row)?.is_some() };
+    Ok((!known).then_some("item_templates.name/level/slot"))
+}
+
+fn bonus(row: &Row) -> Work<Option<&'static str>> {
+    let Some(kind) = piece(row)? else { return Ok(Some("items.template_id")) };
+    let result = onlinegear::combat_code(kind, text(row, 4)?, rowbase::text(row, 5)?.as_deref());
+    Ok(result.is_err().then_some("items.bonus_stats"))
+}
+
+fn recipe(row: &Row) -> Work<Option<&'static str>> {
+    let (skill, name) = (text(row, 1)?, text(row, 2)?);
+    let known = (0..artisan::COUNT).filter_map(artisan::recipe).any(|r| {
+        artisan::skill(r.skill) == skill && if r.equipment == 0 {
+            artisan::part(r.output).is_some_and(|part| part.name == name)
+        } else { wardrobe::piece(r.equipment).is_some_and(|p| p.name == name) }
+    });
+    Ok((!known).then_some("crafting_recipes.skill/output"))
+}

@@ -56,7 +56,7 @@ fn read(key: &'static str, default: &str) -> Result<String, &'static str> {
     }
 }
 
-fn number(key: &'static str, default: &str, low: usize, high: usize) -> Result<usize, &'static str> {
+pub fn number(key: &'static str, default: &str, low: usize, high: usize) -> Result<usize, &'static str> {
     let text = read(key, default)?;
     if !text.bytes().all(|c| c.is_ascii_digit()) { return Err(key); }
     text.parse().ok().filter(|n| (low..=high).contains(n)).ok_or(key)

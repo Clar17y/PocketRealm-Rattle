@@ -6,7 +6,8 @@ import subprocess
 import sys
 from urllib.parse import urlsplit, urlunsplit
 
-from check import DATABASE, SECRET, server
+import rows
+from check import DATABASE, SECRET, server, sql
 
 PROGRAM = sys.argv[1]
 DB = urlsplit(DATABASE)
@@ -62,5 +63,53 @@ def settings():
     print("rejected unsafe settings without disclosing their values")
 
 
+def command(mode, **env):
+    return subprocess.run([PROGRAM, mode], capture_output=True, text=True, timeout=40, env=env)
+
+
+def preflight():
+    names = rows.tables()
+    count = rows.load(names)
+    sql("ALTER SCHEMA rattle RENAME TO original_trial;")
+    try:
+        def check(expected):
+            before = rows.snapshot(names)
+            run = command("check", DATABASE_URL=PLAIN, ALLOW_INSECURE_DATABASE="1")
+            assert not sql("SELECT 1 FROM pg_namespace WHERE nspname='rattle';")
+            assert rows.snapshot(names) == before
+            assert run.returncode == int(bool(expected)), (run.returncode, run.stderr[:250], run.stdout[:250])
+            for field in expected:
+                assert field in run.stdout, (field, run.stdout[:250])
+            assert DB.password not in run.stderr + run.stdout
+            print(f"checked {count} original records, {len(expected)} expected issues, unchanged")
+
+        check([])
+        sql("""UPDATE players SET attributes='{"vitality":160}',attribute_points=0;
+               UPDATE turn_banks SET current_turns=100000;""")
+        check([])
+        sql("""UPDATE players SET attributes='{"vitality":161}',character_xp=1000000001;
+               UPDATE turn_banks SET current_turns=100001,regen_progress=-1;
+               UPDATE player_skills SET level=101;
+               UPDATE item_templates SET name='Not an item' WHERE name IN ('Wooden Sword','Copper Ore');
+               UPDATE zones SET name='Unknown' WHERE name='Forest Edge';
+               INSERT INTO guilds(id,name,tag,leader_id) SELECT 'probe','Probe','PR',id FROM players LIMIT 1;
+               INSERT INTO guild_expeditions(id,guild_id,tier,theme_id,total_rooms,room_definitions,launched_by)
+                   SELECT 'probe','probe',1,'unknown',1,'[]',leader_id FROM guilds WHERE id='probe';""")
+        check(["players.vitality", "players.character_xp", "turn_banks.current_turns", "turn_banks.regen_progress",
+               "player_skills.level", "item_templates.name", "zones.name", "guild_expeditions.theme_id"])
+    finally:
+        sql("ALTER SCHEMA original_trial RENAME TO rattle;")
+
+
+def health():
+    with server(PROGRAM) as app:
+        port = str(app.port)
+        assert command("health", PORT=port).returncode == 0
+    assert command("health", PORT=port).returncode != 0
+    print("health command follows live listener")
+
+
 if __name__ == "__main__":
-    settings()
+    for case in (settings, health, preflight):
+        if len(sys.argv) < 3 or case.__name__ in sys.argv[2:]:
+            case()
