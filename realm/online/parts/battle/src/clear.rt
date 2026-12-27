@@ -39,7 +39,7 @@ fn recorded(c: &Rewards) -> Json {
 
 fn deliver(tx: &mut Tx<'_>, player: &str, c: Option<Rewards>, reply: &mut Json) -> Work<Granted> {
     let Some(c) = c else { return Ok(Granted::default()); };
-    if !c.overflow.is_empty() { put(reply, "pendingLootSessionId", onlinebag::store_pending(tx, player, &c.overflow)?); }
+    let pending = if c.overflow.is_empty() { None } else { Some(onlinebag::store_pending(tx, player, &c.overflow)?) };
     let mut materials = Vec::new();
     for item in &c.loot {
         let id = text(item, "itemTemplateId")?;
@@ -52,6 +52,7 @@ fn deliver(tx: &mut Tx<'_>, player: &str, c: Option<Rewards>, reply: &mut Json) 
         None => Json::Null,
     };
     put(reply, "chestReward", object! { "rarity": c.chest_rarity, "materials": materials, "recipe": recipe });
+    if let Some(id) = pending { put(reply, "pendingLootSessionId", id); }
     Ok(c.granted)
 }
 
@@ -161,6 +162,14 @@ impl Battle {
         settle::log(tx, player, price, log)?;
         onlinepools::set_all(tx, player, f64::from(f.hp), real(f.stamina), real(f.mana))?;
         let losses = onlinegear::degrade(tx, player, f.player_hits, f.mob_hits, 1.0)?;
+        let defeated = matches!(f.outcome, 2 | 3);
+        let outcome = if cleared && !f.by_hand { "site_cleared" } else if defeated && !cleared { "defeated" } else { "cleared" };
+        put(&mut reply, "outcome", outcome);
+        if f.by_hand {
+            put(&mut reply, "defeated", outcome == "defeated");
+            put(&mut reply, "roomCleared", outcome == "cleared");
+            put(&mut reply, "siteCleared", cleared);
+        }
         let mut grant = deliver(tx, player, reward, &mut reply)?;
         grant.updated_item_ids.extend(losses.into_iter().map(|l| l.item_id));
         if xp > 0 {
@@ -173,23 +182,15 @@ impl Battle {
         let progress = track(tx, player, &kills)?;
         if !progress.is_empty() { put(&mut reply, "questProgress", progress); }
         let mut live = Vec::new();
-        let defeated = matches!(f.outcome, 2 | 3);
         let (flee, town) = if defeated {
             let hp = onlinepools::hp(tx, player)?.ok_or(Fault::BadRow)?;
             let p = onlinegrowth::progression(tx, player)?.ok_or(Fault::BadRow)?;
             self.defeat(tx, p.attributes.evasion, 1, hp.max, &mut live)?
         } else { (Json::Null, None) };
         sites::lockout(tx, player, None)?;
-        self.room_updates(tx, &mut reply, grant, true, town.as_ref())?;
         put(&mut reply, "fleeResult", flee);
-        put(&mut reply, "respawnedTo", town);
-        let outcome = if cleared && !f.by_hand { "site_cleared" } else if defeated && !cleared { "defeated" } else { "cleared" };
-        put(&mut reply, "outcome", outcome);
-        if f.by_hand {
-            put(&mut reply, "siteCleared", cleared);
-            put(&mut reply, "defeated", outcome == "defeated");
-            put(&mut reply, "roomCleared", outcome == "cleared");
-        }
+        put(&mut reply, "respawnedTo", town.clone());
+        self.room_updates(tx, &mut reply, grant, true, town.as_ref())?;
         // encounterSiteProgressService.ts:11. A site pays no experience to the guild.
         let killed = kills.len() as u32;
         dues.contracts.extend([("kill_count", killed), ("kill_family", killed)]);

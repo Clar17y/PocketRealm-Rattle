@@ -1,0 +1,163 @@
+"""Count the server's SQL in the disposable lab. Run with try statements.py."""
+import json
+import socket
+import subprocess
+import re
+
+from bootstrap import recording, until
+from check import Proxy, listen, polling, server, signed_in, sql, token
+from rows import load, tables
+
+
+CASES = (
+    ("bootstrap", "player", "game-bootstrap"),
+    ("explore", "travel", "explore"),
+    ("won fight", "combat", "start-melee-victory"),
+    ("lost fight", "combat", "start-defeat"),
+    ("room", "combat", "auto-resolve-room-1"),
+    ("clear site", "combat", "auto-resolve-room-2-clear"),
+    ("gather", "forage", "mine-partial"),
+    ("craft", "crafting", "craft-weapon-with-buff"),
+    ("repair", "inventory", "repair-damaged"),
+    ("equip", "inventory", "equip-sword"),
+    ("buy", "shop", "shop-xp-boost"),
+    ("quest board", "quests", "quests-list-repeat"),
+    ("travel", "travel", "wild-travel"),
+    ("guild", "guild", "guild-get-member-a"),
+    ("contribute", "guild", "guild-project-turns-player-a"),
+    ("boss signup", "bossfall", "finish-wolf-1-join-a"),
+    ("boss 5", "bossfall", "finish-wolf-1-resolve"),
+    ("boss 40", "bossfall", "finish-wolf-1-resolve"),
+    ("expedition 5", "conquest", "clear-room-1"),
+    ("chat", "chat", "send"),
+    ("leaderboard", "overview", "leaders"),
+    ("bet", "casino", "bet-straight-0"),
+)
+
+LOCK = re.compile(rb"\b(?:FOR (?:NO KEY )?UPDATE|PG_(?:TRY_)?ADVISORY_XACT_LOCK)\b")
+
+
+class Meter(Proxy):
+    """Ask PostgreSQL to send its statement log to this connection. Never log parameter values."""
+    def reset(self):
+        self.total = self.held = self.rows = self.completed = 0
+
+    def up(self, near, far):
+        # Only the server gets these startup settings. The fixture loader never logs.
+        try:
+            size = int.from_bytes(near.recv(4, socket.MSG_WAITALL), "big")
+            packet = near.recv(size - 4, socket.MSG_WAITALL)
+            assert len(packet) == size - 4 and packet[:4] == b"\0\3\0\0"
+            packet = packet[:-1] + b"options\0-c log_parameter_max_length=0 -c log_statement=all -c client_min_messages=log\0\0"
+            far.sendall((len(packet) + 4).to_bytes(4, "big") + packet)
+            while data := self.read(near):
+                self.write(far, data)
+        finally:
+            self.cut(near, far)
+
+    def down(self, far, near):
+        # Parse complete messages across arbitrary TCP boundaries before forwarding the reply.
+        pending = 0
+        locked = False
+        buf = bytearray()
+        while data := self.read(far):
+            buf.extend(data)
+            while len(buf) >= 5:
+                end = 1 + int.from_bytes(buf[1:5], "big")
+                if len(buf) < end:
+                    break
+                kind = buf[:1]
+                if kind == b"N":
+                    for field in buf[5:end].split(b"\0"):
+                        if field.startswith((b"Mexecute ", b"Mstatement: ")):
+                            # A dedicated connection sends only half-second health checks.
+                            if field.endswith(b": SELECT 1"):
+                                self.write(near, data)
+                                return super().down(far, near)
+                            pending += 1
+                            self.total += 1
+                            self.held += locked
+                            locked |= bool(LOCK.search(field.upper()))
+                elif kind == b"D":
+                    self.rows += 1
+                elif kind in (b"C", b"E"):
+                    # A View can fail the read-only check before PostgreSQL logs Execute.
+                    if kind == b"E" and not pending and b"C25006\0" in buf[5:end]:
+                        self.total += 1
+                        self.held += locked
+                        pending += 1
+                    assert pending == 1, (pending, kind)
+                    pending = 0
+                    self.completed += 1
+                elif kind == b"Z" and buf[5:6] == b"I":
+                    locked = False
+                del buf[:end]
+            self.write(near, data)
+        self.cut(near, far)
+
+
+def prepare(names, label, suite, step, who):
+    changes, action = until(suite, step)
+    load(names, changes)
+    sql("TRUNCATE rattle.cooldowns, rattle.room_fights, rattle.expedition_fights, rattle.pending_loot")
+    request, = action["requests"]
+    if label == "lost fight":
+        # The recording sent B to the high-level zone with one HP. Give A that same start.
+        sql(f"""UPDATE players SET current_zone_id='49b2bb4e-0000-4000-8000-00000000000b',
+               current_hp=1,last_hp_regen_at=TIMESTAMP '2026-06-17 12:00' WHERE id='{who}'""")
+    if step == "finish-wolf-1-resolve":
+        extra = 3 if label == "boss 5" else 38
+        sql(f"""UPDATE boss_encounters SET current_hp=1000000,max_hp=1000000,base_hp=1000000;
+            INSERT INTO boss_participants(id,encounter_id,player_id,round_number,turns_committed,current_hp)
+            SELECT p.id,b.id,p.id,1,200,100 FROM players p CROSS JOIN boss_encounters b
+            WHERE p.is_bot ORDER BY p.id COLLATE "C" LIMIT {extra}""")
+    if label == "expedition 5":
+        sql("""UPDATE guild_expeditions SET next_round_at=TIMESTAMP '2099-01-01',
+               room_definitions=jsonb_set(room_definitions,'{0,mobs,0,hp}','10000'::jsonb);
+            INSERT INTO guild_expedition_members(id,expedition_id,player_id,current_hp,max_hp,
+                current_stamina,max_stamina,current_mana,max_mana)
+            SELECT p.id,e.id,p.id,504,504,160,160,110,110 FROM players p CROSS JOIN guild_expeditions e
+            WHERE p.is_bot ORDER BY p.id COLLATE "C" LIMIT 3""")
+        request["url"] = request["url"].removesuffix("/auto-resolve") + "/force-round"
+    return request, action["responses"][0]
+
+
+def main():
+    assert sql("SELECT current_database()") == [["pocketrealm_parity"]]
+    names = tables()
+    actor = recording("players")["users"]["a"]
+    who = actor["id"]
+    meter = Meter()
+    meter.reset()
+    load(names)
+    with server("./standstill", meter.url, WORKERS=1, log=subprocess.DEVNULL) as s:
+        s.tokens[who] = token(who, accountId=actor["accountId"], username=actor["username"])
+        # Warm the worker and first visit outside the measured requests.
+        assert s.ask("GET", "/api/v1/turns", who)[0] == 200
+        assert s.ask("GET", "/api/v1/turns", who)[0] == 200
+        print("| Request | Statements | After lock | Rows read |\n|---|---:|---:|---:|")
+        for label, suite, step in CASES:
+            request, expected = prepare(names, label, suite, step, who)
+            if label == "chat":
+                sid = signed_in(s, who)
+                meter.reset()
+                polling(s, sid, "42" + json.dumps([request["event"], *request["args"]]))
+                listen(s, sid, lambda text: "chat:message" in text)
+            else:
+                meter.reset()
+                status, result, _ = s.ask(request["method"], request["url"], who, request.get("body"), headers=request["headers"])
+                assert status == expected["status"], (label, status, result.get("error", {}).get("code"))
+                if label.endswith("fight"):
+                    assert result["combat"]["outcome"] == expected["json"]["combat"]["outcome"]
+                elif label in ("room", "clear site"):
+                    assert result["outcome"] == expected["json"]["outcome"]
+                elif step.endswith("resolve"):
+                    assert result["encounter"]["roundNumber"] == 1 and len(result["participants"]) == int(label.split()[1])
+                elif label == "expedition 5":
+                    assert result["roundNumber"] == 1 and sql("SELECT count(*) FROM guild_expedition_members") == [["5"]]
+            assert meter.total == meter.completed > 0, (label, meter.total, meter.completed)
+            print(f"| {label} | {meter.total} | {meter.held} | {meter.rows} |", flush=True)
+
+
+if __name__ == "__main__":
+    main()
