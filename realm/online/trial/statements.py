@@ -44,6 +44,10 @@ class Meter(Proxy):
         self.first_completion = Event()
 
     def up(self, near, far):
+        # Forward each short message at once. Held back until the last one is acknowledged, they make a large boss round run out
+        # of the server's time.
+        for sock in (near, far):
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         # Only the server gets these startup settings. The fixture loader never logs.
         try:
             size = int.from_bytes(near.recv(4, socket.MSG_WAITALL), "big")

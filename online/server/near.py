@@ -1,18 +1,8 @@
 """Extra measurements for the hosting guide. Run beside statements.py in a fresh trial database."""
-import socket
-
 import office
 from check import recording, server, sql, token
 from rows import load, tables
 from statements import Meter, prepare
-
-
-class LocalMeter(Meter):
-    # Forward each short message promptly, even when a previous one awaits acknowledgement.
-    def up(self, near, far):
-        for sock in (near, far):
-            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        super().up(near, far)
 
 
 def report(label, meter):
@@ -85,6 +75,6 @@ def rounds(meter):
 if __name__ == "__main__":
     assert sql("SELECT current_database()") == [["pocketrealm_parity"]]
     for measure in (merges, rounds):
-        meter = LocalMeter()
+        meter = Meter()
         meter.reset()
         measure(meter)
