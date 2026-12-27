@@ -45,7 +45,10 @@ impl Battle {
         let mut buffs = onlinegrowth::combat_buffs(tx, player)?;
         active.extend(onlinegrowth::badges(&buffs)?);
         let previous = wild::encounter(tx, player, &mob)?;
-        let (remaining, limit) = previous.as_ref().map_or((0, 0), |(m, hp)| (*hp, m.max_hp.max(0) as u32));
+        // Nothing here has more health than TOUGHEST. The row keeps its number for the guarded delete.
+        let (remaining, limit) = previous.as_ref().map_or((0, 0), |(m, hp)| {
+            ((*hp).min(frontier::TOUGHEST), (m.max_hp.max(0) as u32).min(frontier::TOUGHEST))
+        });
         let result = load::play(tx, player, &self.username, hp, &prep, opponent, &name, prefix, remaining, limit, &buffs)?;
         let battle = result.battle;
         let fight = &battle.fight;

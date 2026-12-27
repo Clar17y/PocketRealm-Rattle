@@ -227,6 +227,29 @@ def returning(s):
     print("A Dryad that returns with 35 of 36 HP mends itself to 36, although a new one has 45")
 
 
+def giant(s):
+    """Wounds of a stronger creature than any here, as another server can have left them."""
+    who, _ = site(545)
+    for hp, outcome in ((900, "defeat"), (5, "victory")):
+        for seed in range(2200, 2219):
+            sql(f"""
+                DELETE FROM persisted_mobs WHERE player_id='{who}';
+                INSERT INTO persisted_mobs(id,player_id,mob_template_id,zone_id,current_hp,max_hp,damaged_at)
+                    VALUES ('giant','{who}','{MOUSE}','{ZONE}',{hp},1000,{NOW});
+                UPDATE players SET current_zone_id='{ZONE}',home_town_id='town',current_hp=100,is_recovering=false WHERE id='{who}';
+            """)
+            status, data, _ = s.ask("POST", "/api/v1/combat/start", who, {"zoneId": ZONE, "mobTemplateId": MOUSE},
+                                    headers={"x-request-id": player(seed)})
+            assert status == 200, (hp, seed, status, data)
+            fight = data["combat"]
+            if fight["mobMaxHp"] > 100:
+                break
+        health = [entry["combatantBHpAfter"] for entry in fight["log"]]
+        assert (fight["outcome"], fight["mobMaxHp"]) == (outcome, 787) and max(health) <= 787, (fight["outcome"], fight["mobMaxHp"], health)
+        assert sql(f"SELECT count(*) FROM persisted_mobs WHERE player_id='{who}'") == [["0"]]
+    print("Wounds with 900 and 5 of 1000 HP fight with a maximum of 787, the most of any creature")
+
+
 def exhausted(s):
     who = player(532)
     sql(f"""UPDATE players SET current_zone_id='town',current_hp=0,last_hp_regen_at={NOW},is_recovering=true WHERE id='{who}';
@@ -390,7 +413,7 @@ def routes(names):
     prepare()
     proxy = Proxy()
     with server("./standstill", proxy.url, WORKERS=4) as s:
-        for test in (contest, adjacent, pending_round, manual, lost, plans, refusals, views, wounded, returning, exhausted,
+        for test in (contest, adjacent, pending_round, manual, lost, plans, refusals, views, wounded, returning, giant, exhausted,
                      order, ranks, expired_room, wilds):
             if not names or test.__name__ in names:
                 test(s, proxy) if test is lost else test(s)
