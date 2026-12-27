@@ -4,6 +4,7 @@
 
 mod admin;
 mod events;
+mod shop;
 
 use api::routes::{Method, Route};
 use api::{Input, Refusal};
@@ -22,7 +23,7 @@ enum Action {
     AdminEventSpawn { template_index: f64, zone_id: String, duration_hours: f64, target: Option<String> },
     AdminEventCancel(String),
     AdminSchedulerStatus,
-
+    Shop(Option<String>),
 }
 
 struct Rounds {
@@ -50,6 +51,8 @@ pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, se
             },
         (Method::Post, "/api/v1/admin/events/:id/cancel", Input::Id { id }) => Action::AdminEventCancel(id.clone()),
         (Method::Get, "/api/v1/admin/scheduler-status", Input::Empty) => Action::AdminSchedulerStatus,
+        (Method::Get, "/api/v1/expedition/shop", Input::Empty) => Action::Shop(None),
+        (Method::Post, "/api/v1/expedition/shop/purchase", Input::Item { item_id }) => Action::Shop(Some(item_id.clone())),
         _ => return Ok(None),
     };
     let Some(sender) = claims else { return Ok(None) };
@@ -81,7 +84,7 @@ impl Act for Rounds {
         match self.action {
             Action::EventsByZone(_) | Action::EventDetail(_) | Action::AdminEventTemplates
             | Action::AdminEventsActive => Mode::Snapshot,
-            Action::AdminSchedulerStatus => Mode::Snapshot,
+            Action::AdminSchedulerStatus | Action::Shop(None) => Mode::Snapshot,
             _ => Mode::Write,
         }
     }
@@ -89,7 +92,10 @@ impl Act for Rounds {
     fn seed(&self) -> u32 { self.seed }
 
     fn locks(&self, db: &mut Base, _as_of: u64) -> Work<Locks> {
-        let mut roots = vec![Root::Slot(SPAWN_SLOT)];
+        let mut roots = Vec::new();
+        if matches!(self.action, Action::AdminEventCancel(_) | Action::AdminEventSpawn { .. }) {
+            roots.push(Root::Slot(SPAWN_SLOT));
+        }
         if let Action::AdminEventCancel(event) = &self.action {
             let rows = db.ask("SELECT id FROM boss_encounters WHERE event_id=$1::text", &[event])?;
             for row in &rows {
@@ -109,6 +115,7 @@ impl Act for Rounds {
                 admin::spawn_event(tx, &self.player, *template_index, zone_id, *duration_hours, target.as_deref()),
             Action::AdminEventCancel(id) => admin::cancel_event(tx, &self.player, id),
             Action::AdminSchedulerStatus => admin::scheduler_status(tx),
+            Action::Shop(buy) => shop::visit(tx, &self.player, buy.as_deref(), &self.request),
         }
     }
 }
