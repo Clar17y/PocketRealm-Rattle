@@ -97,6 +97,7 @@ the comparison with the original. These rules hold for every value:
 4. **Two workers at most.** A kept answer asks no statement and has no board key. It needs a free worker for a
    moment only. All other ranking questions share the key `awards/rankings`, so one worker answers them.
    The weekly job and the end, evaluation and merge of a season share `awards/work`. Visitors can't hold those up.
+   With fewer than three `WORKERS` these two can still keep everybody else waiting.
 5. **No lock during a calculation.** The store is locked only to look or to put. Equal questions that wait
    look again when their turn comes, so one calculation answers all of them.
 
