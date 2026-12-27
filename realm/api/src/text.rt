@@ -1,0 +1,216 @@
+//! The forms of texts that zod 3.25.76 knows, as far as the original asks for them.
+
+/// `[0-9a-f]` in groups of 8, 4, 4, 4 and 12. Any version counts.
+pub fn is_uuid(text: &str) -> bool {
+    text.len() == 36
+        && text.bytes().enumerate().all(|(i, byte)| match i {
+            8 | 13 | 18 | 23 => byte == b'-',
+            _ => byte.is_ascii_hexdigit(),
+        })
+}
+
+/// `^(?!\.)(?!.*\.\.)([A-Z0-9_'+\-\.]*)[A-Z0-9_+-]@([A-Z0-9][A-Z0-9\-]*\.)+[A-Z]{2,}$` in either case
+pub fn is_email(text: &str) -> bool {
+    let Some((name, host)) = text.split_once('@') else {
+        return false;
+    };
+    let is_name = name.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_'+-.".contains(&byte))
+        && !name.is_empty()
+        && !name.starts_with('.')
+        && !name.ends_with('.')
+        && !name.ends_with('\'')
+        && !name.contains("..");
+    let Some((labels, last)) = host.rsplit_once('.') else {
+        return false;
+    };
+    let is_label = |label: &str| {
+        label.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+            && !label.is_empty()
+            && !label.starts_with('-')
+    };
+    is_name && labels.split('.').all(is_label) && last.len() >= 2 && last.bytes().all(|byte| byte.is_ascii_alphabetic())
+}
+
+/// A name of a player: `^[a-zA-Z0-9_]+$`
+pub fn is_name(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+}
+
+/// The public name of a support ticket: `^SUP-[A-Z0-9]{1,16}$`
+pub fn is_ticket(text: &str) -> bool {
+    text.strip_prefix("SUP-").is_some_and(|rest| {
+        (1..=16).contains(&rest.len()) && rest.bytes().all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
+    })
+}
+
+/// Support metadata uses an absolute URL. It is stored as supplied and never fetched.
+/// Non-special schemes such as mailto and data can have opaque paths with no authority.
+pub fn is_url(text: &str) -> bool {
+    let clean: String = text.trim_matches(|c: char| c <= ' ').chars().filter(|c| !matches!(c, '\t' | '\n' | '\r')).collect();
+    let Some((scheme, rest)) = clean.split_once(':') else { return false; };
+    if !scheme.as_bytes().first().is_some_and(|b| b.is_ascii_alphabetic())
+        || !scheme.bytes().all(|b| b.is_ascii_alphanumeric() || b"+-.".contains(&b)) {
+        return false;
+    }
+    let scheme = scheme.to_ascii_lowercase();
+    let special = matches!(scheme.as_str(), "http" | "https" | "ws" | "wss" | "ftp");
+    let slash = |c: char| c == '/' || (c == '\\' && (special || scheme == "file"));
+    let after = if special {
+        rest.trim_start_matches(slash)
+    } else if let Some(after) = rest.strip_prefix("//") {
+        after
+    } else {
+        return true;
+    };
+    let authority = after.split(|c| slash(c) || c == '?' || c == '#').next().unwrap_or("");
+    if authority.is_empty() {
+        return !special;
+    }
+    let host_port = authority.rsplit_once('@').map_or(authority, |(_, tail)| tail);
+    if scheme == "file" && (authority.contains('@') || host_port.ends_with(':')) {
+        return false;
+    }
+    if let Some(raw) = host_port.strip_prefix('[') {
+        let Some((host, suffix)) = raw.split_once(']') else { return false; };
+        return ipv6(host) && (suffix.is_empty() || suffix.strip_prefix(':').is_some_and(port));
+    }
+    let host = match host_port.rsplit_once(':') {
+        Some((host, value)) if scheme != "file" && port(value) => host,
+        Some(_) => return false,
+        None => host_port,
+    };
+    if host.is_empty() || host.bytes().any(|b| b"\0 <>[\\]^|:".contains(&b)) {
+        return false;
+    }
+    if special || scheme == "file" {
+        return domain(host);
+    }
+    true
+}
+
+fn port(s: &str) -> bool {
+    s.is_empty() || number(s).is_some_and(|n| n <= 65535)
+}
+
+fn ipv6(host: &str) -> bool {
+    let mut count = 0usize;
+    for part in host.split(':').filter(|p| !p.is_empty()) {
+        if part.contains('.') {
+            let mut octets = part.split('.');
+            if !host.ends_with(part) || part.split('.').count() != 4
+                || !octets.all(|o| number(o).is_some_and(|v| v <= 255) && (o == "0" || !o.starts_with('0'))) {
+                return false;
+            }
+            count = count.saturating_add(2);
+        } else if part.len() <= 4 && part.bytes().all(|b| b.is_ascii_hexdigit()) {
+            count = count.saturating_add(1);
+        } else {
+            return false;
+        }
+    }
+    if host.starts_with(':') && !host.starts_with("::") || host.ends_with(':') && !host.ends_with("::") {
+        return false;
+    }
+    match host.split_once("::") {
+        Some((_, tail)) => count < 8 && !tail.contains("::") && !tail.starts_with(':'),
+        None => count == 8,
+    }
+}
+
+fn domain(host: &str) -> bool {
+    let mut decoded = Vec::new();
+    let mut bytes = host.bytes();
+    while let Some(b) = bytes.next() {
+        let byte = if b == b'%' {
+            let (Some(hi), Some(lo)) = (bytes.next(), bytes.next()) else { return false; };
+            let Ok(digits) = String::from_utf8(vec![hi, lo]) else { return false; };
+            let Ok(value) = u8::from_str_radix(&digits, 16) else { return false; };
+            value
+        } else {
+            b
+        };
+        if byte <= 32 || byte == 127 || b"#%/:<>?@[\\]^|".contains(&byte) {
+            return false;
+        }
+        decoded.push(byte);
+    }
+    let Ok(text) = String::from_utf8(decoded) else { return false; };
+    let host = text.strip_suffix('.').unwrap_or(&text);
+    let last = host.rsplit('.').next().unwrap_or("");
+    if last.is_empty() || (!last.bytes().all(|b| b.is_ascii_digit()) && hexadecimal(last).is_none()) {
+        return true;
+    }
+    // Numeric hosts may use one to four components, with the last one filling the remaining octets.
+    let mut parts = host.rsplit('.');
+    let Some(value) = parts.next().and_then(ip_part) else { return false; };
+    let mut limit = u32::MAX;
+    for part in parts {
+        if limit <= 255 || !ip_part(part).is_some_and(|v| v <= 255) {
+            return false;
+        }
+        limit /= 256;
+    }
+    value <= limit
+}
+
+fn hexadecimal(text: &str) -> Option<&str> {
+    let digits = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X"))?;
+    if digits.bytes().all(|b| b.is_ascii_hexdigit()) { Some(digits) } else { None }
+}
+
+fn ip_part(text: &str) -> Option<u32> {
+    if let Some(hex) = hexadecimal(text) {
+        if hex.is_empty() { Some(0) } else { u32::from_str_radix(hex, 16).ok() }
+    } else if text.len() > 1 && text.starts_with('0') {
+        u32::from_str_radix(text, 8).ok()
+    } else {
+        number(text)
+    }
+}
+
+fn number(text: &str) -> Option<u32> {
+    if text.bytes().all(|byte| byte.is_ascii_digit()) { text.parse().ok() } else { None }
+}
+
+/// A day that exists, `T`, hours and minutes, perhaps seconds and their fraction, and `Z`.
+pub fn is_date_time(text: &str) -> bool {
+    let read = || -> Option<bool> {
+        let (day, time) = text.strip_suffix('Z')?.split_once('T')?;
+        let [year, month, day] = <[&str; 3]>::try_from(day.split('-').collect::<Vec<_>>()).ok()?;
+        if (year.len(), month.len(), day.len()) != (4, 2, 2) {
+            return None;
+        }
+        let (year, month, day) = (number(year)?, number(month)?, number(day)?);
+        let is_leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+        let days = match month {
+            1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+            4 | 6 | 9 | 11 => 30,
+            2 if is_leap => 29,
+            2 => 28,
+            _ => return None,
+        };
+        let (clock, fraction) = match time.split_once('.') {
+            Some((clock, fraction)) => (clock, Some(fraction)),
+            None => (time, None),
+        };
+        let parts: Vec<&str> = clock.split(':').collect();
+        let is_clock = (parts.len() == 3 || (parts.len() == 2 && fraction.is_none()))
+            && parts.iter().all(|part| part.len() == 2)
+            && number(parts.first()?)? < 24
+            && number(parts.get(1)?)? < 60
+            && (parts.len() == 2 || number(parts.get(2)?)? < 60);
+        let are_digits = |digits: &str| !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit());
+        let is_fraction = fraction.is_none_or(are_digits);
+        Some((1..=days).contains(&day) && is_clock && is_fraction)
+    };
+    read().unwrap_or(false)
+}
+
+/// What JavaScript's `trim` takes away: also U+FEFF, but not U+0085.
+pub fn trimmed(text: &str) -> &str {
+    text.trim_matches(|letter: char| match letter {
+        '\u{85}' => false,
+        '\u{feff}' => true,
+        _ => letter.is_whitespace(),
+    })
+}

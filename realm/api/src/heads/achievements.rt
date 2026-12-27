@@ -1,0 +1,10 @@
+use super::Checked;
+use crate::{Call, Input};
+use crate::check::Fields;
+
+pub fn put_title(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let achievement_id = body.at("achievementId").given().map(|it| it.filled().map(|it| it.text().get()));
+    body.end()?;
+    Ok(Input::Title { achievement_id })
+}

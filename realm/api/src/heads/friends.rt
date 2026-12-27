@@ -1,0 +1,26 @@
+use super::Checked;
+use crate::{Call, Input};
+use crate::check::Fields;
+
+pub fn post_mail(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let recipient_id = body.at("recipientId").text().uuid().get();
+    let subject = body.at("subject").text().least(1).most(100).get();
+    let message = body.at("body").text().least(1).most(1000).get();
+    body.end()?;
+    Ok(Input::Mail { recipient_id, subject, message })
+}
+
+pub fn mail_page(call: &Call) -> Checked {
+    let mut query = Fields::new(&call.query);
+    let page = super::page(&mut query);
+    query.end()?;
+    Ok(Input::Page { page })
+}
+
+pub fn post_request_search(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let username = body.at("username").text().least(1).most(32).get();
+    body.end()?;
+    Ok(Input::Username { username })
+}

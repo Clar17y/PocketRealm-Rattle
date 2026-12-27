@@ -1,0 +1,93 @@
+//! Bytes as letters of six bits each (RFC 4648), without padding. bcrypt has an alphabet of its own.
+
+#[cfg(test)]
+mod tests;
+
+ghost { from native.List use get_elem? };
+ghost { from std.Option use some };
+
+pub const STANDARD: [u8; 64] = *b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+pub const URL: [u8; 64] = *b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+pub const BCRYPT: [u8; 64] = *b"./ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+
+#[total]
+fn letter(letters: &[u8; 64], value: u8) -> u8
+    ensures exact { result ≡ specs.letter letters.now value }
+{
+    letters[(value % 64) as usize]
+}
+
+#[total]
+pub fn push_base64(out: &mut Vec<u8>, bytes: &[u8], letters: &[u8; 64])
+    ensures exact { out.new ≡ out.old ++ specs.written letters.now bytes.now }
+{
+    let mut rest = bytes;
+    while let [a, b, c, more @ ..] = rest {
+        out.push(letter(letters, *a / 4));
+        out.push(letter(letters, *a % 4 * 16 + *b / 16));
+        out.push(letter(letters, *b % 16 * 4 + *c / 64));
+        out.push(letter(letters, *c));
+        rest = more;
+    }
+    match rest {
+        [a, b, ..] => {
+            out.push(letter(letters, *a / 4));
+            out.push(letter(letters, *a % 4 * 16 + *b / 16));
+            out.push(letter(letters, *b % 16 * 4));
+        }
+        [a] => {
+            out.push(letter(letters, *a / 4));
+            out.push(letter(letters, *a % 4 * 16));
+        }
+        [] => {}
+    }
+}
+
+#[total]
+fn value(letters: &[u8; 64], letter: u8) -> Option<u8>
+    ensures found {
+        elim result [
+          | Some i ↦ i < 64 × (get_elem? letters.now i ≡ some letter)
+          | None ↦ (i : ℕ) → get_elem? letters.now i ≢ some letter
+        ]
+    }
+{
+    for i in 0..64u8 {
+        if letters[i as usize] == letter {
+            return Some(i);
+        }
+    }
+    None
+}
+
+/// The bytes that `push_base64` writes as this text.
+#[total]
+pub fn read_base64(text: &[u8], letters: &[u8; 64]) -> Option<Vec<u8>>
+    ensures sound { elim result [ Some bytes ↦ specs.written letters.now bytes ≡ text.now | None ↦ ⊤ ] }
+    ensures complete {
+        specs.AreDifferent letters.now
+        → (bytes : List ℕ) → specs.AreBytes bytes → specs.written letters.now bytes ≡ text.now → result ≡ Some bytes
+    }
+{
+    let mut bytes = Vec::new();
+    let mut rest = text;
+    while let [p, q, r, s, more @ ..] = rest {
+        let (p, q) = (value(letters, *p)?, value(letters, *q)?);
+        let (r, s) = (value(letters, *r)?, value(letters, *s)?);
+        bytes.push(p * 4 + q / 16);
+        bytes.push(q % 16 * 16 + r / 4);
+        bytes.push(r % 4 * 64 + s);
+        rest = more;
+    }
+    if let [p, q, more @ ..] = rest {
+        let (p, q) = (value(letters, *p)?, value(letters, *q)?);
+        bytes.push(p * 4 + q / 16);
+        if let [r, ..] = more {
+            bytes.push(q % 16 * 16 + value(letters, *r)? / 4);
+        }
+    }
+    // Other texts have a letter too many or bits that no byte takes.
+    let mut again = Vec::new();
+    push_base64(&mut again, &bytes, letters);
+    if again.as_slice() == text { Some(bytes) } else { None }
+}

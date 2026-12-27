@@ -1,0 +1,34 @@
+use super::Checked;
+use crate::{Call, Input};
+use crate::check::Fields;
+
+pub fn post_loot_claim(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let session_id = body.at("sessionId").text().uuid().get();
+    let selected_indices = body.at("selectedIndices").list(0, usize::MAX, |item| item.whole().least(0).get());
+    body.end()?;
+    Ok(Input::Loot { session_id, selected_indices })
+}
+
+pub fn get_loot_session_id(call: &Call) -> Checked {
+    let mut address = Fields::new(&call.address);
+    let session_id = address.at("sessionId").text().uuid().get();
+    address.end()?;
+    Ok(Input::Session { session_id })
+}
+
+pub fn stack(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let item_id = body.at("itemId").text().uuid().get();
+    let quantity = body.at("quantity").given().map(|it| it.coerced().positive().get());
+    body.end()?;
+    Ok(Input::Stack { item_id, quantity })
+}
+
+pub fn delete_inventory_id(call: &Call) -> Checked {
+    let id = super::uuid(call)?;
+    let mut query = Fields::new(&call.query);
+    let quantity = query.at("quantity").given().map(|it| it.coerced().positive().get());
+    query.end()?;
+    Ok(Input::Discard { id, quantity })
+}

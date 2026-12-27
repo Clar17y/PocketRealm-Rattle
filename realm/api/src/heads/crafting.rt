@@ -1,0 +1,19 @@
+use super::Checked;
+use crate::{Call, Input};
+use crate::check::Fields;
+
+pub fn post_craft(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let recipe_id = body.at("recipeId").text().uuid().get();
+    let quantity = body.at("quantity").given().map(|it| it.whole().positive().most(99999).get()).unwrap_or(1.0);
+    body.end()?;
+    Ok(Input::Craft { recipe_id, quantity })
+}
+
+pub fn forge(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let item_id = body.at("itemId").text().uuid().get();
+    let sacrificial_item_id = body.at("sacrificialItemId").text().uuid().get();
+    body.end()?;
+    Ok(Input::Forge { item_id, sacrificial_item_id })
+}

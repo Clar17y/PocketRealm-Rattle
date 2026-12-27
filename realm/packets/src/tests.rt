@@ -1,0 +1,64 @@
+#![dialect(Rust)]
+use super::*;
+use json::object;
+
+fn both_ways(text: &str, packets: &[Packet]) {
+    let mut out = Vec::new();
+    push_packets(&mut out, packets);
+    assert_eq!(String::from_utf8(out).unwrap(), text);
+    assert!(read_packets(text.as_bytes()).unwrap().as_slice() == packets, "{text}");
+}
+
+// The steps of a connection as engine.io 6.6 and socket.io 4.8 write them.
+#[test]
+fn a_whole_connection() {
+    let open = object! {
+        "sid": "lv_VI97HAXpY6yYWAAAC",
+        "upgrades": vec!["websocket"],
+        "pingInterval": 25000u32,
+        "pingTimeout": 20000u32,
+        "maxPayload": 1000000u32,
+    };
+    both_ways(
+        concat!(
+            r#"0{"sid":"lv_VI97HAXpY6yYWAAAC","upgrades":["websocket"],"#,
+            r#""pingInterval":25000,"pingTimeout":20000,"maxPayload":1000000}"#
+        ),
+        &[Packet::Open(open)],
+    );
+    both_ways(r#"40{"token":"a.b.c"}"#, &[Packet::Connect(object! { "token": "a.b.c" })]);
+    let refused = Packet::Refused(object! { "message": "Invalid or expired token" });
+    both_ways(r#"44{"message":"Invalid or expired token"}"#, &[refused]);
+    both_ways("2probe", &[Packet::PingProbe]);
+    both_ways("3probe", &[Packet::PongProbe]);
+    both_ways("5", &[Packet::Upgrade]);
+    both_ways("6", &[Packet::Nothing]);
+    both_ways("41\u{1e}1", &[Packet::Disconnect, Packet::Close]);
+}
+
+#[test]
+fn several_events_in_one_answer() {
+    let counts = object! { "worldOnline": 1u32, "zoneOnline": object! {} };
+    let presence = Packet::Event("chat:presence".to_string(), vec![counts]);
+    both_ways(
+        "2\u{1e}42[\"chat:presence\",{\"worldOnline\":1,\"zoneOnline\":{}}]\u{1e}42[\"ready\"]\u{1e}3",
+        &[Packet::Ping, presence, Packet::Event("ready".to_string(), vec![]), Packet::Pong],
+    );
+    both_ways(
+        r#"42["a\"b",null,[true]]"#,
+        &[Packet::Event("a\"b".to_string(), vec![Json::Null, Json::List(vec![Json::Flag(true)])])],
+    );
+    // Such a byte inside of a text is escaped.
+    both_ways("42[\"a\",\"\\u001e\"]", &[Packet::Event("a".to_string(), vec![Json::from("\u{1e}")])]);
+}
+
+#[test]
+fn other_texts_are_refused() {
+    for text in [
+        "", "7", "22", "2prob", "4", "42", "42[]", "42[1]", "42{}", "42/other,[\"a\"]", "421[\"a\"]",
+        "43[]", "45", "46", "b4AAAA", "2\u{1e}", "40[]", "40null", "40\"a\"", "42[\"connect\"]", "42[\"connect_error\",1]",
+        "42[\"disconnect\"]", "42[\"disconnecting\"]", "42[\"newListener\"]", "42[\"removeListener\"]",
+    ] {
+        assert!(read_packets(text.as_bytes()).is_none(), "{text}");
+    }
+}

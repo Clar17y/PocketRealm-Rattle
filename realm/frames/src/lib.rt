@@ -1,0 +1,192 @@
+//! Incremental RFC 6455 server. No extensions. Each read yields at most one complete message or control.
+
+#[cfg(test)]
+mod tests;
+
+pub const TEXT: u8 = 1;
+pub const BINARY: u8 = 2;
+pub const CLOSE: u8 = 8;
+pub const PING: u8 = 9;
+pub const PONG: u8 = 10;
+
+const PROTOCOL: u16 = 1002;
+const UTF8: u16 = 1007;
+const LARGE: u16 = 1009;
+
+#[derive(Drop)]
+pub struct Message {
+    pub kind: u8,
+    pub bytes: Vec<u8>,
+}
+
+#[total]
+fn permitted(code: u16) -> bool
+    ensures exact { result ≡ specs.permitted code }
+{
+    if code < 1000 { false }
+    else if code < 1004 { true }
+    else if code < 1007 { false }
+    else if code < 1015 { true }
+    else if code < 3000 { false }
+    else { code < 5000 }
+}
+
+#[total]
+fn unmask(key: u8, byte: u8) -> u8
+    ensures exact { result ≡ specs.unmask key byte }
+{
+    byte ^ key
+}
+
+#[total]
+fn extra(tag: u8) -> usize
+    ensures exact { result ≡ specs.extra tag }
+{
+    if tag < 126 { 0 } else if tag < 127 { 2 } else { 8 }
+}
+
+#[never_panics]
+fn check(kind: u8, bytes: &[u8]) -> Result<(), u16> {
+    if kind >= CLOSE && bytes.len() > 125 {
+        return Err(PROTOCOL);
+    }
+    let text = match (kind, bytes) {
+        (TEXT, _) => bytes,
+        (BINARY | PING | PONG, _) | (CLOSE, []) => return Ok(()),
+        (CLOSE, [hi, lo, reason @ ..]) if permitted(u16::from_be_bytes([*hi, *lo])) => reason,
+        _ => return Err(PROTOCOL),
+    };
+    std::str::from_utf8(text).map(|_| ()).map_err(|_| UTF8)
+}
+
+/// One final, unmasked server frame.
+#[never_panics]
+pub fn encode(kind: u8, bytes: &[u8]) -> Option<Vec<u8>> {
+    check(kind, bytes).ok()?;
+    let mut out = vec![128 | kind];
+    let n = bytes.len();
+    if n < 126 {
+        out.push(n as u8);
+    } else if n <= 65535 {
+        out.push(126);
+        out.extend_from_slice(&(n as u16).to_be_bytes());
+    } else {
+        out.push(127);
+        out.extend_from_slice(&(n as u64).to_be_bytes());
+    }
+    out.extend_from_slice(bytes);
+    Some(out)
+}
+
+#[derive(Drop)]
+struct Body {
+    kind: u8,
+    last: bool,
+    mask: [u8; 4],
+    at: usize,
+    size: usize,
+}
+
+#[derive(Drop)]
+pub struct Reader {
+    limit: usize,
+    head: Vec<u8>,
+    body: Option<Body>,
+    // The opening opcode survives interleaved controls and empty continuations.
+    kind: u8,
+    data: Vec<u8>,
+    control: Vec<u8>,
+    closed: bool,
+}
+
+impl Reader {
+    #[never_panics]
+    pub fn new(limit: usize) -> Self {
+        Self {
+            limit, head: Vec::new(), body: None, kind: 0,
+            data: Vec::new(), control: Vec::new(), closed: false,
+        }
+    }
+
+    #[never_panics]
+    fn header(&mut self) -> Result<Option<Body>, u16> {
+        let [first, second, rest @ ..] = self.head.as_slice() else { return Ok(None); };
+        let last = *first >= 128;
+        let kind = *first & 15;
+        let tag = *second & 127;
+        if *first & 112 != 0 || *second < 128 || !matches!(kind, 0 | TEXT | BINARY | CLOSE | PING | PONG) {
+            return Err(PROTOCOL);
+        }
+        if kind >= CLOSE {
+            if !last || tag > 125 || (kind == CLOSE && tag == 1) { return Err(PROTOCOL); }
+        } else if (kind == 0) == (self.kind == 0) {
+            return Err(PROTOCOL);
+        }
+        let n = extra(tag);
+        let Some(length) = rest.get(..n) else { return Ok(None); };
+        let size = match length {
+            [] => tag as u64,
+            [a, b] => u16::from_be_bytes([*a, *b]) as u64,
+            [a, b, c, d, e, f, g, h] => u64::from_be_bytes([*a, *b, *c, *d, *e, *f, *g, *h]),
+            _ => return Err(PROTOCOL),
+        };
+        if (n == 2 && size < 126) || (n == 8 && size < 65536) || size >> 63 != 0 {
+            return Err(PROTOCOL);
+        }
+        if kind < CLOSE && size > self.limit.saturating_sub(self.data.len()) as u64 {
+            return Err(LARGE);
+        }
+        let Some([a, b, c, d]) = rest.get(n..) else { return Ok(None); };
+        let mask = [*a, *b, *c, *d];
+        self.head.clear();
+        if kind == TEXT || kind == BINARY { self.kind = kind; }
+        Ok(Some(Body { kind, last, mask, at: 0, size: size as usize }))
+    }
+
+    #[never_panics]
+    fn consume(&mut self, input: &[u8], used: &mut usize) -> Result<Option<Message>, u16> {
+        loop {
+            let mut body = match self.body.take() {
+                Some(it) => it,
+                None => {
+                    let Some(byte) = input.get(*used) else { return Ok(None); };
+                    self.head.push(*byte);
+                    *used = used.saturating_add(1);
+                    let Some(it) = self.header()? else { continue; };
+                    it
+                }
+            };
+            let out = if body.kind >= CLOSE { &mut self.control } else { &mut self.data };
+            while body.at < body.size {
+                let Some(byte) = input.get(*used) else {
+                    self.body = Some(body);
+                    return Ok(None);
+                };
+                let key = body.mask.get(body.at % 4).ok_or(PROTOCOL)?;
+                out.push(unmask(*key, *byte));
+                *used = used.saturating_add(1);
+                body.at = body.at.saturating_add(1);
+            }
+            if !body.last { continue; }
+            let kind = if body.kind >= CLOSE { body.kind } else { std::mem::replace(&mut self.kind, 0) };
+            let bytes = std::mem::take(out);
+            check(kind, &bytes)?;
+            self.closed = kind == CLOSE;
+            return Ok(Some(Message { kind, bytes }));
+        }
+    }
+
+    /// Consume a prefix. Feed the remainder back unless closed. Errors are close codes and terminal.
+    #[never_panics]
+    pub fn read(&mut self, input: &[u8]) -> Result<(usize, Option<Message>), u16> {
+        if self.closed { return Err(PROTOCOL); }
+        let mut used = 0;
+        match self.consume(input, &mut used) {
+            Ok(message) => Ok((used, message)),
+            Err(code) => {
+                self.closed = true;
+                Err(code)
+            }
+        }
+    }
+}

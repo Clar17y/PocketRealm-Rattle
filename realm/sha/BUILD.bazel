@@ -1,0 +1,15 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "sha",
+    deps = [
+        "//realm/base64:base64",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "sha_test",
+    size = "small",
+    crate = ":sha",
+)

@@ -1,0 +1,180 @@
+//! The original's access and refresh tokens: JSON Web Tokens, signed with HMAC-SHA-256 (RFC 7515, RFC 7519).
+
+mod names;
+#[cfg(test)]
+mod tests;
+
+ghost { use Rattle.accounts.specs as Accounts };
+use core::num::casts::FloatCast;
+use base64::{URL, push_base64, read_base64};
+use digest::hmac;
+use json::{Json, push_value};
+pub use names::{hex, uuid};
+
+ghost { use Rattle.base64.specs as Bytes };
+
+/// `{"alg":"HS256","typ":"JWT"}`
+const HEADER: [u8; 27] = *br#"{"alg":"HS256","typ":"JWT"}"#;
+
+/// Three parts in Base64 with points between them. The signature covers the first two.
+#[total]
+fn signed(payload: &[u8], key: &[u8]) -> Vec<u8>
+    requires short { length payload.now < 2 ^ 50 × length key.now < 2 ^ 50 }
+    ensures exact { result ≡ specs.signed key.now payload.now }
+{
+    let mut token = Vec::new();
+    push_base64(&mut token, &HEADER, &URL);
+    token.push(b'.');
+    push_base64(&mut token, payload, &URL);
+    let signature = hmac(key, &token);
+    token.push(b'.');
+    push_base64(&mut token, &signature, &URL);
+    token
+}
+
+/// Compare every paired byte with constant stack use, even for a full request body.
+#[total]
+fn same(a: &[u8], b: &[u8]) -> bool
+    ensures exact { result ≡ Accounts.same a.now b.now }
+{
+    let mut left = a;
+    let mut right = b;
+    let mut equal = true;
+    while let [x, xs @ ..] = left {
+        let [y, ys @ ..] = right else { return false; };
+        equal = equal & (*x == *y);
+        left = xs;
+        right = ys;
+    }
+    match right {
+        [] => equal,
+        _ => false,
+    }
+}
+
+/// What was signed, if the token is one that `signed` makes with this key.
+#[total]
+fn payload(token: &[u8], key: &[u8]) -> Option<Vec<u8>>
+    requires short { length token.now < 2 ^ 50 × length key.now < 2 ^ 50 }
+    ensures sound { elim result [ Some it ↦ token.now ≡ specs.signed key.now it | None ↦ ⊤ ] }
+    ensures complete { (it : List ℕ) → Bytes.AreBytes it → token.now ≡ specs.signed key.now it → result ≡ Some it }
+{
+    // The header has 36 letters and a signature 43, each with a point.
+    let letters = token.get(37..token.len().checked_sub(44)?)?;
+    let payload = read_base64(letters, &URL)?;
+    if same(&signed(&payload, key), token) { Some(payload) } else { None }
+}
+
+/// Who is signed in. The names of rows are UUIDs.
+#[derive(Clone, Drop, PartialEq)]
+pub struct Claims {
+    pub account: String,
+    pub player: String,
+    pub username: String,
+    pub season: Option<String>,
+    pub role: String,
+    /// Only a refresh token has a name of its own, which makes each of them another text.
+    pub name: Option<String>,
+}
+
+#[total]
+fn seconds(n: u64) -> f64
+    ensures exact { result ≡ specs.seconds n }
+{
+    let rounded: core::num::MaybeNan<f64> = FloatCast::cast(n);
+    f64::from_bits(rounded.to_bits())
+}
+
+/// Times are whole seconds since 1970. An unrepresentable expiry or oversized input yields no token.
+#[total]
+pub fn issue(claims: &Claims, now: u64, lifetime: u64, key: &[u8]) -> Vec<u8>
+    ensures exact { result ≡ specs.issued claims.now now lifetime key.now }
+{
+    let Some(end) = now.checked_add(lifetime) else { return Vec::new(); };
+    if key.len() as u64 >= 1 << 50 { return Vec::new(); }
+    let text = |value: &String| Json::Text(value.clone());
+    let mut members = vec![
+        (String::from("accountId"), text(&claims.account)),
+        (String::from("playerId"), text(&claims.player)),
+        (String::from("username"), text(&claims.username)),
+        (String::from("seasonId"), claims.season.as_ref().map_or(Json::Null, text)),
+        (String::from("role"), text(&claims.role)),
+        (String::from("iat"), Json::Number(seconds(now))),
+        (String::from("exp"), Json::Number(seconds(end))),
+    ];
+    if let Some(name) = &claims.name {
+        members.push((String::from("jti"), text(name)));
+    }
+    let mut payload = Vec::new();
+    push_value(&mut payload, &Json::Object(members));
+    if payload.len() as u64 >= 1 << 50 { return Vec::new(); }
+    signed(&payload, key)
+}
+
+#[total]
+fn field(payload: &Json, name: &str) -> Option<String>
+    ensures exact { result ≡ specs.field payload.now name.now }
+{
+    match payload.get(name) {
+        Some(Json::Text(text)) => Some(text.clone()),
+        _ => None,
+    }
+}
+
+#[total]
+fn claims_of(payload: &Json, now: u64) -> Option<(Claims, f64)>
+    ensures exact { result ≡ specs.claims_of payload.now now }
+{
+    let Some(Json::Number(end)) = payload.get("exp") else {
+        return None;
+    };
+    if seconds(now) >= *end {
+        return None;
+    }
+    let claims = Claims {
+        account: field(payload, "accountId")?,
+        player: field(payload, "playerId")?,
+        username: field(payload, "username")?,
+        season: field(payload, "seasonId"),
+        role: field(payload, "role")?,
+        name: field(payload, "jti"),
+    };
+    Some((claims, *end))
+}
+
+/// Return the signed expiry in seconds alongside the claims.
+#[total]
+pub fn check_with_exp(token: &[u8], now: u64, key: &[u8]) -> Option<(Claims, f64)>
+    ensures sound {
+        elim result [
+          | Some it ↦ (bytes : List ℕ) × (token.now ≡ specs.signed key.now bytes) × (specs.checked_with_exp bytes now ≡ Some it)
+          | None ↦ ⊤
+        ]
+    }
+    ensures complete {
+        length token.now < 2 ^ 50 → length key.now < 2 ^ 50 →
+        (bytes : List ℕ) → Bytes.AreBytes bytes → token.now ≡ specs.signed key.now bytes → result ≡ specs.checked_with_exp bytes now
+    }
+{
+    if token.len() as u64 >= 1 << 50 || key.len() as u64 >= 1 << 50 { return None; }
+    let payload = json::read(&payload(token, key)?)?;
+    claims_of(&payload, now)
+}
+
+/// The claims of a token that this key has signed, until its time is over.
+#[total]
+pub fn check(token: &[u8], now: u64, key: &[u8]) -> Option<Claims>
+    ensures sound {
+        elim result [
+          | Some it ↦ (bytes : List ℕ) × (token.now ≡ specs.signed key.now bytes) × (specs.checked bytes now ≡ Some it)
+          | None ↦ ⊤
+        ]
+    }
+    ensures complete {
+        length token.now < 2 ^ 50 → length key.now < 2 ^ 50 →
+        (bytes : List ℕ) → Bytes.AreBytes bytes → token.now ≡ specs.signed key.now bytes → result ≡ specs.checked bytes now
+    }
+{
+    let (claims, _) = check_with_exp(token, now, key)?;
+    Some(claims)
+}
