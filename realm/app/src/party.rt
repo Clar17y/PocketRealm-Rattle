@@ -60,18 +60,18 @@ pub struct Party {
 // Only server-generated tags are rewritten. All player text has already
 // been escaped. The public, random path separates cookies across local
 // games on the same host. It is never an authorization credential.
-fn member_page(html: &str, world: &str, name: &str, csrf: &str, unread: u32, messages: u32, news: usize, alerts: usize, boss: Option<&Fight>) -> String {
+fn member_page(html: &str, world: &str, name: &str, csrf: &str, unread: u32, messages: u32, news: usize, alerts: usize, requests: usize, boss: Option<&Fight>) -> String {
     let base = format!("/w/{}/c/{}/", world, name);
     let prefix = format!("/c/{}/", name);
     let badge = if unread == 0 { String::new() }
         else if unread > 99 { " (99+)".to_string() } else { format!(" ({})", unread) };
     let counted = |n: usize| if n == 0 { String::new() } else { format!(" ({})", n) };
-    let (news, alerts) = (counted(news), counted(alerts));
+    let (news, alerts, requests) = (counted(news), counted(alerts), counted(requests));
     let boss = boss.and_then(|f| roster::mob(f.mob)).map_or(String::new(), |m| format!(" ({})", m.name));
     let messages = chat_page::badge(messages);
     let links = [
         ("chat", "Chat", messages.as_str()),
-        ("friends", "Friends", ""),
+        ("friends", "Friends", requests.as_str()),
         ("mail", "Mail", badge.as_str()),
         ("notices", "Notices", news.as_str()),
         ("arena", "Arena", alerts.as_str()),
@@ -487,6 +487,7 @@ impl Party {
         if path == "/casino" || path == casino_page::WAIT {
             if fields.is_some() { return Err("NOT_FOUND"); }
             self.shared.intact(save, Shared::Casino)?;
+            self.casino.seen = self.casino.seen.max(time);
             let view = if path == casino_page::WAIT { casino_page::View::Wait } else { casino_page::View::Table };
             // Both views confirm hints on the table. The wait address belongs only to a group.
             let html = Server::finish(casino_page::render(&g, &self.hall(actor), time, view)?, &g, "/casino", time, *hints);
@@ -740,6 +741,11 @@ impl Realms {
                 denied(stream, "The game has restarted. Sign in again.");
                 return Ok(());
             }
+            Err(crate::session::EXPIRED) => {
+                let html = account_page::door(Door::SignIn, crate::session::EXPIRED, true, "");
+                let _ = reply_party(stream, 403, html.as_bytes(), &self.desk.sessions.world, Some(""));
+                return Ok(());
+            }
             Err(why) => { denied(stream, if why.is_empty() { "Sign in to continue." } else { why }); return Ok(()); }
         };
         let actor = caller.actor;
@@ -776,7 +782,9 @@ impl Realms {
         } else { None };
 
         let mut hints = req.hints;
-        let result = if req.post && self.office.paused() {
+        let result = if let ("/play/chat-send", Some(body)) = (path, fields) {
+            self.talk(save, actor, body, time, now)
+        } else if req.post && self.office.paused() {
             Err("GAME_PAUSED")
         } else if !req.post && path.starts_with("/play/") {
             Err("NOT_A_PAGE")
@@ -802,8 +810,6 @@ impl Realms {
                 Ok(Some((status, html))) => Ok((status, characters::scoped(html, Some(&owner)))),
                 Err(code) => Err(code),
             }
-        } else if let ("/play/chat-send", Some(body)) = (path, fields) {
-            self.talk(save, actor, body, time, now)
         } else {
             guide_page::confirm(Some(&owner), path, fields, &mut hints)
                 .and_then(|(page, fields)| self.member(save, actor, page, fields, time, now, &mut hints)).map(|html| (200, html))
@@ -820,9 +826,11 @@ impl Realms {
                 (refusal_status(code, path), letter.unwrap_or_else(|| characters::scoped(page::error(code, path), Some(&owner))))
             }
         };
+        let html = guide_page::refresh_from(path, html);
         let body = member_page(&html, &self.desk.sessions.world, &owner, self.desk.sessions.csrf(caller)?,
-            self.home.mailbox.post.unread(actor), self.unread_chat(actor).iter().sum(), self.unseen(actor, time), self.alerts(actor), self.fight(actor));
-        let _ = if hints != req.hints && status == 200 { reply_hints(stream, body.as_bytes(), hints) }
+            self.home.mailbox.post.unread(actor), self.unread_chat(actor).iter().sum(), self.unseen(actor, time), self.alerts(actor),
+            self.home.group.rows.iter().filter(|r| r.kind == friends::PENDING && r.to == actor).count(), self.fight(actor));
+        let _ = if hints != req.hints && status == 200 { reply_hints(stream, body.as_bytes(), req.hints, hints) }
             else { reply_party(stream, status, body.as_bytes(), &self.desk.sessions.world, None) };
         if let Some(action) = figures::action(req.post, path) {
             let online = self.desk.sessions.online(now).into_iter().filter(|&here| here).count();
@@ -897,7 +905,7 @@ mod tests {
         request(p, store, at, "/login", "", Some(&form))
     }
 
-    fn request(p: &mut Realms, store: &Store, at: u64, path: &str, cookie: &str, form: Option<&str>) -> (Outcome<()>, String) {
+    pub(super) fn request(p: &mut Realms, store: &Store, at: u64, path: &str, cookie: &str, form: Option<&str>) -> (Outcome<()>, String) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let mut clients = Clients::new(listener, port, Some(p.world())).unwrap();
@@ -1389,7 +1397,9 @@ mod casino_tests {
         }
 
         fn bet(&mut self, actor: u32, place: u32, at: u64) -> Outcome<String> {
-            self.play(actor, "/play/casino-bet", &format!("place={}&amount=1000", place), at)
+            let hall = self.party.home.hall(actor);
+            let spin = hall.table.spin(hall.elapsed(at)?);
+            self.play(actor, "/play/casino-bet", &format!("spin={}&place={}&amount=1000", spin, place), at)
         }
 
         fn see(&mut self, actor: u32, at: u64) -> String {
@@ -1412,6 +1422,109 @@ mod casino_tests {
 
     fn number(html: &str) -> Option<u32> {
         html.split_once("data-number=\"").map(|(_, rest)| rest.split_once('"').unwrap().0.parse().unwrap())
+    }
+
+    #[test]
+    fn access_hints_follow_the_scoped_page() {
+        let mut f = Folder::new("table-hint");
+        f.bet(1, 37, NOW).unwrap();
+        let p = &mut f.party;
+        let caller = p.desk.sessions.open(2, "Browser", 0).unwrap();
+        let cookie = format!("pr_session_{}={}", p.world(), p.desk.sessions.cookie(caller).unwrap());
+        let base = format!("/w/{}/c/Briar", p.world());
+        let body = format!("csrf={}&player=Briar&rev=1&hint=13", p.desk.sessions.csrf(caller).unwrap());
+        for ms in [0, 50_000, 60_000] {
+            let (_, html) = super::tests::request(p, &f.store, NOW + ms, &format!("{base}/play/hint/casino"), &cookie, Some(&body));
+            assert!(html.contains(";url=../../casino"));
+        }
+    }
+
+    #[test]
+    fn access_hints_keep_the_watch_and_cooldown_refreshing() {
+        let mut f = Folder::new("timed-hint");
+        f.play(2, "/play/train", "mob=0&odd=1&even=1", NOW).unwrap();
+        let p = &mut f.party;
+        let caller = p.desk.sessions.open(2, "Browser", 0).unwrap();
+        let cookie = format!("pr_session_{}={}", p.world(), p.desk.sessions.cookie(caller).unwrap());
+        let base = format!("/w/{}/c/Briar", p.world());
+        let mut destinations = Vec::new();
+        for (path, hint) in [("training", 10), ("watch", 5)] {
+            let body = format!("csrf={}&player=Briar&rev=4&hint={hint}", p.desk.sessions.csrf(caller).unwrap());
+            let (_, html) = super::tests::request(p, &f.store, NOW, &format!("{base}/play/hint/{path}"), &cookie, Some(&body));
+            assert!(html.contains(r#"http-equiv="refresh""#));
+            destinations.push(html.contains(&format!(";url=../../{path}\"")));
+        }
+        assert_eq!(destinations, [true, true]);
+    }
+
+    #[test]
+    fn access_incoming_request_badge_is_private() {
+        let mut f = Folder::new("friend-badge");
+        f.form(1, "/play/friend-send", 0, "target=2", NOW).unwrap();
+        for actor in [1, 2] {
+            let p = &mut f.party;
+            let caller = p.desk.sessions.open(actor, "Browser", 0).unwrap();
+            let cookie = format!("pr_session_{}={}", p.world(), p.desk.sessions.cookie(caller).unwrap());
+            let path = format!("/w/{}/c/{}/", p.world(), NAMES[actor as usize - 1]);
+            let (_, html) = super::tests::request(p, &f.store, NOW, &path, &cookie, None);
+            assert!(html.contains("Friends"));
+            assert_eq!(html.contains("Friends (1)</a>"), actor == 2);
+        }
+    }
+
+    #[test]
+    fn access_unbound_bet_cannot_start_a_later_spin() {
+        let mut f = Folder::new("old-form");
+        f.bet(1, 37, NOW).unwrap();
+        let before = f.game(2).encode();
+        assert_eq!(f.play(2, "/play/casino-bet", "place=5&amount=10", NOW + 65_000).err(), Some("INVALID_FORM"));
+        assert!(before == f.game(2).encode());
+    }
+
+    #[test]
+    fn access_bets_belong_to_the_offered_spin() {
+        let mut f = Folder::new("bound-spin");
+        let bet = "/play/casino-bet";
+        let first = "spin=1&place=5&amount=10";
+        f.play(1, bet, first, NOW).unwrap();
+        let before = f.game(2).encode();
+        assert_eq!(f.play(2, bet, "spin=2&place=5&amount=10", NOW).err(), Some("STALE_FORM"));
+        assert!(before == f.game(2).encode());
+        f.play(2, bet, first, NOW + 49_999).unwrap();
+        for ms in [50_000, 64_999] { assert_eq!(f.play(2, bet, first, NOW + ms).err(), CLOSED); }
+        let at = NOW + 65_000;
+        let html = f.see(2, at);
+        assert_eq!(html.matches(r#"name="spin" value="2""#).count(), 3);
+        let before = f.game(2).encode();
+        assert_eq!(f.play(2, bet, first, at).err(), Some("STALE_FORM"));
+        f.play(1, bet, "spin=2&place=3&amount=10", at).unwrap();
+        assert_eq!(f.play(2, bet, first, at).err(), Some("STALE_FORM"));
+        assert!(f.game(2).encode() == before);
+        f.play(2, bet, "spin=2&place=5&amount=10", at).unwrap();
+        f.restart(at);
+        assert_eq!(f.game(2).casino.placed, 2);
+    }
+
+    #[test]
+    fn access_paused_views_keep_the_result_closed() {
+        use crate::host_act::Deed;
+        use crate::host_store::Entry;
+        for (path, wait) in [("/casino", 61_000), (casino_page::WAIT, 61_000), ("/casino", 3_600_000)] {
+            let mut f = Folder::new("paused-spin");
+            f.bet(1, 37, NOW).unwrap();
+            let rule = |f: &mut Folder, at, deed| {
+                let entry = Entry { at, target:0, deed, effect:0, reason:String::new() };
+                f.party.office.rule(&mut f.party.home.parts(&f.store).0, entry).unwrap();
+            };
+            rule(&mut f, NOW + 10_000, Deed::Pause);
+            let html = f.party.member(&f.store, 1, path, None, NOW + wait, NOW + wait, &mut 0).unwrap();
+            let n = number(&html).unwrap();
+            rule(&mut f, NOW + 30_000, Deed::Resume);
+            assert_eq!(f.bet(2, n, NOW + 30_000).err(), CLOSED);
+            assert_eq!(number(&f.see(2, NOW + 30_000)), Some(n));
+            f.see(1, NOW + 61_000);
+            assert_eq!(f.game(1).casino.past.len(), 1);
+        }
     }
 
     #[test]

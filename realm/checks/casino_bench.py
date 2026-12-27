@@ -93,7 +93,7 @@ def measure(app, n):
                     samples["page"].append(time)
                 verify(save, before)
                 for client in clients:
-                    reply, time = timed(client.request, BET, client.fields(rev, place=LAST[0], amount=LAST[1]))
+                    reply, time = timed(client.request, BET, client.fields(rev, spin=ROUND, place=LAST[0], amount=LAST[1]))
                     expect(reply, 200)
                     samples["bet"].append(time)
                 verify(save, full)
@@ -103,7 +103,7 @@ def measure(app, n):
             verify(save, paid)
             with clock(NOW+65_000), party.server(app, save, ("party",), names) as live:
                 client = live.login(names[0], rev+1)
-                reply, time = timed(client.request, BET, client.fields(rev+1, place=LAST[0], amount=LAST[1]))
+                reply, time = timed(client.request, BET, client.fields(rev+1, spin=ROUND+1, place=LAST[0], amount=LAST[1]))
                 require(b"Live Bets (1)" in expect(reply, 200), "a new round")
                 samples["opening"].append(time)
     digest = sha256(b"".join(raw for _, raw in sorted(paid.items()))).hexdigest()

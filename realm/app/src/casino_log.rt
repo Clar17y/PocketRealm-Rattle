@@ -228,7 +228,7 @@ pub fn exchange(g: &mut Game, turns: u64, amount: u32, now: u64) -> Outcome<()> 
 
 /// Take the stake and keep the bet together with its round. The original
 /// checks for a positive amount first, then the town and then everything else.
-pub fn bet(g: &mut Game, bet: Bet, seat: &Seat, now: u64) -> Outcome<()> {
+pub fn bet(g: &mut Game, bet: Bet, spin: u32, seat: &Seat, now: u64) -> Outcome<()> {
     if bet.1 == 0 { return Err("INVALID_BET"); }
     if !cargo::in_town(g) { return Err("NOT_IN_TOWN"); }
     let t = &seat.hall.table;
@@ -240,6 +240,7 @@ pub fn bet(g: &mut Game, bet: Bet, seat: &Seat, now: u64) -> Outcome<()> {
         return Err(if c.stopped() > now { "BETTING_CLOSED" } else if paid(g, now).is_some() { "CAMPAIGN_LIMIT" } else { "PAYMENT_WAITING" });
     }
     if a.reason != 0 { return Err(refusal(a.reason)); }
+    if spin != a.round { return Err("STALE_FORM"); }
     let next = if a.fresh { t.next(seat.word, now)? } else { t.clone() };
     if next.number != a.round { return Err("INVALID_STATE"); }
     g.field.gold = a.gold;
@@ -306,7 +307,13 @@ pub mod tests {
     }
 
     fn alone(g: &Game, bet: Bet, word: u32) -> Action {
-        Action::Bet(bet, Some(Seat { hall:Hall::alone(g, 0), word, shared:false }))
+        at_table(g, bet, word, g.casino.begun)
+    }
+
+    fn at_table(g: &Game, bet: Bet, word: u32, at: u64) -> Action {
+        let hall = Hall::alone(g, at);
+        let spin = hall.table.spin(hall.elapsed(at).unwrap());
+        Action::Bet(bet, spin, Some(Seat { hall, word, shared:false }))
     }
 
     // What a browser gets for the casino's address.
@@ -314,7 +321,7 @@ pub mod tests {
 
     // The length of the save after a submitted bet, with fresh chance for every attempt.
     fn planned(g: &Game) -> Outcome<usize> {
-        let form = format!("player=Hazel&rev={}&place=5&amount=10", g.version);
+        let form = format!("player=Hazel&rev={}&spin=1&place=5&amount=10", g.version);
         crate::Server::plan(g, "/play/casino-bet", &form, NOW, &Hall::alone(g, NOW), None).map(|p| p.bytes.len())
     }
 
@@ -386,7 +393,7 @@ pub mod tests {
         for i in 0..12 { open = act(&open, alone(&open, (i, 1), 7), NOW + i as u64); }
         assert_eq!(refused(&open, (12, 1), NOW + 49_999), Some("BET_LIMIT"));
         for at in [50_000, 59_999, 60_000, 64_999] { assert_eq!(refused(&open, (12, 1), NOW + at), Some("BETTING_CLOSED")); }
-        let next = act(&open, alone(&open, (12, 1), 7), NOW + 65_000);
+        let next = act(&open, at_table(&open, (12, 1), 7, NOW + 65_000), NOW + 65_000);
         assert_eq!((next.casino.round, next.casino.begun, next.casino.past.len()), (2, NOW + 65_000, 12));
         // No room for the payment, so no further bet either.
         let mut full = act(&g, alone(&g, (lands(7), 1000), 7), NOW);
@@ -452,7 +459,7 @@ pub mod tests {
         assert!(visit(None, NOW + 61_000).unwrap().contains("data-number"));
         let html = visit(None, NOW + 45_000).unwrap();
         assert!(html.contains("data-number") && html.contains("The clock of the game was set back"));
-        let form = format!("rev={}&place=5&amount=10", g.version);
+        let form = format!("rev={}&spin=1&place=5&amount=10", g.version);
         for at in [45_000, 59_999] { assert_eq!(visit(Some(&form), NOW + at).err(), Some("BETTING_CLOSED")); }
         assert_eq!(store.read().unwrap().unwrap(), good);
         g.casino.results = None;
@@ -480,7 +487,7 @@ pub mod tests {
             g = act(&g, Action::Template(Edit::New("Long".to_string(), text.clone())), at);
             g = act(&g, Action::Exchange(500), at);
             at += wait;
-            for _ in 0..BETS { g = act(&g, alone(&g, (37, 10), 7), at); }
+            for _ in 0..BETS { g = act(&g, at_table(&g, (37, 10), 7, at), at); }
             at += 60_000;
             // Without a wait, only sites with opponents are left.
             if wait == 0 { crate::world::clear(&mut g, at); }
@@ -525,7 +532,7 @@ pub mod tests {
     // Twelve bets of 1,000 gold on the number to come.
     fn jackpot(g: &Game, at: u64) -> Game {
         let mut g = g.clone();
-        for _ in 0..BETS { g = act(&g, alone(&g, (lands(7), 1000), 7), at); }
+        for _ in 0..BETS { g = act(&g, at_table(&g, (lands(7), 1000), 7, at), at); }
         g
     }
 
@@ -560,7 +567,7 @@ pub mod tests {
         act(&claimed, Action::Title(130), stop);
         // A loss checks nothing, whatever the purse holds. The next exchange does.
         let quiet = act(&g, Action::Track, last);
-        let lost = paid(&act(&quiet, alone(&quiet, (1, 10), 7), last), stop).unwrap();
+        let lost = paid(&act(&quiet, at_table(&quiet, (1, 10), 7, last), last), stop).unwrap();
         assert!(lost.field.gold > 100_000 && crate::honors::fresh(&lost).is_empty());
         assert_eq!(unlocked(&lost), [last, 0, 0]);
         let later = act(&lost, Action::Exchange(1), stop + 1);
@@ -577,7 +584,7 @@ pub mod tests {
         let idle = act(&idle, Action::Exchange(1), NOW);
         assert!(unlocked(&idle) == [0, NOW, 0] && !page(&idle, NOW).contains("Achievement unlocked"));
         // The next round has nothing to do with it.
-        assert!(crate::honors::fresh(&act(&later, alone(&later, (1, 10), 7), stop + 5_000)).is_empty());
+        assert!(crate::honors::fresh(&act(&later, at_table(&later, (1, 10), 7, stop + 5_000), stop + 5_000)).is_empty());
     }
 
     #[test]
@@ -601,7 +608,7 @@ pub mod tests {
         let mut at = NOW;
         for i in 0..205u32 {
             let word = i.wrapping_mul(2_654_435_761);
-            g = act(&g, alone(&g, (i % 129, 1 + i % 3), word), at);
+            g = act(&g, at_table(&g, (i % 129, 1 + i % 3), word, at), at);
             assert_eq!(g.casino.word, word);
             at += 65_000;
         }
@@ -615,7 +622,7 @@ pub mod tests {
     fn damaged_records_are_refused() {
         let g = rich("Hazel");
         let one = act(&g, alone(&g, (5, 10), 3), NOW);
-        let two = act(&one, alone(&one, (40, 20), 9), NOW + 65_000);
+        let two = act(&one, at_table(&one, (40, 20), 9, NOW + 65_000), NOW + 65_000);
         let text = String::from_utf8(two.encode()).unwrap();
         // One paid bet, one in play and one earlier number.
         let start = format!("PR32 1 5000 2 30 0 {} 2 {} 4294967305 1 40 20 1 1 0 5 10 2 0 ", g.field.gold, NOW + 65_000);

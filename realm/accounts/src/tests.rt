@@ -152,13 +152,19 @@ fn confirmations_ask_at_the_threshold_and_below_a_quarter_of_health() {
 fn quick_rest_covers_the_slowest_pool_in_tens() {
     let need = |missing, rate: f64| Need { missing, rate: rate.into() };
     let full = need(0, 2.0);
+    assert_eq!(quick_rest(100, need(75, 2.0), full, full, 100, 20), 50);
+    assert_eq!(quick_rest(100, need(75, 2.0), full, full, 43, 20), 43);
+    assert_eq!(quick_rest(25, need(80, 2.0), full, full, 100, 20), 20);
+    for (energy, magic) in [(need(100, 5.0), full), (full, need(60, 3.0))] {
+        assert_eq!(quick_rest(25, full, energy, magic, 100, 10), 30);
+    }
     // 100 missing health at two a turn, for each share.
     for (percent, turns) in [(25, 20), (50, 30), (75, 40), (100, 50)] {
-        assert_eq!(quick_rest(percent, need(100, 2.0), full, full, 9_999), turns);
+        assert_eq!(quick_rest(percent, need(100, 2.0), full, full, 9_999, 0), turns);
     }
-    assert_eq!(quick_rest(25, need(100, 2.0), need(51, 5.0), full, 9_999), 20);
-    assert_eq!(quick_rest(25, need(100, 2.0), full, need(93, 3.0), 9_999), 40);
-    assert_eq!(quick_rest(25, need(1, 2.0), full, full, 9_999), 10);
-    assert_eq!(quick_rest(100, need(100, 2.0), full, full, 34), 34);
-    assert_eq!(quick_rest(100, need(100, 2.0), full, full, 0), 0);
+    assert_eq!(quick_rest(25, need(100, 2.0), need(51, 5.0), full, 9_999, 0), 20);
+    assert_eq!(quick_rest(25, need(100, 2.0), full, need(93, 3.0), 9_999, 0), 40);
+    assert_eq!(quick_rest(25, need(1, 2.0), full, full, 9_999, 0), 10);
+    assert_eq!(quick_rest(100, need(100, 2.0), full, full, 34, 0), 34);
+    assert_eq!(quick_rest(100, need(100, 2.0), full, full, 0, 0), 0);
 }

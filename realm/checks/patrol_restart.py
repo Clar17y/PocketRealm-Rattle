@@ -264,7 +264,7 @@ class Campaign:
                 self.post(TRAVEL, t, destination=2)
                 return
             self.remote = log
-        self.post(EXPLORE, t, tier=t["tier"], turns=t["offered"])
+        self.post(EXPLORE, t, tier=t["tier"], focus=0, turns=t["offered"])
 
 
 def check_form(port, game, step):
@@ -285,7 +285,8 @@ def check_form(port, game, step):
     if not travel:
         turns = matches[0][-1]
         check("offer bounds", int(turns["min"]) <= step.form["turns"] <= int(turns["max"]), True)
-        check("tier offered", str(step.form["tier"]) in matches[0][-2]["options"], True)
+        check("tier offered", str(step.form["tier"]) in matches[0][-3]["options"], True)
+        check("unfocused", matches[0][-2]["value"], "0")
 
 
 def replay(binary, assets, game, counts):

@@ -424,6 +424,25 @@ pub mod tests {
 
     // Goals and quests read the report of every action. Whatever a single event does, they refuse none and change none.
     #[test]
+    fn access_harvest_reports_event_yield_and_depletion() {
+        let (mut g, at) = hunter("Hazel", NOW);
+        trained(&mut g, at);
+        for (units, offer, mark, expected) in [
+            (32, 900, vec![], "Depleted"), (4, 120, vec![], "Depleted"),
+            (20, 120, vec![(0, 0)], "+1 from Bountiful Harvest"),
+        ] {
+            let mut g = under(&g, &mark, at);
+            if units == 32 { g.hero.champion_until = at + HOUR; }
+            let w = g.world.as_mut().unwrap();
+            w.spots.push(world::Spot { id:3, resource:3, at, node:field::Node { remaining:units, decayed:0 } });
+            w.next_id = 4;
+            let (after, receipt) = g.change(g.version, Action::WorldGather(3, offer), at).unwrap();
+            let html = crate::page::render(&after, "/", at, Some(receipt)).unwrap();
+            assert!(html.split_once("Gathered ").unwrap().1.split_once("</div>").unwrap().0.contains(expected), "{}", units);
+        }
+    }
+
+    #[test]
     fn goals_and_quests_change_no_action_under_any_event() {
         // Everything except the goals, the quests and the number of changes.
         let bare = |g: &Game| {

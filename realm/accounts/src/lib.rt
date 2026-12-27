@@ -264,14 +264,14 @@ pub struct Need {
 
 /// The chosen share applies to health. Stamina and mana refill completely.
 #[total]
-pub fn quick_rest(percent: u32, hp: Need, stamina: Need, mana: Need, available: u64) -> u64
+pub fn quick_rest(percent: u32, hp: Need, stamina: Need, mana: Need, available: u64, tax: u32) -> u64
     ensures exact {
-        result ≡ specs.offer (max (max (specs.needed hp.missing percent hp.rate)
-            (specs.needed stamina.missing 100 stamina.rate)) (specs.needed mana.missing 100 mana.rate)) available
+        result ≡ specs.taxed_offer (max (max (specs.needed hp.missing percent hp.rate)
+            (specs.needed stamina.missing 100 stamina.rate)) (specs.needed mana.missing 100 mana.rate)) tax available
     }
 {
     let body = needed(hp.missing, percent, hp.rate);
     let pools = needed(stamina.missing, 100, stamina.rate);
     let spell = needed(mana.missing, 100, mana.rate);
-    offer(body.max(pools).max(spell), available)
+    offer(guildworks::raised(body.max(pools).max(spell), tax), available)
 }

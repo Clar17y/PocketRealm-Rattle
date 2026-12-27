@@ -51,7 +51,7 @@ class Entrance:
             client, html = self.opened = self.admit(name)
             self.clock += 1
             return answer(status=303, Location=client.base+"/", Set_Cookie=(
-                f"{client.cookie}; Path={self.scope}; SameSite=Strict; Max-Age={30*24*3600}; HttpOnly"))
+                f"{client.cookie}; Path={self.scope}; SameSite=Strict; Max-Age={31*24*3600}; HttpOnly"))
         if self.opened and path == self.opened[0].base+"/":
             (client, html), self.opened = self.opened, None
             require(fields is None and cookie == client.cookie, "first page of the owner")

@@ -553,6 +553,7 @@ WORLD_CONTROLS = {
         "quarter-is-hurt": ("hurt", "< maximum", "<= maximum", "exact"),
         "rest-rounds-down": ("needed", "turns.ceil()", "turns.floor()", "exact"),
         "rest-past-the-bank": ("offer", ".min(available)", "", "exact affordable"),
+        "rest-without-tax": ("quick_rest", "max(spell), tax)", "max(spell), 0)", "exact"),
         "share-of-mana": ("quick_rest", "needed(mana.missing, 100,", "needed(mana.missing, percent,", "exact"),
     }),
     "casino": (("waits", "held != number", "number != held"), {
@@ -1456,7 +1457,7 @@ def check_world():
                           "shield-in-old-fight", "weaker-temper", "keep-the-gold", "keep-the-trophies", "keep-consumed-stock",
                           "forget-level", "wrong-channel", "ignore-curse", "underpay-cache", "exclude-top-grade",
                           "one-byte-is-enough", "astral-counts-once", "refuse-one-hundred", "free-wrong-password",
-                          "share-of-mana", "rest-rounds-down",
+                          "rest-without-tax", "share-of-mana", "rest-rounds-down",
                           "rotate-for-shift", "wrong-choice", "forget-oldest-word", "repeat-schedule-word",
                           "wrong-round-constant", "forget-earlier-blocks", "low-byte-first", "skip-outer-hash",
                           "sum-for-xor",

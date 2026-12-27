@@ -195,7 +195,7 @@ def expedition(data):
     x[249:251] = [30000, 3]
     x[278] = 29900
     x[-1:] = [1, 100, 5, 3, 1, 0, 0, 0, 0]
-    g.play("exits", "/explore", "/play/explore", body=journey.pack(x), tier=4, turns=100, spent=1000000)
+    g.play("exits", "/explore", "/play/explore", body=journey.pack(x), tier=4, focus=0, turns=100, spent=1000000)
     refund = update(g.body, {1: x[1]+data["rewards"][13][1]})
     g.play("refund", PAGE, CLAIM, body=refund, spent=1000000)
     g.play("mixed", PAGE, CLAIM, at=NOW+1500, spent=1000000)
@@ -228,7 +228,9 @@ def button(page, expected):
         for control in controls:
             key = control["name"]
             value = str(args[key])
-            if key in ("points", "pool", "tier"):
+            if key == "focus":
+                check("unfocused", '<select name="focus"><option value="0" selected>None</option>' in html, True)
+            elif key in ("points", "pool", "tier"):
                 if f'<option value="{value}"' not in html:
                     break
             elif key == "turns":

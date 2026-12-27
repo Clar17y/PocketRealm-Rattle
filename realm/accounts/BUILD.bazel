@@ -2,7 +2,7 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 rattle_library(
     name = "accounts",
-    deps = ["@rattle//library/std"],
+    deps = ["//realm/guildworks:guildworks", "@rattle//library/std"],
 )
 
 rattle_test(

@@ -101,7 +101,7 @@ fn command(line: &str) -> Outcome<Vec<u64>> {
         ("ASKS", [threshold, rarity]) => vec![accounts::asks(word(threshold)?, word(rarity)?) as u64],
         ("HURT", [hp, maximum]) => vec![accounts::hurt(word(hp)?, word(maximum)?) as u64],
         ("REST", [percent, vitality, hp, evasion, stamina, magic, mana, turns]) => vec![accounts::quick_rest(
-            word(percent)?, need(0, vitality, hp)?, need(1, evasion, stamina)?, need(2, magic, mana)?, number(turns)?)],
+            word(percent)?, need(0, vitality, hp)?, need(1, evasion, stamina)?, need(2, magic, mana)?, number(turns)?, 0)],
         ("SAME", [a, b]) => vec![accounts::same(&bytes(a)?, &bytes(b)?) as u64],
         _ => return Err("INVALID_FORM"),
     })

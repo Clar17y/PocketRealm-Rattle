@@ -62,7 +62,7 @@ def projection():
     game = Campaign(dict(name="benchmark", initial=start, trips=[trip]), sword=None)
     before, after = game.steps[-2:]
     check("projected action", (after.path, after.form),
-          (f"/c/{game.owner}{EXPLORE}", dict(player=game.owner, rev=42, tier=1, turns=100)))
+          (f"/c/{game.owner}{EXPLORE}", dict(player=game.owner, rev=42, tier=1, focus=0, turns=100)))
     return game.owner.encode(), before.raw, after.raw
 
 
@@ -94,13 +94,14 @@ def offer(page, base):
     forms = [fields for path, fields in Editor(page.html).forms if path == base + EXPLORE]
     check("explore form", len(forms), 1)
     fields = forms[0]
-    check("controls", [a["name"] for a in fields], ["player", "rev", "tier", "turns"])
+    check("controls", [a["name"] for a in fields], ["player", "rev", "tier", "focus", "turns"])
     check("enabled", all("disabled" not in a and "form" not in a for a in fields), True)
-    tier, turns = fields[2:]
+    tier, focus, turns = fields[2:]
     check("tier offered", "1" in tier.get("options", []), True)
+    check("focus offered", (focus.get("value"), "0" in focus.get("options", [])), ("0", True))
     check("turn offer", (turns.get("type"), turns.get("value"), "required" in turns,
                          int(turns["min"]) <= 100 <= int(turns["max"])), ("number", "100", True, True))
-    return [(a["name"], a["value"]) for a in fields[:2]] + [("tier", "1"), ("turns", turns["value"])]
+    return [(a["name"], a["value"]) for a in fields[:2]] + [("tier", "1"), ("focus", focus["value"]), ("turns", turns["value"])]
 
 
 def journal(html):

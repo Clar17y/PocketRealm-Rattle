@@ -39,7 +39,7 @@ fn weathering_survives_years_and_prior_charges() {
     assert_eq!(gather(24, 10, full, AT, AT + 7_200_000, 95_040, 30, true, 12_345),
         Ok(Yield {
             node: Node { remaining: 0, decayed: 1 }, actions: 181, spent: 5_430,
-            quantity: 199, gems: 9, raw_xp: 2_172, seed: 2_918_930_216,
+            quantity: 199, raw: 199, gems: 9, raw_xp: 2_172, seed: 2_918_930_216,
         }));
 }
 
@@ -55,7 +55,7 @@ fn next_level_applies_only_to_the_next_batch() {
     let a = gather(3, 2, node, AT, t, 30, field::level(xp), false, 2049).unwrap();
     assert_eq!(a, Yield {
         node: Node { remaining: 95, decayed: 2 }, actions: 1, spent: 30,
-        quantity: 1, gems: 0, raw_xp: 6, seed: 129_548_652,
+        quantity: 1, raw: 1, gems: 0, raw_xp: 6, seed: 129_548_652,
     });
     assert_eq!(available(3, a.node, AT, t), Ok(95));
     let level = field::level(xp + a.raw_xp);
@@ -64,7 +64,7 @@ fn next_level_applies_only_to_the_next_batch() {
     assert_eq!(gather(3, 2, a.node, AT, AT + 21_600_000, 329, level, false, a.seed),
         Ok(Yield {
             node: Node { remaining: 83, decayed: 3 }, actions: 10, spent: 300,
-            quantity: 11, gems: 0, raw_xp: 60, seed: 2_064_070_886,
+            quantity: 11, raw: 11, gems: 0, raw_xp: 60, seed: 2_064_070_886,
         }));
 }
 

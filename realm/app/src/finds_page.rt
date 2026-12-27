@@ -313,8 +313,8 @@ pub fn gathering(out: &mut String, g: &Game, v: &View, path: &str, now: u64, ful
     page::scene(out, world::zone(g), page::here(g), "Gathering", true);
     let _ = write!(out, r#"<div class="row tools"><a href="/">‹ {}</a><a href="/explore">Explore</a><a href="/skills">Skills ›</a></div>
 <h2><img alt="" src="/{}.webp">{} level {} · Places · {}</h2>
-<p>{} turns available. Each action costs {} turns unless a world event changes it.</p>"#, page::here(g), icon, name,
-        field::level(g.field.skills[skill as usize].xp), rows.len(), amount(v.turns), g.guild.boon().price(30));
+<p>{} turns available. Base cost per action · 30 turns unless a world event changes it.{}</p>"#, page::here(g), icon, name,
+        field::level(g.field.skills[skill as usize].xp), rows.len(), amount(v.turns), if g.guild.tax() == 0 { "" } else { " Guild tax rounds once on the total." });
     filter(out, "Skill", &[0, 1, 2].map(|s| (List::Places(s, zone), page::skill(s).1)), list);
     let zones = offers(rows.iter().map(|p| p.resource.zone), zone, atlas::name);
     filter(out, "Zone", &zones.iter().map(|o| (List::Places(skill, o.0), o.1)).collect::<Vec<_>>(), list);

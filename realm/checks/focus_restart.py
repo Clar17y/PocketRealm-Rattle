@@ -2,6 +2,7 @@
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
+from html import unescape
 from http.client import HTTPException
 from pathlib import Path
 import re
@@ -263,7 +264,13 @@ def interruption(app, counts, digest):
             page = a.page(a.request(EXPLORE, form)).html
             require("You triggered a world event" in page and "Prospecting for" in page, "focused find")
         after = {p.name: row[2] for p, row in party.saves(save).items()}
-    require({p for p in after if folder.get(p) != after[p]} == {events.EVENTS, events.FINDER}, "only two files")
+    # The notice is published after the shared decision. Interrupted journeys
+    # resume that decision without repeating the announcement.
+    title, about = re.search(r"You triggered a world event: <b>([^<]+)</b> — ([^<]+) <a", page).groups()
+    message = f"New event in Forest Edge: {unescape(title)} — {unescape(about)}"
+    require(after.pop(events.CHAT) == events.announcements([(NOW, 0, message)])[events.CHAT], "one announcement")
+    require({p for p in after.keys() | folder.keys() if folder.get(p) != after.get(p)}
+            == {events.EVENTS, events.FINDER}, "only two files before the announcement")
     pending = events.events_file(events.QUIET, (1, 2500 | (32 << 16), 1, NOW, folder[events.FINDER]))
     with controlled(app[0]) as (command, hand):
         hand.clock(NOW)

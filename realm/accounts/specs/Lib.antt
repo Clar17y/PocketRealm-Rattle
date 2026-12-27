@@ -8,6 +8,8 @@ from RattleIeee.Float use Float, binary64
 from RattleIntegers.Integer use pos
 from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
 
+use Rattle.guildworks.specs as G
+
 abbrev pub both : Bool → Bool → Bool
 both a b = cond a b false
 
@@ -97,3 +99,6 @@ needed missing percent rate = cond (ltb 0 missing)
 
 abbrev pub offer : ℕ → ℕ → ℕ
 offer turns available = min (max 10 (10 * ((turns + 9) / 10))) available
+
+abbrev pub taxed_offer : ℕ → ℕ → ℕ → ℕ
+taxed_offer need tax available = offer (G.raised need tax) available

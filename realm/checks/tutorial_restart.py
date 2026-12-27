@@ -283,8 +283,7 @@ def requests(who, step, ready):
     for number in range(16):
         if ended:
             code = "TUTORIAL_COMPLETE" if number == SKIPPED or (number == 0 and step == SKIPPED) else "INVALID_STEP"
-        elif number == SKIPPED or (number == step+1 and (ready or step in (1, 2))):
-            # Only the page asks for the weapon of the first two steps, like the original.
+        elif number == SKIPPED or (number == step+1 and ready):
             continue
         else:
             code = "INVALID_STEP"
@@ -339,8 +338,11 @@ def first_day(binary, assets, pupil, texts, counts):
                     error(request(port, post.path, post.form), 409, "STALE_FORM")
                 counts["STALE_FORM"] += 1
                 counts["restarted"] += 1
+        # The solo campaign has already matched the original projection.
+        # Keep its full fight history for the byte-for-byte party comparison.
+        explored = target.read_bytes()
     kept[EXPLORING+1] = pupil.steps[-1].raw
-    return kept
+    return kept, explored
 
 
 def renamed(raw, name, old=FIRST):
@@ -540,7 +542,7 @@ def skips(binary, assets, kept, counts):
                 if step == EXPLORING:
                     page = who.look("/explore")
                     check("ordinary offer", [f["name"] for action, fields in page.forms
-                          if action == who.path(EXPLORE) for f in fields[2:]], ["tier", "turns"])
+                          if action == who.path(EXPLORE) for f in fields[2:]], ["tier", "focus", "turns"])
                     check("free amount", 'name="turns" min="100" max="2500"' in page.html, True)
 
 
@@ -601,6 +603,9 @@ def replay(binary, assets, start, steps, name, counts):
             for post in steps:
                 who, form = Player(port, save, name, counts), post.form
                 if post.trip:
+                    # An ordinary journey offers focus. This guided one is fixed.
+                    check("no guided focus", form.get("focus", 0), 0)
+                    form = {key: value for key, value in form.items() if key != "focus"}
                     page = who.look("/explore")
                     check("one fixed offer", [[(f["name"], f["value"], f["type"]) for f in fields]
                           for action, fields in page.forms if action == post.path],
@@ -705,7 +710,7 @@ def shared(client, texts, step, *paths):
         check("no form of the guide", client.base+GUIDE in html, False)
 
 
-def together(binary, assets, pupil, twelve, texts, counts):
+def together(binary, assets, pupil, explored, twelve, texts, counts):
     """Three members of one group stand at different steps. Nobody moves another one."""
     app = binary, assets
     starts = {party.A: renamed(birth(), party.A), party.B: renamed(pupil.ready, party.B),
@@ -743,7 +748,7 @@ def together(binary, assets, pupil, twelve, texts, counts):
                 party.expect(b.request(GUIDE, b.fields(b.rev, step=7)), 400, "INVALID_STEP")
             reply, first = act(a, GUIDE, advanced(starts[party.A], 1), step=1)
             check("old news of a new player", cookie(reply), SEEN)
-            reply, last = act(b, EXPLORE, renamed(pupil.steps[-1].raw, party.B), tier=1, turns=100)
+            reply, last = act(b, EXPLORE, renamed(explored, party.B), tier=1, turns=100)
             check("no other mark", cookie(reply), None)
             # A member starts without achievements and can begin before the end.
             form = c.fields(c.rev)
@@ -780,14 +785,16 @@ MARKS = {"/storage": (1, "Town Stash"), "/talents": (3, "Skill Tree"), "/templat
 
 
 def cookie(reply):
-    """The number that this reply gives the browser."""
-    lines = [line for line in reply[1].get_all("Set-Cookie", []) if line.startswith("pr_hints=")]
-    if not lines:
-        return None
-    check("one mark", len(lines), 1)
-    value, rest = lines[0].split(";", 1)
-    check("cookie attributes", rest, " Path=/; HttpOnly; SameSite=Strict; Max-Age=34560000")
-    return int(value.split("=")[1])
+    """The new marks in this reply, independent of prior confirmations."""
+    marks = None
+    for line in reply[1].get_all("Set-Cookie", []):
+        if not line.startswith(("pr_hint_", "pr_news=")):
+            continue
+        value, rest = line.split(";", 1)
+        check("cookie attributes", rest, " Path=/; HttpOnly; SameSite=Strict; Max-Age=34560000")
+        key, n = value.split("=")
+        marks = (marks or 0) | (int(n) << 24 if key == "pr_news" else 1 << int(key[8:]))
+    return marks
 
 
 class Browser:
@@ -805,7 +812,7 @@ class Browser:
         value = cookie(reply)
         check("a refusal keeps the browser's number", reply[0] == 200 or value is None, True)
         if value is not None:
-            self.seen = value
+            self.seen = ((self.seen or 0) & (0xffffff if value >> 24 else 0xffffffff)) | value
         return reply
 
     def titles(self, path):
@@ -1001,7 +1008,7 @@ COMBAT = ("Melee", "Ranged", "Magic")
 # The first of four base fields. Ranged and Magic have their own record.
 FIELDS = dict(Mining=30, Woodcutting=34, Foraging=38, Refining=55, Alchemy=59, Melee=63)
 ROW = re.compile(r"<h2>(\w+) · Level (\d+)</h2>\s*<p>([\d,]+) XP · \d+ skill points?( · Maximum level reached)?</p>"
-                 r'<p>(?:Level (\d+) at ([\d,]+) XP · ([\d,]+) XP to go · )?<b class="(\w+)">XP rate (\d+)%</b></p>')
+                 r'<p>([\d,]+) XP this window · (?:Level (\d+) at ([\d,]+) XP · ([\d,]+) XP to go · )?<b class="(\w+)">XP rate (\d+)%</b></p>')
 
 
 def number(text):
@@ -1040,7 +1047,8 @@ def rates(binary, assets, start, rows, counts):
                 html = ok(request(port, f"/c/{name}/skills"))
                 shown = {row[0]: row[1:] for row in ROW.findall(html)}
                 for skill, r in expected.items():
-                    level, xp, last, following, at, left, mood, rate = shown[skill]
+                    level, xp, last, window, following, at, left, mood, rate = shown[skill]
+                    check(skill + " window", number(window), r["window"])
                     check(skill + " level", (int(level), number(xp), int(rate)), (r["level"], r["xp"], r["rate"]))
                     want = (str(r["level"]+1), r["next"], r["next"]-r["xp"]) if r["next"] else ("", 0, 0)
                     check(skill + " next level", (following, number(at or "0"), number(left or "0")), want)
@@ -1120,7 +1128,7 @@ def run(binary, assets):
     BROWSER.clear()
 
     pupil = pupils[0]
-    kept = first_day(binary, assets, pupil, texts, counts)
+    kept, explored = first_day(binary, assets, pupil, texts, counts)
     kept |= deeds(binary, assets, kept[EXPLORING+1], texts, counts)
     for raw in [step.raw for game in (*pupils, *others) for step in game.steps] + [kept[step] for step in sorted(kept)]:
         saves.update(raw)
@@ -1134,7 +1142,7 @@ def run(binary, assets):
     skips(binary, assets, kept, counts)
     finish(binary, assets, kept[DONE], texts, counts)
     undisturbed(binary, assets, ordinary["games"], sword, counts)
-    together(binary, assets, pupil, kept[DONE], texts, counts)
+    together(binary, assets, pupil, explored, kept[DONE], texts, counts)
     field = advanced(kept[EXPLORING], SKIPPED)
     explained(binary, assets, advanced(kept[DONE], SKIPPED), field, counts)
     loot(binary, assets, advanced(kept[DONE], SKIPPED), counts)

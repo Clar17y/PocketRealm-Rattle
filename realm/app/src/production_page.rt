@@ -20,6 +20,12 @@ pub const TRADES: [(&str, &str); 9] = [
 /// A stackable result can start with the largest batch.
 pub fn craft_form(out: &mut String, g: &Game, recipe: u32, name: &str, max: u32, stackable: bool) {
     let batch = if stackable && g.settings.get(accounts::FULL_BATCH) == 1 { max } else { 1 };
+    if g.guild.tax() != 0 {
+        if let Some(r) = artisan::recipe(recipe) {
+            let total = g.guild.boon().price(r.turns * batch);
+            let _ = write!(out, "<p>Selected batch · {} turns for {}. Guild tax rounds once on the total.</p>", amount(total as u64), batch);
+        }
+    }
     let _ = write!(out, r#"<form method="post" action="/play/craft">
 <input type="hidden" name="rev" value="{}"><input type="hidden" name="recipe" value="{}">
 <label>Batch · Max {}<input type="number" name="quantity" aria-label="Batch size for {}" min="1" max="{}" value="{}" required></label>
@@ -79,9 +85,9 @@ fn card(out: &mut String, g: &Game, limit: production::Budget, r: artisan::Recip
     let _ = write!(out, r#"<article class="panel" id="recipe-{}"><div class="result">
 <img loading="lazy" alt="" src="/{}.webp"><div><small>{}</small><h3>{}</h3></div></div>
 <p>{} level {} · Yours {}</p><p>Forge · {}</p>
-<p>{} turns · {} base XP each</p>"#, r.id, escape_html(icon),
+<p>{}{} turns · {} base XP each</p>"#, r.id, escape_html(icon),
         if equipment { "Equipment" } else { "Stackable" }, name, trade, r.required, level,
-        station, g.guild.boon().price(r.turns), r.xp);
+        station, r.turns, if g.guild.tax() == 0 { "" } else { " base" }, r.xp);
     if equipment {
         if r.advanced {
             let family = family.ok_or("INVALID_STATE")?;
