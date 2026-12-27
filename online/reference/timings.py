@@ -12,6 +12,8 @@ LEVELS = (1, 10, 100, 1000)
 SERVERS = ("original", "candidate")
 COLUMNS = ("Requests", "HTTP 200", "Other", "Requests/s", "200/s", "p50 ms", "p95 ms", "p99 ms", "Max ms")
 NEEDS = ("CPU ms/request", "PostgreSQL ms/request", "Memory MiB", "Client CPU")
+PEOPLE = ("Wanted/s", "Answered/s", "Answered", "p50 ms", "p95 ms", "p99 ms", "Late", "Dropped", "Client delay ms")
+PROGRAMS = {"server": "Server", "redis": "Redis", "postgresql": "PostgreSQL", "client": "Client"}
 ROOT = Path(__file__).resolve().parent / "measurements"
 TRACE = (
     "GET /player", "GET /turns", "GET /player/skills", "GET /hp", "GET /resources", "GET /zones",
@@ -130,6 +132,78 @@ def compare(folder, levels=LEVELS):
     return "\n".join([*about, "", "CPU time and memory include Redis for a server that uses it.", "", *lines])
 
 
+def read_step(folder, n):
+    """One step of a run whose people pause. Its samples start with the warm-up, before the time 0."""
+    report = json.loads((folder / f"{n}.json").read_bytes())
+    with gzip.open(folder / f"{n}.samples.json.gz", "rt", encoding="utf-8") as data:
+        (samples,) = json.load(data)
+    (trial,) = report["trials"]
+    end = report["measuredMs"]
+    assert report["people"] == trial["sockets"]["connected"] == n
+    assert {row["actor"] for row in samples} == set(range(n)) and all(row["wanted"] < end for row in samples)
+    wanted = [row for row in samples if row["wanted"] >= 0]
+    sent = [row for row in wanted if row["us"] is not None]
+    arrived = sum(row["code"] == "200" and 0 <= row["sent"] + row["us"] / 1000 < end for row in samples)
+    verify(sent, trial | {"requests": trial["requests"] - trial["unsent"]})
+    assert (trial["requests"], trial["late"]) == (len(wanted), sum(row["late"] for row in wanted))
+    for key, count in [("requestsPerSec", len(wanted)), ("successesPerSec", arrived)]:
+        assert abs(trial[key] - count * 1000 / end) < 0.006, (key, trial[key], count)
+    return report, trial
+
+
+def people(folder, name, p95, answered):
+    """The steps of one server, and the highest one in which it stays within both limits."""
+    lines, failures, good, bad = [], [], [], []
+    known = None
+    for n in sorted(int(path.stem) for path in folder.glob("*.json")):
+        report, trial = read_step(folder, n)
+        about = {key: value for key, value in report.items() if key not in {"people", "trials"}}
+        known = known or about
+        assert about == known, "the steps had different surroundings"
+        share = trial["successes"] / trial["requests"]
+        cells = [f"{n:,}", f"{trial['requestsPerSec']:,.1f}", f"{trial['successesPerSec']:,.1f}", f"{share:.2%}",
+                 *(f"{trial[key]:,.1f}" for key in ("p50Ms", "p95Ms", "p99Ms")), f"{trial['late']:,}",
+                 f"{trial['sockets']['disconnected']:,}", f"{trial['clientDelayP99Ms']:.1f}"]
+        # Nothing is known about the containers of an external server.
+        use = [trial["use"][key] for key in PROGRAMS] if "use" in trial else []
+        cells += [f"{part['cpuMs'] / trial['useMs']:.0%}" if part else "none" for part in use]
+        cells += [f"{part['memoryMiB']:,.0f}" if part else "none" for part in use]
+        lines.append("| " + " | ".join(cells) + " |")
+        reasons = {code: count for code, count in trial["statuses"].items() if code != "200"}
+        reasons |= {"never sent": trial["unsent"]} if trial["unsent"] else {}
+        if reasons:
+            failures.append(f"* {n:,} people: " + ", ".join(f"{count:,} × {code}" for code, count in reasons.items()))
+        # A share of exactly 99.9% is enough, whatever its last binary digit says.
+        (good if trial["p95Ms"] < p95 and share * 100 > answered - 1e-9 else bad).append(n)
+    columns = PEOPLE + tuple(title + unit for unit in (" CPU", " MiB") for title in PROGRAMS.values()) * bool(use)
+    server = known.pop("server", {"name": name})
+    changed = [f"{key}={value}" for key, value in server.pop("settings", {}).items()] + server.pop("arguments", [])
+    limits = f"p95 below {p95:g} ms and at least {answered:g}% of the requests answered"
+    verdict = f"The highest step with {limits}: **{good[-1]:,} people**." if good else f"No step has {limits}."
+    if good and good[-1] > min(bad, default=good[-1]):
+        verdict += " A lower step missed them: " + ", ".join(f"{n:,}" for n in bad if n < good[-1]) + "."
+    if good and not bad:
+        verdict += " No higher step was measured, so it may bear more."
+    return known, "\n".join([
+        f"## {server['name'].capitalize()}", "", f"`{json.dumps(server)}`", "",
+        "Settings that differ from the server's defaults: " + (", ".join(f"`{item}`" for item in changed) or "none") + ".", "",
+        *head("People", columns=columns), *lines, "", *failures, *[""] * bool(failures), verdict])
+
+
+def pauses(folder, p95=500, answered=99.9):
+    """A table for each server of a run whose people pause between two clicks."""
+    folders = [folder / name for name in SERVERS] if (folder / SERVERS[0]).is_dir() else [folder]
+    abouts, pages = zip(*(people(place, place.name, p95, answered) for place in folders), strict=True)
+    assert all(about == abouts[0] for about in abouts), "the servers had different surroundings"
+    about = abouts[0]
+    pause, warm, measured, limit = (about[key] / 1000 for key in ("pauseMs", "warmMs", "measuredMs", "timeoutMs"))
+    return "\n\n".join([
+        f"Everybody has a live connection and clicks every {pause:g} seconds on average, evenly between {pause * 0.4:g} and "
+        f"{pause * 1.6:g}. That pace is an assumption. {measured:g} seconds count, after {warm:g} seconds of warm-up. "
+        f"A request without an answer fails after {limit:g} seconds. 100% CPU is one processor.",
+        f"`{json.dumps(about)}`", *pages])
+
+
 def tables(folder, levels=LEVELS):
     lines = head("Players")
     routes = defaultdict(list)
@@ -152,8 +226,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path, nargs="?", default=ROOT)
     parser.add_argument("--players", nargs="+", type=int, choices=LEVELS, default=LEVELS)
+    parser.add_argument("--p95", type=float, default=500, metavar="MS",
+                        help="a server stays quick for its people below this (default 500)")
+    parser.add_argument("--answered", type=float, default=99.9, metavar="PERCENT",
+                        help="and when it answers at least this share of their requests (default 99.9)")
     args = parser.parse_args()
-    if (args.folder / SERVERS[0]).is_dir():
+    if any("people" in json.loads(path.read_bytes()) for path in args.folder.rglob("[0-9]*.json")):
+        print(pauses(args.folder, args.p95, args.answered))
+    elif (args.folder / SERVERS[0]).is_dir():
         print(compare(args.folder, args.players))
         for name in SERVERS:
             print(f"\n## {name.capitalize()}\n\n{tables(args.folder / name, args.players)}")

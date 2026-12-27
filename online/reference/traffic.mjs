@@ -1,0 +1,98 @@
+// What both benchmarks send and count.
+import { performance } from 'node:perf_hooks'
+import { setTimeout as wait } from 'node:timers/promises'
+import { io } from 'socket.io-client'
+import { http } from './session.mjs'
+
+// Sends one request with the timer. The code is 200, another status with the reason of the server,
+// or the kind of failure without an answer.
+export async function ask(base, req, actor, timeoutMs) {
+  const start = performance.now()
+  let code
+  try {
+    const reply = await http(base, req, actor.jwt, timeoutMs)
+    code = String(reply.status)
+    if (!reply.json) code += ':non-json'
+    else if (reply.status !== 200) code += ':' + (reply.json.error?.code ?? reply.json.code ?? 'error')
+    else if (req.url.endsWith('/player') && reply.json.player?.id !== actor.id) code = 'wrong-player'
+  } catch (err) {
+    code = err.cause?.code ? err.name + ':' + err.cause.code : err.name
+  }
+  return { route: req.method + ' ' + req.url, code, us: Math.round((performance.now() - start) * 1000) }
+}
+
+// Warm up authenticated routing and activity touches, one outstanding GET per actor.
+export async function greet(base, actors) {
+  for (let offset = 0; offset < actors.length; offset += 25) {
+    await Promise.all(actors.slice(offset, offset + 25).map(async actor => {
+      const res = await http(base, actor.warm, actor.jwt)
+      if (res.status !== 200 || res.json?.player?.id !== actor.id)
+        throw Error('invalid authenticated warm-up response: ' + res.status)
+    }))
+  }
+}
+
+export async function connectedPlayers(base, actors) {
+  const sockets = []
+  const events = {}
+  let active = false
+  function close() {
+    active = false
+    for (const socket of sockets) socket.disconnect()
+  }
+  try {
+    for (let offset = 0; offset < actors.length; offset += 25) {
+      await Promise.all(actors.slice(offset, offset + 25).map(actor => new Promise((resolve, reject) => {
+        const socket = io(base, {
+          forceNew: true, reconnection: false, transports: ['websocket'],
+          auth: { token: actor.jwt }, timeout: 20000,
+          // Like the requests. A server may limit the connections of one address.
+          extraHeaders: { 'x-forwarded-for': actor.ip },
+        })
+        sockets.push(socket)
+        socket.onAny(event => {
+          if (active) events[event] = (events[event] ?? 0) + 1
+        })
+        socket.once('connect', resolve)
+        socket.once('connect_error', reject)
+      })))
+    }
+    await wait(1250)
+    return {
+      begin() {
+        if (sockets.some(s => !s.connected)) throw Error('a socket disconnected before measurement')
+        active = true
+      },
+      end() {
+        active = false
+        return { connected: sockets.length, disconnected: sockets.filter(s => !s.connected).length, events }
+      },
+      close,
+    }
+  } catch (err) {
+    close()
+    throw err
+  }
+}
+
+// CPU time during the measurement and memory right after it.
+export function spent(before, after) {
+  return Object.fromEntries(Object.entries(after).map(([name, { cpuUs, memoryBytes }]) =>
+    [name, { cpuMs: (cpuUs - before[name].cpuUs) / 1000, memoryMiB: +(memoryBytes / 2 ** 20).toFixed(1) }]))
+}
+
+export function stats(samples, elapsed) {
+  const times = samples.map(x => x.us).sort((a, b) => a - b)
+  const statuses = {}
+  for (const { code } of samples) statuses[code] = (statuses[code] ?? 0) + 1
+  const ok = samples.filter(x => x.code === '200').length
+  const ms = n => +(n / 1000).toFixed(3)
+  const pct = q => ms(times[Math.ceil(q * times.length) - 1])
+  return {
+    requests: times.length, successes: ok, statuses,
+    ...(elapsed ? { elapsedMs: +elapsed.toFixed(3), requestsPerSec: +(times.length * 1000 / elapsed).toFixed(2),
+      successesPerSec: +(ok * 1000 / elapsed).toFixed(2) } : {}),
+    meanMs: ms(times.reduce((a, b) => a + b, 0) / times.length),
+    p50Ms: pct(0.50), p90Ms: pct(0.90), p95Ms: pct(0.95), p99Ms: pct(0.99), maxMs: ms(times.at(-1)),
+  }
+}
