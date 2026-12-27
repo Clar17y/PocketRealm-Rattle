@@ -93,14 +93,14 @@ fn get_or_create_state(tx: &mut Tx<'_>, player: &str) -> Work<(PlayerQuestState,
     if let Some(state) = read_state(tx, player)? {
         return Ok((state, false));
     }
-    let inserted = tx.ask(
-        "INSERT INTO player_quest_state(id,player_id,quest_tokens,daily_bonus_claimed,last_daily_reset,last_weekly_reset) \
-         VALUES(gen_random_uuid()::text,$1::text,0,false,TIMESTAMP '2000-01-01 00:00:00',TIMESTAMP '2000-01-01 00:00:00') \
-         ON CONFLICT (player_id) DO NOTHING RETURNING id",
-        &[&player],
-    )?;
-    let created = inserted.get(0).is_some();
-    Ok((read_state(tx, player)?.ok_or(Fault::BadRow)?, created))
+    let sql = format!("INSERT INTO player_quest_state(id,player_id,quest_tokens,daily_bonus_claimed,last_daily_reset,last_weekly_reset)
+        VALUES(gen_random_uuid()::text,$1::text,0,false,TIMESTAMP '2000-01-01',TIMESTAMP '2000-01-01')
+        ON CONFLICT (player_id) DO NOTHING RETURNING {}", player_quest_state::TABLE.projection);
+    let inserted = tx.ask(&sql, &[&player])?;
+    match inserted.get(0) {
+        Some(row) => Ok((PlayerQuestState::read(row)?, true)),
+        None => Ok((read_state(tx, player)?.ok_or(Fault::BadRow)?, false)),
+    }
 }
 
 fn player_level(tx: &mut Tx<'_>, player: &str) -> Work<i32> {
@@ -113,7 +113,7 @@ fn player_level(tx: &mut Tx<'_>, player: &str) -> Work<i32> {
 
 fn access(tx: &mut Tx<'_>, player: &str, level: i32) -> Work<::quests::Access> {
     let rows = tx.ask(
-        "SELECT (SELECT count(*) FROM player_zone_discoveries WHERE player_id=$1::text),
+        "SELECT (SELECT count(*) FROM (SELECT 1 FROM player_zone_discoveries WHERE player_id=$1::text LIMIT 2) zones),
                 EXISTS (SELECT 1 FROM player_bestiary_prefixes WHERE player_id=$1::text)",
         &[&player],
     )?;
@@ -179,21 +179,23 @@ fn assign_dailies(tx: &mut Tx<'_>, player: &str, level: i32, mut assigned_at: i6
     Ok(())
 }
 
-fn reset(tx: &mut Tx<'_>, player: &str, state: &PlayerQuestState, today_start: i64, week_start: i64) -> Work<()> {
+fn reset(tx: &mut Tx<'_>, player: &str, state: &mut PlayerQuestState, today_start: i64, week_start: i64) -> Work<()> {
     let level = player_level(tx, player)?;
     // Give the batch a stable creation order without crossing into tomorrow's bonus period.
     let tomorrow = today_start.checked_add(DAY_MS as i64).ok_or(Fault::BadRow)?;
     let first = now_ms(tx)?.min(tomorrow.saturating_sub(4));
     if state.last_daily_reset < today_start {
-        let claimed = tx.ask(
+        let sql = format!(
             "UPDATE player_quest_state SET \
              last_daily_reset=(TIMESTAMP 'epoch'+($2::bigint/86400000)*INTERVAL '1 day'+($2::bigint%86400000)*INTERVAL '1 ms'),\
              daily_bonus_claimed=false,rerolls_used=0 \
              WHERE player_id=$1::text AND \
-             last_daily_reset<(TIMESTAMP 'epoch'+($2::bigint/86400000)*INTERVAL '1 day'+($2::bigint%86400000)*INTERVAL '1 ms')",
-            &[&player, &today_start],
-        )?;
-        if claimed.rows_affected() == Some(1) {
+             last_daily_reset<(TIMESTAMP 'epoch'+($2::bigint/86400000)*INTERVAL '1 day'+($2::bigint%86400000)*INTERVAL '1 ms') RETURNING {}",
+            player_quest_state::TABLE.projection,
+        );
+        let claimed = tx.ask(&sql, &[&player, &today_start])?;
+        if let Some(row) = claimed.get(0) {
+            *state = PlayerQuestState::read(row)?;
             tx.ask(
                 "UPDATE player_quests SET status='expired' \
                  WHERE player_id=$1::text AND cadence='daily' AND status IN ('active','completed')",
@@ -204,14 +206,16 @@ fn reset(tx: &mut Tx<'_>, player: &str, state: &PlayerQuestState, today_start: i
     }
 
     if state.last_weekly_reset < week_start {
-        let claimed = tx.ask(
+        let sql = format!(
             "UPDATE player_quest_state SET \
              last_weekly_reset=(TIMESTAMP 'epoch'+($2::bigint/86400000)*INTERVAL '1 day'+($2::bigint%86400000)*INTERVAL '1 ms') \
              WHERE player_id=$1::text AND \
-             last_weekly_reset<(TIMESTAMP 'epoch'+($2::bigint/86400000)*INTERVAL '1 day'+($2::bigint%86400000)*INTERVAL '1 ms')",
-            &[&player, &week_start],
-        )?;
-        if claimed.rows_affected() == Some(1) {
+             last_weekly_reset<(TIMESTAMP 'epoch'+($2::bigint/86400000)*INTERVAL '1 day'+($2::bigint%86400000)*INTERVAL '1 ms') RETURNING {}",
+            player_quest_state::TABLE.projection,
+        );
+        let claimed = tx.ask(&sql, &[&player, &week_start])?;
+        if let Some(row) = claimed.get(0) {
+            *state = PlayerQuestState::read(row)?;
             tx.ask(
                 "UPDATE player_quests SET status='expired' \
                  WHERE player_id=$1::text AND cadence='weekly' AND status IN ('active','completed')",
@@ -228,12 +232,12 @@ fn reset(tx: &mut Tx<'_>, player: &str, state: &PlayerQuestState, today_start: i
 impl Awards {
     pub(super) fn quests_list(&self, tx: &mut Tx<'_>) -> Work<Done> {
         let player = self.player()?;
-        let (state, _) = get_or_create_state(tx, player)?;
+        let (mut state, _) = get_or_create_state(tx, player)?;
         let today_start = i64::try_from(::quests::day(tx.now)).map_err(|_| Fault::BadRow)?;
         let week_start = i64::try_from(::quests::week(tx.now)).map_err(|_| Fault::BadRow)?;
         let resetting = state.last_daily_reset < today_start || state.last_weekly_reset < week_start;
         if resetting {
-            reset(tx, player, &state, today_start, week_start)?;
+            reset(tx, player, &mut state, today_start, week_start)?;
         }
 
         let now = now_ms(tx)?;
@@ -249,12 +253,7 @@ impl Awards {
             quest_list.push(to_quest_data(&PlayerQuest::read(row)?)?);
         }
 
-        let fresh_state = if resetting {
-            read_state(tx, player)?.ok_or(Fault::BadRow)?
-        } else {
-            state
-        };
-        Ok(json(200, &object! { "quests": quest_list, "state": to_state_data(&fresh_state)? }))
+        Ok(json(200, &object! { "quests": quest_list, "state": to_state_data(&state)? }))
     }
 
     pub(super) fn quest_claim(&self, tx: &mut Tx<'_>, quest_id: &str) -> Work<Done> {

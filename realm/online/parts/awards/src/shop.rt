@@ -46,21 +46,16 @@ impl Awards {
 
         let week_start = i64::try_from(::quests::week(tx.now)).map_err(|_| Fault::BadRow)?;
         let purchases = tx.ask(
-            "SELECT shop_item_id,(extract(epoch FROM purchased_at)*1000)::bigint \
-             FROM player_shop_purchases WHERE player_id=$1::text",
-            &[&player],
+            "SELECT shop_item_id,
+                    LEAST(count(*) FILTER (WHERE (extract(epoch FROM purchased_at)*1000)::bigint >= $2::bigint),2147483647)::int,
+                    LEAST(count(*),2147483647)::int
+             FROM player_shop_purchases WHERE player_id=$1::text GROUP BY shop_item_id",
+            &[&player, &week_start],
         )?;
-        let mut weekly_counts: HashMap<String, i32> = HashMap::new();
-        let mut lifetime_counts: HashMap<String, i32> = HashMap::new();
+        let mut counts = HashMap::new();
         for row in &purchases {
-            let sid = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
-            let at = rowbase::ms(row, 1)?.ok_or(Fault::BadRow)?;
-            let total = lifetime_counts.entry(sid.clone()).or_insert(0);
-            *total = total.saturating_add(1);
-            if at >= week_start {
-                let count = weekly_counts.entry(sid).or_insert(0);
-                *count = count.saturating_add(1);
-            }
+            let id = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+            counts.insert(id, (rowbase::int(row, 1)?.ok_or(Fault::BadRow)?, rowbase::int(row, 2)?.ok_or(Fault::BadRow)?));
         }
 
         let buffs = tx.ask("SELECT buff_type FROM player_buffs WHERE player_id=$1::text", &[&player])?;
@@ -72,8 +67,7 @@ impl Awards {
         let mut out = Vec::new();
         for row in &item_rows {
             let item = ShopItem::read(row)?;
-            let this_week = weekly_counts.get(&item.id).copied().unwrap_or(0);
-            let all_time = lifetime_counts.get(&item.id).copied().unwrap_or(0);
+            let (this_week, all_time) = counts.get(&item.id).copied().unwrap_or_default();
             let has_buff = item.buff_type.as_ref().is_some_and(|bt| active_buffs.contains(bt));
             let within_weekly = item.weekly_limit.is_none_or(|cap| this_week < cap);
             let within_lifetime = item.lifetime_limit.is_none_or(|cap| all_time < cap);
@@ -131,26 +125,20 @@ impl Awards {
         }
 
         let week_start = i64::try_from(::quests::week(tx.now)).map_err(|_| Fault::BadRow)?;
-        if let Some(weekly_limit) = item.weekly_limit {
-            let count_rows = tx.ask(
-                "SELECT COUNT(*)::bigint FROM player_shop_purchases \
-                 WHERE player_id=$1::text AND shop_item_id=$2::text \
-                   AND purchased_at>=(TIMESTAMP 'epoch'+($3::bigint/86400000)*INTERVAL '1 day'+($3::bigint%86400000)*INTERVAL '1 ms')",
+        if item.weekly_limit.is_some() || item.lifetime_limit.is_some() {
+            let rows = tx.ask(
+                "SELECT count(*) FILTER (WHERE purchased_at>=TIMESTAMP 'epoch'+($3::bigint/86400000)*INTERVAL '1 day'
+                        +($3::bigint%86400000)*INTERVAL '1 ms'), count(*)
+                 FROM player_shop_purchases WHERE player_id=$1::text AND shop_item_id=$2::text",
                 &[&player, &item.id, &week_start],
             )?;
-            let count = rowbase::big(count_rows.get(0).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)?;
-            if count >= i64::from(weekly_limit) {
+            let row = rows.get(0).ok_or(Fault::BadRow)?;
+            let weekly = rowbase::big(row, 0)?.ok_or(Fault::BadRow)?;
+            let lifetime = rowbase::big(row, 1)?.ok_or(Fault::BadRow)?;
+            if item.weekly_limit.is_some_and(|cap| weekly >= i64::from(cap)) {
                 return Ok(self.error(400, "WEEKLY_LIMIT_REACHED", "Weekly purchase limit reached"));
             }
-        }
-
-        if let Some(lifetime_limit) = item.lifetime_limit {
-            let count_rows = tx.ask(
-                "SELECT COUNT(*)::bigint FROM player_shop_purchases WHERE player_id=$1::text AND shop_item_id=$2::text",
-                &[&player, &item.id],
-            )?;
-            let count = rowbase::big(count_rows.get(0).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)?;
-            if count >= i64::from(lifetime_limit) {
+            if item.lifetime_limit.is_some_and(|cap| lifetime >= i64::from(cap)) {
                 return Ok(self.error(400, "LIFETIME_LIMIT_REACHED", "Lifetime purchase limit reached"));
             }
         }
@@ -191,18 +179,7 @@ impl Awards {
         };
 
         if buff {
-            let mut buff_values = Vec::new();
-            for b in onlinegrowth::buffs(tx, player)? {
-                buff_values.push(object! {
-                    "id": b.id,
-                    "buffType": b.kind,
-                    "remainingUses": b.remaining_uses as f64,
-                    "bonusValue": b.bonus_value,
-                    "shopItemName": b.shop_item_name,
-                    "createdAt": date(b.created_at)?
-                });
-            }
-            append(&mut body, "stateUpdates", object! { "buffs": buff_values });
+            append(&mut body, "stateUpdates", onlinebag::updates(tx, player, &[onlinebag::Field::Buffs])?);
         }
 
         let mut done = json(200, &body);
@@ -331,14 +308,8 @@ impl Awards {
             return Ok(Err(self.error(400, "IS_RECOVERING", recovering_msg)));
         }
 
-        let exp = tx.ask(
-            "SELECT gem.expedition_id FROM guild_expedition_members gem \
-             JOIN guild_expeditions ge ON ge.id=gem.expedition_id \
-             WHERE gem.player_id=$1::text AND ge.status='in_progress' LIMIT 1",
-            &[&player],
-        )?;
-        if exp.get(0).is_some() {
-            return Ok(Err(self.error(400, "EXPEDITION_LOCKED", "Cannot perform this action while on an active expedition")));
+        if let Some(err) = onlineevents::check_expedition(tx, player)? {
+            return Ok(Err(refused(&err, &self.request)));
         }
 
         if let Err(err) = onlinebag::assert_not_over_encumbered(tx, player)? {
@@ -357,17 +328,15 @@ impl Awards {
             Err(done) => return Ok(Outcome::Refuse(done)),
         };
 
-        let zone_rows = tx.ask("SELECT name FROM zones WHERE id=$1::text", &[&zone_id])?;
+        let zone_rows = tx.ask("SELECT name, EXISTS (
+            SELECT 1 FROM player_zone_discoveries WHERE player_id=$2::text AND zone_id=$1::text)
+            FROM zones WHERE id=$1::text", &[&zone_id, &player])?;
         let Some(zrow) = zone_rows.get(0) else {
             return Ok(Outcome::Refuse(self.error(404, "ZONE_NOT_FOUND", "Zone not found")));
         };
         let zone_name = rowbase::text(zrow, 0)?.ok_or(Fault::BadRow)?;
 
-        let disc = tx.ask(
-            "SELECT 1 FROM player_zone_discoveries WHERE player_id=$1::text AND zone_id=$2::text LIMIT 1",
-            &[&player, &zone_id],
-        )?;
-        if disc.get(0).is_none() {
+        if rowbase::flag(zrow, 1)? != Some(true) {
             return Ok(Outcome::Refuse(self.error(400, "ZONE_NOT_DISCOVERED", "Zone not discovered")));
         }
 
@@ -417,15 +386,16 @@ impl Awards {
             &[&player, &mob_id, &now],
         )?;
 
-        for prefix in quests::MOB_PREFIX_KEYS {
-            tx.ask(
-                "INSERT INTO player_bestiary_prefixes(player_id,mob_template_id,prefix,kills,first_seen_at) \
-                 VALUES($1::text,$2::text,$3::text,10,\
-                 (TIMESTAMP 'epoch'+($4::bigint/86400000)*INTERVAL '1 day'+($4::bigint%86400000)*INTERVAL '1 ms')) \
-                 ON CONFLICT (player_id,mob_template_id,prefix) DO UPDATE SET kills=GREATEST(player_bestiary_prefixes.kills,10)",
-                &[&player, &mob_id, &prefix, &now],
-            )?;
-        }
+        let prefixes: Vec<String> = quests::MOB_PREFIX_KEYS.iter().map(|s| s.to_string()).collect();
+        let saved = tx.ask(
+            "INSERT INTO player_bestiary_prefixes(player_id,mob_template_id,prefix,kills,first_seen_at)
+             SELECT $1::text,$2::text,key,10,
+                    TIMESTAMP 'epoch'+($4::bigint/86400000)*INTERVAL '1 day'+($4::bigint%86400000)*INTERVAL '1 ms'
+             FROM unnest($3::text[]) WITH ORDINALITY AS p(key,pos) ORDER BY pos
+             ON CONFLICT (player_id,mob_template_id,prefix) DO UPDATE SET kills=GREATEST(player_bestiary_prefixes.kills,10)",
+            &[&player, &mob_id, &prefixes, &now],
+        )?;
+        if saved.rows_affected() != Some(prefixes.len() as u64) { return Err(Fault::BadRow); }
 
         Ok(Outcome::Ok(object! {
             "type": "bestiary_tome",
@@ -486,7 +456,8 @@ impl Awards {
         };
 
         let member = tx.ask(
-            "SELECT guild_id FROM guild_members WHERE player_id=$1::text AND role IN ('leader','officer') LIMIT 1",
+            "SELECT m.guild_id,g.level FROM guild_members m LEFT JOIN guilds g ON g.id=m.guild_id
+             WHERE m.player_id=$1::text AND m.role IN ('leader','officer') LIMIT 1",
             &[&player],
         )?;
         let Some(mrow) = member.get(0) else {
@@ -495,40 +466,21 @@ impl Awards {
         let guild_id = rowbase::text(mrow, 0)?.ok_or(Fault::BadRow)?;
         if !tx.guilds.contains(&guild_id) { return Err(Fault::Replan); }
 
-        let found = tx.ask(
-            "SELECT guild_id,contract_key,status,(extract(epoch FROM week_started_at)*1000)::bigint,\
-                (extract(epoch FROM expires_at)*1000)::bigint \
-             FROM guild_contracts WHERE id=$1::text",
-            &[&contract_id],
-        )?;
-        let Some(crow) = found.get(0) else {
-            return Ok(Outcome::Refuse(self.error(400, "INVALID_CONTRACT", "Invalid contract")));
-        };
-        let c_guild = rowbase::text(crow, 0)?.ok_or(Fault::BadRow)?;
-        let old_key = rowbase::text(crow, 1)?.ok_or(Fault::BadRow)?;
-        let status = rowbase::text(crow, 2)?.ok_or(Fault::BadRow)?;
-        let week_started_at = rowbase::ms(crow, 3)?.ok_or(Fault::BadRow)?;
-        let expires_at = rowbase::ms(crow, 4)?.ok_or(Fault::BadRow)?;
-        if c_guild != guild_id || status != "active" {
-            return Ok(Outcome::Refuse(self.error(400, "INVALID_CONTRACT", "Invalid contract")));
-        }
-
-        let active_rows = tx.ask(
-            "SELECT contract_key FROM guild_contracts WHERE guild_id=$1::text AND status='active'",
-            &[&guild_id],
-        )?;
+        let guild_level = rowbase::int(mrow, 1)?.unwrap_or(1).max(1) as u32;
+        let active = tx.ask("SELECT id,contract_key,(extract(epoch FROM week_started_at)*1000)::bigint,
+                (extract(epoch FROM expires_at)*1000)::bigint
+             FROM guild_contracts WHERE guild_id=$1::text AND status='active'", &[&guild_id])?;
         let mut used = Vec::new();
-        for row in &active_rows {
-            let k = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
-            if let Some(idx) = contract_index(&k) {
-                used.push(idx);
+        let mut target = None;
+        for row in &active {
+            let key = rowbase::text(row, 1)?.ok_or(Fault::BadRow)?;
+            if let Some(idx) = contract_index(&key) { used.push(idx); }
+            if rowbase::text(row, 0)?.as_deref() == Some(contract_id) {
+                target = Some((key, rowbase::ms(row, 2)?.ok_or(Fault::BadRow)?, rowbase::ms(row, 3)?.ok_or(Fault::BadRow)?));
             }
         }
-
-        let g_rows = tx.ask("SELECT level FROM guilds WHERE id=$1::text", &[&guild_id])?;
-        let guild_level = match g_rows.get(0) {
-            Some(r) => rowbase::int(r, 0)?.ok_or(Fault::BadRow)?.max(1) as u32,
-            None => 1,
+        let Some((old_key, week_started_at, expires_at)) = target else {
+            return Ok(Outcome::Refuse(self.error(400, "INVALID_CONTRACT", "Invalid contract")));
         };
 
         let Some((offer, next_seed)) = guildworks::reroll(tx.rng.x, &used, guild_level) else {
@@ -554,18 +506,9 @@ impl Awards {
             rows::guild_contracts::REWARD_TREASURY_TURNS,
         ])?;
 
-        let meta = encode(&object! {
-            "oldKey": old_key.as_str(),
-            "newKey": new_key,
-            "playerId": player
-        });
-        rows::guild_logs::GuildLog {
-            guild_id,
-            event_type: "contract_rerolled".to_string(),
-            message: format!("Contract rerolled from {old_key} to {new_key}"),
-            metadata: Some(meta),
-            ..Default::default()
-        }.create(tx, &[])?;
+        onlinetax::add_log(tx, &guild_id, "contract_rerolled",
+            &format!("Contract rerolled from {old_key} to {new_key}"),
+            Some(&object! { "oldKey": old_key.as_str(), "newKey": new_key, "playerId": player }))?;
 
         Ok(Outcome::Ok(object! {
             "type": "contract_reroll",
