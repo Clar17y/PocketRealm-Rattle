@@ -1,7 +1,7 @@
 //! PR29 keeps what world events did to one character. A character with a world
 //! of its own also keeps the events. A party shares them in its own file.
-use crate::playbook::field;
-use crate::state::{BAD_SAVE, Game, Outcome, Receipt, number};
+use crate::playbook::{field, long};
+use crate::state::{BAD_SAVE, Game, Outcome, Receipt};
 use crate::world;
 use core::num::MaybeNan;
 use core::num::casts::FloatCast;
@@ -170,8 +170,6 @@ fn write_world(text: &mut String, w: &World) {
     let _ = write!(text, " {} {} {}", w.checked, w.seed, count);
     for e in &w.events[..count] { let _ = write!(text, " {} {} {} {}", e.template, e.zone, e.target, e.start); }
 }
-
-fn long(fields: &mut Split<'_, char>) -> Outcome<u64> { number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE) }
 
 fn read_world(fields: &mut Split<'_, char>, now: u64) -> Outcome<World> {
     let mut w = World { checked:long(fields)?, seed:field(fields)?, events:[NONE; 4] };

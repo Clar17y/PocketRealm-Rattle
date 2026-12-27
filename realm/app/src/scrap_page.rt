@@ -115,7 +115,7 @@ pub fn render(out: &mut String, g: &Game, v: &View, path: &str) -> Outcome<()> {
         page::here(g), amount(v.turns));
     let open = scrap::facility(g) && g.version < u32::MAX;
     if g.version == u32::MAX {
-        out.push_str(r#"<p class="notice">This save has reached its limit for changes.</p>"#);
+        let _ = write!(out, r#"<p class="notice">{}</p>"#, page::SAVE_LIMIT);
     } else if !open {
         out.push_str(r#"<p class="notice">There are no crafting facilities here. Travel to a <a href="/map">town</a> to salvage.</p>"#);
     }

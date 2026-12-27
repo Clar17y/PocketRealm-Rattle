@@ -6,7 +6,6 @@ python3 -B realm/checks/quest_restart.py BINARY ASSETS [--game PATH]
 Only the two miners start at character creation. Build every expectation from
 the archived services and independent gameplay projections before starting HTTP.
 """
-import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from dataclasses import dataclass
@@ -20,7 +19,7 @@ from threading import Barrier
 import arrival_restart as named
 from artisan_restart import PIN, birth
 from build_restart import player
-from compare import ROOT, canonical, check, encode, instance, request
+from compare import ROOT, canonical, check, encode, instance, request, restart_cli
 from hunt_compare import compare_bytes
 from hunt_restart import patch
 from journey_bench import level, word
@@ -488,17 +487,4 @@ def run(game, binary=None, assets=None):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--reference-only", action="store_true")
-    parser.add_argument("--game", type=Path)
-    parser.add_argument("binary", type=Path, nargs="?")
-    parser.add_argument("assets", type=Path, nargs="?")
-    args = parser.parse_args()
-    if args.reference_only:
-        if args.binary or args.assets:
-            parser.error("--reference-only takes no binary or assets")
-        print(canonical(run(args.game)))
-    else:
-        if not args.binary or not args.assets:
-            parser.error("supply BINARY ASSETS or --reference-only")
-        print(canonical(run(args.game, args.binary.resolve(), args.assets.resolve())))
+    restart_cli(__doc__, run)

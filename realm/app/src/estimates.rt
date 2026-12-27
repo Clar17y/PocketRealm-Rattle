@@ -46,8 +46,7 @@ pub fn page(g: &Game, draft: Draft, now: u64) -> Outcome<String> {
     Ok(match draft {
         Draft::Explore(..) => "/explore".to_string(),
         Draft::Rest(..) => "/rest".to_string(),
-        Draft::Gather(forest, id, _) =>
-            finds_page::whereabouts(g, &finds_page::find(g, forest, id, now)?.ok_or("NODE_NOT_FOUND")?, now)?,
+        Draft::Gather(forest, id, _) => finds_page::whereabouts(g, forest, id, now)?,
     })
 }
 

@@ -29,20 +29,23 @@ pub fn balance(g: &Game) -> u32 {
     earned(g) - spent(g)
 }
 
-pub fn offer(g: &Game, id: u32) -> Outcome<u32> {
+pub fn offer(g: &Game, id: u32) -> Outcome<u32> { offered(g, balance(g), id) }
+
+/// A page asks for every product with one balance.
+pub fn offered(g: &Game, balance: u32, id: u32) -> Outcome<u32> {
     if crate::honors::PRESTIGE.contains(&id) {
         let r = g.badges.as_ref().ok_or("SHOP_ITEM_NOT_FOUND")?;
-        return tokens::check(id, balance(g), 0, (g.seasons.bought(&r.book, badges::prestige_id(id)) != 0) as u32, false);
+        return tokens::check(id, balance, 0, (g.seasons.bought(&r.book, badges::prestige_id(id)) != 0) as u32, false);
     }
     if shop::ITEMS.contains(&id) {
         let s = &g.wares.stock;
         let i = shop::slot(id);
-        return tokens::check(id, balance(g), s.current[i], s.bought[i], s.uses[i] != 0);
+        return tokens::check(id, balance, s.current[i], s.bought[i], s.uses[i] != 0);
     }
     if !tokens::sold(id) { return Err("SHOP_ITEM_NOT_FOUND"); }
     let s = &g.purchases;
     let i = id as usize;
-    tokens::check(id, balance(g), s.current[i], s.bought[i], s.uses[i] != 0)
+    tokens::check(id, balance, s.current[i], s.bought[i], s.uses[i] != 0)
 }
 
 /// Pay for a product and return the tokens left. Its effect is up to the caller.

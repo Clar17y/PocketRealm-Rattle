@@ -6,7 +6,6 @@ python3 -B realm/checks/reward_restart.py BINARY ASSETS [--game PATH]
 Initial levels, prior kills, turn counter and old journals are supplied.
 No request, server output or native save feeds the projections.
 """
-import argparse
 from contextlib import nullcontext
 from dataclasses import dataclass
 from hashlib import sha256
@@ -20,7 +19,7 @@ import arrival_restart as named
 from artisan_restart import PIN, birth
 from build_compare import NAMES, STARTER
 from build_restart import journal, player
-from compare import ROOT, canonical, check, instance, request
+from compare import ROOT, check, instance, request, restart_cli
 from hunt_bench import schedule
 from hunt_compare import compare_bytes
 from hunt_restart import FIGHT, patch
@@ -598,17 +597,4 @@ def run(game, binary=None, assets=None):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--reference-only", action="store_true")
-    parser.add_argument("--game", type=Path, default=ROOT / "game")
-    parser.add_argument("binary", type=Path, nargs="?")
-    parser.add_argument("assets", type=Path, nargs="?")
-    args = parser.parse_args()
-    if args.reference_only:
-        if args.binary or args.assets:
-            parser.error("--reference-only takes no binary or assets")
-        print(canonical(run(args.game)))
-    else:
-        if not args.binary or not args.assets:
-            parser.error("supply BINARY ASSETS or --reference-only")
-        print(canonical(run(args.game, args.binary.resolve(), args.assets.resolve())))
+    restart_cli(__doc__, run, ROOT / "game")

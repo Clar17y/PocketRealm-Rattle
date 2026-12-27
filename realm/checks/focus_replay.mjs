@@ -13,7 +13,7 @@ import {discover, families} from './places-reference.mjs';
 
 const {bits, creatures, native} = focus;
 const track = family => family+1, seek = resource => resource+32;
-const hour = 3_600_000, noon = 1_800_000_000_000;
+const noon = 1_800_000_000_000;
 
 // The word before the one that a draw needs, for both sides of each limit.
 function edges(slot, cuts) {

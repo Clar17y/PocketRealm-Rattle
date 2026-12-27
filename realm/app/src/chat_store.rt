@@ -1,7 +1,7 @@
 //! The chat that a private group shares. Its one file holds every message
 //! that somebody can still read. The proved rules decide what it may hold.
 use crate::circle::Circle;
-use crate::reader::Reader;
+use crate::reader::{Reader, write_text};
 use crate::state::{BAD_SAVE, Outcome};
 use crate::chat_news;
 use crate::shared_files::SharedFiles;
@@ -12,25 +12,9 @@ const MAGIC: &[u8; 4] = b"PRT1";
 // No text of 200 code units needs more.
 const TEXT: usize = 600;
 
-// The group whose chat a file is.
-fn owner(group: &Circle) -> Vec<u8> {
-    let mut out = MAGIC.to_vec();
-    out.extend_from_slice(&group.created.to_le_bytes());
-    out.push(group.members.len() as u8);
-    for name in &group.members {
-        out.push(name.len() as u8);
-        out.extend_from_slice(name.as_bytes());
-    }
-    out
-}
-
-fn put(out: &mut Vec<u8>, text: &str) {
-    out.extend_from_slice(&(text.len() as u16).to_le_bytes());
-    out.extend_from_slice(text.as_bytes());
-}
-
 fn encode(group: &Circle, room: &Room) -> Vec<u8> {
-    let mut out = owner(group);
+    let mut out = MAGIC.to_vec();
+    group.write_identity(&mut out);
     out.extend_from_slice(&room.revision.to_le_bytes());
     out.extend_from_slice(&room.updated.to_le_bytes());
     for m in &room.members {
@@ -48,9 +32,9 @@ fn encode(group: &Circle, room: &Room) -> Vec<u8> {
         match &row.body {
             Body::Player(sender, text) => {
                 out.push(*sender as u8);
-                put(&mut out, text);
+                write_text(&mut out, text);
             }
-            Body::System(text) => put(&mut out, text),
+            Body::System(text) => write_text(&mut out, text),
             Body::Activity(d) => {
                 out.extend_from_slice(&[d.event as u8, d.actor as u8]);
                 out.extend_from_slice(&d.subject.to_le_bytes());
@@ -65,8 +49,8 @@ fn encode(group: &Circle, room: &Room) -> Vec<u8> {
 /// and takes nothing new until the clock has caught up.
 fn decode(group: &Circle, bytes: &[u8]) -> Outcome<Room> {
     let mut input = Reader { rest:bytes };
-    let owner = owner(group);
-    if input.take(owner.len())? != owner.as_slice() { return Err(BAD_SAVE); }
+    if input.take(4)? != MAGIC { return Err(BAD_SAVE); }
+    group.check_identity(&mut input)?;
     let mut room = Room { revision:input.word()?, updated:input.long()?, members:Vec::new(), messages:Vec::new() };
     for _ in &group.members {
         let mut m = Member { sent:input.word()?, last:input.word()?, said:[0; 4], told:[0; 4] };

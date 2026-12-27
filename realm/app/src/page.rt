@@ -252,6 +252,7 @@ fn stats(out: &mut String, g: &Game, v: &View, path: &str) {
 /// What a journey says about a boss that nobody else can see.
 pub const SIGHTING: &str = "Local sighting only.";
 
+pub const SAVE_LIMIT: &str = "This save has reached its limit for changes.";
 const PACK_LOCK: &str = r#"<a href="/storage#backpack">Free up backpack space</a> to continue."#;
 
 // Zone artwork and captions come exclusively from the fixed atlas.
@@ -317,7 +318,7 @@ fn departure(out: &mut String, g: &Game, v: &View, time: u64, blocked: bool, far
     } else if blocked {
         out.push_str(r#"<a class="primary" href="/storage#backpack">Free up backpack space</a>"#);
     } else if g.version == u32::MAX {
-        out.push_str("<p>This save has reached its limit for changes.</p>");
+        let _ = write!(out, "<p>{}</p>", SAVE_LIMIT);
     } else if v.turns < fare as u64 {
         let _ = write!(out, "<p>Need {} more turns</p>", fare as u64 - v.turns);
     } else {
@@ -567,7 +568,7 @@ fn workshop_page(out: &mut String, g: &Game, v: &View, shop: &workshop::Shop, ti
     let locked = if let Some(code) = production::work_lock(g, time) {
         reason(code, "/play/craft")
     } else if g.version == u32::MAX {
-        "This save has reached its limit for changes."
+        SAVE_LIMIT
     } else if g.hero.recovery > 0 {
         r#"<a href="/rest">Recover at camp</a> before crafting."#
     } else if !in_town(g) {
@@ -1221,7 +1222,7 @@ fn equipment(out: &mut String, g: &Game, v: &View, used: u32, slots: u32) -> Out
     out.push_str("<p>Gear attack bonuses apply to Melee. Ranged and Magic use their own power bonuses. Health bonuses raise your maximum without healing you. Broken gear gives no combat bonuses. A broken weapon still sets the skill for weapon attacks.</p></div>");
     welcome(out, g, "/equipment");
     if g.version == u32::MAX {
-        out.push_str(r#"<p class="notice">This save has reached its limit for changes.</p>"#);
+        let _ = write!(out, r#"<p class="notice">{}</p>"#, SAVE_LIMIT);
     } else if g.hero.recovery > 0 {
         out.push_str(r#"<p class="notice">You can repair gear while recovering. <a href="/rest">Recover at camp</a> to equip or remove items.</p>"#);
     }
@@ -1416,7 +1417,7 @@ fn inventory(out: &mut String, g: &Game, v: &View, shop: &workshop::Shop, used: 
 <a href="/equipment">Equipment</a><a href="/catalog">Gear catalog</a><a href="/storage">Storage</a><a href="/workshop">Workshop ›</a></div>"#, here(g), amount(g.field.gold as u64));
     pack_usage(out, used, slots);
     if g.version == u32::MAX {
-        out.push_str("<p>This save has reached its limit for changes.</p>");
+        let _ = write!(out, "<p>{}</p>", SAVE_LIMIT);
     } else if in_town(g) {
         out.push_str("<p>Sell the whole stack or enter a smaller quantity.</p>");
         sell_mode(out, g);
@@ -1901,7 +1902,7 @@ fn storage(out: &mut String, g: &Game, v: &View, time: u64, used: u32, space: &C
 <a href="/storage{stash}#stash">Stash ↓</a><a href="/equipment">Equipment ›</a></div>"##, here(g));
     pack_usage(out, used, space.slots);
     if g.version == u32::MAX {
-        out.push_str("<p>This save has reached its limit for changes.</p>");
+        let _ = write!(out, "<p>{}</p>", SAVE_LIMIT);
     } else if !in_town(g) {
         out.push_str(r#"<p>Move items in <a href="/map">town</a>. Here you can still equip gear, use health potions or discard items. Discard a whole carried stack to free its slot.</p>"#);
     }
@@ -1986,7 +1987,7 @@ fn character(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {
     }
     let can_spend = balance > 0 && g.version < u32::MAX;
     if g.version == u32::MAX {
-        out.push_str(r#"<p class="notice">This save has reached its limit for changes.</p>"#);
+        let _ = write!(out, r#"<p class="notice">{}</p>"#, SAVE_LIMIT);
     } else if can_spend {
         // Use the submission rule before offering the entire unspent balance.
         attributes::rewarded(&g.stats, balance, 0, balance, g.origin.is_some(), g.hero.earned)?;
@@ -2180,7 +2181,7 @@ fn talent_page(out: &mut String, g: &Game, v: &View, tree: usize) -> Outcome<()>
 <p>Add unlocked actions to your active template for <a href="/hunt">Hunt</a>, <a href="/sites">site rooms</a> and ambushes during exploration and travel. Try them in <a href="/training">training</a> first. Passives count toward prerequisites, but their bonuses are inactive.</p>"#,
         available, used, earned);
     if g.version == u32::MAX {
-        out.push_str(r#"<p class="wear-alert">This save has reached its limit for changes.</p>"#);
+        let _ = write!(out, r#"<p class="wear-alert">{}</p>"#, SAVE_LIMIT);
     }
     talent_reset(out, g, v.turns, used);
     out.push_str("</div>");
@@ -2218,7 +2219,7 @@ fn rest(out: &mut String, g: &Game, v: &View, time: u64, draft: Option<Draft>) -
     let _ = write!(out, r#"<section class="panel content"><small>{} · Camp</small><h1>{}</h1>"#, here(g), title);
     resource_preview(out, g, time)?;
     if g.version == u32::MAX {
-        out.push_str("<p>This save has reached its limit for changes.</p>");
+        let _ = write!(out, "<p>{}</p>", SAVE_LIMIT);
     } else if g.hero.recovery > 0 {
         let _ = write!(out, r#"<p>You were knocked out. Your other resources keep regenerating.</p>
 <form action="/play/recover" method="post"><input type="hidden" name="rev" value="{}">
@@ -2337,7 +2338,7 @@ fn hunt(out: &mut String, g: &Game, v: &View, blocked: bool) -> Outcome<()> {
     carried_potions(out, g, uses_potions(g));
     out.push_str(r#"<p>Your active template applies to Hunt, training, site rooms and ambushes during exploration and travel.</p></div></div>"#);
     let locked = if g.version == u32::MAX {
-        "This save has reached its limit for changes."
+        SAVE_LIMIT
     } else if g.hero.recovery > 0 {
         r#"You were knocked out. <a href="/rest">Recover at camp</a> before hunting."#
     } else if in_town(g) {
@@ -2535,7 +2536,7 @@ pub fn site_rules(out: &mut String, g: &Game, v: &View, time: u64, blocked: bool
 <p>Survivors start each fight at full health. You target the lowest HP first, breaking ties in fight order.</p>");
     preview(out, g, "Automatic rooms", true);
     let locked = if g.version == u32::MAX {
-        "This save has reached its limit for changes."
+        SAVE_LIMIT
     } else if g.hero.recovery > 0 {
         r#"<a href="/rest">Recover at camp</a> before fighting."#
     } else if v.hp == 0 {
@@ -2629,7 +2630,7 @@ fn explore(out: &mut String, g: &Game, v: &View, time: u64, blocked: bool, draft
     ambush_preview(out, g, "Ambushes");
     event_page::active(out, &event_page::around(g), false);
     let locked = if g.version == u32::MAX {
-        "This save has reached its limit for changes."
+        SAVE_LIMIT
     } else if g.hero.recovery > 0 {
         r#"<a href="/rest">Recover at camp</a> before exploring."#
     } else if v.hp == 0 {
@@ -3106,7 +3107,7 @@ fn training(out: &mut String, g: &Game, v: &View, time: u64) {
         return;
     }
     if g.version == u32::MAX {
-        out.push_str("<p>This save has reached its limit for changes.</p></section>");
+        let _ = write!(out, "<p>{}</p></section>", SAVE_LIMIT);
         return;
     }
     let left = g.cooldown(time);
@@ -3801,7 +3802,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         finish(&mut out);
         return Ok(out);
     }
-    let shop = g.shop.unwrap_or_else(|| workshop::new_shop(time));
+    let shop = || g.shop.unwrap_or_else(|| workshop::new_shop(time));
     let (used, space) = cargo::occupancy(g, time);
     let blocked = space.blocked != 0;
     let pending = g.bag.pending.iter().filter(|s| pack::active(s.at, time)).count();
@@ -3837,12 +3838,12 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         // The projected ages used by previews can be shorter after long gaps.
         "/travel-log" => travel_log(&mut out, saved)?,
         "/journey" => journey(&mut out, saved, g)?,
-        "/inventory" => inventory(&mut out, g, &v, &shop, used, space.slots)?,
+        "/inventory" => inventory(&mut out, g, &v, &shop(), used, space.slots)?,
         "/equipment" => equipment(&mut out, g, &v, used, space.slots)?,
         "/weapons" => weapons(&mut out, g, &space),
         "/catalog" => catalog(&mut out, g),
         _ if storage_path(path) => storage(&mut out, g, &v, time, used, &space, pending, stash_letter(path)),
-        "/workshop" => workshop_page(&mut out, g, &v, &shop, time, &space)?,
+        "/workshop" => workshop_page(&mut out, g, &v, &shop(), time, &space)?,
         _ if smithy::path(path) => forge_page::render(&mut out, g, &v, path, time)?,
         _ if crate::vex_page::path(path) => crate::vex_page::render(&mut out, g, path, space.available)?,
         _ if recipe_path(path) => production_page::render(&mut out, g, &v, path, time, &space)?,
@@ -4098,7 +4099,7 @@ pub fn reason(code: &str, path: &str) -> &'static str {
         "TAXED_OFFER" => "Not enough turns after guild tax. Raise the turn limit.",
         "MISSING_TARGET_CONTRACT" => "Choose a contract on your guild’s contracts page.",
         "FULLY_RESTED" | "RESOURCE_FULL" => "The selected resources are already full.",
-        "REVISION_LIMIT" => "This save has reached its limit for changes.",
+        "REVISION_LIMIT" => SAVE_LIMIT,
         "INVALID_STATE" | "INVALID_SAVE" => "The saved game could not be read safely.",
         "PLAYER_NOT_FOUND" => r#"Player not found. <a href="/characters">Choose a character</a>."#,
         "NOT_FOUND" if path == "/play/achievement-claim" => r#"Unknown achievement. <a href="/achievements">See your achievements</a>."#,

@@ -477,20 +477,19 @@ impl Realms {
         let sessions = &mut self.desk.sessions;
         let hosting = sessions.hosting(cookie, now);
         if !hosting && req.target == DESK {
-            let mut answer = (200, host_page::door(""));
-            if req.post {
+            let (status, message) = if req.post {
                 let world = sessions.world.clone();
                 if let Some(cookie) = sessions.open_host(req.body.strip_prefix("code=").unwrap_or(""), now)? {
                     if redirect_host(stream, DESK, &world, Some(cookie)).is_err() { sessions.leave_host(); }
                     return Ok(());
                 }
-                answer = (403, host_page::door("That code is not valid."));
-            }
-            let _ = reply(stream, answer.0, HTML, answer.1.as_bytes());
+                (403, "That code is not valid.")
+            } else { (200, "") };
+            let _ = reply(stream, status, HTML, host_page::door(message).as_bytes());
             return Ok(());
         }
-        let body = if req.post { sessions.host_submitted(&req.body) } else { Some("") }.map(str::to_string);
-        let mut form = Form::new(body.as_deref().unwrap_or(""));
+        let body = if req.post { sessions.host_submitted(&req.body) } else { Some("") };
+        let mut form = Form::new(body.unwrap_or(""));
         let path = req.target.strip_prefix(DESK).unwrap_or("");
         let decides = req.post && !matches!(path, "/items" | "/leave");
         let fresh = !decides || form.value("rev=") == Ok(self.office.state.written.to_string().as_str());

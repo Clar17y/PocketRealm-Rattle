@@ -1,12 +1,11 @@
 // Node 24. node realm/checks/chat_replay.mjs (PROBE | --reference-only) [--game PATH]
 import assert from 'node:assert/strict';
-import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {parseArgs} from 'node:util';
 import {revision} from '../../inventory/pinned.mjs';
 import {dropped, fixture, source_sha256, SYSTEM} from './chat-reference.mjs';
 import {heard, OCCASIONS} from './people_data.mjs';
 import {bubble} from './people-reference.mjs';
+import {answers,command} from './probe.mjs';
 
 const first = 946684800000, DAYS = 172800000;
 const [W,Z,G,C] = [0,1,2,3];
@@ -547,7 +546,7 @@ export async function corpus(game) {
     record(['STRANGER',n],['OK',line === null ? '-' : hex(line)]);
   }
   b.close();
-  for (const s of sessions) s.rows = (sessions[sessions.indexOf(s) + 1]?.rows ?? inputs.length) - s.rows;
+  for (const [i,s] of sessions.entries()) s.rows = (sessions[i + 1]?.rows ?? inputs.length) - s.rows;
   return {inputs,outputs,coverage:{sessions,verbs,results}};
 }
 
@@ -598,13 +597,8 @@ function controls(inputs,outputs,expected) {
 }
 
 async function replay() {
-  const {values,positionals} = parseArgs({allowPositionals:true,options:{
-    game:{type:'string'},'reference-only':{type:'boolean'},
-  }});
-  if (positionals.length !== (values['reference-only'] ? 0 : 1) || positionals[0] === '') {
-    throw Error('Usage: node realm/checks/chat_replay.mjs PROBE|--reference-only [--game PATH]');
-  }
-  const {inputs,outputs,coverage} = await corpus(values.game);
+  const {game,probe} = command('chat_replay');
+  const {inputs,outputs,coverage} = await corpus(game);
   const requests = encode(inputs), expected = encode(outputs);
   const negativeControls = controls(inputs,outputs,expected);
   const hashes = {source_sha256,input_sha256:hash(requests),output_sha256:hash(expected)};
@@ -613,14 +607,8 @@ async function replay() {
     input_sha256:'b1292c8411290c9761617287990ebf94fb9eff1a3e59f6819c4a5dc2b10aed58',
     output_sha256:'12be7f0e897a3024439244eda1c89a0adee4e35102355e742a7a8f38ab631a32',
   });
-  if (positionals.length) {
-    const result = spawnSync(positionals[0],[],{env:{},input:requests,timeout:90000,maxBuffer:expected.length + 65536});
-    if (result.error) throw result.error;
-    assert.equal(result.status,0,'Probe failed: ' + (result.signal ?? result.status));
-    assert.equal(result.stderr.length,0,'Unexpected probe diagnostics');
-    compare(inputs,expected,result.stdout);
-  }
-  console.log(JSON.stringify({revision,compared:!!positionals.length,rows:inputs.length,...coverage,negativeControls,...hashes,
+  if (probe) compare(inputs,expected,answers(probe,requests,expected));
+  console.log(JSON.stringify({revision,compared:!!probe,rows:inputs.length,...coverage,negativeControls,...hashes,
     supplied:'Private synthetic members, zones, guilds, texts and clock. Message numbers, the order of equal times, ' +
       'the Redis expiry boundary, the numbers in an activity and the count of retained messages are local projections. ' +
       'The codes for an empty and an overlong message name what the original ignores without an answer.'}));

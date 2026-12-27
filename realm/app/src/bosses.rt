@@ -627,11 +627,12 @@ pub mod tests {
         pub fn start(&mut self, now: u64) -> Outcome<Ledger> { self.start_from(Vec::new(), now) }
 
         /// A start that also has to finish a decision with these campaigns.
-        pub fn start_from(&mut self, mut before: Vec<(u32, Vec<u8>)>, now: u64) -> Outcome<Ledger> {
+        pub fn start_from(&mut self, before: Vec<(u32, Vec<u8>)>, now: u64) -> Outcome<Ledger> {
             self.shared = seen(&self.store);
             let (mut ledger, decision) = Ledger::open(&self.shared, &self.group, now)?;
             let games: Vec<Game> = (1..=self.members.len() as u32).map(|actor| self.game(actor, now)).collect();
-            before.extend(decision.iter().flat_map(|d| d.before.clone()));
+            let before: Vec<_> = before.iter().chain(decision.iter().flat_map(|d| &d.before))
+                .map(|(actor, bytes)| (*actor, bytes.as_slice())).collect();
             self.guilds = Guilds::open(&self.shared, &self.group, &games, &before, now)?;
             ledger.resume(&mut self.files(), &games, decision)?;
             Ok(ledger)

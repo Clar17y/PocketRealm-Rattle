@@ -1,11 +1,12 @@
 //! A PR11 record stores only real spending and non-starter encounter inputs.
 //! Never recalculate a saved result with the player's later allocation.
-use crate::state::{as_u32, number, Game, Outcome, BAD_SAVE};
+use crate::state::{Game, Outcome, BAD_SAVE};
 use crate::attire::{self, Worn, EMPTY};
 use crate::discipline::BLADE;
 use crate::event_log::{CALM, Marks, NOTED};
 use crate::wares::{BARE, Cover};
 use crate::guild_log::Boon;
+use crate::playbook::field;
 use attributes::Stats;
 use std::fmt::Write;
 
@@ -156,10 +157,6 @@ pub fn encode(g: &Game, text: &mut String) {
         if b.stats != first { write_stats(text, b.stats); }
     }
     text.push(' ');
-}
-
-fn field(fields: &mut std::str::Split<'_, char>) -> Outcome<u32> {
-    as_u32(number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE)?)
 }
 
 fn read_stats(fields: &mut std::str::Split<'_, char>, free: bool) -> Outcome<Stats> {

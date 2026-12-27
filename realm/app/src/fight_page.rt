@@ -149,15 +149,14 @@ pub fn render(out: &mut String, g: &Game, path: &str, now: u64) -> Outcome<()> {
         return Ok(());
     }
     controls(out, g, view)?;
-    let mut found: Vec<(&Fight, salvage::Row)> = Vec::new();
+    let mut rows: Vec<salvage::Row> = Vec::new();
     for (i, f) in g.past.fights.iter().enumerate() {
-        if salvage::shows(view.filter(), f.facts()?) { found.push((f, (i as u32, f.xp))); }
+        if salvage::shows(view.filter(), f.facts()?) { rows.push((i as u32, f.xp)); }
     }
-    let rows: Vec<salvage::Row> = found.iter().map(|row| row.1).collect();
     // A page behind the last one shows the last one.
     let pages = salvage::pages(rows.len());
     let page = view.page.min(pages);
-    let mut shown: Vec<(usize, &Fight)> = found.iter().map(|&(f, row)| (salvage::ahead(view.best, &rows, row), f))
+    let mut shown: Vec<(usize, &Fight)> = rows.iter().map(|&row| (salvage::ahead(view.best, &rows, row), &g.past.fights[row.0 as usize]))
         .filter(|&(place, _)| salvage::page(place) == page).collect();
     shown.sort_by_key(|row| row.0);
     if shown.is_empty() { out.push_str("<p>No fights match these filters.</p>"); }

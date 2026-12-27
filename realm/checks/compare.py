@@ -5,6 +5,7 @@ The local app owns form revisions and HTTP status codes. The service has no
 stale-form, transport, file durability, training or browser UI counterpart.
 """
 
+import argparse
 from collections import Counter
 from contextlib import contextmanager
 from hashlib import sha256
@@ -116,6 +117,24 @@ def request(port, path, form=None):
 def entries(save):
     """What lies beside a save, except the folder with the copies of each day."""
     return [path for path in save.parent.iterdir() if path.name != "copies"]
+
+
+def restart_cli(description, run, game=None):
+    """Check the original alone, or a program against it."""
+    parser = argparse.ArgumentParser(description=description)
+    parser.add_argument("--reference-only", action="store_true")
+    parser.add_argument("--game", type=Path, default=game)
+    parser.add_argument("binary", type=Path, nargs="?")
+    parser.add_argument("assets", type=Path, nargs="?")
+    args = parser.parse_args()
+    if args.reference_only:
+        if args.binary or args.assets:
+            parser.error("--reference-only takes no binary or assets")
+        print(canonical(run(args.game)))
+    else:
+        if not args.binary or not args.assets:
+            parser.error("supply BINARY ASSETS or --reference-only")
+        print(canonical(run(args.game, args.binary.resolve(), args.assets.resolve())))
 
 
 def unchanged(save, previous):

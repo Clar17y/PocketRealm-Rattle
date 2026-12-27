@@ -13,7 +13,7 @@ from attribute_bench import CHARACTER, NAMES, PLAY
 from compare import check, encode, instance, request
 from hunt_bench import timed
 from hunt_compare import compare_bytes, encode as hunt_save
-from journey_bench import CYCLES, GROUPS, WARMUPS, checked_binary
+from journey_bench import CYCLES, GROUPS, WARMUPS, checked_binary, measure_groups, peak_kib
 from journey_compare import LIMIT
 from kessa_compare import prefix
 from lifecycle import HERO, NOW, error, fixture, ok
@@ -188,10 +188,7 @@ def group(binary, assets, number, root, cycles, result):
                     samples.append(row)
             duration = perf_counter_ns() - before
             check("elapsed time", duration > total, True)
-            status = Path(f"/proc/{proc.pid}/status").read_text()
-            peak = re.search(r"^VmHWM:\s+([1-9]\d*) kB$", status, re.M)
-            if not peak:
-                raise ValueError("Missing or invalid server peak memory")
+            peak = peak_kib(proc.pid)
             # Terminal probes are outside the timed sequence and its response digest.
             error(request(port, CREATE, dict(name=plan.name)), 409, "NAME_TAKEN")
             verify_files()
@@ -200,16 +197,11 @@ def group(binary, assets, number, root, cycles, result):
             verify_directory(request(port, DIRECTORY), [c.name for c in cycles])
             verify_files()
             return dict(process=number, ready_ns=ready, first_characters_ns=opened, elapsed_ns=duration,
-                        peak_kib=int(peak[1]), **result, responses_sha256=responses.hexdigest(), samples_ns=samples)
+                        peak_kib=peak, **result, responses_sha256=responses.hexdigest(), samples_ns=samples)
 
 
 def measure(binary, assets):
-    digest = checked_binary(binary)
-    plan = schedule()
-    groups = [group(binary, assets, i, *plan) for i in range(1, GROUPS + 1)]
-    check("response histories", len({g["responses_sha256"] for g in groups}), 1)
-    check("executable", checked_binary(binary), digest)
-    return dict(binary_sha256=digest, warmups=WARMUPS, processes=groups)
+    return measure_groups(binary, assets, checked_binary, schedule, group)
 
 
 if __name__ == "__main__":

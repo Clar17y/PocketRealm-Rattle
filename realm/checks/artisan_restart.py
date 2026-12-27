@@ -7,13 +7,11 @@ Only the first day, mouse drops and starter harvest exercise acquisition.
 The veteran, split inventories, near-limit saves and named window supplies
 are explicit test inputs. No production seed is installed into a live game.
 """
-import argparse
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from html import unescape
 import json
-from pathlib import Path
 import re
 import subprocess
 from threading import Barrier
@@ -21,7 +19,7 @@ from threading import Barrier
 import arrival_restart as named
 from arrival_compare import encode as starter_save
 from build_restart import player
-from compare import ROOT, canonical, check, encode, request, server
+from compare import ROOT, canonical, check, encode, request, restart_cli, server
 from field_bench import RECOVERED
 from hunt_bench import schedule as mice
 from hunt_compare import compare_bytes
@@ -667,17 +665,4 @@ def run(game, binary=None, assets=None):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--reference-only", action="store_true")
-    parser.add_argument("--game", type=Path)
-    parser.add_argument("binary", type=Path, nargs="?")
-    parser.add_argument("assets", type=Path, nargs="?")
-    args = parser.parse_args()
-    if args.reference_only:
-        if args.binary or args.assets:
-            parser.error("--reference-only takes no binary or assets")
-        print(canonical(run(args.game)))
-    else:
-        if not args.binary or not args.assets:
-            parser.error("supply BINARY ASSETS or --reference-only")
-        print(canonical(run(args.game, args.binary.resolve(), args.assets.resolve())))
+    restart_cli(__doc__, run)

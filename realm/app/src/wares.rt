@@ -1,10 +1,10 @@
 //! PR52 holds the other twelve products of the token shop: the purchases, the
 //! order of all active effects and how far each effect reached in every kept
 //! report. Reports are replayed from the save, so only this record decides it.
-use crate::playbook::field;
+use crate::playbook::{field, long};
 use crate::profile::{JOURNEY, ROOM, TRAVEL, WORLD_ROOM};
 use crate::scrolls::Purchase;
-use crate::state::{BAD_SAVE, Game, Outcome, Receipt, number};
+use crate::state::{BAD_SAVE, Game, Outcome, Receipt};
 use crate::{cargo, honors, known, production, ruins, world};
 use shop::{ATTRIBUTES, EFFICIENCY, FORTUNE, HEARTHSTONE, POWER, RECIPE, SHIELD, SKIN, Stock, TELEPORT, TOME, XP, YIELD};
 use std::fmt::Write;
@@ -352,8 +352,6 @@ pub fn encode(g: &Game, text: &mut String) {
     }
     text.push(' ');
 }
-
-fn long(fields: &mut Split<'_, char>) -> Outcome<u64> { number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE) }
 
 fn decode_studies(fields: &mut Split<'_, char>) -> Outcome<Vec<Study>> {
     let count = field(fields)?;

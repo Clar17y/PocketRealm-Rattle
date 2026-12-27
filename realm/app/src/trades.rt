@@ -4,8 +4,9 @@
 use crate::boss_log::TROPHIES;
 use crate::deliveries::Shields;
 use crate::gear::Item;
+use crate::playbook::long;
 use crate::smithy::{self, Choice};
-use crate::state::{BAD_SAVE, Game, Outcome, as_u32, number};
+use crate::state::{BAD_SAVE, Game, Outcome, as_u32};
 use crate::{cargo, gear, production, rack};
 use std::fmt::Write;
 
@@ -89,7 +90,7 @@ impl Ledger {
     }
 
     pub fn decode(fields: &mut std::str::Split<'_, char>) -> Outcome<(Self, Shields)> {
-        let mut word = || number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE);
+        let mut word = || long(fields);
         let mut out = Self::new();
         for n in &mut out.bought { *n = as_u32(word()?)?; }
         if !out.any() { return Err(BAD_SAVE); }

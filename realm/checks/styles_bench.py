@@ -11,7 +11,7 @@ from compare import check, instance, request, unchanged
 from gear_restart import EQUIP, REMOVE
 from hunt_bench import timed
 from hunt_compare import compare_bytes
-from journey_bench import CYCLES, GROUPS, WARMUPS, checked_binary
+from journey_bench import CYCLES, GROUPS, WARMUPS, checked_binary, measure_groups, peak_kib
 from journey_compare import LIMIT, encode
 from lifecycle import NOW, fixture, ok, preserved, reject
 from outfit_restart import DISCARD, rack
@@ -168,10 +168,7 @@ def group(binary, assets, number, start, cycles, result):
                     samples.append(row)
             duration = perf_counter_ns() - before
             check("elapsed time", duration > total, True)
-            status = Path(f"/proc/{proc.pid}/status").read_text()
-            peak = re.search(r"^VmHWM:\s+([1-9]\d*) kB$", status, re.M)
-            if not peak:
-                raise ValueError("Missing or invalid server peak memory")
+            peak = peak_kib(proc.pid)
             final = steps["discard"]
             reject(port, save, DISCARD, final.form, 409, "STALE_FORM")
             # Eligible again, but replaying the old claim must not recreate the weapon.
@@ -179,17 +176,12 @@ def group(binary, assets, number, start, cycles, result):
             reject(port, save, EQUIP, dict(rev=final.rev, item=final.item), 404, "NOT_FOUND")
             reject(port, save, CLAIM, dict(rev=final.rev, style=3), 400, "INVALID_STYLE")
             return dict(process=number, ready_ns=ready, first_weapons_ns=opened, elapsed_ns=duration,
-                        peak_kib=int(peak[1]), **result, responses_sha256=responses.hexdigest(),
+                        peak_kib=peak, **result, responses_sha256=responses.hexdigest(),
                         samples_ns=samples)
 
 
 def measure(binary, assets):
-    digest = checked_binary(binary)
-    plan = schedule()
-    groups = [group(binary, assets, i, *plan) for i in range(1, GROUPS + 1)]
-    check("response histories", len({g["responses_sha256"] for g in groups}), 1)
-    check("executable", checked_binary(binary), digest)
-    return dict(binary_sha256=digest, warmups=WARMUPS, processes=groups)
+    return measure_groups(binary, assets, checked_binary, schedule, group)
 
 
 if __name__ == "__main__":

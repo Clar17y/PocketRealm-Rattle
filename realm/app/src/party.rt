@@ -166,10 +166,10 @@ impl Party {
         let chat = Chatroom::open(&shared, &group, now)?;
         let casino = casino_store::Ledger::open(&shared, &group, &games, now)?;
         // The guilds count from before the decision that is finished below.
-        let mut before: Vec<(u32, Vec<u8>)> = found.iter().map(|d| (d.actor, d.before.clone())).collect();
-        before.extend(decision.iter().flat_map(|d| d.before.clone()));
-        before.extend(plan.iter().flat_map(|d| d.before.clone()));
-        before.extend(contest.iter().flat_map(|d| d.what.actors().into_iter().zip(d.before.clone())));
+        let mut before: Vec<(u32, &[u8])> = found.iter().map(|d| (d.actor, d.before.as_slice())).collect();
+        let several = decision.iter().flat_map(|d| &d.before).chain(plan.iter().flat_map(|d| &d.before));
+        before.extend(several.map(|(actor, bytes)| (*actor, bytes.as_slice())));
+        before.extend(contest.iter().flat_map(|d| d.what.actors().into_iter().zip(d.before.iter().map(Vec::as_slice))));
         let guilds = Guilds::open(&shared, &group, &games, &before, now)?;
         let standings = games.iter().map(Summary::from_game).collect();
         let mut party = Party { group, shared, mailbox, bosses, arena, guilds, calendar, casino, chat, raids, admitted, standings, pace, recent:crate::activity::Recent::default() };

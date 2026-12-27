@@ -2,7 +2,7 @@
 //! the desk of the host, in its file, and without names in the export.
 use crate::api::iso;
 use crate::json::{self, Value, quoted};
-use crate::reader::{Form, Reader, decoded};
+use crate::reader::{Form, Reader, decoded, write_text};
 use crate::state::{BAD_SAVE, Outcome};
 use std::fmt::Write as _;
 
@@ -268,10 +268,7 @@ impl Reports {
             for n in [r.reporter, r.state, r.privacy, r.category, r.area, r.flags, r.duplicates.len() as u32] { out.push(n as u8); }
             for n in [r.at, r.updated, r.closed] { out.extend_from_slice(&n.to_le_bytes()); }
             for n in &r.duplicates { out.extend_from_slice(&n.to_le_bytes()); }
-            for text in &r.texts {
-                out.extend_from_slice(&(text.len() as u16).to_le_bytes());
-                out.extend_from_slice(text.as_bytes());
-            }
+            for text in &r.texts { write_text(out, text); }
         }
     }
 

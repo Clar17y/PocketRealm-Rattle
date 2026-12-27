@@ -1,6 +1,6 @@
 //! The report form of a member and the list of the host. Only the host sees
 //! whole texts and notes.
-use crate::host_page::View;
+use crate::host_page::{View, page_number};
 use crate::page::{self, amount, escape_html};
 use crate::post_page::{age, timestamp};
 use crate::report_store::{self, FLAGS, NOTE, Report, Reports, STATES, TITLE};
@@ -76,10 +76,7 @@ pub fn list(v: &View, path: &str, notice: &str) -> Outcome<String> {
     let since = if selected.since == 0 { String::new() } else { crate::api::iso(selected.since) };
     let args = format!("?createdAfter={}&amp;limit={}&amp;after={}", since, selected.limit, selected.after);
     let pages = rows.len().div_ceil(ROWS).max(1);
-    let number = match parts.next() {
-        None => 1,
-        Some(text) => text.parse::<usize>().ok().filter(|n| n.to_string() == text && *n > 0 && *n <= pages).ok_or("NOT_FOUND")?,
-    };
+    let number = page_number(parts.next(), pages)?;
     let mut out = v.open("Reports", notice);
     out.push_str(r#"<p class="row tools">"#);
     for (key, label) in [("open", "New and waiting"), ("all", "All")].into_iter().chain(STATES.into_iter().zip(STATE_WORDS)) {

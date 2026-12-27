@@ -1,5 +1,5 @@
 //! Read-only achievement views. Unlocks and title changes belong to saved actions.
-use crate::page::{amount, escape_html, gear_form};
+use crate::page::{SAVE_LIMIT, amount, escape_html, gear_form};
 use crate::state::{number, Action, Game, Outcome};
 use badges::{Book, Definition, Values};
 use std::fmt::Write;
@@ -122,7 +122,7 @@ pub fn start_form(out: &mut String, rev: u32) {
 fn heading(out: &mut String, g: &Game, entries: &[Entry], category: &str) {
     out.push_str(r#"<section class="badges"><div class="panel profile"><h1>Achievements</h1>"#);
     if g.version == u32::MAX {
-        out.push_str("<p>This save has reached its limit for changes.</p>");
+        let _ = write!(out, "<p>{}</p>", SAVE_LIMIT);
     }
     if let Some(record) = &g.badges {
         let book = &record.book;

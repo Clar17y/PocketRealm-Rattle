@@ -3,7 +3,7 @@
 //! step replaces the file once. What it means for a character follows later
 //! and can always be repeated from here.
 use crate::circle::{Circle, Seat};
-use crate::reader::Reader;
+use crate::reader::{Reader, write_text};
 use crate::shared_files::SharedFiles;
 use crate::state::{BAD_SAVE, Outcome};
 use localsave::{Shared, Store};
@@ -209,11 +209,6 @@ fn read_scores(input: &mut Reader) -> Outcome<Scores> {
     Ok(scores)
 }
 
-fn write_text(out: &mut Vec<u8>, text: &str) {
-    out.extend_from_slice(&(text.len() as u16).to_le_bytes());
-    out.extend_from_slice(text.as_bytes());
-}
-
 fn read_text(input: &mut Reader) -> Outcome<String> {
     let size = input.short()? as usize;
     std::str::from_utf8(input.take(size)?).map(String::from).map_err(|_| BAD_SAVE)
@@ -242,9 +237,10 @@ impl Season {
     /// The rows that an evaluation writes for one category: place, member and
     /// score. A place in two tiers is one row.
     pub fn hall(&self, category: u32) -> Vec<(u32, u32, u64)> {
-        if self.evaluated == 0 { return Vec::new(); }
+        let tiers: Vec<&Tier> = self.tiers.iter().filter(|t| t.category == category).collect();
+        if self.evaluated == 0 || tiers.is_empty() { return Vec::new(); }
         self.places(category).iter().enumerate().map(|(i, &(actor, score))| (i as u32 + 1, actor, score))
-            .filter(|row| self.tiers.iter().any(|t| t.category == category && (t.first..=t.last).contains(&row.0))).collect()
+            .filter(|row| tiers.iter().any(|t| (t.first..=t.last).contains(&row.0))).collect()
     }
 
     /// What the tiers give to one member, each achievement once.
@@ -528,12 +524,7 @@ impl Book {
 
     pub fn encode(&self, group: &Circle) -> Vec<u8> {
         let mut out = b"PRS1".to_vec();
-        out.extend_from_slice(&group.created.to_le_bytes());
-        out.push(group.members.len() as u8);
-        for name in &group.members {
-            out.push(name.len() as u8);
-            out.extend_from_slice(name.as_bytes());
-        }
+        group.write_identity(&mut out);
         out.extend_from_slice(&self.revision.to_le_bytes());
         out.extend_from_slice(&self.updated.to_le_bytes());
         out.extend_from_slice(&self.week.to_le_bytes());
@@ -563,11 +554,7 @@ impl Book {
         let mut input = Reader { rest:bytes };
         let members = group.members.len();
         let guilds = match input.take(4)? { b"PRS1" => false, b"PRS2" => true, _ => return Err(BAD_SAVE) };
-        if input.long()? != group.created || input.byte()? as usize != members { return Err(BAD_SAVE); }
-        for name in &group.members {
-            let size = input.byte()? as usize;
-            if input.take(size)? != name.as_bytes() { return Err(BAD_SAVE); }
-        }
+        group.check_identity(&mut input)?;
         let mut book = Self::new(members);
         book.revision = input.word()?;
         book.updated = input.long()?;

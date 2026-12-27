@@ -106,10 +106,10 @@ fn take(g: &mut Game, now: u64, pieces: Vec<Offer>, turns: u32) -> Outcome<Recei
         }
     }
     // Each material goes to where its piece was.
+    let gained = [false, true].map(|stored| pieces.iter().filter(|o| o.choice.stored == stored).flat_map(|o| o.back).collect::<Vec<_>>());
     for (key, total) in &mut back {
-        for stored in [false, true] {
-            let rows: Vec<(u32, u32)> = pieces.iter().filter(|o| o.choice.stored == stored).flat_map(|o| o.back).collect();
-            let n = salvage::gathered(*key, &rows) as u32;
+        for (stored, rows) in [false, true].into_iter().zip(&gained) {
+            let n = salvage::gathered(*key, rows) as u32;
             if n == 0 { continue; }
             // An older campaign gets its workshop and hunting stacks with the first of them.
             if *key > 6 { g.shop.get_or_insert_with(|| workshop::new_shop(now)); }

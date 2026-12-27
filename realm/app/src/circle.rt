@@ -68,7 +68,37 @@ fn roster(names: &[String]) -> bool {
     })
 }
 
+/// All different and all in the roster of at most 64.
+pub fn distinct(actors: impl Iterator<Item = u32>, members: u32) -> bool {
+    let mut seen = 0u64;
+    for actor in actors {
+        if actor == 0 || actor > members || seen & (1 << (actor - 1)) != 0 { return false; }
+        seen |= 1 << (actor - 1);
+    }
+    true
+}
+
 impl Circle {
+    /// The part of a shared file that names its group.
+    pub fn write_identity(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.created.to_le_bytes());
+        out.push(self.members.len() as u8);
+        for name in &self.members {
+            out.push(name.len() as u8);
+            out.extend_from_slice(name.as_bytes());
+        }
+    }
+
+    /// Another group's file never fits, whatever else it says.
+    pub fn check_identity(&self, input: &mut Reader) -> Outcome<()> {
+        if input.long()? != self.created || input.byte()? as usize != self.members.len() { return Err(BAD_SAVE); }
+        for name in &self.members {
+            let size = input.byte()? as usize;
+            if input.take(size)? != name.as_bytes() { return Err(BAD_SAVE); }
+        }
+        Ok(())
+    }
+
     #[cfg(test)]
     pub fn fixture(names: &[&str], revision: u32, rows: Vec<Edge>) -> Self {
         Self { members:names.iter().map(|s| s.to_string()).collect(), rows, revision, created:FIRST, updated:FIRST,

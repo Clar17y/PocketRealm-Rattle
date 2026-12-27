@@ -5,8 +5,8 @@
 use crate::event_log::Marks;
 use crate::fighter::Fighter;
 use crate::guild_log::Boon;
-use crate::playbook::{self, field as word};
-use crate::state::{BAD_SAVE, Game, Outcome, number};
+use crate::playbook::{self, field as word, long};
+use crate::state::{BAD_SAVE, Game, Outcome};
 use core::num::casts::FloatCast;
 use core::num::MaybeNan;
 use rotations::Slot;
@@ -136,12 +136,8 @@ pub fn remove(g: &mut Game, forest: bool, id: u32) {
     }
 }
 
-fn wide(fields: &mut Split<'_, char>) -> Outcome<u64> {
-    number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE)
-}
-
 pub fn time(fields: &mut Split<'_, char>, now: u64) -> Outcome<u64> {
-    let at = wide(fields)?;
+    let at = long(fields)?;
     if at < FIRST { return Err(BAD_SAVE); }
     if at > now { return Err("CLOCK_RANGE"); }
     Ok(at)
@@ -330,7 +326,7 @@ impl Log {
 
     pub fn decode(x: &mut Split<'_, char>, now: u64) -> Outcome<Self> {
         let mut log = Self::new();
-        log.recipes = wide(x)?;
+        log.recipes = long(x)?;
         for _ in 0..word(x)? {
             let forest = !flag(x)?;
             let id = word(x)?;
@@ -347,7 +343,7 @@ impl Log {
         if parts & 2 != 0 {
             let room = Entry::decode(x, now)?;
             let end = End { at:time(x, now)?, short:flag(x)?, fresh:word(x)?, complete:flag(x)?, bonus:word(x)?,
-                elites:word(x)?, minis:word(x)?, known:wide(x)?, paid:[word(x)?, word(x)?, word(x)?],
+                elites:word(x)?, minis:word(x)?, known:long(x)?, paid:[word(x)?, word(x)?, word(x)?],
                 gold:word(x)?, evasion:word(x)?, limit:word(x)? };
             log.last = Some(Report { room, end });
         }

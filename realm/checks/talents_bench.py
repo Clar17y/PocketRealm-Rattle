@@ -13,7 +13,7 @@ from build_compare import NAMES
 from compare import check, instance, request
 from hunt_bench import timed
 from hunt_compare import compare_bytes
-from journey_bench import CYCLES, GROUPS, WARMUPS, checked_binary
+from journey_bench import CYCLES, GROUPS, WARMUPS, checked_binary, measure_groups, peak_kib
 from lifecycle import HERO, NOW, error, fixture, ok, preserved
 from talents_restart import (BUY, RESET, STARTERS, TREES, balance, book, controls, learned,
                              refunded, revised, starters_for_tree)
@@ -161,26 +161,18 @@ def group(binary, assets, number, root, cycles, result):
                     samples.append(dict(cycle=i, **times))
             elapsed = perf_counter_ns() - before
             check("elapsed time", elapsed > total, True)
-            status = Path(f"/proc/{proc.pid}/status").read_text()
-            peak = re.search(r"^VmHWM:\s+([1-9]\d*) kB$", status, re.M)
-            if not peak:
-                raise ValueError("Missing or invalid server peak memory")
+            peak = peak_kib(proc.pid)
             # Both forms predate the reset. A fresh purchase would now succeed.
             with untouched(save):
                 for path, form in ((BUY, buy), (RESET, reset)):
                     error(request(port, f"/c/{plan.name}{path}", form), 409, "STALE_FORM")
             return dict(process=number, ready_ns=ready, first_talents_ns=opened, elapsed_ns=elapsed,
-                        peak_kib=int(peak[1]), **result, responses_sha256=responses.hexdigest(),
+                        peak_kib=peak, **result, responses_sha256=responses.hexdigest(),
                         samples_ns=samples)
 
 
 def measure(binary, assets):
-    digest = checked_binary(binary)
-    plan = schedule()
-    groups = [group(binary, assets, i, *plan) for i in range(1, GROUPS + 1)]
-    check("response histories", len({g["responses_sha256"] for g in groups}), 1)
-    check("executable", checked_binary(binary), digest)
-    return dict(binary_sha256=digest, warmups=WARMUPS, processes=groups)
+    return measure_groups(binary, assets, checked_binary, schedule, group)
 
 
 if __name__ == "__main__":

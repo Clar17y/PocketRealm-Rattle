@@ -83,7 +83,7 @@ pub fn site_link(g: &Game, id: u32) -> Option<String> {
     let world = g.world.iter().flat_map(|w| &w.sites).filter(|s| s.zone == zone).map(|s| s.id);
     let mut ids = forest.chain(world).rev();
     let newer = ids.position(|other| other == id)?;
-    if newer + ids.count() < journeys::ROWS { return Some(format!("/sites#site-{}", id)); }
+    if newer + ids.take(journeys::ROWS.saturating_sub(newer)).count() < journeys::ROWS { return Some(format!("/sites#site-{}", id)); }
     Some(format!("/sites/{}/all/recent/{}#site-{}", zone, newer / journeys::ROWS + 1, id))
 }
 
@@ -252,9 +252,10 @@ pub fn find(g: &Game, forest: bool, id: u32, now: u64) -> Outcome<Option<Place>>
     Ok(places(g, now)?.into_iter().find(|p| p.forest == forest && p.id == id))
 }
 
-/// The page on which this place stands in the list of its zone.
-pub fn whereabouts(g: &Game, p: &Place, now: u64) -> Outcome<String> {
+/// The page on which a gathering place stands in the list of its zone.
+pub fn whereabouts(g: &Game, forest: bool, id: u32, now: u64) -> Outcome<String> {
     let all = places(g, now)?;
+    let p = all.iter().find(|p| p.forest == forest && p.id == id).ok_or("NODE_NOT_FOUND")?;
     let rows: Vec<Row> = all.iter().filter(|q| (q.resource.zone, q.resource.skill) == (p.resource.zone, p.resource.skill)).map(place_row).collect();
     let before = journeys::before(&rows, place_row(p), false);
     Ok(format!("{}/{}", List::Places(p.resource.skill, Some(p.resource.zone)).address(), before / journeys::ROWS as u32 + 1))

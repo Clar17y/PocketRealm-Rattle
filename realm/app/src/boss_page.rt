@@ -273,7 +273,7 @@ impl View<'_> {
                 _ => write!(out, "<p>Signing up costs {} turns. You have {}.</p>", boss_log::PLACE, amount(g.view(now)?.turns)),
             };
         } else if place.is_none() && g.version == u32::MAX {
-            out.push_str("<p>This save has reached its limit for changes.</p>");
+            let _ = write!(out, "<p>{}</p>", page::SAVE_LIMIT);
         } else {
             open = place.is_none();
             match g.templates.get(g.templates.active) {

@@ -536,7 +536,7 @@ pub mod tests {
             self.members = mailbox.resume(&self.store, &self.group, &mut self.shared, letter, now)?;
             self.mailbox = mailbox;
             let games: Vec<Game> = (1..=3).map(|actor| self.game(actor, now)).collect();
-            let before: Vec<_> = decision.iter().flat_map(|d| d.what.actors().into_iter().zip(d.before.clone())).collect();
+            let before: Vec<_> = decision.iter().flat_map(|d| d.what.actors().into_iter().zip(d.before.iter().map(Vec::as_slice))).collect();
             self.guilds = Guilds::open(&self.shared, &self.group, &games, &before, now)?;
             ledger.resume(&mut self.files(), &games, decision)?;
             Ok(ledger)

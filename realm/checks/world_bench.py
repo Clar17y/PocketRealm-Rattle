@@ -15,7 +15,7 @@ from gear_compare import encode
 from gear_restart import dressed
 from hunt_bench import timed
 from hunt_compare import compare_bytes
-from journey_bench import CYCLES, GROUPS, WARMUPS, checked_binary, level
+from journey_bench import CYCLES, GROUPS, WARMUPS, checked_binary, level, measure_groups, peak_kib
 from journey_compare import LIMIT
 from lifecycle import NOW, fixture, ok, preserved, reject
 from world_compare import TRACKS, prefix
@@ -172,25 +172,17 @@ def group(binary, assets, number, start, cycles, result):
                 if cycle > WARMUPS:
                     samples.append(row)
             duration = perf_counter_ns() - before
-            status = Path(f"/proc/{proc.pid}/status").read_text()
-            peak = re.search(r"^VmHWM:\s+([1-9]\d*) kB$", status, re.M)
-            if not peak:
-                raise ValueError("Missing or invalid server peak memory")
+            peak = peak_kib(proc.pid)
             # The original departure is legal and paid again except for its
             # stale revision. Exclude rejection and teardown from timings.
             reject(port, save, TRAVEL, cycles[0]["outward"].form, 409, "STALE_FORM")
             return dict(process=number, ready_ns=ready, first_map_ns=opened, elapsed_ns=duration,
-                        peak_kib=int(peak[1]), **result, responses_sha256=responses.hexdigest(),
+                        peak_kib=peak, **result, responses_sha256=responses.hexdigest(),
                         samples_ns=samples)
 
 
 def measure(binary, assets):
-    digest = checked_binary(binary)
-    plan = schedule()
-    groups = [group(binary, assets, i, *plan) for i in range(1, GROUPS + 1)]
-    check("response histories", len({g["responses_sha256"] for g in groups}), 1)
-    check("executable", checked_binary(binary), digest)
-    return dict(binary_sha256=digest, warmups=WARMUPS, processes=groups)
+    return measure_groups(binary, assets, checked_binary, schedule, group)
 
 
 if __name__ == "__main__":

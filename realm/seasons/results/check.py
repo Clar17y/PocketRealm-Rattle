@@ -19,7 +19,7 @@ ADDED = (
     *(f"realm/seasons/{path}" for path in (*LIBRARY, "src/table.rt", "probe/BUILD.bazel", "probe/src/main.rt", "probe/proofs/Lib.antt")),
     *(f"realm/app/src/{name}.rt" for name in
       ("crown_page", "front_page", "realms", "season_host", "season_log", "season_page", "season_store")),
-    *(f"realm/checks/{name}" for name in ("season-reference.mjs", "season_replay.mjs", "season_restart.py", "season_bench.py")),
+    *(f"realm/checks/{name}" for name in ("probe.mjs", "season-reference.mjs", "season_replay.mjs", "season_restart.py", "season_bench.py")),
 )
 SOURCES = (*PRIOR, *ADDED)
 MODES = {"start": "Start of the game", "seasons": "Page with all seasons", "board": "One board", "switch": "Change of the character",

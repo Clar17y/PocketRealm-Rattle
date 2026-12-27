@@ -1,7 +1,8 @@
 //! PR18 stores only information absent from earlier campaigns. PR9 still
 //! owns all world quantities. A pre-PR18 split has no recoverable dates,
 //! so its stash row precedes all carried units (zero older units).
-use crate::state::{Action, BAD_SAVE, Game, Outcome, Receipt, as_u32, decode_skill, encode_skill, number};
+use crate::playbook::long;
+use crate::state::{Action, BAD_SAVE, Game, Outcome, Receipt, as_u32, decode_skill, encode_skill};
 use crate::{cargo, goods, guild_log, ruins, world};
 use artisan::{Plan, Recipe, Stack};
 pub use artisan::recipe_for;
@@ -55,7 +56,7 @@ impl Ledger {
     }
 
     pub fn decode(fields: &mut std::str::Split<'_, char>) -> Outcome<Self> {
-        let mut word = || number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE);
+        let mut word = || long(fields);
         let mut ledger = Ledger::empty();
         let mask = as_u32(word()?)?;
         if mask >= 128 { return Err(BAD_SAVE); }

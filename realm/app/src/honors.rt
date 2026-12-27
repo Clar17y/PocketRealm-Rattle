@@ -1,7 +1,8 @@
 //! The board owns gross quest earnings. A title's unlock date records the
 //! payment unless it came from a season, which keeps the local payment apart.
 use crate::badge_events::{self, Counters, STORED};
-use crate::state::{Action, Game, Outcome, Receipt, BAD_SAVE, as_u32, number};
+use crate::playbook::long;
+use crate::state::{Action, Game, Outcome, Receipt, BAD_SAVE, as_u32};
 use badges::{Book, COUNT, NONE};
 use std::fmt::Write;
 
@@ -44,7 +45,7 @@ impl Record {
     }
 
     pub fn decode(fields: &mut std::str::Split<'_, char>) -> Outcome<Self> {
-        let mut word = || number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE);
+        let mut word = || long(fields);
         let started = word()?;
         let updated = word()?;
         let first = as_u32(word()?)?;

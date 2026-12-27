@@ -34,7 +34,7 @@ impl Guilds {
     /// `before` holds campaigns by member as they were before an unfinished
     /// decision about something else. The guilds count from there, because it
     /// is about to be finished. Files that disagree are refused, not repaired.
-    pub fn open(shared: &SharedFiles, group: &Circle, games: &[Game], before: &[(u32, Vec<u8>)], now: u64) -> Outcome<Self> {
+    pub fn open(shared: &SharedFiles, group: &Circle, games: &[Game], before: &[(u32, &[u8])], now: u64) -> Outcome<Self> {
         let stored = match shared.get(Shared::Guilds) {
             Some(bytes) => guild_store::decode(group, bytes, now)?,
             None => Stored::new(group.members.len() as u32, wilds::next(!group.created as u32)),

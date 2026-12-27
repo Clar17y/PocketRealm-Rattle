@@ -56,8 +56,9 @@ pub fn probability_page() -> String {
     for (name, chance) in found {
         rates.push_str(&format!("\n| {} | {} | {}", name, percent(chance, 3), decimal(fp(1000) * chance)));
     }
+    let (shortest, longest) = (shortest(), longest());
     let mut table = String::new();
-    for turns in [shortest(), 250, 500, 1000, longest()] {
+    for turns in [shortest, 250, 500, 1000, longest] {
         table.push_str(&format!("\n| {}", whole(turns as u64)));
         for (_, chance) in found { table.push_str(&format!(" | {}", percent(within(turns, chance), 1))); }
     }
@@ -112,7 +113,7 @@ Many events concern only one family or one resource. When an event of the zone m
 = On the road
 A trip through the wilderness has a chance of its own. Every turn that you pay for it can bring an ambush, with a chance of {}. A free way back and a trip that starts in a town are safe.
 | Turns of the trip | At least one ambush{}",
-        &[whole(shortest() as u64), whole(longest() as u64), rates, table,
+        &[whole(shortest as u64), whole(longest as u64), rates, table,
           decimal(land::champion_cache() / c.cache), aims,
           decimal(journeys::pull(true, true, fp(1))), decimal(journeys::pull(true, false, fp(1))), holds, whole(worldevents::lifetime(0) / HOUR),
           whole(worldevents::lifetime(worldevents::COUNT) / HOUR), whole(running() as u64), changes, percent(travel, 2), roads])

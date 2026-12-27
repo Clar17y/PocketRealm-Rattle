@@ -285,13 +285,18 @@ pub fn overview(v: &View, jobs: &[(&str, u64, Option<u64>)], notice: &str) -> St
     out
 }
 
+/// The page at the end of an address, the first one if it names none.
+pub fn page_number(text: Option<&str>, pages: usize) -> Outcome<usize> {
+    let Some(text) = text else { return Ok(1) };
+    crate::state::number(text).map(|n| n as usize).filter(|n| (1..=pages).contains(n)).ok_or("NOT_FOUND")
+}
+
 /// `path` is empty for the newest page or a slash and its number.
 pub fn log(v: &View, path: &str) -> Outcome<String> {
     let pages = v.state.log.len().div_ceil(ROWS).max(1);
     let number = match path.strip_prefix('/') {
-        None if path.is_empty() => 1,
-        Some(text) => text.parse::<usize>().ok().filter(|n| n.to_string() == text && *n > 0 && *n <= pages).ok_or("NOT_FOUND")?,
-        None => return Err("NOT_FOUND"),
+        None if !path.is_empty() => return Err("NOT_FOUND"),
+        text => page_number(text, pages)?,
     };
     let mut out = v.open("Log", "");
     let _ = write!(out, "<p>Every change of yours, the newest first. {} in all. The newest {} stay here.</p>", amount(v.state.written), amount(crate::host_store::KEPT as u64));

@@ -510,7 +510,7 @@ impl Ledger {
         let mut form = Form::new(characters::submitted(Some(files.group.name(actor)?), request)?);
         let verb = path.strip_prefix("/play/expedition-").ok_or("NOT_FOUND")?;
         let revision = form.word("rev=")?;
-        let hall = &files.guilds.present.clone().hall;
+        let hall = &files.guilds.present.hall;
         let guild = hall.seat(actor).guild;
         let officer = raid_hall::officer(hall, actor);
         if verb == "launch" {
@@ -587,7 +587,7 @@ impl Ledger {
         mut form: Form, now: u64) -> Outcome<(String, Vec<Change>)> {
         let choice = form.word("choice=")?;
         form.end()?;
-        let hall = &files.guilds.present.clone().hall;
+        let hall = &files.guilds.present.hall;
         let run = self.state.run(id).filter(|r| hall.guild(r.guild).is_some());
         let me = run.and_then(|r| r.mate(actor));
         let ready = raids::fighting(run.is_some(), run.map_or(0, |r| r.step.status), me.is_some(), me.is_some_and(|m| m.pools[0] > 0));
@@ -743,7 +743,7 @@ pub mod tests {
         camp.shared = seen(&camp.store);
         let (mut ledger, decision) = Ledger::open(&camp.shared, &camp.group, now)?;
         let games: Vec<Game> = (1..=camp.members.len() as u32).map(|actor| camp.game(actor, now)).collect();
-        let before: Vec<_> = decision.iter().flat_map(|d| d.before.clone()).collect();
+        let before: Vec<_> = decision.iter().flat_map(|d| &d.before).map(|(actor, bytes)| (*actor, bytes.as_slice())).collect();
         camp.guilds = Guilds::open(&camp.shared, &camp.group, &games, &before, now)?;
         ledger.resume(&mut camp.files(), &games, decision)?;
         Ok(ledger)

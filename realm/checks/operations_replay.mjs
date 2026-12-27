@@ -1,10 +1,9 @@
 // Node 24. node realm/checks/operations_replay.mjs (PROBE | --reference-only) [--game PATH]
 import assert from 'node:assert/strict';
-import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {parseArgs} from 'node:util';
 import {revision} from '../../inventory/pinned.mjs';
 import {reference,source_sha256} from './operations-reference.mjs';
+import {answers,command} from './probe.mjs';
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const encode = lines => Buffer.from(lines.join('\n')+'\n');
@@ -152,13 +151,8 @@ function controls(inputs,outputs,expected) {
 }
 
 async function replay() {
-  const {values,positionals} = parseArgs({allowPositionals:true,options:{
-    game:{type:'string'},'reference-only':{type:'boolean'},
-  }});
-  if (positionals.length !== (values['reference-only'] ? 0 : 1) || positionals[0] === '') {
-    throw Error('Usage: node realm/checks/operations_replay.mjs PROBE|--reference-only [--game PATH]');
-  }
-  const {inputs,outputs,coverage} = await corpus(values.game);
+  const {game,probe} = command('operations_replay');
+  const {inputs,outputs,coverage} = await corpus(game);
   assert.equal(inputs.length,outputs.length);
   const requests = encode(inputs), expected = encode(outputs);
   const negativeControls = controls(inputs,outputs,expected);
@@ -166,14 +160,8 @@ async function replay() {
   // Freeze both streams before invoking the independent probe.
   assert.equal(hashes.input_sha256,'0fd6fc820fad82cb4ed56e1df25732b4c6866f92a7d7ce77a455645cb9b95eb7');
   assert.equal(hashes.output_sha256,'a50d9acc21e75674740452a529d140543abec51f6f7401d0b4ce4377ad1efda0');
-  if (positionals.length) {
-    const result = spawnSync(positionals[0],[],{env:{},input:requests,timeout:90000,maxBuffer:expected.length+65536});
-    if (result.error) throw result.error;
-    assert.equal(result.status,0,'Probe failed: '+(result.signal ?? result.status));
-    assert.equal(result.stderr.length,0,'Unexpected probe diagnostics');
-    compare(inputs,expected,result.stdout);
-  }
-  console.log(JSON.stringify({revision,compared:!!positionals.length,rows:inputs.length,
+  if (probe) compare(inputs,expected,answers(probe,requests,expected));
+  console.log(JSON.stringify({revision,compared:!!probe,rows:inputs.length,
     ...coverage,negativeControls,...hashes,
     observed:'Pinned guard, route schemas, level and Champion services, report service and schemas, '+
       'redaction, latency figures and their report, health routes, turns-capped sweep and push gate.',

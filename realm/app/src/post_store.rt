@@ -1,7 +1,7 @@
 //! The mailbox is private to one roster. An optional pending send records
 //! the original mailbox and member bytes, never an invitation or session.
 use crate::circle::Circle;
-use crate::reader::Reader;
+use crate::reader::{Reader, write_text};
 use crate::state::{BAD_SAVE, Outcome};
 use mail::{BoxState, Letter};
 
@@ -21,11 +21,6 @@ pub struct Draft {
     pub subject: String,
     pub body: String,
     pub before: Vec<u8>,
-}
-
-fn put(out: &mut Vec<u8>, text: &str) {
-    out.extend_from_slice(&(text.len() as u16).to_le_bytes());
-    out.extend_from_slice(text.as_bytes());
 }
 
 impl Mailbox {
@@ -55,16 +50,16 @@ impl Mailbox {
             out.push(row.recipient as u8);
             out.extend_from_slice(&row.at.to_le_bytes());
             out.push(row.read as u8 + 2 * row.sent as u8 + 4 * row.inbox as u8 + 8 * row.system as u8);
-            put(&mut out, &row.subject);
-            put(&mut out, &row.body);
+            write_text(&mut out, &row.subject);
+            write_text(&mut out, &row.body);
         }
         if let Some(d) = draft {
             out.extend_from_slice(&d.social.to_le_bytes());
             out.push(d.actor as u8);
             out.push(d.target as u8);
             out.extend_from_slice(&d.at.to_le_bytes());
-            put(&mut out, &d.subject);
-            put(&mut out, &d.body);
+            write_text(&mut out, &d.subject);
+            write_text(&mut out, &d.body);
             out.extend_from_slice(&(d.before.len() as u32).to_le_bytes());
             out.extend_from_slice(&d.before);
         }

@@ -1,7 +1,7 @@
 //! The choices a player saves for their own pages. The record can hold all
 //! twenty settings of the original. The page offers those that change
 //! something in this edition. Without changes there is no record.
-use crate::page::escape_html;
+use crate::page::{SAVE_LIMIT, escape_html};
 use crate::state::{BAD_SAVE, Game, Outcome, as_u32, word};
 use camp::View;
 use accounts::{CONFIRM_RARITY, EXPLORE_TURNS, FORGE_RARITY, FULL_BATCH, LOW_HP_WARNING, Need, REST_PERCENT};
@@ -147,7 +147,7 @@ pub fn page(out: &mut String, g: &Game) {
     if let Some(o) = &g.origin { let _ = write!(out, "<small>{}</small>", escape_html(&o.name)); }
     out.push_str(TITLE);
     if g.version == u32::MAX {
-        out.push_str("<p>This save has reached its limit for changes.</p></section>");
+        let _ = write!(out, "<p>{}</p></section>", SAVE_LIMIT);
         return;
     }
     let _ = write!(out, r#"<form method="post" action="/play/settings"><input type="hidden" name="rev" value="{}">

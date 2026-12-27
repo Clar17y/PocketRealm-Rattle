@@ -489,7 +489,7 @@ pub fn render(out: &mut String, g: &Game, v: &View, path: &str, time: u64) -> Ou
 <p>Site rooms use saved actions even after a talent reset. An unavailable potion without an alternative still costs its action price and leaves you channeling.</p></details>"#);
     effect_choices(out);
     if g.version == u32::MAX {
-        out.push_str(r#"<p class="rotation-alert">This save has reached its limit for changes.</p>"#);
+        let _ = write!(out, r#"<p class="rotation-alert">{}</p>"#, page::SAVE_LIMIT);
     }
     out.push_str("</div>");
     match page {

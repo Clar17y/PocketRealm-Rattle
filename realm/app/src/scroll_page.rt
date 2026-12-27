@@ -1,5 +1,5 @@
 //! The board and shop share the projected balance. Only a confirmed POST spends it.
-use crate::page::{amount, escape_html, gear_form};
+use crate::page::{SAVE_LIMIT, amount, escape_html, gear_form};
 use crate::scrolls::{self, Purchase};
 use crate::state::{Game, Outcome};
 use crate::{wares, world};
@@ -96,10 +96,10 @@ fn purchase(out: &mut String, g: &Game, id: u32, product: &Product) {
 }
 
 /// Why a product cannot be bought now.
-fn refusal(g: &Game, product: &Product, code: &'static str) -> Outcome<String> {
+fn refusal(balance: u32, product: &Product, code: &'static str) -> Outcome<String> {
     Ok(match code {
         "INSUFFICIENT_TOKENS" => {
-            let missing = product.cost.saturating_sub(scrolls::balance(g));
+            let missing = product.cost.saturating_sub(balance);
             format!("Need {} more token{}.", missing, plural(missing))
         }
         "WEEKLY_LIMIT_REACHED" => "Weekly limit reached. Try again Monday at 00:00 UTC.".to_string(),
@@ -116,7 +116,7 @@ fn refusal(g: &Game, product: &Product, code: &'static str) -> Outcome<String> {
     })
 }
 
-fn card(out: &mut String, g: &Game, id: u32, now: u64) -> Outcome<()> {
+fn card(out: &mut String, g: &Game, balance: u32, id: u32, now: u64) -> Outcome<()> {
     let product = tokens::product(id).ok_or("INVALID_STATE")?;
     let name = escape_html(product.name);
     let (current, bought) = wares::counts(g, id);
@@ -131,7 +131,7 @@ fn card(out: &mut String, g: &Game, id: u32, now: u64) -> Outcome<()> {
     effect(out, g, id, &product);
     let _ = write!(out, "<p>Lifetime purchases · {}</p>", amount(bought as u64));
     if g.quests.is_some() && g.version < u32::MAX {
-        let offered = scrolls::offer(g, id).and_then(|left| {
+        let offered = scrolls::offered(g, balance, id).and_then(|left| {
             wares::ready(g, id, now)?;
             if id == TOME && choices(g, id).is_empty() { return Err("MISSING_TARGET_MOB"); }
             Ok(left)
@@ -144,7 +144,7 @@ fn card(out: &mut String, g: &Game, id: u32, now: u64) -> Outcome<()> {
                 purchase(out, g, id, &product);
                 out.push_str("</details>");
             }
-            Err(code) => { let _ = write!(out, "<strong>{}</strong>", refusal(g, &product, code)?); }
+            Err(code) => { let _ = write!(out, "<strong>{}</strong>", refusal(balance, &product, code)?); }
         }
     }
     out.push_str("</article>");
@@ -172,7 +172,7 @@ pub fn active(out: &mut String, g: &Game) {
     out.push_str("</ul></section>");
 }
 
-fn prestige(out: &mut String, g: &Game) -> Outcome<()> {
+fn prestige(out: &mut String, g: &Game, balance: u32) -> Outcome<()> {
     out.push_str(r#"<h2>Prestige</h2><p>Buy each title once. Choose which one to display in <a href="/achievements">Achievements</a>.</p>"#);
     let Some(r) = &g.badges else {
         out.push_str("<p>Start tracking achievements to unlock title purchases.</p>");
@@ -192,7 +192,7 @@ fn prestige(out: &mut String, g: &Game) -> Outcome<()> {
             if owned {
                 out.push_str("<p>You already have this title from a season. Paying for it here gives no additional benefit.</p>");
             }
-            match scrolls::offer(g, id) {
+            match scrolls::offered(g, balance, id) {
                 Ok(left) => {
                     let _ = write!(out, r#"<details><summary>Review title purchase</summary><p>This permanent purchase leaves {}.</p>"#, tokens_left(left));
                     gear_form(out, g.version, "/play/buy-scroll", "item", id,
@@ -200,7 +200,7 @@ fn prestige(out: &mut String, g: &Game) -> Outcome<()> {
                     out.push_str("</details>");
                 }
                 Err("INSUFFICIENT_TOKENS") => {
-                    let _ = write!(out, "<strong>Need {} more tokens.</strong>", amount((p.cost - scrolls::balance(g)) as u64));
+                    let _ = write!(out, "<strong>Need {} more tokens.</strong>", amount((p.cost - balance) as u64));
                 }
                 Err(code) => return Err(code),
             }
@@ -213,13 +213,14 @@ fn prestige(out: &mut String, g: &Game) -> Outcome<()> {
 
 pub fn render(out: &mut String, g: &Game, now: u64) -> Outcome<()> {
     out.push_str(r#"<section class="quests"><div class="panel profile">"#);
-    crate::quest_page::heading(out, g, "Token shop");
+    let balance = scrolls::balance(g);
+    crate::quest_page::heading(out, g, balance, "Token shop");
     let _ = write!(out, r#"<div class="row tools"><a href="/quests">‹ Quest board</a>
 <a href="/talents">Talents</a><a href="/forge">Forge ›</a></div>
 <p>Weekly purchase counts reset Monday at 00:00 UTC. Tokens and unused charges carry over. Use up each scroll before buying another of its kind.</p>
 <p>You can also reset talents for {} turns on the Talents page.</p>"#, amount(talents::RESET_COST));
     if g.version == u32::MAX {
-        out.push_str(r#"<p class="wear-alert">This save has reached its limit for changes.</p>"#);
+        let _ = write!(out, r#"<p class="wear-alert">{}</p>"#, SAVE_LIMIT);
     } else if g.quests.is_none() {
         out.push_str(r#"<p><a href="/quests">Open the quest board</a> and claim rewards before buying scrolls.</p>"#);
     }
@@ -235,10 +236,10 @@ pub fn render(out: &mut String, g: &Game, now: u64) -> Outcome<()> {
         let _ = write!(out, r#"<div class="row"><h2>{}</h2>"#, title);
         if !hint.is_empty() { let _ = write!(out, "<p>{}</p>", hint); }
         out.push_str(r#"</div><div class="scrolls">"#);
-        for &id in ids { card(out, g, id, now)?; }
+        for &id in ids { card(out, g, balance, id, now)?; }
         out.push_str("</div>");
     }
-    prestige(out, g)?;
+    prestige(out, g, balance)?;
     out.push_str("</section>");
     Ok(())
 }

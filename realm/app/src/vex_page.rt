@@ -65,7 +65,7 @@ fn card(out: &mut String, g: &Game, id: u32, o: &Offer, choices: &[Choice], free
     out.push_str("</p>");
     let missing;
     let reason = match vex::blocked(id, g.field.gold, held, targets.len() as u32, fresh) {
-        0 if g.version == u32::MAX => "This save has reached its limit for changes.",
+        0 if g.version == u32::MAX => page::SAVE_LIMIT,
         0 => "",
         1 => "Not enough gold",
         2 => { missing = format!("Not enough {}", goods::label(trophy)); missing.as_str() }

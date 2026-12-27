@@ -6,7 +6,6 @@ python3 -B realm/checks/badge_restart.py BINARY ASSETS [--game PATH]
 Only Rowan_01 and rowan_01 start through creation. All other starting
 histories are supplied. No HTTP reads or native saves feed the forecast.
 """
-import argparse
 from collections import Counter
 from contextlib import nullcontext
 from dataclasses import dataclass
@@ -20,7 +19,7 @@ import subprocess
 import arrival_restart as named
 from artisan_restart import PIN, birth, potions
 from build_restart import player
-from compare import ROOT, canonical, check, encode, request
+from compare import ROOT, check, encode, request, restart_cli
 from hunt_bench import schedule
 from hunt_compare import compare_bytes
 from hunt_restart import patch
@@ -602,17 +601,4 @@ def run(game, binary=None, assets=None):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--reference-only", action="store_true")
-    parser.add_argument("--game", type=Path, default=ROOT / "game")
-    parser.add_argument("binary", type=Path, nargs="?")
-    parser.add_argument("assets", type=Path, nargs="?")
-    args = parser.parse_args()
-    if args.reference_only:
-        if args.binary or args.assets:
-            parser.error("--reference-only takes no binary or assets")
-        print(canonical(run(args.game)))
-    else:
-        if not args.binary or not args.assets:
-            parser.error("supply BINARY ASSETS or --reference-only")
-        print(canonical(run(args.game, args.binary.resolve(), args.assets.resolve())))
+    restart_cli(__doc__, run, ROOT / "game")

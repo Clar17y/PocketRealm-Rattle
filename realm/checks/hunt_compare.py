@@ -13,7 +13,7 @@ import re
 import subprocess
 import sys
 
-from compare import ROOT, canonical, check, request, server
+from compare import ROOT, canonical, check, request, server, unchanged
 from lifecycle import fixture, ok, preserved, reject
 from work_compare import encode as workshop_save
 
@@ -109,6 +109,18 @@ def compare_bytes(actual, expected):
         if got != want:
             check("format" if i == 0 else f"field {i - 1}", got, want)
     check("save bytes", actual, expected)
+
+
+def verify_saves(expected, previous, changed=None):
+    """Compare every file. Only `changed` was replaced, and the next check compares with its new state."""
+    for path, raw in expected.items():
+        if path == changed:
+            current = path.stat()
+            check("save replaced", current.st_ino != previous[path].st_ino, True)
+            previous[path] = current
+        else:
+            unchanged(path, previous[path])
+        compare_bytes(path.read_bytes(), raw)
 
 
 def replay(binary, assets, epoch, game, digest, accepted, refused, outcomes):

@@ -61,12 +61,12 @@ impl Texts {
         if lines.is_empty() { None } else { Some(Self(lines)) }
     }
 
-    fn all(&self, kind: &str, name: &str) -> Vec<&str> {
-        self.0.iter().filter(|row| row[0] == kind && row[1] == name).map(|row| row[2].as_str()).collect()
+    fn all<'a>(&'a self, kind: &'a str, name: &'a str) -> impl Iterator<Item = &'a str> {
+        self.0.iter().filter(move |row| row[0] == kind && row[1] == name).map(|row| row[2].as_str())
     }
 
     fn item(&self, out: &mut String, name: &str) {
-        if let Some(text) = self.all("item", name).first() { fold(out, "Description", &paragraph(text)); }
+        if let Some(text) = self.all("item", name).next() { fold(out, "Description", &paragraph(text)); }
     }
 
     fn creature(&self, out: &mut String, name: &str, kills: u64, lore: bool) {
@@ -81,8 +81,7 @@ impl Texts {
             ("behavior", "Behaviour", facts.behaviour, bestiary::BEHAVIOUR),
             ("lore", "Lore", facts.lore, bestiary::LORE),
         ] {
-            let found = self.all(kind, name);
-            let Some(text) = found.first() else { continue };
+            let Some(text) = self.all(kind, name).next() else { continue };
             if !lore {
                 out.push_str(&paragraph(text));
                 return;
@@ -98,9 +97,9 @@ impl Texts {
     }
 
     fn place(&self, out: &mut String, name: &str, change: u32) {
-        let moods = self.all("mood", name);
+        let moods: Vec<&str> = self.all("mood", name).collect();
         let mood = moods.get(change as usize % moods.len().max(1));
-        let parts: String = self.all("arrival", name).iter().chain(mood).map(|text| paragraph(text)).collect();
+        let parts: String = self.all("arrival", name).chain(mood.copied()).map(paragraph).collect();
         if !parts.is_empty() { fold(out, "Zone Lore", &parts); }
     }
 }

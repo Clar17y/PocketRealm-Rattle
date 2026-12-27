@@ -75,17 +75,18 @@ fn initial_draws(g: &Game, b: &Board, access: Access) -> bool {
     let Some(first) = b.rows.iter().find(|r| r.id <= 4) else { return false };
     let changed = b.rows.iter().position(|r| r.id == 5);
     let word = seed(g);
-    for initial in pools(access) {
-        let start = Access { level:first.level, ..initial };
+    let pools = pools(access);
+    for initial in &pools {
+        let start = Access { level:first.level, ..*initial };
         let Ok(opening) = quests::open(word, b.started, start) else { continue };
         let Some(i) = changed else {
             if same_draws(b, &opening) { return true; }
             continue;
         };
-        for later in pools(access) {
-            if !follows(&later, &initial) { continue; }
+        for later in &pools {
+            if !follows(later, initial) { continue; }
             let mut expected = opening;
-            let a = Access { level:b.rows[i].level, ..later };
+            let a = Access { level:b.rows[i].level, ..*later };
             let id = expected.rows[i].id;
             if quests::refresh(&mut expected, b.rerolled, a).is_ok()
                 && quests::reroll(&mut expected, b.rerolled, a, id).is_ok()
@@ -119,9 +120,9 @@ pub fn validate(g: &Game, time: u64) -> Outcome<()> {
 /// Move the board to the day of `time`, and with it what the shop counts for
 /// each week. A save with a purchase needs both from the same week.
 pub fn project(g: &mut Game, time: u64) -> Outcome<()> {
+    if g.quests.is_none() { return Ok(()); }
     let access = quest_events::access(g);
-    let Some(b) = &mut g.quests else { return Ok(()) };
-    quests::refresh(b, time, access)?;
+    if let Some(b) = &mut g.quests { quests::refresh(b, time, access)?; }
     if g.purchases.spent != 0 { tokens::refresh(&mut g.purchases, time)?; }
     if g.wares.stock.spent != 0 { shop::refresh(&mut g.wares.stock, time)?; }
     Ok(())

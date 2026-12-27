@@ -37,12 +37,7 @@ pub struct Calendar {
 pub fn encode(group: &Circle, w: &World, d: Option<&Decision>) -> Vec<u8> {
     let mut out = b"PRE1".to_vec();
     out.push(d.is_some() as u8);
-    out.extend_from_slice(&group.created.to_le_bytes());
-    out.push(group.members.len() as u8);
-    for name in &group.members {
-        out.push(name.len() as u8);
-        out.extend_from_slice(name.as_bytes());
-    }
+    group.write_identity(&mut out);
     out.extend_from_slice(&w.checked.to_le_bytes());
     out.extend_from_slice(&w.seed.to_le_bytes());
     let count = w.events.iter().filter(|e| e.zone != NONE.zone).count();
@@ -67,11 +62,8 @@ pub fn decode(group: &Circle, bytes: &[u8], now: u64) -> Outcome<(World, Option<
     let mut input = Reader { rest:bytes };
     if input.take(4)? != b"PRE1" { return Err(BAD_SAVE); }
     let pending = input.byte()?;
-    if pending > 1 || input.long()? != group.created || input.byte()? as usize != group.members.len() { return Err(BAD_SAVE); }
-    for name in &group.members {
-        let size = input.byte()? as usize;
-        if input.take(size)? != name.as_bytes() { return Err(BAD_SAVE); }
-    }
+    if pending > 1 { return Err(BAD_SAVE); }
+    group.check_identity(&mut input)?;
     let mut w = World { checked:input.long()?, seed:input.word()?, events:[NONE; 4] };
     let count = input.byte()? as usize;
     for e in w.events.get_mut(..count).ok_or(BAD_SAVE)? {
