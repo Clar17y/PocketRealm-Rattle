@@ -38,14 +38,19 @@ One row per `build.json`, ordered by the cumulative number of native tests. Test
 | [mail](../realm/mail/results/REPORT.md) | 678 | 234 | 16 | 16 | 809 | 2,623 | 665 | 6.8 | 1,604 | 346 | 0.33 | 8.32 | 3,212 |
 | [standings](../realm/standings/results/REPORT.md) | 690 | 241 | 16 | 10 | 824 | 2,648 | 726 | 7.0 | 1,674 | 362 | 0.87 | 0.94 | 2,872 |
 | [encounters](../realm/encounters/results/REPORT.md) | 752 | 273 | 50 | 25 | 864 | 2,682 | 1,221 | 7.7 | 3,660 | 412 | 0.45 | 10.93 | – |
-| [accounts](../realm/accounts/results/REPORT.md) | 916 | 355 | 35 | 20 | 966 | 3,073 | 297 | 10.6 | 2,635 | 559 | 0.38 | 358.94 | – |
-| [casino](../realm/casino/results/REPORT.md) | 916 | 355 | 40 | 26 | 966 | 3,073 | 297 | 10.6 | 2,635 | 559 | 0.47 | 6.45 | – |
 | [vex](../realm/vex/results/REPORT.md) | 916 | 355 | 40 | 35 | 966 | 3,073 | 297 | 10.6 | 2,635 | 559 | 0.34 | 3.33 | – |
 | [worldevents](../realm/worldevents/results/REPORT.md) | 916 | 355 | 34 | 13 | 966 | 3,073 | 297 | 10.6 | 2,635 | 559 | 0.36 | 24.21 | – |
 | [pvp](../realm/pvp/results/REPORT.md) | 999 | 403 | 49 | 31 | 1,006 | 3,436 | 740 | 12.7 | 3,300 | 642 | 0.42 | 37.73 | – |
 | [siteplay](../realm/siteplay/results/REPORT.md) | 999 | 403 | 33 | 19 | 1,006 | 3,436 | 740 | 12.7 | 3,300 | 642 | 1.28 | 39.13 | – |
-| [guilds](../realm/guilds/results/REPORT.md) | 1,145 | 499 | 88 | 59 | 1,082 | 4,260 | 667 | 16.9 | 4,170 | 784 | 0.36 | 6.80 | – |
+| [guilds](../realm/guilds/results/REPORT.md) | 1,145 | 499 | 88 | 59 | 1,082 | 4,260 | 667 | 16.9 | 4,170 | 784 | 0.36 | 4.37 | – |
 | [raids](../realm/raids/results/REPORT.md) | 1,145 | 499 | 55 | 26 | 1,082 | 4,260 | 667 | 16.9 | 4,170 | 784 | 0.53 | 192.62 | – |
+| [accounts](../realm/accounts/results/REPORT.md) | 1,666 | 848 | 35 | 20 | 1,427 | 6,948 | 1,374 | 26.7 | 9,145 | 1,101 | 0.43 | 358.84 | – |
+| [casino](../realm/casino/results/REPORT.md) | 1,666 | 848 | 40 | 26 | 1,427 | 6,948 | 1,374 | 26.7 | 9,145 | 1,101 | 0.58 | 10.71 | – |
+| [rematches](../realm/rematches/results/REPORT.md) | 1,666 | 848 | 5 | 2 | 1,427 | 6,948 | 1,374 | 26.7 | 9,145 | 1,101 | – | – | – |
+| [seasons](../realm/seasons/results/REPORT.md) | 1,666 | 848 | 40 | 40 | 1,427 | 6,948 | 1,374 | 26.7 | 9,145 | 1,101 | 0.31 | 3.98 | – |
+| [wiki](../realm/wiki/results/REPORT.md) | 1,666 | 848 | 319 | 210 | 1,427 | 6,948 | 1,374 | 26.7 | 9,145 | 1,101 | – | – | – |
+
+These areas came with the last release of the table. They have a report and no build record of their own: [bestiary](../realm/bestiary/results/REPORT.md), [chat](../realm/chat/results/REPORT.md), [connections](../realm/connections/results/REPORT.md), [journeys](../realm/journeys/results/REPORT.md), [operations](../realm/operations/results/REPORT.md), [salvage](../realm/salvage/results/REPORT.md), [shop](../realm/shop/results/REPORT.md), [tutorial](../realm/tutorial/results/REPORT.md).
 
 ## Game packages under `realm/`
 
@@ -53,69 +58,81 @@ A clause is one `ensures` statement outside of tests. Lines are physical lines. 
 
 | Package | Clauses | Total functions | Code lines | Rule lines | Proof lines | Test lines |
 |---|---:|---:|---:|---:|---:|---:|
-| `realm/accounts` | 36 | 21 | 404 | 99 | 11 | 166 |
+| `realm/accounts` | 36 | 21 | 405 | 100 | 11 | 179 |
 | `realm/arena` | 106 | 25 | 751 | 13 | 21 | 466 |
 | `realm/arrival` | 17 | 4 | 72 | 9 | 1 | 42 |
 | `realm/artisan` | 22 | 16 | 759 | 32 | 1 | 178 |
-| `realm/atlas` | 34 | 31 | 378 | 7 | 1 | 129 |
+| `realm/atlas` | 34 | 33 | 388 | 7 | 1 | 156 |
 | `realm/attributes` | 33 | 14 | 215 | 9 | 1 | 220 |
-| `realm/badges` | 33 | 23 | 550 | 27 | 1 | 207 |
-| `realm/bossfight` | 14 | 8 | 381 | 70 | 1 | 82 |
+| `realm/badges` | 33 | 23 | 552 | 26 | 1 | 207 |
+| `realm/bestiary` | 28 | 12 | 238 | 18 | 14 | 94 |
+| `realm/bossfight` | 15 | 8 | 382 | 79 | 1 | 82 |
 | `realm/bossloot` | 9 | 7 | 151 | 45 | 1 | 73 |
 | `realm/casino` | 83 | 33 | 469 | 170 | 83 | 251 |
+| `realm/chat` | 74 | 30 | 916 | 162 | 17 | 531 |
+| `realm/chat/words` | 0 | 0 | 1,544 | 0 | 0 | 233 |
 | `realm/coffer` | 38 | 12 | 255 | 40 | 16 | 170 |
+| `realm/connections` | 37 | 15 | 273 | 37 | 100 | 184 |
 | `realm/dens` | 21 | 8 | 168 | 7 | 12 | 108 |
 | `realm/digest` | 28 | 24 | 342 | 100 | 346 | 53 |
 | `realm/encounters` | 15 | 11 | 108 | 56 | 1 | 128 |
-| `realm/field` | 14 | 33 | 489 | 8 | 12 | 497 |
+| `realm/field` | 14 | 33 | 499 | 8 | 12 | 522 |
 | `realm/finds` | 21 | 10 | 176 | 8 | 14 | 125 |
 | `realm/forge` | 58 | 22 | 381 | 73 | 1 | 215 |
 | `realm/fortune` | 13 | 5 | 75 | 30 | 1 | 80 |
 | `realm/friends` | 25 | 13 | 398 | 27 | 1 | 307 |
-| `realm/frontier` | 49 | 20 | 647 | 23 | 21 | 481 |
+| `realm/frontier` | 51 | 21 | 657 | 23 | 21 | 500 |
 | `realm/gate` | 5 | 1 | 23 | 13 | 1 | 25 |
 | `realm/gifts` | 14 | 5 | 60 | 15 | 1 | 74 |
 | `realm/guildhall` | 1 | 1 | 978 | 5 | 1 | 227 |
 | `realm/guilds` | 37 | 16 | 224 | 83 | 1 | 124 |
 | `realm/guildworks` | 130 | 61 | 816 | 331 | 76 | 44 |
-| `realm/harvest` | 11 | 12 | 195 | 5 | 12 | 137 |
-| `realm/http` | 0 | 0 | 810 | 0 | 0 | 898 |
+| `realm/harvest` | 11 | 12 | 197 | 5 | 12 | 152 |
+| `realm/http` | 0 | 0 | 1,289 | 0 | 21 | 1,443 |
+| `realm/journeys` | 67 | 42 | 557 | 174 | 46 | 171 |
 | `realm/kit` | 48 | 18 | 269 | 67 | 1 | 141 |
-| `realm/land` | 11 | 6 | 195 | 6 | 1 | 153 |
+| `realm/land` | 11 | 7 | 235 | 6 | 1 | 153 |
 | `realm/mail` | 26 | 10 | 432 | 37 | 1 | 394 |
+| `realm/operations` | 97 | 43 | 704 | 122 | 11 | 165 |
 | `realm/outfit` | 39 | 27 | 488 | 21 | 1 | 541 |
 | `realm/pack` | 23 | 8 | 117 | 20 | 1 | 114 |
-| `realm/places` | 15 | 5 | 231 | 7 | 1 | 146 |
-| `realm/pvp` | 66 | 41 | 1,104 | 215 | 11 | 353 |
+| `realm/places` | 15 | 5 | 242 | 7 | 1 | 146 |
+| `realm/pvp` | 66 | 41 | 1,108 | 215 | 11 | 353 |
 | `realm/quests` | 51 | 40 | 636 | 26 | 1 | 297 |
 | `realm/raidfight` | 29 | 25 | 1,265 | 130 | 5 | 210 |
 | `realm/raids` | 45 | 28 | 377 | 141 | 11 | 194 |
 | `realm/relics` | 28 | 14 | 347 | 8 | 1 | 130 |
-| `realm/rest` | 23 | 22 | 494 | 0 | 1 | 1,400 |
+| `realm/rest` | 26 | 23 | 506 | 0 | 1 | 1,418 |
 | `realm/rewards` | 11 | 4 | 44 | 13 | 1 | 29 |
 | `realm/rooms` | 56 | 15 | 463 | 48 | 21 | 271 |
 | `realm/roster` | 18 | 11 | 997 | 0 | 1 | 125 |
 | `realm/rotations` | 24 | 22 | 332 | 39 | 1 | 217 |
-| `realm/save` | 0 | 0 | 501 | 0 | 0 | 439 |
+| `realm/salvage` | 69 | 36 | 413 | 178 | 53 | 227 |
+| `realm/salvage/text` | 0 | 0 | 88 | 0 | 0 | 49 |
+| `realm/save` | 0 | 0 | 707 | 0 | 0 | 654 |
+| `realm/seasons` | 52 | 25 | 441 | 107 | 1 | 156 |
 | `realm/shares` | 12 | 5 | 84 | 14 | 1 | 67 |
+| `realm/shop` | 25 | 24 | 339 | 30 | 13 | 194 |
 | `realm/sitegate` | 17 | 15 | 308 | 8 | 27 | 188 |
-| `realm/siteplay` | 39 | 33 | 1,048 | 204 | 9 | 178 |
+| `realm/siteplay` | 41 | 35 | 1,138 | 217 | 9 | 208 |
 | `realm/smith` | 51 | 22 | 332 | 101 | 1 | 170 |
 | `realm/spoils` | 9 | 9 | 141 | 10 | 1 | 146 |
 | `realm/standings` | 29 | 9 | 188 | 33 | 11 | 147 |
 | `realm/styles` | 10 | 15 | 178 | 8 | 1 | 390 |
-| `realm/tactics` | 26 | 15 | 982 | 34 | 1 | 450 |
+| `realm/tactics` | 28 | 19 | 1,171 | 46 | 1 | 513 |
 | `realm/talents` | 15 | 14 | 289 | 18 | 1 | 195 |
 | `realm/tokens` | 29 | 18 | 290 | 35 | 1 | 238 |
 | `realm/trail` | 14 | 9 | 185 | 15 | 1 | 137 |
 | `realm/training` | 3 | 0 | 118 | 0 | 1 | 286 |
+| `realm/tutorial` | 27 | 12 | 200 | 68 | 1 | 100 |
 | `realm/upkeep` | 45 | 11 | 168 | 19 | 1 | 164 |
 | `realm/vault` | 23 | 10 | 804 | 18 | 1 | 182 |
 | `realm/vex` | 52 | 30 | 446 | 129 | 1 | 201 |
 | `realm/wardrobe` | 11 | 4 | 391 | 0 | 1 | 88 |
+| `realm/wiki` | 0 | 0 | 2,130 | 0 | 1 | 222 |
 | `realm/wilds` | 66 | 24 | 516 | 54 | 9 | 363 |
 | `realm/workshop` | 15 | 13 | 195 | 14 | 1 | 357 |
-| `realm/worldevents` | 70 | 55 | 904 | 177 | 60 | 295 |
+| `realm/worldevents` | 85 | 61 | 1,042 | 217 | 63 | 358 |
 
 ## The application
 
@@ -123,7 +140,22 @@ A clause is one `ensures` statement outside of tests. Lines are physical lines. 
 
 | Package | Clauses | Total functions | Code lines | Rule lines | Proof lines | Test lines |
 |---|---:|---:|---:|---:|---:|---:|
-| `realm/app` | 0 | 0 | 27,772 | 0 | 12 | 16,848 |
+| `realm/app` | 0 | 0 | 40,350 | 0 | 12 | 26,500 |
+
+## Base libraries for an online server under `realm/`, not used by the game
+
+A clause is one `ensures` statement outside of tests. Lines are physical lines. Tests inside a source file count as test lines.
+
+| Package | Clauses | Total functions | Code lines | Rule lines | Proof lines | Test lines |
+|---|---:|---:|---:|---:|---:|---:|
+| `realm/api` | 1 | 1 | 1,823 | 5 | 1 | 349 |
+| `realm/base64` | 5 | 4 | 91 | 59 | 174 | 45 |
+| `realm/bcrypt` | 14 | 13 | 322 | 140 | 363 | 95 |
+| `realm/frames` | 3 | 3 | 190 | 18 | 4 | 53 |
+| `realm/json` | 44 | 38 | 690 | 479 | 918 | 143 |
+| `realm/jwt` | 12 | 12 | 216 | 100 | 185 | 86 |
+| `realm/packets` | 3 | 3 | 148 | 22 | 4 | 66 |
+| `realm/sha` | 13 | 13 | 220 | 79 | 100 | 24 |
 
 ## Engine studies at the repository root
 

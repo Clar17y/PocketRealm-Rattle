@@ -97,20 +97,20 @@ class Report(unittest.TestCase):
 
     def test_tests_do_not_count_as_code(self):
         source = "use a;\n\n#[cfg(test)]\n#[allow(dead)]\npub fn made(\n) -> u8 {\n    1\n}\n\nfn b() {}\n#[cfg(test)]\nuse c;\n"
-        source += "impl D {\n    #[cfg(test)]\n    fn e() {\n        if x {\n        }\n    }\n    fn f() {}\n}\n#[cfg(test)]\nmod tests {\n    fn g() {}\n}\n"
+        source += "impl D {\n    #[cfg(test)]\n    fn e() {\n        if x {\n        }\n    }\n    fn f() {}\n}\n#[cfg(test)]\nmod tests {\n    fn g() {}\n}\n#[test]\nfn h() {\n    b();\n}\n"
         code, tests = figures.without_tests(source)
         self.assertEqual(code, "use a;\n\n\nfn b() {}\nimpl D {\n    fn f() {}\n}")
-        self.assertEqual(tests, 6 + 2 + 5 + 4)
+        self.assertEqual(tests, 6 + 2 + 5 + 4 + 4)
         for path in figures.ROOT.glob("realm/*/src/*.rt"):
             if not path.name.endswith("tests.rt"):
-                self.assertNotIn("#[test]", figures.without_tests(path.read_text(encoding="utf-8"))[0], path)
+                self.assertFalse("#[test]" in figures.without_tests(path.read_text(encoding="utf-8"))[0], path)
 
     def test_the_packages_without_clauses_are_named(self):
         text = (HERE / "README.md").read_text(encoding="utf-8")
-        named = re.findall(r"\]\(\.\./(realm/\w+)/src/lib\.rt\)", text)
+        named = re.findall(r"\]\(\.\./(realm/[\w/]+)/src/lib\.rt\)", text)
         self.assertEqual(sorted(named), self.data["game_crates_without_clauses"])
-        self.assertIn("Two of the game packages have no clause at all", text)
-        self.assertEqual(len(named), 2)
+        self.assertIn("Five of the game packages have no clause at all", text)
+        self.assertEqual(len(named), 5)
 
     def test_the_findings_are_numbered_without_a_gap(self):
         rows = re.findall(r"^\| (\d+) \|", (HERE / "ORIGINAL.md").read_text(encoding="utf-8"), re.M)
@@ -150,15 +150,18 @@ class Report(unittest.TestCase):
     def test_the_text_about_releases_is_current(self):
         # New records change the figures by themselves. These sentences need an editor.
         text = (HERE / "README.md").read_text(encoding="utf-8")
-        self.assertIn("The latest release covered here is World bosses.", text)
-        self.assertEqual(self.data["rows"][-1]["area"], "encounters", "the report describes an older release as the latest")
+        self.assertIn("The latest release covered here brought eleven areas at once", text)
+        self.assertEqual(self.data["rows"][-1]["area"], "wiki", "the report describes an older release as the latest")
+        self.assertIn("Eight areas of the latest release have a report and no build record", (HERE / "METHODS.md").read_text(encoding="utf-8"))
+        self.assertEqual(len(self.data["areas_without_record"]), 8)
         self.assertEqual(self.data["server_peak_last_release"], "standings", "the table names Rankings for the server's memory")
         self.assertEqual(self.data["check_longest_release"], "quests", "the text names Quests for the longest full check")
+        self.assertEqual(self.data["slowest_request_release"], "accounts", "the text names creating an account as the slowest request")
         self.assertGreater(self.data["driver_lines"], self.data["game_code_lines"] + self.data["app_code_lines"],
                            "the text says that the drivers are larger than the native game")
-        outside = re.search(r"\*\*Outside the port:\*\*.*?\.", text)[0]
-        words = {"admin": "administration", "arena": "arena", "casino": "casino", "guild": "guilds", "settings": "settings", "vex": "trophy exchange"}
-        self.assertEqual(sorted(area for area, word in words.items() if word in outside), self.data["areas_missing"])
+        outside = re.search(r"\*\*Outside the port:\*\*.*", text)[0]
+        self.assertEqual(self.data["areas_unfinished"], ["admin"], "the text names the host's desk as the only area with gaps")
+        self.assertIn("the host's desk", outside)
 
     def test_links_lead_somewhere(self):
         for page in PAGES:

@@ -5,8 +5,8 @@
     python3 -B findings/figures.py --write    # rebuild them after new records
 
 A release is any folder `realm/<area>/results` (or `realm/results`) holding a
-`build.json`. A kernel is any folder with `src/lib.rt`. Releases and kernels are
-not listed by hand, so a new area only needs its own records.
+`build.json`. A package is any folder with `src/lib.rt`. Neither is listed by
+hand, so a new area only needs its own records.
 
 In the pages an invisible comment names the figure behind a number, for example
 `690<!--=native_tests_last-->`. To quote a new one, type `?<!--=name-->` and run
@@ -61,10 +61,31 @@ CITED = {
     "friend_pages": ("realm/friends/results/REPORT.md", r"On (\d+) character pages"),
     "friend_forms": ("realm/friends/results/REPORT.md", r"pages with (\d+) forms"),
     "test_limit_s_before": ("realm/encounters/results/REPORT.md", r"took longer than its (\d+) seconds"),
-    "test_limit_s": ("realm/encounters/results/REPORT.md", r"each test now has (\d+)"),
+    "test_limit_s": ("realm/app/BUILD.bazel", r'args = \["(\d+)"\]'),
     "full_save_level": ("realm/encounters/results/REPORT.md", r"played alone up to level (\d+)"),
     "full_save_bytes": ("realm/encounters/results/REPORT.md", r"went from ([\d,]+) to [\d,]+ bytes"),
     "cleared_save_bytes": ("realm/encounters/results/REPORT.md", r"went from [\d,]+ to ([\d,]+) bytes"),
+    "unseen_log_words": ("realm/raids/results/REPORT.md", r"so (\d+) changed words went unnoticed"),
+    "casino_gold_before": ("realm/casino/results/REPORT.md", r"turned ([\d,]+) gold into"),
+    "casino_gold_after": ("realm/casino/results/REPORT.md", r"gold into ([\d,]+)\."),
+    "silent_ms_before": ("realm/connections/results/REPORT.md", r"\| 10 silent \| ([\d,]+) \("),
+    "silent_ms_after": ("realm/connections/results/REPORT.md", r"\| 10 silent \| [\d,]+ \([\d,]+\) \| (\d+) \("),
+    "health_limit_before": ("realm/vex/results/REPORT.md", r"native libraries allowed only (\d+)"),
+    "health_limit": ("realm/vex/results/REPORT.md", r"puts it at \*\*(\d+)\*\*"),
+    "wear_hits": ("realm/siteplay/results/REPORT.md", r"proved for up to (\d+) hits"),
+    "arena_states": ("realm/pvp/results/REPORT.md", r"All (\d+) ended with the same campaigns"),
+    "season_stops": ("realm/seasons/results/REPORT.md", r"All (\d+) interrupted steps ended"),
+    "season_lost_notices": ("realm/seasons/results/REPORT.md", r"in (\d+) of them the notice about the week was lost"),
+    "journal_rounds": ("realm/tactics/results/REPORT.md", r"Across ([\d,]+) rounds"),
+    "journal_entries": ("realm/tactics/results/REPORT.md", r"all ([\d,]+) entries matched"),
+    "wiki_contradictions": ("realm/wiki/results/REPORT.md", r"contradicts its own game in (\d+) places"),
+    "wiki_pages": ("realm/wiki/results/REPORT.md", r"on (\d+) wiki pages"),
+    "wiki_drawn": ("realm/wiki/results/REPORT.md", r"we drew (\d+) statements at random"),
+    "play_test_requests": ("realm/connections/results/REPORT.md", r"play test sent about ([\d,]+) requests"),
+    "online_routes": ("online/README.md", r"row changes for (\d+) routes"),
+    "excluded_routes": ("online/README.md", r"excludes (\d+) routes for"),
+    "replay_steps": ("online/reference/README.md", r"exactly on [\d,]+\s+of ([\d,]+) steps"),
+    "replay_steps_equal": ("online/reference/README.md", r"exactly on ([\d,]+)\s+of [\d,]+ steps"),
 }
 TOTAL = re.compile(r"^\s*#\[total\]", re.M)
 
@@ -81,7 +102,7 @@ def without_tests(text: str) -> tuple[str, int]:
     """A source file without its test items, and the number of lines these items have."""
     source, code, at = text.splitlines(), [], 0
     while at < len(source):
-        if source[at].strip() != "#[cfg(test)]":
+        if source[at].strip() not in ("#[cfg(test)]", "#[test]"):
             code.append(source[at])
             at += 1
             continue
@@ -118,12 +139,26 @@ def crate(folder: Path) -> dict:
     }
 
 
+def used_by_the_game() -> set[Path]:
+    """Every folder under realm/ that the build file of the game needs, directly or through another package."""
+    found, waiting = set(), [ROOT / "realm" / "app"]
+    while waiting:
+        folder = waiting.pop()
+        if folder not in found:
+            found.add(folder)
+            named = re.findall(r'"//(realm/[\w/]+):', (folder / "BUILD.bazel").read_text(encoding="utf-8"))
+            waiting += [ROOT / name for name in named]
+    return found
+
+
 def crates() -> dict[str, list[dict]]:
-    groups: dict[str, list[dict]] = {"application": [], "game": [], "engine": []}
-    for lib in sorted(ROOT.glob("realm/*/src")):
-        if not any(lib.glob("*.rt")):
-            continue
-        groups["application" if lib.parent.name == "app" else "game"].append(crate(lib.parent))
+    """Packages by group: the application, what it uses, what only an online server would use, and older studies."""
+    groups: dict[str, list[dict]] = {"application": [], "game": [], "online": [], "engine": []}
+    used = used_by_the_game()
+    for lib in sorted([*ROOT.glob("realm/*/src"), *ROOT.glob("realm/*/*/src")]):
+        folder = lib.parent
+        if any(lib.glob("*.rt")) and folder.name != "probe":  # A probe only runs a package for a comparison.
+            groups["application" if folder.name == "app" else "game" if folder in used else "online"].append(crate(folder))
     for lib in sorted(ROOT.glob("*/src/lib.rt")):
         groups["engine"].append(crate(lib.parent.parent))
     if (ROOT / "src" / "lib.rt").exists():
@@ -141,7 +176,8 @@ def count(value) -> int | None:
     return value
 
 
-STARTS = {"idle_start", "start", "round", "payment"}  # launches of the program, not requests to a running one
+# Launches of the program, not requests to a running one.
+STARTS = {"idle_start", "start", "plain_start", "round", "payment", "week", "merge"}
 SIZES = ("fighters", "players", "members", "days", "rounds")
 
 
@@ -207,8 +243,13 @@ def release(folder: Path) -> dict:
         "check_wall_s": check.get("first_wall_s", check.get("wall_s")),
         "check_summed_s": check.get("total_s"),
         "check_faults_refused": check.get("faults_refused", check.get("rejected_faults")),
+        "check_parts": check.get("parts"),
         **timing(folder / "timing.json"),
     }
+
+
+# The record of the wiki counts the new faults of its whole release, and these areas came with it.
+COUNTED_WITH_THE_WIKI = {"seasons", "rematches"}
 
 
 def releases() -> list[dict]:
@@ -260,16 +301,20 @@ def cited() -> dict:
 def areas() -> dict:
     """Screen areas that a recorded release made playable. An unfinished release does not count yet."""
     page = (ROOT / "realm" / "PROGRESS.md").read_text(encoding="utf-8")
-    playable, missing = page.split("## What still needs", 1)
-    listed, known = map(int, re.search(r"\*\*(\d+) of the (\d+) areas", playable).groups())
+    playable, missing = page.split("## What is still missing on these screens", 1)
+    known = int(re.search(r"\*\*all (\d+) areas\*\*", playable)[1])
     rows = dict(re.findall(r"^\| `(\w+)` \|(.*)$", playable, re.M))
     recorded = {area for area, row in rows.items() if any(
         (ROOT / "realm" / folder / "build.json").exists() for folder in re.findall(r"\]\(((?:\w+/)?results)/", row))}
-    named = {area for cell in re.findall(r"^\| (`[^|]*) \|", missing, re.M) for area in re.findall(r"`(\w+)`", cell)}
-    outside = (named | set(rows)) - recorded
-    if len(rows) != listed or len(recorded) + len(outside) != known:
-        raise ValueError(f"realm/PROGRESS.md lists {len(rows)} playable areas and {len(outside)} others, but states {listed} of {known}")
-    return {"areas": known, "areas_playable": len(recorded), "areas_outside": len(outside), "areas_missing": sorted(outside)}
+    if len(rows) != known or len(recorded) != known:
+        raise ValueError(f"realm/PROGRESS.md lists {len(rows)} areas, {len(recorded)} of them with a record, but states all {known}")
+    unfinished = re.findall(r"^\| `(\w+)` \|", missing, re.M)
+    reports = sorted(ROOT.glob("realm/*/results/REPORT.md"))
+    return {
+        "areas": known,
+        "areas_unfinished": sorted(unfinished),
+        "areas_without_record": [p.parent.parent.name for p in reports if not (p.parent / "build.json").exists()],
+    }
 
 
 def bosses() -> dict:
@@ -287,6 +332,19 @@ def bosses() -> dict:
         "boss_damaged_sets": sum(games["refused"].values()),
         "boss_kills": stress["kills_between_files"],
         "boss_players_at_once": stress["fighters"],
+    }
+
+
+def original_server() -> dict:
+    """How fast the original server answered on its own, with one player and with a thousand."""
+    folder = ROOT / "online" / "reference" / "measurements"
+    one, many = (json.loads((folder / name).read_text(encoding="utf-8")) for name in ("1.json", "1000.json"))
+    return {
+        "original_players": many["players"],
+        "original_ms_one": round(one["combined"]["p50Ms"], 1),
+        "original_ms_many": round(many["combined"]["p50Ms"]),
+        "original_requests_s_one": round(one["combined"]["requestsPerSec"]),
+        "original_requests_s_many": round(many["combined"]["requestsPerSec"]),
     }
 
 
@@ -326,11 +384,11 @@ def original() -> dict:
 def compute() -> dict:
     groups, rows = crates(), releases()
     first, last = rows[0], rows[-1]
-    game, app, engine = groups["game"], groups["application"], groups["engine"]
+    game, app, online, engine = (groups[key] for key in ("game", "application", "online", "engine"))
     bare = [c for c in game if not c["clauses"]]
     by_hand = [c for c in game if c["clauses"] and c["hand_proofs"]]
     loops = [c for c in game if c["clauses"] and c["loop_facts"] and not c["hand_proofs"]]
-    with_faults = [r for r in rows if r["faults"] is not None]
+    with_faults = [r for r in rows if r["faults"] is not None and r["area"] not in COUNTED_WITH_THE_WIKI]
     checked = [r for r in rows if r["check_wall_s"]]
     unsplit = max((r for r in checked if not r["check_summed_s"]), key=lambda r: r["check_wall_s"])
     slow = [r["slowest_ms"] for r in rows if "slowest_ms" in r]
@@ -346,7 +404,7 @@ def compute() -> dict:
         "binary_kib_last": round(last["binary_bytes"] / 1024),
         "binary_growth": round(last["binary_bytes"] / first["binary_bytes"], 1),
         "sources_last": last["sources"],
-        "releases_with_fault_counts": len(with_faults),
+        "releases_with_fault_counts": len({(r["native_tests"], r["binary_bytes"]) for r in with_faults}),
         "faults_added": sum(r["faults"] for r in with_faults),
         "witnesses_added": sum(r["witnesses"] or 0 for r in with_faults),
         "faults_refused_last": last["check_faults_refused"],
@@ -355,12 +413,14 @@ def compute() -> dict:
         "check_longest_release": unsplit["area"],
         "check_minutes_last": round(last["check_wall_s"] / 60),
         "check_summed_minutes_last": round(last["check_summed_s"] / 60),
+        "check_parts_last": last["check_parts"],
         "build_s_first": round(first["longest_build_s"]),
         "build_s_last": round(last["longest_build_s"]),
         "sources_first": first["sources"],
         "build_peak_gib_first": round(first["build_peak_kib"] / 2**20, 1),
         "build_peak_gib_last": round(last["build_peak_kib"] / 2**20, 1),
         "slowest_request_ms_high": round(max(slow), 1),
+        "slowest_request_release": max((r for r in rows if "slowest_ms" in r), key=lambda r: r["slowest_ms"])["area"],
         "slowest_request_ms_median": round(statistics.median(slow), 1),
         "fastest_request_ms_low": round(min(fast), 2),
         "server_peak_kib_first": first.get("server_peak_kib"),
@@ -387,18 +447,25 @@ def compute() -> dict:
         "app_test_lines": total(app, "test_lines"),
         "largest_app_file_lines": max(c["largest_file_lines"] for c in app),
         "native_test_lines": total(game + app, "test_lines"),
+        "online_crates": len(online),
+        "online_clauses": total(online, "clauses"),
+        "online_code_lines": total(online, "code_lines"),
+        "online_spec_lines": total(online, "spec_lines"),
+        "online_proof_lines": total(online, "proof_lines"),
+        "online_test_lines": total(online, "test_lines"),
         "engine_crates": len(engine),
         "engine_clauses": total(engine, "clauses"),
         "engine_code_lines": total(engine, "code_lines"),
         "engine_spec_lines": total(engine, "spec_lines"),
         "engine_proof_lines": total(engine, "proof_lines"),
         "engine_test_lines": total(engine, "test_lines"),
-        "all_clauses": total(game + app + engine, "clauses"),
+        "all_clauses": total(game + app + online + engine, "clauses"),
         "driver_lines": tree_lines(ROOT / "realm" / "checks", "*.py")
         + tree_lines(ROOT / "realm" / "checks", "*.mjs"),
         **cited(),
         **areas(),
         **bosses(),
+        **original_server(),
         **findings(),
         **original(),
         "crates": groups,
@@ -441,9 +508,15 @@ def areas_page(data: dict) -> str:
             f"{cell(r['build_peak_kib'] / 2**20, 1)} | {cell(r['check_wall_s'])} | {cell(r['check_faults_refused'])} | "
             f"{cell(r.get('fastest_ms'), 2)} | {cell(r.get('slowest_ms'), 2)} | {cell(r.get('server_peak_kib'))} |"
         )
+    out += [
+        "",
+        "These areas came with the last release of the table. They have a report and no build record of their own: "
+        + ", ".join(f"[{area}](../realm/{area}/results/REPORT.md)" for area in data["areas_without_record"]) + ".",
+    ]
     titles = {
         "game": "Game packages under `realm/`",
         "application": "The application",
+        "online": "Base libraries for an online server under `realm/`, not used by the game",
         "engine": "Engine studies at the repository root",
     }
     for key, title in titles.items():
