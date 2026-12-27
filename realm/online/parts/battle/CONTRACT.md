@@ -60,4 +60,8 @@ installs `rattle.room_fights` under a transaction lock. The public schema stays 
 Room play accepts the catalog of siteplay, at most five living enemies at entry. Gear, effects
 and consumables must be representable by the kernel. A custom mob absent from the roster cannot
 be played. Room logs for special actions and effects still need comparison beyond the recorded
-basic attacks. The kernel has one guild modifier per stat and no separate quest scroll input.
+basic attacks. In ordinary combat the defence scroll is applied
+after the guild bonus rounds. The kernel shares one multiplier for physical and magical defence. While
+a scroll raises armour this can also raise magical defence, unlike the original. Practice has no scrolls.
+On recovery/resolve-twice either seed can win. The losing request sees a deleted site (404) instead
+of the original concurrent failure (500). Only the winner pays and earns rewards.

@@ -481,13 +481,12 @@ pub fn items(tx: &mut Tx<'_>, ids: &[String], slots: Option<&[(String, String)]>
         return Ok(Vec::new());
     }
     let id_vec = ids.to_vec();
-    let sql = format!(
-        "SELECT {JOINED_ITEM_COLS} \
-         FROM public.items i \
-         JOIN public.item_templates t ON t.id = i.template_id \
-         WHERE i.id = ANY($1::text[])"
-    );
-    let item_rows = tx.ask(&sql, &[&id_vec])?;
+    // The original reads the items alone, so they come in the order of their own table.
+    let sql = format!("{} WHERE id = ANY($1::text[])", rows::items::TABLE.select());
+    let owned = tx.ask(&sql, &[&id_vec])?.iter().map(Item::read).collect::<Work<Vec<_>>>()?;
+    let keys: Vec<String> = owned.iter().map(|item| item.template_id.clone()).collect();
+    let sql = format!("{} WHERE id = ANY($1::text[])", rows::item_templates::TABLE.select());
+    let templates = tx.ask(&sql, &[&keys])?.iter().map(ItemTemplate::read).collect::<Work<Vec<_>>>()?;
     let owned_slots: Vec<(String, String)>;
     let slot_pairs: &[(String, String)] = if let Some(pairs) = slots {
         pairs
@@ -505,11 +504,11 @@ pub fn items(tx: &mut Tx<'_>, ids: &[String], slots: Option<&[(String, String)]>
         owned_slots = pairs;
         &owned_slots
     };
-    let mut out = Vec::with_capacity(item_rows.len());
-    for row in &item_rows {
-        let (item, template) = read_joined(row, 0)?;
+    let mut out = Vec::with_capacity(owned.len());
+    for item in &owned {
+        let template = templates.iter().find(|t| t.id == item.template_id).ok_or(Fault::BadRow)?;
         let slot = slot_pairs.iter().find(|(iid, _)| iid == &item.id).map(|(_, s)| s.as_str());
-        out.push(item_dto(&item, &template, slot)?);
+        out.push(item_dto(item, template, slot)?);
     }
     Ok(out)
 }
