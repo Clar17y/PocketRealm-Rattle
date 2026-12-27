@@ -122,9 +122,19 @@ fn latest_round(tx: &mut Tx<'_>) -> Work<Option<RouletteRound>> {
     tx.ask(&query, &[])?.get(0).map(RouletteRound::read).transpose()
 }
 
+pub(super) fn bet_locks(db: &mut Base, as_of: u64) -> Work<Locks> {
+    // Take the round before the player. SHARE conflicts with the draw's NO KEY UPDATE.
+    let now = i64::try_from(as_of).map_err(|_| Fault::BadRow)?;
+    let running = db.ask("SELECT id FROM roulette_rounds WHERE result IS NULL
+        AND started_at + interval '60 seconds' > timestamp 'epoch' + $1::bigint * interval '1 ms'
+        ORDER BY spin_number DESC LIMIT 1 FOR SHARE", &[&now])?;
+    if !running.is_empty() { return Ok(Locks::default()); }
+    wheel_locks(db, false, as_of)
+}
+
 pub(super) fn wheel_locks(db: &mut Base, due: bool, as_of: u64) -> Work<Locks> {
     let mut roots = vec![Root::Slot(ROULETTE_SLOT_KEY)];
-    // The slot serializes creation and wagers. Only a draw needs the other bettors.
+    // The slot serializes creation and turnover. Only a draw needs the other bettors.
     let now = i64::try_from(as_of).map_err(|_| Fault::BadRow)?;
     let rows = db.ask("SELECT id FROM roulette_rounds WHERE result IS NULL
         AND started_at + interval '60 seconds' <= timestamp 'epoch' + $1::bigint * interval '1 ms'
@@ -153,7 +163,7 @@ pub(super) fn wheel_roster(db: &mut Base, roots: &[Root], base_players: &[String
 /// Settle an expired unresolved roulette round once under lock.
 /// Called by both HTTP handlers and the periodic clock thread.
 fn settle_round(tx: &mut Tx<'_>, round: &RouletteRound, live: &mut Vec<Live>) -> Work<i32> {
-    // The deadline may have passed while waiting for the slot.
+    // If the deadline passed while waiting, restart instead of upgrading a shared lock.
     if !tx.roots.contains(&Root::Wheel(round.id.clone())) { return Err(Fault::Replan); }
     let bet_rows = tx.ask(
         "SELECT b.id, b.player_id, p.username, b.bet_type, b.bet_value, b.amount \

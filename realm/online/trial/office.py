@@ -383,7 +383,7 @@ def wheel_retry(s):
     print("result and phase both delivered after pre-COMMIT cut")
 
 
-def independent_bet(s):
+def independent_bet(s, pool):
     sql("UPDATE roulette_rounds SET started_at=started_at-interval '10 seconds', resolved_at=resolved_at-interval '10 seconds'")
     bet = {"betType": "red", "betValue": "red", "amount": 10}
     assert s.ask("POST", WHEEL + "bet", player(1), bet)[0] == 200
@@ -392,9 +392,71 @@ def independent_bet(s):
         holder.ask(f"BEGIN; SELECT id FROM players WHERE id='{player(1)}' FOR UPDATE;")
         status, body, _ = s.ask("POST", WHEEL + "bet", player(2), bet)
         assert status == 200, (status, body)
+        pending = pool.submit(s.ask, "POST", WHEEL + "bet", player(1), bet)
+        waits()
+        # The waiting wager already excludes a draw, but another wager can finish on this same server.
+        assert not holder.ask("SELECT id FROM roulette_rounds WHERE result IS NULL FOR NO KEY UPDATE SKIP LOCKED;"), \
+            "wager did not take the round before the player"
+        second = pool.submit(s.ask, "POST", WHEEL + "bet", player(2), bet)
+        status, again, _ = second.result(timeout=2)
+        assert status == 200 and again["roundId"] == body["roundId"] and not pending.done(), again
     finally:
         holder.close()
-    print("open betting does not wait on the previous bettor")
+    assert pending.result()[0] == 200
+    print("a wager blocked on its player excludes a draw but leaves other players free")
+
+
+def crowded_wheel(program):
+    # Keep the HTTP clock in the betting window. Only the periodic worker sees the deadline.
+    sql("""UPDATE roulette_rounds SET started_at=started_at-interval '10 seconds', resolved_at=resolved_at-interval '10 seconds';
+           UPDATE players SET current_zone_id='town',gold=10000 WHERE username IN
+               (SELECT 'Trial'||i FROM generate_series(101,300) i)""")
+    people = range(101, 301)
+    spots = (("red", "red"), ("black", "black"), ("straight", "0"))
+    with server(program, WORKERS=12, PER_ADDRESS=2048) as app, ThreadPoolExecutor(96) as pool:
+        for i in people:
+            app.tokens[player(i)] = token(player(i), accountId=f"account-{i}", username=f"Trial{i}")
+        status, page, _ = app.ask("GET", WHEEL + "round", player(101))
+        assert status == 200 and page["phase"] == "betting", page
+
+        def place(i):
+            kind, value = spots[i % 3]
+            return app.ask("POST", WHEEL + "bet", player(i), {"betType": kind, "betValue": value, "amount": 100},
+                           headers={"x-forwarded-for": f"192.0.2.{i - 100}"})
+
+        for i, (status, body, _) in zip(people, pool.map(place, people)):
+            assert status == 200 and body["roundId"] == page["roundId"] and body["goldRemaining"] == 9900, (i, status, body)
+
+        # Pause the draw after it locks the round, before it can pay. Race a second wave against it.
+        holder = Session()
+        try:
+            holder.ask(f"BEGIN; SELECT id FROM players WHERE id='{player(101)}' FOR UPDATE;")
+            tick = str(time.time_ns() // 1_000_000 + 61000)
+            draw = pool.submit(subprocess.run, ["./bin/office_clock", tick, "retry"], check=True, timeout=30)
+            waits()
+            assert not holder.ask("SELECT id FROM roulette_rounds WHERE result IS NULL FOR SHARE SKIP LOCKED;")
+            late = [pool.submit(place, i) for i in people]
+            waits(2)
+        finally:
+            holder.close()
+        draw.result()
+        for i, job in zip(people, late):
+            status, body, _ = job.result()
+            assert status == 400 and body["error"]["code"] == "BETTING_CLOSED", (i, status, body)
+            assert body["error"]["message"] == "Betting window closed", body
+
+    rows = sql("""SELECT p.id,b.round_id,b.bet_type,b.bet_value,b.amount,b.payout,p.gold,s.total_bets_placed,s.total_gold_wagered
+                  FROM players p JOIN roulette_bets b ON b.player_id=p.id JOIN player_stats s ON s.player_id=p.id
+                  WHERE p.username IN (SELECT 'Trial'||i FROM generate_series(101,300) i) ORDER BY p.id""")
+    assert len(rows) == 200, len(rows)
+    result, = sql("SELECT result FROM roulette_rounds ORDER BY spin_number DESC LIMIT 1")[0]
+    number = int(result)
+    red = number in (1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36)
+    paid = (200 if red else 0, 200 if number and not red else 0, 3600 if not number else 0)
+    for i, row in zip(people, rows):
+        payout = paid[i % 3]
+        assert row == [player(i), page["roundId"], *spots[i % 3], "100", str(payout), str(9900 + payout), "1", "100"], row
+    print("200 bets settled once, 200 closed refusals, wagered 20000, paid", sum(int(row[5]) for row in rows))
 
 
 def capped(s):
@@ -423,6 +485,11 @@ def main(program):
     with server(program, proxy.url, WORKERS=4) as s, server(program, WORKERS=4) as other, ThreadPoolExecutor(20) as pool:
         client(s)
         client(other)
+        if "wheel" in sys.argv[2:]:
+            independent_bet(s, pool)
+            wheel_retry(s)
+            crowded_wheel(program)
+            return
         absent = player(7400)
         s.tokens[absent] = token(absent, accountId="account-1")
         for path, payload in [("/api/v1/casino/exchange", {"turns": 10}),
@@ -444,10 +511,11 @@ def main(program):
         busy_pair(s)
         empty_board(s)
         own_season(s)
-        independent_bet(s)
+        independent_bet(s, pool)
         wheel_retry(s)
         large(s)
         capped(s)
+    crowded_wheel(program)
 
 
 if __name__ == "__main__":
