@@ -210,6 +210,26 @@ def test_midnight_and_monday_rollovers(s):
     print("ok midnight and Monday rollovers")
 
 
+def test_order_and_title(s):
+    who = player(701)
+    st, body, _ = s.ask("GET", "/api/v1/quests", who)
+    assert st == 200, body
+    daily = [q for q in body["quests"] if q["cadence"] == "daily"]
+    times = [q["assignedAt"] for q in daily]
+    assert times == ["2026-06-17T12:00:00.003Z", "2026-06-17T12:00:00.002Z", "2026-06-17T12:00:00.001Z"], times
+    assert body["quests"][-1]["cadence"] == "weekly" and body["quests"][-1]["assignedAt"] == "2026-06-17T12:00:00.000Z"
+    sql(f"UPDATE player_quests SET current_value=1 WHERE id='{daily[0]['id']}'")
+    again = s.ask("GET", "/api/v1/quests", who)[1]
+    assert [q["id"] for q in body["quests"]] == [q["id"] for q in again["quests"]]
+    title = "/api/v1/achievements/title"
+    assert s.ask("PUT", title, who, {"achievementId": ""})[:2] == (200, {"activeTitle": ""})
+    assert sql(f"SELECT active_title='' FROM players WHERE id='{who}'") == [["t"]]
+    assert s.ask("PUT", title, who, {"achievementId": None})[:2] == (200, {"activeTitle": None})
+    assert sql(f"SELECT active_title IS NULL FROM players WHERE id='{who}'") == [["t"]]
+    assert s.ask("PUT", title, player(90001), {"achievementId": None})[0] == 500
+    print("ok daily order after updates, empty and null titles, missing player")
+
+
 def test_multi_player_token_conservation(s):
     seed_shop_items()
     actors = [player(620 + i) for i in range(4)]
@@ -433,6 +453,7 @@ if __name__ == "__main__":
         # These batches share the database. Reset the per-address window between
         # them because the fixed clock never advances.
         with server(standstill_bin) as s:
+            test_order_and_title(s)
             test_rankings_ties_and_crowns(s)
         with server(standstill_bin) as s:
             test_weekly_crowns(s)

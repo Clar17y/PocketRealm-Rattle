@@ -8,6 +8,8 @@ use json::{Json, object};
 use rows::Record;
 
 mod actions;
+mod load;
+pub use load::{book, gear, slot};
 mod loot;
 mod wire;
 mod rules;

@@ -2,8 +2,7 @@
 import {isUtf8} from 'node:buffer';
 import {compare} from './live_compare.mjs';
 
-const key = Buffer.from('37fa213d', 'hex');
-function frame(op, data, masked = true) {
+function frame(op, data, masked = true, key = Buffer.from('37fa213d', 'hex')) {
   const bytes = Buffer.from(data);
   const n = bytes.length;
   const head = Buffer.alloc(n <= 125 ? 2 : n <= 65535 ? 4 : 10);
@@ -60,6 +59,9 @@ function test(wire, limit = 1000000, splits = []) {
   const expected = read(wire, limit);
   const parts = [0, ...splits, wire.length];
   rows.push([[limit, ...parts.slice(1).map((end, i) => wire.subarray(parts[i], end).toString('hex'))].join(' '), expected]);
+}
+for (const mask of ['00000000', 'ffffffff', '00010203', '8055aa01']) {
+  test(frame(129, 'split mask', true, Buffer.from(mask, 'hex')), 10, [2, 3, 5, 7, 11]);
 }
 for (let op = 0; op < 256; ++op) {
   for (const data of [[], [0xff], [3, 232], Buffer.alloc(126)]) test(frame(op, data));

@@ -1,0 +1,12 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "rounds_clock",
+    deps = [
+        "//realm/online/base:onlinebase",
+        "//realm/online/parts/rounds:onlinerounds",
+        "//realm/online/works:onlineworks",
+        "//realm/storage/client:storageclient",
+        "@rattle//library/std",
+    ],
+)

@@ -28,7 +28,7 @@ const PROBE: u64 = 10_000;
 const BATCH: usize = 128;
 /// A message before the sign-in. The longest token fits into it.
 const EARLY: usize = 20 * 1024;
-/// Sessions without a sign-in. A new one takes the place of the oldest.
+/// Sessions without a sign-in. Evict from the most represented address first.
 const STRANGERS: usize = 256;
 /// Sessions of one player.
 const DEVICES: usize = 8;
@@ -46,7 +46,7 @@ pub struct Time {
 pub enum Input {
     Tick,
     /// New session. Both identifiers must be fresh and unpredictable.
-    Open { ticket: Ticket, websocket: bool, sid: String, socket: String },
+    Open { ticket: Ticket, address: u128, websocket: bool, sid: String, socket: String },
     Poll(Ticket, String),
     /// Optional reservation when POST headers arrive separately from the body.
     Begin(Ticket, String),
@@ -155,7 +155,27 @@ impl Hub {
 
     pub fn count(&self) -> usize { self.sessions.len() }
 
-    fn open(&mut self, ticket: Ticket, websocket: bool, sid: String, socket: String) {
+    fn evict(&mut self) {
+        let mut counts = BTreeMap::new();
+        let mut most = 0usize;
+        for session in &self.sessions {
+            if session.stranger() {
+                let n = counts.get(&session.address).copied().unwrap_or(0usize).saturating_add(1);
+                counts.insert(session.address, n);
+                most = most.max(n);
+            }
+        }
+        // Sessions stay in opening order. A tie goes to the oldest across the tied addresses.
+        for session in &mut self.sessions {
+            if session.stranger() && counts.get(&session.address).copied() == Some(most) {
+                session.abort(1000, &mut self.ctx);
+                break;
+            }
+        }
+        self.sessions.retain(|s| !s.done);
+    }
+
+    fn open(&mut self, ticket: Ticket, address: u128, websocket: bool, sid: String, socket: String) {
         if sid.is_empty() || socket.is_empty() || sid == socket
             || self.sessions.iter().any(|s| s.sid == sid || s.socket == socket || s.sid == socket || s.socket == sid) {
             self.ctx.error(ticket, 3);
@@ -164,14 +184,13 @@ impl Hub {
         // Whoever never signs in cannot keep others out.
         let strangers = self.sessions.iter().filter(|s| s.stranger()).count();
         if strangers >= STRANGERS || self.sessions.len() >= self.limit {
-            if let Some(oldest) = self.sessions.iter_mut().find(|s| s.stranger()) { oldest.abort(1000, &mut self.ctx); }
-            self.sessions.retain(|s| !s.done);
+            self.evict();
         }
         if self.sessions.len() >= self.limit {
             self.ctx.error(ticket, 3);
             return;
         }
-        self.sessions.push(Session::open(ticket, websocket, sid, socket, &mut self.ctx));
+        self.sessions.push(Session::open(ticket, address, websocket, sid, socket, &mut self.ctx));
     }
 
     // The packet of a disconnect tells the oldest device not to come back. Otherwise they would take turns.
@@ -250,7 +269,7 @@ impl Hub {
         }
         match input {
             Input::Tick => {}
-            Input::Open { ticket, websocket, sid, socket } => self.open(ticket, websocket, sid, socket),
+            Input::Open { ticket, address, websocket, sid, socket } => self.open(ticket, address, websocket, sid, socket),
             Input::Poll(ticket, sid) => self.request(ticket, &sid, Request::Poll),
             Input::Begin(ticket, sid) => self.request(ticket, &sid, Request::Begin),
             Input::Post(ticket, sid, body) => self.request(ticket, &sid, Request::Post(body)),

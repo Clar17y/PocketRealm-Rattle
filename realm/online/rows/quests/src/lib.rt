@@ -5,8 +5,8 @@
 pub mod combat_templates {
     use rowbase::*;
     table!(CombatTemplate, "combat_templates",
-        "id,player_id,name,is_active,(extract(epoch from created_at)*1000)::bigint AS created_at,\
-        (extract(epoch from updated_at)*1000)::bigint AS updated_at",
+        "id,player_id,name,is_active,(extract(epoch from created_at)*1000)::bigint AS rattle_created_at,\
+        (extract(epoch from updated_at)*1000)::bigint AS rattle_updated_at",
         [];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
         1 player_id PLAYER_ID: String, req text, "player_id", "text", 0, Required, "text NOT NULL -";
@@ -41,8 +41,8 @@ pub mod skill_point_allocations {
     use rowbase::*;
     table!(SkillPointAllocation, "skill_point_allocations",
         "id,player_id,allocations::text AS allocations,\
-        (extract(epoch from created_at)*1000)::bigint AS created_at,\
-        (extract(epoch from updated_at)*1000)::bigint AS updated_at",
+        (extract(epoch from created_at)*1000)::bigint AS rattle_created_at,\
+        (extract(epoch from updated_at)*1000)::bigint AS rattle_updated_at",
         ["player_id"];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
         1 player_id PLAYER_ID: String, req text, "player_id", "text", 0, Required, "text NOT NULL -";
@@ -55,7 +55,7 @@ pub mod skill_point_allocations {
 pub mod pvp_scout_logs {
     use rowbase::*;
     table!(PvpScoutLog, "pvp_scout_logs",
-        "id,scouter_id,target_id,is_read,(extract(epoch from created_at)*1000)::bigint AS created_at",
+        "id,scouter_id,target_id,is_read,(extract(epoch from created_at)*1000)::bigint AS rattle_created_at",
         [];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
         1 scouter_id SCOUTER_ID: String, req text, "scouter_id", "text", 0, Required, "text NOT NULL -";
@@ -68,8 +68,8 @@ pub mod pvp_scout_logs {
 pub mod roulette_rounds {
     use rowbase::*;
     table!(RouletteRound, "roulette_rounds",
-        "id,spin_number,result,(extract(epoch from started_at)*1000)::bigint AS started_at,\
-        (extract(epoch from resolved_at)*1000)::bigint AS resolved_at",
+        "id,spin_number,result,(extract(epoch from started_at)*1000)::bigint AS rattle_started_at,\
+        (extract(epoch from resolved_at)*1000)::bigint AS rattle_resolved_at",
         [];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
         1 spin_number SPIN_NUMBER: i32, req int, "spin_number", "integer", 0, Database,
@@ -99,10 +99,10 @@ pub mod player_quests {
     use rowbase::*;
     table!(PlayerQuest, "player_quests",
         "id,player_id,quest_key,cadence,target_value,current_value,reward_amount,status,filter_value,\
-        (extract(epoch from assigned_at)*1000)::bigint AS assigned_at,\
-        (extract(epoch from expires_at)*1000)::bigint AS expires_at,\
-        (extract(epoch from completed_at)*1000)::bigint AS completed_at,\
-        (extract(epoch from claimed_at)*1000)::bigint AS claimed_at",
+        (extract(epoch from assigned_at)*1000)::bigint AS rattle_assigned_at,\
+        (extract(epoch from expires_at)*1000)::bigint AS rattle_expires_at,\
+        (extract(epoch from completed_at)*1000)::bigint AS rattle_completed_at,\
+        (extract(epoch from claimed_at)*1000)::bigint AS rattle_claimed_at",
         [];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
         1 player_id PLAYER_ID: String, req text, "player_id", "text", 0, Required, "text NOT NULL -";
@@ -123,8 +123,8 @@ pub mod player_quests {
 pub mod player_quest_state {
     use rowbase::*;
     table!(PlayerQuestState, "player_quest_state",
-        "id,player_id,(extract(epoch from last_daily_reset)*1000)::bigint AS last_daily_reset,\
-        (extract(epoch from last_weekly_reset)*1000)::bigint AS last_weekly_reset,daily_bonus_claimed,\
+        "id,player_id,(extract(epoch from last_daily_reset)*1000)::bigint AS rattle_last_daily_reset,\
+        (extract(epoch from last_weekly_reset)*1000)::bigint AS rattle_last_weekly_reset,daily_bonus_claimed,\
         rerolls_used,quest_tokens",
         ["player_id"];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
@@ -165,7 +165,7 @@ pub mod shop_items {
 pub mod player_shop_purchases {
     use rowbase::*;
     table!(PlayerShopPurchase, "player_shop_purchases",
-        "id,player_id,shop_item_id,(extract(epoch from purchased_at)*1000)::bigint AS purchased_at",
+        "id,player_id,shop_item_id,(extract(epoch from purchased_at)*1000)::bigint AS rattle_purchased_at",
         [];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
         1 player_id PLAYER_ID: String, req text, "player_id", "text", 0, Required, "text NOT NULL -";
@@ -179,7 +179,7 @@ pub mod player_buffs {
     use rowbase::*;
     table!(PlayerBuff, "player_buffs",
         "id,player_id,buff_type,remaining_uses,bonus_value,shop_item_id,\
-        (extract(epoch from created_at)*1000)::bigint AS created_at",
+        (extract(epoch from created_at)*1000)::bigint AS rattle_created_at",
         ["player_id+buff_type"];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
         1 player_id PLAYER_ID: String, req text, "player_id", "text", 0, Required, "text NOT NULL -";

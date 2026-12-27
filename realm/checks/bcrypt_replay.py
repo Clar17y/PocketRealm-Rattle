@@ -1,7 +1,6 @@
 """python3 -W ignore realm/checks/bcrypt_replay.py PROBE [COUNT]
 
-Compare hashes with the C library's crypt, an implementation of its own. It stops at a zero byte, so no password here
-has one. Then ask whether each hash belongs to its password and to a changed one.
+Compare hashes with the C library's crypt, an implementation of its own. It stops at a zero byte, so check embedded zeros by comparing equivalent 72-byte password streams. Then ask whether each hash belongs to its password and to a changed one.
 """
 
 import crypt
@@ -43,10 +42,17 @@ for i in range(count):
         same = (other.encode() + b"\0")[:72] == (password.encode() + b"\0")[:72]
         lines.append(f"MATCH\t{other.encode().hex()}\t{stored}")
         expected.append(str(same).lower())
+# Repeating a shorter password including its terminator gives the same first 72 bytes.
+for text in ("", "abc", "pocket"):
+    salt = bytes(make.randrange(256) for _ in range(16))
+    stored = crypt.crypt(text, "$2b$10$" + base64(salt))
+    repeated = ((text.encode() + b"\0") * 72)[:72]
+    lines += [f"HASH\t{repeated.hex()}\t{salt.hex()}\t10", f"MATCH\t{repeated.hex()}\t{stored}"]
+    expected += [stored, "true"]
 got = ask(lines)
 assert len(got) == len(expected), (len(got), len(expected))
 wrong = [case for case in zip(lines, expected, got) if case[1] != case[2]]
 for case in wrong[:5]:
-    print(*case, sep="\n  ", file=sys.stderr)
-print(json.dumps({"cases": len(lines), "passwords": count, "different": len(wrong)}))
+    print("different at case", lines.index(case[0]) + 1, file=sys.stderr)
+print(json.dumps({"cases": len(lines), "passwords": count + 3, "different": len(wrong)}))
 sys.exit(bool(wrong))

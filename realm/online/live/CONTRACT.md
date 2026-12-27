@@ -17,7 +17,9 @@ in order before the next input. Report lost streams and requests with Gone.
 - 25 s to a ping, 20 s for its pong, 45 s for initial authentication.
   The JWT key and time are supplied by the application. The same HS256 token
   shapes as realm/jwt are accepted, including a refresh token. A refused
-  connection has no rooms. The expiry delay is capped at 2147483647 ms.
+  connection has no rooms. After three authentication refusals on one session, even
+  across an upgrade or in one batch, send the final refusal and close. A polling client
+  has up to 20 seconds to collect the terminal packets and cannot send another CONNECT. The expiry delay is capped at 2147483647 ms.
 - Each authenticated socket belongs to its account, player and chat:world.
   Lookup asks the application for current zone and guild by player. Send back
   Membership with the exact socket and serial, or None on failure. At most
@@ -40,8 +42,10 @@ in order before the next input. Report lost streams and requests with Gone.
   41, then closes. Pending terminal polling data expires after 20 seconds.
 
 Resource limits beyond the original are explicit. The caller bounds sessions.
-At most 256 sessions are without a sign-in. The oldest of them ends when another
-one opens, also when all places are taken. A player has at most 8 sessions. The
+At most 256 sessions are without a sign-in. At admission, if this pool or the entire hub
+is full, end the oldest such session among the addresses tied for the largest number
+of them. Use the address at opening through all polls and upgrades. A fully signed-in
+hub cannot be displaced. The door limits new sessions per address separately. A player has at most 8 sessions. The
 ninth ends the oldest with 41, after which the original's client does not come back
 by itself. All sessions of a player together send at most 20 events within ten
 seconds, whatever they are. The next ones get chat:error RATE_LIMITED here and the
@@ -54,6 +58,11 @@ checks per socket, 16 KiB tokens, 256-byte channel and zone IDs and 256 cached
 pins of at most 16 KiB each. An overflowing polling queue closes just its owner.
 A full lookup queue drops new lookup requests. WebSocket output is handed off
 immediately and the door bounds outstanding writes.
+
+Outside the website protocol, an unsolicited pong or numeric event name closes the session.
+Empty sid gives code 1. A missing WebSocket upgrade gives code 3 before looking up the sid.
+The original libraries may ignore the former packets, treat empty sid as absent and
+check an unknown sid first (code 1). These package behaviours have not been measured here.
 
 The pure crate requires panic freedom on every production function. Only
 heartbeat intervals and the polling byte admission predicate have functional

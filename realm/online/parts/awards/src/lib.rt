@@ -9,7 +9,7 @@ mod rules;
 mod shop;
 mod weekly;
 
-pub use weekly::weekly;
+pub use weekly::{weekly, weekly_tick, weekly_pieces};
 
 use api::routes::{Method, Route};
 use api::{Input, Refusal};
@@ -85,7 +85,7 @@ pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, se
         (Method::Post, "/api/v1/achievements/:id/claim", Input::Id { id }) => Action::AchievementClaim(id.clone()),
         (Method::Get, "/api/v1/achievements/title", Input::Empty) => Action::TitleGet,
         (Method::Put, "/api/v1/achievements/title", Input::Title { achievement_id }) => {
-            let target = achievement_id.clone().flatten().filter(|s| !s.is_empty());
+            let target = achievement_id.clone().flatten();
             Action::TitleSet(target)
         }
         (Method::Get, "/api/v1/shop", Input::Empty) => Action::ShopList,

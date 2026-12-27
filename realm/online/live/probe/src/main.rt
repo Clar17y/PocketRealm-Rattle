@@ -15,7 +15,7 @@ fn input(hub: &Hub, fields: &[&str]) -> Option<Input> {
     Some(match fields {
         ["tick"] => Input::Tick,
         ["open", id, socket] => Input::Open {
-            ticket: id.parse().ok()?, websocket: true, sid: format!("sid-{socket}"), socket: socket.to_string(),
+            ticket: id.parse().ok()?, address: 0, websocket: true, sid: format!("sid-{socket}"), socket: socket.to_string(),
         },
         ["bytes", id, hex] => {
             let bytes = hex.as_bytes().chunks(2).map(|pair|
