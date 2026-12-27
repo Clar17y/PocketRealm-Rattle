@@ -102,3 +102,21 @@ REFERENCE_DRAINING=1. The first checks the fixture schema, then connects workers
 loopback port. Ready reports 503 error and full health reports 200 degraded. The second
 keeps the database connected and ready reports 503 shutting_down. Live stays 200 in both.
 The probes trial also disconnects a running server and checks that it recovers.
+
+Hosted startup requires a production origin list, one trusted proxy, a signing key and a secure
+database address unless private transport is explicitly enabled. Validate before opening the database.
+See [hosting](../HOSTING.md) for the network boundary and settings. Only the disposable loopback
+fixture with an ephemeral port keeps the development defaults and original lifetime parsing.
+The comparison executable accepts the passwordless local replay database.
+
+## Operator commands
+
+Only the live executable accepts commands. The health command connects to the configured
+listener and checks the HTTP status of GET /health/live. The check command needs the database
+settings alone. It checks the original columns, keys and enums first. In one repeatable read,
+read-only snapshot it scans the [numeric and structural bounds](src/sql/check.sql), looks up
+content in the rule catalogues, and checks combat slots and bonuses with the play adapters.
+It reports every failing key it finds without dumping row contents. A schema mismatch stops
+the row checks. It rolls back, never creates private tables, and never starts game jobs.
+Exit codes are 0 for clean, 1 for incompatible data or schema, 2 for incomplete inspection.
+This checks stored inputs. It cannot predict every combination of future actions or draws.
