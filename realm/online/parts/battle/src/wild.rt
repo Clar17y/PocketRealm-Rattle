@@ -56,8 +56,8 @@ fn injury(tx: &mut Tx<'_>, player: &str, mob: &Mob) -> Work<Option<PersistedMob>
     tx.ask(&sql, &[&player, &mob.zone_id, &mob.id])?.get(0).map(PersistedMob::read).transpose()
 }
 
-pub(super) fn encounter(tx: &mut Tx<'_>, player: &str, mob: &Mob) -> Work<Option<PersistedMob>> {
-    let Some(mut row) = injury(tx, player, mob)? else { return Ok(None); };
+pub(super) fn encounter(tx: &mut Tx<'_>, player: &str, mob: &Mob) -> Work<Option<(PersistedMob, u32)>> {
+    let Some(row) = injury(tx, player, mob)? else { return Ok(None); };
     let now = tx.now;
     let word = wilds::next(tx.rng.x);
     let check = escape::encounter(1, row.current_hp.max(0) as u32, row.max_hp.max(0) as u32,
@@ -65,8 +65,8 @@ pub(super) fn encounter(tx: &mut Tx<'_>, player: &str, mob: &Mob) -> Work<Option
     if check.deleted == 1 { row.delete(tx)?; }
     if check.used == 1 { tx.rng.unit(); }
     if check.returned == 0 { return Ok(None); }
-    row.current_hp = i32::try_from(check.returned).map_err(|_| Fault::BadRow)?;
-    Ok(Some(row))
+    // Regeneration belongs to the fight. A guarded delete needs the unchanged row.
+    Ok(Some((row, check.returned)))
 }
 
 pub(super) fn save(tx: &mut Tx<'_>, player: &str, mob: &Mob, hp: u32, max: u32) -> Work<()> {

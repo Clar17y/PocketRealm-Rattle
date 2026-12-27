@@ -367,10 +367,9 @@ fn opening_window_uses_the_ticket_address() {
     let (_b, b, _) = ask(&mut door, &from("192.0.2.7"));
     let (_c, c, _) = ask(&mut door, &from("192.0.2.8"));
     door.set_clock(std::sync::Arc::new(|| 0));
-    assert!(door.opening(a).is_none() && door.opening(b).is_none());
-    door.set_clock(std::sync::Arc::new(|| 999));
-    assert_eq!(door.opening(a).map(|answer| answer.status), Some(429));
-    assert!(door.opening(c).is_none());
-    door.set_clock(std::sync::Arc::new(|| 1000));
-    assert!(door.opening(a).is_none());
+    assert!(door.opening(a, 0).is_none() && door.opening(b, 0).is_none());
+    assert_eq!(door.opening(a, 999).map(|answer| answer.status), Some(429));
+    assert!(door.opening(c, 999).is_none());
+    // The replay freezes HTTP limits, but another second really passed for the live client.
+    assert!(door.opening(a, 1000).is_none());
 }
