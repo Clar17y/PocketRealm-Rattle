@@ -608,6 +608,12 @@ impl Realms {
     pub fn talk(&mut self, save: &Store, actor: u32, body: &str, time: u64, now: u64) -> Outcome<(u16, String)> {
         self.jobs(save, time)?;
         let talk = Talk::read(characters::submitted(Some(self.name(actor)?), body)?)?;
+        if self.office.paused() {
+            let own = self.playing(actor).scopes(actor);
+            let kind = if chat::access(talk.channel, talk.scope, own[1], own[2]) { talk.channel } else { WORLD };
+            let draft = Draft { text:&talk.text, refused:Some("GAME_PAUSED") };
+            return Ok((423, self.channel(save, actor, kind, Some(draft), time, now)?));
+        }
         let slot = actor as usize - 1;
         self.decided(save)?;
         let own = self.playing(actor).scopes(actor);
@@ -1093,6 +1099,37 @@ mod tests {
         assert_eq!(f.season("Spring", end + 4), 2);
         assert_eq!(f.join(1, 2, "Moss", end + 4), Ok(None));
         assert_eq!(f.game(2, 1).field.character_xp, 0);
+    }
+
+    #[test]
+    fn access_pause_preserves_chat_without_sending_or_marking() {
+        use crate::host_act::Deed;
+        use crate::host_store::Entry;
+        let mut f = Folder::new("paused-draft");
+        let rule = |f: &mut Folder, deed| f.host(|r, s| {
+            let entry = Entry { at:BORN, target:0, deed, effect:0, reason:String::new() };
+            r.office.rule(&mut r.home.parts(s).0, entry)
+        }).unwrap();
+        assert_eq!(f.message(2, 0, WORLD, 0, "hello", BORN).0, 200);
+        let unread = f.realms().unread_chat(1);
+        assert_eq!(unread[0], 1);
+        rule(&mut f, Deed::Pause);
+        let before = f.disk();
+        for (channel, scope, look) in [(WORLD, 0, 0), (WORLD, 0, 1), (GUILD, 1, 0)] {
+            let body = format!("player=Alder&rev=0&channel={channel}&scope={scope}&text=%3Ctag%3E%26&look={look}");
+            let (code, html) = f.host(|r, s| r.talk(s, 1, &body, BORN, BORN)).unwrap();
+            assert_eq!(code, 423);
+            assert!(html.contains("&lt;tag&gt;&amp;") && html.contains("paused") && !html.contains("<tag>"));
+            assert!(!html.contains(r#"name="channel" value="2""#));
+            assert!(before == f.disk());
+            assert_eq!(f.realms().unread_chat(1), unread);
+        }
+        rule(&mut f, Deed::Resume);
+        assert_eq!(f.message(1, 0, WORLD, 0, "%3Ctag%3E%26", BORN).0, 200);
+        let sent = f.disk();
+        assert!(sent != before);
+        assert_eq!(f.message(1, 0, WORLD, 0, "%3Ctag%3E%26", BORN).0, 200);
+        assert!(sent == f.disk());
     }
 
     #[test]

@@ -191,6 +191,20 @@ mod tests {
     }
 
     #[test]
+    fn access_rest_raises_the_need_before_rounding() {
+        let mut camp = crate::guild::tests::Camp::new("taxed-rest");
+        camp.guild(10);
+        let mut g = camp.game(2);
+        let at = camp.now;
+        camp.close();
+        g.hero.hp = g.view(at).unwrap().max_hp - 40;
+        let mut v = g.view(at).unwrap();
+        assert_eq!(rest(&g, &v, at), Ok(30));
+        v.turns = 23;
+        assert_eq!(rest(&g, &v, at), Ok(23));
+    }
+
+    #[test]
     fn only_changes_are_stored_and_every_record_has_one_form() {
         let fresh = Settings::new();
         assert_eq!((text(&fresh).as_str(), fresh.changes()), ("", 0));

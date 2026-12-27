@@ -830,7 +830,7 @@ mod tests {
         assert!(!valid(&g, &c));
         assert_eq!(record(&mut c, &g, &next, &receipt), Err("PROGRESS_LIMIT"));
         assert_eq!(record(&mut c, &next, &g, &receipt), Ok(0));
-        assert_eq!(record(&mut c, &g, &next, &Receipt::Rest(100)), Ok(0));
+        assert_eq!(record(&mut c, &g, &next, &Receipt::Rest(100, None)), Ok(0));
         assert_eq!(record(&mut c, &g, &next, &Receipt::WorldJourney), Err("INVALID_STATE"));
         assert_eq!(c, saved);
         let mut c = initial(&g);

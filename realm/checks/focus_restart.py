@@ -2,6 +2,7 @@
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
+from html import unescape
 from http.client import HTTPException
 from pathlib import Path
 import re
@@ -263,10 +264,13 @@ def interruption(app, counts, digest):
             page = a.page(a.request(EXPLORE, form)).html
             require("You triggered a world event" in page and "Prospecting for" in page, "focused find")
         after = {p.name: row[2] for p, row in party.saves(save).items()}
+    # The notice is published after the shared decision. Interrupted journeys
+    # resume that decision without repeating the announcement.
+    title, about = re.search(r"You triggered a world event: <b>([^<]+)</b> — ([^<]+) <a", page).groups()
+    message = f"New event in Forest Edge: {unescape(title)} — {unescape(about)}"
+    require(after.pop(events.CHAT) == events.announcements([(NOW, 0, message)])[events.CHAT], "one announcement")
     require({p for p in after.keys() | folder.keys() if folder.get(p) != after.get(p)}
-            == {events.EVENTS, events.FINDER, events.CHAT}, "two files and a notice")
-    # The World notice follows the event decision. Recovery only finishes the decision.
-    decided = folder | {p: after[p] for p in (events.EVENTS, events.FINDER)}
+            == {events.EVENTS, events.FINDER}, "only two files before the announcement")
     pending = events.events_file(events.QUIET, (1, 2500 | (32 << 16), 1, NOW, folder[events.FINDER]))
     with controlled(app[0]) as (command, hand):
         hand.clock(NOW)
@@ -281,13 +285,13 @@ def interruption(app, counts, digest):
                             pass
                         else:
                             raise AssertionError("answer before interruption")
-                expected = folder if wrote == 1 else decided
+                expected = folder if wrote == 1 else after
                 events.killed(save, expected | {events.EVENTS: pending}, False)
-                events.again(app, save, decided)
+                events.again(app, save, after)
                 with party.server(app, save, ("party",)) as live:
                     a = live.login(A, 4)
                     expect(a.request(EXPLORE, a.fields(3, tier=1, turns=2500, focus=32)), 409, "STALE_FORM")
-                    events.verify(save, decided)
+                    events.verify(save, after)
                 counts["kills"] += 1
                 counts["stale"] += 1
     digest.update(after[events.FINDER])

@@ -66,7 +66,7 @@ Invitations and recovery codes have no such limit. Each is a random number of 25
 
 **Recovery code.** It is valid for one hour, including the last millisecond, and only once. A new code replaces the previous one. A refused password does not use it up.
 
-**Session.** It ends 24 hours after its last use or 30 days after sign-in, whichever comes first. Every sign-in gets a new random cookie and form token. An account can have eight sessions. One more ends the session that has been unused for the longest time. Friends shows a member as online if one of their browsers asked for a page in the last five minutes. The original looks for an open connection instead.
+**Session.** It ends 24 hours after its last use or 30 days after sign-in, whichever comes first. Every sign-in gets a new random cookie and form token. An account can have eight sessions. One more ends the session that has been unused for the longest time. Friends shows a member as online if one of their browsers asked for a page in the last five minutes. The original looks for an open connection instead. Keep the last 64 sign-out explanations per member in memory. Check expiry before recording a password change. A member cookie lasts one extra day to carry the expiry explanation and grants no extra time to play.
 
 **Clock.** All these times stand still while the computer sleeps. A session, a lock or a code can therefore last longer than the clock on the wall says.
 
@@ -86,7 +86,7 @@ Invitations and recovery codes have no such limit. Each is a random number of 25
 | NPC Dialogue, Item Flavour Text, Bestiary Lore | on or off | on | None, these texts are not in this edition |
 | Seven push notifications | on or off | on | None, the game sends no notifications |
 
-The page offers only the settings with an effect. The rules and the save format cover all twenty, so another feature can add its control without a new format. The quick rest button restores the chosen share of missing health and all missing stamina and mana. Take the largest effective turn requirement of the three pools, raise it for guild tax as for a fixed price, then round up to tens, request at least 10 and cap the offer at the available turns. Settlement charges only for the turns used.
+The page offers only the settings with an effect. The rules and the save format cover all twenty, so another feature can add its control without a new format. The quick rest button restores the chosen share of missing health and all missing stamina and mana. It takes the most effective turns any of the three needs, raises them for guild tax like a fixed price, rounds up to tens, asks for at least 10 and never for more than the player has. Only the turns used are charged. The result tells these turns and the HP gained, including zero.
 
 The original also lets a player make the current town their home. Here every arrival in a town already does that, and the save format requires it, so there is nothing left to set.
 

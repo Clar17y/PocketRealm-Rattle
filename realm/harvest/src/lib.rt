@@ -18,6 +18,7 @@ pub struct Yield {
     pub actions: u32,
     pub spent: u32,
     pub quantity: u32,
+    pub raw: u32,
     pub gems: u32,
     pub raw_xp: u32,
     pub seed: u32,
@@ -150,7 +151,7 @@ pub fn gather_taxed(
     let (word, gems) = bonus(seed, plan.actions, chance);
     Ok(Yield {
         node: Node { remaining: plan.remaining, decayed: target },
-        actions: plan.actions, spent: guildworks::raised(plan.spent as u32, terms.tax), quantity: plan.quantity,
+        actions: plan.actions, spent: guildworks::raised(plan.spent as u32, terms.tax), quantity: plan.quantity, raw: plan.raw,
         gems, raw_xp: batch_xp(plan.actions, row.level), seed: word,
     })
 }

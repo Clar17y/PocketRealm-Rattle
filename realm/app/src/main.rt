@@ -202,14 +202,24 @@ impl Plan {
 impl Server {
     /// Only a party has a mark, see [`Action::Scout`]. It also shares the casino table.
     fn plan(game: &Game, path: &str, form: &str, time: u64, hall: &Hall, mark: Option<u32>) -> Outcome<Plan> {
-        let (version, mut action) = api::form(path, &characters::action(game, form, time)?)?;
+        let fields = characters::action(game, form, time)?;
+        if path == "/play/review-trade" {
+            let (version, action) = api::form("/play/trade", &fields)?;
+            let Action::Trade(_, item) = action else { return Err("INVALID_FORM") };
+            let (_, state::Receipt::Traded(trade)) = game.change(version, action, time)? else { return Err("INVALID_STATE") };
+            let html = vex_page::review(game, trade, item)?;
+            let page = Self::finish(html, game, "/vex", time, u32::MAX)?;
+            return Ok(Plan { next:game.clone(), bytes:game.encode(), page, unchanged:true,
+                message:String::new(), scouted:None, opened:None, feat:None, target:"/vex".to_string(), cue:None });
+        }
+        let (version, mut action) = api::form(path, &fields)?;
         let mut scouted = None;
         if let (Action::Explore(offer, tier), Some(mark)) = (&action, mark) {
             scouted = Some((*offer, *tier));
             action = world::scouting(game, *offer, *tier, mark);
         }
-        if let Action::Bet(bet, None) = action {
-            action = Action::Bet(bet, Some(casino_log::Seat { hall:hall.clone(), word:session::word()?, shared:mark.is_some() }));
+        if let Action::Bet(bet, spin, None) = action {
+            action = Action::Bet(bet, spin, Some(casino_log::Seat { hall:hall.clone(), word:session::word()?, shared:mark.is_some() }));
         }
         let target = match &action {
             Action::Settings(_) => "/settings",
@@ -304,7 +314,7 @@ impl Server {
     }
 
     fn game_path(path: &str) -> bool {
-        badge_page::path(path) || bestiary_page::path(path) || finds_page::is_sites(path) || finds_page::is_places(path) || smithy::path(path) || vex_page::path(path) || page::stash_letter(path).is_some() || scrap_page::path(path) || fight_page::path(path) || page::recipe_path(path) || page::template_path(path) || page::talent_tree(path).is_some() || matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/site-fight" | "/room-log" | "/equipment" | "/storage" | "/map" | "/travel-log" | "/character" | "/catalog" | "/weapons" | "/quests" | "/quest-shop" | "/events" | "/casino" | "/settings" | news::PATH)
+        badge_page::path(path) || bestiary_page::path(path) || finds_page::is_sites(path) || finds_page::is_places(path) || smithy::path(path) || vex_page::path(path) || page::storage_path(path) || scrap_page::path(path) || fight_page::path(path) || page::recipe_path(path) || page::template_path(path) || page::talent_tree(path).is_some() || matches!(path, "/" | "/watch" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/site-fight" | "/room-log" | "/equipment" | "/map" | "/travel-log" | "/character" | "/catalog" | "/weapons" | "/quests" | "/quest-shop" | "/events" | "/casino" | "/settings" | news::PATH)
     }
 
     fn play(game: &mut Game, save: &Store, prior: Option<(&str, &[u8])>,
@@ -486,8 +496,11 @@ impl Server {
             return Ok(());
         };
         match result {
-            Ok(body) if hints != req.hints => { let _ = reply_hints(stream, body.as_bytes(), hints); }
-            Ok(body) => { let _ = reply(stream, 200, if api_read { JSON } else { HTML }, body.as_bytes()); }
+            Ok(body) => {
+                let body = guide_page::refresh_from(path, body);
+                let _ = if hints != req.hints { reply_hints(stream, body.as_bytes(), req.hints, hints) }
+                    else { reply(stream, 200, if api_read { JSON } else { HTML }, body.as_bytes()) };
+            }
             Err(code) => {
                 let status = Self::status(code);
                 let body = characters::scoped(page::error(if status == 500 { "SAVE_FAILURE" } else { code }, path), name);

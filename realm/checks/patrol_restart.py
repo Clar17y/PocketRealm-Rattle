@@ -264,7 +264,7 @@ class Campaign:
                 self.post(TRAVEL, t, destination=2)
                 return
             self.remote = log
-        self.post(EXPLORE, t, tier=t["tier"], turns=t["offered"])
+        self.post(EXPLORE, t, tier=t["tier"], focus=0, turns=t["offered"])
 
 
 def check_form(port, game, step):

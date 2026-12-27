@@ -316,10 +316,10 @@ fn got_it(out: &mut String, g: &Game, path: &str, id: u32) {
 fn due(g: &Game, path: &str, time: u64) -> u32 {
     if guide_store::step(g).is_some_and(tutorial::active) { return 0; }
     if g.bag.pending.iter().any(|s| pack::active(s.at, time)) {
-        return if path == "/storage" { 1 << OVERFLOW } else { 0 };
+        return if page::storage_path(path) { 1 << OVERFLOW } else { 0 };
     }
     let own = match path {
-        "/storage" => STASH, crate::bestiary_page::PATH => BESTIARY, "/equipment" => GEAR, "/quests" | "/quest-shop" => QUESTS,
+        _ if page::storage_path(path) => STASH, crate::bestiary_page::PATH => BESTIARY, "/equipment" => GEAR, "/quests" | "/quest-shop" => QUESTS,
         "/training" => TRAINING, "/map" => ZONES, "/sites" => SITES, "/casino" if in_town(g) => CASINO,
         _ if smithy::path(path) => FORGE,
         _ if badge_page::path(path) => BADGES,
@@ -358,6 +358,16 @@ pub fn hints(html: String, g: &Game, path: &str, time: u64, seen: u32) -> String
         got_it(&mut top, g, path, id as u32);
     }
     if top.is_empty() { html } else { html.replacen(MAIN, &format!("{}{}", MAIN, top), 1) }
+}
+
+/// A hint reply still has the form address. A timed page must reload the
+/// original GET two levels above it, in the same character and world.
+pub fn refresh_from(path: &str, html: String) -> String {
+    let Some(page @ ("/casino" | "/training" | "/watch")) = path.strip_prefix(HINT) else { return html };
+    let Some((head, rest)) = html.split_once(r#"<meta http-equiv="refresh" content=""#) else { return html };
+    let Some((content, tail)) = rest.split_once('"') else { return html };
+    let seconds = content.split(';').next().unwrap_or_default();
+    format!(r#"{head}<meta http-equiv="refresh" content="{seconds};url=../..{page}"{tail}"#)
 }
 
 /// "Got it" adds its bit to what this browser has seen and asks for the same

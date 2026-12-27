@@ -80,7 +80,8 @@ def cycle(name, starter):
             awards.setdefault(34, (NOW, 0))
         item, trade, gem = NODES[node]
         loot = f"{n} × {item}" + (f" · {gems} × {gem}" if gems else "")
-        receipt = (f"Saved · Gathered {loot} · +{xp} {trade} XP · +{gain} character XP"
+        supply = "Depleted" if n == x[capacity] else f"{x[capacity]-n} left at this spot"
+        receipt = (f"Saved · Gathered {loot} · {supply} · +{xp} {trade} XP · +{gain} character XP"
                    f" · Spent {spent} turns · {turns:,} remaining")
         form = (("player", name), ("rev", str(x[0])), ("node", str(node)), ("turns", str(spent)))
         return visit(GATHER, form, receipt)

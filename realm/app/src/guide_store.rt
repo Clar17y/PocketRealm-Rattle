@@ -44,6 +44,7 @@ pub fn submit(g: &mut Game, requested: u32) -> Outcome<Receipt> {
         1 => return Err("INVALID_STEP"),
         _ => return Err("TUTORIAL_COMPLETE"),
     }
+    if matches!(requested, 2 | 3) && !crate::guide_page::ready(g, current) { return Err("INVALID_STEP"); }
     if let Some(r) = &mut g.guide { r.step = requested; }
     else if requested == tutorial::EXPLORE { g.guide = Some(Guide { step:requested, mark:0 }); }
     else if let Some(o) = &mut g.origin { o.tutorial = requested; }
@@ -195,6 +196,25 @@ pub mod tests {
             assert!(now == before || now == before + 1);
         }
         panic!("stuck at step {} instead of {}", step(&g).unwrap(), wanted)
+    }
+
+    #[test]
+    fn access_weapon_steps_need_the_weapon_then_the_worn_weapon() {
+        let start = act(&Game::create(NOW, "Hazel").unwrap(), Action::Tutorial(1), NOW);
+        assert_eq!(refused(&start, Action::Tutorial(2), NOW), "INVALID_STEP");
+        let owns = act(&start, Action::Starter(0), NOW);
+        let next = act(&owns, Action::Tutorial(2), NOW);
+        assert_eq!(refused(&next, Action::Tutorial(3), NOW), "INVALID_STEP");
+        let weapon = crate::discipline::owned(&next).unwrap();
+        let key = crate::cargo::STACKS + weapon;
+        let gone = act(&next, Action::Discard(key, 1, false), NOW);
+        assert_eq!(refused(&gone, Action::Tutorial(3), NOW), "INVALID_STEP");
+        let town = act(&owns, Action::Travel(0), NOW);
+        let stored = act(&town, Action::Move(true, key, 1), NOW);
+        let stashed = act(&stored, Action::Tutorial(2), NOW);
+        assert_eq!(refused(&stashed, Action::Tutorial(3), NOW), "INVALID_STEP");
+        let worn = act(&next, Action::Equip(weapon), NOW);
+        assert_eq!(step(&act(&worn, Action::Tutorial(3), NOW)), Some(3));
     }
 
     #[test]

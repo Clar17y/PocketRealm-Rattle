@@ -22,12 +22,14 @@ const MAX_REPORT_BODY: usize = 104 * 1024;
 const MAX_HEADERS: usize = 64;
 // The answer to everything that never reaches the game.
 const REFUSED: &[u8] = b"Request refused";
-// The browser may keep a session cookie for as long as the longest session.
+// A member gets one extra day to hear why the session ended. Authorization still ends on day 30.
 const COOKIE_SECONDS: usize = 30 * 24 * 3600;
 
 // Which hints a browser has confirmed, one bit each. It keeps this for all
 // its games here, as long as browsers allow. It proves and unlocks nothing.
-const HINTS: &str = "pr_hints=";
+// The old combined cookie stays readable. The top byte counts news entries.
+const NEWS_SHIFT: u32 = 24;
+const HINT_MASK: u32 = (1 << NEWS_SHIFT) - 1;
 const HINT_DAYS: u32 = 400;
 
 const CSP_HEADER: &[u8] = b"default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
@@ -57,9 +59,11 @@ pub fn reply_party(client: &mut Client, status: u16, body: &[u8], world: &str, s
     client.answer(|out| reply_party_to(out, status, body, world, session))
 }
 
-/// A page after a confirmed hint. The browser remembers all of `hints`.
-pub fn reply_hints(client: &mut Client, body: &[u8], hints: u32) -> io::Result<()> {
-    client.answer(|out| reply_hints_to(out, body, hints))
+/// Only send new confirmations. An older reply from another tab must not clear any of them.
+pub fn reply_hints(client: &mut Client, body: &[u8], before: u32, hints: u32) -> io::Result<()> {
+    let bits = (hints & !before) & HINT_MASK;
+    let news = if hints >> NEWS_SHIFT > before >> NEWS_SHIFT { hints & !HINT_MASK } else { 0 };
+    client.answer(|out| reply_hints_to(out, body, bits | news))
 }
 
 /// Send a browser on after a form. The target is one of the party's own pages.
@@ -347,7 +351,7 @@ fn parse_header_line<'a>(
         }
         headers.has_content_encoding = true;
     } else if eq_ignore_ascii_case(name, b"cookie") {
-        headers.hints |= confirmed_hints(value);
+        headers.hints = confirmed_hints(headers.hints, value);
         if party {
             if headers.cookie.is_some() {
                 return Err(400);
@@ -384,13 +388,22 @@ fn is_lower_hex(bytes: &[u8], len: usize) -> bool {
 }
 
 // Never a reason to refuse a request. Anything unreadable confirms nothing.
-fn confirmed_hints(value: &[u8]) -> u32 {
-    let mut hints = 0;
+fn confirmed_hints(mut hints: u32, value: &[u8]) -> u32 {
+    let number = |digits: &[u8]| {
+        if !digits.iter().all(u8::is_ascii_digit) { return None; }
+        std::str::from_utf8(digits).ok()?.parse::<u32>().ok()
+    };
     for raw in value.split(|&b| b == b';') {
-        let Some(digits) = trim_ows(raw).strip_prefix(HINTS.as_bytes()) else { continue };
-        if digits.iter().all(|b| b.is_ascii_digit()) {
-            hints |= std::str::from_utf8(digits).ok().and_then(|n| n.parse::<u32>().ok()).unwrap_or(0);
-        }
+        let pair = trim_ows(raw);
+        let mark = if let Some(digits) = pair.strip_prefix(b"pr_hints=") {
+            number(digits).unwrap_or(0)
+        } else if let Some(digits) = pair.strip_prefix(b"pr_news=") {
+            number(digits).filter(|&n| n <= 255).unwrap_or(0) << NEWS_SHIFT
+        } else if let Some(id) = pair.strip_prefix(b"pr_hint_").and_then(|v| v.strip_suffix(b"=1")).and_then(number) {
+            if id >= NEWS_SHIFT { continue; }
+            1 << id
+        } else { continue };
+        hints = (hints | mark) & HINT_MASK | (hints.max(mark) & !HINT_MASK);
     }
     hints
 }
@@ -441,7 +454,7 @@ fn validate_host(host: Option<&[u8]>, port: u16) -> Result<(), u16> {
     let mut expected = Vec::with_capacity(16);
     expected.extend_from_slice(b"127.0.0.1:");
     push_usize(&mut expected, port as usize);
-    if value != expected.as_slice() {
+    if value != expected.as_slice() && !(port == 80 && value == b"127.0.0.1") {
         return Err(403);
     }
     Ok(())
@@ -460,7 +473,7 @@ fn validate_origin(origin: Option<&[u8]>, port: u16, post: bool) -> Result<(), u
     let mut expected = Vec::with_capacity(24);
     expected.extend_from_slice(b"http://127.0.0.1:");
     push_usize(&mut expected, port as usize);
-    if value != expected.as_slice() {
+    if value != expected.as_slice() && !(port == 80 && value == b"http://127.0.0.1") {
         return Err(403);
     }
     Ok(())
@@ -610,7 +623,7 @@ fn reply_party_to<W: Write>(
     world: &str,
     session: Option<&str>,
 ) -> io::Result<()> {
-    if session.is_some() && status != 200 {
+    if session.is_some() && status != 200 && !(status == 403 && session == Some("")) {
         return Err(Error::new(ErrorKind::InvalidInput, "invalid session cookie"));
     }
     let extra = Extra { cookie: party_cookie(false, world, session)?, ..Extra::default() };
@@ -710,8 +723,14 @@ fn write_response<W: Write>(
         head.extend_from_slice(target.as_bytes());
     }
     if let Some(hints) = extra.hints {
-        let cookie = format!("\r\nSet-Cookie: {}{}; Path=/; HttpOnly; SameSite=Strict; Max-Age={}", HINTS, hints, HINT_DAYS * 86_400);
-        head.extend_from_slice(cookie.as_bytes());
+        let mut set = |pair: String| {
+            let cookie = format!("\r\nSet-Cookie: {}; Path=/; HttpOnly; SameSite=Strict; Max-Age={}", pair, HINT_DAYS * 86_400);
+            head.extend_from_slice(cookie.as_bytes());
+        };
+        for id in 0..NEWS_SHIFT {
+            if hints & (1 << id) != 0 { set(format!("pr_hint_{}=1", id)); }
+        }
+        if hints >> NEWS_SHIFT != 0 { set(format!("pr_news={}", hints >> NEWS_SHIFT)); }
     }
     if let Some(Cookie { host, world, value }) = extra.cookie {
         head.extend_from_slice(b"\r\nSet-Cookie: ");
@@ -721,7 +740,7 @@ fn write_response<W: Write>(
         head.extend_from_slice(b"; Path=");
         if host { head.extend_from_slice(b"/host"); } else { head.extend_from_slice(format!("/w/{}/", world).as_bytes()); }
         head.extend_from_slice(b"; HttpOnly; SameSite=Strict; Max-Age=");
-        push_usize(&mut head, if value.is_empty() { 0 } else { COOKIE_SECONDS });
+        push_usize(&mut head, if value.is_empty() { 0 } else if host { COOKIE_SECONDS } else { COOKIE_SECONDS + 86_400 });
     }
     head.extend_from_slice(b"\r\nConnection: close\r\n\r\n");
 

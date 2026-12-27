@@ -152,6 +152,12 @@ fn confirmations_ask_at_the_threshold_and_below_a_quarter_of_health() {
 fn quick_rest_covers_the_slowest_pool_in_tens() {
     let need = |missing, rate: f64| Need { missing, rate: rate.into() };
     let full = need(0, 2.0);
+    assert_eq!(quick_rest(100, need(75, 2.0), full, full, 20, 100), 50);
+    assert_eq!(quick_rest(100, need(75, 2.0), full, full, 20, 43), 43);
+    assert_eq!(quick_rest(25, need(80, 2.0), full, full, 20, 100), 20);
+    for (energy, magic) in [(need(100, 5.0), full), (full, need(60, 3.0))] {
+        assert_eq!(quick_rest(25, full, energy, magic, 10, 100), 30);
+    }
     // 100 missing health at two a turn, for each share.
     for (percent, turns) in [(25, 20), (50, 30), (75, 40), (100, 50)] {
         assert_eq!(quick_rest(percent, need(100, 2.0), full, full, 0, 9_999), turns);

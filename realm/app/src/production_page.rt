@@ -90,9 +90,9 @@ fn card(out: &mut String, g: &Game, limit: production::Budget, r: artisan::Recip
     let _ = write!(out, r#"<article class="panel" id="recipe-{}"><div class="result">
 <img loading="lazy" alt="" src="/{}.webp"><div><small>{}</small><h3>{}</h3></div></div>
 <p>{} level {} · Yours {}</p><p>Forge · {}</p>
-<p>{} turns · {} base XP each{}</p>"#, r.id, escape_html(icon),
+<p>{}{} turns · {} base XP each</p>"#, r.id, escape_html(icon),
         if equipment { "Equipment" } else { "Stackable" }, name, trade, r.required, level,
-        station, r.turns, r.xp, if g.guild.tax() == 0 { "" } else { " before tax" });
+        station, r.turns, if g.guild.tax() == 0 { "" } else { " base" }, r.xp);
     if equipment {
         if r.advanced {
             let family = family.ok_or("INVALID_STATE")?;

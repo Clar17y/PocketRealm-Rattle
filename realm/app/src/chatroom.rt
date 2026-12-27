@@ -163,7 +163,9 @@ impl Chatroom {
     pub fn page(&mut self, players: &[(String, &'static str)], actor: u32, kind: u32, scope: u32,
         tabs: &[chat_page::Tab], draft: Option<Draft>, now: u64) -> String {
         let room = &self.ledger.room;
-        self.marks[actor as usize - 1][kind as usize] = room.revision;
+        if draft.as_ref().and_then(|d| d.refused) != Some("GAME_PAUSED") {
+            self.marks[actor as usize - 1][kind as usize] = room.revision;
+        }
         let (filter, shelf) = if kind == WORLD { (4, room.shelf(now)) } else { (0, Vec::new()) };
         let page = chat_page::Page { players, room, actor, kind, scope, tabs, pin:self.pins.get(kind, scope),
             rows:room.history(kind, scope, filter, now), shelf };

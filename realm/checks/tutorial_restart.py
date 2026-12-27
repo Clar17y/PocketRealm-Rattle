@@ -283,8 +283,7 @@ def requests(who, step, ready):
     for number in range(16):
         if ended:
             code = "TUTORIAL_COMPLETE" if number == SKIPPED or (number == 0 and step == SKIPPED) else "INVALID_STEP"
-        elif number == SKIPPED or (number == step+1 and (ready or step in (1, 2))):
-            # Only the page asks for the weapon of the first two steps, like the original.
+        elif number == SKIPPED or (number == step+1 and ready):
             continue
         else:
             code = "INVALID_STEP"
@@ -603,6 +602,9 @@ def replay(binary, assets, start, steps, name, counts):
             for post in steps:
                 who, form = Player(port, save, name, counts), post.form
                 if post.trip:
+                    # An ordinary journey offers focus. This guided one is fixed.
+                    check("no guided focus", form.get("focus", 0), 0)
+                    form = {key: value for key, value in form.items() if key != "focus"}
                     page = who.look("/explore")
                     check("one fixed offer", [[(f["name"], f["value"], f["type"]) for f in fields]
                           for action, fields in page.forms if action == post.path],
@@ -782,14 +784,16 @@ MARKS = {"/storage": (1, "Town Stash"), "/talents": (3, "Skill Tree"), "/templat
 
 
 def cookie(reply):
-    """The number that this reply gives the browser."""
-    lines = [line for line in reply[1].get_all("Set-Cookie", []) if line.startswith("pr_hints=")]
-    if not lines:
-        return None
-    check("one mark", len(lines), 1)
-    value, rest = lines[0].split(";", 1)
-    check("cookie attributes", rest, " Path=/; HttpOnly; SameSite=Strict; Max-Age=34560000")
-    return int(value.split("=")[1])
+    """The new marks in this reply, independent of prior confirmations."""
+    marks = None
+    for line in reply[1].get_all("Set-Cookie", []):
+        if not line.startswith(("pr_hint_", "pr_news=")):
+            continue
+        value, rest = line.split(";", 1)
+        check("cookie attributes", rest, " Path=/; HttpOnly; SameSite=Strict; Max-Age=34560000")
+        key, n = value.split("=")
+        marks = (marks or 0) | (int(n) << 24 if key == "pr_news" else 1 << int(key[8:]))
+    return marks
 
 
 class Browser:
@@ -807,7 +811,7 @@ class Browser:
         value = cookie(reply)
         check("a refusal keeps the browser's number", reply[0] == 200 or value is None, True)
         if value is not None:
-            self.seen = value
+            self.seen = ((self.seen or 0) & (0xffffff if value >> 24 else 0xffffffff)) | value
         return reply
 
     def titles(self, path):
@@ -1003,7 +1007,7 @@ COMBAT = ("Melee", "Ranged", "Magic")
 # The first of four base fields. Ranged and Magic have their own record.
 FIELDS = dict(Mining=30, Woodcutting=34, Foraging=38, Refining=55, Alchemy=59, Melee=63)
 ROW = re.compile(r"<h2>(\w+) · Level (\d+)</h2>\s*<p>([\d,]+) XP · \d+ skill points?( · Maximum level reached)?</p>"
-                 r'<p>(?:Level (\d+) at ([\d,]+) XP · ([\d,]+) XP to go · )?<b class="(\w+)">XP rate (\d+)%</b></p>')
+                 r'<p>([\d,]+) XP this window · (?:Level (\d+) at ([\d,]+) XP · ([\d,]+) XP to go · )?<b class="(\w+)">XP rate (\d+)%</b></p>')
 
 
 def number(text):
@@ -1042,7 +1046,8 @@ def rates(binary, assets, start, rows, counts):
                 html = ok(request(port, f"/c/{name}/skills"))
                 shown = {row[0]: row[1:] for row in ROW.findall(html)}
                 for skill, r in expected.items():
-                    level, xp, last, following, at, left, mood, rate = shown[skill]
+                    level, xp, last, window, following, at, left, mood, rate = shown[skill]
+                    check(skill + " window", number(window), r["window"])
                     check(skill + " level", (int(level), number(xp), int(rate)), (r["level"], r["xp"], r["rate"]))
                     want = (str(r["level"]+1), r["next"], r["next"]-r["xp"]) if r["next"] else ("", 0, 0)
                     check(skill + " next level", (following, number(at or "0"), number(left or "0")), want)

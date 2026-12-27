@@ -60,7 +60,7 @@ def schedule():
         state["skills"][0] = skill(10 * cycle)
         state["character_xp"] += 3
         loot = "2 × Copper Ore" + (f" · {gems} × Rough Ruby" if gems else "")
-        gather = step("gather", "gather", f"Gathered {loot} · +10 Mining XP · +3 character XP"
+        gather = step("gather", "gather", f"Gathered {loot} · {state['nodes'][0]['remaining']} left at this spot · +10 Mining XP · +3 character XP"
                       f" · Spent 60 turns · {state['turns']:,} remaining", node=0, turns=60)
 
         state.update(zone=0, previous=1)

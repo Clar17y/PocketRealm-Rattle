@@ -62,7 +62,7 @@ def projection():
     game = Campaign(dict(name="benchmark", initial=start, trips=[trip]), sword=None)
     before, after = game.steps[-2:]
     check("projected action", (after.path, after.form),
-          (f"/c/{game.owner}{EXPLORE}", dict(player=game.owner, rev=42, tier=1, turns=100)))
+          (f"/c/{game.owner}{EXPLORE}", dict(player=game.owner, rev=42, tier=1, focus=0, turns=100)))
     return game.owner.encode(), before.raw, after.raw
 
 

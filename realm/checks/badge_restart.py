@@ -280,10 +280,10 @@ def button(page, post):
             value = str(params[key])
             if f.get("type") == "number" and key in ("quantity", "turns"):
                 check("editable limit", int(f["min"]) <= int(value) <= int(f["max"]), True)
+            elif key == "focus":
+                check("unfocused", '<select name="focus"><option value="0" selected>None</option>' in page.html, True)
             elif key == "tier":
                 check("tier offered", f'<option value="{value}"' in page.html, True)
-            elif key == "focus":
-                check("nothing to look for", f'<option value="{value}" selected>None</option>' in page.html, True)
             elif f.get("value") != value:
                 break
             actual[key] = value

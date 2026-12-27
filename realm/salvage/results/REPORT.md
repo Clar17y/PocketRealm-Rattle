@@ -9,7 +9,7 @@ The table describes the stored records. The comparison passed against the proved
 | Repair | 3,096 requests, 11,575 pieces repaired and 1,050 destroyed |
 | Combat history | 630 lists with 1,827 entries |
 | Additional inventory and text cases | 123 |
-| HTTP restart | Open |
+| [HTTP restart](salvage_restart.json) | 3 members, 4 altered saves and 6 interrupted replacements |
 
 ## What the comparison measures
 

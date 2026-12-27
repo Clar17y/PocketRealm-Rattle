@@ -385,7 +385,7 @@ class Table:
         reasons = re.findall(r'<p class="wear-alert">(.*?)</p>', body)
         crowded = full and n == 0 and not o["reason"]
         require(reasons == ([o["reason"]] if o["reason"] else []) or crowded and "Your backpack is full" in reasons[0], "reason")
-        require(("disabled>Trade</button>" in body) == bool(o["reason"]), "button")
+        require(("disabled>Review trade</button>" in body) == bool(o["reason"]), "button")
         shown = re.findall(r'<option value="(\d+)"( disabled)?>(.*?)</option>', body)
         listed = {t["id"]: t["done"] for t in o["targets"]}
         require({int(number): bool(done) for number, done, _ in shown} == listed, "targets")
@@ -900,7 +900,7 @@ def alone(app, source, report):
     with root(files) as save, guard(save):
         with resume(*app, save, NOW) as port:
             html = named.scoped(request(port, f"/c/{name}/vex"), name, 1).html
-            require(html.count("Not enough gold") == html.count("disabled>Trade</button>") == 6, "six offers out of reach")
+            require(html.count("Not enough gold") == html.count("disabled>Review trade</button>") == 6, "six offers out of reach")
             status, body = request(port, f"/c/{name}{TRADE}", dict(player=name, rev=1, offer=0, item=0))
             require(status == 400 and b"INSUFFICIENT_GOLD" in body, "no trade")
             status, body = request(port, f"/c/{name}/bestiary/bosses")

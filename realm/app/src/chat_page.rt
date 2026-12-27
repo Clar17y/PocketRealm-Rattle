@@ -43,6 +43,7 @@ pub fn badge(count: u32) -> String {
 
 fn reason(code: &str) -> &'static str {
     match code {
+        "GAME_PAUSED" => "The host has paused the game. Your text is still here.",
         "STALE_FORM" => "This form was already used or is out of date. Your text is still here.",
         "CHANNEL_CLOSED" => "You cannot read that chat channel.",
         "NOT_IN_CHANNEL" => "You are not in that channel.",

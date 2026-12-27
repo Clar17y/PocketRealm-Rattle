@@ -341,7 +341,7 @@ def session(headers, clear=False):
     match = re.fullmatch(r"pr_session_([a-f0-9]{32})=(.*)", pair)
     require(match and (not match[2] if clear else re.fullmatch(HEX, match[2])), "session syntax")
     scope = f"/w/{match[1]}/"
-    age = 0 if clear else 30*24*3600
+    age = 0 if clear else 31*24*3600
     require(sorted(attrs) == sorted(["HttpOnly", "SameSite=Strict", f"Path={scope}", f"Max-Age={age}"]),
             "cookie scope and lifetime")
     return scope, pair

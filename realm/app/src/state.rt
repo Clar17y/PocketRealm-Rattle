@@ -1051,8 +1051,8 @@ impl Game {
                 crate::casino_log::exchange(&mut next, current.turns, turns, time)?;
                 return Ok((next, Receipt::Exchanged(turns)));
             }
-            Action::Bet(bet, seat) => {
-                crate::casino_log::bet(&mut next, bet, seat.as_ref().ok_or("INVALID_STATE")?, time)?;
+            Action::Bet(bet, spin, seat) => {
+                crate::casino_log::bet(&mut next, bet, spin, seat.as_ref().ok_or("INVALID_STATE")?, time)?;
                 return Ok((next, Receipt::Bet(bet)));
             }
             Action::Template(edit) => {
@@ -1235,7 +1235,8 @@ impl Game {
                 let result = camp::act_taxed(&next.hero, time, kind, turns, tax)?;
                 next.hero = result.player;
                 if kind != 3 { crate::guild_log::spent(&mut next, result.spent); }
-                return Ok((next, Receipt::Rest(result.spent)));
+                let healed = (kind == camp::ACT_REST).then(|| next.hero.hp.saturating_sub(current.hp));
+                return Ok((next, Receipt::Rest(result.spent, healed)));
             }
             Action::Train(mob, odd, even) => {
                 if next.field.zone != 0 { return Err("NOT_IN_TOWN"); }
@@ -1338,7 +1339,7 @@ pub enum Action {
     Raid(u32, crate::raid_log::Effect),
     Season(crate::season_log::Step),
     Exchange(u32),
-    Bet(casino::Bet, Option<crate::casino_log::Seat>),
+    Bet(casino::Bet, u32, Option<crate::casino_log::Seat>),
     Scout(u32, u32, u32),
     Track,
     Title(u32),
@@ -1462,7 +1463,7 @@ pub enum Receipt {
     Explored,
     Encounter,
     LootSale(u32, u32, u32),
-    Rest(u32),
+    Rest(u32, Option<u32>),
     Training,
     Travel(u32),
     Gather(u32, field::Change),

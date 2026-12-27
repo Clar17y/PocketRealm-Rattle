@@ -32,6 +32,7 @@ def body(name, preview):
         return (html + f'<a href="{base}/journey">Log</a><a href="{base}/templates/1">Patrol</a>'
                 f'<form method="post" action="{base}/play/explore">'
                 f'<input type="hidden" name="player" value="{name}"><input type="hidden" name="rev" value="42">'
+                '<input type="hidden" name="terms" value="0-0-0">'
                 '<select name="tier"><option value="1">Tier 1</option><option value="4" selected>Tier 4</option>'
                 '</select><select name="focus"><option value="0" selected>None</option><option value="2">Track Rats</option>'
                 '</select><input type="number" name="turns" min="100" max="2500" value="100" required></form>').encode()

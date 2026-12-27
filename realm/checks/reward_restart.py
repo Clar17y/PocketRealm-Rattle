@@ -230,7 +230,7 @@ def button(page, expected):
         for control in controls:
             key = control["name"]
             value = str(args[key])
-            if key in ("points", "pool", "tier", "focus"):
+            if key in ("points", "pool", "tier"):
                 if f'<option value="{value}"' not in html:
                     break
             elif key == "focus":

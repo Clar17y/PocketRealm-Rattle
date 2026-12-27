@@ -58,6 +58,8 @@ pub struct Change {
     pub spent: u32,
     pub actions: u32,
     pub yielded: u32,
+    pub raw: u32,
+    pub remaining: u32,
     pub gems: u32,
     pub skill_xp: u32,
     pub character_xp: u32,
@@ -92,7 +94,7 @@ pub fn new_field(now: u64) -> Field {
 #[total]
 fn proposal(f: &Field) -> Change {
     Change {
-        field: *f, spent: 0, actions: 0, yielded: 0, gems: 0,
+        field: *f, spent: 0, actions: 0, yielded: 0, raw: 0, remaining: 0, gems: 0,
         skill_xp: 0, character_xp: 0, earned: 0,
     }
 }
@@ -464,7 +466,7 @@ fn gather_batch(
     next.skills[i] = updated;
     let change = Change {
         field: next, spent: guildworks::raised(plan.spent as u32, terms.tax), actions: plan.actions,
-        yielded: plan.quantity, gems, skill_xp, character_xp, earned: 0,
+        yielded: plan.quantity, raw: plan.raw, remaining: plan.remaining, gems, skill_xp, character_xp, earned: 0,
     };
     Ok((change, Node { remaining: plan.remaining, decayed: target }))
 }
