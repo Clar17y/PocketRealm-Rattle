@@ -27,6 +27,9 @@ these six trials
   trial before is left, neither a row nor an index that a server added.
 * Redis is emptied.
 * a new container starts a fresh process of the server. It ends with the trial.
+* ten players who aren't measured go through the [whole sequence](#workload). A fresh Node
+  process compiles its code during the first requests of each kind, and a server that has run
+  for a while doesn't wait for that.
 
 With `--storage memory`, the default, PostgreSQL keeps its data in tmpfs. With `--storage disk`
 they lie in an unnamed volume on Docker's disk. `fsync`, `synchronous_commit` and
@@ -66,7 +69,9 @@ xorshift32 stream per request. The functional recordings now use the Rattle gene
 in [`determinism.cjs`](../determinism.cjs). The timing samples have not been rerun.
 
 The original ran with `ACTIVITY_WORKER_MODE=off` and in the client's container. Nothing ran
-`VACUUM ANALYZE` after loading the data. A comparison today changes all three.
+`VACUUM ANALYZE` after loading the data. One profile request per player was the only warm-up,
+so the numbers for one player show the first request of each kind in a fresh process.
+A comparison today changes all four.
 
 ## Workload
 

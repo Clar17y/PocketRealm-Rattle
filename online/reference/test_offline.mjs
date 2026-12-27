@@ -15,7 +15,7 @@ const hooks = registerHooks({
   resolve(name, context, next) {
     if (!packages.has(name)) return next(name, context)
     const stub = 'export class PrismaClient {constructor(){throw Error("offline")}};' +
-      'export const io=null,Server=null;export default {sign(){return "token"}}'
+      'export const io=null,Server=null;export default {sign(claims){return claims.playerId}}'
     return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(stub) }
   },
 })
@@ -291,10 +291,9 @@ test('a server write between two fixture writes cannot become setup', async () =
 })
 
 test('a benchmark loads its data once and then measures the servers in turns', async t => {
-  let calls = [], id
+  let calls = [], sent = 0
   const store = {
-    async reset() { calls.push('load') },
-    async apply(rows) { id = rows.find(row => row.table === 'players').after.id },
+    async reset() { calls.push('load') }, async apply() {},
     db: { async $executeRawUnsafe(sql) { calls.push(sql) }, async $disconnect() { calls.push('leave') } },
   }
   const redis = { async flushdb() { calls.push('flush') } }
@@ -303,7 +302,10 @@ test('a benchmark loads its data once and then measures the servers in turns', a
     async stop() { calls.push('stop') },
     close() { calls.push('close') },
   }
-  const server = createServer((req, res) => res.end(JSON.stringify({ player: { id } })))
+  const server = createServer((req, res) => {
+    sent++
+    res.end(JSON.stringify({ player: { id: req.headers.authorization.slice(7) } }))
+  })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   const dir = mkdtempSync(join(tmpdir(), 'bench-'))
   t.after(() => {
@@ -325,6 +327,8 @@ test('a benchmark loads its data once and then measures the servers in turns', a
     assert.deepEqual(trials.map(t => t.turn), turns)
     assert.deepEqual([combined.requests, combined.successes], [36, 36])
   }
+  // Ten more players come before the timer, and the measured one reads its profile once.
+  assert.equal(sent, 6 * (10 * 12 + 1 + 12))
   // An external server works on the loaded rows themselves, so every trial loads them again.
   calls = []
   await run([])
