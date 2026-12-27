@@ -84,7 +84,8 @@ export async function visit({ base, people, from, settings }, ready) {
       }
       async function send(route, body, at, late) {
         const req = request(actor.ip + '/' + sent++, null, route, body, actor.ip)
-        const delay = ms(now() - begin - at)
+        // A timer can fire a moment too early. Then the click was early, and nobody waited less for the answer.
+        const delay = Math.max(0, ms(now() - begin - at))
         const reply = await ask(base, req, actor, settings.timeoutMs)
         note(at, delay, late, reply)
         return reply.code

@@ -569,6 +569,11 @@ class PeopleTests(unittest.TestCase):
         readme.write_text(page.replace("| 600.0 |", "| 60.0 |"), encoding="utf-8")
         with self.assertRaisesRegex(SystemExit, "doesn't fit the published files"):
             self.published("--check")
+        self.step("original", 500, run="musl-1", server={"name": "original", "image": {"musl": "sha256:2"}, "settings": {}},
+                  broken="out of memory")
+        self.published("--write")
+        self.assertRegex(readme.read_text(encoding="utf-8"),
+                         r"\n\| `image` \| 1 \| .*\n\n\* `musl` in run 1: broke down, because out of memory\n<!-- end -->\nEnd\n$")
 
     def test_an_external_server(self):
         self.step("alone", 20)
