@@ -8,6 +8,7 @@ import gzip
 import json
 import subprocess
 import sys
+import traceback
 
 from concurrent.futures import ThreadPoolExecutor
 from check import Proxy, Session, put, receipts, server, sql, token, turns, waits
@@ -163,7 +164,8 @@ def admin(program):
 def round_view(program):
     rows.load(rows.tables())
     actors = sql("SELECT id,account_id FROM players WHERE NOT is_bot ORDER BY id LIMIT 3")
-    (admin_id, account), (fighter, _), (visitor, _) = actors
+    (admin_id, account), (fighter, _), (visitor, owner) = actors
+    sql(f"UPDATE accounts SET role='player' WHERE id='{owner}';")
     sql(f"UPDATE accounts SET role='admin' WHERE id='{account}';")
     mob = sql("SELECT id FROM mob_templates WHERE boss_base_hp IS NOT NULL LIMIT 1;")[0][0]
     zone = sql("SELECT id FROM zones WHERE zone_type='wild' LIMIT 1;")[0][0]
@@ -195,7 +197,6 @@ def round_view(program):
                     assert not row["autoSignUp"]
                     assert all(row[k] == 0 for k in ("turnsCommitted", "currentHp", "currentStamina",
                                                      "currentMana", "threat", "templateRound"))
-        owner = actors[2][1]
         for role, claimed, private in (("player", "admin", False), ("admin", "player", True)):
             sql(f"UPDATE accounts SET role='{role}' WHERE id='{owner}'")
             s.tokens[visitor] = token(visitor, accountId=owner, role=claimed)
@@ -307,7 +308,9 @@ def final_room(program):
         assert proxy.plan is None and receipts() == before + 1
         status, error, _ = s.ask("POST", path, a, {})
         assert status == 400 and error["error"]["code"] == "NOT_ACTIVE"
-        assert sql("SELECT xp FROM guilds") == [["225"]]
+        # Shared settlement spends 100 XP on level two. Replay separately checks the original raw XP representation.
+        assert sql("SELECT level,xp FROM guilds") == [["2", "125"]]
+        assert sql("SELECT count(*) FROM guild_logs WHERE event_type='guild_level_up'") == [["1"]]
         assert sql("SELECT count(*) FROM expedition_cooldowns") == [["2"]]
         assert sql("SELECT count(*) FROM guild_logs WHERE event_type='expedition_completed'") == [["1"]]
         assert sql("""SELECT status,next_round_at IS NULL,jsonb_array_length(expedition_attempt_logs),
@@ -354,6 +357,39 @@ def raid_race(program):
         assert status == 400 and error["error"]["code"] == "ROUND_IN_PROGRESS"
         assert sql("SELECT xp FROM guilds") == [["0"]]
     print("  a force and a competing reader advanced one due round and rejected an auto replay")
+
+
+def snapshot(program):
+    path = before_step("conquest", "clear-room-1").removesuffix("/auto-resolve")
+    sql("""UPDATE guild_expeditions SET next_round_at=TIMESTAMP '2099-01-01',
+           room_definitions=jsonb_set(room_definitions,'{0,mobs,0,hp}','170'::jsonb)""")
+    with server(program, WORKERS=3) as s:
+        a, b, _, _ = login(s)
+
+        def play():
+            status, reply, _ = s.ask("POST", path + "/force-round", a, {})
+            assert status == 200, (status, reply)
+            phases = sql("SELECT (round_summaries->-1->'phases')::text FROM guild_expeditions")
+            return json.loads(phases[0][0])
+
+        def score(phases):
+            return next(p["attackerHitScore"] for p in phases["playerAttacks"] if p["playerId"] == a)
+
+        initial = score(play())
+        assert sql("SELECT count(*) FROM rattle.expedition_fights WHERE room=0") == [["2"]]
+        # Equipment changes wait for the next room. The new defensive plan applies immediately.
+        sql(f"""UPDATE player_equipment SET item_id=NULL WHERE player_id='{a}';
+            UPDATE combat_templates SET is_active=false WHERE player_id='{b}';
+            INSERT INTO combat_templates(id,player_id,name,is_active,updated_at) VALUES('trial-plan','{b}','Trial',true,now());
+            INSERT INTO combat_template_slots(id,template_id,sort_order,action_id) VALUES('trial-slot','trial-plan',0,'defend');""")
+        second = play()
+        assert score(second) == initial
+        assert any(d["playerId"] == b and d["actionId"] == "defend" for d in second["defences"])
+        sql("UPDATE rattle.expedition_fights SET expires_ms=0")
+        assert score(play()) < initial
+        assert s.ask("POST", path + "/abandon", a, {})[0] == 200
+        assert sql("SELECT count(*) FROM rattle.expedition_fights") == [["0"]]
+    print("  room stats held across equipment change, plan refreshed, expired snapshot reloaded and abandonment cleaned up")
 
 
 def boss_race(program):
@@ -426,16 +462,23 @@ def boss_race(program):
 
 TESTS = {
     "events": events, "shop": shop, "expedition": expedition, "admin": admin, "round": round_view, "recover": recover,
-    "boss": boss_race, "fall": boss_fall, "raid": raid_race, "final": final_room,
+    "boss": boss_race, "fall": boss_fall, "raid": raid_race, "final": final_room, "snapshot": snapshot,
 }
 
 
 def main():
     program = sys.argv[1]
     selected = sys.argv[2:] or list(TESTS)
+    failures = []
     for name in selected:
-        print(f"trial {name}")
-        TESTS[name](program)
+        print(f"trial {name}", flush=True)
+        try:
+            TESTS[name](program)
+        except Exception:
+            failures.append(name)
+            traceback.print_exc()
+    if failures:
+        raise SystemExit("Failed trials: " + ", ".join(failures))
 
 
 if __name__ == "__main__":

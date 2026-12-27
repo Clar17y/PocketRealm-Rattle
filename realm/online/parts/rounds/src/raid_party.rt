@@ -126,24 +126,12 @@ pub fn load(tx: &mut Tx<'_>, party: &[Member], foes: &[Foe], room: u32, first: b
     let mut names = Vec::new();
     let mut fighters = Vec::new();
     let mut supplies = Vec::new();
+    crate::raid_stats::install(tx)?;
     for m in party {
         let row = tx.ask("SELECT username FROM players WHERE id=$1::text", &[&m.player_id])?;
         names.push((m.player_id.clone(), rowbase::text(row.get(0).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)?));
-        let hp = onlinepools::hp(tx, &m.player_id)?.ok_or(Fault::BadRow)?.max;
-        let p = onlinefighters::prepare(tx, &m.player_id, None, hp)?;
-        let mut stats = combat::stats(hp, &p.attack_skill, p.attack_level.clamp(1,100) as u32, &p.progression.attributes, &p.equipment);
-        let mut modifiers = object! {
-            "damageMin": stats.low, "damageMax": stats.high, "defence": stats.defence, "magicDefence": stats.magic_defence
-        };
-        onlinefighters::apply_guild(&mut modifiers, &p.guild)?;
-        stats.low = number(&modifiers, "damageMin");
-        stats.high = number(&modifiers, "damageMax");
-        stats.defence = number(&modifiers, "defence");
-        stats.magic_defence = number(&modifiers, "magicDefence");
-        let fighter = raid::Fighter {
-            stats, stamina: p.resources.stamina.max, mana: p.resources.mana.max,
-            energy: MaybeNan::new(p.resources.stamina.regen_per_round), magic: MaybeNan::new(p.resources.mana.regen_per_round),
-        };
+        let fighter = crate::raid_stats::fighter(tx, &m.player_id, &m.expedition_id, room, first)?;
+        let p = onlinefighters::fresh(tx, &m.player_id, fighter.stats.cap)?;
         let target = foes.iter().find(|f| m.target_mob_id.as_ref() == Some(&raid_log::mob_id(room, f.id)))
             .map(|f| f.id).unwrap_or(raid::NOBODY);
         let ally = party.iter().position(|p| Some(&p.player_id) == m.heal_target_player_id.as_ref())

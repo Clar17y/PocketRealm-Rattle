@@ -170,7 +170,10 @@ impl Rounds {
             let killed = raid_party::update_room(tx, room, theme, &foes)?;
             logs = raid_log::logs(&report, theme, e.current_room as u32, first, &load.names)?;
             let mut all = if auto { Vec::new() } else { expedition::array(e.round_summaries.as_deref()) };
-            all.extend(logs.iter().cloned());
+            for mut log in logs.iter().cloned() {
+                raid_log::stored(&mut log)?;
+                all.push(log);
+            }
             let next = if cleared || wiped { None } else { Some(tx.now.saturating_add(expedition::interval(e)) as i64) };
             e.room_definitions = encode(&Json::List(rooms));
             let summaries = encode(&Json::List(all));
@@ -181,6 +184,7 @@ impl Rounds {
             e.round_summaries = Some(summaries);
             load.save(tx, &e.id, e.theme_id.as_deref().ok_or(Fault::BadRow)?, &killed, auto)?;
         }
+        if cleared || wiped { crate::raid_stats::clear(tx, &e.id)?; }
         let mut team = expedition::members(tx, &e.id)?;
         let tokens = if cleared { raid_finish::clear(tx, e, &mut team, auto, credits)? } else { 0 };
         if wiped { raid_finish::wipe(tx, e, &team)?; }
