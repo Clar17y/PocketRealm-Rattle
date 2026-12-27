@@ -179,7 +179,7 @@ def project(key_name, plan):
             old[7] -= order["consumed"] >> 1
         else:
             check("earned award offered", (op, item) in quests.offers(before["board"]), True)
-            post = quests.submission(name, rev, op, item)
+            post = quests.submission(name, rev, op, item, event["at"])
         if op not in quests.VERBS:
             check("unchanged board after refresh", after["board"], before["board"])
         check("stock transition", after["counts"], old)

@@ -1265,7 +1265,7 @@ impl Game {
                 let receipt = crate::scrolls::apply(&mut next, time, id, target)?;
                 return Ok((next, receipt));
             }
-            Action::QuestOpen | Action::QuestClaim(_) | Action::QuestReroll(_) | Action::QuestBonus(_) => {
+            Action::QuestOpen | Action::QuestClaim(_) | Action::QuestReroll(..) | Action::QuestBonus(_) => {
                 let receipt = crate::quest_store::apply(&mut next, time, action)?;
                 return Ok((next, receipt));
             }
@@ -1348,7 +1348,7 @@ pub enum Action {
     EventsStart,
     QuestOpen,
     QuestClaim(u32),
-    QuestReroll(u32),
+    QuestReroll(u32, u64),
     QuestBonus(u32),
     Forge(bool, u32, u32),
     Trade(u32, u32),

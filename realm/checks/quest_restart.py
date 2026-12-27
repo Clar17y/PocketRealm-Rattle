@@ -68,12 +68,14 @@ def scope(name):
     return f"/c/{name}" if name else ""
 
 
-def submission(name, rev, op, value=None):
+def submission(name, rev, op, value=None, at=None):
     form = dict(player=name, rev=rev) if name else dict(rev=rev)
     if op in VERBS:
         path = QUEST + op
         if op != "open":
             form["quest"] = value
+        if op == "reroll":
+            form["day"] = at // 86_400_000
     elif op in ("gather", "short"):
         path = "/play/gather"
         form.update(node=0, turns=29 if op == "short" else 180)
@@ -163,7 +165,7 @@ def project(plans, journeys):
                 steps = games[key + "-supplied"] = []
                 continue
             initial = raw
-            denied = [(*submission(name, rev, verb, target), 400, code)
+            denied = [(*submission(name, rev, verb, target, e["at"]), 400, code)
                       for verb, target, code in e["refused"]]
             post = None
             if op == "trip":
@@ -174,7 +176,7 @@ def project(plans, journeys):
                 head, base = player(trip.raw)
                 body = head + patch(base, {0: rev+1})
             elif op != "read":
-                post = submission(name, rev, op, value)
+                post = submission(name, rev, op, value, e["at"])
                 edits = {} if op in VERBS else miner(op, value)
                 if base.startswith(b"PR1 "):
                     check("legacy opens only", op, "open")
@@ -281,7 +283,7 @@ def inspect_board(response, name, rev, board, award=None):
     check("displayed revision", re.findall(r"<span>Save (\d+)</span>", page.html), [str(rev)])
     expected = []
     for op, target in offers(board):
-        path, form = submission(name, rev, op, target)
+        path, form = submission(name, rev, op, target, board["day"] if board else None)
         expected.append((path, [(key, str(value)) for key, value in form.items()]))
     actual = []
     for action, controls in page.forms:
@@ -415,6 +417,10 @@ def barriers(games):
         for form in (dict(rev=rev), dict(quest=3), dict(rev=rev, quest="03"),
                      dict(rev=rev, quest=2**32), dict(rev=rev, quest=-1),
                      [("rev", rev), ("quest", 3), ("quest", 3)], dict(rev=rev, quest=3, reward=1)):
+            if op == "reroll":
+                # Keep each malformed field under test even with a valid day.
+                form = list(form.items()) if isinstance(form, dict) else form
+                form.append(("day", ready.event["at"] // 86_400_000))
             yield ready.initial, ready.event["at"], QUEST+op, form, 400, "INVALID_FORM"
     yield ready.initial, ready.event["at"], QUEST+"open", dict(rev=rev, quest=3), 400, "INVALID_FORM"
     full = crowded()[0]

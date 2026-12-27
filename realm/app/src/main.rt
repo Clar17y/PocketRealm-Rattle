@@ -235,7 +235,7 @@ impl Server {
             Action::Rest(_, _) => "/rest",
             Action::Sell(_, _) | Action::SellLoot(_, _) | Action::SellGoods(_, _) | Action::Use(_) => "/inventory",
             Action::Craft(_, _) => "/workshop",
-            Action::QuestOpen | Action::QuestClaim(_) | Action::QuestReroll(_) | Action::QuestBonus(_) => "/quests",
+            Action::QuestOpen | Action::QuestClaim(_) | Action::QuestReroll(..) | Action::QuestBonus(_) => "/quests",
             Action::Track | Action::Title(_) | Action::Reward(_) => "/achievements",
             Action::BuyScroll(..) => "/quest-shop",
             Action::EventsStart => "/events",

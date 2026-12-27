@@ -521,6 +521,31 @@ pub mod tests {
     }
 
     #[test]
+    fn an_untargeted_reroll_checks_price_then_allowance_without_a_debit() {
+        let mut camp = officers("missing", 11);
+        assert_eq!(camp.decide(1, Act::Draw), 0);
+        let check = |g: Game, code| {
+            let before = g.encode();
+            let (rev, action) = crate::api::form("/play/buy-scroll", &format!("rev={}&item=15", g.version)).unwrap();
+            assert_eq!(g.change(rev, action, camp.now).err(), Some(code));
+            assert!(g.encode() == before);
+        };
+        let mut short = camp.game(1);
+        let b = short.quests.as_mut().unwrap();
+        (b.tokens, b.past) = (19, 19);
+        check(short, "INSUFFICIENT_TOKENS");
+        check(camp.game(1), "MISSING_TARGET_CONTRACT");
+        let mut alone = camp.game(1);
+        alone.guild.tie = None;
+        check(alone, "SHOP_ITEM_NOT_FOUND");
+        camp.act(1, Action::Guild(Act::Reroll { contract:0 }, 0)).unwrap();
+        let before = camp.members.clone();
+        assert_eq!(camp.act(1, Action::BuyScroll(tokens::REROLL, None)).err(), Some("WEEKLY_LIMIT_REACHED"));
+        assert!(camp.members == before);
+        camp.close();
+    }
+
+    #[test]
     fn tokens_and_materials_leave_only_the_campaign_that_gives_them() {
         let group = Circle::fixture(&NAMES, 0, Vec::new());
         let start = group.created;

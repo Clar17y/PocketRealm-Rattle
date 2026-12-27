@@ -142,7 +142,11 @@ pub fn apply(g: &mut Game, time: u64, action: Action) -> Outcome<Receipt> {
                 if b.rows[0].id != id { return Err("QUEST_NOT_ACTIVE"); }
                 quests::bonus(b, time, access.level)?
             }
-            Action::QuestReroll(id) => { quests::reroll(b, time, access, id)?; 0 }
+            Action::QuestReroll(id, day) => {
+                if b.day != day { return Err("STALE_FORM"); }
+                quests::reroll(b, time, access, id)?;
+                0
+            }
             _ => return Err("INVALID_FORM"),
         }
     };
@@ -180,7 +184,7 @@ mod tests {
         assert_ne!(a.quests, b.quests);
         b.quests = a.quests;
         assert!(Game::decode(&b.encode(), NOW).is_err());
-        let (c, _) = a.change(a.version, Action::QuestReroll(4), NOW+1).unwrap();
+        let (c, _) = a.change(a.version, Action::QuestReroll(4, quests::day(NOW)), NOW+1).unwrap();
         assert_eq!(c.field.seed, g.field.seed);
         let saved = c.encode();
         assert_eq!(Game::decode(&saved, NOW+1).unwrap().encode(), saved);
@@ -222,7 +226,7 @@ mod tests {
             let large = quest_events::access(&g);
             let small = Access { casino:false, ..large };
             let (opened, _) = g.change(g.version, Action::QuestOpen, NOW).unwrap();
-            let (replaced, _) = opened.change(opened.version, Action::QuestReroll(1), NOW + 1).unwrap();
+            let (replaced, _) = opened.change(opened.version, Action::QuestReroll(1, quests::day(NOW)), NOW + 1).unwrap();
             let first = |a: Access| quests::open(seed(&g), NOW, a).unwrap();
             let second = |a: Access, later: Access| {
                 let mut b = first(a);
@@ -251,7 +255,7 @@ mod tests {
             let g = crate::pvp_log::tests::fighter(&format!("Briar{}", i), NOW);
             let (opened, _) = g.change(g.version, Action::QuestOpen, NOW).unwrap();
             let scouted = opened.change(opened.version, Action::Arena(1, crate::pvp_log::Effect::Scout), NOW).unwrap().0;
-            let replaced = |g: &Game| g.change(g.version, Action::QuestReroll(1), NOW + 1).unwrap().0;
+            let replaced = |g: &Game| g.change(g.version, Action::QuestReroll(1, quests::day(NOW)), NOW + 1).unwrap().0;
             let (without, with) = (replaced(&opened), replaced(&scouted));
             fights += matches!(with.quests.unwrap().rows[0].kind, 7 | 8) as u32;
             let loads = |g: &Game, b: Board| {

@@ -199,14 +199,30 @@ def offered(client, view, action):
     return any(path == client.base+"/play/guild-"+action for path, _ in view.forms)
 
 
-def press(client, path, action, notice, /, **chosen):
-    form = fields(client, look(client, path), action, **chosen)
+def submit(client, action, form, notice):
     reply = client.request("/play/guild-"+action, form)
     if action in ("create", "turns", "materials", "reroll"):
         client.rev += 1
     view = look(client, reply=reply, notice=notice)
     deny(client, action, form, 409, "STALE_FORM")
     return view
+
+
+def press(client, path, action, notice, /, **chosen):
+    return submit(client, action, fields(client, look(client, path), action, **chosen), notice)
+
+
+def reduced(client, save, action, limit, **chosen):
+    path = "/play/guild-" + action
+    with guard(save):
+        form = fields(client, look(client, "/guild/projects"), action, **chosen)
+        view = look(client, reply=client.request(path, form), notice=f"You can contribute {limit:,} ")
+        return fields(client, view, action, amount=limit)
+
+
+def confirm_gift(client, save, action, limit, notice, **chosen):
+    form = reduced(client, save, action, limit, **chosen)
+    return submit(client, action, form, notice)
 
 
 def deny(client, action, form, status, code):
@@ -366,12 +382,16 @@ def ranking(app):
 
 def destinations(app):
     """Keep both contribution forms while moving between two Guild Forges."""
-    project = dict(key=0, started=NOW, turns=0, goods=[0]*7, shares=[])
+    project = dict(key=0, started=NOW, turns=49_500, goods=[190]+[0]*6,
+                   shares=[[2, 49_500, 190, 0, 0, 0, 0, 0, 0]])
     state = hall(project=project)
     state["last"] = 2
     state["guilds"].append(state["guilds"][0] | dict(id=2, name="Red Oak", tag="RO", leader=3))
     state["seats"][2][:2] = [2, 3]
-    with root(group(state)) as save, party.server(app, save) as live:
+    records = group(state)
+    outer, base = player(records[BRIAR])
+    records[BRIAR] = outer + patch(base, {42: 50, 48: 35})
+    with root(records) as save, party.server(app, save) as live:
         b = live.login(B, 2)
         play(b, "gather", node=0, turns=150)
         page = look(b, "/guild/projects")
@@ -385,6 +405,18 @@ def destinations(app):
         with guard(save):
             for action, form in gifts:
                 deny(b, action, form, 409, "STALE_FORM")
+        bank = turns(b)
+        ore = reduced(b, save, "materials", 10, item=1, amount=25)
+        with writes(save, BRIAR):
+            confirm_gift(b, save, "turns", 500, "Contributed 500 turns", amount=1000)
+        require(turns(b) == bank-500, "only the remaining turns")
+        with guard(save):
+            deny(b, "materials", ore, 409, "STALE_FORM")
+        with writes(save, BRIAR):
+            view = confirm_gift(b, save, "materials", 10, "Contributed 10 ore", item=1, amount=25)
+        require("You: 200 / 200 ore" in view.html and "Copper Ore" not in view.html, "category limit")
+        with writes(save, BRIAR):
+            confirm_gift(b, save, "materials", 35, "Contributed 35 ingot", item=7, amount=40)
 
 
 def money(app):
@@ -415,12 +447,13 @@ def money(app):
             with guard(save):
                 require("1,500 / 150,000" in look(a, "/guild/projects").html, "project of everybody")
                 form = dict(fields(b, look(b, "/guild/projects"), "turns", amount=0))
+                form.pop("edit")  # Raw orders still go through the server's cap checks.
                 for amount, code in (("0", "INVALID_AMOUNT"), ("-1", "INVALID_AMOUNT"), ("x", "INVALID_AMOUNT"), ("49000", "TURN_CAP_EXCEEDED")):
                     deny(b, "turns", {**form, "amount": amount}, 400, code)
                 deny(a, "bank", order(a, project=0, amount=1), 400, "INVALID_TURN_SOURCE")
             # The ore from the first node.
             view = look(b, "/guild/projects")
-            owned = re.search(r'<option value="1">Copper Ore \(ore\) — (\d+) owned, max (\d+)</option>', view.html)
+            owned = re.search(r'Copper Ore \(ore\) — (\d+) owned</p><label>Amount \(max (\d+)\)', view.html)
             require(owned and owned[1] == owned[2], "own materials")
             with writes(save, BRIAR):
                 view = press(b, "/guild/projects", "materials", f"Contributed {owned[1]} ore", item=1, amount=owned[1])
@@ -587,6 +620,9 @@ def rerolls(app):
                 last = a.rev
             with guard(save), party.server(app, save, ("party",)) as live:
                 require(look(live.login(A, last), "/guild/contracts").html.count("+0 Renown") == 1, "after a restart")
+                log = look(live.login(B, 2), "/guild/log").html
+                require(re.search(r"Contract rerolled from [^<]+ to [^<]+ by " + re.escape(A) + r"</p>", log),
+                        "another member can identify the buyer and both contracts")
 
 
 def edges(app):
@@ -635,10 +671,17 @@ def bonuses(app):
         a, d = live.login(A, 2), live.login("Dogwood", 2)
         with writes(save, HALL):
             press(a, "/guild/upgrades", "upgrade", "XP Boost (Tier 25) activated for 2h", kind=0, tier=25)
-        # No page offers more than the project needs. A form made by hand can, and the project takes the rest.
+        # Another member gives turns while Dogwood is reading the reduced offer.
+        pending = reduced(d, save, "turns", 10_000, amount=60_000)
+        c = live.login(C, 2)
+        with writes(save, CEDAR):
+            press(c, "/guild/projects", "turns", "Contributed 1,000 turns", amount=1_000)
+        with guard(save):
+            view = look(d, reply=d.request("/play/guild-turns", pending), notice="You can contribute 9,000 turns")
+            updated = fields(d, view, "turns", amount=9_000)
         with writes(save, DOGWOOD):
-            press(d, "/guild/projects", "turns", "Contributed 10,000 turns", amount=60_000)
-            view = press(d, "/guild/projects", "materials", "Contributed 3 herb", item=3, amount=201)
+            submit(d, "turns", updated, "Contributed 9,000 turns")
+            view = confirm_gift(d, save, "materials", 3, "Contributed 3 herb", item=3, amount=201)
         require("Completed Projects" in view.html and "Scout Network · Done" in look(a, "/guild/projects").html, "the last herb")
         last = contents(save)
 

@@ -26,7 +26,7 @@ pub enum Cue {
 impl Cue {
     pub fn of(receipt: &Receipt) -> Option<Self> {
         Some(match receipt {
-            Receipt::Produced(..) | Receipt::Workshop(Action::Craft(..), _) | Receipt::Forged(_) | Receipt::Traded(_) | Receipt::Quest(Action::QuestReroll(_), _) => Self::Answer(BUY),
+            Receipt::Produced(..) | Receipt::Workshop(Action::Craft(..), _) | Receipt::Forged(_) | Receipt::Traded(_) | Receipt::Quest(Action::QuestReroll(..), _) => Self::Answer(BUY),
             Receipt::Sale(..) | Receipt::LootSale(..) | Receipt::WorldSale(..) | Receipt::Workshop(Action::SellGoods(..), _)
                 | Receipt::Quest(Action::QuestClaim(_) | Action::QuestBonus(_), _) => Self::Answer(SELL),
             Receipt::Gather(id, _) | Receipt::WorldHarvest(id, ..) => Self::Gathered(roster::resource(*id)?.skill),

@@ -585,6 +585,7 @@ impl Party {
         let body = characters::submitted(Some(name), body)?;
         if path == guild_page::SEARCH { return Ok(characters::scoped(guild_page::search(&view, g, body)?, Some(name))); }
         let order = guild_page::submitted(g, actor, path, body)?;
+        if let Some(html) = order.confirmation { return Ok(characters::scoped(html, Some(name))); }
         let key = member_key(actor);
         if order.act.paid() {
             let action = state::Action::Guild(order.act, order.item);
@@ -1447,8 +1448,9 @@ mod casino_tests {
         // Now the clock moves back behind that action.
         assert_eq!(f.party.jobs(&f.store, NOW + 62_000), Ok(()));
         f.play(2, "/play/casino-exchange", "turns=1", NOW + 62_000).unwrap();
-        assert!(f.play(1, "/play/quest-reroll", "quest=1", NOW + 62_000).is_err());
-        f.play(1, "/play/quest-reroll", "quest=1", NOW + 80_000).unwrap();
+        let quest = format!("quest=1&day={}", NOW / 86_400_000);
+        assert!(f.play(1, "/play/quest-reroll", &quest, NOW + 62_000).is_err());
+        f.play(1, "/play/quest-reroll", &quest, NOW + 80_000).unwrap();
         assert_eq!(f.game(1).casino.bets.len(), 3);
     }
 
