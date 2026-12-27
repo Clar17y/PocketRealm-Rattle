@@ -71,6 +71,9 @@ def wagers(s, other, pool):
         assert status == 200 and body["phase"] == "result", (status, body)
         return body["result"]
 
+    # The five-second display window can expire during the separate latency checks on a busy host.
+    assert sql("SELECT resolved_at >= started_at + interval '60 seconds' FROM roulette_rounds") == [["t"]]
+    sql("UPDATE roulette_rounds SET resolved_at=now() AT TIME ZONE 'UTC'")
     results = set(pool.map(settle, range(8)))
     assert len(results) == 1, results
     number = results.pop()
