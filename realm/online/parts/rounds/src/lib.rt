@@ -300,7 +300,7 @@ impl Act for Rounds {
             Action::BossDetail(id) | Action::BossSignup(id, _) => self.boss(tx, id),
             Action::BossRefused(refusal) => Ok(refusal.clone()),
             Action::Events(skip) => events::page(tx, skip),
-            Action::SpawnClock => events::tick(tx),
+            Action::SpawnClock => events::background(tx),
             Action::EventsByZone(z) => events::by_zone(tx, z),
             Action::EventDetail(id) => events::detail(tx, id, &self.request),
             Action::AdminEventTemplates => admin::event_templates(),
