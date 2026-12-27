@@ -10,9 +10,11 @@ struct Server {
 }
 
 impl Server {
-    fn new() -> Self {
+    fn new() -> Self { Self::with_limits(onlinedoor::Limits::default()) }
+
+    fn with_limits(limits: onlinedoor::Limits) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let door = Door::open(listener, onlinedoor::Limits::default()).unwrap();
+        let door = Door::open(listener, limits).unwrap();
         Self { door, live: Bridge::new(4, b"test".to_vec()) }
     }
 
@@ -143,4 +145,24 @@ fn a_stop_says_goodbye_to_streams_and_polls() {
     server.read(&mut stream, &[136, 2, 3, 233]);
     server.step();
     assert!(server.door.clients() == 0 && !server.door.under_way());
+}
+
+#[test]
+fn a_full_opening_window_still_allows_an_upgrade() {
+    let mut server = Server::with_limits(onlinedoor::Limits { openings: 1, ..onlinedoor::Limits::default() });
+    server.door.set_clock(std::sync::Arc::new(|| 100));
+    let mut bad = server.connect(b"GET /socket.io/?EIO=3&transport=polling HTTP/1.1\r\nhost: a\r\n\r\n");
+    assert!(server.read(&mut bad, b"version\"}").starts_with(b"HTTP/1.1 400"));
+    let mut http = server.connect(b"GET /socket.io/?EIO=4&transport=polling HTTP/1.1\r\nhost: a\r\n\r\n");
+    let open = String::from_utf8(server.read(&mut http, b"1000000}")).unwrap();
+    let sid = open.split_once("\"sid\":\"").unwrap().1.split('"').next().unwrap();
+    let mut denied = server.upgrade("", &auth());
+    assert!(server.read(&mut denied, b"RATE_LIMITED\"}").starts_with(b"HTTP/1.1 429"));
+    assert!(server.live.routes.is_empty() && server.live.hub.count() == 1 && server.live.jobs.is_empty());
+    let mut peer = server.upgrade(&format!("&sid={sid}"), "2probe");
+    assert!(server.read(&mut peer, b"\x81\x063probe").starts_with(b"HTTP/1.1 101"));
+    peer.write_all(&masked("5")).unwrap();
+    peer.write_all(&masked(&auth())).unwrap();
+    assert!(server.read(&mut peer, b"\"}").windows(9).any(|w| w == b"40{\"sid\":"));
+    assert_eq!(server.live.jobs.len(), 1);
 }

@@ -2,6 +2,10 @@
 import http.client
 import json
 import sys
+from functools import partial
+from unittest.mock import patch
+
+import check
 
 from check import newcomer, server
 
@@ -76,3 +80,8 @@ def defaults(program):
 if __name__ == "__main__":
     defaults(sys.argv[1])
     crowd(sys.argv[1])
+    # Keep the original device, event, database and receipt assertions. That trial opens
+    # 300 sessions in one burst, so give its server the same explicit rate as the flood above.
+    with patch.object(check, "newcomer", partial(newcomer, LIVE_OPENINGS=1000)):
+        check.crowd(sys.argv[1])
+    print("original crowd checks passed")

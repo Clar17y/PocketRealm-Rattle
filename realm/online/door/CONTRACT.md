@@ -96,7 +96,8 @@ No WebSocket frame decoding or heartbeat policy belongs here.
   export uses NDJSON and a length, without streaming.
 - The bridge calls Door::opening after handshake validation, before inserting a new session.
   LIVE_OPENINGS sets the number per address per fixed one-second window (default 10, HTTP 429
-  on excess). Polls, posts and upgrades of an existing session spend nothing. The same proxy
+  on excess). Time comes from the live monotonic clock, independently of the HTTP clock.
+  Polls, posts and upgrades of an existing session spend nothing. The same proxy
   address and IPv6 grouping as HTTP limits apply. Configure the proxy to replace forwarded addresses.
 - WebSocket accept uses realm/sha::accept on the validated key. Express tags still use
   foreign SHA-1. That implementation and OS behaviour are outside the parser proofs.
