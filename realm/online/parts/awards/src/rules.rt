@@ -1,0 +1,19 @@
+//! Quest rewards and centered leaderboard pages.
+
+#[total]
+pub fn bonus(level: u32) -> u32
+    ensures exact { result ≡ specs.bonus level }
+    ensures positive { 5 ≤ result }
+{
+    5 + level / 2
+}
+
+#[total]
+pub fn centered(total: usize, index: usize, size: usize) -> usize
+    ensures exact { result ≡ specs.centered total index size }
+    ensures bounded { result ≤ total }
+{
+    let wanted = index.saturating_sub(size / 2);
+    let last = total.saturating_sub(size);
+    if wanted < last { wanted } else { last }
+}

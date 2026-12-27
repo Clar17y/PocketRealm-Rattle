@@ -156,7 +156,7 @@ impl Battle {
             "outcome": if won { "cleared" } else { "defeated" }, "mode": mode, "roundsResolved": f.rounds,
             "rounds": rounds, "initialMobs": room.initial(false)?, "siteCleared": cleared,
             "chestReward": reward.as_ref().map(recorded), "rewards": object! { "xp": xp } };
-        onlineprogress::log(tx, player, "combat", price, &log)?;
+        settle::log(tx, player, price, log)?;
         onlinepools::set_all(tx, player, f64::from(f.hp), real(f.stamina), real(f.mana))?;
         let losses = onlinegear::degrade(tx, player, f.player_hits, f.mob_hits, 1.0)?;
         let mut grant = deliver(tx, player, reward, &mut reply)?;

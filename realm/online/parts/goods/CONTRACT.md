@@ -55,9 +55,9 @@ result. This also changes later HP and potion totals. In `craftlimits` a second 
 finds it missing, and a second salvage finds no eligible piece. Either request may acquire the player first.
 These races differ from the original's optimistic conflicts.
 
-The `brews` comparison also exercises battle. Combat potion entries can lack the original round and heal amount,
-and activity logs can retain more than the original adapter's sixteen significant digits. These fields are produced
-by battle. The goods service deducts the doses from the carried stacks.
+The `brews` comparison also exercises battle. Battle builds `potionsConsumed` with only the template ID and name,
+so the original round and heal amount are missing in both the answer and the combat history. The goods service
+receives the template IDs and deducts the doses from the carried stacks.
 
 Forge records the same binary64 draw that it reports in the answer. The original database adapter sometimes stores
 the adjacent number. Only an adjacent stored number with a matching answer counts as a last-digit difference.
