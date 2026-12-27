@@ -1,0 +1,81 @@
+use super::*;
+use api::routes::{Method, find};
+use api::{Call, Sender};
+use json::object;
+
+fn sample_claims(role: &str) -> Claims {
+    Claims {
+        account: "acc-1".to_string(),
+        player: "player-1".to_string(),
+        username: "AmberOak".to_string(),
+        season: None,
+        role: role.to_string(),
+        name: None,
+    }
+}
+
+fn player_call(query: Json, body: Json) -> Call {
+    Call { sender: Sender::Player, address: object! {}, query, body }
+}
+
+#[test]
+fn routes_all_social_mail_and_chat_endpoints() {
+    let claims = sample_claims("player");
+    let cases = [
+        (Method::Get, "/api/v1/friends", player_call(object! {}, object! {})),
+        (Method::Get, "/api/v1/friends/block", player_call(object! {}, object! {})),
+        (Method::Get, "/api/v1/friends/requests/incoming", player_call(object! {}, object! {})),
+        (Method::Get, "/api/v1/friends/requests/outgoing", player_call(object! {}, object! {})),
+        (Method::Get, "/api/v1/friends/mail/unread-count", player_call(object! {}, object! {})),
+        (Method::Get, "/api/v1/friends/mail/inbox", player_call(object! { "page": "1" }, object! {})),
+        (Method::Get, "/api/v1/friends/mail/sent", player_call(object! { "page": "2" }, object! {})),
+        (Method::Post, "/api/v1/friends/request/search", player_call(object! {}, object! { "username": "Birch" })),
+        (
+            Method::Get,
+            "/api/v1/chat/history",
+            player_call(object! { "channelType": "world", "channelId": "world" }, object! {}),
+        ),
+        (
+            Method::Get,
+            "/api/v1/chat/activity/npc-reaction",
+            player_call(object! { "npcKey": "town-guard" }, object! {}),
+        ),
+    ];
+    for (method, path, call) in cases {
+        let (r, _) = find(method, path).unwrap();
+        let Ok(checked) = api::routes::check(r, &call) else { panic!("check failed for {path}"); };
+        let Ok(act) = route(r, &checked, Some(&claims), "req-1", 0) else { panic!("route failed for {path}"); };
+        assert!(act.is_some(), "expected action for {path}");
+    }
+}
+
+#[test]
+fn two_player_writes_lock_both_players() {
+    let claims = sample_claims("player");
+    let other = "38043c96-32ea-4d1e-9941-0f6a7682d0fc";
+    let (r, _) = find(Method::Post, "/api/v1/friends/request").unwrap();
+    let call = Call { sender: Sender::Player, address: object! {}, query: object! {}, body: object! { "targetId": other } };
+    let Ok(checked) = api::routes::check(r, &call) else { panic!("check failed"); };
+    let Ok(Some(act)) = route(r, &checked, Some(&claims), "req-2", 0) else { panic!("route failed"); };
+    assert_eq!(act.players(), &["player-1".to_string(), other.to_string()]);
+    assert_eq!(act.mode(), Mode::Write);
+}
+
+#[test]
+fn spar_uses_a_write_transaction() {
+    let claims = sample_claims("player");
+    let (r, params) = find(Method::Post, "/api/v1/friends/38043c96-32ea-4d1e-9941-0f6a7682d0fc/spar").unwrap();
+    let call = Call { sender: Sender::Player, address: params, query: object! {}, body: object! {} };
+    let Ok(checked) = api::routes::check(r, &call) else { panic!("check failed"); };
+    let Ok(act) = route(r, &checked, Some(&claims), "req-3", 0) else { panic!("route failed"); };
+    assert_eq!(act.unwrap().mode(), Mode::Write);
+}
+
+#[test]
+fn live_chat_entry_handles_only_chat_events() {
+    let claims = sample_claims("admin");
+    assert!(chat("s1".to_string(), claims.clone(), "chat:send".to_string(), object! {}, 0).is_some());
+    assert!(chat("s1".to_string(), claims.clone(), "chat:pin".to_string(), object! {}, 0).is_some());
+    assert!(chat("s1".to_string(), claims.clone(), "chat:unpin".to_string(), object! {}, 0).is_some());
+    assert!(chat("s1".to_string(), claims, "chat:unknown".to_string(), object! {}, 0).is_none());
+}
