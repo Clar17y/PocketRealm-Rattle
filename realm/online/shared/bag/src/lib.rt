@@ -8,7 +8,7 @@ mod rules;
 use json::{Json, object};
 use onlineparts::encode;
 use onlinepools::Levels;
-use onlineturns::iso;
+use onlineturns::iso_ms as date;
 use onlineworks::{Fault, Tx, Work};
 use rows::Record;
 use rows::item_templates::ItemTemplate;
@@ -45,21 +45,6 @@ pub const JOINED_ITEM_COLS: &str = "\
     t.id,t.name,t.season_id,t.item_type,t.weight_class,t.set_id,t.slot,t.tier,\
     t.base_stats::text,t.required_skill,t.required_level,t.max_durability,t.stackable,\
     t.consumable_effect::text,t.sell_price,t.flavor_text";
-
-fn date(ms: i64) -> Work<String> {
-    Ok(iso(u64::try_from(ms).map_err(|_| Fault::BadRow)?))
-}
-
-fn rarity_index(rarity: &str) -> u32 {
-    match rarity {
-        "common" => 0,
-        "uncommon" => 1,
-        "rare" => 2,
-        "epic" => 3,
-        "legendary" => 4,
-        _ => 0,
-    }
-}
 
 pub fn read_joined(row: &rowbase::Row, offset: usize) -> Work<(Item, ItemTemplate)> {
     let item = Item {
@@ -110,7 +95,7 @@ fn set_field(target: &mut Json, key: &str, value: Json) -> Work<()> {
 }
 
 /// inventoryService.ts:194
-pub fn state(tx: &mut Tx<'_>, player: &str) -> Work<Inventory> {
+pub fn used_slots(tx: &mut Tx<'_>, player: &str) -> Work<u32> {
     let used_rows = tx.ask(
         "SELECT COUNT(*) FILTER (WHERE NOT t.stackable) + COUNT(DISTINCT i.template_id) FILTER (WHERE t.stackable)
          FROM items i JOIN item_templates t ON t.id=i.template_id
@@ -119,7 +104,11 @@ pub fn state(tx: &mut Tx<'_>, player: &str) -> Work<Inventory> {
         &[&player],
     )?;
     let used = rowbase::big(used_rows.get(0).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)?;
-    let used_slots = u32::try_from(used).map_err(|_| Fault::BadRow)?;
+    u32::try_from(used).map_err(|_| Fault::BadRow)
+}
+
+pub fn state(tx: &mut Tx<'_>, player: &str) -> Work<Inventory> {
+    let used_slots = used_slots(tx, player)?;
     let is_champion = onlinegrowth::premium(tx, player)?;
     let eq_rows = tx.ask(
         "SELECT e.slot, i.rarity, i.bonus_stats::text, t.tier \
@@ -138,7 +127,7 @@ pub fn state(tx: &mut Tx<'_>, player: &str) -> Work<Inventory> {
             let rarity = rowbase::text(row, 1)?.ok_or(Fault::BadRow)?;
             let tier = rowbase::int(row, 3)?.ok_or(Fault::BadRow)?;
             backpack_tier = i64::from(tier);
-            backpack_rarity = rarity_index(&rarity);
+            backpack_rarity = onlinenews::rarity_rank(&rarity).unwrap_or(0);
         } else if slot == "belt" {
             if let Some(raw) = rowbase::text(row, 2)? {
                 let parsed = json::read(raw.as_bytes()).ok_or(Fault::BadRow)?;
@@ -228,16 +217,16 @@ pub fn consume(tx: &mut Tx<'_>, player: &str, template: &str, quantity: i32) -> 
         &[&player, &template],
     )?;
     let mut result = Consumed::default();
-    if !deduct(tx, &rows, quantity as u32, true, &mut result)? {
+    if !deduct(tx, rows.iter().collect(), quantity as u32, true, &mut result)? {
         return Ok(Err(api::refusal(400, "INSUFFICIENT_ITEMS", "Insufficient materials")));
     }
     Ok(Ok(result))
 }
 
 // A missing ingredient cancels the whole recipe. Combat deducts the available doses even after a shortfall.
-fn deduct(tx: &mut Tx<'_>, rows: &rowbase::Rows, quantity: u32, require_all: bool, result: &mut Consumed) -> Work<bool> {
+fn deduct(tx: &mut Tx<'_>, rows: Vec<&rowbase::Row>, quantity: u32, require_all: bool, result: &mut Consumed) -> Work<bool> {
     let mut sizes = Vec::with_capacity(rows.len());
-    for row in rows {
+    for row in &rows {
         let qty = rowbase::int(row, 1)?.ok_or(Fault::BadRow)?;
         sizes.push(u32::try_from(qty).map_err(|_| Fault::BadRow)?);
     }
@@ -272,14 +261,20 @@ pub fn deduct_potions(tx: &mut Tx<'_>, player: &str, template_ids: &[String]) ->
             counts.push((tid.as_str(), 1));
         }
     }
-    for (template_id, count) in counts {
-        let rows = tx.ask(
-            "SELECT id, quantity FROM public.items \
-             WHERE owner_id=$1::text AND template_id=$2::text AND NOT in_stash \
-             ORDER BY created_at ASC, id COLLATE \"C\" ASC",
-            &[&player, &template_id],
-        )?;
-        deduct(tx, &rows, count as u32, false, &mut result)?;
+    let ids: Vec<String> = counts.iter().map(|(key, _)| key.to_string()).collect();
+    let rows = tx.ask(
+        "SELECT id,quantity,template_id FROM public.items
+         WHERE owner_id=$1::text AND template_id=ANY($2::text[]) AND NOT in_stash
+         ORDER BY created_at ASC,id COLLATE \"C\" ASC", &[&player, &ids])?;
+    let mut stacks = std::collections::HashMap::new();
+    for row in &rows {
+        let key = rowbase::text(row, 2)?.ok_or(Fault::BadRow)?;
+        stacks.entry(key).or_insert_with(Vec::new).push(row);
+    }
+    for (key, count) in counts {
+        if let Some(group) = stacks.remove(key) {
+            deduct(tx, group, count as u32, false, &mut result)?;
+        }
     }
     Ok(result)
 }
@@ -363,7 +358,7 @@ fn parse_pending_json(raw: &str) -> Work<Vec<Pending>> {
 pub fn store_pending(tx: &mut Tx<'_>, player: &str, items: &[Pending]) -> Work<String> {
     let aggregated = aggregate_pending(items)?;
     let payload = encode(&pending_to_json(&aggregated));
-    let session_id = rowbase::pure::uuid(crypto::random::array::<16>().map_err(|_| Fault::BadRow)?);
+    let session_id = onlinenews::fresh_uuid()?;
     let expires_at = i64::try_from(tx.now.saturating_add(PENDING_LOOT_TTL_MS)).map_err(|_| Fault::BadRow)?;
     let res = tx.ask(
         "INSERT INTO rattle.pending_loot (player_id, session_id, items, expires_at) \
@@ -565,53 +560,46 @@ pub fn updates(tx: &mut Tx<'_>, player: &str, fields: &[Field]) -> Work<Json> {
         preloaded_levels = Some(levels);
         set_field(&mut result, "skills", skill_list)?;
     }
-    if has(Field::Hp) {
-        let h = onlinepools::hp(tx, player)?.ok_or(Fault::BadRow)?;
-        set_field(&mut result, "hp", object! {
-            "currentHp": h.current,
-            "maxHp": h.max,
-            "regenPerSecond": h.regen_per_second,
-            "lastHpRegenAt": date(h.last)?,
-            "isRecovering": h.recovering,
-            "recoveryCost": h.recovery_cost.map(f64::from),
-        })?;
-    }
-    if has(Field::Resources) {
-        let r = onlinepools::resources(tx, player, preloaded_levels)?.ok_or(Fault::BadRow)?;
-        set_field(&mut result, "resources", object! {
-            "stamina": object! {
-                "current": r.stamina.current,
-                "max": r.stamina.max,
-                "regenPerSecond": r.stamina.regen_per_second,
-                "lastRegenAt": date(r.stamina.last)?,
-            },
-            "mana": object! {
-                "current": r.mana.current,
-                "max": r.mana.max,
-                "regenPerSecond": r.mana.regen_per_second,
-                "lastRegenAt": date(r.mana.last)?,
-            },
-        })?;
-    }
-    if has(Field::CharacterProgression) {
-        let rows = tx.ask(
-            "SELECT character_xp, character_level, attribute_points FROM public.players WHERE id=$1::text",
-            &[&player],
-        )?;
-        let row = rows.get(0).ok_or(Fault::BadRow)?;
-        let xp = rowbase::big(row, 0)?.ok_or(Fault::BadRow)?;
-        let level = rowbase::int(row, 1)?.ok_or(Fault::BadRow)?;
-        let points = rowbase::int(row, 2)?.ok_or(Fault::BadRow)?;
-        set_field(&mut result, "characterProgression", object! {
-            "characterXp": xp as f64,
-            "characterLevel": f64::from(level),
-            "attributePoints": f64::from(points),
-        })?;
-    }
-    if has(Field::Gold) {
-        let rows = tx.ask("SELECT gold FROM public.players WHERE id=$1::text", &[&player])?;
-        let gold = rowbase::int(rows.get(0).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)?;
-        set_field(&mut result, "gold", Json::from(f64::from(gold)))?;
+    if has(Field::Hp) || has(Field::Resources) || has(Field::CharacterProgression) || has(Field::Gold) {
+        let p = onlinepools::load(tx, player)?.ok_or(Fault::BadRow)?;
+        if has(Field::Hp) {
+            let h = onlinepools::hp_from(tx, &p)?;
+            set_field(&mut result, "hp", object! {
+                "currentHp": h.current,
+                "maxHp": h.max,
+                "regenPerSecond": h.regen_per_second,
+                "lastHpRegenAt": date(h.last)?,
+                "isRecovering": h.recovering,
+                "recoveryCost": h.recovery_cost.map(f64::from),
+            })?;
+        }
+        if has(Field::Resources) {
+            let r = onlinepools::resources_from(tx, &p, preloaded_levels)?;
+            set_field(&mut result, "resources", object! {
+                "stamina": object! {
+                    "current": r.stamina.current,
+                    "max": r.stamina.max,
+                    "regenPerSecond": r.stamina.regen_per_second,
+                    "lastRegenAt": date(r.stamina.last)?,
+                },
+                "mana": object! {
+                    "current": r.mana.current,
+                    "max": r.mana.max,
+                    "regenPerSecond": r.mana.regen_per_second,
+                    "lastRegenAt": date(r.mana.last)?,
+                },
+            })?;
+        }
+        if has(Field::CharacterProgression) {
+            set_field(&mut result, "characterProgression", object! {
+                "characterXp": p.character_xp as f64,
+                "characterLevel": f64::from(p.character_level),
+                "attributePoints": f64::from(p.attribute_points),
+            })?;
+        }
+        if has(Field::Gold) {
+            set_field(&mut result, "gold", Json::from(f64::from(p.gold)))?;
+        }
     }
     if has(Field::Buffs) {
         let mut buff_list = Vec::new();
@@ -627,14 +615,14 @@ pub fn updates(tx: &mut Tx<'_>, player: &str, fields: &[Field]) -> Work<Json> {
         }
         set_field(&mut result, "buffs", Json::List(buff_list))?;
     }
-    if has(Field::InventoryCapacity) || has(Field::InventoryUsedSlots) {
+    if has(Field::InventoryCapacity) {
         let inv = state(tx, player)?;
-        if has(Field::InventoryCapacity) {
-            set_field(&mut result, "inventoryCapacity", Json::from(inv.capacity))?;
-        }
+        set_field(&mut result, "inventoryCapacity", Json::from(inv.capacity))?;
         if has(Field::InventoryUsedSlots) {
             set_field(&mut result, "inventoryUsedSlots", Json::from(inv.used_slots))?;
         }
+    } else if has(Field::InventoryUsedSlots) {
+        set_field(&mut result, "inventoryUsedSlots", Json::from(used_slots(tx, player)?))?;
     }
     if has(Field::MaterialTotals) {
         set_field(&mut result, "materialTotals", material_totals(tx, player)?)?;
@@ -664,7 +652,7 @@ pub fn merge_loot(tx: &mut Tx<'_>, player: &str, granted: &Granted, updates: &mu
     all_ids.extend(unique_updated.iter().cloned());
 
     let all_dtos = items(tx, &all_ids, None)?;
-    let inv = state(tx, player)?;
+    let used = used_slots(tx, player)?;
     let totals = material_totals(tx, player)?;
 
     let mut new_dtos = Vec::new();
@@ -686,7 +674,7 @@ pub fn merge_loot(tx: &mut Tx<'_>, player: &str, granted: &Granted, updates: &mu
     if !updated_dtos.is_empty() {
         set_field(updates, "inventoryUpdated", Json::List(updated_dtos))?;
     }
-    set_field(updates, "inventoryUsedSlots", Json::from(inv.used_slots))?;
+    set_field(updates, "inventoryUsedSlots", Json::from(used))?;
     set_field(updates, "materialTotals", totals)?;
     Ok(())
 }

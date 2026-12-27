@@ -28,12 +28,7 @@ use onlineworks::{Act, Done, Fault, Mode, Tx, Work};
 use rows::item_templates::ItemTemplate;
 use rows::items::Item;
 
-const ALL_SKILLS: [&str; 15] = [
-    "melee", "ranged", "magic",
-    "mining", "foraging", "woodcutting",
-    "refining", "tanning", "weaving",
-    "weaponsmithing", "armorsmithing", "leatherworking", "tailoring", "alchemy", "jewelcrafting",
-];
+use onlinegrowth::SKILLS as ALL_SKILLS;
 
 enum Action {
     InventoryList,

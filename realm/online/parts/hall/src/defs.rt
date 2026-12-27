@@ -98,20 +98,6 @@ pub const CONTRACT_KEYS: [&str; 8] = [
     "pvp_wins",
 ];
 
-pub fn contract_name(key: &str) -> &str {
-    match key {
-        "kill_count" => "Mob Slayer",
-        "kill_family" => "Family Hunter",
-        "boss_rounds" => "Boss Challenger",
-        "craft_items" => "Master Crafter",
-        "craft_rare" => "Rare Artisan",
-        "gather_actions" => "Resource Gatherer",
-        "exploration_turns" => "Pathfinder",
-        "pvp_wins" => "Arena Champion",
-        _ => key,
-    }
-}
-
 pub struct ProjectDef {
     pub index: u32,
     pub key: &'static str,
@@ -376,7 +362,7 @@ pub fn contract_json(row: &GuildContract) -> Work<Json> {
     Ok(object! {
         "id": row.id.as_str(),
         "contractKey": row.contract_key.as_str(),
-        "name": contract_name(&row.contract_key),
+        "name": onlinesettle::contract_title(&row.contract_key).unwrap_or(&row.contract_key),
         "targetValue": f64::from(row.target_value),
         "currentValue": f64::from(row.current_value),
         "status": row.status.as_str(),

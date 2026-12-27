@@ -73,7 +73,13 @@ def regressions(program):
     """)
     # Only the pending piece can resample. Cut its COMMIT reply after the admission window.
     cut = Proxy()
-    cut.plan = "after"
+    # The tick now writes even after the old window. Cut the category, not the tick.
+    send = cut.write
+    def arm(stream, data):
+        if b"UPDATE rattle.week_jobs SET earned" in data:
+            cut.plan = "after"
+        send(stream, data)
+    cut.write = arm
     subprocess.run(["bin/awards_trial", str(NEXT+120000), "1"], env={**os.environ, "DATABASE_URL": cut.url}, check=True)
     assert cut.plan is None and cut.probes > 0
     assert sql(f"""SELECT category,points FROM rattle.week_scores WHERE monday={NEXT} AND id='{who}'
@@ -95,10 +101,28 @@ def regressions(program):
     assert sql("SELECT count(*) FROM player_crowns WHERE week_start='2026-06-22'") == [["4"]]
     assert sql("SELECT count(*) FROM chat_messages WHERE message='Weekly crowns awarded! 4 crowns earned this week.'") == [["2"]]
     assert sql(f"SELECT count(*) FROM rattle.week_scores WHERE monday={MONDAY}") == [["0"]]
-    late = third + 604_800_000 + 120000
-    subprocess.run(["bin/awards_trial", str(late), "0"], check=True)
-    assert sql(f"SELECT count(*) FROM rattle.week_jobs WHERE monday>{third}") == [["0"]]
-    print("ok two processes, repeat tick, old score cleanup, closed window")
+    fourth = third + 604_800_000
+    late = fourth + 2*86400000
+    subprocess.run(["bin/awards_trial", str(late), "admit"], check=True)
+    assert sql(f"SELECT count(*) FROM rattle.week_jobs WHERE monday={fourth} AND earned IS NULL") == [["56"]]
+    fifth = fourth + 604_800_000
+    sql(f"UPDATE players SET character_xp=400 WHERE id='{who}'")
+    subprocess.run(["bin/awards_trial", str(fifth), "1"], check=True)
+    assert sql(f"SELECT count(*) FROM rattle.week_jobs WHERE monday={fourth} AND earned IS NOT NULL") == [["56"]]
+    assert not sql(f"SELECT 1 FROM rattle.week_jobs WHERE monday={fifth}")
+    assert sql(f"SELECT count(*) FROM player_crowns WHERE week_start='2026-06-29'") == [["2"]]
+    subprocess.run(["bin/awards_trial", str(fifth+60000), "0"], check=True)
+    assert sql(f"SELECT count(*) FROM rattle.week_jobs WHERE monday={fifth} AND earned IS NOT NULL") == [["56"]]
+    print("ok two processes, repeat tick, late admission and earlier week first")
+
+    sql(f"""INSERT INTO rattle.week_scores(monday,realm,category,id,points,bot)
+            SELECT {MONDAY},'retired','old',i::text,1,false FROM generate_series(1,85001) i""")
+    old = f"SELECT count(*) FROM rattle.week_scores WHERE monday<{fourth}"
+    for minute in (65, 66, 67):
+        subprocess.run(["bin/awards_trial", str(fifth+minute*60000), "0"], check=True)
+    assert sql(old) == [["0"]], sql(old)
+    assert sql(f"SELECT count(DISTINCT monday) FROM rattle.week_scores") == [["2"]]
+    print("ok hourly cleanup drains multiple batches without another category or plan")
 
 
 if __name__ == "__main__":

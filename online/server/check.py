@@ -1,0 +1,153 @@
+"""Compare the release records with the sources and regenerate every reported number in memory."""
+from collections import Counter, defaultdict
+import re
+import sys
+
+import record
+from steps import HERE, RESULTS, STEPS, expected, inputs, read, trial_cases, trials
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def validate(records, base, current):
+    require(set(records) == set(STEPS), "incomplete release")
+    for name, entry in records.items():
+        require(entry["checksum"] == record.checksum(entry["result"]), f"altered {name} record")
+        require(entry["input"] == current and re.fullmatch("[0-9a-f]{64}", entry["log"]), f"stale {name}")
+    data = {k: v["result"] for k, v in records.items()}
+    require(data["sources"] == base["client"], "foreign source changed")
+    require(data["faults"] == base["plan"], "fault coverage changed")
+    proof = data["prove"]
+    require(proof["tests"] == record.test_labels() and proof["axioms"] == [], "proof or test coverage changed")
+    require(set(proof["programs"]) == {"online", "standstill"} and
+            all(re.fullmatch("[0-9a-f]{64}", h) for h in proof["programs"].values()), "missing program digest")
+    compared = data["compare"]
+    require(set(compared) == {"api", "routes", "generated", "live", "letters", "mail", "pvp", "friends"}
+            and compared["routes"] == base["routes"] and all(type(n) is int and n > 0 for n in compared.values()),
+            "incomplete comparison")
+    trial = data["trials"]
+    require(trial["runs"] == trials() and trial["cases"] == trial_cases(), "incomplete trials")
+    require([(r["players"], r["seed"]) for r in trial["storm"]] == [(40, 51), (200, 202)]
+            and all(r["requests"] > 0 and r["kills"] == 2 and r["abandoned"] > 0 and r["probes"] > 0 and r["audits"] == 5
+                    for r in trial["storm"]), "incomplete storm")
+    check_load(trial["load"])
+    scales = sum(cmd.startswith("awards_scale.py ") and not cmd.endswith(" end") for cmd in trial["runs"])
+    require(len(trial["weekly_seconds"]) == 2 * scales and len(trial["summary_ms"]) == scales
+            and set(trial["statements"]) == set(trial["cases"]["statements.py"]), "missing scale trials")
+    left = base["season"]
+    for portion in trial["merge"]:
+        left -= portion["merged"]
+        require(portion["merged"] > 0 and left == portion["left"], "inconsistent season merge")
+    require(len(trial["merge"]) > 1 and left == 0, "missing season merge portion")
+    if any(cmd.endswith(" end") for cmd in trial["runs"]):
+        require(len(trial["end_seconds"]) > 1, "missing season-end restart")
+    totals = totals_for(base)
+    if swapped := data["replay"].get("versions", {}).get("reversed_items"):
+        totals["versions"]["reversed_items"] = [step for step in base["item_pairs"] if step in swapped]
+    require(data["replay"] == totals, "missing suite, extra difference or wrong count")
+
+
+def check_load(samples):
+    require([r["kind"] for r in samples] == ["read", "write"], "missing load sample")
+    for row in samples:
+        allowed = {"200", "429"} if row["kind"] == "read" else {"200"}
+        counts = row["statuses"]
+        require(row["clients"] == 10 and row["workers"] == 8 and row["requests"] > 0
+                and counts.keys() <= allowed and all(type(n) is int and n > 0 for n in counts.values())
+                and sum(counts.values()) == row["requests"], "load errors")
+
+
+def totals_for(base):
+    groups = expected()
+    fields = Counter(g["suite"] for g in groups for _ in g["fields"])
+    changed = Counter(g["suite"] for g in groups)
+    totals = {s: dict(steps=v["steps"], fields=fields[s], changed=changed[s]) for s, v in base["suites"].items()}
+    return totals
+
+
+def table(groups):
+    reasons = defaultdict(list)
+    for group in groups:
+        reason = group["reason"]
+        if group["suite"] == "versions" and "bank lock" in reason:
+            reason = "The bank lock lets the action finish while other clients write. The original ran out of retries."
+        reasons[group["suite"], reason].append(group["step"])
+    rows = ["| Suite | Step | Why it differs |", "| --- | --- | --- |"]
+    for (suite, reason), steps in sorted(reasons.items()):
+        labels = ", ".join(f"`{step}`" for step in steps)
+        rows.append(f"| `{suite}` | {labels} | {reason} |")
+    return "\n".join(rows)
+
+
+def render(base, records):
+    history = base["storm_history"]
+    failed, repeated = base["sample"]
+    values = {"FILES": base["client"]["files"], "COMMIT": base["client"]["commit"],
+              "ROUTES": base["routes"], "SUITES": len(base["suites"]),
+              "STEPS": sum(s["steps"] for s in base["suites"].values()),
+              "FIELDS": base["fields"], "CHANGED": base["changed"],
+              "NAMES": table(expected()), "CAPACITY": base["capacity"],
+              "WORLD": f"{base['world']:,}", "SEASON": f"{base['season']:,}",
+              "GUARDS": base["suites"]["guards"]["steps"],
+              "SCALE": ", ".join(f"{r['summary_ms']:,} ms at {r['characters']:,}" for r in base["scale"]),
+              "SAMPLE": f"{failed['requests']:,}", "REPEAT": f"{repeated['requests']:,}",
+              "SAMPLE_PLAYERS": failed["players"], "SEED": failed["seed"], "CAUGHT": len(failed["caught"]),
+              "HISTORY": "\n".join("| " + " | ".join(row) + " |" for row in history)}
+    if records:
+        data = {k: v["result"] for k, v in records.items()}
+        plan = data["faults"]
+        trial = data["trials"]
+        values.update(STATUS="The complete run matched the listed exceptions.",
+                      TESTS=len(data["prove"]["tests"]), PROOFS=len(plan["proof"]), GOOD=len(plan["harmless"]),
+                      FAULTS=sum(len(v) for k, v in plan.items() if k.endswith(".py")),
+                      RUNS=len(trial["runs"]), SCRIPTS=len({s.split()[0] for s in trial["runs"]}),
+                      EQUAL=values["STEPS"] - values["CHANGED"],
+                      STORM=", ".join(f"{s['players']} players made {s['requests']} requests (slowest {s['maximum']} s)"
+                                     for s in trial["storm"]),
+                      WEEKLY=max(trial["weekly_seconds"][-2:]), MERGE=max(p["seconds"] for p in trial["merge"]),
+                      PORTIONS=len(trial["merge"]), CHECKS=len(trial["cases"]["check.py"]),
+                      STATEMENTS=len(trial["statements"]), PROBES=sum(s["probes"] for s in trial["storm"]),
+                      CONTROLS=", ".join(f"{len(plan[k])} by `{k}`" for k in sorted(plan) if k.endswith(".py")),
+                      READS=trial["load"][0]["requests"], LIMITED=trial["load"][0]["statuses"].get("429", 0),
+                      WRITES=trial["load"][1]["requests"], WRITE_P95=trial["load"][1]["p95"])
+        for key in ("api", "live", "letters", "mail", "pvp", "friends"):
+            values[key.upper()] = data["compare"][key]
+    else:
+        values["STATUS"] = "Draft. The table lists earlier observations. Release measurements are pending."
+    text = (HERE / "REPORT.in.md").read_text(encoding="utf8")
+    for name, value in values.items():
+        text = text.replace(f"@@{name}@@", str(value))
+    if records:
+        require("@@" not in text, "unfilled measurement")
+    return text
+
+
+def check_report(text, base, records):
+    require(text == render(base, records), "report differs from its records")
+    for link in re.findall(r"\]\(([^)#]+)(?:#[^)]*)?\)", text):
+        require((HERE / link).is_file(), f"missing link {link}")
+
+
+def main(draft=False):
+    base = read(RESULTS / "baseline.json")
+    require(base == record.baseline(), "changed source, recording, expectation or report template")
+    historical = totals_for(base)
+    historical["guards"]["steps"] = 799
+    require(read(RESULTS / "observations.json") == {"suites": historical, "differences": base["differences"],
+                                                   "series": "14eb5756", "outside": "eccc3c82"},
+            "historical observations changed")
+    keys = {path.stem for path in RESULTS.glob("*.json")} - {"baseline", "observations", "storm-sample", "scale-sample"}
+    records = {key: read(RESULTS / f"{key}.json") for key in keys}
+    if draft:
+        require(not records, "use release mode")
+    else:
+        validate(records, base, inputs())
+    check_report((HERE / "REPORT.md").read_text(encoding="utf8"), base, records)
+    print("Draft checked. No release result." if draft else "Release records, report and sources agree.")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:] == ["--draft"])

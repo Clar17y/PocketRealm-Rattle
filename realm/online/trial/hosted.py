@@ -57,6 +57,8 @@ def settings():
     except AssertionError:
         failed.append("plaintext")
     refused("DATABASE_URL", DATABASE_URL=PLAIN + "&sslmode=disable")
+    refused("DATABASE_URL", PORT="0", ONLINE_TRIAL="0", ALLOW_INSECURE_DATABASE=None)
+    refused("PORT", PORT="0", ONLINE_TRIAL="0")
     assert not failed, failed
     with socket.create_server(("127.0.0.1", 0)) as reserve:
         port = reserve.getsockname()[1]
@@ -249,6 +251,38 @@ def lifecycle():
         sql("DROP SCHEMA IF EXISTS rattle CASCADE; ALTER SCHEMA trial_saved RENAME TO rattle;")
 
 
+def batches():
+    from check import example
+    from statements import Meter
+
+    def measured(name):
+        meter = Meter()
+        meter.reset()
+        assert example(name, 1, meter)[1] == "answer 200 " + name
+        # Ignore initial setup on worker and monitor connections.
+        assert meter.held > 0
+        return meter.held
+
+    sql("""INSERT INTO seasons(id,name,starts_at,ends_at)
+           VALUES ('host-a','A',now(),now()),('host-b','B',now(),now());""")
+    try:
+        assert measured("single") == measured("batch")
+        with closing(Session()) as holder:
+            holder.ask("BEGIN; SELECT id FROM seasons WHERE id='host-b' FOR UPDATE;")
+            try:
+                assert example("due", 0) == ["answer 204 "]
+                assert sql("SELECT id FROM seasons WHERE id='host-a' FOR UPDATE NOWAIT;") == [["host-a"]]
+            finally:
+                holder.ask("ROLLBACK;")
+        assert example("due", 1)[1] == "answer 200 due"
+        sql("DELETE FROM seasons WHERE id='host-a';")
+        assert example("due", 0) == ["answer 204 "]
+        assert example("batch", 1)[1] == "answer 200 batch"
+    finally:
+        sql("DELETE FROM seasons WHERE id IN ('host-a','host-b');")
+    print("one lock statement per kind, locked and absent timer targets skipped, ordinary action retained")
+
+
 def outage():
     proxy = Proxy()
     with hosted(proxy.url, WORKERS=2) as app:
@@ -304,6 +338,6 @@ def memory():
 
 
 if __name__ == "__main__":
-    for case in (settings, health, tls, memory, outage, lifecycle, local_site, preflight):
+    for case in (settings, health, tls, memory, outage, batches, lifecycle, local_site, preflight):
         if len(sys.argv) < 3 or case.__name__ in sys.argv[2:]:
             case()
