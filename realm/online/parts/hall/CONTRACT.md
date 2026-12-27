@@ -36,11 +36,15 @@ A valid page for B and a guildless player's invalid page both return 403. Neithe
 - In `guild-upgrade-treasury-race` the original spends the last 5,000 twice. One request here receives
   `400 INSUFFICIENT_TREASURY`, leaving zero. This also changes the rows removed by `guild-disband-a`.
   Either request may win. The War Room race also allows either winner, with exactly one 400-turn debit from 500.
+- In `guild-admin-treasury-vs-upgrade-race` the administrator grants 5,000 to a treasury holding 3,000.
+  The recording processes the 8,000-turn upgrade first, refuses it and ends at 8,000. If the grant runs first,
+  the upgrade succeeds and leaves zero. Both orders preserve the balance and may affect the later disband.
 - `guild-spec-select-a` and `guild-spec-respec-a` return the updated guild with string XP and status 200.
   The original saves the same rows and fails to encode the integer XP, returning 500.
 
 ## Checks
 
 The dispatch test uses checked input for all 28 addresses. `trial/hall.py` exercises the real bank, tax, membership,
-weekly generation, concurrent contributions, upgrades and interrupted commits on founding and specialization changes.
+competing acceptances, weekly generation, concurrent contributions, upgrades and interrupted commits on founding
+and specialization changes.
 The four recording suites are `guild`, `membership`, `contracts` and `tax`.
