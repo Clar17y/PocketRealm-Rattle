@@ -8,7 +8,7 @@ use onlineprogress as progress;
 
 struct Zone { id: String, name: String, limit: Option<i32> }
 
-fn template(tx: &mut Tx<'_>, id: &str) -> Work<Option<ItemTemplate>> {
+pub(super) fn template(tx: &mut Tx<'_>, id: &str) -> Work<Option<ItemTemplate>> {
     let sql = format!("{} WHERE id=$1::text", rows::item_templates::TABLE.select());
     tx.ask(&sql, &[&id])?.get(0).map(ItemTemplate::read).transpose()
 }
@@ -20,7 +20,7 @@ fn known(tx: &mut Tx<'_>, player: &str, r: &CraftingRecipe) -> Work<bool> {
     )?.get(0).is_some())
 }
 
-fn piece(tx: &mut Tx<'_>, player: &str, id: &str, rank: &str, max: Option<i32>, bonus: Option<&Json>, stash: bool) -> Work<Item> {
+pub(super) fn piece(tx: &mut Tx<'_>, player: &str, id: &str, rank: &str, max: Option<i32>, bonus: Option<&Json>, stash: bool) -> Work<Item> {
     Item {
         id: String::new(), template_id: id.to_string(), owner_id: player.to_string(), rarity: rank.to_string(),
         quantity: 1, max_durability: max, current_durability: max.map(f64::from), bonus_stats: bonus.map(encode),
@@ -29,16 +29,16 @@ fn piece(tx: &mut Tx<'_>, player: &str, id: &str, rank: &str, max: Option<i32>, 
 }
 
 #[derive(Default)]
-struct Changes { removed: Vec<String>, added: Vec<String>, updated: Vec<String> }
+pub(super) struct Changes { pub(super) removed: Vec<String>, pub(super) added: Vec<String>, updated: Vec<String> }
 
 impl Changes {
-    fn stack(&mut self, stack: bag::Stack) -> String {
+    pub(super) fn stack(&mut self, stack: bag::Stack) -> String {
         let ids = if stack.created { &mut self.added } else { &mut self.updated };
         ids.push(stack.item_id.clone());
         stack.item_id
     }
 
-    fn state(&self, tx: &mut Tx<'_>, player: &str) -> Work<Json> {
+    pub(super) fn state(&self, tx: &mut Tx<'_>, player: &str) -> Work<Json> {
         let added = bag::items(tx, &self.added, None)?;
         let updated = bag::items(tx, &self.updated, None)?;
         let used = bag::state(tx, player)?.used_slots;
@@ -107,7 +107,9 @@ impl Goods {
 
     fn at_facility(&self, tx: &mut Tx<'_>) -> Work<Done> {
         let p = &self.player;
-        if let Err(e) = assert_not_recovering(tx, p)? { return Ok(self.fail(&e)); }
+        if !matches!(self.action, Action::Salvage(..)) {
+            if let Err(e) = assert_not_recovering(tx, p)? { return Ok(self.fail(&e)); }
+        }
         if matches!(self.action, Action::Craft(..)) {
             if let Err(e) = bag::assert_not_over_encumbered(tx, p)? { return Ok(self.fail(&e)); }
         }
@@ -124,6 +126,7 @@ impl Goods {
             return Ok(self.error(400, "NO_CRAFTING_FACILITY", "No crafting facilities available here. Travel to a town to craft."));
         }
         match &self.action {
+            Action::Salvage(ids, batch) => self.salvage(tx, ids, *batch),
             Action::Forge(id, other, reroll) => self.forge(tx, id, other, *reroll),
             Action::Craft(recipe, qty) => self.craft(tx, Zone { id, name, limit }, recipe, *qty),
             _ => Err(Fault::BadRow),
