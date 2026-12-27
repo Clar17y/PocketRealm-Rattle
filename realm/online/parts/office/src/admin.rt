@@ -343,7 +343,7 @@ impl Office {
                 append(&mut audit, "reason", Json::from(reason.as_str()));
             }
         }
-        onlineprogress::admin_audit(tx, &sender.player, "grant_premium", &audit)?;
+        self.audit(tx, "grant_premium", audit)?;
 
         let purchase_json = object! {
             "id": created.id,
@@ -731,7 +731,9 @@ impl Office {
                 "errorRate": error_rate(count, client, server),
             };
             if let Some(ms) = step {
-                append(&mut point, "bucketStart", Json::Text(date(ms)?));
+                if let Json::Object(fields) = &mut point {
+                    fields.insert(0, ("bucketStart".to_string(), Json::Text(date(ms)?)));
+                }
                 for (index, key) in [(6, "connectedPlayers"), (7, "activeConnections"), (8, "eventLoopLagMs"), (9, "memoryUsageMb")] {
                     append(&mut point, key, Json::Number(round_to(rowbase::real(row, index)?.ok_or(Fault::BadRow)?, 2)));
                 }

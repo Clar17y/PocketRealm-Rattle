@@ -4,48 +4,71 @@
 
 use super::*;
 
-const FREEZE: &str = r#"
-WITH people AS (
-    SELECT id,character_level,character_xp FROM players WHERE season_id=$1::text AND NOT is_bot
-), scores(player_id,category,score) AS (
-    SELECT id,'character_level',character_level FROM people
-    UNION ALL SELECT id,'character_xp',character_xp FROM people
-    UNION ALL SELECT player_id,'total_skill_level',sum(level) FROM player_skills JOIN people p ON p.id=player_id GROUP BY player_id
-    UNION ALL SELECT player_id,'skill_'||skill_type,level FROM player_skills JOIN people p ON p.id=player_id
-        WHERE skill_type IN ('melee','ranged','magic','mining','foraging','woodcutting','refining','tanning','weaving',
-                             'weaponsmithing','armorsmithing','leatherworking','tailoring','alchemy')
-    UNION ALL SELECT player_id,'total_kills',sum(kills) FROM player_bestiary JOIN people p ON p.id=player_id GROUP BY player_id
-    UNION ALL SELECT player_id,'boss_damage',sum(total_damage) FROM boss_participants JOIN people p ON p.id=player_id GROUP BY player_id
-    UNION ALL SELECT player_id,stat,points FROM pvp_ratings r JOIN players p ON p.id=r.player_id
-        CROSS JOIN LATERAL (VALUES ('pvp_rating',rating),('pvp_wins',wins),('pvp_best_rating',best_rating),
-                                   ('pvp_win_streak',win_streak)) v(stat,points) WHERE p.season_id=$1::text
-    UNION ALL SELECT player_id,'casino_profit',sum(payout)-sum(amount) FROM roulette_bets JOIN people p ON p.id=player_id
-        WHERE payout IS NOT NULL GROUP BY player_id
-    UNION ALL SELECT player_id,'casino_wagered',sum(amount) FROM roulette_bets JOIN people p ON p.id=player_id
-        WHERE payout IS NOT NULL GROUP BY player_id
-), ranked AS (
-    SELECT player_id,category,score,row_number() OVER (PARTITION BY category ORDER BY score DESC,player_id COLLATE "C" DESC) AS place
-    FROM scores
-)
-INSERT INTO rattle.season_board (season_id,category,place,player_id,account_id,username,score)
-SELECT $1::text,r.category,r.place,p.id,p.account_id,p.username,r.score
-FROM ranked r JOIN players p ON p.id=r.player_id
-UNION ALL
--- Place zero marks a frozen empty board, even if a late starter commits after End.
-SELECT $1::text,'',0,'','','',0 WHERE NOT EXISTS (SELECT 1 FROM ranked)
-"#;
+const CATEGORIES: &[&str] = &[
+    "character_level", "character_xp", "total_skill_level", "skill_melee", "skill_ranged", "skill_magic",
+    "skill_mining", "skill_foraging", "skill_woodcutting", "skill_refining", "skill_tanning", "skill_weaving",
+    "skill_weaponsmithing", "skill_armorsmithing", "skill_leatherworking", "skill_tailoring", "skill_alchemy",
+    "total_kills", "boss_damage", "pvp_rating", "pvp_wins", "pvp_best_rating", "pvp_win_streak", "casino_profit", "casino_wagered",
+];
 
-pub(super) fn freeze(tx: &mut Tx<'_>, id: &str) -> Work<()> {
-    tx.ask(FREEZE, &[&id])?;
+fn freeze(tx: &mut Tx<'_>, id: &str, category: &str) -> Work<()> {
+    let (score, source) = match category {
+        "character_level" => ("p.character_level", ""),
+        "character_xp" => ("p.character_xp", ""),
+        "total_skill_level" => ("m.n", "JOIN (SELECT player_id,sum(level) n FROM player_skills GROUP BY player_id) m ON m.player_id=p.id"),
+        name if name.starts_with("skill_") => ("m.level", "JOIN player_skills m ON m.player_id=p.id
+            AND m.skill_type=substring($2::text FROM 7)"),
+        "total_kills" => ("m.n", "JOIN (SELECT player_id,sum(kills) n FROM player_bestiary GROUP BY player_id) m ON m.player_id=p.id"),
+        "boss_damage" => ("m.n", "JOIN (SELECT player_id,sum(total_damage) n FROM boss_participants GROUP BY player_id) m ON m.player_id=p.id"),
+        "pvp_rating" => ("m.rating", "JOIN pvp_ratings m ON m.player_id=p.id"),
+        "pvp_wins" => ("m.wins", "JOIN pvp_ratings m ON m.player_id=p.id"),
+        "pvp_best_rating" => ("m.best_rating", "JOIN pvp_ratings m ON m.player_id=p.id"),
+        "pvp_win_streak" => ("m.win_streak", "JOIN pvp_ratings m ON m.player_id=p.id"),
+        "casino_profit" => ("m.n", "JOIN (SELECT player_id,sum(payout)-sum(amount) n FROM roulette_bets
+            WHERE payout IS NOT NULL GROUP BY player_id) m ON m.player_id=p.id"),
+        "casino_wagered" => ("m.n", "JOIN (SELECT player_id,sum(amount) n FROM roulette_bets
+            WHERE payout IS NOT NULL GROUP BY player_id) m ON m.player_id=p.id"),
+        _ => return Err(Fault::BadRow),
+    };
+    let bots = if category.starts_with("pvp_") { "" } else { "AND NOT p.is_bot" };
+    let sql = format!(r#"INSERT INTO rattle.season_board (season_id,category,place,player_id,account_id,username,score)
+        SELECT $1::text,$2::text,row_number() OVER (ORDER BY {score} DESC,p.id COLLATE "C" DESC),
+               p.id,p.account_id,p.username,{score}
+        FROM players p {source} WHERE p.season_id=$1::text {bots}"#);
+    tx.ask(&sql, &[&id, &category])?;
     Ok(())
 }
 
-// Seasons already ended at upgrade have only the remaining roster to draw from.
-pub(super) fn ensure_board(tx: &mut Tx<'_>, id: &str) -> Work<()> {
-    if tx.ask("SELECT 1 FROM rattle.season_board WHERE season_id=$1::text LIMIT 1", &[&id])?.is_empty() {
-        freeze(tx, id)?;
+// Place zero never qualifies for a prize. Its score records the next category, including
+// empty categories. Older complete boards have either real places or a zero-score marker.
+pub(super) fn ensure_board(tx: &mut Tx<'_>, id: &str, since: std::time::Instant) -> Work<Option<Done>> {
+    let state = tx.ask("SELECT score FROM rattle.season_board WHERE season_id=$1::text AND category='' AND place=0", &[&id])?;
+    let mut next = match state.get(0) {
+        Some(row) => {
+            let saved = rowbase::big(row, 0)?.ok_or(Fault::BadRow)?;
+            if saved == 0 { return Ok(None); }
+            usize::try_from(saved).map_err(|_| Fault::BadRow)?.saturating_sub(1)
+        }
+        None => {
+            if !tx.ask("SELECT 1 FROM rattle.season_board WHERE season_id=$1::text LIMIT 1", &[&id])?.is_empty() {
+                return Ok(None);
+            }
+            0
+        }
+    };
+    for category in CATEGORIES.iter().skip(next) {
+        if since.elapsed().as_secs() >= 6 { break; }
+        freeze(tx, id, category)?;
+        next = next.saturating_add(1);
     }
-    Ok(())
+    let left = CATEGORIES.len().checked_sub(next).ok_or(Fault::BadRow)?;
+    // Store a one-based cursor so even a request that arrived late can suspend play.
+    let cursor = if left == 0 { 0 } else { i64::try_from(next.saturating_add(1)).map_err(|_| Fault::BadRow)? };
+    tx.ask("INSERT INTO rattle.season_board(season_id,category,place,player_id,account_id,username,score)
+            VALUES ($1::text,'',0,'','','',$2::bigint)
+            ON CONFLICT(season_id,player_id,category) DO UPDATE SET score=excluded.score", &[&id,&cursor])?;
+    if left == 0 { return Ok(None); }
+    Ok(Some(json(200, &object! { "message": "Season standings in progress", "categoriesRemaining": left as f64 })))
 }
 
 fn reward_ids(reward: &Json, single: &str, many: &str) -> Vec<String> {
@@ -83,7 +106,6 @@ fn grant(tx: &mut Tx<'_>, player: &str, reward: &Json) -> Work<()> {
 }
 
 pub(super) fn evaluate(tx: &mut Tx<'_>, id: &str) -> Work<f64> {
-    ensure_board(tx, id)?;
     let query = "SELECT r.account_id,r.username,r.category,r.place::integer,r.score,t.rewards::text,
                (SELECT id FROM players a WHERE a.account_id=r.account_id AND a.season_id IS NULL AND NOT a.is_bot LIMIT 1)
         FROM season_reward_tiers t JOIN rattle.season_board r ON r.season_id=t.season_id AND r.category=t.category

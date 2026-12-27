@@ -64,6 +64,8 @@ def wagers(s, other, pool):
         ["combat.start", "4", "2", "1", "1", "40", "10", "100", "100"]]
     status, report, _ = s.ask("GET", "/api/v1/admin/analytics/latency?period=24h&action=combat.start", ADMIN)
     assert status == 200 and len(report["actions"]) == len(report["series"]) == 1, report
+    assert next(iter(report["series"][0])) == "bucketStart", report
+    assert next(iter(report["actions"][0])) == "action", report
     for point in (report["actions"][0], report["series"][0]):
         assert point["requestCount"] == 4 and point["avgMs"] == 40 and point["errorRate"] == 0.5, point
         assert point["p50Ms"] == 25 and point["p95Ms"] == 100, point
@@ -260,10 +262,13 @@ def own_season(s):
     status, body, _ = s.ask("POST", SEASONS + "/own/merge", who)
     assert status == 200 and body["merged"] == 1, (status, body)
     assert sql("SELECT player_id FROM activity_logs WHERE result->>'seasonId'='own'") == [[ADMIN]]
+    status, body, _ = s.ask("POST", SEASONS + "/own/evaluate-rewards", who)
+    assert status == 200 and body["hallOfFameEntries"] == 0, (status, body)
+    assert sql("SELECT player_id FROM activity_logs WHERE result->>'action'='evaluate_season_rewards' AND result->>'seasonId'='own'") == [[ADMIN]]
     sql("UPDATE players SET gold=0 WHERE account_id='account-17' AND season_id IS NULL")
     status, body, _ = s.ask("POST", SEASONS + "/own/merge", who)
     assert status == 200 and body["merged"] == 1, (status, body)
-    assert sql("SELECT player_id FROM activity_logs WHERE result->>'seasonId'='own'") == [[ADMIN], [ADMIN]]
+    assert sql("SELECT player_id FROM activity_logs WHERE result->>'seasonId'='own'") == [[ADMIN], [ADMIN], [ADMIN]]
     print("seasonal administrator merged, both audits written to permanent character")
 
 
@@ -300,6 +305,126 @@ def busy_pair(s):
         answer = job.result()
         assert answer["merged"] == 1 and not answer["errors"], answer
     print("single transfer waits for a busy recipient")
+
+
+def backlog(s):
+    sql(f"""
+        INSERT INTO seasons(id,name,status,starts_at,ends_at) VALUES ('queue','Queue','active',now()-interval '1 day',now());
+        INSERT INTO accounts(id,email,password_hash)
+        SELECT 'side'||i,'side'||i||'@example.invalid','disabled' FROM generate_series(1,3050) i;
+        INSERT INTO players(id,account_id,username)
+        SELECT 'main'||i,'side'||i,'Main'||i FROM generate_series(1,3050) i;
+        INSERT INTO players(id,account_id,username,season_id,gold)
+        SELECT 'side'||i,'side'||i,'Side'||lpad(i::text,4,'0'),'queue',3 FROM generate_series(1,3050) i;
+        INSERT INTO roulette_rounds(id,result,resolved_at) VALUES ('old',1,now());
+        INSERT INTO roulette_bets(id,round_id,player_id,bet_type,bet_value,amount,payout)
+        SELECT 'bet'||i,'old','side'||i,'red','red',10,20 FROM generate_series(1,3000) i;
+        INSERT INTO guilds(id,season_id,name,tag,leader_id) VALUES ('past','queue','Past','PST','{player(1)}');
+        INSERT INTO guild_expeditions(id,guild_id,tier,total_rooms,room_definitions,launched_by,status)
+        SELECT 'run'||i,'past',1,1,'[]','{player(1)}','completed' FROM generate_series(1,6500) i;
+        INSERT INTO mob_families(id,name,site_noun_small,site_noun_medium,site_noun_large)
+        VALUES ('mice','Mice','Den','Den','Den');
+        INSERT INTO encounter_sites(id,player_id,zone_id,mob_family_id,name,size,mobs)
+        SELECT 'site'||i,'{player(1)}','town','mice','Den','small','[]' FROM generate_series(1,10000) i;
+        INSERT INTO activity_logs(id,player_id,activity_type,turns_spent,result)
+        SELECT 'history'||i,'side3001','travel',1,'{{}}' FROM generate_series(1,5000) i;
+        ANALYZE;
+    """)
+    post(s, SEASONS+"/queue/end")
+    status, result, elapsed = s.ask("POST", SEASONS+"/queue/merge", ADMIN)
+    assert status == 200 and result["merged"] == 50, (status, str(result)[:200], elapsed)
+    assert len(result["errors"]) == 3000 and all("roulette_bets_player_id_fkey" in e for e in result["errors"])
+    assert sql("SELECT count(*) FROM players WHERE season_id='queue'") == [["3000"]]
+    assert sql("SELECT count(*),sum(gold) FROM players WHERE id LIKE 'main%' AND gold=3") == [["50","150"]]
+    assert sql("SELECT count(*) FROM activity_logs WHERE player_id='side3001'") == [["0"]]
+    assert sql("""SELECT count(*) FROM pg_indexes WHERE schemaname='public' AND
+            ((indexname='rattle_encounter_sites_source_log_id' AND indexdef LIKE '%(source_log_id)') OR
+             (indexname='rattle_player_equipment_item_id' AND indexdef LIKE '%(item_id)'))""") == [["2"]]
+    print("3000 blocked before 50 free, 6500 expeditions, 5000 logs beside 10000 sites, seconds", elapsed)
+
+
+class CutReply(Proxy):
+    skip = None
+
+    def down(self, far, near):
+        while data := self.read(far):
+            if self.skip is not None and b"COMMIT\0" in data:
+                if not self.skip:
+                    self.skip = None
+                    break
+                self.skip -= 1
+            self.write(near, data)
+        self.cut(near, far)
+
+
+def lost_transfer(program):
+    cut = CutReply()
+    with server(program, cut.url, WORKERS=1) as app:
+        client(app)
+        for index, skip in enumerate((1, 2), 40):
+            key = "lost"+str(index)
+            sql(f"""INSERT INTO seasons(id,name,status,starts_at,ends_at)
+                    VALUES ('{key}','{key}','active',now()-interval '1 day',now());
+                    INSERT INTO players(id,account_id,username,season_id,gold)
+                    VALUES ('{key}','account-{index}','Solo','{key}',35)""")
+            post(app, SEASONS+"/"+key+"/end")
+            # Planning, character transfer, final audit. Lose one of the latter two replies.
+            cut.skip = skip
+            probes = cut.probes
+            result = post(app, SEASONS+"/"+key+"/merge")
+            assert cut.skip is None and cut.probes > probes
+            assert result["merged"] == 1 and not result["errors"], result
+            assert sql(f"SELECT gold FROM players WHERE id='{player(index)}'") == [["35"]]
+            assert sql(f"SELECT count(*) FROM season_archives WHERE season_id='{key}'") == [["1"]]
+            assert sql(f"""SELECT count(*) FROM activity_logs
+                           WHERE result->>'seasonId'='{key}' AND result->>'action'='merge_season'""") == [["1"]]
+    print("lost character and final audit COMMIT replies, no double credit or audit")
+
+
+def isolated(s, pool):
+    sql("""
+        INSERT INTO seasons(id,name,status,starts_at,ends_at) VALUES ('solo','Solo','active',now()-interval '1 day',now());
+        INSERT INTO players(id,account_id,username,season_id,gold) VALUES
+            ('first','account-21','A','solo',7),('fail','account-22','B','solo',8),('last','account-23','C','solo',9);
+        CREATE FUNCTION refuse_delete() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION 'rollback this character'; END $$;
+        CREATE TRIGGER stop_one BEFORE DELETE ON players FOR EACH ROW WHEN (OLD.id='fail') EXECUTE FUNCTION refuse_delete();
+    """)
+    post(s, SEASONS+"/solo/end")
+    lock = Session()
+    try:
+        lock.ask(f"BEGIN; SELECT id FROM players WHERE id='{player(23)}' FOR UPDATE;")
+        job = pool.submit(post, s, SEASONS+"/solo/merge")
+        waits()
+        assert lock.ask(f"SELECT gold FROM players WHERE id='{player(21)}' FOR UPDATE NOWAIT;") == ["7"]
+        assert sql("SELECT player_id FROM rattle.merge_failures WHERE season_id='solo'") == [["fail"]]
+        assert sql(f"SELECT gold FROM players WHERE id='{player(22)}'") == [["0"]]
+    finally:
+        lock.close()
+    answer = job.result()
+    assert answer["merged"] == 2 and len(answer["errors"]) == 1 and "fail:" in answer["errors"][0], answer
+    sql("""
+        DROP TRIGGER stop_one ON players;
+        INSERT INTO players(id,account_id,username,season_id,gold) VALUES ('new','account-24','Z','solo',10);
+        CREATE TABLE deletion_order(n bigserial,who text);
+        CREATE FUNCTION note_order() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN INSERT INTO deletion_order(who) VALUES (OLD.id); RETURN OLD; END $$;
+        CREATE TRIGGER ordered BEFORE DELETE ON players FOR EACH ROW WHEN (OLD.season_id='solo') EXECUTE FUNCTION note_order();
+    """)
+    assert post(s, SEASONS+"/solo/merge")["merged"] == 2
+    assert sql("SELECT who FROM deletion_order ORDER BY n") == [["new"],["fail"]]
+    assert sql(f"SELECT gold FROM players WHERE id='{player(22)}'") == [["8"]]
+    assert not sql("SELECT 1 FROM rattle.merge_failures WHERE season_id='solo'")
+    print("first pair released while last waits, failed pair rolled back, one error, retry behind new character")
+
+
+def late_portion(s):
+    sql("""INSERT INTO seasons(id,name,status,starts_at,ends_at) VALUES ('late','Late','active',now()-interval '1 day',now());
+           INSERT INTO players(id,account_id,username,season_id) VALUES ('late-one','account-33','LateOne','late')""")
+    post(s, SEASONS+"/late/end")
+    subprocess.run(["./bin/office_clock", str(time.time_ns() // 1_000_000), "late"], check=True, timeout=15)
+    assert sql("SELECT id FROM players WHERE season_id='late'") == [["late-one"]]
+    print("arrival 6100 ms before routing, no character started")
 
 
 def large(s):
@@ -505,6 +630,30 @@ def crowded_wheel(program):
     print("200 bets settled once, 200 closed refusals, wagered 20000, paid", sum(int(row[5]) for row in rows))
 
 
+def winners(s):
+    sql("""
+        INSERT INTO accounts(id,email,password_hash)
+        SELECT 'win'||i,'win'||i||'@example.invalid','disabled' FROM generate_series(1,3000) i;
+        INSERT INTO players(id,account_id,username,gold,current_zone_id)
+        SELECT 'win'||i,'win'||i,'Winner'||i,CASE WHEN i IN (1,2) THEN 99999 ELSE 10 END,'town'
+        FROM generate_series(1,3000) i;
+        INSERT INTO player_stats(player_id,peak_gold_held,updated_at) VALUES ('win2',200000,now());
+        INSERT INTO roulette_rounds(id,started_at) VALUES ('many',now()-interval '61 seconds');
+        INSERT INTO roulette_bets(id,player_id,round_id,bet_type,bet_value,amount)
+        SELECT 'bet'||i||kind,'win'||i,'many',kind,value,10 FROM generate_series(1,3000) i
+        CROSS JOIN (VALUES ('red','red'),('black','black'),('straight','0')) b(kind,value);
+    """)
+    status, body, elapsed = s.ask("GET", WHEEL+"round", player(1))
+    assert status == 200 and body["phase"] == "result", (status, body)
+    payout = 360 if body["result"] == 0 else 20
+    assert sql(f"""SELECT count(*) FROM players p JOIN player_stats s ON s.player_id=p.id WHERE p.id LIKE 'win%'
+                   AND p.gold=(CASE WHEN p.id IN ('win1','win2') THEN 99999 ELSE 10 END)+{payout}
+                   AND s.peak_gold_held=CASE WHEN p.id='win2' THEN 200000 ELSE p.gold END""") == [["3000"]]
+    assert sql("SELECT player_id,achievement_id FROM player_achievements WHERE player_id LIKE 'win%'") == [["win1","casino_gold_100k"]]
+    assert sql("SELECT count(payout),sum(payout) FROM roulette_bets WHERE round_id='many'") == [["9000",str(3000*payout)]]
+    print("3000 winners, only new peaks unlock, seconds", elapsed)
+
+
 def capped(s):
     sql("""UPDATE roulette_rounds SET resolved_at=resolved_at-interval '10 seconds',started_at=started_at-interval '10 seconds';
         UPDATE players SET gold=2147483647 WHERE account_id='account-3'""")
@@ -531,6 +680,15 @@ def main(program):
     with server(program, proxy.url, WORKERS=4) as s, server(program, WORKERS=4) as other, ThreadPoolExecutor(20) as pool:
         client(s)
         client(other)
+        if "repairs" in sys.argv[2:]:
+            backlog(other)
+            isolated(other, pool)
+            late_portion(other)
+            lost_transfer(program)
+            return
+        if "winners" in sys.argv[2:]:
+            winners(other)
+            return
         if "wheel" in sys.argv[2:]:
             independent_bet(s, pool)
             racing_draw(s, pool)
