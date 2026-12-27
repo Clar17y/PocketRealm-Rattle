@@ -4,7 +4,7 @@ import re
 import sys
 
 import record
-from steps import CUTS, HERE, RECOVERY, RESULTS, STEPS, expected, inputs, read, trial_cases, trials
+from steps import CUTS, HERE, RECOVERY, RESULTS, STEPS, callers, expected, inputs, read, trial_cases, trials
 
 
 def require(condition, message):
@@ -71,6 +71,8 @@ def validate(records, base, current):
     totals = totals_for(base)
     if swapped := data["replay"].get("versions", {}).get("reversed_items"):
         totals["versions"]["reversed_items"] = [step for step in base["item_pairs"] if step in swapped]
+    if data["replay"].get("seasons", {}).get("reversed_tie") is True:
+        totals["seasons"]["reversed_tie"] = True
     require(data["replay"] == totals, "missing suite, extra difference or wrong count")
 
 
@@ -167,6 +169,7 @@ def render(base, records):
     else:
         values["STATUS"] = "Draft. The table lists earlier observations. Release measurements are pending."
     text = (HERE / "REPORT.in.md").read_text(encoding="utf8")
+    values["CALLERS"] = "\n".join(callers()).replace("](../../online/", "](../../realm/online/")
     for name, value in values.items():
         text = text.replace(f"@@{name}@@", str(value))
     if records:

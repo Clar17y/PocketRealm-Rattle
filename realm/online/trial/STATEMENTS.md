@@ -1,10 +1,11 @@
 # SQL per request
 
-Run `try statements.py` in the disposable PostgreSQL 16 lab. These are the counts before
-simplifying shared services, on 8da52ade. The fixed clock, recorded request IDs and restored
+The following measurements used PostgreSQL 16 and the server at `c77d22b1`.
+The [release trials](../../../scripts/verify-server.sh) run [statements.py](statements.py)
+in a fresh disposable database. The fixed clock, recorded request IDs and restored
 public rows give one player the same starting conditions for each request. The defeat uses
-one HP in the recorded danger zone. The rounds add seeded bots in ID order and enough enemy
-health to keep the first round open. Chat measures a send through receipt of the live message.
+one HP in the recorded danger zone. The rounds add seeded bots in ID order.
+The boss survives the first round. Chat measures a send through receipt of the live message.
 
 The server connection requests PostgreSQL's statement log with parameter values disabled.
 Count executions, including transaction control, and check against completions. A rejected
@@ -14,35 +15,51 @@ excluding the first explicit row or advisory lock itself. Rows read counts DataR
 including RETURNING, independent of the database query plan. Fixture loading, startup,
 first visit, socket sign-in and the board's dedicated health connection are excluded.
 
-The original meter reported 15 statements after the first lock for the bet. The recorded
-round is open, so its FOR SHARE returns a row before the player lock. Counting that next
-statement gives 16. This correction is derived from the request and lock order on 8da52ade.
-
-The original chat count of 8 statements and 5 rows included socket sign-in's asynchronous
-room lookup. The meter now waits for that single statement and row before measuring the
-send. The send has its own room lookup, which remains in the count.
+The bet locks a running wheel before the player. Chat waits for the socket sign-in's
+asynchronous room lookup to finish before counting the send's own lookup.
 
 | Request | Statements | After lock | Rows read |
 |---|---:|---:|---:|
-| bootstrap | 34 | 0 | 621 |
-| explore | 108 | 106 | 231 |
-| won fight | 71 | 69 | 89 |
-| lost fight | 72 | 70 | 90 |
-| room | 53 | 51 | 74 |
-| clear site | 84 | 82 | 105 |
-| gather | 61 | 59 | 178 |
-| craft | 62 | 60 | 60 |
+| bootstrap | 32 | 0 | 619 |
+| explore | 91 | 89 | 204 |
+| won fight | 61 | 59 | 67 |
+| lost fight | 62 | 60 | 68 |
+| room | 48 | 46 | 54 |
+| clear site | 64 | 62 | 72 |
+| gather | 56 | 54 | 176 |
+| craft | 58 | 56 | 58 |
 | repair | 12 | 10 | 6 |
 | equip | 15 | 13 | 31 |
 | buy | 11 | 9 | 9 |
 | quest board | 4 | 0 | 5 |
-| travel | 85 | 83 | 189 |
+| travel | 74 | 72 | 166 |
 | guild | 5 | 0 | 3 |
-| contribute | 16 | 14 | 25 |
-| boss signup | 23 | 21 | 15 |
-| boss 5 | 74 | 68 | 67 |
-| boss 40 | 459 | 453 | 595 |
-| expedition 5 | 109 | 106 | 222 |
+| contribute | 14 | 12 | 23 |
+| boss signup | 20 | 18 | 12 |
+| boss 5 | 55 | 49 | 52 |
+| boss 40 | 300 | 294 | 475 |
+| expedition 5 | 95 | 92 | 133 |
 | chat | 7 | 4 | 4 |
 | leaderboard | 4 | 0 | 4 |
-| bet | 18 | 16 | 11 |
+| bet | 15 | 13 | 10 |
+
+## Full rosters and season transfers
+
+The [hosting trial](../../../online/server/near.py) runs in another fresh database during
+`bash scripts/verify-server.sh trials`. It uses the same meter, warms one worker and disables
+Nagle's algorithm on both sides of the measuring proxy. It repeats boss 40 as a cross-check.
+The 64-member expedition clears the first room in one forced round, including its rewards.
+These are samples of particular fights. The counts depend on the outcome.
+
+The merge starts with an evaluated season. Each seasonal character has a permanent recipient,
+three gold and no items. Each request finishes the season. The differences between successive
+totals give 21 statements per additional character, with 22 for the rest of the request.
+Larger inventories or a missing ranking board can change the cost.
+
+| Request | Statements | After lock | Rows read |
+|---|---:|---:|---:|
+| merge 1 | 43 | 36 | 11 |
+| merge 2 | 64 | 55 | 15 |
+| merge 3 | 85 | 74 | 19 |
+| boss 64 | 468 | 462 | 907 |
+| expedition 64 | 1428 | 1425 | 1932 |

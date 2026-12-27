@@ -57,6 +57,8 @@ Of @@READS@@ timed reads, @@LIMITED@@ hit the request limit. Warm-up also counts
 that limit, so these timings cannot establish the speed of a successful read.
 The trial-only spend route is exempt. All @@WRITES@@ writes succeeded, with a 95th percentile of @@WRITE_P95@@ ms.
 The [SQL trial](../../realm/online/trial/statements.py) counts statements for @@STATEMENTS@@ requests.
+The [hosting trial](near.py) also measures full rosters and season transfers.
+See the [statement counts](../../realm/online/trial/STATEMENTS.md) for a separate sample and its conditions.
 The first public ranking summary took @@PAGES@@ characters. On @@WORLD@@ characters the slower
 weekly job took @@WEEKLY@@ seconds. Closing that season took @@END@@ requests with a deliberate
 pause to test recovery across restarts. A separate @@SEASON@@-character season
@@ -112,6 +114,12 @@ In `versions`, the extra item rows for `crafting-forge-reroll-no-turns-retry-3` 
 appends unmatched rows in snapshot order. Only the two named item positions may trade places in
 each of those steps. Both complete row changes must match. Replies and live events keep their order.
 
+The table describes the earlier runs. In `seasons` the two characters tie in every recorded category.
+[Standings](../../realm/online/parts/office/src/rewards.rt) break ties by descending player ID.
+Registration assigns random UUIDs. Either character can lead, but every category in both archive rows
+and the account reply must agree on the order. The replay record marks a reversal with `reversed_tie`.
+The comparison maps generated IDs to recorded IDs, so the deltas alone cannot verify their original byte order.
+
 @@NAMES@@
 
 ### Limits outside those observations
@@ -149,13 +157,16 @@ stand-in. No real mail service was called.
 
 ## Third-party code
 
-The [Open Rattle client](../../realm/foreign/openrattle/README.md), revision `@@COMMIT@@`,
-supplies the PostgreSQL client, TLS, certificate checks and their cryptographic operations.
-Mail also uses TLS. The HTTP layer uses the package for entity tags.
-The [Apache 2.0 licence](../../realm/foreign/openrattle/LICENSE) and [notice](../../realm/foreign/openrattle/NOTICE)
-accompany the @@FILES@@ source files. Two independent automated readings covered the source.
-Neither reported a backdoor. No person read every line. The build checks source hashes and recorded external
-operations. The foreign libraries opt out of their own build-time proofs. This does not prove the client, its cryptography or its safety.
+The [Open Rattle packages](../../realm/foreign/openrattle/README.md) at revision `@@COMMIT@@`
+come with the [Apache 2.0 licence](../../realm/foreign/openrattle/LICENSE) and
+[notice](../../realm/foreign/openrattle/NOTICE). Two independent automated reviews of the @@FILES@@ files
+reported no backdoor. No person read every line. The reviews and the log of the first isolated runs are unpublished.
+The release check compares the source and build file hashes, recorded external operations and direct dependencies.
+The foreign libraries disable their own build-time proofs. Their correctness and safety remain unproved.
+
+| File under `realm/online` | Package | Use |
+|---|---|---|
+@@CALLERS@@
 
 ## Reproduce
 

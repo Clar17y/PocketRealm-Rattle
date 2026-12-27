@@ -1,10 +1,10 @@
 # The PostgreSQL client of Open Rattle
 
-The game uses four packages of others to speak to PostgreSQL. They come from [Open Rattle](https://github.com/openrattleorg/rattle), a changed copy of Rattle that Anthropic neither makes nor approves.
+The server uses four third-party packages for PostgreSQL and other tasks. They come from [Open Rattle](https://github.com/openrattleorg/rattle), a changed copy of Rattle that Anthropic neither makes nor approves.
 
 | Folder | What it does |
 |---|---|
-| `postgres` | Speaks to the server and signs in without ever sending the password |
+| `postgres` | Speaks the PostgreSQL protocol and handles sign-in |
 | `tls` | Encrypts the connection (TLS 1.3 only) |
 | `x509` | Checks that a certificate belongs to the server |
 | `crypto` | Does the arithmetic behind both |
@@ -13,25 +13,45 @@ The 73 files in the `src` folders are unchanged. They come from the folder `stac
 
 ## What was checked
 
-In December 2026 two AI reviews, by models of two companies, read every line of these files. Neither found a trojan or a backdoor. No person has read all of them.
+Two independent automated reviews in December 2026 reported no backdoor. No person read every line.
+The first builds and runs took place in a closed environment without network access.
+The reviews and the log of those runs are unpublished.
 
-Outside of their tests the packages do only this:
+## When the checks run
 
-- look up the name of the server and connect to it
-- read and write on that connection
-- read random bytes from `/dev/urandom`
-- read the clock
+The [hosting instructions](../../online/HOSTING.md) run [foreign.py](../../checks/foreign.py) before Bazel.
+The image build runs it again on the supplied sources before packaging the prebuilt executable.
+The release script calls the same check through [steps.py](../../../online/server/steps.py) before compilation.
+Running Bazel alone skips it.
 
-The first builds and runs took place in a closed box without network or other files, and its log shows nothing else.
-
-## What every build checks
-
-[`SOURCES.json`](SOURCES.json) lists the SHA-256 of each file and every place that reaches out of the program. [`foreign.py`](../../checks/foreign.py) compares them before anything is built. A new file, a changed byte, `unsafe` code, a foreign function or a new place of that kind stops the build.
+The checker compares the paths and SHA-256 hashes of the source files with [SOURCES.json](SOURCES.json)
+and checks the four local build files against hashes in the checker. It also compares lists of names,
+including uses of the standard library for networking, random bytes and the clock. These checks detect
+changes to reviewed inputs. They cannot establish the safety of the code.
 
 ## How the game uses them
 
-Only [one file](../../storage/postgres/src/lib.rt) of the game calls them, and only as a client. It also adds what they don't say: whether a change was saved, was not saved, or whether nobody knows.
+The release check matches these entries against direct dependencies in the server's BUILD files
+and references to those packages in the source. The [report](../../../online/server/REPORT.md) uses the same table.
+
+| File under `realm/online` | Package | Use |
+|---|---|---|
+| [`base/src/lib.rt`](../../online/base/src/lib.rt) | `postgres` | Database sessions, queries and certificate roots |
+| [`mail/src/transport.rt`](../../online/mail/src/transport.rt) | `tls`, `x509` | Encrypted mail delivery and server certificate checks |
+| [`parts/entry/src/links.rt`](../../online/parts/entry/src/links.rt) | `crypto` | Random verification and password reset links |
+| [`parts/entry/src/lib.rt`](../../online/parts/entry/src/lib.rt) | `crypto` | Random password salts |
+| [`parts/entry/src/identity.rt`](../../online/parts/entry/src/identity.rt) | `crypto` | Random identifier in refresh tokens |
+| [`live/bridge/src/lib.rt`](../../online/live/bridge/src/lib.rt) | `crypto` | Random live session and socket IDs |
+| [`door/src/policy.rt`](../../online/door/src/policy.rt) | `crypto` | Random HTTP request IDs |
+| [`app/src/lib.rt`](../../online/app/src/lib.rt) | `crypto` | Fallback request IDs |
+| [`app/src/chat.rt`](../../online/app/src/chat.rt) | `crypto` | Random IDs for pinned messages |
+| [`app/src/main.rt`](../../online/app/src/main.rt) | `crypto` | Random seeds for game draws |
+| [`door/src/wire.rt`](../../online/door/src/wire.rt) | `crypto` | SHA-1 for HTTP entity tags |
+| [`parts/office/src/support.rt`](../../online/parts/office/src/support.rt) | `crypto` | Random public ticket IDs |
+| [`rows/common/src/write.rt`](../../online/rows/common/src/write.rt) | `crypto` | Random bytes for row IDs |
+| [`shared/news/src/lib.rt`](../../online/shared/news/src/lib.rt) | `crypto` | UUIDs for friendships, blocks, duels and loot sessions |
 
 ## A newer version
 
-Read every changed line first. Then `python3 -B realm/checks/foreign.py realm/foreign/openrattle --propose` prints the new lists for `SOURCES.json`.
+Read every changed line first. Then `python3 -B realm/checks/foreign.py realm/foreign/openrattle --propose` prints the new lists
+for `SOURCES.json`. Review changes to the local build rules separately and update their hashes in `foreign.py`.

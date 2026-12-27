@@ -124,6 +124,30 @@ class Records(unittest.TestCase):
             with self.subTest(entry=entry), self.assertRaisesRegex(ValueError, "exceptions changed"):
                 record.replay([*self.lines[:2], entry, *self.lines[3:]], self.groups, self.suites)
 
+    def test_season_tie_is_one_decision_for_both_rows_and_the_reply(self):
+        groups = [g for g in expected() if g["suite"] == "seasons"]
+        rows = [dict(f, suite="seasons", case=g["step"], path=f"/{g['step']}{f['path']}") for g in groups for f in g["fields"]]
+        self.assertEqual(len(rows), 51)
+
+        def run():
+            lines = ["seasons 39 steps, 51 differences in 2 cases", *map(json.dumps, rows)]
+            return record.replay(lines, groups, {"seasons": self.base["suites"]["seasons"]})["seasons"]
+
+        self.assertNotIn("reversed_tie", run())
+        for row in rows:
+            row["actual"] = 3 - row["actual"]
+        self.assertTrue(run()["reversed_tie"])
+        for index in (0, 17, 34):
+            old = rows[index]
+            for edit in ({"actual": 3 - old["actual"]}, {"actual": 0}, {"expected": 0}):
+                rows[index] = dict(old, **edit)
+                with self.assertRaisesRegex(ValueError, "exceptions changed"):
+                    run()
+            rows[index] = old
+        rows[0]["primaryKey"] = rows[17]["primaryKey"]
+        with self.assertRaisesRegex(ValueError, "exceptions changed"):
+            run()
+
     def test_only_the_named_item_pairs_can_trade_places(self):
         for step in (*record.ITEM_PAIRS, "unrelated"):
             with self.subTest(step=step):

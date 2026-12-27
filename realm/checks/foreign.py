@@ -1,6 +1,6 @@
-"""Check source code that others wrote before every build that contains it.
+"""Check the foreign sources and our build rules before a server build.
 
-    foreign.py FOLDER             fail unless the folder is exactly what SOURCES.json says
+    foreign.py FOLDER             check the source inventory in SOURCES.json and the local BUILD hashes
     foreign.py FOLDER --propose   print the lists of SOURCES.json for the present files, for a reader to judge
 
 SOURCES.json names the origin and the commit, the SHA-256 of every file, each place that can reach
@@ -23,7 +23,13 @@ COMPUTES = re.compile(
     r"io::(Error|ErrorKind|Result|Read|Write|BufRead|Cursor|Seek|SeekFrom))(::.*)?")
 ROOTS = ("std", "core", "alloc")
 FORBIDDEN = {"unsafe", "extern", "asm", "global_asm", "macro", "union"}
-OWN = {"LICENSE", "NOTICE", "README.md", "SOURCES.json", "BUILD.bazel"}
+BUILDS = {
+    "crypto/BUILD.bazel": "e5d362bf0e05479959473a8efb53e3708105874c01d8d84e5427787e1abb4668",
+    "postgres/BUILD.bazel": "d7d61131e7d2cb6599868e0734bf93f288203155f332b18929eb54b8c2511d6c",
+    "tls/BUILD.bazel": "3a91ab29412da21d9e4a78f0c2abf79a57ece8d61bd8bee93bd27458436c3db5",
+    "x509/BUILD.bazel": "d7e9272a5ea0d19385756bee107d0fef46076b9fe3e1ece9527ee77efa17bb59",
+}
+OWN = {"LICENSE", "NOTICE", "README.md", "SOURCES.json", *BUILDS}
 TOKEN = re.compile(
     r"""(?P<skip>\s+|//[^\n]*)
     |(?P<open>/\*)
@@ -190,8 +196,9 @@ def present(folder):
     for path in sorted(folder.rglob("*")):
         if path.is_symlink():
             raise Refused(f"{path.name}: a link")
-        if path.is_file() and path.name not in OWN:
-            names.append(path.relative_to(folder).as_posix())
+        name = path.relative_to(folder).as_posix()
+        if path.is_file() and name not in OWN:
+            names.append(name)
     return names
 
 
@@ -207,6 +214,14 @@ def check(folder):
     for name in names:
         if digest(folder / name) != listed["files"][name]:
             raise Refused(f"{name}: changed")
+    packages = {name.partition("/")[0] for name in names}
+    for name, expected in BUILDS.items():
+        path = folder / name
+        if path.is_file():
+            if digest(path) != expected:
+                raise Refused(f"{name}: changed")
+        elif name.partition("/")[0] in packages:
+            raise Refused(f"{name}: missing")
     seen = lists(folder, names)
     for key, value in seen.items():
         if value != listed[key]:
