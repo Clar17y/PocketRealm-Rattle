@@ -424,15 +424,19 @@ test('people click on while others wait, repeat what failed and share the thread
     parts.push(data.people.map(person => person.id))
     return { visit(begin) { started.resolve(begin); return result }, close() {} }
   }
-  let uses = 0
+  let uses = 0, before
   const lab = { async use() {
-    if (!uses++) sockets[2].connected = false
+    if (!uses++) {
+      before = Object.values(seen).flat().length
+      sockets[2].connected = false
+    }
     return { server: { cpuUs: uses * 1000, memoryBytes: 2 ** 20 } }
   } }
   const { summary, samples } = await crowd('http://127.0.0.1:' + server.address().port, actors, settings, lab, open, 2)
   assert.deepEqual(parts, [['0', '1'], ['2']])
   assert.equal(summary.threads, 2)
   assert.deepEqual(summary.use, { server: { cpuMs: 1, memoryMiB: 1 } })
+  assert.ok(before > actors.length, 'the counters were read before the first click')
   assert.ok(summary.useMs > 1400, 'the counters were read ' + summary.useMs + ' ms apart')
   assert.deepEqual([summary.sockets.connected, summary.sockets.disconnected], [3, 1])
   // Every planned request counts, whether it was sent or not.
