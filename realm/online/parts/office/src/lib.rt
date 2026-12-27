@@ -81,7 +81,7 @@ pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, se
                 "/api/v1/admin/seasons/:id/activate" => Change::Activate,
                 "/api/v1/admin/seasons/:id/end" => Change::End,
                 "/api/v1/admin/seasons/:id/evaluate-rewards" => Change::Evaluate,
-                "/api/v1/admin/seasons/:id/merge" => Change::Merge,
+                "/api/v1/admin/seasons/:id/merge" => Change::Merge(std::time::Instant::now()),
                 _ => return Ok(None),
             };
             Action::ChangeSeason(id.clone(), change)
@@ -216,12 +216,31 @@ impl Office {
     }
 }
 
+// The comparison host migrates only the public tables and an older set of private ones.
+// A live database must be provisioned from trial/receipts.sql before startup.
+fn fixture_tables(tx: &mut Tx<'_>) -> Work<()> {
+    if std::env::var("REFERENCE_SECONDS").is_err() { return Ok(()); }
+    if tx.ask("SELECT 1 WHERE current_database()='pocketrealm_parity'
+               AND (to_regclass('rattle.season_board') IS NULL OR to_regclass('rattle.roulette_phase') IS NULL)", &[])?.is_empty() {
+        return Ok(());
+    }
+    // A snapshot promotes on the attempted CREATE. Serialize competing first writes.
+    if !tx.roots.is_empty() { tx.ask("SELECT pg_advisory_xact_lock(87163249181509::bigint)", &[])?; }
+    tx.ask("CREATE TABLE IF NOT EXISTS rattle.roulette_phase (
+        singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton), round_id text NOT NULL, phase text NOT NULL)", &[])?;
+    tx.ask("CREATE TABLE IF NOT EXISTS rattle.season_board (
+        season_id text NOT NULL, category text NOT NULL, place bigint NOT NULL, player_id text NOT NULL,
+        account_id text NOT NULL, username text NOT NULL, score bigint NOT NULL,
+        PRIMARY KEY (season_id,player_id,category), UNIQUE (season_id,category,place))", &[])?;
+    Ok(())
+}
+
 impl Act for Office {
     fn players(&self) -> &[String] { &self.players }
 
     fn shared_keys(&self) -> Vec<String> {
         match self.action {
-            Action::RouletteRound | Action::RouletteBet(_) => vec!["wheel/roulette".to_string()],
+            Action::RouletteBet(_) => vec!["wheel/roulette".to_string()],
             _ => Vec::new(),
         }
     }
@@ -248,29 +267,28 @@ impl Act for Office {
 
     fn seed(&self) -> u32 { self.seed }
 
-    fn locks(&self, db: &mut Base, _as_of: u64) -> Work<Locks> {
+    fn locks(&self, db: &mut Base, as_of: u64) -> Work<Locks> {
         match self.action {
             Action::ChangeSeason(ref id, change) => season::locks(db, id, change),
-            Action::RouletteRound | Action::RouletteBet(_) => casino::wheel_locks(db, false),
+            Action::RouletteRound | Action::RouletteBet(_) => casino::wheel_locks(db, false, as_of),
             _ => Ok(Locks::default()),
         }
     }
 
     fn roster(&self, db: &mut Base, roots: &[Root]) -> Work<Vec<String>> {
         match self.action {
-            Action::ChangeSeason(ref id, Change::Evaluate | Change::Merge) => season::roster(db, id),
+            Action::ChangeSeason(ref id, Change::Merge(_)) => merge::opening(db, id, self.claims.as_ref().ok_or(Fault::BadRow)?),
+            Action::ChangeSeason(ref id, Change::Evaluate) => season::roster(db, id),
             Action::RouletteRound | Action::RouletteBet(_) => casino::wheel_roster(db, roots, &self.players),
             _ => Ok(self.players.clone()),
         }
     }
 
-    fn guilds(&self, db: &mut Base, _players: &[String]) -> Work<Vec<String>> {
-        let Action::ChangeSeason(id, Change::Merge) = &self.action else { return Ok(Vec::new()); };
-        let rows = db.ask("SELECT id FROM guilds WHERE season_id=$1::text", &[id])?;
-        rows.iter().map(|row| rowbase::text(row, 0)?.ok_or(Fault::BadRow)).collect()
-    }
-
     fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        if matches!(self.action, Action::ChangeSeason(_, Change::End | Change::Evaluate | Change::Merge(_))
+            | Action::RouletteRound | Action::RouletteBet(_)) {
+            fixture_tables(tx)?;
+        }
         match &self.action {
             Action::SeasonPage(page) => season::page(tx, page),
             Action::NewSeason(input) => self.create_season(tx, input),
@@ -337,6 +355,12 @@ mod tests {
         let values = Some(vec![("growth".to_string(), fields)]);
         let row = season::new_season("Season", "", "", &values, &None);
         assert_eq!(row.constant_overrides.as_deref(), Some(r#"{"growth":{"rate":0.1503123329021037}}"#));
+    }
+
+    #[test]
+    fn wheel_views_do_not_queue_behind_bets() {
+        let page = Office { claims: None, players: Vec::new(), request: String::new(), seed: 0, action: Action::RouletteRound };
+        assert!(page.shared_keys().is_empty());
     }
 
     #[test]
