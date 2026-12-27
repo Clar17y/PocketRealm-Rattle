@@ -183,6 +183,7 @@ def render(base, records):
               "SCALE": ", ".join(f"{r['summary_ms']:,} ms at {r['characters']:,}" for r in base["scale"]),
               "SAMPLE": f"{failed['requests']:,}", "REPEAT": f"{repeated['requests']:,}",
               "SAMPLE_PLAYERS": failed["players"], "SEED": failed["seed"], "CAUGHT": len(failed["caught"]),
+              "REFUSED": " and ".join(map(str, failed["expedition_busy_seconds"])),
               "HISTORY": "\n".join("| " + " | ".join(row) + " |" for row in history)}
     if records:
         data = {k: v["result"] for k, v in records.items()}

@@ -595,16 +595,15 @@ class Records(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "backlog"):
             record.trial_results(good.replace("free characters merged 10 remaining 40 seconds 0.25", ""))
 
-    def test_the_table_of_earlier_faults_names_checks_that_run(self):
+    def test_the_report_names_checks_that_run(self):
         text = (record.HERE / "REPORT.in.md").read_text(encoding="utf8")
-        table = text.split("### What each method found")[1].split("\n## ")[0]
         ran = {run.split()[0] for run in trials()}
-        for names, file in re.findall(r"((?:`\w+` (?:and|in) )*)\[`(\w+[.]py)`\]", table):
+        for names, file in re.findall(r"((?:`\w+` (?:and|in) )*)\[`(\w+[.]py)`\]", text):
             self.assertIn(file, ran)
             source = (REALM / "online/trial" / file).read_text(encoding="utf8")
             for name in re.findall(r"`(\w+)`", names):
                 self.assertRegex(source, rf'(?m)^def {name}\(|"{name}": ')
-        for names in re.findall(r"Suites? (`\w+`(?: and `\w+`)?)", table):
+        for names in re.findall(r"Suites? (`\w+`(?: and `\w+`)?)", text):
             for name in re.findall(r"`(\w+)`", names):
                 self.assertIn(name, self.base["suites"])
 
