@@ -221,7 +221,7 @@ impl Act for Office {
 
     fn shared_keys(&self) -> Vec<String> {
         match self.action {
-            Action::RouletteRound | Action::RouletteBet(_) => vec!["wheel/roulette".to_string()],
+            Action::RouletteBet(_) => vec!["wheel/roulette".to_string()],
             _ => Vec::new(),
         }
     }
@@ -248,10 +248,10 @@ impl Act for Office {
 
     fn seed(&self) -> u32 { self.seed }
 
-    fn locks(&self, db: &mut Base, _as_of: u64) -> Work<Locks> {
+    fn locks(&self, db: &mut Base, as_of: u64) -> Work<Locks> {
         match self.action {
             Action::ChangeSeason(ref id, change) => season::locks(db, id, change),
-            Action::RouletteRound | Action::RouletteBet(_) => casino::wheel_locks(db, false),
+            Action::RouletteRound | Action::RouletteBet(_) => casino::wheel_locks(db, false, as_of),
             _ => Ok(Locks::default()),
         }
     }
@@ -337,6 +337,12 @@ mod tests {
         let values = Some(vec![("growth".to_string(), fields)]);
         let row = season::new_season("Season", "", "", &values, &None);
         assert_eq!(row.constant_overrides.as_deref(), Some(r#"{"growth":{"rate":0.1503123329021037}}"#));
+    }
+
+    #[test]
+    fn wheel_views_do_not_queue_behind_bets() {
+        let page = Office { claims: None, players: Vec::new(), request: String::new(), seed: 0, action: Action::RouletteRound };
+        assert!(page.shared_keys().is_empty());
     }
 
     #[test]

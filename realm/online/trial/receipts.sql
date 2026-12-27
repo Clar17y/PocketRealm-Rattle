@@ -31,3 +31,10 @@ CREATE TABLE rattle.room_fights (
     state jsonb NOT NULL,
     PRIMARY KEY (player_id, site_id)
 );
+
+-- Only the latest committed phase can suppress another announcement.
+CREATE TABLE rattle.roulette_phase (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+    round_id text NOT NULL,
+    phase text NOT NULL
+);
