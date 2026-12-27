@@ -1,13 +1,20 @@
 """Hosting checks. Only run in the closed lab, on its disposable database."""
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, ExitStack
+import http.client
 import os
 from pathlib import Path
 import socket
+import ssl
+import struct
+import tempfile
+import time
 import subprocess
 import sys
 from urllib.parse import urlsplit, urlunsplit
 
 import rows
-from check import DATABASE, SECRET, server, sql
+from check import DATABASE, SECRET, Proxy, Session, server, sql, waits
 
 PROGRAM = sys.argv[1]
 DB = urlsplit(DATABASE)
@@ -109,7 +116,164 @@ def health():
     print("health command follows live listener")
 
 
+def tls():
+    # The lab starts PostgreSQL in its own root. Its /tmp is shared with the test.
+    with tempfile.TemporaryDirectory(dir="/postgres/tmp") as folder:
+        path = Path(folder)
+        local = "/tmp/" + path.name
+        (path / "req").write_text("[req]\ndistinguished_name=name\n[name]\n")
+        (path / "top").write_text("basicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign\n")
+        (path / "serial").write_text("01\n")
+        (path / "index").touch()
+
+        def openssl(*args):
+            subprocess.run(["/usr/bin/openssl", *args], cwd=path, env={"OPENSSL_CONF": "/dev/null"},
+                           capture_output=True, check=True, timeout=10)
+
+        for label in ("issuer", "host"):
+            openssl("req", "-config", "req", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
+                    "-nodes", "-keyout", label + ".key", "-out", label + ".csr", "-subj", "/CN=" + label)
+        openssl("x509", "-req", "-in", "issuer.csr", "-signkey", "issuer.key", "-days", "2",
+                "-extfile", "top", "-out", "issuer.crt")
+        os.chmod(path / "host.key", 0o600)
+        for label, name in (("valid", "localhost"), ("other", "other.invalid"), ("expired", "localhost")):
+            (path / "ca").write_text(
+                "[ca]\ndefault_ca=test\n[test]\nunique_subject=no\ndatabase=index\nserial=serial\nnew_certs_dir=.\n"
+                "private_key=issuer.key\ncertificate=issuer.crt\ndefault_md=sha256\npolicy=names\n"
+                "x509_extensions=leaf\n[names]\ncommonName=supplied\n[leaf]\nbasicConstraints=critical,CA:FALSE\n"
+                f"keyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:{name}\n")
+            dates = ["-startdate", "200101000000Z", "-enddate", "210101000000Z"] if label == "expired" else ["-days", "1"]
+            openssl("ca", "-batch", "-config", "ca", "-in", "host.csr", "-out", label + ".crt", "-notext", *dates)
+
+        def certificate(label):
+            # Wait for a new TLS connection to present this exact leaf after the reload.
+            sql(f"""ALTER SYSTEM SET ssl_key_file='{local}/host.key';
+                    ALTER SYSTEM SET ssl_cert_file='{local}/{label}.crt';
+                    ALTER SYSTEM SET ssl=on;
+                    SELECT pg_reload_conf();""")
+            expected = ssl.PEM_cert_to_DER_cert((path / (label + ".crt")).read_text())
+            # Only this observer ignores trust. The application always verifies the certificate.
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            context.check_hostname = False
+            context.verify_mode = ssl.CERT_NONE
+            for _ in range(60):
+                with socket.create_connection((DB.hostname, DB.port), 2) as sock:
+                    sock.sendall(struct.pack("!II", 8, 80877103))
+                    if sock.recv(1) == b"S":
+                        with context.wrap_socket(sock, server_hostname="localhost") as stream:
+                            if stream.getpeercert(binary_form=True) == expected:
+                                return
+                time.sleep(0.05)
+            raise AssertionError("PostgreSQL did not load " + label)
+
+        url = urlunsplit(DB._replace(netloc=DB.netloc.replace(DB.hostname, "localhost"),
+                                     query=f"sslmode=verify-full&channel_binding=require&sslrootcert={path}/issuer.crt"))
+        try:
+            certificate("valid")
+            with socket.create_server(("127.0.0.1", 0)) as reserve:
+                port = reserve.getsockname()[1]
+            hosted = dict(HOSTED, PORT=str(port), ALLOW_INSECURE_DATABASE="0")
+            with server(PROGRAM, url, ONLINE_TRIAL=0, **hosted) as app:
+                assert app.ask("GET", "/health/ready")[0] == 200
+                assert sql("SELECT count(*) FROM pg_stat_ssl WHERE ssl AND version='TLSv1.3';")[0][0] != "0"
+            refused("DATABASE_URL", DATABASE_URL=url.replace(str(path / "issuer.crt"), "/tmp/stranger.crt"), **hosted)
+            for label in ("other", "expired"):
+                certificate(label)
+                refused("DATABASE_URL", DATABASE_URL=url, **hosted)
+            print("TLS PostgreSQL verified with channel binding, stranger, other name and expired leaf refused")
+        finally:
+            sql("""ALTER SYSTEM RESET ssl;
+                   ALTER SYSTEM RESET ssl_key_file;
+                   ALTER SYSTEM RESET ssl_cert_file;
+                   SELECT pg_reload_conf();""")
+
+
+def hosted(url=PLAIN, **options):
+    with socket.create_server(("127.0.0.1", 0)) as reserve:
+        port = reserve.getsockname()[1]
+    return server(PROGRAM, url, PORT=port, ONLINE_TRIAL=0, **HOSTED, **options)
+
+
+def lifecycle():
+    names = rows.tables()
+    count = rows.load(names)
+    accounts = rows.snapshot(["accounts", "players", "turn_banks"])
+    sql("ALTER SCHEMA rattle RENAME TO trial_saved;")
+    try:
+        with hosted() as one, hosted() as two:
+            assert rows.snapshot(["accounts", "players", "turn_banks"]) == accounts
+            assert sql("SELECT count(*) FROM pg_tables WHERE schemaname='rattle';") == [["10"]]
+            people = sql("SELECT id,low_hp_warning FROM players ORDER BY id LIMIT 2;")
+            assert len(people) == 2
+            with closing(Session()) as holder, ThreadPoolExecutor(2) as pool:
+                holder.ask("BEGIN; SELECT id FROM players ORDER BY id LIMIT 2 FOR UPDATE;")
+                writes = [pool.submit(one.ask, "PATCH", "/api/v1/player/settings", who, {"lowHpWarning": old != "t"})
+                          for who, old in people]
+                try:
+                    waits(2)
+                    one.process.terminate()
+                    time.sleep(0.1)
+                    assert one.process.poll() is None
+                finally:
+                    holder.ask("ROLLBACK;")
+                assert [w.result()[0] for w in writes] == [200, 200]
+            assert one.process.wait(25) == 0
+            now = sql("SELECT id,low_hp_warning FROM players ORDER BY id LIMIT 2;")
+            assert now == [[who, "f" if old == "t" else "t"] for who, old in people]
+            assert two.ask("GET", "/api/v1/turns", people[0][0])[0] == 200
+            print(f"started on {count} original records twice, two writes drained during SIGTERM and second process answered")
+    finally:
+        sql("DROP SCHEMA IF EXISTS rattle CASCADE; ALTER SCHEMA trial_saved RENAME TO rattle;")
+
+
+def outage():
+    proxy = Proxy()
+    with hosted(proxy.url, WORKERS=2) as app:
+        proxy.plan = "closed"
+        start = time.monotonic()
+        with proxy.lock:
+            proxy.cut(*proxy.open)
+        try:
+            app.ready(503, seconds=9)
+            assert app.ask("GET", "/health/live")[0] == 200
+            time.sleep(max(0, start + 10 - time.monotonic()))
+            assert app.ask("GET", "/health/ready")[0] == 503
+        finally:
+            proxy.plan = None
+        app.ready()
+        print(f"database cut for 10 s, ready again after {time.monotonic()-start:.2f} s")
+
+
+def memory():
+    with hosted(PER_ADDRESS=1200) as app:
+        proc = Path(f"/proc/{app.process.pid}")
+
+        def rss():
+            return int((proc / "status").read_text().split("VmRSS:")[1].split()[0])
+
+        def open_files():
+            return len(list((proc / "fd").iterdir()))
+
+        before, initial = rss(), open_files()
+        with ExitStack() as stack:
+            for _ in range(1000):
+                conn = stack.enter_context(closing(http.client.HTTPConnection("127.0.0.1", app.port, timeout=10)))
+                conn.request("GET", "/health/live")
+                reply = conn.getresponse()
+                assert reply.status == 200 and not reply.will_close
+                reply.read()
+            assert open_files() >= initial + 1000
+            full = rss()
+        for _ in range(100):
+            if open_files() <= initial:
+                break
+            time.sleep(0.05)
+        assert open_files() <= initial
+        app.ready()
+        print(f"RSS KiB before={before}, with 1000 connections={full}, after close={rss()}, descriptors back to baseline")
+
+
 if __name__ == "__main__":
-    for case in (settings, health, preflight):
+    for case in (settings, health, tls, memory, outage, lifecycle, preflight):
         if len(sys.argv) < 3 or case.__name__ in sys.argv[2:]:
             case()
