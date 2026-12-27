@@ -33,7 +33,7 @@ Both paths use siteplay. Manual defeat leaves kills unrecorded. Automatic defeat
 enemies. A clear grants XP for newly defeated slots and either advances or grants a chest.
 
 Two simultaneous orders for a site pay once. The original can pay twice. In the recording `recovery`, `resolve-twice`,
-it answers the first order with 500 and settles the second. Here the first is settled. An automatic order
+it answers the first order with 500 and settles the second. Here either order can win. An automatic order
 admitted while another settlement for that player and site is pending waits on the board.
 It sees a deleted site as missing (404) or a surviving site as unavailable (409) so it cannot
 buy the next room. A later order can proceed. This overlap check is local to the single server
@@ -63,5 +63,3 @@ be played. Room logs for special actions and effects still need comparison beyon
 basic attacks. In ordinary combat the defence scroll is applied
 after the guild bonus rounds. The kernel shares one multiplier for physical and magical defence. While
 a scroll raises armour this can also raise magical defence, unlike the original. Practice has no scrolls.
-On recovery/resolve-twice either seed can win. The losing request sees a deleted site (404) instead
-of the original concurrent failure (500). Only the winner pays and earns rewards.
