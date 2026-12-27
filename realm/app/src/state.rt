@@ -5,14 +5,39 @@ use crate::guild_log::Boon;
 use crate::hunt::{self, Hunt};
 use crate::profile::LANES;
 use crate::{attire, cargo, gear, goods, journey, journal_store, profile, rack, ruins, site, site_fight, site_log, world, world_store};
+use crate::training::Training;
 use localsave::Store;
 use std::time::UNIX_EPOCH;
 use std::fmt::Write;
 
 pub type Outcome<T> = Result<T, &'static str>;
 pub const BAD_SAVE: &str = "INVALID_SAVE";
-const FIRST: u64 = 946_684_800_000;
+pub const FIRST: u64 = 946_684_800_000;
 const END: u64 = 4_102_444_800_000;
+
+/// Only copies follow a corrected calendar. Every game rule sees the latest
+/// valid sample of this run, even while the wall clock catches up.
+pub struct Clock { pub latest: u64 }
+
+impl Clock {
+    pub fn sample(&mut self, fixed: Option<u64>) -> Outcome<(u64, u64)> {
+        let calendar = now(fixed)?;
+        self.latest = self.latest.max(calendar);
+        Ok((self.latest, calendar))
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn desk_game_time_never_goes_back_with_the_calendar() {
+    let mut clock = Clock { latest:FIRST };
+    for (day, latest) in [(0, 0), (7, 7), (0, 7), (1, 7), (2, 7), (8, 8)] {
+        let calendar = FIRST + day * 86_400_000;
+        let (game, date) = clock.sample(Some(calendar)).unwrap();
+        assert_eq!(date, calendar);
+        assert_eq!(game, FIRST + latest * 86_400_000);
+    }
+}
 
 pub fn now(fixed: Option<u64>) -> Outcome<u64> {
     let time = match fixed {
@@ -23,6 +48,14 @@ pub fn now(fixed: Option<u64>) -> Outcome<u64> {
         return Err("CLOCK_RANGE");
     }
     Ok(time)
+}
+
+/// A full bank has a single notice until turns are spent. An award of zero
+/// cannot change the time from which that episode is measured.
+pub fn award_turns(hero: &mut Player, amount: u32, now: u64) -> Outcome<u32> {
+    let (next, added) = camp::refund(hero, now, amount)?;
+    if added != 0 { *hero = next; }
+    Ok(added)
 }
 
 pub fn number(text: &str) -> Option<u64> {
@@ -70,6 +103,9 @@ pub struct Game {
     pub forge: crate::forge_store::Ledger,
     pub quests: Option<quests::Board>,
     pub purchases: tokens::Stock,
+    /// Quest tokens from the host of the group.
+    pub granted: u32,
+    pub wares: crate::wares::Wares,
     pub badges: Option<crate::honors::Record>,
     pub paid: crate::attribute_awards::Paid,
     pub deliveries: crate::deliveries::Ledger,
@@ -82,6 +118,8 @@ pub struct Game {
     pub trades: crate::trades::Ledger,
     pub casino: crate::casino_log::Log,
     pub settings: crate::settings::Settings,
+    pub travels: crate::travels::Travels,
+    pub past: crate::past::Past,
     pub seasons: crate::season_log::Log,
     pub quest_actions: u32,
     pub quest_prefix: bool,
@@ -90,6 +128,7 @@ pub struct Game {
     pub world: Option<world::World>,
     pub ruins: Option<ruins::History>,
     pub sites: Option<site_log::Log>,
+    pub training: Option<Training>,
     pub version: u32,
     pub hero: Player,
     pub stats: attributes::Stats,
@@ -112,7 +151,7 @@ pub fn decode_skill(x: &[u64], k: usize) -> Outcome<field::Skill> {
     Ok(field::Skill { xp:as_u32(x[k])?, window:as_u32(x[k+1])?, reset_at:x[k+2], points:as_u32(x[k+3])? })
 }
 
-fn kernel_stamp(start: u64, time: u64) -> Outcome<u64> {
+pub fn kernel_stamp(start: u64, time: u64) -> Outcome<u64> {
     if start < FIRST || start > time { return Err("CLOCK_RANGE"); }
     Ok(time - field::represented_age(time - start))
 }
@@ -120,7 +159,7 @@ fn kernel_stamp(start: u64, time: u64) -> Outcome<u64> {
 impl Game {
     fn initial(now: u64, profile: &str) -> Outcome<Game> {
         let mut hero = Player {
-            vitality:5, earned:0, melee: 1, ranged:1, magic:1, cleared_at_zero:false, health_bonus:0, expanded_gear:false, crafted_gear:false, traded_gear:false, original_start:false,
+            vitality:5, earned:0, melee: 1, ranged:1, magic:1, cleared_at_zero:false, health_bonus:0, expanded_gear:false, crafted_gear:false, traded_gear:false, original_start:false, respent:false,
             turns: 86_400, carry: 0, turn_at: now, champion_until: 0,
             hp: 35, hp_at: now, stamina: 18, stamina_at: now,
             mana: 5, mana_at: now, recovery: 0,
@@ -161,6 +200,8 @@ impl Game {
             forge:crate::forge_store::Ledger::new(),
             quests:None,
             purchases:tokens::EMPTY,
+            granted:0,
+            wares:crate::wares::Wares::new(),
             badges:None,
             paid:crate::attribute_awards::Paid::new(),
             deliveries:crate::deliveries::Ledger::new(),
@@ -173,6 +214,8 @@ impl Game {
             events:crate::event_log::Diary::new(),
             casino:crate::casino_log::Log::new(),
             settings:crate::settings::Settings::new(),
+            travels:crate::travels::Travels::new(),
+            past:crate::past::Past::new(),
             seasons:crate::season_log::Log::new(),
             quest_actions:0,
             quest_prefix:false,
@@ -180,6 +223,7 @@ impl Game {
             world:None,
             ruins:None,
             sites:None,
+            training:None,
         })
     }
 
@@ -211,9 +255,20 @@ impl Game {
         Ok(g)
     }
 
+    /// A boss or expedition can use the reserve. Other actions must
+    /// fit the ordinary limit or at least avoid growing a larger save.
+    pub fn fits(&self, length: usize) -> bool {
+        length <= localsave::MAX_PAYLOAD_LEN || (!self.raids.away && length <= self.encode().len())
+    }
+
     pub fn encode(&self) -> Vec<u8> {
         let mut text = String::new();
+        if let Some(t) = &self.training { t.encode(&mut text); }
+        self.travels.encode(&mut text);
+        crate::wares::encode(self, &mut text);
+        self.past.encode(&mut text);
         if let Some(r) = &self.guide { r.encode(&mut text); }
+        if self.granted != 0 { let _ = write!(text, "PR39 {} ", self.granted); }
         self.seasons.encode(&self.deliveries.spares, &mut text);
         self.settings.encode(&mut text);
         if self.sites.is_none() {
@@ -310,11 +365,38 @@ impl Game {
         let text = std::str::from_utf8(raw).map_err(|_| BAD_SAVE)?;
         let mut fields = text.trim_end().split(' ');
         let mut tag = fields.next();
+        let training = if tag == Some("PR55") {
+            let fight = Training::decode(&mut fields, time)?;
+            tag = fields.next();
+            Some(fight)
+        } else { None };
+        let travels = if tag == Some("PR53") {
+            let log = crate::travels::Travels::decode(&mut fields)?;
+            tag = fields.next();
+            log
+        } else { crate::travels::Travels::new() };
+        let (wares, covers) = if tag == Some("PR52") {
+            let record = crate::wares::decode(&mut fields)?;
+            tag = fields.next();
+            (Some(record.0), record.1)
+        } else { (None, [crate::wares::BARE; 7]) };
+        let respent = wares.as_ref().is_some_and(|w| w.reset_at != 0);
+        let past = if tag == Some("PR51") {
+            let record = crate::past::Past::decode(&mut fields)?;
+            tag = fields.next();
+            record
+        } else { crate::past::Past::new() };
         let guide = if tag == Some("PR50") {
             let record = crate::guide_store::Guide::decode(&mut fields)?;
             tag = fields.next();
             Some(record)
         } else { None };
+        let granted = if tag == Some("PR39") {
+            let sum = as_u32(word(fields.next())?)?;
+            if sum == 0 { return Err(BAD_SAVE); }
+            tag = fields.next();
+            sum
+        } else { 0 };
         let (seasons, spares) = if tag == Some("PR38") {
             let record = crate::season_log::Log::decode(&mut fields)?;
             tag = fields.next();
@@ -325,8 +407,9 @@ impl Game {
             tag = fields.next();
             choices
         } else { crate::settings::Settings::new() };
-        let mut sites = if tag == Some("PR35") {
-            let log = site_log::Log::decode(&mut fields, time)?;
+        let mut sites = if matches!(tag, Some("PR35" | "PR35D")) {
+            let mut log = site_log::Log::decode(&mut fields, time)?;
+            if tag == Some("PR35D") { log.open.as_mut().ok_or(BAD_SAVE)?.detached = true; }
             tag = fields.next();
             Some(log)
         } else { None };
@@ -357,13 +440,13 @@ impl Game {
             tag = fields.next();
             record
         } else { (crate::trades::Ledger::new(), crate::deliveries::Shields::new()) };
-        let (events, marks, found) = if tag == Some("PR29") {
-            let data = crate::event_log::decode(&mut fields, time)?;
+        let (events, marks, found) = if matches!(tag, Some("PR29" | "PR29b")) {
+            let data = crate::event_log::decode(&mut fields, time, tag == Some("PR29b"))?;
             tag = fields.next();
             data
         } else { (crate::event_log::Diary::new(), [crate::event_log::CALM; 7], [crate::event_log::NOTED; 2]) };
-        let bosses = if tag == Some("PR28") {
-            let log = crate::boss_log::Log::decode(&mut fields)?;
+        let bosses = if matches!(tag, Some("PR28" | "PR28b")) {
+            let log = crate::boss_log::Log::decode(&mut fields, tag == Some("PR28b"))?;
             tag = fields.next();
             log
         } else { crate::boss_log::Log::new() };
@@ -456,10 +539,10 @@ impl Game {
             let level = as_u32(word(fields.next())?)?;
             let history = profile::read_forms(&mut fields)?;
             tag = fields.next();
-            if tag != Some("PR12") && (named || !(direct.any() || patrol.any() || sites.is_some())) { return Err(BAD_SAVE); }
+            if tag != Some("PR12") && (named || !(direct.any() || patrol.any() || sites.is_some() || training.is_some())) { return Err(BAD_SAVE); }
             (Some(p), level, history)
         } else { (None, 0, [styles::PLAIN;7]) };
-        if (direct.any() || patrol.any() || sites.is_some() || first_craft != 0) && practice.is_none() { return Err(BAD_SAVE); }
+        if (direct.any() || patrol.any() || sites.is_some() || training.is_some() || first_craft != 0) && practice.is_none() { return Err(BAD_SAVE); }
         let (rack, worn) = if tag == Some("PR12") {
             let inventory = rack::Rack::read(&mut fields, first_craft)?;
             let past = profile::read_equipment(&mut fields)?;
@@ -473,7 +556,7 @@ impl Game {
             (inventory, past)
         } else { (rack::empty(), [attire::EMPTY;7]) };
         let mut profiles = if tag == Some("PR11") {
-            let p = profile::Profiles::decode(&mut fields, named)?;
+            let p = profile::Profiles::decode(&mut fields, named, respent)?;
             tag = fields.next();
             if tag == Some("PR1") { return Err(BAD_SAVE); }
             p
@@ -483,21 +566,30 @@ impl Game {
         profiles.boons = boons;
         profiles.marks = marks;
         profiles.found = found;
+        profiles.covers = covers;
         // A family reward can issue the first serial before a trip to the
         // wider map. rack::validate checks every such serial's source.
         if rack.next > 1 && practice.is_none() && !deliveries.any()
-            && !matches!(tag, Some("PR9") | Some("PR10")) { return Err(BAD_SAVE); }
+            && !matches!(tag, Some("PR9" | "PR9H" | "PR10")) { return Err(BAD_SAVE); }
         let stats = profiles.current;
         let (ruins, changes) = if tag == Some("PR10") {
             let (log, changes) = ruins::History::decode(&mut fields, time, profiles.past[profile::WORLD_ROOM], profiles.worn[profile::WORLD_ROOM], profiles.forms[profile::WORLD_ROOM],
-                boons[profile::WORLD_ROOM], marks[profile::WORLD_ROOM])?;
+                boons[profile::WORLD_ROOM], marks[profile::WORLD_ROOM], covers[profile::WORLD_ROOM])?;
             tag = fields.next();
-            if tag != Some("PR9") { return Err(BAD_SAVE); }
+            if !matches!(tag, Some("PR9" | "PR9H")) { return Err(BAD_SAVE); }
             (Some(log), changes)
         } else { (None, Vec::new()) };
-        let world = if tag == Some("PR9") {
+        let world = if matches!(tag, Some("PR9" | "PR9H")) {
+            let cap = if tag == Some("PR9H") { Some(as_u32(word(fields.next())?)?) } else { None };
             let guided = guide.is_some_and(|r| r.marked(crate::patrol::WORLD));
-            let mut w = world_store::decode(&mut fields, time, &profiles, &patrol, guided)?;
+            let mut w = world_store::decode(&mut fields, time, &profiles, &patrol, guided, wares.as_ref())?;
+            if let Some(cap) = cap {
+                let b = &mut w.hunt.as_mut().ok_or(BAD_SAVE)?.input;
+                let possible = if events.kept { crate::event_log::possible(b.mob, cap) }
+                    else { crate::event_log::ordinary(b.mob, cap) };
+                if b.enemy == 0 || b.enemy >= cap || !possible { return Err(BAD_SAVE); }
+                b.enemy_cap = cap;
+            }
             ruins::restore(&mut w, changes, time)?;
             tag = fields.next();
             Some(w)
@@ -520,7 +612,7 @@ impl Game {
             _ => return Err(BAD_SAVE),
         };
         let legacy = size == 17;
-        if legacy && (badges.is_some() || quests.is_some() || practice.is_some() || talents != talents::EMPTY || !templates.items.is_empty()) {
+        if legacy && (past.any() || badges.is_some() || quests.is_some() || practice.is_some() || talents != talents::EMPTY || !templates.items.is_empty()) {
             return Err(BAD_SAVE);
         }
         let mut x = [0u64; hunt::WORDS];
@@ -528,7 +620,7 @@ impl Game {
             *v = word(fields.next())?;
         }
         let mut hero = Player {
-            cleared_at_zero:false, health_bonus:0, expanded_gear:false, crafted_gear:false, traded_gear:false, original_start:named,
+            cleared_at_zero:false, health_bonus:0, expanded_gear:false, crafted_gear:false, traded_gear:false, original_start:named, respent,
             vitality:stats.vitality, earned:paid.through(u64::MAX),
             ranged:practice.map(|p| field::level(p.ranged.xp)).unwrap_or(1),
             magic:practice.map(|p| field::level(p.magic.xp)).unwrap_or(1),
@@ -593,13 +685,13 @@ impl Game {
             }
             Some(q)
         } else {
-            if rack.next == 1 && hero.hp > outfit::rewarded_maximum(&stats, 0, &attire::EMPTY) { return Err("INVALID_STATE"); }
+            if rack.next == 1 && !respent && hero.hp > outfit::rewarded_maximum(&stats, 0, &attire::EMPTY) { return Err("INVALID_STATE"); }
             None
         };
         let hunt = if size == hunt::WORDS {
             Some(Hunt::decode(&x, time, explored, masks[0], profiles.past[profile::HUNT],
                 profiles.worn[profile::HUNT], profiles.forms[profile::HUNT], boons[profile::HUNT],
-                direct.forest.as_ref(), marks[profile::HUNT])?)
+                direct.forest.as_ref(), marks[profile::HUNT], covers[profile::HUNT])?)
         } else {
             if field.previous == field::NO_RETURN { return Err(BAD_SAVE); }
             None
@@ -612,13 +704,13 @@ impl Game {
                 for n in &mut words[2..] { *n = word(fields.next())?; }
             }
             Some(site::Rooms::decode(&words, time, masks[1], profiles.past[profile::ROOM], profiles.worn[profile::ROOM], profiles.forms[profile::ROOM],
-                boons[profile::ROOM], marks[profile::ROOM])?)
+                boons[profile::ROOM], marks[profile::ROOM], covers[profile::ROOM])?)
         } else { None };
         let journey = if explored {
             let mut tail = Vec::new();
             for word in fields { tail.push(number(word).ok_or(BAD_SAVE)?); }
             let j = journal_store::decode(&tail, time, played, masks[2], bag.has_history(), profiles.past[profile::JOURNEY], profiles.worn[profile::JOURNEY], profiles.forms[profile::JOURNEY], boons[profile::JOURNEY], opening, created,
-                patrol.rows[crate::patrol::FOREST].is_some(), marks[profile::JOURNEY], found[0])?;
+                patrol.rows[crate::patrol::FOREST].is_some(), marks[profile::JOURNEY], found[0], covers[profile::JOURNEY])?;
             if let Some(q) = &gear {
                 gear::validate(q, &j.gear, hero.melee, &trades)?;
                 let used = masks[0] | masks[1] | masks[2];
@@ -670,20 +762,27 @@ impl Game {
             + events.own().is_some() as u64
             + casino.changes()
             + settings.changes()
+            + travels.changes()
+            + past.orders as u64
             + seasons.changes()
+            + wares.as_ref().map_or(0, |w| w.changes())
             + pvp.count as u64
             + raids.steps as u64
-            + sites.as_ref().map_or(0, |s| s.changes());
+            + sites.as_ref().map_or(0, |s| s.changes())
+            + training.is_some() as u64;
         if changes > x[0]
             || (pvp.mark != 0 && !named) || templates.items.iter().any(|t| t.created < created) { return Err(BAD_SAVE); }
         if production.is_some() && (shop.is_none() || x[0] == 0) { return Err(BAD_SAVE); }
         let production = production.unwrap_or_else(crate::production::Ledger::empty);
+        let recorded = wares.is_some();
         let mut game = Game {
             production,
             patrol,
             forge,
             quests,
             purchases,
+            granted,
+            wares:wares.unwrap_or_else(crate::wares::Wares::new),
             badges,
             paid,
             deliveries,
@@ -696,6 +795,8 @@ impl Game {
             trades,
             casino,
             settings,
+            travels,
+            past,
             seasons,
             quest_prefix,
             quest_actions,
@@ -721,7 +822,9 @@ impl Game {
             world,
             ruins,
             sites,
+            training,
         };
+        if !recorded { crate::wares::restore(&mut game); }
         if crate::study::record(&game) && (game.version == 0 || !talents::validate(&game.talents, &crate::study::levels(&game))) {
             return Err(BAD_SAVE);
         }
@@ -738,14 +841,18 @@ impl Game {
         game.bag.validate(&game)?;
         game.production.validate(&game, time)?;
         world_store::validate(&game, time)?;
+        crate::travels::validate(&game)?;
         ruins::validate(&game)?;
+        crate::past::validate(&game)?;
         crate::quest_store::validate(&game, time)?;
         crate::honors::validate(&game, time)?;
         crate::season_log::validate(&game)?;
         crate::scrolls::validate(&game)?;
         // The older records were checked against the older state of each site.
         site_log::restore(&mut game, time)?;
+        crate::wares::validate(&game)?;
         attire::update(&mut game)?;
+        if let Some(t) = &game.training { t.validate(&game)?; }
         if game.encode().as_slice() != raw { return Err(BAD_SAVE); }
         if let Some(o) = game.origin.as_ref().filter(|_| game.version == 1) {
             let mut fresh = Game::create(o.created, &o.name)?;
@@ -768,12 +875,23 @@ impl Game {
         Ok(game)
     }
 
+    // Receipts also read the pools after untouched clocks have been restored.
+    pub(crate) fn projected_hero(&self, time: u64) -> Outcome<Player> {
+        let mut p = self.hero;
+        p.turn_at = kernel_stamp(p.turn_at, time)?;
+        p.hp_at = kernel_stamp(p.hp_at, time)?;
+        p.stamina_at = kernel_stamp(p.stamina_at, time)?;
+        p.mana_at = kernel_stamp(p.mana_at, time)?;
+        Ok(p)
+    }
+
     // Only the temporary kernel inputs use bounded ages. Expiry and training
     // use the real clock. Never persist these representative timestamps.
     pub fn projected(&self, time: u64) -> Outcome<Game> {
         if let Some(bout) = self.last {
             if bout.at > time { return Err("CLOCK_RANGE"); }
         }
+        if self.training.as_ref().is_some_and(|t| t.at > time) { return Err("CLOCK_RANGE"); }
         if let Some(j) = &self.journey {
             if j.last.at > time { return Err("CLOCK_RANGE"); }
         }
@@ -788,15 +906,12 @@ impl Game {
                 || w.journey.as_ref().is_some_and(|b| b.at > time)
                 || w.hunt.as_ref().is_some_and(|b| b.input.at > time) { return Err("CLOCK_RANGE"); }
         }
-        if self.casino.begun > time { return Err("CLOCK_RANGE"); }
+        if self.casino.begun > time || self.past.fights.first().is_some_and(|f| f.at > time) { return Err("CLOCK_RANGE"); }
         crate::honors::check_clock(self, time)?;
         let mut copy = self.clone();
         crate::quest_store::project(&mut copy, time)?;
-        let p = &mut copy.hero;
-        p.turn_at = kernel_stamp(p.turn_at, time)?;
-        p.hp_at = kernel_stamp(p.hp_at, time)?;
-        p.stamina_at = kernel_stamp(p.stamina_at, time)?;
-        p.mana_at = kernel_stamp(p.mana_at, time)?;
+        copy.field.boost = crate::wares::uses(&copy, shop::XP);
+        copy.hero = copy.projected_hero(time)?;
         if copy.field.discovered_at != 0 {
             copy.field.discovered_at = kernel_stamp(copy.field.discovered_at, time)?;
         }
@@ -832,16 +947,25 @@ impl Game {
         camp::view(&self.projected(time)?.hero, time)
     }
 
+    /// Seconds until the next training fight of either kind.
     pub fn cooldown(&self, time: u64) -> u64 {
-        match self.last {
-            Some(b) => (b.at + 60_000).saturating_sub(time).div_ceil(1000),
-            None => 0,
-        }
+        let last = self.last.map_or(0, |b| b.at).max(self.training.as_ref().map_or(0, |t| t.at));
+        siteplay::wait(last, time)
     }
 
     /// A finished casino round is paid before anything else happens. While its
     /// payment has no room, everything that still fits stays possible.
     pub fn change(&self, submitted: u32, action: Action, time: u64) -> Outcome<(Game, Receipt)> {
+        match action {
+            Action::Depart(to, route, first, last) => crate::travels::depart(self, submitted, to, route, first, last, time),
+            Action::Way(to) => crate::travels::go(self, submitted, to, time),
+            Action::Travel(_) if submitted == self.version && cargo::bundle(self, time).is_some() => Err("PENDING_LOOT"),
+            _ => self.change_one(submitted, action, time),
+        }
+    }
+
+    // A later hop must not abandon loot from an earlier hop of this trip.
+    pub(crate) fn change_one(&self, submitted: u32, action: Action, time: u64) -> Outcome<(Game, Receipt)> {
         match crate::casino_log::settled(self, time) {
             Some((paid, _)) => paid.act(submitted, action, time),
             None => self.act(submitted, action, time),
@@ -854,9 +978,21 @@ impl Game {
         if code != 0 { return Err("REVISION_LIMIT"); }
         let mut bounded = self.projected(time)?;
         crate::event_log::settle(&mut bounded, time)?;
-        let claim = matches!(&action, Action::Claim(..));
+        // A preview uses the projected clocks without settling an action
+        // or recording a guild contribution.
+        if let Action::Estimate(draft) = action {
+            crate::estimates::check(&bounded, draft, time)?;
+            return Ok((bounded, Receipt::Estimate(draft)));
+        }
+        let claim = matches!(&action, Action::Claim(..) | Action::ClaimGroup(..));
+        site_fight::retire(&mut bounded, time);
+        let boost = bounded.field.boost;
         let (mut next, receipt) = bounded.plan(version, action, time)?;
-        if next.version != self.version { cargo::settle(self, &mut next, claim, time); }
+        crate::wares::settle(&mut next, boost, &receipt)?;
+        if next.version != self.version {
+            cargo::settle(self, &mut next, claim, time);
+            if !next.bosses.owed.is_empty() { crate::boss_log::deliver(&mut next)?; }
+        }
         // New clocks are always written at 'time'. Restore the exact stored
         // date for all fields this particular action did not touch.
         if next.hero.turn_at != time { next.hero.turn_at = self.hero.turn_at; }
@@ -897,17 +1033,20 @@ impl Game {
         if next.hero.hp != 0 || next.hero.recovery != 0 { next.hero.cleared_at_zero = false; }
         if next.gear.is_some() { site::open_rooms(&mut next); }
         world::sync(&mut next);
+        site_fight::retire(&mut next, time);
         crate::trades::settle(&mut next, time);
         crate::season_log::settle(&mut next, time);
         attire::update(&mut next)?;
         crate::event_log::keep(&mut next);
         crate::quest_store::settle(self, &mut next, &receipt, time)?;
-        if next.version == self.version { next.purchases = self.purchases; }
+        if next.version == self.version {
+            next.purchases = self.purchases;
+            next.wares = self.wares.clone();
+        }
         crate::guild_log::settle(self, &mut next, &receipt, time)?;
         crate::guide_store::settle(self, &mut next, &receipt);
         crate::honors::settle(self, &mut next, &receipt, time)?;
-        // Whoever saves the result refuses it if it is still too long.
-        if next.encode().len() > localsave::MAX_PAYLOAD_LEN { world::clear(&mut next, time); }
+        crate::past::fit(&mut next, time);
         Ok((next, receipt))
     }
 
@@ -917,12 +1056,31 @@ impl Game {
         next.version = version;
         next.legacy = false;
         let recovering = next.hero.recovery > 0;
+        let action = match action {
+            Action::ResumeSite(forest, id) => {
+                if !site_fight::current(&next, time).is_some_and(|o|
+                    (o.room.forest(), o.room.id) == (forest, id)) { return Err("STALE_FORM"); }
+                Action::SiteStart(forest, id)
+            }
+            Action::QuotedRoom(forest, id, room, count, manual) => {
+                if manual && site_fight::current(&next, time).is_some_and(|o|
+                    (o.room.forest(), o.room.id) == (forest, id)) { return Err("STALE_FORM"); }
+                let p = crate::site_log::place(&mut next, forest, id).ok_or("STALE_FORM")?;
+                let plan = sitegate::world_plan(p.slots, *p.status, p.at, time)?;
+                if count == 0 || (room, count) != (plan.room, plan.count) { return Err("STALE_FORM"); }
+                if manual { Action::SiteStart(forest, id) }
+                else if forest { Action::Room(id) } else { Action::WorldRoom(id) }
+            }
+            other => other,
+        };
+        if let Action::Travel(to) = &action {
+            if *to == world::zone(&next) { return Err("ALREADY_IN_ZONE"); }
+            if recovering || current.hp == 0 { return Err("IS_RECOVERING"); }
+        }
         if site_fight::refuses(&next, &action, time) { return Err("ENCOUNTER_SITE_LOCKED"); }
         let custom = site_fight::custom(&next);
         match &action {
-            // The new rooms have their own order of refusals.
-            Action::Room(_) if custom => {}
-            Action::Travel(_) | Action::Explore(..) | Action::Scout(..) | Action::Fight(_) | Action::Room(_) =>
+            Action::Travel(_) | Action::Explore(..) | Action::Scout(..) | Action::Fight(_) =>
                 cargo::admit(&next, time, 0, false)?,
             Action::Gather(node, _) if world::zone(&next) < 2 => {
                 let kind = if *node < 3 { *node } else {
@@ -957,6 +1115,10 @@ impl Game {
                 let receipt = crate::guild_log::perform(&mut next, act, item, time)?;
                 return Ok((next, receipt));
             }
+            Action::Host(deed) => {
+                let note = crate::host_act::apply(&mut next, deed, time)?;
+                return Ok((next, Receipt::Host(note)));
+            }
             Action::Arena(mark, effect) => {
                 let share = crate::pvp_log::apply(&mut next, mark, effect, time)?;
                 return Ok((next, Receipt::Arena(share)));
@@ -970,8 +1132,8 @@ impl Game {
                 crate::casino_log::exchange(&mut next, current.turns, turns, time)?;
                 return Ok((next, Receipt::Exchanged(turns)));
             }
-            Action::Bet(bet, seat) => {
-                crate::casino_log::bet(&mut next, bet, seat.as_ref().ok_or("INVALID_STATE")?, time)?;
+            Action::Bet(bet, spin, seat) => {
+                crate::casino_log::bet(&mut next, bet, spin, seat.as_ref().ok_or("INVALID_STATE")?, time)?;
                 return Ok((next, Receipt::Bet(bet)));
             }
             Action::Template(edit) => {
@@ -998,7 +1160,7 @@ impl Game {
             }
             Action::Allocate(attribute, points) => {
                 let (stats, balance) = attributes::rewarded(&next.stats, next.field.attributes, attribute,
-                    points, next.origin.is_some(), next.hero.earned)?;
+                    points, next.origin.is_some() || next.hero.respent, next.hero.earned)?;
                 next.stats = stats;
                 next.hero.vitality = stats.vitality;
                 next.field.attributes = balance;
@@ -1036,7 +1198,8 @@ impl Game {
             Action::SiteTemplate(id) => {
                 let champion = next.hero.champion_until > time;
                 next.templates.apply(crate::playbook::Edit::Activate(id), &next.talents, champion, time)?;
-                return Ok((next, Receipt::Site(false)));
+                let live = site_fight::locked(&next, time);
+                return Ok((next, if live { Receipt::Site(false) } else { Receipt::Template(id, false) }));
             }
             Action::WorldRoom(id) => {
                 ruins::play(&mut next, id, time)?;
@@ -1058,8 +1221,21 @@ impl Game {
                 let r = cargo::discard(&mut next, key, amount, stash)?;
                 return Ok((next, r));
             }
+            Action::ClaimGroup(first, last, picks) => {
+                let r = cargo::group(&mut next, time, Some((first, last, &picks)))?;
+                return Ok((next, r));
+            }
             Action::Claim(session, picks) => {
                 let r = cargo::claim(&mut next, time, session, &picks)?;
+                return Ok((next, r));
+            }
+            Action::Potion(key, stored) => {
+                let r = cargo::potion(&mut next, time, key, stored)?;
+                return Ok((next, r));
+            }
+            Action::SellBatch(items) => {
+                let r = cargo::sell_batch(&mut next, &items)?;
+                if matches!(r, Receipt::SoldBatch(0, _)) { next.version -= 1; }
                 return Ok((next, r));
             }
             Action::DrinkStored => {
@@ -1079,12 +1255,24 @@ impl Game {
                 if matches!(receipt, Receipt::Repaired(_, 0, _)) { next.version -= 1; }
                 return Ok((next, receipt));
             }
+            Action::RepairAll => {
+                let receipt = gear::repair_all(&mut next, time)?;
+                if matches!(receipt, Receipt::RepairedAll(_, 0)) { next.version -= 1; }
+                return Ok((next, receipt));
+            }
+            Action::Salvage(item) => {
+                let receipt = crate::scrap::single(&mut next, time, item)?;
+                return Ok((next, receipt));
+            }
+            Action::SalvageBatch(items) => {
+                let receipt = crate::scrap::batch(&mut next, time, &items)?;
+                return Ok((next, receipt));
+            }
             Action::SellGear(id) => {
                 let receipt = gear::sell(&mut next, id)?;
                 return Ok((next, receipt));
             }
             Action::Room(id) => {
-                if location >= 2 { return Err("WRONG_ZONE"); }
                 site::play(&mut next, id, time)?;
                 return Ok((next, Receipt::Room));
             }
@@ -1093,6 +1281,7 @@ impl Game {
                 site::abandon(&mut next, id)?;
                 return Ok((next, Receipt::Abandoned(id)));
             }
+            Action::Estimate(_) | Action::ResumeSite(..) | Action::QuotedRoom(..) | Action::Way(_) | Action::Depart(..) => return Err("INVALID_STATE"),
             Action::Explore(offer, tier) if location >= 2 => {
                 world::explore(&mut next, time, offer, tier, true)?;
                 return Ok((next, Receipt::WorldJourney));
@@ -1131,7 +1320,8 @@ impl Game {
                 let result = camp::act_taxed(&next.hero, time, kind, turns, tax)?;
                 next.hero = result.player;
                 if kind != 3 { crate::guild_log::spent(&mut next, result.spent); }
-                return Ok((next, Receipt::Rest(result.spent)));
+                let healed = (kind == camp::ACT_REST).then(|| next.hero.hp.saturating_sub(current.hp));
+                return Ok((next, Receipt::Rest(result.spent, healed)));
             }
             Action::Train(mob, odd, even) => {
                 if next.field.zone != 0 { return Err("NOT_IN_TOWN"); }
@@ -1139,6 +1329,10 @@ impl Game {
                 if next.cooldown(time) != 0 { return Err("TRAINING_COOLDOWN"); }
                 let seed = version.wrapping_mul(1664525).wrapping_add(1013904223);
                 next.last = Some(Bout {at:time, mob, odd, even, seed});
+                return Ok((next, Receipt::Training));
+            }
+            Action::TrainOn(mob, prefix) => {
+                crate::training::start(&mut next, mob, prefix, time)?;
                 return Ok((next, Receipt::Training));
             }
             Action::Settings(values) => {
@@ -1153,11 +1347,11 @@ impl Game {
                 let receipt = crate::event_log::start(&mut next, time)?;
                 return Ok((next, receipt));
             }
-            Action::BuyScroll(id) => {
-                let receipt = crate::scrolls::apply(&mut next, time, id)?;
+            Action::BuyScroll(id, target) => {
+                let receipt = crate::scrolls::apply(&mut next, time, id, target)?;
                 return Ok((next, receipt));
             }
-            Action::QuestOpen | Action::QuestClaim(_) | Action::QuestReroll(_) | Action::QuestBonus(_) => {
+            Action::QuestOpen | Action::QuestClaim(_) | Action::QuestReroll(..) | Action::QuestBonus(_) => {
                 let receipt = crate::quest_store::apply(&mut next, time, action)?;
                 return Ok((next, receipt));
             }
@@ -1199,8 +1393,9 @@ impl Game {
                 let champion = next.hero.champion_until > time;
                 let item = roster::resource(i).ok_or("INVALID_NODE")?.item;
                 let event = next.events.here(1)?.harvest(item);
+                let scroll = crate::wares::harvest(&mut next);
                 field::gather_taxed(&next.field, time, i, offer, champion, recovering, attire::luck(&next)?, event,
-                    next.guild.boon().terms())?
+                    next.guild.boon().terms(), scroll)?
             }
             Action::Sell(item, count) => field::sell(&next.field, time, item, count)?,
         };
@@ -1219,25 +1414,27 @@ impl Game {
 
 #[derive(Clone)]
 pub enum Action {
-    Settings([u32; 6]),
+    Settings(crate::settings::Choices),
     Post(u32),
     Boss(u32, crate::boss_log::Effect),
     /// The item is what the pieces for a project are taken from, or zero.
     Guild(guildhall::Act, u32),
+    Host(crate::host_act::Deed),
     Arena(u32, crate::pvp_log::Effect),
     Raid(u32, crate::raid_log::Effect),
     Season(crate::season_log::Step),
     Exchange(u32),
-    Bet(casino::Bet, Option<crate::casino_log::Seat>),
+    Bet(casino::Bet, u32, Option<crate::casino_log::Seat>),
     Scout(u32, u32, u32),
     Track,
     Title(u32),
     Reward(u32),
-    BuyScroll(u32),
+    /// The second value is the zone or the monster of a product that needs one.
+    BuyScroll(u32, Option<u32>),
     EventsStart,
     QuestOpen,
     QuestClaim(u32),
-    QuestReroll(u32),
+    QuestReroll(u32, u64),
     QuestBonus(u32),
     Forge(bool, u32, u32),
     Trade(u32, u32),
@@ -1250,6 +1447,8 @@ pub enum Action {
     WorldRoom(u32),
     /// A fight by hand. True is a Forest Edge site.
     SiteStart(bool, u32),
+    ResumeSite(bool, u32),
+    QuotedRoom(bool, u32, u32, u32, bool),
     /// The chosen enemy in combat order, or zero.
     SiteRound(u32),
     SiteTemplate(u32),
@@ -1260,19 +1459,33 @@ pub enum Action {
     Batch(bool, Vec<u32>),
     Discard(u32, u32, bool),
     Claim(u32, Vec<u32>),
+    ClaimGroup(u32, u32, Vec<(u32, u32)>),
     DrinkStored,
+    Potion(u32, bool),
+    SellBatch(Vec<u32>),
     Equip(u32),
     Remove(u32),
     Repair(u32),
+    RepairAll,
+    Salvage(u32),
+    SalvageBatch(Vec<u32>),
     SellGear(u32),
     Room(u32),
     Abandon(u32),
+    /// The turns and the tier, which can hold a focus.
     Explore(u32, u32),
+    /// Only ask what an action would bring.
+    Estimate(crate::estimates::Draft),
     Fight(u32),
     SellLoot(u32, u32),
     Rest(u32, u32),
     Train(u32, u32, u32),
+    /// A creature of the bestiary and one of its variants.
+    TrainOn(u32, u32),
     Travel(u32),
+    Depart(u32, bool, u32, u32),
+    /// A route submitted as one form and settled as individual Travel actions.
+    Way(u32),
     Gather(u32, u32),
     Sell(u32, u32),
     Craft(u32, u32),
@@ -1289,6 +1502,7 @@ pub enum Receipt {
     Boss(crate::boss_log::Note),
     /// What a character gave its guild: turns, pieces or tokens.
     Guild(guildhall::Act, u32),
+    Host(u32),
     /// What a challenge meant for this character, nothing for other actions.
     Arena(Option<crate::pvp_log::Share>),
     Raided,
@@ -1310,6 +1524,9 @@ pub enum Receipt {
     Allocated(u32, u32),
     WorldRoom,
     WorldTravel,
+    Estimate(crate::estimates::Draft),
+    /// A way of several hops to this zone, with the refusal that ended it early.
+    Way(u32, Option<&'static str>),
     WorldJourney,
     WorldHunt,
     WorldHarvest(u32, harvest::Yield, u32, u32),
@@ -1319,17 +1536,25 @@ pub enum Receipt {
     Batch(bool, u32),
     Discarded(u32, u32),
     Claimed(u32, u32),
+    ClaimNotice(u32, u32, bool, Option<&'static str>),
+    DepartureStopped(u32, &'static str),
     DrankStored(u32),
+    Drank(u32, bool, u32),
+    SoldBatch(u32, u64),
     Equipped(u32),
     Removed(u32),
     Repaired(u32, u32, u32),
+    /// The pieces as they were with their new maxima, and the turns.
+    RepairedAll(Vec<(gear::Item, u32)>, u32),
+    /// The pieces, the turns and the materials.
+    Salvaged(Vec<gear::Item>, u32, Vec<(u32, u32)>),
     GearSold(u32, u32),
     Room,
     Abandoned(u32),
     Explored,
     Encounter,
     LootSale(u32, u32, u32),
-    Rest(u32),
+    Rest(u32, Option<u32>),
     Training,
     Travel(u32),
     Gather(u32, field::Change),

@@ -1,7 +1,6 @@
 //! Rarity, finds, the forge, wear, prices and storage. Then crafting and
 //! gathering. Every number is asked from the kernels that settle these things.
 use crate::combat::{bonus_range, step};
-use crate::missing::salvage;
 use crate::paper::{F, decimal, fill, fp, percent, whole};
 use crate::wild::extreme;
 
@@ -321,7 +320,7 @@ fn poorest(both: bool) -> u32 {
     let left = |percent: u32| fp(100 - percent.min(99)) / fp(100);
     let (zone, wide) = (extreme(10, false), extreme(10, true));
     let event = if both { left(zone) * left(wide) } else { left(zone.max(wide)) };
-    harvest::gather_under(0, 1, field::Node { remaining: 80, decayed: 0 }, NOW, NOW, 300, 1, false, 1, 0, event)
+    harvest::gather_under(0, 1, field::Node { remaining: 80, decayed: 0 }, NOW, NOW, 300, 1, false, 1, 0, event, 0)
         .map_or(0, |y| y.spent / y.actions.max(1))
 }
 
@@ -368,13 +367,13 @@ A [world event](exploration/probability) can make a resource richer or poorer. W
 pub fn salvage_page() -> String {
     let price = |above: u32| salvage::cost(true, above, 0);
     let free = step(|n| if price(n) == 0 { 1 } else { 0 });
-    fill("= What you get back{}
+    fill("= What you get back
 In a town you can break a weapon or another piece of equipment into materials, if there is a recipe for it. Pieces that you wear and soulbound pieces are safe. Each material of the recipe comes back:
 > amount = amount in the recipe × {}%, rounded down
 If nothing would come back, you get {} of the first material.
 = Price
 Each piece costs {} turns. If you know its recipe, each level of your crafting skill above the recipe saves {} of them. From {} levels on it is free. Up to {} pieces go in one batch.",
-        &[salvage::NOTICE.to_string(), whole(salvage::returns((100, 0, 0)).0 as u64), whole(salvage::returns((1, 1, 1)).0 as u64),
+        &[whole(salvage::returns((100, 0, 0)).0 as u64), whole(salvage::returns((1, 1, 1)).0 as u64),
           whole(salvage::cost(false, 0, 0) as u64), whole(price(0).saturating_sub(price(1)) as u64), whole(free as u64),
           whole(salvage::BATCH as u64)])
 }

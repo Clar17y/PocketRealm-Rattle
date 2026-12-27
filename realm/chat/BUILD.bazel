@@ -1,0 +1,18 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "chat",
+    deps = ["@rattle//library/std"],
+)
+
+rattle_test(
+    name = "chat_test",
+    size = "small",
+    crate = ":chat",
+)
+
+# Run both chat test targets from this package.
+test_suite(
+    name = "all_chat_test",
+    tests = [":chat_test", "//realm/chat/words:chatwords_test"],
+)

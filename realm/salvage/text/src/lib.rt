@@ -1,0 +1,138 @@
+//! What the pages say about a spare piece of gear, a potion and a fight. The
+//! comparison with the original runs these functions too.
+#![dialect(Rust)]
+use std::fmt::Write;
+
+/// The values that two pieces are compared by. The last two are percent.
+pub const VALUES: [&str; 11] = ["attack", "armor", "magic defense", "health", "dodge", "accuracy",
+    "magic power", "ranged power", "luck", "critical chance", "critical damage"];
+
+// The number of each value among the rolls of the Forge.
+const ROLLS: [u32; 11] = [1, 4, 9, 5, 6, 7, 2, 3, 8, 10, 11];
+
+/// The values of a piece with its own rolls and the stone from Vex, as if it were whole.
+pub fn values(kind: u32, rolls: &[(u32, u32)], stone: bool) -> Option<[u32; 11]> {
+    let p = wardrobe::piece(kind)?;
+    let mut all = [p.attack, p.armour, p.magic_defence, p.health, p.dodge, p.accuracy,
+        p.magic_power, p.ranged_power, p.luck, p.crit_chance_percent, p.crit_damage_percent];
+    let s = vex::stone(kind);
+    let stones = [s.attack, s.armour, s.magic_defence, s.health, 0, s.accuracy, s.magic_power, 0, 0, 0, 0];
+    for i in 0..11 {
+        for roll in rolls { if roll.0 == ROLLS[i] { all[i] += roll.1; } }
+        if stone { all[i] += stones[i]; }
+    }
+    Some(all)
+}
+
+/// What a potion does, or nothing for other goods. Attack rises by percent.
+pub fn effect(kind: &str, value: u32, rounds: u32) -> String {
+    let during = match rounds { 0 => String::new(), 1 => " for 1 round".to_string(), n => format!(" for {} rounds", n) };
+    match (kind, value) {
+        ("heal_flat", n) => format!("Restores {} HP", n),
+        ("restore_stamina", n) => format!("Restores {} stamina", n),
+        ("restore_mana", n) => format!("Restores {} mana", n),
+        ("cleanse_magic_dot", 0) => "Cleanses all magic DoTs".to_string(),
+        ("cleanse_magic_dot", 1) => "Cleanses 1 magic DoT".to_string(),
+        ("cleanse_magic_dot", n) => format!("Cleanses {} magic DoTs", n),
+        ("buff_attack", n) => format!("Increases attack by {}%{}", n, during),
+        ("buff_defence", n) => format!("Increases defence and magic defence by {}{}", n, during),
+        _ => String::new(),
+    }
+}
+
+/// One action of a fight or the damage over time at the end of a round.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Blow {
+    pub round: u32,
+    pub own: bool,
+    /// Zero for an action that is no attack or that missed.
+    pub damage: u32,
+    pub missed: bool,
+    /// The health of both afterwards.
+    pub hp: u32,
+    pub enemy: u32,
+}
+
+/// A fight against one opponent, with its names as plain text.
+pub struct Fight<'a> {
+    pub outcome: &'a str,
+    pub player: &'a str,
+    pub mob: &'a str,
+    pub zone: &'a str,
+    pub time: &'a str,
+    pub maximum: u32,
+    pub enemy: u32,
+    pub blows: &'a [Blow],
+    pub xp: u32,
+    pub skills: &'a [(&'a str, u32)],
+    pub loot: &'a [(String, u32)],
+}
+
+/// The fight as text to share. It is not escaped.
+pub fn fight(f: &Fight) -> String {
+    let mut text = format!("PocketRealm Combat Log\nOutcome: {}\nMob: {}\nZone: {}\nTime: {}\n\nRounds", f.outcome, f.mob, f.zone, f.time);
+    for b in f.blows {
+        let _ = write!(text, "\nR{} {}", b.round, if b.own { f.player } else { f.mob });
+        if b.damage != 0 { let _ = write!(text, " {} dmg", b.damage); }
+        if b.missed { text.push_str(" Miss"); }
+        let _ = write!(text, " | You {}/{} | Mob {}/{}", b.hp, f.maximum, b.enemy, f.enemy);
+    }
+    let _ = write!(text, "\n\nRewards\nXP: {}", f.xp);
+    for (skill, xp) in f.skills { let _ = write!(text, "\n{}: +{} XP", skill, xp); }
+    if !f.loot.is_empty() { text.push_str("\nLoot:"); }
+    for (name, amount) in f.loot {
+        let _ = write!(text, "\n- {}", name);
+        if *amount > 1 { let _ = write!(text, " x{}", amount); }
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_piece_counts_its_kind_its_rolls_and_its_stone() {
+        let plain = values(33, &[], false).unwrap();
+        let p = wardrobe::piece(33).unwrap();
+        assert_eq!((plain[0], plain[1], plain[3]), (p.attack, p.armour, p.health));
+        // Each roll and each part of the stone raises one value.
+        for (i, roll) in ROLLS.iter().enumerate() {
+            let better = values(33, &[(*roll, 3), (12, 9), (*roll, 1)], false).unwrap();
+            for j in 0..11 { assert_eq!(better[j] - plain[j], if i == j { 4 } else { 0 }); }
+        }
+        let stone = values(33, &[], true).unwrap();
+        assert_eq!((stone[0] - plain[0], stone[1] - plain[1], stone[3] - plain[3], stone[5] - plain[5]), (2, 1, 3, 2));
+        assert_eq!(values(1, &[], true), values(1, &[], false));
+        assert!(values(0, &[], false).is_none() && values(999, &[], false).is_none());
+    }
+
+    #[test]
+    fn a_potion_says_what_it_does() {
+        for (kind, value, rounds, text) in [
+            ("heal_flat", 150, 0, "Restores 150 HP"), ("restore_mana", 45, 0, "Restores 45 mana"),
+            ("cleanse_magic_dot", 1, 0, "Cleanses 1 magic DoT"), ("cleanse_magic_dot", 0, 0, "Cleanses all magic DoTs"),
+            ("buff_attack", 25, 5, "Increases attack by 25% for 5 rounds"), ("buff_attack", 25, 1, "Increases attack by 25% for 1 round"),
+            ("buff_defence", 15, 0, "Increases defence and magic defence by 15"), ("", 3, 3, ""),
+        ] { assert_eq!(effect(kind, value, rounds), text); }
+    }
+
+    #[test]
+    fn a_fight_becomes_lines() {
+        let blows = [
+            Blow { round:1, own:true, damage:12, missed:false, hp:90, enemy:8 },
+            Blow { round:1, own:false, damage:0, missed:true, hp:90, enemy:8 },
+            Blow { round:2, own:true, damage:0, missed:false, hp:90, enemy:8 },
+        ];
+        let loot = [("Rat Tail".to_string(), 1), ("Copper Ore".to_string(), 3)];
+        let mut f = Fight { outcome:"Victory", player:"Hazel", mob:"Forest Rat", zone:"Forest Edge", time:"now", maximum:100, enemy:20,
+            blows:&blows, xp:14, skills:&[("melee", 7)], loot:&loot };
+        assert_eq!(fight(&f), "PocketRealm Combat Log\nOutcome: Victory\nMob: Forest Rat\nZone: Forest Edge\nTime: now\n\nRounds\n\
+            R1 Hazel 12 dmg | You 90/100 | Mob 8/20\nR1 Forest Rat Miss | You 90/100 | Mob 8/20\nR2 Hazel | You 90/100 | Mob 8/20\n\n\
+            Rewards\nXP: 14\nmelee: +7 XP\nLoot:\n- Rat Tail\n- Copper Ore x3");
+        f.loot = &[];
+        f.skills = &[];
+        f.blows = &[];
+        assert_eq!(fight(&f), "PocketRealm Combat Log\nOutcome: Victory\nMob: Forest Rat\nZone: Forest Edge\nTime: now\n\nRounds\n\nRewards\nXP: 14");
+    }
+}

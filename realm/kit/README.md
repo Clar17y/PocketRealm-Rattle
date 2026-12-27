@@ -16,7 +16,7 @@ For gear from other regions, see the [wider equipment guide](../outfit/README.md
 | Boar Hide Boots | +2 armor, +2 health | 50 / 75 |
 | Boar Tusk Mace | +10 attack, +1 armor | 75 / 113 |
 
-Armor has no sale price. To sell a mace, return to Millbrook and remove it first. Sale price depends on rarity and durability. Equipment affects direct hunts, ambushes and site battles. The independent training simulator still uses its own starting conditions.
+Armor has no sale price. To sell a mace, return to Millbrook and remove it first. Sale price depends on rarity and durability. Equipment affects direct hunts, ambushes, site battles and [training against known creatures](../rematches/README.md). Training does not wear it out. The practice fighter there still uses its own starting conditions.
 
 ## Your save
 

@@ -15,11 +15,11 @@ from urllib.parse import urlencode
 
 from arrival_restart import FIRST as MINER, ROOT, scoped, sibling
 from artisan_restart import CRAFT
-from compare import check, instance, request, unchanged
+from compare import check, entries, instance, request, unchanged
 from gear_restart import EQUIP, REMOVE
 from hunt_bench import timed
 from hunt_compare import compare_bytes
-from journey_bench import CYCLES, GROUPS, WARMUPS, checked_binary, word
+from journey_bench import CYCLES, GROUPS, WARMUPS, checked_binary, measure_groups, peak_kib, word
 from journey_compare import LIMIT
 from lifecycle import NOW, error, fixture
 from smith_restart import miner
@@ -116,9 +116,10 @@ def offer(page, action, expected):
     forms = [fields for path, fields in page.forms if path == action]
     check("one offer " + action, len(forms), 1)
     fields = forms[0]
-    check("rendered order", tuple((f["name"], f.get("value")) for f in fields), expected)
+    priced = (*expected[:2], ("terms", "0-0-0"), *expected[2:])
+    check("rendered order", tuple((f["name"], f.get("value")) for f in fields), priced)
     check("enabled", all("disabled" not in f and "form" not in f for f in fields), True)
-    check("hidden identity", fields[2].get("type"), "hidden")
+    check("hidden identity", fields[3].get("type"), "hidden")
     if action.endswith(CRAFT):
         qty = fields[-1]
         check("batch bounds", [qty.get(k) for k in ("type", "min", "max", "value")],
@@ -213,7 +214,7 @@ def group(binary, assets, number, root, cycles, result):
         previous = {path: path.stat() for path in expected}
 
         def files(changed=None):
-            check("campaign files", set(save.parent.iterdir()), set(expected))
+            check("campaign files", set(entries(save)), set(expected))
             for path, raw in expected.items():
                 if path != changed:
                     unchanged(path, previous[path])
@@ -253,10 +254,7 @@ def group(binary, assets, number, root, cycles, result):
                     samples.append(row)
             elapsed = perf_counter_ns() - before
             check("elapsed time", elapsed > total, True)
-            status = Path(f"/proc/{proc.pid}/status").read_text()
-            peak = re.search(r"^VmHWM:\s+([1-9]\d*) kB$", status, re.M)
-            if not peak:
-                raise ValueError("Missing or invalid server peak memory")
+            peak = peak_kib(proc.pid)
             last = cycles[-1]
             for path, form in last.retries():
                 stale = request(port, last.base + path, form)
@@ -264,16 +262,11 @@ def group(binary, assets, number, root, cycles, result):
                 files()
                 responses.update(stale[1])
             return dict(process=number, ready_ns=ready, first_recipes_ns=opened, elapsed_ns=elapsed,
-                        peak_kib=int(peak[1]), **result, responses_sha256=responses.hexdigest(), samples_ns=samples)
+                        peak_kib=peak, **result, responses_sha256=responses.hexdigest(), samples_ns=samples)
 
 
 def measure(binary, assets):
-    digest = checked_binary(binary)
-    plan = schedule()
-    groups = [group(binary, assets, i, *plan) for i in range(1, GROUPS + 1)]
-    check("response histories", len({g["responses_sha256"] for g in groups}), 1)
-    check("executable", checked_binary(binary), digest)
-    return dict(binary_sha256=digest, warmups=WARMUPS, processes=groups)
+    return measure_groups(binary, assets, checked_binary, schedule, group)
 
 
 if __name__ == "__main__":

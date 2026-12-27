@@ -181,6 +181,29 @@ def wounded(s):
     print("Wound retained on a miss, healed from 60 to 62 on return and cleared on victory, two payments")
 
 
+def returning(s):
+    """A wounded Dryad mends itself up to the health it had when it was hurt, not up to that of its new form."""
+    who, _ = site(534)
+    sql(f"""UPDATE zones SET name='Ancient Grove' WHERE id='{ZONE}'; UPDATE players SET home_town_id='town' WHERE id='{who}';
+        UPDATE mob_templates SET name='Dryad',hp=45,evasion=1000 WHERE id='{MOUSE}';""")
+    for seed in range(2100, 2119):
+        sql(f"""
+            DELETE FROM persisted_mobs WHERE player_id='{who}';
+            INSERT INTO persisted_mobs(id,player_id,mob_template_id,zone_id,current_hp,max_hp,damaged_at)
+                VALUES ('scar','{who}','{MOUSE}','{ZONE}',35,36,{NOW});
+            UPDATE players SET current_zone_id='{ZONE}',current_hp=100,is_recovering=false WHERE id='{who}';
+        """)
+        status, data, _ = s.ask("POST", "/api/v1/combat/start", who, {"zoneId": ZONE, "mobTemplateId": MOUSE},
+                                headers={"x-request-id": player(seed)})
+        assert status == 200, (seed, data)
+        if data["combat"]["mobMaxHp"] == 36:
+            break
+    health = [entry["combatantBHpAfter"] for entry in data["combat"]["log"]]
+    assert data["combat"]["mobMaxHp"] == 36 and max(health) == 36, health
+    sql(f"UPDATE zones SET name='Forest Edge' WHERE id='{ZONE}'; UPDATE mob_templates SET name='Field Mouse',hp=8,evasion=2 WHERE id='{MOUSE}'")
+    print("A Dryad that returns with 35 of 36 HP mends itself to 36, although a new one has 45")
+
+
 def exhausted(s):
     who = player(532)
     sql(f"""UPDATE players SET current_zone_id='town',current_hp=0,last_hp_regen_at={NOW},is_recovering=true WHERE id='{who}';
@@ -303,7 +326,7 @@ def routes(names):
     prepare()
     proxy = Proxy()
     with server("./standstill", proxy.url, WORKERS=4) as s:
-        for test in (contest, adjacent, manual, lost, plans, refusals, views, wounded, exhausted, order, wilds):
+        for test in (contest, adjacent, manual, lost, plans, refusals, views, wounded, returning, exhausted, order, wilds):
             if not names or test.__name__ in names:
                 test(s, proxy) if test is lost else test(s)
 

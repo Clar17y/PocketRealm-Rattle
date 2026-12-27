@@ -269,6 +269,36 @@ fn actions(out: &mut String, entries: &[(u32, String)], field: &str, label: &str
     out.push_str("</select></label>");
 }
 
+// The first action with a given name supplies its description. Boss
+// actions add only debuffs not already in the player's action book.
+fn effect_choices(out: &mut String) {
+    let mut rows = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for origin in 0..rotations::COUNT + raidfight::PINNED {
+        let Some(e) = raidfight::nature(origin) else { continue };
+        let boss = origin >= rotations::COUNT;
+        if (boss && !e.debuff) || !seen.insert(e.name) { continue; }
+        let mut description = crate::fight_log::describe(&e);
+        if boss { description.push_str(" (boss ability)"); }
+        rows.push((e.debuff, e.name, description));
+    }
+    rows.push((true, "Potion Sickness", "Prevents potion use for 4 rounds".to_string()));
+    rows.sort_unstable();
+    out.push_str(r#"<datalist id="effect-names">"#);
+    for (_, name, description) in &rows {
+        let _ = write!(out, r#"<option value="{}">{}</option>"#, escape_html(name), escape_html(description));
+    }
+    out.push_str("</datalist><details><summary>Named effects for conditions</summary>");
+    for (debuff, heading) in [(false, "Buffs"), (true, "Debuffs and status")] {
+        let _ = write!(out, "<h3>{}</h3><ul>", heading);
+        for (_, name, description) in rows.iter().filter(|row| row.0 == debuff) {
+            let _ = write!(out, "<li><b>{}</b> · {}</li>", escape_html(name), escape_html(description));
+        }
+        out.push_str("</ul>");
+    }
+    out.push_str("</details>");
+}
+
 fn slot_inputs(out: &mut String, g: &Game, slot: &Slot) {
     let entries: Vec<_> = (0..COUNT).filter(|&i| available(i, &g.talents))
         .map(|i| (i, action_label(i) + &remark(g, i))).collect();
@@ -286,7 +316,7 @@ fn slot_inputs(out: &mut String, g: &Game, slot: &Slot) {
         option(out, i as u32, slot.resource, label);
     }
     let _ = write!(out, r#"</select></label><label>Threshold (%)<input type="number" name="threshold" min="0" max="100" required value="{}"></label></div>
-<label>Effect name<input name="effect" value="{}" maxlength="64" placeholder="Required for named effects"></label>"#,
+<label>Effect name<input name="effect" value="{}" maxlength="64" list="effect-names" placeholder="Required for named effects"></label>"#,
         slot.threshold, escape_html(&slot.effect));
     actions(out, &entries, "then", "Then use", slot.then);
     out.push_str("</details>");
@@ -446,7 +476,7 @@ pub fn render(out: &mut String, g: &Game, v: &View, path: &str, time: u64) -> Ou
     }
     out.push_str(r#"<p>Save and preview for free. <a href="/hunt">Hunt</a>, <a href="/sites">site rooms</a> and ambushes during <a href="/explore">exploration</a> and <a href="/map">travel</a> use your active template."#);
     if g.events.shared() { out.push_str(r#" So do rounds against a <a href="/bosses">world boss</a> and fights in the <a href="/arena">Arena</a>, but potions do nothing in either."#); }
-    out.push_str(r#" Training has its own choices.</p>
+    out.push_str(r#" Try it in <a href="/training">training</a> first.</p>
 <div class="rotation-pools">"#);
     for (icon, label, value, max) in [("hp", "HP", v.hp, v.max_hp), ("stamina", "Stamina", v.stamina, v.max_stamina),
                                      ("mana", "Mana", v.mana, v.max_mana)] {
@@ -454,10 +484,12 @@ pub fn render(out: &mut String, g: &Game, v: &View, path: &str, time: u64) -> Ou
     }
     out.push_str(r#"</div><p>Each step uses these same pools, with no active effects or inventory checks.</p>
 <details><summary>How choices work</summary>
-<p>Steps repeat in order. A matching condition switches the action. A pin forces Defend, as does a locked action or a cost you cannot pay. You can use a stamina potion even at zero stamina.</p>
-<p>The preview spends nothing. It shows the other action when both are affordable. If a potion is unavailable, your hunter tries that alternative or defends. Only carried potions count.</p></details>"#);
+<p>Steps repeat in order. A matching condition switches the action. In hunts and this preview, a pin forces Defend, as does a locked action or a cost you cannot pay. You can use a stamina potion even at zero stamina.</p>
+<p>The preview spends nothing. It shows the other action when both are affordable. If a potion is unavailable, your hunter tries that alternative or defends. Only carried potions count.</p>
+<p>Site rooms use saved actions even after a talent reset. An unavailable potion without an alternative still costs its action price and leaves you channeling.</p></details>"#);
+    effect_choices(out);
     if g.version == u32::MAX {
-        out.push_str(r#"<p class="rotation-alert">This save has reached its limit for changes.</p>"#);
+        let _ = write!(out, r#"<p class="rotation-alert">{}</p>"#, page::SAVE_LIMIT);
     }
     out.push_str("</div>");
     match page {
@@ -497,6 +529,18 @@ mod tests {
             assert_eq!(names.next().unwrap().split_once('"').unwrap().0, key);
         }
         assert!(names.next().is_none());
+    }
+
+    #[test]
+    fn rooms_effect_choices_and_help() {
+        let g = Game::create(NOW, "Holly").unwrap();
+        let html = page(&g, "/templates");
+        assert!(html.contains("Marked for death for 2 rounds (boss ability)"));
+        assert!(html.contains(r#"value="Marked for Death""#));
+        assert!(html.contains("Prevents potion use for 4 rounds"));
+        assert!(html.contains("Attack +15 for 4 rounds"));
+        assert!(html.contains("per stack each round (boss ability)") && !html.contains("for 999 rounds"));
+        assert!(html.contains("after a talent reset") && html.contains("still costs"));
     }
 
     #[test]
@@ -626,7 +670,7 @@ mod tests {
         assert_eq!(html.matches("Defend · Free</strong>").count(), 2);
         assert!(html.contains("Not enough stamina for Heavy Attack"));
         assert!(html.contains("Not enough mana for Ward"));
-        assert!(html.contains(r#"<a href="/sites">site rooms</a> and ambushes"#) && html.contains("use your active template. Training"));
+        assert!(html.contains(r#"<a href="/sites">site rooms</a> and ambushes"#) && html.contains(r#"use your active template. Try it in <a href="/training">"#));
     }
 
     #[test]

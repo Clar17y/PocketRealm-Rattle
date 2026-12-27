@@ -6,6 +6,7 @@ from threading import Barrier
 from time import monotonic, sleep
 
 from compare import canonical, check, request
+from hunt_compare import before_history
 from hunt_bench import schedule
 from hunt_restart import patch
 from lifecycle import HERO, NOW, fixture, frame, ok, preserved, refused_start, reject
@@ -28,7 +29,7 @@ def field(seed):
 
 
 def read(save):
-    tag, *words = save.read_bytes().split()
+    tag, *words = before_history(save.read_bytes()).split()
     check("version", tag, b"PR5")
     return list(map(int, words))
 
@@ -70,7 +71,7 @@ def race(binary, assets):
             check("newest first", page.index("Spot #6") < page.index("Spot #4"), True)
             reject(port, save, GATHER, dict(rev=3, node=3, turns=90), 404, "NOT_FOUND")
             reject(port, save, GATHER, dict(rev=3, node=4, turns=29), 400, "INVALID_TURNS")
-        return save.read_bytes()
+        return before_history(save.read_bytes())
 
 
 def gathering(binary, assets, original):
@@ -140,7 +141,7 @@ def abandoned(binary, assets):
         with preserved(save), resume(binary, assets, save, NOW, (EXPLORE, OFFER)) as port:
             check("retained page", request(port, "/journey"), page)
             check("gear in inventory", "Rat Hide Gloves" in ok(request(port, "/inventory")), True)
-        return save.read_bytes()
+        return before_history(save.read_bytes())
 
 
 def old_log(binary, assets):

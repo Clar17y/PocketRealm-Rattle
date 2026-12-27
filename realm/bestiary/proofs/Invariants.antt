@@ -1,0 +1,13 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.bestiary.crate.given as given
+from native.List use length
+
+abbrev pub sum-size {𝓁} : given.sum-size-type {𝓁}
+sum-size kills = length kills.now
+
+abbrev pub won-size {𝓁} : given.won-size-type {𝓁}
+won-size kills = length kills.now
+
+abbrev pub count-size {𝓁} : given.count-size-type {𝓁}
+count-size met = length met.now

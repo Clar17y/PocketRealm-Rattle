@@ -14,10 +14,10 @@ from time import perf_counter_ns
 from urllib.parse import urlencode
 
 from arrival_restart import ROOT, Page, scoped, sibling
-from compare import check, instance, request, unchanged
+from compare import check, entries, instance, request
 from hunt_bench import timed
-from hunt_compare import compare_bytes
-from journey_bench import CYCLES, GROUPS, WARMUPS, checked_binary, word
+from hunt_compare import verify_saves
+from journey_bench import CYCLES, GROUPS, WARMUPS, checked_binary, measure_groups, peak_kib, word
 from journey_compare import LIMIT
 from lifecycle import NOW, error, fixture
 import quest_restart as quests
@@ -91,7 +91,7 @@ def starters():
             row = dict(travel, progress=trips, completed=NOW if trips == 2 else 0, claimed=NOW if paid else 0)
             rows = [row if r is travel else r for r in board["rows"]]
             current = dict(board, rows=rows, tokens=travel["reward"] if paid else 0)
-            events.append(dict(op=op, id=target, board=current, prefixed=0, actions=1+paid, refused=[]))
+            events.append(dict(op=op, id=target, at=NOW, board=current, prefixed=0, actions=1+paid, refused=[]))
         plans[name] = dict(name=name, level=1, events=events)
         if len(plans) == CYCLES:
             break
@@ -228,15 +228,8 @@ def group(binary, assets, number, root, cycles, result):
         previous = {p: p.stat() for p in expected}
 
         def files(changed=None):
-            check("campaign files", set(save.parent.iterdir()), set(expected))
-            for path, raw in expected.items():
-                if path != changed:
-                    unchanged(path, previous[path])
-                else:
-                    current = path.stat()
-                    check("save replaced", current.st_ino != previous[path].st_ino, True)
-                    previous[path] = current
-                compare_bytes(path.read_bytes(), raw)
+            check("campaign files", set(entries(save)), set(expected))
+            verify_saves(expected, previous, changed)
 
         def observe(mode, path, form, raw, response):
             record(requests, mode, path, form, raw)
@@ -281,10 +274,7 @@ def group(binary, assets, number, root, cycles, result):
                     samples.append(row)
             elapsed = perf_counter_ns() - before
             check("elapsed time", elapsed > total, True)
-            status = Path(f"/proc/{proc.pid}/status").read_text()
-            peak = re.search(r"^VmHWM:\s+([1-9]\d*) kB$", status, re.M)
-            if not peak:
-                raise ValueError("Missing or invalid server peak memory")
+            peak = peak_kib(proc.pid)
 
         last, final = next(reversed(cycles.items()))
         with instance(binary, assets, save.parent, NOW) as (port, _):
@@ -307,16 +297,11 @@ def group(binary, assets, number, root, cycles, result):
                 observe("restart", v.path, None, v.raw, response)
         check("visit history", requests.hexdigest(), result["visits_sha256"])
         return dict(process=number, ready_ns=ready, first_quests_ns=opened, elapsed_ns=elapsed,
-                    peak_kib=int(peak[1]), **result, responses_sha256=responses.hexdigest(), samples_ns=samples)
+                    peak_kib=peak, **result, responses_sha256=responses.hexdigest(), samples_ns=samples)
 
 
 def measure(binary, assets):
-    digest = checked_binary(binary)
-    plan = schedule()
-    groups = [group(binary, assets, i, *plan) for i in range(1, GROUPS + 1)]
-    check("response histories", len({g["responses_sha256"] for g in groups}), 1)
-    check("executable", checked_binary(binary), digest)
-    return dict(binary_sha256=digest, warmups=WARMUPS, processes=groups)
+    return measure_groups(binary, assets, checked_binary, schedule, group)
 
 
 if __name__ == "__main__":

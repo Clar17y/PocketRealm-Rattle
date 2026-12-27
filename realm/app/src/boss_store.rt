@@ -3,8 +3,8 @@
 //! and each file it reads, exactly as they were. The stored seed makes a replay
 //! draw the same numbers.
 use crate::boss_log;
-use crate::circle::Circle;
-use crate::reader::Reader;
+use crate::circle::{Circle, distinct};
+use crate::reader::{Reader, words};
 use crate::state::{BAD_SAVE, Outcome};
 use bossfight::{Carried, Turn};
 use core::num::MaybeNan;
@@ -85,6 +85,8 @@ pub struct Row {
 #[derive(Clone)]
 pub struct Side {
     pub actor: u32,
+    /// Display order among contributors, independent of the order of payment.
+    pub first: u32,
     pub rounds: u32,
     pub survived: u32,
     pub damage: u32,
@@ -113,9 +115,18 @@ pub struct Spoils {
 
 #[derive(Clone)]
 pub struct Place {
+    pub edits: u32,
     pub actor: u32,
     pub auto: bool,
     pub now: Carried,
+}
+
+impl Place {
+    // The first form retains its old number. Every edit consumes that number,
+    // even if it saved the same choice. The round identifies renewals.
+    pub fn form(&self) -> u32 {
+        if self.edits == 0 { 1 + self.auto as u32 } else { 2 + self.edits }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -135,10 +146,6 @@ pub struct Decision {
     pub before: Vec<(u32, Vec<u8>)>,
 }
 
-fn words(out: &mut Vec<u8>, values: &[u32]) {
-    for v in values { out.extend_from_slice(&v.to_le_bytes()); }
-}
-
 fn put(out: &mut Vec<u8>, now: &Carried) {
     words(out, &[now.hp, now.turn]);
     for v in [now.stamina.to_bits(), now.mana.to_bits(), now.threat as u64] { out.extend_from_slice(&v.to_le_bytes()); }
@@ -147,16 +154,6 @@ fn put(out: &mut Vec<u8>, now: &Carried) {
 fn carried(input: &mut Reader) -> Outcome<Carried> {
     Ok(Carried { hp:input.word()?, turn:input.word()?, stamina:MaybeNan::new(f64::from_bits(input.long()?)),
         mana:MaybeNan::new(f64::from_bits(input.long()?)), threat:input.long()? as i64 })
-}
-
-// All different and all in the roster of at most 64.
-fn distinct(actors: impl Iterator<Item = u32>, members: u32) -> bool {
-    let mut seen = 0u64;
-    for actor in actors {
-        if actor == 0 || actor > members || seen & (1 << (actor - 1)) != 0 { return false; }
-        seen |= 1 << (actor - 1);
-    }
-    true
 }
 
 // Newest first, a round keeps its details while they fit. After the first that
@@ -206,7 +203,7 @@ impl Row {
 
 impl Side {
     pub fn new(actor: u32) -> Self {
-        Self { actor, rounds:0, survived:0, damage:0, healed:0, lost:0, absorbed:0, attacks:0, hits:0, crits:0, spoils:None }
+        Self { actor, first:0, rounds:0, survived:0, damage:0, healed:0, lost:0, absorbed:0, attacks:0, hits:0, crits:0, spoils:None }
     }
 
     /// Anything but a Defend is an attempt to hit, as in the original's count.
@@ -238,7 +235,7 @@ impl Side {
     }
 
     fn decode(input: &mut Reader, paid: bool) -> Outcome<Self> {
-        let mut side = Self { actor:input.byte()? as u32, rounds:input.word()?, survived:input.word()?,
+        let mut side = Self { first:0, actor:input.byte()? as u32, rounds:input.word()?, survived:input.word()?,
             damage:input.word()?, healed:input.word()?, lost:input.word()?, absorbed:input.word()?,
             attacks:input.word()?, hits:input.word()?, crits:input.word()?, spoils:None };
         if paid {
@@ -312,14 +309,28 @@ impl Fight {
 
     /// Add one round's turns. Newcomers follow in sign-up order.
     pub fn tally(sides: &mut Vec<Side>, rows: &[Row]) {
+        let start = sides.len();
         for r in rows {
             let at = sides.iter().position(|s| s.actor == r.actor).unwrap_or(sides.len());
             if at == sides.len() { sides.push(Side::new(r.actor)); }
             sides[at].add(&r.turn);
         }
+        if start == sides.len() { return; }
+        let mut new: Vec<_> = sides[start..].iter_mut().collect();
+        new.sort_by_key(|s| std::cmp::Reverse(s.damage));
+        for (i, side) in new.into_iter().enumerate() { side.first = (start + i) as u32; }
     }
 
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn pruned(&self) -> bool {
+        self.round as usize > self.past.len() || self.past.first().is_some_and(|p| p.rows.is_empty())
+    }
+
+    fn extended(&self) -> bool {
+        self.queue.iter().any(|q| q.edits != 0)
+            || (self.pruned() && self.sides.iter().enumerate().any(|(i, s)| s.first as usize != i))
+    }
+
+    fn encode(&self, out: &mut Vec<u8>, extended: bool) {
         words(out, &[self.id, self.round]);
         out.extend_from_slice(&[self.mob as u8, self.zone as u8, self.finder as u8]);
         out.extend_from_slice(&self.start.to_le_bytes());
@@ -335,12 +346,16 @@ impl Fight {
         for q in &self.queue {
             out.extend_from_slice(&[q.actor as u8, q.auto as u8]);
             put(out, &q.now);
+            if extended { words(out, &[q.edits]); }
+        }
+        if extended && self.pruned() {
+            for side in &self.sides { out.push(side.first as u8); }
         }
     }
 
     // The round number says how many summaries follow, and the last of them
     // whether everyone was paid.
-    fn decode(input: &mut Reader) -> Outcome<Self> {
+    fn decode(input: &mut Reader, extended: bool) -> Outcome<Self> {
         let (id, round) = (input.word()?, input.word()?);
         let (mob, zone, finder) = (input.byte()? as u32, input.byte()? as u32, input.byte()? as u32);
         let mut f = Self::new(id, mob, zone, finder, input.long()?);
@@ -357,13 +372,21 @@ impl Fight {
             let actor = input.byte()? as u32;
             let auto = input.byte()?;
             if auto > 1 { return Err(BAD_SAVE); }
-            f.queue.push(Place { actor, auto:auto == 1, now:carried(input)? });
+            let now = carried(input)?;
+            let edits = if extended { input.word()? } else { 0 };
+            f.queue.push(Place { actor, auto:auto == 1, now, edits });
+        }
+        if f.pruned() {
+            for (i, side) in f.sides.iter_mut().enumerate() {
+                side.first = if extended { input.byte()? as u32 } else { i as u32 };
+            }
+            if !distinct(f.sides.iter().map(|s| s.first + 1), (f.sides.len() as u32).min(64)) { return Err(BAD_SAVE); }
         }
         Ok(f)
     }
 
     // Whatever the kept turns say must agree with every total beside them.
-    fn valid(&self, members: u32, updated: u64) -> bool {
+    fn validate(&mut self, members: u32, updated: u64) -> bool {
         if places::boss(self.zone) != Some(self.mob) || self.finder > members || self.start > updated { return false; }
         let forgotten = self.round as u64 - self.past.len() as u64;
         let mut earliest = after(self.start, true) + 300_000 * forgotten;
@@ -384,8 +407,11 @@ impl Fight {
         if !distinct(self.sides.iter().map(|s| s.actor), members) || self.sides.is_empty() != (self.round == 0)
             || !self.sides.iter().all(|s| s.valid(self.mob, self.round)) { return false; }
         let agree = if complete {
-            sides.len() == self.sides.len()
-                && sides.iter().zip(&self.sides).all(|(a, b)| a.actor == b.actor && a.totals() == b.totals())
+            // An unpruned record already contains the opening turns.
+            sides.len() == self.sides.len() && sides.iter().zip(&mut self.sides).all(|(a, b)| {
+                b.first = a.first;
+                a.actor == b.actor && a.totals() == b.totals()
+            })
         } else {
             sides.iter().all(|a| self.side(a.actor).is_some_and(|b| a.totals().iter().zip(b.totals()).all(|(x, y)| *x <= y)))
         };
@@ -451,7 +477,7 @@ impl State {
         true
     }
 
-    fn valid(&self, group: &Circle, now: u64) -> bool {
+    fn validate(&mut self, group: &Circle, now: u64) -> bool {
         // Before the first boss there is only one possible record.
         let Some(first) = self.fights.first().map(|f| f.id) else {
             return self.encode(group, None) == Self::new(group).encode(group, None);
@@ -461,11 +487,16 @@ impl State {
         let members = group.members.len() as u32;
         let mut decisions = first as u64 - 1;
         let mut clock = group.created;
-        for (i, f) in self.fights.iter().enumerate() {
-            if f.id as u64 != first as u64 + i as u64 || f.start < clock || !f.valid(members, self.updated)
-                || (i + 1 != self.fights.len() && !f.beaten()) { return false; }
+        let length = self.fights.len();
+        for (i, f) in self.fights.iter_mut().enumerate() {
+            if f.id as u64 != first as u64 + i as u64 || f.start < clock || !f.validate(members, self.updated)
+                || (i + 1 != length && !f.beaten()) { return false; }
             decisions += 1 + f.round as u64;
             clock = f.past.last().map_or(f.start, |p| p.at);
+        }
+        if let Some(f) = self.open() {
+            decisions += f.queue.iter().map(|q| q.edits as u64).sum::<u64>();
+            if f.queue.iter().any(|q| q.edits > self.revision.saturating_sub(2)) { return false; }
         }
         decisions <= self.revision as u64 && self.members.iter().enumerate().all(|(i, m)| {
             let actor = i as u32 + 1;
@@ -480,20 +511,11 @@ impl State {
         })
     }
 
-    // Another world's record never fits, whatever its fights say.
-    fn header(group: &Circle) -> Vec<u8> {
-        let mut out = b"PRB1".to_vec();
-        out.extend_from_slice(&group.created.to_le_bytes());
-        out.push(group.members.len() as u8);
-        for name in &group.members {
-            out.push(name.len() as u8);
-            out.extend_from_slice(name.as_bytes());
-        }
-        out
-    }
-
     pub fn encode(&self, group: &Circle, decision: Option<&Decision>) -> Vec<u8> {
-        let mut out = Self::header(group);
+        let mut out = b"PRB1".to_vec();
+        group.write_identity(&mut out);
+        let extended = self.fights.iter().any(Fight::extended);
+        if extended { out[3] = b'2'; }
         out.push(decision.is_some() as u8);
         words(&mut out, &[self.revision, self.seed]);
         out.extend_from_slice(&self.updated.to_le_bytes());
@@ -502,7 +524,7 @@ impl State {
             out.extend_from_slice(&m.damage.to_le_bytes());
         }
         out.push(self.fights.len() as u8);
-        for f in &self.fights { f.encode(&mut out); }
+        for f in &self.fights { f.encode(&mut out, extended); }
         if let Some(d) = decision {
             out.extend_from_slice(&d.at.to_le_bytes());
             words(&mut out, &match d.what {
@@ -522,8 +544,8 @@ impl State {
     pub fn decode(group: &Circle, bytes: &[u8], now: u64) -> Outcome<(Self, Option<Decision>)> {
         if bytes.len() > localsave::MAX_ENCOUNTER_LEN { return Err(BAD_SAVE); }
         let mut input = Reader { rest:bytes };
-        let header = Self::header(group);
-        if input.take(header.len())? != header { return Err(BAD_SAVE); }
+        let extended = match input.take(4)? { b"PRB1" => false, b"PRB2" => true, _ => return Err(BAD_SAVE) };
+        group.check_identity(&mut input)?;
         let pending = input.byte()?;
         if pending > 1 { return Err(BAD_SAVE); }
         let mut state = Self::new(group);
@@ -533,8 +555,9 @@ impl State {
         for m in state.members.iter_mut() {
             *m = Standing { mark:input.word()?, seen:[input.word()?, input.word()?], damage:input.long()? };
         }
-        for _ in 0..input.byte()? { state.fights.push(Fight::decode(&mut input)?); }
-        if !state.valid(group, now) || (pending == 0 && state.revision == 0) { return Err(BAD_SAVE); }
+        for _ in 0..input.byte()? { state.fights.push(Fight::decode(&mut input, extended)?); }
+        if !state.validate(group, now) || (pending == 0 && state.revision == 0)
+            || extended != state.fights.iter().any(Fight::extended) { return Err(BAD_SAVE); }
         let decision = if pending == 1 {
             let at = input.long()?;
             let what = match [input.word()?, input.word()?, input.word()?, input.word()?] {
@@ -558,7 +581,7 @@ impl State {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
     const DAY: u64 = 86_400_000;
@@ -617,8 +640,16 @@ mod tests {
         s.updated = g.created + 5 * DAY;
         s.begin(26, 4, 3, s.updated);
         s.members[2].mark = s.revision;
-        s.fights[1].queue.push(Place { actor:3, auto:true, now:stand(40, 1) });
+        s.fights[1].queue.push(Place { edits:0, actor:3, auto:true, now:stand(40, 1) });
         s
+    }
+
+    /// A wolf that only the first member fought.
+    pub fn fought(start: u64, end: u64) -> Vec<Fight> {
+        let mut s = State::new(&group());
+        s.begin(14, 2, 0, start);
+        advance(&mut s, end, 0, vec![row(1, 50, 20)]);
+        s.fights
     }
 
     fn check(g: &Circle, s: &State) {
@@ -653,7 +684,7 @@ mod tests {
         assert_eq!((tied.beaten(), tied.waiting(), tied.hp()), (false, true, 400));
         tied.past[0].hp = 0;
         assert!(!tied.beaten());
-        tied.queue.push(Place { actor:3, auto:false, now:stand(1, 1) });
+        tied.queue.push(Place { edits:0, actor:3, auto:false, now:stand(1, 1) });
         let mut open = s.clone();
         open.fights = vec![tied];
         assert_eq!(open.involved(Command::Round), [2, 1, 3]);
@@ -811,10 +842,33 @@ mod tests {
         let f = s.fights.last_mut().unwrap();
         f.past.last_mut().unwrap().hp = 1;
         for side in f.sides.iter_mut() { side.spoils = None; }
-        for a in 1..=64 { f.queue.push(Place { actor:a, auto:true, now:stand(9, 2) }); }
+        for a in 1..=64 { f.queue.push(Place { edits:0, actor:a, auto:true, now:stand(9, 2) }); }
         let before = s.involved(Command::Round).iter().map(|&a| (a, vec![7; localsave::MAX_MEMBER_LEN])).collect();
         let bytes = s.encode(&g, Some(&Decision { at, what:Command::Round, before }));
         assert!(bytes.len() < localsave::MAX_ENCOUNTER_LEN * 3 / 4, "{}", bytes.len());
         assert!(State::decode(&g, &bytes, at).is_ok());
     }
+
+    #[test]
+    fn opening_order_survives_trimming_and_old_records() {
+        let g = group();
+        let mut s = State::new(&g);
+        s.revision = 1;
+        s.begin(14, 2, 0, g.created);
+        advance(&mut s, g.created + DAY, 200, vec![row(1, 1, 30), row(2, 95, 30)]);
+        let old = s.encode(&g, None);
+        assert!(old.starts_with(b"PRB1"));
+        let (mut back, _) = State::decode(&g, &old, s.updated).unwrap();
+        assert_eq!(back.encode(&g, None), old);
+        assert_eq!(back.fights[0].sides[1].first, 0);
+        for i in 1..=ROUNDS {
+            advance(&mut back, g.created + DAY + i as u64 * 300_000, 100, vec![row(1, 1, 30)]);
+        }
+        let bytes = back.encode(&g, None);
+        assert!(bytes.starts_with(b"PRB2"));
+        let (again, _) = State::decode(&g, &bytes, back.updated).unwrap();
+        assert_eq!(again.fights[0].sides[1].first, 0);
+        assert_eq!(again.fights[0].sides[0].actor, 1);
+    }
+
 }
