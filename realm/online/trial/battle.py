@@ -183,7 +183,7 @@ def wounded(s):
 
 def returning(s):
     """A wounded Dryad mends itself up to the health it had when it was hurt, not up to that of its new form."""
-    who, _ = site(534)
+    who, _ = site(538)
     sql(f"""UPDATE zones SET name='Ancient Grove' WHERE id='{ZONE}'; UPDATE players SET home_town_id='town' WHERE id='{who}';
         UPDATE mob_templates SET name='Dryad',hp=45,evasion=1000 WHERE id='{MOUSE}';""")
     for seed in range(2100, 2119):
