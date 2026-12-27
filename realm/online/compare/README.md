@@ -16,7 +16,9 @@ A suite may occur only once per invocation. Run different schedules separately.
 The default list is the one that the release accepts, [differences.json](../../../online/server/differences.json).
 Override it with `--names FILE`. Two characters tie in `seasons`, and random IDs decide who leads.
 The command accepts both orders and says when the other one came out. Each group names a
-suite and a step, gives a reason and identifies its decision or contract. Each entry
+suite and a step, gives a reason and identifies its decision or contract. A group with
+`race` belongs to two things that happen at the same moment: its `other` holds the names for
+the other order, which is just as right, and the command says which of them came out. Each entry
 in `fields` is one name. Its path is a JSON pointer relative to the step.
 Within one table and step, whole rows can trade positions because the database
 snapshot has no fixed row order. Each named position must match exactly once.

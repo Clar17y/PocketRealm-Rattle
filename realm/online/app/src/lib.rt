@@ -222,7 +222,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
                 }
                 Dispatch::Do(act, catch_up) => {
                     let (publish, jobs) = (publish.clone(), board.clone());
-                    let season = act.shared_keys().iter().any(|key| key == onlineawards::WORK);
+                    let season = act.shared_keys().iter().any(|key| key == onlineparts::RANKING_WORK);
                     if board.put_since(since, act, move |result| {
                         // Also after a failure, because a merge commits in portions.
                         if season { onlineawards::forget(); }

@@ -136,12 +136,20 @@ def names(groups):
                 raise ValueError(f"empty {key}")
         if not isinstance(group["fields"], list) or not group["fields"] or not isinstance(group.get("other", []), list):
             raise ValueError("empty field list")
+        # The other order takes the place of `fields`, so each list is checked for itself.
         for field in group["fields"]:
-            item = signature(group["suite"], group["step"], field)
-            if item in result:
-                raise ValueError(f"duplicate name for {item[:3]}")
-            result.add(item)
+            add(result, group, field)
+        other = set()
+        for field in group.get("other", []):
+            add(other, group, field)
     return result
+
+
+def add(result, group, field):
+    item = signature(group["suite"], group["step"], field)
+    if item in result:
+        raise ValueError(f"duplicate name for {item[:3]}")
+    result.add(item)
 
 
 ROW = re.compile(r"^(/(?:late/)?rows/)\d+(?=/|$)")

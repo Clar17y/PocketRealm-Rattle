@@ -8,11 +8,11 @@ import tempfile
 from threading import Event, Thread
 import time
 
-from awards_scale import EXPECTED, SKILLS, populate
-from check import player, server, sql, token
+from awards_scale import EXPECTED, SKILLS, as_admin, populate, short_season
+from check import player, server, sql, this_monday
 
 WEEK = 604_800_000
-MONDAY = int(sql("SELECT extract(epoch FROM date_trunc('week',now() AT TIME ZONE 'UTC'))::bigint*1000")[0][0])
+MONDAY = this_monday()
 PATIENCE = 8  # Seconds that a request may wait for a worker.
 STATEMENT = 5  # Seconds that one statement may take.
 LIMIT = 120  # Questions of one address in a minute.
@@ -100,12 +100,8 @@ def crowd(s):
 
 def end_season(s):
     """A season step in the middle of the flood."""
-    sql(f"""
-        INSERT INTO seasons(id,name,status,starts_at,ends_at) VALUES('short','Short','active',now()-interval '1 day',now());
-        UPDATE accounts SET role='admin' WHERE id='account-97';
-        UPDATE players SET season_id='short' WHERE id='{player(98)}';
-    """)
-    s.tokens[player(97)] = token(player(97), accountId="account-97")
+    short_season(f"UPDATE players SET season_id='short' WHERE id='{player(98)}';")
+    as_admin(s)
     status, body, seconds = s.ask("POST", "/api/v1/admin/seasons/short/end", player(97))
     print("season end", status, round(seconds, 3), "s", flush=True)
     assert status == 200, body

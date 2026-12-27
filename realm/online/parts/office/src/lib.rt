@@ -229,7 +229,7 @@ impl Act for Office {
         // Evaluation and merge can also freeze a legacy season. Share a worker with the weekly rankings, never with visitors.
         match self.action {
             Action::ChangeSeason(_, Change::End(_) | Change::Evaluate(_)) | Action::Merge(_) =>
-                vec!["awards/work".to_string()],
+                vec![onlineparts::RANKING_WORK.to_string()],
             _ => Vec::new(),
         }
     }
@@ -369,7 +369,7 @@ mod tests {
             Action::Merge(merge::Portion::new("s".into(), since)),
         ] {
             let request = Office { claims: None, players: Vec::new(), request: String::new(), seed: 0, action };
-            assert_eq!(request.shared_keys(), vec!["awards/work".to_string()]);
+            assert_eq!(request.shared_keys(), vec![onlineparts::RANKING_WORK.to_string()]);
         }
     }
 

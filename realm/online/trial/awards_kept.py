@@ -2,7 +2,7 @@
 
 With a number of characters as the second argument it measures what a page and an own place cost."""
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from itertools import islice
 import json
 from statistics import median
@@ -10,8 +10,8 @@ import subprocess
 import sys
 import time
 
-from awards_scale import EXPECTED, populate
-from check import DATABASE, SECRET, Proxy, Session, player, server, sql, token, waits
+from awards_scale import EXPECTED, as_admin, populate, short_season
+from check import DATABASE, SECRET, Proxy, Session, player, server, sql, this_monday, token, waits
 
 PATH = "/api/v1/leaderboard/"
 BOARDS = ["public-summary", "crowns", *EXPECTED, *(slug+"?period=weekly" for slug in EXPECTED)]
@@ -31,12 +31,9 @@ class Count(Proxy):
 @contextmanager
 def held(tables):
     """Somebody else locks these tables."""
-    other = Session()
-    try:
+    with closing(Session()) as other:
         other.ask(f"BEGIN; LOCK TABLE {tables} IN ACCESS EXCLUSIVE MODE;")
         yield
-    finally:
-        other.close()
 
 
 def get(s, path, who=None, address=1):
@@ -141,13 +138,9 @@ def shared(program):
 
 
 def seasons(program):
-    sql("""
-        INSERT INTO seasons(id,name,status,starts_at,ends_at) VALUES('short','Short','active',now()-interval '1 day',now());
-        UPDATE accounts SET role='admin' WHERE id='account-97';
-        INSERT INTO players(id,account_id,username,season_id,character_level) VALUES('late','account-98','Late','short',5);
-    """)
+    short_season("INSERT INTO players(id,account_id,username,season_id,character_level) VALUES('late','account-98','Late','short',5);")
     with server(program, RANKING_SECONDS=900) as s:
-        s.tokens[ADMIN] = token(ADMIN, accountId="account-97")
+        as_admin(s)
 
         def pages():
             return get(s, "character_level?seasonId=short"), get(s, "character_level")
@@ -180,7 +173,7 @@ def seasons(program):
 
 
 def payout(program):
-    monday = int(sql("SELECT extract(epoch FROM date_trunc('week',now() AT TIME ZONE 'UTC'))::bigint*1000")[0][0])
+    monday = this_monday()
     sql(f"""
         UPDATE players SET character_xp=25 WHERE id='{LOW}';
         INSERT INTO rattle.week_jobs(monday,realm,category) VALUES({monday},'permanent','character_xp');

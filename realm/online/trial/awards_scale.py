@@ -161,6 +161,20 @@ def measure(s, n, weekly):
         assert sql("SELECT count(*) FROM player_crowns WHERE week_start='2026-06-15'") == [["10"]]
 
 
+def as_admin(s):
+    """The administrator of the seasons here. The account needs the role too."""
+    s.tokens[player(97)] = token(player(97), accountId="account-97")
+
+
+def short_season(member):
+    """A season that ends right now, with an administrator to end it and the member that `member` adds."""
+    sql(f"""
+        INSERT INTO seasons(id,name,status,starts_at,ends_at) VALUES('short','Short','active',now()-interval '1 day',now());
+        UPDATE accounts SET role='admin' WHERE id='account-97';
+        {member}
+    """)
+
+
 def end_season(program, n):
     sql("""
         INSERT INTO seasons(id,name,status,starts_at,ends_at) VALUES ('big','Final','active',now()-interval '1 day',now());
@@ -175,7 +189,7 @@ def end_season(program, n):
     path = "/api/v1/admin/seasons/big/"
     for portion in range(26):
         with server(program) as s:
-            s.tokens[player(97)] = token(player(97), accountId="account-97")
+            as_admin(s)
             s.tokens[player(1)] = token(player(1), accountId="account-1", seasonId="big")
             if portion:
                 status, body, _ = s.ask("POST", "/api/v1/casino/exchange", player(1), {"turns": 10})

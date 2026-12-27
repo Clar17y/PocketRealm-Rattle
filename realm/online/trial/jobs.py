@@ -5,7 +5,7 @@ import time
 
 import check
 import rounds
-from check import player, server, soon, sql
+from check import player, server, soon, sql, this_monday
 
 
 def retention(program):
@@ -34,7 +34,7 @@ def retention(program):
 
 def weekly(program):
     # A restart outside the two-minute admission window must finish already admitted work.
-    monday = int(sql("SELECT extract(epoch FROM date_trunc('week',now() AT TIME ZONE 'UTC'))::bigint * 1000")[0][0])
+    monday = this_monday()
     who = player(83)
     sql(f"""
         UPDATE players SET character_xp=25 WHERE id='{who}';

@@ -186,7 +186,7 @@ def render(base, records):
         wheel = trial["roulette"]
         values.update(STATUS="The complete run matched the listed exceptions.",
                       STEP_RUNS=", ".join(f"`{step}` {records[step]['runs']}" +
-                                          (f" ({len(failed)} failed)" if (failed := records[step]["failed"]) else "") for step in STEPS),
+                                          (f" ({len(lost)} failed)" if (lost := records[step]["failed"]) else "") for step in STEPS),
                       OTHER=core["other_actions"], SLOWEST=core["slowest_ms"], UNKNOWN=core["unknown_seconds"],
                       ENDED=core["ended"], ASKED=f"{core['asked']:,}", SAVED=f"{core['saved']:,}",
                       BUSY=core["asked"] - core["saved"],
