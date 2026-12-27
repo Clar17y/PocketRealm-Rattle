@@ -151,7 +151,7 @@ def mutations():
 
 def trial_edits():
     helper = trial_faults()
-    for name in ("works/src/act.rt", "works/src/board.rt", "app/src/lib.rt"):
+    for name in ("works/src/act.rt", "works/src/board.rt", "app/src/entry.rt", "app/src/lib.rt"):
         text = (ONLINE / name).read_text(encoding="utf8")
         changed = helper.change(name, text)
         if name == "works/src/act.rt":
@@ -174,7 +174,7 @@ def harmless(targets):
 
 def plan():
     proofs = [f"{crate}/{key}" for crate, key, _, _ in mutations()]
-    cases = trial_faults().CASES
+    cases = {fault: case for fault, (case, _) in trial_faults().CASES.items()}
     switches = re.findall(r'== Some\("(\w+)"\)', "\n".join(text for _, text in trial_edits()))
     settlement = ["twice", "reverse"]
     if not set(cases).union(settlement, {"letter"}).issubset(switches):

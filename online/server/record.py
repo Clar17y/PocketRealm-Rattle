@@ -174,6 +174,7 @@ def core_results(text):
         "gone": r"away for 1\.5 s: found the receipt after (\d+) ms\n  "
                 r"away for good: the answer after (\d+) s is that the result is unknown\n  "
                 r"ready again (\d+) ms after it came back",
+        "outage": r"(\d+) connections ended, (\d+) of (\d+) actions saved and all counted right",
         "circle": r"server retried a deadlock after (\d+) ms",
     }
     observations = {}
@@ -192,9 +193,11 @@ def core_results(text):
         raise ValueError("incomplete core results")
     actions, slowest, read = observations["strangers"][0]
     receipt, unknown, ready = observations["gone"][0]
+    ended, saved, asked = map(int, observations["outage"][0])
     return dict(other_actions=int(actions), slowest_ms=int(slowest), read_ms=int(read),
                 cut_ms={cut: int(ms) for cut, ms in observations["lost"]}, killed_ms=int(observations["killed"][0]),
-                receipt_ms=int(receipt), unknown_seconds=int(unknown), ready_ms=int(ready), deadlock_ms=int(observations["circle"][0]))
+                receipt_ms=int(receipt), unknown_seconds=int(unknown), ready_ms=int(ready),
+                ended=ended, saved=saved, asked=asked, deadlock_ms=int(observations["circle"][0]))
 
 
 def bootstrap_results(text):

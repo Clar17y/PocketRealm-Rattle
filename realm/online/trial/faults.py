@@ -5,19 +5,22 @@ builds the copy with every caller linked to the same modified worker.
 In the trial database run python3 -B faults.py check with that copy in bin/faulty.
 """
 import os
+import re
 import subprocess
 import sys
 
+# The trial that sees each fault, and the words of its failure. Any other failure shows nothing about the fault.
 CASES = {
-    "unlocked": "alone",
-    "bank": "mixed",
-    "repeat": "lost",
-    "assume": "lost",
-    "early": "lost",
-    "busy": "strangers",
-    "deadlock": "circle",
-    "wake": "farewell",
-    "stop": "farewell",
+    "unlocked": ("alone", r"AssertionError\(\[200, 200\]\)"),
+    "bank": ("mixed", r"AssertionError\(\{'previousTurns': 1000, .*\}\)"),
+    "repeat": ("lost", r"AssertionError\(\('after', 99\d, 2\)\)"),
+    "assume": ("lost", r"AssertionError\(\('before', 1000, 0\)\)"),
+    "early": ("lost", r"AssertionError\(\('late', 99\d, 2\)\)"),
+    "busy": ("strangers", r"AssertionError\([1-9]\d*\.\d+\)"),
+    "deadlock": ("circle", r"AssertionError\(\(500, \{.*'INTERNAL_ERROR'.*\}, \d+\.\d+\)\)"),
+    "wake": ("farewell", r"TimeoutExpired\(\['\./bin/faulty'\], 10\)"),
+    "stop": ("farewell", r"(RemoteDisconnected|ConnectionResetError)\(.*\)"),
+    "visit": ("traces", r"AssertionError\(\[\['f'\]\]\)"),
 }
 
 
@@ -49,8 +52,14 @@ def change(path, text):
     if path == "works/src/board.rt":
         text = replace(text, "pick(&waiting.keys, &waiting.busy)", "pick(&waiting.keys, if " +
                        switch("busy") + " { &[] } else { &waiting.busy })")
-        return replace(text, "self.news.notify_all();\n                return None;",
-                       "if !(" + switch("wake") + ") { self.news.notify_all(); }\n                return None;")
+        # Whoever sleeps at the end is called when the board closes, and again by the last one who finds it empty.
+        call, calls = "self.news.notify_all();", "if !(" + switch("wake") + ") { self.news.notify_all(); }"
+        for before, after in ((".open = false;\n        ", ""), ("", "\n                return None;")):
+            text = replace(text, before + call + after, before + calls + after)
+        return text
+    if path == "app/src/entry.rt":
+        failed = "if !result.is_ok_and(|done| done.status == 204) {"
+        return replace(text, failed, "if !(" + switch("visit") + ") && !result.is_ok_and(|done| done.status == 204) {")
     if path == "app/src/lib.rt":
         return replace(text, "if (sent && workers.finished()", "if " + switch("stop") + " || (sent && workers.finished()")
     return text
@@ -62,13 +71,14 @@ def check():
         return subprocess.run([sys.executable, "-B", "check.py", "./bin/faulty", *cases],
                               env=dict(os.environ, TRIAL_FAULT=which), text=True, capture_output=True, timeout=160)
 
-    healthy = run("", *sorted(set(CASES.values())))
+    healthy = run("", *sorted({case for case, _ in CASES.values()}))
     if healthy.returncode:
         raise SystemExit(healthy.stdout + healthy.stderr)
     missed = []
-    for fault, case in CASES.items():
+    for fault, (case, failure) in CASES.items():
         result = run(fault, case)
-        if result.returncode != 1 or f"FAILED {case}:" not in result.stdout:
+        said = re.findall("^FAILED .*$", result.stdout, re.M)
+        if result.returncode != 1 or len(said) != 1 or not re.fullmatch(f"FAILED {case}: {failure}", said[0]):
             missed.append(fault)
             print(result.stdout, result.stderr)
         else:

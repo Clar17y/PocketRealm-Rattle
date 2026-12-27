@@ -1,6 +1,9 @@
 """Regression tests use short invented logs and the real exception inventory."""
+from contextlib import redirect_stdout
+import io
 import json
 from pathlib import Path
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
@@ -26,6 +29,7 @@ CORE = {
     "gone": ["  away for 1.5 s: found the receipt after 1910 ms",
              "  away for good: the answer after 15 s is that the result is unknown",
              "  ready again 101 ms after it came back"],
+    "outage": ["  22 connections ended, 1290 of 1291 actions saved and all counted right"],
     "circle": ["  server retried a deadlock after 1130 ms"],
 }
 
@@ -209,6 +213,39 @@ class Records(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "incomplete fault"):
             record.faults("\n".join(log).replace("settlement reverse detected", "settlement twice detected"))
 
+    def test_a_fault_needs_its_own_failure(self):
+        faults = controls.trial_faults()
+        failures = {
+            "unlocked": "AssertionError([200, 200])",
+            "bank": "AssertionError({'previousTurns': 1000, 'spent': 5, 'currentTurns': 995})",
+            "repeat": "AssertionError(('after', 994, 2))",
+            "assume": "AssertionError(('before', 1000, 0))",
+            "early": "AssertionError(('late', 994, 2))",
+            "busy": "AssertionError(3.02)",
+            "deadlock": "AssertionError((500, {'error': {'code': 'INTERNAL_ERROR'}}, 1.01))",
+            "wake": "TimeoutExpired(['./bin/faulty'], 10)",
+            "stop": "RemoteDisconnected('Remote end closed connection without response')",
+            "visit": "AssertionError([['f']])",
+        }
+
+        def run(**changed):
+            def answer(command, env, **_):
+                fault, cases = env["TRIAL_FAULT"], command[4:]
+                lines = [f"FAILED {case}: {({**failures, **changed})[fault]}" for case in cases] if fault else []
+                return subprocess.CompletedProcess(command, int(bool(fault)), "\n".join(lines), "")
+
+            with patch("subprocess.run", answer), redirect_stdout(io.StringIO()) as said:
+                faults.check()
+            return said.getvalue().splitlines()
+
+        self.assertEqual(run(), [f"{fault} detected by {case}" for fault, (case, _) in faults.CASES.items()])
+        others = ["RuntimeError('no server')", "AssertionError('nobody waits')", "AssertionError()", "AssertionError(0.4)",
+                  "AssertionError('only the test session was chosen as the victim in four attempts')"]
+        for fault, failure in failures.items():
+            for other in [*others, f"{failure}\nFAILED health: AssertionError()"]:
+                with self.subTest(fault=fault, other=other), self.assertRaisesRegex(SystemExit, f"\\['{fault}'\\]"):
+                    run(**{fault: other})
+
     def test_wrong_theorem_or_compile_failure(self):
         message = "error executing RattleTheorem\nerror: `rules-level` has goals\n    goal returns-clause-bounded, line 1\n"
         self.assertTrue(controls.rejected(message, "level.bounded"))
@@ -383,6 +420,7 @@ class Records(unittest.TestCase):
         self.assertNotIn("@@", report)
         self.assertIn("another completed 50 actions. The slowest took about 106 ms", report)
         self.assertIn("unknown result after about 15 seconds", report)
+        self.assertIn("ended 22 connections in five cuts. 1,290 of the actions", report)
         self.assertIn("ran 14 statements", report)
         self.assertIn("paying 3,000 winners\ntook 24 statements and 2.4 seconds", report)
         for section, key, bad in (("bootstrap", "zones", 8), ("bootstrap", "visible", 199), ("bootstrap", "projections", {}),
@@ -395,7 +433,8 @@ class Records(unittest.TestCase):
                     check.validate(entries, self.base, "test")
         entries["trials"]["checksum"] = record.checksum(fake["trials"])
         core = fake["trials"]["core"]
-        for key, value in (("other_actions", 49), ("unknown_seconds", 1), ("cut_ms", {"late": 16})):
+        for key, value in (("other_actions", 49), ("unknown_seconds", 1), ("cut_ms", {"late": 16}),
+                           ("ended", 4), ("asked", 999), ("saved", 1286), ("saved", 1292)):
             old = core[key]
             core[key] = value
             entries["trials"]["checksum"] = record.checksum(fake["trials"])

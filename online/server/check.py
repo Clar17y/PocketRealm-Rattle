@@ -37,10 +37,13 @@ def validate(records, base, current):
     require(trial["bootstrap"] == base["bootstrap"], "first page differs from recordings")
     core = trial["core"]
     times = ("slowest_ms", "read_ms", "killed_ms", "receipt_ms", "unknown_seconds", "ready_ms", "deadlock_ms")
-    require(core.keys() == {"other_actions", "cut_ms", *times} and set(core["cut_ms"]) == set(CUTS)
+    require(core.keys() == {"other_actions", "cut_ms", "ended", "saved", "asked", *times} and set(core["cut_ms"]) == set(CUTS)
             and all(type(n) is int and n >= 0 for n in [*(core[t] for t in times), *core["cut_ms"].values()])
             and core["other_actions"] == 50 and core["slowest_ms"] <= 1000
-            and core["unknown_seconds"] >= 14 and core["deadlock_ms"] >= 900, "inconsistent core trial")
+            and core["unknown_seconds"] >= 14 and core["deadlock_ms"] >= 900
+            # Five cuts, 40 players with at least 25 actions, and at most one action of each worker is given up.
+            and core["ended"] >= 5 and core["asked"] >= 1000 and 0 <= core["asked"] - core["saved"] <= 4,
+            "inconsistent core trial")
     require(trial["recovery"] == RECOVERY, "incomplete recovery checks")
     require([(r["players"], r["seed"]) for r in trial["storm"]] == [(40, 51), (200, 202)]
             and all(r["requests"] > 0 and r["kills"] == 2 and r["abandoned"] > 0 and r["probes"] > 0 and r["audits"] == 5
@@ -142,6 +145,8 @@ def render(base, records):
         values.update(STATUS="The complete run matched the listed exceptions.",
                       TABLES=trial["bootstrap"]["tables"], ITEMS=trial["bootstrap"]["visible"], ZONES=trial["bootstrap"]["zones"],
                       OTHER=core["other_actions"], SLOWEST=core["slowest_ms"], UNKNOWN=core["unknown_seconds"],
+                      ENDED=core["ended"], ASKED=f"{core['asked']:,}", SAVED=f"{core['saved']:,}",
+                      BUSY=core["asked"] - core["saved"],
                       TESTS=len(data["prove"]["tests"]), PROOFS=len(plan["proof"]), GOOD=len(plan["harmless"]),
                       FAULTS=sum(len(v) for k, v in plan.items() if k.endswith(".py")),
                       RUNS=len(trial["runs"]), SCRIPTS=len({s.split()[0] for s in trial["runs"]}),

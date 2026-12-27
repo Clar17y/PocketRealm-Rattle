@@ -44,6 +44,8 @@ monster families appear in order across @@ZONES@@ wild zones.
 The @@CHECKS@@ [core checks](../../realm/online/trial/check.py) race requests for the same player.
 While one player waited for a lock, another completed @@OTHER@@ actions. The slowest took about @@SLOWEST@@ ms.
 The checks cut connections before, during and after commit and verify receipts and balances.
+During @@ASKED@@ actions the database ended @@ENDED@@ connections in five cuts. @@SAVED@@ of the actions
+were saved, each once. @@BUSY@@ got `503 BUSY` and changed nothing.
 When the database stayed unreachable, the server reported an unknown result after about @@UNKNOWN@@ seconds.
 The mixed game runs recorded @@PROBES@@ receipt probes after lost replies.
 In those runs @@STORM@@.
