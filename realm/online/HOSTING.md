@@ -62,11 +62,13 @@ PostgreSQL asks for a client certificate, and the server has none and can't conn
 ### Roles and tables
 
 Give the tables and the server different roles. Run this as the administrator of PostgreSQL. `openssl rand -hex 24`
-makes a password that needs no URL-encoding. The last line lets the owner back up the private tables of the server too.
+makes a password that needs no URL-encoding. Without the third line `CREATE DATABASE` fails for an administrator who is
+not a superuser, as with most hosting services. The last line lets the owner back up the private tables of the server too.
 
 ```sql
 CREATE ROLE realm_owner LOGIN PASSWORD 'OWNER_PASS';
 CREATE ROLE realm_game LOGIN PASSWORD 'GAME_PASS';
+GRANT realm_owner TO CURRENT_USER;
 CREATE DATABASE realm OWNER realm_owner;
 GRANT realm_game TO realm_owner;
 ```
@@ -227,7 +229,9 @@ Without a sender, set `APP_URL` and run `./online link verify NAME` or `./online
 in a private terminal after startup. Use the exact character name. Verify ownership and the email address first.
 The reset command marks the email verified immediately. Give the link only to the owner. A verification link
 is valid for 24 hours, a reset link for one.
-Mail delivery is best effort. SIGTERM discards queued mail. Check the dropped count on shutdown.
+Mail delivery is best effort. `Mail: 403` in the log means that the service refused a letter with this status, `Mail: 0`
+that it gave no answer. SIGTERM discards queued mail, and `Mail dropped:` at the end counts it. A service that is
+silent can stretch the stop to the full 20 seconds. An account gets at most three reset letters per hour.
 
 ## Update, move or return
 
@@ -263,29 +267,46 @@ events or abandon affected expeditions, correct the reported rows and rerun the 
 
 ### Back up and restore
 
-`realm_owner` can save the game tables and `rattle` together. `pg_dump` must not be older than PostgreSQL.
+`realm_owner` can save the game tables and `rattle` together, also while the server runs. `pg_dump` must not be older
+than PostgreSQL. For a private CA write the path of `ca.pem` in place of `system`.
 
 ```sh
 pg_dump -Fc -f realm.dump 'postgresql://realm_owner:OWNER_PASS@db.example.org/realm?sslmode=verify-full&sslrootcert=system'
 ```
 
-Reuse the database or restore into an empty one. As the administrator run the first statement, and on another
-PostgreSQL create the roles before. The second one is missing in every backup.
+**Test a backup before you need it.** As the administrator make a second database:
 
 ```sql
 CREATE DATABASE realm_copy OWNER realm_owner;
-GRANT CREATE ON DATABASE realm_copy TO realm_game;
 ```
+
+Restore the backup into it and run the check there. It only reads. Both commands have to end with exit 0.
 
 ```sh
 pg_restore --exit-on-error -d 'postgresql://realm_owner:OWNER_PASS@db.example.org/realm_copy?sslmode=verify-full&sslrootcert=system' realm.dump
+docker run --rm --env-file /etc/realm.env -e DATABASE_URL='postgresql://realm_game:GAME_PASS@db.example.org/realm_copy?sslmode=verify-full' realm-online check
 ```
 
-Keep the signing key. Run the check, start the replacement and verify readiness, login and chat before reopening traffic.
+This shows in each of the two databases how much it holds and how new it is:
+
+```sql
+SELECT (SELECT count(*) FROM players) AS players, count(*) AS actions, max(created_at) AS newest FROM activity_logs;
+```
+
+`DROP DATABASE realm_copy;` removes the copy again. To play on with it, run this as the administrator and
+start the server with its address. Every backup lacks this right, and without it the server can't start.
+
+```sql
+GRANT CREATE ON DATABASE realm_copy TO realm_game;
+```
+
+On another PostgreSQL create the roles first. Keep the signing key, or everybody has to log in again. Before you reopen
+traffic, verify readiness, login and chat.
 
 ### Return to the original
 
 Drain again and restart the original API with its own settings, Redis and the current game tables. Its database address
 needs Prisma's options from above, the role `realm_game` is enough, and it doesn't start without a `RESEND_API_KEY`.
 Leave `rattle` alone.
-Restoring an older backup loses later writes.
+Restoring an older backup loses later writes. You can try the way back without any risk to the world: start the original
+with the address of `realm_copy` and an empty Redis of its own.
