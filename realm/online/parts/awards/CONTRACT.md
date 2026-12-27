@@ -74,6 +74,25 @@ A refused purchase rolls back its debit, purchase row and effects. Messages leav
   Only inserted crowns trigger group badge checks. The final piece writes a single world message
   when the week earned any crowns. A lost COMMIT reply uses the ordinary receipt protocol.
 
+## Measured ranking cost
+
+One HTTP read per case on a shared PostgreSQL 16 trial host, milliseconds. The range covers
+all 28 signed-in categories. XP is the public page, weekly is the character level gain page,
+and summary includes weekly leaders and crown collectors. These are observations under variable
+load. They exclude fixture insertion and the two weekly jobs.
+
+| Characters | Category range | Public XP | Centered XP | Centered crowns | Weekly | Summary |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 3.5 to 466.2 | 173.3 | 300.2 | 136.9 | 80.1 | 64.8 |
+| 5,000 | 14.2 to 799.6 | 49.9 | 38.3 | 55.7 | 303.3 | 657.6 |
+| 20,000 | 11.6 to 2,473.6 | 249.4 | 1,025.1 | 245.1 | 1,217.6 | 2,423.5 |
+
+Each character has 14 skills, one bestiary entry, two boss round records, three bets,
+one rating and one crown. In the 1,000-character run, eight simultaneous ranking requests
+waited behind a held crown table. Only one worker waited on that lock. A turn read took
+6.91 ms alone and 9.57 ms during the overlap. Ranking requests can still exhaust their own
+queue patience when a calculation is slow.
+
 ## Checks
 
 The pure rules specify the exact bonus and centered page start. SQL, HTTP, recovery and clock

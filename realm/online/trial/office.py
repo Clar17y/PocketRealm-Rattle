@@ -331,9 +331,17 @@ def backlog(s):
         ANALYZE;
     """)
     post(s, SEASONS+"/queue/end")
-    status, result, elapsed = s.ask("POST", SEASONS+"/queue/merge", ADMIN)
-    assert status == 200 and result["merged"] == 50, (status, str(result)[:200], elapsed)
-    assert len(result["errors"]) == 3000 and all("roulette_bets_player_id_fkey" in e for e in result["errors"])
+    left = 50
+    elapsed = 0
+    while left:
+        status, result, seconds = s.ask("POST", SEASONS+"/queue/merge", ADMIN)
+        assert status == 200 and 0 < result["merged"] <= left, (status, str(result)[:200], seconds)
+        elapsed += seconds
+        left -= result["merged"]
+        blocked = result["errors"][:3000]
+        assert len(blocked) == 3000 and all("roulette_bets_player_id_fkey" in e for e in blocked)
+        assert result["errors"][3000:] == ([f"{3000+left} characters remaining"] if left else [])
+        print("free characters merged", result["merged"], "remaining", left, "seconds", seconds, flush=True)
     assert sql("SELECT count(*) FROM players WHERE season_id='queue'") == [["3000"]]
     assert sql("SELECT count(*),sum(gold) FROM players WHERE id LIKE 'main%' AND gold=3") == [["50","150"]]
     assert sql("SELECT count(*) FROM activity_logs WHERE player_id='side3001'") == [["0"]]
