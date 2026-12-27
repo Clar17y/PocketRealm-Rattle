@@ -6,6 +6,10 @@ use crate::Refusal;
 #[derive(Drop)]
 pub enum Input {
     Empty,
+    Subscribe { endpoint: String, p256dh: String, auth: String },
+    Unsubscribe { endpoint: String },
+    Confirm { session_id: String },
+    Discord { code: String },
     /// Only for a route with `state_first`: what is wrong with the fields. Its part gives this
     /// refusal back after it has looked at the state.
     Refused(Refusal),

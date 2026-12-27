@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
-import {database, errors, pinned, shared} from '../../inventory/pinned.mjs';
+import {database, errors, pinned, shared, stub} from '../../inventory/pinned.mjs';
 
 const files = {
   shared,
@@ -202,4 +202,47 @@ function world(players,prisma,mail) {
     deactivate:n => active.delete(account(n)),
     snapshot,
   };
+}
+
+// As a command, compare the website's two account letters. Imports still serve friend mail.
+if (import.meta.main) await compareLetters();
+
+async function compareLetters() {
+  const {spawnSync} = await import('node:child_process');
+  const [probe, game = 'game'] = process.argv.slice(2);
+  process.env.GIT_NO_LAZY_FETCH = '1';
+  process.env.GIT_ALLOW_PROTOCOL = 'none';
+  delete process.env.EMAIL_FROM;
+  delete process.env.APP_URL;
+  process.env.RESEND_API_KEY = 're_local_fixture';
+  const expected = [], lines = [];
+  globalThis.fetch = async (_, request) => expected.push(JSON.parse(request.body));
+  const resend = stub(`export class Resend {
+    emails = {send: data => fetch('/emails', {body: JSON.stringify(data)})};
+  }`);
+  const source = pinned(game, {
+    sanitize: files.sanitize,
+    email: ['apps/api/src/services/emailService.ts', 'f230093dd5ea25332ec0f90292f015da0d1ed3e639564dd0a7d4e42fbab06cbf'],
+  }, {resend, '../utils/sanitize': 'sanitize'});
+  const mail = await import(source.urls.email).finally(source.close);
+  const functions = [mail.sendVerificationEmail, mail.sendPasswordResetEmail];
+  for (let i = 0; i < 512; i++) {
+    const name = ['<&"\'>', 'plain', 'Ĝ雪🙂', '&amp;', 'A B', 'a\\b', 'ß', ''][i % 8] + i;
+    const email = 'name+' + i + '@example.invalid';
+    const token = i.toString(16).padStart(64, '0');
+    for (const [kind, send] of functions.entries()) {
+      await send(email, token, name);
+      lines.push([kind, email, token, name].join('\t'));
+    }
+  }
+  const run = spawnSync(probe, {input: lines.join('\n') + '\n', encoding: 'utf8', maxBuffer: 8 << 20});
+  assert.equal(run.status, 0, run.error?.code ?? 'probe failed');
+  const actual = run.stdout.trimEnd().split('\n');
+  assert.equal(actual.length, expected.length);
+  for (const [i, line] of actual.entries()) {
+    const letter = JSON.parse(line);
+    assert.deepEqual(Object.keys(letter).sort(), Object.keys(expected[i]).sort());
+    for (const key of Object.keys(letter)) assert(letter[key] === expected[i][key], 'letter ' + i + ' field ' + key);
+  }
+  console.log(actual.length + ' letters equal to emailService.ts');
 }

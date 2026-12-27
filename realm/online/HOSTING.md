@@ -2,19 +2,22 @@
 
 Use **one API process per world**. It runs timers, queues, limits, presence and Socket.IO locally.
 Two processes can open the database but cannot share live messages or limits. No Redis is needed.
-Discord, payments and push are unavailable. This build has no mail service for verification or password resets.
+Discord, payments and push are unavailable. Verification and password resets need a mail service or a private handoff.
 
 ## Build on x86-64 Linux
 
 Use Bazel 9.3.1 and Rattle `3237c149` bootstrapped in `deps/rattle`. From the repository root in
-the isolated build environment, run the first two commands. The last two package the binary for Docker.
+the isolated build environment, run these commands. Skip the last one for a plain Linux host.
 
 ```sh
 bazel build //realm/online/app:online
-cp bazel-bin/realm/online/app/online ./online
-cp ./online realm/online/hosting/online
-docker build -t realm-online realm/online/hosting
+cp bazel-bin/realm/online/app/online realm/online/hosting/online
+cd realm/online/hosting
+docker build -t realm-online .
 ```
+
+Run the server commands below from this directory. The image copies only the executable and the public CA bundle.
+On Linux without Docker, install the CA bundle on the host. Keep the binary and secrets out of Git.
 
 ## Prepare PostgreSQL
 
@@ -42,6 +45,11 @@ In the original PocketRealm checkout at `49b2bb4e` with Node 22+, set Prisma's `
 | `PLACES` / `KEPT_STATEMENTS` | 2048 / 512 | 1024 queued actions / 0 disables statement caching |
 | `PER_ADDRESS` / `LIVE_OPENINGS` | 256 / 10 | 128 connections / 5 new live sessions per second per address |
 | `ACCESS_TOKEN_TTL_MINUTES` / `REFRESH_TOKEN_TTL_DAYS` | 15 / 30 | 10 minutes / 7 days |
+| `RESEND_API_KEY` | unset, no mail | Set the sending key as a runtime secret to enable Resend |
+| `EMAIL_FROM` | `noreply@pocketrealm.gg` | `game@example.org` on a verified domain |
+| `APP_URL` | `http://localhost:3002` | `https://play.example.org` for links, no trailing slash |
+| `RESEND_URL` | `https://api.resend.com/emails` | Keep this endpoint. It receives the key |
+| `SSL_CERT_FILE` | `/etc/ssl/certs/ca-certificates.crt` | `/run/mail-ca.pem` for mail only |
 
 URL-encode credentials. Omit Prisma pool options. The default CA file is `/etc/ssl/certs/ca-certificates.crt`. For a private CA
 append `&sslrootcert=/run/ca.pem`. Add `&channel_binding=require` for SCRAM channel binding.
@@ -65,6 +73,11 @@ Leave test switches off. `ONLINE_TRIAL` defaults to `0`. Only the replay program
    On Vercel use `apps/web` with monorepo access. Start the build manually because the pinned
    `vercel.json` sets Git `deploymentEnabled` to false.
    On Linux run `npm run build:web` then `PORT=3002 npm run start -w apps/web` from the original root.
+
+Without a sender, set `APP_URL` and run `./online link verify NAME` or `./online link reset NAME`
+in a private terminal after startup. Use the exact character name. Verify ownership and the email address first.
+The reset command marks the email verified immediately. Give the link only to the owner.
+Mail delivery is best effort. SIGTERM discards queued mail. Check the dropped count on shutdown.
 
 ## Move, update or return
 

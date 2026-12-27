@@ -1,6 +1,34 @@
 //! Shared conversions from a database load to the boss and expedition rules.
 use core::num::MaybeNan;
+use onlineworks::{Fault, Tx, Work};
 use rows::combat_template_slots::CombatTemplateSlot;
+use std::collections::BTreeMap;
+
+pub struct Profile {
+    pub attributes: onlinegrowth::Stats,
+    pub melee: u32,
+    pub ranged: u32,
+    pub magic: u32,
+}
+
+// Signups and rounds use the Evasion attribute, not the evasion skill.
+pub fn profiles(tx: &mut Tx<'_>, ids: &Vec<String>) -> Work<BTreeMap<String, Profile>> {
+    let rows = tx.ask("SELECT p.id,p.attributes::text,
+        max(s.level) FILTER (WHERE s.skill_type='melee'),
+        max(s.level) FILTER (WHERE s.skill_type='ranged'),
+        max(s.level) FILTER (WHERE s.skill_type='magic')
+        FROM players p LEFT JOIN player_skills s ON s.player_id=p.id AND s.skill_type IN ('melee','ranged','magic')
+        WHERE p.id=ANY($1::text[]) GROUP BY p.id", &[ids])?;
+    let mut result = BTreeMap::new();
+    for row in &rows {
+        let id = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+        let raw = rowbase::text(row, 1)?.ok_or(Fault::BadRow)?;
+        let attributes = onlinegrowth::normalize(&json::read(raw.as_bytes()).ok_or(Fault::BadRow)?)?;
+        let level = |at| -> Work<u32> { Ok(rowbase::int(row, at)?.unwrap_or(1).clamp(1, 100) as u32) };
+        result.insert(id, Profile { attributes, melee: level(2)?, ranged: level(3)?, magic: level(4)? });
+    }
+    Ok(result)
+}
 
 fn slot(s: &CombatTemplateSlot) -> rotations::Slot {
     use rowbase::{ConditionType::*, ResourceType::*};

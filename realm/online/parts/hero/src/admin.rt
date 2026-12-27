@@ -10,17 +10,24 @@ impl Hero {
 
     pub(super) fn admin(&self, tx: &mut Tx<'_>) -> Work<Done> {
         let player = &self.player;
-        let mut p = growth::progression(tx, player)?.ok_or(Fault::BadRow)?;
         let (details, mut reply) = match &self.action {
             Action::SetSkills(names, level, multiple) => {
                 if *level > 100 { return Err(Fault::BadRow); }
                 let xp = progression::threshold(*level);
                 let now = tx.now;
-                for name in names {
-                    tx.ask("INSERT INTO player_skills(id,player_id,skill_type,level,xp,last_xp_reset_at)
-                        VALUES(gen_random_uuid()::text,$1::text,$2::text,$3::integer,$4::bigint,TIMESTAMP 'epoch'+$5::bigint*INTERVAL '1 ms')
+                // An upsert may touch each skill only once. Start a new batch at each repeat.
+                let mut pending = names.iter().peekable();
+                while pending.peek().is_some() {
+                    let mut batch = Vec::<String>::new();
+                    while let Some(name) = pending.next_if(|name| !batch.contains(name)) {
+                        batch.push(name.clone());
+                    }
+                    let saved = tx.ask("INSERT INTO player_skills(id,player_id,skill_type,level,xp,last_xp_reset_at)
+                        SELECT gen_random_uuid()::text,$1::text,skill,$3::integer,$4::bigint,TIMESTAMP 'epoch'+$5::bigint*INTERVAL '1 ms'
+                        FROM unnest($2::text[]) WITH ORDINALITY AS skills(skill,pos) ORDER BY pos
                         ON CONFLICT(player_id,skill_type) DO UPDATE SET level=excluded.level,xp=excluded.xp",
-                        &[player, name, level, &xp, &now])?;
+                        &[player, &batch, level, &xp, &now])?;
+                    if saved.rows_affected() != Some(batch.len() as u64) { return Err(Fault::BadRow); }
                 }
                 let (action, key, value) = if *multiple {
                     ("set_skill_levels", "skillTypes", Json::from(names.clone()))
@@ -35,6 +42,7 @@ impl Hero {
                 (details, response)
             }
             Action::SetAttributes(balance, attributes) => {
+                let mut p = growth::progression(tx, player)?.ok_or(Fault::BadRow)?;
                 let mut merged = profile::attributes(&p.attributes);
                 if let Some(fields) = attributes {
                     if let Json::Object(values) = &mut merged {
@@ -63,6 +71,7 @@ impl Hero {
                 (audit, object! { "attributes": merged, "attributePoints": p.attribute_points as f64, "stateUpdates": updates })
             }
             Action::Level(_) | Action::Xp(_) => {
+                let mut p = growth::progression(tx, player)?.ok_or(Fault::BadRow)?;
                 let (level, xp) = match self.action {
                     Action::Level(n) if n <= 100 => (n, progression::threshold(n) as i64),
                     Action::Xp(amount) => {

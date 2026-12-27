@@ -33,6 +33,14 @@ impl Act for Example {
     fn seed(&self) -> u32 { 0 }
     fn shared_keys(&self) -> Vec<String> { vec!["slot/example".to_string()] }
     fn locks(&self, _: &mut Base, _: u64) -> Work<Locks> {
+        if matches!(self.name.as_str(), "single" | "batch" | "due") {
+            let mut roots = vec![Root::Season("host-b".to_string())];
+            if self.name != "single" {
+                roots.push(Root::Season("host-a".to_string()));
+                roots.push(Root::Season("host-b".to_string()));
+            }
+            return Ok(Locks { roots, due: self.name == "due" });
+        }
         if self.name == "roster" {
             return Ok(Locks { due: false, roots: vec![
                 Root::Wheel("wheel".to_string()), Root::Run("run".to_string()), Root::Boss("boss".to_string()),
@@ -68,6 +76,10 @@ impl Act for Example {
                     Root::Run("run".to_string()), Root::Wheel("wheel".to_string())]);
                 assert_eq!(tx.guilds, vec!["trial".to_string()]);
                 tx.ask("SELECT pg_advisory_xact_lock(88::bigint)", &[])?;
+            } else if self.name == "single" {
+                assert_eq!(tx.roots, vec![Root::Season("host-b".to_string())]);
+            } else if matches!(self.name.as_str(), "batch" | "due") {
+                assert_eq!(tx.roots, vec![Root::Season("host-a".to_string()), Root::Season("host-b".to_string())]);
             } else if self.name == "change" {
                 assert_eq!(tx.roots.is_empty(), attempt == 0);
             } else {

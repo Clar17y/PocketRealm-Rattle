@@ -127,7 +127,9 @@ impl Goods {
         )?;
         let new_gold = rowbase::int(g_rows.get(0).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)?;
 
-        let remaining_dtos = bag::items(tx, &[item_id.to_string()], None)?;
+        let remaining_dtos = if sell_qty < item.quantity {
+            bag::items(tx, std::slice::from_ref(&item.id), None)?
+        } else { Vec::new() };
         let inv = bag::state(tx, p)?;
         let totals = bag::material_totals(tx, p)?;
         let mut state_updates = Json::Object(Vec::new());
@@ -154,18 +156,12 @@ impl Goods {
         }
         let mut total_gold: i64 = 0;
         let mut sold_count: u32 = 0;
-        for id in item_ids {
-            let Some((item, tpl)) = load_item_with_template(tx, id)? else { continue };
-            if item.owner_id != *p || item.in_stash || item.is_soulbound || is_equipped(tx, p, id)? {
-                continue;
-            }
-            if tpl.sell_price.unwrap_or(0) <= 0 {
-                continue;
-            }
+        for (item, tpl) in batch_items(tx, p, item_ids, false)? {
+            if item.is_soulbound || tpl.sell_price.unwrap_or(0) <= 0 { continue; }
             let earned = sell_price_unit(&item, &tpl).checked_mul(i64::from(item.quantity)).ok_or(Fault::BadRow)?;
             total_gold = total_gold.checked_add(earned).ok_or(Fault::BadRow)?;
             sold_count = sold_count.saturating_add(1);
-            let d = tx.ask("DELETE FROM public.items WHERE id=$1::text", &[id])?;
+            let d = tx.ask("DELETE FROM public.items WHERE id=$1::text", &[&item.id])?;
             if d.rows_affected() != Some(1) { return Err(Fault::BadRow); }
         }
         let delta = i32::try_from(total_gold).map_err(|_| Fault::BadRow)?;
@@ -192,7 +188,6 @@ impl Goods {
 
     pub(super) fn repair(&self, tx: &mut Tx<'_>, item_id: &str) -> Work<Done> {
         let p = &self.player;
-        let guild_mods = tax::modifiers(tx, p)?;
         let Some((item, tpl)) = load_item_with_template(tx, item_id)? else {
             return Ok(self.error(404, "NOT_FOUND", "Item not found"));
         };
@@ -213,6 +208,7 @@ impl Goods {
             }));
         }
 
+        let guild_mods = tax::modifiers(tx, p)?;
         let base_cost = repair_turn_cost(tpl.tier, current <= 0.0);
         let turn_cost = if guild_mods.repair_cost_reduction > 0.0 {
             ((f64::from(base_cost) * (1.0 - guild_mods.repair_cost_reduction)).round().max(1.0)) as u32
