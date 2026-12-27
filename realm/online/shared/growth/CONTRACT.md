@@ -10,6 +10,10 @@ Build combat badges from the pre-consumption snapshot, including the last charge
 snapshot after consumption belongs to the next fight. Pass the loaded guild XP bonus to each
 grant in a sequence so the guild is read just once.
 
+Bootstrap and skill-point replies use the same four talent trees. Keep catalogue order within
+each tree, put the first prerequisite before the second and omit absent gates, actions and
+passives. Combat, exploration and crafting use the same ordered fields for an XP grant.
+
 Pass stored skill and character levels along with their actual XP to progression. Reject levels outside
 1 through 100 and XP, points, window or raw gains outside zero through one billion at the rule boundary.
 The elapsed-time specification caps the age supplied to progression. UTC hour comes from the real clock.

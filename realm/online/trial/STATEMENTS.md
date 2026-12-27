@@ -14,6 +14,10 @@ excluding the first explicit row or advisory lock itself. Rows read counts DataR
 including RETURNING, independent of the database query plan. Fixture loading, startup,
 first visit, socket sign-in and the board's dedicated health connection are excluded.
 
+The original meter reported 15 statements after the first lock for the bet. The recorded
+round is open, so its FOR SHARE returns a row before the player lock. Counting that next
+statement gives 16. This correction is derived from the request and lock order on 8da52ade.
+
 | Request | Statements | After lock | Rows read |
 |---|---:|---:|---:|
 | bootstrap | 34 | 0 | 621 |
@@ -37,4 +41,4 @@ first visit, socket sign-in and the board's dedicated health connection are excl
 | expedition 5 | 109 | 106 | 222 |
 | chat | 8 | 4 | 5 |
 | leaderboard | 4 | 0 | 4 |
-| bet | 18 | 15 | 11 |
+| bet | 18 | 16 | 11 |

@@ -5,17 +5,12 @@ use onlinebag::Field;
 use onlinefighters as fighters;
 use onlineparts::{json, refused};
 use onlinesettle::Dues;
-use onlineturns::Change;
 use onlineworks::{Done, Fault, Tx, Work};
 use rows::{Record, friend_mails, pvp_matches, pvp_ratings::PvpRating, pvp_scout_logs};
 
 fn debit(tx: &mut Tx<'_>, player: &str, amount: u32, req: &str) -> Work<Option<Done>> {
-    Ok(match onlineturns::change(tx, player, amount, false)? {
-        Change::Saved(_) => None,
-        Change::Missing => Some(err_done(req, 404, "NOT_FOUND", "Turn bank not found")),
-        Change::Insufficient => Some(err_done(req, 400, "INSUFFICIENT_TURNS", "Insufficient turns")),
-        Change::Invalid => return Err(Fault::BadRow),
-    })
+    if amount == 0 { return Err(Fault::BadRow); }
+    Ok(onlineturns::checked_change(tx, player, amount, false)?.err().map(|r| refused(&r, req)))
 }
 
 struct Player {
@@ -237,10 +232,7 @@ fn update(tx: &mut Tx<'_>, old: &PvpRating, outcome: u32, rating: u32) -> Work<(
 }
 
 fn wear(tx: &mut Tx<'_>, player: &str, hits: (u32, u32)) -> Work<Vec<Json>> {
-    Ok(onlinegear::degrade(tx, player, hits.0, hits.1, 1.0)?.into_iter().map(|l| object! {
-        "itemId": l.item_id, "amount": l.amount, "itemName": l.item_name, "newDurability": l.new_durability,
-        "maxDurability": l.max_durability, "isBroken": l.is_broken, "crossedWarningThreshold": l.crossed_warning_threshold
-    }).collect())
+    Ok(onlinegear::degrade(tx, player, hits.0, hits.1, 1.0)?.iter().map(onlinegear::loss).collect())
 }
 
 fn challenge(tx: &mut Tx<'_>, bout: &Bout<'_>, a: &PvpRating, b: &PvpRating, admin: bool, other: &Player, revenge: bool) -> Work<Done> {

@@ -36,6 +36,12 @@ pub struct Loss {
     pub crossed_warning_threshold: bool,
 }
 
+pub fn loss(l: &Loss) -> Json {
+    json::object! { "itemId": l.item_id.as_str(), "amount": l.amount, "itemName": l.item_name.as_str(),
+        "newDurability": l.new_durability, "maxDurability": l.max_durability, "isBroken": l.is_broken,
+        "crossedWarningThreshold": l.crossed_warning_threshold }
+}
+
 /// All 12 equipment slots in original creation order (player.types.ts:107).
 pub const ALL_SLOTS: [&str; 12] = [
     "head", "neck", "chest", "gloves", "belt", "legs",

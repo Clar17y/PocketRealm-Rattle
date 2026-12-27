@@ -40,7 +40,7 @@ pub(super) fn new_season(name: &str, starts: &str, ends: &str,
     overrides: &Option<Vec<(String, Vec<(String, f64)>)>>, features: &Option<Vec<String>>) -> Season {
     let values = overrides.as_ref().map(|groups| Json::Object(groups.iter().map(|(group, fields)| {
         let numbers = fields.iter().map(|(k, v)| {
-            let stored = if v.fract() == 0.0 { *v } else { format!("{v:.15e}").parse().unwrap_or(*v) };
+            let stored = onlineprogress::stored_number(*v).unwrap_or(*v);
             (k.clone(), Json::Number(stored))
         }).collect();
         (group.clone(), Json::Object(numbers))

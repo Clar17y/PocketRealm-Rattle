@@ -21,7 +21,7 @@ const COMBAT: &str = "SELECT json_build_object('id', t.id, 'playerId', t.player_
     FROM combat_template_slots s WHERE s.template_id = t.id), '[]'::json))::text \
     FROM combat_templates t WHERE t.player_id = $1 ORDER BY t.created_at";
 
-fn date(ms: i64) -> Work<String> { Ok(iso(u64::try_from(ms).map_err(|_| Fault::BadRow)?)) }
+use onlineturns::iso_ms as date;
 
 fn zone_events(tx: &mut Tx<'_>, current: Option<&str>) -> Work<Json> {
     let mut events = Vec::new();
@@ -46,15 +46,6 @@ fn pools(tx: &mut Tx<'_>, id: &str) -> Work<(Json, Json)> {
     let resources = object! { "stamina": energy(r.stamina), "mana": energy(r.mana),
         "lastStaminaRegenAt": date(r.stamina.last)?, "lastManaRegenAt": date(r.mana.last)? };
     Ok((hp, resources))
-}
-
-fn buffs(tx: &mut Tx<'_>, id: &str) -> Work<Json> {
-    let mut values = Vec::new();
-    for b in onlinegrowth::buffs(tx, id)? {
-        values.push(object! { "id": b.id, "buffType": b.kind, "remainingUses": b.remaining_uses as f64,
-            "bonusValue": b.bonus_value, "shopItemName": b.shop_item_name, "createdAt": date(b.created_at)? });
-    }
-    Ok(object! { "buffs": values })
 }
 
 impl Request {
@@ -88,7 +79,8 @@ impl Request {
         let combat = object! { "templates": list(tx.ask(COMBAT, &[&id])?)? };
         Ok(json(200, &object! {
             "turns": turns, "player": player, "skills": skills, "zones": map, "inventory": inventory, "equipment": equipment,
-            "hp": hp, "resources": resources, "skillPoints": talents, "buffs": buffs(tx, id)?, "expeditionCooldowns": cooldowns,
+            "hp": hp, "resources": resources, "skillPoints": talents,
+            "buffs": onlinebag::updates(tx, id, &[onlinebag::Field::Buffs])?, "expeditionCooldowns": cooldowns,
             "zoneEvents": events, "crafting": crafting, "templates": combat, "guild": guild
         }))
     }

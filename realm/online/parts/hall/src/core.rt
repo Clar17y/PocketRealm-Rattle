@@ -131,11 +131,8 @@ pub fn create_guild(
         return Ok(err(req_id, 400, "NAME_TAKEN", "Guild name or tag already taken"));
     }
 
-    match onlineturns::change(tx, player, CREATION_COST, false)? {
-        onlineturns::Change::Invalid => return Ok(err(req_id, 400, "INVALID_TURNS", "Turn spend amount must be a positive integer")),
-        onlineturns::Change::Missing => return Ok(err(req_id, 404, "NOT_FOUND", "Turn bank not found")),
-        onlineturns::Change::Insufficient => return Ok(err(req_id, 400, "INSUFFICIENT_TURNS", "Insufficient turns")),
-        onlineturns::Change::Saved(_) => {}
+    if let Err(r) = onlineturns::checked_change(tx, player, CREATION_COST, false)? {
+        return Ok(refused(&r, req_id));
     }
 
     let created = guild_rows::Guild {

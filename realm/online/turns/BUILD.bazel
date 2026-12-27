@@ -4,6 +4,7 @@ rattle_library(
     name = "onlineturns",
     deps = [
         "//bank:bank",
+        "//realm/api:api",
         "//realm/online/base:onlinebase",
         "//realm/online/works:onlineworks",
         "//regen:regen",

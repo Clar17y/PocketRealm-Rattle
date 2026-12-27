@@ -34,7 +34,7 @@ CASES = (
     ("bet", "casino", "bet-straight-0"),
 )
 
-LOCK = re.compile(rb"\b(?:FOR (?:NO KEY )?UPDATE|PG_(?:TRY_)?ADVISORY_XACT_LOCK)\b")
+LOCK = re.compile(rb"\b(?:FOR\s+(?:(?:NO\s+KEY\s+)?UPDATE|(?:KEY\s+)?SHARE)|PG_(?:TRY_)?ADVISORY_XACT_LOCK)\b")
 
 
 class Meter(Proxy):
@@ -59,6 +59,7 @@ class Meter(Proxy):
         # Parse complete messages across arbitrary TCP boundaries before forwarding the reply.
         pending = 0
         locked = False
+        locking = False
         buf = bytearray()
         while data := self.read(far):
             buf.extend(data)
@@ -77,8 +78,10 @@ class Meter(Proxy):
                             pending += 1
                             self.total += 1
                             self.held += locked
-                            locked |= bool(LOCK.search(field.upper()))
+                            locking = bool(LOCK.search(field.upper()))
                 elif kind == b"D":
+                    # An empty FOR SHARE probe for a running wheel takes no row lock.
+                    locked |= locking
                     self.rows += 1
                 elif kind in (b"C", b"E"):
                     # A View can fail the read-only check before PostgreSQL logs Execute.
