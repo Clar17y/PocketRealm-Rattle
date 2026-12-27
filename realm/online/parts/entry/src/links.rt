@@ -83,7 +83,8 @@ impl Request {
 
     fn deliver(&self, tx: &mut Tx<'_>, kind: Kind, email: &str, token: String, name: &str) -> Work<()> {
         if let Some(mail) = self.mail.clone() {
-            let letter = Letter::new(kind, email, token, name);
+            let key = crypto::random::array::<16>().map_err(|_| Fault::BadRow)?;
+            let letter = Letter::new(key, kind, email, token, name);
             tx.after_commit(move || mail.enqueue(letter))?;
         }
         Ok(())

@@ -75,14 +75,15 @@ impl Service {
         result.ok()
     }
 
-    pub fn post(&mut self, body: &[u8]) -> Option<u16> {
+    pub fn post(&mut self, key: [u8; 16], body: &[u8]) -> Option<u16> {
         let end = Instant::now().checked_add(Duration::from_secs(10))?;
         let socket = self.addresses(end)?.into_iter().find_map(|address| {
             TcpStream::connect_timeout(&address, end.saturating_duration_since(Instant::now())).ok()
         })?;
         let mut stream = TlsStream::connect(socket, self.config.clone(), Some(end)).ok()?;
         stream.set_deadline(Some(Instant::now().checked_add(Duration::from_secs(20))?));
-        write!(stream, "{}Content-Length: {}\r\n\r\n", self.header, body.len()).ok()?;
+        write!(stream, "{}Idempotency-Key: {:032x}\r\nContent-Length: {}\r\n\r\n",
+            self.header, u128::from_be_bytes(key), body.len()).ok()?;
         stream.write_all(body).ok()?;
         stream.flush().ok()?;
         response(stream)

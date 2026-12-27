@@ -114,7 +114,7 @@ impl Mailbox {
         while let Some(letter) = self.next() {
             let body = letter.body(&service.from, &service.app);
             for tries in 0..3 {
-                let status = service.post(&body).unwrap_or(0);
+                let status = service.post(letter.key, &body).unwrap_or(0);
                 if (200..300).contains(&status) { break; }
                 let wait = delay(status, tries);
                 if wait == 0 || !self.retry(wait) {
@@ -134,7 +134,7 @@ mod tests {
     #[test]
     fn admission_is_bounded_and_stops_with_the_server() {
         let queue = Mailbox(Arc::new(Queue::default()));
-        let letter = || Letter::new(Kind::Verify, "fixture", String::new(), "");
+        let letter = || Letter::new([0; 16], Kind::Verify, "fixture", String::new(), "");
         for _ in 0..257 { queue.enqueue(letter()); }
         assert_eq!(queue.lock().letters.len(), 256);
         assert!(queue.next().is_some());

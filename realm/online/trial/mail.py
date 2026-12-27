@@ -88,8 +88,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         box = self.server
         data = self.rfile.read(int(self.headers['Content-Length']))
+        key = self.headers.get('Idempotency-Key', '')
         if (self.path != '/emails' or self.headers.get('Authorization') != 'Bearer ' + KEY
-                or self.headers.get('Content-Type') != 'application/json' or self.connection.version() != 'TLSv1.3'):
+                or self.headers.get('Content-Type') != 'application/json' or self.connection.version() != 'TLSv1.3'
+                or not re.fullmatch('[0-9a-f]{32}', key) or key.encode() in data or box.keys.setdefault(key, data) != data):
             box.failed = True
         index = len(box.letters)
         box.times.append(time.monotonic())
@@ -130,14 +132,15 @@ def service(path, *plan, certificate='valid', old=False, stranger=False):
     context.load_cert_chain(path / (certificate + '.crt'), path / 'host.key')
     with HTTPS(('127.0.0.1', 0), Handler) as box:
         box.context, box.plan, box.release = context, plan, Event()
-        box.times, box.letters = [], []
+        box.times, box.letters, box.keys = [], [], {}
         thread = Thread(target=box.serve_forever, args=(.05,), daemon=True)
         thread.start()
         try:
             settings = dict(RESEND_API_KEY=KEY, RESEND_URL=f'https://localhost:{box.server_port}/emails',
                             EMAIL_FROM=FROM, APP_URL=APP, SSL_CERT_FILE=path / ('other-ca.crt' if stranger else 'issuer.crt'))
             yield box, settings
-            assert not box.failed
+            # A repeat keeps the key of its letter, and no two letters share one.
+            assert not box.failed and len(set(box.keys.values())) == len(box.keys)
         finally:
             box.release.set()
             box.shutdown()
@@ -318,7 +321,7 @@ def certificates(path):
 
 
 def failures(path):
-    plan = [401, 429, 429, 200, 500, 500, 500, 'break', 'large', 'hold', 200]
+    plan = [401, 429, 409, 200, 500, 500, 500, 'break', 'large', 'hold', 200]
     with service(path, *plan) as (box, settings), audit() as log:
         with server(PROGRAM, log=log, **settings) as s:
             for i in range(10, 17):
@@ -331,7 +334,7 @@ def failures(path):
             assert 19 <= box.times[-1] - box.times[-2] < 26
         assert [line for line in logs(log).splitlines() if line.startswith('Mail:')] == [
             'Mail: 401', 'Mail: 500', 'Mail: 0', 'Mail: 0', 'Mail: 0']
-    print('401, 429 twice then 200, 500 three times, early EOF, over 64 KiB and timeout', flush=True)
+    print('401, 429 and 409 then 200, 500 three times, early EOF, over 64 KiB and timeout', flush=True)
 
 
 def commits(path):
