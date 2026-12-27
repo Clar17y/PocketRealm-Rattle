@@ -241,6 +241,7 @@ enum Saved {
 #[derive(Default)]
 struct State {
     pending: Option<(String, Saved)>,
+    committed: bool,
     merged: usize,
     failures: Vec<(String, String)>,
 }
@@ -248,6 +249,7 @@ struct State {
 impl State {
     fn accept(&mut self) -> Work<Option<Done>> {
         let (_, saved) = self.pending.take().ok_or(Fault::BadRow)?;
+        self.committed = true;
         match saved {
             Saved::Board => {}
             Saved::Transferred => self.merged = self.merged.saturating_add(1),
@@ -270,7 +272,10 @@ impl State {
 
     fn commit(&mut self, tx: &mut Tx<'_>, receipt: String, saved: Saved) -> Work<Option<Done>> {
         self.pending = Some((receipt, saved));
-        tx.ask(COMMIT, &[])?;
+        if let Err(fault) = tx.ask(COMMIT, &[]) {
+            if !matches!(fault, Fault::Db(Trouble::Lost)) { self.pending = None; }
+            return Err(fault);
+        }
         self.accept()
     }
 }
@@ -305,6 +310,10 @@ pub(super) struct Portion {
 impl Portion {
     pub fn new(id: String, since: Instant) -> Self {
         Self { id, since, state: RefCell::new(State::default()) }
+    }
+
+    pub fn may_have_saved(&self) -> bool {
+        self.state.try_borrow().map_or(true, |state| state.committed || state.pending.is_some())
     }
 
     pub fn run(&self, tx: &mut Tx<'_>, office: &Office) -> Work<Done> {
@@ -348,7 +357,6 @@ impl Portion {
                 Ok(None) => match state.commit(tx, receipt, Saved::Transferred) {
                     Ok(_) => continue,
                     Err(Fault::Db(Trouble::Refused(_))) => {
-                        state.pending = None;
                         tx.ask(ROLLBACK, &[])?;
                         "commit refused".to_string()
                     }

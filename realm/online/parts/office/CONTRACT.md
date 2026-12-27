@@ -97,6 +97,10 @@ The merge uses the worker connection in `Mode::One` with explicit transaction bo
 Planning, each pair, failure records and the final report have separate receipts. The action holds
 a pending receipt and outcome across worker retries. Before continuing on a fresh connection it
 probes the receipt by unique insertion in a rolled-back transaction. Only confirmed commits count.
+If the worker gives up with a receipt still unresolved or a portion already committed, the answer
+is 500 `RESULT_UNKNOWN`. A fresh merge of an archived season returns 500 `INTERNAL_ERROR`
+without another transfer or audit, as in the original. A retry of the same request can still
+recover its saved final reply from the receipt.
 The season row and the fresh participant check protect against other administrators between commits.
 After a process crash the next request sees only surviving characters. The original request's final
 audit can be absent if the process stopped before its reporting transaction.

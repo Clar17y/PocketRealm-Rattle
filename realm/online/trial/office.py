@@ -387,12 +387,22 @@ def backlog(s, meter, pool):
 
 class CutReply(Proxy):
     skip = None
+    outage = False
+    acknowledge = False
 
     def down(self, far, near):
         while data := self.read(far):
+            if self.plan == "closed":
+                break
             if self.skip is not None and b"COMMIT\0" in data:
                 if not self.skip:
                     self.skip = None
+                    if self.outage:
+                        self.plan = "closed"
+                    if self.acknowledge:
+                        # Deliver COMMIT, then lose the next statement's reply.
+                        self.write(near, data)
+                        continue
                     break
                 self.skip -= 1
             self.write(near, data)
@@ -421,6 +431,65 @@ def lost_transfer(program):
             assert sql(f"""SELECT count(*) FROM activity_logs
                            WHERE result->>'seasonId'='{key}' AND result->>'action'='merge_season'""") == [["1"]]
     print("lost character and final audit COMMIT replies, no double credit or audit")
+
+
+def merge_outage(program):
+    cut = CutReply()
+    cut.outage = True
+    answers = []
+    with server(program, cut.url, WORKERS=1) as app:
+        client(app)
+        # A definite refusal of the first COMMIT leaves no pending receipt and no earlier work.
+        sql("""INSERT INTO seasons(id,name,status,starts_at,ends_at)
+                   VALUES ('refused','Refused','ended',now()-interval '1 day',now());
+               CREATE FUNCTION rattle.refuse_board() RETURNS trigger LANGUAGE plpgsql AS $$
+                   BEGIN RAISE EXCEPTION 'cancel' USING ERRCODE='57014'; END $$;
+               CREATE CONSTRAINT TRIGGER refuse_board AFTER INSERT ON rattle.season_board
+                   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.season_id='refused')
+                   EXECUTE FUNCTION rattle.refuse_board()""")
+        try:
+            status, body, _ = app.ask("POST", SEASONS + "/refused/merge", ADMIN)
+            assert (status, body["error"]["code"]) == (503, "BUSY"), body
+            assert not sql("SELECT 1 FROM rattle.season_board WHERE season_id='refused'")
+        finally:
+            sql("DROP TRIGGER refuse_board ON rattle.season_board; DROP FUNCTION rattle.refuse_board()")
+
+        # An ended legacy season needs a board. Then come two transfers and the final report.
+        for i, (skip, acknowledge) in enumerate(((0, False), (1, False), (1, True), (3, False))):
+            key = f"offline{i}"
+            path = SEASONS + "/" + key + "/merge"
+            first = 60 + 2*i
+            sql(f"""INSERT INTO seasons(id,name,status,starts_at,ends_at)
+                    VALUES ('{key}','{key}','ended',now()-interval '1 day',now());
+                    INSERT INTO players(id,account_id,username,season_id,gold) VALUES
+                    ('{key}a','account-{first}','Alpha{i}','{key}',35),
+                    ('{key}b','account-{first+1}','Beta{i}','{key}',42)""")
+            cut.skip, cut.acknowledge = skip, acknowledge
+            status, body, _ = app.ask("POST", path, ADMIN)
+            assert cut.skip is None and cut.plan == "closed"
+            cut.plan = None
+            answers.append((status, body["error"]["code"]))
+            print(key, "commit", skip+1, "acknowledged", acknowledge, answers[-1], flush=True)
+
+            def saved(count, closed):
+                assert sql(f"SELECT score FROM rattle.season_board WHERE season_id='{key}' AND category=''") == [["0"]]
+                assert sql(f"SELECT count(*) FROM season_archives WHERE season_id='{key}'") == [[str(count)]]
+                assert sql(f"SELECT count(*) FROM players WHERE season_id='{key}'") == [[str(2-count)]]
+                assert sql(f"SELECT gold FROM players WHERE id IN ('{player(first)}','{player(first+1)}') ORDER BY id") == [
+                    ["35" if count else "0"], ["42" if count == 2 else "0"]]
+                assert sql(f"SELECT status FROM seasons WHERE id='{key}'") == [["archived" if closed else "ended"]]
+                assert sql(f"""SELECT count(*) FROM activity_logs
+                               WHERE result->>'seasonId'='{key}' AND result->>'action'='merge_season'""") == [[str(int(closed))]]
+
+            saved(min(skip, 2), skip == 3)
+            if skip == 3:
+                status, body, _ = app.ask("POST", path, ADMIN)
+                assert (status, body["error"]["code"]) == (500, "INTERNAL_ERROR"), body
+            else:
+                result = post(app, path)
+                assert result["merged"] == 2-skip and not result["errors"], result
+            saved(2, True)
+    assert answers == [(500, "RESULT_UNKNOWN")] * 4, answers
 
 
 def isolated(s, pool):
@@ -755,6 +824,9 @@ def main(program):
                       WHERE c.connamespace='rattle'::regnamespace AND target.relnamespace='public'::regnamespace"""), \
         "private foreign key prevents the public table reset"
     seed()
+    if "outage" in sys.argv[2:]:
+        merge_outage(program)
+        return
     if "integration" in sys.argv[2:]:
         integration(program)
         return
@@ -771,6 +843,7 @@ def main(program):
             isolated(app, pool)
             late_portion(app)
         lost_transfer(program)
+        merge_outage(program)
         return
     proxy = Proxy()
     with server(program, proxy.url, WORKERS=4) as s, server(program, WORKERS=4) as other, ThreadPoolExecutor(20) as pool:
