@@ -25,6 +25,18 @@ class Script(unittest.TestCase):
         self.assertEqual(done.returncode, code, done.stderr)
         return done
 
+    def test_only_a_folder_of_its_own_is_emptied(self):
+        work = self.box / "pocketrealm-verify"
+        for folder in (self.box, work):
+            for name in ("tree", "bin", "postgres", "cache"):
+                (folder / name).mkdir(parents=True)
+                (folder / name / "file").touch()
+        done = self.run_script('SERVER_WORK=$1 workplace\nprintf %s "$box"')
+        self.assertEqual(Path(done.stdout).name, work.name)
+        self.assertEqual(sorted(p.name for p in self.box.iterdir()), ["bin", "cache", work.name, "postgres", "tree"])
+        self.assertEqual([p.name for p in work.iterdir()], ["cache"])
+        self.run_script("SERVER_WORK=$1/missing workplace", code=1)
+
     # Like docker exec -i, the stand-in for the lab reads all the input that it can get.
     LAB = '''record() { printf 'admin\\ndraining\\n'; }
              python3() {

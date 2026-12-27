@@ -417,7 +417,8 @@ pub fn signup(tx: &mut Tx<'_>, encounter_id: &str, player_id: &str, auto_sign_up
         }.create(tx, &["current_stamina", "current_mana", "status", "auto_sign_up"])?
     };
 
-    if enc.status == "waiting" {
+    // A late order can find its place in a round that has been played and left nobody standing.
+    if enc.status == "waiting" && participant.round_number == next_round {
         tx.ask("UPDATE boss_encounters SET status='in_progress' WHERE id=$1::text", &[&encounter_id])?;
     }
 

@@ -243,7 +243,7 @@ def trial_results(text):
             if observed != RECOVERY[cmd]:
                 raise ValueError(f"missing or repeated recovery result in {cmd}")
             result["recovery"][cmd] = observed
-        if script in ("check.py", "people.py", "rounds.py"):
+        if script in ("check.py", "people.py", "hall.py", "rounds.py"):
             cases[script] = CASE_OK.findall(part)
             if script == "check.py":
                 result["core"] = core_results(part)
@@ -291,7 +291,8 @@ def faults(text):
     if (storm["players"], storm["seed"], storm["kills"]) != (40, 51, 2):
         raise ValueError("wrong storm control run")
     if (sorted(re.findall(r"^caught (\w+) [1-9]\d*$", text, re.M)) != plan["storm.py"]
-            or sorted(re.findall(r"^(\w+) detected by (\w+)$", text, re.M)) != sorted(plan["check.py"].items())
+            or sorted(re.findall(r"^(\w+) detected by (\w+)$", text, re.M))
+            != sorted([*plan["check.py"].items(), *plan["rounds.py"].items()])
             or text.splitlines().count("letter detected by deferred refusal") != 1
             or re.findall(r"^settlement (.+)$", text, re.M) != ["clean", *(f"{key} detected" for key in plan["settle.py"])]
             or sorted(f"{c}/{k}" for c, k in re.findall(r"^refused ([\w/]+) ([\w.]+)$", text, re.M)) != sorted(plan["proof"])
@@ -339,7 +340,11 @@ def observe(runs):
     totals = replay([line for _, path in runs for line in named.records(path)], groups, suites)
     logs = {}
     for commit, path in runs:
-        logs.setdefault(commit, {}).update({part.name: digest(part) for part in named.files(path)})
+        files = logs.setdefault(commit, {})
+        for part in named.files(path):
+            if part.name in files:
+                raise ValueError(f"two logs of {commit} are named {part.name}")
+            files[part.name] = digest(part)
     return {"suites": totals, "differences": digest(named.DEFAULT),
             "runs": [{"commit": commit, "logs": files} for commit, files in logs.items()]}
 
@@ -416,7 +421,7 @@ def baseline():
     capacity = one(r"The (\d+)-player capacity", (REALM / "online/parts/rounds/CONTRACT.md").read_text(encoding="utf8"))
     sample = read(RESULTS / "storm-sample.json")
     if [len(run["expedition_busy_seconds"]) for run in sample] != [2, 0] or any(
-            run["players"] != 40 or run["seed"] != 51 for run in sample):
+            (run["players"], run["seed"], run["commit"]) != (40, 51, sample[0]["commit"]) for run in sample):
         raise ValueError("expected the busy expedition sample and its repeat")
     website = read(RESULTS / "website-sample.json")
     if set(website["chapters"]) != set(CHAPTERS):

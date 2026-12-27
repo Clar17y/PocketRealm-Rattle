@@ -190,7 +190,7 @@ def render(base, records):
                       OTHER=core["other_actions"], SLOWEST=core["slowest_ms"], UNKNOWN=core["unknown_seconds"],
                       ENDED=core["ended"], ASKED=f"{core['asked']:,}", SAVED=f"{core['saved']:,}",
                       BUSY=core["asked"] - core["saved"],
-                      EQUAL=values["STEPS"] - values["CHANGED"],
+                      EQUAL=sum(suite["steps"] - suite["changed"] for suite in data["replay"].values()),
                       STORM=", ".join(f"{s['players']} players made {s['requests']} requests (slowest {s['maximum']} s)"
                                      for s in trial["storm"]),
                       WEEKLY=max(trial["scale"][-2]["weekly_seconds"]), MERGE=max(p["seconds"] for p in trial["merge"]),

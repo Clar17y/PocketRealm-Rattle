@@ -1,17 +1,19 @@
 //! Which orders came too late. An order names a run or a boss, never the room or the round, and it can wait on
-//! the board behind somebody who changes just that. The book remembers every step between its admission and its
-//! turn. It belongs to one process, like the board. Another process is only seen through the database.
+//! the board behind somebody who changes just that. The book remembers every step that was saved between its
+//! admission and its turn. It belongs to one process, like the board. Another process is only seen through the database.
 use onlineworks::{Tx, Work};
-use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
+use std::thread;
+use std::time::Duration;
 
 #[derive(Default)]
 struct Entry {
     orders: usize,
     /// Steps with an open transaction or a COMMIT whose end nobody knows yet.
     open: usize,
-    steps: u64,
+    /// Steps that were saved, or that nobody could find out about.
+    saved: u64,
 }
 
 static BOOK: Mutex<BTreeMap<String, Entry>> = Mutex::new(BTreeMap::new());
@@ -29,23 +31,27 @@ fn book<T>(key: &str, change: impl FnOnce(&mut Entry) -> T) -> T {
     result
 }
 
-pub struct Order { key: String, seen: Option<u64>, late: Cell<Option<bool>> }
+pub struct Order { key: String, seen: u64 }
 
 impl Order {
     pub fn admit(key: String) -> Self {
         let seen = book(&key, |e| {
             e.orders = e.orders.saturating_add(1);
-            if e.open == 0 { Some(e.steps) } else { None }
+            e.saved
         });
-        Self { key, seen, late: Cell::new(None) }
+        Self { key, seen }
     }
 
-    /// Ask this with the row held and before the own step. The answer holds for every repeat of the transaction.
+    /// Ask this with the row held and before the own step. Whoever took an open step has let go of the row, so the
+    /// database knows how it ended, and the news is on its way. If that takes a second the answer to a COMMIT was
+    /// lost. Then the step counts, because it can be saved.
     pub fn late(&self) -> bool {
-        if let Some(late) = self.late.get() { return late; }
-        let late = self.seen != book(&self.key, |e| Some(e.steps));
-        self.late.set(Some(late));
-        late
+        for _ in 0..500 {
+            let (open, saved) = book(&self.key, |e| (e.open, e.saved));
+            if open == 0 || saved != self.seen { return saved != self.seen; }
+            thread::sleep(Duration::from_millis(2));
+        }
+        true
     }
 }
 
@@ -53,40 +59,52 @@ impl Drop for Order {
     fn drop(&mut self) { book(&self.key, |e| e.orders = e.orders.saturating_sub(1)); }
 }
 
-struct Step(String);
+/// A step counts unless somebody knows that it was undone.
+struct Step { key: String, undone: bool }
 
 impl Step {
     fn begin(key: String) -> Self {
-        book(&key, |e| {
-            e.open = e.open.saturating_add(1);
-            e.steps = e.steps.wrapping_add(1);
-        });
-        Self(key)
+        book(&key, |e| e.open = e.open.saturating_add(1));
+        Self { key, undone: false }
     }
+
+    fn undo(mut self) { self.undone = true; }
 }
 
 impl Drop for Step {
-    fn drop(&mut self) { book(&self.0, |e| e.open = e.open.saturating_sub(1)); }
+    fn drop(&mut self) {
+        book(&self.key, |e| {
+            e.open = e.open.saturating_sub(1);
+            if !self.undone { e.saved = e.saved.wrapping_add(1); }
+        });
+    }
 }
 
 /// For the end of a transaction that changes what the key names, once. Whoever can see the change finds the step here.
 pub fn step(tx: &mut Tx<'_>, key: String) -> Work<()> {
     let step = Step::begin(key);
-    tx.after_commit(move || drop(step))
+    tx.if_undone(move || step.undo())
 }
 
 #[cfg(test)]
 #[test]
-fn steps_count_from_admission_to_turn() {
+fn saved_steps_count_from_admission_to_turn() {
     let cave = || run("cave");
-    let (first, second, other) = (Order::admit(cave()), Order::admit(cave()), Order::admit(run("nest")));
+    let (first, other) = (Order::admit(cave()), Order::admit(run("nest")));
     assert!(!first.late());
     let step = Step::begin(cave());
-    // The own step makes no repeat late.
-    assert!(!first.late() && second.late() && !other.late());
+    let second = Order::admit(cave());
+    // Nobody hears how it ended.
+    assert!(first.late() && !other.late());
+    // Nothing has changed, neither for them nor for the repeat of the same order.
+    let news = thread::spawn(move || { thread::sleep(Duration::from_millis(20)); step.undo(); });
+    assert!(!first.late() && !second.late());
+    news.join().unwrap();
+    let step = Step::begin(cave());
     let third = Order::admit(cave());
     drop(step);
-    assert!(third.late() && !Order::admit(cave()).late());
+    assert!(first.late() && second.late() && third.late() && !other.late());
+    assert!(!Order::admit(cave()).late());
     drop((first, second, third));
     assert!(!BOOK.lock().unwrap().contains_key("run/cave"));
     assert!(!Order::admit(cave()).late());

@@ -2,7 +2,7 @@
 
 import base64
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import gzip
 import hashlib
 import http.client
@@ -11,10 +11,11 @@ from pathlib import Path
 import resource
 import socket
 import sys
+from tempfile import TemporaryFile
 import time
 import uuid
 
-from check import Server, server
+from check import Server, server, sql
 
 
 LIVE = b"GET /health/live HTTP/1.1\r\nHost: a\r\n\r\n"
@@ -222,11 +223,44 @@ def concurrency(s):
     assert after < before + 128 * 1024
 
 
+@contextmanager
+def open_files(number):
+    """A server gets the limit that this process has when it starts."""
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    resource.setrlimit(resource.RLIMIT_NOFILE, (number, hard))
+    try:
+        yield
+    finally:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+
+
+def few_files(program):
+    """200 files leave 158 places beside those for 8 workers, 2 password threads and 32 others."""
+    with TemporaryFile("w+") as log, ExitStack() as stack:
+        with open_files(200):
+            s = Server(program, log=log, PER_ADDRESS=4096)
+        stack.callback(s.stop)
+        s.ready()
+        for _ in range(400):
+            stack.enter_context(connect(s))
+        # Every worker has to open its connection again.
+        assert len(sql("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE pid<>pg_backend_pid() "
+                       "AND datname=current_database()")) >= 8
+        s.ready()
+        for _ in range(40):
+            assert s.ask("GET", "/health/ready")[0] == 200
+        held = len(list(Path(f"/proc/{s.process.pid}/fd").iterdir()))
+        log.seek(0)
+        said = log.read()
+        assert "158 CONNECTIONS at a time instead of 4096" in said and 158 <= held < 200, (said, held)
+    print("400 peers at a limit of 200 open files left room for the database")
+
+
 if __name__ == "__main__":
     # Raise before spawning so that the listener can hold the same number of sockets.
-    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
-    if soft < 2200:
-        resource.setrlimit(resource.RLIMIT_NOFILE, (2200, hard))
+    if resource.getrlimit(resource.RLIMIT_NOFILE)[0] < 2200:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (2200, resource.getrlimit(resource.RLIMIT_NOFILE)[1]))
+    few_files(sys.argv[1])
     with server(sys.argv[1]) as instance:
         addresses(instance)
     # All of the many connections come from one address.

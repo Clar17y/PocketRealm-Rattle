@@ -30,7 +30,8 @@ entire change, including rewards, and the board delivers messages after commit.
 * Boss signup costs 200 turns. Updating a signup changes its automatic renewal preference without a
   second debit. A second click that waited while the round was played keeps the place of the first one and
   pays nothing, because the original takes the round on arrival. One that asks for automatic renewal goes
-  on to the next round, as the renewal would. A new 65th fighter receives 409 `ROUND_FULL` before any
+  on to the next round, as the renewal would. If the first one failed, the second one signs up like any other.
+  A new 65th fighter receives 409 `ROUND_FULL` before any
   debit. A round without signups stays open. A living automatic participant with sufficient turns can join
   the next round while the fight continues. Each represented guild receives 10 XP per round, once even with
   multiple fighters.
@@ -42,9 +43,11 @@ entire change, including rewards, and the board delivers messages after commit.
   abandonment, bot fill, cooldown reset, shop purchases and gear grants are atomic. Active and detail
   reads can close recruitment or play due rounds.
 * One force-round plays at most one round and one auto-resolve clears at most one room, the one that was
-  open when the server admitted the order after its guards. `orders.rt` counts every step of a run: a round,
-  a start, the end of recruitment and an abandonment, by whomever, also by the clock, and also a step whose
-  COMMIT is still under way. After a step between admission and turn auto-resolve returns 409
+  open when the server admitted the order after its guards. `orders.rt` counts every saved step of a run: a round,
+  a start, the end of recruitment and an abandonment, by whomever, also by the clock. The COMMIT of a step can
+  be under way when an order comes. The order asks about it when it holds the run, and waits up to a second for
+  the end. A step that was rolled back counts for nobody. One whose end stays unknown counts, because it can be
+  saved. After a step between admission and turn auto-resolve returns 409
   `CONCURRENT_MODIFICATION` and force-round reports the progress. Only a missing run (404) and a missing
   right (403) come before that. Other commands and refused orders overtake nobody. The original compares
   with what it read on arrival, where a run that was not active yet gets 400 `NOT_ACTIVE`.
@@ -87,4 +90,6 @@ including a boss kill, a wipe, a forced expedition round and five room clears. T
 `rounds.py` checks the transaction boundaries separately, including contention and lost commits.
 Its trials `twice`, `behind_clock`, `behind_page`, `during` and `signup_twice` hold the first order back
 until the second one waits, and count rounds, rooms and turns. `beside` shows a harmless command in front.
+In `undone_auto`, `undone_force` and `signup_undone` the first order has done its work when the database refuses
+its last lock, and the second one finds everything as it was.
 SQL, network delivery and comparison with the original are runtime checks.

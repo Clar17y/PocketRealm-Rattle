@@ -1,6 +1,7 @@
 """One address floods the rankings while the weekly job runs with many characters. Real clock, real timers."""
 from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor
+from http.client import HTTPException
 from itertools import cycle
 from statistics import median
 import sys
@@ -65,7 +66,12 @@ def crowd(s):
     stop, answers = Event(), {"flood": [], "play": [], "visitor": []}
 
     def ask(name, address, path, who=None):
-        status, _, seconds = s.ask("GET", path, who, headers={"x-forwarded-for": address})
+        start = time.monotonic()
+        try:
+            status, _, seconds = s.ask("GET", path, who, headers={"x-forwarded-for": address})
+        except (OSError, HTTPException, ValueError) as error:
+            # Whoever gets no answer counts too, or nobody would notice.
+            status, seconds = type(error).__name__, time.monotonic()-start
         answers[name].append((status, seconds))
 
     def flood():
@@ -93,7 +99,7 @@ def crowd(s):
         for thread in threads:
             thread.join()
         for name, got in answers.items():
-            slow = sorted(seconds for _, seconds in got)
+            slow = sorted(seconds for _, seconds in got) or [0]
             busy = sum(status == 503 for status, _ in got)
             print(name, len(got), "answers,", busy, "busy, median", round(median(slow), 3), "slowest", round(slow[-1], 3), "s", flush=True)
 
@@ -117,15 +123,21 @@ def flooded(program, n):
     with tempfile.TemporaryFile("w+") as log:
         with server(program, log=log, ONLINE_TRIAL=0) as s:
             with crowd(s) as answers:
+                start = time.monotonic()
                 together, wait = finish(2*alone+PATIENCE)
                 print("weekly job in the flood", round(together, 1), "s, longest wait", round(wait, 1), "s", flush=True)
                 end_season(s)
+                lasted = time.monotonic()-start
         log.seek(0)
         failed = [line for line in log if " background " in line]
     assert not failed, failed
     # Behind the visitors a piece would wait as long as they do.
     assert wait < gap+PATIENCE, (gap, wait)
     assert {status for got in answers.values() for status, _ in got} <= {200, 503}, answers
+    # The two others asked all the time, and the flood filled the queue.
+    pressed = sum(status == 503 or seconds > 1 for status, seconds in answers["flood"])
+    counts = len(answers["play"]), len(answers["visitor"]), pressed
+    assert counts[0] > lasted/2-1 and counts[1] > lasted/(1+PATIENCE+STATEMENT)-1 and pressed >= 20, (lasted, counts)
     assert all(status == 200 and seconds < 1 for status, seconds in answers["play"]), answers["play"]
     assert all(seconds < PATIENCE+(STATEMENT if status == 200 else 1) for got in answers.values() for status, seconds in got)
 

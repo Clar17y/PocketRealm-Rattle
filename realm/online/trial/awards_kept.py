@@ -1,4 +1,4 @@
-"""Kept ranking pages. They ask no statement, name nobody who asks, grow old in time and leave after payouts and season steps.
+"""Kept ranking pages. They ask the database nothing, name nobody who asks, grow old in time and leave after payouts and season steps.
 
 With a number of characters as the second argument it measures what a page and an own place cost."""
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -20,10 +20,11 @@ TOP, LOW, ADMIN = player(10), player(500), player(97)
 
 
 class Count(Proxy):
-    """Counts calculations. Without kept statements each one sends its text."""
-    boards = 0
+    """Counts messages of both sides, and calculations. Without kept statements each one sends its text."""
+    messages = boards = 0
 
     def write(self, stream, data):
+        self.messages += 1
         self.boards += data.count(b"ranked AS MATERIALIZED")
         super().write(stream, data)
 
@@ -63,11 +64,12 @@ def no_statement(program):
     with server(program, count.url, KEPT_STATEMENTS=0) as s:
         first = {path: get(s, path) for path in BOARDS}
         with held("players,guilds,player_crowns,player_skills"):
-            start = time.monotonic()
+            messages, start = count.messages, time.monotonic()
             assert {path: get(s, path, address=2) for path in BOARDS} == first
             assert get(s, "crowns?limit=2", address=3) == {**first["crowns"], "entries": first["crowns"]["entries"][:2]}
             assert get(s, "character_level?around_me=true&seasonId=permanent", address=3) == first["character_level"]
             seconds = time.monotonic()-start
+            assert count.messages == messages, count.messages-messages
         # Invented seasons cost no calculation and push no page out.
         boards = count.boards
         with ThreadPoolExecutor(8) as pool:

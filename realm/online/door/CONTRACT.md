@@ -12,7 +12,7 @@ All HTTP polling replies, including errors and preflight, carry `cache-control: 
 The listener and all sockets are nonblocking. One epoll batch takes at most 256 events.
 Accept at most 64 peers per listener event. On resource failure pause the listener until
 the next sweep. A read takes up to 16 KiB and a write up to 64 KiB. The defaults are
-4,096 clients, 75 seconds of idle time, 10 seconds for a whole request and for each part
+4,096 clients (`Limits::clients`, set by `CONNECTIONS`), 75 seconds of idle time, 10 seconds for a whole request and for each part
 of an answer that the client takes, and two minutes for a whole answer.
 After four immediate replies a busy pipeline yields to epoll. The combined length
 of buffered responses, partial bodies and unfinished live messages (Door::hold) above each

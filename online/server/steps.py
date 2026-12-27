@@ -37,6 +37,10 @@ def fingerprint(files):
 
 
 def inputs():
+    # The hosting guide puts the finished program and the CA bundle of the machine into the checkout.
+    made = {HERE / "REPORT.md", *(REALM / "online/hosting" / name for name in ("online", "ca-certificates.crt"))}
+    # No step reads the measured speed. What check.py and the tests need from a text they read again for each change.
+    apart = {RESULTS, REFERENCE / "measurements"}
     files = []
     # Include game kernels and the build rules as well as trial and lab inputs.
     for path in ROOT.glob("*/BUILD.bazel"):
@@ -46,7 +50,7 @@ def inputs():
                     files.append((item.relative_to(ROOT).as_posix(), item))
     for tree in (REALM, REFERENCE, ROOT / "online/postgres", HERE):
         for path in tree.rglob("*"):
-            if path.is_file() and path.suffix != ".pyc" and RESULTS not in path.parents and path != HERE / "REPORT.md":
+            if path.is_file() and path.suffix not in {".pyc", ".md"} and path not in made and not apart.intersection(path.parents):
                 files.append((tree.name + "/" + path.relative_to(tree).as_posix(), path))
     for path in (ROOT / "scripts/verify-server.sh", ROOT / "scripts/common.sh", ROOT / "MODULE.bazel",
                  ROOT / "BUILD.bazel", ROOT / ".bazelversion", ROOT / "online/sandbox.py",
@@ -166,7 +170,7 @@ def assignment(script, name):
 
 
 def trial_cases():
-    cases = {file: [test.id for test in assignment(file, "TESTS").elts] for file in ("check.py", "people.py")}
+    cases = {file: [test.id for test in assignment(file, "TESTS").elts] for file in ("check.py", "people.py", "hall.py")}
     cases["rounds.py"] = [key.value for key in assignment("rounds.py", "TESTS").keys]
     cases["statements.py"] = [label for label, _, _ in ast.literal_eval(assignment("statements.py", "CASES"))]
     if any(not names or len(set(names)) != len(names) for names in cases.values()):

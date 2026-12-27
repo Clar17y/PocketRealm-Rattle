@@ -15,6 +15,7 @@ import check
 import controls
 import exercise
 import record
+import steps
 from steps import REALM, RECOVERY, RESULTS, STEPS, digest, expected, named, read, stated, trial_cases, trials
 
 
@@ -54,7 +55,7 @@ def trial_log():
         script = cmd.split()[0]
         log.append("BEGIN " + cmd)
         log.extend(RECOVERY.get(cmd, []))
-        if script in ("check.py", "people.py", "rounds.py"):
+        if script in ("check.py", "people.py", "hall.py", "rounds.py"):
             for name in cases[script]:
                 if script == "check.py":
                     log.extend(CORE.get(name, []))
@@ -177,6 +178,11 @@ class Records(unittest.TestCase):
             self.assertEqual(record.observe(record.dated([f"one={full}", f"two={storm}"]))["runs"],
                              [{"commit": "one", "logs": {path.name: digest(path) for path in (full, out)}},
                               {"commit": "two", "logs": {storm.name: digest(storm)}}])
+            (desk / "again").mkdir()
+            again = (desk / "again" / storm.name)
+            again.write_text("another run")
+            with self.assertRaisesRegex(ValueError, "two logs of two are named storm.txt"):
+                record.observe(record.dated([f"two={storm}", f"two={again}"]))
             sample = record.storm_sample("two", storm)
             self.assertEqual((sample["commit"], sample["log"]), ("two", digest(storm)))
         observed = read(RESULTS / "observations.json")
@@ -193,6 +199,19 @@ class Records(unittest.TestCase):
             archives.glob.return_value = [p for p in record.ARCHIVES.glob("*.json.gz") if p.name != "ranks.json.gz"]
             with self.assertRaisesRegex(ValueError, "ranks"):
                 record.catalogue(expected())
+
+    def test_installed_files_texts_and_speed_are_no_inputs(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            for name in ("realm/online/hosting/online", "realm/online/hosting/ca-certificates.crt", "realm/online/HOSTING.md",
+                         "realm/online/hosting/Dockerfile", "lab/measurements/1.json", "lab/bench.mjs"):
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).touch()
+            with patch.multiple(steps, ROOT=root, REALM=root / "realm", REFERENCE=root / "lab", HERE=root / "here",
+                                fingerprint=lambda files: [name for name, _ in files]):
+                names = steps.inputs()
+        self.assertEqual([name for name in names if name.startswith(("realm/", "lab/"))],
+                         ["realm/online/hosting/Dockerfile", "lab/bench.mjs"])
 
     def test_missing_suite(self):
         self.assertEqual(len(record.replay(self.lines, self.groups, self.suites)), 2)
@@ -315,7 +334,7 @@ class Records(unittest.TestCase):
             self.assertIn(f"app/src/{root}.rt", plan["harmless"])
         log = ["harmless " + package for package in plan["harmless"]]
         log += ["refused " + " ".join(name.rsplit("/", 1)) for name in plan["proof"]]
-        log += [f"{fault} detected by {case}" for fault, case in plan["check.py"].items()]
+        log += [f"{fault} detected by {case}" for script in ("check.py", "rounds.py") for fault, case in plan[script].items()]
         log += ["letter detected by deferred refusal"]
         log += ["settlement clean", "settlement twice detected", "settlement reverse detected"]
         log += storm_log()
@@ -339,6 +358,7 @@ class Records(unittest.TestCase):
             "wake": "TimeoutExpired(['./bin/faulty'], 10)",
             "stop": "RemoteDisconnected('Remote end closed connection without response')",
             "visit": "AssertionError([['f']])",
+            "undone": "AssertionError((409, {'error': {'code': 'CONCURRENT_MODIFICATION'}}))",
         }
 
         def run(**changed):
@@ -351,7 +371,7 @@ class Records(unittest.TestCase):
                 faults.check()
             return said.getvalue().splitlines()
 
-        detected = [f"{fault} detected by {case}" for fault, (case, _) in faults.CASES.items()]
+        detected = [f"{fault} detected by {case}" for script in faults.CASES.values() for fault, (case, _) in script.items()]
         self.assertEqual(run(), detected)
         self.assertEqual(run(wake="TimeoutExpired(['./bin/faulty'], 5)"), detected)
         others = ["RuntimeError('no server')", "AssertionError('nobody waits')", "AssertionError()", "AssertionError(0.4)",
@@ -550,6 +570,15 @@ class Records(unittest.TestCase):
         report = check.render(self.base, entries)
         self.assertNotIn(check.PENDING, report)
         self.assertIn("`sources` 1, `prove` 1, `compare` 1, `trials` 3 (1 failed), `replay` 1, `faults` 1.", report)
+        equal = sum(suite["steps"] - suite["changed"] for suite in replay.values())
+        self.assertIn(f"In the replay {equal} steps match completely.", report)
+        # The second race of the casino leaves no difference when the bets are stored in the other order.
+        casino = dict(replay["casino"], fields=replay["casino"]["fields"] - 6, changed=1, other_order=["stored bets"])
+        with patch.dict(replay, casino=casino):
+            seal("replay")
+            check.validate(entries, self.base, "test")
+            self.assertIn(f"In the replay {equal + 1} steps match completely.", check.render(self.base, entries))
+        seal("replay")
         self.assertIn("another completed 50 actions. The slowest took about 106 ms", report)
         self.assertIn("unknown result after about 15 seconds", report)
         self.assertIn("ended 22 connections in five cuts. 1,290 of the actions", report)

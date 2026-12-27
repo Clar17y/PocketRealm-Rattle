@@ -107,8 +107,9 @@ of the board when a calculation is slow. They get the same answer then.
 
 ## Measured ranking cost
 
-From the record [scale-sample.json](../../../../online/server/results/scale-sample.json), measured at revision
-`2e673563` with `trial/awards_scale.py`, today's mode `weekly`. One run for each size on a shared host with
+From the record [scale-sample.json](../../../../online/server/results/scale-sample.json), measured with
+`trial/awards_scale.py`, today's mode `weekly`, at revision `2e673563`. The record has the digests of the logs, and
+the revision is our own statement. One run for each size on a shared host with
 PostgreSQL 16. No page was kept. The first Monday saves the baselines, the second one also pays crowns.
 
 | Characters | Public summary | First Monday | Second Monday |

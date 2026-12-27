@@ -192,8 +192,7 @@ class Server:
         self.port = int(self.process.stdout.readline().rsplit(":", 1)[1].rstrip(".\n"))
         self.tokens = {}
 
-    def ask(self, method: str, path: str, who: str | None = None, body=None, timeout: float = 60, headers=()):
-        """The status, the JSON and the seconds that it took."""
+    def send(self, method: str, path: str, who: str | None = None, body=None, timeout: float = 60, headers=()):
         start = time.monotonic()
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
         sent = dict(headers)
@@ -202,12 +201,26 @@ class Server:
         if body is not None:
             sent["content-type"] = "application/json"
         connection.request(method, path, None if body is None else json.dumps(body), sent)
+        return connection, start
+
+    def answer(self, connection, start: float):
         answer = connection.getresponse()
         text = answer.read()
         self.headers = answer.headers
         connection.close()
         body = text.decode() if text.startswith(b"<!DOCTYPE") else json.loads(text) if text else None
         return answer.status, body, time.monotonic() - start
+
+    def ask(self, method: str, path: str, *more, **options):
+        """The status, the JSON and the seconds that it took."""
+        return self.answer(*self.send(method, path, *more, **options))
+
+    def arrive(self, pool, *what):
+        """Sends a request and comes back when it waits on the board. One thread of the server reads all requests
+        in the order of their arrival, so it has passed this one on before it answers the next."""
+        sent = self.send(*what)
+        assert self.ask("GET", "/health/live")[0] == 200
+        return pool.submit(self.answer, *sent)
 
     def spend(self, who: str, amount: int, **more):
         return self.ask("POST", "/api/v1/turns/spend", who, {"amount": amount}, **more)
@@ -907,13 +920,11 @@ def this_monday() -> int:
 
 
 def soon(question, rows):
-    """Work behind the answer is done within two seconds."""
-    for _ in range(200):
-        found = sql(question)
-        if found == rows:
-            return
+    """Work behind the answer needs no other request."""
+    end = time.monotonic() + 10
+    while (found := sql(question)) != rows:
+        assert time.monotonic() < end, found
         time.sleep(0.01)
-    raise AssertionError(found)
 
 
 def warm_visit(s, *players, fixed=True):

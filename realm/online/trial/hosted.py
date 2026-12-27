@@ -61,7 +61,7 @@ def settings():
         ("DATABASE_URL", None), ("DATABASE_URL", "postgres://game:private-marker@db.invalid/r?sslmode=wrong"),
         ("JWT_SECRT", "private-marker"), ("DATABSE_URL", "private-marker"), ("WORKRES", "private-marker"),
         ("PORRT", "private-marker"), ("PORT", "65536"), ("WORKERS", "0"), ("PASSWORD_THREADS", "65"),
-        ("PLACES", "0"), ("KEPT_STATEMENTS", "-1"), ("LIVE_OPENINGS", "0"), ("PER_ADDRESS", "0"),
+        ("PLACES", "0"), ("KEPT_STATEMENTS", "-1"), ("LIVE_OPENINGS", "0"), ("PER_ADDRESS", "0"), ("CONNECTIONS", "7"),
         ("NODE_ENV", "prod"), ("CORS_ORIGINS", "*"), ("TRUST_PROXY", "0"), ("ACCESS_TOKEN_TTL_MINUTES", "7m")
     ]:
         try:
@@ -315,7 +315,7 @@ def unbuilt():
 
 
 def beside():
-    """A start neither waits for open writes of a process that still plays nor holds up its next ones."""
+    """A start doesn't wait for open writes of a process that still plays, and that one can go on."""
     with hosted():
         pass
     with closing(Session()) as writer:
@@ -325,6 +325,9 @@ def beside():
         with hosted() as app:
             elapsed = time.monotonic() - start
             assert app.ask("GET", "/health/ready")[0] == 200
+            answer = writer.ask("""SET LOCAL lock_timeout='1s'; UPDATE encounter_sites SET name=name;
+                                   UPDATE player_equipment SET slot=slot; INSERT INTO rattle.receipts DEFAULT VALUES;""")
+            assert not any("ERROR" in line for line in answer), answer
         writer.ask("ROLLBACK;")
     print(f"started after {elapsed:.2f} s beside open writes on both indexed tables and the receipts")
 

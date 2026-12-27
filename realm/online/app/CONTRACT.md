@@ -30,6 +30,11 @@ registration count for their e-mail address, a reset for its token. They release
 before bcrypt and submit results back to the door. Admission to the board includes time already
 spent preparing. Overload gets a busy answer.
 
+CONNECTIONS (default 4096) limits the open connections, and seven eighths of them can be live. An open page of
+the website holds one live connection, so by default at most 3,584 pages can be open. The connections to the database
+and the letters need open files too. If the system's limit of open files leaves less than CONNECTIONS beside them, the
+server says so at its start and takes only what is left. It can't raise that limit itself.
+
 PER_ADDRESS (default 256) limits the connections of one address. See the door and the live part for
 the other limits of connections and events.
 
