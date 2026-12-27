@@ -7,10 +7,10 @@ rounds of a world boss stay on time, a killed game keeps what it has answered, a
 without work sleeps. Everything printed was counted, but only what is the same on every
 run.
 
---answers only prints a digest of every byte of many answers, for a comparison of two
-programs. --times prints how long the page of an ordinary player takes beside each crowd,
-how often a player who hesitates loses the place, how late a round starts, and what an idle
-game costs. These numbers differ from run to run.
+--answers only prints the digest of a program and a digest of every byte of many answers.
+answers.json keeps both for two programs. --times prints how long the page of an ordinary
+player takes beside each crowd, how often a player who hesitates loses the place, how late
+a round starts, and what an idle game costs. These numbers differ from run to run.
 """
 from collections import Counter
 from contextlib import contextmanager
@@ -269,7 +269,8 @@ def answers(app):
             require(re.match(rb"HTTP/1\.1 [1-5]\d\d ", said), "a complete answer")
             codes[said[9:12].decode()] += 1
             digest.update(len(said).to_bytes(4, "big") + said)
-    return dict(answers=sum(codes.values()), statuses=dict(sorted(codes.items())), sha256=digest.hexdigest())
+    return dict(answers=sum(codes.values()), statuses=dict(sorted(codes.items())), sha256=digest.hexdigest(),
+                binary_sha256=sha256(app[0].read_bytes()).hexdigest())
 
 
 def refusals(socks, until):
@@ -339,19 +340,23 @@ def places(app):
 def pages(app):
     """An ordinary member of a group opens pages and changes something beside every crowd."""
     count = 0
+
+    def look(client):
+        nonlocal count
+        began = perf_counter()
+        client.page(client.request("/"))
+        require(perf_counter() - began < SOON, "a page beside a crowd")
+        count += 1
+
     for kind in KINDS:
         with party.fixture() as save, party.server(app, save) as live, beside(kind, CROWD, live.port, app):
             client = live.login(party.A)
-            for i in range(PAGES):
-                began = perf_counter()
-                client.page(client.request("/"))
-                require(perf_counter() - began < SOON, "a page beside a crowd")
-                count += 1
+            for _ in range(PAGES):
+                look(client)
             for rev in range(5):
                 party.expect(client.request("/play/allocate", client.fields(1 + rev, attribute=1, points=1)), 200)
                 client.rev += 1
-                client.page(client.request("/"))
-                count += 1
+                look(client)
     return dict(pages=count)
 
 
@@ -436,7 +441,7 @@ def idle(app):
 def run(app):
     found = answers(app)
     # Later releases change their pages.
-    del found["sha256"]
+    del found["sha256"], found["binary_sha256"]
     for check in (patience, order, places, pages, idle):
         found |= check(app)
     with Original() as source:

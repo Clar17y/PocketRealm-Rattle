@@ -19,6 +19,7 @@ from stat import S_IMODE
 from struct import pack, unpack_from
 import subprocess
 from tempfile import TemporaryDirectory, TemporaryFile
+from time import monotonic
 from types import SimpleNamespace
 
 from boss_restart import RESUME, clock
@@ -266,12 +267,17 @@ def run(app, save, at, *step, stop=None, lost=False):
         if step[0] in ("activate", "end", "evaluate", "merge"):
             answer.write(b"yes\n")
             answer.seek(0)
-        proc = subprocess.Popen([app[0], save.parent, "--season", str(at), *map(str, step)], cwd=save.parent, env={},
-                                stdin=answer, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        while proc.poll() is None:
-            if len(read(0.02)) >= (stop or 1_000):
+        with subprocess.Popen([app[0], save.parent, "--season", str(at), *map(str, step)], cwd=save.parent, env={},
+                              stdin=answer, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+            end = monotonic() + party.SLOW
+            try:
+                while proc.poll() is None:
+                    require(monotonic() < end, "a step in time")
+                    if len(read(0.02)) >= (stop or 1_000):
+                        proc.kill()
+                said, why = proc.communicate(timeout=30)
+            finally:
                 proc.kill()
-        said, why = proc.communicate(timeout=30)
         if why.startswith(b"Confirm "):
             prompt, _, why = why.partition(b"\n")
             require(prompt.startswith(f"Confirm {step[0]} season {step[1]} ".encode()) and
@@ -285,7 +291,7 @@ class Story:
 
     def __init__(self, app):
         self.app, self.book, self.steps, self.stops, self.refusals = app, Book(), 0, 0, 0
-        self.streams = {}
+        self.lost, self.streams = 0, {}
         self.state = {GROUP: party.world(), **{key: campaign(name) for key, name in zip(MEMBERS, NAMES)}}
 
     def start(self, save, at):
@@ -293,7 +299,10 @@ class Story:
         return files(save)
 
     def finish(self, save, at, later, *step):
-        """The next start, and the same step again if that was not enough, end like a step without a stop."""
+        """The next start, and the same step again if that was not enough, end with these files.
+
+        They are those of a step without a stop. Only news about the crowns of a week can be missing.
+        """
         if self.start(save, at) != later:
             require(run(self.app, save, at, *step)[0] == 0, "the same step again")
         require(files(save) == later, "the same files after a stop")
@@ -345,6 +354,7 @@ class Story:
                                 recovered[path] = streams[path]
                             expected = {key: data for key, data in later.items() if key not in changes} | self.chats(recovered)
                         self.finish(save, at, expected, *step)
+                        self.lost += expected != later
                         break
             else:
                 raise AssertionError("no stop between two files")
@@ -528,8 +538,9 @@ def joined(story):
                 a = Seat(live, A)
                 require(read() == ["copies"], "only the copy of the day before the seat")
                 a.client.request("/play/season-join", a.client.fields(1, name="Moss"), abandon=True)
+                end = monotonic() + party.SLOW
                 while len(read(0.02)) == 1:
-                    require(live.proc.poll() is None, "running game")
+                    require(live.proc.poll() is None and monotonic() < end, "a running game that writes the seat")
                 live.proc.kill()
                 live.proc.wait(timeout=5)
                 wrote = read()[1:]
@@ -823,8 +834,8 @@ def play(app):
     digest = sha256()
     for name, raw in sorted(story.state.items()):
         digest.update(pack("<I", len(name)) + name.encode() + pack("<I", len(raw)) + raw)
-    return dict(seasons=len(story.book.seasons), steps=story.steps, stops=story.stops, refusedSteps=story.refusals,
-                damaged=broken, merged=2, revisions=story.book.revision,
+    return dict(seasons=len(story.book.seasons), steps=story.steps, stops=story.stops, lostNotices=story.lost,
+                refusedSteps=story.refusals, damaged=broken, merged=2, revisions=story.book.revision,
                 crowns=sum(sum(c.values()) for c in story.book.home.crowns), saves_sha256=digest.hexdigest())
 
 

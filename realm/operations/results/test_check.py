@@ -16,6 +16,7 @@ class Desk(unittest.TestCase):
         self.assertTrue(rules["compared"] and all(rows.values()))
         self.assertEqual(sum(rows.values()), rules["rows"])
         self.assertLess(rules["redactedTexts"], rows["REDACT"])
+        self.assertGreater(rules["averagesLeftOut"], 0)
         self.assertEqual(len(rules["negativeControls"]), len(set(rules["negativeControls"])))
 
     def test_campaign_reached_every_part(self):

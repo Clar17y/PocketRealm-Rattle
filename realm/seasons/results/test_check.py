@@ -27,6 +27,7 @@ class Seasons(Recorded, unittest.TestCase):
         self.assertTrue(all(type(n) is int and n > 0 for name, n in played.items() if name != "saves_sha256"))
         # Every step of the host writes at least the file of the seasons.
         self.assertGreater(played["stops"], played["steps"])
+        self.assertLess(played["lostNotices"], played["stops"])
         self.assertGreater(played["revisions"], played["steps"])
 
 

@@ -10,6 +10,7 @@ import friend_restart as party
 import guild_restart as guild
 from account_restart import DEFAULTS
 from arrival_restart import Page, sibling
+from boss_restart import start
 from boss_saves import BOSS_FILE, decode as encounters, hunter, news, section
 from chat_records import CHAT as FILE, announcements
 from world_compare import TRACKS, prefix
@@ -17,6 +18,7 @@ from compare import canonical, instance, request
 from controlled import controlled
 from friend_restart import A, B, C, NAMES, NOW, expect, guard, require
 from lifecycle import fixture, ok
+from pvp_restart import refused
 from season_restart import Seat, run
 
 SEND = "/play/chat-send"
@@ -117,9 +119,13 @@ def conversation(app):
                     html = send(a, fields, status)
                 if status == 200:
                     require(fields["text"] in html and file.read_bytes() != saved, "durable send")
-        for bad in (b"", saved[:12], saved[:-1], b"X"+saved[1:], saved+b"x"):
+        # The boss file is as late as the last restart, so an earlier clock would refuse a sound chat file too.
+        sound, at = file.read_bytes(), NOW + 2001
+        with guard(save):
+            start(app, save, at)
+        for bad in (b"", sound[:12], sound[:-1], b"X"+sound[1:], sound+b"x"):
             file.write_bytes(bad)
-            party.refused(app, save)
+            refused(app, save, at, "INVALID_SAVE" if bad else "save file is empty")
     return dict(channels=3, simultaneous=2, wait_ms=[0, 2000, 2001], damaged=5)
 
 
